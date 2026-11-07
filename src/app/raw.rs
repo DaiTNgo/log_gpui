@@ -88,6 +88,9 @@ pub struct RawViewState {
     /// Selection each editor had when the view last re-rendered for it.
     pub last_selection: HashMap<String, std::ops::Range<usize>>,
     lines_cache: std::cell::RefCell<HashMap<String, Arc<Vec<gpui::SharedString>>>>,
+    /// The widest lines of each file in the list, kept so a render does not
+    /// read and measure them again.
+    pub widest: HashMap<String, crate::raw_view::WidestLines>,
     /// Text a live file received, to add to its editor at the next render.
     pub pending_appends: HashMap<String, String>,
     /// Live files whose editor must be built again (lines were inserted
@@ -125,6 +128,7 @@ impl RawViewState {
             syntax_check_pending: false,
             last_selection: HashMap::new(),
             lines_cache: Default::default(),
+            widest: HashMap::new(),
             pending_appends: HashMap::new(),
             stale: HashSet::new(),
             list_bounds: Default::default(),

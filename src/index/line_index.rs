@@ -130,6 +130,34 @@ impl LineIndex {
         best
     }
 
+    /// The `k` longest lines, longest first (ties by line number): each
+    /// line's number and length. Read from the lengths, no line is read.
+    pub fn longest_n(&self, k: usize) -> Vec<(usize, u64)> {
+        self.longest_n_from(0, k)
+    }
+
+    /// The `k` longest lines from line `from` on, longest first (ties by
+    /// line number). Read from the lengths, no line is read.
+    pub fn longest_n_from(&self, from: usize, k: usize) -> Vec<(usize, u64)> {
+        if from >= self.lines || k == 0 {
+            return Vec::new();
+        }
+        let mut at = self.starts[from / BLOCK_LINES] as usize;
+        for _ in 0..from % BLOCK_LINES {
+            read_varint(&self.lens, &mut at);
+        }
+        let mut top: Vec<(usize, u64)> = Vec::with_capacity(k.min(self.lines - from) + 1);
+        for n in from..self.lines {
+            let len = read_varint(&self.lens, &mut at);
+            if top.len() < k || top.last().is_some_and(|&(_, b)| len > b) {
+                let pos = top.partition_point(|&(_, b)| b >= len);
+                top.insert(pos, (n, len));
+                top.truncate(k);
+            }
+        }
+        top
+    }
+
     /// Drop the last line (a live file's last line was cut off before its
     /// line break and grew since); its length.
     pub fn pop(&mut self) -> Option<u64> {
