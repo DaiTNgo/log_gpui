@@ -721,12 +721,6 @@ pub struct LogSpace {
     /// The Log Name Column is shown (in the Canvas and the Focus Pane).
     #[serde(default)]
     pub log_name_column: bool,
-    /// What the Swimlanes of the Log Space's view are split by.
-    #[serde(default)]
-    pub lane_by: crate::time_histogram::LaneBy,
-    /// The same for each File View, by file id.
-    #[serde(default)]
-    pub file_lane_by: HashMap<String, crate::time_histogram::LaneBy>,
     /// Next `added_seq` to hand out.
     #[serde(default)]
     next_seq: u64,
@@ -748,8 +742,6 @@ impl LogSpace {
             last_mode: Default::default(),
             detected_hint_dismissed: false,
             log_name_column: false,
-            lane_by: Default::default(),
-            file_lane_by: HashMap::new(),
             next_seq: 1,
         }
     }
@@ -1240,11 +1232,10 @@ impl LogSpace {
         }
     }
 
-    /// Forget what the File View of `file_id` kept: its Filter, Lane By
-    /// and Focus Tabs.
+    /// Forget what the File View of `file_id` kept: its Filter and Focus
+    /// Tabs.
     fn forget_file_view(&mut self, file_id: &str) {
         self.file_filters.remove(file_id);
-        self.file_lane_by.remove(file_id);
         self.file_focus.remove(file_id);
     }
 

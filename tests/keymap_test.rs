@@ -121,3 +121,16 @@ fn unknown_commands_and_bad_shortcuts_in_the_file_are_skipped() {
     std::fs::write(&path, "not json").unwrap();
     assert!(Keymap::load(&path).is_err());
 }
+
+#[test]
+fn a_file_with_the_swimlanes_command_still_loads_and_drops_it() {
+    // "View: Show Swimlanes" was removed (openspec change `remove-swimlane`).
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("keymap.json");
+    std::fs::write(&path, r#"{ "shortcuts": { "view.toggle_lanes": ["cmd-shift-y"], "live.pause": ["cmd-shift-p"] } }"#)
+        .unwrap();
+    let keymap = Keymap::load(&path).unwrap();
+    assert_eq!(keymap.shortcuts(Command::TogglePause), vec![sc("cmd-shift-p")]);
+    keymap.save_to(&path).unwrap();
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("view.toggle_lanes"));
+}
