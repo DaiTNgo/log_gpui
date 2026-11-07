@@ -80,6 +80,7 @@ fn focus_find_still_paints_with_search_highlight_off(cx: &mut TestAppContext) {
     type_search(&mut h, "timeout");
     h.view.update(&mut h.cx, |app, cx| app.set_show_search_highlight(false, cx));
     h.view.update(&mut h.cx, |app, cx| app.on_focus_find_changed("db", cx));
+    h.cx.executor().advance_clock(std::time::Duration::from_millis(150));
     h.cx.run_until_parked();
 
     let (label, find) = h.view.read_with(&h.cx, |app, _| (app.focus.find().label(), app.focus.find().find_ranges(LINE)));

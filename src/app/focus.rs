@@ -100,6 +100,20 @@ impl AppView {
         if self.view_mode == ViewMode::Raw { self.raw_sections() } else { Vec::new() }
     }
 
+    /// The stored text of one row of the open tab.
+    fn focus_row_text(
+        entries: &crate::view_data::BoundRows<'_>,
+        sections: &[RawSection],
+        row: FocusRow,
+    ) -> gpui::SharedString {
+        match row {
+            FocusRow::Entry(ix) => entries.get(ix).map(|e| e.raw_line.clone()).unwrap_or_default(),
+            FocusRow::Raw { section, line } => {
+                sections.get(section).and_then(|s| s.lines.get(line)).unwrap_or_default()
+            }
+        }
+    }
+
     /// The stored text of every row of the open tab, in order.
     fn focus_row_texts<'a>(
         entries: crate::view_data::BoundRows<'a>,
@@ -147,10 +161,11 @@ impl AppView {
         let rows = self.apply_find_filter(rows, &sections);
         self.focus_rows = Arc::new(rows);
         if self.focus.find().is_active() {
-            let texts: Vec<gpui::SharedString> =
-                Self::focus_row_texts(self.view.bind(&self.parsed_files), &sections, &self.focus_rows).collect();
-            self.focus_longest = super::filter::longest(texts.iter().map(|t| t.len()));
-            self.focus.find_mut().compute_hits(texts.iter().map(|t| t.as_str()), false);
+            let rows = self.focus_rows.clone();
+            let entries = self.view.bind(&self.parsed_files);
+            let text = |i: usize| Self::focus_row_text(&entries, &sections, rows[i]);
+            self.focus_longest = super::filter::longest((0..rows.len()).map(|i| text(i).len()));
+            self.focus.find_mut().compute_hits_with(rows.len(), text, false);
         } else {
             // Nothing to find: the longest row from the Line Index, no line
             // read.
@@ -464,12 +479,51 @@ impl AppView {
 
     // ── Focus Find ──────────────────────────────────────────────────────────
 
-    /// The Focus Find field's text changed.
+    /// The Focus Find field's text changed. The text is parsed at once; the
+    /// hits are found once the typing pauses (`SEARCH_DEBOUNCE`), only for
+    /// the last text.
     pub fn on_focus_find_changed(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.find_history_at = None;
+        if text.trim().is_empty() {
+            self.find_history_streak = false;
+        }
+        self.apply_focus_find_text(text, cx);
+    }
+
+    fn apply_focus_find_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        let replaced = self.focus.find_mut().set_text(text);
+        self.focus_find_reset |= replaced;
+        self.focus_find_generation += 1;
+        if text.trim().is_empty() {
+            // Nothing to find: the hits go at once.
+            return self.flush_focus_find(cx);
+        }
+        self.focus_find_pending = true;
+        let generation = self.focus_find_generation;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(super::search::SEARCH_DEBOUNCE).await;
+            this.update(cx, |this, cx| {
+                if generation == this.focus_find_generation {
+                    this.flush_focus_find(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Find the hits of the typed text now, if they are not found yet.
+    pub fn flush_focus_find(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.focus_find_pending) && !self.focus_find_reset {
+            return;
+        }
+        let reset = std::mem::take(&mut self.focus_find_reset);
+        self.record_find_history(cx);
         let sections = self.sections_if_raw();
-        let texts: Vec<gpui::SharedString> =
-            Self::focus_row_texts(self.view.bind(&self.parsed_files), &sections, &self.focus_rows).collect();
-        self.focus.find_mut().set_query(text, texts.iter().map(|t| t.as_str()));
+        let rows = self.focus_rows.clone();
+        let entries = self.view.bind(&self.parsed_files);
+        self.focus.find_mut().compute_hits_with(rows.len(), |i| Self::focus_row_text(&entries, &sections, rows[i]), reset);
         if self.focus.find().find_filter {
             // The rows the tab lists change with the text.
             self.refresh_focus();
@@ -479,6 +533,82 @@ impl AppView {
         }
         self.schedule_session_save(cx);
         cx.notify();
+    }
+
+    // ── Recent Find expressions ─────────────────────────────────────────────
+
+    /// The Recent Find expressions of the active Project, newest first.
+    pub fn find_history(&self) -> Vec<String> {
+        self.active_project().map(|p| p.find_history.items.clone()).unwrap_or_default()
+    }
+
+    /// Remember the expression in the Focus Find field when it parses; while
+    /// the user goes on typing it, it replaces the one recorded at the last
+    /// pause. Not while stepping through the history.
+    pub fn record_find_history(&mut self, cx: &mut Context<Self>) {
+        let find = self.focus.find();
+        if find.query.trim().is_empty() || !find.is_active() || find.parse_error.is_some() || self.find_history_at.is_some() {
+            return;
+        }
+        let query = find.query.clone();
+        let streak = self.find_history_streak;
+        if let Some(project) = self.active_project_mut() {
+            project.find_history.record(&query, streak);
+        }
+        self.find_history_streak = true;
+        self.schedule_session_save(cx);
+    }
+
+    /// ↑ (`older`) or ↓ in the Focus Find field: step through the Recent Find
+    /// expressions while the field is empty or already showing one. Returns
+    /// whether the key was taken.
+    pub fn step_find_history(&mut self, older: bool, cx: &mut Context<Self>) -> bool {
+        let stepping = self.find_history_at.is_some();
+        if !stepping && !self.focus.find().query.is_empty() {
+            return false;
+        }
+        let history = self.active_project().map(|p| p.find_history.clone()).unwrap_or_default();
+        let at = self.find_history_at.as_ref().map(|(i, _)| *i);
+        let typed = self.find_history_at.as_ref().map_or_else(|| self.focus.find().query.clone(), |(_, t)| t.clone());
+        let next = history.step(at, older);
+        let text = match next {
+            Some(i) => history.items[i].clone(),
+            None if stepping => typed.clone(),
+            None => return false,
+        };
+        self.find_history_at = next.map(|i| (i, typed));
+        self.show_find_text(&text, cx);
+        true
+    }
+
+    /// Escape while stepping through Recent Find expressions: back to what
+    /// was typed. Returns whether it was stepping.
+    pub fn leave_find_history(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((_, typed)) = self.find_history_at.take() else { return false };
+        self.show_find_text(&typed, cx);
+        true
+    }
+
+    /// Find a Recent Find expression picked from the list.
+    pub fn pick_find_history(&mut self, expression: &str, cx: &mut Context<Self>) {
+        self.find_history_at = None;
+        self.show_find_text(expression, cx);
+    }
+
+    pub fn remove_find_history(&mut self, expression: &str, cx: &mut Context<Self>) {
+        if let Some(project) = self.active_project_mut() {
+            project.find_history.remove(expression);
+        }
+        self.schedule_session_save(cx);
+        cx.notify();
+    }
+
+    /// Put `text` in the Focus Find field (written from the open tab at the
+    /// next render) and find it now, as typing and pausing would.
+    fn show_find_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.focus_find_dirty = true;
+        self.apply_focus_find_text(text, cx);
+        self.flush_focus_find(cx);
     }
 
     pub fn focus_find_next(&mut self, cx: &mut Context<Self>) {

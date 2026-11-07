@@ -80,6 +80,8 @@ pub struct ProjectSnapshot {
     pub format_choices: crate::log_format::FormatChoices,
     #[serde(default)]
     pub search_history: crate::search_history::SearchHistory,
+    #[serde(default)]
+    pub find_history: crate::search_history::SearchHistory,
 }
 
 /// Shown once when a session saved before Static and Live had local files in
@@ -139,6 +141,7 @@ impl SessionManifest {
                 columns: p.columns.clone(),
                 format_choices: p.format_choices.clone(),
                 search_history: p.search_history.clone(),
+                find_history: p.find_history.clone(),
             })
             .collect();
 
@@ -186,6 +189,7 @@ impl SessionManifest {
                 columns: p.columns,
                 format_choices: p.format_choices,
                 search_history: p.search_history,
+                find_history: p.find_history,
             });
         }
         ws.active_project_id = self.active_project_id;

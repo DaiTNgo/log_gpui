@@ -187,6 +187,32 @@ impl FocusFind {
         self.compute_hits(lines, replaced);
     }
 
+    /// Set the typed text and parse it, leaving the hits for later. Returns
+    /// whether the matcher was replaced or cleared.
+    pub fn set_text(&mut self, query: &str) -> bool {
+        self.query = query.to_string();
+        self.reparse()
+    }
+
+    /// `set_query` over `len` rows read one at a time by `text`, on all cores
+    /// and without a copy of every row's text.
+    pub fn set_query_with<S: AsRef<str>>(&mut self, query: &str, len: usize, text: impl Fn(usize) -> S + Sync) {
+        self.query = query.to_string();
+        let replaced = self.reparse();
+        self.compute_hits_with(len, text, replaced);
+    }
+
+    /// `compute_hits` with the rows read by `text` (see `set_query_with`).
+    pub fn compute_hits_with<S: AsRef<str>>(&mut self, len: usize, text: impl Fn(usize) -> S + Sync, reset: bool) {
+        self.hits = match &self.matcher {
+            Some(matcher) => crate::par::filter_range(0..len, |row| matcher.is_match(text(row).as_ref())),
+            None => Vec::new(),
+        };
+        if reset || self.current >= self.hits.len() {
+            self.current = 0;
+        }
+    }
+
     /// Find the hits among `lines`. The selected hit is kept unless `reset`.
     pub fn compute_hits<'a>(&mut self, lines: impl Iterator<Item = &'a str>, reset: bool) {
         self.hits.clear();

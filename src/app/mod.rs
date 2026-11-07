@@ -138,6 +138,13 @@ pub struct AppView {
     pub focus_find_input: Entity<InputState>,
     /// Focus Find's field must be rewritten from the open tab.
     pub focus_find_dirty: bool,
+    /// Bumped by each edit of Focus Find's text; a pause in the typing only
+    /// finds the hits of the last one.
+    pub focus_find_generation: u64,
+    /// The typed text replaced the matcher since the hits were last found.
+    pub focus_find_reset: bool,
+    /// Focus Find's hits are not those of the typed text yet.
+    pub focus_find_pending: bool,
     /// Text selected with the mouse in the Focus Pane (rows are pane rows).
     pub pane_selection: Option<crate::text_selection::TextSelection>,
     pub pane_selecting: bool,
@@ -166,6 +173,11 @@ pub struct AppView {
     pub search_history_at: Option<(usize, String)>,
     /// The expression being typed was already recorded once (a pause).
     pub search_history_streak: bool,
+    /// The Recent Find expression ↑/↓ shows in the Focus Find field, and the
+    /// text typed before stepping into them.
+    pub find_history_at: Option<(usize, String)>,
+    /// The Find expression being typed was already recorded once (a pause).
+    pub find_history_streak: bool,
     pub scroll_handle: UniformListScrollHandle,
 
     pub selected_row_pos: Option<usize>,
@@ -445,6 +457,7 @@ impl AppView {
                 InputEvent::PressEnter { shift, .. } => {
                     this.record_search_history(cx);
                     this.search_history_streak = false;
+                    this.flush_focus_find(cx);
                     if *shift {
                         this.focus_find_prev(cx);
                     } else {
@@ -555,6 +568,9 @@ impl AppView {
             focus_window: None,
             focus_find_input,
             focus_find_dirty: true,
+            focus_find_generation: 0,
+            focus_find_reset: false,
+            focus_find_pending: false,
             pane_selection: None,
             pane_selecting: false,
             pane_has_content: false,
@@ -570,6 +586,8 @@ impl AppView {
             search_input_dirty: true,
             search_history_at: None,
             search_history_streak: false,
+            find_history_at: None,
+            find_history_streak: false,
             scroll_handle,
             selected_row_pos: None,
             row_flash: None,

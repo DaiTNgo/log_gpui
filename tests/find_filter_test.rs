@@ -21,6 +21,7 @@ fn search(h: &mut Harness, text: &str) {
 
 fn find(h: &mut Harness, text: &str) {
     h.view.update(&mut h.cx, |app, cx| app.on_focus_find_changed(text, cx));
+    h.cx.executor().advance_clock(std::time::Duration::from_millis(150));
     h.cx.run_until_parked();
 }
 

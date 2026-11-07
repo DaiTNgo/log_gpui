@@ -119,10 +119,12 @@ fn focus_find_with_no_hits_says_no_matches(cx: &mut TestAppContext) {
     assert_eq!(label(&mut h), "–");
 
     h.view.update(&mut h.cx, |app, cx| app.on_focus_find_changed("nothing-here", cx));
+    h.cx.executor().advance_clock(std::time::Duration::from_millis(150));
     h.cx.run_until_parked();
     assert_eq!(label(&mut h), "No matches");
 
     h.view.update(&mut h.cx, |app, cx| app.on_focus_find_changed("cache", cx));
+    h.cx.executor().advance_clock(std::time::Duration::from_millis(150));
     h.cx.run_until_parked();
     assert_eq!(label(&mut h), "1/1");
 }
