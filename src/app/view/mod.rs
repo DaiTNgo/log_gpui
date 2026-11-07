@@ -69,7 +69,7 @@ impl Render for AppView {
         let log_canvas = if self.empty_canvas().is_some() {
             self.render_empty_state(cx)
         } else if self.view_mode == ViewMode::Raw {
-            self.render_raw_view(cx)
+            self.render_raw_view(window, cx)
         } else {
             LogCanvas::render(CanvasViewState {
                 view: cx.entity().clone(),

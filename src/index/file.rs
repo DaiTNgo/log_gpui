@@ -352,6 +352,13 @@ impl IndexedFile {
         self.indexed.data.read_recursive().file.lines.longest()
     }
 
+    /// The `k` longest lines from line `from` on (0-based, longest first)
+    /// and their lengths in bytes, line breaks included, from the Line
+    /// Index: nothing is read from the file.
+    pub fn longest_lines_from(&self, from: usize, k: usize) -> Vec<(usize, u64)> {
+        self.indexed.data.read_recursive().file.lines.longest_n_from(from, k)
+    }
+
     /// Let go of every entry kept: they are read again when asked for.
     pub fn forget_cached(&self) {
         rows().forget(self.file_key);

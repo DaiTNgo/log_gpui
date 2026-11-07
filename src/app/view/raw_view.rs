@@ -12,11 +12,12 @@ use gpui::{
 };
 use gpui_component::input::Editor;
 use gpui_component::menu::ContextMenuExt as _;
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::assets::IconName;
 
 impl AppView {
-    pub(super) fn render_raw_view(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    pub(super) fn render_raw_view(&mut self, window: &gpui::Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let sections = self.raw_sections();
         if sections.is_empty() {
             return self.render_empty_state(cx);
@@ -53,7 +54,7 @@ impl AppView {
         let body = if let Some(section) = sections.iter().find(|s| s.editable) {
             self.render_scratch_editor(section, cx)
         } else {
-            self.render_raw_list(cx)
+            self.render_raw_list(window, cx)
         };
         div()
             .relative()
@@ -68,7 +69,7 @@ impl AppView {
     /// The read-only File Sections as one virtualized list (task 8.1): each
     /// row drawn is read from its file as it is drawn, through the file's
     /// Line Index and its cache.
-    fn render_raw_list(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_raw_list(&mut self, window: &gpui::Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         use crate::app::raw_list::{RawRow, TEXT_PAD, gutter_width};
         use gpui::uniform_list;
         let (sections, rows) = self.raw_rows();
@@ -98,20 +99,35 @@ impl AppView {
             .iter()
             .map(|s| self.active_project().and_then(|p| p.log_spaces.iter().find_map(|sp| sp.file(&s.file_id))).cloned())
             .collect();
-        // The longest line sets how far the list scrolls sideways.
+        // The widest line sets how far the list scrolls sideways. Bytes and
+        // cells find the few widest of each file, once and then only among
+        // lines added; the font settles it, as the platform draws them
+        // (Menlo, Consolas, DejaVu Sans Mono, and whatever fallback font a
+        // CJK or emoji glyph comes from), again only when those change.
+        let mono_font = cx.theme().mono_font_family.clone();
+        let measure = |text: &str| {
+            let run = gpui::TextRun {
+                len: text.len(),
+                font: gpui::font(mono_font.clone()),
+                color: gpui::Hsla::default(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            f32::from(window.text_system().layout_line(text, px(font_size), &[run], None).width)
+        };
+        let widest = &mut self.raw.widest;
+        widest.retain(|_, w| w.alive());
         let longest = sections
             .iter()
             .enumerate()
             .filter_map(|(si, s)| {
-                let (line, len) = match &s.lines {
-                    crate::raw_view::RawLines::Indexed(file) => file.longest_line().map(|(l, n)| (l, n as usize))?,
-                    crate::raw_view::RawLines::Held(lines) => {
-                        lines.iter().enumerate().map(|(i, l)| (i, l.len())).max_by_key(|(_, n)| *n)?
-                    }
-                };
-                Some((len, rows.index_of_line(si, line)?))
+                let w = widest.entry(s.file_id.clone()).or_default();
+                w.update(&s.lines);
+                let (line, width) = w.widest_drawn(&s.lines, &mono_font, font_size, measure)?;
+                Some((width, rows.index_of_line(si, line)?))
             })
-            .max()
+            .max_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, index)| index);
         // Headers, actions rows and Breaks are built by the view as the list
         // draws them: the list also draws a row on its own to measure it.
@@ -232,6 +248,7 @@ impl AppView {
             .overflow_hidden()
             .relative()
             .border_color(border)
+            .horizontal_scrollbar(&self.raw.scroll)
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 v_down.update(cx, |this, cx| this.start_raw_selection(event.position, window, cx));
             })

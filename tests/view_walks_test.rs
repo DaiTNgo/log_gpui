@@ -52,3 +52,15 @@ fn the_longest_line_comes_from_the_lengths() {
     }
     assert_eq!(index.longest(), Some((1, 9)), "the first of the longest");
 }
+
+#[test]
+fn the_longest_lines_from_a_line_on_skip_the_lines_before() {
+    let mut index = log_gpui::index::LineIndex::new();
+    // Past a block, so the look starts inside the second one.
+    for n in 0..300u64 {
+        index.push(if n == 10 { 999 } else { n % 7 + 1 });
+    }
+    assert_eq!(index.longest_n(1), vec![(10, 999)]);
+    assert_eq!(index.longest_n_from(200, 2), vec![(202, 7), (209, 7)]);
+    assert_eq!(index.longest_n_from(300, 2), vec![]);
+}
