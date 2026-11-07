@@ -26,6 +26,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputState};
+use gpui_component::popover::Popover;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::tag::Tag;
 use gpui_component::{ActiveTheme as _, Icon, Selectable as _, Sizable as _, h_flex, v_flex};
@@ -82,6 +83,8 @@ pub struct PaneState<'a> {
     pub can_close: bool,
     pub find_input: &'a gpui::Entity<InputState>,
     pub find: &'a FocusFind,
+    /// Recent Find expressions of the Project, newest first.
+    pub find_history: Vec<String>,
     /// Search Highlight is on (the toggle's state).
     pub search_highlight: bool,
     /// Phrase colors are on (the Settings toggle): the Phrase chips show.
@@ -186,6 +189,7 @@ impl FocusPane {
                 state.phrase_colors,
                 &state.view,
                 state.mode == PaneMode::Window,
+                state.find_input.clone(),
                 "find-phrase",
             )
         };
@@ -199,6 +203,9 @@ impl FocusPane {
         let find_filter_on = state.find.find_filter;
         let v_highlight = state.view.clone();
         let search_highlight = state.search_highlight;
+        let v_keys = state.view.clone();
+        let history_button = (!state.find_history.is_empty())
+            .then(|| find_history_button(state.find_history.clone(), state.view.clone()));
         let find_box = h_flex()
             .gap_1()
             .items_center()
@@ -214,6 +221,23 @@ impl FocusPane {
                     .border_1()
                     .border_color(if find_error { cx.theme().danger } else { border })
                     .bg(bg)
+                    // ↑/↓ in an empty field step through the Recent Find
+                    // expressions; Escape goes back to what was typed.
+                    .capture_key_down(move |event, _window, cx| {
+                        let m = event.keystroke.modifiers;
+                        if m.platform || m.control || m.alt || m.shift {
+                            return;
+                        }
+                        let taken = v_keys.update(cx, |this, cx| match event.keystroke.key.as_str() {
+                            "up" => this.step_find_history(true, cx),
+                            "down" => this.step_find_history(false, cx),
+                            "escape" => this.leave_find_history(cx),
+                            _ => false,
+                        });
+                        if taken {
+                            cx.stop_propagation();
+                        }
+                    })
                     .child(Icon::new(IconName::Search).size_3().text_color(muted))
                     .child(
                         div()
@@ -230,6 +254,7 @@ impl FocusPane {
                             )
                             .children(find_over),
                     )
+                    .children(history_button)
                     .when(find_error, |this| this.child(Tag::danger().child("!"))),
             )
             .child(
@@ -349,6 +374,7 @@ impl FocusPane {
                     state.phrase_colors,
                     &state.view,
                     true,
+                    input.clone(),
                     "focus-search-phrase",
                 )
                 .unzip();
@@ -863,5 +889,60 @@ fn render_column_header(
         .text_xs()
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .child(row)
+        .into_any_element()
+}
+
+/// The clock button beside the Focus Find field listing the Recent Find
+/// expressions: click one to find it, × to forget it.
+fn find_history_button(items: Vec<String>, view: gpui::Entity<AppView>) -> gpui::AnyElement {
+    Popover::new("find-history")
+        .trigger(
+            Button::new("find-history-button")
+                .ghost()
+                .xsmall()
+                .icon(IconName::Clock)
+                .tooltip("Recent finds (↑ in an empty field)"),
+        )
+        .content(move |_, _window, cx| {
+            let muted = cx.theme().muted_foreground;
+            let mut list = v_flex().w(px(320.0)).gap_0p5().p_1().text_sm();
+            for (ix, item) in items.iter().enumerate() {
+                let (pick, remove) = (view.clone(), view.clone());
+                let (picked, removed) = (item.clone(), item.clone());
+                list = list.child(
+                    h_flex()
+                        .id(("find-history-item", ix))
+                        .px_2()
+                        .py_1()
+                        .gap_2()
+                        .items_center()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(cx.theme().secondary))
+                        .on_click(move |_, _window, cx| pick.update(cx, |this, cx| this.pick_find_history(&picked, cx)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .truncate()
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .child(item.clone()),
+                        )
+                        .child(
+                            Button::new(("find-history-remove", ix))
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::X)
+                                .text_color(muted)
+                                .tooltip("Forget this find")
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    remove.update(cx, |this, cx| this.remove_find_history(&removed, cx))
+                                }),
+                        ),
+                );
+            }
+            list
+        })
         .into_any_element()
 }

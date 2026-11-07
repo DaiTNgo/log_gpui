@@ -106,6 +106,7 @@ pub fn phrase_text_layers(
     text: &str,
     fills_of: impl Fn(&[&str]) -> Vec<PhraseFill>,
     on_menu: impl Fn(gpui::Point<gpui::Pixels>, String, &mut App) + Clone + 'static,
+    input: gpui::Entity<gpui_component::input::InputState>,
     _id: &'static str,
 ) -> Option<(AnyElement, AnyElement)> {
     let spans = crate::search_expr::phrase_spans(text);
@@ -132,7 +133,9 @@ pub fn phrase_text_layers(
     let rects = {
         let text = text.clone();
         let pills = pills.clone();
-        move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut gpui::Window| {
+        move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut gpui::Window, cx: &App| {
+            // The field scrolls sideways when the text is wider than it.
+            let scroll_x = input.read(cx).scroll_offset().x;
             let style = window.text_style();
             let size = style.font_size.to_pixels(window.rem_size());
             let run = gpui::TextRun {
@@ -146,7 +149,7 @@ pub fn phrase_text_layers(
             let line = window
                 .text_system()
                 .shape_line(text.clone().into(), size, &[run], None);
-            let left = bounds.origin.x + gpui_component::Size::Medium.input_px();
+            let left = bounds.origin.x + gpui_component::Size::Medium.input_px() + scroll_x;
             pills
                 .iter()
                 .map(|(range, key, fill)| {
@@ -167,25 +170,34 @@ pub fn phrase_text_layers(
     let under_rects = rects.clone();
     let under = gpui::canvas(
         |_, _, _| (),
-        move |bounds, _, window, _cx| {
-            for (rect, _, fill) in under_rects(bounds, window) {
-                window.paint_quad(
-                    gpui::fill(rect, fill)
-                        .corner_radii(PILL_RADIUS)
-                        .border_widths(px(1.0))
-                        .border_color(fill.opacity(2.0)),
-                );
-            }
+        move |bounds, _, window, cx| {
+            let pills = under_rects(bounds, window, cx);
+            // Pills scrolled out of the field are cut at its edge.
+            let mask = gpui::ContentMask { bounds: text_area(bounds) };
+            window.with_content_mask(Some(mask), |window| {
+                for (rect, _, fill) in pills {
+                    window.paint_quad(
+                        gpui::fill(rect, fill)
+                            .corner_radii(PILL_RADIUS)
+                            .border_widths(px(1.0))
+                            .border_color(fill.opacity(2.0)),
+                    );
+                }
+            });
         },
     )
     .size_full();
     let over = gpui::canvas(
         |_, _, _| (),
-        move |bounds, _, window, _cx| {
-            let hit = rects(bounds, window);
+        move |bounds, _, window, cx| {
+            let area = text_area(bounds);
+            let hit: Vec<_> = rects(bounds, window, cx).into_iter().filter(|(r, _, _)| r.intersects(&area)).collect();
             let on_menu = on_menu.clone();
             window.on_mouse_event(move |e: &MouseDownEvent, phase, _window, cx| {
                 if phase != gpui::DispatchPhase::Capture || e.button != MouseButton::Right {
+                    return;
+                }
+                if !area.contains(&e.position) {
                     return;
                 }
                 if let Some((_, key, _)) = hit.iter().find(|(r, _, _)| r.contains(&e.position)) {
@@ -206,6 +218,15 @@ pub fn phrase_text_layers(
             .into_any_element()
     };
     Some((host(under), host(over)))
+}
+
+/// The part of a field's layer where its text shows: past the left padding.
+fn text_area(bounds: gpui::Bounds<gpui::Pixels>) -> gpui::Bounds<gpui::Pixels> {
+    let pad = gpui_component::Size::Medium.input_px();
+    gpui::Bounds {
+        origin: gpui::point(bounds.origin.x + pad, bounds.origin.y),
+        size: gpui::size((bounds.size.width - pad * 2.0).max(px(0.0)), bounds.size.height),
+    }
 }
 
 /// A Phrase pill under the typed text: its height, and how far it extends past the word.
@@ -235,7 +256,8 @@ pub fn toolbar_search_layers(
     if !view.phrase_colors() {
         return None;
     }
-    let text = view.search_input.read(cx).value();
+    let input = view.search_input.clone();
+    let text = input.read(cx).value();
     let tone = if cx.theme().is_dark() {
         Tone::Dark
     } else {
@@ -245,6 +267,7 @@ pub fn toolbar_search_layers(
         &text,
         |keys| search_phrase_fills(keys, tone),
         menu_opener(cx.entity(), false),
+        input,
         "search-phrase",
     )
 }
@@ -258,6 +281,7 @@ pub fn focus_field_layers(
     phrase_colors: bool,
     view: &gpui::Entity<crate::app::AppView>,
     focus_window: bool,
+    input: gpui::Entity<gpui_component::input::InputState>,
     id: &'static str,
 ) -> Option<(AnyElement, AnyElement)> {
     if !phrase_colors {
@@ -270,6 +294,7 @@ pub fn focus_field_layers(
             None => search_phrase_fills(keys, tone),
         },
         menu_opener(view.clone(), focus_window),
+        input,
         id,
     )
 }

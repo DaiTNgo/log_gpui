@@ -98,6 +98,7 @@ impl AppView {
             can_close: self.focus.can_close(),
             find_input,
             find: self.focus.find(),
+            find_history: self.find_history(),
             search_highlight: self.workspace_state.show_search_highlight,
             phrase_colors: self.phrase_colors(),
             search_matcher: self.focus_pane_search_matcher(),

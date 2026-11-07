@@ -91,6 +91,9 @@ pub struct Project {
     /// Recent Search Expressions, newest first.
     #[serde(default)]
     pub search_history: crate::search_history::SearchHistory,
+    /// Recent Focus Find expressions, newest first.
+    #[serde(default)]
+    pub find_history: crate::search_history::SearchHistory,
 }
 
 impl Project {
@@ -108,6 +111,7 @@ impl Project {
             columns: Default::default(),
             format_choices: Default::default(),
             search_history: Default::default(),
+            find_history: Default::default(),
         }
     }
 

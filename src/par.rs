@@ -87,6 +87,30 @@ pub fn count_range(rows: std::ops::Range<usize>, keep: impl Fn(usize) -> bool + 
     })
 }
 
+/// The rows of `rows` satisfying `keep`, ascending, with no list of the rows
+/// to start from.
+pub fn filter_range(rows: std::ops::Range<usize>, keep: impl Fn(usize) -> bool + Sync) -> Vec<usize> {
+    if rows.len() < MIN_PARALLEL {
+        return rows.filter(|&i| keep(i)).collect();
+    }
+    let chunk = chunk_len(rows.len());
+    let keep = &keep;
+    thread::scope(|s| {
+        let parts: Vec<_> = rows
+            .clone()
+            .step_by(chunk)
+            .map(|start| {
+                s.spawn(move || (start..(start + chunk).min(rows.end)).filter(|&i| keep(i)).collect::<Vec<usize>>())
+            })
+            .collect();
+        let mut out = Vec::new();
+        for part in parts {
+            out.extend(part.join().expect("row scan panicked"));
+        }
+        out
+    })
+}
+
 /// How many rows a cancellable scan looks at between two looks at its flag.
 const CANCEL_CHECK_ROWS: usize = 4096;
 
