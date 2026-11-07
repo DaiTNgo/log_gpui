@@ -16,14 +16,14 @@ gpui-component = "*"
 gpui = { package = "gpui-pre", version = "*" }
 unicode-normalization = "0.1.26"
 
-russh = "=0.64.1"
+russh = "=0.65.1"
 russh-sftp = "=3.0.1"
-tokio = { version = "=1.53.3", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros", "fs"] }
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros", "fs"] }
 async-channel = "=2.5.0"
 keyring = "=4.2.0"
-zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
+zip = { version = "9.4.1", default-features = false, features = ["deflate"] }
 tar = "0.4.46"
-flate2 = "1.1.10"
+flate2 = "1.1.11"
 ruzstd = "=0.9.1"
 lzma-rs = "=0.3.0"
 bzip2 = "=0.6.1"
@@ -35,7 +35,7 @@ memchr = "2.8.3"
 parking_lot = "0.12.5"
 # The app's allocator: it gives the memory of a file let go back to the
 # system when asked (`release_freed_memory`), where macOS malloc keeps it.
-mimalloc = "0.1.48"
+mimalloc = "0.1.52"
 # mimalloc's own calls (`mi_collect`), in `extended`.
 libmimalloc-sys = { version = "0.1.49", features = ["extended"] }
 
@@ -44,7 +44,7 @@ tempfile = "3"
 # GPUI test harness (VisualTestContext); never in release builds.
 gpui = { package = "gpui-pre", version = "*", features = ["test-support"] }
 # The Line Index spike (`examples/index_probe.rs`).
-roaring = "0.11.5"
+roaring = "0.12.0"
 
 # GPUI is far too slow to scroll or type in when built without
 # optimization; dependencies are optimized even in dev builds (built once).

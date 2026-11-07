@@ -20,7 +20,7 @@ fn press(h: &mut Harness, keys: &str) {
     h.cx.run_until_parked();
 }
 
-fn record(h: &mut Harness, command: Command, keys: &str) {
+fn record(h: &mut Harness, command: Command, keys: &'static str) {
     h.view.update_in(&mut h.cx, |app, window, cx| app.start_recording_shortcut(command, window, cx));
     let stroke = gpui::Keystroke::parse(keys).unwrap();
     h.view.update(&mut h.cx, |app, cx| app.record_shortcut(&stroke, cx));
