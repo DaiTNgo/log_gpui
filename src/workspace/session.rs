@@ -41,8 +41,6 @@ pub struct SessionManifest {
     pub show_minimap: bool,
     #[serde(default = "crate::workspace::state::default_true")]
     pub show_histogram: bool,
-    #[serde(default = "crate::workspace::state::default_true")]
-    pub show_lanes: bool,
     #[serde(default = "crate::workspace::state::default_warm_tab_budget")]
     pub warm_tab_budget_mb: u32,
     #[serde(default = "crate::workspace::state::default_true")]
@@ -163,7 +161,6 @@ impl SessionManifest {
             text_zoom: ws.text_zoom,
             show_minimap: ws.show_minimap,
             show_histogram: ws.show_histogram,
-            show_lanes: ws.show_lanes,
             warm_tab_budget_mb: ws.warm_tab_budget_mb,
             phrase_colors: ws.phrase_colors,
             phrase_hues: ws.phrase_hues.clone(),
@@ -213,7 +210,6 @@ impl SessionManifest {
         ws.text_zoom = self.text_zoom;
         ws.show_minimap = self.show_minimap;
         ws.show_histogram = self.show_histogram;
-        ws.show_lanes = self.show_lanes;
         ws.warm_tab_budget_mb = self.warm_tab_budget_mb;
         ws.phrase_colors = self.phrase_colors;
         ws.phrase_hues = self.phrase_hues;
@@ -396,19 +392,40 @@ mod tests {
         ws.create_project("Payment Service", ProjectColorAccent::Blue);
         ws.show_minimap = false;
         ws.show_histogram = false;
-        ws.show_lanes = false;
         let json = SessionManifest::from_workspace(&ws).to_json().unwrap();
         let ws2 = SessionManifest::from_json(&json).unwrap().into_workspace();
-        assert!(!ws2.show_minimap && !ws2.show_histogram && !ws2.show_lanes);
+        assert!(!ws2.show_minimap && !ws2.show_histogram);
 
         // Saved before the Histogram button, with the minimap turned off in
         // Settings: the Minimap button stays off, the Histogram is on.
         let mut old: serde_json::Value = serde_json::from_str(&json).unwrap();
         old.as_object_mut().unwrap().remove("show_histogram");
-        old.as_object_mut().unwrap().remove("show_lanes");
         let ws3 = SessionManifest::from_json(&old.to_string()).unwrap().into_workspace();
         assert!(!ws3.show_minimap);
-        assert!(ws3.show_histogram && ws3.show_lanes);
+        assert!(ws3.show_histogram);
+    }
+
+    #[test]
+    fn a_session_saved_with_swimlanes_still_opens_and_forgets_them() {
+        let mut ws = WorkspaceState::new();
+        let id = ws.create_project("Payment Service", ProjectColorAccent::Blue).id.clone();
+        let project = ws.project_mut(&id).unwrap();
+        project.create_log_space("api", crate::workspace::log_space::LogSpaceKind::Static).unwrap();
+        let json = SessionManifest::from_workspace(&ws).to_json().unwrap();
+
+        // What the Swimlanes (openspec change `add-swimlane`) kept.
+        let mut old: serde_json::Value = serde_json::from_str(&json).unwrap();
+        old["show_lanes"] = serde_json::json!(false);
+        let space = &mut old["projects"][0]["log_spaces"][0];
+        space["lane_by"] = serde_json::json!({ "Column": "service" });
+        space["file_lane_by"] = serde_json::json!({ "f1": "None" });
+
+        let ws2 = SessionManifest::from_json(&old.to_string()).unwrap().into_workspace();
+        assert_eq!(ws2.project(&id).unwrap().log_spaces.len(), 1);
+        let saved = SessionManifest::from_workspace(&ws2).to_json().unwrap();
+        for key in ["show_lanes", "lane_by", "file_lane_by"] {
+            assert!(!saved.contains(key), "{key} is saved again");
+        }
     }
 
     #[test]
