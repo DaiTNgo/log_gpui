@@ -867,7 +867,7 @@ fn render_column_header(
         row = row.child(
             div()
                 .flex_shrink_0()
-                .w(layout.width(col))
+                .w(px(layout.width(col)))
                 .when(col.is_compact(), |d| d.px_1())
                 .when(!col.is_compact(), |d| d.px_2())
                 .truncate()

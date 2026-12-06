@@ -1,0 +1,49 @@
+[package]
+name = "log_core"
+version = "0.1.0"
+edition = "2024"
+
+# The log viewer's core: Line Index, parsers, Filter, Search, Highlight,
+# Remote, Live and the workspace state. It has no UI framework dependency
+# (no gpui, gpui-component, gpui-kit, nsh): CI checks the dependency tree of
+# this crate for them (scripts/check_core_deps.sh).
+
+[dependencies]
+chrono = { version = "*", features = ["serde"] }
+regex = "*"
+anyhow = "*"
+serde = { version = "*", features = ["derive"] }
+serde_json = "*"
+unicode-normalization = "0.1.26"
+# The text of a log line: inline up to 23 bytes, else a shared `Arc<str>`;
+# cheap to clone. Same representation as gpui's `SharedString`, which is a
+# newtype over it.
+smol_str = { version = "0.3", features = ["serde"] }
+
+russh = "=0.65.1"
+russh-sftp = "=3.0.1"
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros", "fs"] }
+async-channel = "=2.5.0"
+keyring = "=4.2.0"
+zip = { version = "9.4.1", default-features = false, features = ["deflate"] }
+tar = "0.4.46"
+flate2 = "1.1.11"
+ruzstd = "=0.9.1"
+lzma-rs = "=0.3.0"
+bzip2 = "=0.6.1"
+# Finding line breaks while indexing a file.
+memchr = "2.8.3"
+# The lock of a file's index: a view reads it while its rows are read
+# (`read_recursive`), which std's RwLock may deadlock on while Indexing
+# waits to write.
+parking_lot = "0.12.5"
+
+[dev-dependencies]
+tempfile = "3"
+
+[target.'cfg(unix)'.dependencies]
+# `getrlimit`: how many files the process may hold open.
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }

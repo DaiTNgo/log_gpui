@@ -1,5 +1,6 @@
 //! Logic: changing the Keymap from its Settings page, and saving it.
 
+use crate::keymap::ShortcutExt as _;
 use super::AppView;
 use crate::keymap::{AssignError, Command, Shortcut};
 use gpui::{Context, Keystroke, Window};

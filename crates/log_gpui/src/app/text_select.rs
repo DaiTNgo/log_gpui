@@ -91,7 +91,7 @@ impl AppView {
     /// `(horizontal, vertical)` each -1, 0 or 1.
     fn autoscroll_toward(&mut self, at: Point<Pixels>) {
         let b = self.canvas_bounds.get();
-        let dx = if at.x < b.origin.x + self.column_layout.sticky_partition_width() {
+        let dx = if at.x < b.origin.x + gpui::px(self.column_layout.sticky_partition_width()) {
             -1
         } else if at.x > b.origin.x + b.size.width {
             1
@@ -168,7 +168,7 @@ impl AppView {
         let entries = self.rows();
         // Only the rows the selection covers are read.
         let (start, end) = sel.ordered();
-        let rows: Vec<(usize, gpui::SharedString)> = (start.row..=end.row.min(self.view.len().saturating_sub(1)))
+        let rows: Vec<(usize, crate::Text)> = (start.row..=end.row.min(self.view.len().saturating_sub(1)))
             .filter_map(|pos| entries.get(pos).map(|e| (pos, e.raw_line.clone())))
             .collect();
         Some(sel.copy_text(rows.iter().map(|(pos, t)| (*pos, t.as_str()))))

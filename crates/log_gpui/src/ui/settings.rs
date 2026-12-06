@@ -3,6 +3,7 @@
 //! its name and what it does on the left and its control on the right.
 //! Opened from the title bar.
 
+use crate::keymap::ShortcutExt as _;
 use crate::app::AppView;
 use crate::density::Density;
 use gpui::{

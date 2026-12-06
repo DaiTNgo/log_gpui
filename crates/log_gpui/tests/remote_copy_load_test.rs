@@ -75,7 +75,7 @@ fn generations_come_oldest_first_with_a_break_and_numbers_from_their_files() {
     let mark = entries[3].break_before.as_ref().unwrap();
     assert_eq!(mark.kind, BreakKind::Rotated);
     assert_eq!(mark.label, "web1:/app/app.log rotated");
-    assert_eq!(copy.file().line(4).unwrap().as_ref(), "2026-10-19 10:00:11 INFO line 11");
+    assert_eq!(copy.file().line(4).unwrap().as_str(), "2026-10-19 10:00:11 INFO line 11");
     assert_eq!(copy.generation, 1);
     assert_eq!(copy.position_of(0, 1_500_002), Some(4));
     assert_eq!(copy.position_of(1, 3), Some(2));

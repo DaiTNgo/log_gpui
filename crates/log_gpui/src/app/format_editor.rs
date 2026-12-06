@@ -229,7 +229,7 @@ impl AppView {
         let preview = compiled.as_ref().ok().map(|format| {
             let rows = self.format_preview_rows();
             let entries = self.rows();
-            let shown: Vec<(usize, gpui::SharedString)> =
+            let shown: Vec<(usize, crate::Text)> =
                 rows.iter().filter_map(|&i| Some((i, entries.get(i)?.raw_line.clone()))).collect();
             let shown: Vec<(usize, &str)> = shown.iter().map(|(i, t)| (*i, t.as_str())).collect();
             // Read only as far as the first line the format does not match.

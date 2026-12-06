@@ -12,7 +12,7 @@ fn rich_session() -> TabSessionState {
     let mut s = TabSessionState::new();
     s.column_layout.pin(PinnableColumn::Timestamp);
     s.column_layout.pin(PinnableColumn::Module);
-    s.column_layout.set_width(PinnableColumn::Level, gpui::px(88.0));
+    s.column_layout.set_width(PinnableColumn::Level, 88.0);
     s
 }
 
@@ -103,7 +103,7 @@ fn test_manifest_round_trips_project_and_working_set() {
     assert!(matches!(tab.target, TabTarget::LogSpace { ref space_id } if space_id == &space.id));
     assert!(tab.session.column_layout.is_pinned(PinnableColumn::Timestamp));
     assert!(tab.session.column_layout.is_pinned(PinnableColumn::Module));
-    assert_eq!(tab.session.column_layout.width(PinnableColumn::Level).as_f32(), 88.0);
+    assert_eq!(tab.session.column_layout.width(PinnableColumn::Level), 88.0);
     assert_eq!(project.working_set.active_tab_index(), Some(0));
 }
 

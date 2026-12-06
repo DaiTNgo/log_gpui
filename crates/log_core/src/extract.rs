@@ -102,7 +102,7 @@ impl LineConfig {
 /// it can be read in the background.
 #[derive(Clone)]
 pub struct LineSnapshot {
-    raw: gpui::SharedString,
+    raw: crate::text::Text,
     spans: Spans,
     continuation: bool,
 }

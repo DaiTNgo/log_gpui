@@ -229,7 +229,7 @@ impl AppView {
                 }
                 target.everywhere = everywhere_of(target.mark.as_ref());
             } else if let Some((line, byte)) =
-                crate::raw_view::line_and_byte_in_rope(&text, cursor, section.lines.len())
+                crate::rope::line_and_byte_in_rope(&text, cursor, section.lines.len())
             {
                 let line_text = section.lines.get(line - 1).map(|t| t.to_string()).unwrap_or_default();
                 self.under_raw(file_id, line, &line_text, byte, &mut target);

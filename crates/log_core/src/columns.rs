@@ -78,5 +78,5 @@ pub fn coverage_label(covered: usize, total: usize) -> Option<String> {
 
 /// The tooltip of Coverage: "1,204 of 1,530 lines".
 pub fn coverage_tooltip(covered: usize, total: usize) -> String {
-    format!("{} of {} lines", crate::app::format_count(covered), crate::app::format_count(total))
+    format!("{} of {} lines", crate::count::format_count(covered), crate::count::format_count(total))
 }

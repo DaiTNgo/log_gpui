@@ -105,7 +105,7 @@ impl AppView {
         entries: &crate::view_data::BoundRows<'_>,
         sections: &[RawSection],
         row: FocusRow,
-    ) -> gpui::SharedString {
+    ) -> crate::Text {
         match row {
             FocusRow::Entry(ix) => entries.get(ix).map(|e| e.raw_line.clone()).unwrap_or_default(),
             FocusRow::Raw { section, line } => {
@@ -119,7 +119,7 @@ impl AppView {
         entries: crate::view_data::BoundRows<'a>,
         sections: &'a [RawSection],
         rows: &'a [FocusRow],
-    ) -> impl Iterator<Item = gpui::SharedString> + 'a {
+    ) -> impl Iterator<Item = crate::Text> + 'a {
         rows.iter().map(move |row| match *row {
             FocusRow::Entry(ix) => entries.get(ix).map(|e| e.raw_line.clone()).unwrap_or_default(),
             FocusRow::Raw { section, line } => {
@@ -264,7 +264,7 @@ impl AppView {
         let rows = self.view.bind(&self.parsed_files);
         let text = |row: &FocusRow| match *row {
             FocusRow::Entry(ix) => rows.get(ix).map(|e| e.raw_line.clone()).unwrap_or_default(),
-            FocusRow::Raw { .. } => gpui::SharedString::default(),
+            FocusRow::Raw { .. } => crate::Text::default(),
         };
         let mut longest_len = match self.focus_rows.get(self.focus_longest) {
             Some(row) if first_new > 0 => text(row).len(),
@@ -277,7 +277,7 @@ impl AppView {
                 longest_pos = first_new + i;
             }
         }
-        let texts: Vec<gpui::SharedString> = new_rows.iter().map(text).collect();
+        let texts: Vec<crate::Text> = new_rows.iter().map(text).collect();
         drop(rows);
         self.focus.find_mut().extend_hits(texts.iter().map(|t| t.as_str()), first_new);
         self.focus_longest = longest_pos;
@@ -856,7 +856,7 @@ impl AppView {
     pub fn pane_selected_text(&self) -> Option<String> {
         let sel = self.pane_selection.filter(|s| !s.is_empty())?;
         let sections = self.sections_if_raw();
-        let texts: Vec<gpui::SharedString> =
+        let texts: Vec<crate::Text> =
             Self::focus_row_texts(self.view.bind(&self.parsed_files), &sections, &self.focus_rows).collect();
         Some(sel.copy_text(texts.iter().map(|t| t.as_str()).enumerate()))
     }

@@ -453,10 +453,10 @@ impl IndexedFile {
 
     /// The text of every line, read from the file now: nothing keeps it
     /// (empty when the file no longer has them).
-    pub fn all_lines(&self) -> Arc<Vec<gpui::SharedString>> {
+    pub fn all_lines(&self) -> Arc<Vec<crate::text::Text>> {
         let data = self.indexed.data.read_recursive();
         let lines = super::read_lines(&*self.source, &data.file.lines, 0..data.file.len()).unwrap_or_default();
-        Arc::new(lines.into_iter().map(gpui::SharedString::from).collect())
+        Arc::new(lines.into_iter().map(crate::text::Text::from).collect())
     }
 
     /// The length in bytes of line `n`, line break included, from the Line
@@ -466,7 +466,7 @@ impl IndexedFile {
     }
 
     /// The text of line `n`, through the cache of the rows last read.
-    pub fn line(&self, n: usize) -> Option<gpui::SharedString> {
+    pub fn line(&self, n: usize) -> Option<crate::text::Text> {
         self.entry(n).map(|e| e.raw_line.clone())
     }
 

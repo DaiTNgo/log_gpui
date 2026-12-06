@@ -1,5 +1,6 @@
 //! Logic: density, columns, sidebar and drawer state.
 
+use crate::theme::AppThemeExt as _;
 use super::AppView;
 use crate::density::Density;
 use gpui::{
@@ -268,12 +269,12 @@ impl AppView {
         start_x: gpui::Pixels,
         cx: &mut Context<Self>,
     ) {
-        self.column_layout.start_resizing(col, start_x);
+        self.column_layout.start_resizing(col, f32::from(start_x));
         cx.notify();
     }
 
     pub fn update_column_resize(&mut self, current_x: gpui::Pixels, cx: &mut Context<Self>) {
-        self.column_layout.update_resizing(current_x);
+        self.column_layout.update_resizing(f32::from(current_x));
         cx.notify();
     }
 

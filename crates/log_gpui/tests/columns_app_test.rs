@@ -92,11 +92,11 @@ fn field_columns_pin_in_view_order_and_auto_fit(cx: &mut TestAppContext) {
     assert_eq!(pinned, vec![PinnableColumn::Level, field("user")]);
 
     h.view.update(&mut h.cx, |app, cx| {
-        app.column_layout.set_width(field("user"), gpui::px(300.0));
+        app.column_layout.set_width(field("user"), 300.0);
         app.auto_fit_column(field("user"), cx);
     });
     let (width, density) = h.view.read_with(&h.cx, |app, _| (app.column_layout.width(field("user")), app.density));
-    let fitted = log_gpui::column::compute_column_width(field("user"), "svc-billing".len(), density.font_size(), gpui::px(48.0));
+    let fitted = log_gpui::column::compute_column_width(field("user"), "svc-billing".len(), density.font_size(), 48.0);
     assert_eq!(width, fitted);
 }
 

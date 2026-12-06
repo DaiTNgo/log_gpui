@@ -1,5 +1,5 @@
 use crate::marker::TextMarker;
-use gpui::SharedString;
+use crate::text::Text;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -316,10 +316,10 @@ impl Stream {
 /// The texts of an entry that does not have them in its line.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct OwnTexts {
-    time_str: SharedString,
-    tag: SharedString,
-    level_text: SharedString,
-    payload: SharedString,
+    time_str: Text,
+    tag: Text,
+    level_text: Text,
+    payload: Text,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -351,7 +351,7 @@ pub struct LogEntry {
     pub parent: Option<usize>,
     /// Raw unparsed line content: the one copy of the line's text. The time,
     /// level text, tag and payload are read from it by `spans`.
-    pub raw_line: SharedString,
+    pub raw_line: Text,
     /// Texts that are not stretches of `raw_line`: only entries made by hand
     /// (`LogEntry::new`, a setter) have them; a parsed entry reads its texts
     /// from `raw_line` and has none.
@@ -408,7 +408,7 @@ impl LogEntry {
             own: Some(std::sync::Arc::new(OwnTexts {
                 time_str: time_str.into(),
                 tag: tag.into(),
-                level_text: if level == LogLevel::Unknown { SharedString::default() } else { level.as_str().into() },
+                level_text: if level == LogLevel::Unknown { Text::default() } else { level.as_str().into() },
                 payload: payload.into(),
             })),
             markers: Vec::new(),
@@ -520,7 +520,7 @@ impl LogEntry {
     }
 
     /// The same, with the line's text already in the shared form.
-    pub fn from_event_text(event: &crate::parser::event::LogEvent, raw_line: SharedString) -> Self {
+    pub fn from_event_text(event: &crate::parser::event::LogEvent, raw_line: Text) -> Self {
         let field = |name: &str| event.get_field(name).and_then(|v| v.as_str());
         let level_text = event.span_text("level").or_else(|| field("level")).unwrap_or("");
         let level = match LogLevel::from_token(level_text) {

@@ -8,51 +8,12 @@
 //! shapes the line as it is drawn, and column fitting uses the advance measured
 //! from the font.
 
-use std::sync::atomic::{AtomicU32, Ordering};
-
 use gpui::{App, FontWeight, Hsla, TextRun, Window, px};
 use gpui_component::ActiveTheme as _;
 
 use crate::column::PinnableColumn;
-
-/// Used until measured (and in tests): the advance of Menlo / SF Mono.
-const DEFAULT_RATIO: f32 = 0.6;
-
-/// Advance of one character as a fraction of the font size, as `f32` bits.
-static CHAR_RATIO: AtomicU32 = AtomicU32::new(DEFAULT_RATIO.to_bits());
-
-/// Width in pixels of one character at `font_size`, for fitting a column to a
-/// number of characters.
-pub fn char_width(font_size: f32) -> f32 {
-    f32::from_bits(CHAR_RATIO.load(Ordering::Relaxed)) * font_size
-}
-
-/// Font size of the Column Header labels (`text_xs`: 0.75rem at 16px).
-pub const HEADER_FONT_SIZE: f32 = 12.0;
-
-/// Used until measured (and in tests): uppercase semibold UI text runs wider
-/// than a monospace character.
-const DEFAULT_HEADER_RATIO: f32 = 0.72;
-
-/// Width of each Column Header label as a fraction of the font size, as
-/// `f32` bits, indexed like `PinnableColumn::ALL`. Zero until measured.
-static HEADER_RATIOS: [AtomicU32; PinnableColumn::ALL.len()] =
-    [const { AtomicU32::new(0) }; PinnableColumn::ALL.len()];
-
-/// Width in pixels of the label of `col`'s Column Header.
-pub fn header_label_width(col: PinnableColumn) -> f32 {
-    let measured = col
-        .fixed_index()
-        .map_or(0.0, |i| f32::from_bits(HEADER_RATIOS[i].load(Ordering::Relaxed)));
-    let ratio = if measured > 0.0 { measured } else { col.title_chars() as f32 * DEFAULT_HEADER_RATIO };
-    ratio * HEADER_FONT_SIZE
-}
-
-/// Width in pixels of any Column Header text (a column name),
-/// estimated from its length.
-pub fn header_text_width(text: &str) -> f32 {
-    text.chars().count() as f32 * DEFAULT_HEADER_RATIO * HEADER_FONT_SIZE
-}
+use log_core::text_metrics::{DEFAULT_RATIO, set_char_ratio, set_header_ratio};
+pub use log_core::text_metrics::{HEADER_FONT_SIZE, char_width, header_label_width, header_text_width};
 
 /// Measure the theme's monospace font and the Column Header labels. Call
 /// after the theme is set.
@@ -68,7 +29,7 @@ pub fn measure(cx: &App) {
             .sum();
         if let Some(ratio) = width.map(|w| w / 100.0).filter(|r| r.is_finite() && *r > 0.0) {
             if let Some(i) = col.fixed_index() {
-                HEADER_RATIOS[i].store(ratio.to_bits(), Ordering::Relaxed);
+                set_header_ratio(i, ratio);
             }
         }
     }
@@ -80,7 +41,7 @@ pub fn measure(cx: &App) {
         .ok()
         .filter(|r| r.is_finite() && *r > 0.0)
         .unwrap_or(DEFAULT_RATIO);
-    CHAR_RATIO.store(ratio.to_bits(), Ordering::Relaxed);
+    set_char_ratio(ratio);
 }
 
 /// The byte offset in `text` of the character boundary nearest `x` pixels

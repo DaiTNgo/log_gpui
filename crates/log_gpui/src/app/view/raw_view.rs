@@ -217,7 +217,7 @@ impl AppView {
                                     div()
                                         .pl(px(TEXT_PAD))
                                         .whitespace_nowrap()
-                                        .child(gpui::StyledText::new(text).with_highlights(highlights)),
+                                        .child(gpui::StyledText::new(gpui::SharedString::from(text.as_str())).with_highlights(highlights)),
                                 )
                                 .into_any_element()
                         }

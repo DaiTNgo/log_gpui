@@ -1,5 +1,6 @@
 //! Logic: keyboard shortcut handling.
 
+use crate::keymap::ShortcutExt as _;
 use super::AppView;
 use gpui::{
     Context, KeyDownEvent,

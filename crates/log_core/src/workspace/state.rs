@@ -386,7 +386,7 @@ fn default_drawer_width() -> f32 {
 }
 
 pub fn default_warm_tab_budget() -> u32 {
-    crate::app::warm::DEFAULT_WARM_TAB_BUDGET_MB
+    crate::warm::DEFAULT_WARM_TAB_BUDGET_MB
 }
 
 pub fn default_true() -> bool {

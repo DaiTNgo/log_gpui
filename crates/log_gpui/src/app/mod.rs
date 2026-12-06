@@ -24,7 +24,7 @@ pub use shortcuts::shortcut_label;
 pub mod live;
 pub mod live_more;
 pub mod loading;
-pub mod warm;
+pub use log_core::warm;
 pub mod open_in_full;
 mod marking;
 pub mod text_paint;
@@ -52,6 +52,7 @@ mod view;
 mod view_settings;
 mod workspace_items;
 
+use crate::theme::AppThemeExt as _;
 use crate::column::ColumnLayoutState;
 use crate::filter::FilterState;
 use crate::filter_index::FilterIndex;

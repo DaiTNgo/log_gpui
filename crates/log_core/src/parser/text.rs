@@ -880,7 +880,7 @@ impl SchemaBuilder {
 }
 /// What reading a stored line again needs: its line number, Generation and
 /// text. Copied cheaply out of the cache so it can be read in the background.
-pub type StoredLine = (usize, u32, gpui::SharedString);
+pub type StoredLine = (usize, u32, crate::text::Text);
 
 pub fn stored_lines(entries: &[LogEntry]) -> Vec<StoredLine> {
     entries.iter().map(|e| (e.index, e.generation, e.raw_line.clone())).collect()

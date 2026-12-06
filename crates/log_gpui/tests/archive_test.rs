@@ -341,9 +341,9 @@ fn an_archive_reads_as_reading_until_it_is_listed() {
 fn zstd_xz_and_bzip2_files_are_one_entry_each() {
     let d = dir();
     for (name, kind, bytes) in [
-        ("app.log.1.zst", ArchiveKind::Zstd, include_bytes!("../src/remote/testdata/t.zst").as_slice()),
-        ("app.log.2.xz", ArchiveKind::Xz, include_bytes!("../src/remote/testdata/t.xz").as_slice()),
-        ("app.log.3.bz2", ArchiveKind::Bzip2, include_bytes!("../src/remote/testdata/t.bz2").as_slice()),
+        ("app.log.1.zst", ArchiveKind::Zstd, include_bytes!("../../log_core/src/remote/testdata/t.zst").as_slice()),
+        ("app.log.2.xz", ArchiveKind::Xz, include_bytes!("../../log_core/src/remote/testdata/t.xz").as_slice()),
+        ("app.log.3.bz2", ArchiveKind::Bzip2, include_bytes!("../../log_core/src/remote/testdata/t.bz2").as_slice()),
     ] {
         let path = d.path().join(name);
         std::fs::write(&path, bytes).unwrap();

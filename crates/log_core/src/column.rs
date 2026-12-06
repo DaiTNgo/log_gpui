@@ -1,26 +1,24 @@
 use crate::model::{FieldKey, LogEntry};
 use crate::density::TextScale;
-use gpui::{px, Pixels};
-use gpui_kit::assets::IconName;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 
-pub const DEFAULT_GUTTER_WIDTH: Pixels = px(88.0);
-pub const DEFAULT_TIMESTAMP_WIDTH: Pixels = px(120.0);
-pub const DEFAULT_LEVEL_WIDTH: Pixels = px(68.0);
-pub const DEFAULT_MODULE_WIDTH: Pixels = px(100.0);
-pub const DEFAULT_SOURCE_WIDTH: Pixels = px(120.0);
-pub const DEFAULT_LOG_NAME_WIDTH: Pixels = px(120.0);
-pub const DEFAULT_STREAM_WIDTH: Pixels = px(72.0);
-pub const DEFAULT_FIELD_WIDTH: Pixels = px(120.0);
+pub const DEFAULT_GUTTER_WIDTH: f32 = 88.0;
+pub const DEFAULT_TIMESTAMP_WIDTH: f32 = 120.0;
+pub const DEFAULT_LEVEL_WIDTH: f32 = 68.0;
+pub const DEFAULT_MODULE_WIDTH: f32 = 100.0;
+pub const DEFAULT_SOURCE_WIDTH: f32 = 120.0;
+pub const DEFAULT_LOG_NAME_WIDTH: f32 = 120.0;
+pub const DEFAULT_STREAM_WIDTH: f32 = 72.0;
+pub const DEFAULT_FIELD_WIDTH: f32 = 120.0;
 
-pub const MIN_TIMESTAMP_WIDTH: Pixels = px(48.0);
-pub const MIN_LEVEL_WIDTH: Pixels = px(36.0);
-pub const MIN_MODULE_WIDTH: Pixels = px(48.0);
-pub const MIN_SOURCE_WIDTH: Pixels = px(48.0);
-pub const MIN_LOG_NAME_WIDTH: Pixels = px(48.0);
-pub const MIN_STREAM_WIDTH: Pixels = px(48.0);
-pub const MIN_FIELD_WIDTH: Pixels = px(48.0);
+pub const MIN_TIMESTAMP_WIDTH: f32 = 48.0;
+pub const MIN_LEVEL_WIDTH: f32 = 36.0;
+pub const MIN_MODULE_WIDTH: f32 = 48.0;
+pub const MIN_SOURCE_WIDTH: f32 = 48.0;
+pub const MIN_LOG_NAME_WIDTH: f32 = 48.0;
+pub const MIN_STREAM_WIDTH: f32 = 48.0;
+pub const MIN_FIELD_WIDTH: f32 = 48.0;
 
 /// A column of the Parsed View other than the Gutter and MESSAGE. Saved as
 /// its name (`Level`, `field:user`) so it can key a map in a session file.
@@ -102,8 +100,8 @@ impl PinnableColumn {
     }
 
     /// A short id to tell the elements of one column from another's.
-    pub fn element_name(self, prefix: &str) -> gpui::SharedString {
-        format!("{prefix}-{}", self.save_name()).into()
+    pub fn element_name(self, prefix: &str) -> String {
+        format!("{prefix}-{}", self.save_name())
     }
 }
 
@@ -182,6 +180,13 @@ impl PinnableColumn {
     }
 }
 
+/// The icons the core names; a UI picks the glyph for each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Icon {
+    Pin,
+    PinOff,
+}
+
 /// Pin Toggle interaction states defined in CONTEXT.md and Issue 03.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PinToggleState {
@@ -191,18 +196,18 @@ pub enum PinToggleState {
     UnpinnedHover,
     /// Persistently visible with accent emphasis (`text_accent`).
     PinnedActive,
-    /// Displays an unpin release affordance (`IconName::PinOff`).
+    /// Displays an unpin release affordance (`Icon::PinOff`).
     PinnedHover,
 }
 
 impl PinToggleState {
     #[inline]
-    pub fn icon(self) -> Option<IconName> {
+    pub fn icon(self) -> Option<Icon> {
         match self {
             PinToggleState::UnpinnedIdle => None,
-            PinToggleState::UnpinnedHover => Some(IconName::Pin),
-            PinToggleState::PinnedActive => Some(IconName::Pin),
-            PinToggleState::PinnedHover => Some(IconName::PinOff),
+            PinToggleState::UnpinnedHover => Some(Icon::Pin),
+            PinToggleState::PinnedActive => Some(Icon::Pin),
+            PinToggleState::PinnedHover => Some(Icon::PinOff),
         }
     }
 
@@ -323,9 +328,9 @@ pub fn compute_column_width(
     col: PinnableColumn,
     max_chars: usize,
     font_size: f32,
-    min_width: Pixels,
-) -> Pixels {
-    let char_width = crate::ui::mono::char_width(font_size);
+    min_width: f32,
+) -> f32 {
+    let char_width = crate::text_metrics::char_width(font_size);
     let padding = match col {
         PinnableColumn::Timestamp => 16.0,
         PinnableColumn::Level => 24.0,
@@ -336,7 +341,7 @@ pub fn compute_column_width(
         PinnableColumn::Field(_) => 16.0,
     };
     let content_width = (max_chars as f32) * char_width + padding;
-    px(content_width.max(header_width(col))).max(min_width)
+    content_width.max(header_width(col)).max(min_width)
 }
 
 /// The narrowest a column shows its whole Column Header label: the label,
@@ -345,13 +350,13 @@ pub fn compute_column_width(
 #[inline]
 pub fn header_width(col: PinnableColumn) -> f32 {
     let side_padding = if col.is_compact() { 8.0 } else { 16.0 };
-    crate::ui::mono::header_label_width(col) + side_padding + 2.0 + coverage_room(col)
+    crate::text_metrics::header_label_width(col) + side_padding + 2.0 + coverage_room(col)
 }
 
 /// Room a Field Column's header keeps for its Coverage (`99%`) and the Pin
 /// Toggle beside it.
 fn coverage_room(col: PinnableColumn) -> f32 {
-    if col.is_field() { crate::ui::mono::header_text_width("99%") + 22.0 } else { 0.0 }
+    if col.is_field() { crate::text_metrics::header_text_width("99%") + 22.0 } else { 0.0 }
 }
 
 /// Which columns the Focus Pane lays out, apart from the Canvas's.
@@ -377,14 +382,14 @@ fn default_fitted_font() -> f32 {
 pub struct ColumnLayoutState {
     pub pinned_columns: BTreeSet<PinnableColumn>,
     pub ordered_pinned: Vec<PinnableColumn>,
-    pub widths: HashMap<PinnableColumn, Pixels>,
-    pub min_widths: HashMap<PinnableColumn, Pixels>,
+    pub widths: HashMap<PinnableColumn, f32>,
+    pub min_widths: HashMap<PinnableColumn, f32>,
     pub max_chars: FieldMaxChars,
     /// The text size `widths` were laid out for: a column with nothing
     /// measured yet keeps its width in proportion when the size changes.
     #[serde(default = "default_fitted_font")]
     pub fitted_font: f32,
-    pub gutter_width: Pixels,
+    pub gutter_width: f32,
     /// Whether the Source Column is shown (a pinned Source Column that is
     /// hidden keeps its pin and is simply not laid out).
     #[serde(default)]
@@ -408,8 +413,8 @@ pub struct ColumnLayoutState {
     /// fields above are not read for it.
     #[serde(default)]
     pub pane: PaneColumns,
-    pub is_resizing: Option<(PinnableColumn, Pixels)>,
-    pub resize_start_x: Option<Pixels>,
+    pub is_resizing: Option<(PinnableColumn, f32)>,
+    pub resize_start_x: Option<f32>,
     pub hovered_header: Option<PinnableColumn>,
     pub hovered_toggle: Option<PinnableColumn>,
 }
@@ -466,7 +471,7 @@ impl ColumnLayoutState {
     }
 
     #[inline]
-    pub fn gutter_width(&self) -> Pixels {
+    pub fn gutter_width(&self) -> f32 {
         self.gutter_width
     }
 
@@ -651,7 +656,7 @@ impl ColumnLayoutState {
 
     /// Read-only access to all column widths keyed by column.
     #[inline]
-    pub fn widths(&self) -> &HashMap<PinnableColumn, Pixels> {
+    pub fn widths(&self) -> &HashMap<PinnableColumn, f32> {
         &self.widths
     }
 
@@ -676,7 +681,7 @@ impl ColumnLayoutState {
 
     /// Sum of the widths of all currently pinned columns.
     #[inline]
-    pub fn pinned_width(&self) -> Pixels {
+    pub fn pinned_width(&self) -> f32 {
         self.pinned_columns()
             .iter()
             .map(|col| self.width(*col))
@@ -685,24 +690,24 @@ impl ColumnLayoutState {
 
     /// Total width of the anchored section (Gutter + all pinned columns).
     #[inline]
-    pub fn sticky_partition_width(&self) -> Pixels {
+    pub fn sticky_partition_width(&self) -> f32 {
         self.gutter_width + self.pinned_width()
     }
     /// Whether the partition divider's elevation shadow is active (scroll_x > 0).
     #[inline]
-    pub fn is_partition_divider_active(scroll_x: Pixels) -> bool {
-        scroll_x > px(0.0)
+    pub fn is_partition_divider_active(scroll_x: f32) -> bool {
+        scroll_x > 0.0
     }
 
     /// Position of the vertical Partition Divider at the right boundary of the sticky partition.
     #[inline]
-    pub fn partition_divider_offset(&self) -> Pixels {
+    pub fn partition_divider_offset(&self) -> f32 {
         self.sticky_partition_width()
     }
 
     /// Natural schema position of a column at scroll_x = 0.
     #[inline]
-    pub fn natural_column_left(&self, col: PinnableColumn) -> Pixels {
+    pub fn natural_column_left(&self, col: PinnableColumn) -> f32 {
         let mut left = self.gutter_width;
         for earlier in self.columns() {
             if earlier == col {
@@ -715,12 +720,12 @@ impl ColumnLayoutState {
 
     /// Natural schema position of the MESSAGE column at scroll_x = 0.
     #[inline]
-    pub fn natural_message_left(&self) -> Pixels {
-        self.columns().into_iter().map(|c| self.width(c)).sum::<Pixels>() + self.gutter_width
+    pub fn natural_message_left(&self) -> f32 {
+        self.columns().into_iter().map(|c| self.width(c)).sum::<f32>() + self.gutter_width
     }
 
     /// Target anchored position of a column when sticky. Returns None if not pinned.
-    pub fn sticky_column_left(&self, col: PinnableColumn) -> Option<Pixels> {
+    pub fn sticky_column_left(&self, col: PinnableColumn) -> Option<f32> {
         if !self.is_pinned(col) {
             return None;
         }
@@ -737,7 +742,7 @@ impl ColumnLayoutState {
     /// Computes the net screen position for a column, implementing true sticky positioning:
     /// (natural_left - scroll_x).max(sticky_target).
     #[inline]
-    pub fn column_screen_position(&self, col: PinnableColumn, scroll_x: Pixels) -> Pixels {
+    pub fn column_screen_position(&self, col: PinnableColumn, scroll_x: f32) -> f32 {
         let natural = self.natural_column_left(col);
         if let Some(sticky_target) = self.sticky_column_left(col) {
             (natural - scroll_x).max(sticky_target)
@@ -748,7 +753,7 @@ impl ColumnLayoutState {
 
     /// Computes the net screen position for the MESSAGE column given horizontal scroll offset.
     #[inline]
-    pub fn message_screen_position(&self, scroll_x: Pixels) -> Pixels {
+    pub fn message_screen_position(&self, scroll_x: f32) -> f32 {
         self.natural_message_left() - scroll_x
     }
 
@@ -799,7 +804,7 @@ impl ColumnLayoutState {
     }
 
     #[inline]
-    pub fn width(&self, col: PinnableColumn) -> Pixels {
+    pub fn width(&self, col: PinnableColumn) -> f32 {
         self.widths.get(&col).copied().unwrap_or(match col {
             PinnableColumn::Timestamp => DEFAULT_TIMESTAMP_WIDTH,
             PinnableColumn::Level => DEFAULT_LEVEL_WIDTH,
@@ -812,7 +817,7 @@ impl ColumnLayoutState {
     }
 
     #[inline]
-    pub fn min_width(&self, col: PinnableColumn) -> Pixels {
+    pub fn min_width(&self, col: PinnableColumn) -> f32 {
         self.min_widths.get(&col).copied().unwrap_or(match col {
             PinnableColumn::Timestamp => MIN_TIMESTAMP_WIDTH,
             PinnableColumn::Level => MIN_LEVEL_WIDTH,
@@ -826,7 +831,7 @@ impl ColumnLayoutState {
 
     /// Sets manual column width with safety floor clamping.
     #[inline]
-    pub fn set_width(&mut self, col: PinnableColumn, width: Pixels) {
+    pub fn set_width(&mut self, col: PinnableColumn, width: f32) {
         let floor = self.min_width(col);
         self.widths.insert(col, width.max(floor));
     }
@@ -836,13 +841,13 @@ impl ColumnLayoutState {
         matches!(self.is_resizing, Some((c, _)) if c == col)
     }
 
-    pub fn start_resizing(&mut self, col: PinnableColumn, start_x: Pixels) {
+    pub fn start_resizing(&mut self, col: PinnableColumn, start_x: f32) {
         let initial_width = self.width(col);
         self.is_resizing = Some((col, initial_width));
         self.resize_start_x = Some(start_x);
     }
 
-    pub fn update_resizing(&mut self, current_x: Pixels) {
+    pub fn update_resizing(&mut self, current_x: f32) {
         if let (Some((col, initial_width)), Some(start_x)) = (self.is_resizing, self.resize_start_x) {
             let delta = current_x - start_x;
             let new_width = initial_width + delta;
@@ -900,20 +905,20 @@ impl ColumnLayoutState {
     /// Computes the sticky offset needed for the Gutter inside a horizontally scrolled row
     /// so that the Gutter stays stationary at screen coordinate x = 0.
     #[inline]
-    pub fn gutter_sticky_offset(&self, scroll_x: Pixels) -> Pixels {
+    pub fn gutter_sticky_offset(&self, scroll_x: f32) -> f32 {
         scroll_x
     }
 
     /// Computes the net screen position of the Gutter given horizontal scroll offset.
     /// Invariant: (-scroll_x) + gutter_sticky_offset(scroll_x) == 0.0
     #[inline]
-    pub fn screen_gutter_offset(&self, scroll_x: Pixels) -> Pixels {
+    pub fn screen_gutter_offset(&self, scroll_x: f32) -> f32 {
         -scroll_x + self.gutter_sticky_offset(scroll_x)
     }
 
     /// Computes the horizontal shift applied to unpinned columns and payload content.
     #[inline]
-    pub fn columns_scroll_offset(&self, scroll_x: Pixels) -> Pixels {
+    pub fn columns_scroll_offset(&self, scroll_x: f32) -> f32 {
         -scroll_x
     }
 }

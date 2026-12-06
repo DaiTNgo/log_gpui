@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/log_gpui"]
+members = ["crates/log_core", "crates/log_gpui"]
 
 # GPUI is far too slow to scroll or type in when built without
 # optimization; dependencies are optimized even in dev builds (built once).

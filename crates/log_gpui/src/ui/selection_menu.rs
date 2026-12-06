@@ -3,6 +3,7 @@
 //! everywhere" as rows of colors; the color bar; Show only / Hide; a rule
 //! from the cell; and removing the Marker or Text Highlight under the pointer.
 
+use crate::keymap::ShortcutExt as _;
 use crate::app::AppView;
 use crate::app::color::short_text;
 use crate::app::selection_menu::{CellValue, MenuSource, SelectionTarget};

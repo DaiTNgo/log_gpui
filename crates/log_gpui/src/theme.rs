@@ -1,32 +1,19 @@
-//! The color themes the app offers. Each one is a gpui-component mode plus an
-//! optional lift of the dark palette; the choice is an app setting.
+//! How the gpui app draws the color themes `log_core::theme` names: each one
+//! is a gpui-component mode plus an optional lift of the dark palette.
 
 use gpui::{App, Hsla};
 use gpui_component::{theme::ThemeMode, Theme};
-use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum AppTheme {
-    #[default]
-    Dark,
-    /// The dark theme with lighter surfaces, borders and text.
-    DarkBright,
-    Light,
+pub use log_core::theme::AppTheme;
+
+/// What the gpui app does with an `AppTheme`.
+pub trait AppThemeExt {
+    /// Switch the whole app to this theme.
+    fn apply(self, cx: &mut App);
 }
 
-impl AppTheme {
-    pub const ALL: [AppTheme; 3] = [AppTheme::Dark, AppTheme::DarkBright, AppTheme::Light];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            AppTheme::Dark => "Dark",
-            AppTheme::DarkBright => "Dark Bright",
-            AppTheme::Light => "Light",
-        }
-    }
-
-    /// Switch the whole app to this theme.
-    pub fn apply(self, cx: &mut App) {
+impl AppThemeExt for AppTheme {
+    fn apply(self, cx: &mut App) {
         let mode = if self == AppTheme::Light { ThemeMode::Light } else { ThemeMode::Dark };
         Theme::change(mode, None, cx);
         if self == AppTheme::DarkBright {

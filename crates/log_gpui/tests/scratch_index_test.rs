@@ -54,6 +54,6 @@ fn a_scratch_file_is_indexed_and_an_edit_indexes_it_again(cx: &mut TestAppContex
     h.view.read_with(&h.cx, |app, _| {
         assert_eq!(app.view.len(), 4);
         assert!(app.parsed_files[&file_id].indexed.is_some());
-        assert_eq!(app.rows().get(2).unwrap().raw_line.as_ref(), "2026-10-20 10:00:02 WARN b second");
+        assert_eq!(app.rows().get(2).unwrap().raw_line.as_str(), "2026-10-20 10:00:02 WARN b second");
     });
 }

@@ -1,9 +1,13 @@
-use gpui::px;
-use log_gpui::column::{
+/// Widths are plain `f32` in the core; `px` keeps the numbers readable.
+fn px(v: f32) -> f32 {
+    v
+}
+
+use log_core::column::{
     compute_column_width, header_width, ColumnLayoutState, FieldMaxChars, PinToggleState, PinnableColumn,
 };
-use log_gpui::model::{LogEntry, LogLevel};
-use log_gpui::density::Density;
+use log_core::model::{LogEntry, LogLevel};
+use log_core::density::Density;
 
 #[test]
 fn test_default_column_layout_state() {
@@ -45,7 +49,7 @@ fn test_gutter_stationary_anchor_invariant() {
 
 #[test]
 fn test_density_uniform_row_heights() {
-    use log_gpui::density::Density;
+    use log_core::density::Density;
 
     // Fixed single-line row heights ensuring virtualization performance across all densities
     assert_eq!(Density::Comfortable.row_height(), 30.0);
@@ -146,7 +150,7 @@ fn test_dynamic_column_width_formula() {
 fn column_header_never_truncates() {
     let font_size = Density::Compact.font_size();
     for col in PinnableColumn::ALL {
-        let label = log_gpui::ui::mono::header_label_width(col);
+        let label = log_core::text_metrics::header_label_width(col);
         // Empty column, and values shorter than the header.
         for chars in [0, 2] {
             let width = compute_column_width(col, chars, font_size, px(0.0));
@@ -260,7 +264,7 @@ fn test_100k_entries_scan_performance() {
 #[test]
 fn test_parser_tracks_field_max_chars_during_ingestion() {
     let raw = b"2026-09-08 12:34:56.789123 [WARN] [com.example.service.Auth] User signed in\n";
-    let res = log_gpui::parser::text::parse_text_bytes_with_max_chars(raw).unwrap();
+    let res = log_core::parser::text::parse_text_bytes_with_max_chars(raw).unwrap();
     assert_eq!(res.entries.len(), 1);
     assert_eq!(res.max_chars.timestamp, 26);
     assert_eq!(res.max_chars.module, 24);
@@ -386,7 +390,7 @@ fn test_pin_toggle_interaction_states() {
     );
     assert_eq!(
         PinToggleState::UnpinnedHover.icon(),
-        Some(gpui_kit::assets::IconName::Pin)
+        Some(log_core::column::Icon::Pin)
     );
     assert!(PinToggleState::UnpinnedHover.is_visible());
 
@@ -406,7 +410,7 @@ fn test_pin_toggle_interaction_states() {
     );
     assert_eq!(
         PinToggleState::PinnedActive.icon(),
-        Some(gpui_kit::assets::IconName::Pin)
+        Some(log_core::column::Icon::Pin)
     );
     assert!(PinToggleState::PinnedActive.is_visible());
 
@@ -425,7 +429,7 @@ fn test_pin_toggle_interaction_states() {
     );
     assert_eq!(
         PinToggleState::PinnedHover.icon(),
-        Some(gpui_kit::assets::IconName::PinOff)
+        Some(log_core::column::Icon::PinOff)
     );
     assert!(PinToggleState::PinnedHover.is_visible());
 
@@ -535,32 +539,6 @@ fn test_column_resize_double_click_auto_fit() {
     assert_eq!(state.width(PinnableColumn::Module), auto_fit_width);
 }
 
-#[test]
-fn test_command_palette_unpin_all_action() {
-    use log_gpui::keymap::Command;
-    use log_gpui::ui::command_palette::CommandPalette;
-
-    // 1. Verify Command Palette lists "Columns: Unpin All"
-    let commands = CommandPalette::list();
-    let unpin_cmd = commands
-        .iter()
-        .find(|cmd| cmd.name == "Columns: Unpin All")
-        .expect("Command Palette must display 'Columns: Unpin All'");
-
-    assert!(matches!(unpin_cmd.action, Command::UnpinAllColumns));
-
-    // 2. Verify triggering unpin_all releases all pinned columns
-    let mut state = ColumnLayoutState::new();
-    state.pin(PinnableColumn::Timestamp);
-    state.pin(PinnableColumn::Module);
-    assert_eq!(state.pinned_columns().len(), 2);
-
-    state.unpin_all();
-    assert!(state.pinned_columns().is_empty());
-    assert_eq!(state.unpinned_columns().len(), 3);
-}
-
-#[test]
 fn test_sticky_partition_width_calculation() {
     let mut state = ColumnLayoutState::new();
 

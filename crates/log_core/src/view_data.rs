@@ -228,7 +228,7 @@ impl<'a> FileEntries<'a> {
 
 /// Where a Scan reads a file's lines: held in memory, or from the file.
 enum FileText {
-    Held(Arc<Vec<gpui::SharedString>>),
+    Held(Arc<Vec<crate::text::Text>>),
     Indexed(crate::index::scan::FileTexts),
 }
 

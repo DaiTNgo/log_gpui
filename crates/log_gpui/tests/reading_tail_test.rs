@@ -27,7 +27,7 @@ fn a_live_space_shows_its_last_lines_while_it_is_indexed(cx: &mut TestAppContext
         assert!(app.is_reading());
         let tail = app.reading_tail();
         assert!(!tail.is_empty() && tail.len() <= 500);
-        assert_eq!(tail.last().unwrap().raw_line.as_ref(), "2026-09-05 10:49:59 [INFO] [API] a line 2999");
+        assert_eq!(tail.last().unwrap().raw_line.as_str(), "2026-09-05 10:49:59 [INFO] [API] a line 2999");
         assert!(tail.windows(2).all(|w| w[0].timestamp <= w[1].timestamp));
     });
     h.cx.run_until_parked();

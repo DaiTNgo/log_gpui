@@ -798,7 +798,7 @@ impl CachedFile {
     }
 
     /// The text of the oldest line held.
-    pub fn first_line(&self) -> Option<gpui::SharedString> {
+    pub fn first_line(&self) -> Option<crate::text::Text> {
         self.file.line(0)
     }
 }

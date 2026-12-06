@@ -1,45 +1,56 @@
+//! The gpui app. The log viewer's core (Line Index, parsers, Filter, Search,
+//! Remote, Live, workspace state) is the `log_core` crate; its modules are
+//! re-exported here under their old paths.
+
 pub mod app;
-pub mod archive;
-pub mod archive_cache;
-pub mod column;
-pub mod columns;
-pub mod count;
-pub mod filter;
-pub mod filter_index;
-pub mod focus;
-pub mod go_to;
-pub mod highlight;
-pub mod index;
 pub mod keymap;
-pub mod log_format;
-pub mod live;
-pub mod local_path;
-pub mod marker;
-pub mod model;
-pub mod palette;
-pub mod par;
-pub mod parser;
-pub mod pattern_field;
-pub mod raw_view;
-pub mod remote;
-pub mod rotation_name;
-pub mod rows;
-pub mod sample;
-pub mod search;
-pub mod search_color;
-pub mod search_expr;
-pub mod search_history;
-pub mod space_view;
-pub mod syntax_color;
-pub mod text_highlight;
-pub mod text_selection;
+pub mod rope;
 pub mod theme;
-pub mod time_histogram;
-pub mod timeline;
-pub mod density;
-pub mod extract;
 pub mod ui;
-pub mod unicode_text;
-pub mod value_color;
-pub mod view_data;
-pub mod workspace;
+
+pub use log_core::text::{self, Text};
+pub use log_core::{
+    archive,
+    archive_cache,
+    column,
+    columns,
+    count,
+    density,
+    extract,
+    filter,
+    filter_index,
+    focus,
+    go_to,
+    highlight,
+    index,
+    live,
+    local_path,
+    log_format,
+    marker,
+    model,
+    palette,
+    par,
+    parser,
+    pattern_field,
+    raw_view,
+    remote,
+    rotation_name,
+    rows,
+    sample,
+    search,
+    search_color,
+    search_expr,
+    search_history,
+    space_view,
+    syntax_color,
+    text_highlight,
+    text_metrics,
+    text_selection,
+    time_histogram,
+    timeline,
+    unicode_text,
+    value_color,
+    view_data,
+    warm,
+    workspace,
+};

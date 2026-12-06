@@ -119,7 +119,7 @@ fn hidden_fixed_columns_are_not_laid_out() {
 fn a_field_column_fits_its_longest_value() {
     let layout = layout_with(&["user"]);
     assert_eq!(layout.max_chars.of(field("user")), 5);
-    let expected = log_gpui::column::compute_column_width(field("user"), 5, Density::default().font_size(), px(48.0));
+    let expected = log_gpui::column::compute_column_width(field("user"), 5, Density::default().font_size(), 48.0);
     assert_eq!(layout.width(field("user")), expected);
 }
 
@@ -127,12 +127,12 @@ fn a_field_column_fits_its_longest_value() {
 fn layout_round_trips_through_a_session_file() {
     let mut layout = layout_with(&["user"]);
     layout.toggle_pin(field("user"));
-    layout.set_width(field("user"), px(200.0));
+    layout.set_width(field("user"), 200.0);
     let json = serde_json::to_string(&layout).unwrap();
     assert!(json.contains("field:user"));
     let back: ColumnLayoutState = serde_json::from_str(&json).unwrap();
     assert!(back.is_pinned(field("user")));
-    assert_eq!(back.width(field("user")), px(200.0));
+    assert_eq!(back.width(field("user")), 200.0);
 }
 
 #[test]

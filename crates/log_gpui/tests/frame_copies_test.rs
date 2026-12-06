@@ -6,7 +6,8 @@ mod common;
 use common::open_app_with_lines;
 use gpui::TestAppContext;
 use gpui_component::input::Rope;
-use log_gpui::raw_view::{line_and_byte, line_and_byte_in_rope};
+use log_gpui::raw_view::line_and_byte;
+use log_gpui::rope::line_and_byte_in_rope;
 use std::sync::Arc;
 
 fn log_lines(n: usize) -> Vec<String> {

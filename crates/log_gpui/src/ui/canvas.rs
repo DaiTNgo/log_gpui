@@ -14,6 +14,7 @@ use gpui::{
     UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px, uniform_list,
 };
 use gpui_component::Icon;
+use gpui_kit::assets::IconName;
 use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::scroll::ScrollableElement as _;
 use std::sync::Arc;
@@ -225,18 +226,18 @@ impl LogCanvas {
         let row_height = state.density.row_height();
         let font_size = state.density.font_size();
 
-        let gutter_width = state.column_layout.gutter_width();
+        let gutter_width = px(state.column_layout.gutter_width());
         let scroll_x = horizontal_scroll_x(state.scroll_handle);
 
         let sticky_partition_width = state.column_layout.sticky_partition_width();
-        let is_divider_active = ColumnLayoutState::is_partition_divider_active(scroll_x);
+        let is_divider_active = ColumnLayoutState::is_partition_divider_active(f32::from(scroll_x));
         let pinned_columns = state.column_layout.pinned_columns();
         let unpinned_columns = state.column_layout.unpinned_columns();
 
         // 1. Column Headers (Zed Minimalist Header with Unified Sticky Partition)
         // Pinned columns anchor to the left margin in schema order
         // Unpinned columns and MESSAGE scroll horizontally underneath
-        let anchored_width = sticky_partition_width;
+        let anchored_width = px(sticky_partition_width);
         let mut anchored_header = div()
             .absolute()
             .top_0()
@@ -266,7 +267,7 @@ impl LogCanvas {
         for pinned in pinned_columns {
             let w = state.column_layout.width(*pinned);
             anchored_header =
-                anchored_header.child(render_pinnable_column_header(*pinned, w, true, &state));
+                anchored_header.child(render_pinnable_column_header(*pinned, px(w), true, &state));
         }
 
         let mut scrolling_header_cols = div()
@@ -280,7 +281,7 @@ impl LogCanvas {
         for col in &unpinned_columns {
             let w = state.column_layout.width(*col);
             scrolling_header_cols =
-                scrolling_header_cols.child(render_pinnable_column_header(*col, w, false, &state));
+                scrolling_header_cols.child(render_pinnable_column_header(*col, px(w), false, &state));
         }
 
         scrolling_header_cols = scrolling_header_cols.child(render_message_header());
@@ -666,6 +667,14 @@ impl LogCanvas {
     }
 }
 
+/// The glyph for an icon the core names.
+fn icon_name(icon: log_core::column::Icon) -> IconName {
+    match icon {
+        log_core::column::Icon::Pin => IconName::Pin,
+        log_core::column::Icon::PinOff => IconName::PinOff,
+    }
+}
+
 fn render_pinnable_column_header(
     col: PinnableColumn,
     width: Pixels,
@@ -707,7 +716,7 @@ fn render_pinnable_column_header(
                         });
                     });
 
-                btn.child(Icon::new(icon).size_3()).into_any_element()
+                btn.child(Icon::new(icon_name(icon)).size_3()).into_any_element()
             } else {
                 div().w(px(16.0)).h(px(16.0)).into_any_element()
             }
@@ -968,7 +977,7 @@ impl RowEnv {
             .selection
             .and_then(|s| s.range_in_row(vis_pos, entry.raw_line.len()));
 
-        let anchored_width = self.layout.sticky_partition_width();
+        let anchored_width = px(self.layout.sticky_partition_width());
         let scroll_x = horizontal_scroll_x(&self.scroll_handle);
         let source_tint = file_id.and_then(|id| self.source_tints.get(id)).copied();
         let text_highlights = self.text_highlights.ranges(&entry.raw_line);
@@ -1043,7 +1052,7 @@ impl RowEnv {
             // x = 0. Its opaque background lets the scrolling columns pass
             // underneath.
             .child({
-                let is_divider_active = ColumnLayoutState::is_partition_divider_active(scroll_x);
+                let is_divider_active = ColumnLayoutState::is_partition_divider_active(f32::from(scroll_x));
                 let total_cover_width = scroll_x + anchored_width;
                 div()
                     .id(ElementId::from(("anchored_partition", vis_pos)))
@@ -1702,7 +1711,7 @@ pub(crate) fn render_column_cell(
     layout: &ColumnLayoutState,
     ctx: &CellCtx,
 ) -> impl IntoElement {
-    let width = layout.width(col);
+    let width = px(layout.width(col));
     match col {
         PinnableColumn::Timestamp => render_timestamp_cell(ctx, width).into_any_element(),
         PinnableColumn::Level => render_level_cell(ctx, width).into_any_element(),

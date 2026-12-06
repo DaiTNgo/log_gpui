@@ -165,7 +165,7 @@ fn a_line_index_reads_the_segments_end_to_end() {
     let file = IndexedFile::index_now(Arc::new(chain) as Arc<dyn LineSource>, Default::default()).unwrap();
     assert_eq!(file.len(), 40);
     for (i, want) in text.iter().enumerate() {
-        assert_eq!(file.line(i).unwrap().as_ref(), want.as_str());
+        assert_eq!(file.line(i).unwrap().as_str(), want.as_str());
     }
 }
 

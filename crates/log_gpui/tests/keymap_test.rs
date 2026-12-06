@@ -1,5 +1,6 @@
 //! The Keymap: default Shortcuts, changing them, and `keymap.json`.
 
+use log_gpui::keymap::ShortcutExt as _;
 use log_gpui::keymap::{AssignError, Command, Keymap, Shortcut};
 
 fn sc(text: &str) -> Shortcut {

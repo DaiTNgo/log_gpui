@@ -8,6 +8,7 @@
 
 use super::AppView;
 use crate::raw_view::{self, RawMatch};
+use crate::rope;
 use crate::space_view::{ParsedFile, split_lines};
 use crate::palette::{HighlightColor, Tone, text_rgb};
 use crate::workspace::log_space::{LogSpaceKind, line_hash};
@@ -87,7 +88,7 @@ pub struct RawViewState {
     /// split the whole text again every frame.
     /// Selection each editor had when the view last re-rendered for it.
     pub last_selection: HashMap<String, std::ops::Range<usize>>,
-    lines_cache: std::cell::RefCell<HashMap<String, Arc<Vec<gpui::SharedString>>>>,
+    lines_cache: std::cell::RefCell<HashMap<String, Arc<Vec<crate::Text>>>>,
     /// The widest lines of each file in the list, kept so a render does not
     /// read and measure them again.
     pub widest: HashMap<String, crate::raw_view::WidestLines>,
@@ -397,7 +398,7 @@ impl AppView {
                         .find(|s| s.file_id == observed_id)
                         .map(|s| s.lines.len());
                     let at = count.and_then(|n| {
-                        raw_view::line_and_byte_in_rope(state.read(cx).text(), cursor, n)
+                        rope::line_and_byte_in_rope(state.read(cx).text(), cursor, n)
                     });
                     if let Some((line, _)) = at {
                         let line = crate::focus::LineRef::new(observed_id.as_str(), line);
@@ -761,7 +762,7 @@ impl AppView {
                     selected = Some(target);
                     break;
                 }
-            } else if let Some((line, byte)) = raw_view::line_and_byte_in_rope(
+            } else if let Some((line, byte)) = rope::line_and_byte_in_rope(
                 editor.state.read(cx).text(),
                 cursor,
                 section.lines.len(),

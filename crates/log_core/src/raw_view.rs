@@ -126,19 +126,6 @@ pub fn line_and_byte<S: AsRef<str>>(lines: &[S], cursor: usize) -> Option<(usize
     None
 }
 
-/// `line_and_byte` read from the editor's own text instead of walking every
-/// line: `lines` is how many lines the editor holds. The editor's rope finds
-/// the line in time that grows with the log of the text, so a caret at the
-/// end of a million lines costs no more than one at the top.
-pub fn line_and_byte_in_rope(rope: &gpui_component::input::Rope, cursor: usize, lines: usize) -> Option<(usize, usize)> {
-    use gpui_component::input::RopeExt as _;
-    if cursor > rope.len() {
-        return None;
-    }
-    let row = rope.offset_to_position(cursor).line as usize;
-    (row < lines).then(|| (row + 1, cursor - rope.line_start_offset(row)))
-}
-
 /// Byte offset in the editor text of the start of each line.
 pub fn line_starts<S: AsRef<str>>(lines: &[S]) -> Vec<usize> {
     let mut offset = 0usize;
@@ -156,7 +143,7 @@ pub fn line_starts<S: AsRef<str>>(lines: &[S]) -> Vec<usize> {
 /// shown.
 #[derive(Clone)]
 pub enum RawLines {
-    Held(std::sync::Arc<Vec<gpui::SharedString>>),
+    Held(std::sync::Arc<Vec<crate::text::Text>>),
     Indexed(std::sync::Arc<crate::index::file::IndexedFile>),
 }
 
@@ -179,7 +166,7 @@ impl RawLines {
     }
 
     /// The text of line `i` (0-based).
-    pub fn get(&self, i: usize) -> Option<gpui::SharedString> {
+    pub fn get(&self, i: usize) -> Option<crate::text::Text> {
         match self {
             Self::Held(lines) => lines.get(i).cloned(),
             Self::Indexed(file) => file.line(i),
@@ -219,7 +206,7 @@ impl RawLines {
     }
 
     /// Every line: what is held, or read from the file now.
-    pub fn all(&self) -> std::sync::Arc<Vec<gpui::SharedString>> {
+    pub fn all(&self) -> std::sync::Arc<Vec<crate::text::Text>> {
         match self {
             Self::Held(lines) => lines.clone(),
             Self::Indexed(file) => file.all_lines(),
@@ -240,7 +227,7 @@ pub struct Widest {
 /// Which lines a [`WidestLines`] was found in, held weakly: the text or the
 /// file is let go of as usual, and the address is not reused while held.
 enum LinesSource {
-    Held(std::sync::Weak<Vec<gpui::SharedString>>),
+    Held(std::sync::Weak<Vec<crate::text::Text>>),
     Indexed(std::sync::Weak<crate::index::file::IndexedFile>),
 }
 
@@ -270,7 +257,7 @@ impl LinesSource {
 
 /// The line measured widest in the font, and what it was measured for.
 struct Measured {
-    font: gpui::SharedString,
+    font: crate::text::Text,
     size: u32,
     lines: Vec<usize>,
     best: Option<(usize, f32)>,
@@ -367,13 +354,13 @@ impl WidestLines {
     pub fn widest_drawn(
         &mut self,
         lines: &RawLines,
-        font: &gpui::SharedString,
+        font: &str,
         size: f32,
         measure: impl Fn(&str) -> f32,
     ) -> Option<(usize, f32)> {
         let kept: Vec<usize> = self.top.iter().map(|w| w.line).collect();
         if let Some(m) = &self.measured
-            && m.font == *font
+            && m.font == font
             && m.size == size.to_bits()
             && m.lines == kept
         {
@@ -387,7 +374,7 @@ impl WidestLines {
                 best = Some((line, width));
             }
         }
-        self.measured = Some(Measured { font: font.clone(), size: size.to_bits(), lines: kept, best });
+        self.measured = Some(Measured { font: crate::text::Text::new(font), size: size.to_bits(), lines: kept, best });
         best
     }
 }
@@ -416,11 +403,11 @@ pub fn display_cells(text: &str) -> usize {
 #[cfg(test)]
 mod widest_tests {
     use super::*;
-    use gpui::SharedString;
+    use crate::text::Text;
     use std::sync::Arc;
 
     fn widest(lines: Vec<String>) -> WidestLines {
-        let lines = RawLines::Held(Arc::new(lines.into_iter().map(SharedString::from).collect()));
+        let lines = RawLines::Held(Arc::new(lines.into_iter().map(Text::from).collect()));
         let mut w = WidestLines::default();
         w.update(&lines);
         w
@@ -450,7 +437,7 @@ mod widest_tests {
         let lines = RawLines::Held(Arc::new(vec!["ab".into(), "abcd".into()]));
         let mut w = WidestLines::default();
         w.update(&lines);
-        let font = SharedString::from("Menlo");
+        let font = Text::from("Menlo");
         let calls = std::cell::Cell::new(0);
         let measure = |t: &str| {
             calls.set(calls.get() + 1);

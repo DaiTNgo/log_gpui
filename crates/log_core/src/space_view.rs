@@ -32,8 +32,8 @@ pub struct ParsedFile {
 }
 
 /// The lines of `text` as shown in the Raw View.
-pub fn split_lines(text: &str) -> Vec<gpui::SharedString> {
-    text.lines().map(gpui::SharedString::from).collect()
+pub fn split_lines(text: &str) -> Vec<crate::text::Text> {
+    text.lines().map(crate::text::Text::from).collect()
 }
 
 impl ParsedFile {
@@ -74,7 +74,7 @@ impl ParsedFile {
     }
 
     /// The text of line `n` (0-based).
-    pub fn line(&self, n: usize) -> Option<gpui::SharedString> {
+    pub fn line(&self, n: usize) -> Option<crate::text::Text> {
         self.indexed.as_ref()?.line(n)
     }
 
@@ -84,7 +84,7 @@ impl ParsedFile {
     }
 
     /// Every line's text, read now: for tests and small files only.
-    pub fn lines(&self) -> Vec<gpui::SharedString> {
+    pub fn lines(&self) -> Vec<crate::text::Text> {
         (0..self.len()).filter_map(|n| self.line(n)).collect()
     }
 
