@@ -15,13 +15,14 @@
 
 ## 2. Giai đoạn 1: workspace và `log_core`
 
-- [ ] 2.1 Chuyển repo thành workspace Cargo: `crates/log_core`, `crates/log_gpui`. Giữ `cargo build`/`cargo test` và CI chạy như cũ.
-- [ ] 2.2 Thay `gpui::SharedString` bằng `Arc<str>` (hoặc newtype `Text`) trong `index/file.rs`, `parser/text.rs`, `live/cached.rs`, `extract.rs`, `model.rs`, `raw_view.rs`, `space_view.rs`, `view_data.rs`. Chuyển đổi ở biên `log_gpui`.
-- [ ] 2.3 Bỏ `gpui::Keystroke`/`Modifiers` khỏi `keymap.rs`: giữ `Shortcut` trong lõi, chuyển `from_keystroke`/`keystroke` sang `log_gpui`.
-- [ ] 2.4 Bỏ `Pixels` và `IconName` khỏi `column.rs` (dùng `f32` và enum `Icon` của lõi). Bỏ `Rope` của `gpui-component` khỏi `raw_view.rs`. Chuyển `theme.rs` sang `log_gpui`.
-- [ ] 2.5 Chuyển các module không UI sang `log_core`: index, parser, filter_index, filter, search*, highlight, palette, column(s), remote, live, workspace, archive*, các model.
-- [ ] 2.6 Thêm kiểm tra CI: `cargo tree -p log_core` không chứa `gpui`/`nsh`.
+- [x] 2.1 Chuyển repo thành workspace Cargo: `crates/log_core`, `crates/log_gpui`. Giữ `cargo build`/`cargo test` và CI chạy như cũ.
+- [x] 2.2 Thay `gpui::SharedString` bằng `Arc<str>` (hoặc newtype `Text`) trong `index/file.rs`, `parser/text.rs`, `live/cached.rs`, `extract.rs`, `model.rs`, `raw_view.rs`, `space_view.rs`, `view_data.rs`. Chuyển đổi ở biên `log_gpui`.
+- [x] 2.3 Bỏ `gpui::Keystroke`/`Modifiers` khỏi `keymap.rs`: giữ `Shortcut` trong lõi, chuyển `from_keystroke`/`keystroke` sang `log_gpui`.
+- [x] 2.4 Bỏ `Pixels` và `IconName` khỏi `column.rs` (dùng `f32` và enum `Icon` của lõi). Bỏ `Rope` của `gpui-component` khỏi `raw_view.rs`. Chuyển `theme.rs` sang `log_gpui`.
+- [x] 2.5 Chuyển các module không UI sang `log_core`: index, parser, filter_index, filter, search*, highlight, palette, column(s), remote, live, workspace, archive*, các model.
+- [x] 2.6 Thêm kiểm tra CI: `cargo tree -p log_core` không chứa `gpui`/`nsh`.
 - [ ] 2.7 Chạy test của các module đã chuyển. Mở app GPUI, mở một Log Space, lọc, tìm và xem Raw View để xác nhận không đổi hành vi.
+  - Phần tự động đã chạy xong (`cargo test -p log_core` và 45 binary test của `log_gpui` liên quan tới module đã chuyển, đều xanh). **Chưa làm phần thủ công**: mở app GPUI, mở một Log Space, lọc, tìm và xem Raw View, cần người thực hiện.
 
 ## 3. Giai đoạn 2: view-model Rust không UI
 
