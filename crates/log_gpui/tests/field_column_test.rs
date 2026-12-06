@@ -60,7 +60,6 @@ fn field_columns_are_the_fields_read_from_lines() {
 
 // ─── Layout ──────────────────────────────────────────────────────────────────
 
-use gpui::px;
 use log_gpui::column::{ColumnLayoutState, FieldMaxChars, PinnableColumn};
 use log_gpui::density::Density;
 use log_gpui::ui::cells::{TextCell, cell_text, shows_placeholder};
