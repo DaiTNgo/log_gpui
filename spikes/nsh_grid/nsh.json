@@ -1,0 +1,12 @@
+{
+  "name": "nsh_grid",
+  "id": "com.example.nshgrid",
+  "version": "1.0.0",
+  "build": 1,
+  "dependencies": {
+    "nsh-grid-native": {
+      "path": "ext/nsh-grid-native"
+    }
+  },
+  "entry": "a_list.tsx"
+}

@@ -1,0 +1,23 @@
+[package]
+name = "gpui-embed-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Its own root: outside the repo's workspace and the nsh app's.
+[workspace]
+
+# Task 1.10, resolution only (nothing here is compiled or run). Findings,
+# from `cargo tree -e normal`:
+#  - gpui-kit 0.9.0 (the app's locked version) + nsh-platform-gpui 0.8.1: does
+#    NOT resolve (gpui-kit pins gpui-pre =0.3.11 and its collections crates;
+#    nsh-platform-gpui's `gpui-fast` 0.1.19 needs gpui-pre-collections =0.3.14).
+#  - gpui-kit 0.12.0 with its default GPUI (`gpui-pre` 0.3.15) + nsh-platform-gpui:
+#    resolves, but with TWO GPUIs (gpui-pre 0.3.15 and gpui-fast 0.1.20): an
+#    `AppView` is an entity of gpui-fast, a gpui-pre window cannot hold it.
+#  - gpui-kit 0.12.0 with `gpui-fast` (as below): ONE GPUI, gpui-fast 0.1.20.
+#    So embedding means moving the app from gpui-pre to gpui-fast first.
+[dependencies]
+gpui-kit = { version = "0.12.0", default-features = false, features = ["component", "assets", "gpui-fast"] }
+nsh-platform-gpui = "0.8.1"
+nsh-base = "0.8.1"

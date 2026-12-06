@@ -1,0 +1,32 @@
+[package]
+name = "nsh-grid-native"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# The spike is outside the repo's cargo workspace (the root Cargo.toml has no
+# `[workspace]`, and this empty table makes this crate its own root).
+[workspace]
+
+[dependencies]
+nsh-core = "0.8.1"
+nsh-base = "0.8.1"
+# What the files of the repo's `src/` that the shim includes use.
+serde = { version = "1", features = ["derive"] }
+unicode-normalization = "0.1.26"
+memchr = "2.8.3"
+# The SSH client the spike runs inside nsh's tokio. The default `rsa` feature
+# is dropped on purpose: it conflicts with nsh's `quickjs-jit-stdlib` (`rsa ^0.10.0-rc.19`)
+# in the generated workspace. Cost:
+# no RSA keys (see spike-results/nsh-spike.md).
+russh = { version = "=0.65.1", default-features = false, features = ["flate2", "aws-lc-rs"] }
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+tempfile = "3"
