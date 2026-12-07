@@ -29,6 +29,15 @@ pub const SCRATCH_SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
 /// How long a jump's flash takes to fade.
 pub const ROW_FLASH: Duration = Duration::from_millis(900);
 
+/// Whether the sections of a tab are edited in the Raw View. A scratch file
+/// is edited where it is the only file shown: its File View (`file_view`), or
+/// a Log Space holding just it. Several files are one read-only list, each
+/// with an Edit button opening its File View, so only one editor ever holds a
+/// file's text.
+pub fn sections_editable(scratch_space: bool, file_view: bool, files: usize) -> bool {
+    scratch_space && (file_view || files == 1)
+}
+
 pub struct RawViewModel<X = ()> {
     /// Current text of each edited scratch file.
     pub texts: HashMap<String, String>,

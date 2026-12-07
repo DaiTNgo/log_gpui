@@ -23,7 +23,7 @@ pub const TEXT_PAD: f32 = 8.0;
 impl AppView {
     /// The sections and the rows of the Raw View's list.
     pub fn raw_rows(&self) -> (Vec<RawSection>, RawRows) {
-        self.model.raw_rows()
+        self.model.raw_rows_with(|file_id| self.hold_info(file_id).is_some())
     }
 
     /// Whether the Raw View is the list: no section is edited here.

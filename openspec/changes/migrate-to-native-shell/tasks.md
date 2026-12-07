@@ -33,6 +33,7 @@
 - [x] 3.1 Lập bảng ánh xạ (ui-model-map.md): mỗi màn hình hoặc `Entity` GPUI trong `src/app` và `src/ui` sang view-model đích trong `log_core::ui_model`. Lập danh sách 76 file test dùng `VisualTestContext`/`TestAppContext` và test thay thế cho từng file.
 - [ ] 3.2 View-model cửa sổ, sidebar, Project và tab (`tabs.rs`, `spaces.rs`, `projects.rs`, `persist.rs`). Chuyển test tương ứng.
 - [ ] 3.3 View-model Parsed View và Raw View (`raw.rs`, `raw_list.rs`, `selection.rs`, `text_select.rs`, `marking.rs`). Chuyển test.
+  Trạng thái (nhánh worktree-agent-a77a782626aeb9267, chưa tick): state và logic của Parsed/Raw View đã chuyển sang `log_core::ui_model::view` (`ViewState`, `RawViewModel`, `raw_list`, `text_select`, `selection`, `marking`, `selection_menu`, `cells`); `RawPort` thật trên `AppModel` trừ `reparse_edited_scratch_files` và `toggle_view_mode` (chờ 3.2 chuyển `queue_*`/`restore_active_session`). Test chuyển sang `crates/log_core/tests/ui_model_view_*.rs`; các test cần `AppModel` (TestApp) để lại cho bước J, nên chưa xoá hết test GPUI cũ.
 - [ ] 3.4 View-model Filter, Search và Highlight (`filter.rs`, `search.rs`, `highlights.rs`, `go_to.rs`). Chuyển test.
 - [ ] 3.5 View-model Time Histogram. Chuyển test.
 - [ ] 3.6 View-model Focus Pane, Floating Panel và context sidebar (`focus.rs`, `focus_window.rs`, `panels.rs`). Chuyển test.

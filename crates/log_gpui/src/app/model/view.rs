@@ -20,6 +20,7 @@ use crate::workspace::working_set::TabTarget;
 use log_core::ui_model::focus::Origin;
 use log_core::ui_model::ports::*;
 use log_core::ui_model::view::RawSection;
+use log_core::ui_model::view::raw_view::sections_editable;
 use log_core::ui_model::view::marking::{LinePiece, selection_pieces};
 use log_core::ui_model::view::raw_list::{RawRows, RawSelection};
 use log_core::ui_model::view::selection::{NO_MARKERS_NOTICE, find_error, find_marker};
@@ -251,18 +252,25 @@ impl AppModel {
         }
     }
 
-    /// The sections and the rows of the Raw View's list.
-    pub fn raw_rows(&self) -> (Vec<RawSection>, RawRows) {
+    /// The sections and the rows of the Raw View's list. `has_actions` says
+    /// whether a file has an actions row (what a Remote File holds, and what
+    /// can be done about it: `SourcesPort::hold_info`, group 3.7).
+    pub fn raw_rows_with(&self, has_actions: impl Fn(&str) -> bool) -> (Vec<RawSection>, RawRows) {
         let sections = self.raw_sections();
         let rows = RawRows::new(sections.iter().map(|s| {
             (
                 s.lines.len(),
                 self.is_section_collapsed(&s.file_id),
-                self.hold_info(&s.file_id).is_some(),
+                has_actions(&s.file_id),
                 s.breaks.keys().copied().filter(|&b| b < s.lines.len()).collect(),
             )
         }));
         (sections, rows)
+    }
+
+    /// [`Self::raw_rows_with`] with the port's answer for the actions row.
+    pub fn raw_rows(&self) -> (Vec<RawSection>, RawRows) {
+        self.raw_rows_with(|file_id| self.hold_info(file_id).is_some())
     }
 
     /// Whether the Raw View is the list: no section is edited here.
@@ -351,12 +359,8 @@ impl RawPort for AppModel {
         let empty = crate::raw_view::RawLines::default();
         let no_breaks = Arc::<std::collections::BTreeMap<_, _>>::default();
         let files = space.ordered_files();
-        // A scratch file is edited where it is the only file shown: its File
-        // View, or a Log Space holding just it. Several files are one
-        // read-only list, each with an Edit button opening its File View, so
-        // only one editor ever holds a file's text.
-        let editable = space.kind == LogSpaceKind::Scratch && (only.is_some() || files.len() == 1);
         let scratch = space.kind == LogSpaceKind::Scratch;
+        let editable = sections_editable(scratch, only.is_some(), files.len());
         files
             .into_iter()
             .filter(|f| only.is_none_or(|id| id == f.file_id))

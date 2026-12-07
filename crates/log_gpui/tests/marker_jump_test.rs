@@ -1,8 +1,9 @@
-//! Jumping to the next and previous line that carries a Marker.
+//! Jumping to the next and previous line that carries a Marker, through the
+//! app. The search itself and the shortcuts are tested on the view-model in
+//! `log_core/tests/ui_model_view_marker_jump.rs`; these wait for join step J.
 mod common;
 
 use gpui::TestAppContext;
-use log_gpui::keymap::{Command, Keymap, Shortcut};
 use log_gpui::palette::{HighlightColor, Hue, Shade};
 
 fn marked(cx: &mut TestAppContext, rows: &[usize]) -> common::Harness {
@@ -46,13 +47,6 @@ fn with_no_markers_a_notice_says_so(cx: &mut TestAppContext) {
     assert_eq!(selected(&h), None);
     let notice = h.view.read_with(&h.cx, |app, _| app.model.workspace.notice.clone());
     assert_eq!(notice.as_deref(), Some("No Markers in this view"));
-}
-
-#[test]
-fn marker_jumps_have_shortcuts() {
-    let keymap = Keymap::default();
-    assert_eq!(keymap.command_for(&Shortcut::parse("cmd-alt-down").unwrap()), Some(Command::GoNextMarker));
-    assert_eq!(keymap.command_for(&Shortcut::parse("cmd-alt-up").unwrap()), Some(Command::GoPrevMarker));
 }
 
 /// The Markers are looked up by line number, from their table (openspec
