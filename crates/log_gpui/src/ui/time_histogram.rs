@@ -5,7 +5,6 @@
 //! the columns with a Match, and the frame of the part the list shows.
 
 use crate::app::AppView;
-use crate::app::time_histogram::HistogramDrag;
 use crate::time_histogram::{Buckets, Grid, LevelClass, TimeAxis};
 use crate::ui::canvas::CanvasColors;
 use gpui::{
@@ -179,7 +178,8 @@ fn axis_area(
             if width_changed {
                 // The step follows the width: count again for it.
                 let view = paint_view.clone();
-                cx.defer(move |cx| view.update(cx, |this, cx| this.refresh_histogram(cx)));
+                let width = f32::from(bounds.size.width);
+                cx.defer(move |cx| view.update(cx, |this, cx| this.histogram_set_width(width, cx)));
             }
             let colors = &paint_colors;
             let visible = &paint_visible;
@@ -321,13 +321,4 @@ fn labels(strip: &StripProps, collapsed: bool) -> impl IntoElement {
     let row = row.child(small(label(axis.visible.end, span)));
     let v = view.clone();
     row.child(fold_button("histogram_fold", collapsed, move |cx| v.update(cx, |this, cx| this.toggle_histogram_collapsed(cx))))
-}
-
-/// The Time Range a drag under way would set, to draw while dragging.
-pub fn drag_preview(app: &AppView) -> Option<(f64, f64)> {
-    let drag = app.model.histogram.histogram.drag?;
-    if matches!(drag, HistogramDrag::Pressed { .. }) {
-        return None;
-    }
-    app.histogram_drag_range(drag)
 }

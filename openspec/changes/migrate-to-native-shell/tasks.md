@@ -35,6 +35,7 @@
 - [ ] 3.3 View-model Parsed View và Raw View (`raw.rs`, `raw_list.rs`, `selection.rs`, `text_select.rs`, `marking.rs`). Chuyển test.
 - [ ] 3.4 View-model Filter, Search và Highlight (`filter.rs`, `search.rs`, `highlights.rs`, `go_to.rs`). Chuyển test.
 - [ ] 3.5 View-model Time Histogram. Chuyển test.
+  - Status: state and logic moved to `log_core::ui_model::histogram` (`HistogramModel`, `HistogramHost` + `refresh`), `HistogramPort for AppModel` real, GPUI layer reads the model. Core tests `crates/log_core/tests/ui_model_histogram_model.rs` (13, `--features testing`). Left: `time_histogram_test` stays until join J (its Filter/Focus Pane/selected-row assertions need ports of 3.2/3.4/3.6), then delete; `time_histogram_test` custom-draw hit-test goes in the nsh flow (4.6).
 - [ ] 3.6 View-model Focus Pane, Floating Panel và context sidebar (`focus.rs`, `focus_window.rs`, `panels.rs`). Chuyển test.
 - [ ] 3.7 View-model Live, Remote, Remote Picker, dialog Server, Quick Connect, SSH import. Chuyển test.
 - [ ] 3.8 View-model Settings, Log Format editor, columns, Command Palette, keymap. Chuyển test.

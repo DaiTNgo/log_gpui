@@ -1,8 +1,15 @@
 //! Task 3.5: Time Histogram. The group owns this whole directory.
 //!
-//! Its `State` moves here from `log_gpui::app::model` once every type it
-//! holds lives in `log_core`. Variants the group needs are added to the
-//! enums below, never to the shared ones in `cx.rs` / `text_field.rs`.
+//! `HistogramModel` (`model`) is the view-model: axis, counts, zoom, drag,
+//! hover, fold. `glue` runs its commands on a model with a `Cx`
+//! (`HistogramHost`). Variants the group needs are added to the enums below,
+//! never to the shared ones in `cx.rs` / `text_field.rs`.
+
+mod glue;
+mod model;
+
+pub use glue::{HistogramHost, refresh};
+pub use model::*;
 
 /// Text inputs of this group (`FieldId::Group`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
