@@ -11,7 +11,7 @@ use crate::ui_model::sources::HoldInfo;
 use crate::workspace::log_space::LogFile;
 use std::collections::HashSet;
 use crate::workspace::log_space::LogSpaceKind;
-use crate::workspace::working_set::TabTarget;
+use crate::workspace::working_set::{TabTarget, ViewMode};
 use crate::ui_model::{Effect, GroupEffect};
 use crate::ui_model::sources::Effect as SourcesEffect;
 use std::path::{Path, PathBuf};
@@ -27,6 +27,38 @@ pub struct State {
 }
 
 impl AppModel {
+    /// The Remote Files of a Log Space.
+    fn remote_files_of_space(&self, space_id: &str) -> Vec<String> {
+        let Some(space) = self.active_project().and_then(|p| p.log_space(space_id)) else {
+            return Vec::new();
+        };
+        space.files.iter().filter(|f| self.sources.live.is_live_remote_file(&f.file_id)).map(|f| f.file_id.clone()).collect()
+    }
+
+    /// The file of the selected line, or of the only Remote File of the open
+    /// Log Space.
+    pub fn current_remote_file(&self) -> Option<String> {
+        let selected = match self.view.view_mode {
+            ViewMode::Parsed => {
+                self.view.selected_row_pos.and_then(|ix| self.rows().file_id(ix).map(str::to_string))
+            }
+            ViewMode::Raw => self.view.raw.selected.as_ref().map(|(f, _)| f.clone()),
+        };
+        if let Some(file_id) = selected.filter(|f| self.sources.live.is_live_remote_file(f)) {
+            return Some(file_id);
+        }
+        let space_id = self.active_space()?.id.clone();
+        let mut files = self.remote_files_of_space(&space_id);
+        (files.len() == 1).then(|| files.remove(0))
+    }
+
+    /// How many Markers of a file would go with a Clear.
+    fn markers_in_file(&self, file_id: &str) -> usize {
+        self.active_project()
+            .map(|p| p.log_spaces.iter().filter_map(|s| s.file(file_id)).map(|f| f.markers.len()).max().unwrap_or(0))
+            .unwrap_or(0)
+    }
+
     /// Follow on or off. On, the view goes to the newest line: Raw View is
     /// told here, the Parsed View's list through `ScrollToNewest`.
     pub fn set_follow(&mut self, on: bool, cx: &mut Cx) {
@@ -71,7 +103,7 @@ impl SourcesPort for AppModel {
     }
 
     fn drop_unused_remote_caches(&mut self)  {
-        unimplemented!("owned by task 3.7: SourcesPort::drop_unused_remote_caches")
+        AppModel::drop_unused_remote_caches(self)
     }
 
     fn delete_copy_of(&mut self, file: &LogFile) {
@@ -97,15 +129,32 @@ impl SourcesPort for AppModel {
     }
 
     fn release_servers_without_open_tabs(&mut self)  {
-        unimplemented!("owned by task 3.7: SourcesPort::release_servers_without_open_tabs")
+        AppModel::release_servers_without_open_tabs(self)
     }
 
+    /// The row at the top of the Parsed View, as the shell reported it
+    /// (`view.top_row_hint`), as a line that survives rows being inserted
+    /// above it.
     fn top_row_anchor(&self) -> Option<Self::TopAnchor> {
-        unimplemented!("owned by task 3.7: SourcesPort::top_row_anchor")
+        if self.view.view_mode != ViewMode::Parsed {
+            return None;
+        }
+        let (row, within, row_height) = self.view.top_row_hint?;
+        let line = FocusPort::line_ref_of_entry(self, row)?;
+        Some(Self::TopAnchor { line, row, within, row_height })
     }
 
+    /// Scroll so the anchor's line is at the top again, wherever the rows
+    /// around it moved. Does nothing while Follow is on or when the line is
+    /// gone. There is no `cx` here: the offset waits in `view.top_row_restore`
+    /// for the shell to take it.
     fn restore_top_anchor(&mut self, anchor: Option<Self::TopAnchor>)  {
-        unimplemented!("owned by task 3.7: SourcesPort::restore_top_anchor")
+        let Some(anchor) = anchor else { return };
+        if self.sources.live.follow {
+            return;
+        }
+        let Some(ix) = FocusPort::entry_of_line_ref(self, &anchor.line) else { return };
+        self.view.top_row_restore = Some(anchor.offset_for(ix));
     }
 
     fn hold_info(&self, file_id: &str) -> Option<HoldInfo> {
@@ -120,16 +169,57 @@ impl SourcesPort for AppModel {
         self.set_follow(on, cx);
     }
 
+    /// Pause or resume every file of the open Log Space together.
     fn toggle_pause(&mut self, cx: &mut Cx)  {
-        unimplemented!("owned by task 3.7: SourcesPort::toggle_pause")
+        if !self.active_space_is_live() {
+            return;
+        }
+        let Some(space) = self.active_space().cloned() else { return };
+        let pause = !self.sources.live.paused_spaces.contains(&space.id);
+        if pause {
+            self.sources.live.paused_spaces.insert(space.id.clone());
+        } else {
+            self.sources.live.paused_spaces.remove(&space.id);
+        }
+        for file in &space.files {
+            if let Some(source) = self.sources.live.sources.get(&file.file_id) {
+                source.handle.send(if pause {
+                    crate::live::SourceCommand::Pause
+                } else {
+                    crate::live::SourceCommand::Resume
+                });
+            }
+        }
+        for read in self.sources.live.copy_reads.values().filter(|r| r.space_id == space.id) {
+            read.ctl.set_paused(pause);
+        }
+        // Resumed, what waited is indexed; paused or resumed, a Live Glob is
+        // matched again: the shell does both.
+        cx.emit(Effect::Group(GroupEffect::Sources(SourcesEffect::PauseChanged)));
+        cx.notify();
     }
 
+    /// Clear the file of the selected line, or the only one; asks first when
+    /// Markers would go.
     fn request_clear_current_file(&mut self, cx: &mut Cx)  {
-        unimplemented!("owned by task 3.7: SourcesPort::request_clear_current_file")
+        let Some(file_id) = self.current_remote_file() else { return };
+        let file_ids: Vec<String> = vec![file_id].into_iter().filter(|f| self.sources.live.is_live_remote_file(f)).collect();
+        if file_ids.is_empty() {
+            return;
+        }
+        let markers: usize = file_ids.iter().map(|f| self.markers_in_file(f)).sum();
+        if markers > 0 {
+            self.workspace.confirm = Some(crate::ui_model::ConfirmAction::ClearFiles { file_ids, markers });
+            cx.notify();
+        } else {
+            cx.emit(Effect::Group(GroupEffect::Sources(SourcesEffect::ClearFiles(file_ids))));
+        }
     }
 
     fn open_servers_dialog(&mut self, cx: &mut Cx)  {
-        unimplemented!("owned by task 3.7: SourcesPort::open_servers_dialog")
+        self.settings.is_palette_open = false;
+        cx.emit(Effect::Group(GroupEffect::Sources(SourcesEffect::OpenServersDialog)));
+        cx.notify();
     }
 
     fn copies_root(&self) -> PathBuf {

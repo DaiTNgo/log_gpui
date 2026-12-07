@@ -37,7 +37,10 @@ pub enum List {}
 
 /// Events out of this group (`Effect::Group`).
 #[derive(Debug, Clone, PartialEq)]
-pub enum Effect {}
+pub enum Effect {
+    /// Collapse the selection of every Raw View editor (a view switch, a Marker painted).
+    CollapseRawSelections,
+}
 
 /// The state of the Parsed View and the Raw View of the focused tab.
 ///
@@ -64,6 +67,12 @@ pub struct ViewState<X = (), T = ()> {
     /// Raw View or Parsed View of the focused tab.
     pub view_mode: ViewMode,
     pub raw: RawViewModel<X>,
+    /// The row at the top of the Parsed View as the shell last saw it: its
+    /// position, how far the view is scrolled into it, and its height.
+    pub top_row_hint: Option<(usize, f32, f32)>,
+    /// The scroll offset from the top the shell is to put the Parsed View at
+    /// (a top row anchor restored), taken by the shell once it did.
+    pub top_row_restore: Option<f32>,
 }
 
 impl<X, T> ViewState<X, T> {
@@ -79,6 +88,8 @@ impl<X, T> ViewState<X, T> {
             selection_menu: None,
             view_mode: ViewMode::default(),
             raw: RawViewModel::with_ext(raw_ext),
+            top_row_hint: None,
+            top_row_restore: None,
         }
     }
 

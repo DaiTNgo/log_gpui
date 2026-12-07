@@ -90,6 +90,9 @@ pub struct State {
     pub floating_panels: HashMap<PanelKind, FloatingPanelState>,
     pub panel_gesture: Option<PanelGesture>,
     pub context_sidebar: ContextSidebarState,
+    /// The Focus Window (the pane in its own OS window) is open. The shell
+    /// writes it; the model reads it to bring the window forward.
+    pub window_open: bool,
 }
 
 impl State {
@@ -111,6 +114,7 @@ impl State {
             floating_panels: HashMap::from([(PanelKind::Filter, FloatingPanelState::default_for(PanelKind::Filter))]),
             panel_gesture: None,
             context_sidebar: ContextSidebarState::new(),
+            window_open: false,
         }
     }
 }

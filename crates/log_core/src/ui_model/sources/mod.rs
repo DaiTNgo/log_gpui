@@ -23,6 +23,13 @@ pub enum List {}
 pub enum Effect {
     /// The Parsed View's list scrolls to its last row (Follow on).
     ScrollToNewest,
+    /// Clear these Remote Files now (nothing to ask about).
+    ClearFiles(Vec<String>),
+    /// The Pause of a Log Space changed: the shell lists its Live Globs and
+    /// goes on indexing what waited.
+    PauseChanged,
+    /// Open the dialog of the Servers.
+    OpenServersDialog,
 }
 
 /// What the UI says about the lines a Remote File holds.

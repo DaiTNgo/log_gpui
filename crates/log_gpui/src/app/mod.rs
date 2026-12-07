@@ -55,6 +55,8 @@ mod phrase_settings;
 mod workspace_items;
 pub use log_core::ui_model::app as model;
 pub mod ports;
+pub mod shell;
+pub use shell::ModelRt;
 
 use crate::theme::AppThemeExt as _;
 use gpui::{
@@ -117,6 +119,8 @@ pub struct AppView {
     /// The dialogs with native inputs (3.7b gives them `TextField`s); `sync_shell_dialogs`
     /// tells the model which are open.
     pub remote_gui: remote::RemoteGui,
+    /// What drives the model: its `Cx`, inbox and pending effects (`shell.rs`).
+    pub mrt: ModelRt,
 }
 
 impl Focusable for AppView {
@@ -287,6 +291,7 @@ impl AppView {
         )
         .detach();
 
+        let (mrt, woken) = ModelRt::new(cx.background_executor().clone());
         let mut this = Self {
             model: AppModel::new(persistence, remote),
             filter_ui,
@@ -314,7 +319,9 @@ impl AppView {
             new_space_gui: None,
             rename_gui: None,
             remote_gui: Default::default(),
+            mrt,
         };
+        this.start_model_pump(woken, cx);
         // Closing the main window closes the Focus Window with it.
         let weak = cx.entity().downgrade();
         window.on_window_should_close(cx, move |_window, cx| {

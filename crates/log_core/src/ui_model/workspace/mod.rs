@@ -39,4 +39,8 @@ pub enum List {}
 
 /// Events out of this group (`Effect::Group`).
 #[derive(Debug, Clone, PartialEq)]
-pub enum Effect {}
+pub enum Effect {
+    /// Give back to the system the memory the allocator keeps after a read
+    /// (the shell owns the allocator).
+    ReleaseFreedMemory,
+}

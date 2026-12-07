@@ -175,12 +175,14 @@ impl OpenViewPort for AppModel {
     // At the join step: it needs `restore_active_session` (tabs.rs), which
     // calls into every other group.
     fn refresh_after_space_change(&mut self, cx: &mut Cx) {
-        unimplemented!("owned by task 3.2 at the join step: OpenViewPort::refresh_after_space_change")
+        self.restore_active_session(cx);
+        self.schedule_session_save(cx);
+        cx.notify();
     }
 
     // Owned by 3.7 in the map (`live_more.rs`), listed on this port.
     fn rebuild_open_view_keeping_position(&mut self, cx: &mut Cx) {
-        unimplemented!("owned by task 3.7: OpenViewPort::rebuild_open_view_keeping_position")
+        self.rebuild_open_view_without(&HashSet::new(), cx);
     }
 
     fn read_rows_soon(&mut self, rows: Vec<usize>, cx: &mut Cx) {
@@ -211,7 +213,7 @@ impl OpenViewPort for AppModel {
     // Needs the Log Formats and the Line Config of the settings group
     // (`wanted_formats`, `line_config`): at the join step.
     fn read_indexed_again_if_stale(&mut self) -> bool {
-        unimplemented!("owned by task 3.2 at the join step: OpenViewPort::read_indexed_again_if_stale")
+        AppModel::read_indexed_again_if_stale(self)
     }
 
     fn active_file_ids(&self) -> HashSet<String> {

@@ -624,11 +624,42 @@ impl QueryPort for AppModel {
                 self.schedule_session_save(cx);
             }
             ColorTarget::RuleForm => self.query.rule_form_set_color(color),
-            ColorTarget::MarkSelection
-            | ColorTarget::RecolorMarker { .. }
-            | ColorTarget::RawMark { .. }
-            | ColorTarget::RawRecolor { .. } => {
-                unimplemented!("needs 3.3 (mark_selection, recolor_marker_under, mark_raw_pieces, recolor_raw_marker): not in RawPort")
+            ColorTarget::MarkSelection => {
+                if self.mark_selection_apply(color) {
+                    self.schedule_session_save(cx);
+                }
+            }
+            ColorTarget::RecolorMarker { row, byte } => {
+                if self.recolor_marker_under_apply(row, byte, color) == Some(true) {
+                    self.schedule_session_save(cx);
+                }
+            }
+            ColorTarget::RawMark { file_id, pieces } => {
+                let mut painted = false;
+                for (line, range, text) in &pieces {
+                    let c = color.clone();
+                    painted |= self
+                        .with_file_mut(&file_id, |file| file.paint_marker(*line, text, range.clone(), c))
+                        .unwrap_or(false);
+                }
+                if painted {
+                    self.note_recent_color(color);
+                    self.update_raw_highlights(cx);
+                    self.schedule_session_save(cx);
+                }
+                self.view.raw.list_selection = None;
+                cx.emit(Effect::Group(crate::ui_model::GroupEffect::View(crate::ui_model::view::Effect::CollapseRawSelections)));
+            }
+            ColorTarget::RawRecolor { file_id, line, line_text, byte } => {
+                let c = color.clone();
+                let changed = self
+                    .with_file_mut(&file_id, |file| file.recolor_marker_at(line, &line_text, byte, c))
+                    .unwrap_or(false);
+                if changed {
+                    self.note_recent_color(color);
+                    self.update_raw_highlights(cx);
+                    self.schedule_session_save(cx);
+                }
             }
         }
         cx.notify();

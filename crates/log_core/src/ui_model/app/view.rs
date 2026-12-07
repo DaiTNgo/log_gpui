@@ -13,11 +13,12 @@
 
 use super::{AppModel, Cx};
 use crate::ui_model::query::color::ColorTarget;
-use std::collections::HashMap;
 use crate::palette::HighlightColor;
 use crate::workspace::log_space::{LogFile, LogSpaceKind};
 use crate::workspace::scratch_store;
-use crate::workspace::working_set::TabTarget;
+use crate::workspace::working_set::{TabTarget, ViewMode};
+use crate::ui_model::view::Effect as ViewEffect;
+use crate::ui_model::{Effect, GroupEffect};
 use crate::ui_model::focus::Origin;
 use crate::ui_model::ports::*;
 use crate::ui_model::view::RawSection;
@@ -39,6 +40,28 @@ pub type SelectionTarget = crate::ui_model::view::selection_menu::SelectionTarge
 // ---- reads and writes of the model shared with `AppView`
 
 impl AppModel {
+    /// Show the focused tab in `mode`. A selection and its color bar belong
+    /// to the view they were made in. Leaving the Raw View parses the scratch
+    /// files edited there again.
+    pub fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Cx) {
+        if self.view.view_mode == mode || !self.active_tab_is_log_file() {
+            return;
+        }
+        self.persist_active_session();
+        self.query.color_bar = None;
+        self.view.text_selection = None;
+        self.view.selecting = false;
+        self.focus.pane_selection = None;
+        self.view.raw.list_selection = None;
+        cx.emit(Effect::Group(GroupEffect::View(ViewEffect::CollapseRawSelections)));
+        if let Some(tab) = self.active_project_mut().and_then(|p| p.working_set.active_tab_mut()) {
+            tab.session.mode = mode;
+        }
+        self.restore_active_session(cx);
+        self.schedule_session_save(cx);
+        cx.notify();
+    }
+
     /// The Text Highlights of the active Project (what `QueryPort::text_highlights`
     /// reads; read here so this group's code does not cross a port that is
     /// still a stub).
@@ -420,7 +443,22 @@ impl RawPort for AppModel {
     /// `workspace.{loads,load_queue}`, so 3.2 moves them as they are and this
     /// body becomes the loop of `AppView::reparse_edited_scratch_files`.
     fn reparse_edited_scratch_files(&mut self) {
-        unimplemented!("owned by task 3.3, blocked on task 3.2: AppModel::{{queue_read_again, queue_file_load}} (see app/raw.rs)")
+        if self.view.raw.edited.is_empty() {
+            return;
+        }
+        // Saved first, then read again from disk: no copy of the text is
+        // indexed. A file that could not be saved keeps the rows it had.
+        self.flush_scratch_saves();
+        for file_id in self.view.raw.take_edited_saved() {
+            let file = self.workspace.workspace_state.projects.iter().flat_map(|p| p.log_spaces.iter()).find_map(|s| s.file(&file_id)).cloned();
+            match file {
+                Some(file) if self.workspace.parsed_files.contains_key(&file_id) => self.queue_read_again(&file),
+                Some(file) => self.queue_file_load(&file),
+                None => {
+                    self.workspace.parsed_files.remove(&file_id);
+                }
+            }
+        }
     }
 
     /// Put the stored Markers on the rows of the open view again.
@@ -473,6 +511,10 @@ impl RawPort for AppModel {
     /// Switch between Raw View and Parsed View: needs `restore_active_session`
     /// (`app/tabs.rs`, task 3.2) on `AppModel`, which is not a port.
     fn toggle_view_mode(&mut self, cx: &mut Cx) {
-        unimplemented!("owned by task 3.3, blocked on task 3.2: AppModel::restore_active_session (see app/raw.rs set_view_mode)")
+        let next = match self.view.view_mode {
+            ViewMode::Raw => ViewMode::Parsed,
+            ViewMode::Parsed => ViewMode::Raw,
+        };
+        self.set_view_mode(next, cx);
     }
 }

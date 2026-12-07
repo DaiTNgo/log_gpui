@@ -33,7 +33,7 @@ impl AppView {
     }
 
     /// The Cancel of `dialog`.
-    fn close_dialog(&mut self, dialog: DialogKind, cx: &mut Context<Self>) {
+    pub(crate) fn close_dialog(&mut self, dialog: DialogKind, cx: &mut Context<Self>) {
         match dialog {
             DialogKind::Confirm => self.cancel_confirm(cx),
             DialogKind::SignIn => self.answer_sign_in(None, cx),

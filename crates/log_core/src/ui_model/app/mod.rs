@@ -5,6 +5,11 @@
 //!
 //! See `openspec/changes/migrate-to-native-shell/ui-model-map.md` section 1.
 
+pub mod loading;
+pub mod tabs;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
+pub mod remote_cache;
 pub mod workspace;
 pub mod view;
 pub mod query;
@@ -70,12 +75,9 @@ impl AppModel {
         use crate::density::Density;
         use crate::filter::FilterState;
         use crate::filter_index::FilterIndex;
-        use crate::focus::FocusTabs;
-        use crate::ui_model::focus::panels::{FloatingPanelState, PanelKind};
-        use crate::workspace::state::{ContextSidebarState, LeftSidebarState, WorkspaceState};
+        use crate::workspace::state::{LeftSidebarState, WorkspaceState};
         use crate::workspace::working_set::ViewMode;
         use std::collections::{HashMap, HashSet};
-        use std::sync::Arc;
 
         // The Log Format library sits beside the session (in the app's
         // config directory).
@@ -163,27 +165,12 @@ impl AppModel {
                 selection_menu: None,
                 view_mode: ViewMode::Parsed,
                 raw: crate::ui_model::view::RawViewModel::new(),
+                top_row_hint: None,
+                top_row_restore: None,
             },
             query: query::State::new(FilterState::new(), FilterIndex::default().into()),
             histogram: histogram::State { histogram: Default::default() },
-            focus: focus::State {
-                focus: FocusTabs::new(),
-                focus_rows: Arc::new(Vec::new()),
-                focus_longest: 0,
-                focus_find_dirty: true,
-                focus_find_generation: 0,
-                focus_find_reset: false,
-                focus_find_pending: false,
-                pane_selection: None,
-                pane_selecting: false,
-                pane_has_content: false,
-                find_history_at: None,
-                find_history_streak: false,
-                inspector_text: None,
-                floating_panels: HashMap::from([(PanelKind::Filter, FloatingPanelState::default_for(PanelKind::Filter))]),
-                panel_gesture: None,
-                context_sidebar: ContextSidebarState::new(),
-            },
+            focus: focus::State::new(),
             sources: sources::State { live, remote, shell_dialogs: Default::default() },
             settings: settings::State {
                 settings_section: Default::default(),

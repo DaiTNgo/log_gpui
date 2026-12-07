@@ -43,6 +43,7 @@ impl Render for AppView {
         self.sync_focus_pane_visibility(cx);
         self.sync_filter_inputs(window, cx);
         self.sync_value_search(window, cx);
+        self.apply_pending_effects(window, cx);
         self.sync_search_input(window, cx);
         self.sync_focus_find_input(window, cx);
         self.sync_raw_editors(window, cx);
