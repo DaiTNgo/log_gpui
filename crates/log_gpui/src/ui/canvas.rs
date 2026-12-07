@@ -218,7 +218,7 @@ pub struct CanvasViewState<'a> {
 pub struct LogCanvas;
 
 /// How long the row a jump lands on stays flashed.
-pub const ROW_FLASH: std::time::Duration = std::time::Duration::from_millis(900);
+pub use log_core::ui_model::view::raw_view::ROW_FLASH;
 
 impl LogCanvas {
     pub fn render(state: CanvasViewState) -> gpui::AnyElement {

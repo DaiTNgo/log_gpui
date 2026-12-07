@@ -3,16 +3,14 @@
 //! the stored text of the selection.
 
 use super::AppView;
-use crate::text_selection::{TextPos, TextSelection};
+use crate::text_selection::TextPos;
+use log_core::ui_model::view::text_select::{
+    AUTOSCROLL_INTERVAL, autoscroll_next_row, autoscroll_offset_x, autoscroll_toward, row_at_y,
+};
+use log_core::ui_model::viewport::{Point as VPoint, Rect as VRect};
 use crate::ui::canvas::horizontal_scroll_x;
 use crate::ui::cells::{Hit, byte_for_hit, hit_cell};
 use gpui::{Context, Pixels, Point, ScrollStrategy, Window, point, px};
-use std::time::Duration;
-
-/// Distance the canvas scrolls sideways each step while dragging past an edge.
-const AUTOSCROLL_STEP_X: f32 = 24.0;
-/// Time between two steps of the automatic scroll.
-const AUTOSCROLL_INTERVAL: Duration = Duration::from_millis(40);
 
 impl AppView {
     /// Where a pointer at window position `at` is in the rows: the row (kept
@@ -20,14 +18,11 @@ impl AppView {
     /// there are no rows.
     pub fn text_pos_at(&self, at: Point<Pixels>, window: &Window, cx: &gpui::App) -> Option<(TextPos, Hit)> {
         let total = self.model.workspace.view.len();
-        if total == 0 {
-            return None;
-        }
         let bounds = self.canvas_bounds.get();
         let scroll = self.scroll_handle.0.borrow().base_handle.offset();
         let row_h = self.text_scale().row_height();
         let y = f32::from(at.y - bounds.origin.y) - f32::from(scroll.y);
-        let row = ((y / row_h).floor().max(0.0) as usize).min(total - 1);
+        let row = row_at_y(y, row_h, total)?;
         let x = f32::from(at.x - bounds.origin.x);
         let hit = hit_cell(&self.model.settings.column_layout, x, f32::from(horizontal_scroll_x(&self.scroll_handle)));
         let entry = self.rows().get(self.row_at(row)?)?;
@@ -41,13 +36,8 @@ impl AppView {
     pub fn start_text_selection(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
         self.model.query.color_bar = None;
         self.model.focus.pane_selection = None;
-        match self.text_pos_at(at, window, cx) {
-            Some((pos, _)) => {
-                self.model.view.text_selection = Some(TextSelection::new(pos, pos));
-                self.model.view.selecting = true;
-            }
-            None => self.model.view.text_selection = None,
-        }
+        let pos = self.text_pos_at(at, window, cx).map(|(pos, _)| pos);
+        self.model.view.start_text_selection(pos);
         cx.notify();
     }
 
@@ -55,9 +45,8 @@ impl AppView {
         if !self.model.view.selecting {
             return;
         }
-        if let (Some((pos, _)), Some(sel)) = (self.text_pos_at(at, window, cx), self.model.view.text_selection.as_mut()) {
-            sel.move_head(pos);
-        }
+        let pos = self.text_pos_at(at, window, cx).map(|(pos, _)| pos);
+        self.model.view.drag_text_selection(pos);
         self.autoscroll_toward(at);
         self.ensure_autoscroll(window, cx);
         cx.notify();
@@ -66,16 +55,9 @@ impl AppView {
     /// The mouse button was released: a drag leaves a selection, a plain
     /// click leaves none. No color bar opens: the Selection Menu offers it.
     pub fn finish_text_selection(&mut self, cx: &mut Context<Self>) {
-        if !self.model.view.selecting {
-            return;
+        if self.model.view.finish_text_selection() {
+            cx.notify();
         }
-        self.model.view.selecting = false;
-        self.model.view.autoscroll_dir = (0, 0);
-        match self.model.view.text_selection {
-            Some(sel) if !sel.is_empty() => {}
-            _ => self.model.view.text_selection = None,
-        }
-        cx.notify();
     }
 
     pub fn clear_text_selection(&mut self, cx: &mut Context<Self>) {
@@ -91,38 +73,26 @@ impl AppView {
     /// `(horizontal, vertical)` each -1, 0 or 1.
     fn autoscroll_toward(&mut self, at: Point<Pixels>) {
         let b = self.canvas_bounds.get();
-        let dx = if at.x < b.origin.x + gpui::px(self.model.settings.column_layout.sticky_partition_width()) {
-            -1
-        } else if at.x > b.origin.x + b.size.width {
-            1
-        } else {
-            0
-        };
-        let dy = if at.y < b.origin.y {
-            -1
-        } else if at.y > b.origin.y + b.size.height {
-            1
-        } else {
-            0
-        };
-        self.model.view.autoscroll_dir = (dx, dy);
+        let canvas = VRect::new(f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
+        let sticky = self.model.settings.column_layout.sticky_partition_width();
+        let dir = autoscroll_toward(VPoint::new(f32::from(at.x), f32::from(at.y)), canvas, sticky);
+        self.model.view.autoscroll_dir = dir;
         self.autoscroll_pointer = at;
     }
 
     /// While a drag is past an edge, keep scrolling and extending the
     /// selection even when the pointer does not move.
     fn ensure_autoscroll(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.model.view.autoscroll_running || self.model.view.autoscroll_dir == (0, 0) {
+        let dir = self.model.view.autoscroll_dir;
+        if !self.model.view.set_autoscroll(dir) {
             return;
         }
-        self.model.view.autoscroll_running = true;
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(AUTOSCROLL_INTERVAL).await;
                 let keep_going = this
                     .update_in(cx, |this, window, cx| {
-                        if !this.model.view.selecting || this.model.view.autoscroll_dir == (0, 0) {
-                            this.model.view.autoscroll_running = false;
+                        if !this.model.view.autoscroll_tick() {
                             return false;
                         }
                         this.step_autoscroll(window, cx);
@@ -144,7 +114,7 @@ impl AppView {
             // Scroll a row at a time by moving to the row past the edge.
             let (pos, _) = self.text_pos_at(self.autoscroll_pointer, window, cx).unzip();
             if let Some(pos) = pos {
-                let next = if dy < 0 { pos.row.saturating_sub(1) } else { (pos.row + 1).min(total - 1) };
+                let next = autoscroll_next_row(pos.row, dy, total);
                 self.scroll_handle.scroll_to_item(next, ScrollStrategy::Nearest);
             }
         }
@@ -152,7 +122,7 @@ impl AppView {
             let handle = self.scroll_handle.0.borrow().base_handle.clone();
             let offset = handle.offset();
             let max = handle.max_offset();
-            let x = (f32::from(offset.x) - dx as f32 * AUTOSCROLL_STEP_X).clamp(-f32::from(max.x).abs(), 0.0);
+            let x = autoscroll_offset_x(f32::from(offset.x), f32::from(max.x), dx);
             handle.set_offset(point(px(x), offset.y));
         }
         if let (Some((pos, _)), Some(sel)) = (self.text_pos_at(self.autoscroll_pointer, window, cx), self.model.view.text_selection.as_mut()) {
@@ -164,14 +134,7 @@ impl AppView {
     /// The stored text of the selection, one line per row shown. A row a
     /// Filter hides is not among the rows shown, so it is not copied.
     pub fn selected_text(&self) -> Option<String> {
-        let sel = self.model.view.text_selection.filter(|s| !s.is_empty())?;
-        let entries = self.rows();
-        // Only the rows the selection covers are read.
-        let (start, end) = sel.ordered();
-        let rows: Vec<(usize, crate::Text)> = (start.row..=end.row.min(self.model.workspace.view.len().saturating_sub(1)))
-            .filter_map(|pos| entries.get(pos).map(|e| (pos, e.raw_line.clone())))
-            .collect();
-        Some(sel.copy_text(rows.iter().map(|(pos, t)| (*pos, t.as_str()))))
+        self.model.selected_text()
     }
 
     /// ⌘C in the Parsed View.

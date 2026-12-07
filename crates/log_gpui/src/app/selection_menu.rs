@@ -1,109 +1,30 @@
 //! Logic: the Selection Menu, the one right-click menu on text in the Parsed
 //! View, the Raw View list and a scratch editor. A right-click records what
-//! it landed on (`SelectionTarget`); the menu's items act on that.
+//! it landed on (`SelectionTarget`); the menu's items act on that. The target,
+//! what the menu offers and its labels are the view-model's
+//! (`log_core::ui_model::view::selection_menu`); what is here finds where the
+//! pointer is and runs the items.
 
 use super::AppView;
 use super::color::{ColorBar, ColorTarget};
 use crate::palette::HighlightColor;
-use crate::ui::cells::TextCell;
 use crate::workspace::state::ContextSection;
 use gpui::{Context, Pixels, Point, Window};
+use log_core::ui_model::view::raw_list::selection_contains;
+use log_core::ui_model::view::selection_menu::{cell_target, click_inside_selection, everywhere_of_pieces};
+use log_core::ui_model::viewport::Point as ModelPoint;
 
-/// Where the menu was opened.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MenuSource {
-    Parsed,
-    RawList,
-    /// A scratch file's editor.
-    Editor,
+pub use super::model::view::SelectionTarget;
+pub use log_core::ui_model::view::selection_menu::{CellValue, MenuItem, MenuSource, cell_value, condition_label, items};
+
+/// A window position as the model keeps it.
+fn model_point(at: Point<Pixels>) -> ModelPoint {
+    ModelPoint::new(f32::from(at.x), f32::from(at.y))
 }
 
-/// The value of a cell of the Parsed View the menu can filter or make a rule on.
-#[derive(Debug, Clone, PartialEq)]
-pub struct CellValue {
-    /// Column key.
-    pub column: String,
-    /// The selected text, or the whole value of the cell.
-    pub value: String,
-    /// The value is the cell's whole value (a Filter Value), not a piece of
-    /// it (a Custom Value).
-    pub whole: bool,
-}
-
-/// What a right-click landed on.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SelectionTarget {
-    pub source: MenuSource,
-    /// Where the pointer was, for a color bar opened from the menu.
-    pub at: Point<Pixels>,
-    /// The selected text, for Copy.
-    pub text: Option<String>,
-    /// Paints the selection: `MarkSelection` or `RawMark`.
-    pub mark: Option<ColorTarget>,
-    /// The text "Highlight everywhere" would highlight: the selection, in one
-    /// line and not only whitespace.
-    pub everywhere: Option<String>,
-    /// The Marker under the pointer: `RecolorMarker` or `RawRecolor`.
-    pub marker: Option<ColorTarget>,
-    /// Key of the Text Highlight under the pointer.
-    pub highlight: Option<String>,
-    /// The cell to filter on or make a rule from (Parsed View only).
-    pub cell: Option<CellValue>,
-    /// "Highlight rows where …" is offered (not on TIMESTAMP).
-    pub rule: bool,
-}
-
-impl SelectionTarget {
-    fn new(source: MenuSource, at: Point<Pixels>) -> Self {
-        Self {
-            source,
-            at,
-            text: None,
-            mark: None,
-            everywhere: None,
-            marker: None,
-            highlight: None,
-            cell: None,
-            rule: false,
-        }
-    }
-}
-
-/// The cell value the menu offers for a cell holding `cell_text` at
-/// `cell_range` of the line, with `selected` the bytes selected on that line
-/// (if any). `None` when the selection leaves the cell, or the cell is
-/// TIMESTAMP or the whole line.
-pub fn cell_value(
-    cell: TextCell,
-    line: &str,
-    cell_range: std::ops::Range<usize>,
-    selected: Option<std::ops::Range<usize>>,
-) -> Option<CellValue> {
-    if matches!(cell, TextCell::Timestamp | TextCell::Raw) {
-        return None;
-    }
-    let column = cell.column_key().to_string();
-    let whole_text = line.get(cell_range.clone())?;
-    match selected {
-        Some(sel) => {
-            if sel.start < cell_range.start || sel.end > cell_range.end {
-                return None;
-            }
-            let text = line.get(sel)?;
-            let value = text.trim();
-            if value.is_empty() {
-                return None;
-            }
-            let whole = value == whole_text.trim() && cell != TextCell::Message;
-            Some(CellValue { column, value: value.to_string(), whole })
-        }
-        // MESSAGE is filtered by a piece of it, never by the whole message.
-        None if cell == TextCell::Message => None,
-        None => {
-            let value = whole_text.trim();
-            (!value.is_empty()).then(|| CellValue { column, value: value.to_string(), whole: true })
-        }
-    }
+/// The position a color bar opens at.
+pub fn bar_pos(at: ModelPoint) -> Point<Pixels> {
+    gpui::point(gpui::px(at.x), gpui::px(at.y))
 }
 
 impl AppView {
@@ -117,16 +38,13 @@ impl AppView {
     }
 
     fn parsed_menu_target(&mut self, at: Point<Pixels>, window: &Window, cx: &gpui::App) -> Option<SelectionTarget> {
-        use crate::ui::cells::{Hit, cell_text};
         let (pos, hit) = self.text_pos_at(at, window, cx)?;
         if let Some(sel) = self.model.view.text_selection {
-            let inside = sel.range_in_row(pos.row, usize::MAX).is_some_and(|r| r.contains(&pos.byte))
-                || sel.covers_row(pos.row) && sel.ordered().0.row != sel.ordered().1.row;
-            if !inside {
+            if !click_inside_selection(&sel, pos) {
                 self.model.view.text_selection = None;
             }
         }
-        let mut target = SelectionTarget::new(MenuSource::Parsed, at);
+        let mut target = SelectionTarget::new(MenuSource::Parsed, model_point(at));
         let pieces = self.selection_pieces();
         let has_selection = self.model.view.text_selection.is_some_and(|s| !s.is_empty()) && !pieces.is_empty();
         if has_selection {
@@ -146,32 +64,12 @@ impl AppView {
         target.highlight = self.text_highlight_under(pos.row, pos.byte);
 
         let entry_ix = self.row_at(pos.row)?;
-        let entry = self.rows().get(entry_ix)?;
-        let selected = match pieces.as_slice() {
-            [piece] if has_selection && piece.entry_ix == entry_ix => Some(Some(piece.range.clone())),
-            _ if has_selection => None,
-            _ => Some(None),
-        };
-        match hit {
-            Hit::Text { cell, .. } => {
-                target.rule = cell != TextCell::Timestamp && cell != TextCell::Raw;
-                if let (Some(selected), Some((_, Some(range)))) = (selected, cell_text(&entry, cell)) {
-                    target.cell = cell_value(cell, &entry.raw_line, range, selected);
-                }
-            }
-            Hit::Source if !has_selection => {
-                target.cell = self
-                    .rows()
-                    .source(entry_ix)
-                    .filter(|s| !s.is_empty())
-                    .map(|s| CellValue { column: "source".to_string(), value: s.to_string(), whole: true });
-                target.rule = target.cell.is_some();
-            }
-            _ => {}
-        }
-        if target.cell.is_none() {
-            target.rule = false;
-        }
+        let rows = self.rows();
+        let entry = rows.get(entry_ix)?;
+        let source = rows.source(entry_ix).map(|s| s.to_string());
+        let (cell, rule) = cell_target(hit, &entry, entry_ix, has_selection, &pieces, source.as_deref());
+        target.cell = cell;
+        target.rule = rule;
         Some(target)
     }
 
@@ -185,18 +83,15 @@ impl AppView {
     fn raw_list_menu_target(&mut self, at: Point<Pixels>, window: &Window, cx: &gpui::App) -> Option<SelectionTarget> {
         let pos = self.raw_pos_at(at, window, cx)?;
         if let Some(sel) = self.model.view.raw.list_selection {
-            let (start, end) = sel.ordered();
-            let inside = pos.section == sel.anchor.section
-                && (start.line, start.byte) <= (pos.line, pos.byte)
-                && (pos.line, pos.byte) <= (end.line, end.byte);
-            if !inside {
+            if !selection_contains(&sel, pos) {
                 self.model.view.raw.list_selection = None;
             }
         }
-        let mut target = SelectionTarget::new(MenuSource::RawList, at);
+        let mut target = SelectionTarget::new(MenuSource::RawList, model_point(at));
         target.text = self.raw_selected_text();
-        target.mark = self.raw_list_mark_target();
-        target.everywhere = everywhere_of(target.mark.as_ref());
+        let pieces = self.model.raw_list_mark_pieces();
+        target.everywhere = pieces.as_ref().and_then(|(_, p)| everywhere_of_pieces(p));
+        target.mark = pieces.map(|(file_id, pieces)| ColorTarget::RawMark { file_id, pieces });
         let sections = self.raw_sections();
         let section = sections.get(pos.section)?;
         let line_text = section.lines.get(pos.line).map(|t| t.to_string()).unwrap_or_default();
@@ -208,7 +103,7 @@ impl AppView {
     /// Marker at the caret.
     pub fn on_editor_right_click(&mut self, file_id: &str, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.model.query.color_bar = None;
-        let mut target = SelectionTarget::new(MenuSource::Editor, at);
+        let mut target = SelectionTarget::new(MenuSource::Editor, model_point(at));
         let sections = self.raw_sections();
         if let (Some(section), Some(editor)) =
             (sections.iter().find(|s| s.file_id == file_id), self.model.view.raw.editors.get(file_id))
@@ -225,9 +120,9 @@ impl AppView {
                     .map(|(line, r)| (line, r, all[line - 1].to_string()))
                     .collect();
                 if !pieces.is_empty() {
+                    target.everywhere = everywhere_of_pieces(&pieces);
                     target.mark = Some(ColorTarget::RawMark { file_id: file_id.to_string(), pieces });
                 }
-                target.everywhere = everywhere_of(target.mark.as_ref());
             } else if let Some((line, byte)) =
                 crate::rope::line_and_byte_in_rope(&text, cursor, section.lines.len())
             {
@@ -241,11 +136,7 @@ impl AppView {
 
     /// The Marker and Text Highlight under a byte of a line (1-based) of a file.
     fn under_raw(&self, file_id: &str, line: usize, line_text: &str, byte: usize, target: &mut SelectionTarget) {
-        let on_marker = self
-            .active_project()
-            .and_then(|p| p.log_spaces.iter().find_map(|s| s.file(file_id)))
-            .is_some_and(|f| f.markers_on_line(line).iter().any(|m| m.range.start <= byte && byte < m.range.end));
-        if on_marker {
+        if self.model.marker_on_byte(file_id, line, byte) {
             target.marker = Some(ColorTarget::RawRecolor {
                 file_id: file_id.to_string(),
                 line,
@@ -272,7 +163,7 @@ impl AppView {
     pub fn menu_mark_here(&mut self, color: HighlightColor, cx: &mut Context<Self>) {
         let Some(target) = self.menu_target() else { return };
         let Some(mark) = target.mark else { return };
-        self.model.query.color_bar = Some(ColorBar::new(target.at, mark));
+        self.model.query.color_bar = Some(ColorBar::new(bar_pos(target.at), mark));
         self.apply_bar_color(color, false, cx);
     }
 
@@ -289,7 +180,7 @@ impl AppView {
     pub fn menu_open_color_bar(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.menu_target() else { return };
         if let Some(mark) = target.mark {
-            self.model.query.color_bar = Some(ColorBar::new(target.at, mark));
+            self.model.query.color_bar = Some(ColorBar::new(bar_pos(target.at), mark));
             cx.notify();
         }
     }
@@ -298,7 +189,7 @@ impl AppView {
     pub fn menu_recolor_marker(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.menu_target() else { return };
         if let Some(marker) = target.marker {
-            self.model.query.color_bar = Some(ColorBar::new(target.at, marker));
+            self.model.query.color_bar = Some(ColorBar::new(bar_pos(target.at), marker));
             cx.notify();
         }
     }
@@ -318,7 +209,7 @@ impl AppView {
         let Some(target) = self.menu_target() else { return };
         if let Some(key) = target.highlight {
             let raw = target.source != MenuSource::Parsed;
-            self.model.query.color_bar = Some(ColorBar::new(target.at, ColorTarget::RecolorTextHighlight { key, raw }));
+            self.model.query.color_bar = Some(ColorBar::new(bar_pos(target.at), ColorTarget::RecolorTextHighlight { key, raw }));
             cx.notify();
         }
     }
@@ -375,11 +266,4 @@ impl AppView {
         });
         self.reveal_context_section(ContextSection::Highlights, cx);
     }
-}
-
-/// The text "Highlight everywhere" would use for a Raw View mark target.
-fn everywhere_of(mark: Option<&ColorTarget>) -> Option<String> {
-    let Some(ColorTarget::RawMark { pieces, .. }) = mark else { return None };
-    let [(_, range, line)] = pieces.as_slice() else { return None };
-    line.get(range.clone()).map(str::to_string).filter(|t| crate::text_highlight::can_highlight(t))
 }

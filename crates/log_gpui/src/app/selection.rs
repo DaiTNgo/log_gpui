@@ -1,7 +1,6 @@
 //! Logic: selected entry, markers and error navigation.
 
 use super::AppView;
-use crate::model::LogLevel;
 use gpui::Context;
 
 impl AppView {
@@ -18,7 +17,7 @@ impl AppView {
     /// The row shown at position `pos`: the view lists every row, in order
     /// (Filter only narrows the Focus Pane).
     pub fn row_at(&self, pos: usize) -> Option<usize> {
-        (pos < self.model.workspace.view.len()).then_some(pos)
+        self.model.row_at(pos)
     }
 
     /// The text the Inspector shows: the current line as stored, followed by
@@ -94,52 +93,23 @@ impl AppView {
     }
 
     fn jump_to_marker(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let total = self.model.workspace.view.len();
-        // From the Markers' table: no line is read (task 7.3).
-        let marked_rows = self.rows().marked_rows();
-        let marked = |pos: usize| marked_rows.binary_search(&pos).is_ok();
-        // With nothing selected the search starts just before the first row
-        // (or after the last), so that row counts too.
-        let found = (1..=total).find_map(|offset| {
-            let pos = match (self.model.view.selected_row_pos, forward) {
-                (Some(p), true) => (p + offset) % total,
-                (Some(p), false) => (p + total - offset % total) % total,
-                (None, true) => offset - 1,
-                (None, false) => total - offset,
-            };
-            marked(pos).then_some(pos)
-        });
-        match found {
-            Some(pos) => self.jump_to_row(pos, cx),
-            None => {
-                self.model.workspace.notice = Some("No Markers in this view".into());
+        match self.model.find_marker_row(forward) {
+            Ok(pos) => self.jump_to_row(pos, cx),
+            Err(notice) => {
+                self.model.workspace.notice = Some(notice.into());
                 cx.notify();
             }
         }
     }
 
-    /// Whether the row shown at `pos` is an Error or Fatal line.
-    fn is_error_row(&self, pos: usize) -> bool {
-        let rows = self.rows();
-        self.row_at(pos)
-            .and_then(|ix| rows.level(ix))
-            .is_some_and(|level| matches!(level, LogLevel::Fatal | LogLevel::Error))
-    }
-
     pub fn jump_to_next_error(&mut self, cx: &mut Context<Self>) {
-        let current_pos = self.model.view.selected_row_pos.unwrap_or(0);
-        let total = self.model.workspace.view.len();
-        let found = (1..total).map(|offset| (current_pos + offset) % total).find(|&pos| self.is_error_row(pos));
-        if let Some(pos) = found {
+        if let Some(pos) = self.model.find_error_row(true) {
             self.jump_to_row(pos, cx);
         }
     }
 
     pub fn jump_to_prev_error(&mut self, cx: &mut Context<Self>) {
-        let current_pos = self.model.view.selected_row_pos.unwrap_or(0);
-        let total = self.model.workspace.view.len();
-        let found = (1..total).map(|offset| (current_pos + total - offset) % total).find(|&pos| self.is_error_row(pos));
-        if let Some(pos) = found {
+        if let Some(pos) = self.model.find_error_row(false) {
             self.jump_to_row(pos, cx);
         }
     }
