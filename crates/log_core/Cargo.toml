@@ -57,3 +57,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage
 [[test]]
 name = "ui_model_workspace_empty_canvas"
 required-features = ["testing"]
+
+[[test]]
+name = "ui_model_workspace_tabs"
+required-features = ["testing"]
