@@ -11,11 +11,9 @@ use log_core::ui_model::query::filter::{self as core_filter, FilterFound, Typed}
 
 pub use core_filter::{FilterPanel, longest};
 
-/// UI-only state of the Filter section in the context sidebar: the panel's
-/// plain state (`FilterPanel`, reached through `Deref`) and the GPUI inputs
-/// that show it.
+/// The GPUI inputs of the Filter section in the context sidebar; the panel's
+/// plain state (`FilterPanel`) is `model.query.filter_panel`.
 pub struct FilterUi {
-    pub panel: FilterPanel,
     /// Narrows the value list of the expanded column; Enter adds the text
     /// as a Custom Value.
     pub search_input: Entity<InputState>,
@@ -24,19 +22,6 @@ pub struct FilterUi {
     /// The input of the Go to bar while it is open (see `go_to.rs`).
     pub go_to_input: Option<(Entity<InputState>, Subscription)>,
     _subscriptions: Vec<Subscription>,
-}
-
-impl std::ops::Deref for FilterUi {
-    type Target = FilterPanel;
-    fn deref(&self) -> &FilterPanel {
-        &self.panel
-    }
-}
-
-impl std::ops::DerefMut for FilterUi {
-    fn deref_mut(&mut self) -> &mut FilterPanel {
-        &mut self.panel
-    }
 }
 
 impl FilterUi {
@@ -74,7 +59,7 @@ impl FilterUi {
             ));
         }
 
-        Self { panel: FilterPanel::default(), search_input, from_input, to_input, go_to_input: None, _subscriptions: subscriptions }
+        Self { search_input, from_input, to_input, go_to_input: None, _subscriptions: subscriptions }
     }
 }
 
@@ -245,13 +230,13 @@ impl AppView {
     }
 
     pub fn toggle_filter_picker(&mut self, cx: &mut Context<Self>) {
-        self.filter_ui.toggle_picker();
+        self.model.query.filter_panel.toggle_picker();
         cx.notify();
     }
 
     /// Open a column for editing (or close it when it is already open).
     pub fn toggle_filter_column(&mut self, key: &str, cx: &mut Context<Self>) {
-        self.filter_ui.toggle_column(key);
+        self.model.query.filter_panel.toggle_column(key);
         cx.notify();
     }
 
@@ -260,7 +245,7 @@ impl AppView {
     pub fn pick_filter_column(&mut self, key: &str, cx: &mut Context<Self>) {
         let available = key == crate::columns::MESSAGE_KEY
             || self.model.query.filter_index.read(&self.model.workspace.view.rows).column(key).is_some_and(|c| c.is_filterable());
-        if self.filter_ui.pick_column(key, available) {
+        if self.model.query.filter_panel.pick_column(key, available) {
             cx.notify();
         }
     }
@@ -272,7 +257,7 @@ impl AppView {
 
     /// Add the typed text as a Custom Value of the expanded column.
     pub fn filter_add_expanded_custom(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
-        let Some(key) = self.filter_ui.expanded.clone() else {
+        let Some(key) = self.model.query.filter_panel.expanded.clone() else {
             return false;
         };
         let added = self.model.query.filter_state.add_custom(&key, text);
@@ -294,7 +279,7 @@ impl AppView {
 
     pub fn filter_clear_column(&mut self, key: &str, cx: &mut Context<Self>) {
         self.model.query.filter_state.clear_column(key);
-        self.filter_ui.column_cleared(key);
+        self.model.query.filter_panel.column_cleared(key);
         self.apply_filter_change(cx);
     }
 
@@ -307,7 +292,7 @@ impl AppView {
 
     pub fn filter_clear_all(&mut self, cx: &mut Context<Self>) {
         self.model.query.filter_state.clear();
-        self.filter_ui.cleared();
+        self.model.query.filter_panel.cleared();
         self.apply_filter_change(cx);
     }
 
@@ -359,7 +344,7 @@ impl AppView {
     /// A value-search box starts empty for each column it is shown for.
     /// Called from `render`, where a window is available.
     pub fn sync_value_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.filter_ui.value_search_scope_changed() {
+        if self.model.query.filter_panel.value_search_scope_changed() {
             self.filter_ui
                 .search_input
                 .update(cx, |state, cx| state.set_value(SharedString::from(""), window, cx));
@@ -373,7 +358,7 @@ impl AppView {
     /// Rewrite the Time Range inputs from the Filter and refresh their hints.
     /// Called from `render`, where a window is available.
     pub fn sync_filter_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.filter_ui.take_inputs_dirty() {
+        if !self.model.query.filter_panel.take_inputs_dirty() {
             return;
         }
         let (from, to) = (

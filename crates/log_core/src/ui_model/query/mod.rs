@@ -50,6 +50,8 @@ pub enum Effect {}
 
 pub struct State<P> {
     pub filter_state: FilterState,
+    /// The Filter section of the context sidebar: which list is open.
+    pub filter_panel: FilterPanel,
     /// The open view's Filter columns and times: its files' own index
     /// (lean-view-memory), read with `filter_index.read(&view.rows)`.
     pub filter_index: ViewIndex,
@@ -107,6 +109,7 @@ impl<P> State<P> {
     pub fn new(filter_state: FilterState, filter_index: ViewIndex) -> Self {
         Self {
             filter_state,
+            filter_panel: FilterPanel::default(),
             filter_index,
             filter_pass: Default::default(),
             search_input_dirty: true,

@@ -238,7 +238,7 @@ impl AppView {
         // A typed edit waiting for its pause is replaced.
         self.model.query.time_range_generation += 1;
         self.model.query.filter_state.set_time_range(from, to);
-        self.filter_ui.inputs_dirty = true;
+        self.model.query.filter_panel.inputs_dirty = true;
         self.apply_filter_change(cx);
     }
 

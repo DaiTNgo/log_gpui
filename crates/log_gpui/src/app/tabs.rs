@@ -362,9 +362,9 @@ impl AppView {
         self.model.query.filter_state = filter;
         // A view opens with its Filter applied, even one paused before.
         self.model.query.filter_state.paused = false;
-        self.filter_ui.picker_open = false;
-        self.filter_ui.expanded = None;
-        self.filter_ui.inputs_dirty = true;
+        self.model.query.filter_panel.picker_open = false;
+        self.model.query.filter_panel.expanded = None;
+        self.model.query.filter_panel.inputs_dirty = true;
         self.model.settings.column_layout.max_chars = built.max_chars;
         self.read_detected_fields();
         self.model.settings.column_layout.set_source_visible(source_visible);

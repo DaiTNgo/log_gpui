@@ -89,6 +89,6 @@ fn the_picker_shows_the_values_read_so_far_and_keeps_what_was_ticked(cx: &mut Te
         assert_eq!(counts(&app.index(), "module").last(), Some(&("SEARCH".to_string(), 25)));
         assert!(app.model.query.filter_state.is_value_ticked("module", "api"), "the value ticked while reading stays");
         assert_eq!(app.model.query.filter_pass.len(), 125, "and filters the file once it is read");
-        assert_eq!(app.filter_ui.expanded.as_deref(), Some("module"), "the picker stays open");
+        assert_eq!(app.model.query.filter_panel.expanded.as_deref(), Some("module"), "the picker stays open");
     });
 }

@@ -41,7 +41,7 @@ impl AppView {
                 .model.query.filter_state
                 .column(&col.key)
                 .is_some_and(|c| c.is_active() || c.hide);
-            if active || self.filter_ui.expanded.as_deref() == Some(col.key.as_str()) {
+            if active || self.model.query.filter_panel.expanded.as_deref() == Some(col.key.as_str()) {
                 keys.push(col.key.clone());
             }
         }
@@ -53,7 +53,7 @@ impl AppView {
                 keys.push(cf.column.clone());
             }
         }
-        if self.filter_ui.expanded.as_deref() == Some(MESSAGE_KEY) && !keys.iter().any(|k| k == MESSAGE_KEY) {
+        if self.model.query.filter_panel.expanded.as_deref() == Some(MESSAGE_KEY) && !keys.iter().any(|k| k == MESSAGE_KEY) {
             keys.push(MESSAGE_KEY.to_string());
         }
         keys
@@ -205,7 +205,7 @@ impl AppView {
         let label = self.filter_column_name(key, &col.map_or_else(|| key.to_string(), |c| c.label.clone()));
         let cf = self.model.query.filter_state.column(key);
         let hide = cf.is_some_and(|c| c.hide);
-        let expanded = self.filter_ui.expanded.as_deref() == Some(key);
+        let expanded = self.model.query.filter_panel.expanded.as_deref() == Some(key);
         let summary = cf.filter(|c| c.is_active()).map(|c| {
             let text = c.chip_text("", |v| {
                 col.and_then(|col| col.values.iter().find(|x| x.folded == v)).map_or_else(|| v.to_string(), |x| x.display.clone())
@@ -392,7 +392,7 @@ impl AppView {
             );
         }
 
-        if self.filter_ui.picker_open {
+        if self.model.query.filter_panel.picker_open {
             root = root.child(self.render_column_picker(cx));
         }
 
@@ -400,7 +400,7 @@ impl AppView {
             root = root.child(self.render_filter_card(ix, &key, cx));
         }
 
-        if self.model.query.filter_state.is_empty() && !self.filter_ui.picker_open && self.filter_ui.expanded.is_none() {
+        if self.model.query.filter_state.is_empty() && !self.model.query.filter_panel.picker_open && self.model.query.filter_panel.expanded.is_none() {
             root = root.child(
                 div()
                     .text_xs()

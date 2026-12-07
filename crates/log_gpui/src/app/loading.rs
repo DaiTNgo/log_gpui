@@ -235,9 +235,9 @@ impl AppView {
         if !self.is_reading() {
             // Every file of the tab is read: its view, as the tab keeps it,
             // with the picker left open on it.
-            let picker = (self.filter_ui.picker_open, self.filter_ui.expanded.clone());
+            let picker = (self.model.query.filter_panel.picker_open, self.model.query.filter_panel.expanded.clone());
             self.restore_active_session(cx);
-            (self.filter_ui.picker_open, self.filter_ui.expanded) = picker;
+            (self.model.query.filter_panel.picker_open, self.model.query.filter_panel.expanded) = picker;
             // What Indexing held only while it read goes back to the system.
             super::live::release_freed_memory();
         } else {

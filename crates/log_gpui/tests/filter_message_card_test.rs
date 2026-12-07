@@ -32,7 +32,7 @@ fn message_is_picked_from_add_filter_and_takes_a_custom_value(cx: &mut TestAppCo
     let pick = h.cx.debug_bounds("filter-pick-message").expect("Message is in the column list");
     h.cx.simulate_click(pick.center(), gpui::Modifiers::none());
     h.view.update(&mut h.cx, |app, cx| {
-        assert_eq!(app.filter_ui.expanded.as_deref(), Some("message"));
+        assert_eq!(app.model.query.filter_panel.expanded.as_deref(), Some("message"));
         assert!(app.filter_add_expanded_custom("TIMEOUT", cx));
     });
     h.cx.run_until_parked();

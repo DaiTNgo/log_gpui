@@ -35,7 +35,7 @@ fn a_list_of_1000_values_builds_only_the_rows_in_sight(cx: &mut TestAppContext) 
     h.view.update(&mut h.cx, |app, cx| {
         app.model.focus.context_sidebar.reveal(ContextSection::Filter);
         app.pick_filter_column("thread", cx);
-        app.filter_ui.expanded = Some("thread".into());
+        app.model.query.filter_panel.expanded = Some("thread".into());
     });
     draw(&mut h);
     let first = drawn(&mut h);
