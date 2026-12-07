@@ -14,6 +14,10 @@ use crate::workspace::project::Project;
 use crate::workspace::working_set::TabTarget;
 use std::collections::HashSet;
 use log_core::ui_model::ports::*;
+use log_core::ui_model::workspace::loading as core_loading;
+use log_core::ui_model::workspace::session::SAVE_DEBOUNCE;
+use crate::workspace::log_space::LogSpaceKind;
+use std::sync::Arc;
 
 pub struct State {
     /// The rows of the open view: lines of the files in `parsed_files`.
@@ -119,38 +123,221 @@ impl OpenViewPort for AppModel {
     }
 
     fn empty_canvas(&self) -> Option<EmptyCanvas> {
-        unimplemented!("owned by task 3.2: OpenViewPort::empty_canvas")
+        let space = self.active_space().filter(|_| self.active_tab_is_log_file());
+        let Some(space) = space else {
+            let log_space_open = matches!(self.active_target(), Some(TabTarget::LogSpace { .. }));
+            return Some(if log_space_open { EmptyCanvas::NoFiles { can_add: false } } else { EmptyCanvas::NoLogSpace });
+        };
+        if space.files.is_empty() {
+            return Some(EmptyCanvas::NoFiles { can_add: space.kind == LogSpaceKind::Static });
+        }
+        if !self.workspace.view.is_empty() {
+            return None;
+        }
+        if self.is_reading() {
+            return Some(EmptyCanvas::Reading { files: self.reading() });
+        }
+        // A File View shows one file; a Log Space all of its files.
+        let viewed = match self.active_target() {
+            Some(TabTarget::FileView { file_id, .. }) => vec![file_id],
+            _ => space.files.iter().map(|f| f.file_id.clone()).collect(),
+        };
+        let errors: Vec<String> = viewed
+            .iter()
+            .map(|id| self.workspace.parsed_files.get(id).and_then(|p| p.load_error.clone()))
+            .collect::<Option<_>>()?;
+        Some(EmptyCanvas::LoadFailed { errors })
     }
 
-    fn schedule_session_save(&mut self, cx: &mut Cx)  {
-        unimplemented!("owned by task 3.2: OpenViewPort::schedule_session_save")
+    fn schedule_session_save(&mut self, cx: &mut Cx) {
+        if self.workspace.persistence.is_none() {
+            return;
+        }
+        self.workspace.session_save_gen += 1;
+        let generation = self.workspace.session_save_gen;
+        cx.after(SAVE_DEBOUNCE, move |m: &mut AppModel, _| {
+            if m.workspace.session_save_gen == generation {
+                m.save_session_now();
+            }
+        })
+        .detach();
     }
 
-    fn persist_active_session(&mut self)  {
-        unimplemented!("owned by task 3.2: OpenViewPort::persist_active_session")
+    fn persist_active_session(&mut self) {
+        self.flush_scratch_saves();
+        self.persist_session_state();
     }
 
-    fn refresh_after_space_change(&mut self, cx: &mut Cx)  {
-        unimplemented!("owned by task 3.2: OpenViewPort::refresh_after_space_change")
+    // At the join step: it needs `restore_active_session` (tabs.rs), which
+    // calls into every other group.
+    fn refresh_after_space_change(&mut self, cx: &mut Cx) {
+        unimplemented!("owned by task 3.2 at the join step: OpenViewPort::refresh_after_space_change")
     }
 
-    fn rebuild_open_view_keeping_position(&mut self, cx: &mut Cx)  {
-        unimplemented!("owned by task 3.2: OpenViewPort::rebuild_open_view_keeping_position")
+    // Owned by 3.7 in the map (`live_more.rs`), listed on this port.
+    fn rebuild_open_view_keeping_position(&mut self, cx: &mut Cx) {
+        unimplemented!("owned by task 3.7: OpenViewPort::rebuild_open_view_keeping_position")
     }
 
-    fn read_rows_soon(&mut self, rows: Vec<usize>, cx: &mut Cx)  {
-        unimplemented!("owned by task 3.2: OpenViewPort::read_rows_soon")
+    fn read_rows_soon(&mut self, rows: Vec<usize>, cx: &mut Cx) {
+        let wanted = self.plan_read_rows(rows);
+        if wanted.is_empty() {
+            return;
+        }
+        cx.spawn_bg(
+            move |_| {
+                let mut found = false;
+                for (file, pos, _) in &wanted {
+                    found |= file.entry(*pos).is_some();
+                }
+                (found, wanted.into_iter().map(|(_, _, key)| key).collect::<Vec<_>>())
+            },
+            |m: &mut AppModel, cx, (found, keys)| {
+                m.finish_read_rows(keys);
+                // Nothing read (the file has fewer lines now): drawing again
+                // would only ask again.
+                if found {
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
     }
 
+    // Needs the Log Formats and the Line Config of the settings group
+    // (`wanted_formats`, `line_config`): at the join step.
     fn read_indexed_again_if_stale(&mut self) -> bool {
-        unimplemented!("owned by task 3.2: OpenViewPort::read_indexed_again_if_stale")
+        unimplemented!("owned by task 3.2 at the join step: OpenViewPort::read_indexed_again_if_stale")
     }
 
     fn active_file_ids(&self) -> HashSet<String> {
-        unimplemented!("owned by task 3.2: OpenViewPort::active_file_ids")
+        let Some((space_id, only)) = self.active_tab_files() else { return HashSet::new() };
+        let Some(space) = self.active_project().and_then(|p| p.log_space(&space_id)) else { return HashSet::new() };
+        space
+            .files
+            .iter()
+            .filter(|f| only.as_deref().is_none_or(|id| id == f.file_id))
+            .map(|f| f.file_id.clone())
+            .collect()
     }
 
     fn file_id_of_entry(&self, entry_ix: usize) -> Option<String> {
-        unimplemented!("owned by task 3.2: OpenViewPort::file_id_of_entry")
+        let rows = self.rows();
+        rows.get(entry_ix)?;
+        match rows.file_id(entry_ix) {
+            Some(id) => Some(id.to_string()),
+            None => match self.active_target()? {
+                TabTarget::FileView { file_id, .. } => Some(file_id),
+                _ => None,
+            },
+        }
+    }
+}
+
+/// Plain parts of the workspace group's commands: no `Cx`, no other group.
+impl AppModel {
+    /// What the active tab reads: its Log Space, and the one file of a File
+    /// View (`None`: every file of the space).
+    pub(crate) fn active_tab_files(&self) -> Option<(String, Option<String>)> {
+        let tab = self.active_project()?.working_set.active_tab()?;
+        match &tab.target {
+            TabTarget::LogSpace { space_id } => Some((space_id.clone(), None)),
+            TabTarget::FileView { space_id, file_id } => Some((space_id.clone(), Some(file_id.clone()))),
+            TabTarget::InvestigationBoard { .. } => None,
+        }
+    }
+
+    /// Whether a file the open tab shows is still being read.
+    pub fn is_reading(&self) -> bool {
+        core_loading::is_reading(&self.workspace.loads, &self.active_file_ids())
+    }
+
+    /// The files the open tab shows that are being read, with how far.
+    pub fn reading(&self) -> Vec<(String, u8)> {
+        core_loading::reading(&self.workspace.loads, &self.active_file_ids())
+    }
+
+    /// Write the session to disk now (the live state goes to the active tab first).
+    pub fn save_session_now(&mut self) {
+        self.persist_active_session();
+        self.write_session();
+    }
+
+    /// Write the session to disk as it is.
+    pub fn write_session(&self) {
+        if let Some(persistence) = &self.workspace.persistence {
+            if let Err(e) = persistence.save(&self.workspace.workspace_state) {
+                eprintln!("Failed to save session: {e}");
+            }
+        }
+    }
+
+    /// Put the live editor state into the active tab's session so no context
+    /// is lost when switching or closing tabs. The Filter belongs to the view
+    /// (the Log Space, or the File View). Markers are edited on the files of
+    /// the Log Space directly. Scratch edits are flushed by the caller first.
+    pub fn persist_session_state(&mut self) {
+        let (layout, selected_row, mode) =
+            (self.settings.column_layout.clone(), self.view.selected_row_pos, self.view.view_mode);
+        let filter = self.query.filter_state.clone();
+        let focus = self.focus.focus.clone();
+        // While its files are read the view has no rows: the row the tab
+        // was at stays for when they are.
+        let reading = self.is_reading() && self.workspace.view.is_empty();
+        let mut target = None;
+        if let Some(proj) = self.workspace.workspace_state.active_project_mut() {
+            if let Some(tab) = proj.working_set.active_tab_mut() {
+                tab.session.column_layout = layout;
+                if !reading {
+                    tab.session.selected_row = selected_row;
+                }
+                tab.session.mode = mode;
+                target = Some(tab.target.clone());
+            }
+            match target {
+                Some(TabTarget::LogSpace { space_id }) => {
+                    if let Some(space) = proj.log_space_mut(&space_id) {
+                        space.filter = filter;
+                        space.focus = focus;
+                        space.last_mode = mode;
+                    }
+                }
+                Some(TabTarget::FileView { space_id, file_id }) => {
+                    if let Some(space) = proj.log_space_mut(&space_id) {
+                        space.set_file_filter(&file_id, filter);
+                        space.set_file_focus(&file_id, focus);
+                        space.last_mode = mode;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Rows the canvas drew as placeholders: the lines of their files are
+    /// read on a worker thread, a block of `READ_AROUND` at a time. A block
+    /// already being read is not asked for again. What to read, as (Line
+    /// Index, position, block key).
+    pub fn plan_read_rows(&mut self, rows: Vec<usize>) -> Vec<(Arc<crate::index::file::IndexedFile>, usize, (String, usize))> {
+        use crate::index::file::READ_AROUND;
+        let mut wanted = Vec::new();
+        for row in rows {
+            let Some((file, pos)) = self.workspace.view.get(row) else { continue };
+            let Some(file_id) = self.workspace.view.files.get(file).map(|f| f.file_id.to_string()) else { continue };
+            let Some(indexed) = self.workspace.parsed_files.get(&file_id).and_then(|p| p.indexed.clone()) else { continue };
+            let key = (file_id, pos / READ_AROUND);
+            if self.workspace.rows_reading.insert(key.clone()) {
+                wanted.push((indexed, pos, key));
+            }
+        }
+        self.workspace.blocks_read_soon += wanted.len();
+        wanted
+    }
+
+    /// The blocks of `keys` were read.
+    pub fn finish_read_rows(&mut self, keys: Vec<(String, usize)>) {
+        for key in keys {
+            self.workspace.rows_reading.remove(&key);
+        }
     }
 }

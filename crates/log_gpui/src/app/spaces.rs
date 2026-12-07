@@ -4,58 +4,40 @@
 use super::{AppView, ConfirmAction};
 use crate::workspace::log_space::{FileOrder, ImportSource, LogSpaceKind, RemoveFileError, scratch_dir_for};
 use crate::workspace::new_space::{self, LiveCounts, NewLogSpaceForm, NewSpaceKind};
+pub use log_core::ui_model::workspace::new_space::StartSaved;
+use log_core::ui_model::workspace::new_space::NewSpaceModel;
 use crate::workspace::scratch_store;
 use crate::workspace::working_set::ViewMode;
 use gpui::{AppContext as _, Context, Entity, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
 use std::path::{Path, PathBuf};
 
-/// State of the New Log Space dialog.
+/// State of the New Log Space dialog: the model (`NewSpaceModel`, in the
+/// core) and what only GPUI holds. `dialog.kind`, `dialog.form` and the rest of
+/// the model read through.
 pub struct NewSpaceDialog {
-    /// The name, and the list of the Static step.
-    pub form: NewLogSpaceForm,
-    /// The local files of the Live step (only its list is used); its
-    /// remote ones are in `RemoteState`.
-    pub live_form: NewLogSpaceForm,
-    /// The kind of Log Space Create makes; the other kinds keep their lists.
-    pub kind: NewSpaceKind,
-    /// The path the Local name is suggested from: the first one added while
-    /// the list was empty (a folder gives its own name).
-    pub local_first: Option<String>,
-    /// The name last put in the field by the dialog itself.
-    suggested: Option<String>,
+    pub model: NewSpaceModel,
     /// Tracks the kind switch, so Tab can stop there.
     pub kind_focus: gpui::FocusHandle,
     /// Created while rendering, where a window is available.
     pub name_input: Option<Entity<InputState>>,
-    /// A name to put in the field at the next render: suggested from the
-    /// first file added while the field was empty.
-    pending_name: Option<String>,
     /// Tracks the dialog's box: the cursor is kept inside it.
     pub focus: Option<gpui::FocusHandle>,
-    /// The Starting Time of one chosen Remote File, being changed.
-    pub start_edit: Option<StartEdit>,
+    /// The field of the Starting Time being changed; created while rendering.
+    pub start_input: Option<Entity<InputState>>,
     _subscription: Option<Subscription>,
 }
 
-/// Changing the Starting Time of a Remote File chosen for the New Log Space.
-pub struct StartEdit {
-    /// `(server id, path)` of the file.
-    pub key: (String, String),
-    /// `server:path`, for the title.
-    pub label: String,
-    /// What the field holds.
-    pub text: String,
-    /// Created while rendering, where a window is available.
-    pub input: Option<Entity<InputState>>,
+impl std::ops::Deref for NewSpaceDialog {
+    type Target = NewSpaceModel;
+    fn deref(&self) -> &NewSpaceModel {
+        &self.model
+    }
 }
 
-impl StartEdit {
-    /// Why Save is off, if it is.
-    pub fn error(&self) -> Option<String> {
-        let text = self.text.trim();
-        (!text.is_empty() && !crate::remote::starting_time::is_readable(text))
-            .then(|| crate::remote::starting_time::StartError::Invalid.to_string())
+impl std::ops::DerefMut for NewSpaceDialog {
+    fn deref_mut(&mut self) -> &mut NewSpaceModel {
+        &mut self.model
     }
 }
 
@@ -72,21 +54,12 @@ impl AppView {
         self.model.sources.remote.new_space_globs.clear();
         self.model.sources.remote.new_space_commands.clear();
         self.model.sources.remote.new_space_starts.clear();
-        let local_first = form.files.first().map(|f| match &f.source {
-            new_space::PendingSource::Disk(path) => path.clone(),
-            new_space::PendingSource::Entry { archive, .. } => archive.clone(),
-        });
         self.model.workspace.new_space = Some(NewSpaceDialog {
-            form,
-            live_form: NewLogSpaceForm::new(),
-            kind,
-            local_first,
-            suggested: None,
+            model: NewSpaceModel::new(form, kind),
             kind_focus: cx.focus_handle().tab_stop(true),
             name_input: None,
-            pending_name: None,
             focus: None,
-            start_edit: None,
+            start_input: None,
             _subscription: None,
         });
         self.refresh_suggested_name();
@@ -98,10 +71,9 @@ impl AppView {
     /// is emptied, and a name the user typed stays.
     pub fn new_space_set_kind(&mut self, kind: NewSpaceKind, cx: &mut Context<Self>) {
         let Some(dialog) = self.model.workspace.new_space.as_mut() else { return };
-        if dialog.kind == kind {
+        if !dialog.set_kind(kind) {
             return;
         }
-        dialog.kind = kind;
         self.refresh_suggested_name();
         cx.notify();
     }
@@ -109,49 +81,26 @@ impl AppView {
     /// Step the kind switch by `delta`, stopping at its ends.
     pub fn new_space_step_kind(&mut self, delta: isize, cx: &mut Context<Self>) {
         let Some(dialog) = self.model.workspace.new_space.as_ref() else { return };
-        let next = dialog.kind.index().saturating_add_signed(delta);
-        if let Some(kind) = NewSpaceKind::from_index(next) {
+        if let Some(kind) = dialog.stepped_kind(delta) {
             self.new_space_set_kind(kind, cx);
-        }
-    }
-
-    /// The first item of the list the dialog shows, for the suggested name.
-    fn first_item_of_shown_list(&self) -> Option<String> {
-        let dialog = self.model.workspace.new_space.as_ref()?;
-        match dialog.kind {
-            NewSpaceKind::Scratch => None,
-            NewSpaceKind::Static => dialog.local_first.clone(),
-            // A local file first: it is listed above the remote ones.
-            NewSpaceKind::Live => dialog
-                .live_form
-                .files
-                .first()
-                .and_then(|f| match &f.source {
-                    new_space::PendingSource::Disk(path) => Some(path.clone()),
-                    new_space::PendingSource::Entry { .. } => None,
-                })
-                .or_else(|| self.model.sources.remote.new_space_files.first().map(|f| f.2.clone()))
-                .or_else(|| self.model.sources.remote.new_space_globs.first().map(|g| g.2.clone())),
         }
     }
 
     /// Put the suggested name for the kind showing in the field, unless the
     /// user typed one: the field is empty or still holds the last suggestion.
     pub(crate) fn refresh_suggested_name(&mut self) {
-        let first = self.first_item_of_shown_list();
+        // The first remote item of the Live step, listed after the local ones.
+        let first_remote = self
+            .model
+            .sources
+            .remote
+            .new_space_files
+            .first()
+            .map(|f| f.2.clone())
+            .or_else(|| self.model.sources.remote.new_space_globs.first().map(|g| g.2.clone()));
         let Some(project) = self.model.workspace.workspace_state.active_project() else { return };
-        let Some(dialog) = self.model.workspace.new_space.as_ref() else { return };
-        let name = dialog.form.name.trim();
-        let untouched = name.is_empty() || dialog.suggested.as_deref() == Some(name);
-        if !untouched {
-            return;
-        }
-        let suggestion = new_space::suggested_name(dialog.kind, first.as_deref(), project);
         if let Some(dialog) = self.model.workspace.new_space.as_mut() {
-            let text = suggestion.clone().unwrap_or_default();
-            dialog.form.set_name(&text);
-            dialog.pending_name = Some(text);
-            dialog.suggested = suggestion;
+            dialog.model.refresh_suggested_name(project, first_remote);
         }
     }
 
@@ -159,7 +108,7 @@ impl AppView {
     /// put a suggested name in it.
     pub fn sync_new_space_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = self.model.workspace.new_space.as_mut() else { return };
-        if let Some(edit) = dialog.start_edit.as_mut().filter(|e| e.input.is_none()) {
+        if let Some(edit) = dialog.model.start_edit.as_ref().filter(|_| dialog.start_input.is_none()) {
             let text = edit.text.clone();
             let input = cx.new(|cx| {
                 let mut state = InputState::new(window, cx).placeholder("1h, 30m, 2d, 10:42, 2026-10-19 10:00");
@@ -169,8 +118,8 @@ impl AppView {
             cx.subscribe_in(&input, window, |this: &mut Self, input, event: &InputEvent, _window, cx| match event {
                 InputEvent::Change => {
                     let text = input.read(cx).value().to_string();
-                    if let Some(edit) = this.model.workspace.new_space.as_mut().and_then(|d| d.start_edit.as_mut()) {
-                        edit.text = text;
+                    if let Some(dialog) = this.model.workspace.new_space.as_mut() {
+                        dialog.model.start_typed(&text);
                     }
                     cx.notify();
                 }
@@ -179,10 +128,10 @@ impl AppView {
             })
             .detach();
             input.update(cx, |state, cx| state.focus(window, cx));
-            edit.input = Some(input);
+            dialog.start_input = Some(input);
         }
         if let Some(input) = dialog.name_input.clone() {
-            if let Some(name) = dialog.pending_name.take() {
+            if let Some(name) = dialog.model.take_pending_name() {
                 input.update(cx, |state, cx| state.set_value(name, window, cx));
             }
             // The cursor stays in the dialog: back from the remote picker or
@@ -207,7 +156,7 @@ impl AppView {
                 InputEvent::Change => {
                     let name = input.read(cx).value().to_string();
                     if let Some(dialog) = this.model.workspace.new_space.as_mut() {
-                        dialog.form.set_name(&name);
+                        dialog.model.name_typed(&name);
                     }
                     cx.notify();
                 }
@@ -215,7 +164,7 @@ impl AppView {
                 _ => {}
             },
         );
-        if let Some(name) = dialog.pending_name.take() {
+        if let Some(name) = dialog.model.take_pending_name() {
             input.update(cx, |state, cx| state.set_value(name, window, cx));
         }
         input.update(cx, |state, cx| state.focus(window, cx));
@@ -237,11 +186,7 @@ impl AppView {
     pub fn new_space_add_paths(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
         let Some(dialog) = self.model.workspace.new_space.as_mut() else { return };
         // Files dropped or chosen are local files, whatever list was showing.
-        dialog.kind = NewSpaceKind::Static;
-        if dialog.form.files.is_empty() {
-            dialog.local_first = paths.first().cloned();
-        }
-        let archives = dialog.form.begin_paths(&paths);
+        let archives = dialog.model.add_paths(&paths);
         self.refresh_suggested_name();
         cx.notify();
         // An Archive is listed in the background: it may be unpacked whole.
@@ -369,7 +314,8 @@ impl AppView {
         let key = (server_id, path.clone());
         let text = self.model.sources.remote.new_space_starts.get(&key).cloned().unwrap_or_default();
         if let Some(dialog) = self.model.workspace.new_space.as_mut() {
-            dialog.start_edit = Some(StartEdit { key, label: format!("{server}:{path}"), text, input: None });
+            dialog.model.edit_start(key, format!("{server}:{path}"), text);
+            dialog.start_input = None;
             cx.notify();
         }
     }
@@ -378,49 +324,49 @@ impl AppView {
     /// its last lines again.
     pub fn new_space_save_start(&mut self, cx: &mut Context<Self>) {
         let Some(dialog) = self.model.workspace.new_space.as_mut() else { return };
-        let Some(edit) = dialog.start_edit.as_ref() else { return };
-        if edit.error().is_some() {
-            return;
-        }
-        let text = edit.text.trim().to_string();
-        let key = edit.key.clone();
-        dialog.start_edit = None;
-        if text.is_empty() {
-            self.model.sources.remote.new_space_starts.remove(&key);
-        } else {
-            self.model.sources.remote.new_space_starts.insert(key, text);
+        let saved = dialog.model.save_start();
+        let Some(saved) = saved else { return };
+        dialog.start_input = None;
+        match saved {
+            StartSaved::Cleared { key } => {
+                self.model.sources.remote.new_space_starts.remove(&key);
+            }
+            StartSaved::Set { key, text } => {
+                self.model.sources.remote.new_space_starts.insert(key, text);
+            }
         }
         cx.notify();
     }
 
     pub fn new_space_cancel_start(&mut self, cx: &mut Context<Self>) {
         if let Some(dialog) = self.model.workspace.new_space.as_mut() {
-            dialog.start_edit = None;
+            dialog.model.cancel_start();
+            dialog.start_input = None;
             cx.notify();
         }
     }
 
     /// What the Live step lists, counted for Create.
     pub fn new_space_live_counts(&self) -> LiveCounts {
-        LiveCounts {
-            local: self.model.workspace.new_space.as_ref().map_or(0, |d| d.live_form.importable_sources().len()),
-            files: self.model.sources.remote.new_space_files.len(),
-            globs: self.model.sources.remote.new_space_globs.len(),
-            commands: self.model.sources.remote.new_space_commands.len(),
+        let remote = &self.model.sources.remote;
+        let (files, globs, commands) = (remote.new_space_files.len(), remote.new_space_globs.len(), remote.new_space_commands.len());
+        match self.model.workspace.new_space.as_ref() {
+            Some(dialog) => dialog.live_counts(files, globs, commands),
+            None => LiveCounts { local: 0, files, globs, commands },
         }
     }
 
     /// Add dropped or picked paths to the local files of the Live step.
     pub fn new_space_add_live_paths(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
         let Some(dialog) = self.model.workspace.new_space.as_mut() else { return };
-        dialog.live_form.add_live_paths(&paths);
+        dialog.add_live_paths(&paths);
         self.refresh_suggested_name();
         cx.notify();
     }
 
     pub fn new_space_remove_live_file(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(dialog) = self.model.workspace.new_space.as_mut() {
-            dialog.live_form.remove_file(index);
+            dialog.remove_live_file(index);
             self.refresh_suggested_name();
             cx.notify();
         }
@@ -438,10 +384,7 @@ impl AppView {
 
     pub fn new_space_remove_file(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(dialog) = self.model.workspace.new_space.as_mut() {
-            dialog.form.remove_file(index);
-            if dialog.form.files.is_empty() {
-                dialog.local_first = None;
-            }
+            dialog.remove_file(index);
             cx.notify();
         }
     }

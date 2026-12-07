@@ -1,7 +1,7 @@
 //! Logic: project switcher, creation, removal and rename.
 
 use super::AppView;
-use crate::workspace::project::ProjectColorAccent;
+use log_core::ui_model::workspace::projects;
 use gpui::{
     Context,
 };
@@ -52,22 +52,7 @@ impl AppView {
 
     pub fn create_new_project(&mut self, cx: &mut Context<Self>) {
         self.persist_active_session();
-        let base = "New Project";
-        let mut name = base.to_string();
-        if self.model.workspace.workspace_state.project_named(&name) {
-            let mut suffix = self.model.workspace.workspace_state.project_count() + 1;
-            loop {
-                name = format!("{} {}", base, suffix);
-                if !self.model.workspace.workspace_state.project_named(&name) {
-                    break;
-                }
-                suffix += 1;
-            }
-        }
-        let color =
-            ProjectColorAccent::ALL[self.model.workspace.workspace_state.project_count() % ProjectColorAccent::ALL.len()];
-        self.model.workspace.workspace_state
-            .create_project(&name, color);
+        projects::create_new_project(&mut self.model.workspace.workspace_state);
         self.restore_active_session(cx);
         self.model.workspace.project_switcher_open = false;
         self.model.workspace.project_renaming = None;
@@ -77,7 +62,7 @@ impl AppView {
 
     /// Whether a Project can be removed: never the last one.
     pub fn can_remove_project(&self) -> bool {
-        self.model.workspace.workspace_state.project_count() > 1
+        projects::can_remove_project(&self.model.workspace.workspace_state)
     }
 
     /// Ask before removing a Project (and its Log Spaces) from the Sidebar.
@@ -114,10 +99,7 @@ impl AppView {
 
     /// Rename a project (ignores blank names).
     pub fn rename_project(&mut self, project_id: &str, name: &str, cx: &mut Context<Self>) {
-        let name = name.trim();
-        if !name.is_empty() {
-            self.model.workspace.workspace_state.rename_project(project_id, name);
-        }
+        projects::rename_project(&mut self.model.workspace.workspace_state, project_id, name);
         cx.notify();
     }
 

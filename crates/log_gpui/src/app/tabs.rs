@@ -19,20 +19,6 @@ use crate::workspace::project::Project;
 use crate::workspace::working_set::{CloseScope, TabSessionState, TabTarget, ViewMode, WorkingSet};
 use gpui::{Context, ScrollStrategy};
 
-/// The notice for a file that could not be read; an Archive Entry is named
-/// by its display name.
-pub(super) fn read_failure(file: &LogFile, e: &std::io::Error) -> String {
-    let name = if file.entry.is_some() {
-        file.display_name.as_str()
-    } else {
-        file.path.as_deref().unwrap_or(&file.display_name)
-    };
-    if e.kind() == std::io::ErrorKind::NotFound {
-        format!("{name} was not found")
-    } else {
-        format!("Could not read {name}: {e}")
-    }
-}
 
 /// What a tab's view opens with.
 pub(crate) struct OpenView {
@@ -61,30 +47,7 @@ impl AppView {
     /// nothing open, a Log Space with no files, or a view whose every Source
     /// File failed to load.
     pub fn empty_canvas(&self) -> Option<EmptyCanvas> {
-        let space = self.active_space().filter(|_| self.active_tab_is_log_file());
-        let Some(space) = space else {
-            let log_space_open = matches!(self.active_target(), Some(TabTarget::LogSpace { .. }));
-            return Some(if log_space_open { EmptyCanvas::NoFiles { can_add: false } } else { EmptyCanvas::NoLogSpace });
-        };
-        if space.files.is_empty() {
-            return Some(EmptyCanvas::NoFiles { can_add: space.kind == LogSpaceKind::Static });
-        }
-        if !self.model.workspace.view.is_empty() {
-            return None;
-        }
-        if self.is_reading() {
-            return Some(EmptyCanvas::Reading { files: self.reading() });
-        }
-        // A File View shows one file; a Log Space all of its files.
-        let viewed = match self.active_target() {
-            Some(TabTarget::FileView { file_id, .. }) => vec![file_id],
-            _ => space.files.iter().map(|f| f.file_id.clone()).collect(),
-        };
-        let errors: Vec<String> = viewed
-            .iter()
-            .map(|id| self.model.workspace.parsed_files.get(id).and_then(|p| p.load_error.clone()))
-            .collect::<Option<_>>()?;
-        Some(EmptyCanvas::LoadFailed { errors })
+        self.model.empty_canvas()
     }
 
     pub(crate) fn active_tab_is_log_file(&self) -> bool {
@@ -115,44 +78,7 @@ impl AppView {
     /// are edited on the files of the Log Space directly.
     pub(crate) fn persist_active_session(&mut self) {
         self.flush_scratch_saves();
-        let (layout, selected_row, mode) = (
-            self.model.settings.column_layout.clone(),
-            self.model.view.selected_row_pos,
-            self.model.view.view_mode,
-        );
-        let filter = self.model.query.filter_state.clone();
-        let focus = self.model.focus.focus.clone();
-        // While its files are read the view has no rows: the row the tab
-        // was at stays for when they are.
-        let reading = self.is_reading() && self.model.workspace.view.is_empty();
-        let mut target = None;
-        if let Some(proj) = self.model.workspace.workspace_state.active_project_mut() {
-            if let Some(tab) = proj.working_set.active_tab_mut() {
-                tab.session.column_layout = layout;
-                if !reading {
-                    tab.session.selected_row = selected_row;
-                }
-                tab.session.mode = mode;
-                target = Some(tab.target.clone());
-            }
-            match target {
-                Some(TabTarget::LogSpace { space_id }) => {
-                    if let Some(space) = proj.log_space_mut(&space_id) {
-                        space.filter = filter;
-                        space.focus = focus;
-                        space.last_mode = mode;
-                    }
-                }
-                Some(TabTarget::FileView { space_id, file_id }) => {
-                    if let Some(space) = proj.log_space_mut(&space_id) {
-                        space.set_file_filter(&file_id, filter);
-                        space.set_file_focus(&file_id, focus);
-                        space.last_mode = mode;
-                    }
-                }
-                _ => {}
-            }
-        }
+        self.model.persist_session_state();
     }
 
     /// Read a Scratch file: in the background through a Line Index on the
@@ -250,21 +176,10 @@ impl AppView {
     /// canvas is drawn again once one was read. A block already being read
     /// is not asked for again.
     pub(crate) fn read_rows_soon(&mut self, rows: Vec<usize>, cx: &mut Context<Self>) {
-        use crate::index::file::READ_AROUND;
-        let mut wanted = Vec::new();
-        for row in rows {
-            let Some((file, pos)) = self.model.workspace.view.get(row) else { continue };
-            let Some(file_id) = self.model.workspace.view.files.get(file).map(|f| f.file_id.to_string()) else { continue };
-            let Some(indexed) = self.model.workspace.parsed_files.get(&file_id).and_then(|p| p.indexed.clone()) else { continue };
-            let key = (file_id, pos / READ_AROUND);
-            if self.model.workspace.rows_reading.insert(key.clone()) {
-                wanted.push((indexed, pos, key));
-            }
-        }
+        let wanted = self.model.plan_read_rows(rows);
         if wanted.is_empty() {
             return;
         }
-        self.model.workspace.blocks_read_soon += wanted.len();
         let read = cx.background_executor().spawn(async move {
             let mut found = false;
             for (file, pos, _) in &wanted {
@@ -275,9 +190,7 @@ impl AppView {
         cx.spawn(async move |this, cx| {
             let (found, keys) = read.await;
             this.update(cx, |this, cx| {
-                for key in keys {
-                    this.model.workspace.rows_reading.remove(&key);
-                }
+                this.model.finish_read_rows(keys);
                 // Nothing read (the file has fewer lines now): drawing again
                 // would only ask again.
                 if found {

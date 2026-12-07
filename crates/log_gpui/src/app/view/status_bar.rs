@@ -1,7 +1,7 @@
 //! UI: status bar built from the gpui-kit `StatusBar`.
 
 use super::AppView;
-use crate::app::format_count;
+use log_core::ui_model::workspace::status_bar::{self, StatusBarInput};
 use crate::keymap::Command;
 use crate::live::StatusTone;
 use gpui::prelude::FluentBuilder as _;
@@ -18,34 +18,33 @@ impl AppView {
     /// there is one, the line count, and how many lines the open Focus Tab
     /// lists while the Focus Pane shows them.
     pub fn status_bar_labels(&self) -> Vec<String> {
-        let mut labels = Vec::new();
-        if let Some(line) = self.current_line() {
-            let number = format!("Ln {}", format_count(line.line));
-            let file = self
-                .active_space()
+        let space = self.active_space();
+        let several_files = space.is_some_and(|s| s.files.len() > 1);
+        let current_line = self.current_line().map(|line| {
+            let file = space
                 .filter(|s| s.files.len() > 1)
                 .and_then(|s| s.files.iter().find(|f| *f.file_id == *line.file_id))
                 .map(|f| f.display_name.clone());
-            labels.push(match file {
-                Some(name) => format!("{name} · {number}"),
-                None => number,
-            });
-        }
-        labels.push(format!("{} lines", format_count(self.model.workspace.view.len())));
+            (line.line, file)
+        });
         // A Static file deleted from disk: its lines stay until it is back.
-        if let Some(space) = self.active_space() {
-            for file in space.files.iter().filter(|f| self.model.sources.live.static_gone.contains(&f.file_id)) {
-                labels.push(if space.files.len() > 1 { format!("{} deleted", file.display_name) } else { "File deleted".to_string() });
-            }
-        }
-        if self.focus_pane_shows_lines() {
-            let n = self.model.focus.focus_rows.len();
-            labels.push(format!("{} {} in Focus", format_count(n), if n == 1 { "line" } else { "lines" }));
-        }
-        if self.model.workspace.dropped_archives_reading > 0 {
-            labels.push("Reading archive…".to_string());
-        }
-        labels
+        let deleted_files = space
+            .map(|s| {
+                s.files
+                    .iter()
+                    .filter(|f| self.model.sources.live.static_gone.contains(&f.file_id))
+                    .map(|f| f.display_name.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        status_bar::labels(&StatusBarInput {
+            current_line,
+            line_count: self.model.workspace.view.len(),
+            deleted_files,
+            several_files,
+            focus_lines: self.focus_pane_shows_lines().then(|| self.model.focus.focus_rows.len()),
+            reading_archive: self.model.workspace.dropped_archives_reading > 0,
+        })
     }
 
     /// `text`, with the first Shortcut of `command` when it has one.

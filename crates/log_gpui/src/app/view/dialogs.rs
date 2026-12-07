@@ -75,7 +75,7 @@ impl AppView {
                 .map(|(_, server, dir, pattern)| (server.clone(), crate::remote::browse::join(dir, pattern), None)),
         );
         let remote_file_count = self.model.sources.remote.new_space_files.len();
-        let start_edit = dialog.start_edit.as_ref().map(|e| (e.label.clone(), e.input.clone(), e.error()));
+        let start_edit = dialog.start_edit.as_ref().map(|e| (e.label.clone(), dialog.start_input.clone(), e.error()));
         let remote_commands = self.model.sources.remote.new_space_commands.clone();
         let remote_count = remote_files.len() + remote_commands.len();
         let live_counts = self.new_space_live_counts();

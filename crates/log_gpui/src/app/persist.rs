@@ -3,10 +3,7 @@
 
 use super::AppView;
 use gpui::Context;
-use std::time::Duration;
-
-/// How long to wait after the last change before writing to disk.
-pub const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
+pub use log_core::ui_model::workspace::session::SAVE_DEBOUNCE;
 
 impl AppView {
     /// Save the session after `SAVE_DEBOUNCE` without further changes.
@@ -31,10 +28,6 @@ impl AppView {
     /// Write the session to disk now.
     pub fn save_session_now(&mut self) {
         self.persist_active_session();
-        if let Some(persistence) = &self.model.workspace.persistence {
-            if let Err(e) = persistence.save(&self.model.workspace.workspace_state) {
-                eprintln!("Failed to save session: {e}");
-            }
-        }
+        self.model.write_session();
     }
 }

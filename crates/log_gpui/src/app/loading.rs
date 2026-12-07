@@ -10,113 +10,15 @@
 
 use super::AppView;
 use crate::filter_index::{FilterIndex, MergeFile};
-use crate::index::file::IndexedFile;
-use crate::index::indexing::{IndexOptions, Indexed, Outcome, index_into};
-use crate::index::tail::{TAIL_BYTES, Tail, read_tail};
-use crate::index::{ChainSource, DiskSource, HandleBudget, LineSource};
+use crate::index::indexing::{IndexOptions, Indexed};
 use crate::model::LogEntry;
 use crate::space_view::ParsedFile;
 use crate::workspace::log_space::{LogFile, StoredMarker};
 use gpui::Context;
-use std::sync::{Arc, Mutex};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
-
-/// How often the progress of a read is shown again.
-const PROGRESS_EVERY: Duration = Duration::from_millis(100);
-/// How often the last lines of a file being indexed are read again.
-const TAIL_EVERY: Duration = Duration::from_millis(500);
-/// Most last lines shown while the files are indexed.
-pub const TAIL_ROWS: usize = 500;
-
-/// A file being read; dropping it stops the read.
-pub struct FileLoad {
-    pub name: String,
-    /// What is read so far: bytes read and parsed, and the file's size.
-    progress: Progress,
-    /// The file's last lines, read before Indexing gets there: for a file
-    /// of a Live Log Space.
-    tail: Option<Arc<Mutex<Option<Tail>>>>,
-    /// The file is read again (another Log Format or other Detected
-    /// Fields) while the view shows it as read before.
-    again: bool,
-    cancel: Arc<AtomicBool>,
-}
-
-/// How far a read is: what Indexing has built so far, or for an Archive
-/// Entry not unpacked yet, the bytes read of its Archive.
-enum Progress {
-    Indexed(Arc<Indexed>),
-    Unpacking { read: Arc<AtomicU64>, total: u64 },
-}
-
-impl FileLoad {
-    /// How far the read is, 0..=100.
-    pub fn percent(&self) -> u8 {
-        let (done, total) = match &self.progress {
-            Progress::Indexed(indexed) => indexed.progress(),
-            Progress::Unpacking { read, total } => (read.load(Ordering::Relaxed), *total),
-        };
-        if total == 0 {
-            return 0;
-        }
-        (done.min(total) * 100 / total) as u8
-    }
-
-    /// What Indexing has built so far, for a file read through its Line
-    /// Index.
-    pub fn indexed(&self) -> Option<&Arc<Indexed>> {
-        match &self.progress {
-            Progress::Indexed(indexed) => Some(indexed),
-            Progress::Unpacking { .. } => None,
-        }
-    }
-
-    /// Whether the file is an Archive Entry still being unpacked.
-    pub fn is_unpacking(&self) -> bool {
-        matches!(self.progress, Progress::Unpacking { .. })
-    }
-
-    /// The file's name as its progress shows it.
-    pub fn label(&self) -> String {
-        if self.is_unpacking() { format!("{} (unpacking)", self.name) } else { self.name.clone() }
-    }
-}
-
-/// A file to read in the background, and where its text is: its path, or
-/// for an Archive Entry, its file in the archive cache.
-#[derive(Debug, Clone)]
-pub struct QueuedLoad {
-    pub file: LogFile,
-    pub read_path: String,
-}
-
-impl Drop for FileLoad {
-    fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Release);
-    }
-}
-
-/// Read the file at `path` through its Line Index: Indexing builds it into
-/// `indexed`, and the file stays open to read its lines again.
-fn index_file(
-    path: &str,
-    options: IndexOptions,
-    indexed: Arc<Indexed>,
-    budget: Arc<HandleBudget>,
-    cancel: &AtomicBool,
-) -> Option<std::io::Result<ParsedFile>> {
-    // Read as a chain: a Live Log Space's file can take on a new Generation.
-    let source = match DiskSource::stay_open(path, budget) {
-        Ok(source) => Arc::new(ChainSource::new(Arc::new(source) as Arc<dyn LineSource>)),
-        Err(e) => return Some(Err(e)),
-    };
-    match index_into(&*source, &options, &indexed, cancel) {
-        Outcome::Done => Some(Ok(ParsedFile::from_indexed(IndexedFile::with_chain(source, indexed, options)))),
-        Outcome::Cancelled => None,
-        Outcome::Failed(error) => Some(Err(std::io::Error::other(error))),
-    }
-}
+use log_core::ui_model::workspace::loading::{self as core_loading, PROGRESS_EVERY, index_file};
+pub use log_core::ui_model::workspace::loading::{FileLoad, Progress, QueuedLoad, TAIL_ROWS};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 impl AppView {
     /// Read `file` (a local file read live) in the background, unless it is
@@ -201,17 +103,12 @@ impl AppView {
 
     /// Whether a file the open tab shows is still being read.
     pub fn is_reading(&self) -> bool {
-        let reads = self.active_file_ids();
-        self.model.workspace.loads.keys().any(|id| reads.contains(id))
+        self.model.is_reading()
     }
 
     /// The files the open tab shows that are being read, with how far.
     pub fn reading(&self) -> Vec<(String, u8)> {
-        let reads = self.active_file_ids();
-        let mut out: Vec<(String, u8)> =
-            self.model.workspace.loads.iter().filter(|(id, _)| reads.contains(*id)).map(|(_, l)| (l.label(), l.percent())).collect();
-        out.sort();
-        out
+        self.model.reading()
     }
 
     /// Start reading the files queued.
@@ -231,7 +128,7 @@ impl AppView {
             let (format_id, options) = self.index_options_for(&file);
             let indexed = Arc::new(Indexed::default());
             let budget = self.model.sources.live.handle_budget.clone();
-            let tail = live.then(|| self.read_tail_while_indexing(&path, &options, &cancel, cx));
+            let tail = live.then(|| core_loading::read_tail_while_indexing(&path, &options, &cancel, budget.clone()));
             let progress = Progress::Indexed(indexed.clone());
             let again = self.model.workspace.parsed_files.contains_key(&file.file_id);
             let load = FileLoad { name: name.clone(), progress, tail, again, cancel: cancel.clone() };
@@ -250,82 +147,12 @@ impl AppView {
         cx.notify();
     }
 
-    /// Read the last lines of the file at `path` now and again until the
-    /// read is stopped or done (`cancel`): a live file grows meanwhile.
-    fn read_tail_while_indexing(
-        &self,
-        path: &str,
-        options: &IndexOptions,
-        cancel: &Arc<AtomicBool>,
-        cx: &mut Context<Self>,
-    ) -> Arc<Mutex<Option<Tail>>> {
-        let (cancel, budget) = (cancel.clone(), self.model.sources.live.handle_budget.clone());
-        // Opened for each read and closed after it: the handle the file
-        // is indexed through is the one it keeps.
-        let path = path.to_string();
-        let open = move || DiskSource::on_demand(&path, budget.clone());
-        let mut parser = crate::parser::text::LineParser::new();
-        parser.set_format(options.format.clone());
-        parser.set_config(options.config.clone());
-        // The first read is here: 64 KiB, for a first screen at once.
-        let first = read_tail(&open(), TAIL_BYTES, &mut parser).ok();
-        let mut read_to = first.as_ref().map(|t| t.end);
-        let tail = Arc::new(Mutex::new(first));
-        let out = tail.clone();
-        let executor = cx.background_executor().clone();
-        executor
-            .clone()
-            .spawn(async move {
-                loop {
-                    executor.timer(TAIL_EVERY).await;
-                    if cancel.load(Ordering::Acquire) {
-                        break;
-                    }
-                    let source = open();
-                    let len = source.len().ok();
-                    if len.is_some() && len != read_to {
-                        if let Ok(read) = read_tail(&source, TAIL_BYTES, &mut parser) {
-                            read_to = Some(read.end);
-                            *out.lock().unwrap() = Some(read);
-                        }
-                    }
-                }
-            })
-            .detach();
-        tail
-    }
-
     /// The last lines of the open tab's files while they are indexed, by
     /// time, oldest first; their line numbers are not known yet. Empty
     /// once a file of the tab is read (its rows show) or for a Static Log
     /// Space.
     pub fn reading_tail(&self) -> Vec<LogEntry> {
-        if !self.model.workspace.view.is_empty() {
-            return Vec::new();
-        }
-        let reads = self.active_file_ids();
-        let mut ids: Vec<&String> = self.model.workspace.loads.keys().filter(|id| reads.contains(*id)).collect();
-        ids.sort();
-        // Each line by the time of the nearest timed line at or above it.
-        let mut lines: Vec<(f64, LogEntry)> = Vec::new();
-        for id in ids {
-            let Some(tail) = self.model.workspace.loads[id].tail.as_ref() else { continue };
-            let Some(tail) = tail.lock().unwrap().as_ref().map(|t| t.lines.clone()) else { continue };
-            let source: Option<Arc<str>> = (reads.len() > 1).then(|| self.model.workspace.loads[id].name.as_str().into());
-            let mut at = f64::NEG_INFINITY;
-            for mut entry in tail {
-                if !entry.is_continuation() {
-                    at = entry.timestamp;
-                }
-                if source.is_some() {
-                    entry.source = source.clone();
-                }
-                lines.push((at, entry));
-            }
-        }
-        lines.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let skip = lines.len().saturating_sub(TAIL_ROWS);
-        lines.into_iter().skip(skip).map(|(_, entry)| entry).collect()
+        core_loading::reading_tail(&self.model.workspace.loads, self.model.workspace.view.is_empty(), &self.active_file_ids())
     }
 
     /// Draw the progress of the reads again now and then while they run.
@@ -389,7 +216,7 @@ impl AppView {
             return;
         }
         let mut parsed = result.unwrap_or_else(|e| {
-            let error = super::tabs::read_failure(file, &e);
+            let error = core_loading::read_failure(file, &e);
             self.model.workspace.notice = Some(error.clone());
             ParsedFile::failed(error)
         });
@@ -454,10 +281,7 @@ impl AppView {
     /// How far the open tab's files are read while its Filter shows the
     /// values read so far: `None` once they are read.
     pub fn filter_read_so_far(&self) -> Option<u8> {
-        if !self.model.workspace.view.is_empty() {
-            return None;
-        }
-        self.reading().into_iter().map(|(_, percent)| percent).min()
+        core_loading::filter_read_so_far(&self.model.workspace.loads, self.model.workspace.view.is_empty(), &self.active_file_ids())
     }
 
     /// A file read from disk may have changed since its Markers were set: it
@@ -562,7 +386,7 @@ impl AppView {
                 let e = std::io::Error::from(e);
                 for file in &files {
                     if self.model.workspace.loads.get(&file.file_id).is_some_and(|l| Arc::ptr_eq(&l.cancel, cancel)) && reads.contains(&file.file_id) {
-                        let error = super::tabs::read_failure(file, &e);
+                        let error = core_loading::read_failure(file, &e);
                         notices.push(error.clone());
                         self.model.workspace.parsed_files.insert(file.file_id.clone(), ParsedFile::failed(error));
                     }
@@ -587,7 +411,7 @@ impl AppView {
                 }
                 Some(Err(ArchiveError::Cancelled)) => {}
                 Some(Err(e)) => {
-                    let error = super::tabs::read_failure(&file, &std::io::Error::from(e));
+                    let error = core_loading::read_failure(&file, &std::io::Error::from(e));
                     notices.push(error.clone());
                     self.model.workspace.parsed_files.insert(file.file_id.clone(), ParsedFile::failed(error));
                 }
