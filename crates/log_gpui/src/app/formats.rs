@@ -61,7 +61,7 @@ pub struct FormatUse {
 
 impl AppView {
     pub fn log_formats(&self) -> &[LogFormat] {
-        &self.formats.store.formats
+        &self.model.settings.formats.store.formats
     }
 
     /// The format a file of `space` is read with, by the resolution order.
@@ -93,8 +93,8 @@ impl AppView {
         if self.read_indexed_again_if_stale() {
             self.start_queued_loads(cx);
         }
-        self.formats.generation += 1;
-        self.formats.reading = false;
+        self.model.settings.formats.generation += 1;
+        self.model.settings.formats.reading = false;
         self.rebuild_open_view_keeping_position(cx);
     }
 
@@ -134,11 +134,11 @@ impl AppView {
         let Some(space) = self.active_space().cloned() else { return Vec::new() };
         let mut out: Vec<(String, Arc<CompiledFormat>)> = Vec::new();
         for f in &space.files {
-            let Some(id) = self.parsed_files.get(&f.file_id).and_then(|p| p.format_id.clone()) else { continue };
+            let Some(id) = self.model.workspace.parsed_files.get(&f.file_id).and_then(|p| p.format_id.clone()) else { continue };
             if out.iter().any(|(i, _)| *i == id) {
                 continue;
             }
-            if let Some(c) = self.formats.compiled(&id) {
+            if let Some(c) = self.model.settings.formats.compiled(&id) {
                 out.push((id, c));
             }
         }
@@ -173,12 +173,12 @@ impl AppView {
     ) -> String {
         let id = match id {
             Some(id) => {
-                self.formats.store.update(id, name, template, globs);
+                self.model.settings.formats.store.update(id, name, template, globs);
                 id.to_string()
             }
-            None => self.formats.store.add(name, template, globs),
+            None => self.model.settings.formats.store.add(name, template, globs),
         };
-        self.formats.save();
+        self.model.settings.formats.save();
         self.forget_format_reads(&id);
         self.reread_formats(cx);
         id
@@ -186,7 +186,7 @@ impl AppView {
 
     /// Files read with format `id` must be read again: its template changed.
     fn forget_format_reads(&mut self, id: &str) {
-        for parsed in self.parsed_files.values_mut() {
+        for parsed in self.model.workspace.parsed_files.values_mut() {
             if parsed.format_id.as_deref() == Some(id) {
                 parsed.format_id = Some(String::new());
             }
@@ -194,8 +194,8 @@ impl AppView {
     }
 
     pub fn duplicate_log_format(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.formats.store.duplicate(id).is_some() {
-            self.formats.save();
+        if self.model.settings.formats.store.duplicate(id).is_some() {
+            self.model.settings.formats.save();
             cx.notify();
         }
     }
@@ -204,7 +204,7 @@ impl AppView {
     pub fn log_format_uses(&self, id: &str) -> Vec<FormatUse> {
         let chosen = FormatChoice::Format(id.to_string());
         let mut uses = Vec::new();
-        for p in &self.workspace_state.projects {
+        for p in &self.model.workspace.workspace_state.projects {
             for space in &p.log_spaces {
                 if p.format_choices.spaces.get(&space.id) == Some(&chosen) {
                     uses.push(FormatUse { project: p.name.clone(), place: space.name.clone() });
@@ -224,16 +224,16 @@ impl AppView {
         if self.log_format_uses(id).is_empty() {
             self.delete_log_format(id, cx);
         } else {
-            self.confirm = Some(super::ConfirmAction::DeleteLogFormat { format_id: id.to_string() });
+            self.model.workspace.confirm = Some(super::ConfirmAction::DeleteLogFormat { format_id: id.to_string() });
             cx.notify();
         }
     }
 
     /// Delete a format; the places that chose it go back to Auto-detect.
     pub fn delete_log_format(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.formats.store.remove(id);
-        self.formats.save();
-        for p in &mut self.workspace_state.projects {
+        self.model.settings.formats.store.remove(id);
+        self.model.settings.formats.save();
+        for p in &mut self.model.workspace.workspace_state.projects {
             p.format_choices.forget(id);
         }
         self.schedule_session_save(cx);

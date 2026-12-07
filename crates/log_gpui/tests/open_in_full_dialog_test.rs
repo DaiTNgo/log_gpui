@@ -14,7 +14,7 @@ fn open_dialog(h: &mut Harness) {
     h.view.update(&mut h.cx, |app, cx| {
         let mut server = Server::new("web", "127.0.0.1", "u", AuthMethod::Password);
         server.port = 1;
-        let id = app.remote.servers.save(server).unwrap();
+        let id = app.model.sources.remote.servers.save(server).unwrap();
         let space_id = app
             .create_remote_log_space("Prod", vec![(id, "web".into(), "/var/log/api.log".into())], Vec::new(), Vec::new(), cx)
             .unwrap();
@@ -25,7 +25,7 @@ fn open_dialog(h: &mut Harness) {
 
 fn set_name(h: &mut Harness, name: &str) {
     h.view.update(&mut h.cx, |app, cx| {
-        app.remote.full_dialog.as_mut().unwrap().new_name = name.to_string();
+        app.model.sources.remote.full_dialog.as_mut().unwrap().new_name = name.to_string();
         cx.notify();
     });
     h.cx.run_until_parked();
@@ -46,13 +46,13 @@ fn a_name_that_cannot_be_used_is_said_in_the_dialog_and_keeps_it_open(cx: &mut T
     h.view.update(&mut h.cx, |app, cx| {
         assert_eq!(app.full_name_error(), Some("A Log Space with this name already exists"));
         app.confirm_open_in_full(cx);
-        assert!(app.remote.full_dialog.is_some(), "Open does nothing: the dialog and its choices stay");
-        assert_eq!(app.workspace_state.active_project().unwrap().log_spaces.len(), 1);
+        assert!(app.model.sources.remote.full_dialog.is_some(), "Open does nothing: the dialog and its choices stay");
+        assert_eq!(app.model.workspace.workspace_state.active_project().unwrap().log_spaces.len(), 1);
     });
 
     // Adding to an existing Log Space needs no name.
     h.view.update(&mut h.cx, |app, cx| {
-        let id = app.workspace_state.active_project().unwrap().log_spaces[0].id.clone();
+        let id = app.model.workspace.workspace_state.active_project().unwrap().log_spaces[0].id.clone();
         app.choose_full_destination(Some(id), cx);
         assert_eq!(app.full_name_error(), None);
     });
@@ -62,7 +62,7 @@ fn a_name_that_cannot_be_used_is_said_in_the_dialog_and_keeps_it_open(cx: &mut T
 fn many_log_spaces_scroll_and_open_stays_on_screen(cx: &mut TestAppContext) {
     let mut h = common::open_app(cx);
     h.view.update(&mut h.cx, |app, _| {
-        let project = app.workspace_state.active_project_mut().unwrap();
+        let project = app.model.workspace.workspace_state.active_project_mut().unwrap();
         for i in 1..=40 {
             project.create_log_space(&format!("Imported {i}"), log_gpui::workspace::log_space::LogSpaceKind::Static).unwrap();
         }

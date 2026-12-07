@@ -23,7 +23,7 @@ pub fn field_color(i: usize) -> gpui::Hsla {
 
 impl AppView {
     pub(super) fn render_format_editor(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let Some(editor) = self.format_editor.as_ref() else {
+        let Some(editor) = self.model.settings.format_editor.as_ref() else {
             return div().into_any_element();
         };
         let theme = cx.theme();

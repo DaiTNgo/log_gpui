@@ -38,6 +38,12 @@ memchr = "2.8.3"
 # waits to write.
 parking_lot = "0.12.5"
 
+# `ui_model::testing` (TestApp) keeps its files in a temp dir.
+tempfile = { version = "3", optional = true }
+
+[features]
+testing = ["dep:tempfile"]
+
 [dev-dependencies]
 tempfile = "3"
 

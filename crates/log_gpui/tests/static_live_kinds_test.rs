@@ -24,7 +24,7 @@ fn old_session(kind: LogSpaceKind, fill: impl FnOnce(&mut log_gpui::workspace::l
 }
 
 fn notice(h: &mut Harness) -> Option<String> {
-    h.view.read_with(&h.cx, |app, _| app.notice.clone())
+    h.view.read_with(&h.cx, |app, _| app.model.workspace.notice.clone())
 }
 
 #[gpui::test]
@@ -38,7 +38,7 @@ fn an_old_imported_space_with_local_files_opens_as_static_with_a_notice_once(cx:
 
     let mut h = open_app_with_session(cx, dir, &session);
     assert_eq!(notice(&mut h).as_deref(), Some(IMPORTED_NOW_STATIC));
-    let kind = h.view.read_with(&h.cx, |app, _| app.workspace_state.active_project().unwrap().log_spaces[0].kind);
+    let kind = h.view.read_with(&h.cx, |app, _| app.model.workspace.workspace_state.active_project().unwrap().log_spaces[0].kind);
     assert_eq!(kind, LogSpaceKind::Static);
 
     h.view.update(&mut h.cx, |app, _| app.save_session_now());
@@ -61,6 +61,6 @@ fn an_old_remote_space_opens_as_live_without_the_notice(cx: &mut TestAppContext)
     let session = old_session(LogSpaceKind::Live, |_| {});
     let mut h = open_app_with_session(cx, tempfile::tempdir().unwrap(), &session);
     assert_eq!(notice(&mut h), None);
-    let kind = h.view.read_with(&h.cx, |app, _| app.workspace_state.active_project().unwrap().log_spaces[0].kind);
+    let kind = h.view.read_with(&h.cx, |app, _| app.model.workspace.workspace_state.active_project().unwrap().log_spaces[0].kind);
     assert_eq!(kind, LogSpaceKind::Live);
 }

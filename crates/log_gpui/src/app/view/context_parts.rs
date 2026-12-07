@@ -27,17 +27,17 @@ impl AppView {
     }
 
     pub(super) fn context_sections(&mut self, cx: &mut Context<Self>) -> ContextSections {
-        let parsed = self.view_mode == ViewMode::Parsed;
+        let parsed = self.model.view.view_mode == ViewMode::Parsed;
 
-        let active = self.filter_state.active_count();
-        let filter_summary = match (active, self.filter_state.paused) {
+        let active = self.model.query.filter_state.active_count();
+        let filter_summary = match (active, self.model.query.filter_state.paused) {
             (0, _) => None,
             (n, false) => Some(format!("{n} active")),
             (n, true) => Some(format!("{n} active · paused")),
         };
         let mut filter_actions = h_flex().gap_0p5();
         if active > 0 {
-            let paused = self.filter_state.paused;
+            let paused = self.model.query.filter_state.paused;
             filter_actions = filter_actions.child(
                 Button::new("ctx-filter-pause")
                     .ghost()
@@ -51,7 +51,7 @@ impl AppView {
             );
         }
         filter_actions = filter_actions.child(Self::header_button("ctx-filter-add", IconName::Plus, "Add a filter", cx, |this, cx| {
-            this.context_sidebar.reveal(crate::workspace::ContextSection::Filter);
+            this.model.focus.context_sidebar.reveal(crate::workspace::ContextSection::Filter);
             this.toggle_filter_picker(cx)
         }));
         let filter = SectionParts {
@@ -72,7 +72,7 @@ impl AppView {
             summary: highlights_summary,
             actions: Some(
                 Self::header_button("ctx-highlights-add", IconName::Plus, "New rule", cx, |this, cx| {
-                    this.context_sidebar.reveal(crate::workspace::ContextSection::Highlights);
+                    this.model.focus.context_sidebar.reveal(crate::workspace::ContextSection::Highlights);
                     this.open_rule_form(cx)
                 })
                 .into_any_element(),
@@ -88,9 +88,9 @@ impl AppView {
             actions: None,
         };
 
-        let mode = self.workspace_state.context_layout.inspector_mode;
+        let mode = self.model.workspace.workspace_state.context_layout.inspector_mode;
         let fields = self.inspector_fields();
-        let has_line = self.inspector_text.is_some();
+        let has_line = self.model.focus.inspector_text.is_some();
         let show_fields = mode == InspectorMode::Fields && !fields.is_empty();
         let body = if show_fields {
             InspectorView::render_fields(&fields, parsed, cx)

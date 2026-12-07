@@ -87,8 +87,8 @@ impl AppView {
     }
 
     pub fn open_ssh_import_with(&mut self, fs: &dyn ConfigFs, env: &Env, cx: &mut Context<Self>) {
-        let dialog = ImportDialog::read(fs, env, &self.remote.servers);
-        if let Some(server_dialog) = self.server_dialog.as_mut() {
+        let dialog = ImportDialog::read(fs, env, &self.model.sources.remote.servers);
+        if let Some(server_dialog) = self.model.sources.server_dialog.as_mut() {
             server_dialog.import = Some(dialog);
             server_dialog.error = None;
             server_dialog.info = None;
@@ -97,7 +97,7 @@ impl AppView {
     }
 
     pub fn close_ssh_import(&mut self, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.server_dialog.as_mut() {
+        if let Some(dialog) = self.model.sources.server_dialog.as_mut() {
             dialog.import = None;
         }
         cx.notify();
@@ -105,7 +105,7 @@ impl AppView {
 
     /// Create the fields of a freshly opened import dialog.
     pub fn sync_ssh_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(import) = self.server_dialog.as_ref().and_then(|d| d.import.as_ref()) else { return };
+        let Some(import) = self.model.sources.server_dialog.as_ref().and_then(|d| d.import.as_ref()) else { return };
         let missing: Vec<(String, String)> = import
             .new
             .iter()
@@ -123,7 +123,7 @@ impl AppView {
             made.push((alias, input));
         }
         let group = need_group.then(|| cx.new(|cx| InputState::new(window, cx).placeholder("Server Group (optional)")));
-        if let Some(import) = self.server_dialog.as_mut().and_then(|d| d.import.as_mut()) {
+        if let Some(import) = self.model.sources.server_dialog.as_mut().and_then(|d| d.import.as_mut()) {
             import.name_inputs.extend(made);
             if group.is_some() {
                 import.group_input = group;
@@ -132,7 +132,7 @@ impl AppView {
     }
 
     pub fn toggle_import_row(&mut self, alias: &str, cx: &mut Context<Self>) {
-        if let Some(import) = self.server_dialog.as_mut().and_then(|d| d.import.as_mut())
+        if let Some(import) = self.model.sources.server_dialog.as_mut().and_then(|d| d.import.as_mut())
             && !import.ticked.remove(alias)
         {
             import.ticked.insert(alias.to_string());
@@ -141,7 +141,7 @@ impl AppView {
     }
 
     pub fn toggle_import_change(&mut self, server_id: &str, field: &'static str, cx: &mut Context<Self>) {
-        if let Some(import) = self.server_dialog.as_mut().and_then(|d| d.import.as_mut()) {
+        if let Some(import) = self.model.sources.server_dialog.as_mut().and_then(|d| d.import.as_mut()) {
             let key = (server_id.to_string(), field);
             if !import.ticked_changes.remove(&key) {
                 import.ticked_changes.insert(key);
@@ -152,7 +152,7 @@ impl AppView {
 
     /// Import the ticked hosts and apply the ticked changes.
     pub fn apply_ssh_import(&mut self, cx: &mut Context<Self>) {
-        let Some(import) = self.server_dialog.as_ref().and_then(|d| d.import.as_ref()) else { return };
+        let Some(import) = self.model.sources.server_dialog.as_ref().and_then(|d| d.import.as_ref()) else { return };
         let text = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
         let group = import.group_input.as_ref().map(text).filter(|g| !g.is_empty());
         // The names as edited on the rows.
@@ -168,12 +168,12 @@ impl AppView {
         let selected: Vec<String> = import.new.iter().filter(|c| import.ticked.contains(&c.alias)).map(|c| c.alias.clone()).collect();
         let changes: Vec<(String, &'static str)> = import.ticked_changes.iter().cloned().collect();
 
-        let mut store = self.remote.servers.clone();
+        let mut store = self.model.sources.remote.servers.clone();
         let report = apply_import(&mut store, &all, &selected, group.as_deref());
         if !report.created.is_empty() {
-            self.remote.servers = store;
-            let _ = self.remote.servers.save_to(&super::remote::servers_path());
-            *self.remote.shared_servers.lock().unwrap() = self.remote.servers.clone();
+            self.model.sources.remote.servers = store;
+            let _ = self.model.sources.remote.servers.save_to(&super::remote::servers_path());
+            *self.model.sources.remote.shared_servers.lock().unwrap() = self.model.sources.remote.servers.clone();
         }
         // Changes go through the same path as editing a Server, which
         // reconnects the files of one in use.
@@ -183,10 +183,10 @@ impl AppView {
         }
         let mut applied = 0;
         for (id, fields) in by_server {
-            let Some(mut server) = self.remote.servers.get(&id).cloned() else { continue };
+            let Some(mut server) = self.model.sources.remote.servers.get(&id).cloned() else { continue };
             let Some(crate::remote::Origin::SshConfig { alias }) = server.origin.clone() else { continue };
             let Some(candidate) = all.iter().find(|c| c.alias == alias) else { continue };
-            apply_changes(&mut server, candidate, &fields, &self.remote.servers);
+            apply_changes(&mut server, candidate, &fields, &self.model.sources.remote.servers);
             if self.save_server(server, None, cx).is_ok() {
                 applied += 1;
             }
@@ -197,7 +197,7 @@ impl AppView {
             (0, m) => Some(format!("Updated {m} Server{}", if m == 1 { "" } else { "s" })),
             (n, m) => Some(format!("Imported {n}, updated {m}")),
         };
-        if let Some(dialog) = self.server_dialog.as_mut() {
+        if let Some(dialog) = self.model.sources.server_dialog.as_mut() {
             dialog.import = None;
             dialog.info = message;
         }

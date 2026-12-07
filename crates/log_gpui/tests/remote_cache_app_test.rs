@@ -19,8 +19,8 @@ fn add_server(h: &mut Harness) -> Option<String> {
     let mut server = Server::new("web1", "127.0.0.1", &std::env::var("USER").ok()?, AuthMethod::Key { path: format!("{dir}/userkey") });
     server.port = port;
     Some(h.view.update(&mut h.cx, |app, _| {
-        let id = app.remote.servers.save(server).unwrap();
-        *app.remote.shared_servers.lock().unwrap() = app.remote.servers.clone();
+        let id = app.model.sources.remote.servers.save(server).unwrap();
+        *app.model.sources.remote.shared_servers.lock().unwrap() = app.model.sources.remote.servers.clone();
         id
     }))
 }
@@ -31,7 +31,7 @@ fn wait_for(h: &mut Harness, what: &str, mut done: impl FnMut(&log_gpui::app::Ap
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         h.view.update(&mut h.cx, |app, cx| {
-            if let Some(request) = app.remote.host_prompts.pop_front() {
+            if let Some(request) = app.model.sources.remote.host_prompts.pop_front() {
                 let _ = request.reply.send(true);
             }
             app.pump_live(cx);
@@ -63,7 +63,7 @@ fn a_remote_file_chosen_again_shows_its_kept_lines_and_reads_on_only_the_new_one
     std::fs::write(&path, numbered(1..=3_000)).unwrap();
     let remote_path = path.to_string_lossy().to_string();
     let space = h.view.update(&mut h.cx, |app, cx| {
-        let project = app.workspace_state.active_project_mut().unwrap();
+        let project = app.model.workspace.workspace_state.active_project_mut().unwrap();
         let space = project.create_log_space("Remote", LogSpaceKind::Live).unwrap();
         space.add_remote_files(&[(server_id.clone(), "web1".into(), remote_path.clone())]).unwrap();
         let id = space.id.clone();
@@ -71,8 +71,8 @@ fn a_remote_file_chosen_again_shows_its_kept_lines_and_reads_on_only_the_new_one
         id
     });
     wait_for(&mut h, "every line, numbered, and a Checkpoint", |app| {
-        let cached = app.live.cached.values().any(|c| c.cache().meta().generations.last().is_some_and(|g| g.checkpoint.head_hash.is_some()));
-        app.view.len() == 3_000 && app.rows_snapshot()[0].index == 1 && cached
+        let cached = app.model.sources.live.cached.values().any(|c| c.cache().meta().generations.last().is_some_and(|g| g.checkpoint.head_hash.is_some()));
+        app.model.workspace.view.len() == 3_000 && app.rows_snapshot()[0].index == 1 && cached
     });
 
     // Another tab: the Remote File's tab goes Dormant and its lines are kept.
@@ -88,20 +88,20 @@ fn a_remote_file_chosen_again_shows_its_kept_lines_and_reads_on_only_the_new_one
     // Written on the Server meanwhile, then the tab is chosen again.
     std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(numbered(3_001..=3_005).as_bytes()).unwrap();
     h.view.update(&mut h.cx, |app, cx| {
-        let at = app.workspace_state.active_project().unwrap().working_set.tabs().iter().position(|t| t.target.space_id() == Some(space.as_str())).unwrap();
+        let at = app.model.workspace.workspace_state.active_project().unwrap().working_set.tabs().iter().position(|t| t.target.space_id() == Some(space.as_str())).unwrap();
         app.switch_to_tab(at, cx);
     });
     h.view.read_with(&h.cx, |app, _| {
-        assert_eq!(app.view.len(), 3_000, "shown at once, before the Server answers");
+        assert_eq!(app.model.workspace.view.len(), 3_000, "shown at once, before the Server answers");
         assert_eq!(app.rows_snapshot()[0].index, 1, "with the numbers they have on the Server");
     });
-    wait_for(&mut h, "the five new lines", |app| app.view.len() >= 3_005);
+    wait_for(&mut h, "the five new lines", |app| app.model.workspace.view.len() >= 3_005);
     h.view.read_with(&h.cx, |app, _| {
         let want: Vec<(usize, String)> = numbered(1..=3_005).lines().enumerate().map(|(i, l)| (i + 1, l.to_string())).collect();
         let have = rows(app);
         let first_diff = have.iter().zip(&want).position(|(a, b)| a != b);
         assert_eq!((have.len(), first_diff), (want.len(), None), "nothing read twice, nothing missing: {:?}", first_diff.map(|i| (&have[i], &want[i])));
-        assert!(app.live.cached.values().any(|c| c.len() == 3_005), "read through its cache");
+        assert!(app.model.sources.live.cached.values().any(|c| c.len() == 3_005), "read through its cache");
     });
 }
 
@@ -127,7 +127,7 @@ fn a_remote_command_chosen_again_shows_its_last_run_and_runs_again_below(cx: &mu
     let mut h = common::open_app(cx);
     let Some(server_id) = add_server(&mut h) else { return };
     let space = h.view.update(&mut h.cx, |app, cx| {
-        let project = app.workspace_state.active_project_mut().unwrap();
+        let project = app.model.workspace.workspace_state.active_project_mut().unwrap();
         let space = project.create_log_space("Remote", LogSpaceKind::Live).unwrap();
         space.add_remote_commands(&[(server_id.clone(), "web1".into(), "echo out; echo err >&2; sleep 30".into(), None)]).unwrap();
         let id = space.id.clone();
@@ -135,7 +135,7 @@ fn a_remote_command_chosen_again_shows_its_last_run_and_runs_again_below(cx: &mu
         id
     });
     let texts = |app: &log_gpui::app::AppView| app.rows_snapshot().iter().map(|e| (e.raw_line.to_string(), e.stream)).collect::<Vec<_>>();
-    wait_for(&mut h, "both lines", |app| app.view.len() == 2);
+    wait_for(&mut h, "both lines", |app| app.model.workspace.view.len() == 2);
 
     let other = h.dir.path().join("local.log");
     std::fs::write(&other, numbered(1..=10)).unwrap();
@@ -144,7 +144,7 @@ fn a_remote_command_chosen_again_shows_its_last_run_and_runs_again_below(cx: &mu
     });
     h.cx.run_until_parked();
     h.view.update(&mut h.cx, |app, cx| {
-        let at = app.workspace_state.active_project().unwrap().working_set.tabs().iter().position(|t| t.target.space_id() == Some(space.as_str())).unwrap();
+        let at = app.model.workspace.workspace_state.active_project().unwrap().working_set.tabs().iter().position(|t| t.target.space_id() == Some(space.as_str())).unwrap();
         app.switch_to_tab(at, cx);
     });
     h.view.read_with(&h.cx, |app, _| {
@@ -152,7 +152,7 @@ fn a_remote_command_chosen_again_shows_its_last_run_and_runs_again_below(cx: &mu
         assert_eq!(rows.len(), 2, "shown at once");
         assert!(rows[0].break_before.as_ref().unwrap().label.contains("previous run"));
     });
-    wait_for(&mut h, "the command run again", |app| app.view.len() == 4);
+    wait_for(&mut h, "the command run again", |app| app.model.workspace.view.len() == 4);
     h.view.read_with(&h.cx, |app, _| {
         use log_gpui::model::Stream;
         let mut have = texts(app);

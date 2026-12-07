@@ -40,19 +40,19 @@ impl AppView {
             match event {
                 InputEvent::PressEnter { .. } => this.commit_rename(cx),
                 InputEvent::Focus => {
-                    if let Some(state) = this.renaming.as_mut() {
+                    if let Some(state) = this.model.workspace.renaming.as_mut() {
                         state.has_focused = true;
                     }
                 }
                 InputEvent::Blur => {
-                    if this.renaming.as_ref().is_some_and(|s| s.has_focused) {
+                    if this.model.workspace.renaming.as_ref().is_some_and(|s| s.has_focused) {
                         this.commit_rename(cx);
                     }
                 }
                 _ => {}
             }
         });
-        self.renaming = Some(RenameState {
+        self.model.workspace.renaming = Some(RenameState {
             target,
             input,
             has_focused: false,
@@ -62,7 +62,7 @@ impl AppView {
     }
 
     pub fn commit_rename(&mut self, cx: &mut Context<Self>) {
-        let Some(state) = self.renaming.take() else {
+        let Some(state) = self.model.workspace.renaming.take() else {
             return;
         };
         let name = state.input.read(cx).value().to_string();
@@ -79,7 +79,7 @@ impl AppView {
     }
 
     pub fn cancel_rename(&mut self, cx: &mut Context<Self>) {
-        if self.renaming.take().is_some() {
+        if self.model.workspace.renaming.take().is_some() {
             cx.notify();
         }
     }

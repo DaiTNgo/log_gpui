@@ -128,7 +128,7 @@ impl AppView {
     /// The fill of the selected text: the color the bar is pointing at, while
     /// the bar paints the selection, else `base`.
     pub fn selection_fill(&self, base: Hsla, cx: &gpui::App) -> Hsla {
-        match self.color_bar.as_ref().and_then(|b| b.preview.as_ref().filter(|_| b.paints_selection())) {
+        match self.model.query.color_bar.as_ref().and_then(|b| b.preview.as_ref().filter(|_| b.paints_selection())) {
             Some(color) => {
                 let tone = if cx.theme().is_dark() { crate::palette::Tone::Dark } else { crate::palette::Tone::Light };
                 gpui::rgb(color.rgb(tone)).into()
@@ -139,23 +139,23 @@ impl AppView {
 
     /// The color the bar is pointing at, with what it would change.
     fn bar_preview(&self) -> Option<(&ColorTarget, &HighlightColor)> {
-        let bar = self.color_bar.as_ref()?;
+        let bar = self.model.query.color_bar.as_ref()?;
         Some((&bar.target, bar.preview.as_ref()?))
     }
 
     /// The Text Highlights as they would look with the color the bar points
     /// at: a recolored one, or, for "Everywhere", the selected text added.
     pub fn text_highlights_preview(&self) -> Arc<crate::text_highlight::HighlightMatcher> {
-        let Some((target, color)) = self.bar_preview() else { return self.th_matcher.clone() };
+        let Some((target, color)) = self.bar_preview() else { return self.model.query.th_matcher.clone() };
         match target {
-            ColorTarget::RecolorTextHighlight { key, .. } => Arc::new(self.th_matcher.with_color(key, color)),
-            _ if self.color_bar.as_ref().is_some_and(|b| b.scope == MarkScope::Everywhere) => {
+            ColorTarget::RecolorTextHighlight { key, .. } => Arc::new(self.model.query.th_matcher.with_color(key, color)),
+            _ if self.model.query.color_bar.as_ref().is_some_and(|b| b.scope == MarkScope::Everywhere) => {
                 match self.bar_everywhere_text() {
-                    Some(text) => Arc::new(self.th_matcher.with_extra(&text, color)),
-                    None => self.th_matcher.clone(),
+                    Some(text) => Arc::new(self.model.query.th_matcher.with_extra(&text, color)),
+                    None => self.model.query.th_matcher.clone(),
                 }
             }
-            _ => self.th_matcher.clone(),
+            _ => self.model.query.th_matcher.clone(),
         }
     }
 
@@ -164,9 +164,9 @@ impl AppView {
         if let Some((ColorTarget::Rule(id), color)) = self.bar_preview()
             && let Some(pos) = self.highlight_rules().iter().position(|r| r.id == *id)
         {
-            return Arc::new(self.highlight_paints.with_rule_color(pos, color));
+            return Arc::new(self.model.query.highlight_paints.with_rule_color(pos, color));
         }
-        self.highlight_paints.clone()
+        self.model.query.highlight_paints.clone()
     }
 
     /// The Marker of the Parsed View being recolored, `(row, byte, color)`, in the color pointed at.
@@ -189,7 +189,7 @@ impl AppView {
 
     /// Show (or with `None`, stop showing) a bar color on the selection.
     pub fn preview_bar_color(&mut self, color: Option<HighlightColor>, cx: &mut Context<Self>) {
-        if let Some(bar) = self.color_bar.as_mut().filter(|b| b.preview != color) {
+        if let Some(bar) = self.model.query.color_bar.as_mut().filter(|b| b.preview != color) {
             bar.preview = color;
             cx.notify();
         }
@@ -197,7 +197,7 @@ impl AppView {
 
     /// Open the bar next to the text selected in the Parsed View.
     pub fn open_mark_bar(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.color_bar = Some(ColorBar::new(at, ColorTarget::MarkSelection));
+        self.model.query.color_bar = Some(ColorBar::new(at, ColorTarget::MarkSelection));
         cx.notify();
     }
 
@@ -206,50 +206,50 @@ impl AppView {
     /// nothing opens.
     pub fn open_bar_for_selection(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
         use crate::workspace::working_set::ViewMode;
-        let (target, at) = match self.view_mode {
-            ViewMode::Raw if !self.raw.editors.is_empty() => {
+        let (target, at) = match self.model.view.view_mode {
+            ViewMode::Raw if !self.model.view.raw.editors.is_empty() => {
                 (self.raw_editor_mark_target(window, cx), Self::raw_editor_bar_pos(window))
             }
             ViewMode::Raw => (self.raw_list_mark_target(), window.mouse_position()),
             ViewMode::Parsed => (
-                self.text_selection.filter(|s| !s.is_empty()).map(|_| ColorTarget::MarkSelection),
+                self.model.view.text_selection.filter(|s| !s.is_empty()).map(|_| ColorTarget::MarkSelection),
                 window.mouse_position(),
             ),
         };
         if let Some(target) = target {
-            self.color_bar = Some(ColorBar::new(at, target));
+            self.model.query.color_bar = Some(ColorBar::new(at, target));
             cx.notify();
         }
     }
 
     /// Open the bar to change the color of the Marker under a byte of a row.
     pub fn open_recolor_bar(&mut self, row: usize, byte: usize, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.color_bar = Some(ColorBar::new(at, ColorTarget::RecolorMarker { row, byte }));
+        self.model.query.color_bar = Some(ColorBar::new(at, ColorTarget::RecolorMarker { row, byte }));
         cx.notify();
     }
 
     /// Open the bar to change the color of the Text Highlight with `key`.
     pub fn open_text_highlight_bar(&mut self, key: String, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.color_bar = Some(ColorBar::new(at, ColorTarget::RecolorTextHighlight { key, raw: false }));
+        self.model.query.color_bar = Some(ColorBar::new(at, ColorTarget::RecolorTextHighlight { key, raw: false }));
         cx.notify();
     }
 
     /// Open the palette to choose the color of a Highlight Rule.
     pub fn open_rule_palette(&mut self, rule_id: u64, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.color_bar = Some(ColorBar { palette_open: true, ..ColorBar::new(at, ColorTarget::Rule(rule_id)) });
+        self.model.query.color_bar = Some(ColorBar { palette_open: true, ..ColorBar::new(at, ColorTarget::Rule(rule_id)) });
         cx.notify();
     }
 
     /// Open the palette to choose the color of the New rule form.
     pub fn open_rule_form_palette(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.color_bar = Some(ColorBar { palette_open: true, ..ColorBar::new(at, ColorTarget::RuleForm) });
+        self.model.query.color_bar = Some(ColorBar { palette_open: true, ..ColorBar::new(at, ColorTarget::RuleForm) });
         cx.notify();
     }
 
     /// The text "Everywhere" would highlight: the selection, when it lies in
     /// one line and is not only whitespace.
     pub fn bar_everywhere_text(&self) -> Option<String> {
-        let bar = self.color_bar.as_ref()?;
+        let bar = self.model.query.color_bar.as_ref()?;
         let text = match &bar.target {
             ColorTarget::MarkSelection => {
                 let pieces = self.selection_pieces();
@@ -267,7 +267,7 @@ impl AppView {
     }
 
     pub fn set_bar_scope(&mut self, scope: MarkScope, cx: &mut Context<Self>) {
-        if let Some(bar) = &mut self.color_bar {
+        if let Some(bar) = &mut self.model.query.color_bar {
             bar.scope = scope;
             cx.notify();
         }
@@ -279,24 +279,24 @@ impl AppView {
     /// rendering.
     pub fn sync_bar_count(&mut self, cx: &mut Context<Self>) {
         let wanted = self
-            .color_bar
+            .model.query.color_bar
             .as_ref()
             .filter(|b| b.paints_selection() && b.count.is_none())
             .and_then(|b| Some((b.target.clone(), self.bar_everywhere_text()?)));
-        let same = match (&self.bar_count, &wanted) {
+        let same = match (&self.model.query.bar_count, &wanted) {
             (Some((target, _)), Some((want, _))) => target == want,
             _ => false,
         };
         if same {
             return;
         }
-        if let Some((_, cancel)) = self.bar_count.take() {
+        if let Some((_, cancel)) = self.model.query.bar_count.take() {
             cancel.store(true, Ordering::Release);
         }
         let Some((target, text)) = wanted else { return };
         let cancel = Arc::new(AtomicBool::new(false));
-        self.bar_count = Some((target.clone(), cancel.clone()));
-        let texts = Arc::new(self.view.texts(&self.parsed_files));
+        self.model.query.bar_count = Some((target.clone(), cancel.clone()));
+        let texts = Arc::new(self.model.workspace.view.texts(&self.model.workspace.parsed_files));
         let rows = texts.len();
         if rows == 0 {
             // Lines held in memory (a scratch file): counted here.
@@ -306,7 +306,7 @@ impl AppView {
                 .filter(|s| matches!(s.lines, crate::raw_view::RawLines::Held(_)))
                 .map(|s| crate::text_highlight::count_lines(&text, s.lines.all().iter().map(|l| l.as_ref())))
                 .sum();
-            if let Some(bar) = &mut self.color_bar {
+            if let Some(bar) = &mut self.model.query.color_bar {
                 bar.count = Some(n);
             }
             return;
@@ -328,7 +328,7 @@ impl AppView {
                 return;
             }
             let _ = this.update(cx, |this, cx| {
-                if let Some(bar) = this.color_bar.as_mut().filter(|b| b.target == target) {
+                if let Some(bar) = this.model.query.color_bar.as_mut().filter(|b| b.target == target) {
                     bar.count = Some(found.lines.len());
                     cx.notify();
                 }
@@ -338,13 +338,13 @@ impl AppView {
     }
 
     pub fn close_color_bar(&mut self, cx: &mut Context<Self>) {
-        if self.color_bar.take().is_some() {
+        if self.model.query.color_bar.take().is_some() {
             cx.notify();
         }
     }
 
     pub fn toggle_palette_open(&mut self, cx: &mut Context<Self>) {
-        if let Some(bar) = &mut self.color_bar {
+        if let Some(bar) = &mut self.model.query.color_bar {
             bar.palette_open = !bar.palette_open;
             cx.notify();
         }
@@ -355,14 +355,14 @@ impl AppView {
     /// bar's scope.
     pub fn apply_bar_color(&mut self, color: HighlightColor, everywhere: bool, cx: &mut Context<Self>) {
         let everywhere_text = self.bar_everywhere_text();
-        let Some(bar) = self.color_bar.take() else { return };
+        let Some(bar) = self.model.query.color_bar.take() else { return };
         if bar.paints_selection()
             && (everywhere || bar.scope == MarkScope::Everywhere)
             && let Some(text) = everywhere_text
         {
             self.add_text_highlight(&text, color, cx);
-            self.text_selection = None;
-            self.raw.list_selection = None;
+            self.model.view.text_selection = None;
+            self.model.view.raw.list_selection = None;
             cx.notify();
             return;
         }

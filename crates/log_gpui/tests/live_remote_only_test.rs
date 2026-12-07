@@ -17,7 +17,7 @@ fn wait_for(h: &mut Harness, mut done: impl FnMut(&log_gpui::app::AppView) -> bo
     loop {
         h.cx.run_until_parked();
         let finished = h.view.update(&mut h.cx, |app, cx| {
-            if let Some(request) = app.remote.host_prompts.pop_front() {
+            if let Some(request) = app.model.sources.remote.host_prompts.pop_front() {
                 let _ = request.reply.send(true);
             }
             app.pump_live(cx);
@@ -32,7 +32,7 @@ fn wait_for(h: &mut Harness, mut done: impl FnMut(&log_gpui::app::AppView) -> bo
 }
 
 fn active_space(app: &log_gpui::app::AppView) -> &log_gpui::workspace::log_space::LogSpace {
-    let project = app.workspace_state.active_project().unwrap();
+    let project = app.model.workspace.workspace_state.active_project().unwrap();
     let id = project.working_set.active_tab().unwrap().target.space_id().unwrap();
     project.log_space(id).unwrap()
 }
@@ -40,7 +40,7 @@ fn active_space(app: &log_gpui::app::AppView) -> &log_gpui::workspace::log_space
 #[gpui::test]
 fn a_live_space_of_local_files_has_no_remote_items(cx: &mut TestAppContext) {
     let mut h = common::open_app_with_live_lines(cx, &common::sample_lines(30));
-    wait_for(&mut h, |app| app.view.len() == 30);
+    wait_for(&mut h, |app| app.model.workspace.view.len() == 30);
     let space_id = h.view.read_with(&h.cx, |app, _| {
         let space = active_space(app);
         assert!(app.active_space_is_live(), "Live/Pause and Follow stay");
@@ -50,7 +50,7 @@ fn a_live_space_of_local_files_has_no_remote_items(cx: &mut TestAppContext) {
     });
     h.view.update(&mut h.cx, |app, cx| app.request_clear_all_files(&space_id, cx));
     h.cx.run_until_parked();
-    h.view.read_with(&h.cx, |app, _| assert_eq!(app.view.len(), 30, "Clear drops no local line"));
+    h.view.read_with(&h.cx, |app, _| assert_eq!(app.model.workspace.view.len(), 30, "Clear drops no local line"));
 }
 
 fn stamp(i: u32) -> String {
@@ -65,8 +65,8 @@ fn clear_in_a_mixed_live_space_drops_only_the_remote_lines(cx: &mut TestAppConte
     let mut server = Server::new("web1", "127.0.0.1", &std::env::var("USER").unwrap(), AuthMethod::Key { path: format!("{dir}/userkey") });
     server.port = port;
     let server_id = h.view.update(&mut h.cx, |app, _| {
-        let id = app.remote.servers.save(server).unwrap();
-        *app.remote.shared_servers.lock().unwrap() = app.remote.servers.clone();
+        let id = app.model.sources.remote.servers.save(server).unwrap();
+        *app.model.sources.remote.shared_servers.lock().unwrap() = app.model.sources.remote.servers.clone();
         id
     });
     let root = tempfile::tempdir().unwrap();
@@ -79,7 +79,7 @@ fn clear_in_a_mixed_live_space_drops_only_the_remote_lines(cx: &mut TestAppConte
         .update(&mut h.cx, |app, cx| app.create_remote_log_space("Mixed", vec![(server_id, "web1".into(), remote_path)], vec![], vec![], cx))
         .unwrap();
     h.view.update(&mut h.cx, |app, cx| app.add_files_to_space(&space_id, vec![local.to_string_lossy().to_string()], cx));
-    wait_for(&mut h, |app| app.view.len() == 30);
+    wait_for(&mut h, |app| app.model.workspace.view.len() == 30);
     let (remote_id, local_id) = h.view.read_with(&h.cx, |app, _| {
         let space = active_space(app);
         assert!(space.has_remote());
@@ -91,9 +91,9 @@ fn clear_in_a_mixed_live_space_drops_only_the_remote_lines(cx: &mut TestAppConte
         assert!(app.hold_info(&local_id).is_none(), "the local file, in its File View too, has none of it");
     });
     h.view.update(&mut h.cx, |app, cx| app.request_clear_all_files(&space_id, cx));
-    wait_for(&mut h, |app| app.parsed_files[&remote_id].is_empty());
+    wait_for(&mut h, |app| app.model.workspace.parsed_files[&remote_id].is_empty());
     h.view.read_with(&h.cx, |app, _| {
-        assert_eq!(app.view.len(), 10, "every line of api.log stays");
-        assert!(app.parsed_files[&local_id].indexed.is_some());
+        assert_eq!(app.model.workspace.view.len(), 10, "every line of api.log stays");
+        assert!(app.model.workspace.parsed_files[&local_id].indexed.is_some());
     });
 }

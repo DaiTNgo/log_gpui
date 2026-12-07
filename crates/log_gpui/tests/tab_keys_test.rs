@@ -26,7 +26,7 @@ fn press(h: &mut common::Harness, keys: &str) {
 }
 
 fn active(h: &common::Harness) -> Option<usize> {
-    h.view.read_with(&h.cx, |app, _| app.workspace_state.active_project().unwrap().working_set.active_tab_index())
+    h.view.read_with(&h.cx, |app, _| app.model.workspace.workspace_state.active_project().unwrap().working_set.active_tab_index())
 }
 
 #[gpui::test]

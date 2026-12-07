@@ -32,7 +32,7 @@ fn field(name: &str) -> PinnableColumn {
 }
 
 fn columns(h: &mut Harness) -> Vec<PinnableColumn> {
-    h.view.read_with(&h.cx, |app, _| app.column_layout.columns())
+    h.view.read_with(&h.cx, |app, _| app.model.settings.column_layout.columns())
 }
 
 /// The switch of the Columns section: it shows or hides a column of the
@@ -48,7 +48,7 @@ fn pane(h: &mut Harness) -> Vec<PinnableColumn> {
 }
 
 fn visible(h: &mut Harness) -> usize {
-    h.view.read_with(&h.cx, |app, _| app.filter_pass.len())
+    h.view.read_with(&h.cx, |app, _| app.model.query.filter_pass.len())
 }
 
 #[gpui::test]
@@ -88,14 +88,14 @@ fn field_columns_pin_in_view_order_and_auto_fit(cx: &mut TestAppContext) {
         app.toggle_pin_column(field("user"), cx);
         app.toggle_pin_column(PinnableColumn::Level, cx);
     });
-    let pinned = h.view.read_with(&h.cx, |app, _| app.column_layout.pinned_columns().to_vec());
+    let pinned = h.view.read_with(&h.cx, |app, _| app.model.settings.column_layout.pinned_columns().to_vec());
     assert_eq!(pinned, vec![PinnableColumn::Level, field("user")]);
 
     h.view.update(&mut h.cx, |app, cx| {
-        app.column_layout.set_width(field("user"), 300.0);
+        app.model.settings.column_layout.set_width(field("user"), 300.0);
         app.auto_fit_column(field("user"), cx);
     });
-    let (width, density) = h.view.read_with(&h.cx, |app, _| (app.column_layout.width(field("user")), app.density));
+    let (width, density) = h.view.read_with(&h.cx, |app, _| (app.model.settings.column_layout.width(field("user")), app.model.settings.density));
     let fitted = log_gpui::column::compute_column_width(field("user"), "svc-billing".len(), density.font_size(), 48.0);
     assert_eq!(width, fitted);
 }
@@ -124,7 +124,7 @@ fn source_is_an_ordinary_column_of_the_focus_pane(cx: &mut TestAppContext) {
     let mut h = common::open_app_with_lines(cx, &json_lines());
     show(&mut h, "source", true);
     assert!(pane(&mut h).contains(&PinnableColumn::Source));
-    assert!(!h.view.read_with(&h.cx, |app, _| app.column_layout.source_visible), "the Canvas is not changed");
+    assert!(!h.view.read_with(&h.cx, |app, _| app.model.settings.column_layout.source_visible), "the Canvas is not changed");
     let row = h.view.read_with(&h.cx, |app, _| app.column_groups("").built_in.into_iter().find(|r| r.key == "source"));
     assert!(row.expect("Source has a switch").shown);
     show(&mut h, "source", false);
@@ -137,7 +137,7 @@ fn column_settings_survive_a_save(cx: &mut TestAppContext) {
     show(&mut h, "user", true);
     show(&mut h, "level", false);
     let manifest = h.view.read_with(&h.cx, |app, _| {
-        log_gpui::workspace::session::SessionManifest::from_workspace(&app.workspace_state)
+        log_gpui::workspace::session::SessionManifest::from_workspace(&app.model.workspace.workspace_state)
     });
     let back = log_gpui::workspace::session::SessionManifest::from_json(&manifest.to_json().unwrap()).unwrap();
     let ws = back.into_workspace();
@@ -156,7 +156,7 @@ fn the_focus_pane_has_its_own_columns(cx: &mut TestAppContext) {
     assert!(pane.columns().contains(&field("user")) && !pane.columns().contains(&PinnableColumn::Level));
     assert!(columns(&mut h).contains(&PinnableColumn::Level), "the Canvas keeps LEVEL");
     assert!(pane.pinned_columns().is_empty(), "the pane scrolls as one");
-    h.view.update(&mut h.cx, |app, _| app.view_mode = log_gpui::workspace::working_set::ViewMode::Raw);
+    h.view.update(&mut h.cx, |app, _| app.model.view.view_mode = log_gpui::workspace::working_set::ViewMode::Raw);
     assert!(h.view.read_with(&h.cx, |app, _| app.pane_columns()).is_none(), "the Raw View lists raw lines");
 }
 
@@ -212,7 +212,7 @@ fn the_focus_pane_orders_fields_by_source_whatever_order_they_were_turned_on(cx:
 fn an_old_session_with_column_labels_opens_and_shows_original_names(cx: &mut TestAppContext) {
     let h = common::open_app_with_lines(cx, &json_lines());
     let manifest = h.view.read_with(&h.cx, |app, _| {
-        log_gpui::workspace::session::SessionManifest::from_workspace(&app.workspace_state)
+        log_gpui::workspace::session::SessionManifest::from_workspace(&app.model.workspace.workspace_state)
     });
     let mut value: serde_json::Value = serde_json::from_str(&manifest.to_json().unwrap()).unwrap();
     value["projects"][0]["columns"] = serde_json::json!({"labels": {"module": "Service"}, "fields": ["user"]});
@@ -220,5 +220,5 @@ fn an_old_session_with_column_labels_opens_and_shows_original_names(cx: &mut Tes
     assert!(json.contains("Service"), "the old shape is in the file");
     let ws = log_gpui::workspace::session::SessionManifest::from_json(&json).unwrap().into_workspace();
     assert_eq!(ws.projects[0].columns, Default::default());
-    assert_eq!(h.view.read_with(&h.cx, |app, _| app.column_layout.header_text(PinnableColumn::Module).to_string()), "MODULE");
+    assert_eq!(h.view.read_with(&h.cx, |app, _| app.model.settings.column_layout.header_text(PinnableColumn::Module).to_string()), "MODULE");
 }

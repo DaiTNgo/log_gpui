@@ -146,29 +146,29 @@ impl AppView {
     /// Whether the open view has a Time Histogram (decision 8): it is on,
     /// the view is a Parsed View of log lines, and a line has a time.
     pub fn histogram_shown(&self) -> bool {
-        self.workspace_state.show_histogram
-            && self.view_mode != ViewMode::Raw
+        self.model.workspace.workspace_state.show_histogram
+            && self.model.view.view_mode != ViewMode::Raw
             && self.active_tab_is_log_file()
             && self.empty_canvas().is_none()
-            && self.filter_index.read(&self.view.rows).timed_lines() > 0
+            && self.model.query.filter_index.read(&self.model.workspace.view.rows).timed_lines() > 0
     }
 
     fn histogram_width(&self) -> f32 {
-        let w = f32::from(self.histogram.bounds.get().size.width);
+        let w = f32::from(self.model.histogram.histogram.bounds.get().size.width);
         if w > 0.0 { w } else { DEFAULT_WIDTH }
     }
 
     /// The span of the view's times, and while files are read, how far
     /// they are.
     fn histogram_span(&self) -> Option<(Range<f64>, Option<f64>)> {
-        let (first, last) = self.filter_index.read(&self.view.rows).time_span()?;
+        let (first, last) = self.model.query.filter_index.read(&self.model.workspace.view.rows).time_span()?;
         // A file still read: the axis reaches as far as the part read so far
         // suggests the whole will.
         let reading: Vec<u8> = self
-            .view
+            .model.workspace.view
             .files
             .iter()
-            .filter_map(|f| self.loads.get(&*f.file_id))
+            .filter_map(|f| self.model.workspace.loads.get(&*f.file_id))
             .map(|l| l.percent())
             .collect();
         if reading.is_empty() {
@@ -187,11 +187,11 @@ impl AppView {
             return;
         }
         let Some((span, indexed_to)) = self.histogram_span() else { return };
-        self.histogram.indexed_to = indexed_to;
+        self.model.histogram.histogram.indexed_to = indexed_to;
         let width = self.histogram_width();
         let target = self.active_target();
-        let axis = match self.histogram.axis.take() {
-            Some(mut axis) if self.histogram.axis_for == target => {
+        let axis = match self.model.histogram.histogram.axis.take() {
+            Some(mut axis) if self.model.histogram.histogram.axis_for == target => {
                 if span.start < axis.full.start || span.end > axis.full.end {
                     let shows_all = axis.shows_all();
                     let grown = th::grow_full(&th::grow_full(&axis.full, span.start), span.end);
@@ -206,27 +206,27 @@ impl AppView {
                 axis
             }
             _ => {
-                self.histogram.axis_for = target;
-                self.histogram.counted = None;
-                self.histogram.asked = None;
-                self.histogram.drag = None;
+                self.model.histogram.histogram.axis_for = target;
+                self.model.histogram.histogram.counted = None;
+                self.model.histogram.histogram.asked = None;
+                self.model.histogram.histogram.drag = None;
                 TimeAxis::new(span, width)
             }
         };
         let key = CountKey {
-            rows_epoch: self.rows_epoch,
-            rows: self.view.len(),
-            pass: (!self.filter_state.is_empty()).then(|| self.filter_pass.key()),
-            matches: list_key(&self.focus.search().matched_rows),
+            rows_epoch: self.model.workspace.rows_epoch,
+            rows: self.model.workspace.view.len(),
+            pass: (!self.model.query.filter_state.is_empty()).then(|| self.model.query.filter_pass.key()),
+            matches: list_key(&self.model.focus.focus.search().matched_rows),
             grid: axis.grid(),
             full: axis.full.clone(),
         };
-        self.histogram.axis = Some(axis);
-        if self.histogram.asked.as_ref() == Some(&key) {
+        self.model.histogram.histogram.axis = Some(axis);
+        if self.model.histogram.histogram.asked.as_ref() == Some(&key) {
             return;
         }
-        if let Some(counted) = self.histogram.counted.clone().filter(|c| key.only_appended_to(c)) {
-            if self.histogram.asked.as_ref() == Some(&counted) {
+        if let Some(counted) = self.model.histogram.histogram.counted.clone().filter(|c| key.only_appended_to(c)) {
+            if self.model.histogram.histogram.asked.as_ref() == Some(&counted) {
                 self.histogram_append(counted, key, cx);
                 return;
             }
@@ -239,14 +239,14 @@ impl AppView {
     /// the axis.
     fn histogram_append(&mut self, counted: CountKey, key: CountKey, cx: &mut Context<Self>) {
         let now = Instant::now();
-        if let Some(at) = self.histogram.appended_at.filter(|at| now.duration_since(*at) < APPEND_EVERY) {
-            if !self.histogram.append_waiting {
-                self.histogram.append_waiting = true;
+        if let Some(at) = self.model.histogram.histogram.appended_at.filter(|at| now.duration_since(*at) < APPEND_EVERY) {
+            if !self.model.histogram.histogram.append_waiting {
+                self.model.histogram.histogram.append_waiting = true;
                 let wait = APPEND_EVERY - now.duration_since(at);
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(wait).await;
                     this.update(cx, |this, cx| {
-                        this.histogram.append_waiting = false;
+                        this.model.histogram.histogram.append_waiting = false;
                         this.refresh_histogram(cx);
                         cx.notify();
                     })
@@ -257,54 +257,54 @@ impl AppView {
             return;
         }
         let from = counted.rows;
-        if self.histogram.classes.len() != from || self.histogram.classes_epoch != Some(self.rows_epoch) {
+        if self.model.histogram.histogram.classes.len() != from || self.model.histogram.histogram.classes_epoch != Some(self.model.workspace.rows_epoch) {
             return self.schedule_histogram_recount(key, cx);
         }
         let added: Vec<u8> = {
             let rows = self.rows();
             (from..key.rows).map(|r| th::class_of(rows.level(r), rows.continues(r))).collect()
         };
-        Arc::make_mut(&mut self.histogram.classes).extend(added);
-        let pass = key.pass.map(|_| self.filter_pass.from_row(from));
-        let matches = &self.focus.search().matched_rows;
+        Arc::make_mut(&mut self.model.histogram.histogram.classes).extend(added);
+        let pass = key.pass.map(|_| self.model.query.filter_pass.from_row(from));
+        let matches = &self.model.focus.focus.search().matched_rows;
         let matches = &matches[matches.partition_point(|&r| r < from)..];
-        let index = self.filter_index.read(&self.view.rows);
-        let facts = RowFacts { ts: &index, class: &self.histogram.classes };
-        let Some(axis) = self.histogram.axis.as_ref() else { return };
-        let appended = Arc::make_mut(&mut self.histogram.shown).append(facts, axis, from, pass, matches);
+        let index = self.model.query.filter_index.read(&self.model.workspace.view.rows);
+        let facts = RowFacts { ts: &index, class: &self.model.histogram.histogram.classes };
+        let Some(axis) = self.model.histogram.histogram.axis.as_ref() else { return };
+        let appended = Arc::make_mut(&mut self.model.histogram.histogram.shown).append(facts, axis, from, pass, matches);
         drop(index);
         if appended.is_err() {
             return self.schedule_histogram_recount(key, cx);
         }
-        self.histogram.appended_at = Some(now);
-        self.histogram.counted = Some(key.clone());
-        self.histogram.asked = Some(key);
+        self.model.histogram.histogram.appended_at = Some(now);
+        self.model.histogram.histogram.counted = Some(key.clone());
+        self.model.histogram.histogram.asked = Some(key);
         cx.notify();
     }
 
     /// Count everything again on a worker thread, for `key`. A count asked
     /// for after it makes its result stale.
     fn schedule_histogram_recount(&mut self, key: CountKey, cx: &mut Context<Self>) {
-        let Some(axis) = self.histogram.axis.clone() else { return };
-        self.histogram.generation += 1;
-        let generation = self.histogram.generation;
-        self.histogram.asked = Some(key.clone());
-        let (index, view_rows) = (self.filter_index.clone(), self.view.rows.clone());
+        let Some(axis) = self.model.histogram.histogram.axis.clone() else { return };
+        self.model.histogram.histogram.generation += 1;
+        let generation = self.model.histogram.histogram.generation;
+        self.model.histogram.histogram.asked = Some(key.clone());
+        let (index, view_rows) = (self.model.query.filter_index.clone(), self.model.workspace.view.rows.clone());
         // The classes are built again when the rows changed other than at the end.
-        let classes = (self.histogram.classes_epoch == Some(self.rows_epoch) && self.histogram.classes.len() == key.rows)
-            .then(|| self.histogram.classes.clone());
+        let classes = (self.model.histogram.histogram.classes_epoch == Some(self.model.workspace.rows_epoch) && self.model.histogram.histogram.classes.len() == key.rows)
+            .then(|| self.model.histogram.histogram.classes.clone());
         let rebuild = classes.is_none().then(|| {
             let files: Vec<Option<Arc<IndexedFile>>> = self
-                .view
+                .model.workspace.view
                 .files
                 .iter()
-                .map(|f| self.parsed_files.get(&*f.file_id).and_then(|p| p.indexed.clone()))
+                .map(|f| self.model.workspace.parsed_files.get(&*f.file_id).and_then(|p| p.indexed.clone()))
                 .collect();
-            (self.view.rows.clone(), files)
+            (self.model.workspace.view.rows.clone(), files)
         });
-        let pass = key.pass.map(|_| self.filter_pass.clone());
-        let matches = self.focus.search().matched_rows.clone();
-        let epoch = self.rows_epoch;
+        let pass = key.pass.map(|_| self.model.query.filter_pass.clone());
+        let matches = self.model.focus.focus.search().matched_rows.clone();
+        let epoch = self.model.workspace.rows_epoch;
         cx.spawn(async move |this, cx| {
             let counted = cx
                 .background_executor()
@@ -334,8 +334,8 @@ impl AppView {
         (classes, shown): (Arc<Vec<u8>>, Buckets),
         cx: &mut Context<Self>,
     ) {
-        let h = &mut self.histogram;
-        if generation <= h.applied || h.axis.as_ref().map(|a| a.grid()) != Some(key.grid) || epoch != self.rows_epoch {
+        let h = &mut self.model.histogram.histogram;
+        if generation <= h.applied || h.axis.as_ref().map(|a| a.grid()) != Some(key.grid) || epoch != self.model.workspace.rows_epoch {
             return;
         }
         h.applied = generation;
@@ -361,11 +361,11 @@ impl AppView {
     ) -> Option<crate::ui::time_histogram::StripProps> {
         Some(crate::ui::time_histogram::StripProps {
             view: cx.entity(),
-            axis: self.histogram.axis.clone()?,
-            buckets: self.histogram.shown.clone(),
+            axis: self.model.histogram.histogram.axis.clone()?,
+            buckets: self.model.histogram.histogram.shown.clone(),
             time_range: self.histogram_time_range(),
             drag_range: crate::ui::time_histogram::drag_preview(self),
-            indexed_to: self.histogram.indexed_to,
+            indexed_to: self.model.histogram.histogram.indexed_to,
             colors,
             bounds_sink: sink,
         })
@@ -381,8 +381,8 @@ impl AppView {
             return None;
         }
         let props = crate::ui::time_histogram::HistogramProps {
-            strip: self.strip_props(colors, self.histogram.bounds.clone(), cx)?,
-            collapsed: self.histogram.collapsed,
+            strip: self.strip_props(colors, self.model.histogram.histogram.bounds.clone(), cx)?,
+            collapsed: self.model.histogram.histogram.collapsed,
         };
         Some(crate::ui::time_histogram::render(props, cx))
     }
@@ -395,7 +395,7 @@ impl AppView {
         let height = f32::from(self.canvas_bounds.get().size.height);
         let in_sight = if height > 0.0 { (height / row_height).ceil() as usize } else { 0 };
         let top = self.scroll_handle.0.borrow().base_handle.logical_scroll_top().0;
-        let index = self.filter_index.read(&self.view.rows);
+        let index = self.model.query.filter_index.read(&self.model.workspace.view.rows);
         let end = (top + in_sight.max(1)).min(index.len());
         if top > end {
             return None;
@@ -406,7 +406,7 @@ impl AppView {
     /// Show the part of the axis from `visible` (zoom); nothing else changes.
     pub fn histogram_set_visible(&mut self, visible: Range<f64>, cx: &mut Context<Self>) {
         let width = self.histogram_width();
-        if let Some(axis) = self.histogram.axis.as_mut() {
+        if let Some(axis) = self.model.histogram.histogram.axis.as_mut() {
             axis.set_visible(visible, width);
         }
         self.refresh_histogram(cx);
@@ -416,7 +416,7 @@ impl AppView {
     /// Zoom by `factor` around the time `at` (⌘ + scroll).
     pub fn histogram_zoom(&mut self, at: f64, factor: f64, cx: &mut Context<Self>) {
         let width = self.histogram_width();
-        if let Some(axis) = self.histogram.axis.as_mut() {
+        if let Some(axis) = self.model.histogram.histogram.axis.as_mut() {
             axis.zoom(at, factor, width);
         }
         self.refresh_histogram(cx);
@@ -425,33 +425,33 @@ impl AppView {
 
     /// "Show all": the whole axis.
     pub fn histogram_show_all(&mut self, cx: &mut Context<Self>) {
-        if let Some(full) = self.histogram.axis.as_ref().map(|a| a.full.clone()) {
+        if let Some(full) = self.model.histogram.histogram.axis.as_ref().map(|a| a.full.clone()) {
             self.histogram_set_visible(full, cx);
         }
     }
 
     /// Fold the strip, or open it again.
     pub fn toggle_histogram_collapsed(&mut self, cx: &mut Context<Self>) {
-        self.histogram.collapsed = !self.histogram.collapsed;
+        self.model.histogram.histogram.collapsed = !self.model.histogram.histogram.collapsed;
         cx.notify();
     }
 
     /// The Time Range as times, when one is set.
     pub fn histogram_time_range(&self) -> Option<(Option<f64>, Option<f64>)> {
-        let range = &self.filter_state.time_range;
-        range.is_active().then(|| range.bounds(self.filter_index.read(&self.view.rows).anchor_day()))
+        let range = &self.model.query.filter_state.time_range;
+        range.is_active().then(|| range.bounds(self.model.query.filter_index.read(&self.model.workspace.view.rows).anchor_day()))
     }
 
     /// Jump to the first row at or after `time`: a column was clicked. The
     /// Filter and the Focus Pane stay as they are.
     pub fn histogram_jump_to(&mut self, time: f64, cx: &mut Context<Self>) {
-        let Some(row) = th::first_row_at(&self.filter_index.read(&self.view.rows), time, self.view_times_ascend()) else { return };
+        let Some(row) = th::first_row_at(&self.model.query.filter_index.read(&self.model.workspace.view.rows), time, self.view_times_ascend()) else { return };
         self.histogram_jump_to_row(row, cx);
     }
 
     /// Jump to the first line with no time (the label in the corner).
     pub fn histogram_jump_to_untimed(&mut self, cx: &mut Context<Self>) {
-        if let Some(row) = self.histogram.shown.first_untimed {
+        if let Some(row) = self.model.histogram.histogram.shown.first_untimed {
             self.histogram_jump_to_row(row, cx);
         }
     }
@@ -467,8 +467,8 @@ impl AppView {
     /// it would be.
     pub fn histogram_set_time_range(&mut self, from: f64, to: f64, cx: &mut Context<Self>) {
         let (from, to) = (from.min(to), from.max(to));
-        let step = self.histogram.axis.as_ref().map_or(th::Step(1.0), |a| a.step);
-        let (from, to) = th::format_time_range(from, to, self.filter_index.read(&self.view.rows).anchor_day(), step);
+        let step = self.model.histogram.histogram.axis.as_ref().map_or(th::Step(1.0), |a| a.step);
+        let (from, to) = th::format_time_range(from, to, self.model.query.filter_index.read(&self.model.workspace.view.rows).anchor_day(), step);
         self.set_time_range_text(&from, &to, cx);
     }
 
@@ -479,8 +479,8 @@ impl AppView {
 
     fn set_time_range_text(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
         // A typed edit waiting for its pause is replaced.
-        self.time_range_generation += 1;
-        self.filter_state.set_time_range(from, to);
+        self.model.query.time_range_generation += 1;
+        self.model.query.filter_state.set_time_range(from, to);
         self.filter_ui.inputs_dirty = true;
         self.apply_filter_change(cx);
     }
@@ -490,7 +490,7 @@ impl AppView {
     /// it the whole range; else it is a click until it moves.
     pub fn histogram_mouse_down(&mut self, at: f64, x: f32, edge_px: f64, cx: &mut Context<Self>) {
         let range = self.histogram_time_range();
-        self.histogram.drag = Some(match range {
+        self.model.histogram.histogram.drag = Some(match range {
             Some((Some(from), Some(to))) if (at - from).abs() <= edge_px => HistogramDrag::Edge { fixed: to, moving: at },
             Some((Some(from), Some(to))) if (at - to).abs() <= edge_px => HistogramDrag::Edge { fixed: from, moving: at },
             Some((from, to)) => {
@@ -504,8 +504,8 @@ impl AppView {
 
     /// The mouse moved to time `at` (`x` pixels from the left) while down.
     pub fn histogram_mouse_drag(&mut self, at: f64, x: f32, cx: &mut Context<Self>) {
-        let Some(drag) = self.histogram.drag else { return };
-        self.histogram.drag = Some(match drag {
+        let Some(drag) = self.model.histogram.histogram.drag else { return };
+        self.model.histogram.histogram.drag = Some(match drag {
             HistogramDrag::Pressed { at: start, x: x0, inside_range } if (x - x0).abs() > 3.0 => {
                 match (inside_range, self.histogram_time_range()) {
                     (true, Some((Some(from), Some(to)))) => HistogramDrag::Move { range: (from, to), grab: start, now: at },
@@ -523,14 +523,14 @@ impl AppView {
     /// The mouse went up: a drag sets the Time Range once; a click jumps to
     /// its column, or clears the Time Range when outside it.
     pub fn histogram_mouse_up(&mut self, cx: &mut Context<Self>) {
-        let Some(drag) = self.histogram.drag.take() else { return };
+        let Some(drag) = self.model.histogram.histogram.drag.take() else { return };
         match self.histogram_drag_range(drag) {
             Some((from, to)) => self.histogram_set_time_range(from, to, cx),
             None => {
                 let HistogramDrag::Pressed { at, inside_range, .. } = drag else { return };
                 if self.histogram_time_range().is_some() && !inside_range {
                     self.histogram_clear_time_range(cx);
-                } else if let Some(grid) = self.histogram.axis.as_ref().map(|a| a.grid()) {
+                } else if let Some(grid) = self.model.histogram.histogram.axis.as_ref().map(|a| a.grid()) {
                     let start = grid.column_of(at).map_or(at, |c| grid.start_of(c));
                     self.histogram_jump_to(start, cx);
                 }
@@ -541,7 +541,7 @@ impl AppView {
 
     /// The Time Range a drag makes, on whole columns: none for a click.
     pub fn histogram_drag_range(&self, drag: HistogramDrag) -> Option<(f64, f64)> {
-        let axis = self.histogram.axis.as_ref()?;
+        let axis = self.model.histogram.histogram.axis.as_ref()?;
         let step = axis.step.seconds();
         let floor = |t: f64| (t / step).floor() * step;
         let ceil = |t: f64| (t / step).ceil() * step;

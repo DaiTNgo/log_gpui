@@ -67,7 +67,7 @@ impl AppView {
     /// Space whose lines have some, while none is turned on and the user has
     /// not closed it for that Log Space.
     pub fn detected_fields_hint(&self) -> Option<DetectedHint> {
-        if self.view_mode != crate::workspace::working_set::ViewMode::Parsed || !self.active_tab_is_log_file() {
+        if self.model.view.view_mode != crate::workspace::working_set::ViewMode::Parsed || !self.active_tab_is_log_file() {
             return None;
         }
         if self.active_space()?.detected_hint_dismissed {
@@ -102,9 +102,9 @@ impl AppView {
     /// lines and the Log Space: the fixed ones, Source and Stream where the
     /// open view has them, and a Field Column for every Detected Field.
     pub(crate) fn sync_view_columns(&mut self) {
-        self.formats.view_fields = self.format_fields_in_view();
+        self.model.settings.formats.view_fields = self.format_fields_in_view();
         let fields = self.canvas_field_keys();
-        self.column_layout.set_view_columns(Default::default(), fields, self.text_scale());
+        self.model.settings.column_layout.set_view_columns(Default::default(), fields, self.text_scale());
         self.sync_pane_columns();
     }
 
@@ -113,12 +113,12 @@ impl AppView {
     /// found, then `extra` (fields read only while on). Only fields with a
     /// value in a row that pass `keep`.
     fn field_keys(&self, extra: Vec<String>, keep: impl Fn(&str) -> bool) -> Vec<crate::model::FieldKey> {
-        let mut keys: Vec<String> = self.formats.view_fields.clone();
-        keys.extend(self.filter_index.read(&self.view.rows).field_columns().map(|c| c.key.clone()));
+        let mut keys: Vec<String> = self.model.settings.formats.view_fields.clone();
+        keys.extend(self.model.query.filter_index.read(&self.model.workspace.view.rows).field_columns().map(|c| c.key.clone()));
         keys.extend(extra);
         crate::columns::pane_fields(keys)
             .into_iter()
-            .filter(|k| keep(k) && self.filter_index.read(&self.view.rows).coverage(k).0 > 0)
+            .filter(|k| keep(k) && self.model.query.filter_index.read(&self.model.workspace.view.rows).coverage(k).0 > 0)
             .map(|k| crate::model::FieldKey::new(&k))
             .collect()
     }
@@ -142,7 +142,7 @@ impl AppView {
         pane.log_name = self.log_name_column_visible();
         pane.stream = self.column_shown("stream") && self.active_space_has_command();
         pane.fields = self.pane_field_keys();
-        self.column_layout.set_pane_columns(pane, self.text_scale());
+        self.model.settings.column_layout.set_pane_columns(pane, self.text_scale());
     }
 
     /// The Field Columns the Focus Pane lays out: the ones switched on (a
@@ -161,7 +161,7 @@ impl AppView {
             "source" => self.active_space().is_some_and(|s| s.files.len() > 1),
             LOG_NAME_KEY => self.log_name_column_visible(),
             "stream" => self.active_space_has_command(),
-            _ => self.formats.view_fields.iter().any(|f| f == key),
+            _ => self.model.settings.formats.view_fields.iter().any(|f| f == key),
         }
     }
 
@@ -210,13 +210,13 @@ impl AppView {
 
     /// Whether the Parsed View draws a Column Header for `key`.
     pub fn has_column_header(&self, key: &str) -> bool {
-        PinnableColumn::from_key(key).is_none_or(|c| self.column_layout.columns().contains(&c))
+        PinnableColumn::from_key(key).is_none_or(|c| self.model.settings.column_layout.columns().contains(&c))
     }
 
     /// The rows of the Columns section, with Detected Fields narrowed to
     /// those whose name contains `query`.
     pub fn column_groups(&self, query: &str) -> ColumnGroups {
-        let index = &self.filter_index.read(&self.view.rows);
+        let index = &self.model.query.filter_index.read(&self.model.workspace.view.rows);
         let parents = index.parent_lines();
         let row = |key: &str, lines: usize, shown: bool, switchable: bool| ColumnRow {
             key: key.to_string(),
@@ -241,10 +241,10 @@ impl AppView {
                 groups.built_in.push(row(key, lines, self.column_shown(key), key != MESSAGE_KEY));
             }
         }
-        for key in &self.formats.view_fields {
+        for key in &self.model.settings.formats.view_fields {
             groups.from_format.push(row(key, index.coverage(key).0, self.column_shown(key), true));
         }
-        let format_fields = &self.formats.view_fields;
+        let format_fields = &self.model.settings.formats.view_fields;
         let query = query.trim().to_lowercase();
         let mut detected: Vec<ColumnRow> = index
             .field_columns()
@@ -264,5 +264,40 @@ impl AppView {
         detected.truncate(DETECTED_SHOWN);
         groups.detected.extend(detected);
         groups
+    }
+
+    /// Whether the Stream Column is laid out in the open view: the Canvas
+    /// has it whenever the open Log Space has a Remote Command.
+    pub fn stream_column_visible(&self) -> bool {
+        self.active_space_has_command()
+    }
+
+    /// Show or hide the Stream Column to match the open view.
+    pub(crate) fn sync_stream_column(&mut self) {
+        let visible = self.stream_column_visible();
+        if self.model.settings.column_layout.stream_visible != visible {
+            self.model.settings.column_layout.set_stream_visible(visible);
+            if visible {
+                self.model.settings.column_layout.max_chars.stream = self.model.settings.column_layout.max_chars.stream.max(6);
+                self.model.settings.column_layout.auto_fit(crate::column::PinnableColumn::Stream, self.text_scale());
+            }
+        }
+    }
+
+    /// Whether the Log Name Column is laid out in the open view: a Log
+    /// Space's view whose Log Space turned it on.
+    pub fn log_name_column_visible(&self) -> bool {
+        self.active_is_log_space() && self.active_space().is_some_and(|s| s.log_name_column)
+    }
+
+    /// Show or hide the Log Name Column to match the open view.
+    pub(crate) fn sync_log_name_column(&mut self) {
+        let visible = self.log_name_column_visible();
+        if self.model.settings.column_layout.log_name_visible != visible {
+            self.model.settings.column_layout.set_log_name_visible(visible);
+            if visible {
+                self.model.settings.column_layout.auto_fit(crate::column::PinnableColumn::LogName, self.text_scale());
+            }
+        }
     }
 }

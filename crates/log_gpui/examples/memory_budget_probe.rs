@@ -106,13 +106,13 @@ fn space(h: &mut common::Harness, name: &str, kind: LogSpaceKind, sources: &[Imp
     h.view.update(&mut h.cx, |app, cx| app.create_log_space(name, kind, sources, cx));
     h.cx.run_until_parked();
     h.view.read_with(&h.cx, |app, _| {
-        app.workspace_state.active_project().unwrap().working_set.active_tab().unwrap().target.space_id().unwrap().to_string()
+        app.model.workspace.workspace_state.active_project().unwrap().working_set.active_tab().unwrap().target.space_id().unwrap().to_string()
     })
 }
 
 fn switch_to(h: &mut common::Harness, space_id: &str) -> (std::time::Duration, std::time::Duration) {
     let at = h.view.read_with(&h.cx, |app, _| {
-        app.workspace_state.active_project().unwrap().working_set.tabs().iter().position(|t| t.target.space_id() == Some(space_id)).unwrap()
+        app.model.workspace.workspace_state.active_project().unwrap().working_set.tabs().iter().position(|t| t.target.space_id() == Some(space_id)).unwrap()
     });
     let t = Instant::now();
     h.view.update(&mut h.cx, |app, cx| app.switch_to_tab(at, cx));
@@ -125,7 +125,7 @@ fn tab_switch(n: usize, budgets: &[u32]) {
     for &budget in budgets {
         let mut cx = gpui::TestAppContext::single();
         let mut h = common::open_app(&mut cx);
-        h.view.update(&mut h.cx, |app, _| app.workspace_state.warm_tab_budget_mb = budget);
+        h.view.update(&mut h.cx, |app, _| app.model.workspace.workspace_state.warm_tab_budget_mb = budget);
         let (a, b) = (h.dir.path().join("a.log"), h.dir.path().join("b.log"));
         write_log(&a, n);
         write_log(&b, 1000);
@@ -133,10 +133,10 @@ fn tab_switch(n: usize, budgets: &[u32]) {
         let first = space(&mut h, "a", LogSpaceKind::Static, &[ImportSource::Disk(a.to_string_lossy().into_owned())]);
         let (open, used_open, foot_open) = (rss_mb() - before, malloc_in_use_mb() - used_before, footprint_mb());
         let memory = h.view.read_with(&h.cx, |app, _| {
-            app.parsed_files.values().filter_map(|p| p.indexed.as_ref()).map(|f| f.memory_bytes()).sum::<usize>()
+            app.model.workspace.parsed_files.values().filter_map(|p| p.indexed.as_ref()).map(|f| f.memory_bytes()).sum::<usize>()
         });
         let weak = h.view.read_with(&h.cx, |app, _| {
-            app.parsed_files.values().find_map(|p| p.indexed.as_ref()).map(std::sync::Arc::downgrade).unwrap()
+            app.model.workspace.parsed_files.values().find_map(|p| p.indexed.as_ref()).map(std::sync::Arc::downgrade).unwrap()
         });
         space(&mut h, "b", LogSpaceKind::Static, &[ImportSource::Disk(b.to_string_lossy().into_owned())]);
         let (left, used_left) = (rss_mb() - before, malloc_in_use_mb() - used_before);
@@ -176,7 +176,7 @@ fn many_files() {
     space(&mut h, "many", LogSpaceKind::Static, &sources);
     let before = rss_mb();
     h.view.read_with(&h.cx, |app, _| {
-        for parsed in app.parsed_files.values() {
+        for parsed in app.model.workspace.parsed_files.values() {
             if let Some(file) = &parsed.indexed {
                 for n in 0..file.len() {
                     file.entry(n);
@@ -197,12 +197,12 @@ fn many_files() {
 fn scratch() {
     let mut cx = gpui::TestAppContext::single();
     let mut h = common::open_app(&mut cx);
-    h.view.update(&mut h.cx, |app, _| app.workspace_state.warm_tab_budget_mb = 0);
+    h.view.update(&mut h.cx, |app, _| app.model.workspace.workspace_state.warm_tab_budget_mb = 0);
     let notes = space(&mut h, "notes", LogSpaceKind::Scratch, &[]);
     h.view.update(&mut h.cx, |app, cx| app.new_scratch_file_in(&notes, cx));
     h.cx.run_until_parked();
     let path = h.view.read_with(&h.cx, |app, _| {
-        app.workspace_state.active_project().unwrap().log_space(&notes).unwrap().files[0].path.clone().unwrap()
+        app.model.workspace.workspace_state.active_project().unwrap().log_space(&notes).unwrap().files[0].path.clone().unwrap()
     });
     write_log(std::path::Path::new(&path), 500_000);
     let size = std::fs::metadata(&path).unwrap().len();
@@ -247,9 +247,9 @@ fn archive() {
         std::fs::metadata(&archive).unwrap().len() as f64 / 1e6
     );
     // Opened again: unpacked already, only indexed.
-    h.view.update(&mut h.cx, |app, _| app.workspace_state.warm_tab_budget_mb = 0);
+    h.view.update(&mut h.cx, |app, _| app.model.workspace.workspace_state.warm_tab_budget_mb = 0);
     let bundle = h.view.read_with(&h.cx, |app, _| {
-        app.workspace_state.active_project().unwrap().working_set.active_tab().unwrap().target.space_id().unwrap().to_string()
+        app.model.workspace.workspace_state.active_project().unwrap().working_set.active_tab().unwrap().target.space_id().unwrap().to_string()
     });
     switch_to(&mut h, &other);
     let (ui, all) = switch_to(&mut h, &bundle);
@@ -285,7 +285,7 @@ pub fn main() {
     if std::env::args().any(|a| a == "--cycle") {
         let mut cx = gpui::TestAppContext::single();
         let mut h = common::open_app(&mut cx);
-        h.view.update(&mut h.cx, |app, _| app.workspace_state.warm_tab_budget_mb = 0);
+        h.view.update(&mut h.cx, |app, _| app.model.workspace.workspace_state.warm_tab_budget_mb = 0);
         for name in ["a", "b", "c", "d", "e", "f", "g", "h"] {
             let path = h.dir.path().join(format!("{name}.log"));
             write_log(&path, n);

@@ -31,7 +31,7 @@ fn go_to_line(h: &mut Harness, text: &str) {
 }
 
 fn bar_open(h: &Harness) -> bool {
-    h.view.read_with(&h.cx, |app, _| app.go_to.is_some())
+    h.view.read_with(&h.cx, |app, _| app.model.query.go_to.is_some())
 }
 
 fn current(h: &Harness) -> Option<LineRef> {
@@ -46,7 +46,7 @@ fn enter_lands_on_the_typed_line(cx: &mut TestAppContext) {
     assert_eq!(current(&h).map(|l| l.line), Some(12));
     h.view.read_with(&h.cx, |app, _| {
         assert_eq!(app.selected_entry().map(|e| e.index), Some(12));
-        assert!(app.notice.is_none());
+        assert!(app.model.workspace.notice.is_none());
     });
 }
 
@@ -58,7 +58,7 @@ fn the_raw_view_lands_on_the_typed_line(cx: &mut TestAppContext) {
     go_to_line(&mut h, "7");
     assert_eq!(current(&h).map(|l| l.line), Some(7));
     h.view.read_with(&h.cx, |app, _| {
-        assert_eq!(app.raw.selected.as_ref().map(|(_, line)| *line), Some(6));
+        assert_eq!(app.model.view.raw.selected.as_ref().map(|(_, line)| *line), Some(6));
     });
 }
 
@@ -68,7 +68,7 @@ fn past_the_end_lands_on_the_last_line_with_a_note(cx: &mut TestAppContext) {
     go_to_line(&mut h, "500");
     assert_eq!(current(&h).map(|l| l.line), Some(20));
     h.view.read_with(&h.cx, |app, _| {
-        let notice = app.notice.clone().expect("a note says the file is shorter");
+        let notice = app.model.workspace.notice.clone().expect("a note says the file is shorter");
         assert!(notice.contains("20 lines"), "{notice}");
     });
 }
@@ -79,7 +79,7 @@ fn invalid_text_keeps_the_bar_open_and_does_not_move(cx: &mut TestAppContext) {
     go_to_line(&mut h, "4");
     go_to_line(&mut h, "abc");
     assert!(bar_open(&h), "the bar stays open to fix the text");
-    h.view.read_with(&h.cx, |app, _| assert!(app.go_to.as_ref().unwrap().error.is_some()));
+    h.view.read_with(&h.cx, |app, _| assert!(app.model.query.go_to.as_ref().unwrap().error.is_some()));
     assert_eq!(current(&h).map(|l| l.line), Some(4));
 }
 
@@ -104,11 +104,11 @@ fn a_jump_leaves_search_and_filter_alone(cx: &mut TestAppContext) {
     h.view.update_in(&mut h.cx, |app, window, cx| app.activate_search(window, cx));
     h.cx.simulate_input("line 1");
     h.cx.run_until_parked();
-    let before = h.view.read_with(&h.cx, |app, _| (app.focus.search().query.clone(), app.filter_state.clone()));
+    let before = h.view.read_with(&h.cx, |app, _| (app.model.focus.focus.search().query.clone(), app.model.query.filter_state.clone()));
 
     go_to_line(&mut h, "9");
     assert_eq!(current(&h).map(|l| l.line), Some(9));
-    let after = h.view.read_with(&h.cx, |app, _| (app.focus.search().query.clone(), app.filter_state.clone()));
+    let after = h.view.read_with(&h.cx, |app, _| (app.model.focus.focus.search().query.clone(), app.model.query.filter_state.clone()));
     assert_eq!(before, after);
 }
 
@@ -117,19 +117,19 @@ fn the_past_end_note_goes_with_the_next_jump(cx: &mut TestAppContext) {
     let mut h = common::open_app_with_lines(cx, &common::sample_lines(1500));
     go_to_line(&mut h, "99999");
     h.view.read_with(&h.cx, |app, _| {
-        let notice = app.notice.clone().expect("a note says the file is shorter");
+        let notice = app.model.workspace.notice.clone().expect("a note says the file is shorter");
         assert!(notice.contains("1,500 lines"), "the count is grouped like the status bar: {notice}");
     });
     go_to_line(&mut h, "3");
-    h.view.read_with(&h.cx, |app, _| assert!(app.notice.is_none(), "the old note is dropped"));
+    h.view.read_with(&h.cx, |app, _| assert!(app.model.workspace.notice.is_none(), "the old note is dropped"));
 }
 
 #[gpui::test]
 fn a_jump_keeps_a_notice_it_did_not_leave(cx: &mut TestAppContext) {
     let mut h = common::open_app_with_lines(cx, &common::sample_lines(20));
-    h.view.update(&mut h.cx, |app, _| app.notice = Some("Open in full: stopped".into()));
+    h.view.update(&mut h.cx, |app, _| app.model.workspace.notice = Some("Open in full: stopped".into()));
     go_to_line(&mut h, "5");
-    h.view.read_with(&h.cx, |app, _| assert_eq!(app.notice.as_deref(), Some("Open in full: stopped")));
+    h.view.read_with(&h.cx, |app, _| assert_eq!(app.model.workspace.notice.as_deref(), Some("Open in full: stopped")));
 }
 
 fn timed_lines() -> Vec<String> {
@@ -178,7 +178,7 @@ fn file_and_line_picks_the_file(cx: &mut TestAppContext) {
     let line = current(&h).expect("a current line");
     assert_eq!(line.line, 5);
     let name = h.view.read_with(&h.cx, |app, _| {
-        app.workspace_state.active_project().unwrap().log_spaces[0]
+        app.model.workspace.workspace_state.active_project().unwrap().log_spaces[0]
             .files
             .iter()
             .find(|f| *f.file_id == *line.file_id)

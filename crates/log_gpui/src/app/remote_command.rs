@@ -138,7 +138,7 @@ impl AppView {
     /// Open the picker on the Command tab.
     pub fn open_remote_command_picker(&mut self, target: PickerTarget, cx: &mut Context<Self>) {
         self.open_remote_picker(target, cx);
-        if let Some(picker) = self.remote.picker.as_mut() {
+        if let Some(picker) = self.model.sources.remote.picker.as_mut() {
             picker.tab = PickerTab::Command;
             picker.command = CommandForm::default();
         }
@@ -150,7 +150,7 @@ impl AppView {
     }
 
     pub fn picker_set_tab(&mut self, tab: PickerTab, cx: &mut Context<Self>) {
-        let Some(picker) = self.remote.picker.as_mut() else { return };
+        let Some(picker) = self.model.sources.remote.picker.as_mut() else { return };
         if picker.tab == tab {
             return;
         }
@@ -164,7 +164,7 @@ impl AppView {
 
     /// Create the fields of the command form (once, where a window exists).
     pub fn sync_command_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(picker) = self.remote.picker.as_mut() else { return };
+        let Some(picker) = self.model.sources.remote.picker.as_mut() else { return };
         if picker.tab != PickerTab::Command {
             return;
         }
@@ -188,11 +188,11 @@ impl AppView {
                 lines: input("1000", window, cx),
             };
             inputs.lines.update(cx, |state, cx| state.set_value(DEFAULT_PRESET_LINES.to_string(), window, cx));
-            if let Some(picker) = self.remote.picker.as_mut() {
+            if let Some(picker) = self.model.sources.remote.picker.as_mut() {
                 picker.command.inputs = Some(inputs);
             }
         }
-        let Some(picker) = self.remote.picker.as_mut() else { return };
+        let Some(picker) = self.model.sources.remote.picker.as_mut() else { return };
         if let (Some(prefill), Some(inputs)) = (picker.command.prefill.take(), picker.command.inputs.as_ref()) {
             let set = |input: &Entity<InputState>, text: String, window: &mut Window, cx: &mut Context<Self>| {
                 input.update(cx, |state, cx| state.set_value(text, window, cx));
@@ -234,7 +234,7 @@ impl AppView {
             }
             return;
         }
-        let Some(picker) = self.remote.picker.as_mut() else { return };
+        let Some(picker) = self.model.sources.remote.picker.as_mut() else { return };
         if let (Some(text), Some(inputs)) = (picker.command.set_command.take(), picker.command.inputs.as_ref()) {
             let command = inputs.command.clone();
             command.update(cx, |state, cx| state.set_value(text, window, cx));
@@ -243,7 +243,7 @@ impl AppView {
 
     /// The fields typed in the form for the chosen preset.
     pub fn command_preset_fields(&self, cx: &gpui::App) -> Option<PresetFields> {
-        let form = &self.remote.picker.as_ref()?.command;
+        let form = &self.model.sources.remote.picker.as_ref()?.command;
         let kind = form.preset?;
         let inputs = form.inputs.as_ref()?;
         let text = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
@@ -267,7 +267,7 @@ impl AppView {
         // set below): only the preset's fields write the command.
         let Some(fields) = self.command_preset_fields(cx) else { return };
         let rendered = fields.command();
-        let Some(picker) = self.remote.picker.as_mut() else { return };
+        let Some(picker) = self.model.sources.remote.picker.as_mut() else { return };
         let Some(inputs) = picker.command.inputs.as_ref() else { return };
         let current = inputs.command.read(cx).value().to_string();
         let fields_changed = picker.command.last_rendered.as_deref() != Some(rendered.as_str());
@@ -281,7 +281,7 @@ impl AppView {
 
     /// Choose a Command Preset (or none: type the command).
     pub fn command_select_preset(&mut self, preset: Option<PresetKind>, cx: &mut Context<Self>) {
-        let Some(picker) = self.remote.picker.as_mut() else { return };
+        let Some(picker) = self.model.sources.remote.picker.as_mut() else { return };
         picker.command.preset = preset;
         picker.command.suggestions.clear();
         picker.command.suggestions_error = None;
@@ -296,7 +296,7 @@ impl AppView {
 
     /// Fill the subject field with a value found on the Server.
     pub fn command_pick_suggestion(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(inputs) = self.remote.picker.as_ref().and_then(|p| p.command.inputs.as_ref()) else { return };
+        let Some(inputs) = self.model.sources.remote.picker.as_ref().and_then(|p| p.command.inputs.as_ref()) else { return };
         let subject = inputs.subject.clone();
         let value = value.to_string();
         subject.update(cx, |state, cx| state.set_value(value, window, cx));
@@ -305,7 +305,7 @@ impl AppView {
     /// Run the fixed listing of the preset on the chosen Server (once per
     /// opening of the form, and again on Refresh).
     pub fn command_load_suggestions(&mut self, cx: &mut Context<Self>) {
-        let Some(picker) = self.remote.picker.as_mut() else { return };
+        let Some(picker) = self.model.sources.remote.picker.as_mut() else { return };
         let (Some(kind), Some(server_id)) = (picker.command.preset, picker.server_id.clone()) else { return };
         let (namespace, context) = match picker.command.inputs.as_ref() {
             Some(i) => (i.namespace.read(cx).value().trim().to_string(), i.context.read(cx).value().trim().to_string()),
@@ -317,7 +317,7 @@ impl AppView {
         let request = picker.command.suggestion_request;
         let command = listing_command(kind, &namespace, &context);
         let hub = self.remote_hub(cx);
-        let store: ServerStore = self.remote.servers.clone();
+        let store: ServerStore = self.model.sources.remote.servers.clone();
         let task = hub.spawn({
             let hub = hub.clone();
             async move {
@@ -339,7 +339,7 @@ impl AppView {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                let Some(picker) = this.remote.picker.as_mut() else { return };
+                let Some(picker) = this.model.sources.remote.picker.as_mut() else { return };
                 if picker.command.suggestion_request != request {
                     return;
                 }
@@ -359,7 +359,7 @@ impl AppView {
 
     /// The command as typed now.
     pub fn command_text(&self, cx: &gpui::App) -> String {
-        self.remote
+        self.model.sources.remote
             .picker
             .as_ref()
             .and_then(|p| p.command.inputs.as_ref())
@@ -369,8 +369,8 @@ impl AppView {
 
     /// `(server name, user)` of the chosen Server.
     pub fn command_server(&self) -> Option<(String, String, String)> {
-        let id = self.remote.picker.as_ref()?.server_id.clone()?;
-        let server = self.remote.servers.get(&id)?;
+        let id = self.model.sources.remote.picker.as_ref()?.server_id.clone()?;
+        let server = self.model.sources.remote.servers.get(&id)?;
         Some((id, server.name.clone(), server.user.clone()))
     }
 
@@ -385,8 +385,8 @@ impl AppView {
         if check_elevation(&command).is_err() {
             return Some(format!("Commands run as {user}; elevation is not allowed"));
         }
-        let for_new_space = self.remote.picker.as_ref().is_some_and(|p| p.target == PickerTarget::NewSpace);
-        let chosen = self.remote.new_space_commands.iter().any(|c| c.0 == server_id && c.2 == command);
+        let for_new_space = self.model.sources.remote.picker.as_ref().is_some_and(|p| p.target == PickerTarget::NewSpace);
+        let chosen = self.model.sources.remote.new_space_commands.iter().any(|c| c.0 == server_id && c.2 == command);
         (for_new_space && chosen).then(|| "Already chosen for this Log Space".to_string())
     }
 
@@ -406,12 +406,12 @@ impl AppView {
             return;
         }
         let preset = self.command_preset_fields(cx);
-        let Some(picker) = self.remote.picker.take() else { return };
+        let Some(picker) = self.model.sources.remote.picker.take() else { return };
         let entry = (server_id, server_name, command, preset);
         match picker.target {
             PickerTarget::NewSpace => {
-                if !self.remote.new_space_commands.iter().any(|c| c.0 == entry.0 && c.2 == entry.2) {
-                    self.remote.new_space_commands.push(entry);
+                if !self.model.sources.remote.new_space_commands.iter().any(|c| c.0 == entry.0 && c.2 == entry.2) {
+                    self.model.sources.remote.new_space_commands.push(entry);
                 }
             }
             PickerTarget::AddTo(space_id) => self.add_remote_commands_to_space(&space_id, vec![entry], cx),
@@ -434,7 +434,7 @@ impl AppView {
         let RemoteTarget::Command { command, preset, .. } = remote.target.clone() else { return };
         let target = PickerTarget::Edit { space_id: space_id.to_string(), member: EditMember::Command(file_id.to_string()) };
         self.open_remote_command_picker(target, cx);
-        let Some(picker) = self.remote.picker.as_mut() else { return };
+        let Some(picker) = self.model.sources.remote.picker.as_mut() else { return };
         picker.server_id = Some(remote.server_id.clone());
         picker.original = Some(EditOriginal {
             staged: None,
@@ -448,7 +448,7 @@ impl AppView {
     /// Whether the command form says something other than the Remote Command
     /// it edits (Save is off while it does not).
     pub fn command_edit_changed(&self, cx: &gpui::App) -> bool {
-        let Some(picker) = self.remote.picker.as_ref() else { return false };
+        let Some(picker) = self.model.sources.remote.picker.as_ref() else { return false };
         let Some((server_id, command, preset)) = picker.original.as_ref().and_then(|o| o.command.clone()) else {
             return false;
         };
@@ -468,14 +468,14 @@ impl AppView {
         }
         let preset = self.command_preset_fields(cx);
         let Some(PickerTarget::Edit { space_id, member: EditMember::Command(file_id) }) =
-            self.remote.picker.as_ref().map(|p| p.target.clone())
+            self.model.sources.remote.picker.as_ref().map(|p| p.target.clone())
         else {
             return;
         };
         match self.apply_remote_command_edit(&space_id, &file_id, &server_id, &command, preset.as_ref(), cx) {
             Ok(()) => self.close_remote_picker(cx),
             Err(message) => {
-                if let Some(picker) = self.remote.picker.as_mut() {
+                if let Some(picker) = self.model.sources.remote.picker.as_mut() {
                     picker.command.error = Some(message);
                 }
                 cx.notify();
@@ -496,7 +496,7 @@ impl AppView {
         preset: Option<&PresetFields>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let Some(server) = self.remote.servers.get(server_id).cloned() else {
+        let Some(server) = self.model.sources.remote.servers.get(server_id).cloned() else {
             return Err("That Server does not exist any more".into());
         };
         let Some(old_server) = self
@@ -522,7 +522,7 @@ impl AppView {
         }
         let file = space.file(file_id).cloned().expect("just edited");
         let remote = file.remote.expect("a Remote Command");
-        match self.live.sources.get(file_id) {
+        match self.model.sources.live.sources.get(file_id) {
             Some(source) => {
                 source.handle.send(SourceCommand::Replace {
                     server_id: server_id.to_string(),
@@ -532,7 +532,7 @@ impl AppView {
                 // The old Server's connection is closed once the old Run has
                 // ended (the source says so with its Break).
                 if old_server != server_id {
-                    self.live.release_after_replace.insert(file_id.to_string(), old_server);
+                    self.model.sources.live.release_after_replace.insert(file_id.to_string(), old_server);
                 }
             }
             None => {
@@ -560,10 +560,10 @@ impl AppView {
             .map(|s| s.add_remote_commands(&commands));
         match outcome {
             Some(Ok(outcome)) if !outcome.skipped.is_empty() => {
-                self.notice = Some(format!("Already in this Log Space: {}", outcome.skipped.join(", ")));
+                self.model.workspace.notice = Some(format!("Already in this Log Space: {}", outcome.skipped.join(", ")));
             }
             Some(Err(AddCommandError::Elevation(e))) => {
-                self.notice = Some(format!("Elevation is not allowed: {}", e.word));
+                self.model.workspace.notice = Some(format!("Elevation is not allowed: {}", e.word));
             }
             _ => {}
         }
@@ -572,8 +572,8 @@ impl AppView {
 
     /// Drop a command chosen for the New Log Space.
     pub fn new_space_remove_command(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index < self.remote.new_space_commands.len() {
-            self.remote.new_space_commands.remove(index);
+        if index < self.model.sources.remote.new_space_commands.len() {
+            self.model.sources.remote.new_space_commands.remove(index);
         }
         cx.notify();
     }
@@ -582,7 +582,7 @@ impl AppView {
 
     /// Run a Remote Command again from its start.
     pub fn restart_remote_command(&mut self, file_id: &str, cx: &mut Context<Self>) {
-        if let Some(source) = self.live.sources.get(file_id) {
+        if let Some(source) = self.model.sources.live.sources.get(file_id) {
             source.handle.send(SourceCommand::Restart);
         }
         cx.notify();
@@ -596,7 +596,7 @@ impl AppView {
                 *restart_on_exit = on;
             }
         }
-        if let Some(source) = self.live.sources.get(file_id) {
+        if let Some(source) = self.model.sources.live.sources.get(file_id) {
             source.handle.send(SourceCommand::SetRestartOnExit(on));
         }
         self.persist_active_session();

@@ -36,7 +36,7 @@ fn open_raw(cx: &mut TestAppContext, files: &[&str]) -> common::Harness {
 /// it can be.
 fn scrolled(h: &common::Harness) -> (f32, f32) {
     h.view.read_with(&h.cx, |app, _| {
-        let handle = app.raw.scroll.0.borrow();
+        let handle = app.model.view.raw.scroll.0.borrow();
         let base = &handle.base_handle;
         (-f32::from(base.offset().y), f32::from(base.max_offset().y))
     })
@@ -77,12 +77,12 @@ fn with_follow_off_the_raw_view_stays_at_the_top(cx: &mut TestAppContext) {
 #[gpui::test]
 fn scrolling_up_in_the_raw_view_turns_follow_off(cx: &mut TestAppContext) {
     let mut h = open_raw(cx, &["one.log"]);
-    assert!(h.view.read_with(&h.cx, |app, _| app.live.follow));
+    assert!(h.view.read_with(&h.cx, |app, _| app.model.sources.live.follow));
     h.cx.simulate_event(gpui::ScrollWheelEvent {
         position: gpui::point(gpui::px(700.0), gpui::px(400.0)),
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(120.0))),
         ..Default::default()
     });
     h.cx.run_until_parked();
-    assert!(!h.view.read_with(&h.cx, |app, _| app.live.follow));
+    assert!(!h.view.read_with(&h.cx, |app, _| app.model.sources.live.follow));
 }

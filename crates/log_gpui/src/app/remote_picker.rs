@@ -300,13 +300,13 @@ impl AppView {
     /// Open the picker for a New Log Space or for an existing Remote Log
     /// Space. Without any Server it opens the Servers dialog instead.
     pub fn open_remote_picker(&mut self, target: PickerTarget, cx: &mut Context<Self>) {
-        if self.remote.servers.servers.is_empty() {
+        if self.model.sources.remote.servers.servers.is_empty() {
             self.open_servers_dialog(cx);
             self.new_server_form(cx);
             return;
         }
-        let first = self.remote.servers.servers[0].id.clone();
-        self.remote.picker = Some(RemotePicker {
+        let first = self.model.sources.remote.servers.servers[0].id.clone();
+        self.model.sources.remote.picker = Some(RemotePicker {
             tab: PickerTab::Files,
             quick_input: None,
             quick_servers: Vec::new(),
@@ -323,7 +323,7 @@ impl AppView {
             error: None,
             staged: Vec::new(),
             checked: HashSet::new(),
-            sort: self.remote.picker_state.sort,
+            sort: self.model.sources.remote.picker_state.sort,
             filter: String::new(),
             input: None,
             filter_input: None,
@@ -345,7 +345,7 @@ impl AppView {
     }
 
     pub fn close_remote_picker(&mut self, cx: &mut Context<Self>) {
-        self.remote.picker = None;
+        self.model.sources.remote.picker = None;
         cx.notify();
     }
 
@@ -353,7 +353,7 @@ impl AppView {
     pub fn sync_remote_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_command_form(window, cx);
         self.sync_quick_connect(window, cx);
-        let Some(picker) = self.remote.picker.as_mut() else { return };
+        let Some(picker) = self.model.sources.remote.picker.as_mut() else { return };
         if picker.clear_input {
             picker.clear_input = false;
             if let Some(input) = picker.input.clone() {
@@ -383,7 +383,7 @@ impl AppView {
                 InputEvent::Change => cx.notify(),
                 InputEvent::PressEnter { .. } => {
                     let query = input.read(cx).value().to_string();
-                    let first = crate::remote::server_search::first_match(&this.remote.servers.servers, &query)
+                    let first = crate::remote::server_search::first_match(&this.model.sources.remote.servers.servers, &query)
                         .map(|s| s.id.clone());
                     if let Some(id) = first {
                         this.picker_select_server(&id, cx);
@@ -399,7 +399,7 @@ impl AppView {
             cx.subscribe_in(&input, window, |this: &mut Self, input, event: &InputEvent, _window, cx| {
                 if let InputEvent::Change = event {
                     let text = input.read(cx).value().to_string();
-                    if let Some(picker) = this.remote.picker.as_mut() {
+                    if let Some(picker) = this.model.sources.remote.picker.as_mut() {
                         picker.filter = text;
                     }
                     cx.notify();
@@ -415,7 +415,7 @@ impl AppView {
             cx.subscribe_in(&input, window, |this: &mut Self, input, event: &InputEvent, _window, cx| {
                 if let InputEvent::Change = event {
                     let text = input.read(cx).value().to_string();
-                    if let Some(picker) = this.remote.picker.as_mut() {
+                    if let Some(picker) = this.model.sources.remote.picker.as_mut() {
                         picker.start_time = text;
                     }
                     cx.notify();
@@ -436,7 +436,7 @@ impl AppView {
 
     /// Whether the Starting Time typed in the picker can be read.
     pub fn picker_start_error(&self) -> Option<String> {
-        let picker = self.remote.picker.as_ref()?;
+        let picker = self.model.sources.remote.picker.as_ref()?;
         let text = picker.start_time.trim();
         if text.is_empty() || crate::remote::starting_time::is_readable(text) {
             return None;
@@ -445,8 +445,8 @@ impl AppView {
     }
 
     pub fn picker_select_server(&mut self, server_id: &str, cx: &mut Context<Self>) {
-        let remembered = self.remote.picker_state.last_dir(server_id).map(str::to_string);
-        let on_files = if let Some(picker) = self.remote.picker.as_mut() {
+        let remembered = self.model.sources.remote.picker_state.last_dir(server_id).map(str::to_string);
+        let on_files = if let Some(picker) = self.model.sources.remote.picker.as_mut() {
             picker.server_id = Some(server_id.to_string());
             picker.entries.clear();
             picker.error = None;
@@ -471,7 +471,7 @@ impl AppView {
     }
 
     fn load_picker_dir(&mut self, dir: Option<String>, kind: LoadKind, cx: &mut Context<Self>) {
-        let Some(picker) = self.remote.picker.as_mut() else { return };
+        let Some(picker) = self.model.sources.remote.picker.as_mut() else { return };
         let Some(server_id) = picker.server_id.clone() else { return };
         picker.busy = Some(PickerBusy::Listing(dir.clone()));
         picker.error = None;
@@ -507,8 +507,8 @@ impl AppView {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                let server = this.remote.picker.as_ref().and_then(|p| p.server_id.clone());
-                let Some(picker) = this.remote.picker.as_mut() else { return };
+                let server = this.model.sources.remote.picker.as_ref().and_then(|p| p.server_id.clone());
+                let Some(picker) = this.model.sources.remote.picker.as_mut() else { return };
                 if picker.request != request {
                     return;
                 }
@@ -525,11 +525,11 @@ impl AppView {
                         picker.error = unavailable.map(|old| format!("{old} is no longer available"));
                         if let Some(server_id) = server {
                             if !crate::remote::quick::is_temporary(&server_id) {
-                                this.remote.picker_state.set_last_dir(&server_id, &dir);
+                                this.model.sources.remote.picker_state.set_last_dir(&server_id, &dir);
                                 this.save_picker_state();
                             }
                             // A Quick Connect string waits for this connection.
-                            if let Some(path) = this.remote.picker.as_mut().and_then(|p| p.quick_pending.take()) {
+                            if let Some(path) = this.model.sources.remote.picker.as_mut().and_then(|p| p.quick_pending.take()) {
                                 this.picker_add_text_on(path, vec![server_id], cx);
                             }
                         }
@@ -567,17 +567,17 @@ impl AppView {
 
     /// Write what the picker remembers.
     pub(crate) fn save_picker_state(&self) {
-        let _ = self.remote.picker_state.save_to(&self.remote.picker_state_path);
+        let _ = self.model.sources.remote.picker_state.save_to(&self.model.sources.remote.picker_state_path);
     }
 
     pub fn picker_open_dir(&mut self, name: &str, cx: &mut Context<Self>) {
-        let Some(picker) = self.remote.picker.as_ref() else { return };
+        let Some(picker) = self.model.sources.remote.picker.as_ref() else { return };
         let dir = join(&picker.dir, name);
         self.picker_load(Some(dir), cx);
     }
 
     pub fn picker_up(&mut self, cx: &mut Context<Self>) {
-        let Some(picker) = self.remote.picker.as_ref() else { return };
+        let Some(picker) = self.model.sources.remote.picker.as_ref() else { return };
         let parent = dirname(&picker.dir);
         self.picker_load(Some(parent), cx);
     }
@@ -594,16 +594,16 @@ impl AppView {
 
     /// Click a column header: sort by it, or flip the direction.
     pub fn picker_sort_by(&mut self, key: SortKey, cx: &mut Context<Self>) {
-        let Some(picker) = self.remote.picker.as_mut() else { return };
+        let Some(picker) = self.model.sources.remote.picker.as_mut() else { return };
         picker.sort = picker.sort.toggled(key);
-        self.remote.picker_state.sort = picker.sort;
+        self.model.sources.remote.picker_state.sort = picker.sort;
         self.save_picker_state();
         cx.notify();
     }
 
     /// Tick or untick a Server to add the typed path on as well.
     pub fn picker_toggle_server(&mut self, server_id: &str, cx: &mut Context<Self>) {
-        let Some(picker) = self.remote.picker.as_mut() else { return };
+        let Some(picker) = self.model.sources.remote.picker.as_mut() else { return };
         if picker.server_id.as_deref() == Some(server_id) {
             return;
         }
@@ -615,7 +615,7 @@ impl AppView {
 
     /// Tick or untick a file of the listing.
     pub fn picker_toggle_file(&mut self, name: &str, cx: &mut Context<Self>) {
-        let Some(picker) = self.remote.picker.as_mut() else { return };
+        let Some(picker) = self.model.sources.remote.picker.as_mut() else { return };
         let Some(server_id) = picker.server_id.clone() else { return };
         let path = join(&picker.dir, name);
         let item = Staged::File { server_id, path };
@@ -638,7 +638,7 @@ impl AppView {
     }
 
     pub fn picker_unstage(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(picker) = self.remote.picker.as_mut() {
+        if let Some(picker) = self.model.sources.remote.picker.as_mut() {
             if index < picker.staged.len() {
                 picker.staged.remove(index);
             }
@@ -648,7 +648,7 @@ impl AppView {
 
     /// Add what the path field holds.
     pub fn picker_add_typed(&mut self, cx: &mut Context<Self>) {
-        let Some(picker) = self.remote.picker.as_ref() else { return };
+        let Some(picker) = self.model.sources.remote.picker.as_ref() else { return };
         let Some(input) = picker.input.clone() else { return };
         let text = input.read(cx).value().to_string();
         self.picker_add_text(text, cx);
@@ -656,21 +656,21 @@ impl AppView {
 
     /// Click a Recent Path: it goes to the waiting list as if typed again.
     pub fn picker_add_recent(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(server_id) = self.remote.picker.as_ref().and_then(|p| p.server_id.clone()) else { return };
-        let Some(recent) = self.remote.picker_state.recent(&server_id).get(index).cloned() else { return };
+        let Some(server_id) = self.model.sources.remote.picker.as_ref().and_then(|p| p.server_id.clone()) else { return };
+        let Some(recent) = self.model.sources.remote.picker_state.recent(&server_id).get(index).cloned() else { return };
         self.picker_add_text(recent.path, cx);
     }
 
     pub fn picker_remove_recent(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(server_id) = self.remote.picker.as_ref().and_then(|p| p.server_id.clone()) else { return };
-        self.remote.picker_state.remove_recent(&server_id, index);
+        let Some(server_id) = self.model.sources.remote.picker.as_ref().and_then(|p| p.server_id.clone()) else { return };
+        self.model.sources.remote.picker_state.remove_recent(&server_id, index);
         self.save_picker_state();
         cx.notify();
     }
 
     pub fn picker_clear_recent(&mut self, cx: &mut Context<Self>) {
-        let Some(server_id) = self.remote.picker.as_ref().and_then(|p| p.server_id.clone()) else { return };
-        self.remote.picker_state.clear_recent(&server_id);
+        let Some(server_id) = self.model.sources.remote.picker.as_ref().and_then(|p| p.server_id.clone()) else { return };
+        self.model.sources.remote.picker_state.clear_recent(&server_id);
         self.save_picker_state();
         cx.notify();
     }
@@ -681,11 +681,11 @@ impl AppView {
         if text.trim().is_empty() {
             return;
         }
-        let Some(picker) = self.remote.picker.as_mut() else { return };
+        let Some(picker) = self.model.sources.remote.picker.as_mut() else { return };
         let Some(selected) = picker.server_id.clone() else { return };
         let mut targets = vec![selected.clone()];
         targets.extend(
-            self.remote
+            self.model.sources.remote
                 .servers
                 .servers
                 .iter()
@@ -698,7 +698,7 @@ impl AppView {
     /// Like `picker_add_text`, on exactly these Servers (the first is the
     /// selected one).
     pub fn picker_add_text_on(&mut self, text: String, targets: Vec<String>, cx: &mut Context<Self>) {
-        let Some(picker) = self.remote.picker.as_mut() else { return };
+        let Some(picker) = self.model.sources.remote.picker.as_mut() else { return };
         let Some(selected) = targets.first().cloned() else { return };
         picker.busy = Some(PickerBusy::Resolving(text.clone()));
         picker.error = None;
@@ -733,7 +733,7 @@ impl AppView {
             }
             this.update(cx, |this, cx| {
                 // A dialog closed or reopened meanwhile ignores the answer.
-                if this.remote.picker.as_ref().is_some_and(|p| p.resolve_request == resolve) {
+                if this.model.sources.remote.picker.as_ref().is_some_and(|p| p.resolve_request == resolve) {
                     this.picker_resolved(&selected, results, cx)
                 }
             })
@@ -757,7 +757,7 @@ impl AppView {
             .map(|(sid, _)| (sid.clone(), self.picker_server(sid).map(|s| s.name).unwrap_or_default()))
             .collect();
         let name_of = |sid: &str| names.iter().find(|(s, _)| s == sid).map(|(_, n)| n.clone()).unwrap_or_default();
-        let Some(picker) = self.remote.picker.as_mut() else { return };
+        let Some(picker) = self.model.sources.remote.picker.as_mut() else { return };
         if matches!(picker.busy, Some(PickerBusy::Resolving(_))) {
             picker.busy = None;
         }
@@ -802,7 +802,7 @@ impl AppView {
                     }
                 }
             }
-            let Some(picker) = self.remote.picker.as_mut() else { return };
+            let Some(picker) = self.model.sources.remote.picker.as_mut() else { return };
             picker.error = (!errors.is_empty()).then(|| errors.join("\n"));
             if open_dir.is_some() {
                 picker.clear_input = true;
@@ -810,7 +810,7 @@ impl AppView {
             if let Some(dir) = open_dir {
                 self.picker_load(Some(dir), cx);
                 if !errors.is_empty() {
-                    if let Some(picker) = self.remote.picker.as_mut() {
+                    if let Some(picker) = self.model.sources.remote.picker.as_mut() {
                         picker.error = Some(errors.join("\n"));
                     }
                 }
@@ -870,7 +870,7 @@ impl AppView {
             self.picker_load(Some(dir), cx);
             // The load clears the error; keep what other Servers said.
             if !errors.is_empty() {
-                if let Some(picker) = self.remote.picker.as_mut() {
+                if let Some(picker) = self.model.sources.remote.picker.as_mut() {
                     picker.error = Some(errors.join("\n"));
                 }
             }
@@ -881,7 +881,7 @@ impl AppView {
     /// The path typed in the picker when it is not in the waiting list yet:
     /// Done adds it too.
     pub fn picker_typed_pending(&self, cx: &gpui::App) -> Option<String> {
-        let picker = self.remote.picker.as_ref()?;
+        let picker = self.model.sources.remote.picker.as_ref()?;
         let text = picker.input.as_ref()?.read(cx).value().trim().to_string();
         let listed = picker.staged.iter().any(|s| s.path() == text);
         (!text.is_empty() && !listed).then_some(text)
@@ -894,7 +894,7 @@ impl AppView {
             return;
         }
         if let Some(text) = self.picker_typed_pending(cx) {
-            if let Some(picker) = self.remote.picker.as_mut() {
+            if let Some(picker) = self.model.sources.remote.picker.as_mut() {
                 picker.confirm_after_resolve = true;
             }
             self.picker_add_text(text, cx);
@@ -909,13 +909,13 @@ impl AppView {
         if self.picker_start_error().is_some() {
             return;
         }
-        let Some(picker) = self.remote.picker.take() else { return };
+        let Some(picker) = self.model.sources.remote.picker.take() else { return };
         let start = picker.start_time.trim().to_string();
-        let server_name = |sid: &str| self.remote.servers.get(sid).map(|s| s.name.clone());
+        let server_name = |sid: &str| self.model.sources.remote.servers.get(sid).map(|s| s.name.clone());
         let _ = &server_name;
         let mut picker = picker;
         self.save_quick_servers(&mut picker, cx);
-        let server_name = |sid: &str| self.remote.servers.get(sid).map(|s| s.name.clone());
+        let server_name = |sid: &str| self.model.sources.remote.servers.get(sid).map(|s| s.name.clone());
         let mut files: Vec<(String, String, String)> = Vec::new();
         let mut globs: Vec<(String, String, String, String)> = Vec::new();
         for item in &picker.staged {
@@ -934,17 +934,17 @@ impl AppView {
                     // The Starting Time goes with the files of this Add only;
                     // one chosen again takes the new Starting Time.
                     if !start.is_empty() {
-                        self.remote.new_space_starts.insert((file.0.clone(), file.2.clone()), start.clone());
+                        self.model.sources.remote.new_space_starts.insert((file.0.clone(), file.2.clone()), start.clone());
                     }
-                    if !self.remote.new_space_files.contains(&file) {
+                    if !self.model.sources.remote.new_space_files.contains(&file) {
                         remembered.push((file.0.clone(), file.2.clone(), false));
-                        self.remote.new_space_files.push(file);
+                        self.model.sources.remote.new_space_files.push(file);
                     }
                 }
                 for glob in globs {
-                    if !self.remote.new_space_globs.contains(&glob) {
+                    if !self.model.sources.remote.new_space_globs.contains(&glob) {
                         remembered.push((glob.0.clone(), join(&glob.2, &glob.3), true));
-                        self.remote.new_space_globs.push(glob);
+                        self.model.sources.remote.new_space_globs.push(glob);
                     }
                 }
                 self.refresh_suggested_name();
@@ -959,7 +959,7 @@ impl AppView {
             PickerTarget::Edit { .. } => {}
         }
         for (server_id, path, is_glob) in remembered {
-            self.remote.picker_state.add_recent(&server_id, &path, is_glob);
+            self.model.sources.remote.picker_state.add_recent(&server_id, &path, is_glob);
         }
         self.save_picker_state();
         cx.notify();
@@ -1030,7 +1030,7 @@ impl AppView {
             }
         }
         if !notices.is_empty() {
-            self.notice = Some(notices.join("; "));
+            self.model.workspace.notice = Some(notices.join("; "));
         }
         self.refresh_after_space_change(cx);
         if !new_globs.is_empty() {
@@ -1073,7 +1073,7 @@ impl AppView {
         };
         let target = PickerTarget::Edit { space_id: space_id.to_string(), member };
         self.open_remote_picker(target, cx);
-        let Some(picker) = self.remote.picker.as_mut() else { return };
+        let Some(picker) = self.model.sources.remote.picker.as_mut() else { return };
         let (server_id, dir, typed) = match &staged {
             Staged::File { server_id, path } => (server_id.clone(), dirname(path), path.clone()),
             Staged::Glob { server_id, dir, pattern } => (server_id.clone(), dir.clone(), join(dir, pattern)),
@@ -1089,14 +1089,14 @@ impl AppView {
 
     /// Whether this is an Edit dialog.
     pub fn picker_is_edit(&self) -> bool {
-        self.remote.picker.as_ref().is_some_and(|p| matches!(p.target, PickerTarget::Edit { .. }))
+        self.model.sources.remote.picker.as_ref().is_some_and(|p| matches!(p.target, PickerTarget::Edit { .. }))
     }
 
     /// Whether the dialog says something other than the Remote File or Live
     /// Glob it edits, and the change can be saved: the Live Glob's preview has
     /// arrived.
     pub fn picker_edit_can_save(&self) -> bool {
-        let Some(picker) = self.remote.picker.as_ref() else { return false };
+        let Some(picker) = self.model.sources.remote.picker.as_ref() else { return false };
         let Some(original) = picker.original.as_ref().filter(|o| o.staged.is_some()) else { return false };
         if picker.busy.is_some() || self.picker_start_error().is_some() {
             return false;
@@ -1116,7 +1116,7 @@ impl AppView {
     /// The warning beside Save, when saving drops something: the Markers of a
     /// Remote File that becomes another file.
     pub fn picker_edit_warning(&self) -> Option<&'static str> {
-        let picker = self.remote.picker.as_ref()?;
+        let picker = self.model.sources.remote.picker.as_ref()?;
         let PickerTarget::Edit { space_id, member: EditMember::File(file_id) } = &picker.target else { return None };
         let original = picker.original.as_ref()?.staged.as_ref()?;
         let [item] = picker.staged.as_slice() else { return None };
@@ -1131,7 +1131,7 @@ impl AppView {
     /// what saving would do. The answer of a dialog changed or closed
     /// meanwhile is dropped.
     pub(crate) fn picker_preview_glob(&mut self, cx: &mut Context<Self>) {
-        let Some(picker) = self.remote.picker.as_mut() else { return };
+        let Some(picker) = self.model.sources.remote.picker.as_mut() else { return };
         let PickerTarget::Edit { space_id, member: EditMember::Glob(glob_id) } = picker.target.clone() else { return };
         let Some(staged) = picker.staged.first().cloned() else { return };
         let Staged::Glob { server_id, dir, pattern } = staged.clone() else { return };
@@ -1151,7 +1151,7 @@ impl AppView {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                if this.remote.picker.as_ref().is_none_or(|p| p.preview_request != request) {
+                if this.model.sources.remote.picker.as_ref().is_none_or(|p| p.preview_request != request) {
                     return;
                 }
                 let preview = match result {
@@ -1168,7 +1168,7 @@ impl AppView {
                         error: Some(format!("Could not reach the server: {e}")),
                     },
                 };
-                if let Some(picker) = this.remote.picker.as_mut() {
+                if let Some(picker) = this.model.sources.remote.picker.as_mut() {
                     picker.glob_preview = Some(preview);
                 }
                 cx.notify();
@@ -1185,7 +1185,7 @@ impl AppView {
         if !self.picker_edit_can_save() {
             return;
         }
-        let Some(picker) = self.remote.picker.as_ref() else { return };
+        let Some(picker) = self.model.sources.remote.picker.as_ref() else { return };
         let PickerTarget::Edit { space_id, member } = picker.target.clone() else { return };
         let Some(item) = picker.staged.first().cloned() else { return };
         let result = match (member, item) {
@@ -1205,7 +1205,7 @@ impl AppView {
         match result {
             Ok(()) => self.close_remote_picker(cx),
             Err(message) => {
-                if let Some(picker) = self.remote.picker.as_mut() {
+                if let Some(picker) = self.model.sources.remote.picker.as_mut() {
                     picker.error = Some(message);
                 }
                 cx.notify();

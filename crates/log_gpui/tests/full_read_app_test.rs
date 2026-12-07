@@ -30,8 +30,8 @@ fn add_server(h: &mut Harness, name: &str) -> String {
     let mut server = Server::new(name, "127.0.0.1", &user, AuthMethod::Key { path: key });
     server.port = port;
     h.view.update(&mut h.cx, |app, _| {
-        let id = app.remote.servers.save(server).unwrap();
-        *app.remote.shared_servers.lock().unwrap() = app.remote.servers.clone();
+        let id = app.model.sources.remote.servers.save(server).unwrap();
+        *app.model.sources.remote.shared_servers.lock().unwrap() = app.model.sources.remote.servers.clone();
         id
     })
 }
@@ -42,7 +42,7 @@ fn wait_for(h: &mut Harness, mut done: impl FnMut(&log_gpui::app::AppView) -> bo
     loop {
         h.cx.run_until_parked();
         let finished = h.view.update(&mut h.cx, |app, cx| {
-            if let Some(request) = app.remote.host_prompts.pop_front() {
+            if let Some(request) = app.model.sources.remote.host_prompts.pop_front() {
                 let _ = request.reply.send(true);
             }
             app.pump_live(cx);
@@ -101,11 +101,11 @@ fn open_in_full_makes_an_imported_space_with_a_copy_that_opens_again(cx: &mut Te
         replace: None,
     };
     let file_id = h.view.update(&mut h.cx, |app, cx| app.start_full_read(request, cx)).unwrap();
-    wait_for(&mut h, |app| app.live.copy_reads.is_empty());
+    wait_for(&mut h, |app| app.model.sources.live.copy_reads.is_empty());
 
     h.view.read_with(&h.cx, |app, _| {
-        assert_eq!(app.view.len(), 160);
-        assert!(!app.live.follow, "opens with Follow off");
+        assert_eq!(app.model.workspace.view.len(), 160);
+        assert!(!app.model.sources.live.follow, "opens with Follow off");
         let space = last_space(app);
         assert_eq!(space.name, "Checkout (full)");
         let file = space.file(&file_id).unwrap();
@@ -120,10 +120,10 @@ fn open_in_full_makes_an_imported_space_with_a_copy_that_opens_again(cx: &mut Te
 
     // Reopening reads the folder, with no connection involved.
     h.view.update(&mut h.cx, |app, _| {
-        app.parsed_files.remove(&file_id);
+        app.model.workspace.parsed_files.remove(&file_id);
         let file = last_space(app).file(&file_id).unwrap().clone();
         app.ensure_copy_loaded(&file);
-        let parsed = app.parsed_files.get(&file_id).unwrap();
+        let parsed = app.model.workspace.parsed_files.get(&file_id).unwrap();
         assert_eq!(held(parsed), 160);
         assert!(parsed.load_error.is_none());
         assert_eq!(last_space(app).file(&file_id).unwrap().generation, 1);
@@ -159,9 +159,9 @@ fn cancel_keeps_the_lines_and_ends_with_a_break(cx: &mut TestAppContext) {
         app.cancel_copy_read(&file_id);
         app.set_copy_reads_paused_for_test(&file_id, false);
     });
-    wait_for(&mut h, |app| app.live.copy_reads.is_empty());
+    wait_for(&mut h, |app| app.model.sources.live.copy_reads.is_empty());
     h.view.read_with(&h.cx, |app, _| {
-        let parsed = app.parsed_files.get(&file_id).unwrap();
+        let parsed = app.model.workspace.parsed_files.get(&file_id).unwrap();
         let last = parsed.indexed.as_ref().and_then(|f| f.len().checked_sub(1).and_then(|n| f.entry(n)));
         if let Some(last) = last {
             let mark = last.break_after.as_ref().expect("a Break below the last line");
@@ -172,7 +172,7 @@ fn cancel_keeps_the_lines_and_ends_with_a_break(cx: &mut TestAppContext) {
 }
 
 fn last_space(app: &log_gpui::app::AppView) -> &log_gpui::workspace::log_space::LogSpace {
-    app.workspace_state.active_project().unwrap().log_spaces.last().unwrap()
+    app.model.workspace.workspace_state.active_project().unwrap().log_spaces.last().unwrap()
 }
 
 #[gpui::test]
@@ -198,7 +198,7 @@ fn removing_the_copy_deletes_its_folder_and_orphans_are_swept(cx: &mut TestAppCo
         replace: None,
     };
     let file_id = h.view.update(&mut h.cx, |app, cx| app.start_full_read(request, cx)).unwrap();
-    wait_for(&mut h, |app| app.live.copy_reads.is_empty());
+    wait_for(&mut h, |app| app.model.sources.live.copy_reads.is_empty());
     let (space_id, dir) = h.view.read_with(&h.cx, |app, _| {
         let space = last_space(app);
         (space.id.clone(), std::path::PathBuf::from(space.file(&file_id).unwrap().copy.clone().unwrap()))
@@ -241,10 +241,10 @@ fn reload_replaces_the_copy_and_keeps_only_markers_on_unchanged_lines(cx: &mut T
         replace: None,
     };
     let file_id = h.view.update(&mut h.cx, |app, cx| app.start_full_read(request, cx)).unwrap();
-    wait_for(&mut h, |app| app.live.copy_reads.is_empty());
+    wait_for(&mut h, |app| app.model.sources.live.copy_reads.is_empty());
     // Markers on line 5 (will stay the same) and line 50 (will change).
     let old_dir = h.view.update(&mut h.cx, |app, _| {
-        let project = app.workspace_state.active_project_mut().unwrap();
+        let project = app.model.workspace.workspace_state.active_project_mut().unwrap();
         let space = project.log_spaces.last_mut().unwrap();
         let f = space.file_mut(&file_id).unwrap();
         let (l5, l50) = (stamp(4).trim_end().to_string(), stamp(49).trim_end().to_string());
@@ -258,7 +258,7 @@ fn reload_replaces_the_copy_and_keeps_only_markers_on_unchanged_lines(cx: &mut T
     text.extend((100..120).map(|i| stamp(i).trim_end().to_string()));
     std::fs::write(&file, text.join("\n") + "\n").unwrap();
     h.view.update(&mut h.cx, |app, cx| app.reload_copy(&file_id, cx));
-    wait_for(&mut h, |app| app.live.copy_reads.is_empty() && app.parsed_files.get(&file_id).is_some_and(|p| held(p) == 120));
+    wait_for(&mut h, |app| app.model.sources.live.copy_reads.is_empty() && app.model.workspace.parsed_files.get(&file_id).is_some_and(|p| held(p) == 120));
     h.view.read_with(&h.cx, |app, _| {
         let f = last_space(app).file(&file_id).unwrap();
         let new_dir = f.copy.clone().unwrap();
@@ -267,7 +267,7 @@ fn reload_replaces_the_copy_and_keeps_only_markers_on_unchanged_lines(cx: &mut T
         assert!(std::path::Path::new(&new_dir).join("gen-0.log").exists());
         let lines: Vec<usize> = f.markers.iter().map(|m| m.line).collect();
         assert_eq!(lines, [5]);
-        assert_eq!(app.notice.as_deref(), Some("1 Marker no longer matches the file"));
+        assert_eq!(app.model.workspace.notice.as_deref(), Some("1 Marker no longer matches the file"));
     });
 }
 
@@ -295,21 +295,21 @@ fn a_remote_copy_does_not_follow_the_server_until_reloaded(cx: &mut TestAppConte
         replace: None,
     };
     let file_id = h.view.update(&mut h.cx, |app, cx| app.start_full_read(request, cx)).unwrap();
-    wait_for(&mut h, |app| app.live.copy_reads.is_empty());
+    wait_for(&mut h, |app| app.model.sources.live.copy_reads.is_empty());
     std::fs::write(&file, (0..100).map(stamp).collect::<String>()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(1);
     wait_for(&mut h, |_| Instant::now() > deadline);
     h.view.read_with(&h.cx, |app, _| {
-        assert!(app.live.sources.is_empty(), "nothing follows the server");
+        assert!(app.model.sources.live.sources.is_empty(), "nothing follows the server");
         assert!(!app.active_space_is_live());
-        assert_eq!(held(&app.parsed_files[&file_id]), 50);
+        assert_eq!(held(&app.model.workspace.parsed_files[&file_id]), 50);
     });
     h.view.update(&mut h.cx, |app, cx| app.reload_copy(&file_id, cx));
-    wait_for(&mut h, |app| app.live.copy_reads.is_empty() && app.parsed_files.get(&file_id).is_some_and(|p| held(p) == 100));
+    wait_for(&mut h, |app| app.model.sources.live.copy_reads.is_empty() && app.model.workspace.parsed_files.get(&file_id).is_some_and(|p| held(p) == 100));
 }
 
 fn estimate_ready(app: &log_gpui::app::AppView) -> bool {
-    app.remote
+    app.model.sources.remote
         .full_dialog
         .as_ref()
         .is_some_and(|d| matches!(d.estimate, log_gpui::app::open_in_full::EstimateState::Ready { .. }))
@@ -339,7 +339,7 @@ fn the_dialog_lists_rotated_files_estimates_and_opens_the_ticked_ones(cx: &mut T
     h.view.update(&mut h.cx, |app, cx| app.open_in_full_space(&space_id, cx));
     wait_for(&mut h, estimate_ready);
     h.view.read_with(&h.cx, |app, _| {
-        let d = app.remote.full_dialog.as_ref().unwrap();
+        let d = app.model.sources.remote.full_dialog.as_ref().unwrap();
         assert_eq!(d.files.len(), 1);
         assert_eq!(d.files[0].rotated.len(), 1);
         assert_eq!(d.files[0].rotated[0].name, "app.log.1");
@@ -350,9 +350,9 @@ fn the_dialog_lists_rotated_files_estimates_and_opens_the_ticked_ones(cx: &mut T
     h.view.update(&mut h.cx, |app, cx| app.toggle_full_rotated(0, 0, cx));
     wait_for(&mut h, estimate_ready);
     h.view.update(&mut h.cx, |app, cx| app.confirm_open_in_full(cx));
-    wait_for(&mut h, |app| app.live.copy_reads.is_empty() && app.view.len() == 160);
+    wait_for(&mut h, |app| app.model.sources.live.copy_reads.is_empty() && app.model.workspace.view.len() == 160);
     h.view.read_with(&h.cx, |app, _| {
-        assert!(app.remote.full_dialog.is_none());
+        assert!(app.model.sources.remote.full_dialog.is_none());
         let space = last_space(app);
         assert_eq!(space.name, "Checkout (full)");
         assert_eq!(space.kind, log_gpui::workspace::log_space::LogSpaceKind::Static);
@@ -371,19 +371,19 @@ fn above_the_limit_the_dialog_waits_for_a_choice_and_newest_reads_less(cx: &mut 
     std::fs::write(root.path().join("app.log"), (0..5_000).map(stamp).collect::<String>()).unwrap();
     let path = root.path().join("app.log").to_string_lossy().to_string();
     let space_id = remote_space(&mut h, &server_id, &path);
-    h.view.update(&mut h.cx, |app, _| app.live.full_read_limit = 1_000);
+    h.view.update(&mut h.cx, |app, _| app.model.sources.live.full_read_limit = 1_000);
     h.view.update(&mut h.cx, |app, cx| app.open_in_full_space(&space_id, cx));
     wait_for(&mut h, estimate_ready);
     h.view.read_with(&h.cx, |app, _| {
-        assert!(app.remote.full_dialog.as_ref().unwrap().over_limit(app.live.full_read_limit));
+        assert!(app.model.sources.remote.full_dialog.as_ref().unwrap().over_limit(app.model.sources.live.full_read_limit));
     });
     // Open does nothing while over the limit.
     h.view.update(&mut h.cx, |app, cx| app.confirm_open_in_full(cx));
-    h.view.read_with(&h.cx, |app, _| assert!(app.remote.full_dialog.is_some()));
+    h.view.read_with(&h.cx, |app, _| assert!(app.model.sources.remote.full_dialog.is_some()));
     h.view.update(&mut h.cx, |app, cx| app.full_read_newest(cx));
-    wait_for(&mut h, |app| app.live.copy_reads.is_empty() && !app.view.is_empty());
+    wait_for(&mut h, |app| app.model.sources.live.copy_reads.is_empty() && !app.model.workspace.view.is_empty());
     h.view.read_with(&h.cx, |app, _| {
-        assert!(app.view.len() <= 1_000 && app.view.len() > 800, "{}", app.view.len());
+        assert!(app.model.workspace.view.len() <= 1_000 && app.model.workspace.view.len() > 800, "{}", app.model.workspace.view.len());
         let first = &app.rows_snapshot()[0];
         let top = first.break_before.as_ref().expect("a Break saying older lines were not read");
         assert_eq!(top.kind, log_gpui::live::BreakKind::OlderNotRead);
@@ -408,12 +408,12 @@ fn download_offers_rotated_files_keeps_them_compressed_and_opens_them_as_archive
     let path = root.path().join("app.log").to_string_lossy().to_string();
     let space_id = remote_space(&mut h, &server_id, &path);
     let file_id = h.view.read_with(&h.cx, |app, _| {
-        app.workspace_state.active_project().unwrap().log_space(&space_id).unwrap().files[0].file_id.clone()
+        app.model.workspace.workspace_state.active_project().unwrap().log_space(&space_id).unwrap().files[0].file_id.clone()
     });
     h.view.update(&mut h.cx, |app, cx| app.download_file(&space_id, &file_id, cx));
-    wait_for(&mut h, |app| app.remote.download_options.is_some());
+    wait_for(&mut h, |app| app.model.sources.remote.download_options.is_some());
     h.view.read_with(&h.cx, |app, _| {
-        let o = app.remote.download_options.as_ref().unwrap();
+        let o = app.model.sources.remote.download_options.as_ref().unwrap();
         assert_eq!(o.rotated[0].len(), 1);
         assert_eq!(o.rotated[0][0].name, "app.log.1.gz");
         assert_eq!(o.ticked[0], [false]);
@@ -421,7 +421,7 @@ fn download_offers_rotated_files_keeps_them_compressed_and_opens_them_as_archive
     h.view.update(&mut h.cx, |app, cx| app.toggle_download_rotated(0, 0, cx));
     // Skip the folder dialog: start the download as the confirm would.
     let (files, extras) = h.view.update(&mut h.cx, |app, _| {
-        let o = app.remote.download_options.take().unwrap();
+        let o = app.model.sources.remote.download_options.take().unwrap();
         let folder = log_gpui::remote::browse::dirname(&path);
         let extras = vec![(o.files[0].remote.as_ref().unwrap().server_id.clone(), log_gpui::remote::browse::join(&folder, &o.rotated[0][0].name))];
         (o.files, extras)
@@ -429,7 +429,7 @@ fn download_offers_rotated_files_keeps_them_compressed_and_opens_them_as_archive
     let target = tempfile::tempdir().unwrap();
     let dir = target.path().to_path_buf();
     h.view.update(&mut h.cx, |app, cx| app.start_download("Checkout".into(), files, extras, dir.clone(), cx));
-    wait_for(&mut h, |app| app.remote.download.as_ref().is_some_and(|d| d.outcome.is_some()));
+    wait_for(&mut h, |app| app.model.sources.remote.download.as_ref().is_some_and(|d| d.outcome.is_some()));
     assert!(dir.join("app.log").exists());
     // Kept compressed, not unpacked.
     let kept = std::fs::read(dir.join("app.log.1.gz")).unwrap();

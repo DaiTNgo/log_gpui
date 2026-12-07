@@ -17,8 +17,8 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let show_context_toggle = self.active_tab_is_log_file()
-            && self.view_mode == crate::workspace::working_set::ViewMode::Parsed;
-        let context_visible = self.context_sidebar.is_shown(show_context_toggle);
+            && self.model.view.view_mode == crate::workspace::working_set::ViewMode::Parsed;
+        let context_visible = self.model.focus.context_sidebar.is_shown(show_context_toggle);
 
         // TitleBar reserves 80px on macOS for the traffic lights. They disappear in full screen,
         // so drop that inset (the bar's own pl_3 then keeps the toggle 12px from the edge).
@@ -32,7 +32,7 @@ impl AppView {
                     .ghost()
                     .small()
                     .icon(IconName::PanelLeft)
-                    .selected(self.sidebar_state.visible)
+                    .selected(self.model.workspace.sidebar_state.visible)
                     .on_click(cx.listener(|this, _, _window, cx| {
                         // Keep the click from reaching the title bar, which zooms the window
                         // on a double click.

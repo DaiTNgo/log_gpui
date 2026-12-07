@@ -68,15 +68,15 @@ impl AppView {
 
     /// Open the dialog on `kind`, with `form` as its list of local files.
     fn open_new_space_dialog_with(&mut self, form: NewLogSpaceForm, kind: NewSpaceKind, cx: &mut Context<Self>) {
-        self.remote.new_space_files.clear();
-        self.remote.new_space_globs.clear();
-        self.remote.new_space_commands.clear();
-        self.remote.new_space_starts.clear();
+        self.model.sources.remote.new_space_files.clear();
+        self.model.sources.remote.new_space_globs.clear();
+        self.model.sources.remote.new_space_commands.clear();
+        self.model.sources.remote.new_space_starts.clear();
         let local_first = form.files.first().map(|f| match &f.source {
             new_space::PendingSource::Disk(path) => path.clone(),
             new_space::PendingSource::Entry { archive, .. } => archive.clone(),
         });
-        self.new_space = Some(NewSpaceDialog {
+        self.model.workspace.new_space = Some(NewSpaceDialog {
             form,
             live_form: NewLogSpaceForm::new(),
             kind,
@@ -90,14 +90,14 @@ impl AppView {
             _subscription: None,
         });
         self.refresh_suggested_name();
-        self.is_palette_open = false;
+        self.model.settings.is_palette_open = false;
         cx.notify();
     }
 
     /// Switch the kind of Log Space to create. Only the kind changes: no list
     /// is emptied, and a name the user typed stays.
     pub fn new_space_set_kind(&mut self, kind: NewSpaceKind, cx: &mut Context<Self>) {
-        let Some(dialog) = self.new_space.as_mut() else { return };
+        let Some(dialog) = self.model.workspace.new_space.as_mut() else { return };
         if dialog.kind == kind {
             return;
         }
@@ -108,7 +108,7 @@ impl AppView {
 
     /// Step the kind switch by `delta`, stopping at its ends.
     pub fn new_space_step_kind(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let Some(dialog) = self.new_space.as_ref() else { return };
+        let Some(dialog) = self.model.workspace.new_space.as_ref() else { return };
         let next = dialog.kind.index().saturating_add_signed(delta);
         if let Some(kind) = NewSpaceKind::from_index(next) {
             self.new_space_set_kind(kind, cx);
@@ -117,7 +117,7 @@ impl AppView {
 
     /// The first item of the list the dialog shows, for the suggested name.
     fn first_item_of_shown_list(&self) -> Option<String> {
-        let dialog = self.new_space.as_ref()?;
+        let dialog = self.model.workspace.new_space.as_ref()?;
         match dialog.kind {
             NewSpaceKind::Scratch => None,
             NewSpaceKind::Static => dialog.local_first.clone(),
@@ -130,8 +130,8 @@ impl AppView {
                     new_space::PendingSource::Disk(path) => Some(path.clone()),
                     new_space::PendingSource::Entry { .. } => None,
                 })
-                .or_else(|| self.remote.new_space_files.first().map(|f| f.2.clone()))
-                .or_else(|| self.remote.new_space_globs.first().map(|g| g.2.clone())),
+                .or_else(|| self.model.sources.remote.new_space_files.first().map(|f| f.2.clone()))
+                .or_else(|| self.model.sources.remote.new_space_globs.first().map(|g| g.2.clone())),
         }
     }
 
@@ -139,15 +139,15 @@ impl AppView {
     /// user typed one: the field is empty or still holds the last suggestion.
     pub(crate) fn refresh_suggested_name(&mut self) {
         let first = self.first_item_of_shown_list();
-        let Some(project) = self.workspace_state.active_project() else { return };
-        let Some(dialog) = self.new_space.as_ref() else { return };
+        let Some(project) = self.model.workspace.workspace_state.active_project() else { return };
+        let Some(dialog) = self.model.workspace.new_space.as_ref() else { return };
         let name = dialog.form.name.trim();
         let untouched = name.is_empty() || dialog.suggested.as_deref() == Some(name);
         if !untouched {
             return;
         }
         let suggestion = new_space::suggested_name(dialog.kind, first.as_deref(), project);
-        if let Some(dialog) = self.new_space.as_mut() {
+        if let Some(dialog) = self.model.workspace.new_space.as_mut() {
             let text = suggestion.clone().unwrap_or_default();
             dialog.form.set_name(&text);
             dialog.pending_name = Some(text);
@@ -158,7 +158,7 @@ impl AppView {
     /// Create the name field of a freshly opened dialog and focus it, and
     /// put a suggested name in it.
     pub fn sync_new_space_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(dialog) = self.new_space.as_mut() else { return };
+        let Some(dialog) = self.model.workspace.new_space.as_mut() else { return };
         if let Some(edit) = dialog.start_edit.as_mut().filter(|e| e.input.is_none()) {
             let text = edit.text.clone();
             let input = cx.new(|cx| {
@@ -169,7 +169,7 @@ impl AppView {
             cx.subscribe_in(&input, window, |this: &mut Self, input, event: &InputEvent, _window, cx| match event {
                 InputEvent::Change => {
                     let text = input.read(cx).value().to_string();
-                    if let Some(edit) = this.new_space.as_mut().and_then(|d| d.start_edit.as_mut()) {
+                    if let Some(edit) = this.model.workspace.new_space.as_mut().and_then(|d| d.start_edit.as_mut()) {
                         edit.text = text;
                     }
                     cx.notify();
@@ -189,9 +189,9 @@ impl AppView {
             // the Servers dialog, whose fields took it with them, or tabbed
             // past the last button towards the view behind, it returns to the
             // name, where Enter creates the Log Space.
-            let covered = self.remote.picker.is_some()
-                || self.server_dialog.is_some()
-                || self.confirm.is_some()
+            let covered = self.model.sources.remote.picker.is_some()
+                || self.model.sources.server_dialog.is_some()
+                || self.model.workspace.confirm.is_some()
                 || dialog.start_edit.is_some();
             let inside = dialog.focus.as_ref().is_some_and(|f| f.contains_focused(window, cx));
             if !covered && !inside {
@@ -206,7 +206,7 @@ impl AppView {
             |this: &mut Self, input, event: &InputEvent, _window, cx| match event {
                 InputEvent::Change => {
                     let name = input.read(cx).value().to_string();
-                    if let Some(dialog) = this.new_space.as_mut() {
+                    if let Some(dialog) = this.model.workspace.new_space.as_mut() {
                         dialog.form.set_name(&name);
                     }
                     cx.notify();
@@ -225,17 +225,17 @@ impl AppView {
     }
 
     pub fn new_space_cancel(&mut self, cx: &mut Context<Self>) {
-        self.new_space = None;
-        self.remote.new_space_files.clear();
-        self.remote.new_space_globs.clear();
-        self.remote.new_space_commands.clear();
-        self.remote.new_space_starts.clear();
+        self.model.workspace.new_space = None;
+        self.model.sources.remote.new_space_files.clear();
+        self.model.sources.remote.new_space_globs.clear();
+        self.model.sources.remote.new_space_commands.clear();
+        self.model.sources.remote.new_space_starts.clear();
         cx.notify();
     }
 
     /// Add dropped or picked paths to the dialog's list.
     pub fn new_space_add_paths(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
-        let Some(dialog) = self.new_space.as_mut() else { return };
+        let Some(dialog) = self.model.workspace.new_space.as_mut() else { return };
         // Files dropped or chosen are local files, whatever list was showing.
         dialog.kind = NewSpaceKind::Static;
         if dialog.form.files.is_empty() {
@@ -253,7 +253,7 @@ impl AppView {
                     .spawn(async move { new_space::list_archive(&path, kind) })
                     .await;
                 this.update(cx, |this, cx| {
-                    if let Some(dialog) = this.new_space.as_mut() {
+                    if let Some(dialog) = this.model.workspace.new_space.as_mut() {
                         dialog.form.finish_archive(&archive, items);
                         cx.notify();
                     }
@@ -270,23 +270,23 @@ impl AppView {
     /// they make a Static Log Space at once. Ignored while another dialog is
     /// open.
     pub fn drop_paths_on_window(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
-        let other_dialog = self.confirm.is_some()
-            || self.server_dialog.is_some()
-            || self.format_editor.is_some()
-            || self.project_switcher_open
-            || self.remote.picker.is_some()
-            || self.remote.download.is_some()
-            || self.remote.download_options.is_some()
-            || self.remote.full_dialog.is_some()
-            || self.remote.secret_prompt.is_some()
-            || self.remote.sign_in_dialog.is_some()
-            || !self.remote.host_prompts.is_empty();
+        let other_dialog = self.model.workspace.confirm.is_some()
+            || self.model.sources.server_dialog.is_some()
+            || self.model.settings.format_editor.is_some()
+            || self.model.workspace.project_switcher_open
+            || self.model.sources.remote.picker.is_some()
+            || self.model.sources.remote.download.is_some()
+            || self.model.sources.remote.download_options.is_some()
+            || self.model.sources.remote.full_dialog.is_some()
+            || self.model.sources.remote.secret_prompt.is_some()
+            || self.model.sources.remote.sign_in_dialog.is_some()
+            || !self.model.sources.remote.host_prompts.is_empty();
         if paths.is_empty() || other_dialog {
             return;
         }
-        if self.new_space.as_ref().is_some_and(|d| d.kind == NewSpaceKind::Live) {
+        if self.model.workspace.new_space.as_ref().is_some_and(|d| d.kind == NewSpaceKind::Live) {
             self.new_space_add_live_paths(paths, cx);
-        } else if self.new_space.is_some() {
+        } else if self.model.workspace.new_space.is_some() {
             self.new_space_add_paths(paths, cx);
         } else {
             self.drop_create_imported(paths, cx);
@@ -305,7 +305,7 @@ impl AppView {
             self.finish_drop(form, first, cx);
             return;
         }
-        self.dropped_archives_reading += 1;
+        self.model.workspace.dropped_archives_reading += 1;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let items = cx
@@ -324,7 +324,7 @@ impl AppView {
                 for (path, items) in items {
                     form.finish_archive(&path, items);
                 }
-                this.dropped_archives_reading = this.dropped_archives_reading.saturating_sub(1);
+                this.model.workspace.dropped_archives_reading = this.model.workspace.dropped_archives_reading.saturating_sub(1);
                 this.finish_drop(form, first, cx);
             })
             .ok();
@@ -337,14 +337,14 @@ impl AppView {
         let usable = !form.files.is_empty() && form.files.iter().all(|f| f.is_importable());
         let name = first
             .and_then(|p| new_space::suggest_name(&p, crate::local_path::PathStyle::native()))
-            .zip(self.workspace_state.active_project())
+            .zip(self.model.workspace.workspace_state.active_project())
             .map(|(name, project)| new_space::unique_name(&name, project));
         match (usable, name) {
-            (true, Some(name)) if self.new_space.is_none() => {
+            (true, Some(name)) if self.model.workspace.new_space.is_none() => {
                 let sources = form.importable_sources();
                 self.create_log_space(&name, LogSpaceKind::Static, &sources, cx);
             }
-            _ if self.new_space.is_none() => {
+            _ if self.model.workspace.new_space.is_none() => {
                 self.open_new_space_dialog_with(form, NewSpaceKind::Static, cx);
             }
             // A dialog opened while the Archive was read: the files go to it.
@@ -365,10 +365,10 @@ impl AppView {
 
     /// Change the Starting Time of the chosen Remote File at `index`.
     pub fn new_space_edit_start(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some((server_id, server, path)) = self.remote.new_space_files.get(index).cloned() else { return };
+        let Some((server_id, server, path)) = self.model.sources.remote.new_space_files.get(index).cloned() else { return };
         let key = (server_id, path.clone());
-        let text = self.remote.new_space_starts.get(&key).cloned().unwrap_or_default();
-        if let Some(dialog) = self.new_space.as_mut() {
+        let text = self.model.sources.remote.new_space_starts.get(&key).cloned().unwrap_or_default();
+        if let Some(dialog) = self.model.workspace.new_space.as_mut() {
             dialog.start_edit = Some(StartEdit { key, label: format!("{server}:{path}"), text, input: None });
             cx.notify();
         }
@@ -377,7 +377,7 @@ impl AppView {
     /// Save: the file keeps the Starting Time typed; an empty field reads
     /// its last lines again.
     pub fn new_space_save_start(&mut self, cx: &mut Context<Self>) {
-        let Some(dialog) = self.new_space.as_mut() else { return };
+        let Some(dialog) = self.model.workspace.new_space.as_mut() else { return };
         let Some(edit) = dialog.start_edit.as_ref() else { return };
         if edit.error().is_some() {
             return;
@@ -386,15 +386,15 @@ impl AppView {
         let key = edit.key.clone();
         dialog.start_edit = None;
         if text.is_empty() {
-            self.remote.new_space_starts.remove(&key);
+            self.model.sources.remote.new_space_starts.remove(&key);
         } else {
-            self.remote.new_space_starts.insert(key, text);
+            self.model.sources.remote.new_space_starts.insert(key, text);
         }
         cx.notify();
     }
 
     pub fn new_space_cancel_start(&mut self, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.new_space.as_mut() {
+        if let Some(dialog) = self.model.workspace.new_space.as_mut() {
             dialog.start_edit = None;
             cx.notify();
         }
@@ -403,23 +403,23 @@ impl AppView {
     /// What the Live step lists, counted for Create.
     pub fn new_space_live_counts(&self) -> LiveCounts {
         LiveCounts {
-            local: self.new_space.as_ref().map_or(0, |d| d.live_form.importable_sources().len()),
-            files: self.remote.new_space_files.len(),
-            globs: self.remote.new_space_globs.len(),
-            commands: self.remote.new_space_commands.len(),
+            local: self.model.workspace.new_space.as_ref().map_or(0, |d| d.live_form.importable_sources().len()),
+            files: self.model.sources.remote.new_space_files.len(),
+            globs: self.model.sources.remote.new_space_globs.len(),
+            commands: self.model.sources.remote.new_space_commands.len(),
         }
     }
 
     /// Add dropped or picked paths to the local files of the Live step.
     pub fn new_space_add_live_paths(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
-        let Some(dialog) = self.new_space.as_mut() else { return };
+        let Some(dialog) = self.model.workspace.new_space.as_mut() else { return };
         dialog.live_form.add_live_paths(&paths);
         self.refresh_suggested_name();
         cx.notify();
     }
 
     pub fn new_space_remove_live_file(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.new_space.as_mut() {
+        if let Some(dialog) = self.model.workspace.new_space.as_mut() {
             dialog.live_form.remove_file(index);
             self.refresh_suggested_name();
             cx.notify();
@@ -437,7 +437,7 @@ impl AppView {
     }
 
     pub fn new_space_remove_file(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.new_space.as_mut() {
+        if let Some(dialog) = self.model.workspace.new_space.as_mut() {
             dialog.form.remove_file(index);
             if dialog.form.files.is_empty() {
                 dialog.local_first = None;
@@ -468,7 +468,7 @@ impl AppView {
     /// list only: the lists of the other kinds are dropped.
     pub fn new_space_create(&mut self, cx: &mut Context<Self>) {
         let live_items = self.new_space_live_counts().total();
-        let Some(dialog) = self.new_space.as_ref() else { return };
+        let Some(dialog) = self.model.workspace.new_space.as_ref() else { return };
         let Some(project) = self.active_project() else { return };
         let kind = dialog.kind;
         if !dialog.form.can_create(kind, live_items, project) {
@@ -477,12 +477,12 @@ impl AppView {
         let name = dialog.form.name.clone();
         match kind {
             NewSpaceKind::Live => {
-                let files = std::mem::take(&mut self.remote.new_space_files);
-                let globs = std::mem::take(&mut self.remote.new_space_globs);
-                let commands = std::mem::take(&mut self.remote.new_space_commands);
-                let starts = std::mem::take(&mut self.remote.new_space_starts);
+                let files = std::mem::take(&mut self.model.sources.remote.new_space_files);
+                let globs = std::mem::take(&mut self.model.sources.remote.new_space_globs);
+                let commands = std::mem::take(&mut self.model.sources.remote.new_space_commands);
+                let starts = std::mem::take(&mut self.model.sources.remote.new_space_starts);
                 let local = dialog.live_form.importable_sources();
-                self.new_space = None;
+                self.model.workspace.new_space = None;
                 let space_id = self.create_live_log_space(&name, &local, files, globs, commands, cx);
                 let space = space_id.and_then(|id| self.active_project_mut()?.log_space_mut(&id));
                 if let Some(space) = space {
@@ -495,11 +495,11 @@ impl AppView {
             }
             NewSpaceKind::Static => {
                 let sources = dialog.form.importable_sources();
-                self.new_space = None;
+                self.model.workspace.new_space = None;
                 self.create_log_space(&name, LogSpaceKind::Static, &sources, cx);
             }
             NewSpaceKind::Scratch => {
-                self.new_space = None;
+                self.model.workspace.new_space = None;
                 self.create_log_space(&name, LogSpaceKind::Scratch, &[], cx);
             }
         }
@@ -538,7 +538,7 @@ impl AppView {
             let space = match project.create_log_space(name, LogSpaceKind::Live) {
                 Ok(space) => space,
                 Err(e) => {
-                    self.notice = Some(e.message().to_string());
+                    self.model.workspace.notice = Some(e.message().to_string());
                     cx.notify();
                     return None;
                 }
@@ -551,7 +551,7 @@ impl AppView {
             let _ = space.add_imported_sources(local);
             space.id.clone()
         };
-        self.expanded_spaces.insert(space_id.clone());
+        self.model.workspace.expanded_spaces.insert(space_id.clone());
         self.open_log_space_tab(&space_id, cx);
         self.sync_glob_watchers(cx);
         Some(space_id)
@@ -573,7 +573,7 @@ impl AppView {
             let space = match project.create_log_space(name, kind) {
                 Ok(space) => space,
                 Err(e) => {
-                    self.notice = Some(e.message().to_string());
+                    self.model.workspace.notice = Some(e.message().to_string());
                     cx.notify();
                     return None;
                 }
@@ -595,13 +595,13 @@ impl AppView {
         };
         if let Some(path) = scratch_path {
             if let Err(e) = scratch_store::create_file(&path) {
-                self.notice = Some(format!("Could not create {}: {e}", path.display()));
+                self.model.workspace.notice = Some(format!("Could not create {}: {e}", path.display()));
             }
         }
         if !skipped.is_empty() {
-            self.notice = Some(format!("{} file(s) were already added", skipped.len()));
+            self.model.workspace.notice = Some(format!("{} file(s) were already added", skipped.len()));
         }
-        self.expanded_spaces.insert(space_id.clone());
+        self.model.workspace.expanded_spaces.insert(space_id.clone());
         self.open_log_space_tab(&space_id, cx);
         Some(space_id)
     }
@@ -654,8 +654,8 @@ impl AppView {
     }
 
     pub fn toggle_space_expand(&mut self, space_id: &str, cx: &mut Context<Self>) {
-        if !self.expanded_spaces.remove(space_id) {
-            self.expanded_spaces.insert(space_id.to_string());
+        if !self.model.workspace.expanded_spaces.remove(space_id) {
+            self.model.workspace.expanded_spaces.insert(space_id.to_string());
         }
         cx.notify();
     }
@@ -668,11 +668,11 @@ impl AppView {
         cx: &mut Context<Self>,
     ) {
         let result = self
-            .workspace_state
+            .model.workspace.workspace_state
             .project_mut(project_id)
             .map(|p| p.rename_log_space(space_id, name));
         if let Some(Err(e)) = result {
-            self.notice = Some(e.message().to_string());
+            self.model.workspace.notice = Some(e.message().to_string());
         }
         self.schedule_session_save(cx);
         cx.notify();
@@ -710,7 +710,7 @@ impl AppView {
     /// files are left out, and files already in the space are skipped.
     pub fn add_files_to_space(&mut self, space_id: &str, paths: Vec<String>, cx: &mut Context<Self>) {
         if paths.iter().any(|p| crate::archive::detect(Path::new(p)).is_some()) {
-            self.notice = Some("Reading archive…".to_string());
+            self.model.workspace.notice = Some("Reading archive…".to_string());
             cx.notify();
         }
         let space_id = space_id.to_string();
@@ -731,7 +731,7 @@ impl AppView {
         let left_out = form.files.iter().filter(|f| !f.is_importable()).count();
         let mut messages = Vec::new();
         if let Some(message) = form.size_limit_message() {
-            self.notice = Some(message);
+            self.model.workspace.notice = Some(message);
             cx.notify();
             return;
         }
@@ -750,7 +750,7 @@ impl AppView {
         if left_out > 0 {
             messages.push(format!("{left_out} file(s) are not readable text and were left out"));
         }
-        self.notice = if messages.is_empty() { None } else { Some(messages.join("; ")) };
+        self.model.workspace.notice = if messages.is_empty() { None } else { Some(messages.join("; ")) };
         self.refresh_after_space_change(cx);
     }
 
@@ -766,7 +766,7 @@ impl AppView {
             });
         if let Some(path) = path {
             if let Err(e) = scratch_store::create_file(Path::new(&path)) {
-                self.notice = Some(format!("Could not create {path}: {e}"));
+                self.model.workspace.notice = Some(format!("Could not create {path}: {e}"));
             }
         }
         self.refresh_after_space_change(cx);
@@ -797,7 +797,7 @@ impl AppView {
         let name = name.trim();
         let valid = !name.is_empty() && !name.contains(['/', '\\']) && name != "." && name != "..";
         let Some(space) = self
-            .workspace_state
+            .model.workspace.workspace_state
             .project_mut(project_id)
             .and_then(|p| p.log_space_mut(space_id))
         else {
@@ -807,7 +807,7 @@ impl AppView {
             return;
         }
         if !valid || !space.rename_file(file_id, name) {
-            self.notice = Some("That name cannot be used".to_string());
+            self.model.workspace.notice = Some("That name cannot be used".to_string());
             cx.notify();
             return;
         }
@@ -819,7 +819,7 @@ impl AppView {
         }
         if let Some(old) = old_path {
             if let Err(e) = scratch_store::rename_file(Path::new(&old), &new_path) {
-                self.notice = Some(format!("Could not rename the file: {e}"));
+                self.model.workspace.notice = Some(format!("Could not rename the file: {e}"));
             }
         }
         self.persist_active_session();
@@ -836,7 +836,7 @@ impl AppView {
         else {
             return;
         };
-        let text = match self.raw.texts.get(file_id) {
+        let text = match self.model.view.raw.texts.get(file_id) {
             Some(text) => text.clone(),
             None => file
                 .path
@@ -855,7 +855,7 @@ impl AppView {
             };
             let result = scratch_store::save_as(&text, handle.path());
             this.update(cx, |this, cx| {
-                this.notice = Some(match result {
+                this.model.workspace.notice = Some(match result {
                     Ok(()) => format!("Saved a copy to {}", handle.path().display()),
                     Err(e) => format!("Could not save: {e}"),
                 });
@@ -911,7 +911,7 @@ impl AppView {
     // ── Deleting ────────────────────────────────────────────────────────────
 
     pub fn request_delete_log_space(&mut self, space_id: &str, cx: &mut Context<Self>) {
-        self.confirm = Some(ConfirmAction::DeleteLogSpace { space_id: space_id.to_string() });
+        self.model.workspace.confirm = Some(ConfirmAction::DeleteLogSpace { space_id: space_id.to_string() });
         cx.notify();
     }
 
@@ -928,7 +928,7 @@ impl AppView {
         if last {
             return;
         }
-        self.confirm = Some(ConfirmAction::DeleteScratchFile {
+        self.model.workspace.confirm = Some(ConfirmAction::DeleteScratchFile {
             space_id: space_id.to_string(),
             file_id: file_id.to_string(),
         });
@@ -936,13 +936,13 @@ impl AppView {
     }
 
     pub fn cancel_confirm(&mut self, cx: &mut Context<Self>) {
-        self.confirm = None;
+        self.model.workspace.confirm = None;
         cx.notify();
     }
 
     /// Carry out the confirmed deletion.
     pub fn accept_confirm(&mut self, cx: &mut Context<Self>) {
-        let Some(action) = self.confirm.take() else { return };
+        let Some(action) = self.model.workspace.confirm.take() else { return };
         match &action {
             ConfirmAction::ClearFiles { file_ids, .. } => {
                 self.clear_files_now(file_ids, cx);
@@ -982,7 +982,7 @@ impl AppView {
                     if space.kind == LogSpaceKind::Scratch {
                         let _ = scratch_store::delete_space_dir(&scratch_dir_for(&space.id));
                     }
-                    self.expanded_spaces.remove(&space.id);
+                    self.model.workspace.expanded_spaces.remove(&space.id);
                 }
             }
             ConfirmAction::DeleteScratchFile { space_id, file_id } => {
@@ -1004,7 +1004,7 @@ impl AppView {
                             Some(1)
                         );
                         if last {
-                            self.notice = Some("A scratch Log Space keeps at least one file".to_string());
+                            self.model.workspace.notice = Some("A scratch Log Space keeps at least one file".to_string());
                         }
                     }
                 }
@@ -1019,41 +1019,6 @@ impl AppView {
     /// Stream and the Stream Column can be shown).
     pub fn active_space_has_command(&self) -> bool {
         self.active_space().is_some_and(|s| s.files.iter().any(|f| f.is_remote_command()))
-    }
-
-    /// Whether the Stream Column is laid out in the open view: the Canvas
-    /// has it whenever the open Log Space has a Remote Command.
-    pub fn stream_column_visible(&self) -> bool {
-        self.active_space_has_command()
-    }
-
-    /// Show or hide the Stream Column to match the open view.
-    pub(crate) fn sync_stream_column(&mut self) {
-        let visible = self.stream_column_visible();
-        if self.column_layout.stream_visible != visible {
-            self.column_layout.set_stream_visible(visible);
-            if visible {
-                self.column_layout.max_chars.stream = self.column_layout.max_chars.stream.max(6);
-                self.column_layout.auto_fit(crate::column::PinnableColumn::Stream, self.text_scale());
-            }
-        }
-    }
-
-    /// Whether the Log Name Column is laid out in the open view: a Log
-    /// Space's view whose Log Space turned it on.
-    pub fn log_name_column_visible(&self) -> bool {
-        self.active_is_log_space() && self.active_space().is_some_and(|s| s.log_name_column)
-    }
-
-    /// Show or hide the Log Name Column to match the open view.
-    pub(crate) fn sync_log_name_column(&mut self) {
-        let visible = self.log_name_column_visible();
-        if self.column_layout.log_name_visible != visible {
-            self.column_layout.set_log_name_visible(visible);
-            if visible {
-                self.column_layout.auto_fit(crate::column::PinnableColumn::LogName, self.text_scale());
-            }
-        }
     }
 
     /// Why a scratch file cannot be deleted, if so.
@@ -1077,7 +1042,7 @@ impl AppView {
 
     /// Dismiss the notice.
     pub fn dismiss_notice(&mut self, cx: &mut Context<Self>) {
-        self.notice = None;
+        self.model.workspace.notice = None;
         cx.notify();
     }
 }

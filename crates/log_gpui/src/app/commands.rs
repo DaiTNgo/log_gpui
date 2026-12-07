@@ -7,8 +7,8 @@ use gpui::{Context, Window};
 
 impl AppView {
     pub fn execute_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
-        let palette_was_open = self.is_palette_open;
-        self.is_palette_open = false;
+        let palette_was_open = self.model.settings.is_palette_open;
+        self.model.settings.is_palette_open = false;
         match command {
             Command::NextMatch => self.jump_next_match(cx),
             Command::PrevMatch => self.jump_prev_match(cx),
@@ -21,12 +21,12 @@ impl AppView {
                 }
             }
             Command::CommandPalette => {
-                self.is_palette_open = !palette_was_open;
+                self.model.settings.is_palette_open = !palette_was_open;
                 cx.notify();
             }
             Command::OpenSettings => crate::ui::settings::open_settings_dialog(cx.entity(), window, cx),
             Command::OpenKeymap => {
-                self.settings_section = crate::ui::settings::SettingsSection::Keymap;
+                self.model.settings.settings_section = crate::ui::settings::SettingsSection::Keymap;
                 crate::ui::settings::open_settings_dialog(cx.entity(), window, cx);
             }
             Command::ToggleSearch => self.activate_search(window, cx),
@@ -38,8 +38,8 @@ impl AppView {
             Command::ColorSelection => self.open_bar_for_selection(window, cx),
             Command::ToggleValueColors => self.toggle_value_colors(cx),
             Command::ToggleSyntaxColor => self.toggle_syntax_color(cx),
-            Command::ToggleHistogram => self.set_show_histogram(!self.workspace_state.show_histogram, cx),
-            Command::ToggleMinimap => self.set_show_minimap(!self.show_minimap, cx),
+            Command::ToggleHistogram => self.set_show_histogram(!self.model.workspace.workspace_state.show_histogram, cx),
+            Command::ToggleMinimap => self.set_show_minimap(!self.model.settings.show_minimap, cx),
             Command::ToggleFilter => self.toggle_filter_builder(cx),
             Command::GoNextError => self.jump_to_next_error(cx),
             Command::GoPrevError => self.jump_to_prev_error(cx),
@@ -52,18 +52,18 @@ impl AppView {
             Command::GoPrevMarker => self.jump_to_prev_marker(cx),
             Command::GoToLine => self.open_go_to_line(window, cx),
             Command::SetComfortable => {
-                self.density = Density::Comfortable;
-                self.column_layout.update_density(self.text_scale());
+                self.model.settings.density = Density::Comfortable;
+                self.model.settings.column_layout.update_density(self.text_scale());
                 cx.notify();
             }
             Command::SetCompact => {
-                self.density = Density::Compact;
-                self.column_layout.update_density(self.text_scale());
+                self.model.settings.density = Density::Compact;
+                self.model.settings.column_layout.update_density(self.text_scale());
                 cx.notify();
             }
             Command::SetUltraCompact => {
-                self.density = Density::UltraCompact;
-                self.column_layout.update_density(self.text_scale());
+                self.model.settings.density = Density::UltraCompact;
+                self.model.settings.column_layout.update_density(self.text_scale());
                 cx.notify();
             }
             Command::ManageServers => self.open_servers_dialog(cx),

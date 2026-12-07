@@ -22,8 +22,8 @@ fn a_local_file_has_no_hold_info(cx: &mut TestAppContext) {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     h.view.read_with(&h.cx, |app, _| {
-        let id = app.parsed_files.keys().next().unwrap().clone();
-        assert!(app.live.sources.contains_key(&id), "it is followed live");
+        let id = app.model.workspace.parsed_files.keys().next().unwrap().clone();
+        assert!(app.model.sources.live.sources.contains_key(&id), "it is followed live");
         assert!(app.hold_info(&id).is_none(), "but holds every line: nothing to load or clear");
     });
 }

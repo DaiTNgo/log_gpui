@@ -15,7 +15,7 @@ fn lines() -> Vec<String> {
 }
 
 fn pane(app: &AppView) -> Vec<usize> {
-    app.focus_rows.iter().filter_map(|r| if let FocusRow::Entry(ix) = r { Some(*ix) } else { None }).collect()
+    app.model.focus.focus_rows.iter().filter_map(|r| if let FocusRow::Entry(ix) = r { Some(*ix) } else { None }).collect()
 }
 
 #[gpui::test]
@@ -30,31 +30,31 @@ fn matches_and_highlights_survive_a_filter_change(cx: &mut TestAppContext) {
     h.cx.run_until_parked();
     let (matches, paints, counts, total) = h.view.read_with(&h.cx, |app, _| {
         (
-            app.focus.search().matched_rows.clone(),
-            app.highlight_paints.clone(),
-            app.rule_counts.clone(),
-            app.focus.search().total_matches(),
+            app.model.focus.focus.search().matched_rows.clone(),
+            app.model.query.highlight_paints.clone(),
+            app.model.query.rule_counts.clone(),
+            app.model.focus.focus.search().total_matches(),
         )
     });
     assert!(total > 0);
 
     h.view.update(&mut h.cx, |app, cx| app.filter_toggle_value("level", "error", cx));
     h.view.read_with(&h.cx, |app, _| {
-        assert!(Arc::ptr_eq(&matches, &app.focus.search().matched_rows), "Matches were not recomputed");
-        assert!(Arc::ptr_eq(&paints, &app.highlight_paints), "paints were not recomputed");
-        assert_eq!(counts, app.rule_counts);
-        assert_eq!(app.focus.search().total_matches(), total);
+        assert!(Arc::ptr_eq(&matches, &app.model.focus.focus.search().matched_rows), "Matches were not recomputed");
+        assert!(Arc::ptr_eq(&paints, &app.model.query.highlight_paints), "paints were not recomputed");
+        assert_eq!(counts, app.model.query.rule_counts);
+        assert_eq!(app.model.focus.focus.search().total_matches(), total);
         // The pane lists the Matches that also pass the Filter.
         let expected: Vec<usize> =
-            app.focus.search().matched_rows.iter().copied().filter(|ix| app.filter_pass.contains(*ix)).collect();
+            app.model.focus.focus.search().matched_rows.iter().copied().filter(|ix| app.model.query.filter_pass.contains(*ix)).collect();
         assert_eq!(pane(app), expected);
-        assert_eq!(app.filter_pass.len(), 10);
+        assert_eq!(app.model.query.filter_pass.len(), 10);
     });
 
     h.view.update(&mut h.cx, |app, cx| app.filter_clear_all(cx));
     h.view.read_with(&h.cx, |app, _| {
-        assert!(Arc::ptr_eq(&matches, &app.focus.search().matched_rows));
-        assert_eq!(app.filter_pass.len(), 40);
+        assert!(Arc::ptr_eq(&matches, &app.model.focus.focus.search().matched_rows));
+        assert_eq!(app.model.query.filter_pass.len(), 40);
     });
 }
 
@@ -72,23 +72,23 @@ fn the_focus_pane_follows_the_filter_without_a_search(cx: &mut TestAppContext) {
 fn no_filter_keeps_no_list_of_rows(cx: &mut TestAppContext) {
     use log_gpui::filter::FilterPass;
     let mut h = common::open_app_with_lines(cx, &lines());
-    h.view.read_with(&h.cx, |app, _| assert_eq!(app.filter_pass, FilterPass::All { rows: 40 }));
+    h.view.read_with(&h.cx, |app, _| assert_eq!(app.model.query.filter_pass, FilterPass::All { rows: 40 }));
     h.view.update(&mut h.cx, |app, cx| app.filter_toggle_value("level", "error", cx));
-    h.view.read_with(&h.cx, |app, _| assert!(matches!(app.filter_pass, FilterPass::Rows(_))));
+    h.view.read_with(&h.cx, |app, _| assert!(matches!(app.model.query.filter_pass, FilterPass::Rows(_))));
     // Paused, every row passes again: no list either.
     h.view.update(&mut h.cx, |app, cx| app.toggle_filter_paused(cx));
-    h.view.read_with(&h.cx, |app, _| assert_eq!(app.filter_pass, FilterPass::All { rows: 40 }));
+    h.view.read_with(&h.cx, |app, _| assert_eq!(app.model.query.filter_pass, FilterPass::All { rows: 40 }));
     h.view.update(&mut h.cx, |app, cx| app.toggle_filter_paused(cx));
     h.view.update(&mut h.cx, |app, cx| app.filter_clear_all(cx));
-    h.view.read_with(&h.cx, |app, _| assert_eq!(app.filter_pass, FilterPass::All { rows: 40 }));
+    h.view.read_with(&h.cx, |app, _| assert_eq!(app.model.query.filter_pass, FilterPass::All { rows: 40 }));
 }
 
 #[gpui::test]
 fn no_painting_rule_keeps_no_byte_per_row(cx: &mut TestAppContext) {
     let mut h = common::open_app_with_lines(cx, &lines());
     h.view.read_with(&h.cx, |app, _| {
-        assert_eq!(app.highlight_paints.len(), 40);
-        assert_eq!(app.highlight_paints.heap_bytes(), 0);
+        assert_eq!(app.model.query.highlight_paints.len(), 40);
+        assert_eq!(app.model.query.highlight_paints.heap_bytes(), 0);
     });
     let id = h.view.update(&mut h.cx, |app, cx| {
         let color = log_gpui::palette::next_rule_color(0);
@@ -97,13 +97,13 @@ fn no_painting_rule_keeps_no_byte_per_row(cx: &mut TestAppContext) {
     });
     h.cx.run_until_parked();
     h.view.read_with(&h.cx, |app, _| {
-        assert!(app.highlight_paints.heap_bytes() >= 40);
-        assert_eq!(app.highlight_paints.iter().filter(|p| p.is_some()).count(), 10);
+        assert!(app.model.query.highlight_paints.heap_bytes() >= 40);
+        assert_eq!(app.model.query.highlight_paints.iter().filter(|p| p.is_some()).count(), 10);
     });
     h.view.update(&mut h.cx, |app, cx| app.toggle_highlight_rule(id, cx));
     h.cx.run_until_parked();
     h.view.read_with(&h.cx, |app, _| {
-        assert_eq!(app.highlight_paints.heap_bytes(), 0, "the last rule turned off");
-        assert!(app.highlight_paints.iter().all(|p| p.is_none()));
+        assert_eq!(app.model.query.highlight_paints.heap_bytes(), 0, "the last rule turned off");
+        assert!(app.model.query.highlight_paints.iter().all(|p| p.is_none()));
     });
 }

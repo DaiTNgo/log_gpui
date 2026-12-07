@@ -43,21 +43,7 @@ pub struct ScratchEditor {
     _observe: Subscription,
 }
 
-/// One File Section as the Raw View shows it.
-#[derive(Clone)]
-pub struct RawSection {
-    pub file_id: String,
-    pub display_name: String,
-    pub folder: Option<String>,
-    pub lines: crate::raw_view::RawLines,
-    /// Breaks of a live file, by position of the line they are drawn above.
-    pub breaks: Arc<std::collections::BTreeMap<usize, Arc<crate::live::BreakMark>>>,
-    /// A scratch file shown alone (its File View, or a Log Space holding
-    /// just it) can be edited here.
-    pub editable: bool,
-    /// The file is a scratch file, edited here or in its own File View.
-    pub scratch: bool,
-}
+pub use log_core::ui_model::view::RawSection;
 
 pub struct RawViewState {
     /// Scroll of the list of imported lines.
@@ -160,15 +146,15 @@ impl AppView {
     // ── View mode ───────────────────────────────────────────────────────────
 
     pub fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
-        if self.view_mode == mode || !self.active_tab_is_log_file() {
+        if self.model.view.view_mode == mode || !self.active_tab_is_log_file() {
             return;
         }
         self.persist_active_session();
         // A selection and its color bar belong to the view they were made in.
-        self.color_bar = None;
-        self.text_selection = None;
-        self.selecting = false;
-        self.pane_selection = None;
+        self.model.query.color_bar = None;
+        self.model.view.text_selection = None;
+        self.model.view.selecting = false;
+        self.model.focus.pane_selection = None;
         self.clear_raw_selections(cx);
         if let Some(tab) = self
             .active_project_mut()
@@ -183,7 +169,7 @@ impl AppView {
     }
 
     pub fn toggle_view_mode(&mut self, cx: &mut Context<Self>) {
-        let next = match self.view_mode {
+        let next = match self.model.view.view_mode {
             ViewMode::Raw => ViewMode::Parsed,
             ViewMode::Parsed => ViewMode::Raw,
         };
@@ -216,16 +202,16 @@ impl AppView {
             .filter(|f| only.is_none_or(|id| id == f.file_id))
             .map(|f| {
                 let scratch = space.kind == LogSpaceKind::Scratch;
-                let lines = match self.raw.texts.get(&f.file_id) {
+                let lines = match self.model.view.raw.texts.get(&f.file_id) {
                     Some(text) if scratch => crate::raw_view::RawLines::Held(
-                        self.raw
+                        self.model.view.raw
                             .lines_cache
                             .borrow_mut()
                             .entry(f.file_id.clone())
                             .or_insert_with(|| Arc::new(split_lines(text)))
                             .clone(),
                     ),
-                    _ => match self.parsed_files.get(&f.file_id) {
+                    _ => match self.model.workspace.parsed_files.get(&f.file_id) {
                         Some(ParsedFile { indexed: Some(file), .. }) => crate::raw_view::RawLines::Indexed(file.clone()),
                         _ => empty.clone(),
                     },
@@ -238,7 +224,7 @@ impl AppView {
                     breaks: if scratch {
                         no_breaks.clone()
                     } else {
-                        self.parsed_files.get(&f.file_id).map_or_else(|| no_breaks.clone(), |p| p.raw_breaks.clone())
+                        self.model.workspace.parsed_files.get(&f.file_id).map_or_else(|| no_breaks.clone(), |p| p.raw_breaks.clone())
                     },
                     editable,
                     scratch,
@@ -310,19 +296,19 @@ impl AppView {
     /// Create the editors of the open scratch space (needs a window, so it is
     /// called while rendering).
     pub fn sync_raw_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.view_mode != ViewMode::Raw {
+        if self.model.view.view_mode != ViewMode::Raw {
             return;
         }
         let mut created = false;
-        for file_id in std::mem::take(&mut self.raw.stale) {
-            self.raw.pending_appends.remove(&file_id);
-            self.raw.editors.remove(&file_id);
-            self.raw.last_selection.remove(&file_id);
+        for file_id in std::mem::take(&mut self.model.view.raw.stale) {
+            self.model.view.raw.pending_appends.remove(&file_id);
+            self.model.view.raw.editors.remove(&file_id);
+            self.model.view.raw.last_selection.remove(&file_id);
         }
         let search_focused = gpui::Focusable::focus_handle(self.search_input.read(cx), cx).is_focused(window);
         let mut appended = false;
-        for (file_id, text) in std::mem::take(&mut self.raw.pending_appends) {
-            let Some(editor) = self.raw.editors.get(&file_id) else { continue };
+        for (file_id, text) in std::mem::take(&mut self.model.view.raw.pending_appends) {
+            let Some(editor) = self.model.view.raw.editors.get(&file_id) else { continue };
             let sel = editor.state.read(cx).selected_range();
             editor.state.update(cx, |state, cx| {
                 use gpui_component::input::RopeExt as _;
@@ -331,7 +317,7 @@ impl AppView {
                 state.insert(text, window, cx);
             });
             // The caret moved with the insert; the current line is unchanged.
-            self.raw.last_selection.insert(file_id.clone(), sel);
+            self.model.view.raw.last_selection.insert(file_id.clone(), sel);
             appended = true;
         }
         if appended && search_focused {
@@ -341,19 +327,19 @@ impl AppView {
         // here has an editor, and an editor no longer edited (its Log Space
         // gained a file) is dropped. Its text stays in `texts` to be saved.
         let editable: Vec<RawSection> = self.raw_sections().into_iter().filter(|s| s.editable).collect();
-        self.raw.editors.retain(|id, _| editable.iter().any(|s| &s.file_id == id));
+        self.model.view.raw.editors.retain(|id, _| editable.iter().any(|s| &s.file_id == id));
         for section in editable {
-            if self.raw.editors.contains_key(&section.file_id) {
+            if self.model.view.raw.editors.contains_key(&section.file_id) {
                 continue;
             }
             // The file is still being read: an editor made now would be empty
             // and its empty text kept (and saved over the file). The frame
             // after the read makes it.
-            if !self.raw.texts.contains_key(&section.file_id) && !self.parsed_files.contains_key(&section.file_id) {
+            if !self.model.view.raw.texts.contains_key(&section.file_id) && !self.model.workspace.parsed_files.contains_key(&section.file_id) {
                 continue;
             }
             let text = self
-                .raw
+                .model.view.raw
                 .texts
                 .get(&section.file_id)
                 .cloned()
@@ -361,7 +347,7 @@ impl AppView {
             let state = cx.new(|cx| EditorState::new(window, cx).scroll_beyond_last_line(Some(0)).context_menu(false));
             state.update(cx, |state, cx| {
                 state.set_value(text.clone(), window, cx);
-                state.set_soft_wrap(self.raw.soft_wrap, window, cx);
+                state.set_soft_wrap(self.model.view.raw.soft_wrap, window, cx);
             });
             let file_id = section.file_id.clone();
             let editable = section.editable;
@@ -376,11 +362,11 @@ impl AppView {
                 },
             );
             // A new, empty scratch file: the cursor starts in it.
-            if section.editable && text.is_empty() && self.focus.search().query.is_empty() {
+            if section.editable && text.is_empty() && self.model.focus.focus.search().query.is_empty() {
                 state.update(cx, |state, cx| state.focus(window, cx));
             }
             if section.editable {
-                self.raw.texts.entry(section.file_id.clone()).or_insert(text);
+                self.model.view.raw.texts.entry(section.file_id.clone()).or_insert(text);
             }
             // Re-render only when the selection moves (not on every cursor blink).
             let observed_id = section.file_id.clone();
@@ -389,8 +375,8 @@ impl AppView {
                     let st = state.read(cx);
                     (st.selected_range(), st.cursor())
                 };
-                if this.raw.last_selection.get(&observed_id) != Some(&range) {
-                    this.raw.last_selection.insert(observed_id.clone(), range);
+                if this.model.view.raw.last_selection.get(&observed_id) != Some(&range) {
+                    this.model.view.raw.last_selection.insert(observed_id.clone(), range);
                     // The caret's line is the current line.
                     let count = this
                         .raw_sections()
@@ -410,7 +396,7 @@ impl AppView {
                 }
                 this.schedule_syntax_check(cx);
             });
-            self.raw.editors.insert(
+            self.model.view.raw.editors.insert(
                 section.file_id.clone(),
                 ScratchEditor { state, highlights: None, syntax_lines: None, _subscription: subscription, _observe: observe },
             );
@@ -423,23 +409,23 @@ impl AppView {
         // end is clamped to the bottom once the editor is laid out.
         // The list stays at its last line while it follows, also when the
         // window grows.
-        let list_off_end = self.raw.editors.is_empty() && self.raw.scroll.is_scrolled_to_end() == Some(false);
-        if self.live.follow && self.active_space_is_live() && list_off_end {
-            self.raw.scroll_to_end = true;
+        let list_off_end = self.model.view.raw.editors.is_empty() && self.model.view.raw.scroll.is_scrolled_to_end() == Some(false);
+        if self.model.sources.live.follow && self.active_space_is_live() && list_off_end {
+            self.model.view.raw.scroll_to_end = true;
         }
-        if std::mem::take(&mut self.raw.scroll_to_end) && self.live.follow {
-            if self.raw.editors.is_empty() {
+        if std::mem::take(&mut self.model.view.raw.scroll_to_end) && self.model.sources.live.follow {
+            if self.model.view.raw.editors.is_empty() {
                 self.raw_list_to_end();
             }
-            for editor in self.raw.editors.values() {
+            for editor in self.model.view.raw.editors.values() {
                 editor.state.update(cx, |state, cx| {
                     let x = state.scroll_offset().x;
                     state.set_scroll_offset(point(x, px(-1.0e7)), cx);
                 });
             }
         }
-        if let Some((file_id, line)) = self.raw.pending_reveal.take() {
-            if let Some(editor) = self.raw.editors.get(&file_id) {
+        if let Some((file_id, line)) = self.model.view.raw.pending_reveal.take() {
+            if let Some(editor) = self.model.view.raw.editors.get(&file_id) {
                 // Moving the cursor scrolls the line into view but also takes
                 // focus; give it back to the Search box so Enter keeps jumping.
                 let search_focused = gpui::Focusable::focus_handle(self.search_input.read(cx), cx).is_focused(window);
@@ -461,23 +447,23 @@ impl AppView {
     }
 
     pub fn set_raw_soft_wrap(&mut self, wrap: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.raw.soft_wrap = wrap;
-        self.workspace_state.raw_soft_wrap = wrap;
+        self.model.view.raw.soft_wrap = wrap;
+        self.model.workspace.workspace_state.raw_soft_wrap = wrap;
         self.schedule_session_save(cx);
-        for editor in self.raw.editors.values() {
+        for editor in self.model.view.raw.editors.values() {
             editor.state.update(cx, |state, cx| state.set_soft_wrap(wrap, window, cx));
         }
         cx.notify();
     }
 
     fn on_scratch_edited(&mut self, file_id: &str, text: String, cx: &mut Context<Self>) {
-        self.raw.texts.insert(file_id.to_string(), text);
-        self.raw.lines_cache.borrow_mut().remove(file_id);
-        self.raw.edited.insert(file_id.to_string());
-        self.raw.unsaved.insert(file_id.to_string());
+        self.model.view.raw.texts.insert(file_id.to_string(), text);
+        self.model.view.raw.lines_cache.borrow_mut().remove(file_id);
+        self.model.view.raw.edited.insert(file_id.to_string());
+        self.model.view.raw.unsaved.insert(file_id.to_string());
         self.schedule_scratch_save(file_id, cx);
         // Matches and Markers follow the text.
-        if !self.focus.search().query.trim().is_empty() {
+        if !self.model.focus.focus.search().query.trim().is_empty() {
             self.run_raw_search_keep_position(cx);
         } else {
             self.update_raw_highlights(cx);
@@ -487,14 +473,14 @@ impl AppView {
 
     /// Save a scratch file after it was left alone for a moment.
     fn schedule_scratch_save(&mut self, file_id: &str, cx: &mut Context<Self>) {
-        let generation = self.raw.save_gen.entry(file_id.to_string()).or_insert(0);
+        let generation = self.model.view.raw.save_gen.entry(file_id.to_string()).or_insert(0);
         *generation += 1;
         let generation = *generation;
         let file_id = file_id.to_string();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SCRATCH_SAVE_DEBOUNCE).await;
             this.update(cx, |this, cx| {
-                if this.raw.save_gen.get(&file_id) == Some(&generation) {
+                if this.model.view.raw.save_gen.get(&file_id) == Some(&generation) {
                     this.flush_scratch_saves();
                     cx.notify();
                 }
@@ -506,7 +492,7 @@ impl AppView {
 
     /// The path of a file of any Log Space.
     fn file_path_of(&self, file_id: &str) -> Option<String> {
-        self.workspace_state
+        self.model.workspace.workspace_state
             .projects
             .iter()
             .flat_map(|p| p.log_spaces.iter())
@@ -517,18 +503,18 @@ impl AppView {
     /// Write every edited scratch file to disk. A Marker whose line changed
     /// is dropped: Markers keep the hash of the line they were set on.
     pub fn flush_scratch_saves(&mut self) {
-        let unsaved: Vec<String> = self.raw.unsaved.drain().collect();
+        let unsaved: Vec<String> = self.model.view.raw.unsaved.drain().collect();
         for file_id in unsaved {
-            let Some(text) = self.raw.texts.get(&file_id).cloned() else { continue };
+            let Some(text) = self.model.view.raw.texts.get(&file_id).cloned() else { continue };
             let Some(path) = self.file_path_of(&file_id) else { continue };
             if let Err(e) = scratch_store::save_text(Path::new(&path), &text) {
-                self.notice = Some(format!("Could not save {path}: {e}"));
-                self.raw.unsaved.insert(file_id);
+                self.model.workspace.notice = Some(format!("Could not save {path}: {e}"));
+                self.model.view.raw.unsaved.insert(file_id);
                 continue;
             }
             let lines = split_lines(&text);
             let refs: Vec<&str> = lines.iter().map(|l| l.as_str()).collect();
-            for project in &mut self.workspace_state.projects {
+            for project in &mut self.model.workspace.workspace_state.projects {
                 for space in &mut project.log_spaces {
                     if let Some(file) = space.file_mut(&file_id) {
                         file.prune_markers(&refs);
@@ -547,21 +533,21 @@ impl AppView {
 
     /// Parse again the scratch files edited since they were parsed.
     pub(crate) fn reparse_edited_scratch_files(&mut self) {
-        if self.raw.edited.is_empty() {
+        if self.model.view.raw.edited.is_empty() {
             return;
         }
         // Saved first, then read again from disk: no copy of the text is
         // indexed. A file that could not be saved keeps the rows it had.
         self.flush_scratch_saves();
-        let edited: Vec<String> = self.raw.edited.iter().filter(|id| !self.raw.unsaved.contains(*id)).cloned().collect();
+        let edited: Vec<String> = self.model.view.raw.edited.iter().filter(|id| !self.model.view.raw.unsaved.contains(*id)).cloned().collect();
         for file_id in edited {
-            self.raw.edited.remove(&file_id);
-            let file = self.workspace_state.projects.iter().flat_map(|p| p.log_spaces.iter()).find_map(|s| s.file(&file_id)).cloned();
+            self.model.view.raw.edited.remove(&file_id);
+            let file = self.model.workspace.workspace_state.projects.iter().flat_map(|p| p.log_spaces.iter()).find_map(|s| s.file(&file_id)).cloned();
             match file {
-                Some(file) if self.parsed_files.contains_key(&file_id) => self.queue_read_again(&file),
+                Some(file) if self.model.workspace.parsed_files.contains_key(&file_id) => self.queue_read_again(&file),
                 Some(file) => self.queue_file_load(&file),
                 None => {
-                    self.parsed_files.remove(&file_id);
+                    self.model.workspace.parsed_files.remove(&file_id);
                 }
             }
         }
@@ -569,25 +555,25 @@ impl AppView {
 
     /// Forget everything cached about a file (it was removed).
     pub(crate) fn forget_file(&mut self, file_id: &str) {
-        self.live.backlog.remove(file_id);
-        if let Some(source) = self.live.sources.remove(file_id) {
+        self.model.sources.live.backlog.remove(file_id);
+        if let Some(source) = self.model.sources.live.sources.remove(file_id) {
             source.handle.close();
         }
-        self.parsed_files.remove(file_id);
-        self.warm.take(file_id);
+        self.model.workspace.parsed_files.remove(file_id);
+        self.model.workspace.warm.take(file_id);
         self.forget_raw_state(file_id);
-        self.raw.unsaved.remove(file_id);
+        self.model.view.raw.unsaved.remove(file_id);
         self.drop_unused_remote_caches();
     }
 
     /// Let go of what the Raw View holds of a file: its editor and the text
     /// typed in it. What is not saved yet (`raw.unsaved`) stays marked.
     pub(crate) fn forget_raw_state(&mut self, file_id: &str) {
-        self.raw.editors.remove(file_id);
-        self.raw.texts.remove(file_id);
-        self.raw.lines_cache.borrow_mut().remove(file_id);
-        self.raw.edited.remove(file_id);
-        self.raw.save_gen.remove(file_id);
+        self.model.view.raw.editors.remove(file_id);
+        self.model.view.raw.texts.remove(file_id);
+        self.model.view.raw.lines_cache.borrow_mut().remove(file_id);
+        self.model.view.raw.edited.remove(file_id);
+        self.model.view.raw.save_gen.remove(file_id);
     }
 
     /// ⌘C in the Raw View: copy the selected imported line.
@@ -596,7 +582,7 @@ impl AppView {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
             return;
         }
-        let Some((file_id, line)) = self.raw.selected.clone() else { return };
+        let Some((file_id, line)) = self.model.view.raw.selected.clone() else { return };
         let text = self
             .raw_sections()
             .into_iter()
@@ -608,7 +594,7 @@ impl AppView {
     }
 
     pub fn select_raw_line(&mut self, file_id: &str, line: usize, cx: &mut Context<Self>) {
-        self.raw.selected = Some((file_id.to_string(), line));
+        self.model.view.raw.selected = Some((file_id.to_string(), line));
         cx.notify();
     }
 
@@ -664,7 +650,7 @@ impl AppView {
         if removed {
             self.after_raw_markers_changed(cx);
         }
-        self.color_bar = None;
+        self.model.query.color_bar = None;
         cx.notify();
     }
 
@@ -676,8 +662,8 @@ impl AppView {
 
     /// Collapse the selection of every Raw View editor.
     fn clear_raw_selections(&mut self, cx: &mut Context<Self>) {
-        self.raw.list_selection = None;
-        for editor in self.raw.editors.values() {
+        self.model.view.raw.list_selection = None;
+        for editor in self.model.view.raw.editors.values() {
             editor.state.update(cx, |state, cx| {
                 let at = state.cursor();
                 state.set_selected_range(at..at, cx);
@@ -694,7 +680,7 @@ impl AppView {
     fn raw_sections_focused_first(&self, window: &Window, cx: &gpui::App) -> Vec<RawSection> {
         let mut sections = self.raw_sections();
         sections.sort_by_key(|s| {
-            let focused = self.raw.editors.get(&s.file_id).is_some_and(|e| {
+            let focused = self.model.view.raw.editors.get(&s.file_id).is_some_and(|e| {
                 gpui::Focusable::focus_handle(e.state.read(cx), cx).is_focused(window)
             });
             !focused
@@ -704,7 +690,7 @@ impl AppView {
 
     /// The bar's target for the text selected in a section's editor.
     fn editor_mark_target(&self, section: &RawSection, cx: &gpui::App) -> Option<crate::app::color::ColorTarget> {
-        let editor = self.raw.editors.get(&section.file_id)?;
+        let editor = self.model.view.raw.editors.get(&section.file_id)?;
         let range = editor.state.read(cx).selected_range();
         if range.start == range.end {
             return None;
@@ -731,28 +717,28 @@ impl AppView {
     pub fn sync_raw_color_bar(&mut self, window: &Window, cx: &mut Context<Self>) {
         use crate::app::color::{ColorBar, ColorTarget};
         let raw_open = matches!(
-            self.color_bar.as_ref().map(|b| &b.target),
+            self.model.query.color_bar.as_ref().map(|b| &b.target),
             Some(ColorTarget::RawMark { .. } | ColorTarget::RawRecolor { .. } | ColorTarget::RecolorTextHighlight { raw: true, .. })
         );
-        if self.view_mode != ViewMode::Raw {
+        if self.model.view.view_mode != ViewMode::Raw {
             if raw_open {
-                self.color_bar = None;
+                self.model.query.color_bar = None;
             }
             return;
         }
         // A bar opened for something else (a rule's palette) stays as it is.
-        if self.color_bar.is_some() && !raw_open {
+        if self.model.query.color_bar.is_some() && !raw_open {
             return;
         }
         // The list opens its bar itself, when a drag or a click ends.
-        if self.raw.editors.is_empty() {
+        if self.model.view.raw.editors.is_empty() {
             return;
         }
         let pos = Self::raw_editor_bar_pos(window);
         let mut wanted: Option<ColorTarget> = None;
         let mut selected: Option<ColorTarget> = None;
         for section in &self.raw_sections_focused_first(window, cx) {
-            let Some(editor) = self.raw.editors.get(&section.file_id) else { continue };
+            let Some(editor) = self.model.view.raw.editors.get(&section.file_id) else { continue };
             let (range, cursor) = {
                 let state = editor.state.read(cx);
                 (state.selected_range(), state.cursor())
@@ -784,18 +770,18 @@ impl AppView {
         }
         // A bar Color Selection opened stays while its text stays selected.
         if let Some(target) = selected {
-            if raw_open && self.color_bar.as_ref().is_some_and(|b| b.target != target) {
-                self.color_bar = None;
+            if raw_open && self.model.query.color_bar.as_ref().is_some_and(|b| b.target != target) {
+                self.model.query.color_bar = None;
             }
             return;
         }
-        match (wanted, self.color_bar.as_ref()) {
+        match (wanted, self.model.query.color_bar.as_ref()) {
             (Some(target), Some(bar)) if bar.target == target => {}
             (Some(target), bar) => {
                 let palette_open = bar.is_some_and(|b| b.palette_open);
-                self.color_bar = Some(ColorBar { palette_open, ..ColorBar::new(pos, target) });
+                self.model.query.color_bar = Some(ColorBar { palette_open, ..ColorBar::new(pos, target) });
             }
-            (None, Some(_)) if raw_open => self.color_bar = None,
+            (None, Some(_)) if raw_open => self.model.query.color_bar = None,
             _ => {}
         }
     }
@@ -804,7 +790,7 @@ impl AppView {
 
     /// Find the Matches on every line of every section, ignoring Filter.
     pub fn run_raw_search(&mut self, cx: &mut Context<Self>) {
-        let replaced = self.focus.search_mut().reparse();
+        let replaced = self.model.focus.focus.search_mut().reparse();
         self.compute_raw_matches(replaced);
         self.refresh_focus();
         self.update_raw_highlights(cx);
@@ -816,7 +802,7 @@ impl AppView {
     }
 
     pub(crate) fn run_raw_search_keep_position(&mut self, cx: &mut Context<Self>) {
-        self.focus.search_mut().reparse();
+        self.model.focus.focus.search_mut().reparse();
         self.compute_raw_matches(false);
         self.refresh_focus();
         self.update_raw_highlights(cx);
@@ -824,7 +810,7 @@ impl AppView {
 
     fn compute_raw_matches(&mut self, reset: bool) {
         let sections = self.raw_sections();
-        self.raw.matches = match &self.focus.search().matcher {
+        self.model.view.raw.matches = match &self.model.focus.focus.search().matcher {
             Some(matcher) => sections
                 .iter()
                 .enumerate()
@@ -834,15 +820,15 @@ impl AppView {
                 .collect(),
             None => Vec::new(),
         };
-        if reset || self.raw.current >= self.raw.matches.len() {
-            self.raw.current = 0;
+        if reset || self.model.view.raw.current >= self.model.view.raw.matches.len() {
+            self.model.view.raw.current = 0;
         }
     }
 
     pub fn raw_jump_next(&mut self, cx: &mut Context<Self>) {
-        let n = self.raw.matches.len();
+        let n = self.model.view.raw.matches.len();
         if n > 0 {
-            self.raw.current = (self.raw.current + 1) % n;
+            self.model.view.raw.current = (self.model.view.raw.current + 1) % n;
             self.goto_raw_match(cx);
             self.update_raw_highlights(cx);
             cx.notify();
@@ -850,9 +836,9 @@ impl AppView {
     }
 
     pub fn raw_jump_prev(&mut self, cx: &mut Context<Self>) {
-        let n = self.raw.matches.len();
+        let n = self.model.view.raw.matches.len();
         if n > 0 {
-            self.raw.current = (self.raw.current + n - 1) % n;
+            self.model.view.raw.current = (self.model.view.raw.current + n - 1) % n;
             self.goto_raw_match(cx);
             self.update_raw_highlights(cx);
             cx.notify();
@@ -862,7 +848,7 @@ impl AppView {
     /// Make the current Match the current line: the pane and the view agree
     /// on it and both scroll to it.
     fn goto_raw_match(&mut self, cx: &mut Context<Self>) {
-        let Some(m) = self.raw.matches.get(self.raw.current).copied() else { return };
+        let Some(m) = self.model.view.raw.matches.get(self.model.view.raw.current).copied() else { return };
         let sections = self.raw_sections();
         let Some(section) = sections.get(m.section) else { return };
         let line = crate::focus::LineRef::new(section.file_id.as_str(), m.line + 1);
@@ -881,27 +867,27 @@ impl AppView {
             return;
         }
         // The one editor scrolls itself to the line.
-        self.raw.pending_reveal = Some((section.file_id.clone(), line));
+        self.model.view.raw.pending_reveal = Some((section.file_id.clone(), line));
     }
 
     /// Flash `line` of the file's editor so the eye finds the line a jump
     /// landed on: a fill that fades out over [`crate::ui::canvas::ROW_FLASH`].
     pub(crate) fn flash_raw_line(&mut self, file_id: &str, line: usize, cx: &mut Context<Self>) {
-        if let Some(old) = self.raw.flash.take() {
+        if let Some(old) = self.model.view.raw.flash.take() {
             old.dispose(cx);
         }
-        if self.raw.editors.is_empty() {
+        if self.model.view.raw.editors.is_empty() {
             return self.flash_raw_list_line(file_id, line, cx);
         }
         let sections = self.raw_sections();
         let Some((si, section)) = sections.iter().enumerate().find(|(_, s)| *s.file_id == *file_id) else { return };
         let Some(text) = section.lines.get(line) else { return };
-        let Some(editor) = self.raw.editors.get(file_id) else { return };
+        let Some(editor) = self.model.view.raw.editors.get(file_id) else { return };
         let start = raw_view::line_starts(&section.lines.all())[line];
         // An empty line still shows: its newline is filled.
         let range = start..start + text.len().max(1);
         let colors = self.canvas_colors(cx);
-        let is_match = self.raw.matches.get(self.raw.current).is_some_and(|m| m.section == si && m.line == line);
+        let is_match = self.model.view.raw.matches.get(self.model.view.raw.current).is_some_and(|m| m.section == si && m.line == line);
         // A fill over the text alone is easy to miss in grey, unlike the
         // Parsed View's whole-row flash, so a line that is not a Match
         // flashes in the accent color.
@@ -914,9 +900,9 @@ impl AppView {
         let collection = editor
             .state
             .update(cx, |state, cx| state.create_range_decorations_collection(vec![decoration(0.0)], cx));
-        self.raw.flash = Some(collection);
-        self.raw.flash_count += 1;
-        let count = self.raw.flash_count;
+        self.model.view.raw.flash = Some(collection);
+        self.model.view.raw.flash_count += 1;
+        let count = self.model.view.raw.flash_count;
         let started = std::time::Instant::now();
         let duration = crate::ui::canvas::ROW_FLASH;
         cx.spawn(async move |this, cx| loop {
@@ -924,16 +910,16 @@ impl AppView {
             let t = (started.elapsed().as_secs_f32() / duration.as_secs_f32()).min(1.0);
             let going = this
                 .update(cx, |this, cx| {
-                    if this.raw.flash_count != count {
+                    if this.model.view.raw.flash_count != count {
                         return false;
                     }
                     if t >= 1.0 {
-                        if let Some(done) = this.raw.flash.take() {
+                        if let Some(done) = this.model.view.raw.flash.take() {
                             done.dispose(cx);
                         }
                         return false;
                     }
-                    if let Some(flash) = &this.raw.flash {
+                    if let Some(flash) = &this.model.view.raw.flash {
                         flash.set(vec![decoration(t)], cx);
                     }
                     true
@@ -951,15 +937,15 @@ impl AppView {
     /// lays itself out after the scroll, so its visible lines are only known
     /// once the frame is drawn.
     pub(crate) fn schedule_syntax_check(&mut self, cx: &mut Context<Self>) {
-        if self.raw.syntax_check_pending || self.raw.editors.is_empty() {
+        if self.model.view.raw.syntax_check_pending || self.model.view.raw.editors.is_empty() {
             return;
         }
-        self.raw.syntax_check_pending = true;
+        self.model.view.raw.syntax_check_pending = true;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(40)).await;
             this.update(cx, |this, cx| {
-                this.raw.syntax_check_pending = false;
-                let off_screen = this.raw.editors.values().any(|e| {
+                this.model.view.raw.syntax_check_pending = false;
+                let off_screen = this.model.view.raw.editors.values().any(|e| {
                     match (&e.syntax_lines, e.state.read(cx).visible_row_range()) {
                         (Some(painted), Some(visible)) => visible.start < painted.start || visible.end > painted.end,
                         _ => false,
@@ -978,8 +964,8 @@ impl AppView {
     /// one stronger) and Markers, bottom to top.
     pub(crate) fn update_raw_highlights(&mut self, cx: &mut Context<Self>) {
         let sections = self.raw_sections();
-        let matcher = self.focus.search().matcher.clone();
-        let current = self.raw.matches.get(self.raw.current).copied();
+        let matcher = self.model.focus.focus.search().matcher.clone();
+        let current = self.model.view.raw.matches.get(self.model.view.raw.current).copied();
         let all_bg = hsla(0.55, 0.85, 0.55, 0.35);
         let current_bg = hsla(0.55, 0.9, 0.55, 0.7);
         let tone = if cx.theme().is_dark() { Tone::Dark } else { Tone::Light };
@@ -1012,7 +998,7 @@ impl AppView {
             .collect();
         let text_highlights = crate::text_highlight::HighlightMatcher::new(self.text_highlights());
         for (si, section) in sections.iter().enumerate() {
-            let Some(editor) = self.raw.editors.get_mut(&section.file_id) else { continue };
+            let Some(editor) = self.model.view.raw.editors.get_mut(&section.file_id) else { continue };
             let mut decorations = Vec::new();
             // Syntax Color is the lowest paint: the Text Highlights, Matches
             // and Markers below go over it. Only the lines on screen and a

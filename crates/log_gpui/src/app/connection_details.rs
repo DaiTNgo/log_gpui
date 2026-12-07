@@ -81,11 +81,11 @@ impl AppView {
     /// The Servers and members of the open Remote Log Space, as they are now.
     pub fn connection_snapshot(&self) -> Option<ConnectionSnapshot> {
         let space = self.active_space()?;
-        let hub = self.remote.hub.as_ref();
+        let hub = self.model.sources.remote.hub.as_ref();
         let mut servers: Vec<ServerDetails> = Vec::new();
         for file in space.ordered_files() {
             let Some(remote) = file.remote.as_ref() else { continue };
-            let Some(server) = self.remote.servers.get(&remote.server_id) else { continue };
+            let Some(server) = self.model.sources.remote.servers.get(&remote.server_id) else { continue };
             let index = match servers.iter().position(|s| s.server_id == server.id) {
                 Some(i) => i,
                 None => {
@@ -99,7 +99,7 @@ impl AppView {
                     } else {
                         health.keepalive
                     };
-                    let chain = self.remote.servers.chain(&server.id).unwrap_or_default();
+                    let chain = self.model.sources.remote.servers.chain(&server.id).unwrap_or_default();
                     let hops: Vec<String> = chain[..chain.len().saturating_sub(1)].iter().map(|s| s.name.clone()).collect();
                     servers.push(ServerDetails {
                         server_id: server.id.clone(),
@@ -117,7 +117,7 @@ impl AppView {
                     servers.len() - 1
                 }
             };
-            let source = self.live.sources.get(&file.file_id);
+            let source = self.model.sources.live.sources.get(&file.file_id);
             let status = source.map(|s| s.status.clone());
             let health = source.map(|s| s.health.clone()).unwrap_or_default();
             let is_command = matches!(remote.target, RemoteTarget::Command { .. });
@@ -156,18 +156,18 @@ impl AppView {
     /// A Server of the open Log Space whose agent is being waited for (a
     /// touch or an approval).
     pub fn server_waiting_for_agent(&self) -> Option<String> {
-        let hub = self.remote.hub.as_ref()?;
+        let hub = self.model.sources.remote.hub.as_ref()?;
         let space = self.active_space()?;
         space.files.iter().filter_map(|f| f.remote.as_ref()).find_map(|remote| {
             let waiting = hub.health().get(&remote.server_id).state == crate::remote::ServerState::WaitingForAgent;
-            waiting.then(|| self.remote.servers.get(&remote.server_id).map(|s| s.name.clone())).flatten()
+            waiting.then(|| self.model.sources.remote.servers.get(&remote.server_id).map(|s| s.name.clone())).flatten()
         })
     }
 
     /// The latency of the slowest Server of the open Log Space, once every
     /// Server is connected and has been measured.
     pub fn slowest_server_latency(&self) -> Option<Duration> {
-        let hub = self.remote.hub.as_ref()?;
+        let hub = self.model.sources.remote.hub.as_ref()?;
         let space = self.active_space()?;
         let mut slowest: Option<Duration> = None;
         let mut any = false;
@@ -203,13 +203,13 @@ impl AppView {
             .unwrap_or_default();
         let needs_secret = ids
             .iter()
-            .any(|id| self.live.sources.get(id).is_some_and(|s| s.status == SourceStatus::NeedsSecret));
+            .any(|id| self.model.sources.live.sources.get(id).is_some_and(|s| s.status == SourceStatus::NeedsSecret));
         if needs_secret {
             self.open_secret_prompt(server_id, cx);
             return;
         }
         for id in ids {
-            if let Some(source) = self.live.sources.get(&id) {
+            if let Some(source) = self.model.sources.live.sources.get(&id) {
                 source.handle.send(SourceCommand::Reconnect);
             }
         }
@@ -223,7 +223,7 @@ impl AppView {
             .and_then(|s| s.file(file_id))
             .and_then(|f| f.remote.as_ref())
             .map(|r| r.server_id.clone());
-        let Some(source) = self.live.sources.get(file_id) else { return };
+        let Some(source) = self.model.sources.live.sources.get(file_id) else { return };
         if source.status == SourceStatus::NeedsSecret {
             if let Some(server_id) = server_id {
                 self.open_secret_prompt(&server_id, cx);

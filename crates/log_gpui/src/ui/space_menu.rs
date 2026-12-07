@@ -702,7 +702,7 @@ fn log_format_items(
     cx: &mut App,
 ) -> PopupMenu {
     let this = view.read(cx);
-    if this.workspace_state.active_project_id.as_deref() != Some(project_id) {
+    if this.model.workspace.workspace_state.active_project_id.as_deref() != Some(project_id) {
         return menu;
     }
     let current = match &file_id {

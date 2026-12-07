@@ -42,13 +42,13 @@ fn select(h: &mut Harness, row: usize, text: &str) {
     h.view.update(&mut h.cx, |app, _| {
         let line = app.rows_snapshot()[row].raw_line.to_string();
         let start = line.find(text).expect("text on the row");
-        app.text_selection = Some(TextSelection::new(TextPos::new(row, start), TextPos::new(row, start + text.len())));
+        app.model.view.text_selection = Some(TextSelection::new(TextPos::new(row, start), TextPos::new(row, start + text.len())));
     });
 }
 
 fn menu_on_selection(h: &mut Harness, everywhere: Option<&str>, cell: Option<CellValue>) {
     h.view.update(&mut h.cx, |app, _| {
-        app.selection_menu = Some(SelectionTarget {
+        app.model.view.selection_menu = Some(SelectionTarget {
             source: MenuSource::Parsed,
             at: point(px(10.0), px(10.0)),
             text: app.selected_text(),
@@ -63,7 +63,7 @@ fn menu_on_selection(h: &mut Harness, everywhere: Option<&str>, cell: Option<Cel
 }
 
 fn visible(h: &Harness) -> usize {
-    h.view.read_with(&h.cx, |app, _| app.filter_pass.len())
+    h.view.read_with(&h.cx, |app, _| app.model.query.filter_pass.len())
 }
 
 #[gpui::test]
@@ -71,12 +71,12 @@ fn a_drag_in_the_parsed_view_selects_and_opens_nothing(cx: &mut TestAppContext) 
     let mut h = common::open_app_with_lines(cx, &lines());
     select(&mut h, 0, "conn-7f3a");
     h.view.update(&mut h.cx, |app, cx| {
-        app.selecting = true;
+        app.model.view.selecting = true;
         app.finish_text_selection(cx);
     });
     h.view.read_with(&h.cx, |app, _| {
-        assert!(app.text_selection.is_some(), "the text stays selected to copy");
-        assert!(app.color_bar.is_none());
+        assert!(app.model.view.text_selection.is_some(), "the text stays selected to copy");
+        assert!(app.model.query.color_bar.is_none());
     });
 }
 
@@ -87,10 +87,10 @@ fn mark_here_paints_one_marker_and_highlight_everywhere_one_text_highlight(cx: &
     menu_on_selection(&mut h, Some("conn-7f3a"), None);
     h.view.update(&mut h.cx, |app, cx| app.menu_mark_here(red(), cx));
     h.view.read_with(&h.cx, |app, _| {
-        let file = &app.workspace_state.active_project().unwrap().log_spaces.last().unwrap().files[0];
+        let file = &app.model.workspace.workspace_state.active_project().unwrap().log_spaces.last().unwrap().files[0];
         assert_eq!(file.markers.len(), 1);
         assert!(app.text_highlights().is_empty());
-        assert!(app.color_bar.is_none(), "no bar is left open");
+        assert!(app.model.query.color_bar.is_none(), "no bar is left open");
     });
 
     select(&mut h, 2, "conn-7f3a");
@@ -107,7 +107,7 @@ fn color_opens_the_bar_for_the_selection(cx: &mut TestAppContext) {
     select(&mut h, 0, "conn-7f3a");
     menu_on_selection(&mut h, Some("conn-7f3a"), None);
     h.view.update(&mut h.cx, |app, cx| app.menu_open_color_bar(cx));
-    let target = h.view.read_with(&h.cx, |app, _| app.color_bar.as_ref().map(|b| b.target.clone()));
+    let target = h.view.read_with(&h.cx, |app, _| app.model.query.color_bar.as_ref().map(|b| b.target.clone()));
     assert_eq!(target, Some(ColorTarget::MarkSelection));
 }
 
@@ -118,7 +118,7 @@ fn remove_marker_removes_the_marker_under_the_pointer(cx: &mut TestAppContext) {
     h.view.update(&mut h.cx, |app, cx| app.mark_selection(red(), cx));
     let byte = h.view.read_with(&h.cx, |app, _| app.rows_snapshot()[0].raw_line.find("conn").unwrap());
     h.view.update(&mut h.cx, |app, _| {
-        app.selection_menu = Some(SelectionTarget {
+        app.model.view.selection_menu = Some(SelectionTarget {
             source: MenuSource::Parsed,
             at: point(px(10.0), px(10.0)),
             text: None,
@@ -132,7 +132,7 @@ fn remove_marker_removes_the_marker_under_the_pointer(cx: &mut TestAppContext) {
     });
     h.view.update(&mut h.cx, |app, cx| app.menu_remove_marker(cx));
     h.view.read_with(&h.cx, |app, _| {
-        assert!(app.workspace_state.active_project().unwrap().log_spaces.last().unwrap().files[0].markers.is_empty());
+        assert!(app.model.workspace.workspace_state.active_project().unwrap().log_spaces.last().unwrap().files[0].markers.is_empty());
     });
 }
 
@@ -188,7 +188,7 @@ fn show_only_and_hide_from_a_cell_filter_the_view(cx: &mut TestAppContext) {
     h.view.update(&mut h.cx, |app, cx| app.filter_from_selection("level", "ERROR", true, false, cx));
     h.cx.run_until_parked();
     assert_eq!(visible(&h), 2);
-    h.view.read_with(&h.cx, |app, _| assert_eq!(app.filter_state.column("level").unwrap().values, ["error"]));
+    h.view.read_with(&h.cx, |app, _| assert_eq!(app.model.query.filter_state.column("level").unwrap().values, ["error"]));
     // Hide on the same column replaces it.
     h.view.update(&mut h.cx, |app, cx| app.filter_from_selection("level", "ERROR", true, true, cx));
     h.cx.run_until_parked();
@@ -200,7 +200,7 @@ fn show_only_and_hide_from_a_cell_filter_the_view(cx: &mut TestAppContext) {
     });
     h.cx.run_until_parked();
     assert_eq!(visible(&h), 2);
-    h.view.read_with(&h.cx, |app, _| assert_eq!(app.filter_state.column("message").unwrap().custom, ["conn-7f3a"]));
+    h.view.read_with(&h.cx, |app, _| assert_eq!(app.model.query.filter_state.column("message").unwrap().custom, ["conn-7f3a"]));
 }
 
 #[gpui::test]
@@ -209,7 +209,7 @@ fn highlight_rows_where_opens_the_form_filled_in(cx: &mut TestAppContext) {
     menu_on_selection(&mut h, None, Some(CellValue { column: "module".into(), value: "DB".into(), whole: true }));
     h.view.update(&mut h.cx, |app, cx| app.menu_highlight_rows(cx));
     h.view.read_with(&h.cx, |app, _| {
-        let form = app.rule_form.as_ref().expect("the New rule form");
+        let form = app.model.query.rule_form.as_ref().expect("the New rule form");
         assert_eq!(form.column.as_deref(), Some("module"));
         assert_eq!(form.values, ["DB"]);
         assert!(app.highlight_rules().is_empty(), "nothing is added before Add");
@@ -227,7 +227,7 @@ fn the_raw_list_menu_has_no_filter_and_a_drag_opens_no_bar(cx: &mut TestAppConte
     h.view.update(&mut h.cx, |app, cx| app.set_view_mode(ViewMode::Raw, cx));
     draw(&mut h);
     let (from, to) = h.view.read_with(&h.cx, |app, _| {
-        let b = app.raw.list_bounds.get();
+        let b = app.model.view.raw.list_bounds.get();
         let y = b.origin.y + px(app.text_scale().row_height() / 2.0);
         (point(b.origin.x + px(80.0), y), point(b.origin.x + px(200.0), y))
     });
@@ -235,13 +235,13 @@ fn the_raw_list_menu_has_no_filter_and_a_drag_opens_no_bar(cx: &mut TestAppConte
     h.cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
     h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
     h.view.read_with(&h.cx, |app, _| {
-        assert!(app.raw.list_selection.is_some_and(|s| !s.is_empty()));
-        assert!(app.color_bar.is_none());
+        assert!(app.model.view.raw.list_selection.is_some_and(|s| !s.is_empty()));
+        assert!(app.model.query.color_bar.is_none());
     });
     let mid = point((from.x + to.x) / 2.0, from.y);
     h.cx.simulate_mouse_down(mid, MouseButton::Right, Modifiers::none());
     h.cx.run_until_parked();
-    let target = h.view.read_with(&h.cx, |app, _| app.selection_menu.clone()).expect("the menu's target");
+    let target = h.view.read_with(&h.cx, |app, _| app.model.view.selection_menu.clone()).expect("the menu's target");
     assert_eq!(target.source, MenuSource::RawList);
     assert!(target.text.is_some() && matches!(target.mark, Some(ColorTarget::RawMark { .. })));
     assert!(target.cell.is_none(), "no filter in the Raw View");
@@ -257,17 +257,17 @@ fn a_right_click_in_a_scratch_editor_offers_its_selection(cx: &mut TestAppContex
     draw(&mut h);
     h.cx.simulate_input("error at db");
     draw(&mut h);
-    let id = h.view.read_with(&h.cx, |app, _| app.raw.editors.keys().next().unwrap().clone());
-    let state = h.view.read_with(&h.cx, |app, _| app.raw.editors[&id].state.clone());
+    let id = h.view.read_with(&h.cx, |app, _| app.model.view.raw.editors.keys().next().unwrap().clone());
+    let state = h.view.read_with(&h.cx, |app, _| app.model.view.raw.editors[&id].state.clone());
     h.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(0..5, cx)));
     draw(&mut h);
     h.view.update(&mut h.cx, |app, cx| app.on_editor_right_click(&id, point(px(50.0), px(50.0)), cx));
-    let target = h.view.read_with(&h.cx, |app, _| app.selection_menu.clone()).unwrap();
+    let target = h.view.read_with(&h.cx, |app, _| app.model.view.selection_menu.clone()).unwrap();
     assert_eq!(target.text.as_deref(), Some("error"));
     assert_eq!(target.everywhere.as_deref(), Some("error"));
     h.view.update(&mut h.cx, |app, cx| app.menu_mark_here(red(), cx));
     h.view.read_with(&h.cx, |app, _| {
-        let file = &app.workspace_state.active_project().unwrap().log_spaces.last().unwrap().files[0];
+        let file = &app.model.workspace.workspace_state.active_project().unwrap().log_spaces.last().unwrap().files[0];
         assert_eq!(file.markers_on_line(1).iter().map(|m| m.range.clone()).collect::<Vec<_>>(), [0..5]);
     });
 }

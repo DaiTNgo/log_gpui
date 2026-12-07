@@ -27,10 +27,10 @@ impl AppView {
     /// frame. Called while rendering, before the views draw.
     pub fn refresh_text_paint(&mut self, cx: &mut Context<Self>) {
         let tone = self.tone(cx);
-        self.th_matcher = Arc::new(HighlightMatcher::new(self.text_highlights()));
-        self.value_colors = if self.workspace_state.show_value_colors {
+        self.model.query.th_matcher = Arc::new(HighlightMatcher::new(self.text_highlights()));
+        self.model.query.value_colors = if self.model.workspace.workspace_state.show_value_colors {
             let fields = self.sample_value_fields();
-            let avoid = hues_to_avoid(self.th_matcher.colors(), tone);
+            let avoid = hues_to_avoid(self.model.query.th_matcher.colors(), tone);
             Some(Arc::new(ValueColors { fields, avoid, tone }))
         } else {
             None
@@ -40,14 +40,14 @@ impl AppView {
     /// The Field Columns that get a Value Color, sampling a few more rows of
     /// the view when the sample is not full yet.
     fn sample_value_fields(&mut self) -> std::collections::HashSet<crate::model::FieldKey> {
-        let fields = self.column_layout.fields.clone();
-        let key = format!("{:?}|{}|{:?}", self.active_target(), self.rows_epoch, fields);
-        if self.value_sample.key != key {
-            self.value_sample = ValueSample { key, ..Default::default() };
+        let fields = self.model.settings.column_layout.fields.clone();
+        let key = format!("{:?}|{}|{:?}", self.active_target(), self.model.workspace.rows_epoch, fields);
+        if self.model.query.value_sample.key != key {
+            self.model.query.value_sample = ValueSample { key, ..Default::default() };
         }
-        let sample = &mut self.value_sample;
+        let sample = &mut self.model.query.value_sample;
         if !fields.is_empty() && !sample.sampler.is_full(&fields) && sample.rows < SAMPLE_ROWS {
-            let rows = self.view.bind(&self.parsed_files);
+            let rows = self.model.workspace.view.bind(&self.model.workspace.parsed_files);
             let end = rows.len().min(SAMPLE_ROWS);
             while sample.rows < end {
                 // A row not read yet stops the sample until a later frame.

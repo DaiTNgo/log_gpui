@@ -113,13 +113,13 @@ pub struct ServerDialog {
 
 impl AppView {
     pub fn open_servers_dialog(&mut self, cx: &mut Context<Self>) {
-        self.is_palette_open = false;
-        self.server_dialog = Some(ServerDialog::default());
+        self.model.settings.is_palette_open = false;
+        self.model.sources.server_dialog = Some(ServerDialog::default());
         cx.notify();
     }
 
     pub fn close_servers_dialog(&mut self, cx: &mut Context<Self>) {
-        self.server_dialog = None;
+        self.model.sources.server_dialog = None;
         cx.notify();
     }
 
@@ -129,13 +129,13 @@ impl AppView {
     }
 
     pub fn edit_server_form(&mut self, server_id: &str, cx: &mut Context<Self>) {
-        if let Some(server) = self.remote.servers.get(server_id).cloned() {
+        if let Some(server) = self.model.sources.remote.servers.get(server_id).cloned() {
             self.set_server_form(Some(server.id.clone()), server, cx);
         }
     }
 
     fn set_server_form(&mut self, id: Option<String>, initial: Server, cx: &mut Context<Self>) {
-        let dialog = self.server_dialog.get_or_insert_with(ServerDialog::default);
+        let dialog = self.model.sources.server_dialog.get_or_insert_with(ServerDialog::default);
         dialog.error = None;
         dialog.info = None;
         let (auth, agent) = match &initial.auth {
@@ -173,7 +173,7 @@ impl AppView {
     }
 
     pub fn cancel_server_form(&mut self, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.server_dialog.as_mut() {
+        if let Some(dialog) = self.model.sources.server_dialog.as_mut() {
             if let Some(test) = dialog.form.as_mut().and_then(|f| f.test.as_mut()) {
                 test.stop();
             }
@@ -184,7 +184,7 @@ impl AppView {
     }
 
     pub fn set_server_auth(&mut self, auth: AuthKind, cx: &mut Context<Self>) {
-        if let Some(form) = self.server_dialog.as_mut().and_then(|d| d.form.as_mut()) {
+        if let Some(form) = self.model.sources.server_dialog.as_mut().and_then(|d| d.form.as_mut()) {
             form.auth = auth;
             form.test = None;
         }
@@ -193,7 +193,7 @@ impl AppView {
 
     /// Put a suggested Server Group in the field.
     pub fn set_server_group(&mut self, group: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let input = self.server_dialog.as_ref().and_then(|d| d.form.as_ref()).and_then(|f| f.extra.as_ref()).map(|e| e.group.clone());
+        let input = self.model.sources.server_dialog.as_ref().and_then(|d| d.form.as_ref()).and_then(|f| f.extra.as_ref()).map(|e| e.group.clone());
         if let Some(input) = input {
             input.update(cx, |state, cx| state.set_value(group.to_string(), window, cx));
         }
@@ -201,14 +201,14 @@ impl AppView {
     }
 
     pub fn set_agent_choice(&mut self, choice: AgentChoice, cx: &mut Context<Self>) {
-        if let Some(form) = self.server_dialog.as_mut().and_then(|d| d.form.as_mut()) {
+        if let Some(form) = self.model.sources.server_dialog.as_mut().and_then(|d| d.form.as_mut()) {
             form.agent = choice;
         }
         cx.notify();
     }
 
     pub fn set_server_jump(&mut self, jump: Option<String>, cx: &mut Context<Self>) {
-        if let Some(form) = self.server_dialog.as_mut().and_then(|d| d.form.as_mut()) {
+        if let Some(form) = self.model.sources.server_dialog.as_mut().and_then(|d| d.form.as_mut()) {
             form.jump = jump;
             form.new_jump = None;
         }
@@ -217,7 +217,7 @@ impl AppView {
 
     /// Type a new Jump Server in this form, or stop doing so.
     pub fn toggle_new_jump(&mut self, cx: &mut Context<Self>) {
-        if let Some(form) = self.server_dialog.as_mut().and_then(|d| d.form.as_mut()) {
+        if let Some(form) = self.model.sources.server_dialog.as_mut().and_then(|d| d.form.as_mut()) {
             if form.new_jump.is_some() {
                 form.new_jump = None;
             } else {
@@ -229,14 +229,14 @@ impl AppView {
     }
 
     pub fn toggle_new_jump_auth(&mut self, cx: &mut Context<Self>) {
-        if let Some(jump) = self.server_dialog.as_mut().and_then(|d| d.form.as_mut()).and_then(|f| f.new_jump.as_mut()) {
+        if let Some(jump) = self.model.sources.server_dialog.as_mut().and_then(|d| d.form.as_mut()).and_then(|f| f.new_jump.as_mut()) {
             jump.use_key = !jump.use_key;
         }
         cx.notify();
     }
 
     pub fn toggle_server_remember(&mut self, cx: &mut Context<Self>) {
-        if let Some(form) = self.server_dialog.as_mut().and_then(|d| d.form.as_mut()) {
+        if let Some(form) = self.model.sources.server_dialog.as_mut().and_then(|d| d.form.as_mut()) {
             form.remember = !form.remember;
         }
         cx.notify();
@@ -245,13 +245,13 @@ impl AppView {
     /// Create the fields of a freshly opened form.
     pub fn sync_server_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_ssh_import(window, cx);
-        if self.server_dialog.as_ref().is_some_and(|d| d.search.is_none()) {
+        if self.model.sources.server_dialog.as_ref().is_some_and(|d| d.search.is_none()) {
             let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search Servers"));
             cx.subscribe_in(&search, window, |this: &mut Self, input, event: &InputEvent, _window, cx| match event {
                 InputEvent::Change => cx.notify(),
                 InputEvent::PressEnter { .. } => {
                     let query = input.read(cx).value().to_string();
-                    let first = crate::remote::server_search::first_match(&this.remote.servers.servers, &query)
+                    let first = crate::remote::server_search::first_match(&this.model.sources.remote.servers.servers, &query)
                         .map(|s| s.id.clone());
                     if let Some(id) = first {
                         this.edit_server_form(&id, cx);
@@ -260,12 +260,12 @@ impl AppView {
                 _ => {}
             })
             .detach();
-            if let Some(dialog) = self.server_dialog.as_mut() {
+            if let Some(dialog) = self.model.sources.server_dialog.as_mut() {
                 dialog.search = Some(search);
             }
         }
         let make_jump_fields = self
-            .server_dialog
+            .model.sources.server_dialog
             .as_ref()
             .and_then(|d| d.form.as_ref())
             .is_some_and(|f| f.new_jump.as_ref().is_some_and(|j| j.fields.is_none()));
@@ -292,14 +292,14 @@ impl AppView {
                 .into_iter()
                 .map(|input| self.touch_on_blur(input, ServerField::JumpServer, window, cx))
                 .collect::<Vec<_>>();
-            if let Some(form) = self.server_dialog.as_mut().and_then(|d| d.form.as_mut()) {
+            if let Some(form) = self.model.sources.server_dialog.as_mut().and_then(|d| d.form.as_mut()) {
                 form.subscriptions.extend(subs);
                 if let Some(jump) = form.new_jump.as_mut() {
                     jump.fields = Some(fields);
                 }
             }
         }
-        let Some(form) = self.server_dialog.as_mut().and_then(|d| d.form.as_mut()) else { return };
+        let Some(form) = self.model.sources.server_dialog.as_mut().and_then(|d| d.form.as_mut()) else { return };
         if form.fields.is_some() {
             return;
         }
@@ -361,7 +361,7 @@ impl AppView {
         .into_iter()
         .map(|(input, field)| self.touch_on_blur(input, field, window, cx))
         .collect::<Vec<_>>();
-        if let Some(form) = self.server_dialog.as_mut().and_then(|d| d.form.as_mut()) {
+        if let Some(form) = self.model.sources.server_dialog.as_mut().and_then(|d| d.form.as_mut()) {
             form.fields = Some(fields);
             form.extra = Some(extra);
             form.jump_search = Some(jump_search);
@@ -385,7 +385,7 @@ impl AppView {
 
     /// The user left `field`: its error, if any, shows from now on.
     pub fn touch_server_field(&mut self, field: ServerField, cx: &mut Context<Self>) {
-        if let Some(form) = self.server_dialog.as_mut().and_then(|d| d.form.as_mut()) {
+        if let Some(form) = self.model.sources.server_dialog.as_mut().and_then(|d| d.form.as_mut()) {
             if form.touched.insert(field) {
                 cx.notify();
             }
@@ -394,7 +394,7 @@ impl AppView {
 
     /// The Server the form describes, as typed now.
     pub fn server_from_form(&self, cx: &gpui::App) -> Option<(Server, Option<String>)> {
-        let form = self.server_dialog.as_ref()?.form.as_ref()?;
+        let form = self.model.sources.server_dialog.as_ref()?.form.as_ref()?;
         let fields = form.fields.as_ref()?;
         let text = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
         let key = text(&fields.key_path);
@@ -450,7 +450,7 @@ impl AppView {
 
     /// The Jump Server typed in the form, if there is one.
     pub fn new_jump_from_form(&self, cx: &gpui::App) -> Option<(Server, Option<String>)> {
-        let form = self.server_dialog.as_ref()?.form.as_ref()?;
+        let form = self.model.sources.server_dialog.as_ref()?.form.as_ref()?;
         let jump = form.new_jump.as_ref()?;
         let fields = jump.fields.as_ref()?;
         let text = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
@@ -471,21 +471,21 @@ impl AppView {
     /// values typed now. Errors about a typed Jump Server are on its field.
     pub fn server_form_errors(&self, cx: &gpui::App) -> Vec<(ServerField, String)> {
         let Some((server, _)) = self.server_from_form(cx) else { return Vec::new() };
-        let fields = self.server_dialog.as_ref().and_then(|d| d.form.as_ref()).and_then(|f| f.fields.as_ref());
+        let fields = self.model.sources.server_dialog.as_ref().and_then(|d| d.form.as_ref()).and_then(|f| f.fields.as_ref());
         let port_text = fields.map(|f| f.port.read(cx).value().to_string()).unwrap_or_default();
         let mut errors: Vec<ServerError> = Vec::new();
         let mut jump_errors: Vec<String> = Vec::new();
         if let Some((jump, _)) = self.new_jump_from_form(cx) {
-            jump_errors.extend(self.remote.servers.validate_all(&jump).iter().map(|e| format!("Jump Server: {}", e.message())));
+            jump_errors.extend(self.model.sources.remote.servers.validate_all(&jump).iter().map(|e| format!("Jump Server: {}", e.message())));
             if jump.name == server.name && !jump.name.is_empty() {
                 jump_errors.push("The Jump Server needs a different name".into());
             }
             // The Server itself, once the Jump Server exists.
             let mut target = server;
             target.jump_server_id = None;
-            errors.extend(self.remote.servers.validate_all(&target));
+            errors.extend(self.model.sources.remote.servers.validate_all(&target));
         } else {
-            errors.extend(self.remote.servers.validate_all(&server));
+            errors.extend(self.model.sources.remote.servers.validate_all(&server));
         }
         if let Err(e) = parse_port(&port_text) {
             let at = errors.iter().position(|e| e.field() == Some(ServerField::User)).unwrap_or(errors.len());
@@ -500,7 +500,7 @@ impl AppView {
     /// The errors to show now: of the fields the user has left, or all of
     /// them once Save was pressed.
     pub fn visible_server_form_errors(&self, cx: &gpui::App) -> Vec<(ServerField, String)> {
-        let Some(form) = self.server_dialog.as_ref().and_then(|d| d.form.as_ref()) else { return Vec::new() };
+        let Some(form) = self.model.sources.server_dialog.as_ref().and_then(|d| d.form.as_ref()) else { return Vec::new() };
         self.server_form_errors(cx)
             .into_iter()
             .filter(|(field, _)| form.save_attempted || form.touched.contains(field))
@@ -510,7 +510,7 @@ impl AppView {
     /// Test connection: go through the whole chain with the values typed
     /// now (nothing is saved) and report each step of each Server.
     pub fn test_server_connection(&mut self, cx: &mut Context<Self>) {
-        if let Some(form) = self.server_dialog.as_mut().and_then(|d| d.form.as_mut()) {
+        if let Some(form) = self.model.sources.server_dialog.as_mut().and_then(|d| d.form.as_mut()) {
             // Errors show; a test needs values that could be saved.
             form.save_attempted = true;
         }
@@ -528,10 +528,10 @@ impl AppView {
             }
             chain.push(jump);
         } else if let Some(jump_id) = server.jump_server_id.clone() {
-            match self.remote.servers.chain(&jump_id) {
+            match self.model.sources.remote.servers.chain(&jump_id) {
                 Ok(jumps) => chain.extend(jumps.into_iter().cloned()),
                 Err(e) => {
-                    if let Some(dialog) = self.server_dialog.as_mut() {
+                    if let Some(dialog) = self.model.sources.server_dialog.as_mut() {
                         dialog.error = Some(e.message());
                     }
                     cx.notify();
@@ -561,7 +561,7 @@ impl AppView {
                 let _ = tx.send(TestEvent::Done(outcome.err().map(|e| e.message()))).await;
             }
         });
-        if let Some(dialog) = self.server_dialog.as_mut() {
+        if let Some(dialog) = self.model.sources.server_dialog.as_mut() {
             dialog.error = None;
             if let Some(form) = dialog.form.as_mut() {
                 if let Some(old) = form.test.as_mut() {
@@ -575,7 +575,7 @@ impl AppView {
                 let done = matches!(event, TestEvent::Done(_));
                 let alive = this
                     .update(cx, |this, cx| {
-                        let test = this.server_dialog.as_mut().and_then(|d| d.form.as_mut()).and_then(|f| f.test.as_mut());
+                        let test = this.model.sources.server_dialog.as_mut().and_then(|d| d.form.as_mut()).and_then(|f| f.test.as_mut());
                         if let Some(test) = test {
                             match event {
                                 TestEvent::Step(step) => test.steps.push(step),
@@ -599,17 +599,17 @@ impl AppView {
 
     /// Stop a running test; its connection is closed.
     pub fn cancel_server_test(&mut self, cx: &mut Context<Self>) {
-        if let Some(test) = self.server_dialog.as_mut().and_then(|d| d.form.as_mut()).and_then(|f| f.test.as_mut()) {
+        if let Some(test) = self.model.sources.server_dialog.as_mut().and_then(|d| d.form.as_mut()).and_then(|f| f.test.as_mut()) {
             test.stop();
         }
         cx.notify();
     }
 
     pub fn save_server_form(&mut self, cx: &mut Context<Self>) {
-        if let Some(form) = self.server_dialog.as_mut().and_then(|d| d.form.as_mut()) {
+        if let Some(form) = self.model.sources.server_dialog.as_mut().and_then(|d| d.form.as_mut()) {
             form.save_attempted = true;
         }
-        if let Some(dialog) = self.server_dialog.as_mut() {
+        if let Some(dialog) = self.model.sources.server_dialog.as_mut() {
             dialog.error = None;
         }
         if !self.server_form_errors(cx).is_empty() {
@@ -625,7 +625,7 @@ impl AppView {
                     created_jump = Some(id);
                 }
                 Err(e) => {
-                    if let Some(dialog) = self.server_dialog.as_mut() {
+                    if let Some(dialog) = self.model.sources.server_dialog.as_mut() {
                         dialog.error = Some(format!("Jump Server: {}", e.message()));
                     }
                     cx.notify();
@@ -640,7 +640,7 @@ impl AppView {
                 if let Some(id) = created_jump {
                     let _ = self.delete_server(&id, cx);
                 }
-                if let Some(dialog) = self.server_dialog.as_mut() {
+                if let Some(dialog) = self.model.sources.server_dialog.as_mut() {
                     dialog.error = Some(e.message());
                 }
                 cx.notify();
@@ -652,24 +652,24 @@ impl AppView {
     /// saying what uses it.
     pub fn request_delete_server(&mut self, server_id: &str, cx: &mut Context<Self>) {
         let mut users = self.server_users(server_id);
-        for s in &self.remote.servers.servers {
+        for s in &self.model.sources.remote.servers.servers {
             if s.jump_server_id.as_deref() == Some(server_id) {
                 users.push(format!("Jump Server of {}", s.name));
             }
         }
-        if let Some(dialog) = self.server_dialog.as_mut() {
+        if let Some(dialog) = self.model.sources.server_dialog.as_mut() {
             dialog.info = None;
             dialog.error = (!users.is_empty()).then(|| ServerError::InUse(users.clone()).message());
         }
         if users.is_empty() {
-            self.confirm = Some(crate::app::ConfirmAction::DeleteServer { server_id: server_id.to_string() });
+            self.model.workspace.confirm = Some(crate::app::ConfirmAction::DeleteServer { server_id: server_id.to_string() });
         }
         cx.notify();
     }
 
     pub fn delete_server_from_dialog(&mut self, server_id: &str, cx: &mut Context<Self>) {
         let error = self.delete_server(server_id, cx).err().map(|e| e.message());
-        if let Some(dialog) = self.server_dialog.as_mut() {
+        if let Some(dialog) = self.model.sources.server_dialog.as_mut() {
             dialog.error = error;
         }
         cx.notify();
@@ -677,14 +677,14 @@ impl AppView {
 
     /// Stop trusting the host key of a Server: the next connection asks again.
     pub fn forget_server_host_key(&mut self, server_id: &str, cx: &mut Context<Self>) {
-        let Some(server) = self.remote.servers.get(server_id).cloned() else { return };
+        let Some(server) = self.model.sources.remote.servers.get(server_id).cloned() else { return };
         {
-            let mut hosts = self.remote.known_hosts.lock().unwrap();
+            let mut hosts = self.model.sources.remote.known_hosts.lock().unwrap();
             hosts.forget(&server.address());
             let _ = hosts.save_to(&super::remote::known_hosts_path());
         }
         self.reconnect_server_sources(server_id);
-        if let Some(dialog) = self.server_dialog.as_mut() {
+        if let Some(dialog) = self.model.sources.server_dialog.as_mut() {
             dialog.error = None;
             dialog.info = Some(format!("The host key of {} is no longer trusted; it will be asked again.", server.name));
         }

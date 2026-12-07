@@ -34,8 +34,8 @@ fn a_live_space_shows_its_last_lines_while_it_is_indexed(cx: &mut TestAppContext
     h.view.read_with(&h.cx, |app, _| {
         assert!(!app.is_reading());
         assert!(app.reading_tail().is_empty(), "the rows show once the file is read");
-        assert_eq!(app.view.len(), 3000, "with their line numbers");
-        assert!(app.live.follow, "following the newest line");
+        assert_eq!(app.model.workspace.view.len(), 3000, "with their line numbers");
+        assert!(app.model.sources.live.follow, "following the newest line");
     });
 }
 

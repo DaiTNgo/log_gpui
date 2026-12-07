@@ -170,7 +170,7 @@ impl AppView {
         match space_id {
             Some(space_id) => self.open_in_full_file(&space_id, file_id, cx),
             None => {
-                self.notice = Some("Open in full reads a Remote File".into());
+                self.model.workspace.notice = Some("Open in full reads a Remote File".into());
                 cx.notify();
             }
         }
@@ -193,7 +193,7 @@ impl AppView {
             .filter_map(|f| {
                 let remote = f.remote?;
                 let path = remote.path()?.to_string();
-                let server_name = self.remote.servers.get(&remote.server_id)?.name.clone();
+                let server_name = self.model.sources.remote.servers.get(&remote.server_id)?.name.clone();
                 Some(FullFile {
                     server_id: remote.server_id,
                     server_name,
@@ -212,7 +212,7 @@ impl AppView {
             return;
         }
         let new_name = unique_name(self, &format!("{space_name} (full)"));
-        self.remote.full_dialog = Some(OpenInFull {
+        self.model.sources.remote.full_dialog = Some(OpenInFull {
             files,
             space_name: space_name.to_string(),
             existing: None,
@@ -228,7 +228,7 @@ impl AppView {
             focus_start: false,
             disk_error: None,
         });
-        let count = self.remote.full_dialog.as_ref().map_or(0, |d| d.files.len());
+        let count = self.model.sources.remote.full_dialog.as_ref().map_or(0, |d| d.files.len());
         for index in 0..count {
             self.load_full_file(index, cx);
         }
@@ -239,7 +239,7 @@ impl AppView {
     /// and it is: shown under the field while Open is off, so the dialog
     /// never closes on a name that cannot be used.
     pub fn full_name_error(&self) -> Option<&'static str> {
-        let dialog = self.remote.full_dialog.as_ref()?;
+        let dialog = self.model.sources.remote.full_dialog.as_ref()?;
         if dialog.existing.is_some() {
             return None;
         }
@@ -250,19 +250,19 @@ impl AppView {
     }
 
     pub fn close_open_in_full(&mut self, cx: &mut Context<Self>) {
-        self.remote.full_dialog = None;
+        self.model.sources.remote.full_dialog = None;
         cx.notify();
     }
 
     /// Create the fields of a freshly opened dialog.
     pub fn sync_open_in_full(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(dialog) = self.remote.full_dialog.as_mut() else { return };
+        let Some(dialog) = self.model.sources.remote.full_dialog.as_mut() else { return };
         if dialog.start_input.is_none() {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder("From: 1h, 30m, 2d, 10:42, 2026-10-19 10:00"));
             cx.subscribe_in(&input, window, |this: &mut Self, input, event: &InputEvent, _w, cx| {
                 if let InputEvent::Change = event {
                     let text = input.read(cx).value().to_string();
-                    if let Some(d) = this.remote.full_dialog.as_mut() {
+                    if let Some(d) = this.model.sources.remote.full_dialog.as_mut() {
                         d.start_text = text;
                         d.read_newest = false;
                     }
@@ -275,7 +275,7 @@ impl AppView {
             cx.subscribe_in(&input, window, |this: &mut Self, input, event: &InputEvent, _w, cx| {
                 if let InputEvent::Change = event {
                     let text = input.read(cx).value().to_string();
-                    if let Some(d) = this.remote.full_dialog.as_mut() {
+                    if let Some(d) = this.model.sources.remote.full_dialog.as_mut() {
                         d.to_text = text;
                         d.read_newest = false;
                     }
@@ -293,7 +293,7 @@ impl AppView {
             cx.subscribe_in(&input, window, |this: &mut Self, input, event: &InputEvent, _w, cx| {
                 if let InputEvent::Change = event {
                     let text = input.read(cx).value().to_string();
-                    if let Some(d) = this.remote.full_dialog.as_mut() {
+                    if let Some(d) = this.model.sources.remote.full_dialog.as_mut() {
                         d.new_name = text;
                         d.existing = None;
                     }
@@ -313,11 +313,11 @@ impl AppView {
 
     /// List the Rotated Files of one file and read the end of it.
     fn load_full_file(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(dialog) = self.remote.full_dialog.as_ref() else { return };
+        let Some(dialog) = self.model.sources.remote.full_dialog.as_ref() else { return };
         let Some(file) = dialog.files.get(index) else { return };
         let (server_id, path) = (file.server_id.clone(), file.path.clone());
         let hub = self.remote_hub(cx);
-        let store: ServerStore = self.remote.servers.clone();
+        let store: ServerStore = self.model.sources.remote.servers.clone();
         let task = hub.spawn({
             let hub = hub.clone();
             async move {
@@ -333,7 +333,7 @@ impl AppView {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                let Some(dialog) = this.remote.full_dialog.as_mut() else { return };
+                let Some(dialog) = this.model.sources.remote.full_dialog.as_mut() else { return };
                 let Some(file) = dialog.files.get_mut(index) else { return };
                 file.loading = false;
                 match result {
@@ -355,7 +355,7 @@ impl AppView {
     }
 
     pub fn toggle_full_rotated(&mut self, file: usize, rotated: usize, cx: &mut Context<Self>) {
-        let Some(dialog) = self.remote.full_dialog.as_mut() else { return };
+        let Some(dialog) = self.model.sources.remote.full_dialog.as_mut() else { return };
         let Some(f) = dialog.files.get_mut(file) else { return };
         if f.rotated.get(rotated).is_none_or(|r| !r.compression.is_supported()) {
             return;
@@ -368,7 +368,7 @@ impl AppView {
     }
 
     pub fn choose_full_destination(&mut self, existing: Option<String>, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.remote.full_dialog.as_mut() {
+        if let Some(dialog) = self.model.sources.remote.full_dialog.as_mut() {
             dialog.existing = existing;
         }
         cx.notify();
@@ -376,7 +376,7 @@ impl AppView {
 
     /// "Narrow time…": the cursor goes to the Starting Time.
     pub fn full_narrow_time(&mut self, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.remote.full_dialog.as_mut() {
+        if let Some(dialog) = self.model.sources.remote.full_dialog.as_mut() {
             dialog.focus_start = true;
         }
         cx.notify();
@@ -384,7 +384,7 @@ impl AppView {
 
     /// "Read newest N lines".
     pub fn full_read_newest(&mut self, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.remote.full_dialog.as_mut() {
+        if let Some(dialog) = self.model.sources.remote.full_dialog.as_mut() {
             dialog.read_newest = true;
         }
         self.confirm_open_in_full(cx);
@@ -429,8 +429,8 @@ impl AppView {
     /// change).
     pub fn estimate_open_in_full(&mut self, cx: &mut Context<Self>) {
         let hub = self.remote_hub(cx);
-        let store: ServerStore = self.remote.servers.clone();
-        let Some(dialog) = self.remote.full_dialog.as_mut() else { return };
+        let store: ServerStore = self.model.sources.remote.servers.clone();
+        let Some(dialog) = self.model.sources.remote.full_dialog.as_mut() else { return };
         dialog.request += 1;
         dialog.disk_error = None;
         let request = dialog.request;
@@ -475,7 +475,7 @@ impl AppView {
             let result = task.await;
             this.update(cx, |this, cx| {
                 let root = this.copies_root();
-                let Some(dialog) = this.remote.full_dialog.as_mut() else { return };
+                let Some(dialog) = this.model.sources.remote.full_dialog.as_mut() else { return };
                 if dialog.request != request {
                     return;
                 }
@@ -509,11 +509,11 @@ impl AppView {
 
     /// Open: read every file into a Remote Copy.
     pub fn confirm_open_in_full(&mut self, cx: &mut Context<Self>) {
-        let limit = self.live.full_read_limit;
+        let limit = self.model.sources.live.full_read_limit;
         if self.full_name_error().is_some() {
             return;
         }
-        let Some(dialog) = self.remote.full_dialog.as_ref() else { return };
+        let Some(dialog) = self.model.sources.remote.full_dialog.as_ref() else { return };
         if dialog.start_error().is_some() || dialog.to_error().is_some() || dialog.disk_error.is_some() {
             return;
         }
@@ -556,7 +556,7 @@ impl AppView {
             Some(id) => Destination::Existing(id.clone()),
             None => Destination::NewSpace(dialog.new_name.trim().to_string()),
         };
-        self.remote.full_dialog = None;
+        self.model.sources.remote.full_dialog = None;
         let mut space_id: Option<String> = None;
         for mut request in requests {
             request.destination = match &space_id {
@@ -565,7 +565,7 @@ impl AppView {
             };
             if let Some(file_id) = self.start_full_read(request, cx) {
                 if space_id.is_none() {
-                    space_id = self.live.copy_reads.get(&file_id).map(|r| r.space_id.clone());
+                    space_id = self.model.sources.live.copy_reads.get(&file_id).map(|r| r.space_id.clone());
                 }
             }
         }

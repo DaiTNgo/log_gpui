@@ -56,11 +56,11 @@ impl AppView {
     /// held in memory and those around the top row; the rows of files read
     /// from disk are painted by a Scan (`start_paint_scan`).
     pub fn recompute_highlight_paints(&mut self) {
-        self.paint_scan = None;
-        self.paint_scan_wanted = None;
+        self.model.query.paint_scan = None;
+        self.model.query.paint_scan_wanted = None;
         let rules = self.highlight_rules().to_vec();
-        let rows = self.view.bind(&self.parsed_files);
-        let index = self.filter_index.read(&self.view.rows);
+        let rows = self.model.workspace.view.bind(&self.model.workspace.parsed_files);
+        let index = self.model.query.filter_index.read(&self.model.workspace.view.rows);
         let columns = Some(&index);
         let top = self.top_row_anchor().map_or(0, |a| a.row);
         let around = top.saturating_sub(PAINTED_AT_ONCE / 4)..top + PAINTED_AT_ONCE;
@@ -80,7 +80,7 @@ impl AppView {
                 })
                 .collect()
         };
-        self.rule_counts = rules
+        self.model.query.rule_counts = rules
             .iter()
             .map(|r| {
                 // A rule that needs the text counts the rows read here; the
@@ -94,29 +94,29 @@ impl AppView {
             })
             .collect();
         drop(rows);
-        self.highlight_paints = Arc::new(split.paints);
+        self.model.query.highlight_paints = Arc::new(split.paints);
         if !split.unread.is_empty() {
-            self.paint_scan_wanted = Some((split.text, split.unread));
+            self.model.query.paint_scan_wanted = Some((split.text, split.unread));
         }
     }
 
     /// Start the Scan painting the rows `recompute_highlight_paints` left
     /// for it, if it left any. The rows around the top row are read first.
     pub(crate) fn start_paint_scan(&mut self, cx: &mut Context<Self>) {
-        let Some((text, unread)) = self.paint_scan_wanted.take() else { return };
-        let packed: Vec<u64> = unread.iter().map(|&(r, _)| self.view.rows.packed(r).unwrap_or(u64::MAX)).collect();
+        let Some((text, unread)) = self.model.query.paint_scan_wanted.take() else { return };
+        let packed: Vec<u64> = unread.iter().map(|&(r, _)| self.model.workspace.view.rows.packed(r).unwrap_or(u64::MAX)).collect();
         let files: Vec<Option<(Arc<IndexedFile>, Option<Arc<str>>)>> = self
-            .view
+            .model.workspace.view
             .files
             .iter()
-            .map(|f| self.parsed_files.get(&*f.file_id).and_then(|p| p.indexed.clone()).map(|i| (i, f.source.clone())))
+            .map(|f| self.model.workspace.parsed_files.get(&*f.file_id).and_then(|p| p.indexed.clone()).map(|i| (i, f.source.clone())))
             .collect();
         let top = self.top_row_anchor().map_or(0, |a| a.row);
         let around = unread.partition_point(|&(r, _)| r < top).min(unread.len().saturating_sub(1));
         let cancel = Arc::new(AtomicBool::new(false));
         let generation = PAINT_SCANS.fetch_add(1, Ordering::Relaxed);
-        let epoch = self.rows_epoch;
-        self.paint_scan = Some(PaintScan { generation, cancel: cancel.clone() });
+        let epoch = self.model.workspace.rows_epoch;
+        self.model.query.paint_scan = Some(PaintScan { generation, cancel: cancel.clone() });
         let (tx, updates) = async_channel::unbounded::<Result<Painted, String>>();
         cx.background_executor()
             .spawn(async move {
@@ -151,11 +151,11 @@ impl AppView {
 
     /// What the paint Scan `generation` read; whether to go on listening.
     fn paint_scan_found(&mut self, generation: u64, epoch: u64, painted: Result<Painted, String>, cx: &mut Context<Self>) -> bool {
-        if self.paint_scan.as_ref().is_none_or(|s| s.generation != generation) {
+        if self.model.query.paint_scan.as_ref().is_none_or(|s| s.generation != generation) {
             return false;
         }
         let painted = match painted {
-            Ok(painted) if epoch == self.rows_epoch => painted,
+            Ok(painted) if epoch == self.model.workspace.rows_epoch => painted,
             // Rows moved meanwhile, or could not be read: paint again.
             _ => {
                 self.recompute_highlight_paints();
@@ -164,17 +164,17 @@ impl AppView {
                 return false;
             }
         };
-        let paints = Arc::make_mut(&mut self.highlight_paints).rows_mut();
+        let paints = Arc::make_mut(&mut self.model.query.highlight_paints).rows_mut();
         for (row, byte) in painted.rows {
             if let Some(at) = paints.get_mut(row) {
                 *at = byte;
             }
         }
         for (id, n) in painted.counts {
-            *self.rule_counts.entry(id).or_insert(0) += n;
+            *self.model.query.rule_counts.entry(id).or_insert(0) += n;
         }
         if painted.done {
-            self.paint_scan = None;
+            self.model.query.paint_scan = None;
         }
         cx.notify();
         !painted.done
@@ -182,27 +182,27 @@ impl AppView {
 
     /// Whether a Scan is painting rows.
     pub fn paint_is_scanning(&self) -> bool {
-        self.paint_scan.is_some()
+        self.model.query.paint_scan.is_some()
     }
 
     /// Paint the rows from `from` on, appended after the rows painted, and
     /// count them in the rules' counts. False when the paints did not cover
     /// the rows before `from` (the caller paints everything again).
     pub(crate) fn extend_highlight_paints(&mut self, from: usize) -> bool {
-        if self.highlight_paints.len() != from {
+        if self.model.query.highlight_paints.len() != from {
             return false;
         }
         let rules = self.highlight_rules().to_vec();
-        let rows = self.view.bind(&self.parsed_files);
-        let index = self.filter_index.read(&self.view.rows);
+        let rows = self.model.workspace.view.bind(&self.model.workspace.parsed_files);
+        let index = self.model.query.filter_index.read(&self.model.workspace.view.rows);
         let columns = Some(&index);
         let new = paint_rows_with(&rules, &rows, columns, from);
         let counts: Vec<(u64, usize)> =
             rules.iter().map(|r| (r.id, count_matches_from(r, &rows, columns, from))).collect();
         drop(rows);
-        Arc::make_mut(&mut self.highlight_paints).extend(new);
+        Arc::make_mut(&mut self.model.query.highlight_paints).extend(new);
         for (id, n) in counts {
-            *self.rule_counts.entry(id).or_insert(0) += n;
+            *self.model.query.rule_counts.entry(id).or_insert(0) += n;
         }
         true
     }
@@ -307,21 +307,21 @@ impl AppView {
     /// "+" on the Highlights header: the New rule form. One already open
     /// keeps what was entered.
     pub fn open_rule_form(&mut self, cx: &mut Context<Self>) {
-        if self.rule_form.is_some() {
+        if self.model.query.rule_form.is_some() {
             return;
         }
         let color = next_rule_color(self.highlight_rules().len());
-        self.rule_form = Some(RuleForm { column: None, values: Vec::new(), custom: Vec::new(), color, error: None });
+        self.model.query.rule_form = Some(RuleForm { column: None, values: Vec::new(), custom: Vec::new(), color, error: None });
         cx.notify();
     }
 
     pub fn cancel_rule_form(&mut self, cx: &mut Context<Self>) {
-        self.rule_form = None;
+        self.model.query.rule_form = None;
         cx.notify();
     }
 
     pub fn rule_form_pick_column(&mut self, key: &str, cx: &mut Context<Self>) {
-        if let Some(form) = &mut self.rule_form {
+        if let Some(form) = &mut self.model.query.rule_form {
             form.column = Some(key.to_string());
             form.values.clear();
             form.custom.clear();
@@ -331,7 +331,7 @@ impl AppView {
     }
 
     pub fn rule_form_toggle_value(&mut self, value: &str, cx: &mut Context<Self>) {
-        if let Some(form) = &mut self.rule_form {
+        if let Some(form) = &mut self.model.query.rule_form {
             match form.values.iter().position(|v| v == value) {
                 Some(pos) => {
                     form.values.remove(pos);
@@ -346,7 +346,7 @@ impl AppView {
     /// Add a Custom Value to the form. Blank or repeated text is ignored.
     pub fn rule_form_add_custom(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
         let text = text.trim();
-        let Some(form) = &mut self.rule_form else { return false };
+        let Some(form) = &mut self.model.query.rule_form else { return false };
         if text.is_empty() || form.custom.iter().any(|c| c == text) {
             return false;
         }
@@ -357,14 +357,14 @@ impl AppView {
     }
 
     pub fn rule_form_remove_custom(&mut self, text: &str, cx: &mut Context<Self>) {
-        if let Some(form) = &mut self.rule_form {
+        if let Some(form) = &mut self.model.query.rule_form {
             form.custom.retain(|c| c != text);
         }
         cx.notify();
     }
 
     pub fn rule_form_set_color(&mut self, color: HighlightColor, cx: &mut Context<Self>) {
-        if let Some(form) = &mut self.rule_form {
+        if let Some(form) = &mut self.model.query.rule_form {
             form.color = color;
         }
         cx.notify();
@@ -372,18 +372,18 @@ impl AppView {
 
     /// Make the rule: it goes at the end of the list.
     pub fn rule_form_submit(&mut self, cx: &mut Context<Self>) {
-        let Some(form) = self.rule_form.clone() else { return };
+        let Some(form) = self.model.query.rule_form.clone() else { return };
         let Some(column) = form.column.clone() else {
-            if let Some(f) = &mut self.rule_form {
+            if let Some(f) = &mut self.model.query.rule_form {
                 f.error = Some("Choose a column");
             }
             cx.notify();
             return;
         };
         match self.add_highlight_rule(&column, &form.values, &form.custom, form.color.clone(), cx) {
-            Ok(()) => self.rule_form = None,
+            Ok(()) => self.model.query.rule_form = None,
             Err(e) => {
-                if let Some(f) = &mut self.rule_form {
+                if let Some(f) = &mut self.model.query.rule_form {
                     f.error = Some(match e {
                         RuleError::TimestampColumn => "Timestamp cannot be highlighted",
                         RuleError::MessageNeedsCustomValue => "Message takes added values only",

@@ -29,7 +29,7 @@ fn select(h: &mut common::Harness, row: usize, text: &str) {
     h.view.update(&mut h.cx, |app, cx| {
         let line = app.rows_snapshot()[row].raw_line.to_string();
         let start = line.find(text).expect("text on the row");
-        app.text_selection = Some(TextSelection::new(TextPos::new(row, start), TextPos::new(row, start + text.len())));
+        app.model.view.text_selection = Some(TextSelection::new(TextPos::new(row, start), TextPos::new(row, start + text.len())));
         app.open_mark_bar(point(px(10.0), px(10.0)), cx);
     });
 }
@@ -40,7 +40,7 @@ fn highlights(h: &common::Harness) -> Vec<(String, HighlightColor)> {
 
 fn markers(h: &common::Harness) -> usize {
     h.view.read_with(&h.cx, |app, _| {
-        app.workspace_state.active_project().unwrap().log_spaces.last().unwrap().files[0].markers.len()
+        app.model.workspace.workspace_state.active_project().unwrap().log_spaces.last().unwrap().files[0].markers.len()
     })
 }
 
@@ -57,7 +57,7 @@ fn the_bar_opens_on_this_line_only_and_paints_a_marker(cx: &mut TestAppContext) 
     let mut h = common::open_app_with_lines(cx, &lines());
     select(&mut h, 0, "conn-7f3a");
     let (scope, everywhere) = h.view.read_with(&h.cx, |app, _| {
-        (app.color_bar.as_ref().unwrap().scope, app.bar_everywhere_text())
+        (app.model.query.color_bar.as_ref().unwrap().scope, app.bar_everywhere_text())
     });
     assert_eq!(scope, MarkScope::Line);
     assert_eq!(everywhere.as_deref(), Some("conn-7f3a"));
@@ -85,7 +85,7 @@ fn everywhere_makes_one_text_highlight_and_no_marker(cx: &mut TestAppContext) {
     });
     // The next bar opens on "This line only" again.
     select(&mut h, 1, "conn-91bc");
-    assert_eq!(h.view.read_with(&h.cx, |app, _| app.color_bar.as_ref().unwrap().scope), MarkScope::Line);
+    assert_eq!(h.view.read_with(&h.cx, |app, _| app.model.query.color_bar.as_ref().unwrap().scope), MarkScope::Line);
 }
 
 #[gpui::test]
@@ -108,7 +108,7 @@ fn alt_click_highlights_everywhere_whatever_the_scope(cx: &mut TestAppContext) {
 fn a_selection_over_two_lines_offers_no_everywhere(cx: &mut TestAppContext) {
     let mut h = common::open_app_with_lines(cx, &lines());
     h.view.update(&mut h.cx, |app, cx| {
-        app.text_selection = Some(TextSelection::new(TextPos::new(0, 25), TextPos::new(1, 10)));
+        app.model.view.text_selection = Some(TextSelection::new(TextPos::new(0, 25), TextPos::new(1, 10)));
         app.open_mark_bar(point(px(10.0), px(10.0)), cx);
     });
     assert_eq!(h.view.read_with(&h.cx, |app, _| app.bar_everywhere_text()), None);
@@ -126,7 +126,7 @@ fn the_bar_counts_the_lines_holding_the_text(cx: &mut TestAppContext) {
         h.cx.simulate_resize(gpui::size(px(1200.0), px(800.0)));
         h.cx.run_until_parked();
     }
-    let count = h.view.read_with(&h.cx, |app, _| app.color_bar.as_ref().and_then(|b| b.count));
+    let count = h.view.read_with(&h.cx, |app, _| app.model.query.color_bar.as_ref().and_then(|b| b.count));
     assert_eq!(count, Some(3));
 }
 
@@ -148,7 +148,7 @@ fn recolor_and_remove_a_text_highlight_apart_from_the_marker_on_it(cx: &mut Test
     // Change highlight color, from the bar the menu opens.
     h.view.update(&mut h.cx, |app, cx| {
         app.open_text_highlight_bar("conn-7f3a".to_string(), point(px(10.0), px(10.0)), cx);
-        assert!(matches!(app.color_bar.as_ref().map(|b| &b.target), Some(ColorTarget::RecolorTextHighlight { .. })));
+        assert!(matches!(app.model.query.color_bar.as_ref().map(|b| &b.target), Some(ColorTarget::RecolorTextHighlight { .. })));
         app.apply_bar_color(color(Hue::Red), false, cx);
     });
     assert_eq!(highlights(&h), [("conn-7f3a".to_string(), color(Hue::Red))]);
@@ -181,8 +181,8 @@ fn value_colors_go_to_identifier_columns_and_turn_off_app_wide(cx: &mut TestAppC
     let mut h = common::open_app_with_lines(cx, &lines);
     draw(&mut h);
     let (fields, laid_out) = h.view.read_with(&h.cx, |app, _| {
-        let vc = app.value_colors.clone().expect("on by default");
-        (vc.fields.clone(), app.column_layout.fields.clone())
+        let vc = app.model.query.value_colors.clone().expect("on by default");
+        (vc.fields.clone(), app.model.settings.column_layout.fields.clone())
     });
     let key = |k: &str| log_gpui::model::FieldKey::new(k);
     assert!(laid_out.contains(&key("thread")), "JSON fields are laid out: {laid_out:?}");
@@ -193,7 +193,7 @@ fn value_colors_go_to_identifier_columns_and_turn_off_app_wide(cx: &mut TestAppC
 
     h.view.update(&mut h.cx, |app, cx| app.set_show_value_colors(false, cx));
     draw(&mut h);
-    assert!(h.view.read_with(&h.cx, |app, _| app.value_colors.is_none()));
+    assert!(h.view.read_with(&h.cx, |app, _| app.model.query.value_colors.is_none()));
 }
 
 #[gpui::test]
@@ -202,8 +202,8 @@ fn text_highlights_are_ready_to_paint_and_keep_value_colors_away(cx: &mut TestAp
     h.view.update(&mut h.cx, |app, cx| app.add_text_highlight("conn-7f3a", color(Hue::Purple), cx));
     draw(&mut h);
     h.view.read_with(&h.cx, |app, _| {
-        assert_eq!(app.th_matcher.ranges("x CONN-7F3A y").len(), 1);
-        let avoid = &app.value_colors.as_ref().unwrap().avoid;
+        assert_eq!(app.model.query.th_matcher.ranges("x CONN-7F3A y").len(), 1);
+        let avoid = &app.model.query.value_colors.as_ref().unwrap().avoid;
         assert_eq!(avoid.len(), 1, "the Text Highlight's hue is kept away from");
     });
 }

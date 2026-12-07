@@ -14,7 +14,7 @@ use std::path::PathBuf;
 impl AppView {
     /// The folder of Remote Caches, next to the Remote Copies.
     pub(crate) fn remote_cache_root(&self) -> PathBuf {
-        let base = self.remote.picker_state_path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+        let base = self.model.sources.remote.picker_state_path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
         cache::root_in(&base)
     }
 
@@ -26,7 +26,7 @@ impl AppView {
     /// The cache folder of the Remote File or Remote Command `file_id`:
     /// `None` for a local file.
     fn remote_cache_dir(&self, file_id: &str) -> Option<(PathBuf, String, CacheTarget)> {
-        let file = self.workspace_state.projects.iter().flat_map(|p| p.log_spaces.iter()).find_map(|s| s.file(file_id))?;
+        let file = self.model.workspace.workspace_state.projects.iter().flat_map(|p| p.log_spaces.iter()).find_map(|s| s.file(file_id))?;
         let (server_id, target) = cache_key(file_id, file.remote.as_ref()?);
         Some((cache::dir_for(&self.remote_cache_root(), &server_id, &target), server_id, target))
     }
@@ -38,7 +38,7 @@ impl AppView {
     /// Lines a segment of a Remote File's cache takes: a tenth of the Live
     /// Window, so the window's cut drops whole segments most of the time.
     fn cache_segment_lines(&self) -> usize {
-        (self.live.window / 10).max(1_000)
+        (self.model.sources.live.window / 10).max(1_000)
     }
 
     /// The Remote File or Remote Command `file_id` read through its Remote
@@ -51,7 +51,7 @@ impl AppView {
         let not_remote = || std::io::Error::new(std::io::ErrorKind::NotFound, "not a remote file");
         let (dir, server_id, target) = self.remote_cache_dir(file_id).ok_or_else(not_remote)?;
         let file = self
-            .workspace_state
+            .model.workspace.workspace_state
             .projects
             .iter()
             .flat_map(|p| p.log_spaces.iter())
@@ -59,17 +59,17 @@ impl AppView {
             .cloned()
             .ok_or_else(not_remote)?;
         let (_, options) = self.index_options_for(&file);
-        let budget = self.live.handle_budget.clone();
+        let budget = self.model.sources.live.handle_budget.clone();
         let lines = self.cache_segment_lines();
         let cache = RemoteCache::open(&dir, &server_id, target.clone(), lines)?;
         let restored = if is_command {
             CachedFile::restore_command(name, cache, options.clone(), budget.clone())?.map(|(cached, previous)| {
-                self.live.previous_run.insert(file_id.to_string(), previous);
+                self.model.sources.live.previous_run.insert(file_id.to_string(), previous);
                 cached
             })
         } else {
             CachedFile::restore(name, cache, options.clone(), budget.clone())?.map(|(cached, from)| {
-                self.live.resume_from.insert(file_id.to_string(), from);
+                self.model.sources.live.resume_from.insert(file_id.to_string(), from);
                 cached
             })
         };
@@ -96,31 +96,31 @@ impl AppView {
             }
         };
         let parsed = cached_parsed(&cached);
-        self.live.cached.insert(file_id.to_string(), cached);
+        self.model.sources.live.cached.insert(file_id.to_string(), cached);
         Ok(parsed)
     }
 
     /// The Remote File's lines as the view reads them now.
     pub(crate) fn refresh_cached_parsed(&mut self, file_id: &str) {
-        let Some(cached) = self.live.cached.get(file_id) else { return };
+        let Some(cached) = self.model.sources.live.cached.get(file_id) else { return };
         let parsed = cached_parsed(cached);
-        let format_id = self.parsed_files.get(file_id).and_then(|p| p.format_id.clone());
-        self.parsed_files.insert(file_id.to_string(), ParsedFile { format_id, ..parsed });
+        let format_id = self.model.workspace.parsed_files.get(file_id).and_then(|p| p.format_id.clone());
+        self.model.workspace.parsed_files.insert(file_id.to_string(), ParsedFile { format_id, ..parsed });
     }
 
     /// The tab of the Remote File is left: its cache ends at its last
     /// Checkpoint, for next time.
     pub(crate) fn close_cached(&mut self, file_id: &str) {
-        self.live.cache_failed.remove(file_id);
-        let Some(cached) = self.live.cached.remove(file_id) else { return };
+        self.model.sources.live.cache_failed.remove(file_id);
+        let Some(cached) = self.model.sources.live.cached.remove(file_id) else { return };
         let closed = if cached.is_command() { cached.close_command(&super::live::now_label()) } else { cached.close() };
         if let Err(e) = closed {
-            self.notice = Some(format!("Could not keep the lines of {file_id}: {e}"));
+            self.model.workspace.notice = Some(format!("Could not keep the lines of {file_id}: {e}"));
         }
     }
 
     pub(crate) fn close_all_cached(&mut self) {
-        let ids: Vec<String> = self.live.cached.keys().cloned().collect();
+        let ids: Vec<String> = self.model.sources.live.cached.keys().cloned().collect();
         for id in ids {
             self.close_cached(&id);
         }
@@ -162,7 +162,7 @@ impl AppView {
         use crate::workspace::working_set::TabTarget;
         let root = self.remote_cache_root();
         let mut dirs = std::collections::HashSet::new();
-        for project in &self.workspace_state.projects {
+        for project in &self.model.workspace.workspace_state.projects {
             for tab in project.working_set.tabs() {
                 let (space_id, only) = match &tab.target {
                     TabTarget::LogSpace { space_id } => (space_id, None),
@@ -187,7 +187,7 @@ impl AppView {
     pub(crate) fn drop_unused_remote_caches(&mut self) {
         let keep = self.remote_cache_dirs_in_use();
         let stale: Vec<String> = self
-            .live
+            .model.sources.live
             .cached
             .iter()
             .filter(|(id, c)| {
@@ -197,8 +197,8 @@ impl AppView {
             .map(|(id, _)| id.clone())
             .collect();
         for id in stale {
-            self.live.cached.remove(&id);
-            self.live.cache_failed.remove(&id);
+            self.model.sources.live.cached.remove(&id);
+            self.model.sources.live.cache_failed.remove(&id);
         }
         cache::sweep(&self.remote_cache_root(), &keep);
     }
@@ -208,7 +208,7 @@ impl AppView {
     pub fn servers_in_open_tabs(&self) -> std::collections::HashSet<String> {
         use crate::workspace::working_set::TabTarget;
         let mut servers = std::collections::HashSet::new();
-        for project in &self.workspace_state.projects {
+        for project in &self.model.workspace.workspace_state.projects {
             for tab in project.working_set.tabs() {
                 let (space_id, only) = match &tab.target {
                     TabTarget::LogSpace { space_id } => (space_id, None),
@@ -233,21 +233,21 @@ impl AppView {
     /// Server an Open in full is reading from, or one a Remote dialog may be
     /// browsing, keeps its connection. Switching tabs keeps every one.
     pub(crate) fn release_servers_without_open_tabs(&mut self) {
-        let Some(hub) = self.remote.hub.clone() else { return };
-        if self.remote.picker.is_some() || self.remote.download.is_some() || self.remote.download_options.is_some() {
+        let Some(hub) = self.model.sources.remote.hub.clone() else { return };
+        if self.model.sources.remote.picker.is_some() || self.model.sources.remote.download.is_some() || self.model.sources.remote.download_options.is_some() {
             return;
         }
         let mut used = self.servers_in_open_tabs();
-        used.extend(self.live.copy_reads.values().map(|r| r.server_id.clone()));
+        used.extend(self.model.sources.live.copy_reads.values().map(|r| r.server_id.clone()));
         // A Server reached through Jump Hosts keeps them connected too.
         let hops: Vec<String> = used
             .iter()
-            .filter_map(|id| self.remote.servers.chain(id).ok())
+            .filter_map(|id| self.model.sources.remote.servers.chain(id).ok())
             .flatten()
             .map(|s| s.id.clone())
             .collect();
         used.extend(hops);
-        for server in &self.remote.servers.servers {
+        for server in &self.model.sources.remote.servers.servers {
             if used.contains(&server.id) {
                 continue;
             }
@@ -259,8 +259,8 @@ impl AppView {
     /// Every Remote Cache goes: the app quits, or opens (what an app that
     /// stopped short left behind). A cache another app window uses stays.
     pub(crate) fn remove_all_remote_caches(&mut self) {
-        self.live.cached.clear();
-        self.live.cache_failed.clear();
+        self.model.sources.live.cached.clear();
+        self.model.sources.live.cache_failed.clear();
         cache::sweep(&self.remote_cache_root(), &Default::default());
     }
 }

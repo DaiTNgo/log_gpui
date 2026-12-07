@@ -56,7 +56,7 @@ fn open_form(cx: &mut TestAppContext) -> Harness {
 
 fn type_into(h: &mut Harness, field: ServerField, text: &str) {
     h.view.update_in(&mut h.cx, |app, window, cx| {
-        let form = app.server_dialog.as_ref().unwrap().form.as_ref().unwrap();
+        let form = app.model.sources.server_dialog.as_ref().unwrap().form.as_ref().unwrap();
         let fields = form.fields.as_ref().unwrap();
         let input = match field {
             ServerField::Name => fields.name.clone(),
@@ -98,7 +98,7 @@ fn save_flags_every_invalid_field_and_saves_nothing(cx: &mut TestAppContext) {
         visible(&mut h),
         vec![ServerField::Name, ServerField::Host, ServerField::Port, ServerField::User]
     );
-    let saved = h.view.read_with(&h.cx, |app, _| app.remote.servers.servers.len());
+    let saved = h.view.read_with(&h.cx, |app, _| app.model.sources.remote.servers.servers.len());
     assert_eq!(saved, 0);
 }
 
@@ -120,9 +120,9 @@ fn a_valid_form_saves_with_its_port(cx: &mut TestAppContext) {
     type_into(&mut h, ServerField::User, "deploy");
     h.view.update(&mut h.cx, |app, cx| app.save_server_form(cx));
     h.view.read_with(&h.cx, |app, _| {
-        assert_eq!(app.remote.servers.servers.len(), 1);
-        assert_eq!(app.remote.servers.servers[0].port, 2222);
+        assert_eq!(app.model.sources.remote.servers.servers.len(), 1);
+        assert_eq!(app.model.sources.remote.servers.servers[0].port, 2222);
         // The form closed.
-        assert!(app.server_dialog.as_ref().unwrap().form.is_none());
+        assert!(app.model.sources.server_dialog.as_ref().unwrap().form.is_none());
     });
 }

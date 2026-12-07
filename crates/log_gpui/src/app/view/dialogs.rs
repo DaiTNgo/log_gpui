@@ -45,10 +45,10 @@ impl AppView {
     /// New Log Space: name field, drop zone with Browse, the chosen files,
     /// Create and Cancel. The Create label says what will be made.
     pub(super) fn render_new_space_dialog(&mut self, cx: &mut gpui::Context<Self>) -> gpui::AnyElement {
-        let Some(dialog) = self.new_space.as_ref() else {
+        let Some(dialog) = self.model.workspace.new_space.as_ref() else {
             return div().into_any_element();
         };
-        let Some(project) = self.workspace_state.active_project() else {
+        let Some(project) = self.model.workspace.workspace_state.active_project() else {
             return div().into_any_element();
         };
         let theme = cx.theme();
@@ -60,23 +60,23 @@ impl AppView {
         let name_message = dialog.form.name_message(project);
         // Files first, then Live Globs, as `(server, path or glob, Starting Time)`.
         let mut remote_files: Vec<(String, String, Option<String>)> = self
-            .remote
+            .model.sources.remote
             .new_space_files
             .iter()
             .map(|(server_id, server, path)| {
-                let start = self.remote.new_space_starts.get(&(server_id.clone(), path.clone())).cloned();
+                let start = self.model.sources.remote.new_space_starts.get(&(server_id.clone(), path.clone())).cloned();
                 (server.clone(), path.clone(), start)
             })
             .collect();
         remote_files.extend(
-            self.remote
+            self.model.sources.remote
                 .new_space_globs
                 .iter()
                 .map(|(_, server, dir, pattern)| (server.clone(), crate::remote::browse::join(dir, pattern), None)),
         );
-        let remote_file_count = self.remote.new_space_files.len();
+        let remote_file_count = self.model.sources.remote.new_space_files.len();
         let start_edit = dialog.start_edit.as_ref().map(|e| (e.label.clone(), e.input.clone(), e.error()));
-        let remote_commands = self.remote.new_space_commands.clone();
+        let remote_commands = self.model.sources.remote.new_space_commands.clone();
         let remote_count = remote_files.len() + remote_commands.len();
         let live_counts = self.new_space_live_counts();
         let can_create = dialog.form.can_create(kind, live_counts.total(), project);
@@ -521,7 +521,7 @@ impl AppView {
 
     /// Confirmation before deleting a Log Space or a scratch file.
     pub(super) fn render_confirm(&mut self, cx: &mut gpui::Context<Self>) -> gpui::AnyElement {
-        let Some(action) = self.confirm.clone() else {
+        let Some(action) = self.model.workspace.confirm.clone() else {
             return div().into_any_element();
         };
         let (title, detail): (String, String) = match &action {
@@ -544,7 +544,7 @@ impl AppView {
                 )
             }
             ConfirmAction::DeleteServer { server_id } => {
-                let name = self.remote.servers.get(server_id).map(|s| s.name.clone()).unwrap_or_default();
+                let name = self.model.sources.remote.servers.get(server_id).map(|s| s.name.clone()).unwrap_or_default();
                 (
                     format!("Delete Server \u{201c}{name}\u{201d}?"),
                     "Its settings and remembered password are removed. Files on it are not touched.".into(),
@@ -552,7 +552,7 @@ impl AppView {
             }
             ConfirmAction::RemoveProject { project_id } => {
                 let name = self
-                    .workspace_state
+                    .model.workspace.workspace_state
                     .projects
                     .iter()
                     .find(|p| p.id == *project_id)
@@ -572,8 +572,8 @@ impl AppView {
                 (format!("Delete “{name}”?"), "The scratch file will be deleted.".into())
             }
             ConfirmAction::DeleteLogFormat { format_id } => {
-                let name = self.formats.store.get(format_id).map(|f| f.name.clone()).unwrap_or_default();
-                let several = self.workspace_state.projects.len() > 1;
+                let name = self.model.settings.formats.store.get(format_id).map(|f| f.name.clone()).unwrap_or_default();
+                let several = self.model.workspace.workspace_state.projects.len() > 1;
                 let places: Vec<String> = self
                     .log_format_uses(format_id)
                     .into_iter()
@@ -627,7 +627,7 @@ impl AppView {
 
     /// A light message above the status bar.
     pub(super) fn render_notice(&mut self, cx: &mut gpui::Context<Self>) -> gpui::AnyElement {
-        let Some(message) = self.notice.clone() else {
+        let Some(message) = self.model.workspace.notice.clone() else {
             return div().into_any_element();
         };
         let theme = cx.theme();

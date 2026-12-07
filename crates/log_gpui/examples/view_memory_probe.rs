@@ -87,7 +87,7 @@ fn run(view: &str, n: usize) {
     h.cx.run_until_parked();
     if view == "file" {
         let (space, file) = h.view.read_with(&h.cx, |app, _| {
-            let project = app.workspace_state.active_project().unwrap();
+            let project = app.model.workspace.workspace_state.active_project().unwrap();
             let space = project.working_set.active_tab().unwrap().target.space_id().unwrap().to_string();
             let file = project.log_space(&space).unwrap().files[0].file_id.clone();
             (space, file)
@@ -106,14 +106,14 @@ fn run(view: &str, n: usize) {
     if view == "space3" {
         // The time a Filter on Level takes over every row (the mark for
         // "Filter slower" in design.md).
-        h.view.update(&mut h.cx, |app, _| app.filter_state.toggle_value("level", "error"));
+        h.view.update(&mut h.cx, |app, _| app.model.query.filter_state.toggle_value("level", "error"));
         let (took, passing) = h.view.read_with(&h.cx, |app, _| {
             let t = Instant::now();
-            let pass = app.filter_state.evaluate(&app.index(), &app.rows());
+            let pass = app.model.query.filter_state.evaluate(&app.index(), &app.rows());
             (t.elapsed(), pass.len())
         });
         println!("   Filter Level = ERROR over every row: {took:.2?} ({passing} rows pass)");
-        h.view.update(&mut h.cx, |app, _| app.filter_state.toggle_value("level", "error"));
+        h.view.update(&mut h.cx, |app, _| app.model.query.filter_state.toggle_value("level", "error"));
     }
 
     println!("   freed by taking each part out:");
@@ -126,13 +126,13 @@ fn run(view: &str, n: usize) {
             println!("     {:<18} {:>7.1} MB  {:>5.1} B/line", $name, freed, freed * 1e6 / lines as f64);
         }};
     }
-    part!("filter_pass", |app, _| std::mem::take(&mut app.filter_pass));
-    part!("focus_rows", |app, _| std::mem::take(&mut app.focus_rows));
-    part!("highlight_paints", |app, _| std::mem::take(&mut app.highlight_paints));
-    part!("histogram", |app, _| std::mem::take(&mut app.histogram));
-    part!("filter_index", |app, _| std::mem::take(&mut app.filter_index));
-    part!("view", |app, _| std::mem::take(&mut app.view));
-    part!("parsed_files", |app, _| std::mem::take(&mut app.parsed_files));
+    part!("filter_pass", |app, _| std::mem::take(&mut app.model.query.filter_pass));
+    part!("focus_rows", |app, _| std::mem::take(&mut app.model.focus.focus_rows));
+    part!("highlight_paints", |app, _| std::mem::take(&mut app.model.query.highlight_paints));
+    part!("histogram", |app, _| std::mem::take(&mut app.model.histogram.histogram));
+    part!("filter_index", |app, _| std::mem::take(&mut app.model.query.filter_index));
+    part!("view", |app, _| std::mem::take(&mut app.model.workspace.view));
+    part!("parsed_files", |app, _| std::mem::take(&mut app.model.workspace.parsed_files));
     println!("     {:<18} {:>7.1} MB", "left", in_use_mb() - base);
 }
 

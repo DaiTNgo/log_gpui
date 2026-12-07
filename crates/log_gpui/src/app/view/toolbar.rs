@@ -14,11 +14,11 @@ use gpui_kit::assets::IconName;
 impl AppView {
     /// Editor toolbar: search field and the view switch.
     pub(super) fn render_editor_toolbar(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let raw_mode = self.view_mode == ViewMode::Raw;
+        let raw_mode = self.model.view.view_mode == ViewMode::Raw;
         let is_log = self.active_tab_is_log_file();
         // Collapse or expand every File Section, when the Raw View has several.
         let fold_all = (is_log && raw_mode && self.raw_sections().len() > 1).then(|| self.all_sections_collapsed());
-        let parse_error = self.focus.search().parse_error.as_ref().map(|e| {
+        let parse_error = self.model.focus.focus.search().parse_error.as_ref().map(|e| {
             let msg = e.message();
             if msg.chars().count() > 48 {
                 format!("! {}", msg.chars().take(48).collect::<String>())
@@ -96,7 +96,7 @@ impl AppView {
                                 this.child(self.render_search_history_button(cx))
                             })
                             .when(
-                                self.focus.search().is_open && !self.focus.search().query.is_empty(),
+                                self.model.focus.focus.search().is_open && !self.model.focus.focus.search().query.is_empty(),
                                 |this| {
                                     this.child(
                                         Button::new("search-clear")
@@ -109,7 +109,7 @@ impl AppView {
                                                 });
                                                 // set_value does not emit a Change event, so
                                                 // the query is cleared here.
-                                                this.focus.search_mut().query.clear();
+                                                this.model.focus.focus.search_mut().query.clear();
                                                 this.run_search(cx);
                                                 this.search_input
                                                     .update(cx, |state, cx| state.focus(window, cx));
@@ -174,7 +174,7 @@ impl AppView {
             // What shows around the list: the Time Histogram above it, the
             // minimap beside it. Remembered for every view.
             .when(is_log && !raw_mode, |this| {
-                let (histogram, minimap) = (self.workspace_state.show_histogram, self.show_minimap);
+                let (histogram, minimap) = (self.model.workspace.workspace_state.show_histogram, self.model.settings.show_minimap);
                 this.child(
                     h_flex()
                         .gap_0p5()

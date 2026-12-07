@@ -17,7 +17,7 @@ fn lines(n: usize) -> Vec<String> {
 }
 
 fn indexed(h: &common::Harness) -> std::sync::Arc<log_gpui::index::file::IndexedFile> {
-    h.view.read_with(&h.cx, |app, _| app.parsed_files.values().next().unwrap().indexed.clone().unwrap())
+    h.view.read_with(&h.cx, |app, _| app.model.workspace.parsed_files.values().next().unwrap().indexed.clone().unwrap())
 }
 
 #[gpui::test]
@@ -27,7 +27,7 @@ fn a_refresh_finds_the_longest_row_without_reading_lines(cx: &mut TestAppContext
     file.forget_cached();
     h.view.update(&mut h.cx, |app, cx| app.apply_filters_and_refresh(cx));
     assert_eq!(file.cached(), 0, "no line was read");
-    h.view.read_with(&h.cx, |app, _| assert_eq!(app.longest_row, 1234));
+    h.view.read_with(&h.cx, |app, _| assert_eq!(app.model.view.longest_row, 1234));
 }
 
 #[gpui::test]
@@ -36,7 +36,7 @@ fn the_focus_pane_lists_the_passing_rows_without_reading_them(cx: &mut TestAppCo
     let file = indexed(&h);
     file.forget_cached();
     h.view.read_with(&h.cx, |app, _| {
-        let pass: Vec<usize> = (0..app.view.len()).step_by(3).collect();
+        let pass: Vec<usize> = (0..app.model.workspace.view.len()).step_by(3).collect();
         let rows = log_gpui::focus::compute_focus_rows(&app.rows(), &pass.clone().into(), true, None);
         assert_eq!(rows.len(), pass.len());
     });

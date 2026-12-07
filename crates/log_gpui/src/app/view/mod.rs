@@ -12,6 +12,8 @@ mod filter_panel;
 mod full_dialog;
 mod focus_pane;
 mod highlights_panel;
+mod live_rows;
+mod live_status;
 mod raw_view;
 mod remote_dialogs;
 mod server_list;
@@ -65,43 +67,43 @@ impl Render for AppView {
         // 5. Center: Raw View, Parsed View (the Log Canvas) or an empty state.
         let has_files = self.active_space().is_some_and(|s| !s.files.is_empty());
         let colors = self.canvas_colors(cx);
-        let parsed = self.active_tab_is_log_file() && has_files && self.view_mode == ViewMode::Parsed;
+        let parsed = self.active_tab_is_log_file() && has_files && self.model.view.view_mode == ViewMode::Parsed;
         let log_canvas = if self.empty_canvas().is_some() {
             self.render_empty_state(cx)
-        } else if self.view_mode == ViewMode::Raw {
+        } else if self.model.view.view_mode == ViewMode::Raw {
             self.render_raw_view(window, cx)
         } else {
             LogCanvas::render(CanvasViewState {
                 view: cx.entity().clone(),
-                rows: self.view.len(),
-                longest_row: self.longest_row,
-                selected_row_pos: self.selected_row_pos,
+                rows: self.model.workspace.view.len(),
+                longest_row: self.model.view.longest_row,
+                selected_row_pos: self.model.view.selected_row_pos,
                 // Dropped once over, so a row scrolled back into sight does not flash again.
                 row_flash: self
-                    .row_flash
+                    .model.view.row_flash
                     .filter(|(_, _, at)| at.elapsed() < crate::ui::canvas::ROW_FLASH)
                     .map(|(pos, n, _)| (pos, n)),
                 density: self.text_scale(),
-                show_minimap: self.show_minimap,
+                show_minimap: self.model.settings.show_minimap,
                 phrase_colors: self.phrase_colors(),
-                column_layout: &self.column_layout,
-                search_state: self.focus.search(),
+                column_layout: &self.model.settings.column_layout,
+                search_state: self.model.focus.focus.search(),
                 bounds_sink: self.canvas_bounds.clone(),
                 paints: self.paints_preview(),
                 marker_preview: self.marker_preview(),
-                selection: self.text_selection,
+                selection: self.model.view.text_selection,
                 colors,
                 scroll_handle: &self.scroll_handle,
                 coverage: self
-                    .column_layout
+                    .model.settings.column_layout
                     .fields
                     .iter()
-                    .map(|k| (*k, self.filter_index.read(&self.view.rows).coverage(k.as_str())))
+                    .map(|k| (*k, self.model.query.filter_index.read(&self.model.workspace.view.rows).coverage(k.as_str())))
                     .collect(),
-                reading_fields: !self.loads.is_empty(),
+                reading_fields: !self.model.workspace.loads.is_empty(),
                 source_tints: Arc::new(self.source_tints(colors.dark)),
                 text_highlights: self.text_highlights_preview(),
-                value_colors: self.value_colors.clone(),
+                value_colors: self.model.query.value_colors.clone(),
             })
         };
 
@@ -119,9 +121,9 @@ impl Render for AppView {
 
         let status_bar = self.render_status_bar(cx);
 
-        let keymap = self.keymap.clone();
+        let keymap = self.model.settings.keymap.clone();
         let command_palette = CommandPalette::render(
-            self.is_palette_open,
+            self.model.settings.is_palette_open,
             move |c| keymap.shortcuts(c).first().map(crate::app::shortcut_label).unwrap_or_default(),
             cx,
         );
@@ -142,22 +144,22 @@ impl Render for AppView {
         let notice = self.render_notice(cx);
 
         let project_switcher = ProjectSwitcher::render(
-            self.project_switcher_open,
-            &self.workspace_state.projects,
-            self.workspace_state.active_project_id.as_deref(),
-            self.project_switcher_index,
-            self.project_renaming.as_deref(),
-            &self.project_rename_buffer,
+            self.model.workspace.project_switcher_open,
+            &self.model.workspace.workspace_state.projects,
+            self.model.workspace.workspace_state.active_project_id.as_deref(),
+            self.model.workspace.project_switcher_index,
+            self.model.workspace.project_renaming.as_deref(),
+            &self.model.workspace.project_rename_buffer,
             cx,
         );
 
         // Sidebar
         let sidebar_view = SidebarView::render(
-            &self.sidebar_state,
-            &self.workspace_state,
-            self.renaming.as_ref(),
-            &self.expanded_spaces,
-            &self.no_timestamp_files,
+            &self.model.workspace.sidebar_state,
+            &self.model.workspace.workspace_state,
+            self.model.workspace.renaming.as_ref(),
+            &self.model.workspace.expanded_spaces,
+            &self.model.workspace.no_timestamp_files,
             &self.sidebar_globs(),
             cx,
         );
@@ -167,21 +169,21 @@ impl Render for AppView {
         // Right context sidebar (Filter / Highlights / Inspector): only for a
         // focused log file tab, built from that file's own state.
         let inspector_text = self.inspector_lines().map(|lines| lines.join("\n"));
-        if inspector_text != self.inspector_text {
+        if inspector_text != self.model.focus.inspector_text {
             let text = inspector_text.clone().unwrap_or_default();
             self.inspector_editor
                 .update(cx, |state, cx| state.set_value(text, window, cx));
-            self.inspector_text = inspector_text;
+            self.model.focus.inspector_text = inspector_text;
         }
         let context_sidebar = self
-            .context_sidebar
+            .model.focus.context_sidebar
             // The Raw View keeps the Inspector alone; Filter and Highlights are for parsed rows.
             .is_shown(self.active_tab_is_log_file())
             .then(|| {
                 let sections = self.context_sections(cx);
                 ContextSidebar::render(
-                    &self.context_sidebar,
-                    &self.workspace_state.context_layout,
+                    &self.model.focus.context_sidebar,
+                    &self.model.workspace.workspace_state.context_layout,
                     self.context_body_bounds.clone(),
                     window,
                     viewport_height - pane_taken,
@@ -292,7 +294,7 @@ impl AppView {
             text_selection: self.selection_fill(cx.theme().selection, cx),
             dark: cx.theme().is_dark(),
             syntax: self
-                .workspace_state
+                .model.workspace.workspace_state
                 .show_syntax_color
                 .then(|| crate::ui::canvas::SyntaxPalette::new(cx.theme().is_dark())),
         }

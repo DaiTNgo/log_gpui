@@ -13,12 +13,12 @@ fn lines(n: usize) -> Vec<String> {
 #[gpui::test]
 fn rows_not_read_yet_are_read_after_the_frame_and_drawn(cx: &mut TestAppContext) {
     let mut h = common::open_app_with_lines(cx, &lines(2000));
-    let file = h.view.read_with(&h.cx, |app, _| app.parsed_files.values().next().unwrap().indexed.clone().unwrap());
+    let file = h.view.read_with(&h.cx, |app, _| app.model.workspace.parsed_files.values().next().unwrap().indexed.clone().unwrap());
     file.forget_cached();
-    let before = h.view.read_with(&h.cx, |app, _| app.blocks_read_soon);
+    let before = h.view.read_with(&h.cx, |app, _| app.model.workspace.blocks_read_soon);
     h.cx.update(|window, _| window.refresh());
     h.cx.run_until_parked();
-    h.view.read_with(&h.cx, |app, _| assert!(app.blocks_read_soon > before, "the rows on screen were asked for"));
+    h.view.read_with(&h.cx, |app, _| assert!(app.model.workspace.blocks_read_soon > before, "the rows on screen were asked for"));
     assert!(file.cached_entry(0).is_some(), "the first rows were read");
     assert!(file.cached_entry(1500).is_none(), "rows off screen were not");
     assert!(h.cx.debug_bounds("row-placeholder").is_none(), "drawn again with their lines");

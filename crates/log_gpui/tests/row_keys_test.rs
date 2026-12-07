@@ -33,7 +33,7 @@ fn press(h: &mut Harness, keys: &str) {
 }
 
 fn selected(h: &Harness) -> Option<usize> {
-    h.view.read_with(&h.cx, |app, _| app.selected_row_pos)
+    h.view.read_with(&h.cx, |app, _| app.model.view.selected_row_pos)
 }
 
 #[gpui::test]
@@ -62,7 +62,7 @@ fn end_turns_follow_back_on(cx: &mut TestAppContext) {
     let mut h = common::open_app_with_live_lines(cx, &common::sample_lines(50));
     h.view.update(&mut h.cx, |app, cx| app.set_follow(false, cx));
     press(&mut h, "end");
-    assert!(h.view.read_with(&h.cx, |app, _| app.live.follow));
+    assert!(h.view.read_with(&h.cx, |app, _| app.model.sources.live.follow));
 }
 
 #[gpui::test]

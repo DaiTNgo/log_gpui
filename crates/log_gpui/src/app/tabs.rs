@@ -9,6 +9,7 @@
 //! its own for each File View. Markers belong to lines of files.
 
 use super::AppView;
+use log_core::ui_model::ports::OpenViewPort as _;
 use crate::column::FieldMaxChars;
 use crate::filter::FilterState;
 use crate::focus::FocusTabs;
@@ -68,7 +69,7 @@ impl AppView {
         if space.files.is_empty() {
             return Some(EmptyCanvas::NoFiles { can_add: space.kind == LogSpaceKind::Static });
         }
-        if !self.view.is_empty() {
+        if !self.model.workspace.view.is_empty() {
             return None;
         }
         if self.is_reading() {
@@ -81,36 +82,30 @@ impl AppView {
         };
         let errors: Vec<String> = viewed
             .iter()
-            .map(|id| self.parsed_files.get(id).and_then(|p| p.load_error.clone()))
+            .map(|id| self.model.workspace.parsed_files.get(id).and_then(|p| p.load_error.clone()))
             .collect::<Option<_>>()?;
         Some(EmptyCanvas::LoadFailed { errors })
     }
 
     pub(crate) fn active_tab_is_log_file(&self) -> bool {
-        self.active_target()
-            .map(|t| t.is_log_view())
-            .unwrap_or(false)
+        self.model.active_tab_is_log_file()
     }
 
     pub(crate) fn active_target(&self) -> Option<TabTarget> {
-        self.active_project()
-            .and_then(|p| p.working_set.active_tab())
-            .map(|t| t.target.clone())
+        self.model.active_target()
     }
 
     pub(crate) fn active_project(&self) -> Option<&Project> {
-        self.workspace_state.active_project()
+        self.model.active_project()
     }
 
     pub(crate) fn active_project_mut(&mut self) -> Option<&mut Project> {
-        self.workspace_state.active_project_mut()
+        self.model.active_project_mut()
     }
 
     /// The Log Space the focused tab views.
     pub(crate) fn active_space(&self) -> Option<&LogSpace> {
-        let target = self.active_target()?;
-        let space_id = target.space_id()?.to_string();
-        self.active_project()?.log_space(&space_id)
+        self.model.active_space()
     }
 
     /// Persist the live editor state into the active tab's session so no
@@ -121,17 +116,17 @@ impl AppView {
     pub(crate) fn persist_active_session(&mut self) {
         self.flush_scratch_saves();
         let (layout, selected_row, mode) = (
-            self.column_layout.clone(),
-            self.selected_row_pos,
-            self.view_mode,
+            self.model.settings.column_layout.clone(),
+            self.model.view.selected_row_pos,
+            self.model.view.view_mode,
         );
-        let filter = self.filter_state.clone();
-        let focus = self.focus.clone();
+        let filter = self.model.query.filter_state.clone();
+        let focus = self.model.focus.focus.clone();
         // While its files are read the view has no rows: the row the tab
         // was at stays for when they are.
-        let reading = self.is_reading() && self.view.is_empty();
+        let reading = self.is_reading() && self.model.workspace.view.is_empty();
         let mut target = None;
-        if let Some(proj) = self.workspace_state.active_project_mut() {
+        if let Some(proj) = self.model.workspace.workspace_state.active_project_mut() {
             if let Some(tab) = proj.working_set.active_tab_mut() {
                 tab.session.column_layout = layout;
                 if !reading {
@@ -164,12 +159,12 @@ impl AppView {
     /// file where it is, like a local file. A file with no text yet (or no
     /// longer on disk) shows empty at once.
     pub(crate) fn ensure_scratch_loaded(&mut self, file: &LogFile) {
-        if self.parsed_files.contains_key(&file.file_id) {
+        if self.model.workspace.parsed_files.contains_key(&file.file_id) {
             return;
         }
         let empty = file.path.as_deref().is_none_or(|p| std::fs::metadata(p).map_or(true, |m| m.len() == 0));
         if empty {
-            self.parsed_files.insert(file.file_id.clone(), ParsedFile::empty());
+            self.model.workspace.parsed_files.insert(file.file_id.clone(), ParsedFile::empty());
             return;
         }
         self.queue_file_load(file);
@@ -179,14 +174,14 @@ impl AppView {
     /// source needs to carry on from there. An Archive Entry is static: it
     /// is unpacked and read in the background (`ensure_archive_entries_loaded`).
     pub(crate) fn ensure_live_file_loaded(&mut self, file: &LogFile) {
-        if self.parsed_files.contains_key(&file.file_id) || file.entry.is_some() {
+        if self.model.workspace.parsed_files.contains_key(&file.file_id) || file.entry.is_some() {
             return;
         }
         // A file on disk is read in the background.
         if file.path.is_some() {
             return self.queue_file_load(file);
         }
-        self.parsed_files.insert(file.file_id.clone(), ParsedFile::empty());
+        self.model.workspace.parsed_files.insert(file.file_id.clone(), ParsedFile::empty());
     }
 
     /// Unpack in the background the Archive Entries of a space not read yet,
@@ -195,12 +190,12 @@ impl AppView {
     fn ensure_archive_entries_loaded(&mut self, space: &LogSpace, only: Option<&str>) {
         for file in space.files.iter().filter(|f| only.is_none_or(|id| id == f.file_id)) {
             let (Some(archive), Some(_)) = (file.path.as_deref(), file.entry.as_deref()) else { continue };
-            if self.parsed_files.contains_key(&file.file_id) || self.is_queued_or_read(&file.file_id) {
+            if self.model.workspace.parsed_files.contains_key(&file.file_id) || self.is_queued_or_read(&file.file_id) {
                 continue;
             }
-            match self.archive_queue.iter_mut().find(|(a, _)| a == archive) {
+            match self.model.workspace.archive_queue.iter_mut().find(|(a, _)| a == archive) {
                 Some((_, files)) => files.push(file.clone()),
-                None => self.archive_queue.push((archive.to_string(), vec![file.clone()])),
+                None => self.model.workspace.archive_queue.push((archive.to_string(), vec![file.clone()])),
             }
         }
     }
@@ -208,7 +203,7 @@ impl AppView {
     /// A Remote File or Remote Command starts empty: its lines come from its
     /// source. The lines of a command are numbered from 1 as it prints them.
     pub(crate) fn ensure_remote_file_loaded(&mut self, file_id: &str, name: &str, is_command: bool) {
-        if self.parsed_files.contains_key(file_id) {
+        if self.model.workspace.parsed_files.contains_key(file_id) {
             return;
         }
         // Read through its Remote Cache: kept from last time, or new.
@@ -221,25 +216,25 @@ impl AppView {
                     format!("its Remote Cache could not be opened ({e})")
                 };
                 let message = format!("{name} is not read here: {why}");
-                self.notice = Some(message.clone());
+                self.model.workspace.notice = Some(message.clone());
                 ParsedFile::failed(message)
             }
         };
-        self.parsed_files.insert(file_id.to_string(), parsed);
+        self.model.workspace.parsed_files.insert(file_id.to_string(), parsed);
     }
 
     /// Put freshly built rows into the live fields, keeping the Filter, the
     /// Focus Tabs and every other setting of the open view.
     pub(crate) fn install_live_rows(&mut self, open: OpenView) {
         let OpenView { built, source_visible, .. } = open;
-        self.no_timestamp_files = built.no_timestamp_files.iter().cloned().collect();
+        self.model.workspace.no_timestamp_files = built.no_timestamp_files.iter().cloned().collect();
         // Other rows: a scan of the old ones is stale.
-        self.rows_epoch += 1;
-        self.view = built.view;
-        self.filter_index = built.index;
-        self.column_layout.max_chars = built.max_chars;
+        self.model.workspace.rows_epoch += 1;
+        self.model.workspace.view = built.view;
+        self.model.query.filter_index = built.index;
+        self.model.settings.column_layout.max_chars = built.max_chars;
         self.read_detected_fields();
-        self.column_layout.set_source_visible(source_visible);
+        self.model.settings.column_layout.set_source_visible(source_visible);
         self.sync_stream_column();
         self.sync_log_name_column();
         self.sync_pane_columns();
@@ -247,7 +242,7 @@ impl AppView {
 
     /// The rows of the open view.
     pub fn rows(&self) -> crate::view_data::BoundRows<'_> {
-        self.view.bind(&self.parsed_files)
+        self.model.rows()
     }
 
     /// Rows the canvas drew as placeholders: the lines of their files are
@@ -258,18 +253,18 @@ impl AppView {
         use crate::index::file::READ_AROUND;
         let mut wanted = Vec::new();
         for row in rows {
-            let Some((file, pos)) = self.view.get(row) else { continue };
-            let Some(file_id) = self.view.files.get(file).map(|f| f.file_id.to_string()) else { continue };
-            let Some(indexed) = self.parsed_files.get(&file_id).and_then(|p| p.indexed.clone()) else { continue };
+            let Some((file, pos)) = self.model.workspace.view.get(row) else { continue };
+            let Some(file_id) = self.model.workspace.view.files.get(file).map(|f| f.file_id.to_string()) else { continue };
+            let Some(indexed) = self.model.workspace.parsed_files.get(&file_id).and_then(|p| p.indexed.clone()) else { continue };
             let key = (file_id, pos / READ_AROUND);
-            if self.rows_reading.insert(key.clone()) {
+            if self.model.workspace.rows_reading.insert(key.clone()) {
                 wanted.push((indexed, pos, key));
             }
         }
         if wanted.is_empty() {
             return;
         }
-        self.blocks_read_soon += wanted.len();
+        self.model.workspace.blocks_read_soon += wanted.len();
         let read = cx.background_executor().spawn(async move {
             let mut found = false;
             for (file, pos, _) in &wanted {
@@ -281,7 +276,7 @@ impl AppView {
             let (found, keys) = read.await;
             this.update(cx, |this, cx| {
                 for key in keys {
-                    this.rows_reading.remove(&key);
+                    this.model.workspace.rows_reading.remove(&key);
                 }
                 // Nothing read (the file has fewer lines now): drawing again
                 // would only ask again.
@@ -297,7 +292,7 @@ impl AppView {
     /// The rows of the open view with what the view adds to them, copied.
     #[doc(hidden)]
     pub fn rows_snapshot(&self) -> Vec<crate::model::LogEntry> {
-        crate::view_data::materialize(&self.rows())
+        self.model.rows_snapshot()
     }
 
     /// Load every file of the Log Space into the cache and re-parse the
@@ -339,7 +334,7 @@ impl AppView {
         self.apply_log_formats(&space);
         match target {
             TabTarget::LogSpace { .. } => {
-                let built = build_space_view(&space, &self.parsed_files);
+                let built = build_space_view(&space, &self.model.workspace.parsed_files);
                 Some(OpenView {
                     built,
                     filter: space.filter.clone(),
@@ -350,7 +345,7 @@ impl AppView {
             }
             TabTarget::FileView { file_id, .. } => {
                 let file = space.file(file_id)?;
-                let parsed = self.parsed_files.get(file_id)?;
+                let parsed = self.model.workspace.parsed_files.get(file_id)?;
                 let built = build_file_view(file, parsed);
                 Some(OpenView {
                     built,
@@ -376,12 +371,12 @@ impl AppView {
 
         match restored {
             Some((session, target)) => {
-                self.search_input_dirty = true;
-                self.focus_find_dirty = true;
-                self.column_layout = session.column_layout;
-                self.selected_row_pos = session.selected_row;
-                self.view_mode = session.mode;
-                self.raw.clear_search();
+                self.model.query.search_input_dirty = true;
+                self.model.focus.focus_find_dirty = true;
+                self.model.settings.column_layout = session.column_layout;
+                self.model.view.selected_row_pos = session.selected_row;
+                self.model.view.view_mode = session.mode;
+                self.model.view.raw.clear_search();
 
                 if let Some(open) = self.build_view_for(&target) {
                     self.install_view(open);
@@ -392,24 +387,24 @@ impl AppView {
             }
             None => {
                 self.install_view(OpenView::empty());
-                self.search_input_dirty = true;
-                self.focus_find_dirty = true;
-                self.column_layout = crate::column::ColumnLayoutState::new();
-                self.selected_row_pos = None;
-                self.view_mode = ViewMode::Parsed;
+                self.model.query.search_input_dirty = true;
+                self.model.focus.focus_find_dirty = true;
+                self.model.settings.column_layout = crate::column::ColumnLayoutState::new();
+                self.model.view.selected_row_pos = None;
+                self.model.view.view_mode = ViewMode::Parsed;
             }
         }
 
         // A layout saved at another text size (Density or zoom) follows the
         // size in use.
         let scale = self.text_scale();
-        if (self.column_layout.fitted_font - scale.font_size()).abs() > f32::EPSILON {
-            self.column_layout.update_density(scale);
+        if (self.model.settings.column_layout.fitted_font - scale.font_size()).abs() > f32::EPSILON {
+            self.model.settings.column_layout.update_density(scale);
         }
 
         // A Live Log Space opens with Follow on; a Static one has none.
-        self.live.follow = self.active_space_is_live();
-        self.live.unseen = 0;
+        self.model.sources.live.follow = self.active_space_is_live();
+        self.model.sources.live.unseen = 0;
         // A live Log Space opens at its newest lines, in either view (L3).
         if self.active_space_is_live() {
             self.scroll_to_newest();
@@ -417,19 +412,19 @@ impl AppView {
         self.sync_live_sources(cx);
         self.start_queued_loads(cx);
         self.apply_filters_and_refresh(cx);
-        if self.view_mode == ViewMode::Raw {
+        if self.model.view.view_mode == ViewMode::Raw {
             self.run_raw_search_keep_position(cx);
-            self.raw.current = 0;
+            self.model.view.raw.current = 0;
         }
-        match self.focus.active_tab().current {
+        match self.model.focus.focus.active_tab().current {
             // The tab's own current line wins when it lists it.
             Some(_) => self.apply_current_line(cx),
             None => {
-                if let Some(pos) = self.selected_row_pos {
-                    if pos < self.view.len() {
+                if let Some(pos) = self.model.view.selected_row_pos {
+                    if pos < self.model.workspace.view.len() {
                         self.scroll_handle.scroll_to_item(pos, ScrollStrategy::Center);
                     }
-                } else if self.active_space_is_live() && self.view_mode == ViewMode::Parsed {
+                } else if self.active_space_is_live() && self.model.view.view_mode == ViewMode::Parsed {
                     // A live Log Space opens with Follow on: at its newest line.
                     self.scroll_handle.scroll_to_bottom();
                 }
@@ -441,34 +436,34 @@ impl AppView {
     /// Put a built view into the live fields.
     fn install_view(&mut self, open: OpenView) {
         let OpenView { built, filter, focus, source_visible, name } = open;
-        self.focus = focus;
+        self.model.focus.focus = focus;
         // Search of the open tab shows its Matches as soon as it has a query.
-        let has_query = !self.focus.search().query.trim().is_empty();
-        self.focus.search_mut().is_open = has_query;
-        let fresh = self.column_layout.max_chars == FieldMaxChars::new();
-        self.no_timestamp_files = built.no_timestamp_files.iter().cloned().collect();
+        let has_query = !self.model.focus.focus.search().query.trim().is_empty();
+        self.model.focus.focus.search_mut().is_open = has_query;
+        let fresh = self.model.settings.column_layout.max_chars == FieldMaxChars::new();
+        self.model.workspace.no_timestamp_files = built.no_timestamp_files.iter().cloned().collect();
         // Other rows: a scan of the old ones is stale.
-        self.rows_epoch += 1;
-        self.view = built.view;
-        self.filter_index = built.index;
-        self.filter_state = filter;
+        self.model.workspace.rows_epoch += 1;
+        self.model.workspace.view = built.view;
+        self.model.query.filter_index = built.index;
+        self.model.query.filter_state = filter;
         // A view opens with its Filter applied, even one paused before.
-        self.filter_state.paused = false;
+        self.model.query.filter_state.paused = false;
         self.filter_ui.picker_open = false;
         self.filter_ui.expanded = None;
         self.filter_ui.inputs_dirty = true;
-        self.column_layout.max_chars = built.max_chars;
+        self.model.settings.column_layout.max_chars = built.max_chars;
         self.read_detected_fields();
-        self.column_layout.set_source_visible(source_visible);
+        self.model.settings.column_layout.set_source_visible(source_visible);
         self.sync_stream_column();
         self.sync_log_name_column();
         self.sync_pane_columns();
         if fresh {
             // Fitted to the widest values the view's files have, known from
             // reading them: no line is read again.
-            self.column_layout.recompute_widths(self.text_scale());
+            self.model.settings.column_layout.recompute_widths(self.text_scale());
         }
-        self.file_name = name;
+        self.model.workspace.file_name = name;
     }
 
     /// Core switching primitive: persist out, apply a WorkingSet mutation, then
@@ -581,7 +576,7 @@ impl AppView {
         let file = self.tab_file(index)?;
         if let Some(remote) = &file.remote {
             let path = remote.path()?;
-            let server = self.remote.servers.get(&remote.server_id)?;
+            let server = self.model.sources.remote.servers.get(&remote.server_id)?;
             return Some(format!("{}@{}:{path}", server.user, server.host));
         }
         let path = file.path?;
@@ -621,8 +616,8 @@ impl AppView {
         else {
             return;
         };
-        self.sidebar_state.visible = true;
-        self.expanded_spaces.insert(space_id);
+        self.model.workspace.sidebar_state.visible = true;
+        self.model.workspace.expanded_spaces.insert(space_id);
         cx.notify();
     }
 
@@ -636,7 +631,7 @@ impl AppView {
             LogSpaceKind::Static | LogSpaceKind::Live => ViewMode::Parsed,
             LogSpaceKind::Scratch => {
                 let empty = space.files.iter().all(|f| {
-                    self.parsed_files
+                    self.model.workspace.parsed_files
                         .get(&f.file_id)
                         .is_none_or(|p| p.len() == 0)
                 });
@@ -657,7 +652,7 @@ impl AppView {
         if let Some(proj) = self.active_project_mut() {
             proj.open_log_space(space_id, session);
         }
-        self.expanded_spaces.insert(space_id.to_string());
+        self.model.workspace.expanded_spaces.insert(space_id.to_string());
         self.restore_active_session(cx);
         self.schedule_session_save(cx);
         cx.notify();

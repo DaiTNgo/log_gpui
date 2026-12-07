@@ -28,7 +28,7 @@ fn run(h: &mut Harness, command: Command) {
 }
 
 fn is_on(h: &mut Harness) -> bool {
-    h.view.read_with(&h.cx, |app, _| app.workspace_state.show_search_highlight)
+    h.view.read_with(&h.cx, |app, _| app.model.workspace.workspace_state.show_search_highlight)
 }
 
 /// The parts of `line` the Focus Pane paints as Search Matches.
@@ -66,7 +66,7 @@ fn the_command_turns_search_painting_off_and_on(cx: &mut TestAppContext) {
     let ranges = pane_search_ranges(&mut h, LINE);
     assert!(ranges.is_empty());
     // The Focus Tab still lists the same lines.
-    assert_eq!(h.view.read_with(&h.cx, |app, _| app.focus_rows.len()), 2);
+    assert_eq!(h.view.read_with(&h.cx, |app, _| app.model.focus.focus_rows.len()), 2);
 
     run(&mut h, Command::ToggleSearchHighlight);
     assert!(is_on(&mut h));
@@ -83,7 +83,7 @@ fn focus_find_still_paints_with_search_highlight_off(cx: &mut TestAppContext) {
     h.cx.executor().advance_clock(std::time::Duration::from_millis(150));
     h.cx.run_until_parked();
 
-    let (label, find) = h.view.read_with(&h.cx, |app, _| (app.focus.find().label(), app.focus.find().find_ranges(LINE)));
+    let (label, find) = h.view.read_with(&h.cx, |app, _| (app.model.focus.focus.find().label(), app.model.focus.focus.find().find_ranges(LINE)));
     assert_eq!(label, "1/1");
     assert_eq!(find, vec![(25, 27)]);
 }
@@ -111,5 +111,5 @@ fn search_highlight_off_paints_no_search_matches_in_the_raw_view(cx: &mut TestAp
 
     run(&mut h, Command::ToggleSearchHighlight);
     assert!(pane_search_ranges(&mut h, LINE).is_empty());
-    assert_eq!(h.view.read_with(&h.cx, |app, _| app.focus_rows.len()), 2, "the same lines are listed");
+    assert_eq!(h.view.read_with(&h.cx, |app, _| app.model.focus.focus_rows.len()), 2, "the same lines are listed");
 }

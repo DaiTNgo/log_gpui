@@ -31,7 +31,7 @@ fn open_scratch(cx: &mut TestAppContext) -> (Harness, String) {
         app.set_view_mode(ViewMode::Raw, cx);
     });
     draw(&mut h);
-    let id = h.view.read_with(&h.cx, |app, _| app.raw.editors.keys().next().expect("the file is edited here").clone());
+    let id = h.view.read_with(&h.cx, |app, _| app.model.view.raw.editors.keys().next().expect("the file is edited here").clone());
     // Typed, as the user would: the new file's editor has the keyboard.
     for (i, line) in TEXT.split('\n').enumerate() {
         if i > 0 {
@@ -45,7 +45,7 @@ fn open_scratch(cx: &mut TestAppContext) -> (Harness, String) {
 }
 
 fn select(h: &mut Harness, id: &str, range: std::ops::Range<usize>) {
-    let state = h.view.read_with(&h.cx, |app, _| app.raw.editors[id].state.clone());
+    let state = h.view.read_with(&h.cx, |app, _| app.model.view.raw.editors[id].state.clone());
     h.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(range, cx)));
     draw(h);
 }
@@ -57,7 +57,7 @@ fn run(h: &mut Harness, command: Command) {
 }
 
 fn bar(h: &Harness) -> Option<ColorTarget> {
-    h.view.read_with(&h.cx, |app, _| app.color_bar.as_ref().map(|b| b.target.clone()))
+    h.view.read_with(&h.cx, |app, _| app.model.query.color_bar.as_ref().map(|b| b.target.clone()))
 }
 
 #[gpui::test]
@@ -90,7 +90,7 @@ fn color_selection_paints_the_text_selected_in_a_scratch_editor(cx: &mut TestApp
     h.view.update(&mut h.cx, |app, cx| app.apply_bar_color(HighlightColor::palette(Hue::Red, Shade::Medium), false, cx));
     draw(&mut h);
     h.view.read_with(&h.cx, |app, _| {
-        let file = &app.workspace_state.active_project().unwrap().log_spaces.last().unwrap().files[0];
+        let file = &app.model.workspace.workspace_state.active_project().unwrap().log_spaces.last().unwrap().files[0];
         let marks = file.markers_on_line(2);
         assert_eq!(marks.iter().map(|m| m.range.clone()).collect::<Vec<_>>(), [0..7]);
     });
@@ -138,7 +138,7 @@ fn color_selection_opens_the_bar_for_a_selection_in_the_read_only_list(cx: &mut 
     draw(&mut h);
     // Drag across line 1: no bar opens (the Selection Menu offers it).
     let (from, to) = h.view.read_with(&h.cx, |app, _| {
-        let b = app.raw.list_bounds.get();
+        let b = app.model.view.raw.list_bounds.get();
         let row_h = app.text_scale().row_height();
         (point(b.origin.x + px(80.0), b.origin.y + px(row_h / 2.0)), point(b.origin.x + px(200.0), b.origin.y + px(row_h / 2.0)))
     });

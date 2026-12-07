@@ -38,7 +38,7 @@ fn a_dismissed_hint_stays_dismissed_for_the_log_space(cx: &mut TestAppContext) {
     let mut h = common::open_app_with_lines(cx, &lines());
     h.view.update(&mut h.cx, |app, cx| app.dismiss_detected_fields_hint(cx));
     assert_eq!(hint(&h), None);
-    let kept = h.view.read_with(&h.cx, |app, _| app.workspace_state.active_project().unwrap().log_spaces[0].detected_hint_dismissed);
+    let kept = h.view.read_with(&h.cx, |app, _| app.model.workspace.workspace_state.active_project().unwrap().log_spaces[0].detected_hint_dismissed);
     assert!(kept, "kept with the Log Space, so it survives a restart");
 }
 

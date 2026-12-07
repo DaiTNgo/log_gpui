@@ -9,20 +9,7 @@ use crate::live::SourceCommand;
 use gpui::Context;
 use std::collections::HashSet;
 
-/// What the UI says about the lines a Remote File holds.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HoldInfo {
-    pub lines: usize,
-    /// A Remote Command.
-    pub command: bool,
-}
-
-impl HoldInfo {
-    /// "120,000 lines held".
-    pub fn tooltip(&self) -> String {
-        format!("{} lines held", group_digits(self.lines))
-    }
-}
+pub use log_core::ui_model::sources::HoldInfo;
 
 /// The row to go to when row `row` goes with the files in `gone`: the first
 /// row after it of another file, or the last one before it when none
@@ -43,7 +30,7 @@ pub use crate::count::format_count as group_digits;
 impl AppView {
     /// Whether a file of the open Log Space is a Remote File with a source.
     pub fn is_live_remote_file(&self, file_id: &str) -> bool {
-        self.live.sources.get(file_id).is_some_and(|s| s.remote)
+        self.model.sources.live.sources.get(file_id).is_some_and(|s| s.remote)
     }
 
     /// The Remote Files of a Log Space.
@@ -62,11 +49,11 @@ impl AppView {
     /// The file of the selected line, or of the only Remote File of the open
     /// Log Space.
     pub fn current_remote_file(&self) -> Option<String> {
-        let selected = match self.view_mode {
+        let selected = match self.model.view.view_mode {
             crate::workspace::working_set::ViewMode::Parsed => self
-                .selected_row_pos
+                .model.view.selected_row_pos
                 .and_then(|ix| self.rows().file_id(ix).map(str::to_string)),
-            crate::workspace::working_set::ViewMode::Raw => self.raw.selected.as_ref().map(|(f, _)| f.clone()),
+            crate::workspace::working_set::ViewMode::Raw => self.model.view.raw.selected.as_ref().map(|(f, _)| f.clone()),
         };
         if let Some(file_id) = selected.filter(|f| self.is_live_remote_file(f)) {
             return Some(file_id);
@@ -83,8 +70,8 @@ impl AppView {
             return None;
         }
         // Read through its Remote Cache.
-        let cached = self.live.cached.get(file_id)?;
-        let command = self.live.sources.get(file_id).is_some_and(|s| s.command);
+        let cached = self.model.sources.live.cached.get(file_id)?;
+        let command = self.model.sources.live.sources.get(file_id).is_some_and(|s| s.command);
         Some(HoldInfo { lines: cached.len(), command })
     }
 
@@ -129,7 +116,7 @@ impl AppView {
         }
         let markers: usize = file_ids.iter().map(|f| self.markers_in_file(f)).sum();
         if markers > 0 {
-            self.confirm = Some(ConfirmAction::ClearFiles { file_ids, markers });
+            self.model.workspace.confirm = Some(ConfirmAction::ClearFiles { file_ids, markers });
             cx.notify();
         } else {
             self.clear_files_now(&file_ids, cx);
@@ -144,17 +131,17 @@ impl AppView {
         let time = now_label();
         let mut cleared: HashSet<String> = HashSet::new();
         for file_id in file_ids {
-            if let Some(cached) = self.live.cached.get_mut(file_id) {
+            if let Some(cached) = self.model.sources.live.cached.get_mut(file_id) {
                 match cached.clear(&time) {
                     Ok(trimmed) => self.drop_markers_for(file_id, &trimmed),
-                    Err(e) => self.notice = Some(format!("Could not clear {file_id}: {e}")),
+                    Err(e) => self.model.workspace.notice = Some(format!("Could not clear {file_id}: {e}")),
                 }
                 self.refresh_cached_parsed(file_id);
-                if let Some(source) = self.live.sources.get(file_id) {
+                if let Some(source) = self.model.sources.live.sources.get(file_id) {
                     source.handle.send(SourceCommand::Clear);
                 }
-                if self.raw.selected.as_ref().is_some_and(|(f, _)| f == file_id) {
-                    self.raw.selected = None;
+                if self.model.view.raw.selected.as_ref().is_some_and(|(f, _)| f == file_id) {
+                    self.model.view.raw.selected = None;
                 }
                 cleared.insert(file_id.clone());
             }
@@ -164,8 +151,8 @@ impl AppView {
         }
         self.rebuild_open_view_without(&cleared, cx);
         super::live::release_freed_memory();
-        if self.live.follow {
-            self.live.unseen = 0;
+        if self.model.sources.live.follow {
+            self.model.sources.live.unseen = 0;
             self.scroll_to_newest();
         }
         cx.notify();
@@ -174,8 +161,8 @@ impl AppView {
     // ── Settings ────────────────────────────────────────────────────────────
 
     pub fn set_full_read_limit(&mut self, lines: usize, cx: &mut Context<Self>) {
-        self.live.full_read_limit = lines.clamp(10_000, 20_000_000);
-        self.workspace_state.full_read_limit_lines = self.live.full_read_limit;
+        self.model.sources.live.full_read_limit = lines.clamp(10_000, 20_000_000);
+        self.model.workspace.workspace_state.full_read_limit_lines = self.model.sources.live.full_read_limit;
         self.schedule_session_save(cx);
         cx.notify();
     }

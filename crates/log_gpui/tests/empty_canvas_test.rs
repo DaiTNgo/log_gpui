@@ -75,6 +75,6 @@ fn unreadable_source_file_shows_its_error_on_the_canvas(cx: &mut TestAppContext)
         other => panic!("expected LoadFailed, got {other:?}"),
     }
     // The Notice bar still shows it too.
-    let notice = h.view.read_with(&h.cx, |app, _| app.notice.clone());
+    let notice = h.view.read_with(&h.cx, |app, _| app.model.workspace.notice.clone());
     assert!(notice.is_some_and(|n| n.contains("locked.log")));
 }
