@@ -1,41 +1,25 @@
 //! Logic: search state, match navigation and row jumping. The Search
-//! Expression belongs to the open Focus Tab.
+//! Expression belongs to the open Focus Tab. Finding the Matches (the Scan,
+//! its generation, the history stepping) is
+//! `log_core::ui_model::query::search`; the commands here also touch the
+//! Focus Pane, the session and the GPUI inputs.
 
 use super::AppView;
 use super::focus::Origin;
+use crate::index::scan::Found;
 use crate::workspace::working_set::ViewMode;
-use crate::index::scan::{Found, scan_in_steps};
 use gpui::{Context, Window};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use log_core::ui_model::query::search::{self as core_search, SearchFound};
 
-/// A Scan for the Matches under way; dropping it stops it.
-pub(crate) struct SearchScan {
-    cancel: Arc<AtomicBool>,
-    /// Go to the current Match once it is done (Search, not a refresh).
-    jump: bool,
-}
-
-impl Drop for SearchScan {
-    fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Release);
-    }
-}
+pub use core_search::SEARCH_DEBOUNCE;
 
 impl AppView {
     /// Find the Matches of the open tab's Search Expression among every row
     /// now, reading the rows' texts as a Scan does (from the files that are
     /// read through their Line Index), on every core.
     pub(crate) fn find_matches_now(&mut self) {
-        let texts = self.model.workspace.view.texts(&self.model.workspace.parsed_files);
-        let rows = texts.len();
-        self.model.focus.focus.search_mut().update_matches_with(|matcher| {
-            let matcher = matcher.clone();
-            let find = move |first: usize, lines: &[&str]| -> Vec<u32> {
-                lines.iter().enumerate().filter(|(_, l)| matcher.is_match(l)).map(|(i, _)| (first + i) as u32).collect()
-            };
-            crate::index::scan::scan_all(&texts, 0..rows, &find).lines.into_iter().map(|r| r as usize).collect()
-        });
+        let m = &mut self.model;
+        core_search::find_matches_now(m.focus.focus.search_mut(), &m.workspace.view, &m.workspace.parsed_files);
     }
 
     /// Find the Matches of the open tab's Search Expression again: here and
@@ -43,7 +27,7 @@ impl AppView {
     /// of the lines read from disk (task 6.2), the rows around the one
     /// shown first. `jump`: go to the current Match once they are found.
     pub(crate) fn find_matches(&mut self, jump: bool, cx: &mut Context<Self>) {
-        let on_disk = self.model.workspace.view.files.iter().any(|f| self.model.workspace.parsed_files.get(&*f.file_id).is_some_and(|p| p.indexed.is_some()));
+        let on_disk = core_search::reads_from_disk(&self.model.workspace.view, &self.model.workspace.parsed_files);
         let search = self.model.focus.focus.search_mut();
         if search.reparse() {
             search.current_match_idx = 0;
@@ -87,9 +71,8 @@ impl AppView {
     /// A scan under way is not needed any more: it stops, and what it would
     /// find is dropped.
     pub fn supersede_search_scan(&mut self) {
-        self.model.query.search_generation += 1;
-        self.model.query.search_scan = None;
-        self.model.focus.focus.search_mut().scanning = None;
+        let m = &mut self.model;
+        m.query.supersede_search_scan(m.focus.focus.search_mut());
     }
 
     pub fn run_search(&mut self, cx: &mut Context<Self>) {
@@ -208,33 +191,22 @@ impl AppView {
     /// they come, with how far the Scan is; Next and Previous go through
     /// them. Live lines can go on arriving meanwhile.
     fn start_search_scan(&mut self, generation: u64, jump: bool, cx: &mut Context<Self>) {
-        if generation != self.model.query.search_generation {
-            return;
-        }
-        let Some(matcher) = self.model.focus.focus.search().matcher.clone() else { return };
-        let texts = Arc::new(self.model.workspace.view.texts(&self.model.workspace.parsed_files));
-        let rows = texts.len();
         let around = self.top_row_anchor().map_or(0, |a| a.row);
         let epoch = self.model.workspace.rows_epoch;
-        let matcher: Arc<crate::index::scan::Matcher> = Arc::new(move |first: usize, lines: &[&str]| {
-            lines.iter().enumerate().filter(|(_, l)| matcher.is_match(l)).map(|(i, _)| (first + i) as u32).collect()
-        });
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.model.query.search_scan = Some(SearchScan { cancel: cancel.clone(), jump });
-        self.model.focus.focus.search_mut().scanning = Some((0, rows));
+        let m = &mut self.model;
+        let Some(run) = m.query.start_search_scan(m.focus.focus.search_mut(), &m.workspace.view, &m.workspace.parsed_files, generation, jump, around) else {
+            return;
+        };
+        let rows = run.rows();
         self.model.workspace.refreshes.scans += 1;
         let (tx, updates) = async_channel::unbounded::<Found>();
         cx.background_executor()
             .spawn(async move {
-            let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
-            let end = scan_in_steps(&*texts, 0..rows, around, &*matcher, workers, &cancel, |f| {
-                let _ = tx.try_send(f);
-            });
-            if !cancel.load(Ordering::Acquire) {
-                let _ = tx.try_send(end);
-            }
-        })
-        .detach();
+                run.run(&|f| {
+                    let _ = tx.try_send(f);
+                });
+            })
+            .detach();
         cx.spawn(async move |this, cx| {
             while let Ok(found) = updates.recv().await {
                 let done = found.done || found.error.is_some();
@@ -251,60 +223,45 @@ impl AppView {
 
     /// Whether a Scan is looking for the Matches.
     pub fn search_scanning(&self) -> bool {
-        self.model.query.search_scan.is_some()
+        self.model.query.search_scanning()
     }
 
     /// What the Scan of `generation` found so far; whether to go on
     /// listening.
     fn search_scan_found(&mut self, generation: u64, epoch: u64, rows: usize, found: Found, cx: &mut Context<Self>) -> bool {
-        if generation != self.model.query.search_generation {
-            return false;
-        }
-        if epoch != self.model.workspace.rows_epoch {
-            // Rows left or moved while it ran: look again.
-            let jump = self.model.query.search_scan.take().is_some_and(|s| s.jump);
-            self.start_search_scan(generation, jump, cx);
-            return false;
-        }
-        let matches: Vec<usize> = found.lines.iter().map(|&r| r as usize).collect();
-        if !found.done {
-            let search = self.model.focus.focus.search_mut();
-            search.scanning = Some((found.scanned, found.total));
-            if found.error.is_none() {
-                search.matched_rows = Arc::new(matches);
-                if search.current_match_idx >= search.matched_rows.len() {
-                    search.current_match_idx = 0;
-                }
+        let current_epoch = self.model.workspace.rows_epoch;
+        let m = &mut self.model;
+        let outcome = m.query.search_scan_found(m.focus.focus.search_mut(), &m.workspace.view, &m.workspace.parsed_files, generation, epoch, current_epoch, rows, found);
+        match outcome {
+            SearchFound::Stale => false,
+            SearchFound::Again { jump } => {
+                self.start_search_scan(generation, jump, cx);
+                false
+            }
+            SearchFound::Progress => {
                 cx.notify();
-                return true;
+                true
             }
-            // The rows could not all be read: they are searched here.
-            let jump = self.model.query.search_scan.take().is_some_and(|s| s.jump);
-            self.model.focus.focus.search_mut().scanning = None;
-            self.find_matches_now();
-            if jump && let Some(entry_ix) = self.model.focus.focus.search().current_match_pos() {
-                self.goto_entry(entry_ix, Origin::Jump, cx);
+            SearchFound::Fallback { jump } => {
+                if jump && let Some(entry_ix) = self.model.focus.focus.search().current_match_pos() {
+                    self.goto_entry(entry_ix, Origin::Jump, cx);
+                }
+                self.refresh_focus();
+                cx.notify();
+                false
             }
-            self.refresh_focus();
-            cx.notify();
-            return false;
+            SearchFound::Done { jump } => {
+                self.refresh_focus();
+                if jump && let Some(entry_ix) = self.model.focus.focus.search().current_match_pos() {
+                    self.goto_entry(entry_ix, Origin::Jump, cx);
+                }
+                self.schedule_session_save(cx);
+                cx.notify();
+                false
+            }
         }
-        let jump = self.model.query.search_scan.take().is_some_and(|s| s.jump);
-        self.model.focus.focus.search_mut().scanning = None;
-        // Rows that arrived after the Scan started are searched here.
-        self.model.focus.focus.search_mut().set_scanned_matches(matches, &self.model.workspace.view.bind(&self.model.workspace.parsed_files), rows);
-        self.refresh_focus();
-        if jump && let Some(entry_ix) = self.model.focus.focus.search().current_match_pos() {
-            self.goto_entry(entry_ix, Origin::Jump, cx);
-        }
-        self.schedule_session_save(cx);
-        cx.notify();
-        false
     }
 }
-
-/// How long the Search field stays still before the Matches are looked for.
-pub const SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(100);
 
 // ── Recent Search Expressions ───────────────────────────────────────────────
 
@@ -317,16 +274,14 @@ impl AppView {
     /// Remember the expression in the Search field when it parses; while the
     /// user goes on typing it, it replaces the one recorded at the last pause.
     pub fn record_search_history(&mut self, cx: &mut Context<Self>) {
-        let search = self.model.focus.focus.search();
-        if search.matcher.is_none() || search.parse_error.is_some() {
+        let search = self.model.focus.focus.search().clone();
+        let mut history = self.active_project().map(|p| p.search_history.clone());
+        if !self.model.query.record_search_history(&search, history.as_mut()) {
             return;
         }
-        let query = search.query.clone();
-        let streak = self.model.query.search_history_streak;
-        if let Some(project) = self.active_project_mut() {
-            project.search_history.record(&query, streak);
+        if let (Some(history), Some(project)) = (history, self.active_project_mut()) {
+            project.search_history = history;
         }
-        self.model.query.search_history_streak = true;
         self.schedule_session_save(cx);
     }
 
@@ -334,20 +289,9 @@ impl AppView {
     /// Expressions while the field is empty or already showing one. Returns
     /// whether the key was taken.
     pub fn step_search_history(&mut self, older: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let stepping = self.model.query.search_history_at.is_some();
-        if !stepping && !self.model.focus.focus.search().query.is_empty() {
-            return false;
-        }
         let history = self.active_project().map(|p| p.search_history.clone()).unwrap_or_default();
-        let at = self.model.query.search_history_at.as_ref().map(|(i, _)| *i);
-        let typed = self.model.query.search_history_at.as_ref().map_or_else(|| self.model.focus.focus.search().query.clone(), |(_, t)| t.clone());
-        let next = history.step(at, older);
-        let text = match next {
-            Some(i) => history.items[i].clone(),
-            None if stepping => typed.clone(),
-            None => return false,
-        };
-        self.model.query.search_history_at = next.map(|i| (i, typed));
+        let query = self.model.focus.focus.search().query.clone();
+        let Some(text) = self.model.query.step_search_history(&history, &query, older) else { return false };
         self.show_search_text(&text, window, cx);
         true
     }
@@ -355,14 +299,14 @@ impl AppView {
     /// Escape while stepping through Recent Search Expressions: back to what
     /// was typed. Returns whether it was stepping.
     pub fn leave_search_history(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some((_, typed)) = self.model.query.search_history_at.take() else { return false };
+        let Some(typed) = self.model.query.leave_search_history() else { return false };
         self.show_search_text(&typed, window, cx);
         true
     }
 
     /// Search for a Recent Search Expression picked from the list.
     pub fn pick_search_history(&mut self, expression: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.model.query.search_history_at = None;
+        self.model.query.pick_search_history();
         self.show_search_text(expression, window, cx);
         self.search_input.update(cx, |input, cx| input.focus(window, cx));
     }

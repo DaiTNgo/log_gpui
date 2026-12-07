@@ -1,36 +1,42 @@
 //! Logic: Filter actions (values, custom values, Hide Mode, Time Range) and the
-//! state of the Filter section's inputs.
+//! state of the Filter section's inputs. The Filter's evaluation, its Scan and
+//! the panel state are `log_core::ui_model::query::filter`; the commands that
+//! also refresh other groups' state are here (the same sequence is
+//! `AppModel`'s `QueryPort`, `app/model/query.rs`).
 
 use super::AppView;
-use crate::filter::{FilterPass, TextCondition, parse_time_bound};
-use crate::filter_index::ViewIndex;
-use crate::filter_index::column_value;
-use crate::index::file::IndexedFile;
-use crate::index::scan::{Found, scan_blocks};
-use crate::index::view_rows::unpack;
-use crate::view_data::FileEntries;
 use gpui::{AppContext as _, Context, Entity, SharedString, Subscription, Window};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use gpui_component::input::{InputEvent, InputState};
+use log_core::ui_model::query::filter::{self as core_filter, FilterFound, Typed};
 
-/// UI-only state of the Filter section in the context sidebar.
+pub use core_filter::{FilterPanel, longest};
+
+/// UI-only state of the Filter section in the context sidebar: the panel's
+/// plain state (`FilterPanel`, reached through `Deref`) and the GPUI inputs
+/// that show it.
 pub struct FilterUi {
-    /// The "Add filter" column list is open.
-    pub picker_open: bool,
-    /// Column whose values are being edited (at most one at a time).
-    pub expanded: Option<String>,
+    pub panel: FilterPanel,
     /// Narrows the value list of the expanded column; Enter adds the text
     /// as a Custom Value.
     pub search_input: Entity<InputState>,
-    /// Column `search_input` was last reset for; a different column clears it.
-    pub search_scope: Option<String>,
     pub from_input: Entity<InputState>,
     pub to_input: Entity<InputState>,
-    /// The Time Range inputs must be rewritten from the Filter (set when the
-    /// Filter is replaced, e.g. after switching file); done at render time.
-    pub inputs_dirty: bool,
+    /// The input of the Go to bar while it is open (see `go_to.rs`).
+    pub go_to_input: Option<(Entity<InputState>, Subscription)>,
     _subscriptions: Vec<Subscription>,
+}
+
+impl std::ops::Deref for FilterUi {
+    type Target = FilterPanel;
+    fn deref(&self) -> &FilterPanel {
+        &self.panel
+    }
+}
+
+impl std::ops::DerefMut for FilterUi {
+    fn deref_mut(&mut self) -> &mut FilterPanel {
+        &mut self.panel
+    }
 }
 
 impl FilterUi {
@@ -68,16 +74,7 @@ impl FilterUi {
             ));
         }
 
-        Self {
-            picker_open: false,
-            expanded: None,
-            search_input,
-            search_scope: None,
-            from_input,
-            to_input,
-            inputs_dirty: true,
-            _subscriptions: subscriptions,
-        }
+        Self { panel: FilterPanel::default(), search_input, from_input, to_input, go_to_input: None, _subscriptions: subscriptions }
     }
 }
 
@@ -113,31 +110,17 @@ impl AppView {
     /// The view's index reads its files' index as it is now: a file read
     /// again into a new Line Index (its Remote Cache rebuilt) is taken in.
     pub(crate) fn sync_view_index(&mut self) {
-        let now: Vec<Option<Arc<crate::index::indexing::Indexed>>> = self
-            .model.workspace.view
-            .files
-            .iter()
-            .map(|f| self.model.workspace.parsed_files.get(&*f.file_id).and_then(|p| p.indexed.as_ref()).map(|i| i.indexed.clone()))
-            .collect();
-        match &self.model.query.filter_index {
-            ViewIndex::File(indexed) => {
-                if let Some(Some(now)) = now.first().filter(|n| n.as_ref().is_some_and(|n| !Arc::ptr_eq(n, indexed))) {
-                    self.model.query.filter_index = ViewIndex::File(now.clone());
-                }
-            }
-            ViewIndex::Space(space) if !space.reads(&now) => self.rebuild_space_index(),
-            _ => {}
-        }
+        let space = self.active_space().cloned();
+        let m = &mut self.model;
+        m.query.sync_view_index(&m.workspace.view, &m.workspace.parsed_files, space.as_ref(), &m.workspace.no_timestamp_files);
     }
 
     /// Build the open Log Space's Filter columns again from its files' own,
     /// over the rows it shows now.
     pub(crate) fn rebuild_space_index(&mut self) {
-        let Some(log_space) = self.active_space().cloned() else { return };
-        let untimed: Vec<usize> = (0..self.model.workspace.view.files.len())
-            .filter(|&i| self.model.workspace.no_timestamp_files.contains(&*self.model.workspace.view.files[i].file_id))
-            .collect();
-        self.model.query.filter_index = crate::space_view::space_index(&log_space, &self.model.workspace.parsed_files, &self.model.workspace.view.rows, &untimed);
+        let space = self.active_space().cloned();
+        let m = &mut self.model;
+        m.query.rebuild_space_index(&m.workspace.view, &m.workspace.parsed_files, space.as_ref(), &m.workspace.no_timestamp_files);
     }
 
     /// Rows from `from` on were appended after the last row, and the rows
@@ -152,22 +135,11 @@ impl AppView {
             return self.apply_filters_and_refresh(cx);
         }
         self.model.workspace.refreshes.appended += 1;
-        let pass_before = self.model.query.filter_pass.len();
-        let passing = match self.model.query.filter_pass {
-            FilterPass::All { .. } => Vec::new(),
-            FilterPass::Rows(_) => self.model.query.filter_state.evaluate_from(&self.model.query.filter_index.read(&self.model.workspace.view.rows), &self.model.workspace.view.bind(&self.model.workspace.parsed_files), from),
-        };
-        self.model.query.filter_pass.append(rows, passing);
-        self.model.workspace.applied_rows = rows;
-
+        let m = &mut self.model;
+        let pass_before = m.query.append_filter_pass(&m.workspace.view, &m.workspace.parsed_files, from);
+        m.workspace.applied_rows = rows;
         // As `find_longest_row` picks it, from the Line Index: no row is read.
-        let mut longest = self.longest_key(self.model.view.longest_row);
-        for row in from..rows {
-            let key = self.longest_key(row);
-            if key > longest {
-                (longest, self.model.view.longest_row) = (key, row);
-            }
-        }
+        m.view.longest_row = core_filter::extend_longest_row(&m.workspace.view, &m.workspace.parsed_files, m.view.longest_row, from);
         // A Field Column shows once a row has a value in it.
         self.sync_view_columns();
         self.model.view.text_selection = None;
@@ -211,68 +183,18 @@ impl AppView {
     /// Scan on those of files read from disk: their rows join the Focus
     /// Pane as it finds them.
     fn evaluate_filter_pass(&mut self, cx: &mut Context<Self>) {
-        // A Scan of the Filter before is stale.
-        self.model.query.filter_scan = None;
-        self.model.query.filter_scanning = None;
-        let rows = self.model.workspace.view.bind(&self.model.workspace.parsed_files);
-        if !self.model.query.filter_state.is_applied() {
-            self.model.query.filter_pass = FilterPass::All { rows: rows.len() };
-            return;
-        }
-        let (pass, text) = self.model.query.filter_state.evaluate_split(&self.model.query.filter_index.read(&self.model.workspace.view.rows), rows.len(), 0);
-        if text.is_empty() {
-            self.model.query.filter_pass = FilterPass::Rows(Arc::new(pass));
-            return;
-        }
-        let mut held = Vec::new();
-        let mut on_disk = Vec::new();
-        for row in pass {
-            let file = self.model.workspace.view.rows.packed(row).map(|p| unpack(p).0).and_then(|f| rows.file(f));
-            if matches!(file, Some(FileEntries::Indexed(_))) {
-                on_disk.push(row);
-            } else if text.iter().all(|c| c.passes_row(&rows, row)) {
-                held.push(row);
-            }
-        }
-        self.model.query.filter_pass = FilterPass::Rows(Arc::new(held.clone()));
-        if !on_disk.is_empty() {
-            self.start_filter_scan(held, on_disk, text, cx);
-        }
-    }
-
-    /// Check `text` on the rows `rows` (of files read from disk) with a
-    /// Scan, the rows around the one shown first. `held` are the rows that
-    /// passed already.
-    fn start_filter_scan(&mut self, held: Vec<usize>, rows: Vec<usize>, text: Vec<TextCondition>, cx: &mut Context<Self>) {
-        let packed: Vec<u64> = rows.iter().map(|&r| self.model.workspace.view.rows.packed(r).unwrap_or(u64::MAX)).collect();
-        let files: Vec<Option<(Arc<IndexedFile>, Option<Arc<str>>)>> = self
-            .model.workspace.view
-            .files
-            .iter()
-            .map(|f| {
-                let indexed = self.model.workspace.parsed_files.get(&*f.file_id).and_then(|p| p.indexed.clone());
-                indexed.map(|i| (i, f.source.clone()))
-            })
-            .collect();
+        let m = &mut self.model;
+        let Some(plan) = m.query.evaluate_filter_pass(&m.workspace.view, &m.workspace.parsed_files) else { return };
         let top = self.top_row_anchor().map_or(0, |a| a.row);
-        let around = rows.partition_point(|&r| r < top).min(rows.len().saturating_sub(1));
-        let cancel = Arc::new(AtomicBool::new(false));
-        let generation = SCANS.fetch_add(1, Ordering::Relaxed);
-        let scan = FilterScan { generation, cancel: cancel.clone(), held, rows: Arc::new(rows), scanned_rows: self.model.workspace.view.len() };
-        let total = scan.rows.len();
-        self.model.query.filter_scan = Some(scan);
-        self.model.query.filter_scanning = Some((0, total));
-        let (tx, updates) = async_channel::unbounded::<Found>();
+        let m = &mut self.model;
+        let run = m.query.start_filter_scan(plan, &m.workspace.view, &m.workspace.parsed_files, top);
+        let generation = run.generation;
+        let (tx, updates) = async_channel::unbounded();
         cx.background_executor()
             .spawn(async move {
-                let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
-                let look = |block: &std::ops::Range<usize>| passing_in(block, &packed, &files, &text);
-                let end = scan_blocks(0..total, around, workers, &cancel, look, |f| {
-                    let _ = tx.try_send(f);
+                run.run(&|found| {
+                    let _ = tx.try_send(found);
                 });
-                if !cancel.load(Ordering::Acquire) {
-                    let _ = tx.try_send(end);
-                }
             })
             .detach();
         cx.spawn(async move |this, cx| {
@@ -289,45 +211,32 @@ impl AppView {
 
     /// What the Filter's Scan `generation` found so far; whether to go on
     /// listening.
-    fn filter_scan_found(&mut self, generation: u64, found: Found, cx: &mut Context<Self>) -> bool {
-        let Some(scan) = self.model.query.filter_scan.as_ref().filter(|s| s.generation == generation) else {
-            return false;
-        };
-        if let Some(_error) = &found.error {
-            // The lines could not be read: the Filter reads them here.
-            self.model.query.filter_scan = None;
-            self.model.query.filter_scanning = None;
-            self.model.query.filter_pass = FilterPass::Rows(Arc::new(self.model.query.filter_state.evaluate(&self.model.query.filter_index.read(&self.model.workspace.view.rows), &self.model.workspace.view.bind(&self.model.workspace.parsed_files))));
-            self.refresh_focus();
-            self.clamp_selected_row();
-            cx.notify();
-            return false;
-        }
-        let found_rows: Vec<usize> = found.lines.iter().map(|&i| scan.rows[i as usize]).collect();
-        let mut pass = merge_sorted(&scan.held, &found_rows);
-        // Rows appended since passed the Filter as they came.
-        let after = scan.scanned_rows;
-        pass.extend(self.model.query.filter_pass.iter().filter(|&r| r >= after));
-        self.model.query.filter_pass = FilterPass::Rows(Arc::new(pass));
-        if found.done {
-            self.model.query.filter_scan = None;
-            self.model.query.filter_scanning = None;
-        } else {
-            self.model.query.filter_scanning = Some((found.scanned, found.total));
+    fn filter_scan_found(&mut self, generation: u64, found: crate::index::scan::Found, cx: &mut Context<Self>) -> bool {
+        let m = &mut self.model;
+        let outcome = m.query.filter_scan_found(generation, found, &m.workspace.view, &m.workspace.parsed_files);
+        match outcome {
+            FilterFound::Stale => return false,
+            FilterFound::Failed => {
+                self.refresh_focus();
+                self.clamp_selected_row();
+                cx.notify();
+                return false;
+            }
+            FilterFound::Progress | FilterFound::Done => {}
         }
         self.refresh_focus();
         self.clamp_selected_row();
         self.refresh_histogram(cx);
         cx.notify();
-        !found.done
+        outcome == FilterFound::Progress
     }
 
     /// Whether a Scan is checking the Filter.
     pub fn filter_is_scanning(&self) -> bool {
-        self.model.query.filter_scan.is_some()
+        self.model.query.filter_is_scanning()
     }
 
-    fn clamp_selected_row(&mut self) {
+    pub(crate) fn clamp_selected_row(&mut self) {
         if let Some(pos) = self.model.view.selected_row_pos {
             if pos >= self.model.workspace.view.len() {
                 self.model.view.selected_row_pos = if self.model.workspace.view.is_empty() { None } else { Some(0) };
@@ -336,15 +245,13 @@ impl AppView {
     }
 
     pub fn toggle_filter_picker(&mut self, cx: &mut Context<Self>) {
-        self.filter_ui.picker_open = !self.filter_ui.picker_open;
+        self.filter_ui.toggle_picker();
         cx.notify();
     }
 
     /// Open a column for editing (or close it when it is already open).
     pub fn toggle_filter_column(&mut self, key: &str, cx: &mut Context<Self>) {
-        let open = self.filter_ui.expanded.as_deref() == Some(key);
-        self.filter_ui.expanded = if open { None } else { Some(key.to_string()) };
-        self.filter_ui.picker_open = false;
+        self.filter_ui.toggle_column(key);
         cx.notify();
     }
 
@@ -353,9 +260,7 @@ impl AppView {
     pub fn pick_filter_column(&mut self, key: &str, cx: &mut Context<Self>) {
         let available = key == crate::columns::MESSAGE_KEY
             || self.model.query.filter_index.read(&self.model.workspace.view.rows).column(key).is_some_and(|c| c.is_filterable());
-        if available {
-            self.filter_ui.expanded = Some(key.to_string());
-            self.filter_ui.picker_open = false;
+        if self.filter_ui.pick_column(key, available) {
             cx.notify();
         }
     }
@@ -389,9 +294,7 @@ impl AppView {
 
     pub fn filter_clear_column(&mut self, key: &str, cx: &mut Context<Self>) {
         self.model.query.filter_state.clear_column(key);
-        if self.filter_ui.expanded.as_deref() == Some(key) {
-            self.filter_ui.expanded = None;
-        }
+        self.filter_ui.column_cleared(key);
         self.apply_filter_change(cx);
     }
 
@@ -404,8 +307,7 @@ impl AppView {
 
     pub fn filter_clear_all(&mut self, cx: &mut Context<Self>) {
         self.model.query.filter_state.clear();
-        self.filter_ui.expanded = None;
-        self.filter_ui.inputs_dirty = true;
+        self.filter_ui.cleared();
         self.apply_filter_change(cx);
     }
 
@@ -420,17 +322,10 @@ impl AppView {
     /// not the bounds already in use. Half-typed text waits.
     pub fn on_time_inputs_typed(&mut self, cx: &mut Context<Self>) {
         let (from, to) = self.typed_time_range(cx);
-        let anchor = self.model.query.filter_index.read(&self.model.workspace.view.rows).anchor_day();
-        let (Ok(new_from), Ok(new_to)) = (parse_time_bound(&from, anchor), parse_time_bound(&to, anchor)) else {
+        let m = &mut self.model;
+        let Typed::Changed(generation) = m.query.typed_time_range(&from, &to, &m.workspace.view) else {
             return;
         };
-        if (new_from, new_to) == self.model.query.filter_state.time_range.bounds(anchor) {
-            // The same bounds, maybe written another way: remember the text.
-            self.model.query.filter_state.set_time_range(&from, &to);
-            return;
-        }
-        self.model.query.time_range_generation += 1;
-        let generation = self.model.query.time_range_generation;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(super::search::SEARCH_DEBOUNCE).await;
             this.update(cx, |this, cx| {
@@ -451,42 +346,36 @@ impl AppView {
 
     fn apply_time_inputs(&mut self, cx: &mut Context<Self>) {
         let (from, to) = self.typed_time_range(cx);
-        if from == self.model.query.filter_state.time_range.from && to == self.model.query.filter_state.time_range.to {
-            return;
+        if self.model.query.set_time_inputs(&from, &to) {
+            self.apply_filter_change(cx);
         }
-        self.model.query.filter_state.set_time_range(&from, &to);
-        self.apply_filter_change(cx);
     }
 
     /// Whether a typed time bound can be read; empty text is fine.
     pub fn time_bound_is_valid(&self, text: &str) -> bool {
-        parse_time_bound(text, self.model.query.filter_index.read(&self.model.workspace.view.rows).anchor_day()).is_ok()
+        self.model.query.time_bound_is_valid(text, &self.model.workspace.view)
     }
 
-    /// Rewrite the Time Range inputs from the Filter and refresh their hints.
-    /// Called from `render`, where a window is available.
     /// A value-search box starts empty for each column it is shown for.
+    /// Called from `render`, where a window is available.
     pub fn sync_value_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let scope = self.filter_ui.expanded.clone();
-        if scope != self.filter_ui.search_scope {
-            self.filter_ui.search_scope = scope;
+        if self.filter_ui.value_search_scope_changed() {
             self.filter_ui
                 .search_input
                 .update(cx, |state, cx| state.set_value(SharedString::from(""), window, cx));
         }
-        let scope = self.model.query.rule_form.as_ref().and_then(|f| f.column.clone());
-        if scope != self.model.query.rule_search_scope {
-            self.model.query.rule_search_scope = scope;
+        if self.model.query.rule_search_scope_changed() {
             self.rule_search
                 .update(cx, |state, cx| state.set_value(SharedString::from(""), window, cx));
         }
     }
 
+    /// Rewrite the Time Range inputs from the Filter and refresh their hints.
+    /// Called from `render`, where a window is available.
     pub fn sync_filter_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.filter_ui.inputs_dirty {
+        if !self.filter_ui.take_inputs_dirty() {
             return;
         }
-        self.filter_ui.inputs_dirty = false;
         let (from, to) = (
             self.model.query.filter_state.time_range.from.clone(),
             self.model.query.filter_state.time_range.to.clone(),
@@ -504,133 +393,10 @@ impl AppView {
             state.set_value(SharedString::from(to), window, cx);
         });
     }
-}
 
-/// Position of the largest of `lens` (the first one on a tie), 0 when empty.
-impl AppView {
     /// The row with the longest text, which sets how wide the list is: each
     /// file's Line Index gives its longest line.
-    /// What `find_longest_row` ranks row `row` by: its line's length in
-    /// bytes, then the first of equals in file order and line order.
-    fn longest_key(&self, row: usize) -> Option<(usize, std::cmp::Reverse<(usize, usize)>)> {
-        let (file, line) = self.model.workspace.view.rows.get(row)?;
-        let len = match self.rows().file(file)? {
-            crate::view_data::FileEntries::Indexed(indexed) => indexed.line_len(line)?,
-            crate::view_data::FileEntries::Empty => return None,
-        };
-        Some((len, std::cmp::Reverse((file, line))))
-    }
-
     pub(crate) fn find_longest_row(&self) -> usize {
-        let rows = self.rows();
-        let mut best: Option<(usize, usize, usize)> = None; // (length, file, position)
-        for file in 0..self.model.workspace.view.files.len() {
-            let found = match rows.file(file) {
-                Some(crate::view_data::FileEntries::Indexed(indexed)) => {
-                    indexed.longest_line().map(|(pos, len)| (len as usize, pos))
-                }
-                Some(crate::view_data::FileEntries::Empty) | None => None,
-            };
-            if let Some((len, pos)) = found {
-                if best.is_none_or(|(b, _, _)| len > b) {
-                    best = Some((len, file, pos));
-                }
-            }
-        }
-        best.and_then(|(_, file, pos)| self.model.workspace.view.rows.row_of(file, pos)).unwrap_or(0)
+        core_filter::find_longest_row(&self.model.workspace.view, &self.model.workspace.parsed_files)
     }
-}
-
-pub(crate) fn longest(lens: impl Iterator<Item = usize>) -> usize {
-    let mut best = (0, 0);
-    for (pos, len) in lens.enumerate() {
-        if len > best.1 {
-            best = (pos, len);
-        }
-    }
-    best.0
-}
-
-/// Filter Scans started: each one's number.
-static SCANS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// A Scan checking the Filter conditions that need the rows' text; dropping
-/// it stops the Scan.
-pub(crate) struct FilterScan {
-    generation: u64,
-    cancel: Arc<AtomicBool>,
-    /// The rows that passed without it (of files held in memory).
-    held: Vec<usize>,
-    /// The rows it checks, ascending.
-    rows: Arc<Vec<usize>>,
-    /// Rows the view had when it started.
-    scanned_rows: usize,
-}
-
-impl Drop for FilterScan {
-    fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Release);
-    }
-}
-
-/// Which of the rows `block` (positions in `packed`, the rows checked)
-/// pass every condition of `text`, their lines read from their files.
-fn passing_in(
-    block: &std::ops::Range<usize>,
-    packed: &[u64],
-    files: &[Option<(Arc<IndexedFile>, Option<Arc<str>>)>],
-    text: &[TextCondition],
-) -> Result<Vec<u32>, String> {
-    let mut by_file: std::collections::BTreeMap<usize, Vec<(usize, u32)>> = Default::default();
-    for i in block.clone() {
-        let (file, pos) = unpack(packed[i]);
-        by_file.entry(file).or_default().push((pos, i as u32));
-    }
-    let mut passing = Vec::new();
-    for (file, mut lines) in by_file {
-        let Some((indexed, source)) = files.get(file).and_then(|f| f.as_ref()) else {
-            return Err("the file is no longer read".into());
-        };
-        lines.sort_unstable();
-        let positions: Vec<usize> = lines.iter().map(|&(pos, _)| pos).collect();
-        let mut next = 0;
-        indexed
-            .each_entry_at(&positions, |line, entry, parent| {
-                while lines[next].0 != line {
-                    next += 1;
-                }
-                let passes = text.iter().all(|c| {
-                    let value = match c.column.as_str() {
-                        "source" => source.as_deref().filter(|s| !s.is_empty()),
-                        "stream" => column_value(entry, "stream"),
-                        key => column_value(parent, key),
-                    };
-                    c.passes(value)
-                });
-                if passes {
-                    passing.push(lines[next].1);
-                }
-            })
-            .map_err(|e| e.to_string())?;
-    }
-    passing.sort_unstable();
-    Ok(passing)
-}
-
-/// The rows of two ascending lists, ascending.
-fn merge_sorted(a: &[usize], b: &[usize]) -> Vec<usize> {
-    let mut out = Vec::with_capacity(a.len() + b.len());
-    let (mut i, mut j) = (0, 0);
-    while i < a.len() && j < b.len() {
-        if a[i] <= b[j] {
-            out.push(a[i]);
-            i += 1;
-        } else {
-            out.push(b[j]);
-            j += 1;
-        }
-    }
-    out.extend_from_slice(&a[i..]);
-    out.extend_from_slice(&b[j..]);
-    out
 }
