@@ -34,6 +34,7 @@
 - [ ] 3.2 View-model cửa sổ, sidebar, Project và tab (`tabs.rs`, `spaces.rs`, `projects.rs`, `persist.rs`). Chuyển test tương ứng.
 - [ ] 3.3 View-model Parsed View và Raw View (`raw.rs`, `raw_list.rs`, `selection.rs`, `text_select.rs`, `marking.rs`). Chuyển test.
 - [ ] 3.4 View-model Filter, Search và Highlight (`filter.rs`, `search.rs`, `highlights.rs`, `go_to.rs`). Chuyển test.
+  - Trạng thái: state/logic đã chuyển vào `ui_model::query`, `QueryPort` thật trên `AppModel` (trừ `apply_bar_color` cho selection/Marker). Test core: `ui_model_query_{filter,search,go_to,highlight}_test`. Chưa tick: còn test GPUI (Focus Pane, Raw View, color bar/scratch editor, text_highlight, Live, persistence) chờ join.
 - [ ] 3.5 View-model Time Histogram. Chuyển test.
 - [ ] 3.6 View-model Focus Pane, Floating Panel và context sidebar (`focus.rs`, `focus_window.rs`, `panels.rs`). Chuyển test.
 - [ ] 3.7 View-model Live, Remote, Remote Picker, dialog Server, Quick Connect, SSH import. Chuyển test.
