@@ -7,29 +7,25 @@
 //! section, only highlights, and never hides anything.
 
 use super::AppView;
-use crate::raw_view::{self, RawMatch};
+use log_core::ui_model::ports::RawPort;
+use crate::raw_view;
 use crate::rope;
-use crate::space_view::{ParsedFile, split_lines};
 use crate::palette::{HighlightColor, Tone, text_rgb};
-use crate::workspace::log_space::{LogSpaceKind, line_hash};
-use crate::workspace::scratch_store;
-use crate::workspace::working_set::{TabTarget, ViewMode};
+use crate::workspace::log_space::line_hash;
+use crate::workspace::working_set::ViewMode;
 use gpui::{
     AppContext as _, Context, HighlightStyle, Pixels, Point, Subscription,
-    UniformListScrollHandle, Window, hsla, point, px,
+    Window, hsla, point, px,
 };
 use gpui_component::input::{
-    EditorState, InputEvent, Position, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle,
+    EditorState, InputEvent, Position, RangeDecoration, RangeDecorationStyle,
     TextDecoration, TextDecorationCollection,
 };
 use gpui_component::ActiveTheme as _;
-use std::collections::{HashMap, HashSet};
-use std::path::Path;
-use std::sync::Arc;
+use std::collections::HashMap;
 use std::time::Duration;
 
-/// Idle time after typing before a scratch file is written to disk.
-pub const SCRATCH_SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
+pub use log_core::ui_model::view::raw_view::SCRATCH_SAVE_DEBOUNCE;
 
 /// A scratch file's editor.
 pub struct ScratchEditor {
@@ -37,110 +33,18 @@ pub struct ScratchEditor {
     pub highlights: Option<TextDecorationCollection>,
     /// The lines Syntax Color was last painted on.
     pub syntax_lines: Option<std::ops::Range<usize>>,
-    _subscription: Subscription,
+    pub _subscription: Subscription,
     /// Re-renders the view when the editor's selection moves, so the color
     /// bar follows it.
-    _observe: Subscription,
+    pub _observe: Subscription,
 }
 
 pub use log_core::ui_model::view::RawSection;
+pub use super::model::view::RawGpui;
 
-pub struct RawViewState {
-    /// Scroll of the list of imported lines.
-    pub scroll: UniformListScrollHandle,
-    pub editors: HashMap<String, ScratchEditor>,
-    /// Current text of each edited scratch file.
-    pub texts: HashMap<String, String>,
-    /// Scratch files edited since they were parsed.
-    pub edited: HashSet<String>,
-    /// Scratch files edited since they were written to disk.
-    pub unsaved: HashSet<String>,
-    save_gen: HashMap<String, u64>,
-    pub matches: Vec<RawMatch>,
-    pub current: usize,
-    /// Whether long lines wrap in the editors (a scratch file being edited).
-    pub soft_wrap: bool,
-    /// A Match to bring into view on the next render: `(file_id, 0-based line)`.
-    pending_reveal: Option<(String, usize)>,
-    /// The imported line selected for copying: `(file_id, 0-based line)`.
-    pub selected: Option<(String, usize)>,
-    /// The line a jump last landed on, flashed in its editor, and the jump's
-    /// count (an older flash stops fading once a newer one starts).
-    flash: Option<RangeDecorationCollection>,
-    flash_count: u64,
-    /// A look at whether the editors scrolled off their Syntax Color is due.
-    syntax_check_pending: bool,
-    /// The split lines of each edited scratch file, so rendering does not
-    /// split the whole text again every frame.
-    /// Selection each editor had when the view last re-rendered for it.
-    pub last_selection: HashMap<String, std::ops::Range<usize>>,
-    lines_cache: std::cell::RefCell<HashMap<String, Arc<Vec<crate::Text>>>>,
-    /// The widest lines of each file in the list, kept so a render does not
-    /// read and measure them again.
-    pub widest: HashMap<String, crate::raw_view::WidestLines>,
-    /// Text a live file received, to add to its editor at the next render.
-    pub pending_appends: HashMap<String, String>,
-    /// Live files whose editor must be built again (lines were inserted
-    /// above, dropped or renumbered).
-    pub stale: HashSet<String>,
-    /// Follow wants every File Section at its last line on the next render.
-    pub scroll_to_end: bool,
-    /// Where the list of read-only sections is drawn (task 8.1).
-    pub list_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
-    /// Text selected in that list, and whether the mouse is dragging it.
-    pub list_selection: Option<crate::app::raw_list::RawSelection>,
-    pub list_selecting: bool,
-    /// The line a jump last landed on in the list, flashed: `(file_id,
-    /// 0-based line, when)`.
-    pub list_flash: Option<(String, usize, std::time::Instant)>,
-}
-
-impl RawViewState {
-    pub fn new() -> Self {
-        Self {
-            scroll: UniformListScrollHandle::new(),
-            editors: HashMap::new(),
-            texts: HashMap::new(),
-            edited: HashSet::new(),
-            unsaved: HashSet::new(),
-            save_gen: HashMap::new(),
-            matches: Vec::new(),
-            current: 0,
-            soft_wrap: true,
-            pending_reveal: None,
-            scroll_to_end: false,
-            selected: None,
-            flash: None,
-            flash_count: 0,
-            syntax_check_pending: false,
-            last_selection: HashMap::new(),
-            lines_cache: Default::default(),
-            widest: HashMap::new(),
-            pending_appends: HashMap::new(),
-            stale: HashSet::new(),
-            list_bounds: Default::default(),
-            list_selection: None,
-            list_selecting: false,
-            list_flash: None,
-        }
-    }
-
-    pub fn clear_search(&mut self) {
-        self.matches.clear();
-        self.current = 0;
-    }
-
-    /// `(current, total)` of the Raw View's Matches for the navigator.
-    pub fn match_display(&self) -> (usize, usize) {
-        if self.matches.is_empty() { (0, 0) } else { (self.current + 1, self.matches.len()) }
-    }
-}
-
-impl Default for RawViewState {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+/// The Raw View's state: the model of `log_core` with the editors, scroll
+/// handle and list bounds of this shell beside it (it derefs to them).
+pub type RawViewState = log_core::ui_model::view::RawViewModel<RawGpui>;
 
 impl AppView {
     // ── View mode ───────────────────────────────────────────────────────────
@@ -181,75 +85,15 @@ impl AppView {
     /// The sections of the focused tab: every file of a Log Space in the
     /// space's file order, or the one file of a File View.
     pub fn raw_sections(&self) -> Vec<RawSection> {
-        let Some(target) = self.active_target() else { return Vec::new() };
-        let Some(space) = target.space_id().and_then(|id| self.active_project()?.log_space(id)) else {
-            return Vec::new();
-        };
-        let only = match &target {
-            TabTarget::FileView { file_id, .. } => Some(file_id.as_str()),
-            _ => None,
-        };
-        let empty = crate::raw_view::RawLines::default();
-        let no_breaks = Arc::<std::collections::BTreeMap<_, _>>::default();
-        let files = space.ordered_files();
-        // A scratch file is edited where it is the only file shown: its File
-        // View, or a Log Space holding just it. Several files are one
-        // read-only list, each with an Edit button opening its File View, so
-        // only one editor ever holds a file's text.
-        let editable = space.kind == LogSpaceKind::Scratch && (only.is_some() || files.len() == 1);
-        files
-            .into_iter()
-            .filter(|f| only.is_none_or(|id| id == f.file_id))
-            .map(|f| {
-                let scratch = space.kind == LogSpaceKind::Scratch;
-                let lines = match self.model.view.raw.texts.get(&f.file_id) {
-                    Some(text) if scratch => crate::raw_view::RawLines::Held(
-                        self.model.view.raw
-                            .lines_cache
-                            .borrow_mut()
-                            .entry(f.file_id.clone())
-                            .or_insert_with(|| Arc::new(split_lines(text)))
-                            .clone(),
-                    ),
-                    _ => match self.model.workspace.parsed_files.get(&f.file_id) {
-                        Some(ParsedFile { indexed: Some(file), .. }) => crate::raw_view::RawLines::Indexed(file.clone()),
-                        _ => empty.clone(),
-                    },
-                };
-                RawSection {
-                    file_id: f.file_id.clone(),
-                    display_name: f.display_name.clone(),
-                    folder: f.folder(),
-                    lines,
-                    breaks: if scratch {
-                        no_breaks.clone()
-                    } else {
-                        self.model.workspace.parsed_files.get(&f.file_id).map_or_else(|| no_breaks.clone(), |p| p.raw_breaks.clone())
-                    },
-                    editable,
-                    scratch,
-                }
-            })
-            .collect()
+        self.model.raw_sections()
     }
 
     pub fn is_section_collapsed(&self, file_id: &str) -> bool {
-        self.active_project()
-            .and_then(|p| p.working_set.active_tab())
-            .is_some_and(|t| t.session.collapsed_sections.contains(file_id))
+        self.model.is_section_collapsed(file_id)
     }
 
     pub fn set_section_collapsed(&mut self, file_id: &str, collapsed: bool, cx: &mut Context<Self>) {
-        if let Some(tab) = self
-            .active_project_mut()
-            .and_then(|p| p.working_set.active_tab_mut())
-        {
-            if collapsed {
-                tab.session.collapsed_sections.insert(file_id.to_string());
-            } else {
-                tab.session.collapsed_sections.remove(file_id);
-            }
-        }
+        self.model.set_section_collapsed_flag(file_id, collapsed);
         self.schedule_session_save(cx);
         cx.notify();
     }
@@ -269,24 +113,12 @@ impl AppView {
 
     /// Whether every File Section of the focused tab is collapsed.
     pub fn all_sections_collapsed(&self) -> bool {
-        self.raw_sections().iter().all(|s| self.is_section_collapsed(&s.file_id))
+        self.model.all_sections_collapsed()
     }
 
     /// Collapse or expand every File Section of the focused tab.
     pub fn set_all_sections_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) {
-        let ids: Vec<String> = self.raw_sections().into_iter().map(|s| s.file_id).collect();
-        if let Some(tab) = self
-            .active_project_mut()
-            .and_then(|p| p.working_set.active_tab_mut())
-        {
-            for id in ids {
-                if collapsed {
-                    tab.session.collapsed_sections.insert(id);
-                } else {
-                    tab.session.collapsed_sections.remove(&id);
-                }
-            }
-        }
+        self.model.set_all_sections_collapsed_flag(collapsed);
         self.schedule_session_save(cx);
         cx.notify();
     }
@@ -402,7 +234,8 @@ impl AppView {
             );
             created = true;
         }
-        if created {
+        // The model asked for the paint again (`RawPort::update_raw_highlights`).
+        if std::mem::take(&mut self.model.view.raw.highlights_stale) || created {
             self.update_raw_highlights(cx);
         }
         // Follow: every File Section shows its last line. The offset past the
@@ -457,11 +290,8 @@ impl AppView {
     }
 
     fn on_scratch_edited(&mut self, file_id: &str, text: String, cx: &mut Context<Self>) {
-        self.model.view.raw.texts.insert(file_id.to_string(), text);
-        self.model.view.raw.lines_cache.borrow_mut().remove(file_id);
-        self.model.view.raw.edited.insert(file_id.to_string());
-        self.model.view.raw.unsaved.insert(file_id.to_string());
-        self.schedule_scratch_save(file_id, cx);
+        let generation = self.model.view.raw.on_edited(file_id, text);
+        self.schedule_scratch_save(file_id, generation, cx);
         // Matches and Markers follow the text.
         if !self.model.focus.focus.search().query.trim().is_empty() {
             self.run_raw_search_keep_position(cx);
@@ -472,15 +302,12 @@ impl AppView {
     }
 
     /// Save a scratch file after it was left alone for a moment.
-    fn schedule_scratch_save(&mut self, file_id: &str, cx: &mut Context<Self>) {
-        let generation = self.model.view.raw.save_gen.entry(file_id.to_string()).or_insert(0);
-        *generation += 1;
-        let generation = *generation;
+    fn schedule_scratch_save(&mut self, file_id: &str, generation: u64, cx: &mut Context<Self>) {
         let file_id = file_id.to_string();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SCRATCH_SAVE_DEBOUNCE).await;
             this.update(cx, |this, cx| {
-                if this.model.view.raw.save_gen.get(&file_id) == Some(&generation) {
+                if this.model.view.raw.save_is_due(&file_id, generation) {
                     this.flush_scratch_saves();
                     cx.notify();
                 }
@@ -490,38 +317,10 @@ impl AppView {
         .detach();
     }
 
-    /// The path of a file of any Log Space.
-    fn file_path_of(&self, file_id: &str) -> Option<String> {
-        self.model.workspace.workspace_state
-            .projects
-            .iter()
-            .flat_map(|p| p.log_spaces.iter())
-            .find_map(|s| s.file(file_id))
-            .and_then(|f| f.path.clone())
-    }
-
     /// Write every edited scratch file to disk. A Marker whose line changed
     /// is dropped: Markers keep the hash of the line they were set on.
     pub fn flush_scratch_saves(&mut self) {
-        let unsaved: Vec<String> = self.model.view.raw.unsaved.drain().collect();
-        for file_id in unsaved {
-            let Some(text) = self.model.view.raw.texts.get(&file_id).cloned() else { continue };
-            let Some(path) = self.file_path_of(&file_id) else { continue };
-            if let Err(e) = scratch_store::save_text(Path::new(&path), &text) {
-                self.model.workspace.notice = Some(format!("Could not save {path}: {e}"));
-                self.model.view.raw.unsaved.insert(file_id);
-                continue;
-            }
-            let lines = split_lines(&text);
-            let refs: Vec<&str> = lines.iter().map(|l| l.as_str()).collect();
-            for project in &mut self.model.workspace.workspace_state.projects {
-                for space in &mut project.log_spaces {
-                    if let Some(file) = space.file_mut(&file_id) {
-                        file.prune_markers(&refs);
-                    }
-                }
-            }
-        }
+        RawPort::flush_scratch_saves(&mut self.model);
     }
 
     /// ⌘S: write every edited scratch file now.
@@ -539,9 +338,7 @@ impl AppView {
         // Saved first, then read again from disk: no copy of the text is
         // indexed. A file that could not be saved keeps the rows it had.
         self.flush_scratch_saves();
-        let edited: Vec<String> = self.model.view.raw.edited.iter().filter(|id| !self.model.view.raw.unsaved.contains(*id)).cloned().collect();
-        for file_id in edited {
-            self.model.view.raw.edited.remove(&file_id);
+        for file_id in self.model.view.raw.take_edited_saved() {
             let file = self.model.workspace.workspace_state.projects.iter().flat_map(|p| p.log_spaces.iter()).find_map(|s| s.file(&file_id)).cloned();
             match file {
                 Some(file) if self.model.workspace.parsed_files.contains_key(&file_id) => self.queue_read_again(&file),
@@ -569,11 +366,7 @@ impl AppView {
     /// Let go of what the Raw View holds of a file: its editor and the text
     /// typed in it. What is not saved yet (`raw.unsaved`) stays marked.
     pub(crate) fn forget_raw_state(&mut self, file_id: &str) {
-        self.model.view.raw.editors.remove(file_id);
-        self.model.view.raw.texts.remove(file_id);
-        self.model.view.raw.lines_cache.borrow_mut().remove(file_id);
-        self.model.view.raw.edited.remove(file_id);
-        self.model.view.raw.save_gen.remove(file_id);
+        RawPort::forget_raw_state(&mut self.model, file_id);
     }
 
     /// ⌘C in the Raw View: copy the selected imported line.
@@ -810,35 +603,20 @@ impl AppView {
 
     fn compute_raw_matches(&mut self, reset: bool) {
         let sections = self.raw_sections();
-        self.model.view.raw.matches = match &self.model.focus.focus.search().matcher {
-            Some(matcher) => sections
-                .iter()
-                .enumerate()
-                .flat_map(|(section, s)| {
-                    raw_view::search_lines(matcher, &s.lines).into_iter().map(move |line| RawMatch { section, line })
-                })
-                .collect(),
-            None => Vec::new(),
-        };
-        if reset || self.model.view.raw.current >= self.model.view.raw.matches.len() {
-            self.model.view.raw.current = 0;
-        }
+        let matcher = self.model.focus.focus.search().matcher.clone();
+        self.model.view.raw.compute_matches(&sections, matcher.as_ref(), reset);
     }
 
     pub fn raw_jump_next(&mut self, cx: &mut Context<Self>) {
-        let n = self.model.view.raw.matches.len();
-        if n > 0 {
-            self.model.view.raw.current = (self.model.view.raw.current + 1) % n;
-            self.goto_raw_match(cx);
-            self.update_raw_highlights(cx);
-            cx.notify();
-        }
+        self.step_raw_match(true, cx);
     }
 
     pub fn raw_jump_prev(&mut self, cx: &mut Context<Self>) {
-        let n = self.model.view.raw.matches.len();
-        if n > 0 {
-            self.model.view.raw.current = (self.model.view.raw.current + n - 1) % n;
+        self.step_raw_match(false, cx);
+    }
+
+    fn step_raw_match(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if self.model.view.raw.step_match(forward) {
             self.goto_raw_match(cx);
             self.update_raw_highlights(cx);
             cx.notify();
@@ -848,7 +626,7 @@ impl AppView {
     /// Make the current Match the current line: the pane and the view agree
     /// on it and both scroll to it.
     fn goto_raw_match(&mut self, cx: &mut Context<Self>) {
-        let Some(m) = self.model.view.raw.matches.get(self.model.view.raw.current).copied() else { return };
+        let Some(m) = self.model.view.raw.current_match() else { return };
         let sections = self.raw_sections();
         let Some(section) = sections.get(m.section) else { return };
         let line = crate::focus::LineRef::new(section.file_id.as_str(), m.line + 1);
@@ -963,6 +741,7 @@ impl AppView {
     /// Paint the scratch editors: Syntax Color, Text Highlights, every Match (the current
     /// one stronger) and Markers, bottom to top.
     pub(crate) fn update_raw_highlights(&mut self, cx: &mut Context<Self>) {
+        self.model.view.raw.highlights_stale = false;
         let sections = self.raw_sections();
         let matcher = self.model.focus.focus.search().matcher.clone();
         let current = self.model.view.raw.matches.get(self.model.view.raw.current).copied();

@@ -1,18 +1,20 @@
 //! The Selection Menu (openspec change `sidebar-and-selection-actions`):
 //! selecting text opens nothing; a right-click opens one menu to copy, paint,
 //! filter and make a rule from what it landed on.
+//!
+//! What the menu offers, its labels and the cell value are tested on the
+//! view-model in `log_core/tests/ui_model_view_selection_menu.rs`; what is
+//! here goes through the app (color bar, Highlights, Filter: group 3.4) and
+//! waits for join step J.
 
 mod common;
 
 use common::Harness;
 use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
 use log_gpui::app::color::ColorTarget;
-use log_gpui::app::selection_menu::{CellValue, MenuSource, SelectionTarget, cell_value};
-use log_gpui::filter::FilterState;
+use log_gpui::app::selection_menu::{CellValue, MenuSource, SelectionTarget};
 use log_gpui::palette::{HighlightColor, Hue, Shade};
 use log_gpui::text_selection::{TextPos, TextSelection};
-use log_gpui::ui::cells::TextCell;
-use log_gpui::ui::selection_menu::condition_label;
 use log_gpui::workspace::log_space::LogSpaceKind;
 use log_gpui::workspace::working_set::ViewMode;
 
@@ -50,7 +52,7 @@ fn menu_on_selection(h: &mut Harness, everywhere: Option<&str>, cell: Option<Cel
     h.view.update(&mut h.cx, |app, _| {
         app.model.view.selection_menu = Some(SelectionTarget {
             source: MenuSource::Parsed,
-            at: point(px(10.0), px(10.0)),
+            at: log_core::ui_model::viewport::Point::new(10.0, 10.0),
             text: app.selected_text(),
             mark: Some(ColorTarget::MarkSelection),
             everywhere: everywhere.map(str::to_string),
@@ -120,7 +122,7 @@ fn remove_marker_removes_the_marker_under_the_pointer(cx: &mut TestAppContext) {
     h.view.update(&mut h.cx, |app, _| {
         app.model.view.selection_menu = Some(SelectionTarget {
             source: MenuSource::Parsed,
-            at: point(px(10.0), px(10.0)),
+            at: log_core::ui_model::viewport::Point::new(10.0, 10.0),
             text: None,
             mark: None,
             everywhere: None,
@@ -134,51 +136,6 @@ fn remove_marker_removes_the_marker_under_the_pointer(cx: &mut TestAppContext) {
     h.view.read_with(&h.cx, |app, _| {
         assert!(app.model.workspace.workspace_state.active_project().unwrap().log_spaces.last().unwrap().files[0].markers.is_empty());
     });
-}
-
-#[test]
-fn the_cell_value_follows_the_selection() {
-    let line = "2026-10-19 10:00:02 [ERROR] [DB] request timeout";
-    let level = line.find("ERROR").unwrap()..line.find("ERROR").unwrap() + 5;
-    let message = line.find("request").unwrap()..line.len();
-    // No selection: the whole value.
-    let whole = cell_value(TextCell::Level, line, level.clone(), None).unwrap();
-    assert_eq!((whole.column.as_str(), whole.value.as_str(), whole.whole), ("level", "ERROR", true));
-    // Part of the cell: a Custom Value.
-    let part = cell_value(TextCell::Level, line, level.clone(), Some(level.start..level.start + 3)).unwrap();
-    assert_eq!((part.value.as_str(), part.whole), ("ERR", false));
-    // Leaving the cell: nothing to filter.
-    assert_eq!(cell_value(TextCell::Level, line, level.clone(), Some(level.start..message.end)), None);
-    // MESSAGE: only a selected piece, never whole.
-    assert_eq!(cell_value(TextCell::Message, line, message.clone(), None), None);
-    let piece = cell_value(TextCell::Message, line, message.clone(), Some(message.end - 7..message.end)).unwrap();
-    assert_eq!((piece.value.as_str(), piece.whole), ("timeout", false));
-    // TIMESTAMP has no value to filter on.
-    assert_eq!(cell_value(TextCell::Timestamp, line, 0..19, None), None);
-}
-
-#[test]
-fn labels_name_the_condition() {
-    let level = CellValue { column: "level".into(), value: "ERROR".into(), whole: true };
-    assert_eq!(condition_label(&level, false), "level = ERROR");
-    let message = CellValue { column: "message".into(), value: "timeout".into(), whole: false };
-    assert_eq!(condition_label(&message, true), "message contains “timeout”");
-}
-
-#[test]
-fn a_filter_from_a_selection_adds_in_the_same_mode_and_replaces_in_the_other() {
-    let mut f = FilterState::new();
-    f.apply_from_selection("level", "ERROR", false, false);
-    f.apply_from_selection("level", "WARN", false, false);
-    assert_eq!(f.column("level").unwrap().values, ["error", "warn"]);
-    assert!(!f.column("level").unwrap().hide);
-    // Hide replaces the "show only" condition.
-    f.apply_from_selection("level", "DEBUG", false, true);
-    let c = f.column("level").unwrap();
-    assert_eq!((c.values.as_slice(), c.hide), (&["debug".to_string()][..], true));
-    // A piece of a value is a Custom Value.
-    f.apply_from_selection("message", "timeout", true, false);
-    assert_eq!(f.column("message").unwrap().custom, ["timeout"]);
 }
 
 #[gpui::test]
