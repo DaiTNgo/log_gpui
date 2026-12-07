@@ -10,6 +10,7 @@ use gpui::{Context, IntoElement, ParentElement, Styled};
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_component::{Selectable as _, Sizable as _, h_flex};
 use gpui_kit::assets::IconName;
+use log_core::ui_model::focus::context;
 
 impl AppView {
     /// A small header button; clicking it does not fold the section.
@@ -30,11 +31,7 @@ impl AppView {
         let parsed = self.model.view.view_mode == ViewMode::Parsed;
 
         let active = self.model.query.filter_state.active_count();
-        let filter_summary = match (active, self.model.query.filter_state.paused) {
-            (0, _) => None,
-            (n, false) => Some(format!("{n} active")),
-            (n, true) => Some(format!("{n} active · paused")),
-        };
+        let filter_summary = context::filter_summary(active, self.model.query.filter_state.paused);
         let mut filter_actions = h_flex().gap_0p5();
         if active > 0 {
             let paused = self.model.query.filter_state.paused;
@@ -62,11 +59,7 @@ impl AppView {
 
         let rules = self.highlight_rules();
         let on = rules.iter().filter(|r| r.enabled).count();
-        let highlights_summary = match (rules.len(), on) {
-            (0, _) => None,
-            (n, on) if on == n => Some(if n == 1 { "1 rule".to_string() } else { format!("{n} rules") }),
-            (n, on) => Some(format!("{on} of {n} on")),
-        };
+        let highlights_summary = context::highlights_summary(rules.len(), on);
         let highlights = SectionParts {
             body: self.render_highlights_panel_content(cx),
             summary: highlights_summary,
@@ -84,7 +77,7 @@ impl AppView {
         let (shown, total) = rows.fold((0, 0), |(s, t), r| (s + usize::from(r.shown), t + 1));
         let columns = SectionParts {
             body: self.render_columns_panel_content(cx),
-            summary: (total > 0).then(|| format!("{shown} of {} shown", total + groups.detected_more)),
+            summary: context::columns_summary(shown, total, groups.detected_more),
             actions: None,
         };
 

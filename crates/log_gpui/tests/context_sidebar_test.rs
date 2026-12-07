@@ -1,16 +1,16 @@
 //! The context sidebar (openspec change `sidebar-and-selection-actions`):
 //! the Inspector pinned under a splitter, the size kept with the session,
 //! compact Filter and Highlights sections, and the Inspector's Fields.
+//!
+//! The tests that need no open view (width/splitter limits, folded sections,
+//! the session defaults) moved to `log_core/tests/ui_model_focus_context.rs`.
 
 mod common;
 
 use common::Harness;
 use gpui::{Entity, TestAppContext};
 use gpui_component::input::InputState;
-use log_gpui::workspace::state::{
-    ContextSection, ContextSidebarLayout, ContextSidebarState, InspectorMode, MAX_CONTEXT_SIDEBAR_WIDTH,
-    MIN_CONTEXT_SIDEBAR_WIDTH,
-};
+use log_gpui::workspace::state::ContextSection;
 
 fn lines() -> Vec<String> {
     (0..60)
@@ -37,38 +37,6 @@ fn focus_input(h: &mut Harness, pick: fn(&log_gpui::app::AppView) -> Entity<Inpu
         cx.notify();
     });
     h.cx.run_until_parked();
-}
-
-#[test]
-fn the_width_and_the_splitter_keep_their_limits() {
-    let mut layout = ContextSidebarLayout::default();
-    layout.set_width(100.0);
-    assert_eq!(layout.width, MIN_CONTEXT_SIDEBAR_WIDTH);
-    layout.set_width(2000.0);
-    assert_eq!(layout.width, MAX_CONTEXT_SIDEBAR_WIDTH);
-    layout.set_inspector_height(10.0, 600.0);
-    assert_eq!(layout.inspector_height(600.0), 120.0);
-    layout.set_inspector_height(590.0, 600.0);
-    assert_eq!(layout.inspector_height(600.0), 480.0);
-}
-
-#[test]
-fn columns_start_collapsed() {
-    assert!(ContextSidebarState::default().is_collapsed(ContextSection::Columns));
-}
-
-#[test]
-fn a_session_without_the_layout_reads_with_the_defaults_and_keeps_a_new_one() {
-    let old: log_gpui::workspace::session::SessionManifest =
-        serde_json::from_str(r#"{"version":5,"active_project_id":null,"projects":[]}"#).unwrap();
-    assert_eq!(old.context_layout, ContextSidebarLayout::default());
-    let mut ws = old.into_workspace();
-    ws.context_layout.set_width(400.0);
-    ws.context_layout.inspector_mode = InspectorMode::Raw;
-    let saved = serde_json::to_string(&log_gpui::workspace::session::SessionManifest::from_workspace(&ws)).unwrap();
-    let back: log_gpui::workspace::session::SessionManifest = serde_json::from_str(&saved).unwrap();
-    assert_eq!(back.context_layout.width, 400.0);
-    assert_eq!(back.context_layout.inspector_mode, InspectorMode::Raw);
 }
 
 #[gpui::test]

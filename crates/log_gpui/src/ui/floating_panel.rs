@@ -7,110 +7,16 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon};
 use gpui_kit::assets::IconName;
 
-/// Which floating tool panel a given overlay represents.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PanelKind {
-    Filter,
-}
+// The state and the gestures are plain Rust in `log_core::ui_model::focus::panels`.
+pub use log_core::ui_model::focus::panels::{FloatingPanelState, PanelEdge, PanelGesture, PanelKind};
 
-impl PanelKind {
-    pub fn id(self) -> &'static str {
-        match self {
-            PanelKind::Filter => "panel_filter",
-        }
-    }
-
-    pub fn title(self) -> &'static str {
-        match self {
-            PanelKind::Filter => "Filter",
-        }
-    }
-
-    pub fn icon(self) -> IconName {
-        match self {
-            PanelKind::Filter => IconName::FileText,
-        }
+/// The icon of a panel's title bar.
+pub fn panel_icon(kind: PanelKind) -> IconName {
+    match kind {
+        PanelKind::Filter => IconName::FileText,
     }
 }
 
-/// Geometry + visibility of a floating panel (all pixels).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FloatingPanelState {
-    pub open: bool,
-    pub x: f32,
-    pub y: f32,
-    pub w: f32,
-    pub h: f32,
-}
-
-impl FloatingPanelState {
-    pub fn default_for(kind: PanelKind) -> Self {
-        match kind {
-            // Staggered defaults so opened panels don't fully overlap.
-            PanelKind::Filter => Self {
-                open: false,
-                x: 348.0,
-                y: 88.0,
-                w: 380.0,
-                h: 428.0,
-            },
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PanelEdge {
-    NW,
-    N,
-    NE,
-    E,
-    SE,
-    S,
-    SW,
-    W,
-}
-
-impl PanelEdge {
-    /// Apply a drag delta to a starting rect, returning the new (x, y, w, h).
-    pub fn apply(&self, start: &FloatingPanelState, dx: f32, dy: f32) -> (f32, f32, f32, f32) {
-        let (mut x, mut y, mut w, mut h) = (start.x, start.y, start.w, start.h);
-        let west = matches!(self, PanelEdge::W | PanelEdge::NW | PanelEdge::SW);
-        let east = matches!(self, PanelEdge::E | PanelEdge::NE | PanelEdge::SE);
-        let north = matches!(self, PanelEdge::N | PanelEdge::NW | PanelEdge::NE);
-        let south = matches!(self, PanelEdge::S | PanelEdge::SW | PanelEdge::SE);
-
-        if east {
-            w = (start.w + dx).max(MIN_W);
-        }
-        if west {
-            let nw = (start.w - dx).max(MIN_W);
-            x = start.x + (start.w - nw);
-            w = nw;
-        }
-        if south {
-            h = (start.h + dy).max(MIN_H);
-        }
-        if north {
-            let nh = (start.h - dy).max(MIN_H);
-            y = start.y + (start.h - nh);
-            h = nh;
-        }
-        (x, y, w, h)
-    }
-}
-
-const MIN_W: f32 = 240.0;
-const MIN_H: f32 = 160.0;
-
-/// Gesture in flight: either moving a panel (edge = None) or resizing it.
-#[derive(Debug, Clone, Copy)]
-pub struct PanelGesture {
-    pub kind: PanelKind,
-    pub edge: Option<PanelEdge>,
-    pub start: FloatingPanelState,
-    pub mouse_x: f32,
-    pub mouse_y: f32,
-}
 
 /// Drag payload used to initiate a panel move (see canvas `ResizeColumn`).
 #[derive(Debug, Clone, Copy)]
@@ -173,7 +79,7 @@ impl FloatingPanel {
                     .gap_1p5()
                     .child(
                         div()
-                            .child(Icon::new(kind.icon()).size(px(13.0))),
+                            .child(Icon::new(panel_icon(kind)).size(px(13.0))),
                     )
                     .child(
                         div()
