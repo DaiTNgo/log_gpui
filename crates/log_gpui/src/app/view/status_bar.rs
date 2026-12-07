@@ -36,7 +36,7 @@ impl AppView {
     fn copy_read_progress(&self) -> Option<(String, String)> {
         let space = self.active_space()?;
         space.files.iter().find_map(|f| {
-            let read = self.live.copy_reads.get(&f.file_id)?;
+            let read = self.model.sources.live.copy_reads.get(&f.file_id)?;
             let mut text = read.progress_text(&f.display_name);
             if read.numbers_unavailable {
                 text.push_str(" — line numbers unavailable");
@@ -49,7 +49,7 @@ impl AppView {
     /// the open Log Space.
     fn read_progress_text(&self) -> Option<String> {
         let space = self.active_space()?;
-        let progress = space.files.iter().find_map(|f| self.live.progress.get(&f.file_id))?;
+        let progress = space.files.iter().find_map(|f| self.model.sources.live.progress.get(&f.file_id))?;
         let size = crate::live::buffer::size_text;
         Some(match progress.total.filter(|t| *t > 0) {
             Some(total) => format!(
@@ -98,18 +98,18 @@ impl AppView {
                 None => number,
             });
         }
-        labels.push(format!("{} lines", format_count(self.view.len())));
+        labels.push(format!("{} lines", format_count(self.model.workspace.view.len())));
         // A Static file deleted from disk: its lines stay until it is back.
         if let Some(space) = self.active_space() {
-            for file in space.files.iter().filter(|f| self.live.static_gone.contains(&f.file_id)) {
+            for file in space.files.iter().filter(|f| self.model.sources.live.static_gone.contains(&f.file_id)) {
                 labels.push(if space.files.len() > 1 { format!("{} deleted", file.display_name) } else { "File deleted".to_string() });
             }
         }
         if self.focus_pane_shows_lines() {
-            let n = self.focus_rows.len();
+            let n = self.model.focus.focus_rows.len();
             labels.push(format!("{} {} in Focus", format_count(n), if n == 1 { "line" } else { "lines" }));
         }
-        if self.dropped_archives_reading > 0 {
+        if self.model.workspace.dropped_archives_reading > 0 {
             labels.push("Reading archive…".to_string());
         }
         labels
@@ -118,14 +118,14 @@ impl AppView {
     /// The words on the Follow and Pause controls: "Following" or "Follow",
     /// "Resume" while paused or "Pause".
     pub fn live_control_labels(&self) -> (String, String) {
-        let follow = if self.live.follow { "Following" } else { "Follow" };
+        let follow = if self.model.sources.live.follow { "Following" } else { "Follow" };
         let pause = if self.active_space_paused() { "Resume" } else { "Pause" };
         (follow.into(), pause.into())
     }
 
     /// `text`, with the first Shortcut of `command` when it has one.
     fn with_shortcut(&self, text: &str, command: Command) -> String {
-        match self.keymap.shortcuts(command).first() {
+        match self.model.settings.keymap.shortcuts(command).first() {
             Some(shortcut) => format!("{text} ({})", crate::app::shortcuts::shortcut_label(shortcut)),
             None => text.to_string(),
         }
@@ -203,12 +203,12 @@ impl AppView {
                     })),
             );
         }
-        if !self.live.follow && self.live.unseen > 0 {
+        if !self.model.sources.live.follow && self.model.sources.live.unseen > 0 {
             bar = bar.right(
                 Button::new("status-unseen")
                     .ghost()
                     .xsmall()
-                    .label(format!("+{} new", self.live.unseen))
+                    .label(format!("+{} new", self.model.sources.live.unseen))
                     .on_click(cx.listener(|this, _, _window, cx| this.set_follow(true, cx))),
             );
         }
@@ -220,7 +220,7 @@ impl AppView {
             Command::TogglePause,
         );
         let follow_tip = self.with_shortcut(
-            if self.live.follow { "Keeping the newest line in sight" } else { "Scroll to each new line as it arrives" },
+            if self.model.sources.live.follow { "Keeping the newest line in sight" } else { "Scroll to each new line as it arrives" },
             Command::ToggleFollow,
         );
         let warning = cx.theme().warning;
@@ -239,7 +239,7 @@ impl AppView {
             Button::new("status-follow")
                 .ghost()
                 .xsmall()
-                .selected(self.live.follow)
+                .selected(self.model.sources.live.follow)
                 .icon(IconName::ArrowDown)
                 .label(follow)
                 .tooltip(follow_tip)

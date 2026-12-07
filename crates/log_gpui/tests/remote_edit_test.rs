@@ -33,8 +33,8 @@ fn add_server(h: &mut Harness, ssh: &Ssh, name: &str) -> String {
     let mut server = Server::new(name, "127.0.0.1", &ssh.user, AuthMethod::Key { path: ssh.key.clone() });
     server.port = ssh.port;
     h.view.update(&mut h.cx, |app, _| {
-        let id = app.remote.servers.save(server).unwrap();
-        *app.remote.shared_servers.lock().unwrap() = app.remote.servers.clone();
+        let id = app.model.sources.remote.servers.save(server).unwrap();
+        *app.model.sources.remote.shared_servers.lock().unwrap() = app.model.sources.remote.servers.clone();
         id
     })
 }
@@ -45,7 +45,7 @@ fn wait_for(h: &mut Harness, mut done: impl FnMut(&AppView) -> bool) {
     loop {
         h.cx.run_until_parked();
         let finished = h.view.update(&mut h.cx, |app, cx| {
-            if let Some(request) = app.remote.host_prompts.pop_front() {
+            if let Some(request) = app.model.sources.remote.host_prompts.pop_front() {
                 let _ = request.reply.send(true);
             }
             // The 100 ms pump runs on a timer the test clock does not advance.
@@ -67,7 +67,7 @@ fn settle(h: &mut Harness, secs: u64) {
     while Instant::now() < deadline {
         h.cx.run_until_parked();
         h.view.update(&mut h.cx, |app, cx| {
-            if let Some(request) = app.remote.host_prompts.pop_front() {
+            if let Some(request) = app.model.sources.remote.host_prompts.pop_front() {
                 let _ = request.reply.send(true);
             }
             app.pump_live(cx);
@@ -77,12 +77,12 @@ fn settle(h: &mut Harness, secs: u64) {
 }
 
 fn space<'a>(app: &'a AppView, id: &str) -> &'a LogSpace {
-    app.workspace_state.active_project().unwrap().log_space(id).unwrap()
+    app.model.workspace.workspace_state.active_project().unwrap().log_space(id).unwrap()
 }
 
 /// The lines a file holds: in memory, or read through its Remote Cache.
 fn lines(app: &AppView, file_id: &str) -> Vec<String> {
-    let Some(p) = app.parsed_files.get(file_id) else { return Vec::new() };
+    let Some(p) = app.model.workspace.parsed_files.get(file_id) else { return Vec::new() };
     match &p.indexed {
         Some(file) => (0..file.len()).filter_map(|i| file.line(i)).map(|l| l.to_string()).collect(),
         None => p.lines().iter().map(|l| l.to_string()).collect(),
@@ -94,7 +94,7 @@ fn names(app: &AppView, id: &str) -> Vec<String> {
 }
 
 fn picker_idle(app: &AppView) -> bool {
-    app.remote.picker.as_ref().is_some_and(|p| p.busy.is_none())
+    app.model.sources.remote.picker.as_ref().is_some_and(|p| p.busy.is_none())
 }
 
 fn red() -> log_gpui::palette::HighlightColor {
@@ -133,10 +133,10 @@ fn editing_a_mistyped_path_keeps_the_place_and_the_file_view_and_reads_the_new_f
     // ap.log does not exist: the file waits. Its File View is open.
     h.view.update(&mut h.cx, |app, cx| app.open_file_view_tab(&space_id, &format!("remote:{web1}:{}", p("ap.log")), cx));
     let id = file_id.clone();
-    wait_for(&mut h, |app| app.live.sources.get(&id).is_some_and(|s| s.status == log_gpui::live::SourceStatus::WaitingForFile));
+    wait_for(&mut h, |app| app.model.sources.live.sources.get(&id).is_some_and(|s| s.status == log_gpui::live::SourceStatus::WaitingForFile));
     // A Marker on it must not survive: it is another file now.
     h.view.update(&mut h.cx, |app, _| {
-        let project = app.workspace_state.active_project_mut().unwrap();
+        let project = app.model.workspace.workspace_state.active_project_mut().unwrap();
         project.log_space_mut(&space_id).unwrap().file_mut(&file_id).unwrap().paint_marker(1, "x", 0..1, red());
     });
 
@@ -145,7 +145,7 @@ fn editing_a_mistyped_path_keeps_the_place_and_the_file_view_and_reads_the_new_f
     h.view.update(&mut h.cx, |app, cx| app.open_remote_edit(&sid, EditMember::File(fid), cx));
     wait_for(&mut h, picker_idle);
     h.view.read_with(&h.cx, |app, _| {
-        let picker = app.remote.picker.as_ref().unwrap();
+        let picker = app.model.sources.remote.picker.as_ref().unwrap();
         assert_eq!(picker.staged, vec![Staged::File { server_id: web1.clone(), path: p("ap.log") }]);
         assert!(app.picker_is_edit());
         assert!(!app.picker_edit_can_save(), "nothing changed yet");
@@ -153,13 +153,13 @@ fn editing_a_mistyped_path_keeps_the_place_and_the_file_view_and_reads_the_new_f
     });
     type_path(&mut h, &p("app.log"));
     h.view.read_with(&h.cx, |app, _| {
-        let picker = app.remote.picker.as_ref().unwrap();
+        let picker = app.model.sources.remote.picker.as_ref().unwrap();
         assert_eq!(picker.staged.len(), 1, "an Edit holds one file");
         assert!(app.picker_edit_can_save());
         assert_eq!(app.picker_edit_warning(), Some("Markers on this file will be removed"));
     });
     h.view.update(&mut h.cx, |app, cx| app.picker_save_edit(cx));
-    h.view.read_with(&h.cx, |app, _| assert!(app.remote.picker.is_none(), "Save closes the dialog"));
+    h.view.read_with(&h.cx, |app, _| assert!(app.model.sources.remote.picker.is_none(), "Save closes the dialog"));
 
     // The new file took the second place; the File View went with it.
     let id = file_id.clone();
@@ -169,10 +169,10 @@ fn editing_a_mistyped_path_keeps_the_place_and_the_file_view_and_reads_the_new_f
         let s = space(app, &space_id);
         assert!(s.file(&file_id).unwrap().markers.is_empty());
         assert!(s.file(&file_id).is_some(), "same member, same id");
-        let tabs = app.workspace_state.active_project().unwrap().working_set.tabs();
+        let tabs = app.model.workspace.workspace_state.active_project().unwrap().working_set.tabs();
         assert!(tabs.iter().any(|t| matches!(&t.target, log_gpui::workspace::working_set::TabTarget::FileView { file_id: f, .. } if *f == file_id)));
         // Recent Paths of the Server have the new path.
-        assert!(app.remote.picker_state.recent(&web1).iter().any(|r| r.path == p("app.log")));
+        assert!(app.model.sources.remote.picker_state.recent(&web1).iter().any(|r| r.path == p("app.log")));
     });
     // And it is saved: another session reads the new path.
     h.view.read_with(&h.cx, |app, _| {
@@ -203,7 +203,7 @@ fn the_starting_time_reads_the_same_file_again_and_keeps_its_markers(cx: &mut Te
     let before = h.view.read_with(&h.cx, |app, _| lines(app, &file_id).len());
     assert!(before < 40, "{before}");
     h.view.update(&mut h.cx, |app, _| {
-        let project = app.workspace_state.active_project_mut().unwrap();
+        let project = app.model.workspace.workspace_state.active_project_mut().unwrap();
         let file = project.log_space_mut(&space_id).unwrap().file_mut(&file_id).unwrap();
         assert!(file.paint_marker(55, "2026-10-19 10:54:00 INFO line 54", 0..4, red()));
     });
@@ -213,9 +213,9 @@ fn the_starting_time_reads_the_same_file_again_and_keeps_its_markers(cx: &mut Te
     h.view.update(&mut h.cx, |app, cx| app.open_remote_edit(&sid, EditMember::File(fid), cx));
     wait_for(&mut h, picker_idle);
     h.view.read_with(&h.cx, |app, _| {
-        assert_eq!(app.remote.picker.as_ref().unwrap().start_time, "2026-10-19 10:40");
+        assert_eq!(app.model.sources.remote.picker.as_ref().unwrap().start_time, "2026-10-19 10:40");
     });
-    h.view.update(&mut h.cx, |app, _| app.remote.picker.as_mut().unwrap().start_time = "2026-10-19 10:20".into());
+    h.view.update(&mut h.cx, |app, _| app.model.sources.remote.picker.as_mut().unwrap().start_time = "2026-10-19 10:20".into());
     h.view.read_with(&h.cx, |app, _| {
         assert!(app.picker_edit_can_save());
         assert_eq!(app.picker_edit_warning(), None, "the same file keeps its Markers");
@@ -251,10 +251,10 @@ fn narrowing_a_live_glob_previews_removes_the_rest_and_does_not_read_the_kept_fi
     let kept_id = format!("remote:{web1}:{}", p("app-1.log"));
     let worker_id = format!("remote:{web1}:{}", p("worker.log"));
     let kept = kept_id.clone();
-    wait_for(&mut h, |app| app.live.sources.contains_key(&kept) && lines(app, &kept).len() == 1);
-    let channel = h.view.read_with(&h.cx, |app, _| app.live.sources[&kept_id].handle.commands.clone());
+    wait_for(&mut h, |app| app.model.sources.live.sources.contains_key(&kept) && lines(app, &kept).len() == 1);
+    let channel = h.view.read_with(&h.cx, |app, _| app.model.sources.live.sources[&kept_id].handle.commands.clone());
     h.view.update(&mut h.cx, |app, _| {
-        let project = app.workspace_state.active_project_mut().unwrap();
+        let project = app.model.workspace.workspace_state.active_project_mut().unwrap();
         project.log_space_mut(&space_id).unwrap().file_mut(&kept_id).unwrap().paint_marker(1, "app-1.log", 0..3, red());
     });
     // A File View of the file that will go.
@@ -265,18 +265,18 @@ fn narrowing_a_live_glob_previews_removes_the_rest_and_does_not_read_the_kept_fi
     wait_for(&mut h, picker_idle);
     h.view.read_with(&h.cx, |app, _| {
         assert!(!app.picker_edit_can_save());
-        assert_eq!(app.remote.picker.as_ref().unwrap().staged, vec![Staged::Glob { server_id: web1.clone(), dir: dir.clone(), pattern: "*.log".into() }]);
+        assert_eq!(app.model.sources.remote.picker.as_ref().unwrap().staged, vec![Staged::Glob { server_id: web1.clone(), dir: dir.clone(), pattern: "*.log".into() }]);
     });
     type_path(&mut h, &p("app-*.log"));
-    wait_for(&mut h, |app| app.remote.picker.as_ref().is_some_and(|p| p.glob_preview.as_ref().is_some_and(|v| v.plan.is_some())));
+    wait_for(&mut h, |app| app.model.sources.remote.picker.as_ref().is_some_and(|p| p.glob_preview.as_ref().is_some_and(|v| v.plan.is_some())));
     h.view.read_with(&h.cx, |app, _| {
-        let preview = app.remote.picker.as_ref().unwrap().glob_preview.clone().unwrap();
+        let preview = app.model.sources.remote.picker.as_ref().unwrap().glob_preview.clone().unwrap();
         assert_eq!(preview.summary().unwrap(), "+0 files \u{b7} \u{2212}1 file \u{b7} 2 kept");
         assert!(app.picker_edit_can_save());
     });
     h.view.update(&mut h.cx, |app, cx| app.picker_save_edit(cx));
     h.view.read_with(&h.cx, |app, _| {
-        assert!(app.remote.picker.is_none());
+        assert!(app.model.sources.remote.picker.is_none());
         let s = space(app, &space_id);
         assert_eq!(s.globs[0].pattern, "app-*.log");
         assert_eq!(s.globs[0].glob_id, glob_id);
@@ -284,10 +284,10 @@ fn narrowing_a_live_glob_previews_removes_the_rest_and_does_not_read_the_kept_fi
         assert!(s.globs[0].excluded.is_empty(), "removed by the edit, not by the user");
         assert_eq!(s.glob_files(&glob_id).len(), 2);
         assert_eq!(s.file(&kept_id).unwrap().markers.len(), 1);
-        let tabs = app.workspace_state.active_project().unwrap().working_set.tabs();
+        let tabs = app.model.workspace.workspace_state.active_project().unwrap().working_set.tabs();
         assert!(!tabs.iter().any(|t| matches!(&t.target, log_gpui::workspace::working_set::TabTarget::FileView { file_id: f, .. } if *f == worker_id)));
         // The kept file goes on reading with the same source.
-        assert!(app.live.sources[&kept_id].handle.commands.same_channel(&channel));
+        assert!(app.model.sources.live.sources[&kept_id].handle.commands.same_channel(&channel));
     });
     // The watcher now matches the new pattern: worker.log does not come back.
     settle(&mut h, 5);
@@ -309,7 +309,7 @@ fn editing_a_remote_command_keeps_lines_and_markers_breaks_and_starts_a_new_run(
     let id = file_id.clone();
     wait_for(&mut h, |app| lines(app, &id).len() == 2);
     h.view.update(&mut h.cx, |app, _| {
-        let project = app.workspace_state.active_project_mut().unwrap();
+        let project = app.model.workspace.workspace_state.active_project_mut().unwrap();
         let file = project.log_space_mut(&space_id).unwrap().file_mut(&file_id).unwrap();
         // The Marker is on a line of the first Run.
         assert!(file.paint_marker(1, "2026-10-19T03:02:03.000000001Z api one", 0..4, red()));
@@ -330,7 +330,7 @@ fn editing_a_remote_command_keeps_lines_and_markers_breaks_and_starts_a_new_run(
     // Change the container field: the command follows, Save turns on.
     h.cx.update(|window, cx| {
         let view = h.view.clone();
-        let subject = view.read(cx).remote.picker.as_ref().unwrap().command.inputs.as_ref().unwrap().subject.clone();
+        let subject = view.read(cx).model.sources.remote.picker.as_ref().unwrap().command.inputs.as_ref().unwrap().subject.clone();
         subject.update(cx, |state, cx| state.set_value("worker", window, cx));
     });
     // (A value set from code raises no change event, so say the fields changed.)
@@ -346,13 +346,13 @@ fn editing_a_remote_command_keeps_lines_and_markers_breaks_and_starts_a_new_run(
         assert!(app.command_edit_changed(cx));
     });
     h.view.update(&mut h.cx, |app, cx| app.command_save_edit(cx));
-    h.view.read_with(&h.cx, |app, _| assert!(app.remote.picker.is_none()));
+    h.view.read_with(&h.cx, |app, _| assert!(app.model.sources.remote.picker.is_none()));
 
     // The old lines stay, a Break names both commands, the new Run starts at 1.
     let id = file_id.clone();
     wait_for(&mut h, |app| lines(app, &id).len() == 3);
     h.view.read_with(&h.cx, |app, _| {
-        let parsed = &app.parsed_files[&file_id];
+        let parsed = &app.model.workspace.parsed_files[&file_id];
         let texts = lines(app, &file_id);
         assert!(texts[0].contains("api one") && texts[1].contains("api two") && texts[2].contains("worker one"), "{texts:?}");
         let label = &parsed.raw_breaks.values().next().expect("a Break").label;
@@ -400,7 +400,7 @@ fn a_value_that_cannot_be_saved_or_a_cancel_changes_nothing(cx: &mut TestAppCont
     wait_for(&mut h, picker_idle);
     type_path(&mut h, "/no/such/dir/a.log");
     h.view.read_with(&h.cx, |app, _| {
-        let picker = app.remote.picker.as_ref().unwrap();
+        let picker = app.model.sources.remote.picker.as_ref().unwrap();
         assert!(picker.error.as_deref().is_some_and(|e| e.contains("does not exist")), "{:?}", picker.error);
         assert_eq!(picker.staged, vec![Staged::File { server_id: web1.clone(), path: p("a.log") }], "still the old value");
         assert!(!app.picker_edit_can_save());
@@ -412,7 +412,7 @@ fn a_value_that_cannot_be_saved_or_a_cancel_changes_nothing(cx: &mut TestAppCont
     h.view.read_with(&h.cx, |app, _| assert!(app.picker_edit_can_save()));
     h.view.update(&mut h.cx, |app, cx| app.picker_save_edit(cx));
     h.view.read_with(&h.cx, |app, _| {
-        let picker = app.remote.picker.as_ref().expect("the dialog stays open");
+        let picker = app.model.sources.remote.picker.as_ref().expect("the dialog stays open");
         assert!(picker.error.as_deref().is_some_and(|e| e.contains("already in this Log Space")), "{:?}", picker.error);
         assert_eq!(space(app, &space_id).files, before);
     });
@@ -424,7 +424,7 @@ fn a_value_that_cannot_be_saved_or_a_cancel_changes_nothing(cx: &mut TestAppCont
     });
     settle(&mut h, 1);
     h.view.read_with(&h.cx, |app, _| {
-        assert!(app.remote.picker.is_none());
+        assert!(app.model.sources.remote.picker.is_none());
         assert_eq!(space(app, &space_id).files, before);
     });
     // The same dialog opened again does not receive the answer of the first.
@@ -436,7 +436,7 @@ fn a_value_that_cannot_be_saved_or_a_cancel_changes_nothing(cx: &mut TestAppCont
     });
     settle(&mut h, 1);
     h.view.read_with(&h.cx, |app, _| {
-        let picker = app.remote.picker.as_ref().unwrap();
+        let picker = app.model.sources.remote.picker.as_ref().unwrap();
         assert_eq!(picker.staged, vec![Staged::File { server_id: web1.clone(), path: p("a.log") }]);
     });
     let _ = PickerTarget::NewSpace;
@@ -456,7 +456,7 @@ fn moving_a_file_to_another_server_closes_the_connection_nothing_uses_any_more(c
     let file_id = format!("remote:{web1}:{log}");
     let id = file_id.clone();
     wait_for(&mut h, |app| lines(app, &id).len() == 1);
-    let hub = h.view.read_with(&h.cx, |app, _| app.remote.hub.clone().expect("a hub"));
+    let hub = h.view.read_with(&h.cx, |app, _| app.model.sources.remote.hub.clone().expect("a hub"));
     assert_eq!(hub.health().get(&web1).state, ServerState::Connected);
 
     let (s, f, l, w2) = (space_id.clone(), file_id.clone(), log.clone(), web2.clone());
@@ -493,17 +493,17 @@ fn a_late_event_of_a_closed_source_does_not_reach_the_view(cx: &mut TestAppConte
     let id = file_id.clone();
     wait_for(&mut h, |app| lines(app, &id).len() == 1);
     // The old source is still sending when the file is edited.
-    let stale = h.view.read_with(&h.cx, |app, _| app.live.sources[&file_id].handle.clone());
+    let stale = h.view.read_with(&h.cx, |app, _| app.model.sources.live.sources[&file_id].handle.clone());
     h.view.update(&mut h.cx, |app, cx| {
         app.apply_remote_file_edit(&space_id, &file_id, &web1, &new, None, cx).unwrap();
     });
-    let seq_after = h.view.read_with(&h.cx, |app, _| app.live.sources[&file_id].seq);
+    let seq_after = h.view.read_with(&h.cx, |app, _| app.model.sources.live.sources[&file_id].seq);
     stale.send(log_gpui::live::SourceCommand::Reconnect);
     let id = file_id.clone();
     wait_for(&mut h, |app| lines(app, &id) == ["new line"]);
     settle(&mut h, 2);
     h.view.read_with(&h.cx, |app, _| {
         assert_eq!(lines(app, &file_id), ["new line"], "nothing of the old file");
-        assert_eq!(app.live.sources[&file_id].seq, seq_after);
+        assert_eq!(app.model.sources.live.sources[&file_id].seq, seq_after);
     });
 }

@@ -107,7 +107,7 @@ impl Render for FocusWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (search, find) = {
             let app = self.app.read(cx);
-            (app.focus.search().query.clone(), app.focus.find().query.clone())
+            (app.model.focus.focus.search().query.clone(), app.model.focus.focus.find().query.clone())
         };
         Self::sync_input(&self.search_input, search, window, cx);
         Self::sync_input(&self.find_input, find, window, cx);
@@ -120,7 +120,7 @@ impl Render for FocusWindowView {
             phrase_menu = app.render_phrase_menu(true, cx);
             let colors = app.canvas_colors(cx);
             if app.active_tab_is_log_file() {
-                let parsed = app.view_mode == crate::workspace::working_set::ViewMode::Parsed;
+                let parsed = app.model.view.view_mode == crate::workspace::working_set::ViewMode::Parsed;
                 let state = app.pane_state(
                     cx.entity(),
                     PaneMode::Window,
@@ -226,7 +226,7 @@ impl AppView {
                     this.focus_window = Some(handle);
                     cx.notify();
                 }
-                Err(error) => this.notice = Some(format!("Could not open the Focus Window: {error}")),
+                Err(error) => this.model.workspace.notice = Some(format!("Could not open the Focus Window: {error}")),
             })
             .ok();
         })
@@ -263,7 +263,7 @@ impl AppView {
 
     /// The Search field of the Focus Window changed.
     pub fn set_search_text_from_window(&mut self, text: &str, cx: &mut Context<Self>) {
-        if self.focus.search().query == text {
+        if self.model.focus.focus.search().query == text {
             return;
         }
         let search = self.active_search_mut();
@@ -271,16 +271,16 @@ impl AppView {
         if !search.query.trim().is_empty() {
             search.is_open = true;
         }
-        self.search_input_dirty = true;
+        self.model.query.search_input_dirty = true;
         self.search_text_changed(cx);
     }
 
     /// The Focus Find field of the Focus Window changed.
     pub fn set_focus_find_text_from_window(&mut self, text: &str, cx: &mut Context<Self>) {
-        if self.focus.find().query == text {
+        if self.model.focus.focus.find().query == text {
             return;
         }
-        self.focus_find_dirty = true;
+        self.model.focus.focus_find_dirty = true;
         self.on_focus_find_changed(text, cx);
     }
 }

@@ -30,16 +30,16 @@ impl AppView {
     // ── The open tab ────────────────────────────────────────────────────────
 
     pub fn active_search(&self) -> &SearchState {
-        self.focus.search()
+        self.model.focus.focus.search()
     }
 
     pub fn active_search_mut(&mut self) -> &mut SearchState {
-        self.focus.search_mut()
+        self.model.focus.focus.search_mut()
     }
 
     /// Whether Filter limits the Focus Tab (only the Parsed View has Filter).
     fn filter_limits_focus(&self) -> bool {
-        self.view_mode == ViewMode::Parsed && self.filter_state.is_applied()
+        self.model.view.view_mode == ViewMode::Parsed && self.model.query.filter_state.is_applied()
     }
 
     // ── Lines ───────────────────────────────────────────────────────────────
@@ -61,20 +61,20 @@ impl AppView {
         // the row a single file puts the line at, is almost always it.
         // The row the last scan found is checked too: when rows moved under
         // a stale position, only the first call walks them.
-        let likely = [self.selected_row_pos, line.line.checked_sub(1), self.entry_found.get()];
+        let likely = [self.model.view.selected_row_pos, line.line.checked_sub(1), self.model.workspace.entry_found.get()];
         if let Some(ix) = likely.into_iter().flatten().find(|&ix| is_line(ix)) {
             return Some(ix);
         }
-        self.entry_scans.set(self.entry_scans.get() + 1);
+        self.model.workspace.entry_scans.set(self.model.workspace.entry_scans.get() + 1);
         let found = (0..rows.len()).find(|&ix| is_line(ix));
-        self.entry_found.set(found);
+        self.model.workspace.entry_found.set(found);
         found
     }
 
     /// The row of the open view a line is: an entry of the Parsed View or a
     /// line of a File Section of the Raw View.
     pub fn focus_row_of_line(&self, line: &LineRef, sections: &[RawSection]) -> Option<FocusRow> {
-        match self.view_mode {
+        match self.model.view.view_mode {
             ViewMode::Parsed => self.entry_of_line_ref(line).map(FocusRow::Entry),
             ViewMode::Raw => {
                 let section = sections.iter().position(|s| *s.file_id == *line.file_id)?;
@@ -97,7 +97,7 @@ impl AppView {
 
     /// The sections of the Raw View, empty in the Parsed View.
     fn sections_if_raw(&self) -> Vec<RawSection> {
-        if self.view_mode == ViewMode::Raw { self.raw_sections() } else { Vec::new() }
+        if self.model.view.view_mode == ViewMode::Raw { self.raw_sections() } else { Vec::new() }
     }
 
     /// The stored text of one row of the open tab.
@@ -133,9 +133,9 @@ impl AppView {
     /// Work out the lines the open tab lists and the Focus Find hits among
     /// them. The tab's current line stays whatever it was.
     pub fn refresh_focus(&mut self) {
-        let rows: Vec<FocusRow> = match self.view_mode {
+        let rows: Vec<FocusRow> = match self.model.view.view_mode {
             ViewMode::Parsed => {
-                let search = self.focus.search();
+                let search = self.model.focus.focus.search();
                 if search.matcher.is_some() {
                     // The Matches are every line of the view; the pane lists
                     // those that also pass Filter.
@@ -143,15 +143,15 @@ impl AppView {
                     search
                         .matched_rows
                         .iter()
-                        .filter(|&&ix| !limited || self.filter_pass.contains(ix))
+                        .filter(|&&ix| !limited || self.model.query.filter_pass.contains(ix))
                         .map(|&ix| FocusRow::Entry(ix))
                         .collect()
                 } else {
-                    compute_focus_rows(&self.rows(), &self.filter_pass, self.filter_limits_focus(), None)
+                    compute_focus_rows(&self.rows(), &self.model.query.filter_pass, self.filter_limits_focus(), None)
                 }
             }
             ViewMode::Raw => self
-                .raw
+                .model.view.raw
                 .matches
                 .iter()
                 .map(|m| FocusRow::Raw { section: m.section, line: m.line })
@@ -159,47 +159,47 @@ impl AppView {
         };
         let sections = self.sections_if_raw();
         let rows = self.apply_find_filter(rows, &sections);
-        self.focus_rows = Arc::new(rows);
-        if self.focus.find().is_active() {
-            let rows = self.focus_rows.clone();
-            let entries = self.view.bind(&self.parsed_files);
+        self.model.focus.focus_rows = Arc::new(rows);
+        if self.model.focus.focus.find().is_active() {
+            let rows = self.model.focus.focus_rows.clone();
+            let entries = self.model.workspace.view.bind(&self.model.workspace.parsed_files);
             let text = |i: usize| Self::focus_row_text(&entries, &sections, rows[i]);
-            self.focus_longest = super::filter::longest((0..rows.len()).map(|i| text(i).len()));
-            self.focus.find_mut().compute_hits_with(rows.len(), text, false);
+            self.model.focus.focus_longest = super::filter::longest((0..rows.len()).map(|i| text(i).len()));
+            self.model.focus.focus.find_mut().compute_hits_with(rows.len(), text, false);
         } else {
             // Nothing to find: the longest row from the Line Index, no line
             // read.
-            let entries = self.view.bind(&self.parsed_files);
-            self.focus_longest = super::filter::longest(self.focus_rows.iter().map(|row| match *row {
+            let entries = self.model.workspace.view.bind(&self.model.workspace.parsed_files);
+            self.model.focus.focus_longest = super::filter::longest(self.model.focus.focus_rows.iter().map(|row| match *row {
                 FocusRow::Entry(ix) => entries.line_len(ix).unwrap_or(0),
                 FocusRow::Raw { section, line } => sections.get(section).and_then(|s| s.lines.line_len(line)).unwrap_or(0),
             }));
-            self.focus.find_mut().compute_hits(std::iter::empty(), false);
+            self.model.focus.focus.find_mut().compute_hits(std::iter::empty(), false);
         }
-        self.pane_selection = None;
+        self.model.focus.pane_selection = None;
     }
 
     /// Keep the rows Focus Find finds when the Find Filter narrows the open
     /// tab, and remember how many there were before.
     fn apply_find_filter(&mut self, rows: Vec<FocusRow>, sections: &[RawSection]) -> Vec<FocusRow> {
-        self.focus.find_mut().rows_before_find_filter = rows.len();
+        self.model.focus.focus.find_mut().rows_before_find_filter = rows.len();
         self.keep_found_rows(rows, sections)
     }
 
     /// `apply_find_filter` for rows appended after the tab's rows (Parsed View).
     fn apply_find_filter_appended(&mut self, new_rows: Vec<FocusRow>) -> Vec<FocusRow> {
-        self.focus.find_mut().rows_before_find_filter += new_rows.len();
+        self.model.focus.focus.find_mut().rows_before_find_filter += new_rows.len();
         self.keep_found_rows(new_rows, &[])
     }
 
     /// The `rows` Focus Find finds while the Find Filter narrows the open
     /// tab; all of them otherwise.
     fn keep_found_rows(&self, rows: Vec<FocusRow>, sections: &[RawSection]) -> Vec<FocusRow> {
-        let find = self.focus.find();
+        let find = self.model.focus.focus.find();
         if !find.find_filter_narrows() {
             return rows;
         }
-        let texts = Self::focus_row_texts(self.view.bind(&self.parsed_files), sections, &rows);
+        let texts = Self::focus_row_texts(self.model.workspace.view.bind(&self.model.workspace.parsed_files), sections, &rows);
         rows.iter().zip(texts).filter(|(_, text)| find.matches(text)).map(|(row, _)| *row).collect()
     }
 
@@ -208,10 +208,10 @@ impl AppView {
     /// (above, else below); switched off, the current line stays and the pane
     /// centers it among the restored rows.
     pub fn toggle_find_filter(&mut self, cx: &mut Context<Self>) {
-        let find = self.focus.find_mut();
+        let find = self.model.focus.focus.find_mut();
         find.find_filter = !find.find_filter;
         self.refresh_focus();
-        let narrowing = self.focus.find().find_filter_narrows();
+        let narrowing = self.model.focus.focus.find().find_filter_narrows();
         if narrowing && self.pane_selected_index().is_none() {
             if let Some(index) = self.nearest_kept_row() {
                 self.goto_pane_row(index, Origin::Jump, cx);
@@ -221,7 +221,7 @@ impl AppView {
         match self.pane_selected_index() {
             // Switched off: centered even when already in sight, as the rows
             // around it changed. Switched on, the selection stays.
-            Some(index) if !self.focus.find().find_filter => {
+            Some(index) if !self.model.focus.focus.find().find_filter => {
                 self.focus_scroll.scroll_to_item_strict(index, ScrollStrategy::Center)
             }
             _ => self.scroll_pane_to_current(),
@@ -235,7 +235,7 @@ impl AppView {
         let current = self.current_line()?;
         let sections = self.sections_if_raw();
         let row = self.focus_row_of_line(&current, &sections)?;
-        nearest_row_before(&self.focus_rows, row).or((!self.focus_rows.is_empty()).then_some(0))
+        nearest_row_before(&self.model.focus.focus_rows, row).or((!self.model.focus.focus_rows.is_empty()).then_some(0))
     }
 
     /// `refresh_focus` after rows were appended to the view: the pane lists
@@ -243,34 +243,34 @@ impl AppView {
     /// Filter), after the rows it had. `matches_before` and `pass_before`
     /// are how many Matches and rows passing Filter there were before.
     pub(crate) fn extend_focus(&mut self, matches_before: usize, pass_before: usize) {
-        if self.view_mode != ViewMode::Parsed {
+        if self.model.view.view_mode != ViewMode::Parsed {
             return self.refresh_focus();
         }
         let limited = self.filter_limits_focus();
-        let first_new = self.focus_rows.len();
-        let search = self.focus.search();
+        let first_new = self.model.focus.focus_rows.len();
+        let search = self.model.focus.focus.search();
         let new_rows: Vec<FocusRow> = if search.matcher.is_some() {
             search.matched_rows[matches_before.min(search.matched_rows.len())..]
                 .iter()
-                .filter(|&&ix| !limited || self.filter_pass.contains(ix))
+                .filter(|&&ix| !limited || self.model.query.filter_pass.contains(ix))
                 .map(|&ix| FocusRow::Entry(ix))
                 .collect()
         } else if limited {
-            self.filter_pass.iter_from_pos(pass_before).map(FocusRow::Entry).collect()
+            self.model.query.filter_pass.iter_from_pos(pass_before).map(FocusRow::Entry).collect()
         } else {
             Vec::new()
         };
         let new_rows = self.apply_find_filter_appended(new_rows);
-        let rows = self.view.bind(&self.parsed_files);
+        let rows = self.model.workspace.view.bind(&self.model.workspace.parsed_files);
         let text = |row: &FocusRow| match *row {
             FocusRow::Entry(ix) => rows.get(ix).map(|e| e.raw_line.clone()).unwrap_or_default(),
             FocusRow::Raw { .. } => crate::Text::default(),
         };
-        let mut longest_len = match self.focus_rows.get(self.focus_longest) {
+        let mut longest_len = match self.model.focus.focus_rows.get(self.model.focus.focus_longest) {
             Some(row) if first_new > 0 => text(row).len(),
             _ => 0,
         };
-        let mut longest_pos = if first_new > 0 { self.focus_longest } else { 0 };
+        let mut longest_pos = if first_new > 0 { self.model.focus.focus_longest } else { 0 };
         for (i, row) in new_rows.iter().enumerate() {
             if text(row).len() > longest_len {
                 longest_len = text(row).len();
@@ -279,10 +279,10 @@ impl AppView {
         }
         let texts: Vec<crate::Text> = new_rows.iter().map(text).collect();
         drop(rows);
-        self.focus.find_mut().extend_hits(texts.iter().map(|t| t.as_str()), first_new);
-        self.focus_longest = longest_pos;
-        Arc::make_mut(&mut self.focus_rows).extend(new_rows);
-        self.pane_selection = None;
+        self.model.focus.focus.find_mut().extend_hits(texts.iter().map(|t| t.as_str()), first_new);
+        self.model.focus.focus_longest = longest_pos;
+        Arc::make_mut(&mut self.model.focus.focus_rows).extend(new_rows);
+        self.model.focus.pane_selection = None;
     }
 
     /// Called when lines are appended to the open view (tail). Filter and
@@ -296,7 +296,7 @@ impl AppView {
 
     /// The line the open tab considers current.
     pub fn current_line(&self) -> Option<LineRef> {
-        self.focus.active_tab().current.clone()
+        self.model.focus.focus.active_tab().current.clone()
     }
 
     /// Make `line` the current line of the open tab: the view selects it, the
@@ -304,11 +304,11 @@ impl AppView {
     /// the change scrolls to it.
     pub fn set_current_line(&mut self, line: LineRef, origin: Origin, cx: &mut Context<Self>) {
         self.drop_go_to_notice();
-        self.focus.active_tab_mut().current = Some(line.clone());
-        match self.view_mode {
+        self.model.focus.focus.active_tab_mut().current = Some(line.clone());
+        match self.model.view.view_mode {
             ViewMode::Parsed => {
                 if let Some(ix) = self.entry_of_line_ref(&line) {
-                    self.selected_row_pos = Some(ix);
+                    self.model.view.selected_row_pos = Some(ix);
                     if origin != Origin::View {
                         self.scroll_handle.scroll_to_item(ix, ScrollStrategy::Center);
                         self.flash_row(ix);
@@ -317,7 +317,7 @@ impl AppView {
             }
             ViewMode::Raw => {
                 if let Some(raw_line) = line.line.checked_sub(1) {
-                    self.raw.selected = Some((line.file_id.to_string(), raw_line));
+                    self.model.view.raw.selected = Some((line.file_id.to_string(), raw_line));
                     if origin != Origin::View {
                         let sections = self.raw_sections();
                         if let Some(section) = sections.iter().position(|s| *s.file_id == *line.file_id) {
@@ -340,7 +340,7 @@ impl AppView {
         match self.line_ref_of_entry(entry_ix) {
             Some(line) => self.set_current_line(line, origin, cx),
             None => {
-                self.selected_row_pos = Some(entry_ix);
+                self.model.view.selected_row_pos = Some(entry_ix);
                 if origin != Origin::View {
                     self.scroll_handle.scroll_to_item(entry_ix, ScrollStrategy::Center);
                     self.flash_row(entry_ix);
@@ -352,14 +352,14 @@ impl AppView {
 
     /// Flash the view row at `pos` so the eye finds the line a jump landed on.
     fn flash_row(&mut self, pos: usize) {
-        let count = self.row_flash.map_or(0, |(_, n, _)| n + 1);
-        self.row_flash = Some((pos, count, std::time::Instant::now()));
+        let count = self.model.view.row_flash.map_or(0, |(_, n, _)| n + 1);
+        self.model.view.row_flash = Some((pos, count, std::time::Instant::now()));
     }
 
     /// Select a row of the pane as the current line.
     pub fn goto_pane_row(&mut self, index: usize, origin: Origin, cx: &mut Context<Self>) {
-        let Some(row) = self.focus_rows.get(index).copied() else { return };
-        self.focus.find_mut().select_row(index);
+        let Some(row) = self.model.focus.focus_rows.get(index).copied() else { return };
+        self.model.focus.focus.find_mut().select_row(index);
         let sections = self.sections_if_raw();
         if let Some(line) = self.line_of_focus_row(row, &sections) {
             self.set_current_line(line, origin, cx);
@@ -371,7 +371,7 @@ impl AppView {
         let current = self.current_line()?;
         let sections = self.sections_if_raw();
         let row = self.focus_row_of_line(&current, &sections)?;
-        self.focus_rows.binary_search(&row).ok()
+        self.model.focus.focus_rows.binary_search(&row).ok()
     }
 
     /// Scroll the pane to the current line, or to the nearest listed line
@@ -380,9 +380,9 @@ impl AppView {
         let Some(current) = self.current_line() else { return };
         let sections = self.sections_if_raw();
         let Some(row) = self.focus_row_of_line(&current, &sections) else { return };
-        let index = match self.focus_rows.binary_search(&row) {
+        let index = match self.model.focus.focus_rows.binary_search(&row) {
             Ok(i) => Some(i),
-            Err(_) => nearest_row_before(&self.focus_rows, row),
+            Err(_) => nearest_row_before(&self.model.focus.focus_rows, row),
         };
         if let Some(i) = index {
             self.focus_scroll.scroll_to_item(i, ScrollStrategy::Center);
@@ -396,7 +396,7 @@ impl AppView {
         let sections = self.sections_if_raw();
         let listed = self.current_line().and_then(|line| {
             let row = self.focus_row_of_line(&line, &sections)?;
-            self.focus_rows.binary_search(&row).ok().map(|_| line)
+            self.model.focus.focus_rows.binary_search(&row).ok().map(|_| line)
         });
         match listed {
             Some(line) => self.set_current_line(line, Origin::Jump, cx),
@@ -406,12 +406,12 @@ impl AppView {
 
     /// Make the open tab's current line the one the view has selected.
     pub fn adopt_view_selection(&mut self) {
-        let line = match self.view_mode {
-            ViewMode::Parsed => self.selected_row_pos.and_then(|p| self.line_ref_of_entry(p)),
-            ViewMode::Raw => self.raw.selected.as_ref().map(|(f, l)| LineRef::new(f.as_str(), l + 1)),
+        let line = match self.model.view.view_mode {
+            ViewMode::Parsed => self.model.view.selected_row_pos.and_then(|p| self.line_ref_of_entry(p)),
+            ViewMode::Raw => self.model.view.raw.selected.as_ref().map(|(f, l)| LineRef::new(f.as_str(), l + 1)),
         };
         if line.is_some() {
-            self.focus.active_tab_mut().current = line;
+            self.model.focus.focus.active_tab_mut().current = line;
         }
     }
 
@@ -419,9 +419,9 @@ impl AppView {
 
     /// Work out again what the open tab shows after another tab opened.
     fn after_focus_tab_changed(&mut self, cx: &mut Context<Self>) {
-        self.search_input_dirty = true;
-        self.focus_find_dirty = true;
-        match self.view_mode {
+        self.model.query.search_input_dirty = true;
+        self.model.focus.focus_find_dirty = true;
+        match self.model.view.view_mode {
             ViewMode::Parsed => {
                 self.supersede_search_scan();
                 self.active_search_mut().reparse();
@@ -438,22 +438,22 @@ impl AppView {
     }
 
     pub fn switch_focus_tab(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index == self.focus.active || index >= self.focus.tabs.len() {
+        if index == self.model.focus.focus.active || index >= self.model.focus.focus.tabs.len() {
             return;
         }
-        let open = self.focus.search().is_open;
-        self.focus.set_active(index);
-        self.focus.search_mut().is_open = open;
+        let open = self.model.focus.focus.search().is_open;
+        self.model.focus.focus.set_active(index);
+        self.model.focus.focus.search_mut().is_open = open;
         self.after_focus_tab_changed(cx);
     }
 
     /// "+": a new tab opens with the Search Expression now in the toolbar, so
     /// the field keeps its text; the cursor goes to the Search field to edit it.
     pub fn add_focus_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let open = self.focus.search().is_open;
-        let query = self.focus.search().query.clone();
-        self.focus.add();
-        let search = self.focus.search_mut();
+        let open = self.model.focus.focus.search().is_open;
+        let query = self.model.focus.focus.search().query.clone();
+        self.model.focus.focus.add();
+        let search = self.model.focus.focus.search_mut();
         search.is_open = open;
         search.query = query;
         search.reparse();
@@ -463,13 +463,13 @@ impl AppView {
     }
 
     pub fn close_focus_tab(&mut self, index: usize, cx: &mut Context<Self>) {
-        let open_number = self.focus.active_tab().number;
-        let open = self.focus.search().is_open;
-        if !self.focus.close(index) {
+        let open_number = self.model.focus.focus.active_tab().number;
+        let open = self.model.focus.focus.search().is_open;
+        if !self.model.focus.focus.close(index) {
             return;
         }
-        self.focus.search_mut().is_open = open;
-        if self.focus.active_tab().number != open_number {
+        self.model.focus.focus.search_mut().is_open = open;
+        if self.model.focus.focus.active_tab().number != open_number {
             self.after_focus_tab_changed(cx);
         } else {
             self.schedule_session_save(cx);
@@ -483,27 +483,27 @@ impl AppView {
     /// hits are found once the typing pauses (`SEARCH_DEBOUNCE`), only for
     /// the last text.
     pub fn on_focus_find_changed(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.find_history_at = None;
+        self.model.focus.find_history_at = None;
         if text.trim().is_empty() {
-            self.find_history_streak = false;
+            self.model.focus.find_history_streak = false;
         }
         self.apply_focus_find_text(text, cx);
     }
 
     fn apply_focus_find_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        let replaced = self.focus.find_mut().set_text(text);
-        self.focus_find_reset |= replaced;
-        self.focus_find_generation += 1;
+        let replaced = self.model.focus.focus.find_mut().set_text(text);
+        self.model.focus.focus_find_reset |= replaced;
+        self.model.focus.focus_find_generation += 1;
         if text.trim().is_empty() {
             // Nothing to find: the hits go at once.
             return self.flush_focus_find(cx);
         }
-        self.focus_find_pending = true;
-        let generation = self.focus_find_generation;
+        self.model.focus.focus_find_pending = true;
+        let generation = self.model.focus.focus_find_generation;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(super::search::SEARCH_DEBOUNCE).await;
             this.update(cx, |this, cx| {
-                if generation == this.focus_find_generation {
+                if generation == this.model.focus.focus_find_generation {
                     this.flush_focus_find(cx);
                 }
             })
@@ -515,20 +515,20 @@ impl AppView {
 
     /// Find the hits of the typed text now, if they are not found yet.
     pub fn flush_focus_find(&mut self, cx: &mut Context<Self>) {
-        if !std::mem::take(&mut self.focus_find_pending) && !self.focus_find_reset {
+        if !std::mem::take(&mut self.model.focus.focus_find_pending) && !self.model.focus.focus_find_reset {
             return;
         }
-        let reset = std::mem::take(&mut self.focus_find_reset);
+        let reset = std::mem::take(&mut self.model.focus.focus_find_reset);
         self.record_find_history(cx);
         let sections = self.sections_if_raw();
-        let rows = self.focus_rows.clone();
-        let entries = self.view.bind(&self.parsed_files);
-        self.focus.find_mut().compute_hits_with(rows.len(), |i| Self::focus_row_text(&entries, &sections, rows[i]), reset);
-        if self.focus.find().find_filter {
+        let rows = self.model.focus.focus_rows.clone();
+        let entries = self.model.workspace.view.bind(&self.model.workspace.parsed_files);
+        self.model.focus.focus.find_mut().compute_hits_with(rows.len(), |i| Self::focus_row_text(&entries, &sections, rows[i]), reset);
+        if self.model.focus.focus.find().find_filter {
             // The rows the tab lists change with the text.
             self.refresh_focus();
         }
-        if let Some(row) = self.focus.find().current_row() {
+        if let Some(row) = self.model.focus.focus.find().current_row() {
             self.goto_pane_row(row, Origin::Jump, cx);
         }
         self.schedule_session_save(cx);
@@ -546,16 +546,16 @@ impl AppView {
     /// the user goes on typing it, it replaces the one recorded at the last
     /// pause. Not while stepping through the history.
     pub fn record_find_history(&mut self, cx: &mut Context<Self>) {
-        let find = self.focus.find();
-        if find.query.trim().is_empty() || !find.is_active() || find.parse_error.is_some() || self.find_history_at.is_some() {
+        let find = self.model.focus.focus.find();
+        if find.query.trim().is_empty() || !find.is_active() || find.parse_error.is_some() || self.model.focus.find_history_at.is_some() {
             return;
         }
         let query = find.query.clone();
-        let streak = self.find_history_streak;
+        let streak = self.model.focus.find_history_streak;
         if let Some(project) = self.active_project_mut() {
             project.find_history.record(&query, streak);
         }
-        self.find_history_streak = true;
+        self.model.focus.find_history_streak = true;
         self.schedule_session_save(cx);
     }
 
@@ -563,20 +563,20 @@ impl AppView {
     /// expressions while the field is empty or already showing one. Returns
     /// whether the key was taken.
     pub fn step_find_history(&mut self, older: bool, cx: &mut Context<Self>) -> bool {
-        let stepping = self.find_history_at.is_some();
-        if !stepping && !self.focus.find().query.is_empty() {
+        let stepping = self.model.focus.find_history_at.is_some();
+        if !stepping && !self.model.focus.focus.find().query.is_empty() {
             return false;
         }
         let history = self.active_project().map(|p| p.find_history.clone()).unwrap_or_default();
-        let at = self.find_history_at.as_ref().map(|(i, _)| *i);
-        let typed = self.find_history_at.as_ref().map_or_else(|| self.focus.find().query.clone(), |(_, t)| t.clone());
+        let at = self.model.focus.find_history_at.as_ref().map(|(i, _)| *i);
+        let typed = self.model.focus.find_history_at.as_ref().map_or_else(|| self.model.focus.focus.find().query.clone(), |(_, t)| t.clone());
         let next = history.step(at, older);
         let text = match next {
             Some(i) => history.items[i].clone(),
             None if stepping => typed.clone(),
             None => return false,
         };
-        self.find_history_at = next.map(|i| (i, typed));
+        self.model.focus.find_history_at = next.map(|i| (i, typed));
         self.show_find_text(&text, cx);
         true
     }
@@ -584,14 +584,14 @@ impl AppView {
     /// Escape while stepping through Recent Find expressions: back to what
     /// was typed. Returns whether it was stepping.
     pub fn leave_find_history(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some((_, typed)) = self.find_history_at.take() else { return false };
+        let Some((_, typed)) = self.model.focus.find_history_at.take() else { return false };
         self.show_find_text(&typed, cx);
         true
     }
 
     /// Find a Recent Find expression picked from the list.
     pub fn pick_find_history(&mut self, expression: &str, cx: &mut Context<Self>) {
-        self.find_history_at = None;
+        self.model.focus.find_history_at = None;
         self.show_find_text(expression, cx);
     }
 
@@ -606,30 +606,30 @@ impl AppView {
     /// Put `text` in the Focus Find field (written from the open tab at the
     /// next render) and find it now, as typing and pausing would.
     fn show_find_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.focus_find_dirty = true;
+        self.model.focus.focus_find_dirty = true;
         self.apply_focus_find_text(text, cx);
         self.flush_focus_find(cx);
     }
 
     pub fn focus_find_next(&mut self, cx: &mut Context<Self>) {
-        if let Some(row) = self.focus.find_mut().next_hit() {
+        if let Some(row) = self.model.focus.focus.find_mut().next_hit() {
             self.goto_pane_row(row, Origin::Jump, cx);
         }
     }
 
     pub fn focus_find_prev(&mut self, cx: &mut Context<Self>) {
-        if let Some(row) = self.focus.find_mut().prev_hit() {
+        if let Some(row) = self.model.focus.focus.find_mut().prev_hit() {
             self.goto_pane_row(row, Origin::Jump, cx);
         }
     }
 
     /// Show the open tab's Focus Find text in its field. Called from `render`.
     pub fn sync_focus_find_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.focus_find_dirty {
+        if !self.model.focus.focus_find_dirty {
             return;
         }
-        self.focus_find_dirty = false;
-        let query = self.focus.find().query.clone();
+        self.model.focus.focus_find_dirty = false;
+        let query = self.model.focus.focus.find().query.clone();
         self.focus_find_input.update(cx, |state, cx| {
             state.set_value(gpui::SharedString::from(query), window, cx);
         });
@@ -645,29 +645,29 @@ impl AppView {
     /// What the Focus Pane says while it lists no lines; `None` when it
     /// lists some.
     pub fn focus_pane_notice(&self) -> Option<FocusPaneNotice> {
-        if !self.focus_rows.is_empty() {
+        if !self.model.focus.focus_rows.is_empty() {
             return None;
         }
-        let filtering = self.view_mode == ViewMode::Parsed && self.filter_state.is_applied();
-        if filtering && self.filter_pass.is_empty() {
+        let filtering = self.model.view.view_mode == ViewMode::Parsed && self.model.query.filter_state.is_applied();
+        if filtering && self.model.query.filter_pass.is_empty() {
             if let Some(notice) = self.unread_filter_notice() {
                 return Some(notice);
             }
         }
-        let search = self.focus.search();
+        let search = self.model.focus.focus.search();
         let expression = search.matcher.is_some().then_some(search.query.as_str());
-        Some(FocusPaneNotice::for_empty_pane(expression, filtering, self.filter_pass.is_empty()))
+        Some(FocusPaneNotice::for_empty_pane(expression, filtering, self.model.query.filter_pass.is_empty()))
     }
 
     /// The Match counter beside the Search field.
     pub fn match_counter_label(&self) -> String {
-        let display = if self.view_mode == ViewMode::Raw {
-            self.raw.match_display()
+        let display = if self.model.view.view_mode == ViewMode::Raw {
+            self.model.view.raw.match_display()
         } else {
-            self.focus.search().current_match_display()
+            self.model.focus.focus.search().current_match_display()
         };
-        let label = SearchState::counter_label(self.focus.search().matcher.is_some(), display);
-        match self.focus.search().scanning.filter(|_| self.view_mode == ViewMode::Parsed) {
+        let label = SearchState::counter_label(self.model.focus.focus.search().matcher.is_some(), display);
+        match self.model.focus.focus.search().scanning.filter(|_| self.model.view.view_mode == ViewMode::Parsed) {
             // The total so far, and how far the Scan is.
             Some((scanned, total)) if total > 0 => format!("{label} · {}%", scanned * 100 / total),
             _ => label,
@@ -675,8 +675,8 @@ impl AppView {
     }
 
     pub fn focus_pane_has_content(&self) -> bool {
-        let filtering = self.view_mode == ViewMode::Parsed && self.filter_state.is_applied();
-        filtering || self.focus.tabs.iter().any(|t| t.search.matcher.is_some())
+        let filtering = self.model.view.view_mode == ViewMode::Parsed && self.model.query.filter_state.is_applied();
+        filtering || self.model.focus.focus.tabs.iter().any(|t| t.search.matcher.is_some())
     }
 
     /// Whether the Focus Pane is in sight listing lines: docked and open, or
@@ -684,16 +684,16 @@ impl AppView {
     pub fn focus_pane_shows_lines(&self) -> bool {
         self.focus_pane_has_content()
             && (self.focus_window.is_some()
-                || (self.workspace_state.focus_pane.visible && self.active_tab_is_log_file()))
+                || (self.model.workspace.workspace_state.focus_pane.visible && self.active_tab_is_log_file()))
     }
 
     pub fn sync_focus_pane_visibility(&mut self, cx: &mut Context<Self>) {
         let active = self.focus_pane_has_content();
-        if active && !self.pane_has_content && !self.workspace_state.focus_pane.visible {
-            self.workspace_state.focus_pane.visible = true;
+        if active && !self.model.focus.pane_has_content && !self.model.workspace.workspace_state.focus_pane.visible {
+            self.model.workspace.workspace_state.focus_pane.visible = true;
             self.schedule_session_save(cx);
         }
-        self.pane_has_content = active;
+        self.model.focus.pane_has_content = active;
     }
 
     pub fn toggle_focus_pane(&mut self, cx: &mut Context<Self>) {
@@ -701,7 +701,7 @@ impl AppView {
         if self.activate_focus_window(cx) {
             return;
         }
-        self.workspace_state.focus_pane.toggle();
+        self.model.workspace.workspace_state.focus_pane.toggle();
         self.schedule_session_save(cx);
         cx.notify();
     }
@@ -709,17 +709,17 @@ impl AppView {
     /// Height the pane gets in a window `viewport_height` tall, leaving the
     /// view its minimum.
     pub fn focus_pane_height(&self, viewport_height: f32) -> f32 {
-        if !self.workspace_state.focus_pane.visible {
+        if !self.model.workspace.workspace_state.focus_pane.visible {
             return crate::ui::focus_pane::COLLAPSED_HEIGHT;
         }
         FocusPaneState::clamp_height(
-            self.workspace_state.focus_pane.height,
+            self.model.workspace.workspace_state.focus_pane.height,
             viewport_height - WINDOW_CHROME_HEIGHT,
         )
     }
 
     pub fn start_resizing_focus_pane(&mut self, cx: &mut Context<Self>) {
-        self.workspace_state.focus_pane.is_resizing = true;
+        self.model.workspace.workspace_state.focus_pane.is_resizing = true;
         cx.notify();
     }
 
@@ -728,22 +728,22 @@ impl AppView {
     pub fn update_focus_pane_resize(&mut self, y: gpui::Pixels, viewport_height: f32, cx: &mut Context<Self>) {
         const STATUS_BAR_HEIGHT: f32 = 24.0;
         let height = viewport_height - STATUS_BAR_HEIGHT - f32::from(y);
-        self.workspace_state
+        self.model.workspace.workspace_state
             .focus_pane
             .set_height(height, viewport_height - WINDOW_CHROME_HEIGHT);
         cx.notify();
     }
 
     pub fn finish_resizing_focus_pane(&mut self, cx: &mut Context<Self>) {
-        if self.workspace_state.focus_pane.is_resizing {
-            self.workspace_state.focus_pane.is_resizing = false;
+        if self.model.workspace.workspace_state.focus_pane.is_resizing {
+            self.model.workspace.workspace_state.focus_pane.is_resizing = false;
             self.schedule_session_save(cx);
             cx.notify();
         }
     }
 
     pub fn reset_focus_pane_height(&mut self, cx: &mut Context<Self>) {
-        self.workspace_state.focus_pane.height = crate::workspace::state::DEFAULT_FOCUS_PANE_HEIGHT;
+        self.model.workspace.workspace_state.focus_pane.height = crate::workspace::state::DEFAULT_FOCUS_PANE_HEIGHT;
         self.schedule_session_save(cx);
         cx.notify();
     }
@@ -753,7 +753,7 @@ impl AppView {
     /// Where a pointer at window position `at` is in the pane's rows: the
     /// pane row (kept inside the rows listed) and the byte of its line.
     fn pane_pos_at(&self, at: Point<Pixels>, window: &Window, cx: &gpui::App) -> Option<TextPos> {
-        let total = self.focus_rows.len();
+        let total = self.model.focus.focus_rows.len();
         if total == 0 {
             return None;
         }
@@ -764,7 +764,7 @@ impl AppView {
         let row = ((y / row_h).floor().max(0.0) as usize).min(total - 1);
         if let Some(layout) = self.pane_columns() {
             // The same columns as the view, none pinned, scrolled with the pane.
-            let entry = match self.focus_rows.get(row) {
+            let entry = match self.model.focus.focus_rows.get(row) {
                 Some(crate::focus::FocusRow::Entry(ix)) => self.rows().get(*ix)?,
                 _ => return None,
             };
@@ -775,12 +775,12 @@ impl AppView {
             });
             return Some(TextPos::new(row, byte));
         }
-        let parsed = self.view_mode == ViewMode::Parsed;
+        let parsed = self.model.view.view_mode == ViewMode::Parsed;
         let x = f32::from(at.x - bounds.origin.x)
             - f32::from(offset.x)
             - crate::ui::focus_pane::text_offset(parsed, self.pane_shows_source());
         let sections = self.sections_if_raw();
-        let text = Self::focus_row_texts(self.view.bind(&self.parsed_files), &sections, &self.focus_rows[row..=row])
+        let text = Self::focus_row_texts(self.model.workspace.view.bind(&self.model.workspace.parsed_files), &sections, &self.model.focus.focus_rows[row..=row])
             .next()
             .unwrap_or_default();
         let byte = crate::ui::mono::index_for_x(&text, x, self.text_scale().font_size(), window, cx);
@@ -790,7 +790,7 @@ impl AppView {
     /// The view's columns when the pane shows them (the Parsed View), read
     /// in place. What the pane draws does not depend on which are pinned.
     pub fn pane_layout(&self) -> Option<&crate::column::ColumnLayoutState> {
-        (self.view_mode == ViewMode::Parsed).then_some(&self.column_layout)
+        (self.model.view.view_mode == ViewMode::Parsed).then_some(&self.model.settings.column_layout)
     }
 
     /// The columns the pane shows in the Parsed View: the view's, with none
@@ -811,23 +811,23 @@ impl AppView {
     }
 
     pub fn start_pane_selection(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
-        self.text_selection = None;
-        self.color_bar = None;
+        self.model.view.text_selection = None;
+        self.model.query.color_bar = None;
         match self.pane_pos_at(at, window, cx) {
             Some(pos) => {
-                self.pane_selection = Some(TextSelection::new(pos, pos));
-                self.pane_selecting = true;
+                self.model.focus.pane_selection = Some(TextSelection::new(pos, pos));
+                self.model.focus.pane_selecting = true;
             }
-            None => self.pane_selection = None,
+            None => self.model.focus.pane_selection = None,
         }
         cx.notify();
     }
 
     pub fn drag_pane_selection(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
-        if !self.pane_selecting {
+        if !self.model.focus.pane_selecting {
             return;
         }
-        if let (Some(pos), Some(sel)) = (self.pane_pos_at(at, window, cx), self.pane_selection.as_mut()) {
+        if let (Some(pos), Some(sel)) = (self.pane_pos_at(at, window, cx), self.model.focus.pane_selection.as_mut()) {
             sel.move_head(pos);
         }
         cx.notify();
@@ -836,14 +836,14 @@ impl AppView {
     /// The button went up: a drag leaves a selection, a plain click makes the
     /// row under the pointer the current line.
     pub fn finish_pane_selection(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
-        if !self.pane_selecting {
+        if !self.model.focus.pane_selecting {
             return;
         }
-        self.pane_selecting = false;
-        match self.pane_selection {
+        self.model.focus.pane_selecting = false;
+        match self.model.focus.pane_selection {
             Some(sel) if !sel.is_empty() => {}
             _ => {
-                self.pane_selection = None;
+                self.model.focus.pane_selection = None;
                 if let Some(pos) = self.pane_pos_at(at, window, cx) {
                     self.goto_pane_row(pos.row, Origin::Pane, cx);
                 }
@@ -854,10 +854,10 @@ impl AppView {
 
     /// The stored text of the pane's selection, one line per row listed.
     pub fn pane_selected_text(&self) -> Option<String> {
-        let sel = self.pane_selection.filter(|s| !s.is_empty())?;
+        let sel = self.model.focus.pane_selection.filter(|s| !s.is_empty())?;
         let sections = self.sections_if_raw();
         let texts: Vec<crate::Text> =
-            Self::focus_row_texts(self.view.bind(&self.parsed_files), &sections, &self.focus_rows).collect();
+            Self::focus_row_texts(self.model.workspace.view.bind(&self.model.workspace.parsed_files), &sections, &self.model.focus.focus_rows).collect();
         Some(sel.copy_text(texts.iter().map(|t| t.as_str()).enumerate()))
     }
 
@@ -877,7 +877,7 @@ impl AppView {
     /// Also how many lines the text holds.
     pub fn focus_pane_export(&self) -> (String, usize) {
         let named = self.active_space().is_some_and(|s| s.files.len() > 1) && self.column_shown("source");
-        let sections = if self.focus_rows.iter().any(|r| matches!(r, FocusRow::Raw { .. })) {
+        let sections = if self.model.focus.focus_rows.iter().any(|r| matches!(r, FocusRow::Raw { .. })) {
             self.raw_sections()
         } else {
             Vec::new()
@@ -894,7 +894,7 @@ impl AppView {
             count += 1;
         };
         let mut taken_until = 0usize;
-        for row in self.focus_rows.iter() {
+        for row in self.model.focus.focus_rows.iter() {
             match *row {
                 FocusRow::Entry(ix) if ix >= taken_until => {
                     let rows = self.rows();
@@ -927,7 +927,7 @@ impl AppView {
     /// Put the lines the Focus Pane lists on the clipboard.
     pub fn copy_focus_pane_lines(&mut self, cx: &mut Context<Self>) {
         let (text, count) = self.focus_pane_export();
-        self.notice = Some(if count == 0 {
+        self.model.workspace.notice = Some(if count == 0 {
             "The Focus Pane lists no lines".to_string()
         } else {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
@@ -940,7 +940,7 @@ impl AppView {
     pub fn save_focus_pane_lines(&mut self, cx: &mut Context<Self>) {
         let (text, count) = self.focus_pane_export();
         if count == 0 {
-            self.notice = Some("The Focus Pane lists no lines".to_string());
+            self.model.workspace.notice = Some("The Focus Pane lists no lines".to_string());
             cx.notify();
             return;
         }
@@ -949,7 +949,7 @@ impl AppView {
             let Some(handle) = rfd::AsyncFileDialog::new().set_file_name(&name).save_file().await else { return };
             let result = std::fs::write(handle.path(), text);
             this.update(cx, |this, cx| {
-                this.notice = Some(match result {
+                this.model.workspace.notice = Some(match result {
                     Ok(()) => format!(
                         "Saved {} {} to {}",
                         crate::app::format_count(count),

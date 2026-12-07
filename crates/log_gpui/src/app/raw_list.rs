@@ -184,8 +184,8 @@ impl AppView {
         if rows.is_empty() {
             return None;
         }
-        let bounds: Bounds<Pixels> = self.raw.list_bounds.get();
-        let scroll = self.raw.scroll.0.borrow().base_handle.offset();
+        let bounds: Bounds<Pixels> = self.model.view.raw.list_bounds.get();
+        let scroll = self.model.view.raw.scroll.0.borrow().base_handle.offset();
         let row_h = self.text_scale().row_height();
         let y = f32::from(at.y - bounds.origin.y - scroll.y);
         let index = ((y / row_h).floor().max(0.0) as usize).min(rows.len() - 1);
@@ -203,18 +203,18 @@ impl AppView {
     }
 
     pub fn start_raw_selection(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
-        self.color_bar = None;
-        self.raw.list_selection = self.raw_pos_at(at, window, cx).map(|p| RawSelection { anchor: p, head: p });
-        self.raw.list_selecting = self.raw.list_selection.is_some();
+        self.model.query.color_bar = None;
+        self.model.view.raw.list_selection = self.raw_pos_at(at, window, cx).map(|p| RawSelection { anchor: p, head: p });
+        self.model.view.raw.list_selecting = self.model.view.raw.list_selection.is_some();
         cx.notify();
     }
 
     pub fn drag_raw_selection(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
-        if !self.raw.list_selecting {
+        if !self.model.view.raw.list_selecting {
             return;
         }
         let Some(pos) = self.raw_pos_at(at, window, cx) else { return };
-        let Some(anchor) = self.raw.list_selection.map(|s| s.anchor) else { return };
+        let Some(anchor) = self.model.view.raw.list_selection.map(|s| s.anchor) else { return };
         // Within the section it started in.
         let head = if pos.section == anchor.section {
             pos
@@ -224,7 +224,7 @@ impl AppView {
         } else {
             RawPos { section: anchor.section, line: 0, byte: 0 }
         };
-        self.raw.list_selection = Some(RawSelection { anchor, head });
+        self.model.view.raw.list_selection = Some(RawSelection { anchor, head });
         cx.notify();
     }
 
@@ -232,10 +232,10 @@ impl AppView {
     /// Menu paints it); a click makes the line the current one, and on a
     /// Marker or a Text Highlight opens the bar to change it.
     pub fn finish_raw_selection(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        if !std::mem::take(&mut self.raw.list_selecting) {
+        if !std::mem::take(&mut self.model.view.raw.list_selecting) {
             return;
         }
-        let Some(sel) = self.raw.list_selection else { return };
+        let Some(sel) = self.model.view.raw.list_selection else { return };
         if !sel.is_empty() {
             cx.notify();
             return;
@@ -243,9 +243,9 @@ impl AppView {
         let sections = self.raw_sections();
         let Some(section) = sections.get(sel.anchor.section) else { return };
         let file_id = section.file_id.clone();
-        self.raw.list_selection = None;
+        self.model.view.raw.list_selection = None;
         let (line, byte) = (sel.anchor.line + 1, sel.anchor.byte);
-        self.raw.selected = Some((file_id.clone(), sel.anchor.line));
+        self.model.view.raw.selected = Some((file_id.clone(), sel.anchor.line));
         let current = crate::focus::LineRef::new(file_id.as_str(), line);
         if self.current_line().as_ref() != Some(&current) {
             self.set_current_line(current, super::focus::Origin::View, cx);
@@ -257,16 +257,16 @@ impl AppView {
         let line_text = section.lines.get(line - 1).map(|t| t.to_string()).unwrap_or_default();
         if on_marker {
             let target = ColorTarget::RawRecolor { file_id, line, line_text, byte };
-            self.color_bar = Some(ColorBar::new(at, target));
+            self.model.query.color_bar = Some(ColorBar::new(at, target));
         } else if let Some(key) = crate::text_highlight::HighlightMatcher::new(self.text_highlights()).key_at(&line_text, byte) {
-            self.color_bar = Some(ColorBar::new(at, ColorTarget::RecolorTextHighlight { key: key.to_string(), raw: true }));
+            self.model.query.color_bar = Some(ColorBar::new(at, ColorTarget::RecolorTextHighlight { key: key.to_string(), raw: true }));
         }
         cx.notify();
     }
 
     /// The bar's target for the text selected in the list.
     pub(crate) fn raw_list_mark_target(&self) -> Option<ColorTarget> {
-        let sel = self.raw.list_selection.filter(|s| !s.is_empty())?;
+        let sel = self.model.view.raw.list_selection.filter(|s| !s.is_empty())?;
         let sections = self.raw_sections();
         let section = sections.get(sel.anchor.section)?;
         let (start, end) = sel.ordered();
@@ -282,7 +282,7 @@ impl AppView {
 
     /// The text selected in the list, lines joined by `\n`.
     pub fn raw_selected_text(&self) -> Option<String> {
-        let sel = self.raw.list_selection.filter(|s| !s.is_empty())?;
+        let sel = self.model.view.raw.list_selection.filter(|s| !s.is_empty())?;
         let sections = self.raw_sections();
         let section = sections.get(sel.anchor.section)?;
         let (start, end) = sel.ordered();
@@ -301,7 +301,7 @@ impl AppView {
     pub(crate) fn reveal_raw_list_line(&mut self, section: usize, line: usize) {
         let (_, rows) = self.raw_rows();
         if let Some(index) = rows.index_of_line(section, line) {
-            self.raw.scroll.scroll_to_item(index, ScrollStrategy::Center);
+            self.model.view.raw.scroll.scroll_to_item(index, ScrollStrategy::Center);
         }
     }
 
@@ -309,19 +309,19 @@ impl AppView {
     /// that fades out over `ROW_FLASH`.
     pub(crate) fn flash_raw_list_line(&mut self, file_id: &str, line: usize, cx: &mut Context<Self>) {
         let started = std::time::Instant::now();
-        self.raw.list_flash = Some((file_id.to_string(), line, started));
+        self.model.view.raw.list_flash = Some((file_id.to_string(), line, started));
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
             let going = this
                 .update(cx, |this, cx| {
-                    if this.raw.list_flash.as_ref().is_none_or(|(_, _, at)| *at != started) {
+                    if this.model.view.raw.list_flash.as_ref().is_none_or(|(_, _, at)| *at != started) {
                         return false;
                     }
                     if started.elapsed() >= crate::ui::canvas::ROW_FLASH {
-                        this.raw.list_flash = None;
+                        this.model.view.raw.list_flash = None;
                     }
                     cx.notify();
-                    this.raw.list_flash.is_some()
+                    this.model.view.raw.list_flash.is_some()
                 })
                 .unwrap_or(false);
             if !going {
@@ -335,7 +335,7 @@ impl AppView {
     pub(crate) fn raw_list_to_end(&mut self) {
         let (_, rows) = self.raw_rows();
         if !rows.is_empty() {
-            self.raw.scroll.scroll_to_item(rows.len() - 1, ScrollStrategy::Bottom);
+            self.model.view.raw.scroll.scroll_to_item(rows.len() - 1, ScrollStrategy::Bottom);
         }
     }
 }

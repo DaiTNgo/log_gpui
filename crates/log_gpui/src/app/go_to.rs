@@ -53,7 +53,7 @@ impl AppView {
             return;
         }
         let file = self.go_to_line_file();
-        if let Some(state) = self.go_to.as_mut() {
+        if let Some(state) = self.model.query.go_to.as_mut() {
             state.file = file;
             state.input.update(cx, |input, cx| {
                 input.focus(window, cx);
@@ -71,7 +71,7 @@ impl AppView {
                 InputEvent::PressEnter { .. } => this.commit_go_to(window, cx),
                 InputEvent::Change => {
                     // The error goes once the text it was about is changed.
-                    let Some(state) = this.go_to.as_mut() else { return };
+                    let Some(state) = this.model.query.go_to.as_mut() else { return };
                     let text = state.input.read(cx).value().to_string();
                     if state.error.as_ref().is_some_and(|(_, at)| *at != text) {
                         state.error = None;
@@ -81,7 +81,7 @@ impl AppView {
                 _ => {}
             },
         );
-        self.go_to = Some(GoToState {
+        self.model.query.go_to = Some(GoToState {
             input,
             error: None,
             file,
@@ -92,7 +92,7 @@ impl AppView {
 
     /// Close the bar without moving; the keyboard goes back to the view.
     pub fn close_go_to(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.go_to.take().is_some() {
+        if self.model.query.go_to.take().is_some() {
             window.focus(&self.focus_handle, cx);
             cx.notify();
         }
@@ -102,7 +102,7 @@ impl AppView {
     /// typed time. The bar stays open with an error when the text is none of
     /// them, or the time is outside the view.
     pub fn commit_go_to(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(state) = self.go_to.as_ref() else { return };
+        let Some(state) = self.model.query.go_to.as_ref() else { return };
         let text = state.input.read(cx).value().to_string();
         match self.go_to_target(&text) {
             Ok(GoToTarget::Line(file, target)) => {
@@ -120,8 +120,8 @@ impl AppView {
                         file.name,
                         super::format_count(file.line_count)
                     );
-                    self.notice = Some(note.clone());
-                    self.go_to_notice = Some(note);
+                    self.model.workspace.notice = Some(note.clone());
+                    self.model.query.go_to_notice = Some(note);
                 }
             }
             Ok(GoToTarget::Row(line)) => {
@@ -129,7 +129,7 @@ impl AppView {
                 self.set_current_line(line, Origin::Jump, cx);
             }
             Err(error) => {
-                if let Some(state) = self.go_to.as_mut() {
+                if let Some(state) = self.model.query.go_to.as_mut() {
                     state.error = Some((error, text));
                 }
                 cx.notify();
@@ -157,13 +157,13 @@ impl AppView {
         let (first, last) = self.timed_span().ok_or(GoToError::NotALineNumber)?;
         let rows = self.rows();
         let time_of = |row: usize| rows.own_time(row).unwrap_or(0.0);
-        let selected = self.selected_row_pos.and_then(|pos| self.row_at(pos));
+        let selected = self.model.view.selected_row_pos.and_then(|pos| self.row_at(pos));
         let day_of = selected.and_then(|ix| rows.own_time(ix)).unwrap_or(time_of(first));
         let at = go_to::parse_time(text, Some(day_of)).ok_or(GoToError::NotALineNumber)?;
         if at < time_of(first) || at > time_of(last) {
             return Err(GoToError::TimeOutside);
         }
-        let ix = crate::time_histogram::first_row_at(&self.filter_index.read(&self.view.rows), at, self.view_times_ascend())
+        let ix = crate::time_histogram::first_row_at(&self.model.query.filter_index.read(&self.model.workspace.view.rows), at, self.view_times_ascend())
             .ok_or(GoToError::TimeOutside)?;
         self.line_ref_of_entry(ix).map(GoToTarget::Row).ok_or(GoToError::NoLines)
     }
@@ -186,7 +186,7 @@ impl AppView {
     /// The text beside the Go to field: the file and its lines, or why the
     /// last Enter did not jump (with the view's time span for a time outside it).
     pub fn go_to_hint(&self) -> String {
-        let Some(state) = self.go_to.as_ref() else { return String::new() };
+        let Some(state) = self.model.query.go_to.as_ref() else { return String::new() };
         match &state.error {
             Some((GoToError::TimeOutside, _)) => match self.timed_span() {
                 Some((first, last)) => format!(
@@ -210,9 +210,9 @@ impl AppView {
     /// Drop the note a Go to left, once the current line moves on. A notice
     /// from anything else stays.
     pub(super) fn drop_go_to_notice(&mut self) {
-        if let Some(note) = self.go_to_notice.take() {
-            if self.notice.as_ref() == Some(&note) {
-                self.notice = None;
+        if let Some(note) = self.model.query.go_to_notice.take() {
+            if self.model.workspace.notice.as_ref() == Some(&note) {
+                self.model.workspace.notice = None;
             }
         }
     }
@@ -239,7 +239,7 @@ impl AppView {
         let rows = self.rows();
         // The numbers and Generations of the file's lines in the view.
         let lines = || {
-            let file = self.view.file_index(&section.file_id).and_then(|f| rows.file(f));
+            let file = self.model.workspace.view.file_index(&section.file_id).and_then(|f| rows.file(f));
             let len = file.map_or(0, |f| f.len());
             (0..len).filter_map(move |pos| file?.line_number(pos))
         };
@@ -248,7 +248,7 @@ impl AppView {
             .filter(|c| *c.file_id == *section.file_id)
             .map(|c| c.generation)
             .unwrap_or_else(|| lines().map(|(_, g)| g).max().unwrap_or(0));
-        let line_count = match self.view_mode {
+        let line_count = match self.model.view.view_mode {
             ViewMode::Raw => section.lines.len(),
             ViewMode::Parsed => lines().filter(|(_, g)| *g == generation).map(|(n, _)| n).max().unwrap_or(0),
         };
@@ -262,7 +262,7 @@ impl AppView {
 
     /// The Go to bar, between the toolbar and the view, when it is open.
     pub(super) fn render_go_to_bar(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let state = self.go_to.as_ref()?;
+        let state = self.model.query.go_to.as_ref()?;
         let theme = cx.theme();
         let hint = SharedString::from(self.go_to_hint());
         let hint_color = if state.error.is_some() { theme.danger } else { theme.muted_foreground };

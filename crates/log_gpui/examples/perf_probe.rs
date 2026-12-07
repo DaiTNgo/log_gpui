@@ -156,7 +156,7 @@ fn app_probe(n: usize) {
         h.view.update(&mut h.cx, |app, cx| app.create_log_space("Probe", LogSpaceKind::Static, &[source], cx));
         h.cx.run_until_parked();
     });
-    let rows = h.view.read_with(&h.cx, |app, _| app.view.len());
+    let rows = h.view.read_with(&h.cx, |app, _| app.model.workspace.view.len());
     println!("  app rows {rows}, RSS +{:.0} MB", rss_mb() - rss_before);
     // The view built again from the files, as a rebuild or a tab switch does.
     time("app rebuild the open view", || {
@@ -176,21 +176,21 @@ fn app_probe(n: usize) {
         h.view.update(&mut h.cx, |app, cx| app.trigger_search_query("user=42", cx));
         h.cx.run_until_parked();
     });
-    let matches = h.view.read_with(&h.cx, |app, _| app.focus.search().matched_rows.len());
+    let matches = h.view.read_with(&h.cx, |app, _| app.model.focus.focus.search().matched_rows.len());
     println!("  matches {matches}");
 
     // A source that stands for a Remote File: the probe sends its events.
-    let file_id = h.view.read_with(&h.cx, |app, _| app.parsed_files.keys().next().unwrap().clone());
+    let file_id = h.view.read_with(&h.cx, |app, _| app.model.workspace.parsed_files.keys().next().unwrap().clone());
     let (tx, events) = async_channel::unbounded();
     let (commands, _commands_rx) = async_channel::unbounded();
     h.view.update(&mut h.cx, |app, _| {
-        if let Some(old) = app.live.sources.remove(&file_id) {
+        if let Some(old) = app.model.sources.live.sources.remove(&file_id) {
             old.handle.close();
         }
         // No trim until the probe asks for one.
-        app.live.window = usize::MAX / 4;
+        app.model.sources.live.window = usize::MAX / 4;
         let seq = 1_000;
-        app.live.sources.insert(
+        app.model.sources.live.sources.insert(
             file_id.clone(),
             log_gpui::app::live::LiveSourceState {
                 handle: SourceHandle { events, commands },
@@ -207,7 +207,7 @@ fn app_probe(n: usize) {
 
     let state = |h: &mut common::Harness, what: &str| {
         let (rows, matches, pass) = h.view.read_with(&h.cx, |app, _| {
-            (app.view.len(), app.focus.search().total_matches(), app.filter_pass.len())
+            (app.model.workspace.view.len(), app.model.focus.focus.search().total_matches(), app.model.query.filter_pass.len())
         });
         println!("  after {what}: rows {rows}, matches {matches}, passing {pass}");
     };
@@ -271,7 +271,7 @@ fn app_probe(n: usize) {
 
     // A Live Window a tenth under the rows held: the next batch drops the
     // oldest ~100,000 lines.
-    h.view.update(&mut h.cx, |app, _| app.live.window = n * 9 / 10);
+    h.view.update(&mut h.cx, |app, _| app.model.sources.live.window = n * 9 / 10);
     send_batch(1_000);
     time("app Live Window trim (~100k lines)", || {
         h.view.update(&mut h.cx, |app, cx| app.pump_live(cx));
@@ -294,7 +294,7 @@ fn tab_switch_probe(n: usize) {
         h.view.update(&mut h.cx, |app, cx| app.create_log_space(name, LogSpaceKind::Static, &[source], cx));
         h.cx.run_until_parked();
     }
-    let tabs = h.view.read_with(&h.cx, |app, _| app.workspace_state.active_project().map_or(0, |p| p.working_set.tab_count()));
+    let tabs = h.view.read_with(&h.cx, |app, _| app.model.workspace.workspace_state.active_project().map_or(0, |p| p.working_set.tab_count()));
     println!("  tabs {tabs}");
     for i in 0..4 {
         time(&format!("app switch tab ({i})"), || {
@@ -365,7 +365,7 @@ fn frames_probe() {
         h.cx.run_until_parked();
     });
     let (rows, matches, syntax) = h.view.read_with(&h.cx, |app, _| {
-        (app.view.len(), app.focus.search().total_matches(), app.workspace_state.show_syntax_color)
+        (app.model.workspace.view.len(), app.model.focus.focus.search().total_matches(), app.model.workspace.workspace_state.show_syntax_color)
     });
     println!("rows {rows}, matches {matches}, syntax color {syntax}, RSS +{:.0} MB", rss_mb() - rss0);
 
@@ -407,7 +407,7 @@ fn frames_probe() {
     h.cx.run_until_parked();
     let fh = h.view.read_with(&h.cx, |app, _| app.focus_handle.clone());
     h.cx.update(|window, cx| window.focus(&fh, cx));
-    let start_row = h.view.read_with(&h.cx, |app, _| app.selected_row_pos);
+    let start_row = h.view.read_with(&h.cx, |app, _| app.model.view.selected_row_pos);
     let mut pd = Vec::new();
     for _ in 0..frames {
         let t = Instant::now();
@@ -415,7 +415,7 @@ fn frames_probe() {
         h.cx.run_until_parked();
         pd.push(t.elapsed().as_secs_f64() * 1e3);
     }
-    let end_row = h.view.read_with(&h.cx, |app, _| app.selected_row_pos);
+    let end_row = h.view.read_with(&h.cx, |app, _| app.model.view.selected_row_pos);
     println!("page down: selected row {start_row:?} -> {end_row:?}");
     report("Page Down held (key + frame)", pd);
     let _ = Modifiers::none();

@@ -15,8 +15,8 @@ use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 
 impl AppView {
     pub(super) fn render_open_in_full(&mut self, cx: &mut gpui::Context<Self>) -> gpui::AnyElement {
-        let limit = self.live.full_read_limit;
-        let Some(dialog) = self.remote.full_dialog.as_ref() else { return div().into_any_element() };
+        let limit = self.model.sources.live.full_read_limit;
+        let Some(dialog) = self.model.sources.remote.full_dialog.as_ref() else { return div().into_any_element() };
         let theme = cx.theme();
         let (bg, border, muted, danger) = (theme.popover, theme.border, theme.muted_foreground, theme.danger);
 
@@ -222,7 +222,7 @@ impl AppView {
 impl AppView {
     /// The Rotated Files to take along with a download.
     pub(super) fn render_download_options(&mut self, cx: &mut gpui::Context<Self>) -> gpui::AnyElement {
-        let Some(options) = self.remote.download_options.as_ref() else { return div().into_any_element() };
+        let Some(options) = self.model.sources.remote.download_options.as_ref() else { return div().into_any_element() };
         let theme = cx.theme();
         let (bg, border, muted) = (theme.popover, theme.border, theme.muted_foreground);
         let mut list = v_flex().gap_2();

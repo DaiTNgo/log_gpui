@@ -46,7 +46,7 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let existing = id.and_then(|id| self.formats.store.get(id)).cloned();
+        let existing = id.and_then(|id| self.model.settings.formats.store.get(id)).cloned();
         let (name, template, globs) = match &existing {
             Some(f) => (f.name.clone(), f.template.clone(), f.globs.join(", ")),
             None => (String::new(), String::new(), String::new()),
@@ -63,7 +63,7 @@ impl AppView {
             cx.subscribe(&name_input, |this: &mut Self, _, event: &InputEvent, cx| match event {
                 InputEvent::Change => this.format_name_changed(cx),
                 InputEvent::Blur | InputEvent::PressEnter { .. } => {
-                    if let Some(e) = this.format_editor.as_mut() {
+                    if let Some(e) = this.model.settings.format_editor.as_mut() {
                         e.name.leave();
                         cx.notify();
                     }
@@ -73,7 +73,7 @@ impl AppView {
             cx.subscribe(&template_input, |this: &mut Self, _, event: &InputEvent, cx| match event {
                 InputEvent::Change => this.format_template_changed(cx),
                 InputEvent::Blur | InputEvent::PressEnter { .. } => {
-                    if let Some(e) = this.format_editor.as_mut() {
+                    if let Some(e) = this.model.settings.format_editor.as_mut() {
                         e.template.leave();
                         cx.notify();
                     }
@@ -83,7 +83,7 @@ impl AppView {
         ];
         let focus = if existing.is_some() { template_input.clone() } else { name_input.clone() };
         focus.update(cx, |s, cx| s.focus(window, cx));
-        self.format_editor = Some(FormatEditor {
+        self.model.settings.format_editor = Some(FormatEditor {
             id: existing.map(|f| f.id),
             apply_to_space,
             apply_to_file: None,
@@ -112,11 +112,11 @@ impl AppView {
         let sample = self.sample_line(space_id, file_id);
         let apply_to_space = file_id.is_none().then(|| space_id.to_string());
         self.open_format_editor(None, apply_to_space, window, cx);
-        if let Some(editor) = self.format_editor.as_mut() {
+        if let Some(editor) = self.model.settings.format_editor.as_mut() {
             editor.apply_to_file = file_id.map(str::to_string);
         }
         if let Some(line) = sample {
-            if let Some(input) = self.format_editor.as_ref().map(|e| e.template_input.clone()) {
+            if let Some(input) = self.model.settings.format_editor.as_ref().map(|e| e.template_input.clone()) {
                 input.update(cx, |s, cx| s.set_value(line, window, cx));
             }
             self.format_template_changed(cx);
@@ -151,7 +151,7 @@ impl AppView {
         match file_id {
             Some(file_id) => of_file(file_id, &space.file(file_id)?.display_name),
             None => match choices.spaces.get(space_id) {
-                Some(FormatChoice::Format(id)) if self.formats.store.get(id).is_some() => Some(id.clone()),
+                Some(FormatChoice::Format(id)) if self.model.settings.formats.store.get(id).is_some() => Some(id.clone()),
                 Some(_) => None,
                 None => space.files.iter().find_map(|f| of_file(&f.file_id, &f.display_name)),
             },
@@ -163,7 +163,7 @@ impl AppView {
     fn sample_line(&self, space_id: &str, file_id: Option<&str>) -> Option<String> {
         let space = self.active_project()?.log_spaces.iter().find(|s| s.id == space_id)?;
         let first = |id: &str| {
-            let lines = self.parsed_files.get(id)?.file_entries();
+            let lines = self.model.workspace.parsed_files.get(id)?.file_entries();
             let at = (0..lines.len()).find(|&i| !lines.continues(i))?;
             lines.get(at).map(|e| e.raw_line.to_string())
         };
@@ -182,13 +182,13 @@ impl AppView {
     }
 
     pub fn close_format_editor(&mut self, cx: &mut Context<Self>) {
-        if self.format_editor.take().is_some() {
+        if self.model.settings.format_editor.take().is_some() {
             cx.notify();
         }
     }
 
     fn format_name_changed(&mut self, cx: &mut Context<Self>) {
-        let Some(editor) = self.format_editor.as_ref() else { return };
+        let Some(editor) = self.model.settings.format_editor.as_ref() else { return };
         let name = editor.name_input.read(cx).value().trim().to_string();
         let own = editor.id.clone();
         let taken = self.log_formats().iter().any(|f| Some(&f.id) != own.as_ref() && f.name.eq_ignore_ascii_case(&name));
@@ -199,7 +199,7 @@ impl AppView {
         } else {
             Ok(())
         };
-        let Some(editor) = self.format_editor.as_mut() else { return };
+        let Some(editor) = self.model.settings.format_editor.as_mut() else { return };
         let edit = editor.name.edit(result);
         self.settle_format_field(edit, false, cx);
         cx.notify();
@@ -208,7 +208,7 @@ impl AppView {
     /// The lines the preview shows: up to 20 lines that are not Continuation
     /// Lines, from the selected row on (else from the top).
     fn format_preview_rows(&self) -> Vec<usize> {
-        let start = self.selected_row_pos.and_then(|p| self.row_at(p)).unwrap_or(0);
+        let start = self.model.view.selected_row_pos.and_then(|p| self.row_at(p)).unwrap_or(0);
         let entries = self.rows();
         let parents = |range: std::ops::Range<usize>| {
             range.filter(|&i| entries.get(i).is_some_and(|e| !e.is_continuation())).collect::<Vec<_>>()
@@ -223,7 +223,7 @@ impl AppView {
     }
 
     fn format_template_changed(&mut self, cx: &mut Context<Self>) {
-        let Some(editor) = self.format_editor.as_ref() else { return };
+        let Some(editor) = self.model.settings.format_editor.as_ref() else { return };
         let text = editor.template_input.read(cx).value().to_string();
         let compiled = compile_template(&text);
         let preview = compiled.as_ref().ok().map(|format| {
@@ -238,7 +238,7 @@ impl AppView {
                 .filter_map(|i| Some((i, entries.get(i)?.raw_line.clone())));
             preview_format(format, &shown, all)
         });
-        let Some(editor) = self.format_editor.as_mut() else { return };
+        let Some(editor) = self.model.settings.format_editor.as_mut() else { return };
         let edit = editor.template.edit(compiled.map(|_| ()));
         match preview {
             Some(p) => {
@@ -255,7 +255,7 @@ impl AppView {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SETTLE).await;
             this.update(cx, |this, cx| {
-                let Some(e) = this.format_editor.as_mut() else { return };
+                let Some(e) = this.model.settings.format_editor.as_mut() else { return };
                 let shown = if template { e.template.settle(edit) } else { e.name.settle(edit) };
                 if shown {
                     cx.notify();
@@ -269,7 +269,7 @@ impl AppView {
     /// Copy a built-in template into the editor (it stays the user's own).
     pub fn use_built_in_format(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some((name, template, globs)) = BUILT_IN.get(ix).copied() else { return };
-        let Some(editor) = self.format_editor.as_ref() else { return };
+        let Some(editor) = self.model.settings.format_editor.as_ref() else { return };
         let (name_input, template_input, globs_input) =
             (editor.name_input.clone(), editor.template_input.clone(), editor.globs_input.clone());
         if name_input.read(cx).value().trim().is_empty() {
@@ -285,7 +285,7 @@ impl AppView {
 
     /// The view goes to the first line the template does not match.
     pub fn jump_to_first_unmatched(&mut self, cx: &mut Context<Self>) {
-        let target = self.format_editor.as_ref().and_then(|e| e.preview.as_ref()).and_then(|p| p.first_unmatched);
+        let target = self.model.settings.format_editor.as_ref().and_then(|e| e.preview.as_ref()).and_then(|p| p.first_unmatched);
         if let Some(entry) = target {
             self.jump_to_preview_line(entry, cx);
         }
@@ -293,7 +293,7 @@ impl AppView {
 
     /// Save: only with a usable name and template.
     pub fn save_format_editor(&mut self, cx: &mut Context<Self>) {
-        let Some(editor) = self.format_editor.as_mut() else { return };
+        let Some(editor) = self.model.settings.format_editor.as_mut() else { return };
         if !editor.can_save() {
             editor.name.leave();
             editor.template.leave();
@@ -311,7 +311,7 @@ impl AppView {
             .filter(|g| !g.is_empty())
             .collect();
         let (id, space, file) = (editor.id.clone(), editor.apply_to_space.clone(), editor.apply_to_file.clone());
-        self.format_editor = None;
+        self.model.settings.format_editor = None;
         let id = self.save_log_format(id.as_deref(), &name, &template, globs, cx);
         if let Some(space) = space {
             self.set_space_format(&space, Some(crate::log_format::FormatChoice::Format(id.clone())), cx);

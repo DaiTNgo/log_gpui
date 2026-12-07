@@ -94,26 +94,26 @@ pub fn open_settings_dialog(view: Entity<AppView>, window: &mut Window, cx: &mut
             let v = view.read(cx);
             (
                 Values {
-                    live_window: v.live.window,
-                    full_read_limit: v.live.full_read_limit,
-                    warm_tab_budget_mb: v.workspace_state.warm_tab_budget_mb,
-                    glob_limit: v.live.glob_limit,
-                    glob_interval: v.live.glob_interval,
-                    search_highlight: v.workspace_state.show_search_highlight,
-                    value_colors: v.workspace_state.show_value_colors,
-                    syntax_color: v.workspace_state.show_syntax_color,
+                    live_window: v.model.sources.live.window,
+                    full_read_limit: v.model.sources.live.full_read_limit,
+                    warm_tab_budget_mb: v.model.workspace.workspace_state.warm_tab_budget_mb,
+                    glob_limit: v.model.sources.live.glob_limit,
+                    glob_interval: v.model.sources.live.glob_interval,
+                    search_highlight: v.model.workspace.workspace_state.show_search_highlight,
+                    value_colors: v.model.workspace.workspace_state.show_value_colors,
+                    syntax_color: v.model.workspace.workspace_state.show_syntax_color,
                     phrase_colors: v.phrase_colors(),
-                    wrap: v.raw.soft_wrap,
-                    density: v.density,
-                    theme: v.workspace_state.theme,
-                    text_size: (v.text_scale().font_size(), v.text_zoom),
+                    wrap: v.model.view.raw.soft_wrap,
+                    density: v.model.settings.density,
+                    theme: v.model.workspace.workspace_state.theme,
+                    text_size: (v.text_scale().font_size(), v.model.settings.text_zoom),
                     formats: v.log_formats().iter().map(|f| (f.id.clone(), f.name.clone(), f.template.clone())).collect(),
-                    keymap: v.keymap.clone(),
-                    recording: v.keymap_recording,
-                    keymap_message: v.keymap_message.clone(),
+                    keymap: v.model.settings.keymap.clone(),
+                    recording: v.model.settings.keymap_recording,
+                    keymap_message: v.model.settings.keymap_message.clone(),
                     record_focus: v.keymap_record_focus.clone(),
                 },
-                v.settings_section,
+                v.model.settings.settings_section,
                 v.settings_search.read(cx).value().trim().to_lowercase(),
             )
         };
@@ -158,7 +158,7 @@ pub fn open_settings_dialog(view: Entity<AppView>, window: &mut Window, cx: &mut
                     .child(s.label())
                     .on_click(move |_, window, app| {
                         v.update(app, |this, cx| {
-                            this.settings_section = s;
+                            this.model.settings.settings_section = s;
                             cx.notify();
                         });
                         window.refresh();

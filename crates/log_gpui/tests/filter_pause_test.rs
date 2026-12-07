@@ -23,7 +23,7 @@ fn draw(h: &mut Harness) {
 }
 
 fn shown(h: &Harness) -> usize {
-    h.view.read_with(&h.cx, |app, _| app.filter_pass.len())
+    h.view.read_with(&h.cx, |app, _| app.model.query.filter_pass.len())
 }
 
 #[test]
@@ -57,7 +57,7 @@ fn pausing_is_not_saved_and_a_change_applies_the_filter_again() {
 fn nothing_outside_the_sidebar_shows_the_filter(cx: &mut TestAppContext) {
     let mut h = common::open_app_with_lines(cx, &lines());
     h.view.update(&mut h.cx, |app, cx| {
-        app.context_sidebar.visible = false;
+        app.model.focus.context_sidebar.visible = false;
         app.filter_toggle_value("level", "ERROR", cx);
     });
     draw(&mut h);
@@ -77,7 +77,7 @@ fn a_paused_filter_shows_every_line_and_keeps_its_conditions(cx: &mut TestAppCon
     h.view.update(&mut h.cx, |app, cx| app.toggle_filter_paused(cx));
     h.cx.run_until_parked();
     assert_eq!(shown(&h), 4, "DEBUG shows while paused");
-    h.view.read_with(&h.cx, |app, _| assert!(app.filter_state.is_value_ticked("level", "debug")));
+    h.view.read_with(&h.cx, |app, _| assert!(app.model.query.filter_state.is_value_ticked("level", "debug")));
     h.view.update(&mut h.cx, |app, cx| app.toggle_filter_paused(cx));
     h.cx.run_until_parked();
     assert_eq!(shown(&h), 3);

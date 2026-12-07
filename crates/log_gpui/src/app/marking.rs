@@ -50,12 +50,12 @@ impl AppView {
             return;
         };
         // The view holds only its own files; the others are not looked at.
-        self.view.set_markers(space.files.iter());
+        self.model.workspace.view.set_markers(space.files.iter());
     }
 
     /// The pieces of the text selection, one per line that has selected text.
     pub fn selection_pieces(&self) -> Vec<LinePiece> {
-        let Some(sel) = self.text_selection else { return Vec::new() };
+        let Some(sel) = self.model.view.text_selection else { return Vec::new() };
         let (start, end) = sel.ordered();
         let mut pieces = Vec::new();
         let rows = self.rows();
@@ -88,8 +88,8 @@ impl AppView {
             self.reapply_markers();
             self.schedule_session_save(cx);
         }
-        self.text_selection = None;
-        self.color_bar = None;
+        self.model.view.text_selection = None;
+        self.model.query.color_bar = None;
         cx.notify();
     }
 
@@ -145,7 +145,7 @@ impl AppView {
             self.reapply_markers();
             self.schedule_session_save(cx);
         }
-        self.color_bar = None;
+        self.model.query.color_bar = None;
         cx.notify();
     }
 

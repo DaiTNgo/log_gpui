@@ -6,19 +6,19 @@ use gpui::Context;
 
 impl AppView {
     pub fn selected_entry(&self) -> Option<crate::rows::RowRef<'_>> {
-        self.selected_row_pos.and_then(|pos| self.row_at(pos)).and_then(|ix| self.rows().get(ix))
+        self.model.view.selected_row_pos.and_then(|pos| self.row_at(pos)).and_then(|ix| self.rows().get(ix))
     }
 
     /// The open view's index, read: its files stay locked while it lives,
     /// so it is kept no longer than one piece of work.
     pub fn index(&self) -> crate::filter_index::ViewIndexRead<'_> {
-        self.filter_index.read(&self.view.rows)
+        self.model.query.filter_index.read(&self.model.workspace.view.rows)
     }
 
     /// The row shown at position `pos`: the view lists every row, in order
     /// (Filter only narrows the Focus Pane).
     pub fn row_at(&self, pos: usize) -> Option<usize> {
-        (pos < self.view.len()).then_some(pos)
+        (pos < self.model.workspace.view.len()).then_some(pos)
     }
 
     /// The text the Inspector shows: the current line as stored, followed by
@@ -26,7 +26,7 @@ impl AppView {
     pub fn inspector_lines(&self) -> Option<Vec<String>> {
         use crate::workspace::working_set::ViewMode;
         let current = self.current_line()?;
-        match self.view_mode {
+        match self.model.view.view_mode {
             ViewMode::Parsed => {
                 let ix = self.entry_of_line_ref(&current)?;
                 let rows = self.rows();
@@ -51,9 +51,9 @@ impl AppView {
                 let mut lines = vec![text];
                 // A file edited since it was parsed has no reliable entries.
                 let parsed = self
-                    .parsed_files
+                    .model.workspace.parsed_files
                     .get(&section.file_id)
-                    .filter(|_| !self.raw.edited.contains(&section.file_id));
+                    .filter(|_| !self.model.view.raw.edited.contains(&section.file_id));
                 if let Some(parsed) = parsed {
                     let file = parsed.file_entries();
                     let number = |pos: usize| file.line_number(pos).map(|(n, _)| n);
@@ -94,14 +94,14 @@ impl AppView {
     }
 
     fn jump_to_marker(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let total = self.view.len();
+        let total = self.model.workspace.view.len();
         // From the Markers' table: no line is read (task 7.3).
         let marked_rows = self.rows().marked_rows();
         let marked = |pos: usize| marked_rows.binary_search(&pos).is_ok();
         // With nothing selected the search starts just before the first row
         // (or after the last), so that row counts too.
         let found = (1..=total).find_map(|offset| {
-            let pos = match (self.selected_row_pos, forward) {
+            let pos = match (self.model.view.selected_row_pos, forward) {
                 (Some(p), true) => (p + offset) % total,
                 (Some(p), false) => (p + total - offset % total) % total,
                 (None, true) => offset - 1,
@@ -112,7 +112,7 @@ impl AppView {
         match found {
             Some(pos) => self.jump_to_row(pos, cx),
             None => {
-                self.notice = Some("No Markers in this view".into());
+                self.model.workspace.notice = Some("No Markers in this view".into());
                 cx.notify();
             }
         }
@@ -127,8 +127,8 @@ impl AppView {
     }
 
     pub fn jump_to_next_error(&mut self, cx: &mut Context<Self>) {
-        let current_pos = self.selected_row_pos.unwrap_or(0);
-        let total = self.view.len();
+        let current_pos = self.model.view.selected_row_pos.unwrap_or(0);
+        let total = self.model.workspace.view.len();
         let found = (1..total).map(|offset| (current_pos + offset) % total).find(|&pos| self.is_error_row(pos));
         if let Some(pos) = found {
             self.jump_to_row(pos, cx);
@@ -136,8 +136,8 @@ impl AppView {
     }
 
     pub fn jump_to_prev_error(&mut self, cx: &mut Context<Self>) {
-        let current_pos = self.selected_row_pos.unwrap_or(0);
-        let total = self.view.len();
+        let current_pos = self.model.view.selected_row_pos.unwrap_or(0);
+        let total = self.model.workspace.view.len();
         let found = (1..total).map(|offset| (current_pos + total - offset) % total).find(|&pos| self.is_error_row(pos));
         if let Some(pos) = found {
             self.jump_to_row(pos, cx);

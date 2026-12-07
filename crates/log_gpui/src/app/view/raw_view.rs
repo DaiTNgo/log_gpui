@@ -35,8 +35,8 @@ impl AppView {
                     let up = event.delta.pixel_delta(px(20.0)).y > px(0.0);
                     if phase == gpui::DispatchPhase::Capture && bounds.contains(&event.position) {
                         view.update(cx, |this, cx| {
-                            if up && this.live.follow {
-                                this.live.follow = false;
+                            if up && this.model.sources.live.follow {
+                                this.model.sources.live.follow = false;
                                 cx.notify();
                             }
                             // A scratch editor's Syntax Color follows the scroll.
@@ -79,7 +79,7 @@ impl AppView {
         let gutter = gutter_width(max_lines, font_size);
         let colors = self.canvas_colors(cx);
         let tone = colors.tone();
-        let matcher = self.focus.search().matcher.clone();
+        let matcher = self.model.focus.focus.search().matcher.clone();
         let phrase_fills = (self.phrase_colors() && matcher.is_some()).then(|| {
             let keys = matcher.as_ref().map(|m| m.phrase_keys()).unwrap_or_default();
             crate::ui::canvas::search_phrase_fills(&keys, tone)
@@ -88,12 +88,12 @@ impl AppView {
             normal: gpui::hsla(0.55, 0.85, 0.55, 0.35),
             current: gpui::hsla(0.55, 0.9, 0.55, 0.7),
         };
-        let current_match = self.raw.matches.get(self.raw.current).copied();
+        let current_match = self.model.view.raw.matches.get(self.model.view.raw.current).copied();
         let current_line = self.current_line();
-        let selection = self.raw.list_selection;
+        let selection = self.model.view.raw.list_selection;
         let text_highlights = self.text_highlights_preview();
         let marker_preview = self.raw_marker_preview();
-        let flash = self.raw.list_flash.clone().filter(|(_, _, at)| at.elapsed() < crate::ui::canvas::ROW_FLASH);
+        let flash = self.model.view.raw.list_flash.clone().filter(|(_, _, at)| at.elapsed() < crate::ui::canvas::ROW_FLASH);
         // The Markers of each section's file, by line.
         let files: Vec<Option<crate::workspace::log_space::LogFile>> = sections
             .iter()
@@ -116,7 +116,7 @@ impl AppView {
             };
             f32::from(window.text_system().layout_line(text, px(font_size), &[run], None).width)
         };
-        let widest = &mut self.raw.widest;
+        let widest = &mut self.model.view.raw.widest;
         widest.retain(|_, w| w.alive());
         let longest = sections
             .iter()
@@ -236,10 +236,10 @@ impl AppView {
         .size_full()
         .with_width_from_item(longest)
         .with_horizontal_sizing_behavior(gpui::ListHorizontalSizingBehavior::Unconstrained)
-        .track_scroll(&self.raw.scroll);
+        .track_scroll(&self.model.view.raw.scroll);
         let (v_down, v_move, v_up, v_out) = (cx.entity(), cx.entity(), cx.entity(), cx.entity());
         let (v_right, v_menu) = (cx.entity(), cx.entity());
-        let bounds_sink = self.raw.list_bounds.clone();
+        let bounds_sink = self.model.view.raw.list_bounds.clone();
         div()
             .id("raw_list_container")
             .flex_1()
@@ -248,7 +248,7 @@ impl AppView {
             .overflow_hidden()
             .relative()
             .border_color(border)
-            .horizontal_scrollbar(&self.raw.scroll)
+            .horizontal_scrollbar(&self.model.view.raw.scroll)
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 v_down.update(cx, |this, cx| this.start_raw_selection(event.position, window, cx));
             })
@@ -314,8 +314,8 @@ impl AppView {
         let (card, hover, border, muted) = (theme.secondary, theme.secondary_hover, theme.border, theme.muted_foreground);
         // The header stays in sight when the lines scroll sideways: as wide
         // as the view, moved by how far the list scrolled.
-        let width = f32::from(self.raw.list_bounds.get().size.width);
-        let scrolled = -f32::from(self.raw.scroll.0.borrow().base_handle.offset().x);
+        let width = f32::from(self.model.view.raw.list_bounds.get().size.width);
+        let scrolled = -f32::from(self.model.view.raw.scroll.0.borrow().base_handle.offset().x);
         let edit = section.scratch && !section.editable;
         h_flex()
             .when(width > 0.0, |this| this.w(px(width)).ml(px(scrolled.max(0.0))))
@@ -392,7 +392,7 @@ impl AppView {
         let info = self.hold_info(&section.file_id)?;
         let (warning, muted) = (cx.theme().warning, cx.theme().muted_foreground);
         let cleared = self
-            .live
+            .model.sources.live
             .cached
             .get(&section.file_id)
             .and_then(|c| c.clear_mark.as_ref())
@@ -472,7 +472,7 @@ impl AppView {
     /// The one scratch file shown, in an editor filling the whole area like
     /// a text editor.
     fn render_scratch_editor(&mut self, section: &RawSection, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let Some(editor) = self.raw.editors.get(&section.file_id) else {
+        let Some(editor) = self.model.view.raw.editors.get(&section.file_id) else {
             return div().flex_1().into_any_element();
         };
         let strip = self.break_strip(section, cx);

@@ -45,10 +45,10 @@ impl AppView {
     /// Why the column `key` is not read, when the view has no such column.
     pub fn unread_column(&self, key: &str) -> Option<UnreadReason> {
         // The message is read on every line, but has no values to list.
-        if self.filter_index.read(&self.view.rows).column(key).is_some() || key == crate::columns::MESSAGE_KEY {
+        if self.model.query.filter_index.read(&self.model.workspace.view.rows).column(key).is_some() || key == crate::columns::MESSAGE_KEY {
             return None;
         }
-        if self.filter_index.read(&self.view.rows).kv_counts().contains_key(&crate::model::FieldKey::new(key)) {
+        if self.model.query.filter_index.read(&self.model.workspace.view.rows).kv_counts().contains_key(&crate::model::FieldKey::new(key)) {
             return Some(UnreadReason::DetectedOff);
         }
         Some(UnreadReason::NotRead)
@@ -57,7 +57,7 @@ impl AppView {
     /// The Focus Pane's notice when a Filter condition on a column no longer
     /// read is why no line passes.
     pub(crate) fn unread_filter_notice(&self) -> Option<crate::focus::FocusPaneNotice> {
-        self.filter_state.columns.iter().filter(|c| c.is_active() && !c.hide).find_map(|c| {
+        self.model.query.filter_state.columns.iter().filter(|c| c.is_active() && !c.hide).find_map(|c| {
             let reason = self.unread_column(&c.column)?;
             (reason != UnreadReason::NotRead).then(|| crate::focus::FocusPaneNotice::UnreadColumn {
                 key: c.column.clone(),
@@ -83,17 +83,17 @@ impl AppView {
         // again.
         let settings = self.column_settings();
         let kv = crate::columns::pane_fields(settings.pane.into_iter().filter(|(_, on)| *on).map(|(k, _)| k));
-        if self.line_cache.kv != kv {
-            self.line_cache.config = Arc::new(LineConfig::new(&kv));
-            self.line_cache.kv = kv;
+        if self.model.settings.line_cache.kv != kv {
+            self.model.settings.line_cache.config = Arc::new(LineConfig::new(&kv));
+            self.model.settings.line_cache.kv = kv;
         }
-        self.line_cache.config.clone()
+        self.model.settings.line_cache.config.clone()
     }
 
     /// Read the view's lines again if the fields read beyond Auto-detect
     /// changed (a Detected Field turned on or off).
     pub(crate) fn reread_if_config_changed(&mut self, cx: &mut Context<Self>) {
-        let before = self.line_cache.config.clone();
+        let before = self.model.settings.line_cache.config.clone();
         if !Arc::ptr_eq(&before, &self.line_config()) {
             self.detected_fields_changed(cx);
         }
@@ -109,7 +109,7 @@ impl AppView {
     /// with them, in the background; the view stays usable meanwhile.
     pub(crate) fn detected_fields_changed(&mut self, cx: &mut Context<Self>) {
         self.schedule_session_save(cx);
-        self.line_cache.generation += 1;
+        self.model.settings.line_cache.generation += 1;
         if self.read_indexed_again_if_stale() {
             self.start_queued_loads(cx);
             self.rebuild_open_view_keeping_position(cx);

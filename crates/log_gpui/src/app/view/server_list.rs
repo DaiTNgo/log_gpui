@@ -22,7 +22,7 @@ pub enum ListLayout {
 impl AppView {
     /// Fold or unfold a Server Group (remembered across runs).
     pub fn toggle_server_group(&mut self, group: &str, cx: &mut gpui::Context<Self>) {
-        self.remote.picker_state.toggle_group(group);
+        self.model.sources.remote.picker_state.toggle_group(group);
         self.save_picker_state();
         cx.notify();
     }
@@ -40,7 +40,7 @@ impl AppView {
         cx: &mut gpui::Context<Self>,
     ) -> gpui::AnyElement {
         let servers: Vec<Server> =
-            self.remote.servers.servers.iter().filter(|s| Some(s.id.as_str()) != exclude).cloned().collect();
+            self.model.sources.remote.servers.servers.iter().filter(|s| Some(s.id.as_str()) != exclude).cloned().collect();
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
         if servers.is_empty() {
@@ -54,7 +54,7 @@ impl AppView {
         let mut list = v_flex().gap_1();
         for (ix, section) in sections.iter().enumerate() {
             let key = section.group.clone().unwrap_or_default();
-            let collapsed = !searching && self.remote.picker_state.is_group_collapsed(&key);
+            let collapsed = !searching && self.model.sources.remote.picker_state.is_group_collapsed(&key);
             let toggle = key.clone();
             list = list.child(
                 h_flex()

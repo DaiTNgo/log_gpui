@@ -76,8 +76,8 @@ fn the_inspector_stays_in_sight_when_a_long_form_opens(cx: &mut TestAppContext) 
     let mut h = common::open_app_with_lines(cx, &lines());
     h.view.update(&mut h.cx, |app, cx| {
         app.jump_to_row(3, cx);
-        app.context_sidebar.reveal(ContextSection::Filter);
-        app.context_sidebar.reveal(ContextSection::Highlights);
+        app.model.focus.context_sidebar.reveal(ContextSection::Filter);
+        app.model.focus.context_sidebar.reveal(ContextSection::Highlights);
         app.open_rule_form(cx);
         app.rule_form_pick_column("module", cx);
         app.toggle_filter_column("level", cx);
@@ -97,14 +97,14 @@ fn plus_again_keeps_the_new_rule_form(cx: &mut TestAppContext) {
         app.rule_form_toggle_value("DB", cx);
         app.open_rule_form(cx);
     });
-    h.view.read_with(&h.cx, |app, _| assert_eq!(app.rule_form.as_ref().unwrap().values, ["DB"]));
+    h.view.read_with(&h.cx, |app, _| assert_eq!(app.model.query.rule_form.as_ref().unwrap().values, ["DB"]));
 }
 
 #[gpui::test]
 fn enter_in_the_value_input_adds_a_custom_value(cx: &mut TestAppContext) {
     let mut h = common::open_app_with_lines(cx, &lines());
     h.view.update(&mut h.cx, |app, cx| {
-        app.context_sidebar.reveal(ContextSection::Filter);
+        app.model.focus.context_sidebar.reveal(ContextSection::Filter);
         app.toggle_filter_column("module", cx);
     });
     draw(&mut h);
@@ -113,9 +113,9 @@ fn enter_in_the_value_input_adds_a_custom_value(cx: &mut TestAppContext) {
     h.cx.simulate_keystrokes("enter");
     h.cx.run_until_parked();
     h.view.read_with(&h.cx, |app, cx| {
-        assert_eq!(app.filter_state.column("module").unwrap().custom, ["pa"]);
+        assert_eq!(app.model.query.filter_state.column("module").unwrap().custom, ["pa"]);
         assert_eq!(app.filter_ui.search_input.read(cx).value().as_ref(), "", "the input empties");
-        assert_eq!(app.filter_pass.len(), 15);
+        assert_eq!(app.model.query.filter_pass.len(), 15);
     });
 }
 
@@ -133,7 +133,7 @@ fn the_inspector_lists_the_fields_and_filters_from_them(cx: &mut TestAppContext)
     h.view.update(&mut h.cx, |app, cx| app.filter_from_selection("module", "DB", true, true, cx));
     h.cx.run_until_parked();
     h.view.read_with(&h.cx, |app, _| {
-        let c = app.filter_state.column("module").unwrap();
+        let c = app.model.query.filter_state.column("module").unwrap();
         assert!(c.hide && c.values == ["db"]);
     });
 }

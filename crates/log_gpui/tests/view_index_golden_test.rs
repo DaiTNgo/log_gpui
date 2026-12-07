@@ -62,14 +62,14 @@ fn snapshot(h: &mut common::Harness) -> String {
     h.view.update(&mut h.cx, |app, cx| app.filter_toggle_value("level", "error", cx));
     h.cx.run_until_parked();
     out += &h.view.read_with(&h.cx, |app, _| {
-        let pass = app.filter_pass.to_vec();
+        let pass = app.model.query.filter_pass.to_vec();
         format!("level=error passes {} rows: {:?}\n", pass.len(), pass) + &histogram_text(app)
     });
     out
 }
 
 fn histogram_text(app: &log_gpui::app::AppView) -> String {
-    let s = &app.histogram.shown;
+    let s = &app.model.histogram.histogram.shown;
     format!(
         "histogram counts {:?}\n  filtered {:?}\n  matched {:?}\n  untimed {} first {:?}\n",
         s.counts, s.filtered, s.matched, s.untimed, s.first_untimed
@@ -81,7 +81,7 @@ fn histogram_text(app: &log_gpui::app::AppView) -> String {
 fn index_text(app: &log_gpui::app::AppView) -> String {
     let mut out = String::new();
     let index = app.index();
-    let rows = app.view.len();
+    let rows = app.model.workspace.view.len();
     writeln!(out, "rows {rows} parent_lines {} timed_lines {}", index.parent_lines(), index.timed_lines()).unwrap();
     writeln!(out, "time_span {:?} anchor_day {}", index.time_span(), index.anchor_day()).unwrap();
     let mut kv: Vec<_> = index.kv_counts().iter().map(|(k, n)| format!("{}={n}", k.as_str())).collect();
@@ -105,7 +105,7 @@ fn index_text(app: &log_gpui::app::AppView) -> String {
     }
     let ids: Vec<_> = index.columns.iter().map(|c| index.ids(&c.key)).collect();
     for row in 0..rows {
-        let (file, line) = app.view.get(row).unwrap();
+        let (file, line) = app.model.workspace.view.get(row).unwrap();
         let ids: Vec<String> =
             ids.iter().map(|ids| ids.as_ref().and_then(|ids| ids.id_of_row(row)).map_or("-".into(), |id| id.to_string())).collect();
         writeln!(out, "{row} f{file}:{line} ts {:?} {}", index.effective_timestamp(row), ids.join(" ")).unwrap();
@@ -134,7 +134,7 @@ fn open_space(h: &mut common::Harness, sources: &[ImportSource]) -> String {
     h.view.update(&mut h.cx, |app, cx| app.create_log_space("golden", LogSpaceKind::Static, sources, cx));
     h.cx.run_until_parked();
     h.view.read_with(&h.cx, |app, _| {
-        app.workspace_state.active_project().unwrap().working_set.active_tab().unwrap().target.space_id().unwrap().to_string()
+        app.model.workspace.workspace_state.active_project().unwrap().working_set.active_tab().unwrap().target.space_id().unwrap().to_string()
     })
 }
 
@@ -143,7 +143,7 @@ fn file_view(cx: &mut gpui::TestAppContext) {
     let mut h = common::open_app(cx);
     let a = write(h.dir.path(), "a.log", &a_lines());
     let space = open_space(&mut h, &[a]);
-    let file = h.view.read_with(&h.cx, |app, _| app.workspace_state.active_project().unwrap().log_space(&space).unwrap().files[0].file_id.clone());
+    let file = h.view.read_with(&h.cx, |app, _| app.model.workspace.workspace_state.active_project().unwrap().log_space(&space).unwrap().files[0].file_id.clone());
     h.view.update(&mut h.cx, |app, cx| app.open_file_view_tab(&space, &file, cx));
     h.cx.run_until_parked();
     check("file_view", &snapshot(&mut h));

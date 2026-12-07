@@ -125,8 +125,8 @@ fn an_archive_entry_is_read_from_its_unpacked_file_and_goes_with_its_space(cx: &
     });
     h.cx.run_until_parked();
     let (root, space_id) = h.view.read_with(&h.cx, |app, _| {
-        assert_eq!(app.view.len(), 2);
-        let project = app.workspace_state.active_project().unwrap();
+        assert_eq!(app.model.workspace.view.len(), 2);
+        let project = app.model.workspace.workspace_state.active_project().unwrap();
         let space = project.working_set.active_tab().unwrap().target.space_id().unwrap().to_string();
         (app.archive_cache_root_for_test(), space)
     });
@@ -199,17 +199,17 @@ fn archive_entries_are_unpacked_and_read_in_the_background(cx: &mut TestAppConte
     bundle(&mut h, &archive, &["a.log", "b.log", "c.log"]);
     h.view.read_with(&h.cx, |app, _| {
         assert!(app.is_reading(), "unpacked in the background");
-        assert!(app.parsed_files.is_empty(), "nothing read on the UI thread");
-        assert!(app.loads.values().all(|l| l.is_unpacking()));
+        assert!(app.model.workspace.parsed_files.is_empty(), "nothing read on the UI thread");
+        assert!(app.model.workspace.loads.values().all(|l| l.is_unpacking()));
     });
     // Asked again meanwhile: no second unpacking.
     h.view.update(&mut h.cx, |app, cx| app.rebuild_open_view_keeping_position(cx));
-    h.view.read_with(&h.cx, |app, _| assert!(app.archive_queue.is_empty()));
+    h.view.read_with(&h.cx, |app, _| assert!(app.model.workspace.archive_queue.is_empty()));
     h.cx.run_until_parked();
     h.view.read_with(&h.cx, |app, _| {
-        assert_eq!(app.view.len(), 3);
+        assert_eq!(app.model.workspace.view.len(), 3);
         assert!(!app.is_reading());
-        assert!(app.notice.is_none(), "{:?}", app.notice);
+        assert!(app.model.workspace.notice.is_none(), "{:?}", app.model.workspace.notice);
     });
 }
 
@@ -221,8 +221,8 @@ fn a_damaged_archive_reads_as_empty_with_a_notice(cx: &mut TestAppContext) {
     bundle(&mut h, &archive, &["a.log"]);
     h.cx.run_until_parked();
     h.view.read_with(&h.cx, |app, _| {
-        assert_eq!(app.view.len(), 0);
-        assert!(app.notice.is_some(), "the failure is told");
+        assert_eq!(app.model.workspace.view.len(), 0);
+        assert!(app.model.workspace.notice.is_some(), "the failure is told");
         assert!(!app.is_reading());
     });
 }
@@ -238,7 +238,7 @@ fn leaving_the_tab_stops_the_unpacking(cx: &mut TestAppContext) {
     let source = ImportSource::Disk(other.to_string_lossy().into_owned());
     h.view.update(&mut h.cx, |app, cx| app.create_log_space("Other", LogSpaceKind::Static, &[source], cx));
     h.view.read_with(&h.cx, |app, _| {
-        assert!(app.loads.values().all(|l| !l.is_unpacking()), "the Archive's read went with its tab");
+        assert!(app.model.workspace.loads.values().all(|l| !l.is_unpacking()), "the Archive's read went with its tab");
     });
     h.cx.run_until_parked();
     let root = h.view.read_with(&h.cx, |app, _| app.archive_cache_root_for_test());

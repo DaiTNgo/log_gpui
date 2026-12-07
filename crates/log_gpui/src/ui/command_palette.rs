@@ -107,7 +107,7 @@ impl CommandPalette {
                                     .text_xs()
                                     .child("Esc to Close")
                                     .on_click(cx.listener(|this, _, _window, cx| {
-                                        this.is_palette_open = false;
+                                        this.model.settings.is_palette_open = false;
                                         cx.notify();
                                     })),
                             ),

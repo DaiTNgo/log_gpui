@@ -8,14 +8,14 @@ use gpui::{
 impl AppView {
     pub fn create_investigation_case(&mut self, cx: &mut Context<Self>) {
         let case_num = self
-            .workspace_state
+            .model.workspace.workspace_state
             .active_project()
             .map(|p| p.investigation_cases.len() + 1)
             .unwrap_or(1);
         let id = format!("INC-{}", case_num);
         let title = format!("Incident #{}", case_num);
         let case = crate::workspace::investigation::InvestigationCase::new(id, title, "P1");
-        if let Some(proj) = self.workspace_state.active_project_mut() {
+        if let Some(proj) = self.model.workspace.workspace_state.active_project_mut() {
             proj.investigation_cases.push(case);
             cx.notify();
         }

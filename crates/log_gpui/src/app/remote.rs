@@ -114,17 +114,17 @@ impl AppView {
     /// The hub, created on first use together with the loop that brings its
     /// host key questions to the user.
     pub(crate) fn remote_hub(&mut self, cx: &mut Context<Self>) -> Arc<RemoteHub> {
-        if let Some(hub) = &self.remote.hub {
+        if let Some(hub) = &self.model.sources.remote.hub {
             return hub.clone();
         }
-        let (hub, requests) = RemoteHub::new(self.remote.secrets.clone(), self.remote.known_hosts.clone());
-        self.remote.hub = Some(hub.clone());
+        let (hub, requests) = RemoteHub::new(self.model.sources.remote.secrets.clone(), self.model.sources.remote.known_hosts.clone());
+        self.model.sources.remote.hub = Some(hub.clone());
         // Quitting ends the commands still running on Servers (a source that
         // is closed asks its process to stop): wait for that, up to the
         // time the app gives a quitting app.
         let quit_hub = hub.clone();
         cx.on_app_quit(move |this, cx| {
-            for source in this.live.sources.values() {
+            for source in this.model.sources.live.sources.values() {
                 source.handle.close();
             }
             // Remote Caches live only while the app runs.
@@ -160,7 +160,7 @@ impl AppView {
             while let Ok(request) = requests.recv().await {
                 if this
                     .update(cx, |this, cx| {
-                        this.remote.host_prompts.push_back(request);
+                        this.model.sources.remote.host_prompts.push_back(request);
                         cx.notify();
                     })
                     .is_err()
@@ -175,7 +175,7 @@ impl AppView {
             while let Ok(request) = sign_ins.recv().await {
                 if this
                     .update(cx, |this, cx| {
-                        this.remote.sign_in_prompts.push_back(request);
+                        this.model.sources.remote.sign_in_prompts.push_back(request);
                         cx.notify();
                     })
                     .is_err()
@@ -191,7 +191,7 @@ impl AppView {
     /// Answer the Sign-in Prompt on top (`None` cancels the connection to
     /// that Server). The answers are only passed on, never kept.
     pub fn answer_sign_in(&mut self, answers: Option<Vec<String>>, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.remote.sign_in_dialog.take() {
+        if let Some(dialog) = self.model.sources.remote.sign_in_dialog.take() {
             let _ = dialog.request.reply.send(answers);
         }
         cx.notify();
@@ -201,9 +201,9 @@ impl AppView {
     /// connection (so a lost connection or a reopened Project waits for
     /// Connect instead of asking by itself).
     fn sync_sign_in_flags(&mut self) {
-        let Some(hub) = self.remote.hub.clone() else { return };
+        let Some(hub) = self.model.sources.remote.hub.clone() else { return };
         let changed: Vec<(String, bool)> = self
-            .remote
+            .model.sources.remote
             .servers
             .servers
             .iter()
@@ -216,21 +216,21 @@ impl AppView {
             return;
         }
         for (id, flag) in changed {
-            if let Some(server) = self.remote.servers.servers.iter_mut().find(|s| s.id == id) {
+            if let Some(server) = self.model.sources.remote.servers.servers.iter_mut().find(|s| s.id == id) {
                 server.needs_sign_in_prompt = flag;
             }
         }
-        let _ = self.remote.servers.save_to(&servers_path());
-        *self.remote.shared_servers.lock().unwrap() = self.remote.servers.clone();
+        let _ = self.model.sources.remote.servers.save_to(&servers_path());
+        *self.model.sources.remote.shared_servers.lock().unwrap() = self.model.sources.remote.servers.clone();
     }
 
     /// The user answered the host key question on top.
     pub fn answer_host_key(&mut self, trust: bool, cx: &mut Context<Self>) {
-        if let Some(request) = self.remote.host_prompts.pop_front() {
+        if let Some(request) = self.model.sources.remote.host_prompts.pop_front() {
             let _ = request.reply.send(trust);
             if trust {
                 // The hub already trusts it; keep it for next time.
-                let hosts = self.remote.known_hosts.lock().unwrap().clone();
+                let hosts = self.model.sources.remote.known_hosts.lock().unwrap().clone();
                 let _ = hosts.save_to(&known_hosts_path());
             }
         }
@@ -239,8 +239,8 @@ impl AppView {
 
     /// Ask for the password or passphrase of a Server.
     pub fn open_secret_prompt(&mut self, server_id: &str, cx: &mut Context<Self>) {
-        let Some(server) = self.remote.servers.get(server_id) else { return };
-        self.remote.secret_prompt = Some(SecretPrompt {
+        let Some(server) = self.model.sources.remote.servers.get(server_id) else { return };
+        self.model.sources.remote.secret_prompt = Some(SecretPrompt {
             server_id: server.id.clone(),
             server_name: server.name.clone(),
             passphrase: matches!(server.auth, AuthMethod::Key { .. }),
@@ -255,38 +255,38 @@ impl AppView {
     /// `AuthFailed` wait to Connect, and the secret dialog reopens with why.
     /// Called after each batch of source events; one Server at a time.
     pub fn ask_again_after_auth_failure(&mut self, cx: &mut Context<Self>) {
-        if self.remote.secret_prompt.is_some() {
+        if self.model.sources.remote.secret_prompt.is_some() {
             return;
         }
-        let server_id = self.workspace_state.projects.iter().flat_map(|p| &p.log_spaces).find_map(|space| {
+        let server_id = self.model.workspace.workspace_state.projects.iter().flat_map(|p| &p.log_spaces).find_map(|space| {
             space.files.iter().find_map(|file| {
                 let remote = file.remote.as_ref()?;
-                let failed = self.live.sources.get(&file.file_id)?.status == SourceStatus::AuthFailed;
+                let failed = self.model.sources.live.sources.get(&file.file_id)?.status == SourceStatus::AuthFailed;
                 failed.then(|| remote.server_id.clone())
             })
         });
         let Some(server_id) = server_id else { return };
         for id in self.remote_file_ids_on_server(&server_id) {
-            if let Some(source) = self.live.sources.get_mut(&id) {
+            if let Some(source) = self.model.sources.live.sources.get_mut(&id) {
                 if source.status == SourceStatus::AuthFailed {
                     source.status = SourceStatus::NeedsSecret;
                 }
             }
         }
         self.open_secret_prompt(&server_id, cx);
-        if let Some(prompt) = self.remote.secret_prompt.as_mut() {
+        if let Some(prompt) = self.model.sources.remote.secret_prompt.as_mut() {
             let what = if prompt.passphrase { "passphrase" } else { "password" };
             prompt.error = Some(format!("Wrong {what} \u{2014} try again"));
         }
     }
 
     pub fn cancel_secret_prompt(&mut self, cx: &mut Context<Self>) {
-        self.remote.secret_prompt = None;
+        self.model.sources.remote.secret_prompt = None;
         cx.notify();
     }
 
     pub fn toggle_secret_remember(&mut self, cx: &mut Context<Self>) {
-        if let Some(prompt) = self.remote.secret_prompt.as_mut() {
+        if let Some(prompt) = self.model.sources.remote.secret_prompt.as_mut() {
             prompt.remember = !prompt.remember;
         }
         cx.notify();
@@ -294,12 +294,12 @@ impl AppView {
 
     /// Use the typed secret and connect every file waiting on the Server.
     pub fn submit_secret(&mut self, secret: String, cx: &mut Context<Self>) {
-        let Some(prompt) = self.remote.secret_prompt.take() else { return };
-        let Some(mut server) = self.remote.servers.get(&prompt.server_id).cloned() else { return };
+        let Some(prompt) = self.model.sources.remote.secret_prompt.take() else { return };
+        let Some(mut server) = self.model.sources.remote.servers.get(&prompt.server_id).cloned() else { return };
         if server.remember_secret != prompt.remember {
             server.remember_secret = prompt.remember;
-            let _ = self.remote.servers.save(server.clone());
-            let _ = self.remote.servers.save_to(&servers_path());
+            let _ = self.model.sources.remote.servers.save(server.clone());
+            let _ = self.model.sources.remote.servers.save_to(&servers_path());
         }
         let hub = self.remote_hub(cx);
         hub.provide_secret(&server, &secret);
@@ -311,7 +311,7 @@ impl AppView {
     pub fn reconnect_server_sources(&mut self, server_id: &str) {
         let ids = self.remote_file_ids_on_server(server_id);
         for id in ids {
-            if let Some(source) = self.live.sources.get(&id) {
+            if let Some(source) = self.model.sources.live.sources.get(&id) {
                 source.handle.send(SourceCommand::Reconnect);
             }
         }
@@ -320,7 +320,7 @@ impl AppView {
     /// `file_id`s of the Remote Files of open Log Spaces on a Server.
     fn remote_file_ids_on_server(&self, server_id: &str) -> Vec<String> {
         let mut ids = Vec::new();
-        for project in &self.workspace_state.projects {
+        for project in &self.model.workspace.workspace_state.projects {
             for space in &project.log_spaces {
                 for file in space.files_on_server(server_id) {
                     ids.push(file.file_id.clone());
@@ -334,7 +334,7 @@ impl AppView {
     /// delete it.
     pub fn server_users(&self, server_id: &str) -> Vec<String> {
         let mut users = Vec::new();
-        for project in &self.workspace_state.projects {
+        for project in &self.model.workspace.workspace_state.projects {
             for space in &project.log_spaces {
                 if !space.files_on_server(server_id).is_empty() {
                     users.push(format!("{} ({})", space.name, project.name));
@@ -348,10 +348,10 @@ impl AppView {
     /// Server in use reconnects with the new settings.
     pub fn save_server(&mut self, server: Server, secret: Option<String>, cx: &mut Context<Self>) -> Result<String, ServerError> {
         let editing = !server.id.is_empty();
-        let id = self.remote.servers.save(server.clone())?;
-        let _ = self.remote.servers.save_to(&servers_path());
-        *self.remote.shared_servers.lock().unwrap() = self.remote.servers.clone();
-        let saved = self.remote.servers.get(&id).cloned().expect("just saved");
+        let id = self.model.sources.remote.servers.save(server.clone())?;
+        let _ = self.model.sources.remote.servers.save_to(&servers_path());
+        *self.model.sources.remote.shared_servers.lock().unwrap() = self.model.sources.remote.servers.clone();
+        let saved = self.model.sources.remote.servers.get(&id).cloned().expect("just saved");
         if let Some(secret) = secret.filter(|s| !s.is_empty()) {
             let hub = self.remote_hub(cx);
             hub.provide_secret(&saved, &secret);
@@ -366,7 +366,7 @@ impl AppView {
 
     /// Remote Files show `<server>:<path>`: follow a rename.
     fn rename_remote_files(&mut self, server: &Server) {
-        for project in &mut self.workspace_state.projects {
+        for project in &mut self.model.workspace.workspace_state.projects {
             for space in &mut project.log_spaces {
                 for file in &mut space.files {
                     if let Some(remote) = &file.remote {
@@ -386,7 +386,7 @@ impl AppView {
     /// settings from the byte where they stopped, a Break marking the cut.
     fn restart_server_sources(&mut self, server_id: &str, cx: &mut Context<Self>) {
         let _ = cx;
-        if let Some(hub) = self.remote.hub.clone() {
+        if let Some(hub) = self.model.sources.remote.hub.clone() {
             let sid = server_id.to_string();
             let h = hub.clone();
             hub.spawn(async move { h.drop_session(&sid).await });
@@ -397,11 +397,11 @@ impl AppView {
     /// Keychain.
     pub fn delete_server(&mut self, server_id: &str, cx: &mut Context<Self>) -> Result<(), ServerError> {
         let users = self.server_users(server_id);
-        let removed = self.remote.servers.delete(server_id, users)?;
-        let _ = self.remote.servers.save_to(&servers_path());
-        *self.remote.shared_servers.lock().unwrap() = self.remote.servers.clone();
-        self.remote.secrets.delete(&removed.secret_account());
-        self.remote.picker_state.forget_server(server_id);
+        let removed = self.model.sources.remote.servers.delete(server_id, users)?;
+        let _ = self.model.sources.remote.servers.save_to(&servers_path());
+        *self.model.sources.remote.shared_servers.lock().unwrap() = self.model.sources.remote.servers.clone();
+        self.model.sources.remote.secrets.delete(&removed.secret_account());
+        self.model.sources.remote.picker_state.forget_server(server_id);
         self.save_picker_state();
         self.drop_unused_remote_caches();
         cx.notify();
@@ -416,14 +416,14 @@ impl AppView {
             return None;
         }
         for file in &space.files {
-            let Some(source) = self.live.sources.get(&file.file_id) else { continue };
+            let Some(source) = self.model.sources.live.sources.get(&file.file_id) else { continue };
             if source.status == SourceStatus::NeedsSecret {
                 let server_id = file.remote.as_ref()?.server_id.clone();
                 return Some(("Connect".into(), ConnectAction::Secret(server_id)));
             }
         }
         let stuck = space.files.iter().any(|f| {
-            self.live
+            self.model.sources.live
                 .sources
                 .get(&f.file_id)
                 .is_some_and(|s| matches!(s.status, SourceStatus::Disconnected | SourceStatus::Error(_) | SourceStatus::SignInRequired(_)))
@@ -442,7 +442,7 @@ impl AppView {
                     .map(|s| s.files.iter().map(|f| f.file_id.clone()).collect())
                     .unwrap_or_default();
                 for id in files {
-                    if let Some(source) = self.live.sources.get(&id) {
+                    if let Some(source) = self.model.sources.live.sources.get(&id) {
                         if matches!(source.status, SourceStatus::Disconnected | SourceStatus::Error(_) | SourceStatus::SignInRequired(_)) {
                             source.handle.send(SourceCommand::Reconnect);
                         }
@@ -464,17 +464,17 @@ impl AppView {
         resume: Option<crate::live::remote::ResumeFrom>,
         cx: &mut Context<Self>,
     ) -> Option<crate::live::SourceHandle> {
-        self.remote.servers.get(server_id)?;
+        self.model.sources.remote.servers.get(server_id)?;
         let hub = self.remote_hub(cx);
-        let glob_inodes = from_glob.map(|id| self.live.globs.inodes_of(id));
+        let glob_inodes = from_glob.map(|id| self.model.sources.live.globs.inodes_of(id));
         Some(
             RemoteFileSource {
                 hub,
-                servers: self.remote.shared_servers.clone(),
+                servers: self.model.sources.remote.shared_servers.clone(),
                 server_id: server_id.to_string(),
                 path: path.to_string(),
                 name: name.to_string(),
-                window: self.live.window,
+                window: self.model.sources.live.window,
                 start_time,
                 glob_inodes,
                 resume,
@@ -495,18 +495,18 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> Option<crate::live::SourceHandle> {
         let RemoteTarget::Command { command, preset, restart_on_exit } = target else { return None };
-        self.remote.servers.get(server_id)?;
+        self.model.sources.remote.servers.get(server_id)?;
         let hub = self.remote_hub(cx);
         Some(
             RemoteCommandSource {
                 hub,
-                servers: self.remote.shared_servers.clone(),
+                servers: self.model.sources.remote.shared_servers.clone(),
                 server_id: server_id.to_string(),
                 command: command.clone(),
                 preset: crate::remote::command::unedited_preset(command, preset.as_ref()),
                 restart_on_exit: *restart_on_exit,
                 name: name.to_string(),
-                window: self.live.window,
+                window: self.model.sources.live.window,
                 previous,
             }
             .spawn(),
@@ -517,7 +517,7 @@ impl AppView {
 impl AppView {
     /// Remember a path or glob in the Server's Recent Paths.
     pub(crate) fn remember_recent(&mut self, server_id: &str, path: &str, is_glob: bool) {
-        self.remote.picker_state.add_recent(server_id, path, is_glob);
+        self.model.sources.remote.picker_state.add_recent(server_id, path, is_glob);
         self.save_picker_state();
     }
 
@@ -525,17 +525,17 @@ impl AppView {
     /// source of an open Log Space, no Live Glob watcher.
     pub(crate) fn release_unused_server(&mut self, server_id: &str) {
         let used = self
-            .workspace_state
+            .model.workspace.workspace_state
             .projects
             .iter()
             .flat_map(|p| &p.log_spaces)
             .flat_map(|s| s.files_on_server(server_id))
-            .any(|f| self.live.sources.contains_key(&f.file_id))
-            || self.live.globs.watchers.keys().any(|(s, _)| s == server_id);
+            .any(|f| self.model.sources.live.sources.contains_key(&f.file_id))
+            || self.model.sources.live.globs.watchers.keys().any(|(s, _)| s == server_id);
         if used {
             return;
         }
-        if let Some(hub) = self.remote.hub.clone() {
+        if let Some(hub) = self.model.sources.remote.hub.clone() {
             let sid = server_id.to_string();
             let h = hub.clone();
             hub.spawn(async move { h.drop_session(&sid).await });
@@ -556,7 +556,7 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         use crate::workspace::log_space::EditError;
-        let Some(server_name) = self.remote.servers.get(server_id).map(|s| s.name.clone()) else {
+        let Some(server_name) = self.model.sources.remote.servers.get(server_id).map(|s| s.name.clone()) else {
             return Err("That Server does not exist any more".into());
         };
         let Some(old) = self
@@ -613,12 +613,12 @@ impl AppView {
 impl AppView {
     /// Drop a remote file chosen for the New Log Space.
     pub fn new_space_remove_remote(&mut self, index: usize, cx: &mut Context<Self>) {
-        let files = self.remote.new_space_files.len();
+        let files = self.model.sources.remote.new_space_files.len();
         if index < files {
-            let (server_id, _, path) = self.remote.new_space_files.remove(index);
-            self.remote.new_space_starts.remove(&(server_id, path));
-        } else if index - files < self.remote.new_space_globs.len() {
-            self.remote.new_space_globs.remove(index - files);
+            let (server_id, _, path) = self.model.sources.remote.new_space_files.remove(index);
+            self.model.sources.remote.new_space_starts.remove(&(server_id, path));
+        } else if index - files < self.model.sources.remote.new_space_globs.len() {
+            self.model.sources.remote.new_space_globs.remove(index - files);
         }
         cx.notify();
     }
@@ -658,7 +658,7 @@ impl AppView {
         // Remote Command has no file to download: say so before downloading.
         let (commands, rest): (Vec<_>, Vec<_>) = space.files.iter().cloned().partition(|f| f.is_remote_command());
         if !commands.is_empty() {
-            self.notice = Some(match commands.len() {
+            self.model.workspace.notice = Some(match commands.len() {
                 1 => "1 remote command will be skipped".to_string(),
                 n => format!("{n} remote commands will be skipped"),
             });
@@ -667,7 +667,7 @@ impl AppView {
         let files: Vec<_> = rest
             .into_iter()
             .filter(|f| {
-                self.live.sources.get(&f.file_id).is_none_or(|s| s.status != crate::live::SourceStatus::Gone)
+                self.model.sources.live.sources.get(&f.file_id).is_none_or(|s| s.status != crate::live::SourceStatus::Gone)
             })
             .collect();
         self.begin_download(space.name, files, cx);
@@ -677,11 +677,11 @@ impl AppView {
     /// user ticks the ones to take along (none by default), then picks the
     /// folder.
     fn begin_download(&mut self, space_name: String, files: Vec<crate::workspace::log_space::LogFile>, cx: &mut Context<Self>) {
-        if files.is_empty() || self.remote.download.is_some() || self.remote.download_options.is_some() {
+        if files.is_empty() || self.model.sources.remote.download.is_some() || self.model.sources.remote.download_options.is_some() {
             return;
         }
         let hub = self.remote_hub(cx);
-        let store = self.remote.servers.clone();
+        let store = self.model.sources.remote.servers.clone();
         let targets: Vec<Option<(String, String)>> = files
             .iter()
             .map(|f| {
@@ -718,7 +718,7 @@ impl AppView {
                     return;
                 }
                 let ticked = rotated.iter().map(|r| vec![false; r.len()]).collect();
-                this.remote.download_options = Some(DownloadOptions { space_name, files, rotated, ticked });
+                this.model.sources.remote.download_options = Some(DownloadOptions { space_name, files, rotated, ticked });
                 cx.notify();
             })
             .ok();
@@ -727,7 +727,7 @@ impl AppView {
     }
 
     pub fn toggle_download_rotated(&mut self, file: usize, rotated: usize, cx: &mut Context<Self>) {
-        if let Some(options) = self.remote.download_options.as_mut() {
+        if let Some(options) = self.model.sources.remote.download_options.as_mut() {
             if let Some(t) = options.ticked.get_mut(file).and_then(|r| r.get_mut(rotated)) {
                 *t = !*t;
             }
@@ -736,13 +736,13 @@ impl AppView {
     }
 
     pub fn cancel_download_options(&mut self, cx: &mut Context<Self>) {
-        self.remote.download_options = None;
+        self.model.sources.remote.download_options = None;
         cx.notify();
     }
 
     /// The ticks are made: pick the folder and download.
     pub fn confirm_download_options(&mut self, cx: &mut Context<Self>) {
-        let Some(options) = self.remote.download_options.take() else { return };
+        let Some(options) = self.model.sources.remote.download_options.take() else { return };
         let mut extras = Vec::new();
         for (fi, file) in options.files.iter().enumerate() {
             let Some(remote) = file.remote.as_ref() else { continue };
@@ -765,7 +765,7 @@ impl AppView {
         extras: Vec<(String, String)>,
         cx: &mut Context<Self>,
     ) {
-        if files.is_empty() || self.remote.download.is_some() {
+        if files.is_empty() || self.model.sources.remote.download.is_some() {
             return;
         }
         cx.spawn(async move |this, cx| {
@@ -793,12 +793,12 @@ impl AppView {
             .filter_map(|f| {
                 // A Remote Command has no file to download.
                 let r = f.remote.as_ref()?;
-                let server = self.remote.servers.get(&r.server_id)?;
+                let server = self.model.sources.remote.servers.get(&r.server_id)?;
                 Some((r.server_id.clone(), server.name.clone(), r.path()?.to_string()))
             })
             .collect();
         for (server_id, path) in extras {
-            if let Some(server) = self.remote.servers.get(&server_id) {
+            if let Some(server) = self.model.sources.remote.servers.get(&server_id) {
                 jobs.push((server_id, server.name.clone(), path));
             }
         }
@@ -808,7 +808,7 @@ impl AppView {
         let pairs: Vec<(String, String)> = jobs.iter().map(|(_, s, p)| (s.clone(), p.clone())).collect();
         let names = download_names(&pairs, &existing);
         let progress = Arc::new(Progress::default());
-        self.remote.download = Some(DownloadState {
+        self.model.sources.remote.download = Some(DownloadState {
             space_name,
             dir: dir.clone(),
             names: names.clone(),
@@ -816,7 +816,7 @@ impl AppView {
             outcome: None,
         });
         let hub = self.remote_hub(cx);
-        let store = self.remote.servers.clone();
+        let store = self.model.sources.remote.servers.clone();
         let task = hub.spawn({
             let (hub, progress, dir, names) = (hub.clone(), progress.clone(), dir, names);
             async move {
@@ -861,7 +861,7 @@ impl AppView {
                 }
             };
             this.update(cx, |this, cx| {
-                if let Some(download) = this.remote.download.as_mut() {
+                if let Some(download) = this.model.sources.remote.download.as_mut() {
                     download.outcome = Some(outcome);
                 }
                 cx.notify();
@@ -873,7 +873,7 @@ impl AppView {
     }
 
     pub fn cancel_download(&mut self, cx: &mut Context<Self>) {
-        if let Some(download) = &self.remote.download {
+        if let Some(download) = &self.model.sources.remote.download {
             download.progress.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         cx.notify();
@@ -882,7 +882,7 @@ impl AppView {
     /// Close the download panel; with `open`, the files become an Imported
     /// Log Space.
     pub fn finish_download(&mut self, open: bool, cx: &mut Context<Self>) {
-        let Some(download) = self.remote.download.take() else { return };
+        let Some(download) = self.model.sources.remote.download.take() else { return };
         if open {
             if let Some(Ok(paths)) = download.outcome {
                 let base = format!("{} (downloaded)", download.space_name);

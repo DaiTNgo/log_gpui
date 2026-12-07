@@ -38,7 +38,7 @@ fn draw(h: &mut Harness) {
 /// The window position of byte `byte` of the line on row `row` of the list.
 fn at(h: &Harness, row: usize, byte: usize) -> gpui::Point<gpui::Pixels> {
     h.view.read_with(&h.cx, |app, _| {
-        let bounds = app.raw.list_bounds.get();
+        let bounds = app.model.view.raw.list_bounds.get();
         let row_h = app.text_scale().row_height();
         let font = app.text_scale().font_size();
         let (sections, _) = app.raw_rows();
@@ -54,11 +54,11 @@ fn at(h: &Harness, row: usize, byte: usize) -> gpui::Point<gpui::Pixels> {
 fn read_only_files_are_one_list_that_keeps_no_copy_of_their_text(cx: &mut TestAppContext) {
     let h = open_raw(cx, &[("a.log", 3000)]);
     h.view.read_with(&h.cx, |app, _| {
-        assert!(app.raw.editors.is_empty(), "no editor holds the text");
+        assert!(app.model.view.raw.editors.is_empty(), "no editor holds the text");
         assert!(app.raw_is_list());
         let (sections, rows) = app.raw_rows();
         assert_eq!(rows.len(), 3000, "one file: no header");
-        let file = app.parsed_files[&sections[0].file_id].indexed.clone().expect("read through its Line Index");
+        let file = app.model.workspace.parsed_files[&sections[0].file_id].indexed.clone().expect("read through its Line Index");
         assert!(file.cached_entry(2500).is_none(), "only the lines drawn were read");
     });
 }
@@ -72,7 +72,7 @@ fn a_drag_selects_text_to_paint_a_marker(cx: &mut TestAppContext) {
     h.cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
     h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
     let (target, copied) = h.view.read_with(&h.cx, |app, _| {
-        (app.color_bar.as_ref().map(|b| b.target.clone()), app.raw_selected_text())
+        (app.model.query.color_bar.as_ref().map(|b| b.target.clone()), app.raw_selected_text())
     });
     assert_eq!(copied.as_deref(), Some("INFO line 2\n2026-10-19 10:00:03 INFO"));
     let Some(ColorTarget::RawMark { pieces, .. }) = target else { panic!("the bar to paint it: {target:?}") };
@@ -80,9 +80,9 @@ fn a_drag_selects_text_to_paint_a_marker(cx: &mut TestAppContext) {
 
     h.view.update(&mut h.cx, |app, cx| app.apply_bar_color(HighlightColor::palette(Hue::Red, Shade::Medium), false, cx));
     h.view.read_with(&h.cx, |app, _| {
-        let file = &app.workspace_state.active_project().unwrap().log_spaces.last().unwrap().files[0];
+        let file = &app.model.workspace.workspace_state.active_project().unwrap().log_spaces.last().unwrap().files[0];
         assert_eq!(file.markers.len(), 2, "a Marker on each line");
-        assert_eq!(app.raw.list_selection, None);
+        assert_eq!(app.model.view.raw.list_selection, None);
     });
 }
 
@@ -90,7 +90,7 @@ fn a_drag_selects_text_to_paint_a_marker(cx: &mut TestAppContext) {
 fn a_click_makes_the_line_current_and_on_a_marker_offers_to_change_it(cx: &mut TestAppContext) {
     let mut h = open_raw(cx, &[("a.log", 50)]);
     h.view.update(&mut h.cx, |app, cx| {
-        let project = app.workspace_state.active_project_mut().unwrap();
+        let project = app.model.workspace.workspace_state.active_project_mut().unwrap();
         let file = &mut project.log_spaces.last_mut().unwrap().files[0];
         assert!(file.paint_marker(5, "2026-10-19 10:00:05 INFO line 5", 20..24, HighlightColor::palette(Hue::Blue, Shade::Medium)));
         app.reapply_markers();
@@ -100,7 +100,7 @@ fn a_click_makes_the_line_current_and_on_a_marker_offers_to_change_it(cx: &mut T
     h.cx.simulate_click(p, Modifiers::none());
     h.view.read_with(&h.cx, |app, _| {
         assert_eq!(app.current_line().map(|l| l.line), Some(5));
-        let target = app.color_bar.as_ref().map(|b| b.target.clone());
+        let target = app.model.query.color_bar.as_ref().map(|b| b.target.clone());
         assert!(matches!(target, Some(ColorTarget::RawRecolor { line: 5, .. })), "{target:?}");
     });
 }
@@ -111,7 +111,7 @@ fn search_finds_and_reveals_a_match_in_a_later_section(cx: &mut TestAppContext) 
     h.view.update(&mut h.cx, |app, cx| app.trigger_search_query("\"line 150\"", cx));
     draw(&mut h);
     h.view.read_with(&h.cx, |app, _| {
-        assert_eq!(app.raw.matches.len(), 2, "one per section");
+        assert_eq!(app.model.view.raw.matches.len(), 2, "one per section");
         let (_, rows) = app.raw_rows();
         // A header per section: section 0 is rows 0..=200.
         assert_eq!(rows.row(201), Some(log_gpui::app::raw_list::RawRow::Header { section: 1 }));
@@ -125,7 +125,7 @@ fn search_finds_and_reveals_a_match_in_a_later_section(cx: &mut TestAppContext) 
         let (sections, rows) = app.raw_rows();
         assert_eq!(*current.file_id, *sections[1].file_id, "the Match of the second file");
         let row = rows.index_of_line(1, 149).unwrap();
-        let top = -f32::from(app.raw.scroll.0.borrow().base_handle.offset().y) / app.text_scale().row_height();
+        let top = -f32::from(app.model.view.raw.scroll.0.borrow().base_handle.offset().y) / app.text_scale().row_height();
         assert!((top as usize..top as usize + 40).contains(&row), "row {row} in sight from {top}");
     });
 }

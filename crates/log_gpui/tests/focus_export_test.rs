@@ -38,7 +38,7 @@ fn copying_says_how_many_lines(cx: &mut TestAppContext) {
     let mut h = common::open_app_with_lines(cx, &lines());
     search(&mut h, "error");
     h.view.update(&mut h.cx, |app, cx| app.copy_focus_pane_lines(cx));
-    let notice = h.view.read_with(&h.cx, |app, _| app.notice.clone());
+    let notice = h.view.read_with(&h.cx, |app, _| app.model.workspace.notice.clone());
     assert_eq!(notice.as_deref(), Some("Copied 3 lines"));
     let clip = h.cx.read_from_clipboard().and_then(|c| c.text());
     assert!(clip.unwrap_or_default().starts_with("2026-10-19 10:00:02 ERROR db timeout"));
@@ -48,6 +48,6 @@ fn copying_says_how_many_lines(cx: &mut TestAppContext) {
 fn an_empty_pane_exports_nothing(cx: &mut TestAppContext) {
     let mut h = common::open_app_with_lines(cx, &lines());
     h.view.update(&mut h.cx, |app, cx| app.copy_focus_pane_lines(cx));
-    let notice = h.view.read_with(&h.cx, |app, _| app.notice.clone());
+    let notice = h.view.read_with(&h.cx, |app, _| app.model.workspace.notice.clone());
     assert_eq!(notice.as_deref(), Some("The Focus Pane lists no lines"));
 }

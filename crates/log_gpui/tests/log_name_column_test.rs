@@ -60,7 +60,7 @@ fn space(h: &mut Harness, files: &[(&str, String)]) {
 fn passing_sources(h: &mut Harness) -> Vec<String> {
     h.view.read_with(&h.cx, |app, _| {
         let rows = app.rows();
-        let mut names: Vec<String> = app.filter_pass.iter().filter_map(|r| rows.source(r).map(str::to_string)).collect();
+        let mut names: Vec<String> = app.model.query.filter_pass.iter().filter_map(|r| rows.source(r).map(str::to_string)).collect();
         names.sort();
         names.dedup();
         names
@@ -71,7 +71,7 @@ fn passing_sources(h: &mut Harness) -> Vec<String> {
 fn ticking_a_log_name_keeps_every_file_of_it(cx: &mut TestAppContext) {
     let mut h = common::open_app(cx);
     space(&mut h, &[("api.log", lines("API", 4, 0)), ("api.log.1", lines("API", 4, 20)), ("db.log", lines("DB", 4, 40))]);
-    let names = h.view.read_with(&h.cx, |app, _| values(&app.filter_index.read(&app.view.rows), "log_name"));
+    let names = h.view.read_with(&h.cx, |app, _| values(&app.model.query.filter_index.read(&app.model.workspace.view.rows), "log_name"));
     assert_eq!(names.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["api.log", "db.log"]);
     h.view.update(&mut h.cx, |app, cx| {
         app.pick_filter_column("log_name", cx);
@@ -87,19 +87,19 @@ fn ticking_a_log_name_keeps_every_file_of_it(cx: &mut TestAppContext) {
 fn the_log_name_column_starts_hidden_and_hiding_it_keeps_the_filter(cx: &mut TestAppContext) {
     let mut h = common::open_app(cx);
     space(&mut h, &[("api.log", lines("API", 4, 0)), ("api.log.1", lines("API", 4, 20)), ("db.log", lines("DB", 4, 40))]);
-    let laid_out = |h: &mut Harness| h.view.read_with(&h.cx, |app, _| app.column_layout.columns().contains(&PinnableColumn::LogName));
+    let laid_out = |h: &mut Harness| h.view.read_with(&h.cx, |app, _| app.model.settings.column_layout.columns().contains(&PinnableColumn::LogName));
     assert!(!laid_out(&mut h), "hidden until turned on");
     let row = h.view.read_with(&h.cx, |app, _| app.column_groups("").built_in.into_iter().find(|r| r.key == "log_name"));
     assert!(row.is_some_and(|r| !r.shown && r.switchable), "the Columns section has its switch");
 
     h.view.update(&mut h.cx, |app, cx| app.set_column_shown("log_name", true, cx));
     h.cx.run_until_parked();
-    let order = h.view.read_with(&h.cx, |app, _| app.column_layout.columns());
+    let order = h.view.read_with(&h.cx, |app, _| app.model.settings.column_layout.columns());
     let at = |c| order.iter().position(|x| *x == c);
     assert_eq!(at(PinnableColumn::LogName), at(PinnableColumn::Source).map(|i| i + 1), "right after Source: {order:?}");
-    assert!(h.view.read_with(&h.cx, |app, _| app.workspace_state.active_project().unwrap().log_spaces[0].log_name_column), "kept by the Log Space");
+    assert!(h.view.read_with(&h.cx, |app, _| app.model.workspace.workspace_state.active_project().unwrap().log_spaces[0].log_name_column), "kept by the Log Space");
     h.view.update(&mut h.cx, |app, cx| app.toggle_pin_column(PinnableColumn::LogName, cx));
-    assert!(h.view.read_with(&h.cx, |app, _| app.column_layout.is_pinned(PinnableColumn::LogName)), "it can be pinned");
+    assert!(h.view.read_with(&h.cx, |app, _| app.model.settings.column_layout.is_pinned(PinnableColumn::LogName)), "it can be pinned");
 
     h.view.update(&mut h.cx, |app, cx| app.filter_toggle_value("log_name", "db.log", cx));
     h.view.update(&mut h.cx, |app, cx| app.set_column_shown("log_name", false, cx));

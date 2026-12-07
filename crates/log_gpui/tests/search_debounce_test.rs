@@ -8,7 +8,7 @@ use gpui::TestAppContext;
 use std::time::Duration;
 
 fn matches(f: &common::fake_live::Files) -> Vec<usize> {
-    f.h.view.read_with(&f.h.cx, |app, _| app.focus.search().matched_rows.to_vec())
+    f.h.view.read_with(&f.h.cx, |app, _| app.model.focus.focus.search().matched_rows.to_vec())
 }
 
 fn type_text(f: &mut common::fake_live::Files, text: &str) {
@@ -32,7 +32,7 @@ fn scanning(f: &common::fake_live::Files) -> bool {
 }
 
 fn scans(f: &common::fake_live::Files) -> usize {
-    f.h.view.read_with(&f.h.cx, |app, _| app.refreshes.scans)
+    f.h.view.read_with(&f.h.cx, |app, _| app.model.workspace.refreshes.scans)
 }
 
 /// The Matches a search started at once (no pause) gives once its Scan is
@@ -53,12 +53,12 @@ fn typing_quickly_scans_once_for_the_last_text(cx: &mut TestAppContext) {
     }
     assert_eq!(scans(&f), 0, "typing without a pause scans nothing");
     assert!(matches(&f).is_empty(), "the Matches wait for the pause");
-    assert!(f.h.view.read_with(&f.h.cx, |app, _| app.focus.search().pending));
+    assert!(f.h.view.read_with(&f.h.cx, |app, _| app.model.focus.focus.search().pending));
     wait_for_scan(&mut f);
     assert_eq!(scans(&f), 1, "one scan, for the last text");
     let found = matches(&f);
     assert!(!found.is_empty());
-    assert!(!f.h.view.read_with(&f.h.cx, |app, _| app.focus.search().pending));
+    assert!(!f.h.view.read_with(&f.h.cx, |app, _| app.model.focus.focus.search().pending));
     assert_eq!(found, matches_found_at_once(&mut f, "user=4"), "the same Matches as a search at once");
     let label = f.h.view.read_with(&f.h.cx, |app, _| app.match_counter_label());
     assert!(label.ends_with(&format!("/{}", found.len())), "the counter shows the final result: {label}");
@@ -93,7 +93,7 @@ fn lines_arriving_during_a_scan_are_neither_lost_nor_counted_twice(cx: &mut Test
 fn half_typed_time_range_text_does_not_refilter(cx: &mut TestAppContext) {
     let mut f = open(cx, &[("alpha", 0)], 60, 1_000_000);
     let from = f.h.view.read_with(&f.h.cx, |app, _| app.filter_ui.from_input.clone());
-    let filters = |f: &common::fake_live::Files| f.h.view.read_with(&f.h.cx, |app, _| app.refreshes.filter);
+    let filters = |f: &common::fake_live::Files| f.h.view.read_with(&f.h.cx, |app, _| app.model.workspace.refreshes.filter);
     let type_from = |f: &mut common::fake_live::Files, text: &'static str| {
         let from = from.clone();
         f.h.cx.update(|window, cx| from.update(cx, |state, cx| state.set_value(text, window, cx)));
@@ -109,7 +109,7 @@ fn half_typed_time_range_text_does_not_refilter(cx: &mut TestAppContext) {
     assert_eq!(filters(&f), before, "it waits for the pause");
     wait_for_scan(&mut f);
     assert_eq!(filters(&f), before + 1);
-    assert!(f.h.view.read_with(&f.h.cx, |app, _| app.filter_pass.len()) < 62);
+    assert!(f.h.view.read_with(&f.h.cx, |app, _| app.model.query.filter_pass.len()) < 62);
     // The same bounds written another way do not filter again.
     type_from(&mut f, "2026-10-19 10:00:20.000");
     wait_for_scan(&mut f);
@@ -123,7 +123,7 @@ fn a_newer_query_replaces_the_scan_of_the_one_before(cx: &mut TestAppContext) {
     wait_for_scan(&mut f);
     type_text(&mut f, "user=5");
     assert!(!scanning(&f), "nothing scans until the pause");
-    assert!(f.h.view.read_with(&f.h.cx, |app, _| app.focus.search().pending));
+    assert!(f.h.view.read_with(&f.h.cx, |app, _| app.model.focus.focus.search().pending));
     wait_for_scan(&mut f);
     assert_eq!(scans(&f), 2);
     assert_eq!(matches(&f), matches_found_at_once(&mut f, "user=5"), "only the newer query's Matches");
@@ -146,7 +146,7 @@ fn the_counter_tells_a_scan_under_way(cx: &mut TestAppContext) {
     wait_for_scan(&mut f);
     let label = f.h.view.update(&mut f.h.cx, |app, _| {
         // As the Scan reports while it runs: the Matches so far, and how far.
-        app.focus.search_mut().scanning = Some((30, 100));
+        app.model.focus.focus.search_mut().scanning = Some((30, 100));
         app.match_counter_label()
     });
     assert!(label.ends_with(" · 30%"), "{label}");

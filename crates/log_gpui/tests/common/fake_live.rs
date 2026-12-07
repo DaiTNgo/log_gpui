@@ -63,7 +63,7 @@ pub fn open(cx: &mut TestAppContext, names: &[(&str, usize)], count: usize, wind
     });
     h.cx.run_until_parked();
     let ids: Vec<(String, String)> = h.view.read_with(&h.cx, |app, _| {
-        app.parsed_files
+        app.model.workspace.parsed_files
             .iter()
             .map(|(id, p)| (id.clone(), p.line(0).map(|l| l.to_string()).unwrap_or_default()))
             .collect()
@@ -76,11 +76,11 @@ pub fn open(cx: &mut TestAppContext, names: &[(&str, usize)], count: usize, wind
         let id = id.clone();
         let file = id.clone();
         h.view.update(&mut h.cx, |app, _| {
-            if let Some(old) = app.live.sources.remove(&file) {
+            if let Some(old) = app.model.sources.live.sources.remove(&file) {
                 old.handle.close();
             }
-            app.live.window = window;
-            app.live.sources.insert(
+            app.model.sources.live.window = window;
+            app.model.sources.live.sources.insert(
                 file,
                 LiveSourceState {
                     handle: SourceHandle { events, commands },
@@ -134,7 +134,7 @@ pub struct View {
 }
 
 pub fn view(app: &AppView) -> View {
-    let mut counts: Vec<(u64, usize)> = app.rule_counts.iter().map(|(k, v)| (*k, *v)).collect();
+    let mut counts: Vec<(u64, usize)> = app.model.query.rule_counts.iter().map(|(k, v)| (*k, *v)).collect();
     counts.sort();
     let index = &app.index();
     View {
@@ -150,16 +150,16 @@ pub fn view(app: &AppView) -> View {
                 )
             })
             .collect(),
-        pass: app.filter_pass.to_vec(),
-        paints: app.highlight_paints.iter().map(|p| p.map(|p| p.rule)).collect(),
+        pass: app.model.query.filter_pass.to_vec(),
+        paints: app.model.query.highlight_paints.iter().map(|p| p.map(|p| p.rule)).collect(),
         counts,
-        matches: app.focus.search().matched_rows.to_vec(),
-        focus: app.focus_rows.to_vec(),
-        hits: app.focus.find().hits.clone(),
-        longest: app.longest_row,
-        focus_longest: app.focus_longest,
+        matches: app.model.focus.focus.search().matched_rows.to_vec(),
+        focus: app.model.focus.focus_rows.to_vec(),
+        hits: app.model.focus.focus.find().hits.clone(),
+        longest: app.model.view.longest_row,
+        focus_longest: app.model.focus.focus_longest,
         selected: app
-            .selected_row_pos
+            .model.view.selected_row_pos
             .and_then(|p| app.line_ref_of_entry(p))
             .map(|l| (l.file_id.to_string(), l.line)),
         index: index
@@ -171,7 +171,7 @@ pub fn view(app: &AppView) -> View {
                 (c.key.clone(), values)
             })
             .collect(),
-        times: (0..app.view.len()).map(|r| index.effective_timestamp(r).map(|t| (t * 1000.0).round() as i64)).collect(),
+        times: (0..app.model.workspace.view.len()).map(|r| index.effective_timestamp(r).map(|t| (t * 1000.0).round() as i64)).collect(),
         hint: index.time_hint(),
         parents: (index.parent_lines(), index.timed_lines()),
     }

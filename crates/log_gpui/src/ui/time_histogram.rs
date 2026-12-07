@@ -248,7 +248,7 @@ fn axis_area(
             let at = time_at(event.position.x, &vis_move, &s_move.get());
             let x = f32::from(event.position.x);
             v_move.update(cx, |this, cx| {
-                if this.histogram.drag.is_some() {
+                if this.model.histogram.histogram.drag.is_some() {
                     this.histogram_mouse_drag(at, x, cx)
                 }
             });
@@ -325,7 +325,7 @@ fn labels(strip: &StripProps, collapsed: bool) -> impl IntoElement {
 
 /// The Time Range a drag under way would set, to draw while dragging.
 pub fn drag_preview(app: &AppView) -> Option<(f64, f64)> {
-    let drag = app.histogram.drag?;
+    let drag = app.model.histogram.histogram.drag?;
     if matches!(drag, HistogramDrag::Pressed { .. }) {
         return None;
     }

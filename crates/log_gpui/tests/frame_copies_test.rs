@@ -20,7 +20,7 @@ fn raw_sections_share_the_files_breaks(cx: &mut TestAppContext) {
     h.view.update(&mut h.cx, |app, _| {
         let sections = app.raw_sections();
         assert_eq!(sections.len(), 1);
-        let parsed = &app.parsed_files[&sections[0].file_id];
+        let parsed = &app.model.workspace.parsed_files[&sections[0].file_id];
         assert!(Arc::ptr_eq(&sections[0].breaks, &parsed.raw_breaks), "no copy of the breaks");
         assert!(matches!(sections[0].lines, log_gpui::raw_view::RawLines::Indexed(_)), "the lines are read from the file");
     });
@@ -48,22 +48,22 @@ fn a_stale_selected_position_scans_the_rows_once(cx: &mut TestAppContext) {
     h.view.update(&mut h.cx, |app, _| {
         // Rows moved: neither the selected position nor `line - 1` is the row.
         {
-            let mut rows = app.view.rows.split_off(0);
+            let mut rows = app.model.workspace.view.rows.split_off(0);
             rows.reverse();
-            app.view.rows.extend(rows);
+            app.model.workspace.view.rows.extend(rows);
         }
         let line = app.line_ref_of_entry(10).unwrap();
-        app.selected_row_pos = Some(3);
-        let before = app.entry_scans.get();
+        app.model.view.selected_row_pos = Some(3);
+        let before = app.model.workspace.entry_scans.get();
         for _ in 0..5 {
             assert_eq!(app.entry_of_line_ref(&line), Some(10));
         }
-        assert_eq!(app.entry_scans.get() - before, 1, "later frames reuse the row found");
+        assert_eq!(app.model.workspace.entry_scans.get() - before, 1, "later frames reuse the row found");
         // The remembered row is checked: after the rows moved again it is found anew.
         {
-            let mut rows = app.view.rows.split_off(0);
+            let mut rows = app.model.workspace.view.rows.split_off(0);
             rows.reverse();
-            app.view.rows.extend(rows);
+            app.model.workspace.view.rows.extend(rows);
         }
         let moved = app.entry_of_line_ref(&line).unwrap();
         assert_ne!(moved, 10);

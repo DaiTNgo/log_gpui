@@ -48,12 +48,12 @@ fn measure_with(cx: &mut TestAppContext, lines: usize, kind: LogSpaceKind, synta
     let space = h.view.update(&mut h.cx, |app, cx| app.create_log_space(&name, kind, &sources, cx).unwrap());
     h.cx.run_until_parked();
     let path = h.view.read_with(&h.cx, |app, _| {
-        app.workspace_state.active_project().unwrap().log_space(&space).unwrap().files[0].path.clone().unwrap()
+        app.model.workspace.workspace_state.active_project().unwrap().log_space(&space).unwrap().files[0].path.clone().unwrap()
     });
     std::fs::write(&path, big_text(lines)).unwrap();
     leave(&mut h);
     let tab = h.view.read_with(&h.cx, |app, _| {
-        app.workspace_state.active_project().unwrap().working_set.tabs().iter().position(|t| t.target.space_id() == Some(space.as_str())).unwrap()
+        app.model.workspace.workspace_state.active_project().unwrap().working_set.tabs().iter().position(|t| t.target.space_id() == Some(space.as_str())).unwrap()
     });
     h.view.update(&mut h.cx, |app, cx| app.set_show_syntax_color(syntax_at_open, cx));
     let before = rss_mb();

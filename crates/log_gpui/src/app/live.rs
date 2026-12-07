@@ -264,7 +264,7 @@ impl AppView {
         };
         let Some(space) = project.log_space(space_id) else { return true };
         let mut files = space.files.iter().filter(|f| only.is_none_or(|id| *id == f.file_id)).peekable();
-        files.peek().is_none() || !files.all(|f| self.warm.contains(&f.file_id))
+        files.peek().is_none() || !files.all(|f| self.model.workspace.warm.contains(&f.file_id))
     }
 
     /// The `file_id`s the active tab reads.
@@ -287,18 +287,18 @@ impl AppView {
     /// are saved first. The files kept that the active tab shows again.
     pub(crate) fn drop_dormant_files(&mut self) -> Vec<String> {
         let keep = self.active_file_ids();
-        let shown_again: Vec<String> = keep.iter().filter(|id| self.warm.take(id)).cloned().collect();
+        let shown_again: Vec<String> = keep.iter().filter(|id| self.model.workspace.warm.take(id)).cloned().collect();
         for id in &shown_again {
-            if let Some(file) = self.parsed_files.get(id).and_then(|p| p.indexed.as_ref()) {
+            if let Some(file) = self.model.workspace.parsed_files.get(id).and_then(|p| p.indexed.as_ref()) {
                 file.source.unpark();
             }
         }
-        let budget = self.workspace_state.warm_tab_budget_mb as usize * (1 << 20);
+        let budget = self.model.workspace.workspace_state.warm_tab_budget_mb as usize * (1 << 20);
         let unshown = |id: &String| !keep.contains(id);
-        let left: Vec<String> = self.parsed_files.keys().filter(|id| unshown(id) && !self.warm.contains(id)).cloned().collect();
-        let editors = self.raw.editors.keys().chain(self.raw.texts.keys());
-        let editors_left = editors.filter(|id| unshown(id) && !self.warm.contains(id)).count() > 0;
-        if left.is_empty() && !editors_left && self.warm.total() <= budget {
+        let left: Vec<String> = self.model.workspace.parsed_files.keys().filter(|id| unshown(id) && !self.model.workspace.warm.contains(id)).cloned().collect();
+        let editors = self.model.view.raw.editors.keys().chain(self.model.view.raw.texts.keys());
+        let editors_left = editors.filter(|id| unshown(id) && !self.model.workspace.warm.contains(id)).count() > 0;
+        if left.is_empty() && !editors_left && self.model.workspace.warm.total() <= budget {
             return shown_again;
         }
         self.flush_scratch_saves();
@@ -307,7 +307,7 @@ impl AppView {
         for id in left {
             // Kept only once it holds no file open: a file with an older
             // Generation needs its handle for that one's lines.
-            let parked = || self.parsed_files.get(&id).and_then(|p| p.indexed.as_ref()).is_none_or(|f| f.source.park());
+            let parked = || self.model.workspace.parsed_files.get(&id).and_then(|p| p.indexed.as_ref()).is_none_or(|f| f.source.park());
             if is_remote_id(&id) || !parked() {
                 self.let_file_go(&id);
                 freed = true;
@@ -316,17 +316,17 @@ impl AppView {
             }
         }
         if !leaving.is_empty() {
-            self.warm.leave(leaving);
+            self.model.workspace.warm.leave(leaving);
         }
-        for id in self.warm.fit(budget) {
+        for id in self.model.workspace.warm.fit(budget) {
             self.let_file_go(&id);
             freed = true;
         }
         // An editor of a file neither shown nor kept goes once saved.
         let editors: Vec<String> =
-            self.raw.editors.keys().chain(self.raw.texts.keys()).filter(|id| unshown(id) && !self.warm.contains(id)).cloned().collect();
+            self.model.view.raw.editors.keys().chain(self.model.view.raw.texts.keys()).filter(|id| unshown(id) && !self.model.workspace.warm.contains(id)).cloned().collect();
         for id in editors {
-            if !self.raw.unsaved.contains(&id) {
+            if !self.model.view.raw.unsaved.contains(&id) {
                 self.forget_raw_state(&id);
             }
         }
@@ -339,10 +339,10 @@ impl AppView {
     /// Let go of what is held for a file no tab shows: its Line Index, its
     /// rows and its Remote Cache's open file, and its editor once saved.
     fn let_file_go(&mut self, file_id: &str) {
-        self.warm.take(file_id);
+        self.model.workspace.warm.take(file_id);
         self.close_cached(file_id);
-        self.parsed_files.remove(file_id);
-        if !self.raw.unsaved.contains(file_id) {
+        self.model.workspace.parsed_files.remove(file_id);
+        if !self.model.view.raw.unsaved.contains(file_id) {
             self.forget_raw_state(file_id);
         }
     }
@@ -351,8 +351,8 @@ impl AppView {
     /// and the text of its editor (held by the editor, its text and its
     /// lines).
     fn memory_of(&self, file_id: &str) -> usize {
-        let index = self.parsed_files.get(file_id).and_then(|p| p.indexed.as_ref()).map_or(0, |f| f.memory_bytes());
-        index + self.raw.texts.get(file_id).map_or(0, |t| t.len() * 3)
+        let index = self.model.workspace.parsed_files.get(file_id).and_then(|p| p.indexed.as_ref()).map_or(0, |f| f.memory_bytes());
+        index + self.model.view.raw.texts.get(file_id).map_or(0, |t| t.len() * 3)
     }
 
     /// Files kept for a Warm Tab and shown again: what changed on disk
@@ -365,7 +365,7 @@ impl AppView {
             return;
         }
         if !self.active_space_is_live() {
-            self.live.static_watched = None;
+            self.model.sources.live.static_watched = None;
             self.watch_static_files(cx);
             return;
         }
@@ -373,11 +373,11 @@ impl AppView {
         for id in shown_again {
             let Some(file) = self.active_space().and_then(|s| s.file(id).cloned()) else { continue };
             let (Some(path), None, None) = (&file.path, &file.remote, &file.entry) else { continue };
-            let Some(indexed) = self.parsed_files.get(id).and_then(|p| p.indexed.clone()) else { continue };
+            let Some(indexed) = self.model.workspace.parsed_files.get(id).and_then(|p| p.indexed.clone()) else { continue };
             if indexed.changed_on_disk(std::path::Path::new(path)).ok() != Some(crate::index::file::OnDisk::Replaced) {
                 continue;
             }
-            let Some(parsed) = self.parsed_files.remove(id) else { continue };
+            let Some(parsed) = self.model.workspace.parsed_files.remove(id) else { continue };
             let delta = self.index_written_since(id, parsed, false, Some(BreakKind::Replaced), FileDelta::default());
             deltas.push((id.clone(), delta));
         }
@@ -388,7 +388,7 @@ impl AppView {
 
     /// Set the Warm Tab Budget, in MB: the files kept past it go now.
     pub fn set_warm_tab_budget(&mut self, mb: u32, cx: &mut Context<Self>) {
-        self.workspace_state.warm_tab_budget_mb = mb;
+        self.model.workspace.workspace_state.warm_tab_budget_mb = mb;
         self.drop_dormant_files();
         self.schedule_session_save(cx);
         cx.notify();
@@ -439,15 +439,15 @@ impl AppView {
         let needed = self.needed_files();
         // Stop the sources nobody needs.
         let stale: Vec<String> = self
-            .live
+            .model.sources.live
             .sources
             .keys()
             .filter(|id| !needed.contains_key(*id))
             .cloned()
             .collect();
         for file_id in stale {
-            self.live.backlog.remove(&file_id);
-            if let Some(source) = self.live.sources.remove(&file_id) {
+            self.model.sources.live.backlog.remove(&file_id);
+            if let Some(source) = self.model.sources.live.sources.remove(&file_id) {
                 source.handle.close();
             }
             // What was received goes to the Remote Cache, for next time. A
@@ -455,12 +455,12 @@ impl AppView {
             // (`drop_dormant_files`): its source goes on from it.
             if is_remote_id(&file_id) {
                 self.close_cached(&file_id);
-                self.parsed_files.remove(&file_id);
+                self.model.workspace.parsed_files.remove(&file_id);
             }
         }
         // A Dormant Tab's space stays paused for when it is chosen again.
         let tabs = self.tab_space_ids();
-        self.live.paused_spaces.retain(|id| open.contains(id) || tabs.contains(id));
+        self.model.sources.live.paused_spaces.retain(|id| open.contains(id) || tabs.contains(id));
         let shown_again = self.drop_dormant_files();
         self.drop_dormant_loads();
         self.catch_up_shown_again(&shown_again, cx);
@@ -471,10 +471,10 @@ impl AppView {
     /// Start a source for every needed file that has none.
     pub(crate) fn start_missing_sources(&mut self, cx: &mut Context<Self>) {
         for (file_id, file) in self.needed_files() {
-            if self.live.sources.contains_key(&file_id) {
+            if self.model.sources.live.sources.contains_key(&file_id) {
                 continue;
             }
-            let Some(parsed) = self.parsed_files.get(&file_id) else { continue };
+            let Some(parsed) = self.model.workspace.parsed_files.get(&file_id) else { continue };
             // A file read through its Line Index follows from what is indexed.
             let Some(indexed) = &parsed.indexed else { continue };
             let local_offset = indexed.indexed.data.read_recursive().file.lines.end();
@@ -482,7 +482,7 @@ impl AppView {
                 (Some(remote), _) => {
                     let spawned = match &remote.target {
                         RemoteTarget::File { path } => {
-                            let resume = self.live.resume_from.get(&file_id).cloned();
+                            let resume = self.model.sources.live.resume_from.get(&file_id).cloned();
                             self.spawn_remote_source(
                                 &remote.server_id,
                                 path,
@@ -494,7 +494,7 @@ impl AppView {
                             )
                         }
                         RemoteTarget::Command { .. } => {
-                            let previous = self.live.previous_run.remove(&file_id).unwrap_or_default();
+                            let previous = self.model.sources.live.previous_run.remove(&file_id).unwrap_or_default();
                             self.spawn_command_source(&remote.server_id, &remote.target, &file.name, previous, cx)
                         }
                     };
@@ -508,7 +508,7 @@ impl AppView {
             };
             // A source starts a new run: Markers of older Generations are
             // gone, unless the file was kept in its Remote Cache.
-            let resumed = self.live.resume_from.remove(&file_id).is_some();
+            let resumed = self.model.sources.live.resume_from.remove(&file_id).is_some();
             if !resumed && let Some(project) = self.active_project_mut() {
                 for space in &mut project.log_spaces {
                     if let Some(f) = space.file_mut(&file_id) {
@@ -522,14 +522,14 @@ impl AppView {
                     }
                 }
             }
-            if file.spaces.iter().any(|s| self.live.paused_spaces.contains(s)) {
+            if file.spaces.iter().any(|s| self.model.sources.live.paused_spaces.contains(s)) {
                 handle.send(SourceCommand::Pause);
             }
-            self.live.next_source_seq += 1;
-            let seq = self.live.next_source_seq;
+            self.model.sources.live.next_source_seq += 1;
+            let seq = self.model.sources.live.next_source_seq;
             // Events left over from a source this one replaces are not its.
-            self.live.backlog.remove(&file_id);
-            self.live.sources.insert(
+            self.model.sources.live.backlog.remove(&file_id);
+            self.model.sources.live.sources.insert(
                 file_id,
                 LiveSourceState {
                     handle,
@@ -547,10 +547,10 @@ impl AppView {
 
     /// Run the loop that applies what the sources sent, every 100 ms.
     pub(crate) fn start_live_pump(&mut self, cx: &mut Context<Self>) {
-        if self.live.pump_started {
+        if self.model.sources.live.pump_started {
             return;
         }
-        self.live.pump_started = true;
+        self.model.sources.live.pump_started = true;
         cx.spawn(async move |this, cx| {
             let mut wait = LIVE_BATCH_INTERVAL;
             loop {
@@ -572,28 +572,28 @@ impl AppView {
         if !self.active_space_is_live() {
             return;
         }
-        self.set_follow(!self.live.follow, cx);
+        self.set_follow(!self.model.sources.live.follow, cx);
     }
 
     pub fn set_follow(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.live.follow = on;
+        self.model.sources.live.follow = on;
         if on {
-            self.live.unseen = 0;
+            self.model.sources.live.unseen = 0;
             self.scroll_to_newest();
         }
         cx.notify();
     }
 
     pub(crate) fn scroll_to_newest(&mut self) {
-        match self.view_mode {
+        match self.model.view.view_mode {
             ViewMode::Parsed => self.scroll_handle.scroll_to_bottom(),
-            ViewMode::Raw => self.raw.scroll_to_end = true,
+            ViewMode::Raw => self.model.view.raw.scroll_to_end = true,
         }
     }
 
     /// Whether the open Log Space is paused.
     pub fn active_space_paused(&self) -> bool {
-        self.active_space().is_some_and(|s| self.live.paused_spaces.contains(&s.id))
+        self.active_space().is_some_and(|s| self.model.sources.live.paused_spaces.contains(&s.id))
     }
 
     /// Pause or resume every file of the open Log Space together.
@@ -602,14 +602,14 @@ impl AppView {
             return;
         }
         let Some(space) = self.active_space().cloned() else { return };
-        let pause = !self.live.paused_spaces.contains(&space.id);
+        let pause = !self.model.sources.live.paused_spaces.contains(&space.id);
         if pause {
-            self.live.paused_spaces.insert(space.id.clone());
+            self.model.sources.live.paused_spaces.insert(space.id.clone());
         } else {
-            self.live.paused_spaces.remove(&space.id);
+            self.model.sources.live.paused_spaces.remove(&space.id);
         }
         for file in &space.files {
-            if let Some(source) = self.live.sources.get(&file.file_id) {
+            if let Some(source) = self.model.sources.live.sources.get(&file.file_id) {
                 source.handle.send(if pause { SourceCommand::Pause } else { SourceCommand::Resume });
             }
         }
@@ -624,22 +624,22 @@ impl AppView {
 
     /// Every live file is told the new Live Window.
     pub fn set_live_window(&mut self, window: usize, cx: &mut Context<Self>) {
-        self.live.window = window.max(1_000);
-        self.workspace_state.live_window = self.live.window;
+        self.model.sources.live.window = window.max(1_000);
+        self.model.workspace.workspace_state.live_window = self.model.sources.live.window;
         self.schedule_session_save(cx);
-        for source in self.live.sources.values().filter(|s| s.remote) {
-            source.handle.send(SourceCommand::SetWindow(self.live.window));
+        for source in self.model.sources.live.sources.values().filter(|s| s.remote) {
+            source.handle.send(SourceCommand::SetWindow(self.model.sources.live.window));
         }
-        let window = self.live.window;
+        let window = self.model.sources.live.window;
         let mut trimmed_any = false;
         let remote_ids: Vec<String> = self
-            .live
+            .model.sources.live
             .sources
             .keys()
             .cloned()
             .collect();
         for file_id in remote_ids {
-            if let Some(cached) = self.live.cached.get_mut(&file_id) {
+            if let Some(cached) = self.model.sources.live.cached.get_mut(&file_id) {
                 let limit = window;
                 if let Ok(Some(trimmed)) = cached.trim_to_window(limit) {
                     self.refresh_cached_parsed(&file_id);
@@ -661,16 +661,16 @@ impl AppView {
     pub fn pump_live(&mut self, cx: &mut Context<Self>) -> bool {
         self.pump_copy_reads(cx);
         self.watch_static_files(cx);
-        if self.live.sources.is_empty() {
+        if self.model.sources.live.sources.is_empty() {
             return false;
         }
         self.update_follow_from_scroll();
 
         let started = std::time::Instant::now();
-        let mut ids: Vec<String> = self.live.sources.keys().cloned().collect();
+        let mut ids: Vec<String> = self.model.sources.live.sources.keys().cloned().collect();
         ids.sort();
-        let turn = self.live.pump_cursor % ids.len();
-        self.live.pump_cursor = self.live.pump_cursor.wrapping_add(1);
+        let turn = self.model.sources.live.pump_cursor % ids.len();
+        self.model.sources.live.pump_cursor = self.model.sources.live.pump_cursor.wrapping_add(1);
         ids.rotate_left(turn);
 
         let mut deltas: Vec<(String, FileDelta)> = Vec::new();
@@ -685,8 +685,8 @@ impl AppView {
             let delta = self.apply_file_events(&file_id, events);
             deltas.push((file_id, delta));
         }
-        let more = self.live.backlog.values().any(|q| !q.is_empty())
-            || self.live.sources.values().any(|s| !s.handle.events.is_empty());
+        let more = self.model.sources.live.backlog.values().any(|q| !q.is_empty())
+            || self.model.sources.live.sources.values().any(|s| !s.handle.events.is_empty());
         if deltas.is_empty() {
             return more;
         }
@@ -699,7 +699,7 @@ impl AppView {
                 "live batch: parse {:?}, view {:?}, rows {}",
                 parsed_in,
                 started.elapsed() - parsed_in,
-                self.view.len()
+                self.model.workspace.view.len()
             );
         }
         more
@@ -709,8 +709,8 @@ impl AppView {
     /// `LINES_PER_FILE_PER_PUMP` lines: an `Append` that is longer is cut,
     /// and what is left of it waits for the next pump.
     fn drain_events(&mut self, file_id: &str) -> Vec<SourceEvent> {
-        let Some(source) = self.live.sources.get(file_id) else { return Vec::new() };
-        if self.live.cache_failed.contains(file_id) {
+        let Some(source) = self.model.sources.live.sources.get(file_id) else { return Vec::new() };
+        if self.model.sources.live.cache_failed.contains(file_id) {
             while source.handle.events.try_recv().is_ok() {}
             return Vec::new();
         }
@@ -718,7 +718,7 @@ impl AppView {
         let mut events = Vec::new();
         let mut taken = 0usize;
         while taken < LINES_PER_FILE_PER_PUMP {
-            let waiting = self.live.backlog.get_mut(file_id).and_then(|q| q.pop_front());
+            let waiting = self.model.sources.live.backlog.get_mut(file_id).and_then(|q| q.pop_front());
             let Some(mut event) = waiting.or_else(|| incoming.try_recv().ok()) else { break };
             let room = LINES_PER_FILE_PER_PUMP - taken;
             if let SourceEvent::Append { lines, bytes, streams } = &mut event {
@@ -726,7 +726,7 @@ impl AppView {
                     let rest_lines = lines.split_off(room);
                     let rest_bytes = bytes.split_off(room.min(bytes.len()));
                     let rest_streams = streams.as_mut().map(|s| s.split_off(room));
-                    self.live.backlog.entry(file_id.to_string()).or_default().push_front(SourceEvent::Append {
+                    self.model.sources.live.backlog.entry(file_id.to_string()).or_default().push_front(SourceEvent::Append {
                         lines: rest_lines,
                         bytes: rest_bytes,
                         streams: rest_streams,
@@ -748,7 +748,7 @@ impl AppView {
     /// Follow turns off when the user scrolled away from the newest line, and
     /// on when they scrolled back to it.
     fn update_follow_from_scroll(&mut self) {
-        if self.view_mode != ViewMode::Parsed || !self.active_space_is_live() {
+        if self.model.view.view_mode != ViewMode::Parsed || !self.active_space_is_live() {
             return;
         }
         let state = self.scroll_handle.0.borrow();
@@ -758,24 +758,24 @@ impl AppView {
         }
         drop(state);
         let at_end = self.scroll_handle.is_scrolled_to_end().unwrap_or(true);
-        if at_end && !self.live.follow {
-            self.live.follow = true;
-            self.live.unseen = 0;
-        } else if !at_end && self.live.follow {
-            self.live.follow = false;
+        if at_end && !self.model.sources.live.follow {
+            self.model.sources.live.follow = true;
+            self.model.sources.live.unseen = 0;
+        } else if !at_end && self.model.sources.live.follow {
+            self.model.sources.live.follow = false;
         }
     }
 
     fn apply_file_events(&mut self, file_id: &str, events: Vec<SourceEvent>) -> FileDelta {
-        if self.live.cached.contains_key(file_id) {
+        if self.model.sources.live.cached.contains_key(file_id) {
             return self.apply_cached_events(file_id, events);
         }
         // A local file read through its Line Index; a file not read (it
         // failed, or its cache is held elsewhere) takes no lines.
-        match self.parsed_files.remove(file_id) {
+        match self.model.workspace.parsed_files.remove(file_id) {
             Some(parsed) if parsed.indexed.is_some() => self.apply_indexed_events(file_id, parsed, events),
             Some(parsed) => {
-                self.parsed_files.insert(file_id.to_string(), parsed);
+                self.model.workspace.parsed_files.insert(file_id.to_string(), parsed);
                 FileDelta::default()
             }
             None => FileDelta::default(),
@@ -787,17 +787,17 @@ impl AppView {
     /// to the cache and read through its Line Index.
     fn apply_cached_events(&mut self, file_id: &str, events: Vec<SourceEvent>) -> FileDelta {
         let mut delta = FileDelta::default();
-        let window = self.live.window;
+        let window = self.model.sources.live.window;
         let time = now_label();
         let mut failed = None;
         for event in events {
-            if let Some(source) = self.live.sources.get_mut(file_id) {
+            if let Some(source) = self.model.sources.live.sources.get_mut(file_id) {
                 source.health.observe(&event, std::time::SystemTime::now());
             }
             if !matches!(event, SourceEvent::Inode(_) | SourceEvent::Checkpoint { .. }) {
                 delta.shown = true;
             }
-            let Some(cached) = self.live.cached.get_mut(file_id) else { break };
+            let Some(cached) = self.model.sources.live.cached.get_mut(file_id) else { break };
             let applied = match event {
                 SourceEvent::Tail { lines, bytes, end_offset, .. } => cached.apply_tail(&lines, &bytes, end_offset),
                 SourceEvent::Backfill { lines, bytes, .. } => cached.apply_backfill(&lines, &bytes),
@@ -807,8 +807,8 @@ impl AppView {
                 SourceEvent::EarlierAvailable(file) => {
                     let set = cached.set_earlier_available(file.as_ref());
                     match file {
-                        Some(file) => self.live.earlier.insert(file_id.to_string(), file),
-                        None => self.live.earlier.remove(file_id),
+                        Some(file) => self.model.sources.live.earlier.insert(file_id.to_string(), file),
+                        None => self.model.sources.live.earlier.remove(file_id),
                     };
                     set.map(|_| crate::live::cached::Applied { structural: true, ..Default::default() })
                 }
@@ -818,8 +818,8 @@ impl AppView {
                 }
                 SourceEvent::Progress(progress) => {
                     match progress {
-                        Some(p) => self.live.progress.insert(file_id.to_string(), p),
-                        None => self.live.progress.remove(file_id),
+                        Some(p) => self.model.sources.live.progress.insert(file_id.to_string(), p),
+                        None => self.model.sources.live.progress.remove(file_id),
                     };
                     Ok(Default::default())
                 }
@@ -830,7 +830,7 @@ impl AppView {
                 SourceEvent::Append { lines, bytes, streams } => cached.apply_append_streams(&lines, &bytes, streams.as_ref()),
                 SourceEvent::TotalLines(total) => {
                     if total.is_none()
-                        && let Some(source) = self.live.sources.get_mut(file_id)
+                        && let Some(source) = self.model.sources.live.sources.get_mut(file_id)
                     {
                         source.numbers_unavailable = true;
                     }
@@ -864,11 +864,11 @@ impl AppView {
                     cached.set_checkpoint(checkpoint).map(|_| Default::default())
                 }
                 SourceEvent::Problem(message) => {
-                    self.notice = Some(message);
+                    self.model.workspace.notice = Some(message);
                     Ok(Default::default())
                 }
                 SourceEvent::Status(status) => {
-                    if let Some(source) = self.live.sources.get_mut(file_id) {
+                    if let Some(source) = self.model.sources.live.sources.get_mut(file_id) {
                         source.status = status;
                     }
                     Ok(Default::default())
@@ -877,10 +877,10 @@ impl AppView {
                 SourceEvent::CommandChanged { from, to } => {
                     let applied = cached.apply_command_changed(&from, &to, &time);
                     self.begin_generation_for(file_id);
-                    if let Some(old) = self.live.release_after_replace.remove(file_id) {
+                    if let Some(old) = self.model.sources.live.release_after_replace.remove(file_id) {
                         self.release_unused_server(&old);
                     }
-                    if let Some(source) = self.live.sources.get_mut(file_id) {
+                    if let Some(source) = self.model.sources.live.sources.get_mut(file_id) {
                         source.name = to;
                     }
                     applied.map(|_| crate::live::cached::Applied { structural: true, ..Default::default() })
@@ -906,7 +906,7 @@ impl AppView {
                 }
             }
         }
-        if let Some(cached) = self.live.cached.get_mut(file_id).filter(|_| failed.is_none()) {
+        if let Some(cached) = self.model.sources.live.cached.get_mut(file_id).filter(|_| failed.is_none()) {
             let limit = window;
             match cached.trim_to_window(limit) {
                 Ok(Some(trimmed)) => {
@@ -935,14 +935,14 @@ impl AppView {
     /// not started again while the tab is open.
     fn stop_reading_after_cache_error(&mut self, file_id: &str, error: &std::io::Error) {
         let why = format!("could not write its Remote Cache ({error})");
-        let name = self.live.sources.get(file_id).map_or_else(|| file_id.to_string(), |s| s.name.clone());
-        self.notice = Some(format!("{name} is not read any further: {why}"));
-        if let Some(source) = self.live.sources.get_mut(file_id) {
+        let name = self.model.sources.live.sources.get(file_id).map_or_else(|| file_id.to_string(), |s| s.name.clone());
+        self.model.workspace.notice = Some(format!("{name} is not read any further: {why}"));
+        if let Some(source) = self.model.sources.live.sources.get_mut(file_id) {
             source.handle.close();
             source.status = SourceStatus::Error(why);
         }
-        self.live.backlog.remove(file_id);
-        self.live.cache_failed.insert(file_id.to_string());
+        self.model.sources.live.backlog.remove(file_id);
+        self.model.sources.live.cache_failed.insert(file_id.to_string());
     }
 
     /// Events of a local file read through its Line Index. Its source only
@@ -953,7 +953,7 @@ impl AppView {
         let mut grew = false;
         let mut again = None;
         for event in events {
-            if let Some(source) = self.live.sources.get_mut(file_id) {
+            if let Some(source) = self.model.sources.live.sources.get_mut(file_id) {
                 source.health.observe(&event, std::time::SystemTime::now());
             }
             match event {
@@ -967,14 +967,14 @@ impl AppView {
                 }
                 // The lines stay, read through the handle still open.
                 SourceEvent::Break { kind: BreakKind::Deleted } => {
-                    self.live.local_deleted.insert(file_id.to_string());
+                    self.model.sources.live.local_deleted.insert(file_id.to_string());
                 }
                 // The text of the lines is gone from disk: read the file again.
                 SourceEvent::Break { kind } if kind.starts_generation() => again = Some(kind),
-                SourceEvent::Problem(message) => self.notice = Some(message),
+                SourceEvent::Problem(message) => self.model.workspace.notice = Some(message),
                 SourceEvent::Status(status) => {
-                    let back = status == SourceStatus::Live && self.live.local_deleted.remove(file_id);
-                    if let Some(source) = self.live.sources.get_mut(file_id) {
+                    let back = status == SourceStatus::Live && self.model.sources.live.local_deleted.remove(file_id);
+                    if let Some(source) = self.model.sources.live.sources.get_mut(file_id) {
                         source.status = status;
                     }
                     if back && !self.begin_local_generation(file_id, &mut parsed, BreakKind::Replaced, &mut delta) {
@@ -1002,11 +1002,11 @@ impl AppView {
     ) -> bool {
         let Some(file) = self.active_space().and_then(|s| s.file(file_id).cloned()) else { return false };
         let (Some(indexed), Some(path)) = (parsed.indexed.clone(), file.path.as_deref()) else { return false };
-        let source = match crate::index::DiskSource::stay_open(path, self.live.handle_budget.clone()) {
+        let source = match crate::index::DiskSource::stay_open(path, self.model.sources.live.handle_budget.clone()) {
             Ok(source) => source,
             Err(_) => {
-                if self.live.handle_budget.open() >= self.live.handle_budget.limit() {
-                    self.notice = Some(format!("Older lines of {} were closed: too many files are open", file.display_name));
+                if self.model.sources.live.handle_budget.open() >= self.model.sources.live.handle_budget.limit() {
+                    self.model.workspace.notice = Some(format!("Older lines of {} were closed: too many files are open", file.display_name));
                 }
                 return false;
             }
@@ -1047,7 +1047,7 @@ impl AppView {
             match read {
                 Some(Ok(Extended::Appended { range, replaced_last, more })) => {
                     if more {
-                        self.live.index_more.insert(file_id.to_string());
+                        self.model.sources.live.index_more.insert(file_id.to_string());
                     }
                     delta.shown = true;
                     delta.replaced_last = replaced_last;
@@ -1063,7 +1063,7 @@ impl AppView {
             let name = self.active_space().and_then(|s| s.file(file_id)).map(|f| f.display_name.clone());
             if let (true, Some(name)) = (live, name) {
                 let label = format!("{name} {} {}", kind.label(), now_label());
-                self.live.first_marks.insert(file_id.to_string(), std::sync::Arc::new(crate::live::BreakMark { kind, label }));
+                self.model.sources.live.first_marks.insert(file_id.to_string(), std::sync::Arc::new(crate::live::BreakMark { kind, label }));
                 self.begin_generation_for(file_id);
             }
             // Read the file at the path from its start, in the background;
@@ -1078,7 +1078,7 @@ impl AppView {
             }
             return delta;
         }
-        self.parsed_files.insert(file_id.to_string(), parsed);
+        self.model.workspace.parsed_files.insert(file_id.to_string(), parsed);
         delta
     }
 
@@ -1088,24 +1088,24 @@ impl AppView {
     /// The view stays where it is (a Static space has no Follow).
     fn watch_static_files(&mut self, cx: &mut Context<Self>) {
         let now = std::time::Instant::now();
-        if self.live.static_watched.is_some_and(|at| now.duration_since(at) < crate::live::source::LOCAL_POLL_INTERVAL) {
+        if self.model.sources.live.static_watched.is_some_and(|at| now.duration_since(at) < crate::live::source::LOCAL_POLL_INTERVAL) {
             return;
         }
-        self.live.static_watched = Some(now);
+        self.model.sources.live.static_watched = Some(now);
         let Some(space) = self.active_space().filter(|s| s.kind == LogSpaceKind::Static).cloned() else { return };
         let reads = self.active_file_ids();
-        self.live.static_gone.retain(|id| reads.contains(id));
+        self.model.sources.live.static_gone.retain(|id| reads.contains(id));
         let mut deltas = Vec::new();
         for file in space.files.iter().filter(|f| reads.contains(&f.file_id) && f.entry.is_none() && f.copy.is_none()) {
             let Some(path) = &file.path else { continue };
             // A file still being read has no index to compare yet.
-            let Some(indexed) = self.parsed_files.get(&file.file_id).and_then(|p| p.indexed.clone()) else { continue };
+            let Some(indexed) = self.model.workspace.parsed_files.get(&file.file_id).and_then(|p| p.indexed.clone()) else { continue };
             let (grew, again) = match indexed.changed_on_disk(std::path::Path::new(path)) {
                 Ok(crate::index::file::OnDisk::Appended) => (true, None),
                 // Another file at the path, or one back where it was deleted.
                 Ok(crate::index::file::OnDisk::Replaced) => (false, Some(BreakKind::Replaced)),
                 Ok(crate::index::file::OnDisk::Gone) => {
-                    if self.live.static_gone.insert(file.file_id.clone()) {
+                    if self.model.sources.live.static_gone.insert(file.file_id.clone()) {
                         cx.notify();
                     }
                     continue;
@@ -1113,8 +1113,8 @@ impl AppView {
                 // Unchanged or unreadable for now: looked at again later.
                 _ => continue,
             };
-            self.live.static_gone.remove(&file.file_id);
-            let Some(parsed) = self.parsed_files.remove(&file.file_id) else { continue };
+            self.model.sources.live.static_gone.remove(&file.file_id);
+            let Some(parsed) = self.model.workspace.parsed_files.remove(&file.file_id) else { continue };
             let delta = self.index_written_since(&file.file_id, parsed, grew, again, FileDelta::default());
             deltas.push((file.file_id.clone(), delta));
         }
@@ -1161,23 +1161,23 @@ impl AppView {
     /// Index the next batch of the local files that grew by more than one,
     /// after the UI is drawn.
     fn index_more_soon(&mut self, cx: &mut Context<Self>) {
-        if self.live.index_more.is_empty() || self.live.index_more_scheduled {
+        if self.model.sources.live.index_more.is_empty() || self.model.sources.live.index_more_scheduled {
             return;
         }
-        self.live.index_more_scheduled = true;
+        self.model.sources.live.index_more_scheduled = true;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
             this.update(cx, |this, cx| {
-                this.live.index_more_scheduled = false;
+                this.model.sources.live.index_more_scheduled = false;
                 // Paused, the lines wait; resuming goes on.
                 if this.active_space_paused() {
                     return;
                 }
                 let reads = this.active_file_ids();
-                let files: Vec<String> = this.live.index_more.drain().filter(|id| reads.contains(id)).collect();
+                let files: Vec<String> = this.model.sources.live.index_more.drain().filter(|id| reads.contains(id)).collect();
                 let mut deltas = Vec::new();
                 for file_id in files {
-                    let Some(parsed) = this.parsed_files.remove(&file_id) else { continue };
+                    let Some(parsed) = this.model.workspace.parsed_files.remove(&file_id) else { continue };
                     let delta = this.index_written_since(&file_id, parsed, true, None, FileDelta::default());
                     deltas.push((file_id, delta));
                 }
@@ -1222,7 +1222,7 @@ impl AppView {
             return;
         }
 
-        let before = self.view.len();
+        let before = self.model.workspace.view.len();
         let structural = relevant.iter().any(|(_, d)| d.structural);
         let in_place = !structural && self.append_to_open_view(&relevant, cx);
         if !in_place {
@@ -1230,18 +1230,18 @@ impl AppView {
         }
         // Rows are copied and freed in large blocks all the time: give the
         // allocator's cache back now and then, or it grows to gigabytes.
-        self.live.batches_since_release += 1;
-        if structural || self.live.batches_since_release >= 50 {
-            self.live.batches_since_release = 0;
+        self.model.sources.live.batches_since_release += 1;
+        if structural || self.model.sources.live.batches_since_release >= 50 {
+            self.model.sources.live.batches_since_release = 0;
             release_freed_memory();
         }
-        let grew = self.view.len().saturating_sub(before);
-        if self.live.follow {
-            self.live.unseen = 0;
+        let grew = self.model.workspace.view.len().saturating_sub(before);
+        if self.model.sources.live.follow {
+            self.model.sources.live.unseen = 0;
             self.scroll_to_newest();
-        } else if !relevant.iter().all(|(id, _)| self.live.copy_reads.contains_key(id)) {
+        } else if !relevant.iter().all(|(id, _)| self.model.sources.live.copy_reads.contains_key(id)) {
             // A Remote Copy being read is not news: it is all there to read.
-            self.live.unseen += grew;
+            self.model.sources.live.unseen += grew;
         }
         cx.notify();
     }
@@ -1250,24 +1250,24 @@ impl AppView {
     /// the text, anything else builds the editor again.
     fn queue_raw_updates(&mut self, deltas: &[(String, FileDelta)]) {
         for (file_id, delta) in deltas {
-            if !self.raw.editors.contains_key(file_id) {
+            if !self.model.view.raw.editors.contains_key(file_id) {
                 continue;
             }
             if delta.structural || delta.replaced_last {
-                self.raw.stale.insert(file_id.clone());
+                self.model.view.raw.stale.insert(file_id.clone());
                 continue;
             }
             let Some(range) = delta.appended.clone() else { continue };
-            let Some(parsed) = self.parsed_files.get(file_id) else { continue };
+            let Some(parsed) = self.model.workspace.parsed_files.get(file_id) else { continue };
             let Some(lines) = range.clone().map(|n| parsed.line(n)).collect::<Option<Vec<_>>>() else {
-                self.raw.stale.insert(file_id.clone());
+                self.model.view.raw.stale.insert(file_id.clone());
                 continue;
             };
             let mut text = lines.join("\n");
             if range.start > 0 {
                 text.insert(0, '\n');
             }
-            self.raw.pending_appends.entry(file_id.clone()).or_default().push_str(&text);
+            self.model.view.raw.pending_appends.entry(file_id.clone()).or_default().push_str(&text);
         }
     }
 
@@ -1277,7 +1277,7 @@ impl AppView {
         let Some(target) = self.active_target() else { return false };
         let is_space = matches!(target, TabTarget::LogSpace { .. });
         // The values read so far while files are read: built again.
-        if matches!(self.filter_index, ViewIndex::Owned(_)) {
+        if matches!(self.model.query.filter_index, ViewIndex::Owned(_)) {
             return false;
         }
         self.sync_view_index();
@@ -1292,8 +1292,8 @@ impl AppView {
         // row with one, each file's rows together in file order. A File View
         // of a file read so far without a time is one of them.
         let untimed: HashSet<String> = if is_space {
-            self.no_timestamp_files.clone()
-        } else if self.filter_index.read(&self.view.rows).timed_lines() == 0 {
+            self.model.workspace.no_timestamp_files.clone()
+        } else if self.model.query.filter_index.read(&self.model.workspace.view.rows).timed_lines() == 0 {
             relevant.iter().map(|(id, _)| id.clone()).collect()
         } else {
             HashSet::new()
@@ -1313,11 +1313,11 @@ impl AppView {
         let mut rows: Vec<NewRow> = Vec::new();
         for (file_id, delta) in relevant {
             let Some(range) = delta.appended.clone() else { continue };
-            let Some(parsed) = self.parsed_files.get(file_id) else { return false };
+            let Some(parsed) = self.model.workspace.parsed_files.get(file_id) else { return false };
             if space.file(file_id).is_none() {
                 return false;
             }
-            let Some(view_file) = self.view.file_index(file_id) else { return false };
+            let Some(view_file) = self.model.workspace.view.file_index(file_id) else { return false };
             let file_ix = order.get(file_id.as_str()).copied().unwrap_or(0);
             let file_untimed = untimed.contains(file_id);
             // A file whose time goes backwards is not a sorted lane.
@@ -1369,7 +1369,7 @@ impl AppView {
             return false;
         }
         let first_key = (rows[0].class, rows[0].ts, rows[0].file);
-        let ts_index = self.filter_index.read(&self.view.rows);
+        let ts_index = self.model.query.filter_index.read(&self.model.workspace.view.rows);
         let view_rows = self.rows();
         let key_of = |r: usize| {
             let file = view_rows.file_id(r).and_then(|id| order.get(id).copied()).unwrap_or(0);
@@ -1382,15 +1382,15 @@ impl AppView {
         let tail_keys: Vec<(u8, f64, usize)> = (from..view_rows.len()).map(key_of).collect();
         drop(view_rows);
         drop(ts_index);
-        let selected = self.selected_row_pos.filter(|pos| *pos >= from).and_then(|pos| self.line_ref_of_entry(pos));
+        let selected = self.model.view.selected_row_pos.filter(|pos| *pos >= from).and_then(|pos| self.line_ref_of_entry(pos));
         let anchor = self.top_row_anchor().filter(|a| a.row >= from);
 
         // Merge the rows below `from` with the new ones, by the same key a
         // full merge uses. Continuation Lines share their Parent's key and
         // follow it in line order, so they stay under it.
         // Rows that all sort after the last one only add to the view.
-        let at_end = from == self.view.len();
-        let tail: Vec<u64> = self.view.rows.split_off(from);
+        let at_end = from == self.model.workspace.view.len();
+        let tail: Vec<u64> = self.model.workspace.view.rows.split_off(from);
         let mut merged: Vec<u64> = Vec::with_capacity(tail.len() + rows.len());
         let mut fresh: Vec<u64> = Vec::with_capacity(rows.len());
         let mut old = tail.into_iter().zip(tail_keys).peekable();
@@ -1411,25 +1411,25 @@ impl AppView {
             }
         }
         {
-            let bound = self.view.bind(&self.parsed_files);
+            let bound = self.model.workspace.view.bind(&self.model.workspace.parsed_files);
             let new_rows = bound.picked(&fresh);
             for r in 0..fresh.len() {
                 if let Some(entry) = new_rows.get(r) {
                     let source = if is_space { new_rows.source(r) } else { None };
-                    self.column_layout.max_chars.record_row(&entry, source);
+                    self.model.settings.column_layout.max_chars.record_row(&entry, source);
                 }
             }
         }
-        let grew_from = self.view.len();
+        let grew_from = self.model.workspace.view.len();
         if std::env::var_os("LOG_GPUI_LIVE_TRACE").is_some() {
             eprintln!("live insert: {} rows from row {grew_from} of {}", merged.len(), grew_from + merged.len());
         }
-        self.view.rows.extend(merged);
+        self.model.workspace.view.rows.extend(merged);
         // A File View's index is its file's, which took the lines in; a Log
         // Space's columns add up its files' again.
-        if let ViewIndex::Space(index) = &mut self.filter_index {
-            let untimed: Vec<bool> = self.view.files.iter().map(|f| untimed.contains(&*f.file_id)).collect();
-            if !Arc::make_mut(index).append(&self.view.rows, from, untimed) {
+        if let ViewIndex::Space(index) = &mut self.model.query.filter_index {
+            let untimed: Vec<bool> = self.model.workspace.view.files.iter().map(|f| untimed.contains(&*f.file_id)).collect();
+            if !Arc::make_mut(index).append(&self.model.workspace.view.rows, from, untimed) {
                 self.rebuild_space_index();
             }
         }
@@ -1440,7 +1440,7 @@ impl AppView {
         }
 
         if let Some(line) = selected {
-            self.selected_row_pos = self.entry_of_line_ref(&line);
+            self.model.view.selected_row_pos = self.entry_of_line_ref(&line);
         }
         self.restore_top_anchor(anchor);
         true
@@ -1456,8 +1456,8 @@ impl AppView {
     /// the last one before it when none follows.
     fn next_surviving_line(&self, row: usize, gone: &HashSet<String>) -> Option<LineRef> {
         let found = super::live_more::next_surviving_row(
-            self.view.len(),
-            |ix| self.view.get(ix).and_then(|(file, _)| self.view.files.get(file)).map(|f| &*f.file_id),
+            self.model.workspace.view.len(),
+            |ix| self.model.workspace.view.get(ix).and_then(|(file, _)| self.model.workspace.view.files.get(file)).map(|f| &*f.file_id),
             row,
             gone,
         );
@@ -1468,13 +1468,13 @@ impl AppView {
     /// cleared: the top row, the selected line and the current line of every
     /// Focus Tab that were in them move to the line right after them.
     pub(crate) fn rebuild_open_view_without(&mut self, gone: &HashSet<String>, cx: &mut Context<Self>) {
-        self.refreshes.rebuilds += 1;
+        self.model.workspace.refreshes.rebuilds += 1;
         let mut anchor = self.top_row_anchor();
         let mut selected = self
-            .selected_row_pos
+            .model.view.selected_row_pos
             .and_then(|pos| self.line_ref_of_entry(pos));
         let mut focus_current: Vec<Option<LineRef>> =
-            self.focus.tabs.iter().map(|t| t.current.clone()).collect();
+            self.model.focus.focus.tabs.iter().map(|t| t.current.clone()).collect();
         if !gone.is_empty() {
             let in_gone = |line: &LineRef| gone.contains(&*line.file_id);
             if let Some(a) = anchor.as_mut() {
@@ -1502,17 +1502,17 @@ impl AppView {
         let Some(target) = self.active_target() else { return };
         // The old rows go first: both lists at once would double the memory
         // for a moment.
-        self.view = Default::default();
-        self.filter_index = Default::default();
+        self.model.workspace.view = Default::default();
+        self.model.query.filter_index = Default::default();
         let Some(open) = self.build_view_for(&target) else { return };
         self.install_live_rows(open);
         self.start_queued_loads(cx);
         self.apply_filters_and_refresh(cx);
         if let Some(line) = selected {
-            self.selected_row_pos = self.entry_of_line_ref(&line);
+            self.model.view.selected_row_pos = self.entry_of_line_ref(&line);
         }
         if !gone.is_empty() {
-            for (tab, current) in self.focus.tabs.iter_mut().zip(focus_current) {
+            for (tab, current) in self.model.focus.focus.tabs.iter_mut().zip(focus_current) {
                 tab.current = current;
             }
         }
@@ -1522,7 +1522,7 @@ impl AppView {
     /// The row at the top of the Parsed View, as a line that survives rows
     /// being inserted above it, and how far the view is scrolled into it.
     pub(crate) fn top_row_anchor(&self) -> Option<TopAnchor> {
-        if self.view_mode != ViewMode::Parsed {
+        if self.model.view.view_mode != ViewMode::Parsed {
             return None;
         }
         let state = self.scroll_handle.0.borrow();
@@ -1539,7 +1539,7 @@ impl AppView {
     /// is on (the view goes to the newest line) or when the line is gone.
     pub(crate) fn restore_top_anchor(&mut self, anchor: Option<TopAnchor>) {
         let Some(anchor) = anchor else { return };
-        if self.live.follow {
+        if self.model.sources.live.follow {
             return;
         }
         let Some(ix) = self.entry_of_line_ref(&anchor.line) else { return };
@@ -1573,14 +1573,14 @@ impl AppView {
                 }
             }
         }
-        for tab in self.focus.tabs.iter_mut() {
+        for tab in self.model.focus.focus.tabs.iter_mut() {
             if let Some(line) = tab.current.as_mut() {
                 if &*line.file_id == file_id && line.generation == generation {
                     line.line = shift(line.line);
                 }
             }
         }
-        if let Some((f, line)) = self.raw.selected.as_mut() {
+        if let Some((f, line)) = self.model.view.raw.selected.as_mut() {
             if f == file_id {
                 *line = shift(*line + 1).saturating_sub(1);
             }
@@ -1596,7 +1596,7 @@ impl AppView {
             .ordered_files()
             .into_iter()
             .filter_map(|f| {
-                self.live
+                self.model.sources.live
                     .sources
                     .get(&f.file_id)
                     .map(|s| (f.display_name.clone(), s.status.clone()))

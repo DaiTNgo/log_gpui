@@ -61,13 +61,13 @@ impl AppView {
         if key == MESSAGE_COLUMN {
             return "Message".to_string();
         }
-        self.filter_index.read(&self.view.rows).column(key).map_or_else(|| key.to_string(), |c| c.label.clone())
+        self.model.query.filter_index.read(&self.model.workspace.view.rows).column(key).map_or_else(|| key.to_string(), |c| c.label.clone())
     }
 
     fn render_rule_row(&self, ix: usize, rule: &HighlightRule, cx: &mut Context<Self>) -> gpui::AnyElement {
         let tone = self.tone(cx);
         let id = rule.id;
-        let matches = self.rule_counts.get(&rule.id).copied().unwrap_or(0);
+        let matches = self.model.query.rule_counts.get(&rule.id).copied().unwrap_or(0);
         let column = self.column_label(&rule.column);
         let drag = DragRule { ix, label: format!("{column}: {}", rule.summary()) };
         let view = cx.entity();
@@ -135,7 +135,7 @@ impl AppView {
     }
 
     fn render_rule_form(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let form = self.rule_form.as_ref()?;
+        let form = self.model.query.rule_form.as_ref()?;
         let tone = self.tone(cx);
         let muted = cx.theme().muted_foreground;
         let mut card = v_flex()
@@ -167,7 +167,7 @@ impl AppView {
             card = card.child(Input::new(&self.rule_search).small());
             if key == MESSAGE_COLUMN {
                 card = card.child(div().text_xs().text_color(muted).child("Rows whose message contains the text added (Enter)."));
-            } else if let Some(col) = self.filter_index.read(&self.view.rows).column(key).filter(|c| c.is_filterable()) {
+            } else if let Some(col) = self.model.query.filter_index.read(&self.model.workspace.view.rows).column(key).filter(|c| c.is_filterable()) {
                 let view = cx.entity();
                 let query = crate::unicode_text::fold(self.rule_search.read(cx).value().trim());
                 // Capped so ticking values leaves the rest of the sidebar where it is.
@@ -204,7 +204,7 @@ impl AppView {
                         .overflow_y_scroll()
                         .child(list),
                 );
-            } else if self.filter_index.read(&self.view.rows).column(key).is_some() {
+            } else if self.model.query.filter_index.read(&self.model.workspace.view.rows).column(key).is_some() {
                 card = card.child(div().text_xs().text_color(muted).child(format!(
                     "More than {} values: add text the value contains.",
                     crate::filter_index::MAX_DISTINCT
@@ -292,7 +292,7 @@ impl AppView {
         for (ix, rule) in rules.iter().enumerate() {
             root = root.child(self.render_rule_row(ix, rule, cx));
         }
-        if rules.is_empty() && self.rule_form.is_none() {
+        if rules.is_empty() && self.model.query.rule_form.is_none() {
             root = root.child(
                 div()
                     .text_xs()

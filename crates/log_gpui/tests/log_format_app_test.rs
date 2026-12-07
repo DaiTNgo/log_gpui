@@ -36,7 +36,7 @@ fn open(cx: &mut TestAppContext) -> Harness {
 
 fn access_id(h: &mut Harness) -> String {
     h.view.read_with(&h.cx, |a, _| {
-        a.workspace_state.active_project().unwrap().log_spaces[0].files.iter().find(|f| f.display_name.contains("access")).unwrap().file_id.clone()
+        a.model.workspace.workspace_state.active_project().unwrap().log_spaces[0].files.iter().find(|f| f.display_name.contains("access")).unwrap().file_id.clone()
     })
 }
 
@@ -57,7 +57,7 @@ fn field(name: &str) -> PinnableColumn {
 }
 
 fn columns(h: &mut Harness) -> Vec<PinnableColumn> {
-    h.view.read_with(&h.cx, |a, _| a.column_layout.columns())
+    h.view.read_with(&h.cx, |a, _| a.model.settings.column_layout.columns())
 }
 
 #[gpui::test]
@@ -91,7 +91,7 @@ fn a_glob_applies_the_format_and_auto_detect_turns_it_off(cx: &mut TestAppContex
     });
     h.cx.run_until_parked();
     assert!(columns(&mut h).contains(&field("client")));
-    let space = h.view.read_with(&h.cx, |a, _| a.workspace_state.active_project().unwrap().log_spaces[0].id.clone());
+    let space = h.view.read_with(&h.cx, |a, _| a.model.workspace.workspace_state.active_project().unwrap().log_spaces[0].id.clone());
     h.view.update(&mut h.cx, |a, cx| a.set_space_format(&space, Some(FormatChoice::AutoDetect), cx));
     h.cx.run_until_parked();
     assert!(!columns(&mut h).contains(&field("client")));
@@ -104,7 +104,7 @@ fn changing_the_format_keeps_markers_and_filter_conditions(cx: &mut TestAppConte
     choose_for_access(&mut h, &id);
     h.view.update(&mut h.cx, |a, cx| {
         let row = a.rows_snapshot().iter().position(|e| e.raw_line.starts_with("203.0.113.9")).unwrap();
-        a.text_selection = Some(TextSelection::new(TextPos::new(row, 0), TextPos::new(row, 11)));
+        a.model.view.text_selection = Some(TextSelection::new(TextPos::new(row, 0), TextPos::new(row, 11)));
         a.mark_selection(HighlightColor::palette(Hue::Orange, Shade::Medium), cx);
         a.filter_toggle_value("client", "203.0.113.9", cx);
     });
@@ -114,7 +114,7 @@ fn changing_the_format_keeps_markers_and_filter_conditions(cx: &mut TestAppConte
     h.cx.run_until_parked();
     let (marked, kept, passing) = h.view.read_with(&h.cx, |a, _| {
         let e = a.rows_snapshot().into_iter().find(|e| e.raw_line.starts_with("203.0.113.9")).unwrap();
-        (e.markers.len(), a.filter_state.column("client").is_some_and(|c| c.is_active()), a.filter_pass.len())
+        (e.markers.len(), a.model.query.filter_state.column("client").is_some_and(|c| c.is_active()), a.model.query.filter_pass.len())
     });
     assert_eq!(marked, 1, "the Marker stays on its line");
     assert!(kept, "the condition stays");
@@ -131,7 +131,7 @@ fn the_editor_keeps_the_last_preview_while_a_token_is_half_typed(cx: &mut TestAp
     });
     h.cx.run_until_parked();
     h.view.read_with(&h.cx, |a, _| {
-        let e = a.format_editor.as_ref().unwrap();
+        let e = a.model.settings.format_editor.as_ref().unwrap();
         let p = e.preview.as_ref().unwrap();
         assert!(e.can_save());
         assert_eq!(p.lines.len(), 5);
@@ -139,21 +139,21 @@ fn the_editor_keeps_the_last_preview_while_a_token_is_half_typed(cx: &mut TestAp
         assert!(p.first_unmatched.is_some());
     });
     h.view.update_in(&mut h.cx, |a, window, cx| {
-        let input = a.format_editor.as_ref().unwrap().template_input.clone();
+        let input = a.model.settings.format_editor.as_ref().unwrap().template_input.clone();
         input.update(cx, |s, cx| s.focus(window, cx));
     });
     h.cx.simulate_keystrokes("cmd-right");
     h.cx.simulate_input(" %{IP");
     h.cx.run_until_parked();
     h.view.read_with(&h.cx, |a, _| {
-        let e = a.format_editor.as_ref().unwrap();
+        let e = a.model.settings.format_editor.as_ref().unwrap();
         assert!(e.stale && !e.can_save());
         assert!(e.template.visible_error().is_none(), "no error while typing");
     });
     h.cx.executor().advance_clock(Duration::from_millis(600));
     h.cx.run_until_parked();
     h.view.read_with(&h.cx, |a, cx| {
-        let e = a.format_editor.as_ref().unwrap();
+        let e = a.model.settings.format_editor.as_ref().unwrap();
         let err = e.template.visible_error().expect("the error shows after a pause");
         let text = e.template_input.read(cx).value().to_string();
         assert_eq!(&text[err.span.clone()], "%{IP");
@@ -170,7 +170,7 @@ fn deleting_a_format_in_use_asks_and_goes_back_to_auto_detect(cx: &mut TestAppCo
     let uses = h.view.read_with(&h.cx, |a, _| a.log_format_uses(&id));
     assert_eq!(uses.len(), 1);
     assert!(uses[0].place.contains("access.log"));
-    assert!(h.view.read_with(&h.cx, |a, _| a.confirm.is_some()));
+    assert!(h.view.read_with(&h.cx, |a, _| a.model.workspace.confirm.is_some()));
     h.view.update(&mut h.cx, |a, cx| a.accept_confirm(cx));
     h.cx.run_until_parked();
     assert!(h.view.read_with(&h.cx, |a, _| a.log_formats().is_empty()));
@@ -178,12 +178,12 @@ fn deleting_a_format_in_use_asks_and_goes_back_to_auto_detect(cx: &mut TestAppCo
 }
 
 fn space_id(h: &mut Harness) -> String {
-    h.view.read_with(&h.cx, |a, _| a.workspace_state.active_project().unwrap().log_spaces[0].id.clone())
+    h.view.read_with(&h.cx, |a, _| a.model.workspace.workspace_state.active_project().unwrap().log_spaces[0].id.clone())
 }
 
 fn file_id_of(h: &mut Harness, name: &str) -> String {
     h.view.read_with(&h.cx, |a, _| {
-        a.workspace_state.active_project().unwrap().log_spaces[0].files.iter().find(|f| f.display_name.contains(name)).unwrap().file_id.clone()
+        a.model.workspace.workspace_state.active_project().unwrap().log_spaces[0].files.iter().find(|f| f.display_name.contains(name)).unwrap().file_id.clone()
     })
 }
 
@@ -196,13 +196,13 @@ fn log_format_from_a_file_opens_the_format_that_applies_and_saving_changes_the_c
     h.view.update_in(&mut h.cx, |a, window, cx| a.edit_log_format(&space, Some(&file), window, cx));
     h.cx.run_until_parked();
     h.view.read_with(&h.cx, |a, cx| {
-        let e = a.format_editor.as_ref().unwrap();
+        let e = a.model.settings.format_editor.as_ref().unwrap();
         assert_eq!(e.id.as_deref(), Some(id.as_str()));
         assert_eq!(e.template_input.read(cx).value().to_string(), BUILT_IN[0].1);
         assert!(e.preview.is_some());
     });
     h.view.update_in(&mut h.cx, |a, window, cx| {
-        let input = a.format_editor.as_ref().unwrap().template_input.clone();
+        let input = a.model.settings.format_editor.as_ref().unwrap().template_input.clone();
         input.update(cx, |s, cx| s.set_value(BUILT_IN[0].1.replace("client", "peer"), window, cx));
     });
     h.cx.run_until_parked();
@@ -220,7 +220,7 @@ fn log_format_from_a_space_opens_the_format_chosen_for_it(cx: &mut TestAppContex
     h.view.update(&mut h.cx, |a, cx| a.set_space_format(&space, Some(FormatChoice::Format(id.clone())), cx));
     h.cx.run_until_parked();
     h.view.update_in(&mut h.cx, |a, window, cx| a.edit_log_format(&space, None, window, cx));
-    h.view.read_with(&h.cx, |a, _| assert_eq!(a.format_editor.as_ref().unwrap().id.as_deref(), Some(id.as_str())));
+    h.view.read_with(&h.cx, |a, _| assert_eq!(a.model.settings.format_editor.as_ref().unwrap().id.as_deref(), Some(id.as_str())));
 }
 
 #[gpui::test]
@@ -233,9 +233,9 @@ fn a_files_own_format_wins_over_its_log_spaces(cx: &mut TestAppContext) {
     choose_for_access(&mut h, &nginx);
     let (access, app) = (access_id(&mut h), file_id_of(&mut h, "app.log"));
     h.view.update_in(&mut h.cx, |a, window, cx| a.edit_log_format(&space, Some(&access), window, cx));
-    h.view.read_with(&h.cx, |a, _| assert_eq!(a.format_editor.as_ref().unwrap().id.as_deref(), Some(nginx.as_str())));
+    h.view.read_with(&h.cx, |a, _| assert_eq!(a.model.settings.format_editor.as_ref().unwrap().id.as_deref(), Some(nginx.as_str())));
     h.view.update_in(&mut h.cx, |a, window, cx| a.edit_log_format(&space, Some(&app), window, cx));
-    h.view.read_with(&h.cx, |a, _| assert_eq!(a.format_editor.as_ref().unwrap().id.as_deref(), Some(other.as_str())));
+    h.view.read_with(&h.cx, |a, _| assert_eq!(a.model.settings.format_editor.as_ref().unwrap().id.as_deref(), Some(other.as_str())));
 }
 
 #[gpui::test]
@@ -245,13 +245,13 @@ fn with_no_format_applied_the_editor_opens_new_with_a_sample_line_and_applies_to
     h.view.update_in(&mut h.cx, |a, window, cx| a.edit_log_format(&space, Some(&app), window, cx));
     h.cx.run_until_parked();
     h.view.read_with(&h.cx, |a, cx| {
-        let e = a.format_editor.as_ref().unwrap();
+        let e = a.model.settings.format_editor.as_ref().unwrap();
         assert_eq!(e.id, None);
         assert_eq!(e.template_input.read(cx).value().to_string(), "2026-10-20 10:00:02 [INFO] [api] order received");
         assert_eq!(e.preview.as_ref().unwrap().matched(), 1);
     });
     h.view.update_in(&mut h.cx, |a, window, cx| {
-        let name = a.format_editor.as_ref().unwrap().name_input.clone();
+        let name = a.model.settings.format_editor.as_ref().unwrap().name_input.clone();
         name.update(cx, |s, cx| s.focus(window, cx));
     });
     h.cx.simulate_input("mine");
@@ -267,7 +267,7 @@ fn with_no_format_applied_the_editor_opens_new_with_a_sample_line_and_applies_to
 /// The row of the open view whose line is from `file`.
 fn row_of_file(h: &mut Harness, file: &str) -> usize {
     h.view.read_with(&h.cx, |a, _| {
-        (0..a.view.len())
+        (0..a.model.workspace.view.len())
             .find(|&r| a.rows_snapshot()[r].file_id.as_deref() == Some(file))
             .expect("a row of the file")
     })
@@ -281,7 +281,7 @@ fn a_cell_opens_the_log_format_editor_on_its_own_file_with_a_sample_line(cx: &mu
     h.view.update_in(&mut h.cx, |a, window, cx| a.edit_log_format_of_row(row, window, cx));
     h.cx.run_until_parked();
     h.view.read_with(&h.cx, |a, cx| {
-        let e = a.format_editor.as_ref().expect("the editor is open");
+        let e = a.model.settings.format_editor.as_ref().expect("the editor is open");
         assert_eq!(e.id, None);
         assert_eq!(e.template_input.read(cx).value().to_string(), "2026-10-20 10:00:02 [INFO] [api] order received");
         assert_eq!(e.apply_to_file.as_deref(), Some(app.as_str()));
@@ -296,7 +296,7 @@ fn a_cell_of_another_file_opens_the_format_of_that_file(cx: &mut TestAppContext)
     let access = access_id(&mut h);
     let row = row_of_file(&mut h, &access);
     h.view.update_in(&mut h.cx, |a, window, cx| a.edit_log_format_of_row(row, window, cx));
-    h.view.read_with(&h.cx, |a, _| assert_eq!(a.format_editor.as_ref().unwrap().id.as_deref(), Some(nginx.as_str())));
+    h.view.read_with(&h.cx, |a, _| assert_eq!(a.model.settings.format_editor.as_ref().unwrap().id.as_deref(), Some(nginx.as_str())));
 }
 
 #[gpui::test]
@@ -306,7 +306,7 @@ fn a_new_format_made_from_a_file_applies_to_that_file_only_under_the_name_typed(
     h.view.update_in(&mut h.cx, |a, window, cx| a.edit_log_format(&space, Some(&file), window, cx));
     h.cx.run_until_parked();
     h.view.update_in(&mut h.cx, |a, window, cx| {
-        let e = a.format_editor.as_ref().unwrap();
+        let e = a.model.settings.format_editor.as_ref().unwrap();
         assert_eq!(e.id, None, "no format applies: a new one");
         let (name, template) = (e.name_input.clone(), e.template_input.clone());
         // Typing in the box tells the editor; `set_value` alone does not.

@@ -80,13 +80,13 @@ impl CopyRead {
 impl AppView {
     /// The folder of the Remote Copies, next to the other app data.
     pub(crate) fn copies_root(&self) -> PathBuf {
-        let base = self.remote.picker_state_path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let base = self.model.sources.remote.picker_state_path.parent().map(Path::to_path_buf).unwrap_or_default();
         copy::root_in(&base)
     }
 
     /// Where Archive Entries are unpacked to be read.
     pub(crate) fn archive_cache_root(&self) -> PathBuf {
-        let base = self.remote.picker_state_path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let base = self.model.sources.remote.picker_state_path.parent().map(Path::to_path_buf).unwrap_or_default();
         crate::archive_cache::root_in(&base)
     }
 
@@ -100,7 +100,7 @@ impl AppView {
     pub(crate) fn archive_dirs_in_use(&self) -> std::collections::HashSet<PathBuf> {
         let root = self.archive_cache_root();
         let mut dirs = std::collections::HashSet::new();
-        for project in &self.workspace_state.projects {
+        for project in &self.model.workspace.workspace_state.projects {
             for space in &project.log_spaces {
                 for file in space.files.iter().filter(|f| f.entry.is_some()) {
                     if let Some(dir) = file.path.as_deref().and_then(|a| crate::archive_cache::dir_of(&root, Path::new(a)).ok()) {
@@ -124,7 +124,7 @@ impl AppView {
 
     /// The Full Read Limit in lines.
     pub fn full_read_limit(&self) -> usize {
-        self.live.full_read_limit
+        self.model.sources.live.full_read_limit
     }
 
     /// Start reading: make the folder and the file, show the empty copy in its
@@ -134,7 +134,7 @@ impl AppView {
         let dir = match copy::create_dir(&root) {
             Ok(dir) => dir,
             Err(e) => {
-                self.notice = Some(format!("Could not make room for the copy: {e}"));
+                self.model.workspace.notice = Some(format!("Could not make room for the copy: {e}"));
                 cx.notify();
                 return None;
             }
@@ -166,7 +166,7 @@ impl AppView {
                         }
                         Err(e) => {
                             let _ = copy::remove(&dir);
-                            self.notice = Some(e.message().to_string());
+                            self.model.workspace.notice = Some(e.message().to_string());
                             cx.notify();
                             return None;
                         }
@@ -198,23 +198,23 @@ impl AppView {
         let copy_file = match crate::live::copy_file::CopyFile::reading(&display, options) {
             Ok(file) => file,
             Err(e) => {
-                self.notice = Some(format!("Could not read the copy: {e}"));
+                self.model.workspace.notice = Some(format!("Could not read the copy: {e}"));
                 cx.notify();
                 return None;
             }
         };
-        self.parsed_files.insert(file_id.clone(), copy_parsed(&copy_file));
+        self.model.workspace.parsed_files.insert(file_id.clone(), copy_parsed(&copy_file));
         // Generations the copy will hold: the file moves up by one for each.
         if let Some(space) = self.active_project_mut().and_then(|p| p.log_space_mut(&space_id)) {
             if let Some(f) = space.file_mut(&file_id) {
                 f.generation = 0;
             }
         }
-        self.expanded_spaces.insert(space_id.clone());
+        self.model.workspace.expanded_spaces.insert(space_id.clone());
         self.open_log_space_tab(&space_id, cx);
         // Opened with Follow off, at the first line read.
-        self.live.follow = false;
-        self.live.unseen = 0;
+        self.model.sources.live.follow = false;
+        self.model.sources.live.unseen = 0;
 
         let plan = ReadPlan {
             server_id: request.server_id.clone(),
@@ -231,13 +231,13 @@ impl AppView {
         let hub = self.remote_hub(cx);
         let (tx, rx) = async_channel::unbounded();
         let ctl = Arc::new(ReadControl::default());
-        if self.live.paused_spaces.contains(&space_id) {
+        if self.model.sources.live.paused_spaces.contains(&space_id) {
             ctl.set_paused(true);
         }
-        let servers = self.remote.shared_servers.clone();
+        let servers = self.model.sources.remote.shared_servers.clone();
         let (run_hub, run_ctl) = (hub.clone(), ctl.clone());
         hub.spawn(async move { run(run_hub, servers, plan, tx, run_ctl).await });
-        self.live.copy_reads.insert(
+        self.model.sources.live.copy_reads.insert(
             file_id.clone(),
             CopyRead {
                 rx,
@@ -259,12 +259,12 @@ impl AppView {
 
     /// Apply what the reads of Remote Copies sent since the last time.
     pub(crate) fn pump_copy_reads(&mut self, cx: &mut Context<Self>) {
-        if self.live.copy_reads.is_empty() {
+        if self.model.sources.live.copy_reads.is_empty() {
             return;
         }
         let mut batches: Vec<(String, Vec<ReadEvent>)> = Vec::new();
         let mut budget = 200_000usize;
-        for (file_id, read) in &self.live.copy_reads {
+        for (file_id, read) in &self.model.sources.live.copy_reads {
             let mut events = Vec::new();
             while budget > 0 {
                 match read.rx.try_recv() {
@@ -291,17 +291,17 @@ impl AppView {
             deltas.push((file_id, delta));
         }
         self.apply_deltas(deltas, cx);
-        self.live.copy_reads.retain(|_, read| !read.finished);
+        self.model.sources.live.copy_reads.retain(|_, read| !read.finished);
         self.schedule_session_save(cx);
     }
 
     fn apply_copy_events(&mut self, file_id: &str, events: Vec<ReadEvent>) -> FileDelta {
         let mut delta = FileDelta::default();
-        let Some(read) = self.live.copy_reads.get_mut(file_id) else { return delta };
+        let Some(read) = self.model.sources.live.copy_reads.get_mut(file_id) else { return delta };
         let Some(mut file) = read.file.take() else { return delta };
         let dir = read.dir.clone();
-        let budget = self.live.handle_budget.clone();
-        let limit = self.live.full_read_limit;
+        let budget = self.model.sources.live.handle_budget.clone();
+        let limit = self.model.sources.live.full_read_limit;
         let mut failed = None;
         // Reload ended: whether its copy replaces the old one.
         let mut replaced: Option<bool> = None;
@@ -325,7 +325,7 @@ impl AppView {
                         }
                     }
                     None => {
-                        if let Some(read) = self.live.copy_reads.get_mut(file_id) {
+                        if let Some(read) = self.model.sources.live.copy_reads.get_mut(file_id) {
                             read.numbers_unavailable = true;
                         }
                     }
@@ -342,7 +342,7 @@ impl AppView {
                     Err(e) => failed = Some(e),
                 },
                 ReadEvent::Progress { what, done, total } => {
-                    if let Some(read) = self.live.copy_reads.get_mut(file_id) {
+                    if let Some(read) = self.model.sources.live.copy_reads.get_mut(file_id) {
                         read.progress = Some((what, done, total));
                     }
                 }
@@ -357,15 +357,15 @@ impl AppView {
                         file.mark_older_not_read(&format!("{}: older lines were not read", meta.name()));
                         delta.structural = true;
                     }
-                    if let Some(read) = self.live.copy_reads.get_mut(file_id) {
+                    if let Some(read) = self.model.sources.live.copy_reads.get_mut(file_id) {
                         read.finished = true;
                         read.progress = None;
                     }
                     replaced = Some(true);
                 }
                 ReadEvent::Failed { message, .. } => {
-                    self.notice = Some(format!("Open in full: {message}"));
-                    if let Some(read) = self.live.copy_reads.get_mut(file_id) {
+                    self.model.workspace.notice = Some(format!("Open in full: {message}"));
+                    if let Some(read) = self.model.sources.live.copy_reads.get_mut(file_id) {
                         read.finished = true;
                         read.progress = None;
                     }
@@ -374,14 +374,14 @@ impl AppView {
             }
         }
         if let Some(e) = failed {
-            self.notice = Some(format!("Open in full: the copy could not be read ({e})"));
+            self.model.workspace.notice = Some(format!("Open in full: the copy could not be read ({e})"));
         }
         if replaced == Some(true) {
             self.restore_markers_after_reload(file_id, &file);
         }
-        let format_id = self.parsed_files.get(file_id).and_then(|p| p.format_id.clone());
-        self.parsed_files.insert(file_id.to_string(), ParsedFile { format_id, ..copy_parsed(&file) });
-        if let Some(read) = self.live.copy_reads.get_mut(file_id) {
+        let format_id = self.model.workspace.parsed_files.get(file_id).and_then(|p| p.format_id.clone());
+        self.model.workspace.parsed_files.insert(file_id.to_string(), ParsedFile { format_id, ..copy_parsed(&file) });
+        if let Some(read) = self.model.sources.live.copy_reads.get_mut(file_id) {
             read.file = Some(file);
         }
         if let Some(done) = replaced {
@@ -395,7 +395,7 @@ impl AppView {
     /// same Starting Time and To, and replace the copy when it ends. A Remote
     /// Copy does not follow its Remote File: only this reads it again.
     pub fn reload_copy(&mut self, file_id: &str, cx: &mut Context<Self>) {
-        if self.live.copy_reads.contains_key(file_id) {
+        if self.model.sources.live.copy_reads.contains_key(file_id) {
             return;
         }
         let found = self.active_project().and_then(|p| {
@@ -406,18 +406,18 @@ impl AppView {
         let meta = match copy::read_meta(Path::new(&dir)) {
             Ok(meta) if !meta.server_id.is_empty() => meta,
             _ => {
-                self.notice = Some(format!("{}: nothing saved says where it came from", file.display_name));
+                self.model.workspace.notice = Some(format!("{}: nothing saved says where it came from", file.display_name));
                 cx.notify();
                 return;
             }
         };
-        if self.remote.servers.get(&meta.server_id).is_none() {
-            self.notice = Some(format!("Server {} is no longer in the list", meta.server_name));
+        if self.model.sources.remote.servers.get(&meta.server_id).is_none() {
+            self.model.workspace.notice = Some(format!("Server {} is no longer in the list", meta.server_name));
             cx.notify();
             return;
         }
         let hub = self.remote_hub(cx);
-        let store = self.remote.servers.clone();
+        let store = self.model.sources.remote.servers.clone();
         let job_meta = meta.clone();
         let task = hub.spawn({
             let hub = hub.clone();
@@ -463,23 +463,23 @@ impl AppView {
                 let (plans, newest, gone) = match result {
                     Ok(Ok(found)) => found,
                     Ok(Err(message)) => {
-                        this.notice = Some(format!("Reload: {message}"));
+                        this.model.workspace.notice = Some(format!("Reload: {message}"));
                         cx.notify();
                         return;
                     }
                     Err(e) => {
-                        this.notice = Some(format!("Reload: could not reach the server ({e})"));
+                        this.model.workspace.notice = Some(format!("Reload: could not reach the server ({e})"));
                         cx.notify();
                         return;
                     }
                 };
                 if plans.is_empty() {
-                    this.notice = Some("Reload: the files are no longer on the Server".into());
+                    this.model.workspace.notice = Some("Reload: the files are no longer on the Server".into());
                     cx.notify();
                     return;
                 }
                 if !gone.is_empty() {
-                    this.notice = Some(format!("No longer on the Server: {}", gone.join(", ")));
+                    this.model.workspace.notice = Some(format!("No longer on the Server: {}", gone.join(", ")));
                 }
                 let resolve = |text: &Option<String>| {
                     text.as_deref().and_then(|t| crate::remote::starting_time::resolve_start(t, newest).ok().flatten())
@@ -507,7 +507,7 @@ impl AppView {
     /// Reload ended: the file takes the new folder and the old one goes
     /// (or, when it failed, the new one goes and the old one stays).
     fn finish_reload(&mut self, file_id: &str, done: bool) {
-        let Some(read) = self.live.copy_reads.get(file_id) else { return };
+        let Some(read) = self.model.sources.live.copy_reads.get(file_id) else { return };
         let (new_dir, old_dir) = (read.dir.clone(), read.replaces.clone());
         let Some(old_dir) = old_dir else { return };
         if done {
@@ -522,7 +522,7 @@ impl AppView {
         } else {
             // What the old folder holds is shown again.
             let _ = copy::remove(&new_dir);
-            self.parsed_files.remove(file_id);
+            self.model.workspace.parsed_files.remove(file_id);
         }
     }
 
@@ -548,7 +548,7 @@ impl AppView {
 
     /// Stop reading a Remote Copy; what was read stays.
     pub fn cancel_copy_read(&mut self, file_id: &str) {
-        if let Some(read) = self.live.copy_reads.get(file_id) {
+        if let Some(read) = self.model.sources.live.copy_reads.get(file_id) {
             read.ctl.cancel();
         }
     }
@@ -556,35 +556,35 @@ impl AppView {
     /// Pause or resume one read (for tests).
     #[doc(hidden)]
     pub fn set_copy_reads_paused_for_test(&mut self, file_id: &str, paused: bool) {
-        if let Some(read) = self.live.copy_reads.get(file_id) {
+        if let Some(read) = self.model.sources.live.copy_reads.get(file_id) {
             read.ctl.set_paused(paused);
         }
     }
 
     /// Pause or resume the reads of the Remote Copies of a Log Space.
     pub(crate) fn set_copy_reads_paused(&mut self, space_id: &str, paused: bool) {
-        for read in self.live.copy_reads.values().filter(|r| r.space_id == space_id) {
+        for read in self.model.sources.live.copy_reads.values().filter(|r| r.space_id == space_id) {
             read.ctl.set_paused(paused);
         }
     }
 
     /// Load a Remote Copy of a Static Log Space from its folder.
     pub fn ensure_copy_loaded(&mut self, file: &LogFile) {
-        if self.parsed_files.contains_key(&file.file_id) {
+        if self.model.workspace.parsed_files.contains_key(&file.file_id) {
             return;
         }
         let Some(dir) = file.copy.as_deref() else { return };
         let (_, options) = self.index_options_for(file);
-        let budget = self.live.handle_budget.clone();
+        let budget = self.model.sources.live.handle_budget.clone();
         let (parsed, generation) = match crate::live::copy_file::CopyFile::open(Path::new(dir), &file.display_name, options, budget) {
             Ok(copy) => (copy_parsed(&copy), copy.generation),
             Err(e) => {
                 let error = format!("{}: the saved copy could not be read ({e})", file.display_name);
-                self.notice = Some(error.clone());
+                self.model.workspace.notice = Some(error.clone());
                 (ParsedFile::failed(error), 0)
             }
         };
-        self.parsed_files.insert(file.file_id.clone(), parsed);
+        self.model.workspace.parsed_files.insert(file.file_id.clone(), parsed);
         // Markers keep their distance: the newest Generation is 0 back.
         if let Some(project) = self.active_project_mut() {
             for space in &mut project.log_spaces {
@@ -602,7 +602,7 @@ impl AppView {
         if let (Some(archive), Some(entry)) = (file.path.as_deref(), file.entry.as_deref()) {
             // `file` left its Log Space already: another one may still hold it.
             let held_elsewhere = self
-                .workspace_state
+                .model.workspace.workspace_state
                 .projects
                 .iter()
                 .flat_map(|p| &p.log_spaces)
@@ -611,7 +611,7 @@ impl AppView {
                 crate::archive_cache::remove_entry(&self.archive_cache_root(), Path::new(archive), entry);
             }
         }
-        if let Some(read) = self.live.copy_reads.remove(&file.file_id) {
+        if let Some(read) = self.model.sources.live.copy_reads.remove(&file.file_id) {
             read.ctl.cancel();
         }
         if let Some(dir) = &file.copy {
@@ -622,7 +622,7 @@ impl AppView {
     /// The Remote Copies in `HashMap` by folder, for the sweep at start.
     pub(crate) fn copy_dirs_in_use(&self) -> std::collections::HashSet<PathBuf> {
         let mut dirs = std::collections::HashSet::new();
-        for project in &self.workspace_state.projects {
+        for project in &self.model.workspace.workspace_state.projects {
             for space in &project.log_spaces {
                 for file in &space.files {
                     if let Some(dir) = &file.copy {

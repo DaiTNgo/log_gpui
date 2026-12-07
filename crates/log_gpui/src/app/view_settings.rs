@@ -10,13 +10,13 @@ use gpui::{
 impl AppView {
     /// Left sidebar (Projects): `⌘B` / header toggle.
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.sidebar_state.toggle();
+        self.model.workspace.sidebar_state.toggle();
         cx.notify();
     }
 
     /// Right context sidebar (View / Filter / Marker / Inspector).
     pub fn toggle_context_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.context_sidebar.toggle();
+        self.model.focus.context_sidebar.toggle();
         cx.notify();
     }
 
@@ -25,7 +25,7 @@ impl AppView {
         section: crate::workspace::state::ContextSection,
         cx: &mut Context<Self>,
     ) {
-        self.context_sidebar.toggle_section(section);
+        self.model.focus.context_sidebar.toggle_section(section);
         cx.notify();
     }
 
@@ -36,12 +36,12 @@ impl AppView {
         section: crate::workspace::state::ContextSection,
         cx: &mut Context<Self>,
     ) {
-        let showing = self.context_sidebar.is_shown(self.active_tab_is_log_file())
-            && !self.context_sidebar.is_collapsed(section);
+        let showing = self.model.focus.context_sidebar.is_shown(self.active_tab_is_log_file())
+            && !self.model.focus.context_sidebar.is_collapsed(section);
         if showing {
-            self.context_sidebar.toggle_section(section);
+            self.model.focus.context_sidebar.toggle_section(section);
         } else {
-            self.context_sidebar.reveal(section);
+            self.model.focus.context_sidebar.reveal(section);
         }
         cx.notify();
     }
@@ -52,22 +52,22 @@ impl AppView {
         section: crate::workspace::state::ContextSection,
         cx: &mut Context<Self>,
     ) {
-        self.context_sidebar.reveal(section);
+        self.model.focus.context_sidebar.reveal(section);
         cx.notify();
     }
 
     pub fn toggle_project_expand(&mut self, project_id: &str, cx: &mut Context<Self>) {
-        if self.expanded_projects.contains(project_id) {
-            self.expanded_projects.remove(project_id);
+        if self.model.workspace.expanded_projects.contains(project_id) {
+            self.model.workspace.expanded_projects.remove(project_id);
         } else {
-            self.expanded_projects.insert(project_id.to_string());
+            self.model.workspace.expanded_projects.insert(project_id.to_string());
         }
         cx.notify();
     }
 
     /// Header action: collapse every project, or expand all when none is expanded.
     pub fn toggle_all_projects(&mut self, cx: &mut Context<Self>) {
-        if self.expanded_projects.is_empty() {
+        if self.model.workspace.expanded_projects.is_empty() {
             self.expand_all_projects(cx);
         } else {
             self.collapse_all_projects(cx);
@@ -75,64 +75,64 @@ impl AppView {
     }
 
     pub fn collapse_all_projects(&mut self, cx: &mut Context<Self>) {
-        self.expanded_projects.clear();
+        self.model.workspace.expanded_projects.clear();
         cx.notify();
     }
 
     pub fn expand_all_projects(&mut self, cx: &mut Context<Self>) {
-        for project in &self.workspace_state.projects {
-            self.expanded_projects.insert(project.id.clone());
+        for project in &self.model.workspace.workspace_state.projects {
+            self.model.workspace.expanded_projects.insert(project.id.clone());
         }
         cx.notify();
     }
 
     /// The size the log text is drawn at.
     pub fn text_scale(&self) -> crate::density::TextScale {
-        crate::density::TextScale::new(self.density, self.text_zoom)
+        crate::density::TextScale::new(self.model.settings.density, self.model.settings.text_zoom)
     }
 
     /// Make the log text larger (`steps` > 0) or smaller, within bounds.
     pub fn zoom_text(&mut self, steps: i8, cx: &mut Context<Self>) {
-        self.set_text_zoom(self.text_zoom.saturating_add(steps), cx);
+        self.set_text_zoom(self.model.settings.text_zoom.saturating_add(steps), cx);
     }
 
     pub fn set_text_zoom(&mut self, zoom: i8, cx: &mut Context<Self>) {
-        let zoom = crate::density::TextScale::new(self.density, zoom).zoom;
-        if zoom == self.text_zoom {
+        let zoom = crate::density::TextScale::new(self.model.settings.density, zoom).zoom;
+        if zoom == self.model.settings.text_zoom {
             return;
         }
-        self.text_zoom = zoom;
-        self.workspace_state.text_zoom = zoom;
-        self.column_layout.update_density(self.text_scale());
+        self.model.settings.text_zoom = zoom;
+        self.model.workspace.workspace_state.text_zoom = zoom;
+        self.model.settings.column_layout.update_density(self.text_scale());
         self.schedule_session_save(cx);
         cx.notify();
     }
 
     pub fn set_density(&mut self, density: Density, cx: &mut Context<Self>) {
-        self.density = density;
-        self.column_layout.update_density(self.text_scale());
-        self.workspace_state.density = density;
+        self.model.settings.density = density;
+        self.model.settings.column_layout.update_density(self.text_scale());
+        self.model.workspace.workspace_state.density = density;
         self.schedule_session_save(cx);
         cx.notify();
     }
 
     pub fn set_theme(&mut self, theme: crate::theme::AppTheme, cx: &mut Context<Self>) {
-        self.workspace_state.theme = theme;
+        self.model.workspace.workspace_state.theme = theme;
         theme.apply(cx);
         self.schedule_session_save(cx);
         cx.notify();
     }
 
     pub fn set_show_minimap(&mut self, show: bool, cx: &mut Context<Self>) {
-        self.show_minimap = show;
-        self.workspace_state.show_minimap = show;
+        self.model.settings.show_minimap = show;
+        self.model.workspace.workspace_state.show_minimap = show;
         self.schedule_session_save(cx);
         cx.notify();
     }
 
     /// Whether the Time Histogram shows above the list: for every view.
     pub fn set_show_histogram(&mut self, show: bool, cx: &mut Context<Self>) {
-        self.workspace_state.show_histogram = show;
+        self.model.workspace.workspace_state.show_histogram = show;
         self.schedule_session_save(cx);
         self.refresh_histogram(cx);
         cx.notify();
@@ -141,69 +141,69 @@ impl AppView {
     /// Search Highlight: whether the Focus Pane paints Search Matches. One
     /// setting for every Focus Tab and Focus Pane.
     pub fn set_show_search_highlight(&mut self, show: bool, cx: &mut Context<Self>) {
-        self.workspace_state.show_search_highlight = show;
+        self.model.workspace.workspace_state.show_search_highlight = show;
         self.schedule_session_save(cx);
         cx.notify();
     }
 
     pub fn toggle_search_highlight(&mut self, cx: &mut Context<Self>) {
-        let show = !self.workspace_state.show_search_highlight;
+        let show = !self.model.workspace.workspace_state.show_search_highlight;
         self.set_show_search_highlight(show, cx);
     }
 
     /// Value Colors: whether identifier values get their color in the
     /// Parsed View and the Focus Pane. One app setting.
     pub fn set_show_value_colors(&mut self, show: bool, cx: &mut Context<Self>) {
-        self.workspace_state.show_value_colors = show;
+        self.model.workspace.workspace_state.show_value_colors = show;
         self.schedule_session_save(cx);
         cx.notify();
     }
 
     pub fn toggle_value_colors(&mut self, cx: &mut Context<Self>) {
-        let show = !self.workspace_state.show_value_colors;
+        let show = !self.model.workspace.workspace_state.show_value_colors;
         self.set_show_value_colors(show, cx);
     }
 
     /// Syntax Color: whether log lines are painted per token. One setting for
     /// every tab.
     pub fn set_show_syntax_color(&mut self, show: bool, cx: &mut Context<Self>) {
-        self.workspace_state.show_syntax_color = show;
+        self.model.workspace.workspace_state.show_syntax_color = show;
         self.update_raw_highlights(cx);
         self.schedule_session_save(cx);
         cx.notify();
     }
 
     pub fn toggle_syntax_color(&mut self, cx: &mut Context<Self>) {
-        let show = !self.workspace_state.show_syntax_color;
+        let show = !self.model.workspace.workspace_state.show_syntax_color;
         self.set_show_syntax_color(show, cx);
     }
 
     /// Whether Search Matches are painted per Phrase (the Settings toggle).
     /// The Canvas, minimap, Focus Pane and Raw View read it here.
     pub fn phrase_colors(&self) -> bool {
-        self.workspace_state.phrase_colors
+        self.model.workspace.workspace_state.phrase_colors
     }
 
     /// Choose the hue of a Phrase (`None`: back to the generated color).
     pub fn set_phrase_hue(&mut self, key: &str, hue: Option<f32>, cx: &mut Context<Self>) {
-        self.workspace_state.phrase_rgbs.remove(key);
+        self.model.workspace.workspace_state.phrase_rgbs.remove(key);
         match hue {
-            Some(h) => self.workspace_state.phrase_hues.insert(key.to_string(), h),
-            None => self.workspace_state.phrase_hues.remove(key),
+            Some(h) => self.model.workspace.workspace_state.phrase_hues.insert(key.to_string(), h),
+            None => self.model.workspace.workspace_state.phrase_hues.remove(key),
         };
         self.apply_phrase_colors(cx);
     }
 
     /// Paint a Phrase in exactly this color (`0xRRGGBB`).
     pub fn set_phrase_rgb(&mut self, key: &str, rgb: u32, cx: &mut Context<Self>) {
-        self.workspace_state.phrase_hues.remove(key);
-        self.workspace_state.phrase_rgbs.insert(key.to_string(), rgb);
+        self.model.workspace.workspace_state.phrase_hues.remove(key);
+        self.model.workspace.workspace_state.phrase_rgbs.insert(key.to_string(), rgb);
         self.apply_phrase_colors(cx);
     }
 
     fn apply_phrase_colors(&mut self, cx: &mut Context<Self>) {
-        crate::search_color::set_hue_overrides(self.workspace_state.phrase_hues.clone());
-        crate::search_color::set_rgb_overrides(self.workspace_state.phrase_rgbs.clone());
+        crate::search_color::set_hue_overrides(self.model.workspace.workspace_state.phrase_hues.clone());
+        crate::search_color::set_rgb_overrides(self.model.workspace.workspace_state.phrase_rgbs.clone());
         crate::search_color::set_preview(None);
         self.update_raw_highlights(cx);
         self.schedule_session_save(cx);
@@ -227,19 +227,19 @@ impl AppView {
     }
 
     pub fn set_phrase_colors(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.workspace_state.phrase_colors = on;
+        self.model.workspace.workspace_state.phrase_colors = on;
         self.update_raw_highlights(cx);
         self.schedule_session_save(cx);
         cx.notify();
     }
 
     pub fn toggle_pin_column(&mut self, col: crate::column::PinnableColumn, cx: &mut Context<Self>) {
-        self.column_layout.toggle_pin(col);
+        self.model.settings.column_layout.toggle_pin(col);
         cx.notify();
     }
 
     pub fn unpin_all_columns(&mut self, cx: &mut Context<Self>) {
-        self.column_layout.unpin_all();
+        self.model.settings.column_layout.unpin_all();
         cx.notify();
     }
 
@@ -249,7 +249,7 @@ impl AppView {
         hovered: bool,
         cx: &mut Context<Self>,
     ) {
-        self.column_layout.set_header_hovered(col, hovered);
+        self.model.settings.column_layout.set_header_hovered(col, hovered);
         cx.notify();
     }
 
@@ -259,7 +259,7 @@ impl AppView {
         hovered: bool,
         cx: &mut Context<Self>,
     ) {
-        self.column_layout.set_toggle_hovered(col, hovered);
+        self.model.settings.column_layout.set_toggle_hovered(col, hovered);
         cx.notify();
     }
 
@@ -269,42 +269,42 @@ impl AppView {
         start_x: gpui::Pixels,
         cx: &mut Context<Self>,
     ) {
-        self.column_layout.start_resizing(col, f32::from(start_x));
+        self.model.settings.column_layout.start_resizing(col, f32::from(start_x));
         cx.notify();
     }
 
     pub fn update_column_resize(&mut self, current_x: gpui::Pixels, cx: &mut Context<Self>) {
-        self.column_layout.update_resizing(f32::from(current_x));
+        self.model.settings.column_layout.update_resizing(f32::from(current_x));
         cx.notify();
     }
 
     pub fn finish_resizing_column(&mut self, cx: &mut Context<Self>) {
-        self.column_layout.finish_resizing();
+        self.model.settings.column_layout.finish_resizing();
         cx.notify();
     }
 
     pub fn auto_fit_column(&mut self, col: crate::column::PinnableColumn, cx: &mut Context<Self>) {
-        self.column_layout.auto_fit(col, self.text_scale());
+        self.model.settings.column_layout.auto_fit(col, self.text_scale());
         cx.notify();
     }
 
     pub fn start_resizing_drawer(&mut self, cx: &mut Context<Self>) {
-        self.sidebar_state.is_resizing = true;
+        self.model.workspace.sidebar_state.is_resizing = true;
         cx.notify();
     }
 
     pub fn update_drawer_resize(&mut self, current_x: gpui::Pixels, cx: &mut Context<Self>) {
-        self.sidebar_state.set_width(f32::from(current_x));
+        self.model.workspace.sidebar_state.set_width(f32::from(current_x));
         cx.notify();
     }
 
     pub fn finish_resizing_drawer(&mut self, cx: &mut Context<Self>) {
-        self.sidebar_state.is_resizing = false;
+        self.model.workspace.sidebar_state.is_resizing = false;
         cx.notify();
     }
 
     pub fn reset_drawer_width(&mut self, cx: &mut Context<Self>) {
-        self.sidebar_state.reset_width();
+        self.model.workspace.sidebar_state.reset_width();
         cx.notify();
     }
 }

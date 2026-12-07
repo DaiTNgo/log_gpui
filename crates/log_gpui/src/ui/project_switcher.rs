@@ -195,8 +195,8 @@ impl ProjectSwitcher {
                                     .text_xs()
                                     .child("Esc to Close")
                                     .on_click(cx.listener(|this, _, _window, cx| {
-                                        this.project_switcher_open = false;
-                                        this.project_renaming = None;
+                                        this.model.workspace.project_switcher_open = false;
+                                        this.model.workspace.project_renaming = None;
                                         cx.notify();
                                     })),
                             ),

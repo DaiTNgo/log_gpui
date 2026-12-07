@@ -654,7 +654,7 @@ impl PaneRows {
         mono_font: &gpui::SharedString,
     ) -> Option<gpui::Stateful<gpui::Div>> {
         let entries = app.rows();
-        let find = app.focus.find();
+        let find = app.model.focus.focus.find();
         let row = *self.rows.get(index)?;
         let colors = self.colors;
         // Each row is read as a `LogEntry`: the Parsed View has them, a Raw
@@ -717,7 +717,7 @@ impl PaneRows {
         let mut search_paints = std::mem::take(&mut paints.search);
         search_paints.append(&mut paints.find);
         let selected_in_line = self.selection.and_then(|s| s.range_in_row(index, entry.raw_line.len()));
-        let columns = (self.columns && parsed).then_some(&app.column_layout);
+        let columns = (self.columns && parsed).then_some(&app.model.settings.column_layout);
         let hidden_match = columns.and_then(|layout| {
             crate::ui::cells::hidden_matches_in(&entry, &search_ranges, &layout.pane_columns())
                 .map(|hidden| crate::ui::cells::hidden_matches_tooltip(&hidden, layout))
@@ -729,7 +729,7 @@ impl PaneRows {
             entry: &entry,
             markers: row_markers,
             text_highlights: &text_highlights,
-            value_colors: if parsed { app.value_colors.as_deref() } else { None },
+            value_colors: if parsed { app.model.query.value_colors.as_deref() } else { None },
             source: row_source,
             search_ranges: &[],
             find_ranges: &[],

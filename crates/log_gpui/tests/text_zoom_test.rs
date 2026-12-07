@@ -16,7 +16,7 @@ fn press(h: &mut common::Harness, keys: &str) {
 fn size(h: &common::Harness) -> (f32, f32, f32) {
     h.view.read_with(&h.cx, |app, _| {
         let scale = app.text_scale();
-        (scale.font_size(), scale.row_height(), f32::from(app.column_layout.width(PinnableColumn::Timestamp)))
+        (scale.font_size(), scale.row_height(), f32::from(app.model.settings.column_layout.width(PinnableColumn::Timestamp)))
     })
 }
 
@@ -28,7 +28,7 @@ fn zoom_keys_resize_text_rows_and_columns(cx: &mut TestAppContext) {
     let larger = size(&h);
     assert_eq!(larger.0, base.0 + 2.0);
     assert!(larger.1 > base.1 && larger.2 > base.2, "{base:?} → {larger:?}");
-    assert_eq!(h.view.read_with(&h.cx, |app, _| app.workspace_state.text_zoom), 2, "kept as a setting");
+    assert_eq!(h.view.read_with(&h.cx, |app, _| app.model.workspace.workspace_state.text_zoom), 2, "kept as a setting");
 
     press(&mut h, "cmd--");
     assert_eq!(size(&h).0, base.0 + 1.0);
@@ -42,7 +42,7 @@ fn zoom_stops_at_its_bounds(cx: &mut TestAppContext) {
     for _ in 0..20 {
         h.view.update(&mut h.cx, |app, cx| app.zoom_text(1, cx));
     }
-    assert_eq!(h.view.read_with(&h.cx, |app, _| app.text_zoom), log_gpui::density::ZOOM_MAX);
+    assert_eq!(h.view.read_with(&h.cx, |app, _| app.model.settings.text_zoom), log_gpui::density::ZOOM_MAX);
 }
 
 #[test]

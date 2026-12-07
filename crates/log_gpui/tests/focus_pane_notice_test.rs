@@ -107,7 +107,7 @@ fn clear_filter_brings_search_rows_back(cx: &mut TestAppContext) {
     h.view.update(&mut h.cx, |app, cx| app.filter_clear_all(cx));
     h.cx.run_until_parked();
     assert_eq!(notice(&mut h), None);
-    let rows = h.view.read_with(&h.cx, |app, _| app.focus_rows.len());
+    let rows = h.view.read_with(&h.cx, |app, _| app.model.focus.focus_rows.len());
     assert_eq!(rows, 1);
 }
 
@@ -115,7 +115,7 @@ fn clear_filter_brings_search_rows_back(cx: &mut TestAppContext) {
 fn focus_find_with_no_hits_says_no_matches(cx: &mut TestAppContext) {
     let mut h = common::open_app_with_lines(cx, &lines());
     type_search(&mut h, "INFO");
-    let label = |h: &mut Harness| h.view.read_with(&h.cx, |app, _| app.focus.find().label());
+    let label = |h: &mut Harness| h.view.read_with(&h.cx, |app, _| app.model.focus.focus.find().label());
     assert_eq!(label(&mut h), "–");
 
     h.view.update(&mut h.cx, |app, cx| app.on_focus_find_changed("nothing-here", cx));

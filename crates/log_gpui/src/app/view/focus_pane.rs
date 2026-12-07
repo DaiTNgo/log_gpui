@@ -19,10 +19,10 @@ impl AppView {
     /// The matcher whose Matches the Focus Pane paints: the open tab's
     /// Search, none while Search Highlight is off.
     pub fn focus_pane_search_matcher(&self) -> Option<crate::search_expr::Matcher> {
-        if !self.workspace_state.show_search_highlight {
+        if !self.model.workspace.workspace_state.show_search_highlight {
             return None;
         }
-        self.focus.search().matcher.clone()
+        self.model.focus.focus.search().matcher.clone()
     }
 
     /// The Markers of each file of the Raw View by line, leaving out those of
@@ -70,9 +70,9 @@ impl AppView {
         height: f32,
         expanded: bool,
     ) -> PaneState<'a> {
-        let source = match (self.view_mode, parsed) {
+        let source = match (self.model.view.view_mode, parsed) {
             (ViewMode::Parsed, true) => PaneSource::Parsed {
-                paints: self.highlight_paints.clone(),
+                paints: self.model.query.highlight_paints.clone(),
             },
             _ => {
                 let sections = self.raw_sections();
@@ -81,7 +81,7 @@ impl AppView {
             }
         };
         let notice = self.focus_pane_notice();
-        let longest = self.focus_longest;
+        let longest = self.model.focus.focus_longest;
         PaneState {
             view,
             mode,
@@ -89,20 +89,20 @@ impl AppView {
             height,
             expanded,
             tabs: self
-                .focus
+                .model.focus.focus
                 .tabs
                 .iter()
                 .enumerate()
-                .map(|(i, t)| PaneTab { label: t.label(), active: i == self.focus.active })
+                .map(|(i, t)| PaneTab { label: t.label(), active: i == self.model.focus.focus.active })
                 .collect(),
-            can_close: self.focus.can_close(),
+            can_close: self.model.focus.focus.can_close(),
             find_input,
-            find: self.focus.find(),
+            find: self.model.focus.focus.find(),
             find_history: self.find_history(),
-            search_highlight: self.workspace_state.show_search_highlight,
+            search_highlight: self.model.workspace.workspace_state.show_search_highlight,
             phrase_colors: self.phrase_colors(),
             search_matcher: self.focus_pane_search_matcher(),
-            rows: self.focus_rows.clone(),
+            rows: self.model.focus.focus_rows.clone(),
             source,
             selected: self.pane_selected_index(),
             show_source: self.pane_shows_source(),
@@ -110,7 +110,7 @@ impl AppView {
             density: self.text_scale(),
             colors,
             scroll_handle: &self.focus_scroll,
-            selection: self.pane_selection,
+            selection: self.model.focus.pane_selection,
             bounds_sink: self.pane_bounds.clone(),
             longest,
             columns: self.pane_layout(),
@@ -132,7 +132,7 @@ impl AppView {
         {
             return None;
         }
-        let expanded = self.workspace_state.focus_pane.visible;
+        let expanded = self.model.workspace.workspace_state.focus_pane.visible;
         let height = self.focus_pane_height(viewport_height);
         let state = self.pane_state(
             cx.entity(),
@@ -152,7 +152,7 @@ impl AppView {
 
         // Drag the border between the view and the pane to resize it.
         let border = cx.theme().border;
-        let resizing = self.workspace_state.focus_pane.is_resizing;
+        let resizing = self.model.workspace.workspace_state.focus_pane.is_resizing;
         let handle = div()
             .id("focus-pane-resize")
             .w_full()

@@ -10,7 +10,7 @@ fn marked(cx: &mut TestAppContext, rows: &[usize]) -> common::Harness {
     h.view.update(&mut h.cx, |app, _| {
         // Painted on the file, as marking a line does; the view looks them up.
         let lines = app.rows_snapshot();
-        let project = app.workspace_state.active_project_mut().unwrap();
+        let project = app.model.workspace.workspace_state.active_project_mut().unwrap();
         let file = project.log_spaces.last_mut().unwrap().files.first_mut().unwrap();
         for &row in rows {
             let color = HighlightColor::palette(Hue::Red, Shade::Medium);
@@ -22,7 +22,7 @@ fn marked(cx: &mut TestAppContext, rows: &[usize]) -> common::Harness {
 }
 
 fn selected(h: &common::Harness) -> Option<usize> {
-    h.view.read_with(&h.cx, |app, _| app.selected_row_pos)
+    h.view.read_with(&h.cx, |app, _| app.model.view.selected_row_pos)
 }
 
 #[gpui::test]
@@ -44,7 +44,7 @@ fn with_no_markers_a_notice_says_so(cx: &mut TestAppContext) {
     let mut h = marked(cx, &[]);
     h.view.update(&mut h.cx, |app, cx| app.jump_to_next_marker(cx));
     assert_eq!(selected(&h), None);
-    let notice = h.view.read_with(&h.cx, |app, _| app.notice.clone());
+    let notice = h.view.read_with(&h.cx, |app, _| app.model.workspace.notice.clone());
     assert_eq!(notice.as_deref(), Some("No Markers in this view"));
 }
 
@@ -61,12 +61,12 @@ fn marker_jumps_have_shortcuts() {
 fn jumping_to_a_marker_reads_no_line(cx: &mut TestAppContext) {
     let mut h = marked(cx, &[3, 20]);
     h.view.update(&mut h.cx, |app, cx| {
-        let file_id = app.view.files[0].file_id.to_string();
-        let indexed = app.parsed_files[&file_id].indexed.clone().expect("read through its Line Index");
+        let file_id = app.model.workspace.view.files[0].file_id.to_string();
+        let indexed = app.model.workspace.parsed_files[&file_id].indexed.clone().expect("read through its Line Index");
         indexed.forget_cached();
         assert_eq!(app.rows().marked_rows(), [3, 20]);
         app.jump_to_next_marker(cx);
-        assert_eq!(app.selected_row_pos, Some(3));
+        assert_eq!(app.model.view.selected_row_pos, Some(3));
         assert!(app.rows().markers(20).len() == 1);
         assert!(indexed.cached_entry(20).is_none(), "line 21 was not read to find its Marker");
     });

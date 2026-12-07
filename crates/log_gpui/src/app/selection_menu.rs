@@ -110,25 +110,25 @@ impl AppView {
     /// A right-click in the Parsed View: record what it landed on. A click
     /// outside the selection drops the selection first.
     pub fn on_parsed_right_click(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
-        self.color_bar = None;
+        self.model.query.color_bar = None;
         let target = self.parsed_menu_target(at, window, cx);
-        self.selection_menu = target;
+        self.model.view.selection_menu = target;
         cx.notify();
     }
 
     fn parsed_menu_target(&mut self, at: Point<Pixels>, window: &Window, cx: &gpui::App) -> Option<SelectionTarget> {
         use crate::ui::cells::{Hit, cell_text};
         let (pos, hit) = self.text_pos_at(at, window, cx)?;
-        if let Some(sel) = self.text_selection {
+        if let Some(sel) = self.model.view.text_selection {
             let inside = sel.range_in_row(pos.row, usize::MAX).is_some_and(|r| r.contains(&pos.byte))
                 || sel.covers_row(pos.row) && sel.ordered().0.row != sel.ordered().1.row;
             if !inside {
-                self.text_selection = None;
+                self.model.view.text_selection = None;
             }
         }
         let mut target = SelectionTarget::new(MenuSource::Parsed, at);
         let pieces = self.selection_pieces();
-        let has_selection = self.text_selection.is_some_and(|s| !s.is_empty()) && !pieces.is_empty();
+        let has_selection = self.model.view.text_selection.is_some_and(|s| !s.is_empty()) && !pieces.is_empty();
         if has_selection {
             target.text = self.selected_text();
             target.mark = Some(ColorTarget::MarkSelection);
@@ -177,20 +177,20 @@ impl AppView {
 
     /// A right-click in the Raw View's list.
     pub fn on_raw_list_right_click(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
-        self.color_bar = None;
-        self.selection_menu = self.raw_list_menu_target(at, window, cx);
+        self.model.query.color_bar = None;
+        self.model.view.selection_menu = self.raw_list_menu_target(at, window, cx);
         cx.notify();
     }
 
     fn raw_list_menu_target(&mut self, at: Point<Pixels>, window: &Window, cx: &gpui::App) -> Option<SelectionTarget> {
         let pos = self.raw_pos_at(at, window, cx)?;
-        if let Some(sel) = self.raw.list_selection {
+        if let Some(sel) = self.model.view.raw.list_selection {
             let (start, end) = sel.ordered();
             let inside = pos.section == sel.anchor.section
                 && (start.line, start.byte) <= (pos.line, pos.byte)
                 && (pos.line, pos.byte) <= (end.line, end.byte);
             if !inside {
-                self.raw.list_selection = None;
+                self.model.view.raw.list_selection = None;
             }
         }
         let mut target = SelectionTarget::new(MenuSource::RawList, at);
@@ -207,11 +207,11 @@ impl AppView {
     /// A right-click in a scratch file's editor: its selection, or the
     /// Marker at the caret.
     pub fn on_editor_right_click(&mut self, file_id: &str, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.color_bar = None;
+        self.model.query.color_bar = None;
         let mut target = SelectionTarget::new(MenuSource::Editor, at);
         let sections = self.raw_sections();
         if let (Some(section), Some(editor)) =
-            (sections.iter().find(|s| s.file_id == file_id), self.raw.editors.get(file_id))
+            (sections.iter().find(|s| s.file_id == file_id), self.model.view.raw.editors.get(file_id))
         {
             let (range, cursor, text) = {
                 let state = editor.state.read(cx);
@@ -235,7 +235,7 @@ impl AppView {
                 self.under_raw(file_id, line, &line_text, byte, &mut target);
             }
         }
-        self.selection_menu = Some(target);
+        self.model.view.selection_menu = Some(target);
         cx.notify();
     }
 
@@ -259,7 +259,7 @@ impl AppView {
     }
 
     fn menu_target(&self) -> Option<SelectionTarget> {
-        self.selection_menu.clone()
+        self.model.view.selection_menu.clone()
     }
 
     pub fn menu_copy(&mut self, cx: &mut Context<Self>) {
@@ -272,7 +272,7 @@ impl AppView {
     pub fn menu_mark_here(&mut self, color: HighlightColor, cx: &mut Context<Self>) {
         let Some(target) = self.menu_target() else { return };
         let Some(mark) = target.mark else { return };
-        self.color_bar = Some(ColorBar::new(target.at, mark));
+        self.model.query.color_bar = Some(ColorBar::new(target.at, mark));
         self.apply_bar_color(color, false, cx);
     }
 
@@ -280,8 +280,8 @@ impl AppView {
     pub fn menu_highlight_everywhere(&mut self, color: HighlightColor, cx: &mut Context<Self>) {
         let Some(text) = self.menu_target().and_then(|t| t.everywhere) else { return };
         self.add_text_highlight(&text, color, cx);
-        self.text_selection = None;
-        self.raw.list_selection = None;
+        self.model.view.text_selection = None;
+        self.model.view.raw.list_selection = None;
         cx.notify();
     }
 
@@ -289,7 +289,7 @@ impl AppView {
     pub fn menu_open_color_bar(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.menu_target() else { return };
         if let Some(mark) = target.mark {
-            self.color_bar = Some(ColorBar::new(target.at, mark));
+            self.model.query.color_bar = Some(ColorBar::new(target.at, mark));
             cx.notify();
         }
     }
@@ -298,7 +298,7 @@ impl AppView {
     pub fn menu_recolor_marker(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.menu_target() else { return };
         if let Some(marker) = target.marker {
-            self.color_bar = Some(ColorBar::new(target.at, marker));
+            self.model.query.color_bar = Some(ColorBar::new(target.at, marker));
             cx.notify();
         }
     }
@@ -318,7 +318,7 @@ impl AppView {
         let Some(target) = self.menu_target() else { return };
         if let Some(key) = target.highlight {
             let raw = target.source != MenuSource::Parsed;
-            self.color_bar = Some(ColorBar::new(target.at, ColorTarget::RecolorTextHighlight { key, raw }));
+            self.model.query.color_bar = Some(ColorBar::new(target.at, ColorTarget::RecolorTextHighlight { key, raw }));
             cx.notify();
         }
     }
@@ -341,14 +341,14 @@ impl AppView {
     pub fn filters_as_custom(&self, column: &str, whole: bool) -> bool {
         !whole
             || column == crate::columns::MESSAGE_KEY
-            || !self.filter_index.read(&self.view.rows).column(column).is_some_and(|c| c.is_filterable())
+            || !self.model.query.filter_index.read(&self.model.workspace.view.rows).column(column).is_some_and(|c| c.is_filterable())
     }
 
     /// Show only (or hide) the rows whose `column` is `value`, from a
     /// selection or a field of the Inspector.
     pub fn filter_from_selection(&mut self, column: &str, value: &str, whole: bool, hide: bool, cx: &mut Context<Self>) {
         let custom = self.filters_as_custom(column, whole);
-        self.filter_state.apply_from_selection(column, value, custom, hide);
+        self.model.query.filter_state.apply_from_selection(column, value, custom, hide);
         self.apply_filter_change(cx);
     }
 
@@ -364,9 +364,9 @@ impl AppView {
     pub fn open_rule_form_with(&mut self, column: &str, value: &str, cx: &mut Context<Self>) {
         let color = crate::palette::next_rule_color(self.highlight_rules().len());
         let custom = column == crate::highlight::MESSAGE_COLUMN
-            || !self.filter_index.read(&self.view.rows).column(column).is_some_and(|c| c.is_filterable());
+            || !self.model.query.filter_index.read(&self.model.workspace.view.rows).column(column).is_some_and(|c| c.is_filterable());
         let (values, customs) = if custom { (Vec::new(), vec![value.to_string()]) } else { (vec![value.to_string()], Vec::new()) };
-        self.rule_form = Some(super::highlights::RuleForm {
+        self.model.query.rule_form = Some(super::highlights::RuleForm {
             column: Some(column.to_string()),
             values,
             custom: customs,

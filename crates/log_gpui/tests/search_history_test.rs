@@ -13,7 +13,7 @@ fn type_search(h: &mut common::Harness, text: &str) {
 
 fn clear_search(h: &mut common::Harness) {
     h.view.update_in(&mut h.cx, |app, window, cx| app.pick_search_history("", window, cx));
-    h.view.update(&mut h.cx, |app, _| app.search_history_streak = false);
+    h.view.update(&mut h.cx, |app, _| app.model.query.search_history_streak = false);
     h.cx.run_until_parked();
 }
 
@@ -22,7 +22,7 @@ fn history(h: &common::Harness) -> Vec<String> {
 }
 
 fn query(h: &common::Harness) -> String {
-    h.view.read_with(&h.cx, |app, _| app.focus.search().query.clone())
+    h.view.read_with(&h.cx, |app, _| app.model.focus.focus.search().query.clone())
 }
 
 #[gpui::test]
@@ -59,7 +59,7 @@ fn recent_searches_are_kept_with_the_project(cx: &mut TestAppContext) {
     let mut h = common::open_app_with_lines(cx, &common::sample_lines(20));
     type_search(&mut h, "line 1");
     let kept = h.view.read_with(&h.cx, |app, _| {
-        let manifest = log_gpui::workspace::session::SessionManifest::from_workspace(&app.workspace_state);
+        let manifest = log_gpui::workspace::session::SessionManifest::from_workspace(&app.model.workspace.workspace_state);
         manifest.into_workspace().active_project().unwrap().search_history.items.clone()
     });
     assert_eq!(kept, ["line 1"]);

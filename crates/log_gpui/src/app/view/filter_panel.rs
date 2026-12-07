@@ -36,19 +36,19 @@ impl AppView {
     /// listed too, so the user can clear them.
     fn filter_card_keys(&self) -> Vec<String> {
         let mut keys: Vec<String> = Vec::new();
-        for col in self.filter_index.read(&self.view.rows).columns_in_use() {
+        for col in self.model.query.filter_index.read(&self.model.workspace.view.rows).columns_in_use() {
             let active = self
-                .filter_state
+                .model.query.filter_state
                 .column(&col.key)
                 .is_some_and(|c| c.is_active() || c.hide);
             if active || self.filter_ui.expanded.as_deref() == Some(col.key.as_str()) {
                 keys.push(col.key.clone());
             }
         }
-        for cf in &self.filter_state.columns {
+        for cf in &self.model.query.filter_state.columns {
             if (cf.is_active() || cf.hide)
                 && !keys.contains(&cf.column)
-                && self.filter_index.read(&self.view.rows).column(&cf.column).is_none()
+                && self.model.query.filter_index.read(&self.model.workspace.view.rows).column(&cf.column).is_none()
             {
                 keys.push(cf.column.clone());
             }
@@ -62,7 +62,7 @@ impl AppView {
     fn render_column_picker(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let mut list = v_flex().w_full().gap_0p5().py_1();
         let mut any = false;
-        for (ix, col) in self.filter_index.read(&self.view.rows).columns_in_use().enumerate() {
+        for (ix, col) in self.model.query.filter_index.read(&self.model.workspace.view.rows).columns_in_use().enumerate() {
             any = true;
             let key = col.key.clone();
             let available = col.is_filterable();
@@ -141,11 +141,11 @@ impl AppView {
                 label: v.display.clone(),
                 folded: v.folded.clone(),
                 count: v.count,
-                checked: self.filter_state.is_value_ticked(&col.key, &v.folded),
+                checked: self.model.query.filter_state.is_value_ticked(&col.key, &v.folded),
             })
             .collect();
         // A ticked value whose last line left the Live Window stays, with 0.
-        if let Some(c) = self.filter_state.column(&col.key) {
+        if let Some(c) = self.model.query.filter_state.column(&col.key) {
             let missing = c
                 .values
                 .iter()
@@ -194,16 +194,16 @@ impl AppView {
     fn value_list_is_empty(&self, col: &ColumnIndex, query: &str) -> bool {
         !col.values.iter().any(|v| v.folded.contains(query))
             && !self
-                .filter_state
+                .model.query.filter_state
                 .column(&col.key)
                 .is_some_and(|c| c.values.iter().any(|v| v.contains(query)))
     }
 
     fn render_filter_card(&self, ix: usize, key: &str, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let index = self.filter_index.read(&self.view.rows);
+        let index = self.model.query.filter_index.read(&self.model.workspace.view.rows);
         let col = index.column(key);
         let label = self.filter_column_name(key, &col.map_or_else(|| key.to_string(), |c| c.label.clone()));
-        let cf = self.filter_state.column(key);
+        let cf = self.model.query.filter_state.column(key);
         let hide = cf.is_some_and(|c| c.hide);
         let expanded = self.filter_ui.expanded.as_deref() == Some(key);
         let summary = cf.filter(|c| c.is_active()).map(|c| {
@@ -244,7 +244,7 @@ impl AppView {
                             .truncate()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .when(self.filter_state.paused, |d| d.line_through())
+                            .when(self.model.query.filter_state.paused, |d| d.line_through())
                             .children(summary),
                     )
                     .on_click(cx.listener(move |this, _, _window, cx| {
@@ -347,7 +347,7 @@ impl AppView {
 
     /// The Time Range: From and To, one above the other.
     fn render_time_range(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let range = &self.filter_state.time_range;
+        let range = &self.model.query.filter_state.time_range;
         let valid = self.time_bound_is_valid(&range.from) && self.time_bound_is_valid(&range.to);
         let field = |label: &'static str, input| {
             v_flex()
@@ -380,7 +380,7 @@ impl AppView {
             );
         }
 
-        if let Some((scanned, total)) = self.filter_scanning {
+        if let Some((scanned, total)) = self.model.query.filter_scanning {
             let percent = (scanned * 100).checked_div(total).unwrap_or(0);
             root = root.child(
                 div()
@@ -400,7 +400,7 @@ impl AppView {
             root = root.child(self.render_filter_card(ix, &key, cx));
         }
 
-        if self.filter_state.is_empty() && !self.filter_ui.picker_open && self.filter_ui.expanded.is_none() {
+        if self.model.query.filter_state.is_empty() && !self.filter_ui.picker_open && self.filter_ui.expanded.is_none() {
             root = root.child(
                 div()
                     .text_xs()

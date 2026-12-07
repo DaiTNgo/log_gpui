@@ -71,7 +71,7 @@ fn the_picker_shows_the_values_read_so_far_and_keeps_what_was_ticked(cx: &mut Te
         app.create_log_space("A", LogSpaceKind::Static, &[source], cx);
         assert!(app.is_reading());
         // Indexing has read the first half of the file.
-        let indexed = app.loads.values().next().and_then(|l| l.indexed().cloned()).expect("read through its Line Index");
+        let indexed = app.model.workspace.loads.values().next().and_then(|l| l.indexed().cloned()).expect("read through its Line Index");
         index_more(&mut indexed.data.write(), first.clone().into_bytes(), &IndexOptions::default(), false);
         app.show_values_read_so_far();
         assert_eq!(counts(&app.index(), "module"), [("API".to_string(), 50), ("DB".to_string(), 50)]);
@@ -87,8 +87,8 @@ fn the_picker_shows_the_values_read_so_far_and_keeps_what_was_ticked(cx: &mut Te
         assert!(!app.is_reading());
         assert_eq!(app.filter_read_so_far(), None);
         assert_eq!(counts(&app.index(), "module").last(), Some(&("SEARCH".to_string(), 25)));
-        assert!(app.filter_state.is_value_ticked("module", "api"), "the value ticked while reading stays");
-        assert_eq!(app.filter_pass.len(), 125, "and filters the file once it is read");
+        assert!(app.model.query.filter_state.is_value_ticked("module", "api"), "the value ticked while reading stays");
+        assert_eq!(app.model.query.filter_pass.len(), 125, "and filters the file once it is read");
         assert_eq!(app.filter_ui.expanded.as_deref(), Some("module"), "the picker stays open");
     });
 }

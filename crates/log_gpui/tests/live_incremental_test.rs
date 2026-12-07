@@ -50,19 +50,19 @@ struct Snapshot {
 }
 
 fn snapshot(app: &AppView) -> Snapshot {
-    let mut counts: Vec<(u64, usize)> = app.rule_counts.iter().map(|(k, v)| (*k, *v)).collect();
+    let mut counts: Vec<(u64, usize)> = app.model.query.rule_counts.iter().map(|(k, v)| (*k, *v)).collect();
     counts.sort();
     Snapshot {
-        pass: app.filter_pass.to_vec(),
-        visible: (0..app.view.len()).collect(),
-        longest: app.longest_row,
-        paints: app.highlight_paints.iter().map(|p| p.map(|p| p.rule)).collect(),
+        pass: app.model.query.filter_pass.to_vec(),
+        visible: (0..app.model.workspace.view.len()).collect(),
+        longest: app.model.view.longest_row,
+        paints: app.model.query.highlight_paints.iter().map(|p| p.map(|p| p.rule)).collect(),
         counts,
-        matches: app.focus.search().matched_rows.to_vec(),
-        shared: app.focus.search().matched_rows.to_vec(),
-        focus: app.focus_rows.to_vec(),
-        focus_longest: app.focus_longest,
-        hits: app.focus.find().hits.clone(),
+        matches: app.model.focus.focus.search().matched_rows.to_vec(),
+        shared: app.model.focus.focus.search().matched_rows.to_vec(),
+        focus: app.model.focus.focus_rows.to_vec(),
+        focus_longest: app.model.focus.focus_longest,
+        hits: app.model.focus.focus.find().hits.clone(),
     }
 }
 
@@ -82,16 +82,16 @@ fn assert_same(a: &Snapshot, b: &Snapshot, what: &str) {
 /// A source of the local file that the test sends events through: what it
 /// sends is written to the file first.
 fn fake_source(h: &mut Harness) -> (Sender, String) {
-    let file_id = h.view.read_with(&h.cx, |app, _| app.parsed_files.keys().next().unwrap().clone());
+    let file_id = h.view.read_with(&h.cx, |app, _| app.model.workspace.parsed_files.keys().next().unwrap().clone());
     let (tx, events) = async_channel::unbounded();
     let (commands, _rx) = async_channel::unbounded();
     let id = file_id.clone();
     h.view.update(&mut h.cx, |app, _| {
-        if let Some(old) = app.live.sources.remove(&id) {
+        if let Some(old) = app.model.sources.live.sources.remove(&id) {
             old.handle.close();
         }
-        app.live.window = 1_000_000;
-        app.live.sources.insert(
+        app.model.sources.live.window = 1_000_000;
+        app.model.sources.live.sources.insert(
             id,
             LiveSourceState {
                 handle: SourceHandle { events, commands },
@@ -138,12 +138,12 @@ fn incremental_batches_equal_a_full_refresh(cx: &mut TestAppContext) {
         }
         let start = 60 + n * 50;
         send(&tx, batch(start..start + 50));
-        let before = h.view.read_with(&h.cx, |app, _| app.refreshes);
+        let before = h.view.read_with(&h.cx, |app, _| app.model.workspace.refreshes);
         h.view.update(&mut h.cx, |app, cx| app.pump_live(cx));
-        let after = h.view.read_with(&h.cx, |app, _| app.refreshes);
+        let after = h.view.read_with(&h.cx, |app, _| app.model.workspace.refreshes);
         assert_eq!((after.full, after.appended), (before.full, before.appended + 1), "only the new rows were read");
         let incremental = h.view.read_with(&h.cx, |app, _| snapshot(app));
-        let rows = h.view.read_with(&h.cx, |app, _| app.view.len());
+        let rows = h.view.read_with(&h.cx, |app, _| app.model.workspace.view.len());
         assert!(rows > 60 + n * 50, "the batch arrived");
         h.view.update(&mut h.cx, |app, cx| app.apply_filters_and_refresh(cx));
         let full = h.view.read_with(&h.cx, |app, _| snapshot(app));
@@ -161,7 +161,7 @@ fn the_same_with_the_find_filter_on(cx: &mut TestAppContext) {
         app.on_focus_find_changed("request 1", cx);
         app.toggle_find_filter(cx);
     });
-    let label = |h: &mut Harness| h.view.read_with(&h.cx, |app, _| app.focus.find().label());
+    let label = |h: &mut Harness| h.view.read_with(&h.cx, |app, _| app.model.focus.focus.find().label());
     let start_label = label(&mut h);
     assert!(start_label.ends_with(" lines"), "{start_label}");
     for (n, filtered) in [(0, false), (1, true)] {
@@ -170,9 +170,9 @@ fn the_same_with_the_find_filter_on(cx: &mut TestAppContext) {
         }
         let start = 60 + n * 50;
         send(&tx, batch(start..start + 50));
-        let before = h.view.read_with(&h.cx, |app, _| app.refreshes);
+        let before = h.view.read_with(&h.cx, |app, _| app.model.workspace.refreshes);
         h.view.update(&mut h.cx, |app, cx| app.pump_live(cx));
-        let after = h.view.read_with(&h.cx, |app, _| app.refreshes);
+        let after = h.view.read_with(&h.cx, |app, _| app.model.workspace.refreshes);
         assert_eq!((after.full, after.appended), (before.full, before.appended + 1), "only the new rows were read");
         let incremental = h.view.read_with(&h.cx, |app, _| snapshot(app));
         let incremental_label = label(&mut h);
@@ -191,15 +191,15 @@ fn the_same_without_search_or_filter_and_with_a_time_range(cx: &mut TestAppConte
     let mut h = common::open_app_with_lines(cx, &file_lines(0..30));
     let (tx, _) = fake_source(&mut h);
     h.view.update(&mut h.cx, |app, cx| {
-        app.filter_state.set_time_range("10:00:20", "");
+        app.model.query.filter_state.set_time_range("10:00:20", "");
         app.apply_filters_and_refresh(cx);
     });
     for n in 0..3 {
         let start = 30 + n * 40;
         send(&tx, batch(start..start + 40));
-        let before = h.view.read_with(&h.cx, |app, _| app.refreshes);
+        let before = h.view.read_with(&h.cx, |app, _| app.model.workspace.refreshes);
         h.view.update(&mut h.cx, |app, cx| app.pump_live(cx));
-        let after = h.view.read_with(&h.cx, |app, _| app.refreshes);
+        let after = h.view.read_with(&h.cx, |app, _| app.model.workspace.refreshes);
         assert_eq!((after.full, after.appended), (before.full, before.appended + 1), "only the new rows were read");
         let incremental = h.view.read_with(&h.cx, |app, _| snapshot(app));
         h.view.update(&mut h.cx, |app, cx| app.apply_filters_and_refresh(cx));
@@ -213,7 +213,7 @@ fn a_file_view_taking_live_lines_lists_no_rows(cx: &mut TestAppContext) {
     use log_gpui::index::view_rows::ViewRows;
     let mut h = common::open_app_with_lines(cx, &file_lines(0..60));
     let (space, file_id) = h.view.read_with(&h.cx, |app, _| {
-        let project = app.workspace_state.active_project().unwrap();
+        let project = app.model.workspace.workspace_state.active_project().unwrap();
         let space = project.working_set.active_tab().unwrap().target.space_id().unwrap().to_string();
         (space.clone(), project.log_space(&space).unwrap().files[0].file_id.clone())
     });
@@ -221,15 +221,15 @@ fn a_file_view_taking_live_lines_lists_no_rows(cx: &mut TestAppContext) {
     h.cx.run_until_parked();
     // Sources start again for the tab chosen: the test's goes in after.
     let (tx, _) = fake_source(&mut h);
-    let rows_before = h.view.read_with(&h.cx, |app, _| app.view.len());
+    let rows_before = h.view.read_with(&h.cx, |app, _| app.model.workspace.view.len());
     for n in 0..4 {
         send(&tx, batch(60 + n * 2500..60 + (n + 1) * 2500));
         h.view.update(&mut h.cx, |app, cx| app.pump_live(cx));
         h.cx.run_until_parked();
     }
     h.view.read_with(&h.cx, |app, _| {
-        assert!(app.view.len() >= rows_before + 10_000, "the lines arrived: {} rows", app.view.len());
-        assert_eq!(app.view.rows, ViewRows::File { lines: app.view.len() });
+        assert!(app.model.workspace.view.len() >= rows_before + 10_000, "the lines arrived: {} rows", app.model.workspace.view.len());
+        assert_eq!(app.model.workspace.view.rows, ViewRows::File { lines: app.model.workspace.view.len() });
     });
 }
 

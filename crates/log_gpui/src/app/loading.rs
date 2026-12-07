@@ -122,18 +122,18 @@ impl AppView {
     /// Read `file` (a local file read live) in the background, unless it is
     /// read or being read already.
     pub(crate) fn queue_file_load(&mut self, file: &LogFile) {
-        if self.parsed_files.contains_key(&file.file_id) || self.is_queued_or_read(&file.file_id) {
+        if self.model.workspace.parsed_files.contains_key(&file.file_id) || self.is_queued_or_read(&file.file_id) {
             return;
         }
         let Some(path) = file.path.clone() else { return };
-        self.load_queue.push(QueuedLoad { file: file.clone(), read_path: path });
+        self.model.workspace.load_queue.push(QueuedLoad { file: file.clone(), read_path: path });
     }
 
     /// Whether `file_id` is being read, or waits to be read or unpacked.
     pub(crate) fn is_queued_or_read(&self, file_id: &str) -> bool {
-        self.loads.contains_key(file_id)
-            || self.load_queue.iter().any(|q| q.file.file_id == file_id)
-            || self.archive_queue.iter().any(|(_, files)| files.iter().any(|f| f.file_id == file_id))
+        self.model.workspace.loads.contains_key(file_id)
+            || self.model.workspace.load_queue.iter().any(|q| q.file.file_id == file_id)
+            || self.model.workspace.archive_queue.iter().any(|(_, files)| files.iter().any(|f| f.file_id == file_id))
     }
 
     /// How `file` is read: the id of its Log Format, and the options with
@@ -143,7 +143,7 @@ impl AppView {
             .active_space()
             .cloned()
             .and_then(|space| self.wanted_formats(&space).into_iter().find(|(id, _)| *id == file.file_id)?.1);
-        let format = format_id.as_deref().and_then(|id| self.formats.compiled(id));
+        let format = format_id.as_deref().and_then(|id| self.model.settings.formats.compiled(id));
         (format_id, IndexOptions { format, config: self.line_config(), ..IndexOptions::default() })
     }
 
@@ -158,7 +158,7 @@ impl AppView {
             .files
             .iter()
             .filter(|f| {
-                self.parsed_files.get(&f.file_id).is_some_and(|p| {
+                self.model.workspace.parsed_files.get(&f.file_id).is_some_and(|p| {
                     p.indexed.as_ref().is_some_and(|indexed| {
                         !Arc::ptr_eq(&indexed.options().config, &config)
                             || wanted.get(&f.file_id).is_some_and(|w| *w != p.format_id)
@@ -177,7 +177,7 @@ impl AppView {
             // Meanwhile the rows stay, parsed the new way when shown (task
             // 6.3); Filter's values of a new column come with Indexing.
             let (format_id, options) = self.index_options_for(file);
-            if let Some(parsed) = self.parsed_files.get_mut(&file.file_id)
+            if let Some(parsed) = self.model.workspace.parsed_files.get_mut(&file.file_id)
                 && let Some(indexed) = parsed.indexed.clone()
             {
                 parsed.indexed = Some(Arc::new(indexed.read_with(options)));
@@ -191,25 +191,25 @@ impl AppView {
     /// Read `file` again in the background, from its start; the view shows
     /// it as read before until then. A read of it under way stops.
     pub(crate) fn queue_read_again(&mut self, file: &LogFile) {
-        if let Some(load) = self.loads.remove(&file.file_id) {
+        if let Some(load) = self.model.workspace.loads.remove(&file.file_id) {
             load.cancel.store(true, Ordering::Release);
         }
-        self.load_queue.retain(|q| q.file.file_id != file.file_id);
+        self.model.workspace.load_queue.retain(|q| q.file.file_id != file.file_id);
         let Some(path) = file.path.clone() else { return };
-        self.load_queue.push(QueuedLoad { file: file.clone(), read_path: path });
+        self.model.workspace.load_queue.push(QueuedLoad { file: file.clone(), read_path: path });
     }
 
     /// Whether a file the open tab shows is still being read.
     pub fn is_reading(&self) -> bool {
         let reads = self.active_file_ids();
-        self.loads.keys().any(|id| reads.contains(id))
+        self.model.workspace.loads.keys().any(|id| reads.contains(id))
     }
 
     /// The files the open tab shows that are being read, with how far.
     pub fn reading(&self) -> Vec<(String, u8)> {
         let reads = self.active_file_ids();
         let mut out: Vec<(String, u8)> =
-            self.loads.iter().filter(|(id, _)| reads.contains(*id)).map(|(_, l)| (l.label(), l.percent())).collect();
+            self.model.workspace.loads.iter().filter(|(id, _)| reads.contains(*id)).map(|(_, l)| (l.label(), l.percent())).collect();
         out.sort();
         out
     }
@@ -217,7 +217,7 @@ impl AppView {
     /// Start reading the files queued.
     pub(crate) fn start_queued_loads(&mut self, cx: &mut Context<Self>) {
         self.start_queued_unpacking(cx);
-        let queued = std::mem::take(&mut self.load_queue);
+        let queued = std::mem::take(&mut self.model.workspace.load_queue);
         if queued.is_empty() {
             return;
         }
@@ -230,12 +230,12 @@ impl AppView {
             let name = file.display_name.clone();
             let (format_id, options) = self.index_options_for(&file);
             let indexed = Arc::new(Indexed::default());
-            let budget = self.live.handle_budget.clone();
+            let budget = self.model.sources.live.handle_budget.clone();
             let tail = live.then(|| self.read_tail_while_indexing(&path, &options, &cancel, cx));
             let progress = Progress::Indexed(indexed.clone());
-            let again = self.parsed_files.contains_key(&file.file_id);
+            let again = self.model.workspace.parsed_files.contains_key(&file.file_id);
             let load = FileLoad { name: name.clone(), progress, tail, again, cancel: cancel.clone() };
-            self.loads.insert(file.file_id.clone(), load);
+            self.model.workspace.loads.insert(file.file_id.clone(), load);
             let task = cx.background_executor().spawn(async move {
                 let read = index_file(&path, options, indexed, budget, &read_cancel);
                 read.map(|r| r.map(|parsed| ParsedFile { format_id, ..parsed }))
@@ -259,7 +259,7 @@ impl AppView {
         cancel: &Arc<AtomicBool>,
         cx: &mut Context<Self>,
     ) -> Arc<Mutex<Option<Tail>>> {
-        let (cancel, budget) = (cancel.clone(), self.live.handle_budget.clone());
+        let (cancel, budget) = (cancel.clone(), self.model.sources.live.handle_budget.clone());
         // Opened for each read and closed after it: the handle the file
         // is indexed through is the one it keeps.
         let path = path.to_string();
@@ -300,18 +300,18 @@ impl AppView {
     /// once a file of the tab is read (its rows show) or for a Static Log
     /// Space.
     pub fn reading_tail(&self) -> Vec<LogEntry> {
-        if !self.view.is_empty() {
+        if !self.model.workspace.view.is_empty() {
             return Vec::new();
         }
         let reads = self.active_file_ids();
-        let mut ids: Vec<&String> = self.loads.keys().filter(|id| reads.contains(*id)).collect();
+        let mut ids: Vec<&String> = self.model.workspace.loads.keys().filter(|id| reads.contains(*id)).collect();
         ids.sort();
         // Each line by the time of the nearest timed line at or above it.
         let mut lines: Vec<(f64, LogEntry)> = Vec::new();
         for id in ids {
-            let Some(tail) = self.loads[id].tail.as_ref() else { continue };
+            let Some(tail) = self.model.workspace.loads[id].tail.as_ref() else { continue };
             let Some(tail) = tail.lock().unwrap().as_ref().map(|t| t.lines.clone()) else { continue };
-            let source: Option<Arc<str>> = (reads.len() > 1).then(|| self.loads[id].name.as_str().into());
+            let source: Option<Arc<str>> = (reads.len() > 1).then(|| self.model.workspace.loads[id].name.as_str().into());
             let mut at = f64::NEG_INFINITY;
             for mut entry in tail {
                 if !entry.is_continuation() {
@@ -330,24 +330,24 @@ impl AppView {
 
     /// Draw the progress of the reads again now and then while they run.
     fn show_read_progress(&mut self, cx: &mut Context<Self>) {
-        if self.read_progress_shown {
+        if self.model.workspace.read_progress_shown {
             return;
         }
-        self.read_progress_shown = true;
+        self.model.workspace.read_progress_shown = true;
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(PROGRESS_EVERY).await;
                 let reading = this
                     .update(cx, |this, cx| {
-                        let reading = !this.loads.is_empty();
+                        let reading = !this.model.workspace.loads.is_empty();
                         if std::env::var_os("LOG_GPUI_LIVE_TRACE").is_some() {
-                            eprintln!("reading: {:?}", this.loads.values().map(|l| (&l.name, l.percent())).collect::<Vec<_>>());
+                            eprintln!("reading: {:?}", this.model.workspace.loads.values().map(|l| (&l.name, l.percent())).collect::<Vec<_>>());
                         }
                         if reading {
                             this.show_values_read_so_far();
                             cx.notify();
                         } else {
-                            this.read_progress_shown = false;
+                            this.model.workspace.read_progress_shown = false;
                         }
                         reading
                     })
@@ -363,7 +363,7 @@ impl AppView {
     /// The read of `file` ended (`None`: it was stopped).
     fn file_read(&mut self, file: &LogFile, cancel: &Arc<AtomicBool>, result: Option<std::io::Result<ParsedFile>>, cx: &mut Context<Self>) {
         // Another read of the file took its place meanwhile.
-        if !self.loads.get(&file.file_id).is_some_and(|l| Arc::ptr_eq(&l.cancel, cancel)) {
+        if !self.model.workspace.loads.get(&file.file_id).is_some_and(|l| Arc::ptr_eq(&l.cancel, cancel)) {
             return;
         }
         if std::env::var_os("LOG_GPUI_LIVE_TRACE").is_some() {
@@ -373,29 +373,29 @@ impl AppView {
         // Filter meanwhile goes to the tab before its view is built. It
         // goes while the tab still reads, so the row it was at stays.
         let ends_reading = result.is_some()
-            && self.loads.contains_key(&file.file_id)
+            && self.model.workspace.loads.contains_key(&file.file_id)
             && self.active_file_ids().contains(&file.file_id)
             && self.reading().len() == 1;
         if ends_reading {
             self.persist_active_session();
         }
-        let Some(load) = self.loads.remove(&file.file_id) else {
+        let Some(load) = self.model.workspace.loads.remove(&file.file_id) else {
             // Dropped meanwhile: what it read is not wanted.
             return;
         };
         let Some(result) = result else { return };
         // The tab left meanwhile: the file is read again when it is chosen.
-        if !self.active_file_ids().contains(&file.file_id) || (self.parsed_files.contains_key(&file.file_id) && !load.again) {
+        if !self.active_file_ids().contains(&file.file_id) || (self.model.workspace.parsed_files.contains_key(&file.file_id) && !load.again) {
             return;
         }
         let mut parsed = result.unwrap_or_else(|e| {
             let error = super::tabs::read_failure(file, &e);
-            self.notice = Some(error.clone());
+            self.model.workspace.notice = Some(error.clone());
             ParsedFile::failed(error)
         });
         // Its lines are the file's current Generation, below the Break of
         // why it was read again, if it was.
-        let mark = self.live.first_marks.remove(&file.file_id);
+        let mark = self.model.sources.live.first_marks.remove(&file.file_id);
         if let Some(indexed) = &parsed.indexed {
             let generation = self.active_space().and_then(|s| s.file(&file.file_id)).map_or(0, |f| f.generation);
             indexed.set_first_generation(generation, mark.clone());
@@ -403,7 +403,7 @@ impl AppView {
                 Arc::make_mut(&mut parsed.raw_breaks).insert(0, mark);
             }
         }
-        self.parsed_files.insert(file.file_id.clone(), parsed);
+        self.model.workspace.parsed_files.insert(file.file_id.clone(), parsed);
         self.drop_markers_that_no_longer_match(&file.file_id);
         if !self.is_reading() {
             // Every file of the tab is read: its view, as the tab keeps it,
@@ -422,7 +422,7 @@ impl AppView {
     /// its Filter offers the values of the lines read so far (task 5.2):
     /// they grow as Indexing reads on.
     pub fn show_values_read_so_far(&mut self) {
-        if !self.view.is_empty() || !self.is_reading() {
+        if !self.model.workspace.view.is_empty() || !self.is_reading() {
             return;
         }
         let Some(space) = self.active_space() else { return };
@@ -432,9 +432,9 @@ impl AppView {
         let several = files.len() > 1;
         let mut parts: Vec<(Option<String>, Arc<Indexed>)> = Vec::new();
         for file in files {
-            let indexed = match self.loads.get(&file.file_id) {
+            let indexed = match self.model.workspace.loads.get(&file.file_id) {
                 Some(load) => load.indexed().cloned(),
-                None => self.parsed_files.get(&file.file_id).and_then(|p| p.indexed.as_ref()).map(|f| f.indexed.clone()),
+                None => self.model.workspace.parsed_files.get(&file.file_id).and_then(|p| p.indexed.as_ref()).map(|f| f.indexed.clone()),
             };
             let Some(indexed) = indexed else { continue };
             parts.push((several.then(|| file.display_name.clone()), indexed));
@@ -448,13 +448,13 @@ impl AppView {
         let so_far = FilterIndex::values_so_far(&files);
         drop(files);
         drop(data);
-        self.filter_index = so_far.into();
+        self.model.query.filter_index = so_far.into();
     }
 
     /// How far the open tab's files are read while its Filter shows the
     /// values read so far: `None` once they are read.
     pub fn filter_read_so_far(&self) -> Option<u8> {
-        if !self.view.is_empty() {
+        if !self.model.workspace.view.is_empty() {
             return None;
         }
         self.reading().into_iter().map(|(_, percent)| percent).min()
@@ -465,7 +465,7 @@ impl AppView {
     /// Marker stays on a line whose text still has the hash it was set on;
     /// the others are dropped, and the user is told how many.
     fn drop_markers_that_no_longer_match(&mut self, file_id: &str) {
-        let Some(indexed) = self.parsed_files.get(file_id).and_then(|p| p.indexed.clone()) else { return };
+        let Some(indexed) = self.model.workspace.parsed_files.get(file_id).and_then(|p| p.indexed.clone()) else { return };
         let hash_of = |line: usize| {
             line.checked_sub(1).and_then(|n| indexed.line(n)).map(|text| crate::workspace::log_space::line_hash(&text))
         };
@@ -488,7 +488,7 @@ impl AppView {
             }
         }
         if dropped > 0 {
-            self.notice = Some(match dropped {
+            self.model.workspace.notice = Some(match dropped {
                 1 => "1 Marker no longer matches the file".to_string(),
                 n => format!("{n} Markers no longer match the file"),
             });
@@ -498,25 +498,25 @@ impl AppView {
     /// Stop reading the files the open tab does not show.
     pub(crate) fn drop_dormant_loads(&mut self) {
         let reads = self.active_file_ids();
-        self.loads.retain(|id, _| reads.contains(id));
-        self.load_queue.retain(|q| reads.contains(&q.file.file_id));
-        for (_, files) in &mut self.archive_queue {
+        self.model.workspace.loads.retain(|id, _| reads.contains(id));
+        self.model.workspace.load_queue.retain(|q| reads.contains(&q.file.file_id));
+        for (_, files) in &mut self.model.workspace.archive_queue {
             files.retain(|f| reads.contains(&f.file_id));
         }
-        self.archive_queue.retain(|(_, files)| !files.is_empty());
+        self.model.workspace.archive_queue.retain(|(_, files)| !files.is_empty());
     }
 
     /// Unpack in the background the Archives waiting to be: one pass over
     /// each for all its entries the tab shows, with its progress on them.
     fn start_queued_unpacking(&mut self, cx: &mut Context<Self>) {
-        let queued = std::mem::take(&mut self.archive_queue);
+        let queued = std::mem::take(&mut self.model.workspace.archive_queue);
         for (archive, files) in queued {
             let how = crate::archive_cache::Unpacking::default();
             let total = std::fs::metadata(&archive).map_or(0, |m| m.len());
             for file in &files {
                 let progress = Progress::Unpacking { read: how.read.clone(), total };
                 let load = FileLoad { name: file.display_name.clone(), progress, tail: None, again: false, cancel: how.cancel.clone() };
-                self.loads.insert(file.file_id.clone(), load);
+                self.model.workspace.loads.insert(file.file_id.clone(), load);
             }
             let root = self.archive_cache_root();
             let names: Vec<String> = files.iter().filter_map(|f| f.entry.clone()).collect();
@@ -561,10 +561,10 @@ impl AppView {
             Err(e) => {
                 let e = std::io::Error::from(e);
                 for file in &files {
-                    if self.loads.get(&file.file_id).is_some_and(|l| Arc::ptr_eq(&l.cancel, cancel)) && reads.contains(&file.file_id) {
+                    if self.model.workspace.loads.get(&file.file_id).is_some_and(|l| Arc::ptr_eq(&l.cancel, cancel)) && reads.contains(&file.file_id) {
                         let error = super::tabs::read_failure(file, &e);
                         notices.push(error.clone());
-                        self.parsed_files.insert(file.file_id.clone(), ParsedFile::failed(error));
+                        self.model.workspace.parsed_files.insert(file.file_id.clone(), ParsedFile::failed(error));
                     }
                 }
                 None
@@ -572,27 +572,27 @@ impl AppView {
         };
         for file in files {
             // Another read of the file took its place, or the tab left.
-            if !self.loads.get(&file.file_id).is_some_and(|l| Arc::ptr_eq(&l.cancel, cancel)) {
+            if !self.model.workspace.loads.get(&file.file_id).is_some_and(|l| Arc::ptr_eq(&l.cancel, cancel)) {
                 continue;
             }
             // The unpacking is over: its shared `cancel` stops nothing now.
-            self.loads.remove(&file.file_id);
+            self.model.workspace.loads.remove(&file.file_id);
             if !reads.contains(&file.file_id) {
                 continue;
             }
             let found = entries.as_mut().and_then(|e| file.entry.as_deref().and_then(|name| e.remove(name)));
             match found {
                 Some(Ok(path)) => {
-                    self.load_queue.push(QueuedLoad { file, read_path: path.to_string_lossy().into_owned() });
+                    self.model.workspace.load_queue.push(QueuedLoad { file, read_path: path.to_string_lossy().into_owned() });
                 }
                 Some(Err(ArchiveError::Cancelled)) => {}
                 Some(Err(e)) => {
                     let error = super::tabs::read_failure(&file, &std::io::Error::from(e));
                     notices.push(error.clone());
-                    self.parsed_files.insert(file.file_id.clone(), ParsedFile::failed(error));
+                    self.model.workspace.parsed_files.insert(file.file_id.clone(), ParsedFile::failed(error));
                 }
                 None if entries.is_some() => {
-                    self.parsed_files.insert(file.file_id.clone(), ParsedFile::empty());
+                    self.model.workspace.parsed_files.insert(file.file_id.clone(), ParsedFile::empty());
                 }
                 // Stopped for another entry of the Archive no longer shown:
                 // this one is still wanted, so it is unpacked again.
@@ -601,10 +601,10 @@ impl AppView {
             }
         }
         if !again.is_empty() {
-            self.archive_queue.push((archive, again));
+            self.model.workspace.archive_queue.push((archive, again));
         }
         if !notices.is_empty() {
-            self.notice = Some(notices.join("; "));
+            self.model.workspace.notice = Some(notices.join("; "));
         }
         self.start_queued_loads(cx);
         if !self.is_reading() {

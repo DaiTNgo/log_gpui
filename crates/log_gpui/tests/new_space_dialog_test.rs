@@ -19,7 +19,7 @@ fn open_on(h: &mut Harness, kind: NewSpaceKind) {
 }
 
 fn kind_of(h: &mut Harness) -> Option<NewSpaceKind> {
-    h.view.read_with(&h.cx, |app, _| app.new_space.as_ref().map(|d| d.kind))
+    h.view.read_with(&h.cx, |app, _| app.model.workspace.new_space.as_ref().map(|d| d.kind))
 }
 
 /// A Server nothing listens on: the picker's folder load fails at once.
@@ -29,7 +29,7 @@ fn add_server(h: &mut Harness) -> String {
     h.view.update(&mut h.cx, |app, _| {
         let mut server = Server::new("web", "127.0.0.1", "u", AuthMethod::Password);
         server.port = 1;
-        app.remote.servers.save(server).unwrap()
+        app.model.sources.remote.servers.save(server).unwrap()
     })
 }
 
@@ -37,7 +37,7 @@ fn add_server(h: &mut Harness) -> String {
 fn add_in_picker(h: &mut Harness, server_id: &str, paths: &[&str], start: &str) {
     h.view.update(&mut h.cx, |app, cx| {
         app.open_remote_picker(PickerTarget::NewSpace, cx);
-        let picker = app.remote.picker.as_mut().unwrap();
+        let picker = app.model.sources.remote.picker.as_mut().unwrap();
         picker.staged = paths
             .iter()
             .map(|p| Staged::File { server_id: server_id.to_string(), path: p.to_string() })
@@ -57,13 +57,13 @@ fn a_starting_time_goes_only_to_the_files_added_with_it(cx: &mut TestAppContext)
     add_in_picker(&mut h, &server, &["/var/log/db.log"], "");
 
     h.view.update(&mut h.cx, |app, cx| {
-        app.new_space.as_mut().unwrap().form.set_name("Checkout");
+        app.model.workspace.new_space.as_mut().unwrap().form.set_name("Checkout");
         app.new_space_create(cx);
     });
     h.cx.run_until_parked();
 
     let starts: Vec<(String, Option<String>)> = h.view.read_with(&h.cx, |app, _| {
-        let project = app.workspace_state.active_project().unwrap();
+        let project = app.model.workspace.workspace_state.active_project().unwrap();
         let space = project.log_spaces.iter().find(|s| s.name == "Checkout").expect("the Remote Log Space was made");
         space
             .files
@@ -88,7 +88,7 @@ fn removing_a_chosen_file_forgets_its_starting_time(cx: &mut TestAppContext) {
     add_in_picker(&mut h, &server, &["/var/log/api.log"], "1h");
     h.view.update(&mut h.cx, |app, cx| app.new_space_remove_remote(0, cx));
     add_in_picker(&mut h, &server, &["/var/log/api.log"], "");
-    h.view.read_with(&h.cx, |app, _| assert!(app.remote.new_space_starts.is_empty()));
+    h.view.read_with(&h.cx, |app, _| assert!(app.model.sources.remote.new_space_starts.is_empty()));
 }
 
 #[gpui::test]
@@ -126,7 +126,7 @@ fn a_folder_can_be_chosen_as_well_as_files(cx: &mut TestAppContext) {
         app.new_space_add_paths(vec![folder.to_string_lossy().into_owned()], cx);
     });
     let (names, label) = h.view.read_with(&h.cx, |app, _| {
-        let form = &app.new_space.as_ref().unwrap().form;
+        let form = &app.model.workspace.new_space.as_ref().unwrap().form;
         (form.files.iter().map(|f| f.display_name()).collect::<Vec<_>>(), form.create_label(NewSpaceKind::Static, LiveCounts::default()))
     });
     assert_eq!(names, ["a.log", "b.log"]);
@@ -149,7 +149,7 @@ fn the_static_and_live_lists_are_kept_apart(cx: &mut TestAppContext) {
     // Switching does not open the picker, and the Live step's buttons show.
     h.view.update(&mut h.cx, |app, cx| app.new_space_set_kind(NewSpaceKind::Live, cx));
     h.cx.run_until_parked();
-    h.view.read_with(&h.cx, |app, _| assert!(app.remote.picker.is_none()));
+    h.view.read_with(&h.cx, |app, _| assert!(app.model.sources.remote.picker.is_none()));
     assert!(h.cx.debug_bounds("new-space-remote").is_some());
     assert!(h.cx.debug_bounds("new-space-live-browse").is_some());
     assert!(h.cx.debug_bounds("new-space-drop").is_none(), "the Static step's list is hidden");
@@ -164,8 +164,8 @@ fn the_static_and_live_lists_are_kept_apart(cx: &mut TestAppContext) {
     h.view.update(&mut h.cx, |app, cx| app.new_space_set_kind(NewSpaceKind::Static, cx));
     h.view.update(&mut h.cx, |app, cx| app.new_space_set_kind(NewSpaceKind::Live, cx));
     h.view.read_with(&h.cx, |app, _| {
-        assert_eq!(app.new_space.as_ref().unwrap().form.files.len(), 1);
-        assert_eq!(app.remote.new_space_files.len(), 1);
+        assert_eq!(app.model.workspace.new_space.as_ref().unwrap().form.files.len(), 1);
+        assert_eq!(app.model.sources.remote.new_space_files.len(), 1);
     });
 }
 
@@ -180,13 +180,13 @@ fn create_makes_only_what_the_kind_showing_lists(cx: &mut TestAppContext) {
     h.view.update(&mut h.cx, |app, cx| app.new_space_set_kind(NewSpaceKind::Live, cx));
     add_in_picker(&mut h, &server, &["/var/log/web.log"], "");
     h.view.update(&mut h.cx, |app, cx| {
-        app.new_space.as_mut().unwrap().form.set_name("Checkout");
+        app.model.workspace.new_space.as_mut().unwrap().form.set_name("Checkout");
         app.new_space_create(cx);
     });
     h.cx.run_until_parked();
     h.view.read_with(&h.cx, |app, _| {
         let space = app
-            .workspace_state
+            .model.workspace.workspace_state
             .active_project()
             .unwrap()
             .log_spaces
@@ -202,10 +202,10 @@ fn create_makes_only_what_the_kind_showing_lists(cx: &mut TestAppContext) {
 fn the_first_file_names_the_log_space_until_a_name_is_typed(cx: &mut TestAppContext) {
     let mut h = common::open_app(cx);
     let server = add_server(&mut h);
-    let name = |h: &mut Harness| h.view.read_with(&h.cx, |app, _| app.new_space.as_ref().unwrap().form.name.clone());
+    let name = |h: &mut Harness| h.view.read_with(&h.cx, |app, _| app.model.workspace.new_space.as_ref().unwrap().form.name.clone());
     let field = |h: &mut Harness| {
         h.view.update(&mut h.cx, |app, cx| {
-            app.new_space.as_ref().unwrap().name_input.as_ref().unwrap().read(cx).value().to_string()
+            app.model.workspace.new_space.as_ref().unwrap().name_input.as_ref().unwrap().read(cx).value().to_string()
         })
     };
 
@@ -227,7 +227,7 @@ fn the_first_file_names_the_log_space_until_a_name_is_typed(cx: &mut TestAppCont
 
     // Emptied by hand, the dialog says why Create is off.
     h.view.update(&mut h.cx, |app, cx| {
-        app.new_space.as_mut().unwrap().form.set_name("");
+        app.model.workspace.new_space.as_mut().unwrap().form.set_name("");
         cx.notify();
     });
     h.cx.run_until_parked();
@@ -251,8 +251,8 @@ fn the_dialog_always_opens_on_scratch(cx: &mut TestAppContext) {
     assert!(h.cx.debug_bounds("new-space-drop").is_none());
     assert!(h.cx.debug_bounds("new-space-remote").is_none());
     h.view.read_with(&h.cx, |app, _| {
-        let form = &app.new_space.as_ref().unwrap().form;
-        let project = app.workspace_state.active_project().unwrap();
+        let form = &app.model.workspace.new_space.as_ref().unwrap().form;
+        let project = app.model.workspace.workspace_state.active_project().unwrap();
         assert_eq!(form.name, "Scratch");
         assert!(form.can_create(NewSpaceKind::Scratch, 0, project));
         assert_eq!(form.create_label(NewSpaceKind::Scratch, LiveCounts::default()), "Create");
@@ -262,7 +262,7 @@ fn the_dialog_always_opens_on_scratch(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_name_follows_the_kind_until_one_is_typed(cx: &mut TestAppContext) {
     let mut h = common::open_app(cx);
-    let name = |h: &mut Harness| h.view.read_with(&h.cx, |app, _| app.new_space.as_ref().unwrap().form.name.clone());
+    let name = |h: &mut Harness| h.view.read_with(&h.cx, |app, _| app.model.workspace.new_space.as_ref().unwrap().form.name.clone());
     h.view.update(&mut h.cx, |app, cx| app.open_new_space_dialog(cx));
     let log = h.dir.path().join("api.log");
     std::fs::write(&log, "one\n").unwrap();
@@ -274,7 +274,7 @@ fn the_name_follows_the_kind_until_one_is_typed(cx: &mut TestAppContext) {
     assert_eq!(name(&mut h), "api");
 
     h.view.update(&mut h.cx, |app, cx| {
-        app.new_space.as_mut().unwrap().form.set_name("Checkout");
+        app.model.workspace.new_space.as_mut().unwrap().form.set_name("Checkout");
         app.new_space_set_kind(NewSpaceKind::Scratch, cx);
     });
     assert_eq!(name(&mut h), "Checkout", "a typed name stays");
@@ -291,17 +291,17 @@ fn keys_pick_the_kind(cx: &mut TestAppContext) {
     assert_eq!(kind_of(&mut h), Some(NewSpaceKind::Static));
     h.cx.simulate_keystrokes("cmd-3");
     assert_eq!(kind_of(&mut h), Some(NewSpaceKind::Scratch));
-    let tabs_before = h.view.read_with(&h.cx, |app, _| app.workspace_state.active_project().unwrap().working_set.active_tab_index());
+    let tabs_before = h.view.read_with(&h.cx, |app, _| app.model.workspace.workspace_state.active_project().unwrap().working_set.active_tab_index());
     h.view.update(&mut h.cx, |app, cx| app.new_space_step_kind(-1, cx));
     assert_eq!(kind_of(&mut h), Some(NewSpaceKind::Live));
-    let tabs_after = h.view.read_with(&h.cx, |app, _| app.workspace_state.active_project().unwrap().working_set.active_tab_index());
+    let tabs_after = h.view.read_with(&h.cx, |app, _| app.model.workspace.workspace_state.active_project().unwrap().working_set.active_tab_index());
     assert_eq!(tabs_before, tabs_after);
 
     // The arrow keys act while the switch has the cursor.
     h.cx.update(|window, cx| {
         let focus = {
             let app = h.view.read(cx);
-            app.new_space.as_ref().unwrap().kind_focus.clone()
+            app.model.workspace.new_space.as_ref().unwrap().kind_focus.clone()
         };
         window.focus(&focus, cx);
     });
@@ -332,7 +332,7 @@ fn type_command(h: &mut Harness, command: &str) {
     h.cx.run_until_parked();
     h.cx.update(|window, cx| {
         let view = h.view.clone();
-        let input = view.read(cx).remote.picker.as_ref().unwrap().command.inputs.as_ref().unwrap().command.clone();
+        let input = view.read(cx).model.sources.remote.picker.as_ref().unwrap().command.inputs.as_ref().unwrap().command.clone();
         input.update(cx, |state, cx| state.set_value(command.to_string(), window, cx));
     });
 }
@@ -353,8 +353,8 @@ fn a_command_already_chosen_is_refused_with_a_reason(cx: &mut TestAppContext) {
         assert_eq!(app.command_form_error(cx).as_deref(), Some("Already chosen for this Log Space"));
         // Add is off: nothing changes and the dialog stays open.
         app.command_add(cx);
-        assert_eq!(app.remote.new_space_commands.len(), 1);
-        assert!(app.remote.picker.is_some());
+        assert_eq!(app.model.sources.remote.new_space_commands.len(), 1);
+        assert!(app.model.sources.remote.picker.is_some());
     });
 }
 
@@ -363,7 +363,7 @@ fn type_path(h: &mut Harness, text: &str) {
     h.cx.run_until_parked();
     h.cx.update(|window, cx| {
         let view = h.view.clone();
-        let input = view.read(cx).remote.picker.as_ref().unwrap().input.clone().unwrap();
+        let input = view.read(cx).model.sources.remote.picker.as_ref().unwrap().input.clone().unwrap();
         input.update(cx, |state, cx| state.set_value(text.to_string(), window, cx));
     });
 }
@@ -381,13 +381,13 @@ fn done_adds_a_typed_path_without_add_to_list_first(cx: &mut TestAppContext) {
     h.view.update(&mut h.cx, |app, cx| {
         assert_eq!(app.picker_typed_pending(cx).as_deref(), Some("/var/log/api.log"), "Done is on");
         app.picker_confirm(cx);
-        assert!(app.remote.picker.is_some(), "Done waits for the path to be checked");
+        assert!(app.model.sources.remote.picker.is_some(), "Done waits for the path to be checked");
         // The Server answers: the path is a file.
         let found = Ok(Ok(Resolved::Files(vec!["/var/log/api.log".to_string()])));
         app.picker_resolved(&server, vec![(server.clone(), found)], cx);
-        assert!(app.remote.picker.is_none(), "then Done goes on");
-        assert_eq!(app.remote.new_space_files.len(), 1);
-        assert_eq!(app.remote.new_space_files[0].2, "/var/log/api.log");
+        assert!(app.model.sources.remote.picker.is_none(), "then Done goes on");
+        assert_eq!(app.model.sources.remote.new_space_files.len(), 1);
+        assert_eq!(app.model.sources.remote.new_space_files[0].2, "/var/log/api.log");
     });
 }
 
@@ -405,15 +405,15 @@ fn done_stays_open_when_the_typed_path_fails_or_is_a_folder(cx: &mut TestAppCont
         app.picker_confirm(cx);
         let failed = Ok(Err("No such file".to_string()));
         app.picker_resolved(&server, vec![(server.clone(), failed)], cx);
-        assert!(app.remote.picker.is_some(), "the error is shown in the open picker");
-        assert!(app.remote.new_space_files.is_empty());
+        assert!(app.model.sources.remote.picker.is_some(), "the error is shown in the open picker");
+        assert!(app.model.sources.remote.new_space_files.is_empty());
     });
     type_path(&mut h, "/var/log");
     h.view.update(&mut h.cx, |app, cx| {
         app.picker_confirm(cx);
         let folder = Ok(Ok(Resolved::Dir("/var/log".to_string())));
         app.picker_resolved(&server, vec![(server.clone(), folder)], cx);
-        assert!(app.remote.picker.is_some(), "a folder opens instead");
+        assert!(app.model.sources.remote.picker.is_some(), "a folder opens instead");
     });
 }
 
@@ -439,7 +439,7 @@ fn drop_files(h: &mut Harness, paths: Vec<std::path::PathBuf>, x: f32, y: f32) {
 
 fn space_files(h: &mut Harness, name: &str) -> Option<Vec<String>> {
     h.view.read_with(&h.cx, |app, _| {
-        let project = app.workspace_state.active_project().unwrap();
+        let project = app.model.workspace.workspace_state.active_project().unwrap();
         project
             .log_spaces
             .iter()
@@ -458,13 +458,13 @@ fn files_dropped_with_no_dialog_make_a_static_log_space(cx: &mut TestAppContext)
     h.cx.run_until_parked();
 
     drop_files(&mut h, vec![a.clone()], 500.0, 300.0);
-    h.view.read_with(&h.cx, |app, _| assert!(app.new_space.is_none(), "no dialog"));
+    h.view.read_with(&h.cx, |app, _| assert!(app.model.workspace.new_space.is_none(), "no dialog"));
     assert_eq!(space_files(&mut h, "api"), Some(vec!["api.log".to_string()]));
 
     drop_files(&mut h, vec![a, b], 500.0, 300.0);
     assert_eq!(space_files(&mut h, "api 2"), Some(vec!["api.log".to_string(), "worker.log".to_string()]));
     h.view.read_with(&h.cx, |app, _| {
-        let space = app.workspace_state.active_project().unwrap().log_spaces.last().unwrap().clone();
+        let space = app.model.workspace.workspace_state.active_project().unwrap().log_spaces.last().unwrap().clone();
         assert_eq!(space.kind, log_gpui::workspace::log_space::LogSpaceKind::Static);
     });
 }
@@ -486,7 +486,7 @@ fn a_dropped_folder_and_archive_make_a_log_space(cx: &mut TestAppContext) {
     drop_files(&mut h, vec![gz], 500.0, 300.0);
     h.cx.executor().allow_parking();
     h.cx.run_until_parked();
-    h.view.read_with(&h.cx, |app, _| assert_eq!(app.dropped_archives_reading, 0));
+    h.view.read_with(&h.cx, |app, _| assert_eq!(app.model.workspace.dropped_archives_reading, 0));
     assert!(space_files(&mut h, "web").is_some(), "made once the Archive was read");
 }
 
@@ -501,7 +501,7 @@ fn a_drop_with_an_unusable_file_opens_the_dialog_on_static(cx: &mut TestAppConte
     assert_eq!(space_files(&mut h, "api"), None, "nothing was made");
     assert_eq!(kind_of(&mut h), Some(NewSpaceKind::Static));
     h.view.read_with(&h.cx, |app, _| {
-        let files = &app.new_space.as_ref().unwrap().form.files;
+        let files = &app.model.workspace.new_space.as_ref().unwrap().form.files;
         assert_eq!(files.len(), 2);
         assert_eq!(files[1].warning().as_deref(), Some("Not a text file"));
     });
@@ -519,10 +519,10 @@ fn a_drop_on_the_live_step_goes_to_its_list(cx: &mut TestAppContext) {
     assert_eq!(kind_of(&mut h), Some(NewSpaceKind::Live));
     assert!(h.cx.debug_bounds("new-space-live-drop").is_some());
     h.view.read_with(&h.cx, |app, _| {
-        let dialog = app.new_space.as_ref().unwrap();
+        let dialog = app.model.workspace.new_space.as_ref().unwrap();
         assert_eq!(dialog.live_form.files.len(), 1);
         assert!(dialog.form.files.is_empty(), "the Static step's list is untouched");
-        assert_eq!(app.remote.new_space_files.len(), 1);
+        assert_eq!(app.model.sources.remote.new_space_files.len(), 1);
     });
 }
 
@@ -535,7 +535,7 @@ fn a_drop_on_another_step_switches_to_static(cx: &mut TestAppContext) {
     drop_files(&mut h, vec![a], 40.0, 40.0);
     assert_eq!(kind_of(&mut h), Some(NewSpaceKind::Static));
     h.view.read_with(&h.cx, |app, _| {
-        let dialog = app.new_space.as_ref().unwrap();
+        let dialog = app.model.workspace.new_space.as_ref().unwrap();
         assert_eq!(dialog.form.files.len(), 1);
         assert!(dialog.live_form.files.is_empty());
     });
@@ -549,7 +549,7 @@ fn a_drop_is_ignored_while_another_dialog_is_open(cx: &mut TestAppContext) {
     h.view.update(&mut h.cx, |app, cx| app.open_servers_dialog(cx));
     h.cx.run_until_parked();
     drop_files(&mut h, vec![a], 500.0, 300.0);
-    h.view.read_with(&h.cx, |app, _| assert!(app.new_space.is_none()));
+    h.view.read_with(&h.cx, |app, _| assert!(app.model.workspace.new_space.is_none()));
     assert_eq!(space_files(&mut h, "api"), None);
 }
 
@@ -562,12 +562,12 @@ fn a_folder_added_to_a_log_space_brings_its_files(cx: &mut TestAppContext) {
     std::fs::write(folder.join(".DS_Store"), b"\0\0").unwrap();
     // What Add folder… hands back.
     h.view.update(&mut h.cx, |app, cx| {
-        let space_id = app.workspace_state.active_project().unwrap().log_spaces[0].id.clone();
+        let space_id = app.model.workspace.workspace_state.active_project().unwrap().log_spaces[0].id.clone();
         app.add_files_to_space(&space_id, vec![folder.to_string_lossy().into_owned()], cx);
     });
     h.cx.run_until_parked();
     let names: Vec<String> = h.view.read_with(&h.cx, |app, _| {
-        app.workspace_state.active_project().unwrap().log_spaces[0].files.iter().map(|f| f.display_name.clone()).collect()
+        app.model.workspace.workspace_state.active_project().unwrap().log_spaces[0].files.iter().map(|f| f.display_name.clone()).collect()
     });
     assert_eq!(names, ["app.log", "b.log"]);
 }
@@ -578,7 +578,7 @@ fn the_cursor_returns_to_the_name_after_the_picker_closes(cx: &mut TestAppContex
     add_server(&mut h);
     let name_focused = |h: &mut Harness| {
         h.view.update_in(&mut h.cx, |app, window, cx| {
-            let input = app.new_space.as_ref().unwrap().name_input.clone().unwrap();
+            let input = app.model.workspace.new_space.as_ref().unwrap().name_input.clone().unwrap();
             gpui::Focusable::focus_handle(input.read(cx), cx).is_focused(window)
         })
     };
@@ -591,7 +591,7 @@ fn the_cursor_returns_to_the_name_after_the_picker_closes(cx: &mut TestAppContex
     // The user clicks into the path field.
     h.cx.update(|window, cx| {
         let view = h.view.clone();
-        let input = view.read(cx).remote.picker.as_ref().unwrap().input.clone().unwrap();
+        let input = view.read(cx).model.sources.remote.picker.as_ref().unwrap().input.clone().unwrap();
         input.update(cx, |state, cx| state.focus(window, cx));
     });
     h.cx.run_until_parked();
@@ -614,7 +614,7 @@ fn dropping_files_already_listed_says_so(cx: &mut TestAppContext) {
     // Dropped on the drop zone: listed once, nothing said.
     let zone = h.cx.debug_bounds("new-space-drop").expect("the drop zone is drawn").center();
     drop_files(&mut h, vec![a.clone()], f32::from(zone.x), f32::from(zone.y));
-    let listed = |h: &mut Harness| h.view.read_with(&h.cx, |app, _| app.new_space.as_ref().unwrap().form.files.len());
+    let listed = |h: &mut Harness| h.view.read_with(&h.cx, |app, _| app.model.workspace.new_space.as_ref().unwrap().form.files.len());
     assert_eq!(listed(&mut h), 1);
     assert!(h.cx.debug_bounds("new-space-already-listed").is_none());
 
@@ -622,7 +622,7 @@ fn dropping_files_already_listed_says_so(cx: &mut TestAppContext) {
     let zone = h.cx.debug_bounds("new-space-drop").unwrap().center();
     drop_files(&mut h, vec![a, b], f32::from(zone.x), f32::from(zone.y));
     assert_eq!(listed(&mut h), 2);
-    let message = h.view.read_with(&h.cx, |app, _| app.new_space.as_ref().unwrap().form.already_listed_message());
+    let message = h.view.read_with(&h.cx, |app, _| app.model.workspace.new_space.as_ref().unwrap().form.already_listed_message());
     assert_eq!(message.as_deref(), Some("1 file was already in the list"));
     assert!(h.cx.debug_bounds("new-space-already-listed").is_some());
 
@@ -644,14 +644,14 @@ fn removing_an_archive_being_read_drops_its_entries(cx: &mut TestAppContext) {
     h.view.update(&mut h.cx, |app, cx| {
         app.open_new_space_dialog(cx);
         app.new_space_add_paths(vec![gz.to_string_lossy().into_owned()], cx);
-        let form = &app.new_space.as_ref().unwrap().form;
+        let form = &app.model.workspace.new_space.as_ref().unwrap().form;
         assert!(form.is_reading(), "listed as Reading…");
         // Removed before the listing ends.
         app.new_space_remove_file(0, cx);
     });
     h.cx.run_until_parked();
     h.view.read_with(&h.cx, |app, _| {
-        let form = &app.new_space.as_ref().unwrap().form;
+        let form = &app.model.workspace.new_space.as_ref().unwrap().form;
         assert!(form.files.is_empty(), "the entries that came later were dropped");
         assert_eq!(form.create_label(NewSpaceKind::Static, LiveCounts::default()), "Create");
     });
@@ -672,8 +672,8 @@ fn a_chosen_command_shows_the_preset_that_wrote_it(cx: &mut TestAppContext) {
     h.view.update(&mut h.cx, |app, cx| {
         app.open_new_space_dialog(cx);
         app.new_space_set_kind(NewSpaceKind::Live, cx);
-        app.remote.new_space_commands.push((server.clone(), "web".into(), written, Some(docker.clone())));
-        app.remote.new_space_commands.push((server.clone(), "web".into(), edited, Some(docker)));
+        app.model.sources.remote.new_space_commands.push((server.clone(), "web".into(), written, Some(docker.clone())));
+        app.model.sources.remote.new_space_commands.push((server.clone(), "web".into(), edited, Some(docker)));
         cx.notify();
     });
     h.cx.run_until_parked();
@@ -690,7 +690,7 @@ fn a_chosen_files_starting_time_is_changed_in_the_dialog(cx: &mut TestAppContext
     let key = (server.clone(), "/var/log/api.log".to_string());
     let typed = |h: &mut Harness, text: &str| {
         h.view.update(&mut h.cx, |app, cx| {
-            app.new_space.as_mut().unwrap().start_edit.as_mut().unwrap().text = text.to_string();
+            app.model.workspace.new_space.as_mut().unwrap().start_edit.as_mut().unwrap().text = text.to_string();
             cx.notify();
         });
     };
@@ -699,35 +699,35 @@ fn a_chosen_files_starting_time_is_changed_in_the_dialog(cx: &mut TestAppContext
     h.cx.run_until_parked();
     assert!(h.cx.debug_bounds("new-space-start-edit").is_some(), "the box opens");
     h.view.read_with(&h.cx, |app, _| {
-        assert_eq!(app.new_space.as_ref().unwrap().start_edit.as_ref().unwrap().text, "1h", "with what the file has");
+        assert_eq!(app.model.workspace.new_space.as_ref().unwrap().start_edit.as_ref().unwrap().text, "1h", "with what the file has");
     });
 
     // Text that is not a Starting Time cannot be saved.
     typed(&mut h, "yesterday-ish");
     h.view.update(&mut h.cx, |app, cx| {
         app.new_space_save_start(cx);
-        assert!(app.new_space.as_ref().unwrap().start_edit.is_some(), "still open");
-        assert_eq!(app.remote.new_space_starts.get(&key).map(String::as_str), Some("1h"));
+        assert!(app.model.workspace.new_space.as_ref().unwrap().start_edit.is_some(), "still open");
+        assert_eq!(app.model.sources.remote.new_space_starts.get(&key).map(String::as_str), Some("1h"));
     });
 
     typed(&mut h, "30m");
     h.view.update(&mut h.cx, |app, cx| app.new_space_save_start(cx));
     h.view.read_with(&h.cx, |app, _| {
-        assert!(app.new_space.as_ref().unwrap().start_edit.is_none());
-        assert_eq!(app.remote.new_space_starts.get(&key).map(String::as_str), Some("30m"));
+        assert!(app.model.workspace.new_space.as_ref().unwrap().start_edit.is_none());
+        assert_eq!(app.model.sources.remote.new_space_starts.get(&key).map(String::as_str), Some("30m"));
     });
 
     // Emptied, the file reads its last lines again.
     h.view.update(&mut h.cx, |app, cx| app.new_space_edit_start(0, cx));
     typed(&mut h, "");
     h.view.update(&mut h.cx, |app, cx| app.new_space_save_start(cx));
-    h.view.read_with(&h.cx, |app, _| assert!(app.remote.new_space_starts.is_empty()));
+    h.view.read_with(&h.cx, |app, _| assert!(app.model.sources.remote.new_space_starts.is_empty()));
 
     // Escape closes the box, not the dialog.
     h.view.update(&mut h.cx, |app, cx| {
         app.new_space_edit_start(0, cx);
         assert!(app.close_top_dialog(cx));
-        assert!(app.new_space.as_ref().is_some_and(|d| d.start_edit.is_none()));
+        assert!(app.model.workspace.new_space.as_ref().is_some_and(|d| d.start_edit.is_none()));
     });
 }
 
@@ -741,7 +741,7 @@ fn tab_goes_round_the_dialog_and_never_behind_it(cx: &mut TestAppContext) {
         h.cx.simulate_keystrokes("tab");
         h.cx.run_until_parked();
         let (name, search) = h.view.update_in(&mut h.cx, |app, window, cx| {
-            let input = app.new_space.as_ref().unwrap().name_input.clone().unwrap();
+            let input = app.model.workspace.new_space.as_ref().unwrap().name_input.clone().unwrap();
             (
                 gpui::Focusable::focus_handle(input.read(cx), cx).is_focused(window),
                 gpui::Focusable::focus_handle(app.search_input.read(cx), cx).is_focused(window),
@@ -759,11 +759,11 @@ fn the_cursor_reaches_the_kind_switch_and_stays_in_the_dialog(cx: &mut TestAppCo
     h.view.update(&mut h.cx, |app, cx| app.open_new_space_dialog(cx));
     h.cx.run_until_parked();
     let on_switch = |h: &mut Harness| {
-        h.cx.update(|window, cx| h.view.read(cx).new_space.as_ref().unwrap().kind_focus.is_focused(window))
+        h.cx.update(|window, cx| h.view.read(cx).model.workspace.new_space.as_ref().unwrap().kind_focus.is_focused(window))
     };
     let inside = |h: &mut Harness| {
         h.cx.update(|window, cx| {
-            h.view.read(cx).new_space.as_ref().unwrap().focus.as_ref().unwrap().contains_focused(window, cx)
+            h.view.read(cx).model.workspace.new_space.as_ref().unwrap().focus.as_ref().unwrap().contains_focused(window, cx)
         })
     };
     // From the name, Shift-Tab goes back to the switch.
@@ -793,7 +793,7 @@ fn the_live_step_makes_one_live_space_of_local_and_remote_files(cx: &mut TestApp
     assert!(h.cx.debug_bounds("new-space-live-browse").is_some());
     assert!(h.cx.debug_bounds("new-space-remote").is_some());
     h.view.read_with(&h.cx, |app, _| {
-        let dialog = app.new_space.as_ref().unwrap();
+        let dialog = app.model.workspace.new_space.as_ref().unwrap();
         assert_eq!(dialog.kind, NewSpaceKind::Live);
         assert!(dialog.form.files.is_empty(), "the Static step's list is untouched");
         let label = dialog.form.create_label(NewSpaceKind::Live, app.new_space_live_counts());
@@ -803,7 +803,7 @@ fn the_live_step_makes_one_live_space_of_local_and_remote_files(cx: &mut TestApp
     h.view.update(&mut h.cx, |app, cx| app.new_space_create(cx));
     h.cx.run_until_parked();
     h.view.read_with(&h.cx, |app, _| {
-        let project = app.workspace_state.active_project().unwrap();
+        let project = app.model.workspace.workspace_state.active_project().unwrap();
         let space = project.log_spaces.last().unwrap();
         assert_eq!(space.kind, log_gpui::workspace::log_space::LogSpaceKind::Live);
         assert_eq!(space.files.len(), 2);
@@ -820,14 +820,14 @@ fn an_archive_on_the_live_step_is_listed_but_never_added(cx: &mut TestAppContext
     std::fs::write(&zip, b"PK\x03\x04 not read").unwrap();
     h.view.update(&mut h.cx, |app, cx| app.new_space_add_live_paths(vec![zip.to_string_lossy().into_owned()], cx));
     h.view.read_with(&h.cx, |app, _| {
-        let dialog = app.new_space.as_ref().unwrap();
+        let dialog = app.model.workspace.new_space.as_ref().unwrap();
         let file = &dialog.live_form.files[0];
         assert_eq!(file.warning().as_deref(), Some("Archives can only be added to a Static Log Space"));
         let counts = app.new_space_live_counts();
         assert_eq!(counts, LiveCounts::default(), "not counted in the label");
-        assert!(!dialog.form.can_create(NewSpaceKind::Live, counts.total(), app.workspace_state.active_project().unwrap()));
+        assert!(!dialog.form.can_create(NewSpaceKind::Live, counts.total(), app.model.workspace.workspace_state.active_project().unwrap()));
     });
     // Taken out again, the list is empty.
     h.view.update(&mut h.cx, |app, cx| app.new_space_remove_live_file(0, cx));
-    h.view.read_with(&h.cx, |app, _| assert!(app.new_space.as_ref().unwrap().live_form.files.is_empty()));
+    h.view.read_with(&h.cx, |app, _| assert!(app.model.workspace.new_space.as_ref().unwrap().live_form.files.is_empty()));
 }

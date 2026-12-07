@@ -29,7 +29,7 @@ fn history(h: &mut Harness) -> Vec<String> {
 }
 
 fn query(h: &mut Harness) -> String {
-    h.view.read_with(&h.cx, |app, _| app.focus.find().query.clone())
+    h.view.read_with(&h.cx, |app, _| app.model.focus.focus.find().query.clone())
 }
 
 fn step(h: &mut Harness, older: bool) -> bool {
@@ -92,5 +92,5 @@ fn forgetting_and_picking(cx: &mut TestAppContext) {
     h.view.update(&mut h.cx, |app, cx| app.pick_find_history("db", cx));
     h.cx.run_until_parked();
     assert_eq!(query(&mut h), "db");
-    assert_eq!(h.view.read_with(&h.cx, |app, _| app.focus.find().label()), "1/1");
+    assert_eq!(h.view.read_with(&h.cx, |app, _| app.model.focus.focus.find().label()), "1/1");
 }

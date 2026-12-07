@@ -52,8 +52,8 @@ impl AppView {
         // Bring the active tab into view when it changes (a file chosen in
         // the sidebar may open or switch to a tab off the end of the strip).
         let scroll_key = active_idx.map(|ix| (ix, labels.len()));
-        if scroll_key != self.tab_scrolled_to {
-            self.tab_scrolled_to = scroll_key;
+        if scroll_key != self.model.workspace.tab_scrolled_to {
+            self.model.workspace.tab_scrolled_to = scroll_key;
             if let Some(ix) = active_idx {
                 self.tab_scroll.scroll_to_item(ix);
             }

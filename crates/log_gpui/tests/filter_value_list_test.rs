@@ -33,7 +33,7 @@ fn drawn(h: &mut Harness) -> Vec<usize> {
 fn a_list_of_1000_values_builds_only_the_rows_in_sight(cx: &mut TestAppContext) {
     let mut h = common::open_app_with_lines(cx, &lines());
     h.view.update(&mut h.cx, |app, cx| {
-        app.context_sidebar.reveal(ContextSection::Filter);
+        app.model.focus.context_sidebar.reveal(ContextSection::Filter);
         app.pick_filter_column("thread", cx);
         app.filter_ui.expanded = Some("thread".into());
     });
@@ -58,6 +58,6 @@ fn a_list_of_1000_values_builds_only_the_rows_in_sight(cx: &mut TestAppContext) 
     let left = row(&mut h, i).unwrap();
     h.cx.simulate_click(gpui::point(left.origin.x + gpui::px(8.0), left.center().y), Modifiers::none());
     h.cx.run_until_parked();
-    let ticked = h.view.read_with(&h.cx, |app, _| app.filter_state.is_value_ticked("thread", &format!("worker-{i}")));
+    let ticked = h.view.read_with(&h.cx, |app, _| app.model.query.filter_state.is_value_ticked("thread", &format!("worker-{i}")));
     assert!(ticked, "worker-{i} is ticked");
 }

@@ -31,11 +31,11 @@ fn toggle(h: &mut Harness) {
 }
 
 fn row_count(h: &mut Harness) -> usize {
-    h.view.read_with(&h.cx, |app, _| app.focus_rows.len())
+    h.view.read_with(&h.cx, |app, _| app.model.focus.focus_rows.len())
 }
 
 fn label(h: &mut Harness) -> String {
-    h.view.read_with(&h.cx, |app, _| app.focus.find().label())
+    h.view.read_with(&h.cx, |app, _| app.model.focus.focus.find().label())
 }
 
 #[gpui::test]
@@ -60,7 +60,7 @@ fn with_empty_text_the_find_filter_narrows_nothing(cx: &mut TestAppContext) {
     search(&mut h, "INFO");
     toggle(&mut h);
     assert_eq!(row_count(&mut h), 4);
-    let filtering = h.view.read_with(&h.cx, |app, _| app.focus.find().find_filter_narrows());
+    let filtering = h.view.read_with(&h.cx, |app, _| app.model.focus.focus.find().find_filter_narrows());
     assert!(!filtering, "the funnel is not shown as active");
 
     // Typing while it is on narrows at once.
@@ -126,7 +126,7 @@ fn reopening_the_log_space_starts_with_the_find_filter_off(cx: &mut TestAppConte
     toggle(&mut h);
     assert_eq!(row_count(&mut h), 2);
     let space_id = h.view.read_with(&h.cx, |app, _| {
-        let project = app.workspace_state.active_project().unwrap();
+        let project = app.model.workspace.workspace_state.active_project().unwrap();
         project.working_set.active_tab().unwrap().target.space_id().unwrap().to_string()
     });
 
@@ -135,7 +135,7 @@ fn reopening_the_log_space_starts_with_the_find_filter_off(cx: &mut TestAppConte
     h.view.update(&mut h.cx, |app, cx| app.open_log_space_tab(&space_id, cx));
     h.cx.run_until_parked();
 
-    let (text, filter) = h.view.read_with(&h.cx, |app, _| (app.focus.find().query.clone(), app.focus.find().find_filter));
+    let (text, filter) = h.view.read_with(&h.cx, |app, _| (app.model.focus.focus.find().query.clone(), app.model.focus.focus.find().find_filter));
     assert_eq!(text, "db", "the find text is restored");
     assert!(!filter);
     assert_eq!(row_count(&mut h), 4);
@@ -145,7 +145,7 @@ fn reopening_the_log_space_starts_with_the_find_filter_off(cx: &mut TestAppConte
 fn reopening_a_file_view_starts_with_the_find_filter_off(cx: &mut TestAppContext) {
     let mut h = common::open_app_with_lines(cx, &lines());
     let (space_id, file_id) = h.view.read_with(&h.cx, |app, _| {
-        let project = app.workspace_state.active_project().unwrap();
+        let project = app.model.workspace.workspace_state.active_project().unwrap();
         let space_id = project.working_set.active_tab().unwrap().target.space_id().unwrap().to_string();
         let file_id = project.log_space(&space_id).unwrap().files[0].file_id.clone();
         (space_id, file_id)
@@ -162,7 +162,7 @@ fn reopening_a_file_view_starts_with_the_find_filter_off(cx: &mut TestAppContext
     h.view.update(&mut h.cx, |app, cx| app.open_file_view_tab(&space_id, &file_id, cx));
     h.cx.run_until_parked();
 
-    let (text, on) = h.view.read_with(&h.cx, |app, _| (app.focus.find().query.clone(), app.focus.find().find_filter));
+    let (text, on) = h.view.read_with(&h.cx, |app, _| (app.model.focus.focus.find().query.clone(), app.model.focus.focus.find().find_filter));
     assert_eq!(text, "db", "the find text is restored");
     assert!(!on);
     assert_eq!(row_count(&mut h), 4);
@@ -274,7 +274,7 @@ fn invalid_find_text_keeps_narrowing_with_the_last_valid_expression(cx: &mut Tes
     find(&mut h, "db");
     toggle(&mut h);
     find(&mut h, "db AND (");
-    let error = h.view.read_with(&h.cx, |app, _| app.focus.find().parse_error.is_some());
+    let error = h.view.read_with(&h.cx, |app, _| app.model.focus.focus.find().parse_error.is_some());
     assert!(error, "the error indicator shows");
     assert_eq!(row_count(&mut h), 2, "still narrowed by \"db\"");
     assert_eq!(label(&mut h), "2 of 4 lines");

@@ -16,7 +16,7 @@ fn fatal(name: &str, range: std::ops::Range<usize>, offset: usize) -> Vec<String
 fn a_level_first_seen_live_joins_the_filter_values(cx: &mut TestAppContext) {
     let mut f = open(cx, &[("alpha", 0), ("beta", 1)], 60, 1_000_000);
     setup(&mut f);
-    let rebuilds = f.h.view.read_with(&f.h.cx, |app, _| app.refreshes.rebuilds);
+    let rebuilds = f.h.view.read_with(&f.h.cx, |app, _| app.model.workspace.refreshes.rebuilds);
     for n in 0..3 {
         let start = 60 + n * 20;
         f.send("alpha", fatal("alpha", start..start + 20, 0));
@@ -25,7 +25,7 @@ fn a_level_first_seen_live_joins_the_filter_values(cx: &mut TestAppContext) {
         check_against_rebuild(&mut f, &format!("batch {n}"));
     }
     f.h.view.read_with(&f.h.cx, |app, _| {
-        assert_eq!(app.refreshes.rebuilds, rebuilds + 3, "only the checks built the view again");
+        assert_eq!(app.model.workspace.refreshes.rebuilds, rebuilds + 3, "only the checks built the view again");
         let index = app.index();
         let fatal = index.column("level").unwrap().values.iter().find(|v| v.folded == "fatal").map(|v| v.count);
         // `fatal` keeps every fourth line of `lines`, the INFO ones.
@@ -36,7 +36,7 @@ fn a_level_first_seen_live_joins_the_filter_values(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_live_log_space_keeps_no_columns_of_its_own_per_row(cx: &mut TestAppContext) {
     let mut f = open(cx, &[("alpha", 0)], 60, 1_000_000);
-    let rebuilds = f.h.view.read_with(&f.h.cx, |app, _| app.refreshes.rebuilds);
+    let rebuilds = f.h.view.read_with(&f.h.cx, |app, _| app.model.workspace.refreshes.rebuilds);
     // Times stay within the hour `lines` writes in: they do not go back.
     for n in 0..5 {
         let start = 60 + n * 300;
@@ -44,12 +44,12 @@ fn a_live_log_space_keeps_no_columns_of_its_own_per_row(cx: &mut TestAppContext)
         f.pump();
     }
     f.h.view.read_with(&f.h.cx, |app, _| {
-        assert_eq!(app.refreshes.rebuilds, rebuilds, "lines were added in place");
-        assert!(app.view.len() > 1_500);
-        assert!(matches!(app.filter_index, ViewIndex::Space(_)));
+        assert_eq!(app.model.workspace.refreshes.rebuilds, rebuilds, "lines were added in place");
+        assert!(app.model.workspace.view.len() > 1_500);
+        assert!(matches!(app.model.query.filter_index, ViewIndex::Space(_)));
         // Values and maps only: nothing per row, so no row was parsed for
         // the space's columns on top of its file's Indexing.
-        assert!(app.filter_index.own_heap_bytes() < 64 * 1024, "{} bytes", app.filter_index.own_heap_bytes());
+        assert!(app.model.query.filter_index.own_heap_bytes() < 64 * 1024, "{} bytes", app.model.query.filter_index.own_heap_bytes());
     });
     check_against_rebuild(&mut f, "after the batches");
 }

@@ -31,8 +31,8 @@ fn open(cx: &mut TestAppContext, window: usize) -> Remote {
 fn open_one(cx: &mut TestAppContext, window: usize, command: bool) -> Remote {
     let mut h = common::open_app(cx);
     let file_id = h.view.update(&mut h.cx, |app, cx| {
-        app.live.window = window;
-        let project = app.workspace_state.active_project_mut().unwrap();
+        app.model.sources.live.window = window;
+        let project = app.model.workspace.workspace_state.active_project_mut().unwrap();
         let space = project.create_log_space("Remote", LogSpaceKind::Live).unwrap();
         let file_id = if command {
             space.add_remote_commands(&[("srv-1".into(), "web1".into(), "tail -f app.log".into(), None)]).unwrap().added[0].clone()
@@ -48,7 +48,7 @@ fn open_one(cx: &mut TestAppContext, window: usize, command: bool) -> Remote {
     let (tx, events) = async_channel::unbounded();
     let (commands, _rx) = async_channel::unbounded();
     h.view.update(&mut h.cx, |app, _| {
-        app.live.sources.insert(
+        app.model.sources.live.sources.insert(
             file_id.clone(),
             LiveSourceState {
                 handle: SourceHandle { events, commands },
@@ -108,7 +108,7 @@ impl Remote {
                 .map(|e| (e.index, e.generation, e.raw_line.to_string(), e.break_before.as_ref().map(|m| m.label.clone()), e.stream))
                 .collect();
             let hold = app.hold_info(&self.id).map(|i| i.lines);
-            (rows, app.filter_pass.to_vec(), app.focus.search().matched_rows.to_vec(), hold)
+            (rows, app.model.query.filter_pass.to_vec(), app.model.focus.focus.search().matched_rows.to_vec(), hold)
         })
     }
 }
@@ -141,7 +141,7 @@ fn like_golden(cx: &mut TestAppContext, name: &str, window: usize, command: bool
         have.push_str(&format!("## step {n}\n{}", render(&r.view())));
     }
     r.h.view.read_with(&r.h.cx, |app, _| {
-        let parsed = &app.parsed_files[&r.id];
+        let parsed = &app.model.workspace.parsed_files[&r.id];
         assert!(parsed.indexed.is_some(), "read through its Line Index");
     });
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/cached_remote_app").join(format!("{name}.txt"));
@@ -217,7 +217,7 @@ fn clear_and_an_earlier_file_show_what_they_should(cx: &mut TestAppContext) {
 
 impl Remote {
     fn space_id(&self) -> String {
-        self.h.view.read_with(&self.h.cx, |app, _| app.workspace_state.active_project().unwrap().log_spaces.iter().find(|s| s.name == "Remote").unwrap().id.clone())
+        self.h.view.read_with(&self.h.cx, |app, _| app.model.workspace.workspace_state.active_project().unwrap().log_spaces.iter().find(|s| s.name == "Remote").unwrap().id.clone())
     }
 
     fn cache_dir(&self) -> std::path::PathBuf {
@@ -239,7 +239,7 @@ fn a_remote_file_removed_from_its_log_space_takes_its_cache_along(cx: &mut TestA
     r.h.view.update(&mut r.h.cx, |app, cx| app.remove_file_from_space(&space, FILE_ID, cx));
     r.h.cx.run_until_parked();
     assert!(!dir.exists(), "its cache is gone");
-    r.h.view.read_with(&r.h.cx, |app, _| assert!(app.live.cached.is_empty(), "nothing reads it"));
+    r.h.view.read_with(&r.h.cx, |app, _| assert!(app.model.sources.live.cached.is_empty(), "nothing reads it"));
 }
 
 #[gpui::test]
@@ -261,7 +261,7 @@ impl Remote {
     /// Remote File when `with_file`.
     fn open_other_space(&mut self, name: &str, with_file: bool) -> String {
         let id = self.h.view.update(&mut self.h.cx, |app, cx| {
-            let project = app.workspace_state.active_project_mut().unwrap();
+            let project = app.model.workspace.workspace_state.active_project_mut().unwrap();
             let space = project.create_log_space(name, LogSpaceKind::Live).unwrap();
             if with_file {
                 space.add_remote_files(&[("srv-1".into(), "web1".into(), "/app/app.log".into())]).unwrap();
@@ -277,7 +277,7 @@ impl Remote {
     /// Close the tab of Log Space `space_id`.
     fn close_tab_of(&mut self, space_id: &str) {
         self.h.view.update(&mut self.h.cx, |app, cx| {
-            let tabs = app.workspace_state.active_project().unwrap().working_set.tabs();
+            let tabs = app.model.workspace.workspace_state.active_project().unwrap().working_set.tabs();
             let at = tabs.iter().position(|t| t.target.space_id() == Some(space_id)).unwrap();
             app.close_tab_at(at, cx);
         });
@@ -358,9 +358,9 @@ fn a_cache_that_cannot_be_written_stops_the_file_and_keeps_its_lines(cx: &mut Te
     r.append(lines(50..60));
     set_mode(&dir, 0o644);
     r.h.view.read_with(&r.h.cx, |app, _| {
-        let notice = app.notice.clone().unwrap_or_default();
+        let notice = app.model.workspace.notice.clone().unwrap_or_default();
         assert!(notice.contains("not read any further"), "{notice}");
-        assert!(matches!(app.live.sources[FILE_ID].status, log_gpui::live::SourceStatus::Error(_)));
+        assert!(matches!(app.model.sources.live.sources[FILE_ID].status, log_gpui::live::SourceStatus::Error(_)));
     });
     assert_eq!(r.view().0.len(), rows, "the lines it had stay");
     // What the source still sends is not read.

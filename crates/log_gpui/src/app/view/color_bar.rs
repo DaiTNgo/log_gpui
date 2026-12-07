@@ -19,7 +19,7 @@ impl AppView {
     fn bar_swatch(&self, id: String, color: &HighlightColor, tone: Tone, size: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
         let pick = color.clone();
         let hover = color.clone();
-        let paints_selection = self.color_bar.as_ref().is_some_and(|b| b.paints_selection());
+        let paints_selection = self.model.query.color_bar.as_ref().is_some_and(|b| b.paints_selection());
         swatch(ElementId::from(id), color, tone, size)
             .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
                 this.preview_bar_color(hovered.then(|| hover.clone()), cx)
@@ -108,7 +108,7 @@ impl AppView {
 
     /// The bar, or `None` when it is closed.
     pub(super) fn render_color_bar(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let bar = self.color_bar.clone()?;
+        let bar = self.model.query.color_bar.clone()?;
         let tone = self.tone(cx);
         let is_rule = matches!(bar.target, ColorTarget::Rule(_));
         let recolor_removal = match &bar.target {
@@ -151,7 +151,7 @@ impl AppView {
                                 (_, Some((file, line, text, byte))) => this.remove_raw_marker(file, *line, text, *byte, cx),
                                 _ => {}
                             }
-                            this.color_bar = None;
+                            this.model.query.color_bar = None;
                             cx.notify();
                         })),
                 );
@@ -164,7 +164,7 @@ impl AppView {
                         .icon(IconName::Close)
                         .label("Remove highlight")
                         .on_click(cx.listener(move |this, _, _window, cx| {
-                            this.color_bar = None;
+                            this.model.query.color_bar = None;
                             this.remove_text_highlight(&key, cx);
                         })),
                 );

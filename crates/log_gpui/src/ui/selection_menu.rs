@@ -19,10 +19,10 @@ const LABEL_CHARS: usize = 24;
 
 pub fn selection_menu(menu: PopupMenu, view: &Entity<AppView>, cx: &App) -> PopupMenu {
     let this = view.read(cx);
-    let Some(target) = this.selection_menu.clone() else { return menu };
+    let Some(target) = this.model.view.selection_menu.clone() else { return menu };
     let colors = this.bar_colors();
     let tone = if cx.theme().is_dark() { Tone::Dark } else { Tone::Light };
-    let color_keys = this.keymap.shortcuts(Command::ColorSelection).first().map(|s| s.keystroke());
+    let color_keys = this.model.settings.keymap.shortcuts(Command::ColorSelection).first().map(|s| s.keystroke());
     let filter_custom = target.cell.as_ref().map(|c| this.filters_as_custom(&c.column, c.whole));
 
     let mut menu = menu.min_w(px(240.0));

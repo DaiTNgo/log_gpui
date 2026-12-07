@@ -8,26 +8,26 @@ use gpui::{
 
 impl AppView {
     pub fn toggle_panel(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
-        let panel = self.floating_panels.entry(kind).or_insert_with(|| {
+        let panel = self.model.focus.floating_panels.entry(kind).or_insert_with(|| {
             FloatingPanelState::default_for(kind)
         });
         panel.open = !panel.open;
-        self.panel_gesture = None;
+        self.model.focus.panel_gesture = None;
         if panel.open && kind == PanelKind::Filter {
-            self.focus.search_mut().is_open = false;
+            self.model.focus.focus.search_mut().is_open = false;
         }
         cx.notify();
     }
 
     pub fn panel(&self, kind: PanelKind) -> FloatingPanelState {
         *self
-            .floating_panels
+            .model.focus.floating_panels
             .get(&kind)
             .unwrap_or(&FloatingPanelState::default_for(kind))
     }
 
     pub fn panel_mut(&mut self, kind: PanelKind) -> &mut FloatingPanelState {
-        self.floating_panels
+        self.model.focus.floating_panels
             .entry(kind)
             .or_insert_with(|| FloatingPanelState::default_for(kind))
     }
@@ -43,7 +43,7 @@ impl AppView {
         _cx: &mut Context<Self>,
     ) {
         let st = self.panel(kind);
-        self.panel_gesture = Some(PanelGesture {
+        self.model.focus.panel_gesture = Some(PanelGesture {
             kind,
             edge: None,
             start: st,
@@ -60,7 +60,7 @@ impl AppView {
         _cx: &mut Context<Self>,
     ) {
         let st = self.panel(kind);
-        self.panel_gesture = Some(PanelGesture {
+        self.model.focus.panel_gesture = Some(PanelGesture {
             kind,
             edge: Some(edge),
             start: st,
@@ -75,7 +75,7 @@ impl AppView {
         pos: gpui::Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let Some(gesture) = self.panel_gesture else {
+        let Some(gesture) = self.model.focus.panel_gesture else {
             return;
         };
         if gesture.kind != kind {
@@ -101,13 +101,13 @@ impl AppView {
     }
 
     pub fn panel_gesture_end(&mut self, _cx: &mut Context<Self>) {
-        self.panel_gesture = None;
+        self.model.focus.panel_gesture = None;
     }
 
     pub fn close_all_panels(&mut self) {
-        for panel in self.floating_panels.values_mut() {
+        for panel in self.model.focus.floating_panels.values_mut() {
             panel.open = false;
         }
-        self.panel_gesture = None;
+        self.model.focus.panel_gesture = None;
     }
 }
