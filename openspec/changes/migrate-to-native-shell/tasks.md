@@ -30,7 +30,7 @@
 
 ## 3. Giai đoạn 2: view-model Rust không UI
 
-- [ ] 3.1 Lập bảng ánh xạ: mỗi màn hình hoặc `Entity` GPUI trong `src/app` và `src/ui` sang view-model đích trong `log_core::ui_model`. Lập danh sách 76 file test dùng `VisualTestContext`/`TestAppContext` và test thay thế cho từng file.
+- [x] 3.1 Lập bảng ánh xạ (ui-model-map.md): mỗi màn hình hoặc `Entity` GPUI trong `src/app` và `src/ui` sang view-model đích trong `log_core::ui_model`. Lập danh sách 76 file test dùng `VisualTestContext`/`TestAppContext` và test thay thế cho từng file.
 - [ ] 3.2 View-model cửa sổ, sidebar, Project và tab (`tabs.rs`, `spaces.rs`, `projects.rs`, `persist.rs`). Chuyển test tương ứng.
 - [ ] 3.3 View-model Parsed View và Raw View (`raw.rs`, `raw_list.rs`, `selection.rs`, `text_select.rs`, `marking.rs`). Chuyển test.
 - [ ] 3.4 View-model Filter, Search và Highlight (`filter.rs`, `search.rs`, `highlights.rs`, `go_to.rs`). Chuyển test.
