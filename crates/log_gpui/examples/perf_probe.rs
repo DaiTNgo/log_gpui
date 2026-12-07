@@ -10,6 +10,15 @@
 //! Value toggle, a Time Range change and a Live Window trim (the first
 //! lines are `app ...`). Run it in release:
 //! `cargo run --release --example perf_probe [lines]`.
+//!
+//! `perf_probe --frames [--lines N] [--file PATH] [--frames-n K]` is the frame
+//! time scenario (migrate-to-native-shell, task 1.2): the real `AppView` in a
+//! 1400x900 test window on a Log Space of `N` lines (3,000,000 by default;
+//! written to `PATH` first when given and missing), with Syntax Color on, one
+//! Highlight Rule and one Search. It times each frame (a resize that makes
+//! the window lay out and paint again, then the work parked behind it, such
+//! as reading the rows now in sight) while the scroll offset sweeps the whole
+//! log as a scrollbar drag does, and while Page Down is held.
 use log_gpui::filter::FilterState;
 use log_gpui::filter_index::FilterIndex;
 use log_gpui::highlight::{HighlightRule, paint_rows};
@@ -37,6 +46,12 @@ fn time<T>(label: &str, f: impl FnOnce() -> T) -> T {
 }
 
 fn main() {
+    if std::env::args().any(|a| a == "--histogram") {
+        return histogram_probe(10_000_000);
+    }
+    if std::env::args().any(|a| a == "--frames") {
+        return frames_probe();
+    }
     let n: usize = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(1_000_000);
     let levels = ["INFO", "DEBUG", "WARN", "ERROR"];
     let tags = ["auth", "api", "db", "cache", "worker"];
@@ -287,4 +302,122 @@ fn tab_switch_probe(n: usize) {
             h.cx.run_until_parked();
         });
     }
+}
+
+fn arg_value(name: &str) -> Option<String> {
+    let args: Vec<String> = std::env::args().collect();
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
+}
+
+fn percentile(sorted: &[f64], p: f64) -> f64 {
+    sorted[(((sorted.len() - 1) as f64) * p).round() as usize]
+}
+
+fn report(label: &str, mut ms: Vec<f64>) {
+    ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    println!(
+        "{label:<34} frames {:>5}  p50 {:>8.2} ms  p95 {:>8.2} ms  p99 {:>8.2} ms  max {:>8.2} ms",
+        ms.len(),
+        percentile(&ms, 0.5),
+        percentile(&ms, 0.95),
+        percentile(&ms, 0.99),
+        ms.last().unwrap()
+    );
+}
+
+/// p50/p99/max frame time while the scrollbar is dragged over the whole log
+/// and while Page Down is held, on `--lines` lines (3,000,000 by default).
+fn frames_probe() {
+    use gpui::{Modifiers, point, px, size};
+    use log_gpui::workspace::log_space::{ImportSource, LogSpaceKind};
+
+    let n: usize = arg_value("--lines").and_then(|a| a.parse().ok()).unwrap_or(3_000_000);
+    let frames: usize = arg_value("--frames-n").and_then(|a| a.parse().ok()).unwrap_or(600);
+    let mut cx = gpui::TestAppContext::single();
+    let mut h = common::open_app(&mut cx);
+    let path = match arg_value("--file") {
+        Some(p) => std::path::PathBuf::from(p),
+        None => h.dir.path().join("big.log"),
+    };
+    if !path.exists() {
+        use std::io::Write;
+        let mut w = std::io::BufWriter::new(std::fs::File::create(&path).unwrap());
+        for i in 0..n {
+            writeln!(w, "{}", live_line(i)).unwrap();
+        }
+    }
+    println!("file {} ({} MB), {n} lines", path.display(), std::fs::metadata(&path).unwrap().len() / 1_000_000);
+    let rss0 = rss_mb();
+    let source = ImportSource::Disk(path.to_string_lossy().into_owned());
+    time("open Log Space", || {
+        h.view.update(&mut h.cx, |app, cx| app.create_log_space("Probe", LogSpaceKind::Static, &[source], cx));
+        h.cx.run_until_parked();
+    });
+    // Syntax Color on (explicitly), one Highlight Rule, one Search.
+    h.view.update(&mut h.cx, |app, cx| {
+        app.set_show_syntax_color(true, cx);
+        let color = log_gpui::palette::next_rule_color(0);
+        let _ = app.add_highlight_rule("level", &["warn".to_string()], &[], color, cx);
+    });
+    h.cx.run_until_parked();
+    time("Search (Enter, every line)", || {
+        h.view.update(&mut h.cx, |app, cx| app.trigger_search_query("user=42", cx));
+        h.cx.run_until_parked();
+    });
+    let (rows, matches, syntax) = h.view.read_with(&h.cx, |app, _| {
+        (app.view.len(), app.focus.search().total_matches(), app.workspace_state.show_syntax_color)
+    });
+    println!("rows {rows}, matches {matches}, syntax color {syntax}, RSS +{:.0} MB", rss_mb() - rss0);
+
+    let mut tick = 0usize;
+    let mut frame = |h: &mut common::Harness| {
+        tick += 1;
+        let t = Instant::now();
+        h.cx.simulate_resize(size(px(1400.0 + (tick % 2) as f32), px(900.0)));
+        h.cx.run_until_parked();
+        t.elapsed().as_secs_f64() * 1e3
+    };
+    // Warm up: first layout.
+    for _ in 0..5 {
+        frame(&mut h);
+    }
+    let handle = h.view.read_with(&h.cx, |app, _| app.scroll_handle.clone());
+    let (row_height, viewport, max) = h.view.read_with(&h.cx, |app, _| {
+        let b = handle.0.borrow().base_handle.clone();
+        (app.text_scale().row_height(), f32::from(b.bounds().size.height), f32::from(b.max_offset().y))
+    });
+    println!("row height {row_height}px, viewport {viewport}px, scroll range {max}px ({:.0} rows)", max / row_height);
+
+    // Scrollbar drag: the thumb moves from the top to the bottom and back
+    // over `frames` frames, so each frame lands on rows not read before.
+    let mut drag = Vec::new();
+    for pass in 0..2 {
+        for k in 0..frames / 2 {
+            let f = k as f32 / (frames / 2 - 1) as f32;
+            let f = if pass == 0 { f } else { 1.0 - f };
+            let base = handle.0.borrow().base_handle.clone();
+            base.set_offset(point(base.offset().x, px(-max * f)));
+            drag.push(frame(&mut h));
+        }
+    }
+    report("scrollbar drag (top-bottom-top)", drag);
+
+    // Page Down held from the top: one key press a frame, 30 a second.
+    h.view.update(&mut h.cx, |app, cx| app.jump_to_row(0, cx));
+    h.cx.run_until_parked();
+    let fh = h.view.read_with(&h.cx, |app, _| app.focus_handle.clone());
+    h.cx.update(|window, cx| window.focus(&fh, cx));
+    let start_row = h.view.read_with(&h.cx, |app, _| app.selected_row_pos);
+    let mut pd = Vec::new();
+    for _ in 0..frames {
+        let t = Instant::now();
+        h.cx.simulate_keystrokes("pagedown");
+        h.cx.run_until_parked();
+        pd.push(t.elapsed().as_secs_f64() * 1e3);
+    }
+    let end_row = h.view.read_with(&h.cx, |app, _| app.selected_row_pos);
+    println!("page down: selected row {start_row:?} -> {end_row:?}");
+    report("Page Down held (key + frame)", pd);
+    let _ = Modifiers::none();
+    println!("RSS now {:.0} MB (+{:.0} MB)", rss_mb(), rss_mb() - rss0);
 }

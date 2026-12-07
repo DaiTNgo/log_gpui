@@ -3,7 +3,7 @@
 Đã làm trên các branch `worktree-agent-afad5f5deed4632f2` (baseline GPUI), `worktree-agent-aea813594b57e8149` (spike `mixed`/TSX, không còn dùng) và `worktree-agent-aed6504367915b2df` (spike `rust`). Chưa merge vào branch này, nên chưa tick. Kết quả: `spike-results/`.
 
 - [ ] 1.1 Cài CLI `nsh` ≥ 0.8.1 và dựng `spikes/nsh_grid_rust` bằng `nsh init --template rust`, ngoài workspace chính. Ghi lại cargo thường có đủ không.
-- [ ] 1.2 Đo baseline GPUI bằng `examples/perf_probe.rs --frames`, bản release, file 3.000.000 dòng.
+- [x] 1.2 Đo baseline GPUI bằng `examples/perf_probe.rs --frames`, bản release, file 3.000.000 dòng.
 - [ ] 1.3 Lưới log bằng `virtual_list` Rust trên 3M dòng, có Syntax Color, một Highlight và Search. Đo Page Down, nhảy xa, kéo thanh cuộn.
 - [ ] 1.4 Histogram 2.000 cột bằng custom draw: hover và kéo chọn khoảng thời gian.
 - [ ] 1.5 Phím tắt toàn cục, focus giữa ô nhập và lưới, IME tiếng Việt (mô phỏng).
