@@ -3,47 +3,56 @@
 //! Enter makes the typed line the current line of the open Focus Tab, as a
 //! Search jump does; Escape closes the bar without moving. Nothing else
 //! changes: Search, Filter and Time Range stay as they are, and the bar's
-//! text is not remembered.
+//! text is not remembered. The bar's state, how a text is read and the hint
+//! are `log_core::ui_model::query::go_to`; the input and the bar are here.
 
 use super::AppView;
 use super::focus::Origin;
 use crate::focus::LineRef;
-use crate::go_to::{self, GoToError};
 use crate::workspace::working_set::ViewMode;
 use gpui::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement, SharedString, Styled, Subscription,
-    Window, div, px,
+    AppContext as _, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, Sizable as _, h_flex};
 use gpui_kit::assets::IconName;
+use log_core::ui_model::query::go_to::{GoToSource, GoToTarget, go_to_target};
 use std::sync::Arc;
 
-pub struct GoToState {
-    pub input: Entity<InputState>,
-    /// Why the last Enter did not jump, and the text it was pressed on.
-    pub error: Option<(GoToError, String)>,
-    /// The file a line number is read in, as found when the bar opened.
-    pub file: Option<LineFile>,
-    _subscription: Subscription,
-}
+pub use log_core::ui_model::query::go_to::{GoToState, LineFile};
 
-/// Where a Go to lands.
-enum GoToTarget {
-    /// A line of a file, possibly past its end.
-    Line(LineFile, go_to::LineTarget),
-    /// The row a time lands on.
-    Row(LineRef),
-}
+/// What Go to reads of the open view, over the app's state.
+struct ViewSource<'a>(&'a AppView);
 
-/// The file Go to Line counts lines in.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LineFile {
-    pub file_id: String,
-    pub name: String,
-    pub generation: u32,
-    pub line_count: usize,
+impl GoToSource for ViewSource<'_> {
+    fn file_names(&self) -> Vec<(String, String)> {
+        self.0.raw_sections().iter().map(|s| (s.file_id.clone(), s.display_name.clone())).collect()
+    }
+
+    fn line_file(&self, file_id: Option<&str>) -> Option<LineFile> {
+        self.0.line_file(file_id)
+    }
+
+    fn timed_span(&self) -> Option<(usize, usize)> {
+        self.0.timed_span()
+    }
+
+    fn own_time(&self, row: usize) -> Option<f64> {
+        self.0.rows().own_time(row)
+    }
+
+    fn selected_row(&self) -> Option<usize> {
+        self.0.model.view.selected_row_pos.and_then(|pos| self.0.row_at(pos))
+    }
+
+    fn first_row_at(&self, at: f64) -> Option<usize> {
+        crate::time_histogram::first_row_at(&self.0.model.query.filter_index.read(&self.0.model.workspace.view.rows), at, self.0.view_times_ascend())
+    }
+
+    fn line_ref_of_entry(&self, row: usize) -> Option<LineRef> {
+        self.0.line_ref_of_entry(row)
+    }
 }
 
 impl AppView {
@@ -53,12 +62,13 @@ impl AppView {
             return;
         }
         let file = self.go_to_line_file();
-        if let Some(state) = self.model.query.go_to.as_mut() {
-            state.file = file;
-            state.input.update(cx, |input, cx| {
-                input.focus(window, cx);
-                input.select_all(window, cx);
-            });
+        if !self.model.query.open_go_to(file) {
+            if let Some((input, _)) = &self.filter_ui.go_to_input {
+                input.update(cx, |input, cx| {
+                    input.focus(window, cx);
+                    input.select_all(window, cx);
+                });
+            }
             cx.notify();
             return;
         }
@@ -67,32 +77,27 @@ impl AppView {
         let subscription = cx.subscribe_in(
             &input,
             window,
-            |this: &mut Self, _, event: &InputEvent, window, cx| match event {
+            |this: &mut Self, input, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { .. } => this.commit_go_to(window, cx),
                 InputEvent::Change => {
                     // The error goes once the text it was about is changed.
+                    let text = input.read(cx).value().to_string();
                     let Some(state) = this.model.query.go_to.as_mut() else { return };
-                    let text = state.input.read(cx).value().to_string();
-                    if state.error.as_ref().is_some_and(|(_, at)| *at != text) {
-                        state.error = None;
+                    if state.text_changed(&text) {
                         cx.notify();
                     }
                 }
                 _ => {}
             },
         );
-        self.model.query.go_to = Some(GoToState {
-            input,
-            error: None,
-            file,
-            _subscription: subscription,
-        });
+        self.filter_ui.go_to_input = Some((input, subscription));
         cx.notify();
     }
 
     /// Close the bar without moving; the keyboard goes back to the view.
     pub fn close_go_to(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.model.query.go_to.take().is_some() {
+        if self.model.query.close_go_to() {
+            self.filter_ui.go_to_input = None;
             window.focus(&self.focus_handle, cx);
             cx.notify();
         }
@@ -102,9 +107,12 @@ impl AppView {
     /// typed time. The bar stays open with an error when the text is none of
     /// them, or the time is outside the view.
     pub fn commit_go_to(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(state) = self.model.query.go_to.as_ref() else { return };
-        let text = state.input.read(cx).value().to_string();
-        match self.go_to_target(&text) {
+        let Some((input, _)) = &self.filter_ui.go_to_input else { return };
+        if self.model.query.go_to.is_none() {
+            return;
+        }
+        let text = input.read(cx).value().to_string();
+        match go_to_target(&ViewSource(self), &text) {
             Ok(GoToTarget::Line(file, target)) => {
                 self.close_go_to(window, cx);
                 let line = LineRef {
@@ -115,13 +123,8 @@ impl AppView {
                 // Moving the current line drops the note of an earlier Go to.
                 self.set_current_line(line, Origin::Jump, cx);
                 if target.past_end {
-                    let note = format!(
-                        "{} has {} lines; went to the last one.",
-                        file.name,
-                        super::format_count(file.line_count)
-                    );
-                    self.model.workspace.notice = Some(note.clone());
-                    self.model.query.go_to_notice = Some(note);
+                    let m = &mut self.model;
+                    m.query.go_to_past_end(&file, &mut m.workspace.notice);
                 }
             }
             Ok(GoToTarget::Row(line)) => {
@@ -129,43 +132,10 @@ impl AppView {
                 self.set_current_line(line, Origin::Jump, cx);
             }
             Err(error) => {
-                if let Some(state) = self.model.query.go_to.as_mut() {
-                    state.error = Some((error, text));
-                }
+                self.model.query.go_to_failed(error, text);
                 cx.notify();
             }
         }
-    }
-
-    /// Where the typed text lands: `file:line` in that file, a line number
-    /// in the file of `go_to_line_file`, else a time.
-    fn go_to_target(&self, text: &str) -> Result<GoToTarget, GoToError> {
-        let sections = self.raw_sections();
-        let names: Vec<&str> = sections.iter().map(|s| s.display_name.as_str()).collect();
-        if let Some((ix, line)) = go_to::split_file_line(text, &names) {
-            let file = self.line_file(Some(&sections[ix].file_id)).ok_or(GoToError::NoLines)?;
-            let target = go_to::resolve_line(file.line_count, go_to::parse_line(line)?)?;
-            return Ok(GoToTarget::Line(file, target));
-        }
-        // Read again: a live file may have grown since the bar opened.
-        let file = self.go_to_line_file().ok_or(GoToError::NoLines)?;
-        match go_to::parse_line(text) {
-            Ok(n) => return Ok(GoToTarget::Line(file.clone(), go_to::resolve_line(file.line_count, n)?)),
-            Err(GoToError::NotALineNumber) => {}
-            Err(e) => return Err(e),
-        }
-        let (first, last) = self.timed_span().ok_or(GoToError::NotALineNumber)?;
-        let rows = self.rows();
-        let time_of = |row: usize| rows.own_time(row).unwrap_or(0.0);
-        let selected = self.model.view.selected_row_pos.and_then(|pos| self.row_at(pos));
-        let day_of = selected.and_then(|ix| rows.own_time(ix)).unwrap_or(time_of(first));
-        let at = go_to::parse_time(text, Some(day_of)).ok_or(GoToError::NotALineNumber)?;
-        if at < time_of(first) || at > time_of(last) {
-            return Err(GoToError::TimeOutside);
-        }
-        let ix = crate::time_histogram::first_row_at(&self.model.query.filter_index.read(&self.model.workspace.view.rows), at, self.view_times_ascend())
-            .ok_or(GoToError::TimeOutside)?;
-        self.line_ref_of_entry(ix).map(GoToTarget::Row).ok_or(GoToError::NoLines)
     }
 
     /// Whether the rows' times ascend (no time last): a Log Space's are
@@ -186,35 +156,18 @@ impl AppView {
     /// The text beside the Go to field: the file and its lines, or why the
     /// last Enter did not jump (with the view's time span for a time outside it).
     pub fn go_to_hint(&self) -> String {
-        let Some(state) = self.model.query.go_to.as_ref() else { return String::new() };
-        match &state.error {
-            Some((GoToError::TimeOutside, _)) => match self.timed_span() {
-                Some((first, last)) => format!(
-                    "Outside the view: {} – {}",
-                    self.rows().get(first).map_or(String::new(), |e| e.time_str().to_string()),
-                    self.rows().get(last).map_or(String::new(), |e| e.time_str().to_string())
-                ),
-                None => GoToError::TimeOutside.message().to_string(),
-            },
-            Some((error, _)) => error.message().to_string(),
-            None => match &state.file {
-                Some(f) if f.line_count > 0 => {
-                    format!("{} · lines 1–{} · or a time", f.name, super::format_count(f.line_count))
-                }
-                Some(f) => format!("{} · no lines", f.name),
-                None => "No file".into(),
-            },
-        }
+        self.model.query.go_to_hint(|| {
+            let (first, last) = self.timed_span()?;
+            let time = |row: usize| self.rows().get(row).map_or(String::new(), |e| e.time_str().to_string());
+            Some((time(first), time(last)))
+        })
     }
 
     /// Drop the note a Go to left, once the current line moves on. A notice
     /// from anything else stays.
     pub(super) fn drop_go_to_notice(&mut self) {
-        if let Some(note) = self.model.query.go_to_notice.take() {
-            if self.model.workspace.notice.as_ref() == Some(&note) {
-                self.model.workspace.notice = None;
-            }
-        }
+        let m = &mut self.model;
+        m.query.drop_go_to_notice(&mut m.workspace.notice);
     }
 
     /// The file a typed line number is read in: the current line's file,
@@ -263,6 +216,7 @@ impl AppView {
     /// The Go to bar, between the toolbar and the view, when it is open.
     pub(super) fn render_go_to_bar(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let state = self.model.query.go_to.as_ref()?;
+        let (input, _) = self.filter_ui.go_to_input.as_ref()?;
         let theme = cx.theme();
         let hint = SharedString::from(self.go_to_hint());
         let hint_color = if state.error.is_some() { theme.danger } else { theme.muted_foreground };
@@ -279,7 +233,7 @@ impl AppView {
                 .child(div().flex_shrink_0().text_color(theme.muted_foreground).child("Go to Line"))
                 .child(
                     div().w(px(160.0)).child(
-                        Input::new(&state.input).small().h(px(26.0)),
+                        Input::new(input).small().h(px(26.0)),
                     ),
                 )
                 .child(
