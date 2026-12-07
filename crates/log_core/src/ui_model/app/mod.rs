@@ -171,7 +171,7 @@ impl AppModel {
             query: query::State::new(FilterState::new(), FilterIndex::default().into()),
             histogram: histogram::State { histogram: Default::default() },
             focus: focus::State::new(),
-            sources: sources::State { live, remote, shell_dialogs: Default::default() },
+            sources: sources::State { live, remote, shell_dialogs: Default::default(), shell_syncs_live: false },
             settings: settings::State {
                 settings_section: Default::default(),
                 keymap,

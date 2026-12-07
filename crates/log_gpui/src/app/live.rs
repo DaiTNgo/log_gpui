@@ -975,7 +975,7 @@ impl AppView {
     /// Show a batch in the open view.
     /// Index the next batch of the local files that grew by more than one,
     /// after the UI is drawn.
-    fn index_more_soon(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn index_more_soon(&mut self, cx: &mut Context<Self>) {
         if self.model.sources.live.index_more.is_empty() || self.model.sources.live.index_more_scheduled {
             return;
         }

@@ -13,6 +13,8 @@ use gpui::{BackgroundExecutor, Context, ScrollStrategy, SharedString, Window};
 use log_core::ui_model::settings::Effect as SettingsEffect;
 use log_core::ui_model::sources::Effect as SourcesEffect;
 use log_core::ui_model::focus::Effect as FocusEffect;
+use log_core::ui_model::view::Effect as ViewEffect;
+use log_core::ui_model::workspace::Effect as WorkspaceEffect;
 use log_core::ui_model::{
     Align, AppModel, Clock, Effect, FieldId, GroupEffect, Inbox, ListId, Runtime,
 };
@@ -109,20 +111,33 @@ impl AppView {
     /// Run what came back from the model's background work and the timers
     /// that are due; collect what the commands asked of the shell.
     pub fn pump(&mut self, cx: &mut Context<Self>) {
+        let mut dirty = false;
         loop {
             let mut batch = self.mrt.inbox.drain();
             batch.extend(self.mrt.cx.runtime().timers.take_due(self.mrt.cx.now()));
-            if batch.is_empty() {
-                break;
-            }
             for apply in batch {
                 apply(&mut self.model, &mut self.mrt.cx);
             }
+            let effects = self.mrt.cx.take_effects();
+            dirty |= self.mrt.cx.take_dirty() || !effects.is_empty();
+            let mut synced = false;
+            for effect in effects {
+                match effect {
+                    // A tab restored: its live sources are read here, then the
+                    // restore goes on where it stopped.
+                    Effect::Group(GroupEffect::Sources(SourcesEffect::SyncLive)) => {
+                        self.sync_live_sources(cx);
+                        self.model.restore_session_finish(&mut self.mrt.cx);
+                        synced = true;
+                    }
+                    other => self.mrt.effects.push(other),
+                }
+            }
+            if !synced && self.mrt.inbox.is_empty() && self.mrt.cx.runtime().timers.next_due().is_none_or(|d| d > self.mrt.cx.now()) {
+                break;
+            }
         }
-        let effects = self.mrt.cx.take_effects();
-        let dirty = self.mrt.cx.take_dirty() || !effects.is_empty();
-        self.mrt.effects.extend(effects);
-        if dirty {
+        if dirty || self.mrt.cx.take_dirty() {
             cx.notify();
         }
         self.wake_for_timers(cx);
@@ -206,6 +221,14 @@ impl AppView {
             }
             GroupEffect::Settings(SettingsEffect::ColorSelection) => self.open_bar_for_selection(window, cx),
             GroupEffect::Sources(SourcesEffect::ScrollToNewest) => self.scroll_handle.scroll_to_bottom(),
+            GroupEffect::Sources(SourcesEffect::ClearFiles(ids)) => self.clear_files_now(&ids, cx),
+            GroupEffect::Sources(SourcesEffect::PauseChanged) => {
+                self.index_more_soon(cx);
+                self.sync_glob_watchers(cx);
+            }
+            GroupEffect::Sources(SourcesEffect::OpenServersDialog) => self.open_servers_dialog(cx),
+            GroupEffect::View(ViewEffect::CollapseRawSelections) => self.clear_raw_selections(cx),
+            GroupEffect::Workspace(WorkspaceEffect::ReleaseFreedMemory) => super::live::release_freed_memory(),
             GroupEffect::Focus(FocusEffect::RevealRawLine { section, line }) => self.reveal_raw_line(section, line, cx),
             GroupEffect::Focus(FocusEffect::FlashRawLine { file_id, line }) => self.flash_raw_line(&file_id, line, cx),
             GroupEffect::Focus(FocusEffect::SaveLines { file_name, text, count }) => {

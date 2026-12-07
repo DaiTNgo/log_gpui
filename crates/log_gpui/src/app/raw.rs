@@ -473,7 +473,7 @@ impl AppView {
     }
 
     /// Collapse the selection of every Raw View editor.
-    fn clear_raw_selections(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn clear_raw_selections(&mut self, cx: &mut Context<Self>) {
         self.model.view.raw.list_selection = None;
         for editor in self.raw_gpui.editors.values() {
             editor.state.update(cx, |state, cx| {

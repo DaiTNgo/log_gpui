@@ -229,7 +229,12 @@ impl AppModel {
     /// `restore_session_begin`, then its sync, then `restore_session_finish`.
     pub fn restore_active_session(&mut self, cx: &mut Cx) {
         self.restore_session_begin(cx);
-        self.restore_session_finish(cx);
+        if self.sources.shell_syncs_live {
+            // The shell syncs, then calls `restore_session_finish`.
+            cx.emit(Effect::Group(GroupEffect::Sources(SourcesEffect::SyncLive)));
+        } else {
+            self.restore_session_finish(cx);
+        }
     }
 
     /// First half of `restore_active_session`: up to the sync of the live

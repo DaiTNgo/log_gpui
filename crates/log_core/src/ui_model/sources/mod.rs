@@ -30,6 +30,9 @@ pub enum Effect {
     PauseChanged,
     /// Open the dialog of the Servers.
     OpenServersDialog,
+    /// The shell reads the live sources of the open Log Space (the tab was
+    /// restored up to there), then `restore_session_finish` goes on.
+    SyncLive,
 }
 
 /// What the UI says about the lines a Remote File holds.

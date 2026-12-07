@@ -24,6 +24,9 @@ pub struct State {
     pub remote: RemoteUi,
     /// Which dialogs with native inputs the shell has open (3.7b moves them in).
     pub shell_dialogs: ShellDialogs,
+    /// A shell reads the live sources itself while a tab is restored
+    /// (`Effect::SyncLive`); without one the restore runs through.
+    pub shell_syncs_live: bool,
 }
 
 impl AppModel {

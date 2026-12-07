@@ -54,7 +54,6 @@ mod sidebar_settings;
 mod phrase_settings;
 mod workspace_items;
 pub use log_core::ui_model::app as model;
-pub mod ports;
 pub mod shell;
 pub use shell::ModelRt;
 
@@ -293,7 +292,11 @@ impl AppView {
 
         let (mrt, woken) = ModelRt::new(cx.background_executor().clone());
         let mut this = Self {
-            model: AppModel::new(persistence, remote),
+            model: {
+                let mut model = AppModel::new(persistence, remote);
+                model.sources.shell_syncs_live = true;
+                model
+            },
             filter_ui,
             focus_scroll: UniformListScrollHandle::new(),
             tab_scroll: gpui::ScrollHandle::new(),
