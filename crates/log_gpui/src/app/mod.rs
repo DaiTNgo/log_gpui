@@ -50,6 +50,8 @@ mod tabs;
 pub mod time_histogram;
 mod view;
 mod view_settings;
+mod sidebar_settings;
+mod phrase_settings;
 mod workspace_items;
 pub mod model;
 

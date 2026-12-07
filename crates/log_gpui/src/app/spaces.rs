@@ -1021,41 +1021,6 @@ impl AppView {
         self.active_space().is_some_and(|s| s.files.iter().any(|f| f.is_remote_command()))
     }
 
-    /// Whether the Stream Column is laid out in the open view: the Canvas
-    /// has it whenever the open Log Space has a Remote Command.
-    pub fn stream_column_visible(&self) -> bool {
-        self.active_space_has_command()
-    }
-
-    /// Show or hide the Stream Column to match the open view.
-    pub(crate) fn sync_stream_column(&mut self) {
-        let visible = self.stream_column_visible();
-        if self.model.settings.column_layout.stream_visible != visible {
-            self.model.settings.column_layout.set_stream_visible(visible);
-            if visible {
-                self.model.settings.column_layout.max_chars.stream = self.model.settings.column_layout.max_chars.stream.max(6);
-                self.model.settings.column_layout.auto_fit(crate::column::PinnableColumn::Stream, self.text_scale());
-            }
-        }
-    }
-
-    /// Whether the Log Name Column is laid out in the open view: a Log
-    /// Space's view whose Log Space turned it on.
-    pub fn log_name_column_visible(&self) -> bool {
-        self.active_is_log_space() && self.active_space().is_some_and(|s| s.log_name_column)
-    }
-
-    /// Show or hide the Log Name Column to match the open view.
-    pub(crate) fn sync_log_name_column(&mut self) {
-        let visible = self.log_name_column_visible();
-        if self.model.settings.column_layout.log_name_visible != visible {
-            self.model.settings.column_layout.set_log_name_visible(visible);
-            if visible {
-                self.model.settings.column_layout.auto_fit(crate::column::PinnableColumn::LogName, self.text_scale());
-            }
-        }
-    }
-
     /// Why a scratch file cannot be deleted, if so.
     pub fn can_delete_scratch_file(&self, space_id: &str) -> bool {
         self.active_project()

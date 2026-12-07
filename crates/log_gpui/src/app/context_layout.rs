@@ -100,3 +100,41 @@ impl AppView {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
     }
 }
+
+impl AppView {
+    pub fn toggle_context_section(
+        &mut self,
+        section: crate::workspace::state::ContextSection,
+        cx: &mut Context<Self>,
+    ) {
+        self.model.focus.context_sidebar.toggle_section(section);
+        cx.notify();
+    }
+
+    /// Shortcut behaviour: collapse `section` when it is showing, otherwise
+    /// open the sidebar with it expanded.
+    pub fn toggle_or_reveal_context_section(
+        &mut self,
+        section: crate::workspace::state::ContextSection,
+        cx: &mut Context<Self>,
+    ) {
+        let showing = self.model.focus.context_sidebar.is_shown(self.active_tab_is_log_file())
+            && !self.model.focus.context_sidebar.is_collapsed(section);
+        if showing {
+            self.model.focus.context_sidebar.toggle_section(section);
+        } else {
+            self.model.focus.context_sidebar.reveal(section);
+        }
+        cx.notify();
+    }
+
+    /// Toolbar shortcut: open the sidebar with `section` expanded.
+    pub fn reveal_context_section(
+        &mut self,
+        section: crate::workspace::state::ContextSection,
+        cx: &mut Context<Self>,
+    ) {
+        self.model.focus.context_sidebar.reveal(section);
+        cx.notify();
+    }
+}

@@ -1,4 +1,5 @@
-//! Logic: density, columns, sidebar and drawer state.
+//! Logic: density, zoom, theme, view toggles and column layout (the sidebar
+//! and drawer are in `sidebar_settings`, Phrase colors in `phrase_settings`).
 
 use crate::theme::AppThemeExt as _;
 use super::AppView;
@@ -8,83 +9,6 @@ use gpui::{
 };
 
 impl AppView {
-    /// Left sidebar (Projects): `⌘B` / header toggle.
-    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.model.workspace.sidebar_state.toggle();
-        cx.notify();
-    }
-
-    /// Right context sidebar (View / Filter / Marker / Inspector).
-    pub fn toggle_context_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.model.focus.context_sidebar.toggle();
-        cx.notify();
-    }
-
-    pub fn toggle_context_section(
-        &mut self,
-        section: crate::workspace::state::ContextSection,
-        cx: &mut Context<Self>,
-    ) {
-        self.model.focus.context_sidebar.toggle_section(section);
-        cx.notify();
-    }
-
-    /// Shortcut behaviour: collapse `section` when it is showing, otherwise
-    /// open the sidebar with it expanded.
-    pub fn toggle_or_reveal_context_section(
-        &mut self,
-        section: crate::workspace::state::ContextSection,
-        cx: &mut Context<Self>,
-    ) {
-        let showing = self.model.focus.context_sidebar.is_shown(self.active_tab_is_log_file())
-            && !self.model.focus.context_sidebar.is_collapsed(section);
-        if showing {
-            self.model.focus.context_sidebar.toggle_section(section);
-        } else {
-            self.model.focus.context_sidebar.reveal(section);
-        }
-        cx.notify();
-    }
-
-    /// Toolbar shortcut: open the sidebar with `section` expanded.
-    pub fn reveal_context_section(
-        &mut self,
-        section: crate::workspace::state::ContextSection,
-        cx: &mut Context<Self>,
-    ) {
-        self.model.focus.context_sidebar.reveal(section);
-        cx.notify();
-    }
-
-    pub fn toggle_project_expand(&mut self, project_id: &str, cx: &mut Context<Self>) {
-        if self.model.workspace.expanded_projects.contains(project_id) {
-            self.model.workspace.expanded_projects.remove(project_id);
-        } else {
-            self.model.workspace.expanded_projects.insert(project_id.to_string());
-        }
-        cx.notify();
-    }
-
-    /// Header action: collapse every project, or expand all when none is expanded.
-    pub fn toggle_all_projects(&mut self, cx: &mut Context<Self>) {
-        if self.model.workspace.expanded_projects.is_empty() {
-            self.expand_all_projects(cx);
-        } else {
-            self.collapse_all_projects(cx);
-        }
-    }
-
-    pub fn collapse_all_projects(&mut self, cx: &mut Context<Self>) {
-        self.model.workspace.expanded_projects.clear();
-        cx.notify();
-    }
-
-    pub fn expand_all_projects(&mut self, cx: &mut Context<Self>) {
-        for project in &self.model.workspace.workspace_state.projects {
-            self.model.workspace.expanded_projects.insert(project.id.clone());
-        }
-        cx.notify();
-    }
 
     /// The size the log text is drawn at.
     pub fn text_scale(&self) -> crate::density::TextScale {
@@ -178,61 +102,6 @@ impl AppView {
         self.set_show_syntax_color(show, cx);
     }
 
-    /// Whether Search Matches are painted per Phrase (the Settings toggle).
-    /// The Canvas, minimap, Focus Pane and Raw View read it here.
-    pub fn phrase_colors(&self) -> bool {
-        self.model.workspace.workspace_state.phrase_colors
-    }
-
-    /// Choose the hue of a Phrase (`None`: back to the generated color).
-    pub fn set_phrase_hue(&mut self, key: &str, hue: Option<f32>, cx: &mut Context<Self>) {
-        self.model.workspace.workspace_state.phrase_rgbs.remove(key);
-        match hue {
-            Some(h) => self.model.workspace.workspace_state.phrase_hues.insert(key.to_string(), h),
-            None => self.model.workspace.workspace_state.phrase_hues.remove(key),
-        };
-        self.apply_phrase_colors(cx);
-    }
-
-    /// Paint a Phrase in exactly this color (`0xRRGGBB`).
-    pub fn set_phrase_rgb(&mut self, key: &str, rgb: u32, cx: &mut Context<Self>) {
-        self.model.workspace.workspace_state.phrase_hues.remove(key);
-        self.model.workspace.workspace_state.phrase_rgbs.insert(key.to_string(), rgb);
-        self.apply_phrase_colors(cx);
-    }
-
-    fn apply_phrase_colors(&mut self, cx: &mut Context<Self>) {
-        crate::search_color::set_hue_overrides(self.model.workspace.workspace_state.phrase_hues.clone());
-        crate::search_color::set_rgb_overrides(self.model.workspace.workspace_state.phrase_rgbs.clone());
-        crate::search_color::set_preview(None);
-        self.update_raw_highlights(cx);
-        self.schedule_session_save(cx);
-        cx.notify();
-    }
-
-    /// Show a color on a Phrase while the pointer is over it in the menu;
-    /// `None` stops the preview.
-    pub fn preview_phrase(&mut self, key: &str, preview: Option<crate::search_color::Preview>, cx: &mut Context<Self>) {
-        crate::search_color::set_preview(preview.map(|p| (key.to_string(), p)));
-        self.update_raw_highlights(cx);
-        cx.notify();
-    }
-
-    /// Close the color menu and drop any preview it was showing.
-    pub fn close_phrase_menu(&mut self, cx: &mut Context<Self>) {
-        self.phrase_menu = None;
-        crate::search_color::set_preview(None);
-        self.update_raw_highlights(cx);
-        cx.notify();
-    }
-
-    pub fn set_phrase_colors(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.model.workspace.workspace_state.phrase_colors = on;
-        self.update_raw_highlights(cx);
-        self.schedule_session_save(cx);
-        cx.notify();
-    }
-
     pub fn toggle_pin_column(&mut self, col: crate::column::PinnableColumn, cx: &mut Context<Self>) {
         self.model.settings.column_layout.toggle_pin(col);
         cx.notify();
@@ -288,25 +157,6 @@ impl AppView {
         cx.notify();
     }
 
-    pub fn start_resizing_drawer(&mut self, cx: &mut Context<Self>) {
-        self.model.workspace.sidebar_state.is_resizing = true;
-        cx.notify();
-    }
-
-    pub fn update_drawer_resize(&mut self, current_x: gpui::Pixels, cx: &mut Context<Self>) {
-        self.model.workspace.sidebar_state.set_width(f32::from(current_x));
-        cx.notify();
-    }
-
-    pub fn finish_resizing_drawer(&mut self, cx: &mut Context<Self>) {
-        self.model.workspace.sidebar_state.is_resizing = false;
-        cx.notify();
-    }
-
-    pub fn reset_drawer_width(&mut self, cx: &mut Context<Self>) {
-        self.model.workspace.sidebar_state.reset_width();
-        cx.notify();
-    }
 }
 
 impl AppView {

@@ -12,6 +12,8 @@ mod filter_panel;
 mod full_dialog;
 mod focus_pane;
 mod highlights_panel;
+mod live_rows;
+mod live_status;
 mod raw_view;
 mod remote_dialogs;
 mod server_list;
