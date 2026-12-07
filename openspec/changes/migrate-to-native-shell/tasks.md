@@ -37,7 +37,7 @@
 - [ ] 3.5 View-model Time Histogram. Chuyển test.
 - [ ] 3.6 View-model Focus Pane, Floating Panel và context sidebar (`focus.rs`, `focus_window.rs`, `panels.rs`). Chuyển test.
 - [ ] 3.7 View-model Live, Remote, Remote Picker, dialog Server, Quick Connect, SSH import. Chuyển test.
-- [ ] 3.8 View-model Settings, Log Format editor, columns, Command Palette, keymap. Chuyển test.
+- [ ] 3.8 View-model Settings, Log Format editor, columns, Command Palette, keymap. Chuyển test. Trạng thái (nhánh worktree-agent-ac455054df0c2ddc6, chưa xong): logic thuần ở `log_core::ui_model::settings` (columns, line_config, formats, format_editor, keymap, keyboard/KeyRouter, palette, settings), `SettingsPort` thật trên `AppModel`, lớp GPUI đọc từ đó; test thuần chuyển sang `crates/log_core/tests/ui_model_settings_{columns,keymap,formats}.rs`. Còn lại: `settings::State` chưa chuyển sang core (FormatEditor còn giữ `Entity<InputState>`), lệnh có `cx` trên `AppView` còn là đường chạy thật tới bước join, các test chéo nhóm (escape_dialogs, enter_steps_search, row_keys, tab_keys, read_again_in_place, phần Filter/Focus của columns_app, detected_field, log_name_column, log_format_app, text_zoom) chờ bước J.
 - [ ] 3.9 Lớp GPUI chỉ còn đọc view-model và gọi lệnh. Xác nhận không còn test logic nào dùng `VisualTestContext`.
 
 ## 4. Giai đoạn 3: giao diện Rust trên nsh

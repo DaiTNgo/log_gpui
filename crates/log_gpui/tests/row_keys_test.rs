@@ -3,25 +3,6 @@ mod common;
 
 use common::Harness;
 use gpui::{Focusable as _, TestAppContext};
-use log_gpui::go_to::{RowKey, row_for_key};
-
-#[test]
-fn keys_land_on_the_rows_in_sight_or_next_to_the_selection() {
-    // 100 rows, rows 40..60 in sight.
-    let land = |key, selected| row_for_key(key, selected, 40, 20, 100);
-    assert_eq!(land(RowKey::Down, None), Some(40), "first row in sight");
-    assert_eq!(land(RowKey::Up, None), Some(59), "last row in sight");
-    assert_eq!(land(RowKey::Down, Some(10)), Some(11));
-    assert_eq!(land(RowKey::Up, Some(0)), Some(0));
-    assert_eq!(land(RowKey::Down, Some(99)), Some(99));
-    assert_eq!(land(RowKey::PageDown, Some(50)), Some(70));
-    assert_eq!(land(RowKey::PageDown, Some(95)), Some(99));
-    assert_eq!(land(RowKey::PageUp, None), Some(20));
-    assert_eq!(land(RowKey::PageUp, Some(5)), Some(0));
-    assert_eq!(land(RowKey::Home, Some(50)), Some(0));
-    assert_eq!(land(RowKey::End, None), Some(99));
-    assert_eq!(row_for_key(RowKey::Down, None, 0, 20, 0), None, "no rows");
-}
 
 fn press(h: &mut Harness, keys: &str) {
     h.view.update_in(&mut h.cx, |app, window, cx| {
