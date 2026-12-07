@@ -41,6 +41,7 @@ pub mod text_selection;
 pub mod theme;
 pub mod time_histogram;
 pub mod timeline;
+pub mod ui_model;
 pub mod unicode_text;
 pub mod value_color;
 pub mod view_data;
