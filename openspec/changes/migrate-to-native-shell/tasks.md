@@ -12,7 +12,7 @@
 - [ ] 1.8 Đo lưới log trong cửa sổ thật có paint, cùng một cách đo cho GPUI và nsh. Tìm nguyên nhân các khung 20–44 ms thỉnh thoảng xuất hiện. Kiểm độ chính xác pixel ở cuối list 3M dòng.
 - [ ] 1.9 Kiểm tay IME tiếng Việt thật (Telex/VNI) trong ô Search, phím lặp của OS, kéo thanh cuộn thật.
 - [ ] 1.10 Dựng thử trong Rust: cột co giãn bằng kéo chuột, cuộn ngang theo dòng dài nhất, chọn văn bản nhiều dòng và copy, menu chuột phải, menu bar, dialog mở file, thả file.
-- [ ] 1.11 Quyết định `russh` + RSA: patch `quickjs-jit-stdlib` (script `bench/make-qjs-patch.sh`, phải chạy trước lệnh cargo đầu tiên, cả trên CI), bỏ RSA, hoặc tách SSH ra process riêng. Kiểm authentication, channel và sftp.
+- [ ] 1.11 Quyết định `russh` + RSA: patch `quickjs-jit-stdlib` (script `bench/make-qjs-patch.sh`, phải chạy trước lệnh cargo đầu tiên, cả trên CI), bỏ RSA, hoặc tách SSH ra process riêng. Kiểm authentication, channel và sftp. Quyết định: patch, script `crates/log_nsh/bench/make-qjs-patch.sh` (`rsa =0.10.0-rc.18` của `russh =0.65.1` trong `log_core`; sửa thêm 7 chỗ trong code WebCrypto của QuickJS), nối vào `.github/workflows/nsh.yml`; đã build và `nsh check`/`nsh test` xanh trên macOS. Chưa kiểm: authentication, channel, sftp (còn mở), và CI thật.
 - [ ] 1.12 Build và test trên CI macOS và Windows (và Linux best effort).
 - [x] 1.13 Quyết định GO do người dùng chốt (không chờ 1.8–1.12): ADR `docs/adr/0018-ui-in-rust-on-native-shell-replaces-gpui.md`. Các mục chưa kiểm chứng (1.8–1.12) được theo dõi như rủi ro trong lúc làm giai đoạn 3 và 4.
 
@@ -42,7 +42,7 @@
 
 ## 4. Giai đoạn 3: giao diện Rust trên nsh
 
-- [ ] 4.1 Tạo crate `crates/log_nsh` (app nsh template `rust`, `nsh.json`). Ghim phiên bản trong `Cargo.lock`/`nsh.lock`. Thêm `nsh check` vào CI. Áp dụng quyết định russh ở 1.11.
+- [x] 4.1 Tạo crate `crates/log_nsh` (app nsh template `rust`, `nsh.json`). Ghim phiên bản trong `Cargo.lock`/`nsh.lock`. Thêm `nsh check` vào CI. Áp dụng quyết định russh ở 1.11. Đã làm: crate có workspace riêng (loại khỏi workspace gốc bằng `exclude`, xem `crates/log_nsh/README.md`), `nsh-*` ghim `=0.8.1`, `Cargo.lock` riêng; cửa sổ tối thiểu (sidebar, tab bar giả, lưới Raw/Parsed qua Line Index và `virtual_list`); `nsh check` và `nsh test` (2 test đơn vị + 1 smoke test `nsh-testing`) xanh trên macOS. CI: `.github/workflows/nsh.yml` là bản nháp (macOS, Windows tách riêng), chưa chạy trên runner, `continue-on-error`. Windows chưa chạy.
 - [ ] 4.2 Cầu nối view-model và signal: view-model chạy ở thread nền hoặc engine thread tuỳ việc, kết quả về UI qua channel đọc bởi task (signal chỉ dùng được ở engine thread). Mỗi tab giải phóng view-model ngay khi đóng.
 - [ ] 4.3 Theme: ánh xạ theme dark hiện tại, màu Syntax Color và Highlight sang style của nsh.
 - [ ] 4.4 Cửa sổ, thanh tiêu đề, sidebar, Project và tab. Đọc session của bản GPUI.

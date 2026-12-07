@@ -1,0 +1,79 @@
+# DRAFT: the Native Shell UI (crates/log_nsh): nsh check and nsh test.
+#
+# Run only on a developer's Mac so far; neither job below has run on GitHub's runners yet, so
+# both are `continue-on-error` and never turn the workflow red. Remove it from the macOS job
+# after its first green run (task 4.1 / 1.12 of the openspec change migrate-to-native-shell).
+# Windows has NOT been run at all: it is a follow-up job, kept apart so it can be changed alone.
+#
+# crates/log_nsh has a Cargo workspace of its own, so the root `cargo` jobs of ci.yml never see
+# it. Read crates/log_nsh/README.md for why bench/make-qjs-patch.sh runs before the first cargo
+# or nsh command.
+name: nsh
+
+on:
+  push:
+    paths:
+      - "crates/log_nsh/**"
+      - "crates/log_core/**"
+      - ".github/workflows/nsh.yml"
+  pull_request:
+    paths:
+      - "crates/log_nsh/**"
+      - "crates/log_core/**"
+      - ".github/workflows/nsh.yml"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  nsh-macos:
+    name: nsh check and test (macOS)
+    runs-on: macos-latest
+    continue-on-error: true # until the first green run on a runner
+    defaults:
+      run:
+        working-directory: crates/log_nsh
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/log_nsh
+      # The CLI must be the version the nsh-* crates are pinned to (0.8.1). The install
+      # command is the one the nsh docs give and has not been run in CI.
+      - name: Install nsh
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: nsh --version
+      # FIRST: no cargo or nsh command may run before this (the patch path must exist).
+      - name: Patch quickjs-jit-stdlib (russh + RSA)
+        run: ./bench/make-qjs-patch.sh
+      - run: nsh check
+      - run: nsh test
+
+  nsh-windows:
+    name: nsh check and test (Windows, follow-up)
+    runs-on: windows-latest
+    continue-on-error: true # not run yet: do not claim Windows works until this is green
+    defaults:
+      run:
+        working-directory: crates/log_nsh
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/log_nsh
+      - name: Install nsh
+        shell: pwsh
+        run: irm https://nsh.dev/install.ps1 | iex
+      - run: nsh --version
+      # Git Bash on the runner has sh, awk and sed, which the script uses.
+      - name: Patch quickjs-jit-stdlib (russh + RSA)
+        run: ./bench/make-qjs-patch.sh
+      - run: nsh check
+      - run: nsh test
