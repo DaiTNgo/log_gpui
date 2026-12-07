@@ -35,7 +35,7 @@
 - [ ] 3.3 View-model Parsed View và Raw View (`raw.rs`, `raw_list.rs`, `selection.rs`, `text_select.rs`, `marking.rs`). Chuyển test.
 - [ ] 3.4 View-model Filter, Search và Highlight (`filter.rs`, `search.rs`, `highlights.rs`, `go_to.rs`). Chuyển test.
 - [ ] 3.5 View-model Time Histogram. Chuyển test.
-- [ ] 3.6 View-model Focus Pane, Floating Panel và context sidebar (`focus.rs`, `focus_window.rs`, `panels.rs`). Chuyển test.
+- [ ] 3.6 View-model Focus Pane, Floating Panel và context sidebar (`focus.rs`, `focus_window.rs`, `panels.rs`). Chuyển test. Trạng thái (nhánh 3.6): `focus::State`, panels, context sidebar, Focus Find + Recent Find, chiều cao/chọn text của pane, export text đã ở `log_core::ui_model::focus` (+ test `ui_model_focus_*`); `FocusPort` đã có impl thật trên `AppModel`, `AppView` chỉ còn keo GPUI. Còn lại cho bước J: test cần cả `AppModel` (find_filter_test, các test GPUI còn lại của 5 file) vì `AppModel` chưa ở core; `focus_window.rs`: chỉ phần nhận text của hai ô đã chuyển, cửa sổ OS và cờ "đang mở" chưa (cần thêm trường vào `State` ở J).
 - [ ] 3.7 View-model Live, Remote, Remote Picker, dialog Server, Quick Connect, SSH import. Chuyển test.
 - [ ] 3.8 View-model Settings, Log Format editor, columns, Command Palette, keymap. Chuyển test.
 - [ ] 3.9 Lớp GPUI chỉ còn đọc view-model và gọi lệnh. Xác nhận không còn test logic nào dùng `VisualTestContext`.

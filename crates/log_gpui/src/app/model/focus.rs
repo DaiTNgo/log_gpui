@@ -571,6 +571,32 @@ impl AppModel {
         fields
     }
 
+    /// The Search field of the Focus Window changed to `text`: the open tab's
+    /// Search takes it. Whether it changed (the caller then runs
+    /// `QueryPort::search_text_changed`).
+    pub fn set_search_text_from_window_step(&mut self, text: &str) -> bool {
+        if self.focus.focus.search().query == text {
+            return false;
+        }
+        let search = self.focus.focus.search_mut();
+        search.query = text.to_string();
+        if !search.query.trim().is_empty() {
+            search.is_open = true;
+        }
+        self.query.search_input_dirty = true;
+        true
+    }
+
+    /// The Focus Find field of the Focus Window changed to `text`. Whether it
+    /// changed (the caller then runs `FocusPort::on_focus_find_changed`).
+    pub fn set_focus_find_text_from_window_step(&mut self, text: &str) -> bool {
+        if self.focus.focus.find().query == text {
+            return false;
+        }
+        self.focus.focus_find_dirty = true;
+        true
+    }
+
     /// What copying the Inspector puts on the clipboard.
     pub fn inspector_copy_text(&self) -> Option<String> {
         let fields = self.inspector_fields();

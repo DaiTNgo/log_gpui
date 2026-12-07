@@ -263,25 +263,16 @@ impl AppView {
 
     /// The Search field of the Focus Window changed.
     pub fn set_search_text_from_window(&mut self, text: &str, cx: &mut Context<Self>) {
-        if self.model.focus.focus.search().query == text {
-            return;
+        if self.model.set_search_text_from_window_step(text) {
+            self.search_text_changed(cx);
         }
-        let search = self.active_search_mut();
-        search.query = text.to_string();
-        if !search.query.trim().is_empty() {
-            search.is_open = true;
-        }
-        self.model.query.search_input_dirty = true;
-        self.search_text_changed(cx);
     }
 
     /// The Focus Find field of the Focus Window changed.
     pub fn set_focus_find_text_from_window(&mut self, text: &str, cx: &mut Context<Self>) {
-        if self.model.focus.focus.find().query == text {
-            return;
+        if self.model.set_focus_find_text_from_window_step(text) {
+            self.on_focus_find_changed(text, cx);
         }
-        self.model.focus.focus_find_dirty = true;
-        self.on_focus_find_changed(text, cx);
     }
 }
 
