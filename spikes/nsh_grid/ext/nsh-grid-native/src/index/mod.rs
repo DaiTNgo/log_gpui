@@ -2,9 +2,9 @@
 //! not a crate yet (its `mod.rs` depends on `model`, `parser` and
 //! `filter_index`), so the spike includes the three files that only need
 //! `std` (and `crate::live::local::FileId`, stubbed in `lib.rs`).
-#[path = "../../../../../../src/index/handles.rs"]
+#[path = "../../../../../../crates/log_core/src/index/handles.rs"]
 pub mod handles;
-#[path = "../../../../../../src/index/line_index.rs"]
+#[path = "../../../../../../crates/log_core/src/index/line_index.rs"]
 pub mod line_index;
-#[path = "../../../../../../src/index/source.rs"]
+#[path = "../../../../../../crates/log_core/src/index/source.rs"]
 pub mod source;

@@ -8,13 +8,13 @@
 //! The repo's own `src/` files the spike needs are included by path (see
 //! `index/mod.rs` and the `#[path]` modules below); `src/` is not touched.
 
-#[path = "../../../../../src/palette.rs"]
+#[path = "../../../../../crates/log_core/src/palette.rs"]
 mod palette;
-#[path = "../../../../../src/syntax_color.rs"]
+#[path = "../../../../../crates/log_core/src/syntax_color.rs"]
 mod syntax_color;
-#[path = "../../../../../src/text_highlight.rs"]
+#[path = "../../../../../crates/log_core/src/text_highlight.rs"]
 mod text_highlight;
-#[path = "../../../../../src/unicode_text.rs"]
+#[path = "../../../../../crates/log_core/src/unicode_text.rs"]
 mod unicode_text;
 
 mod core;

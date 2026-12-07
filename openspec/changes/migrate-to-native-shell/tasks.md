@@ -1,14 +1,14 @@
 ## 1. Giai đoạn 0: spike nsh Rust (cổng go/no-go)
 
-Đã làm trên các branch `worktree-agent-afad5f5deed4632f2` (baseline GPUI), `worktree-agent-aea813594b57e8149` (spike `mixed`/TSX, không còn dùng) và `worktree-agent-aed6504367915b2df` (spike `rust`). Chưa merge vào branch này, nên chưa tick. Kết quả: `spike-results/`.
+Đã merge. Kết quả: `spike-results/`. 1.5 chưa tick vì IME mới được mô phỏng.
 
-- [ ] 1.1 Cài CLI `nsh` ≥ 0.8.1 và dựng `spikes/nsh_grid_rust` bằng `nsh init --template rust`, ngoài workspace chính. Ghi lại cargo thường có đủ không.
+- [x] 1.1 Cài CLI `nsh` ≥ 0.8.1 và dựng `spikes/nsh_grid_rust` bằng `nsh init --template rust`, ngoài workspace chính. Ghi lại cargo thường có đủ không.
 - [x] 1.2 Đo baseline GPUI bằng `examples/perf_probe.rs --frames`, bản release, file 3.000.000 dòng.
-- [ ] 1.3 Lưới log bằng `virtual_list` Rust trên 3M dòng, có Syntax Color, một Highlight và Search. Đo Page Down, nhảy xa, kéo thanh cuộn.
-- [ ] 1.4 Histogram 2.000 cột bằng custom draw: hover và kéo chọn khoảng thời gian.
+- [x] 1.3 Lưới log bằng `virtual_list` Rust trên 3M dòng, có Syntax Color, một Highlight và Search. Đo Page Down, nhảy xa, kéo thanh cuộn.
+- [x] 1.4 Histogram 2.000 cột bằng custom draw: hover và kéo chọn khoảng thời gian.
 - [ ] 1.5 Phím tắt toàn cục, focus giữa ô nhập và lưới, IME tiếng Việt (mô phỏng).
-- [ ] 1.6 Indexing ở thread nền, tiến độ về UI qua signal. `russh` chạy cùng app.
-- [ ] 1.7 `nsh check`, `nsh test` và `nsh package` chạy được trên macOS.
+- [x] 1.6 Indexing ở thread nền, tiến độ về UI qua signal. `russh` chạy cùng app.
+- [x] 1.7 `nsh check`, `nsh test` và `nsh package` chạy được trên macOS.
 - [ ] 1.8 Đo lưới log trong cửa sổ thật có paint, cùng một cách đo cho GPUI và nsh. Tìm nguyên nhân các khung 20–44 ms thỉnh thoảng xuất hiện. Kiểm độ chính xác pixel ở cuối list 3M dòng.
 - [ ] 1.9 Kiểm tay IME tiếng Việt thật (Telex/VNI) trong ô Search, phím lặp của OS, kéo thanh cuộn thật.
 - [ ] 1.10 Dựng thử trong Rust: cột co giãn bằng kéo chuột, cuộn ngang theo dòng dài nhất, chọn văn bản nhiều dòng và copy, menu chuột phải, menu bar, dialog mở file, thả file.
