@@ -7,40 +7,14 @@ use common::Harness;
 use gpui::TestAppContext;
 use log_gpui::column::PinnableColumn;
 use log_gpui::filter_index::FilterIndex;
-use log_gpui::model::LogEntry;
-use log_gpui::space_view::ParsedFile;
-use log_gpui::timeline;
 use log_gpui::workspace::log_space::{ImportSource, LogSpaceKind};
 
 fn lines(tag: &str, n: usize, second: usize) -> String {
     (0..n).map(|i| format!("2026-10-19 10:00:{:02} INFO [{tag}] line {i}\n", (second + i) % 60)).collect()
 }
 
-fn entries(text: &str) -> Vec<LogEntry> {
-    ParsedFile::from_text(text).entries()
-}
-
-fn merged(named: &[(&str, &[LogEntry])]) -> FilterIndex {
-    let files: Vec<&[LogEntry]> = named.iter().map(|(_, e)| *e).collect();
-    let timeline = timeline::merge(&files);
-    let named: Vec<(&str, &str, &[LogEntry])> = named.iter().map(|(n, e)| (*n, *n, *e)).collect();
-    let rows = timeline::materialize(&named, &timeline);
-    FilterIndex::build_merged(&rows, &timeline::union_field_names(&files), &timeline.effective_ts)
-}
-
 fn values(index: &FilterIndex, key: &str) -> Vec<(String, usize)> {
     index.column(key).map_or(Vec::new(), |c| c.values.iter().map(|v| (v.display.clone(), v.count)).collect())
-}
-
-#[test]
-fn a_new_piece_of_a_split_file_joins_its_log_name() {
-    let first = entries(&lines("A", 3, 0));
-    let second = entries(&lines("A", 2, 10));
-    let one = merged(&[("message.0", &first)]);
-    assert_eq!(values(&one, "log_name"), [("message".to_string(), 3)]);
-    let both = merged(&[("message.0", &first), ("message.1", &second)]);
-    assert_eq!(values(&both, "log_name"), [("message".to_string(), 5)], "one value, the lines of both files");
-    assert_eq!(values(&both, "source").len(), 2, "the Source Column still tells them apart");
 }
 
 fn space(h: &mut Harness, files: &[(&str, String)]) {

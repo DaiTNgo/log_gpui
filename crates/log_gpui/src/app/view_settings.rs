@@ -18,25 +18,18 @@ impl AppView {
 
     /// Make the log text larger (`steps` > 0) or smaller, within bounds.
     pub fn zoom_text(&mut self, steps: i8, cx: &mut Context<Self>) {
-        self.set_text_zoom(self.model.settings.text_zoom.saturating_add(steps), cx);
+        self.set_text_zoom(log_core::ui_model::settings::settings::zoom_steps(self.model.settings.text_zoom, steps), cx);
     }
 
     pub fn set_text_zoom(&mut self, zoom: i8, cx: &mut Context<Self>) {
-        let zoom = crate::density::TextScale::new(self.model.settings.density, zoom).zoom;
-        if zoom == self.model.settings.text_zoom {
-            return;
+        if self.model.apply_text_zoom(zoom) {
+            self.schedule_session_save(cx);
+            cx.notify();
         }
-        self.model.settings.text_zoom = zoom;
-        self.model.workspace.workspace_state.text_zoom = zoom;
-        self.model.settings.column_layout.update_density(self.text_scale());
-        self.schedule_session_save(cx);
-        cx.notify();
     }
 
     pub fn set_density(&mut self, density: Density, cx: &mut Context<Self>) {
-        self.model.settings.density = density;
-        self.model.settings.column_layout.update_density(self.text_scale());
-        self.model.workspace.workspace_state.density = density;
+        self.model.apply_density(density);
         self.schedule_session_save(cx);
         cx.notify();
     }
@@ -49,8 +42,7 @@ impl AppView {
     }
 
     pub fn set_show_minimap(&mut self, show: bool, cx: &mut Context<Self>) {
-        self.model.settings.show_minimap = show;
-        self.model.workspace.workspace_state.show_minimap = show;
+        self.model.apply_show_minimap(show);
         self.schedule_session_save(cx);
         cx.notify();
     }
@@ -163,9 +155,6 @@ impl AppView {
 impl AppView {
     /// Whether the focused tab is a Log Space (the Source Column applies).
     pub fn active_is_log_space(&self) -> bool {
-        matches!(
-            self.active_target(),
-            Some(crate::workspace::working_set::TabTarget::LogSpace { .. })
-        )
+        self.model.active_is_log_space()
     }
 }

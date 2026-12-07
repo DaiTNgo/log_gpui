@@ -8,19 +8,12 @@ use gpui::{
 
 pub struct CommandPalette;
 
-pub struct PaletteCommand {
-    pub name: &'static str,
-    pub action: Command,
-}
+pub use log_core::ui_model::settings::palette::PaletteCommand;
 
 impl CommandPalette {
     /// Every Command but the palette itself, in the Keymap's order.
     pub fn list() -> Vec<PaletteCommand> {
-        Command::ALL
-            .into_iter()
-            .filter(|&c| c != Command::CommandPalette)
-            .map(|c| PaletteCommand { name: c.name(), action: c })
-            .collect()
+        log_core::ui_model::settings::palette::list()
     }
 
     /// `hint` gives the shortcut shown beside a Command, from the Keymap.

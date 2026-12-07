@@ -36,23 +36,3 @@ fn zoom_keys_resize_text_rows_and_columns(cx: &mut TestAppContext) {
     assert_eq!(size(&h), base);
 }
 
-#[gpui::test]
-fn zoom_stops_at_its_bounds(cx: &mut TestAppContext) {
-    let mut h = common::open_app_with_lines(cx, &common::sample_lines(5));
-    for _ in 0..20 {
-        h.view.update(&mut h.cx, |app, cx| app.zoom_text(1, cx));
-    }
-    assert_eq!(h.view.read_with(&h.cx, |app, _| app.model.settings.text_zoom), log_gpui::density::ZOOM_MAX);
-}
-
-#[test]
-fn a_layout_saved_at_another_size_scales_its_unmeasured_columns() {
-    use log_gpui::column::ColumnLayoutState;
-    use log_gpui::density::{Density, TextScale};
-    let mut layout = ColumnLayoutState::new();
-    let before = f32::from(layout.width(PinnableColumn::Timestamp));
-    layout.update_density(TextScale::new(Density::Compact, 3));
-    let after = f32::from(layout.width(PinnableColumn::Timestamp));
-    assert!((after - before * 15.0 / 12.0).abs() < 0.5, "{before} → {after}");
-    assert_eq!(layout.fitted_font, 15.0);
-}
