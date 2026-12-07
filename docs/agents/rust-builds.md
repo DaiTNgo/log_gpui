@@ -18,3 +18,12 @@ cargo build -p log_core
 - Never run `cargo clean` while other worktrees build; to reclaim space, delete a worktree's
   stale `target/` (gitignored) or the shared dir (a full rebuild follows).
 - Run only the tests of what you changed (no full suite).
+
+## sccache
+
+`brew install sccache` (done on this machine). `cargo-env.sh` turns it on (`RUSTC_WRAPPER`,
+cache in `~/.cache/sccache`, 30 GB) and sets `CARGO_INCREMENTAL=0`, because sccache cannot cache
+incremental builds. With the shared target dir most of the win is already there; sccache adds
+reuse after a `cargo clean` or a feature change, and workspace crates hit only when the path of
+the source is the same. Check it with `sccache --show-stats`. For a quick edit-compile loop in
+one worktree, `unset RUSTC_WRAPPER CARGO_INCREMENTAL` to get incremental builds back.

@@ -12,6 +12,15 @@ _main="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
 export CARGO_TARGET_DIR="${LOG_GPUI_TARGET:-$HOME/.cache/log_gpui/target}"
 export LOG_NSH_TARGET_DIR="${LOG_NSH_TARGET:-$HOME/.cache/log_gpui/target-nsh}"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+# sccache caches compiled crates across worktrees and across `cargo clean`. It cannot cache
+# incremental builds, so incremental is off here; use plain cargo (unset RUSTC_WRAPPER and
+# CARGO_INCREMENTAL) for tight edit-compile loops in one worktree.
+if command -v sccache >/dev/null 2>&1; then
+  export RUSTC_WRAPPER=sccache
+  export SCCACHE_DIR="${SCCACHE_DIR:-$HOME/.cache/sccache}"
+  export SCCACHE_CACHE_SIZE="${SCCACHE_CACHE_SIZE:-30G}"
+  export CARGO_INCREMENTAL=0
+fi
 # .cargo/config.toml is gitignored (local certs + DEVELOPER_DIR): copy it into new worktrees.
 _root="$(git rev-parse --show-toplevel)"
 if [ ! -f "$_root/.cargo/config.toml" ] && [ -f "$_main/.cargo/config.toml" ]; then
