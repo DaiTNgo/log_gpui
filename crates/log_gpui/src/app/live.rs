@@ -183,7 +183,7 @@ struct NeededFile {
 }
 
 /// The row at the top of the view before rows moved.
-pub(crate) struct TopAnchor {
+pub struct TopAnchor {
     line: LineRef,
     /// Its position in the rows.
     pub(crate) row: usize,

@@ -5,6 +5,12 @@
 //! group's task); the group moves this struct with them.
 
 use super::super::*;
+use super::{AppModel, Cx};
+use crate::highlight::HighlightRule;
+use crate::palette::HighlightColor;
+use crate::text_highlight::TextHighlight;
+use std::sync::Arc;
+use log_core::ui_model::ports::*;
 
 pub struct State {
     pub filter_state: FilterState,
@@ -59,4 +65,89 @@ pub struct State {
     pub go_to: Option<go_to::GoToState>,
     /// The note the last Go to left in `notice`, dropped when the line moves on.
     pub go_to_notice: Option<String>,
+}
+
+// ---- QueryPort (frozen in P0.4; task 3.4 fills in the stubs)
+
+#[allow(unused_variables)]
+impl QueryPort for AppModel {
+    fn apply_filters_and_refresh(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.4: QueryPort::apply_filters_and_refresh")
+    }
+
+    fn apply_filter_change(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.4: QueryPort::apply_filter_change")
+    }
+
+    fn apply_rows_appended(&mut self, from: usize, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.4: QueryPort::apply_rows_appended")
+    }
+
+    fn sync_view_index(&mut self)  {
+        unimplemented!("owned by task 3.4: QueryPort::sync_view_index")
+    }
+
+    fn rebuild_space_index(&mut self)  {
+        unimplemented!("owned by task 3.4: QueryPort::rebuild_space_index")
+    }
+
+    fn jump_to_row(&mut self, vis_pos: usize, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.4: QueryPort::jump_to_row")
+    }
+
+    fn jump_next_match(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.4: QueryPort::jump_next_match")
+    }
+
+    fn jump_prev_match(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.4: QueryPort::jump_prev_match")
+    }
+
+    fn search_text_changed(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.4: QueryPort::search_text_changed")
+    }
+
+    fn find_matches(&mut self, jump: bool, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.4: QueryPort::find_matches")
+    }
+
+    fn supersede_search_scan(&mut self)  {
+        unimplemented!("owned by task 3.4: QueryPort::supersede_search_scan")
+    }
+
+    fn record_search_history(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.4: QueryPort::record_search_history")
+    }
+
+    fn activate_search(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.4: QueryPort::activate_search")
+    }
+
+    fn text_highlights(&self) -> &[TextHighlight] {
+        unimplemented!("owned by task 3.4: QueryPort::text_highlights")
+    }
+
+    fn highlight_rules(&self) -> &[HighlightRule] {
+        unimplemented!("owned by task 3.4: QueryPort::highlight_rules")
+    }
+
+    fn add_text_highlight(&mut self, text: &str, color: HighlightColor, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.4: QueryPort::add_text_highlight")
+    }
+
+    fn apply_bar_color(&mut self, color: HighlightColor, everywhere: bool, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.4: QueryPort::apply_bar_color")
+    }
+
+    fn drop_go_to_notice(&mut self)  {
+        unimplemented!("owned by task 3.4: QueryPort::drop_go_to_notice")
+    }
+
+    fn open_go_to_line(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.4: QueryPort::open_go_to_line")
+    }
+
+    fn rule_form_add_custom(&mut self, text: &str, cx: &mut Cx) -> bool {
+        unimplemented!("owned by task 3.4: QueryPort::rule_form_add_custom")
+    }
 }

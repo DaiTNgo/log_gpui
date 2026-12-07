@@ -5,6 +5,10 @@
 //! group's task); the group moves this struct with them.
 
 use super::super::*;
+use super::{AppModel, Cx};
+use log_core::ui_model::view::RawSection;
+use crate::palette::HighlightColor;
+use log_core::ui_model::ports::*;
 
 pub struct State {
     /// The row with the longest message, which sets the view's width. Found
@@ -27,4 +31,57 @@ pub struct State {
     /// Raw View or Parsed View of the focused tab.
     pub view_mode: ViewMode,
     pub raw: raw::RawViewState,
+}
+
+// ---- RawPort (frozen in P0.4; task 3.3 fills in the stubs)
+
+#[allow(unused_variables)]
+impl RawPort for AppModel {
+    fn raw_sections(&self) -> Vec<RawSection> {
+        unimplemented!("owned by task 3.3: RawPort::raw_sections")
+    }
+
+    fn forget_file(&mut self, file_id: &str)  {
+        unimplemented!("owned by task 3.3: RawPort::forget_file")
+    }
+
+    fn forget_raw_state(&mut self, file_id: &str)  {
+        unimplemented!("owned by task 3.3: RawPort::forget_raw_state")
+    }
+
+    fn flush_scratch_saves(&mut self)  {
+        unimplemented!("owned by task 3.3: RawPort::flush_scratch_saves")
+    }
+
+    fn reparse_edited_scratch_files(&mut self)  {
+        unimplemented!("owned by task 3.3: RawPort::reparse_edited_scratch_files")
+    }
+
+    fn reapply_markers(&mut self)  {
+        unimplemented!("owned by task 3.3: RawPort::reapply_markers")
+    }
+
+    fn run_raw_search(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.3: RawPort::run_raw_search")
+    }
+
+    fn raw_jump_next(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.3: RawPort::raw_jump_next")
+    }
+
+    fn raw_jump_prev(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.3: RawPort::raw_jump_prev")
+    }
+
+    fn update_raw_highlights(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.3: RawPort::update_raw_highlights")
+    }
+
+    fn note_recent_color(&mut self, color: HighlightColor)  {
+        unimplemented!("owned by task 3.3: RawPort::note_recent_color")
+    }
+
+    fn toggle_view_mode(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.3: RawPort::toggle_view_mode")
+    }
 }

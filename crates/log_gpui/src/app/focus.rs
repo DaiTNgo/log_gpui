@@ -15,16 +15,7 @@ use std::sync::Arc;
 /// (title bar, tabs, toolbar, status bar).
 pub const WINDOW_CHROME_HEIGHT: f32 = 170.0;
 
-/// Where a change of the current line came from, which decides what scrolls.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Origin {
-    /// A click in the view: the view already shows the line, the pane follows.
-    View,
-    /// A click in the pane: the pane already shows the line, the view follows.
-    Pane,
-    /// Next/previous Match or Find result: both scroll to the line.
-    Jump,
-}
+pub use log_core::ui_model::focus::Origin;
 
 impl AppView {
     // ── The open tab ────────────────────────────────────────────────────────

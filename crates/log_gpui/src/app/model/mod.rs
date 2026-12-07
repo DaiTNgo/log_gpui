@@ -24,3 +24,10 @@ pub struct AppModel {
     pub sources: sources::State,
     pub settings: settings::State,
 }
+
+/// The `Cx` a command on `AppModel` gets.
+pub type Cx = log_core::ui_model::Cx<AppModel>;
+
+impl log_core::ui_model::ports::WithCx for AppModel {
+    type Cx<'a> = Cx;
+}

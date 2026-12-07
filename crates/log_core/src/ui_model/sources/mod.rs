@@ -15,3 +15,18 @@ pub enum List {}
 /// Events out of this group (`Effect::Group`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {}
+
+/// What the UI says about the lines a Remote File holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HoldInfo {
+    pub lines: usize,
+    /// A Remote Command.
+    pub command: bool,
+}
+
+impl HoldInfo {
+    /// "120,000 lines held".
+    pub fn tooltip(&self) -> String {
+        format!("{} lines held", crate::count::format_count(self.lines))
+    }
+}

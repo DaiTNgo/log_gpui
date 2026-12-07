@@ -9,20 +9,7 @@ use crate::live::SourceCommand;
 use gpui::Context;
 use std::collections::HashSet;
 
-/// What the UI says about the lines a Remote File holds.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HoldInfo {
-    pub lines: usize,
-    /// A Remote Command.
-    pub command: bool,
-}
-
-impl HoldInfo {
-    /// "120,000 lines held".
-    pub fn tooltip(&self) -> String {
-        format!("{} lines held", group_digits(self.lines))
-    }
-}
+pub use log_core::ui_model::sources::HoldInfo;
 
 /// The row to go to when row `row` goes with the files in `gone`: the first
 /// row after it of another file, or the last one before it when none

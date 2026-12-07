@@ -9,6 +9,7 @@
 //! its own for each File View. Markers belong to lines of files.
 
 use super::AppView;
+use log_core::ui_model::ports::OpenViewPort as _;
 use crate::column::FieldMaxChars;
 use crate::filter::FilterState;
 use crate::focus::FocusTabs;
@@ -87,30 +88,24 @@ impl AppView {
     }
 
     pub(crate) fn active_tab_is_log_file(&self) -> bool {
-        self.active_target()
-            .map(|t| t.is_log_view())
-            .unwrap_or(false)
+        self.model.active_tab_is_log_file()
     }
 
     pub(crate) fn active_target(&self) -> Option<TabTarget> {
-        self.active_project()
-            .and_then(|p| p.working_set.active_tab())
-            .map(|t| t.target.clone())
+        self.model.active_target()
     }
 
     pub(crate) fn active_project(&self) -> Option<&Project> {
-        self.model.workspace.workspace_state.active_project()
+        self.model.active_project()
     }
 
     pub(crate) fn active_project_mut(&mut self) -> Option<&mut Project> {
-        self.model.workspace.workspace_state.active_project_mut()
+        self.model.active_project_mut()
     }
 
     /// The Log Space the focused tab views.
     pub(crate) fn active_space(&self) -> Option<&LogSpace> {
-        let target = self.active_target()?;
-        let space_id = target.space_id()?.to_string();
-        self.active_project()?.log_space(&space_id)
+        self.model.active_space()
     }
 
     /// Persist the live editor state into the active tab's session so no
@@ -247,7 +242,7 @@ impl AppView {
 
     /// The rows of the open view.
     pub fn rows(&self) -> crate::view_data::BoundRows<'_> {
-        self.model.workspace.view.bind(&self.model.workspace.parsed_files)
+        self.model.rows()
     }
 
     /// Rows the canvas drew as placeholders: the lines of their files are
@@ -297,7 +292,7 @@ impl AppView {
     /// The rows of the open view with what the view adds to them, copied.
     #[doc(hidden)]
     pub fn rows_snapshot(&self) -> Vec<crate::model::LogEntry> {
-        crate::view_data::materialize(&self.rows())
+        self.model.rows_snapshot()
     }
 
     /// Load every file of the Log Space into the cache and re-parse the

@@ -54,6 +54,7 @@ mod sidebar_settings;
 mod phrase_settings;
 mod workspace_items;
 pub mod model;
+pub mod ports;
 
 use crate::theme::AppThemeExt as _;
 use crate::column::ColumnLayoutState;

@@ -5,6 +5,15 @@
 //! group's task); the group moves this struct with them.
 
 use super::super::*;
+use super::{AppModel, Cx};
+use crate::model::LogEntry;
+use crate::space_view::EmptyCanvas;
+use crate::view_data::BoundRows;
+use crate::workspace::log_space::LogSpace;
+use crate::workspace::project::Project;
+use crate::workspace::working_set::TabTarget;
+use std::collections::HashSet;
+use log_core::ui_model::ports::*;
 
 pub struct State {
     /// The rows of the open view: lines of the files in `parsed_files`.
@@ -71,4 +80,77 @@ pub struct State {
     pub session_save_gen: u64,
     /// Where the session is saved; `None` keeps the app from touching disk.
     pub persistence: Option<crate::workspace::SessionPersistence>,
+}
+
+// ---- OpenViewPort (frozen in P0.4; task 3.2 fills in the stubs)
+
+#[allow(unused_variables)]
+impl OpenViewPort for AppModel {
+    fn rows(&self) -> BoundRows<'_> {
+        self.workspace.view.bind(&self.workspace.parsed_files)
+    }
+
+    fn rows_snapshot(&self) -> Vec<LogEntry> {
+        crate::view_data::materialize(&self.rows())
+    }
+
+    fn active_project(&self) -> Option<&Project> {
+        self.workspace.workspace_state.active_project()
+    }
+
+    fn active_project_mut(&mut self) -> Option<&mut Project> {
+        self.workspace.workspace_state.active_project_mut()
+    }
+
+    fn active_space(&self) -> Option<&LogSpace> {
+        let target = self.active_target()?;
+        let space_id = target.space_id()?.to_string();
+        self.active_project()?.log_space(&space_id)
+    }
+
+    fn active_target(&self) -> Option<TabTarget> {
+        self.active_project()
+            .and_then(|p| p.working_set.active_tab())
+            .map(|t| t.target.clone())
+    }
+
+    fn active_tab_is_log_file(&self) -> bool {
+        self.active_target().map(|t| t.is_log_view()).unwrap_or(false)
+    }
+
+    fn empty_canvas(&self) -> Option<EmptyCanvas> {
+        unimplemented!("owned by task 3.2: OpenViewPort::empty_canvas")
+    }
+
+    fn schedule_session_save(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.2: OpenViewPort::schedule_session_save")
+    }
+
+    fn persist_active_session(&mut self)  {
+        unimplemented!("owned by task 3.2: OpenViewPort::persist_active_session")
+    }
+
+    fn refresh_after_space_change(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.2: OpenViewPort::refresh_after_space_change")
+    }
+
+    fn rebuild_open_view_keeping_position(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.2: OpenViewPort::rebuild_open_view_keeping_position")
+    }
+
+    fn read_rows_soon(&mut self, rows: Vec<usize>, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.2: OpenViewPort::read_rows_soon")
+    }
+
+    fn read_indexed_again_if_stale(&mut self) -> bool {
+        unimplemented!("owned by task 3.2: OpenViewPort::read_indexed_again_if_stale")
+    }
+
+    fn active_file_ids(&self) -> HashSet<String> {
+        unimplemented!("owned by task 3.2: OpenViewPort::active_file_ids")
+    }
+
+    fn file_id_of_entry(&self, entry_ix: usize) -> Option<String> {
+        unimplemented!("owned by task 3.2: OpenViewPort::file_id_of_entry")
+    }
 }

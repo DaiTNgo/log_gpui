@@ -5,6 +5,12 @@
 //! group's task); the group moves this struct with them.
 
 use super::super::*;
+use super::{AppModel, Cx};
+use log_core::ui_model::focus::Origin;
+use crate::focus::LineRef;
+use crate::search::SearchState;
+use std::sync::Arc;
+use log_core::ui_model::ports::*;
 
 pub struct State {
     /// The Focus Tabs of the open view; the open tab holds the Search.
@@ -37,4 +43,93 @@ pub struct State {
     pub floating_panels: HashMap<PanelKind, FloatingPanelState>,
     pub panel_gesture: Option<PanelGesture>,
     pub context_sidebar: ContextSidebarState,
+}
+
+// ---- FocusPort (frozen in P0.4; task 3.6 fills in the stubs)
+
+#[allow(unused_variables)]
+impl FocusPort for AppModel {
+    fn refresh_focus(&mut self)  {
+        unimplemented!("owned by task 3.6: FocusPort::refresh_focus")
+    }
+
+    fn extend_focus(&mut self, matches_before: usize, pass_before: usize)  {
+        unimplemented!("owned by task 3.6: FocusPort::extend_focus")
+    }
+
+    fn goto_entry(&mut self, entry_ix: usize, origin: Origin, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.6: FocusPort::goto_entry")
+    }
+
+    fn current_line(&self) -> Option<LineRef> {
+        unimplemented!("owned by task 3.6: FocusPort::current_line")
+    }
+
+    fn set_current_line(&mut self, line: LineRef, origin: Origin, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.6: FocusPort::set_current_line")
+    }
+
+    fn line_ref_of_entry(&self, entry_ix: usize) -> Option<LineRef> {
+        unimplemented!("owned by task 3.6: FocusPort::line_ref_of_entry")
+    }
+
+    fn entry_of_line_ref(&self, line: &LineRef) -> Option<usize> {
+        unimplemented!("owned by task 3.6: FocusPort::entry_of_line_ref")
+    }
+
+    fn active_search_mut(&mut self) -> &mut SearchState {
+        unimplemented!("owned by task 3.6: FocusPort::active_search_mut")
+    }
+
+    fn on_focus_find_changed(&mut self, text: &str, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.6: FocusPort::on_focus_find_changed")
+    }
+
+    fn flush_focus_find(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.6: FocusPort::flush_focus_find")
+    }
+
+    fn focus_find_next(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.6: FocusPort::focus_find_next")
+    }
+
+    fn focus_find_prev(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.6: FocusPort::focus_find_prev")
+    }
+
+    fn toggle_find_filter(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.6: FocusPort::toggle_find_filter")
+    }
+
+    fn toggle_focus_pane(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.6: FocusPort::toggle_focus_pane")
+    }
+
+    fn toggle_filter_builder(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.6: FocusPort::toggle_filter_builder")
+    }
+
+    fn adopt_view_selection(&mut self)  {
+        unimplemented!("owned by task 3.6: FocusPort::adopt_view_selection")
+    }
+
+    fn apply_current_line(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.6: FocusPort::apply_current_line")
+    }
+
+    fn copy_focus_pane_lines(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.6: FocusPort::copy_focus_pane_lines")
+    }
+
+    fn save_focus_pane_lines(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.6: FocusPort::save_focus_pane_lines")
+    }
+
+    fn move_focus_to_window(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.6: FocusPort::move_focus_to_window")
+    }
+
+    fn sync_search_input(&mut self, cx: &mut Cx)  {
+        unimplemented!("owned by task 3.6: FocusPort::sync_search_input")
+    }
 }

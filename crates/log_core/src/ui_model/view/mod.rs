@@ -15,3 +15,21 @@ pub enum List {}
 /// Events out of this group (`Effect::Group`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {}
+
+use std::sync::Arc;
+
+/// One File Section as the Raw View shows it.
+#[derive(Clone)]
+pub struct RawSection {
+    pub file_id: String,
+    pub display_name: String,
+    pub folder: Option<String>,
+    pub lines: crate::raw_view::RawLines,
+    /// Breaks of a live file, by position of the line they are drawn above.
+    pub breaks: Arc<std::collections::BTreeMap<usize, Arc<crate::live::BreakMark>>>,
+    /// A scratch file shown alone (its File View, or a Log Space holding
+    /// just it) can be edited here.
+    pub editable: bool,
+    /// The file is a scratch file, edited here or in its own File View.
+    pub scratch: bool,
+}

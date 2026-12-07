@@ -15,3 +15,14 @@ pub enum List {}
 /// Events out of this group (`Effect::Group`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {}
+
+/// Where a change of the current line came from, which decides what scrolls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// A click in the view: the view already shows the line, the pane follows.
+    View,
+    /// A click in the pane: the pane already shows the line, the view follows.
+    Pane,
+    /// Next/previous Match or Find result: both scroll to the line.
+    Jump,
+}

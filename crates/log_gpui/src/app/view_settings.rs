@@ -3,6 +3,7 @@
 
 use crate::theme::AppThemeExt as _;
 use super::AppView;
+use log_core::ui_model::ports::SettingsPort as _;
 use crate::density::Density;
 use gpui::{
     Context,
@@ -12,7 +13,7 @@ impl AppView {
 
     /// The size the log text is drawn at.
     pub fn text_scale(&self) -> crate::density::TextScale {
-        crate::density::TextScale::new(self.model.settings.density, self.model.settings.text_zoom)
+        self.model.text_scale()
     }
 
     /// Make the log text larger (`steps` > 0) or smaller, within bounds.
