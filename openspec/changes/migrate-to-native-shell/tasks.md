@@ -14,7 +14,7 @@
 - [ ] 1.10 Dựng thử trong Rust: cột co giãn bằng kéo chuột, cuộn ngang theo dòng dài nhất, chọn văn bản nhiều dòng và copy, menu chuột phải, menu bar, dialog mở file, thả file.
 - [ ] 1.11 Quyết định `russh` + RSA: patch `quickjs-jit-stdlib` (script `bench/make-qjs-patch.sh`, phải chạy trước lệnh cargo đầu tiên, cả trên CI), bỏ RSA, hoặc tách SSH ra process riêng. Kiểm authentication, channel và sftp.
 - [ ] 1.12 Build và test trên CI macOS và Windows (và Linux best effort).
-- [ ] 1.13 Ghi kết quả và quyết định GO/NO-GO vào `docs/adr/` theo cổng ở design.md D1: "Giao diện viết bằng Rust trên Native Shell thay cho GPUI". NO-GO thì dừng change tại đây.
+- [x] 1.13 Quyết định GO do người dùng chốt (không chờ 1.8–1.12): ADR `docs/adr/0018-ui-in-rust-on-native-shell-replaces-gpui.md`. Các mục chưa kiểm chứng (1.8–1.12) được theo dõi như rủi ro trong lúc làm giai đoạn 3 và 4.
 
 ## 2. Giai đoạn 1: workspace và `log_core`
 
