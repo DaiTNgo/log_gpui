@@ -5,78 +5,22 @@
 //! background when the user changes it), keeping line numbers and Markers.
 
 use super::AppView;
-use crate::log_format::{CompiledFormat, FormatChoice, LogFormat, LogFormatStore, compile_template, resolve};
+use crate::log_format::{CompiledFormat, FormatChoice, LogFormat};
 use crate::workspace::log_space::LogSpace;
 use gpui::Context;
-use std::collections::HashMap;
-use std::path::PathBuf;
+use log_core::ui_model::ports::SettingsPort as _;
 use std::sync::Arc;
 
-/// The library and its compiled templates.
-pub struct FormatLibrary {
-    pub store: LogFormatStore,
-    path: PathBuf,
-    compiled: HashMap<String, (String, Arc<CompiledFormat>)>,
-    /// Bumped by every change of a choice; a background read of an older
-    /// one is dropped.
-    generation: u64,
-    /// Whether files are being read again with a changed format.
-    pub reading: bool,
-    /// The fields of the formats the open view uses, as Field Columns.
-    pub view_fields: Vec<String>,
-}
-
-impl FormatLibrary {
-    pub fn load(path: PathBuf) -> Self {
-        Self { store: LogFormatStore::load(&path), path, compiled: HashMap::new(), generation: 0, reading: false, view_fields: Vec::new() }
-    }
-
-    fn save(&self) {
-        if let Err(e) = self.store.save_to(&self.path) {
-            eprintln!("could not save Log Formats: {e}");
-        }
-    }
-
-    /// The compiled template of the format `id`, if it compiles.
-    pub fn compiled(&mut self, id: &str) -> Option<Arc<CompiledFormat>> {
-        let format = self.store.get(id)?;
-        if let Some((template, c)) = self.compiled.get(id) {
-            if *template == format.template {
-                return Some(c.clone());
-            }
-        }
-        let c = Arc::new(compile_template(&format.template).ok()?);
-        self.compiled.insert(id.to_string(), (format.template.clone(), c.clone()));
-        Some(c)
-    }
-}
-
-/// Where a Log Format is chosen, for the question before deleting it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FormatUse {
-    pub project: String,
-    /// The Log Space, or "space / file".
-    pub place: String,
-}
+pub use log_core::ui_model::settings::formats::{FormatLibrary, FormatUse};
 
 impl AppView {
     pub fn log_formats(&self) -> &[LogFormat] {
         &self.model.settings.formats.store.formats
     }
 
-    /// The format a file of `space` is read with, by the resolution order.
-    fn wanted_format(&self, space: &LogSpace, file_id: &str, file_name: &str) -> Option<String> {
-        let choices = self.active_project().map(|p| p.format_choices.clone()).unwrap_or_default();
-        resolve(self.log_formats(), &choices, &space.id, file_id, file_name).map(|f| f.id.clone())
-    }
-
     /// The files of `space` and the format each should be read with.
     pub(crate) fn wanted_formats(&self, space: &LogSpace) -> Vec<(String, Option<String>)> {
-        space
-            .files
-            .iter()
-            .map(|f| (f.file_id.clone(), self.wanted_format(space, &f.file_id, &f.display_name)))
-            .collect()
+        self.model.wanted_formats(space)
     }
 
     /// Read again, now, the cached files of `space` read with another format
@@ -93,8 +37,7 @@ impl AppView {
         if self.read_indexed_again_if_stale() {
             self.start_queued_loads(cx);
         }
-        self.model.settings.formats.generation += 1;
-        self.model.settings.formats.reading = false;
+        self.model.settings.formats.finish_reading();
         self.rebuild_open_view_keeping_position(cx);
     }
 
@@ -131,32 +74,13 @@ impl AppView {
 
     /// The Log Formats the open view's files are read with, in file order.
     pub fn formats_in_view(&mut self) -> Vec<(String, Arc<CompiledFormat>)> {
-        let Some(space) = self.active_space().cloned() else { return Vec::new() };
-        let mut out: Vec<(String, Arc<CompiledFormat>)> = Vec::new();
-        for f in &space.files {
-            let Some(id) = self.model.workspace.parsed_files.get(&f.file_id).and_then(|p| p.format_id.clone()) else { continue };
-            if out.iter().any(|(i, _)| *i == id) {
-                continue;
-            }
-            if let Some(c) = self.model.settings.formats.compiled(&id) {
-                out.push((id, c));
-            }
-        }
-        out
+        self.model.formats_in_view()
     }
 
     /// The fields of the formats in use that become Field Columns, in
     /// template order.
     pub fn format_fields_in_view(&mut self) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        for (_, c) in self.formats_in_view() {
-            for f in c.column_fields() {
-                if !out.iter().any(|o| o == f) {
-                    out.push(f.to_string());
-                }
-            }
-        }
-        out
+        self.model.format_fields_in_view()
     }
 
     // ── The library ─────────────────────────────────────────────────────────
@@ -202,21 +126,7 @@ impl AppView {
 
     /// Where the format `id` is chosen, in every Project.
     pub fn log_format_uses(&self, id: &str) -> Vec<FormatUse> {
-        let chosen = FormatChoice::Format(id.to_string());
-        let mut uses = Vec::new();
-        for p in &self.model.workspace.workspace_state.projects {
-            for space in &p.log_spaces {
-                if p.format_choices.spaces.get(&space.id) == Some(&chosen) {
-                    uses.push(FormatUse { project: p.name.clone(), place: space.name.clone() });
-                }
-                for f in &space.files {
-                    if p.format_choices.files.get(&f.file_id) == Some(&chosen) {
-                        uses.push(FormatUse { project: p.name.clone(), place: format!("{} / {}", space.name, f.display_name) });
-                    }
-                }
-            }
-        }
-        uses
+        log_core::ui_model::settings::formats::log_format_uses(&self.model.workspace.workspace_state.projects, id)
     }
 
     /// Delete a format, asking first when a Log Space or file uses it.

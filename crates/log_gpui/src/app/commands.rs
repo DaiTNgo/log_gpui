@@ -1,4 +1,6 @@
-//! Logic: running a Command, from the Command Palette or a Shortcut.
+//! Logic: running a Command, from the Command Palette or a Shortcut. The
+//! same table, over the ports, is `SettingsPort::execute_command` on `AppModel`
+//! (`app/model/settings.rs`); this one stays the live path until the join step.
 
 use super::AppView;
 use crate::density::Density;
@@ -21,7 +23,7 @@ impl AppView {
                 }
             }
             Command::CommandPalette => {
-                self.model.settings.is_palette_open = !palette_was_open;
+                self.model.settings.is_palette_open = log_core::ui_model::settings::palette::is_open_after(command, palette_was_open);
                 cx.notify();
             }
             Command::OpenSettings => crate::ui::settings::open_settings_dialog(cx.entity(), window, cx),

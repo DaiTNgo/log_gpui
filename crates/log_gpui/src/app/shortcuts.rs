@@ -2,37 +2,10 @@
 
 use crate::keymap::ShortcutExt as _;
 use super::AppView;
-use crate::keymap::{AssignError, Command, Shortcut};
+use crate::keymap::{Command, Shortcut};
 use gpui::{Context, Keystroke, Window};
 
-/// How a Shortcut reads in a message: `⌘⇧F` on macOS, `Ctrl+Shift+F` elsewhere.
-pub fn shortcut_label(shortcut: &Shortcut) -> String {
-    let mac = cfg!(target_os = "macos");
-    let mut out = String::new();
-    if shortcut.cmd {
-        out.push_str(if mac { "⌘" } else { "Ctrl+" });
-    }
-    if shortcut.alt {
-        out.push_str(if mac { "⌥" } else { "Alt+" });
-    }
-    if shortcut.shift {
-        out.push_str(if mac { "⇧" } else { "Shift+" });
-    }
-    let key = match shortcut.key.as_str() {
-        "up" => "↑".to_string(),
-        "down" => "↓".to_string(),
-        "left" => "←".to_string(),
-        "right" => "→".to_string(),
-        "enter" => "Enter".to_string(),
-        "space" => "Space".to_string(),
-        "escape" => "Esc".to_string(),
-        "tab" => "Tab".to_string(),
-        "backspace" => "Backspace".to_string(),
-        key => key.to_uppercase(),
-    };
-    out.push_str(&key);
-    out
-}
+pub use log_core::ui_model::settings::keymap::{Recorded, shortcut_label};
 
 impl AppView {
     /// Wait for the next key press in the Keymap settings, for `command`.
@@ -53,20 +26,14 @@ impl AppView {
     pub fn record_shortcut(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
         let Some(command) = self.model.settings.keymap_recording else { return };
         let shortcut = Shortcut::from_keystroke(keystroke);
-        if shortcut.is_modifier_only() {
-            return;
+        match log_core::ui_model::settings::keymap::record(&mut self.model.settings.keymap, command, shortcut) {
+            Recorded::Waiting => return,
+            Recorded::Cancelled => {
+                self.cancel_recording_shortcut(cx);
+                return;
+            }
+            Recorded::Assigned { message } => self.model.settings.keymap_message = message,
         }
-        if shortcut.key == "escape" && !shortcut.cmd && !shortcut.alt && !shortcut.shift {
-            self.cancel_recording_shortcut(cx);
-            return;
-        }
-        let label = shortcut_label(&shortcut);
-        self.model.settings.keymap_message = match self.model.settings.keymap.add(command, shortcut) {
-            Ok(Some(previous)) => Some(format!("{label} now runs “{}”; “{}” no longer has it.", command.name(), previous.name())),
-            Ok(None) => None,
-            Err(AssignError::Fixed) => Some(format!("{label} cannot be changed; choose another shortcut.")),
-            Err(AssignError::ModifierOnly) => None,
-        };
         self.model.settings.keymap_recording = None;
         self.save_keymap(cx);
     }

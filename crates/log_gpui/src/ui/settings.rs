@@ -25,37 +25,7 @@ const DIALOG_MARGIN: f32 = 48.0;
 /// Width of the list of sections.
 const NAV_WIDTH: f32 = 240.0;
 
-/// A page of the Settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SettingsSection {
-    #[default]
-    General,
-    Appearance,
-    RawView,
-    /// The Log Format library, shared by every Project.
-    LogFormats,
-    Keymap,
-}
-
-impl SettingsSection {
-    const ALL: [SettingsSection; 5] = [
-        SettingsSection::General,
-        SettingsSection::Appearance,
-        SettingsSection::RawView,
-        SettingsSection::LogFormats,
-        SettingsSection::Keymap,
-    ];
-
-    fn label(self) -> &'static str {
-        match self {
-            SettingsSection::General => "General",
-            SettingsSection::Appearance => "Appearance",
-            SettingsSection::RawView => "Raw View",
-            SettingsSection::LogFormats => "Log Formats",
-            SettingsSection::Keymap => "Keymap",
-        }
-    }
-}
+pub use log_core::ui_model::settings::settings::SettingsSection;
 
 /// One setting: its name, what it does and the control that changes it.
 struct Row {

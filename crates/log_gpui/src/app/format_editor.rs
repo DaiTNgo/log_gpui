@@ -4,36 +4,35 @@
 //! Save is off, and the error shows only once the user stops typing (rule 40).
 
 use super::AppView;
-use crate::log_format::{BUILT_IN, FormatPreview, PREVIEW_LINES, TemplateError, compile_template, preview_format};
-use crate::pattern_field::{PatternField, SETTLE};
+use crate::log_format::BUILT_IN;
+use crate::pattern_field::SETTLE;
 use gpui::{AppContext as _, Context, Entity, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
+use log_core::ui_model::settings::format_editor::FormatEditorModel;
 
+/// The editor: the plain model (`log_core::ui_model::settings::format_editor`)
+/// and the three GPUI inputs that hold what the user types. Reads like the
+/// model (`editor.preview`, `editor.can_save()`).
 pub struct FormatEditor {
-    /// The format being edited, or `None` for a new one.
-    pub id: Option<String>,
-    /// The Log Space to read with the format once saved (opened from its
-    /// picker with "New Log Format…").
-    pub apply_to_space: Option<String>,
-    /// The Source File to read with the format once saved (opened from its
-    /// "Log Format…" with no format applying).
-    pub apply_to_file: Option<String>,
+    pub model: FormatEditorModel,
     pub name_input: Entity<InputState>,
     pub template_input: Entity<InputState>,
     /// File name globs, separated by commas.
     pub globs_input: Entity<InputState>,
-    pub template: PatternField<TemplateError>,
-    pub name: PatternField<String>,
-    /// The preview of the last usable template.
-    pub preview: Option<FormatPreview>,
-    /// The template typed is not usable: the preview is of an earlier one.
-    pub stale: bool,
     _subscriptions: Vec<Subscription>,
 }
 
-impl FormatEditor {
-    pub fn can_save(&self) -> bool {
-        self.template.is_valid() && self.name.is_valid()
+impl std::ops::Deref for FormatEditor {
+    type Target = FormatEditorModel;
+
+    fn deref(&self) -> &FormatEditorModel {
+        &self.model
+    }
+}
+
+impl std::ops::DerefMut for FormatEditor {
+    fn deref_mut(&mut self) -> &mut FormatEditorModel {
+        &mut self.model
     }
 }
 
@@ -84,16 +83,10 @@ impl AppView {
         let focus = if existing.is_some() { template_input.clone() } else { name_input.clone() };
         focus.update(cx, |s, cx| s.focus(window, cx));
         self.model.settings.format_editor = Some(FormatEditor {
-            id: existing.map(|f| f.id),
-            apply_to_space,
-            apply_to_file: None,
+            model: FormatEditorModel::new(existing.map(|f| f.id), apply_to_space),
             name_input,
             template_input,
             globs_input,
-            template: PatternField::default(),
-            name: PatternField::default(),
-            preview: None,
-            stale: false,
             _subscriptions: subscriptions,
         });
         self.format_name_changed(cx);
@@ -142,20 +135,8 @@ impl AppView {
     /// The Log Format a Source File is read with (a Log Space: the one chosen
     /// for it, else the one of its first file that has one).
     fn applied_format_id(&self, space_id: &str, file_id: Option<&str>) -> Option<String> {
-        use crate::log_format::{FormatChoice, resolve};
-        let choices = self.active_project()?.format_choices.clone();
-        let space = self.active_project()?.log_spaces.iter().find(|s| s.id == space_id)?;
-        let of_file = |file_id: &str, name: &str| {
-            resolve(self.log_formats(), &choices, space_id, file_id, name).map(|f| f.id.clone())
-        };
-        match file_id {
-            Some(file_id) => of_file(file_id, &space.file(file_id)?.display_name),
-            None => match choices.spaces.get(space_id) {
-                Some(FormatChoice::Format(id)) if self.model.settings.formats.store.get(id).is_some() => Some(id.clone()),
-                Some(_) => None,
-                None => space.files.iter().find_map(|f| of_file(&f.file_id, &f.display_name)),
-            },
-        }
+        let project = self.active_project()?;
+        log_core::ui_model::settings::formats::applied_format_id(&self.model.settings.formats.store, project, space_id, file_id)
     }
 
     /// The first line of the file that is not a Continuation Line (of a
@@ -188,65 +169,25 @@ impl AppView {
     }
 
     fn format_name_changed(&mut self, cx: &mut Context<Self>) {
-        let Some(editor) = self.model.settings.format_editor.as_ref() else { return };
-        let name = editor.name_input.read(cx).value().trim().to_string();
-        let own = editor.id.clone();
-        let taken = self.log_formats().iter().any(|f| Some(&f.id) != own.as_ref() && f.name.eq_ignore_ascii_case(&name));
-        let result = if name.is_empty() {
-            Err("Give the format a name".to_string())
-        } else if taken {
-            Err(format!("\"{name}\" is already a Log Format — pick another name"))
-        } else {
-            Ok(())
-        };
         let Some(editor) = self.model.settings.format_editor.as_mut() else { return };
-        let edit = editor.name.edit(result);
+        let name = editor.name_input.read(cx).value().to_string();
+        let edit = editor.model.name_changed(&name, &self.model.settings.formats.store.formats);
         self.settle_format_field(edit, false, cx);
         cx.notify();
     }
 
-    /// The lines the preview shows: up to 20 lines that are not Continuation
-    /// Lines, from the selected row on (else from the top).
-    fn format_preview_rows(&self) -> Vec<usize> {
-        let start = self.model.view.selected_row_pos.and_then(|p| self.row_at(p)).unwrap_or(0);
-        let entries = self.rows();
-        let parents = |range: std::ops::Range<usize>| {
-            range.filter(|&i| entries.get(i).is_some_and(|e| !e.is_continuation())).collect::<Vec<_>>()
-        };
-        let mut rows: Vec<usize> = parents(start..entries.len()).into_iter().take(PREVIEW_LINES).collect();
-        if rows.len() < PREVIEW_LINES {
-            let before = parents(0..start);
-            let need = PREVIEW_LINES - rows.len();
-            rows.splice(0..0, before[before.len().saturating_sub(need)..].iter().copied());
-        }
-        rows
+    /// Where the preview starts: the selected row (else the top).
+    fn format_preview_start(&self) -> usize {
+        let len = self.model.workspace.view.len();
+        self.model.view.selected_row_pos.filter(|&p| p < len).unwrap_or(0)
     }
 
     fn format_template_changed(&mut self, cx: &mut Context<Self>) {
-        let Some(editor) = self.model.settings.format_editor.as_ref() else { return };
-        let text = editor.template_input.read(cx).value().to_string();
-        let compiled = compile_template(&text);
-        let preview = compiled.as_ref().ok().map(|format| {
-            let rows = self.format_preview_rows();
-            let entries = self.rows();
-            let shown: Vec<(usize, crate::Text)> =
-                rows.iter().filter_map(|&i| Some((i, entries.get(i)?.raw_line.clone()))).collect();
-            let shown: Vec<(usize, &str)> = shown.iter().map(|(i, t)| (*i, t.as_str())).collect();
-            // Read only as far as the first line the format does not match.
-            let all = (0..entries.len())
-                .filter(|&i| !entries.continues(i))
-                .filter_map(|i| Some((i, entries.get(i)?.raw_line.clone())));
-            preview_format(format, &shown, all)
-        });
+        let start = self.format_preview_start();
         let Some(editor) = self.model.settings.format_editor.as_mut() else { return };
-        let edit = editor.template.edit(compiled.map(|_| ()));
-        match preview {
-            Some(p) => {
-                editor.preview = Some(p);
-                editor.stale = false;
-            }
-            None => editor.stale = editor.preview.is_some(),
-        }
+        let text = editor.template_input.read(cx).value().to_string();
+        let rows = self.model.workspace.view.bind(&self.model.workspace.parsed_files);
+        let edit = editor.model.template_changed(&text, &rows, start);
         self.settle_format_field(edit, true, cx);
         cx.notify();
     }
@@ -256,7 +197,7 @@ impl AppView {
             cx.background_executor().timer(SETTLE).await;
             this.update(cx, |this, cx| {
                 let Some(e) = this.model.settings.format_editor.as_mut() else { return };
-                let shown = if template { e.template.settle(edit) } else { e.name.settle(edit) };
+                let shown = if template { e.settle_template(edit) } else { e.settle_name(edit) };
                 if shown {
                     cx.notify();
                 }
@@ -285,7 +226,7 @@ impl AppView {
 
     /// The view goes to the first line the template does not match.
     pub fn jump_to_first_unmatched(&mut self, cx: &mut Context<Self>) {
-        let target = self.model.settings.format_editor.as_ref().and_then(|e| e.preview.as_ref()).and_then(|p| p.first_unmatched);
+        let target = self.model.settings.format_editor.as_ref().and_then(|e| e.first_unmatched());
         if let Some(entry) = target {
             self.jump_to_preview_line(entry, cx);
         }
@@ -294,29 +235,19 @@ impl AppView {
     /// Save: only with a usable name and template.
     pub fn save_format_editor(&mut self, cx: &mut Context<Self>) {
         let Some(editor) = self.model.settings.format_editor.as_mut() else { return };
-        if !editor.can_save() {
-            editor.name.leave();
-            editor.template.leave();
+        let name = editor.name_input.read(cx).value().to_string();
+        let template = editor.template_input.read(cx).value().to_string();
+        let globs = editor.globs_input.read(cx).value().to_string();
+        let Some(save) = editor.model.save(&name, &template, &globs) else {
             cx.notify();
             return;
-        }
-        let name = editor.name_input.read(cx).value().trim().to_string();
-        let template = editor.template_input.read(cx).value().to_string();
-        let globs: Vec<String> = editor
-            .globs_input
-            .read(cx)
-            .value()
-            .split(',')
-            .map(|g| g.trim().to_string())
-            .filter(|g| !g.is_empty())
-            .collect();
-        let (id, space, file) = (editor.id.clone(), editor.apply_to_space.clone(), editor.apply_to_file.clone());
+        };
         self.model.settings.format_editor = None;
-        let id = self.save_log_format(id.as_deref(), &name, &template, globs, cx);
-        if let Some(space) = space {
+        let id = self.save_log_format(save.id.as_deref(), &save.name, &save.template, save.globs, cx);
+        if let Some(space) = save.apply_to_space {
             self.set_space_format(&space, Some(crate::log_format::FormatChoice::Format(id.clone())), cx);
         }
-        if let Some(file) = file {
+        if let Some(file) = save.apply_to_file {
             self.set_file_format(&file, Some(crate::log_format::FormatChoice::Format(id)), cx);
         }
         cx.notify();
