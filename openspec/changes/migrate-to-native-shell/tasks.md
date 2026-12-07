@@ -37,6 +37,7 @@
 - [ ] 3.5 View-model Time Histogram. Chuyển test.
 - [ ] 3.6 View-model Focus Pane, Floating Panel và context sidebar (`focus.rs`, `focus_window.rs`, `panels.rs`). Chuyển test.
 - [ ] 3.7 View-model Live, Remote, Remote Picker, dialog Server, Quick Connect, SSH import. Chuyển test.
+  Tiến độ (3.7a, branch worktree-agent-afc535737f52b2e19): `LiveRuntime`, `GlobRuntime`, `CopyRead`/`FullReadRequest`, `TopAnchor` (số thuần) đã chuyển sang `log_core::ui_model::sources`; `SourcesPort` trên `AppModel` thật cho `active_space_is_live`, `is_dormant_tab`, `hold_info`, `toggle_follow`, `copies_root`, `archive_cache_root`, `copy_dirs_in_use`, `archive_dirs_in_use`, `delete_copy_of`. Test chuyển: `local_hold_menu_test`, phần tone của `live_controls_test` (-> `crates/log_core/tests/ui_model_sources_live_test.rs`). Chưa làm (3.7b và phần còn lại của 3.7a): remote, picker, server dialog, quick connect, SSH import, các lệnh `pump_live`/`toggle_pause`/`request_clear_*`, `top_row_anchor`; 16 file test còn dùng `AppView` (cần `TestModel for AppModel`, làm ở bước J).
 - [ ] 3.8 View-model Settings, Log Format editor, columns, Command Palette, keymap. Chuyển test.
 - [ ] 3.9 Lớp GPUI chỉ còn đọc view-model và gọi lệnh. Xác nhận không còn test logic nào dùng `VisualTestContext`.
 
