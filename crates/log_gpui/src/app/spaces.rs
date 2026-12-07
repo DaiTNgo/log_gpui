@@ -587,9 +587,7 @@ impl AppView {
 
     /// Rebuild the open view after the files of a space changed.
     pub(crate) fn refresh_after_space_change(&mut self, cx: &mut Context<Self>) {
-        self.restore_active_session(cx);
-        self.schedule_session_save(cx);
-        cx.notify();
+        self.run_model(cx, |m, mcx| log_core::ui_model::ports::OpenViewPort::refresh_after_space_change(m, mcx));
     }
 
     pub fn toggle_space_expand(&mut self, space_id: &str, cx: &mut Context<Self>) {

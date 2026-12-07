@@ -68,26 +68,7 @@ impl AppView {
     // ── View mode ───────────────────────────────────────────────────────────
 
     pub fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
-        if self.model.view.view_mode == mode || !self.active_tab_is_log_file() {
-            return;
-        }
-        self.persist_active_session();
-        // A selection and its color bar belong to the view they were made in.
-        self.model.query.color_bar = None;
-        self.model.view.text_selection = None;
-        self.model.view.selecting = false;
-        self.model.focus.pane_selection = None;
-        self.clear_raw_selections(cx);
-        if let Some(tab) = self
-            .active_project_mut()
-            .and_then(|p| p.working_set.active_tab_mut())
-        {
-            tab.session.mode = mode;
-        }
-        // Leaving the Raw View parses the scratch files edited there again.
-        self.restore_active_session(cx);
-        self.schedule_session_save(cx);
-        cx.notify();
+        self.run_model(cx, |m, mcx| m.set_view_mode(mode, mcx));
     }
 
     pub fn toggle_view_mode(&mut self, cx: &mut Context<Self>) {
