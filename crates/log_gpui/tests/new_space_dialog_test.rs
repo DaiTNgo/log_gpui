@@ -37,7 +37,7 @@ fn add_server(h: &mut Harness) -> String {
 fn add_in_picker(h: &mut Harness, server_id: &str, paths: &[&str], start: &str) {
     h.view.update(&mut h.cx, |app, cx| {
         app.open_remote_picker(PickerTarget::NewSpace, cx);
-        let picker = app.model.sources.remote.picker.as_mut().unwrap();
+        let picker = app.remote_gui.picker.as_mut().unwrap();
         picker.staged = paths
             .iter()
             .map(|p| Staged::File { server_id: server_id.to_string(), path: p.to_string() })
@@ -149,7 +149,7 @@ fn the_static_and_live_lists_are_kept_apart(cx: &mut TestAppContext) {
     // Switching does not open the picker, and the Live step's buttons show.
     h.view.update(&mut h.cx, |app, cx| app.new_space_set_kind(NewSpaceKind::Live, cx));
     h.cx.run_until_parked();
-    h.view.read_with(&h.cx, |app, _| assert!(app.model.sources.remote.picker.is_none()));
+    h.view.read_with(&h.cx, |app, _| assert!(app.remote_gui.picker.is_none()));
     assert!(h.cx.debug_bounds("new-space-remote").is_some());
     assert!(h.cx.debug_bounds("new-space-live-browse").is_some());
     assert!(h.cx.debug_bounds("new-space-drop").is_none(), "the Static step's list is hidden");
@@ -205,7 +205,7 @@ fn the_first_file_names_the_log_space_until_a_name_is_typed(cx: &mut TestAppCont
     let name = |h: &mut Harness| h.view.read_with(&h.cx, |app, _| app.model.workspace.new_space.as_ref().unwrap().form.name.clone());
     let field = |h: &mut Harness| {
         h.view.update(&mut h.cx, |app, cx| {
-            app.model.workspace.new_space.as_ref().unwrap().name_input.as_ref().unwrap().read(cx).value().to_string()
+            app.new_space_gui.as_ref().unwrap().name_input.as_ref().unwrap().read(cx).value().to_string()
         })
     };
 
@@ -301,7 +301,7 @@ fn keys_pick_the_kind(cx: &mut TestAppContext) {
     h.cx.update(|window, cx| {
         let focus = {
             let app = h.view.read(cx);
-            app.model.workspace.new_space.as_ref().unwrap().kind_focus.clone()
+            app.new_space_gui.as_ref().unwrap().kind_focus.clone()
         };
         window.focus(&focus, cx);
     });
@@ -332,7 +332,7 @@ fn type_command(h: &mut Harness, command: &str) {
     h.cx.run_until_parked();
     h.cx.update(|window, cx| {
         let view = h.view.clone();
-        let input = view.read(cx).model.sources.remote.picker.as_ref().unwrap().command.inputs.as_ref().unwrap().command.clone();
+        let input = view.read(cx).remote_gui.picker.as_ref().unwrap().command.inputs.as_ref().unwrap().command.clone();
         input.update(cx, |state, cx| state.set_value(command.to_string(), window, cx));
     });
 }
@@ -354,7 +354,7 @@ fn a_command_already_chosen_is_refused_with_a_reason(cx: &mut TestAppContext) {
         // Add is off: nothing changes and the dialog stays open.
         app.command_add(cx);
         assert_eq!(app.model.sources.remote.new_space_commands.len(), 1);
-        assert!(app.model.sources.remote.picker.is_some());
+        assert!(app.remote_gui.picker.is_some());
     });
 }
 
@@ -363,7 +363,7 @@ fn type_path(h: &mut Harness, text: &str) {
     h.cx.run_until_parked();
     h.cx.update(|window, cx| {
         let view = h.view.clone();
-        let input = view.read(cx).model.sources.remote.picker.as_ref().unwrap().input.clone().unwrap();
+        let input = view.read(cx).remote_gui.picker.as_ref().unwrap().input.clone().unwrap();
         input.update(cx, |state, cx| state.set_value(text.to_string(), window, cx));
     });
 }
@@ -381,11 +381,11 @@ fn done_adds_a_typed_path_without_add_to_list_first(cx: &mut TestAppContext) {
     h.view.update(&mut h.cx, |app, cx| {
         assert_eq!(app.picker_typed_pending(cx).as_deref(), Some("/var/log/api.log"), "Done is on");
         app.picker_confirm(cx);
-        assert!(app.model.sources.remote.picker.is_some(), "Done waits for the path to be checked");
+        assert!(app.remote_gui.picker.is_some(), "Done waits for the path to be checked");
         // The Server answers: the path is a file.
         let found = Ok(Ok(Resolved::Files(vec!["/var/log/api.log".to_string()])));
         app.picker_resolved(&server, vec![(server.clone(), found)], cx);
-        assert!(app.model.sources.remote.picker.is_none(), "then Done goes on");
+        assert!(app.remote_gui.picker.is_none(), "then Done goes on");
         assert_eq!(app.model.sources.remote.new_space_files.len(), 1);
         assert_eq!(app.model.sources.remote.new_space_files[0].2, "/var/log/api.log");
     });
@@ -405,7 +405,7 @@ fn done_stays_open_when_the_typed_path_fails_or_is_a_folder(cx: &mut TestAppCont
         app.picker_confirm(cx);
         let failed = Ok(Err("No such file".to_string()));
         app.picker_resolved(&server, vec![(server.clone(), failed)], cx);
-        assert!(app.model.sources.remote.picker.is_some(), "the error is shown in the open picker");
+        assert!(app.remote_gui.picker.is_some(), "the error is shown in the open picker");
         assert!(app.model.sources.remote.new_space_files.is_empty());
     });
     type_path(&mut h, "/var/log");
@@ -413,7 +413,7 @@ fn done_stays_open_when_the_typed_path_fails_or_is_a_folder(cx: &mut TestAppCont
         app.picker_confirm(cx);
         let folder = Ok(Ok(Resolved::Dir("/var/log".to_string())));
         app.picker_resolved(&server, vec![(server.clone(), folder)], cx);
-        assert!(app.model.sources.remote.picker.is_some(), "a folder opens instead");
+        assert!(app.remote_gui.picker.is_some(), "a folder opens instead");
     });
 }
 
@@ -578,7 +578,7 @@ fn the_cursor_returns_to_the_name_after_the_picker_closes(cx: &mut TestAppContex
     add_server(&mut h);
     let name_focused = |h: &mut Harness| {
         h.view.update_in(&mut h.cx, |app, window, cx| {
-            let input = app.model.workspace.new_space.as_ref().unwrap().name_input.clone().unwrap();
+            let input = app.new_space_gui.as_ref().unwrap().name_input.clone().unwrap();
             gpui::Focusable::focus_handle(input.read(cx), cx).is_focused(window)
         })
     };
@@ -591,7 +591,7 @@ fn the_cursor_returns_to_the_name_after_the_picker_closes(cx: &mut TestAppContex
     // The user clicks into the path field.
     h.cx.update(|window, cx| {
         let view = h.view.clone();
-        let input = view.read(cx).model.sources.remote.picker.as_ref().unwrap().input.clone().unwrap();
+        let input = view.read(cx).remote_gui.picker.as_ref().unwrap().input.clone().unwrap();
         input.update(cx, |state, cx| state.focus(window, cx));
     });
     h.cx.run_until_parked();
@@ -741,7 +741,7 @@ fn tab_goes_round_the_dialog_and_never_behind_it(cx: &mut TestAppContext) {
         h.cx.simulate_keystrokes("tab");
         h.cx.run_until_parked();
         let (name, search) = h.view.update_in(&mut h.cx, |app, window, cx| {
-            let input = app.model.workspace.new_space.as_ref().unwrap().name_input.clone().unwrap();
+            let input = app.new_space_gui.as_ref().unwrap().name_input.clone().unwrap();
             (
                 gpui::Focusable::focus_handle(input.read(cx), cx).is_focused(window),
                 gpui::Focusable::focus_handle(app.search_input.read(cx), cx).is_focused(window),
@@ -759,11 +759,11 @@ fn the_cursor_reaches_the_kind_switch_and_stays_in_the_dialog(cx: &mut TestAppCo
     h.view.update(&mut h.cx, |app, cx| app.open_new_space_dialog(cx));
     h.cx.run_until_parked();
     let on_switch = |h: &mut Harness| {
-        h.cx.update(|window, cx| h.view.read(cx).model.workspace.new_space.as_ref().unwrap().kind_focus.is_focused(window))
+        h.cx.update(|window, cx| h.view.read(cx).new_space_gui.as_ref().unwrap().kind_focus.is_focused(window))
     };
     let inside = |h: &mut Harness| {
         h.cx.update(|window, cx| {
-            h.view.read(cx).model.workspace.new_space.as_ref().unwrap().focus.as_ref().unwrap().contains_focused(window, cx)
+            h.view.read(cx).new_space_gui.as_ref().unwrap().focus.as_ref().unwrap().contains_focused(window, cx)
         })
     };
     // From the name, Shift-Tab goes back to the switch.

@@ -58,11 +58,11 @@ fn wait_for(h: &mut Harness, mut done: impl FnMut(&log_gpui::app::AppView) -> bo
 }
 
 fn picker_dir(h: &mut Harness) -> String {
-    h.view.read_with(&h.cx, |app, _| app.model.sources.remote.picker.as_ref().map(|p| p.dir.clone()).unwrap_or_default())
+    h.view.read_with(&h.cx, |app, _| app.remote_gui.picker.as_ref().map(|p| p.dir.clone()).unwrap_or_default())
 }
 
 fn loaded(app: &log_gpui::app::AppView) -> bool {
-    app.model.sources.remote.picker.as_ref().is_some_and(|p| p.busy.is_none())
+    app.remote_gui.picker.as_ref().is_some_and(|p| p.busy.is_none())
 }
 
 #[gpui::test]
@@ -87,26 +87,26 @@ fn picker_remembers_the_last_folder_sorts_filters_and_adds_on_two_servers(cx: &m
     assert!(!home.is_empty() && home != logs_path);
     let target = logs_path.clone();
     h.view.update(&mut h.cx, |app, cx| app.picker_load(Some(target), cx));
-    wait_for(&mut h, |app| loaded(app) && app.model.sources.remote.picker.as_ref().unwrap().dir.ends_with("logs"));
+    wait_for(&mut h, |app| loaded(app) && app.remote_gui.picker.as_ref().unwrap().dir.ends_with("logs"));
 
     // Filter: substring, then glob; folders first; sort by size, descending.
-    h.view.update(&mut h.cx, |app, _| app.model.sources.remote.picker.as_mut().unwrap().filter = "APP".into());
+    h.view.update(&mut h.cx, |app, _| app.remote_gui.picker.as_mut().unwrap().filter = "APP".into());
     let names = h.view.read_with(&h.cx, |app, _| {
-        app.model.sources.remote.picker.as_ref().unwrap().visible_entries().iter().map(|e| e.name.clone()).collect::<Vec<_>>()
+        app.remote_gui.picker.as_ref().unwrap().visible_entries().iter().map(|e| e.name.clone()).collect::<Vec<_>>()
     });
     assert_eq!(names, ["app-1.log", "app-2.log"]);
-    h.view.update(&mut h.cx, |app, _| app.model.sources.remote.picker.as_mut().unwrap().filter = "*.txt".into());
+    h.view.update(&mut h.cx, |app, _| app.remote_gui.picker.as_mut().unwrap().filter = "*.txt".into());
     let names = h.view.read_with(&h.cx, |app, _| {
-        app.model.sources.remote.picker.as_ref().unwrap().visible_entries().iter().map(|e| e.name.clone()).collect::<Vec<_>>()
+        app.remote_gui.picker.as_ref().unwrap().visible_entries().iter().map(|e| e.name.clone()).collect::<Vec<_>>()
     });
     assert_eq!(names, ["notes.txt"]);
-    h.view.update(&mut h.cx, |app, _| app.model.sources.remote.picker.as_mut().unwrap().filter.clear());
+    h.view.update(&mut h.cx, |app, _| app.remote_gui.picker.as_mut().unwrap().filter.clear());
     h.view.update(&mut h.cx, |app, cx| {
         app.picker_sort_by(SortKey::Size, cx);
         app.picker_sort_by(SortKey::Size, cx);
     });
     let (names, sort) = h.view.read_with(&h.cx, |app, _| {
-        let p = app.model.sources.remote.picker.as_ref().unwrap();
+        let p = app.remote_gui.picker.as_ref().unwrap();
         (p.visible_entries().iter().map(|e| e.name.clone()).collect::<Vec<_>>(), p.sort)
     });
     assert_eq!(names, ["sub", "notes.txt", "app-2.log", "app-1.log"]);
@@ -117,8 +117,8 @@ fn picker_remembers_the_last_folder_sorts_filters_and_adds_on_two_servers(cx: &m
         app.close_remote_picker(cx);
         app.open_remote_picker(PickerTarget::NewSpace, cx);
     });
-    wait_for(&mut h, |app| loaded(app) && app.model.sources.remote.picker.as_ref().unwrap().dir.ends_with("logs"));
-    let sort = h.view.read_with(&h.cx, |app, _| app.model.sources.remote.picker.as_ref().unwrap().sort);
+    wait_for(&mut h, |app| loaded(app) && app.remote_gui.picker.as_ref().unwrap().dir.ends_with("logs"));
+    let sort = h.view.read_with(&h.cx, |app, _| app.remote_gui.picker.as_ref().unwrap().sort);
     assert_eq!(sort.key, SortKey::Size);
 
     // A remembered folder that is gone: home, with a note.
@@ -134,7 +134,7 @@ fn picker_remembers_the_last_folder_sorts_filters_and_adds_on_two_servers(cx: &m
     });
     wait_for(&mut h, loaded);
     let (dir, error) = h.view.read_with(&h.cx, |app, _| {
-        let p = app.model.sources.remote.picker.as_ref().unwrap();
+        let p = app.remote_gui.picker.as_ref().unwrap();
         (p.dir.clone(), p.error.clone())
     });
     assert_eq!(dir, home);
@@ -142,8 +142,8 @@ fn picker_remembers_the_last_folder_sorts_filters_and_adds_on_two_servers(cx: &m
 
     // A folder typed in the path field opens instead of being refused.
     h.view.update(&mut h.cx, |app, cx| app.picker_add_text(logs_path.clone(), cx));
-    wait_for(&mut h, |app| loaded(app) && app.model.sources.remote.picker.as_ref().unwrap().dir.ends_with("logs"));
-    h.view.read_with(&h.cx, |app, _| assert!(app.model.sources.remote.picker.as_ref().unwrap().staged.is_empty()));
+    wait_for(&mut h, |app| loaded(app) && app.remote_gui.picker.as_ref().unwrap().dir.ends_with("logs"));
+    h.view.read_with(&h.cx, |app, _| assert!(app.remote_gui.picker.as_ref().unwrap().staged.is_empty()));
 
     // A glob on two Servers: two Live Globs waiting.
     let (a, b) = (web1.clone(), web2.clone());
@@ -151,15 +151,15 @@ fn picker_remembers_the_last_folder_sorts_filters_and_adds_on_two_servers(cx: &m
         app.picker_toggle_server(&b, cx);
         app.picker_add_text(format!("{logs_path}/app-*.log"), cx);
     });
-    wait_for(&mut h, |app| loaded(app) && app.model.sources.remote.picker.as_ref().unwrap().staged.len() == 2);
-    let staged = h.view.read_with(&h.cx, |app, _| app.model.sources.remote.picker.as_ref().unwrap().staged.clone());
+    wait_for(&mut h, |app| loaded(app) && app.remote_gui.picker.as_ref().unwrap().staged.len() == 2);
+    let staged = h.view.read_with(&h.cx, |app, _| app.remote_gui.picker.as_ref().unwrap().staged.clone());
     assert!(staged.contains(&Staged::Glob { server_id: a.clone(), dir: logs_path.clone(), pattern: "app-*.log".into() }));
     assert!(staged.contains(&Staged::Glob { server_id: b.clone(), dir: logs_path.clone(), pattern: "app-*.log".into() }));
 
     // A folder missing for one of them is reported with its name.
     h.view.update(&mut h.cx, |app, cx| app.picker_add_text(format!("{}/nowhere/x.log", root.path().display()), cx));
-    wait_for(&mut h, |app| loaded(app) && app.model.sources.remote.picker.as_ref().unwrap().error.is_some());
-    let error = h.view.read_with(&h.cx, |app, _| app.model.sources.remote.picker.as_ref().unwrap().error.clone().unwrap());
+    wait_for(&mut h, |app| loaded(app) && app.remote_gui.picker.as_ref().unwrap().error.is_some());
+    let error = h.view.read_with(&h.cx, |app, _| app.remote_gui.picker.as_ref().unwrap().error.clone().unwrap());
     assert!(error.contains("web1: The folder") && error.contains("web2: The folder"), "{error}");
 
     // Done: both globs are remembered as Recent Paths, newest first.

@@ -36,7 +36,7 @@ fn format_time(seconds: Option<u64>) -> String {
 impl AppView {
     /// The Servers: the list with Edit and Delete, or the form of one.
     pub(super) fn render_servers_dialog(&mut self, cx: &mut gpui::Context<Self>) -> gpui::AnyElement {
-        let Some(dialog) = self.model.sources.server_dialog.as_ref() else {
+        let Some(dialog) = self.remote_gui.server_dialog.as_ref() else {
             return div().into_any_element();
         };
         let theme = cx.theme();
@@ -180,7 +180,7 @@ impl AppView {
     }
 
     fn render_server_form(&mut self, cx: &mut gpui::Context<Self>) -> gpui::AnyElement {
-        let Some(dialog) = self.model.sources.server_dialog.as_ref() else { return div().into_any_element() };
+        let Some(dialog) = self.remote_gui.server_dialog.as_ref() else { return div().into_any_element() };
         let Some(form) = dialog.form.as_ref() else { return div().into_any_element() };
         let theme = cx.theme();
         let (muted, danger, theme_success) = (theme.muted_foreground, theme.danger, theme.success);
@@ -440,7 +440,7 @@ impl AppView {
     /// "Import from ~/.ssh/config": the hosts to take, what changed in the
     /// ones taken before, and what was left out.
     fn render_import_dialog(&mut self, cx: &mut gpui::Context<Self>) -> gpui::AnyElement {
-        let Some(import) = self.model.sources.server_dialog.as_ref().and_then(|d| d.import.as_ref()) else {
+        let Some(import) = self.remote_gui.server_dialog.as_ref().and_then(|d| d.import.as_ref()) else {
             return div().into_any_element();
         };
         let theme = cx.theme();
@@ -583,7 +583,7 @@ impl AppView {
     /// The Quick Connect field, the Servers it made that are not saved yet,
     /// and the small sign-in form when the agent was refused.
     fn render_quick_connect(&self, cx: &mut gpui::Context<Self>) -> gpui::AnyElement {
-        let Some(picker) = self.model.sources.remote.picker.as_ref() else { return div().into_any_element() };
+        let Some(picker) = self.remote_gui.picker.as_ref() else { return div().into_any_element() };
         let theme = cx.theme();
         let (muted, danger) = (theme.muted_foreground, theme.danger);
         let selected = picker.server_id.clone();
@@ -694,7 +694,7 @@ impl AppView {
         }
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
-        let jump = self.model.sources.server_dialog.as_ref()?.form.as_ref()?.new_jump.as_ref()?;
+        let jump = self.remote_gui.server_dialog.as_ref()?.form.as_ref()?.new_jump.as_ref()?;
         let fields = jump.fields.as_ref()?;
         let label = |text: &'static str| div().w(px(110.0)).text_sm().text_color(muted).child(text);
         let row = |text: &'static str, input: &gpui::Entity<gpui_component::input::InputState>| {
@@ -721,7 +721,7 @@ impl AppView {
                             .on_click(cx.listener(move |this, ix: &Vec<usize>, _, cx| {
                                 let want_key = ix.first() == Some(&0);
                                 let is_key = this
-                                    .model.sources.server_dialog
+                                    .remote_gui.server_dialog
                                     .as_ref()
                                     .and_then(|d| d.form.as_ref())
                                     .and_then(|f| f.new_jump.as_ref())
@@ -741,11 +741,11 @@ impl AppView {
     /// The picker of Remote Files: Server buttons, a folder listing with
     /// checkboxes, a path or glob field, and the files chosen so far.
     pub(super) fn render_remote_picker(&mut self, cx: &mut gpui::Context<Self>) -> gpui::AnyElement {
-        let command_body = match self.model.sources.remote.picker.as_ref().map(|p| p.tab) {
+        let command_body = match self.remote_gui.picker.as_ref().map(|p| p.tab) {
             Some(PickerTab::Command) => Some(self.render_command_tab(cx)),
             _ => None,
         };
-        let Some(picker) = self.model.sources.remote.picker.as_ref() else { return div().into_any_element() };
+        let Some(picker) = self.remote_gui.picker.as_ref() else { return div().into_any_element() };
         let server_id = picker.server_id.clone();
 
         let server_search = picker.server_search.clone();
@@ -790,7 +790,7 @@ impl AppView {
         // Done takes a typed path that was not added yet as well.
         let typed_pending = self.picker_typed_pending(cx).is_some();
         // The picker is borrowed again below; take what it needs now.
-        let Some(picker) = self.model.sources.remote.picker.as_ref() else { return div().into_any_element() };
+        let Some(picker) = self.remote_gui.picker.as_ref() else { return div().into_any_element() };
         let theme = cx.theme();
         let (bg, border, muted, danger) = (theme.popover, theme.border, theme.muted_foreground, theme.danger);
 
@@ -1076,7 +1076,7 @@ impl AppView {
                                     .xsmall()
                                     .label("Refresh")
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        let dir = this.model.sources.remote.picker.as_ref().map(|p| p.dir.clone());
+                                        let dir = this.remote_gui.picker.as_ref().map(|p| p.dir.clone());
                                         this.picker_load(dir, cx);
                                     })),
                             )

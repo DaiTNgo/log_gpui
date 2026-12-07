@@ -125,7 +125,7 @@ impl AppView {
         let budget = self.model.workspace.workspace_state.warm_tab_budget_mb as usize * (1 << 20);
         let unshown = |id: &String| !keep.contains(id);
         let left: Vec<String> = self.model.workspace.parsed_files.keys().filter(|id| unshown(id) && !self.model.workspace.warm.contains(id)).cloned().collect();
-        let editors = self.model.view.raw.editors.keys().chain(self.model.view.raw.texts.keys());
+        let editors = self.raw_gpui.editors.keys().chain(self.model.view.raw.texts.keys());
         let editors_left = editors.filter(|id| unshown(id) && !self.model.workspace.warm.contains(id)).count() > 0;
         if left.is_empty() && !editors_left && self.model.workspace.warm.total() <= budget {
             return shown_again;
@@ -153,7 +153,7 @@ impl AppView {
         }
         // An editor of a file neither shown nor kept goes once saved.
         let editors: Vec<String> =
-            self.model.view.raw.editors.keys().chain(self.model.view.raw.texts.keys()).filter(|id| unshown(id) && !self.model.workspace.warm.contains(id)).cloned().collect();
+            self.raw_gpui.editors.keys().chain(self.model.view.raw.texts.keys()).filter(|id| unshown(id) && !self.model.workspace.warm.contains(id)).cloned().collect();
         for id in editors {
             if !self.model.view.raw.unsaved.contains(&id) {
                 self.forget_raw_state(&id);
@@ -1065,7 +1065,7 @@ impl AppView {
     /// the text, anything else builds the editor again.
     fn queue_raw_updates(&mut self, deltas: &[(String, FileDelta)]) {
         for (file_id, delta) in deltas {
-            if !self.model.view.raw.editors.contains_key(file_id) {
+            if !self.raw_gpui.editors.contains_key(file_id) {
                 continue;
             }
             if delta.structural || delta.replaced_last {

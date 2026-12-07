@@ -203,7 +203,7 @@ impl AppView {
         // Anchored at the pointer and pushed back inside the window, so a bar
         // opened near an edge is not clipped.
         let anchored = gpui::anchored()
-            .position(bar.pos + gpui::point(px(0.0), px(14.0)))
+            .position(super::super::selection_menu::bar_pos(bar.pos) + gpui::point(px(0.0), px(14.0)))
             .snap_to_window_with_margin(px(8.0))
             .child(panel);
         Some(gpui::deferred(anchored).with_priority(10).into_any_element())

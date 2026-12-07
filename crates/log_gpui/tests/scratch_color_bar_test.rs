@@ -31,7 +31,7 @@ fn open_scratch(cx: &mut TestAppContext) -> (Harness, String) {
         app.set_view_mode(ViewMode::Raw, cx);
     });
     draw(&mut h);
-    let id = h.view.read_with(&h.cx, |app, _| app.model.view.raw.editors.keys().next().expect("the file is edited here").clone());
+    let id = h.view.read_with(&h.cx, |app, _| app.raw_gpui.editors.keys().next().expect("the file is edited here").clone());
     // Typed, as the user would: the new file's editor has the keyboard.
     for (i, line) in TEXT.split('\n').enumerate() {
         if i > 0 {
@@ -45,7 +45,7 @@ fn open_scratch(cx: &mut TestAppContext) -> (Harness, String) {
 }
 
 fn select(h: &mut Harness, id: &str, range: std::ops::Range<usize>) {
-    let state = h.view.read_with(&h.cx, |app, _| app.model.view.raw.editors[id].state.clone());
+    let state = h.view.read_with(&h.cx, |app, _| app.raw_gpui.editors[id].state.clone());
     h.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(range, cx)));
     draw(h);
 }
@@ -138,7 +138,7 @@ fn color_selection_opens_the_bar_for_a_selection_in_the_read_only_list(cx: &mut 
     draw(&mut h);
     // Drag across line 1: no bar opens (the Selection Menu offers it).
     let (from, to) = h.view.read_with(&h.cx, |app, _| {
-        let b = app.model.view.raw.list_bounds.get();
+        let b = app.raw_gpui.list_bounds.get();
         let row_h = app.text_scale().row_height();
         (point(b.origin.x + px(80.0), b.origin.y + px(row_h / 2.0)), point(b.origin.x + px(200.0), b.origin.y + px(row_h / 2.0)))
     });

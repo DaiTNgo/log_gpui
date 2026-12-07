@@ -53,21 +53,10 @@ mod view_settings;
 mod sidebar_settings;
 mod phrase_settings;
 mod workspace_items;
-pub mod model;
+pub use log_core::ui_model::app as model;
 pub mod ports;
 
 use crate::theme::AppThemeExt as _;
-use crate::column::ColumnLayoutState;
-use crate::filter::FilterState;
-use crate::filter_index::FilterIndex;
-use crate::focus::{FocusRow, FocusTabs};
-use crate::space_view::ParsedFile;
-use crate::density::Density;
-use crate::ui::floating_panel::{
-    FloatingPanelState, PanelGesture, PanelKind,
-};
-use crate::workspace::state::{ContextSidebarState, LeftSidebarState, WorkspaceState};
-use crate::workspace::working_set::ViewMode;
 use gpui::{
     App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, Pixels, Point,
     UniformListScrollHandle, Window, point,
@@ -75,39 +64,11 @@ use gpui::{
 use gpui_component::color_picker::{ColorPickerEvent, ColorPickerState};
 use std::cell::Cell;
 use std::rc::Rc;
-use std::collections::{HashMap, HashSet};
 use gpui_component::input::{EditorState, InputEvent, InputState};
-use std::sync::Arc;
 
 pub use crate::count::format_count;
 
-/// A destructive action waiting for the user's confirmation.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ConfirmAction {
-    DeleteLogSpace { space_id: String },
-    DeleteScratchFile { space_id: String, file_id: String },
-    /// Clear Remote Files whose lines carry `markers` Markers.
-    ClearFiles { file_ids: Vec<String>, markers: usize },
-    DeleteServer { server_id: String },
-    RemoveProject { project_id: String },
-    /// Delete a Log Format a Log Space or Source File has chosen.
-    DeleteLogFormat { format_id: String },
-}
-
-/// How the open view was refreshed, counted since the app started.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct RefreshCounts {
-    /// Every row read again (`apply_filters_and_refresh`).
-    pub full: usize,
-    /// Only Filter and the Focus Pane (`apply_filter_change`).
-    pub filter: usize,
-    /// Rows appended after the last one (`apply_rows_appended`).
-    pub appended: usize,
-    /// The rows built again from every file (`rebuild_open_view_without`).
-    pub rebuilds: usize,
-    /// Search scans started on a worker thread.
-    pub scans: usize,
-}
+pub use log_core::ui_model::{AppModel, ConfirmAction, RefreshCounts};
 
 pub struct AppView {
     pub model: model::AppModel,
@@ -143,7 +104,19 @@ pub struct AppView {
     /// Search of the Detected Fields in the Columns section.
     pub columns_query: Entity<InputState>,
     pub focus_handle: FocusHandle,
-
+    /// What the Raw View keeps that names a GPUI type.
+    pub raw_gpui: raw::RawGpui,
+    /// Where the Time Histogram strip was drawn, written while painting.
+    pub histogram_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// The three inputs of the Log Format editor (the editor's data is `model.settings.format_editor`).
+    pub format_inputs: Option<format_editor::FormatInputs>,
+    /// What the New Log Space dialog holds that names a GPUI type.
+    pub new_space_gui: Option<spaces::NewSpaceGui>,
+    /// The input of the inline rename in the sidebar.
+    pub rename_gui: Option<rename::RenameGui>,
+    /// The dialogs with native inputs (3.7b gives them `TextField`s); `sync_shell_dialogs`
+    /// tells the model which are open.
+    pub remote_gui: remote::RemoteGui,
 }
 
 impl Focusable for AppView {
@@ -184,53 +157,11 @@ impl AppView {
         crate::ui::mono::measure(cx);
         let focus_handle = cx.focus_handle();
         let scroll_handle = UniformListScrollHandle::new();
-        let column_layout = ColumnLayoutState::new();
-
-        let filter_state = FilterState::new();
-        let filter_index = FilterIndex::default();
         let filter_ui = filter::FilterUi::new(window, cx);
 
         let search_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Search lines…  e.g. timeout && (db || cache)")
         });
-
-        // Restore the last session; a session from an older format is ignored.
-        // The Log Format library sits beside the session (in the app's
-        // config directory).
-        let formats_path = persistence
-            .as_ref()
-            .and_then(|p| p.path().parent().map(|d| d.join("log_formats.json")))
-            .unwrap_or_else(crate::log_format::LogFormatStore::default_path);
-        let keymap_path = persistence
-            .as_ref()
-            .and_then(|p| p.path().parent().map(|d| d.join("keymap.json")))
-            .unwrap_or_else(crate::keymap::Keymap::default_path);
-        let (keymap, keymap_error) = match crate::keymap::Keymap::load(&keymap_path) {
-            Ok(keymap) => (keymap, None),
-            Err(e) => (Default::default(), Some(format!("keymap.json could not be read ({e}); using the default shortcuts."))),
-        };
-        let manifest = persistence.as_ref().and_then(|p| p.load().ok().flatten());
-        let imported_now_static = manifest.as_ref().is_some_and(|m| m.imported_local_files);
-        let mut workspace_state = manifest.map(|manifest| manifest.into_workspace()).unwrap_or_default();
-        if workspace_state.projects.is_empty() {
-            workspace_state = WorkspaceState::new();
-            workspace_state.create_project("Log Workspace", crate::workspace::ProjectColorAccent::Blue);
-        } else if workspace_state.active_project().is_none() {
-            let first = workspace_state.projects[0].id.clone();
-            workspace_state.active_project_id = Some(first);
-        }
-        crate::search_color::set_hue_overrides(workspace_state.phrase_hues.clone());
-        crate::search_color::set_rgb_overrides(workspace_state.phrase_rgbs.clone());
-        let expanded_spaces: HashSet<String> = workspace_state
-            .projects
-            .iter()
-            .flat_map(|p| p.log_spaces.iter().map(|s| s.id.clone()))
-            .collect();
-        let expanded_projects: HashSet<String> = workspace_state
-            .active_project_id
-            .iter()
-            .cloned()
-            .collect();
 
         let settings_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings…"));
         cx.subscribe_in(
@@ -357,125 +288,7 @@ impl AppView {
         .detach();
 
         let mut this = Self {
-            model: model::AppModel {
-                workspace: model::workspace::State {
-                    view: Default::default(),
-                    applied_rows: 0,
-                    tab_scrolled_to: None,
-                    file_name: String::new(),
-                    file_format: "Text Log".to_string(),
-                    loads: HashMap::new(),
-                    load_queue: Vec::new(),
-                    archive_queue: Vec::new(),
-                    warm: Default::default(),
-                    read_progress_shown: false,
-                    rows_epoch: 0,
-                    refreshes: RefreshCounts::default(),
-                    entry_scans: std::cell::Cell::new(0),
-                    entry_found: std::cell::Cell::new(None),
-                    workspace_state,
-                    parsed_files: HashMap::new(),
-                    no_timestamp_files: HashSet::new(),
-                    project_switcher_open: false,
-                    project_switcher_index: 0,
-                    project_renaming: None,
-                    project_rename_buffer: String::new(),
-                    sidebar_state: LeftSidebarState::new(),
-                    expanded_projects,
-                    expanded_spaces,
-                    renaming: None,
-                    new_space: None,
-                    dropped_archives_reading: 0,
-                    rows_reading: std::collections::HashSet::new(),
-                    blocks_read_soon: 0,
-                    confirm: None,
-                    notice: keymap_error
-                .or_else(|| imported_now_static.then(|| crate::workspace::session::IMPORTED_NOW_STATIC.to_string())),
-                    session_save_gen: 0,
-                    persistence,
-                },
-                view: model::view::State {
-                    longest_row: 0,
-                    selected_row_pos: None,
-                    row_flash: None,
-                    text_selection: None,
-                    selecting: false,
-                    autoscroll_dir: (0, 0),
-                    autoscroll_running: false,
-                    selection_menu: None,
-                    view_mode: ViewMode::Parsed,
-                    raw: raw::RawViewState::new(),
-                },
-                query: model::query::State {
-                    filter_state,
-                    filter_index: filter_index.into(),
-                    filter_pass: Default::default(),
-                    search_input_dirty: true,
-                    search_history_at: None,
-                    search_history_streak: false,
-                    highlight_paints: Arc::default(),
-                    rule_counts: HashMap::new(),
-                    color_bar: None,
-                    bar_count: None,
-                    th_matcher: Arc::default(),
-                    value_colors: None,
-                    value_sample: Default::default(),
-                    rule_form: None,
-                    rule_search_scope: None,
-                    search_generation: 0,
-                    search_scan: None,
-                    filter_scan: None,
-                    paint_scan: None,
-                    paint_scan_wanted: None,
-                    filter_scanning: None,
-                    time_range_generation: 0,
-                    go_to: None,
-                    go_to_notice: None,
-                },
-                histogram: model::histogram::State {
-                    histogram: Default::default(),
-                },
-                focus: model::focus::State {
-                    focus: FocusTabs::new(),
-                    focus_rows: Arc::new(Vec::new()),
-                    focus_longest: 0,
-                    focus_find_dirty: true,
-                    focus_find_generation: 0,
-                    focus_find_reset: false,
-                    focus_find_pending: false,
-                    pane_selection: None,
-                    pane_selecting: false,
-                    pane_has_content: false,
-                    find_history_at: None,
-                    find_history_streak: false,
-                    inspector_text: None,
-                    floating_panels: HashMap::from([
-                (PanelKind::Filter, FloatingPanelState::default_for(PanelKind::Filter)),
-            ]),
-                    panel_gesture: None,
-                    context_sidebar: ContextSidebarState::new(),
-                },
-                sources: model::sources::State {
-                    live: live::LiveRuntime::new(),
-                    remote,
-                    server_dialog: None,
-                },
-                settings: model::settings::State {
-                    settings_section: Default::default(),
-                    keymap,
-                    keymap_path,
-                    keymap_recording: None,
-                    keymap_message: None,
-                    is_palette_open: false,
-                    density: Density::Compact,
-                    text_zoom: 0,
-                    show_minimap: true,
-                    column_layout,
-                    format_editor: None,
-                    formats: formats::FormatLibrary::load(formats_path),
-                    line_cache: Default::default(),
-                },
-            },
+            model: AppModel::new(persistence, remote),
             filter_ui,
             focus_scroll: UniformListScrollHandle::new(),
             tab_scroll: gpui::ScrollHandle::new(),
@@ -495,6 +308,12 @@ impl AppView {
             context_body_bounds: Default::default(),
             columns_query,
             focus_handle,
+            raw_gpui: Default::default(),
+            histogram_bounds: Default::default(),
+            format_inputs: None,
+            new_space_gui: None,
+            rename_gui: None,
+            remote_gui: Default::default(),
         };
         // Closing the main window closes the Focus Window with it.
         let weak = cx.entity().downgrade();
@@ -502,16 +321,7 @@ impl AppView {
             weak.update(cx, |this, cx| this.close_focus_window(cx)).ok();
             true
         });
-        this.model.sources.live.window = this.model.workspace.workspace_state.live_window.max(1_000);
-        this.model.sources.live.full_read_limit = this.model.workspace.workspace_state.full_read_limit_lines.clamp(10_000, 20_000_000);
-        this.model.sources.live.glob_limit = this.model.workspace.workspace_state.live_glob_limit.clamp(1, 500);
-        this.model.sources.live.glob_interval = this.model.workspace.workspace_state.live_glob_interval.clamp(2, 300);
-        this.model.settings.density = this.model.workspace.workspace_state.density;
         this.model.workspace.workspace_state.theme.apply(cx);
-        this.model.settings.text_zoom = this.model.workspace.workspace_state.text_zoom;
-        this.model.settings.column_layout.update_density(this.text_scale());
-        this.model.settings.show_minimap = this.model.workspace.workspace_state.show_minimap;
-        this.model.view.raw.soft_wrap = this.model.workspace.workspace_state.raw_soft_wrap;
         // Remote Caches live only while the app runs: what a run that
         // stopped short left goes before any tab opens.
         this.remove_all_remote_caches();

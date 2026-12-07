@@ -21,7 +21,7 @@ fn open_new(cx: &mut TestAppContext) -> Harness {
 
 fn fill_basics(h: &mut Harness, name: &str, host: &str, port: &str) {
     h.view.update_in(&mut h.cx, |app, window, cx| {
-        let form = app.model.sources.server_dialog.as_ref().unwrap().form.as_ref().unwrap();
+        let form = app.remote_gui.server_dialog.as_ref().unwrap().form.as_ref().unwrap();
         let f = form.fields.as_ref().unwrap();
         for (input, text) in [(&f.name, name), (&f.host, host), (&f.port, port), (&f.user, "deploy")] {
             input.update(cx, |state, cx| state.set_value(text.to_string(), window, cx));
@@ -36,7 +36,7 @@ fn an_agent_server_is_saved_with_socket_preferred_key_group_and_tags(cx: &mut Te
     h.view.update_in(&mut h.cx, |app, window, cx| {
         app.set_server_auth(AuthKind::Agent, cx);
         app.set_agent_choice(AgentChoice::Path, cx);
-        let extra = app.model.sources.server_dialog.as_ref().unwrap().form.as_ref().unwrap().extra.as_ref().unwrap();
+        let extra = app.remote_gui.server_dialog.as_ref().unwrap().form.as_ref().unwrap().extra.as_ref().unwrap();
         for (input, text) in [
             (&extra.agent_path, "/tmp/agent.sock"),
             (&extra.preferred_key, "SHA256:abc"),
@@ -61,7 +61,7 @@ fn keyboard_interactive_needs_no_secret(cx: &mut TestAppContext) {
     let mut h = open_new(cx);
     fill_basics(&mut h, "web1", "10.0.0.5", "22");
     h.view.update_in(&mut h.cx, |app, window, cx| {
-        let f = app.model.sources.server_dialog.as_ref().unwrap().form.as_ref().unwrap().fields.as_ref().unwrap();
+        let f = app.remote_gui.server_dialog.as_ref().unwrap().form.as_ref().unwrap().fields.as_ref().unwrap();
         // Typed while Password was chosen, then the sign-in was changed.
         f.secret.update(cx, |state, cx| state.set_value("leftover".to_string(), window, cx));
         app.set_server_auth(AuthKind::Interactive, cx);
@@ -87,7 +87,7 @@ fn editing_an_agent_server_keeps_its_sign_in(cx: &mut TestAppContext) {
         app.open_servers_dialog(cx);
         app.edit_server_form(&id, cx);
         app.sync_server_dialog(window, cx);
-        let form = app.model.sources.server_dialog.as_ref().unwrap().form.as_ref().unwrap();
+        let form = app.remote_gui.server_dialog.as_ref().unwrap().form.as_ref().unwrap();
         assert_eq!((form.auth, form.agent), (AuthKind::Agent, AgentChoice::Secretive));
         let (again, _) = app.server_from_form(cx).unwrap();
         assert_eq!(again.auth, AuthMethod::Agent { socket: AgentSocket::Secretive, preferred_key: None });
@@ -148,7 +148,7 @@ fn test_connection_reports_a_refused_port_and_saves_nothing(cx: &mut TestAppCont
     loop {
         h.cx.run_until_parked();
         let done = h.view.read_with(&h.cx, |app, _| {
-            app.model.sources.server_dialog.as_ref().and_then(|d| d.form.as_ref()).and_then(|f| f.test.as_ref()).is_some_and(|t| !t.running)
+            app.remote_gui.server_dialog.as_ref().and_then(|d| d.form.as_ref()).and_then(|f| f.test.as_ref()).is_some_and(|t| !t.running)
         });
         if done {
             break;
@@ -157,7 +157,7 @@ fn test_connection_reports_a_refused_port_and_saves_nothing(cx: &mut TestAppCont
         std::thread::sleep(Duration::from_millis(20));
     }
     let (lines, saved) = h.view.read_with(&h.cx, |app, _| {
-        let test = app.model.sources.server_dialog.as_ref().unwrap().form.as_ref().unwrap().test.as_ref().unwrap();
+        let test = app.remote_gui.server_dialog.as_ref().unwrap().form.as_ref().unwrap().test.as_ref().unwrap();
         (test_lines(&test.steps), app.model.sources.remote.servers.servers.len())
     });
     assert_eq!(lines, vec![("db: \u{2717} connection: Connection refused".to_string(), false)]);

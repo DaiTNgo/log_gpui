@@ -12,11 +12,9 @@ use gpui::{AppContext as _, Context, Entity, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
 use std::path::{Path, PathBuf};
 
-/// State of the New Log Space dialog: the model (`NewSpaceModel`, in the
-/// core) and what only GPUI holds. `dialog.kind`, `dialog.form` and the rest of
-/// the model read through.
-pub struct NewSpaceDialog {
-    pub model: NewSpaceModel,
+/// What the New Log Space dialog holds that names a GPUI type, beside its
+/// model (`model.workspace.new_space`, a `NewSpaceModel`).
+pub struct NewSpaceGui {
     /// Tracks the kind switch, so Tab can stop there.
     pub kind_focus: gpui::FocusHandle,
     /// Created while rendering, where a window is available.
@@ -26,19 +24,6 @@ pub struct NewSpaceDialog {
     /// The field of the Starting Time being changed; created while rendering.
     pub start_input: Option<Entity<InputState>>,
     _subscription: Option<Subscription>,
-}
-
-impl std::ops::Deref for NewSpaceDialog {
-    type Target = NewSpaceModel;
-    fn deref(&self) -> &NewSpaceModel {
-        &self.model
-    }
-}
-
-impl std::ops::DerefMut for NewSpaceDialog {
-    fn deref_mut(&mut self) -> &mut NewSpaceModel {
-        &mut self.model
-    }
 }
 
 impl AppView {
@@ -54,8 +39,8 @@ impl AppView {
         self.model.sources.remote.new_space_globs.clear();
         self.model.sources.remote.new_space_commands.clear();
         self.model.sources.remote.new_space_starts.clear();
-        self.model.workspace.new_space = Some(NewSpaceDialog {
-            model: NewSpaceModel::new(form, kind),
+        self.model.workspace.new_space = Some(NewSpaceModel::new(form, kind));
+        self.new_space_gui = Some(NewSpaceGui {
             kind_focus: cx.focus_handle().tab_stop(true),
             name_input: None,
             focus: None,
@@ -100,7 +85,7 @@ impl AppView {
             .or_else(|| self.model.sources.remote.new_space_globs.first().map(|g| g.2.clone()));
         let Some(project) = self.model.workspace.workspace_state.active_project() else { return };
         if let Some(dialog) = self.model.workspace.new_space.as_mut() {
-            dialog.model.refresh_suggested_name(project, first_remote);
+            dialog.refresh_suggested_name(project, first_remote);
         }
     }
 
@@ -108,7 +93,8 @@ impl AppView {
     /// put a suggested name in it.
     pub fn sync_new_space_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = self.model.workspace.new_space.as_mut() else { return };
-        if let Some(edit) = dialog.model.start_edit.as_ref().filter(|_| dialog.start_input.is_none()) {
+        let Some(gui) = self.new_space_gui.as_mut() else { return };
+        if let Some(edit) = dialog.start_edit.as_ref().filter(|_| gui.start_input.is_none()) {
             let text = edit.text.clone();
             let input = cx.new(|cx| {
                 let mut state = InputState::new(window, cx).placeholder("1h, 30m, 2d, 10:42, 2026-10-19 10:00");
@@ -119,7 +105,7 @@ impl AppView {
                 InputEvent::Change => {
                     let text = input.read(cx).value().to_string();
                     if let Some(dialog) = this.model.workspace.new_space.as_mut() {
-                        dialog.model.start_typed(&text);
+                        dialog.start_typed(&text);
                     }
                     cx.notify();
                 }
@@ -128,21 +114,21 @@ impl AppView {
             })
             .detach();
             input.update(cx, |state, cx| state.focus(window, cx));
-            dialog.start_input = Some(input);
+            gui.start_input = Some(input);
         }
-        if let Some(input) = dialog.name_input.clone() {
-            if let Some(name) = dialog.model.take_pending_name() {
+        if let Some(input) = gui.name_input.clone() {
+            if let Some(name) = dialog.take_pending_name() {
                 input.update(cx, |state, cx| state.set_value(name, window, cx));
             }
             // The cursor stays in the dialog: back from the remote picker or
             // the Servers dialog, whose fields took it with them, or tabbed
             // past the last button towards the view behind, it returns to the
             // name, where Enter creates the Log Space.
-            let covered = self.model.sources.remote.picker.is_some()
-                || self.model.sources.server_dialog.is_some()
+            let covered = self.remote_gui.picker.is_some()
+                || self.remote_gui.server_dialog.is_some()
                 || self.model.workspace.confirm.is_some()
                 || dialog.start_edit.is_some();
-            let inside = dialog.focus.as_ref().is_some_and(|f| f.contains_focused(window, cx));
+            let inside = gui.focus.as_ref().is_some_and(|f| f.contains_focused(window, cx));
             if !covered && !inside {
                 input.update(cx, |state, cx| state.focus(window, cx));
             }
@@ -156,7 +142,7 @@ impl AppView {
                 InputEvent::Change => {
                     let name = input.read(cx).value().to_string();
                     if let Some(dialog) = this.model.workspace.new_space.as_mut() {
-                        dialog.model.name_typed(&name);
+                        dialog.name_typed(&name);
                     }
                     cx.notify();
                 }
@@ -164,17 +150,18 @@ impl AppView {
                 _ => {}
             },
         );
-        if let Some(name) = dialog.model.take_pending_name() {
+        if let Some(name) = dialog.take_pending_name() {
             input.update(cx, |state, cx| state.set_value(name, window, cx));
         }
         input.update(cx, |state, cx| state.focus(window, cx));
-        dialog.name_input = Some(input);
-        dialog.focus = Some(cx.focus_handle());
-        dialog._subscription = Some(subscription);
+        gui.name_input = Some(input);
+        gui.focus = Some(cx.focus_handle());
+        gui._subscription = Some(subscription);
     }
 
     pub fn new_space_cancel(&mut self, cx: &mut Context<Self>) {
         self.model.workspace.new_space = None;
+        self.new_space_gui = None;
         self.model.sources.remote.new_space_files.clear();
         self.model.sources.remote.new_space_globs.clear();
         self.model.sources.remote.new_space_commands.clear();
@@ -186,7 +173,7 @@ impl AppView {
     pub fn new_space_add_paths(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
         let Some(dialog) = self.model.workspace.new_space.as_mut() else { return };
         // Files dropped or chosen are local files, whatever list was showing.
-        let archives = dialog.model.add_paths(&paths);
+        let archives = dialog.add_paths(&paths);
         self.refresh_suggested_name();
         cx.notify();
         // An Archive is listed in the background: it may be unpacked whole.
@@ -216,15 +203,15 @@ impl AppView {
     /// open.
     pub fn drop_paths_on_window(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
         let other_dialog = self.model.workspace.confirm.is_some()
-            || self.model.sources.server_dialog.is_some()
+            || self.remote_gui.server_dialog.is_some()
             || self.model.settings.format_editor.is_some()
             || self.model.workspace.project_switcher_open
-            || self.model.sources.remote.picker.is_some()
+            || self.remote_gui.picker.is_some()
             || self.model.sources.remote.download.is_some()
             || self.model.sources.remote.download_options.is_some()
-            || self.model.sources.remote.full_dialog.is_some()
-            || self.model.sources.remote.secret_prompt.is_some()
-            || self.model.sources.remote.sign_in_dialog.is_some()
+            || self.remote_gui.full_dialog.is_some()
+            || self.remote_gui.secret_prompt.is_some()
+            || self.remote_gui.sign_in_dialog.is_some()
             || !self.model.sources.remote.host_prompts.is_empty();
         if paths.is_empty() || other_dialog {
             return;
@@ -314,8 +301,10 @@ impl AppView {
         let key = (server_id, path.clone());
         let text = self.model.sources.remote.new_space_starts.get(&key).cloned().unwrap_or_default();
         if let Some(dialog) = self.model.workspace.new_space.as_mut() {
-            dialog.model.edit_start(key, format!("{server}:{path}"), text);
-            dialog.start_input = None;
+            dialog.edit_start(key, format!("{server}:{path}"), text);
+            if let Some(gui) = self.new_space_gui.as_mut() {
+                gui.start_input = None;
+            }
             cx.notify();
         }
     }
@@ -324,9 +313,11 @@ impl AppView {
     /// its last lines again.
     pub fn new_space_save_start(&mut self, cx: &mut Context<Self>) {
         let Some(dialog) = self.model.workspace.new_space.as_mut() else { return };
-        let saved = dialog.model.save_start();
+        let saved = dialog.save_start();
         let Some(saved) = saved else { return };
-        dialog.start_input = None;
+        if let Some(gui) = self.new_space_gui.as_mut() {
+            gui.start_input = None;
+        }
         match saved {
             StartSaved::Cleared { key } => {
                 self.model.sources.remote.new_space_starts.remove(&key);
@@ -340,8 +331,10 @@ impl AppView {
 
     pub fn new_space_cancel_start(&mut self, cx: &mut Context<Self>) {
         if let Some(dialog) = self.model.workspace.new_space.as_mut() {
-            dialog.model.cancel_start();
-            dialog.start_input = None;
+            dialog.cancel_start();
+            if let Some(gui) = self.new_space_gui.as_mut() {
+                gui.start_input = None;
+            }
             cx.notify();
         }
     }
@@ -426,6 +419,7 @@ impl AppView {
                 let starts = std::mem::take(&mut self.model.sources.remote.new_space_starts);
                 let local = dialog.live_form.importable_sources();
                 self.model.workspace.new_space = None;
+        self.new_space_gui = None;
                 let space_id = self.create_live_log_space(&name, &local, files, globs, commands, cx);
                 let space = space_id.and_then(|id| self.active_project_mut()?.log_space_mut(&id));
                 if let Some(space) = space {
@@ -439,10 +433,12 @@ impl AppView {
             NewSpaceKind::Static => {
                 let sources = dialog.form.importable_sources();
                 self.model.workspace.new_space = None;
+        self.new_space_gui = None;
                 self.create_log_space(&name, LogSpaceKind::Static, &sources, cx);
             }
             NewSpaceKind::Scratch => {
                 self.model.workspace.new_space = None;
+        self.new_space_gui = None;
                 self.create_log_space(&name, LogSpaceKind::Scratch, &[], cx);
             }
         }

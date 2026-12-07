@@ -16,7 +16,7 @@ fn label(text: &str) -> gpui::Div {
 impl AppView {
     /// What the Command tab shows under the Server buttons.
     pub(super) fn render_command_tab(&mut self, cx: &mut gpui::Context<Self>) -> gpui::AnyElement {
-        let Some(picker) = self.model.sources.remote.picker.as_ref() else { return div().into_any_element() };
+        let Some(picker) = self.remote_gui.picker.as_ref() else { return div().into_any_element() };
         let theme = cx.theme();
         let (muted, danger, warning, border) = (theme.muted_foreground, theme.danger, theme.warning, theme.border);
         let preset = picker.command.preset;

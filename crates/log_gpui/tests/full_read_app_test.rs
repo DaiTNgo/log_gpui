@@ -309,8 +309,7 @@ fn a_remote_copy_does_not_follow_the_server_until_reloaded(cx: &mut TestAppConte
 }
 
 fn estimate_ready(app: &log_gpui::app::AppView) -> bool {
-    app.model.sources.remote
-        .full_dialog
+    app.remote_gui.full_dialog
         .as_ref()
         .is_some_and(|d| matches!(d.estimate, log_gpui::app::open_in_full::EstimateState::Ready { .. }))
 }
@@ -339,7 +338,7 @@ fn the_dialog_lists_rotated_files_estimates_and_opens_the_ticked_ones(cx: &mut T
     h.view.update(&mut h.cx, |app, cx| app.open_in_full_space(&space_id, cx));
     wait_for(&mut h, estimate_ready);
     h.view.read_with(&h.cx, |app, _| {
-        let d = app.model.sources.remote.full_dialog.as_ref().unwrap();
+        let d = app.remote_gui.full_dialog.as_ref().unwrap();
         assert_eq!(d.files.len(), 1);
         assert_eq!(d.files[0].rotated.len(), 1);
         assert_eq!(d.files[0].rotated[0].name, "app.log.1");
@@ -352,7 +351,7 @@ fn the_dialog_lists_rotated_files_estimates_and_opens_the_ticked_ones(cx: &mut T
     h.view.update(&mut h.cx, |app, cx| app.confirm_open_in_full(cx));
     wait_for(&mut h, |app| app.model.sources.live.copy_reads.is_empty() && app.model.workspace.view.len() == 160);
     h.view.read_with(&h.cx, |app, _| {
-        assert!(app.model.sources.remote.full_dialog.is_none());
+        assert!(app.remote_gui.full_dialog.is_none());
         let space = last_space(app);
         assert_eq!(space.name, "Checkout (full)");
         assert_eq!(space.kind, log_gpui::workspace::log_space::LogSpaceKind::Static);
@@ -375,11 +374,11 @@ fn above_the_limit_the_dialog_waits_for_a_choice_and_newest_reads_less(cx: &mut 
     h.view.update(&mut h.cx, |app, cx| app.open_in_full_space(&space_id, cx));
     wait_for(&mut h, estimate_ready);
     h.view.read_with(&h.cx, |app, _| {
-        assert!(app.model.sources.remote.full_dialog.as_ref().unwrap().over_limit(app.model.sources.live.full_read_limit));
+        assert!(app.remote_gui.full_dialog.as_ref().unwrap().over_limit(app.model.sources.live.full_read_limit));
     });
     // Open does nothing while over the limit.
     h.view.update(&mut h.cx, |app, cx| app.confirm_open_in_full(cx));
-    h.view.read_with(&h.cx, |app, _| assert!(app.model.sources.remote.full_dialog.is_some()));
+    h.view.read_with(&h.cx, |app, _| assert!(app.remote_gui.full_dialog.is_some()));
     h.view.update(&mut h.cx, |app, cx| app.full_read_newest(cx));
     wait_for(&mut h, |app| app.model.sources.live.copy_reads.is_empty() && !app.model.workspace.view.is_empty());
     h.view.read_with(&h.cx, |app, _| {

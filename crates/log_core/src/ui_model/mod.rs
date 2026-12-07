@@ -11,6 +11,7 @@
 //! * `testing` (feature `testing`): `TestApp` and `FakeLive`, the headless
 //!   test harness.
 
+pub mod app;
 pub mod clock;
 pub mod cx;
 pub mod ports;
@@ -29,6 +30,7 @@ pub mod workspace;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
+pub use app::{AppModel, ConfirmAction, RefreshCounts};
 pub use clock::{Clock, FakeClock, SystemClock};
 pub use cx::{Apply, Cancel, Cx, Effect, GroupEffect, Inbox, InboxSender, ListId, PickRequest, Runtime, TaskHandle};
 pub use scroll::{Align, RevealRequest, ScrollModel};

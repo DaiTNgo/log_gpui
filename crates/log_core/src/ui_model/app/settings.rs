@@ -2,22 +2,21 @@
 //!
 //! The state moved out of `AppView` (P0.2). It stays in `log_gpui` for now:
 //! the Log Format editor in it still holds GPUI inputs (it wraps the plain
-//! `FormatEditorModel` of `log_core::ui_model::settings`). Everything it
-//! computes is in `log_core::ui_model::settings` or in the `impl AppModel`
+//! `FormatEditorModel` of `crate::ui_model::settings`). Everything it
+//! computes is in `crate::ui_model::settings` or in the `impl AppModel`
 //! below; `SettingsPort` is implemented for real.
 
-use super::super::*;
 use super::{AppModel, Cx};
-use crate::density::TextScale;
+use crate::density::{Density, TextScale};
 use crate::extract::LineConfig;
 use crate::focus::FocusPaneNotice;
 use crate::keymap::Command;
 use crate::workspace::log_space::LogSpace;
 use crate::workspace::working_set::TabTarget;
-use log_core::ui_model::cx::{Effect, GroupEffect};
-use log_core::ui_model::ports::*;
-use log_core::ui_model::settings::columns::{ColumnGroups, ColumnsInput, DetectedHint};
-use log_core::ui_model::settings::{self as core, Effect as SettingsEffect};
+use crate::ui_model::cx::{Effect, GroupEffect};
+use crate::ui_model::ports::*;
+use crate::ui_model::settings::columns::{ColumnGroups, ColumnsInput, DetectedHint};
+use crate::ui_model::settings::{self as core, Effect as SettingsEffect};
 use std::sync::Arc;
 
 pub struct State {
@@ -36,13 +35,13 @@ pub struct State {
     pub text_zoom: i8,
     /// Whether the minimap shows beside the log table.
     pub show_minimap: bool,
-    pub column_layout: ColumnLayoutState,
+    pub column_layout: crate::column::ColumnLayoutState,
     /// The Log Format editor, when open.
-    pub format_editor: Option<format_editor::FormatEditor>,
+    pub format_editor: Option<core::format_editor::FormatEditorModel>,
     /// The Log Format library (app config) and its compiled templates.
-    pub formats: formats::FormatLibrary,
+    pub formats: core::formats::FormatLibrary,
     /// The compiled line reading (Detected Fields) and its background reading.
-    pub line_cache: line_config::LineCache,
+    pub line_cache: core::line_config::LineCache,
 }
 
 // ---- What the group computes from the state (plain methods, no window).
@@ -230,16 +229,16 @@ impl AppModel {
 
     /// Which dialogs are open (3.2 and 3.7 hold them).
     pub fn dialog_flags(&self) -> core::keyboard::DialogFlags {
-        let server = self.sources.server_dialog.as_ref();
+        let shell = self.sources.shell_dialogs;
         core::keyboard::DialogFlags {
             confirm: self.workspace.confirm.is_some(),
-            sign_in: self.sources.remote.sign_in_dialog.is_some(),
+            sign_in: shell.sign_in,
             host_prompt: !self.sources.remote.host_prompts.is_empty(),
-            secret_prompt: self.sources.remote.secret_prompt.is_some(),
-            servers_dialog: server.is_some(),
-            ssh_import: server.is_some_and(|d| d.import.is_some()),
-            server_form: server.is_some_and(|d| d.form.is_some()),
-            remote_picker: self.sources.remote.picker.is_some(),
+            secret_prompt: shell.secret_prompt,
+            servers_dialog: shell.servers_dialog,
+            ssh_import: shell.ssh_import,
+            server_form: shell.server_form,
+            remote_picker: shell.remote_picker,
             new_space: self.workspace.new_space.is_some(),
             start_edit: self.workspace.new_space.as_ref().is_some_and(|d| d.start_edit.is_some()),
         }

@@ -53,7 +53,7 @@ fn a_server_in_use_is_refused_without_asking(cx: &mut TestAppContext) {
         app.request_delete_server(&hop, cx);
     });
     assert_eq!(confirm(&mut h), None);
-    let error = h.view.read_with(&h.cx, |app, _| app.model.sources.server_dialog.as_ref().unwrap().error.clone());
+    let error = h.view.read_with(&h.cx, |app, _| app.remote_gui.server_dialog.as_ref().unwrap().error.clone());
     assert!(error.is_some_and(|e| e.starts_with("Used by:") && e.contains("db")));
     assert_eq!(server_count(&mut h), 2);
 }
@@ -100,7 +100,7 @@ fn forgetting_a_host_key_is_not_an_error(cx: &mut TestAppContext) {
         app.forget_server_host_key(&id, cx);
     });
     h.view.read_with(&h.cx, |app, _| {
-        let dialog = app.model.sources.server_dialog.as_ref().unwrap();
+        let dialog = app.remote_gui.server_dialog.as_ref().unwrap();
         assert_eq!(dialog.error, None);
         assert!(dialog.info.as_deref().is_some_and(|m| m.contains("no longer trusted")));
     });

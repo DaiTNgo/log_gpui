@@ -37,8 +37,8 @@ impl AppView {
         if rows.is_empty() {
             return None;
         }
-        let bounds: Bounds<Pixels> = self.model.view.raw.list_bounds.get();
-        let scroll = self.model.view.raw.scroll.0.borrow().base_handle.offset();
+        let bounds: Bounds<Pixels> = self.raw_gpui.list_bounds.get();
+        let scroll = self.raw_gpui.scroll.0.borrow().base_handle.offset();
         let row_h = self.text_scale().row_height();
         let y = f32::from(at.y - bounds.origin.y - scroll.y);
         // Above the first line or on a header: the nearest line below.
@@ -93,9 +93,9 @@ impl AppView {
         let line_text = section.lines.get(line - 1).map(|t| t.to_string()).unwrap_or_default();
         if on_marker {
             let target = ColorTarget::RawRecolor { file_id, line, line_text, byte };
-            self.model.query.color_bar = Some(ColorBar::new(at, target));
+            self.model.query.color_bar = Some(ColorBar::new(super::color::model_point(at), target));
         } else if let Some(key) = crate::text_highlight::HighlightMatcher::new(self.text_highlights()).key_at(&line_text, byte) {
-            self.model.query.color_bar = Some(ColorBar::new(at, ColorTarget::RecolorTextHighlight { key: key.to_string(), raw: true }));
+            self.model.query.color_bar = Some(ColorBar::new(super::color::model_point(at), ColorTarget::RecolorTextHighlight { key: key.to_string(), raw: true }));
         }
         cx.notify();
     }
@@ -116,7 +116,7 @@ impl AppView {
     pub(crate) fn reveal_raw_list_line(&mut self, section: usize, line: usize) {
         let (_, rows) = self.raw_rows();
         if let Some(index) = rows.index_of_line(section, line) {
-            self.model.view.raw.scroll.scroll_to_item(index, ScrollStrategy::Center);
+            self.raw_gpui.scroll.scroll_to_item(index, ScrollStrategy::Center);
         }
     }
 
@@ -149,7 +149,7 @@ impl AppView {
     pub(crate) fn raw_list_to_end(&mut self) {
         let (_, rows) = self.raw_rows();
         if !rows.is_empty() {
-            self.model.view.raw.scroll.scroll_to_item(rows.len() - 1, ScrollStrategy::Bottom);
+            self.raw_gpui.scroll.scroll_to_item(rows.len() - 1, ScrollStrategy::Bottom);
         }
     }
 }

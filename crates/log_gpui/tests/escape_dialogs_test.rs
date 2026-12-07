@@ -31,11 +31,11 @@ fn escape_closes_the_server_form_then_the_servers_dialog(cx: &mut TestAppContext
     });
     press(&mut h, "escape");
     h.view.read_with(&h.cx, |app, _| {
-        let dialog = app.model.sources.server_dialog.as_ref().expect("Servers dialog still open");
+        let dialog = app.remote_gui.server_dialog.as_ref().expect("Servers dialog still open");
         assert!(dialog.form.is_none(), "the form closed first");
     });
     press(&mut h, "escape");
-    h.view.read_with(&h.cx, |app, _| assert!(app.model.sources.server_dialog.is_none()));
+    h.view.read_with(&h.cx, |app, _| assert!(app.remote_gui.server_dialog.is_none()));
 }
 
 #[gpui::test]
@@ -65,7 +65,7 @@ fn escape_cancels_the_secret_dialog(cx: &mut TestAppContext) {
         app.open_secret_prompt(&id, cx);
     });
     press(&mut h, "escape");
-    h.view.read_with(&h.cx, |app, _| assert!(app.model.sources.remote.secret_prompt.is_none()));
+    h.view.read_with(&h.cx, |app, _| assert!(app.remote_gui.secret_prompt.is_none()));
 }
 
 #[gpui::test]
@@ -78,7 +78,7 @@ fn escape_in_a_dialog_leaves_the_search_alone(cx: &mut TestAppContext) {
 
     h.view.update(&mut h.cx, |app, cx| app.open_servers_dialog(cx));
     press(&mut h, "escape");
-    h.view.read_with(&h.cx, |app, _| assert!(app.model.sources.server_dialog.is_none()));
+    h.view.read_with(&h.cx, |app, _| assert!(app.remote_gui.server_dialog.is_none()));
     assert_eq!(search_query(&mut h), "line");
 }
 
@@ -100,7 +100,7 @@ fn new_log_space_and_confirm_still_close_on_escape(cx: &mut TestAppContext) {
     press(&mut h, "escape");
     h.view.read_with(&h.cx, |app, _| {
         assert!(app.model.workspace.confirm.is_none());
-        assert!(app.model.sources.server_dialog.is_some());
+        assert!(app.remote_gui.server_dialog.is_some());
         assert_eq!(app.model.sources.remote.servers.servers.len(), 1);
     });
 }
@@ -140,7 +140,7 @@ fn escape_closes_the_remote_picker_and_keeps_the_new_log_space_dialog(cx: &mut T
     });
     press(&mut h, "escape");
     h.view.read_with(&h.cx, |app, _| {
-        assert!(app.model.sources.remote.picker.is_none(), "the picker closed");
+        assert!(app.remote_gui.picker.is_none(), "the picker closed");
         assert!(app.model.workspace.new_space.is_some(), "the New Log Space dialog under it stays");
     });
     press(&mut h, "escape");
@@ -162,7 +162,7 @@ fn the_servers_dialog_opened_from_the_picker_closes_before_it(cx: &mut TestAppCo
     });
     press(&mut h, "escape");
     h.view.read_with(&h.cx, |app, _| {
-        assert!(app.model.sources.server_dialog.is_none(), "the Servers dialog, drawn on top, closed");
-        assert!(app.model.sources.remote.picker.is_some(), "the picker under it stays");
+        assert!(app.remote_gui.server_dialog.is_none(), "the Servers dialog, drawn on top, closed");
+        assert!(app.remote_gui.picker.is_some(), "the picker under it stays");
     });
 }

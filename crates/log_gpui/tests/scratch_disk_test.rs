@@ -193,7 +193,7 @@ fn the_raw_editor_waits_for_the_file_to_be_read(cx: &mut TestAppContext) {
     h.cx.simulate_resize(gpui::size(px(901.0), px(700.0)));
     h.cx.run_until_parked();
     h.view.read_with(&h.cx, |app, cx| {
-        let editor = app.model.view.raw.editors.get(&id).expect("the editor opens once the file is read");
+        let editor = app.raw_gpui.editors.get(&id).expect("the editor opens once the file is read");
         assert_eq!(editor.state.read(cx).value().to_string(), TEXT.trim_end_matches('\n').to_string());
     });
 }
@@ -225,14 +225,14 @@ fn the_editor_paints_syntax_color_on_the_lines_on_screen(cx: &mut TestAppContext
         h.cx.simulate_resize(gpui::size(px(900.0 + i as f32), px(700.0)));
         h.cx.run_until_parked();
     }
-    let painted = h.view.read_with(&h.cx, |app, _| app.model.view.raw.editors.get(&id).and_then(|e| e.syntax_lines.clone()));
+    let painted = h.view.read_with(&h.cx, |app, _| app.raw_gpui.editors.get(&id).and_then(|e| e.syntax_lines.clone()));
     let painted = painted.expect("Syntax Color is painted on some lines");
     assert_eq!(painted.start, 0);
     assert!(painted.end < 3000, "not every line: {painted:?}");
     assert!(painted.end - painted.start < 1000, "bounded by the viewport: {painted:?}");
 
     h.view.update(&mut h.cx, |app, cx| {
-        let editor = &app.model.view.raw.editors[&id];
+        let editor = &app.raw_gpui.editors[&id];
         editor.state.update(cx, |state, cx| state.set_scroll_offset(point(px(0.0), px(-1.0e7)), cx));
     });
     for i in 0..3 {
@@ -241,6 +241,6 @@ fn the_editor_paints_syntax_color_on_the_lines_on_screen(cx: &mut TestAppContext
         h.cx.executor().advance_clock(std::time::Duration::from_millis(100));
         h.cx.run_until_parked();
     }
-    let painted = h.view.read_with(&h.cx, |app, _| app.model.view.raw.editors[&id].syntax_lines.clone()).unwrap();
+    let painted = h.view.read_with(&h.cx, |app, _| app.raw_gpui.editors[&id].syntax_lines.clone()).unwrap();
     assert!(painted.end >= 3000 && painted.start > 0, "the end of the file is painted after scrolling there: {painted:?}");
 }

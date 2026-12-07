@@ -25,7 +25,7 @@ fn open_dialog(h: &mut Harness) {
 
 fn set_name(h: &mut Harness, name: &str) {
     h.view.update(&mut h.cx, |app, cx| {
-        app.model.sources.remote.full_dialog.as_mut().unwrap().new_name = name.to_string();
+        app.remote_gui.full_dialog.as_mut().unwrap().new_name = name.to_string();
         cx.notify();
     });
     h.cx.run_until_parked();
@@ -46,7 +46,7 @@ fn a_name_that_cannot_be_used_is_said_in_the_dialog_and_keeps_it_open(cx: &mut T
     h.view.update(&mut h.cx, |app, cx| {
         assert_eq!(app.full_name_error(), Some("A Log Space with this name already exists"));
         app.confirm_open_in_full(cx);
-        assert!(app.model.sources.remote.full_dialog.is_some(), "Open does nothing: the dialog and its choices stay");
+        assert!(app.remote_gui.full_dialog.is_some(), "Open does nothing: the dialog and its choices stay");
         assert_eq!(app.model.workspace.workspace_state.active_project().unwrap().log_spaces.len(), 1);
     });
 

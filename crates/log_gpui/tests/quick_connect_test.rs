@@ -78,7 +78,7 @@ fn wait_for(h: &mut Harness, mut done: impl FnMut(&log_gpui::app::AppView) -> bo
         }
         if Instant::now() >= deadline {
             let state = h.view.read_with(&h.cx, |app, _| {
-                app.model.sources.remote.picker.as_ref().map(|p| (p.error.clone(), p.busy.clone(), p.quick_pending.clone(), p.server_id.clone()))
+                app.remote_gui.picker.as_ref().map(|p| (p.error.clone(), p.busy.clone(), p.quick_pending.clone(), p.server_id.clone()))
             });
             panic!("timed out: {state:?}");
         }
@@ -87,7 +87,7 @@ fn wait_for(h: &mut Harness, mut done: impl FnMut(&log_gpui::app::AppView) -> bo
 }
 
 fn idle(app: &log_gpui::app::AppView) -> bool {
-    app.model.sources.remote.picker.as_ref().is_some_and(|p| p.busy.is_none() && p.quick_pending.is_none())
+    app.remote_gui.picker.as_ref().is_some_and(|p| p.busy.is_none() && p.quick_pending.is_none())
 }
 
 fn open_picker(h: &mut Harness, ssh: &Ssh) {
@@ -111,7 +111,7 @@ fn quick(h: &mut Harness, text: &str) {
 }
 
 fn staged(h: &mut Harness) -> Vec<Staged> {
-    h.view.read_with(&h.cx, |app, _| app.model.sources.remote.picker.as_ref().map(|p| p.staged.clone()).unwrap_or_default())
+    h.view.read_with(&h.cx, |app, _| app.remote_gui.picker.as_ref().map(|p| p.staged.clone()).unwrap_or_default())
 }
 
 #[gpui::test]
@@ -123,7 +123,7 @@ fn a_server_name_adds_the_file_without_a_new_server(cx: &mut TestAppContext) {
     let root = tempfile::tempdir().unwrap();
     let path = format!("{}/app.log", root.path().display());
     quick(&mut h, &format!("saved:{path}"));
-    wait_for(&mut h, |app| idle(app) && !app.model.sources.remote.picker.as_ref().unwrap().staged.is_empty());
+    wait_for(&mut h, |app| idle(app) && !app.remote_gui.picker.as_ref().unwrap().staged.is_empty());
     let staged = staged(&mut h);
     assert!(matches!(&staged[..], [Staged::File { path: p, .. }] if *p == path), "{staged:?}");
     h.view.update(&mut h.cx, |app, cx| app.picker_confirm(cx));
@@ -139,10 +139,10 @@ fn the_same_address_reuses_the_saved_server(cx: &mut TestAppContext) {
     let root = tempfile::tempdir().unwrap();
     let path = format!("{}/app.log", root.path().display());
     quick(&mut h, &format!("{}@127.0.0.1:{}:{path}", ssh.user, ssh.port));
-    wait_for(&mut h, |app| idle(app) && !app.model.sources.remote.picker.as_ref().unwrap().staged.is_empty());
+    wait_for(&mut h, |app| idle(app) && !app.remote_gui.picker.as_ref().unwrap().staged.is_empty());
     let saved_id = h.view.read_with(&h.cx, |app, _| app.model.sources.remote.servers.servers[0].id.clone());
     assert_eq!(staged(&mut h)[0].server_id(), saved_id);
-    h.view.read_with(&h.cx, |app, _| assert!(app.model.sources.remote.picker.as_ref().unwrap().quick_servers.is_empty()));
+    h.view.read_with(&h.cx, |app, _| assert!(app.remote_gui.picker.as_ref().unwrap().quick_servers.is_empty()));
 }
 
 #[cfg(unix)]
@@ -158,7 +158,7 @@ fn a_new_host_connects_with_the_agent_and_is_saved_only_with_a_file(cx: &mut Tes
     let path = format!("{}/syslog", root.path().display());
     // `localhost` is another address than the saved `127.0.0.1`.
     quick(&mut h, &format!("{}@localhost:{}:{path}", ssh.user, ssh.port));
-    wait_for(&mut h, |app| idle(app) && !app.model.sources.remote.picker.as_ref().unwrap().staged.is_empty());
+    wait_for(&mut h, |app| idle(app) && !app.remote_gui.picker.as_ref().unwrap().staged.is_empty());
     // Not saved while the picker is open.
     assert_eq!(h.view.read_with(&h.cx, |app, _| app.model.sources.remote.servers.servers.len()), 1);
     h.view.update(&mut h.cx, |app, cx| app.picker_confirm(cx));
@@ -182,7 +182,7 @@ fn closing_the_picker_without_a_file_saves_nothing(cx: &mut TestAppContext) {
     open_picker(&mut h, &ssh);
     let root = tempfile::tempdir().unwrap();
     quick(&mut h, &format!("{}@localhost:{}:{}/x.log", ssh.user, ssh.port, root.path().display()));
-    wait_for(&mut h, |app| idle(app) && !app.model.sources.remote.picker.as_ref().unwrap().staged.is_empty());
+    wait_for(&mut h, |app| idle(app) && !app.remote_gui.picker.as_ref().unwrap().staged.is_empty());
     h.view.update(&mut h.cx, |app, cx| app.close_remote_picker(cx));
     assert_eq!(h.view.read_with(&h.cx, |app, _| app.model.sources.remote.servers.servers.len()), 1);
 }
@@ -198,9 +198,9 @@ fn a_refused_agent_asks_for_a_key_file_and_saves_that_sign_in(cx: &mut TestAppCo
     let mut h = common::open_app(cx);
     open_picker(&mut h, &ssh);
     quick(&mut h, &format!("{}@localhost:{}:/tmp/quick.log", ssh.user, ssh.port));
-    wait_for(&mut h, |app| app.model.sources.remote.picker.as_ref().is_some_and(|p| p.quick_login.is_some()));
+    wait_for(&mut h, |app| app.remote_gui.picker.as_ref().is_some_and(|p| p.quick_login.is_some()));
     let asked = h.view.read_with(&h.cx, |app, _| {
-        let login = app.model.sources.remote.picker.as_ref().unwrap().quick_login.as_ref().unwrap();
+        let login = app.remote_gui.picker.as_ref().unwrap().quick_login.as_ref().unwrap();
         login.server_name.clone()
     });
     assert_eq!(asked, format!("{}@localhost:{}", ssh.user, ssh.port));
@@ -208,11 +208,11 @@ fn a_refused_agent_asks_for_a_key_file_and_saves_that_sign_in(cx: &mut TestAppCo
     h.view.update_in(&mut h.cx, |app, window, cx| {
         app.quick_login_set_key(true, cx);
         app.sync_remote_picker(window, cx);
-        let login = app.model.sources.remote.picker.as_ref().unwrap().quick_login.as_ref().unwrap();
+        let login = app.remote_gui.picker.as_ref().unwrap().quick_login.as_ref().unwrap();
         login.key_path.clone().unwrap().update(cx, |state, cx| state.set_value(ssh.key.clone(), window, cx));
         app.quick_login_submit(cx);
     });
-    wait_for(&mut h, |app| idle(app) && !app.model.sources.remote.picker.as_ref().unwrap().staged.is_empty());
+    wait_for(&mut h, |app| idle(app) && !app.remote_gui.picker.as_ref().unwrap().staged.is_empty());
     h.view.update(&mut h.cx, |app, cx| app.picker_confirm(cx));
     h.view.read_with(&h.cx, |app, _| {
         let saved = app.model.sources.remote.servers.by_name(&format!("{}@localhost:{}", ssh.user, ssh.port)).expect("saved");
@@ -229,7 +229,7 @@ fn a_string_of_the_wrong_shape_says_what_is_expected(cx: &mut TestAppContext) {
     open_picker(&mut h, &ssh);
     quick(&mut h, "10.0.2.7/var/log");
     let (error, staged) = h.view.read_with(&h.cx, |app, _| {
-        let p = app.model.sources.remote.picker.as_ref().unwrap();
+        let p = app.remote_gui.picker.as_ref().unwrap();
         (p.error.clone(), p.staged.len())
     });
     assert_eq!(error.as_deref(), Some("Expected user@host[:port]:/path"));
@@ -243,7 +243,7 @@ fn a_home_relative_path_means_the_home_folder_on_the_server(cx: &mut TestAppCont
     let mut h = common::open_app(cx);
     open_picker(&mut h, &ssh);
     quick(&mut h, "saved:~/not-there-yet.log");
-    wait_for(&mut h, |app| idle(app) && !app.model.sources.remote.picker.as_ref().unwrap().staged.is_empty());
+    wait_for(&mut h, |app| idle(app) && !app.remote_gui.picker.as_ref().unwrap().staged.is_empty());
     let home = std::env::var("HOME").unwrap();
     let path = staged(&mut h)[0].path();
     assert!(path.ends_with("/not-there-yet.log") && !path.contains('~'), "{path}");

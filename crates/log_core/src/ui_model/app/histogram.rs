@@ -1,27 +1,26 @@
 //! Task 3.5: Time Histogram.
 //!
-//! The state is `log_core::ui_model::histogram::HistogramModel` (wrapped in
+//! The state is `crate::ui_model::histogram::HistogramModel` (wrapped in
 //! `time_histogram::HistogramState` with the strip's pixel bounds, which only
 //! the GPUI shell has; the join step drops the wrapper). What is here is the
 //! model's side: reading the open view for the histogram, the
 //! `HistogramHost` that lets core run its refresh on a `Cx`, and its
 //! commands. Calls into other groups go through their ports.
 
-use super::super::*;
 use super::{AppModel, Cx};
 use crate::time_histogram as th;
 use crate::view_data::BoundRows;
 use crate::workspace::working_set::TabTarget;
-use log_core::ui_model::histogram as hm;
-use log_core::ui_model::histogram::{CountKey, CountSource, HistogramHost, HistogramModel, IndexTimes, ViewFacts};
-use log_core::ui_model::ports::*;
+use crate::ui_model::histogram as hm;
+use crate::ui_model::histogram::{CountKey, CountSource, HistogramHost, HistogramModel, IndexTimes, ViewFacts};
+use crate::ui_model::ports::*;
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
 
 pub struct State {
     /// The Time Histogram of the open view: its axis and counts.
-    pub histogram: time_histogram::HistogramState,
+    pub histogram: HistogramModel,
 }
 
 impl AppModel {
@@ -201,7 +200,7 @@ impl AppModel {
 
 impl HistogramHost for AppModel {
     fn histogram_mut(&mut self) -> &mut HistogramModel {
-        &mut self.histogram.histogram.model
+        &mut self.histogram.histogram
     }
 
     fn histogram_view(&self) -> Option<ViewFacts> {

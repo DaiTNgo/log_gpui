@@ -1,6 +1,6 @@
 //! Task 3.3: Parsed View and Raw View.
 //!
-//! `State` is `log_core::ui_model::view::ViewState`: the state and the logic
+//! `State` is `crate::ui_model::view::ViewState`: the state and the logic
 //! of the Parsed View's selection and the Raw View live in `log_core`. What
 //! stays here is what names a `log_gpui` type: the Raw View's editors, scroll
 //! handle and list bounds (`RawGpui`, which the core model carries beside its
@@ -11,49 +11,30 @@
 //! task 3.2 that is not a port (see the two `unimplemented!` below). Code
 //! that only reads and writes the model is here, once; `AppView` calls it.
 
-use super::super::*;
 use super::{AppModel, Cx};
+use crate::ui_model::query::color::ColorTarget;
+use std::collections::HashMap;
 use crate::palette::HighlightColor;
 use crate::workspace::log_space::{LogFile, LogSpaceKind};
 use crate::workspace::scratch_store;
 use crate::workspace::working_set::TabTarget;
-use log_core::ui_model::focus::Origin;
-use log_core::ui_model::ports::*;
-use log_core::ui_model::view::RawSection;
-use log_core::ui_model::view::raw_view::sections_editable;
-use log_core::ui_model::view::marking::{LinePiece, selection_pieces};
-use log_core::ui_model::view::raw_list::{RawRows, RawSelection};
-use log_core::ui_model::view::selection::{NO_MARKERS_NOTICE, find_error, find_marker};
+use crate::ui_model::focus::Origin;
+use crate::ui_model::ports::*;
+use crate::ui_model::view::RawSection;
+use crate::ui_model::view::raw_view::sections_editable;
+use crate::ui_model::view::marking::{LinePiece, selection_pieces};
+use crate::ui_model::view::raw_list::{RawRows, RawSelection};
+use crate::ui_model::view::selection::{NO_MARKERS_NOTICE, find_error, find_marker};
 use std::path::Path;
 use std::sync::Arc;
 
-/// What the Raw View keeps that names a GPUI type.
-pub struct RawGpui {
-    /// Scroll of the list of imported lines.
-    pub scroll: gpui::UniformListScrollHandle,
-    pub editors: HashMap<String, raw::ScratchEditor>,
-    /// The line a jump last landed on, flashed in its editor.
-    pub flash: Option<gpui_component::input::RangeDecorationCollection>,
-    /// Where the list of read-only sections is drawn (task 8.1).
-    pub list_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
-}
-
-impl Default for RawGpui {
-    fn default() -> Self {
-        Self {
-            scroll: gpui::UniformListScrollHandle::new(),
-            editors: HashMap::new(),
-            flash: None,
-            list_bounds: Default::default(),
-        }
-    }
-}
-
-/// The Parsed View and Raw View state of the focused tab.
-pub type State = log_core::ui_model::view::ViewState<RawGpui, color::ColorTarget>;
+/// The Parsed View and Raw View state of the focused tab. What names a GPUI
+/// type (the Raw View's editors, scroll handle and list bounds) is
+/// `log_gpui::app::raw::RawGpui`, on the `AppView`.
+pub type State = crate::ui_model::view::ViewState<(), ColorTarget>;
 
 /// What a right-click landed on.
-pub type SelectionTarget = log_core::ui_model::view::selection_menu::SelectionTarget<color::ColorTarget>;
+pub type SelectionTarget = crate::ui_model::view::selection_menu::SelectionTarget<ColorTarget>;
 
 // ---- reads and writes of the model shared with `AppView`
 
@@ -405,7 +386,6 @@ impl RawPort for AppModel {
     /// Let go of what the Raw View holds of a file: its editor and the text
     /// typed in it. What is not saved yet (`raw.unsaved`) stays marked.
     fn forget_raw_state(&mut self, file_id: &str) {
-        self.view.raw.editors.remove(file_id);
         self.view.raw.forget_state(file_id);
     }
 

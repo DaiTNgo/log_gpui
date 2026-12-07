@@ -10,30 +10,15 @@ use gpui::{AppContext as _, Context, Entity, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
 use log_core::ui_model::settings::format_editor::FormatEditorModel;
 
-/// The editor: the plain model (`log_core::ui_model::settings::format_editor`)
-/// and the three GPUI inputs that hold what the user types. Reads like the
-/// model (`editor.preview`, `editor.can_save()`).
-pub struct FormatEditor {
-    pub model: FormatEditorModel,
+/// The three GPUI inputs that hold what the user types in the Log Format
+/// editor. The editor's data is `FormatEditorModel`, in
+/// `model.settings.format_editor`; both exist while the editor is open.
+pub struct FormatInputs {
     pub name_input: Entity<InputState>,
     pub template_input: Entity<InputState>,
     /// File name globs, separated by commas.
     pub globs_input: Entity<InputState>,
     _subscriptions: Vec<Subscription>,
-}
-
-impl std::ops::Deref for FormatEditor {
-    type Target = FormatEditorModel;
-
-    fn deref(&self) -> &FormatEditorModel {
-        &self.model
-    }
-}
-
-impl std::ops::DerefMut for FormatEditor {
-    fn deref_mut(&mut self) -> &mut FormatEditorModel {
-        &mut self.model
-    }
 }
 
 impl AppView {
@@ -82,13 +67,8 @@ impl AppView {
         ];
         let focus = if existing.is_some() { template_input.clone() } else { name_input.clone() };
         focus.update(cx, |s, cx| s.focus(window, cx));
-        self.model.settings.format_editor = Some(FormatEditor {
-            model: FormatEditorModel::new(existing.map(|f| f.id), apply_to_space),
-            name_input,
-            template_input,
-            globs_input,
-            _subscriptions: subscriptions,
-        });
+        self.model.settings.format_editor = Some(FormatEditorModel::new(existing.map(|f| f.id), apply_to_space));
+        self.format_inputs = Some(FormatInputs { name_input, template_input, globs_input, _subscriptions: subscriptions });
         self.format_name_changed(cx);
         self.format_template_changed(cx);
     }
@@ -109,7 +89,7 @@ impl AppView {
             editor.apply_to_file = file_id.map(str::to_string);
         }
         if let Some(line) = sample {
-            if let Some(input) = self.model.settings.format_editor.as_ref().map(|e| e.template_input.clone()) {
+            if let Some(input) = self.format_inputs.as_ref().map(|e| e.template_input.clone()) {
                 input.update(cx, |s, cx| s.set_value(line, window, cx));
             }
             self.format_template_changed(cx);
@@ -163,6 +143,7 @@ impl AppView {
     }
 
     pub fn close_format_editor(&mut self, cx: &mut Context<Self>) {
+        self.format_inputs = None;
         if self.model.settings.format_editor.take().is_some() {
             cx.notify();
         }
@@ -170,8 +151,9 @@ impl AppView {
 
     fn format_name_changed(&mut self, cx: &mut Context<Self>) {
         let Some(editor) = self.model.settings.format_editor.as_mut() else { return };
-        let name = editor.name_input.read(cx).value().to_string();
-        let edit = editor.model.name_changed(&name, &self.model.settings.formats.store.formats);
+        let Some(inputs) = self.format_inputs.as_ref() else { return };
+        let name = inputs.name_input.read(cx).value().to_string();
+        let edit = editor.name_changed(&name, &self.model.settings.formats.store.formats);
         self.settle_format_field(edit, false, cx);
         cx.notify();
     }
@@ -185,9 +167,10 @@ impl AppView {
     fn format_template_changed(&mut self, cx: &mut Context<Self>) {
         let start = self.format_preview_start();
         let Some(editor) = self.model.settings.format_editor.as_mut() else { return };
-        let text = editor.template_input.read(cx).value().to_string();
+        let Some(inputs) = self.format_inputs.as_ref() else { return };
+        let text = inputs.template_input.read(cx).value().to_string();
         let rows = self.model.workspace.view.bind(&self.model.workspace.parsed_files);
-        let edit = editor.model.template_changed(&text, &rows, start);
+        let edit = editor.template_changed(&text, &rows, start);
         self.settle_format_field(edit, true, cx);
         cx.notify();
     }
@@ -210,9 +193,9 @@ impl AppView {
     /// Copy a built-in template into the editor (it stays the user's own).
     pub fn use_built_in_format(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some((name, template, globs)) = BUILT_IN.get(ix).copied() else { return };
-        let Some(editor) = self.model.settings.format_editor.as_ref() else { return };
+        let Some(inputs) = self.format_inputs.as_ref() else { return };
         let (name_input, template_input, globs_input) =
-            (editor.name_input.clone(), editor.template_input.clone(), editor.globs_input.clone());
+            (inputs.name_input.clone(), inputs.template_input.clone(), inputs.globs_input.clone());
         if name_input.read(cx).value().trim().is_empty() {
             name_input.update(cx, |s, cx| s.set_value(name.to_string(), window, cx));
             self.format_name_changed(cx);
@@ -235,14 +218,16 @@ impl AppView {
     /// Save: only with a usable name and template.
     pub fn save_format_editor(&mut self, cx: &mut Context<Self>) {
         let Some(editor) = self.model.settings.format_editor.as_mut() else { return };
-        let name = editor.name_input.read(cx).value().to_string();
-        let template = editor.template_input.read(cx).value().to_string();
-        let globs = editor.globs_input.read(cx).value().to_string();
-        let Some(save) = editor.model.save(&name, &template, &globs) else {
+        let Some(inputs) = self.format_inputs.as_ref() else { return };
+        let name = inputs.name_input.read(cx).value().to_string();
+        let template = inputs.template_input.read(cx).value().to_string();
+        let globs = inputs.globs_input.read(cx).value().to_string();
+        let Some(save) = editor.save(&name, &template, &globs) else {
             cx.notify();
             return;
         };
         self.model.settings.format_editor = None;
+        self.format_inputs = None;
         let id = self.save_log_format(save.id.as_deref(), &save.name, &save.template, save.globs, cx);
         if let Some(space) = save.apply_to_space {
             self.set_space_format(&space, Some(crate::log_format::FormatChoice::Format(id.clone())), cx);

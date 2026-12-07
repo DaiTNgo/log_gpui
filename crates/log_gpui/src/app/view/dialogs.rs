@@ -45,7 +45,7 @@ impl AppView {
     /// New Log Space: name field, drop zone with Browse, the chosen files,
     /// Create and Cancel. The Create label says what will be made.
     pub(super) fn render_new_space_dialog(&mut self, cx: &mut gpui::Context<Self>) -> gpui::AnyElement {
-        let Some(dialog) = self.model.workspace.new_space.as_ref() else {
+        let (Some(dialog), Some(gui)) = (self.model.workspace.new_space.as_ref(), self.new_space_gui.as_ref()) else {
             return div().into_any_element();
         };
         let Some(project) = self.model.workspace.workspace_state.active_project() else {
@@ -55,7 +55,7 @@ impl AppView {
         let (bg, border, muted, danger, warning) =
             (theme.popover, theme.border, theme.muted_foreground, theme.danger, theme.warning);
         let kind = dialog.kind;
-        let kind_focus = dialog.kind_focus.clone();
+        let kind_focus = gui.kind_focus.clone();
         let view = cx.entity();
         let name_message = dialog.form.name_message(project);
         // Files first, then Live Globs, as `(server, path or glob, Starting Time)`.
@@ -75,7 +75,7 @@ impl AppView {
                 .map(|(_, server, dir, pattern)| (server.clone(), crate::remote::browse::join(dir, pattern), None)),
         );
         let remote_file_count = self.model.sources.remote.new_space_files.len();
-        let start_edit = dialog.start_edit.as_ref().map(|e| (e.label.clone(), dialog.start_input.clone(), e.error()));
+        let start_edit = dialog.start_edit.as_ref().map(|e| (e.label.clone(), gui.start_input.clone(), e.error()));
         let remote_commands = self.model.sources.remote.new_space_commands.clone();
         let remote_count = remote_files.len() + remote_commands.len();
         let live_counts = self.new_space_live_counts();
@@ -92,8 +92,8 @@ impl AppView {
         let name_hint = dialog.form.name.trim().is_empty() && has_content;
         let files_message = dialog.form.files_message();
         let already_listed = dialog.form.already_listed_message();
-        let name_input = dialog.name_input.clone();
-        let dialog_focus = dialog.focus.clone();
+        let name_input = gui.name_input.clone();
+        let dialog_focus = gui.focus.clone();
 
         let file_list = Self::pending_file_list("new-space-files", &files, false, border, danger, warning, cx);
         let live_files = dialog.live_form.files.clone();

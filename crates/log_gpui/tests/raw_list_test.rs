@@ -38,7 +38,7 @@ fn draw(h: &mut Harness) {
 /// The window position of byte `byte` of the line on row `row` of the list.
 fn at(h: &Harness, row: usize, byte: usize) -> gpui::Point<gpui::Pixels> {
     h.view.read_with(&h.cx, |app, _| {
-        let bounds = app.model.view.raw.list_bounds.get();
+        let bounds = app.raw_gpui.list_bounds.get();
         let row_h = app.text_scale().row_height();
         let font = app.text_scale().font_size();
         let (sections, _) = app.raw_rows();
@@ -54,7 +54,7 @@ fn at(h: &Harness, row: usize, byte: usize) -> gpui::Point<gpui::Pixels> {
 fn read_only_files_are_one_list_that_keeps_no_copy_of_their_text(cx: &mut TestAppContext) {
     let h = open_raw(cx, &[("a.log", 3000)]);
     h.view.read_with(&h.cx, |app, _| {
-        assert!(app.model.view.raw.editors.is_empty(), "no editor holds the text");
+        assert!(app.raw_gpui.editors.is_empty(), "no editor holds the text");
         assert!(app.raw_is_list());
         let (sections, rows) = app.raw_rows();
         assert_eq!(rows.len(), 3000, "one file: no header");
@@ -125,7 +125,7 @@ fn search_finds_and_reveals_a_match_in_a_later_section(cx: &mut TestAppContext) 
         let (sections, rows) = app.raw_rows();
         assert_eq!(*current.file_id, *sections[1].file_id, "the Match of the second file");
         let row = rows.index_of_line(1, 149).unwrap();
-        let top = -f32::from(app.model.view.raw.scroll.0.borrow().base_handle.offset().y) / app.text_scale().row_height();
+        let top = -f32::from(app.raw_gpui.scroll.0.borrow().base_handle.offset().y) / app.text_scale().row_height();
         assert!((top as usize..top as usize + 40).contains(&row), "row {row} in sight from {top}");
     });
 }

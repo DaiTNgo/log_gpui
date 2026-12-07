@@ -1,6 +1,6 @@
 //! Task 3.4: Filter, Search, Highlight, Go To.
 //!
-//! The state is `log_core::ui_model::query::State` (the logic that needs
+//! The state is `crate::ui_model::query::State` (the logic that needs
 //! only it and the rows is there). This file is `AppModel`'s side of the
 //! group: `QueryPort`, which composes that logic with the other groups'
 //! state and reaches their commands only through their ports.
@@ -23,18 +23,17 @@ use crate::highlight::HighlightRule;
 use crate::palette::HighlightColor;
 use crate::text_highlight::TextHighlight;
 use crate::workspace::working_set::ViewMode;
-use log_core::ui_model::ports::*;
-use log_core::ui_model::query::color::ColorTarget;
-use log_core::ui_model::query::filter::FilterFound;
-use log_core::ui_model::query::go_to::{GoToSource, GoToTarget, LineFile, go_to_target};
-use log_core::ui_model::query::highlight::{PaintFound, Painted};
-use log_core::ui_model::query::scan::spawn_stream;
-use log_core::ui_model::query::search::{self as core_search, SEARCH_DEBOUNCE, SearchFound};
-use log_core::ui_model::{Effect, FieldId};
+use crate::ui_model::ports::*;
+use crate::ui_model::query::color::ColorTarget;
+use crate::ui_model::query::filter::FilterFound;
+use crate::ui_model::query::go_to::{GoToSource, GoToTarget, LineFile, go_to_target};
+use crate::ui_model::query::highlight::{PaintFound, Painted};
+use crate::ui_model::query::scan::spawn_stream;
+use crate::ui_model::query::search::{self as core_search, SEARCH_DEBOUNCE, SearchFound};
+use crate::ui_model::{Effect, FieldId};
 
-/// The state of the group: the color bar's position is a window point in
-/// the GPUI app.
-pub type State = log_core::ui_model::query::State<gpui::Point<gpui::Pixels>>;
+/// The state of the group: the color bar's position is a window point.
+pub type State = crate::ui_model::query::State<crate::ui_model::Point>;
 
 impl AppModel {
     /// The row at the top of the Parsed View, which the Scans read first.
@@ -371,7 +370,7 @@ impl GoToSource for ModelSource<'_> {
 
 // ---- QueryPort
 
-use log_core::ui_model::focus::Origin;
+use crate::ui_model::focus::Origin;
 
 impl QueryPort for AppModel {
     /// The rows changed (loaded, appended, rebuilt): evaluate the Filter on
@@ -384,7 +383,7 @@ impl QueryPort for AppModel {
         self.supersede_search_scan();
         self.evaluate_filter_pass(cx);
         self.workspace.applied_rows = self.workspace.view.len();
-        self.view.longest_row = log_core::ui_model::query::filter::find_longest_row(&self.workspace.view, &self.workspace.parsed_files);
+        self.view.longest_row = crate::ui_model::query::filter::find_longest_row(&self.workspace.view, &self.workspace.parsed_files);
         // A Field Column shows once a row has a value in it.
         self.sync_view_columns();
         // Rows may be new: a selection of them no longer means the same.
@@ -424,7 +423,7 @@ impl QueryPort for AppModel {
         self.workspace.refreshes.appended += 1;
         let pass_before = self.query.append_filter_pass(&self.workspace.view, &self.workspace.parsed_files, from);
         self.workspace.applied_rows = rows;
-        self.view.longest_row = log_core::ui_model::query::filter::extend_longest_row(
+        self.view.longest_row = crate::ui_model::query::filter::extend_longest_row(
             &self.workspace.view,
             &self.workspace.parsed_files,
             self.view.longest_row,
@@ -591,7 +590,7 @@ impl QueryPort for AppModel {
     /// and have no port yet.
     fn apply_bar_color(&mut self, color: HighlightColor, everywhere: bool, cx: &mut Cx) {
         let Some(bar) = self.query.color_bar.take() else { return };
-        if bar.paints_selection() && (everywhere || bar.scope == log_core::ui_model::query::color::MarkScope::Everywhere) {
+        if bar.paints_selection() && (everywhere || bar.scope == crate::ui_model::query::color::MarkScope::Everywhere) {
             // The text "Everywhere" would highlight: a selection of one Raw line.
             if let ColorTarget::RawMark { pieces, .. } = &bar.target
                 && let [(_, range, line)] = pieces.as_slice()

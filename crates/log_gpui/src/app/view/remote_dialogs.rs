@@ -12,7 +12,7 @@ use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 impl AppView {
     /// Create the field of a freshly opened secret prompt and focus it.
     pub fn sync_secret_prompt(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
-        let Some(prompt) = self.model.sources.remote.secret_prompt.as_mut() else { return };
+        let Some(prompt) = self.remote_gui.secret_prompt.as_mut() else { return };
         if prompt.input.is_some() {
             return;
         }
@@ -31,7 +31,7 @@ impl AppView {
 
     /// Take the next Sign-in Prompt and create one field per question.
     pub fn sync_sign_in_dialog(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
-        if self.model.sources.remote.sign_in_dialog.is_some() {
+        if self.remote_gui.sign_in_dialog.is_some() {
             return;
         }
         let Some(request) = self.model.sources.remote.sign_in_prompts.pop_front() else { return };
@@ -54,19 +54,19 @@ impl AppView {
         if let Some(first) = inputs.first() {
             first.update(cx, |state, cx| state.focus(window, cx));
         }
-        self.model.sources.remote.sign_in_dialog = Some(super::super::remote::SignInDialog { request, inputs });
+        self.remote_gui.sign_in_dialog = Some(super::super::remote::SignInDialog { request, inputs });
     }
 
     /// Send what is typed in the Sign-in Prompt.
     pub fn submit_sign_in(&mut self, cx: &mut gpui::Context<Self>) {
-        let Some(dialog) = self.model.sources.remote.sign_in_dialog.as_ref() else { return };
+        let Some(dialog) = self.remote_gui.sign_in_dialog.as_ref() else { return };
         let answers: Vec<String> = dialog.inputs.iter().map(|i| i.read(cx).value().to_string()).collect();
         self.answer_sign_in(Some(answers), cx);
     }
 
     /// "Sign in to web1": the questions the Server sent, as it sent them.
     pub(super) fn render_sign_in_dialog(&mut self, cx: &mut gpui::Context<Self>) -> gpui::AnyElement {
-        let Some(dialog) = self.model.sources.remote.sign_in_dialog.as_ref() else {
+        let Some(dialog) = self.remote_gui.sign_in_dialog.as_ref() else {
             return div().into_any_element();
         };
         let (server, name, instructions) = (
@@ -185,7 +185,7 @@ impl AppView {
 
     /// The password or passphrase of a Server, with "Remember".
     pub(super) fn render_secret_dialog(&mut self, cx: &mut gpui::Context<Self>) -> gpui::AnyElement {
-        let Some(prompt) = self.model.sources.remote.secret_prompt.as_ref() else {
+        let Some(prompt) = self.remote_gui.secret_prompt.as_ref() else {
             return div().into_any_element();
         };
         let (name, passphrase, remember, input, error) = (
@@ -236,8 +236,7 @@ impl AppView {
                                     .label("Connect")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         let secret = this
-                                            .model.sources.remote
-                                            .secret_prompt
+                                            .remote_gui.secret_prompt
                                             .as_ref()
                                             .and_then(|p| p.input.as_ref())
                                             .map(|i| i.read(cx).value().to_string())

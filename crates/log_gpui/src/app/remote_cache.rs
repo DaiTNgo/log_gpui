@@ -234,7 +234,7 @@ impl AppView {
     /// browsing, keeps its connection. Switching tabs keeps every one.
     pub(crate) fn release_servers_without_open_tabs(&mut self) {
         let Some(hub) = self.model.sources.remote.hub.clone() else { return };
-        if self.model.sources.remote.picker.is_some() || self.model.sources.remote.download.is_some() || self.model.sources.remote.download_options.is_some() {
+        if self.remote_gui.picker.is_some() || self.model.sources.remote.download.is_some() || self.model.sources.remote.download_options.is_some() {
             return;
         }
         let mut used = self.servers_in_open_tabs();

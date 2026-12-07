@@ -139,7 +139,7 @@ fn the_editor_keeps_the_last_preview_while_a_token_is_half_typed(cx: &mut TestAp
         assert!(p.first_unmatched.is_some());
     });
     h.view.update_in(&mut h.cx, |a, window, cx| {
-        let input = a.model.settings.format_editor.as_ref().unwrap().template_input.clone();
+        let input = a.format_inputs.as_ref().unwrap().template_input.clone();
         input.update(cx, |s, cx| s.focus(window, cx));
     });
     h.cx.simulate_keystrokes("cmd-right");
@@ -155,7 +155,7 @@ fn the_editor_keeps_the_last_preview_while_a_token_is_half_typed(cx: &mut TestAp
     h.view.read_with(&h.cx, |a, cx| {
         let e = a.model.settings.format_editor.as_ref().unwrap();
         let err = e.template.visible_error().expect("the error shows after a pause");
-        let text = e.template_input.read(cx).value().to_string();
+        let text = a.format_inputs.as_ref().unwrap().template_input.read(cx).value().to_string();
         assert_eq!(&text[err.span.clone()], "%{IP");
         assert!(err.message.contains("not closed"));
     });
@@ -198,11 +198,11 @@ fn log_format_from_a_file_opens_the_format_that_applies_and_saving_changes_the_c
     h.view.read_with(&h.cx, |a, cx| {
         let e = a.model.settings.format_editor.as_ref().unwrap();
         assert_eq!(e.id.as_deref(), Some(id.as_str()));
-        assert_eq!(e.template_input.read(cx).value().to_string(), BUILT_IN[0].1);
+        assert_eq!(a.format_inputs.as_ref().unwrap().template_input.read(cx).value().to_string(), BUILT_IN[0].1);
         assert!(e.preview.is_some());
     });
     h.view.update_in(&mut h.cx, |a, window, cx| {
-        let input = a.model.settings.format_editor.as_ref().unwrap().template_input.clone();
+        let input = a.format_inputs.as_ref().unwrap().template_input.clone();
         input.update(cx, |s, cx| s.set_value(BUILT_IN[0].1.replace("client", "peer"), window, cx));
     });
     h.cx.run_until_parked();
@@ -247,11 +247,11 @@ fn with_no_format_applied_the_editor_opens_new_with_a_sample_line_and_applies_to
     h.view.read_with(&h.cx, |a, cx| {
         let e = a.model.settings.format_editor.as_ref().unwrap();
         assert_eq!(e.id, None);
-        assert_eq!(e.template_input.read(cx).value().to_string(), "2026-10-20 10:00:02 [INFO] [api] order received");
+        assert_eq!(a.format_inputs.as_ref().unwrap().template_input.read(cx).value().to_string(), "2026-10-20 10:00:02 [INFO] [api] order received");
         assert_eq!(e.preview.as_ref().unwrap().matched(), 1);
     });
     h.view.update_in(&mut h.cx, |a, window, cx| {
-        let name = a.model.settings.format_editor.as_ref().unwrap().name_input.clone();
+        let name = a.format_inputs.as_ref().unwrap().name_input.clone();
         name.update(cx, |s, cx| s.focus(window, cx));
     });
     h.cx.simulate_input("mine");
@@ -283,7 +283,7 @@ fn a_cell_opens_the_log_format_editor_on_its_own_file_with_a_sample_line(cx: &mu
     h.view.read_with(&h.cx, |a, cx| {
         let e = a.model.settings.format_editor.as_ref().expect("the editor is open");
         assert_eq!(e.id, None);
-        assert_eq!(e.template_input.read(cx).value().to_string(), "2026-10-20 10:00:02 [INFO] [api] order received");
+        assert_eq!(a.format_inputs.as_ref().unwrap().template_input.read(cx).value().to_string(), "2026-10-20 10:00:02 [INFO] [api] order received");
         assert_eq!(e.apply_to_file.as_deref(), Some(app.as_str()));
     });
 }
@@ -308,7 +308,7 @@ fn a_new_format_made_from_a_file_applies_to_that_file_only_under_the_name_typed(
     h.view.update_in(&mut h.cx, |a, window, cx| {
         let e = a.model.settings.format_editor.as_ref().unwrap();
         assert_eq!(e.id, None, "no format applies: a new one");
-        let (name, template) = (e.name_input.clone(), e.template_input.clone());
+        let (name, template) = (a.format_inputs.as_ref().unwrap().name_input.clone(), a.format_inputs.as_ref().unwrap().template_input.clone());
         // Typing in the box tells the editor; `set_value` alone does not.
         name.update(cx, |s, cx| {
             s.set_value("web access", window, cx);

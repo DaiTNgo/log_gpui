@@ -14,13 +14,9 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-pub fn servers_path() -> PathBuf {
-    app_data_dir().join("servers.json")
-}
-
-pub fn known_hosts_path() -> PathBuf {
-    app_data_dir().join("known_hosts.json")
-}
+pub use log_core::ui_model::sources::remote_ui::{
+    DownloadOptions, DownloadState, RemoteUi, known_hosts_path, servers_path,
+};
 
 /// The password or passphrase prompt of a Server.
 pub struct SecretPrompt {
@@ -40,72 +36,30 @@ pub struct SignInDialog {
     pub inputs: Vec<Entity<InputState>>,
 }
 
-/// Servers, the hub and the dialogs that go with them.
-pub struct RemoteUi {
-    pub servers: ServerStore,
-    /// The same Servers, read by the sources when they connect.
-    pub shared_servers: Arc<Mutex<ServerStore>>,
-    pub hub: Option<Arc<RemoteHub>>,
-    pub known_hosts: Arc<Mutex<KnownHosts>>,
-    /// Host keys waiting for the user's answer, the first one shown.
-    pub host_prompts: VecDeque<HostKeyRequest>,
+/// The dialogs of the Servers that hold native inputs. They are not in the
+/// model (3.7b moves them there with `TextField`s); `AppView` keeps them and
+/// tells the model which are open (`sync_shell_dialogs`).
+#[derive(Default)]
+pub struct RemoteGui {
     pub secret_prompt: Option<SecretPrompt>,
-    /// Sign-in Prompts waiting for the user, the first one shown.
-    pub sign_in_prompts: VecDeque<SignInRequest>,
     pub sign_in_dialog: Option<SignInDialog>,
     pub picker: Option<super::remote_picker::RemotePicker>,
-    pub download: Option<DownloadState>,
-    /// The Rotated Files to tick before a download.
-    pub download_options: Option<DownloadOptions>,
     /// The Open in full dialog.
     pub full_dialog: Option<super::open_in_full::OpenInFull>,
-    /// Remote Files chosen for the New Log Space being made, as
-    /// `(server id, server name, path)`.
-    pub new_space_files: Vec<(String, String, String)>,
-    /// Live Globs chosen for the New Log Space, as `(server id, server name,
-    /// folder, pattern)`.
-    pub new_space_globs: Vec<(String, String, String, String)>,
-    /// Starting Time of each Remote File chosen for the New Log Space, by
-    /// `(server id, path)`: the one typed in the picker that added it.
-    pub new_space_starts: HashMap<(String, String), String>,
-    /// What the file picker remembers, and where it is written.
-    pub picker_state: crate::remote::picker_state::PickerState,
-    pub picker_state_path: PathBuf,
-    /// Remote Commands chosen for the New Log Space: `(server id, server name,
-    /// command, preset)`.
-    pub new_space_commands: Vec<(String, String, String, Option<crate::remote::PresetFields>)>,
-    pub secrets: Arc<dyn SecretStore>,
+    pub server_dialog: Option<super::server_dialog::ServerDialog>,
 }
 
-impl RemoteUi {
-    pub fn load() -> Self {
-        Self::with_paths(&servers_path(), &known_hosts_path(), Arc::new(Keychain))
-    }
-
-    pub fn with_paths(servers: &std::path::Path, known: &std::path::Path, secrets: Arc<dyn SecretStore>) -> Self {
-        let store = ServerStore::load(servers);
-        // Next to `servers.json`.
-        let picker_state_path = servers.with_file_name("picker_state.json");
-        Self {
-            shared_servers: Arc::new(Mutex::new(store.clone())),
-            servers: store,
-            hub: None,
-            known_hosts: Arc::new(Mutex::new(KnownHosts::load(known))),
-            host_prompts: VecDeque::new(),
-            secret_prompt: None,
-            sign_in_prompts: VecDeque::new(),
-            sign_in_dialog: None,
-            picker: None,
-            download: None,
-            full_dialog: None,
-            download_options: None,
-            new_space_files: Vec::new(),
-            new_space_globs: Vec::new(),
-            new_space_starts: HashMap::new(),
-            picker_state: crate::remote::picker_state::PickerState::load(&picker_state_path),
-            picker_state_path,
-            new_space_commands: Vec::new(),
-            secrets,
+impl RemoteGui {
+    /// Which of the dialogs are open, for the model's Escape stack.
+    pub fn shell_dialogs(&self) -> log_core::ui_model::sources::ShellDialogs {
+        let server = self.server_dialog.as_ref();
+        log_core::ui_model::sources::ShellDialogs {
+            sign_in: self.sign_in_dialog.is_some(),
+            secret_prompt: self.secret_prompt.is_some(),
+            servers_dialog: server.is_some(),
+            ssh_import: server.is_some_and(|d| d.import.is_some()),
+            server_form: server.is_some_and(|d| d.form.is_some()),
+            remote_picker: self.picker.is_some(),
         }
     }
 }
@@ -191,7 +145,7 @@ impl AppView {
     /// Answer the Sign-in Prompt on top (`None` cancels the connection to
     /// that Server). The answers are only passed on, never kept.
     pub fn answer_sign_in(&mut self, answers: Option<Vec<String>>, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.model.sources.remote.sign_in_dialog.take() {
+        if let Some(dialog) = self.remote_gui.sign_in_dialog.take() {
             let _ = dialog.request.reply.send(answers);
         }
         cx.notify();
@@ -240,7 +194,7 @@ impl AppView {
     /// Ask for the password or passphrase of a Server.
     pub fn open_secret_prompt(&mut self, server_id: &str, cx: &mut Context<Self>) {
         let Some(server) = self.model.sources.remote.servers.get(server_id) else { return };
-        self.model.sources.remote.secret_prompt = Some(SecretPrompt {
+        self.remote_gui.secret_prompt = Some(SecretPrompt {
             server_id: server.id.clone(),
             server_name: server.name.clone(),
             passphrase: matches!(server.auth, AuthMethod::Key { .. }),
@@ -255,7 +209,7 @@ impl AppView {
     /// `AuthFailed` wait to Connect, and the secret dialog reopens with why.
     /// Called after each batch of source events; one Server at a time.
     pub fn ask_again_after_auth_failure(&mut self, cx: &mut Context<Self>) {
-        if self.model.sources.remote.secret_prompt.is_some() {
+        if self.remote_gui.secret_prompt.is_some() {
             return;
         }
         let server_id = self.model.workspace.workspace_state.projects.iter().flat_map(|p| &p.log_spaces).find_map(|space| {
@@ -274,19 +228,19 @@ impl AppView {
             }
         }
         self.open_secret_prompt(&server_id, cx);
-        if let Some(prompt) = self.model.sources.remote.secret_prompt.as_mut() {
+        if let Some(prompt) = self.remote_gui.secret_prompt.as_mut() {
             let what = if prompt.passphrase { "passphrase" } else { "password" };
             prompt.error = Some(format!("Wrong {what} \u{2014} try again"));
         }
     }
 
     pub fn cancel_secret_prompt(&mut self, cx: &mut Context<Self>) {
-        self.model.sources.remote.secret_prompt = None;
+        self.remote_gui.secret_prompt = None;
         cx.notify();
     }
 
     pub fn toggle_secret_remember(&mut self, cx: &mut Context<Self>) {
-        if let Some(prompt) = self.model.sources.remote.secret_prompt.as_mut() {
+        if let Some(prompt) = self.remote_gui.secret_prompt.as_mut() {
             prompt.remember = !prompt.remember;
         }
         cx.notify();
@@ -294,7 +248,7 @@ impl AppView {
 
     /// Use the typed secret and connect every file waiting on the Server.
     pub fn submit_secret(&mut self, secret: String, cx: &mut Context<Self>) {
-        let Some(prompt) = self.model.sources.remote.secret_prompt.take() else { return };
+        let Some(prompt) = self.remote_gui.secret_prompt.take() else { return };
         let Some(mut server) = self.model.sources.remote.servers.get(&prompt.server_id).cloned() else { return };
         if server.remember_secret != prompt.remember {
             server.remember_secret = prompt.remember;
@@ -622,27 +576,6 @@ impl AppView {
         }
         cx.notify();
     }
-}
-
-/// The Rotated Files next to the files about to be downloaded, to tick.
-pub struct DownloadOptions {
-    pub space_name: String,
-    pub files: Vec<crate::workspace::log_space::LogFile>,
-    /// Per file, its Rotated Files newest first and which are ticked.
-    pub rotated: Vec<Vec<crate::remote::rotated::RotatedFile>>,
-    pub ticked: Vec<Vec<bool>>,
-}
-
-/// A download in progress, or just finished.
-pub struct DownloadState {
-    /// The Log Space the files came from (names the new Imported Log Space).
-    pub space_name: String,
-    pub dir: PathBuf,
-    /// Local names, in order.
-    pub names: Vec<String>,
-    pub progress: Arc<crate::remote::download::Progress>,
-    /// `None` while running.
-    pub outcome: Option<Result<Vec<String>, String>>,
 }
 
 impl AppView {

@@ -36,7 +36,7 @@ fn open_raw(cx: &mut TestAppContext, files: &[&str]) -> common::Harness {
 /// it can be.
 fn scrolled(h: &common::Harness) -> (f32, f32) {
     h.view.read_with(&h.cx, |app, _| {
-        let handle = app.model.view.raw.scroll.0.borrow();
+        let handle = app.raw_gpui.scroll.0.borrow();
         let base = &handle.base_handle;
         (-f32::from(base.offset().y), f32::from(base.max_offset().y))
     })

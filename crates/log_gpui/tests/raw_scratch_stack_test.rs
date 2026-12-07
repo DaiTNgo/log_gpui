@@ -39,7 +39,7 @@ fn a_scratch_space_with_one_file_is_edited_in_its_raw_view(cx: &mut TestAppConte
         let sections = app.raw_sections();
         assert_eq!(sections.len(), 1);
         assert!(sections[0].editable);
-        assert_eq!(app.model.view.raw.editors.len(), 1);
+        assert_eq!(app.raw_gpui.editors.len(), 1);
     });
 }
 
@@ -50,7 +50,7 @@ fn a_scratch_space_with_several_files_is_a_read_only_list(cx: &mut TestAppContex
         let sections = app.raw_sections();
         assert_eq!(sections.len(), 3);
         assert!(sections.iter().all(|s| s.scratch && !s.editable), "edited one at a time, in a File View");
-        assert!(app.model.view.raw.editors.is_empty(), "no editor holds their text");
+        assert!(app.raw_gpui.editors.is_empty(), "no editor holds their text");
         assert!(app.raw_is_list());
     });
 }
@@ -67,7 +67,7 @@ fn edit_opens_the_file_alone_in_its_raw_view(cx: &mut TestAppContext) {
         let sections = app.raw_sections();
         assert_eq!(sections.len(), 1);
         assert!(sections[0].editable);
-        assert_eq!(app.model.view.raw.editors.keys().collect::<Vec<_>>(), [&second], "one editor, for that file");
+        assert_eq!(app.raw_gpui.editors.keys().collect::<Vec<_>>(), [&second], "one editor, for that file");
     });
 }
 
@@ -77,7 +77,7 @@ fn a_second_file_turns_the_editor_into_the_list(cx: &mut TestAppContext) {
     h.view.update(&mut h.cx, |app, cx| app.new_scratch_file_in(&space_id, cx));
     draw(&mut h);
     h.view.read_with(&h.cx, |app, _| {
-        assert!(app.model.view.raw.editors.is_empty(), "the editor is dropped");
+        assert!(app.raw_gpui.editors.is_empty(), "the editor is dropped");
         assert!(app.raw_is_list());
     });
 }
@@ -107,7 +107,7 @@ fn collapsing_all_from_the_bottom_shows_every_header(cx: &mut TestAppContext) {
     });
     draw(&mut h);
     h.view.update(&mut h.cx, |app, cx| {
-        app.model.view.raw.scroll.0.borrow().base_handle.set_offset(gpui::point(px(0.0), px(-100_000.0)));
+        app.raw_gpui.scroll.0.borrow().base_handle.set_offset(gpui::point(px(0.0), px(-100_000.0)));
         cx.notify();
     });
     draw(&mut h);

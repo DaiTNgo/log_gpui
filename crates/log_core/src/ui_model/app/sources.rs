@@ -1,27 +1,29 @@
 //! Task 3.7: Live, Remote, Remote Picker, Server dialog, Quick Connect, SSH import.
 //!
 //! The state moved out of `AppView` (P0.2). It stays in `log_gpui` for now
-//! because its field types do (they move to `log_core::ui_model::sources` with the
+//! because its field types do (they move to `crate::ui_model::sources` with the
 //! group's task); the group moves this struct with them.
 
-use super::super::*;
 use super::{AppModel, Cx};
-use log_core::ui_model::sources::HoldInfo;
+use crate::ui_model::sources::live::LiveRuntime;
+use crate::ui_model::sources::{RemoteUi, ShellDialogs};
+use crate::ui_model::sources::HoldInfo;
 use crate::workspace::log_space::LogFile;
 use std::collections::HashSet;
 use crate::workspace::log_space::LogSpaceKind;
 use crate::workspace::working_set::TabTarget;
-use log_core::ui_model::{Effect, GroupEffect};
-use log_core::ui_model::sources::Effect as SourcesEffect;
+use crate::ui_model::{Effect, GroupEffect};
+use crate::ui_model::sources::Effect as SourcesEffect;
 use std::path::{Path, PathBuf};
-use log_core::ui_model::ports::*;
+use crate::ui_model::ports::*;
 
 pub struct State {
     /// Live reading: sources, Follow and Pause.
-    pub live: live::LiveRuntime,
-    /// Servers, the SSH hub and their dialogs.
-    pub remote: remote::RemoteUi,
-    pub server_dialog: Option<server_dialog::ServerDialog>,
+    pub live: LiveRuntime,
+    /// Servers, the SSH hub and the data of their dialogs.
+    pub remote: RemoteUi,
+    /// Which dialogs with native inputs the shell has open (3.7b moves them in).
+    pub shell_dialogs: ShellDialogs,
 }
 
 impl AppModel {
@@ -45,7 +47,7 @@ impl AppModel {
 
 #[allow(unused_variables)]
 impl SourcesPort for AppModel {
-    type TopAnchor = log_core::ui_model::sources::live::TopAnchor;
+    type TopAnchor = crate::ui_model::sources::live::TopAnchor;
 
     fn active_space_is_live(&self) -> bool {
         self.active_space().is_some_and(|s| s.kind == LogSpaceKind::Live)

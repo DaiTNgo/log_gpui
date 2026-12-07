@@ -40,11 +40,29 @@ pub struct ScratchEditor {
 }
 
 pub use log_core::ui_model::view::RawSection;
-pub use super::model::view::RawGpui;
 
-/// The Raw View's state: the model of `log_core` with the editors, scroll
-/// handle and list bounds of this shell beside it (it derefs to them).
-pub type RawViewState = log_core::ui_model::view::RawViewModel<RawGpui>;
+/// What the Raw View keeps that names a GPUI type, beside the model
+/// (`model.view.raw`) on the `AppView`.
+pub struct RawGpui {
+    /// Scroll of the list of imported lines.
+    pub scroll: gpui::UniformListScrollHandle,
+    pub editors: HashMap<String, ScratchEditor>,
+    /// The line a jump last landed on, flashed in its editor.
+    pub flash: Option<gpui_component::input::RangeDecorationCollection>,
+    /// Where the list of read-only sections is drawn (task 8.1).
+    pub list_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+}
+
+impl Default for RawGpui {
+    fn default() -> Self {
+        Self {
+            scroll: gpui::UniformListScrollHandle::new(),
+            editors: HashMap::new(),
+            flash: None,
+            list_bounds: Default::default(),
+        }
+    }
+}
 
 impl AppView {
     // ── View mode ───────────────────────────────────────────────────────────
@@ -134,13 +152,13 @@ impl AppView {
         let mut created = false;
         for file_id in std::mem::take(&mut self.model.view.raw.stale) {
             self.model.view.raw.pending_appends.remove(&file_id);
-            self.model.view.raw.editors.remove(&file_id);
+            self.raw_gpui.editors.remove(&file_id);
             self.model.view.raw.last_selection.remove(&file_id);
         }
         let search_focused = gpui::Focusable::focus_handle(self.search_input.read(cx), cx).is_focused(window);
         let mut appended = false;
         for (file_id, text) in std::mem::take(&mut self.model.view.raw.pending_appends) {
-            let Some(editor) = self.model.view.raw.editors.get(&file_id) else { continue };
+            let Some(editor) = self.raw_gpui.editors.get(&file_id) else { continue };
             let sel = editor.state.read(cx).selected_range();
             editor.state.update(cx, |state, cx| {
                 use gpui_component::input::RopeExt as _;
@@ -159,9 +177,9 @@ impl AppView {
         // here has an editor, and an editor no longer edited (its Log Space
         // gained a file) is dropped. Its text stays in `texts` to be saved.
         let editable: Vec<RawSection> = self.raw_sections().into_iter().filter(|s| s.editable).collect();
-        self.model.view.raw.editors.retain(|id, _| editable.iter().any(|s| &s.file_id == id));
+        self.raw_gpui.editors.retain(|id, _| editable.iter().any(|s| &s.file_id == id));
         for section in editable {
-            if self.model.view.raw.editors.contains_key(&section.file_id) {
+            if self.raw_gpui.editors.contains_key(&section.file_id) {
                 continue;
             }
             // The file is still being read: an editor made now would be empty
@@ -228,7 +246,7 @@ impl AppView {
                 }
                 this.schedule_syntax_check(cx);
             });
-            self.model.view.raw.editors.insert(
+            self.raw_gpui.editors.insert(
                 section.file_id.clone(),
                 ScratchEditor { state, highlights: None, syntax_lines: None, _subscription: subscription, _observe: observe },
             );
@@ -242,15 +260,15 @@ impl AppView {
         // end is clamped to the bottom once the editor is laid out.
         // The list stays at its last line while it follows, also when the
         // window grows.
-        let list_off_end = self.model.view.raw.editors.is_empty() && self.model.view.raw.scroll.is_scrolled_to_end() == Some(false);
+        let list_off_end = self.raw_gpui.editors.is_empty() && self.raw_gpui.scroll.is_scrolled_to_end() == Some(false);
         if self.model.sources.live.follow && self.active_space_is_live() && list_off_end {
             self.model.view.raw.scroll_to_end = true;
         }
         if std::mem::take(&mut self.model.view.raw.scroll_to_end) && self.model.sources.live.follow {
-            if self.model.view.raw.editors.is_empty() {
+            if self.raw_gpui.editors.is_empty() {
                 self.raw_list_to_end();
             }
-            for editor in self.model.view.raw.editors.values() {
+            for editor in self.raw_gpui.editors.values() {
                 editor.state.update(cx, |state, cx| {
                     let x = state.scroll_offset().x;
                     state.set_scroll_offset(point(x, px(-1.0e7)), cx);
@@ -258,7 +276,7 @@ impl AppView {
             }
         }
         if let Some((file_id, line)) = self.model.view.raw.pending_reveal.take() {
-            if let Some(editor) = self.model.view.raw.editors.get(&file_id) {
+            if let Some(editor) = self.raw_gpui.editors.get(&file_id) {
                 // Moving the cursor scrolls the line into view but also takes
                 // focus; give it back to the Search box so Enter keeps jumping.
                 let search_focused = gpui::Focusable::focus_handle(self.search_input.read(cx), cx).is_focused(window);
@@ -283,7 +301,7 @@ impl AppView {
         self.model.view.raw.soft_wrap = wrap;
         self.model.workspace.workspace_state.raw_soft_wrap = wrap;
         self.schedule_session_save(cx);
-        for editor in self.model.view.raw.editors.values() {
+        for editor in self.raw_gpui.editors.values() {
             editor.state.update(cx, |state, cx| state.set_soft_wrap(wrap, window, cx));
         }
         cx.notify();
@@ -367,6 +385,7 @@ impl AppView {
     /// typed in it. What is not saved yet (`raw.unsaved`) stays marked.
     pub(crate) fn forget_raw_state(&mut self, file_id: &str) {
         RawPort::forget_raw_state(&mut self.model, file_id);
+        self.raw_gpui.editors.remove(file_id);
     }
 
     /// ⌘C in the Raw View: copy the selected imported line.
@@ -456,7 +475,7 @@ impl AppView {
     /// Collapse the selection of every Raw View editor.
     fn clear_raw_selections(&mut self, cx: &mut Context<Self>) {
         self.model.view.raw.list_selection = None;
-        for editor in self.model.view.raw.editors.values() {
+        for editor in self.raw_gpui.editors.values() {
             editor.state.update(cx, |state, cx| {
                 let at = state.cursor();
                 state.set_selected_range(at..at, cx);
@@ -473,7 +492,7 @@ impl AppView {
     fn raw_sections_focused_first(&self, window: &Window, cx: &gpui::App) -> Vec<RawSection> {
         let mut sections = self.raw_sections();
         sections.sort_by_key(|s| {
-            let focused = self.model.view.raw.editors.get(&s.file_id).is_some_and(|e| {
+            let focused = self.raw_gpui.editors.get(&s.file_id).is_some_and(|e| {
                 gpui::Focusable::focus_handle(e.state.read(cx), cx).is_focused(window)
             });
             !focused
@@ -483,7 +502,7 @@ impl AppView {
 
     /// The bar's target for the text selected in a section's editor.
     fn editor_mark_target(&self, section: &RawSection, cx: &gpui::App) -> Option<crate::app::color::ColorTarget> {
-        let editor = self.model.view.raw.editors.get(&section.file_id)?;
+        let editor = self.raw_gpui.editors.get(&section.file_id)?;
         let range = editor.state.read(cx).selected_range();
         if range.start == range.end {
             return None;
@@ -524,14 +543,14 @@ impl AppView {
             return;
         }
         // The list opens its bar itself, when a drag or a click ends.
-        if self.model.view.raw.editors.is_empty() {
+        if self.raw_gpui.editors.is_empty() {
             return;
         }
         let pos = Self::raw_editor_bar_pos(window);
         let mut wanted: Option<ColorTarget> = None;
         let mut selected: Option<ColorTarget> = None;
         for section in &self.raw_sections_focused_first(window, cx) {
-            let Some(editor) = self.model.view.raw.editors.get(&section.file_id) else { continue };
+            let Some(editor) = self.raw_gpui.editors.get(&section.file_id) else { continue };
             let (range, cursor) = {
                 let state = editor.state.read(cx);
                 (state.selected_range(), state.cursor())
@@ -572,7 +591,7 @@ impl AppView {
             (Some(target), Some(bar)) if bar.target == target => {}
             (Some(target), bar) => {
                 let palette_open = bar.is_some_and(|b| b.palette_open);
-                self.model.query.color_bar = Some(ColorBar { palette_open, ..ColorBar::new(pos, target) });
+                self.model.query.color_bar = Some(ColorBar { palette_open, ..ColorBar::new(super::color::model_point(pos), target) });
             }
             (None, Some(_)) if raw_open => self.model.query.color_bar = None,
             _ => {}
@@ -651,16 +670,16 @@ impl AppView {
     /// Flash `line` of the file's editor so the eye finds the line a jump
     /// landed on: a fill that fades out over [`crate::ui::canvas::ROW_FLASH`].
     pub(crate) fn flash_raw_line(&mut self, file_id: &str, line: usize, cx: &mut Context<Self>) {
-        if let Some(old) = self.model.view.raw.flash.take() {
+        if let Some(old) = self.raw_gpui.flash.take() {
             old.dispose(cx);
         }
-        if self.model.view.raw.editors.is_empty() {
+        if self.raw_gpui.editors.is_empty() {
             return self.flash_raw_list_line(file_id, line, cx);
         }
         let sections = self.raw_sections();
         let Some((si, section)) = sections.iter().enumerate().find(|(_, s)| *s.file_id == *file_id) else { return };
         let Some(text) = section.lines.get(line) else { return };
-        let Some(editor) = self.model.view.raw.editors.get(file_id) else { return };
+        let Some(editor) = self.raw_gpui.editors.get(file_id) else { return };
         let start = raw_view::line_starts(&section.lines.all())[line];
         // An empty line still shows: its newline is filled.
         let range = start..start + text.len().max(1);
@@ -678,7 +697,7 @@ impl AppView {
         let collection = editor
             .state
             .update(cx, |state, cx| state.create_range_decorations_collection(vec![decoration(0.0)], cx));
-        self.model.view.raw.flash = Some(collection);
+        self.raw_gpui.flash = Some(collection);
         self.model.view.raw.flash_count += 1;
         let count = self.model.view.raw.flash_count;
         let started = std::time::Instant::now();
@@ -692,12 +711,12 @@ impl AppView {
                         return false;
                     }
                     if t >= 1.0 {
-                        if let Some(done) = this.model.view.raw.flash.take() {
+                        if let Some(done) = this.raw_gpui.flash.take() {
                             done.dispose(cx);
                         }
                         return false;
                     }
-                    if let Some(flash) = &this.model.view.raw.flash {
+                    if let Some(flash) = &this.raw_gpui.flash {
                         flash.set(vec![decoration(t)], cx);
                     }
                     true
@@ -715,7 +734,7 @@ impl AppView {
     /// lays itself out after the scroll, so its visible lines are only known
     /// once the frame is drawn.
     pub(crate) fn schedule_syntax_check(&mut self, cx: &mut Context<Self>) {
-        if self.model.view.raw.syntax_check_pending || self.model.view.raw.editors.is_empty() {
+        if self.model.view.raw.syntax_check_pending || self.raw_gpui.editors.is_empty() {
             return;
         }
         self.model.view.raw.syntax_check_pending = true;
@@ -723,7 +742,7 @@ impl AppView {
             cx.background_executor().timer(Duration::from_millis(40)).await;
             this.update(cx, |this, cx| {
                 this.model.view.raw.syntax_check_pending = false;
-                let off_screen = this.model.view.raw.editors.values().any(|e| {
+                let off_screen = this.raw_gpui.editors.values().any(|e| {
                     match (&e.syntax_lines, e.state.read(cx).visible_row_range()) {
                         (Some(painted), Some(visible)) => visible.start < painted.start || visible.end > painted.end,
                         _ => false,
@@ -777,7 +796,7 @@ impl AppView {
             .collect();
         let text_highlights = crate::text_highlight::HighlightMatcher::new(self.text_highlights());
         for (si, section) in sections.iter().enumerate() {
-            let Some(editor) = self.model.view.raw.editors.get_mut(&section.file_id) else { continue };
+            let Some(editor) = self.raw_gpui.editors.get_mut(&section.file_id) else { continue };
             let mut decorations = Vec::new();
             // Syntax Color is the lowest paint: the Text Highlights, Matches
             // and Markers below go over it. Only the lines on screen and a

@@ -38,7 +38,7 @@ fn wrong_password_reopens_the_dialog_with_an_error(cx: &mut TestAppContext) {
     report(&mut h, &file_id, SourceStatus::AuthFailed);
 
     h.view.read_with(&h.cx, |app, _| {
-        let prompt = app.model.sources.remote.secret_prompt.as_ref().expect("dialog reopened");
+        let prompt = app.remote_gui.secret_prompt.as_ref().expect("dialog reopened");
         assert_eq!(prompt.server_id, server_id);
         assert_eq!(prompt.error.as_deref(), Some("Wrong password \u{2014} try again"));
         assert!(prompt.remember, "Remember choice is kept");
@@ -53,7 +53,7 @@ fn wrong_passphrase_says_passphrase(cx: &mut TestAppContext) {
     let (_, file_id) = remote_space(&mut h, AuthMethod::Key { path: "/tmp/key".into() }, false);
     report(&mut h, &file_id, SourceStatus::AuthFailed);
     h.view.read_with(&h.cx, |app, _| {
-        let prompt = app.model.sources.remote.secret_prompt.as_ref().expect("dialog reopened");
+        let prompt = app.remote_gui.secret_prompt.as_ref().expect("dialog reopened");
         assert_eq!(prompt.error.as_deref(), Some("Wrong passphrase \u{2014} try again"));
         assert!(!prompt.remember);
     });
@@ -65,7 +65,7 @@ fn other_failures_do_not_ask_for_a_secret(cx: &mut TestAppContext) {
     let (_, file_id) = remote_space(&mut h, AuthMethod::Password, false);
     report(&mut h, &file_id, SourceStatus::Error("Host key changed".into()));
     h.view.read_with(&h.cx, |app, _| {
-        assert!(app.model.sources.remote.secret_prompt.is_none());
+        assert!(app.remote_gui.secret_prompt.is_none());
         assert_eq!(app.model.sources.live.sources[&file_id].status, SourceStatus::Error("Host key changed".into()));
     });
 }
@@ -81,7 +81,7 @@ fn cancel_leaves_the_file_waiting_to_connect(cx: &mut TestAppContext) {
         app.ask_again_after_auth_failure(cx);
     });
     h.view.read_with(&h.cx, |app, _| {
-        assert!(app.model.sources.remote.secret_prompt.is_none());
+        assert!(app.remote_gui.secret_prompt.is_none());
         assert_eq!(app.model.sources.live.sources[&file_id].status, SourceStatus::NeedsSecret);
     });
 }

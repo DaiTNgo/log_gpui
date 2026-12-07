@@ -56,7 +56,7 @@ fn open_form(cx: &mut TestAppContext) -> Harness {
 
 fn type_into(h: &mut Harness, field: ServerField, text: &str) {
     h.view.update_in(&mut h.cx, |app, window, cx| {
-        let form = app.model.sources.server_dialog.as_ref().unwrap().form.as_ref().unwrap();
+        let form = app.remote_gui.server_dialog.as_ref().unwrap().form.as_ref().unwrap();
         let fields = form.fields.as_ref().unwrap();
         let input = match field {
             ServerField::Name => fields.name.clone(),
@@ -123,6 +123,6 @@ fn a_valid_form_saves_with_its_port(cx: &mut TestAppContext) {
         assert_eq!(app.model.sources.remote.servers.servers.len(), 1);
         assert_eq!(app.model.sources.remote.servers.servers[0].port, 2222);
         // The form closed.
-        assert!(app.model.sources.server_dialog.as_ref().unwrap().form.is_none());
+        assert!(app.remote_gui.server_dialog.as_ref().unwrap().form.is_none());
     });
 }

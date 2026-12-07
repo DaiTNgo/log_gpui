@@ -154,10 +154,13 @@ impl Render for AppView {
         );
 
         // Sidebar
+        let renaming = self.model.workspace.renaming.as_ref().zip(self.rename_gui.as_ref()).map(|(model, gui)| {
+            super::rename::RenameState { target: model.target.clone(), input: gui.input.clone() }
+        });
         let sidebar_view = SidebarView::render(
             &self.model.workspace.sidebar_state,
             &self.model.workspace.workspace_state,
-            self.model.workspace.renaming.as_ref(),
+            renaming.as_ref(),
             &self.model.workspace.expanded_spaces,
             &self.model.workspace.no_timestamp_files,
             &self.sidebar_globs(),

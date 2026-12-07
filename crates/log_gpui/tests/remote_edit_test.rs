@@ -94,7 +94,7 @@ fn names(app: &AppView, id: &str) -> Vec<String> {
 }
 
 fn picker_idle(app: &AppView) -> bool {
-    app.model.sources.remote.picker.as_ref().is_some_and(|p| p.busy.is_none())
+    app.remote_gui.picker.as_ref().is_some_and(|p| p.busy.is_none())
 }
 
 fn red() -> log_gpui::palette::HighlightColor {
@@ -145,7 +145,7 @@ fn editing_a_mistyped_path_keeps_the_place_and_the_file_view_and_reads_the_new_f
     h.view.update(&mut h.cx, |app, cx| app.open_remote_edit(&sid, EditMember::File(fid), cx));
     wait_for(&mut h, picker_idle);
     h.view.read_with(&h.cx, |app, _| {
-        let picker = app.model.sources.remote.picker.as_ref().unwrap();
+        let picker = app.remote_gui.picker.as_ref().unwrap();
         assert_eq!(picker.staged, vec![Staged::File { server_id: web1.clone(), path: p("ap.log") }]);
         assert!(app.picker_is_edit());
         assert!(!app.picker_edit_can_save(), "nothing changed yet");
@@ -153,13 +153,13 @@ fn editing_a_mistyped_path_keeps_the_place_and_the_file_view_and_reads_the_new_f
     });
     type_path(&mut h, &p("app.log"));
     h.view.read_with(&h.cx, |app, _| {
-        let picker = app.model.sources.remote.picker.as_ref().unwrap();
+        let picker = app.remote_gui.picker.as_ref().unwrap();
         assert_eq!(picker.staged.len(), 1, "an Edit holds one file");
         assert!(app.picker_edit_can_save());
         assert_eq!(app.picker_edit_warning(), Some("Markers on this file will be removed"));
     });
     h.view.update(&mut h.cx, |app, cx| app.picker_save_edit(cx));
-    h.view.read_with(&h.cx, |app, _| assert!(app.model.sources.remote.picker.is_none(), "Save closes the dialog"));
+    h.view.read_with(&h.cx, |app, _| assert!(app.remote_gui.picker.is_none(), "Save closes the dialog"));
 
     // The new file took the second place; the File View went with it.
     let id = file_id.clone();
@@ -213,9 +213,9 @@ fn the_starting_time_reads_the_same_file_again_and_keeps_its_markers(cx: &mut Te
     h.view.update(&mut h.cx, |app, cx| app.open_remote_edit(&sid, EditMember::File(fid), cx));
     wait_for(&mut h, picker_idle);
     h.view.read_with(&h.cx, |app, _| {
-        assert_eq!(app.model.sources.remote.picker.as_ref().unwrap().start_time, "2026-10-19 10:40");
+        assert_eq!(app.remote_gui.picker.as_ref().unwrap().start_time, "2026-10-19 10:40");
     });
-    h.view.update(&mut h.cx, |app, _| app.model.sources.remote.picker.as_mut().unwrap().start_time = "2026-10-19 10:20".into());
+    h.view.update(&mut h.cx, |app, _| app.remote_gui.picker.as_mut().unwrap().start_time = "2026-10-19 10:20".into());
     h.view.read_with(&h.cx, |app, _| {
         assert!(app.picker_edit_can_save());
         assert_eq!(app.picker_edit_warning(), None, "the same file keeps its Markers");
@@ -265,18 +265,18 @@ fn narrowing_a_live_glob_previews_removes_the_rest_and_does_not_read_the_kept_fi
     wait_for(&mut h, picker_idle);
     h.view.read_with(&h.cx, |app, _| {
         assert!(!app.picker_edit_can_save());
-        assert_eq!(app.model.sources.remote.picker.as_ref().unwrap().staged, vec![Staged::Glob { server_id: web1.clone(), dir: dir.clone(), pattern: "*.log".into() }]);
+        assert_eq!(app.remote_gui.picker.as_ref().unwrap().staged, vec![Staged::Glob { server_id: web1.clone(), dir: dir.clone(), pattern: "*.log".into() }]);
     });
     type_path(&mut h, &p("app-*.log"));
-    wait_for(&mut h, |app| app.model.sources.remote.picker.as_ref().is_some_and(|p| p.glob_preview.as_ref().is_some_and(|v| v.plan.is_some())));
+    wait_for(&mut h, |app| app.remote_gui.picker.as_ref().is_some_and(|p| p.glob_preview.as_ref().is_some_and(|v| v.plan.is_some())));
     h.view.read_with(&h.cx, |app, _| {
-        let preview = app.model.sources.remote.picker.as_ref().unwrap().glob_preview.clone().unwrap();
+        let preview = app.remote_gui.picker.as_ref().unwrap().glob_preview.clone().unwrap();
         assert_eq!(preview.summary().unwrap(), "+0 files \u{b7} \u{2212}1 file \u{b7} 2 kept");
         assert!(app.picker_edit_can_save());
     });
     h.view.update(&mut h.cx, |app, cx| app.picker_save_edit(cx));
     h.view.read_with(&h.cx, |app, _| {
-        assert!(app.model.sources.remote.picker.is_none());
+        assert!(app.remote_gui.picker.is_none());
         let s = space(app, &space_id);
         assert_eq!(s.globs[0].pattern, "app-*.log");
         assert_eq!(s.globs[0].glob_id, glob_id);
@@ -330,7 +330,7 @@ fn editing_a_remote_command_keeps_lines_and_markers_breaks_and_starts_a_new_run(
     // Change the container field: the command follows, Save turns on.
     h.cx.update(|window, cx| {
         let view = h.view.clone();
-        let subject = view.read(cx).model.sources.remote.picker.as_ref().unwrap().command.inputs.as_ref().unwrap().subject.clone();
+        let subject = view.read(cx).remote_gui.picker.as_ref().unwrap().command.inputs.as_ref().unwrap().subject.clone();
         subject.update(cx, |state, cx| state.set_value("worker", window, cx));
     });
     // (A value set from code raises no change event, so say the fields changed.)
@@ -346,7 +346,7 @@ fn editing_a_remote_command_keeps_lines_and_markers_breaks_and_starts_a_new_run(
         assert!(app.command_edit_changed(cx));
     });
     h.view.update(&mut h.cx, |app, cx| app.command_save_edit(cx));
-    h.view.read_with(&h.cx, |app, _| assert!(app.model.sources.remote.picker.is_none()));
+    h.view.read_with(&h.cx, |app, _| assert!(app.remote_gui.picker.is_none()));
 
     // The old lines stay, a Break names both commands, the new Run starts at 1.
     let id = file_id.clone();
@@ -400,7 +400,7 @@ fn a_value_that_cannot_be_saved_or_a_cancel_changes_nothing(cx: &mut TestAppCont
     wait_for(&mut h, picker_idle);
     type_path(&mut h, "/no/such/dir/a.log");
     h.view.read_with(&h.cx, |app, _| {
-        let picker = app.model.sources.remote.picker.as_ref().unwrap();
+        let picker = app.remote_gui.picker.as_ref().unwrap();
         assert!(picker.error.as_deref().is_some_and(|e| e.contains("does not exist")), "{:?}", picker.error);
         assert_eq!(picker.staged, vec![Staged::File { server_id: web1.clone(), path: p("a.log") }], "still the old value");
         assert!(!app.picker_edit_can_save());
@@ -412,7 +412,7 @@ fn a_value_that_cannot_be_saved_or_a_cancel_changes_nothing(cx: &mut TestAppCont
     h.view.read_with(&h.cx, |app, _| assert!(app.picker_edit_can_save()));
     h.view.update(&mut h.cx, |app, cx| app.picker_save_edit(cx));
     h.view.read_with(&h.cx, |app, _| {
-        let picker = app.model.sources.remote.picker.as_ref().expect("the dialog stays open");
+        let picker = app.remote_gui.picker.as_ref().expect("the dialog stays open");
         assert!(picker.error.as_deref().is_some_and(|e| e.contains("already in this Log Space")), "{:?}", picker.error);
         assert_eq!(space(app, &space_id).files, before);
     });
@@ -424,7 +424,7 @@ fn a_value_that_cannot_be_saved_or_a_cancel_changes_nothing(cx: &mut TestAppCont
     });
     settle(&mut h, 1);
     h.view.read_with(&h.cx, |app, _| {
-        assert!(app.model.sources.remote.picker.is_none());
+        assert!(app.remote_gui.picker.is_none());
         assert_eq!(space(app, &space_id).files, before);
     });
     // The same dialog opened again does not receive the answer of the first.
@@ -436,7 +436,7 @@ fn a_value_that_cannot_be_saved_or_a_cancel_changes_nothing(cx: &mut TestAppCont
     });
     settle(&mut h, 1);
     h.view.read_with(&h.cx, |app, _| {
-        let picker = app.model.sources.remote.picker.as_ref().unwrap();
+        let picker = app.remote_gui.picker.as_ref().unwrap();
         assert_eq!(picker.staged, vec![Staged::File { server_id: web1.clone(), path: p("a.log") }]);
     });
     let _ = PickerTarget::NewSpace;

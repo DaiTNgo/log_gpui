@@ -23,7 +23,7 @@ pub fn field_color(i: usize) -> gpui::Hsla {
 
 impl AppView {
     pub(super) fn render_format_editor(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let Some(editor) = self.model.settings.format_editor.as_ref() else {
+        let (Some(editor), Some(inputs)) = (self.model.settings.format_editor.as_ref(), self.format_inputs.as_ref()) else {
             return div().into_any_element();
         };
         let theme = cx.theme();
@@ -31,7 +31,7 @@ impl AppView {
         let mono = theme.mono_font_family.clone();
         let name_error = editor.name.visible_error().cloned();
         let template_error = editor.template.visible_error().cloned();
-        let template_text = editor.template_input.read(cx).value().to_string();
+        let template_text = inputs.template_input.read(cx).value().to_string();
         let title = if editor.id.is_some() { "Edit Log Format" } else { "New Log Format" };
         let can_save = editor.can_save();
         let view = cx.entity();
@@ -148,7 +148,7 @@ impl AppView {
                         v_flex()
                             .gap_1()
                             .child(div().text_sm().child("Name"))
-                            .child(Input::new(&editor.name_input).when(name_error.is_some(), |i| i.border_color(danger)))
+                            .child(Input::new(&inputs.name_input).when(name_error.is_some(), |i| i.border_color(danger)))
                             .when_some(name_error, |d, m| d.child(Self::field_error_row(m, danger))),
                     )
                     .child(
@@ -156,7 +156,7 @@ impl AppView {
                             .gap_1()
                             .child(div().text_sm().child("Template"))
                             .child(
-                                Input::new(&editor.template_input)
+                                Input::new(&inputs.template_input)
                                     .when(template_error.is_some(), |i| i.border_color(danger)),
                             )
                             .children(underlined)
@@ -172,7 +172,7 @@ impl AppView {
                         v_flex()
                             .gap_1()
                             .child(div().text_sm().child("Use for files named"))
-                            .child(Input::new(&editor.globs_input)),
+                            .child(Input::new(&inputs.globs_input)),
                     )
                     .child(v_flex().gap_1().child(div().text_sm().child("Preview")).children(preview))
                     .child(

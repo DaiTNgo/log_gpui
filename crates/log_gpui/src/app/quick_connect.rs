@@ -14,7 +14,7 @@ impl AppView {
     /// Quick Connect that are not saved yet.
     pub(crate) fn picker_store(&self) -> ServerStore {
         let mut store = self.model.sources.remote.servers.clone();
-        if let Some(picker) = self.model.sources.remote.picker.as_ref() {
+        if let Some(picker) = self.remote_gui.picker.as_ref() {
             store.servers.extend(picker.quick_servers.iter().cloned());
         }
         store
@@ -25,13 +25,13 @@ impl AppView {
         self.model.sources.remote
             .servers
             .get(id)
-            .or_else(|| self.model.sources.remote.picker.as_ref().and_then(|p| p.quick_servers.iter().find(|s| s.id == id)))
+            .or_else(|| self.remote_gui.picker.as_ref().and_then(|p| p.quick_servers.iter().find(|s| s.id == id)))
             .cloned()
     }
 
     /// Enter in the Quick Connect field.
     pub fn picker_quick_connect(&mut self, cx: &mut Context<Self>) {
-        let Some(input) = self.model.sources.remote.picker.as_ref().and_then(|p| p.quick_input.clone()) else { return };
+        let Some(input) = self.remote_gui.picker.as_ref().and_then(|p| p.quick_input.clone()) else { return };
         let text = input.read(cx).value().to_string();
         self.picker_quick_connect_text(&text, cx);
     }
@@ -43,7 +43,7 @@ impl AppView {
         let target = match quick::parse(text) {
             Ok(target) => target,
             Err(message) => {
-                if let Some(picker) = self.model.sources.remote.picker.as_mut() {
+                if let Some(picker) = self.remote_gui.picker.as_mut() {
                     picker.error = Some(message);
                     picker.info = None;
                 }
@@ -56,7 +56,7 @@ impl AppView {
         let server_id = match quick::resolve(&store, &target, &local_user) {
             Resolution::Existing(id) => id,
             Resolution::New(mut server) => {
-                let Some(picker) = self.model.sources.remote.picker.as_mut() else { return };
+                let Some(picker) = self.remote_gui.picker.as_mut() else { return };
                 // The same string again reuses the Server made before.
                 match picker.quick_servers.iter().find(|s| s.host == server.host && s.port == server.port && s.user == server.user) {
                     Some(existing) => existing.id.clone(),
@@ -69,7 +69,7 @@ impl AppView {
                 }
             }
         };
-        if let Some(picker) = self.model.sources.remote.picker.as_mut() {
+        if let Some(picker) = self.remote_gui.picker.as_mut() {
             picker.quick_pending = Some(target.path.clone());
             picker.quick_login = None;
             picker.error = None;
@@ -81,7 +81,7 @@ impl AppView {
     /// The agent did not get into this Server: ask for a password or a key.
     pub(crate) fn open_quick_login(&mut self, server_id: &str) {
         let name = self.picker_server(server_id).map(|s| s.name).unwrap_or_default();
-        if let Some(picker) = self.model.sources.remote.picker.as_mut() {
+        if let Some(picker) = self.remote_gui.picker.as_mut() {
             picker.error = None;
             picker.quick_login = Some(QuickLogin {
                 server_id: server_id.to_string(),
@@ -96,7 +96,7 @@ impl AppView {
     }
 
     pub fn quick_login_set_key(&mut self, use_key: bool, cx: &mut Context<Self>) {
-        if let Some(login) = self.model.sources.remote.picker.as_mut().and_then(|p| p.quick_login.as_mut()) {
+        if let Some(login) = self.remote_gui.picker.as_mut().and_then(|p| p.quick_login.as_mut()) {
             login.use_key = use_key;
             login.error = None;
         }
@@ -104,14 +104,14 @@ impl AppView {
     }
 
     pub fn quick_login_toggle_remember(&mut self, cx: &mut Context<Self>) {
-        if let Some(login) = self.model.sources.remote.picker.as_mut().and_then(|p| p.quick_login.as_mut()) {
+        if let Some(login) = self.remote_gui.picker.as_mut().and_then(|p| p.quick_login.as_mut()) {
             login.remember = !login.remember;
         }
         cx.notify();
     }
 
     pub fn quick_login_cancel(&mut self, cx: &mut Context<Self>) {
-        if let Some(picker) = self.model.sources.remote.picker.as_mut() {
+        if let Some(picker) = self.remote_gui.picker.as_mut() {
             picker.quick_login = None;
             picker.quick_pending = None;
         }
@@ -121,7 +121,7 @@ impl AppView {
     /// Sign in with what was typed (always after the agent was refused), and
     /// connect again.
     pub fn quick_login_submit(&mut self, cx: &mut Context<Self>) {
-        let Some(picker) = self.model.sources.remote.picker.as_ref() else { return };
+        let Some(picker) = self.remote_gui.picker.as_ref() else { return };
         let Some(login) = picker.quick_login.as_ref() else { return };
         let read = |input: &Option<gpui::Entity<InputState>>| {
             input.as_ref().map(|i| i.read(cx).value().to_string()).unwrap_or_default()
@@ -137,7 +137,7 @@ impl AppView {
             None
         };
         if let Some(problem) = problem {
-            if let Some(login) = self.model.sources.remote.picker.as_mut().and_then(|p| p.quick_login.as_mut()) {
+            if let Some(login) = self.remote_gui.picker.as_mut().and_then(|p| p.quick_login.as_mut()) {
                 login.error = Some(problem.into());
             }
             cx.notify();
@@ -148,7 +148,7 @@ impl AppView {
             None => key,
         };
         let hub = self.remote_hub(cx);
-        let Some(picker) = self.model.sources.remote.picker.as_mut() else { return };
+        let Some(picker) = self.remote_gui.picker.as_mut() else { return };
         let Some(server) = picker.quick_servers.iter_mut().find(|s| s.id == server_id) else { return };
         server.auth = if use_key { AuthMethod::Key { path: key } } else { AuthMethod::Password };
         server.remember_secret = false;
@@ -165,7 +165,7 @@ impl AppView {
 
     /// Create the fields of the Quick Connect field and of the login form.
     pub fn sync_quick_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(picker) = self.model.sources.remote.picker.as_mut() else { return };
+        let Some(picker) = self.remote_gui.picker.as_mut() else { return };
         if picker.quick_input.is_none() {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder("user@host[:port]:/path  or  server:/path"));
             cx.subscribe_in(&input, window, |this: &mut Self, _input, event: &InputEvent, _window, cx| {

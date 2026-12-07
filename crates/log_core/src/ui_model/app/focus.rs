@@ -1,7 +1,7 @@
 //! Task 3.6: Focus Pane, Floating Panel, context sidebar.
 //!
 //! `State` and the commands that need nothing from another group are in
-//! `log_core::ui_model::focus`. What needs the rows of the open view (the
+//! `crate::ui_model::focus`. What needs the rows of the open view (the
 //! lines the pane lists, the line the view and the pane agree on, Focus Find's
 //! hits) is here, on `AppModel`, because `AppModel` stays in `log_gpui` until
 //! the join step. Nothing in this file names GPUI.
@@ -21,14 +21,14 @@ use super::{AppModel, Cx};
 use crate::focus::{FocusPaneNotice, FocusRow, LineRef, compute_focus_rows, nearest_row_before};
 use crate::search::SearchState;
 use crate::workspace::working_set::ViewMode;
-use log_core::ui_model::focus::{self as fm, Effect as FocusEffect, InspectorField, Origin, pane};
-use log_core::ui_model::ports::*;
-use log_core::ui_model::view::RawSection;
-use log_core::ui_model::{Align, Effect, GroupEffect, ListId};
+use crate::ui_model::focus::{self as fm, Effect as FocusEffect, InspectorField, Origin, pane};
+use crate::ui_model::ports::*;
+use crate::ui_model::view::RawSection;
+use crate::ui_model::{Align, Effect, GroupEffect, ListId};
 use std::sync::Arc;
 
-pub use log_core::ui_model::focus::State;
-pub use log_core::ui_model::focus::pane::WINDOW_CHROME_HEIGHT;
+pub use crate::ui_model::focus::State;
+pub use crate::ui_model::focus::pane::WINDOW_CHROME_HEIGHT;
 
 /// What moving the current line asks the caller to do next.
 #[derive(Debug, Default)]
@@ -96,7 +96,7 @@ impl AppModel {
     }
 
     /// The stored text of one row of the open tab.
-    fn focus_row_text(entries: &crate::view_data::BoundRows<'_>, sections: &[RawSection], row: FocusRow) -> crate::Text {
+    fn focus_row_text(entries: &crate::view_data::BoundRows<'_>, sections: &[RawSection], row: FocusRow) -> crate::text::Text {
         match row {
             FocusRow::Entry(ix) => entries.get(ix).map(|e| e.raw_line.clone()).unwrap_or_default(),
             FocusRow::Raw { section, line } => sections.get(section).and_then(|s| s.lines.get(line)).unwrap_or_default(),
@@ -108,7 +108,7 @@ impl AppModel {
         entries: crate::view_data::BoundRows<'a>,
         sections: &'a [RawSection],
         rows: &'a [FocusRow],
-    ) -> impl Iterator<Item = crate::Text> + 'a {
+    ) -> impl Iterator<Item = crate::text::Text> + 'a {
         rows.iter().map(move |row| match *row {
             FocusRow::Entry(ix) => entries.get(ix).map(|e| e.raw_line.clone()).unwrap_or_default(),
             FocusRow::Raw { section, line } => sections.get(section).and_then(|s| s.lines.get(line)).unwrap_or_default(),
@@ -148,13 +148,13 @@ impl AppModel {
             let rows = self.focus.focus_rows.clone();
             let entries = self.workspace.view.bind(&self.workspace.parsed_files);
             let text = |i: usize| Self::focus_row_text(&entries, sections, rows[i]);
-            self.focus.focus_longest = crate::app::filter::longest((0..rows.len()).map(|i| text(i).len()));
+            self.focus.focus_longest = crate::ui_model::query::filter::longest((0..rows.len()).map(|i| text(i).len()));
             self.focus.focus.find_mut().compute_hits_with(rows.len(), text, false);
         } else {
             // Nothing to find: the longest row from the Line Index, no line
             // read.
             let entries = self.workspace.view.bind(&self.workspace.parsed_files);
-            self.focus.focus_longest = crate::app::filter::longest(self.focus.focus_rows.iter().map(|row| match *row {
+            self.focus.focus_longest = crate::ui_model::query::filter::longest(self.focus.focus_rows.iter().map(|row| match *row {
                 FocusRow::Entry(ix) => entries.line_len(ix).unwrap_or(0),
                 FocusRow::Raw { section, line } => sections.get(section).and_then(|s| s.lines.line_len(line)).unwrap_or(0),
             }));
@@ -241,7 +241,7 @@ impl AppModel {
         let rows = self.workspace.view.bind(&self.workspace.parsed_files);
         let text = |row: &FocusRow| match *row {
             FocusRow::Entry(ix) => rows.get(ix).map(|e| e.raw_line.clone()).unwrap_or_default(),
-            FocusRow::Raw { .. } => crate::Text::default(),
+            FocusRow::Raw { .. } => crate::text::Text::default(),
         };
         let mut longest_len = match self.focus.focus_rows.get(self.focus.focus_longest) {
             Some(row) if first_new > 0 => text(row).len(),
@@ -254,7 +254,7 @@ impl AppModel {
                 longest_pos = first_new + i;
             }
         }
-        let texts: Vec<crate::Text> = new_rows.iter().map(text).collect();
+        let texts: Vec<crate::text::Text> = new_rows.iter().map(text).collect();
         drop(rows);
         self.focus.focus.find_mut().extend_hits(texts.iter().map(|t| t.as_str()), first_new);
         self.focus.focus_longest = longest_pos;
@@ -501,7 +501,7 @@ impl AppModel {
 
     /// The stored text of the rows the pane lists (for a pointer position in
     /// the Raw View) from `row` to `row`.
-    pub fn pane_row_text(&self, row: usize, sections: &[RawSection]) -> crate::Text {
+    pub fn pane_row_text(&self, row: usize, sections: &[RawSection]) -> crate::text::Text {
         Self::focus_row_texts(self.workspace.view.bind(&self.workspace.parsed_files), sections, &self.focus.focus_rows[row..=row])
             .next()
             .unwrap_or_default()
@@ -518,7 +518,7 @@ impl AppModel {
     }
 
     /// The lines the open Focus Tab lists, as text to take out, and how many
-    /// lines the text holds (`log_core::ui_model::focus::focus_pane_export`).
+    /// lines the text holds (`crate::ui_model::focus::focus_pane_export`).
     /// `sections` are those of the Raw View, needed only when the pane lists
     /// Raw rows (`pane_lists_raw_rows`).
     pub fn focus_pane_export_with(&self, sections: &[RawSection], source_column_shown: bool) -> (String, usize) {
@@ -802,7 +802,7 @@ impl FocusPort for AppModel {
             return;
         }
         let text = self.focus.focus.search().query.clone();
-        cx.emit(Effect::SetText { field: log_core::ui_model::FieldId::Search, text: text.into() });
+        cx.emit(Effect::SetText { field: crate::ui_model::FieldId::Search, text: text.into() });
     }
 }
 
@@ -830,7 +830,7 @@ impl AppModel {
         match edit {
             fm::FindEdit::FindNow => FocusPort::flush_focus_find(self, cx),
             fm::FindEdit::FindAfterPause { generation } => {
-                cx.after(crate::app::search::SEARCH_DEBOUNCE, move |m, cx| {
+                cx.after(crate::ui_model::query::search::SEARCH_DEBOUNCE, move |m, cx| {
                     if m.focus.find_debounce_due(generation) {
                         FocusPort::flush_focus_find(m, cx);
                     }
@@ -889,7 +889,7 @@ impl AppModel {
         self.add_focus_tab_state();
         self.after_focus_tab_changed(cx);
         FocusPort::sync_search_input(self, cx);
-        cx.emit(Effect::Focus(log_core::ui_model::FieldId::Search));
+        cx.emit(Effect::Focus(crate::ui_model::FieldId::Search));
     }
 
     pub fn switch_focus_tab(&mut self, index: usize, cx: &mut Cx) {
@@ -933,19 +933,19 @@ impl AppModel {
         cx.notify();
     }
 
-    pub fn panel_gesture_move(&mut self, kind: fm::PanelKind, pos: log_core::ui_model::Point, cx: &mut Cx) {
+    pub fn panel_gesture_move(&mut self, kind: fm::PanelKind, pos: crate::ui_model::Point, cx: &mut Cx) {
         if self.focus.panel_gesture_move(kind, pos) {
             cx.notify();
         }
     }
 
-    pub fn drag_inspector_split(&mut self, body: log_core::ui_model::Rect, y: f32, cx: &mut Cx) {
+    pub fn drag_inspector_split(&mut self, body: crate::ui_model::Rect, y: f32, cx: &mut Cx) {
         fm::context::drag_inspector_split(&mut self.workspace.workspace_state.context_layout, body, y);
         OpenViewPort::schedule_session_save(self, cx);
         cx.notify();
     }
 
-    pub fn drag_context_width(&mut self, body: log_core::ui_model::Rect, x: f32, cx: &mut Cx) {
+    pub fn drag_context_width(&mut self, body: crate::ui_model::Rect, x: f32, cx: &mut Cx) {
         if fm::context::drag_context_width(&mut self.workspace.workspace_state.context_layout, body, x) {
             OpenViewPort::schedule_session_save(self, cx);
             cx.notify();

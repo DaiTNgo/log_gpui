@@ -33,7 +33,7 @@ fn open_picker(cx: &mut TestAppContext) -> (Harness, String) {
         let id = app.model.sources.remote.servers.save(server).unwrap();
         *app.model.sources.remote.shared_servers.lock().unwrap() = app.model.sources.remote.servers.clone();
         app.open_remote_picker(PickerTarget::NewSpace, cx);
-        app.model.sources.remote.picker.as_mut().unwrap().server_id = Some(id.clone());
+        app.remote_gui.picker.as_mut().unwrap().server_id = Some(id.clone());
         id
     });
     (h, id)
@@ -47,7 +47,7 @@ fn entry(name: &str, is_dir: bool) -> DirEntry {
 fn the_list_says_what_it_lists_and_hides_the_old_rows(cx: &mut TestAppContext) {
     let (mut h, _) = open_picker(cx);
     h.view.update(&mut h.cx, |app, _| {
-        let picker = app.model.sources.remote.picker.as_mut().unwrap();
+        let picker = app.remote_gui.picker.as_mut().unwrap();
         picker.entries = vec![entry("old.log", false)];
         picker.busy = Some(PickerBusy::Listing(Some("/var/log".into())));
         assert_eq!(picker.list_notice().as_deref(), Some("Listing /var/log\u{2026}"));
@@ -72,19 +72,19 @@ fn adding_reports_what_was_added_and_keeps_the_typed_text(cx: &mut TestAppContex
     let files = |paths: &[&str]| Ok(Ok(Resolved::Files(paths.iter().map(|p| p.to_string()).collect())));
     h.view.update(&mut h.cx, |app, cx| {
         app.picker_resolved(&id, vec![(id.clone(), files(&["/var/log/a.log", "/var/log/b.log"]))], cx);
-        let picker = app.model.sources.remote.picker.as_ref().unwrap();
+        let picker = app.remote_gui.picker.as_ref().unwrap();
         assert_eq!(picker.info.as_deref(), Some("Added 2 files"));
         assert!(!picker.clear_input, "the path field keeps its text");
         assert_eq!(picker.staged.len(), 2);
 
         app.picker_resolved(&id, vec![(id.clone(), files(&["/var/log/b.log", "/var/log/c.log"]))], cx);
-        let picker = app.model.sources.remote.picker.as_ref().unwrap();
+        let picker = app.remote_gui.picker.as_ref().unwrap();
         assert_eq!(picker.info.as_deref(), Some("Added 1 file (1 already chosen)"));
         assert_eq!(picker.staged.len(), 3);
 
         let glob = Ok(Ok(Resolved::Glob { dir: "/var/log".into(), pattern: "*.log".into() }));
         app.picker_resolved(&id, vec![(id.clone(), glob)], cx);
-        let picker = app.model.sources.remote.picker.as_ref().unwrap();
+        let picker = app.remote_gui.picker.as_ref().unwrap();
         assert_eq!(picker.info.as_deref(), Some("Added 1 Live Glob"));
         assert!(matches!(picker.staged.last(), Some(Staged::Glob { .. })));
     });
@@ -95,7 +95,7 @@ fn typing_a_folder_opens_it_and_empties_the_field(cx: &mut TestAppContext) {
     let (mut h, id) = open_picker(cx);
     h.view.update(&mut h.cx, |app, cx| {
         app.picker_resolved(&id, vec![(id.clone(), Ok(Ok(Resolved::Dir("/var/log".into()))))], cx);
-        let picker = app.model.sources.remote.picker.as_ref().unwrap();
+        let picker = app.remote_gui.picker.as_ref().unwrap();
         assert!(picker.clear_input);
         assert_eq!(picker.busy, Some(PickerBusy::Listing(Some("/var/log".into()))));
     });

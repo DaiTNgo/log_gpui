@@ -12,11 +12,17 @@ use log_core::ui_model::settings::keyboard::{
 };
 
 impl AppView {
+    /// Tell the model which dialogs that hold GPUI inputs are open, for its Escape stack.
+    pub fn sync_shell_dialogs(&mut self) {
+        self.model.sources.shell_dialogs = self.remote_gui.shell_dialogs();
+    }
+
     /// Close the topmost open dialog as its Cancel would, innermost first
     /// (the Confirm above everything, the Servers dialog before the remote
     /// picker, the picker before the New Log Space dialog, the Server form
     /// before the Servers list). Returns whether one was open.
     pub fn close_top_dialog(&mut self, cx: &mut Context<Self>) -> bool {
+        self.sync_shell_dialogs();
         match top_dialog(&self.model.dialog_flags()) {
             Some(dialog) => {
                 self.close_dialog(dialog, cx);
@@ -50,6 +56,7 @@ impl AppView {
             shift: modifiers.shift,
             alt: modifiers.alt,
         };
+        self.sync_shell_dialogs();
         let ctx = KeyContext {
             dialogs: self.model.dialog_flags(),
             go_to_open: self.model.query.go_to.is_some(),

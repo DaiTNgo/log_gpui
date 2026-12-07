@@ -184,7 +184,7 @@ fn the_raw_list_menu_has_no_filter_and_a_drag_opens_no_bar(cx: &mut TestAppConte
     h.view.update(&mut h.cx, |app, cx| app.set_view_mode(ViewMode::Raw, cx));
     draw(&mut h);
     let (from, to) = h.view.read_with(&h.cx, |app, _| {
-        let b = app.model.view.raw.list_bounds.get();
+        let b = app.raw_gpui.list_bounds.get();
         let y = b.origin.y + px(app.text_scale().row_height() / 2.0);
         (point(b.origin.x + px(80.0), y), point(b.origin.x + px(200.0), y))
     });
@@ -214,8 +214,8 @@ fn a_right_click_in_a_scratch_editor_offers_its_selection(cx: &mut TestAppContex
     draw(&mut h);
     h.cx.simulate_input("error at db");
     draw(&mut h);
-    let id = h.view.read_with(&h.cx, |app, _| app.model.view.raw.editors.keys().next().unwrap().clone());
-    let state = h.view.read_with(&h.cx, |app, _| app.model.view.raw.editors[&id].state.clone());
+    let id = h.view.read_with(&h.cx, |app, _| app.raw_gpui.editors.keys().next().unwrap().clone());
+    let state = h.view.read_with(&h.cx, |app, _| app.raw_gpui.editors[&id].state.clone());
     h.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(0..5, cx)));
     draw(&mut h);
     h.view.update(&mut h.cx, |app, cx| app.on_editor_right_click(&id, point(px(50.0), px(50.0)), cx));

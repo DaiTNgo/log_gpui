@@ -16,7 +16,7 @@ use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 impl AppView {
     pub(super) fn render_open_in_full(&mut self, cx: &mut gpui::Context<Self>) -> gpui::AnyElement {
         let limit = self.model.sources.live.full_read_limit;
-        let Some(dialog) = self.model.sources.remote.full_dialog.as_ref() else { return div().into_any_element() };
+        let Some(dialog) = self.remote_gui.full_dialog.as_ref() else { return div().into_any_element() };
         let theme = cx.theme();
         let (bg, border, muted, danger) = (theme.popover, theme.border, theme.muted_foreground, theme.danger);
 

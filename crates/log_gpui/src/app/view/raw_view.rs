@@ -236,10 +236,10 @@ impl AppView {
         .size_full()
         .with_width_from_item(longest)
         .with_horizontal_sizing_behavior(gpui::ListHorizontalSizingBehavior::Unconstrained)
-        .track_scroll(&self.model.view.raw.scroll);
+        .track_scroll(&self.raw_gpui.scroll);
         let (v_down, v_move, v_up, v_out) = (cx.entity(), cx.entity(), cx.entity(), cx.entity());
         let (v_right, v_menu) = (cx.entity(), cx.entity());
-        let bounds_sink = self.model.view.raw.list_bounds.clone();
+        let bounds_sink = self.raw_gpui.list_bounds.clone();
         div()
             .id("raw_list_container")
             .flex_1()
@@ -248,7 +248,7 @@ impl AppView {
             .overflow_hidden()
             .relative()
             .border_color(border)
-            .horizontal_scrollbar(&self.model.view.raw.scroll)
+            .horizontal_scrollbar(&self.raw_gpui.scroll)
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 v_down.update(cx, |this, cx| this.start_raw_selection(event.position, window, cx));
             })
@@ -314,8 +314,8 @@ impl AppView {
         let (card, hover, border, muted) = (theme.secondary, theme.secondary_hover, theme.border, theme.muted_foreground);
         // The header stays in sight when the lines scroll sideways: as wide
         // as the view, moved by how far the list scrolled.
-        let width = f32::from(self.model.view.raw.list_bounds.get().size.width);
-        let scrolled = -f32::from(self.model.view.raw.scroll.0.borrow().base_handle.offset().x);
+        let width = f32::from(self.raw_gpui.list_bounds.get().size.width);
+        let scrolled = -f32::from(self.raw_gpui.scroll.0.borrow().base_handle.offset().x);
         let edit = section.scratch && !section.editable;
         h_flex()
             .when(width > 0.0, |this| this.w(px(width)).ml(px(scrolled.max(0.0))))
@@ -387,7 +387,7 @@ impl AppView {
     /// The one scratch file shown, in an editor filling the whole area like
     /// a text editor.
     fn render_scratch_editor(&mut self, section: &RawSection, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let Some(editor) = self.model.view.raw.editors.get(&section.file_id) else {
+        let Some(editor) = self.raw_gpui.editors.get(&section.file_id) else {
             return div().flex_1().into_any_element();
         };
         let strip = self.break_strip(section, cx);

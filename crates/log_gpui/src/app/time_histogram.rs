@@ -21,28 +21,6 @@ use std::time::Instant;
 
 pub use log_core::ui_model::histogram::HistogramDrag;
 
-/// The Time Histogram of the open view: the view-model, and where the strip
-/// was drawn (written while painting; the shell's pixels never enter the
-/// model, which only gets the width and fractions).
-#[derive(Default)]
-pub struct HistogramState {
-    pub model: HistogramModel,
-    pub bounds: Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
-}
-
-impl Deref for HistogramState {
-    type Target = HistogramModel;
-    fn deref(&self) -> &HistogramModel {
-        &self.model
-    }
-}
-
-impl DerefMut for HistogramState {
-    fn deref_mut(&mut self) -> &mut HistogramModel {
-        &mut self.model
-    }
-}
-
 impl AppView {
     /// Whether the open view has a Time Histogram (decision 8): it is on,
     /// the view is a Parsed View of log lines, and a line has a time.
@@ -161,7 +139,7 @@ impl AppView {
             return None;
         }
         let props = crate::ui::time_histogram::HistogramProps {
-            strip: self.strip_props(colors, self.model.histogram.histogram.bounds.clone(), cx)?,
+            strip: self.strip_props(colors, self.histogram_bounds.clone(), cx)?,
             collapsed: self.model.histogram.histogram.collapsed,
         };
         Some(crate::ui::time_histogram::render(props, cx))

@@ -15,8 +15,13 @@ use std::sync::Arc;
 
 pub use core_color::{ColorTarget, MarkScope, default_bar_colors, short_text};
 
-/// The color bar of the GPUI app: its position is a window point.
-pub type ColorBar = core_color::ColorBar<Point<Pixels>>;
+/// The color bar: its position is a window point.
+pub type ColorBar = core_color::ColorBar<log_core::ui_model::Point>;
+
+/// A window point as the model keeps it.
+pub fn model_point(at: Point<Pixels>) -> log_core::ui_model::Point {
+    log_core::ui_model::Point { x: f32::from(at.x), y: f32::from(at.y) }
+}
 
 /// A color from the color picker, as `0xRRGGBB`.
 pub fn rgb_of_hsla(color: Hsla) -> u32 {
@@ -97,7 +102,7 @@ impl AppView {
 
     /// Open the bar next to the text selected in the Parsed View.
     pub fn open_mark_bar(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.model.query.open_color_bar(at, ColorTarget::MarkSelection);
+        self.model.query.open_color_bar(model_point(at), ColorTarget::MarkSelection);
         cx.notify();
     }
 
@@ -107,7 +112,7 @@ impl AppView {
     pub fn open_bar_for_selection(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
         use crate::workspace::working_set::ViewMode;
         let (target, at) = match self.model.view.view_mode {
-            ViewMode::Raw if !self.model.view.raw.editors.is_empty() => {
+            ViewMode::Raw if !self.raw_gpui.editors.is_empty() => {
                 (self.raw_editor_mark_target(window, cx), Self::raw_editor_bar_pos(window))
             }
             ViewMode::Raw => (self.raw_list_mark_target(), window.mouse_position()),
@@ -117,32 +122,32 @@ impl AppView {
             ),
         };
         if let Some(target) = target {
-            self.model.query.open_color_bar(at, target);
+            self.model.query.open_color_bar(model_point(at), target);
             cx.notify();
         }
     }
 
     /// Open the bar to change the color of the Marker under a byte of a row.
     pub fn open_recolor_bar(&mut self, row: usize, byte: usize, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.model.query.open_color_bar(at, ColorTarget::RecolorMarker { row, byte });
+        self.model.query.open_color_bar(model_point(at), ColorTarget::RecolorMarker { row, byte });
         cx.notify();
     }
 
     /// Open the bar to change the color of the Text Highlight with `key`.
     pub fn open_text_highlight_bar(&mut self, key: String, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.model.query.open_color_bar(at, ColorTarget::RecolorTextHighlight { key, raw: false });
+        self.model.query.open_color_bar(model_point(at), ColorTarget::RecolorTextHighlight { key, raw: false });
         cx.notify();
     }
 
     /// Open the palette to choose the color of a Highlight Rule.
     pub fn open_rule_palette(&mut self, rule_id: u64, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.model.query.open_rule_palette(at, rule_id);
+        self.model.query.open_rule_palette(model_point(at), rule_id);
         cx.notify();
     }
 
     /// Open the palette to choose the color of the New rule form.
     pub fn open_rule_form_palette(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.model.query.open_rule_form_palette(at);
+        self.model.query.open_rule_form_palette(model_point(at));
         cx.notify();
     }
 

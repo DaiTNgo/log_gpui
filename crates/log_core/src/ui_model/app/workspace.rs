@@ -1,11 +1,15 @@
 //! Task 3.2: window, sidebar, Project, tabs.
 //!
 //! The state moved out of `AppView` (P0.2). It stays in `log_gpui` for now
-//! because its field types do (they move to `log_core::ui_model::workspace` with the
+//! because its field types do (they move to `crate::ui_model::workspace` with the
 //! group's task); the group moves this struct with them.
 
-use super::super::*;
-use super::{AppModel, Cx};
+use super::{AppModel, ConfirmAction, Cx, RefreshCounts};
+use crate::space_view::ParsedFile;
+use crate::workspace::state::{LeftSidebarState, WorkspaceState};
+use std::collections::HashMap;
+use crate::ui_model::workspace::new_space::NewSpaceModel;
+use crate::ui_model::workspace::rename::RenameState;
 use crate::model::LogEntry;
 use crate::space_view::EmptyCanvas;
 use crate::view_data::BoundRows;
@@ -13,9 +17,9 @@ use crate::workspace::log_space::LogSpace;
 use crate::workspace::project::Project;
 use crate::workspace::working_set::TabTarget;
 use std::collections::HashSet;
-use log_core::ui_model::ports::*;
-use log_core::ui_model::workspace::loading as core_loading;
-use log_core::ui_model::workspace::session::SAVE_DEBOUNCE;
+use crate::ui_model::ports::*;
+use crate::ui_model::workspace::loading as core_loading;
+use crate::ui_model::workspace::session::SAVE_DEBOUNCE;
 use crate::workspace::log_space::LogSpaceKind;
 use std::sync::Arc;
 
@@ -31,16 +35,16 @@ pub struct State {
     pub file_name: String,
     pub file_format: String,
     /// Local files being read in the background, by `file_id`.
-    pub loads: HashMap<String, loading::FileLoad>,
+    pub loads: HashMap<String, core_loading::FileLoad>,
     /// Files to read in the background, once there is a context to.
-    pub(crate) load_queue: Vec<loading::QueuedLoad>,
+    pub load_queue: Vec<core_loading::QueuedLoad>,
     /// Archives to unpack in the background, with the entries the open tab
     /// shows, once there is a context to.
     pub archive_queue: Vec<(String, Vec<crate::workspace::log_space::LogFile>)>,
     /// The files of the tabs left, kept within the Warm Tab Budget.
-    pub warm: warm::WarmFiles,
+    pub warm: crate::warm::WarmFiles,
     /// Whether the progress of the reads is being drawn again.
-    pub(crate) read_progress_shown: bool,
+    pub read_progress_shown: bool,
     /// Bumped whenever rows left or moved in the open view (not when rows
     /// were only added at the end): a scan of the rows before that is stale.
     pub rows_epoch: u64,
@@ -68,14 +72,14 @@ pub struct State {
     /// Log Spaces whose file list is open in the sidebar.
     pub expanded_spaces: HashSet<String>,
     /// Inline rename of a sidebar row (project, Log Space or file), if any.
-    pub renaming: Option<rename::RenameState>,
-    pub new_space: Option<spaces::NewSpaceDialog>,
+    pub renaming: Option<RenameState>,
+    pub new_space: Option<NewSpaceModel>,
     /// Archives dropped on the window and still being read, before the
     /// Imported Log Space they make is created.
     pub dropped_archives_reading: usize,
     /// Blocks of lines of indexed files being read on a worker thread for
     /// rows the canvas drew as placeholders, by (file, block).
-    pub(crate) rows_reading: std::collections::HashSet<(String, usize)>,
+    pub rows_reading: std::collections::HashSet<(String, usize)>,
     /// How many such blocks were asked for (for tests).
     pub blocks_read_soon: usize,
     pub confirm: Option<ConfirmAction>,
@@ -238,7 +242,7 @@ impl OpenViewPort for AppModel {
 impl AppModel {
     /// What the active tab reads: its Log Space, and the one file of a File
     /// View (`None`: every file of the space).
-    pub(crate) fn active_tab_files(&self) -> Option<(String, Option<String>)> {
+    pub fn active_tab_files(&self) -> Option<(String, Option<String>)> {
         let tab = self.active_project()?.working_set.active_tab()?;
         match &tab.target {
             TabTarget::LogSpace { space_id } => Some((space_id.clone(), None)),

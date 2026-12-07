@@ -106,7 +106,7 @@ impl AppView {
         let mut target = SelectionTarget::new(MenuSource::Editor, model_point(at));
         let sections = self.raw_sections();
         if let (Some(section), Some(editor)) =
-            (sections.iter().find(|s| s.file_id == file_id), self.model.view.raw.editors.get(file_id))
+            (sections.iter().find(|s| s.file_id == file_id), self.raw_gpui.editors.get(file_id))
         {
             let (range, cursor, text) = {
                 let state = editor.state.read(cx);
@@ -163,7 +163,7 @@ impl AppView {
     pub fn menu_mark_here(&mut self, color: HighlightColor, cx: &mut Context<Self>) {
         let Some(target) = self.menu_target() else { return };
         let Some(mark) = target.mark else { return };
-        self.model.query.color_bar = Some(ColorBar::new(bar_pos(target.at), mark));
+        self.model.query.color_bar = Some(ColorBar::new(target.at, mark));
         self.apply_bar_color(color, false, cx);
     }
 
@@ -180,7 +180,7 @@ impl AppView {
     pub fn menu_open_color_bar(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.menu_target() else { return };
         if let Some(mark) = target.mark {
-            self.model.query.color_bar = Some(ColorBar::new(bar_pos(target.at), mark));
+            self.model.query.color_bar = Some(ColorBar::new(target.at, mark));
             cx.notify();
         }
     }
@@ -189,7 +189,7 @@ impl AppView {
     pub fn menu_recolor_marker(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.menu_target() else { return };
         if let Some(marker) = target.marker {
-            self.model.query.color_bar = Some(ColorBar::new(bar_pos(target.at), marker));
+            self.model.query.color_bar = Some(ColorBar::new(target.at, marker));
             cx.notify();
         }
     }
@@ -209,7 +209,7 @@ impl AppView {
         let Some(target) = self.menu_target() else { return };
         if let Some(key) = target.highlight {
             let raw = target.source != MenuSource::Parsed;
-            self.model.query.color_bar = Some(ColorBar::new(bar_pos(target.at), ColorTarget::RecolorTextHighlight { key, raw }));
+            self.model.query.color_bar = Some(ColorBar::new(target.at, ColorTarget::RecolorTextHighlight { key, raw }));
             cx.notify();
         }
     }
