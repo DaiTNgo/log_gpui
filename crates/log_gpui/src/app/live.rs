@@ -8,7 +8,7 @@ use super::AppView;
 use crate::filter_index::ViewIndex;
 use crate::focus::LineRef;
 use crate::live::{
-    BreakKind, LineSource, LocalFileSource, SourceCommand, SourceEvent, SourceHandle,
+    BreakKind, LineSource, LocalFileSource, SourceCommand, SourceEvent,
     SourceStatus, Trimmed,
 };
 use crate::workspace::log_space::{LogSpaceKind, RemoteTarget};
@@ -19,158 +19,10 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// How long the app gathers new lines before applying them.
-pub const LIVE_BATCH_INTERVAL: Duration = Duration::from_millis(100);
-
-/// How long one pump spends applying lines before it leaves the rest for the
-/// next one, so a burst of lines never holds up a frame.
-pub const PUMP_BUDGET: Duration = Duration::from_millis(8);
-
-/// The most lines of one file one pump takes: a bigger `Append` is cut.
-pub const LINES_PER_FILE_PER_PUMP: usize = 8_000;
-
-
-/// Default Live Window: the newest lines kept for each Remote File.
-pub const DEFAULT_LIVE_WINDOW: usize = 1_000_000;
-
-/// The most lines one Open in full reads by default (the Full Read Limit, a
-/// setting).
-pub const FULL_READ_LIMIT: usize = 2_000_000;
-
-/// A running source and what it last said.
-pub struct LiveSourceState {
-    pub handle: SourceHandle,
-    /// Which source this is: a file whose source was replaced (edited, read
-    /// again) has a new number. `pump_live` drains only the sources it holds,
-    /// each through its own channel, so a late event of a closed source never
-    /// reaches the file's new lines.
-    pub seq: u64,
-    pub status: SourceStatus,
-    /// Name shown for the file in the status bar list.
-    pub name: String,
-    /// Whether the file is on a Server (Live Window applies).
-    pub remote: bool,
-    /// Whether it is a Remote Command (its output cannot be read again).
-    pub command: bool,
-    /// Where a remote source's real line numbers could not be counted.
-    pub numbers_unavailable: bool,
-    /// Reconnects or Runs, last error and last line: shown in Connection
-    /// Details only, and not remembered.
-    pub health: crate::live::SourceHealth,
-}
-
-/// Live state of the app: not remembered when the app closes.
-pub struct LiveRuntime {
-    pub sources: HashMap<String, LiveSourceState>,
-    /// Log Spaces whose files are not read for now.
-    pub paused_spaces: HashSet<String>,
-    /// The view scrolls to the newest line.
-    pub follow: bool,
-    /// Lines that arrived while Follow was off.
-    pub unseen: usize,
-    /// Live Window: newest lines kept per Remote File.
-    pub window: usize,
-    /// Most lines one Open in full reads.
-    pub full_read_limit: usize,
-    /// Most files one Live Glob reads at once.
-    pub glob_limit: usize,
-    /// Seconds between two checks of a Live Glob's folder.
-    pub glob_interval: u64,
-    /// The number the next source gets (`LiveSourceState::seq`).
-    next_source_seq: u64,
-    /// A Remote Command that was edited onto another Server: the Server it
-    /// left, whose connection closes when its old Run has ended.
-    pub release_after_replace: HashMap<String, String>,
-    /// The next Rotated File each file could load above its lines.
-    pub earlier: HashMap<String, crate::live::source::EarlierFile>,
-    /// Long reads under way, by file.
-    pub progress: HashMap<String, crate::live::source::ReadProgress>,
-    /// Remote Copies being read, by file.
-    pub copy_reads: HashMap<String, super::full_read::CopyRead>,
-    /// The Live Globs' watchers and what they found.
-    pub globs: super::globs::GlobRuntime,
-    pub pump_started: bool,
-    /// Events taken from a source that did not fit one pump, per file, in
-    /// order, to be applied before what the source sends next.
-    pub(crate) backlog: HashMap<String, std::collections::VecDeque<SourceEvent>>,
-    /// Where the next pump starts among the files, so every file gets turns.
-    pump_cursor: usize,
-    /// When the files of an open Static Log Space were last looked at.
-    static_watched: Option<std::time::Instant>,
-    /// Files of the open Static Log Space that are no longer on disk: their
-    /// lines stay, read through the handle still open, until a file is at
-    /// the path again.
-    pub static_gone: HashSet<String>,
-    /// Local files of a Live Log Space deleted from disk: when a file is at
-    /// the path again, its lines are a new Generation below a Break
-    /// "replaced".
-    pub local_deleted: HashSet<String>,
-    /// Where a Remote File restored from its cache reads on from, until its
-    /// source starts.
-    pub resume_from: HashMap<String, crate::live::remote::ResumeFrom>,
-    /// Remote Files and Remote Commands read through their Remote Cache.
-    pub cached: HashMap<String, crate::live::cached::CachedFile>,
-    /// Files whose Remote Cache could not be written: read no further while
-    /// their cache is open (what their source still sends is dropped).
-    pub cache_failed: HashSet<String>,
-    /// The last lines a Remote Command's cache kept, until its source
-    /// starts and runs it again below them.
-    pub previous_run: HashMap<String, Vec<(crate::model::Stream, String)>>,
-    /// Local files that grew by more than one batch: indexed on soon
-    /// (task 9.1), and whether that is scheduled.
-    pub index_more: HashSet<String>,
-    pub index_more_scheduled: bool,
-    /// The Break above the first line of a local file read again from its
-    /// start (it was cut, or written over), until it is read.
-    pub first_marks: HashMap<String, std::sync::Arc<crate::live::BreakMark>>,
-    /// The handles the local files read through their Line Index may hold
-    /// open: each Generation of a file kept readable holds one.
-    pub handle_budget: std::sync::Arc<crate::index::HandleBudget>,
-    /// Batches applied since the allocator's cache was last given back.
-    batches_since_release: usize,
-}
-
-impl LiveRuntime {
-    pub fn new() -> Self {
-        Self {
-            sources: HashMap::new(),
-            paused_spaces: HashSet::new(),
-            follow: true,
-            unseen: 0,
-            window: DEFAULT_LIVE_WINDOW,
-            full_read_limit: FULL_READ_LIMIT,
-            glob_limit: 50,
-            glob_interval: 5,
-            next_source_seq: 0,
-            release_after_replace: HashMap::new(),
-            earlier: HashMap::new(),
-            progress: HashMap::new(),
-            copy_reads: HashMap::new(),
-            globs: super::globs::GlobRuntime::new(),
-            pump_started: false,
-            backlog: HashMap::new(),
-            pump_cursor: 0,
-            static_watched: None,
-            static_gone: HashSet::new(),
-            local_deleted: HashSet::new(),
-            resume_from: HashMap::new(),
-            cached: HashMap::new(),
-            cache_failed: HashSet::new(),
-            previous_run: HashMap::new(),
-            index_more: HashSet::new(),
-            index_more_scheduled: false,
-            first_marks: HashMap::new(),
-            handle_budget: crate::index::HandleBudget::shared(),
-            batches_since_release: 0,
-        }
-    }
-}
-
-impl Default for LiveRuntime {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+pub use log_core::ui_model::sources::live::{
+    DEFAULT_LIVE_WINDOW, FULL_READ_LIMIT, LINES_PER_FILE_PER_PUMP, LIVE_BATCH_INTERVAL, LiveRuntime,
+    LiveSourceState, PUMP_BUDGET, TopAnchor,
+};
 
 /// A file read live while a tab of its Log Space is open.
 struct NeededFile {
@@ -180,16 +32,6 @@ struct NeededFile {
     /// The Live Glob that brought the file, if any.
     from_glob: Option<String>,
     spaces: Vec<String>,
-}
-
-/// The row at the top of the view before rows moved.
-pub struct TopAnchor {
-    line: LineRef,
-    /// Its position in the rows.
-    pub(crate) row: usize,
-    /// How far the view is scrolled into the row.
-    within: Pixels,
-    row_height: Pixels,
 }
 
 /// What a batch did to one file.
@@ -251,20 +93,7 @@ impl AppView {
     /// not the active tab, so none of its files is read, and they are not
     /// all kept for it as a Warm Tab.
     pub fn is_dormant_tab(&self, index: usize) -> bool {
-        let Some(project) = self.active_project() else { return false };
-        let working_set = &project.working_set;
-        let Some(tab) = working_set.tabs().get(index) else { return false };
-        if working_set.active_tab_index() == Some(index) || !tab.target.is_log_view() {
-            return false;
-        }
-        let (space_id, only) = match &tab.target {
-            TabTarget::LogSpace { space_id } => (space_id, None),
-            TabTarget::FileView { space_id, file_id } => (space_id, Some(file_id)),
-            TabTarget::InvestigationBoard { .. } => return false,
-        };
-        let Some(space) = project.log_space(space_id) else { return true };
-        let mut files = space.files.iter().filter(|f| only.is_none_or(|id| *id == f.file_id)).peekable();
-        files.peek().is_none() || !files.all(|f| self.model.workspace.warm.contains(&f.file_id))
+        log_core::ui_model::ports::SourcesPort::is_dormant_tab(&self.model, index)
     }
 
     /// The `file_id`s the active tab reads.
@@ -397,7 +226,7 @@ impl AppView {
     /// Whether the open tab reads a Live Log Space: it has Live/Pause and
     /// Follow. A Static one shows its files as they are on disk.
     pub fn active_space_is_live(&self) -> bool {
-        self.active_space().is_some_and(|s| s.kind == LogSpaceKind::Live)
+        log_core::ui_model::ports::SourcesPort::active_space_is_live(&self.model)
     }
 
     /// The files of the Log Spaces with a tab open that are read live, by
@@ -525,23 +354,10 @@ impl AppView {
             if file.spaces.iter().any(|s| self.model.sources.live.paused_spaces.contains(s)) {
                 handle.send(SourceCommand::Pause);
             }
-            self.model.sources.live.next_source_seq += 1;
-            let seq = self.model.sources.live.next_source_seq;
+            let remote = file.remote.is_some();
+            let command = file.remote.as_ref().is_some_and(|r| r.is_command());
             // Events left over from a source this one replaces are not its.
-            self.model.sources.live.backlog.remove(&file_id);
-            self.model.sources.live.sources.insert(
-                file_id,
-                LiveSourceState {
-                    handle,
-                    seq,
-                    status: SourceStatus::Connecting,
-                    name: file.name,
-                    remote: file.remote.is_some(),
-                    command: file.remote.as_ref().is_some_and(|r| r.is_command()),
-                    numbers_unavailable: false,
-                    health: Default::default(),
-                },
-            );
+            self.model.sources.live.attach_source(&file_id, &file.name, handle, remote, command);
         }
     }
 
@@ -576,9 +392,8 @@ impl AppView {
     }
 
     pub fn set_follow(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.model.sources.live.follow = on;
+        self.model.sources.live.set_follow(on);
         if on {
-            self.model.sources.live.unseen = 0;
             self.scroll_to_newest();
         }
         cx.notify();
@@ -1482,7 +1297,7 @@ impl AppView {
                     match self.next_surviving_line(a.row, gone) {
                         Some(line) => {
                             a.line = line;
-                            a.within = Pixels::ZERO;
+                            a.within = 0.0;
                         }
                         None => anchor = None,
                     }
@@ -1531,7 +1346,7 @@ impl AppView {
         let row_height = base.bounds_for_item(row)?.size.height;
         drop(state);
         let line = self.line_ref_of_entry(row)?;
-        Some(TopAnchor { line, row, within: (-scrolled).max(Pixels::ZERO), row_height })
+        Some(TopAnchor { line, row, within: f32::from((-scrolled).max(Pixels::ZERO)), row_height: f32::from(row_height) })
     }
 
     /// Scroll so the anchor's line is at the same pixel offset from the top as
@@ -1543,10 +1358,10 @@ impl AppView {
             return;
         }
         let Some(ix) = self.entry_of_line_ref(&anchor.line) else { return };
-        let top = anchor.row_height * ix as f32 + anchor.within;
+        let top = anchor.offset_for(ix);
         let state = self.scroll_handle.0.borrow();
         let mut offset = state.base_handle.offset();
-        offset.y = -top;
+        offset.y = gpui::px(-top);
         state.base_handle.set_offset(point(offset.x, offset.y));
     }
 

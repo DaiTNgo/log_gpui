@@ -79,8 +79,6 @@ impl AppView {
     /// The words on the Follow and Pause controls: "Following" or "Follow",
     /// "Resume" while paused or "Pause".
     pub fn live_control_labels(&self) -> (String, String) {
-        let follow = if self.model.sources.live.follow { "Following" } else { "Follow" };
-        let pause = if self.active_space_paused() { "Resume" } else { "Pause" };
-        (follow.into(), pause.into())
+        self.model.sources.live.control_labels(self.active_space_paused())
     }
 }

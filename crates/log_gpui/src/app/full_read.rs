@@ -9,85 +9,22 @@ use crate::remote::copy;
 use crate::remote::full_read::{GenerationPlan, ReadControl, ReadEvent, ReadPlan, run};
 use crate::workspace::log_space::{LogFile, LogSpaceKind};
 use crate::space_view::ParsedFile;
-use async_channel::Receiver;
 use gpui::Context;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Where the Remote Copy goes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Destination {
-    /// A new Static Log Space with this name.
-    NewSpace(String),
-    /// A Static Log Space that exists.
-    Existing(String),
-}
-
-/// What the Open in full dialog asks for, for one Remote File.
-#[derive(Debug, Clone)]
-pub struct FullReadRequest {
-    pub server_id: String,
-    pub server_name: String,
-    pub path: String,
-    /// Oldest Generation first.
-    pub generations: Vec<GenerationPlan>,
-    pub start: Option<f64>,
-    pub to: Option<f64>,
-    pub start_text: Option<String>,
-    pub to_text: Option<String>,
-    pub destination: Destination,
-    /// The Full Read Limit of this read.
-    pub limit_lines: usize,
-    /// Reload: the file whose copy this read replaces when it ends.
-    pub replace: Option<String>,
-}
-
-/// A Remote Copy being read.
-pub struct CopyRead {
-    pub rx: Receiver<ReadEvent>,
-    pub ctl: Arc<ReadControl>,
-    /// The Static Log Space that holds the file.
-    pub space_id: String,
-    pub progress: Option<(String, u64, u64)>,
-    /// The folder this read writes.
-    pub dir: PathBuf,
-    /// The Server it reads from.
-    pub server_id: String,
-    /// Reload: the folder of the copy this read replaces.
-    pub replaces: Option<PathBuf>,
-    /// The first line numbers could not be counted.
-    pub numbers_unavailable: bool,
-    /// Where reading the Generation of this file started in.
-    finished: bool,
-    /// The copy as read so far, through its Line Index.
-    file: Option<crate::live::copy_file::CopyFile>,
-}
-
-impl CopyRead {
-    /// "Reading web1:/app/app.log.2.gz 45% (17 MB / 38 MB)".
-    pub fn progress_text(&self, name: &str) -> String {
-        let size = crate::live::buffer::size_text;
-        match &self.progress {
-            Some((what, done, total)) if *total > 0 => {
-                format!("Reading {name} — {what} {}% ({} / {})", done.min(total) * 100 / total, size(*done), size(*total))
-            }
-            _ => format!("Reading {name}"),
-        }
-    }
-}
+pub use log_core::ui_model::sources::full_read::{CopyRead, Destination, FullReadRequest};
 
 impl AppView {
     /// The folder of the Remote Copies, next to the other app data.
     pub(crate) fn copies_root(&self) -> PathBuf {
-        let base = self.model.sources.remote.picker_state_path.parent().map(Path::to_path_buf).unwrap_or_default();
-        copy::root_in(&base)
+        log_core::ui_model::ports::SourcesPort::copies_root(&self.model)
     }
 
     /// Where Archive Entries are unpacked to be read.
     pub(crate) fn archive_cache_root(&self) -> PathBuf {
-        let base = self.model.sources.remote.picker_state_path.parent().map(Path::to_path_buf).unwrap_or_default();
-        crate::archive_cache::root_in(&base)
+        log_core::ui_model::ports::SourcesPort::archive_cache_root(&self.model)
     }
 
     #[doc(hidden)]
@@ -98,18 +35,7 @@ impl AppView {
     /// The folders of the Archives that Log Spaces hold Archive Entries of,
     /// as they are on disk now, for the sweep at start.
     pub(crate) fn archive_dirs_in_use(&self) -> std::collections::HashSet<PathBuf> {
-        let root = self.archive_cache_root();
-        let mut dirs = std::collections::HashSet::new();
-        for project in &self.model.workspace.workspace_state.projects {
-            for space in &project.log_spaces {
-                for file in space.files.iter().filter(|f| f.entry.is_some()) {
-                    if let Some(dir) = file.path.as_deref().and_then(|a| crate::archive_cache::dir_of(&root, Path::new(a)).ok()) {
-                        dirs.insert(dir);
-                    }
-                }
-            }
-        }
-        dirs
+        log_core::ui_model::ports::SourcesPort::archive_dirs_in_use(&self.model)
     }
 
     #[doc(hidden)]
@@ -599,39 +525,12 @@ impl AppView {
     /// folder of a Remote Copy, the unpacked file of an Archive Entry no
     /// other Log Space holds).
     pub(crate) fn delete_copy_of(&mut self, file: &LogFile) {
-        if let (Some(archive), Some(entry)) = (file.path.as_deref(), file.entry.as_deref()) {
-            // `file` left its Log Space already: another one may still hold it.
-            let held_elsewhere = self
-                .model.workspace.workspace_state
-                .projects
-                .iter()
-                .flat_map(|p| &p.log_spaces)
-                .any(|s| s.files.iter().any(|f| f.file_id == file.file_id));
-            if !held_elsewhere {
-                crate::archive_cache::remove_entry(&self.archive_cache_root(), Path::new(archive), entry);
-            }
-        }
-        if let Some(read) = self.model.sources.live.copy_reads.remove(&file.file_id) {
-            read.ctl.cancel();
-        }
-        if let Some(dir) = &file.copy {
-            let _ = copy::remove(Path::new(dir));
-        }
+        log_core::ui_model::ports::SourcesPort::delete_copy_of(&mut self.model, file)
     }
 
     /// The Remote Copies in `HashMap` by folder, for the sweep at start.
     pub(crate) fn copy_dirs_in_use(&self) -> std::collections::HashSet<PathBuf> {
-        let mut dirs = std::collections::HashSet::new();
-        for project in &self.model.workspace.workspace_state.projects {
-            for space in &project.log_spaces {
-                for file in &space.files {
-                    if let Some(dir) = &file.copy {
-                        dirs.insert(PathBuf::from(dir));
-                    }
-                }
-            }
-        }
-        dirs
+        log_core::ui_model::ports::SourcesPort::copy_dirs_in_use(&self.model)
     }
 }
 
