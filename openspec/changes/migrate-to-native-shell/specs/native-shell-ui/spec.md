@@ -1,11 +1,11 @@
 ## ADDED Requirements
 
-### Requirement: App chạy trên Native Shell, giao diện viết bằng TSX
-App SHALL dựng cửa sổ và mọi view bằng Native Shell ở macOS 14+, Windows 10 1809+ và Linux GTK 4.14+. Giao diện SHALL được viết bằng TSX. Code Rust của app SHALL được đưa vào TSX qua một crate nshm (`#[native_module]`). Bản phát hành SHALL NOT phụ thuộc `gpui-pre`, `gpui-component` hay `gpui-kit`.
+### Requirement: App chạy trên Native Shell, giao diện viết bằng Rust
+App SHALL dựng cửa sổ và mọi view bằng Native Shell ở macOS 14+, Windows 10 1809+ và Linux GTK 4.14+. Giao diện SHALL được viết hoàn toàn bằng Rust (template `rust` của nsh: `#[component]`, element và signal), không có TSX hay QuickJS. Bản phát hành SHALL NOT phụ thuộc `gpui-pre`, `gpui-component` hay `gpui-kit`.
 
 #### Scenario: Cấu trúc app
 - **WHEN** xem mã nguồn của bản phát hành
-- **THEN** cửa sổ, sidebar, tab, dialog và panel được dựng trong file `.tsx`, và mọi kiểu Rust mà TSX dùng đều đến từ crate nshm của app
+- **THEN** cửa sổ, sidebar, tab, dialog và panel được dựng bằng `#[component]` Rust của crate `log_nsh`, và cây phụ thuộc không có `quickjs`
 
 #### Scenario: Build bản phát hành không có GPUI
 - **WHEN** bản phát hành được build cho macOS, Windows hoặc Linux
@@ -69,24 +69,24 @@ Crate lõi (`log_core`) SHALL NOT phụ thuộc `gpui-pre`, `gpui-component`, `g
 - **WHEN** chạy `cargo tree -p log_core`
 - **THEN** cây phụ thuộc không chứa crate GPUI hay crate nsh nào
 
-### Requirement: Việc theo dòng log chạy trong Rust
-Đọc dòng, parse, Filter, Search, Highlight, tô màu, đếm và tính histogram SHALL chạy trong Rust. TSX SHALL NOT nhận danh sách mọi dòng của một file hay Log Space. TSX chỉ nhận các dòng đang hiện, số đếm và kết quả đã tính.
+### Requirement: Việc theo dòng log không chạy trên engine thread
+Đọc dòng, parse, Filter, Search, Highlight, tô màu, đếm và tính histogram SHALL chạy ở thread nền, không chặn engine thread của nsh. View SHALL NOT giữ bản sao mọi dòng của một file hay Log Space. View chỉ giữ các dòng đang hiện, số đếm và kết quả đã tính.
 
 #### Scenario: Search trên file lớn
 - **WHEN** người dùng gõ một Search trong Log Space có file 3.000.000 dòng
-- **THEN** việc quét chạy trong Rust ở nền, có tiến độ, và TSX chỉ nhận số kết quả cùng các dòng đang hiện
+- **THEN** việc quét chạy ở thread nền, có tiến độ, và view chỉ nhận số kết quả cùng các dòng đang hiện
 
 #### Scenario: Đóng tab trả memory
 - **WHEN** người dùng đóng tab của một Log Space
-- **THEN** object Rust của tab được giải phóng ngay, không chờ JS GC, và malloc trở về gần mức trước khi mở
+- **THEN** view-model của tab được giải phóng ngay khi đóng, và malloc trở về gần mức trước khi mở
 
 ### Requirement: Test và kiểm kiểu không cần GPUI
-Logic của từng màn hình SHALL được test trên view-model Rust bằng `cargo test`. Các luồng giao diện chính SHALL được test bằng `nsh test`. Mã TSX SHALL qua `nsh check` không lỗi. Bộ test SHALL NOT dùng `VisualTestContext` hay `TestAppContext` của GPUI.
+Logic của từng màn hình SHALL được test trên view-model Rust bằng `cargo test`. Các luồng giao diện chính SHALL được test bằng `nsh-testing`. `nsh check` SHALL qua không lỗi. Bộ test SHALL NOT dùng `VisualTestContext` hay `TestAppContext` của GPUI.
 
 #### Scenario: Chạy bộ test
-- **WHEN** chạy `cargo test` trên workspace và `nsh test` trong app nsh
+- **WHEN** chạy `cargo test` trên workspace và `nsh test` cho crate `log_nsh`
 - **THEN** không test nào import `gpui`, và các test thay cho test GPUI cũ đều chạy
 
 #### Scenario: Kiểm kiểu
 - **WHEN** chạy `nsh check`
-- **THEN** không có lỗi kiểu nào, kể cả với kiểu sinh từ crate nshm của app
+- **THEN** không có lỗi kiểu nào, kể cả `cargo check --all-targets` của crate `log_nsh`

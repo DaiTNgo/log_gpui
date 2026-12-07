@@ -1,35 +1,14 @@
 ## Context
 
-- **Hiện trạng**: app là một crate `log_gpui` (khoảng 97k dòng Rust).
-  - Khoảng 39k dòng trong 96 file gắn với GPUI: `src/app/` (65/67 file), `src/ui/` (19/21), `main.rs`, `theme.rs`, `keymap.rs`, cộng vài kiểu rò vào lõi.
-  - Phần lõi gần như sạch GPUI: `remote/` (0/22 file), `workspace/` (0/10), `filter_index/`, search, highlight, palette. Nhưng còn một số chỗ rò:
-    - `gpui::SharedString` trong `index/file.rs`, `parser/text.rs`, `live/cached.rs`, `extract.rs`, `model.rs`, `raw_view.rs`, `space_view.rs`, `view_data.rs`;
-    - `Keystroke`/`Modifiers` trong `keymap.rs`;
-    - `Pixels` và `IconName` trong `column.rs`;
-    - `Rope` của `gpui-component` trong `raw_view.rs`;
-    - `Hsla`/`Theme` trong `theme.rs`.
-- **Các phần vẽ tay** (khó chuyển nhất):
-  - lưới log `src/ui/canvas.rs` (1787 dòng: cột co giãn, tô màu từng đoạn, chọn vùng, chiều rộng theo dòng dài nhất);
-  - Time Histogram (`src/app/time_histogram.rs`, `src/ui/time_histogram.rs`);
-  - phrase chips, Floating Panel và Focus Pane.
-- **Test**: 152 file. Khoảng 76 file dùng `VisualTestContext`/`TestAppContext` của GPUI. Phần còn lại chỉ đụng GPUI qua `SharedString`.
-- **Native Shell v0.8.1, TSX** (theo tài liệu nsh.dev):
-  - **Template và cấu trúc**: `nsh init <app> --template mixed` tạo một app TSX, cộng một crate nshm trong `ext/<name>-native/` mà `App.tsx` import được. Dependency nằm trong `nsh.json`, được ghim trong `nsh.lock`.
-  - **Luồng chạy**: TSX chạy trên QuickJS trong engine thread, cùng reactive graph (signal kiểu Solid), layout Taffy và text layout. Main thread chỉ áp một commit mỗi lượt và lo cuộn.
-  - **Hiệu năng**: tài liệu cảnh báo QuickJS là interpreter, chậm hơn nhiều so với native cho việc nặng.
-  - **Đưa Rust sang TSX**:
-    - Điểm vào là `#[native_module("…/native")] fn native(registry: &mut Registry)`, dùng `registry.register::<C>()`, `registry.module::<M>()`, `registry.class::<K>()`.
-    - Hàm không `async` chạy ngay trong lời gọi TSX và trả giá trị. Hàm `async` trả Promise.
-    - Kiểu được sinh từ chữ ký hàm vào `.nsh/types`: số, chuỗi, `Option`, `Vec`, `#[derive(JsObject)]`, `#[derive(PropEnum)]`, class, hàm TSX.
-    - Trạng thái chia sẻ là `Signal<T>`/`Memo<T>`/`global::<T>()`. TSX nhận `Accessor<T>` một lượt JS sau, và ghi qua hàm của module.
-    - Object của class sở hữu giá trị Rust, được giải phóng khi GC thu hồi hoặc khi gọi `dispose()`.
-    - `#[component]` với `Prop<T>` và `Scope<E>`/`cx.emit` cho phép một view Rust (ví dụ dùng `virtual_list`) hiện trong TSX như `<Chart … onSelect={…}/>`.
-  - **Chưa được tài liệu nói**: chi phí và cách copy dữ liệu mỗi lần TSX gọi sang Rust; `<List>` trong TSX lấy từng dòng từ Rust thì tốn bao nhiêu.
-  - **List**: `<List each={…} estimatedItemSize={…}>` tạo ô gần viewport và tái sử dụng ô. Hàm dòng chạy một lần mỗi ô. Tài liệu đo khoảng 77 µs JS mỗi khung khi cuộn list 1000 dòng.
-  - **Canvas** (`draw={(cx, {width, height}) => …}`, tập con Canvas 2D): bản vẽ được ghi một lần rồi phát lại native, và chỉ vẽ lại khi signal nó đọc đổi. Không có truy cập pixel. Trên GPUI, text trong Canvas chỉ gần đúng.
-  - **Test**: `nsh test` với `import { open, test, expect } from "nsh/test"`, `app.type/press/waitFor`, các option `storage`, `clock`, `modules`… `--release` chạy cả `cargo test --release`. Kiểm kiểu bằng `nsh check`, lệnh này chạy `cargo check --all-targets` trước khi kiểm TS.
-  - **Nhúng vào GPUI**: crate `nsh-platform-gpui` có `AppView` là một view GPUI, nạp bundle TSX qua `App::Js(Bundle::source(..))` với `AppOptions { inline_root: true, .. }`.
-- **Baseline hiệu năng** đã có: `examples/perf_probe.rs`, `memory_budget_probe.rs`, `view_memory_probe.rs`; spec `view-memory` (50 B/dòng cho 1 file).
+- **Hiện trạng**: app là một crate `log_gpui` (khoảng 97k dòng Rust). Khoảng 39k dòng trong 96 file gắn với GPUI: `src/app/` (65/67 file), `src/ui/` (19/21), `main.rs`, `theme.rs`, `keymap.rs`. Lõi gần như sạch GPUI; các chỗ rò (`SharedString`, `Keystroke`, `Pixels`, `IconName`, `Rope`, `Hsla`/`Theme`) đã được tách ở giai đoạn 1.
+- **Các phần vẽ tay** (khó chuyển nhất): lưới log `src/ui/canvas.rs` (1787 dòng: cột co giãn, tô màu từng đoạn, chọn vùng, chiều rộng theo dòng dài nhất), Time Histogram, phrase chips, Floating Panel, Focus Pane.
+- **Test**: 152 file, khoảng 76 file dùng `VisualTestContext`/`TestAppContext`.
+- **Native Shell 0.8.1, template `rust`** (nsh.dev: "A whole app can be Rust too: the same elements and signals, compiled to native code"): `#[component]`, `view()`, `text()`, `signal`, `virtual_list`, custom draw. Dựng view gốc của từng nền tảng; text input, selection, IME và accessibility là của hệ điều hành. Signal chỉ dùng được ở engine thread. Crate `nsh-*` đều 0.8.1.
+- **Kết quả spike** (`spike-results/`):
+  - *TSX/`mixed`*: một lời gọi TSX→Rust 0,04–0,14 µs; lô 60 dòng có span 0,85–1,2 ms (hầu hết là tạo object QuickJS). `<List>` TSX: Page Down cộng dồn khoảng 37 ms (p99 46 ms), NO-GO. Hướng này bị bỏ.
+  - *Rust thuần*: lưới `virtual_list` 3M dòng, headless p99 Page Down 1,35 ms, nhảy xa 3,5 ms (4,4 ms với search). Cửa sổ thật: 27/32 lượt đo có p99 ≤ khoảng 16,9 ms; 5 lượt vượt (19–25 ms) do 1–3 khung 20–44 ms chưa rõ nguyên nhân. Màn hình đổi 120/60 Hz giữa các lượt nên p99 bị lượng tử hoá (8,33/16,67 ms).
+  - *Baseline GPUI* (headless, `TestAppContext`): kéo thanh cuộn p50 7,5–7,9 ms, p99 25–62 ms; Page Down p50 2,5 ms, p99 13–45 ms; 27–37 B/dòng. Không có baseline cửa sổ thật.
+  - Chưa kiểm chứng: IME thật, Windows/Linux, cột co giãn, cuộn ngang, chọn văn bản nhiều dòng, menu, dialog, thả file, `russh` auth/channel/sftp, theme.
 
 ## Goals / Non-Goals
 
@@ -49,135 +28,76 @@
 ## Decisions
 
 ### D1. Spike trước, có cổng go/no-go
-Spike là một app `nsh init spikes/nsh_grid --template mixed`, nằm ngoài workspace chính. Crate nshm `ext/nsh_grid-native` dùng `src/index` qua path dependency. Spike phải trả lời được:
+Spike (`spikes/nsh_grid_rust`, template `rust`) nằm ngoài workspace chính và dùng `src/index`. Nó trả lời:
 
-1. **Lưới log, hai cách**, với file 3M dòng có nhiều đoạn màu (Syntax Color + Highlight + Search). Đo p99 khung hình khi kéo thanh cuộn và khi giữ Page Down, so với `perf_probe` của bản GPUI.
-   - (a) `<List>` TSX. Mỗi ô gọi `grid.row(i)` của một `#[class]` Rust, nhận về text và các span màu (`#[derive(JsObject)]`). Đo thêm thời gian một lời gọi TSX sang Rust.
-   - (b) `#[component] LogGrid` Rust dùng `virtual_list`, hiện trong TSX là `<LogGrid space={…} onSelect={…}/>`. TSX chỉ truyền props và nghe event.
-2. **Cột co giãn và chiều rộng ngang**: kéo đổi độ rộng cột, cuộn ngang theo dòng dài nhất.
-3. **Histogram**: vẽ 2.000 cột bằng `Canvas` TSX (dữ liệu bin lấy một lần từ Rust), có hover và kéo chọn khoảng thời gian. So với một `#[component]` Rust nếu chậm.
-4. **Bàn phím**: phím tắt toàn cục từ TSX, focus giữa ô nhập và lưới, IME tiếng Việt trong ô Search.
-5. **Async và trạng thái**:
-   - Indexing chạy trong Rust, tiến độ đẩy sang TSX qua `Signal`/`global::<T>()`.
-   - Một hàm `async` Rust trả Promise.
-   - Một kết nối `russh` (tokio) chạy cùng engine thread.
-6. **Nhúng vào GPUI**: nạp bundle TSX vào cửa sổ GPUI Kit hiện tại qua `nsh-platform-gpui` `AppView` (xem D4). Kiểm tra phiên bản GPUI có khớp `gpui-pre` không.
-7. **Build**: `nsh check`, `nsh test --release`, `nsh package` trên CI macOS và Windows. Ghi lại có cần fork cargo không.
+1. Lưới log `virtual_list` trên file 3M dòng có nhiều đoạn màu: p99 khung hình khi kéo thanh cuộn và giữ Page Down, đo trong cửa sổ thật.
+2. Cột co giãn, cuộn ngang theo dòng dài nhất, chọn văn bản nhiều dòng.
+3. Histogram 2.000 cột bằng custom draw, có hover và kéo chọn.
+4. Phím tắt toàn cục, focus ô nhập/lưới, IME tiếng Việt thật.
+5. Indexing ở thread nền, tiến độ qua signal, `russh` cùng app.
+6. `nsh check`, `nsh test`, `nsh package` trên CI macOS và Windows.
 
 **Cổng**: GO khi đạt cả ba điều sau:
-- (1) ít nhất một trong hai cách (a)/(b) có p99 ≤ 16,7 ms và không chậm hơn GPUI quá 10%;
+- (1) p99 ≤ 16,7 ms và không chậm hơn GPUI quá 10% (cùng cách đo, cùng máy);
 - (4) phím tắt và IME chạy được;
-- (7) build và test được trên CI macOS và Windows.
+- (6) build và test được trên CI macOS và Windows.
 
-Không đạt thì dừng change và ghi kết quả vào một ADR.
+Không đạt thì dừng change và ghi vào một ADR.
 
-*Thay thế đã cân nhắc*: chuyển thẳng từng màn hình mà không spike. Bị loại vì chưa biết lưới log có chạy đủ nhanh khi UI là TSX trên QuickJS không.
+### D2. Ranh giới view và view-model
+Quy tắc: **view (`log_nsh`) chỉ dựng và sắp xếp. View-model và mọi việc theo dòng nằm trong `log_core`.** Việc nặng (đọc dòng, parse, Filter, Search, Highlight, đếm, histogram) chạy ở thread nền; engine thread chỉ nhận kết quả đã tính. View không giữ bản sao mọi dòng, chỉ các dòng đang hiện.
 
-### D2. Ranh giới TSX / Rust
-Quy tắc: **TSX dựng và sắp xếp view. Rust giữ dữ liệu và làm mọi việc theo dòng.**
+*Lý do*: engine thread phải giữ khung hình; test hiện có chuyển được sang view-model bằng `cargo test`.
 
-| Ở TSX | Ở Rust (`log_core` + `ext/log-native`) |
-|---|---|
-| Cửa sổ, sidebar, tab, Project switcher | Line Index, parser, Log Format |
-| Thanh Filter, Search, Highlight, phrase chips (phần nhập liệu) | Filter, Search, Highlight: tính kết quả, số đếm, màu |
-| Dialog Server, Remote Picker, Quick Connect, Settings, Log Format editor | Remote, SSH, keyring, live tail |
-| Command Palette, menu, keymap binding | Danh sách lệnh và `Shortcut` (lõi) |
-| Focus Pane và Floating Panel (bố cục) | Ngữ cảnh dòng của Focus Pane |
-| Lưới log và histogram nếu spike chọn TSX | Lưới log và histogram nếu spike chọn `#[component]` |
-| Trạng thái thuần trình bày (panel nào mở, hover) | Trạng thái màn hình có ý nghĩa (view-model, D4) |
-
-- TSX không bao giờ nhận danh sách mọi dòng. Nó chỉ nhận các dòng đang hiện, số đếm và kết quả đã tính.
-- Mỗi lời gọi sang Rust trong đường nóng (cuộn, gõ Search) phải là một lời gọi theo lô, không phải một lời gọi cho mỗi đoạn màu.
-
-*Lý do*: QuickJS chậm với việc nặng. Line Index và Filter đã được tối ưu trong Rust. Ranh giới này cũng giữ được test hiện có.
-
-*Thay thế*: viết logic màn hình bằng TS với signal. Bị loại vì phải viết lại và test lại logic đã có, và đặt việc nặng lên QuickJS.
-
-### D3. Workspace Cargo với crate `log_core`
-Chuyển repo thành workspace gồm các crate:
+### D3. Workspace Cargo với crate `log_core` (đã làm ở giai đoạn 1)
 - `crates/log_core`: lõi và view-model, không UI;
 - `crates/log_gpui`: app hiện tại, giữ tới giai đoạn 4;
-- `ext/log-native`: crate nshm.
+- `crates/log_nsh`: app nsh template `rust`.
 
-App nsh (thư mục chứa `nsh.json`, `App.tsx`, `src/**/*.tsx`) nằm ở `ui/`.
+Kiểu GPUI trong lõi đã được thay: `SharedString` → `Text` (`SmolStr`, cùng biểu diễn nên memory không đổi); `Keystroke`/`Modifiers` → `Shortcut` của lõi cùng trait chuyển đổi ở từng crate UI; `Pixels` → `f32`; `IconName` → enum `Icon` của lõi; `Rope` → chuyển sang crate UI; `Theme` → `log_gpui::theme`, bản nsh có theme riêng.
 
-Kiểu GPUI trong lõi được thay như sau:
+### D4. View-model Rust thuần
+Trạng thái và lệnh của màn hình chuyển từ `Entity<T>`/`Context<T>` thành struct Rust thuần trong `log_core::ui_model`, không phụ thuộc framework UI: trạng thái, các hàm lệnh (`apply_filter`, `scroll_to`, `toggle_marker`…) và sự kiện ra ngoài. Hai lớp UI (GPUI và nsh) cùng đọc nó trong lúc chuyển. Cầu nối sang nsh: kết quả từ thread nền về UI qua channel mà một task đọc rồi ghi signal (signal chỉ dùng ở engine thread). Mỗi tab giữ view-model riêng và drop nó khi đóng.
 
-| Hiện tại | Thay bằng |
-|---|---|
-| `gpui::SharedString` | `Arc<str>` (hoặc newtype `Text` rẻ khi clone) |
-| `gpui::Keystroke`, `Modifiers` | `Shortcut` của app (đã có), cộng hàm chuyển đổi ở từng crate UI |
-| `gpui::Pixels` trong `column.rs` | `f32` (đơn vị logic) |
-| `gpui_kit::assets::IconName` | enum `Icon` của lõi (`#[derive(PropEnum)]` ở `ext/log-native`) |
-| `gpui_component::input::Rope` | `ropey::Rope` hoặc `&str`; phần cần Rope chuyển sang crate UI |
-| `Hsla`, `Theme` | màu `Rgba` của lõi; theme chuyển sang TSX (Tailwind class/token) |
+### D5. Chuyển dần bằng hai binary song song
+Không nhúng vào GPUI: `gpui-pre` 0.3.11 (qua gpui-kit 0.9.0) không khớp `gpui-fast` của nsh. `log_nsh` là binary thứ hai, chạy song song với `log_gpui` trên cùng thư mục dữ liệu, hoàn thiện theo thứ tự màn hình trong tasks và thay `log_gpui` khi đủ tính năng. Định dạng session và settings không đổi.
 
-*Lý do*: giai đoạn 1 phát hành được mà người dùng không thấy khác gì. Nó cũng giảm đáng kể phần phải viết lại.
-
-### D4. View-model Rust, đưa sang TSX qua `#[class]`
-Trạng thái và lệnh của màn hình hiện nằm trong `Entity<T>` và `Context<T>` của GPUI. Chúng được chuyển thành struct Rust thuần trong `log_core::ui_model`, không phụ thuộc nsh. Mỗi view-model có:
-- trạng thái;
-- các hàm lệnh (`apply_filter`, `scroll_to`, `toggle_marker`…);
-- các sự kiện ra ngoài.
-
-`ext/log-native` bọc từng view-model thành `#[class]`:
-- Trạng thái đưa ra dưới dạng `Signal`/`Memo` (TSX đọc bằng `Accessor`).
-- Lệnh là method.
-- Việc nặng là `async fn`, trả Promise.
-- Kiểu trao đổi là `#[derive(JsObject)]`/`#[derive(PropEnum)]`. Kiểu TS được sinh vào `.nsh/types`.
-- Mỗi Log Space hoặc tab là một object class, gọi `dispose()` khi đóng tab để trả memory ngay, không chờ GC.
-
-*Lý do*: test dựa vào `VisualTestContext` chuyển được sang `cargo test` trên view-model thuần. Lớp GPUI và lớp TSX dùng chung một logic trong lúc chuyển.
-
-### D5. Chuyển dần bằng nhúng vào GPUI, có phương án hai binary
-- Nếu spike cho thấy `nsh-platform-gpui` chạy được với GPUI của app, mỗi màn hình được viết lại bằng TSX rồi nạp vào chỗ của nó trong app GPUI hiện tại qua `AppView` (`inline_root: true`).
-- Nếu không, app nsh trong `ui/` là binary thứ hai, chạy song song với `log_gpui` trên cùng thư mục dữ liệu. Nó được hoàn thiện theo thứ tự màn hình ở tasks, và chỉ thay `log_gpui` khi đủ tính năng.
-
-Trong cả hai trường hợp, định dạng session và settings không đổi.
-
-### D6. Lưới log: chọn sau spike
-- Ưu tiên cách (b), `#[component] LogGrid` Rust. Đường cuộn không qua QuickJS, và có thể dùng lại logic tô màu và đo chiều rộng hiện có.
-- Chỉ chọn (a), `<List>` TSX, nếu số đo ngang (b) và lời gọi theo lô sang Rust rẻ, vì khi đó toàn bộ giao diện ở một ngôn ngữ.
-- Time Histogram áp dụng cùng quy tắc với `Canvas` TSX và `#[component]`.
+### D6. Lưới log và histogram
+Lưới log là `virtual_list` Rust, tô màu và đo chiều rộng bằng logic hiện có trong lõi. Histogram dùng custom draw (cần `claim_touches(TouchClaim::on_start())` để nhận kéo chọn). Hai phần này cần kiểm trong cửa sổ thật (task 1.8–1.10).
 
 ### D7. Test và kiểm kiểu
-- **Logic**: test view-model Rust (`cargo test`) thay cho test `VisualTestContext`. Mỗi test cũ được ánh xạ sang một test mới, ghi trong tasks.
-- **Luồng giao diện**: `nsh test` với `open("./App.tsx", { storage, clock, … })`, cho các luồng chính: mở file, Filter, Search, Raw View, Focus Pane, dialog Server. File log mẫu nằm trong `tests/fixtures`.
-- **Kiểm kiểu**: `nsh check` phải sạch trên CI, kể cả kiểu sinh từ `ext/log-native`.
-- **Hiệu năng**: bản nsh của `perf_probe` và `memory_budget_probe` để so sánh hai bên. Có thể dùng `nsh test --trace` để xem khung hình.
+- **Logic**: test view-model Rust (`cargo test`) thay cho test `VisualTestContext`; mỗi test cũ ánh xạ sang một test mới (task 3.1).
+- **Luồng giao diện**: `nsh-testing` cho mở file, Filter, Search, Raw View, Focus Pane, dialog Server, với fixture trong `tests/fixtures`. Harness headless không định tuyến `on_key_down` thô trên idiom macOS (chỉ trên Linux), nên phím phải được kiểm thêm trong cửa sổ thật.
+- **Kiểm kiểu**: `nsh check` sạch trên CI.
+- **Hiệu năng**: bản nsh của `perf_probe` và `memory_budget_probe`, đo cùng cách với GPUI.
 
 ## Risks / Trade-offs
 
-- [UI trên QuickJS làm cuộn hoặc gõ Search chậm] → Ranh giới D2 giữ việc nặng trong Rust. Lưới log ưu tiên `#[component]` Rust (D6). Spike đo cả hai cách.
-- [Chi phí lời gọi TSX sang Rust chưa được tài liệu nói] → Spike đo. Đường nóng chỉ dùng lời gọi theo lô.
-- [nsh v0.8 còn đổi API hoặc có lỗi] → Ghim phiên bản `nsh` và crate nshm trong `nsh.lock`/`Cargo.lock`. Lõi và view-model không phụ thuộc nsh nên rủi ro được khoanh vùng trong `ext/log-native` và `ui/`.
-- [Thêm một ngôn ngữ (TS) và một bộ công cụ (CLI `nsh`) vào repo] → Chấp nhận, vì đó là mục đích của yêu cầu. Không cần Node.js. `nsh check` và `nsh test` chạy được trên CI.
-- [Object class bị GC thu hồi muộn, giữ memory của file đã đóng] → Gọi `dispose()` khi đóng tab hoặc rời Log Space, và kiểm bằng `memory_budget_probe`.
-- [Mô hình focus và bàn phím của control gốc khác GPUI (ô nhập giữ phím, Tab, IME)] → Spike thử phím tắt toàn cục và IME. Keymap đi qua `Shortcut` của lõi.
-- [Hai lớp giao diện song song làm tăng công giữ trong lúc chuyển] → Logic nằm ở view-model dùng chung. Giới hạn thời gian song song bằng thứ tự màn hình cố định.
-- [Linux: GTK 4.14+ và glibc 2.39 là yêu cầu mới; CI Linux hiện chỉ "best effort"] → Ghi rõ yêu cầu hệ thống. Giữ Linux là best effort như hiện nay.
-- [Binary nsh chưa được ký] → Cài qua Homebrew hoặc build từ nguồn trên CI. Ghi vào tài liệu build.
+- [Khung 20–44 ms thỉnh thoảng trong cửa sổ thật; chi phí commit đầu sau idle ~10–15 ms] → task 1.8 tìm nguyên nhân trước khi chốt GO; đo cả hai bên cùng cách.
+- [nsh v0.8 còn đổi API hoặc có lỗi] → ghim `nsh-*` 0.8.1 trong `Cargo.lock`/`nsh.lock`; lõi và view-model không phụ thuộc nsh nên rủi ro nằm trong `log_nsh`.
+- [`russh` + RSA xung đột với `quickjs-jit-stdlib` do CLI `nsh` luôn kéo `nsh-engine`] → chọn một trong: patch qua `[patch.crates-io]` (script chạy trước cargo, cả CI), bỏ RSA (mất khoá RSA), hoặc tách SSH ra process riêng (task 1.11).
+- [Widget chưa thử: cột co giãn, cuộn ngang, chọn văn bản nhiều dòng, menu, dialog, thả file] → task 1.10; nếu thiếu nhiều có thể phải tự viết trong `log_nsh`.
+- [Mất hot-reload của TSX] → chấp nhận; ghi vào ADR.
+- [Hai lớp UI song song tăng công giữ trong lúc chuyển] → logic nằm ở view-model dùng chung; thứ tự màn hình cố định.
+- [Độ chính xác pixel ở cuối list 3M dòng (offset `f32`, bước 4 pt ở 54M pt)] → task 1.8.
+- [Linux: GTK 4.14+ và glibc 2.39] → ghi rõ, Linux best effort.
+- [Binary nsh chưa được ký] → Homebrew hoặc build từ nguồn trên CI; ghi vào tài liệu build.
 
 ## Migration Plan
 
-1. Giai đoạn 0, spike, rồi quyết định GO hoặc NO-GO. Chọn D5 và D6. Ghi kết quả vào ADR.
-2. Giai đoạn 1: tách workspace và `log_core`, bỏ kiểu GPUI khỏi lõi. Phát hành bản GPUI như thường.
-3. Giai đoạn 2: tách view-model Rust từng màn hình và chuyển test sang view-model. Phát hành bản GPUI như thường.
-4. Giai đoạn 3: dựng `ext/log-native` và giao diện TSX trong `ui/` theo thứ tự màn hình (theo D5). Bản nsh được phát hành dạng thử nghiệm.
-5. Giai đoạn 4: khi bản nsh đủ mọi requirement, chuyển bản phát hành chính sang nsh, rồi gỡ `log_gpui` và các dependency GPUI.
+1. Giai đoạn 0: spike, hoàn tất các task chưa kiểm, quyết định GO/NO-GO, viết ADR.
+2. Giai đoạn 1: workspace và `log_core` (đã làm trên branch riêng, chờ merge). Phát hành bản GPUI như thường.
+3. Giai đoạn 2: view-model từng màn hình; chuyển test. Phát hành bản GPUI như thường.
+4. Giai đoạn 3: `log_nsh` theo thứ tự màn hình; phát hành bản nsh thử nghiệm.
+5. Giai đoạn 4: khi bản nsh đủ mọi requirement, chuyển bản chính sang nsh, gỡ `log_gpui` và dependency GPUI.
 
-**Rollback**:
-- Giai đoạn 1 và 2 không đổi hành vi, nên rollback chỉ là revert.
-- Ở giai đoạn 3, bản GPUI vẫn là bản chính.
-- Ở giai đoạn 4, giữ tag của bản GPUI cuối cùng. Session và settings giữ cùng định dạng nên người dùng quay lại được.
+**Rollback**: giai đoạn 1–2 không đổi hành vi nên chỉ cần revert. Giai đoạn 3 bản GPUI vẫn là bản chính. Giai đoạn 4 giữ tag bản GPUI cuối; session và settings cùng định dạng.
 
 ## Open Questions
 
-- Một lời gọi TSX sang Rust tốn bao nhiêu? `Vec`/`JsObject` có bị copy qua JSON hay chuyển thẳng?
-- `nsh-platform-gpui` có chạy được với `gpui-pre` mà app đang dùng không, hay cần cùng phiên bản GPUI?
-- Có bắt buộc bản fork `huacnlee/cargo` không, hay cargo thường đủ cho crate nshm?
-- Phiên bản crate nshm nào khớp với `nsh` 0.8.1? Tài liệu Rust ghi `nsh-engine = "0.1"`, `nsh-testing = "0.1"`.
-- nsh có dialog chọn file và thả file vào cửa sổ để thay `rfd` không?
-- Tokio runtime của `russh` nên chạy riêng hay dùng runtime của nsh?
-- Chọn văn bản nhiều dòng trong list có tái sử dụng ô làm được không, hay phải tự làm trong `LogGrid`?
-- Theme hiện tại (dark mặc định, màu Syntax Color và Highlight) ánh xạ sang Tailwind class/token của nsh thế nào?
+- Nguyên nhân các khung 20–44 ms và chi phí commit đầu sau idle.
+- IME tiếng Việt thật (Telex/VNI) có hoạt động trong ô nhập gốc của nsh không.
+- Chọn văn bản nhiều dòng trong `virtual_list` có sẵn hay phải tự làm?
+- nsh Rust có menu bar, context menu, dialog mở file, thả file không (`pick_paths` và `onFileDrop` thấy ở spike TSX, chưa thử ở Rust)?
+- Chọn phương án nào cho `russh` + RSA?
+- Theme hiện tại ánh xạ sang style nsh thế nào?
