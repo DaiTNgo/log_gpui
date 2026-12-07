@@ -4,6 +4,10 @@
 //! holds lives in `log_core`. Variants the group needs are added to the
 //! enums below, never to the shared ones in `cx.rs` / `text_field.rs`.
 
+pub mod full_read;
+pub mod globs;
+pub mod live;
+
 /// Text inputs of this group (`FieldId::Group`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Field {}
@@ -14,7 +18,10 @@ pub enum List {}
 
 /// Events out of this group (`Effect::Group`).
 #[derive(Debug, Clone, PartialEq)]
-pub enum Effect {}
+pub enum Effect {
+    /// The Parsed View's list scrolls to its last row (Follow on).
+    ScrollToNewest,
+}
 
 /// What the UI says about the lines a Remote File holds.
 #[derive(Debug, Clone, PartialEq, Eq)]

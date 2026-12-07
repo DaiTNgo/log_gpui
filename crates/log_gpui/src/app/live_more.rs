@@ -30,7 +30,7 @@ pub use crate::count::format_count as group_digits;
 impl AppView {
     /// Whether a file of the open Log Space is a Remote File with a source.
     pub fn is_live_remote_file(&self, file_id: &str) -> bool {
-        self.model.sources.live.sources.get(file_id).is_some_and(|s| s.remote)
+        self.model.sources.live.is_live_remote_file(file_id)
     }
 
     /// The Remote Files of a Log Space.
@@ -65,14 +65,7 @@ impl AppView {
 
     /// What the file holds, for tooltips and the buttons.
     pub fn hold_info(&self, file_id: &str) -> Option<HoldInfo> {
-        // A local file is read whole from disk: it holds no Live Window.
-        if !self.is_live_remote_file(file_id) {
-            return None;
-        }
-        // Read through its Remote Cache.
-        let cached = self.model.sources.live.cached.get(file_id)?;
-        let command = self.model.sources.live.sources.get(file_id).is_some_and(|s| s.command);
-        Some(HoldInfo { lines: cached.len(), command })
+        log_core::ui_model::ports::SourcesPort::hold_info(&self.model, file_id)
     }
 
     // ── Clear ───────────────────────────────────────────────────────────────
