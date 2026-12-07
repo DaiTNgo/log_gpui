@@ -1,0 +1,2203 @@
+✓ built the Rust crate nsh-app-nsh-grid-rust (190ms)
+✓ built the headless runner of nsh-app-nsh-grid-rust (1m 15s, 10 warnings: -v shows them)
+perf commit: 0 ops, 1380µs (list js 68µs), 108 mount items, 21 nodes
+perf first frame: eval 0µs, total 1723µs
+perf event Window on view 7
+perf commit: 0 ops, 38µs (list js 1µs), 5 mount items, 21 nodes
+perf turn: 58µs (timers and tasks 15µs)
+perf event Window on view 7
+perf commit: 0 ops, 31µs (list js 6µs), 15 mount items, 21 nodes
+perf turn: 34µs (timers and tasks 0µs)
+perf commit: 0 ops, 43µs (list js 0µs), 1 mount items, 21 nodes
+perf turn: 77µs (timers and tasks 25µs)
+perf commit: 0 ops, 31µs (list js 0µs), 1 mount items, 21 nodes
+perf turn: 68µs (timers and tasks 27µs)
+perf commit: 0 ops, 46µs (list js 0µs), 1 mount items, 21 nodes
+perf turn: 79µs (timers and tasks 24µs)
+perf commit: 0 ops, 35µs (list js 0µs), 1 mount items, 21 nodes
+perf turn: 76µs (timers and tasks 28µs)
+perf commit: 0 ops, 32µs (list js 0µs), 1 mount items, 21 nodes
+perf turn: 69µs (timers and tasks 28µs)
+perf commit: 0 ops, 25µs (list js 0µs), 1 mount items, 21 nodes
+perf turn: 57µs (timers and tasks 24µs)
+perf commit: 0 ops, 35594µs (list js 0µs), 647 mount items, 873 nodes
+perf turn: 35665µs (timers and tasks 57µs)
+perf commit: 0 ops, 88µs (list js 0µs), 2 mount items, 873 nodes
+perf turn: 375µs (timers and tasks 272µs)
+MARK warmup
+perf event Press on view 19
+perf commit: 0 ops, 83µs (list js 0µs), 1 mount items, 873 nodes
+perf turn: 96µs (timers and tasks 1µs)
+perf event Press on view 19
+perf commit: 0 ops, 2179µs (list js 0µs), 85 mount items, 832 nodes
+perf turn: 2192µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 1805µs (list js 0µs), 99 mount items, 830 nodes
+perf turn: 1820µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 1917µs (list js 0µs), 89 mount items, 839 nodes
+perf turn: 1928µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 1134µs (list js 0µs), 85 mount items, 879 nodes
+perf turn: 1140µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 1248µs (list js 0µs), 86 mount items, 887 nodes
+perf turn: 1257µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 1105µs (list js 0µs), 89 mount items, 922 nodes
+perf turn: 1112µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 842µs (list js 0µs), 87 mount items, 913 nodes
+perf turn: 847µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 808µs (list js 0µs), 85 mount items, 917 nodes
+perf turn: 815µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 839µs (list js 0µs), 85 mount items, 932 nodes
+perf turn: 843µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 816µs (list js 0µs), 86 mount items, 927 nodes
+perf turn: 823µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 915µs (list js 0µs), 87 mount items, 911 nodes
+perf turn: 920µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 814µs (list js 0µs), 90 mount items, 901 nodes
+perf turn: 818µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 736µs (list js 0µs), 85 mount items, 898 nodes
+perf turn: 746µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 887µs (list js 0µs), 84 mount items, 901 nodes
+perf turn: 893µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 756µs (list js 0µs), 86 mount items, 846 nodes
+perf turn: 760µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 651µs (list js 0µs), 83 mount items, 863 nodes
+perf turn: 657µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 773µs (list js 0µs), 92 mount items, 866 nodes
+perf turn: 778µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 650µs (list js 0µs), 84 mount items, 914 nodes
+perf turn: 653µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 662µs (list js 0µs), 84 mount items, 924 nodes
+perf turn: 665µs (timers and tasks 0µs)
+WALL warmup [1.508,2.959,2.735,2.702,1.738,1.852,1.669,1.345,1.346,1.331,1.33,1.37,1.292,1.181,1.328,1.202,1.085,1.215,1.075,1.091]
+MARK pagedown
+perf event Press on view 19
+perf commit: 0 ops, 630µs (list js 0µs), 86 mount items, 900 nodes
+perf turn: 633µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 697µs (list js 0µs), 89 mount items, 878 nodes
+perf turn: 701µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 695µs (list js 0µs), 85 mount items, 874 nodes
+perf turn: 699µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 603µs (list js 0µs), 84 mount items, 852 nodes
+perf turn: 609µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 650µs (list js 0µs), 84 mount items, 880 nodes
+perf turn: 654µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 611µs (list js 0µs), 85 mount items, 898 nodes
+perf turn: 615µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 622µs (list js 0µs), 90 mount items, 939 nodes
+perf turn: 625µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 546µs (list js 0µs), 85 mount items, 900 nodes
+perf turn: 550µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 547µs (list js 0µs), 84 mount items, 848 nodes
+perf turn: 550µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 588µs (list js 0µs), 85 mount items, 845 nodes
+perf turn: 591µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 657µs (list js 0µs), 85 mount items, 901 nodes
+perf turn: 660µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 648µs (list js 0µs), 89 mount items, 917 nodes
+perf turn: 651µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 566µs (list js 0µs), 84 mount items, 908 nodes
+perf turn: 572µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 582µs (list js 0µs), 85 mount items, 879 nodes
+perf turn: 588µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 485µs (list js 0µs), 83 mount items, 863 nodes
+perf turn: 488µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 510µs (list js 0µs), 85 mount items, 844 nodes
+perf turn: 516µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 589µs (list js 0µs), 89 mount items, 873 nodes
+perf turn: 592µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 580µs (list js 0µs), 83 mount items, 920 nodes
+perf turn: 583µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 547µs (list js 0µs), 84 mount items, 953 nodes
+perf turn: 550µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 513µs (list js 0µs), 86 mount items, 932 nodes
+perf turn: 515µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 538µs (list js 0µs), 84 mount items, 916 nodes
+perf turn: 540µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 563µs (list js 0µs), 90 mount items, 889 nodes
+perf turn: 565µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 530µs (list js 0µs), 84 mount items, 877 nodes
+perf turn: 533µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 471µs (list js 0µs), 85 mount items, 848 nodes
+perf turn: 476µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 488µs (list js 0µs), 85 mount items, 865 nodes
+perf turn: 493µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 539µs (list js 0µs), 88 mount items, 887 nodes
+perf turn: 542µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 526µs (list js 0µs), 84 mount items, 918 nodes
+perf turn: 531µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 525µs (list js 0µs), 84 mount items, 933 nodes
+perf turn: 531µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 490µs (list js 0µs), 83 mount items, 918 nodes
+perf turn: 493µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 528µs (list js 0µs), 85 mount items, 935 nodes
+perf turn: 534µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 570µs (list js 0µs), 89 mount items, 934 nodes
+perf turn: 576µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 535µs (list js 0µs), 85 mount items, 954 nodes
+perf turn: 541µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 458µs (list js 0µs), 85 mount items, 927 nodes
+perf turn: 462µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 437µs (list js 0µs), 86 mount items, 874 nodes
+perf turn: 439µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 456µs (list js 0µs), 84 mount items, 846 nodes
+perf turn: 462µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 502µs (list js 0µs), 88 mount items, 846 nodes
+perf turn: 507µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 484µs (list js 0µs), 85 mount items, 894 nodes
+perf turn: 487µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 482µs (list js 0µs), 84 mount items, 903 nodes
+perf turn: 484µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 484µs (list js 0µs), 85 mount items, 893 nodes
+perf turn: 487µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 501µs (list js 0µs), 85 mount items, 909 nodes
+perf turn: 506µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 541µs (list js 0µs), 90 mount items, 911 nodes
+perf turn: 547µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 428µs (list js 0µs), 84 mount items, 894 nodes
+perf turn: 433µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 429µs (list js 0µs), 85 mount items, 881 nodes
+perf turn: 435µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 443µs (list js 0µs), 86 mount items, 870 nodes
+perf turn: 449µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 476µs (list js 0µs), 85 mount items, 904 nodes
+perf turn: 479µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 499µs (list js 0µs), 89 mount items, 902 nodes
+perf turn: 504µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 491µs (list js 0µs), 85 mount items, 924 nodes
+perf turn: 493µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 462µs (list js 0µs), 83 mount items, 889 nodes
+perf turn: 464µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 479µs (list js 0µs), 86 mount items, 892 nodes
+perf turn: 482µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 515µs (list js 0µs), 90 mount items, 848 nodes
+perf turn: 518µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 446µs (list js 0µs), 85 mount items, 875 nodes
+perf turn: 448µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 449µs (list js 0µs), 85 mount items, 894 nodes
+perf turn: 455µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 447µs (list js 0µs), 86 mount items, 922 nodes
+perf turn: 449µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 455µs (list js 0µs), 85 mount items, 911 nodes
+perf turn: 457µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 480µs (list js 0µs), 90 mount items, 905 nodes
+perf turn: 485µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 439µs (list js 0µs), 84 mount items, 888 nodes
+perf turn: 445µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 457µs (list js 0µs), 85 mount items, 902 nodes
+perf turn: 460µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 468µs (list js 0µs), 85 mount items, 899 nodes
+perf turn: 470µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 465µs (list js 0µs), 85 mount items, 900 nodes
+perf turn: 470µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 450µs (list js 0µs), 90 mount items, 894 nodes
+perf turn: 453µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 428µs (list js 0µs), 85 mount items, 898 nodes
+perf turn: 430µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 425µs (list js 0µs), 84 mount items, 911 nodes
+perf turn: 430µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 423µs (list js 0µs), 86 mount items, 899 nodes
+perf turn: 426µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 391µs (list js 0µs), 84 mount items, 864 nodes
+perf turn: 393µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 467µs (list js 0µs), 90 mount items, 861 nodes
+perf turn: 472µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 432µs (list js 0µs), 85 mount items, 863 nodes
+perf turn: 435µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 434µs (list js 0µs), 85 mount items, 878 nodes
+perf turn: 436µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 469µs (list js 0µs), 86 mount items, 886 nodes
+perf turn: 472µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 393µs (list js 0µs), 85 mount items, 901 nodes
+perf turn: 396µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 401µs (list js 0µs), 89 mount items, 875 nodes
+perf turn: 403µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 404µs (list js 0µs), 84 mount items, 858 nodes
+perf turn: 409µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 420µs (list js 0µs), 84 mount items, 871 nodes
+perf turn: 423µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 426µs (list js 0µs), 86 mount items, 894 nodes
+perf turn: 428µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 453µs (list js 0µs), 89 mount items, 901 nodes
+perf turn: 459µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 405µs (list js 0µs), 85 mount items, 846 nodes
+perf turn: 407µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 444µs (list js 0µs), 84 mount items, 865 nodes
+perf turn: 446µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 438µs (list js 0µs), 86 mount items, 865 nodes
+perf turn: 444µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 396µs (list js 0µs), 83 mount items, 881 nodes
+perf turn: 399µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 420µs (list js 0µs), 90 mount items, 887 nodes
+perf turn: 425µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 414µs (list js 0µs), 84 mount items, 890 nodes
+perf turn: 419µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 405µs (list js 0µs), 84 mount items, 878 nodes
+perf turn: 407µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 401µs (list js 0µs), 86 mount items, 869 nodes
+perf turn: 403µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 422µs (list js 0µs), 84 mount items, 871 nodes
+perf turn: 427µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 492µs (list js 0µs), 90 mount items, 900 nodes
+perf turn: 495µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 439µs (list js 0µs), 85 mount items, 923 nodes
+perf turn: 444µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 459µs (list js 0µs), 85 mount items, 931 nodes
+perf turn: 462µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 388µs (list js 0µs), 86 mount items, 913 nodes
+perf turn: 390µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 392µs (list js 0µs), 85 mount items, 899 nodes
+perf turn: 394µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 427µs (list js 0µs), 88 mount items, 872 nodes
+perf turn: 429µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 414µs (list js 0µs), 85 mount items, 880 nodes
+perf turn: 416µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 413µs (list js 0µs), 85 mount items, 878 nodes
+perf turn: 415µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 415µs (list js 0µs), 86 mount items, 884 nodes
+perf turn: 418µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 437µs (list js 0µs), 84 mount items, 882 nodes
+perf turn: 439µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 480µs (list js 0µs), 89 mount items, 900 nodes
+perf turn: 485µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 458µs (list js 0µs), 85 mount items, 913 nodes
+perf turn: 463µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 414µs (list js 0µs), 83 mount items, 912 nodes
+perf turn: 417µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 383µs (list js 0µs), 86 mount items, 886 nodes
+perf turn: 385µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 404µs (list js 0µs), 90 mount items, 860 nodes
+perf turn: 406µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 407µs (list js 0µs), 85 mount items, 854 nodes
+perf turn: 410µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 414µs (list js 0µs), 85 mount items, 870 nodes
+perf turn: 416µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 441µs (list js 0µs), 84 mount items, 885 nodes
+perf turn: 446µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 430µs (list js 0µs), 84 mount items, 892 nodes
+perf turn: 432µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 477µs (list js 0µs), 89 mount items, 913 nodes
+perf turn: 482µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 443µs (list js 0µs), 85 mount items, 890 nodes
+perf turn: 448µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 395µs (list js 0µs), 85 mount items, 886 nodes
+perf turn: 397µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 396µs (list js 0µs), 85 mount items, 871 nodes
+perf turn: 397µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 418µs (list js 0µs), 83 mount items, 893 nodes
+perf turn: 424µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 447µs (list js 0µs), 89 mount items, 894 nodes
+perf turn: 449µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 430µs (list js 0µs), 83 mount items, 905 nodes
+perf turn: 432µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 417µs (list js 0µs), 83 mount items, 901 nodes
+perf turn: 420µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 428µs (list js 0µs), 86 mount items, 885 nodes
+perf turn: 430µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 445µs (list js 0µs), 85 mount items, 887 nodes
+perf turn: 447µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 479µs (list js 0µs), 89 mount items, 889 nodes
+perf turn: 484µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 363µs (list js 0µs), 85 mount items, 855 nodes
+perf turn: 365µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 401µs (list js 0µs), 84 mount items, 873 nodes
+perf turn: 405µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 399µs (list js 0µs), 84 mount items, 854 nodes
+perf turn: 405µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 410µs (list js 0µs), 85 mount items, 893 nodes
+perf turn: 411µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 418µs (list js 0µs), 89 mount items, 851 nodes
+perf turn: 423µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 535µs (list js 0µs), 87 mount items, 849 nodes
+perf turn: 540µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 456µs (list js 0µs), 85 mount items, 880 nodes
+perf turn: 459µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 441µs (list js 0µs), 84 mount items, 909 nodes
+perf turn: 444µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 489µs (list js 0µs), 91 mount items, 927 nodes
+perf turn: 491µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 394µs (list js 0µs), 84 mount items, 909 nodes
+perf turn: 399µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 400µs (list js 0µs), 84 mount items, 909 nodes
+perf turn: 402µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 409µs (list js 0µs), 85 mount items, 905 nodes
+perf turn: 411µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 436µs (list js 0µs), 85 mount items, 917 nodes
+perf turn: 439µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 434µs (list js 0µs), 88 mount items, 909 nodes
+perf turn: 437µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 460µs (list js 0µs), 84 mount items, 920 nodes
+perf turn: 463µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 445µs (list js 0µs), 85 mount items, 914 nodes
+perf turn: 450µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 431µs (list js 0µs), 85 mount items, 908 nodes
+perf turn: 433µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 446µs (list js 0µs), 85 mount items, 881 nodes
+perf turn: 449µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 427µs (list js 0µs), 90 mount items, 884 nodes
+perf turn: 432µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 427µs (list js 0µs), 84 mount items, 918 nodes
+perf turn: 432µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 427µs (list js 0µs), 86 mount items, 900 nodes
+perf turn: 429µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 404µs (list js 0µs), 85 mount items, 889 nodes
+perf turn: 406µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 415µs (list js 0µs), 84 mount items, 873 nodes
+perf turn: 418µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 475µs (list js 0µs), 88 mount items, 907 nodes
+perf turn: 476µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 440µs (list js 0µs), 85 mount items, 927 nodes
+perf turn: 442µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 430µs (list js 0µs), 85 mount items, 918 nodes
+perf turn: 432µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 459µs (list js 0µs), 86 mount items, 925 nodes
+perf turn: 461µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 414µs (list js 0µs), 84 mount items, 921 nodes
+perf turn: 416µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 421µs (list js 0µs), 89 mount items, 909 nodes
+perf turn: 427µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 407µs (list js 0µs), 85 mount items, 905 nodes
+perf turn: 409µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 399µs (list js 0µs), 85 mount items, 862 nodes
+perf turn: 404µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 436µs (list js 0µs), 85 mount items, 896 nodes
+perf turn: 438µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 462µs (list js 0µs), 88 mount items, 897 nodes
+perf turn: 467µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 435µs (list js 0µs), 85 mount items, 911 nodes
+perf turn: 437µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 441µs (list js 0µs), 84 mount items, 898 nodes
+perf turn: 443µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 451µs (list js 0µs), 86 mount items, 890 nodes
+perf turn: 454µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 406µs (list js 0µs), 83 mount items, 890 nodes
+perf turn: 408µs (timers and tasks 0µs)
+WALL pagedown [1.025,1.093,1.077,0.974,1.005,0.971,0.964,0.9,0.904,0.915,0.988,1.011,0.871,0.93,0.796,0.826,0.898,0.913,0.848,0.822,0.848,0.87,0.835,0.776,0.786,0.857,0.869,0.847,0.771,0.805,0.856,0.824,0.753,0.741,0.739,0.776,0.769,0.758,0.748,0.765,0.819,0.699,0.71,0.713,0.747,0.767,0.764,0.739,0.749,0.798,0.713,0.735,0.711,0.72,0.757,0.699,0.718,0.752,0.722,0.706,0.685,0.682,0.671,0.634,0.725,0.683,0.678,0.726,0.638,0.641,0.662,0.669,0.664,0.719,0.651,0.693,0.692,0.641,0.671,0.659,0.655,0.639,0.69,0.737,0.678,0.693,0.648,0.631,0.671,0.669,0.647,0.673,0.709,0.729,0.721,0.651,0.623,0.644,0.655,0.651,0.695,0.672,0.725,0.683,0.658,0.652,0.673,0.696,0.673,0.67,0.687,0.691,0.736,0.618,0.639,0.654,0.646,0.662,0.785,0.701,0.693,0.746,0.641,0.64,0.644,0.69,0.69,0.715,0.705,0.681,0.69,0.682,0.681,0.691,0.662,0.653,0.72,0.691,0.672,0.703,0.67,0.667,0.656,0.651,0.683,0.734,0.684,0.688,0.688,0.659]
+MARK jump
+perf event Press on view 25
+perf commit: 0 ops, 1335µs (list js 0µs), 263 mount items, 904 nodes
+perf turn: 1340µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1342µs (list js 0µs), 261 mount items, 901 nodes
+perf turn: 1345µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1328µs (list js 0µs), 263 mount items, 899 nodes
+perf turn: 1330µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1294µs (list js 0µs), 261 mount items, 941 nodes
+perf turn: 1297µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1211µs (list js 0µs), 264 mount items, 884 nodes
+perf turn: 1214µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1271µs (list js 0µs), 261 mount items, 878 nodes
+perf turn: 1276µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1298µs (list js 0µs), 263 mount items, 865 nodes
+perf turn: 1303µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1275µs (list js 0µs), 259 mount items, 832 nodes
+perf turn: 1280µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1327µs (list js 0µs), 264 mount items, 885 nodes
+perf turn: 1330µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1249µs (list js 0µs), 264 mount items, 870 nodes
+perf turn: 1251µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1287µs (list js 0µs), 262 mount items, 890 nodes
+perf turn: 1292µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1309µs (list js 0µs), 263 mount items, 931 nodes
+perf turn: 1314µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1240µs (list js 0µs), 260 mount items, 826 nodes
+perf turn: 1243µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1316µs (list js 0µs), 262 mount items, 865 nodes
+perf turn: 1318µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1308µs (list js 0µs), 258 mount items, 935 nodes
+perf turn: 1313µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1345µs (list js 0µs), 265 mount items, 874 nodes
+perf turn: 1347µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1209µs (list js 0µs), 266 mount items, 854 nodes
+perf turn: 1212µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1292µs (list js 0µs), 263 mount items, 890 nodes
+perf turn: 1294µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1323µs (list js 0µs), 263 mount items, 877 nodes
+perf turn: 1326µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1360µs (list js 0µs), 265 mount items, 834 nodes
+perf turn: 1362µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1267µs (list js 0µs), 267 mount items, 882 nodes
+perf turn: 1272µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1371µs (list js 0µs), 265 mount items, 908 nodes
+perf turn: 1373µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1293µs (list js 0µs), 264 mount items, 902 nodes
+perf turn: 1298µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1309µs (list js 0µs), 264 mount items, 908 nodes
+perf turn: 1311µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1470µs (list js 0µs), 264 mount items, 886 nodes
+perf turn: 1475µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1315µs (list js 0µs), 261 mount items, 911 nodes
+perf turn: 1320µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1369µs (list js 0µs), 265 mount items, 909 nodes
+perf turn: 1374µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1254µs (list js 0µs), 262 mount items, 881 nodes
+perf turn: 1257µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1292µs (list js 0µs), 263 mount items, 870 nodes
+perf turn: 1294µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1336µs (list js 0µs), 262 mount items, 916 nodes
+perf turn: 1338µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1272µs (list js 0µs), 263 mount items, 891 nodes
+perf turn: 1277µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1333µs (list js 0µs), 263 mount items, 935 nodes
+perf turn: 1335µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1306µs (list js 0µs), 258 mount items, 897 nodes
+perf turn: 1311µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1311µs (list js 0µs), 265 mount items, 900 nodes
+perf turn: 1316µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1264µs (list js 0µs), 263 mount items, 917 nodes
+perf turn: 1269µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1213µs (list js 0µs), 263 mount items, 887 nodes
+perf turn: 1218µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1275µs (list js 0µs), 264 mount items, 904 nodes
+perf turn: 1281µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1324µs (list js 0µs), 263 mount items, 924 nodes
+perf turn: 1326µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1323µs (list js 0µs), 263 mount items, 845 nodes
+perf turn: 1325µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1260µs (list js 0µs), 265 mount items, 852 nodes
+perf turn: 1266µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1264µs (list js 0µs), 264 mount items, 900 nodes
+perf turn: 1269µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1241µs (list js 0µs), 262 mount items, 876 nodes
+perf turn: 1246µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1450µs (list js 0µs), 265 mount items, 942 nodes
+perf turn: 1452µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1327µs (list js 0µs), 266 mount items, 886 nodes
+perf turn: 1329µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1285µs (list js 0µs), 264 mount items, 865 nodes
+perf turn: 1287µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1233µs (list js 0µs), 264 mount items, 876 nodes
+perf turn: 1234µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1231µs (list js 0µs), 262 mount items, 903 nodes
+perf turn: 1233µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1245µs (list js 0µs), 261 mount items, 889 nodes
+perf turn: 1247µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1284µs (list js 0µs), 262 mount items, 871 nodes
+perf turn: 1287µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1312µs (list js 0µs), 262 mount items, 859 nodes
+perf turn: 1315µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1274µs (list js 0µs), 261 mount items, 867 nodes
+perf turn: 1279µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1206µs (list js 0µs), 262 mount items, 876 nodes
+perf turn: 1212µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1246µs (list js 0µs), 260 mount items, 911 nodes
+perf turn: 1252µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1262µs (list js 0µs), 265 mount items, 861 nodes
+perf turn: 1267µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1271µs (list js 0µs), 264 mount items, 844 nodes
+perf turn: 1276µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1341µs (list js 0µs), 263 mount items, 911 nodes
+perf turn: 1343µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1215µs (list js 0µs), 264 mount items, 846 nodes
+perf turn: 1220µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1294µs (list js 0µs), 265 mount items, 840 nodes
+perf turn: 1296µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1299µs (list js 0µs), 267 mount items, 927 nodes
+perf turn: 1302µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1339µs (list js 0µs), 261 mount items, 916 nodes
+perf turn: 1341µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1249µs (list js 0µs), 262 mount items, 911 nodes
+perf turn: 1254µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1266µs (list js 0µs), 265 mount items, 885 nodes
+perf turn: 1271µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1248µs (list js 0µs), 264 mount items, 826 nodes
+perf turn: 1253µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1393µs (list js 0µs), 264 mount items, 940 nodes
+perf turn: 1399µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1279µs (list js 0µs), 265 mount items, 874 nodes
+perf turn: 1285µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1348µs (list js 0µs), 266 mount items, 866 nodes
+perf turn: 1353µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1250µs (list js 0µs), 265 mount items, 900 nodes
+perf turn: 1255µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1323µs (list js 0µs), 264 mount items, 926 nodes
+perf turn: 1325µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1308µs (list js 0µs), 265 mount items, 874 nodes
+perf turn: 1313µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1294µs (list js 0µs), 261 mount items, 862 nodes
+perf turn: 1300µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1298µs (list js 0µs), 263 mount items, 925 nodes
+perf turn: 1304µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1204µs (list js 0µs), 264 mount items, 862 nodes
+perf turn: 1209µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1312µs (list js 0µs), 263 mount items, 949 nodes
+perf turn: 1314µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1278µs (list js 0µs), 265 mount items, 891 nodes
+perf turn: 1280µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1296µs (list js 0µs), 263 mount items, 878 nodes
+perf turn: 1298µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1299µs (list js 0µs), 261 mount items, 910 nodes
+perf turn: 1301µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1238µs (list js 0µs), 261 mount items, 929 nodes
+perf turn: 1240µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 2241µs (list js 0µs), 263 mount items, 834 nodes
+perf turn: 2251µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1564µs (list js 0µs), 263 mount items, 867 nodes
+perf turn: 1572µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1654µs (list js 0µs), 262 mount items, 874 nodes
+perf turn: 1657µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1402µs (list js 0µs), 264 mount items, 870 nodes
+perf turn: 1408µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1340µs (list js 0µs), 263 mount items, 901 nodes
+perf turn: 1345µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1310µs (list js 0µs), 261 mount items, 943 nodes
+perf turn: 1312µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1308µs (list js 0µs), 265 mount items, 919 nodes
+perf turn: 1311µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1313µs (list js 0µs), 264 mount items, 898 nodes
+perf turn: 1319µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1352µs (list js 0µs), 264 mount items, 879 nodes
+perf turn: 1354µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1317µs (list js 0µs), 263 mount items, 892 nodes
+perf turn: 1320µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1264µs (list js 0µs), 263 mount items, 871 nodes
+perf turn: 1267µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1273µs (list js 0µs), 264 mount items, 887 nodes
+perf turn: 1279µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1307µs (list js 0µs), 263 mount items, 905 nodes
+perf turn: 1312µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1290µs (list js 0µs), 263 mount items, 927 nodes
+perf turn: 1292µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1266µs (list js 0µs), 262 mount items, 886 nodes
+perf turn: 1269µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1307µs (list js 0µs), 261 mount items, 928 nodes
+perf turn: 1309µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1312µs (list js 0µs), 265 mount items, 884 nodes
+perf turn: 1315µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1324µs (list js 0µs), 264 mount items, 880 nodes
+perf turn: 1330µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1255µs (list js 0µs), 264 mount items, 870 nodes
+perf turn: 1257µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1235µs (list js 0µs), 263 mount items, 895 nodes
+perf turn: 1240µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1291µs (list js 0µs), 264 mount items, 920 nodes
+perf turn: 1294µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1303µs (list js 0µs), 263 mount items, 898 nodes
+perf turn: 1308µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1372µs (list js 0µs), 264 mount items, 940 nodes
+perf turn: 1377µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1302µs (list js 0µs), 262 mount items, 891 nodes
+perf turn: 1304µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1243µs (list js 0µs), 263 mount items, 883 nodes
+perf turn: 1248µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1271µs (list js 0µs), 264 mount items, 927 nodes
+perf turn: 1276µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1376µs (list js 0µs), 265 mount items, 895 nodes
+perf turn: 1381µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1298µs (list js 0µs), 267 mount items, 878 nodes
+perf turn: 1301µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1271µs (list js 0µs), 262 mount items, 820 nodes
+perf turn: 1273µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1295µs (list js 0µs), 265 mount items, 909 nodes
+perf turn: 1297µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1235µs (list js 0µs), 263 mount items, 893 nodes
+perf turn: 1238µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1252µs (list js 0µs), 264 mount items, 847 nodes
+perf turn: 1258µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1257µs (list js 0µs), 262 mount items, 839 nodes
+perf turn: 1260µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1318µs (list js 0µs), 263 mount items, 874 nodes
+perf turn: 1321µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1298µs (list js 0µs), 262 mount items, 887 nodes
+perf turn: 1301µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1251µs (list js 0µs), 262 mount items, 915 nodes
+perf turn: 1253µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1251µs (list js 0µs), 261 mount items, 911 nodes
+perf turn: 1259µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1260µs (list js 0µs), 263 mount items, 879 nodes
+perf turn: 1266µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1312µs (list js 0µs), 265 mount items, 889 nodes
+perf turn: 1314µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1330µs (list js 0µs), 262 mount items, 902 nodes
+perf turn: 1332µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1240µs (list js 0µs), 264 mount items, 847 nodes
+perf turn: 1243µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1217µs (list js 0µs), 265 mount items, 861 nodes
+perf turn: 1220µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1259µs (list js 0µs), 264 mount items, 880 nodes
+perf turn: 1264µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1283µs (list js 0µs), 264 mount items, 893 nodes
+perf turn: 1285µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1215µs (list js 0µs), 264 mount items, 870 nodes
+perf turn: 1221µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1202µs (list js 0µs), 264 mount items, 850 nodes
+perf turn: 1205µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1316µs (list js 0µs), 263 mount items, 891 nodes
+perf turn: 1320µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1315µs (list js 0µs), 264 mount items, 870 nodes
+perf turn: 1318µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1260µs (list js 0µs), 261 mount items, 838 nodes
+perf turn: 1263µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1218µs (list js 0µs), 263 mount items, 878 nodes
+perf turn: 1223µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1250µs (list js 0µs), 261 mount items, 901 nodes
+perf turn: 1255µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1257µs (list js 0µs), 264 mount items, 862 nodes
+perf turn: 1262µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1282µs (list js 0µs), 263 mount items, 863 nodes
+perf turn: 1284µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1466µs (list js 0µs), 266 mount items, 868 nodes
+perf turn: 1468µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1274µs (list js 0µs), 266 mount items, 878 nodes
+perf turn: 1279µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1250µs (list js 0µs), 264 mount items, 914 nodes
+perf turn: 1255µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1258µs (list js 0µs), 265 mount items, 883 nodes
+perf turn: 1263µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1271µs (list js 0µs), 263 mount items, 876 nodes
+perf turn: 1277µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1326µs (list js 0µs), 263 mount items, 891 nodes
+perf turn: 1328µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1304µs (list js 0µs), 265 mount items, 854 nodes
+perf turn: 1306µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1259µs (list js 0µs), 262 mount items, 869 nodes
+perf turn: 1270µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1229µs (list js 0µs), 263 mount items, 883 nodes
+perf turn: 1235µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1399µs (list js 0µs), 265 mount items, 896 nodes
+perf turn: 1404µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1299µs (list js 0µs), 266 mount items, 867 nodes
+perf turn: 1302µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1348µs (list js 0µs), 262 mount items, 898 nodes
+perf turn: 1350µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1302µs (list js 0µs), 263 mount items, 921 nodes
+perf turn: 1304µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1219µs (list js 0µs), 262 mount items, 908 nodes
+perf turn: 1221µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1230µs (list js 0µs), 263 mount items, 872 nodes
+perf turn: 1235µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1337µs (list js 0µs), 263 mount items, 908 nodes
+perf turn: 1340µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1346µs (list js 0µs), 262 mount items, 928 nodes
+perf turn: 1351µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1334µs (list js 0µs), 264 mount items, 889 nodes
+perf turn: 1340µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1265µs (list js 0µs), 262 mount items, 893 nodes
+perf turn: 1271µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1228µs (list js 0µs), 265 mount items, 890 nodes
+perf turn: 1233µs (timers and tasks 0µs)
+WALL jump [1.744,1.752,1.718,1.676,1.592,1.671,1.692,1.672,1.726,1.628,1.678,1.727,1.627,1.683,1.71,1.717,1.603,1.677,1.738,1.773,1.668,1.785,1.691,1.7,1.863,1.716,1.761,1.649,1.671,1.72,1.66,1.723,1.692,1.709,1.658,1.614,1.665,1.716,1.717,1.69,1.665,1.627,1.877,1.724,1.687,1.625,1.614,1.643,1.689,1.741,1.677,1.604,1.643,1.648,1.658,1.746,1.628,1.682,1.709,1.733,1.627,1.668,1.647,1.786,1.688,1.734,1.645,1.693,1.685,1.694,1.69,1.589,1.696,1.655,1.677,1.698,1.627,2.931,2.137,2.07,1.802,1.751,1.698,1.714,1.716,1.748,1.711,1.646,1.675,1.695,1.682,1.674,1.678,1.709,1.758,1.649,1.629,1.681,1.697,1.777,1.715,1.636,1.677,1.797,1.669,1.66,1.694,1.606,1.649,1.641,1.708,1.681,1.633,1.66,1.658,1.688,1.739,1.633,1.626,1.629,1.675,1.599,1.612,1.699,1.703,1.63,1.62,1.645,1.651,1.689,1.86,1.656,1.658,1.644,1.667,1.722,1.748,1.684,1.657,1.789,1.685,1.749,1.694,1.601,1.619,1.734,1.759,1.713,1.649,1.636]
+perf event Press on view 31
+perf commit: 0 ops, 720µs (list js 0µs), 220 mount items, 912 nodes
+perf turn: 725µs (timers and tasks 0µs)
+MARK pagedown_terms
+perf event Press on view 19
+perf commit: 0 ops, 570µs (list js 0µs), 90 mount items, 942 nodes
+perf turn: 575µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 487µs (list js 0µs), 84 mount items, 910 nodes
+perf turn: 492µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 526µs (list js 0µs), 84 mount items, 868 nodes
+perf turn: 528µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 581µs (list js 0µs), 91 mount items, 866 nodes
+perf turn: 583µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 549µs (list js 0µs), 84 mount items, 917 nodes
+perf turn: 554µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 474µs (list js 0µs), 85 mount items, 917 nodes
+perf turn: 479µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 530µs (list js 0µs), 90 mount items, 931 nodes
+perf turn: 532µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 483µs (list js 0µs), 83 mount items, 922 nodes
+perf turn: 485µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 526µs (list js 0µs), 85 mount items, 948 nodes
+perf turn: 528µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 530µs (list js 0µs), 91 mount items, 928 nodes
+perf turn: 532µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 511µs (list js 0µs), 84 mount items, 919 nodes
+perf turn: 516µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 488µs (list js 0µs), 85 mount items, 880 nodes
+perf turn: 493µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 605µs (list js 0µs), 91 mount items, 911 nodes
+perf turn: 610µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 519µs (list js 0µs), 84 mount items, 882 nodes
+perf turn: 524µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 502µs (list js 0µs), 85 mount items, 897 nodes
+perf turn: 508µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 523µs (list js 0µs), 90 mount items, 896 nodes
+perf turn: 526µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 494µs (list js 0µs), 85 mount items, 906 nodes
+perf turn: 496µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 535µs (list js 0µs), 85 mount items, 945 nodes
+perf turn: 540µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 533µs (list js 0µs), 90 mount items, 914 nodes
+perf turn: 535µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 532µs (list js 0µs), 84 mount items, 944 nodes
+perf turn: 535µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 538µs (list js 0µs), 85 mount items, 938 nodes
+perf turn: 540µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 554µs (list js 0µs), 91 mount items, 929 nodes
+perf turn: 556µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 549µs (list js 0µs), 85 mount items, 928 nodes
+perf turn: 554µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 494µs (list js 0µs), 84 mount items, 909 nodes
+perf turn: 499µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 530µs (list js 0µs), 87 mount items, 943 nodes
+perf turn: 535µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 477µs (list js 0µs), 84 mount items, 919 nodes
+perf turn: 479µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 488µs (list js 0µs), 84 mount items, 910 nodes
+perf turn: 494µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 552µs (list js 0µs), 91 mount items, 921 nodes
+perf turn: 554µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 548µs (list js 0µs), 85 mount items, 956 nodes
+perf turn: 551µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 525µs (list js 0µs), 85 mount items, 974 nodes
+perf turn: 530µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 551µs (list js 0µs), 91 mount items, 940 nodes
+perf turn: 556µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 542µs (list js 0µs), 81 mount items, 926 nodes
+perf turn: 547µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 487µs (list js 0µs), 83 mount items, 930 nodes
+perf turn: 489µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 511µs (list js 0µs), 91 mount items, 931 nodes
+perf turn: 513µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 491µs (list js 0µs), 84 mount items, 922 nodes
+perf turn: 493µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 515µs (list js 0µs), 83 mount items, 950 nodes
+perf turn: 517µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 548µs (list js 0µs), 91 mount items, 961 nodes
+perf turn: 551µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 510µs (list js 0µs), 85 mount items, 960 nodes
+perf turn: 515µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 531µs (list js 0µs), 84 mount items, 934 nodes
+perf turn: 537µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 580µs (list js 0µs), 91 mount items, 956 nodes
+perf turn: 582µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 523µs (list js 0µs), 84 mount items, 944 nodes
+perf turn: 525µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 482µs (list js 0µs), 85 mount items, 943 nodes
+perf turn: 484µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 548µs (list js 0µs), 91 mount items, 962 nodes
+perf turn: 550µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 513µs (list js 0µs), 83 mount items, 991 nodes
+perf turn: 515µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 506µs (list js 0µs), 85 mount items, 984 nodes
+perf turn: 508µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 554µs (list js 0µs), 91 mount items, 962 nodes
+perf turn: 556µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 511µs (list js 0µs), 85 mount items, 936 nodes
+perf turn: 516µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 496µs (list js 0µs), 82 mount items, 898 nodes
+perf turn: 499µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 560µs (list js 0µs), 90 mount items, 880 nodes
+perf turn: 566µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 529µs (list js 0µs), 85 mount items, 886 nodes
+perf turn: 532µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 469µs (list js 0µs), 84 mount items, 899 nodes
+perf turn: 471µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 528µs (list js 0µs), 91 mount items, 921 nodes
+perf turn: 533µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 514µs (list js 0µs), 84 mount items, 935 nodes
+perf turn: 519µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 511µs (list js 0µs), 84 mount items, 966 nodes
+perf turn: 516µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 542µs (list js 0µs), 91 mount items, 932 nodes
+perf turn: 544µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 536µs (list js 0µs), 84 mount items, 964 nodes
+perf turn: 539µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 527µs (list js 0µs), 85 mount items, 966 nodes
+perf turn: 532µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 645µs (list js 0µs), 93 mount items, 969 nodes
+perf turn: 647µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 507µs (list js 0µs), 84 mount items, 910 nodes
+perf turn: 510µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 468µs (list js 0µs), 85 mount items, 882 nodes
+perf turn: 471µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 505µs (list js 0µs), 91 mount items, 888 nodes
+perf turn: 507µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 496µs (list js 0µs), 85 mount items, 892 nodes
+perf turn: 498µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 495µs (list js 0µs), 84 mount items, 901 nodes
+perf turn: 497µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 537µs (list js 0µs), 89 mount items, 903 nodes
+perf turn: 542µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 509µs (list js 0µs), 84 mount items, 895 nodes
+perf turn: 511µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 490µs (list js 0µs), 85 mount items, 873 nodes
+perf turn: 493µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 573µs (list js 0µs), 90 mount items, 893 nodes
+perf turn: 579µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 545µs (list js 0µs), 85 mount items, 918 nodes
+perf turn: 550µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 456µs (list js 0µs), 85 mount items, 922 nodes
+perf turn: 458µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 533µs (list js 0µs), 91 mount items, 922 nodes
+perf turn: 538µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 519µs (list js 0µs), 84 mount items, 897 nodes
+perf turn: 522µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 471µs (list js 0µs), 85 mount items, 896 nodes
+perf turn: 473µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 541µs (list js 0µs), 88 mount items, 890 nodes
+perf turn: 546µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 520µs (list js 0µs), 84 mount items, 903 nodes
+perf turn: 522µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 529µs (list js 0µs), 84 mount items, 914 nodes
+perf turn: 531µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 583µs (list js 0µs), 89 mount items, 934 nodes
+perf turn: 586µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 527µs (list js 0µs), 85 mount items, 909 nodes
+perf turn: 530µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 479µs (list js 0µs), 84 mount items, 913 nodes
+perf turn: 484µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 524µs (list js 0µs), 89 mount items, 876 nodes
+perf turn: 530µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 483µs (list js 0µs), 85 mount items, 879 nodes
+perf turn: 485µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 515µs (list js 0µs), 84 mount items, 890 nodes
+perf turn: 518µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 550µs (list js 0µs), 90 mount items, 908 nodes
+perf turn: 552µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 555µs (list js 0µs), 85 mount items, 964 nodes
+perf turn: 561µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 555µs (list js 0µs), 84 mount items, 973 nodes
+perf turn: 558µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 547µs (list js 0µs), 89 mount items, 952 nodes
+perf turn: 549µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 672µs (list js 0µs), 87 mount items, 909 nodes
+perf turn: 674µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 466µs (list js 0µs), 85 mount items, 884 nodes
+perf turn: 468µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 539µs (list js 0µs), 91 mount items, 920 nodes
+perf turn: 541µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 477µs (list js 0µs), 87 mount items, 876 nodes
+perf turn: 480µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 509µs (list js 0µs), 84 mount items, 897 nodes
+perf turn: 511µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 531µs (list js 0µs), 89 mount items, 894 nodes
+perf turn: 537µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 522µs (list js 0µs), 84 mount items, 908 nodes
+perf turn: 527µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 548µs (list js 0µs), 85 mount items, 923 nodes
+perf turn: 550µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 576µs (list js 0µs), 91 mount items, 912 nodes
+perf turn: 582µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 525µs (list js 0µs), 85 mount items, 940 nodes
+perf turn: 527µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 470µs (list js 0µs), 85 mount items, 913 nodes
+perf turn: 476µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 600µs (list js 0µs), 90 mount items, 938 nodes
+perf turn: 605µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 494µs (list js 0µs), 85 mount items, 889 nodes
+perf turn: 496µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 510µs (list js 0µs), 85 mount items, 911 nodes
+perf turn: 512µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 532µs (list js 0µs), 91 mount items, 905 nodes
+perf turn: 535µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 516µs (list js 0µs), 85 mount items, 918 nodes
+perf turn: 519µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 532µs (list js 0µs), 85 mount items, 912 nodes
+perf turn: 534µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 548µs (list js 0µs), 90 mount items, 904 nodes
+perf turn: 550µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 499µs (list js 0µs), 84 mount items, 907 nodes
+perf turn: 501µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 482µs (list js 0µs), 84 mount items, 876 nodes
+perf turn: 485µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 528µs (list js 0µs), 91 mount items, 902 nodes
+perf turn: 530µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 492µs (list js 0µs), 85 mount items, 884 nodes
+perf turn: 495µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 487µs (list js 0µs), 83 mount items, 880 nodes
+perf turn: 489µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 525µs (list js 0µs), 91 mount items, 871 nodes
+perf turn: 530µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 562µs (list js 0µs), 83 mount items, 932 nodes
+perf turn: 565µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 494µs (list js 0µs), 83 mount items, 927 nodes
+perf turn: 496µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 582µs (list js 0µs), 90 mount items, 933 nodes
+perf turn: 584µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 495µs (list js 0µs), 84 mount items, 878 nodes
+perf turn: 501µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 483µs (list js 0µs), 84 mount items, 893 nodes
+perf turn: 488µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 522µs (list js 0µs), 90 mount items, 898 nodes
+perf turn: 524µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 519µs (list js 0µs), 85 mount items, 923 nodes
+perf turn: 521µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 509µs (list js 0µs), 84 mount items, 932 nodes
+perf turn: 512µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 542µs (list js 0µs), 91 mount items, 927 nodes
+perf turn: 545µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 639µs (list js 0µs), 86 mount items, 886 nodes
+perf turn: 644µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 572µs (list js 0µs), 84 mount items, 899 nodes
+perf turn: 575µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 557µs (list js 0µs), 91 mount items, 880 nodes
+perf turn: 560µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 521µs (list js 0µs), 87 mount items, 917 nodes
+perf turn: 526µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 490µs (list js 0µs), 85 mount items, 906 nodes
+perf turn: 495µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 546µs (list js 0µs), 91 mount items, 946 nodes
+perf turn: 548µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 509µs (list js 0µs), 84 mount items, 952 nodes
+perf turn: 514µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 497µs (list js 0µs), 84 mount items, 933 nodes
+perf turn: 502µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 576µs (list js 0µs), 90 mount items, 936 nodes
+perf turn: 578µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 530µs (list js 0µs), 84 mount items, 938 nodes
+perf turn: 533µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 550µs (list js 0µs), 84 mount items, 960 nodes
+perf turn: 556µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 555µs (list js 0µs), 91 mount items, 914 nodes
+perf turn: 556µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 515µs (list js 0µs), 84 mount items, 940 nodes
+perf turn: 517µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 496µs (list js 0µs), 85 mount items, 922 nodes
+perf turn: 502µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 565µs (list js 0µs), 90 mount items, 974 nodes
+perf turn: 567µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 510µs (list js 0µs), 83 mount items, 954 nodes
+perf turn: 515µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 519µs (list js 0µs), 84 mount items, 954 nodes
+perf turn: 522µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 571µs (list js 0µs), 89 mount items, 941 nodes
+perf turn: 573µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 536µs (list js 0µs), 84 mount items, 954 nodes
+perf turn: 539µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 660µs (list js 0µs), 87 mount items, 956 nodes
+perf turn: 666µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 607µs (list js 0µs), 93 mount items, 926 nodes
+perf turn: 612µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 504µs (list js 0µs), 85 mount items, 931 nodes
+perf turn: 506µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 514µs (list js 0µs), 87 mount items, 939 nodes
+perf turn: 517µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 537µs (list js 0µs), 93 mount items, 947 nodes
+perf turn: 542µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 550µs (list js 0µs), 85 mount items, 985 nodes
+perf turn: 552µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 507µs (list js 0µs), 84 mount items, 970 nodes
+perf turn: 509µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 561µs (list js 0µs), 90 mount items, 985 nodes
+perf turn: 563µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 510µs (list js 0µs), 85 mount items, 909 nodes
+perf turn: 512µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 518µs (list js 0µs), 83 mount items, 902 nodes
+perf turn: 520µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 561µs (list js 0µs), 90 mount items, 882 nodes
+perf turn: 563µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 484µs (list js 0µs), 85 mount items, 884 nodes
+perf turn: 489µs (timers and tasks 0µs)
+perf event Press on view 19
+perf commit: 0 ops, 496µs (list js 0µs), 83 mount items, 899 nodes
+perf turn: 502µs (timers and tasks 0µs)
+WALL pagedown_terms [0.809,0.728,0.782,0.841,0.794,0.731,0.783,0.728,0.772,0.779,0.765,0.733,0.866,0.758,0.769,0.792,0.742,0.79,0.782,0.79,0.806,0.811,0.816,0.746,0.782,0.722,0.75,0.808,0.791,0.772,0.805,0.786,0.744,0.756,0.74,0.758,0.809,0.754,0.803,0.846,0.767,0.749,0.805,0.749,0.759,0.806,0.763,0.754,0.81,0.768,0.713,0.797,0.766,0.757,0.805,0.78,0.771,0.903,0.743,0.722,0.758,0.742,0.752,0.793,0.762,0.739,0.82,0.787,0.711,0.795,0.754,0.709,0.807,0.764,0.782,0.839,0.767,0.744,0.793,0.747,0.757,0.816,0.812,0.805,0.809,0.916,0.71,0.784,0.726,0.753,0.789,0.78,0.829,0.83,0.759,0.715,0.848,0.757,0.76,0.795,0.761,0.776,0.809,0.75,0.741,0.776,0.759,0.744,0.776,0.811,0.756,0.846,0.749,0.746,0.783,0.754,0.756,0.795,0.883,0.814,0.806,0.759,0.748,0.793,0.75,0.762,0.842,0.784,0.792,0.824,0.754,0.745,0.817,0.748,0.769,0.823,0.784,0.922,0.881,0.747,0.765,0.791,0.797,0.76,0.806,0.751,0.766,0.82,0.73,0.749]
+MARK jump_terms
+perf event Press on view 25
+perf commit: 0 ops, 1626µs (list js 0µs), 262 mount items, 908 nodes
+perf turn: 1631µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1550µs (list js 0µs), 264 mount items, 938 nodes
+perf turn: 1553µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1551µs (list js 0µs), 261 mount items, 952 nodes
+perf turn: 1554µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1614µs (list js 0µs), 261 mount items, 973 nodes
+perf turn: 1619µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1551µs (list js 0µs), 263 mount items, 882 nodes
+perf turn: 1556µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1615µs (list js 0µs), 264 mount items, 895 nodes
+perf turn: 1620µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1611µs (list js 0µs), 263 mount items, 957 nodes
+perf turn: 1614µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1452µs (list js 0µs), 265 mount items, 872 nodes
+perf turn: 1457µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1548µs (list js 0µs), 261 mount items, 920 nodes
+perf turn: 1550µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1587µs (list js 0µs), 263 mount items, 935 nodes
+perf turn: 1592µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1618µs (list js 0µs), 263 mount items, 932 nodes
+perf turn: 1623µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1554µs (list js 0µs), 262 mount items, 865 nodes
+perf turn: 1556µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1549µs (list js 0µs), 263 mount items, 880 nodes
+perf turn: 1554µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1535µs (list js 0µs), 263 mount items, 911 nodes
+perf turn: 1539µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1582µs (list js 0µs), 263 mount items, 971 nodes
+perf turn: 1588µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1568µs (list js 0µs), 263 mount items, 902 nodes
+perf turn: 1570µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1606µs (list js 0µs), 265 mount items, 921 nodes
+perf turn: 1608µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1542µs (list js 0µs), 260 mount items, 907 nodes
+perf turn: 1544µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1469µs (list js 0µs), 264 mount items, 892 nodes
+perf turn: 1475µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1529µs (list js 0µs), 262 mount items, 928 nodes
+perf turn: 1531µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1563µs (list js 0µs), 262 mount items, 912 nodes
+perf turn: 1569µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1622µs (list js 0µs), 263 mount items, 937 nodes
+perf turn: 1627µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1617µs (list js 0µs), 263 mount items, 936 nodes
+perf turn: 1622µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1571µs (list js 0µs), 264 mount items, 928 nodes
+perf turn: 1577µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1542µs (list js 0µs), 263 mount items, 957 nodes
+perf turn: 1547µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1502µs (list js 0µs), 263 mount items, 849 nodes
+perf turn: 1508µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1616µs (list js 0µs), 263 mount items, 946 nodes
+perf turn: 1621µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1649µs (list js 0µs), 260 mount items, 949 nodes
+perf turn: 1651µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1587µs (list js 0µs), 262 mount items, 957 nodes
+perf turn: 1589µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1540µs (list js 0µs), 264 mount items, 939 nodes
+perf turn: 1546µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1626µs (list js 0µs), 264 mount items, 897 nodes
+perf turn: 1631µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1616µs (list js 0µs), 265 mount items, 911 nodes
+perf turn: 1621µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1492µs (list js 0µs), 264 mount items, 895 nodes
+perf turn: 1495µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1531µs (list js 0µs), 261 mount items, 902 nodes
+perf turn: 1536µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1601µs (list js 0µs), 262 mount items, 977 nodes
+perf turn: 1606µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1608µs (list js 0µs), 263 mount items, 928 nodes
+perf turn: 1610µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1595µs (list js 0µs), 260 mount items, 925 nodes
+perf turn: 1597µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1541µs (list js 0µs), 261 mount items, 935 nodes
+perf turn: 1546µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1552µs (list js 0µs), 263 mount items, 964 nodes
+perf turn: 1557µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1576µs (list js 0µs), 265 mount items, 951 nodes
+perf turn: 1581µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1593µs (list js 0µs), 261 mount items, 898 nodes
+perf turn: 1595µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1668µs (list js 0µs), 266 mount items, 946 nodes
+perf turn: 1670µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1604µs (list js 0µs), 267 mount items, 858 nodes
+perf turn: 1606µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1556µs (list js 0µs), 266 mount items, 972 nodes
+perf turn: 1558µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1487µs (list js 0µs), 263 mount items, 920 nodes
+perf turn: 1489µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1530µs (list js 0µs), 263 mount items, 907 nodes
+perf turn: 1535µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1588µs (list js 0µs), 263 mount items, 893 nodes
+perf turn: 1593µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1608µs (list js 0µs), 262 mount items, 926 nodes
+perf turn: 1613µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1506µs (list js 0µs), 264 mount items, 878 nodes
+perf turn: 1511µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1518µs (list js 0µs), 263 mount items, 948 nodes
+perf turn: 1524µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1555µs (list js 0µs), 261 mount items, 956 nodes
+perf turn: 1558µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1555µs (list js 0µs), 262 mount items, 909 nodes
+perf turn: 1558µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1551µs (list js 0µs), 265 mount items, 859 nodes
+perf turn: 1556µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1526µs (list js 0µs), 263 mount items, 865 nodes
+perf turn: 1528µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1554µs (list js 0µs), 262 mount items, 959 nodes
+perf turn: 1556µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1465µs (list js 0µs), 265 mount items, 867 nodes
+perf turn: 1470µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1612µs (list js 0µs), 262 mount items, 990 nodes
+perf turn: 1618µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1613µs (list js 0µs), 262 mount items, 946 nodes
+perf turn: 1618µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1637µs (list js 0µs), 264 mount items, 949 nodes
+perf turn: 1639µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1531µs (list js 0µs), 262 mount items, 913 nodes
+perf turn: 1533µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1782µs (list js 0µs), 267 mount items, 939 nodes
+perf turn: 1784µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1613µs (list js 0µs), 267 mount items, 939 nodes
+perf turn: 1618µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1486µs (list js 0µs), 262 mount items, 883 nodes
+perf turn: 1488µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1499µs (list js 0µs), 264 mount items, 902 nodes
+perf turn: 1504µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1502µs (list js 0µs), 264 mount items, 861 nodes
+perf turn: 1508µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1562µs (list js 0µs), 264 mount items, 910 nodes
+perf turn: 1564µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1600µs (list js 0µs), 261 mount items, 908 nodes
+perf turn: 1602µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1577µs (list js 0µs), 262 mount items, 906 nodes
+perf turn: 1582µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1514µs (list js 0µs), 264 mount items, 909 nodes
+perf turn: 1519µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1515µs (list js 0µs), 265 mount items, 913 nodes
+perf turn: 1520µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1581µs (list js 0µs), 265 mount items, 954 nodes
+perf turn: 1583µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1629µs (list js 0µs), 263 mount items, 968 nodes
+perf turn: 1631µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1639µs (list js 0µs), 264 mount items, 910 nodes
+perf turn: 1644µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1566µs (list js 0µs), 264 mount items, 931 nodes
+perf turn: 1568µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1495µs (list js 0µs), 262 mount items, 911 nodes
+perf turn: 1501µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1612µs (list js 0µs), 263 mount items, 870 nodes
+perf turn: 1618µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1661µs (list js 0µs), 265 mount items, 920 nodes
+perf turn: 1666µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1572µs (list js 0µs), 264 mount items, 877 nodes
+perf turn: 1577µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1584µs (list js 0µs), 263 mount items, 901 nodes
+perf turn: 1586µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1530µs (list js 0µs), 263 mount items, 879 nodes
+perf turn: 1533µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1465µs (list js 0µs), 265 mount items, 873 nodes
+perf turn: 1467µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1497µs (list js 0µs), 263 mount items, 869 nodes
+perf turn: 1499µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1582µs (list js 0µs), 263 mount items, 915 nodes
+perf turn: 1587µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1657µs (list js 0µs), 265 mount items, 969 nodes
+perf turn: 1660µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1519µs (list js 0µs), 265 mount items, 872 nodes
+perf turn: 1521µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1505µs (list js 0µs), 263 mount items, 924 nodes
+perf turn: 1510µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1512µs (list js 0µs), 262 mount items, 913 nodes
+perf turn: 1517µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1578µs (list js 0µs), 264 mount items, 927 nodes
+perf turn: 1580µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1580µs (list js 0µs), 265 mount items, 875 nodes
+perf turn: 1585µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1569µs (list js 0µs), 262 mount items, 889 nodes
+perf turn: 1574µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1609µs (list js 0µs), 261 mount items, 962 nodes
+perf turn: 1615µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1615µs (list js 0µs), 261 mount items, 927 nodes
+perf turn: 1620µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1574µs (list js 0µs), 264 mount items, 913 nodes
+perf turn: 1576µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1546µs (list js 0µs), 259 mount items, 940 nodes
+perf turn: 1552µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1487µs (list js 0µs), 264 mount items, 881 nodes
+perf turn: 1489µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1565µs (list js 0µs), 264 mount items, 956 nodes
+perf turn: 1567µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1570µs (list js 0µs), 263 mount items, 923 nodes
+perf turn: 1572µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1645µs (list js 0µs), 263 mount items, 935 nodes
+perf turn: 1651µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1594µs (list js 0µs), 261 mount items, 894 nodes
+perf turn: 1597µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1530µs (list js 0µs), 264 mount items, 952 nodes
+perf turn: 1535µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1633µs (list js 0µs), 264 mount items, 933 nodes
+perf turn: 1635µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1581µs (list js 0µs), 264 mount items, 943 nodes
+perf turn: 1583µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1571µs (list js 0µs), 261 mount items, 911 nodes
+perf turn: 1574µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1609µs (list js 0µs), 264 mount items, 928 nodes
+perf turn: 1615µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1599µs (list js 0µs), 263 mount items, 953 nodes
+perf turn: 1602µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1564µs (list js 0µs), 265 mount items, 920 nodes
+perf turn: 1569µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1544µs (list js 0µs), 266 mount items, 883 nodes
+perf turn: 1549µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1535µs (list js 0µs), 264 mount items, 884 nodes
+perf turn: 1540µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1656µs (list js 0µs), 265 mount items, 958 nodes
+perf turn: 1661µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1552µs (list js 0µs), 260 mount items, 902 nodes
+perf turn: 1556µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1520µs (list js 0µs), 264 mount items, 919 nodes
+perf turn: 1525µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1543µs (list js 0µs), 261 mount items, 929 nodes
+perf turn: 1546µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1589µs (list js 0µs), 264 mount items, 938 nodes
+perf turn: 1594µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1630µs (list js 0µs), 262 mount items, 971 nodes
+perf turn: 1633µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1620µs (list js 0µs), 264 mount items, 951 nodes
+perf turn: 1623µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1539µs (list js 0µs), 264 mount items, 897 nodes
+perf turn: 1541µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1507µs (list js 0µs), 265 mount items, 903 nodes
+perf turn: 1513µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1549µs (list js 0µs), 263 mount items, 914 nodes
+perf turn: 1554µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1622µs (list js 0µs), 263 mount items, 956 nodes
+perf turn: 1628µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1596µs (list js 0µs), 263 mount items, 910 nodes
+perf turn: 1599µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1576µs (list js 0µs), 264 mount items, 945 nodes
+perf turn: 1581µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1593µs (list js 0µs), 260 mount items, 904 nodes
+perf turn: 1595µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1795µs (list js 0µs), 264 mount items, 921 nodes
+perf turn: 1800µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1602µs (list js 0µs), 266 mount items, 920 nodes
+perf turn: 1607µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1496µs (list js 0µs), 264 mount items, 898 nodes
+perf turn: 1501µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1536µs (list js 0µs), 265 mount items, 918 nodes
+perf turn: 1541µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1666µs (list js 0µs), 265 mount items, 880 nodes
+perf turn: 1668µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1542µs (list js 0µs), 264 mount items, 871 nodes
+perf turn: 1544µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1520µs (list js 0µs), 262 mount items, 855 nodes
+perf turn: 1522µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1518µs (list js 0µs), 264 mount items, 896 nodes
+perf turn: 1523µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1599µs (list js 0µs), 262 mount items, 897 nodes
+perf turn: 1604µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1561µs (list js 0µs), 266 mount items, 919 nodes
+perf turn: 1566µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1580µs (list js 0µs), 262 mount items, 910 nodes
+perf turn: 1583µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1655µs (list js 0µs), 264 mount items, 972 nodes
+perf turn: 1658µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1651µs (list js 0µs), 263 mount items, 916 nodes
+perf turn: 1653µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1478µs (list js 0µs), 265 mount items, 888 nodes
+perf turn: 1483µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1549µs (list js 0µs), 263 mount items, 921 nodes
+perf turn: 1553µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1536µs (list js 0µs), 262 mount items, 918 nodes
+perf turn: 1541µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1619µs (list js 0µs), 262 mount items, 965 nodes
+perf turn: 1621µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1634µs (list js 0µs), 264 mount items, 956 nodes
+perf turn: 1637µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1527µs (list js 0µs), 263 mount items, 852 nodes
+perf turn: 1532µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1538µs (list js 0µs), 265 mount items, 945 nodes
+perf turn: 1543µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1508µs (list js 0µs), 264 mount items, 894 nodes
+perf turn: 1514µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1554µs (list js 0µs), 264 mount items, 891 nodes
+perf turn: 1556µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1584µs (list js 0µs), 263 mount items, 912 nodes
+perf turn: 1586µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1609µs (list js 0µs), 261 mount items, 959 nodes
+perf turn: 1614µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1491µs (list js 0µs), 265 mount items, 887 nodes
+perf turn: 1496µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1530µs (list js 0µs), 263 mount items, 902 nodes
+perf turn: 1536µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1596µs (list js 0µs), 264 mount items, 944 nodes
+perf turn: 1601µs (timers and tasks 0µs)
+perf event Press on view 25
+perf commit: 0 ops, 1594µs (list js 0µs), 262 mount items, 922 nodes
+perf turn: 1597µs (timers and tasks 0µs)
+WALL jump_terms [2.036,1.937,1.958,2.017,1.95,1.996,2.015,1.835,1.944,1.992,2.003,1.942,1.939,1.923,1.976,1.943,1.986,1.931,1.878,1.93,1.971,2.01,1.997,1.974,2.002,1.919,2.004,2.05,1.963,1.934,2.034,1.992,1.895,1.925,1.987,1.987,1.985,1.928,1.939,1.989,1.993,2.053,1.991,1.93,1.873,1.909,1.981,1.996,1.879,1.905,1.946,1.941,1.939,1.914,1.943,1.843,2.027,1.997,2.013,1.915,2.189,2.01,1.874,1.889,1.909,1.941,1.978,1.979,1.891,1.896,1.988,2.025,2.012,1.942,1.882,1.993,2.061,1.969,1.966,1.94,1.86,1.888,1.988,2.049,1.915,1.905,1.908,1.959,1.985,1.965,2.004,2.014,1.968,1.93,1.858,1.95,1.976,2.052,1.986,1.931,2.043,1.966,1.964,1.99,1.987,1.959,1.962,1.933,2.052,1.944,1.909,1.932,1.986,2.008,2.01,1.943,1.9,1.926,2.027,1.983,1.969,1.982,2.176,1.994,1.873,1.914,2.065,1.945,1.892,1.916,1.984,1.949,1.969,2.056,2.058,1.881,1.952,1.929,2.02,2.049,1.914,1.929,1.893,1.944,1.974,2.006,1.932,1.934,1.996,1.993]
+MARK noop
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+perf event Press on view 43
+WALL noop [0.137,0.136,0.124,0.138,0.139,0.138,0.133,0.14,0.131,0.134,0.121,0.142,0.138,0.135,0.135,0.127,0.137,0.132,0.13,0.136,0.166,0.128,0.134,0.131,0.136,0.139,0.139,0.13,0.136,0.13,0.136,0.138,0.131,0.128,0.132,0.141,0.13,0.139,0.134,0.134,0.137,0.127,0.143,0.134,0.123,0.124,0.14,0.133,0.134,0.135,0.135,0.135,0.135,0.123,0.125,0.143,0.181,0.13,0.133,0.124,0.125,0.161,0.165,0.222,0.167,0.137,0.131,0.131,0.133,0.126,0.123,0.119,0.128,0.137,0.133,0.153,0.137,0.13,0.132,0.122,0.137,0.13,0.139,0.133,0.13,0.138,0.141,0.133,0.122,0.125,0.131,0.132,0.134,0.128,0.131,0.136,0.13,0.129,0.132,0.133,0.132,0.137,0.125,0.145,0.138,0.129,0.138,0.122,0.131,0.127,0.134,0.136,0.142,0.135,0.124,0.162,0.131,0.126,0.133,0.134,0.129,0.123,0.135,0.137,0.139,0.136,0.133,0.136,0.136,0.132,0.143,0.134,0.129,0.136,0.132,0.133,0.136,0.14,0.131,0.133,0.132,0.124,0.13,0.132,0.13,0.141,0.137,0.137,0.133,0.131,0.127,0.124,0.13,0.134,0.131,0.125,0.125,0.132,0.135,0.124,0.133,0.13,0.138,0.132,0.124,0.133,0.133,0.141,0.129,0.127,0.139,0.136,0.128,0.134,0.132,0.136,0.131,0.135,0.134,0.135,0.124,0.137,0.129,0.124,0.121,0.129,0.141,0.135,0.138,0.123,0.128,0.133,0.138,0.13,0.132,0.131,0.136,0.131,0.136,0.125,0.135,0.132,0.137,0.133,0.123,0.119,0.134,0.135,0.14,0.126,0.124,0.118,0.136,0.13,0.135,0.131,0.132,0.136,0.136,0.127,0.127,0.134,0.133,0.138,0.137,0.134,0.134,0.126,0.14,0.133,0.126,0.142,0.124,0.124,0.132,0.132,0.133,0.132,0.13,0.127,0.134,0.135,0.141,0.133,0.14,0.13,0.138,0.131,0.13,0.134,0.135,0.133,0.123,0.129,0.141,0.133,0.133,0.133,0.139,0.131,0.128,0.14,0.131,0.131,0.138,0.129,0.124,0.131,0.13,0.128,0.124,0.132,0.136,0.136,0.122,0.132,0.13,0.144,0.133,0.131,0.131,0.134,0.125,0.121,0.129,0.131,0.137,0.129,0.138,0.133,0.123,0.119,0.138,0.128,0.127,0.128,0.13,0.136,0.124,0.13]
+✓ bench.test.tsx › frames: pure Rust LogGrid (3.9s)
+✓ 1 test: 1 passed, 0 failed (1m 20s)

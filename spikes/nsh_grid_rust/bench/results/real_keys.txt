@@ -1,0 +1,130 @@
+   Compiling nsh-app-nsh-grid-rust v0.1.0 (/Users/dnt/workspace/log_gpui/.claude/worktrees/agent-aed6504367915b2df/spikes/nsh_grid_rust)
+   Compiling nsh-app-nsh-app-nsh-grid-rust-describe v0.0.0 (/Users/dnt/workspace/log_gpui/.claude/worktrees/agent-aed6504367915b2df/spikes/nsh_grid_rust/.nsh/rust/describe)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.61s
+✓ built the Rust crate nsh-app-nsh-grid-rust (2.6s)
+   Compiling objc2 v0.6.5
+   Compiling ring v0.17.14
+   Compiling zstd-sys v2.2.0+zstd.1.6.0
+   Compiling onig_sys v69.9.3
+   Compiling aws-lc-sys v0.47.0
+   Compiling nsh-platform-apple v0.8.1
+   Compiling objc2-core-foundation v0.3.2
+   Compiling block2 v0.6.2
+   Compiling dispatch2 v0.3.1
+   Compiling objc2-core-graphics v0.3.2
+   Compiling objc2-foundation v0.3.2
+   Compiling objc2-io-surface v0.3.2
+   Compiling rustls v0.23.48
+   Compiling onig v6.5.3
+   Compiling objc2-image-io v0.3.2
+   Compiling syntect v5.3.0
+   Compiling objc2-core-text v0.3.2
+   Compiling objc2-io-kit v0.3.2
+   Compiling rustls-webpki v0.103.17
+   Compiling two-face v0.4.5
+   Compiling zstd-safe v8.4.0
+   Compiling zstd v0.14.5
+   Compiling nsh-updater v0.8.1
+   Compiling quickjs-jit-stdlib v0.14.2 (/Users/dnt/workspace/log_gpui/.claude/worktrees/agent-aed6504367915b2df/spikes/nsh_grid_rust/.patch/quickjs-jit-stdlib)
+warning: use of deprecated type alias `rsa::RsaPrivateKey`: use `rsa::PrivateKey` instead
+  --> /Users/dnt/workspace/log_gpui/.claude/worktrees/agent-aed6504367915b2df/spikes/nsh_grid_rust/.patch/quickjs-jit-stdlib/src/llrt/llrt_crypto/provider/rust/mod.rs:57:36
+   |
+57 |     BoxedUint, Oaep, Pkcs1v15Sign, RsaPrivateKey, RsaPublicKey,
+   |                                    ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(deprecated)]` on by default
+
+warning: use of deprecated type alias `rsa::RsaPublicKey`: use `rsa::PublicKey` instead
+  --> /Users/dnt/workspace/log_gpui/.claude/worktrees/agent-aed6504367915b2df/spikes/nsh_grid_rust/.patch/quickjs-jit-stdlib/src/llrt/llrt_crypto/provider/rust/mod.rs:57:51
+   |
+57 |     BoxedUint, Oaep, Pkcs1v15Sign, RsaPrivateKey, RsaPublicKey,
+   |                                                   ^^^^^^^^^^^^
+
+warning: use of deprecated type alias `rsa::RsaPrivateKey`: use `rsa::PrivateKey` instead
+   --> /Users/dnt/workspace/log_gpui/.claude/worktrees/agent-aed6504367915b2df/spikes/nsh_grid_rust/.patch/quickjs-jit-stdlib/src/llrt/llrt_crypto/provider/rust/mod.rs:283:27
+    |
+283 |         let private_key = RsaPrivateKey::from_pkcs1_der(private_key_der)
+    |                           ^^^^^^^^^^^^^
+
+warning: use of deprecated type alias `rsa::RsaPublicKey`: use `rsa::PublicKey` instead
+   --> /Users/dnt/workspace/log_gpui/.claude/worktrees/agent-aed6504367915b2df/spikes/nsh_grid_rust/.patch/quickjs-jit-stdlib/src/llrt/llrt_crypto/provider/rust/mod.rs:311:26
+    |
+311 |         let public_key = RsaPublicKey::from_pkcs1_der(public_key_der)
+    |                          ^^^^^^^^^^^^
+
+warning: use of deprecated type alias `rsa::RsaPrivateKey`: use `rsa::PrivateKey` instead
+   --> /Users/dnt/workspace/log_gpui/.claude/worktrees/agent-aed6504367915b2df/spikes/nsh_grid_rust/.patch/quickjs-jit-stdlib/src/llrt/llrt_crypto/provider/rust/mod.rs:338:27
+    |
+338 |         let private_key = RsaPrivateKey::from_pkcs1_der(private_key_der)
+    |                           ^^^^^^^^^^^^^
+
+warning: use of deprecated type alias `rsa::RsaPublicKey`: use `rsa::PublicKey` instead
+   --> /Users/dnt/workspace/log_gpui/.claude/worktrees/agent-aed6504367915b2df/spikes/nsh_grid_rust/.patch/quickjs-jit-stdlib/src/llrt/llrt_crypto/provider/rust/mod.rs:365:26
+    |
+365 |         let public_key = RsaPublicKey::from_pkcs1_der(public_key_der)
+    |                          ^^^^^^^^^^^^
+
+warning: use of deprecated type alias `rsa::RsaPublicKey`: use `rsa::PublicKey` instead
+   --> /Users/dnt/workspace/log_gpui/.claude/worktrees/agent-aed6504367915b2df/spikes/nsh_grid_rust/.patch/quickjs-jit-stdlib/src/llrt/llrt_crypto/provider/rust/mod.rs:393:26
+    |
+393 |         let public_key = RsaPublicKey::from_pkcs1_der(public_key_der)
+    |                          ^^^^^^^^^^^^
+
+warning: use of deprecated type alias `rsa::RsaPrivateKey`: use `rsa::PrivateKey` instead
+   --> /Users/dnt/workspace/log_gpui/.claude/worktrees/agent-aed6504367915b2df/spikes/nsh_grid_rust/.patch/quickjs-jit-stdlib/src/llrt/llrt_crypto/provider/rust/mod.rs:452:27
+    |
+452 |         let private_key = RsaPrivateKey::from_pkcs1_der(private_key_der)
+    |                           ^^^^^^^^^^^^^
+
+warning: use of deprecated type alias `rsa::RsaPrivateKey`: use `rsa::PrivateKey` instead
+   --> /Users/dnt/workspace/log_gpui/.claude/worktrees/agent-aed6504367915b2df/spikes/nsh_grid_rust/.patch/quickjs-jit-stdlib/src/llrt/llrt_crypto/provider/rust/mod.rs:970:31
+    |
+970 |         let rsa_private_key = RsaPrivateKey::new_with_exp(&mut rng, modulus_length as usize, exp)
+    |                               ^^^^^^^^^^^^^
+
+warning: use of deprecated type alias `rsa::RsaPrivateKey`: use `rsa::PrivateKey` instead
+    --> /Users/dnt/workspace/log_gpui/.claude/worktrees/agent-aed6504367915b2df/spikes/nsh_grid_rust/.patch/quickjs-jit-stdlib/src/llrt/llrt_crypto/provider/rust/mod.rs:1099:13
+     |
+1099 |             RsaPrivateKey::from_pkcs1_der(key_data).map_err(|_| CryptoError::InvalidKey(None))?;
+     |             ^^^^^^^^^^^^^
+
+   Compiling objc2-metal v0.3.2
+   Compiling tungstenite v0.28.0
+   Compiling tokio-rustls v0.26.6
+   Compiling rustls-platform-verifier v0.7.1
+   Compiling tokio-tungstenite v0.28.0
+   Compiling ureq v3.5.2
+   Compiling objc2-quartz-core v0.3.2
+   Compiling nsh-core v0.8.1
+   Compiling raw-window-metal v1.1.0
+   Compiling wgpu-hal v29.0.4
+   Compiling objc2-app-kit v0.3.2
+   Compiling wgpu-core-deps-apple v29.0.4
+   Compiling wgpu-core v29.0.4
+   Compiling wgpu v29.0.4
+   Compiling aws-lc-rs v1.19.0
+   Compiling russh v0.65.4
+warning: `quickjs-jit-stdlib` (lib) generated 10 warnings
+   Compiling nsh-js v0.8.1
+   Compiling nsh-gpu v0.8.1
+   Compiling nsh-base v0.8.1
+   Compiling nsh-engine v0.8.1
+   Compiling nsh-testing v0.8.1
+   Compiling nsh-platform-macos v0.8.1
+   Compiling nsh-app-nsh-grid-rust v0.1.0 (/Users/dnt/workspace/log_gpui/.claude/worktrees/agent-aed6504367915b2df/spikes/nsh_grid_rust)
+   Compiling nsh-macos-host v0.8.1
+   Compiling nsh-app-nsh-app-nsh-grid-rust-macos-host v0.0.0 (/Users/dnt/workspace/log_gpui/.claude/worktrees/agent-aed6504367915b2df/spikes/nsh_grid_rust/.nsh/rust/macos-host)
+    Finished `release` profile [optimized] target(s) in 1m 05s
+✓ built the development host for macOS (release build) (1m 6s)
+ warn core::platform macos: Tokens(Tokens is not supported on this platform and is ignored
+ info js KEYS start lines=3000001 progress=3000001 index=69ms selected=-1 bins=2000 hover=-1 sel=None q="" composing="" focus: none key: - net: ssh probe=Ok("SSH-2.0-russh_0.65.4") rsa=true
+ info js KEYS after mod+f: lines=3000001 progress=3000001 index=69ms selected=-1 bins=2000 hover=-1 sel=None q="" composing="" focus: input key: shortcut mod+f net: ssh probe=Ok("SSH-2.0-russh_0.65.4") rsa=true
+ info js KEYS after mod+1: lines=3000001 progress=3000001 index=69ms selected=-1 bins=2000 hover=-1 sel=None q="" composing="" focus: grid key: shortcut mod+1 net: ssh probe=Ok("SSH-2.0-russh_0.65.4") rsa=true
+ info js KEYS rows before pagedown: 1,2
+ info js KEYS after pagedown: lines=3000001 progress=3000001 index=69ms selected=-1 bins=2000 hover=-1 sel=None q="" composing="" focus: grid key: grid keydown "PageDown" repeat=false net: ssh probe=Ok("SSH-2.0-russh_0.65.4") rsa=true
+ info js KEYS rows after pagedown: 1,2
+ info js KEYS after mod+down inside input: lines=3000001 progress=3000001 index=69ms selected=-1 bins=2000 hover=-1 sel=None q="" composing="" focus: input key: shortcut mod+down offset 700 -> 1400 net: ssh probe=Ok("SSH-2.0-russh_0.65.4") rsa=true
+ info js KEYS rows after mod+down: 39,40
+debug dev::server dev client disconnected: WebSocket protocol error: Connection reset without closing handshake
+✓ real_keys.test.tsx › real macOS: shortcuts, focus switching, Page Down key on the grid (7.5s)
+✓ 1 test: 1 passed, 0 failed (1m 13s)

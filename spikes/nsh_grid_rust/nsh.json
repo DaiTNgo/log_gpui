@@ -1,0 +1,8 @@
+{
+  "name": "nsh_grid_rust",
+  "id": "com.example.nshgridrust",
+  "version": "1.0.0",
+  "build": 1,
+  "rust": ".",
+  "root": "App"
+}

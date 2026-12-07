@@ -1,0 +1,49 @@
+# DRAFT, NOT RUN. `nsh check`, tests, `nsh package` of the pure Rust spike on macOS and
+# Windows. It sits here (not in .github/) so it does not fire. Only the macOS local run
+# happened (see openspec/changes/migrate-to-native-shell/spike-results/nsh-rust-spike.md).
+#
+# Notes:
+#  - stock rustup cargo is enough (the huacnlee/cargo fork is only recommended);
+#  - run bench/make-qjs-patch.sh BEFORE any cargo/nsh command: `.cargo/config.toml` patches
+#    quickjs-jit-stdlib so russh's RSA resolves next to nsh-engine (QuickJS). Without it the
+#    lockfile cannot be resolved when russh >= 0.63 is a dependency;
+#  - the integration tests read a 3,000,001-line file ($NSH_GRID_FILE); generate one first
+#    (the spike's generator lives in the scratchpad, not the repo) or run only `nsh check`
+#    and `cargo test --lib` in CI;
+#  - Windows: the Windows backend is Win32 + Direct2D (nsh docs). NOT VERIFIED: a cross
+#    `cargo check --target x86_64-pc-windows-msvc` from macOS fails on C dependencies (ring), so
+#    this job is the first real attempt;
+#  - nsh binaries are unsigned (macOS: install via the script, not a browser download).
+name: nsh-rust-spike
+on: workflow_dispatch
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  spike:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: spikes/nsh_grid_rust
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spikes/nsh_grid_rust
+      - name: Install nsh (macOS)
+        if: runner.os == 'macOS'
+        run: curl -fsSL https://nsh.dev/install.sh | sh && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install nsh (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: irm https://nsh.dev/install.ps1 | iex
+      - run: nsh --version
+      - run: ./bench/make-qjs-patch.sh
+      - run: nsh check
+      - run: cargo test --release --lib
+      - run: nsh package --target ${{ runner.os == 'macOS' && 'macos' || 'windows' }}
