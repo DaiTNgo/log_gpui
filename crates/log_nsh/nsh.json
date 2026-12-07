@@ -1,0 +1,8 @@
+{
+  "name": "log_nsh",
+  "id": "com.example.lognsh",
+  "version": "1.0.0",
+  "build": 1,
+  "rust": ".",
+  "root": "App"
+}
