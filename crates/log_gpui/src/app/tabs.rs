@@ -1,48 +1,19 @@
-//! Logic: working-set tabs and per-tab session persist/restore.
-//!
-//! The live editor fields (filter/search/layout/selection) mirror the active
-//! tab's `TabSessionState`. Every tab switch persists the current session out
-//! to the domain WorkingSet and restores the newly focused tab's session in.
-//!
-//! A tab is a Log Space (its files merged by timestamp) or a File View (one
-//! file). The Filter belongs to the view: one shared by a Log Space, one of
-//! its own for each File View. Markers belong to lines of files.
+//! Working-set tabs and per-tab session persist/restore. The logic lives on
+//! `AppModel` (`log_core::ui_model::app::tabs`); these are the calls the GPUI
+//! app makes of it, and what a tab needs of the shell (the live sources of
+//! the space, the clipboard, Finder).
 
 use super::AppView;
-use log_core::ui_model::ports::OpenViewPort as _;
-use crate::column::FieldMaxChars;
-use crate::filter::FilterState;
-use crate::focus::FocusTabs;
-use crate::space_view::{BuiltView, EmptyCanvas, ParsedFile, build_file_view, build_space_view};
-use crate::workspace::log_space::{LogFile, LogSpace, LogSpaceKind};
+use crate::space_view::EmptyCanvas;
+use crate::workspace::log_space::{LogFile, LogSpace};
 use crate::workspace::project::Project;
-use crate::workspace::working_set::{CloseScope, TabSessionState, TabTarget, ViewMode, WorkingSet};
-use gpui::{Context, ScrollStrategy};
+use crate::workspace::working_set::{CloseScope, TabTarget, WorkingSet};
+use gpui::Context;
+use log_core::ui_model::ports::OpenViewPort as _;
 
-
-/// What a tab's view opens with.
-pub(crate) struct OpenView {
-    pub built: BuiltView,
-    pub filter: FilterState,
-    pub focus: FocusTabs,
-    pub source_visible: bool,
-    pub name: String,
-}
-
-impl OpenView {
-    fn empty() -> Self {
-        Self {
-            built: BuiltView::default(),
-            filter: FilterState::new(),
-            focus: FocusTabs::default(),
-            source_visible: false,
-            name: String::new(),
-        }
-    }
-}
+pub(crate) use log_core::ui_model::app::tabs::OpenView;
 
 impl AppView {
-    /// Whether the focused tab shows log lines (gates the context sidebar).
     /// What the canvas shows instead of rows, or `None` when it shows rows:
     /// nothing open, a Log Space with no files, or a view whose every Source
     /// File failed to load.
@@ -50,6 +21,7 @@ impl AppView {
         self.model.empty_canvas()
     }
 
+    /// Whether the focused tab shows log lines (gates the context sidebar).
     pub(crate) fn active_tab_is_log_file(&self) -> bool {
         self.model.active_tab_is_log_file()
     }
@@ -73,97 +45,26 @@ impl AppView {
 
     /// Persist the live editor state into the active tab's session so no
     /// context is lost when switching or closing tabs.
-    ///
-    /// The Filter belongs to the view (the Log Space, or the File View). Markers
-    /// are edited on the files of the Log Space directly.
     pub(crate) fn persist_active_session(&mut self) {
-        self.flush_scratch_saves();
-        self.model.persist_session_state();
+        self.model.persist_active_session();
     }
 
-    /// Read a Scratch file: in the background through a Line Index on the
-    /// file where it is, like a local file. A file with no text yet (or no
-    /// longer on disk) shows empty at once.
     pub(crate) fn ensure_scratch_loaded(&mut self, file: &LogFile) {
-        if self.model.workspace.parsed_files.contains_key(&file.file_id) {
-            return;
-        }
-        let empty = file.path.as_deref().is_none_or(|p| std::fs::metadata(p).map_or(true, |m| m.len() == 0));
-        if empty {
-            self.model.workspace.parsed_files.insert(file.file_id.clone(), ParsedFile::empty());
-            return;
-        }
-        self.queue_file_load(file);
+        self.model.ensure_scratch_loaded(file);
     }
 
-    /// Load a file that is read live: what is on disk now, and the state the
-    /// source needs to carry on from there. An Archive Entry is static: it
-    /// is unpacked and read in the background (`ensure_archive_entries_loaded`).
     pub(crate) fn ensure_live_file_loaded(&mut self, file: &LogFile) {
-        if self.model.workspace.parsed_files.contains_key(&file.file_id) || file.entry.is_some() {
-            return;
-        }
-        // A file on disk is read in the background.
-        if file.path.is_some() {
-            return self.queue_file_load(file);
-        }
-        self.model.workspace.parsed_files.insert(file.file_id.clone(), ParsedFile::empty());
+        self.model.ensure_live_file_loaded(file);
     }
 
-    /// Unpack in the background the Archive Entries of a space not read yet,
-    /// once per Archive, so a `.tar.gz` is read a single time however many
-    /// of its entries the space holds; each is then read like a local file.
-    fn ensure_archive_entries_loaded(&mut self, space: &LogSpace, only: Option<&str>) {
-        for file in space.files.iter().filter(|f| only.is_none_or(|id| id == f.file_id)) {
-            let (Some(archive), Some(_)) = (file.path.as_deref(), file.entry.as_deref()) else { continue };
-            if self.model.workspace.parsed_files.contains_key(&file.file_id) || self.is_queued_or_read(&file.file_id) {
-                continue;
-            }
-            match self.model.workspace.archive_queue.iter_mut().find(|(a, _)| a == archive) {
-                Some((_, files)) => files.push(file.clone()),
-                None => self.model.workspace.archive_queue.push((archive.to_string(), vec![file.clone()])),
-            }
-        }
-    }
-
-    /// A Remote File or Remote Command starts empty: its lines come from its
-    /// source. The lines of a command are numbered from 1 as it prints them.
     pub(crate) fn ensure_remote_file_loaded(&mut self, file_id: &str, name: &str, is_command: bool) {
-        if self.model.workspace.parsed_files.contains_key(file_id) {
-            return;
-        }
-        // Read through its Remote Cache: kept from last time, or new.
-        let parsed = match self.open_cached(file_id, name, is_command) {
-            Ok(parsed) => parsed,
-            Err(e) => {
-                let why = if e.kind() == std::io::ErrorKind::WouldBlock {
-                    "it is open in another window of the app".to_string()
-                } else {
-                    format!("its Remote Cache could not be opened ({e})")
-                };
-                let message = format!("{name} is not read here: {why}");
-                self.model.workspace.notice = Some(message.clone());
-                ParsedFile::failed(message)
-            }
-        };
-        self.model.workspace.parsed_files.insert(file_id.to_string(), parsed);
+        self.model.ensure_remote_file_loaded(file_id, name, is_command);
     }
 
     /// Put freshly built rows into the live fields, keeping the Filter, the
     /// Focus Tabs and every other setting of the open view.
     pub(crate) fn install_live_rows(&mut self, open: OpenView) {
-        let OpenView { built, source_visible, .. } = open;
-        self.model.workspace.no_timestamp_files = built.no_timestamp_files.iter().cloned().collect();
-        // Other rows: a scan of the old ones is stale.
-        self.model.workspace.rows_epoch += 1;
-        self.model.workspace.view = built.view;
-        self.model.query.filter_index = built.index;
-        self.model.settings.column_layout.max_chars = built.max_chars;
-        self.read_detected_fields();
-        self.model.settings.column_layout.set_source_visible(source_visible);
-        self.sync_stream_column();
-        self.sync_log_name_column();
-        self.sync_pane_columns();
+        self.model.install_live_rows(open);
     }
 
     /// The rows of the open view.
@@ -211,266 +112,65 @@ impl AppView {
     /// Load every file of the Log Space into the cache and re-parse the
     /// scratch files edited since they were parsed.
     pub(crate) fn ensure_space_loaded(&mut self, space: &LogSpace) {
-        self.ensure_files_loaded(space, None);
+        self.model.ensure_space_loaded(space);
     }
 
-    /// `ensure_space_loaded` for the file `only` of the space (a File View
-    /// reads its own file), or for every file.
+    /// `ensure_space_loaded` for the file `only` of the space, or every file.
     pub(crate) fn ensure_files_loaded(&mut self, space: &LogSpace, only: Option<&str>) {
-        self.ensure_archive_entries_loaded(space, only);
-        for file in space.files.iter().filter(|f| only.is_none_or(|id| id == f.file_id)) {
-            if file.is_remote_copy() {
-                self.ensure_copy_loaded(file);
-                continue;
-            }
-            match space.kind {
-                LogSpaceKind::Scratch => self.ensure_scratch_loaded(file),
-                LogSpaceKind::Live if file.remote.is_some() => {
-                    self.ensure_remote_file_loaded(&file.file_id, &file.display_name, file.is_remote_command())
-                }
-                // A file on disk, in a Static or a Live Log Space.
-                _ => self.ensure_live_file_loaded(file),
-            }
-        }
-        self.reparse_edited_scratch_files();
+        self.model.ensure_files_loaded(space, only);
     }
 
     /// Build the rows of a tab's view, with the Filter and Focus Tabs it keeps.
     pub(crate) fn build_view_for(&mut self, target: &TabTarget) -> Option<OpenView> {
-        let space = self.active_project()?.log_space(target.space_id()?)?.clone();
-        // A File View reads its own file only.
-        let only = match target {
-            TabTarget::FileView { file_id, .. } => Some(file_id.as_str()),
-            _ => None,
-        };
-        self.ensure_files_loaded(&space, only);
-        self.apply_log_formats(&space);
-        match target {
-            TabTarget::LogSpace { .. } => {
-                let built = build_space_view(&space, &self.model.workspace.parsed_files);
-                Some(OpenView {
-                    built,
-                    filter: space.filter.clone(),
-                    focus: space.focus.clone(),
-                    source_visible: space.source_column_shown(),
-                    name: space.name.clone(),
-                })
-            }
-            TabTarget::FileView { file_id, .. } => {
-                let file = space.file(file_id)?;
-                let parsed = self.model.workspace.parsed_files.get(file_id)?;
-                let built = build_file_view(file, parsed);
-                Some(OpenView {
-                    built,
-                    filter: space.file_filter(file_id),
-                    focus: space.file_focus(file_id),
-                    source_visible: false,
-                    name: file.display_name.clone(),
-                })
-            }
-            TabTarget::InvestigationBoard { .. } => None,
-        }
+        self.model.build_view_for(target)
     }
 
-    /// Restore the active tab's independent session + entries into the live
-    /// editor fields and recompute the visible stream.
+    /// Restore the active tab's independent session and entries into the live
+    /// editor fields and recompute the visible stream. The model restores the
+    /// tab, the shell reads the live sources in the middle of it (`SyncLive`).
     pub(crate) fn restore_active_session(&mut self, cx: &mut Context<Self>) {
-        let restored = {
-            let tab = self
-                .active_project()
-                .and_then(|p| p.working_set.active_tab());
-            tab.map(|t| (t.session.clone(), t.target.clone()))
-        };
-
-        match restored {
-            Some((session, target)) => {
-                self.model.query.search_input_dirty = true;
-                self.model.focus.focus_find_dirty = true;
-                self.model.settings.column_layout = session.column_layout;
-                self.model.view.selected_row_pos = session.selected_row;
-                self.model.view.view_mode = session.mode;
-                self.model.view.raw.clear_search();
-
-                if let Some(open) = self.build_view_for(&target) {
-                    self.install_view(open);
-                } else if target.is_log_view() {
-                    // The Log Space or file is gone: show nothing.
-                    self.install_view(OpenView::empty());
-                }
-            }
-            None => {
-                self.install_view(OpenView::empty());
-                self.model.query.search_input_dirty = true;
-                self.model.focus.focus_find_dirty = true;
-                self.model.settings.column_layout = crate::column::ColumnLayoutState::new();
-                self.model.view.selected_row_pos = None;
-                self.model.view.view_mode = ViewMode::Parsed;
-            }
-        }
-
-        // A layout saved at another text size (Density or zoom) follows the
-        // size in use.
-        let scale = self.text_scale();
-        if (self.model.settings.column_layout.fitted_font - scale.font_size()).abs() > f32::EPSILON {
-            self.model.settings.column_layout.update_density(scale);
-        }
-
-        // A Live Log Space opens with Follow on; a Static one has none.
-        self.model.sources.live.follow = self.active_space_is_live();
-        self.model.sources.live.unseen = 0;
-        // A live Log Space opens at its newest lines, in either view (L3).
-        if self.active_space_is_live() {
-            self.scroll_to_newest();
-        }
-        self.sync_live_sources(cx);
-        self.start_queued_loads(cx);
-        self.apply_filters_and_refresh(cx);
-        if self.model.view.view_mode == ViewMode::Raw {
-            self.run_raw_search_keep_position(cx);
-            self.model.view.raw.current = 0;
-        }
-        match self.model.focus.focus.active_tab().current {
-            // The tab's own current line wins when it lists it.
-            Some(_) => self.apply_current_line(cx),
-            None => {
-                if let Some(pos) = self.model.view.selected_row_pos {
-                    if pos < self.model.workspace.view.len() {
-                        self.scroll_handle.scroll_to_item(pos, ScrollStrategy::Center);
-                    }
-                } else if self.active_space_is_live() && self.model.view.view_mode == ViewMode::Parsed {
-                    // A live Log Space opens with Follow on: at its newest line.
-                    self.scroll_handle.scroll_to_bottom();
-                }
-                self.adopt_view_selection();
-            }
-        }
-    }
-
-    /// Put a built view into the live fields.
-    fn install_view(&mut self, open: OpenView) {
-        let OpenView { built, filter, focus, source_visible, name } = open;
-        self.model.focus.focus = focus;
-        // Search of the open tab shows its Matches as soon as it has a query.
-        let has_query = !self.model.focus.focus.search().query.trim().is_empty();
-        self.model.focus.focus.search_mut().is_open = has_query;
-        let fresh = self.model.settings.column_layout.max_chars == FieldMaxChars::new();
-        self.model.workspace.no_timestamp_files = built.no_timestamp_files.iter().cloned().collect();
-        // Other rows: a scan of the old ones is stale.
-        self.model.workspace.rows_epoch += 1;
-        self.model.workspace.view = built.view;
-        self.model.query.filter_index = built.index;
-        self.model.query.filter_state = filter;
-        // A view opens with its Filter applied, even one paused before.
-        self.model.query.filter_state.paused = false;
-        self.model.query.filter_panel.picker_open = false;
-        self.model.query.filter_panel.expanded = None;
-        self.model.query.filter_panel.inputs_dirty = true;
-        self.model.settings.column_layout.max_chars = built.max_chars;
-        self.read_detected_fields();
-        self.model.settings.column_layout.set_source_visible(source_visible);
-        self.sync_stream_column();
-        self.sync_log_name_column();
-        self.sync_pane_columns();
-        if fresh {
-            // Fitted to the widest values the view's files have, known from
-            // reading them: no line is read again.
-            self.model.settings.column_layout.recompute_widths(self.text_scale());
-        }
-        self.model.workspace.file_name = name;
+        self.run_model(cx, |m, mcx| m.restore_active_session(mcx));
     }
 
     /// Core switching primitive: persist out, apply a WorkingSet mutation, then
     /// restore the newly focused tab's session + entries.
-    pub(crate) fn do_switch<'a>(
-        &'a mut self,
-        op: impl FnOnce(&mut WorkingSet) + 'a,
-        cx: &mut Context<Self>,
-    ) {
-        let has_tabs = self
-            .active_project()
-            .map(|p| p.working_set.tab_count() > 0)
-            .unwrap_or(false);
-        if !has_tabs {
-            return;
-        }
-        self.persist_active_session();
-        if let Some(proj) = self.active_project_mut() {
-            op(&mut proj.working_set);
-        }
-        self.restore_active_session(cx);
-        self.schedule_session_save(cx);
+    pub(crate) fn do_switch<'a>(&'a mut self, op: impl FnOnce(&mut WorkingSet) + 'a, cx: &mut Context<Self>) {
+        self.run_model(cx, |m, mcx| m.do_switch(op, mcx));
     }
 
     pub fn switch_to_tab(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.do_switch(|ws| ws.set_active_tab(index), cx);
+        self.run_model(cx, |m, mcx| m.switch_to_tab(index, mcx));
     }
 
     pub fn next_tab(&mut self, cx: &mut Context<Self>) {
-        self.do_switch(|ws| ws.next_tab(), cx);
+        self.run_model(cx, |m, mcx| m.next_tab(mcx));
     }
 
     pub fn prev_tab(&mut self, cx: &mut Context<Self>) {
-        self.do_switch(|ws| ws.prev_tab(), cx);
+        self.run_model(cx, |m, mcx| m.prev_tab(mcx));
     }
 
     pub fn select_tab_number(&mut self, number: usize, cx: &mut Context<Self>) {
-        self.do_switch(|ws| ws.select_tab_by_number(number), cx);
+        self.run_model(cx, |m, mcx| m.select_tab_number(number, mcx));
     }
 
     pub fn close_tab_at(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.persist_active_session();
-        if let Some(proj) = self.active_project_mut() {
-            proj.working_set.close_tab(index);
-            // Closing a tab only removes the view; the Log Space keeps its
-            // files, Filter and Markers.
-        }
-        self.restore_active_session(cx);
-        // The Remote Caches and Server connections no open tab uses go
-        // with it.
-        self.drop_unused_remote_caches();
-        self.release_servers_without_open_tabs();
-        self.schedule_session_save(cx);
+        self.run_model(cx, |m, mcx| m.close_tab_at(index, mcx));
     }
 
     /// Close the active tab, unless it is a Pinned Tab.
     pub fn close_active_tab(&mut self, cx: &mut Context<Self>) {
-        if let Some(idx) = self
-            .active_project()
-            .and_then(|p| p.working_set.active_tab_index())
-        {
-            if self.active_project().is_some_and(|p| p.working_set.is_pinned(idx)) {
-                return;
-            }
-            self.close_tab_at(idx, cx);
-        }
+        self.run_model(cx, |m, mcx| m.close_active_tab(mcx));
     }
 
     /// Close the unpinned tabs `scope` reaches from the tab at `index`.
     pub fn close_scope_at(&mut self, scope: CloseScope, index: usize, cx: &mut Context<Self>) {
-        self.persist_active_session();
-        if let Some(proj) = self.active_project_mut() {
-            proj.working_set.close_scope(scope, index);
-        }
-        self.restore_active_session(cx);
-        // The Remote Caches and Server connections no open tab uses go
-        // with it.
-        self.drop_unused_remote_caches();
-        self.release_servers_without_open_tabs();
-        self.schedule_session_save(cx);
+        self.run_model(cx, |m, mcx| m.close_scope_at(scope, index, mcx));
     }
 
     /// Pin or unpin the tab at `index`; the active tab stays the same tab.
     pub fn set_tab_pinned(&mut self, index: usize, pinned: bool, cx: &mut Context<Self>) {
-        self.persist_active_session();
-        if let Some(proj) = self.active_project_mut() {
-            if pinned {
-                proj.working_set.pin_tab(index);
-            } else {
-                proj.working_set.unpin_tab(index);
-            }
-        }
-        self.schedule_session_save(cx);
-        cx.notify();
+        self.run_model(cx, |m, mcx| m.set_tab_pinned(index, pinned, mcx));
     }
 
     /// The file a File View tab shows.
@@ -534,81 +234,14 @@ impl AppView {
         cx.notify();
     }
 
-    /// The session a newly opened tab of `space` starts with. An Imported
-    /// space opens in the Parsed View; a Scratch space opens in the Raw View
-    /// while it is empty and otherwise in the view last used.
-    fn new_tab_session(&mut self, space: &LogSpace) -> TabSessionState {
-        self.ensure_space_loaded(space);
-        let mut session = TabSessionState::new();
-        session.mode = match space.kind {
-            LogSpaceKind::Static | LogSpaceKind::Live => ViewMode::Parsed,
-            LogSpaceKind::Scratch => {
-                let empty = space.files.iter().all(|f| {
-                    self.model.workspace.parsed_files
-                        .get(&f.file_id)
-                        .is_none_or(|p| p.len() == 0)
-                });
-                if empty { ViewMode::Raw } else { space.last_mode }
-            }
-        };
-        session
-    }
-
     /// Open a Log Space in a tab, or focus its tab when it is already open.
     pub fn open_log_space_tab(&mut self, space_id: &str, cx: &mut Context<Self>) {
-        let Some(space) = self.active_project().and_then(|p| p.log_space(space_id)).cloned() else {
-            return;
-        };
-        self.persist_active_session();
-        let session = self.new_tab_session(&space);
-        self.find_filter_off_when_opened_again(&TabTarget::LogSpace { space_id: space_id.to_string() });
-        if let Some(proj) = self.active_project_mut() {
-            proj.open_log_space(space_id, session);
-        }
-        self.model.workspace.expanded_spaces.insert(space_id.to_string());
-        self.restore_active_session(cx);
-        self.schedule_session_save(cx);
-        cx.notify();
-    }
-
-    /// A view opened again (no tab shows `target` yet): its Find Filter
-    /// starts off on every Focus Tab, while the find text is kept.
-    fn find_filter_off_when_opened_again(&mut self, target: &TabTarget) {
-        let Some(proj) = self.active_project_mut() else { return };
-        if proj.working_set.find_tab(target).is_some() {
-            return;
-        }
-        let Some(space) = target.space_id().and_then(|id| proj.log_space_mut(id)) else { return };
-        let focus = match target {
-            TabTarget::LogSpace { .. } => Some(&mut space.focus),
-            TabTarget::FileView { file_id, .. } => space.file_focus.get_mut(file_id),
-            TabTarget::InvestigationBoard { .. } => None,
-        };
-        if let Some(focus) = focus {
-            focus.clear_find_filters();
-        }
+        self.run_model(cx, |m, mcx| m.open_log_space_tab(space_id, mcx));
     }
 
     /// Open one file of a Log Space on its own, or focus its tab.
     pub fn open_file_view_tab(&mut self, space_id: &str, file_id: &str, cx: &mut Context<Self>) {
-        let Some(space) = self.active_project().and_then(|p| p.log_space(space_id)).cloned() else {
-            return;
-        };
-        if !space.has_file(file_id) {
-            return;
-        }
-        self.persist_active_session();
-        let session = self.new_tab_session(&space);
-        self.find_filter_off_when_opened_again(&TabTarget::FileView {
-            space_id: space_id.to_string(),
-            file_id: file_id.to_string(),
-        });
-        if let Some(proj) = self.active_project_mut() {
-            proj.open_file_view(space_id, file_id, session);
-        }
-        self.restore_active_session(cx);
-        self.schedule_session_save(cx);
-        cx.notify();
+        self.run_model(cx, |m, mcx| m.open_file_view_tab(space_id, file_id, mcx));
     }
 
     /// Open a Log Space of another project: switch to that project first.
