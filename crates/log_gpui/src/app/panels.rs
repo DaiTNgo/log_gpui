@@ -1,55 +1,42 @@
-//! Logic: floating panel visibility and drag/resize gestures.
+//! Floating panel visibility and drag/resize gestures. The state and the
+//! gestures are `log_core::ui_model::focus::panels`; this is the GPUI glue
+//! that turns pixels into plain numbers.
 
 use super::AppView;
-use crate::ui::floating_panel::{FloatingPanelState, PanelEdge, PanelGesture, PanelKind};
-use gpui::{
-    Context, Pixels,
-};
+use crate::ui::floating_panel::{FloatingPanelState, PanelEdge, PanelKind};
+use gpui::{Context, Pixels};
+use log_core::ui_model::{Point, Rect};
+
+/// A GPUI point as the view-model's plain numbers.
+pub(super) fn point(p: gpui::Point<Pixels>) -> Point {
+    Point::new(p.x.as_f32(), p.y.as_f32())
+}
+
+/// GPUI bounds as the view-model's plain numbers.
+pub(super) fn rect(b: gpui::Bounds<Pixels>) -> Rect {
+    Rect::new(b.origin.x.as_f32(), b.origin.y.as_f32(), b.size.width.as_f32(), b.size.height.as_f32())
+}
 
 impl AppView {
     pub fn toggle_panel(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
-        let panel = self.model.focus.floating_panels.entry(kind).or_insert_with(|| {
-            FloatingPanelState::default_for(kind)
-        });
-        panel.open = !panel.open;
-        self.model.focus.panel_gesture = None;
-        if panel.open && kind == PanelKind::Filter {
-            self.model.focus.focus.search_mut().is_open = false;
-        }
+        self.model.focus.toggle_panel(kind);
         cx.notify();
     }
 
     pub fn panel(&self, kind: PanelKind) -> FloatingPanelState {
-        *self
-            .model.focus.floating_panels
-            .get(&kind)
-            .unwrap_or(&FloatingPanelState::default_for(kind))
+        self.model.focus.panel(kind)
     }
 
     pub fn panel_mut(&mut self, kind: PanelKind) -> &mut FloatingPanelState {
-        self.model.focus.floating_panels
-            .entry(kind)
-            .or_insert_with(|| FloatingPanelState::default_for(kind))
+        self.model.focus.panel_mut(kind)
     }
 
     pub fn toggle_filter_builder(&mut self, cx: &mut Context<Self>) {
         self.toggle_panel(PanelKind::Filter, cx);
     }
 
-    pub fn panel_begin_move(
-        &mut self,
-        kind: PanelKind,
-        pos: gpui::Point<Pixels>,
-        _cx: &mut Context<Self>,
-    ) {
-        let st = self.panel(kind);
-        self.model.focus.panel_gesture = Some(PanelGesture {
-            kind,
-            edge: None,
-            start: st,
-            mouse_x: pos.x.as_f32(),
-            mouse_y: pos.y.as_f32(),
-        });
+    pub fn panel_begin_move(&mut self, kind: PanelKind, pos: gpui::Point<Pixels>, _cx: &mut Context<Self>) {
+        self.model.focus.panel_begin_move(kind, point(pos));
     }
 
     pub fn panel_begin_resize(
@@ -59,55 +46,20 @@ impl AppView {
         pos: gpui::Point<Pixels>,
         _cx: &mut Context<Self>,
     ) {
-        let st = self.panel(kind);
-        self.model.focus.panel_gesture = Some(PanelGesture {
-            kind,
-            edge: Some(edge),
-            start: st,
-            mouse_x: pos.x.as_f32(),
-            mouse_y: pos.y.as_f32(),
-        });
+        self.model.focus.panel_begin_resize(kind, edge, point(pos));
     }
 
-    pub fn panel_gesture_move(
-        &mut self,
-        kind: PanelKind,
-        pos: gpui::Point<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(gesture) = self.model.focus.panel_gesture else {
-            return;
-        };
-        if gesture.kind != kind {
-            return;
+    pub fn panel_gesture_move(&mut self, kind: PanelKind, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        if self.model.focus.panel_gesture_move(kind, point(pos)) {
+            cx.notify();
         }
-        let dx = pos.x.as_f32() - gesture.mouse_x;
-        let dy = pos.y.as_f32() - gesture.mouse_y;
-        let st = self.panel_mut(kind);
-        match gesture.edge {
-            None => {
-                st.x = gesture.start.x + dx;
-                st.y = gesture.start.y + dy;
-            }
-            Some(edge) => {
-                let (x, y, w, h) = edge.apply(&gesture.start, dx, dy);
-                st.x = x;
-                st.y = y;
-                st.w = w;
-                st.h = h;
-            }
-        }
-        cx.notify();
     }
 
     pub fn panel_gesture_end(&mut self, _cx: &mut Context<Self>) {
-        self.model.focus.panel_gesture = None;
+        self.model.focus.panel_gesture_end();
     }
 
     pub fn close_all_panels(&mut self) {
-        for panel in self.model.focus.floating_panels.values_mut() {
-            panel.open = false;
-        }
-        self.model.focus.panel_gesture = None;
+        self.model.focus.close_all_panels();
     }
 }

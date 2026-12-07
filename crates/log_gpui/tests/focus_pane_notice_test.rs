@@ -1,9 +1,10 @@
+//! The pure tests (`notice_for_empty_pane`, the counter label) moved to
+//! `log_core/tests/ui_model_focus_notice.rs`.
 mod common;
 
 use common::Harness;
 use gpui::TestAppContext;
 use log_gpui::focus::FocusPaneNotice;
-use log_gpui::search::SearchState;
 
 fn lines() -> Vec<String> {
     vec![
@@ -33,29 +34,6 @@ fn counter(h: &mut Harness) -> String {
 fn filter_level(h: &mut Harness, value: &str) {
     h.view.update(&mut h.cx, |app, cx| app.filter_toggle_value("level", value, cx));
     h.cx.run_until_parked();
-}
-
-#[test]
-fn notice_for_empty_pane() {
-    assert_eq!(FocusPaneNotice::for_empty_pane(None, false, false), FocusPaneNotice::Hint);
-    assert_eq!(
-        FocusPaneNotice::for_empty_pane(Some("tmeout"), false, false),
-        FocusPaneNotice::NoMatches { expression: "tmeout".into(), filtering: false }
-    );
-    assert_eq!(FocusPaneNotice::for_empty_pane(None, true, true), FocusPaneNotice::FilterExcludesAll);
-    // Filter leaves no line: that is the cause even with a Search Expression.
-    assert_eq!(FocusPaneNotice::for_empty_pane(Some("db"), true, true), FocusPaneNotice::FilterExcludesAll);
-    assert_eq!(
-        FocusPaneNotice::for_empty_pane(Some("db"), true, false),
-        FocusPaneNotice::NoMatches { expression: "db".into(), filtering: true }
-    );
-}
-
-#[test]
-fn counter_tells_no_search_from_no_matches() {
-    assert_eq!(SearchState::counter_label(false, (0, 0)), "–");
-    assert_eq!(SearchState::counter_label(true, (0, 0)), "0/0");
-    assert_eq!(SearchState::counter_label(true, (2, 5)), "2/5");
 }
 
 #[gpui::test]
