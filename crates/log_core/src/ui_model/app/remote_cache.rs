@@ -202,6 +202,7 @@ impl AppModel {
             self.sources.live.cache_failed.remove(&id);
         }
         cache::sweep(&self.remote_cache_root(), &keep);
+        self.drop_unused_index_caches();
     }
 
     /// The Servers whose files (Remote Files, Remote Commands, Live Globs)

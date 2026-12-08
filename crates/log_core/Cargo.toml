@@ -33,6 +33,10 @@ lzma-rs = "=0.3.0"
 bzip2 = "=0.6.1"
 # Finding line breaks while indexing a file.
 memchr = "2.8.3"
+# Sets of rows (Matches, rows passing a Filter): `row_set::RowSet`.
+roaring = "0.12"
+# Checksums of the sections of an Index Cache (`index::cache`).
+crc32fast = "1.5"
 # The lock of a file's index: a view reads it while its rows are read
 # (`read_recursive`), which std's RwLock may deadlock on while Indexing
 # waits to write.
@@ -60,4 +64,8 @@ required-features = ["testing"]
 
 [[test]]
 name = "ui_model_workspace_tabs"
+required-features = ["testing"]
+
+[[test]]
+name = "ui_model_app_index_cache"
 required-features = ["testing"]

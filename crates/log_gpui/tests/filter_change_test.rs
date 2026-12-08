@@ -46,7 +46,7 @@ fn matches_and_highlights_survive_a_filter_change(cx: &mut TestAppContext) {
         assert_eq!(app.model.focus.focus.search().total_matches(), total);
         // The pane lists the Matches that also pass the Filter.
         let expected: Vec<usize> =
-            app.model.focus.focus.search().matched_rows.iter().copied().filter(|ix| app.model.query.filter_pass.contains(*ix)).collect();
+            app.model.focus.focus.search().matched_rows.iter().filter(|ix| app.model.query.filter_pass.contains(*ix)).collect();
         assert_eq!(pane(app), expected);
         assert_eq!(app.model.query.filter_pass.len(), 10);
     });

@@ -7,7 +7,7 @@
 
 use super::line_index::{line_text, split_lines};
 use super::{Indexed, LineIndex, LineSource};
-use std::collections::BTreeMap;
+use crate::row_set::RowSet;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -88,8 +88,8 @@ pub type Matcher = dyn Fn(usize, &[&str]) -> Vec<u32> + Send + Sync;
 /// What a Scan found so far.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Found {
-    /// Matching lines, ascending.
-    pub lines: Vec<u32>,
+    /// Matching lines.
+    pub lines: RowSet,
     /// Lines read so far, and to read.
     pub scanned: usize,
     pub total: usize,
@@ -109,7 +109,7 @@ impl Found {
     /// lines of a live file, read alone.
     pub fn append(&mut self, more: Found) {
         debug_assert!(self.lines.last().is_none_or(|l| more.lines.first().is_none_or(|m| m > l)));
-        self.lines.extend(more.lines);
+        self.lines.union_with(&more.lines);
         self.scanned += more.scanned;
         self.total += more.total;
         self.done &= more.done;
@@ -268,7 +268,6 @@ pub fn scan_blocks(
     mut on_step: impl FnMut(Found),
 ) -> Found {
     let order = block_order(lines.clone(), around);
-    let mut parts: BTreeMap<usize, Vec<u32>> = BTreeMap::new();
     let mut found = Found { total: lines.len(), ..Found::default() };
     let mut published = None::<Instant>;
     let workers = workers.max(1);
@@ -288,7 +287,7 @@ pub fn scan_blocks(
         for (block, result) in round.iter().zip(results) {
             match result {
                 Ok(hits) => {
-                    parts.insert(block.start, hits);
+                    found.lines.extend(hits.into_iter().map(|l| l as usize));
                     found.scanned += block.len();
                 }
                 Err(error) => {
@@ -301,11 +300,10 @@ pub fn scan_blocks(
         }
         if found.scanned < found.total && published.is_none_or(|at: Instant| at.elapsed() >= PUBLISH_EVERY) {
             published = Some(Instant::now());
-            found.lines = parts.values().flatten().copied().collect();
             on_step(found.clone());
         }
     }
-    found.lines = parts.into_values().flatten().collect();
+    found.lines.optimize();
     found.done = found.scanned == found.total && found.error.is_none();
     found
 }

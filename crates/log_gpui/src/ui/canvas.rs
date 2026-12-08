@@ -868,7 +868,7 @@ struct RowEnv {
     selected_pos: Option<usize>,
     row_flash: Option<(usize, u64)>,
     search_matcher: Option<crate::search_expr::Matcher>,
-    matched_positions: Arc<Vec<usize>>,
+    matched_positions: Arc<crate::row_set::RowSet>,
     current_match_pos: Option<usize>,
     scroll_handle: UniformListScrollHandle,
     layout: ColumnLayoutState,

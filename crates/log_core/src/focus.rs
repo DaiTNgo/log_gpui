@@ -140,8 +140,8 @@ pub struct FocusFind {
     pub query: String,
     matcher: Option<Matcher>,
     pub parse_error: Option<SearchError>,
-    /// Positions in the tab's rows of the rows that match, ascending.
-    pub hits: Vec<usize>,
+    /// Positions in the tab's rows of the rows that match.
+    pub hits: crate::row_set::RowSet,
     /// Selected hit, an index into `hits`.
     pub current: usize,
     /// Find Filter switched on: the tab lists only the rows Focus Find finds.
@@ -205,8 +205,8 @@ impl FocusFind {
     /// `compute_hits` with the rows read by `text` (see `set_query_with`).
     pub fn compute_hits_with<S: AsRef<str>>(&mut self, len: usize, text: impl Fn(usize) -> S + Sync, reset: bool) {
         self.hits = match &self.matcher {
-            Some(matcher) => crate::par::filter_range(0..len, |row| matcher.is_match(text(row).as_ref())),
-            None => Vec::new(),
+            Some(matcher) => crate::par::filter_range(0..len, |row| matcher.is_match(text(row).as_ref())).into(),
+            None => crate::row_set::RowSet::new(),
         };
         if reset || self.current >= self.hits.len() {
             self.current = 0;
@@ -215,7 +215,7 @@ impl FocusFind {
 
     /// Find the hits among `lines`. The selected hit is kept unless `reset`.
     pub fn compute_hits<'a>(&mut self, lines: impl Iterator<Item = &'a str>, reset: bool) {
-        self.hits.clear();
+        self.hits = crate::row_set::RowSet::new();
         if let Some(matcher) = &self.matcher {
             for (row, text) in lines.enumerate() {
                 if matcher.is_match(text) {
@@ -283,7 +283,7 @@ impl FocusFind {
 
     /// Row position of the selected hit.
     pub fn current_row(&self) -> Option<usize> {
-        self.hits.get(self.current).copied()
+        self.hits.get(self.current)
     }
 
     /// Select the next hit (wrapping) and return its row position.

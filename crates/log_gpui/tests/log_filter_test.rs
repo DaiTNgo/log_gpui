@@ -29,7 +29,7 @@ fn sample() -> Vec<LogEntry> {
 
 fn visible(state: &FilterState, entries: &[LogEntry]) -> Vec<usize> {
     let index = FilterIndex::build(entries);
-    state.evaluate(&index.read(), entries)
+    state.evaluate(&index.read(), entries).to_vec()
 }
 
 // ─── Detection ───────────────────────────────────────────────────────────────

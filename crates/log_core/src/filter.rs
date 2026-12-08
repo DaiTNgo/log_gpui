@@ -6,6 +6,7 @@
 //! "hide these". A row with no value in a column never matches it.
 
 use crate::filter_index::{ColumnIndex, RowIds, RowTable, ViewIndexRead, with_value_of};
+use crate::row_set::RowSet;
 use crate::rows::Rows;
 use crate::unicode_text::{self, Needle};
 use serde::{Deserialize, Serialize};
@@ -13,20 +14,20 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 /// The rows that pass the Filter, ascending. With no Filter in effect every
-/// row passes, and no list of them is kept (lean-view-memory, decision 5).
+/// row passes, and no set of them is kept (lean-view-memory, decision 5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FilterPass {
     /// Every row of the view, `0..rows`.
     All { rows: usize },
-    /// The rows that pass, ascending.
-    Rows(Arc<Vec<usize>>),
+    /// The rows that pass.
+    Rows(Arc<RowSet>),
 }
 
 /// The passing rows from some row on, to walk alongside the rows.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum PassFrom<'a> {
     All,
-    Rows(&'a [usize]),
+    Rows(crate::row_set::Iter<'a>),
 }
 
 impl Default for FilterPass {
@@ -50,7 +51,7 @@ impl FilterPass {
     pub fn contains(&self, row: usize) -> bool {
         match self {
             Self::All { rows } => row < *rows,
-            Self::Rows(rows) => rows.binary_search(&row).is_ok(),
+            Self::Rows(rows) => rows.contains(row),
         }
     }
 
@@ -62,22 +63,31 @@ impl FilterPass {
     /// The passing rows from the `pos`-th on.
     pub fn iter_from_pos(&self, pos: usize) -> impl Iterator<Item = usize> + '_ {
         let (range, list) = match self {
-            Self::All { rows } => (pos.min(*rows)..*rows, &[][..]),
-            Self::Rows(rows) => (0..0, &rows[pos.min(rows.len())..]),
+            Self::All { rows } => (pos.min(*rows)..*rows, None),
+            Self::Rows(rows) => (0..0, Some(rows.iter_from_pos(pos))),
         };
-        range.chain(list.iter().copied())
+        range.chain(list.into_iter().flatten())
+    }
+
+    /// How many rows before `row` pass: the position `row` has, or would
+    /// have, among the passing rows.
+    pub fn position_of(&self, row: usize) -> usize {
+        match self {
+            Self::All { rows } => row.min(*rows),
+            Self::Rows(rows) => rows.partition_point(row),
+        }
     }
 
     /// The passing rows from row `row` on.
     pub fn from_row(&self, row: usize) -> PassFrom<'_> {
         match self {
             Self::All { .. } => PassFrom::All,
-            Self::Rows(rows) => PassFrom::Rows(&rows[rows.partition_point(|&r| r < row)..]),
+            Self::Rows(rows) => PassFrom::Rows(rows.iter_from_row(row)),
         }
     }
 
     /// Rows appended after the last: with every row passing they all pass,
-    /// else `passing` (ascending, after the rows before) join the list.
+    /// else `passing` (ascending, after the rows before) join the set.
     pub fn append(&mut self, rows_now: usize, passing: impl IntoIterator<Item = usize>) {
         match self {
             Self::All { rows } => *rows = rows_now,
@@ -85,7 +95,7 @@ impl FilterPass {
         }
     }
 
-    /// What tells two results apart cheaply: the list and its length.
+    /// What tells two results apart cheaply: the set and its length.
     pub fn key(&self) -> (usize, usize) {
         match self {
             Self::All { rows } => (0, *rows),
@@ -96,10 +106,24 @@ impl FilterPass {
     pub fn to_vec(&self) -> Vec<usize> {
         self.iter().collect()
     }
+
+    /// Bytes it holds for the passing rows.
+    pub fn memory_bytes(&self) -> usize {
+        match self {
+            Self::All { .. } => 0,
+            Self::Rows(rows) => rows.memory_bytes(),
+        }
+    }
 }
 
 impl From<Vec<usize>> for FilterPass {
     fn from(rows: Vec<usize>) -> Self {
+        Self::Rows(Arc::new(rows.into()))
+    }
+}
+
+impl From<RowSet> for FilterPass {
+    fn from(rows: RowSet) -> Self {
         Self::Rows(Arc::new(rows))
     }
 }
@@ -107,6 +131,12 @@ impl From<Vec<usize>> for FilterPass {
 impl PartialEq<Vec<usize>> for FilterPass {
     fn eq(&self, other: &Vec<usize>) -> bool {
         self.len() == other.len() && self.iter().eq(other.iter().copied())
+    }
+}
+
+impl PartialEq<RowSet> for FilterPass {
+    fn eq(&self, other: &RowSet) -> bool {
+        self.len() == other.len() && self.iter().eq(other.iter())
     }
 }
 
@@ -351,19 +381,19 @@ impl FilterState {
     }
 
     /// The indices of the rows that pass the Filter.
-    pub fn evaluate<R: Rows + ?Sized>(&self, index: &ViewIndexRead, rows: &R) -> Vec<usize> {
+    pub fn evaluate<R: Rows + ?Sized>(&self, index: &ViewIndexRead, rows: &R) -> RowSet {
         self.evaluate_from(index, rows, 0)
     }
 
     /// The indices of the rows from `start` on that pass the Filter. Values
     /// come from `index`; `rows` reads the text of a value the index does
     /// not keep (a column with too many values, rows it does not cover).
-    pub fn evaluate_from<R: Rows + ?Sized>(&self, index: &ViewIndexRead, rows: &R, start: usize) -> Vec<usize> {
-        let (mut visible, text) = self.evaluate_split(index, rows.len(), start);
-        if !text.is_empty() {
-            visible.retain(|&row| text.iter().all(|c| c.passes_row(rows, row)));
+    pub fn evaluate_from<R: Rows + ?Sized>(&self, index: &ViewIndexRead, rows: &R, start: usize) -> RowSet {
+        let (visible, text) = self.evaluate_split(index, rows.len(), start);
+        if text.is_empty() {
+            return visible;
         }
-        visible
+        visible.iter().filter(|&row| text.iter().all(|c| c.passes_row(rows, row))).collect()
     }
 
     /// The Filter in two steps (task 5.3). The rows from `start` on (of
@@ -371,11 +401,11 @@ impl FilterState {
     /// the Time Range), and the conditions that need the text of a row's
     /// value, for those rows to pass as well: a Scan reads it for lines
     /// read from disk.
-    pub fn evaluate_split(&self, index: &ViewIndexRead, len: usize, start: usize) -> (Vec<usize>, Vec<TextCondition>) {
+    pub fn evaluate_split(&self, index: &ViewIndexRead, len: usize, start: usize) -> (RowSet, Vec<TextCondition>) {
         if self.paused {
-            return ((start..len).collect(), Vec::new());
+            return (RowSet::from_range(start..len), Vec::new());
         }
-        let mut visible = Vec::with_capacity(len.saturating_sub(start));
+        let mut visible = RowSet::new();
         let stale = index.rows() != len;
         let mut by_ids: Vec<(&ColumnFilter, CompiledColumn)> = Vec::new();
         let mut text = Vec::new();
@@ -399,6 +429,7 @@ impl FilterState {
                 visible.push(row);
             }
         }
+        visible.optimize();
         (visible, text)
     }
 }

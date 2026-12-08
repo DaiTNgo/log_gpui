@@ -260,14 +260,14 @@ impl Buckets {
         from: usize,
         full: &Range<f64>,
         filter_pass: Option<crate::filter::PassFrom<'_>>,
-        matches: &[usize],
+        matches: impl IntoIterator<Item = usize>,
     ) -> Result<(), NeedsRecount> {
         let Some(grid) = self.grid else { return Ok(()) };
         use crate::filter::PassFrom;
         // `None`: every row passes.
         let mut pass = filter_pass.map(|p| match p {
             PassFrom::All => None,
-            PassFrom::Rows(rows) => Some(rows.iter().copied().peekable()),
+            PassFrom::Rows(rows) => Some(rows.peekable()),
         });
         let mut outside = false;
         for row in from..rows.len() {
@@ -302,7 +302,7 @@ impl Buckets {
             }
         }
         // A Match marks its column, whether a Parent Line or not.
-        for &row in matches {
+        for row in matches {
             if let Some(col) = rows.ts.get(row).and_then(|t| grid.column_of(t)) {
                 self.matched[col] = true;
             }
@@ -320,7 +320,7 @@ impl Buckets {
         axis: &TimeAxis,
         from: usize,
         filter_pass: Option<crate::filter::PassFrom<'_>>,
-        matches: &[usize],
+        matches: impl IntoIterator<Item = usize>,
     ) -> Result<(), NeedsRecount> {
         if self.grid != Some(axis.grid()) || filter_pass.is_some() != self.filtered.is_some() {
             return Err(NeedsRecount);
@@ -333,7 +333,7 @@ impl Buckets {
 /// class, those in `filter_pass` (ascending rows; `None` with no Filter)
 /// apart, the columns holding one of `matches` (ascending rows), and the
 /// rows with no time.
-pub fn count_buckets(rows: RowFacts, axis: &TimeAxis, filter_pass: Option<crate::filter::PassFrom<'_>>, matches: &[usize]) -> Buckets {
+pub fn count_buckets(rows: RowFacts, axis: &TimeAxis, filter_pass: Option<crate::filter::PassFrom<'_>>, matches: impl IntoIterator<Item = usize>) -> Buckets {
     let mut buckets = Buckets::empty(axis.grid(), filter_pass.is_some());
     // The axis comes from these rows: none is outside it.
     let _ = buckets.count(rows, 0, &(f64::NEG_INFINITY..f64::INFINITY), filter_pass, matches);
@@ -487,7 +487,7 @@ mod tests {
         rows.push((hm(10, 3), Some(LogLevel::Fatal), false));
         rows.push((hm(10, 3), Some(LogLevel::Info), false));
         let (ts, class) = facts(&rows);
-        let b = count_buckets(RowFacts { ts: &ts, class: &class }, &axis(hm(10, 0), hm(10, 5)), None, &[]);
+        let b = count_buckets(RowFacts { ts: &ts, class: &class }, &axis(hm(10, 0), hm(10, 5)), None, []);
         assert_eq!(b.counts[2], [0, 1, 1]);
         assert_eq!(b.counts[3], [1, 0, 1]);
         assert_eq!(b.filtered, None);
@@ -496,7 +496,7 @@ mod tests {
     #[test]
     fn lines_with_no_level_are_grey() {
         let (ts, class) = facts(&[(hm(10, 0), None, false), (hm(10, 1), None, false)]);
-        let b = count_buckets(RowFacts { ts: &ts, class: &class }, &axis(hm(10, 0), hm(10, 1)), None, &[]);
+        let b = count_buckets(RowFacts { ts: &ts, class: &class }, &axis(hm(10, 0), hm(10, 1)), None, []);
         assert!(b.counts.iter().all(|c| c[1] == 0 && c[2] == 0));
         assert_eq!(b.counts.iter().map(|c| c[0]).sum::<u32>(), 2);
     }
@@ -515,7 +515,8 @@ mod tests {
         let r = RowFacts { ts: &ts, class: &class };
         let a = axis(hm(10, 30), hm(10, 45));
         // Filter: level = ERROR. Matches of `timeout`: rows 1 and 2.
-        let b = count_buckets(r, &a, Some(crate::filter::PassFrom::Rows(&[1, 4])), &[1, 2]);
+        let pass = crate::row_set::RowSet::from([1, 4]);
+        let b = count_buckets(r, &a, Some(crate::filter::PassFrom::Rows(pass.iter())), [1, 2]);
         let filtered = b.filtered.as_ref().unwrap();
         assert_eq!((b.counts[1], filtered[1]), ([0, 0, 1], [0, 0, 1]));
         assert_eq!((b.counts[0], filtered[0]), ([1, 0, 0], [0, 0, 0]));
@@ -535,7 +536,7 @@ mod tests {
             (f64::NAN, None, true),
             (f64::NAN, None, false),
         ]);
-        let b = count_buckets(RowFacts { ts: &ts, class: &class }, &axis(hm(10, 0), hm(10, 1)), None, &[]);
+        let b = count_buckets(RowFacts { ts: &ts, class: &class }, &axis(hm(10, 0), hm(10, 1)), None, []);
         assert_eq!((b.untimed, b.first_untimed), (2, Some(1)));
         assert_eq!(b.counts.iter().map(|c| c.iter().sum::<u32>()).sum::<u32>(), 1);
     }
@@ -545,20 +546,20 @@ mod tests {
         let mut rows = vec![(hm(10, 0), Some(LogLevel::Info), false)];
         let (ts, class) = facts(&rows);
         let a = axis(hm(10, 0), hm(10, 5));
-        let mut b = count_buckets(RowFacts { ts: &ts, class: &class }, &a, None, &[]);
+        let mut b = count_buckets(RowFacts { ts: &ts, class: &class }, &a, None, []);
         // 200 lines in the last column.
         rows.extend((0..200).map(|i| (hm(10, 5), Some(if i % 2 == 0 { LogLevel::Warn } else { LogLevel::Info }), false)));
         let (ts, class) = facts(&rows);
-        assert_eq!(b.append(RowFacts { ts: &ts, class: &class }, &a, 1, None, &[]), Ok(()));
+        assert_eq!(b.append(RowFacts { ts: &ts, class: &class }, &a, 1, None, []), Ok(()));
         assert_eq!(b.counts[5], [100, 100, 0]);
         assert_eq!(b.counts[0], [1, 0, 0]);
         // A line past the end of the axis.
         rows.push((hm(10, 9), None, false));
         let (ts, class) = facts(&rows);
-        assert_eq!(b.append(RowFacts { ts: &ts, class: &class }, &a, 201, None, &[]), Err(NeedsRecount));
+        assert_eq!(b.append(RowFacts { ts: &ts, class: &class }, &a, 201, None, []), Err(NeedsRecount));
         // Counted on another grid: count again.
         let zoomed = TimeAxis { visible: hm(10, 0)..hm(10, 2), ..a.clone() };
-        assert_eq!(b.append(RowFacts { ts: &ts, class: &class }, &zoomed, 202, None, &[]), Err(NeedsRecount));
+        assert_eq!(b.append(RowFacts { ts: &ts, class: &class }, &zoomed, 202, None, []), Err(NeedsRecount));
     }
 
     #[test]

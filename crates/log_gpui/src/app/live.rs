@@ -168,6 +168,7 @@ impl AppView {
     /// Let go of what is held for a file no tab shows: its Line Index, its
     /// rows and its Remote Cache's open file, and its editor once saved.
     fn let_file_go(&mut self, file_id: &str) {
+        self.model.release_index_cache(file_id);
         self.model.workspace.warm.take(file_id);
         self.close_cached(file_id);
         self.model.workspace.parsed_files.remove(file_id);
@@ -219,6 +220,13 @@ impl AppView {
     pub fn set_warm_tab_budget(&mut self, mb: u32, cx: &mut Context<Self>) {
         self.model.workspace.workspace_state.warm_tab_budget_mb = mb;
         self.drop_dormant_files();
+        self.schedule_session_save(cx);
+        cx.notify();
+    }
+
+    /// Turn the Index Cache on or off and set its limit, in MB.
+    pub fn set_index_cache(&mut self, enabled: bool, limit_mb: u32, cx: &mut Context<Self>) {
+        self.model.set_index_cache(enabled, limit_mb);
         self.schedule_session_save(cx);
         cx.notify();
     }

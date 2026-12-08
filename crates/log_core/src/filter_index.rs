@@ -874,3 +874,141 @@ mod tests {
         assert_eq!(ids(&list), [MISSING; 4]);
     }
 }
+
+// ── Index Cache (`persist-line-index`) ──────────────────────────────────────
+
+use crate::index::cache::bin::{Bad, Read, Reader, Writer};
+
+impl Source {
+    fn save(&self, w: &mut Writer) {
+        match self {
+            Source::SourceFile => w.u8(0),
+            Source::LogName => w.u8(1),
+            Source::Stream => w.u8(2),
+            Source::Level => w.u8(3),
+            Source::Module => w.u8(4),
+            Source::RequestId => w.u8(5),
+            Source::TraceId => w.u8(6),
+            Source::Field(k) => {
+                w.u8(7);
+                w.str(k.as_str());
+            }
+        }
+    }
+
+    fn load(r: &mut Reader) -> Read<Self> {
+        Ok(match r.u8()? {
+            0 => Source::SourceFile,
+            1 => Source::LogName,
+            2 => Source::Stream,
+            3 => Source::Level,
+            4 => Source::Module,
+            5 => Source::RequestId,
+            6 => Source::TraceId,
+            7 => Source::Field(FieldKey::new(&r.str()?)),
+            b => return Err(Bad(format!("not a column source: {b}"))),
+        })
+    }
+}
+
+impl ColumnIndex {
+    fn save(&self, w: &mut Writer) {
+        w.str(&self.key);
+        w.str(&self.label);
+        w.seq(self.values.iter(), |w, v| {
+            w.str(&v.display);
+            w.str(&v.folded);
+            w.usize(v.count);
+        });
+        w.bool(self.overflow);
+        self.source.save(w);
+        w.usize(self.row_ids.from);
+        w.u16s(&self.row_ids.ids);
+        let mut folded: Vec<_> = self.folded_ids.iter().collect();
+        folded.sort();
+        w.seq(folded.into_iter(), |w, (k, &id)| {
+            w.str(k);
+            w.u16(id);
+        });
+        let mut spellings: Vec<_> = self.spellings.iter().collect();
+        spellings.sort();
+        w.seq(spellings.into_iter(), |w, (k, &(id, n))| {
+            w.str(k);
+            w.u16(id);
+            w.usize(n);
+        });
+        w.usize(self.rows);
+        w.usize(self.covered);
+    }
+
+    fn load(r: &mut Reader) -> Read<Self> {
+        Ok(Self {
+            key: r.str()?,
+            label: r.str()?,
+            values: r.seq(|r| Ok(ColumnValue { display: r.str()?, folded: r.str()?, count: r.usize()? }))?,
+            overflow: r.bool()?,
+            source: Source::load(r)?,
+            row_ids: RowIdList { from: r.usize()?, ids: r.u16s()? },
+            folded_ids: r.seq(|r| Ok((r.str()?, r.u16()?)))?.into_iter().collect(),
+            spellings: r.seq(|r| Ok((r.str()?, (r.u16()?, r.usize()?))))?.into_iter().collect(),
+            rows: r.usize()?,
+            covered: r.usize()?,
+        })
+    }
+}
+
+impl FilterIndex {
+    pub(crate) fn save(&self, w: &mut Writer) {
+        w.seq(self.columns.iter(), |w, c| c.save(w));
+        w.usize(self.rows);
+        w.f64s(&self.effective_ts);
+        w.opt(self.first_ts, |w, v| w.f64(v));
+        w.opt(self.first_ts_row, |w, v| w.usize(v));
+        for entry in [&self.min_entry, &self.max_entry] {
+            w.opt(entry.as_ref(), |w, (t, s)| {
+                w.f64(*t);
+                w.str(s);
+            });
+        }
+        w.usize(self.parent_row);
+        w.usize(self.parent_lines);
+        w.usize(self.timed_lines);
+        let mut kv: Vec<_> = self.kv_counts.iter().collect();
+        kv.sort();
+        w.seq(kv.into_iter(), |w, (k, &n)| {
+            w.str(k.as_str());
+            w.usize(n);
+        });
+        let mut fields: Vec<_> = self.field_cols.iter().collect();
+        fields.sort();
+        w.seq(fields.into_iter(), |w, k| w.str(k.as_str()));
+    }
+
+    pub(crate) fn load(r: &mut Reader) -> Read<Self> {
+        let columns = r.seq(ColumnIndex::load)?;
+        let rows = r.usize()?;
+        let effective_ts = std::sync::Arc::new(r.f64s()?);
+        let first_ts = r.opt(|r| r.f64())?;
+        let first_ts_row = r.opt(|r| r.usize())?;
+        let min_entry = r.opt(|r| Ok((r.f64()?, r.str()?)))?;
+        let max_entry = r.opt(|r| Ok((r.f64()?, r.str()?)))?;
+        let out = Self {
+            columns,
+            rows,
+            effective_ts,
+            first_ts,
+            first_ts_row,
+            min_entry,
+            max_entry,
+            parent_row: r.usize()?,
+            parent_lines: r.usize()?,
+            timed_lines: r.usize()?,
+            kv_counts: r.seq(|r| Ok((FieldKey::new(&r.str()?), r.usize()?)))?.into_iter().collect(),
+            field_cols: r.seq(|r| Ok(FieldKey::new(&r.str()?)))?.into_iter().collect(),
+        };
+        if out.columns.iter().any(|c| c.row_ids.len() > out.rows) {
+            return Err(Bad("Filter columns do not hold together".into()));
+        }
+        Ok(out)
+    }
+}

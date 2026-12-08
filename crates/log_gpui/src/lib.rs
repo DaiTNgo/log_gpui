@@ -34,6 +34,7 @@ pub use log_core::{
     pattern_field,
     raw_view,
     remote,
+    row_set,
     rotation_name,
     rows,
     sample,

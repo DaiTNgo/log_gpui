@@ -25,6 +25,7 @@ pub mod parser;
 pub mod pattern_field;
 pub mod raw_view;
 pub mod remote;
+pub mod row_set;
 pub mod rotation_name;
 pub mod rows;
 pub mod sample;

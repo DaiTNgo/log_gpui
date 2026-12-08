@@ -1,3 +1,4 @@
+use crate::row_set::RowSet;
 use crate::rows::Rows;
 use crate::search_expr::{Matcher, SearchError};
 use serde::{Deserialize, Serialize};
@@ -15,7 +16,7 @@ pub struct SearchState {
     /// The matching rows, ascending: the one list
     /// of the Matches, shared with the canvas.
     #[serde(skip)]
-    pub matched_rows: Arc<Vec<usize>>,
+    pub matched_rows: Arc<RowSet>,
     /// A newer Search Expression is waiting for its scan: the Matches are
     /// those of the one before it, and rows that arrive are left to the scan.
     #[serde(skip)]
@@ -66,7 +67,7 @@ impl SearchState {
             return None;
         }
         self.current_match_idx = (self.current_match_idx + 1) % self.matched_rows.len();
-        Some(self.matched_rows[self.current_match_idx])
+        self.matched_rows.get(self.current_match_idx)
     }
 
     pub fn prev_match(&mut self) -> Option<usize> {
@@ -78,7 +79,7 @@ impl SearchState {
         } else {
             self.current_match_idx -= 1;
         }
-        Some(self.matched_rows[self.current_match_idx])
+        self.matched_rows.get(self.current_match_idx)
     }
 
     /// Re-parse the typed text. A valid expression replaces the matcher, empty
@@ -111,12 +112,12 @@ impl SearchState {
     /// match with them).
     pub fn update_matches<R: Rows + ?Sized>(&mut self, entries: &R, rows: &[usize]) {
         self.update_matches_with(|matcher| {
-            crate::par::filter(rows, |entry_ix| entries.get(entry_ix).is_some_and(|entry| matcher.is_match(&entry.raw_line)))
+            crate::par::filter(rows, |entry_ix| entries.get(entry_ix).is_some_and(|entry| matcher.is_match(&entry.raw_line))).into()
         });
     }
 
     /// `update_matches` with the Matches `find` finds for the matcher.
-    pub fn update_matches_with(&mut self, find: impl FnOnce(&Matcher) -> Vec<usize>) {
+    pub fn update_matches_with(&mut self, find: impl FnOnce(&Matcher) -> RowSet) {
         let replaced = self.reparse();
         self.pending = false;
         if replaced {
@@ -124,7 +125,7 @@ impl SearchState {
         }
         let Some(matcher) = &self.matcher else {
             self.current_match_idx = 0;
-            self.matched_rows = Arc::new(Vec::new());
+            self.matched_rows = Arc::new(RowSet::new());
             return;
         };
         self.matched_rows = Arc::new(find(matcher));
@@ -136,7 +137,7 @@ impl SearchState {
     /// The Matches among the first rows were found elsewhere (`found`, the
     /// rows of a scan on a worker thread): they are the Matches now, and the
     /// rows from `scanned` on, which arrived meanwhile, are searched here.
-    pub fn set_scanned_matches<R: Rows + ?Sized>(&mut self, found: Vec<usize>, entries: &R, scanned: usize) {
+    pub fn set_scanned_matches<R: Rows + ?Sized>(&mut self, found: RowSet, entries: &R, scanned: usize) {
         self.pending = false;
         self.current_match_idx = 0;
         self.matched_rows = Arc::new(found);
@@ -148,8 +149,8 @@ impl SearchState {
     /// were found with.
     pub fn extend_matches<R: Rows + ?Sized>(&mut self, entries: &R, from: usize) {
         let Some(matcher) = &self.matcher else { return };
-        let rows: Vec<usize> = (from..entries.len()).collect();
-        let found = crate::par::filter(&rows, |ix| entries.get(ix).is_some_and(|e| matcher.is_match(&e.raw_line)));
+        let found =
+            crate::par::filter_range(from..entries.len(), |ix| entries.get(ix).is_some_and(|e| matcher.is_match(&e.raw_line)));
         if !found.is_empty() {
             Arc::make_mut(&mut self.matched_rows).extend(found);
         }
@@ -157,7 +158,7 @@ impl SearchState {
 
     /// Position (in the visible list) of the selected match, if any.
     pub fn current_match_pos(&self) -> Option<usize> {
-        self.matched_rows.get(self.current_match_idx).copied()
+        self.matched_rows.get(self.current_match_idx)
     }
 
     /// Find match byte ranges in a given text for highlight rendering, based on

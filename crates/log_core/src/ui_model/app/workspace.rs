@@ -36,6 +36,9 @@ pub struct State {
     pub file_format: String,
     /// Local files being read in the background, by `file_id`.
     pub loads: HashMap<String, core_loading::FileLoad>,
+    /// The file read and the cache key of each file read through the Index
+    /// Cache, by `file_id`: its cache is written again when it is let go.
+    pub cached_reads: HashMap<String, (String, String)>,
     /// Files to read in the background, once there is a context to.
     pub load_queue: Vec<core_loading::QueuedLoad>,
     /// Archives to unpack in the background, with the entries the open tab

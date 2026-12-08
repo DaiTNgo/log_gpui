@@ -9,7 +9,8 @@
 //! This is the state and the plain logic: starting the work and bringing its
 //! result back (`Cx::spawn_bg`, or the shell's executor) is the caller's.
 
-use crate::index::file::IndexedFile;
+use crate::index::cache::{Found, IndexCache, WORTH_BYTES, WORTH_TIME};
+use crate::index::file::{Extended, IndexedFile};
 use crate::index::indexing::{IndexOptions, Indexed, Outcome, index_into};
 use crate::index::tail::{TAIL_BYTES, Tail, read_tail};
 use crate::index::{ChainSource, DiskSource, HandleBudget, LineSource};
@@ -20,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How often the progress of a read is shown again.
 pub const PROGRESS_EVERY: Duration = Duration::from_millis(100);
@@ -122,16 +123,112 @@ pub fn index_file(
     budget: Arc<HandleBudget>,
     cancel: &AtomicBool,
 ) -> Option<std::io::Result<ParsedFile>> {
+    index_file_cached(path, options, indexed, budget, cancel, None)
+}
+
+/// The Index Cache a read uses (`persist-line-index`): where caches are, the
+/// key of the way the file is read, and the files whose caches stay
+/// whatever the folder's limit (the open tab's).
+#[derive(Debug, Clone)]
+pub struct CacheUse {
+    pub cache: IndexCache,
+    pub key: String,
+    pub keep: Vec<String>,
+}
+
+/// `index_file`, through the file's Index Cache when there is one: a cache
+/// of the file as it is is taken instead of Indexing, and only what was
+/// written since is read; a file Indexing read that was worth it gets its
+/// cache written, in the background.
+pub fn index_file_cached(
+    path: &str,
+    options: IndexOptions,
+    indexed: Arc<Indexed>,
+    budget: Arc<HandleBudget>,
+    cancel: &AtomicBool,
+    cache: Option<CacheUse>,
+) -> Option<std::io::Result<ParsedFile>> {
     // Read as a chain: a Live Log Space's file can take on a new Generation.
     let source = match DiskSource::stay_open(path, budget) {
         Ok(source) => Arc::new(ChainSource::new(Arc::new(source) as Arc<dyn LineSource>)),
         Err(e) => return Some(Err(e)),
     };
+    if let Some(c) = &cache
+        && let Some(file) = open_from_cache(path, &source, &options, &indexed, cancel, c)
+    {
+        return file;
+    }
+    let started = Instant::now();
     match index_into(&*source, &options, &indexed, cancel) {
-        Outcome::Done => Some(Ok(ParsedFile::from_indexed(IndexedFile::with_chain(source, indexed, options)))),
+        Outcome::Done => {
+            let len = source.len().unwrap_or(0);
+            if let Some(c) = cache
+                && (started.elapsed() >= WORTH_TIME || len >= WORTH_BYTES)
+            {
+                write_cache_in_background(path, source.clone(), &indexed, c);
+            }
+            Some(Ok(ParsedFile::from_indexed(IndexedFile::with_chain(source, indexed, options))))
+        }
         Outcome::Cancelled => None,
         Outcome::Failed(error) => Some(Err(std::io::Error::other(error))),
     }
+}
+
+/// The file read from its Index Cache, and on from there; `None` when there
+/// is no cache to take (Indexing reads the file), `Some(None)` if the read
+/// was cancelled.
+fn open_from_cache(
+    path: &str,
+    source: &Arc<ChainSource>,
+    options: &IndexOptions,
+    indexed: &Arc<Indexed>,
+    cancel: &AtomicBool,
+    c: &CacheUse,
+) -> Option<Option<std::io::Result<ParsedFile>>> {
+    let Found::Same(saved) = c.cache.open(path, &c.key, &**source) else { return None };
+    let len = source.len().ok()?;
+    let cached = saved.data.file.lines.end();
+    // Written on by more than it held: Indexing reads it faster, on every
+    // core, than reading on does.
+    if len.saturating_sub(cached) > cached {
+        return None;
+    }
+    indexed.take_saved(saved, len);
+    let file = IndexedFile::with_chain(source.clone(), indexed.clone(), options.clone());
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            return Some(None);
+        }
+        match file.extend() {
+            Ok(Extended::Appended { more: true, .. }) => continue,
+            Ok(Extended::Appended { .. } | Extended::Same) => break,
+            // Changed while it was being opened: read from the start.
+            Ok(Extended::Shrunk | Extended::Rewritten) | Err(_) => {
+                indexed.reset();
+                return None;
+            }
+        }
+    }
+    if indexed.data.read_recursive().file.lines.end() > cached + cached / 10 {
+        write_cache_in_background(path, source.clone(), indexed, c.clone());
+    }
+    Some(Some(Ok(ParsedFile::from_indexed(file))))
+}
+
+/// Write the Index Cache of the file at `path` on a thread of its own: what
+/// `indexed` holds of `source`, the index locked only while it is encoded.
+pub fn write_cache_in_background(path: &str, source: Arc<dyn LineSource>, indexed: &Arc<Indexed>, c: CacheUse) {
+    let (path, indexed) = (path.to_string(), indexed.clone());
+    std::thread::Builder::new()
+        .name("index cache".into())
+        .spawn(move || {
+            if let Err(e) = c.cache.write_indexed(&path, &c.key, &*source, &indexed, &c.keep)
+                && std::env::var_os("LOG_GPUI_LIVE_TRACE").is_some()
+            {
+                eprintln!("index cache of {path} not written: {e}");
+            }
+        })
+        .ok();
 }
 
 /// Read the last lines of the file at `path` now and again, on a thread,
@@ -328,4 +425,119 @@ pub fn filter_read_so_far(loads: &HashMap<String, FileLoad>, view_empty: bool, r
         return None;
     }
     reading(loads, reads).into_iter().map(|(_, percent)| percent).min()
+}
+
+#[cfg(test)]
+mod cache_tests {
+    //! A file opened from its Index Cache is the file Indexing reads
+    //! (`persist-line-index` decision 6, task 3.5).
+    use super::*;
+    use crate::index::cache::{self, encode};
+
+    /// Lines of every kind: with a level and a field, JSON, Continuation
+    /// Lines, blank lines and bytes that are not UTF-8.
+    fn lines(from: usize, n: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        for i in from..from + n {
+            let s = i % 86_400;
+            let line = match i % 13 {
+                5 => "    at com.example.Foo.bar(Foo.java:42)\n".to_string(),
+                8 => "\n".to_string(),
+                11 => format!("{{\"ts\":\"2026-09-05T10:00:{:02}Z\",\"level\":\"warn\",\"user\":\"u{}\"}}\n", s % 60, i % 7),
+                _ => format!(
+                    "2026-09-05 {:02}:{:02}:{:02}.{:03} [{}] [api] request {i} user={} took {}ms\n",
+                    s / 3600,
+                    (s / 60) % 60,
+                    s % 60,
+                    i % 1000,
+                    ["INFO", "WARN", "ERROR", "DEBUG"][i % 4],
+                    i % 97,
+                    i % 300
+                ),
+            };
+            out.extend_from_slice(line.as_bytes());
+            if i % 1000 == 123 {
+                out.extend_from_slice(b"junk \xff\xfe bytes\n");
+            }
+        }
+        out
+    }
+
+    fn options(no_lock: bool) -> IndexOptions {
+        IndexOptions { config: Arc::new(crate::extract::LineConfig::new(&["took".to_string()])), no_lock, ..Default::default() }
+    }
+
+    fn cache_use(dir: &std::path::Path, options: &IndexOptions) -> CacheUse {
+        CacheUse { cache: IndexCache::new(cache::root_in(dir), cache::DEFAULT_LIMIT_MB), key: cache::content_key(options), keep: Vec::new() }
+    }
+
+    /// What Indexing builds of the file at `path`, as its cache holds it.
+    fn indexed(path: &str, options: &IndexOptions) -> Arc<Indexed> {
+        let read = index_file(path, options.clone(), Arc::default(), HandleBudget::shared(), &AtomicBool::new(false));
+        read.unwrap().unwrap().indexed.unwrap().indexed.clone()
+    }
+
+    fn bytes_of(indexed: &Indexed) -> Vec<u8> {
+        encode(&indexed.data.read_recursive(), indexed.locked.load(Ordering::Acquire))
+    }
+
+    /// The file at `path` opened from its cache: `None` when it was not.
+    fn from_cache(path: &str, options: &IndexOptions, c: &CacheUse) -> Option<Arc<Indexed>> {
+        let disk = DiskSource::stay_open(path, HandleBudget::shared()).unwrap();
+        let source = Arc::new(ChainSource::new(Arc::new(disk) as Arc<dyn LineSource>));
+        let indexed = Arc::new(Indexed::default());
+        let parsed = open_from_cache(path, &source, options, &indexed, &AtomicBool::new(false), c)?;
+        Some(parsed.unwrap().unwrap().indexed.unwrap().indexed.clone())
+    }
+
+    #[test]
+    fn a_file_opened_from_its_cache_is_the_file_indexed_again() {
+        for no_lock in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let options = options(no_lock);
+            let c = cache_use(dir.path(), &options);
+            let path = dir.path().join("a.log").to_string_lossy().into_owned();
+            std::fs::write(&path, lines(0, 4_000)).unwrap();
+            let first = indexed(&path, &options);
+            c.cache.write_indexed(&path, &c.key, &DiskSource::on_demand(&path, HandleBudget::shared()), &first, &[]).unwrap();
+
+            let opened = from_cache(&path, &options, &c).expect("opened from its cache");
+            assert_eq!(bytes_of(&opened), bytes_of(&first), "no_lock={no_lock}: the same file");
+            assert_eq!(opened.outcome(), Some(Outcome::Done));
+
+            // Written on since (less than a tenth: the cache stays as it is).
+            let mut more = lines(0, 4_000);
+            more.extend(lines(4_000, 300));
+            std::fs::write(&path, &more).unwrap();
+            let opened = from_cache(&path, &options, &c).expect("opened from its cache of the start");
+            assert_eq!(bytes_of(&opened), bytes_of(&indexed(&path, &options)), "no_lock={no_lock}: read on from the cache");
+        }
+    }
+
+    #[test]
+    fn a_file_written_on_by_more_than_it_held_is_indexed() {
+        let dir = tempfile::tempdir().unwrap();
+        let options = options(false);
+        let c = cache_use(dir.path(), &options);
+        let path = dir.path().join("a.log").to_string_lossy().into_owned();
+        std::fs::write(&path, lines(0, 500)).unwrap();
+        c.cache.write_indexed(&path, &c.key, &DiskSource::on_demand(&path, HandleBudget::shared()), &indexed(&path, &options), &[]).unwrap();
+        let mut more = lines(0, 500);
+        more.extend(lines(500, 2_000));
+        std::fs::write(&path, &more).unwrap();
+        assert!(from_cache(&path, &options, &c).is_none());
+    }
+
+    #[test]
+    fn a_cancelled_read_writes_no_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let options = options(false);
+        let c = cache_use(dir.path(), &options);
+        let root = cache::root_in(dir.path());
+        let path = dir.path().join("a.log").to_string_lossy().into_owned();
+        std::fs::write(&path, lines(0, 2_000)).unwrap();
+        let read = index_file_cached(&path, options, Arc::default(), HandleBudget::shared(), &AtomicBool::new(true), Some(c));
+        assert!(read.is_none());
+        assert!(!root.exists() || std::fs::read_dir(&root).unwrap().next().is_none());
+    }
 }

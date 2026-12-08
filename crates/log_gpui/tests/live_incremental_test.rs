@@ -62,7 +62,7 @@ fn snapshot(app: &AppView) -> Snapshot {
         shared: app.model.focus.focus.search().matched_rows.to_vec(),
         focus: app.model.focus.focus_rows.to_vec(),
         focus_longest: app.model.focus.focus_longest,
-        hits: app.model.focus.focus.find().hits.clone(),
+        hits: app.model.focus.focus.find().hits.to_vec(),
     }
 }
 

@@ -44,6 +44,10 @@ pub struct SessionManifest {
     #[serde(default = "crate::workspace::state::default_warm_tab_budget")]
     pub warm_tab_budget_mb: u32,
     #[serde(default = "crate::workspace::state::default_true")]
+    pub index_cache: bool,
+    #[serde(default = "crate::workspace::state::default_index_cache_limit")]
+    pub index_cache_limit_mb: u32,
+    #[serde(default = "crate::workspace::state::default_true")]
     pub phrase_colors: bool,
     #[serde(default)]
     pub phrase_hues: std::collections::BTreeMap<String, f32>,
@@ -162,6 +166,8 @@ impl SessionManifest {
             show_minimap: ws.show_minimap,
             show_histogram: ws.show_histogram,
             warm_tab_budget_mb: ws.warm_tab_budget_mb,
+            index_cache: ws.index_cache,
+            index_cache_limit_mb: ws.index_cache_limit_mb,
             phrase_colors: ws.phrase_colors,
             phrase_hues: ws.phrase_hues.clone(),
             phrase_rgbs: ws.phrase_rgbs.clone(),
@@ -211,6 +217,8 @@ impl SessionManifest {
         ws.show_minimap = self.show_minimap;
         ws.show_histogram = self.show_histogram;
         ws.warm_tab_budget_mb = self.warm_tab_budget_mb;
+        ws.index_cache = self.index_cache;
+        ws.index_cache_limit_mb = self.index_cache_limit_mb;
         ws.phrase_colors = self.phrase_colors;
         ws.phrase_hues = self.phrase_hues;
         ws.phrase_rgbs = self.phrase_rgbs;

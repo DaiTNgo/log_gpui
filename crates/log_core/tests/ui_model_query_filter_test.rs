@@ -28,7 +28,7 @@ fn rig(lines: &[String], indexed: bool) -> TestApp<Rig> {
 }
 
 fn every_row(m: &Rig) -> Vec<usize> {
-    m.q.filter_state.evaluate(&m.q.filter_index.read(&m.view.rows), &m.view.bind(&m.parsed))
+    m.q.filter_state.evaluate(&m.q.filter_index.read(&m.view.rows), &m.view.bind(&m.parsed)).to_vec()
 }
 
 /// JSON lines whose `user` has more values than Filter keeps.

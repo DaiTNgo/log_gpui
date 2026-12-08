@@ -223,3 +223,24 @@ pub fn split_lines(data: &[u8]) -> impl Iterator<Item = &[u8]> {
         Some(line)
     })
 }
+
+// ── Index Cache (`persist-line-index`) ──────────────────────────────────────
+
+impl LineIndex {
+    pub(crate) fn save(&self, w: &mut super::cache::bin::Writer) {
+        w.u64s(&self.bases);
+        w.u32s(&self.starts);
+        w.bytes(&self.lens);
+        w.usize(self.lines);
+        w.u64(self.end);
+    }
+
+    pub(crate) fn load(r: &mut super::cache::bin::Reader) -> super::cache::bin::Read<Self> {
+        let out = Self { bases: r.u64s()?, starts: r.u32s()?, lens: r.bytes()?.to_vec(), lines: r.usize()?, end: r.u64()? };
+        let blocks = out.lines.div_ceil(BLOCK_LINES);
+        if out.bases.len() != blocks || out.starts.len() != blocks || out.starts.iter().any(|&s| s as usize > out.lens.len()) {
+            return Err(super::cache::bin::Bad("Line Index does not hold together".into()));
+        }
+        Ok(out)
+    }
+}

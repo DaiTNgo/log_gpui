@@ -13,6 +13,7 @@
 #![cfg(feature = "testing")]
 
 use log_core::filter::{FilterPass, PassFrom};
+use log_core::row_set::RowSet;
 use log_core::time_histogram::{self as th, CONTINUATION, NeedsRecount};
 use log_core::ui_model::histogram::{self as hm, CountKey, CountSource, HistogramHost, HistogramModel, Refresh, Release, ViewFacts};
 use log_core::ui_model::Cx;
@@ -40,8 +41,8 @@ struct Toy {
     times: Vec<f64>,
     classes: Vec<u8>,
     epoch: u64,
-    pass: Option<Arc<Vec<usize>>>,
-    matches: Arc<Vec<usize>>,
+    pass: Option<Arc<RowSet>>,
+    matches: Arc<RowSet>,
     shown: bool,
 }
 
@@ -100,7 +101,7 @@ impl HistogramHost for Toy {
         if !self.shown {
             return None;
         }
-        let key = |l: &Arc<Vec<usize>>| (Arc::as_ptr(l) as usize, l.len());
+        let key = |l: &Arc<RowSet>| (Arc::as_ptr(l) as usize, l.len());
         Some(ViewFacts {
             span: Some(hm::view_span(first, last, &[])),
             target: None,
@@ -130,8 +131,8 @@ impl HistogramHost for Toy {
     }
 
     fn append_counts(&mut self, key: CountKey, from: usize, added: Vec<u8>, now: Instant) -> Result<(), NeedsRecount> {
-        let pass = self.pass.as_ref().map(|p| PassFrom::Rows(&p[p.partition_point(|&r| r < from)..]));
-        let matches = &self.matches[self.matches.partition_point(|&r| r < from)..];
+        let pass = self.pass.as_ref().map(|p| PassFrom::Rows(p.iter_from_row(from)));
+        let matches = self.matches.iter_from_row(from);
         self.h.add_rows(key, from, added, &self.times, pass, matches, now)
     }
 }

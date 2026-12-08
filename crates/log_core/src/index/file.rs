@@ -604,7 +604,7 @@ impl IndexedFile {
 
 /// The fingerprint of the first `end` bytes of `source` (fewer when the
 /// source is shorter now: `len` says how many were there).
-fn fingerprint_of(source: &dyn LineSource, end: u64) -> Fingerprint {
+pub(crate) fn fingerprint_of(source: &dyn LineSource, end: u64) -> Fingerprint {
     let len = source.len().unwrap_or(0).min(end);
     let n = len.min(FINGERPRINT_BYTES);
     let hash = |at: u64| source.read_range(at, n as usize).map(|b| fnv(&b)).unwrap_or(0);

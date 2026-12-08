@@ -39,6 +39,8 @@ struct Values {
     live_window: usize,
     full_read_limit: usize,
     warm_tab_budget_mb: u32,
+    /// The Index Cache's limit in MB, `None` when it is off.
+    index_cache_mb: Option<u32>,
     glob_limit: usize,
     glob_interval: u64,
     search_highlight: bool,
@@ -67,6 +69,10 @@ pub fn open_settings_dialog(view: Entity<AppView>, window: &mut Window, cx: &mut
                     live_window: v.model.sources.live.window,
                     full_read_limit: v.model.sources.live.full_read_limit,
                     warm_tab_budget_mb: v.model.workspace.workspace_state.warm_tab_budget_mb,
+                    index_cache_mb: {
+                        let state = &v.model.workspace.workspace_state;
+                        state.index_cache.then_some(state.index_cache_limit_mb)
+                    },
                     glob_limit: v.model.sources.live.glob_limit,
                     glob_interval: v.model.sources.live.glob_interval,
                     search_highlight: v.model.workspace.workspace_state.show_search_highlight,
@@ -383,6 +389,9 @@ fn rows_of(section: SettingsSection, view: &Entity<AppView>, v: &Values, cx: &Ap
             let (limit_view, interval_view, read_view, warm_view) = (view.clone(), view.clone(), view.clone(), view.clone());
             let budgets = [0u32, 256, 512, 1024, 2048];
             let current_budget = v.warm_tab_budget_mb;
+            let cache_view = view.clone();
+            let cache_limits = [0u32, 256, 512, 1024, 4096];
+            let current_cache = v.index_cache_mb.unwrap_or(0);
             let read_limits = [500_000usize, 1_000_000, 2_000_000, 5_000_000, 10_000_000];
             let current_read = v.full_read_limit;
             let limits = [10usize, 25, 50, 100, 200, 500];
@@ -440,6 +449,28 @@ fn rows_of(section: SettingsSection, view: &Entity<AppView>, v: &Values, cx: &Ap
                     .on_click(move |ix: &Vec<usize>, window, app| {
                         if let Some(&i) = ix.first() {
                             warm_view.update(app, |this, cx| this.set_warm_tab_budget(budgets[i], cx));
+                            window.refresh();
+                        }
+                    })
+                    .into_any_element(),
+            },
+            Row {
+                title: "Index Cache",
+                description: "Large local files keep what Indexing found on disk, up to this size, so opening them again shows them at once and reads only what was written since. Off removes every cache.",
+                control: ButtonGroup::new("settings-index-cache")
+                    .small()
+                    .children(cache_limits.map(|mb| {
+                        let label = match mb {
+                            0 => "Off".to_string(),
+                            mb if mb >= 1024 => format!("{} GB", mb / 1024),
+                            mb => format!("{mb} MB"),
+                        };
+                        Button::new(SharedString::from(format!("index-cache-{mb}"))).label(label).selected(current_cache == mb)
+                    }))
+                    .on_click(move |ix: &Vec<usize>, window, app| {
+                        if let Some(&i) = ix.first() {
+                            let mb = cache_limits[i];
+                            cache_view.update(app, |this, cx| this.set_index_cache(mb > 0, mb.max(64), cx));
                             window.refresh();
                         }
                     })

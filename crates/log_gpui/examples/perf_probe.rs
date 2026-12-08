@@ -84,7 +84,7 @@ fn main() {
     let mut search = SearchState::new();
     for q in ["t", "ti", "timeout", "user=42"] {
         search.query = q.into();
-        time(&format!("Search update_matches '{q}'"), || search.update_matches(&entries, &pass));
+        time(&format!("Search update_matches '{q}'"), || search.update_matches(&entries, &pass.to_vec()));
         println!("  matches {}", search.total_matches());
     }
 
@@ -117,13 +117,13 @@ fn histogram_probe(n: usize) {
     let ts: Vec<f64> = (0..n).map(|i| start + (i as f64) * 86_400.0 / n as f64).collect();
     let levels = [LogLevel::Info, LogLevel::Debug, LogLevel::Warn, LogLevel::Error];
     let class: Vec<u8> = (0..n).map(|i| class_of(Some(levels[i % 4]), i % 10 == 9)).collect();
-    let pass: Vec<usize> = (0..n).filter(|i| i % 4 == 3).collect();
-    let matches: Vec<usize> = (0..n).step_by(997).collect();
+    let pass: log_gpui::row_set::RowSet = (0..n).filter(|i| i % 4 == 3).collect();
+    let matches: log_gpui::row_set::RowSet = (0..n).step_by(997).collect();
     let axis = TimeAxis::new(start..start + 86_400.0, 1200.0);
     let rows = RowFacts { ts: &ts, class: &class };
-    time(&format!("histogram count_buckets {}M", n / 1_000_000), || count_buckets(rows, &axis, None, &matches));
+    time(&format!("histogram count_buckets {}M", n / 1_000_000), || count_buckets(rows, &axis, None, matches.iter()));
     let b = time(&format!("histogram count_buckets {}M + Filter", n / 1_000_000), || {
-        count_buckets(rows, &axis, Some(log_gpui::filter::PassFrom::Rows(&pass)), &matches)
+        count_buckets(rows, &axis, Some(log_gpui::filter::PassFrom::Rows(pass.iter())), matches.iter())
     });
     println!("  {} columns of {}s", b.counts.len(), axis.step.seconds());
 }

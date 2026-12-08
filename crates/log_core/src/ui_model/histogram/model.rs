@@ -178,7 +178,7 @@ pub struct CountSource {
     /// Builds the class of every row, when those kept are not for the rows.
     pub rebuild_classes: Box<dyn FnOnce() -> Vec<u8> + Send>,
     pub pass: Option<FilterPass>,
-    pub matches: Arc<Vec<usize>>,
+    pub matches: Arc<crate::row_set::RowSet>,
 }
 
 /// A count to run on a worker thread: `run` it, then hand the result to
@@ -208,7 +208,7 @@ impl RecountJob {
         let mut shown = None;
         source.times.with_times(&mut |ts| {
             let facts = RowFacts { ts, class: &classes };
-            shown = Some(th::count_buckets(facts, &axis, source.pass.as_ref().map(|p| p.from_row(0)), &source.matches));
+            shown = Some(th::count_buckets(facts, &axis, source.pass.as_ref().map(|p| p.from_row(0)), source.matches.iter()));
         });
         Counted { generation, epoch, key, classes, shown: shown.expect("with_times calls f") }
     }
@@ -389,7 +389,7 @@ impl HistogramModel {
         added: Vec<u8>,
         times: &dyn RowTimes,
         pass: Option<PassFrom<'_>>,
-        matches: &[usize],
+        matches: impl IntoIterator<Item = usize>,
         now: Instant,
     ) -> Result<(), th::NeedsRecount> {
         Arc::make_mut(&mut self.classes).extend(added);

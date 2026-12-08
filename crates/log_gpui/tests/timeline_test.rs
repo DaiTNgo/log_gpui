@@ -167,7 +167,7 @@ fn the_source_column_is_filterable_by_file_name() {
     filter.toggle_value("source", "api.log");
     let visible = filter.evaluate(&index, &view.materialize(&parsed));
     assert_eq!(visible.len(), 1);
-    assert_eq!(view.materialize(&parsed)[visible[0]].source.as_deref(), Some("api.log"));
+    assert_eq!(view.materialize(&parsed)[visible.get(0).unwrap()].source.as_deref(), Some("api.log"));
 }
 
 #[test]

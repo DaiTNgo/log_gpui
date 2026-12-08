@@ -41,7 +41,7 @@ fn a_scan_finds_what_reading_every_line_finds() {
     for query in ["timeout", "user=42", "time && !timeout"] {
         let found = scan_all(&*source, 0..index.len(), &*search(query));
         assert!(found.done, "{query}");
-        assert_eq!(found.lines, expected(&text, query), "{query}");
+        assert_eq!(u32s(&found.lines), expected(&text, query), "{query}");
         assert_eq!((found.scanned, found.total), (35_000, 35_000));
     }
 }
@@ -67,9 +67,9 @@ fn the_running_total_grows_until_the_end() {
     let end = scan.wait();
     let all: Vec<Found> = std::iter::from_fn(|| updates.try_recv().ok()).collect();
     assert!(all.windows(2).all(|w| w[0].scanned <= w[1].scanned), "progress only grows");
-    assert!(all.iter().all(|f| f.lines.windows(2).all(|w| w[0] < w[1])), "matches stay sorted");
+    assert!(all.iter().all(|f| f.lines.to_vec().windows(2).all(|w| w[0] < w[1])), "matches stay sorted");
     assert!(end.done);
-    assert_eq!(end.lines, expected(&text, "timeout"));
+    assert_eq!(u32s(&end.lines), expected(&text, "timeout"));
     assert_eq!(all.last().unwrap(), &end);
 }
 
@@ -110,7 +110,7 @@ fn new_lines_are_scanned_alone() {
     let newer = scan_all(&*source, 20_000..30_000, &*search("timeout"));
     let mut all = older;
     all.append(newer);
-    assert_eq!(all.lines, expected(&text, "timeout"));
+    assert_eq!(u32s(&all.lines), expected(&text, "timeout"));
     assert_eq!((all.scanned, all.total, all.done), (30_000, 30_000, true));
 }
 
@@ -122,4 +122,8 @@ fn a_file_that_shrank_ends_the_scan_with_an_error() {
     let found = Scan::start(short, 0..index.len(), 0, search("timeout")).wait();
     assert!(!found.done);
     assert!(found.error.is_some());
+}
+
+fn u32s(lines: &log_gpui::row_set::RowSet) -> Vec<u32> {
+    lines.iter().map(|r| r as u32).collect()
 }

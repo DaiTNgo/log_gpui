@@ -342,6 +342,8 @@ impl AppView {
         // So are Archive Entries cut off while being unpacked, or held by
         // no Log Space.
         crate::archive_cache::sweep(&this.archive_cache_root(), &this.archive_dirs_in_use());
+        // Index Caches of files no Log Space holds, or not opened for long.
+        this.model.drop_unused_index_caches();
         this.start_live_pump(cx);
         this
     }

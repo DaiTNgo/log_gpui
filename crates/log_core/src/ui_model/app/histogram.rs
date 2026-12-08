@@ -89,8 +89,8 @@ impl AppModel {
     /// Add the rows `from..key.rows` to the columns.
     pub fn histogram_append_counts(&mut self, key: CountKey, from: usize, added: Vec<u8>, now: Instant) -> Result<(), th::NeedsRecount> {
         let pass = key.pass.map(|_| self.query.filter_pass.from_row(from));
-        let matches = &self.focus.focus.search().matched_rows;
-        let matches = &matches[matches.partition_point(|&r| r < from)..];
+        let matches = self.focus.focus.search().matched_rows.clone();
+        let matches = matches.iter_from_row(from);
         let index = self.query.filter_index.read(&self.workspace.view.rows);
         self.histogram.histogram.add_rows(key, from, added, &index, pass, matches, now)
     }

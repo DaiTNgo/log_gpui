@@ -50,8 +50,8 @@ fn lines_failing_filter_are_still_matches() {
     s.update_matches(&e, &rows);
     assert_eq!(s.total_matches(), 17);
     // Filter does not touch the view's Matches; a Match is the entry's own position.
-    assert_eq!(s.matched_rows.first(), Some(&0));
-    assert!(s.matched_rows.contains(&2));
+    assert_eq!(s.matched_rows.first(), Some(0));
+    assert!(s.matched_rows.contains(2));
 }
 
 #[test]

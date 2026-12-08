@@ -127,13 +127,15 @@ impl AppModel {
                 if search.matcher.is_some() {
                     // The Matches are every line of the view; the pane lists
                     // those that also pass Filter.
-                    let limited = self.filter_limits_focus();
-                    search
-                        .matched_rows
-                        .iter()
-                        .filter(|&&ix| !limited || self.query.filter_pass.contains(ix))
-                        .map(|&ix| FocusRow::Entry(ix))
-                        .collect()
+                    match (&self.query.filter_pass, self.filter_limits_focus()) {
+                        (crate::filter::FilterPass::Rows(pass), true) => {
+                            search.matched_rows.intersect(pass).iter().map(FocusRow::Entry).collect()
+                        }
+                        (crate::filter::FilterPass::All { rows }, true) => {
+                            search.matched_rows.iter().take_while(|&ix| ix < *rows).map(FocusRow::Entry).collect()
+                        }
+                        (_, false) => search.matched_rows.iter().map(FocusRow::Entry).collect(),
+                    }
                 } else {
                     compute_focus_rows(&self.rows(), &self.query.filter_pass, self.filter_limits_focus(), None)
                 }
@@ -227,10 +229,11 @@ impl AppModel {
         let first_new = self.focus.focus_rows.len();
         let search = self.focus.focus.search();
         let new_rows: Vec<FocusRow> = if search.matcher.is_some() {
-            search.matched_rows[matches_before.min(search.matched_rows.len())..]
-                .iter()
-                .filter(|&&ix| !limited || self.query.filter_pass.contains(ix))
-                .map(|&ix| FocusRow::Entry(ix))
+            search
+                .matched_rows
+                .iter_from_pos(matches_before)
+                .filter(|&ix| !limited || self.query.filter_pass.contains(ix))
+                .map(FocusRow::Entry)
                 .collect()
         } else if limited {
             self.query.filter_pass.iter_from_pos(pass_before).map(FocusRow::Entry).collect()

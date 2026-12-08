@@ -52,6 +52,13 @@ pub struct WorkspaceState {
     /// setting.
     #[serde(default = "default_warm_tab_budget")]
     pub warm_tab_budget_mb: u32,
+    /// Whether what Indexing builds of a large file is kept on disk to
+    /// open it again without reading it (Index Cache): an app setting.
+    #[serde(default = "default_true")]
+    pub index_cache: bool,
+    /// Disk the Index Cache may take, in MB: an app setting.
+    #[serde(default = "default_index_cache_limit")]
+    pub index_cache_limit_mb: u32,
     /// Whether Search Matches are painted in a color per Phrase;
     /// off paints them all in the one shared Match color: an app
     /// setting.
@@ -116,6 +123,8 @@ impl Default for WorkspaceState {
             show_minimap: true,
             show_histogram: true,
             warm_tab_budget_mb: default_warm_tab_budget(),
+            index_cache: true,
+            index_cache_limit_mb: default_index_cache_limit(),
             phrase_colors: true,
             phrase_hues: Default::default(),
             phrase_rgbs: Default::default(),
@@ -387,6 +396,10 @@ fn default_drawer_width() -> f32 {
 
 pub fn default_warm_tab_budget() -> u32 {
     crate::warm::DEFAULT_WARM_TAB_BUDGET_MB
+}
+
+pub fn default_index_cache_limit() -> u32 {
+    crate::index::cache::DEFAULT_LIMIT_MB
 }
 
 pub fn default_true() -> bool {

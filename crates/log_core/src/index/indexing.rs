@@ -108,6 +108,22 @@ impl Indexed {
         }
     }
 
+    /// Take what an Index Cache kept of the file (`persist-line-index`):
+    /// Indexing is done, of a source of `total` bytes.
+    pub fn take_saved(&self, saved: super::cache::Saved, total: u64) {
+        *self.data.write() = saved.data;
+        self.locked.store(saved.locked, Ordering::Release);
+        self.total.store(total, Ordering::Release);
+        *self.outcome.lock().unwrap() = Some(Outcome::Done);
+    }
+
+    /// Forget what it holds: the file is indexed again from its start.
+    pub fn reset(&self) {
+        *self.data.write() = IndexedData::default();
+        self.locked.store(false, Ordering::Release);
+        *self.outcome.lock().unwrap() = None;
+    }
+
     /// `None` while Indexing runs.
     pub fn outcome(&self) -> Option<Outcome> {
         self.outcome.lock().unwrap().clone()

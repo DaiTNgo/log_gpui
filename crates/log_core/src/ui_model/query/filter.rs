@@ -4,6 +4,7 @@
 
 use super::State;
 use crate::filter::{FilterPass, TextCondition};
+use crate::row_set::RowSet;
 use crate::filter_index::{ViewIndex, column_value};
 use crate::index::file::IndexedFile;
 use crate::index::scan::{Found, scan_blocks};
@@ -97,9 +98,9 @@ pub struct FilterScan {
     pub generation: u64,
     cancel: Arc<AtomicBool>,
     /// The rows that passed without it (of files held in memory).
-    held: Vec<usize>,
-    /// The rows it checks, ascending.
-    rows: Arc<Vec<usize>>,
+    held: RowSet,
+    /// The rows it checks: the Scan's positions are positions in it.
+    rows: RowSet,
     /// Rows the view had when it started.
     scanned_rows: usize,
 }
@@ -137,8 +138,8 @@ impl FilterScanRun {
 
 /// The rows a Filter's text conditions still have to check.
 pub struct TextPlan {
-    pub held: Vec<usize>,
-    pub on_disk: Vec<usize>,
+    pub held: RowSet,
+    pub on_disk: RowSet,
     pub text: Vec<TextCondition>,
 }
 
@@ -226,9 +227,9 @@ impl<P> State<P> {
             self.filter_pass = FilterPass::Rows(Arc::new(pass));
             return None;
         }
-        let mut held = Vec::new();
-        let mut on_disk = Vec::new();
-        for row in pass {
+        let mut held = RowSet::new();
+        let mut on_disk = RowSet::new();
+        for row in pass.iter() {
             let file = view.rows.packed(row).map(|p| unpack(p).0).and_then(|f| rows.file(f));
             if matches!(file, Some(FileEntries::Indexed(_))) {
                 on_disk.push(row);
@@ -246,17 +247,17 @@ impl<P> State<P> {
     /// finds to `filter_scan_found`.
     pub fn start_filter_scan(&mut self, plan: TextPlan, view: &ViewData, parsed: &HashMap<String, ParsedFile>, top: usize) -> FilterScanRun {
         let TextPlan { held, on_disk: rows, text } = plan;
-        let packed: Vec<u64> = rows.iter().map(|&r| view.rows.packed(r).unwrap_or(u64::MAX)).collect();
+        let packed: Vec<u64> = rows.iter().map(|r| view.rows.packed(r).unwrap_or(u64::MAX)).collect();
         let files: ScanFiles = view
             .files
             .iter()
             .map(|f| parsed.get(&*f.file_id).and_then(|p| p.indexed.clone()).map(|i| (i, f.source.clone())))
             .collect();
-        let around = rows.partition_point(|&r| r < top).min(rows.len().saturating_sub(1));
+        let around = rows.partition_point(top).min(rows.len().saturating_sub(1));
         let cancel = Arc::new(AtomicBool::new(false));
         let generation = SCANS.fetch_add(1, Ordering::Relaxed);
         let total = rows.len();
-        self.filter_scan = Some(FilterScan { generation, cancel: cancel.clone(), held, rows: Arc::new(rows), scanned_rows: view.len() });
+        self.filter_scan = Some(FilterScan { generation, cancel: cancel.clone(), held, rows, scanned_rows: view.len() });
         self.filter_scanning = Some((0, total));
         FilterScanRun { generation, cancel, packed, files, text, around, total }
     }
@@ -274,11 +275,14 @@ impl<P> State<P> {
             self.filter_pass = FilterPass::Rows(Arc::new(self.filter_state.evaluate(&self.filter_index.read(&view.rows), &view.bind(parsed))));
             return FilterFound::Failed;
         }
-        let found_rows: Vec<usize> = found.lines.iter().map(|&i| scan.rows[i as usize]).collect();
-        let mut pass = merge_sorted(&scan.held, &found_rows);
+        let mut pass = rows_at(&scan.rows, &found.lines);
+        pass.union_with(&scan.held);
         // Rows appended since passed the Filter as they came.
         let after = scan.scanned_rows;
-        pass.extend(self.filter_pass.iter().filter(|&r| r >= after));
+        pass.extend(self.filter_pass.iter_from_pos(self.filter_pass.position_of(after)));
+        if found.done {
+            pass.optimize();
+        }
         self.filter_pass = FilterPass::Rows(Arc::new(pass));
         if found.done {
             self.filter_scan = None;
@@ -302,10 +306,10 @@ impl<P> State<P> {
         let rows = view.len();
         let before = self.filter_pass.len();
         let passing = match self.filter_pass {
-            FilterPass::All { .. } => Vec::new(),
+            FilterPass::All { .. } => RowSet::new(),
             FilterPass::Rows(_) => self.filter_state.evaluate_from(&self.filter_index.read(&view.rows), &view.bind(parsed), from),
         };
-        self.filter_pass.append(rows, passing);
+        self.filter_pass.append(rows, passing.iter());
         before
     }
 
@@ -438,20 +442,16 @@ pub fn passing_in(
     Ok(passing)
 }
 
-/// The rows of two ascending lists, ascending.
-pub fn merge_sorted(a: &[usize], b: &[usize]) -> Vec<usize> {
-    let mut out = Vec::with_capacity(a.len() + b.len());
-    let (mut i, mut j) = (0, 0);
-    while i < a.len() && j < b.len() {
-        if a[i] <= b[j] {
-            out.push(a[i]);
-            i += 1;
-        } else {
-            out.push(b[j]);
-            j += 1;
+/// The rows at `positions` (positions in `rows`, ascending).
+fn rows_at(rows: &RowSet, positions: &RowSet) -> RowSet {
+    let mut out = RowSet::new();
+    let mut wanted = positions.iter().peekable();
+    for (pos, row) in rows.iter().enumerate() {
+        let Some(&next) = wanted.peek() else { break };
+        if next == pos {
+            out.push(row);
+            wanted.next();
         }
     }
-    out.extend_from_slice(&a[i..]);
-    out.extend_from_slice(&b[j..]);
     out
 }

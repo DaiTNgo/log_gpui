@@ -248,3 +248,64 @@ impl MetaTable {
         self.meta.capacity() * std::mem::size_of::<LineMeta>() + self.generations.heap_bytes() + self.streams.heap_bytes()
     }
 }
+
+// ── Index Cache (`persist-line-index`) ──────────────────────────────────────
+
+use super::cache::bin::{Bad, Read, Reader, Writer};
+
+impl MetaTable {
+    pub(crate) fn save(&self, w: &mut Writer) {
+        w.usize(self.meta.len());
+        w.buf.reserve(self.meta.len() * 14);
+        for m in &self.meta {
+            w.i64(m.ts_us);
+            w.u32(m.parent_dist);
+            w.u8(m.level);
+            w.u8(m.flags);
+        }
+        w.opt(self.last_timed, |w, v| w.usize(v));
+        w.opt(self.cur_ts, |w, v| w.i64(v));
+        w.seq(self.generations.runs.iter(), |w, &(line, g)| {
+            w.usize(line);
+            w.u32(g);
+        });
+        w.seq(self.streams.runs.iter(), |w, &(line, s)| {
+            w.usize(line);
+            w.u8(match s {
+                None => 0,
+                Some(crate::model::Stream::Stdout) => 1,
+                Some(crate::model::Stream::Stderr) => 2,
+            });
+        });
+    }
+
+    pub(crate) fn load(r: &mut Reader) -> Read<Self> {
+        let n = r.usize()?;
+        let bytes = r.take(n.checked_mul(14).ok_or_else(|| Bad("too large".into()))?)?;
+        let meta = bytes
+            .chunks_exact(14)
+            .map(|c| LineMeta {
+                ts_us: i64::from_le_bytes(c[0..8].try_into().unwrap()),
+                parent_dist: u32::from_le_bytes(c[8..12].try_into().unwrap()),
+                level: c[12],
+                flags: c[13],
+            })
+            .collect();
+        let last_timed = r.opt(|r| r.usize())?;
+        let cur_ts = r.opt(|r| r.i64())?;
+        let generations = Runs { runs: r.seq(|r| Ok((r.usize()?, r.u32()?)))? };
+        let streams = Runs {
+            runs: r.seq(|r| {
+                let line = r.usize()?;
+                let stream = match r.u8()? {
+                    0 => None,
+                    1 => Some(crate::model::Stream::Stdout),
+                    2 => Some(crate::model::Stream::Stderr),
+                    b => return Err(Bad(format!("not a stream: {b}"))),
+                };
+                Ok((line, stream))
+            })?,
+        };
+        Ok(Self { meta, last_timed, cur_ts, generations, streams })
+    }
+}

@@ -84,7 +84,7 @@ pub fn find_matches_now(search: &mut SearchState, view: &ViewData, parsed: &Hash
         let find = move |first: usize, lines: &[&str]| -> Vec<u32> {
             lines.iter().enumerate().filter(|(_, l)| matcher.is_match(l)).map(|(i, _)| (first + i) as u32).collect()
         };
-        scan_all(&texts, 0..rows, &find).lines.into_iter().map(|r| r as usize).collect()
+        scan_all(&texts, 0..rows, &find).lines
     });
 }
 
@@ -160,7 +160,7 @@ impl<P> State<P> {
             let jump = self.search_scan.take().is_some_and(|s| s.jump);
             return SearchFound::Again { jump };
         }
-        let matches: Vec<usize> = found.lines.iter().map(|&r| r as usize).collect();
+        let matches = found.lines;
         if !found.done {
             search.scanning = Some((found.scanned, found.total));
             if found.error.is_none() {

@@ -14,7 +14,7 @@ use crate::index::indexing::{IndexOptions, Indexed};
 use crate::space_view::ParsedFile;
 use crate::ui_model::ports::*;
 use crate::ui_model::workspace::Effect as WorkspaceEffect;
-use crate::ui_model::workspace::loading::{self as core_loading, PROGRESS_EVERY, index_file};
+use crate::ui_model::workspace::loading::{self as core_loading, PROGRESS_EVERY, index_file_cached};
 use crate::ui_model::workspace::loading::{FileLoad, Progress, QueuedLoad};
 use crate::ui_model::{Effect, GroupEffect};
 use crate::workspace::log_space::{LogFile, StoredMarker};
@@ -110,6 +110,7 @@ impl AppModel {
             return;
         }
         let live = self.active_space_is_live();
+        let batch: Vec<String> = queued.iter().map(|q| q.read_path.clone()).collect();
         for QueuedLoad { file, read_path: path } in queued {
             // An Archive Entry is static: no last lines to show first.
             let live = live && file.entry.is_none();
@@ -119,6 +120,11 @@ impl AppModel {
             let (format_id, options) = self.index_options_for(&file);
             let indexed = Arc::new(Indexed::default());
             let budget = self.sources.live.handle_budget.clone();
+            let cache_use = self.cache_use(&options, batch.clone());
+            match &cache_use {
+                Some(c) => self.workspace.cached_reads.insert(file.file_id.clone(), (path.clone(), c.key.clone())),
+                None => self.workspace.cached_reads.remove(&file.file_id),
+            };
             let tail = live.then(|| core_loading::read_tail_while_indexing(&path, &options, &cancel, budget.clone()));
             let progress = Progress::Indexed(indexed.clone());
             let again = self.workspace.parsed_files.contains_key(&file.file_id);
@@ -126,7 +132,7 @@ impl AppModel {
             self.workspace.loads.insert(file.file_id.clone(), load);
             cx.spawn_bg(
                 move |_| {
-                    let read = index_file(&path, options, indexed, budget, &read_cancel);
+                    let read = index_file_cached(&path, options, indexed, budget, &read_cancel, cache_use);
                     read.map(|r| r.map(|parsed| ParsedFile { format_id, ..parsed }))
                 },
                 move |m: &mut AppModel, cx, result| m.file_read(&file, &cancel, result, cx),

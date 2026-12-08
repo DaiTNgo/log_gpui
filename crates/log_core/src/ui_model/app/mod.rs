@@ -10,6 +10,7 @@ pub mod tabs;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod remote_cache;
+pub mod index_cache;
 pub mod workspace;
 pub mod view;
 pub mod query;
@@ -126,6 +127,7 @@ impl AppModel {
                 file_format: "Text Log".to_string(),
                 loads: HashMap::new(),
                 load_queue: Vec::new(),
+                cached_reads: HashMap::new(),
                 archive_queue: Vec::new(),
                 warm: Default::default(),
                 read_progress_shown: false,

@@ -155,7 +155,7 @@ pub fn view(app: &AppView) -> View {
         counts,
         matches: app.model.focus.focus.search().matched_rows.to_vec(),
         focus: app.model.focus.focus_rows.to_vec(),
-        hits: app.model.focus.focus.find().hits.clone(),
+        hits: app.model.focus.focus.find().hits.to_vec(),
         longest: app.model.view.longest_row,
         focus_longest: app.model.focus.focus_longest,
         selected: app

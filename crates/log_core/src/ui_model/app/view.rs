@@ -403,6 +403,7 @@ impl RawPort for AppModel {
         self.workspace.warm.take(file_id);
         self.forget_raw_state(file_id);
         self.view.raw.unsaved.remove(file_id);
+        self.workspace.cached_reads.remove(file_id);
         self.drop_unused_remote_caches();
     }
 

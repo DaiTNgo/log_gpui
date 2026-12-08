@@ -116,6 +116,10 @@ fn run(view: &str, n: usize) {
         h.view.update(&mut h.cx, |app, _| app.model.query.filter_state.toggle_value("level", "error"));
     }
 
+    if view == "space1" {
+        result_sets(&mut h, lines);
+    }
+
     println!("   freed by taking each part out:");
     macro_rules! part {
         ($name:literal, $take:expr) => {{
@@ -134,6 +138,39 @@ fn run(view: &str, n: usize) {
     part!("view", |app, _| std::mem::take(&mut app.model.workspace.view));
     part!("parsed_files", |app, _| std::mem::take(&mut app.model.workspace.parsed_files));
     println!("     {:<18} {:>7.1} MB", "left", in_use_mb() - base);
+}
+
+/// The memory of the sets of rows a Search or a Filter keeps
+/// (`roaring-match-sets`): at most 2 B per row of the view.
+fn result_sets(h: &mut common::Harness, lines: usize) {
+    let report = |name: &str, count: usize, bytes: usize| {
+        let per_row = bytes as f64 / lines as f64;
+        println!(
+            "   {name:<34} {count:>9} rows  {:>8.1} KB  {per_row:.3} B/row of view{}",
+            bytes as f64 / 1e3,
+            if per_row > 2.0 { "  OVER" } else { "" }
+        );
+    };
+    for (name, query) in [("Search dense (\"request\")", "request"), ("Search sparse (\"user=42 \")", "\"user=42 \"")] {
+        h.view.update(&mut h.cx, |app, cx| app.type_search_query(query, cx));
+        h.cx.executor().advance_clock(std::time::Duration::from_millis(500));
+        h.cx.run_until_parked();
+        let (count, bytes) = h.view.read_with(&h.cx, |app, _| {
+            let m = &app.model.focus.focus.search().matched_rows;
+            (m.len(), m.memory_bytes())
+        });
+        report(name, count, bytes);
+    }
+    h.view.update(&mut h.cx, |app, cx| app.type_search_query("", cx));
+    h.cx.executor().advance_clock(std::time::Duration::from_millis(500));
+    h.cx.run_until_parked();
+    h.view.update(&mut h.cx, |app, _| app.model.query.filter_state.toggle_value("level", "error"));
+    let (count, bytes) = h.view.read_with(&h.cx, |app, _| {
+        let pass = app.model.query.filter_state.evaluate(&app.index(), &app.rows());
+        (pass.len(), pass.memory_bytes())
+    });
+    report("Filter Level = ERROR (every 4th row)", count, bytes);
+    h.view.update(&mut h.cx, |app, _| app.model.query.filter_state.toggle_value("level", "error"));
 }
 
 fn main() {
