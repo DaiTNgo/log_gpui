@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Search trên dòng log bằng Search Expression, tô sáng Match và đi qua các Match.
+Search trên dòng log bằng Search Expression, hoặc bằng một regex khi bật công tắc Regex, tô sáng Match và đi qua các Match.
 ## Requirements
 ### Requirement: Search khớp trên toàn bộ dòng log
 Hệ thống SHALL khớp Search Expression trên toàn bộ `raw_line` của từng dòng log, không theo trường hay theo cột nào.
@@ -16,15 +16,11 @@ Hệ thống SHALL khớp Search Expression trên toàn bộ `raw_line` của t�
 - **THEN** danh sách dòng đang hiển thị không đổi, chỉ có Match được đánh dấu và có thể điều hướng
 
 ### Requirement: Search chỉ tìm trên dòng Filter đang hiển thị
-Trong Parsed View, hệ thống SHALL chỉ tìm và đếm Match trên các dòng Filter đang hiển thị, và SHALL NOT đếm dòng khớp nhưng đang bị Filter ẩn. Trong Raw View, Filter không áp dụng, nên hệ thống SHALL tìm và đếm Match trên mọi dòng của mọi File Section.
+Trong Parsed View, hệ thống SHALL chỉ tìm và đếm Match trên các dòng Filter đang hiển thị, và SHALL NOT đếm dòng khớp nhưng đang bị Filter ẩn.
 
 #### Scenario: Dòng bị Filter ẩn
 - **WHEN** đang ở Parsed View, Filter ẩn mọi dòng `DEBUG` và người dùng gõ `timeout`, trong đó 5 dòng `DEBUG` có `timeout` và 12 dòng khác có `timeout`
 - **THEN** tổng số Match là 12
-
-#### Scenario: Raw View đếm mọi dòng
-- **WHEN** cùng Filter và Search Expression như trên nhưng người dùng chuyển sang Raw View
-- **THEN** tổng số Match là 17
 
 ### Requirement: Search không phân biệt hoa thường
 Hệ thống SHALL khớp Search Term không phân biệt hoa thường và SHALL NOT cung cấp tùy chọn match case.
@@ -90,12 +86,37 @@ Hệ thống SHALL hỗ trợ `&&`, `||` và `()` để kết hợp các Search 
 - **WHEN** người dùng gõ `(db || cache) timeout`
 - **THEN** hệ thống báo lỗi cú pháp
 
-### Requirement: Search không có regex
-Hệ thống SHALL coi mọi ký tự trong Search Term là ký tự thường, không diễn giải regex.
+### Requirement: Search Expression không có regex
+Khi công tắc Regex tắt, hệ thống SHALL coi mọi ký tự trong Search Term là ký tự thường, không diễn giải regex.
 
 #### Scenario: Ký tự regex là chữ thường
-- **WHEN** người dùng gõ `5.0` và dòng log chứa `5x0` nhưng không chứa `5.0`
+- **WHEN** công tắc Regex tắt, người dùng gõ `5.0` và dòng log chứa `5x0` nhưng không chứa `5.0`
 - **THEN** dòng đó không phải Match
+
+### Requirement: Công tắc Regex
+Ô Search SHALL có công tắc Regex (nút `.*` trong ô, và một lệnh trong Keymap). Khi bật, cả nội dung ô SHALL là một regex khớp trên toàn bộ `raw_line`, không phân biệt hoa thường theo Unicode; `&&`, `||` và ngoặc SHALL là cú pháp regex, không phải toán tử của Search. Mọi chỗ khớp của regex SHALL cùng một màu Match. Công tắc SHALL thuộc Focus Tab, được nhớ cùng Search Expression của tab, và bật/tắt SHALL giữ nguyên text trong ô. Placeholder của ô SHALL cho biết chế độ đang dùng.
+
+Regex không hợp lệ SHALL được xử lý như Search Expression sai cú pháp: giữ Match của lần hợp lệ gần nhất và hiện lỗi cạnh ô. Regex SHALL chạy trong thời gian tuyến tính và có giới hạn kích thước, để không pattern nào làm treo ứng dụng. Ô Focus Find SHALL có công tắc Regex riêng với cùng luật, Filter SHALL NOT có regex.
+
+#### Scenario: Khớp bằng regex
+- **WHEN** người dùng bật Regex và gõ `timeout|refused`
+- **THEN** dòng chứa `timeout` hoặc `refused` là Match
+
+#### Scenario: Chữ số theo mẫu
+- **WHEN** người dùng bật Regex và gõ `status=5\d\d`
+- **THEN** dòng chứa `status=502` là Match và dòng chỉ chứa `status=404` thì không
+
+#### Scenario: Không phân biệt hoa thường
+- **WHEN** người dùng bật Regex và gõ `timeout` và dòng log chứa `TimeOut`
+- **THEN** dòng đó là Match
+
+#### Scenario: Regex sai
+- **WHEN** Regex đang bật với `timeout` có 12 Match và người dùng gõ tiếp thành `timeout(`
+- **THEN** danh sách vẫn là 12 Match và cạnh ô hiện lỗi regex
+
+#### Scenario: Tắt Regex giữ text
+- **WHEN** Regex đang bật với `a.b` và người dùng tắt công tắc
+- **THEN** ô vẫn là `a.b`, giờ được hiểu là Search Expression khớp đúng chuỗi `a.b`
 
 ### Requirement: Dấu ngoặc kép làm lối thoát
 Hệ thống SHALL cho phép đặt Phrase trong dấu `"..."` để khớp các ký tự `&`, `|`, `(`, `)` như chữ thường.
@@ -137,3 +158,9 @@ Hệ thống SHALL cho phép nhảy tới Match kế tiếp hoặc trước đó
 - **WHEN** đang ở Match cuối và người dùng nhảy tới Match kế tiếp
 - **THEN** vị trí hiện tại là Match đầu tiên
 
+### Requirement: Công tắc Search Highlight ở Focus Pane
+Thanh Focus Find của Focus Pane SHALL có công tắc Search Highlight (nút bút tô), cạnh công tắc Regex của Focus Find. Khi bật, Match của Search SHALL được tô trong Focus Pane. Khi tắt, Focus Pane SHALL chỉ liệt kê các dòng Search và Filter chọn, và SHALL NOT tô Match nào của Search. Công tắc SHALL áp cho mọi Focus Tab, bật mặc định, được nhớ qua lần khởi động lại, và cũng có trong Settings và Keymap. Công tắc SHALL NOT đổi phần tô ở view, Highlight Rule, chỗ tìm của Focus Find hay Syntax Color. Ô Search trên toolbar SHALL NOT có công tắc này.
+
+#### Scenario: Tắt
+- **WHEN** Search là `timeout` và người dùng tắt nút bút ở thanh Focus Find
+- **THEN** Focus Pane vẫn chỉ liệt kê các dòng chứa `timeout` nhưng không tô `timeout`, còn view vẫn tô `timeout`

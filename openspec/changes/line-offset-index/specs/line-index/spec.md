@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Đọc file qua Line Index
-Hệ thống SHALL đọc mọi file local, Archive Entry, Remote Copy, file scratch và Live Window của Remote File qua một Line Index. Hệ thống SHALL NOT giữ text của mọi dòng một file trong memory. Text của một dòng SHALL được đọc lại từ nguồn khi dòng đó cần hiện, và chỉ các dòng đang hiện cùng một bộ đệm nhỏ quanh chúng SHALL được giữ đã parse.
+Hệ thống SHALL đọc mọi file local, Archive Entry, Remote Copy và Live Window của Remote File qua một Line Index. Hệ thống SHALL NOT giữ text của mọi dòng một file trong memory. Text của một dòng SHALL được đọc lại từ nguồn khi dòng đó cần hiện, và chỉ các dòng đang hiện cùng một bộ đệm nhỏ quanh chúng SHALL được giữ đã parse.
 
 #### Scenario: Memory theo số dòng
 - **WHEN** người dùng mở một file 376MB có 3.000.000 dòng

@@ -1,38 +1,5 @@
 ## ADDED Requirements
 
-### Requirement: File scratch đọc từ đĩa ở nền
-Hệ thống SHALL đọc một file scratch qua Line Index trên chính file của nó trên đĩa, ở nền, có tiến độ, như một file local trong Static Log Space. Hệ thống SHALL NOT đọc cả file scratch vào memory để index.
-
-#### Scenario: Mở Scratch Log Space có file lớn
-- **WHEN** người dùng chọn tab một Scratch Log Space có file scratch 200 MB chưa được sửa trong lần chạy này
-- **THEN** tab hiện tiến độ Indexing, view đọc và cuộn được trong lúc đó, và memory tăng thêm theo Line Index chứ không theo kích thước file
-
-#### Scenario: File scratch rỗng
-- **WHEN** người dùng tạo một file scratch mới, chưa có dòng nào
-- **THEN** view hiện file rỗng ngay, không có lỗi
-
-### Requirement: Scratch đã sửa được lưu rồi index lại từ đĩa
-Khi một file scratch đã được sửa trong Raw View và Parsed View cần đọc lại nó (chuyển sang Parsed View, chuyển tab), hệ thống SHALL lưu file trước, rồi SHALL index lại từ file trên đĩa ở nền. Hệ thống SHALL NOT index từ một bản copy của text trong memory.
-
-#### Scenario: Sửa rồi chuyển sang Parsed View
-- **WHEN** người dùng dán 10.000 dòng vào file scratch trong Raw View rồi lập tức chuyển sang Parsed View
-- **THEN** file được lưu, Parsed View hiện tiến độ rồi hiện cả 10.000 dòng vừa dán
-
-#### Scenario: Lưu thất bại
-- **WHEN** người dùng sửa file scratch, thư mục dữ liệu của app không ghi được, rồi người dùng chuyển sang Parsed View
-- **THEN** app báo không lưu được, text đã sửa vẫn được giữ trong editor, và Parsed View tiếp tục hiện Line Index cũ
-
-### Requirement: Editor của Scratch được bỏ khi tab Dormant
-Khi một tab có file scratch thành Dormant Tab, hệ thống SHALL lưu text đã sửa của file, rồi SHALL bỏ khỏi memory editor, text đã sửa và các dòng tách sẵn của file đó. Nếu lưu thất bại, hệ thống SHALL giữ chúng lại. Khi tab là Warm Tab, editor SHALL được giữ.
-
-#### Scenario: Rời tab scratch cho tới khi Dormant
-- **WHEN** người dùng sửa một file scratch, rời tab, và tab đó thành Dormant Tab
-- **THEN** text đã được lưu trên đĩa, và không còn bản text nào của file trong memory
-
-#### Scenario: Quay lại Warm Tab scratch
-- **WHEN** người dùng sửa một file scratch, rời tab, rồi quay lại trong khi tab vẫn là Warm Tab
-- **THEN** editor hiện đúng text, đúng vị trí con trỏ như lúc rời
-
 ### Requirement: Archive Entry giải nén và index ở nền
 Hệ thống SHALL giải nén Archive Entry ra archive cache ở nền, một lượt cho mỗi Archive, có tiến độ và huỷ được, rồi SHALL index entry đã giải nén ở nền như một file local. Việc giải nén và Indexing SHALL NOT chặn UI. Entry đã giải nén từ trước SHALL vào thẳng bước Indexing ở nền.
 
@@ -57,7 +24,7 @@ Hệ thống SHALL giải nén Archive Entry ra archive cache ở nền, một l
 - **THEN** sau khi việc nền kết thúc, app báo lỗi như hiện tại và file đó được coi là rỗng
 
 ### Requirement: Rời tab giữ Line Index trong Warm Tab Budget
-Khi người dùng rời một tab, hệ thống SHALL dừng mọi việc đọc của tab đó (source live, theo dõi Live Glob, watch file static), như với Dormant Tab. Hệ thống SHALL giữ Line Index của các file của tab đó, và tab SHALL là Warm Tab, nếu tổng memory ước lượng của mọi Warm Tab không vượt Warm Tab Budget. Khi vượt, hệ thống SHALL chuyển tab rời lâu nhất thành Dormant Tab, lặp lại cho tới khi tổng nằm trong budget. Requirement này thay phần "bỏ khỏi memory Line Index" của requirement "Rời tab thì bỏ dòng, giữ kết nối" trong `dormant-tab`; phần giữ kết nối và lưu scratch giữ nguyên.
+Khi người dùng rời một tab, hệ thống SHALL dừng mọi việc đọc của tab đó (source live, theo dõi Live Glob, watch file static), như với Dormant Tab. Hệ thống SHALL giữ Line Index của các file của tab đó, và tab SHALL là Warm Tab, nếu tổng memory ước lượng của mọi Warm Tab không vượt Warm Tab Budget. Khi vượt, hệ thống SHALL chuyển tab rời lâu nhất thành Dormant Tab, lặp lại cho tới khi tổng nằm trong budget. Requirement này thay phần "bỏ khỏi memory Line Index" của requirement "Rời tab thì bỏ dòng, giữ kết nối" trong `dormant-tab`; phần giữ kết nối giữ nguyên.
 
 #### Scenario: Rời tab file lớn trong budget
 - **WHEN** Warm Tab Budget là 512 MB và người dùng rời tab có file 3.000.000 dòng (Line Index ~90 MB) để sang tab khác

@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Chevron chỉ cho nhóm nhiều file
-Chevron của Log Space trong sidebar SHALL chỉ hiện khi Space có từ 2 file trở lên hoặc có Live Glob. Điều này SHALL áp dụng cho Imported, Scratch và Remote Log Space, và được tính lại mỗi khi sidebar vẽ.
+Chevron của Log Space trong sidebar SHALL chỉ hiện khi Space có từ 2 file trở lên hoặc có Live Glob. Điều này SHALL áp dụng cho Imported và Remote Log Space, và được tính lại mỗi khi sidebar vẽ.
 
 #### Scenario: Upload một file log
 - **WHEN** người dùng tạo Log Space bằng cách chọn đúng một file log
@@ -57,7 +57,3 @@ Mục xóa trong menu của Space 1 file SHALL xóa cả Space: đóng tab của
 #### Scenario: Xóa Space Imported
 - **WHEN** người dùng chọn xóa trên Space Imported 1 file đang mở và xác nhận
 - **THEN** Space biến mất khỏi sidebar và tab của nó đóng
-
-#### Scenario: Xóa Space Scratch
-- **WHEN** người dùng chọn xóa trên Scratch Log Space 1 file
-- **THEN** app hỏi xác nhận, và chỉ xóa Space cùng file trong app data folder khi người dùng đồng ý

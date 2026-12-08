@@ -1,13 +1,13 @@
 ## MODIFIED Requirements
 
 ### Requirement: Không đổi múi giờ
-Hệ thống SHALL so timestamp theo giá trị ghi trong từng file, và SHALL NOT đổi múi giờ hay chỉnh lệch giờ, kể cả giữa các file trên các Server khác nhau.
+Hệ thống SHALL so timestamp theo giá trị ghi trong từng file, và SHALL NOT đổi múi giờ hay chỉnh lệch giờ, kể cả giữa các file trên các Device khác nhau.
 
 #### Scenario: Hai file khác múi giờ
 - **WHEN** `a.log` ghi `10:00` theo UTC và `b.log` ghi `17:00` theo giờ Việt Nam cho cùng một thời điểm
 - **THEN** dòng của `a.log` được xếp trước dòng của `b.log`
 
-#### Scenario: Hai Server khác múi giờ
+#### Scenario: Hai Device khác múi giờ
 - **WHEN** `web1:/app/app.log` ghi giờ UTC và `web2:/app/app.log` ghi giờ +07:00 không kèm múi giờ
 - **THEN** dòng được xếp theo đúng chữ số ghi trong file, không chỉnh lệch 7 tiếng
 

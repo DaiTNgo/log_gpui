@@ -1,14 +1,14 @@
 ## ADDED Requirements
 
 ### Requirement: Stream của dòng
-Mỗi dòng của Remote Command SHALL giữ Stream mà nó đến từ: `stdout` hoặc `stderr`. Dòng của Remote File, file local và file scratch SHALL NOT có Stream. Stream SHALL là của chính dòng và SHALL NOT được Continuation Line thừa kế từ Parent Line.
+Mỗi dòng của Remote Command SHALL giữ Stream mà nó đến từ: `stdout` hoặc `stderr`. Dòng của Remote File và file local SHALL NOT có Stream. Stream SHALL là của chính dòng và SHALL NOT được Continuation Line thừa kế từ Parent Line.
 
 #### Scenario: Stack trace ra stderr sau dòng stdout
 - **WHEN** lệnh in `2026-10-19T10:02:03Z GET /a 500` ra stdout rồi `  at handler (a.js:3)` không có timestamp ra stderr
 - **THEN** dòng thứ hai là Continuation Line của dòng thứ nhất nhưng có Stream `stderr`
 
 ### Requirement: Số dòng stderr trong Gutter
-Hệ thống SHALL vẽ số dòng của dòng có Stream `stderr` bằng màu stderr, có tooltip "stderr", trong Parsed View, Raw View và Focus Pane. Màu này SHALL NOT thay màu nền của Highlight Rule hay màu của Marker, và SHALL NOT thay đổi text đã lưu của dòng.
+Hệ thống SHALL vẽ số dòng của dòng có Stream `stderr` bằng màu stderr, có tooltip "stderr", trong Parsed View và Focus Pane. Màu này SHALL NOT thay màu nền của Highlight Rule hay màu của Marker, và SHALL NOT thay đổi text đã lưu của dòng.
 
 #### Scenario: Dòng stderr có Highlight Rule
 - **WHEN** một dòng stderr khớp Highlight Rule màu vàng và có một Marker xanh

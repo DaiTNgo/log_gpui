@@ -179,11 +179,11 @@ Hệ thống SHALL so khớp chuỗi trong Filter không phân biệt hoa thư�
 - **THEN** dòng đó khớp
 
 ### Requirement: Không còn các điểm vào cũ
-Hệ thống SHALL NOT có panel "View", danh sách module cố định, "Saved View" hay panel Marker. Lọc theo giá trị SHALL làm được từ context sidebar, từ Selection Menu và từ Inspector, theo quy tắc của `selection-menu`. Ghim cột trên Column Header, đổi độ rộng cột và Auto-fit SHALL vẫn hoạt động. Density và công tắc Source Column SHALL nằm trong Quick Settings trên toolbar, và Quick Settings SHALL chỉ chứa các công tắc hiển thị.
+Hệ thống SHALL NOT có panel "View", danh sách module cố định, "Saved View" hay panel Marker. Lọc theo giá trị SHALL làm được từ context sidebar và từ Selection Menu, theo quy tắc của `selection-menu`. Ghim cột trên Column Header, đổi độ rộng cột và Auto-fit SHALL vẫn hoạt động. Density và công tắc Source Column SHALL nằm trong Quick Settings trên toolbar, và Quick Settings SHALL chỉ chứa các công tắc hiển thị.
 
 #### Scenario: Các mục của context sidebar
 - **WHEN** người dùng mở context sidebar trên Parsed View
-- **THEN** các mục là Filter, Highlights, Columns và Inspector, không có View hay Marker
+- **THEN** các mục là Filter, Highlights và Columns, không có View hay Marker
 
 #### Scenario: Ghim cột vẫn dùng được
 - **WHEN** người dùng bấm Pin Toggle trên Column Header `LEVEL`

@@ -1,0 +1,96 @@
+# bookmark Specification
+
+## Purpose
+Bookmark: gom các dòng log chứng minh một lỗi thành từng đoạn có ghi chú, theo thứ tự người dùng sắp, để đọc lại và gửi đi (ADR-0020). Chọn dòng ở Gutter tách khỏi chọn text; tạo và sửa Bookmark với ít thao tác nhất, không hộp xác nhận.
+## Requirements
+### Requirement: Chọn dòng ở Gutter
+Bấm vào Gutter của một dòng, trong view hay Focus Pane, SHALL chọn trọn dòng đó (Line Selection) và bỏ chọn các dòng khác. Shift-bấm SHALL chọn từ dòng đã chọn đầu tiên tới dòng được bấm. ⌘-bấm SHALL thêm hoặc bỏ một dòng. Kéo dọc trên Gutter SHALL chọn các dòng đi qua. Chọn một dòng SHALL chọn kèm Continuation Line của nó. Dòng đang chọn SHALL có nền riêng. Line Selection SHALL NOT tự mở gì, và SHALL tách khỏi vùng chọn text trong ô.
+
+#### Scenario: Chọn một khoảng
+- **WHEN** người dùng bấm Gutter dòng 9 rồi Shift-bấm Gutter dòng 11
+- **THEN** dòng 9, 10, 11 được chọn và không có menu hay thanh nào hiện
+
+#### Scenario: Chọn rời
+- **WHEN** dòng 9 đang chọn và người dùng ⌘-bấm Gutter dòng 15
+- **THEN** dòng 9 và 15 cùng được chọn
+
+### Requirement: Tạo Bookmark
+`B`, khi không ô nhập nào giữ con trỏ, SHALL tạo Bookmark từ Line Selection. Rê chuột lên một dòng chưa thuộc Bookmark nào SHALL hiện nút `+` trong Gutter; bấm `+` SHALL tạo Bookmark từ Line Selection nếu dòng đó đang được chọn, ngược lại từ riêng dòng đó. Các dòng liền nhau SHALL vào cùng một Bookmark; các dòng rời nhau SHALL tạo mỗi nhóm liền nhau một Bookmark. Bookmark mới SHALL có ghi chú trống, trừ khi tạo từ Focus Tab. Dòng thuộc một Bookmark SHALL có vạch ở Gutter, trong view lẫn Focus Pane.
+
+Sau khi tạo, Line Selection SHALL được bỏ, Bookmarks Tab SHALL có chấm báo khi đang không mở, và status bar SHALL hiện "Bookmarked" kèm "Undo ⌘Z" một lúc.
+
+#### Scenario: Tạo bằng phím
+- **WHEN** dòng 9 tới 11 đang chọn ở Gutter và người dùng nhấn `B`
+- **THEN** một Bookmark chứa dòng 9 tới 11 được tạo, ba dòng có vạch ở Gutter, và status bar hiện "Bookmarked  Undo ⌘Z"
+
+#### Scenario: Tạo bằng nút +
+- **WHEN** không có dòng nào đang chọn và người dùng rê chuột lên dòng 40 rồi bấm `+` ở Gutter
+- **THEN** một Bookmark chỉ chứa dòng 40 và các Continuation Line của nó được tạo
+
+### Requirement: Bookmarks Tab
+Focus Pane SHALL có Bookmarks Tab cạnh các Focus Tab. Focus Pane SHALL chỉ hiện một tab mỗi lúc. Bookmarks Tab SHALL liệt kê các Bookmark của Log Space thành thẻ, mỗi thẻ có số thứ tự, ô ghi chú gõ được, Source File và khoảng dòng, giờ của dòng đầu, nút bỏ Bookmark, và các dòng của nó đúng như lưu trữ. Bấm một dòng trong thẻ SHALL cuộn view tới dòng đó và Inspector hiện dòng đó; thẻ SHALL NOT có nút nhảy riêng. Kéo thẻ SHALL đổi thứ tự. "Copy as Markdown" và "Export…" SHALL chỉ hiện khi Bookmarks Tab đang mở. Bookmarks Tab SHALL NOT hiện số đếm dòng.
+
+#### Scenario: Chỉ một tab mỗi lúc
+- **WHEN** Focus Tab đang mở và người dùng bấm Bookmarks Tab
+- **THEN** Focus Pane chỉ hiện các thẻ Bookmark, nội dung Focus Tab ẩn đi
+
+#### Scenario: Nhảy về dòng gốc
+- **WHEN** người dùng bấm dòng thứ hai trong thẻ Bookmark 2
+- **THEN** view cuộn tới dòng đó và Inspector hiện dòng đó
+
+#### Scenario: Tab trống
+- **WHEN** Log Space chưa có Bookmark và người dùng mở Bookmarks Tab
+- **THEN** tab hiện câu hướng dẫn rê chuột lên dòng rồi bấm `+`, hoặc chọn dòng ở Gutter rồi nhấn `B`
+
+### Requirement: Thêm dòng vào Bookmark có sẵn
+Mỗi thẻ SHALL có nút "+ Add lines". Bấm nút SHALL đặt Bookmark đó làm Target Bookmark: thẻ có viền nổi bật, và một dải "Adding to <số> · <ghi chú>" kèm nút Done hiện dưới ô Search và ở đầu Focus Pane. Khi có Target Bookmark, `B` và nút `+` ở Gutter SHALL thêm dòng vào Target Bookmark thay vì tạo Bookmark mới, và tooltip của `+` SHALL ghi "Add to bookmark <số>". Done, Esc hay bấm lại nút trên thẻ SHALL bỏ Target Bookmark. `⇧B` SHALL thêm Line Selection vào Bookmark dùng gần nhất mà không cần Target Bookmark.
+
+Dòng thêm vào SHALL nằm theo thứ tự dòng trong Bookmark. Giữa hai dòng không liền nhau của cùng một file, thẻ SHALL hiện một hàng "⋯"; bấm hàng đó SHALL hiện các dòng ở giữa bằng chữ mờ, không thêm chúng vào Bookmark.
+
+#### Scenario: Thêm bằng Target Bookmark
+- **WHEN** người dùng bấm "+ Add lines" trên Bookmark 2, rồi bấm `+` ở Gutter dòng 30
+- **THEN** dòng 30 vào Bookmark 2, không có Bookmark mới, và dải "Adding to 2" vẫn hiện
+
+#### Scenario: Kết thúc
+- **WHEN** đang có Target Bookmark và người dùng nhấn Esc
+- **THEN** dải biến mất và `B` lại tạo Bookmark mới
+
+#### Scenario: Dòng không liền nhau
+- **WHEN** Bookmark có dòng 403 và 407 của `api.log`
+- **THEN** thẻ hiện dòng 403, một hàng "⋯", rồi dòng 407; bấm "⋯" hiện dòng 404 tới 406 bằng chữ mờ
+
+### Requirement: Sửa dòng ngay trên thẻ
+Rê chuột lên thẻ SHALL hiện "↑ More above" ở đầu và "↓ More below" ở cuối; bấm SHALL thêm dòng liền trước dòng đầu, hoặc liền sau dòng cuối, của cùng file, kèm Continuation Line của nó. Rê chuột lên một dòng của thẻ có từ hai dòng trở lên SHALL hiện nút × để bỏ riêng dòng đó.
+
+#### Scenario: Thêm dòng phía trên
+- **WHEN** Bookmark bắt đầu ở dòng 403 của `api.log` và người dùng bấm "↑ More above"
+- **THEN** dòng 402 của `api.log` vào Bookmark
+
+#### Scenario: Bỏ một dòng
+- **WHEN** người dùng bấm × trên dòng 405 của một Bookmark có dòng 403 tới 406
+- **THEN** Bookmark còn dòng 403, 404 và 406, với một hàng "⋯" giữa 404 và 406
+
+### Requirement: Bookmark từ Focus Pane
+Dòng trong Focus Tab SHALL có Gutter như view: chọn dòng, nút `+`, `B`, Line Menu và vạch Bookmark. Bookmark tạo từ một Focus Tab SHALL có ghi chú điền sẵn là Search Expression của tab, rồi tóm tắt Filter đang bật (ví dụ "timeout && payment · ERROR, WARN"); người dùng sửa được ghi chú. Chuột phải lên một Focus Tab SHALL có "Bookmark all lines", tạo một Bookmark chứa mọi dòng tab đó đang liệt kê.
+
+#### Scenario: Ghi chú điền sẵn
+- **WHEN** Focus Tab có Search `payment`, Filter LEVEL là ERROR và WARN, và người dùng bấm `+` ở Gutter một dòng của tab
+- **THEN** Bookmark mới có ghi chú "payment · ERROR, WARN"
+
+#### Scenario: Bookmark all lines
+- **WHEN** Focus Tab liệt kê dòng 12, 40 và 41, người dùng chuột phải lên tab và chọn "Bookmark all lines"
+- **THEN** một Bookmark chứa dòng 12, 40, 41 được tạo, với một hàng "⋯" giữa 12 và 40
+
+### Requirement: Undo thay cho xác nhận
+Tạo, thêm dòng, bỏ dòng, bỏ Bookmark SHALL NOT hỏi xác nhận. Status bar SHALL hiện ngay thông báo kèm "Undo ⌘Z" một lúc, và ⌘Z SHALL đưa Bookmark về như trước thao tác đó.
+
+#### Scenario: Bỏ nhầm
+- **WHEN** người dùng bấm × trên thẻ Bookmark 1 rồi nhấn ⌘Z
+- **THEN** Bookmark 1 trở lại với đủ dòng và ghi chú
+
+### Requirement: Bookmark giữ dòng, không giữ bản sao
+Bookmark SHALL giữ dòng theo file, Generation và số dòng, như Marker, và SHALL được nhớ với Log Space khi mở lại hoặc khởi động lại. Dòng rời khỏi Live Window, hoặc có file bị bỏ khỏi Log Space, SHALL rời khỏi Bookmark; Bookmark không còn dòng nào SHALL biến mất.
+
+#### Scenario: Khởi động lại
+- **WHEN** Log Space có ba Bookmark, người dùng thoát rồi mở lại ứng dụng
+- **THEN** ba Bookmark vẫn còn với đúng dòng, thứ tự và ghi chú

@@ -12,15 +12,11 @@ Hệ thống SHALL khớp Search Expression trên toàn bộ `raw_line` của t�
 - **THEN** danh sách dòng của view không đổi, Match được đánh dấu và điều hướng được, và Focus Tab đang mở chỉ liệt kê các dòng là Match
 
 ### Requirement: Search chỉ tìm trên dòng Filter đang hiển thị
-Trong Parsed View, hệ thống SHALL chỉ coi là Match các dòng qua Filter, và SHALL NOT đếm dòng khớp nhưng không qua Filter. Bộ đếm Match, next/prev, overview ruler, phần tô ở view và Focus Tab SHALL dùng cùng một tập Match này. View vẫn hiện mọi dòng, kể cả dòng không qua Filter. Trong Raw View, Filter không áp dụng, nên hệ thống SHALL tìm và đếm Match trên mọi dòng của mọi File Section.
+Trong Parsed View, hệ thống SHALL chỉ coi là Match các dòng qua Filter, và SHALL NOT đếm dòng khớp nhưng không qua Filter. Bộ đếm Match, next/prev, overview ruler, phần tô ở view và Focus Tab SHALL dùng cùng một tập Match này. View vẫn hiện mọi dòng, kể cả dòng không qua Filter.
 
 #### Scenario: Dòng không qua Filter
 - **WHEN** đang ở Parsed View, Filter ẩn mọi dòng `DEBUG` và người dùng gõ `timeout`, trong đó 5 dòng `DEBUG` có `timeout` và 12 dòng khác có `timeout`
 - **THEN** tổng số Match là 12, 5 dòng `DEBUG` vẫn hiện ở view nhưng không được tô, và Focus Tab liệt kê 12 dòng
-
-#### Scenario: Raw View đếm mọi dòng
-- **WHEN** cùng Filter và Search Expression như trên nhưng người dùng chuyển sang Raw View
-- **THEN** tổng số Match là 17
 
 ### Requirement: Biểu thức không hợp lệ giữ Match gần nhất
 Khi Search Expression đang gõ dở hoặc sai cú pháp, hệ thống SHALL giữ danh sách Match của biểu thức hợp lệ gần nhất, và Focus Tab SHALL giữ các dòng của biểu thức đó. Hệ thống SHALL hiển thị chỉ báo lỗi bên cạnh ô Search.

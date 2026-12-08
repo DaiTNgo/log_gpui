@@ -15,23 +15,19 @@ Hệ thống SHALL mở dialog New Log Space khi người dùng bấm nút **+**
 - **WHEN** người dùng nhập tên "Checkout", bấm "Add remote files…", chọn `web1:/app/app.log` và `web2:/app/app.log`, rồi bấm "Create remote with 2 files"
 - **THEN** Remote Log Space "Checkout" được tạo với hai Remote File đó, và vùng kéo thả bị tắt trong lúc danh sách có Remote File
 
-### Requirement: Imported và Scratch không trộn lẫn
-Hệ thống SHALL chỉ thêm file có sẵn trên đĩa vào Imported Log Space, chỉ thêm file scratch rỗng vào Scratch Log Space, và chỉ thêm Remote File vào Remote Log Space.
+### Requirement: Imported và Remote không trộn lẫn
+Hệ thống SHALL chỉ thêm file có sẵn trên đĩa vào Imported Log Space, và chỉ thêm Remote File vào Remote Log Space.
 
 #### Scenario: Menu của Imported
 - **WHEN** người dùng chuột phải lên một Imported Log Space
-- **THEN** menu có "Add files…" và không có "New scratch file" hay "Add remote files…"
-
-#### Scenario: Menu của Scratch
-- **WHEN** người dùng chuột phải lên một Scratch Log Space
-- **THEN** menu có "New scratch file" và không có "Add files…" hay "Add remote files…"
+- **THEN** menu có "Add files…" và không có "Add remote files…"
 
 #### Scenario: Menu của Remote
 - **WHEN** người dùng chuột phải lên một Remote Log Space
-- **THEN** menu có "Add remote files…" và "Download all", và không có "Add files…" hay "New scratch file"
+- **THEN** menu có "Add remote files…" và "Download all", và không có "Add files…"
 
 ### Requirement: File Imported chỉ đọc
-Hệ thống SHALL NOT sửa, đổi tên hay xóa file Imported trên đĩa hay Remote File trên Server. Gỡ file khỏi Log Space SHALL chỉ bỏ nó khỏi danh sách.
+Hệ thống SHALL NOT sửa, đổi tên hay xóa file Imported trên đĩa hay Remote File trên Device. Gỡ file khỏi Log Space SHALL chỉ bỏ nó khỏi danh sách.
 
 #### Scenario: Gỡ file
 - **WHEN** người dùng chọn "Remove from Log Space" trên `api.log`
@@ -42,5 +38,5 @@ Hệ thống SHALL NOT sửa, đổi tên hay xóa file Imported trên đĩa hay
 - **THEN** Log Space vẫn còn, và canvas hiện trạng thái rỗng kèm nút "Add files"
 
 #### Scenario: Remote File chỉ đọc
-- **WHEN** người dùng mở Raw View của `web1:/app/app.log`
-- **THEN** text không sửa được, và hệ thống không bao giờ ghi vào file đó trên Server
+- **WHEN** người dùng mở `web1:/app/app.log` trong Parsed View
+- **THEN** text không sửa được, và hệ thống không bao giờ ghi vào file đó trên Device

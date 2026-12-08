@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Clear một Remote File
-Hệ thống SHALL cho người dùng Clear từng Remote File của một Remote Log Space, từ menu của file ở sidebar, header File Section trong Raw View, Command Palette và phím tắt `Cmd+Shift+K` cho file của dòng đang chọn. Clear SHALL bỏ khỏi bộ nhớ mọi dòng file đó đang giữ, ở mọi Generation, và SHALL NOT thay đổi gì trên Server. Imported Log Space và Scratch Log Space SHALL NOT có Clear.
+Hệ thống SHALL cho người dùng Clear từng Remote File của một Remote Log Space, từ menu của file ở sidebar, Command Palette và phím tắt `Cmd+Shift+K` cho file của dòng đang chọn. Clear SHALL bỏ khỏi bộ nhớ mọi dòng file đó đang giữ, ở mọi Generation, và SHALL NOT thay đổi gì trên Device. Imported Log Space SHALL NOT có Clear.
 
 #### Scenario: Clear một file
 - **WHEN** `web1:/app/app.log` đang giữ 100.000 dòng và người dùng chọn "Clear" trên file đó
@@ -42,7 +42,7 @@ Hệ thống SHALL cho người dùng Clear một Remote Command của Remote Lo
 - **THEN** lệnh được chạy lại với thời điểm của dòng cuối đã nhận trước khi mất kết nối, và không dòng nào trước Clear Point hiện lại
 
 ### Requirement: Đọc tiếp sau Clear
-Sau Clear, hệ thống SHALL tiếp tục đọc file. Các dòng sau Clear Point SHALL hiện dưới một Break "`<file>` cleared `<thời điểm>`". Clear Point SHALL nằm ngay sau dòng trọn vẹn cuối cùng file đã nhận; một dòng chưa trọn lúc Clear SHALL hiện lại trọn vẹn dưới Break. Khi file chưa có dòng mới, File Section của nó trong Raw View SHALL hiện Break đó cùng nút Load more.
+Sau Clear, hệ thống SHALL tiếp tục đọc file. Các dòng sau Clear Point SHALL hiện dưới một Break "`<file>` cleared `<thời điểm>`". Clear Point SHALL nằm ngay sau dòng trọn vẹn cuối cùng file đã nhận; một dòng chưa trọn lúc Clear SHALL hiện lại trọn vẹn dưới Break. Khi file chưa có dòng mới, Parsed View SHALL hiện Break đó cùng nút Load more ở chỗ dòng của file.
 
 #### Scenario: Dòng mới sau Clear
 - **WHEN** người dùng Clear `web1:/app/app.log` lúc 10:42:11 rồi server ghi thêm 3 dòng
@@ -54,7 +54,7 @@ Sau Clear, hệ thống SHALL tiếp tục đọc file. Các dòng sau Clear Poi
 
 #### Scenario: Chưa có dòng mới
 - **WHEN** người dùng Clear một file và chưa có dòng mới
-- **THEN** File Section của file trong Raw View chỉ có Break "cleared", dòng "Waiting for new lines" và nút "Load more"
+- **THEN** ở chỗ dòng của file, Parsed View chỉ có Break "cleared", dòng "Waiting for new lines" và nút "Load more"
 
 ### Requirement: Không tự nạp lại sau Clear
 Sau Clear, hệ thống SHALL NOT tự nạp dòng cũ hơn Clear Point của file đó: việc nạp dần đang chạy SHALL dừng, và hệ thống SHALL NOT tự nạp Rotated File, kể cả khi Live Window còn chỗ hay sau khi kết nối lại. Chỉ Load more SHALL nạp dòng cũ hơn Clear Point.
@@ -98,7 +98,7 @@ Dòng bị Clear SHALL được xử lý như dòng rời Live Window: mất Mar
 - **THEN** Match count là 10
 
 ### Requirement: Clear khi Pause và khi mất kết nối
-Clear SHALL chạy được khi Log Space đang Pause và khi mất kết nối tới Server. Khi tiếp tục sau Pause, các dòng ghi trong lúc Pause SHALL hiện dưới Break "cleared".
+Clear SHALL chạy được khi Log Space đang Pause và khi mất kết nối tới Device. Khi tiếp tục sau Pause, các dòng ghi trong lúc Pause SHALL hiện dưới Break "cleared".
 
 #### Scenario: Clear khi Pause
 - **WHEN** Log Space đang Pause, người dùng Clear `web1:/app/app.log`, server ghi 50 dòng, rồi người dùng tiếp tục

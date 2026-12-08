@@ -14,7 +14,7 @@ Hệ thống SHALL suy ra Log Name của mỗi Source File từ tên của nó. 
 - **WHEN** Log Space có `db.log.1.gz`, `db.log.2` và `db.log-20261029`
 - **THEN** cả ba có Log Name `db.log`
 
-#### Scenario: Khác Server là khác Log Name
+#### Scenario: Khác Device là khác Log Name
 - **WHEN** Log Space có `web1:/var/log/app.log.1` và `web2:/var/log/app.log`
 - **THEN** Log Name là `web1:/var/log/app.log` và `web2:/var/log/app.log`
 

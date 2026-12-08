@@ -12,7 +12,7 @@ Hệ thống SHALL nhận một file là Rotated File của Remote File `<dir>/<
 - **THEN** Generation ngay trước file hiện tại là `app.log-20261018`, rồi tới `app.log-20261017.gz`
 
 ### Requirement: Rotated File là Generation cũ hơn
-Hệ thống SHALL hiện dòng của Rotated File như các Generation phía trên file hiện tại trong cùng Source File, với Break "rotated" giữa hai Generation liền nhau. Hệ thống SHALL NOT hiện Rotated File như một Source File riêng ở sidebar hay Source Column. Số dòng SHALL bắt đầu từ 1 trong mỗi Generation, khớp với file trên Server.
+Hệ thống SHALL hiện dòng của Rotated File như các Generation phía trên file hiện tại trong cùng Source File, với Break "rotated" giữa hai Generation liền nhau. Hệ thống SHALL NOT hiện Rotated File như một Source File riêng ở sidebar hay Source Column. Số dòng SHALL bắt đầu từ 1 trong mỗi Generation, khớp với file trên Device.
 
 #### Scenario: Hai Generation
 - **WHEN** người dùng đọc `web1:/app/app.log` kèm `app.log.1`

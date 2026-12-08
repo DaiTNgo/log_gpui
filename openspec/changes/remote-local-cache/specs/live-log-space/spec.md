@@ -20,5 +20,5 @@ Open in full, Live Window, số dòng đang giữ ("N lines held") và Clear SHA
 - **THEN** các dòng cũ nhất rời view và rời cache, với Break ở đầu view báo dòng cũ đã rời, như L12
 
 #### Scenario: Còn Rotated File phía trên
-- **WHEN** `web1:/app/app.log` giữ từ dòng 1 của nó và Server còn `app.log.1`
+- **WHEN** `web1:/app/app.log` giữ từ dòng 1 của nó và Device còn `app.log.1`
 - **THEN** Break ở đầu báo có `app.log.1` và gợi ý Open in full, không có nút tải Generation đó lên trên

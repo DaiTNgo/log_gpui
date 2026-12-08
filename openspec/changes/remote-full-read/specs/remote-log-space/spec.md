@@ -9,7 +9,7 @@ Hệ thống SHALL cho tải một Remote File, hoặc mọi Remote File của m
 
 #### Scenario: Trùng tên khi tải
 - **WHEN** `web1:/app/app.log` và `web2:/app/app.log` cùng được tải vào một thư mục
-- **THEN** hai file được lưu với tên phân biệt theo Server, ví dụ `web1-app.log` và `web2-app.log`
+- **THEN** hai file được lưu với tên phân biệt theo Device, ví dụ `web1-app.log` và `web2-app.log`
 
 #### Scenario: Tải kèm Rotated File
 - **WHEN** người dùng tích `app.log.2.gz` trong dialog Download của `web1:/app/app.log`

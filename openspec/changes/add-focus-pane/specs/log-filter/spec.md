@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Filter thu hẹp Focus Pane, không ẩn dòng ở view
-Hệ thống SHALL áp dụng Filter lên Focus Pane và SHALL NOT ẩn dòng nào trong Parsed View. Ở mọi yêu cầu của Filter, "hiển thị" nghĩa là được liệt kê trong Focus Tab, và "ẩn" nghĩa là không được liệt kê trong Focus Tab. Sidebar Filter SHALL chỉ hiện ở Parsed View, và Filter SHALL NOT áp dụng khi view là Raw View.
+Hệ thống SHALL áp dụng Filter lên Focus Pane và SHALL NOT ẩn dòng nào trong Parsed View. Ở mọi yêu cầu của Filter, "hiển thị" nghĩa là được liệt kê trong Focus Tab, và "ẩn" nghĩa là không được liệt kê trong Focus Tab.
 
 #### Scenario: View vẫn đầy đủ
 - **WHEN** người dùng tích `ERROR` ở cột `level` trong Parsed View

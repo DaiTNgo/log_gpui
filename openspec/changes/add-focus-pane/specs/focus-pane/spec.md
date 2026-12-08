@@ -16,7 +16,7 @@ Hệ thống SHALL hiện Focus Pane bên dưới view, rộng hết cửa sổ,
 - **THEN** Focus Pane vẫn mở và cao 300px
 
 ### Requirement: Nội dung Focus Tab
-Trong Parsed View, Focus Tab đang mở SHALL liệt kê đúng các dòng qua Filter của view và qua Search Expression của tab, theo thứ tự của view. Search Expression rỗng SHALL không giới hạn theo Search; Filter rỗng SHALL không giới hạn theo Filter. Khi cả hai rỗng, Focus Tab SHALL không liệt kê dòng nào và SHALL hiện gợi ý gõ Search hoặc chọn Filter.
+Focus Tab đang mở SHALL liệt kê đúng các dòng qua Filter của view và qua Search Expression của tab, theo thứ tự của view. Search Expression rỗng SHALL không giới hạn theo Search; Filter rỗng SHALL không giới hạn theo Filter. Khi cả hai rỗng, Focus Tab SHALL không liệt kê dòng nào và SHALL hiện gợi ý gõ Search hoặc chọn Filter.
 
 #### Scenario: Filter và Search cùng áp dụng
 - **WHEN** Filter chỉ hiện `level` = `ERROR` và Search Expression là `timeout`
@@ -34,15 +34,8 @@ Trong Parsed View, Focus Tab đang mở SHALL liệt kê đúng các dòng qua F
 - **WHEN** Search Expression là `NullPointerException` và chỉ một dòng stack trace (Continuation Line) chứa chữ đó
 - **THEN** Focus Tab liệt kê đúng dòng stack trace đó, không kèm Parent Line
 
-### Requirement: Focus Pane trong Raw View
-Khi view là Raw View, Focus Tab SHALL chỉ dùng Search Expression và SHALL NOT áp dụng Filter.
-
-#### Scenario: Filter bị bỏ qua
-- **WHEN** Filter ẩn `DEBUG`, Search Expression là `timeout`, và người dùng chuyển sang Raw View
-- **THEN** Focus Tab liệt kê mọi dòng chứa `timeout`, kể cả dòng `DEBUG`
-
 ### Requirement: Cách hiện dòng trong Focus Pane
-Mỗi dòng trong Focus Pane SHALL hiện raw line đúng như lưu trữ, với số dòng trong file ở Gutter. Khi view có nhiều Source File, mỗi dòng SHALL hiện tên Source File. Mọi lần xuất hiện của Phrase trong Search Expression SHALL được tô. Focus Pane SHALL hiện Marker và Level Marker. Khi view là Parsed View, Focus Pane SHALL tô Highlight Rule như ở view.
+Mỗi dòng trong Focus Pane SHALL hiện raw line đúng như lưu trữ, với số dòng trong file ở Gutter. Khi view có nhiều Source File, mỗi dòng SHALL hiện tên Source File. Mọi lần xuất hiện của Phrase trong Search Expression SHALL được tô. Focus Pane SHALL hiện Marker và Level Marker. Focus Pane SHALL tô Highlight Rule như ở view.
 
 #### Scenario: Log Space nhiều file
 - **WHEN** Log Space có `api.log` và `worker.log` và Focus Tab liệt kê dòng 42 của `worker.log`
@@ -52,9 +45,9 @@ Mỗi dòng trong Focus Pane SHALL hiện raw line đúng như lưu trữ, với
 - **WHEN** view là File View `api.log`
 - **THEN** các dòng trong Focus Pane không hiện tên file
 
-#### Scenario: Highlight Rule chỉ khi Parsed View
-- **WHEN** có Highlight Rule `module` = `DB` màu xanh và view là Raw View
-- **THEN** các dòng `DB` trong Focus Pane không được tô màu xanh
+#### Scenario: Highlight Rule như ở view
+- **WHEN** có Highlight Rule `module` = `DB` màu xanh và Focus Tab liệt kê một dòng `DB`
+- **THEN** dòng đó trong Focus Pane được tô màu xanh như ở view
 
 ### Requirement: Đồng bộ dòng hiện tại với view
 Dòng hiện tại của Focus Tab và dòng đang chọn ở view SHALL luôn đi theo nhau. Bấm một dòng trong Focus Pane SHALL cuộn view tới dòng đó và chọn nó. Nhảy tới Match ở view SHALL chọn dòng đó trong Focus Pane và cuộn pane tới. Chọn ở view một dòng không có trong Focus Tab SHALL cuộn pane tới dòng gần nhất phía trước có trong tab, nhưng SHALL NOT chọn nó.
@@ -105,11 +98,11 @@ Mỗi Focus Tab SHALL nhớ dòng hiện tại của nó; khi tab có kết qu�
 - **THEN** view cuộn tới dòng 500 và dòng đó được chọn
 
 ### Requirement: Focus Find
-Mỗi Focus Tab SHALL có ô Focus Find riêng trong Focus Pane. Focus Find SHALL dùng cùng cú pháp và luật khớp với Search Expression, và SHALL chỉ tìm trong các dòng tab đang liệt kê. Focus Find SHALL NOT thu hẹp tab. Kết quả Focus Find SHALL chỉ được tô trong Focus Pane. Focus Find SHALL có next/prev quay vòng và hiện vị trí trên tổng số kết quả. Nhảy tới một kết quả SHALL đổi dòng hiện tại của tab, nên view cuộn theo.
+Mỗi Focus Tab SHALL có ô Focus Find riêng trong Focus Pane. Focus Find SHALL dùng cùng cú pháp và luật khớp với Search Expression, và SHALL chỉ tìm trong các dòng tab đang liệt kê. Focus Find SHALL NOT thu hẹp tab. Kết quả Focus Find SHALL chỉ được tô trong Focus Pane. Focus Find SHALL có next/prev quay vòng, và SHALL NOT hiện số đếm kết quả hay số dòng. Nhảy tới một kết quả SHALL đổi dòng hiện tại của tab, nên view cuộn theo.
 
 #### Scenario: Không thu hẹp
 - **WHEN** Focus Tab liệt kê 40 dòng và người dùng gõ `user=42` vào Focus Find, có 3 dòng khớp
-- **THEN** tab vẫn liệt kê 40 dòng, 3 dòng khớp được tô trong pane, và bộ đếm hiện `1/3`
+- **THEN** tab vẫn liệt kê 40 dòng, 3 dòng khớp được tô trong pane, và không có số đếm nào hiện
 
 #### Scenario: Không tô ở view
 - **WHEN** Focus Find là `user=42`
@@ -131,15 +124,11 @@ Hệ thống SHALL nhớ các Focus Tab của mỗi view (Log Space hoặc File 
 - **THEN** Focus Pane có một tab 1 trống
 
 ### Requirement: Focus Pane cập nhật theo nội dung
-Hệ thống SHALL tính lại Focus Tab khi có dòng mới do tail, khi file scratch được sửa, khi Filter đổi, và khi Search Expression hợp lệ đổi. Dòng hiện tại của tab SHALL được giữ nếu dòng đó vẫn còn trong tab.
+Hệ thống SHALL tính lại Focus Tab khi có dòng mới do tail, khi Filter đổi, và khi Search Expression hợp lệ đổi. Dòng hiện tại của tab SHALL được giữ nếu dòng đó vẫn còn trong tab.
 
 #### Scenario: Tail
 - **WHEN** Search Expression là `timeout` và file đang tail nhận thêm một dòng chứa `timeout`
 - **THEN** dòng đó được thêm vào cuối Focus Tab mà dòng hiện tại không đổi
-
-#### Scenario: Sửa scratch
-- **WHEN** Search Expression là `timeout` và người dùng sửa một dòng trong file scratch ở Raw View để nó chứa `timeout`
-- **THEN** dòng đó xuất hiện trong Focus Tab
 
 ### Requirement: Chép từ Focus Pane
 Chép vùng chọn trong Focus Pane SHALL chỉ cho text lưu trữ của các dòng pane đang liệt kê, theo thứ tự trong pane.

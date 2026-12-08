@@ -1,0 +1,55 @@
+# Task 1.11 DRAFT: `nsh check`, `nsh test --release` and `nsh package` for the
+# spike on macOS and Windows. NOT RUN: it sits here (not in .github/) so it
+# does not fire; copy it to .github/workflows/ to try it. Run locally on macOS
+# only (see openspec/changes/migrate-to-native-shell/spike-results/nsh-spike.md).
+#
+# Notes from the local run:
+#  - stock rustup cargo is enough (the huacnlee/cargo fork is only recommended);
+#  - the big-log tests need data/big.log (3M lines): generate it first, or keep
+#    to `nsh check`, `nsh package` and the tests that do not read it;
+#  - the nsh binaries are unsigned (macOS: install via the script/Homebrew, not
+#    a browser download, or quarantine blocks them).
+name: nsh-spike
+on: workflow_dispatch
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  spike:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: spikes/nsh_grid
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spikes/nsh_grid/ext/nsh-grid-native
+      - name: Install nsh (macOS)
+        if: runner.os == 'macOS'
+        run: curl -fsSL https://nsh.dev/install.sh | sh && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install nsh (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: irm https://nsh.dev/install.ps1 | iex
+      - run: nsh --version
+      - run: nsh check
+      - name: Test the Rust crate (repo files included by path)
+        run: cargo test --release --manifest-path ext/nsh-grid-native/Cargo.toml
+      - name: A small log for the TSX tests
+        shell: bash
+        run: |
+          mkdir -p data
+          python3 - <<'EOF'
+          import random
+          with open("data/big.log", "w") as f:
+              for i in range(20000):
+                  f.write("2024-05-01 10:%02d:%02d.%03d INFO  com.acme.Pool - took %dms id=%d\n" % ((i // 3000) % 60, (i // 50) % 60, i % 1000, random.randint(1, 900), i))
+          EOF
+      - run: nsh test verify.test.tsx --release
+      - run: nsh test async.test.tsx --release
+      - run: nsh package --release

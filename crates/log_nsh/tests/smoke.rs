@@ -1,0 +1,69 @@
+//! Smoke test (headless, `nsh-testing`, no GPU): open a fixture file from the
+//! path the command line would give, see the shell and its rows, switch to the
+//! Parsed view. These need the `[patch]` of `.cargo/config.toml` (nsh-engine
+//! pulls QuickJS, whose `rsa` requirement conflicts with russh's): run
+//! `bench/make-qjs-patch.sh` first.
+
+use nsh_core::element::Root;
+use nsh_core::geometry::{Points, Size};
+use nsh_core::platform::{Environment, Idiom, Os};
+use nsh_engine::EngineConfig;
+use nsh_testing::Headless;
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// The log4j fixture of the GPUI app's tests (it moves with them when `log_gpui` goes).
+fn fixture() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../log_gpui/tests/fixtures/formats/log4j_ttcc.log")
+}
+
+fn app() -> Headless {
+    log_nsh::set_open_path(Some(fixture()));
+    let mut config = EngineConfig::new(Root::of::<log_nsh::App>());
+    config.environment = Environment { os: Os::MacOs, idiom: Idiom::Desktop, ..Environment::default() };
+    config.viewport = Size { width: Points(1200.0), height: Points(800.0) };
+    config.environment.window = config.viewport;
+    let mut app = Headless::start(config).unwrap();
+    app.wait(Duration::from_millis(1500)).unwrap();
+    app
+}
+
+fn texts(app: &Headless) -> Vec<String> {
+    app.screen().texts().into_iter().map(str::to_string).collect()
+}
+
+#[test]
+fn opens_a_file_in_the_workspace_and_toggles_the_docks() {
+    let mut app = app();
+    let all = texts(&app);
+    println!("WORKSPACE {all:?}");
+    // Left dock (Log Spaces): the Static Log Space and its file; status bar line count.
+    assert!(all.iter().any(|t| t == "Open Files…"), "{all:?}");
+    assert!(all.iter().any(|t| t == "log4j_ttcc.log"), "tree row: {all:?}");
+    assert!(all.iter().any(|t| t == "4 lines"), "{all:?}");
+    assert!(all.iter().any(|t| t == "MESSAGE"), "column header: {all:?}");
+    // Parsed rows: gutter numbers 1..4 and the message cell (Syntax Color splits it into pieces).
+    for n in ["1", "2", "3", "4"] {
+        assert!(all.iter().any(|t| t == n), "row number {n}: {all:?}");
+    }
+    let joined = all.join("");
+    assert!(joined.contains("card declined"), "{all:?}");
+    assert!(joined.contains("starting up"), "{all:?}");
+    // Inspector below the view and the Filter panel are open by default; the Focus Pane is collapsed.
+    assert!(all.iter().any(|t| t == "Inspector"), "{all:?}");
+    assert!(all.iter().any(|t| t == "No conditions — every line shows"), "{all:?}");
+    assert!(all.iter().any(|t| t == "(empty)"), "Focus Tab: {all:?}");
+
+    // Columns: switch MODULE off; Devices panel; hide the Inspector.
+    app.press("id:panel-columns").unwrap();
+    app.wait(Duration::from_millis(200)).unwrap();
+    app.press("id:col-module").unwrap();
+    app.press("id:dock-devices").unwrap();
+    app.press("id:dock-inspector").unwrap();
+    app.wait(Duration::from_millis(300)).unwrap();
+    let all = texts(&app);
+    println!("DOCKS {all:?}");
+    assert!(all.iter().any(|t| t == "3 shown"), "Columns: {all:?}");
+    assert!(!all.iter().any(|t| t == "Inspector"), "Inspector hidden: {all:?}");
+    assert!(all.iter().any(|t| t == "Add Device"), "Devices panel: {all:?}");
+}

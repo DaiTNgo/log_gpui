@@ -45,3 +45,16 @@ jobs:
       # Unix-only tests are compiled out on Windows.
       - name: Test
         run: cargo test --locked
+
+  core-deps:
+    name: log_core has no UI framework
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # `cargo tree -p log_core` must hold no gpui or nsh crate (dev and build
+      # dependencies included); it needs no build, only the lockfile.
+      - name: No gpui or nsh in log_core
+        run: scripts/check_core_deps.sh log_core

@@ -4,18 +4,18 @@
 Hệ thống SHALL tô màu chữ (foreground) cho từng token trong một dòng log theo loại của nó. Syntax Color SHALL NOT đổi nền, nội dung hay vị trí của chữ.
 
 #### Scenario: Dòng log có timestamp và level
-- **WHEN** Raw View hiện dòng `2024-05-01 10:22:03.512 ERROR payment failed`
+- **WHEN** Inspector hiện dòng `2024-05-01 10:22:03.512 ERROR payment failed`
 - **THEN** timestamp có màu timestamp (mờ), `ERROR` có màu của level Error, phần `payment failed` giữ màu chữ mặc định
 
 #### Scenario: Dòng không có token nào nhận ra
-- **WHEN** Raw View hiện dòng `hello world`
+- **WHEN** Inspector hiện dòng `hello world`
 - **THEN** cả dòng giữ màu chữ mặc định
 
 ### Requirement: Mức 1 gồm timestamp, level và Continuation Line
 Hệ thống SHALL tô timestamp ở đầu dòng bằng màu timestamp, từ khóa level (FATAL, ERROR, WARN, INFO, DEBUG, TRACE, đúng chữ hoa) bằng màu của level đó như ở Level Marker, và một Continuation Line bằng màu mờ. Dòng bắt đầu bằng `Caused by:` SHALL được tô bằng màu đỏ nhạt thay cho màu mờ.
 
 #### Scenario: Stack trace
-- **WHEN** Raw View hiện `java.lang.IllegalStateException: x` rồi các dòng `\tat com.foo.Bar.run(Bar.java:42)` và `Caused by: java.io.IOException`
+- **WHEN** Inspector hiện `java.lang.IllegalStateException: x` rồi các dòng `\tat com.foo.Bar.run(Bar.java:42)` và `Caused by: java.io.IOException`
 - **THEN** các dòng `\tat …` có màu mờ và dòng `Caused by:` có màu đỏ nhạt
 
 #### Scenario: Level viết thường
@@ -49,7 +49,7 @@ Hệ thống SHALL có một công tắc Syntax Color trong Settings và một l
 
 #### Scenario: Tắt công tắc
 - **WHEN** người dùng tắt Syntax Color trong Settings
-- **THEN** Raw View, Focus Pane và cell Message mọi tab vẽ lại chỉ với màu mặc định và màu level hiện có
+- **THEN** Inspector, Focus Pane và cell Message mọi tab vẽ lại chỉ với màu mặc định và màu level hiện có
 
 #### Scenario: Mở bản lưu cũ
 - **WHEN** app mở một workspace state được lưu trước khi có tính năng này
@@ -59,12 +59,19 @@ Hệ thống SHALL có một công tắc Syntax Color trong Settings và một l
 Hệ thống SHALL chỉ tô các dòng đang nằm trong viewport và SHALL NOT đọc hay xử lý dòng ngoài viewport cho mục đích này. Một dòng dài hơn 4096 byte SHALL chỉ được tô trong 4096 byte đầu.
 
 #### Scenario: Cuộn file lớn
-- **WHEN** người dùng cuộn nhanh một file 2 GB trong Raw View với Syntax Color bật
+- **WHEN** người dùng cuộn nhanh một file 2 GB trong Parsed View với Syntax Color bật
 - **THEN** cuộn vẫn mượt và memory không tăng theo kích thước file
 
 #### Scenario: Dòng rất dài
 - **WHEN** một dòng dài 1 MB được hiện
 - **THEN** chỉ phần 4096 byte đầu có màu token, phần sau giữ màu mặc định và dòng vẫn hiện đúng nội dung
+
+### Requirement: Dòng trong Inspector có Syntax Color
+Khi Syntax Color bật, Inspector SHALL tô màu chữ dòng đang chọn và các Continuation Line của nó theo các loại token của Syntax Color. Tô màu SHALL NOT thay đổi nội dung mà Inspector hiện.
+
+#### Scenario: Inspector của một dòng log
+- **WHEN** người dùng chọn một dòng có timestamp và level
+- **THEN** Inspector hiện timestamp và level với màu riêng, chữ còn lại giữ màu mặc định
 
 ### Requirement: Range token đúng theo byte của dòng đã lưu
 Mỗi token SHALL có range theo byte của dòng đã lưu, nằm trên ranh giới ký tự, không chồng lên token khác.

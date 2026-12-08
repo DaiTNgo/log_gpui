@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Chế độ OTel của Log Space
-Hệ thống SHALL hiện OtelInput của một Log Space trong OTel View, là chế độ thứ ba cạnh Raw View và Parsed View, với hai chế độ con Logs và Traces.
+Hệ thống SHALL hiện OtelInput của một Log Space trong OTel View, là chế độ thứ hai cạnh Parsed View, với hai chế độ con Logs và Traces.
 - Nút chuyển SHALL cho biết số record và số trace.
 - Chế độ Traces SHALL chỉ chọn được khi có ít nhất một span.
 - Chế độ Logs SHALL chỉ chọn được khi có ít nhất một record.
@@ -9,6 +9,21 @@ Hệ thống SHALL hiện OtelInput của một Log Space trong OTel View, là c
 #### Scenario: Chỉ có span
 - **WHEN** OtelInput có 9 span và không có record
 - **THEN** OTel View mở ở chế độ Traces và nút Logs không bấm được
+
+### Requirement: Chuyển giữa Parsed View và OTel View
+Khi OtelInput của một Log Space có ít nhất một span hoặc record, hệ thống SHALL có nút chuyển Parsed/OTel trên toolbar của Log Space đó. File View SHALL NOT có lựa chọn OTel. Log Space SHALL mở ở Parsed View lần đầu, và ở chế độ dùng lần cuối các lần sau. Nếu chế độ dùng lần cuối là OTel nhưng Log Space không còn OtelInput, Log Space SHALL mở ở Parsed View.
+
+#### Scenario: Mở lần đầu
+- **WHEN** người dùng mở Imported Log Space "Payment" lần đầu
+- **THEN** Parsed View được hiện
+
+#### Scenario: Có OtelInput
+- **WHEN** adapter dựng được OtelInput khác rỗng cho Log Space "Checkout"
+- **THEN** toolbar của "Checkout" có nút chuyển với hai lựa chọn: Parsed và OTel
+
+#### Scenario: OtelInput mất
+- **WHEN** Log Space lần trước đóng ở OTel, nay mở lại nhưng không còn file OTLP nào
+- **THEN** Log Space mở ở Parsed View và nút OTel không hiện
 
 ### Requirement: Bộ lọc OTel
 OTel View SHALL có Bộ lọc OTel riêng gồm:

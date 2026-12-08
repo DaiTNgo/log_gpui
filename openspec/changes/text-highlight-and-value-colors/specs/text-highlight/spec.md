@@ -28,22 +28,18 @@ Thanh màu nổi SHALL cho chọn phạm vi "Mọi chỗ “<text>”" khi vùng
 
 #### Scenario: Vùng chọn nhiều dòng
 - **WHEN** vùng chọn chạy qua hai dòng
-- **THEN** thanh màu nổi không cho chọn phạm vi "Mọi chỗ …", và Alt+bấm một màu tạo Marker như bấm thường
+- **THEN** thanh màu nổi không cho chọn phạm vi "Mọi chỗ …", và Alt+bấm một màu không tạo Text Highlight hay Marker nào
 
 #### Scenario: Tạo lại cùng đoạn text
 - **WHEN** đã có Text Highlight cam cho `req-91bc` và người dùng chọn `REQ-91BC` rồi tạo Text Highlight xanh
 - **THEN** Project chỉ có một Text Highlight cho đoạn text đó và nó màu xanh
 
 ### Requirement: Đổi màu và gỡ Text Highlight bằng chuột phải
-Trong Parsed View, menu chuột phải trên một chỗ đang có Text Highlight SHALL có "Change highlight color" và "Remove highlight". Trong Raw View, nơi Marker được đổi màu và gỡ bằng cách bấm lên nó, bấm lên một chỗ đang có Text Highlight SHALL mở thanh màu của nó với nút "Remove highlight". Gỡ SHALL gỡ Text Highlight đó khỏi Project, nên mọi chỗ của nó hết được tô. Hệ thống SHALL NOT có danh sách hay panel Text Highlight ở sidebar.
+Trong Parsed View, menu chuột phải trên một chỗ đang có Text Highlight SHALL có "Change highlight color" và "Remove highlight". Gỡ SHALL gỡ Text Highlight đó khỏi Project, nên mọi chỗ của nó hết được tô. Hệ thống SHALL NOT có danh sách hay panel Text Highlight ở sidebar.
 
 #### Scenario: Gỡ
 - **WHEN** người dùng chuột phải lên chữ `conn-7f3a` đang được tô và chọn "Remove highlight"
 - **THEN** không còn chỗ nào có `conn-7f3a` được tô bởi Text Highlight đó
-
-#### Scenario: Bấm trong Raw View
-- **WHEN** người dùng bấm lên chữ `conn-7f3a` đang được tô trong Raw View
-- **THEN** thanh màu mở để đổi màu Text Highlight đó, có nút "Remove highlight"
 
 #### Scenario: Đổi màu
 - **WHEN** người dùng chọn "Change highlight color" trên một chỗ của Text Highlight tím rồi bấm màu đỏ
@@ -61,11 +57,11 @@ Khi hai Text Highlight phủ cùng ký tự, hệ thống SHALL vẽ màu của 
 - **THEN** trong `conn-7f3a` cả đoạn có màu đỏ, còn `conn` ở chỗ khác vẫn xanh
 
 ### Requirement: Text Highlight hiện ở mọi view
-Hệ thống SHALL vẽ Text Highlight trong Raw View, Parsed View và Focus Pane. Trong Parsed View, phần nằm ngoài mọi ô SHALL chỉ thấy trong Raw View, giống Marker. Text Highlight SHALL NOT có vạch trên overview ruler và SHALL NOT thay đổi text được copy.
+Hệ thống SHALL vẽ Text Highlight trong Parsed View, Focus Pane và Inspector. Trong Parsed View, phần nằm ngoài mọi ô SHALL chỉ thấy trong Inspector. Text Highlight SHALL NOT có vạch trên overview ruler và SHALL NOT thay đổi text được copy.
 
-#### Scenario: Tạo trong Raw, xem trong Parsed
-- **WHEN** người dùng tạo Text Highlight cho `retry` trong Raw View rồi chuyển sang Parsed View
-- **THEN** chữ `retry` trong ô MESSAGE có cùng màu nền
+#### Scenario: Tạo trong Parsed, xem trong Inspector
+- **WHEN** người dùng tạo Text Highlight cho `retry` trong ô MESSAGE của Parsed View rồi chọn dòng đó
+- **THEN** chữ `retry` trong Inspector có cùng màu nền
 
 #### Scenario: Overview ruler
 - **WHEN** có Text Highlight khớp 300 dòng và không có Marker nào
