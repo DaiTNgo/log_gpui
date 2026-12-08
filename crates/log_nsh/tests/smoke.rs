@@ -37,9 +37,9 @@ fn opens_a_file_in_the_workspace_and_toggles_the_docks() {
     let mut app = app();
     let all = texts(&app);
     println!("WORKSPACE {all:?}");
-    // Left dock (Log Spaces): the Static Log Space and its file; tab and status bar.
+    // Left dock (Log Spaces): the Static Log Space and its file; status bar line count.
     assert!(all.iter().any(|t| t == "Open Files…"), "{all:?}");
-    assert!(all.iter().filter(|t| *t == "log4j_ttcc.log").count() >= 2, "tree row and tab: {all:?}");
+    assert!(all.iter().any(|t| t == "log4j_ttcc.log"), "tree row: {all:?}");
     assert!(all.iter().any(|t| t == "4 lines"), "{all:?}");
     assert!(all.iter().any(|t| t == "MESSAGE"), "column header: {all:?}");
     // Parsed rows: gutter numbers 1..4 and the message cell (Syntax Color splits it into pieces).
@@ -49,17 +49,21 @@ fn opens_a_file_in_the_workspace_and_toggles_the_docks() {
     let joined = all.join("");
     assert!(joined.contains("card declined"), "{all:?}");
     assert!(joined.contains("starting up"), "{all:?}");
-    // The Focus dock is open by default, the right dock is not.
-    assert!(all.iter().any(|t| t == "Bookmarks"), "{all:?}");
-    assert!(!all.iter().any(|t| t == "INSPECTOR"), "{all:?}");
+    // Inspector below the view and the Filter panel are open by default; the Focus Pane is collapsed.
+    assert!(all.iter().any(|t| t == "Inspector"), "{all:?}");
+    assert!(all.iter().any(|t| t == "No conditions — every line shows"), "{all:?}");
+    assert!(all.iter().any(|t| t == "(empty)"), "Focus Tab: {all:?}");
 
-    app.press("id:dock-filter").unwrap();
-    app.press("id:dock-focus").unwrap();
-    app.press("id:dock-servers").unwrap();
+    // Columns: switch MODULE off; Devices panel; hide the Inspector.
+    app.press("id:panel-columns").unwrap();
+    app.wait(Duration::from_millis(200)).unwrap();
+    app.press("id:col-module").unwrap();
+    app.press("id:dock-devices").unwrap();
+    app.press("id:dock-inspector").unwrap();
     app.wait(Duration::from_millis(300)).unwrap();
     let all = texts(&app);
     println!("DOCKS {all:?}");
-    assert!(all.iter().any(|t| t == "INSPECTOR"), "right dock: {all:?}");
-    assert!(!all.iter().any(|t| t == "Bookmarks"), "Focus dock closed: {all:?}");
-    assert!(all.iter().any(|t| t == "Add Server"), "Servers panel: {all:?}");
+    assert!(all.iter().any(|t| t == "3 shown"), "Columns: {all:?}");
+    assert!(!all.iter().any(|t| t == "Inspector"), "Inspector hidden: {all:?}");
+    assert!(all.iter().any(|t| t == "Add Device"), "Devices panel: {all:?}");
 }
