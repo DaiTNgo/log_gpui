@@ -1,5 +1,7 @@
 # 0006. Log Space: Files Grouped Into One Merged Timeline
 
+_Partly superseded by ADR-0018: there is no Raw View, no File Section and no Scratch Log Space; a Log Space is Static or Live._
+
 ## Context
 
 A Project registered log files directly and every tab showed one file. Investigating an incident usually means reading several related files (`api.log`, `worker.log`, `db.log`) side by side in time order, which meant switching tabs and lining up timestamps by hand. Users also want to paste log text that does not exist as a file yet and read it parsed.

@@ -1,22 +1,22 @@
 ## ADDED Requirements
 
 ### Requirement: Thêm Remote Command
-Hệ thống SHALL cho thêm Remote Command vào Remote Log Space, khi tạo Log Space hoặc qua "Add remote command…", bằng cách chọn một Server và gõ lệnh hoặc chọn một Command Preset. Trước khi thêm, hệ thống SHALL hiện lệnh đầy đủ, tên Server và user sẽ chạy lệnh, và chỉ thêm khi người dùng bấm Add. Một Remote Log Space SHALL NOT có hai Remote Command cùng Server và cùng lệnh.
+Hệ thống SHALL cho thêm Remote Command vào Remote Log Space, khi tạo Log Space hoặc qua "Add remote command…", bằng cách chọn một Device và gõ lệnh hoặc chọn một Command Preset. Trước khi thêm, hệ thống SHALL hiện lệnh đầy đủ, tên Device và user sẽ chạy lệnh, và chỉ thêm khi người dùng bấm Add. Một Remote Log Space SHALL NOT có hai Remote Command cùng Device và cùng lệnh.
 
 #### Scenario: Gõ lệnh
-- **WHEN** người dùng chọn Server "web1" (user `deploy`), gõ `journalctl -f -u nginx` và bấm Add
+- **WHEN** người dùng chọn Device "web1" (user `deploy`), gõ `journalctl -f -u nginx` và bấm Add
 - **THEN** Remote Command `web1$ journalctl -f -u nginx` được thêm và các dòng output của nó bắt đầu hiện
 
 #### Scenario: Xác nhận trước khi chạy
 - **WHEN** người dùng gõ lệnh nhưng chưa bấm Add
-- **THEN** dialog hiện "Runs on web1 as deploy each time this Log Space opens" và chưa có lệnh nào chạy trên Server
+- **THEN** dialog hiện "Runs on web1 as deploy each time this Log Space opens" và chưa có lệnh nào chạy trên Device
 
 #### Scenario: Thêm trùng
 - **WHEN** Log Space đã có `web1$ journalctl -f -u nginx` và người dùng thêm lại đúng lệnh đó trên web1
 - **THEN** danh sách thành viên không đổi và hiện thông báo lệnh đã có
 
 ### Requirement: Tên Remote Command
-Hệ thống SHALL gọi một Remote Command bằng `<server>$ <lệnh>` ở sidebar, Source Column, File Section, File View và Focus Pane.
+Hệ thống SHALL gọi một Remote Command bằng `<server>$ <lệnh>` ở sidebar, Source Column, File View và Focus Pane.
 
 #### Scenario: Gộp với Remote File
 - **WHEN** Log Space có `web1:/app/app.log` và `web1$ docker logs -f --timestamps --tail 1000 api`
@@ -34,25 +34,25 @@ Hệ thống SHALL có Command Preset cho journalctl (unit), Docker (container) 
 - **THEN** dialog báo "Edited: will rerun as typed after a lost connection", và Remote Command được thêm chạy đúng lệnh đã sửa
 
 ### Requirement: Gợi ý giá trị cho preset
-Khi mở form của một Command Preset, hệ thống SHALL chạy một lệnh liệt kê cố định, chỉ đọc, trên Server đã chọn để gợi ý unit, container hoặc pod. Nếu lệnh liệt kê lỗi, hệ thống SHALL hiện lỗi dưới trường và vẫn cho gõ tay giá trị.
+Khi mở form của một Command Preset, hệ thống SHALL chạy một lệnh liệt kê cố định, chỉ đọc, trên Device đã chọn để gợi ý unit, container hoặc pod. Nếu lệnh liệt kê lỗi, hệ thống SHALL hiện lỗi dưới trường và vẫn cho gõ tay giá trị.
 
 #### Scenario: Liệt kê container
 - **WHEN** người dùng chọn preset Docker trên "web1" có container `api` và `worker` đang chạy
 - **THEN** trường container gợi ý `api` và `worker`
 
 #### Scenario: Không có quyền với Docker
-- **WHEN** user của Server không truy cập được Docker socket
+- **WHEN** user của Device không truy cập được Docker socket
 - **THEN** trường container hiện lỗi "permission denied" của lệnh liệt kê và người dùng vẫn gõ được tên container
 
 ### Requirement: Remote Command không nâng quyền
-Hệ thống SHALL chạy Remote Command bằng user của Server qua SSH, không cấp terminal, và đóng input của lệnh ngay khi bắt đầu. Hệ thống SHALL từ chối lệnh mà một đoạn lệnh (tách bởi `|`, `;`, `&&`, `||`) bắt đầu bằng `sudo`, `su`, `doas`, `pkexec` hoặc `run0`, kể cả sau gán biến hay `env` và kể cả `sudo -n`. Hệ thống SHALL NOT thêm, bớt hay đổi chữ nào trong lệnh của người dùng, trừ việc thay cờ số dòng ban đầu bằng cờ since khi Resume By Time một Command Preset chưa sửa.
+Hệ thống SHALL chạy Remote Command bằng user của Device qua SSH, không cấp terminal, và đóng input của lệnh ngay khi bắt đầu. Hệ thống SHALL từ chối lệnh mà một đoạn lệnh (tách bởi `|`, `;`, `&&`, `||`) bắt đầu bằng `sudo`, `su`, `doas`, `pkexec` hoặc `run0`, kể cả sau gán biến hay `env` và kể cả `sudo -n`. Hệ thống SHALL NOT thêm, bớt hay đổi chữ nào trong lệnh của người dùng, trừ việc thay cờ số dòng ban đầu bằng cờ since khi Resume By Time một Command Preset chưa sửa.
 
 #### Scenario: Lệnh có sudo
 - **WHEN** người dùng gõ `sudo journalctl -f`
 - **THEN** nút Add bị khoá và dialog báo "Commands run as deploy; elevation is not allowed"
 
 #### Scenario: sudo không hỏi mật khẩu
-- **WHEN** người dùng gõ `sudo -n journalctl -f` cho Server có sudoers `NOPASSWD`
+- **WHEN** người dùng gõ `sudo -n journalctl -f` cho Device có sudoers `NOPASSWD`
 - **THEN** nút Add vẫn bị khoá với cùng thông báo
 
 #### Scenario: Lệnh chờ nhập
@@ -89,11 +89,11 @@ Khi lệnh của Remote Command thoát, hệ thống SHALL giữ các dòng đã
 - **THEN** các dòng vẫn hiện, có Break "web1$ docker logs -f api exited (0)", và trạng thái nguồn đó là "Exited (0)"
 
 #### Scenario: Lệnh không tồn tại
-- **WHEN** Server không có `kubectl` và lệnh thoát với mã 127
+- **WHEN** Device không có `kubectl` và lệnh thoát với mã 127
 - **THEN** dòng lỗi của shell hiện trong view và trạng thái nguồn đó là "Exited (127)"
 
 ### Requirement: Restart
-Hệ thống SHALL cho người dùng Restart một Remote Command. Restart SHALL kết thúc Run đang chạy trên Server nếu có, vẽ Break "restarted", và chạy lệnh thành Run mới.
+Hệ thống SHALL cho người dùng Restart một Remote Command. Restart SHALL kết thúc Run đang chạy trên Device nếu có, vẽ Break "restarted", và chạy lệnh thành Run mới.
 
 #### Scenario: Restart khi đang chạy
 - **WHEN** `web1$ journalctl -f -u nginx` đang chạy và người dùng bấm Restart
@@ -111,7 +111,7 @@ Mỗi Remote Command SHALL có tuỳ chọn Restart on exit, tắt mặc định
 - **THEN** hệ thống ngừng chạy lại và hiện "Exited (1)" với nút Restart
 
 ### Requirement: Nối lại Remote Command
-Khi mất kết nối tới Server, hệ thống SHALL nối lại như với Remote File, rồi chạy lại lệnh dù Restart on exit đang tắt. Command Preset chưa sửa SHALL được Resume By Time. Lệnh gõ tay, preset đã sửa, hoặc lệnh chưa nhận dòng nào có timestamp SHALL được chạy lại nguyên văn thành Run mới, với Break nói rằng lệnh đã chạy lại và dòng trong lúc mất kết nối có thể thiếu hoặc lặp.
+Khi mất kết nối tới Device, hệ thống SHALL nối lại như với Remote File, rồi chạy lại lệnh dù Restart on exit đang tắt. Command Preset chưa sửa SHALL được Resume By Time. Lệnh gõ tay, preset đã sửa, hoặc lệnh chưa nhận dòng nào có timestamp SHALL được chạy lại nguyên văn thành Run mới, với Break nói rằng lệnh đã chạy lại và dòng trong lúc mất kết nối có thể thiếu hoặc lặp.
 
 #### Scenario: Preset qua mạng chập chờn
 - **WHEN** mạng tới web1 mất 20 giây trong lúc preset `web1$ journalctl --no-pager -o short-iso-precise -f -n 1000 -u 'nginx'` đang chạy ở dòng 1.200, và nginx ghi 300 dòng trong lúc đó
@@ -122,7 +122,7 @@ Khi mất kết nối tới Server, hệ thống SHALL nối lại như với Re
 - **THEN** có Break "web1$ tail -F /tmp/x.log disconnected 10:02 – reconnected 10:03, command restarted, lines may be missing or repeated" và Run mới bắt đầu từ dòng 1
 
 ### Requirement: Resume By Time
-Khi chạy lại một Command Preset chưa sửa bằng Resume By Time, hệ thống SHALL thay cờ số dòng ban đầu bằng cờ since của công cụ (`--since` cho journalctl và Docker, `--since-time` cho Kubernetes) với giờ là timestamp của dòng có timestamp cuối cùng đã nhận, đúng như Server đã ghi kèm offset của nó. Hệ thống SHALL NOT dùng đồng hồ máy local hay của Server khác để tính giờ này. Hệ thống SHALL bỏ các dòng của Run mới cũ hơn mốc đó và các dòng ở mốc đó đã nhận rồi, so theo văn bản và theo số lần xuất hiện, rồi giữ mọi dòng từ dòng đầu tiên mới hơn mốc hoặc chưa nhận. Connection Details SHALL hiện lệnh của Run hiện tại.
+Khi chạy lại một Command Preset chưa sửa bằng Resume By Time, hệ thống SHALL thay cờ số dòng ban đầu bằng cờ since của công cụ (`--since` cho journalctl và Docker, `--since-time` cho Kubernetes) với giờ là timestamp của dòng có timestamp cuối cùng đã nhận, đúng như Device đã ghi kèm offset của nó. Hệ thống SHALL NOT dùng đồng hồ máy local hay của Device khác để tính giờ này. Hệ thống SHALL bỏ các dòng của Run mới cũ hơn mốc đó và các dòng ở mốc đó đã nhận rồi, so theo văn bản và theo số lần xuất hiện, rồi giữ mọi dòng từ dòng đầu tiên mới hơn mốc hoặc chưa nhận. Connection Details SHALL hiện lệnh của Run hiện tại.
 
 #### Scenario: Trùng ở ranh giới giây
 - **WHEN** dòng cuối đã nhận có timestamp `2026-10-19T10:02:03.400000+07:00`, journalctl được chạy lại với `--since` theo giây và in lại hai dòng của giây 10:02:03 đã có cùng một dòng mới của giây đó
@@ -137,7 +137,7 @@ Khi chạy lại một Command Preset chưa sửa bằng Resume By Time, hệ th
 - **THEN** Connection Details hiện lệnh `docker logs -f --timestamps --since 2026-10-19T03:02:03.123456789Z 'api'` cho Run hiện tại
 
 #### Scenario: Công cụ không nhận cờ since
-- **WHEN** Run resume thoát ngay vì `kubectl` trên Server không nhận `--since-time`
+- **WHEN** Run resume thoát ngay vì `kubectl` trên Device không nhận `--since-time`
 - **THEN** hệ thống chạy lại lệnh nguyên văn một lần với Break "lines may be missing or repeated", ghi "resume not supported" vào lỗi cuối của nguồn, và không thử resume lại cho Remote Command đó đến khi mở lại
 
 ### Requirement: Pause với Remote Command
@@ -159,7 +159,7 @@ Hệ thống SHALL áp Live Window cho từng Remote Command riêng, tính trên
 - **THEN** dòng của `cron.log` không rời view vì lệnh ồn
 
 ### Requirement: Gỡ Remote Command
-Gỡ một Remote Command khỏi Log Space, đóng Log Space hoặc thoát ứng dụng SHALL yêu cầu tiến trình của Run đang chạy dừng trên Server rồi đóng kênh. Gỡ SHALL bỏ các dòng và Marker của Remote Command khỏi Log Space.
+Gỡ một Remote Command khỏi Log Space, đóng Log Space hoặc thoát ứng dụng SHALL yêu cầu tiến trình của Run đang chạy dừng trên Device rồi đóng kênh. Gỡ SHALL bỏ các dòng và Marker của Remote Command khỏi Log Space.
 
 #### Scenario: Gỡ lệnh
 - **WHEN** người dùng gỡ `web1$ journalctl -f -u nginx`

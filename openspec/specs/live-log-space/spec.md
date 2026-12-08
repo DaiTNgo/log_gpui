@@ -14,7 +14,7 @@ Một Live Log Space SHALL theo dõi mọi file của nó khi có dòng mới, d
 - **WHEN** người dùng bấm Pause, cả hai file ghi thêm dòng, rồi người dùng bấm Live
 - **THEN** trong lúc Pause view không đổi, và khi bấm Live mọi dòng mới của cả hai file xuất hiện
 
-#### Scenario: Server mất kết nối
+#### Scenario: Device mất kết nối
 - **WHEN** kết nối tới `web1` bị mất trong lúc `api.log` vẫn được ghi thêm
 - **THEN** dòng mới của `api.log` vẫn xuất hiện, và `web1:/app/app.log` có Break "disconnected"
 

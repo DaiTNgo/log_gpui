@@ -8,9 +8,9 @@ Hệ thống SHALL cho nhập Starting Time khi thêm hoặc mở lại một Re
 - **THEN** ô hiện lỗi và nút xác nhận bị tắt
 
 ### Requirement: Starting Time theo đồng hồ của file
-Hệ thống SHALL so Starting Time với timestamp như ghi trong file, không đổi múi giờ. Một khoảng tương đối SHALL được tính lùi từ timestamp mới nhất trong phần cuối của file hiện tại, không từ đồng hồ máy người dùng hay đồng hồ của Server. Giờ không kèm ngày SHALL lấy theo ngày của timestamp mới nhất đó, lùi một ngày nếu kết quả muộn hơn timestamp đó. Khi phần cuối của file không có timestamp nào, ô Starting Time SHALL bị tắt kèm lý do "no timestamps found".
+Hệ thống SHALL so Starting Time với timestamp như ghi trong file, không đổi múi giờ. Một khoảng tương đối SHALL được tính lùi từ timestamp mới nhất trong phần cuối của file hiện tại, không từ đồng hồ máy người dùng hay đồng hồ của Device. Giờ không kèm ngày SHALL lấy theo ngày của timestamp mới nhất đó, lùi một ngày nếu kết quả muộn hơn timestamp đó. Khi phần cuối của file không có timestamp nào, ô Starting Time SHALL bị tắt kèm lý do "no timestamps found".
 
-#### Scenario: Server ghi giờ UTC
+#### Scenario: Device ghi giờ UTC
 - **WHEN** máy người dùng ở UTC+7 lúc 17:00, dòng mới nhất của `web1:/app/app.log` ghi `2026-10-19 10:00:00Z`, và người dùng nhập `1h`
 - **THEN** Starting Time là `2026-10-19 09:00:00` theo đồng hồ của file
 
@@ -49,7 +49,7 @@ Trong Open in full, hệ thống SHALL tìm vị trí byte của Starting Time v
 - **THEN** `app.log.1` hiện trong dialog nhưng không được tích
 
 ### Requirement: Số dòng thật khi bắt đầu giữa file
-Khi Starting Time làm việc đọc bắt đầu giữa một file, Gutter SHALL hiện số dòng thật của dòng đó trong Generation của nó trên Server. Trong lúc chưa biết số dòng, Gutter SHALL để trống; nếu không lấy được số dòng thật, Gutter SHALL đánh số từ 1 kèm dấu `~` và status bar SHALL ghi "line numbers unavailable".
+Khi Starting Time làm việc đọc bắt đầu giữa một file, Gutter SHALL hiện số dòng thật của dòng đó trong Generation của nó trên Device. Trong lúc chưa biết số dòng, Gutter SHALL để trống; nếu không lấy được số dòng thật, Gutter SHALL đánh số từ 1 kèm dấu `~` và status bar SHALL ghi "line numbers unavailable".
 
 #### Scenario: Bắt đầu ở dòng 1.500.001
 - **WHEN** Starting Time rơi vào dòng 1.500.001 của `app.log`

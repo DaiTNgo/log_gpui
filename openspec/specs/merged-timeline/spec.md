@@ -58,7 +58,7 @@ Hệ thống SHALL có nút Quick Settings trên toolbar, mở popover chứa c�
 - **THEN** Source Column biến mất, canvas rộng thêm phần đó, và Filter đang đặt trên cột Source vẫn giữ hiệu lực
 
 ### Requirement: File View
-Hệ thống SHALL cho mở riêng một file của Log Space thành File View, chỉ hiện các dòng của file đó và không có Source Column. File View SHALL có nút chuyển Raw/Parsed như Log Space.
+Hệ thống SHALL cho mở riêng một file của Log Space thành File View, chỉ hiện các dòng của file đó và không có Source Column.
 
 #### Scenario: Mở File View
 - **WHEN** người dùng bấm `api.log` trong Log Space "Payment"

@@ -22,12 +22,12 @@ Mọi requirement trong `openspec/specs/` SHALL vẫn đúng sau khi chuyển sa
 - **WHEN** người dùng lọc theo Filter Value, tìm bằng Search và thêm Highlight Rule trong một Log Space
 - **THEN** các dòng hiện ra, màu tô và số đếm giống hệt bản GPUI với cùng file và cùng thao tác
 
-#### Scenario: Raw View và Focus Pane
-- **WHEN** người dùng chuyển sang Raw View, chọn văn bản, rồi mở Focus Pane cho một dòng
-- **THEN** nội dung, vùng chọn và ngữ cảnh hiện ra như spec `raw-view` và `context-sidebar` mô tả
+#### Scenario: Inspector và Focus Pane
+- **WHEN** người dùng chọn một dòng để xem trong Inspector, chọn văn bản, rồi mở Focus Pane cho dòng đó
+- **THEN** nội dung, vùng chọn và ngữ cảnh hiện ra như spec `inspector` và `context-sidebar` mô tả
 
 ### Requirement: Cuộn lưới log không chậm hơn bản GPUI
-Khi cuộn Parsed View hoặc Raw View của một file 3.000.000 dòng đã index xong, thời gian dựng một khung hình ở p99 SHALL NOT vượt 16,7 ms, và SHALL NOT chậm hơn bản GPUI quá 10% trên cùng máy. Điều kiện đo là bản release, có Syntax Color, một Highlight Rule và một Search đang bật.
+Khi cuộn Parsed View của một file 3.000.000 dòng đã index xong, thời gian dựng một khung hình ở p99 SHALL NOT vượt 16,7 ms, và SHALL NOT chậm hơn bản GPUI quá 10% trên cùng máy. Điều kiện đo là bản release, có Syntax Color, một Highlight Rule và một Search đang bật.
 
 #### Scenario: Kéo thanh cuộn từ đầu tới cuối
 - **WHEN** người dùng kéo thanh cuộn từ dòng đầu tới dòng cuối của file 3.000.000 dòng trong 2 giây
@@ -56,11 +56,11 @@ Mọi lệnh có phím tắt trong bản GPUI SHALL có cùng phím tắt mặc 
 - **THEN** lệnh hiện ra kèm phím tắt của nó, và chọn lệnh thì lệnh chạy
 
 ### Requirement: Đọc được session và settings của bản GPUI
-Bản nsh SHALL đọc session, Projects, Server, Log Format, Highlight Rule và settings do bản GPUI lưu, mà không mất dữ liệu.
+Bản nsh SHALL đọc session, Projects, Device, Log Format, Highlight Rule và settings do bản GPUI lưu, mà không mất dữ liệu.
 
 #### Scenario: Nâng cấp từ bản GPUI
-- **WHEN** người dùng có session với 3 Project, 2 Server và các Log Space đang mở, rồi mở bản nsh
-- **THEN** đủ Project, Server và Log Space hiện ra như trước; mật khẩu Server vẫn đọc được từ keyring
+- **WHEN** người dùng có session với 3 Project, 2 Device và các Log Space đang mở, rồi mở bản nsh
+- **THEN** đủ Project, Device và Log Space hiện ra như trước; mật khẩu Device vẫn đọc được từ keyring
 
 ### Requirement: Lõi không phụ thuộc framework UI
 Crate lõi (`log_core`) SHALL NOT phụ thuộc `gpui-pre`, `gpui-component`, `gpui-kit` hay crate nào của nsh. Index, parser, Filter, Search, Highlight, remote, live, workspace và view-model của các màn hình SHALL nằm trong crate đó.

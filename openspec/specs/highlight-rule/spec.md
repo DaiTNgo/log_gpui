@@ -32,12 +32,12 @@ Hệ thống SHALL tô nền cả hàng khớp bằng sắc độ nhạt của m
 - **WHEN** hàng có `module` = `DB` khớp rule màu cam
 - **THEN** nền cả hàng là cam nhạt và ô `module` là cam đậm hơn
 
-### Requirement: Highlight Rule chỉ trong Parsed View
-Hệ thống SHALL áp dụng Highlight Rule trong Parsed View của Log Space và File View, và SHALL NOT áp dụng trong Raw View. Highlight Rule SHALL NOT ẩn hay hiện hàng nào.
+### Requirement: Highlight Rule ở view và Focus Pane
+Hệ thống SHALL áp dụng Highlight Rule trong Parsed View của Log Space và File View, và trong Focus Pane. Highlight Rule SHALL NOT ẩn hay hiện hàng nào.
 
-#### Scenario: Raw View
-- **WHEN** rule `module` = `DB` đang bật và người dùng chuyển sang Raw View
-- **THEN** các dòng `DB` không có màu của rule
+#### Scenario: Focus Pane
+- **WHEN** rule `module` = `DB` đang bật và Focus Tab đang mở liệt kê một dòng `DB`
+- **THEN** dòng đó trong Focus Pane có màu của rule
 
 ### Requirement: Thứ tự ưu tiên
 Khi một hàng khớp nhiều rule, hệ thống SHALL tô theo rule đứng trên cùng trong danh sách. Người dùng SHALL kéo thả để đổi thứ tự.

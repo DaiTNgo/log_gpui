@@ -1,5 +1,7 @@
 > Partly superseded by [ADR-0012](0012-search-matches-the-whole-view.md): Matches in the view no longer depend on Filter.
 
+> Partly superseded by [ADR-0018](0018-parsed-view-only-logs-come-from-files-or-servers.md): there is no Raw View; the Inspector is a strip under the view. The Focus Pane also has a Bookmarks tab ([ADR-0020](0020-bookmarks-collect-lines-markers-stay-in-one-line.md)).
+
 # 0008. Filter and Search Narrow the Focus Pane, Not the View
 
 ## Context

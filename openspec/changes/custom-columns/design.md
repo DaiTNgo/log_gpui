@@ -246,7 +246,7 @@ Column Label và Name kiểm tra khi bấm Enter hoặc rời khỏi ô, và l�
 - Mỗi `ParsedFile` nhớ Log Format đã dùng để đọc (`format_id`). Khi dựng view, file đọc bằng format khác với format cần dùng thì được đọc lại ngay từ các dòng đã lưu, nên không đọc lại đĩa. Khi người dùng đổi lựa chọn, các file của Log Space đang mở được đọc lại ở nền rồi dựng lại view; số dòng, Generation và Marker được giữ. File live (kể cả Remote) đọc dòng mới bằng format đó qua `LineParser` của `LiveBuffer`.
 - Lựa chọn của Log Space có ba trạng thái: chưa chọn (dùng glob), Auto-detect (không dùng glob), một Log Format. Lựa chọn của file: như Log Space, Auto-detect, hoặc một Log Format.
 - Trường của Log Format mặc định hiện; tắt một trường thì tên trường được ghi vào `ColumnSettings.hidden`.
-- Thư viện nằm ở `log_formats.json` cạnh file session (thư mục cấu hình app), quản lý ở trang Settings › Log Formats. Mở trình soạn từ Settings thì Settings đóng lại trước.
+- Thư viện nằm ở `log_formats.json` cạnh file session (thư mục cấu hình app), quản lý ở trang Settings › Log Formats. Trình soạn mở thành một tab riêng, Settings vẫn mở (xem spec `log-format-editor`).
 - Menu file trong sidebar có mục "Log Format" dạng danh sách phẳng (không phải submenu), vì callback của context menu không có `Context<PopupMenu>`.
 
 ## Đo hiệu năng (task 4.1)

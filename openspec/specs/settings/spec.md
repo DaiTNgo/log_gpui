@@ -1,0 +1,71 @@
+# settings Specification
+
+## Purpose
+Settings: nơi chỉnh mọi cài đặt chung cho cả app, mở thành một tab trong cửa sổ (kiểu Zed) thay vì cửa sổ riêng. Spec này chỉ quy định cách Settings được mở, sắp xếp, áp dụng và tìm; mỗi cài đặt vẫn do spec của tính năng đó quy định giá trị và tác dụng (Search Highlight ở log-search, Live Window ở live-log, Warm Tab Budget ở memory-budget, v.v.).
+
+## Requirements
+
+### Requirement: Mở Settings thành một tab
+Hệ thống SHALL mở Settings thành tab "Settings" ở vùng giữa của cửa sổ, cạnh các tab Log Space và tab Device, bằng nút bánh răng trên title bar hoặc phím ⌘,. Nếu tab Settings đã mở, hệ thống SHALL chuyển tới nó và SHALL NOT mở tab thứ hai. Đóng tab Settings SHALL NOT bỏ hay hoàn tác thay đổi nào.
+
+#### Scenario: Mở bằng phím
+- **WHEN** người dùng đang xem Log Space "api-prod" và nhấn ⌘,
+- **THEN** tab "Settings" mở ở vùng giữa và tab "api-prod" vẫn còn trên thanh tab
+
+#### Scenario: Đã mở rồi
+- **WHEN** tab Settings đang mở nhưng người dùng đang ở tab "api-prod", và bấm bánh răng
+- **THEN** hệ thống chuyển tới tab Settings có sẵn, không có tab Settings thứ hai
+
+### Requirement: Các trang của Settings
+Settings SHALL có một cột trái liệt kê các trang theo thứ tự: Log view, Live & remote, Memory, Keymap, Log Formats, Terminal commands. Log view SHALL chứa Search Highlight, Syntax Color, Value Colors, Time histogram, Source Column và Density. Live & remote SHALL chứa Live Window, Load More Step, Full Read Limit, số file tối đa một Live Glob đọc cùng lúc và nhịp quét của Live Glob. Memory SHALL chứa Warm Tab Budget. Mỗi cài đặt SHALL hiện tên, nơi nó áp dụng khi cần, một câu giải thích, và một điều khiển: công tắc cho bật/tắt, ô số kèm đơn vị cho số, nhóm nút chọn một cho lựa chọn. Density SHALL mặc định là Comfortable và SHALL là cùng một cài đặt với lựa chọn density trong Quick Settings.
+
+#### Scenario: Đơn vị đi kèm số
+- **WHEN** người dùng mở trang Live & remote
+- **THEN** Live Window hiện "100,000" kèm "lines", và Warm Tab Budget không có ở trang này mà ở trang Memory với đơn vị "MB"
+
+#### Scenario: Density ở hai nơi
+- **WHEN** người dùng chọn Compact trong Quick Settings rồi mở Settings › Log view
+- **THEN** Density hiện Compact và có dấu đã đổi
+
+### Requirement: Đổi là áp dụng ngay, có dấu và nút về mặc định
+Thay đổi trong Settings SHALL áp dụng ngay, không có nút Save, và SHALL được giữ qua các lần khởi động lại. Ô số SHALL áp dụng khi người dùng rời ô hoặc nhấn Enter; giá trị không hợp lệ SHALL NOT được áp dụng và ô SHALL báo lỗi tại chỗ. Mỗi cài đặt có giá trị khác mặc định SHALL có một chấm xanh và nút ↺ để trả về mặc định; trang có ít nhất một cài đặt như vậy SHALL có chấm xanh ở cột trái.
+
+#### Scenario: Trả về mặc định
+- **WHEN** Live Window đang là 200.000 và người dùng bấm ↺ của nó
+- **THEN** Live Window thành 100.000, chấm xanh và nút ↺ của dòng biến mất
+
+#### Scenario: Giá trị không hợp lệ
+- **WHEN** người dùng gõ "abc" vào Load More Step rồi nhấn Enter
+- **THEN** Load More Step giữ giá trị cũ và ô báo lỗi ngay tại chỗ
+
+### Requirement: Tìm trong Settings
+Ô "Search settings" ở đầu cột trái SHALL tìm trên mọi trang có cài đặt, theo tên, câu giải thích và nơi áp dụng, không phân biệt hoa thường. Khi ô có chữ, vùng bên phải SHALL liệt kê mọi cài đặt khớp, mỗi cài đặt ghi tên trang của nó, và vẫn chỉnh được ngay tại đó. Khi không có cài đặt nào khớp, hệ thống SHALL nói rõ là không có và gợi ý tìm lệnh ở trang Keymap.
+
+#### Scenario: Tìm "window"
+- **WHEN** người dùng gõ "window" vào Search settings
+- **THEN** danh sách có Live Window, ghi trang "Live & remote", và công tắc hay ô số của nó chỉnh được ngay
+
+### Requirement: Trang Keymap
+Trang Keymap SHALL liệt kê mọi Command của Command Palette và mọi Terminal Command, mỗi dòng có tên, id, các Shortcut, và nguồn (Default hoặc User). Bấm một dòng SHALL chờ người dùng nhấn Shortcut mới; Esc SHALL huỷ. Shortcut mới SHALL theo luật của Keymap: Shortcut đang thuộc Command khác SHALL được chuyển sang, và Command mất Shortcut SHALL hiện việc đó trên dòng của nó; Fixed Keys SHALL NOT được nhận. Trang SHALL có ô tìm theo tên lệnh hoặc theo phím nhấn, và nút "Only changed" để chỉ hiện lệnh có nguồn User.
+
+#### Scenario: Chuyển Shortcut
+- **WHEN** người dùng gán ⌥⌘R cho "Go to line" trong khi ⌥⌘R đang thuộc "Search: Regex"
+- **THEN** "Go to line" có ⌥⌘R với nguồn User, và dòng "Search: Regex" hiện là nó không còn ⌥⌘R
+
+#### Scenario: Fixed Key
+- **WHEN** người dùng nhấn ⌘1 khi đang gán phím cho một lệnh
+- **THEN** phím không được nhận và trang báo ⌘1 là Fixed Key
+
+### Requirement: Trang Log Formats
+Trang Log Formats SHALL liệt kê mọi Log Format, mỗi mục có tên, template, glob tên file mà nó tự áp, và nơi đang dùng (Log Space hay số file đang mở), kèm nhãn "built-in" cho Log Format có sẵn. Mỗi mục SHALL có nút Edit… mở trình sửa Log Format, và trang SHALL có nút "+ New Log Format". Log Format built-in SHALL NOT bị xoá.
+
+#### Scenario: Log Format đang dùng
+- **WHEN** Log Space "api-prod" dùng Log Format "Spring Boot"
+- **THEN** mục "Spring Boot" ghi đang dùng bởi api-prod
+
+### Requirement: Trang Terminal commands
+Trang Terminal commands SHALL liệt kê Terminal Command thành hai nhóm: Built in (`/launch`, `/bookmark`, `/server`, `/clear`, `/help`) và lệnh của Project từ `.logviewer/commands.toml`, mỗi lệnh có tên, việc nó làm, nội dung chạy và Shortcut. Nhóm của Project SHALL có nút mở `.logviewer/commands.toml` và SHALL cập nhật khi file đó đổi. Shortcut của Terminal Command SHALL nằm chung một Keymap với các Command khác, nên đổi ở trang Keymap. Terminal Command built-in SHALL NOT bị xoá.
+
+#### Scenario: File của Project đổi
+- **WHEN** người dùng thêm `/deploy` vào `.logviewer/commands.toml` khi trang Terminal commands đang mở
+- **THEN** `/deploy` xuất hiện trong nhóm của Project mà không cần mở lại Settings

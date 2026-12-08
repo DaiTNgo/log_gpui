@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Nhận dòng mới
-Hệ thống SHALL nhận dòng mới được ghi vào file của Imported Log Space và Remote Log Space trong lúc Log Space đang mở và không bị Pause. Dòng mới SHALL được parse, chèn theo timestamp, và cập nhật Filter, Search và Focus Pane. Scratch Log Space SHALL NOT có tính năng này.
+Hệ thống SHALL nhận dòng mới được ghi vào file của Imported Log Space và Remote Log Space trong lúc Log Space đang mở và không bị Pause. Dòng mới SHALL được parse, chèn theo timestamp, và cập nhật Filter, Search và Focus Pane.
 
 #### Scenario: File local được ghi thêm
 - **WHEN** Imported Log Space có `/tmp/app.log` và một tiến trình khác ghi thêm 3 dòng vào file
@@ -23,7 +23,7 @@ Hệ thống SHALL có công tắc Follow trên status bar. Khi Follow bật, vi
 - **THEN** Follow bật và view tiếp tục cuộn theo dòng mới
 
 ### Requirement: Pause
-Hệ thống SHALL có công tắc Pause trên status bar, áp dụng cho cả Log Space. Khi Pause, Log Space SHALL NOT nhận dòng mới từ bất kỳ file nào, và view, Filter, Focus Pane SHALL NOT thay đổi vì file. Kết nối tới Server SHALL được giữ. Khi tiếp tục, hệ thống SHALL nhận mọi dòng được ghi trong lúc Pause, không bỏ dòng nào.
+Hệ thống SHALL có công tắc Pause trên status bar, áp dụng cho cả Log Space. Khi Pause, Log Space SHALL NOT nhận dòng mới từ bất kỳ file nào, và view, Filter, Focus Pane SHALL NOT thay đổi vì file. Kết nối tới Device SHALL được giữ. Khi tiếp tục, hệ thống SHALL nhận mọi dòng được ghi trong lúc Pause, không bỏ dòng nào.
 
 #### Scenario: Pause rồi tiếp tục
 - **WHEN** người dùng Pause lúc 10:00, server ghi thêm 5.000 dòng, và người dùng tiếp tục lúc 10:10
@@ -34,7 +34,7 @@ Hệ thống SHALL có công tắc Pause trên status bar, áp dụng cho cả L
 - **THEN** cả ba file cùng ngừng nhận dòng mới
 
 ### Requirement: Trạng thái live khi mở
-Hệ thống SHALL mở mọi Imported Log Space và Remote Log Space với Follow bật và không Pause, và SHALL NOT nhớ Follow hay Pause khi đóng hay mở lại. Scratch Log Space SHALL NOT hiện Follow và Pause.
+Hệ thống SHALL mở mọi Imported Log Space và Remote Log Space với Follow bật và không Pause, và SHALL NOT nhớ Follow hay Pause khi đóng hay mở lại.
 
 #### Scenario: Mở lại khi đang Pause
 - **WHEN** người dùng đóng một Log Space đang Pause rồi mở lại
@@ -48,7 +48,7 @@ Hệ thống SHALL hiện trạng thái live của Log Space chỉ trên status 
 - **THEN** status bar hiện "Reconnecting (1 of 3)" và hover thấy `web2:/app/app.log` đang Reconnecting
 
 ### Requirement: Break
-Hệ thống SHALL vẽ một Break giữa hai row ở chỗ dòng của một file không liên tục: file bị xoay vòng, bị cắt ngắn, bị xoá, mất rồi có lại kết nối, hoặc dòng cũ đã rời Live Window. Break SHALL có nhãn nêu lý do, tên file và thời điểm. Break SHALL NOT là row: nó không có số dòng, không bao giờ là Match, không chịu Filter, và không được copy. Break SHALL hiện trong cả Parsed View, Raw View và Focus Pane.
+Hệ thống SHALL vẽ một Break giữa hai row ở chỗ dòng của một file không liên tục: file bị xoay vòng, bị cắt ngắn, bị xoá, mất rồi có lại kết nối, hoặc dòng cũ đã rời Live Window. Break SHALL có nhãn nêu lý do, tên file và thời điểm. Break SHALL NOT là row: nó không có số dòng, không bao giờ là Match, không chịu Filter, và không được copy. Break SHALL hiện trong cả Parsed View và Focus Pane.
 
 #### Scenario: Mất kết nối
 - **WHEN** `web1:/app/app.log` mất kết nối lúc 10:02 và nối lại lúc 10:03
@@ -59,7 +59,7 @@ Hệ thống SHALL vẽ một Break giữa hai row ở chỗ dòng của một f
 - **THEN** đoạn copy chỉ có text của các dòng, không có nhãn Break
 
 ### Requirement: Generation khi xoay vòng, cắt ngắn, xoá
-Khi file đang đọc bị xoay vòng, bị cắt ngắn hoặc bị xoá, hệ thống SHALL giữ các dòng đã đọc, vẽ Break, và đọc file mới ở cùng đường dẫn như một Generation mới, chờ file xuất hiện nếu cần. Số dòng SHALL bắt đầu lại từ 1 trong mỗi Generation để khớp với file trên đĩa hoặc trên Server.
+Khi file đang đọc bị xoay vòng, bị cắt ngắn hoặc bị xoá, hệ thống SHALL giữ các dòng đã đọc, vẽ Break, và đọc file mới ở cùng đường dẫn như một Generation mới, chờ file xuất hiện nếu cần. Số dòng SHALL bắt đầu lại từ 1 trong mỗi Generation để khớp với file trên đĩa hoặc trên Device.
 
 #### Scenario: Logrotate
 - **WHEN** `app.log` đang ở dòng 50.000 thì bị đổi tên thành `app.log.1` và `app.log` mới được tạo
@@ -70,7 +70,7 @@ Khi file đang đọc bị xoay vòng, bị cắt ngắn hoặc bị xoá, hệ 
 - **THEN** một Break "app.log truncated" xuất hiện và các dòng mới bắt đầu từ dòng 1
 
 ### Requirement: Tự kết nối lại
-Khi mất kết nối tới một Server, hệ thống SHALL tự thử kết nối lại sau 1s, 2s, 4s… tối đa 30s giữa hai lần, giữ các dòng đã nhận, và đọc tiếp từ byte đã dừng khi kết nối lại để không mất dòng. Nếu file đã nhỏ hơn byte đã dừng hoặc là file khác, hệ thống SHALL xử lý như xoay vòng. Sau 5 phút thử không thành công, hệ thống SHALL ngừng thử, hiện Disconnected và chờ người dùng bấm Reconnect.
+Khi mất kết nối tới một Device, hệ thống SHALL tự thử kết nối lại sau 1s, 2s, 4s… tối đa 30s giữa hai lần, giữ các dòng đã nhận, và đọc tiếp từ byte đã dừng khi kết nối lại để không mất dòng. Nếu file đã nhỏ hơn byte đã dừng hoặc là file khác, hệ thống SHALL xử lý như xoay vòng. Sau 5 phút thử không thành công, hệ thống SHALL ngừng thử, hiện Disconnected và chờ người dùng bấm Reconnect.
 
 #### Scenario: Mạng chập chờn
 - **WHEN** Wi-Fi mất 20 giây rồi có lại, trong lúc đó server ghi 300 dòng
@@ -92,7 +92,7 @@ Hệ thống SHALL giữ cho mỗi Remote File tối đa số dòng mới nhất
 - **THEN** mỗi Remote File đang mở chỉ còn giữ 20.000 dòng mới nhất
 
 ### Requirement: Mở Remote File và nạp dần
-Khi mở một Remote File, hệ thống SHALL hiện ngay khoảng 1.000 dòng cuối, rồi nạp dần các dòng cũ hơn ở nền cho đến khi đầy Live Window hoặc hết file. Trong lúc nạp dần, view SHALL đọc và cuộn được, dòng mới vẫn được nhận, và vị trí người dùng đang đọc SHALL NOT bị nhảy. Số dòng SHALL là số dòng thật trong Generation hiện tại trên Server. Hệ thống SHALL NOT nạp dòng vượt ngoài Live Window.
+Khi mở một Remote File, hệ thống SHALL hiện ngay khoảng 1.000 dòng cuối, rồi nạp dần các dòng cũ hơn ở nền cho đến khi đầy Live Window hoặc hết file. Trong lúc nạp dần, view SHALL đọc và cuộn được, dòng mới vẫn được nhận, và vị trí người dùng đang đọc SHALL NOT bị nhảy. Số dòng SHALL là số dòng thật trong Generation hiện tại trên Device. Hệ thống SHALL NOT nạp dòng vượt ngoài Live Window.
 
 #### Scenario: File lớn
 - **WHEN** người dùng mở `web1:/app/app.log` có 2.000.000 dòng

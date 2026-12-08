@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Thành viên của Remote Log Space
-Remote Log Space SHALL chỉ chứa Remote File và Remote Command, có thể từ nhiều Server, và có thể có cả hai loại cùng lúc. Imported Log Space và Scratch Log Space SHALL NOT nhận Remote Command.
+Remote Log Space SHALL chỉ chứa Remote File và Remote Command, có thể từ nhiều Device, và có thể có cả hai loại cùng lúc. Imported Log Space SHALL NOT nhận Remote Command.
 
 #### Scenario: File và lệnh trong một Log Space
 - **WHEN** người dùng tạo Remote Log Space "Checkout" với `web1:/app/app.log` và `web1$ journalctl -f -u nginx`

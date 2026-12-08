@@ -4,18 +4,37 @@
 Marker tô màu đoạn text đã chọn trong một dòng.
 ## Requirements
 ### Requirement: Marker tô màu đoạn text đã chọn
-Hệ thống SHALL cho người dùng tô một màu lên đoạn text đã chọn trong một dòng, gọi là Marker. Vùng chọn qua nhiều dòng SHALL tạo một Marker trên mỗi dòng cho phần được chọn của dòng đó. Một dòng SHALL có được nhiều Marker.
+Hệ thống SHALL cho người dùng tô một màu lên đoạn text đã chọn trong một dòng, gọi là Marker. Marker SHALL NOT trải qua nhiều dòng: khi vùng chọn text qua nhiều dòng, phím `M`, "Mark here" và thanh màu SHALL NOT tạo Marker nào. Muốn giữ một đoạn nhiều dòng thì người dùng tạo Bookmark (xem bookmark). Một dòng SHALL có được nhiều Marker.
 
 #### Scenario: Tô một đoạn
 - **WHEN** người dùng chọn `payment_id=123` trong dòng 42 và chọn màu cam
 - **THEN** chỉ đoạn `payment_id=123` của dòng 42 có nền cam
 
-#### Scenario: Tô qua nhiều dòng
-- **WHEN** người dùng chọn từ giữa dòng 3 tới giữa dòng 5 và chọn màu xanh
-- **THEN** dòng 3, 4, 5 mỗi dòng có một Marker xanh phủ đúng phần được chọn
+#### Scenario: Vùng chọn qua nhiều dòng
+- **WHEN** người dùng chọn text từ giữa dòng 3 tới giữa dòng 5 rồi nhấn `M`
+- **THEN** không có Marker nào được tạo
+
+### Requirement: Một phím cho mỗi cách tô
+Khi có vùng chọn text trong một dòng và không ô nhập nào giữ con trỏ:
+- `M` SHALL tô Marker lên vùng chọn bằng màu dùng gần nhất. Nhấn `M` lần nữa ngay sau đó SHALL đổi Marker vừa tô sang màu kế tiếp trong các màu dùng gần đây, rồi quay vòng.
+- `H` SHALL tạo Text Highlight cho text đã chọn bằng màu dùng gần nhất cho Text Highlight.
+
+Hai phím SHALL là lệnh trong Keymap và đổi được.
+
+#### Scenario: Tô bằng M
+- **WHEN** màu dùng gần nhất là cam, người dùng chọn `timeout` ở dòng 42 rồi nhấn `M`
+- **THEN** `timeout` ở dòng 42 có Marker cam
+
+#### Scenario: Nhấn M lần nữa để đổi màu
+- **WHEN** ngay sau đó người dùng nhấn `M` lần nữa
+- **THEN** Marker đó đổi sang màu kế tiếp, không có Marker thứ hai
+
+#### Scenario: Đang gõ trong ô Search
+- **WHEN** con trỏ đang ở ô Search và người dùng gõ `M`
+- **THEN** chữ `M` vào ô Search và không có Marker nào được tạo
 
 ### Requirement: Thanh màu nổi khi chọn text
-Chọn text SHALL NOT tự mở thanh màu, ở mọi view (Parsed View, Raw View chỉ đọc, editor scratch), dù chọn bằng chuột hay bàn phím. Thanh màu nổi SHALL mở cạnh vùng chọn khi người dùng:
+Chọn text SHALL NOT tự mở thanh màu hay bất cứ gì, ở Parsed View lẫn Focus Pane, dù chọn bằng chuột hay bàn phím. Thanh màu nổi SHALL mở cạnh vùng chọn khi người dùng:
 - chọn "Color…" trong Selection Menu, hoặc
 - dùng lệnh "Mark: Color Selection…".
 
@@ -48,12 +67,12 @@ Bấm (không kéo) lên một Marker SHALL mở thanh màu để đổi màu ho
 - **WHEN** `abcdef` có Marker đỏ và người dùng tô xanh lên `cd`
 - **THEN** `ab` và `ef` đỏ, `cd` xanh
 
-### Requirement: Marker giống nhau ở Raw View và Parsed View
-Hệ thống SHALL hiện Marker ở cả Raw View và Parsed View tại đúng các ký tự đã tô. Phần Marker nằm ngoài mọi ô (khoảng trắng hay dấu phân cách giữa các trường) SHALL chỉ thấy trong Raw View.
+### Requirement: Marker giống nhau ở Parsed View và Focus Pane
+Hệ thống SHALL hiện Marker ở cả Parsed View và Focus Pane tại đúng các ký tự đã tô. Marker SHALL chỉ đặt được trên text mà một ô hiện; khoảng trắng hay dấu phân cách giữa các trường SHALL NOT tô được.
 
-#### Scenario: Tô trong Raw, xem trong Parsed
-- **WHEN** người dùng tô `timeout` trong Raw View rồi chuyển sang Parsed View
-- **THEN** chữ `timeout` trong ô MESSAGE có cùng màu
+#### Scenario: Tô trong view, xem trong Focus Pane
+- **WHEN** người dùng tô `timeout` trong ô MESSAGE của view và dòng đó có trong Focus Tab đang mở
+- **THEN** chữ `timeout` của dòng đó trong Focus Pane có cùng màu
 
 ### Requirement: Marker nằm trên Highlight Rule
 Hệ thống SHALL vẽ màu Marker trên màu Highlight Rule, màu hàng đang chọn và màu Match của Search.
@@ -63,7 +82,7 @@ Hệ thống SHALL vẽ màu Marker trên màu Highlight Rule, màu hàng đang 
 - **THEN** đoạn đó hiện xanh, phần còn lại của hàng hiện cam
 
 ### Requirement: Không có danh sách Marker
-Hệ thống SHALL NOT có panel hay danh sách Marker, và Marker SHALL NOT có ghi chú. Overview ruler SHALL hiện một vạch màu cho mỗi dòng có Marker; bấm vạch SHALL cuộn tới dòng đó.
+Hệ thống SHALL NOT có panel hay danh sách Marker, và Marker SHALL NOT có ghi chú. Bookmarks Tab SHALL chỉ liệt kê Bookmark, không liệt kê Marker. Overview ruler SHALL hiện một vạch màu cho mỗi dòng có Marker; bấm vạch SHALL cuộn tới dòng đó.
 
 #### Scenario: Context sidebar
 - **WHEN** người dùng mở context sidebar
@@ -81,26 +100,22 @@ Hệ thống SHALL tự đặt Level Marker ở Gutter của dòng có level l�
 - **THEN** Gutter có Level Marker lỗi, và menu chuột phải không có "Remove marker" cho nó
 
 ### Requirement: Marker được nhớ
-Hệ thống SHALL tự lưu Marker theo dòng của từng file và khôi phục khi mở lại file hoặc khởi động lại ứng dụng. Sửa nội dung một dòng scratch SHALL làm mất mọi Marker của dòng đó.
+Hệ thống SHALL tự lưu Marker theo dòng của từng file và khôi phục khi mở lại file hoặc khởi động lại ứng dụng.
 
 #### Scenario: Khởi động lại
 - **WHEN** người dùng tô ba đoạn trong `api.log`, thoát rồi mở lại ứng dụng
 - **THEN** ba Marker vẫn ở đúng chỗ
 
-#### Scenario: Sửa dòng scratch
-- **WHEN** dòng 10 của `untitled.log` có Marker và người dùng sửa dòng đó
-- **THEN** sau khi lưu, dòng 10 không còn Marker nào
-
 ### Requirement: Lệnh mở thanh màu cho vùng chọn
-Hệ thống SHALL có lệnh "Mark: Color Selection…" trong Command Palette và Keymap, phím mặc định `cmd-shift-h`. Khi view đang hiện có vùng chọn khác rỗng (Parsed View, Raw View chỉ đọc hoặc editor scratch), lệnh SHALL mở thanh màu cho vùng chọn đó, cạnh vùng chọn, với lựa chọn "This line only" / "Everywhere" như khi thanh tự mở. Khi không có vùng chọn, lệnh SHALL NOT làm gì.
+Hệ thống SHALL có lệnh "Mark: Color Selection…" trong Command Palette và Keymap, phím mặc định `cmd-shift-h`. Khi có vùng chọn text khác rỗng trong một dòng (Parsed View hoặc Focus Pane), lệnh SHALL mở thanh màu cho vùng chọn đó, cạnh vùng chọn, với lựa chọn "This line only" / "Everywhere" như khi thanh tự mở. Khi không có vùng chọn, lệnh SHALL NOT làm gì.
 
-#### Scenario: Tô trong editor scratch bằng lệnh
-- **WHEN** người dùng chọn `timeout` ở dòng 3 của `untitled.log` đang sửa được rồi bấm `cmd-shift-h` và chọn màu đỏ
+#### Scenario: Tô bằng lệnh
+- **WHEN** người dùng chọn `timeout` ở dòng 3 rồi bấm `cmd-shift-h` và chọn màu đỏ
 - **THEN** `timeout` ở dòng 3 có Marker đỏ và thanh màu đóng lại
 
-#### Scenario: Mở thanh cho vùng chọn trong Raw View chỉ đọc
-- **WHEN** người dùng kéo chọn text trong Raw View của `api.log`, thanh màu đã đóng mà vùng chọn vẫn còn, rồi bấm `cmd-shift-h`
-- **THEN** thanh màu mở lại cho đúng vùng chọn đó
+#### Scenario: Mở thanh cho vùng chọn trong Focus Pane
+- **WHEN** người dùng kéo chọn text trong một dòng của Focus Pane rồi bấm `cmd-shift-h`
+- **THEN** thanh màu mở cho đúng vùng chọn đó
 
 #### Scenario: Không có vùng chọn
 - **WHEN** người dùng bấm `cmd-shift-h` khi không có text nào được chọn

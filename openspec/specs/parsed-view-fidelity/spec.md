@@ -24,9 +24,9 @@ Mọi ô của Parsed View lấy từ dòng log SHALL hiện đúng các ký t�
 - **WHEN** dòng log là `connection reset by peer` và không có định dạng nào đọc được
 - **THEN** ô MODULE không hiện `app`, và ô LEVEL không hiện level đoán từ chữ trong dòng
 
-#### Scenario: Raw và Parsed giống nhau
-- **WHEN** người dùng gõ `err` vào một dòng scratch rồi chuyển sang Parsed View
-- **THEN** ô LEVEL của dòng đó hiện `err`
+#### Scenario: Ô giống text lưu trữ
+- **WHEN** một dòng trong file có level viết là `err`
+- **THEN** ô LEVEL của dòng đó hiện `err`, và Inspector hiện đúng dòng đó với `err`
 
 ### Requirement: App vẫn hiểu nghĩa giá trị
 Hệ thống SHALL dùng nghĩa đã hiểu của level và timestamp để sắp xếp theo thời gian, lọc theo Time Range và đặt Level Marker, mà không đổi text hiển thị.
@@ -47,7 +47,7 @@ Hệ thống SHALL coi một dòng là Continuation Line khi dòng đó không c
 - **THEN** dòng 1 và 2 không có Parent Line
 
 ### Requirement: Mỗi dòng lưu là một hàng
-Hệ thống SHALL hiện mỗi dòng lưu trong file thành một hàng riêng trong Parsed View, kể cả Continuation Line và dòng trống, sao cho số dòng khớp với Raw View. Hệ thống SHALL NOT gộp dòng, và SHALL NOT có nút mở rộng hay thu gọn stack trace.
+Hệ thống SHALL hiện mỗi dòng lưu trong file thành một hàng riêng trong Parsed View, kể cả Continuation Line và dòng trống, sao cho số dòng khớp với số dòng trong file. Hệ thống SHALL NOT gộp dòng, và SHALL NOT có nút mở rộng hay thu gọn stack trace.
 
 #### Scenario: Stack trace
 - **WHEN** dòng 10 là dòng lỗi và dòng 11–15 là stack trace

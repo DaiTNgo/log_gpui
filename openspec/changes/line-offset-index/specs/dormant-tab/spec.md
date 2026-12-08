@@ -9,7 +9,7 @@ Khi mở app hoặc chuyển Project, hệ thống SHALL chỉ đọc file của
 
 #### Scenario: Tab Remote có Live Glob
 - **WHEN** session có một tab Remote Log Space với Live Glob, và tab đó không được chọn
-- **THEN** app không kết nối tới Server của tab đó cho tới khi người dùng chọn tab
+- **THEN** app không kết nối tới Device của tab đó cho tới khi người dùng chọn tab
 
 ### Requirement: File View chỉ đọc file của nó
 Mở một File View SHALL chỉ đọc file của File View đó, không đọc các file khác của Log Space.
@@ -19,19 +19,15 @@ Mở một File View SHALL chỉ đọc file của File View đó, không đọc
 - **THEN** chỉ `api.log` được đọc
 
 ### Requirement: Rời tab thì bỏ dòng, giữ kết nối
-Khi người dùng rời một tab, hệ thống SHALL bỏ khỏi memory Line Index và dòng đã parse của các file không còn tab đang chọn nào dùng, và SHALL dừng nhận dòng mới cho chúng. Hệ thống SHALL giữ kết nối SSH của Server. Hệ thống SHALL lưu file scratch đang sửa trước khi bỏ.
+Khi người dùng rời một tab, hệ thống SHALL bỏ khỏi memory Line Index và dòng đã parse của các file không còn tab đang chọn nào dùng, và SHALL dừng nhận dòng mới cho chúng. Hệ thống SHALL giữ kết nối SSH của Device.
 
 #### Scenario: Rời tab file lớn
 - **WHEN** người dùng rời tab có file 3.000.000 dòng để sang tab khác
 - **THEN** memory dành cho file đó được trả lại
 
 #### Scenario: Rời tab Remote
-- **WHEN** người dùng rời tab Remote Log Space trên Server `web1` rồi quay lại sau một phút
+- **WHEN** người dùng rời tab Remote Log Space trên Device `web1` rồi quay lại sau một phút
 - **THEN** app đọc lại Live Window qua kết nối có sẵn, không đăng nhập lại và không hỏi lại Sign-in Prompt
-
-#### Scenario: Scratch đang sửa
-- **WHEN** người dùng vừa gõ vào một file scratch rồi lập tức chuyển tab
-- **THEN** nội dung vừa gõ được lưu trước khi dòng của file bị bỏ khỏi memory
 
 ### Requirement: Quay lại tab giữ trạng thái
 Khi người dùng chọn lại một Dormant Tab, hệ thống SHALL đọc lại file của nó với tiến độ, và SHALL giữ nguyên Filter, Focus Tab, Search Expression, vị trí đang xem và Marker của tab.

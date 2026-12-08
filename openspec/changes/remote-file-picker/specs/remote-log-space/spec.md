@@ -1,10 +1,10 @@
 ## MODIFIED Requirements
 
-### Requirement: Chọn file trên Server
+### Requirement: Chọn file trên Device
 Hệ thống SHALL cho chọn Remote File bằng ba cách: duyệt thư mục qua SFTP, gõ đường dẫn tuyệt đối, hoặc gõ glob như `/var/log/app/*.log`. Glob SHALL chỉ nằm ở tên file, không ở thư mục. Glob gõ vào ô đường dẫn SHALL được thêm thành một Live Glob gắn với Remote Log Space: mọi file khớp lúc thêm và mọi file khớp sinh ra sau đó SHALL được thêm làm Remote File. Live Glob SHALL được thêm cả khi chưa có file nào khớp, miễn là thư mục của nó tồn tại.
 
 #### Scenario: Duyệt thư mục
-- **WHEN** người dùng chọn Server "web1" và mở `/var/log/app/`
+- **WHEN** người dùng chọn Device "web1" và mở `/var/log/app/`
 - **THEN** hệ thống liệt kê file và thư mục con kèm kích thước và thời gian sửa, và người dùng tích được nhiều file
 
 #### Scenario: Glob
@@ -25,7 +25,7 @@ Hệ thống SHALL cho chọn Remote File bằng ba cách: duyệt thư mục qu
 Trong lúc Remote Log Space đang mở, không bị Pause, và Live Glob không bị dừng, hệ thống SHALL kiểm tra thư mục của mỗi Live Glob theo nhịp quét và SHALL thêm mỗi file mới khớp làm Remote File trong vòng hai nhịp quét kể từ khi file xuất hiện. File được thêm như vậy SHALL được mở như mọi Remote File, có Live Window riêng, và tên `<server>:<path>`. Sidebar SHALL hiện Live Glob như một nhóm chứa các Remote File nó đã thêm. Hệ thống SHALL NOT thêm thư mục, và SHALL NOT thêm file nén hay Archive mà không phải Rotated File của một Remote File, nhận biết bằng vài byte đầu.
 
 #### Scenario: Log theo ngày
-- **WHEN** Live Glob `web1:/app/logs/app-*.log` đang có `app-2026-10-19.log` và lúc 00:00 Server tạo `app-2026-10-20.log`
+- **WHEN** Live Glob `web1:/app/logs/app-*.log` đang có `app-2026-10-19.log` và lúc 00:00 Device tạo `app-2026-10-20.log`
 - **THEN** với nhịp quét mặc định, trong vòng 10 giây `web1:/app/logs/app-2026-10-20.log` xuất hiện trong nhóm của Live Glob và các dòng của nó xen vào view theo timestamp
 
 #### Scenario: File nén không phải Rotated File
@@ -33,7 +33,7 @@ Trong lúc Remote Log Space đang mở, không bị Pause, và Live Glob không 
 - **THEN** chỉ `web1:/var/log/app/app.log` được thêm
 
 ### Requirement: Live Glob không đọc lại file đã đọc
-Một Live Glob SHALL NOT thêm một Rotated File làm Remote File riêng, kể cả khi tên của nó khớp glob, vì Rotated File là Generation cũ hơn của Remote File mà nó thuộc về; khi Live Glob khớp cả một file và các Rotated File của nó, chỉ file đó SHALL được thêm. Ngoài ra, một Live Glob SHALL NOT đọc cùng một file trên Server hai lần dưới hai đường dẫn: khi một file mới khớp là file Live Glob đó đã đọc dưới đường dẫn khác (nhận biết qua inode), hệ thống SHALL NOT thêm nó. Khi đường dẫn của một Remote File thuộc Live Glob giờ chứa một file mà Live Glob đó đã đọc dưới đường dẫn khác, Remote File đó SHALL chuyển sang Gone thay vì đọc file đó như một Generation mới. Khi Server không cho biết inode, hệ thống SHALL xử lý file như file mới.
+Một Live Glob SHALL NOT thêm một Rotated File làm Remote File riêng, kể cả khi tên của nó khớp glob, vì Rotated File là Generation cũ hơn của Remote File mà nó thuộc về; khi Live Glob khớp cả một file và các Rotated File của nó, chỉ file đó SHALL được thêm. Ngoài ra, một Live Glob SHALL NOT đọc cùng một file trên Device hai lần dưới hai đường dẫn: khi một file mới khớp là file Live Glob đó đã đọc dưới đường dẫn khác (nhận biết qua inode), hệ thống SHALL NOT thêm nó. Khi đường dẫn của một Remote File thuộc Live Glob giờ chứa một file mà Live Glob đó đã đọc dưới đường dẫn khác, Remote File đó SHALL chuyển sang Gone thay vì đọc file đó như một Generation mới. Khi Device không cho biết inode, hệ thống SHALL xử lý file như file mới.
 
 #### Scenario: Logrotate với glob rộng
 - **WHEN** Live Glob `web1:/var/log/app/app.log*` đang đọc `app.log`, và logrotate đổi tên `app.log` thành `app.log.1` rồi tạo `app.log` mới
@@ -48,10 +48,10 @@ Một Live Glob SHALL NOT thêm một Rotated File làm Remote File riêng, kể
 - **THEN** `old-batch.log` không được thêm vì Live Glob đã đọc file đó dưới tên `current.log`
 
 ### Requirement: File Gone
-Khi một Remote File được Live Glob thêm không còn tồn tại trên Server, hệ thống SHALL giữ các dòng đã đọc, vẽ Break "deleted", và chuyển file sang trạng thái Gone. Trạng thái Gone SHALL được liệt kê khi hover hoặc bấm vào trạng thái trên status bar nhưng SHALL NOT được tính là trạng thái xấu nhất. Nếu một file lại xuất hiện ở đúng đường dẫn đó trong lúc Log Space đang mở, hệ thống SHALL đọc nó như một Generation mới của Remote File đó. "Download all" SHALL bỏ qua file Gone. Remote File được thêm bằng đường dẫn, không qua Live Glob, SHALL giữ hành vi chờ file như trước.
+Khi một Remote File được Live Glob thêm không còn tồn tại trên Device, hệ thống SHALL giữ các dòng đã đọc, vẽ Break "deleted", và chuyển file sang trạng thái Gone. Trạng thái Gone SHALL được liệt kê khi hover hoặc bấm vào trạng thái trên status bar nhưng SHALL NOT được tính là trạng thái xấu nhất. Nếu một file lại xuất hiện ở đúng đường dẫn đó trong lúc Log Space đang mở, hệ thống SHALL đọc nó như một Generation mới của Remote File đó. "Download all" SHALL bỏ qua file Gone. Remote File được thêm bằng đường dẫn, không qua Live Glob, SHALL giữ hành vi chờ file như trước.
 
 #### Scenario: Xoá log cũ
-- **WHEN** Live Glob đang có `app-2026-10-12.log` và job dọn dẹp xoá file đó trên Server
+- **WHEN** Live Glob đang có `app-2026-10-12.log` và job dọn dẹp xoá file đó trên Device
 - **THEN** các dòng của file vẫn hiện, có Break "web1:/app/logs/app-2026-10-12.log deleted", và status bar vẫn hiện "Live" nếu các file khác đang live
 
 #### Scenario: File có lại
@@ -59,7 +59,7 @@ Khi một Remote File được Live Glob thêm không còn tồn tại trên Ser
 - **THEN** file đó được đọc như một Generation mới của `web1:/var/log/app/a.log`, bắt đầu từ dòng 1
 
 ### Requirement: Gỡ file và gỡ Live Glob
-Gỡ một Remote File do Live Glob thêm SHALL đóng việc đọc file đó như mọi Remote File, và Live Glob SHALL NOT tự thêm lại đường dẫn đó. Khi người dùng thêm lại đúng đường dẫn đó trên cùng Server qua bộ chọn, hệ thống SHALL bỏ đường dẫn khỏi danh sách loại trừ của Live Glob và SHALL thêm file trở lại nhóm của Live Glob. Gỡ một Live Glob SHALL gỡ mọi Remote File nó đã thêm và SHALL NOT gỡ Remote File được thêm bằng đường dẫn. Không thao tác nào SHALL thay đổi file trên Server.
+Gỡ một Remote File do Live Glob thêm SHALL đóng việc đọc file đó như mọi Remote File, và Live Glob SHALL NOT tự thêm lại đường dẫn đó. Khi người dùng thêm lại đúng đường dẫn đó trên cùng Device qua bộ chọn, hệ thống SHALL bỏ đường dẫn khỏi danh sách loại trừ của Live Glob và SHALL thêm file trở lại nhóm của Live Glob. Gỡ một Live Glob SHALL gỡ mọi Remote File nó đã thêm và SHALL NOT gỡ Remote File được thêm bằng đường dẫn. Không thao tác nào SHALL thay đổi file trên Device.
 
 #### Scenario: Gỡ một file khỏi glob
 - **WHEN** người dùng gỡ `web1:/var/log/app/debug.log` khỏi nhóm của Live Glob `web1:/var/log/app/*.log`
@@ -74,7 +74,7 @@ Gỡ một Remote File do Live Glob thêm SHALL đóng việc đọc file đó n
 - **THEN** gỡ Live Glob bỏ `b.log` khỏi Log Space, còn `a.log` vẫn ở lại như Remote File thêm bằng đường dẫn
 
 ### Requirement: Không trùng giữa Live Glob và file
-Một Remote Log Space SHALL NOT có hai Live Glob cùng Server và cùng mẫu, và SHALL NOT có hai Remote File cùng Server và cùng đường dẫn dù chúng đến từ Live Glob hay từ đường dẫn. Khi Live Glob khớp một file đã có trong Log Space, file đó SHALL giữ nguồn gốc ban đầu của nó.
+Một Remote Log Space SHALL NOT có hai Live Glob cùng Device và cùng mẫu, và SHALL NOT có hai Remote File cùng Device và cùng đường dẫn dù chúng đến từ Live Glob hay từ đường dẫn. Khi Live Glob khớp một file đã có trong Log Space, file đó SHALL giữ nguồn gốc ban đầu của nó.
 
 #### Scenario: Thêm trùng Live Glob
 - **WHEN** Log Space đã có Live Glob `web1:/var/log/app/*.log` và người dùng thêm lại đúng mẫu đó
@@ -96,7 +96,7 @@ Settings SHALL có hai giá trị chung cho cả ứng dụng: số Remote File 
 - **THEN** cả 50 file vẫn được đọc, và file khớp mới chỉ được thêm khi số file không Gone xuống dưới 20
 
 ### Requirement: Stop watching
-Hệ thống SHALL cho dừng một Live Glob bằng "Stop watching" và cho chạy lại bằng "Resume watching" trên nhóm của nó ở sidebar. Khi Live Glob bị dừng, các file nó đã thêm SHALL tiếp tục được đọc live và vẫn có thể chuyển sang Gone, nhưng Live Glob SHALL NOT thêm file khớp mới và SHALL NOT báo file chờ trên status bar. Sidebar SHALL hiện nhãn "stopped" trên nhóm của Live Glob bị dừng. Khi chạy lại, hệ thống SHALL kiểm tra thư mục ngay và SHALL đọc các file khớp sinh ra trong lúc dừng từ đầu file, trong giới hạn Live Window. Trạng thái dừng SHALL được lưu trong Remote Log Space; khi mở lại Project, Live Glob bị dừng SHALL vẫn dừng, và chỉ các file nó đã có mà vẫn còn trên Server SHALL được mở lại. Dừng Live Glob SHALL NOT ảnh hưởng tới Pause hay các Live Glob khác.
+Hệ thống SHALL cho dừng một Live Glob bằng "Stop watching" và cho chạy lại bằng "Resume watching" trên nhóm của nó ở sidebar. Khi Live Glob bị dừng, các file nó đã thêm SHALL tiếp tục được đọc live và vẫn có thể chuyển sang Gone, nhưng Live Glob SHALL NOT thêm file khớp mới và SHALL NOT báo file chờ trên status bar. Sidebar SHALL hiện nhãn "stopped" trên nhóm của Live Glob bị dừng. Khi chạy lại, hệ thống SHALL kiểm tra thư mục ngay và SHALL đọc các file khớp sinh ra trong lúc dừng từ đầu file, trong giới hạn Live Window. Trạng thái dừng SHALL được lưu trong Remote Log Space; khi mở lại Project, Live Glob bị dừng SHALL vẫn dừng, và chỉ các file nó đã có mà vẫn còn trên Device SHALL được mở lại. Dừng Live Glob SHALL NOT ảnh hưởng tới Pause hay các Live Glob khác.
 
 #### Scenario: Dừng để giữ nguyên danh sách
 - **WHEN** Live Glob `web1:/var/log/app/*.log` có `a.log`, `b.log`, người dùng chọn "Stop watching", rồi `c.log` được tạo và `a.log` được ghi thêm
@@ -114,7 +114,7 @@ Hệ thống SHALL cho dừng một Live Glob bằng "Stop watching" và cho ch�
 Khi Remote Log Space bị Pause, Live Glob SHALL NOT thêm file mới. Khi tiếp tục, hệ thống SHALL kiểm tra ngay mọi Live Glob và SHALL đọc các file sinh ra trong lúc Pause từ đầu file, trong giới hạn Live Window, để không bỏ dòng nào.
 
 #### Scenario: File mới trong lúc Pause
-- **WHEN** Log Space bị Pause lúc 10:00, Server tạo `c.log` khớp Live Glob lúc 10:02 và ghi 200 dòng, và người dùng tiếp tục lúc 10:05
+- **WHEN** Log Space bị Pause lúc 10:00, Device tạo `c.log` khớp Live Glob lúc 10:02 và ghi 200 dòng, và người dùng tiếp tục lúc 10:05
 - **THEN** sau khi tiếp tục `web1:/var/log/app/c.log` được thêm với cả 200 dòng
 
 ### Requirement: Live Glob khi mở lại Project

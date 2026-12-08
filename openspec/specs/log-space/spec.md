@@ -18,11 +18,10 @@ Hệ thống SHALL cho mỗi Project chứa nhiều Log Space. Mỗi Log Space S
 Hệ thống SHALL mở dialog New Log Space khi người dùng bấm nút **+** ở đầu danh sách Log Space trên sidebar. Dialog SHALL gồm thanh chọn loại, ô tên, phần nội dung của nấc đang chọn, nút Create và nút Cancel.
 - Nấc `Static` SHALL gồm vùng kéo thả file, nút "Choose files…" và "Choose folder…", cùng danh sách file đã chọn.
 - Nấc `Live` SHALL gồm vùng kéo thả file, nút "Choose files…", "Add remote files…" và "Add remote command…", cùng một danh sách gồm file local, Remote File, Live Glob và Remote Command đã chọn. Gạt sang nấc này SHALL NOT tự mở remote picker.
-- Nấc `Scratch` SHALL chỉ có dòng mô tả.
 
 #### Scenario: Mở dialog
 - **WHEN** người dùng bấm **+** trên sidebar
-- **THEN** dialog New Log Space hiện ra ở nấc `Scratch` với tên gợi ý "Scratch" và nút "Create" bật
+- **THEN** dialog New Log Space hiện ra ở nấc `Static` với danh sách trống và nút "Create" tắt
 
 #### Scenario: Hủy
 - **WHEN** người dùng đã nhập tên và thả file rồi bấm Cancel
@@ -37,14 +36,13 @@ Hệ thống SHALL mở dialog New Log Space khi người dùng bấm nút **+**
 - **THEN** một Live Log Space chứa cả `api.log` và `web1:/app/app.log` được tạo, và hai file hiện trên cùng một timeline
 
 #### Scenario: Gạt sang Live không mở picker
-- **WHEN** người dùng gạt từ `Scratch` sang `Live`
+- **WHEN** người dùng gạt từ `Static` sang `Live`
 - **THEN** remote picker không mở, và nấc `Live` hiện danh sách trống cùng các nút "Choose files…", "Add remote files…" và "Add remote command…"
 
 ### Requirement: Điều kiện bật nút Create
 Hệ thống SHALL chỉ bật nút Create khi hai điều kiện cùng đúng:
 - Tên, sau khi bỏ khoảng trắng hai đầu, không rỗng và không trùng tên Log Space khác trong cùng Project.
 - Nấc đang hiện có thứ để tạo:
-  - nấc `Scratch` luôn có;
   - nấc `Static` cần ít nhất một file thêm được và không còn Archive đang đọc;
   - nấc `Live` cần ít nhất một file local thêm được, Remote File, Live Glob hoặc Remote Command.
 
@@ -70,10 +68,6 @@ Hệ thống SHALL hiện lý do ngay dưới ô tên khi tên bị trùng, và 
 - **WHEN** người dùng gạt sang `Live` khi danh sách của nấc này trống
 - **THEN** nút Create bị tắt và dưới danh sách hiện "Add files to follow, remote files or a command"
 
-#### Scenario: Tạo Scratch
-- **WHEN** người dùng ở nấc `Scratch`, nhập tên "Scratch 1" và bấm "Create"
-- **THEN** Scratch Log Space "Scratch 1" được tạo với một file rỗng `untitled.log`
-
 #### Scenario: Tạo Static
 - **WHEN** người dùng ở nấc `Static`, nhập tên "Payment", thả `api.log` và `worker.log`, rồi bấm "Create with 2 files"
 - **THEN** Static Log Space "Payment" được tạo với hai file đó
@@ -81,7 +75,7 @@ Hệ thống SHALL hiện lý do ngay dưới ô tên khi tên bị trùng, và 
 ### Requirement: Nhận file vào dialog
 Hệ thống SHALL nhận file vào nấc `Static` và nấc `Live` qua kéo thả và qua nút "Choose files…"; nấc `Static` SHALL nhận thêm qua "Choose folder…".
 - Thả file vào dialog khi đang ở nấc `Live` SHALL thêm file vào danh sách của nấc `Live`.
-- Thả file khi đang ở nấc khác SHALL tự gạt sang `Static` rồi thêm file vào danh sách của nấc này.
+- Thả file khi đang ở nấc `Static` SHALL thêm file vào danh sách của nấc `Static`.
 - Thả file SHALL NOT đụng tới danh sách của nấc còn lại.
 
 Thư mục SHALL được mở rộng một cấp và chỉ lấy file text. File binary SHALL hiện trong danh sách kèm cảnh báo và SHALL NOT được thêm khi tạo. Archive trong nấc `Live` SHALL hiện kèm cảnh báo "Archives can only be added to a Static Log Space" và SHALL NOT được thêm khi tạo. Người dùng SHALL bỏ được từng mục khỏi danh sách trước khi bấm Create.
@@ -102,26 +96,22 @@ Thư mục SHALL được mở rộng một cấp và chỉ lấy file text. Fil
 - **WHEN** dialog đang ở nấc `Live` có `web1:/app/app.log` và người dùng thả `api.log` vào dialog
 - **THEN** dialog vẫn ở nấc `Live`, danh sách có cả `web1:/app/app.log` và `api.log`, và danh sách của nấc `Static` không đổi
 
-#### Scenario: Thả file khi đang ở nấc Scratch
-- **WHEN** dialog đang ở nấc `Scratch` và người dùng thả `api.log`
-- **THEN** dialog gạt sang `Static` với `api.log` trong danh sách
-
 #### Scenario: Archive ở nấc Live
 - **WHEN** dialog đang ở nấc `Live` và người dùng thả `logs.tar.gz`
 - **THEN** `logs.tar.gz` hiện trong danh sách với cảnh báo "Archives can only be added to a Static Log Space" và không được đếm vào nhãn Create
 
 ### Requirement: Chọn loại Log Space bằng thanh chọn
-Dialog New Log Space SHALL có thanh chọn ba nấc `Static`, `Live`, `Scratch` ngay dưới tiêu đề, mỗi lúc đúng một nấc được chọn, kèm một dòng mô tả nấc đang chọn bên dưới. Dialog SHALL luôn mở ở nấc `Scratch` và SHALL NOT nhớ nấc của lần mở trước.
+Dialog New Log Space SHALL có thanh chọn hai nấc `Static`, `Live` ngay dưới tiêu đề, mỗi lúc đúng một nấc được chọn, kèm một dòng mô tả nấc đang chọn bên dưới. Dialog SHALL luôn mở ở nấc `Static` và SHALL NOT nhớ nấc của lần mở trước. Không có nấc nào để gõ hay dán text: log chỉ vào từ file có sẵn hoặc từ server.
 
 Mỗi nấc SHALL giữ danh sách riêng của nó. Gạt sang nấc khác SHALL chỉ ẩn danh sách đang hiện; SHALL NOT xóa nó và SHALL NOT hiện số đếm của nấc bị ẩn.
 
-Nút Create SHALL chỉ tạo Log Space từ nấc đang hiện: `Static` tạo Static, `Live` tạo Live, `Scratch` tạo Scratch. Danh sách của các nấc khác SHALL bị bỏ.
+Nút Create SHALL chỉ tạo Log Space từ nấc đang hiện: `Static` tạo Static, `Live` tạo Live. Danh sách của các nấc khác SHALL bị bỏ.
 
-⌘1, ⌘2, ⌘3 SHALL chọn lần lượt ba nấc khi dialog mở. Thanh chọn SHALL nhận focus bằng Tab và đổi nấc bằng ← và →.
+⌘1, ⌘2 SHALL chọn lần lượt hai nấc khi dialog mở. Thanh chọn SHALL nhận focus bằng Tab và đổi nấc bằng ← và →.
 
-#### Scenario: Mở ở Scratch
+#### Scenario: Mở ở Static
 - **WHEN** người dùng mở dialog New Log Space, kể cả ngay sau khi vừa tạo một Live Log Space
-- **THEN** nấc `Scratch` được chọn và dòng mô tả nói Log Space sẽ chứa text người dùng gõ hoặc dán
+- **THEN** nấc `Static` được chọn
 
 #### Scenario: Mô tả hai nấc file
 - **WHEN** người dùng gạt sang `Static`, rồi sang `Live`
@@ -136,51 +126,40 @@ Nút Create SHALL chỉ tạo Log Space từ nấc đang hiện: `Static` tạo 
 - **THEN** một Live Log Space chỉ chứa `web1:/app/app.log` được tạo, và `a.log` không được thêm vào đâu
 
 #### Scenario: Chọn nấc bằng phím
-- **WHEN** dialog đang mở ở nấc `Scratch` và người dùng nhấn ⌘2
+- **WHEN** dialog đang mở ở nấc `Static` và người dùng nhấn ⌘2
 - **THEN** nấc `Live` được chọn và các tab của Working Set không đổi
 
 ### Requirement: Tên gợi ý theo nấc
-Khi người dùng chưa tự gõ vào ô tên, dialog SHALL gợi ý tên theo nấc đang hiện: theo mục đầu tiên trong danh sách của nấc `Static` hoặc `Live`, và "Scratch" ở nấc `Scratch`. Tên gợi ý SHALL thêm số (" 2", " 3", …) khi trùng tên Log Space khác trong Project. Khi người dùng đã tự gõ tên, gạt nấc hay thêm file SHALL NOT đổi tên.
+Khi người dùng chưa tự gõ vào ô tên, dialog SHALL gợi ý tên theo mục đầu tiên trong danh sách của nấc đang hiện; khi danh sách trống, ô tên SHALL để trống. Tên gợi ý SHALL thêm số (" 2", " 3", …) khi trùng tên Log Space khác trong Project. Khi người dùng đã tự gõ tên, gạt nấc hay thêm file SHALL NOT đổi tên.
 
-#### Scenario: Scratch gợi ý tên
-- **WHEN** Project đã có Log Space "Scratch" và người dùng mở dialog
-- **THEN** ô tên là "Scratch 2"
+#### Scenario: Tên trùng được thêm số
+- **WHEN** Project đã có Log Space "api" và người dùng thả `api.log` vào nấc `Static`
+- **THEN** ô tên là "api 2"
 
 #### Scenario: Tên đi theo nấc
-- **WHEN** người dùng chưa gõ tên, thả `api.log` vào nấc `Static`, rồi gạt sang `Scratch`
-- **THEN** ô tên là "api" khi ở `Static` và trở lại "Scratch" khi ở `Scratch`
+- **WHEN** người dùng chưa gõ tên, thả `api.log` vào nấc `Static`, rồi gạt sang `Live` còn trống
+- **THEN** ô tên là "api" khi ở `Static` và trống khi ở `Live`
 
 #### Scenario: Tên đã gõ được giữ
-- **WHEN** người dùng gõ "Checkout" rồi gạt từ `Scratch` sang `Static` và thả `api.log`
+- **WHEN** người dùng gõ "Checkout" rồi gạt từ `Live` sang `Static` và thả `api.log`
 - **THEN** ô tên vẫn là "Checkout"
 
-### Requirement: File scratch
-Hệ thống SHALL lưu file scratch trong thư mục dữ liệu của ứng dụng. File đầu tiên SHALL tên `untitled.log`; "New scratch file" SHALL tạo `untitled-2.log`, `untitled-3.log`… theo số nhỏ nhất chưa dùng. Người dùng SHALL đổi tên và xóa được file scratch. Xóa file SHALL cần xác nhận, và SHALL NOT xóa được file scratch cuối cùng của Log Space.
-
-#### Scenario: Thêm file scratch
-- **WHEN** Scratch Log Space có `untitled.log` và người dùng chọn "New scratch file"
-- **THEN** `untitled-2.log` rỗng được thêm vào
-
-#### Scenario: Không xóa file cuối
-- **WHEN** Scratch Log Space chỉ còn một file
-- **THEN** mục Delete của file đó bị tắt
-
 ### Requirement: Xóa Log Space
-Hệ thống SHALL xóa Log Space sau khi người dùng xác nhận. Xóa Scratch Log Space SHALL xóa các file scratch của nó. Xóa Static Log Space hay Live Log Space SHALL NOT đụng tới file trên đĩa.
+Hệ thống SHALL xóa Log Space sau khi người dùng xác nhận. Xóa Log Space SHALL NOT đụng tới file trên đĩa hay trên server.
 
 #### Scenario: Xóa Static
 - **WHEN** người dùng xác nhận xóa Static Log Space "Payment"
 - **THEN** "Payment" và các tab của nó biến mất, file log trên đĩa vẫn còn
 
 ### Requirement: Thứ tự file trong Log Space
-Hệ thống SHALL sắp file trong mỗi Log Space theo thứ tự thêm vào (mặc định) hoặc theo tên, chọn qua "Sort files by" trong menu chuột phải. Thứ tự này SHALL được dùng cho sidebar, File Section, và khi hai dòng trùng timestamp.
+Hệ thống SHALL sắp file trong mỗi Log Space theo thứ tự thêm vào (mặc định) hoặc theo tên, chọn qua "Sort files by" trong menu chuột phải. Thứ tự này SHALL được dùng cho sidebar và khi hai dòng trùng timestamp.
 
 #### Scenario: Đổi sang theo tên
 - **WHEN** Log Space thêm `worker.log` trước rồi `api.log`, và người dùng chọn "Sort files by → Name"
-- **THEN** sidebar và Raw View đều liệt kê `api.log` trước `worker.log`
+- **THEN** sidebar liệt kê `api.log` trước `worker.log`
 
 ### Requirement: Sidebar Log Space
-Hệ thống SHALL hiện mỗi Log Space trên sidebar thành một dòng có chevron để mở danh sách file, cùng biểu tượng phân biệt Static, Live và Scratch. Bấm tên Log Space SHALL mở Log Space; bấm tên file SHALL mở File View của file đó.
+Hệ thống SHALL hiện mỗi Log Space trên sidebar thành một dòng có chevron để mở danh sách file, cùng biểu tượng phân biệt Static và Live. Bấm tên Log Space SHALL mở Log Space; bấm tên file SHALL mở File View của file đó.
 
 #### Scenario: Mở danh sách file
 - **WHEN** người dùng bấm chevron của "Payment"
@@ -231,19 +210,14 @@ Khi không có dialog nào đang mở, thả file hoặc thư mục vào cửa s
 Hệ thống SHALL quy định loại file theo loại Log Space:
 - Static Log Space SHALL chỉ chứa file có sẵn trên đĩa, Archive Entry và Remote Copy.
 - Live Log Space SHALL chỉ chứa file local có sẵn trên đĩa, Remote File, Live Glob và Remote Command; nó SHALL NOT chứa Archive Entry hay Remote Copy.
-- Scratch Log Space SHALL chỉ chứa file scratch.
 
 #### Scenario: Menu của Static
 - **WHEN** người dùng chuột phải lên một Static Log Space
-- **THEN** menu có "Add files…" và không có "New scratch file" hay "Add remote files…"
+- **THEN** menu có "Add files…" và không có "Add remote files…"
 
 #### Scenario: Menu của Live
 - **WHEN** người dùng chuột phải lên một Live Log Space
-- **THEN** menu có "Add files…", "Add remote files…" và "Add remote command…", và không có "New scratch file"
-
-#### Scenario: Menu của Scratch
-- **WHEN** người dùng chuột phải lên một Scratch Log Space
-- **THEN** menu có "New scratch file" và không có "Add files…"
+- **THEN** menu có "Add files…", "Add remote files…" và "Add remote command…"
 
 #### Scenario: Open in full tạo Remote Copy trong Static
 - **WHEN** người dùng chọn "Open in full" trên Remote File `web1:/app/app.log` của một Live Log Space

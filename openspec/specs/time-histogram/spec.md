@@ -4,7 +4,7 @@
 Time Histogram: dải phía trên danh sách dòng của Log Space và File View, đếm Parent Line theo khoảng thời gian và theo level, để thấy lỗi bùng lên hay log im bặt lúc nào. Bấm cột để nhảy tới dòng, kéo chọn để đặt Time Range.
 ## Requirements
 ### Requirement: View đủ điều kiện có Time Histogram
-Hệ thống SHALL hiện Time Histogram, một dải ngang phía trên danh sách dòng, ở mọi view mà các dòng có thời gian theo từng dòng và có ít nhất một dòng có giờ: Log Space và File View. Hệ thống SHALL NOT hiện Time Histogram ở Raw View, ở Focus Pane, ở Focus Window, hoặc ở view không có dòng nào có giờ. Dải SHALL thu gọn được.
+Hệ thống SHALL hiện Time Histogram, một dải ngang phía trên danh sách dòng, ở mọi view mà các dòng có thời gian theo từng dòng và có ít nhất một dòng có giờ: Log Space và File View. Hệ thống SHALL NOT hiện Time Histogram ở Focus Pane, ở Focus Window, hoặc ở view không có dòng nào có giờ. Dải SHALL thu gọn được.
 
 #### Scenario: Log Space có giờ
 - **WHEN** người dùng mở Log Space có `api.log` và `db.log`, cả hai đều có timestamp, và Histogram đang bật
@@ -13,10 +13,6 @@ Hệ thống SHALL hiện Time Histogram, một dải ngang phía trên danh sá
 #### Scenario: File không có timestamp
 - **WHEN** người dùng mở File View của một file không có dòng nào có timestamp
 - **THEN** Time Histogram không hiện, kể cả khi Histogram đang bật
-
-#### Scenario: Raw View
-- **WHEN** người dùng chuyển view sang Raw View
-- **THEN** Time Histogram không hiện
 
 #### Scenario: Focus Pane
 - **WHEN** Focus Pane đang mở dưới một Log Space có giờ, và Histogram đang bật
