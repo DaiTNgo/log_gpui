@@ -33,29 +33,33 @@ fn texts(app: &Headless) -> Vec<String> {
 }
 
 #[test]
-fn opens_a_file_and_shows_rows_raw_then_parsed() {
+fn opens_a_file_in_the_workspace_and_toggles_the_docks() {
     let mut app = app();
     let all = texts(&app);
-    println!("RAW {all:?}");
-    // Shell placeholders and the info line.
-    assert!(all.iter().any(|t| t == "Projects"), "{all:?}");
-    assert!(all.iter().any(|t| t == "log4j_ttcc.log"), "tab title: {all:?}");
-    assert!(all.iter().any(|t| t.starts_with("lines=4 mode=raw")), "{all:?}");
-    // Raw rows: gutter numbers 1..4 and the text of the line (Syntax Color splits it into pieces).
+    println!("WORKSPACE {all:?}");
+    // Left dock (Log Spaces): the Static Log Space and its file; tab and status bar.
+    assert!(all.iter().any(|t| t == "Open Files…"), "{all:?}");
+    assert!(all.iter().filter(|t| *t == "log4j_ttcc.log").count() >= 2, "tree row and tab: {all:?}");
+    assert!(all.iter().any(|t| t == "4 lines"), "{all:?}");
+    assert!(all.iter().any(|t| t == "MESSAGE"), "column header: {all:?}");
+    // Parsed rows: gutter numbers 1..4 and the message cell (Syntax Color splits it into pieces).
     for n in ["1", "2", "3", "4"] {
         assert!(all.iter().any(|t| t == n), "row number {n}: {all:?}");
     }
     let joined = all.join("");
     assert!(joined.contains("card declined"), "{all:?}");
     assert!(joined.contains("starting up"), "{all:?}");
+    // The Focus dock is open by default, the right dock is not.
+    assert!(all.iter().any(|t| t == "Bookmarks"), "{all:?}");
+    assert!(!all.iter().any(|t| t == "INSPECTOR"), "{all:?}");
 
-    app.press("id:parsed").unwrap();
+    app.press("id:dock-filter").unwrap();
+    app.press("id:dock-focus").unwrap();
+    app.press("id:dock-servers").unwrap();
     app.wait(Duration::from_millis(300)).unwrap();
     let all = texts(&app);
-    println!("PARSED {all:?}");
-    assert!(all.iter().any(|t| t.starts_with("lines=4 mode=parsed")), "{all:?}");
-    // This TTCC fixture needs a Log Format to split into cells (Auto-detect leaves the whole
-    // line as the message); the cell split itself is tested in `file::tests`.
-    assert!(all.iter().any(|t| t.ends_with("card declined")), "message cell: {all:?}");
-    assert!(all.iter().any(|t| t == "4"), "row number: {all:?}");
+    println!("DOCKS {all:?}");
+    assert!(all.iter().any(|t| t == "INSPECTOR"), "right dock: {all:?}");
+    assert!(!all.iter().any(|t| t == "Bookmarks"), "Focus dock closed: {all:?}");
+    assert!(all.iter().any(|t| t == "Add Server"), "Servers panel: {all:?}");
 }

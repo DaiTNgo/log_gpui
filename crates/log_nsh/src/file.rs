@@ -24,6 +24,8 @@ pub struct ParsedRow {
     pub time: String,
     pub level: String,
     pub level_color: u32,
+    /// The gutter tick of an Error / Warn row (`0xRRGGBB`), none for the others.
+    pub marker: Option<u32>,
     pub tag: String,
     pub message: String,
 }
@@ -33,29 +35,39 @@ pub struct LogFile {
     index: FileIndex,
 }
 
-pub const DEFAULT_COLOR: u32 = 0xD4D4D4;
+/// Text on the light workspace (the "Paper" palette of the redesign canvas).
+pub const DEFAULT_COLOR: u32 = 0x1F2430;
 
 /// Temporary palette: task 4.3 maps the app's theme and Syntax Color colors.
 pub fn level_color(level: LogLevel) -> u32 {
     match level {
-        LogLevel::Fatal | LogLevel::Error => 0xF14C4C,
-        LogLevel::Warn => 0xE5C07B,
-        LogLevel::Info => 0x61AFEF,
-        _ => 0x98C379,
+        LogLevel::Fatal | LogLevel::Error => 0xC2362F,
+        LogLevel::Warn => 0xA35C00,
+        LogLevel::Info => 0x1D5BD6,
+        _ => 0x6E7787,
+    }
+}
+
+/// The gutter tick of a row: red for Error / Fatal, orange for Warn.
+pub fn level_marker(level: LogLevel) -> Option<u32> {
+    match level {
+        LogLevel::Fatal | LogLevel::Error => Some(0xC2362F),
+        LogLevel::Warn => Some(0xD98A1E),
+        _ => None,
     }
 }
 
 fn token_color(kind: TokenKind) -> u32 {
     match kind {
-        TokenKind::Timestamp => 0x808080,
+        TokenKind::Timestamp => 0x5B6474,
         TokenKind::Level(l) => level_color(l),
-        TokenKind::StackTrace => 0x9A8A8A,
-        TokenKind::CausedBy => 0xF14C4C,
-        TokenKind::Module => 0x56B6C2,
-        TokenKind::Number => 0xD19A66,
-        TokenKind::String => 0x98C379,
-        TokenKind::Identifier => 0xC678DD,
-        TokenKind::Key => 0xE06C75,
+        TokenKind::StackTrace => 0x6E7787,
+        TokenKind::CausedBy => 0xC2362F,
+        TokenKind::Module => 0x1D4FB0,
+        TokenKind::Number => 0x9A5B00,
+        TokenKind::String => 0x1F7A4D,
+        TokenKind::Identifier => 0x7A3EB1,
+        TokenKind::Key => 0xB4235A,
     }
 }
 
@@ -101,6 +113,7 @@ impl LogFile {
                 time: e.time_str().to_string(),
                 level: e.level_text().to_string(),
                 level_color: level_color(e.level),
+                marker: level_marker(e.level),
                 tag: e.tag().to_string(),
                 message: e.payload().to_string(),
             })
