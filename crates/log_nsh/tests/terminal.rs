@@ -1,5 +1,6 @@
 //! The Terminal of a log tab (headless, `nsh-testing`) over a `FakeRemote`:
-//! ⌃` opens it, `/` lists the commands kept by the letters typed, /help,
+//! a static file has none; on a Live Log Space ⌃` opens it as a tab of the
+//! Bottom View, `/` lists the commands kept by the letters typed, /help,
 //! /clear, a project command from `.logviewer/commands.toml`, `!echo` on the
 //! chosen Device, the count of new lines, and a command's shortcut. Its own
 //! test binary: the config folder, the fake and the open path are per
@@ -102,18 +103,18 @@ fn seed(cfg: &Path) {
 fn terminal_commands_shell_and_shortcuts() {
     let root = std::env::temp_dir().join(format!("log_nsh_terminal_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    let proj = root.join("shop");
-    std::fs::create_dir_all(proj.join("logs")).unwrap();
-    std::fs::create_dir_all(proj.join(".logviewer")).unwrap();
-    std::fs::write(proj.join(".logviewer/commands.toml"), PROJECT).unwrap();
-    let log = proj.join("logs/api.log");
+    std::fs::create_dir_all(&root).unwrap();
+    let log = root.join("api.log");
     std::fs::write(&log, LOG).unwrap();
     let cfg = root.join("cfg");
     // SAFETY: set before the engine starts, in this test binary's only test.
     unsafe { std::env::set_var("LOG_NSH_CONFIG_DIR", &cfg) };
     seed(&cfg);
-    std::fs::write(cfg.join("commands.toml"), MINE).unwrap();
+    // A Live Log Space's files are on the Device, so no project folder is found
+    // next to them: the commands (and `launch`) come from the user's file.
+    std::fs::write(cfg.join("commands.toml"), format!("{PROJECT}\n{MINE}")).unwrap();
     let fake = FakeRemote::new();
+    fake.put("/var/log/api/api.log", LOG);
     device::set_remote(fake.clone() as Arc<dyn device::Remote>);
 
     log_nsh::set_open_path(Some(log.clone()));
@@ -125,13 +126,28 @@ fn terminal_commands_shell_and_shortcuts() {
     settle(&mut app, 1500);
     assert!(has(&app, "2 lines"), "{:?}", texts(&app));
 
-    // ⌃` opens it, saying where ! runs.
+    // A static file has no Terminal.
+    app.press_key("ctrl+`").unwrap();
+    settle(&mut app, 150);
+    assert!(!shows(&app, "id:terminal") && has(&app, "The Terminal is there on a Live Log Space only"), "{:?}", texts(&app));
+
+    // Follow api.log on prod-2: a Live Log Space.
+    app.press_key("mod+o").unwrap();
+    settle(&mut app, 150);
+    app.clear("id:pk-input").unwrap();
+    app.type_text("id:pk-input", "prod-2:/var/log/api/api.log").unwrap();
+    settle(&mut app, 250);
+    app.press("id:pk-follow").unwrap();
+    until(&mut app, "live", |a| has(a, "2 lines") && has(a, "Live"));
+
+    // ⌃` opens it as a tab of the Bottom View, saying where ! runs.
     assert!(!shows(&app, "id:terminal"));
     app.press_key("ctrl+`").unwrap();
     settle(&mut app, 200);
     assert!(shows(&app, "id:terminal"), "⌃`: {:?}", texts(&app));
-    assert!(has(&app, "api.log · ! runs on prod-2 · / for commands"), "{:?}", texts(&app));
-    assert!(shows(&app, "id:term-grip") && shows(&app, "id:term-layout"));
+    assert!(has(&app, "prod-2 · ! runs on prod-2 · / for commands"), "{:?}", texts(&app));
+    // No head and no grip as a tab, and no ×: the group's buttons split it or dock it.
+    assert!(!shows(&app, "id:term-grip") && !shows(&app, "id:term-close") && shows(&app, "id:term-split") && shows(&app, "id:term-dock"));
 
     // `/` lists every command: built in, the project's, the user's.
     typed(&mut app, "/");
@@ -139,7 +155,7 @@ fn terminal_commands_shell_and_shortcuts() {
     for c in ["launch", "bookmark", "server", "clear", "help", "checkout", "smoke", "login"] {
         assert!(shows(&app, &format!("id:term-cmd-{c}")), "/{c} listed: {:?}", texts(&app));
     }
-    assert!(has(&app, "This Project · .logviewer/commands.toml") && has(&app, "Yours · commands.toml"), "{:?}", texts(&app));
+    assert!(has(&app, "Yours · commands.toml"), "{:?}", texts(&app));
     assert!(has(&app, "⌃1") && has(&app, "⌃L"), "shortcuts shown: {:?}", texts(&app));
     // Letters in order: /chk keeps /checkout alone.
     typed(&mut app, "/chk");
@@ -159,7 +175,7 @@ fn terminal_commands_shell_and_shortcuts() {
     // !echo runs on prod-2; its output streams in, then the count of new lines.
     run(&mut app, "!echo hello there");
     until(&mut app, "echo output", |a| has(a, "hello there"));
-    until(&mut app, "the count", |a| texts(a).iter().any(|t| t.starts_with("ran on prod-2 · ") && t.ends_with(" · 0 new lines in api.log")));
+    until(&mut app, "the count", |a| texts(a).iter().any(|t| t.starts_with("ran on prod-2 · ") && t.ends_with(" · 0 new lines in prod-2")));
     assert_eq!(fake.ran.lock().unwrap().last().map(String::as_str), Some("echo hello there"));
     // A Static Log Space never grows: nothing to bookmark.
     run(&mut app, "/bookmark");
@@ -210,8 +226,8 @@ fn terminal_commands_shell_and_shortcuts() {
     run(&mut app, "/server prod-2");
     assert!(has(&app, "! runs on prod-2 now"));
 
-    // The × closes it; ⌃` opens it again with what it said.
-    app.press("id:term-close").unwrap();
+    // ⌘J hides the Bottom View; ⌃` opens it again on the Terminal with what it said.
+    app.press_key("mod+j").unwrap();
     settle(&mut app, 150);
     assert!(!shows(&app, "id:terminal"));
     app.press_key("ctrl+`").unwrap();
@@ -226,8 +242,7 @@ fn terminal_commands_shell_and_shortcuts() {
     for c in ["launch", "clear", "checkout", "smoke", "login"] {
         assert!(shows(&app, &format!("id:set-term-{c}")), "Settings lists /{c}: {:?}", texts(&app));
     }
-    assert!(shows(&app, "id:set-term-open"));
-    std::fs::write(proj.join(".logviewer/commands.toml"), format!("{PROJECT}\n[[command]]\nname = \"deploy\"\nrun = \"./deploy.sh\"\n")).unwrap();
+    std::fs::write(cfg.join("commands.toml"), format!("{PROJECT}\n{MINE}\n[[command]]\nname = \"deploy\"\nrun = \"./deploy.sh\"\n")).unwrap();
     until(&mut app, "/deploy shows in Settings", |a| shows(a, "id:set-term-deploy"));
 
     let _ = std::fs::remove_dir_all(&root);

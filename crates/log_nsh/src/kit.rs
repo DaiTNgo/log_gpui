@@ -46,15 +46,12 @@ pub(crate) mod ic {
     pub const FILTER: &str = "M2 3h12l-4.5 5.5V13l-3-1.5V8.5z";
     pub const HIGHLIGHTS: &str = "M3 13h10 M5 10.5l5.5-7 2 1.5-5.5 7H5z";
     pub const COLUMNS: &str = "M2 3h12v10H2z M6 3v10 M10 3v10";
-    pub const INSPECTOR: &str = "M2 3h12v10H2z M2 9.5h12 M4.5 11.3h5";
-    pub const DOCK: &str = "M2 3h12v10H2z M2 9h12 M9 9v4";
     pub const RIGHT_DOCK: &str = "M2 3h12v10H2z M10 3v10";
     pub const PLUS: &str = "M8 3v10 M3 8h10";
     pub const CLOSE: &str = "M3.5 3.5l9 9 M12.5 3.5l-9 9";
     pub const COPY: &str = "M5.5 5.5h7v8h-7z M3.5 10.5v-8h7";
     pub const GRIP: &str = "M6 4h.01 M10 4h.01 M6 8h.01 M10 8h.01 M6 12h.01 M10 12h.01";
     pub const CHEV_DOWN: &str = "M4 6l4 4 4-4";
-    pub const CHEV_UP: &str = "M4 10l4-4 4 4";
     pub const CHEV_RIGHT: &str = "M6 4l4 4-4 4";
     pub const FOLDER: &str = "M2 4.5h4.2l1.5 1.6H14v6.4H2z";
     pub const MAC: &str = "M2.5 3h11v7.5h-11z M6 13.5h4 M8 10.5v3";

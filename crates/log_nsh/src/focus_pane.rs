@@ -1,6 +1,5 @@
-//! The Focus Pane: collapsed to its tab strip by default. One tab shows at a
-//! time: a Focus Tab, or Bookmarks (`bookmarks`); a click on another tab
-//! switches, a click on the one shown (or ⌄) collapses the pane.
+//! Focus Tabs, a group of the Bottom View (`bottom`, which lays out its tabs
+//! and where each part sits).
 //!
 //! A Focus Tab lists the lines that pass both Search (the view bar's field)
 //! and Filter (the right dock), worked out off the UI thread; a stack trace
@@ -26,7 +25,7 @@ use crate::marks::{Bookmark, FpTab};
 use crate::search::{Compiled, hit_bg};
 use crate::state::*;
 use log_core::filter::FilterPass;
-use log_core::focus::{FocusPaneNotice, FocusTab};
+use log_core::focus::FocusPaneNotice;
 use log_core::rows::Rows;
 use nsh_core::element::ElementRef;
 use nsh_core::element::desktop::{MenuItem, popup_menu_at};
@@ -59,13 +58,6 @@ pub struct FTab {
 impl FTab {
     fn new(number: u32, pen: bool) -> Self {
         FTab { number, query: String::new(), regex: false, find: String::new(), find_regex: false, find_filter: false, pen }
-    }
-
-    /// "1 payment": the number and the start of its Search (log_core's label).
-    pub fn label(&self) -> String {
-        let mut t = FocusTab::new(self.number);
-        t.search.query = self.query.clone();
-        t.label()
     }
 }
 
@@ -322,7 +314,7 @@ pub fn install(w: Ws) {
             return;
         }
         let Some(n) = sel else { return };
-        if !untracked(|| w.focus_open.get() && w.marks.tab.get() == FpTab::Focus) {
+        if !untracked(|| crate::bottom::in_sight(w, FpTab::Focus)) {
             return;
         }
         let at = untracked(|| fp.shown.with(|v| v.partition_point(|&r| r <= n).checked_sub(1)));
@@ -338,14 +330,11 @@ pub fn install(w: Ws) {
 fn commands(w: Ws) {
     use crate::palette_ui::Command;
     use log_core::keymap::Command as K;
-    let c = |id, title, key, keymap: Option<K>, on: Option<fn(Ws) -> bool>, run: fn(Ws)| Command { id, group: "Focus Pane", title, key, keymap, log_only: true, on, run };
+    let c = |id, title, key, keymap: Option<K>, on: Option<fn(Ws) -> bool>, run: fn(Ws)| Command { id, group: "Bottom View", title, key, keymap, log_only: true, on, run };
     for cmd in [
         c("focus_pane.new_tab", "New Focus Tab", "mod+shift+f", None, None, new_tab),
-        c("focus_pane.toggle", "Show / Hide", "", Some(K::ToggleFocusPane), Some(|w| w.focus_open.get()), |w| w.focus_open.set(!w.focus_open.get())),
-        c("focus_pane.bookmarks", "Bookmarks", "", None, None, |w| {
-            w.marks.tab.set(FpTab::Bookmarks);
-            w.focus_open.set(true);
-        }),
+        c("focus_pane.toggle", "Show / Hide", "", Some(K::ToggleFocusPane), Some(|w| w.focus_open.get()), crate::bottom::toggle),
+        c("focus_pane.bookmarks", "Bookmarks", "mod+shift+b", None, None, |w| crate::bottom::open_on(w, FpTab::Bookmarks)),
         c("focus_pane.toggle_find_filter", "Find Filter", "", Some(K::ToggleFindFilter), Some(|w| w.fp.find_filter.get()), |w| w.fp.find_filter.set(!w.fp.find_filter.get())),
         c("focus_pane.toggle_search_highlight", "Search Highlight", "", Some(K::ToggleSearchHighlight), Some(|w| w.fp.pen.get()), |w| w.fp.pen.set(!w.fp.pen.get())),
         c("focus_pane.copy_lines", "Copy All Lines", "", Some(K::CopyFocusLines), None, copy_lines),
@@ -448,7 +437,7 @@ pub fn close_tab(w: Ws, i: usize) {
 
 /// The menu of a right click on Focus Tab `i`: what it picks acts on that tab.
 /// (Opening the tab first would draw the tabs anew and drop the menu.)
-fn tab_menu(w: Ws, i: usize, at: Point<Points>) {
+pub(crate) fn tab_menu(w: Ws, i: usize, at: Point<Points>) {
     let one = w.fp.tabs.with_untracked(|v| v.len() <= 1);
     let open = move || {
         if w.fp.active.get_untracked() != i || !w.focus_open.get_untracked() || w.marks.tab.get_untracked() != FpTab::Focus {
@@ -466,12 +455,22 @@ fn tab_menu(w: Ws, i: usize, at: Point<Points>) {
             }
         }),
         MenuItem::separator(),
+    ];
+    // Split right, Float, Open in new window: this tab becomes the Focus part there.
+    let mut items = items;
+    items.extend(crate::bottom::place_items(w, FpTab::Focus, move || {
+        if w.fp.active.get_untracked() != i {
+            open_tab(w, i);
+        }
+    }));
+    items.extend([
+        MenuItem::separator(),
         MenuItem::new("Duplicate tab").on_select(move || {
             open();
             duplicate_tab(w);
         }),
         MenuItem::new("Close tab").disabled(one).on_select(move || close_tab(w, i)),
-    ];
+    ]);
     let _ = popup_menu_at(items, at);
 }
 
@@ -518,10 +517,11 @@ pub fn bookmark_all(w: Ws) {
         return w.say("This Focus Tab lists no line".into());
     }
     let note = note(w);
+    let list = w.bottom.list.get_untracked();
     w.change_kept("Bookmarked all lines", |k| {
         let id = k.next_id;
         k.next_id += 1;
-        k.bookmarks.push(Bookmark { id, space, rows, note });
+        k.bookmarks.push(Bookmark { id, space, rows, note, list });
         k.last = Some(id);
     });
 }
@@ -554,7 +554,7 @@ pub fn export_lines(w: Ws) {
 }
 
 /// ⋯ of a Focus Tab: Export lines…, Open in new tab.
-fn more_menu(w: Ws, at: Point<Points>) {
+pub(crate) fn more_menu(w: Ws, at: Point<Points>) {
     let items = vec![
         MenuItem::new("Export lines…").on_select(move || export_lines(w)),
         // A second tab of one Log Space, with this Search as its Filter, is not there yet.
@@ -826,7 +826,7 @@ fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, cont: bool, raw: &str, cols: C
 }
 
 /// The open Focus Tab: the Find bar, the column headers and its lines.
-fn focus_tab(w: Ws) -> View {
+pub(crate) fn focus_tab(w: Ws) -> View {
     let Ws { fp, file, cols, search, fh, .. } = w;
     let row_h = w.set.prefs.with_untracked(|p| p.row_h());
     let syntax = w.set.prefs.with_untracked(|p| p.switch("syntaxColor"));
@@ -963,158 +963,4 @@ fn focus_tab(w: Ws) -> View {
                     .test_id("fp-notice"),
             )
         }))
-}
-
-pub fn focus_pane(w: Ws) -> View {
-    let Ws { focus_open, marks, fp, .. } = w;
-    let tab = marks.tab;
-    let shows = move |t: FpTab| focus_open.get() && tab.get() == t;
-    let more = move |id: &'static str, label: &'static str, press: fn(Ws, Point<Points>)| {
-        view()
-            .w(px(24.0))
-            .h(px(24.0))
-            .rounded(px(5.0))
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(pal::HOVER)))
-            .label(label)
-            .test_id(id)
-            .on_press(move |e: &PressEvent| press(w, e.page_position))
-            .child(ui("⋯").text_size(px(14.0)).text_color(rgb(pal::MUTED)))
-    };
-    view()
-        .flex_none()
-        .h(move || px(if focus_open.get() { 300.0 } else { 33.0 }))
-        .bg(rgb(pal::BG))
-        .border_t(px(1.0))
-        .border_color(rgb(pal::LINE))
-        .test_id("focus")
-        .child(
-            view()
-                .h(px(32.0))
-                .flex_none()
-                .flex_row()
-                .items_stretch()
-                .bg(rgb(pal::CHROME))
-                .border_b(px(1.0))
-                .border_color(rgb(pal::LINE))
-                // The Focus Tabs: a press opens one, or collapses the pane when it shows already.
-                .child(dynamic(move || {
-                    let tabs = fp.tabs.get();
-                    let active = fp.active.get();
-                    let mut strip = view().flex_row().items_stretch();
-                    for (i, t) in tabs.iter().enumerate() {
-                        let open = move || shows(FpTab::Focus) && fp.active.get() == i;
-                        let label = if i == active {
-                            let number = t.number;
-                            mono(move || SharedString::from(FTab { number, query: w.query.get(), ..FTab::new(number, true) }.label()))
-                        } else {
-                            mono(t.label())
-                        };
-                        strip = strip.child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(7.0))
-                                .px(px(12.0))
-                                .max_w(px(200.0))
-                                .cursor_pointer()
-                                .bg(move || rgb(if open() { pal::BG } else { pal::CHROME }))
-                                .border_r(px(1.0))
-                                .border_color(rgb(pal::LINE))
-                                .label("Focus Tab: the lines passing Filter and its Search")
-                                .test_id(&format!("focus-tab-{}", t.number))
-                                .on_press(move || {
-                                    if open() {
-                                        focus_open.set(false);
-                                    } else {
-                                        open_tab(w, i);
-                                    }
-                                })
-                                .on_context_menu(move |e: &ContextMenuEvent| tab_menu(w, i, e.page_position))
-                                .child(icon(ic::SEARCH, 13.0).text_color(rgb(pal::MUTED)))
-                                .child(label.truncate().text_size(px(12.5)).text_color(rgb(pal::FG2))),
-                        );
-                    }
-                    strip
-                }))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(7.0))
-                        .px(px(12.0))
-                        .cursor_pointer()
-                        .bg(move || rgb(if shows(FpTab::Bookmarks) { pal::BG } else { pal::CHROME }))
-                        .border_r(px(1.0))
-                        .border_color(rgb(pal::LINE))
-                        .label("Bookmarks: lines kept by hand, with a note")
-                        .test_id("fp-bookmarks")
-                        .on_press(move || {
-                            if shows(FpTab::Bookmarks) {
-                                focus_open.set(false);
-                            } else {
-                                tab.set(FpTab::Bookmarks);
-                                focus_open.set(true);
-                            }
-                        })
-                        .child(view().w(px(3.0)).h(px(12.0)).rounded(px(1.0)).bg(rgb(0x6F95E6)))
-                        .child(ui("Bookmarks").text_size(px(12.5)).text_color(rgb(pal::FG2))),
-                )
-                .child(view().justify_center().ml(px(4.0)).child(icon_btn(ic::PLUS, "New Focus Tab ⌘⇧F", "new-focus-tab", || false, move || new_tab(w))))
-                .child(spacer())
-                // The lines of the open Focus Tab: Copy, and ⋯ with Export lines… and Open in new tab.
-                .child(when(move || shows(FpTab::Focus), move || {
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(2.0))
-                        .mr(px(4.0))
-                        .child(icon_btn(ic::COPY, "Copy the lines of this Focus Tab", "fp-copy", || false, move || copy_lines(w)))
-                        .child(more("fp-more", "More actions on these lines", more_menu))
-                        .child(vsep())
-                }))
-                // The lines of Bookmarks: Copy, and ⋯ with Copy as Markdown and Export…; only on this tab.
-                .child(when(move || shows(FpTab::Bookmarks) && !w.bookmarks().is_empty(), move || {
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(2.0))
-                        .mr(px(4.0))
-                        .child(icon_btn(ic::COPY, "Copy the bookmarked lines  ⇧⌘C", "bm-copy", || false, move || w.copy_bookmarked()))
-                        .child(more("bm-more", "More actions on these lines", |w, at| w.bookmarks_menu(at)))
-                        .child(vsep())
-                }))
-                .child(
-                    view().justify_center().mr(px(6.0)).child(
-                        view()
-                            .w(px(24.0))
-                            .h(px(24.0))
-                            .rounded(px(5.0))
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(pal::HOVER)))
-                            .test_id("toggle-focus")
-                            .on_press(move || focus_open.set(!focus_open.get()))
-                            .child(dynamic(move || icon(if focus_open.get() { ic::CHEV_DOWN } else { ic::CHEV_UP }, 10.0).text_color(rgb(pal::MUTED)))),
-                    ),
-                ),
-        )
-        .child(when(move || shows(FpTab::Bookmarks), move || crate::bookmarks::bookmarks_tab(w)))
-        .child(when(move || shows(FpTab::Focus), move || focus_tab(w)))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_tab_is_labelled_by_its_number_and_search() {
-        let mut t = FTab::new(3, true);
-        assert_eq!(t.label(), "3");
-        t.query = "payment && timeout".into();
-        assert_eq!(t.label(), "3 payment && tim…");
-    }
 }

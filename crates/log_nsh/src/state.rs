@@ -207,6 +207,8 @@ pub struct Ws {
     pub term: crate::terminal::Term,
     /// Live Log Spaces: what they show, Follow, the picker on a Device.
     pub live: crate::live::Live,
+    /// The Bottom View: where each part sits, its sizes, the Bookmarks lists.
+    pub bottom: crate::bottom::Bottom,
 }
 
 impl Ws {
@@ -260,6 +262,7 @@ impl Ws {
             fp: crate::focus_pane::Fp::new(),
             term: crate::terminal::Term::new(),
             live: crate::live::Live::new(),
+            bottom: crate::bottom::Bottom::new(),
         }
     }
 

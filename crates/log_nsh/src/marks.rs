@@ -37,6 +37,8 @@ pub struct Bookmark {
     /// Rows of the space's view, sorted, no repeats.
     pub rows: Vec<usize>,
     pub note: String,
+    /// The Bookmarks list of the Bottom View it is in (the first is 1).
+    pub list: u32,
 }
 
 /// The Markers of one row of one space.
@@ -72,11 +74,14 @@ pub struct TextSel {
     pub text: String,
 }
 
-/// Which tab the Focus Pane shows.
+/// Which tab the Focus Pane (the Bottom View) shows: the Terminal and the
+/// Inspector are tabs there too while `panels` puts them in a tab.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FpTab {
     Focus,
     Bookmarks,
+    Terminal,
+    Inspector,
 }
 
 #[derive(Clone, Copy)]
@@ -154,7 +159,8 @@ impl Ws {
     /// The Bookmarks of the shown space, in their order.
     pub fn bookmarks(self) -> Vec<Bookmark> {
         let Some(id) = self.space_id() else { return Vec::new() };
-        self.marks.kept.with(|k| k.bookmarks.iter().filter(|b| b.space == id).cloned().collect())
+        let list = self.bottom.list.get();
+        self.marks.kept.with(|k| k.bookmarks.iter().filter(|b| b.space == id && b.list == list).cloned().collect())
     }
 
     /// Whether row `n` of the shown space is in a Bookmark.
@@ -256,11 +262,12 @@ impl Ws {
             None => {
                 // Lines selected in a Focus Tab get its Search and Filter as their note.
                 let note = crate::focus_pane::note_for(self, &rows);
+                let list = self.bottom.list.get_untracked();
                 self.change_kept("Bookmarked", |k| {
                     for run in runs(&rows) {
                         let id = k.next_id;
                         k.next_id += 1;
-                        k.bookmarks.push(Bookmark { id, space, rows: run, note: note.clone() });
+                        k.bookmarks.push(Bookmark { id, space, rows: run, note: note.clone(), list });
                         k.last = Some(id);
                     }
                 });

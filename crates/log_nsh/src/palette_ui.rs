@@ -20,6 +20,7 @@
 
 use crate::file::ERROR_MARK;
 use crate::kit::*;
+use crate::marks::FpTab;
 use crate::picker::config_dir;
 use crate::state::*;
 use log_core::keymap::{self, Keymap};
@@ -181,7 +182,7 @@ pub fn builtin() -> Vec<Command> {
         }),
         c("navigate.next_error", "Navigate", "Next Error", "", Some(K::GoNextError), true, None, |w| jump_error(w, true)),
         c("navigate.prev_error", "Navigate", "Previous Error", "", Some(K::GoPrevError), true, None, |w| jump_error(w, false)),
-        c("inspector.toggle", "Inspector", "Show / Hide", "", Some(K::ToggleInspector), true, Some(|w| w.inspector.get()), |w| w.inspector.set(!w.inspector.get())),
+        c("inspector.toggle", "Inspector", "Show / Hide", "", Some(K::ToggleInspector), true, Some(|w| crate::bottom::in_sight(w, FpTab::Inspector)), |w| crate::bottom::open_on(w, FpTab::Inspector)),
         c("command_palette.toggle", "Workspace", "Command Palette", "", Some(K::CommandPalette), false, None, toggle),
     ]
 }

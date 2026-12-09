@@ -82,8 +82,8 @@ fn opens_filters_runs_remembers_and_closes() {
     settle(&mut app, 150);
     assert!(!shows(&app, "id:palette"), "closed: {:?}", texts(&app));
 
-    // The title bar's ⌘K opens it too; Enter runs the first match: the Inspector hides.
-    assert!(shows(&app, "id:inspector"));
+    // The title bar's ⌘K opens it too; Enter runs the first match: the Bottom View opens on the Inspector.
+    assert!(!shows(&app, "id:inspector"));
     app.press("id:palette-button").unwrap();
     settle(&mut app, 200);
     assert_eq!(app.screen().input_text("id:pal-input"), Ok(Some("")), "the field starts empty");
@@ -91,7 +91,7 @@ fn opens_filters_runs_remembers_and_closes() {
     app.submit("id:pal-input").unwrap();
     settle(&mut app, 200);
     assert!(!shows(&app, "id:palette"), "running closes it");
-    assert!(!shows(&app, "id:inspector"), "the Inspector hid");
+    assert!(shows(&app, "id:inspector"), "the Inspector shows");
 
     // Next Error from a row: line 2 is selected.
     app.press_key("mod+k").unwrap();
@@ -111,7 +111,10 @@ fn opens_filters_runs_remembers_and_closes() {
     let kept = std::fs::read_to_string(root.join("cfg/palette_recent")).unwrap();
     assert_eq!(kept.lines().collect::<Vec<_>>(), vec!["navigate.next_error", "inspector.toggle"]);
 
-    // The shortcuts the tooltips promise: ⌘I shows the Inspector again, ⌘⌥2 the Columns panel.
+    // The shortcuts the tooltips promise: ⌘J hides the Bottom View, ⌘I shows it on the Inspector, ⌘⌥2 the Columns panel.
+    app.press_key("mod+j").unwrap();
+    settle(&mut app, 150);
+    assert!(!shows(&app, "id:inspector"), "⌘J");
     app.press_key("mod+i").unwrap();
     settle(&mut app, 150);
     assert!(shows(&app, "id:inspector"), "⌘I");

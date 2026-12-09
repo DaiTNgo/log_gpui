@@ -53,22 +53,22 @@ fn opens_a_file_in_the_workspace_and_toggles_the_docks() {
     let joined = all.join("");
     assert!(joined.contains("card declined"), "{all:?}");
     assert!(joined.contains("starting up"), "{all:?}");
-    // Inspector below the view and the Filter panel are open by default; the Focus Pane is collapsed.
-    assert!(all.iter().any(|t| t == "Inspector"), "{all:?}");
+    // The Filter panel is open by default; the Bottom View (Focus Tabs, Bookmarks, Inspector) is hidden.
     assert!(all.iter().any(|t| t == "No conditions — every line shows"), "{all:?}");
-    assert_eq!(app.screen().count("id:focus-tab-1").unwrap(), 1, "Focus Tab 1: {all:?}");
+    assert!(!all.iter().any(|t| t == "Inspector"), "{all:?}");
+    assert_eq!(app.screen().count("id:focus-tab-1").unwrap(), 0, "no Focus Tab yet: {all:?}");
 
-    // Columns: switch MODULE off; Devices panel; hide the Inspector.
+    // Columns: switch MODULE off; Devices panel; show the Bottom View.
     app.press("id:panel-columns").unwrap();
     app.wait(Duration::from_millis(200)).unwrap();
     app.press("id:col-module").unwrap();
     app.press("id:dock-devices").unwrap();
-    app.press("id:dock-inspector").unwrap();
+    app.press("id:bottom-view").unwrap();
     app.wait(Duration::from_millis(300)).unwrap();
     let all = texts(&app);
     println!("DOCKS {all:?}");
     assert!(all.iter().any(|t| t == "3 shown"), "Columns: {all:?}");
-    assert!(!all.iter().any(|t| t == "Inspector"), "Inspector hidden: {all:?}");
+    assert!(all.iter().any(|t| t == "Inspector") && app.screen().count("id:focus-tab-1").unwrap() == 1, "the Bottom View shows: {all:?}");
     assert!(all.iter().any(|t| t == "Add Device"), "Devices panel: {all:?}");
 
     // Right dock: pressing the footer button of the panel that shows keeps it;

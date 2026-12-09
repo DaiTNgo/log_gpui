@@ -32,7 +32,7 @@ fn docks_bar(w: Ws) -> View {
 }
 
 fn log_status_bar(w: Ws) -> View {
-        let Ws { file, stats, selected, left, side, inspector, toast_undo, toast, .. } = w;
+        let Ws { file, stats, selected, left, side, focus_open, toast_undo, toast, .. } = w;
     let undo = move || w.undo();
     let line_count = move || w.line_count();
     let dock = |p: LeftPanel, path: &'static str, label: &'static str, id: &'static str| {
@@ -139,7 +139,10 @@ fn log_status_bar(w: Ws) -> View {
                 .child(ui(move || SharedString::from(crate::log_format_ui::space_format(w).unwrap_or_else(|| "Auto-detect".to_string()))).text_size(px(12.0)).text_color(rgb(pal::FG2))),
         )
         .child(vsep())
-        .child(icon_btn(ic::INSPECTOR, "Inspector ⌘I", "dock-inspector", move || inspector.get(), move || inspector.set(!inspector.get())))
+        // The Bottom View (⌘J), highlighted while it shows.
+        .child(icon_btn(BOTTOM_VIEW, "Bottom View  ⌘J — Focus, Bookmarks, Terminal, Inspector", "bottom-view", move || focus_open.get(), move || crate::bottom::toggle(w)))
         // Only while the right dock is hidden: when it shows, its footer's hide button sits in this corner.
         .child(when(move || !side.get(), move || icon_btn(ic::RIGHT_DOCK, "Show the right dock: Filter, Highlights, Columns  ⌘⌥B", "dock-right", || false, move || side.set(true))))
 }
+
+const BOTTOM_VIEW: &str = "M2 3h12v10H2z M2 9.5h12";
