@@ -64,9 +64,9 @@ pub(crate) fn cell(w: f32) -> View {
     view().w(px(w)).h_full().flex_none().justify_center().px(px(8.0)).overflow_hidden()
 }
 
-pub(crate) fn parsed_row(n: usize, r: &ParsedRow, selected: bool, cols: Cols, merged: bool) -> View {
+pub(crate) fn parsed_row(n: usize, r: &ParsedRow, selected: bool, cols: Cols, merged: bool, look: Look) -> View {
     let mut row = view()
-        .h(px(ROW_H))
+        .h(px(look.row_h))
         .flex_row()
         .items_center()
         .bg(rgb(if selected { pal::SELECTED } else { pal::BG }))
@@ -89,9 +89,16 @@ pub(crate) fn parsed_row(n: usize, r: &ParsedRow, selected: bool, cols: Cols, me
         row = row.child(cell(COL_MODULE).child(mono(r.tag.clone()).truncate().text_color(rgb(0x1D4FB0))));
     }
     if cols.message {
-        row = row.child(view().flex_1().px(px(8.0)).overflow_hidden().child(colored(&r.message, 12.0)));
+        row = row.child(view().flex_1().px(px(8.0)).overflow_hidden().child(if look.syntax { colored(&r.message, 12.0) } else { mono(r.message.clone()).text_color(rgb(pal::FG)) }));
     }
     row
+}
+
+/// How rows are drawn, from Settings: Density's row height and Syntax Color.
+#[derive(Clone, Copy)]
+pub(crate) struct Look {
+    pub row_h: f32,
+    pub syntax: bool,
 }
 
 /// The column headers above the grid.
@@ -142,21 +149,23 @@ pub fn grid(w: Ws) -> impl IntoElement {
     let Ws { file, selected, cols, list, .. } = w;
     let line_count = move || w.line_count();
     let cache = Arc::new(Mutex::new(Cache::default()));
+    let look = w.set.prefs.with_untracked(|p| Look { row_h: p.row_h(), syntax: p.switch("syntaxColor") });
+    let row_h = look.row_h;
     virtual_list(line_count, move |at| {
         let cache = cache.clone();
-        view().h(px(ROW_H)).on_press(move || selected.set(Some(at.index()))).child(dynamic(move || {
+        view().h(px(row_h)).on_press(move || selected.set(Some(at.index()))).child(dynamic(move || {
             let n = at.index();
-            let Some(sp) = file.get() else { return view().h(px(ROW_H)) };
+            let Some(sp) = file.get() else { return view().h(px(row_h)) };
             let sel = selected.get() == Some(n);
             let c = cols.get();
             let m = sp.space.is_merged();
             with_row(&cache, &sp, n, |cache, i| match cache.rows.get(i) {
-                Some(r) => parsed_row(n, r, sel, c, m),
-                None => view().h(px(ROW_H)),
+                Some(r) => parsed_row(n, r, sel, c, m, look),
+                None => view().h(px(row_h)),
             })
         }))
     })
-    .estimated_item_size(px(ROW_H))
+    .estimated_item_size(px(row_h))
     .size_full()
     .element_ref(&list)
     .test_id("grid")

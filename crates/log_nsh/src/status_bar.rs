@@ -4,7 +4,34 @@ use crate::kit::*;
 use crate::state::*;
 use nsh_core::prelude::*;
 
+/// The status bar of the tab shown: Settings and a Log Format have only the dock icons.
 pub fn status_bar(w: Ws) -> View {
+    let only_docks = computed(move || w.page.with(|p| matches!(p, Some(Page::Settings | Page::LogFormat(_)))));
+    view().flex_none().child(dynamic(move || if only_docks.get() { docks_bar(w) } else { log_status_bar(w) }))
+}
+
+fn docks_bar(w: Ws) -> View {
+    let Ws { left, .. } = w;
+    let dock = |p: LeftPanel, path: &'static str, label: &'static str, id: &'static str| {
+        icon_btn(path, label, id, move || left.get() == Some(p), move || left.set(if left.get() == Some(p) { None } else { Some(p) }))
+    };
+    view()
+        .h(px(28.0))
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .px(px(8.0))
+        .bg(rgb(pal::CHROME))
+        .border_t(px(1.0))
+        .border_color(rgb(pal::LINE))
+        .test_id("statusbar")
+        .child(dock(LeftPanel::Spaces, ic::SPACES, "Log Spaces", "dock-spaces"))
+        .child(dock(LeftPanel::Devices, ic::DEVICES, "Devices", "dock-devices"))
+        .child(dock(LeftPanel::Contents, ic::CONTENTS, "Contents", "dock-contents"))
+}
+
+fn log_status_bar(w: Ws) -> View {
     let Ws { file, stats, selected, left, side, inspector, gt_prev, toast, .. } = w;
     let undo = move || w.undo();
     let line_count = move || w.line_count();
@@ -88,7 +115,20 @@ pub fn status_bar(w: Ws) -> View {
             .text_color(rgb(pal::MUTED))
             .test_id("info"),
         )
-        .child(view().ml(px(12.0)).px(px(8.0)).py(px(2.0)).rounded(px(4.0)).hover(|s| s.bg(rgb(pal::HOVER))).child(ui("Auto-detect").text_size(px(12.0)).text_color(rgb(pal::FG2))))
+        // The Log Format of the shown space, like a language picker: opens its editor.
+        .child(
+            view()
+                .ml(px(12.0))
+                .px(px(8.0))
+                .py(px(2.0))
+                .rounded(px(4.0))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .label("Log Format of this file")
+                .test_id("log-format")
+                .on_press(move || crate::log_format_ui::open_space_format(w))
+                .child(ui(move || SharedString::from(crate::log_format_ui::space_format(w).unwrap_or_else(|| "Auto-detect".to_string()))).text_size(px(12.0)).text_color(rgb(pal::FG2))),
+        )
         .child(vsep())
         .child(icon_btn(ic::INSPECTOR, "Inspector ⌘I", "dock-inspector", move || inspector.get(), move || inspector.set(!inspector.get())))
         // Only while the right dock is hidden: when it shows, its footer's hide button sits in this corner.

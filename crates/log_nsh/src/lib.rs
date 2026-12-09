@@ -34,7 +34,9 @@
 //! `space` and `picker` are the non-UI parts (reading, merging, listing).
 
 pub mod file;
+pub mod formats;
 pub mod picker;
+pub mod prefs;
 pub mod space;
 
 mod focus_pane;
@@ -42,9 +44,11 @@ mod grid;
 mod inspector;
 mod kit;
 mod left_dock;
+mod log_format_ui;
 mod page;
 mod picker_ui;
 mod right_dock;
+mod settings;
 mod state;
 mod status_bar;
 mod tab_bar;
@@ -84,10 +88,13 @@ fn native(registry: &mut Registry) {
 #[component]
 pub fn App() -> impl IntoElement {
     let w = Ws::new();
+    settings::apply_at_start(w);
+    let look = computed(move || w.set.prefs.with(|p| (p.row_h().to_bits(), p.switch("syntaxColor"))));
 
     // ⌃G puts the caret in the Go to time field.
     on_key("ctrl+g", move |_| w.gt_field.focus());
     on_key("mod+o", move |_| w.open_picker());
+    on_key("mod+,", move |_| w.show_page(state::Page::Settings));
     on_key("escape", move |_| {
         if w.pk_open.get() {
             w.close_picker();
@@ -118,7 +125,11 @@ pub fn App() -> impl IntoElement {
                                     .flex_1()
                                     .min_w(px(0.0))
                                     .child(dynamic(move || grid::column_header(w.cols.get(), w.merged())))
-                                    .child(view().flex_1().min_h(px(0.0)).test_id("gridbox").child(grid::grid(w))),
+                                    .child(view().flex_1().min_h(px(0.0)).test_id("gridbox").child(dynamic(move || {
+                                        // Density and Syntax Color draw the rows anew.
+                                        look.get();
+                                        grid::grid(w)
+                                    }))),
                             )
                             .child(grid::ruler(w)),
                     )

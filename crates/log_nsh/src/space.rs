@@ -58,7 +58,7 @@ impl Space {
         let mut files = Vec::new();
         for f in space.ordered_files() {
             let path = PathBuf::from(f.path.clone().unwrap_or_default());
-            let p = ParsedFile::from_path(&path).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+            let p = crate::formats::parsed(&path).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
             parsed.insert(f.file_id.clone(), p.clone());
             files.push(SpaceFile { name: f.display_name.clone(), path, parsed: p });
         }

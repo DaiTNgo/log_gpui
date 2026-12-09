@@ -1,0 +1,222 @@
+//! Settings and the Log Format editor (headless, `nsh-testing`). The file
+//! opened is named `app.log` with Spring Boot lines, so the built-in Spring
+//! Boot format reads it. The tests share this binary's config folder and
+//! open path, so they run one at a time. Needs the `[patch]` of
+//! `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+
+use nsh_core::element::Root;
+use nsh_core::geometry::{Points, Size};
+use nsh_core::platform::{Environment, Idiom, Os};
+use nsh_core::{AccessibilityState, Checked};
+use nsh_engine::EngineConfig;
+use nsh_testing::Headless;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::Duration;
+
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+const LOG: &str = "2026-12-07 10:05:12.481  INFO 4121 --- [nio-8080-exec-3] c.s.api.CheckoutController : POST /checkout took 182ms\n\
+2026-12-07 10:05:12.733  WARN 4121 --- [pool-2-thread-1] c.s.pay.GatewayClient : retry 1/3 for order 88231\n\
+2026-12-07 10:05:13.002 ERROR 4121 --- [pool-2-thread-1] c.s.pay.GatewayClient : timeout after 5000ms\n";
+
+fn dir() -> PathBuf {
+    std::env::temp_dir().join(format!("log_nsh_settings_{}", std::process::id()))
+}
+
+fn app() -> Headless {
+    let d = dir();
+    std::fs::create_dir_all(d.join("logs")).unwrap();
+    let log = d.join("logs/app.log");
+    std::fs::write(&log, LOG).unwrap();
+    // SAFETY: the tests of this binary run one at a time (ONE_AT_A_TIME) and all set the same values.
+    unsafe { std::env::set_var("LOG_NSH_CONFIG_DIR", d.join("config")) };
+    log_nsh::set_open_path(Some(log));
+    let mut config = EngineConfig::new(Root::of::<log_nsh::App>());
+    config.environment = Environment { os: Os::MacOs, idiom: Idiom::Desktop, ..Environment::default() };
+    config.viewport = Size { width: Points(1400.0), height: Points(900.0) };
+    config.environment.window = config.viewport;
+    let mut app = Headless::start(config).unwrap();
+    app.wait(Duration::from_millis(1500)).unwrap();
+    app
+}
+
+fn texts(app: &Headless) -> Vec<String> {
+    app.screen().texts().into_iter().map(str::to_string).collect()
+}
+
+fn has(app: &Headless, t: &str) -> bool {
+    texts(app).iter().any(|x| x == t)
+}
+
+fn settle(app: &mut Headless, ms: u64) {
+    app.wait(Duration::from_millis(ms)).unwrap();
+}
+
+fn checked(app: &Headless, sel: &str) -> Option<Checked> {
+    let s: AccessibilityState = app.screen().accessibility_state(sel).unwrap();
+    s.checked
+}
+
+fn retype(app: &mut Headless, sel: &str, text: &str) {
+    app.clear(sel).unwrap();
+    app.type_text(sel, text).unwrap();
+    settle(app, 200);
+}
+
+#[test]
+fn the_gear_opens_settings_and_search_finds_across_pages() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let mut app = app();
+    assert!(has(&app, "3 lines"), "{:?}", texts(&app));
+
+    app.press("id:settings").unwrap();
+    settle(&mut app, 300);
+    let all = texts(&app);
+    println!("SETTINGS {all:?}");
+    for t in ["Log view", "Live & remote", "Memory", "Keymap", "Log Formats", "Terminal commands", "Syntax Color", "Density", "Source Column"] {
+        assert!(all.iter().any(|x| x == t), "{t}: {all:?}");
+    }
+    // Settings has only the dock icons in the status bar.
+    assert!(app.press("id:errors").is_err(), "no Log Space status bar on Settings");
+    assert!(app.press("id:dock-devices").is_ok());
+    // The gear again shows the same tab, not a second one.
+    app.press("id:settings").unwrap();
+    settle(&mut app, 200);
+    assert_eq!(app.screen().count("id:tab-page-settings").unwrap(), 1);
+
+    // "window" finds Live Window, named with its page, from Log view.
+    retype(&mut app, "id:settings-search", "window");
+    let all = texts(&app);
+    println!("WINDOW {all:?}");
+    assert!(all.iter().any(|x| x == "Live Window"), "{all:?}");
+    assert!(all.iter().any(|x| x == "Live & remote"), "{all:?}");
+    assert!(!all.iter().any(|x| x == "Syntax Color"), "only matches: {all:?}");
+    assert!(app.screen().input_text("id:set-liveWindow-input").unwrap() == Some("100,000"), "editable right there");
+    retype(&mut app, "id:settings-search", "nothing like this");
+    assert!(texts(&app).iter().any(|x| x.starts_with("No setting matches “nothing like this”")), "{:?}", texts(&app));
+    app.clear("id:settings-search").unwrap();
+
+    // Keymap lists the commands with their shortcuts and source.
+    app.press("id:set-page-keys").unwrap();
+    settle(&mut app, 300);
+    retype(&mut app, "id:keys-search", "settings");
+    let all = texts(&app);
+    println!("KEYMAP {all:?}");
+    assert!(all.iter().any(|x| x == "App: Open Settings"), "{all:?}");
+    assert!(all.iter().any(|x| x == "⌘,"), "{all:?}");
+    assert!(all.iter().any(|x| x == "Default"), "{all:?}");
+
+    // Log Formats lists the built-ins, Spring Boot used by the open space.
+    app.press("id:set-page-formats").unwrap();
+    settle(&mut app, 300);
+    let all = texts(&app);
+    for t in ["Spring Boot", "logcat", "syslog", "nginx access", "JSON lines", "used by app", "built-in"] {
+        assert!(all.iter().any(|x| x == t), "{t}: {all:?}");
+    }
+}
+
+#[test]
+fn a_switch_and_a_number_are_kept_for_the_next_start() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    {
+        let mut app = app();
+        app.press("id:settings").unwrap();
+        settle(&mut app, 300);
+        assert_eq!(checked(&app, "id:set-syntaxColor"), Some(Checked::True));
+        app.press("id:set-syntaxColor").unwrap();
+        settle(&mut app, 200);
+        assert_eq!(checked(&app, "id:set-syntaxColor"), Some(Checked::False));
+        // Source Column off takes effect in the Columns panel at once.
+        app.press("id:set-page-live").unwrap();
+        settle(&mut app, 300);
+        // Not a number: kept out, said in place, the field shows the old value.
+        retype(&mut app, "id:set-loadMore-input", "abc");
+        app.submit("id:set-loadMore-input").unwrap();
+        settle(&mut app, 200);
+        assert!(texts(&app).iter().any(|x| x.starts_with("“abc” is not a whole number")), "{:?}", texts(&app));
+        assert_eq!(app.screen().input_text("id:set-loadMore-input").unwrap(), Some("10,000"));
+        retype(&mut app, "id:set-liveWindow-input", "200000");
+        app.submit("id:set-liveWindow-input").unwrap();
+        settle(&mut app, 200);
+        assert_eq!(app.screen().input_text("id:set-liveWindow-input").unwrap(), Some("200,000"));
+    }
+    let kept = std::fs::read_to_string(dir().join("config/settings.tsv")).unwrap();
+    assert!(kept.contains("syntaxColor\tfalse") && kept.contains("liveWindow\t200000"), "{kept}");
+
+    let mut app = app();
+    app.press("id:settings").unwrap();
+    settle(&mut app, 300);
+    assert_eq!(checked(&app, "id:set-syntaxColor"), Some(Checked::False), "kept across a new app");
+    app.press("id:set-page-live").unwrap();
+    settle(&mut app, 300);
+    assert_eq!(app.screen().input_text("id:set-liveWindow-input").unwrap(), Some("200,000"));
+    // ↺ puts the default back, and it is no longer kept.
+    app.press("id:reset-liveWindow").unwrap();
+    app.press("id:set-page-log").unwrap();
+    settle(&mut app, 300);
+    app.press("id:reset-syntaxColor").unwrap();
+    settle(&mut app, 200);
+    assert_eq!(checked(&app, "id:set-syntaxColor"), Some(Checked::True));
+    let kept = std::fs::read_to_string(dir().join("config/settings.tsv")).unwrap();
+    assert!(kept.is_empty(), "{kept}");
+}
+
+#[test]
+fn a_bad_template_says_why_and_closing_with_changes_asks() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let mut app = app();
+    // The status bar names the format of the space and opens it.
+    assert!(has(&app, "Spring Boot"), "{:?}", texts(&app));
+    app.press("id:log-format").unwrap();
+    settle(&mut app, 400);
+    let all = texts(&app);
+    println!("EDITOR {all:?}");
+    assert!(all.iter().any(|x| x == "Saved · used by 1 open file"), "{all:?}");
+    assert!(all.iter().any(|x| x == "3 of 3 lines match (100%)"), "{all:?}");
+    assert!(all.iter().any(|x| x == "TIMESTAMP (fixed column)") && all.iter().any(|x| x == "New column “thread”"), "{all:?}");
+
+    // A token that does not exist: red, with the reason; the preview keeps the last good one.
+    let good = app.screen().input_text("id:format-template").unwrap().unwrap().to_string();
+    retype(&mut app, "id:format-template", &good.replace("TIMESTAMP", "TIMESTMP"));
+    let all = texts(&app);
+    println!("BAD {all:?}");
+    assert!(all.iter().any(|x| x.starts_with("TIMESTMP is not a Format Token")), "{all:?}");
+    assert!(all.iter().any(|x| x == "Fix the template to save"), "{all:?}");
+    assert!(all.iter().any(|x| x.starts_with("Showing last valid pattern")), "{all:?}");
+
+    // A good change not saved; closing the tab asks. Cancel keeps it open.
+    let changed = good.replace(" : %{GREEDY:message}", " : %{WORD:verb} %{GREEDY:message}");
+    retype(&mut app, "id:format-template", &changed);
+    assert!(has(&app, "Save · re-reads 1 file"), "{:?}", texts(&app));
+    app.press("id:close-tab-page-format-Spring Boot").unwrap();
+    settle(&mut app, 300);
+    assert!(texts(&app).iter().any(|x| x.starts_with("Spring Boot has changes that are not saved.")), "{:?}", texts(&app));
+    app.press("id:ask-cancel").unwrap();
+    settle(&mut app, 200);
+    assert!(app.press("id:ask-cancel").is_err(), "the question went away");
+    assert_eq!(app.screen().input_text("id:format-template").unwrap(), Some(changed.as_str()), "still editing");
+
+    // Close again and Save: kept in log_formats.json, the tab closes, the space is read again.
+    app.press("id:close-tab-page-format-Spring Boot").unwrap();
+    settle(&mut app, 300);
+    app.press("id:ask-save").unwrap();
+    settle(&mut app, 800);
+    assert!(app.press("id:tab-page-format-Spring Boot").is_err(), "tab closed");
+    let kept = std::fs::read_to_string(dir().join("config/log_formats.json")).unwrap();
+    assert!(kept.contains("%{WORD:verb}"), "{kept}");
+    assert!(texts(&app).iter().any(|x| x == "Saved Spring Boot · reading 1 file again"), "{:?}", texts(&app));
+    assert!(has(&app, "3 lines"), "the space is back: {:?}", texts(&app));
+
+    // Discard drops the change.
+    app.press("id:log-format").unwrap();
+    settle(&mut app, 300);
+    retype(&mut app, "id:format-template", &good);
+    app.press("id:close-tab-page-format-Spring Boot").unwrap();
+    settle(&mut app, 300);
+    app.press("id:ask-discard").unwrap();
+    settle(&mut app, 300);
+    assert!(app.press("id:tab-page-format-Spring Boot").is_err(), "tab closed");
+    let kept = std::fs::read_to_string(dir().join("config/log_formats.json")).unwrap();
+    assert!(kept.contains("%{WORD:verb}"), "discarded, the saved one stays: {kept}");
+}
