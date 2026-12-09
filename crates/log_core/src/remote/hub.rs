@@ -296,6 +296,62 @@ impl RemoteSession {
         self.runs.fetch_add(1, Ordering::SeqCst);
         Ok(ExecStream { channel, exit_status: None, ended: false, runs: self.runs.clone() })
     }
+
+    /// An interactive shell: a pseudo-terminal (`xterm-256color`, `cols` ×
+    /// `rows`) running `command`, or the user's login shell when `None`.
+    /// Its output and input are two halves, so one task can read while
+    /// another writes.
+    pub async fn open_shell(&self, cols: u32, rows: u32, command: Option<&str>) -> Result<(ShellOutput, ShellInput), String> {
+        let channel = self.handle.channel_open_session().await.map_err(|e| e.to_string())?;
+        channel.request_pty(true, "xterm-256color", cols.max(1), rows.max(1), 0, 0, &[]).await.map_err(|e| e.to_string())?;
+        match command {
+            Some(c) => channel.exec(true, c).await.map_err(|e| e.to_string())?,
+            None => channel.request_shell(true).await.map_err(|e| e.to_string())?,
+        }
+        let (read, write) = channel.split();
+        Ok((ShellOutput { read }, ShellInput { write }))
+    }
+}
+
+/// What a shell prints (its pseudo-terminal merges stdout and stderr).
+pub struct ShellOutput {
+    read: russh::ChannelReadHalf,
+}
+
+impl ShellOutput {
+    /// The next bytes the shell printed; `None` once it ended or the
+    /// connection dropped.
+    pub async fn next(&mut self) -> Option<Vec<u8>> {
+        loop {
+            match self.read.wait().await? {
+                russh::ChannelMsg::Data { data } => return Some(data.to_vec()),
+                russh::ChannelMsg::ExtendedData { data, .. } => return Some(data.to_vec()),
+                russh::ChannelMsg::Close | russh::ChannelMsg::Eof => return None,
+                _ => {}
+            }
+        }
+    }
+}
+
+/// What is typed into a shell, and its size.
+pub struct ShellInput {
+    write: russh::ChannelWriteHalf<client::Msg>,
+}
+
+impl ShellInput {
+    pub async fn write(&self, bytes: &[u8]) -> Result<(), String> {
+        self.write.data_bytes(bytes.to_vec()).await.map_err(|e| e.to_string())
+    }
+
+    /// The terminal's size in cells changed.
+    pub async fn resize(&self, cols: u32, rows: u32) -> Result<(), String> {
+        self.write.window_change(cols.max(1), rows.max(1), 0, 0).await.map_err(|e| e.to_string())
+    }
+
+    /// Ends the shell (closes its channel).
+    pub async fn close(&self) {
+        let _ = self.write.close().await;
+    }
 }
 
 /// How long a command gets to end after `signal TERM` before its channel is
