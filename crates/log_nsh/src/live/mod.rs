@@ -399,6 +399,26 @@ pub fn is_paused(w: Ws) -> bool {
 }
 
 /// Clear: the lines received so far leave the view; the files are unchanged.
+/// Rename… on a Live Log Space or one of its files: the space is built
+/// again from the lines held, under the new name. `false` when `t` is not live.
+pub fn rename(w: Ws, t: crate::actions::Target, new: String) -> bool {
+    use crate::actions::Target;
+    let (id, file) = match t {
+        Target::Space(id) => (id, None),
+        Target::File(id, i) => (id, Some(i)),
+    };
+    if !with_space(id, |ls| ls.rename(file, new.clone())).unwrap_or(false) {
+        return false;
+    }
+    tick_space(w, id, true);
+    if w.file.with_untracked(|f| f.as_ref().is_some_and(|f| f.id == id)) {
+        if let Some(name) = w.spaces.with_untracked(|v| v.iter().find(|s| s.id == id).map(|s| s.space.name.clone())) {
+            w.shown_name.set(name);
+        }
+    }
+    true
+}
+
 pub fn clear(w: Ws) {
     let name = w.space_name();
     let mut freed = 0;

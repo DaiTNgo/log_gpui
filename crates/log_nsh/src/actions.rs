@@ -190,6 +190,15 @@ impl Ws {
             Target::Space(id) | Target::File(id, _) => id,
         };
         let Some(sp) = self.space_of(id) else { return };
+        let old_name = match t {
+            Target::Space(_) => sp.space.name.clone(),
+            Target::File(_, i) => sp.space.files.get(i).map(|f| f.name.clone()).unwrap_or_default(),
+        };
+        // A Live Log Space keeps its lines in memory: it is built again from them.
+        if crate::live::rename(self, t, new.clone()) {
+            self.say(format!("Renamed {old_name} to {new}"));
+            return;
+        }
         let (paths, mut names): (Vec<PathBuf>, Vec<String>) = sp.space.files.iter().map(|f| (f.path.clone(), f.name.clone())).unzip();
         let mut space_name = sp.space.name.clone();
         let old = match t {

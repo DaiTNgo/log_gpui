@@ -402,6 +402,19 @@ impl LiveSpace {
         LiveSpace { name, files: Vec::new(), paused: None, limits, built: None, had: Vec::new(), rebuild: true, said: Vec::new() }
     }
 
+    /// Renames the space (`file` None) or one of its files; the next build shows it.
+    pub fn rename(&mut self, file: Option<usize>, new: String) -> bool {
+        match file {
+            None => self.name = new,
+            Some(i) => match self.files.get_mut(i) {
+                Some(f) => f.name = new,
+                None => return false,
+            },
+        }
+        self.rebuild = true;
+        true
+    }
+
     pub fn add(&mut self, f: LiveFile) {
         self.files.push(f);
         self.rebuild = true;

@@ -213,5 +213,18 @@ fn live_log_spaces() {
     app.press("id:pk-follow").unwrap();
     until(&mut app, "its own space", |a| has(a, "Live · prod-3"));
 
+    // ---- Rename… on a Live Log Space: it keeps its lines and follows on under the new name.
+    app.press("id:more-actions").unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Rename…").unwrap();
+    settle(&mut app, 200);
+    assert_eq!(app.screen().input_text("id:space-ask-input"), Ok(Some("prod-3")));
+    app.clear("id:space-ask-input").unwrap();
+    app.type_text("id:space-ask-input", "big on prod-3").unwrap();
+    app.press("id:space-ask-go").unwrap();
+    until(&mut app, "renamed", |a| has(a, "Renamed prod-3 to big on prod-3") && has(a, "big on prod-3") && has(a, "Live · prod-3"));
+    fake.grow("/var/log/big/big.log", &line(50, "INFO"));
+    until(&mut app, "still following", |a| has(a, "api line 50"));
+
     let _ = std::fs::remove_dir_all(&root);
 }
