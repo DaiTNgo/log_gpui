@@ -108,7 +108,7 @@ impl Panel {
             Panel::Columns => ic::COLUMNS,
         }
     }
-    /// The footer button's tooltip (the shortcuts are not bound yet).
+    /// The footer button's tooltip (the Command Palette's registry binds the shortcuts).
     pub fn tip(self) -> &'static str {
         match self {
             Panel::Filter => "Filter  ⌘⌥1",
@@ -195,6 +195,8 @@ pub struct Ws {
     pub fh: crate::filter_hl::FilterHl,
     /// Lines selected in the gutter, Bookmarks, Markers (`marks`).
     pub marks: crate::marks::Marks,
+    /// The Command Palette (⌘K) and its registry of commands.
+    pub palette: crate::palette_ui::Palette,
 }
 
 impl Ws {
@@ -241,6 +243,7 @@ impl Ws {
             search: crate::search::Search::new(),
             fh: crate::filter_hl::FilterHl::new(),
             marks: crate::marks::Marks::new(),
+            palette: crate::palette_ui::Palette::new(),
         }
     }
 

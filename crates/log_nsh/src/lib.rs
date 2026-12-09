@@ -37,7 +37,7 @@
 //! (`Ws`) and the actions on it; each part of the layout is a function of a
 //! `Ws` in its own module (`title`, `left_dock`, `tab_bar`, `view_bar`,
 //! `grid`, `inspector`, `right_dock`, `focus_pane`, `status_bar`,
-//! `picker_ui`); `kit` has the palette, icons and small builders. `file`,
+//! `picker_ui`, `palette_ui`); `kit` has the palette, icons and small builders. `file`,
 //! `space` and `picker` are the non-UI parts (reading, merging, listing).
 
 pub mod file;
@@ -54,6 +54,7 @@ mod kit;
 mod left_dock;
 mod marks;
 mod page;
+mod palette_ui;
 mod picker_ui;
 mod right_dock;
 mod start;
@@ -98,10 +99,9 @@ fn native(registry: &mut Registry) {
 pub fn App() -> impl IntoElement {
     let w = Ws::new();
 
-    // ⌃G puts the caret in the Go to time field.
-    on_key("ctrl+g", move |_| w.gt_field.focus());
     search::install(w);
-    on_key("mod+o", move |_| w.open_picker());
+    // The commands' shortcuts (⌘K, ⌘O, ⌃G, ⌘I, ...) are bound by the
+    // Command Palette's registry: `palette_ui::palette_keys` below.
     on_key("escape", move |_| {
         if w.pk_open.get() {
             w.close_picker();
@@ -174,6 +174,8 @@ pub fn App() -> impl IntoElement {
                     .child(right_dock::right_dock(w)),
             )
             .child(picker_ui::picker_overlay(w))
+            .child(palette_ui::palette_overlay(w))
+            .child(palette_ui::palette_keys(w))
             // Files or folders dropped anywhere on the window open as a new Log Space.
             .on_file_drop(move |e: &nsh_core::element::FileDropEvent| w.drop_files(e))
     };

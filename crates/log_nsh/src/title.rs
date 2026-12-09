@@ -35,6 +35,17 @@ pub fn title(w: Ws) -> View {
                 .child(ui("static").text_size(px(11.0)).text_color(rgb(pal::MUTED))),
         )
         .child(spacer())
-        .child(view().px(px(8.0)).py(px(3.0)).rounded(px(5.0)).hover(|s| s.bg(rgb(pal::HOVER))).child(mono("⌘K").text_color(rgb(pal::MUTED))))
+        .child(
+            view()
+                .px(px(8.0))
+                .py(px(3.0))
+                .rounded(px(5.0))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .label("Command Palette")
+                .test_id("palette-button")
+                .on_press(move || crate::palette_ui::open(w))
+                .child(mono("⌘K").text_color(rgb(pal::MUTED))),
+        )
         .child(icon_btn(ic::GEAR, "Settings", "settings", move || w.page.with(|p| p == &Some(Page::Settings)), move || w.show_page(Page::Settings)))
 }

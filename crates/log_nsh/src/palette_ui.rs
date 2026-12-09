@@ -1,0 +1,696 @@
+//! The Command Palette (⌘K, or the ⌘K button of the title bar), over the
+//! workspace: one field, the commands that work in the tab shown, each with
+//! its shortcut on the right.
+//!
+//! An empty field lists the five commands run last ("Recently used", kept
+//! across restarts), then the others. Typing keeps the commands whose name has
+//! every typed word in it, anywhere and in any case (not letters picked one by
+//! one), ranked by where the first word lands, the typed words in bold accent.
+//! A setting whose name matches shows under "Settings" and opens the Settings
+//! tab at it (`Palette::jump` says where: the Settings page reads it). When no
+//! command matches, "Search settings for …" does the same with the words.
+//! ↑ ↓ pick a row, Enter or a press runs it, Esc or the backdrop closes.
+//!
+//! The commands are a registry ([`Command`]): [`builtin`] lists those of the
+//! workspace, and any part of the UI adds its own with [`Palette::add`]. A
+//! command's shortcut is bound by the registry too ([`palette_keys`]), so the
+//! key and the row the palette shows never disagree. A command tied to a
+//! `log_core::keymap::Command` takes its shortcut from the user's
+//! `keymap.json`, and says "Changed" when it is not the default.
+
+use crate::file::ERROR_MARK;
+use crate::kit::*;
+use crate::picker::config_dir;
+use crate::state::*;
+use log_core::keymap::{self, Keymap};
+use nsh_core::element::input;
+use nsh_core::keymap::{Keystroke, When};
+use nsh_core::prelude::*;
+
+/// The most commands "Recently used" lists.
+pub const MAX_RECENT: usize = 5;
+
+/// Something the palette runs. `group` and `title` make the row's name
+/// ("Group: Title", the group fainter).
+#[derive(Clone, Copy)]
+pub struct Command {
+    /// Never changes: Recently used and the Keymap page know it by this.
+    pub id: &'static str,
+    pub group: &'static str,
+    pub title: &'static str,
+    /// Its shortcut as nsh writes keystrokes (`mod+alt+b`, `ctrl+g`), or "".
+    /// Ignored when `keymap` is set: the Keymap gives it.
+    pub key: &'static str,
+    /// The Keymap's command for it, when log_core's Keymap has one.
+    pub keymap: Option<keymap::Command>,
+    /// Works only on a Log Space's tab (hidden on Settings, a Device, a Log Format).
+    pub log_only: bool,
+    /// A command that switches something on and off: whether it is on now (the row says On or Off).
+    pub on: Option<fn(Ws) -> bool>,
+    pub run: fn(Ws),
+}
+
+/// Commands compare by id (the registry is a signal).
+impl PartialEq for Command {
+    fn eq(&self, o: &Self) -> bool {
+        self.id == o.id
+    }
+}
+
+impl Command {
+    pub fn name(&self) -> String {
+        format!("{}: {}", self.group, self.title)
+    }
+}
+
+/// A setting the palette can find by name: where it lives in Settings.
+#[derive(Clone, Copy)]
+pub struct Setting {
+    /// The key the Settings page knows it by (see [`SettingsJump`]).
+    pub key: &'static str,
+    pub label: &'static str,
+    /// The Settings page it is on.
+    pub page: &'static str,
+}
+
+/// The settings of the design's Settings tab, by page.
+pub const SETTINGS: &[Setting] = &[
+    Setting { key: "searchHighlight", label: "Search Highlight", page: "Log view" },
+    Setting { key: "syntaxColor", label: "Syntax Color", page: "Log view" },
+    Setting { key: "valueColors", label: "Value Colors", page: "Log view" },
+    Setting { key: "sourceCol", label: "Source Column", page: "Log view" },
+    Setting { key: "density", label: "Density", page: "Log view" },
+    Setting { key: "liveWindow", label: "Live Window", page: "Live & remote" },
+    Setting { key: "loadMore", label: "Load More Step", page: "Live & remote" },
+    Setting { key: "fullRead", label: "Full Read Limit", page: "Live & remote" },
+    Setting { key: "globFiles", label: "Files per Live Glob", page: "Live & remote" },
+    Setting { key: "globScan", label: "Look for new files every", page: "Live & remote" },
+    Setting { key: "warmBudget", label: "Warm Tab Budget", page: "Memory" },
+];
+
+/// Where the Settings tab should go when the palette opens it. The Settings
+/// page reads [`Palette::jump`], goes there, and sets it back to `None`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum SettingsJump {
+    /// Show this setting (a [`Setting::key`]).
+    Setting(&'static str),
+    /// Fill "Search settings" with this text.
+    Search(String),
+    /// The Keymap page, with this command's row waiting for a new shortcut.
+    Rebind(&'static str),
+}
+
+/// The palette's state: one field of [`Ws`].
+#[derive(Clone, Copy)]
+pub struct Palette {
+    pub open: Signal<bool>,
+    pub q: Signal<String>,
+    /// The picked row, among the commands and settings listed.
+    pub sel: Signal<usize>,
+    /// Ids of the commands run last, newest first.
+    pub recent: Signal<Vec<String>>,
+    /// Every command, in the order "All commands" lists them.
+    pub commands: Signal<Vec<Command>>,
+    pub keymap: Signal<Keymap>,
+    /// The hook of the Settings page: where it should go (see [`SettingsJump`]).
+    pub jump: Signal<Option<SettingsJump>>,
+    pub field: ElementRef,
+}
+
+impl Palette {
+    pub fn new() -> Self {
+        Palette {
+            open: signal(false),
+            q: signal(String::new()),
+            sel: signal(0),
+            recent: signal(load_recent()),
+            commands: signal(builtin()),
+            keymap: signal(Keymap::load(&config_dir().join("keymap.json")).unwrap_or_default()),
+            jump: signal(None),
+            field: element_ref(),
+        }
+    }
+
+    /// Adds `c` to the registry (its shortcut is bound at once); one with the same id is replaced.
+    #[allow(dead_code)] // For the features that bring their own commands.
+    pub fn add(self, c: Command) {
+        self.commands.update(|v| match v.iter().position(|x| x.id == c.id) {
+            Some(i) => v[i] = c,
+            None => v.push(c),
+        });
+    }
+
+    /// The shortcut of `c` now, as nsh writes keystrokes, and whether the user changed it.
+    pub fn key_of(self, c: &Command) -> (String, bool) {
+        match c.keymap {
+            Some(k) => self.keymap.with(|m| (m.shortcuts(k).first().map(stroke_of).unwrap_or_default(), !m.is_default(k))),
+            None => (c.key.to_string(), false),
+        }
+    }
+}
+
+// ----- the registry ---------------------------------------------------------
+
+/// The workspace's own commands.
+pub fn builtin() -> Vec<Command> {
+    use keymap::Command as K;
+    let c = |id, group, title, key, keymap: Option<K>, log_only, on: Option<fn(Ws) -> bool>, run: fn(Ws)| Command { id, group, title, key, keymap, log_only, on, run };
+    vec![
+        c("workspace.open", "Workspace", "Open Files…", "", Some(K::NewLogSpace), false, None, |w| w.open_picker()),
+        c("workspace.open_settings", "Workspace", "Settings", "", Some(K::OpenSettings), false, None, |w| w.show_page(Page::Settings)),
+        c("workspace.open_keymap", "Workspace", "Keymap", "", Some(K::OpenKeymap), false, None, |w| {
+            w.palette.jump.set(Some(SettingsJump::Search("Keymap".into())));
+            w.show_page(Page::Settings)
+        }),
+        c("workspace.close_space", "Workspace", "Close Log Space", "", None, true, None, |w| {
+            if let Some(id) = w.file.with(|f| f.as_ref().map(|f| f.id)) {
+                w.close_space(id)
+            }
+        }),
+        c("dock.log_spaces", "Dock", "Log Spaces", "", None, false, Some(|w| w.left.get() == Some(LeftPanel::Spaces)), |w| toggle_left(w, LeftPanel::Spaces)),
+        c("dock.devices", "Dock", "Devices", "", None, false, Some(|w| w.left.get() == Some(LeftPanel::Devices)), |w| toggle_left(w, LeftPanel::Devices)),
+        c("dock.contents", "Dock", "Contents", "", None, true, Some(|w| w.left.get() == Some(LeftPanel::Contents)), |w| toggle_left(w, LeftPanel::Contents)),
+        c("sidebar.toggle_right", "Dock", "Right Sidebar", "", Some(K::ToggleContextSidebar), false, Some(|w| w.side.get()), |w| w.side.set(!w.side.get())),
+        c("panel.filter", "Panel", "Filter", "mod+alt+1", None, true, None, |w| show_panel(w, Panel::Filter)),
+        c("panel.columns", "Panel", "Columns", "mod+alt+2", None, true, None, |w| show_panel(w, Panel::Columns)),
+        c("panel.highlights", "Panel", "Highlights", "mod+alt+3", None, true, None, |w| show_panel(w, Panel::Highlights)),
+        c("navigate.go_to_time", "Navigate", "Go to Time…", "ctrl+g", None, true, None, |w| {
+            // After the palette's field lets the focus go.
+            let field = w.gt_field;
+            set_timeout(std::time::Duration::from_millis(30), move || field.focus());
+        }),
+        c("navigate.next_error", "Navigate", "Next Error", "", Some(K::GoNextError), true, None, |w| jump_error(w, true)),
+        c("navigate.prev_error", "Navigate", "Previous Error", "", Some(K::GoPrevError), true, None, |w| jump_error(w, false)),
+        c("inspector.toggle", "Inspector", "Show / Hide", "", Some(K::ToggleInspector), true, Some(|w| w.inspector.get()), |w| w.inspector.set(!w.inspector.get())),
+        c("command_palette.toggle", "Workspace", "Command Palette", "", Some(K::CommandPalette), false, None, toggle),
+    ]
+}
+
+fn toggle_left(w: Ws, p: LeftPanel) {
+    w.left.set(if w.left.get() == Some(p) { None } else { Some(p) });
+}
+
+/// Shows the right dock at panel `p` (a Log Space's tab, where the panels are).
+fn show_panel(w: Ws, p: Panel) {
+    w.page.set(None);
+    w.panel.set(p);
+    w.side.set(true);
+}
+
+/// Selects the next (or previous) Error or Fatal line after the selected one.
+fn jump_error(w: Ws, forward: bool) {
+    let Some(sp) = w.file.get() else { return };
+    let from = w.selected.get();
+    let say = move |t: String| w.say(t);
+    let show_line = move |n: usize| w.show_line(n);
+    w.root.run(|| spawn(async move {
+        let f = sp.space.clone();
+        let found = blocking(move || {
+            const CHUNK: usize = 4096;
+            let is_error = |n: usize| f.parsed(n, 1).first().is_some_and(|r| r.marker == Some(ERROR_MARK));
+            if forward {
+                let mut at = from.map_or(0, |n| n + 1);
+                while at < f.len() {
+                    let rows = f.parsed(at, CHUNK);
+                    if let Some(i) = rows.iter().position(|r| r.marker == Some(ERROR_MARK)) {
+                        return Some(at + i);
+                    }
+                    at += rows.len().max(1);
+                }
+                None
+            } else {
+                (0..from.unwrap_or(f.len())).rev().find(|&n| is_error(n))
+            }
+        })
+        .await;
+        match found {
+            Ok(Some(n)) => show_line(n),
+            _ => say(format!("No error {} this line", if forward { "after" } else { "before" })),
+        }
+    }));
+}
+
+// ----- opening, running, ranking ---------------------------------------------
+
+pub fn open(w: Ws) {
+    let p = w.palette;
+    w.close_picker();
+    p.q.set(String::new());
+    p.sel.set(0);
+    p.open.set(true);
+    set_timeout(std::time::Duration::from_millis(30), move || p.field.focus());
+}
+
+/// Closing forgets what was typed.
+pub fn close(w: Ws) {
+    w.palette.open.set(false);
+    w.palette.q.set(String::new());
+}
+
+fn toggle(w: Ws) {
+    if w.palette.open.get() { close(w) } else { open(w) }
+}
+
+/// Runs `c` from the palette: it closes, and `c` becomes the newest of Recently used.
+pub fn run(w: Ws, c: &Command) {
+    close(w);
+    let mut r = w.palette.recent.get();
+    r.retain(|id| id != c.id);
+    r.insert(0, c.id.to_string());
+    r.truncate(MAX_RECENT);
+    save_recent(&r);
+    w.palette.recent.set(r);
+    (c.run)(w);
+}
+
+/// Opens the Settings tab where `to` says.
+pub fn to_settings(w: Ws, to: SettingsJump) {
+    close(w);
+    w.palette.jump.set(Some(to));
+    w.show_page(Page::Settings);
+}
+
+/// Where each typed word first lands in `name` (any case), the letters they
+/// cover, and the first place; `None` when a word is not in it.
+pub fn hits(name: &str, words: &[String]) -> Option<(Vec<bool>, usize)> {
+    let lower: Vec<char> = name.to_lowercase().chars().collect();
+    let mut mask = vec![false; lower.len()];
+    let mut first = usize::MAX;
+    for w in words {
+        let wc: Vec<char> = w.chars().collect();
+        let at = (0..=lower.len().saturating_sub(wc.len())).find(|&i| lower.len() >= wc.len() && lower[i..i + wc.len()] == wc[..])?;
+        first = first.min(at);
+        for m in &mut mask[at..at + wc.len()] {
+            *m = true;
+        }
+    }
+    Some((mask, first))
+}
+
+pub fn words_of(q: &str) -> Vec<String> {
+    q.to_lowercase().split_whitespace().map(str::to_string).collect()
+}
+
+/// A row of the list: a heading, a command, or a setting.
+#[derive(Clone)]
+enum Row {
+    Head(&'static str),
+    Cmd(Command, Vec<bool>),
+    Set(Setting, Vec<bool>),
+}
+
+/// What the list shows for what is typed, in the tab shown; and how many commands.
+fn rows(w: Ws) -> (Vec<Row>, usize, usize) {
+    let p = w.palette;
+    let in_log = w.page.with(|p| p.is_none());
+    let avail: Vec<Command> = p.commands.with(|v| v.iter().filter(|c| in_log || !c.log_only).filter(|c| c.id != "command_palette.toggle").copied().collect());
+    let words = words_of(&p.q.get());
+    if words.is_empty() {
+        let recent: Vec<Command> = p.recent.with(|r| r.iter().filter_map(|id| avail.iter().find(|c| c.id == id).copied()).collect());
+        let mut out = Vec::new();
+        if !recent.is_empty() {
+            out.push(Row::Head("Recently used"));
+            out.extend(recent.iter().map(|c| Row::Cmd(*c, Vec::new())));
+        }
+        out.push(Row::Head("All commands"));
+        out.extend(avail.iter().filter(|c| !recent.iter().any(|r| r.id == c.id)).map(|c| Row::Cmd(*c, Vec::new())));
+        return (out, avail.len(), 0);
+    }
+    let mut cmds: Vec<(Command, Vec<bool>, usize)> = avail.iter().filter_map(|c| hits(&c.name(), &words).map(|(m, f)| (*c, m, f))).collect();
+    cmds.sort_by_key(|x| x.2);
+    let mut sets: Vec<(Setting, Vec<bool>, usize)> = SETTINGS.iter().filter_map(|s| hits(s.label, &words).map(|(m, f)| (*s, m, f))).collect();
+    sets.sort_by_key(|x| x.2);
+    let (nc, ns) = (cmds.len(), sets.len());
+    let cmd_rows: Vec<Row> = cmds.into_iter().map(|(c, m, _)| Row::Cmd(c, m)).collect();
+    let mut set_rows: Vec<Row> = Vec::new();
+    if ns > 0 {
+        set_rows.push(Row::Head("Settings"));
+        set_rows.extend(sets.into_iter().map(|(s, m, _)| Row::Set(s, m)));
+    }
+    // In Settings, the settings come first.
+    let out = if in_log { [cmd_rows, set_rows].concat() } else { [set_rows, cmd_rows].concat() };
+    (out, nc, ns)
+}
+
+/// The rows that can be picked (no headings).
+fn pickable(rows: &[Row]) -> Vec<Row> {
+    rows.iter().filter(|r| !matches!(r, Row::Head(_))).cloned().collect()
+}
+
+fn run_row(w: Ws, r: &Row) {
+    match r {
+        Row::Cmd(c, _) => run(w, c),
+        Row::Set(s, _) => to_settings(w, SettingsJump::Setting(s.key)),
+        Row::Head(_) => {}
+    }
+}
+
+fn run_selected(w: Ws) {
+    let (rows, _, _) = rows(w);
+    let pick = pickable(&rows);
+    if let Some(r) = pick.get(w.palette.sel.get()).or(pick.first()) {
+        run_row(w, &r.clone());
+    }
+}
+
+// ----- shortcuts --------------------------------------------------------------
+
+/// A Keymap shortcut as nsh writes keystrokes (`cmd-alt-b` -> `mod+alt+b`).
+fn stroke_of(s: &keymap::Shortcut) -> String {
+    let mut out = String::new();
+    if s.cmd {
+        out.push_str("mod+");
+    }
+    if s.alt {
+        out.push_str("alt+");
+    }
+    if s.shift {
+        out.push_str("shift+");
+    }
+    out.push_str(&s.key);
+    out
+}
+
+/// `mod+alt+b` -> `⌘⌥B`, as the tooltips write shortcuts.
+pub fn key_label(stroke: &str) -> String {
+    let mut out = String::new();
+    for part in stroke.split('+') {
+        out.push_str(&match part {
+            "mod" | "cmd" => "⌘".to_string(),
+            "ctrl" => "⌃".to_string(),
+            "alt" => "⌥".to_string(),
+            "shift" => "⇧".to_string(),
+            "enter" => "↵".to_string(),
+            "up" => "↑".to_string(),
+            "down" => "↓".to_string(),
+            k => k.to_uppercase(),
+        });
+    }
+    out
+}
+
+/// Binds the shortcut of every command of the registry (again whenever it changes).
+pub fn palette_keys(w: Ws) -> impl IntoElement {
+    let p = w.palette;
+    dynamic(move || {
+        let apple = apple_keys();
+        for c in p.commands.get() {
+            let (stroke, _) = p.key_of(&c);
+            if stroke.is_empty() || Keystroke::parse_with(&stroke, apple).is_err() {
+                continue;
+            }
+            // A shortcut pressed while the palette shows closes it first.
+            on_key(&stroke, move |_| {
+                if c.id != "command_palette.toggle" {
+                    close(w);
+                }
+                (c.run)(w)
+            });
+        }
+        view()
+    })
+}
+
+// ----- Recently used, kept across restarts -------------------------------------
+
+fn recent_file() -> std::path::PathBuf {
+    config_dir().join("palette_recent")
+}
+
+fn load_recent() -> Vec<String> {
+    std::fs::read_to_string(recent_file()).map(|t| t.lines().filter(|l| !l.is_empty()).take(MAX_RECENT).map(str::to_string).collect()).unwrap_or_default()
+}
+
+fn save_recent(r: &[String]) {
+    let f = recent_file();
+    if let Some(d) = f.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(f, r.join("\n"));
+}
+
+// ----- the overlay -------------------------------------------------------------
+
+/// A name with the typed words in bold accent, the group part fainter.
+fn name_text(name: &str, cut: usize, mask: &[bool]) -> Text {
+    let mut out = ui("").text_size(px(13.0));
+    let chars: Vec<char> = name.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let hit = mask.get(i).copied().unwrap_or(false);
+        let head = i < cut;
+        let mut j = i;
+        while j < chars.len() && mask.get(j).copied().unwrap_or(false) == hit && (j < cut) == head {
+            j += 1;
+        }
+        let seg: String = chars[i..j].iter().collect();
+        let color = if hit { 0x1D4FB0 } else if head { pal::HINT } else { pal::FG };
+        out = out.child(text(SharedString::from(seg)).text_color(rgb(color)).font_weight(FontWeight(if hit { 600 } else { 400 })));
+        i = j;
+    }
+    out
+}
+
+fn tag(label: &str, fg: u32, bg: u32) -> View {
+    view().px(px(6.0)).py(px(1.0)).rounded(px(4.0)).bg(rgb(bg)).child(ui(label.to_string()).text_size(px(11.0)).text_color(rgb(fg)))
+}
+
+const KEYBOARD: &str = "M1.5 4.5h13v7h-13z M4 7h1 M7 7h1 M10 7h1 M5 9.5h6";
+const PROMPT: &str = "M3 4.5l3 3.5-3 3.5 M8 11.5h5";
+
+pub fn palette_overlay(w: Ws) -> impl IntoElement {
+    let p = w.palette;
+    when(move || p.open.get(), move || {
+        // Its keys, only while it shows: they work in the field too.
+        let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
+        on_key_with("escape", always, move |_| close(w));
+        on_key_with("down", always, move |_| {
+            let n = pickable(&rows(w).0).len();
+            if n > 0 {
+                p.sel.set((p.sel.get() + 1).min(n - 1));
+            }
+        });
+        on_key_with("up", always, move |_| p.sel.set(p.sel.get().saturating_sub(1)));
+
+        let list = dynamic(move || {
+            let (rows, nc, _) = rows(w);
+            let sel = p.sel.get();
+            let q = p.q.get();
+            let mut v = view().p(px(4.0));
+            let mut k = 0usize;
+            for r in rows {
+                match r {
+                    Row::Head(h) => {
+                        v = v.child(view().pt(px(8.0)).pb(px(3.0)).px(px(10.0)).child(ui(h.to_uppercase()).text_size(px(11.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FAINT))));
+                    }
+                    Row::Cmd(c, mask) => {
+                        let on_row = k == sel;
+                        k += 1;
+                        let (stroke, changed) = p.key_of(&c);
+                        let name = c.name();
+                        let cut = c.group.chars().count() + 2;
+                        let mut row = view()
+                            .h(px(30.0))
+                            .flex_none()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .pl(px(10.0))
+                            .pr(px(6.0))
+                            .rounded(px(5.0))
+                            .cursor_pointer()
+                            .bg(rgb(if on_row { 0xE1EAFB } else { pal::BG }))
+                            .hover(|s| s.bg(rgb(if on_row { 0xE1EAFB } else { pal::HOVER })))
+                            .label(name.clone())
+                            .test_id(&format!("pal-{}", c.id.replace('.', "-")))
+                            .on_press(move || run(w, &c))
+                            .child(name_text(&name, cut, &mask).flex_1().min_w(px(0.0)).truncate());
+                        if let Some(on) = c.on {
+                            row = row.child(if on(w) { tag("On", 0x1F7A4D, 0xE6F4EC) } else { tag("Off", pal::HINT, pal::CHROME) });
+                        }
+                        if changed {
+                            row = row.child(tag("Changed", pal::HINT, pal::CHROME));
+                        }
+                        if !stroke.is_empty() {
+                            row = row.child(
+                                view().px(px(6.0)).py(px(1.0)).rounded(px(4.0)).border_1().border_color(rgb(pal::LINE)).bg(rgb(pal::RULER)).child(mono(key_label(&stroke)).text_size(px(11.5)).text_color(rgb(pal::MUTED))),
+                            );
+                        }
+                        // The keyboard button: change the shortcut on Settings' Keymap page, without running the command.
+                        row = row.child(
+                            view()
+                                .w(px(22.0))
+                                .h(px(22.0))
+                                .rounded(px(4.0))
+                                .items_center()
+                                .justify_center()
+                                .opacity(if on_row { 1.0 } else { 0.35 })
+                                .hover(|s| s.bg(rgb(pal::HOVER)).opacity(1.0))
+                                .label("Change shortcut")
+                                .test_id(&format!("pal-rebind-{}", c.id.replace('.', "-")))
+                                .on_press(move || to_settings(w, SettingsJump::Rebind(c.id)))
+                                .child(icon(KEYBOARD, 14.0).text_color(rgb(pal::HINT))),
+                        );
+                        v = v.child(row);
+                    }
+                    Row::Set(s, mask) => {
+                        let on_row = k == sel;
+                        k += 1;
+                        let name = format!("Settings: {}", s.label);
+                        let mut m = vec![false; "Settings: ".len()];
+                        m.extend(mask);
+                        v = v.child(
+                            view()
+                                .h(px(30.0))
+                                .flex_none()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.0))
+                                .pl(px(10.0))
+                                .pr(px(10.0))
+                                .rounded(px(5.0))
+                                .cursor_pointer()
+                                .bg(rgb(if on_row { 0xE1EAFB } else { pal::BG }))
+                                .hover(|st| st.bg(rgb(if on_row { 0xE1EAFB } else { pal::HOVER })))
+                                .label(name.clone())
+                                .test_id(&format!("pal-setting-{}", s.key))
+                                .on_press(move || to_settings(w, SettingsJump::Setting(s.key)))
+                                .child(name_text(&name, "Settings: ".len(), &m).flex_1().min_w(px(0.0)).truncate())
+                                .child(ui(s.page).text_size(px(11.5)).text_color(rgb(pal::FAINT))),
+                        );
+                    }
+                }
+            }
+            if nc == 0 && !q.trim().is_empty() {
+                let typed = q.trim().to_string();
+                let search = typed.clone();
+                v = v.child(
+                    view()
+                        .pt(px(14.0))
+                        .pb(px(12.0))
+                        .px(px(10.0))
+                        .gap(px(8.0))
+                        .child(ui(format!("No command matches “{typed}”.")).text_size(px(13.0)).text_color(rgb(pal::FG2)))
+                        .child(
+                            view()
+                                .cursor_pointer()
+                                .test_id("pal-search-settings")
+                                .on_press(move || to_settings(w, SettingsJump::Search(search.clone())))
+                                .child(ui(format!("Search settings for “{typed}” →")).text_size(px(13.0)).text_color(rgb(pal::ACCENT))),
+                        ),
+                );
+            }
+            v
+        });
+        let scope = move || {
+            SharedString::from(match w.page.get() {
+                Some(pg) => format!("in {}", pg.label()),
+                None => format!("in {}", w.space_name()),
+            })
+        };
+        let count = move || {
+            let (_, nc, ns) = rows(w);
+            let mut t = format!("{nc} command{}", if nc == 1 { "" } else { "s" });
+            if ns > 0 {
+                t.push_str(&format!(" · {ns} setting{}", if ns == 1 { "" } else { "s" }));
+            }
+            if w.page.with(|p| p.is_some()) {
+                t.push_str(" · log commands hidden here");
+            }
+            SharedString::from(t)
+        };
+        let hint = |k: &'static str, t: &'static str| view().flex_row().gap(px(4.0)).child(mono(k).text_size(px(11.5)).text_color(rgb(pal::FAINT))).child(ui(t).text_size(px(11.5)).text_color(rgb(pal::FAINT)));
+        let dialog = view()
+            .w(px(600.0))
+            .max_h(px(560.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(rgb(pal::SEP))
+            .bg(rgb(pal::BG))
+            .overflow_hidden()
+            .label("Command Palette")
+            .test_id("palette")
+            .on_press(|| {})
+            .child(
+                view()
+                    .h(px(42.0))
+                    .flex_none()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .pl(px(14.0))
+                    .pr(px(12.0))
+                    .border_b(px(1.0))
+                    .border_color(rgb(pal::LINE_SOFT))
+                    .child(icon(PROMPT, 14.0).text_color(rgb(pal::FAINT)))
+                    .child(
+                        input()
+                            .flex_1()
+                            .font_family(SANS)
+                            .text_size(px(14.0))
+                            .placeholder("Run a command…")
+                            .label("Run a command")
+                            .value(p.q)
+                            .on_change(move |s: &str| {
+                                p.q.set(s.to_string());
+                                p.sel.set(0);
+                            })
+                            .on_submit(move |_: &str| run_selected(w))
+                            .element_ref(&p.field)
+                            .test_id("pal-input"),
+                    )
+                    .child(ui(scope).text_size(px(11.5)).text_color(rgb(pal::FAINT)).test_id("pal-scope")),
+            )
+            .child(scroll().flex_1().min_h(px(0.0)).max_h(px(470.0)).child(list))
+            .child(
+                view()
+                    .flex_none()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(14.0))
+                    .px(px(12.0))
+                    .py(px(6.0))
+                    .border_t(px(1.0))
+                    .border_color(rgb(pal::LINE_SOFT))
+                    .child(hint("↑↓", "choose"))
+                    .child(hint("↵", "run"))
+                    .child(hint("Esc", "close"))
+                    .child(spacer())
+                    .child(ui(count).text_size(px(11.5)).text_color(rgb(pal::FAINT)).test_id("pal-count")),
+            );
+        view()
+            .absolute()
+            .top(px(0.0))
+            .left(px(0.0))
+            .right(px(0.0))
+            .bottom(px(0.0))
+            .items_center()
+            .pt(px(64.0))
+            .test_id("palette-overlay")
+            .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(rgba(0x1F24301A)).test_id("palette-backdrop").on_press(move || close(w)))
+            .child(dialog)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_word_must_be_in_the_name_and_letters_are_not_picked_one_by_one() {
+        let w = words_of("go TIME");
+        let (mask, first) = hits("Navigate: Go to Time…", &w).unwrap();
+        assert_eq!(first, 10);
+        assert!(mask[10] && mask[11] && mask[16] && !mask[12]);
+        assert!(hits("Workspace: Open Files…", &words_of("wrap")).is_none());
+        assert!(hits("Navigate: Next Error", &words_of("err")).is_some());
+    }
+
+    #[test]
+    fn shortcuts_read_as_the_tooltips_write_them() {
+        assert_eq!(key_label("mod+alt+1"), "⌘⌥1");
+        assert_eq!(key_label("ctrl+g"), "⌃G");
+        let s = keymap::Shortcut::parse("cmd-alt-b").unwrap();
+        assert_eq!(stroke_of(&s), "mod+alt+b");
+    }
+}
