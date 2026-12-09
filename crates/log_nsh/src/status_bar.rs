@@ -73,7 +73,8 @@ fn log_status_bar(w: Ws) -> View {
         .child(counts(true))
         .child(counts(false))
         .child(vsep())
-        .child(view().flex_row().items_center().gap(px(6.0)).ml(px(6.0)).child(dot(pal::GHOST, 7.0)).child(
+        // A Live Log Space says how it reads (Live · 3/4, Paused, Reconnecting) and Follow.
+        .child(dynamic(move || if crate::live::shown(w).is_some() { crate::live::ui::status_chips(w) } else { view().flex_row().items_center().gap(px(6.0)).ml(px(6.0)).child(dot(pal::GHOST, 7.0)).child(
             ui(move || {
                 SharedString::from(file.with(|f| match f {
                     Some(f) => format!("Static · {} file{}", f.space.files.len(), if f.space.files.len() == 1 { "" } else { "s" }),
@@ -82,7 +83,7 @@ fn log_status_bar(w: Ws) -> View {
             })
             .text_size(px(12.0))
             .text_color(rgb(pal::FG2)),
-        ))
+        ) }))
         .child(crate::right_dock::filter_chip(w))
         .child(spacer())
         .child(when(move || !toast.get().is_empty(), move || {

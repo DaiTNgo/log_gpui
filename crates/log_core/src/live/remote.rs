@@ -731,7 +731,9 @@ impl RemoteFileSource {
                             Err(Kind::Lost) => return Served::Lost,
                             Err(_) => mem.backward = None,
                         }
-                    } else if mem.loaded >= ctl.window || backward.is_done() {
+                    } else if backward.is_done() {
+                        // A full Live Window keeps its place in the file: a
+                        // bigger window (Load more) reads on from there.
                         mem.stop_reached |= backward.reached_start_time();
                         mem.current_exhausted |= backward.is_done() && !backward.reached_start_time();
                         mem.backward = None;
@@ -741,7 +743,7 @@ impl RemoteFileSource {
 
             // The Live Window filled before the Starting Time was reached.
             if let (Some(time), true) = (mem.stop_before, mem.opened) {
-                if !mem.overflow_told && mem.loaded >= ctl.window && !mem.stop_reached && mem.backward.is_none() {
+                if !mem.overflow_told && mem.loaded >= ctl.window && !mem.stop_reached {
                     mem.overflow_told = true;
                     let lines = self.count_since(&sftp, session, stat.size, time).await;
                     let since = self.start_time.clone().unwrap_or_default();

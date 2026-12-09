@@ -32,7 +32,7 @@ pub fn title(w: Ws) -> View {
                 .rounded(px(5.0))
                 .hover(|s| s.bg(rgb(pal::HOVER)))
                 .child(ui(move || SharedString::from(space_name())).text_size(px(13.0)).text_color(rgb(pal::FG2)).test_id("space"))
-                .child(ui("static").text_size(px(11.0)).text_color(rgb(pal::MUTED))),
+                .child(ui(move || SharedString::from(if crate::live::shown(w).is_some() { "live" } else { "static" })).text_size(px(11.0)).text_color(rgb(pal::MUTED))),
         )
         .child(spacer())
         .child(

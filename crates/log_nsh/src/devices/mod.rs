@@ -578,10 +578,20 @@ pub fn download(w: Ws, name: &str, files: Vec<String>) {
     }
 }
 
-/// Follow / Open a copy: the files are copied to this computer, then open as one Static Log Space.
-/// (Live Log Spaces are not in this UI yet: Follow reads what is there now.)
+/// Follow: the files are followed live, in a new Live Log Space (`live`).
+/// Open a copy: they are copied to this computer, then open as one Static Log Space.
 pub fn open_files(w: Ws, name: &str, files: Vec<String>, follow: bool) {
     if files.is_empty() {
+        return;
+    }
+    // Follow: the files are read live, in a new Live Log Space.
+    if follow {
+        let what: Vec<String> = files.iter().map(|f| base(f)).collect();
+        w.dev.update(name, |rt| {
+            rt.done = format!("Following {} of {name} in a new Live Log Space “{name}”.", what.join(", "));
+            rt.ticks.clear();
+        });
+        crate::live::follow(w, name, files.into_iter().map(device::Follow::File).collect(), None, None);
         return;
     }
     let dir = copies_dir(name);
@@ -602,11 +612,7 @@ pub fn open_files(w: Ws, name: &str, files: Vec<String>, follow: bool) {
                 return;
             }
             let paths: Vec<PathBuf> = got.borrow().iter().flatten().cloned().collect();
-            let note = if follow {
-                format!("Opened {what} of {n} in a new Log Space — a copy of what is there now: following live is not built yet.")
-            } else {
-                format!("Opened a copy of {what} of {n} in a new Static Log Space.")
-            };
+            let note = format!("Opened a copy of {what} of {n} in a new Static Log Space.");
             w.dev.update(&n, |rt| {
                 rt.done = note.clone();
                 rt.ticks.clear();

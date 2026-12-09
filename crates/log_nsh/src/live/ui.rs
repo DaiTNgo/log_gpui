@@ -1,0 +1,309 @@
+//! What a Live Log Space draws: Pause and Clear in the log tab's top bar,
+//! the Breaks above and below the rows (with their buttons), a Break above a
+//! row where a file was rotated or the connection came back, the Live state
+//! in the status bar, and the ⋯ menu's Live items.
+
+use super::held::{Top, grouped};
+use super::{FileInfo, Info};
+use crate::actions::{Item, Target};
+use crate::device::Follow;
+use crate::kit::*;
+use crate::state::*;
+use nsh_core::element::desktop::{MenuItem, popup_menu};
+use nsh_core::prelude::*;
+
+const PAUSE: &str = "M5.5 3.5v9 M10.5 3.5v9";
+const PLAY: &str = "M5 3.5l7.5 4.5-7.5 4.5z";
+const CLEAR: &str = "M8 2.5a5.5 5.5 0 1 1 0 11a5.5 5.5 0 0 1 0-11z M4.1 4.1l7.8 7.8";
+const MORE: &str = "M8 13.5v-8 M4.5 9L8 5.5l3.5 3.5 M3 2.5h10";
+const LOST: &str = "M2 8h4 M10 8h4 M6.5 4.5l3 7";
+const BIN: &str = "M3 4.5h10 M6 4.5V3h4v1.5 M4.5 4.5l.7 8.5h5.6l.7-8.5";
+
+/// Pause (Resume) and Clear, at the right of the log tab's top bar: only while the tab is live.
+pub fn top_buttons(w: Ws) -> View {
+    view().flex_none().child(dynamic(move || {
+        let Some((_, _, info)) = super::shown(w) else { return view() };
+        let paused = info.paused.is_some();
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(2.0))
+            .child(icon_btn(
+                if paused { PLAY } else { PAUSE },
+                if paused { "Resume — show the lines that waited" } else { "Pause — new lines wait, nothing is lost" },
+                "live-pause",
+                move || paused,
+                move || super::toggle_pause(w),
+            ))
+            .child(icon_btn(CLEAR, "Clear — drop the lines received so far from this view; the file is unchanged", "live-clear", || false, move || super::clear(w)))
+    }))
+}
+
+/// A Break: a line across the view with its text and buttons.
+fn strip(text_: String, glyph: &'static str, amber: bool, id: &str, acts: Vec<View>) -> View {
+    let (bg, bc, fg, ic) = if amber { (0xFFFAF2, 0xE8C9A0, 0x8A5A00, 0xB57414) } else { (0xF3F6FC, 0xC9D6EE, 0x3A4A6B, 0x5B76B0) };
+    let mut v = view()
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .min_h(px(28.0))
+        .px(px(12.0))
+        .py(px(3.0))
+        .bg(rgb(bg))
+        .border_t(px(1.0))
+        .border_b(px(1.0))
+        .border_color(rgb(bc))
+        .test_id(id)
+        .child(icon(glyph, 13.0).text_color(rgb(ic)))
+        .child(text(text_).flex_1().min_w(px(0.0)).font_family(SANS).text_size(px(12.0)).text_color(rgb(fg)).truncate());
+    for a in acts {
+        v = v.child(a);
+    }
+    v
+}
+
+fn act(label: impl Into<SharedString>, id: &str, primary: bool, go: impl Fn() + 'static) -> View {
+    view()
+        .h(px(22.0))
+        .px(px(9.0))
+        .flex_row()
+        .items_center()
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(rgb(if primary { pal::ACCENT } else { pal::SEP }))
+        .bg(rgb(if primary { pal::ACCENT } else { pal::BG }))
+        .cursor_pointer()
+        .test_id(id)
+        .on_press(go)
+        .child(ui(label.into()).text_size(px(12.0)).text_color(rgb(if primary { pal::BG } else { pal::FG })))
+}
+
+/// Load more, with ▾ for another count than the Load More Step.
+fn load_more_button(w: Ws, info: &Info) -> View {
+    let step = info.limits.step;
+    let full = info.limits.full;
+    view()
+        .flex_row()
+        .child(act(format!("Load more ({})", grouped(step)), "live-load-more", true, move || super::load_more(w, None)))
+        .child(act("▾", "live-load-more-menu", true, move || {
+            let mut items = Vec::new();
+            for n in [1_000usize, 10_000, 100_000] {
+                let hint = if n == step { "  · Load More Step" } else { "" };
+                items.push(MenuItem::new(format!("{} lines{hint}", grouped(n))).on_select(move || super::load_more(w, Some(n))));
+            }
+            items.push(MenuItem::new(format!("Everything up to {} lines", grouped(full))).on_select(move || super::load_more(w, Some(full))));
+            let _ = popup_menu(items);
+        }))
+}
+
+/// The Break above a file's oldest line held, for each file that has one.
+fn top_strip(w: Ws, info: &Info, f: &FileInfo) -> Option<View> {
+    let label = f.label.clone();
+    let device = f.device.clone();
+    let remote_file = match &f.what {
+        Follow::File(p) => Some(p.clone()),
+        Follow::Command(_) => None,
+    };
+    let open_full = move |id: &str| {
+        let (d, p) = (device.clone(), remote_file.clone());
+        act("Open in full…", id, true, move || {
+            if let Some(p) = &p {
+                super::download(w, d.clone(), p.clone());
+            }
+        })
+    };
+    Some(match &f.top {
+        Top::Start => return None,
+        Top::Left => strip(format!("{label} · older lines left the window (Live Window {})", grouped(info.limits.window)), ic::UP, false, "live-top", vec![load_more_button(w, info)]),
+        Top::Loading { want, got } => strip(
+            format!("{label} · reading {} older lines from {}… {} so far", grouped(*want), f.device, grouped(*got)),
+            MORE,
+            false,
+            "live-top",
+            vec![act("Cancel", "live-load-cancel", false, move || super::cancel_load(w))],
+        ),
+        Top::Extended => strip(
+            format!("{label} · {} lines held, Extended — new lines no longer push these out", grouped(f.held)),
+            ic::UP,
+            false,
+            "live-top",
+            vec![load_more_button(w, info), act("Back to Live Window", "live-back-window", false, move || super::back_to_window(w))],
+        ),
+        Top::Generation(e) => strip(
+            format!("{label} · this is line 1 of {} — {} ({}) is on {}", f.name, e.name, crate::device::fmt_size(e.size), f.device),
+            ic::UP,
+            false,
+            "live-top",
+            vec![],
+        ),
+        Top::Limit => strip(format!("{label} · holds {} lines, the Full Read Limit", grouped(info.limits.full)), ic::UP, false, "live-top", vec![open_full("live-open-full")]),
+        Top::Cleared { at, freed } => strip(format!("{label} cleared {at} — {} lines freed; the file on {} is unchanged", grouped(*freed), f.device), BIN, false, "live-top", vec![]),
+    })
+}
+
+/// The Breaks above the rows (the list's header): older lines, Load more, a cleared file.
+pub fn top_break(w: Ws) -> View {
+    view().flex_none().child(dynamic(move || {
+        let Some((_, None, info)) = super::shown(w) else { return view() };
+        let mut v = view().flex_none();
+        for f in &info.files {
+            if let Some(s) = top_strip(w, &info, f) {
+                v = v.child(s);
+            }
+        }
+        v
+    }))
+}
+
+/// The Breaks below the rows (the list's footer): a lost connection, Paused.
+pub fn bottom_break(w: Ws) -> View {
+    view().flex_none().child(dynamic(move || {
+        let Some((_, _, info)) = super::shown(w) else { return view() };
+        let mut v = view().flex_none();
+        for t in &info.trailing {
+            v = v.child(strip(t.clone(), ic::CHEV_DOWN, false, "live-break-end", vec![]));
+        }
+        for f in &info.files {
+            if let Some((at, tries, secs)) = &f.lost {
+                v = v.child(strip(
+                    format!("{} · connection lost {at} — trying again in {secs} s (try {tries}); lines received so far are kept", f.device),
+                    LOST,
+                    true,
+                    "live-lost",
+                    vec![act("Retry now", "live-retry", false, move || super::retry(w))],
+                ));
+            }
+        }
+        if let Some(at) = &info.paused {
+            v = v.child(strip(
+                format!("Paused {at} — {} new lines are waiting; the view, Filter and Bottom View do not change", grouped(info.waiting)),
+                PAUSE,
+                false,
+                "live-paused",
+                vec![act("Resume", "live-resume", true, move || super::resume(w))],
+            ));
+        }
+        v
+    }))
+}
+
+/// The Break drawn above row `n` of the merged view (a rotated file, a connection back).
+pub fn row_break(w: Ws, n: usize) -> Option<View> {
+    let t = w.live.info.with(|m| {
+        let id = w.file.with(|f| f.as_ref().filter(|f| f.part.is_none()).map(|f| f.id))?;
+        m.get(&id)?.breaks.get(&n).cloned()
+    })?;
+    Some(strip(t, ic::CHEV_DOWN, false, &format!("live-break-{n}"), vec![]))
+}
+
+/// The Live state in the status bar: the connection, then Follow.
+pub fn status_chips(w: Ws) -> View {
+    view().flex_row().items_center().gap(px(8.0)).ml(px(6.0)).child(dynamic(move || {
+        let Some((_, _, info)) = super::shown(w) else { return view() };
+        let (text_, color) = state_text(&info);
+        let at_end = w.live.at_end.get();
+        let unseen = w.live.unseen.get();
+        let follow = if info.paused.is_some() {
+            view()
+        } else if at_end {
+            view().flex_row().items_center().px(px(6.0)).py(px(1.0)).rounded(px(4.0)).bg(rgb(0xE6F4EC)).test_id("live-following").child(ui("Following").text_size(px(12.0)).text_color(rgb(0x1F7A4D)))
+        } else {
+            view()
+                .flex_row()
+                .items_center()
+                .px(px(6.0))
+                .py(px(1.0))
+                .rounded(px(4.0))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .test_id("live-follow")
+                .label("Follow: back to the newest line")
+                .on_press(move || super::follow_end(w))
+                .child(ui(if unseen > 0 { format!("Follow ↓ {} new", grouped(unseen)) } else { "Follow ↓".to_string() }).text_size(px(12.0)).text_color(rgb(pal::ACCENT)))
+        };
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .child(dot(color, 7.0))
+            .child(ui(text_).text_size(px(12.0)).text_color(rgb(pal::FG2)).test_id("live-state"))
+            .child(follow)
+    }))
+}
+
+/// "Live · 3/4", "Paused · 1,204 waiting", "Reconnecting prod-2 · try 3 in 4 s", and its dot's color.
+pub fn state_text(info: &Info) -> (String, u32) {
+    if let Some(f) = info.files.iter().find(|f| f.lost.is_some()) {
+        let (_, tries, secs) = f.lost.clone().unwrap_or_default();
+        return (format!("Reconnecting {} · try {tries} in {secs} s", f.device), pal::WARN_DOT);
+    }
+    if info.paused.is_some() {
+        return (format!("Paused · {} waiting", grouped(info.waiting)), pal::WARN_DOT);
+    }
+    let total = info.files.len();
+    let live = info.files.iter().filter(|f| f.live).count();
+    if live == 0 {
+        let s = info.files.first().map(|f| f.status.clone()).unwrap_or_default();
+        return (s, pal::GHOST);
+    }
+    if total > 1 { (format!("Live · {live}/{total}"), 0x1F9D5C) } else { ("Live".to_string(), 0x1F9D5C) }
+}
+
+/// The ⋯ menu of a Live Log Space (or one of its files), in the sidebar's
+/// order: Pause/Resume, Clear, Load more, then Download (Remote File) or Save
+/// output (Remote Command), Follow other files…, Copy path, Close. Items that
+/// do not apply are left out.
+pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
+    let id = match t {
+        Target::Space(id) | Target::File(id, _) => id,
+    };
+    let info = w.live.info.with(|m| m.get(&id).cloned())?;
+    let one = match t {
+        Target::File(_, i) => info.files.get(i).cloned(),
+        Target::Space(_) if info.files.len() == 1 => info.files.first().cloned(),
+        Target::Space(_) => None,
+    };
+    let file_ix = match t {
+        Target::File(_, i) => i,
+        _ => 0,
+    };
+    let mut out: Vec<Item> = Vec::new();
+    let paused = info.paused.is_some();
+    out.push(Item { label: if paused { "Resume" } else { "Pause" }, sep: false, run: Box::new(move || super::toggle_pause(w)) });
+    out.push(Item { label: "Clear", sep: false, run: Box::new(move || super::clear(w)) });
+    if info.can_load_more {
+        out.push(Item { label: "Load more", sep: false, run: Box::new(move || super::load_more(w, None)) });
+    }
+    let mut sep = true;
+    match one.as_ref().map(|f| f.what.clone()) {
+        Some(Follow::File(p)) => {
+            let d = one.as_ref().map(|f| f.device.clone()).unwrap_or_default();
+            out.push(Item { label: "Download", sep, run: Box::new(move || super::download(w, d.clone(), p.clone())) });
+            sep = false;
+        }
+        Some(Follow::Command(_)) => {
+            out.push(Item { label: "Save output as .log…", sep, run: Box::new(move || super::save_output(w, file_ix)) });
+            sep = false;
+        }
+        None => {}
+    }
+    out.push(Item { label: "Follow other files…", sep, run: Box::new(move || super::follow_other(w)) });
+    if let Some(f) = one {
+        let (label, is_cmd) = (f.label.clone(), matches!(f.what, Follow::Command(_)));
+        out.push(Item {
+            label: if is_cmd { "Copy command" } else { "Copy path" },
+            sep: false,
+            run: Box::new(move || {
+                let text_ = match &f.what {
+                    Follow::Command(c) => c.clone(),
+                    Follow::File(_) => label.clone(),
+                };
+                let _ = set_clipboard(text_.clone());
+                w.say(format!("Copied {text_}"));
+            }),
+        });
+    }
+    out.push(Item { label: "Close", sep: true, run: Box::new(move || w.close_space(id)) });
+    Some(out)
+}

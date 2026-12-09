@@ -201,6 +201,8 @@ pub struct Ws {
     pub fmt: crate::log_format_ui::FormatState,
     /// The Devices dock and the Device tabs.
     pub dev: crate::devices::Devs,
+    /// Live Log Spaces: what they show, Follow, the picker on a Device.
+    pub live: crate::live::Live,
 }
 
 impl Ws {
@@ -251,6 +253,7 @@ impl Ws {
             set: crate::settings::SettingsState::new(),
             fmt: crate::log_format_ui::FormatState::new(),
             dev: crate::devices::Devs::new(),
+            live: crate::live::Live::new(),
         }
     }
 
@@ -449,6 +452,7 @@ impl Ws {
         pk_into_menu.set(false);
         open_menu.set(false);
         self.pk_names.reset();
+        self.live.pk.reset();
         pk_open.set(true);
         set_timeout(std::time::Duration::from_millis(30), move || pk_field.focus());
     }
@@ -494,6 +498,11 @@ impl Ws {
 
     pub fn pk_go(self) {
         let Ws { pk_into, .. } = self;
+        // A Device typed: Follow.
+        if !self.pk_q.get().trim().is_empty() && !self.pk_local() {
+            crate::live::picker::go(self);
+            return;
+        }
         let close_picker = move || self.close_picker();
         let pk_targets = move || self.pk_targets();
         let paths = pk_targets();

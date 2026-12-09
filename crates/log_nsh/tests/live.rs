@@ -1,0 +1,205 @@
+//! Live Log Spaces (headless, `nsh-testing`) over a `FakeRemote` whose files
+//! grow when the test says: no network. Follow from ⌘O on a Device, new lines
+//! added at the end, Pause with lines waiting, Clear, a lost connection and its
+//! Break, Load more up to the Full Read Limit, a Remote Command, the palette's
+//! Live commands. Its own test binary: the config folder and the fake are per
+//! process. Needs the `[patch]` of `.cargo/config.toml`: run
+//! `bench/make-qjs-patch.sh` first.
+
+use log_core::live::SourceCommand;
+use log_core::remote::server::{AuthMethod, Server, ServerStore};
+use log_nsh::device::{self, FakeRemote, Store};
+use nsh_core::element::Root;
+use nsh_core::geometry::{Points, Size};
+use nsh_core::platform::{Environment, Idiom, Os};
+use nsh_engine::EngineConfig;
+use nsh_testing::Headless;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+fn texts(app: &Headless) -> Vec<String> {
+    app.screen().texts().into_iter().map(str::to_string).collect()
+}
+
+fn has(app: &Headless, t: &str) -> bool {
+    texts(app).iter().any(|x| x == t)
+}
+
+fn has_start(app: &Headless, t: &str) -> bool {
+    texts(app).iter().any(|x| x.starts_with(t))
+}
+
+fn shows(app: &Headless, sel: &str) -> bool {
+    app.screen().count(sel).unwrap_or(0) > 0
+}
+
+fn settle(app: &mut Headless, ms: u64) {
+    app.wait(Duration::from_millis(ms)).unwrap();
+}
+
+/// Waits up to 3 s for `f`.
+fn until(app: &mut Headless, what: &str, f: impl Fn(&Headless) -> bool) {
+    for _ in 0..60 {
+        if f(app) {
+            return;
+        }
+        settle(app, 50);
+    }
+    panic!("never: {what}\n{:?}", texts(app));
+}
+
+fn line(i: usize, level: &str) -> String {
+    format!("2026-12-08 10:{:02}:{:02}.000 {level} api line {i}\n", i / 60, i % 60)
+}
+
+fn lines(from: usize, to: usize) -> String {
+    (from..to).map(|i| line(i, "INFO")).collect()
+}
+
+fn seed(root: &PathBuf) {
+    let mut servers = ServerStore::default();
+    let agent = AuthMethod::Agent { socket: Default::default(), preferred_key: None };
+    servers.save(Server::new("prod-2", "10.20.4.12", "deploy", agent)).unwrap();
+    std::fs::create_dir_all(root.join("cfg")).unwrap();
+    servers.save_to(&root.join("cfg/servers.json")).unwrap();
+    let mut store = Store::load();
+    let mut p2 = store.devices().into_iter().find(|d| d.name == "prod-2").unwrap();
+    p2.default_logs = "/var/log/api/".into();
+    store.put("prod-2", &p2).unwrap();
+    // A small Live Window, so Load more and the Full Read Limit show with few lines.
+    std::fs::write(root.join("cfg/settings.tsv"), "liveWindow\t20\nloadMore\t10\nfullRead\t35\n").unwrap();
+}
+
+fn open_on(app: &mut Headless, q: &str) {
+    app.press_key("mod+o").unwrap();
+    settle(app, 150);
+    app.clear("id:pk-input").unwrap();
+    app.type_text("id:pk-input", q).unwrap();
+    settle(app, 250);
+}
+
+#[test]
+fn live_log_spaces() {
+    let root = std::env::temp_dir().join(format!("log_nsh_live_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    // SAFETY: set before the engine starts, in this test binary's only test.
+    unsafe {
+        std::env::set_var("LOG_NSH_CONFIG_DIR", root.join("cfg"));
+        std::env::set_var("LOG_NSH_DOWNLOAD_DIR", root.join("downloads"));
+    }
+    seed(&root);
+    let fake = FakeRemote::new();
+    const APP: &str = "/var/log/api/app.log";
+    const WORKER: &str = "/var/log/api/worker.log";
+    fake.put(APP, &lines(0, 3));
+    fake.put(WORKER, &line(3, "WARN"));
+    fake.put("/var/log/api/app.log.1", "old\n");
+    fake.put("/var/log/big/big.log", &lines(0, 50));
+    device::set_remote(fake.clone() as Arc<dyn device::Remote>);
+
+    log_nsh::set_open_path(None);
+    let mut config = EngineConfig::new(Root::of::<log_nsh::App>());
+    config.environment = Environment { os: Os::MacOs, idiom: Idiom::Desktop, ..Environment::default() };
+    config.viewport = Size { width: Points(1400.0), height: Points(900.0) };
+    config.environment.window = config.viewport;
+    let mut app = Headless::start(config).unwrap();
+    settle(&mut app, 600);
+
+    // ---- ⌘O with a Device's name: its Default Logs' folder, the logs in it ticked (not the rotated one).
+    open_on(&mut app, "prod-2");
+    until(&mut app, "listed", |a| shows(a, "id:pk-rfile-app.log") && shows(a, "id:pk-rfile-app.log.1"));
+    until(&mut app, "default logs ticked", |a| has(a, "Follow app.log, worker.log of prod-2 in"));
+    assert!(has(&app, "a new Live Log Space “prod-2”"), "{:?}", texts(&app));
+    app.press("id:pk-follow").unwrap();
+    until(&mut app, "following", |a| has(a, "4 lines") && has(a, "Live · 2/2"));
+    assert!(shows(&app, "id:live-following"), "Follow is on");
+    assert!(shows(&app, "id:live-pause") && shows(&app, "id:live-clear"), "Pause and Clear in the top bar while live");
+    assert!(has(&app, "api line 2") && has(&app, "api line 3"), "both files merged: {:?}", texts(&app));
+
+    // ---- New lines come at the end, and show.
+    fake.grow(APP, &line(4, "ERROR"));
+    until(&mut app, "appended", |a| has(a, "5 lines") && has(a, "api line 4"));
+    assert!(shows(&app, "id:row-4"), "the newest row shows");
+
+    // ---- Pause: lines wait, counted; the view does not change. Resume shows them.
+    app.press("id:live-pause").unwrap();
+    until(&mut app, "paused", |a| has(a, "Paused · 0 waiting"));
+    fake.grow(APP, &lines(5, 8));
+    until(&mut app, "waiting", |a| has(a, "Paused · 3 waiting"));
+    assert!(has(&app, "5 lines"), "nothing added while Paused");
+    assert!(has_start(&app, "Paused ") && texts(&app).iter().any(|t| t.contains("3 new lines are waiting")), "{:?}", texts(&app));
+    app.press("id:live-resume").unwrap();
+    until(&mut app, "resumed", |a| has(a, "8 lines") && has(a, "Live · 2/2"));
+    assert!(!shows(&app, "id:live-paused"));
+
+    // ---- Clear: only new lines show; the source is told to stop reading older ones.
+    app.press("id:live-clear").unwrap();
+    until(&mut app, "cleared", |a| has(a, "0 lines"));
+    assert!(texts(&app).iter().any(|t| t.starts_with("prod-2:/var/log/api/app.log cleared") && t.contains("7 lines freed; the file on prod-2 is unchanged")), "{:?}", texts(&app));
+    assert!(fake.told(APP).contains(&SourceCommand::Clear));
+    fake.grow(APP, &line(8, "INFO"));
+    until(&mut app, "a new line after Clear", |a| has(a, "1 lines") && has(a, "api line 8"));
+
+    // ---- A lost connection: the status bar counts the tries; Retry now; back, a Break above the next line.
+    fake.lose(APP);
+    until(&mut app, "reconnecting", |a| has_start(a, "Reconnecting prod-2 · try 1 in"));
+    assert!(shows(&app, "id:live-lost"), "{:?}", texts(&app));
+    fake.retry_fails(APP);
+    until(&mut app, "try 2", |a| has_start(a, "Reconnecting prod-2 · try 2 in"));
+    app.press("id:live-retry").unwrap();
+    settle(&mut app, 200);
+    assert!(fake.told(APP).contains(&SourceCommand::Reconnect));
+    fake.restore(APP);
+    fake.grow(APP, &line(9, "INFO"));
+    until(&mut app, "back", |a| has(a, "2 lines") && has(a, "Live · 2/2"));
+    assert!(!shows(&app, "id:live-lost"));
+    assert!(shows(&app, "id:live-break-1"), "a Break above the first line after the drop: {:?}", texts(&app));
+    assert!(texts(&app).iter().any(|t| t.starts_with("prod-2 · connection lost")));
+
+    // ---- A rotated file: a Break, and its lines go on.
+    fake.rotate(APP, &line(10, "INFO"));
+    until(&mut app, "rotated", |a| has(a, "3 lines") && texts(a).iter().any(|t| t.contains("rotated") && t.contains("this is line 1")));
+
+    // ---- Load more on a file bigger than the Live Window (20): 10 older lines, Extended, back, the Full Read Limit (35).
+    open_on(&mut app, "prod-2:/var/log/big/big.log");
+    until(&mut app, "typed file", |a| has(a, "Follow big.log of prod-2 in"));
+    app.press("id:pk-follow").unwrap();
+    until(&mut app, "big", |a| has(a, "20 lines") && has(a, "Live"));
+    assert!(has(&app, "prod-2:/var/log/big/big.log · older lines left the window (Live Window 20)"), "{:?}", texts(&app));
+    app.press("id:live-load-more").unwrap();
+    until(&mut app, "loaded 10 more", |a| has(a, "30 lines"));
+    assert!(fake.told("/var/log/big/big.log").contains(&SourceCommand::SetWindow(30)));
+    assert!(has(&app, "prod-2:/var/log/big/big.log · 30 lines held, Extended — new lines no longer push these out"), "{:?}", texts(&app));
+    assert!(has(&app, "api line 20"), "the oldest line read shows");
+    app.press("id:live-back-window").unwrap();
+    until(&mut app, "back to the window", |a| has(a, "20 lines"));
+    app.press("id:live-load-more").unwrap();
+    until(&mut app, "30", |a| has(a, "30 lines"));
+    app.press("id:live-load-more").unwrap();
+    until(&mut app, "the Full Read Limit", |a| has(a, "35 lines") && has(a, "prod-2:/var/log/big/big.log · holds 35 lines, the Full Read Limit"));
+    assert!(shows(&app, "id:live-open-full"));
+    app.press("id:live-open-full").unwrap();
+    until(&mut app, "opened in full", |_| root.join("downloads/big.log").exists());
+    until(&mut app, "the copy opens as a Static Log Space", |a| has(a, "50 lines") && has(a, "Static · 1 file"));
+
+    // ---- A Remote Command: its output is the log.
+    open_on(&mut app, "prod-2$ kubectl logs -f worker");
+    until(&mut app, "command", |a| has(a, "Follow kubectl logs -f worker of prod-2 in"));
+    app.press("id:pk-follow").unwrap();
+    until(&mut app, "command space", |a| has(a, "Live") && has(a, "0 lines"));
+    fake.grow("kubectl logs -f worker", &line(1, "INFO"));
+    until(&mut app, "output", |a| has(a, "1 lines") && has(a, "api line 1"));
+
+    // ---- The palette has the Live commands; Pause / Resume runs from it.
+    app.press_key("mod+k").unwrap();
+    settle(&mut app, 150);
+    app.clear("id:pal-input").unwrap();
+    app.type_text("id:pal-input", "Pause").unwrap();
+    settle(&mut app, 150);
+    assert!(has(&app, "Live: Pause / Resume"), "{:?}", texts(&app));
+    app.press_key("enter").unwrap();
+    until(&mut app, "paused from the palette", |a| has(a, "Paused · 0 waiting"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}

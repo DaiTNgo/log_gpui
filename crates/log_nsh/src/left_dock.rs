@@ -46,9 +46,11 @@ fn spaces_tree(w: Ws) -> View {
         let many = files.len() > 1;
         let open = !collapsed.contains(&id);
         let on = shown == Some((id, None));
-        let tooltip = match files.as_slice() {
-            [one] => format!("{} · Static", one.path.display()),
-            fs => format!("Static Log Space · {} files · {}", fs.len(), common_dir(fs.iter().map(|f| f.path.as_path()))),
+        let live = crate::live::sidebar(w, id);
+        let tooltip = match (files.as_slice(), &live) {
+            (_, Some(l)) => l.tooltip.clone(),
+            ([one], None) => format!("{} · Static", one.path.display()),
+            (fs, None) => format!("Static Log Space · {} files · {}", fs.len(), common_dir(fs.iter().map(|f| f.path.as_path()))),
         };
         // The chevron is its own target: only it collapses or expands.
         let chevron = if many {
@@ -78,7 +80,7 @@ fn spaces_tree(w: Ws) -> View {
             view().w(px(16.0)).flex_none()
         };
         let pick = sp.clone();
-        let row = row_of(if many { ic::STATIC } else { ic::FILE }, sp.space.name.clone(), String::new(), on)
+        let row = row_of(if many { ic::STATIC } else { ic::FILE }, sp.space.name.clone(), live.as_ref().map(|l| l.state.clone()).unwrap_or_default(), on)
             .flex_1()
             .min_w(px(0.0))
             .cursor_pointer()
@@ -92,12 +94,16 @@ fn spaces_tree(w: Ws) -> View {
                 let on = shown == Some((id, Some(i)));
                 v = v.child(
                     view().h(px(26.0)).flex_row().items_center().pl(px(28.0)).bg(rgb(if on { pal::SELECTED } else { pal::DOCK })).child(
-                        row_of(ic::FILE, f.name.clone(), THIS_MAC.to_string(), on)
+                        // A Live file is on its Device.
+                        row_of(ic::FILE, f.name.clone(), live.as_ref().and_then(|l| l.devices.get(i).cloned()).unwrap_or_else(|| THIS_MAC.to_string()), on)
                             .flex_1()
                             .min_w(px(0.0))
                             .cursor_pointer()
                             .test_id(&format!("space-{id}-file-{i}"))
-                            .tooltip(tip(format!("{} · {THIS_MAC}", f.path.display())))
+                            .tooltip(tip(match &live {
+                                Some(_) => f.path.display().to_string(),
+                                None => format!("{} · {THIS_MAC}", f.path.display()),
+                            }))
                             .on_press(move || w.show_file(id, i))
                             .on_context_menu(move |_: &ContextMenuEvent| w.popup_actions(Target::File(id, i))),
                     ),

@@ -98,6 +98,10 @@ impl Ws {
 
     /// The menu of `t`, in the order it shows.
     pub fn menu_items(self, t: Target) -> Vec<Item> {
+        // A Live Log Space has its own: Pause, Clear, Load more, Download…
+        if let Some(items) = crate::live::ui::menu_items(self, t) {
+            return items;
+        }
         let mut out: Vec<Item> = Vec::new();
         let Some(sp) = self.space_of(match t {
             Target::Space(id) | Target::File(id, _) => id,
