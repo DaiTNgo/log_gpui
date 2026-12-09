@@ -90,7 +90,7 @@ impl Panel {
             Panel::Columns => ic::COLUMNS,
         }
     }
-    /// The footer button's tooltip (the shortcuts are not bound yet).
+    /// The footer button's tooltip (the Command Palette's registry binds the shortcuts).
     pub fn tip(self) -> &'static str {
         match self {
             Panel::Filter => "Filter  ⌘⌥1",
@@ -165,6 +165,8 @@ pub struct Ws {
     /// one shows, the center is that page instead of the Log Space in `file`.
     pub pages: Signal<Vec<Page>>,
     pub page: Signal<Option<Page>>,
+    /// The Command Palette (⌘K) and its registry of commands.
+    pub palette: crate::palette_ui::Palette,
 }
 
 impl Ws {
@@ -205,6 +207,7 @@ impl Ws {
             list: element_ref(),
             pages: signal(Vec::new()),
             page: signal(None),
+            palette: crate::palette_ui::Palette::new(),
         }
     }
 
