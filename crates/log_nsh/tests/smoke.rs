@@ -56,7 +56,7 @@ fn opens_a_file_in_the_workspace_and_toggles_the_docks() {
     // Inspector below the view and the Filter panel are open by default; the Focus Pane is collapsed.
     assert!(all.iter().any(|t| t == "Inspector"), "{all:?}");
     assert!(all.iter().any(|t| t == "No conditions — every line shows"), "{all:?}");
-    assert!(all.iter().any(|t| t == "(empty)"), "Focus Tab: {all:?}");
+    assert_eq!(app.screen().count("id:focus-tab-1").unwrap(), 1, "Focus Tab 1: {all:?}");
 
     // Columns: switch MODULE off; Devices panel; hide the Inspector.
     app.press("id:panel-columns").unwrap();

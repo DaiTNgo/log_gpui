@@ -254,11 +254,13 @@ impl Ws {
         match target {
             Some(t) => self.add_to_bookmark(t, rows),
             None => {
+                // Lines selected in a Focus Tab get its Search and Filter as their note.
+                let note = crate::focus_pane::note_for(self, &rows);
                 self.change_kept("Bookmarked", |k| {
                     for run in runs(&rows) {
                         let id = k.next_id;
                         k.next_id += 1;
-                        k.bookmarks.push(Bookmark { id, space, rows: run, note: String::new() });
+                        k.bookmarks.push(Bookmark { id, space, rows: run, note: note.clone() });
                         k.last = Some(id);
                     }
                 });

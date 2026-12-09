@@ -201,6 +201,8 @@ pub struct Ws {
     pub fmt: crate::log_format_ui::FormatState,
     /// The Devices dock and the Device tabs.
     pub dev: crate::devices::Devs,
+    /// The Focus Pane's Focus Tabs: their lines, Find, and the pane's gutter.
+    pub fp: crate::focus_pane::Fp,
 }
 
 impl Ws {
@@ -251,6 +253,7 @@ impl Ws {
             set: crate::settings::SettingsState::new(),
             fmt: crate::log_format_ui::FormatState::new(),
             dev: crate::devices::Devs::new(),
+            fp: crate::focus_pane::Fp::new(),
         }
     }
 

@@ -118,6 +118,7 @@ pub fn App() -> impl IntoElement {
         }
     });
     marks::keys(w);
+    focus_pane::install(w);
 
     // The file from the command line opens as the first Log Space.
     if let Some(path) = open_path() {
