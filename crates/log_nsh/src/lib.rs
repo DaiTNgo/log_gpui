@@ -42,6 +42,7 @@ mod grid;
 mod inspector;
 mod kit;
 mod left_dock;
+mod page;
 mod picker_ui;
 mod right_dock;
 mod state;
@@ -101,12 +102,9 @@ pub fn App() -> impl IntoElement {
     // Title bar on top; under it the left dock and the center, with the status bar
     // under both, and the right dock beside them all, down to the bottom.
     let content = move || {
-        let center = view()
-            .flex_1()
-            .min_w(px(0.0))
-            .child(tab_bar::tab_bar(w))
-            .child(
-                view()
+        // The Log Space's view, or the page (Settings, a Log Format, a Device) shown over it.
+        let log_view = move || {
+            view()
                     .flex_1()
                     .min_h(px(0.0))
                     .child(view_bar::view_bar(w))
@@ -124,9 +122,17 @@ pub fn App() -> impl IntoElement {
                             )
                             .child(grid::ruler(w)),
                     )
-                    .child(inspector::inspector_dock(w)),
-            )
-            .child(focus_pane::focus_pane(w));
+                    .child(inspector::inspector_dock(w))
+                    .child(focus_pane::focus_pane(w))
+        };
+        let center = view()
+            .flex_1()
+            .min_w(px(0.0))
+            .child(tab_bar::tab_bar(w))
+            .child(dynamic(move || match w.page.get() {
+                Some(p) => page::page_view(w, p),
+                None => log_view(),
+            }));
         view()
             .flex_1()
             .relative()

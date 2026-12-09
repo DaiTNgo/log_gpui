@@ -86,4 +86,16 @@ fn opens_a_file_in_the_workspace_and_toggles_the_docks() {
     app.wait(Duration::from_millis(200)).unwrap();
     let all = texts(&app);
     assert!(all.iter().any(|t| t == "Highlights") && all.iter().any(|t| t == "0 on"), "Highlights: {all:?}");
+
+    // The gear opens Settings in its own tab, over the space; the space's tab brings the log back.
+    app.press("id:settings").unwrap();
+    app.wait(Duration::from_millis(200)).unwrap();
+    let all = texts(&app);
+    assert!(all.iter().any(|t| t == "Settings is not built yet."), "Settings page: {all:?}");
+    app.press("id:tab-1").unwrap();
+    app.wait(Duration::from_millis(200)).unwrap();
+    assert!(texts(&app).iter().any(|t| t == "MESSAGE"), "back to the log: {:?}", texts(&app));
+    app.press("id:close-tab-page-settings").unwrap();
+    app.wait(Duration::from_millis(200)).unwrap();
+    assert!(app.press("id:tab-page-settings").is_err(), "Settings tab closed");
 }

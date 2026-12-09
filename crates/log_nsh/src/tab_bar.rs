@@ -30,7 +30,8 @@ pub fn tab_bar(w: Ws) -> View {
         )
         // One tab per open Log Space; × closes it.
         .child(dynamic(move || {
-            let shown = file.with(|f| f.as_ref().map(|f| f.id));
+            // A space's tab is current only while no page shows over it.
+            let shown = if w.page.with(|p| p.is_some()) { None } else { file.with(|f| f.as_ref().map(|f| f.id)) };
             let mut row = view().flex_row().items_stretch().overflow_hidden();
             for sp in spaces.get() {
                 let on = shown == Some(sp.id);
@@ -47,7 +48,14 @@ pub fn tab_bar(w: Ws) -> View {
                         .border_r(px(1.0))
                         .border_color(rgb(pal::LINE))
                         .test_id(&format!("tab-{id}"))
-                        .on_press(move || activate(Some(pick.clone())))
+                        .on_press(move || {
+                            // Back from a page to the space it covered: keep its line and scroll.
+                            if w.file.with(|f| f.as_ref().map(|f| f.id)) == Some(pick.id) {
+                                w.page.set(None);
+                            } else {
+                                activate(Some(pick.clone()));
+                            }
+                        })
                         .child(dot(if on { pal::ACCENT } else { pal::GHOST }, 7.0))
                         .child(ui(sp.space.name.clone()).max_w(px(180.0)).truncate().text_color(rgb(if on { pal::FG } else { pal::MUTED })))
                         .child(
@@ -61,6 +69,40 @@ pub fn tab_bar(w: Ws) -> View {
                                 .label("Close Log Space")
                                 .test_id(&format!("close-tab-{id}"))
                                 .on_press(move || close_space(id))
+                                .child(icon(ic::CLOSE, 8.0).text_color(rgb(pal::FAINT))),
+                        ),
+                );
+            }
+            // Then one tab per open page (Settings, a Log Format, a Device).
+            let current = w.page.get();
+            for p in w.pages.get() {
+                let on = current.as_ref() == Some(&p);
+                let (show, close) = (p.clone(), p.clone());
+                row = row.child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(7.0))
+                        .pl(px(12.0))
+                        .pr(px(8.0))
+                        .cursor_pointer()
+                        .bg(rgb(if on { pal::BG } else { pal::CHROME }))
+                        .border_r(px(1.0))
+                        .border_color(rgb(pal::LINE))
+                        .test_id(&format!("tab-{}", p.test_id()))
+                        .on_press(move || w.show_page(show.clone()))
+                        .child(ui(p.label()).max_w(px(180.0)).truncate().text_color(rgb(if on { pal::FG } else { pal::MUTED })))
+                        .child(
+                            view()
+                                .w(px(18.0))
+                                .h(px(18.0))
+                                .rounded(px(4.0))
+                                .items_center()
+                                .justify_center()
+                                .hover(|s| s.bg(rgb(pal::HOVER)))
+                                .label("Close")
+                                .test_id(&format!("close-tab-{}", p.test_id()))
+                                .on_press(move || w.close_page(&close))
                                 .child(icon(ic::CLOSE, 8.0).text_color(rgb(pal::FAINT))),
                         ),
                 );

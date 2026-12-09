@@ -38,6 +38,33 @@ pub enum LeftPanel {
     Contents,
 }
 
+/// What a tab shows when it is not a Log Space: Settings, a Log Format's
+/// editor, or a Device (by name). Each has its own tab after the Log Spaces'.
+#[derive(Clone, PartialEq, Eq, Debug)]
+#[allow(dead_code)] // LogFormat and Device open once their screens are built.
+pub enum Page {
+    Settings,
+    LogFormat(String),
+    Device(String),
+}
+
+impl Page {
+    pub fn label(&self) -> String {
+        match self {
+            Page::Settings => "Settings".to_string(),
+            Page::LogFormat(n) => format!("{n} · Log Format"),
+            Page::Device(n) => n.clone(),
+        }
+    }
+    pub fn test_id(&self) -> String {
+        match self {
+            Page::Settings => "page-settings".to_string(),
+            Page::LogFormat(n) => format!("page-format-{n}"),
+            Page::Device(n) => format!("page-device-{n}"),
+        }
+    }
+}
+
 /// A panel of the right dock: one shows at a time, picked by the buttons of the dock's footer.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
@@ -134,6 +161,10 @@ pub struct Ws {
     pub time_to: Signal<String>,
     /// The Parsed View's list (to scroll it).
     pub list: ElementRef,
+    /// The open pages (tabs that are not Log Spaces), and the one shown: while
+    /// one shows, the center is that page instead of the Log Space in `file`.
+    pub pages: Signal<Vec<Page>>,
+    pub page: Signal<Option<Page>>,
 }
 
 impl Ws {
@@ -172,6 +203,8 @@ impl Ws {
             time_from: signal(String::new()),
             time_to: signal(String::new()),
             list: element_ref(),
+            pages: signal(Vec::new()),
+            page: signal(None),
         }
     }
 
@@ -248,6 +281,7 @@ impl Ws {
         stats.set(sp.as_ref().map(|s| s.space.stats.clone()));
         shown_name.set(sp.as_ref().map(|s| s.space.name.clone()).unwrap_or_default());
         file.set(sp);
+        self.page.set(None);
         selected.set(None);
         gt_prev.set(None);
         list.scroll_to_index(0, percentage(0.0), px(0.0), false);
@@ -404,6 +438,26 @@ impl Ws {
                 open_space(paths, None);
             }
         }));
+    }
+
+    /// Opens `p` in its own tab (or shows its tab, if it is open).
+    pub fn show_page(self, p: Page) {
+        let mut v = self.pages.get();
+        if !v.contains(&p) {
+            v.push(p.clone());
+            self.pages.set(v);
+        }
+        self.page.set(Some(p));
+    }
+
+    /// Closes the tab of `p`; if it showed, the Log Space shows again.
+    pub fn close_page(self, p: &Page) {
+        let mut v = self.pages.get();
+        v.retain(|x| x != p);
+        self.pages.set(v);
+        if self.page.with(|s| s.as_ref() == Some(p)) {
+            self.page.set(None);
+        }
     }
 
     pub fn line_count(self) -> usize {
