@@ -1,0 +1,429 @@
+//! The workspace's state: every signal of the window in one `Copy` handle
+//! ([`Ws`]), and what the parts of the UI do with it (open and show Log
+//! Spaces, the Open picker, Go to time, the status bar's note).
+//!
+//! Each part of the UI (`left_dock`, `right_dock`, ...) is a function of a
+//! `Ws`: it reads and writes these signals and calls these actions.
+
+use crate::file::{GoTo, Stats, clock, fmt_clock, parse_go_to};
+use crate::kit::ic;
+use crate::picker::{self, Entry, Recent};
+use crate::space::{Space, space_name as name_of};
+use nsh_core::element::ElementRef;
+use nsh_core::prelude::*;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// Stretches of the file the overview ruler marks, and clock labels of the Contents dock.
+pub const RULER_BUCKETS: usize = 72;
+pub const CONTENTS_LABELS: usize = 6;
+
+/// An open Log Space, shared with the row closures; signals compare by its id.
+#[derive(Clone)]
+pub struct SharedSpace {
+    pub id: u64,
+    pub space: Arc<Space>,
+}
+impl PartialEq for SharedSpace {
+    fn eq(&self, o: &Self) -> bool {
+        self.id == o.id && Arc::ptr_eq(&self.space, &o.space)
+    }
+}
+
+/// Which panel the left dock shows (the three icons at the left of the status bar).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LeftPanel {
+    Spaces,
+    Devices,
+    Contents,
+}
+
+/// A panel of the right dock: one shows at a time, picked by the buttons of the dock's footer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Panel {
+    Filter,
+    Highlights,
+    Columns,
+}
+
+impl Panel {
+    /// The order of the footer's buttons.
+    pub const FOOTER: [Panel; 3] = [Panel::Filter, Panel::Columns, Panel::Highlights];
+    pub fn label(self) -> &'static str {
+        match self {
+            Panel::Filter => "Filter",
+            Panel::Highlights => "Highlights",
+            Panel::Columns => "Columns",
+        }
+    }
+    pub fn icon(self) -> &'static str {
+        match self {
+            Panel::Filter => ic::FILTER,
+            Panel::Highlights => ic::HIGHLIGHTS,
+            Panel::Columns => ic::COLUMNS,
+        }
+    }
+    /// The footer button's tooltip (the shortcuts are not bound yet).
+    pub fn tip(self) -> &'static str {
+        match self {
+            Panel::Filter => "Filter  ⌘⌥1",
+            Panel::Columns => "Columns  ⌘⌥2",
+            Panel::Highlights => "Highlights  ⌘⌥3",
+        }
+    }
+    pub fn button_id(self) -> &'static str {
+        match self {
+            Panel::Filter => "panel-filter",
+            Panel::Highlights => "panel-highlights",
+            Panel::Columns => "panel-columns",
+        }
+    }
+}
+
+/// The columns that can be switched off in Columns (TIMESTAMP stays: it is pinned).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Cols {
+    /// The file of each row: shown only in a Log Space of several files.
+    pub source: bool,
+    pub level: bool,
+    pub module: bool,
+    pub message: bool,
+}
+
+/// Every signal of the workspace window.
+#[derive(Clone, Copy)]
+pub struct Ws {
+    /// Tasks that must outlive the element that starts them (an open started
+    /// from the picker, which closes at once) run under the window's owner.
+    pub root: Owner,
+    /// The open Log Spaces (in tab order) and the one shown; its counts and name.
+    pub spaces: Signal<Vec<SharedSpace>>,
+    pub file: Signal<Option<SharedSpace>>,
+    pub next_id: Signal<u64>,
+    pub stats: Signal<Option<Stats>>,
+    pub shown_name: Signal<String>,
+    pub status: Signal<String>,
+    /// The Open picker (⌘O): open, what is typed, the files ticked, where they go
+    /// (None: a new Static Log Space), and the Recent list.
+    pub pk_open: Signal<bool>,
+    pub pk_q: Signal<String>,
+    pub pk_ticked: Signal<Vec<PathBuf>>,
+    pub pk_into: Signal<Option<u64>>,
+    pub pk_into_menu: Signal<bool>,
+    pub pk_field: ElementRef,
+    pub recent: Signal<Vec<Recent>>,
+    pub open_menu: Signal<bool>,
+    pub selected: Signal<Option<usize>>,
+    /// Docks, panels and bars, toggled from the status bar and the view bar.
+    pub left: Signal<Option<LeftPanel>>,
+    pub side: Signal<bool>,
+    pub panel: Signal<Panel>,
+    pub inspector: Signal<bool>,
+    pub focus_open: Signal<bool>,
+    /// Go to time: the field, and the line selected before the last jump (for Undo).
+    pub gt_q: Signal<String>,
+    pub gt_field: ElementRef,
+    pub gt_prev: Signal<Option<Option<usize>>>,
+    /// A short note in the status bar (with its Undo), and which one is current.
+    pub toast: Signal<String>,
+    pub toast_seq: Signal<u64>,
+    pub regex: Signal<bool>,
+    pub cols: Signal<Cols>,
+    pub query: Signal<String>,
+    pub time_from: Signal<String>,
+    pub time_to: Signal<String>,
+    /// The Parsed View's list (to scroll it).
+    pub list: ElementRef,
+}
+
+impl Ws {
+    /// Made once, in the root component (its signals live as long as the window).
+    pub fn new() -> Self {
+        Ws {
+            root: Owner::current(),
+            spaces: signal(Vec::new()),
+            file: signal(None),
+            next_id: signal(1),
+            stats: signal(None),
+            shown_name: signal(String::new()),
+            status: signal(String::from("No Log Space")),
+            pk_open: signal(false),
+            pk_q: signal(String::new()),
+            pk_ticked: signal(Vec::new()),
+            pk_into: signal(None),
+            pk_into_menu: signal(false),
+            pk_field: element_ref(),
+            recent: signal(picker::load_recent()),
+            open_menu: signal(false),
+            selected: signal(None),
+            left: signal(Some(LeftPanel::Spaces)),
+            side: signal(true),
+            panel: signal(Panel::Filter),
+            inspector: signal(true),
+            focus_open: signal(false),
+            gt_q: signal(String::new()),
+            gt_field: element_ref(),
+            gt_prev: signal(None),
+            toast: signal(String::new()),
+            toast_seq: signal(0),
+            regex: signal(false),
+            cols: signal(Cols { source: true, level: true, module: true, message: true }),
+            query: signal(String::new()),
+            time_from: signal(String::new()),
+            time_to: signal(String::new()),
+            list: element_ref(),
+        }
+    }
+
+    pub fn gt_read(self) -> (GoTo, Option<(u64, u64)>) {
+        let Ws { stats, gt_q, .. } = self;
+        let span = stats.with(|s| s.as_ref().and_then(|s| Some((s.first_ms?, s.last_ms?))));
+        (parse_go_to(&gt_q.get(), span.map(|(_, last)| last)), span)
+    }
+
+    pub fn gt_target(self) -> Option<u64> {
+        let gt_read = move || self.gt_read();
+        match gt_read() {
+            (GoTo::At(t), Some((first, last))) if t >= first && t <= last => Some(t),
+            _ => None,
+        }
+    }
+
+    pub fn show_line(self, n: usize) {
+        let Ws { selected, list, .. } = self;
+        selected.set(Some(n));
+        list.scroll_to_index(n as u32, percentage(0.3), px(0.0), false);
+    }
+
+    pub fn say(self, text: String) {
+        let Ws { gt_prev, toast, toast_seq, .. } = self;
+        let seq = toast_seq.get() + 1;
+        toast_seq.set(seq);
+        toast.set(text);
+        set_timeout(std::time::Duration::from_secs(6), move || {
+            if toast_seq.get() == seq {
+                toast.set(String::new());
+                gt_prev.set(None);
+            }
+        });
+    }
+
+    pub fn go_to_time(self) {
+        let Ws { file, selected, gt_q, gt_prev, .. } = self;
+        let say = move |t: String| self.say(t);
+        let show_line = move |n: usize| self.show_line(n);
+        let gt_target = move || self.gt_target();
+        let (Some(target), Some(sp)) = (gt_target(), file.get()) else { return };
+        let f = sp.space.clone();
+        let typed = gt_q.get().trim().to_string();
+        spawn(async move {
+            let f2 = f.clone();
+            let Ok(Some((n, ts))) = blocking(move || f.first_at_or_after(target)).await else { return };
+            gt_prev.set(Some(selected.get()));
+            show_line(n);
+            gt_q.set(String::new());
+            // The clock part of what was typed (`2026-12-08 10:06` -> `10:06`); a relative `-15m` always says where it landed.
+            let typed_clock = typed.rsplit([' ', 'T']).next().unwrap_or(&typed);
+            let after = if !typed.starts_with('-') && clock(&ts).starts_with(typed_clock) { String::new() } else { format!(" — first line after {}", fmt_clock(target)) };
+            let src = f2.raw(n).map(|(_, src)| src).unwrap_or_default();
+            say(format!("Went to {ts} · {src}{after}"));
+        });
+    }
+
+    pub fn undo(self) {
+        let Ws { selected, gt_prev, toast, .. } = self;
+        let show_line = move |n: usize| self.show_line(n);
+        if let Some(prev) = gt_prev.get() {
+            gt_prev.set(None);
+            match prev {
+                Some(n) => show_line(n),
+                None => selected.set(None),
+            }
+        }
+        toast.set(String::new());
+    }
+
+    pub fn activate(self, sp: Option<SharedSpace>) {
+        let Ws { file, stats, shown_name, selected, gt_prev, list, .. } = self;
+        stats.set(sp.as_ref().map(|s| s.space.stats.clone()));
+        shown_name.set(sp.as_ref().map(|s| s.space.name.clone()).unwrap_or_default());
+        file.set(sp);
+        selected.set(None);
+        gt_prev.set(None);
+        list.scroll_to_index(0, percentage(0.0), px(0.0), false);
+    }
+
+    pub fn open_space(self, paths: Vec<PathBuf>, into: Option<u64>) {
+        let Ws { root, spaces, next_id, status, recent, .. } = self;
+        let say = move |t: String| self.say(t);
+        let activate = move |sp: Option<SharedSpace>| self.activate(sp);
+        if paths.is_empty() {
+            return;
+        }
+        let target = into.and_then(|id| spaces.with(|v| v.iter().find(|s| s.id == id).cloned()));
+        let (space_label, mut all) = match &target {
+            Some(t) => (t.space.name.clone(), t.space.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>()),
+            None => {
+                let base = name_of(&paths);
+                let taken = |n: &str| spaces.with(|v| v.iter().any(|s| s.space.name == n));
+                let label = if !taken(&base) { base.clone() } else { (2..).map(|i| format!("{base} {i}")).find(|n| !taken(n)).unwrap() };
+                (label, Vec::new())
+            }
+        };
+        for p in paths {
+            if !all.contains(&p) {
+                all.push(p);
+            }
+        }
+        let count = all.len();
+        status.set(format!("Opening {count} file{}…", if count == 1 { "" } else { "s" }));
+        root.run(|| spawn(async move {
+            let label = space_label.clone();
+            let opened = all.clone();
+            match blocking(move || Space::open(label, &opened, RULER_BUCKETS, CONTENTS_LABELS)).await {
+                Ok(Ok(sp)) => {
+                    let id = match &target {
+                        Some(t) => t.id,
+                        None => {
+                            let id = next_id.get();
+                            next_id.set(id + 1);
+                            id
+                        }
+                    };
+                    let shared = SharedSpace { id, space: Arc::new(sp) };
+                    let mut v = spaces.get();
+                    match v.iter().position(|s| s.id == id) {
+                        Some(i) => v[i] = shared.clone(),
+                        None => v.push(shared.clone()),
+                    }
+                    spaces.set(v);
+                    activate(Some(shared));
+                    status.set(String::new());
+                    let mut r = recent.get();
+                    picker::remember(&mut r, Recent { name: space_label, paths: all });
+                    recent.set(r);
+                }
+                Ok(Err(e)) => {
+                    status.set(String::new());
+                    say(format!("Could not open: {e}"));
+                }
+                Err(e) => {
+                    status.set(String::new());
+                    say(format!("Could not open: {e}"));
+                }
+            }
+        }));
+    }
+
+    pub fn close_space(self, id: u64) {
+        let Ws { spaces, file, .. } = self;
+        let activate = move |sp: Option<SharedSpace>| self.activate(sp);
+        let mut v = spaces.get();
+        let Some(i) = v.iter().position(|s| s.id == id) else { return };
+        v.remove(i);
+        let was_shown = file.with(|f| f.as_ref().is_some_and(|f| f.id == id));
+        let next = v.get(i.min(v.len().saturating_sub(1))).cloned();
+        spaces.set(v);
+        if was_shown {
+            activate(next);
+        }
+    }
+
+    pub fn open_picker(self) {
+        let Ws { pk_open, pk_q, pk_ticked, pk_into, pk_into_menu, pk_field, open_menu, .. } = self;
+        pk_q.set(String::new());
+        pk_ticked.set(Vec::new());
+        pk_into.set(None);
+        pk_into_menu.set(false);
+        open_menu.set(false);
+        pk_open.set(true);
+        set_timeout(std::time::Duration::from_millis(30), move || pk_field.focus());
+    }
+
+    pub fn close_picker(self) {
+        let Ws { pk_open, pk_into_menu, .. } = self;
+        pk_open.set(false);
+        pk_into_menu.set(false);
+    }
+
+    /// A path on this Mac lists its folder; anything else (a server) waits for the Devices dock.
+    pub fn pk_local(self) -> bool {
+        picker::is_local(self.pk_q.get().trim())
+    }
+
+    pub fn pk_listing(self) -> Result<(PathBuf, String, Vec<Entry>), String> {
+        let Ws { pk_q, .. } = self;
+        let (dir, pat) = picker::split_query(pk_q.get().trim());
+        picker::list(&dir, &pat).map(|v| (dir, pat, v)).map_err(|e| e.to_string())
+    }
+
+    pub fn pk_targets(self) -> Vec<PathBuf> {
+        let Ws { pk_q, pk_ticked, .. } = self;
+        let ticked = pk_ticked.get();
+        if !ticked.is_empty() {
+            return ticked;
+        }
+        let q = pk_q.get();
+        let q = q.trim();
+        if !picker::is_local(q) {
+            return Vec::new();
+        }
+        let p = picker::expand(q);
+        if p.is_file() {
+            return vec![p];
+        }
+        let (dir, pat) = picker::split_query(q);
+        if !picker::is_glob(&pat) {
+            return Vec::new();
+        }
+        picker::list(&dir, &pat).map(|v| v.into_iter().filter(|e| !e.is_dir).map(|e| e.path).collect()).unwrap_or_default()
+    }
+
+    pub fn pk_go(self) {
+        let Ws { pk_into, .. } = self;
+        let open_space = move |p: Vec<PathBuf>, into: Option<u64>| self.open_space(p, into);
+        let close_picker = move || self.close_picker();
+        let pk_targets = move || self.pk_targets();
+        let paths = pk_targets();
+        if paths.is_empty() {
+            return;
+        }
+        let into = pk_into.get();
+        close_picker();
+        open_space(paths, into);
+    }
+
+    pub fn browse_mac(self) {
+        let Ws { root, .. } = self;
+        let open_space = move |p: Vec<PathBuf>, into: Option<u64>| self.open_space(p, into);
+        let close_picker = move || self.close_picker();
+        close_picker();
+        root.run(|| spawn(async move {
+            let dialog = nsh_core::file_dialog::OpenDialog::files().multiple(true).title("Open log files").button_label("Open");
+            if let Ok(Some(paths)) = nsh_core::element::pick_paths(dialog).await {
+                open_space(paths, None);
+            }
+        }));
+    }
+
+    pub fn line_count(self) -> usize {
+        self.file.with(|f| f.as_ref().map_or(0, |f| f.space.len()))
+    }
+
+    pub fn merged(self) -> bool {
+        self.file.with(|f| f.as_ref().is_some_and(|f| f.space.is_merged()))
+    }
+
+    pub fn space_name(self) -> String {
+        let Ws { shown_name, .. } = self;
+        let n = shown_name.get();
+        if n.is_empty() { "No Log Space".to_string() } else { n }
+    }
+
+    pub fn selected_text(self) -> Option<(usize, String, String)> {
+        let Ws { file, selected, .. } = self;
+        let (Some(sp), Some(n)) = (file.get(), selected.get()) else { return None };
+        let (line, src) = sp.space.raw(n)?;
+        Some((n, line, src))
+    }
+}

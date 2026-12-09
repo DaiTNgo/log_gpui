@@ -1,16 +1,20 @@
 # log_nsh
 
 The log viewer's UI in Rust on Native Shell (nsh 0.8.1), next to `log_gpui` (ADR 0018, task 4.1 of
-`openspec/changes/migrate-to-native-shell`). So far: a window with a sidebar and a tab bar
-(placeholders) and a Raw / Parsed grid over one file, through `log_core`'s Line Index, a
-`virtual_list` and Syntax Color. No screen is ported yet.
+`openspec/changes/migrate-to-native-shell`). So far: the workspace of the redesign canvas ("01b"): title bar, left
+dock, tab bar, view bar (Search, Go to time), Open files (⌘O: the app's own picker with Recent,
+folder browsing with ticks, globs and "Browse this Mac…"), one tab per Static Log Space whose files are
+merged by timestamp with a SOURCE column, a Parsed grid (through `log_core`, a `virtual_list` and
+Syntax Color), Inspector, Focus Pane, status bar, and the right dock
+(Filter / Highlights / Columns) at full height with its footer. Search, Filter and the other
+screens are not wired yet.
 
 ```sh
 cd crates/log_nsh
 ./bench/make-qjs-patch.sh          # FIRST, before any cargo or nsh command (see below)
 cargo run -- path/to/file.log      # the native window (macOS / Linux / Windows backend)
 nsh check                          # cargo check of the crate and its tests
-nsh test                           # unit tests and tests/smoke.rs (nsh-testing, headless)
+nsh test                           # unit tests and tests/*.rs (nsh-testing, headless)
 cargo test --test smoke            # only the smoke test
 nsh package --target macos         # (not run for this crate yet)
 ```
@@ -60,6 +64,6 @@ nsh to move to the final `rsa 0.10`, or put SSH in a helper process.
 
 `tests/smoke.rs` opens `crates/log_gpui/tests/fixtures/formats/log4j_ttcc.log` (there is no root
 `tests/fixtures`; the path moves when `log_gpui` goes) through the same `set_open_path` the command
-line uses, and checks the sidebar, the tab, the row numbers and texts, then the Parsed switch.
+line uses, and checks the left dock, the tab, the row numbers and texts, then the docks and panels.
 The TTCC fixture has no timestamp the Auto-detect understands, so the Parsed cells of that file are
 empty; the cell split is covered by `src/file.rs` unit tests.

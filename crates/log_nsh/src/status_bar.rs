@@ -1,0 +1,96 @@
+//! The status bar under the left dock and the center.
+
+use crate::kit::*;
+use crate::state::*;
+use nsh_core::prelude::*;
+
+pub fn status_bar(w: Ws) -> View {
+    let Ws { file, stats, selected, left, side, inspector, gt_prev, toast, .. } = w;
+    let undo = move || w.undo();
+    let line_count = move || w.line_count();
+    let dock = |p: LeftPanel, path: &'static str, label: &'static str, id: &'static str| {
+        icon_btn(path, label, id, move || left.get() == Some(p), move || left.set(if left.get() == Some(p) { None } else { Some(p) }))
+    };
+    let counts = move |error: bool| {
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(5.0))
+            .px(px(6.0))
+            .py(px(2.0))
+            .rounded(px(4.0))
+            .hover(|s| s.bg(rgb(pal::HOVER)))
+            .test_id(if error { "errors" } else { "warnings" })
+            .child(view().w(px(7.0)).h(px(7.0)).rounded(px(if error { 1.0 } else { 4.0 })).bg(rgb(if error { pal::ERROR } else { pal::WARN_DOT })))
+            .child(
+                ui(move || SharedString::from(stats.with(|s| s.as_ref().map_or("–".to_string(), |s| fmt_count(if error { s.errors } else { s.warns })))))
+                    .text_size(px(12.0))
+                    .text_color(rgb(pal::FG2)),
+            )
+    };
+    view()
+        .h(px(28.0))
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .px(px(8.0))
+        .bg(rgb(pal::CHROME))
+        .border_t(px(1.0))
+        .border_color(rgb(pal::LINE))
+        .test_id("statusbar")
+        .child(dock(LeftPanel::Spaces, ic::SPACES, "Log Spaces", "dock-spaces"))
+        .child(dock(LeftPanel::Devices, ic::DEVICES, "Devices", "dock-devices"))
+        .child(dock(LeftPanel::Contents, ic::CONTENTS, "Contents", "dock-contents"))
+        .child(vsep())
+        .child(counts(true))
+        .child(counts(false))
+        .child(vsep())
+        .child(view().flex_row().items_center().gap(px(6.0)).ml(px(6.0)).child(dot(pal::GHOST, 7.0)).child(
+            ui(move || {
+                SharedString::from(file.with(|f| match f {
+                    Some(f) => format!("Static · {} file{}", f.space.files.len(), if f.space.files.len() == 1 { "" } else { "s" }),
+                    None => "No Log Space".to_string(),
+                }))
+            })
+            .text_size(px(12.0))
+            .text_color(rgb(pal::FG2)),
+        ))
+        .child(spacer())
+        .child(when(move || !toast.get().is_empty(), move || {
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .mr(px(12.0))
+                .test_id("toast")
+                .child(ui(move || SharedString::from(toast.get())).text_size(px(12.0)).text_color(rgb(pal::FG2)))
+                .child(when(move || gt_prev.get().is_some(), move || {
+                    view()
+                        .px(px(6.0))
+                        .py(px(1.0))
+                        .rounded(px(4.0))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(pal::HOVER)))
+                        .test_id("undo")
+                        .on_press(undo)
+                        .child(ui("Undo").text_size(px(12.0)).text_color(rgb(pal::ACCENT)).font_weight(FontWeight(600)))
+                }))
+        }))
+        .child(
+            mono(move || {
+                SharedString::from(match selected.get() {
+                    Some(n) => format!("{} of {}", spaced(n + 1), spaced(line_count())),
+                    None => format!("{} lines", spaced(line_count())),
+                })
+            })
+            .text_size(px(11.5))
+            .text_color(rgb(pal::MUTED))
+            .test_id("info"),
+        )
+        .child(view().ml(px(12.0)).px(px(8.0)).py(px(2.0)).rounded(px(4.0)).hover(|s| s.bg(rgb(pal::HOVER))).child(ui("Auto-detect").text_size(px(12.0)).text_color(rgb(pal::FG2))))
+        .child(vsep())
+        .child(icon_btn(ic::INSPECTOR, "Inspector ⌘I", "dock-inspector", move || inspector.get(), move || inspector.set(!inspector.get())))
+        // Only while the right dock is hidden: when it shows, its footer's hide button sits in this corner.
+        .child(when(move || !side.get(), move || icon_btn(ic::RIGHT_DOCK, "Show the right dock: Filter, Highlights, Columns  ⌘⌥B", "dock-right", || false, move || side.set(true))))
+}

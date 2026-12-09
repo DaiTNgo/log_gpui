@@ -19,7 +19,7 @@ pub struct Span {
 }
 
 /// One Parsed View row.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParsedRow {
     pub time: String,
     pub level: String,
@@ -28,9 +28,11 @@ pub struct ParsedRow {
     pub marker: Option<u32>,
     pub tag: String,
     pub message: String,
+    /// The name of the row's file (the SOURCE column of a merged Log Space).
+    pub source: String,
 }
 
-/// Counts of one stretch of the file for the Time Histogram and the overview ruler.
+/// Counts of one stretch of the file for the overview ruler.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Bucket {
     pub errors: usize,
@@ -38,7 +40,7 @@ pub struct Bucket {
     pub others: usize,
 }
 
-/// What one pass over the whole file tells the status bar, the histogram and the ruler.
+/// What one pass over the whole file tells the status bar, the ruler, the Contents dock and Go to time.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Stats {
     pub errors: usize,
@@ -47,6 +49,89 @@ pub struct Stats {
     pub buckets: Vec<Bucket>,
     /// The time of the first line of each label stretch (`labels` of them), empty where unknown.
     pub labels: Vec<String>,
+    /// The clock (ms since midnight, [`clock_ms`]) of the first and the last line that has one.
+    pub first_ms: Option<u64>,
+    pub last_ms: Option<u64>,
+}
+
+/// Milliseconds since midnight of a time cell or a typed time: `10:04`,
+/// `10:04:12`, `10:04:12.118` (or `,118`), with any date before it
+/// (`2026-10-20 10:04`, `2026-10-20T10:04:12Z`). None if it is not one.
+pub fn clock_ms(time: &str) -> Option<u64> {
+    let t = time.trim().rsplit([' ', 'T']).next()?;
+    let t = t.trim_end_matches('Z');
+    let mut parts = t.split(':');
+    let (h, m) = (parts.next()?, parts.next()?);
+    let sec = parts.next();
+    if parts.next().is_some() {
+        return None;
+    }
+    let num = |s: &str, max: u64| -> Option<u64> {
+        if s.is_empty() || s.len() > 2 || !s.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        s.parse().ok().filter(|n| *n <= max)
+    };
+    let (h, m) = (num(h, 23)?, num(m, 59)?);
+    let (s, ms) = match sec {
+        None => (0, 0),
+        Some(sec) => {
+            let (whole, frac) = match sec.split_once(['.', ',']) {
+                Some((w, f)) => (w, Some(f)),
+                None => (sec, None),
+            };
+            let ms = match frac {
+                None => 0,
+                Some(f) if !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit()) => format!("{:0<3}", &f[..f.len().min(3)]).parse().ok()?,
+                Some(_) => return None,
+            };
+            (num(whole, 59)?, ms)
+        }
+    };
+    Some(((h * 60 + m) * 60 + s) * 1000 + ms)
+}
+
+/// `36_000_000` -> `10:00:00`.
+pub fn fmt_clock(ms: u64) -> String {
+    format!("{:02}:{:02}:{:02}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60)
+}
+
+/// What the Go to time field holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GoTo {
+    Empty,
+    /// Not a time this field reads.
+    Bad,
+    /// A clock, in ms since midnight.
+    At(u64),
+}
+
+/// Reads the Go to time field: a clock ([`clock_ms`]) or `-15m` / `-30s` / `-2h`
+/// back from `newest` (the clock of the file's newest line).
+pub fn parse_go_to(q: &str, newest: Option<u64>) -> GoTo {
+    let q = q.trim();
+    if q.is_empty() {
+        return GoTo::Empty;
+    }
+    if let Some(back) = q.strip_prefix('-') {
+        let back = back.trim();
+        let Some(unit) = back.chars().last() else { return GoTo::Bad };
+        let step = match unit {
+            's' => 1000,
+            'm' => 60_000,
+            'h' => 3_600_000,
+            _ => return GoTo::Bad,
+        };
+        let n: u64 = match back[..back.len() - 1].trim().parse() {
+            Ok(n) => n,
+            Err(_) => return GoTo::Bad,
+        };
+        return match newest {
+            Some(t) => GoTo::At(t.saturating_sub(n * step)),
+            None => GoTo::Bad,
+        };
+    }
+    clock_ms(q).map_or(GoTo::Bad, GoTo::At)
 }
 
 /// The clock part of a timestamp cell (`2026-10-20 10:04:12.118` -> `10:04:12`).
@@ -158,6 +243,10 @@ impl LogFile {
                     }
                     None => b.others += 1,
                 }
+                if let Some(t) = clock_ms(&r.time) {
+                    st.first_ms.get_or_insert(t);
+                    st.last_ms = Some(t);
+                }
                 for (k, at) in label_at.iter().enumerate() {
                     if *at == line {
                         st.labels[k] = clock(&r.time);
@@ -167,6 +256,25 @@ impl LogFile {
             from += rows.len();
         }
         st
+    }
+
+    /// The first line whose clock is at or after `target` (ms since midnight), and
+    /// its time cell; lines without a time are passed over (blocking: run it off
+    /// the UI thread).
+    pub fn first_at_or_after(&self, target: u64) -> Option<(usize, String)> {
+        const CHUNK: usize = 4096;
+        let mut from = 0;
+        while from < self.len() {
+            let rows = self.parsed(from, CHUNK);
+            if rows.is_empty() {
+                break;
+            }
+            if let Some(i) = rows.iter().position(|r| clock_ms(&r.time).is_some_and(|t| t >= target)) {
+                return Some((from + i, rows[i].time.clone()));
+            }
+            from += rows.len();
+        }
+        None
     }
 
     /// The same lines parsed (time, level, tag, message).
@@ -183,6 +291,7 @@ impl LogFile {
                 marker: level_marker(e.level),
                 tag: e.tag().to_string(),
                 message: e.payload().to_string(),
+                source: String::new(),
             })
             .collect()
     }
@@ -236,6 +345,34 @@ mod tests {
         assert_eq!(st.buckets[0], Bucket { errors: 1, warns: 1, others: 0 });
         assert_eq!(st.buckets[1].others, 2);
         assert_eq!(st.labels, vec!["10:00:01".to_string(), "10:00:04".to_string()]);
+    }
+
+    #[test]
+    fn reads_clocks_and_go_to_times() {
+        assert_eq!(clock_ms("10:04"), Some(36_240_000));
+        assert_eq!(clock_ms("2026-10-20 10:04:12.118"), Some(36_252_118));
+        assert_eq!(clock_ms("2026-10-20T10:04:12,5Z"), Some(36_252_500));
+        assert_eq!(clock_ms("24:00"), None);
+        assert_eq!(clock_ms("10:4x"), None);
+        assert_eq!(clock_ms("hello"), None);
+        assert_eq!(parse_go_to("", None), GoTo::Empty);
+        assert_eq!(parse_go_to("10:05:30", None), GoTo::At(36_330_000));
+        assert_eq!(parse_go_to("2026-12-08 10:06", None), GoTo::At(36_360_000));
+        assert_eq!(parse_go_to("-15m", Some(36_000_000)), GoTo::At(35_100_000));
+        assert_eq!(parse_go_to("-15m", None), GoTo::Bad);
+        assert_eq!(parse_go_to("-15x", Some(1)), GoTo::Bad);
+        assert_eq!(parse_go_to("soon", None), GoTo::Bad);
+        assert_eq!(fmt_clock(36_330_000), "10:05:30");
+    }
+
+    #[test]
+    fn finds_the_first_line_at_or_after_a_time() {
+        let (_g, f) = file("2026-10-20 10:00:01.123 INFO a x\n  at stack\n2026-10-20 10:00:05.000 WARN a y\n2026-10-20 10:00:09.000 INFO a z\n");
+        assert_eq!(f.first_at_or_after(clock_ms("10:00:02").unwrap()).map(|(n, _)| n), Some(2));
+        assert_eq!(f.first_at_or_after(clock_ms("10:00:05").unwrap()).map(|(n, _)| n), Some(2));
+        assert_eq!(f.first_at_or_after(clock_ms("10:01").unwrap()), None);
+        let st = f.stats(2, 2);
+        assert_eq!((st.first_ms, st.last_ms), (clock_ms("10:00:01.123"), clock_ms("10:00:09")));
     }
 
     #[test]

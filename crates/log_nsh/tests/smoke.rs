@@ -18,6 +18,9 @@ fn fixture() -> PathBuf {
 }
 
 fn app() -> Headless {
+    // Recent goes to a scratch folder, not the user's.
+    // SAFETY: set before the engine starts, in this test binary's only test.
+    unsafe { std::env::set_var("LOG_NSH_CONFIG_DIR", std::env::temp_dir().join(format!("log_nsh_cfg_{}", std::process::id()))) };
     log_nsh::set_open_path(Some(fixture()));
     let mut config = EngineConfig::new(Root::of::<log_nsh::App>());
     config.environment = Environment { os: Os::MacOs, idiom: Idiom::Desktop, ..Environment::default() };
@@ -37,10 +40,11 @@ fn opens_a_file_in_the_workspace_and_toggles_the_docks() {
     let mut app = app();
     let all = texts(&app);
     println!("WORKSPACE {all:?}");
-    // Left dock (Log Spaces): the Static Log Space and its file; status bar line count.
+    // Left dock (Log Spaces): the Static Log Space and its file (no line count there); status bar line count.
     assert!(all.iter().any(|t| t == "Open Files…"), "{all:?}");
     assert!(all.iter().any(|t| t == "log4j_ttcc.log"), "tree row: {all:?}");
     assert!(all.iter().any(|t| t == "4 lines"), "{all:?}");
+    assert_eq!(all.iter().filter(|t| t.ends_with(" lines")).count(), 1, "only the status bar counts lines: {all:?}");
     assert!(all.iter().any(|t| t == "MESSAGE"), "column header: {all:?}");
     // Parsed rows: gutter numbers 1..4 and the message cell (Syntax Color splits it into pieces).
     for n in ["1", "2", "3", "4"] {
@@ -66,4 +70,20 @@ fn opens_a_file_in_the_workspace_and_toggles_the_docks() {
     assert!(all.iter().any(|t| t == "3 shown"), "Columns: {all:?}");
     assert!(!all.iter().any(|t| t == "Inspector"), "Inspector hidden: {all:?}");
     assert!(all.iter().any(|t| t == "Add Device"), "Devices panel: {all:?}");
+
+    // Right dock: pressing the footer button of the panel that shows keeps it;
+    // the footer's hide button closes the dock, the status bar's toggle brings it back.
+    app.press("id:panel-columns").unwrap();
+    app.wait(Duration::from_millis(200)).unwrap();
+    assert!(texts(&app).iter().any(|t| t == "3 shown"), "Columns stays: {:?}", texts(&app));
+    // One right-dock button in that corner: while the dock shows, only the footer's hide button.
+    assert!(app.press("id:dock-right").is_err(), "status bar has no dock button while the dock shows");
+    app.press("id:hide-right-dock").unwrap();
+    app.wait(Duration::from_millis(200)).unwrap();
+    assert!(!texts(&app).iter().any(|t| t == "Columns"), "dock hidden: {:?}", texts(&app));
+    app.press("id:dock-right").unwrap();
+    app.press("id:panel-highlights").unwrap();
+    app.wait(Duration::from_millis(200)).unwrap();
+    let all = texts(&app);
+    assert!(all.iter().any(|t| t == "Highlights") && all.iter().any(|t| t == "0 on"), "Highlights: {all:?}");
 }
