@@ -4,8 +4,9 @@
 //! nsh in here.
 
 use crate::file::{GoTo, ParsedRow, Stats, clock, clock_ms, level_color, level_marker};
-use log_core::index::view_rows::ViewRows;
+use log_core::filter_index::{ViewIndex, ViewIndexRead};
 use log_core::space_view::{ParsedFile, build_space_view};
+use log_core::view_data::{BoundRows, ViewData};
 use log_core::workspace::log_space::{LogSpace, LogSpaceKind};
 use std::collections::HashMap;
 use std::io;
@@ -22,7 +23,11 @@ pub struct SpaceFile {
 pub struct Space {
     pub name: String,
     pub files: Vec<SpaceFile>,
-    rows: ViewRows,
+    /// The merged rows, the files they read (by file id) and their Filter
+    /// columns, for Filter and Highlight Rules.
+    view: ViewData,
+    parsed: HashMap<String, ParsedFile>,
+    index: ViewIndex,
     /// Counts for the status bar, the ruler and the Contents dock; times for Go to time.
     pub stats: Stats,
 }
@@ -62,18 +67,18 @@ impl Space {
             parsed.insert(f.file_id.clone(), p.clone());
             files.push(SpaceFile { name: f.display_name.clone(), path, parsed: p });
         }
-        let rows = build_space_view(&space, &parsed).view.rows;
-        let mut out = Self { name, files, rows, stats: Stats::default() };
+        let built = build_space_view(&space, &parsed);
+        let mut out = Self { name, files, view: built.view, parsed, index: built.index, stats: Stats::default() };
         out.stats = out.count(buckets, labels);
         Ok(out)
     }
 
     pub fn len(&self) -> usize {
-        self.rows.len()
+        self.view.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty()
+        self.view.is_empty()
     }
 
     /// Whether the rows come from more than one file (the SOURCE column shows).
@@ -83,7 +88,15 @@ impl Space {
 
     /// Row `n`'s file (by place) and line in it.
     fn at(&self, n: usize) -> Option<(usize, usize)> {
-        self.rows.get(n)
+        self.view.get(n)
+    }
+
+    /// Reads the rows and their Filter columns (blocking: the files' locks are
+    /// held while `f` runs).
+    pub fn with_rows<T>(&self, f: impl FnOnce(&BoundRows<'_>, &ViewIndexRead<'_>) -> T) -> T {
+        let rows = self.view.bind(&self.parsed);
+        let index = self.index.read(&self.view.rows);
+        f(&rows, &index)
     }
 
     /// Rows `from..from + count`, parsed (time, level, tag, message, source).

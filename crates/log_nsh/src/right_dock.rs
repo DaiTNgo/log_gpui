@@ -3,52 +3,16 @@
 use crate::kit::*;
 use crate::state::*;
 use nsh_core::prelude::*;
+use crate::filter_hl::{RULE_COLORS, Rule, time_ok};
 use nsh_core::element::input;
 
 pub fn right_dock(w: Ws) -> impl IntoElement {
-    let Ws { side, panel, cols, time_from, time_to, .. } = w;
+    let Ws { side, panel, cols, fh, .. } = w;
     let merged = move || w.merged();
+    fh.start(w);
     when(move || side.get(), move || {
-        // A panel's head line: its name, a summary, and an action on the right.
-        let head = |name: &'static str, sum: String, action: Option<View>| {
-            let mut h = view()
-                .h(px(32.0))
-                .flex_none()
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .pl(px(12.0))
-                .pr(px(8.0))
-                .border_b(px(1.0))
-                .border_color(rgb(pal::CELL_LINE))
-                .test_id("panel-head")
-                .child(ui(name).text_size(px(12.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG)))
-                .child(ui(sum).flex_1().truncate().text_size(px(11.5)).text_color(rgb(pal::FAINT)));
-            if let Some(a) = action {
-                h = h.child(a);
-            }
-            h
-        };
         let body = dynamic(move || match panel.get() {
-            Panel::Highlights => view()
-                .child(head(
-                    Panel::Highlights.label(),
-                    "0 on".to_string(),
-                    Some(
-                        view()
-                            .h(px(22.0))
-                            .flex_row()
-                            .items_center()
-                            .gap(px(5.0))
-                            .px(px(6.0))
-                            .rounded(px(4.0))
-                            .hover(|s| s.bg(rgb(pal::HOVER)))
-                            .label("New Highlight Rule")
-                            .child(icon(ic::PLUS, 10.0).text_color(rgb(pal::ACCENT)))
-                            .child(ui("New rule").text_size(px(11.5)).text_color(rgb(pal::ACCENT))),
-                    ),
-                ))
-                .child(view().pt(px(10.0)).px(px(18.0)).child(text("A Highlight Rule paints every row that matches it.").font_family(SANS).text_size(px(11.5)).text_color(rgb(pal::HINT)))),
+            Panel::Highlights => untracked(|| highlights(w)),
             Panel::Columns => {
                 let c = cols.get();
                 let row = move |label: &'static str, on: bool, id: &'static str, flip: fn(&mut Cols)| {
@@ -63,7 +27,7 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                         .rounded(px(5.0))
                         .cursor_pointer()
                         .hover(|s| s.bg(rgb(pal::HOVER)))
-                        .test_id(id)
+                        .test_id(&id)
                         .on_press(move || {
                             let mut c = cols.get();
                             flip(&mut c);
@@ -94,50 +58,7 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                     .child(row("MODULE", c.module, "col-module", |c| c.module = !c.module))
                     .child(row("MESSAGE", c.message, "col-message", |c| c.message = !c.message))
             }
-            Panel::Filter => {
-                let time_field = |placeholder: &'static str, sig: Signal<String>| {
-                    input()
-                        .flex_1()
-                        .h(px(22.0))
-                        .px(px(6.0))
-                        .rounded(px(4.0))
-                        .border_1()
-                        .border_color(rgb(pal::LINE))
-                        .bg(rgb(pal::BG))
-                        .font_family(MONO)
-                        .text_size(px(11.5))
-                        .placeholder(placeholder)
-                        .value(sig)
-                        .on_change(move |s: &str| sig.set(s.to_string()))
-                };
-                view()
-                    .child(head(Panel::Filter.label(), "No conditions — every line shows".to_string(), None))
-                    .child(
-                        view()
-                            .mt(px(4.0))
-                            .h(px(28.0))
-                            .label("Any time form a log line has, such as 10:30, 2026-12-08 10:30:00 or -15m")
-                            .flex_row()
-                            .items_center()
-                            .gap(px(6.0))
-                            .pl(px(29.0))
-                            .pr(px(14.0))
-                            .child(ui("Time").w(px(42.0)).text_size(px(12.0)).text_color(rgb(pal::FG)))
-                            .child(time_field("from", time_from))
-                            .child(ui("–").text_color(rgb(pal::GHOST)))
-                            .child(time_field("to", time_to)),
-                    )
-                    .child(
-                        view()
-                            .h(px(26.0))
-                            .flex_row()
-                            .items_center()
-                            .gap(px(7.0))
-                            .pl(px(15.0))
-                            .child(icon(ic::PLUS, 10.0).text_color(rgb(pal::ACCENT)))
-                            .child(ui("Filter by column").text_size(px(12.0)).text_color(rgb(pal::ACCENT))),
-                    )
-            }
+            Panel::Filter => untracked(|| filter(w)),
         });
         // The footer, in line with the status bar: a button per panel (pressing the
         // one that shows does nothing, so a stray click never closes the dock), then
@@ -168,7 +89,10 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                     .label(p.tip())
                     .test_id(p.button_id())
                     .on_press(move || panel.set(p))
-                    .child(icon(p.icon(), 14.0).text_color(move || rgb(if on() { pal::ACCENT } else { pal::MUTED }))),
+                    .relative()
+                    .child(icon(p.icon(), 14.0).text_color(move || rgb(if on() { pal::ACCENT } else { pal::MUTED })))
+                    // A dot while the Filter has conditions on.
+                    .child(when(move || p == Panel::Filter && fh.active(w) > 0, || view().absolute().top(px(3.0)).right(px(4.0)).child(dot(pal::ACCENT, 5.0)))),
             );
         }
         let footer = footer.child(spacer()).child(
@@ -194,5 +118,535 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
             .test_id("right-dock")
             .child(view().flex_1().min_h(px(0.0)).child(body))
             .child(footer)
+    })
+}
+
+/// A panel's head line: its name, a summary, and an action on the right.
+fn head(name: &'static str, sum: impl IntoReactive<SharedString>, action: Option<View>) -> View {
+    let mut h = view()
+        .h(px(32.0))
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .pl(px(12.0))
+        .pr(px(8.0))
+        .border_b(px(1.0))
+        .border_color(rgb(pal::CELL_LINE))
+        .test_id("panel-head")
+        .child(ui(name).text_size(px(12.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG)))
+        .child(ui(sum).flex_1().truncate().text_size(px(11.5)).text_color(rgb(pal::FAINT)).test_id("panel-sum"));
+    if let Some(a) = action {
+        h = h.child(a);
+    }
+    h
+}
+
+/// A small text button in the accent color.
+fn link(label: impl IntoReactive<SharedString>, id: String, press: impl Fn() + 'static) -> View {
+    view()
+        .h(px(22.0))
+        .flex_row()
+        .items_center()
+        .gap(px(5.0))
+        .px(px(6.0))
+        .rounded(px(4.0))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(pal::HOVER)))
+        .test_id(&id)
+        .on_press(press)
+        .child(ui(label).text_size(px(11.5)).text_color(rgb(pal::ACCENT)))
+}
+
+/// A checkbox of a Filter Value: ticked shows the value; in Hide mode it is crossed out in grey.
+fn checkbox(ticked: bool, hide: bool) -> View {
+    let c = if hide { pal::FAINT } else { pal::ACCENT };
+    let b = view()
+        .w(px(13.0))
+        .h(px(13.0))
+        .flex_none()
+        .rounded(px(3.0))
+        .items_center()
+        .justify_center()
+        .border_1()
+        .border_color(rgb(if ticked { c } else { 0xB4BECC }))
+        .bg(rgb(if ticked { c } else { pal::BG }));
+    if ticked { b.child(icon(if hide { ic::CLOSE } else { ic::CHECK }, 9.0).text_color(rgb(pal::BG))) } else { b }
+}
+
+const BAD: u32 = 0xC2362F;
+
+/// The Filter panel: the Time Range, a row per column, "+ Filter by column",
+/// and how many lines go to the Focus Pane.
+fn filter(w: Ws) -> View {
+    let Ws { fh, time_from, time_to, .. } = w;
+    let time_field = |placeholder: &'static str, sig: Signal<String>, id: &'static str| {
+        input()
+            .flex_1()
+            .h(px(22.0))
+            .px(px(6.0))
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(move || {
+                let t = sig.get();
+                rgb(if !time_ok(&t) { BAD } else if t.trim().is_empty() { pal::LINE } else { 0x9DB8F0 })
+            })
+            .bg(rgb(pal::BG))
+            .font_family(MONO)
+            .text_size(px(11.5))
+            .placeholder(placeholder)
+            .value(sig)
+            .on_change(move |s: &str| sig.set(s.to_string()))
+            .test_id(&id)
+    };
+    let summary = move || {
+        SharedString::from(match fh.active(w) {
+            0 => "No conditions — every line shows".to_string(),
+            1 => "1 condition on".to_string(),
+            n => format!("{n} conditions on"),
+        })
+    };
+    view()
+        .child(head(Panel::Filter.label(), summary, None))
+        .child(
+            view()
+                .mt(px(4.0))
+                .h(px(28.0))
+                .label("Any time form a log line has, such as 10:30, 2026-12-08 10:30:00 or -15m")
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .pl(px(29.0))
+                .pr(px(14.0))
+                .child(ui("Time").w(px(42.0)).text_size(px(12.0)).text_color(rgb(pal::FG)))
+                .child(time_field("from", time_from, "time-from"))
+                .child(ui("–").text_color(rgb(pal::GHOST)))
+                .child(time_field("to", time_to, "time-to")),
+        )
+        .child(dynamic(move || {
+            let shown = fh.shown.get();
+            let mut list = view();
+            for key in shown {
+                list = list.child(untracked(|| column_row(w, key)));
+            }
+            list
+        }))
+        .child(
+            view()
+                .h(px(26.0))
+                .flex_row()
+                .items_center()
+                .gap(px(7.0))
+                .pl(px(15.0))
+                .cursor_pointer()
+                .test_id("filter-by-column")
+                .on_press(move || fh.adding.set(!fh.adding.get_untracked()))
+                .child(icon(ic::PLUS, 10.0).text_color(rgb(pal::ACCENT)))
+                .child(ui("Filter by column").text_size(px(12.0)).text_color(rgb(pal::ACCENT))),
+        )
+        .child(when(move || fh.adding.get(), move || {
+            dynamic(move || {
+                let shown = fh.shown.get();
+                let mut menu = view().mx(px(10.0)).py(px(4.0)).rounded(px(6.0)).border_1().border_color(rgb(pal::LINE)).bg(rgb(pal::BG)).test_id("filter-pick");
+                let cols: Vec<_> = fh.columns.get().into_iter().filter(|c| !shown.contains(&c.key)).collect();
+                if cols.is_empty() {
+                    menu = menu.child(ui("Every column has a row").px(px(10.0)).py(px(4.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT)));
+                }
+                for c in cols {
+                    let key = c.key.clone();
+                    let n = if c.overflow { "too many values".to_string() } else { format!("{} values", c.values.len()) };
+                    let mut item = view()
+                        .h(px(24.0))
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .px(px(10.0))
+                        .test_id(&format!("fpick-{key}"))
+                        .child(mono(c.name.clone()).flex_1().text_color(rgb(if c.overflow { pal::GHOST } else { pal::FG })))
+                        .child(ui(n).text_size(px(11.0)).text_color(rgb(pal::FAINT)));
+                    if c.overflow {
+                        item = item.label("Too many values to filter (at most 1000). Search for it instead.");
+                    } else {
+                        item = item.cursor_pointer().hover(|s| s.bg(rgb(pal::HOVER))).on_press(move || {
+                            let mut v = fh.shown.get_untracked();
+                            v.push(key.clone());
+                            fh.shown.set(v);
+                            let mut o = fh.open.get_untracked();
+                            o.push(key.clone());
+                            fh.open.set(o);
+                            fh.adding.set(false);
+                        });
+                    }
+                    menu = menu.child(item);
+                }
+                menu
+            })
+        }))
+        .child(
+            ui(move || {
+                SharedString::from(fh.passing.with(|p| match p {
+                    Some(p) if p.rows.len() == p.of => format!("Focus Pane: every line ({})", spaced(p.of)),
+                    Some(p) => format!("Focus Pane: {} of {} lines", spaced(p.rows.len()), spaced(p.of)),
+                    None => String::new(),
+                }))
+            })
+            .mt(px(8.0))
+            .pl(px(15.0))
+            .text_size(px(11.5))
+            .text_color(rgb(pal::HINT))
+            .test_id("filter-pass"),
+        )
+}
+
+/// One column of the Filter: its name and a summary of its condition; expanded,
+/// Show only | Hide, "Find or add value", and its values with their counts.
+fn column_row(w: Ws, key: String) -> View {
+    let fh = w.fh;
+    let k1 = key.clone();
+    let k2 = key.clone();
+    let is_open = move || fh.open.with(|o| o.contains(&k1));
+    let header = dynamic(move || {
+        let key = k2.clone();
+        let open = fh.open.with(|o| o.contains(&key));
+        let info = fh.columns.with(|c| c.iter().find(|c| c.key == key).cloned());
+        let name = info.as_ref().map_or_else(|| key.to_uppercase(), |i| i.name.clone());
+        let (sum, on, hide) = fh.filter.with(|f| match f.column(&key) {
+            Some(c) if c.is_active() => {
+                let mut items: Vec<String> = c.values.iter().map(|v| info.as_ref().map_or_else(|| v.clone(), |i| i.display(v))).collect();
+                items.extend(c.custom.iter().map(|t| format!("“{t}”")));
+                (format!("{}{}", if c.hide { "not " } else { "" }, items.join(", ")), true, c.hide)
+            }
+            _ => ("any".to_string(), false, false),
+        });
+        let k = key.clone();
+        view()
+            .h(px(26.0))
+            .flex_row()
+            .items_center()
+            .gap(px(7.0))
+            .pl(px(13.0))
+            .pr(px(12.0))
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(pal::HOVER)))
+            .test_id(&format!("fcol-{key}"))
+            .on_press(move || {
+                let mut o = fh.open.get_untracked();
+                if let Some(i) = o.iter().position(|x| *x == k) {
+                    o.remove(i);
+                } else {
+                    o.push(k.clone());
+                }
+                fh.open.set(o);
+            })
+            .child(icon(if open { ic::CHEV_DOWN } else { ic::CHEV_RIGHT }, 10.0).text_color(rgb(pal::MUTED)))
+            .child(mono(name).w(px(80.0)).truncate().text_color(rgb(pal::FG)))
+            .child(
+                ui(sum)
+                    .flex_1()
+                    .truncate()
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight(if on { 500 } else { 400 }))
+                    .text_color(rgb(if !on { pal::GHOST } else if hide { pal::MUTED } else { pal::ACCENT }))
+                    .test_id(&format!("fsum-{key}")),
+            )
+    });
+    let k3 = key.clone();
+    view().child(header).child(when(is_open, move || untracked(|| expanded(w, k3.clone()))))
+}
+
+fn expanded(w: Ws, key: String) -> View {
+    let fh = w.fh;
+    let q = signal(fh.find_of(&key));
+    let hide = {
+        let key = key.clone();
+        move || fh.filter.with(|f| f.column(&key).is_some_and(|c| c.hide))
+    };
+    let seg = |label: &'static str, to_hide: bool| {
+        let key = key.clone();
+        let hide = hide.clone();
+        let on = move || hide() == to_hide;
+        let on2 = on.clone();
+        view()
+            .h(px(20.0))
+            .px(px(8.0))
+            .rounded(px(4.0))
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .bg(move || if on() { rgb(pal::BG) } else { rgba(0) })
+            .test_id(&format!("fmode-{key}-{}", if to_hide { "hide" } else { "show" }))
+            .on_press({
+                let key = key.clone();
+                move || fh.edit(|f| f.set_hide(&key, to_hide))
+            })
+            .child(ui(label).text_size(px(11.5)).text_color(move || rgb(if on2() { pal::FG } else { pal::MUTED })))
+    };
+    let distinct = {
+        let key = key.clone();
+        move || SharedString::from(fh.columns.with(|c| c.iter().find(|c| c.key == key).map_or(String::new(), |c| format!("{} values", c.values.len()))))
+    };
+    let k_find = key.clone();
+    let k_add = key.clone();
+    let k_list = key.clone();
+    let k_rm = key.clone();
+    let add = move || {
+        let t = q.get_untracked();
+        if !t.trim().is_empty() {
+            fh.edit(|f| {
+                f.add_custom(&k_add, &t);
+            });
+            q.set(String::new());
+            fh.set_find(&k_add, String::new());
+        }
+    };
+    let add2 = add.clone();
+    view()
+        .pl(px(30.0))
+        .pr(px(12.0))
+        .pb(px(6.0))
+        .gap(px(4.0))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(view().flex_row().p(px(2.0)).rounded(px(5.0)).bg(rgb(pal::HOVER)).label("Hide Mode").child(seg("Show only", false)).child(seg("Hide", true)))
+                .child(spacer())
+                .child(ui(distinct).text_size(px(11.0)).text_color(rgb(pal::FAINT))),
+        )
+        .child(
+            input()
+                .h(px(22.0))
+                .px(px(6.0))
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(rgb(pal::LINE))
+                .bg(rgb(pal::BG))
+                .font_family(MONO)
+                .text_size(px(11.5))
+                .placeholder("Find or add value…")
+                .label("Find or add a value")
+                .value(q)
+                .on_change(move |s: &str| {
+                    q.set(s.to_string());
+                    fh.set_find(&k_find, s.to_string());
+                })
+                .on_submit(move |_: &str| add())
+                .test_id(&format!("ffind-{key}")),
+        )
+        .child(dynamic(move || {
+            let key = k_list.clone();
+            let ql = q.get().trim().to_lowercase();
+            let info = fh.columns.with(|c| c.iter().find(|c| c.key == key).cloned());
+            let (ticked, custom, hide) = fh.filter.with(|f| f.column(&key).map_or((vec![], vec![], false), |c| (c.values.clone(), c.custom.clone(), c.hide)));
+            let mut list = view();
+            let values = info.as_ref().map_or(vec![], |i| i.values.clone());
+            for (display, folded, n) in values.iter().filter(|v| ql.is_empty() || v.0.to_lowercase().contains(&ql)).take(6).cloned() {
+                let on = ticked.contains(&folded);
+                let k = key.clone();
+                let d = display.clone();
+                list = list.child(
+                    view()
+                        .h(px(22.0))
+                        .flex_row()
+                        .items_center()
+                        .gap(px(7.0))
+                        .px(px(4.0))
+                        .rounded(px(4.0))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(pal::HOVER)))
+                        .test_id(&format!("fval-{key}-{folded}"))
+                        .on_press(move || fh.edit(|f| f.toggle_value(&k, &d)))
+                        .child(checkbox(on, hide))
+                        .child(mono(display).flex_1().truncate().text_color(rgb(pal::FG)))
+                        .child(ui(fmt_count(n)).text_size(px(11.0)).text_color(rgb(pal::FAINT))),
+                );
+            }
+            for t in custom {
+                let k = key.clone();
+                let t2 = t.clone();
+                list = list.child(
+                    view()
+                        .h(px(22.0))
+                        .flex_row()
+                        .items_center()
+                        .gap(px(7.0))
+                        .px(px(4.0))
+                        .rounded(px(4.0))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(pal::HOVER)))
+                        .test_id(&format!("fcustom-{key}-{t}"))
+                        .on_press(move || fh.edit(|f| f.remove_custom(&k, &t2)))
+                        .child(checkbox(true, hide))
+                        .child(mono(format!("“{t}”")).truncate().text_color(rgb(pal::FG)))
+                        .child(ui("contains").text_size(px(11.0)).text_color(rgb(pal::FAINT))),
+                );
+            }
+            let exact = values.iter().any(|v| v.0.to_lowercase() == ql);
+            if !ql.is_empty() && !exact {
+                let add = add2.clone();
+                let typed = q.get_untracked().trim().to_string();
+                list = list.child(link(format!("+ Add “{typed}” — contains"), format!("fadd-{key}"), move || add()));
+            }
+            list
+        }))
+        .child(view().flex_row().child(link("Remove", format!("fremove-{key}"), move || {
+            let k = k_rm.clone();
+            fh.edit(|f| f.clear_column(&k));
+            fh.shown.set(fh.shown.get_untracked().into_iter().filter(|x| *x != k).collect());
+            fh.open.set(fh.open.get_untracked().into_iter().filter(|x| *x != k).collect());
+        })))
+}
+
+/// The Highlights panel: New rule, then the rules with their switch and remove button.
+fn highlights(w: Ws) -> View {
+    let fh = w.fh;
+    let sum = move || SharedString::from(format!("{} on", fh.rules.with(|r| r.iter().filter(|r| r.on).count())));
+    let new_btn = view()
+        .h(px(22.0))
+        .flex_row()
+        .items_center()
+        .gap(px(5.0))
+        .px(px(6.0))
+        .rounded(px(4.0))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(pal::HOVER)))
+        .label("New Highlight Rule")
+        .test_id("hl-new")
+        .on_press(move || {
+            fh.new_open.set(!fh.new_open.get_untracked());
+            fh.new_err.set(String::new());
+        })
+        .child(icon(ic::PLUS, 10.0).text_color(rgb(pal::ACCENT)))
+        .child(ui("New rule").text_size(px(11.5)).text_color(rgb(pal::ACCENT)));
+    view()
+        .child(head(Panel::Highlights.label(), sum, Some(new_btn)))
+        .child(when(move || fh.new_open.get(), move || untracked(|| new_rule(w))))
+        .child(dynamic(move || {
+            let rules = fh.rules.get();
+            if rules.is_empty() {
+                return view().pt(px(10.0)).px(px(18.0)).child(text("A Highlight Rule paints every row that matches it.").font_family(SANS).text_size(px(11.5)).text_color(rgb(pal::HINT)));
+            }
+            let mut list = view().pt(px(4.0));
+            for r in rules {
+                list = list.child(rule_row(w, r));
+            }
+            list
+        }))
+}
+
+fn new_rule(w: Ws) -> View {
+    let fh = w.fh;
+    let add = move || fh.add_rule();
+    let mut swatches = view().flex_row().items_center().gap(px(6.0));
+    for (i, c) in RULE_COLORS.iter().copied().enumerate() {
+        swatches = swatches.child(
+            view()
+                .w(px(18.0))
+                .h(px(18.0))
+                .rounded(px(4.0))
+                .cursor_pointer()
+                .bg(rgb(c))
+                .border_2()
+                .border_color(move || if fh.new_color.get() == c { rgb(pal::FG2) } else { rgb(pal::BG) })
+                .test_id(&format!("hl-color-{i}"))
+                .on_press(move || fh.new_color.set(c)),
+        );
+    }
+    view()
+        .mx(px(10.0))
+        .my(px(8.0))
+        .p(px(8.0))
+        .gap(px(8.0))
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(rgb(pal::LINE))
+        .bg(rgb(pal::BG))
+        .child(
+            input()
+                .h(px(24.0))
+                .px(px(6.0))
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(move || rgb(if fh.new_err.get().is_empty() { pal::LINE } else { BAD }))
+                .font_family(MONO)
+                .text_size(px(11.5))
+                .placeholder("LEVEL = ERROR, or timeout && payment")
+                .label("A column value (LEVEL = ERROR) or words to find in the line")
+                .value(fh.new_text)
+                .on_change(move |s: &str| {
+                    fh.new_text.set(s.to_string());
+                    fh.new_err.set(String::new());
+                })
+                .on_submit(move |_: &str| add())
+                .test_id("hl-new-input"),
+        )
+        .child(swatches.child(spacer()).child(link("Add", "hl-add".to_string(), add)))
+        .child(when(move || !fh.new_err.get().is_empty(), move || ui(move || SharedString::from(fh.new_err.get())).text_size(px(11.0)).text_color(rgb(BAD)).test_id("hl-error")))
+}
+
+fn rule_row(w: Ws, r: Rule) -> View {
+    let fh = w.fh;
+    let id = r.id;
+    view()
+        .h(px(26.0))
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .pl(px(14.0))
+        .pr(px(6.0))
+        .mx(px(6.0))
+        .rounded(px(5.0))
+        .hover(|s| s.bg(rgb(pal::HOVER)))
+        .opacity(if r.on { 1.0 } else { 0.6 })
+        .label("Highlight Rule — tints the rows")
+        .child(view().w(px(12.0)).h(px(12.0)).rounded(px(3.0)).flex_none().bg(rgb(r.color)))
+        .child(mono(r.text.clone()).flex_1().truncate().text_color(rgb(pal::FG)))
+        .child(view().cursor_pointer().test_id(&format!("hl-rule-{id}")).on_press(move || fh.flip_rule(id)).child(switch(r.on)))
+        .child(
+            view()
+                .w(px(20.0))
+                .h(px(20.0))
+                .rounded(px(4.0))
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .label("Remove the rule")
+                .test_id(&format!("hl-remove-{id}"))
+                .on_press(move || fh.remove_rule(id))
+                .child(icon(ic::CLOSE, 10.0).text_color(rgb(pal::MUTED))),
+        )
+}
+
+/// In the status bar while the Filter has conditions on and its panel does not
+/// show (the dock hidden, or another panel up): "Filter · N"; pressing it shows
+/// the Filter panel.
+pub fn filter_chip(w: Ws) -> AnyElement {
+    let Ws { fh, side, panel, .. } = w;
+    dynamic(move || {
+        let n = fh.active(w);
+        if n == 0 || (side.get() && panel.get() == Panel::Filter) {
+            return view();
+        }
+        let desc = fh.describe(w);
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .ml(px(10.0))
+            .px(px(8.0))
+            .py(px(2.0))
+            .rounded(px(4.0))
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(pal::HOVER)))
+            .label(format!("Filter: {desc} — open the Filter panel  ⌘⌥1"))
+            .test_id("filter-chip")
+            .on_press(move || {
+                side.set(true);
+                panel.set(Panel::Filter);
+            })
+            .child(icon(ic::FILTER, 12.0).text_color(rgb(pal::ACCENT)))
+            .child(ui(format!("Filter · {n}")).text_size(px(12.0)).text_color(rgb(pal::ACCENT)))
     })
 }

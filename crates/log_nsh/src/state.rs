@@ -165,6 +165,8 @@ pub struct Ws {
     /// one shows, the center is that page instead of the Log Space in `file`.
     pub pages: Signal<Vec<Page>>,
     pub page: Signal<Option<Page>>,
+    /// Filter and Highlight Rules (the right dock's panels).
+    pub fh: crate::filter_hl::FilterHl,
 }
 
 impl Ws {
@@ -205,6 +207,7 @@ impl Ws {
             list: element_ref(),
             pages: signal(Vec::new()),
             page: signal(None),
+            fh: crate::filter_hl::FilterHl::new(),
         }
     }
 

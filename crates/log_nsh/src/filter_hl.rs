@@ -1,0 +1,474 @@
+//! Filter and Highlight Rules of the shown Log Space: their conditions, and
+//! what they give (the rows that pass the Filter, the paint of each row),
+//! worked out off the UI thread on `log_core::filter` and `log_core::highlight`.
+//!
+//! The Filter never hides a row of the Parsed View: the rows that pass are kept
+//! in [`FilterHl::passing`] for the Focus Pane. A Highlight Rule paints the
+//! background of every row it matches.
+
+use crate::state::{SharedSpace, Ws};
+use log_core::filter::{FilterPass, FilterState, parse_time_bound};
+use log_core::filter_index::{ColumnIndex, ViewIndexRead};
+use log_core::highlight::{HighlightRule, MESSAGE_COLUMN, paint_rows_with};
+use log_core::palette::HighlightColor;
+use log_core::rows::Rows;
+use log_core::search_expr::{Matcher, parse};
+use nsh_core::prelude::*;
+use std::sync::Arc;
+
+/// The six colors of a new Highlight Rule (the design's swatches).
+pub const RULE_COLORS: [u32; 6] = [0xFFC98A, 0xFFE27A, 0xBDE5C8, 0xB9D5F5, 0xE2CCF5, 0xF7C0C7];
+
+/// A column the Filter can use, with its values and how many rows hold each.
+#[derive(Clone, PartialEq, Debug)]
+pub struct ColInfo {
+    pub key: String,
+    /// As the panel writes it: LEVEL, MODULE, SOURCE, or the field's name.
+    pub name: String,
+    /// (as shown, folded, rows).
+    pub values: Vec<(String, String, usize)>,
+    /// More values than a Filter can tick (log_core's `MAX_DISTINCT`).
+    pub overflow: bool,
+}
+
+impl ColInfo {
+    fn of(c: &ColumnIndex) -> Self {
+        let name = match c.key.as_str() {
+            "source" | "level" | "module" | "stream" => c.key.to_uppercase(),
+            "request_id" => "REQUEST ID".to_string(),
+            "trace_id" => "TRACE ID".to_string(),
+            _ => c.label.clone(),
+        };
+        let mut values: Vec<_> = c.values.iter().filter(|v| v.count > 0).map(|v| (v.display.clone(), v.folded.clone(), v.count)).collect();
+        values.sort_by(|a, b| b.2.cmp(&a.2));
+        ColInfo { key: c.key.clone(), name, values, overflow: c.overflow }
+    }
+
+    /// A Filter Value as the column shows it.
+    pub fn display(&self, folded: &str) -> String {
+        self.values.iter().find(|v| v.1 == folded).map_or_else(|| folded.to_string(), |v| v.0.clone())
+    }
+}
+
+/// The rows that pass the Filter in one Log Space, for the Focus Pane.
+#[derive(Clone, Debug)]
+pub struct Passing {
+    pub space: u64,
+    seq: u64,
+    pub rows: FilterPass,
+    /// Rows of the space.
+    pub of: usize,
+}
+
+impl PartialEq for Passing {
+    fn eq(&self, o: &Self) -> bool {
+        self.space == o.space && self.seq == o.seq
+    }
+}
+
+/// What a Highlight Rule tests.
+#[derive(Clone, PartialEq, Debug)]
+pub enum RuleKind {
+    /// A value of one column (`LEVEL = ERROR`), on `log_core::highlight`.
+    Column(HighlightRule),
+    /// A Search Expression over the whole line (`timeout && payment`).
+    Expr(String),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Rule {
+    pub id: u64,
+    pub kind: RuleKind,
+    /// As the list writes it.
+    pub text: String,
+    /// One of [`RULE_COLORS`].
+    pub color: u32,
+    pub on: bool,
+}
+
+/// Reads what was typed in New rule: `COLUMN = value` (or `COLUMN: value`)
+/// for a column of the space, else a Search Expression over the line.
+pub fn parse_rule(id: u64, typed: &str, color: u32, columns: &[ColInfo]) -> Result<Rule, String> {
+    let t = typed.trim();
+    if t.is_empty() {
+        return Err("Type a column value (LEVEL = ERROR) or words to find".to_string());
+    }
+    let hc = HighlightColor::Custom(log_core::palette::format_hex(color));
+    if let Some((left, right)) = t.split_once(['=', ':']) {
+        let (left, right) = (left.trim(), right.trim().trim_matches('"'));
+        let key = left.to_lowercase().replace(' ', "_");
+        let known = key == MESSAGE_COLUMN || columns.iter().any(|c| c.key == key || c.name.eq_ignore_ascii_case(left));
+        if known && !right.is_empty() {
+            let key = columns.iter().find(|c| c.name.eq_ignore_ascii_case(left)).map_or(key, |c| c.key.clone());
+            let (values, custom) = if key == MESSAGE_COLUMN { (vec![], vec![right.to_string()]) } else { (vec![right.to_string()], vec![]) };
+            let rule = HighlightRule::new(id, &key, &values, &custom, hc).map_err(|e| format!("{e:?}"))?;
+            let name = columns.iter().find(|c| c.key == key).map_or_else(|| key.to_uppercase(), |c| c.name.clone());
+            return Ok(Rule { id, kind: RuleKind::Column(rule), text: format!("{name} = {right}"), color, on: true });
+        }
+    }
+    match parse(t) {
+        Ok(Some(_)) => Ok(Rule { id, kind: RuleKind::Expr(t.to_string()), text: t.to_string(), color, on: true }),
+        Ok(None) => Err("Type a column value (LEVEL = ERROR) or words to find".to_string()),
+        Err(e) => Err(e.message()),
+    }
+}
+
+/// The paint of each row of one Log Space: a byte per row (0: none, else the
+/// place of the color in `colors`, from 1).
+#[derive(Clone, Debug)]
+pub struct Paints {
+    space: u64,
+    seq: u64,
+    rows: Arc<Vec<u8>>,
+    colors: Vec<u32>,
+}
+
+impl PartialEq for Paints {
+    fn eq(&self, o: &Self) -> bool {
+        self.space == o.space && self.seq == o.seq
+    }
+}
+
+impl Paints {
+    /// The background a rule paints row `n` of space `space` with.
+    pub fn color(&self, space: u64, n: usize) -> Option<u32> {
+        if self.space != space {
+            return None;
+        }
+        let at = *self.rows.get(n)?;
+        at.checked_sub(1).and_then(|i| self.colors.get(i as usize)).copied()
+    }
+}
+
+/// Every signal of the Filter and Highlights panels; one field of [`Ws`].
+#[derive(Clone, Copy)]
+pub struct FilterHl {
+    /// The Filter's conditions on columns (the Time Range is typed in
+    /// `Ws::time_from` / `Ws::time_to`).
+    pub filter: Signal<FilterState>,
+    /// The columns with a row in the Filter panel, the ones expanded, and
+    /// what is typed in each one's Find or add value field.
+    pub shown: Signal<Vec<String>>,
+    pub open: Signal<Vec<String>>,
+    pub find: Signal<Vec<(String, String)>>,
+    /// The "+ Filter by column" menu shows.
+    pub adding: Signal<bool>,
+    /// The Filter columns of the shown Log Space.
+    pub columns: Signal<Vec<ColInfo>>,
+    /// The rows that pass the Filter (None until worked out): what the Focus Pane lists.
+    pub passing: Signal<Option<Passing>>,
+    pub rules: Signal<Vec<Rule>>,
+    pub paints: Signal<Option<Paints>>,
+    /// New rule: its form shows, what is typed, the color picked, why it cannot be added.
+    pub new_open: Signal<bool>,
+    pub new_text: Signal<String>,
+    pub new_color: Signal<u32>,
+    pub new_err: Signal<String>,
+    next_id: Signal<u64>,
+    /// Counts the works started, so an older result never replaces a newer one.
+    seq: Signal<u64>,
+    pass_seq: Signal<u64>,
+}
+
+impl FilterHl {
+    pub fn new() -> Self {
+        FilterHl {
+            filter: signal(FilterState::default()),
+            shown: signal(Vec::new()),
+            open: signal(Vec::new()),
+            find: signal(Vec::new()),
+            adding: signal(false),
+            columns: signal(Vec::new()),
+            passing: signal(None),
+            rules: signal(Vec::new()),
+            paints: signal(None),
+            new_open: signal(false),
+            new_text: signal(String::new()),
+            new_color: signal(RULE_COLORS[0]),
+            new_err: signal(String::new()),
+            next_id: signal(1),
+            seq: signal(0),
+            pass_seq: signal(0),
+        }
+    }
+
+    fn next_seq(self) -> u64 {
+        let s = self.seq.get_untracked() + 1;
+        self.seq.set(s);
+        s
+    }
+
+    /// Works the columns, the passing rows and the paints out again whenever
+    /// the shown Log Space, the Filter or the rules change. Called once.
+    pub fn start(self, w: Ws) {
+        let Ws { file, time_from, time_to, .. } = w;
+        let fh = self;
+        // The columns of the space shown; its first rows in the panel.
+        effect(move || {
+            let Some(sp) = file.get() else {
+                fh.columns.set(Vec::new());
+                return;
+            };
+            let id = sp.id;
+            spawn(async move {
+                let space = sp.space.clone();
+                let Ok(cols) = blocking(move || space.with_rows(|_, idx| idx.columns_in_use().filter(|c| c.key != "stream").map(ColInfo::of).collect::<Vec<_>>())).await else { return };
+                if file.with_untracked(|f| f.as_ref().map(|f| f.id)) != Some(id) {
+                    return;
+                }
+                if fh.shown.get_untracked().is_empty() {
+                    let first: Vec<String> = ["source", "level", "module"].iter().filter(|k| cols.iter().any(|c| &c.key == *k)).filter(|k| **k != "source" || sp.space.is_merged()).map(|k| k.to_string()).collect();
+                    fh.shown.set(first);
+                }
+                fh.columns.set(cols);
+            });
+        });
+        // The rows that pass.
+        effect(move || {
+            let Some(sp) = file.get() else {
+                fh.passing.set(None);
+                return;
+            };
+            let mut f = fh.filter.get();
+            f.set_time_range(&time_from.get(), &time_to.get());
+            let seq = fh.next_seq();
+            fh.pass_seq.set(seq);
+            let SharedSpace { id, space } = sp;
+            spawn(async move {
+                let Ok(rows) = blocking(move || {
+                    let n = space.len();
+                    if !f.is_applied() {
+                        return FilterPass::All { rows: n };
+                    }
+                    space.with_rows(|rows, idx| {
+                        let newest = idx.time_span().map(|(_, last)| last);
+                        let range = (resolve(&f.time_range.from, newest), resolve(&f.time_range.to, newest));
+                        f.set_time_range(&range.0, &range.1);
+                        FilterPass::from(f.evaluate(idx, rows))
+                    })
+                })
+                .await
+                else {
+                    return;
+                };
+                if fh.pass_seq.get_untracked() == seq || fh.passing.with_untracked(|p| p.as_ref().is_none_or(|p| p.space != id)) {
+                    let of = file.with_untracked(|f| f.as_ref().map_or(0, |f| f.space.len()));
+                    fh.passing.set(Some(Passing { space: id, seq, rows, of }));
+                }
+            });
+        });
+        // The paint of each row.
+        effect(move || {
+            let Some(sp) = file.get() else {
+                fh.paints.set(None);
+                return;
+            };
+            let rules: Vec<Rule> = fh.rules.get().into_iter().filter(|r| r.on).collect();
+            let seq = fh.next_seq();
+            let SharedSpace { id, space } = sp;
+            if rules.is_empty() {
+                fh.paints.set(Some(Paints { space: id, seq, rows: Arc::new(Vec::new()), colors: Vec::new() }));
+                return;
+            }
+            spawn(async move {
+                let colors: Vec<u32> = rules.iter().map(|r| r.color).collect();
+                let Ok(rows) = blocking(move || space.with_rows(|rows, idx| paint(&rules, rows, idx))).await else { return };
+                if fh.paints.with_untracked(|p| p.as_ref().is_none_or(|p| p.seq < seq || p.space != id)) {
+                    fh.paints.set(Some(Paints { space: id, seq, rows: Arc::new(rows), colors }));
+                }
+            });
+        });
+    }
+
+    /// Adds the rule typed in New rule; says why when it cannot.
+    pub fn add_rule(self) {
+        let id = self.next_id.get_untracked();
+        let cols = self.columns.get_untracked();
+        match parse_rule(id, &self.new_text.get_untracked(), self.new_color.get_untracked(), &cols) {
+            Ok(r) => {
+                self.next_id.set(id + 1);
+                let mut v = self.rules.get_untracked();
+                v.push(r);
+                self.rules.set(v);
+                self.new_text.set(String::new());
+                self.new_err.set(String::new());
+                self.new_open.set(false);
+                // The next rule gets the next color.
+                let at = RULE_COLORS.iter().position(|c| *c == self.new_color.get_untracked()).unwrap_or(0);
+                self.new_color.set(RULE_COLORS[(at + 1) % RULE_COLORS.len()]);
+            }
+            Err(e) => self.new_err.set(e),
+        }
+    }
+
+    pub fn flip_rule(self, id: u64) {
+        let mut v = self.rules.get_untracked();
+        if let Some(r) = v.iter_mut().find(|r| r.id == id) {
+            r.on = !r.on;
+        }
+        self.rules.set(v);
+    }
+
+    pub fn remove_rule(self, id: u64) {
+        let mut v = self.rules.get_untracked();
+        v.retain(|r| r.id != id);
+        self.rules.set(v);
+    }
+
+    /// Changes the Filter's conditions.
+    pub fn edit(self, f: impl FnOnce(&mut FilterState)) {
+        let mut s = self.filter.get_untracked();
+        f(&mut s);
+        self.filter.set(s);
+    }
+
+    pub fn find_of(self, key: &str) -> String {
+        self.find.with(|v| v.iter().find(|(k, _)| k == key).map(|(_, q)| q.clone()).unwrap_or_default())
+    }
+
+    pub fn set_find(self, key: &str, q: String) {
+        let mut v = self.find.get_untracked();
+        v.retain(|(k, _)| k != key);
+        v.push((key.to_string(), q));
+        self.find.set(v);
+    }
+
+    /// How many conditions are on: columns with one, and the Time Range.
+    pub fn active(self, w: Ws) -> usize {
+        let time = !w.time_from.get().trim().is_empty() || !w.time_to.get().trim().is_empty();
+        self.filter.with(|f| f.columns.iter().filter(|c| c.is_active()).count()) + time as usize
+    }
+
+    /// The Filter in words: `LEVEL is error or warn · from 10:00`.
+    pub fn describe(self, w: Ws) -> String {
+        let cols = self.columns.get();
+        let mut parts: Vec<String> = self.filter.with(|f| {
+            f.columns
+                .iter()
+                .filter(|c| c.is_active())
+                .map(|c| {
+                    let info = cols.iter().find(|i| i.key == c.column);
+                    let name = info.map_or_else(|| c.column.to_uppercase(), |i| i.name.clone());
+                    let mut items: Vec<String> = c.values.iter().map(|v| info.map_or_else(|| v.clone(), |i| i.display(v))).collect();
+                    items.extend(c.custom.iter().map(|t| format!("“{t}”")));
+                    if c.hide { format!("{name} not {}", items.join(", ")) } else { format!("{name} is {}", items.join(" or ")) }
+                })
+                .collect()
+        });
+        let (from, to) = (w.time_from.get(), w.time_to.get());
+        let (from, to) = (from.trim(), to.trim());
+        if !from.is_empty() || !to.is_empty() {
+            let mut t = String::new();
+            if !from.is_empty() {
+                t.push_str(&format!("from {from}"));
+            }
+            if !to.is_empty() {
+                if !t.is_empty() {
+                    t.push(' ');
+                }
+                t.push_str(&format!("to {to}"));
+            }
+            parts.push(t);
+        }
+        parts.join(" · ")
+    }
+}
+
+impl Default for FilterHl {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// `-15m` / `-30s` / `-2h` back from `newest` (seconds), as a number of
+/// seconds `parse_time_bound` reads; anything else as typed.
+fn resolve(typed: &str, newest: Option<f64>) -> String {
+    match relative(typed) {
+        Some(back) => newest.map_or(String::new(), |n| format!("{:.3}", n - back)),
+        None => typed.trim().to_string(),
+    }
+}
+
+/// Seconds a `-15m` form goes back, if it is one.
+fn relative(typed: &str) -> Option<f64> {
+    let back = typed.trim().strip_prefix('-')?.trim();
+    let unit = back.chars().last()?;
+    let step = match unit {
+        's' => 1.0,
+        'm' => 60.0,
+        'h' => 3600.0,
+        'd' => 86400.0,
+        _ => return None,
+    };
+    back[..back.len() - 1].trim().parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0).map(|n| n * step)
+}
+
+/// Whether a Time field holds a time it reads (empty is fine: no bound).
+pub fn time_ok(typed: &str) -> bool {
+    let t = typed.trim();
+    t.is_empty() || relative(t).is_some() || parse_time_bound(t, 0.0).is_ok()
+}
+
+/// The byte of each row: the first rule in the list that matches it, from 1.
+fn paint<R: Rows + ?Sized>(rules: &[Rule], rows: &R, idx: &ViewIndexRead) -> Vec<u8> {
+    let n = rows.len();
+    // Column rules go through log_core's paint (by value ids where the index keeps them).
+    let col: Vec<(usize, HighlightRule)> = rules
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| match &r.kind {
+            RuleKind::Column(h) => Some((i, h.clone())),
+            _ => None,
+        })
+        .collect();
+    let col_rules: Vec<HighlightRule> = col.iter().map(|(_, h)| h.clone()).collect();
+    let by_col = paint_rows_with(&col_rules, rows, Some(idx), 0);
+    let exprs: Vec<(usize, Matcher)> = rules
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| match &r.kind {
+            RuleKind::Expr(t) => parse(t).ok().flatten().map(|e| (i, Matcher::compile(&e))),
+            _ => None,
+        })
+        .collect();
+    (0..n)
+        .map(|row| {
+            let c = by_col.get(row).map(|p| col[p.rule].0);
+            let first_expr = c.unwrap_or(usize::MAX);
+            let e = if exprs.iter().any(|(i, _)| *i < first_expr) {
+                rows.get(row).and_then(|entry| exprs.iter().take_while(|(i, _)| *i < first_expr).find(|(_, m)| m.is_match(&entry.raw_line)).map(|(i, _)| *i))
+            } else {
+                None
+            };
+            e.or(c).map_or(0, |i| (i + 1).min(255) as u8)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cols() -> Vec<ColInfo> {
+        vec![ColInfo { key: "level".into(), name: "LEVEL".into(), values: vec![("ERROR".into(), "error".into(), 1)], overflow: false }]
+    }
+
+    #[test]
+    fn reads_a_column_rule_or_an_expression() {
+        let r = parse_rule(1, "LEVEL = ERROR", RULE_COLORS[0], &cols()).unwrap();
+        assert!(matches!(r.kind, RuleKind::Column(ref h) if h.column == "level" && h.values == vec!["error".to_string()]));
+        assert_eq!(r.text, "LEVEL = ERROR");
+        let r = parse_rule(2, "timeout && payment", RULE_COLORS[1], &cols()).unwrap();
+        assert_eq!(r.kind, RuleKind::Expr("timeout && payment".into()));
+        assert!(parse_rule(3, "  ", RULE_COLORS[1], &cols()).is_err());
+        assert!(parse_rule(3, "(open", RULE_COLORS[1], &cols()).is_err());
+    }
+
+    #[test]
+    fn reads_relative_times() {
+        assert_eq!(relative("-15m"), Some(900.0));
+        assert_eq!(resolve("-15m", Some(1000.0)), "100.000");
+        assert!(time_ok("10:30") && time_ok("2026-12-08 10:30:00") && time_ok("-15m") && time_ok(""));
+        assert!(!time_ok("soon"));
+    }
+}
