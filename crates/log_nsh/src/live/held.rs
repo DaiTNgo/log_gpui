@@ -569,6 +569,18 @@ impl LiveSpace {
         }
     }
 
+    /// Stops following file `i` and takes it out (never the last file);
+    /// its name, for what the app says.
+    pub fn remove(&mut self, i: usize) -> Option<String> {
+        if self.files.len() < 2 || i >= self.files.len() {
+            return None;
+        }
+        let f = self.files.remove(i);
+        f.send(SourceCommand::Close);
+        self.rebuild = true;
+        Some(f.name)
+    }
+
     pub fn close(&self) {
         for f in &self.files {
             f.send(SourceCommand::Close);

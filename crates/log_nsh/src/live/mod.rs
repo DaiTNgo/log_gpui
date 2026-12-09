@@ -419,6 +419,23 @@ pub fn rename(w: Ws, t: crate::actions::Target, new: String) -> bool {
     true
 }
 
+/// Remove from Log Space on a file of a Live Log Space of several: it stops
+/// being followed, and the space is built again without it. `false` when
+/// the space is not live.
+pub fn remove_file(w: Ws, id: u64, i: usize) -> bool {
+    let name = w.spaces.with_untracked(|v| v.iter().find(|s| s.id == id).map(|s| s.space.name.clone())).unwrap_or_default();
+    let Some(gone) = with_space(id, |ls| ls.remove(i)).flatten() else { return false };
+    tick_space(w, id, true);
+    // The file was shown alone, or the files after it moved up: the whole space shows.
+    if w.file.with_untracked(|f| f.as_ref().is_some_and(|f| f.id == id && f.part.is_some())) {
+        let sp = w.spaces.with_untracked(|v| v.iter().find(|s| s.id == id).cloned());
+        w.activate(sp);
+    }
+    let device = device_of(w, id).unwrap_or_default();
+    w.say(format!("Removed {gone} from {name} — it is no longer followed; the file on {device} is unchanged"));
+    true
+}
+
 pub fn clear(w: Ws) {
     let name = w.space_name();
     let mut freed = 0;

@@ -235,5 +235,12 @@ fn live_log_spaces() {
     app.press("id:space-ask-go").unwrap();
     until(&mut app, "removed", |a| has(a, "Removed the Log Space big on prod-3 — the files stay where they are") && !has(a, "big on prod-3"));
 
+    // ---- Remove from Log Space on one file of a Live Log Space of several: it is no longer followed.
+    assert!(shows(&app, "id:space-1-file-1"), "{:?}", texts(&app));
+    app.right_click("id:space-1-file-1").unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Remove from Log Space").unwrap();
+    until(&mut app, "file removed", |a| has(a, "Removed worker.log from prod-2 — it is no longer followed; the file on prod-2 is unchanged") && !shows(a, "id:space-1-file-1"));
+
     let _ = std::fs::remove_dir_all(&root);
 }
