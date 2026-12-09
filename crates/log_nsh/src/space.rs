@@ -37,6 +37,21 @@ pub struct Space {
     /// Each file shown alone (a click on it in the sidebar), made the first
     /// time it is asked for, from the file as already read.
     alone: Vec<OnceLock<Arc<Space>>>,
+    /// Each row's level as the ruler counts it (0 other, 1 warn, 2 error), so
+    /// rows added at the end are counted without reading the others again.
+    levels: Arc<Vec<u8>>,
+}
+
+impl SpaceFile {
+    /// A file already read (the lines a Live file holds), called `name`;
+    /// `path` is what it is known by (`prod-2:/var/log/api/app.log`).
+    pub fn read(name: String, path: PathBuf, parsed: ParsedFile) -> Self {
+        Self { name, path, parsed }
+    }
+
+    pub fn line_count(&self) -> usize {
+        self.parsed.len()
+    }
 }
 
 /// What a Log Space of `paths` is called: the file's name for one file, else
@@ -129,9 +144,95 @@ impl Space {
         }
         let built = build_space_view(&space, &parsed);
         let alone = ordered.iter().map(|_| OnceLock::new()).collect();
-        let mut out = Self { name, files: ordered, view: built.view, parsed, index: built.index, stats: Stats::default(), buckets, labels, alone };
-        out.stats = out.count(buckets, labels);
+        let mut out = Self { name, files: ordered, view: built.view, parsed, index: built.index, stats: Stats::default(), buckets, labels, alone, levels: Arc::default() };
+        let mut levels = Vec::new();
+        out.stats = out.count(0, Stats::default(), &mut levels);
+        out.levels = Arc::new(levels);
         out
+    }
+
+    /// A Log Space of files already read (`SpaceFile::read`), merged by timestamp.
+    pub fn of_read(name: String, files: Vec<SpaceFile>, buckets: usize, labels: usize) -> Self {
+        Self::of(name, files, buckets, labels)
+    }
+
+    /// The space with the lines its files took since it was made: file `i`
+    /// had `had[i]` lines then. The new rows only are placed and counted:
+    /// they go after the rows there are, merged among themselves by time.
+    /// `None` when a new line sorts before the last row, or the files'
+    /// columns changed: then only a build from scratch places it.
+    pub fn appended(&self, had: &[usize]) -> Option<Self> {
+        use log_core::filter_index::ViewIndex;
+        use log_core::index::meta::flags::HAS_TIME;
+        let many = self.files.len() > 1;
+        // (time, file, line) of each new line.
+        let mut new: Vec<(f64, usize, usize)> = Vec::new();
+        for (i, f) in self.files.iter().enumerate() {
+            let from = *had.get(i)?;
+            let to = f.parsed.len();
+            if to < from {
+                return None;
+            }
+            let Some(indexed) = f.parsed.indexed.as_ref() else { continue };
+            for line in from..to {
+                let meta = indexed.meta(line)?;
+                if many && meta.flags & HAS_TIME == 0 && meta.parent_dist == 0 {
+                    return None;
+                }
+                new.push((meta.ts_us as f64 / 1e6, i, line));
+            }
+        }
+        let before = self.len();
+        if new.is_empty() {
+            return None;
+        }
+        if many {
+            new.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+            if let Some(last) = before.checked_sub(1) {
+                let (last_file, _) = self.view.get(last)?;
+                let last_ts = self.index.read(&self.view.rows).effective_timestamp(last)?;
+                let (ts, file, _) = new[0];
+                if ts < last_ts || (ts == last_ts && file < last_file) {
+                    return None;
+                }
+            }
+        }
+        let mut view = self.view.clone();
+        view.rows.extend(new.iter().map(|&(_, f, line)| log_core::index::view_rows::pack(f, line)).collect());
+        let index = match &self.index {
+            ViewIndex::Space(sp) => {
+                let mut sp = (**sp).clone();
+                let untimed = vec![false; self.files.len()];
+                if !sp.append(&view.rows, before, untimed) {
+                    return None;
+                }
+                ViewIndex::Space(Arc::new(sp))
+            }
+            _ => return None,
+        };
+        let files = self.files.iter().map(|f| SpaceFile { name: f.name.clone(), path: f.path.clone(), parsed: f.parsed.clone() }).collect::<Vec<_>>();
+        let alone = files.iter().map(|_| OnceLock::new()).collect();
+        let mut out = Self {
+            name: self.name.clone(),
+            files,
+            view,
+            parsed: self.parsed.clone(),
+            index,
+            stats: Stats::default(),
+            buckets: self.buckets,
+            labels: self.labels,
+            alone,
+            levels: Arc::default(),
+        };
+        let mut levels = (*self.levels).clone();
+        out.stats = out.count(before, self.stats.clone(), &mut levels);
+        out.levels = Arc::new(levels);
+        Some(out)
+    }
+
+    /// The row of line `line` of file `file`, if it is shown.
+    pub fn row_of(&self, file: usize, line: usize) -> Option<usize> {
+        self.view.rows.row_of(file, line)
     }
 
     /// File `i` shown alone: its rows only, counted on their own, read from
@@ -240,40 +341,53 @@ impl Space {
     }
 
     /// Error / Warn counts in `buckets` stretches, `labels` clock labels, the
-    /// first and last clock (one pass over every row).
-    fn count(&self, buckets: usize, labels: usize) -> Stats {
+    /// first and last clock. The rows from `from` on are read (and their
+    /// levels added to `levels`); `st` holds the counts of the rows before.
+    fn count(&self, from: usize, mut st: Stats, levels: &mut Vec<u8>) -> Stats {
         const CHUNK: usize = 4096;
+        let (buckets, labels) = (self.buckets, self.labels);
         let n = self.len();
-        let mut st = Stats { buckets: vec![Default::default(); buckets.max(1)], labels: vec![String::new(); labels], ..Stats::default() };
-        let label_at: Vec<usize> = (0..labels).map(|i| if labels > 1 { i * n.saturating_sub(1) / (labels - 1) } else { 0 }).collect();
-        let mut from = 0;
-        while from < n {
-            let rows = self.parsed(from, CHUNK);
-            for (i, r) in rows.iter().enumerate() {
-                let line = from + i;
-                let b = &mut st.buckets[line * buckets.max(1) / n.max(1)];
-                match r.marker {
+        levels.truncate(from);
+        let mut at = from;
+        while at < n {
+            let rows = self.parsed(at, CHUNK);
+            for r in &rows {
+                levels.push(match r.marker {
                     Some(crate::file::ERROR_MARK) => {
                         st.errors += 1;
-                        b.errors += 1;
+                        2
                     }
                     Some(_) => {
                         st.warns += 1;
-                        b.warns += 1;
+                        1
                     }
-                    None => b.others += 1,
-                }
+                    None => 0,
+                });
                 if let Some(t) = clock_ms(&r.time) {
                     st.first_ms.get_or_insert(t);
                     st.last_ms = Some(t);
                 }
-                for (k, at) in label_at.iter().enumerate() {
-                    if *at == line {
-                        st.labels[k] = clock(&r.time);
-                    }
-                }
             }
-            from += rows.len().max(1);
+            at += rows.len().max(1);
+        }
+        // The stretches and the clock labels are over every row, read from the levels kept.
+        st.buckets = vec![Default::default(); buckets.max(1)];
+        for (line, level) in levels.iter().enumerate() {
+            let b = &mut st.buckets[line * buckets.max(1) / n.max(1)];
+            match level {
+                2 => b.errors += 1,
+                1 => b.warns += 1,
+                _ => b.others += 1,
+            }
+        }
+        st.labels = (0..labels)
+            .map(|i| {
+                let row = if labels > 1 { i * n.saturating_sub(1) / (labels - 1) } else { 0 };
+                self.parsed(row, 1).first().map(|r| clock(&r.time)).unwrap_or_default()
+            })
+            .collect();
+        if n == 0 {
+            st.labels = vec![String::new(); labels];
         }
         st
     }
@@ -338,6 +452,35 @@ mod tests {
         assert_eq!(numbered(".env", &t(&[".env"])), ".env 2");
         let p = |s: &str| PathBuf::from(s);
         assert_eq!(file_names(&[p("/a/app.log"), p("/b/app.log"), p("/b/gw.log")], &t(&["gw.log"])), t(&["app.log", "app 2.log", "gw 2.log"]));
+    }
+
+    #[test]
+    fn new_lines_are_added_at_the_end_without_a_rebuild() {
+        use log_core::index::BytesSource;
+        use log_core::index::file::IndexedFile;
+        let grow = |text: &str| {
+            let src = Arc::new(BytesSource::new(text.as_bytes().to_vec()));
+            let file = IndexedFile::index_now(src.clone(), Default::default()).unwrap();
+            (src, ParsedFile::from_indexed(file))
+        };
+        let (a_src, a) = grow("2026-12-08 10:00:01.000 INFO api one\n");
+        let (b_src, b) = grow("2026-12-08 10:00:02.000 WARN gw two\n");
+        let files = vec![SpaceFile::read("app.log".into(), "prod-2:/a".into(), a.clone()), SpaceFile::read("gw.log".into(), "prod-2:/b".into(), b.clone())];
+        let s = Space::of_read("prod-2".into(), files, 4, 2);
+        assert_eq!(s.len(), 2);
+        a_src.append(b"2026-12-08 10:00:04.000 ERROR api four\n");
+        b_src.append(b"2026-12-08 10:00:03.000 INFO gw three\n");
+        a.indexed.as_ref().unwrap().extend().unwrap();
+        b.indexed.as_ref().unwrap().extend().unwrap();
+        let t = s.appended(&[1, 1]).expect("appended");
+        let msgs: Vec<_> = t.parsed(0, 9).into_iter().map(|r| r.message).collect();
+        assert_eq!(msgs, vec!["api one", "gw two", "gw three", "api four"]);
+        assert_eq!((t.stats.errors, t.stats.warns), (1, 1));
+        assert_eq!(t.row_of(0, 1), Some(3));
+        // A line older than the last row: only a build from scratch places it.
+        b_src.append(b"2026-12-08 10:00:00.000 INFO gw early\n");
+        b.indexed.as_ref().unwrap().extend().unwrap();
+        assert!(t.appended(&[2, 2]).is_none());
     }
 
     #[test]

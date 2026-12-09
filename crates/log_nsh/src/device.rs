@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, oneshot};
+use log_core::live::{LineSource, RemoteCommandSource, RemoteFileSource, SourceCommand, SourceEvent, SourceHandle, SourceStatus, BreakKind};
 
 /// How the app reaches a Device.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
@@ -485,6 +486,12 @@ pub trait Remote: Send + Sync {
         let _ = (command, out);
         Err(format!("{} cannot run commands", d.name))
     }
+
+    /// Follows a file, or runs a command, on the Device as a Live source:
+    /// what it reads comes on the handle. `window` is the Live Window.
+    fn follow(&self, _d: &Device, _what: &Follow, _window: usize) -> Result<SourceHandle, String> {
+        Err("This Device cannot follow files".into())
+    }
 }
 
 /// A piece of what a command run with [`Remote::exec`] prints.
@@ -492,6 +499,15 @@ pub trait Remote: Send + Sync {
 pub enum ExecOut {
     Stdout(Vec<u8>),
     Stderr(Vec<u8>),
+}
+
+/// What a Live Log Space follows on a Device.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Follow {
+    /// A file, by its path on the Device.
+    File(String),
+    /// A Remote Command (`kubectl logs -f worker`): its output is the log.
+    Command(String),
 }
 
 static REMOTE: Mutex<Option<Arc<dyn Remote>>> = Mutex::new(None);
@@ -790,6 +806,38 @@ impl Remote for SshRemote {
         Ok(Shell { output: orx, input: itx, pid })
     }
 
+    fn follow(&self, d: &Device, what: &Follow, window: usize) -> Result<SourceHandle, String> {
+        let server_id = d.server_id.clone().ok_or("Not an SSH Device")?;
+        let servers = Arc::new(Mutex::new(Store::load().servers));
+        let hub = self.hub.clone();
+        Ok(match what {
+            Follow::File(path) => RemoteFileSource {
+                hub,
+                servers,
+                server_id,
+                path: path.clone(),
+                name: format!("{}:{path}", d.name),
+                window,
+                start_time: None,
+                glob_inodes: None,
+                resume: None,
+            }
+            .spawn(),
+            Follow::Command(command) => RemoteCommandSource {
+                hub,
+                servers,
+                server_id,
+                command: command.clone(),
+                preset: None,
+                restart_on_exit: false,
+                name: format!("{}$ {command}", d.name),
+                window,
+                previous: Vec::new(),
+            }
+            .spawn(),
+        })
+    }
+
     fn shell_cwd(&self, d: &Device, pid: u32) -> Option<String> {
         if pid == 0 {
             return None;
@@ -839,6 +887,15 @@ pub struct FakeRemote {
     upload_ms: std::sync::atomic::AtomicU64,
     /// Every command [`Remote::exec`] ran, oldest first.
     pub ran: Mutex<Vec<String>>,
+    /// The files and commands followed, newest last.
+    follows: Mutex<Vec<FakeFollow>>,
+}
+
+/// One file or command a [`FakeRemote`] follows: what it sends and what the app told it.
+struct FakeFollow {
+    what: Follow,
+    events: async_channel::Sender<SourceEvent>,
+    told: Arc<Mutex<Vec<SourceCommand>>>,
 }
 
 impl FakeRemote {
@@ -881,6 +938,66 @@ impl FakeRemote {
 
     pub fn set_upload_ms(&self, ms: u64) {
         self.upload_ms.store(ms, Ordering::SeqCst);
+    }
+
+    /// Sends `event` to every source following `path` (or the command `path`).
+    fn send(&self, path: &str, event: SourceEvent) {
+        for f in self.follows.lock().unwrap().iter() {
+            let on = match &f.what {
+                Follow::File(p) | Follow::Command(p) => p == path,
+            };
+            if on {
+                let _ = f.events.try_send(event.clone());
+            }
+        }
+    }
+
+    /// `text` is written at the end of the file `path` (or printed by the
+    /// command): its whole lines go to the sources that follow it.
+    pub fn grow(&self, path: &str, text: &str) {
+        self.files.lock().unwrap().entry(path.to_string()).or_default().extend_from_slice(text.as_bytes());
+        let lines: Vec<String> = text.lines().map(str::to_string).collect();
+        let bytes = lines.iter().map(|l| l.len() as u32 + 1).collect();
+        self.send(path, SourceEvent::Append { lines, bytes, streams: None });
+    }
+
+    /// The connection of the sources that follow `path` drops: they reconnect.
+    pub fn lose(&self, path: &str) {
+        self.send(path, SourceEvent::Break { kind: BreakKind::Disconnected });
+        self.send(path, SourceEvent::Status(SourceStatus::Reconnecting));
+    }
+
+    /// Another try to reconnect failed.
+    pub fn retry_fails(&self, path: &str) {
+        self.send(path, SourceEvent::Status(SourceStatus::Reconnecting));
+    }
+
+    /// The connection is back: the sources read on where they stopped.
+    pub fn restore(&self, path: &str) {
+        self.send(path, SourceEvent::Status(SourceStatus::Live));
+    }
+
+    /// The file was rotated: `text` is the start of the new file at `path`.
+    pub fn rotate(&self, path: &str, text: &str) {
+        self.files.lock().unwrap().insert(path.to_string(), Vec::new());
+        self.send(path, SourceEvent::Break { kind: BreakKind::Rotated });
+        self.grow(path, text);
+    }
+
+    /// What the app told the sources that follow `path`, oldest first.
+    pub fn told(&self, path: &str) -> Vec<SourceCommand> {
+        self.follows
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|f| matches!(&f.what, Follow::File(p) | Follow::Command(p) if p == path))
+            .flat_map(|f| f.told.lock().unwrap().clone())
+            .collect()
+    }
+
+    /// How many sources follow something now (closed ones left out).
+    pub fn following(&self) -> usize {
+        self.follows.lock().unwrap().iter().filter(|f| !f.events.is_closed() && !f.told.lock().unwrap().contains(&SourceCommand::Close)).count()
     }
 }
 
@@ -1002,6 +1119,56 @@ impl Remote for FakeRemote {
             }
         });
         Ok(Shell { output: orx, input: itx, pid: Arc::new(AtomicU32::new(4242)) })
+    }
+
+    /// Like the real sources: the last `window` lines of the file at once,
+    /// older ones as the window grows (Load more), new ones as [`FakeRemote::grow`] writes them.
+    fn follow(&self, _d: &Device, what: &Follow, window: usize) -> Result<SourceHandle, String> {
+        if self.down.load(Ordering::SeqCst) {
+            return Err("Network is unreachable".into());
+        }
+        let (events, event_rx) = async_channel::unbounded();
+        let (commands, command_rx) = async_channel::unbounded::<SourceCommand>();
+        let all: Vec<String> = match what {
+            Follow::File(p) => self.files.lock().unwrap().get(p).map(|b| String::from_utf8_lossy(b).lines().map(str::to_string).collect()).unwrap_or_default(),
+            Follow::Command(_) => Vec::new(),
+        };
+        let _ = events.try_send(SourceEvent::Status(SourceStatus::Live));
+        // The oldest line sent so far.
+        let mut first = all.len().saturating_sub(window);
+        let tail: Vec<String> = all[first..].to_vec();
+        let bytes: Vec<u32> = tail.iter().map(|l| l.len() as u32 + 1).collect();
+        let end = bytes.iter().map(|b| *b as u64).sum();
+        let _ = events.try_send(SourceEvent::Tail { lines: tail, generation: 0, bytes, end_offset: end });
+        if first > 0 {
+            let _ = events.try_send(SourceEvent::Break { kind: BreakKind::LeftWindow });
+        }
+        let told: Arc<Mutex<Vec<SourceCommand>>> = Arc::default();
+        let (t2, tx) = (told.clone(), events.clone());
+        std::thread::spawn(move || {
+            let mut cleared = false;
+            while let Ok(c) = command_rx.recv_blocking() {
+                t2.lock().unwrap().push(c.clone());
+                match c {
+                    SourceCommand::Close => return,
+                    SourceCommand::Clear => cleared = true,
+                    // A bigger window: older lines, newest of them first sent last.
+                    SourceCommand::SetWindow(n) if !cleared && first > 0 => {
+                        let held = all.len() - first;
+                        let want = n.saturating_sub(held).min(first);
+                        if want > 0 {
+                            let older: Vec<String> = all[first - want..first].to_vec();
+                            first -= want;
+                            let bytes = older.iter().map(|l| l.len() as u32 + 1).collect();
+                            let _ = tx.try_send(SourceEvent::Backfill { lines: older, generation: 0, bytes });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        });
+        self.follows.lock().unwrap().push(FakeFollow { what: what.clone(), events, told });
+        Ok(SourceHandle { events: event_rx, commands })
     }
 
     fn shell_cwd(&self, _d: &Device, _pid: u32) -> Option<String> {

@@ -16,6 +16,8 @@ const BLOCK: usize = 64;
 #[derive(Default)]
 pub(crate) struct Cache {
     space: u64,
+    /// The build of the space read (a Live Log Space is built again as lines come).
+    build: usize,
     start: usize,
     rows: Vec<ParsedRow>,
     valid: bool,
@@ -24,8 +26,10 @@ pub(crate) struct Cache {
 pub(crate) fn with_row<T>(cache: &Mutex<Cache>, sp: &SharedSpace, n: usize, f: impl FnOnce(&Cache, usize) -> T) -> T {
     let mut c = cache.lock().unwrap();
     let start = n / BLOCK * BLOCK;
-    if !c.valid || c.start != start || c.space != sp.key() {
+    let build = Arc::as_ptr(&sp.space) as usize;
+    if !c.valid || c.start != start || c.space != sp.key() || c.build != build {
         c.space = sp.key();
+        c.build = build;
         c.start = start;
         c.valid = true;
         c.rows = sp.space.parsed(start, BLOCK);
@@ -249,8 +253,9 @@ pub fn grid(w: Ws) -> impl IntoElement {
     virtual_list(line_count, move |at| {
         let cache = cache.clone();
         // A click on a line's text only changes the line the Inspector shows: the lines selected in the gutter stay.
+        // A row under a Break (a rotated file, a connection back) is as tall as both.
         view()
-            .h(px(row_h))
+            .min_h(px(row_h))
             .on_press(move || selected.set(Some(at.index())))
             .on_context_menu(move |e: &ContextMenuEvent| w.lines_menu(at.index(), e.page_position))
             .child(dynamic(move || {
@@ -266,13 +271,23 @@ pub fn grid(w: Ws) -> impl IntoElement {
                 Some(r) => parsed_row(w, n, r, g, c, m, hl.as_deref(), look),
                 None => view().h(px(row_h)),
             });
-            match paint {
+            let row = match paint {
                 Some(c) if !g.current => row.bg(rgb(c)).test_id(&format!("row-{n}")),
                 _ => row.test_id(&format!("row-{n}")),
+            };
+            match crate::live::ui::row_break(w, n) {
+                Some(b) => view().child(b).child(row),
+                None => row,
             }
         }))
     })
     .estimated_item_size(px(row_h))
+    // A Live Log Space: Breaks above and below the rows; the view stays at
+    // the newest row as lines come, until the user scrolls up.
+    .header(crate::live::ui::top_break(w))
+    .footer(crate::live::ui::bottom_break(w))
+    .follow_end(px(row_h))
+    .on_viewable_items_change(move |e: &nsh_core::element::ViewableItems| crate::live::viewed(w, e.viewable.map(|(_, last)| last)))
     .size_full()
     .element_ref(&list)
     .test_id("grid")

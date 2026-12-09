@@ -58,6 +58,7 @@ mod grid;
 mod inspector;
 mod kit;
 mod left_dock;
+mod live;
 mod marks;
 mod log_format_ui;
 mod page;
@@ -112,6 +113,7 @@ pub fn App() -> impl IntoElement {
     let look = computed(move || w.set.prefs.with(|p| (p.row_h().to_bits(), p.switch("syntaxColor"))));
 
     search::install(w);
+    live::install(w);
     // The commands' shortcuts (⌘K, ⌘O, ⌃G, ⌘I, ...) are bound by the
     // Command Palette's registry: `palette_ui::palette_keys` below.
     on_key("escape", move |_| {

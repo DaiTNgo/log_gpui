@@ -201,5 +201,6 @@ pub fn view_bar(w: Ws) -> View {
         .test_id("viewbar")
         .child(search_field(w))
         .child(go_to_field(w))
+        .child(crate::live::ui::top_buttons(w))
         .child(crate::actions::more_button(w))
 }

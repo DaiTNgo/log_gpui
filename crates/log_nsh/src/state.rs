@@ -205,6 +205,8 @@ pub struct Ws {
     pub fp: crate::focus_pane::Fp,
     /// The Terminal of the log tab (`/` commands, `!` on a Device).
     pub term: crate::terminal::Term,
+    /// Live Log Spaces: what they show, Follow, the picker on a Device.
+    pub live: crate::live::Live,
 }
 
 impl Ws {
@@ -257,6 +259,7 @@ impl Ws {
             dev: crate::devices::Devs::new(),
             fp: crate::focus_pane::Fp::new(),
             term: crate::terminal::Term::new(),
+            live: crate::live::Live::new(),
         }
     }
 
@@ -455,6 +458,7 @@ impl Ws {
         pk_into_menu.set(false);
         open_menu.set(false);
         self.pk_names.reset();
+        self.live.pk.reset();
         pk_open.set(true);
         set_timeout(std::time::Duration::from_millis(30), move || pk_field.focus());
     }
@@ -500,6 +504,11 @@ impl Ws {
 
     pub fn pk_go(self) {
         let Ws { pk_into, .. } = self;
+        // A Device typed: Follow.
+        if !self.pk_q.get().trim().is_empty() && !self.pk_local() {
+            crate::live::picker::go(self);
+            return;
+        }
         let close_picker = move || self.close_picker();
         let pk_targets = move || self.pk_targets();
         let paths = pk_targets();

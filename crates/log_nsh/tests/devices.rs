@@ -186,7 +186,7 @@ fn devices_dock_and_device_tab() {
     app.press("id:dev-panel-files").unwrap();
     until(&mut app, "listed after upload", |a| has(a, "build.tar.gz"));
 
-    // ---- Tick then Follow: copies the files and opens them as a Log Space (live reading is not built).
+    // ---- Tick then Follow: opens the files as a Live Log Space.
     app.clear("id:dev-path").unwrap();
     app.type_text("id:dev-path", "/var/log/api/").unwrap();
     settle(&mut app, 300);
@@ -202,7 +202,7 @@ fn devices_dock_and_device_tab() {
     app.press("id:tab-page-device-prod-2").unwrap();
     settle(&mut app, 300);
     assert!(shows(&app, "id:statusbar-device"));
-    assert!(has_start(&app, "Opened app.log, worker.log of prod-2"), "{:?}", texts(&app));
+    assert!(has_start(&app, "Following app.log, worker.log of prod-2"), "{:?}", texts(&app));
 
     // ---- Lost: the shell ends and the Device cannot be reached; Retry now reconnects.
     fake.set_down(true);

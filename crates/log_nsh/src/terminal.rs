@@ -101,7 +101,6 @@ pub type GrowthOf = fn(&SharedSpace) -> Option<Box<dyn Growth>>;
 static GROWTH_OF: Mutex<Option<GrowthOf>> = Mutex::new(None);
 
 /// The hook for Live Log Spaces: how a space counts the lines added.
-#[allow(dead_code)] // Filled in by the Live Log Space.
 pub fn set_growth(f: GrowthOf) {
     *GROWTH_OF.lock().unwrap() = Some(f);
 }

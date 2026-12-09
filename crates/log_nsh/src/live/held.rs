@@ -1,0 +1,767 @@
+//! What a Live Log Space holds: for each file followed on a Device, its
+//! lines as they arrive from its source (log_core's `RemoteFileSource` or
+//! `RemoteCommandSource`, or a test's fake), its Breaks, and where it stands
+//! (Paused, cleared, reading older lines, reconnecting). The lines are kept
+//! in memory and read through a Line Index, so new lines are only added: the
+//! Log Space built from them takes the new rows at its end. No nsh in here.
+
+use crate::device::Follow;
+use crate::space::{Space, SpaceFile};
+use log_core::index::BytesSource;
+use log_core::index::file::{Extended, IndexedFile};
+use log_core::index::indexing::IndexOptions;
+use log_core::index::source::LineSource as Bytes;
+use log_core::live::source::EarlierFile;
+use log_core::live::{BreakKind, SourceCommand, SourceEvent, SourceHandle, SourceStatus};
+use log_core::space_view::ParsedFile;
+use std::collections::{BTreeMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// The local clock, as Breaks write it (`10:07:07`).
+pub fn now() -> String {
+    chrono::Local::now().format("%H:%M:%S").to_string()
+}
+
+/// `1,204`.
+pub fn grouped(n: usize) -> String {
+    crate::prefs::grouped(n as u64)
+}
+
+/// The settings a Live file reads by (Settings › Live & remote).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// Live Window: the newest lines each Remote File keeps.
+    pub window: usize,
+    /// Load More Step: older lines one Load more adds.
+    pub step: usize,
+    /// Full Read Limit: the most lines a file may hold.
+    pub full: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits { window: 100_000, step: 10_000, full: 2_000_000 }
+    }
+}
+
+/// What the Break above a file's oldest line held says.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Top {
+    /// The file is held from its first line: no Break.
+    Start,
+    /// Older lines left the Live Window.
+    Left,
+    /// Load more is reading `want` older lines; `got` so far.
+    Loading { want: usize, got: usize },
+    /// More lines held than the Live Window: new lines no longer push them out.
+    Extended,
+    /// Held from the first line of the file; an earlier Generation (a Rotated
+    /// File) is on the Device.
+    Generation(EarlierFile),
+    /// As many lines held as the Full Read Limit.
+    Limit,
+    /// Cleared at this time; this many lines were freed.
+    Cleared { at: String, freed: usize },
+}
+
+/// A lost connection: since when, which try comes next (1 after the
+/// connection dropped, one more after each failed try), and when.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Lost {
+    pub at: String,
+    pub tries: u32,
+    pub next: Instant,
+}
+
+/// The wait before the source's next try after `tries` failed ones: the
+/// source doubles it from 1 s up to 30 s (`RemoteFileSource::run`).
+pub fn backoff(tries: u32) -> Duration {
+    Duration::from_secs(1u64 << tries.saturating_sub(1).min(5)).min(Duration::from_secs(30))
+}
+
+/// One file (or Remote Command) followed on a Device.
+pub struct LiveFile {
+    /// Its name in the Log Space (`app.log`, `app 2.log`).
+    pub name: String,
+    /// The Device it is on.
+    pub device: String,
+    pub what: Follow,
+    handle: SourceHandle,
+    pub status: SourceStatus,
+    source: Arc<BytesSource>,
+    options: IndexOptions,
+    pub parsed: ParsedFile,
+    /// Breaks drawn above lines (by position in the file), with their text.
+    pub breaks: BTreeMap<usize, String>,
+    /// Lines asked of the source: the Live Window, or more after Load more.
+    pub window: usize,
+    /// Older lines are on the Device and not held.
+    older_left: bool,
+    earlier: Option<EarlierFile>,
+    cleared: Option<(String, usize)>,
+    /// Load more: the lines held when it started, and how many it reads.
+    loading: Option<(usize, usize)>,
+    pub lost: Option<Lost>,
+    /// What came while Paused, applied on Resume.
+    pending: VecDeque<SourceEvent>,
+    /// New lines in `pending`.
+    pub waiting: usize,
+    /// The place of the first line held among every line this file ever
+    /// held: it only grows, so lines that come later can be told apart
+    /// after older ones were dropped, read back or cleared.
+    first: i64,
+}
+
+fn joined(lines: &[String]) -> Vec<u8> {
+    let mut b = Vec::with_capacity(lines.iter().map(|l| l.len() + 1).sum());
+    for l in lines {
+        b.extend_from_slice(l.as_bytes());
+        b.push(b'\n');
+    }
+    b
+}
+
+impl LiveFile {
+    pub fn new(name: String, device: String, what: Follow, handle: SourceHandle, options: IndexOptions, window: usize) -> Self {
+        let source = Arc::new(BytesSource::new(Vec::new()));
+        let parsed = Self::index(&source, &options);
+        LiveFile {
+            name,
+            device,
+            what,
+            handle,
+            status: SourceStatus::Connecting,
+            source,
+            options,
+            parsed,
+            breaks: BTreeMap::new(),
+            window,
+            older_left: false,
+            earlier: None,
+            cleared: None,
+            loading: None,
+            lost: None,
+            pending: VecDeque::new(),
+            waiting: 0,
+            first: 0,
+        }
+    }
+
+    fn index(source: &Arc<BytesSource>, options: &IndexOptions) -> ParsedFile {
+        match IndexedFile::index_now(source.clone(), options.clone()) {
+            Ok(f) => ParsedFile::from_indexed(f),
+            Err(e) => ParsedFile::failed(e.to_string()),
+        }
+    }
+
+    /// `prod-2:/var/log/api/app.log`, or `prod-2$ kubectl logs -f worker`.
+    pub fn label(&self) -> String {
+        match &self.what {
+            Follow::File(p) => format!("{}:{p}", self.device),
+            Follow::Command(c) => format!("{}$ {c}", self.device),
+        }
+    }
+
+    pub fn is_command(&self) -> bool {
+        matches!(self.what, Follow::Command(_))
+    }
+
+    pub fn held(&self) -> usize {
+        self.parsed.len()
+    }
+
+    /// The place the next line will have among every line this file held.
+    pub fn next_seq(&self) -> i64 {
+        self.first + self.held() as i64
+    }
+
+    /// The lines held, as they were written.
+    pub fn bytes(&self) -> Vec<u8> {
+        let n = self.source.len().unwrap_or(0) as usize;
+        self.source.read_range(0, n).unwrap_or_default()
+    }
+
+    pub fn send(&self, c: SourceCommand) {
+        self.handle.send(c);
+    }
+
+    /// What the Break above the oldest line says.
+    pub fn top(&self, limits: &Limits) -> Top {
+        if let Some((at, freed)) = &self.cleared {
+            return Top::Cleared { at: at.clone(), freed: *freed };
+        }
+        if let Some((from, want)) = self.loading {
+            return Top::Loading { want, got: self.held().saturating_sub(from) };
+        }
+        if self.held() >= limits.full {
+            return Top::Limit;
+        }
+        if !self.older_left {
+            return match &self.earlier {
+                Some(e) => Top::Generation(e.clone()),
+                None => Top::Start,
+            };
+        }
+        if self.window > limits.window { Top::Extended } else { Top::Left }
+    }
+
+    /// Lines at the end. Returns whether the rows before them changed too
+    /// (the last line was cut without its line break and read again).
+    fn push(&mut self, lines: &[String]) -> bool {
+        if lines.is_empty() {
+            return false;
+        }
+        self.source.append(&joined(lines));
+        let Some(indexed) = self.parsed.indexed.clone() else { return true };
+        loop {
+            match indexed.extend() {
+                Ok(Extended::Appended { more: true, .. }) => continue,
+                Ok(Extended::Appended { replaced_last, .. }) => return replaced_last,
+                Ok(Extended::Same) => return false,
+                _ => {
+                    self.parsed = Self::index(&self.source, &self.options);
+                    return true;
+                }
+            }
+        }
+    }
+
+    /// Replaces what is held by `bytes`, read again; the Breaks move by `by` lines.
+    fn set(&mut self, bytes: Vec<u8>, by: isize) {
+        let end = self.next_seq();
+        self.source = Arc::new(BytesSource::new(bytes));
+        self.parsed = Self::index(&self.source, &self.options);
+        // Nothing held (cleared, read again from scratch): the next line comes after every earlier one.
+        self.first = if self.held() == 0 { end } else { self.first - by as i64 };
+        self.breaks = std::mem::take(&mut self.breaks)
+            .into_iter()
+            .filter_map(|(pos, t)| {
+                let p = pos as isize + by;
+                (p >= 0).then_some((p as usize, t))
+            })
+            .collect();
+    }
+
+    /// Older lines above everything held.
+    fn prepend(&mut self, lines: &[String]) {
+        let mut b = joined(lines);
+        b.extend(self.bytes());
+        self.set(b, lines.len() as isize);
+    }
+
+    /// Lets the oldest `k` lines go.
+    fn drop_oldest(&mut self, k: usize) {
+        let all = self.bytes();
+        let mut off = 0;
+        for _ in 0..k {
+            match memchr_nl(&all[off..]) {
+                Some(at) => off += at + 1,
+                None => {
+                    off = all.len();
+                    break;
+                }
+            }
+        }
+        self.set(all[off..].to_vec(), -(k as isize));
+        self.older_left = true;
+    }
+
+    /// Reads on a new source from scratch: what is held goes.
+    fn restart(&mut self, handle: SourceHandle, window: usize) {
+        self.send(SourceCommand::Close);
+        self.handle = handle;
+        self.set(Vec::new(), 0);
+        self.breaks.clear();
+        self.window = window;
+        self.older_left = false;
+        self.loading = None;
+        self.cleared = None;
+        self.earlier = None;
+        self.lost = None;
+        self.pending.clear();
+        self.waiting = 0;
+    }
+
+    /// Applies one event. Returns whether rows other than new ones at the
+    /// end changed (the space is built again), and what to say about it.
+    fn apply(&mut self, ev: SourceEvent, _limits: &Limits) -> (bool, Option<String>) {
+        match ev {
+            SourceEvent::Tail { lines, .. } | SourceEvent::Append { lines, .. } => (self.push(&lines), None),
+            SourceEvent::Backfill { lines, .. } => {
+                if self.cleared.is_some() {
+                    return (false, None);
+                }
+                let n = lines.len();
+                self.prepend(&lines);
+                // A batch shorter than asked for reached the file's first line.
+                let asked = self.window.saturating_sub(self.held() - n).min(log_core::live::remote::BACKFILL_BATCH);
+                if n < asked {
+                    self.older_left = false;
+                    self.loading = None;
+                } else if self.held() >= self.window {
+                    self.older_left = true;
+                }
+                if let Some((from, want)) = self.loading {
+                    if self.held() >= from + want {
+                        self.loading = None;
+                    }
+                }
+                (true, None)
+            }
+            SourceEvent::Earlier { start, lines, .. } => {
+                let n = lines.len();
+                self.prepend(&lines);
+                if let Some(s) = start {
+                    self.breaks.insert(n, format!("{} · {} ends here; the lines below are {}", self.label(), s.name, self.name));
+                }
+                (true, None)
+            }
+            SourceEvent::EarlierAvailable(f) => {
+                self.earlier = f;
+                (false, None)
+            }
+            SourceEvent::Break { kind } => match kind {
+                BreakKind::LeftWindow | BreakKind::Skipped(_) => {
+                    self.older_left = true;
+                    (false, None)
+                }
+                BreakKind::Disconnected | BreakKind::Reconnected | BreakKind::Resumed(_) | BreakKind::Cleared => (false, None),
+                kind => {
+                    let text = match kind {
+                        BreakKind::Exited(Some(code)) => format!("{} · exited with code {code} at {}", self.label(), now()),
+                        k if k.starts_generation() => format!("{} · {} {} — this is line 1 of the new {}", self.label(), k.label(), now(), self.name),
+                        k => format!("{} · {} {}", self.label(), k.label(), now()),
+                    };
+                    self.breaks.insert(self.held(), text);
+                    (false, None)
+                }
+            },
+            SourceEvent::Status(s) => {
+                match &s {
+                    SourceStatus::Reconnecting => {
+                        let tries = self.lost.as_ref().map_or(1, |l| l.tries + 1);
+                        let at = self.lost.as_ref().map_or_else(now, |l| l.at.clone());
+                        self.lost = Some(Lost { at, tries, next: Instant::now() + backoff(tries) });
+                    }
+                    SourceStatus::Live => {
+                        if let Some(l) = self.lost.take() {
+                            self.breaks.insert(self.held(), format!("{} · connection lost {} — back {}; it read on where it stopped", self.device, l.at, now()));
+                        }
+                    }
+                    _ => {}
+                }
+                self.status = s;
+                (false, None)
+            }
+            SourceEvent::Problem(p) => (false, Some(format!("{}: {p}", self.label()))),
+            _ => (false, None),
+        }
+    }
+
+    /// The Live Window holds: the oldest lines past it go (not after Load more).
+    fn keep_window(&mut self, limits: &Limits) -> bool {
+        if self.loading.is_some() || self.window > limits.window || self.cleared.is_some() {
+            return false;
+        }
+        let held = self.held();
+        if held > self.window + self.window / 10 {
+            self.drop_oldest(held - self.window);
+            return true;
+        }
+        false
+    }
+}
+
+fn memchr_nl(b: &[u8]) -> Option<usize> {
+    b.iter().position(|c| *c == b'\n')
+}
+
+/// Every file of one Live Log Space, and the space last built from them.
+pub struct LiveSpace {
+    pub name: String,
+    pub files: Vec<LiveFile>,
+    /// Paused since this time: what arrives waits.
+    pub paused: Option<String>,
+    pub limits: Limits,
+    built: Option<Arc<Space>>,
+    /// Each file's line count when `built` was made.
+    had: Vec<usize>,
+    /// The rows must be built from scratch next time.
+    rebuild: bool,
+    /// What the sources said that the status does not, for the status bar.
+    pub said: Vec<String>,
+}
+
+/// The most lines one pump takes from one file.
+pub const LINES_PER_PUMP: usize = 20_000;
+
+impl LiveSpace {
+    pub fn new(name: String, limits: Limits) -> Self {
+        LiveSpace { name, files: Vec::new(), paused: None, limits, built: None, had: Vec::new(), rebuild: true, said: Vec::new() }
+    }
+
+    pub fn add(&mut self, f: LiveFile) {
+        self.files.push(f);
+        self.rebuild = true;
+    }
+
+    /// Takes what the sources sent. Returns whether anything shown changed.
+    pub fn pump(&mut self) -> bool {
+        let mut changed = false;
+        let limits = self.limits;
+        for f in &mut self.files {
+            let mut taken = 0;
+            while taken < LINES_PER_PUMP {
+                let Ok(ev) = f.handle.events.try_recv() else { break };
+                taken += match &ev {
+                    SourceEvent::Append { lines, .. } | SourceEvent::Tail { lines, .. } => lines.len().max(1),
+                    _ => 1,
+                };
+                // While Paused, lines wait; how the connection is shows at once.
+                let now_too = matches!(ev, SourceEvent::Status(_) | SourceEvent::Problem(_));
+                if self.paused.is_some() && !now_too {
+                    if let SourceEvent::Append { lines, .. } = &ev {
+                        f.waiting += lines.len();
+                    }
+                    f.pending.push_back(ev);
+                    changed = true;
+                    continue;
+                }
+                let (structural, say) = f.apply(ev, &limits);
+                if let Some(s) = say {
+                    self.said.push(s);
+                }
+                self.rebuild |= structural;
+                changed = true;
+            }
+            if f.keep_window(&limits) {
+                self.rebuild = true;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    pub fn pause(&mut self) {
+        if self.paused.is_none() {
+            self.paused = Some(now());
+        }
+    }
+
+    /// Resume: what waited is applied, in the order it came.
+    pub fn resume(&mut self) {
+        self.paused = None;
+        let limits = self.limits;
+        for f in &mut self.files {
+            f.waiting = 0;
+            while let Some(ev) = f.pending.pop_front() {
+                let (structural, _) = f.apply(ev, &limits);
+                self.rebuild |= structural;
+            }
+            if f.keep_window(&limits) {
+                self.rebuild = true;
+            }
+        }
+    }
+
+    /// New lines waiting while Paused, all files together.
+    pub fn waiting(&self) -> usize {
+        self.files.iter().map(|f| f.waiting).sum()
+    }
+
+    /// Drops every line held (the files on the Device are unchanged): only
+    /// new lines show from now on. Lines waiting while Paused stay. Returns
+    /// the lines freed.
+    pub fn clear(&mut self) -> usize {
+        let at = now();
+        let mut freed = 0;
+        for f in &mut self.files {
+            let n = f.held();
+            freed += n;
+            f.set(Vec::new(), 0);
+            f.breaks.clear();
+            f.cleared = Some((at.clone(), n));
+            f.loading = None;
+            f.older_left = false;
+            f.send(SourceCommand::Clear);
+        }
+        self.rebuild = true;
+        freed
+    }
+
+    /// Load more: each Remote File reads `n` (the Load More Step when
+    /// `None`) older lines, up to the Full Read Limit. Returns the files
+    /// that read, and those at the Full Read Limit.
+    pub fn load_more(&mut self, n: Option<usize>) -> (usize, usize) {
+        let limits = self.limits;
+        let (mut reading, mut at_limit) = (0, 0);
+        for f in &mut self.files {
+            if f.is_command() || f.cleared.is_some() || !f.older_left || f.loading.is_some() {
+                continue;
+            }
+            let held = f.held();
+            if held >= limits.full {
+                at_limit += 1;
+                continue;
+            }
+            let target = (held + n.unwrap_or(limits.step)).min(limits.full);
+            f.window = target;
+            f.loading = Some((held, target - held));
+            f.send(SourceCommand::SetWindow(target));
+            reading += 1;
+        }
+        (reading, at_limit)
+    }
+
+    /// Whether Load more can read anything now.
+    pub fn can_load_more(&self) -> bool {
+        self.files.iter().any(|f| !f.is_command() && f.cleared.is_none() && f.older_left && f.loading.is_none() && f.held() < self.limits.full)
+    }
+
+    /// Stops Load more, keeping the lines read so far.
+    pub fn cancel_load(&mut self) {
+        for f in &mut self.files {
+            if f.loading.take().is_some() {
+                f.window = f.held().max(self.limits.window);
+                f.send(SourceCommand::SetWindow(f.window));
+            }
+        }
+    }
+
+    /// Back to Live Window: each file read past the Live Window starts again
+    /// on a new source from `follow`, which reads its newest Live Window
+    /// lines. (Its old source counts the lines it read as held: dropping
+    /// them here would leave Load more nothing to read.)
+    pub fn back_to_window(&mut self, mut follow: impl FnMut(&LiveFile) -> Option<SourceHandle>) {
+        let limits = self.limits;
+        for f in &mut self.files {
+            if f.window <= limits.window && f.loading.is_none() {
+                continue;
+            }
+            if let Some(h) = follow(f) {
+                f.restart(h, limits.window);
+                self.rebuild = true;
+            }
+        }
+    }
+
+    /// Retry now: every file waiting to reconnect tries at once.
+    pub fn retry(&mut self) {
+        for f in &mut self.files {
+            if f.lost.is_some() {
+                f.send(SourceCommand::Reconnect);
+            }
+        }
+    }
+
+    pub fn close(&self) {
+        for f in &self.files {
+            f.send(SourceCommand::Close);
+        }
+    }
+
+    /// The Log Space as it is now, if it changed since it was last built:
+    /// new lines are added to the last build; anything else builds it again.
+    pub fn build(&mut self, buckets: usize, labels: usize) -> Option<Arc<Space>> {
+        let now: Vec<usize> = self.files.iter().map(|f| f.held()).collect();
+        if !self.rebuild && self.built.is_some() && now == self.had {
+            return None;
+        }
+        let appended = match (&self.built, self.rebuild) {
+            (Some(b), false) => b.appended(&self.had),
+            _ => None,
+        };
+        let space = match appended {
+            Some(s) => s,
+            None => {
+                let files = self.files.iter().map(|f| SpaceFile::read(f.name.clone(), PathBuf::from(f.label()), f.parsed.clone())).collect();
+                Space::of_read(self.name.clone(), files, buckets, labels)
+            }
+        };
+        let space = Arc::new(space);
+        self.built = Some(space.clone());
+        self.had = now;
+        self.rebuild = false;
+        Some(space)
+    }
+
+    /// The rows of the last build (or of file `part` shown alone) whose lines
+    /// came after `marks` (each file's [`LiveFile::next_seq`] then; a file
+    /// added since counts all its lines), sorted.
+    pub fn new_rows(&self, marks: &[i64], part: Option<usize>) -> Vec<usize> {
+        let Some(space) = &self.built else { return Vec::new() };
+        let mut rows = Vec::new();
+        for (i, f) in self.files.iter().enumerate() {
+            if part.is_some_and(|p| p != i) {
+                continue;
+            }
+            let m = marks.get(i).copied().unwrap_or(f.first);
+            for line in (m - f.first).max(0) as usize..f.held() {
+                let row = if part.is_some() { Some(line) } else { space.row_of(i, line) };
+                rows.extend(row);
+            }
+        }
+        rows.sort_unstable();
+        rows
+    }
+
+    /// The Breaks drawn above rows of `space` (built from this space), by row.
+    pub fn break_rows(&self, space: &Space) -> BTreeMap<usize, String> {
+        let mut out = BTreeMap::new();
+        for (i, f) in self.files.iter().enumerate() {
+            for (pos, text) in &f.breaks {
+                // A Break after the last line held waits for the next line.
+                if let Some(row) = space.row_of(i, *pos) {
+                    out.insert(row, text.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// The Breaks after the last row: the newest lines are still to come.
+    pub fn trailing_breaks(&self) -> Vec<String> {
+        self.files.iter().flat_map(|f| f.breaks.range(f.held()..).map(|(_, t)| t.clone())).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fake(window: usize) -> (LiveFile, async_channel::Sender<SourceEvent>, async_channel::Receiver<SourceCommand>) {
+        let (tx, events) = async_channel::unbounded();
+        let (commands, rx) = async_channel::unbounded();
+        let f = LiveFile::new("app.log".into(), "prod-2".into(), Follow::File("/var/log/app.log".into()), SourceHandle { events, commands }, IndexOptions::default(), window);
+        (f, tx, rx)
+    }
+
+    fn lines(from: usize, to: usize) -> Vec<String> {
+        (from..to).map(|i| format!("2026-12-08 10:00:{:02}.000 INFO api line {i}", i % 60)).collect()
+    }
+
+    fn msgs(sp: &Space) -> Vec<String> {
+        sp.parsed(0, sp.len()).into_iter().map(|r| r.message).collect()
+    }
+
+    #[test]
+    fn new_lines_are_added_to_the_last_build() {
+        let (f, tx, _rx) = fake(100);
+        let mut s = LiveSpace::new("prod-2".into(), Limits { window: 100, step: 10, full: 1000 });
+        s.add(f);
+        tx.try_send(SourceEvent::Tail { lines: lines(0, 3), generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+        assert!(s.pump());
+        let a = s.build(8, 2).unwrap();
+        assert_eq!(a.len(), 3);
+        tx.try_send(SourceEvent::Append { lines: lines(3, 5), bytes: vec![], streams: None }).unwrap();
+        s.pump();
+        let b = s.build(8, 2).unwrap();
+        assert_eq!(msgs(&b), vec!["api line 0", "api line 1", "api line 2", "api line 3", "api line 4"]);
+        assert!(s.build(8, 2).is_none(), "nothing new");
+    }
+
+    #[test]
+    fn new_rows_are_the_lines_after_a_mark_even_after_a_clear_or_older_lines() {
+        let (f, tx, _rx) = fake(100);
+        let mut s = LiveSpace::new("prod-2".into(), Limits { window: 100, step: 10, full: 1000 });
+        s.add(f);
+        tx.try_send(SourceEvent::Tail { lines: lines(5, 8), generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+        s.pump();
+        s.build(8, 2);
+        let mark: Vec<i64> = s.files.iter().map(|f| f.next_seq()).collect();
+        // Older lines read back above do not count; the two that came after the mark do.
+        tx.try_send(SourceEvent::Backfill { lines: lines(3, 5), generation: 0, bytes: vec![] }).unwrap();
+        tx.try_send(SourceEvent::Append { lines: lines(8, 10), bytes: vec![], streams: None }).unwrap();
+        s.pump();
+        let b = s.build(8, 2).unwrap();
+        assert_eq!(b.len(), 7);
+        assert_eq!(s.new_rows(&mark, None), vec![5, 6]);
+        // After Clear, only what comes next is new.
+        let mark: Vec<i64> = s.files.iter().map(|f| f.next_seq()).collect();
+        s.clear();
+        tx.try_send(SourceEvent::Append { lines: lines(10, 11), bytes: vec![], streams: None }).unwrap();
+        s.pump();
+        s.build(8, 2);
+        assert_eq!(s.new_rows(&mark, None), vec![0]);
+    }
+
+    #[test]
+    fn paused_lines_wait_and_clear_drops_what_is_held() {
+        let (f, tx, rx) = fake(100);
+        let mut s = LiveSpace::new("prod-2".into(), Limits::default());
+        s.add(f);
+        tx.try_send(SourceEvent::Tail { lines: lines(0, 2), generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+        s.pump();
+        s.build(8, 2);
+        s.pause();
+        tx.try_send(SourceEvent::Append { lines: lines(2, 6), bytes: vec![], streams: None }).unwrap();
+        s.pump();
+        assert_eq!(s.waiting(), 4);
+        assert!(s.build(8, 2).is_none(), "the view does not change while Paused");
+        s.resume();
+        assert_eq!(s.build(8, 2).unwrap().len(), 6);
+        assert_eq!(s.clear(), 6);
+        assert_eq!(s.build(8, 2).unwrap().len(), 0);
+        assert_eq!(rx.try_recv().unwrap(), SourceCommand::Clear);
+        assert!(matches!(s.files[0].top(&s.limits), Top::Cleared { freed: 6, .. }));
+        tx.try_send(SourceEvent::Append { lines: lines(6, 7), bytes: vec![], streams: None }).unwrap();
+        s.pump();
+        assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["api line 6"]);
+    }
+
+    #[test]
+    fn load_more_reads_older_lines_above() {
+        let (f, tx, rx) = fake(3);
+        let mut s = LiveSpace::new("prod-2".into(), Limits { window: 3, step: 2, full: 10 });
+        s.add(f);
+        tx.try_send(SourceEvent::Tail { lines: lines(5, 8), generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+        tx.try_send(SourceEvent::Break { kind: BreakKind::LeftWindow }).unwrap();
+        s.pump();
+        s.build(8, 2);
+        assert_eq!(s.files[0].top(&s.limits), Top::Left);
+        assert_eq!(s.load_more(None), (1, 0));
+        assert_eq!(rx.try_recv().unwrap(), SourceCommand::SetWindow(5));
+        assert_eq!(s.files[0].top(&s.limits), Top::Loading { want: 2, got: 0 });
+        tx.try_send(SourceEvent::Backfill { lines: lines(3, 5), generation: 0, bytes: vec![] }).unwrap();
+        s.pump();
+        assert_eq!(msgs(&s.build(8, 2).unwrap())[0], "api line 3");
+        assert_eq!(s.files[0].top(&s.limits), Top::Extended);
+        // New lines no longer push the older ones out; Back to Live Window does.
+        tx.try_send(SourceEvent::Append { lines: lines(8, 9), bytes: vec![], streams: None }).unwrap();
+        s.pump();
+        assert_eq!(s.build(8, 2).unwrap().len(), 6);
+        let (tx2, events) = async_channel::unbounded();
+        let (commands, _rx2) = async_channel::unbounded();
+        let mut new = Some(SourceHandle { events, commands });
+        s.back_to_window(|_| new.take());
+        assert_eq!(rx.try_recv().unwrap(), SourceCommand::Close);
+        tx2.try_send(SourceEvent::Tail { lines: lines(6, 9), generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+        s.pump();
+        assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["api line 6", "api line 7", "api line 8"]);
+        assert_eq!(s.files[0].window, 3);
+    }
+
+    #[test]
+    fn a_lost_connection_counts_its_tries_and_leaves_a_break() {
+        let (f, tx, _rx) = fake(100);
+        let mut s = LiveSpace::new("prod-2".into(), Limits::default());
+        s.add(f);
+        tx.try_send(SourceEvent::Tail { lines: lines(0, 2), generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+        tx.try_send(SourceEvent::Status(SourceStatus::Live)).unwrap();
+        tx.try_send(SourceEvent::Break { kind: BreakKind::Disconnected }).unwrap();
+        tx.try_send(SourceEvent::Status(SourceStatus::Reconnecting)).unwrap();
+        tx.try_send(SourceEvent::Status(SourceStatus::Reconnecting)).unwrap();
+        s.pump();
+        assert_eq!(s.files[0].lost.as_ref().map(|l| l.tries), Some(2));
+        assert_eq!(backoff(2), Duration::from_secs(2));
+        assert_eq!(backoff(9), Duration::from_secs(30));
+        tx.try_send(SourceEvent::Status(SourceStatus::Live)).unwrap();
+        tx.try_send(SourceEvent::Append { lines: lines(2, 3), bytes: vec![], streams: None }).unwrap();
+        s.pump();
+        let sp = s.build(8, 2).unwrap();
+        let rows = s.break_rows(&sp);
+        assert!(rows.get(&2).is_some_and(|t| t.starts_with("prod-2 · connection lost")), "{rows:?}");
+    }
+}

@@ -230,15 +230,9 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
                 v = v.child(row(ic::MAC, pal::HINT, "Browse this Mac…".into(), "the system's open dialog".into(), String::new()).test_id("pk-browse").on_press(browse_mac));
                 return v;
             }
+            // A Device: its folders over SFTP, Follow as the verb (`live::picker`).
             if !pk_local() {
-                return v.child(
-                    view().p(px(14.0)).child(
-                        text("Servers open from the Devices dock, which comes next. Here, type a path on this Mac: ~/logs/, /var/log/*.log")
-                            .font_family(SANS)
-                            .text_size(px(12.0))
-                            .text_color(rgb(pal::MUTED)),
-                    ),
-                );
+                return v.child(crate::live::picker::body(w));
             }
             match pk_listing() {
                 Err(e) => v.child(view().p(px(14.0)).child(text(format!("Can't read this folder: {e}")).font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::ERROR)))),
@@ -444,6 +438,7 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
                             .child(ui("⏎").text_size(px(11.0)).text_color(rgb(pal::BG))),
                     )
             }))
+            .child(when(move || !pk_q.get().trim().is_empty() && !pk_local(), move || dynamic(move || crate::live::picker::footer(w))))
             .child(into_menu);
         view()
             .absolute()
