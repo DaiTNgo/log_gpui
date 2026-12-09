@@ -7,11 +7,10 @@
 //! - `/launch <screen>` opens a screen of the app on the test device, with
 //!   the project's `launch` command (below);
 //! - `/bookmark [note]` keeps the lines the last command caused as a Bookmark;
-//! - `/server [name]` picks the Device `!` runs on (alone, lists them);
 //! - `/clear` empties the console, `/help` lists every command and key.
 //!
-//! A line starting with `!` runs a shell command on the chosen Device (the
-//! Devices dock's, through `device::Remote::exec`); what it prints streams
+//! A line starting with `!` runs a shell command on the Device the Live Log
+//! Space shown follows (through `device::Remote::exec`); what it prints streams
 //! into the console. After each command the console says how many new lines
 //! it caused in the Log Space shown ("ran on prod-2 · 10:07:10 · 12 new
 //! lines in api-prod"); those lines are in the view and the Focus Pane like
@@ -145,10 +144,9 @@ pub struct TermCmd {
 }
 
 /// The built-in commands: their name, args, what they do, what the Settings page shows them running, shortcut.
-const BUILT: [(&str, &str, &str, &str, &str); 5] = [
+const BUILT: [(&str, &str, &str, &str, &str); 4] = [
     ("launch", "<screen>", "Open a screen of the app on the test device", "/launch home", "ctrl+shift+l"),
     ("bookmark", "[note]", "Bookmark the lines the last command caused", "/bookmark payment timeout", ""),
-    ("server", "<name>", "Choose which Device ! runs on", "/server prod-2", ""),
     ("clear", "", "Clear the Terminal", "", "ctrl+l"),
     ("help", "", "List every command and key", "", ""),
 ];
@@ -324,8 +322,6 @@ pub struct Term {
     /// The picked row of the `/` list.
     pub sel: Signal<usize>,
     pub lines: Signal<Vec<Line>>,
-    /// The Device `!` runs on, as picked with `/server`.
-    pub server: Signal<Option<String>>,
     pub loaded: Signal<Loaded>,
     pub caused: Signal<Option<Caused>>,
     /// Lines typed before (oldest first), and where ↑ is among them.
@@ -345,7 +341,6 @@ impl Term {
             q: signal(String::new()),
             sel: signal(0),
             lines: signal(Vec::new()),
-            server: signal(None),
             loaded: signal(Loaded::default()),
             caused: signal(None),
             history: signal(Vec::new()),
@@ -667,7 +662,7 @@ pub fn run_line(w: Ws, line: String) {
                     Step::Built(name, args) => builtin(w, &name, &args),
                     Step::Shell(cmd) => {
                         let Some(d) = server(w) else {
-                            say(w, Kind::Err, "No Device to run on: add one in Devices, then /server <name>");
+                            say(w, Kind::Err, "No Device to run on: follow files on a Device first");
                             ok = false;
                             break;
                         };
@@ -772,10 +767,12 @@ async fn shell(w: Ws, d: Device, cmd: String) -> bool {
     false
 }
 
-/// The Device `!` runs on: the one picked with `/server`, else the first
-/// connected, else the first that can connect.
+/// The Device `!` runs on: the one the Live Log Space shown follows (a Live
+/// Log Space reads from one Device only). Until the Terminal shows on Live
+/// Log Spaces alone, a static one uses the first Device connected, else the
+/// first that can connect.
 pub fn server(w: Ws) -> Option<Device> {
-    if let Some(n) = w.term.server.get() {
+    if let Some(n) = w.file.with(|f| f.as_ref().map(|f| f.id)).and_then(|id| crate::live::device_of(w, id)) {
         return w.dev.get(&n);
     }
     let list = w.dev.list.get();
@@ -792,25 +789,7 @@ fn builtin(w: Ws, name: &str, args: &str) {
                 let args = if c.args.is_empty() { String::new() } else { format!(" {}", c.args) };
                 say(w, Kind::Out, format!("/{}{args} — {}{key}", c.name, c.about));
             }
-            say(w, Kind::Out, "!<command> — run a shell command on the chosen Device");
-        }
-        "server" => {
-            if args.is_empty() {
-                let now = server(w).map(|d| d.name);
-                let names: Vec<String> = w.dev.list.with(|l| l.iter().map(|d| d.name.clone()).collect());
-                if names.is_empty() {
-                    say(w, Kind::Note, "No Devices yet: add one in the Devices dock");
-                }
-                for n in names {
-                    let mark = if now.as_ref() == Some(&n) { "▸ " } else { "  " };
-                    say(w, Kind::Out, format!("{mark}{n}"));
-                }
-            } else if w.dev.get(args).is_some() {
-                t.server.set(Some(args.to_string()));
-                say(w, Kind::Note, format!("! runs on {args} now"));
-            } else {
-                say(w, Kind::Err, format!("No Device {args} · /server lists them"));
-            }
+            say(w, Kind::Out, "!<command> — run a shell command on the Device of this Live Log Space");
         }
         "bookmark" => bookmark(w, args),
         _ => {}

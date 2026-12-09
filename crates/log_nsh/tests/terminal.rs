@@ -136,7 +136,7 @@ fn terminal_commands_shell_and_shortcuts() {
     // `/` lists every command: built in, the project's, the user's.
     typed(&mut app, "/");
     assert!(shows(&app, "id:term-slash"), "/: {:?}", texts(&app));
-    for c in ["launch", "bookmark", "server", "clear", "help", "checkout", "smoke", "login"] {
+    for c in ["launch", "bookmark", "clear", "help", "checkout", "smoke", "login"] {
         assert!(shows(&app, &format!("id:term-cmd-{c}")), "/{c} listed: {:?}", texts(&app));
     }
     assert!(has(&app, "This Project · .logviewer/commands.toml") && has(&app, "Yours · commands.toml"), "{:?}", texts(&app));
@@ -154,7 +154,7 @@ fn terminal_commands_shell_and_shortcuts() {
     run(&mut app, "/help");
     assert!(has(&app, "/checkout <order> — Place a test order on staging  ⌃1"), "{:?}", texts(&app));
     assert!(has(&app, "/clear — Clear the Terminal  ⌃L"), "{:?}", texts(&app));
-    assert!(has(&app, "!<command> — run a shell command on the chosen Device"));
+    assert!(has(&app, "!<command> — run a shell command on the Device of this Live Log Space"));
 
     // !echo runs on prod-2; its output streams in, then the count of new lines.
     run(&mut app, "!echo hello there");
@@ -204,11 +204,9 @@ fn terminal_commands_shell_and_shortcuts() {
     settle(&mut app, 200);
     assert_eq!(app.screen().input_text("id:term-input"), Ok(Some("/checkout ")), "⌃1");
 
-    // /server picks the Device; an unknown one is refused.
-    run(&mut app, "/server nowhere");
-    assert!(has(&app, "No Device nowhere · /server lists them"));
+    // There is no /server: `!` runs on the Device of the Live Log Space.
     run(&mut app, "/server prod-2");
-    assert!(has(&app, "! runs on prod-2 now"));
+    assert!(has_start(&app, "No command /server"), "{:?}", texts(&app));
 
     // The × closes it; ⌃` opens it again with what it said.
     app.press("id:term-close").unwrap();
@@ -216,7 +214,7 @@ fn terminal_commands_shell_and_shortcuts() {
     assert!(!shows(&app, "id:terminal"));
     app.press_key("ctrl+`").unwrap();
     settle(&mut app, 150);
-    assert!(has(&app, "! runs on prod-2 now"), "kept: {:?}", texts(&app));
+    assert!(has(&app, "smoke ok"), "kept: {:?}", texts(&app));
 
     // Settings › Terminal commands lists the same commands, and follows the file.
     app.press_key("mod+,").unwrap();

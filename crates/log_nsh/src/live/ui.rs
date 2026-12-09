@@ -232,7 +232,7 @@ pub fn status_chips(w: Ws) -> View {
     }))
 }
 
-/// "Live · 3/4", "Paused · 1,204 waiting", "Reconnecting prod-2 · try 3 in 4 s", and its dot's color.
+/// "Live · prod-2" (its one Device; "Live · prod-2 · 3/4" while some files are not live), "Paused · 1,204 waiting", "Reconnecting prod-2 · try 3 in 4 s", and its dot's color.
 pub fn state_text(info: &Info) -> (String, u32) {
     if let Some(f) = info.files.iter().find(|f| f.lost.is_some()) {
         let (_, tries, secs) = f.lost.clone().unwrap_or_default();
@@ -247,7 +247,8 @@ pub fn state_text(info: &Info) -> (String, u32) {
         let s = info.files.first().map(|f| f.status.clone()).unwrap_or_default();
         return (s, pal::GHOST);
     }
-    if total > 1 { (format!("Live · {live}/{total}"), 0x1F9D5C) } else { ("Live".to_string(), 0x1F9D5C) }
+    let device = info.files.first().map(|f| f.device.clone()).unwrap_or_default();
+    if live < total { (format!("Live · {device} · {live}/{total}"), 0x1F9D5C) } else { (format!("Live · {device}"), 0x1F9D5C) }
 }
 
 /// The ⋯ menu of a Live Log Space (or one of its files), in the sidebar's

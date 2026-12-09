@@ -205,6 +205,8 @@ pub struct Ws {
     pub fp: crate::focus_pane::Fp,
     /// The Terminal of the log tab (`/` commands, `!` on a Device).
     pub term: crate::terminal::Term,
+    /// What the Log Spaces menu asks first: Rename…, Remove Log Space….
+    pub ask: crate::space_ask::SpaceAsk,
     /// Live Log Spaces: what they show, Follow, the picker on a Device.
     pub live: crate::live::Live,
 }
@@ -259,6 +261,7 @@ impl Ws {
             dev: crate::devices::Devs::new(),
             fp: crate::focus_pane::Fp::new(),
             term: crate::terminal::Term::new(),
+            ask: crate::space_ask::SpaceAsk::new(),
             live: crate::live::Live::new(),
         }
     }

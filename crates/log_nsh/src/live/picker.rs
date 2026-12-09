@@ -380,27 +380,33 @@ pub fn footer(w: Ws) -> View {
     }
     let menu = if pk.into_menu.get() {
         let mut m = view().absolute().left(px(14.0)).bottom(px(44.0)).w(px(280.0)).py(px(4.0)).rounded(px(7.0)).border_1().border_color(rgb(pal::LINE)).bg(rgb(pal::BG)).test_id("pk-live-into-menu");
-        let opt = |label: String, on: bool, id: String, pick: Option<u64>| {
-            view()
+        // A Live Log Space reads from one Device: one on another Device shows dimmed and cannot be picked.
+        let opt = |label: String, on: bool, id: String, pick: Option<u64>, ok: bool| {
+            let row = view()
                 .h(px(28.0))
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
                 .px(px(10.0))
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(pal::HOVER)))
                 .test_id(&id)
-                .on_press(move || {
+                .child(view().w(px(12.0)).child(ui(if on { "✓" } else { "" }).text_color(rgb(pal::ACCENT))))
+                .child(ui(label).text_size(px(12.5)).text_color(rgb(if ok { pal::FG } else { pal::GHOST })));
+            if ok {
+                row.cursor_pointer().hover(|s| s.bg(rgb(pal::HOVER))).on_press(move || {
                     pk.into.set(pick);
                     pk.into_menu.set(false);
                 })
-                .child(view().w(px(12.0)).child(ui(if on { "✓" } else { "" }).text_color(rgb(pal::ACCENT))))
-                .child(ui(label).text_size(px(12.5)).text_color(rgb(pal::FG)))
+            } else {
+                row.label("Follows files on another Device")
+            }
         };
         let into = pk.into.get();
-        m = m.child(opt("a new Live Log Space".into(), into.is_none(), "pk-live-into-new".into(), None));
+        m = m.child(opt("a new Live Log Space".into(), into.is_none(), "pk-live-into-new".into(), None, true));
         for (id, name) in super::spaces(w) {
-            m = m.child(opt(format!("{name} (Live)"), into == Some(id), format!("pk-live-into-{id}"), Some(id)));
+            let on = super::device_of(w, id).unwrap_or_default();
+            let ok = on == device;
+            let label = if ok { format!("{name} (Live)") } else { format!("{name} (Live on {on})") };
+            m = m.child(opt(label, into == Some(id), format!("pk-live-into-{id}"), Some(id), ok));
         }
         m
     } else {

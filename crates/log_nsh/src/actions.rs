@@ -2,8 +2,9 @@
 //! button at the right of the log tab's top bar, which a right-click on the
 //! sidebar's row shows too, in the same order. Items that do not apply to the
 //! file are left out, never greyed: for local files, Open in new Log Space
-//! (a file of a space of several), Reveal in Finder, then Close (a space) or
-//! Remove from Log Space (a file of a space of several). Also the other ways
+//! (a file of a space of several), Reveal in Finder, Copy path (a file, or
+//! a one-file space), then Rename… and Remove Log Space… (a space; asks
+//! first) or Remove from Log Space (a file of a space of several). Also the other ways
 //! in: a file shown alone, files dropped on the window, Open Folder….
 
 use crate::kit::*;
@@ -138,10 +139,30 @@ impl Ws {
                 }),
             });
         }
+        if let Some(path) = match t {
+            Target::File(_, i) => sp.space.files.get(i).map(|f| f.path.clone()),
+            Target::Space(_) if !many => sp.space.files.first().map(|f| f.path.clone()),
+            Target::Space(_) => None,
+        } {
+            out.push(Item {
+                label: "Copy path",
+                sep: false,
+                run: Box::new(move || {
+                    let text = path.display().to_string();
+                    let _ = set_clipboard(text.clone());
+                    self.say(format!("Copied {text}"));
+                }),
+            });
+        }
         let sep = !out.is_empty();
+        let rename_t = match t {
+            Target::File(id, i) if many => Target::File(id, i),
+            Target::Space(id) | Target::File(id, _) => Target::Space(id),
+        };
+        out.push(Item { label: "Rename…", sep, run: Box::new(move || crate::space_ask::rename(self, rename_t)) });
         match t {
-            Target::File(id, i) if many => out.push(Item { label: "Remove from Log Space", sep, run: Box::new(move || self.remove_file(id, i)) }),
-            Target::Space(id) | Target::File(id, _) => out.push(Item { label: "Close", sep, run: Box::new(move || self.close_space(id)) }),
+            Target::File(id, i) if many => out.push(Item { label: "Remove from Log Space", sep: false, run: Box::new(move || self.remove_file(id, i)) }),
+            Target::Space(id) | Target::File(id, _) => out.push(Item { label: "Remove Log Space…", sep: false, run: Box::new(move || crate::space_ask::remove(self, id)) }),
         }
         out
     }
@@ -162,6 +183,26 @@ impl Ws {
     }
 
     /// Takes file `i` out of the space `id` (the file stays where it is); the space reads the rest again.
+    /// Renames a Log Space, or a file in it (its name in the sidebar and the
+    /// SOURCE column; the file on disk keeps its name).
+    pub fn rename(self, t: Target, new: String) {
+        let id = match t {
+            Target::Space(id) | Target::File(id, _) => id,
+        };
+        let Some(sp) = self.space_of(id) else { return };
+        let (paths, mut names): (Vec<PathBuf>, Vec<String>) = sp.space.files.iter().map(|f| (f.path.clone(), f.name.clone())).unzip();
+        let mut space_name = sp.space.name.clone();
+        let old = match t {
+            Target::Space(_) => std::mem::replace(&mut space_name, new.clone()),
+            Target::File(_, i) => match names.get_mut(i) {
+                Some(n) => std::mem::replace(n, new.clone()),
+                None => return,
+            },
+        };
+        self.load_space(Some(id), space_name, paths, names);
+        self.say(format!("Renamed {old} to {new}"));
+    }
+
     pub fn remove_file(self, id: u64, i: usize) {
         let Some(sp) = self.space_of(id) else { return };
         let (mut paths, mut names): (Vec<PathBuf>, Vec<String>) = sp.space.files.iter().map(|f| (f.path.clone(), f.name.clone())).unzip();

@@ -61,6 +61,8 @@ fn seed(root: &PathBuf) {
     let mut servers = ServerStore::default();
     let agent = AuthMethod::Agent { socket: Default::default(), preferred_key: None };
     servers.save(Server::new("prod-2", "10.20.4.12", "deploy", agent)).unwrap();
+    let agent = AuthMethod::Agent { socket: Default::default(), preferred_key: None };
+    servers.save(Server::new("prod-3", "10.20.4.13", "deploy", agent)).unwrap();
     std::fs::create_dir_all(root.join("cfg")).unwrap();
     servers.save_to(&root.join("cfg/servers.json")).unwrap();
     let mut store = Store::load();
@@ -112,7 +114,7 @@ fn live_log_spaces() {
     until(&mut app, "default logs ticked", |a| has(a, "Follow app.log, worker.log of prod-2 in"));
     assert!(has(&app, "a new Live Log Space “prod-2”"), "{:?}", texts(&app));
     app.press("id:pk-follow").unwrap();
-    until(&mut app, "following", |a| has(a, "4 lines") && has(a, "Live · 2/2"));
+    until(&mut app, "following", |a| has(a, "4 lines") && has(a, "Live · prod-2"));
     assert!(shows(&app, "id:live-following"), "Follow is on");
     assert!(shows(&app, "id:live-pause") && shows(&app, "id:live-clear"), "Pause and Clear in the top bar while live");
     assert!(has(&app, "api line 2") && has(&app, "api line 3"), "both files merged: {:?}", texts(&app));
@@ -130,7 +132,7 @@ fn live_log_spaces() {
     assert!(has(&app, "5 lines"), "nothing added while Paused");
     assert!(has_start(&app, "Paused ") && texts(&app).iter().any(|t| t.contains("3 new lines are waiting")), "{:?}", texts(&app));
     app.press("id:live-resume").unwrap();
-    until(&mut app, "resumed", |a| has(a, "8 lines") && has(a, "Live · 2/2"));
+    until(&mut app, "resumed", |a| has(a, "8 lines") && has(a, "Live · prod-2"));
     assert!(!shows(&app, "id:live-paused"));
 
     // ---- Clear: only new lines show; the source is told to stop reading older ones.
@@ -152,7 +154,7 @@ fn live_log_spaces() {
     assert!(fake.told(APP).contains(&SourceCommand::Reconnect));
     fake.restore(APP);
     fake.grow(APP, &line(9, "INFO"));
-    until(&mut app, "back", |a| has(a, "2 lines") && has(a, "Live · 2/2"));
+    until(&mut app, "back", |a| has(a, "2 lines") && has(a, "Live · prod-2"));
     assert!(!shows(&app, "id:live-lost"));
     assert!(shows(&app, "id:live-break-1"), "a Break above the first line after the drop: {:?}", texts(&app));
     assert!(texts(&app).iter().any(|t| t.starts_with("prod-2 · connection lost")));
@@ -165,7 +167,7 @@ fn live_log_spaces() {
     open_on(&mut app, "prod-2:/var/log/big/big.log");
     until(&mut app, "typed file", |a| has(a, "Follow big.log of prod-2 in"));
     app.press("id:pk-follow").unwrap();
-    until(&mut app, "big", |a| has(a, "20 lines") && has(a, "Live"));
+    until(&mut app, "big", |a| has(a, "20 lines") && has(a, "Live · prod-2"));
     assert!(has(&app, "prod-2:/var/log/big/big.log · older lines left the window (Live Window 20)"), "{:?}", texts(&app));
     app.press("id:live-load-more").unwrap();
     until(&mut app, "loaded 10 more", |a| has(a, "30 lines"));
@@ -187,7 +189,7 @@ fn live_log_spaces() {
     open_on(&mut app, "prod-2$ kubectl logs -f worker");
     until(&mut app, "command", |a| has(a, "Follow kubectl logs -f worker of prod-2 in"));
     app.press("id:pk-follow").unwrap();
-    until(&mut app, "command space", |a| has(a, "Live") && has(a, "0 lines"));
+    until(&mut app, "command space", |a| has(a, "Live · prod-2") && has(a, "0 lines"));
     fake.grow("kubectl logs -f worker", &line(1, "INFO"));
     until(&mut app, "output", |a| has(a, "1 lines") && has(a, "api line 1"));
 
@@ -200,6 +202,16 @@ fn live_log_spaces() {
     assert!(has(&app, "Live: Pause / Resume"), "{:?}", texts(&app));
     app.press_key("enter").unwrap();
     until(&mut app, "paused from the palette", |a| has(a, "Paused · 0 waiting"));
+
+    // ---- A Live Log Space reads from one Device: in the picker, those of another Device are dimmed.
+    open_on(&mut app, "prod-3:/var/log/big/big.log");
+    until(&mut app, "prod-3 file", |a| has(a, "Follow big.log of prod-3 in"));
+    app.press("id:pk-live-into").unwrap();
+    settle(&mut app, 150);
+    assert!(has(&app, "prod-2 2 (Live on prod-2)"), "dimmed: {:?}", texts(&app));
+    app.press("id:pk-live-into").unwrap();
+    app.press("id:pk-follow").unwrap();
+    until(&mut app, "its own space", |a| has(a, "Live · prod-3"));
 
     let _ = std::fs::remove_dir_all(&root);
 }

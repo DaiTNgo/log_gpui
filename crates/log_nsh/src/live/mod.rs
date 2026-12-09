@@ -109,6 +109,11 @@ pub fn shown(w: Ws) -> Option<(u64, Option<usize>, Info)> {
     w.live.info.with(|m| m.get(&id).cloned()).map(|i| (id, part, i))
 }
 
+/// The one Device a Live Log Space follows files on.
+pub fn device_of(w: Ws, id: u64) -> Option<String> {
+    w.live.info.with(|m| m.get(&id).and_then(|i| i.files.first().map(|f| f.device.clone())))
+}
+
 pub fn is_live(w: Ws, id: u64) -> bool {
     w.live.info.with(|m| m.contains_key(&id))
 }
@@ -158,6 +163,11 @@ pub fn follow(w: Ws, device: &str, what: Vec<Follow>, into: Option<u64>, name: O
     };
     let lim = limits(w);
     let into = into.filter(|id| is_live(w, *id));
+    // A Live Log Space reads from one Device: files of another go in a space of their own.
+    if let Some(on) = into.and_then(|id| device_of(w, id)).filter(|on| *on != d.name) {
+        w.say(format!("{} follows files on {on} only: follow {}'s files in a new Live Log Space", w.spaces.with_untracked(|v| v.iter().find(|s| Some(s.id) == into).map(|s| s.space.name.clone())).unwrap_or_default(), d.name));
+        return;
+    }
     let id = into.unwrap_or_else(|| {
         let id = w.next_id.get_untracked();
         w.next_id.set(id + 1);

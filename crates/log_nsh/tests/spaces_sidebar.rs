@@ -157,18 +157,26 @@ fn start_page_then_spaces_sidebar() {
     settle(&mut app, 300);
     app.press("id:more-actions").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Close"], "a space of several files");
+    assert_eq!(menu(&app), vec!["Rename…", "Remove Log Space…"], "a space of several files");
     app.close_menu().unwrap();
     app.right_click("id:space-1").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Close"]);
-    app.close_menu().unwrap();
-    // A file of it: Open in new Log Space, Reveal in Finder, Remove from Log Space.
+    assert_eq!(menu(&app), vec!["Rename…", "Remove Log Space…"]);
+    // Rename…: the new name shows in the sidebar.
+    app.choose_menu_item("Rename…").unwrap();
+    settle(&mut app, 200);
+    assert_eq!(app.screen().input_text("id:space-ask-input"), Ok(Some("payments")), "{:?}", texts(&app));
+    app.clear("id:space-ask-input").unwrap();
+    app.type_text("id:space-ask-input", "payments-eu").unwrap();
+    app.press("id:space-ask-go").unwrap();
+    settle(&mut app, 1500);
+    assert!(has(&app, "payments-eu") && !on(&app, "id:space-ask"), "{:?}", texts(&app));
+    // A file of it: Open in new Log Space, Reveal in Finder, Copy path, Rename…, Remove from Log Space.
     app.press("id:space-1-file-0").unwrap();
     settle(&mut app, 800);
     app.press("id:more-actions").unwrap();
     settle(&mut app, 100);
-    let items = vec!["Open in new Log Space", "Reveal in Finder", "Remove from Log Space"];
+    let items = vec!["Open in new Log Space", "Reveal in Finder", "Copy path", "Rename…", "Remove from Log Space"];
     assert_eq!(menu(&app), items, "a file of the space shown alone");
     app.close_menu().unwrap();
     app.right_click("id:space-1-file-0").unwrap();
@@ -181,8 +189,19 @@ fn start_page_then_spaces_sidebar() {
     assert!(on(&app, "id:space-3") && !on(&app, "id:chevron-3") && !on(&app, "id:space-3-file-0"), "one file, one row, no chevron: {all:?}");
     app.press("id:more-actions").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Reveal in Finder", "Close"]);
-    app.choose_menu_item("Close").unwrap();
+    assert_eq!(menu(&app), vec!["Reveal in Finder", "Copy path", "Rename…", "Remove Log Space…"]);
+    // Remove Log Space… asks first: Cancel keeps it, Remove removes it.
+    app.choose_menu_item("Remove Log Space…").unwrap();
+    settle(&mut app, 200);
+    assert!(on(&app, "id:space-ask") && texts(&app).iter().any(|t| t.contains("stays where it is")), "{:?}", texts(&app));
+    app.press("id:space-ask-cancel").unwrap();
+    settle(&mut app, 200);
+    assert!(on(&app, "id:space-3") && !on(&app, "id:space-ask"));
+    app.press("id:more-actions").unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Remove Log Space…").unwrap();
+    settle(&mut app, 200);
+    app.press("id:space-ask-go").unwrap();
     settle(&mut app, 300);
     assert!(!on(&app, "id:space-3"), "closed: {:?}", texts(&app));
 
