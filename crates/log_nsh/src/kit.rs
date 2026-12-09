@@ -51,6 +51,7 @@ pub(crate) mod ic {
     pub const RIGHT_DOCK: &str = "M2 3h12v10H2z M10 3v10";
     pub const PLUS: &str = "M8 3v10 M3 8h10";
     pub const CLOSE: &str = "M3.5 3.5l9 9 M12.5 3.5l-9 9";
+    pub const COPY: &str = "M5.5 5.5h7v8h-7z M3.5 10.5v-8h7";
     pub const GRIP: &str = "M6 4h.01 M10 4h.01 M6 8h.01 M10 8h.01 M6 12h.01 M10 12h.01";
     pub const CHEV_DOWN: &str = "M4 6l4 4 4-4";
     pub const CHEV_UP: &str = "M4 10l4-4 4 4";

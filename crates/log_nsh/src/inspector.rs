@@ -47,7 +47,19 @@ pub fn inspector_dock(w: Ws) -> impl IntoElement {
                 match selected_text() {
                     Some((n, line, _)) => body
                         .child(mono(spaced(n + 1)).w(px(64.0)).pr(px(10.0)).text_right().text_size(px(11.0)).text_color(rgb(pal::GHOST)))
-                        .child(colored(&line, 12.5).flex_1().whitespace_normal()),
+                        // Its text can be selected, to paint it: M, H, or a right click.
+                        .child(
+                            view()
+                                .flex_1()
+                                .selectable(true)
+                                .selection_menu(w.text_menu())
+                                .on_text_selection_change({
+                                    let line = line.clone();
+                                    move |e: &TextSelectionEvent| w.text_selected(n, &line, 0, &e.text, e.start)
+                                })
+                                .test_id("inspector-text")
+                                .child(crate::marks::painted(&line, 12.5, &w.paint_of(n, &line)).whitespace_normal()),
+                        ),
                     None => body.pl(px(64.0)).child(text("Click a line to see all of its text here.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::FAINT))),
                 }
             }))

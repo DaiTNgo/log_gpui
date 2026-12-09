@@ -14,6 +14,15 @@ use nsh_core::prelude::*;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+/// A change ⌘Z (or the toast's Undo) takes back: what to put back.
+#[derive(Clone, PartialEq)]
+pub enum Undo {
+    /// Go to time: the line selected before the jump.
+    Line(Option<usize>),
+    /// Bookmarks, Markers, Text Highlights as they were.
+    Marks(crate::marks::Kept),
+}
+
 /// Stretches of the file the overview ruler marks, and clock labels of the Contents dock.
 pub const RULER_BUCKETS: usize = 72;
 pub const CONTENTS_LABELS: usize = 6;
@@ -147,12 +156,14 @@ pub struct Ws {
     pub panel: Signal<Panel>,
     pub inspector: Signal<bool>,
     pub focus_open: Signal<bool>,
-    /// Go to time: the field, and the line selected before the last jump (for Undo).
+    /// Go to time: the field.
     pub gt_q: Signal<String>,
     pub gt_field: ElementRef,
-    pub gt_prev: Signal<Option<Option<usize>>>,
-    /// A short note in the status bar (with its Undo), and which one is current.
+    /// What ⌘Z takes back, newest last.
+    pub undo_stack: Signal<Vec<Undo>>,
+    /// A short note in the status bar, whether it shows Undo, and which one is current.
     pub toast: Signal<String>,
+    pub toast_undo: Signal<bool>,
     pub toast_seq: Signal<u64>,
     pub regex: Signal<bool>,
     pub cols: Signal<Cols>,
@@ -165,6 +176,8 @@ pub struct Ws {
     /// one shows, the center is that page instead of the Log Space in `file`.
     pub pages: Signal<Vec<Page>>,
     pub page: Signal<Option<Page>>,
+    /// Lines selected in the gutter, Bookmarks, Markers (`marks`).
+    pub marks: crate::marks::Marks,
 }
 
 impl Ws {
@@ -194,8 +207,9 @@ impl Ws {
             focus_open: signal(false),
             gt_q: signal(String::new()),
             gt_field: element_ref(),
-            gt_prev: signal(None),
+            undo_stack: signal(Vec::new()),
             toast: signal(String::new()),
+            toast_undo: signal(false),
             toast_seq: signal(0),
             regex: signal(false),
             cols: signal(Cols { source: true, level: true, module: true, message: true }),
@@ -205,6 +219,7 @@ impl Ws {
             list: element_ref(),
             pages: signal(Vec::new()),
             page: signal(None),
+            marks: crate::marks::Marks::new(),
         }
     }
 
@@ -229,21 +244,33 @@ impl Ws {
     }
 
     pub fn say(self, text: String) {
-        let Ws { gt_prev, toast, toast_seq, .. } = self;
+        self.toast_for(text, false);
+    }
+
+    /// A change that ⌘Z takes back: says `text` with Undo.
+    pub fn did(self, text: String, undo: Undo) {
+        let mut v = self.undo_stack.get();
+        v.push(undo);
+        self.undo_stack.set(v);
+        self.toast_for(text, true);
+    }
+
+    fn toast_for(self, text: String, undo: bool) {
+        let Ws { toast, toast_undo, toast_seq, .. } = self;
         let seq = toast_seq.get() + 1;
         toast_seq.set(seq);
         toast.set(text);
+        toast_undo.set(undo);
         set_timeout(std::time::Duration::from_secs(6), move || {
             if toast_seq.get() == seq {
                 toast.set(String::new());
-                gt_prev.set(None);
+                toast_undo.set(false);
             }
         });
     }
 
     pub fn go_to_time(self) {
-        let Ws { file, selected, gt_q, gt_prev, .. } = self;
-        let say = move |t: String| self.say(t);
+        let Ws { file, selected, gt_q, .. } = self;
         let show_line = move |n: usize| self.show_line(n);
         let gt_target = move || self.gt_target();
         let (Some(target), Some(sp)) = (gt_target(), file.get()) else { return };
@@ -252,38 +279,41 @@ impl Ws {
         spawn(async move {
             let f2 = f.clone();
             let Ok(Some((n, ts))) = blocking(move || f.first_at_or_after(target)).await else { return };
-            gt_prev.set(Some(selected.get()));
+            let prev = selected.get();
             show_line(n);
             gt_q.set(String::new());
             // The clock part of what was typed (`2026-12-08 10:06` -> `10:06`); a relative `-15m` always says where it landed.
             let typed_clock = typed.rsplit([' ', 'T']).next().unwrap_or(&typed);
             let after = if !typed.starts_with('-') && clock(&ts).starts_with(typed_clock) { String::new() } else { format!(" — first line after {}", fmt_clock(target)) };
             let src = f2.raw(n).map(|(_, src)| src).unwrap_or_default();
-            say(format!("Went to {ts} · {src}{after}"));
+            self.did(format!("Went to {ts} · {src}{after}"), Undo::Line(prev));
         });
     }
 
+    /// ⌘Z, or the toast's Undo: takes back the newest change.
     pub fn undo(self) {
-        let Ws { selected, gt_prev, toast, .. } = self;
-        let show_line = move |n: usize| self.show_line(n);
-        if let Some(prev) = gt_prev.get() {
-            gt_prev.set(None);
-            match prev {
-                Some(n) => show_line(n),
-                None => selected.set(None),
-            }
+        let Ws { selected, undo_stack, toast, toast_undo, .. } = self;
+        let mut v = undo_stack.get();
+        let Some(last) = v.pop() else { return };
+        undo_stack.set(v);
+        match last {
+            Undo::Line(Some(n)) => self.show_line(n),
+            Undo::Line(None) => selected.set(None),
+            Undo::Marks(kept) => self.marks.kept.set(kept),
         }
         toast.set(String::new());
+        toast_undo.set(false);
     }
 
     pub fn activate(self, sp: Option<SharedSpace>) {
-        let Ws { file, stats, shown_name, selected, gt_prev, list, .. } = self;
+        let Ws { file, stats, shown_name, selected, list, .. } = self;
         stats.set(sp.as_ref().map(|s| s.space.stats.clone()));
         shown_name.set(sp.as_ref().map(|s| s.space.name.clone()).unwrap_or_default());
         file.set(sp);
         self.page.set(None);
         selected.set(None);
-        gt_prev.set(None);
+        self.marks.lines.set(Vec::new());
+        self.marks.text_sel.set(None);
         list.scroll_to_index(0, percentage(0.0), px(0.0), false);
     }
 

@@ -86,6 +86,11 @@ impl Space {
         self.rows.get(n)
     }
 
+    /// Row `n`'s file (its place in `files`) and line in that file (0-based).
+    pub fn place(&self, n: usize) -> Option<(usize, usize)> {
+        self.at(n)
+    }
+
     /// Rows `from..from + count`, parsed (time, level, tag, message, source).
     pub fn parsed(&self, from: usize, count: usize) -> Vec<ParsedRow> {
         let to = (from + count).min(self.len());

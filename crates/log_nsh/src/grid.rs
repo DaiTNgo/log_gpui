@@ -2,6 +2,8 @@
 
 use crate::file::ParsedRow;
 use crate::kit::*;
+use crate::marks::Marks;
+use nsh_core::{TouchEvent, TouchPhase};
 use crate::state::*;
 use nsh_core::prelude::*;
 use std::sync::{Arc, Mutex};
@@ -38,8 +40,22 @@ pub(crate) const COL_LEVEL: f32 = 62.0;
 pub(crate) const COL_MODULE: f32 = 160.0;
 pub(crate) const COL_SOURCE: f32 = 130.0;
 
+/// What a row's gutter shows besides its number (the lines selected in the
+/// gutter it reads itself, so a drag does not build the rows again).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct GutterState {
+    /// The line is shown in the Inspector.
+    pub current: bool,
+    /// The line is in a Bookmark (a blue bar).
+    pub kept: bool,
+}
+
 /// The gutter: the Error / Warn triangle, then the row number, right-aligned.
-pub(crate) fn gutter(n: usize, marker: Option<u32>, selected: bool) -> View {
+/// A click or a drag selects whole lines (Shift-click a range, ⌘-click one
+/// more); hovering shows a + that bookmarks the line.
+pub(crate) fn gutter(w: Ws, n: usize, marker: Option<u32>, g: GutterState) -> View {
+    let Marks { hover, lines, .. } = w.marks;
+    let picked = move || lines.with(|v| v.binary_search(&n).is_ok());
     let tri = match marker {
         Some(c) => text("▲").text_size(px(7.0)).text_color(rgb(c)),
         None => text("").text_size(px(7.0)),
@@ -53,25 +69,71 @@ pub(crate) fn gutter(n: usize, marker: Option<u32>, selected: bool) -> View {
         .gap(px(4.0))
         .pl(px(6.0))
         .pr(px(8.0))
-        .bg(rgb(if selected { pal::SELECTED } else { pal::BG }))
+        .relative()
+        .bg(move || rgb(if picked() { pal::ACCENT_SOFT } else if g.current { pal::SELECTED } else { pal::BG }))
         .border_r(px(1.0))
         .border_color(rgb(0xEEF0F3))
+        .cursor_pointer()
+        .label("Click, drag or Shift-click to select lines")
+        .test_id(&format!("gutter-{}", n + 1))
+        .on_press(move |e: &PressEvent| w.gutter_press(n, e.modifiers.shift, e.modifiers.cmd || e.modifiers.ctrl))
+        // A drag: the moves come to the gutter it started on; the rows passed are the distance over the row height.
+        .on_touch(move |e: &TouchEvent| {
+            let Some(p) = e.points.iter().find(|p| p.changed).or(e.points.first()) else { return };
+            let plain = !(e.modifiers.shift || e.modifiers.cmd || e.modifiers.ctrl);
+            match e.phase {
+                TouchPhase::Start if plain => w.gutter_down(n, p.page.y.0),
+                TouchPhase::Move => w.gutter_drag_to(p.page.y.0, ROW_H),
+                TouchPhase::End | TouchPhase::Cancel => w.gutter_up(),
+                _ => {}
+            }
+        })
+        .on_mouse_enter(move |_: &MouseEvent| hover.set(Some(n)))
+        .on_mouse_leave(move |_: &MouseEvent| {
+            if hover.get() == Some(n) {
+                hover.set(None);
+            }
+        })
+        .child(when(move || g.kept, || view().absolute().left(px(0.0)).top(px(0.0)).bottom(px(0.0)).w(px(3.0)).bg(rgb(0x6F95E6))))
         .child(view().w(px(8.0)).items_center().child(tri))
-        .child(mono(format!("{}", n + 1)).flex_1().text_right().text_size(px(11.0)).text_color(rgb(if selected { pal::ACCENT } else { pal::GHOST })))
+        .child(when(move || hover.get() == Some(n) && (!g.kept || w.target().is_some()), move || {
+            let tip = match w.target().and_then(|t| w.bookmark_number(t)) {
+                Some(k) => format!("Add to bookmark {k}  B"),
+                None if picked() && lines.with(|v| v.len() > 1) => "Bookmark the selected lines  B".to_string(),
+                None => "Bookmark this line  B".to_string(),
+            };
+            view()
+                .absolute()
+                .left(px(3.0))
+                .top(px(3.0))
+                .w(px(16.0))
+                .h(px(16.0))
+                .rounded(px(4.0))
+                .items_center()
+                .justify_center()
+                .bg(rgb(pal::ACCENT))
+                .cursor_pointer()
+                .label(tip)
+                .test_id(&format!("bm-add-{}", n + 1))
+                .on_press(move || w.bookmark_lines(Some(n)))
+                .child(icon(ic::PLUS, 11.0).text_color(rgb(pal::BG)))
+        }))
+        .child(mono(format!("{}", n + 1)).flex_1().text_right().text_size(px(11.0)).text_color(move || rgb(if g.current || picked() { pal::ACCENT } else { pal::GHOST })))
 }
 
 pub(crate) fn cell(w: f32) -> View {
     view().w(px(w)).h_full().flex_none().justify_center().px(px(8.0)).overflow_hidden()
 }
 
-pub(crate) fn parsed_row(n: usize, r: &ParsedRow, selected: bool, cols: Cols, merged: bool) -> View {
+pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, cols: Cols, merged: bool) -> View {
+    let selected = g.current;
     let mut row = view()
         .h(px(ROW_H))
         .flex_row()
         .items_center()
         .bg(rgb(if selected { pal::SELECTED } else { pal::BG }))
         .hover(|s| s.bg(rgb(pal::ROW_HOVER)))
-        .child(gutter(n, r.marker, selected))
+        .child(gutter(w, n, r.marker, g))
         .child(
             cell(COL_TIME)
                 .bg(rgb(if selected { pal::SELECTED } else { pal::BG }))
@@ -89,9 +151,45 @@ pub(crate) fn parsed_row(n: usize, r: &ParsedRow, selected: bool, cols: Cols, me
         row = row.child(cell(COL_MODULE).child(mono(r.tag.clone()).truncate().text_color(rgb(0x1D4FB0))));
     }
     if cols.message {
-        row = row.child(view().flex_1().px(px(8.0)).overflow_hidden().child(colored(&r.message, 12.0)));
+        row = row.child(message_cell(w, n, &r.message));
     }
     row
+}
+
+/// The MESSAGE cell: its text can be selected, to paint it (M, H, or the
+/// items a right click adds to the system's menu).
+fn message_cell(w: Ws, n: usize, message: &str) -> View {
+    let msg = message.to_string();
+    // Where the message starts in the stored line (Markers count bytes of that).
+    let offset = move |msg: &str| w.file.with(|f| f.as_ref().and_then(|f| f.space.raw(n)).map(|(raw, _)| (raw.rfind(msg).unwrap_or(0), raw)));
+    let body = if w.has_paint() {
+        match offset(&msg) {
+            Some((at, raw)) => {
+                let paint: Vec<_> = w
+                    .paint_of(n, &raw)
+                    .into_iter()
+                    .filter(|(r, _)| r.end > at && r.start < at + msg.len())
+                    .map(|(r, c)| (r.start.max(at) - at..r.end.min(at + msg.len()) - at, c))
+                    .collect();
+                crate::marks::painted(&msg, 12.0, &paint)
+            }
+            None => colored(&msg, 12.0),
+        }
+    } else {
+        colored(&msg, 12.0)
+    };
+    view()
+        .flex_1()
+        .px(px(8.0))
+        .overflow_hidden()
+        .selectable(true)
+        .selection_menu(w.text_menu())
+        .on_text_selection_change(move |e: &TextSelectionEvent| {
+            let at = offset(&msg).map_or(0, |(a, _)| a);
+            w.text_selected(n, &msg, at, &e.text, e.start);
+        })
+        .test_id(&format!("msg-{}", n + 1))
+        .child(body)
 }
 
 /// The column headers above the grid.
@@ -139,19 +237,24 @@ pub(crate) fn column_header(cols: Cols, merged: bool) -> View {
 
 /// The Parsed View: every row of the space shown, read a block at a time.
 pub fn grid(w: Ws) -> impl IntoElement {
-    let Ws { file, selected, cols, list, .. } = w;
+    let Ws { file, selected, cols, list, marks, .. } = w;
     let line_count = move || w.line_count();
     let cache = Arc::new(Mutex::new(Cache::default()));
     virtual_list(line_count, move |at| {
         let cache = cache.clone();
-        view().h(px(ROW_H)).on_press(move || selected.set(Some(at.index()))).child(dynamic(move || {
+        // A click on a line's text only changes the line the Inspector shows: the lines selected in the gutter stay.
+        view()
+            .h(px(ROW_H))
+            .on_press(move || selected.set(Some(at.index())))
+            .on_context_menu(move |e: &ContextMenuEvent| w.lines_menu(at.index(), e.page_position))
+            .child(dynamic(move || {
             let n = at.index();
             let Some(sp) = file.get() else { return view().h(px(ROW_H)) };
-            let sel = selected.get() == Some(n);
+            let g = GutterState { current: selected.get() == Some(n), kept: marks.kept.with(|_| w.in_bookmark(n)) };
             let c = cols.get();
             let m = sp.space.is_merged();
             with_row(&cache, &sp, n, |cache, i| match cache.rows.get(i) {
-                Some(r) => parsed_row(n, r, sel, c, m),
+                Some(r) => parsed_row(w, n, r, g, c, m),
                 None => view().h(px(ROW_H)),
             })
         }))
