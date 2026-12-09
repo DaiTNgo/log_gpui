@@ -253,7 +253,7 @@ pub fn state_text(info: &Info) -> (String, u32) {
 
 /// The ⋯ menu of a Live Log Space (or one of its files), in the sidebar's
 /// order: Pause/Resume, Clear, Load more, then Download (Remote File) or Save
-/// output (Remote Command), Follow other files…, Copy path, Rename…, Close. Items that
+/// output (Remote Command), Follow other files…, Copy path, Rename…, Remove Log Space… (asks first). Items that
 /// do not apply are left out.
 pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
     let id = match t {
@@ -310,6 +310,6 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
         _ => Target::Space(id),
     };
     out.push(Item { label: "Rename…", sep: true, run: Box::new(move || crate::space_ask::rename(w, rename_t)) });
-    out.push(Item { label: "Close", sep: false, run: Box::new(move || w.close_space(id)) });
+    out.push(Item { label: "Remove Log Space…", sep: false, run: Box::new(move || crate::space_ask::remove(w, id)) });
     Some(out)
 }
