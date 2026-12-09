@@ -117,7 +117,7 @@ pub fn settings_page(w: Ws) -> View {
                 match page {
                     SetPage::Keymap => keymap_page(w),
                     SetPage::Formats => formats_page(w),
-                    SetPage::Terminal => terminal_page(),
+                    SetPage::Terminal => crate::terminal::settings_page(w),
                     p => rows(w, Some(p)),
                 }
             };
@@ -676,36 +676,3 @@ fn formats_page(w: Ws) -> View {
         }))
 }
 
-// ----- Terminal commands ----------------------------------------------------
-
-fn terminal_page() -> View {
-    const BUILT: [(&str, &str, &str, &str); 5] = [
-        ("/launch", "Open a saved layout of tabs and panels", "/launch home", "⌃⇧L"),
-        ("/bookmark", "Bookmark the selected lines", "/bookmark [name]", ""),
-        ("/server", "Choose which server ! runs on", "/server prod-2", ""),
-        ("/clear", "Clear the Terminal", "", "⌃L"),
-        ("/help", "List every command", "", ""),
-    ];
-    let mut out = view().child(cap("Built in").pt(px(18.0)).pb(px(6.0)));
-    for (name, what, runs, key) in BUILT {
-        out = out.child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(12.0))
-                .py(px(9.0))
-                .border_t(px(1.0))
-                .border_color(rgb(pal::LINE_SOFT))
-                .child(mono(name).w(px(140.0)).text_size(px(12.5)).text_color(rgb(0x1D4FB0)))
-                .child(view().flex_1().min_w(px(0.0)).child(ui(what).text_size(px(12.0)).text_color(rgb(pal::FG2))).child(mono(runs).text_size(px(11.0)).text_color(rgb(pal::FAINT)).truncate()))
-                .child(mono(if key.is_empty() { "none" } else { key }).w(px(90.0)).text_color(rgb(if key.is_empty() { pal::GHOST } else { pal::FG2 }))),
-        );
-    }
-    out.child(
-        ui("Built-in commands cannot be removed. Project commands come from .logviewer/commands.toml in the Project; this build has no Terminal or Projects yet, so none are listed.")
-            .whitespace_normal()
-            .mt(px(10.0))
-            .text_size(px(11.5))
-            .text_color(rgb(pal::FAINT)),
-    )
-}

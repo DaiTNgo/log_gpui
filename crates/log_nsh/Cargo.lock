@@ -2986,6 +2986,7 @@ dependencies = [
 name = "log_nsh"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "env_logger",
  "log_core",
  "nsh-base",
@@ -2999,6 +3000,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "toml 0.8.23",
 ]
 
 [[package]]

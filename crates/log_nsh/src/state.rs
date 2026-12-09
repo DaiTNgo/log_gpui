@@ -203,6 +203,8 @@ pub struct Ws {
     pub dev: crate::devices::Devs,
     /// The Focus Pane's Focus Tabs: their lines, Find, and the pane's gutter.
     pub fp: crate::focus_pane::Fp,
+    /// The Terminal of the log tab (`/` commands, `!` on a Device).
+    pub term: crate::terminal::Term,
 }
 
 impl Ws {
@@ -254,6 +256,7 @@ impl Ws {
             fmt: crate::log_format_ui::FormatState::new(),
             dev: crate::devices::Devs::new(),
             fp: crate::focus_pane::Fp::new(),
+            term: crate::terminal::Term::new(),
         }
     }
 
