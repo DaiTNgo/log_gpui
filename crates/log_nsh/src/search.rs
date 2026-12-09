@@ -215,7 +215,7 @@ pub fn install(w: Ws) {
             Ok(None) => {
                 error.set(None);
                 pending.set(false);
-                found.set(Matches { space: sp.as_ref().map_or(0, |s| s.id), ..Matches::default() });
+                found.set(Matches { space: sp.as_ref().map_or(0, |s| s.key()), ..Matches::default() });
             }
             Ok(Some(c)) => {
                 error.set(None);
@@ -226,8 +226,8 @@ pub fn install(w: Ws) {
                 };
                 // The typed Search paints at once; its rows follow the scan.
                 let mut m = found.get();
-                if m.space != sp.id {
-                    m = Matches { space: sp.id, ..Matches::default() };
+                if m.space != sp.key() {
+                    m = Matches { space: sp.key(), ..Matches::default() };
                 }
                 m.compiled = Some(c.clone());
                 found.set(m);
@@ -252,7 +252,7 @@ pub fn install(w: Ws) {
                             if GENERATION.load(Ordering::Relaxed) != generation {
                                 return;
                             }
-                            found.set(Matches { space: sp.id, compiled: Some(c), rows: Arc::new(rows), marks: Arc::new(marks) });
+                            found.set(Matches { space: sp.key(), compiled: Some(c), rows: Arc::new(rows), marks: Arc::new(marks) });
                             pending.set(false);
                         });
                     });

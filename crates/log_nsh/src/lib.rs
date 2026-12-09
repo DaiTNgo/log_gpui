@@ -39,6 +39,7 @@ pub mod picker;
 pub mod space;
 
 mod actions;
+mod filter_hl;
 mod focus_pane;
 mod grid;
 mod inspector;

@@ -180,6 +180,8 @@ pub struct Ws {
     pub pk_names: crate::picker_ui::PkNames,
     /// Search: its Matches (for the view, the ruler and the Focus Pane) and its error.
     pub search: crate::search::Search,
+    /// Filter and Highlight Rules (the right dock's panels).
+    pub fh: crate::filter_hl::FilterHl,
 }
 
 impl Ws {
@@ -223,6 +225,7 @@ impl Ws {
             sb: crate::left_dock::Sidebar::new(),
             pk_names: crate::picker_ui::PkNames::new(),
             search: crate::search::Search::new(),
+            fh: crate::filter_hl::FilterHl::new(),
         }
     }
 

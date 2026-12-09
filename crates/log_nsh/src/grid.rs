@@ -76,7 +76,7 @@ pub(crate) fn parsed_row(n: usize, r: &ParsedRow, selected: bool, cols: Cols, me
         .child(gutter(n, r.marker, selected))
         .child(
             cell(COL_TIME)
-                .bg(rgb(if selected { pal::SELECTED } else { pal::BG }))
+                .bg(if selected { rgb(pal::SELECTED) } else { rgba(0) })
                 .border_r(px(1.0))
                 .border_color(rgb(pal::LINE))
                 .child(painted(&r.time, pal::MUTED, hl, selected, &format!("hit-{n}-time")).truncate()),
@@ -141,7 +141,7 @@ pub(crate) fn column_header(cols: Cols, merged: bool) -> View {
 
 /// The Parsed View: every row of the space shown, read a block at a time.
 pub fn grid(w: Ws) -> impl IntoElement {
-    let Ws { file, selected, cols, list, search, .. } = w;
+    let Ws { file, selected, cols, list, search, fh, .. } = w;
     let line_count = move || w.line_count();
     let cache = Arc::new(Mutex::new(Cache::default()));
     virtual_list(line_count, move |at| {
@@ -153,10 +153,16 @@ pub fn grid(w: Ws) -> impl IntoElement {
             let c = cols.get();
             let m = sp.space.is_merged();
             let hl = search.found.with(|f| f.compiled.clone());
-            with_row(&cache, &sp, n, |cache, i| match cache.rows.get(i) {
+            // A Highlight Rule that matches the row paints its background.
+            let paint = fh.paints.with(|p| p.as_ref().and_then(|p| p.color(sp.key(), n)));
+            let row = with_row(&cache, &sp, n, |cache, i| match cache.rows.get(i) {
                 Some(r) => parsed_row(n, r, sel, c, m, hl.as_deref()),
                 None => view().h(px(ROW_H)),
-            })
+            });
+            match paint {
+                Some(c) if !sel => row.bg(rgb(c)).test_id(&format!("row-{n}")),
+                _ => row.test_id(&format!("row-{n}")),
+            }
         }))
     })
     .estimated_item_size(px(ROW_H))

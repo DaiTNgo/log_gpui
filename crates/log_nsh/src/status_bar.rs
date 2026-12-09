@@ -56,6 +56,7 @@ pub fn status_bar(w: Ws) -> View {
             .text_size(px(12.0))
             .text_color(rgb(pal::FG2)),
         ))
+        .child(crate::right_dock::filter_chip(w))
         .child(spacer())
         .child(when(move || !toast.get().is_empty(), move || {
             view()
