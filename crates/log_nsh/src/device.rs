@@ -478,6 +478,20 @@ pub trait Remote: Send + Sync {
     fn shell(&self, d: &Device, cols: u32, rows: u32) -> Result<Shell, String>;
     /// The folder the shell `pid` is in.
     fn shell_cwd(&self, d: &Device, pid: u32) -> Option<String>;
+    /// Runs `command` on the Device (no terminal, its input closed), handing
+    /// what it prints to `out` as it comes; then its exit status (`None`
+    /// when it was killed or the connection dropped). The Terminal's `!`.
+    fn exec(&self, d: &Device, command: &str, out: &mut dyn FnMut(ExecOut)) -> Result<Option<u32>, String> {
+        let _ = (command, out);
+        Err(format!("{} cannot run commands", d.name))
+    }
+}
+
+/// A piece of what a command run with [`Remote::exec`] prints.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExecOut {
+    Stdout(Vec<u8>),
+    Stderr(Vec<u8>),
 }
 
 static REMOTE: Mutex<Option<Arc<dyn Remote>>> = Mutex::new(None);
@@ -787,6 +801,22 @@ impl Remote for SshRemote {
         let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
         (!text.is_empty()).then(|| if text.ends_with('/') { text } else { format!("{text}/") })
     }
+
+    fn exec(&self, d: &Device, command: &str, out: &mut dyn FnMut(ExecOut)) -> Result<Option<u32>, String> {
+        use log_core::remote::ExecEvent;
+        let s = self.session(d).map_err(|e| format!("{} is not connected: {e}", d.name))?;
+        self.hub.handle().block_on(async {
+            let mut run = s.exec_stream(command).await?;
+            while let Some(ev) = run.next().await {
+                match ev {
+                    ExecEvent::Stdout(b) => out(ExecOut::Stdout(b)),
+                    ExecEvent::Stderr(b) => out(ExecOut::Stderr(b)),
+                    ExecEvent::Exited(code) => return Ok(code),
+                }
+            }
+            Ok(None)
+        })
+    }
 }
 
 /// Where a fake Shell's output goes; emptied, the Shell ends.
@@ -807,6 +837,8 @@ pub struct FakeRemote {
     down: std::sync::atomic::AtomicBool,
     /// How long an upload takes, in ms.
     upload_ms: std::sync::atomic::AtomicU64,
+    /// Every command [`Remote::exec`] ran, oldest first.
+    pub ran: Mutex<Vec<String>>,
 }
 
 impl FakeRemote {
@@ -974,6 +1006,29 @@ impl Remote for FakeRemote {
 
     fn shell_cwd(&self, _d: &Device, _pid: u32) -> Option<String> {
         Some(self.cwd.lock().unwrap().clone())
+    }
+
+    /// `echo …` prints what follows, `false` or `exit N` fails, anything
+    /// else prints `ran: <command>`; a Device that cannot be reached fails.
+    fn exec(&self, d: &Device, command: &str, out: &mut dyn FnMut(ExecOut)) -> Result<Option<u32>, String> {
+        if self.down.load(Ordering::SeqCst) || d.host.contains("down") {
+            return Err("Network is unreachable".into());
+        }
+        self.ran.lock().unwrap().push(command.to_string());
+        let c = command.trim();
+        if let Some(rest) = c.strip_prefix("echo ") {
+            out(ExecOut::Stdout(format!("{}\n", rest.trim_matches(['"', '\''])).into_bytes()));
+            return Ok(Some(0));
+        }
+        if c == "false" {
+            return Ok(Some(1));
+        }
+        if let Some(n) = c.strip_prefix("exit ") {
+            out(ExecOut::Stderr(b"exiting\n".to_vec()));
+            return Ok(n.trim().parse().ok());
+        }
+        out(ExecOut::Stdout(format!("ran: {c}\n").into_bytes()));
+        Ok(Some(0))
     }
 }
 

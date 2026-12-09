@@ -260,7 +260,23 @@ pub fn run(w: Ws, c: &Command) {
     r.truncate(MAX_RECENT);
     save_recent(&r);
     w.palette.recent.set(r);
+    fire(w, c);
+}
+
+thread_local! {
+    static RUNNING: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+}
+
+/// Runs `c`, telling it which command it is: commands added at run time
+/// (the Terminal's, from `commands.toml`) share one `run` and read [`running`].
+fn fire(w: Ws, c: &Command) {
+    RUNNING.with(|r| r.set(c.id));
     (c.run)(w);
+}
+
+/// The id of the command running now (inside its `run`).
+pub fn running() -> &'static str {
+    RUNNING.with(|r| r.get())
 }
 
 /// Opens the Settings tab where `to` says.
@@ -404,7 +420,7 @@ pub fn palette_keys(w: Ws) -> impl IntoElement {
                 if c.id != "command_palette.toggle" {
                     close(w);
                 }
-                (c.run)(w)
+                fire(w, &c)
             });
         }
         view()

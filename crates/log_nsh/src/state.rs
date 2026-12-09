@@ -201,6 +201,8 @@ pub struct Ws {
     pub fmt: crate::log_format_ui::FormatState,
     /// The Devices dock and the Device tabs.
     pub dev: crate::devices::Devs,
+    /// The Terminal of the log tab (`/` commands, `!` on a Device).
+    pub term: crate::terminal::Term,
 }
 
 impl Ws {
@@ -251,6 +253,7 @@ impl Ws {
             set: crate::settings::SettingsState::new(),
             fmt: crate::log_format_ui::FormatState::new(),
             dev: crate::devices::Devs::new(),
+            term: crate::terminal::Term::new(),
         }
     }
 

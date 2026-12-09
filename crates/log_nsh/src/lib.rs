@@ -27,6 +27,9 @@
 //! or is highlighted everywhere (H). ⌘Z takes back any of these and Go to
 //! time (`marks`, `bookmarks`).
 //!
+//! The Terminal (⌃`, `terminal`) runs `/` commands and `!` shell commands
+//! on a Device, and says how many lines each caused, above the Focus Pane.
+//!
 //! Go to time (⌃G) jumps to the first line at or after a clock or `-15m`, with
 //! Undo in the status bar. Search (`search`) paints its Matches in the view,
 //! marks them on the ruler and moves between them with ↑↓ / Enter. Filter
@@ -68,6 +71,7 @@ mod settings;
 mod state;
 mod status_bar;
 mod tab_bar;
+mod terminal;
 mod title;
 mod view_bar;
 
@@ -118,6 +122,7 @@ pub fn App() -> impl IntoElement {
         }
     });
     marks::keys(w);
+    terminal::install(w);
 
     // The file from the command line opens as the first Log Space.
     if let Some(path) = open_path() {
@@ -153,6 +158,7 @@ pub fn App() -> impl IntoElement {
                             .child(grid::ruler(w)),
                     )
                     .child(inspector::inspector_dock(w))
+                    .child(terminal::panel(w))
                     .child(focus_pane::focus_pane(w))
         };
         let center = view()
