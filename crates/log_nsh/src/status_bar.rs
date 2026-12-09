@@ -5,7 +5,7 @@ use crate::state::*;
 use nsh_core::prelude::*;
 
 pub fn status_bar(w: Ws) -> View {
-    let Ws { file, stats, selected, left, side, inspector, gt_prev, toast, .. } = w;
+    let Ws { file, stats, selected, left, side, inspector, toast_undo, toast, .. } = w;
     let undo = move || w.undo();
     let line_count = move || w.line_count();
     let dock = |p: LeftPanel, path: &'static str, label: &'static str, id: &'static str| {
@@ -66,7 +66,7 @@ pub fn status_bar(w: Ws) -> View {
                 .mr(px(12.0))
                 .test_id("toast")
                 .child(ui(move || SharedString::from(toast.get())).text_size(px(12.0)).text_color(rgb(pal::FG2)))
-                .child(when(move || gt_prev.get().is_some(), move || {
+                .child(when(move || toast_undo.get(), move || {
                     view()
                         .px(px(6.0))
                         .py(px(1.0))
@@ -75,7 +75,10 @@ pub fn status_bar(w: Ws) -> View {
                         .hover(|s| s.bg(rgb(pal::HOVER)))
                         .test_id("undo")
                         .on_press(undo)
+                        .flex_row()
+                        .gap(px(5.0))
                         .child(ui("Undo").text_size(px(12.0)).text_color(rgb(pal::ACCENT)).font_weight(FontWeight(600)))
+                        .child(ui("⌘Z").text_size(px(11.0)).text_color(rgb(pal::FAINT)))
                 }))
         }))
         // Where the selection is among the Matches of Search.

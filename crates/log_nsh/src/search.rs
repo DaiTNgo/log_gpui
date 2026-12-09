@@ -326,20 +326,27 @@ pub fn hit_bg(color: u32, current: bool) -> u32 {
 /// A cell's text in `color` with its Matches painted behind; `id` names
 /// the painted stretches (`<id>-0`, `<id>-1`, ...) for tests.
 pub fn painted(s: &str, color: u32, hl: Option<&Compiled>, current: bool, id: &str) -> Text {
-    painted_spans(s, &[], color, hl, current, id)
+    painted_spans(s, &[], &[], color, hl, current, id)
 }
 
 /// The message with Syntax Color and its Matches painted behind.
 pub fn painted_colored(s: &str, size: f32, hl: Option<&Compiled>, current: bool, id: &str) -> Text {
-    let syn: Vec<(usize, usize, u32)> = spans_of(s).into_iter().map(|sp| (sp.start, sp.end, sp.color)).collect();
-    painted_spans(s, &syn, DEFAULT_COLOR, hl, current, id).text_size(px(size))
+    painted_colored_marked(s, size, hl, current, id, &[])
 }
 
-fn painted_spans(s: &str, syn: &[(usize, usize, u32)], color: u32, hl: Option<&Compiled>, current: bool, id: &str) -> Text {
+/// As [`painted_colored`], with Markers and Text Highlights (`marks`: bytes
+/// of `s`, colors) behind the text; a Match paints over a Marker.
+pub fn painted_colored_marked(s: &str, size: f32, hl: Option<&Compiled>, current: bool, id: &str, marks: &[(Range<usize>, u32)]) -> Text {
+    let syn: Vec<(usize, usize, u32)> = spans_of(s).into_iter().map(|sp| (sp.start, sp.end, sp.color)).collect();
+    painted_spans(s, &syn, marks, DEFAULT_COLOR, hl, current, id).text_size(px(size))
+}
+
+fn painted_spans(s: &str, syn: &[(usize, usize, u32)], marks: &[(Range<usize>, u32)], color: u32, hl: Option<&Compiled>, current: bool, id: &str) -> Text {
     let hits = hl.map(|c| c.ranges(s)).unwrap_or_default();
     let mut cuts: Vec<usize> = vec![0, s.len()];
     cuts.extend(syn.iter().flat_map(|&(a, b, _)| [a, b]));
     cuts.extend(hits.iter().flat_map(|&(a, b, _)| [a, b]));
+    cuts.extend(marks.iter().flat_map(|(r, _)| [r.start.min(s.len()), r.end.min(s.len())]));
     cuts.sort_unstable();
     cuts.dedup();
     let mut out = mono("").text_color(rgb(color));
@@ -351,13 +358,17 @@ fn painted_spans(s: &str, syn: &[(usize, usize, u32)], color: u32, hl: Option<&C
         }
         let fg = syn.iter().find(|&&(x, y, _)| x <= a && b <= y).map(|t| t.2);
         let hit = hits.iter().find(|&&(x, y, _)| x <= a && b <= y).map(|t| t.2);
+        let mark = marks.iter().find(|(r, _)| r.start <= a && b <= r.end).map(|t| t.1);
         let piece = SharedString::from(s[a..b].to_string());
-        out = match (fg, hit) {
-            (None, None) => out.child(piece),
-            (fg, hit) => {
+        out = match (fg, hit, mark) {
+            (None, None, None) => out.child(piece),
+            (fg, hit, mark) => {
                 let mut t = text(piece);
                 if let Some(c) = fg {
                     t = t.text_color(rgb(c));
+                }
+                if let (Some(m), None) = (mark, hit) {
+                    t = t.bg(rgb(m));
                 }
                 if let Some(h) = hit.and_then(|h| hl.map(|c| c.color(h))) {
                     t = t.bg(rgb(hit_bg(h, current))).rounded(px(2.0)).test_id(&format!("{id}-{k}"));

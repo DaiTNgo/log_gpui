@@ -21,6 +21,12 @@
 //! "Browse this Mac…" for the system's dialog. Servers come with the Devices
 //! dock. A file named on the command line opens as the first space.
 //!
+//! The gutter selects whole lines (click, drag, Shift-click, ⌘-click); B
+//! bookmarks them, ⇧B adds them to the last Bookmark, and the Focus Pane's
+//! Bookmarks tab shows the cards. Text selected in a cell takes a Marker (M)
+//! or is highlighted everywhere (H). ⌘Z takes back any of these and Go to
+//! time (`marks`, `bookmarks`).
+//!
 //! Go to time (⌃G) jumps to the first line at or after a clock or `-15m`, with
 //! Undo in the status bar. Search (`search`) paints its Matches in the view,
 //! marks them on the ruler and moves between them with ↑↓ / Enter. Filter
@@ -40,11 +46,13 @@ pub mod space;
 
 mod actions;
 mod filter_hl;
+mod bookmarks;
 mod focus_pane;
 mod grid;
 mod inspector;
 mod kit;
 mod left_dock;
+mod marks;
 mod page;
 mod picker_ui;
 mod right_dock;
@@ -97,8 +105,11 @@ pub fn App() -> impl IntoElement {
     on_key("escape", move |_| {
         if w.pk_open.get() {
             w.close_picker();
+        } else {
+            w.end_target();
         }
     });
+    marks::keys(w);
 
     // The file from the command line opens as the first Log Space.
     if let Some(path) = open_path() {
@@ -114,6 +125,7 @@ pub fn App() -> impl IntoElement {
                     .flex_1()
                     .min_h(px(0.0))
                     .child(view_bar::view_bar(w))
+                    .child(bookmarks::target_strip(w, "target-strip"))
                     .child(
                         view()
                             .flex_1()
