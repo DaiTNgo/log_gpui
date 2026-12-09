@@ -119,32 +119,6 @@ pub(crate) fn icon_btn(path: &'static str, label: &'static str, id: &'static str
         .child(icon(path, 14.0).text_color(move || rgb(if on_fg() { pal::ACCENT } else { pal::MUTED })))
 }
 
-/// A row of a left-dock tree: chevron, icon, label, muted sub-label.
-pub(crate) fn tree_row(pad: f32, chevron: Option<&'static str>, glyph: &'static str, label: String, sub: String, selected: bool) -> View {
-    view()
-        .h(px(26.0))
-        .flex_row()
-        .items_center()
-        .gap(px(6.0))
-        .pl(px(pad))
-        .pr(px(8.0))
-        .bg(rgb(if selected { pal::SELECTED } else { pal::DOCK }))
-        .hover(|s| s.bg(rgb(pal::HOVER)))
-        .child(match chevron {
-            Some(p) => icon(p, 10.0).text_color(rgb(pal::MUTED)),
-            None => icon(ic::CHEV_RIGHT, 10.0).opacity(0.0),
-        })
-        .child(icon(glyph, 14.0).text_color(rgb(if selected { pal::ACCENT } else { pal::MUTED })))
-        .child(
-            ui(label)
-                .max_w(px(150.0))
-                .truncate()
-                .text_color(rgb(if selected { pal::ACCENT } else { pal::FG }))
-                .font_weight(FontWeight(if selected { 600 } else { 400 })),
-        )
-        .child(mono(sub).flex_1().truncate().text_size(px(11.0)).text_color(rgb(pal::FAINT)))
-}
-
 /// A switch of the Columns panel.
 pub(crate) fn switch(on: bool) -> View {
     view()

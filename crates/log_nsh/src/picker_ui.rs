@@ -4,8 +4,161 @@ use crate::kit::*;
 use crate::state::*;
 use nsh_core::prelude::*;
 use crate::picker;
+use crate::space::{file_names, numbered, space_name};
 use nsh_core::element::input;
 use std::path::PathBuf;
+use std::rc::Rc;
+
+/// The picker's Name fields: what the user typed over the suggested names
+/// (a new Log Space's; each file's, by path). Untouched fields show the
+/// suggestion, numbered when the name is taken.
+#[derive(Clone, Copy)]
+pub struct PkNames {
+    pub space: Signal<Option<String>>,
+    pub files: Signal<Vec<(PathBuf, String)>>,
+}
+
+/// A Name field as it shows: its text, the small note beside it, and whether
+/// the name is taken (the field turns red and Open is off).
+pub struct NameField {
+    pub value: String,
+    pub note: String,
+    pub bad: bool,
+}
+
+impl PkNames {
+    pub fn new() -> Self {
+        PkNames { space: signal(None), files: signal(Vec::new()) }
+    }
+
+    pub fn reset(self) {
+        self.space.set(None);
+        self.files.set(Vec::new());
+    }
+
+    /// The Log Space's field (None when the files go into an open space),
+    /// and each file's, for opening `paths`.
+    pub fn fields(self, w: Ws, paths: &[PathBuf]) -> (Option<NameField>, Vec<NameField>) {
+        let target = w.pk_into.get().and_then(|id| w.spaces.with(|v| v.iter().find(|s| s.id == id).cloned()));
+        let in_target: Vec<String> = target.as_ref().map(|t| t.space.files.iter().map(|f| f.name.clone()).collect()).unwrap_or_default();
+        let suggested = file_names(paths, &in_target);
+        let edits = self.files.get();
+        let edit_of = |p: &PathBuf| edits.iter().find(|(q, _)| q == p).map(|(_, v)| v.clone());
+        let values: Vec<String> = paths.iter().zip(&suggested).map(|(p, s)| edit_of(p).unwrap_or_else(|| s.clone())).collect();
+        let files = paths
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let t = values[i].trim();
+                let bad = t.is_empty() || in_target.iter().any(|n| n == t) || values.iter().enumerate().any(|(j, v)| j != i && v.trim() == t);
+                let base = p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                let note = if bad {
+                    if t.is_empty() { "needs a name".to_string() } else { "taken".to_string() }
+                } else if edit_of(p).is_none() && suggested[i] != base {
+                    format!("{base} is taken")
+                } else {
+                    String::new()
+                };
+                NameField { value: values[i].clone(), note, bad }
+            })
+            .collect();
+        let space = target.is_none().then(|| {
+            let taken = w.spaces.with(|v| v.iter().map(|s| s.space.name.clone()).collect::<Vec<_>>());
+            let base = space_name(paths);
+            let suggested = numbered(&base, &taken);
+            let typed = self.space.get();
+            let value = typed.clone().unwrap_or_else(|| suggested.clone());
+            let t = value.trim().to_string();
+            let bad = t.is_empty() || taken.contains(&t);
+            let note = if bad {
+                if t.is_empty() { "A Log Space needs a name".to_string() } else { format!("A Log Space named {t} already exists") }
+            } else if typed.is_none() && suggested != base {
+                format!("{base} is taken, so it got a number")
+            } else {
+                String::new()
+            };
+            NameField { value, note, bad }
+        });
+        (space, files)
+    }
+
+    /// The names to open `paths` with (the space's, None when it goes into
+    /// an open one; each file's), or None while one of them is taken.
+    pub fn chosen(self, w: Ws, paths: &[PathBuf]) -> Option<(Option<String>, Vec<String>)> {
+        let (space, files) = self.fields(w, paths);
+        if space.as_ref().is_some_and(|s| s.bad) || files.iter().any(|f| f.bad) {
+            return None;
+        }
+        Some((space.map(|s| s.value.trim().to_string()), files.into_iter().map(|f| f.value.trim().to_string()).collect()))
+    }
+}
+
+/// The Name fields under the list: the new Log Space's, then one per file.
+fn names_panel(w: Ws) -> View {
+    let names = w.pk_names;
+    // Rebuilt only when the files change, so typing keeps the caret in its field.
+    let body = dynamic(move || {
+        let paths = Rc::new(w.pk_targets());
+        let into_new = w.pk_into.get().is_none();
+        let mut v = view().px(px(14.0)).py(px(8.0)).gap(px(5.0));
+        if paths.is_empty() {
+            return v;
+        }
+        let label = |t: &'static str| ui(t).w(px(74.0)).flex_none().text_size(px(12.0)).text_color(rgb(pal::MUTED));
+        let field = |value: Rc<dyn Fn() -> NameField>, w_px: f32, id: String, label_text: &'static str, on: Rc<dyn Fn(String)>| {
+            let (v1, v2, v3, v4) = (value.clone(), value.clone(), value.clone(), value);
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .min_w(px(0.0))
+                .child(
+                    input()
+                        .w(px(w_px))
+                        .flex_none()
+                        .h(px(24.0))
+                        .px(px(7.0))
+                        .rounded(px(5.0))
+                        .border_1()
+                        .border_color(move || rgb(if v1().bad { 0xE8A39E } else { pal::LINE }))
+                        .font_family(MONO)
+                        .text_size(px(12.0))
+                        .label(label_text)
+                        .value(move || v2().value)
+                        .on_change(move |s: &str| on(s.to_string()))
+                        .test_id(&id),
+                )
+                .child(ui(move || SharedString::from(v3().note)).truncate().text_size(px(11.0)).text_color(move || rgb(if v4().bad { pal::ERROR } else { pal::FAINT })).test_id(&format!("{id}-note")))
+        };
+        if into_new {
+            let p = paths.clone();
+            let value: Rc<dyn Fn() -> NameField> = Rc::new(move || names.fields(w, &p).0.unwrap_or(NameField { value: String::new(), note: String::new(), bad: false }));
+            v = v.child(view().flex_row().items_center().child(label("Name")).child(field(value, 220.0, "pk-space-name".into(), "Log Space name", Rc::new(move |s| names.space.set(Some(s))))));
+        }
+        for (i, path) in paths.iter().enumerate() {
+            let p = paths.clone();
+            let value: Rc<dyn Fn() -> NameField> = Rc::new(move || names.fields(w, &p).1.remove(i));
+            let at = path.clone();
+            let on = Rc::new(move |s: String| {
+                let mut e = names.files.get();
+                match e.iter_mut().find(|(q, _)| *q == at) {
+                    Some(x) => x.1 = s,
+                    None => e.push((at.clone(), s)),
+                }
+                names.files.set(e);
+            });
+            let row = view()
+                .flex_row()
+                .items_center()
+                .child(label(if i == 0 { if paths.len() > 1 { "File names" } else { "File name" } } else { "" }))
+                .child(field(value, 170.0, format!("pk-name-{i}"), "File name", on))
+                .child(mono(picker::tilde(path)).flex_1().min_w(px(0.0)).ml(px(8.0)).truncate().text_size(px(11.0)).text_color(rgb(pal::GHOST)));
+            v = v.child(row);
+        }
+        v
+    });
+    view().flex_none().border_t(px(1.0)).border_color(rgb(pal::LINE_SOFT)).test_id("pk-names").child(body)
+}
 
 pub fn picker_overlay(w: Ws) -> impl IntoElement {
     let Ws { spaces, pk_open, pk_q, pk_ticked, pk_into, pk_into_menu, pk_field, recent, .. } = w;
@@ -205,7 +358,11 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
             }
             m
         });
-        let can_go = move || !pk_targets().is_empty();
+        // Open is off while there is nothing to open or a name is taken.
+        let can_go = move || {
+            let t = pk_targets();
+            !t.is_empty() && w.pk_names.chosen(w, &t).is_some()
+        };
         let dialog = view()
             .w(px(660.0))
             .max_h(px(560.0))
@@ -252,6 +409,7 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
                     .text_color(rgb(pal::FAINT))),
             )
             .child(scroll().flex_1().min_h(px(0.0)).max_h(px(420.0)).child(list_body))
+            .child(when(move || !pk_q.get().trim().is_empty() && pk_local(), move || names_panel(w)))
             .child(when(move || !pk_q.get().trim().is_empty() && pk_local(), move || {
                 view()
                     .h(px(48.0))
@@ -274,9 +432,14 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
                             .rounded(px(6.0))
                             .cursor_pointer()
                             .bg(move || rgb(if can_go() { pal::ACCENT } else { pal::TRACK_OFF }))
+                            .opacity(move || if can_go() { 1.0_f32 } else { 0.45 })
                             .label("Open")
                             .test_id("pk-open")
-                            .on_press(pk_go)
+                            .on_press(move || {
+                                if can_go() {
+                                    pk_go();
+                                }
+                            })
                             .child(ui("Open").text_color(rgb(pal::BG)).font_weight(FontWeight(600)))
                             .child(ui("⏎").text_size(px(11.0)).text_color(rgb(pal::BG))),
                     )

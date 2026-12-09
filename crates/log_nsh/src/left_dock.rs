@@ -1,12 +1,136 @@
 //! The left dock: Log Spaces, Devices or Contents, with Open Files on top.
+//!
+//! Log Spaces is flat: each open is one Log Space, one row of its icon and
+//! name (no counts: the path and state are in the tooltip). A one-file space
+//! is that one row; a space of several files has a chevron, the only thing
+//! that collapses or expands it, and its files one level below, each with
+//! its Device in faint text. A click on the space's row shows its files
+//! merged; a click on a file shows that file alone. A right-click shows the
+//! same menu as the ⋯ of the log tab's top bar (`actions`).
 
+use crate::actions::Target;
 use crate::kit::*;
+use crate::start::tip;
 use crate::state::*;
 use nsh_core::prelude::*;
 
+/// The sidebar's own state: the spaces whose files are hidden.
+#[derive(Clone, Copy)]
+pub struct Sidebar {
+    pub collapsed: Signal<Vec<u64>>,
+}
+
+impl Sidebar {
+    pub fn new() -> Self {
+        Sidebar { collapsed: signal(Vec::new()) }
+    }
+}
+
+/// Where a local file is: this computer.
+const THIS_MAC: &str = "This Mac";
+
+fn spaces_tree(w: Ws) -> View {
+    let Ws { spaces, file, status, sb, .. } = w;
+    let mut v = view().py(px(4.0)).test_id("sidebar");
+    let all = spaces.get();
+    let shown = file.with(|f| f.as_ref().map(|f| (f.id, f.part)));
+    if all.is_empty() {
+        let msg = status.get();
+        let msg = if msg.is_empty() || msg == "No Log Space" { "No Log Spaces yet. Open files or drop them on the window; each open shows up here.".to_string() } else { msg };
+        return v.child(text(msg).font_family(SANS).text_size(px(12.0)).line_height(px(18.0)).text_color(rgb(pal::FAINT)).px(px(14.0)).pt(px(10.0)).test_id("spaces-empty"));
+    }
+    let collapsed = sb.collapsed.get();
+    for sp in all {
+        let id = sp.id;
+        let files = &sp.space.files;
+        let many = files.len() > 1;
+        let open = !collapsed.contains(&id);
+        let on = shown == Some((id, None));
+        let tooltip = match files.as_slice() {
+            [one] => format!("{} · Static", one.path.display()),
+            fs => format!("Static Log Space · {} files · {}", fs.len(), common_dir(fs.iter().map(|f| f.path.as_path()))),
+        };
+        // The chevron is its own target: only it collapses or expands.
+        let chevron = if many {
+            view()
+                .w(px(16.0))
+                .h(px(16.0))
+                .flex_none()
+                .rounded(px(3.0))
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .label(if open { "Collapse" } else { "Expand" })
+                .test_id(&format!("chevron-{id}"))
+                .on_press(move || {
+                    let mut c = sb.collapsed.get();
+                    match c.iter().position(|x| *x == id) {
+                        Some(i) => {
+                            c.remove(i);
+                        }
+                        None => c.push(id),
+                    }
+                    sb.collapsed.set(c);
+                })
+                .child(icon(if open { ic::CHEV_DOWN } else { ic::CHEV_RIGHT }, 10.0).text_color(rgb(pal::MUTED)))
+        } else {
+            view().w(px(16.0)).flex_none()
+        };
+        let pick = sp.clone();
+        let row = row_of(if many { ic::STATIC } else { ic::FILE }, sp.space.name.clone(), String::new(), on)
+            .flex_1()
+            .min_w(px(0.0))
+            .cursor_pointer()
+            .test_id(&format!("space-{id}"))
+            .tooltip(tip(tooltip))
+            .on_press(move || w.activate(Some(pick.clone())))
+            .on_context_menu(move |_: &ContextMenuEvent| w.popup_actions(Target::Space(id)));
+        v = v.child(view().h(px(26.0)).flex_row().items_center().pl(px(6.0)).bg(rgb(if on { pal::SELECTED } else { pal::DOCK })).child(chevron).child(row));
+        if many && open {
+            for (i, f) in files.iter().enumerate() {
+                let on = shown == Some((id, Some(i)));
+                v = v.child(
+                    view().h(px(26.0)).flex_row().items_center().pl(px(28.0)).bg(rgb(if on { pal::SELECTED } else { pal::DOCK })).child(
+                        row_of(ic::FILE, f.name.clone(), THIS_MAC.to_string(), on)
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .cursor_pointer()
+                            .test_id(&format!("space-{id}-file-{i}"))
+                            .tooltip(tip(format!("{} · {THIS_MAC}", f.path.display())))
+                            .on_press(move || w.show_file(id, i))
+                            .on_context_menu(move |_: &ContextMenuEvent| w.popup_actions(Target::File(id, i))),
+                    ),
+                );
+            }
+        }
+    }
+    v
+}
+
+/// A row's icon, name and the faint text after it; blue while it shows.
+fn row_of(glyph: &'static str, name: String, sub: String, on: bool) -> View {
+    view()
+        .h(px(26.0))
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .pl(px(4.0))
+        .pr(px(8.0))
+        .hover(|s| s.bg(rgb(pal::HOVER)))
+        .child(icon(glyph, 14.0).text_color(rgb(if on { pal::ACCENT } else { pal::MUTED })))
+        .child(ui(name).max_w(px(150.0)).truncate().text_color(rgb(if on { pal::ACCENT } else { pal::FG })).font_weight(FontWeight(if on { 600 } else { 400 })))
+        .child(ui(sub).flex_1().truncate().text_size(px(11.0)).text_color(rgb(pal::GHOST)))
+}
+
+/// The folder the paths share (`~/logs/payments`), or `several folders`.
+fn common_dir<'a>(mut paths: impl Iterator<Item = &'a std::path::Path>) -> String {
+    let Some(first) = paths.next().and_then(|p| p.parent()) else { return String::new() };
+    if paths.all(|p| p.parent() == Some(first)) { crate::picker::tilde(first) } else { "several folders".to_string() }
+}
+
 pub fn left_dock(w: Ws) -> View {
-    let Ws { spaces, file, stats, status, open_menu, left, .. } = w;
-    let activate = move |sp: Option<SharedSpace>| w.activate(sp);
+    let Ws { stats, open_menu, left, .. } = w;
     let open_picker = move || w.open_picker();
     let devices = move || left.get() == Some(LeftPanel::Devices);
     let head = view().flex_none().px(px(8.0)).pt(px(8.0)).pb(px(6.0)).border_b(px(1.0)).border_color(rgb(pal::LINE_SOFT)).child(
@@ -101,33 +225,7 @@ pub fn left_dock(w: Ws) -> View {
             }
             v
         }
-        _ => {
-            let mut v = view().py(px(4.0)).test_id("sidebar");
-            let all = spaces.get();
-            let shown = file.with(|f| f.as_ref().map(|f| f.id));
-            if all.is_empty() {
-                let msg = status.get();
-                let msg = if msg.is_empty() || msg == "No Log Space" { "Open files to start a Log Space: they read as one timeline, merged by timestamp.".to_string() } else { msg };
-                v = v.child(text(msg).font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::MUTED)).p(px(12.0)));
-            }
-            // Each Log Space, then its files; a click on a space shows it.
-            for sp in all {
-                let on = shown == Some(sp.id);
-                let pick = sp.clone();
-                let n = sp.space.files.len();
-                v = v.child(
-                    tree_row(8.0, Some(ic::CHEV_DOWN), ic::STATIC, sp.space.name.clone(), if n > 1 { format!("{n} files") } else { String::new() }, on)
-                        .cursor_pointer()
-                        .test_id(&format!("space-{}", sp.id))
-                        .on_press(move || activate(Some(pick.clone()))),
-                );
-                for f in &sp.space.files {
-                    let pick = sp.clone();
-                    v = v.child(tree_row(26.0, None, ic::FILE, f.name.clone(), String::new(), false).cursor_pointer().on_press(move || activate(Some(pick.clone()))));
-                }
-            }
-            v
-        }
+        _ => spaces_tree(w),
     });
     view()
         .w(px(250.0))

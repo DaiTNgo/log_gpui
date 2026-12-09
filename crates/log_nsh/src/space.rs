@@ -10,6 +10,7 @@ use log_core::workspace::log_space::{LogSpace, LogSpaceKind};
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 /// One file of a Log Space.
 pub struct SpaceFile {
@@ -25,15 +26,22 @@ pub struct Space {
     rows: ViewRows,
     /// Counts for the status bar, the ruler and the Contents dock; times for Go to time.
     pub stats: Stats,
+    /// How finely `stats` counts, to count a file shown alone the same way.
+    buckets: usize,
+    labels: usize,
+    /// Each file shown alone (a click on it in the sidebar), made the first
+    /// time it is asked for, from the file as already read.
+    alone: Vec<OnceLock<Arc<Space>>>,
 }
 
-/// What a Log Space of `paths` is called: the file's stem for one file, else
+/// What a Log Space of `paths` is called: the file's name for one file, else
 /// the folder they share (`payments`), else the first file's stem.
 pub fn space_name(paths: &[PathBuf]) -> String {
     let stem = |p: &Path| p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let whole = |p: &Path| p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     match paths {
         [] => String::new(),
-        [one] => stem(one),
+        [one] => whole(one),
         [first, rest @ ..] => {
             let dir = first.parent();
             if rest.iter().all(|p| p.parent() == dir) {
@@ -46,26 +54,94 @@ pub fn space_name(paths: &[PathBuf]) -> String {
     }
 }
 
+/// `name`, or, when `taken` has it, `name` with the first free number before
+/// its extension: `payments` -> `payments 2`, `app.log` -> `app 2.log`.
+pub fn numbered(name: &str, taken: &[String]) -> String {
+    if !taken.iter().any(|t| t == name) {
+        return name.to_string();
+    }
+    // The extension starts at the first dot that is not the first character (`.env` has none).
+    let (base, ext) = match name.char_indices().skip(1).find(|&(_, c)| c == '.') {
+        Some((i, _)) => name.split_at(i),
+        None => (name, ""),
+    };
+    (2..).map(|n| format!("{base} {n}{ext}")).find(|n| !taken.iter().any(|t| t == n)).unwrap()
+}
+
+/// The names `paths` get in a Log Space whose files are already called
+/// `taken`: each file's name, numbered when it is taken (or given to a file
+/// before it in `paths`).
+pub fn file_names(paths: &[PathBuf], taken: &[String]) -> Vec<String> {
+    let mut used = taken.to_vec();
+    paths
+        .iter()
+        .map(|p| {
+            let n = numbered(&p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), &used);
+            used.push(n.clone());
+            n
+        })
+        .collect()
+}
+
 impl Space {
     /// Opens and indexes every file (blocking: run it off the UI thread), merges
     /// them by timestamp and counts what the status bar shows. A file that
     /// cannot be read fails the whole open, naming it.
     pub fn open(name: String, paths: &[PathBuf], buckets: usize, labels: usize) -> io::Result<Self> {
+        Self::open_named(name, paths, &[], buckets, labels)
+    }
+
+    /// As [`Space::open`], with the files called `names` (in the order of
+    /// `paths`); a file without one is called by its file name, numbered.
+    pub fn open_named(name: String, paths: &[PathBuf], names: &[String], buckets: usize, labels: usize) -> io::Result<Self> {
+        let mut parsed = Vec::new();
+        for path in paths {
+            let p = ParsedFile::from_path(path).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+            parsed.push((path.clone(), p));
+        }
+        let mut given: Vec<String> = names.iter().take(paths.len()).cloned().collect();
+        let rest = file_names(&paths[given.len()..], &given);
+        given.extend(rest);
+        let files = parsed.into_iter().zip(given).map(|((path, parsed), name)| SpaceFile { name, path, parsed }).collect();
+        Ok(Self::of(name, files, buckets, labels))
+    }
+
+    /// A Log Space of files already read: merged by timestamp, then counted.
+    fn of(name: String, files: Vec<SpaceFile>, buckets: usize, labels: usize) -> Self {
         let mut space = LogSpace::new(name.clone(), name.clone(), LogSpaceKind::Static);
-        let as_text: Vec<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
-        space.add_imported_files(&as_text).map_err(|_| io::Error::other("not a Static Log Space"))?;
+        let as_text: Vec<String> = files.iter().map(|f| f.path.to_string_lossy().into_owned()).collect();
+        let _ = space.add_imported_files(&as_text);
+        // The space view goes by the order of `ordered_files`: keep `files` in it.
+        let mut files: Vec<Option<SpaceFile>> = files.into_iter().map(Some).collect();
         let mut parsed = HashMap::new();
-        let mut files = Vec::new();
+        let mut ordered = Vec::new();
         for f in space.ordered_files() {
             let path = PathBuf::from(f.path.clone().unwrap_or_default());
-            let p = ParsedFile::from_path(&path).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
-            parsed.insert(f.file_id.clone(), p.clone());
-            files.push(SpaceFile { name: f.display_name.clone(), path, parsed: p });
+            if let Some(sf) = files.iter_mut().find(|s| s.as_ref().is_some_and(|s| s.path == path)).and_then(Option::take) {
+                parsed.insert(f.file_id.clone(), sf.parsed.clone());
+                ordered.push(sf);
+            }
         }
         let rows = build_space_view(&space, &parsed).view.rows;
-        let mut out = Self { name, files, rows, stats: Stats::default() };
+        let alone = ordered.iter().map(|_| OnceLock::new()).collect();
+        let mut out = Self { name, files: ordered, rows, stats: Stats::default(), buckets, labels, alone };
         out.stats = out.count(buckets, labels);
-        Ok(out)
+        out
+    }
+
+    /// File `i` shown alone: its rows only, counted on their own, read from
+    /// the file as it was read for this space (blocking the first time: the
+    /// rows are counted). A one-file space is its own view of the file.
+    pub fn alone(&self, i: usize) -> Option<Arc<Space>> {
+        let f = self.files.get(i)?;
+        let cell = self.alone.get(i)?;
+        Some(
+            cell.get_or_init(|| {
+                let one = SpaceFile { name: f.name.clone(), path: f.path.clone(), parsed: f.parsed.clone() };
+                Arc::new(Self::of(f.name.clone(), vec![one], self.buckets, self.labels))
+            })
+            .clone(),
+        )
     }
 
     pub fn len(&self) -> usize {
@@ -223,8 +299,34 @@ mod tests {
     #[test]
     fn names_a_space_by_its_files() {
         let p = |s: &str| PathBuf::from(s);
-        assert_eq!(space_name(&[p("/x/payments/app.log")]), "app");
+        assert_eq!(space_name(&[p("/x/payments/app.log")]), "app.log");
         assert_eq!(space_name(&[p("/x/payments/app.log"), p("/x/payments/gw.log")]), "payments");
         assert_eq!(space_name(&[p("/x/a/app.log"), p("/x/b/gw.log")]), "app");
+    }
+
+    #[test]
+    fn numbers_a_name_that_is_taken() {
+        let t = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(numbered("payments", &t(&["api"])), "payments");
+        assert_eq!(numbered("payments", &t(&["payments"])), "payments 2");
+        assert_eq!(numbered("app.log", &t(&["app.log", "app 2.log"])), "app 3.log");
+        assert_eq!(numbered("db.log.1.gz", &t(&["db.log.1.gz"])), "db 2.log.1.gz");
+        assert_eq!(numbered(".env", &t(&[".env"])), ".env 2");
+        let p = |s: &str| PathBuf::from(s);
+        assert_eq!(file_names(&[p("/a/app.log"), p("/b/app.log"), p("/b/gw.log")], &t(&["gw.log"])), t(&["app.log", "app 2.log", "gw 2.log"]));
+    }
+
+    #[test]
+    fn shows_one_file_alone() {
+        let d = Dir::new("alone");
+        let a = d.file("app.log", "2026-12-08 10:00:01.000 INFO api one\n2026-12-08 10:00:05.000 ERROR api three\n");
+        let b = d.file("gateway.log", "2026-12-08 10:00:03.000 WARN gw two\n");
+        let s = Space::open_named("pay".into(), &[a, b], &["mine.log".into()], 4, 2).unwrap();
+        assert_eq!(s.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), vec!["mine.log", "gateway.log"]);
+        let gw = s.alone(1).unwrap();
+        assert!(!gw.is_merged());
+        assert_eq!((gw.len(), gw.name.as_str(), gw.stats.warns, gw.stats.errors), (1, "gateway.log", 1, 0));
+        assert!(Arc::ptr_eq(&gw, &s.alone(1).unwrap()), "made once");
+        assert_eq!(s.alone(0).unwrap().parsed(0, 5).iter().map(|r| r.message.as_str()).collect::<Vec<_>>(), vec!["api one", "api three"]);
     }
 }

@@ -8,7 +8,7 @@
 use crate::file::{GoTo, Stats, clock, fmt_clock, parse_go_to};
 use crate::kit::ic;
 use crate::picker::{self, Entry, Recent};
-use crate::space::{Space, space_name as name_of};
+use crate::space::{Space, numbered, space_name as name_of};
 use nsh_core::element::ElementRef;
 use nsh_core::prelude::*;
 use std::path::PathBuf;
@@ -19,14 +19,23 @@ pub const RULER_BUCKETS: usize = 72;
 pub const CONTENTS_LABELS: usize = 6;
 
 /// An open Log Space, shared with the row closures; signals compare by its id.
+/// `part` is the file shown alone (a click on it in the sidebar): `space` is
+/// then that file's own view, and `id` still the Log Space's.
 #[derive(Clone)]
 pub struct SharedSpace {
     pub id: u64,
     pub space: Arc<Space>,
+    pub part: Option<usize>,
 }
 impl PartialEq for SharedSpace {
     fn eq(&self, o: &Self) -> bool {
-        self.id == o.id && Arc::ptr_eq(&self.space, &o.space)
+        self.id == o.id && self.part == o.part && Arc::ptr_eq(&self.space, &o.space)
+    }
+}
+impl SharedSpace {
+    /// Tells the merged view of a space from each of its files shown alone.
+    pub fn key(&self) -> u64 {
+        self.id << 16 | self.part.map_or(0, |p| p as u64 + 1)
     }
 }
 
@@ -165,6 +174,10 @@ pub struct Ws {
     /// one shows, the center is that page instead of the Log Space in `file`.
     pub pages: Signal<Vec<Page>>,
     pub page: Signal<Option<Page>>,
+    /// The Log Spaces sidebar: which spaces are collapsed.
+    pub sb: crate::left_dock::Sidebar,
+    /// The picker's Name fields (a new Log Space's, each file's).
+    pub pk_names: crate::picker_ui::PkNames,
 }
 
 impl Ws {
@@ -205,6 +218,8 @@ impl Ws {
             list: element_ref(),
             pages: signal(Vec::new()),
             page: signal(None),
+            sb: crate::left_dock::Sidebar::new(),
+            pk_names: crate::picker_ui::PkNames::new(),
         }
     }
 
@@ -288,43 +303,60 @@ impl Ws {
     }
 
     pub fn open_space(self, paths: Vec<PathBuf>, into: Option<u64>) {
-        let Ws { root, spaces, next_id, status, recent, .. } = self;
-        let say = move |t: String| self.say(t);
-        let activate = move |sp: Option<SharedSpace>| self.activate(sp);
+        self.open_space_as(paths, into, None, Vec::new());
+    }
+
+    /// Opens `paths` as a new Log Space called `name` (None: named after
+    /// them, numbered if taken), or into the open space `into`. `names` are
+    /// the files' names in the order of `paths`; a file without one gets its
+    /// file name, numbered if the space has it.
+    pub fn open_space_as(self, paths: Vec<PathBuf>, into: Option<u64>, name: Option<String>, names: Vec<String>) {
+        let Ws { spaces, .. } = self;
         if paths.is_empty() {
             return;
         }
         let target = into.and_then(|id| spaces.with(|v| v.iter().find(|s| s.id == id).cloned()));
-        let (space_label, mut all) = match &target {
-            Some(t) => (t.space.name.clone(), t.space.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>()),
+        let (space_label, mut all, mut all_names) = match &target {
+            Some(t) => (t.space.name.clone(), t.space.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>(), t.space.files.iter().map(|f| f.name.clone()).collect::<Vec<_>>()),
             None => {
-                let base = name_of(&paths);
-                let taken = |n: &str| spaces.with(|v| v.iter().any(|s| s.space.name == n));
-                let label = if !taken(&base) { base.clone() } else { (2..).map(|i| format!("{base} {i}")).find(|n| !taken(n)).unwrap() };
-                (label, Vec::new())
+                let taken = spaces.with(|v| v.iter().map(|s| s.space.name.clone()).collect::<Vec<_>>());
+                (name.unwrap_or_else(|| numbered(&name_of(&paths), &taken)), Vec::new(), Vec::new())
             }
         };
+        let mut names = names.into_iter();
         for p in paths {
+            let given = names.next();
             if !all.contains(&p) {
-                all.push(p);
+                all.push(p.clone());
+                let n = given.unwrap_or_else(|| crate::space::file_names(&[p], &all_names).remove(0));
+                all_names.push(n);
             }
         }
+        self.load_space(target.map(|t| t.id), space_label, all, all_names);
+    }
+
+    /// Reads `all` (called `names`) as the Log Space `label`: the open space
+    /// `id` again, or a new one; then shows it and remembers it in Recent.
+    pub fn load_space(self, id: Option<u64>, space_label: String, all: Vec<PathBuf>, names: Vec<String>) {
+        let Ws { root, spaces, next_id, status, recent, .. } = self;
+        let say = move |t: String| self.say(t);
+        let activate = move |sp: Option<SharedSpace>| self.activate(sp);
         let count = all.len();
         status.set(format!("Opening {count} file{}…", if count == 1 { "" } else { "s" }));
         root.run(|| spawn(async move {
             let label = space_label.clone();
             let opened = all.clone();
-            match blocking(move || Space::open(label, &opened, RULER_BUCKETS, CONTENTS_LABELS)).await {
+            match blocking(move || Space::open_named(label, &opened, &names, RULER_BUCKETS, CONTENTS_LABELS)).await {
                 Ok(Ok(sp)) => {
-                    let id = match &target {
-                        Some(t) => t.id,
+                    let id = match id {
+                        Some(id) => id,
                         None => {
                             let id = next_id.get();
                             next_id.set(id + 1);
                             id
                         }
                     };
-                    let shared = SharedSpace { id, space: Arc::new(sp) };
+                    let shared = SharedSpace { id, space: Arc::new(sp), part: None };
                     let mut v = spaces.get();
                     match v.iter().position(|s| s.id == id) {
                         Some(i) => v[i] = shared.clone(),
@@ -370,6 +402,7 @@ impl Ws {
         pk_into.set(None);
         pk_into_menu.set(false);
         open_menu.set(false);
+        self.pk_names.reset();
         pk_open.set(true);
         set_timeout(std::time::Duration::from_millis(30), move || pk_field.focus());
     }
@@ -415,7 +448,6 @@ impl Ws {
 
     pub fn pk_go(self) {
         let Ws { pk_into, .. } = self;
-        let open_space = move |p: Vec<PathBuf>, into: Option<u64>| self.open_space(p, into);
         let close_picker = move || self.close_picker();
         let pk_targets = move || self.pk_targets();
         let paths = pk_targets();
@@ -423,8 +455,10 @@ impl Ws {
             return;
         }
         let into = pk_into.get();
+        // The names in the picker's fields; Open is off while one is taken.
+        let Some((name, names)) = self.pk_names.chosen(self, &paths) else { return };
         close_picker();
-        open_space(paths, into);
+        self.open_space_as(paths, into, name, names);
     }
 
     pub fn browse_mac(self) {

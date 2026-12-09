@@ -68,7 +68,7 @@ fn opens_ticked_files_as_one_space_then_a_glob_then_recent() {
     let all = texts(&app);
     println!("SPACE {all:?}");
     assert!(!all.iter().any(|t| t == "Browse this Mac…"), "picker closed: {all:?}");
-    assert!(all.iter().any(|t| t == "payments") && all.iter().any(|t| t == "2 files"), "tree: {all:?}");
+    assert!(all.iter().any(|t| t == "payments") && all.iter().any(|t| t == "gateway.log"), "tree: {all:?}");
     assert!(all.iter().any(|t| t == "SOURCE"), "SOURCE column: {all:?}");
     assert!(all.iter().any(|t| t == "Static · 2 files") && all.iter().any(|t| t == "3 lines"), "{all:?}");
     let joined = all.join("|");

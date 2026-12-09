@@ -37,6 +37,7 @@ pub mod file;
 pub mod picker;
 pub mod space;
 
+mod actions;
 mod focus_pane;
 mod grid;
 mod inspector;
@@ -45,6 +46,7 @@ mod left_dock;
 mod page;
 mod picker_ui;
 mod right_dock;
+mod start;
 mod state;
 mod status_bar;
 mod tab_bar;
@@ -131,6 +133,8 @@ pub fn App() -> impl IntoElement {
             .child(tab_bar::tab_bar(w))
             .child(dynamic(move || match w.page.get() {
                 Some(p) => page::page_view(w, p),
+                // No Log Space yet (or none left): the start page.
+                None if w.spaces.with(|v| v.is_empty()) => start::start_page(w),
                 None => log_view(),
             }));
         view()
@@ -154,6 +158,8 @@ pub fn App() -> impl IntoElement {
                     .child(right_dock::right_dock(w)),
             )
             .child(picker_ui::picker_overlay(w))
+            // Files or folders dropped anywhere on the window open as a new Log Space.
+            .on_file_drop(move |e: &nsh_core::element::FileDropEvent| w.drop_files(e))
     };
     let mut bar = TitleBarOptions::default();
     bar.style = TitleBarStyle::Hidden;

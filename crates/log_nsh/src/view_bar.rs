@@ -140,4 +140,5 @@ pub fn view_bar(w: Ws) -> View {
                 ),
         )
         .child(go_to_field(w))
+        .child(crate::actions::more_button(w))
 }

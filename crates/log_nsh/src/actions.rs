@@ -1,0 +1,241 @@
+//! What can be done to a Log Space or one of its files: the menu of the ⋯
+//! button at the right of the log tab's top bar, which a right-click on the
+//! sidebar's row shows too, in the same order. Items that do not apply to the
+//! file are left out, never greyed: for local files, Open in new Log Space
+//! (a file of a space of several), Reveal in Finder, then Close (a space) or
+//! Remove from Log Space (a file of a space of several). Also the other ways
+//! in: a file shown alone, files dropped on the window, Open Folder….
+
+use crate::kit::*;
+use crate::state::*;
+use nsh_core::element::FileDropEvent;
+use nsh_core::element::desktop::{MenuItem, popup_menu};
+use nsh_core::prelude::*;
+use std::path::PathBuf;
+
+/// What a menu acts on: a Log Space, or file `.1` of space `.0`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Target {
+    Space(u64),
+    File(u64, usize),
+}
+
+/// One item of the menu.
+pub struct Item {
+    pub label: &'static str,
+    /// A line above it.
+    pub sep: bool,
+    pub run: Box<dyn Fn()>,
+}
+
+impl Ws {
+    fn space_of(self, id: u64) -> Option<SharedSpace> {
+        self.spaces.with(|v| v.iter().find(|s| s.id == id).cloned())
+    }
+
+    /// What the log tab shows now: the space, or the file shown alone.
+    pub fn shown_target(self) -> Option<Target> {
+        self.file.with(|f| {
+            f.as_ref().map(|f| match f.part {
+                Some(i) => Target::File(f.id, i),
+                None => Target::Space(f.id),
+            })
+        })
+    }
+
+    /// Shows file `i` of the space `id` alone, read from the space's own copy of it.
+    pub fn show_file(self, id: u64, i: usize) {
+        let Some(sp) = self.space_of(id) else { return };
+        if sp.space.files.len() < 2 {
+            self.activate(Some(sp));
+            return;
+        }
+        let space = sp.space.clone();
+        self.root.run(|| spawn(async move {
+            if let Ok(Some(alone)) = blocking(move || space.alone(i)).await {
+                // Only if the space is still open as it was.
+                if self.space_of(id).is_some_and(|now| std::sync::Arc::ptr_eq(&now.space, &sp.space)) {
+                    self.activate(Some(SharedSpace { id, space: alone, part: Some(i) }));
+                }
+            }
+        }));
+    }
+
+    /// Opens files and folders (every file in a folder, not its folders), as
+    /// one new Log Space.
+    pub fn open_paths(self, paths: Vec<PathBuf>) {
+        let mut files = Vec::new();
+        for p in paths {
+            if p.is_dir() {
+                files.extend(folder_files(&p));
+            } else if p.is_file() {
+                files.push(p);
+            }
+        }
+        if files.is_empty() {
+            self.say("Nothing to open: no files there".to_string());
+            return;
+        }
+        self.open_space(files, None);
+    }
+
+    /// Files dropped anywhere on the window open as one new Log Space.
+    pub fn drop_files(self, e: &FileDropEvent) {
+        let paths = e.uris.iter().filter_map(|u| file_path(u)).collect::<Vec<_>>();
+        self.open_paths(paths);
+    }
+
+    /// Open Folder…: the system's dialog for a folder; every file in it opens.
+    pub fn open_folder(self) {
+        self.close_picker();
+        self.root.run(|| spawn(async move {
+            let dialog = nsh_core::file_dialog::OpenDialog::folders().title("Open a folder of logs").button_label("Open");
+            if let Ok(Some(paths)) = nsh_core::element::pick_paths(dialog).await {
+                self.open_paths(paths);
+            }
+        }));
+    }
+
+    /// The menu of `t`, in the order it shows.
+    pub fn menu_items(self, t: Target) -> Vec<Item> {
+        let mut out: Vec<Item> = Vec::new();
+        let Some(sp) = self.space_of(match t {
+            Target::Space(id) | Target::File(id, _) => id,
+        }) else {
+            return out;
+        };
+        let many = sp.space.files.len() > 1;
+        // The file the item acts on: the file row's, or a one-file space's only file.
+        let file = match t {
+            Target::File(_, i) => sp.space.files.get(i),
+            Target::Space(_) if !many => sp.space.files.first(),
+            Target::Space(_) => None,
+        };
+        let file = file.map(|f| (f.path.clone(), f.name.clone()));
+        if let (Target::File(..), Some((path, name))) = (t, file.clone()) {
+            out.push(Item {
+                label: "Open in new Log Space",
+                sep: false,
+                run: Box::new(move || self.open_space_as(vec![path.clone()], None, None, vec![name.clone()])),
+            });
+        }
+        if let Some((path, name)) = file {
+            out.push(Item {
+                label: "Reveal in Finder",
+                sep: false,
+                run: Box::new(move || {
+                    let (path, name) = (path.clone(), name.clone());
+                    self.root.run(|| spawn(async move {
+                        match nsh_core::element::reveal_path(path).await {
+                            Ok(()) => self.say(format!("Showed {name} in Finder")),
+                            Err(e) => self.say(format!("Could not show {name}: {e}")),
+                        }
+                    }));
+                }),
+            });
+        }
+        let sep = !out.is_empty();
+        match t {
+            Target::File(id, i) if many => out.push(Item { label: "Remove from Log Space", sep, run: Box::new(move || self.remove_file(id, i)) }),
+            Target::Space(id) | Target::File(id, _) => out.push(Item { label: "Close", sep, run: Box::new(move || self.close_space(id)) }),
+        }
+        out
+    }
+
+    /// Shows the menu of `t` at the pointer.
+    pub fn popup_actions(self, t: Target) {
+        let mut items = Vec::new();
+        for it in self.menu_items(t) {
+            if it.sep {
+                items.push(MenuItem::separator());
+            }
+            let run = it.run;
+            items.push(MenuItem::new(it.label).on_select(move || run()));
+        }
+        if !items.is_empty() {
+            let _ = popup_menu(items);
+        }
+    }
+
+    /// Takes file `i` out of the space `id` (the file stays where it is); the space reads the rest again.
+    pub fn remove_file(self, id: u64, i: usize) {
+        let Some(sp) = self.space_of(id) else { return };
+        let (mut paths, mut names): (Vec<PathBuf>, Vec<String>) = sp.space.files.iter().map(|f| (f.path.clone(), f.name.clone())).unzip();
+        if i >= paths.len() || paths.len() < 2 {
+            return;
+        }
+        paths.remove(i);
+        let gone = names.remove(i);
+        self.load_space(Some(id), sp.space.name.clone(), paths, names);
+        self.say(format!("Removed {gone} from {} — the file is unchanged", sp.space.name));
+    }
+}
+
+/// The ⋯ button at the right of the log tab's top bar: the menu of what it shows.
+pub fn more_button(w: Ws) -> View {
+    view()
+        .w(px(26.0))
+        .h(px(24.0))
+        .flex_none()
+        .rounded(px(5.0))
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(pal::HOVER)))
+        .label("Log Space actions")
+        .test_id("more-actions")
+        .on_press(move || {
+            if let Some(t) = w.shown_target() {
+                w.popup_actions(t);
+            }
+        })
+        .child(ui("⋯").text_size(px(14.0)).text_color(rgb(pal::MUTED)))
+}
+
+/// The regular files of `dir` (not its folders, not hidden ones), by name.
+pub fn folder_files(dir: &std::path::Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| p.is_file() && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')))
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+/// The path of a `file:` URL (percent-decoded), or the text itself when it is a plain path.
+fn file_path(uri: &str) -> Option<PathBuf> {
+    let Some(rest) = uri.strip_prefix("file://") else { return uri.starts_with('/').then(|| PathBuf::from(uri)) };
+    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    let bytes = rest.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Some(b) = std::str::from_utf8(&bytes[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(b);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    Some(PathBuf::from(String::from_utf8_lossy(&out).into_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_file_urls() {
+        assert_eq!(file_path("file:///tmp/a%20b/app.log"), Some(PathBuf::from("/tmp/a b/app.log")));
+        assert_eq!(file_path("file://localhost/tmp/x.log"), Some(PathBuf::from("/tmp/x.log")));
+        assert_eq!(file_path("/tmp/y.log"), Some(PathBuf::from("/tmp/y.log")));
+        assert_eq!(file_path("https://x"), None);
+    }
+}

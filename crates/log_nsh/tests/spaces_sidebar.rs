@@ -1,0 +1,190 @@
+//! The first-open screen and the Log Spaces sidebar (headless, `nsh-testing`):
+//! the start page while nothing is open, a dropped folder opening as one
+//! space, rows of names only, the chevron, the merged view against one file
+//! alone, names numbered when taken (and a red field for a taken name typed
+//! by hand), and the ⋯ menu, the same as a right-click on the row.
+//! Its own test binary: no file comes from the command line.
+//! Needs the `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+
+use nsh_core::element::Root;
+use nsh_core::geometry::{Points, Size};
+use nsh_core::platform::{Environment, Idiom, Os};
+use nsh_engine::EngineConfig;
+use nsh_testing::Headless;
+use std::path::PathBuf;
+use std::time::Duration;
+
+fn texts(app: &Headless) -> Vec<String> {
+    app.screen().texts().into_iter().map(str::to_string).collect()
+}
+
+fn has(app: &Headless, t: &str) -> bool {
+    texts(app).iter().any(|x| x == t)
+}
+
+fn on(app: &Headless, sel: &str) -> bool {
+    app.screen().matches(sel).unwrap()
+}
+
+fn settle(app: &mut Headless, ms: u64) {
+    app.wait(Duration::from_millis(ms)).unwrap();
+}
+
+fn menu(app: &Headless) -> Vec<String> {
+    app.menu().unwrap_or_default().into_iter().map(|e| e.label).filter(|l| !l.is_empty() && !l.starts_with('-')).collect()
+}
+
+#[test]
+fn start_page_then_spaces_sidebar() {
+    let root = std::env::temp_dir().join(format!("log_nsh_sidebar_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let dir: PathBuf = root.join("payments");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("app.log"), "2026-12-08 10:00:01.000 INFO api one\n2026-12-08 10:00:05.000 ERROR api three\n").unwrap();
+    std::fs::write(dir.join("gateway.log"), "2026-12-08 10:00:03.000 WARN gw two\n").unwrap();
+    let other = root.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("app.log"), "2026-12-08 11:00:00.000 INFO other one\n").unwrap();
+    // SAFETY: set before the engine starts, in this test binary's only test.
+    unsafe { std::env::set_var("LOG_NSH_CONFIG_DIR", root.join("cfg")) };
+
+    log_nsh::set_open_path(None);
+    let mut config = EngineConfig::new(Root::of::<log_nsh::App>());
+    config.environment = Environment { os: Os::MacOs, idiom: Idiom::Desktop, ..Environment::default() };
+    config.viewport = Size { width: Points(1300.0), height: Points(860.0) };
+    config.environment.window = config.viewport;
+    let mut app = Headless::start(config).unwrap();
+    settle(&mut app, 800);
+
+    // Nothing open: the start page, and the sidebar says so.
+    let all = texts(&app);
+    for t in ["Open a log to begin", "Drop log files or a folder anywhere in this window", "Open Files…", "Open Folder…", "ON A SERVER", "Quick Connect…", "Add Device…", "Command Palette", "Settings"] {
+        assert!(all.iter().any(|x| x == t), "start page has {t}: {all:?}");
+    }
+    assert!(all.iter().any(|x| x.starts_with("No Log Spaces yet")), "{all:?}");
+    assert!(!all.iter().any(|x| x == "TIMESTAMP"), "no log view yet: {all:?}");
+    app.press("id:start-open-files").unwrap();
+    settle(&mut app, 200);
+    assert!(has(&app, "Browse this Mac…"), "Open Files… shows the picker: {:?}", texts(&app));
+    app.press("id:picker-backdrop").unwrap();
+    settle(&mut app, 200);
+
+    // A folder dropped on the window opens every file in it as one space.
+    app.drop_files("id:start-page", vec![format!("file://{}", dir.display())]).unwrap();
+    settle(&mut app, 1500);
+    let all = texts(&app);
+    assert!(!all.iter().any(|x| x == "Open a log to begin"), "start page gone: {all:?}");
+    assert!(all.iter().any(|x| x == "payments") && all.iter().any(|x| x == "app.log") && all.iter().any(|x| x == "gateway.log"), "{all:?}");
+    assert!(!all.iter().any(|x| x == "2 files"), "rows have no counts: {all:?}");
+    assert_eq!(all.iter().filter(|x| *x == "This Mac").count(), 2, "each file says its Device: {all:?}");
+    assert!(all.iter().any(|x| x == "SOURCE") && all.iter().any(|x| x == "3 lines"), "merged view: {all:?}");
+
+    // A file alone: no SOURCE, only its lines; the space's row shows them merged again.
+    app.press("id:space-1-file-1").unwrap();
+    settle(&mut app, 800);
+    let all = texts(&app);
+    assert!(all.iter().any(|x| x == "1 lines" || x == "1 line"), "gateway.log alone: {all:?}");
+    assert!(!all.iter().any(|x| x == "SOURCE"), "one file, no SOURCE: {all:?}");
+    assert!(!all.join("|").contains("api one"), "{all:?}");
+    app.press("id:space-1").unwrap();
+    settle(&mut app, 300);
+    assert!(has(&app, "3 lines") && has(&app, "SOURCE"), "merged again: {:?}", texts(&app));
+
+    // Only the chevron collapses and expands.
+    app.press("id:chevron-1").unwrap();
+    settle(&mut app, 200);
+    let all = texts(&app);
+    assert!(!on(&app, "id:space-1-file-1"), "collapsed: {all:?}");
+    assert!(all.iter().any(|x| x == "3 lines"), "the chevron does not change the view: {all:?}");
+    app.press("id:space-1").unwrap();
+    settle(&mut app, 200);
+    assert!(!on(&app, "id:space-1-file-1"), "a click on the row does not expand: {:?}", texts(&app));
+    app.press("id:chevron-1").unwrap();
+    settle(&mut app, 200);
+    assert!(on(&app, "id:space-1-file-1"), "expanded: {:?}", texts(&app));
+
+    // The picker suggests names, numbered when taken: the folder again is "payments 2".
+    app.press("id:open-files").unwrap();
+    settle(&mut app, 200);
+    app.clear("id:pk-input").unwrap();
+    app.type_text("id:pk-input", &format!("{}/*.log", dir.display())).unwrap();
+    settle(&mut app, 300);
+    assert_eq!(app.screen().input_text("id:pk-space-name"), Ok(Some("payments 2")));
+    assert!(has(&app, "payments is taken, so it got a number"), "{:?}", texts(&app));
+    assert_eq!(app.screen().input_text("id:pk-name-0"), Ok(Some("app.log")));
+
+    // A name typed by hand that is taken: red note, Open is off.
+    app.clear("id:pk-space-name").unwrap();
+    app.type_text("id:pk-space-name", "payments").unwrap();
+    settle(&mut app, 200);
+    assert!(has(&app, "A Log Space named payments already exists"), "{:?}", texts(&app));
+    app.press("id:pk-open").unwrap();
+    settle(&mut app, 500);
+    assert!(has(&app, "Browse this Mac…") || app.screen().input_text("id:pk-input").is_ok(), "Open did nothing: {:?}", texts(&app));
+    assert_eq!(app.screen().input_text("id:pk-space-name"), Ok(Some("payments")), "picker still open");
+    // Two files called the same: both taken.
+    app.clear("id:pk-space-name").unwrap();
+    app.type_text("id:pk-space-name", "pay copy").unwrap();
+    app.clear("id:pk-name-1").unwrap();
+    app.type_text("id:pk-name-1", "app.log").unwrap();
+    settle(&mut app, 200);
+    assert_eq!(texts(&app).iter().filter(|x| *x == "taken").count(), 2, "{:?}", texts(&app));
+    app.clear("id:pk-name-1").unwrap();
+    app.type_text("id:pk-name-1", "gw.log").unwrap();
+    settle(&mut app, 200);
+    app.press("id:pk-open").unwrap();
+    settle(&mut app, 1500);
+    let all = texts(&app);
+    assert!(all.iter().any(|x| x == "pay copy") && all.iter().any(|x| x == "gw.log"), "opened with the typed names: {all:?}");
+
+    // Into payments, the other app.log becomes "app 2.log".
+    app.press("id:open-files").unwrap();
+    settle(&mut app, 200);
+    app.clear("id:pk-input").unwrap();
+    app.type_text("id:pk-input", &format!("{}/app.log", other.display())).unwrap();
+    settle(&mut app, 200);
+    app.press("id:pk-into").unwrap();
+    app.press("id:pk-into-1").unwrap();
+    settle(&mut app, 200);
+    assert_eq!(app.screen().input_text("id:pk-name-0"), Ok(Some("app 2.log")));
+    assert!(has(&app, "app.log is taken"), "{:?}", texts(&app));
+    app.press("id:pk-open").unwrap();
+    settle(&mut app, 1500);
+    assert!(has(&app, "app 2.log"), "{:?}", texts(&app));
+
+    // The ⋯ menu of the space shown, and a right-click on the row: the same items.
+    app.press("id:space-1").unwrap();
+    settle(&mut app, 300);
+    app.press("id:more-actions").unwrap();
+    settle(&mut app, 100);
+    assert_eq!(menu(&app), vec!["Close"], "a space of several files");
+    app.close_menu().unwrap();
+    app.right_click("id:space-1").unwrap();
+    settle(&mut app, 100);
+    assert_eq!(menu(&app), vec!["Close"]);
+    app.close_menu().unwrap();
+    // A file of it: Open in new Log Space, Reveal in Finder, Remove from Log Space.
+    app.press("id:space-1-file-0").unwrap();
+    settle(&mut app, 800);
+    app.press("id:more-actions").unwrap();
+    settle(&mut app, 100);
+    let items = vec!["Open in new Log Space", "Reveal in Finder", "Remove from Log Space"];
+    assert_eq!(menu(&app), items, "a file of the space shown alone");
+    app.close_menu().unwrap();
+    app.right_click("id:space-1-file-0").unwrap();
+    settle(&mut app, 100);
+    assert_eq!(menu(&app), items, "right-click: the same menu");
+    app.choose_menu_item("Open in new Log Space").unwrap();
+    settle(&mut app, 1500);
+    // A one-file space: one row, no chevron; its menu has no Open in new Log Space.
+    let all = texts(&app);
+    assert!(on(&app, "id:space-3") && !on(&app, "id:chevron-3") && !on(&app, "id:space-3-file-0"), "one file, one row, no chevron: {all:?}");
+    app.press("id:more-actions").unwrap();
+    settle(&mut app, 100);
+    assert_eq!(menu(&app), vec!["Reveal in Finder", "Close"]);
+    app.choose_menu_item("Close").unwrap();
+    settle(&mut app, 300);
+    assert!(!on(&app, "id:space-3"), "closed: {:?}", texts(&app));
+
+    let _ = std::fs::remove_dir_all(&root);
+}

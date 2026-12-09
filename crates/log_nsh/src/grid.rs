@@ -21,8 +21,8 @@ pub(crate) struct Cache {
 pub(crate) fn with_row<T>(cache: &Mutex<Cache>, sp: &SharedSpace, n: usize, f: impl FnOnce(&Cache, usize) -> T) -> T {
     let mut c = cache.lock().unwrap();
     let start = n / BLOCK * BLOCK;
-    if !c.valid || c.start != start || c.space != sp.id {
-        c.space = sp.id;
+    if !c.valid || c.start != start || c.space != sp.key() {
+        c.space = sp.key();
         c.start = start;
         c.valid = true;
         c.rows = sp.space.parsed(start, BLOCK);
