@@ -77,6 +77,10 @@ pub fn status_bar(w: Ws) -> View {
                         .child(ui("Undo").text_size(px(12.0)).text_color(rgb(pal::ACCENT)).font_weight(FontWeight(600)))
                 }))
         }))
+        // Where the selection is among the Matches of Search.
+        .child(when(move || crate::search::position(w).is_some(), move || {
+            mono(move || SharedString::from(crate::search::position(w).unwrap_or_default())).mr(px(12.0)).text_size(px(11.5)).text_color(rgb(pal::ACCENT)).test_id("match-pos")
+        }))
         .child(
             mono(move || {
                 SharedString::from(match selected.get() {

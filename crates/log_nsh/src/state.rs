@@ -165,6 +165,8 @@ pub struct Ws {
     /// one shows, the center is that page instead of the Log Space in `file`.
     pub pages: Signal<Vec<Page>>,
     pub page: Signal<Option<Page>>,
+    /// Search: its Matches (for the view, the ruler and the Focus Pane) and its error.
+    pub search: crate::search::Search,
 }
 
 impl Ws {
@@ -205,6 +207,7 @@ impl Ws {
             list: element_ref(),
             pages: signal(Vec::new()),
             page: signal(None),
+            search: crate::search::Search::new(),
         }
     }
 

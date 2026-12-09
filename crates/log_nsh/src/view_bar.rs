@@ -83,8 +83,110 @@ pub fn go_to_field(w: Ws) -> View {
             }
         }))
 }
+/// Search, left of Go to time: a Search Expression (or one regex with `.*`), each
+/// Phrase on its color; red with a wavy underline while it is wrong, the
+/// Matches of the last valid Search staying. ↑↓, Enter and ⇧Enter move between
+/// the Matches.
+pub fn search_field(w: Ws) -> View {
+    let Ws { regex, query, search, .. } = w;
+    let bad = move || search.error.with(|e| e.is_some());
+    let step = move |forward: bool| crate::search::step(w, forward);
+    let tip = move || {
+        SharedString::from(match search.error.get() {
+            Some(b) => b.message,
+            None if regex.get() => "Search — one regex over the whole line. ↑↓ or Enter / ⇧Enter for the next / previous match".to_string(),
+            None => "Search — && and || combine, ( ) group, \"quotes\" keep a phrase. ↑↓ or Enter / ⇧Enter for the next / previous match".to_string(),
+        })
+    };
+    // The text again, under the input: each Phrase on its color, the wrong part underlined.
+    let backdrop = dynamic(move || {
+        let q = query.get();
+        let segs = crate::search::field_segments(&q, regex.get(), search.error.get().as_ref());
+        let mut t = mono("").text_size(px(13.0)).text_color(rgba(0));
+        for (r, bg, ud) in segs {
+            let mut s = text(SharedString::from(q[r].to_string()));
+            if let Some(c) = bg {
+                s = s.bg(rgb(c)).rounded(px(2.0));
+            }
+            if ud {
+                s = s.underline().text_decoration_wavy().text_decoration_color(rgb(pal::ERROR)).test_id("search-wrong");
+            }
+            t = t.child(s);
+        }
+        view().absolute().top(px(0.0)).bottom(px(0.0)).left(px(0.0)).right(px(0.0)).justify_center().pointer_events(PointerEvents::None).child(t)
+    });
+    let arrow = move |glyph: &'static str, label: &'static str, id: &'static str, forward: bool| {
+        view()
+            .w(px(22.0))
+            .h(px(22.0))
+            .rounded(px(5.0))
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(pal::HOVER)))
+            .label(label)
+            .test_id(id)
+            .on_press(move || step(forward))
+            .child(ui(glyph).text_color(rgb(pal::MUTED)))
+    };
+    view()
+        .flex_1()
+        .min_w(px(320.0))
+        .h(px(30.0))
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .pl(px(10.0))
+        .pr(px(5.0))
+        .rounded(px(7.0))
+        .border_1()
+        .border_color(move || rgb(if bad() { 0xE7B4AF } else if regex.get() { 0x9DB8F0 } else { pal::LINE }))
+        .bg(rgb(pal::BG))
+        .test_id("search-field")
+        .tooltip(view().px(px(8.0)).py(px(4.0)).rounded(px(5.0)).bg(rgb(pal::FG)).child(ui(tip).text_size(px(11.5)).text_color(rgb(pal::BG))))
+        .child(icon(ic::SEARCH, 14.0).text_color(move || rgb(if bad() { pal::ERROR } else { pal::MUTED })))
+        .child(
+            view().flex_1().min_w(px(0.0)).h_full().relative().justify_center().child(backdrop).child(
+                input()
+                    .font_family(MONO)
+                    .text_size(px(13.0))
+                    .placeholder(move || if regex.get() { "Regex — e.g. timeout|refused".to_string() } else { "Search — use && and || to combine".to_string() })
+                    .label("Search")
+                    .value(query)
+                    .on_change(move |s: &str| query.set(s.to_string()))
+                    // Enter goes to the next Match and the field keeps the focus, for the next Enter.
+                    .submit_behavior(nsh_core::SubmitBehavior::Submit)
+                    .on_submit(move |_: &str| step(true))
+                    .on_focus(move || search.focused.set(true))
+                    .on_blur(move || search.focused.set(false))
+                    .test_id("search"),
+            ),
+        )
+        .child(
+            mono(move || SharedString::from(crate::search::position(w).unwrap_or_default()))
+                .text_size(px(11.5))
+                .text_color(move || rgb(if bad() { pal::GHOST } else { pal::MUTED }))
+                .test_id("search-count"),
+        )
+        .child(arrow("↑", "Previous match  ⇧Enter", "search-prev", false))
+        .child(arrow("↓", "Next match  Enter", "search-next", true))
+        .child(
+            view()
+                .w(px(26.0))
+                .h(px(24.0))
+                .rounded(px(5.0))
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .bg(move || if regex.get() { rgb(pal::ACCENT_SOFT) } else { rgba(0) })
+                .label("Regex")
+                .test_id("regex")
+                .on_press(move || regex.set(!regex.get()))
+                .child(mono(".*").font_weight(FontWeight(600)).text_color(move || rgb(if regex.get() { pal::ACCENT } else { pal::MUTED }))),
+        )
+}
+
 pub fn view_bar(w: Ws) -> View {
-    let Ws { regex, query, .. } = w;
     view()
         .h(px(44.0))
         .flex_none()
@@ -97,47 +199,6 @@ pub fn view_bar(w: Ws) -> View {
         .border_color(rgb(pal::LINE_SOFT))
         .bg(rgb(pal::BG))
         .test_id("viewbar")
-        .child(
-            view()
-                .flex_1()
-                .min_w(px(320.0))
-                .h(px(30.0))
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .pl(px(10.0))
-                .pr(px(5.0))
-                .rounded(px(7.0))
-                .border_1()
-                .border_color(rgb(pal::LINE))
-                .bg(rgb(pal::BG))
-                .child(icon(ic::SEARCH, 14.0).text_color(rgb(pal::MUTED)))
-                .child(
-                    input()
-                        .flex_1()
-                        .font_family(MONO)
-                        .text_size(px(13.0))
-                        .placeholder("Search")
-                        .value(query)
-                        .on_change(move |s: &str| query.set(s.to_string()))
-                        .test_id("search"),
-                )
-                .child(view().w(px(24.0)).items_center().child(ui("↑").text_color(rgb(pal::MUTED))))
-                .child(view().w(px(24.0)).items_center().child(ui("↓").text_color(rgb(pal::MUTED))))
-                .child(
-                    view()
-                        .w(px(26.0))
-                        .h(px(24.0))
-                        .rounded(px(5.0))
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .bg(move || if regex.get() { rgb(pal::ACCENT_SOFT) } else { rgba(0) })
-                        .label("Regex")
-                        .test_id("regex")
-                        .on_press(move || regex.set(!regex.get()))
-                        .child(mono(".*").font_weight(FontWeight(600)).text_color(move || rgb(if regex.get() { pal::ACCENT } else { pal::MUTED }))),
-                ),
-        )
+        .child(search_field(w))
         .child(go_to_field(w))
 }
