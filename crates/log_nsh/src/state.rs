@@ -59,7 +59,7 @@ pub enum LeftPanel {
 /// What a tab shows when it is not a Log Space: Settings, a Log Format's
 /// editor, or a Device (by name). Each has its own tab after the Log Spaces'.
 #[derive(Clone, PartialEq, Eq, Debug)]
-#[allow(dead_code)] // LogFormat and Device open once their screens are built.
+#[allow(dead_code)] // Device opens once its screen is built.
 pub enum Page {
     Settings,
     LogFormat(String),
@@ -197,6 +197,9 @@ pub struct Ws {
     pub marks: crate::marks::Marks,
     /// The Command Palette (⌘K) and its registry of commands.
     pub palette: crate::palette_ui::Palette,
+    /// Settings and the Log Format editors.
+    pub set: crate::settings::SettingsState,
+    pub fmt: crate::log_format_ui::FormatState,
 }
 
 impl Ws {
@@ -244,6 +247,8 @@ impl Ws {
             fh: crate::filter_hl::FilterHl::new(),
             marks: crate::marks::Marks::new(),
             palette: crate::palette_ui::Palette::new(),
+            set: crate::settings::SettingsState::new(),
+            fmt: crate::log_format_ui::FormatState::new(),
         }
     }
 
@@ -525,6 +530,10 @@ impl Ws {
 
     /// Closes the tab of `p`; if it showed, the Log Space shows again.
     pub fn close_page(self, p: &Page) {
+        // A Log Format with changes not saved asks first.
+        if crate::log_format_ui::ask_before_close(self, p) {
+            return;
+        }
         let mut v = self.pages.get();
         v.retain(|x| x != p);
         self.pages.set(v);

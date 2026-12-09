@@ -91,7 +91,7 @@ fn opens_a_file_in_the_workspace_and_toggles_the_docks() {
     app.press("id:settings").unwrap();
     app.wait(Duration::from_millis(200)).unwrap();
     let all = texts(&app);
-    assert!(all.iter().any(|t| t == "Settings is not built yet."), "Settings page: {all:?}");
+    assert!(all.iter().any(|t| t == "Log view") && all.iter().any(|t| t == "Syntax Color"), "Settings page: {all:?}");
     app.press("id:tab-1").unwrap();
     app.wait(Duration::from_millis(200)).unwrap();
     assert!(texts(&app).iter().any(|t| t == "MESSAGE"), "back to the log: {:?}", texts(&app));

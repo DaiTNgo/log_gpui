@@ -2,7 +2,7 @@
 
 use crate::file::ParsedRow;
 use crate::kit::*;
-use crate::search::{Compiled, painted, painted_colored, painted_colored_marked};
+use crate::search::{Compiled, painted, painted_message};
 use crate::marks::Marks;
 use nsh_core::{TouchEvent, TouchPhase};
 use crate::state::*;
@@ -127,10 +127,10 @@ pub(crate) fn cell(w: f32) -> View {
 }
 
 /// A row; `hl` is the Search whose Matches are painted in its cells.
-pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, cols: Cols, merged: bool, hl: Option<&Compiled>) -> View {
+pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, cols: Cols, merged: bool, hl: Option<&Compiled>, look: Look) -> View {
     let selected = g.current;
     let mut row = view()
-        .h(px(ROW_H))
+        .h(px(look.row_h))
         .flex_row()
         .items_center()
         .bg(rgb(if selected { pal::SELECTED } else { pal::BG }))
@@ -153,33 +153,28 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, cols: C
         row = row.child(cell(COL_MODULE).child(painted(&r.tag, 0x1D4FB0, hl, selected, &format!("hit-{n}-module")).truncate()));
     }
     if cols.message {
-        row = row.child(message_cell(w, n, &r.message, hl, selected));
+        row = row.child(message_cell(w, n, &r.message, hl, selected, look.syntax));
     }
     row
 }
 
 /// The MESSAGE cell: its text can be selected, to paint it (M, H, or the
 /// items a right click adds to the system's menu).
-fn message_cell(w: Ws, n: usize, message: &str, hl: Option<&Compiled>, current: bool) -> View {
+fn message_cell(w: Ws, n: usize, message: &str, hl: Option<&Compiled>, current: bool, syntax: bool) -> View {
     let msg = message.to_string();
     // Where the message starts in the stored line (Markers count bytes of that).
     let offset = move |msg: &str| w.file.with(|f| f.as_ref().and_then(|f| f.space.raw(n)).map(|(raw, _)| (raw.rfind(msg).unwrap_or(0), raw)));
-    let body = if w.has_paint() {
-        match offset(&msg) {
-            Some((at, raw)) => {
-                let paint: Vec<_> = w
-                    .paint_of(n, &raw)
-                    .into_iter()
-                    .filter(|(r, _)| r.end > at && r.start < at + msg.len())
-                    .map(|(r, c)| (r.start.max(at) - at..r.end.min(at + msg.len()) - at, c))
-                    .collect();
-                painted_colored_marked(&msg, 12.0, hl, current, &format!("hit-{n}"), &paint)
-            }
-            None => painted_colored(&msg, 12.0, hl, current, &format!("hit-{n}")),
-        }
-    } else {
-        painted_colored(&msg, 12.0, hl, current, &format!("hit-{n}"))
+    // Markers and Text Highlights, in bytes of the message.
+    let paint: Vec<_> = match w.has_paint().then(|| offset(&msg)).flatten() {
+        Some((at, raw)) => w
+            .paint_of(n, &raw)
+            .into_iter()
+            .filter(|(r, _)| r.end > at && r.start < at + msg.len())
+            .map(|(r, c)| (r.start.max(at) - at..r.end.min(at + msg.len()) - at, c))
+            .collect(),
+        None => Vec::new(),
     };
+    let body = painted_message(&msg, 12.0, syntax, hl, current, &format!("hit-{n}"), &paint);
     view()
         .flex_1()
         .px(px(8.0))
@@ -192,6 +187,13 @@ fn message_cell(w: Ws, n: usize, message: &str, hl: Option<&Compiled>, current: 
         })
         .test_id(&format!("msg-{}", n + 1))
         .child(body)
+}
+
+/// How rows are drawn, from Settings: Density's row height and Syntax Color.
+#[derive(Clone, Copy)]
+pub(crate) struct Look {
+    pub row_h: f32,
+    pub syntax: bool,
 }
 
 /// The column headers above the grid.
@@ -242,16 +244,18 @@ pub fn grid(w: Ws) -> impl IntoElement {
     let Ws { file, selected, cols, list, search, fh, marks, .. } = w;
     let line_count = move || w.line_count();
     let cache = Arc::new(Mutex::new(Cache::default()));
+    let look = w.set.prefs.with_untracked(|p| Look { row_h: p.row_h(), syntax: p.switch("syntaxColor") });
+    let row_h = look.row_h;
     virtual_list(line_count, move |at| {
         let cache = cache.clone();
         // A click on a line's text only changes the line the Inspector shows: the lines selected in the gutter stay.
         view()
-            .h(px(ROW_H))
+            .h(px(row_h))
             .on_press(move || selected.set(Some(at.index())))
             .on_context_menu(move |e: &ContextMenuEvent| w.lines_menu(at.index(), e.page_position))
             .child(dynamic(move || {
             let n = at.index();
-            let Some(sp) = file.get() else { return view().h(px(ROW_H)) };
+            let Some(sp) = file.get() else { return view().h(px(row_h)) };
             let g = GutterState { current: selected.get() == Some(n), kept: marks.kept.with(|_| w.in_bookmark(n)) };
             let c = cols.get();
             let m = sp.space.is_merged();
@@ -259,8 +263,8 @@ pub fn grid(w: Ws) -> impl IntoElement {
             // A Highlight Rule that matches the row paints its background.
             let paint = fh.paints.with(|p| p.as_ref().and_then(|p| p.color(sp.key(), n)));
             let row = with_row(&cache, &sp, n, |cache, i| match cache.rows.get(i) {
-                Some(r) => parsed_row(w, n, r, g, c, m, hl.as_deref()),
-                None => view().h(px(ROW_H)),
+                Some(r) => parsed_row(w, n, r, g, c, m, hl.as_deref(), look),
+                None => view().h(px(row_h)),
             });
             match paint {
                 Some(c) if !g.current => row.bg(rgb(c)).test_id(&format!("row-{n}")),
@@ -268,7 +272,7 @@ pub fn grid(w: Ws) -> impl IntoElement {
             }
         }))
     })
-    .estimated_item_size(px(ROW_H))
+    .estimated_item_size(px(row_h))
     .size_full()
     .element_ref(&list)
     .test_id("grid")

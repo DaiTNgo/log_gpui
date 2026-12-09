@@ -101,7 +101,7 @@ impl Space {
     pub fn open_named(name: String, paths: &[PathBuf], names: &[String], buckets: usize, labels: usize) -> io::Result<Self> {
         let mut parsed = Vec::new();
         for path in paths {
-            let p = ParsedFile::from_path(path).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+            let p = crate::formats::parsed(path).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
             parsed.push((path.clone(), p));
         }
         let mut given: Vec<String> = names.iter().take(paths.len()).cloned().collect();

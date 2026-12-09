@@ -1,0 +1,160 @@
+//! The Log Format library of the app: the built-in formats, and the user's
+//! (new ones, and built-ins they edited) kept in `log_formats.json` under the
+//! config folder (`log_core`'s `LogFormatStore`). A file uses the first
+//! format whose glob matches its name (`log_core::log_format::resolve`), and
+//! is indexed with it: lines it does not match are read by Auto-detect. No
+//! nsh in here.
+
+use crate::picker::config_dir;
+use log_core::index::file::IndexedFile;
+use log_core::index::indexing::IndexOptions;
+use log_core::index::{DiskSource, HandleBudget};
+use log_core::log_format::{CompiledFormat, FormatChoices, LogFormat, LogFormatStore, compile_template, resolve};
+use log_core::space_view::ParsedFile;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+/// The built-in formats: (id, name, template, globs).
+pub const BUILT_IN: [(&str, &str, &str, &str); 5] = [
+    (
+        "builtin-spring-boot",
+        "Spring Boot",
+        "%{TIMESTAMP:timestamp} %{LEVEL:level} %{INT:pid} --- [%{DATA:thread}] %{NOTSPACE:module} : %{GREEDY:message}",
+        "app*.log",
+    ),
+    ("builtin-logcat", "logcat", "%{TIMESTAMP:timestamp} %{INT:pid} %{INT:tid} %{LEVEL:level} %{DATA:module}: %{GREEDY:message}", "logcat*"),
+    ("builtin-syslog", "syslog", "%{TIMESTAMP:timestamp} %{NOTSPACE:host} %{DATA:module}[%{INT:pid}]: %{GREEDY:message}", "syslog*, messages*"),
+    (
+        "builtin-nginx-access",
+        "nginx access",
+        r#"%{IP:client} - %{NOTSPACE:user} [%{TIMESTAMP:timestamp}] "%{DATA:request}" %{INT:status} %{INT:bytes} %{QUOTED:referrer} %{QUOTED:agent}"#,
+        "access*.log",
+    ),
+    ("builtin-json-lines", "JSON lines", r#"{"time":"%{TIMESTAMP:timestamp}","level":"%{LEVEL:level}","msg":"%{DATA:message}"%{GREEDY}"#, "*.jsonl"),
+];
+
+pub fn is_built_in(id: &str) -> bool {
+    BUILT_IN.iter().any(|b| b.0 == id)
+}
+
+/// The built-in format of `id` as it ships (what Revert of an edited built-in could go back to).
+pub fn built_in(id: &str) -> Option<LogFormat> {
+    BUILT_IN.iter().find(|b| b.0 == id).map(|b| LogFormat { id: b.0.into(), name: b.1.into(), template: b.2.into(), globs: globs_of(b.3) })
+}
+
+/// `"a*.log, b*.log"` -> `["a*.log", "b*.log"]`.
+pub fn globs_of(text: &str) -> Vec<String> {
+    log_core::ui_model::settings::format_editor::glob_list(text)
+}
+
+pub fn store_path() -> PathBuf {
+    config_dir().join("log_formats.json")
+}
+
+/// The library as last read or saved; read again when the config folder changes.
+static LIB: Mutex<Option<(PathBuf, Vec<LogFormat>)>> = Mutex::new(None);
+
+/// Every Log Format: the built-ins (as the user edited them), then the user's own.
+pub fn library() -> Vec<LogFormat> {
+    let path = store_path();
+    let mut lib = LIB.lock().unwrap();
+    if let Some((p, v)) = lib.as_ref() {
+        if *p == path {
+            return v.clone();
+        }
+    }
+    let v = merge(&LogFormatStore::load(&path));
+    *lib = Some((path, v.clone()));
+    v
+}
+
+fn merge(store: &LogFormatStore) -> Vec<LogFormat> {
+    let mut out: Vec<LogFormat> = BUILT_IN.iter().map(|b| store.get(b.0).cloned().unwrap_or_else(|| built_in(b.0).unwrap())).collect();
+    out.extend(store.formats.iter().filter(|f| !is_built_in(&f.id)).cloned());
+    out
+}
+
+/// Saves `f` (a new one when its id is empty); returns its id.
+pub fn save(f: LogFormat) -> std::io::Result<String> {
+    let path = store_path();
+    let mut store = LogFormatStore::load(&path);
+    let globs = f.globs.clone();
+    let id = if f.id.is_empty() {
+        store.add(&f.name, &f.template, globs)
+    } else if store.get(&f.id).is_some() {
+        store.update(&f.id, &f.name, &f.template, globs);
+        f.id.clone()
+    } else {
+        store.formats.push(LogFormat { name: f.name.trim().to_string(), ..f.clone() });
+        f.id.clone()
+    };
+    store.save_to(&path)?;
+    *LIB.lock().unwrap() = Some((path, merge(&store)));
+    Ok(id)
+}
+
+/// The format a file named like `path` uses, if any (else Auto-detect).
+pub fn format_for(lib: &[LogFormat], path: &Path) -> Option<LogFormat> {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    resolve(lib, &FormatChoices::default(), "", "", &name).cloned()
+}
+
+/// `path` indexed with its Log Format (blocking).
+pub fn parsed(path: &Path) -> std::io::Result<ParsedFile> {
+    parsed_with(&library(), path)
+}
+
+fn parsed_with(lib: &[LogFormat], path: &Path) -> std::io::Result<ParsedFile> {
+    let format: Option<Arc<CompiledFormat>> = format_for(lib, path).and_then(|f| compile_template(&f.template).ok()).map(Arc::new);
+    if format.is_none() {
+        return ParsedFile::from_path(path);
+    }
+    let source = Arc::new(DiskSource::on_demand(path, HandleBudget::shared()));
+    let options = IndexOptions { format, ..IndexOptions::default() };
+    let file = IndexedFile::index_now(source, options).map_err(std::io::Error::other)?;
+    Ok(ParsedFile::from_indexed(file))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_built_in_compiles_and_reads_its_sample() {
+        let samples = [
+            "2026-12-07 10:05:12.481  INFO 4121 --- [nio-8080-exec-3] c.s.api.CheckoutController : POST /checkout took 182ms",
+            "12-07 10:05:12.481  1234  1250 I ActivityManager: Start proc",
+            "Dec  7 10:05:12 web-1 sshd[812]: Accepted publickey",
+            r#"10.20.8.4 - - [07/Dec/2026:10:05:12 +0000] "GET /health HTTP/1.1" 200 3 "-" "curl/8""#,
+            r#"{"time":"2026-12-07T10:05:12Z","level":"INFO","msg":"ready","pid":1}"#,
+        ];
+        for (b, s) in BUILT_IN.iter().zip(samples) {
+            let c = compile_template(b.2).unwrap_or_else(|e| panic!("{}: {}", b.1, e.message));
+            assert!(c.read(s).is_some(), "{} reads {s}", b.1);
+        }
+    }
+
+    #[test]
+    fn a_file_uses_the_format_its_name_matches() {
+        let lib: Vec<LogFormat> = BUILT_IN.iter().map(|b| built_in(b.0).unwrap()).collect();
+        assert_eq!(format_for(&lib, Path::new("/x/app-1.log")).map(|f| f.name), Some("Spring Boot".into()));
+        assert_eq!(format_for(&lib, Path::new("/x/gateway.log")), None);
+    }
+
+    #[test]
+    fn a_file_is_read_with_its_format() {
+        let d = std::env::temp_dir().join(format!("log_nsh_formats_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join("app.log");
+        std::fs::write(&path, "2026-12-07 10:05:12.481  INFO 4121 --- [main] c.s.api.HealthCheck : ok\n").unwrap();
+        let lib: Vec<LogFormat> = BUILT_IN.iter().map(|b| built_in(b.0).unwrap()).collect();
+        let e = parsed_with(&lib, &path).unwrap().entry(0).unwrap();
+        assert_eq!((e.tag(), e.payload()), ("c.s.api.HealthCheck", "ok"));
+        // A format of the user's that reads the module from elsewhere wins once saved in its place.
+        let mut mine = lib.clone();
+        mine[0].template = "%{TIMESTAMP:timestamp} %{LEVEL:level} %{INT:module} %{GREEDY:message}".into();
+        let e = parsed_with(&mine, &path).unwrap().entry(0).unwrap();
+        assert_eq!(e.tag(), "4121");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

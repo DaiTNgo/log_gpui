@@ -329,15 +329,11 @@ pub fn painted(s: &str, color: u32, hl: Option<&Compiled>, current: bool, id: &s
     painted_spans(s, &[], &[], color, hl, current, id)
 }
 
-/// The message with Syntax Color and its Matches painted behind.
-pub fn painted_colored(s: &str, size: f32, hl: Option<&Compiled>, current: bool, id: &str) -> Text {
-    painted_colored_marked(s, size, hl, current, id, &[])
-}
-
-/// As [`painted_colored`], with Markers and Text Highlights (`marks`: bytes
-/// of `s`, colors) behind the text; a Match paints over a Marker.
-pub fn painted_colored_marked(s: &str, size: f32, hl: Option<&Compiled>, current: bool, id: &str, marks: &[(Range<usize>, u32)]) -> Text {
-    let syn: Vec<(usize, usize, u32)> = spans_of(s).into_iter().map(|sp| (sp.start, sp.end, sp.color)).collect();
+/// A message cell: Syntax Color when `syntax` (Settings can switch it off),
+/// its Matches, and Markers and Text Highlights (`marks`: bytes of `s`,
+/// colors) behind the text; a Match paints over a Marker.
+pub fn painted_message(s: &str, size: f32, syntax: bool, hl: Option<&Compiled>, current: bool, id: &str, marks: &[(Range<usize>, u32)]) -> Text {
+    let syn: Vec<(usize, usize, u32)> = if syntax { spans_of(s).into_iter().map(|sp| (sp.start, sp.end, sp.color)).collect() } else { Vec::new() };
     painted_spans(s, &syn, marks, DEFAULT_COLOR, hl, current, id).text_size(px(size))
 }
 

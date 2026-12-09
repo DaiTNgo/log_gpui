@@ -7,8 +7,8 @@ use nsh_core::prelude::*;
 
 pub fn page_view(_w: Ws, p: Page) -> View {
     match p {
-        Page::Settings => placeholder("Settings"),
-        Page::LogFormat(n) => placeholder(&format!("Log Format · {n}")),
+        Page::Settings => crate::settings::settings_page(_w),
+        Page::LogFormat(n) => crate::log_format_ui::format_page(_w, n),
         Page::Device(n) => placeholder(&format!("Device · {n}")),
     }
 }

@@ -1,0 +1,791 @@
+//! The Log Format editor tab: the format's name, the file names it applies
+//! to on its own, which open Log Spaces use it; its template, compiled at
+//! every keystroke (`log_core::log_format::compile_template`) with each field
+//! in its color, or red with the reason when it cannot be read; the fields
+//! and the column each fills; a preview over the first 20 lines of an open
+//! file that uses it (else sample lines), each field in its color. Save
+//! keeps it (`formats`) and opens again the Log Spaces whose files use it,
+//! so they are read with it. Closing the tab with changes not saved asks
+//! Save / Discard / Cancel in a bar over the editor. On the right: templates
+//! to start from and the Format Tokens.
+
+use crate::formats;
+use crate::kit::*;
+use crate::prefs::SetPage;
+use crate::state::*;
+use crate::space::Space;
+use std::sync::Arc;
+use log_core::log_format::{CompiledFormat, FIXED_FIELDS, LogFormat, TOKENS, compile_template, glob_matches, preview_format};
+use nsh_core::element::input;
+use nsh_core::prelude::*;
+use std::io::BufRead;
+use std::path::Path;
+
+/// A format being edited, by the name its tab opened with.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Draft {
+    /// The name in the tab (`Page::LogFormat`).
+    pub page: String,
+    /// The format's id; empty for a new one, until it is saved.
+    pub id: String,
+    pub name: String,
+    pub globs: String,
+    pub template: String,
+    /// The last template that compiled: the preview shows it while the one typed does not.
+    pub good: String,
+    /// Name, globs and template as saved.
+    pub saved: (String, String, String),
+}
+
+impl Draft {
+    pub fn dirty(&self) -> bool {
+        (self.name.as_str(), self.globs.as_str(), self.template.as_str()) != (self.saved.0.as_str(), self.saved.1.as_str(), self.saved.2.as_str())
+    }
+}
+
+/// The state of the Log Format tabs, one field of `Ws`.
+#[derive(Clone, Copy)]
+pub struct FormatState {
+    pub drafts: Signal<Vec<Draft>>,
+    /// The tab whose close waits for Save / Discard / Cancel.
+    pub ask: Signal<Option<String>>,
+    /// Bumped at every save, so lists of the library show it.
+    pub lib: Signal<u64>,
+    /// Why the last Save did not happen (a name taken or empty).
+    pub note: Signal<String>,
+}
+
+impl FormatState {
+    pub fn new() -> Self {
+        FormatState { drafts: signal(Vec::new()), ask: signal(None), lib: signal(0), note: signal(String::new()) }
+    }
+}
+
+fn draft(w: Ws, page: &str) -> Option<Draft> {
+    w.fmt.drafts.with(|v| v.iter().find(|d| d.page == page).cloned())
+}
+
+fn edit(w: Ws, page: &str, f: impl FnOnce(&mut Draft)) {
+    w.fmt.drafts.update(|v| {
+        if let Some(d) = v.iter_mut().find(|d| d.page == page) {
+            f(d);
+            if compile_template(&d.template).is_ok() {
+                d.good = d.template.clone();
+            }
+        }
+    });
+}
+
+fn draft_of(f: &LogFormat) -> Draft {
+    let globs = f.globs.join(", ");
+    Draft { page: f.name.clone(), id: f.id.clone(), name: f.name.clone(), globs: globs.clone(), template: f.template.clone(), good: f.template.clone(), saved: (f.name.clone(), globs, f.template.clone()) }
+}
+
+/// Opens the editor of the format named `name` (its tab, if it is open).
+pub fn open(w: Ws, name: &str) {
+    if draft(w, name).is_none() {
+        let Some(f) = formats::library().into_iter().find(|f| f.name == name) else { return };
+        w.fmt.drafts.update(|v| v.push(draft_of(&f)));
+    }
+    w.show_page(Page::LogFormat(name.to_string()));
+}
+
+/// "+ New Log Format": an editor of a format that is not saved yet.
+pub fn new_format(w: Ws) {
+    let lib = formats::library();
+    let taken = |n: &str| lib.iter().any(|f| f.name.eq_ignore_ascii_case(n)) || draft(w, n).is_some();
+    let base = "New Log Format";
+    let name = if !taken(base) { base.to_string() } else { (2..).map(|i| format!("{base} {i}")).find(|n| !taken(n)).unwrap() };
+    let template = "%{TIMESTAMP:timestamp} %{LEVEL:level} %{GREEDY:message}".to_string();
+    w.fmt.drafts.update(|v| {
+        v.push(Draft { page: name.clone(), id: String::new(), name: name.clone(), globs: String::new(), template: template.clone(), good: template, saved: Default::default() })
+    });
+    w.show_page(Page::LogFormat(name));
+}
+
+/// Called before the tab of `p` closes: `true` keeps it open and asks first (changes not saved).
+pub fn ask_before_close(w: Ws, p: &Page) -> bool {
+    let Page::LogFormat(n) = p else { return false };
+    if draft(w, n).is_some_and(|d| d.dirty()) {
+        w.fmt.ask.set(Some(n.clone()));
+        w.show_page(p.clone());
+        return true;
+    }
+    w.fmt.drafts.update(|v| v.retain(|d| &d.page != n));
+    if w.fmt.ask.with(|a| a.as_deref() == Some(n.as_str())) {
+        w.fmt.ask.set(None);
+    }
+    false
+}
+
+/// The open Log Spaces with files that use the format `id`: (space, how many of its files).
+pub fn users(spaces: &[SharedSpace], id: &str) -> Vec<(String, usize)> {
+    let lib = formats::library();
+    spaces
+        .iter()
+        .filter_map(|s| {
+            let n = s.space.files.iter().filter(|f| formats::format_for(&lib, &f.path).is_some_and(|f| f.id == id)).count();
+            (n > 0).then(|| (s.space.name.clone(), n))
+        })
+        .collect()
+}
+
+/// The Log Format the shown Log Space reads with (of its first file that has one).
+pub fn space_format(w: Ws) -> Option<String> {
+    w.fmt.lib.get();
+    let lib = formats::library();
+    w.file.with(|f| f.as_ref().and_then(|sp| sp.space.files.iter().find_map(|f| formats::format_for(&lib, &f.path)).map(|f| f.name)))
+}
+
+/// The status bar's Log Format button: the format of the shown space, else Settings › Log Formats.
+pub fn open_space_format(w: Ws) {
+    match space_format(w) {
+        Some(name) => open(w, &name),
+        None => crate::settings::open(w, SetPage::Formats),
+    }
+}
+
+/// Files of the open spaces that a save of `d` reads again: those that use it now, or would by its globs.
+fn files_to_read(w: Ws, d: &Draft) -> Vec<u64> {
+    let lib = formats::library();
+    let globs = formats::globs_of(&d.globs);
+    let mut ids = Vec::new();
+    w.spaces.with(|v| {
+        for s in v {
+            let hit = s.space.files.iter().any(|f| file_uses(&lib, &globs, d, &f.path));
+            if hit {
+                ids.push(s.id);
+            }
+        }
+    });
+    ids
+}
+
+fn file_uses(lib: &[LogFormat], globs: &[String], d: &Draft, path: &Path) -> bool {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    (!d.id.is_empty() && formats::format_for(lib, path).is_some_and(|f| f.id == d.id)) || globs.iter().any(|g| glob_matches(g, &name))
+}
+
+fn count_files(w: Ws, d: &Draft) -> usize {
+    let lib = formats::library();
+    let globs = formats::globs_of(&d.globs);
+    w.spaces.with(|v| v.iter().map(|s| s.space.files.iter().filter(|f| file_uses(&lib, &globs, d, &f.path)).count()).sum())
+}
+
+/// Save: keeps the format and reads again the Log Spaces that use it. `false` when it cannot be saved.
+pub fn save(w: Ws, page: &str) -> bool {
+    let Some(d) = draft(w, page) else { return false };
+    if compile_template(&d.template).is_err() {
+        return false;
+    }
+    let name = d.name.trim().to_string();
+    if name.is_empty() {
+        w.fmt.note.set("Give the format a name".into());
+        return false;
+    }
+    if formats::library().iter().any(|f| f.id != d.id && f.name.eq_ignore_ascii_case(&name)) {
+        w.fmt.note.set(format!("“{name}” is already a Log Format — pick another name"));
+        return false;
+    }
+    w.fmt.note.set(String::new());
+    let before = files_to_read(w, &d);
+    let files = count_files(w, &d);
+    let id = match formats::save(LogFormat { id: d.id.clone(), name: name.clone(), template: d.template.clone(), globs: formats::globs_of(&d.globs) }) {
+        Ok(id) => id,
+        Err(e) => {
+            w.say(format!("Could not save {name}: {e}"));
+            return false;
+        }
+    };
+    let saved = Draft { id, name: name.clone(), saved: (name.clone(), d.globs.clone(), d.template.clone()), ..d.clone() };
+    let mut again = before;
+    for s in files_to_read(w, &saved) {
+        if !again.contains(&s) {
+            again.push(s);
+        }
+    }
+    // A new name renames the tab.
+    let renamed = Draft { page: name.clone(), ..saved };
+    w.fmt.drafts.update(|v| {
+        if let Some(x) = v.iter_mut().find(|x| x.page == page) {
+            *x = renamed.clone();
+        }
+    });
+    if page != name {
+        let (old, new) = (Page::LogFormat(page.to_string()), Page::LogFormat(name.clone()));
+        w.pages.update(|v| {
+            for p in v.iter_mut() {
+                if *p == old {
+                    *p = new.clone();
+                }
+            }
+        });
+        if w.page.with(|p| p.as_ref() == Some(&old)) {
+            w.page.set(Some(new));
+        }
+    }
+    w.fmt.lib.update(|n| *n += 1);
+    // Read the spaces again with the format; the editor stays in front.
+    for id in &again {
+        if let Some(sp) = w.spaces.with(|v| v.iter().find(|s| s.id == *id).cloned()) {
+            reread(w, sp);
+        }
+    }
+    w.say(match files {
+        0 => format!("Saved {name}"),
+        1 => format!("Saved {name} · reading 1 file again"),
+        n => format!("Saved {name} · reading {n} files again"),
+    });
+    true
+}
+
+/// Opens `sp` again from its files (in the background, keeping their names)
+/// and puts it in place of the old one; a file shown alone stays shown alone.
+fn reread(w: Ws, sp: SharedSpace) {
+    let paths: Vec<std::path::PathBuf> = sp.space.files.iter().map(|f| f.path.clone()).collect();
+    let names: Vec<String> = sp.space.files.iter().map(|f| f.name.clone()).collect();
+    let (name, id) = (sp.space.name.clone(), sp.id);
+    let part = w.file.with(|f| f.as_ref().filter(|f| f.id == id).and_then(|f| f.part));
+    w.root.run(|| {
+        spawn(async move {
+            let Ok(Ok((new, alone))) = blocking(move || {
+                Space::open_named(name, &paths, &names, RULER_BUCKETS, CONTENTS_LABELS).map(|s| {
+                    let alone = part.and_then(|i| s.alone(i));
+                    (s, alone)
+                })
+            })
+            .await
+            else {
+                return;
+            };
+            let shared = SharedSpace { id, space: Arc::new(new), part: None };
+            w.spaces.update(|v| {
+                if let Some(x) = v.iter_mut().find(|s| s.id == id) {
+                    *x = shared.clone();
+                }
+            });
+            if w.file.with(|f| f.as_ref().is_some_and(|f| f.id == id)) {
+                let shown = match (part, alone) {
+                    (Some(i), Some(a)) => SharedSpace { id, space: a, part: Some(i) },
+                    _ => shared,
+                };
+                w.stats.set(Some(shown.space.stats.clone()));
+                w.file.set(Some(shown));
+            }
+        })
+    });
+}
+
+fn revert(w: Ws, page: &str) {
+    edit(w, page, |d| {
+        d.name = d.saved.0.clone();
+        d.globs = d.saved.1.clone();
+        d.template = if d.saved.2.is_empty() { d.template.clone() } else { d.saved.2.clone() };
+    });
+}
+
+fn close_now(w: Ws, page: &str) {
+    w.fmt.ask.set(None);
+    w.fmt.drafts.update(|v| v.retain(|d| d.page != page));
+    w.close_page(&Page::LogFormat(page.to_string()));
+}
+
+// ----- the page ---------------------------------------------------------------
+
+/// Background of each field, in template order (the design's).
+const FIELD_BG: [u32; 7] = [0xDCE5F6, 0xFBE3C8, 0xD8F0E0, 0xEADCF7, 0xFCE0E3, 0xE3EEF0, 0xF4EDC9];
+/// Text of each field in the template line, darker, in the same order.
+const FIELD_FG: [u32; 7] = [0x1D4FB0, 0xA35C00, 0x1F7A4D, 0x7A3EB1, 0xB42318, 0x2F6F7A, 0x8A6D00];
+const RED: u32 = 0xB42318;
+const AMBER: u32 = 0xA35C00;
+const GREEN: u32 = 0x1F7A4D;
+
+/// What each Format Token reads, and an example.
+fn token_help(t: &str) -> (&'static str, &'static str) {
+    match t {
+        "TIMESTAMP" => ("A date and time", "2026-12-07 10:05:12.481"),
+        "LEVEL" => ("A log level, word or letter", "INFO, WARN, E"),
+        "WORD" => ("Letters, digits and _", "checkout"),
+        "NOTSPACE" => ("Anything up to the next space", "c.s.api.CheckoutController"),
+        "INT" => ("A whole number", "4121"),
+        "NUMBER" => ("A number, with or without decimals", "4121, 0.25"),
+        "IP" => ("An IPv4 or IPv6 address", "10.20.8.4"),
+        "UUID" => ("A UUID", "3f2c…-9e1a"),
+        "HEX" => ("A hex number", "0x7f3a, e3b0c442"),
+        "QUOTED" => ("Text in double quotes, quotes included", "\"GET /health HTTP/1.1\""),
+        "DATA" => ("Anything, as little as fits", "nio-8080-exec-3"),
+        "GREEDY" => ("Everything to the end of the line", "the rest of the line"),
+        _ => ("", ""),
+    }
+}
+
+/// Lines to preview when no open file uses the format.
+const SAMPLE: [&str; 6] = [
+    "2026-12-07 10:05:12.481  INFO 4121 --- [nio-8080-exec-3] c.s.api.CheckoutController : POST /checkout user=alice took 182ms",
+    "2026-12-07 10:05:12.733  WARN 4121 --- [pool-2-thread-1] c.s.pay.GatewayClient : retry 1/3 for order 88231",
+    "2026-12-07 10:05:13.002 ERROR 4121 --- [pool-2-thread-1] c.s.pay.GatewayClient : timeout after 5000ms calling payment-gw",
+    "\tat c.s.pay.GatewayClient.call(GatewayClient.java:88)",
+    "GET /health 200 3ms",
+    "2026-12-07 10:05:14.120 DEBUG 4121 --- [main] c.s.api.HealthCheck : ok",
+];
+
+/// Where the preview's lines come from, and the lines: the first 20 of an open file the format reads.
+fn sample(w: Ws, d: &Draft) -> (String, Vec<String>) {
+    let lib = formats::library();
+    let globs = formats::globs_of(&d.globs);
+    let shown = w.file.with(|f| f.as_ref().map(|f| f.id));
+    let mut spaces = w.spaces.get();
+    spaces.sort_by_key(|s| Some(s.id) != shown);
+    for s in &spaces {
+        for f in &s.space.files {
+            if file_uses(&lib, &globs, d, &f.path) {
+                if let Ok(file) = std::fs::File::open(&f.path) {
+                    let lines: Vec<String> = std::io::BufReader::new(file).lines().take(20).map_while(Result::ok).map(|l| l.chars().take(400).collect()).collect();
+                    return (format!("{} › {}", s.space.name, f.name), lines);
+                }
+            }
+        }
+    }
+    ("sample lines (no open file uses it)".to_string(), SAMPLE.iter().map(|s| s.to_string()).collect())
+}
+
+/// The token of each field of `template`: `%{TOKEN:field}`, or "regex" for a named group.
+fn field_tokens(template: &str, fields: &[String]) -> Vec<String> {
+    fields
+        .iter()
+        .map(|f| {
+            let needle = format!(":{f}}}");
+            match template.find(&needle).and_then(|end| template[..end].rfind("%{").map(|s| &template[s + 2..end])) {
+                Some(tok) => format!("%{{{tok}}}"),
+                None => "regex".to_string(),
+            }
+        })
+        .collect()
+}
+
+pub fn format_page(w: Ws, page: String) -> View {
+    let p = page.clone();
+    // Read once: the page is built again only when another tab shows.
+    let d0 = untracked(|| draft(w, &page));
+    let Some(d0) = d0 else {
+        return view().flex_1().p(px(24.0)).bg(rgb(pal::BG)).test_id("page").child(ui(format!("No Log Format named {page}.")).text_color(rgb(pal::MUTED)));
+    };
+    let get = {
+        let p = p.clone();
+        move || draft(w, &p).unwrap_or_else(|| d0.clone())
+    };
+    let crumb = |t: &'static str, id: &'static str| {
+        view().cursor_pointer().test_id(id).on_press(move || crate::settings::open(w, SetPage::Formats)).child(ui(t).text_size(px(12.0)).text_color(rgb(pal::HINT)))
+    };
+    let g1 = get.clone();
+    let g2 = get.clone();
+    let (pr, ps) = (p.clone(), p.clone());
+    let top = view()
+        .h(px(30.0))
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .pl(px(14.0))
+        .pr(px(10.0))
+        .border_b(px(1.0))
+        .border_color(rgb(pal::LINE_SOFT))
+        .child(crumb("Settings", "crumb-settings"))
+        .child(ui("›").text_color(rgb(pal::GHOST)))
+        .child(crumb("Log Formats", "crumb-formats"))
+        .child(ui("›").text_color(rgb(pal::GHOST)))
+        .child(ui(move || SharedString::from(g1().name)).text_size(px(12.0)))
+        .child(spacer())
+        .child(dynamic(move || {
+            let d = g2();
+            let n = count_files(w, &d);
+            let (t, c) = if compile_template(&d.template).is_err() {
+                ("Fix the template to save".to_string(), RED)
+            } else if d.dirty() {
+                ("Preview only — the open files still use the saved template".to_string(), AMBER)
+            } else {
+                (format!("Saved · used by {n} open file{}", if n == 1 { "" } else { "s" }), GREEN)
+            };
+            let note = w.fmt.note.get();
+            let mut v = view().flex_row().items_center().gap(px(6.0));
+            if !note.is_empty() {
+                v = v.child(ui(note).text_size(px(12.0)).text_color(rgb(RED)).test_id("format-note"));
+            }
+            let ok = compile_template(&d.template).is_ok() && d.dirty();
+            let label = if !d.dirty() {
+                "Saved".to_string()
+            } else if n == 0 {
+                "Save".to_string()
+            } else {
+                format!("Save · re-reads {n} file{}", if n == 1 { "" } else { "s" })
+            };
+            let (pr, ps) = (pr.clone(), ps.clone());
+            v.child(ui(t).text_size(px(12.0)).text_color(rgb(c)).test_id("format-state"))
+                .child(
+                    view()
+                        .h(px(24.0))
+                        .px(px(10.0))
+                        .rounded(px(5.0))
+                        .justify_center()
+                        .border_1()
+                        .border_color(rgb(pal::LINE))
+                        .opacity(if d.dirty() { 1.0 } else { 0.4 })
+                        .cursor_pointer()
+                        .test_id("format-revert")
+                        .on_press(move || revert(w, &pr))
+                        .child(ui("Revert").text_size(px(12.0)).text_color(rgb(pal::FG2))),
+                )
+                .child(
+                    view()
+                        .h(px(24.0))
+                        .px(px(10.0))
+                        .rounded(px(5.0))
+                        .justify_center()
+                        .bg(rgb(if ok { pal::ACCENT } else { 0xA9B9D9 }))
+                        .cursor_pointer()
+                        .test_id("format-save")
+                        .on_press(move || {
+                            if ok {
+                                save(w, &ps);
+                            }
+                        })
+                        .child(ui(label).text_size(px(12.0)).text_color(rgb(pal::BG)).font_weight(FontWeight(500))),
+                )
+        }));
+
+    let pa = p.clone();
+    let ask = dynamic(move || {
+        if w.fmt.ask.get().as_deref() != Some(pa.as_str()) {
+            return view();
+        }
+        let d = draft(w, &pa);
+        let can = d.as_ref().is_some_and(|d| compile_template(&d.template).is_ok());
+        let n = d.as_ref().map_or(0, |d| count_files(w, d));
+        let name = d.map(|d| d.name).unwrap_or_default();
+        let reads = match n {
+            0 => String::new(),
+            1 => " Saving re-reads 1 open file.".to_string(),
+            n => format!(" Saving re-reads {n} open files."),
+        };
+        let btn = |t: &'static str, id: &'static str, fg: u32, bg: u32| {
+            view().h(px(24.0)).px(px(10.0)).rounded(px(5.0)).justify_center().border_1().border_color(rgb(pal::LINE)).bg(rgb(bg)).cursor_pointer().test_id(id).child(ui(t).text_size(px(12.0)).text_color(rgb(fg)))
+        };
+        let (pc, pd, ps) = (pa.clone(), pa.clone(), pa.clone());
+        view()
+            .flex_none()
+            .flex_row()
+            .items_center()
+            .gap(px(10.0))
+            .px(px(14.0))
+            .py(px(8.0))
+            .bg(rgb(0xFFF6E5))
+            .border_b(px(1.0))
+            .border_color(rgb(0xF1D9A8))
+            .label("Unsaved changes")
+            .test_id("format-ask")
+            .child(ui(format!("{name} has changes that are not saved.{reads}")).text_color(rgb(0x5C3A00)))
+            .child(spacer())
+            .child(btn("Cancel", "ask-cancel", pal::FG2, pal::BG).on_press(move || {
+                let _ = &pc;
+                w.fmt.ask.set(None)
+            }))
+            .child(btn("Discard", "ask-discard", RED, pal::BG).on_press(move || close_now(w, &pd)))
+            .child(btn("Save", "ask-save", pal::BG, if can { pal::ACCENT } else { 0xA9B9D9 }).on_press(move || {
+                if can && save(w, &ps) {
+                    let name = draft(w, &ps).map(|d| d.page).unwrap_or(ps.clone());
+                    close_now(w, &name);
+                }
+            }))
+    });
+
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .bg(rgb(pal::BG))
+        .test_id("page")
+        .child(top)
+        .child(ask)
+        .child(view().flex_1().min_h(px(0.0)).flex_row().child(scroll().flex_1().min_w(px(0.0)).child(main(w, p.clone(), get.clone()))).child(aside(w, p)))
+}
+
+fn label_input(label: &'static str, field: nsh_core::element::Input) -> View {
+    view().gap(px(5.0)).child(ui(label).text_size(px(11.5)).text_color(rgb(pal::HINT))).child(field)
+}
+
+fn field_box() -> nsh_core::element::Input {
+    input().h(px(28.0)).px(px(8.0)).rounded(px(5.0)).border_1().border_color(rgb(pal::LINE)).text_size(px(12.5))
+}
+
+fn main(w: Ws, page: String, get: impl Fn() -> Draft + Clone + 'static) -> View {
+    let (pn, pg, pt) = (page.clone(), page.clone(), page.clone());
+    let (g1, g2, g3, g4, g5, g6) = (get.clone(), get.clone(), get.clone(), get.clone(), get.clone(), get.clone());
+    let users_now = move || {
+        let d = g6();
+        w.fmt.lib.get();
+        let spaces = w.spaces.get();
+        if d.id.is_empty() { Vec::new() } else { users(&spaces, &d.id) }
+    };
+    view()
+        .w_full()
+        .max_w(px(900.0))
+        .px(px(32.0))
+        .pt(px(22.0))
+        .pb(px(40.0))
+        .child(
+            view()
+                .flex_row()
+                .gap(px(14.0))
+                .items_end()
+                .child(label_input("Name", field_box().w(px(220.0)).font_family(SANS).label("Name").value(move || g1().name).on_change(move |t: &str| edit(w, &pn, |d| d.name = t.to_string())).test_id("format-name")).w(px(220.0)))
+                .child(
+                    label_input(
+                        "Applies on its own to files named",
+                        field_box().font_family(MONO).label("File names").placeholder("app*.log, access*.log").value(move || g2().globs).on_change(move |t: &str| edit(w, &pg, |d| d.globs = t.to_string())).test_id("format-globs"),
+                    )
+                    .flex_1(),
+                )
+                .child(view().gap(px(5.0)).child(ui("Used by").text_size(px(11.5)).text_color(rgb(pal::HINT))).child(dynamic(move || {
+                    let u = users_now();
+                    let mut v = view().h(px(28.0)).flex_row().items_center().gap(px(6.0));
+                    if u.is_empty() {
+                        return v.child(ui("no open file").text_size(px(12.0)).text_color(rgb(pal::FAINT)));
+                    }
+                    let files: usize = u.iter().map(|x| x.1).sum();
+                    for (name, _) in u {
+                        v = v.child(view().px(px(8.0)).py(px(2.0)).rounded(px(4.0)).bg(rgb(0xE6F4EC)).child(ui(name).text_size(px(12.0)).text_color(rgb(GREEN))));
+                    }
+                    v.child(ui(format!("{files} file{} open", if files == 1 { "" } else { "s" })).text_size(px(12.0)).text_color(rgb(pal::HINT)))
+                }))),
+        )
+        .child(cap("Template").mt(px(22.0)).mb(px(6.0)))
+        .child(
+            input()
+                .h(px(28.0))
+                .px(px(10.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(move || rgb(if compile_template(&g3().template).is_err() { 0xE7B4AF } else { pal::ACCENT_BORDER }))
+                .font_family(MONO)
+                .text_size(px(13.0))
+                .label("Template")
+                .value(move || g4().template)
+                .on_change(move |t: &str| edit(w, &pt, |d| d.template = t.to_string()))
+                .test_id("format-template"),
+        )
+        .child(dynamic(move || template_line(&g5().template)))
+        .child(
+            ui("Write %{TOKEN:field} for each part; everything else is matched as written, and a space matches one or more spaces. Fields named timestamp, level, module and message fill the fixed columns; any other field becomes a column of its own.")
+                .whitespace_normal()
+                .mt(px(6.0))
+                .text_size(px(11.5))
+                .text_color(rgb(pal::FAINT)),
+        )
+        .child(dynamic(move || fields_and_preview(w, &get())))
+}
+
+/// The template again under its field, each field in its color, the wrong part red and the reason under it.
+fn template_line(t: &str) -> View {
+    let mut line = mono("").text_size(px(12.0)).text_color(rgb(pal::MUTED)).whitespace_normal();
+    let (err_span, err) = match compile_template(t) {
+        Ok(_) => (None, None),
+        Err(e) => (Some(e.span.clone()), Some(e.message)),
+    };
+    let mut i = 0;
+    let mut field = 0usize;
+    while i < t.len() {
+        let rest = &t[i..];
+        let end = if rest.starts_with("%{") { rest.find('}').map_or(t.len(), |c| i + c + 1) } else { rest.find("%{").map_or(t.len(), |c| i + c) };
+        let end = end.max(i + rest.chars().next().map_or(1, char::len_utf8));
+        let piece = &t[i..end];
+        let bad = err_span.as_ref().is_some_and(|s| s.start < end && (s.end > i || (s.start == s.end && s.start >= i && s.start < end)));
+        let mut span = text(SharedString::from(piece.to_string()));
+        if bad {
+            span = span.text_color(rgb(RED)).underline().text_decoration_wavy().text_decoration_color(rgb(RED));
+        } else if piece.starts_with("%{") && piece.contains(':') {
+            span = span.text_color(rgb(FIELD_FG[field % FIELD_FG.len()])).font_weight(FontWeight(600));
+            field += 1;
+        } else if piece.starts_with("%{") {
+            span = span.text_color(rgb(pal::FG2));
+        }
+        line = line.child(span);
+        i = end;
+    }
+    let mut out = view().mt(px(6.0)).child(line);
+    if let Some(e) = err {
+        out = out.child(ui(e).whitespace_normal().mt(px(6.0)).text_size(px(12.0)).text_color(rgb(RED)).test_id("format-error"));
+    }
+    out
+}
+
+fn fields_and_preview(w: Ws, d: &Draft) -> View {
+    let cur = compile_template(&d.template);
+    let stale = cur.is_err();
+    let used: Option<CompiledFormat> = cur.ok().or_else(|| compile_template(&d.good).ok());
+    let (source, lines) = sample(w, d);
+    // A line that starts with whitespace, after the first, goes with the line above.
+    let cont = |i: usize, l: &str| i > 0 && l.starts_with(|c: char| c.is_whitespace());
+    let parents: Vec<(usize, &str)> = lines.iter().enumerate().filter(|(i, l)| !cont(*i, l)).map(|(i, l)| (i, l.as_str())).collect();
+    let mut out = view();
+    let Some(c) = used else {
+        return out.child(ui("The preview starts once the template can be read.").mt(px(22.0)).text_color(rgb(pal::FAINT)));
+    };
+    let preview = preview_format(&c, &parents, parents.iter().map(|(i, l)| (*i, *l)));
+    // Fields: name, token, the column it fills, and how many lines it was read on.
+    let toks = field_tokens(if stale { &d.good } else { &d.template }, &c.fields);
+    let total = parents.len();
+    out = out.child(cap("Fields").mt(px(22.0)).mb(px(6.0)));
+    let head = |t: &'static str| ui(t).text_size(px(11.0)).text_color(rgb(pal::FAINT));
+    out = out.child(
+        view()
+            .flex_row()
+            .py(px(4.0))
+            .border_b(px(1.0))
+            .border_color(rgb(pal::LINE_SOFT))
+            .child(head("Field").w(px(150.0)))
+            .child(head("Token").w(px(150.0)))
+            .child(head("Column").flex_1())
+            .child(head("Read on").w(px(110.0))),
+    );
+    for (fi, f) in c.fields.iter().enumerate() {
+        let hits = preview.lines.iter().filter(|l| l.fields.iter().any(|(r, k)| *k == fi && r.start < r.end)).count();
+        let fixed = FIXED_FIELDS.contains(&f.as_str());
+        let col = if fixed { format!("{} (fixed column)", f.to_uppercase()) } else { format!("New column “{f}”") };
+        let cov_c = if hits == total { GREEN } else if hits > 0 { AMBER } else { RED };
+        out = out.child(
+            view()
+                .flex_row()
+                .items_center()
+                .py(px(6.0))
+                .border_b(px(1.0))
+                .border_color(rgb(0xF1F3F6))
+                .test_id(&format!("format-field-{f}"))
+                .child(view().w(px(150.0)).flex_row().items_center().gap(px(7.0)).child(view().w(px(10.0)).h(px(10.0)).rounded(px(3.0)).bg(rgb(FIELD_BG[fi % FIELD_BG.len()]))).child(mono(f.clone())))
+                .child(mono(toks[fi].clone()).w(px(150.0)).text_color(rgb(pal::MUTED)))
+                .child(ui(col).flex_1().text_color(rgb(if fixed { pal::FG2 } else { 0x1D4FB0 })))
+                .child(mono(format!("{hits} of {total} lines")).w(px(110.0)).text_right().text_color(rgb(cov_c))),
+        );
+    }
+    // Preview: each line with its fields in their colors; a line not matched says so.
+    let summary = preview.summary();
+    let all = preview.matched() == total;
+    out = out.child(
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(10.0))
+            .mt(px(22.0))
+            .mb(px(6.0))
+            .child(cap("Preview"))
+            .child(ui(format!("sample from {source} · first {} lines", lines.len())).text_size(px(12.0)).text_color(rgb(pal::HINT)).truncate().flex_1())
+            .child(ui(summary).text_size(px(12.0)).text_color(rgb(if all { GREEN } else { AMBER })).test_id("format-count")),
+    );
+    if stale {
+        out = out.child(ui("Showing last valid pattern — the preview updates again once the template is fixed.").mb(px(6.0)).text_size(px(12.0)).text_color(rgb(AMBER)).test_id("format-stale"));
+    }
+    let mut box_ = view().rounded(px(6.0)).border_1().border_color(rgb(pal::LINE_SOFT)).overflow_hidden().opacity(if stale { 0.55 } else { 1.0 }).test_id("format-preview");
+    let mut pi = 0usize;
+    for (i, l) in lines.iter().enumerate() {
+        let (body, note, note_c, bg) = if cont(i, l) {
+            (mono(l.clone()).text_color(rgb(pal::FG)), "goes with the line above", pal::FAINT, pal::BG)
+        } else {
+            let pl = &preview.lines[pi];
+            pi += 1;
+            if pl.matched {
+                let mut t = mono("").text_color(rgb(pal::FG));
+                let mut at = 0;
+                for (r, k) in &pl.fields {
+                    if r.start < at {
+                        continue;
+                    }
+                    if r.start > at {
+                        t = t.child(SharedString::from(l[at..r.start].to_string()));
+                    }
+                    t = t.child(text(SharedString::from(l[r.clone()].to_string())).text_color(rgb(FIELD_FG[k % FIELD_FG.len()])));
+                    at = r.end;
+                }
+                if at < l.len() {
+                    t = t.child(SharedString::from(l[at..].to_string()));
+                }
+                (t, "", pal::FAINT, pal::BG)
+            } else {
+                (mono(l.clone()).text_color(rgb(pal::FG)), "not matched — stays in MESSAGE", AMBER, 0xFFFBF3)
+            }
+        };
+        box_ = box_.child(
+            view()
+                .flex_row()
+                .items_start()
+                .gap(px(10.0))
+                .px(px(10.0))
+                .py(px(5.0))
+                .border_t(px(1.0))
+                .border_color(rgb(0xF1F3F6))
+                .bg(rgb(bg))
+                .child(mono(format!("{}", i + 1)).w(px(44.0)).text_right().text_size(px(11.0)).text_color(rgb(pal::GHOST)))
+                .child(view().flex_1().min_w(px(0.0)).child(body.text_size(px(12.0)).whitespace_normal()))
+                .child(ui(note).text_size(px(11.0)).text_color(rgb(note_c))),
+        );
+    }
+    out.child(box_).child(
+        ui("A line the template does not match is read by Auto-detect; continuation lines go with the line above. Saving re-reads the open files that use the format.")
+            .whitespace_normal()
+            .mt(px(6.0))
+            .text_size(px(11.5))
+            .text_color(rgb(pal::FAINT)),
+    )
+}
+
+/// The right side: templates to start from, then the Format Tokens (a click adds one at the end).
+fn aside(w: Ws, page: String) -> View {
+    let mut starts = view().px(px(12.0)).pt(px(12.0)).pb(px(10.0)).border_b(px(1.0)).border_color(rgb(pal::LINE_SOFT)).child(cap("Start from").mb(px(6.0)));
+    for (i, (name, t, _)) in log_core::log_format::BUILT_IN.iter().enumerate() {
+        let p = page.clone();
+        starts = starts.child(
+            view()
+                .px(px(8.0))
+                .py(px(5.0))
+                .rounded(px(5.0))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .test_id(&format!("format-start-{i}"))
+                .on_press(move || edit(w, &p, |d| d.template = t.to_string()))
+                .child(ui(*name).text_color(rgb(pal::FG)))
+                .child(mono(*t).truncate().text_size(px(11.0)).text_color(rgb(pal::FAINT))),
+        );
+    }
+    let mut toks = view().px(px(6.0)).pb(px(8.0));
+    for (tok, _) in TOKENS {
+        let p = page.clone();
+        let (d, ex) = token_help(tok);
+        toks = toks.child(
+            view()
+                .px(px(8.0))
+                .py(px(6.0))
+                .rounded(px(5.0))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .test_id(&format!("token-{tok}"))
+                .on_press(move || {
+                    edit(w, &p, |d| {
+                        // A field name of its own: level, level2, ...
+                        let base = tok.to_lowercase();
+                        let taken = |n: &str| d.template.contains(&format!(":{n}}}"));
+                        let name = if !taken(&base) { base.clone() } else { (2..).map(|i| format!("{base}{i}")).find(|n| !taken(n)).unwrap() };
+                        d.template = format!("{} %{{{tok}:{name}}}", d.template.trim_end());
+                    })
+                })
+                .child(mono(tok).font_weight(FontWeight(600)).text_color(rgb(0x1D4FB0)))
+                .child(ui(d).text_size(px(11.5)).text_color(rgb(pal::FG2)))
+                .child(mono(ex).truncate().text_size(px(11.0)).text_color(rgb(pal::FAINT))),
+        );
+    }
+    view()
+        .w(px(270.0))
+        .flex_none()
+        .bg(rgb(0xFAFBFC))
+        .border_l(px(1.0))
+        .border_color(rgb(pal::LINE_SOFT))
+        .child(starts)
+        .child(view().px(px(12.0)).pt(px(12.0)).pb(px(8.0)).child(cap("Format Tokens")))
+        .child(scroll().flex_1().min_h(px(0.0)).child(toks))
+}
