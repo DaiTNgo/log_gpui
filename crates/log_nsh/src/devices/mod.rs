@@ -1,0 +1,844 @@
+//! Devices in the UI: the Devices panel of the left dock ([`dock`]), and the
+//! Device tab ([`tab`]): its Shell in the middle, its right dock with Files
+//! and Transfers ([`files`]), its own status bar ([`tab::status_bar`]) and
+//! Device Settings ([`settings`]).
+//!
+//! [`Devs`] holds the signals (one field of `Ws`); [`Rt`] is what each open
+//! Device is doing (connection, folder, ticks, transfers). What cannot sit
+//! in a signal (reply channels, the Shell's input, its output so far, the
+//! Terminal) is in a thread-local [`Side`] per Device.
+
+pub mod dock;
+pub mod files;
+pub mod settings;
+pub mod tab;
+
+use crate::device::{self, ConnEvent, Device, FileEntry, Kind, ShellIn, Store};
+use crate::file::fmt_clock;
+use crate::picker::config_dir;
+use crate::state::{Page, Ws};
+use nsh_base::{Terminal, TerminalApi};
+use nsh_core::prelude::*;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+use tokio::sync::{mpsc, oneshot};
+
+/// Where a Device's connection is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Conn {
+    #[default]
+    Off,
+    Connecting,
+    On,
+    /// Lost: retrying by itself (unless the Device asks questions when signing in).
+    Lost,
+}
+
+/// What the middle of a Device tab shows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum View {
+    #[default]
+    Shell,
+    Settings,
+}
+
+/// A panel of the Device tab's right dock.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum DPanel {
+    #[default]
+    Files,
+    Transfers,
+}
+
+/// An upload or a download.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Transfer {
+    pub id: u64,
+    pub up: bool,
+    /// `build.tar.gz → prod-2:/var/log/api/`
+    pub what: String,
+    pub done: u64,
+    pub total: u64,
+    pub finished: bool,
+    pub error: Option<String>,
+    /// Where a download was saved.
+    pub saved: Option<PathBuf>,
+}
+
+impl Transfer {
+    pub fn running(&self) -> bool {
+        !self.finished
+    }
+    pub fn pct(&self) -> u64 {
+        if self.finished && self.error.is_none() {
+            100
+        } else if self.total == 0 {
+            0
+        } else {
+            (self.done * 100 / self.total).min(100)
+        }
+    }
+}
+
+/// A question the Device asks while signing in.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Ask {
+    pub title: String,
+    pub prompts: Vec<(String, bool)>,
+}
+
+/// What one Device is doing.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Rt {
+    pub conn: Conn,
+    pub steps: Vec<String>,
+    pub ask: Option<Ask>,
+    pub answer: String,
+    /// A host key never seen, waiting for Trust.
+    pub host_key: Option<String>,
+    /// Why the last connection failed.
+    pub error: String,
+    pub latency: Option<u64>,
+    pub lost_at: String,
+    pub retries: u32,
+    pub view: View,
+    /// The right dock shows (else the Shell takes the whole tab).
+    pub dock: bool,
+    pub panel: DPanel,
+    /// The Files path: a folder (ending in `/`), a file or a glob.
+    pub path: String,
+    /// The folder listed, and what it holds (or why not).
+    pub dir: String,
+    pub entries: Option<Result<Vec<FileEntry>, String>>,
+    /// Full paths ticked.
+    pub ticks: Vec<String>,
+    /// The file whose ⋯ menu is open.
+    pub menu: Option<String>,
+    /// Files are dragged over the list.
+    pub dropping: bool,
+    /// Files follows the Shell's folder.
+    pub follow_cwd: bool,
+    pub transfers: Vec<Transfer>,
+    /// What Follow or Open a copy did.
+    pub done: String,
+    /// The Shell's right-click menu.
+    pub shell_menu: bool,
+    /// The Shell ended (exit): New Shell starts another.
+    pub shell_ended: bool,
+    /// The Shell's folder when last asked: Files moves when it changes.
+    pub shell_cwd: Option<String>,
+}
+
+impl Rt {
+    fn new(d: &Device) -> Self {
+        let home = d.home();
+        Rt { dock: true, path: home.clone(), dir: home, follow_cwd: true, ..Rt::default() }
+    }
+    pub fn running(&self) -> usize {
+        self.transfers.iter().filter(|t| t.running()).count()
+    }
+}
+
+/// What a Device holds that cannot sit in a signal.
+#[derive(Default)]
+struct Side {
+    ask_reply: Option<oneshot::Sender<Option<Vec<String>>>>,
+    key_reply: Option<oneshot::Sender<bool>>,
+    shell: Option<mpsc::UnboundedSender<ShellIn>>,
+    pid: Option<Arc<AtomicU32>>,
+    /// Which Shell is current: output of an older one is dropped.
+    shell_gen: u64,
+    /// The Shell's output so far, written again into a new Terminal (the tab was closed and opened).
+    transcript: Vec<u8>,
+    term: Option<ComponentRef<Terminal>>,
+    /// Disconnect was pressed: a Shell that ends is not a lost connection.
+    leaving: bool,
+    /// The Files path field has the focus. Kept here, not in the panel: the
+    /// panel is built again while the field keeps its focus.
+    path_focus: bool,
+}
+
+thread_local! {
+    static SIDE: RefCell<HashMap<String, Side>> = RefCell::new(HashMap::new());
+}
+
+pub(crate) fn set_path_focus(name: &str, on: bool) {
+    side(name, |s| s.path_focus = on);
+}
+
+pub(crate) fn path_focus(name: &str) -> bool {
+    side(name, |s| s.path_focus)
+}
+
+fn side<R>(name: &str, f: impl FnOnce(&mut Side) -> R) -> R {
+    SIDE.with(|s| f(s.borrow_mut().entry(name.to_string()).or_default()))
+}
+
+/// The most of a Shell's output kept for a Terminal made again.
+const TRANSCRIPT_MAX: usize = 256 * 1024;
+
+/// Every signal of the Devices: one field of `Ws`.
+#[derive(Clone, Copy)]
+pub struct Devs {
+    /// Saved Devices, sorted by name.
+    pub list: Signal<Vec<Device>>,
+    /// The dock's filter.
+    pub q: Signal<String>,
+    pub rt: Signal<BTreeMap<String, Rt>>,
+    /// Quick Connect's field in the dock: `None` while closed.
+    pub quick: Signal<Option<String>>,
+    /// Device Settings forms being edited, by the Device's saved name.
+    pub drafts: Signal<BTreeMap<String, Device>>,
+    pub next_transfer: Signal<u64>,
+}
+
+impl Devs {
+    pub fn new() -> Self {
+        Devs {
+            list: signal(Store::load().devices()),
+            q: signal(String::new()),
+            rt: signal(BTreeMap::new()),
+            quick: signal(None),
+            drafts: signal(BTreeMap::new()),
+            next_transfer: signal(1),
+        }
+    }
+
+    pub fn reload(self) {
+        self.list.set(Store::load().devices());
+    }
+
+    pub fn get(self, name: &str) -> Option<Device> {
+        self.list.with(|l| l.iter().find(|d| d.name == name).cloned())
+    }
+
+    /// What `name` is doing (a fresh one for a Device never opened).
+    pub fn rt_of(self, name: &str) -> Rt {
+        self.rt.with(|m| m.get(name).cloned()).or_else(|| self.get(name).map(|d| Rt::new(&d))).unwrap_or_default()
+    }
+
+    pub fn update(self, name: &str, f: impl FnOnce(&mut Rt)) {
+        let d = self.get(name);
+        self.rt.update(|m| {
+            let rt = m.entry(name.to_string()).or_insert_with(|| d.as_ref().map(Rt::new).unwrap_or_default());
+            f(rt);
+        });
+    }
+}
+
+impl Default for Devs {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The Device of the shown tab.
+pub fn shown(w: Ws) -> Option<String> {
+    match w.page.get() {
+        Some(Page::Device(n)) => Some(n),
+        _ => None,
+    }
+}
+
+/// Opens a Device's tab; a Device not connected connects (a click is like `ssh`).
+pub fn open(w: Ws, name: &str) {
+    w.show_page(Page::Device(name.to_string()));
+    let Some(d) = w.dev.get(name) else { return };
+    if d.supported() && w.dev.rt_of(name).conn == Conn::Off && w.dev.rt.with(|m| !m.contains_key(name)) {
+        connect(w, name);
+    } else {
+        w.dev.update(name, |_| {});
+    }
+}
+
+/// Connects, then lists Files and starts a Shell.
+pub fn connect(w: Ws, name: &str) {
+    let Some(d) = w.dev.get(name) else { return };
+    if !d.supported() {
+        return;
+    }
+    let devs = w.dev;
+    let was_lost = devs.rt_of(name).conn == Conn::Lost;
+    devs.update(name, |rt| {
+        if !was_lost {
+            rt.conn = Conn::Connecting;
+        }
+        rt.steps.clear();
+        rt.ask = None;
+        rt.host_key = None;
+        rt.error.clear();
+        rt.done.clear();
+    });
+    side(name, |s| s.leaving = false);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    device::remote().connect(&d, tx);
+    let name = name.to_string();
+    w.root.run(|| {
+        spawn(async move {
+            while let Some(ev) = rx.recv().await {
+                // Disconnect or Cancel was pressed meanwhile.
+                if side(&name, |s| s.leaving) {
+                    if let ConnEvent::Ask { reply, .. } = ev {
+                        let _ = reply.send(None);
+                    }
+                    return;
+                }
+                match ev {
+                    ConnEvent::Step(t) => devs.update(&name, |rt| rt.steps.push(t)),
+                    ConnEvent::Ask { title, prompts, reply } => {
+                        side(&name, |s| s.ask_reply = Some(reply));
+                        devs.update(&name, |rt| {
+                            rt.conn = Conn::Connecting;
+                            rt.ask = Some(Ask { title, prompts });
+                            rt.answer.clear();
+                        });
+                    }
+                    ConnEvent::HostKey { fingerprint, reply } => {
+                        side(&name, |s| s.key_reply = Some(reply));
+                        devs.update(&name, |rt| {
+                            rt.conn = Conn::Connecting;
+                            rt.host_key = Some(fingerprint);
+                        });
+                    }
+                    ConnEvent::Ready(ms) => {
+                        devs.update(&name, |rt| {
+                            rt.conn = Conn::On;
+                            rt.latency = ms;
+                            rt.ask = None;
+                            rt.host_key = None;
+                            rt.retries = 0;
+                            rt.lost_at.clear();
+                        });
+                        let path = devs.rt_of(&name).path;
+                        list(w, &name, &path);
+                        let has_shell = side(&name, |s| s.shell.is_some());
+                        if !has_shell || was_lost {
+                            start_shell(w, &name);
+                        }
+                        return;
+                    }
+                    ConnEvent::Failed(e) => {
+                        if devs.rt_of(&name).conn == Conn::Lost {
+                            devs.update(&name, |rt| {
+                                rt.retries += 1;
+                                rt.error = e;
+                            });
+                            retry_later(w, &name);
+                        } else {
+                            devs.update(&name, |rt| {
+                                rt.conn = Conn::Off;
+                                rt.ask = None;
+                                rt.host_key = None;
+                                rt.error = e;
+                            });
+                        }
+                        return;
+                    }
+                }
+            }
+        })
+    });
+}
+
+/// Answers the Device's question (`None`: Cancel).
+pub fn answer(w: Ws, name: &str, values: Option<Vec<String>>) {
+    let cancel = values.is_none();
+    if let Some(r) = side(name, |s| s.ask_reply.take()) {
+        let _ = r.send(values);
+    }
+    w.dev.update(name, |rt| {
+        rt.ask = None;
+        rt.answer.clear();
+        if !cancel {
+            rt.steps.push("Answered".to_string());
+        }
+    });
+}
+
+pub fn trust(w: Ws, name: &str, ok: bool) {
+    if let Some(r) = side(name, |s| s.key_reply.take()) {
+        let _ = r.send(ok);
+    }
+    w.dev.update(name, |rt| {
+        rt.host_key = None;
+        if ok {
+            rt.steps.push("Trusted the host key".to_string());
+        }
+    });
+}
+
+/// Disconnects (or cancels connecting): the Shell ends, Files empties.
+pub fn disconnect(w: Ws, name: &str) {
+    let Some(d) = w.dev.get(name) else { return };
+    let (shell, ask, key) = side(name, |s| {
+        s.leaving = true;
+        s.pid = None;
+        (s.shell.take(), s.ask_reply.take(), s.key_reply.take())
+    });
+    if let Some(sh) = shell {
+        let _ = sh.send(ShellIn::Close);
+    }
+    if let Some(a) = ask {
+        let _ = a.send(None);
+    }
+    if let Some(k) = key {
+        let _ = k.send(false);
+    }
+    w.dev.update(name, |rt| {
+        rt.conn = Conn::Off;
+        rt.ask = None;
+        rt.host_key = None;
+        rt.steps.clear();
+        rt.retries = 0;
+        rt.entries = None;
+        rt.menu = None;
+    });
+    let _ = blocking(move || device::remote().disconnect(&d));
+}
+
+/// The connection dropped: say when, keep what Files listed, and retry by
+/// itself (a Device that asks questions waits for Retry now).
+fn lost(w: Ws, name: &str) {
+    if side(name, |s| s.leaving) || w.dev.rt_of(name).conn != Conn::On {
+        return;
+    }
+    side(name, |s| {
+        s.shell = None;
+        s.pid = None;
+    });
+    w.dev.update(name, |rt| {
+        rt.conn = Conn::Lost;
+        rt.lost_at = format!("{} UTC", fmt_clock(now_ms() % 86_400_000));
+        rt.retries = 0;
+    });
+    retry_later(w, name);
+}
+
+fn retry_later(w: Ws, name: &str) {
+    let asks = w.dev.get(name).is_some_and(|d| d.asks);
+    if asks || w.dev.rt_of(name).retries >= 5 {
+        return;
+    }
+    let name = name.to_string();
+    let delay = Duration::from_secs(4 << w.dev.rt_of(&name).retries.min(3));
+    w.root.run(|| {
+        set_timeout(delay, move || {
+            if w.dev.rt_of(&name).conn == Conn::Lost {
+                connect(w, &name);
+            }
+        })
+    });
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// Lists a folder (or the folder of a file or glob) in Files.
+pub fn list(w: Ws, name: &str, path: &str) {
+    let Some(d) = w.dev.get(name) else { return };
+    let dir = device::dir_of(path);
+    let path = path.to_string();
+    w.dev.update(name, |rt| {
+        if rt.dir != dir {
+            rt.ticks.clear();
+        }
+        rt.path = path.clone();
+        rt.dir = dir.clone();
+        rt.menu = None;
+        rt.done.clear();
+    });
+    let name = name.to_string();
+    w.root.run(|| {
+        spawn(async move {
+            let d2 = dir.clone();
+            let r = blocking(move || device::remote().list(&d, &d2)).await.unwrap_or_else(|e| Err(e.to_string()));
+            // Another folder was typed meanwhile.
+            if w.dev.rt_of(&name).dir != dir {
+                return;
+            }
+            w.dev.update(&name, |rt| {
+                // A file typed in full is ticked.
+                if let Ok(v) = &r {
+                    if !path.ends_with('/') && !device::is_glob(&path) && v.iter().any(|e| !e.is_dir && format!("{dir}{}", e.name) == path) && !rt.ticks.contains(&path) {
+                        rt.ticks.push(path.clone());
+                    }
+                }
+                rt.entries = Some(r);
+            });
+        })
+    });
+}
+
+/// The files Download, Delete, Follow and Open a copy act on: those ticked, or what a glob matches.
+pub fn picked(rt: &Rt) -> Vec<String> {
+    if device::is_glob(&rt.path) {
+        if let Some(Ok(v)) = &rt.entries {
+            return device::glob_picks(&rt.path, v).into_iter().map(|n| format!("{}{n}", rt.dir)).collect();
+        }
+    }
+    rt.ticks.clone()
+}
+
+fn base(path: &str) -> String {
+    path.trim_end_matches('/').rsplit('/').next().unwrap_or(path).to_string()
+}
+
+/// Where downloads go: `$LOG_NSH_DOWNLOAD_DIR`, else `~/Downloads`.
+fn downloads_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("LOG_NSH_DOWNLOAD_DIR") {
+        return PathBuf::from(d);
+    }
+    log_core::workspace::session::home_dir().unwrap_or_default().join("Downloads")
+}
+
+/// Where copies of a Device's files are kept to open as Log Spaces.
+fn copies_dir(name: &str) -> PathBuf {
+    config_dir().join("device-copies").join(name)
+}
+
+/// Runs one transfer in the background, its progress in Transfers.
+fn transfer(w: Ws, name: &str, up: bool, local: PathBuf, remote_path: String, then: impl FnOnce(Result<PathBuf, String>) + 'static) {
+    let Some(d) = w.dev.get(name) else { return };
+    let id = w.dev.next_transfer.get();
+    w.dev.next_transfer.set(id + 1);
+    let what = if up {
+        format!("{} → {name}:{}", base(&local.display().to_string()), device::dir_of(&remote_path))
+    } else {
+        format!("{name}:{remote_path} → {}", local.parent().map(|p| p.display().to_string()).unwrap_or_default())
+    };
+    w.dev.update(name, |rt| rt.transfers.insert(0, Transfer { id, up, what, done: 0, total: 0, finished: false, error: None, saved: None }));
+    let (ptx, mut prx) = mpsc::unbounded_channel::<(u64, u64)>();
+    let name = name.to_string();
+    w.root.run(|| {
+        let n2 = name.clone();
+        spawn(async move {
+            while let Some((done, total)) = prx.recv().await {
+                w.dev.update(&n2, |rt| {
+                    if let Some(t) = rt.transfers.iter_mut().find(|t| t.id == id) {
+                        t.done = done;
+                        t.total = total;
+                    }
+                });
+            }
+        });
+        spawn(async move {
+            let l2 = local.clone();
+            let r = blocking(move || {
+                let progress = move |a: u64, b: u64| {
+                    let _ = ptx.send((a, b));
+                };
+                let remote = device::remote();
+                if up { remote.upload(&d, &l2, &remote_path, &progress) } else { remote.download(&d, &remote_path, &l2, &progress) }
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+            w.dev.update(&name, |rt| {
+                if let Some(t) = rt.transfers.iter_mut().find(|t| t.id == id) {
+                    t.finished = true;
+                    t.error = r.as_ref().err().cloned();
+                    t.saved = (!up && r.is_ok()).then(|| local.clone());
+                }
+            });
+            then(r.map(|_| local));
+        })
+    });
+}
+
+/// Uploads files of this computer into the folder Files shows. Transfers does not take over the dock.
+pub fn upload(w: Ws, name: &str, paths: Vec<PathBuf>) {
+    let dir = w.dev.rt_of(name).dir;
+    let count = paths.len();
+    for p in paths {
+        let remote_path = format!("{dir}{}", base(&p.display().to_string()));
+        let n = name.to_string();
+        let d2 = dir.clone();
+        transfer(w, name, true, p, remote_path, move |_| {
+            if w.dev.rt_of(&n).dir == d2 {
+                list(w, &n, &w.dev.rt_of(&n).path);
+            }
+        });
+    }
+    w.dev.update(name, |rt| rt.dropping = false);
+    if count > 0 {
+        w.say(format!("Uploading {count} file{} to {name}:{dir}", if count == 1 { "" } else { "s" }));
+    }
+}
+
+/// Downloads to ~/Downloads.
+pub fn download(w: Ws, name: &str, files: Vec<String>) {
+    let to = downloads_dir();
+    for f in files {
+        let local = to.join(base(&f));
+        transfer(w, name, false, local, f, |_| {});
+    }
+}
+
+/// Follow / Open a copy: the files are copied to this computer, then open as one Static Log Space.
+/// (Live Log Spaces are not in this UI yet: Follow reads what is there now.)
+pub fn open_files(w: Ws, name: &str, files: Vec<String>, follow: bool) {
+    if files.is_empty() {
+        return;
+    }
+    let dir = copies_dir(name);
+    let total = files.len();
+    let got: std::rc::Rc<RefCell<Vec<Option<PathBuf>>>> = std::rc::Rc::new(RefCell::new(Vec::new()));
+    let names: Vec<String> = files.iter().map(|f| base(f)).collect();
+    let what = names.join(", ");
+    w.dev.update(name, |rt| rt.done = format!("Copying {what} of {name}…"));
+    for f in files {
+        // Each file under its own folder path, so two `app.log` of two folders stay apart.
+        let local = dir.join(f.trim_start_matches('/'));
+        let got = got.clone();
+        let n = name.to_string();
+        let what = what.clone();
+        transfer(w, name, false, local, f, move |r| {
+            got.borrow_mut().push(r.ok());
+            if got.borrow().len() < total {
+                return;
+            }
+            let paths: Vec<PathBuf> = got.borrow().iter().flatten().cloned().collect();
+            let note = if follow {
+                format!("Opened {what} of {n} in a new Log Space — a copy of what is there now: following live is not built yet.")
+            } else {
+                format!("Opened a copy of {what} of {n} in a new Static Log Space.")
+            };
+            w.dev.update(&n, |rt| {
+                rt.done = note.clone();
+                rt.ticks.clear();
+            });
+            if !paths.is_empty() {
+                w.open_space(paths, None);
+            }
+        });
+    }
+}
+
+pub fn mkdir(w: Ws, name: &str, folder: &str) {
+    let Some(d) = w.dev.get(name) else { return };
+    let path = format!("{}{}", w.dev.rt_of(name).dir, folder.trim().trim_matches('/'));
+    let n = name.to_string();
+    w.root.run(|| {
+        spawn(async move {
+            let p2 = path.clone();
+            let r = blocking(move || device::remote().mkdir(&d, &p2)).await.unwrap_or_else(|e| Err(e.to_string()));
+            match r {
+                Ok(()) => list(w, &n, &w.dev.rt_of(&n).path),
+                Err(e) => w.say(format!("Could not make {path}: {e}")),
+            }
+        })
+    });
+}
+
+pub fn delete(w: Ws, name: &str, files: Vec<(String, bool)>) {
+    let Some(d) = w.dev.get(name) else { return };
+    let n = name.to_string();
+    let count = files.len();
+    w.root.run(|| {
+        spawn(async move {
+            let r = blocking(move || files.iter().try_for_each(|(p, is_dir)| device::remote().delete(&d, p, *is_dir))).await.unwrap_or_else(|e| Err(e.to_string()));
+            match r {
+                Ok(()) => w.say(format!("Deleted {count} on {n}")),
+                Err(e) => w.say(format!("Could not delete: {e}")),
+            }
+            w.dev.update(&n, |rt| rt.ticks.clear());
+            list(w, &n, &w.dev.rt_of(&n).path);
+        })
+    });
+}
+
+// ----- the Shell --------------------------------------------------------------
+
+/// Starts a Shell (a new one replaces the current): its output goes to the
+/// Terminal, and a Shell that ends while connected means the connection dropped
+/// (or `exit` was typed: then New Shell).
+pub fn start_shell(w: Ws, name: &str) {
+    let Some(d) = w.dev.get(name) else { return };
+    let (old, generation) = side(name, |s| {
+        s.shell_gen += 1;
+        s.transcript.clear();
+        (s.shell.take(), s.shell_gen)
+    });
+    if let Some(o) = old {
+        let _ = o.send(ShellIn::Close);
+    }
+    if let Some(api) = term_api(name) {
+        api.reset();
+    }
+    w.dev.update(name, |rt| {
+        rt.shell_ended = false;
+        rt.shell_menu = false;
+        rt.shell_cwd = None;
+    });
+    let n = name.to_string();
+    w.root.run(|| {
+        spawn(async move {
+            let r = blocking(move || device::remote().shell(&d, 120, 32)).await.unwrap_or_else(|e| Err(e.to_string()));
+            let mut sh = match r {
+                Ok(sh) => sh,
+                Err(e) => {
+                    write_term(&n, format!("Could not start a shell: {e}\r\n").as_bytes());
+                    return;
+                }
+            };
+            if side(&n, |s| s.shell_gen) != generation {
+                let _ = sh.input.send(ShellIn::Close);
+                return;
+            }
+            side(&n, |s| {
+                s.shell = Some(sh.input.clone());
+                s.pid = Some(sh.pid.clone());
+            });
+            while let Some(bytes) = sh.output.recv().await {
+                if side(&n, |s| s.shell_gen) != generation {
+                    return;
+                }
+                write_term(&n, &bytes);
+            }
+            if side(&n, |s| s.shell_gen) != generation {
+                return;
+            }
+            // The Shell ended: the connection dropped, unless the session is still fine (`exit`).
+            let d = w.dev.get(&n);
+            let alive = match d {
+                Some(d) => blocking(move || device::remote().list(&d, "/").is_ok()).await.unwrap_or(false),
+                None => false,
+            };
+            if alive {
+                side(&n, |s| s.shell = None);
+                write_term(&n, b"\r\n[The shell ended. Right-click: New Shell]\r\n");
+                w.dev.update(&n, |rt| rt.shell_ended = true);
+            } else {
+                lost(w, &n);
+            }
+        })
+    });
+}
+
+fn term_api(name: &str) -> Option<std::rc::Rc<TerminalApi>> {
+    side(name, |s| s.term).and_then(|t| t.api::<TerminalApi>())
+}
+
+/// Shows Shell output and keeps it for a Terminal made later.
+fn write_term(name: &str, bytes: &[u8]) {
+    side(name, |s| {
+        s.transcript.extend_from_slice(bytes);
+        if s.transcript.len() > TRANSCRIPT_MAX {
+            let cut = s.transcript.len() - TRANSCRIPT_MAX;
+            s.transcript.drain(..cut);
+        }
+    });
+    if let Some(api) = term_api(name) {
+        api.write_bytes(bytes);
+    }
+}
+
+/// What the Terminal sends: keys typed, and its size.
+pub fn shell_input(name: &str, m: ShellIn) {
+    if let Some(sh) = side(name, |s| s.shell.clone()) {
+        let _ = sh.send(m);
+    }
+}
+
+/// The Terminal of a Device tab was made: it shows what the Shell printed so far.
+pub fn attach_term(name: &str, r: ComponentRef<Terminal>) {
+    side(name, |s| s.term = Some(r));
+    let name = name.to_string();
+    // Its API is there once it is mounted.
+    set_timeout(Duration::from_millis(1), move || {
+        let bytes = side(&name, |s| s.transcript.clone());
+        if let Some(api) = term_api(&name) {
+            api.write_bytes(&bytes);
+        }
+    });
+}
+
+pub fn clear_shell(name: &str) {
+    side(name, |s| s.transcript.clear());
+    if let Some(api) = term_api(name) {
+        api.reset();
+    }
+    // Ask the shell for a fresh prompt.
+    shell_input(name, ShellIn::Data(b"\x0c".to_vec()));
+}
+
+/// The text the Terminal shows (for tests and Copy).
+pub fn shell_text(name: &str) -> String {
+    term_api(name).map(|a| a.text()).unwrap_or_default()
+}
+
+/// Files follows the Shell: when the Shell's folder changes (`cd`), Files
+/// lists it. The folder the Shell starts in does not move Files away from
+/// the Default Logs; `now` (the toggle was turned on) goes there at once.
+pub fn sync_cwd(w: Ws, name: &str, now: bool) {
+    let rt = w.dev.rt_of(name);
+    if !rt.follow_cwd || rt.conn != Conn::On || !rt.dock || rt.panel != DPanel::Files || device::is_glob(&rt.path) {
+        return;
+    }
+    let Some(d) = w.dev.get(name) else { return };
+    if d.kind != Kind::Ssh {
+        return;
+    }
+    let Some(pid) = side(name, |s| s.pid.as_ref().map(|p| p.load(Ordering::SeqCst))) else { return };
+    let n = name.to_string();
+    spawn(async move {
+        let cwd = blocking(move || device::remote().shell_cwd(&d, pid)).await.ok().flatten();
+        let Some(cwd) = cwd else { return };
+        let rt = w.dev.rt_of(&n);
+        let moved = rt.shell_cwd.as_ref().is_some_and(|c| c != &cwd);
+        w.dev.update(&n, |rt| rt.shell_cwd = Some(cwd.clone()));
+        if (moved || now) && rt.follow_cwd && rt.dir != cwd && rt.conn == Conn::On {
+            list(w, &n, &cwd);
+        }
+    });
+}
+
+/// Adds a Device and opens its Settings.
+pub fn add_device(w: Ws) {
+    let mut store = Store::load();
+    let name = store.free_name("new-device");
+    let mut d = Device::new(&name, Kind::Ssh);
+    d.host = String::new();
+    if let Err(e) = store.put(&name, &d) {
+        w.say(format!("Could not add a Device: {e}"));
+        return;
+    }
+    w.dev.reload();
+    w.dev.update(&name, |rt| rt.view = View::Settings);
+    w.show_page(Page::Device(name));
+}
+
+pub fn import_ssh_config(w: Ws) {
+    let mut store = Store::load();
+    match store.import_ssh_config() {
+        Ok(made) if made.is_empty() => w.say("Every host of ~/.ssh/config is a Device already".to_string()),
+        Ok(made) => {
+            w.say(format!("Imported {} from ~/.ssh/config: {}", made.len(), made.join(", ")));
+            w.dev.reload();
+        }
+        Err(e) => w.say(format!("Could not import: {e}")),
+    }
+}
+
+/// Quick Connect: `user@host[:port][:/path]` opens that Device (made if new) at the path.
+pub fn quick_connect(w: Ws, typed: &str) {
+    let mut store = Store::load();
+    match store.quick_connect(typed) {
+        Ok((name, path)) => {
+            w.dev.reload();
+            w.dev.quick.set(None);
+            if let Some(p) = path {
+                w.dev.update(&name, |rt| {
+                    rt.path = p.clone();
+                    rt.dir = device::dir_of(&p);
+                });
+            }
+            open(w, &name);
+        }
+        Err(e) => w.say(e),
+    }
+}

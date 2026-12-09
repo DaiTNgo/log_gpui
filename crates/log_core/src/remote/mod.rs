@@ -24,7 +24,7 @@ pub mod ssh_config;
 
 pub use command::{Elevation, PresetFields, Start, check_elevation, render, shell_quote};
 pub use health::{HealthBoard, ServerHealth, ServerState, latency_text};
-pub use hub::{ConnectError, ExecEvent, ExecOutput, ExecStream, HostKeyRequest, RemoteHub, RemoteSession, SignInRequest, TestStep, TestStepKind};
+pub use hub::{ConnectError, ExecEvent, ExecOutput, ExecStream, HostKeyRequest, RemoteHub, RemoteSession, ShellInput, ShellOutput, SignInRequest, TestStep, TestStepKind};
 pub use known_hosts::{HostKeyStatus, KnownHosts};
 pub use secrets::{Keychain, MemorySecrets, SecretStore};
 pub use server::{

@@ -2996,6 +2996,8 @@ dependencies = [
  "nsh-platform-windows",
  "nsh-testing",
  "regex",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 

@@ -153,7 +153,9 @@ pub fn left_dock(w: Ws) -> View {
                     .hover(|s| s.bg(rgb(pal::HOVER)))
                     .test_id("open-files")
                     .on_press(move || {
-                        if !devices() {
+                        if devices() {
+                            crate::devices::add_device(w);
+                        } else {
                             open_picker();
                         }
                     })
@@ -211,12 +213,7 @@ pub fn left_dock(w: Ws) -> View {
             .child(item("Quick Connect…", "a server: comes with the Devices dock", "", false, "menu-quick-connect"))
     });
     let body = dynamic(move || match left.get() {
-        Some(LeftPanel::Devices) => view().p(px(12.0)).child(
-            text("No devices saved yet. Add a server over SSH, a phone over ADB, a board on a serial port or a box over Telnet.")
-                .font_family(SANS)
-                .text_size(px(12.0))
-                .text_color(rgb(pal::MUTED)),
-        ),
+        Some(LeftPanel::Devices) => crate::devices::dock::panel(w),
         Some(LeftPanel::Contents) => {
             let labels = stats.with(|s| s.as_ref().map(|s| s.labels.clone()).unwrap_or_default());
             let mut v = view().py(px(4.0));

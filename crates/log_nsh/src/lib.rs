@@ -40,6 +40,7 @@
 //! `picker_ui`, `palette_ui`); `kit` has the palette, icons and small builders. `file`,
 //! `space` and `picker` are the non-UI parts (reading, merging, listing).
 
+pub mod device;
 pub mod file;
 pub mod formats;
 pub mod picker;
@@ -58,6 +59,7 @@ mod marks;
 mod log_format_ui;
 mod page;
 mod palette_ui;
+mod devices;
 mod picker_ui;
 mod right_dock;
 mod start;
@@ -179,9 +181,17 @@ pub fn App() -> impl IntoElement {
                             .flex_1()
                             .min_w(px(0.0))
                             .child(view().flex_1().min_h(px(0.0)).flex_row().child(when(move || w.left.get().is_some(), move || left_dock::left_dock(w))).child(center))
-                            .child(status_bar::status_bar(w)),
+                            // Each tab has its own status bar and right dock: a Device tab's are its own.
+                            .child(dynamic(move || match devices::shown(w) {
+                                Some(n) => untracked(|| devices::tab::status_bar(w, n)),
+                                None => untracked(|| status_bar::status_bar(w)),
+                            })),
                     )
-                    .child(right_dock::right_dock(w)),
+                    .child(dynamic(move || match devices::shown(w) {
+                        // A row, so the dock inside keeps the full height.
+                        Some(n) => untracked(|| view().flex_none().flex_row().child(devices::files::right_dock(w, n))),
+                        None => untracked(|| view().flex_none().flex_row().child(right_dock::right_dock(w))),
+                    })),
             )
             .child(picker_ui::picker_overlay(w))
             .child(palette_ui::palette_overlay(w))

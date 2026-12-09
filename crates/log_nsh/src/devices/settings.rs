@@ -1,0 +1,338 @@
+//! Device Settings, opened and closed by the gear of the Device tab's
+//! status bar: Connect with (SSH, ADB, Serial, Telnet), Address, Sign in,
+//! Route (a Jump Server), Default Logs, Tags (no Device Group), where it
+//! came from, and Remove. The form edits a draft; Save writes it.
+
+use crate::device::{Device, Kind, SignIn, Store};
+use crate::kit::*;
+use crate::state::*;
+use nsh_core::element::input;
+use nsh_core::prelude::*;
+
+/// The draft of `name`'s form (the saved Device until something is changed).
+fn draft(w: Ws, name: &str) -> Option<Device> {
+    w.dev.drafts.with(|m| m.get(name).cloned()).or_else(|| w.dev.get(name))
+}
+
+fn edit(w: Ws, name: &str, f: impl FnOnce(&mut Device)) {
+    let Some(mut d) = draft(w, name) else { return };
+    f(&mut d);
+    w.dev.drafts.update(|m| {
+        m.insert(name.to_string(), d);
+    });
+}
+
+fn section(title: &str, help: &str) -> View {
+    view()
+        .gap(px(2.0))
+        .pt(px(18.0))
+        .pb(px(8.0))
+        .child(ui(title.to_string()).text_size(px(13.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG)))
+        .child(text(help.to_string()).font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::HINT)))
+}
+
+/// A labeled text field of the draft.
+fn field(w: Ws, name: &str, label: &str, id: &str, mono_font: bool, get: fn(&Device) -> String, set: fn(&mut Device, &str)) -> View {
+    let n = name.to_string();
+    let value = signal(draft(w, name).map(|d| get(&d)).unwrap_or_default());
+    view()
+        .flex_1()
+        .gap(px(4.0))
+        .child(ui(label.to_string()).text_size(px(11.5)).text_color(rgb(pal::MUTED)))
+        .child(
+            input()
+                .h(px(28.0))
+                .px(px(8.0))
+                .rounded(px(5.0))
+                .border_1()
+                .border_color(rgb(pal::LINE))
+                .bg(rgb(pal::BG))
+                .font_family(if mono_font { MONO } else { SANS })
+                .text_size(px(12.5))
+                .label(label.to_string())
+                .value(value)
+                .on_change(move |s: &str| {
+                    value.set(s.to_string());
+                    let s = s.to_string();
+                    edit(w, &n, move |d| set(d, &s));
+                })
+                .test_id(id),
+        )
+}
+
+/// A segmented choice (`Connect with`, `Sign in`).
+fn segments(items: Vec<(String, bool, String, Box<dyn Fn()>)>) -> View {
+    let mut v = view().flex_row().p(px(2.0)).gap(px(2.0)).rounded(px(6.0)).bg(rgb(pal::CHROME)).self_start();
+    for (label, on, id, go) in items {
+        v = v.child(
+            view()
+                .h(px(24.0))
+                .px(px(12.0))
+                .rounded(px(5.0))
+                .items_center()
+                .justify_center()
+                .bg(rgb(if on { pal::BG } else { pal::CHROME }))
+                .cursor_pointer()
+                .test_id(&id)
+                .on_press(move || go())
+                .child(ui(label).text_color(rgb(if on { pal::FG } else { pal::MUTED })).font_weight(FontWeight(if on { 500 } else { 400 }))),
+        );
+    }
+    v
+}
+
+pub fn form(w: Ws, name: String) -> View {
+    let n = name.clone();
+    // Made again when the kind, the sign-in or the tags change (fields keep what is typed in their own signals).
+    let shape = computed(move || draft(w, &n).map(|d| (d.kind, d.sign_in, d.asks, d.jump.clone(), d.tags.clone(), d.name.clone())));
+    let n = name.clone();
+    let body = dynamic(move || {
+        let _ = shape.get();
+        let Some(d) = draft(w, &n) else { return view() };
+        body(w, &n, d)
+    });
+    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG)).test_id("dev-settings").child(scroll().flex_1().min_h(px(0.0)).child(view().max_w(px(640.0)).px(px(28.0)).py(px(18.0)).child(body)))
+}
+
+fn body(w: Ws, name: &str, d: Device) -> View {
+    let n = name.to_string();
+    let saved = w.dev.get(name);
+    let changed = saved.as_ref() != Some(&d);
+    let mut v = view().gap(px(4.0));
+
+    // Head: name and Save / Revert.
+    let (a, b) = (n.clone(), n.clone());
+    v = v.child(
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .child(icon(super::dock::kind_icon(d.kind), 16.0).text_color(rgb(pal::MUTED)))
+            .child(ui(format!("{} · Settings", name)).flex_1().text_size(px(15.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG)))
+            .child(if changed { super::tab::button("Revert", "set-revert", false, move || w.dev.drafts.update(|m| { m.remove(&a); })) } else { view() })
+            .child(super::tab::button("Save", "set-save", changed, move || save(w, &b))),
+    );
+
+    // Connect with.
+    let kinds = Kind::ALL
+        .iter()
+        .map(|&k| {
+            let n = n.clone();
+            (k.label().to_string(), d.kind == k, format!("set-kind-{}", k.word()), Box::new(move || edit(w, &n, |d| d.kind = k)) as Box<dyn Fn()>)
+        })
+        .collect();
+    v = v.child(section("Connect with", "How the app reaches this device. The rest of the page follows the choice.")).child(segments(kinds)).child(text(d.kind.help()).font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::HINT)).pt(px(4.0)));
+
+    // Address.
+    let name_f = field(w, &n, "Name", "set-name", false, |d| d.name.clone(), |d, s| d.name = s.to_string());
+    match d.kind {
+        Kind::Ssh | Kind::Telnet => {
+            v = v
+                .child(section("Address", if d.kind == Kind::Ssh { "Where the app reaches this machine." } else { "For devices with no SSH." }))
+                .child(view().flex_row().gap(px(10.0)).child(name_f).child(field(w, &n, "Host", "set-host", true, |d| d.host.clone(), |d, s| d.host = s.to_string())))
+                .child(
+                    view()
+                        .flex_row()
+                        .gap(px(10.0))
+                        .pt(px(8.0))
+                        .child(field(w, &n, "User", "set-user", true, |d| d.user.clone(), |d, s| d.user = s.to_string()))
+                        .child(field(w, &n, "Port", "set-port", true, |d| d.port.to_string(), |d, s| d.port = s.trim().parse().unwrap_or(0))),
+                );
+        }
+        Kind::Adb => {
+            v = v
+                .child(section("Device", "Over a USB cable (its serial), or over Wi-Fi with Wireless debugging (its address)."))
+                .child(view().flex_row().gap(px(10.0)).child(name_f).child(field(w, &n, "Serial (USB)", "set-adb-serial", true, |d| d.adb_serial.clone(), |d, s| d.adb_serial = s.to_string())))
+                .child(
+                    view()
+                        .flex_row()
+                        .gap(px(10.0))
+                        .pt(px(8.0))
+                        .child(field(w, &n, "Address (Wi-Fi)", "set-host", true, |d| d.host.clone(), |d, s| d.host = s.to_string()))
+                        .child(field(w, &n, "Port", "set-port", true, |d| d.port.to_string(), |d, s| d.port = s.trim().parse().unwrap_or(0))),
+                );
+        }
+        Kind::Serial => {
+            v = v
+                .child(section("Port", "A USB-serial adapter or a board’s own USB port. Only one app can open a port at a time."))
+                .child(view().flex_row().gap(px(10.0)).child(name_f).child(field(w, &n, "Port", "set-serial-port", true, |d| d.serial_port.clone(), |d, s| d.serial_port = s.to_string())))
+                .child(view().flex_row().gap(px(10.0)).pt(px(8.0)).child(field(w, &n, "Baud rate", "set-baud", true, |d| d.baud.to_string(), |d, s| d.baud = s.trim().parse().unwrap_or(0))).child(view().flex_1()));
+        }
+    }
+
+    // Sign in.
+    if d.kind == Kind::Ssh {
+        let ways = [SignIn::Agent, SignIn::Key, SignIn::Password]
+            .iter()
+            .map(|&s| {
+                let n = n.clone();
+                (s.label().to_string(), d.sign_in == s, format!("set-signin-{}", s.label().to_lowercase().replace(' ', "-")), Box::new(move || edit(w, &n, |d| d.sign_in = s)) as Box<dyn Fn()>)
+            })
+            .collect();
+        v = v.child(section("Sign in", "How the app proves it is you.")).child(segments(ways));
+        v = v.child(match d.sign_in {
+            SignIn::Agent => view().pt(px(6.0)).child(text("The private key stays in the agent; the app only asks it to sign.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::HINT))),
+            SignIn::Key => view()
+                .pt(px(8.0))
+                .gap(px(4.0))
+                .child(field(w, &n, "Key file", "set-key", true, |d| d.key_path.clone(), |d, s| d.key_path = s.to_string()))
+                .child(text("If the key has a passphrase, the app asks for it when connecting.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::HINT))),
+            SignIn::Password => view().pt(px(6.0)).child(text("Asked when connecting; kept in the Keychain only if you say so there.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::HINT))),
+        });
+        let n2 = n.clone();
+        v = v.child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(10.0))
+                .pt(px(10.0))
+                .cursor_pointer()
+                .test_id("set-asks")
+                .on_press(move || edit(w, &n2, |d| d.asks = !d.asks))
+                .child(switch(d.asks))
+                .child(view().child(ui("Device asks more questions after sign-in").text_color(rgb(pal::FG))).child(ui("Such as a one-time code. Answers are never stored.").text_size(px(11.5)).text_color(rgb(pal::HINT)))),
+        );
+        if d.asks {
+            v = v.child(text("This device will never reconnect by itself. After a lost connection it waits for you to press Retry.").font_family(SANS).text_size(px(12.0)).text_color(rgb(0xA35C00)).pt(px(6.0)));
+        }
+
+        // Route: a Jump Server.
+        let others: Vec<String> = w.dev.list.with(|l| l.iter().filter(|o| o.kind == Kind::Ssh && o.name != name).map(|o| o.name.clone()).collect());
+        let mut choices: Vec<(String, bool, String, Box<dyn Fn()>)> = Vec::new();
+        let n3 = n.clone();
+        choices.push(("None (direct)".to_string(), d.jump.is_none(), "set-jump-none".to_string(), Box::new(move || edit(w, &n3, |d| d.jump = None))));
+        for o in others {
+            let n = n.clone();
+            let o2 = o.clone();
+            choices.push((o.clone(), d.jump.as_deref() == Some(o.as_str()), format!("set-jump-{o}"), Box::new(move || edit(w, &n, |d| d.jump = Some(o2.clone())))));
+        }
+        let route = match &d.jump {
+            Some(j) => format!("This Mac → {j} → {}", d.name),
+            None => format!("This Mac → {}", d.name),
+        };
+        v = v.child(section("Route", "Go through a Jump Server when this machine is not reachable directly.")).child(segments(choices)).child(mono(route).text_size(px(11.5)).text_color(rgb(pal::MUTED)).pt(px(6.0)).test_id("set-route"));
+    }
+    if d.kind == Kind::Telnet {
+        v = v
+            .child(section("Log command", "Runs after signing in; its output is the log."))
+            .child(field(w, &n, "Command", "set-log-command", true, |d| d.log_command.clone(), |d, s| d.log_command = s.to_string()))
+            .child(text("Telnet sends the password and every line unencrypted. Use it only on a network you trust.").font_family(SANS).text_size(px(12.0)).text_color(rgb(0xA35C00)).pt(px(6.0)));
+    }
+
+    // Default Logs.
+    v = v
+        .child(section("Default Logs", "Paths or globs of this Device’s logs, ticked when it is opened without a path. A glob that matches nothing still shows."))
+        .child(field(w, &n, "Paths or globs, comma-separated", "set-default-logs", true, |d| d.default_logs.clone(), |d, s| d.default_logs = s.to_string()));
+
+    // Tags (no Device Group: the dock is flat).
+    let mut chips = view().flex_row().flex_wrap().gap(px(6.0)).items_center();
+    for t in d.tags.clone() {
+        let n = n.clone();
+        let t2 = t.clone();
+        chips = chips.child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .h(px(22.0))
+                .px(px(8.0))
+                .rounded(px(11.0))
+                .bg(rgb(pal::CHROME))
+                .child(ui(t.clone()).text_size(px(12.0)).text_color(rgb(pal::FG2)))
+                .child(view().cursor_pointer().label(format!("Remove {t}")).test_id(&format!("set-tag-x-{t}")).on_press(move || edit(w, &n, |d| d.tags.retain(|x| x != &t2))).child(icon(ic::CLOSE, 9.0).text_color(rgb(pal::MUTED)))),
+        );
+    }
+    let new_tag = signal(String::new());
+    let n4 = n.clone();
+    chips = chips.child(
+        input()
+            .w(px(120.0))
+            .h(px(22.0))
+            .px(px(6.0))
+            .rounded(px(5.0))
+            .border_1()
+            .border_color(rgb(pal::LINE))
+            .font_family(SANS)
+            .text_size(px(12.0))
+            .placeholder("Add a tag")
+            .value(new_tag)
+            .on_change(move |s: &str| new_tag.set(s.to_string()))
+            .on_submit(move |s: &str| {
+                let t = s.trim().to_string();
+                if !t.is_empty() {
+                    edit(w, &n4, |d| {
+                        if !d.tags.contains(&t) {
+                            d.tags.push(t.clone())
+                        }
+                    });
+                }
+            })
+            .test_id("set-tag-new"),
+    );
+    v = v.child(section("Tags", "Devices are shared by every Project. The Devices dock’s filter finds them by tag.")).child(chips);
+
+    // Where it came from.
+    if let Some(alias) = &d.imported {
+        v = v.child(section("Source", "The app does not read the config while connecting. Edits here are kept.")).child(ui(format!("Imported from ~/.ssh/config · Host {alias}")).text_color(rgb(pal::FG2)));
+    }
+
+    // Remove (asks first).
+    let ask = signal(false);
+    let n5 = n.clone();
+    v = v.child(section("Remove", "Log Spaces that read from this device keep the lines they already have.")).child(dynamic(move || {
+        let n = n5.clone();
+        if ask.get() {
+            view()
+                .flex_row()
+                .gap(px(8.0))
+                .items_center()
+                .child(ui(format!("Delete {n}? This cannot be undone.")).text_color(rgb(pal::ERROR)))
+                .child(super::tab::button("Delete", "set-delete-go", true, move || remove(w, &n)))
+                .child(super::tab::button("Cancel", "set-delete-cancel", false, move || ask.set(false)))
+        } else {
+            view().flex_row().child(super::tab::button("Delete Device…", "set-delete", false, move || ask.set(true)))
+        }
+    }));
+    v
+}
+
+fn save(w: Ws, name: &str) {
+    let Some(d) = w.dev.drafts.with(|m| m.get(name).cloned()) else { return };
+    let mut store = Store::load();
+    match store.put(name, &d) {
+        Ok(()) => {
+            w.dev.drafts.update(|m| {
+                m.remove(name);
+            });
+            w.dev.reload();
+            if d.name != name {
+                // Renamed: the tab and what it was doing follow.
+                let rt = w.dev.rt_of(name);
+                w.dev.rt.update(|m| {
+                    m.remove(name);
+                    m.insert(d.name.clone(), rt);
+                });
+                w.close_page(&Page::Device(name.to_string()));
+                w.show_page(Page::Device(d.name.clone()));
+            }
+            w.say(format!("Saved {}", d.name));
+        }
+        Err(e) => w.say(format!("Could not save: {e}")),
+    }
+}
+
+fn remove(w: Ws, name: &str) {
+    super::disconnect(w, name);
+    let mut store = Store::load();
+    match store.remove(name) {
+        Ok(()) => {
+            w.close_page(&Page::Device(name.to_string()));
+            w.dev.rt.update(|m| {
+                m.remove(name);
+            });
+            w.dev.reload();
+            w.say(format!("Deleted {name}"));
+        }
+        Err(e) => w.say(format!("Could not delete: {e}")),
+    }
+}

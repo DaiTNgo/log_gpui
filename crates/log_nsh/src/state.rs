@@ -59,7 +59,6 @@ pub enum LeftPanel {
 /// What a tab shows when it is not a Log Space: Settings, a Log Format's
 /// editor, or a Device (by name). Each has its own tab after the Log Spaces'.
 #[derive(Clone, PartialEq, Eq, Debug)]
-#[allow(dead_code)] // Device opens once its screen is built.
 pub enum Page {
     Settings,
     LogFormat(String),
@@ -200,6 +199,8 @@ pub struct Ws {
     /// Settings and the Log Format editors.
     pub set: crate::settings::SettingsState,
     pub fmt: crate::log_format_ui::FormatState,
+    /// The Devices dock and the Device tabs.
+    pub dev: crate::devices::Devs,
 }
 
 impl Ws {
@@ -249,6 +250,7 @@ impl Ws {
             palette: crate::palette_ui::Palette::new(),
             set: crate::settings::SettingsState::new(),
             fmt: crate::log_format_ui::FormatState::new(),
+            dev: crate::devices::Devs::new(),
         }
     }
 
