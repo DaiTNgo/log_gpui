@@ -41,7 +41,7 @@ pub enum LeftPanel {
 /// What a tab shows when it is not a Log Space: Settings, a Log Format's
 /// editor, or a Device (by name). Each has its own tab after the Log Spaces'.
 #[derive(Clone, PartialEq, Eq, Debug)]
-#[allow(dead_code)] // LogFormat and Device open once their screens are built.
+#[allow(dead_code)] // LogFormat opens once its screen is built.
 pub enum Page {
     Settings,
     LogFormat(String),
@@ -165,6 +165,8 @@ pub struct Ws {
     /// one shows, the center is that page instead of the Log Space in `file`.
     pub pages: Signal<Vec<Page>>,
     pub page: Signal<Option<Page>>,
+    /// The Devices dock and the Device tabs.
+    pub dev: crate::devices::Devs,
 }
 
 impl Ws {
@@ -205,6 +207,7 @@ impl Ws {
             list: element_ref(),
             pages: signal(Vec::new()),
             page: signal(None),
+            dev: crate::devices::Devs::new(),
         }
     }
 

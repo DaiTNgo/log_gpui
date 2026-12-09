@@ -5,11 +5,11 @@ use crate::kit::*;
 use crate::state::*;
 use nsh_core::prelude::*;
 
-pub fn page_view(_w: Ws, p: Page) -> View {
+pub fn page_view(w: Ws, p: Page) -> View {
     match p {
         Page::Settings => placeholder("Settings"),
         Page::LogFormat(n) => placeholder(&format!("Log Format · {n}")),
-        Page::Device(n) => placeholder(&format!("Device · {n}")),
+        Page::Device(n) => crate::devices::tab::center(w, n),
     }
 }
 
