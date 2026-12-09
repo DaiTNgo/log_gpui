@@ -22,8 +22,9 @@
 //! dock. A file named on the command line opens as the first space.
 //!
 //! Go to time (⌃G) jumps to the first line at or after a clock or `-15m`, with
-//! Undo in the status bar. Search, Filter conditions, Highlight rules, the
-//! Devices list and the Focus Tab's lines are drawn but not wired: no screen
+//! Undo in the status bar. Search (`search`) paints its Matches in the view,
+//! marks them on the ruler and moves between them with ↑↓ / Enter. Filter
+//! conditions, Highlight rules, the Devices list and the Focus Tab's lines are drawn but not wired: no screen
 //! behind them is ported yet. Columns, the docks and the Inspector work.
 //!
 //! Modules: `state` holds every signal of the window in one `Copy` handle
@@ -47,6 +48,7 @@ mod page;
 mod picker_ui;
 mod right_dock;
 mod start;
+mod search;
 mod state;
 mod status_bar;
 mod tab_bar;
@@ -89,6 +91,7 @@ pub fn App() -> impl IntoElement {
 
     // ⌃G puts the caret in the Go to time field.
     on_key("ctrl+g", move |_| w.gt_field.focus());
+    search::install(w);
     on_key("mod+o", move |_| w.open_picker());
     on_key("escape", move |_| {
         if w.pk_open.get() {

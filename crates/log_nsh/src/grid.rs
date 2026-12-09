@@ -2,6 +2,7 @@
 
 use crate::file::ParsedRow;
 use crate::kit::*;
+use crate::search::{Compiled, painted, painted_colored};
 use crate::state::*;
 use nsh_core::prelude::*;
 use std::sync::{Arc, Mutex};
@@ -64,7 +65,8 @@ pub(crate) fn cell(w: f32) -> View {
     view().w(px(w)).h_full().flex_none().justify_center().px(px(8.0)).overflow_hidden()
 }
 
-pub(crate) fn parsed_row(n: usize, r: &ParsedRow, selected: bool, cols: Cols, merged: bool) -> View {
+/// A row; `hl` is the Search whose Matches are painted in its cells.
+pub(crate) fn parsed_row(n: usize, r: &ParsedRow, selected: bool, cols: Cols, merged: bool, hl: Option<&Compiled>) -> View {
     let mut row = view()
         .h(px(ROW_H))
         .flex_row()
@@ -77,19 +79,19 @@ pub(crate) fn parsed_row(n: usize, r: &ParsedRow, selected: bool, cols: Cols, me
                 .bg(rgb(if selected { pal::SELECTED } else { pal::BG }))
                 .border_r(px(1.0))
                 .border_color(rgb(pal::LINE))
-                .child(mono(r.time.clone()).truncate().text_color(rgb(pal::MUTED))),
+                .child(painted(&r.time, pal::MUTED, hl, selected, &format!("hit-{n}-time")).truncate()),
         );
     if merged && cols.source {
-        row = row.child(cell(COL_SOURCE).child(mono(r.source.clone()).truncate().text_color(rgb(0x7A3EB1))));
+        row = row.child(cell(COL_SOURCE).child(painted(&r.source, 0x7A3EB1, hl, selected, &format!("hit-{n}-source")).truncate()));
     }
     if cols.level {
-        row = row.child(cell(COL_LEVEL).child(mono(r.level.clone()).text_color(rgb(r.level_color)).font_weight(FontWeight(if r.marker.is_some() { 600 } else { 400 }))));
+        row = row.child(cell(COL_LEVEL).child(painted(&r.level, r.level_color, hl, selected, &format!("hit-{n}-level")).font_weight(FontWeight(if r.marker.is_some() { 600 } else { 400 }))));
     }
     if cols.module {
-        row = row.child(cell(COL_MODULE).child(mono(r.tag.clone()).truncate().text_color(rgb(0x1D4FB0))));
+        row = row.child(cell(COL_MODULE).child(painted(&r.tag, 0x1D4FB0, hl, selected, &format!("hit-{n}-module")).truncate()));
     }
     if cols.message {
-        row = row.child(view().flex_1().px(px(8.0)).overflow_hidden().child(colored(&r.message, 12.0)));
+        row = row.child(view().flex_1().px(px(8.0)).overflow_hidden().child(painted_colored(&r.message, 12.0, hl, selected, &format!("hit-{n}"))));
     }
     row
 }
@@ -139,7 +141,7 @@ pub(crate) fn column_header(cols: Cols, merged: bool) -> View {
 
 /// The Parsed View: every row of the space shown, read a block at a time.
 pub fn grid(w: Ws) -> impl IntoElement {
-    let Ws { file, selected, cols, list, .. } = w;
+    let Ws { file, selected, cols, list, search, .. } = w;
     let line_count = move || w.line_count();
     let cache = Arc::new(Mutex::new(Cache::default()));
     virtual_list(line_count, move |at| {
@@ -150,8 +152,9 @@ pub fn grid(w: Ws) -> impl IntoElement {
             let sel = selected.get() == Some(n);
             let c = cols.get();
             let m = sp.space.is_merged();
+            let hl = search.found.with(|f| f.compiled.clone());
             with_row(&cache, &sp, n, |cache, i| match cache.rows.get(i) {
-                Some(r) => parsed_row(n, r, sel, c, m),
+                Some(r) => parsed_row(n, r, sel, c, m, hl.as_deref()),
                 None => view().h(px(ROW_H)),
             })
         }))
@@ -162,9 +165,9 @@ pub fn grid(w: Ws) -> impl IntoElement {
     .test_id("grid")
 }
 
-/// The overview ruler: where the errors and warnings are in the whole file.
+/// The overview ruler: where the errors and warnings are in the whole file, and the Matches of Search.
 pub fn ruler(w: Ws) -> impl IntoElement {
-    let Ws { stats, .. } = w;
+    let Ws { stats, search, .. } = w;
     dynamic(move || {
         let mut r = view().w(px(14.0)).h_full().flex_none().relative().bg(rgb(pal::RULER)).border_l(px(1.0)).border_color(rgb(pal::LINE_SOFT)).test_id("ruler");
         if let Some(s) = stats.get() {
@@ -177,6 +180,12 @@ pub fn ruler(w: Ws) -> impl IntoElement {
                     r = r.child(view().absolute().left(px(6.0)).w(px(5.0)).h(px(2.0)).top(top).rounded(px(1.0)).bg(rgb(pal::WARN)));
                 }
             }
+        }
+        // The Matches, over the errors: a short amber tick at the left edge.
+        let marks = search.found.with(|m| m.marks.clone());
+        let n = marks.len().max(1) as f32;
+        for (i, _) in marks.iter().enumerate().filter(|(_, on)| **on) {
+            r = r.child(view().absolute().left(px(1.0)).w(px(6.0)).h(px(3.0)).top(relative(i as f32 / n)).rounded(px(1.0)).bg(rgb(0xD08A12)).test_id("ruler-match"));
         }
         r
     })

@@ -178,6 +178,8 @@ pub struct Ws {
     pub sb: crate::left_dock::Sidebar,
     /// The picker's Name fields (a new Log Space's, each file's).
     pub pk_names: crate::picker_ui::PkNames,
+    /// Search: its Matches (for the view, the ruler and the Focus Pane) and its error.
+    pub search: crate::search::Search,
 }
 
 impl Ws {
@@ -220,6 +222,7 @@ impl Ws {
             page: signal(None),
             sb: crate::left_dock::Sidebar::new(),
             pk_names: crate::picker_ui::PkNames::new(),
+            search: crate::search::Search::new(),
         }
     }
 

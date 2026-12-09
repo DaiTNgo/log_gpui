@@ -1,0 +1,453 @@
+//! Search: what the view bar's field holds, the Matches it finds among every
+//! row of the Log Space shown, moving between them, and how a matched stretch
+//! of text is painted.
+//!
+//! Off, the field holds a Search Expression (`log_core::search_expr`: `&&`,
+//! `||`, parentheses, quoted phrases), each Phrase in a color of its own
+//! (`log_core::search_color`). With the Regex switch on, the whole field is
+//! one regex, case-insensitive, in one color (ADR-0019). Search never hides
+//! a row: the Parsed View paints the matched text and the ruler marks the
+//! rows; the Matches are kept as a `RowSet` for the Focus Pane.
+//!
+//! While the field holds no valid Search, the Matches of the last valid one
+//! stay and the field says why. A new Search is looked for 100 ms after the
+//! last keystroke, on worker threads, and a scan made stale by newer text
+//! stops between blocks of rows (ADR-0014).
+
+use crate::file::{DEFAULT_COLOR, spans_of};
+use crate::kit::*;
+use crate::space::Space;
+use crate::state::*;
+use log_core::palette::Tone;
+use log_core::row_set::RowSet;
+use log_core::search_color::{CURRENT_MATCH_OPACITY, MATCH_OPACITY, phrase_hues, phrase_rgb};
+use log_core::search_expr::{self, Matcher};
+use nsh_core::prelude::*;
+use regex::{Regex, RegexBuilder};
+use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+/// Stretches of the view the ruler marks Matches in.
+pub const MATCH_BUCKETS: usize = 144;
+/// How long typing must pause before the Matches are looked for.
+const PAUSE: Duration = Duration::from_millis(100);
+/// Rows scanned between two looks at whether the scan is still wanted.
+const SCAN_BLOCK: usize = 65_536;
+/// The newest Search typed: a scan of an older one gives up.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+enum Engine {
+    Expr(Matcher),
+    Regex(Regex),
+}
+
+/// A Search ready to run on lines: a Search Expression or one regex, and the
+/// color of each of its Phrases (one color for a regex).
+pub struct Compiled {
+    engine: Engine,
+    pub colors: Vec<u32>,
+}
+
+/// Why the field holds no valid Search, and where in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bad {
+    pub message: String,
+    pub span: Range<usize>,
+}
+
+impl Compiled {
+    /// `Ok(None)` for an empty field.
+    pub fn compile(text: &str, regex: bool) -> Result<Option<Compiled>, Bad> {
+        if text.trim().is_empty() {
+            return Ok(None);
+        }
+        if regex {
+            let re = RegexBuilder::new(text)
+                .case_insensitive(true)
+                .size_limit(1 << 20)
+                .dfa_size_limit(4 << 20)
+                .build()
+                .map_err(|e| Bad { message: format!("Not a valid regex: {}", regex_reason(&e)), span: 0..text.len() })?;
+            let colors = vec![phrase_rgb(phrase_hues(&[text])[0], Tone::Light)];
+            return Ok(Some(Compiled { engine: Engine::Regex(re), colors }));
+        }
+        match search_expr::parse(text) {
+            Ok(None) => Ok(None),
+            Ok(Some(expr)) => {
+                let m = Matcher::compile(&expr);
+                let colors = phrase_hues(&m.phrase_keys()).into_iter().map(|h| phrase_rgb(h, Tone::Light)).collect();
+                Ok(Some(Compiled { engine: Engine::Expr(m), colors }))
+            }
+            Err(e) => {
+                let msg = e.message();
+                let mut c = msg.chars();
+                let msg = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
+                Err(Bad { message: msg, span: e.span() })
+            }
+        }
+    }
+
+    pub fn is_match(&self, line: &str) -> bool {
+        match &self.engine {
+            Engine::Expr(m) => m.is_match(line),
+            Engine::Regex(r) => r.is_match(line),
+        }
+    }
+
+    /// The matched stretches of `s`, sorted and apart, each with the index of its color.
+    pub fn ranges(&self, s: &str) -> Vec<(usize, usize, usize)> {
+        match &self.engine {
+            Engine::Expr(m) => m.find_phrase_ranges(s).into_iter().map(|r| (r.start, r.end, r.phrase)).collect(),
+            Engine::Regex(r) => r.find_iter(s).filter(|m| !m.is_empty()).map(|m| (m.start(), m.end(), 0)).collect(),
+        }
+    }
+
+    fn color(&self, i: usize) -> u32 {
+        self.colors.get(i).or(self.colors.first()).copied().unwrap_or(0xFFE27A)
+    }
+}
+
+/// The regex crate's error, last line only ("unclosed group").
+fn regex_reason(e: &regex::Error) -> String {
+    let s = e.to_string();
+    let last = s.lines().filter(|l| !l.trim().is_empty()).last().unwrap_or(&s).trim().to_string();
+    last.strip_prefix("error: ").unwrap_or(&last).to_string()
+}
+
+/// The Matches in use: the Search that found them (it also paints), the
+/// matching rows ascending, and which stretches of the ruler hold one.
+#[derive(Clone, Default)]
+pub struct Matches {
+    pub space: u64,
+    pub compiled: Option<Arc<Compiled>>,
+    pub rows: Arc<RowSet>,
+    pub marks: Arc<Vec<bool>>,
+}
+
+impl PartialEq for Matches {
+    fn eq(&self, o: &Self) -> bool {
+        let same_c = match (&self.compiled, &o.compiled) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        self.space == o.space && same_c && Arc::ptr_eq(&self.rows, &o.rows) && Arc::ptr_eq(&self.marks, &o.marks)
+    }
+}
+
+/// Search's signals (one field of `Ws`).
+#[derive(Clone, Copy)]
+pub struct Search {
+    /// The Matches in use. The Focus Pane lists `found.rows`.
+    pub found: Signal<Matches>,
+    /// Why the field's text is no valid Search (the Matches above stay).
+    pub error: Signal<Option<Bad>>,
+    /// A scan for the typed Search is running or waiting for the pause.
+    pub pending: Signal<bool>,
+    /// The field has the keyboard focus: ↑↓ and ⇧Enter move between the Matches.
+    pub focused: Signal<bool>,
+}
+
+impl Search {
+    pub fn new() -> Self {
+        Search { found: signal(Matches::default()), error: signal(None), pending: signal(false), focused: signal(false) }
+    }
+}
+
+/// Every row of `space` the Search matches, or `None` once a newer Search
+/// was typed (looked at between blocks of rows). Runs off the UI thread.
+pub fn scan(space: &Space, c: &Compiled, generation: u64) -> Option<RowSet> {
+    let n = space.len();
+    let mut out = RowSet::new();
+    let mut from = 0;
+    while from < n {
+        if GENERATION.load(Ordering::Relaxed) != generation {
+            return None;
+        }
+        let to = (from + SCAN_BLOCK).min(n);
+        out.extend(log_core::par::filter_range(from..to, |i| space.line_text(i).is_some_and(|t| c.is_match(&t))));
+        from = to;
+    }
+    out.optimize();
+    Some(out)
+}
+
+/// Which of `buckets` even stretches of `len` rows hold a row of `rows`.
+pub fn marks(rows: &RowSet, len: usize, buckets: usize) -> Vec<bool> {
+    (0..buckets)
+        .map(|b| {
+            let (a, z) = (b * len / buckets, ((b + 1) * len / buckets).max(b * len / buckets + 1));
+            rows.partition_point(z) > rows.partition_point(a)
+        })
+        .collect()
+}
+
+/// Looks for the Matches again whenever the field, the Regex switch or the
+/// Log Space shown changes. Installed once, by the root component.
+pub fn install(w: Ws) {
+    let Ws { query, regex, file, root, search, .. } = w;
+    let Search { found, error, pending, focused } = search;
+    // ↑↓ and ⇧Enter while the field has the focus (a native input keeps its
+    // keys from the views around it, so they are bindings that let the key
+    // go on elsewhere); Enter is the field's submit.
+    let keys = KeyOptions { when: nsh_core::keymap::When::Always, pass_through: true, ..KeyOptions::default() };
+    for (stroke, forward) in [("down", true), ("up", false), ("shift+enter", false)] {
+        // ⇧Enter is kept from the field, which would submit it too.
+        let keys = KeyOptions { pass_through: stroke != "shift+enter", ..keys };
+        on_key_with(stroke, keys, move |_| {
+            if focused.get() {
+                step(w, forward);
+            }
+        });
+    }
+    effect(move || {
+        let text = query.get();
+        let rx = regex.get();
+        let sp = file.get();
+        let compiled = Compiled::compile(&text, rx);
+        // Wrong text leaves the last valid Search, and its scan, as they are.
+        let generation = if compiled.is_err() { 0 } else { GENERATION.fetch_add(1, Ordering::Relaxed) + 1 };
+        untracked(|| match compiled {
+            // The Matches of the last valid Search stay.
+            Err(bad) => error.set(Some(bad)),
+            Ok(None) => {
+                error.set(None);
+                pending.set(false);
+                found.set(Matches { space: sp.as_ref().map_or(0, |s| s.id), ..Matches::default() });
+            }
+            Ok(Some(c)) => {
+                error.set(None);
+                let c = Arc::new(c);
+                let Some(sp) = sp else {
+                    found.set(Matches { compiled: Some(c), ..Matches::default() });
+                    return;
+                };
+                // The typed Search paints at once; its rows follow the scan.
+                let mut m = found.get();
+                if m.space != sp.id {
+                    m = Matches { space: sp.id, ..Matches::default() };
+                }
+                m.compiled = Some(c.clone());
+                found.set(m);
+                pending.set(true);
+                root.run(|| {
+                    set_timeout(PAUSE, move || {
+                        if GENERATION.load(Ordering::Relaxed) != generation {
+                            return;
+                        }
+                        spawn(async move {
+                            let space = sp.space.clone();
+                            let c2 = c.clone();
+                            let Ok(Some((rows, marks))) = blocking(move || {
+                                let rows = scan(&space, &c2, generation)?;
+                                let marks = marks(&rows, space.len(), MATCH_BUCKETS);
+                                Some((rows, marks))
+                            })
+                            .await
+                            else {
+                                return;
+                            };
+                            if GENERATION.load(Ordering::Relaxed) != generation {
+                                return;
+                            }
+                            found.set(Matches { space: sp.id, compiled: Some(c), rows: Arc::new(rows), marks: Arc::new(marks) });
+                            pending.set(false);
+                        });
+                    });
+                });
+            }
+        });
+    });
+}
+
+/// Selects the next (or previous) Match after the selected row, wrapping
+/// around, and scrolls to it.
+pub fn step(w: Ws, forward: bool) {
+    let m = w.search.found.get();
+    let len = m.rows.len();
+    if len == 0 {
+        return;
+    }
+    let i = match w.selected.get() {
+        Some(s) if forward => {
+            let p = m.rows.partition_point(s + 1);
+            if p >= len { 0 } else { p }
+        }
+        Some(s) => {
+            let p = m.rows.partition_point(s);
+            if p == 0 { len - 1 } else { p - 1 }
+        }
+        None if forward => 0,
+        None => len - 1,
+    };
+    if let Some(row) = m.rows.get(i) {
+        w.show_line(row);
+    }
+}
+
+/// Where the selection is among the Matches: "2 of 5", "5 matches" while the
+/// selected row is none of them, "No matches"; `None` with no Search.
+pub fn position(w: Ws) -> Option<String> {
+    let Ws { search, selected, query, .. } = w;
+    if query.with(|q| q.trim().is_empty()) {
+        return None;
+    }
+    search.found.with(|m| {
+        m.compiled.as_ref()?;
+        if search.pending.get() && m.rows.is_empty() {
+            return Some("Searching…".to_string());
+        }
+        let len = m.rows.len();
+        Some(match selected.get().and_then(|s| m.rows.binary_search(&s).ok()) {
+            _ if len == 0 => "No matches".to_string(),
+            Some(i) => format!("{} of {}", spaced(i + 1), spaced(len)),
+            None if len == 1 => "1 match".to_string(),
+            None => format!("{} matches", spaced(len)),
+        })
+    })
+}
+
+/// `color` at `alpha` over the white of the view.
+fn tint(color: u32, alpha: f32) -> u32 {
+    let mix = |shift: u32| {
+        let c = ((color >> shift) & 0xFF) as f32;
+        ((c * alpha + 255.0 * (1.0 - alpha)).round() as u32) << shift
+    };
+    mix(16) | mix(8) | mix(0)
+}
+
+/// The color behind a Match: stronger on the selected row.
+pub fn hit_bg(color: u32, current: bool) -> u32 {
+    tint(color, if current { CURRENT_MATCH_OPACITY } else { MATCH_OPACITY })
+}
+
+/// A cell's text in `color` with its Matches painted behind; `id` names
+/// the painted stretches (`<id>-0`, `<id>-1`, ...) for tests.
+pub fn painted(s: &str, color: u32, hl: Option<&Compiled>, current: bool, id: &str) -> Text {
+    painted_spans(s, &[], color, hl, current, id)
+}
+
+/// The message with Syntax Color and its Matches painted behind.
+pub fn painted_colored(s: &str, size: f32, hl: Option<&Compiled>, current: bool, id: &str) -> Text {
+    let syn: Vec<(usize, usize, u32)> = spans_of(s).into_iter().map(|sp| (sp.start, sp.end, sp.color)).collect();
+    painted_spans(s, &syn, DEFAULT_COLOR, hl, current, id).text_size(px(size))
+}
+
+fn painted_spans(s: &str, syn: &[(usize, usize, u32)], color: u32, hl: Option<&Compiled>, current: bool, id: &str) -> Text {
+    let hits = hl.map(|c| c.ranges(s)).unwrap_or_default();
+    let mut cuts: Vec<usize> = vec![0, s.len()];
+    cuts.extend(syn.iter().flat_map(|&(a, b, _)| [a, b]));
+    cuts.extend(hits.iter().flat_map(|&(a, b, _)| [a, b]));
+    cuts.sort_unstable();
+    cuts.dedup();
+    let mut out = mono("").text_color(rgb(color));
+    let mut k = 0usize;
+    for w in cuts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if a >= b || !s.is_char_boundary(a) || !s.is_char_boundary(b) {
+            continue;
+        }
+        let fg = syn.iter().find(|&&(x, y, _)| x <= a && b <= y).map(|t| t.2);
+        let hit = hits.iter().find(|&&(x, y, _)| x <= a && b <= y).map(|t| t.2);
+        let piece = SharedString::from(s[a..b].to_string());
+        out = match (fg, hit) {
+            (None, None) => out.child(piece),
+            (fg, hit) => {
+                let mut t = text(piece);
+                if let Some(c) = fg {
+                    t = t.text_color(rgb(c));
+                }
+                if let Some(h) = hit.and_then(|h| hl.map(|c| c.color(h))) {
+                    t = t.bg(rgb(hit_bg(h, current))).rounded(px(2.0)).test_id(&format!("{id}-{k}"));
+                    k += 1;
+                }
+                out.child(t)
+            }
+        };
+    }
+    out
+}
+
+/// The field's text as stretches: each Phrase on its color, the operators
+/// grey, and the wrong part with a red wavy underline. The text itself is
+/// transparent: the input draws it on top.
+pub fn field_segments(text: &str, regex: bool, bad: Option<&Bad>) -> Vec<(Range<usize>, Option<u32>, bool)> {
+    let mut cuts = vec![0, text.len()];
+    let mut colored: Vec<(Range<usize>, u32)> = Vec::new();
+    if bad.is_none() {
+        if let Ok(Some(c)) = Compiled::compile(text, regex) {
+            if regex {
+                colored.push((0..text.len(), c.color(0)));
+            } else {
+                let keys: Vec<String> = search_expr::phrase_spans(text).into_iter().map(|(_, k)| k).collect();
+                let mut distinct: Vec<&str> = Vec::new();
+                for k in &keys {
+                    if !distinct.contains(&k.as_str()) {
+                        distinct.push(k);
+                    }
+                }
+                for (r, k) in search_expr::phrase_spans(text) {
+                    let i = distinct.iter().position(|d| *d == k).unwrap_or(0);
+                    colored.push((r, c.color(i)));
+                }
+            }
+        }
+    }
+    let wrong = bad.map(|b| if b.span.is_empty() || b.span.end > text.len() { 0..text.len() } else { b.span.clone() });
+    cuts.extend(colored.iter().flat_map(|(r, _)| [r.start, r.end]));
+    if let Some(r) = &wrong {
+        cuts.extend([r.start, r.end]);
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+    cuts.windows(2)
+        .filter(|w| w[0] < w[1])
+        .map(|w| {
+            let r = w[0]..w[1];
+            let bg = colored.iter().find(|(c, _)| c.start <= r.start && r.end <= c.end).map(|(_, col)| tint(*col, MATCH_OPACITY));
+            let ud = wrong.as_ref().is_some_and(|x| x.start <= r.start && r.end <= x.end);
+            (r, bg, ud)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compiles_expressions_and_regexes() {
+        let c = Compiled::compile("payment && (timeout || refused)", false).unwrap().unwrap();
+        assert!(c.is_match("PAYMENT timeout"));
+        assert!(!c.is_match("payment ok"));
+        assert_eq!(c.colors.len(), 3, "one color per Phrase");
+        assert!(Compiled::compile("  ", false).unwrap().is_none());
+        let bad = Compiled::compile("payment &&", false).err().unwrap();
+        assert_eq!(bad.message, "Missing term");
+
+        let r = Compiled::compile(r"5\d\d|REFUSED", true).unwrap().unwrap();
+        assert!(r.is_match("code 503") && r.is_match("refused"));
+        assert_eq!(r.ranges("a 503 b"), vec![(2, 5, 0)]);
+        let bad = Compiled::compile("time(out", true).err().unwrap();
+        assert_eq!(bad.message, "Not a valid regex: unclosed group");
+    }
+
+    #[test]
+    fn marks_the_stretches_that_hold_a_match() {
+        let mut rows = RowSet::new();
+        rows.extend([0usize, 95]);
+        let m = marks(&rows, 100, 10);
+        assert_eq!(m, vec![true, false, false, false, false, false, false, false, false, true]);
+    }
+
+    #[test]
+    fn the_wrong_part_of_the_field_is_underlined() {
+        let segs = field_segments("a || b", false, None);
+        assert!(segs.iter().filter(|s| s.1.is_some()).count() == 2 && segs.iter().all(|s| !s.2));
+        let bad = Compiled::compile("a ||", false).err().unwrap();
+        let segs = field_segments("a ||", false, Some(&bad));
+        assert!(segs.iter().any(|s| s.2) && segs.iter().all(|s| s.1.is_none()));
+    }
+}

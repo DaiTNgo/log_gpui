@@ -185,6 +185,12 @@ impl Space {
             .collect()
     }
 
+    /// Row `n`'s text as stored, not copied (what Search matches).
+    pub fn line_text(&self, n: usize) -> Option<log_core::text::Text> {
+        let (f, line) = self.at(n)?;
+        self.files[f].parsed.line(line)
+    }
+
     /// Row `n`'s text as stored, and the name of its file.
     pub fn raw(&self, n: usize) -> Option<(String, String)> {
         let (f, line) = self.at(n)?;
