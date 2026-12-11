@@ -209,6 +209,8 @@ pub struct Ws {
     pub ask: crate::space_ask::SpaceAsk,
     /// Live Log Spaces: what they show, Follow, the picker on a Device.
     pub live: crate::live::Live,
+    /// The Bottom View: where each part sits, its sizes, the Bookmarks lists.
+    pub bottom: crate::bottom::Bottom,
 }
 
 impl Ws {
@@ -263,6 +265,7 @@ impl Ws {
             term: crate::terminal::Term::new(),
             ask: crate::space_ask::SpaceAsk::new(),
             live: crate::live::Live::new(),
+            bottom: crate::bottom::Bottom::new(),
         }
     }
 

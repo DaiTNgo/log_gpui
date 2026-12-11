@@ -7,7 +7,7 @@
 //! Layout: the app's own title bar (the system's is hidden) across the top.
 //! Under it, on the left, the left dock (Log Spaces / Devices / Contents) and
 //! the center (tab bar; view bar with Search and Go to time; the Parsed View
-//! with its overview ruler; the Inspector below the view; the Focus Pane),
+//! with its overview ruler; the Bottom View under it, `bottom`),
 //! with the status bar under both. On the right, the right dock runs the full
 //! height from the title bar to the bottom, as in Zed: one panel at a time
 //! (Filter / Highlights / Columns), each with a head line of its name and
@@ -28,7 +28,10 @@
 //! time (`marks`, `bookmarks`).
 //!
 //! The Terminal (⌃`, `terminal`) runs `/` commands and `!` shell commands
-//! on a Device, and says how many lines each caused, above the Focus Pane.
+//! on a Device, and says how many lines each caused. The Bottom View
+//! (`bottom`, ⌘J) has four groups of tabs: Focus Tabs, Bookmarks, the
+//! Terminal (on a Live Log Space) and the Inspector (⌘I); any part can be
+//! split to the right, float, or open in a window of its own.
 //!
 //! Go to time (⌃G) jumps to the first line at or after a clock or `-15m`, with
 //! Undo in the status bar. Search (`search`) paints its Matches in the view,
@@ -39,7 +42,7 @@
 //! Modules: `state` holds every signal of the window in one `Copy` handle
 //! (`Ws`) and the actions on it; each part of the layout is a function of a
 //! `Ws` in its own module (`title`, `left_dock`, `tab_bar`, `view_bar`,
-//! `grid`, `inspector`, `right_dock`, `focus_pane`, `status_bar`,
+//! `grid`, `inspector`, `bottom`, `right_dock`, `focus_pane`, `status_bar`,
 //! `picker_ui`, `palette_ui`); `kit` has the palette, icons and small builders. `file`,
 //! `space` and `picker` are the non-UI parts (reading, merging, listing).
 
@@ -53,6 +56,7 @@ pub mod space;
 mod actions;
 mod filter_hl;
 mod bookmarks;
+mod bottom;
 mod focus_pane;
 mod grid;
 mod inspector;
@@ -127,6 +131,7 @@ pub fn App() -> impl IntoElement {
     marks::keys(w);
     focus_pane::install(w);
     terminal::install(w);
+    bottom::install(w);
 
     // The file from the command line opens as the first Log Space.
     if let Some(path) = open_path() {
@@ -161,9 +166,7 @@ pub fn App() -> impl IntoElement {
                             )
                             .child(grid::ruler(w)),
                     )
-                    .child(inspector::inspector_dock(w))
-                    .child(terminal::panel(w))
-                    .child(focus_pane::focus_pane(w))
+                    .child(bottom::bottom_view(w))
         };
         let center = view()
             .flex_1()
@@ -203,6 +206,13 @@ pub fn App() -> impl IntoElement {
                         None => untracked(|| view().flex_none().flex_row().child(right_dock::right_dock(w))),
                     })),
             )
+            // Parts of the Bottom View floating, its drop places while a ⋮⋮ is held, and the parts in windows of their own.
+            .child(bottom::floating(w, marks::FpTab::Focus))
+            .child(bottom::floating(w, marks::FpTab::Bookmarks))
+            .child(bottom::floating(w, marks::FpTab::Terminal))
+            .child(bottom::floating(w, marks::FpTab::Inspector))
+            .child(bottom::drop_hint(w))
+            .child(bottom::windows(w))
             .child(picker_ui::picker_overlay(w))
             .child(palette_ui::palette_overlay(w))
             .child(space_ask::overlay(w))

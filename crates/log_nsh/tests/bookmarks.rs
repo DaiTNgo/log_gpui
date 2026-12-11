@@ -50,8 +50,8 @@ fn selects_lines_bookmarks_them_and_undoes() {
     settle(&mut app, 1500);
     assert!(has(&app, "12 lines"), "{:?}", texts(&app));
 
-    // The Bookmarks tab, empty: a hint.
-    app.press("id:fp-bookmarks").unwrap();
+    // The Bookmarks tab (⇧⌘B opens the Bottom View on it), empty: a hint.
+    app.press_key("mod+shift+b").unwrap();
     settle(&mut app, 200);
     assert!(shows(&app, "bm-empty"), "empty hint: {:?}", texts(&app));
 
@@ -102,7 +102,12 @@ fn selects_lines_bookmarks_them_and_undoes() {
     app.press("id:bm-1-line-3").unwrap();
     settle(&mut app, 200);
     assert!(has(&app, "3 of 12"), "jump: {:?}", texts(&app));
-    assert!(has(&app, "line 3"), "Inspector: {:?}", texts(&app));
+    // The Inspector's tab (⌘I) says the line; ⇧⌘B goes back to Bookmarks.
+    app.press_key("mod+i").unwrap();
+    settle(&mut app, 150);
+    assert!(texts(&app).iter().any(|t| t.ends_with(" · line 3")), "Inspector: {:?}", texts(&app));
+    app.press_key("mod+shift+b").unwrap();
+    settle(&mut app, 150);
 
     // A click on a line's text changes the Inspector's line only: line 10 stays selected for B.
     app.press("id:gutter-10").unwrap();

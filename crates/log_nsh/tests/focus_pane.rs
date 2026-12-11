@@ -86,8 +86,8 @@ fn lists_search_and_filter_finds_and_bookmarks() {
     settle(&mut app, 1500);
     assert!(has(&app, "8 lines"), "{:?}", texts(&app));
 
-    // The Focus Tab opens; nothing narrows it yet: a hint, no lines.
-    app.press("id:focus-tab-1").unwrap();
+    // ⌘J shows the Bottom View on the Focus Tab; nothing narrows it yet: a hint, no lines.
+    app.press_key("mod+j").unwrap();
     wait_until(&mut app, "hint", |a| has(a, "Type a Search Expression, or pick a Filter, to list lines here"));
     assert!(listed(&app).is_empty());
 
@@ -131,7 +131,7 @@ fn lists_search_and_filter_finds_and_bookmarks() {
     app.right_click("id:focus-tab-1").unwrap();
     settle(&mut app, 100);
     let menu: Vec<String> = app.menu().unwrap_or_default().into_iter().map(|e| e.label.to_string()).collect();
-    assert!(["Bookmark all lines", "Duplicate tab", "Close tab"].iter().all(|l| menu.iter().any(|m| m == l)), "menu: {menu:?}");
+    assert!(["Bookmark all lines", "Split right", "Float", "Open in new window", "Duplicate tab", "Close tab"].iter().all(|l| menu.iter().any(|m| m == l)), "menu: {menu:?}");
     app.choose_menu_item("Bookmark all lines").unwrap();
     wait_until(&mut app, "bookmarked", |a| has(a, "Bookmarked all lines"));
 
@@ -142,12 +142,12 @@ fn lists_search_and_filter_finds_and_bookmarks() {
     assert!(has(&app, ": 2–8"), "{:?}", texts(&app));
     assert_eq!(app.screen().input_text("id:bm-1-note").unwrap(), Some("payment · ERROR"));
 
-    // Back to the Focus Tab; a press on it again collapses the pane.
+    // Back to the Focus Tab; ⌘J hides the Bottom View and shows it again on the same tab.
     app.press("id:focus-tab-1").unwrap();
     wait_until(&mut app, "Focus again", |a| shows(a, "fp-find") && !shows(a, "bm-card-1"));
-    app.press("id:focus-tab-1").unwrap();
-    wait_until(&mut app, "collapsed", |a| !shows(a, "fp-find") && !shows(a, "bookmarks"));
-    app.press("id:focus-tab-1").unwrap();
+    app.press_key("mod+j").unwrap();
+    wait_until(&mut app, "hidden", |a| !shows(a, "fp-find") && !shows(a, "bookmarks"));
+    app.press_key("mod+j").unwrap();
     wait_until(&mut app, "open", |a| shows(a, "fp-find"));
 
     // The gutter in the pane: select line 2, B: the Bookmark gets the tab's note.
@@ -164,8 +164,8 @@ fn lists_search_and_filter_finds_and_bookmarks() {
     assert_eq!(app.screen().input_text("id:bm-2-note").unwrap(), Some("payment · ERROR"));
     assert!(has(&app, ": 2–4"), "{:?}", texts(&app));
 
-    // + (⌘⇧F): a new Focus Tab with its own, empty, Search; the Filter stays.
-    app.press("id:new-focus-tab").unwrap();
+    // ⌘⇧F (+ while the group is open): a new Focus Tab with its own, empty, Search; the Filter stays.
+    app.press_key("mod+shift+f").unwrap();
     wait_until(&mut app, "tab 2", |a| shows(a, "focus-tab-2") && listed(a) == vec![2, 3, 4, 6, 8]);
     assert_eq!(app.screen().input_text("id:search").unwrap(), Some(""));
     // Tab 1 again: its Search comes back.

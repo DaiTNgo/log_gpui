@@ -447,8 +447,8 @@ pub fn install(w: Ws) {
         key: "ctrl+`",
         keymap: None,
         log_only: true,
-        on: Some(|w| w.term.open.get()),
-        run: |w| if w.term.open.get() { w.term.open.set(false) } else { show(w); focus(w) },
+        on: Some(|w| crate::bottom::in_sight(w, crate::marks::FpTab::Terminal)),
+        run: |w| crate::bottom::open_on(w, crate::marks::FpTab::Terminal),
     });
     reload(w);
     effect(move || {
@@ -472,7 +472,7 @@ pub fn show(w: Ws) {
     }
 }
 
-fn focus(w: Ws) {
+pub(crate) fn focus(w: Ws) {
     let f = w.term.field;
     set_timeout(Duration::from_millis(30), move || f.focus());
 }
@@ -806,10 +806,11 @@ fn bookmark(w: Ws, note: &str) {
     }
     let n = c.rows.len();
     let note = if note.is_empty() { c.what.clone() } else { note.to_string() };
+    let list = w.bottom.list.get_untracked();
     w.change_kept("Bookmarked", |k| {
         let id = k.next_id;
         k.next_id += 1;
-        k.bookmarks.push(crate::marks::Bookmark { id, space: c.space, rows: c.rows.clone(), note });
+        k.bookmarks.push(crate::marks::Bookmark { id, space: c.space, rows: c.rows.clone(), note, list });
         k.last = Some(id);
     });
     say(w, Kind::Note, format!("▸ Bookmarked {n} line{}", if n == 1 { "" } else { "s" }));
@@ -913,106 +914,83 @@ fn slash_list(w: Ws, v: Vec<TermCmd>) -> View {
         )
 }
 
-/// The Terminal panel of a log tab, while it is open.
-pub fn panel(w: Ws) -> impl IntoElement {
+/// The Terminal's lines and its field. It sits where `panels` puts it (a tab
+/// of the Bottom View by default); as a tab it has no head of its own.
+pub fn body(w: Ws) -> View {
     let t = w.term;
-    when(move || t.open.get(), move || {
-        let head = view()
-            .h(px(32.0))
-            .flex_none()
-            .flex_row()
-            .items_center()
-            .gap(px(6.0))
-            .pl(px(4.0))
-            .pr(px(6.0))
-            .bg(rgb(pal::CHROME))
-            .border_b(px(1.0))
-            .border_color(rgb(pal::LINE))
-            // Moving the Terminal (drag, beside the Focus Pane, floating) is not built yet: the grip does nothing.
-            .child(view().w(px(16.0)).h(px(24.0)).items_center().justify_center().label("Move the Terminal (not yet)").test_id("term-grip").child(icon(ic::GRIP, 13.0).text_color(rgb(pal::GHOST))))
-            .child(icon(TERM_ICON, 13.0).text_color(rgb(pal::MUTED)))
-            .child(ui("Terminal").text_color(rgb(pal::FG)).font_weight(FontWeight(500)))
-            .child(mono(move || SharedString::from(server(w).map_or("no Device".to_string(), |d| format!("! on {}", d.name)))).text_size(px(11.5)).text_color(rgb(pal::FAINT)).test_id("term-server"))
-            .child(spacer())
-            .child(ui(move || SharedString::from(format!("Lines it causes in {} show in the view above", w.space_name()))).text_size(px(11.5)).text_color(rgb(pal::MUTED)).mr(px(8.0)))
-            .child(icon_btn(ic::DOCK, "Move the Terminal (not yet)", "term-layout", || false, || {}))
-            .child(icon_btn(ic::CLOSE, "Close Terminal  ⌃`", "term-close", || false, move || t.open.set(false)));
-        let body = scroll().flex_1().min_h(px(0.0)).bg(rgb(0xFCFCFD)).element_ref(&t.scroller).child(dynamic(move || {
-            let mut v = view().px(px(14.0)).pt(px(8.0)).pb(px(4.0)).test_id("term-lines");
-            for l in t.lines.get().iter() {
-                v = v.child(line_view(l));
-            }
-            v
-        }));
-        let field = view()
-            .flex_none()
-            .relative()
-            .border_t(px(1.0))
-            .border_color(rgb(pal::CELL_LINE))
-            .bg(rgb(pal::BG))
-            .child(
-                view()
-                    .h(px(34.0))
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
-                    .pl(px(14.0))
-                    .pr(px(10.0))
-                    .child(mono("›").font_weight(FontWeight(700)).text_color(move || rgb(if t.q.with(|q| q.starts_with('!')) { SHELL } else { PROMPT })))
-                    .child(
-                        input()
-                            .flex_1()
-                            .font_family(MONO)
-                            .text_size(px(12.5))
-                            .placeholder("Type / for a command, or ! to run a shell command")
-                            .label("Terminal")
-                            .value(t.q)
-                            .on_change(move |s: &str| {
-                                t.q.set(s.to_string());
-                                t.sel.set(0);
-                            })
-                            .submit_behavior(nsh_core::SubmitBehavior::Submit)
-                            .on_submit(move |_: &str| submit(w))
-                            .on_focus(move || t.focused.set(true))
-                            .on_blur(move || t.focused.set(false))
-                            .element_ref(&t.field)
-                            .test_id("term-input"),
-                    )
-                    .child(
-                        ui(move || {
-                            let q = t.q.get();
-                            SharedString::from(if t.busy.get() {
-                                "running…".to_string()
-                            } else if q.starts_with('!') {
-                                format!("shell on {} · Enter", server(w).map_or("no Device".to_string(), |d| d.name))
-                            } else if q.starts_with('/') {
-                                "Tab to complete".to_string()
-                            } else {
-                                "/ commands  ·  ! shell  ·  ↑ history".to_string()
-                            })
-                        })
-                        .text_size(px(11.0))
-                        .text_color(rgb(pal::FAINT)),
-                    ),
-            )
-            .child(dynamic(move || match listed(w) {
-                Some(v) => slash_list(w, v),
-                None => view(),
-            }));
-        // ↑↓ and Tab, only while the field has the focus (a key has one
-        // binding at a time: Search's ↑↓ come back on blur); Enter is the field's submit.
-        let keys = when(move || t.focused.get(), move || {
-            let keys = KeyOptions { when: When::Always, ..KeyOptions::default() };
-            on_key_with("down", keys, move |_| arrow(w, true));
-            on_key_with("up", keys, move |_| arrow(w, false));
-            on_key_with("tab", keys, move |_| complete(w));
+    let body = scroll().flex_1().min_h(px(0.0)).bg(rgb(0xFCFCFD)).element_ref(&t.scroller).child(dynamic(move || {
+        let mut v = view().px(px(14.0)).pt(px(8.0)).pb(px(4.0)).test_id("term-lines");
+        for l in t.lines.get().iter() {
+            v = v.child(line_view(l));
+        }
+        v
+    }));
+    let field = view()
+        .flex_none()
+        .relative()
+        .border_t(px(1.0))
+        .border_color(rgb(pal::CELL_LINE))
+        .bg(rgb(pal::BG))
+        .child(
             view()
-        });
-        view().flex_none().h(px(240.0)).border_t(px(1.0)).border_color(rgb(pal::LINE)).bg(rgb(pal::BG)).test_id("terminal").child(keys).child(head).child(body).child(field)
-    })
+                .h(px(34.0))
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .pl(px(14.0))
+                .pr(px(10.0))
+                .child(mono("›").font_weight(FontWeight(700)).text_color(move || rgb(if t.q.with(|q| q.starts_with('!')) { SHELL } else { PROMPT })))
+                .child(
+                    input()
+                        .flex_1()
+                        .font_family(MONO)
+                        .text_size(px(12.5))
+                        .placeholder("Type / for a command, or ! to run a shell command")
+                        .label("Terminal")
+                        .value(t.q)
+                        .on_change(move |s: &str| {
+                            t.q.set(s.to_string());
+                            t.sel.set(0);
+                        })
+                        .submit_behavior(nsh_core::SubmitBehavior::Submit)
+                        .on_submit(move |_: &str| submit(w))
+                        .on_focus(move || t.focused.set(true))
+                        .on_blur(move || t.focused.set(false))
+                        .element_ref(&t.field)
+                        .test_id("term-input"),
+                )
+                .child(
+                    ui(move || {
+                        let q = t.q.get();
+                        SharedString::from(if t.busy.get() {
+                            "running…".to_string()
+                        } else if q.starts_with('!') {
+                            format!("shell on {} · Enter", server(w).map_or("no Device".to_string(), |d| d.name))
+                        } else if q.starts_with('/') {
+                            "Tab to complete".to_string()
+                        } else {
+                            "/ commands  ·  ! shell  ·  ↑ history".to_string()
+                        })
+                    })
+                    .text_size(px(11.0))
+                    .text_color(rgb(pal::FAINT)),
+                ),
+        )
+        .child(dynamic(move || match listed(w) {
+            Some(v) => slash_list(w, v),
+            None => view(),
+        }));
+    // ↑↓ and Tab, only while the field has the focus (a key has one
+    // binding at a time: Search's ↑↓ come back on blur); Enter is the field's submit.
+    let keys = when(move || t.focused.get(), move || {
+        let keys = KeyOptions { when: When::Always, ..KeyOptions::default() };
+        on_key_with("down", keys, move |_| arrow(w, true));
+        on_key_with("up", keys, move |_| arrow(w, false));
+        on_key_with("tab", keys, move |_| complete(w));
+        view()
+    });
+    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG)).test_id("terminal").child(keys).child(body).child(field)
 }
-
-const TERM_ICON: &str = "M3 4.5l3 3.5-3 3.5 M8 11.5h5";
 
 // ----- Settings › Terminal commands -----------------------------------------------
 
