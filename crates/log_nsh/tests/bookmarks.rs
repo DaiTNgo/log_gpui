@@ -164,11 +164,11 @@ fn selects_lines_bookmarks_them_and_undoes() {
     settle(&mut app, 100);
     assert!(!shows(&app, "target-strip"), "Esc ends it");
 
-    // A right click on a line offers Bookmark and adding to each Bookmark.
+    // A right click on a line offers Bookmark, and adding to each Bookmark in a submenu.
     app.right_click("id:gutter-12").unwrap();
     settle(&mut app, 100);
     let menu: Vec<String> = app.menu().unwrap_or_default().into_iter().map(|e| e.label.to_string()).collect();
-    assert!(menu.iter().any(|l| l == "Bookmark  B") && menu.iter().any(|l| l.starts_with("Add to bookmark 1")), "menu: {menu:?}");
+    assert!(menu.iter().any(|l| l == "Bookmark  B") && menu.iter().any(|l| l.starts_with("Add to Bookmark > Bookmark 1")), "menu: {menu:?}");
     app.choose_menu_item("Bookmark  B").unwrap();
     settle(&mut app, 200);
     assert!(shows(&app, "bm-card-3") && has(&app, ": 12"), "{:?}", texts(&app));

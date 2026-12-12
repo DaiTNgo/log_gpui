@@ -3,7 +3,7 @@
 //! Line Index, so no row text is kept: the rows on screen are read again. No
 //! nsh in here.
 
-use crate::file::{GoTo, ParsedRow, Stats, clock, clock_ms, level_color, level_marker};
+use crate::file::{GoTo, ParsedRow, Stats, clock, clock_ms};
 use log_core::filter_index::{ViewIndex, ViewIndexRead};
 use log_core::space_view::{ParsedFile, build_space_view};
 use log_core::view_data::{BoundRows, ViewData};
@@ -302,16 +302,7 @@ impl Space {
                 let Some((f, line)) = self.at(n) else { return ParsedRow::default() };
                 let file = &self.files[f];
                 match file.parsed.entry(line) {
-                    Some(e) => ParsedRow {
-                        time: e.time_str().to_string(),
-                        level: e.level_text().to_string(),
-                        level_color: level_color(e.level),
-                        marker: level_marker(e.level),
-                        tag: e.tag().to_string(),
-                        message: e.payload().to_string(),
-                        source: file.name.clone(),
-                        fields: e.fields().map(|(k, v)| (k.as_str(), v.to_string())).collect(),
-                    },
+                    Some(e) => ParsedRow::of(&e, file.name.clone()),
                     None => ParsedRow { source: file.name.clone(), ..ParsedRow::default() },
                 }
             })

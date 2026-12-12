@@ -221,11 +221,11 @@ _Avoid_: Raw View, table view, grid view.
 ### Marking
 
 **Marker**:
-A color the user puts by hand on text they selected within one line of one file, so it stands out when reading or in a screenshot. It never spans lines: a stretch of lines is kept as a Bookmark. Selecting text never opens anything: `M` paints it in the color used last (`M` again changes to the next color), "Mark here" in the Selection Menu paints it in a chosen color, and "Color…" there or Color Selection (⌘⇧H) opens the color bar.
+A color the user puts by hand on text they selected within one cell of one line of one file (any cell: TIMESTAMP, LEVEL, MODULE, a field, MESSAGE; or the Inspector), so it stands out when reading or in a screenshot. It sits on the characters of the stored line, so the Inspector paints the same ones. It never spans lines: a stretch of lines is kept as a Bookmark. Selecting text never opens anything: `M` paints it in the color used last (`M` again changes to the next color), "Mark here" in the Selection Menu paints it in a chosen color, and "Color…" there or Color Selection (⌘⇧H) opens the color bar.
 _Avoid_: Tag, annotation, Bookmark (that keeps whole lines).
 
 **Line Selection**:
-Whole lines selected by clicking or dragging in the Gutter of the view or the Focus Pane (Shift extends, ⌘ adds). It is apart from selecting text in cells: it is for copying lines and making Bookmarks, never for colors or Filter.
+Whole lines selected by clicking or dragging in the Gutter of the view or the Focus Pane (Shift extends, ⌘ adds). It is apart from selecting text in a cell, the only other kind of selection (text never runs from one cell or line into another): it is for copying lines (⌘C when no text is selected) and making Bookmarks, never for colors or Filter. A right click on a line outside it replaces it with that line, without Undo.
 _Avoid_: Row selection, multi-select.
 
 **Bookmark**:
@@ -241,11 +241,11 @@ The tab of the Focus Pane listing the Log Space's Bookmarks as cards, each with 
 _Avoid_: Evidence tab, bookmark panel.
 
 **Line Menu**:
-The right-click menu on a Line Selection: Copy lines, Bookmark, and adding the lines to an existing Bookmark.
+The right-click menu on a line where no text is selected under the pointer: on the Line Selection when the line is in it, else on that line alone (which becomes the Line Selection). It has Copy line / Copy N lines, Bookmark, and an "Add to Bookmark" submenu (the Bookmark used last first, with `⇧B`; absent while the Log Space has none). Never colors, Filter or Log Format….
 _Avoid_: Gutter menu, row menu.
 
 **Selection Menu**:
-The one right-click menu on text, in the Parsed View and the Focus Pane. On a selection it offers Copy, "Mark here" (`M`) and "Highlight everywhere" (`H`), each a row of colors, and "Color…"; on a cell, Show only / Hide its value and "Highlight rows where …" (not on TIMESTAMP); on a Marker or Text Highlight, changing or removing it. Lines selected in the Gutter have the Line Menu instead.
+The right-click menu on text selected in one cell, in the Parsed View, the Focus Pane or the Inspector. It offers Copy, "Mark here" (`M`), "Highlight everywhere" (`H`) and "Color…", then removing the Marker or Text Highlight the selection is on. A selection over several lines in the Inspector offers Copy only. It never filters nor makes a Highlight Rule: those are made in the right dock. A right click on a cell with nothing selected opens the Line Menu.
 _Avoid_: Cell menu, context menu.
 
 **Level Marker**:
@@ -530,7 +530,7 @@ L29. **Closing The Device Tab Disconnects**: The Devices list says only what eac
 43. **Text Stays On Disk**: The app never holds the text of every line in memory: only the lines shown and a small set around them. A Remote File's lines are on disk in its Remote Cache (L10).
 44. **Only The Open Tab Reads**: When the app opens only the chosen tab is read; every other tab is a Dormant Tab. Only the open tab reads: a tab the user leaves stops reading at once. Its Line Indexes stay in memory as a Warm Tab while they fit in the Warm Tab Budget, the tab left longest ago going Dormant first; a Dormant Tab reads its files again when chosen (a Remote File from its Remote Cache, then only what is new on the Device). Closing the last tab that shows files of a Device ends the connection to it.
 45. **Syntax Color Sits Lowest**: Text is painted, from the top, by a Marker, a Highlight Rule, a Search Match, a Text Highlight, Syntax Color or a Value Color (they color different cells), then the default color. A higher paint covers a lower one only over the characters (or cell) it covers. Turning off Search Highlight or Syntax Color changes nothing about the other, nor about which lines Match. Only the lines on screen are tokenized, and at most their first 4096 bytes.
-46. **Lines And Text Are Selected Apart**: The Gutter makes a Line Selection; a drag in cells selects text. Selecting either opens nothing. Line Selections are for copying lines and Bookmarks; selected text is for copying, Markers, Text Highlights and Filter.
+46. **Lines And Text Are Selected Apart**: The Gutter makes a Line Selection; a drag in cells selects text. Selecting either opens nothing. Line Selections are for copying lines and Bookmarks; selected text, inside one cell, is for copying, Markers and Text Highlights.
 47. **A Marker Stays In One Line**: A Marker never spans lines. Marking a stretch of several lines is done by making them a Bookmark.
 48. **One Key Per Mark**: `M` puts a Marker on the selected text in the color used last, and `M` again changes it to the next color; `H` makes a Text Highlight of it; `B` makes a Bookmark of the Line Selection, or adds it to the Target Bookmark when one is set; `⇧B` adds it to the Bookmark used last.
 49. **Bookmarks Are Undone, Not Confirmed**: Making, changing and removing a Bookmark asks nothing; the status bar offers Undo (⌘Z) for a moment.

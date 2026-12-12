@@ -19,7 +19,8 @@
 //! its note ("timeout && payment · ERROR, WARN").
 
 use crate::file::{DEFAULT_COLOR, ParsedRow, spans_of};
-use crate::grid::{COL_GUTTER, COL_LEVEL, COL_MODULE, COL_SOURCE, COL_TIME, cell};
+use crate::grid::{COL_GUTTER, COL_LEVEL, COL_MODULE, COL_SOURCE, COL_TIME, at_or, cell, cell_paint, text_cell};
+use crate::marks::CellAt;
 use crate::kit::*;
 use crate::marks::{Bookmark, FpTab};
 use crate::search::{Compiled, hit_bg};
@@ -819,14 +820,23 @@ fn gutter(w: Ws, at: usize, n: usize, marker: Option<u32>, current: bool, kept: 
         .child(mono(format!("{ln}")).flex_1().text_right().text_size(px(11.0)).text_color(move || rgb(if current || picked() { pal::ACCENT } else { pal::GHOST })))
 }
 
-/// A line of the tab: the view's columns; a stack trace line has "_" in all but MESSAGE.
+/// A line of the tab: the view's columns; a stack trace line has "_" in all
+/// but MESSAGE. Each cell's text can be selected as in the Parsed View
+/// (`grid::text_cell`), but not a "_".
 #[allow(clippy::too_many_arguments)]
 fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, cont: bool, raw: &str, cols: Cols, merged: bool, search: Option<&Compiled>, find: Option<&Compiled>, find_here: bool, row_h: f32, syntax: bool) -> View {
     let current = w.selected.get() == Some(n);
     let kept = w.marks.kept.with(|_| w.in_bookmark(n));
     let id = format!("fp-{}", n + 1);
-    let under = |s: &str, color: u32, part: &str| {
-        if cont { mono("_").text_color(rgb(pal::GHOST)) } else { painted(s, color, false, search, find, find_here, &[], &format!("{id}-{part}")).truncate() }
+    // Markers and Text Highlights, in bytes of the stored line.
+    let paint = if w.has_paint() { w.paint_of(n, raw) } else { Vec::new() };
+    let marks = |place: CellAt, s: &str| cell_paint(&paint, place.resolve(raw, s), s.len());
+    let under = |v: View, s: &str, place: CellAt, color: u32, part: &str| {
+        if cont {
+            return v.child(mono("_").text_color(rgb(pal::GHOST)));
+        }
+        let body = painted(s, color, false, search, find, find_here, &marks(place, s), &format!("{id}-{part}")).truncate();
+        text_cell(v, w, n, &format!("fp-{part}"), s, place).test_id(&format!("fp-{part}-{}", n + 1)).child(body)
     };
     let mut v = view()
         .h(px(row_h))
@@ -835,39 +845,22 @@ fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, cont: bool, raw: &str, cols: C
         .bg(rgb(if current { pal::SELECTED } else { pal::BG }))
         .hover(|s| s.bg(rgb(pal::ROW_HOVER)))
         .child(gutter(w, at, n, if cont { None } else { r.marker }, current, kept, row_h))
-        .child(cell(COL_TIME).border_r(px(1.0)).border_color(rgb(pal::LINE)).child(under(&r.time, pal::MUTED, "time")));
+        .child(under(cell(COL_TIME).border_r(px(1.0)).border_color(rgb(pal::LINE)), &r.time, at_or(r.at.time, false), pal::MUTED, "time"));
     let vc = w.set.prefs.with_untracked(|p| p.switch("valueColors"));
     if merged && cols.source {
-        v = v.child(cell(COL_SOURCE).child(under(&r.source, if vc { crate::grid::value_color(&r.source) } else { 0x7A3EB1 }, "source")));
+        v = v.child(under(cell(COL_SOURCE), &r.source, CellAt::Outside, if vc { crate::grid::value_color(&r.source) } else { 0x7A3EB1 }, "source"));
     }
     if cols.level {
-        v = v.child(cell(COL_LEVEL).child(under(&r.level, r.level_color, "level")));
+        v = v.child(under(cell(COL_LEVEL), &r.level, at_or(r.at.level, false), r.level_color, "level"));
     }
     if cols.module {
-        v = v.child(cell(COL_MODULE).child(under(&r.tag, if vc { crate::grid::value_color(&r.tag) } else { 0x1D4FB0 }, "module")));
+        v = v.child(under(cell(COL_MODULE), &r.tag, at_or(r.at.tag, false), if vc { crate::grid::value_color(&r.tag) } else { 0x1D4FB0 }, "module"));
     }
     if cols.message {
         // A stack trace line shows its whole text.
-        let msg = if cont { raw } else { r.message.as_str() };
-        // Markers and Text Highlights, in bytes of the message.
-        let marks: Vec<_> = if w.has_paint() {
-            let off = raw.rfind(msg).unwrap_or(0);
-            w.paint_of(n, raw)
-                .into_iter()
-                .filter(|(rg, _)| rg.end > off && rg.start < off + msg.len())
-                .map(|(rg, c)| (rg.start.max(off) - off..rg.end.min(off + msg.len()) - off, c))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        v = v.child(
-            view()
-                .flex_1()
-                .px(px(8.0))
-                .overflow_hidden()
-                .test_id(&format!("fp-msg-{}", n + 1))
-                .child(painted(msg, DEFAULT_COLOR, syntax, search, find, find_here, &marks, &id).text_size(px(12.0))),
-        );
+        let (msg, place) = if cont { (raw, CellAt::At(0)) } else { (r.message.as_str(), at_or(r.at.message, true)) };
+        let body = painted(msg, DEFAULT_COLOR, syntax, search, find, find_here, &marks(place, msg), &id).text_size(px(12.0));
+        v = v.child(text_cell(view().flex_1().px(px(8.0)).overflow_hidden(), w, n, "fp-msg", msg, place).test_id(&format!("fp-msg-{}", n + 1)).child(body));
     }
     v
 }
