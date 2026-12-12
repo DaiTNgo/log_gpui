@@ -2,8 +2,9 @@
 //!
 //! A [`SpaceEntry`] is a Log Space in the sidebar: its name, its kind, how
 //! each of its files is read again ([`SourceSpec`]), and what its view was
-//! ([`ViewState`]: Search Expression, Filter, Highlights, Focus Tabs,
-//! columns). Its lines are read (`loaded`) only while a tab shows it. A
+//! ([`ViewState`]: Search Expression, Filter, Focus Tabs, columns). The
+//! Highlight Rules are the Project's, shared by every Log Space
+//! ([`SpacesFile::rules`]). Its lines are read (`loaded`) only while a tab shows it. A
 //! [`TabRef`] is a tab: a Log Space, or one of its files shown alone (a File
 //! View). `Ws::spaces` holds the entries in sidebar order, `Ws::tabs` the
 //! tabs in tab order.
@@ -107,8 +108,8 @@ pub enum SpaceKind {
 }
 
 /// What a Log Space's view was when its tab was left, put back when it is
-/// shown again: Search Expression, Filter, Highlights, Focus Tabs, view
-/// mode and columns. Not the place in the view or the line selected.
+/// shown again: Search Expression, Filter, Focus Tabs, view mode and
+/// columns (not the Highlight Rules: they are the Project's). Not the place in the view or the line selected.
 /// Search, its Regex and the Focus Tabs live for the session only (spec
 /// `focus-group`): `spaces.json` does not keep them, and a closed tab
 /// forgets them ([`ViewState::forget_session`]).
@@ -125,7 +126,9 @@ pub struct ViewState {
     pub time_from: String,
     pub time_to: String,
     pub filter_columns: Vec<String>,
-    /// The Highlight Rules.
+    /// The Highlight Rules a view had before they were the Project's: read
+    /// from an older file to move them into [`SpacesFile::rules`], never written.
+    #[serde(skip_serializing)]
     pub rules: Vec<Rule>,
     /// The Focus Tabs (each with its Find) and the open one.
     #[serde(skip)]
@@ -209,7 +212,7 @@ impl ViewState {
             time_from: w.time_from.get_untracked(),
             time_to: w.time_to.get_untracked(),
             filter_columns: w.fh.shown.get_untracked(),
-            rules: w.fh.rules.get_untracked(),
+            rules: Vec::new(),
             focus_tabs,
             focus_active,
             mode: ViewMode::Parsed,
@@ -227,7 +230,6 @@ impl ViewState {
         fh.open.set(Vec::new());
         fh.find.set(Vec::new());
         fh.adding.set(false);
-        fh.put_rules(self.rules.clone());
         w.time_from.set(self.time_from.clone());
         w.time_to.set(self.time_to.clone());
         // SOURCE never switched in this view's Columns follows Settings' Source Column.
@@ -396,7 +398,8 @@ pub struct TabRef {
 }
 
 /// What `spaces.json` holds: every Log Space (without its lines), the tabs
-/// in tab order, and the tab shown (its place in `tabs`).
+/// in tab order, the tab shown (its place in `tabs`), and the Project's
+/// Highlight Rules, in their order (the one on top wins).
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct SpacesFile {
     pub version: u32,
@@ -404,6 +407,8 @@ pub struct SpacesFile {
     pub tabs: Vec<TabRef>,
     #[serde(default)]
     pub active: Option<usize>,
+    #[serde(default)]
+    pub rules: Vec<Rule>,
 }
 
 /// The version `spaces.json` is written with.
@@ -418,7 +423,7 @@ pub fn spaces_file() -> PathBuf {
 
 impl SpacesFile {
     pub fn empty() -> Self {
-        SpacesFile { version: SPACES_VERSION, spaces: Vec::new(), tabs: Vec::new(), active: None }
+        SpacesFile { version: SPACES_VERSION, spaces: Vec::new(), tabs: Vec::new(), active: None, rules: Vec::new() }
     }
 
     /// The Log Spaces and tabs as they are now, the view shown kept in its
@@ -430,7 +435,7 @@ impl SpacesFile {
                 e.keep_view(part, ViewState::capture(w));
             }
         }
-        SpacesFile { version: SPACES_VERSION, spaces, tabs: w.tabs.get_untracked(), active: w.shown_tab() }
+        SpacesFile { version: SPACES_VERSION, spaces, tabs: w.tabs.get_untracked(), active: w.shown_tab(), rules: w.fh.rules.get_untracked() }
     }
 
     pub fn to_json(&self) -> String {
@@ -444,7 +449,36 @@ impl SpacesFile {
         if f.active.is_some_and(|a| a >= f.tabs.len()) {
             f.active = None;
         }
+        f.take_view_rules();
         Ok(f)
+    }
+
+    /// A file from before the Highlight Rules were the Project's kept them
+    /// in each view: they all become the Project's, in the order of the
+    /// Log Spaces, one of each condition (the first one's color), with ids
+    /// of their own; the views keep none.
+    fn take_view_rules(&mut self) {
+        let mut found: Vec<Rule> = Vec::new();
+        for e in &mut self.spaces {
+            let views = std::iter::once(&mut e.view).chain(e.part_views.values_mut());
+            for v in views {
+                for r in std::mem::take(&mut v.rules) {
+                    if !self.rules.is_empty() || found.iter().any(|x| x.kind == r.kind) {
+                        continue;
+                    }
+                    found.push(r);
+                }
+            }
+        }
+        if self.rules.is_empty() {
+            for (i, r) in found.iter_mut().enumerate() {
+                r.id = i as u64 + 1;
+                if let crate::filter_hl::RuleKind::Column(h) = &mut r.kind {
+                    h.id = r.id;
+                }
+            }
+            self.rules = found;
+        }
     }
 }
 
@@ -528,6 +562,7 @@ fn read_file() -> Result<Option<SpacesFile>, String> {
 fn restore(w: Ws, f: SpacesFile, show: bool) {
     let next = f.spaces.iter().map(|e| e.id + 1).max().unwrap_or(1);
     w.next_id.set(next.max(w.next_id.get_untracked()));
+    w.fh.put_rules(f.rules);
     w.spaces.set(f.spaces);
     w.tabs.set(f.tabs);
     if let (true, Some(i)) = (show, f.active) {
@@ -683,11 +718,11 @@ mod tests {
         let mut e = SpaceEntry::new(3, "auth".into(), SpaceKind::Static, ViewState::default());
         e.sources = vec![SourceSpec::Local("/x/auth.log".into())];
         e.names = vec!["auth.log".into()];
-        let f = SpacesFile { version: SPACES_VERSION, spaces: vec![e], tabs: vec![TabRef { space: 3, part: None, pinned: false }], active: Some(0) };
+        let f = SpacesFile { version: SPACES_VERSION, spaces: vec![e], tabs: vec![TabRef { space: 3, part: None, pinned: false }], active: Some(0), rules: Vec::new() };
         let v: serde_json::Value = serde_json::from_str(&f.to_json()).unwrap();
         let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
         keys.sort();
-        assert_eq!(keys, ["active", "spaces", "tabs", "version"]);
+        assert_eq!(keys, ["active", "rules", "spaces", "tabs", "version"]);
         assert_eq!(v["version"], 1);
         assert_eq!(v["active"], 0);
         assert_eq!(v["tabs"][0]["space"], 3);
@@ -695,6 +730,27 @@ mod tests {
         assert!(!space.contains_key("loaded"), "{space:?}");
         assert_eq!(space["sources"][0]["Local"], "/x/auth.log");
         assert_eq!(SpacesFile::from_json(&f.to_json()).unwrap(), f);
+    }
+
+    #[test]
+    fn highlight_rules_are_the_projects_and_older_files_move_theirs_there() {
+        use crate::filter_hl::{RULE_COLORS, RuleKind};
+        let rule = |id: u64, text: &str, color: u32| Rule { id, kind: RuleKind::Expr(text.into()), text: text.into(), color, on: true };
+        // Kept once, for the Project, in their order; no view writes any.
+        let f = SpacesFile { rules: vec![rule(2, "timeout", RULE_COLORS[1]), rule(1, "payment", RULE_COLORS[0])], ..SpacesFile::empty() };
+        let back = SpacesFile::from_json(&f.to_json()).unwrap();
+        assert_eq!(back.rules, f.rules);
+        let v: serde_json::Value = serde_json::to_value(&ViewState::default()).unwrap();
+        assert!(serde_json::to_value(&ViewState { rules: vec![rule(9, "x", RULE_COLORS[0])], ..ViewState::default() }).unwrap().get("rules").is_none());
+        assert!(v.get("rules").is_none(), "{v}");
+        // An older file: each view's rules move to the Project, one of each condition, numbered anew.
+        let old = r#"{"version":1,"tabs":[],"spaces":[
+            {"id":1,"name":"a","kind":"Static","sources":[],"view":{"rules":[{"id":1,"kind":{"Expr":"timeout"},"text":"timeout","color":16763274,"on":true}]},
+             "part_views":{"0":{"rules":[{"id":1,"kind":{"Expr":"timeout"},"text":"timeout","color":16763274,"on":true}]}}},
+            {"id":2,"name":"b","kind":"Static","sources":[],"view":{"rules":[{"id":1,"kind":{"Expr":"payment"},"text":"payment","color":12441032,"on":false}]}}]}"#;
+        let f = SpacesFile::from_json(old).unwrap();
+        assert_eq!(f.rules.iter().map(|r| (r.id, r.text.as_str(), r.on)).collect::<Vec<_>>(), [(1, "timeout", true), (2, "payment", false)]);
+        assert!(f.spaces.iter().all(|e| e.view.rules.is_empty() && e.part_views.values().all(|v| v.rules.is_empty())));
     }
 
     #[test]

@@ -164,6 +164,19 @@ pub struct FilterHl {
     pub new_text: Signal<String>,
     pub new_color: Signal<u32>,
     pub new_err: Signal<String>,
+    /// The rule whose condition is being edited in place, what its field
+    /// holds, and why Enter could not take it.
+    pub editing: Signal<Option<u64>>,
+    pub edit_text: Signal<String>,
+    pub edit_err: Signal<String>,
+    /// The rule whose swatches show under it, to pick another color.
+    pub recolor: Signal<Option<u64>>,
+    /// The rule whose row is being dragged, where the drag started (y in
+    /// the window), and whether it went far enough to be a drag.
+    pub drag: Signal<Option<(u64, f32)>>,
+    pub dragged: Signal<bool>,
+    /// The rule row under the pointer: it shows its grip.
+    pub hover: Signal<Option<u64>>,
     next_id: Signal<u64>,
     /// Counts the works started, so an older result never replaces a newer one.
     seq: Signal<u64>,
@@ -186,14 +199,21 @@ impl FilterHl {
             new_text: signal(String::new()),
             new_color: signal(RULE_COLORS[0]),
             new_err: signal(String::new()),
+            editing: signal(None),
+            edit_text: signal(String::new()),
+            edit_err: signal(String::new()),
+            recolor: signal(None),
+            drag: signal(None),
+            dragged: signal(false),
+            hover: signal(None),
             next_id: signal(1),
             seq: signal(0),
             pass_seq: signal(0),
         }
     }
 
-    /// Puts `rules` in the Highlights panel (a Log Space's own, when its tab
-    /// opens); a rule added next gets an id none of them has.
+    /// Puts `rules` in the Highlights panel (the Project's, when `spaces.json`
+    /// is read, or as Undo had them); a rule added next gets an id none of them has.
     pub fn put_rules(self, rules: Vec<Rule>) {
         let next = rules.iter().map(|r| r.id + 1).max().unwrap_or(1).max(self.next_id.get_untracked());
         self.next_id.set(next);
@@ -316,10 +336,88 @@ impl FilterHl {
         self.rules.set(v);
     }
 
-    pub fn remove_rule(self, id: u64) {
-        let mut v = self.rules.get_untracked();
-        v.retain(|r| r.id != id);
+    /// Changes the rules with `f`, with an Undo that puts them back as they were.
+    fn change_rules(self, w: Ws, toast: &str, f: impl FnOnce(&mut Vec<Rule>)) {
+        let before = self.rules.get_untracked();
+        let mut v = before.clone();
+        f(&mut v);
+        if v == before {
+            return;
+        }
         self.rules.set(v);
+        w.did(toast.to_string(), crate::state::Undo::Rules(before));
+    }
+
+    /// Removes a rule (the ×), with an Undo.
+    pub fn remove_rule(self, w: Ws, id: u64) {
+        if self.editing.get_untracked() == Some(id) {
+            self.editing.set(None);
+        }
+        if self.recolor.get_untracked() == Some(id) {
+            self.recolor.set(None);
+        }
+        self.change_rules(w, "Removed the Highlight Rule", |v| v.retain(|r| r.id != id));
+    }
+
+    /// Puts rule `id` at place `to` of the list (the rule on top wins), with an Undo.
+    pub fn move_rule(self, w: Ws, id: u64, to: usize) {
+        self.change_rules(w, "Moved the Highlight Rule", |v| {
+            if let Some(from) = v.iter().position(|r| r.id == id) {
+                let r = v.remove(from);
+                v.insert(to.min(v.len()), r);
+            }
+        });
+    }
+
+    /// Paints rule `id` with `color` from now on, with an Undo.
+    pub fn set_rule_color(self, w: Ws, id: u64, color: u32) {
+        self.recolor.set(None);
+        self.change_rules(w, "Changed the Highlight Rule's color", |v| {
+            if let Some(r) = v.iter_mut().find(|r| r.id == id) {
+                r.color = color;
+                if let RuleKind::Column(h) = &mut r.kind {
+                    h.color = HighlightColor::Custom(log_core::palette::format_hex(color));
+                }
+            }
+        });
+    }
+
+    /// A double click on a rule's condition: its field, holding it.
+    pub fn start_edit(self, id: u64) {
+        let Some(text) = self.rules.with_untracked(|v| v.iter().find(|r| r.id == id).map(|r| r.text.clone())) else { return };
+        self.recolor.set(None);
+        self.edit_text.set(text);
+        self.edit_err.set(String::new());
+        self.editing.set(Some(id));
+    }
+
+    /// Esc, or a press elsewhere: the rule stays as it was.
+    pub fn cancel_edit(self) {
+        self.editing.set(None);
+        self.edit_err.set(String::new());
+    }
+
+    /// Enter in the field: the condition typed replaces the rule's, which
+    /// keeps its place, color and switch (with an Undo). One that cannot be
+    /// read leaves the field open and says why; an empty one removes nothing.
+    pub fn commit_edit(self, w: Ws) {
+        let Some(id) = self.editing.get_untracked() else { return };
+        let Some(old) = self.rules.with_untracked(|v| v.iter().find(|r| r.id == id).cloned()) else {
+            return self.cancel_edit();
+        };
+        let cols = self.columns.get_untracked();
+        match parse_rule(id, &self.edit_text.get_untracked(), old.color, &cols) {
+            Ok(mut r) => {
+                r.on = old.on;
+                self.cancel_edit();
+                self.change_rules(w, "Edited the Highlight Rule", |v| {
+                    if let Some(x) = v.iter_mut().find(|x| x.id == id) {
+                        *x = r;
+                    }
+                });
+            }
+            Err(e) => self.edit_err.set(e),
+        }
     }
 
     /// Changes the Filter's conditions.

@@ -262,7 +262,7 @@ The symbol the app puts automatically in the Gutter of error and warning lines. 
 _Avoid_: Passive marker, auto marker.
 
 **Highlight Rule**:
-A condition on the values of one column paired with a color. In the Parsed View, rows that meet it are shown in that color for as long as the rule is on.
+A condition paired with a color: a value of one column (`LEVEL = ERROR`) or a Search Expression over the whole line (`timeout && payment`). Rows that meet it are shown in that color, in the Parsed View and the Bottom View, for as long as the rule is on. Highlight Rules belong to the Project: every Log Space of it shares the one list, kept across restarts. When several rules meet a row, the one higher in the list wins; dragging a rule's row reorders them. A rule is edited in place (a double click on its condition; Enter keeps it, Esc leaves it as it was), recolored from its swatch, switched off without being deleted, or removed with its ×; editing, recoloring, reordering and removing can be undone. A rule on a column the Log Space shown has not paints nothing there and shows dimmed, with why. The list shows no count of the rows a rule paints.
 _Avoid_: Marker, color rule, keyword highlight.
 
 **Text Highlight**:
