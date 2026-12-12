@@ -89,6 +89,9 @@ pub struct Live {
     pub unseen: Signal<usize>,
     pub pk: picker::PkState,
     running: Signal<bool>,
+    /// The Device a Live Log Space is signing in to: its questions (password,
+    /// host key) show as a dialog over the window while it asks.
+    pub signin: Signal<Option<String>>,
 }
 
 impl Default for Live {
@@ -99,7 +102,7 @@ impl Default for Live {
 
 impl Live {
     pub fn new() -> Self {
-        Live { info: signal(HashMap::new()), at_end: signal(true), unseen: signal(0), pk: picker::PkState::new(), running: signal(false) }
+        Live { info: signal(HashMap::new()), at_end: signal(true), unseen: signal(0), pk: picker::PkState::new(), running: signal(false), signin: signal(None) }
     }
 }
 
@@ -511,6 +514,7 @@ fn tick_space(w: Ws, id: u64, first: bool) {
     }) else {
         return;
     };
+    sign_in(w, id);
     // Set out of the Live Log Space's borrow: what it wakes may read it.
     if let Some(kept) = kept {
         w.marks.kept.set(kept);
@@ -552,6 +556,32 @@ fn tick_space(w: Ws, id: u64, first: bool) {
             w.live.info.update(|m| {
                 m.insert(id, info);
             });
+        }
+    }
+}
+
+/// A file that cannot read until the user signs in to its Device (a password,
+/// a host key to trust, a one-time code) connects the Device, which asks in a
+/// dialog ([`ui::sign_in_overlay`]); when it is connected the files read again.
+fn sign_in(w: Ws, id: u64) {
+    let asks = with_space(id, |ls| ls.take_sign_ins()).unwrap_or_default();
+    for device in asks {
+        if w.dev.get(&device).is_none() || matches!(w.dev.rt_of(&device).conn, crate::devices::Conn::Connecting | crate::devices::Conn::On) {
+            continue;
+        }
+        w.live.signin.set(Some(device.clone()));
+        crate::devices::connect_quiet(w, &device);
+    }
+    // Connected meanwhile (here or by the Device's tab): the files that waited read again.
+    let on: Vec<String> = with_space(id, |ls| ls.files.iter().filter(|f| f.asked).map(|f| f.device.clone()).collect()).unwrap_or_default();
+    for device in on {
+        if w.dev.rt_of(&device).conn == crate::devices::Conn::On {
+            with_space(id, |ls| ls.signed_in(&device));
+        }
+    }
+    if let Some(n) = w.live.signin.get_untracked() {
+        if w.dev.rt_of(&n).conn != crate::devices::Conn::Connecting {
+            w.live.signin.set(None);
         }
     }
 }

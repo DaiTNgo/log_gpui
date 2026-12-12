@@ -354,3 +354,59 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
     }
     Some(out)
 }
+
+/// The dialog a Live Log Space opens when its Device asks the user something
+/// while connecting (a password, a passphrase, a host key to trust, a
+/// one-time code). Over the window, whichever tab is shown; Esc cancels.
+pub fn sign_in_overlay(w: Ws) -> impl IntoElement {
+    let devs = w.dev;
+    let signin = w.live.signin;
+    let asking = move || signin.get().is_some_and(|n| {
+        let rt = devs.rt_of(&n);
+        rt.conn == crate::devices::Conn::Connecting && (rt.ask.is_some() || rt.host_key.is_some())
+    });
+    when(asking, move || {
+        let Some(name) = signin.get_untracked() else { return view() };
+        let always = KeyOptions { when: nsh_core::keymap::When::Always, ..KeyOptions::default() };
+        let n = name.clone();
+        on_key_with("escape", always, move |_| {
+            if devs.rt_of(&n).host_key.is_some() {
+                crate::devices::trust(w, &n, false);
+            } else {
+                crate::devices::answer(w, &n, None);
+            }
+        });
+        let n = name.clone();
+        let cancel = crate::devices::tab::button("Cancel", "signin-cancel", false, move || {
+            if devs.rt_of(&n).host_key.is_some() {
+                crate::devices::trust(w, &n, false);
+            } else {
+                crate::devices::answer(w, &n, None);
+            }
+        });
+        let card = view()
+            .w(px(420.0))
+            .p(px(18.0))
+            .gap(px(12.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(rgb(pal::SEP))
+            .bg(rgb(pal::BG))
+            .test_id("live-sign-in")
+            .on_press(|| {})
+            .child(ui(format!("Connect to {name}")).text_size(px(14.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG)))
+            .child(ui("This Log Space reads a file on this Device and cannot until you sign in.").text_size(px(12.0)).text_color(rgb(pal::MUTED)))
+            .child(crate::devices::tab::sign_in(w, name))
+            .child(view().flex_row().child(spacer()).child(cancel));
+        view()
+            .absolute()
+            .top(px(0.0))
+            .left(px(0.0))
+            .right(px(0.0))
+            .bottom(px(0.0))
+            .items_center()
+            .pt(px(120.0))
+            .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(rgba(pal::BACKDROP)).test_id("live-sign-in-backdrop"))
+            .child(card)
+    })
+}

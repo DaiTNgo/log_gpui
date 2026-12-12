@@ -957,7 +957,7 @@ type ShellSlot = Arc<Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>>>;
 
 /// A Device in memory, for tests and demos: folders and files are whatever
 /// [`FakeRemote::put`] adds; a host with `ask` in it asks a verification
-/// code, one with `down` cannot be reached; the Shell echoes what is typed
+/// code, one with `pw` a password (files cannot be read before it is given), one with `down` cannot be reached; the Shell echoes what is typed
 /// and [`FakeRemote::drop_shells`] loses the connection.
 #[derive(Default)]
 pub struct FakeRemote {
@@ -978,6 +978,8 @@ pub struct FakeRemote {
     pub disconnected: Mutex<Vec<String>>,
     /// Each file or command followed, with the Starting Time asked, oldest first.
     pub starts: Mutex<Vec<(String, Option<String>)>>,
+    /// The Devices signed in to (a host with `pw` in it asks a password the first time).
+    signed: Arc<Mutex<std::collections::HashSet<String>>>,
 }
 
 /// One file or command a [`FakeRemote`] follows: what it sends and what the app told it.
@@ -1099,11 +1101,25 @@ impl Remote for FakeRemote {
     fn connect(&self, d: &Device, events: mpsc::UnboundedSender<ConnEvent>) {
         let d = d.clone();
         let down = self.down.load(Ordering::SeqCst);
+        let signed = self.signed.clone();
         std::thread::spawn(move || {
             let _ = events.send(ConnEvent::Step(format!("Reached {}:{}", d.host, d.port)));
             if down || d.host.contains("down") {
                 let _ = events.send(ConnEvent::Failed("Network is unreachable".into()));
                 return;
+            }
+            if d.host.contains("pw") {
+                let (reply, answer) = oneshot::channel();
+                let _ = events.send(ConnEvent::Ask { title: format!("{} asks for a password", d.name), prompts: vec![("Password".into(), false)], reply });
+                match answer.blocking_recv().ok().flatten() {
+                    Some(v) if v.first().is_some_and(|c| !c.is_empty()) => {
+                        signed.lock().unwrap().insert(d.name.clone());
+                    }
+                    _ => {
+                        let _ = events.send(ConnEvent::Failed("Cancelled".into()));
+                        return;
+                    }
+                }
             }
             if d.host.contains("ask") {
                 let (reply, answer) = oneshot::channel();
@@ -1218,7 +1234,7 @@ impl Remote for FakeRemote {
 
     /// Like the real sources: the last `window` lines of the file at once,
     /// older ones as the window grows (Load more), new ones as [`FakeRemote::grow`] writes them.
-    fn follow(&self, _d: &Device, what: &Follow, window: usize) -> Result<SourceHandle, String> {
+    fn follow(&self, d: &Device, what: &Follow, window: usize) -> Result<SourceHandle, String> {
         if self.down.load(Ordering::SeqCst) {
             return Err("Network is unreachable".into());
         }
@@ -1228,24 +1244,43 @@ impl Remote for FakeRemote {
             Follow::File(p) => self.files.lock().unwrap().get(p).map(|b| String::from_utf8_lossy(b).lines().map(str::to_string).collect()).unwrap_or_default(),
             Follow::Command(_) => Vec::new(),
         };
-        let _ = events.try_send(SourceEvent::Status(SourceStatus::Live));
+        // A Device not signed in yet cannot be read: it says so, and reads on Reconnect.
+        let (device, locked) = (d.name.clone(), d.host.contains("pw") && !self.signed.lock().unwrap().contains(&d.name));
+        let signed = self.signed.clone();
+        if locked {
+            let _ = events.try_send(SourceEvent::Status(SourceStatus::NeedsSecret));
+        } else {
+            let _ = events.try_send(SourceEvent::Status(SourceStatus::Live));
+        }
         // The oldest line sent so far.
         let mut first = all.len().saturating_sub(window);
         let tail: Vec<String> = all[first..].to_vec();
         let bytes: Vec<u32> = tail.iter().map(|l| l.len() as u32 + 1).collect();
-        let end = bytes.iter().map(|b| *b as u64).sum();
-        let _ = events.try_send(SourceEvent::Tail { lines: tail, generation: 0, bytes, end_offset: end });
-        if first > 0 {
+        let end: u64 = bytes.iter().map(|b| *b as u64).sum();
+        if !locked {
+            let _ = events.try_send(SourceEvent::Tail { lines: tail.clone(), generation: 0, bytes: bytes.clone(), end_offset: end });
+        }
+        if first > 0 && !locked {
             let _ = events.try_send(SourceEvent::Break { kind: BreakKind::LeftWindow });
         }
         let told: Arc<Mutex<Vec<SourceCommand>>> = Arc::default();
         let (t2, tx) = (told.clone(), events.clone());
         std::thread::spawn(move || {
             let mut cleared = false;
+            let mut locked = locked;
             while let Ok(c) = command_rx.recv_blocking() {
                 t2.lock().unwrap().push(c.clone());
                 match c {
                     SourceCommand::Close => return,
+                    SourceCommand::Reconnect if locked => {
+                        if signed.lock().unwrap().contains(&device) {
+                            locked = false;
+                            let _ = tx.try_send(SourceEvent::Status(SourceStatus::Live));
+                            let _ = tx.try_send(SourceEvent::Tail { lines: tail.clone(), generation: 0, bytes: bytes.clone(), end_offset: end });
+                        } else {
+                            let _ = tx.try_send(SourceEvent::Status(SourceStatus::NeedsSecret));
+                        }
+                    }
                     SourceCommand::Clear => cleared = true,
                     // A bigger window: older lines, newest of them first sent last.
                     SourceCommand::SetWindow(n) if !cleared && first > 0 => {

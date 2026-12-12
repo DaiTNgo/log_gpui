@@ -282,6 +282,7 @@ pub fn App() -> impl IntoElement {
             .child(picker_ui::picker_overlay(w))
             .child(palette_ui::palette_overlay(w))
             .child(space_ask::overlay(w))
+            .child(live::ui::sign_in_overlay(w))
             .child(palette_ui::palette_keys(w))
             // Files or folders dropped anywhere on the window open as a new Log Space.
             .on_file_drop(move |e: &nsh_core::element::FileDropEvent| w.drop_files(e))

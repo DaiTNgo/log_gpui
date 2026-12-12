@@ -117,6 +117,11 @@ pub struct LiveFile {
     /// held: it only grows, so lines that come later can be told apart
     /// after older ones were dropped, read back or cleared.
     first: i64,
+    /// The user was asked to sign in to its Device (password, host key) and
+    /// the file waits for the answer; cleared when it reconnects.
+    pub asked: bool,
+    /// Sign-ins asked since it last read: it stops asking after a few.
+    asks: u8,
 }
 
 fn joined(lines: &[String]) -> Vec<u8> {
@@ -153,7 +158,25 @@ impl LiveFile {
             pending: VecDeque::new(),
             waiting: 0,
             first: 0,
+            asked: false,
+            asks: 0,
         }
+    }
+
+    /// The Device wants the user (a password, a key's passphrase, a host key
+    /// to trust, a one-time code) before this file can read.
+    pub fn needs_sign_in(&self) -> bool {
+        match &self.status {
+            SourceStatus::NeedsSecret | SourceStatus::AuthFailed | SourceStatus::SignInRequired(_) => true,
+            SourceStatus::Error(e) => e.contains("Host key not trusted"),
+            _ => false,
+        }
+    }
+
+    /// Its Device is signed in: try again now, and ask again if that fails.
+    pub fn reconnect(&mut self) {
+        self.asked = false;
+        self.send(SourceCommand::Reconnect);
     }
 
     /// Its own Log Format, which `options` reads with.
@@ -373,6 +396,7 @@ impl LiveFile {
                         self.lost = Some(Lost { at, tries, next: Instant::now() + backoff(tries) });
                     }
                     SourceStatus::Live => {
+                        self.asks = 0;
                         if let Some(l) = self.lost.take() {
                             self.breaks.insert(self.held(), format!("{} · connection lost {} — back {}; it read on where it stopped", self.device, l.at, now()));
                         }
@@ -618,8 +642,34 @@ impl LiveSpace {
     /// Retry now: every file waiting to reconnect tries at once.
     pub fn retry(&mut self) {
         for f in &mut self.files {
-            if f.lost.is_some() {
-                f.send(SourceCommand::Reconnect);
+            if f.lost.is_some() || f.needs_sign_in() {
+                f.asks = 0;
+                f.reconnect();
+            }
+        }
+    }
+
+    /// Files that need the user to sign in to their Device and have not
+    /// asked yet: the Devices to ask (each once).
+    pub fn take_sign_ins(&mut self) -> Vec<String> {
+        let mut devices = Vec::new();
+        for f in &mut self.files {
+            if f.needs_sign_in() && !f.asked && f.asks < 3 {
+                f.asked = true;
+                f.asks += 1;
+                if !devices.contains(&f.device) {
+                    devices.push(f.device.clone());
+                }
+            }
+        }
+        devices
+    }
+
+    /// Files that asked for a sign-in to `device`, which is connected now: read again.
+    pub fn signed_in(&mut self, device: &str) {
+        for f in &mut self.files {
+            if f.asked && f.device == device && f.needs_sign_in() {
+                f.reconnect();
             }
         }
     }
