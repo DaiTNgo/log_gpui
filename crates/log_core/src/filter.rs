@@ -217,11 +217,12 @@ pub struct InvalidTime;
 /// Parse a typed time bound in the form the Timestamp column shows.
 ///
 /// Accepts a full date and time (`2026-10-17 10:42:03.250`, `T` or `/`
-/// separators), a time of day (`10:42:03`, `10:42`, read as on `anchor_day`),
+/// separators), a time of day (`10:42:03`, `9:42`, `10:42:03,250`; see
+/// `parse_time_of_day`; read as on `anchor_day`),
 /// or a plain number of seconds. Times are taken on the file's own clock, with
 /// no timezone conversion. Empty text is `Ok(None)`.
 pub fn parse_time_bound(text: &str, anchor_day: f64) -> Result<Option<f64>, InvalidTime> {
-    use chrono::{NaiveDateTime, NaiveTime, Timelike};
+    use chrono::NaiveDateTime;
     let t = text.trim();
     if t.is_empty() {
         return Ok(None);
@@ -239,13 +240,7 @@ pub fn parse_time_bound(text: &str, anchor_day: f64) -> Result<Option<f64>, Inva
             return Ok(Some(utc.timestamp() as f64 + f64::from(utc.timestamp_subsec_millis()) / 1000.0));
         }
     }
-    for fmt in ["%H:%M:%S%.f", "%H:%M"] {
-        if let Ok(tod) = NaiveTime::parse_from_str(t, fmt) {
-            let secs = f64::from(tod.num_seconds_from_midnight()) + f64::from(tod.nanosecond()) / 1e9;
-            return Ok(Some(anchor_day + secs));
-        }
-    }
-    Err(InvalidTime)
+    crate::time_of_day::parse_time_of_day(t).map(|secs| Some(anchor_day + secs)).ok_or(InvalidTime)
 }
 
 /// The Filter of one log file.
@@ -491,5 +486,22 @@ impl<'a> CompiledColumn<'a> {
 
     fn matches(&self, row: usize) -> bool {
         self.table.get(row).unwrap_or(false)
+    }
+}
+
+#[cfg(test)]
+mod time_bound_tests {
+    use super::{InvalidTime, parse_time_bound};
+
+    #[test]
+    fn reads_times_of_day_as_go_to_does() {
+        const DAY: f64 = 86_400.0 * 20_000.0;
+        assert_eq!(parse_time_bound("9:42", DAY), Ok(Some(DAY + 34_920.0)));
+        assert_eq!(parse_time_bound("10:42:03.25", DAY), Ok(Some(DAY + 38_523.25)));
+        assert_eq!(parse_time_bound("10:42:03,25", DAY), Ok(Some(DAY + 38_523.25)));
+        for text in ["10:4", "25:00", "10:42:03,"] {
+            assert_eq!(parse_time_bound(text, DAY), Err(InvalidTime), "{text}");
+            assert_eq!(crate::go_to::parse_time(text, Some(DAY)), None, "{text}");
+        }
     }
 }
