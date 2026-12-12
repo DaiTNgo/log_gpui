@@ -100,7 +100,7 @@ What the user lately opened or followed through the file picker, local or remote
 _Avoid_: History, Recent Paths (those are per Device, offered while browsing one).
 
 **Connect**:
-What a click on a Device in the Devices list does, as `ssh` does for a server: the app signs in and opens the Device's tab with Device Files beside a Device Shell, as a terminal app does. Connecting reads no log by itself; the user then picks what to read. A Device that asks a Sign-in Prompt asks it while connecting.
+What a double click on a Device in the Devices list does, as `ssh` does for a server: the app signs in and opens the Device's tab with Device Files beside a Device Shell, as a terminal app does. Connecting reads no log by itself; the user then picks what to read. A Device that asks a Sign-in Prompt asks it while connecting.
 _Avoid_: Follow Device (its old one-click action, gone), open, attach.
 
 **Device Files**:
@@ -124,7 +124,7 @@ Where the lines a Remote File or Remote Command received are kept on the user's 
 _Avoid_: Mirror, download, local copy.
 
 **Device**:
-The saved details for reaching one machine, by one Connection Type. Over SSH: address, port, user, how to sign in (key, password, or ssh-agent (SSH_AUTH_SOCK, 1Password, Secretive, a chosen socket; on Windows System/1Password mean the OpenSSH agent pipe and Pageant is also offered), optionally followed by questions the server asks such as a one-time code), and optionally a Jump Server. Over ADB, Serial or Telnet it keeps what that type needs (see Connection Type). A Device may carry tags and Device Variables. Devices are shared by every Project and listed flat, by name, with nothing nested under them; a filter by name, address, Connection Type or tag finds one.
+The saved details for reaching one machine, by one Connection Type. Over SSH: address, port, user, how to sign in (key, password, or ssh-agent (SSH_AUTH_SOCK, 1Password, Secretive, a chosen socket; on Windows System/1Password mean the OpenSSH agent pipe and Pageant is also offered), optionally followed by questions the server asks such as a one-time code), and optionally a Jump Server. Over ADB, Serial or Telnet it keeps what that type needs (see Connection Type). A Device may carry tags and Device Variables. Devices are shared by every Project and listed flat, by name, with nothing nested under them; a filter by name, address, Connection Type or tag finds one. In that list a click opens the Device's tab on its Settings, a double click Connects, and a right click opens its menu: Duplicate (a new Device with the same settings, named "<name> copy", opened on its Settings; a saved password or passphrase is not copied), Copy address, and Delete Device… (asked on the row, as Device Settings' Remove asks, with the same result). Nothing in that menu connects or disconnects.
 _Avoid_: Server (its old name), host, machine, connection, remote, SSH profile, session, Device Group (removed: Devices are not foldered).
 
 **Connection Type**:

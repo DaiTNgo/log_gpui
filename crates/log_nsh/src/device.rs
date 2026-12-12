@@ -163,6 +163,20 @@ impl Device {
         }
     }
 
+    /// What "Copy address" of its row's menu copies: the whole address,
+    /// with the port even when it is the usual one (`deploy@10.20.4.12:22`);
+    /// the ADB serial (or `host:port` over Wi-Fi); the serial port and its
+    /// speed.
+    pub fn copy_address(&self) -> String {
+        match self.kind {
+            Kind::Ssh if self.user.is_empty() => format!("{}:{}", self.host, self.port),
+            Kind::Ssh => format!("{}@{}:{}", self.user, self.host, self.port),
+            Kind::Adb if self.host.is_empty() => self.adb_serial.clone(),
+            Kind::Serial => format!("{} {}", self.serial_port, self.baud),
+            Kind::Adb | Kind::Telnet => format!("{}:{}", self.host, self.port),
+        }
+    }
+
     /// Its short address, on its row in the dock: the host (and port when
     /// not the usual one), the ADB serial, the serial port's name.
     pub fn short(&self) -> String {
@@ -373,6 +387,32 @@ impl Store {
             });
         }
         self.save()
+    }
+
+    /// Duplicate: a new Device with everything `name` has (Connection Type,
+    /// address, user, sign-in, Jump Server, Default Logs, tags…) under the
+    /// name `<name> copy` (`<name> copy 2`… when taken); the name made. Not
+    /// copied: where it was imported from (the copy is the user's own), and
+    /// a password or passphrase kept in the Keychain (kept by the Server's
+    /// id, which the copy does not share).
+    pub fn duplicate(&mut self, name: &str) -> Result<String, String> {
+        let new = self.free_name(&format!("{name} copy"));
+        if let Some(s) = self.servers.by_name(name).cloned() {
+            let mut c = s;
+            c.id = String::new();
+            c.name = new.clone();
+            c.origin = None;
+            c.remember_secret = false;
+            self.servers.save(c).map_err(|e| e.message())?;
+            let logs = self.extras.iter().find(|e| e.name == name && e.kind == Kind::Ssh).map(|e| e.default_logs.clone()).unwrap_or_default();
+            self.extras.push(Extra { name: new.clone(), kind: Kind::Ssh, default_logs: logs, ..Extra::default() });
+        } else {
+            let mut e = self.extras.iter().find(|e| e.name == name && e.kind != Kind::Ssh).cloned().ok_or_else(|| format!("No Device called {name}"))?;
+            e.name = new.clone();
+            self.extras.push(e);
+        }
+        self.save()?;
+        Ok(new)
     }
 
     /// Deletes a Device (a Jump Server other Devices go through stays).
