@@ -1595,7 +1595,7 @@ pub fn settings_page(w: Ws) -> View {
             ),
     );
     if let Some(p) = l.project.clone() {
-        out = out.child(ui("Open .logviewer/commands.toml").mt(px(10.0)).text_size(px(12.0)).text_color(rgb(pal::ACCENT)).cursor_pointer().test_id("set-term-open").on_press(move || open_file(&p)));
+        out = out.child(ui("Open .logviewer/commands.toml").mt(px(10.0)).text_size(px(12.0)).text_color(rgb(pal::ACCENT)).cursor_pointer().test_id("set-term-open").on_press(move || open_file(w, p.clone())));
     }
     for e in &l.errors {
         out = out.child(ui(e.clone()).whitespace_normal().mt(px(6.0)).text_size(px(11.5)).text_color(rgb(pal::ERROR)));
@@ -1603,16 +1603,15 @@ pub fn settings_page(w: Ws) -> View {
     out
 }
 
-/// Opens a file in the app the system gives it.
-fn open_file(p: &Path) {
-    let opener = if cfg!(target_os = "macos") {
-        "open"
-    } else if cfg!(windows) {
-        "explorer"
-    } else {
-        "xdg-open"
-    };
-    let _ = std::process::Command::new(opener).arg(p).spawn();
+/// Opens a file in the app the system gives it; says so when it could not.
+fn open_file(w: Ws, p: PathBuf) {
+    w.root.run(|| {
+        spawn(async move {
+            if let Err(e) = nsh_core::element::open_path(p.clone()).await {
+                w.say(format!("Could not open {}: {e}", p.display()));
+            }
+        })
+    });
 }
 
 #[cfg(test)]

@@ -25,6 +25,9 @@ russh-sftp = "=3.0.1"
 tokio = { version = "=1.54.1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros", "fs"] }
 async-channel = "=2.5.0"
 keyring = "=4.2.0"
+# Wiping a password or passphrase so the compiler cannot drop the write
+# (already in the tree through russh).
+zeroize = "1.9"
 zip = { version = "9.4.1", default-features = false, features = ["deflate"] }
 tar = "0.4.46"
 flate2 = "1.1.11"
@@ -52,7 +55,8 @@ testing = ["dep:tempfile"]
 tempfile = "3"
 
 [target.'cfg(unix)'.dependencies]
-# `getrlimit`: how many files the process may hold open.
+# `getrlimit`: how many files the process may hold open; `statvfs`: free
+# disk space before a Remote Copy.
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
