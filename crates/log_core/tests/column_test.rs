@@ -119,6 +119,22 @@ fn test_field_max_chars_scan() {
 }
 
 #[test]
+fn field_widths_count_display_cells() {
+    let entry = LogEntry::new(
+        1,
+        0.0,
+        "12:34".to_string(),
+        "日本語".to_string(),     // 3 chars, 6 cells
+        LogLevel::Info,
+        "msg".to_string(),
+        "".to_string(),
+    );
+    let wide = FieldMaxChars::scan_entries(&vec![entry]);
+    assert_eq!(wide.module, 6);
+    assert_eq!(PinnableColumn::Field(log_core::model::FieldKey::new("名前")).title_chars(), 4);
+}
+
+#[test]
 fn test_dynamic_column_width_formula() {
     // Formula: Width = max(min_width, (max_chars * W_char) + padding)
     // where W_char = 0.6 * font_size

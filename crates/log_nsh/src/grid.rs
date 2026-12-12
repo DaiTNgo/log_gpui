@@ -85,7 +85,7 @@ impl ColWidths {
 /// How wide a column's header is: its name (11 pt, semibold) and, for a
 /// Detected Field, "detected", with the header's padding.
 fn header_width(name: &str, detected: bool) -> f32 {
-    16.0 + name.chars().count() as f32 * 7.2 + if detected { 5.0 + 44.0 } else { 0.0 }
+    16.0 + log_core::text_metrics::text_cells(name) as f32 * 7.2 + if detected { 5.0 + 44.0 } else { 0.0 }
 }
 
 /// The widths of the shown space's columns, from the longest value of each

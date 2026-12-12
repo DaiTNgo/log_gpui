@@ -6,6 +6,7 @@ use crate::column::FieldMaxChars;
 use crate::filter_index::{FilterIndex, SpaceIndex, ViewIndex};
 use crate::index::view_rows::ViewRows;
 use crate::model::LogEntry;
+use crate::text_metrics::text_cells;
 use crate::view_data::{ViewData, ViewFile};
 use crate::marker::TextMarker;
 use crate::workspace::log_space::{LogFile, LogSpace};
@@ -300,8 +301,8 @@ fn merged_max_chars(files: &[&LogFile], parsed: &[&ParsedFile]) -> FieldMaxChars
         if let Some(indexed) = &p.indexed {
             max.merge(&indexed.indexed.data.read_recursive().max_chars);
         }
-        max.source = max.source.max(file.display_name.chars().count());
-        max.log_name = max.log_name.max(crate::rotation_name::log_name(&file.display_name).chars().count());
+        max.source = max.source.max(text_cells(&file.display_name));
+        max.log_name = max.log_name.max(text_cells(&crate::rotation_name::log_name(&file.display_name)));
     }
     max
 }

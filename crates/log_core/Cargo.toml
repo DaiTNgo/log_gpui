@@ -15,6 +15,9 @@ anyhow = "*"
 serde = { version = "*", features = ["derive"] }
 serde_json = "*"
 unicode-normalization = "0.1.26"
+# How many monospace cells a character takes (CJK and emoji two, combining
+# marks none): `text_metrics::char_cells`.
+unicode-width = "0.2"
 # The text of a log line: inline up to 23 bytes, else a shared `Arc<str>`;
 # cheap to clone. Same representation as gpui's `SharedString`, which is a
 # newtype over it.
