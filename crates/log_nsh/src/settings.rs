@@ -58,11 +58,10 @@ impl SettingsState {
     }
 }
 
-/// What the saved settings set when the window opens: the SOURCE column and the Inspector.
+/// What the saved settings set when the window opens: the SOURCE column.
 pub fn apply_at_start(w: Ws) {
     let p = w.set.prefs.get_untracked();
     w.cols.update(|c| c.source = p.switch("sourceCol"));
-    w.inspector.set(p.choice("inspector") != "hidden");
 }
 
 /// Sets `key`, keeps it, and does what it does now.

@@ -162,7 +162,6 @@ pub struct Ws {
     pub left: Signal<Option<LeftPanel>>,
     pub side: Signal<bool>,
     pub panel: Signal<Panel>,
-    pub inspector: Signal<bool>,
     pub focus_open: Signal<bool>,
     /// Go to time: the field.
     pub gt_q: Signal<String>,
@@ -236,7 +235,6 @@ impl Ws {
             left: signal(Some(LeftPanel::Spaces)),
             side: signal(true),
             panel: signal(Panel::Filter),
-            inspector: signal(true),
             focus_open: signal(false),
             gt_q: signal(String::new()),
             gt_field: element_ref(),

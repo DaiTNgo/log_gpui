@@ -390,13 +390,16 @@ pub struct Bottom {
     pub list: Signal<u32>,
     /// A ⋮⋮ held: the part, and where the pointer is (in the window).
     pub drag: Signal<Option<(FpTab, f32, f32)>>,
+    /// The Bottom View in the window, measured when a ⋮⋮ is taken (None while hidden).
+    shown_at: Signal<Option<Rect>>,
+    view_ref: ElementRef,
     drag_from: Signal<(f32, f32)>,
     grab: Signal<Option<(Grab, f32, f32)>>,
 }
 
 impl Bottom {
     pub fn new() -> Self {
-        Bottom { layout: signal(load()), lists: signal(vec![1]), list: signal(1), drag: signal(None), drag_from: signal((0.0, 0.0)), grab: signal(None) }
+        Bottom { layout: signal(load()), lists: signal(vec![1]), list: signal(1), drag: signal(None), shown_at: signal(None), view_ref: element_ref(), drag_from: signal((0.0, 0.0)), grab: signal(None) }
     }
 }
 
@@ -601,10 +604,32 @@ fn surface() -> (f32, f32) {
     (s.width.0, s.height.0)
 }
 
-/// The Bottom View's two places, as (place, x, y, w, h) in the window: its tab area and the split part.
+/// Measures where the Bottom View is in the window, for the drop zones of a drag.
+fn measure_view(w: Ws) {
+    let r = w.bottom.view_ref;
+    let at = w.bottom.shown_at;
+    if !w.focus_open.get_untracked() {
+        at.set(None);
+        return;
+    }
+    w.root.run(|| {
+        spawn(async move {
+            let m = r.measure().await;
+            at.set(m.map(|m| Rect { x: m.page.x.0, y: m.page.y.0, w: m.frame.size.width.0, h: m.frame.size.height.0 }));
+        })
+    });
+}
+
+/// The Bottom View's two places, as (place, x, y, w, h) in the window: its tab
+/// area and the split part. Where the Bottom View was measured, if it shows;
+/// else where it would open (above the status bar, left of the right dock).
 fn zones(w: Ws) -> [(Place, f32, f32, f32, f32); 2] {
-    let (ww, wh) = surface();
     let l = w.bottom.layout.get();
+    if let Some(b) = w.bottom.shown_at.get().filter(|_| w.focus_open.get()) {
+        let split_x = b.x + (b.w - l.split_w).max(0.0);
+        return [(Place::Tab, b.x, b.y, split_x - b.x, b.h), (Place::Split, split_x, b.y, b.x + b.w - split_x, b.h)];
+    }
+    let (ww, wh) = surface();
     let right = ww - if w.side.get() { RIGHT_DOCK_W } else { 0.0 };
     let bottom = wh - STATUS_H;
     let split_x = (right - l.split_w).max(0.0);
@@ -621,6 +646,7 @@ fn grip_touch(w: Ws, k: FpTab, e: &TouchEvent) {
     let d = w.bottom.drag;
     match e.phase {
         TouchPhase::Start => {
+            measure_view(w);
             w.bottom.drag_from.set((x, y));
             d.set(Some((k, x, y)));
         }
@@ -1010,6 +1036,7 @@ pub fn bottom_view(w: Ws) -> impl IntoElement {
             .border_t(px(1.0))
             .border_color(rgb(pal::LINE))
             .test_id("focus")
+            .element_ref(&w.bottom.view_ref)
             .child(
                 view()
                     .absolute()
