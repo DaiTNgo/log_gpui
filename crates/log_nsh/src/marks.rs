@@ -15,11 +15,20 @@ use crate::state::{Undo, Ws};
 use log_core::marker::{TextMarker, add_marker};
 use log_core::palette::{HighlightColor, Hue, Shade, Tone};
 use log_core::text_highlight::{HighlightMatcher, TextHighlight, add_text_highlight};
-use nsh_core::element::desktop::{MenuItem, popup_menu_at};
+use nsh_core::element::desktop::{MenuItem, popup_menu, popup_menu_at};
 use nsh_core::prelude::*;
 
 /// The colors of "Mark here" and "Everywhere", in the order M cycles them.
 pub const SWATCHES: [Hue; 6] = [Hue::Orange, Hue::Amber, Hue::Green, Hue::Cyan, Hue::Purple, Hue::Pink];
+pub const SWATCH_NAMES: [&str; 6] = ["Orange", "Amber", "Green", "Cyan", "Purple", "Pink"];
+
+/// What "… rows where…" of the selection menu does with the selected text.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RowsWhere {
+    ShowOnly,
+    Hide,
+    Highlight,
+}
 
 pub fn swatch(i: usize) -> HighlightColor {
     HighlightColor::palette(SWATCHES[i % SWATCHES.len()], Shade::Medium)
@@ -500,19 +509,67 @@ impl Ws {
     }
 
     /// The items a right click on selected text adds to the system's menu
-    /// (Copy is the system's). A selection menu takes plain items only, so the
-    /// six colors are left to M and H (each press the next color).
+    /// (Copy is the system's). A selection menu takes plain items only, so
+    /// Color… shows the six colors in a menu of its own.
     pub fn text_menu(self) -> Vec<MenuItem> {
         vec![
             MenuItem::new("Mark here  M").on_select(move || self.mark_here(None)),
             MenuItem::new("Everywhere  H").on_select(move || self.mark_everywhere(None)),
             MenuItem::separator(),
-            MenuItem::new("Color…  ⌘⇧H").disabled(true),
+            MenuItem::new("Color…  ⌘⇧H").on_select(move || self.color_menu()),
             MenuItem::separator(),
-            MenuItem::new("Show only rows where…").disabled(true),
-            MenuItem::new("Hide rows where…").disabled(true),
-            MenuItem::new("Highlight rows where…").disabled(true),
+            MenuItem::new("Show only rows where…").on_select(move || self.rows_where(RowsWhere::ShowOnly)),
+            MenuItem::new("Hide rows where…").on_select(move || self.rows_where(RowsWhere::Hide)),
+            MenuItem::new("Highlight rows where…").on_select(move || self.rows_where(RowsWhere::Highlight)),
         ]
+    }
+
+    /// Color… (⌘⇧H): the six colors, for a Marker here or the text everywhere.
+    pub fn color_menu(self) {
+        if self.marks.text_sel.get_untracked().is_none() {
+            return self.say("Select some text in a line first, then pick its color".into());
+        }
+        let mut items = Vec::new();
+        for (i, name) in SWATCH_NAMES.iter().enumerate() {
+            items.push(MenuItem::new(format!("Mark here in {name}")).on_select(move || self.mark_here(Some(i))));
+        }
+        items.push(MenuItem::separator());
+        for (i, name) in SWATCH_NAMES.iter().enumerate() {
+            items.push(MenuItem::new(format!("Everywhere in {name}")).on_select(move || self.mark_everywhere(Some(i))));
+        }
+        let _ = popup_menu(items);
+    }
+
+    /// Show only / Hide / Highlight rows whose MESSAGE has the selected text:
+    /// a condition of the Filter, or a Highlight Rule; the right dock shows it.
+    pub fn rows_where(self, how: RowsWhere) {
+        let Some(sel) = self.marks.text_sel.get_untracked() else { return self.say("Select some text in a line first".into()) };
+        let text = sel.text.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let fh = self.fh;
+        match how {
+            RowsWhere::ShowOnly | RowsWhere::Hide => {
+                let hide = how == RowsWhere::Hide;
+                fh.edit(|f| f.apply_from_selection(log_core::highlight::MESSAGE_COLUMN, &text, true, hide));
+                let mut shown = fh.shown.get_untracked();
+                if !shown.iter().any(|k| k == log_core::highlight::MESSAGE_COLUMN) {
+                    shown.push(log_core::highlight::MESSAGE_COLUMN.to_string());
+                    fh.shown.set(shown);
+                }
+                self.panel.set(crate::state::Panel::Filter);
+                self.say(format!("Filter: {} rows where MESSAGE has “{text}”", if hide { "hides" } else { "shows only" }));
+            }
+            RowsWhere::Highlight => {
+                if let Err(e) = fh.add_rule_text(&format!("MESSAGE = {text}")) {
+                    return self.say(e);
+                }
+                self.panel.set(crate::state::Panel::Highlights);
+                self.say(format!("Highlighted rows where MESSAGE has “{text}”"));
+            }
+        }
+        self.side.set(true);
     }
 
     // ----- the Bookmarks tab's actions ----------------------------------------
@@ -585,11 +642,8 @@ impl Ws {
 }
 
 /// The keys of line selection, Bookmarks and Markers (bound in the root component).
+/// B, ⇧B, M, H and ⌘⇧H are commands of the palette's registry (`more_cmds`), which binds them.
 pub fn keys(w: Ws) {
-    on_key("b", move |_| w.bookmark_lines(None));
-    on_key("shift+b", move |_| w.add_to_last());
-    on_key("m", move |_| w.mark_here(None));
-    on_key("h", move |_| w.mark_everywhere(None));
     on_key("mod+z", move |_| w.undo());
 }
 

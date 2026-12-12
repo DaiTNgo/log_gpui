@@ -92,7 +92,7 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                     .relative()
                     .child(icon(p.icon(), 14.0).text_color(move || rgb(if on() { pal::ACCENT } else { pal::MUTED })))
                     // A dot while the Filter has conditions on.
-                    .child(when(move || p == Panel::Filter && fh.active(w) > 0, || view().absolute().top(px(3.0)).right(px(4.0)).child(dot(pal::ACCENT, 5.0)))),
+                    .child(when(move || p == Panel::Filter && fh.active(w) > 0, move || view().absolute().top(px(3.0)).right(px(4.0)).child(dynamic(move || dot(if fh.paused() { 0xA3ABB8 } else { pal::ACCENT }, 5.0))))),
             );
         }
         let footer = footer.child(spacer()).child(
@@ -200,14 +200,38 @@ fn filter(w: Ws) -> View {
             .test_id(&id)
     };
     let summary = move || {
+        let paused = fh.paused();
         SharedString::from(match fh.active(w) {
             0 => "No conditions — every line shows".to_string(),
+            1 if paused => "1 condition, paused".to_string(),
+            n if paused => format!("{n} conditions, paused"),
             1 => "1 condition on".to_string(),
             n => format!("{n} conditions on"),
         })
     };
+    // Pause / Resume, while the Filter has a condition: every line goes to the Bottom View, the conditions are kept.
+    let pause = dynamic(move || {
+        if fh.active(w) == 0 {
+            return view();
+        }
+        let paused = fh.paused();
+        view()
+            .w(px(22.0))
+            .h(px(22.0))
+            .ml(px(4.0))
+            .rounded(px(4.0))
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .bg(if paused { rgb(pal::ACCENT_SOFT) } else { rgba(0) })
+            .hover(|s| s.bg(rgb(pal::HOVER)))
+            .label(if paused { "Resume Filter" } else { "Pause Filter — every line goes to the Bottom View, conditions are kept" })
+            .test_id("filter-pause")
+            .on_press(move || fh.set_paused(!fh.paused()))
+            .child(icon(if paused { "M5 3.5l7 4.5-7 4.5z" } else { "M5.5 3.5v9 M10.5 3.5v9" }, 12.0).text_color(rgb(if paused { pal::ACCENT } else { pal::MUTED })))
+    });
     view()
-        .child(head(Panel::Filter.label(), summary, None))
+        .child(head(Panel::Filter.label(), summary, Some(view().child(pause))))
         .child(
             view()
                 .mt(px(4.0))
@@ -632,6 +656,8 @@ pub fn filter_chip(w: Ws) -> AnyElement {
             return view();
         }
         let desc = fh.describe(w);
+        let paused = fh.paused();
+        let c = if paused { 0x8A93A1 } else { pal::ACCENT };
         view()
             .flex_row()
             .items_center()
@@ -642,13 +668,13 @@ pub fn filter_chip(w: Ws) -> AnyElement {
             .rounded(px(4.0))
             .cursor_pointer()
             .hover(|s| s.bg(rgb(pal::HOVER)))
-            .label(format!("Filter: {desc} — open the Filter panel  ⌘⌥1"))
+            .label(if paused { "Filter is paused — open the Filter panel  ⌘⌥1".to_string() } else { format!("Filter: {desc} — open the Filter panel  ⌘⌥1") })
             .test_id("filter-chip")
             .on_press(move || {
                 side.set(true);
                 panel.set(Panel::Filter);
             })
-            .child(icon(ic::FILTER, 12.0).text_color(rgb(pal::ACCENT)))
-            .child(ui(format!("Filter · {n}")).text_size(px(12.0)).text_color(rgb(pal::ACCENT)))
+            .child(icon(ic::FILTER, 12.0).text_color(rgb(c)))
+            .child(ui(if paused { "Filter paused".to_string() } else { format!("Filter · {n}") }).text_size(px(12.0)).text_color(rgb(c)))
     })
 }

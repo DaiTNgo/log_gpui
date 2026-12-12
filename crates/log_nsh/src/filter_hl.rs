@@ -301,6 +301,20 @@ impl FilterHl {
         }
     }
 
+    /// Adds a rule as if `typed` were typed in New rule (its form stays as it is).
+    pub fn add_rule_text(self, typed: &str) -> Result<(), String> {
+        let id = self.next_id.get_untracked();
+        let color = self.new_color.get_untracked();
+        let r = parse_rule(id, typed, color, &self.columns.get_untracked())?;
+        self.next_id.set(id + 1);
+        let mut v = self.rules.get_untracked();
+        v.push(r);
+        self.rules.set(v);
+        let at = RULE_COLORS.iter().position(|c| *c == color).unwrap_or(0);
+        self.new_color.set(RULE_COLORS[(at + 1) % RULE_COLORS.len()]);
+        Ok(())
+    }
+
     pub fn flip_rule(self, id: u64) {
         let mut v = self.rules.get_untracked();
         if let Some(r) = v.iter_mut().find(|r| r.id == id) {
@@ -331,6 +345,17 @@ impl FilterHl {
         v.retain(|(k, _)| k != key);
         v.push((key.to_string(), q));
         self.find.set(v);
+    }
+
+    /// The Filter is paused: its conditions are kept, every line goes to the Focus Pane.
+    pub fn paused(self) -> bool {
+        self.filter.with(|f| f.paused)
+    }
+
+    pub fn set_paused(self, on: bool) {
+        let mut s = self.filter.get_untracked();
+        s.paused = on;
+        self.filter.set(s);
     }
 
     /// How many conditions are on: columns with one, and the Time Range.
