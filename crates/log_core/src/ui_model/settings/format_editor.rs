@@ -6,7 +6,7 @@
 //! The model keeps no text: the shell owns the three inputs and passes what
 //! they hold to the commands.
 
-use crate::log_format::{FormatPreview, LogFormat, PREVIEW_LINES, TemplateError, compile_template, preview_format};
+use crate::log_format::{FormatPreview, LogFormat, PREVIEW_LINES, TemplateError, compile_template, glob_list, preview_format};
 use crate::pattern_field::PatternField;
 use crate::rows::Rows;
 
@@ -123,11 +123,6 @@ impl FormatEditorModel {
             apply_to_file: self.apply_to_file.clone(),
         })
     }
-}
-
-/// File name globs typed separated by commas.
-pub fn glob_list(text: &str) -> Vec<String> {
-    text.split(',').map(|g| g.trim().to_string()).filter(|g| !g.is_empty()).collect()
 }
 
 /// The lines the preview shows: up to 20 lines that are not Continuation
