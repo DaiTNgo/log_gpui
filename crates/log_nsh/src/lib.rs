@@ -54,6 +54,7 @@ pub mod prefs;
 pub mod space;
 
 mod actions;
+mod archives;
 mod filter_hl;
 mod bookmarks;
 mod bottom;

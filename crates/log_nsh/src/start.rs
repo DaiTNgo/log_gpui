@@ -93,7 +93,7 @@ pub fn start_page(w: Ws) -> View {
                 .child(button("Open Files…", true, "start-open-files").child(kbd("⌘O", true)).on_press(open_files))
                 .child(button("Open Folder…", false, "start-open-folder").hover(|s| s.bg(rgb(pal::HOVER))).on_press(open_folder)),
         )
-        .child(ui("Files are read where they are, never changed").text_size(px(11.5)).text_color(rgb(pal::FAINT)));
+        .child(ui(".log, .txt, .gz and .zip · files are read where they are, never changed").text_size(px(11.5)).text_color(rgb(pal::FAINT)));
     let servers = view()
         .child(ui("ON A SERVER").text_size(px(11.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FAINT)).px(px(12.0)).pb(px(4.0)))
         .child(server_row(TERMINAL, "Quick Connect…", "user@host:/var/log/app.log — opened at once", Some("⌘⇧O"), "start-quick-connect", move || crate::more_cmds::quick_connect(w)))

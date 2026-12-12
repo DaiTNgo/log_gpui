@@ -405,7 +405,12 @@ impl Ws {
         root.run(|| spawn(async move {
             let label = space_label.clone();
             let opened = all.clone();
-            match blocking(move || Space::open_named(label, &opened, &names, RULER_BUCKETS, CONTENTS_LABELS)).await {
+            // An Archive opens as the files inside it.
+            let open = move || {
+                let (opened, names) = crate::archives::expand(&opened, &names).map_err(std::io::Error::other)?;
+                Space::open_named(label, &opened, &names, RULER_BUCKETS, CONTENTS_LABELS)
+            };
+            match blocking(open).await {
                 Ok(Ok(sp)) => {
                     let id = match id {
                         Some(id) => id,
