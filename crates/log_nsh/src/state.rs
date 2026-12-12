@@ -486,7 +486,7 @@ impl Ws {
                     self.say(format!("Could not open {}: none of its files is here", e.name));
                     return;
                 }
-                self.load_space(Some(id), e.name.clone(), paths, names);
+                self.load_space_showing(Some(id), e.name.clone(), paths, names, part);
             }
         }
     }
@@ -528,6 +528,12 @@ impl Ws {
     /// `id` again, or a new one; then shows it in its tab and remembers it in
     /// Recent.
     pub fn load_space(self, id: Option<u64>, space_label: String, all: Vec<PathBuf>, names: Vec<String>) {
+        self.load_space_showing(id, space_label, all, names, None);
+    }
+
+    /// [`Ws::load_space`], then shows its file `part` alone (a File View tab
+    /// kept from the last run), or the Log Space when `part` is None.
+    fn load_space_showing(self, id: Option<u64>, space_label: String, all: Vec<PathBuf>, names: Vec<String>, part: Option<usize>) {
         let Ws { root, next_id, status, recent, .. } = self;
         let say = move |t: String| self.say(t);
         let activate = move |sp: Option<SharedSpace>| self.activate(sp);
@@ -553,7 +559,10 @@ impl Ws {
                     };
                     let space = Arc::new(sp);
                     self.put_loaded(id, SpaceKind::Static, space.clone());
-                    activate(Some(SharedSpace { id, space, part: None }));
+                    match part {
+                        Some(i) => self.show_file(id, i),
+                        None => activate(Some(SharedSpace { id, space, part: None })),
+                    }
                     status.set(String::new());
                     let mut r = recent.get();
                     picker::remember(&mut r, Recent { name: space_label, paths: all });

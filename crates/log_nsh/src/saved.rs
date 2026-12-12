@@ -8,8 +8,9 @@
 //! View). `Ws::spaces` holds the entries in sidebar order, `Ws::tabs` the
 //! tabs in tab order.
 //!
-//! Everything here but `loaded` is what `spaces.json` keeps across restarts;
-//! [`schedule_save`] is called on every change to it.
+//! Everything here but `loaded` is what `spaces.json` keeps across restarts
+//! ([`SpacesFile`]); [`schedule_save`] is called on every change to it and
+//! writes it, gathered, half a second later; [`install`] reads it at start.
 
 use crate::filter_hl::Rule;
 use crate::focus_pane::FTab;
@@ -301,16 +302,178 @@ pub struct TabRef {
     pub pinned: bool,
 }
 
-/// Called on every change to the Log Spaces, the tabs or the view shown:
-/// where `spaces.json` will be written from (not yet: nothing is written).
-pub fn schedule_save(_w: Ws) {}
+/// What `spaces.json` holds: every Log Space (without its lines), the tabs
+/// in tab order, and the tab shown (its place in `tabs`).
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct SpacesFile {
+    pub version: u32,
+    pub spaces: Vec<SpaceEntry>,
+    pub tabs: Vec<TabRef>,
+    #[serde(default)]
+    pub active: Option<usize>,
+}
 
-/// Calls [`schedule_save`] whenever the Log Spaces, the tabs or the view
-/// shown change. Called once, by the root component.
-pub fn install(w: Ws) {
+/// The version `spaces.json` is written with.
+pub const SPACES_VERSION: u32 = 1;
+
+/// How long changes are gathered before `spaces.json` is written.
+const SAVE_AFTER: std::time::Duration = std::time::Duration::from_millis(500);
+
+pub fn spaces_file() -> PathBuf {
+    crate::picker::config_dir().join("spaces.json")
+}
+
+impl SpacesFile {
+    pub fn empty() -> Self {
+        SpacesFile { version: SPACES_VERSION, spaces: Vec::new(), tabs: Vec::new(), active: None }
+    }
+
+    /// The Log Spaces and tabs as they are now, the view shown kept in its
+    /// Log Space (or File View) first.
+    pub fn now(w: Ws) -> Self {
+        let mut spaces = w.spaces.get_untracked();
+        if let Some((id, part)) = w.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part))) {
+            if let Some(e) = spaces.iter_mut().find(|e| e.id == id) {
+                e.keep_view(part, ViewState::capture(w));
+            }
+        }
+        SpacesFile { version: SPACES_VERSION, spaces, tabs: w.tabs.get_untracked(), active: w.shown_tab() }
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).unwrap_or_default()
+    }
+
+    pub fn from_json(s: &str) -> Result<Self, serde_json::Error> {
+        let mut f: SpacesFile = serde_json::from_str(s)?;
+        // A tab of a Log Space that is not there, or a shown tab past the end, is dropped.
+        f.tabs.retain(|t| f.spaces.iter().any(|e| e.id == t.space));
+        if f.active.is_some_and(|a| a >= f.tabs.len()) {
+            f.active = None;
+        }
+        Ok(f)
+    }
+}
+
+/// Writes `text` to `path` whole: into a file beside it, then renamed over it.
+fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// What the saving of this window knows: its run (a window made again
+/// starts a new one, and a write scheduled by the one before is dropped),
+/// whether a write is waiting, and what `spaces.json` holds.
+struct Saver {
+    run: u64,
+    waiting: bool,
+    written: String,
+}
+
+thread_local! {
+    static SAVER: std::cell::RefCell<Saver> = const { std::cell::RefCell::new(Saver { run: 0, waiting: false, written: String::new() }) };
+}
+
+/// Called on every change to the Log Spaces, the tabs or the view shown:
+/// writes `spaces.json` [`SAVE_AFTER`] later, with every change made by
+/// then (a Live Log Space changes many times a second: one write gathers
+/// them). Nothing is written when the text is what the file holds.
+pub fn schedule_save(w: Ws) {
+    let run = SAVER.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.waiting || s.run == 0 {
+            return None;
+        }
+        s.waiting = true;
+        Some(s.run)
+    });
+    let Some(run) = run else { return };
+    w.root.run(|| {
+        set_timeout(SAVE_AFTER, move || {
+            if SAVER.with(|s| s.borrow().run) != run {
+                return;
+            }
+            SAVER.with(|s| s.borrow_mut().waiting = false);
+            save_now(w);
+        })
+    });
+}
+
+/// Writes `spaces.json` now, if it would change.
+pub fn save_now(w: Ws) {
+    let text = SpacesFile::now(w).to_json();
+    if SAVER.with(|s| s.borrow().written == text) {
+        return;
+    }
+    // Not written (a full disk, a folder not writable): tried again at the next change.
+    if write_whole(&spaces_file(), &text).is_ok() {
+        SAVER.with(|s| s.borrow_mut().written = text);
+    }
+}
+
+/// Reads `spaces.json`: None when there is none. A file that does not read
+/// is renamed `spaces.json.bad` (Err with what was wrong).
+fn read_file() -> Result<Option<SpacesFile>, String> {
+    let path = spaces_file();
+    let Ok(text) = std::fs::read_to_string(&path) else { return Ok(None) };
+    match SpacesFile::from_json(&text) {
+        Ok(f) => Ok(Some(f)),
+        Err(e) => {
+            let _ = std::fs::rename(&path, path.with_extension("json.bad"));
+            Err(e.to_string())
+        }
+    }
+}
+
+/// Puts back the Log Spaces and tabs of `f`, none read (Dormant). The tab
+/// shown at quit is shown and read, unless `show` is false (a file from
+/// the command line shows instead).
+fn restore(w: Ws, f: SpacesFile, show: bool) {
+    let next = f.spaces.iter().map(|e| e.id + 1).max().unwrap_or(1);
+    w.next_id.set(next.max(w.next_id.get_untracked()));
+    w.spaces.set(f.spaces);
+    w.tabs.set(f.tabs);
+    if let (true, Some(i)) = (show, f.active) {
+        w.activate_tab(i);
+    }
+}
+
+/// Puts back what `spaces.json` kept (`show_active`: read and show the tab
+/// shown at quit), then writes it again whenever the Log Spaces, the tabs
+/// or the view shown change, and at quit. Called once, by the root component.
+pub fn install(w: Ws, show_active: bool) {
+    let run = SAVER.with(|s| {
+        let mut s = s.borrow_mut();
+        s.run += 1;
+        s.waiting = false;
+        s.run
+    });
+    let written = match read_file() {
+        Ok(Some(f)) => {
+            let text = f.to_json();
+            restore(w, f, show_active);
+            text
+        }
+        Ok(None) => SpacesFile::empty().to_json(),
+        Err(e) => {
+            w.say(format!("Could not read the saved Log Spaces ({e}): kept as spaces.json.bad"));
+            SpacesFile::empty().to_json()
+        }
+    };
+    SAVER.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.run == run {
+            s.written = written;
+        }
+    });
     effect(move || {
         w.spaces.with(|_| ());
         w.tabs.with(|_| ());
+        w.file.with(|_| ());
         w.query.with(|_| ());
         w.regex.with(|_| ());
         w.fh.filter.with(|_| ());
@@ -321,6 +484,10 @@ pub fn install(w: Ws) {
         w.det_cols.with(|_| ());
         w.fp.tabs.with(|_| ());
         untracked(|| schedule_save(w));
+    });
+    nsh_core::element::desktop::on_app_quit(move || {
+        save_now(w);
+        async {}
     });
 }
 
@@ -371,5 +538,32 @@ mod tests {
         e.keep_view(Some(0), ViewState::default());
         assert_eq!(e.view_of(Some(0)).query, "");
         assert_eq!(e.view_of(None).query, "x");
+    }
+
+    #[test]
+    fn spaces_json_has_version_spaces_tabs_and_active_and_no_lines() {
+        let mut e = SpaceEntry::new(3, "auth".into(), SpaceKind::Static, ViewState::default());
+        e.sources = vec![SourceSpec::Local("/x/auth.log".into())];
+        e.names = vec!["auth.log".into()];
+        let f = SpacesFile { version: SPACES_VERSION, spaces: vec![e], tabs: vec![TabRef { space: 3, part: None, pinned: false }], active: Some(0) };
+        let v: serde_json::Value = serde_json::from_str(&f.to_json()).unwrap();
+        let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort();
+        assert_eq!(keys, ["active", "spaces", "tabs", "version"]);
+        assert_eq!(v["version"], 1);
+        assert_eq!(v["active"], 0);
+        assert_eq!(v["tabs"][0]["space"], 3);
+        let space = v["spaces"][0].as_object().unwrap();
+        assert!(!space.contains_key("loaded"), "{space:?}");
+        assert_eq!(space["sources"][0]["Local"], "/x/auth.log");
+        assert_eq!(SpacesFile::from_json(&f.to_json()).unwrap(), f);
+    }
+
+    #[test]
+    fn tabs_of_missing_spaces_and_a_shown_tab_past_the_end_are_dropped() {
+        let f = SpacesFile::from_json(r#"{"version":1,"spaces":[{"id":1,"name":"a","kind":"Static","sources":[]}],"tabs":[{"space":9,"part":null},{"space":1,"part":null}],"active":4}"#).unwrap();
+        assert_eq!(f.tabs, vec![TabRef { space: 1, part: None, pinned: false }]);
+        assert_eq!(f.active, None);
+        assert!(SpacesFile::from_json("{not json").is_err());
     }
 }

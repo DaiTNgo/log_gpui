@@ -140,9 +140,11 @@ pub fn App() -> impl IntoElement {
     commands::install(w);
     bottom::install(w);
     kept_bookmarks::install(w);
-    saved::install(w);
+    // The Log Spaces and tabs kept at quit come back; the tab shown then is
+    // read, unless a file from the command line is to show.
+    saved::install(w, open_path().is_none());
 
-    // The file from the command line opens as the first Log Space.
+    // The file from the command line opens as a new Log Space, after the kept ones.
     if let Some(path) = open_path() {
         w.open_space(vec![path], None);
     }
