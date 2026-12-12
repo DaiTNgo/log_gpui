@@ -56,6 +56,13 @@ fn reopen_in(root: &Path, archive: &Path, entry: &str) -> Option<PathBuf> {
     Some(path)
 }
 
+/// The unpacked file `path` was deleted (its Log Space removed): it is no Archive Entry now.
+pub fn forget(path: &Path) {
+    if let Some(m) = ORIGINS.lock().unwrap().as_mut() {
+        m.remove(path);
+    }
+}
+
 pub fn kind(path: &Path) -> Option<ArchiveKind> {
     if !path.is_file() {
         return None;

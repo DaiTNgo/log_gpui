@@ -1,7 +1,7 @@
 //! What the Log Spaces menu asks before it acts: a new name (Rename…, for a
-//! Log Space or one of its files), or whether to remove a whole Log Space
-//! (Remove Log Space… asks first; the files stay where they are). A small
-//! card over the window: Enter does it, Esc or a click outside cancels.
+//! Log Space or one of its files). A small card over the window: Enter does
+//! it, Esc or a click outside cancels. (Remove Log Space asks nothing: it
+//! says what it did, with Undo.)
 
 use crate::actions::Target;
 use crate::kit::*;
@@ -15,7 +15,6 @@ use std::time::Duration;
 #[derive(Clone, PartialEq, Debug)]
 pub enum Ask {
     Rename(Target),
-    Remove(u64),
 }
 
 /// The Log Spaces menu's questions: one field of [`Ws`].
@@ -62,11 +61,6 @@ pub fn rename(w: Ws, t: Target) {
     set_timeout(Duration::from_millis(30), move || f.focus());
 }
 
-/// Remove Log Space…: asks first.
-pub fn remove(w: Ws, id: u64) {
-    w.ask.ask.set(Some(Ask::Remove(id)));
-}
-
 fn cancel(w: Ws) {
     w.ask.ask.set(None);
 }
@@ -83,11 +77,6 @@ fn confirm(w: Ws) {
             }
             w.rename(t, new);
         }
-        Ask::Remove(id) => {
-            let name = w.name_of(id).unwrap_or_default();
-            w.remove_space(id);
-            w.say(format!("Removed the Log Space {name} — the files stay where they are"));
-        }
     }
 }
 
@@ -100,19 +89,6 @@ pub fn overlay(w: Ws) -> impl IntoElement {
         let (title, body, go, danger): (String, Option<String>, &str, bool) = match &ask {
             Some(Ask::Rename(Target::Space(_))) => ("Rename Log Space".into(), None, "Rename", false),
             Some(Ask::Rename(Target::File(..))) => ("Rename file in this Log Space".into(), Some("Only its name here changes; the file on disk keeps its name.".into()), "Rename", false),
-            Some(Ask::Remove(id)) => {
-                let (name, n) = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == *id).map(|e| (e.name.clone(), e.names.len()))).unwrap_or_default();
-                (
-                    format!("Remove the Log Space {name}?"),
-                    Some(if n == 1 {
-                        "Its file stays where it is; only the Log Space, its Bookmarks and Filters go.".to_string()
-                    } else {
-                        format!("Its {n} files stay where they are; only the Log Space, its Bookmarks and Filters go.")
-                    }),
-                    "Remove",
-                    true,
-                )
-            }
             None => (String::new(), None, "", false),
         };
         let renaming = matches!(ask, Some(Ask::Rename(_)));

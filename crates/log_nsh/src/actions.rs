@@ -3,8 +3,8 @@
 //! sidebar's row shows too, in the same order. Items that do not apply to the
 //! file are left out, never greyed: for local files, Open in new Log Space
 //! (a file of a space of several), Reveal in Finder, Copy path (a file, or
-//! a one-file space), then Rename… and Remove Log Space… (a space; asks
-//! first) or Remove from Log Space (a file of a space of several). Also the other ways
+//! a one-file space), then Rename… and Remove Log Space (a space; no
+//! question, Undo instead) or Remove from Log Space (a file of a space of several). Also the other ways
 //! in: a file shown alone, files dropped on the window, Open Folder….
 
 use crate::kit::*;
@@ -112,7 +112,7 @@ impl Ws {
             // Not read now (no tab): only what needs no file.
             if self.name_of(id).is_some() {
                 out.push(Item { label: "Rename…", sep: false, run: Box::new(move || crate::space_ask::rename(self, Target::Space(id))) });
-                out.push(Item { label: "Remove Log Space…", sep: false, run: Box::new(move || crate::space_ask::remove(self, id)) });
+                out.push(Item { label: "Remove Log Space", sep: false, run: Box::new(move || self.remove_space(id)) });
             }
             return out;
         };
@@ -134,7 +134,7 @@ impl Ws {
             let sep = true;
             match t {
                 Target::File(id, i) if many => out.push(Item { label: "Remove from Log Space", sep, run: Box::new(move || self.remove_file(id, i)) }),
-                _ => out.push(Item { label: "Remove Log Space…", sep, run: Box::new(move || crate::space_ask::remove(self, id)) }),
+                _ => out.push(Item { label: "Remove Log Space", sep, run: Box::new(move || self.remove_space(id)) }),
             }
             return out;
         }
@@ -216,7 +216,7 @@ impl Ws {
         out.push(Item { label: "Rename…", sep, run: Box::new(move || crate::space_ask::rename(self, rename_t)) });
         match t {
             Target::File(id, i) if many => out.push(Item { label: "Remove from Log Space", sep: false, run: Box::new(move || self.remove_file(id, i)) }),
-            Target::Space(id) | Target::File(id, _) => out.push(Item { label: "Remove Log Space…", sep: false, run: Box::new(move || crate::space_ask::remove(self, id)) }),
+            Target::Space(id) | Target::File(id, _) => out.push(Item { label: "Remove Log Space", sep: false, run: Box::new(move || self.remove_space(id)) }),
         }
         out
     }
@@ -316,6 +316,7 @@ impl Ws {
         }
         paths.remove(i);
         let gone = names.remove(i);
+        self.file_removed(id, i);
         self.load_space(Some(id), sp.space.name.clone(), paths, names);
         self.say(format!("Removed {gone} from {} — the file is unchanged", sp.space.name));
     }

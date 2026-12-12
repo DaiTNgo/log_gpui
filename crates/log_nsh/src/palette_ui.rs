@@ -173,6 +173,12 @@ pub fn builtin() -> Vec<Command> {
             }
         }),
         c("workspace.close_all_tabs", "Workspace", "Close All Tabs", "", None, true, None, |w| w.close_all_tabs()),
+        // The Log Space shown (or whose File View shows): no question, Undo instead.
+        c("workspace.remove_log_space", "Workspace", "Remove Log Space", "", None, true, None, |w| {
+            if let Some(id) = w.file.with_untracked(|f| f.as_ref().map(|f| f.id)) {
+                w.remove_space(id)
+            }
+        }),
         c("dock.log_spaces", "Dock", "Log Spaces", "", None, false, Some(|w| w.left.get() == Some(LeftPanel::Spaces)), |w| toggle_left(w, LeftPanel::Spaces)),
         c("dock.devices", "Dock", "Devices", "", None, false, Some(|w| w.left.get() == Some(LeftPanel::Devices)), |w| toggle_left(w, LeftPanel::Devices)),
         c("dock.commands", "Dock", "Commands", "", None, false, Some(|w| w.left.get() == Some(LeftPanel::Commands)), |w| toggle_left(w, LeftPanel::Commands)),

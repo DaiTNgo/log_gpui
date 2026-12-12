@@ -87,7 +87,7 @@ fn log_spaces_and_tabs_come_back_after_a_restart() {
     app.wait(Duration::from_millis(700)).unwrap();
     assert!(!cfg.join("spaces.json").exists());
 
-    // "pay" (two files) shown as its File View of db.log; "jobs"; "worker",
+    // "pay" (two files) and its File View of db.log in a tab of its own; "jobs"; "worker",
     // whose tab is closed; "auth", shown, with a Search.
     open(&mut app, &root.join("pay/*.log").display().to_string());
     wait_for_text(&mut app, "5 lines");
@@ -109,8 +109,8 @@ fn log_spaces_and_tabs_come_back_after_a_restart() {
     assert_eq!(v["version"], 1);
     assert_eq!(v["spaces"].as_array().unwrap().len(), 4, "{v}");
     let tabs: Vec<(u64, serde_json::Value)> = v["tabs"].as_array().unwrap().iter().map(|t| (t["space"].as_u64().unwrap(), t["part"].clone())).collect();
-    assert_eq!(tabs, vec![(1, serde_json::json!(1)), (2, serde_json::Value::Null), (4, serde_json::Value::Null)], "{v}");
-    assert_eq!(v["active"], 2);
+    assert_eq!(tabs, vec![(1, serde_json::Value::Null), (1, serde_json::json!(1)), (2, serde_json::Value::Null), (4, serde_json::Value::Null)], "{v}");
+    assert_eq!(v["active"], 3);
     assert!(v["spaces"][0].get("loaded").is_none());
     assert_eq!(v["spaces"][3]["view"]["query"], "login");
     drop(app);
@@ -122,16 +122,16 @@ fn log_spaces_and_tabs_come_back_after_a_restart() {
     for id in 1..=4 {
         assert!(shows(&app, &format!("id:space-{id}")), "space {id}: {:?}", texts(&app));
     }
-    assert!(shows(&app, "id:tab-1") && shows(&app, "id:tab-2") && shows(&app, "id:tab-4") && !shows(&app, "id:tab-3"), "{:?}", texts(&app));
-    assert_eq!(saved(&cfg)["tabs"].as_array().unwrap().len(), 3);
+    assert!(shows(&app, "id:tab-1") && shows(&app, "id:tab-1-1") && shows(&app, "id:tab-2") && shows(&app, "id:tab-4") && !shows(&app, "id:tab-3"), "{:?}", texts(&app));
+    assert_eq!(saved(&cfg)["tabs"].as_array().unwrap().len(), 4);
 
     // "jobs" was not read at start: lines added now show when its tab opens.
     std::fs::write(root.join("jobs.log"), lines(7, "jobs")).unwrap();
     app.press("id:tab-2").unwrap();
     wait_for_text(&mut app, "7 lines");
     assert_eq!(app.screen().input_text("id:search"), Ok(Some("")), "{:?}", texts(&app));
-    // "pay" comes back as its File View of db.log.
-    app.press("id:tab-1").unwrap();
+    // "pay"'s File View of db.log comes back as its own tab.
+    app.press("id:tab-1-1").unwrap();
     app.wait(Duration::from_millis(1500)).unwrap();
     assert_eq!(texts(&app).iter().filter(|t| t.contains("lines")).collect::<Vec<_>>(), file_view.iter().filter(|t| t.contains("lines")).collect::<Vec<_>>(), "{:?}", texts(&app));
     assert!(!has(&app, "5 lines"), "{:?}", texts(&app));

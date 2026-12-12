@@ -551,6 +551,7 @@ pub fn remove_file(w: Ws, id: u64, i: usize) -> bool {
     let name = w.name_of(id).unwrap_or_default();
     let what = w.live.info.with_untracked(|m| m.get(&id).and_then(|info| info.files.get(i).map(|f| (f.device.clone(), f.what.clone()))));
     let Some(gone) = with_space(id, |ls| ls.remove(i)).flatten() else { return false };
+    w.file_removed(id, i);
     // It is not followed again when the Log Space opens again.
     if let Some((device, what)) = what {
         w.spaces.update(|v| {

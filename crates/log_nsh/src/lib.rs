@@ -78,6 +78,7 @@ mod saved;
 mod start;
 mod search;
 mod space_ask;
+mod space_cleanup;
 mod settings;
 mod state;
 mod status_bar;
@@ -143,6 +144,7 @@ pub fn App() -> impl IntoElement {
     // The Log Spaces and tabs kept at quit come back; the tab shown then is
     // read, unless a file from the command line is to show.
     saved::install(w, open_path().is_none());
+    space_cleanup::install(w);
 
     // The file from the command line opens as a new Log Space, after the kept ones.
     if let Some(path) = open_path() {

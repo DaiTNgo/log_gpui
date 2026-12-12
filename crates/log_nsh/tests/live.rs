@@ -226,13 +226,12 @@ fn live_log_spaces() {
     fake.grow("/var/log/big/big.log", &line(50, "INFO"));
     until(&mut app, "still following", |a| has(a, "api line 50"));
 
-    // ---- Remove Log Space… asks first; Remove stops it reading and takes it away.
+    // ---- Remove Log Space asks nothing (Undo instead); it stops reading and takes it away.
     app.press("id:more-actions").unwrap();
     settle(&mut app, 100);
-    app.choose_menu_item("Remove Log Space…").unwrap();
+    app.choose_menu_item("Remove Log Space").unwrap();
     settle(&mut app, 200);
-    assert!(shows(&app, "id:space-ask"), "{:?}", texts(&app));
-    app.press("id:space-ask-go").unwrap();
+    assert!(!shows(&app, "id:space-ask"), "{:?}", texts(&app));
     until(&mut app, "removed", |a| has(a, "Removed the Log Space big on prod-3 — the files stay where they are") && !has(a, "big on prod-3"));
 
     // ---- Remove from Log Space on one file of a Live Log Space of several: it is no longer followed.
