@@ -59,6 +59,7 @@ mod filter_hl;
 mod bookmarks;
 mod bottom;
 mod commands;
+mod duration_fmt;
 mod focus_pane;
 mod grid;
 mod inspector;
@@ -84,6 +85,7 @@ mod state;
 mod status_bar;
 mod tab_bar;
 mod terminal;
+mod time_delta;
 mod title;
 mod view_bar;
 
@@ -130,8 +132,11 @@ pub fn App() -> impl IntoElement {
     on_key("escape", move |_| {
         if w.pk_open.get() {
             w.close_picker();
-        } else {
+        } else if w.target().is_some() {
             w.end_target();
+        } else if !w.palette.open.get() && w.marks.lines.with(|v| !v.is_empty()) {
+            // Esc lets go of the Line Selection.
+            w.marks.lines.set(Vec::new());
         }
     });
     marks::keys(w);
