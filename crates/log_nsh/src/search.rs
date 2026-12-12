@@ -104,7 +104,7 @@ impl Compiled {
         }
     }
 
-    fn color(&self, i: usize) -> u32 {
+    pub(crate) fn color(&self, i: usize) -> u32 {
         self.colors.get(i).or(self.colors.first()).copied().unwrap_or(0xFFE27A)
     }
 }

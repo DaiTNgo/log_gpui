@@ -78,6 +78,8 @@ impl AppView {
             Command::ToggleInspector => {
                 self.toggle_or_reveal_context_section(crate::workspace::state::ContextSection::Inspector, cx);
             }
+            // Pretty is the Inspector of log_nsh's: nothing here has it.
+            Command::ToggleInspectorPretty => {}
             Command::LoadDemo => {
                 self.load_demo(cx);
             }

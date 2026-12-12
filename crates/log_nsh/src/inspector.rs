@@ -1,14 +1,21 @@
-//! The Inspector: the current line exactly as stored, in full. It sits where
-//! `panels` puts it (a tab of the Bottom View by default); its tab says the
-//! file, the line and the file's whole path. Above the text, the Time band
-//! says how long since the lines it is measured from (`time_delta`); it is
-//! not part of the text, so selecting all and copying copies the line only.
+//! The Inspector: the current line exactly as stored, in full, with its
+//! block (its Parent Line and every Continuation Line of it; the current
+//! line's row tinted when there are two or more). It sits where `panels`
+//! puts it (a tab of the Bottom View by default); its tab says the file, the
+//! line and the file's whole path, then the Pretty switch. Above the text,
+//! the Time band says how long since the lines it is measured from
+//! (`time_delta`); it is not part of the text, so selecting all and copying
+//! copies the lines only. Pretty (`pretty`) lays out the JSON of a line one
+//! key a row; it only shows it so: a copy, a Marker and a Match still count
+//! in bytes of the stored lines.
 
 use crate::kit::*;
-use crate::marks::FpTab;
+use crate::marks::{CellAt, FpTab};
 use crate::state::*;
 use crate::time_delta::{LOOK_BACK, Looked, Origin, Since, band, look};
+use nsh_core::element::ElementRef;
 use nsh_core::prelude::*;
+use std::ops::Range;
 use std::time::Duration;
 
 /// How long after the current line changes the looks back start: a key
@@ -50,31 +57,214 @@ pub fn path_text(w: Ws) -> Text {
     .test_id("inspector-path")
 }
 
-/// The line shown, in full; its text can be selected, to paint it.
+/// The Pretty switch's setting (app-wide, off by default).
+pub const PRETTY: &str = "inspectorPretty";
+/// The most lines of a block the Inspector shows.
+const MAX_BLOCK: usize = 2000;
+/// After a line number: no selection takes it for a list marker of the
+/// line's text, as it takes a short text beside a text (four word joiners).
+const NOT_A_MARKER: &str = "\u{2060}\u{2060}\u{2060}\u{2060}";
+/// One level of Pretty's indent: two characters of the Inspector's text.
+const INDENT: f32 = 2.0 * 12.5 * 0.6;
+
+pub fn pretty_on(w: Ws) -> bool {
+    w.set.prefs.with(|p| p.switch(PRETTY))
+}
+
+pub fn toggle_pretty(w: Ws) {
+    let on = w.set.prefs.with_untracked(|p| p.switch(PRETTY));
+    crate::settings::set_value(w, PRETTY, (!on).to_string());
+}
+
+/// "Pretty" in the Inspector's header, before the buttons of its place:
+/// always there, so the header does not move; on a line with no JSON it
+/// changes nothing.
+pub fn pretty_switch(w: Ws) -> View {
+    view()
+        .flex_none()
+        .h(px(20.0))
+        .px(px(7.0))
+        .mr(px(4.0))
+        .rounded(px(4.0))
+        .justify_center()
+        .cursor_pointer()
+        .bg(move || if pretty_on(w) { rgb(pal::ACCENT_SOFT) } else { rgba(0) })
+        .hover(|s| s.bg(rgb(pal::HOVER)))
+        .label("Pretty: show the JSON of a line indented")
+        .test_id("inspector-pretty")
+        .on_press(move || toggle_pretty(w))
+        .child(ui("Pretty").text_size(px(11.5)).text_color(move || rgb(if pretty_on(w) { pal::ACCENT } else { pal::MUTED })))
+}
+
+/// The block of the current line: its Parent Line and every Continuation
+/// Line of it, as rows of the space shown.
+type Block = Option<(SharedSpace, Vec<usize>)>;
+
+/// The current line's block, in full; its text can be selected, to paint
+/// it. The row of the current line is tinted when the block has two lines
+/// or more; when the current line moves within the block, the Inspector
+/// scrolls just enough to show it.
 pub fn body(w: Ws) -> View {
-    let selected_text = move || w.selected_text();
-    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG)).test_id("inspector").child(time_band(w)).child(scroll().flex_1().min_h(px(0.0)).child(dynamic(move || {
-        let body = view().flex_row().pt(px(10.0)).pb(px(10.0)).pr(px(14.0));
-        match selected_text() {
-            Some((n, line, _)) => body
-                .child(mono(spaced(n + 1)).w(px(64.0)).pr(px(10.0)).text_right().text_size(px(11.0)).text_color(rgb(pal::GHOST)))
-                // Its text can be selected, to paint it: M, H, or a right click.
-                .child(
-                    view()
-                        .flex_1()
-                        .selectable(true)
-                        // Over two lines it offers Copy only: a Marker stays in one line.
-                        .selection_menu(move || w.text_menu())
-                        .on_text_selection_change({
-                            let line = line.clone();
-                            move |e: &TextSelectionEvent| w.text_selected(n, "inspector", &line, crate::marks::CellAt::At(0), &e.text, e.start)
-                        })
-                        .test_id("inspector-text")
-                        .child(crate::marks::painted(&line, 12.5, &w.paint_of(n, &line)).whitespace_normal()),
-                ),
-            None => body.pl(px(64.0)).child(text("Click a line to see all of its text here.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::FAINT))),
+    let block: Memo<Block> = computed(move || {
+        let sp = w.file.get()?;
+        let n = w.selected.get()?;
+        let rows = sp.space.block(n, MAX_BLOCK);
+        (!rows.is_empty()).then_some((sp, rows))
+    });
+    let scroller = element_ref();
+    let rows_shown: std::rc::Rc<std::cell::RefCell<Vec<(usize, ElementRef)>>> = Default::default();
+    // The current line kept in sight: to the top for a new block, just enough within one.
+    let seen: Signal<Block> = signal(None);
+    effect({
+        let rows_shown = rows_shown.clone();
+        move || {
+            let b = block.get();
+            let n = w.selected.get();
+            let new = untracked(|| seen.get()) != b;
+            untracked(|| seen.set(b));
+            let rows_shown = rows_shown.clone();
+            set_timeout(Duration::from_millis(16), move || {
+                if new {
+                    scroller.scroll_to(nsh_core::geometry::point(Points(0.0), Points(0.0)), false);
+                }
+                let Some(n) = n else { return };
+                if let Some((_, r)) = rows_shown.borrow().iter().find(|(r, _)| *r == n) {
+                    r.reveal(nsh_core::RevealOptions::default().vertical(nsh_core::ScrollAlignment::Nearest).animated(false));
+                }
+            });
         }
+    });
+    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG)).test_id("inspector").child(time_band(w)).child(scroll().flex_1().min_h(px(0.0)).element_ref(&scroller).child(dynamic(move || {
+        let body = view().pt(px(10.0)).pb(px(10.0)).pr(px(14.0));
+        let Some((sp, rows)) = block.get() else {
+            rows_shown.borrow_mut().clear();
+            return body.pl(px(64.0)).child(text("Click a line to see all of its text here.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::FAINT)));
+        };
+        let pretty = pretty_on(w);
+        let syntax = w.set.prefs.with(|p| p.switch("syntaxColor"));
+        let hl = w.search.found.with(|f| f.compiled.clone());
+        let lines: Vec<String> = rows.iter().map(|&r| sp.space.raw(r).map(|(l, _)| l).unwrap_or_default()).collect();
+        let mut pieces: Vec<crate::pretty::Piece> = Vec::new();
+        let mut refs = Vec::new();
+        let multi = rows.len() > 1;
+        let mut text_col = view().flex_1().min_w(px(0.0));
+        let mut hits_k = 0usize;
+        for (i, (&row, line)) in rows.iter().zip(&lines).enumerate() {
+            let shown = if pretty { crate::pretty::rows(line) } else { vec![crate::pretty::PrettyRow { range: 0..line.len(), depth: 0 }] };
+            let look = Look {
+                syn: if syntax { crate::file::spans_of(line).into_iter().map(|s| (s.start..s.end, s.color)).collect() } else { Vec::new() },
+                paint: w.paint_of(row, line),
+                hits: hl.as_ref().map(|c| c.ranges(line).into_iter().map(|(a, b, k)| (a..b, crate::search::hit_bg(c.color(k), false))).collect()).unwrap_or_default(),
+            };
+            let current = move || multi && w.selected.get() == Some(row);
+            let r = element_ref();
+            refs.push((row, r));
+            let mut texts = view().flex_1().min_w(px(0.0));
+            for (k, p) in shown.iter().enumerate() {
+                pieces.push(crate::pretty::Piece { line: i, range: p.range.clone() });
+                // A Pretty line's rows are one line to a copy: nothing between them.
+                let t = piece(line, p.range.clone(), &look, &mut hits_k).continues_text(k > 0).whitespace_normal().test_id(&format!("inspector-piece-{}-{k}", row + 1));
+                texts = texts.child(view().pl(px(p.depth as f32 * INDENT)).child(t));
+            }
+            text_col = text_col.child(
+                view()
+                    .flex_row()
+                    .element_ref(&r)
+                    .bg(move || if current() { rgb(pal::HOVER) } else { rgba(0) })
+                    .test_id(&format!("inspector-row-{}", row + 1))
+                    // Rows a Pretty line adds have no number: it is on its first row only.
+                    // It is no list marker to a copy (a short text beside the text is):
+                    // word joiners, which show nothing, make it longer.
+                    .child(
+                        mono(format!("{}{NOT_A_MARKER}", spaced(row + 1)))
+                            .select_none()
+                            .flex_none()
+                            .w(px(64.0))
+                            .pr(px(10.0))
+                            .pt(px(1.5))
+                            .text_right()
+                            .text_size(px(11.0))
+                            // Darker on the current line's row.
+                            .text_color(move || rgb(if current() { pal::FG } else { pal::GHOST })),
+                    )
+                    .child(texts),
+            );
+        }
+        *rows_shown.borrow_mut() = refs;
+        let (rows, lines, pieces) = (std::rc::Rc::new(rows), std::rc::Rc::new(lines), std::rc::Rc::new(pieces));
+        body.child(
+            text_col
+                // Its text can be selected, to paint it: M, H, or a right click.
+                .selectable(true)
+                // Over two lines it offers Copy only: a Marker stays in one line.
+                .selection_menu(move || w.text_menu())
+                .on_text_selection_change(move |e: &TextSelectionEvent| text_selected(w, &rows, &lines, &pieces, &e.text, e.start))
+                .test_id("inspector-text"),
+        )
     })))
+}
+
+/// What is painted on one stored line, in bytes of it: Syntax Color, the
+/// Markers and Text Highlights, the Matches (backgrounds).
+struct Look {
+    syn: Vec<(Range<usize>, u32)>,
+    paint: Vec<(Range<usize>, u32)>,
+    hits: Vec<(Range<usize>, u32)>,
+}
+
+/// The bytes `at` of `line` as one text, painted as the whole line is: a
+/// Match paints over a Marker. Matches are named `inspector-hit-0`, … for tests.
+fn piece(line: &str, at: Range<usize>, look: &Look, k: &mut usize) -> Text {
+    let mut cuts: Vec<usize> = vec![at.start, at.end];
+    for (r, _) in look.syn.iter().chain(&look.paint).chain(&look.hits) {
+        cuts.extend([r.start.clamp(at.start, at.end), r.end.clamp(at.start, at.end)]);
+    }
+    cuts.retain(|&c| line.is_char_boundary(c));
+    cuts.sort_unstable();
+    cuts.dedup();
+    let within = |rs: &[(Range<usize>, u32)], a: usize, b: usize| rs.iter().find(|(r, _)| r.start <= a && b <= r.end).map(|t| t.1);
+    let mut out = mono("").text_size(px(12.5)).text_color(rgb(crate::file::DEFAULT_COLOR));
+    for c in cuts.windows(2) {
+        let (a, b) = (c[0], c[1]);
+        if a >= b {
+            continue;
+        }
+        let mut t = text(SharedString::from(line[a..b].to_string())).text_color(rgb(within(&look.syn, a, b).unwrap_or(crate::file::DEFAULT_COLOR)));
+        match (within(&look.hits, a, b), within(&look.paint, a, b)) {
+            (Some(h), _) => {
+                t = t.bg(rgb(h)).rounded(px(2.0)).test_id(&format!("inspector-hit-{k}"));
+                *k += 1;
+            }
+            (None, Some(m)) => t = t.bg(rgb(m)),
+            (None, None) => {}
+        }
+        out = out.child(t);
+    }
+    out
+}
+
+/// What the Inspector's selection reports, as text of its stored lines:
+/// within one line it can be painted; over two it is copied only. What ⌘C
+/// copies is always stored text, never the breaks or indent of Pretty.
+fn text_selected(w: Ws, rows: &[usize], lines: &[String], pieces: &[crate::pretty::Piece], text: &str, start: Option<u32>) {
+    let mine = |s: &Option<(String, String)>| s.as_ref().is_some_and(|(f, _)| f.ends_with(":inspector"));
+    if text.is_empty() {
+        if w.marks.sel_text.with_untracked(mine) {
+            w.marks.sel_text.set(None);
+            w.marks.text_sel.set(None);
+        }
+        return;
+    }
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    match crate::pretty::picked(&refs, pieces, text, start) {
+        Some(p) if p.from.0 == p.to.0 => {
+            let (l, at) = p.from;
+            let start16 = lines[l][..at].encode_utf16().count() as u32;
+            w.text_selected(rows[l], "inspector", &lines[l], CellAt::At(0), &p.text, Some(start16));
+        }
+        Some(p) => w.text_selected(rows[p.from.0], "inspector", "", CellAt::Outside, &p.text, None),
+        None => w.text_selected(rows[0], "inspector", "", CellAt::Outside, text, None),
+    }
 }
 
 /// The Time band of the current line: one row per line it is measured from,

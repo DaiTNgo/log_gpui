@@ -409,6 +409,28 @@ impl Space {
         self.own_time(row).map(|_| row)
     }
 
+    /// The rows of row `n`'s block, in order: its Parent Line (itself when it
+    /// is no Continuation Line) and every Continuation Line of it that is
+    /// shown, at most `max`. Just `n` when the block is longer and `n` is
+    /// past the first `max`, or when the file has no Line Index.
+    pub fn block(&self, n: usize, max: usize) -> Vec<usize> {
+        let Some((f, line)) = self.at(n) else { return Vec::new() };
+        let Some(ix) = self.files[f].parsed.indexed.as_ref() else { return vec![n] };
+        let parent = ix.meta(line).and_then(|m| m.parent_of(line)).unwrap_or(line);
+        let mut out = Vec::new();
+        let mut l = parent;
+        while out.len() < max {
+            if l != parent && !ix.meta(l).is_some_and(|m| m.parent_of(l) == Some(parent)) {
+                break;
+            }
+            if let Some(r) = self.row_of(f, l) {
+                out.push(r);
+            }
+            l += 1;
+        }
+        if out.contains(&n) { out } else { vec![n] }
+    }
+
     /// Row `n`'s MODULE (empty when it has none), read again from its line.
     pub fn module_of(&self, n: usize) -> String {
         let Some((f, line)) = self.at(n) else { return String::new() };

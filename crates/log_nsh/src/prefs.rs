@@ -86,7 +86,7 @@ const fn def(page: SetPage, key: &'static str, label: &'static str, place: &'sta
 pub const DENSITY_OPTS: &[(&str, &str)] = &[("compact", "Compact"), ("comfortable", "Comfortable")];
 
 /// Every setting, page by page.
-pub const DEFS: [Def; 13] = [
+pub const DEFS: [Def; 14] = [
     def(SetPage::LogView, "searchHighlight", "Search Highlight", "Focus Pane", "Paint what the Search above finds in the Focus Pane. Off, the pane only lists the lines. Also the pen in the Focus Find bar.", Kind::Switch(true), true),
     def(SetPage::LogView, "syntaxColor", "Syntax Color", "", "Color timestamps, levels, numbers, strings, IDs and stack traces by kind. Text color only, never a background.", Kind::Switch(true), true),
     def(SetPage::LogView, "valueColors", "Value Colors", "", "Give each value of a column its own steady color, such as each module.", Kind::Switch(true), true),
@@ -94,6 +94,7 @@ pub const DEFS: [Def; 13] = [
     def(SetPage::LogView, "sourceCol", "Source Column", "Log Spaces of several files", "Show which server and file each line came from when a space reads more than one.", Kind::Switch(true), true),
     def(SetPage::LogView, "density", "Density", "view and Focus Pane", "Row height of the view and the Focus Pane.", Kind::Choice { def: "comfortable", opts: DENSITY_OPTS }, true),
     def(SetPage::LogView, "timeGap", "Time Gap", "", "Mark a line that comes this long after the line before it. 0 turns it off.", Kind::Number { def: 5, unit: "s" }, true),
+    def(SetPage::LogView, "inspectorPretty", "Pretty", "Inspector", "Show the JSON of a line indented, one key a row. Only how it looks: copying gives the line as stored. Also the Pretty switch in the Inspector's header.", Kind::Switch(false), true),
     Def { group: "Live files", ..def(SetPage::Live, "liveWindow", "Live Window", "per Remote File", "The newest lines each Remote File keeps. Older lines leave the view; Open in full still reads them.", Kind::Number { def: 100_000, unit: "lines" }, true) },
     def(SetPage::Live, "loadMore", "Load More Step", "", "How many older lines one Load more adds to a Remote File.", Kind::Number { def: 10_000, unit: "lines" }, true),
     def(SetPage::Live, "fullRead", "Full Read Limit", "", "The most lines one Open in full reads, every file and generation together. Above it, the app asks first.", Kind::Number { def: 2_000_000, unit: "lines" }, true),
