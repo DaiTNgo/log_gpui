@@ -740,7 +740,7 @@ fn file_row(w: Ws, glyph: &'static str, name: String, tip: String, size: u64, on
         .child(checkbox(on))
         .child(icon(glyph, 14.0).text_color(rgb(pal::HINT)))
         .child(mono(name).flex_1().min_w(px(0.0)).truncate().text_size(px(12.5)).text_color(rgb(pal::FG)))
-        .child(mono(picker::fmt_size(size)).flex_none().text_size(px(11.0)).text_color(rgb(pal::FAINT)));
+        .child(mono(log_core::units::format_bytes(size)).flex_none().text_size(px(11.0)).text_color(rgb(pal::FAINT)));
     let _ = w;
     let r = if tip.is_empty() { r } else { r.tooltip(crate::start::tip(tip)) };
     if ok {

@@ -58,7 +58,7 @@ pub struct CopyRead {
 impl CopyRead {
     /// "Reading web1:/app/app.log.2.gz 45% (17 MB / 38 MB)".
     pub fn progress_text(&self, name: &str) -> String {
-        let size = crate::live::buffer::size_text;
+        let size = crate::units::format_bytes;
         match &self.progress {
             Some((what, done, total)) if *total > 0 => {
                 format!("Reading {name} — {what} {}% ({} / {})", done.min(total) * 100 / total, size(*done), size(*total))

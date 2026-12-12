@@ -503,7 +503,7 @@ pub fn body(w: Ws) -> View {
             .child(checkbox(on))
             .child(icon(ic::FILE, 14.0).text_color(rgb(pal::HINT)))
             .child(mono(e.name.clone()).flex_1().min_w(px(0.0)).truncate().text_size(px(12.5)).text_color(rgb(pal::FG)))
-            .child(mono(device::fmt_size(e.size)).flex_none().text_size(px(11.0)).text_color(rgb(pal::FAINT)));
+            .child(mono(log_core::units::format_bytes(e.size)).flex_none().text_size(px(11.0)).text_color(rgb(pal::FAINT)));
         // No tag on the row: a dimmed archive says why when the pointer is on it.
         let row = if archive { row.tooltip(crate::start::tip("An archive: Copy whole reads it, Follow cannot")) } else { row };
         v = v.child(if archive || glob {

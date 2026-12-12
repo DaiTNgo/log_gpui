@@ -67,17 +67,7 @@ pub struct Trimmed {
     pub text_bytes: usize,
 }
 
-/// `38 MB`, `1.4 GB`, `812 B`.
-pub fn size_text(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1024.0 && unit + 1 < UNITS.len() {
-        value /= 1024.0;
-        unit += 1;
-    }
-    if unit == 0 || value >= 10.0 { format!("{} {}", value.round() as u64, UNITS[unit]) } else { format!("{value:.1} {}", UNITS[unit]) }
-}
+pub use crate::units::format_bytes as size_text;
 
 /// The Break above the output of a Remote Command run again below what its
 /// Remote Cache kept.

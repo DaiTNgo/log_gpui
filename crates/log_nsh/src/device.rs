@@ -613,21 +613,6 @@ pub fn is_glob(path: &str) -> bool {
     glob::is_glob(path)
 }
 
-/// `48.2 MB`, as the Files list writes sizes.
-pub fn fmt_size(n: u64) -> String {
-    const U: [&str; 4] = ["KB", "MB", "GB", "TB"];
-    if n < 1000 {
-        return format!("{n} B");
-    }
-    let mut v = n as f64 / 1000.0;
-    let mut i = 0;
-    while v >= 1000.0 && i < U.len() - 1 {
-        v /= 1000.0;
-        i += 1;
-    }
-    if v < 10.0 { format!("{v:.1} {}", U[i]) } else { format!("{v:.0} {}", U[i]) }
-}
-
 /// The first line the shell prints is its process id, then it becomes the login shell.
 const PID_MARK: &str = "__LOG_NSH_PID=";
 const SHELL_COMMAND: &str = "echo __LOG_NSH_PID=$$; exec \"${SHELL:-/bin/sh}\" -l";
@@ -1360,13 +1345,6 @@ mod tests {
         let mut buf = b"__LOG_NSH_PID=77\r\nlast login\r\n$ ".to_vec();
         assert_eq!(strip_pid(&mut buf, &pid), Some(b"last login\r\n$ ".to_vec()));
         assert_eq!(pid.load(Ordering::SeqCst), 77);
-    }
-
-    #[test]
-    fn sizes() {
-        assert_eq!(fmt_size(48_200_000), "48 MB");
-        assert_eq!(fmt_size(1_100_000), "1.1 MB");
-        assert_eq!(fmt_size(12), "12 B");
     }
 
     #[test]
