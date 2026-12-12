@@ -974,6 +974,13 @@ impl Ws {
         set_timeout(std::time::Duration::from_millis(30), move || pk_field.focus());
     }
 
+    /// Add files… (the menu of a Static Log Space's row): Open Files with the
+    /// Log Space `id` already picked as where the files go (it can still be changed).
+    pub fn open_picker_into(self, id: u64) {
+        self.open_picker();
+        self.pk_into.set(Some(id));
+    }
+
     pub fn close_picker(self) {
         let Ws { pk_open, pk_into_menu, .. } = self;
         pk_open.set(false);

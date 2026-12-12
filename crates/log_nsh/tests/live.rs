@@ -2,7 +2,8 @@
 //! grow when the test says: no network. Follow from ⌘O on a Device, new lines
 //! added at the end, Pause with lines waiting, Clear, a lost connection and its
 //! Break, Load more up to the Full Read Limit, a Remote Command, the palette's
-//! Live commands. Its own test binary: the config folder and the fake are per
+//! Live commands, the menu of a Live Log Space's row (no Pause, Clear or Load
+//! more; Reconnect while lost, Open Device). Its own test binary: the config folder and the fake are per
 //! process. Needs the `[patch]` of `.cargo/config.toml`: run
 //! `bench/make-qjs-patch.sh` first.
 
@@ -32,6 +33,10 @@ fn has_start(app: &Headless, t: &str) -> bool {
 
 fn shows(app: &Headless, sel: &str) -> bool {
     app.screen().count(sel).unwrap_or(0) > 0
+}
+
+fn menu(app: &Headless) -> Vec<String> {
+    app.menu().unwrap_or_default().into_iter().map(|e| e.label).filter(|l| !l.is_empty() && !l.starts_with('-')).collect()
 }
 
 fn settle(app: &mut Headless, ms: u64) {
@@ -182,6 +187,45 @@ fn live_log_spaces() {
     app.press("id:pk-follow").unwrap();
     until(&mut app, "big", |a| has(a, "20 lines") && has(a, "Live · prod-2"));
     assert!(has(&app, "prod-2:/var/log/big/big.log · older lines left the window (Live Window 20)"), "{:?}", texts(&app));
+
+    // ---- The menu of a Live Log Space not shown: its sources, no Pause, Clear or Load more (they are in the top bar).
+    app.right_click("id:space-1").unwrap();
+    settle(&mut app, 100);
+    assert_eq!(menu(&app), vec!["Follow other files…", "Open Device", "Download remote files…", "Rename…", "Remove Log Space"], "connected: no Reconnect");
+    app.close_menu().unwrap();
+    assert!(shows(&app, "id:live-pause") && shows(&app, "id:live-clear"), "Pause and Clear stay in the top bar");
+    // A file of it: no sources, no Pause, Clear or Load more.
+    app.right_click("id:space-1-file-0").unwrap();
+    settle(&mut app, 100);
+    assert_eq!(menu(&app), vec!["Download", "Open in new Log Space", "Copy path", "Rename…", "Remove from Log Space"]);
+    app.close_menu().unwrap();
+    // Lost: Reconnect shows, and tries at once on that space; the space shown does not change.
+    let asked = |f: &FakeRemote| f.told(APP).iter().filter(|c| **c == SourceCommand::Reconnect).count();
+    let before = asked(&fake);
+    fake.lose(APP);
+    fake.retry_fails(APP);
+    let mut lost = false;
+    for _ in 0..60 {
+        app.right_click("id:space-1").unwrap();
+        settle(&mut app, 50);
+        lost = menu(&app).iter().any(|x| x == "Reconnect");
+        if lost {
+            break;
+        }
+        app.close_menu().unwrap();
+    }
+    assert!(lost, "Reconnect while a file is lost: {:?}", menu(&app));
+    assert_eq!(menu(&app), vec!["Follow other files…", "Reconnect", "Open Device", "Download remote files…", "Rename…", "Remove Log Space"]);
+    app.choose_menu_item("Reconnect").unwrap();
+    settle(&mut app, 200);
+    assert_eq!(asked(&fake), before + 1, "tried again at once");
+    assert!(has(&app, "20 lines") && has(&app, "prod-2:/var/log/big/big.log · older lines left the window (Live Window 20)"), "big.log still shown: {:?}", texts(&app));
+    fake.restore(APP);
+    // The one-file space shown: its sources, then its file's items.
+    app.press("id:more-actions").unwrap();
+    settle(&mut app, 100);
+    assert_eq!(menu(&app), vec!["Follow other files…", "Open Device", "Download", "Copy path", "Rename…", "Remove Log Space"]);
+    app.close_menu().unwrap();
     app.press("id:live-load-more").unwrap();
     until(&mut app, "loaded 10 more", |a| has(a, "30 lines"));
     assert!(fake.told("/var/log/big/big.log").contains(&SourceCommand::SetWindow(30)));
@@ -288,6 +332,33 @@ fn live_log_spaces() {
     until(&mut app, "glob again", |a| shows(a, &format!("id:tab-{id}")) && has(a, "api line 60") && has(a, "api line 62"));
     assert!(!has(&app, "api line 61"), "b.log is Gone: {:?}", texts(&app));
     assert_eq!(fake.following(), following);
+
+    // ---- Open Device: the tab of the Device the Live Log Space reads from.
+    app.right_click("id:space-1").unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Open Device").unwrap();
+    until(&mut app, "prod-2's tab", |a| shows(a, "id:tab-page-device-prod-2"));
+
+    // ---- A Live Log Space of this Mac: no Open Device, no Reconnect.
+    app.press("id:open-files").unwrap();
+    settle(&mut app, 200);
+    app.clear("id:pk-input").unwrap();
+    app.type_text("id:pk-input", &format!("{}/", root.display())).unwrap();
+    until(&mut app, "listed here", |a| shows(a, "id:pk-file-here.log"));
+    app.press("id:pk-file-here.log").unwrap();
+    settle(&mut app, 100);
+    app.press("id:pk-lhow").unwrap();
+    settle(&mut app, 100);
+    app.press("id:pk-lhow-follow").unwrap();
+    settle(&mut app, 100);
+    app.press("id:pk-open").unwrap();
+    until(&mut app, "following here.log", |a| has(a, "Live · This Mac"));
+    app.press("id:more-actions").unwrap();
+    settle(&mut app, 100);
+    let items = menu(&app);
+    assert!(items.iter().any(|x| x == "Follow other files…"), "{items:?}");
+    assert!(!items.iter().any(|x| x == "Open Device" || x == "Reconnect"), "{items:?}");
+    app.close_menu().unwrap();
 
     let _ = std::fs::remove_dir_all(&root);
 }

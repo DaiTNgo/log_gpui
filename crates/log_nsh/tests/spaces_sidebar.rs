@@ -2,7 +2,8 @@
 //! the start page while nothing is open, a dropped folder opening as one
 //! space, rows of names only, the chevron, the merged view against one file
 //! alone, names numbered when taken (and a red field for a taken name typed
-//! by hand), and the ⋯ menu, the same as a right-click on the row.
+//! by hand), and the ⋯ menu, the same as a right-click on the row (Add
+//! files… on a Static space's row, open or closed).
 //! Its own test binary: no file comes from the command line.
 //! Needs the `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
 
@@ -165,11 +166,11 @@ fn start_page_then_spaces_sidebar() {
     settle(&mut app, 300);
     app.press("id:more-actions").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Rename…", "Remove Log Space"], "a space of several files");
+    assert_eq!(menu(&app), vec!["Add files…", "Rename…", "Remove Log Space"], "a space of several files");
     app.close_menu().unwrap();
     app.right_click("id:space-1").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Rename…", "Remove Log Space"]);
+    assert_eq!(menu(&app), vec!["Add files…", "Rename…", "Remove Log Space"]);
     // Rename…: the new name shows in the sidebar.
     app.choose_menu_item("Rename…").unwrap();
     settle(&mut app, 200);
@@ -197,12 +198,51 @@ fn start_page_then_spaces_sidebar() {
     assert!(on(&app, "id:space-3") && !on(&app, "id:chevron-3") && !on(&app, "id:space-3-file-0"), "one file, one row, no chevron: {all:?}");
     app.press("id:more-actions").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Reveal in Finder", "Copy path", "Log Format…", "Rename…", "Remove Log Space"]);
+    assert_eq!(menu(&app), vec!["Add files…", "Reveal in Finder", "Copy path", "Log Format…", "Rename…", "Remove Log Space"]);
     // Remove Log Space asks nothing: it goes, and the note offers Undo.
     app.choose_menu_item("Remove Log Space").unwrap();
     settle(&mut app, 300);
     assert!(!on(&app, "id:space-3") && !on(&app, "id:space-ask"), "removed: {:?}", texts(&app));
     assert!(on(&app, "id:undo"), "{:?}", texts(&app));
+
+    // Add files… on a space's row: Open Files, with that space picked as where the files go.
+    app.right_click("id:space-1").unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Add files…").unwrap();
+    settle(&mut app, 200);
+    assert!(has(&app, "Browse this Mac…"), "Open Files shows: {:?}", texts(&app));
+    assert!(!has(&app, "a new Static Log Space"), "the space is picked, not a new one: {:?}", texts(&app));
+    assert!(texts(&app).iter().filter(|x| *x == "payments-eu").count() >= 2, "Open … in payments-eu: {:?}", texts(&app));
+    app.press("id:picker-backdrop").unwrap();
+    settle(&mut app, 200);
+
+    // On a space whose tab is closed: the files go into it, and it opens.
+    for key in ["1-0", "1-1", "1-2", "1"] {
+        if on(&app, &format!("id:close-tab-{key}")) {
+            app.press(&format!("id:close-tab-{key}")).unwrap();
+            settle(&mut app, 300);
+        }
+    }
+    assert!(!on(&app, "id:tab-1") && on(&app, "id:space-1"), "closed, still in the sidebar: {:?}", texts(&app));
+    app.right_click("id:space-1").unwrap();
+    settle(&mut app, 100);
+    assert_eq!(menu(&app), vec!["Add files…", "Rename…", "Remove Log Space"], "a closed Static space");
+    app.choose_menu_item("Add files…").unwrap();
+    settle(&mut app, 200);
+    let extra = root.join("extra.log");
+    std::fs::write(&extra, "2026-12-08 12:00:00.000 INFO extra one\n").unwrap();
+    app.type_text("id:pk-input", &extra.display().to_string()).unwrap();
+    settle(&mut app, 300);
+    app.submit("id:pk-input").unwrap();
+    settle(&mut app, 1500);
+    let all = texts(&app);
+    assert!(all.iter().any(|x| x == "extra.log") && on(&app, "id:tab-1"), "added to payments-eu, which opens: {all:?}");
+    assert!(all.join("|").contains("extra one"), "{all:?}");
+    // A file row of a space of several has no Add files….
+    app.right_click("id:space-1-file-0").unwrap();
+    settle(&mut app, 100);
+    assert!(!menu(&app).iter().any(|x| x == "Add files…"), "{:?}", menu(&app));
+    app.close_menu().unwrap();
 
     let _ = std::fs::remove_dir_all(&root);
 }
