@@ -7,6 +7,7 @@ use crate::file::{GoTo, ParsedRow, Stats, clock, clock_ms};
 use log_core::filter_index::{ViewIndex, ViewIndexRead};
 use log_core::log_format::{FormatChoice, LogFormat};
 use log_core::space_view::{ParsedFile, build_space_view};
+use log_core::text_metrics::text_cells;
 use log_core::view_data::{BoundRows, ViewData};
 use log_core::workspace::log_space::{LogSpace, LogSpaceKind};
 use std::collections::HashMap;
@@ -96,18 +97,6 @@ impl SpaceFile {
 
 /// What a Log Space of `paths` is called: the file's name for one file, else
 /// the folder they share (`payments`), else the first file's stem.
-/// How many monospace columns `s` takes: a wide character (CJK, Hangul,
-/// full-width forms, most emoji) takes two.
-pub fn text_columns(s: &str) -> usize {
-    s.chars()
-        .map(|c| {
-            let c = c as u32;
-            let wide = matches!(c, 0x1100..=0x115F | 0x2E80..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFF60 | 0xFFE0..=0xFFE6 | 0x1F300..=0x1FAFF | 0x20000..=0x3FFFD);
-            if wide { 2 } else { 1 }
-        })
-        .sum()
-}
-
 pub fn space_name(paths: &[PathBuf]) -> String {
     let stem = |p: &Path| p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let whole = |p: &Path| p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -178,7 +167,7 @@ impl Space {
             for (line, _) in indexed.longest_lines_from(0, 8) {
                 let Some(n) = self.row_of(f, line) else { continue };
                 if let Some(r) = self.parsed(n, 1).first() {
-                    widest = widest.max(text_columns(&r.message));
+                    widest = widest.max(text_cells(&r.message));
                 }
             }
         }

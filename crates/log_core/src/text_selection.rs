@@ -5,6 +5,8 @@
 
 use std::ops::Range;
 
+use crate::text_metrics::char_cells;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TextPos {
     /// Position of the row among the rows shown.
@@ -93,48 +95,38 @@ pub fn clip_to_span(selected: &Range<usize>, span: &Range<usize>) -> Option<Rang
     (start < end).then_some(start..end)
 }
 
-/// Move a byte offset to the nearest character boundary at or before it.
-pub fn floor_char_boundary(text: &str, mut byte: usize) -> usize {
-    byte = byte.min(text.len());
-    while byte > 0 && !text.is_char_boundary(byte) {
-        byte -= 1;
-    }
-    byte
+/// Move a byte offset to the nearest character boundary at or before it
+/// (`str::floor_char_boundary`; kept for the callers of this path).
+pub fn floor_char_boundary(text: &str, byte: usize) -> usize {
+    text.floor_char_boundary(byte)
 }
 
 /// The byte offset in `text` of the character whose cell contains `x`, when
-/// every character is `char_width` wide. Characters count as wide (two cells)
-/// when `is_wide` says so (CJK, emoji), so the hit-test follows the glyphs.
+/// every cell is `char_width` wide. A character takes as many cells as
+/// `text_metrics::char_cells` says (two for CJK and emoji, none for a
+/// combining mark), so the hit-test follows the glyphs and agrees with
+/// `text_metrics::text_cells`. A position never falls between a character
+/// and the marks that combine with it.
 pub fn byte_at_x(text: &str, x: f32, char_width: f32) -> usize {
     if x <= 0.0 {
         return 0;
     }
     let mut cursor = 0.0;
-    for (byte, ch) in text.char_indices() {
-        let w = char_width * char_cells(ch);
+    let mut chars = text.char_indices().peekable();
+    while let Some((byte, ch)) = chars.next() {
+        let w = char_width * char_cells(ch) as f32;
         if x < cursor + w / 2.0 {
             return byte;
         }
         cursor += w;
         if x < cursor {
-            return byte + ch.len_utf8();
+            let mut end = byte + ch.len_utf8();
+            while let Some(&(b, c)) = chars.peek().filter(|&&(_, c)| char_cells(c) == 0) {
+                end = b + c.len_utf8();
+                chars.next();
+            }
+            return end;
         }
     }
     text.len()
-}
-
-/// Width of a character in monospace cells: wide glyphs take two.
-pub fn char_cells(ch: char) -> f32 {
-    let c = ch as u32;
-    let wide = matches!(c,
-        0x1100..=0x115F
-        | 0x2E80..=0xA4CF
-        | 0xAC00..=0xD7A3
-        | 0xF900..=0xFAFF
-        | 0xFE30..=0xFE6F
-        | 0xFF00..=0xFF60
-        | 0xFFE0..=0xFFE6
-        | 0x1F300..=0x1FAFF
-        | 0x20000..=0x3FFFD);
-    if wide { 2.0 } else { 1.0 }
 }
