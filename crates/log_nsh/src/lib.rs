@@ -136,6 +136,14 @@ pub fn App() -> impl IntoElement {
             w.widths.set(widths);
         }
     });
+    // The Log Format of the shown Log Space changed (or another shows): a
+    // column it no longer has forgets its switch; a new one shows (ADR-0022).
+    effect(move || {
+        let Some(fields) = w.file.with(|f| f.as_ref().map(|f| f.space.reading.fields.clone())) else { return };
+        if w.cols.with_untracked(|c| c.off.iter().any(|k| !fields.contains(k))) {
+            w.cols.update(|c| c.keep_only(&fields));
+        }
+    });
     // The commands' shortcuts (⌘K, ⌘O, ⌃G, ⌘I, ...) are bound by the
     // Command Palette's registry: `palette_ui::palette_keys` below.
     on_key("escape", move |_| {
@@ -202,7 +210,7 @@ pub fn App() -> impl IntoElement {
                                                     .w(move || Length::from(px(grid::content_width(w))))
                                                     .min_w(relative(1.0))
                                                     .h_full()
-                                                    .child(dynamic(move || grid::column_header(w, w.cols.get(), w.merged(), &w.det_cols.get(), "columns")))
+                                                    .child(dynamic(move || grid::column_header(w, &w.view_cols(), w.cols_hidden(), "columns")))
                                                     .child(view().flex_1().min_h(px(0.0)).test_id("gridbox").child(dynamic(move || {
                                                         // Density, Syntax Color and Value Colors draw the rows anew.
                                                         look.get();

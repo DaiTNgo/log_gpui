@@ -867,7 +867,7 @@ fn gutter(w: Ws, at: usize, n: usize, marker: Option<u32>, current: bool, kept: 
 /// but MESSAGE. Each cell's text can be selected as in the Parsed View
 /// (`grid::text_cell`), but not a "_".
 #[allow(clippy::too_many_arguments)]
-fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, cont: bool, raw: &str, cols: Cols, det: &[String], merged: bool, search: Option<&Compiled>, find: Option<&Compiled>, find_here: bool, row_h: f32, syntax: bool) -> View {
+fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, cont: bool, raw: &str, layout: &[ViewCol], search: Option<&Compiled>, find: Option<&Compiled>, find_here: bool, row_h: f32, syntax: bool) -> View {
     let current = w.selected.get() == Some(n);
     let kept = w.marks.kept.with(|_| w.in_bookmark(n));
     let id = format!("fp-{}", n + 1);
@@ -888,23 +888,22 @@ fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, cont: bool, raw: &str, cols: C
         .items_center()
         .bg(rgb(if current { pal::SELECTED } else { pal::BG }))
         .hover(|s| s.bg(rgb(pal::ROW_HOVER)))
-        .child(gutter(w, at, n, if cont { None } else { r.marker }, current, kept, row_h))
-        .child(under(cell(wd.time).border_r(px(1.0)).border_color(rgb(pal::LINE)), &r.time, at_or(r.at.time, false), pal::MUTED, "time"));
+        .child(gutter(w, at, n, if cont { None } else { r.marker }, current, kept, row_h));
     let vc = w.set.prefs.with_untracked(|p| p.switch("valueColors"));
-    if merged && cols.source {
-        v = v.child(under(cell(wd.source), &r.source, CellAt::Outside, if vc { crate::grid::value_color(&r.source) } else { 0x7A3EB1 }, "source"));
-    }
-    if cols.level {
-        v = v.child(under(cell(wd.level), &r.level, at_or(r.at.level, false), r.level_color, "level"));
-    }
-    if cols.module {
-        v = v.child(under(cell(wd.module), &r.tag, at_or(r.at.tag, false), if vc { crate::grid::value_color(&r.tag) } else { 0x1D4FB0 }, "module"));
-    }
-    for key in det {
-        let i = r.fields.iter().position(|(k, _)| k == key);
-        let val = i.map_or("", |i| r.fields[i].1.as_str());
-        let at = at_or(i.and_then(|i| r.at.fields.get(i).copied().flatten()), false);
-        v = v.child(under(cell(wd.det(key)), val, at, if vc { crate::grid::value_color(val) } else { pal::FG2 }, key));
+    // The Main View's columns, in its order (ADR-0022).
+    for c in layout {
+        v = v.child(match c {
+            ViewCol::Time => under(cell(wd.time).border_r(px(1.0)).border_color(rgb(pal::LINE)), &r.time, at_or(r.at.time, false), pal::MUTED, "time"),
+            ViewCol::Source => under(cell(wd.source), &r.source, CellAt::Outside, if vc { crate::grid::value_color(&r.source) } else { 0x7A3EB1 }, "source"),
+            ViewCol::Level => under(cell(wd.level), &r.level, at_or(r.at.level, false), r.level_color, "level"),
+            ViewCol::Module => under(cell(wd.module), &r.tag, at_or(r.at.tag, false), if vc { crate::grid::value_color(&r.tag) } else { 0x1D4FB0 }, "module"),
+            ViewCol::Field(key) | ViewCol::Detected(key) => {
+                let i = r.fields.iter().position(|(k, _)| k == key);
+                let val = i.map_or("", |i| r.fields[i].1.as_str());
+                let at = at_or(i.and_then(|i| r.at.fields.get(i).copied().flatten()), false);
+                under(cell(wd.det(key)), val, at, if vc { crate::grid::value_color(val) } else { pal::FG2 }, key)
+            }
+        });
     }
     {
         // A stack trace line shows its whole text.
@@ -917,7 +916,7 @@ fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, cont: bool, raw: &str, cols: C
 
 /// The open Focus Tab: the Find bar, the column headers and its lines.
 pub(crate) fn focus_tab(w: Ws) -> View {
-    let Ws { fp, file, cols, search, fh, .. } = w;
+    let Ws { fp, file, search, fh, .. } = w;
     let row_h = w.set.prefs.with_untracked(|p| p.row_h());
     let syntax = w.set.prefs.with_untracked(|p| p.switch("syntaxColor"));
     let arrow = move |label: &'static str, tip: &'static str, id: &'static str, forward: bool| {
@@ -1014,8 +1013,8 @@ pub(crate) fn focus_tab(w: Ws) -> View {
             let find = fp.hits.with(|h| h.compiled.clone());
             let find_here = fp.find_at.get() == Some(n);
             let paint = fh.paints.with(|p| p.as_ref().and_then(|p| p.color(sp.key(), n)));
-            let det = w.det_cols.get();
-            let v = row(w, i, n, &r, cont, &raw, cols.get(), &det, sp.space.is_merged(), hl.as_deref(), find.as_deref(), find_here, row_h, syntax)
+            let layout = w.view_cols();
+            let v = row(w, i, n, &r, cont, &raw, &layout, hl.as_deref(), find.as_deref(), find_here, row_h, syntax)
                 .on_press(move || {
                     fp.from_pane.set(true);
                     w.show_line(n);
@@ -1063,7 +1062,7 @@ pub(crate) fn focus_tab(w: Ws) -> View {
                                 .w(move || Length::from(px(crate::grid::content_width(w))))
                                 .min_w(relative(1.0))
                                 .h_full()
-                                .child(dynamic(move || crate::grid::column_header(w, cols.get(), w.merged(), &w.det_cols.get(), "fp-columns")))
+                                .child(dynamic(move || crate::grid::column_header(w, &w.view_cols(), w.cols_hidden(), "fp-columns")))
                                 .child(view().flex_1().min_h(px(0.0)).child(list)),
                         ),
                 )

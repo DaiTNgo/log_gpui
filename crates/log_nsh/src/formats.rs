@@ -105,7 +105,13 @@ pub fn parsed(path: &Path) -> std::io::Result<ParsedFile> {
 }
 
 fn parsed_with(lib: &[LogFormat], path: &Path) -> std::io::Result<ParsedFile> {
-    let format: Option<Arc<CompiledFormat>> = format_for(lib, path).and_then(|f| compile_template(&f.template).ok()).map(Arc::new);
+    parsed_as(path, format_for(lib, path).as_ref())
+}
+
+/// `path` indexed with `format` (None: Auto-detect), whatever its own is:
+/// a file of a Log Space of several files is read with the Log Space's (blocking).
+pub fn parsed_as(path: &Path, format: Option<&LogFormat>) -> std::io::Result<ParsedFile> {
+    let format: Option<Arc<CompiledFormat>> = format.and_then(|f| compile_template(&f.template).ok()).map(Arc::new);
     if format.is_none() {
         return ParsedFile::from_path(path);
     }
@@ -113,6 +119,43 @@ fn parsed_with(lib: &[LogFormat], path: &Path) -> std::io::Result<ParsedFile> {
     let options = IndexOptions { format, ..IndexOptions::default() };
     let file = IndexedFile::index_now(source, options).map_err(std::io::Error::other)?;
     Ok(ParsedFile::from_indexed(file))
+}
+
+/// How lines are indexed with `format` (None: Auto-detect).
+pub fn options_of(format: Option<&LogFormat>) -> IndexOptions {
+    IndexOptions { format: format.and_then(|f| compile_template(&f.template).ok()).map(Arc::new), ..IndexOptions::default() }
+}
+
+/// The columns of `format` as the views show them, by field name in its
+/// order (`timestamp`, `pid`, `level`, …); Auto-detect's (None) are
+/// TIMESTAMP, LEVEL, MODULE, MESSAGE. A format that cannot be compiled
+/// reads by Auto-detect, so it has Auto-detect's.
+pub fn fields_of(format: Option<&LogFormat>) -> Vec<String> {
+    match format.and_then(|f| compile_template(&f.template).ok()) {
+        Some(c) => c.fields,
+        None => ["timestamp", "level", "module", "message"].iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+/// How many of the first lines of `file` that are not empty and do not
+/// start with whitespace (a stack trace's) `format` does not match, and how
+/// many were looked at (blocking: they are read).
+pub fn mismatches(file: &ParsedFile, format: &LogFormat) -> (usize, usize) {
+    const LOOK: usize = 2000;
+    let Ok(c) = compile_template(&format.template) else { return (0, 0) };
+    let (mut miss, mut seen) = (0, 0);
+    for i in 0..file.len().min(LOOK) {
+        let Some(t) = file.line(i) else { continue };
+        let line = t.to_string();
+        if line.trim().is_empty() || line.starts_with([' ', '\t']) {
+            continue;
+        }
+        seen += 1;
+        if c.read(&line).is_none() {
+            miss += 1;
+        }
+    }
+    (miss, seen)
 }
 
 #[cfg(test)]

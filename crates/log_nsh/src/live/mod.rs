@@ -287,7 +287,18 @@ fn follow_open(
     let mut names = names.into_iter();
     SPACES.with(|s| {
         let mut s = s.borrow_mut();
-        let ls = s.entry(id).or_insert_with(|| LiveSpace::new(space_name.clone(), lim));
+        // Its own Log Format as kept, when it opens again (ADR-0022).
+        let kept = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).and_then(|e| e.format.clone()));
+        let ls = s.entry(id).or_insert_with(|| {
+            let mut ls = LiveSpace::new(space_name.clone(), lim);
+            ls.format = kept;
+            ls
+        });
+        // Files followed into a Live Log Space of one file: it takes that
+        // file's Log Format, so its columns stay.
+        if keep && ls.files.len() == 1 {
+            ls.format = None;
+        }
         for (f, start) in what {
             let given = names.next().filter(|n| !n.trim().is_empty());
             let base = match &f {
@@ -303,10 +314,11 @@ fn follow_open(
                     let taken: Vec<String> = ls.files.iter().map(|x| x.name.clone()).collect();
                     let name = given.unwrap_or_else(|| crate::space::numbered(&base, &taken));
                     let options = options_for(&lib, &base);
+                    let own = crate::formats::format_for(&lib, std::path::Path::new(&base));
                     if keep {
                         followed.push(source_of(device, &f, start));
                     }
-                    ls.add(LiveFile::new(name.clone(), device.to_string(), f, handle, options, lim.window));
+                    ls.add(LiveFile::new(name.clone(), device.to_string(), f, handle, options, lim.window).with_own(own));
                     added.push(name);
                 }
                 Err(e) => failed.push(format!("{base}: {e}")),
@@ -619,6 +631,20 @@ pub fn rename(w: Ws, t: crate::actions::Target, new: String) -> bool {
             w.shown_name.set(name);
         }
     }
+    true
+}
+
+/// The Log Format of the Live Log Space `id` becomes `choice`: its files
+/// are read again with it while it has several. `false` when it is not live.
+pub fn set_format(w: Ws, id: u64, choice: log_core::log_format::FormatChoice) -> bool {
+    let done = with_space(id, |ls| {
+        ls.format = Some(choice);
+        ls.apply_format();
+    });
+    if done.is_none() {
+        return false;
+    }
+    tick_space(w, id, true);
     true
 }
 

@@ -303,6 +303,45 @@ pub fn resolve<'a>(
     library.iter().find(|f| f.globs.iter().any(|g| glob_matches(g.trim(), name)))
 }
 
+impl FormatChoice {
+    /// The choice that reads like `format` (None: Auto-detect).
+    pub fn of(format: Option<&LogFormat>) -> Self {
+        match format {
+            Some(f) => FormatChoice::Format(f.id.clone()),
+            None => FormatChoice::AutoDetect,
+        }
+    }
+
+    /// The Log Format it names in `library` (None: Auto-detect, or a format
+    /// no longer there).
+    pub fn format<'a>(&self, library: &'a [LogFormat]) -> Option<&'a LogFormat> {
+        match self {
+            FormatChoice::Format(id) => library.iter().find(|f| &f.id == id),
+            FormatChoice::AutoDetect => None,
+        }
+    }
+}
+
+/// The Log Format a Log Space reads its lines with (ADR-0022), from each
+/// file's own (`own`, in the Log Space's order: chosen, by glob or none) and
+/// the Log Space's own kept so far (`kept`). A Log Space of one file reads
+/// it with that file's own format. A Log Space of two files or more reads
+/// every line of every file with the Log Space's format, never a file's own;
+/// when it has none yet (made from several files, or kept by an older
+/// version), it takes the first file's. Returns the format applied and the
+/// Log Space's format to keep: it is kept as it was while the Log Space has
+/// one file, so it is used again if the Log Space has two files again.
+pub fn space_format<'a>(library: &'a [LogFormat], kept: Option<&FormatChoice>, own: &[Option<&'a LogFormat>]) -> (Option<&'a LogFormat>, Option<FormatChoice>) {
+    match own {
+        [] => (None, kept.cloned()),
+        [one] => (*one, kept.cloned()),
+        [first, ..] => {
+            let choice = kept.cloned().unwrap_or_else(|| FormatChoice::of(*first));
+            (choice.format(library), Some(choice))
+        }
+    }
+}
+
 // ─── The library ─────────────────────────────────────────────────────────────
 
 /// The Log Formats of the app, saved beside the Servers.

@@ -211,12 +211,21 @@ impl Ws {
                 }),
             });
         }
-        if let Some(path) = match t {
-            Target::File(_, i) => sp.space.files.get(i).map(|f| f.path.clone()),
-            Target::Space(_) if !many => sp.space.files.first().map(|f| f.path.clone()),
-            Target::Space(_) => None,
-        } {
-            out.push(Item { label: "Log Format…", sep: false, run: Box::new(move || crate::log_format_ui::open_file_format(self, &path)) });
+        // Log Format…: a file's own, or a Log Space's of several files (ADR-0022).
+        match t {
+            Target::Space(id) if many => out.push(Item { label: "Log Format…", sep: false, run: Box::new(move || crate::log_format_ui::open_space_log_format(self, id)) }),
+            _ => {
+                let origin = match t {
+                    Target::File(id, i) if many => Some(crate::log_format_ui::Origin::File(id, i)),
+                    _ => None,
+                };
+                if let Some(path) = match t {
+                    Target::File(_, i) => sp.space.files.get(i).map(|f| f.path.clone()),
+                    Target::Space(_) => sp.space.files.first().map(|f| f.path.clone()),
+                } {
+                    out.push(Item { label: "Log Format…", sep: false, run: Box::new(move || crate::log_format_ui::open_file_format(self, &path, origin)) });
+                }
+            }
         }
         if group > 0 {
             if let Some(first) = out.get_mut(group) {
@@ -263,7 +272,8 @@ impl Ws {
         let Some(e) = entry else { return };
         let name = e.names.get(i).cloned().unwrap_or_default();
         let recent = e.sources.iter().filter_map(|s| s.local_path()).collect();
-        self.load_with(Some(id), e.name.clone(), recent, None, None, move || e.open_files());
+        let format = e.format.clone();
+        self.load_with(Some(id), e.name.clone(), recent, None, None, format, move || e.open_files());
         self.say(format!("Located {name} at {}", path.display()));
     }
 

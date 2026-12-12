@@ -92,6 +92,11 @@ pub struct LiveFile {
     pub status: SourceStatus,
     source: Arc<BytesSource>,
     options: IndexOptions,
+    /// Its own Log Format (by its name's glob; None: Auto-detect), and the
+    /// id of the one its lines are read with now (its own, or its Log
+    /// Space's when that has several files).
+    own: Option<log_core::log_format::LogFormat>,
+    reads: Option<String>,
     pub parsed: ParsedFile,
     /// Breaks drawn above lines (by position in the file), with their text.
     pub breaks: BTreeMap<usize, String>,
@@ -135,6 +140,8 @@ impl LiveFile {
             status: SourceStatus::Connecting,
             source,
             options,
+            own: None,
+            reads: None,
             parsed,
             breaks: BTreeMap::new(),
             window,
@@ -147,6 +154,26 @@ impl LiveFile {
             waiting: 0,
             first: 0,
         }
+    }
+
+    /// Its own Log Format, which `options` reads with.
+    pub fn with_own(mut self, own: Option<log_core::log_format::LogFormat>) -> Self {
+        self.reads = own.as_ref().map(|f| f.id.clone());
+        self.own = own;
+        self
+    }
+
+    /// Reads its lines with `format` from now on (those held are read
+    /// again). Returns whether that changed anything.
+    fn read_with(&mut self, format: Option<&log_core::log_format::LogFormat>) -> bool {
+        let id = format.map(|f| f.id.clone());
+        if id == self.reads {
+            return false;
+        }
+        self.reads = id;
+        self.options = crate::formats::options_of(format);
+        self.parsed = Self::index(&self.source, &self.options);
+        true
     }
 
     fn index(source: &Arc<BytesSource>, options: &IndexOptions) -> ParsedFile {
@@ -392,6 +419,10 @@ pub struct LiveSpace {
     rebuild: bool,
     /// What the sources said that the status does not, for the status bar.
     pub said: Vec<String>,
+    /// Its own Log Format, kept (None: not set yet), and what it reads with
+    /// now (ADR-0022): the file's own with one file, its own with several.
+    pub format: Option<log_core::log_format::FormatChoice>,
+    reading: crate::space::Reading,
 }
 
 /// The most lines one pump takes from one file.
@@ -399,7 +430,26 @@ pub const LINES_PER_PUMP: usize = 20_000;
 
 impl LiveSpace {
     pub fn new(name: String, limits: Limits) -> Self {
-        LiveSpace { name, files: Vec::new(), paused: None, limits, built: None, had: Vec::new(), rebuild: true, said: Vec::new() }
+        LiveSpace { name, files: Vec::new(), paused: None, limits, built: None, had: Vec::new(), rebuild: true, said: Vec::new(), format: None, reading: Default::default() }
+    }
+
+    /// Works out the Log Format its files are read with, from how many it
+    /// has (ADR-0022), and reads again those whose format changed.
+    pub fn apply_format(&mut self) {
+        let lib = crate::formats::library();
+        let own: Vec<Option<&log_core::log_format::LogFormat>> = self.files.iter().map(|f| f.own.as_ref()).collect();
+        let (applied, kept) = log_core::log_format::space_format(&lib, self.format.as_ref(), &own);
+        let applied = applied.cloned();
+        let mut changed = false;
+        for f in &mut self.files {
+            changed |= f.read_with(applied.as_ref());
+        }
+        self.format = kept.clone();
+        let reading = crate::space::Reading::of(applied, kept);
+        if changed || reading != self.reading {
+            self.rebuild = true;
+        }
+        self.reading = reading;
     }
 
     /// Renames the space (`file` None) or one of its files; the next build shows it.
@@ -418,6 +468,7 @@ impl LiveSpace {
     pub fn add(&mut self, f: LiveFile) {
         self.files.push(f);
         self.rebuild = true;
+        self.apply_format();
     }
 
     /// Takes what the sources sent. Returns whether anything shown changed.
@@ -578,6 +629,7 @@ impl LiveSpace {
         let f = self.files.remove(i);
         f.send(SourceCommand::Close);
         self.rebuild = true;
+        self.apply_format();
         Some(f.name)
     }
 
@@ -602,7 +654,7 @@ impl LiveSpace {
             Some(s) => s,
             None => {
                 let files = self.files.iter().map(|f| SpaceFile::read(f.name.clone(), PathBuf::from(f.label()), f.parsed.clone())).collect();
-                Space::of_read(self.name.clone(), files, buckets, labels)
+                Space::of_read(self.name.clone(), files, self.reading.clone(), buckets, labels)
             }
         };
         let space = Arc::new(space);

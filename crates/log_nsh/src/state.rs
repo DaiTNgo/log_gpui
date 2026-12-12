@@ -231,30 +231,196 @@ impl Panel {
     }
 }
 
-/// The fixed columns that can be switched off in Columns, one switch for
-/// the Main View and the Bottom View both. TIMESTAMP and MESSAGE have no
-/// switch: they always show. A Log Space keeps its own (in its `ViewState`).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+/// The columns switched off in Columns, one switch for the Main View and
+/// the Bottom View both, by the name of the column in the Log Format the
+/// Log Space reads with (`level`, `module`, `pid`, …; ADR-0022): every
+/// column of the format not listed here shows. TIMESTAMP and MESSAGE have
+/// no switch: they always show. A Log Space keeps its own (in its `ViewState`).
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(from = "SavedCols")]
 pub struct Cols {
     /// The file of each row: shown only in a Log Space of several files.
     pub source: bool,
-    pub level: bool,
-    pub module: bool,
     /// SOURCE was switched in Columns: Settings' Source Column no longer sets it.
-    #[serde(default)]
     pub source_own: bool,
+    /// The columns of the Log Format switched off, by field name.
+    pub off: Vec<String>,
+}
+
+/// `Cols` as kept, also as kept before the columns followed the Log Format
+/// (`level` and `module` switches), which become the same columns off.
+#[derive(serde::Deserialize)]
+struct SavedCols {
+    #[serde(default = "yes")]
+    source: bool,
+    #[serde(default)]
+    source_own: bool,
+    #[serde(default)]
+    off: Vec<String>,
+    #[serde(default)]
+    level: Option<bool>,
+    #[serde(default)]
+    module: Option<bool>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl From<SavedCols> for Cols {
+    fn from(s: SavedCols) -> Self {
+        let mut off = s.off;
+        for (key, on) in [("level", s.level), ("module", s.module)] {
+            if on == Some(false) && !off.iter().any(|k| k == key) {
+                off.push(key.to_string());
+            }
+        }
+        Cols { source: s.source, source_own: s.source_own, off }
+    }
+}
+
+/// A column the Main View and the Bottom View draw, besides the gutter and
+/// MESSAGE (always last, stretching): in the order of [`Cols::layout`].
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum ViewCol {
+    Time,
+    Source,
+    Level,
+    Module,
+    /// A field of the Log Format that is not a fixed column (`pid`, `thread`).
+    Field(String),
+    /// A Detected Field switched on.
+    Detected(String),
+}
+
+impl ViewCol {
+    /// Its key: the test ids' and `Cols::off`'s (`time`, `source`, `level`, `module`, the field's name).
+    pub fn key(&self) -> &str {
+        match self {
+            ViewCol::Time => "time",
+            ViewCol::Source => "source",
+            ViewCol::Level => "level",
+            ViewCol::Module => "module",
+            ViewCol::Field(k) | ViewCol::Detected(k) => k,
+        }
+    }
+
+    /// Its name in the Column Headers and in Columns: as the Log Format names it.
+    pub fn name(&self) -> String {
+        match self {
+            ViewCol::Time => "TIMESTAMP".into(),
+            ViewCol::Detected(k) => k.clone(),
+            other => other.key().to_uppercase(),
+        }
+    }
+}
+
+/// A column of the Log Format (or SOURCE) as Columns lists it, from the
+/// format's fields: `timestamp` -> TIMESTAMP, `message` -> None (MESSAGE
+/// is listed last on its own).
+fn format_col(field: &str) -> Option<ViewCol> {
+    Some(match field {
+        "timestamp" => ViewCol::Time,
+        "level" => ViewCol::Level,
+        "module" => ViewCol::Module,
+        "message" => return None,
+        f => ViewCol::Field(f.to_string()),
+    })
 }
 
 impl Cols {
-    /// A new Log Space's columns: LEVEL and MODULE on, SOURCE as Settings' Source Column says.
+    /// A new Log Space's columns: every column of its format on, SOURCE as
+    /// Settings' Source Column says.
     pub fn starting(source: bool) -> Self {
-        Cols { source, level: true, module: true, source_own: false }
+        Cols { source, source_own: false, off: Vec::new() }
     }
 
-    /// How many columns are switched off ("+N hidden"): SOURCE only counts
-    /// in a Log Space of several files (`merged`).
-    pub fn hidden(&self, merged: bool) -> usize {
-        (merged && !self.source) as usize + !self.level as usize + !self.module as usize
+    /// Whether the column `key` of the format is switched on.
+    pub fn on(&self, key: &str) -> bool {
+        !self.off.iter().any(|k| k == key)
+    }
+
+    /// Switches the column `key` (SOURCE: `source`) on or off.
+    pub fn flip(&mut self, key: &str) {
+        if key == "source" {
+            self.source = !self.source;
+            self.source_own = true;
+        } else if let Some(i) = self.off.iter().position(|k| k == key) {
+            self.off.remove(i);
+        } else {
+            self.off.push(key.to_string());
+        }
+    }
+
+    /// The columns Columns lists, in order, for a Log Format of `fields`:
+    /// its columns in its order, TIMESTAMP first when it has none, SOURCE
+    /// right after TIMESTAMP in a Log Space of several files (`merged`).
+    /// MESSAGE is not among them: it is always last.
+    pub fn listed(fields: &[String], merged: bool) -> Vec<ViewCol> {
+        let mut out: Vec<ViewCol> = Vec::new();
+        for f in fields {
+            if let Some(c) = format_col(f) {
+                if !out.contains(&c) {
+                    out.push(c);
+                }
+            }
+        }
+        if !out.contains(&ViewCol::Time) {
+            out.insert(0, ViewCol::Time);
+        }
+        if merged {
+            let at = out.iter().position(|c| *c == ViewCol::Time).map_or(0, |i| i + 1);
+            out.insert(at, ViewCol::Source);
+        }
+        out
+    }
+
+    /// The columns both views draw, in order (ADR-0022): those of
+    /// [`Cols::listed`] switched on, then the Detected Fields switched on
+    /// (`det`) that are not the format's own; MESSAGE comes after them all.
+    pub fn layout(&self, fields: &[String], merged: bool, det: &[String]) -> Vec<ViewCol> {
+        let mut out: Vec<ViewCol> = Cols::listed(fields, merged)
+            .into_iter()
+            .filter(|c| match c {
+                ViewCol::Time => true,
+                ViewCol::Source => self.source,
+                c => self.on(c.key()),
+            })
+            .collect();
+        for d in det {
+            if !fields.iter().any(|f| f == d) {
+                out.push(ViewCol::Detected(d.clone()));
+            }
+        }
+        out
+    }
+
+    /// How many columns of the format (and SOURCE, in a Log Space of
+    /// several files) are switched off ("+N hidden").
+    pub fn hidden(&self, fields: &[String], merged: bool) -> usize {
+        Cols::listed(fields, merged)
+            .iter()
+            .filter(|c| match c {
+                ViewCol::Time => false,
+                ViewCol::Source => !self.source,
+                c => !self.on(c.key()),
+            })
+            .count()
+    }
+
+    /// "Show all": every column of the format, and SOURCE, on again.
+    pub fn show_all(&mut self, merged: bool) {
+        self.off.clear();
+        if merged && !self.source {
+            self.source = true;
+            self.source_own = true;
+        }
+    }
+
+    /// Keeps the switches of the columns a Log Format of `fields` has: a
+    /// column it no longer has forgets its switch (ADR-0022).
+    pub fn keep_only(&mut self, fields: &[String]) {
+        self.off.retain(|k| fields.iter().any(|f| f == k));
     }
 }
 
@@ -506,31 +672,46 @@ impl Ws {
     /// is then no longer read), with an Undo. TIMESTAMP and MESSAGE always show.
     pub fn hide_column(self, key: &str) {
         let (before, det) = (self.cols.get_untracked(), self.det_cols.get_untracked());
-        let mut c = before;
+        let mut c = before.clone();
+        let fields = untracked(|| self.fmt_fields());
+        let listed = Cols::listed(&fields, true);
         let name = match key {
-            "source" => {
-                c.source = false;
-                c.source_own = true;
-                "SOURCE".to_string()
-            }
-            "level" => {
-                c.level = false;
-                "LEVEL".to_string()
-            }
-            "module" => {
-                c.module = false;
-                "MODULE".to_string()
-            }
             "time" | "message" => return,
-            k if det.iter().any(|d| d == k) => {
+            k if det.iter().any(|d| d == k) && !fields.iter().any(|f| f == k) => {
                 self.det_cols.set(det.iter().filter(|d| *d != k).cloned().collect());
                 k.to_string()
             }
-            _ => return,
+            k => match listed.iter().find(|c| c.key() == k) {
+                Some(col) => {
+                    if k == "source" {
+                        c.source = false;
+                        c.source_own = true;
+                    } else if c.on(k) {
+                        c.flip(k);
+                    }
+                    col.name()
+                }
+                None => return,
+            },
         };
         self.cols.set(c);
         let at = self.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part)));
         self.did(format!("Hid {name}"), Undo::Cols { at, cols: before, det });
+    }
+
+    /// "Show all" of Columns: every column of the Log Format (and SOURCE)
+    /// switched off shows again; Detected Fields stay as they are. Undone with ⌘Z.
+    pub fn show_all_columns(self) {
+        let (before, det) = (self.cols.get_untracked(), self.det_cols.get_untracked());
+        let n = untracked(|| self.cols_hidden());
+        if n == 0 {
+            return;
+        }
+        let mut c = before.clone();
+        c.show_all(untracked(|| self.merged()));
+        self.cols.set(c);
+        let at = self.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part)));
+        self.did(format!("Showed {n} column{}", if n == 1 { "" } else { "s" }), Undo::Cols { at, cols: before, det });
     }
 
     /// ⌘Z, or the toast's Undo: takes back the newest change.
@@ -686,7 +867,8 @@ impl Ws {
                 // A file not there opens as missing; an Archive Entry gone
                 // from the archive cache is unpacked again first.
                 let recent = e.sources.iter().filter_map(|s| s.local_path()).collect();
-                self.load_with(Some(id), e.name.clone(), recent, part, None, move || e.open_files());
+                let format = e.format.clone();
+                self.load_with(Some(id), e.name.clone(), recent, part, None, format, move || e.open_files());
             }
         }
     }
@@ -723,7 +905,7 @@ impl Ws {
             let again = check.then(|| ToastAction::NewSpace { paths: paths.clone(), name: name_given.clone(), names: names.clone() });
             let (all, all_names) = with_new(Vec::new(), Vec::new(), paths, names);
             let recent = all.clone();
-            self.load_with(None, label, recent, None, again, move || (all, all_names));
+            self.load_with(None, label, recent, None, again, None, move || (all, all_names));
             return;
         };
         // Into a Log Space: its files as they are kept when the read starts, then these.
@@ -732,6 +914,11 @@ impl Ws {
             true,
             Rc::new(move |e: &SpaceEntry| {
                 let mut e = e.clone();
+                // Into a Log Space of one file: it takes that file's Log
+                // Format (the first file's, when read), so its columns stay.
+                if e.sources.len() == 1 {
+                    e.format = None;
+                }
                 let mut names = names.clone().into_iter();
                 for p in &paths {
                     let given = names.next();
@@ -762,7 +949,8 @@ impl Ws {
         let tabbed = self.tabs.with_untracked(|v| v.iter().any(|t| t.space == id));
         let recent = next.sources.iter().filter_map(|s| s.local_path()).collect();
         let guard = Guard { base, plan, tabbed, opened };
-        self.read(Some(id), next.name.clone(), recent, None, None, Some(guard), move || next.open_files());
+        let format = next.format.clone();
+        self.read(Some(id), next.name.clone(), recent, None, None, Some(guard), format, move || next.open_files());
     }
 
     /// Reads the files and their names `files` gives as the Log Space
@@ -773,12 +961,14 @@ impl Ws {
     /// With `again` (a new Log Space only), a Static Log Space of the same
     /// files, once Archives are read, opens instead, and the toast's button
     /// does `again`.
-    pub fn load_with(self, id: Option<u64>, space_label: String, recent_paths: Vec<PathBuf>, part: Option<usize>, again: Option<ToastAction>, files: impl FnOnce() -> (Vec<PathBuf>, Vec<String>) + Send + 'static) {
-        self.read(id, space_label, recent_paths, part, again, None, files);
+    /// `format` is the Log Space's own Log Format, as kept (ADR-0022).
+    #[allow(clippy::too_many_arguments)]
+    pub fn load_with(self, id: Option<u64>, space_label: String, recent_paths: Vec<PathBuf>, part: Option<usize>, again: Option<ToastAction>, format: Option<log_core::log_format::FormatChoice>, files: impl FnOnce() -> (Vec<PathBuf>, Vec<String>) + Send + 'static) {
+        self.read(id, space_label, recent_paths, part, again, None, format, files);
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn read(self, id: Option<u64>, space_label: String, recent_paths: Vec<PathBuf>, part: Option<usize>, again: Option<ToastAction>, guard: Option<Guard>, files: impl FnOnce() -> (Vec<PathBuf>, Vec<String>) + Send + 'static) {
+    fn read(self, id: Option<u64>, space_label: String, recent_paths: Vec<PathBuf>, part: Option<usize>, again: Option<ToastAction>, guard: Option<Guard>, format: Option<log_core::log_format::FormatChoice>, files: impl FnOnce() -> (Vec<PathBuf>, Vec<String>) + Send + 'static) {
         let Ws { root, next_id, status, recent, .. } = self;
         // The Static Log Spaces to look for the same files in, in sidebar order.
         let existing: Vec<(u64, String, Vec<SourceSpec>)> = match (&again, id) {
@@ -804,7 +994,7 @@ impl Ws {
                         return Ok(Opened::Existing(id, name));
                     }
                 }
-                Space::open_named(label, &opened, &names, RULER_BUCKETS, CONTENTS_LABELS).map(Opened::Read)
+                Space::open_named(label, &opened, &names, format, RULER_BUCKETS, CONTENTS_LABELS).map(Opened::Read)
             };
             match blocking(open).await {
                 Ok(Ok(Opened::Existing(found, name))) => {
@@ -823,7 +1013,7 @@ impl Ws {
                                 return;
                             };
                             if let Some(g) = guard {
-                                if (&now.name, &now.sources, &now.names) != (&g.base.name, &g.base.sources, &g.base.names) {
+                                if (&now.name, &now.sources, &now.names, &now.format) != (&g.base.name, &g.base.sources, &g.base.names, &g.base.format) {
                                     // It changed meanwhile: read it again from what it is now.
                                     status.set(String::new());
                                     self.load_planned(id, g.opened, g.plan);
@@ -1161,6 +1351,40 @@ impl Ws {
         self.file.with(|f| f.as_ref().is_some_and(|f| f.space.is_merged()))
     }
 
+    /// The fields of the Log Format the shown Log Space reads with, in its
+    /// order (Auto-detect's when none shows).
+    pub fn fmt_fields(self) -> Vec<String> {
+        self.file.with(|f| f.as_ref().map(|f| f.space.reading.fields.clone())).unwrap_or_else(|| crate::formats::fields_of(None))
+    }
+
+    /// The columns both views draw, in order (MESSAGE after them).
+    pub fn view_cols(self) -> Vec<ViewCol> {
+        let fields = self.fmt_fields();
+        let merged = self.merged();
+        self.det_cols.with(|det| self.cols.with(|c| c.layout(&fields, merged, det)))
+    }
+
+    /// Whether a Filter condition or Highlight Rule on column `key` matches
+    /// nothing: the Log Format the shown Log Space reads with has no such
+    /// column, nor do its lines (ADR-0022). It shows dimmed, and is kept.
+    pub fn column_gone(self, key: &str) -> bool {
+        if self.file.with(|f| f.is_none()) || key == "source" || key == log_core::highlight::MESSAGE_COLUMN {
+            return false;
+        }
+        let field = match key {
+            "time" => "timestamp",
+            k => k,
+        };
+        !self.fmt_fields().iter().any(|f| f == field) && !self.fh.columns.with(|c| c.iter().any(|c| c.key == key))
+    }
+
+    /// How many columns of the format (and SOURCE) are switched off.
+    pub fn cols_hidden(self) -> usize {
+        let fields = self.fmt_fields();
+        let merged = self.merged();
+        self.cols.with(|c| c.hidden(&fields, merged))
+    }
+
     pub fn space_name(self) -> String {
         let Ws { shown_name, .. } = self;
         let n = shown_name.get();
@@ -1172,5 +1396,66 @@ impl Ws {
         let (Some(sp), Some(n)) = (file.get(), selected.get()) else { return None };
         let (line, src) = sp.space.raw(n)?;
         Some((n, line, src))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v(s: &[&str]) -> Vec<String> {
+        s.iter().map(|x| x.to_string()).collect()
+    }
+
+    fn keys(cols: &[ViewCol]) -> Vec<String> {
+        cols.iter().map(|c| c.name()).collect()
+    }
+
+    #[test]
+    fn columns_follow_the_log_format_in_its_order() {
+        let fields = v(&["timestamp", "pid", "level", "thread", "message"]);
+        let c = Cols::starting(true);
+        assert_eq!(keys(&Cols::listed(&fields, false)), v(&["TIMESTAMP", "PID", "LEVEL", "THREAD"]));
+        // SOURCE right after TIMESTAMP in a Log Space of several files.
+        assert_eq!(keys(&c.layout(&fields, true, &[])), v(&["TIMESTAMP", "SOURCE", "PID", "LEVEL", "THREAD"]));
+        // A format without MODULE: no MODULE; a new Log Space: nothing hidden.
+        assert!(!keys(&c.layout(&fields, true, &[])).contains(&"MODULE".to_string()));
+        assert_eq!(c.hidden(&fields, true), 0);
+        // Detected Fields switched on come after the format's columns; one of the format's is not detected twice.
+        assert_eq!(keys(&c.layout(&fields, false, &v(&["region", "pid"]))), v(&["TIMESTAMP", "PID", "LEVEL", "THREAD", "region"]));
+        // Auto-detect: TIMESTAMP, LEVEL, MODULE.
+        assert_eq!(keys(&Cols::listed(&crate::formats::fields_of(None), false)), v(&["TIMESTAMP", "LEVEL", "MODULE"]));
+        // A format without a timestamp still has TIMESTAMP first.
+        assert_eq!(keys(&Cols::listed(&v(&["client", "status"]), true)), v(&["TIMESTAMP", "SOURCE", "CLIENT", "STATUS"]));
+    }
+
+    #[test]
+    fn switches_are_kept_by_column_name() {
+        let mut c = Cols::starting(true);
+        c.flip("level");
+        let fields = v(&["timestamp", "level", "module", "message"]);
+        assert_eq!(c.hidden(&fields, false), 1);
+        assert!(!keys(&c.layout(&fields, false, &[])).contains(&"LEVEL".to_string()));
+        // Another format with LEVEL and HOST: LEVEL stays off, HOST shows; MODULE's switch is forgotten.
+        c.flip("module");
+        let other = v(&["timestamp", "host", "level", "message"]);
+        c.keep_only(&other);
+        assert_eq!(c.off, v(&["level"]));
+        assert_eq!(keys(&c.layout(&other, false, &[])), v(&["TIMESTAMP", "HOST"]));
+        // Show all: the format's columns and SOURCE on, Detected Fields untouched.
+        c.source = false;
+        assert_eq!(c.hidden(&other, true), 2);
+        c.show_all(true);
+        assert_eq!((c.hidden(&other, true), c.source, c.source_own), (0, true, true));
+        assert_eq!(keys(&c.layout(&other, true, &[])), v(&["TIMESTAMP", "SOURCE", "HOST", "LEVEL"]));
+    }
+
+    #[test]
+    fn columns_kept_before_they_followed_the_format_still_read() {
+        let old: Cols = serde_json::from_str(r#"{"source":false,"level":false,"module":true,"source_own":true}"#).unwrap();
+        assert_eq!(old, Cols { source: false, source_own: true, off: v(&["level"]) });
+        let new = Cols { source: true, source_own: false, off: v(&["pid"]) };
+        assert_eq!(serde_json::from_str::<Cols>(&serde_json::to_string(&new).unwrap()).unwrap(), new);
+        assert_eq!(serde_json::from_str::<Cols>("{}").unwrap(), Cols::starting(true));
     }
 }

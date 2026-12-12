@@ -174,10 +174,11 @@ fn spaces_tree(w: Ws) -> View {
         let open_tab = tabbed.contains(&id);
         let connected = w.live.info.with(|m| m.get(&id).is_some_and(|i| i.files.iter().any(|f| f.live && f.lost.is_none())));
         // Its files as read, or (no tab reads it) as kept: name, where it is,
-        // and whether it was not found when read.
-        let files: Vec<(String, String, bool)> = match &e.loaded {
-            Some(sp) => sp.files.iter().map(|f| (f.name.clone(), f.path.display().to_string(), f.missing)).collect(),
-            None => e.sources.iter().enumerate().map(|(i, s)| (e.names.get(i).cloned().unwrap_or_default(), s.label(), false)).collect(),
+        // whether it was not found when read, and whether most of its lines
+        // do not match the Log Space's Log Format.
+        let files: Vec<(String, String, bool, bool)> = match &e.loaded {
+            Some(sp) => sp.files.iter().map(|f| (f.name.clone(), f.path.display().to_string(), f.missing, f.mismatch)).collect(),
+            None => e.sources.iter().enumerate().map(|(i, s)| (e.names.get(i).cloned().unwrap_or_default(), s.label(), false, false)).collect(),
         };
         let many = files.len() > 1;
         let open = !collapsed.contains(&id);
@@ -264,7 +265,7 @@ fn spaces_tree(w: Ws) -> View {
             (id, None),
         ));
         if many && open {
-            for (i, (name, path, missing)) in files.iter().enumerate() {
+            for (i, (name, path, missing, mismatch)) in files.iter().enumerate() {
                 let on = shown == Some((id, Some(i)));
                 let file_row = view().h(px(26.0)).flex_row().items_center().pl(px(28.0)).bg(rgb(if on { pal::SELECTED } else { pal::DOCK })).child(
                         // A Live file is on its Device.
@@ -280,6 +281,20 @@ fn spaces_tree(w: Ws) -> View {
                             .on_press(move || w.open_entry(id, Some(i)))
                             .on_context_menu(move |_: &ContextMenuEvent| w.popup_actions(Target::File(id, i))),
                     );
+                // Most of its lines do not match the Log Space's Log Format (ADR-0022).
+                let file_row = if *mismatch {
+                    file_row.child(
+                        view()
+                            .flex_none()
+                            .pr(px(4.0))
+                            .label("Most lines of this file do not match the Log Space's Log Format")
+                            .tooltip(tip("Most lines of this file do not match the Log Space's Log Format".to_string()))
+                            .test_id(&format!("mismatch-{id}-{i}"))
+                            .child(ui("⚠").text_size(px(11.0)).text_color(rgb(pal::WARN))),
+                    )
+                } else {
+                    file_row
+                };
                 v = v.child(hovered(w, file_row.child(more(w, (id, Some(i)), Target::File(id, i))), (id, Some(i))));
             }
         }
