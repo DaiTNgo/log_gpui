@@ -446,8 +446,8 @@ fn terminal_commands_shell_and_shortcuts() {
     std::fs::write(cfg.join("commands.toml"), format!("{MINE}\n[[command]]\nname = \"deploy\"\nrun = \"./deploy.sh\"\n")).unwrap();
     until(&mut app, "/deploy shows in the dock", |a| shows(a, "id:cmds-row-deploy"));
 
-    // ✎ opens the Commands tab; what it does is saved as it is typed.
-    app.press("id:cmds-edit-login").unwrap();
+    // A click opens the Commands tab; what it does is saved as it is typed.
+    app.press("id:cmds-row-login").unwrap();
     settle(&mut app, 200);
     assert!(shows(&app, "id:page-command"), "{:?}", texts(&app));
     assert!(has(&app, "in every Project · saved as you type"), "{:?}", texts(&app));

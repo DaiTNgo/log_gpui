@@ -1,6 +1,7 @@
 //! Terminal Commands managed by hand: the Commands dock (the third panel of
-//! the left dock), the Commands tab that edits one command, and what the
-//! Terminal shows of them (pins above the prompt, Save as command).
+//! the left dock), the Commands tab that edits one command and shows what it
+//! printed when run from here ([`run`]), and what the Terminal shows of them
+//! (pins above the prompt, Save as command).
 //!
 //! A Command Set is one `commands.toml` (`terminal::CmdSet`): the Project's
 //! own (`.logviewer/commands.toml`), "My commands" (the user's file, in every
@@ -10,16 +11,17 @@
 //! as they were, [`restore`]). The Terminal reads the files again.
 
 pub mod dock;
+pub mod run;
 pub mod store;
 pub mod tab;
 
-use crate::marks::FpTab;
 use crate::palette_ui::Command;
 use crate::state::{Page, Undo, Ws};
 use crate::terminal::{self, CmdSet, SetKind, Source, TermCmd};
 use nsh_core::prelude::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+pub use run::{Run, run_in_tab};
 use store::CmdText;
 
 /// The banner over the dock's list: what was just added, with Undo and OK.
@@ -31,6 +33,15 @@ pub struct Banner {
     pub undo_note: String,
     /// The Commands tab Undo closes (a new command's).
     pub close: Option<String>,
+}
+
+/// What a Commands tab shows: the form that edits the command, or what it
+/// printed when it ran from here.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum CmdView {
+    #[default]
+    Edit,
+    Result,
 }
 
 /// What a Commands tab is editing: the command's file and saved name, and the
@@ -48,6 +59,17 @@ pub struct Draft {
     pub set_open: bool,
     /// Why the typed name is not saved.
     pub bad: String,
+    pub view: CmdView,
+    /// The Device it runs on from this tab, once chosen (for this run of the app).
+    pub dev: Option<String>,
+    /// "Run on" lists the Devices to choose from; `true`: the one chosen runs it.
+    pub picking: Option<bool>,
+    /// The values it takes are asked: what is typed so far.
+    pub asking: Option<String>,
+    /// The values typed last: Run again uses them.
+    pub last_args: String,
+    /// The Devices this tab connected to run it: let go when it closes.
+    pub opened: Vec<String>,
 }
 
 /// The Commands dock's state, one field of `Ws`.
@@ -68,6 +90,8 @@ pub struct Cmds {
     pub drafts: Signal<BTreeMap<String, Draft>>,
     /// The Terminal line being saved as a command: its place and the name typed.
     pub saving: Signal<Option<(usize, String)>>,
+    /// What each Commands tab printed when it last ran, by the name in its page.
+    pub runs: Signal<BTreeMap<String, Run>>,
 }
 
 impl Cmds {
@@ -83,6 +107,7 @@ impl Cmds {
             pins: signal(load_pins()),
             drafts: signal(BTreeMap::new()),
             saving: signal(None),
+            runs: signal(BTreeMap::new()),
         }
     }
 }
@@ -183,20 +208,9 @@ pub fn mine(w: Ws) -> PathBuf {
     w.term.loaded.with(|l| l.user.clone())
 }
 
-/// The Device commands run on now, with its name.
-pub fn target(w: Ws) -> Option<crate::device::Device> {
-    terminal::server(w)
-}
-
-/// A Live Log Space that follows a Device shows: a click on a command runs it in its Terminal.
-pub fn live_open(w: Ws) -> bool {
-    terminal::has_terminal(w)
-}
-
-/// Why `c` (of `set`) cannot run here, or `None` when it can.
+/// Why `c` (of `set`) cannot run here, or `None` when it can. The Log
+/// Space shown has no say: a command runs on a Device chosen for it.
 pub fn why_not(w: Ws, set: Option<&CmdSet>, c: &TermCmd) -> Option<String> {
-    let dev = target(w);
-    let dn = dev.as_ref().map_or("this Device".to_string(), |d| d.name.clone());
     if let Some(by) = w.term.loaded.with(|l| l.hidden_by(c)) {
         return Some(format!("Hidden here by the {by}'s /{}", c.name));
     }
@@ -204,27 +218,8 @@ pub fn why_not(w: Ws, set: Option<&CmdSet>, c: &TermCmd) -> Option<String> {
         if !s.here {
             return Some(format!("{} is not in {}", s.label(), terminal::project_name(w)));
         }
-        if !s.runs_on(dev.as_ref()) {
-            return Some(format!("{} runs only on {}: not on {dn}", s.label(), s.scope()));
-        }
     }
     None
-}
-
-/// Runs `c` in the Terminal of the Live Log Space shown: one that takes
-/// `<args>` has its name typed in the prompt instead.
-pub fn run(w: Ws, c: &TermCmd) {
-    if !live_open(w) {
-        edit(w, c);
-        return;
-    }
-    crate::bottom::open_on(w, FpTab::Terminal);
-    if c.args.starts_with('<') {
-        w.term.q.set(format!("/{} ", c.name));
-        terminal::focus(w);
-    } else {
-        terminal::run_line(w, format!("/{}", c.name));
-    }
 }
 
 // ----- the Commands tab -----------------------------------------------------------
@@ -239,8 +234,7 @@ pub fn edit(w: Ws, c: &TermCmd) {
         script: c.run.join("\n"),
         args: c.args.clone(),
         key: c.key.clone(),
-        set_open: false,
-        bad: String::new(),
+        ..Draft::default()
     };
     w.cmds.drafts.update(|m| {
         m.entry(c.name.clone()).or_insert(d);
@@ -279,10 +273,13 @@ pub fn delete(w: Ws, c: &TermCmd) {
     let Some(f) = c.from.file().map(Path::to_path_buf) else { return };
     let name = c.name.clone();
     if change(w, &[&f], format!("Deleted /{name}"), || store::remove(&f, &name).map(|_| ())) {
+        w.close_page(&Page::Command(name.clone()));
         w.cmds.drafts.update(|m| {
             m.remove(&name);
         });
-        w.close_page(&Page::Command(name));
+        w.cmds.runs.update(|m| {
+            m.remove(&name);
+        });
     }
 }
 
@@ -512,7 +509,7 @@ pub fn save_line(w: Ws, line: &str, name: &str) {
     let f = mine(w);
     let text = CmdText { name: name.clone(), about: "Saved from the Terminal".into(), run: vec![line.trim_start_matches('!').trim().to_string()], ..CmdText::default() };
     let f2 = f.clone();
-    if change(w, &[&f], format!("Saved /{name}: type it here, or click it in the Commands dock"), || store::put(&f2, None, &text)) {
+    if change(w, &[&f], format!("Saved /{name}: type it here, or double-click it in the Commands dock"), || store::put(&f2, None, &text)) {
         w.cmds.saving.set(None);
     }
 }

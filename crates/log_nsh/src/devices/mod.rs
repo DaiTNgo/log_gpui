@@ -276,13 +276,31 @@ pub fn open(w: Ws, name: &str) {
     let Some(d) = w.dev.get(name) else { return };
     w.dev.update(name, |rt| rt.view = View::Shell);
     w.show_page(Page::Device(name.to_string()));
-    if d.supported() && matches!(w.dev.rt_of(name).conn, Conn::Off | Conn::Lost) {
-        connect(w, name);
+    match w.dev.rt_of(name).conn {
+        Conn::Off | Conn::Lost if d.supported() => connect(w, name),
+        // Connected for a Terminal Command (no Shell then): its Files and Shell now.
+        Conn::On if !side(name, |s| s.shell.is_some()) => {
+            let path = w.dev.rt_of(name).path;
+            list(w, name, &path);
+            start_shell(w, name);
+        }
+        _ => {}
     }
 }
 
 /// Connects, then lists Files and starts a Shell.
 pub fn connect(w: Ws, name: &str) {
+    connect_with(w, name, true);
+}
+
+/// Connects without a Shell or Files: to run a Terminal Command from its
+/// Commands tab. The Device's tab does not open; its questions are asked
+/// where the command runs (they are in the Device's [`Rt`]).
+pub fn connect_quiet(w: Ws, name: &str) {
+    connect_with(w, name, false);
+}
+
+fn connect_with(w: Ws, name: &str, shell: bool) {
     let Some(d) = w.dev.get(name) else { return };
     if !d.supported() {
         return;
@@ -352,6 +370,10 @@ pub fn connect(w: Ws, name: &str) {
                             rt.retries = 0;
                             rt.lost_at.clear();
                         });
+                        // Quiet, unless the Device's tab opened meanwhile.
+                        if !shell && !w.pages.with_untracked(|v| v.contains(&Page::Device(name.clone()))) {
+                            return;
+                        }
                         let path = devs.rt_of(&name).path;
                         list(w, &name, &path);
                         let has_shell = side(&name, |s| s.shell.is_some());
@@ -481,6 +503,28 @@ pub fn release(w: Ws, name: &str) {
     }
     let Some(d) = w.dev.get(name) else { return };
     let _ = blocking(move || device::remote().disconnect(&d));
+}
+
+/// A Commands tab that connected `name` to run a command closed: the
+/// connection ends unless the Device's tab or a Live Log Space uses it.
+pub fn release_quiet(w: Ws, name: &str) {
+    if w.pages.with_untracked(|v| v.contains(&Page::Device(name.to_string()))) || followed(w, name) {
+        return;
+    }
+    let (ask, key) = side(name, |s| {
+        s.conn_gen += 1;
+        (s.ask_reply.take(), s.key_reply.take())
+    });
+    if let Some(a) = ask {
+        let _ = a.send(None);
+    }
+    if let Some(k) = key {
+        let _ = k.send(false);
+    }
+    w.dev.rt.update(|m| {
+        m.remove(name);
+    });
+    release(w, name);
 }
 
 /// The connection dropped: say when, keep what Files listed, and retry by

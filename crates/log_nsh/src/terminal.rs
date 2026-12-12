@@ -77,6 +77,7 @@ use nsh_core::prelude::*;
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
@@ -635,12 +636,14 @@ fn register(w: Ws) {
 }
 
 /// A Terminal Command's shortcut (or its row in the palette): one without
-/// args runs at once; one that takes args opens the Terminal with its name typed.
+/// args runs at once; one that takes args opens the Terminal with its name
+/// typed. Where no Terminal is, it runs in its Commands tab, as a double
+/// click in the Commands dock does.
 fn run_bound(w: Ws) {
     let Some(name) = palette_ui::running().strip_prefix(PREFIX) else { return };
     let Some(c) = all(w).into_iter().find(|c| c.name == name) else { return };
     if !has_terminal(w) {
-        return w.say(NO_DEVICE.to_string());
+        return crate::commands::run_in_tab(w, &c);
     }
     show(w);
     if c.args.starts_with('<') {
@@ -783,7 +786,7 @@ fn say(w: Ws, kind: Kind, text: impl Into<String>) {
 
 /// A step of a command: a built-in, or a shell command on the Device.
 #[derive(Clone, Debug, PartialEq)]
-enum Step {
+pub(crate) enum Step {
     Built(String, String),
     Shell(String),
     Note(String),
@@ -808,8 +811,21 @@ fn fill(step: &str, spec: &str, args: &str) -> String {
     s
 }
 
-/// What `/name args` (or `!cmd`) runs, step by step; `Err` says why not.
+/// `{device}` and `{user}` of the Device a step runs on.
+fn fill_device(step: &str, dev: Option<&Device>) -> String {
+    match dev {
+        Some(d) => step.replace("{device}", &d.name).replace("{user}", &d.user),
+        None => step.to_string(),
+    }
+}
+
+/// What `/name args` (or `!cmd`) runs in the Terminal, on its Device.
 fn steps_of(w: Ws, line: &str, depth: usize) -> Result<Vec<Step>, String> {
+    steps_on(w, line, server(w).as_ref(), depth)
+}
+
+/// What `/name args` (or `!cmd`) runs on `dev`, step by step; `Err` says why not.
+pub(crate) fn steps_on(w: Ws, line: &str, dev: Option<&Device>, depth: usize) -> Result<Vec<Step>, String> {
     if let Some(cmd) = line.strip_prefix('!') {
         let cmd = cmd.trim();
         return if cmd.is_empty() { Err("Type a shell command after !".into()) } else { Ok(vec![Step::Shell(cmd.to_string())]) };
@@ -825,7 +841,7 @@ fn steps_of(w: Ws, line: &str, depth: usize) -> Result<Vec<Step>, String> {
         let Some(tpl) = w.term.loaded.with(|l| l.launch.clone()) else {
             return Err("No launch command: add launch = \"…{screen}…\" to .logviewer/commands.toml".into());
         };
-        return Ok(vec![Step::Shell(tpl.replace("{screen}", args)), Step::Note(format!("▸ Opened {args} on the test device"))]);
+        return Ok(vec![Step::Shell(fill_device(&tpl.replace("{screen}", args), dev)), Step::Note(format!("▸ Opened {args} on the test device"))]);
     }
     if BUILT.iter().any(|b| b.0 == name) {
         return Ok(vec![Step::Built(name.to_string(), args.to_string())]);
@@ -838,16 +854,15 @@ fn steps_of(w: Ws, line: &str, depth: usize) -> Result<Vec<Step>, String> {
     }
     // A Set chosen for some Devices runs only there.
     if let Some(set) = w.term.loaded.with(|l| l.set_of(&c.from).cloned()) {
-        let d = server(w);
-        if !set.runs_on(d.as_ref()) {
-            return Err(format!("{} runs only on {}: not on {}", set.label(), set.scope(), d.map_or("this Device".to_string(), |d| d.name)));
+        if !set.runs_on(dev) {
+            return Err(format!("{} runs only on {}: not on {}", set.label(), set.scope(), dev.map_or("this Device".to_string(), |d| d.name.clone())));
         }
     }
     let mut out = Vec::new();
     for step in &c.run {
-        let s = fill(step, &c.args, args);
+        let s = fill_device(&fill(step, &c.args, args), dev);
         if s.starts_with('/') {
-            out.extend(steps_of(w, &s, depth + 1)?);
+            out.extend(steps_on(w, &s, dev, depth + 1)?);
         } else {
             let cmd = s.strip_prefix('!').unwrap_or(&s).trim().to_string();
             out.push(Step::Note(format!("runs {cmd}")));
@@ -872,28 +887,10 @@ pub fn run_line(w: Ws, line: String) {
     let at = w.file.get().and_then(|sp| crate::live::mark(sp.id).map(|m| (sp.key(), sp.id, sp.part, m)));
     let t = w.term;
     t.busy.set(true);
+    let dev = server(w);
     w.root.run(|| {
         spawn(async move {
-            let mut on: Option<String> = None;
-            let mut ok = true;
-            for step in steps {
-                match step {
-                    Step::Note(n) => say(w, Kind::Note, n),
-                    Step::Built(name, args) => builtin(w, &name, &args),
-                    Step::Shell(cmd) => {
-                        let Some(d) = server(w) else {
-                            say(w, Kind::Err, "No Device to run on: follow files on a Device first");
-                            ok = false;
-                            break;
-                        };
-                        on = Some(d.name.clone());
-                        if !shell(w, d, cmd).await {
-                            ok = false;
-                            break;
-                        }
-                    }
-                }
-            }
+            let (ok, on) = run_steps(steps, dev, Rc::new(TermSink(w))).await;
             if ok || on.is_some() {
                 set_timeout(SETTLE, move || {
                     let c = at.map(|(space, id, part, m)| Caused { space, id, part, lines: crate::live::lines_since(id, part, &m), what: line });
@@ -905,6 +902,57 @@ pub fn run_line(w: Ws, line: String) {
             }
         })
     });
+}
+
+/// Where the steps of a command say what they do and print: the Terminal's
+/// console, or the result view of a Commands tab.
+pub(crate) trait Sink {
+    fn say(&self, kind: Kind, text: String);
+    /// A built-in step (`/bookmark`, `/clear`, `/help`).
+    fn built(&self, name: &str, args: &str);
+    /// Still wanted: after a Stop, what comes is dropped and no step follows.
+    fn live(&self) -> bool {
+        true
+    }
+}
+
+/// The Terminal's console.
+struct TermSink(Ws);
+
+impl Sink for TermSink {
+    fn say(&self, kind: Kind, text: String) {
+        say(self.0, kind, text);
+    }
+    fn built(&self, name: &str, args: &str) {
+        builtin(self.0, name, args);
+    }
+}
+
+/// Runs `steps` in order on `dev`, saying each into `sink`; a step that
+/// fails stops the rest. Whether all ended well, and the Device a shell
+/// step ran on.
+pub(crate) async fn run_steps(steps: Vec<Step>, dev: Option<Device>, sink: Rc<dyn Sink>) -> (bool, Option<String>) {
+    let mut on: Option<String> = None;
+    for step in steps {
+        if !sink.live() {
+            return (false, on);
+        }
+        match step {
+            Step::Note(n) => sink.say(Kind::Note, n),
+            Step::Built(name, args) => sink.built(&name, &args),
+            Step::Shell(cmd) => {
+                let Some(d) = dev.clone() else {
+                    sink.say(Kind::Err, "No Device to run on: follow files on a Device first".into());
+                    return (false, on);
+                };
+                on = Some(d.name.clone());
+                if !shell(sink.clone(), d, cmd).await {
+                    return (false, on);
+                }
+            }
+        }
+    }
+    (true, on)
 }
 
 /// Says how many lines the command caused (a press on the count shows the
@@ -941,8 +989,8 @@ pub fn show_caused(w: Ws, c: &Caused) {
     w.show_line(first);
 }
 
-/// Runs `cmd` on `d`, its output streamed into the console. `true` when it ended well.
-async fn shell(w: Ws, d: Device, cmd: String) -> bool {
+/// Runs `cmd` on `d`, its output streamed into `sink`. `true` when it ended well.
+async fn shell(sink: Rc<dyn Sink>, d: Device, cmd: String) -> bool {
     enum Ev {
         Out(ExecOut),
         End(Result<Option<u32>, String>),
@@ -961,13 +1009,16 @@ async fn shell(w: Ws, d: Device, cmd: String) -> bool {
     let flush = |part: &mut String, kind: Kind, all: bool| {
         while let Some(i) = part.find('\n') {
             let l: String = part.drain(..=i).collect();
-            say(w, kind, l.trim_end_matches(['\n', '\r']).to_string());
+            sink.say(kind, l.trim_end_matches(['\n', '\r']).to_string());
         }
         if all && !part.is_empty() {
-            say(w, kind, std::mem::take(part));
+            sink.say(kind, std::mem::take(part));
         }
     };
     while let Some(ev) = rx.recv().await {
+        if !sink.live() {
+            return false;
+        }
         match ev {
             Ev::Out(ExecOut::Stdout(b)) => {
                 part[0].push_str(&String::from_utf8_lossy(&b));
@@ -983,15 +1034,15 @@ async fn shell(w: Ws, d: Device, cmd: String) -> bool {
                 return match end {
                     Ok(Some(0)) => true,
                     Ok(Some(code)) => {
-                        say(w, Kind::Err, format!("exit {code}"));
+                        sink.say(Kind::Err, format!("exit {code}"));
                         false
                     }
                     Ok(None) => {
-                        say(w, Kind::Err, "ended without an exit status");
+                        sink.say(Kind::Err, "ended without an exit status".into());
                         false
                     }
                     Err(e) => {
-                        say(w, Kind::Err, e);
+                        sink.say(Kind::Err, e);
                         false
                     }
                 };

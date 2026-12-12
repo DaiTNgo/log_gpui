@@ -1,7 +1,10 @@
-//! The Commands tab: edits one Terminal Command (✎ in the Commands dock).
-//! Its name, its Set (which decides the Projects it is in), what it does and
-//! its script; it saves as you type, into the Set's `commands.toml`. Running
-//! stays in the Terminal ("Run on prod-2"). A built-in opens to read.
+//! The Commands tab of one Terminal Command, with two views as a Device's
+//! tab: the form that edits it (a click in the Commands dock), and what it
+//! printed when it ran from here (a double click, or Run). The form: its
+//! name, its Set (which decides the Projects it is in), what it does and its
+//! script; it saves as you type, into the Set's `commands.toml`. A built-in
+//! opens to read. The result view: the command, the Device it ran on, where
+//! it is, Run again and Stop, then each step and what it printed.
 //!
 //! The script is one step per line, as `run` in `commands.toml`: a line
 //! starting with `/` is another Terminal Command, any other a shell command
@@ -9,10 +12,14 @@
 //! then takes `<service>`.
 
 use super::dock::{check, small_btn};
+use super::run::{self, Run, Status};
 use super::*;
+use crate::devices::Conn;
+use crate::terminal::Kind;
 use crate::kit::*;
 use crate::start::tip;
-use nsh_core::element::desktop::{MenuItem, popup_menu};
+use nsh_core::element::desktop::{MenuItem, popup_menu, popup_menu_at};
+use nsh_core::keymap::When;
 use nsh_core::element::input;
 
 const GREEN: u32 = 0x1F7A4D;
@@ -83,6 +90,11 @@ fn save(w: Ws, page: &str, rename: bool) {
             m.remove(page);
             m.insert(name.clone(), d);
         });
+        w.cmds.runs.update(|m| {
+            if let Some(r) = m.remove(page) {
+                m.insert(name.clone(), r);
+            }
+        });
         w.pages.update(|v| {
             for p in v.iter_mut() {
                 if *p == op {
@@ -112,19 +124,15 @@ fn set_field(w: Ws, page: &str, f: impl FnOnce(&mut Draft)) {
 
 /// The fields keep their own text: the files read again do not build them anew
 /// (the cursor stays). A new name is saved on Enter or when the field is left.
+/// Under the name and the header, the view the tab is on: the form, or what
+/// the command printed when it ran from here ([`result_body`]).
 pub fn page(w: Ws, name: String) -> View {
     let Some(d) = untracked(|| draft(w, &name)) else {
         return view().flex_1().child(ui("This command is no longer open.").p(px(20.0)).text_color(rgb(pal::FAINT)));
     };
     let ro = d.file.is_none();
     let name_q = signal(d.name_q.clone());
-    let about = signal(d.about.clone());
-    let script = signal(d.script.clone());
     let page = name.clone();
-    let gone = {
-        let page = page.clone();
-        move || untracked(|| draft(w, &page)).and_then(|d| current(w, &d)).is_none()
-    };
     let p1 = page.clone();
     let name_field: View = if ro {
         view().w(px(190.0)).child(mono(format!("/{name}")).text_size(px(14.0)).font_weight(FontWeight(600)).text_color(rgb(0x1D4FB0)))
@@ -169,7 +177,29 @@ pub fn page(w: Ws, name: String) -> View {
             let Some(c) = current(w, &d) else { return view() };
             header(w, &p1, &d, &c)
         }));
-    let (pn, pa, ps) = (page.clone(), page.clone(), page.clone());
+    // Only which view shows: typing in the form does not build it anew.
+    let pv = page.clone();
+    let shown = computed(move || w.cmds.drafts.with(|m| m.get(&pv).map(|d| d.view).unwrap_or_default()));
+    let pb = page.clone();
+    let body = dynamic(move || match shown.get() {
+        CmdView::Edit => untracked(|| edit_body(w, pb.clone())),
+        CmdView::Result => untracked(|| result_body(w, pb.clone())),
+    });
+    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG)).test_id("page-command").child(head).child(view().flex_1().min_h(px(0.0)).child(body))
+}
+
+/// The form: what it does, its script, its values, pinned.
+fn edit_body(w: Ws, page: String) -> View {
+    let Some(d) = draft(w, &page) else { return view() };
+    let ro = d.file.is_none();
+    let name = d.name.clone();
+    let about = signal(d.about.clone());
+    let script = signal(d.script.clone());
+    let gone = {
+        let page = page.clone();
+        move || untracked(|| draft(w, &page)).and_then(|d| current(w, &d)).is_none()
+    };
+    let (pn, pa, ps, pq) = (page.clone(), page.clone(), page.clone(), page.clone());
     let mut body = view().w_full().max_w(px(760.0)).px(px(28.0)).pt(px(20.0)).pb(px(28.0)).child(dynamic(move || {
         w.term.loaded.with(|_| ());
         w.cmds.drafts.with(|_| ());
@@ -221,7 +251,7 @@ pub fn page(w: Ws, name: String) -> View {
                     .test_id("cmd-script"),
             )
             .child(ui("Sent to the Device each time it runs; nothing is installed there. One line per step; a line starting with / runs another command. Write {name} for a value that changes.").whitespace_normal().mt(px(6.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT)))
-            .child(dynamic(move || vars_view(&untracked(|| name_q.get()), &script.get())));
+            .child(dynamic(move || vars_view(&untracked(|| draft(w, &pq)).map(|d| d.name).unwrap_or_default(), &script.get())));
     }
     let pp = page.clone();
     body = body.child(dynamic(move || {
@@ -239,7 +269,262 @@ pub fn page(w: Ws, name: String) -> View {
             .child(ui("Pinned above the Terminal's prompt").text_color(rgb(pal::FG2)))
     }));
     body = body.child(view().flex_row().items_center().mt(px(8.0)).child(small_btn(ic::COMMANDS, "Commands dock", "cmd-dock", pal::MUTED, move || show_dock(w))).child(ui("Open the Commands dock").ml(px(6.0)).text_size(px(12.0)).text_color(rgb(pal::ACCENT)).cursor_pointer().on_press(move || show_dock(w))));
-    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG)).test_id("page-command").child(head).child(scroll().flex_1().min_h(px(0.0)).child(body))
+    view().flex_1().min_h(px(0.0)).child(scroll().flex_1().min_h(px(0.0)).child(body))
+}
+
+/// A button of the result view.
+fn btn(label: impl Into<String>, id: &str, primary: bool, press: impl Fn() + 'static) -> View {
+    view()
+        .h(px(26.0))
+        .px(px(11.0))
+        .rounded(px(5.0))
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .border_1()
+        .border_color(rgb(if primary { pal::ACCENT } else { pal::LINE }))
+        .bg(rgb(if primary { pal::ACCENT } else { pal::BG }))
+        .cursor_pointer()
+        .test_id(id)
+        .on_press(press)
+        .child(ui(label.into()).text_size(px(12.0)).font_weight(FontWeight(500)).text_color(rgb(if primary { pal::BG } else { pal::FG2 })))
+}
+
+/// What the command printed when it last ran from here: its first line
+/// (the command, its Device, where it is, Run again, Stop), "Run on" or the
+/// values asked when they are, the Device's questions while it connects,
+/// then each step's command line and what it printed. Not run yet: Run.
+fn result_body(w: Ws, page: String) -> View {
+    let selected = signal(String::new());
+    let p0 = page.clone();
+    let top = dynamic(move || {
+        let run = w.cmds.runs.with(|m| m.get(&p0).cloned());
+        let d = w.cmds.drafts.with(|m| m.get(&p0).cloned());
+        let Some(d) = d else { return view() };
+        result_head(w, &p0, &d, run.as_ref())
+    });
+    let p1 = page.clone();
+    // The prompts: "Run on", the values asked. Built again only when they change.
+    let prompt_state = computed(move || w.cmds.drafts.with(|m| m.get(&p1).map(|d| (d.picking, d.asking.is_some()))));
+    let p2 = page.clone();
+    let prompts = dynamic(move || {
+        let Some((picking, asking)) = prompt_state.get() else { return view() };
+        untracked(|| {
+            if let Some(runs) = picking {
+                return run_on(w, &p2, runs);
+            }
+            if asking {
+                return ask_values(w, &p2);
+            }
+            view()
+        })
+    });
+    let p3 = page.clone();
+    let connecting = computed(move || w.cmds.runs.with(|m| m.get(&p3).filter(|r| r.status == Status::Connecting).map(|r| r.dev.clone())));
+    let p4 = page.clone();
+    let sign_in = dynamic(move || match connecting.get() {
+        Some(dev) => {
+            let p = p4.clone();
+            view()
+                .mx(px(16.0))
+                .mt(px(10.0))
+                .p(px(12.0))
+                .gap(px(8.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(rgb(pal::LINE))
+                .test_id("cmd-res-connecting")
+                .child(ui(format!("Connecting to {dev}…")).font_weight(FontWeight(600)))
+                .child(crate::devices::tab::sign_in(w, dev.clone()))
+                .child(view().flex_row().child(btn("Cancel", "cmd-res-cancel-connect", false, move || run::stop(w, &p))))
+        }
+        None => view(),
+    });
+    let p5 = page.clone();
+    let lines = scroll()
+        .flex_1()
+        .min_h(px(0.0))
+        .mt(px(8.0))
+        .bg(rgb(0xFCFCFD))
+        .border_t(px(1.0))
+        .border_color(rgb(pal::LINE_SOFT))
+        .selectable(true)
+        .on_text_selection_change(move |e: &TextSelectionEvent| selected.set(e.text.to_string()))
+        .on_context_menu({
+            let p = page.clone();
+            move |e: &ContextMenuEvent| result_menu(w, &p, selected.get_untracked(), e.page_position)
+        })
+        .label("Result — right-click: Copy, Copy all")
+        .test_id("cmd-res-console")
+        .child(dynamic(move || {
+            let run = w.cmds.runs.with(|m| m.get(&p5).cloned());
+            let mut v = view().px(px(16.0)).py(px(8.0)).test_id("cmd-res-lines");
+            let Some(run) = run else { return v };
+            for (k, t) in run.lines {
+                let (pre, color, weight) = match k {
+                    Kind::You => ("$ ", 0x1F7A4D, 600),
+                    Kind::Err => ("  ", pal::ERROR, 400),
+                    Kind::Note => ("  ", pal::FAINT, 400),
+                    _ => ("  ", pal::FG2, 400),
+                };
+                v = v.child(
+                    view()
+                        .flex_row()
+                        .mt(px(if k == Kind::You { 6.0 } else { 0.0 }))
+                        .child(mono(pre).text_color(rgb(pal::FAINT)))
+                        .child(mono(t).whitespace_normal().flex_1().min_w(px(0.0)).text_color(rgb(color)).font_weight(FontWeight(weight))),
+                );
+            }
+            v
+        }));
+    view().flex_1().min_h(px(0.0)).test_id("cmd-result").child(top).child(prompts).child(sign_in).child(lines)
+}
+
+/// The first line of the result view.
+fn result_head(w: Ws, page: &str, d: &Draft, run: Option<&Run>) -> View {
+    let mut v = view().flex_none().flex_row().items_center().gap(px(10.0)).px(px(16.0)).pt(px(12.0)).child(mono(format!("/{}", d.name)).text_size(px(13.0)).font_weight(FontWeight(600)).text_color(rgb(0x1D4FB0)));
+    let Some(run) = run else {
+        let p = page.to_string();
+        return v
+            .child(ui("Not run yet").text_color(rgb(pal::FAINT)).test_id("cmd-res-status"))
+            .child(spacer())
+            .child(btn("Run", "cmd-res-run", true, move || run::run_here(w, &p, false)));
+    };
+    let dev = if run.dev.is_empty() { d.dev.clone().unwrap_or_default() } else { run.dev.clone() };
+    if !dev.is_empty() {
+        let p = page.to_string();
+        v = v.child(
+            ui(format!("on {dev}"))
+                .text_color(rgb(pal::ACCENT))
+                .cursor_pointer()
+                .tooltip(tip("Run it on another Device".to_string()))
+                .test_id("cmd-res-dev")
+                .on_press(move || run::change_device(w, &p)),
+        );
+    }
+    let color = match run.status {
+        Status::Done => GREEN,
+        Status::Failed(_) => pal::ERROR,
+        _ => pal::MUTED,
+    };
+    v = v.child(ui(run.status_text()).text_color(rgb(color)).test_id("cmd-res-status")).child(spacer());
+    let p = page.to_string();
+    if run.running() {
+        v = v.child(btn("Stop", "cmd-res-stop", false, move || run::stop(w, &p)));
+    } else {
+        v = v.child(btn("Run again", "cmd-res-again", true, move || run::run_here(w, &p, true)));
+    }
+    v
+}
+
+/// "Run on": the Devices the command can run on, connected ones first. Esc cancels.
+fn run_on(w: Ws, page: &str, runs: bool) -> View {
+    let Some(c) = untracked(|| draft(w, page)).and_then(|d| current(w, &d)) else { return view() };
+    let devs = run::devices_for(w, &c).unwrap_or_default();
+    let p = page.to_string();
+    let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
+    on_key_with("escape", always, move |_| run::cancel(w, &p));
+    let mut m = view()
+        .mx(px(16.0))
+        .mt(px(10.0))
+        .w(px(320.0))
+        .p(px(4.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(rgb(pal::LINE))
+        .bg(rgb(pal::BG))
+        .test_id("cmd-pick")
+        .child(ui(if runs { format!("Run /{} on", c.name) } else { "Run on".to_string() }).px(px(8.0)).py(px(4.0)).text_size(px(11.5)).text_color(rgb(pal::MUTED)));
+    for d in devs {
+        let on = w.dev.rt_of(&d.name).conn == Conn::On;
+        let (p, n) = (page.to_string(), d.name.clone());
+        m = m.child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .px(px(8.0))
+                .py(px(6.0))
+                .rounded(px(5.0))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .test_id(&format!("cmd-pick-{}", d.name))
+                .on_press(move || run::picked(w, &p, &n, false))
+                .child(view().w(px(7.0)).h(px(7.0)).rounded(px(4.0)).bg(rgb(if on { GREEN } else { pal::GHOST })))
+                .child(ui(d.name.clone()).flex_1().font_weight(FontWeight(500)))
+                .child(ui(if on { "connected".to_string() } else { d.short() }).text_size(px(11.0)).text_color(rgb(pal::FAINT))),
+        );
+    }
+    let p = page.to_string();
+    m.child(view().h(px(1.0)).mx(px(2.0)).my(px(4.0)).bg(rgb(pal::LINE_SOFT))).child(
+        view()
+            .flex_row()
+            .items_center()
+            .px(px(8.0))
+            .py(px(5.0))
+            .rounded(px(5.0))
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(pal::HOVER)))
+            .test_id("cmd-pick-cancel")
+            .on_press(move || run::cancel(w, &p))
+            .child(ui("Cancel").flex_1().text_color(rgb(pal::FG2)))
+            .child(ui("Esc").text_size(px(11.0)).text_color(rgb(pal::FAINT))),
+    )
+}
+
+/// The values the command takes, asked before it runs: Enter runs, Esc cancels.
+fn ask_values(w: Ws, page: &str) -> View {
+    let Some(d) = untracked(|| draft(w, page)) else { return view() };
+    let Some(c) = current(w, &d) else { return view() };
+    let typed = signal(d.asking.clone().unwrap_or_default());
+    let names = terminal::arg_names(&c.args).join(" ");
+    let (p1, p2, p3) = (page.to_string(), page.to_string(), page.to_string());
+    let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
+    on_key_with("escape", always, move |_| run::cancel(w, &p3));
+    let field = element_ref();
+    let f2 = field.clone();
+    set_timeout(std::time::Duration::from_millis(30), move || f2.focus());
+    view()
+        .mx(px(16.0))
+        .mt(px(10.0))
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .test_id("cmd-res-ask")
+        .child(mono(format!("/{} {}", c.name, c.args)).text_color(rgb(PURPLE)))
+        .child(
+            input()
+                .w(px(220.0))
+                .h(px(26.0))
+                .font_family(MONO)
+                .text_size(px(12.5))
+                .placeholder(names.clone())
+                .label(names)
+                .value(typed)
+                .on_change(move |s: &str| typed.set(s.to_string()))
+                .submit_behavior(nsh_core::SubmitBehavior::Submit)
+                .on_submit(move |_: &str| run::submit_args(w, &p1, &typed.get_untracked()))
+                .element_ref(&field)
+                .test_id("cmd-res-args"),
+        )
+        .child(btn("Run", "cmd-res-args-run", true, move || run::submit_args(w, &p2, &typed.get_untracked())))
+        .child(ui("Esc cancels").text_size(px(11.0)).text_color(rgb(pal::FAINT)))
+}
+
+/// A right click in the result: Copy (while text is selected), Copy all.
+fn result_menu(w: Ws, page: &str, sel: String, at: Point<Points>) {
+    let text = w.cmds.runs.with_untracked(|m| m.get(page).map(Run::text)).unwrap_or_default();
+    let mut items = Vec::new();
+    if !sel.is_empty() {
+        items.push(MenuItem::new("Copy").on_select(move || {
+            let _ = set_clipboard(sel.clone());
+        }));
+    }
+    items.push(MenuItem::new("Copy all").on_select(move || {
+        let _ = set_clipboard(text.clone());
+    }));
+    let _ = popup_menu_at(items, at);
 }
 
 /// The values the script takes, each typed when it runs.
@@ -259,15 +544,14 @@ fn vars_view(name: &str, script: &str) -> View {
     list
 }
 
-/// The Set button and menu, the saved note, Run on, ⋯ (they follow the files).
+/// The Set button and menu, the saved note, Run (on the form), the switch
+/// between the form and the result, ⋯ (they follow the files).
 fn header(w: Ws, page: &str, d: &Draft, c: &TermCmd) -> View {
     let ro = d.file.is_none();
     let loaded = w.term.loaded.get_untracked();
     let set = loaded.set_of(&c.from).cloned();
-    let dev = target(w);
-    let dn = dev.as_ref().map_or("this Device".to_string(), |d| d.name.clone());
     let why = why_not(w, set.as_ref(), c);
-    let can = why.is_none() && live_open(w);
+    let can = why.is_none();
     let p3 = page.to_string();
     let set_label = match &set {
         None => "Built in".to_string(),
@@ -312,12 +596,58 @@ fn header(w: Ws, page: &str, d: &Draft, c: &TermCmd) -> View {
     }
     let try_tip = match &why {
         Some(y) => y.clone(),
-        None if !live_open(w) => "No Live Log Space open: open one to run it".to_string(),
-        None if c.args.starts_with('<') => format!("Runs in the Terminal of {}: type {} there", w.space_name(), c.args),
-        None => format!("Runs in the Terminal of {}", w.space_name()),
+        None => match &d.dev {
+            Some(n) => format!("Runs on {n} and shows what it prints"),
+            None => "Runs on a Device you choose and shows what it prints".to_string(),
+        },
     };
-    let tc = c.clone();
     let mc = c.clone();
+    let (pr, ps) = (page.to_string(), page.to_string());
+    let result = d.view == CmdView::Result;
+    let switch = view()
+        .h(px(28.0))
+        .px(px(10.0))
+        .rounded(px(5.0))
+        .border_1()
+        .border_color(rgb(pal::LINE))
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(pal::HOVER)))
+        .tooltip(tip(if result { "Edit the command".to_string() } else { "What it printed when it last ran from here".to_string() }))
+        .test_id("cmd-view")
+        .on_press(move || {
+            w.cmds.drafts.update(|m| {
+                if let Some(d) = m.get_mut(&ps) {
+                    d.view = if d.view == CmdView::Edit { CmdView::Result } else { CmdView::Edit };
+                }
+            })
+        })
+        .child(icon(if result { ic::PEN } else { ic::PLAY }, 10.0).text_color(rgb(pal::MUTED)))
+        .child(ui(if result { "Edit" } else { "Result" }).text_size(px(12.0)).text_color(rgb(pal::FG2)));
+    let run_btn = if result {
+        view()
+    } else {
+        view()
+            .h(px(28.0))
+            .px(px(12.0))
+            .rounded(px(5.0))
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .bg(rgb(if can { pal::ACCENT } else { 0xA9BCE3 }))
+            .cursor_pointer()
+            .tooltip(tip(try_tip))
+            .test_id("cmd-try")
+            .on_press(move || {
+                if can {
+                    run::run_here(w, &pr, false)
+                }
+            })
+            .child(icon(ic::PLAY, 10.0).text_color(rgb(pal::BG)))
+            .child(ui("Run").font_weight(FontWeight(500)).text_color(rgb(pal::BG)))
+    };
     view()
         .flex_1()
         .flex_row()
@@ -327,26 +657,8 @@ fn header(w: Ws, page: &str, d: &Draft, c: &TermCmd) -> View {
         .child(set_box)
         .child(ui(saved).text_size(px(11.5)).text_color(rgb(pal::FAINT)).test_id("cmd-saved"))
         .child(spacer())
-        .child(
-            view()
-                .h(px(28.0))
-                .px(px(12.0))
-                .rounded(px(5.0))
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .bg(rgb(if can { pal::ACCENT } else { 0xA9BCE3 }))
-                .cursor_pointer()
-                .tooltip(tip(try_tip))
-                .test_id("cmd-try")
-                .on_press(move || {
-                    if can {
-                        run(w, &tc)
-                    }
-                })
-                .child(icon(ic::PLAY, 10.0).text_color(rgb(pal::BG)))
-                .child(ui(format!("Run on {dn}")).font_weight(FontWeight(500)).text_color(rgb(pal::BG))),
-        )
+        .child(run_btn)
+        .child(switch)
         .child(
             view()
                 .w(px(28.0))
@@ -445,8 +757,6 @@ fn more_menu(w: Ws, c: &TermCmd) {
 fn note(w: Ws, d: &Draft, c: &TermCmd) -> View {
     let loaded = w.term.loaded.get_untracked();
     let set = loaded.set_of(&c.from).cloned();
-    let dev = target(w);
-    let dn = dev.as_ref().map_or("this Device".to_string(), |d| d.name.clone());
     let project = terminal::project_name(w);
     let note = if d.file.is_none() {
         Some(("Built into the app. Make a copy (⋯) to change it.".to_string(), false))
@@ -456,8 +766,8 @@ fn note(w: Ws, d: &Draft, c: &TermCmd) -> View {
         Some((format!("Hidden in {project} by the {by}'s /{}. Rename this one to use both.", c.name), true))
     } else if let Some(s) = set.as_ref().filter(|s| !s.here) {
         Some((format!("{} is not in {project}. Add it with + Add Set in the Commands dock.", s.label()), true))
-    } else if let Some(s) = set.as_ref().filter(|s| !s.runs_on(dev.as_ref())) {
-        Some((format!("{} runs only on {}, so not on {dn}. Change it in the Set menu of the Commands dock.", s.label(), s.scope()), true))
+    } else if let Some(s) = set.as_ref().filter(|s| !s.devices.is_empty() && run::devices_for(w, c).is_err()) {
+        Some((format!("{} runs only on {}: no such Device is saved. Change it in the Set menu of the Commands dock.", s.label(), s.scope()), true))
     } else {
         None
     };

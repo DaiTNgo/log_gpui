@@ -1356,6 +1356,10 @@ impl Ws {
         if let Page::Device(n) = p {
             crate::devices::tab_closed(self, n);
         }
+        // A Commands tab lets go of the Devices it connected to run its command.
+        if let Page::Command(n) = p {
+            crate::commands::run::closed(self, n);
+        }
     }
 
     pub fn line_count(self) -> usize {

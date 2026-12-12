@@ -121,6 +121,20 @@ fn off(w: Ws, name: String) -> View {
 }
 
 fn connecting(w: Ws, name: String) -> View {
+    let n = name.clone();
+    centered(
+        card()
+            .test_id("dev-connecting")
+            .child(ui(format!("Connecting to {name}…")).font_weight(FontWeight(600)).text_color(rgb(pal::FG)))
+            .child(sign_in(w, name))
+            .child(view().flex_row().child(button("Cancel", "dev-cancel", false, move || super::disconnect(w, &n)))),
+    )
+}
+
+/// The steps of connecting to `name`, then its Sign-in Prompt or a host key
+/// to trust, when it asks: in the Device's tab, and where a Terminal
+/// Command waits for the Device to run on.
+pub(crate) fn sign_in(w: Ws, name: String) -> View {
     let devs = w.dev;
     let n = name.clone();
     let steps = dynamic(move || {
@@ -195,15 +209,7 @@ fn connecting(w: Ws, name: String) -> View {
             )
             .child(text("Answers are never stored.").font_family(SANS).text_size(px(11.0)).text_color(rgb(pal::FAINT)))
     });
-    let n = name.clone();
-    centered(
-        card()
-            .test_id("dev-connecting")
-            .child(ui(format!("Connecting to {name}…")).font_weight(FontWeight(600)).text_color(rgb(pal::FG)))
-            .child(steps)
-            .child(ask)
-            .child(view().flex_row().child(button("Cancel", "dev-cancel", false, move || super::disconnect(w, &n)))),
-    )
+    view().gap(px(10.0)).child(steps).child(ask)
 }
 
 fn unsupported(w: Ws, name: String) -> View {

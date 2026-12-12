@@ -1,7 +1,8 @@
 //! The Commands dock: every Terminal Command usable in this Project, grouped
-//! by Command Set. A click runs one in the Terminal of the open Live Log
-//! Space (no Live Log Space: it opens in its tab); ✎ edits it; right-click or
-//! ⋯ gives Pin, Edit, Move to another Set…, Delete. A click on a Set's name
+//! by Command Set. As a Device's row: a click opens one in its Commands tab
+//! to edit it, a double click runs it there, on a Device chosen for it
+//! ([`super::run`]); right-click or ⋯ gives Pin, Move to another Set…,
+//! Delete. A click on a Set's name
 //! opens its menu: where it is used, the Devices it runs on, Export, Delete.
 //! "+ Add Set" puts another Set in this Project or makes one. A `.toml`
 //! dropped on the list (or Import…) becomes a Set used here.
@@ -39,7 +40,7 @@ fn head(w: Ws) -> View {
         .child(dynamic(move || {
             let n = terminal::all(w).len() + w.term.loaded.with(|l| l.sets.iter().filter(|s| s.here).map(|s| s.cmds.len()).sum::<usize>().saturating_sub(l.cmds.len()));
             if n <= FILTER_AT && empty.get() {
-                view().flex_1().child(ui(format!("{n} commands · click runs one")).flex_1().text_size(px(12.0)).text_color(rgb(pal::MUTED)).test_id("cmds-count"))
+                view().flex_1().child(ui(format!("{n} commands · double-click runs one")).flex_1().text_size(px(12.0)).text_color(rgb(pal::MUTED)).test_id("cmds-count"))
             } else {
                 view().flex_1().min_w(px(0.0)).child(input()
                     .flex_1()
@@ -116,19 +117,15 @@ fn banner(w: Ws) -> View {
     }))
 }
 
-/// The Sets used here: those that run on this Device first.
+/// The Sets used here.
 fn here_sets(w: Ws) -> Vec<CmdSet> {
-    let dev = target(w);
-    let mut v: Vec<CmdSet> = sets(w).into_iter().filter(|s| s.here).collect();
-    v.sort_by_key(|s| !s.runs_on(dev.as_ref()));
-    v
+    sets(w).into_iter().filter(|s| s.here).collect()
 }
 
 fn list(w: Ws) -> View {
     let c = w.cmds;
     let body = dynamic(move || {
         let q = c.q.get().to_lowercase();
-        let dev = target(w);
         let mut v = view().pt(px(2.0)).pb(px(8.0));
         // The built-ins first: they are in every Project.
         let built: Vec<TermCmd> = terminal::builtins().into_iter().filter(|b| matches(b, &q)).collect();
@@ -139,7 +136,7 @@ fn list(w: Ws) -> View {
             }
         }
         for s in here_sets(w) {
-            let sub = set_sub(w, &s, dev.as_ref());
+            let sub = set_sub(w, &s);
             let shown: Vec<TermCmd> = s.cmds.iter().filter(|x| matches(x, &q)).cloned().collect();
             if !q.is_empty() && shown.is_empty() {
                 continue;
@@ -149,7 +146,7 @@ fn list(w: Ws) -> View {
                 v = v.child(set_menu(w, &s));
             }
             if s.cmds.is_empty() {
-                v = v.child(ui("Empty. Open a command with ✎ and choose this Set.").whitespace_normal().px(px(12.0)).pt(px(2.0)).pb(px(6.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT)));
+                v = v.child(ui("Empty. Open a command and choose this Set.").whitespace_normal().px(px(12.0)).pt(px(2.0)).pb(px(6.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT)));
             }
             for x in shown {
                 v = v.child(row(w, Some(s.clone()), x));
@@ -178,15 +175,12 @@ fn matches(c: &TermCmd, q: &str) -> bool {
     q.is_empty() || c.name.to_lowercase().contains(q) || c.about.to_lowercase().contains(q)
 }
 
-/// `every Project`, `not on prod-2 · …`, `also in payments · on #prod`.
-fn set_sub(w: Ws, s: &CmdSet, dev: Option<&crate::device::Device>) -> String {
+/// `every Project`, `also in payments · on #prod`.
+fn set_sub(w: Ws, s: &CmdSet) -> String {
     match s.kind {
         SetKind::Mine => "every Project".to_string(),
         SetKind::Project => ".logviewer/commands.toml".to_string(),
         SetKind::Named => {
-            if !s.runs_on(dev) {
-                return format!("not on {} · {}", dev.map_or("this Device".to_string(), |d| d.name.clone()), s.scope());
-            }
             let root = w.term.loaded.with(|l| l.root.clone());
             let others: Vec<String> = s.projects.iter().filter(|p| Some(*p) != root.as_ref()).map(|p| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()).collect();
             let mut parts = Vec::new();
@@ -351,23 +345,23 @@ pub(crate) fn check(on: bool) -> View {
     if on { b.child(icon(ic::CHECK, 10.0).text_color(rgb(pal::BG))) } else { b }
 }
 
-/// One command: ▸ name args key ✎ ⋯. A click runs it; one that cannot run here is faint.
+/// One command: ▸ name args key ⋯. A click opens it to edit; a double
+/// click runs it in its tab. One that cannot run here is faint (a double
+/// click says why).
 fn row(w: Ws, set: Option<CmdSet>, c: TermCmd) -> View {
     let why = why_not(w, set.as_ref(), &c);
     let hidden = w.term.loaded.with(|l| l.hidden_by(&c));
     let usable = why.is_none();
-    let live = live_open(w);
-    let dn = target(w).map_or("this Device".to_string(), |d| d.name);
+    let what = if c.about.is_empty() { format!("/{}", c.name) } else { c.about.clone() };
     let tip_text = match &why {
-        Some(y) => y.clone(),
-        None if live => format!("{} · click runs it on {dn}", if c.about.is_empty() { format!("/{}", c.name) } else { c.about.clone() }),
-        None => format!("{} · no Live Log Space open: click edits", if c.about.is_empty() { format!("/{}", c.name) } else { c.about.clone() }),
+        Some(y) => format!("{y}\nClick: edit · Double-click: run"),
+        None => format!("{what}\nClick: edit · Double-click: run"),
     };
     let args = match &hidden {
         Some(by) => format!("hidden by the {by}'s"),
         None => c.args.clone(),
     };
-    let (run_c, edit_c, menu_c, pin_c) = (c.clone(), c.clone(), c.clone(), c.clone());
+    let (run_c, menu_c, pin_c) = (c.clone(), c.clone(), c.clone());
     let pin_on = pinned(w, &c.name);
     let mut r = view()
         .h(px(26.0))
@@ -381,9 +375,9 @@ fn row(w: Ws, set: Option<CmdSet>, c: TermCmd) -> View {
         .hover(|s| s.bg(rgb(pal::HOVER)))
         .tooltip(tip(tip_text))
         .test_id(&format!("cmds-row-{}", c.name))
-        .on_press(move || if usable { run(w, &run_c) } else { edit(w, &run_c) })
+        .on_press(move |e: &PressEvent| if e.clicks >= 2 { run_in_tab(w, &run_c) } else { edit(w, &run_c) })
         .on_context_menu(move |_: &ContextMenuEvent| row_menu(w, &menu_c))
-        .child(icon(ic::PLAY, 9.0).text_color(rgb(if usable && live { GREEN } else { pal::GHOST })))
+        .child(icon(ic::PLAY, 9.0).text_color(rgb(if usable { GREEN } else { pal::GHOST })))
         .child(mono(format!("/{}", c.name)).text_size(px(12.5)).font_weight(FontWeight(600)).text_color(rgb(if hidden.is_some() { pal::GHOST } else { PROMPT })))
         .child(mono(args).flex_1().min_w(px(0.0)).truncate().text_size(px(11.0)).text_color(rgb(pal::GHOST)));
     if usable && !c.key.is_empty() {
@@ -392,8 +386,7 @@ fn row(w: Ws, set: Option<CmdSet>, c: TermCmd) -> View {
     if pin_on {
         r = r.child(small_btn(ic::PIN, "Unpin from the Terminal", &format!("cmds-pin-{}", c.name), PROMPT, move || toggle_pin(w, &pin_c.name)));
     }
-    r.child(small_btn(ic::PEN, "Edit", &format!("cmds-edit-{}", c.name), pal::FAINT, move || edit(w, &edit_c)))
-        .child(small_btn(ic::DOTS, "More", &format!("cmds-more-{}", c.name), pal::FAINT, move || row_menu(w, &c)))
+    r.child(small_btn(ic::DOTS, "More", &format!("cmds-more-{}", c.name), pal::FAINT, move || row_menu(w, &c)))
 }
 
 pub(crate) fn small_btn(path: &'static str, label: &'static str, id: &str, color: u32, press: impl Fn() + 'static) -> View {
@@ -413,12 +406,11 @@ pub(crate) fn small_btn(path: &'static str, label: &'static str, id: &str, color
         .child(icon(path, 11.0).text_color(rgb(color)))
 }
 
-/// A command's menu: Pin / Unpin, Edit, Move to another Set…, Delete.
+/// A command's menu: Pin / Unpin, Move to another Set…, Delete (a click edits it).
 pub fn row_menu(w: Ws, c: &TermCmd) {
     let mut items = Vec::new();
-    let (a, b, d) = (c.clone(), c.clone(), c.clone());
+    let (a, d) = (c.clone(), c.clone());
     items.push(MenuItem::new(if pinned(w, &c.name) { "Unpin from the Terminal" } else { "Pin to the Terminal" }).on_select(move || toggle_pin(w, &a.name)));
-    items.push(MenuItem::new("Edit").on_select(move || edit(w, &b)));
     if c.from != Source::Built {
         let mut to = Vec::new();
         for s in sets(w).into_iter().filter(|s| s.here && Some(s.file.as_path()) != c.from.file()) {
@@ -587,10 +579,6 @@ fn footer(w: Ws) -> View {
         .px(px(12.0))
         .border_t(px(1.0))
         .border_color(rgb(pal::LINE_SOFT))
-        .child(dynamic(move || {
-            let live = live_open(w);
-            let text = if live { format!("Click runs on {} · {}", target(w).map_or("no Device".to_string(), |d| d.name), w.space_name()) } else { "No Live Log Space open: click edits".to_string() };
-            view().flex_1().min_w(px(0.0)).flex_row().items_center().gap(px(6.0)).child(dot(if live { GREEN } else { pal::GHOST }, 7.0)).child(ui(text).flex_1().truncate().text_size(px(11.5)).text_color(rgb(pal::MUTED)).test_id("cmds-target"))
-        }))
+        .child(ui("Click edits · double-click runs").flex_1().min_w(px(0.0)).truncate().text_size(px(11.5)).text_color(rgb(pal::MUTED)).test_id("cmds-target"))
         .child(ui("Import…").text_size(px(11.5)).text_color(rgb(pal::ACCENT)).cursor_pointer().tooltip(tip("Or drop a .toml file on this list".to_string())).test_id("cmds-import").on_press(move || import_dialog(w)))
 }
