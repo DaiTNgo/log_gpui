@@ -966,7 +966,7 @@ pub(crate) fn focus_tab(w: Ws) -> View {
         .relative()
         .child(crate::bookmarks::target_strip(w, "fp-target-strip"))
         .child(find_bar)
-        .child(dynamic(move || crate::grid::column_header(cols.get(), w.merged()).test_id("fp-columns")))
+        .child(dynamic(move || crate::grid::column_header(cols.get(), w.merged(), &[]).test_id("fp-columns")))
         .child(view().flex_1().min_h(px(0.0)).child(list))
         .child(when(move || fp.listed.with(|l| l.notice.is_some()), move || {
             view().absolute().top(px(70.0)).left(px(0.0)).right(px(0.0)).items_center().child(

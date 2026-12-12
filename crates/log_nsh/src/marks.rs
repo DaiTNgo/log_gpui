@@ -110,6 +110,8 @@ pub struct Marks {
     pub open_gaps: Signal<Vec<(u64, usize)>>,
     /// The Bookmark whose ⋮⋮ is held, to reorder.
     pub card_drag: Signal<Option<u64>>,
+    /// Text Highlights switched off in the Highlights panel (by key): kept, not painted.
+    pub hl_off: Signal<Vec<String>>,
 }
 
 impl Marks {
@@ -124,6 +126,7 @@ impl Marks {
             tab: signal(FpTab::Focus),
             open_gaps: signal(Vec::new()),
             card_drag: signal(None),
+            hl_off: signal(Vec::new()),
         }
     }
 }
@@ -439,6 +442,11 @@ impl Ws {
             let key = if Some(id) == last { "  ⇧B" } else { "" };
             items.push(MenuItem::new(format!("Add to bookmark {}{note}{key}", i + 1)).on_select(move || self.add_to_bookmark(id, self.lines_for(None))));
         }
+        // The Log Format of the line's file.
+        if let Some(path) = self.file.with_untracked(|f| f.as_ref().and_then(|sp| sp.space.place(n).and_then(|(fi, _)| sp.space.files.get(fi).map(|f| f.path.clone())))) {
+            items.push(MenuItem::separator());
+            items.push(MenuItem::new("Log Format…").on_select(move || crate::log_format_ui::open_file_format(self, &path)));
+        }
         let _ = popup_menu_at(items, at);
     }
 
@@ -509,8 +517,10 @@ impl Ws {
         let Some(space) = self.space_id() else { return Vec::new() };
         self.marks.kept.with(|k| {
             let mut out: Vec<(std::ops::Range<usize>, u32)> = Vec::new();
-            if !k.highlights.is_empty() {
-                for r in HighlightMatcher::new(&k.highlights).ranges(raw) {
+            let off = self.marks.hl_off.get();
+            let on: Vec<TextHighlight> = k.highlights.iter().filter(|h| !off.contains(&h.key())).cloned().collect();
+            if !on.is_empty() {
+                for r in HighlightMatcher::new(&on).ranges(raw) {
                     out.push((r.range, paint_rgb(&r.color)));
                 }
             }
@@ -523,6 +533,24 @@ impl Ws {
             out.sort_by_key(|(r, _)| r.start);
             out
         })
+    }
+
+    /// Switches the Text Highlight `key` on or off (the Highlights panel).
+    pub fn flip_text_highlight(self, key: &str) {
+        let mut v = self.marks.hl_off.get_untracked();
+        match v.iter().position(|k| k == key) {
+            Some(i) => {
+                v.remove(i);
+            }
+            None => v.push(key.to_string()),
+        }
+        self.marks.hl_off.set(v);
+    }
+
+    /// Removes the Text Highlight `key` everywhere (⌘Z brings it back).
+    pub fn remove_text_highlight(self, key: &str) {
+        let key = key.to_string();
+        self.change_kept("Removed the highlight everywhere", |k| k.highlights.retain(|h| h.key() != key));
     }
 
     pub fn has_paint(self) -> bool {

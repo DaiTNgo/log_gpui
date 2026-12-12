@@ -162,7 +162,7 @@ pub fn App() -> impl IntoElement {
                                 view()
                                     .flex_1()
                                     .min_w(px(0.0))
-                                    .child(dynamic(move || grid::column_header(w.cols.get(), w.merged())))
+                                    .child(dynamic(move || grid::column_header(w.cols.get(), w.merged(), &w.det_cols.get())))
                                     .child(view().flex_1().min_h(px(0.0)).test_id("gridbox").child(dynamic(move || {
                                         // Density, Syntax Color and Value Colors draw the rows anew.
                                         look.get();

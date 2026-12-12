@@ -174,6 +174,8 @@ pub struct Ws {
     pub toast_seq: Signal<u64>,
     pub regex: Signal<bool>,
     pub cols: Signal<Cols>,
+    /// Detected columns switched on in Columns (off by default), by key.
+    pub det_cols: Signal<Vec<String>>,
     pub query: Signal<String>,
     pub time_from: Signal<String>,
     pub time_to: Signal<String>,
@@ -244,6 +246,7 @@ impl Ws {
             toast_seq: signal(0),
             regex: signal(false),
             cols: signal(Cols { source: true, level: true, module: true, message: true }),
+            det_cols: signal(Vec::new()),
             query: signal(String::new()),
             time_from: signal(String::new()),
             time_to: signal(String::new()),

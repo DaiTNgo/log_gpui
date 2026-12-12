@@ -37,7 +37,7 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                         .child(switch(on))
                 };
                 let m = merged();
-                let shown = 1 + (m && c.source) as usize + c.level as usize + c.module as usize + c.message as usize;
+                let shown = 1 + (m && c.source) as usize + c.level as usize + c.module as usize + c.message as usize + w.det_cols.with(|v| v.len());
                 view()
                     .child(head(Panel::Columns.label(), format!("{shown} shown"), None))
                     .child(
@@ -57,6 +57,7 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                     .child(row("LEVEL", c.level, "col-level", |c| c.level = !c.level))
                     .child(row("MODULE", c.module, "col-module", |c| c.module = !c.module))
                     .child(row("MESSAGE", c.message, "col-message", |c| c.message = !c.message))
+                    .child(untracked(|| detected_columns(w)))
             }
             Panel::Filter => untracked(|| filter(w)),
         });
@@ -118,6 +119,56 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
             .test_id("right-dock")
             .child(view().flex_1().min_h(px(0.0)).child(body))
             .child(footer)
+    })
+}
+
+/// Whether `key` is a field of the lines (a Log Format's or Detected), not a fixed column.
+pub fn is_detected(key: &str) -> bool {
+    !log_core::columns::BUILT_IN.iter().any(|(k, _)| *k == key)
+}
+
+/// Columns' "Detected" section: the fields of the lines, each a switch, off at first.
+fn detected_columns(w: Ws) -> impl IntoElement {
+    let fh = w.fh;
+    dynamic(move || {
+        let keys: Vec<(String, usize)> = fh.columns.with(|v| v.iter().filter(|c| is_detected(&c.key)).map(|c| (c.key.clone(), c.values.len())).collect());
+        let mut v = view();
+        if keys.is_empty() {
+            return v;
+        }
+        v = v.child(ui("Detected").pl(px(23.0)).pt(px(8.0)).pb(px(2.0)).text_size(px(11.0)).text_color(rgb(pal::FAINT)).test_id("cols-detected"));
+        for (key, _) in keys {
+            let k2 = key.clone();
+            let on = move || w.det_cols.with(|v| v.contains(&k2));
+            let k3 = key.clone();
+            v = v.child(
+                view()
+                    .h(px(26.0))
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .pl(px(23.0))
+                    .pr(px(8.0))
+                    .mx(px(6.0))
+                    .rounded(px(5.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(pal::HOVER)))
+                    .test_id(&format!("col-det-{key}"))
+                    .on_press(move || {
+                        let mut v = w.det_cols.get_untracked();
+                        match v.iter().position(|x| *x == k3) {
+                            Some(i) => {
+                                v.remove(i);
+                            }
+                            None => v.push(k3.clone()),
+                        }
+                        w.det_cols.set(v);
+                    })
+                    .child(mono(key.clone()).flex_1().text_color(rgb(pal::FG)))
+                    .child(dynamic(move || switch(on()))),
+            );
+        }
+        v
     })
 }
 
@@ -280,7 +331,7 @@ fn filter(w: Ws) -> View {
                 }
                 for c in cols {
                     let key = c.key.clone();
-                    let n = if c.overflow { "too many values".to_string() } else { format!("{} values", c.values.len()) };
+                    let n = if c.overflow { "too many values".to_string() } else { format!("{} value{}", spaced(c.values.len()), if c.values.len() == 1 { "" } else { "s" }) };
                     let mut item = view()
                         .h(px(24.0))
                         .flex_row()
@@ -289,6 +340,7 @@ fn filter(w: Ws) -> View {
                         .px(px(10.0))
                         .test_id(&format!("fpick-{key}"))
                         .child(mono(c.name.clone()).flex_1().text_color(rgb(if c.overflow { pal::GHOST } else { pal::FG })))
+                        .child(ui(if is_detected(&c.key) { "detected" } else { "" }).text_size(px(10.5)).text_color(rgb(pal::FAINT)))
                         .child(ui(n).text_size(px(11.0)).text_color(rgb(pal::FAINT)));
                     if c.overflow {
                         item = item.label("Too many values to filter (at most 1000). Search for it instead.");
@@ -527,7 +579,11 @@ fn expanded(w: Ws, key: String) -> View {
 /// The Highlights panel: New rule, then the rules with their switch and remove button.
 fn highlights(w: Ws) -> View {
     let fh = w.fh;
-    let sum = move || SharedString::from(format!("{} on", fh.rules.with(|r| r.iter().filter(|r| r.on).count())));
+    let sum = move || {
+        let off = w.marks.hl_off.get();
+        let texts = w.marks.kept.with(|k| k.highlights.iter().filter(|h| !off.contains(&h.key())).count());
+        SharedString::from(format!("{} on", fh.rules.with(|r| r.iter().filter(|r| r.on).count()) + texts))
+    };
     let new_btn = view()
         .h(px(22.0))
         .flex_row()
@@ -556,6 +612,53 @@ fn highlights(w: Ws) -> View {
             let mut list = view().pt(px(4.0));
             for r in rules {
                 list = list.child(rule_row(w, r));
+            }
+            list
+        }))
+        // The Text Highlights (H): the text painted everywhere, each with its switch.
+        .child(dynamic(move || {
+            let hs = w.marks.kept.with(|k| k.highlights.clone());
+            let mut list = view();
+            if hs.is_empty() {
+                return list;
+            }
+            list = list.child(ui("Text Highlights  H").pl(px(14.0)).pt(px(10.0)).pb(px(2.0)).text_size(px(11.0)).text_color(rgb(pal::FAINT)).test_id("hl-texts"));
+            let off = w.marks.hl_off.get();
+            for h in hs {
+                let key = h.key();
+                let on = !off.contains(&key);
+                let (k1, k2) = (key.clone(), key.clone());
+                list = list.child(
+                    view()
+                        .h(px(26.0))
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .pl(px(14.0))
+                        .pr(px(6.0))
+                        .mx(px(6.0))
+                        .rounded(px(5.0))
+                        .hover(|s| s.bg(rgb(pal::HOVER)))
+                        .opacity(if on { 1.0 } else { 0.6 })
+                        .label("Text Highlight — paints the text everywhere")
+                        .child(view().w(px(12.0)).h(px(12.0)).rounded(px(3.0)).flex_none().bg(rgb(crate::marks::paint_rgb(&h.color))))
+                        .child(mono(h.text.clone()).flex_1().truncate().text_color(rgb(pal::FG)))
+                        .child(view().cursor_pointer().test_id(&format!("hl-text-{key}")).on_press(move || w.flip_text_highlight(&k1)).child(switch(on)))
+                        .child(
+                            view()
+                                .w(px(20.0))
+                                .h(px(20.0))
+                                .rounded(px(4.0))
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rgb(pal::HOVER)))
+                                .label("Remove the highlight everywhere")
+                                .test_id(&format!("hl-text-remove-{key}"))
+                                .on_press(move || w.remove_text_highlight(&k2))
+                                .child(icon(ic::CLOSE, 10.0).text_color(rgb(pal::MUTED))),
+                        ),
+                );
             }
             list
         }))

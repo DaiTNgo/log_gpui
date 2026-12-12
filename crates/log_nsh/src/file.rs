@@ -30,6 +30,9 @@ pub struct ParsedRow {
     pub message: String,
     /// The name of the row's file (the SOURCE column of a merged Log Space).
     pub source: String,
+    /// The line's fields that are not fixed cells (a Log Format's, Detected
+    /// Fields), by key: what the Detected columns of Columns show.
+    pub fields: Vec<(&'static str, String)>,
 }
 
 /// Counts of one stretch of the file for the overview ruler.
@@ -292,6 +295,7 @@ impl LogFile {
                 tag: e.tag().to_string(),
                 message: e.payload().to_string(),
                 source: String::new(),
+                fields: e.fields().map(|(k, v)| (k.as_str(), v.to_string())).collect(),
             })
             .collect()
     }

@@ -44,6 +44,7 @@ pub(crate) const COL_TIME: f32 = 196.0;
 pub(crate) const COL_LEVEL: f32 = 62.0;
 pub(crate) const COL_MODULE: f32 = 160.0;
 pub(crate) const COL_SOURCE: f32 = 130.0;
+pub(crate) const COL_DETECTED: f32 = 110.0;
 
 /// What a row's gutter shows besides its number (the lines selected in the
 /// gutter it reads itself, so a drag does not build the rows again).
@@ -131,7 +132,7 @@ pub(crate) fn cell(w: f32) -> View {
 }
 
 /// A row; `hl` is the Search whose Matches are painted in its cells.
-pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, cols: Cols, merged: bool, hl: Option<&Compiled>, look: Look) -> View {
+pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, cols: Cols, merged: bool, hl: Option<&Compiled>, look: Look, det: &[String]) -> View {
     let selected = g.current;
     let mut row = view()
         .h(px(look.row_h))
@@ -157,6 +158,11 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, cols: C
     if cols.module {
         let c = if look.value_colors { value_color(&r.tag) } else { 0x1D4FB0 };
         row = row.child(cell(COL_MODULE).child(painted(&r.tag, c, hl, selected, &format!("hit-{n}-module")).truncate()));
+    }
+    for key in det {
+        let v = r.fields.iter().find(|(k, _)| k == key).map_or("", |(_, v)| v.as_str());
+        let c = if look.value_colors { value_color(v) } else { pal::FG2 };
+        row = row.child(cell(COL_DETECTED).child(painted(v, c, hl, selected, &format!("hit-{n}-{key}")).truncate()));
     }
     if cols.message {
         row = row.child(message_cell(w, n, &r.message, hl, selected, look.syntax));
@@ -214,7 +220,7 @@ pub(crate) fn value_color(v: &str) -> u32 {
 }
 
 /// The column headers above the grid.
-pub(crate) fn column_header(cols: Cols, merged: bool) -> View {
+pub(crate) fn column_header(cols: Cols, merged: bool, det: &[String]) -> View {
     let head = |name: &'static str, tag: &'static str, w: Option<f32>| {
         let v = view()
             .h_full()
@@ -250,10 +256,30 @@ pub(crate) fn column_header(cols: Cols, merged: bool) -> View {
     if cols.module {
         h = h.child(head("MODULE", "", Some(COL_MODULE)));
     }
+    for key in det {
+        h = h.child(head_owned(key.clone(), "detected", COL_DETECTED));
+    }
     if cols.message {
         h = h.child(head("MESSAGE", "", None));
     }
     h
+}
+
+/// The header of a Detected column: its key, and "detected".
+fn head_owned(name: String, tag: &'static str, w: f32) -> View {
+    view()
+        .h_full()
+        .w(px(w))
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .gap(px(5.0))
+        .px(px(8.0))
+        .overflow_hidden()
+        .border_r(px(1.0))
+        .border_color(rgb(pal::CELL_LINE))
+        .child(cap(name).truncate())
+        .child(text(tag).font_family(SANS).text_size(px(10.0)).text_color(rgb(pal::FAINT)))
 }
 
 /// The Parsed View: every row of the space shown, read a block at a time.
@@ -276,12 +302,13 @@ pub fn grid(w: Ws) -> impl IntoElement {
             let Some(sp) = file.get() else { return view().h(px(row_h)) };
             let g = GutterState { current: selected.get() == Some(n), kept: marks.kept.with(|_| w.in_bookmark(n)) };
             let c = cols.get();
+            let det = w.det_cols.get();
             let m = sp.space.is_merged();
             let hl = search.found.with(|f| f.compiled.clone());
             // A Highlight Rule that matches the row paints its background.
             let paint = fh.paints.with(|p| p.as_ref().and_then(|p| p.color(sp.key(), n)));
             let row = with_row(&cache, &sp, n, |cache, i| match cache.rows.get(i) {
-                Some(r) => parsed_row(w, n, r, g, c, m, hl.as_deref(), look),
+                Some(r) => parsed_row(w, n, r, g, c, m, hl.as_deref(), look, &det),
                 None => view().h(px(row_h)),
             });
             let row = match paint {
