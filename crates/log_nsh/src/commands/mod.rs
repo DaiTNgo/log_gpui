@@ -188,9 +188,9 @@ pub fn target(w: Ws) -> Option<crate::device::Device> {
     terminal::server(w)
 }
 
-/// A Live Log Space shows: a click on a command runs it in its Terminal.
+/// A Live Log Space that follows a Device shows: a click on a command runs it in its Terminal.
 pub fn live_open(w: Ws) -> bool {
-    crate::live::shown(w).is_some()
+    terminal::has_terminal(w)
 }
 
 /// Why `c` (of `set`) cannot run here, or `None` when it can.

@@ -93,7 +93,22 @@ fn the_bottom_view() {
     assert!(!shows(&app, "id:bv-tab-term"), "no Terminal on a static file");
     app.press_key("ctrl+`").unwrap();
     settle(&mut app, 150);
-    assert!(!shows(&app, "id:terminal") && has(&app, "The Terminal is there on a Live Log Space only"), "{:?}", texts(&app));
+    assert!(!shows(&app, "id:terminal") && has(&app, "This Log Space has no Device to run commands on"), "{:?}", texts(&app));
+    // Nor are the Terminal's commands in the Command Palette (the Inspector's are).
+    app.press_key("mod+k").unwrap();
+    settle(&mut app, 200);
+    app.type_text("id:pal-input", "move").unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:pal-bottom_view-inspector_split"), "{:?}", texts(&app));
+    for id in ["terminal_tab", "terminal_split", "terminal_float", "terminal_window"] {
+        assert!(!shows(&app, &format!("id:pal-bottom_view-{id}")), "{id}: {:?}", texts(&app));
+    }
+    app.clear("id:pal-input").unwrap();
+    app.type_text("id:pal-input", "terminal").unwrap();
+    settle(&mut app, 150);
+    assert!(!shows(&app, "id:pal-terminal-toggle"), "{:?}", texts(&app));
+    app.press_key("escape").unwrap();
+    settle(&mut app, 150);
     // Names only: one Focus Tab has no number.
     assert!(has(&app, "Focus Tab") && has(&app, "Bookmarks") && has(&app, "Inspector"), "{:?}", texts(&app));
     // The open group's buttons: + split dock copy ⋯; one Focus Tab: no ×.

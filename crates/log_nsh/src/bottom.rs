@@ -6,7 +6,10 @@
 //! row: + (Focus Tabs and Bookmarks only: New Focus Tab, New Bookmarks),
 //! split, dock, and Copy and ⋯ where there are lines. × sits after the open
 //! tab's name when its group has two tabs or more; the Terminal and the
-//! Inspector have none. The Terminal group is there only on a Live Log Space.
+//! Inspector have none. The Terminal group is there only on a Live Log Space
+//! that follows a Device (`terminal::has_terminal`): elsewhere its split
+//! half is not drawn and its own window says why, its place kept for when
+//! such a Log Space shows again.
 //!
 //! Any part (the open Focus Tab, the open Bookmarks list, the Terminal, the
 //! Inspector) can be split to the right inside the Bottom View (at most one
@@ -362,9 +365,9 @@ impl Bottom {
 
 // ----- what shows where --------------------------------------------------------------
 
-/// The Terminal group is there only on a Live Log Space; the others always.
+/// The Terminal group is there only on a Live Log Space that follows a Device; the others always.
 pub fn present(w: Ws, k: FpTab) -> bool {
-    k != FpTab::Terminal || crate::live::shown(w).is_some()
+    k != FpTab::Terminal || crate::terminal::has_terminal(w)
 }
 
 pub fn place(w: Ws, k: FpTab) -> Place {
@@ -402,7 +405,7 @@ fn fix_open(w: Ws) {
 pub fn open_on(w: Ws, k: FpTab) {
     if !present(w, k) {
         if k == FpTab::Terminal {
-            w.toast.set("The Terminal is there on a Live Log Space only".to_string());
+            w.say(crate::terminal::NO_DEVICE.to_string());
         }
         return;
     }
@@ -518,7 +521,7 @@ fn run_command(w: Ws) {
     let id = crate::palette_ui::running();
     if let Some(c) = COMMANDS.iter().find(|c| c.0 == id) {
         if !present(w, c.2) {
-            w.toast.set("The Terminal is there on a Live Log Space only".to_string());
+            w.say(crate::terminal::NO_DEVICE.to_string());
             return;
         }
         move_to(w, c.2, c.3);
@@ -1167,7 +1170,8 @@ pub fn floating(w: Ws, k: FpTab) -> impl IntoElement {
 }
 
 /// A window of its own for each part in that place (titled with its name
-/// only). Closing the window brings the part back as a tab.
+/// only). Closing the window brings the part back as a tab. The Terminal's
+/// stays while a Log Space without a Device shows, and says so.
 pub fn windows(w: Ws) -> impl IntoElement {
     let mut v = view().absolute().w(px(0.0)).h(px(0.0));
     for k in KINDS {
@@ -1179,9 +1183,16 @@ pub fn windows(w: Ws) -> impl IntoElement {
                 .title(move || if k == FpTab::Focus { crate::focus_pane::open_window_title(w) } else { name_of(k).to_string() })
                 .default_size(size(px(r.w.max(480.0)), px(r.h.max(320.0))))
                 .restore_bounds(true)
-                .open(move || present(w, k) && place(w, k) == Place::Window)
+                .open(move || place(w, k) == Place::Window)
                 .on_open_change(move |_| move_to(w, k, Place::Tab))
-                .content(move || view().flex_1().bg(rgb(pal::BG)).text_color(rgb(pal::FG)).test_id(&format!("window-{}", id_of(k))).child(head(w, k, false)).child(body(w, k))),
+                .content(move || {
+                    let v = view().flex_1().bg(rgb(pal::BG)).text_color(rgb(pal::FG)).test_id(&format!("window-{}", id_of(k)));
+                    if k != FpTab::Terminal {
+                        return v.child(head(w, k, false)).child(body(w, k));
+                    }
+                    v.child(when(move || present(w, k), move || view().flex_1().min_h(px(0.0)).child(head(w, k, false)).child(body(w, k))))
+                        .child(when(move || !present(w, k), move || ui(crate::terminal::NO_DEVICE).p(px(16.0)).text_color(rgb(pal::FAINT)).test_id("window-term-none")))
+                }),
         );
     }
     v

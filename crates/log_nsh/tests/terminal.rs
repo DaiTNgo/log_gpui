@@ -1,8 +1,11 @@
 //! The Terminal of a log tab (headless, `nsh-testing`) over a `FakeRemote`:
-//! a static file has none; on a Live Log Space ⌃` opens it as a tab of the
-//! Bottom View, `/` lists the commands kept by the letters typed, /help,
-//! /clear, a project command from `.logviewer/commands.toml`, `!echo` on the
-//! chosen Device, the count of new lines, and a command's shortcut. Its own
+//! a static file has none; on a Live Log Space of a Device ⌃` opens it as a
+//! tab of the Bottom View, its prompt saying the Device ("prod-2 ›", another
+//! Log Space's, "(offline)"), `/` lists the commands kept by the letters
+//! typed, /help, /clear, a project command from `.logviewer/commands.toml`,
+//! `!echo` on the Device, the count of new lines and a press on it, the menus
+//! of a pinned command and of the console, the split half that goes with a
+//! Log Space without a Device, and a command's shortcut. Its own
 //! test binary: the config folder, the fake and the open path are per
 //! process. Needs the `[patch]` of `.cargo/config.toml`: run
 //! `bench/make-qjs-patch.sh` first.
@@ -14,7 +17,7 @@ use nsh_core::geometry::{Points, Size};
 use nsh_core::platform::{Environment, Idiom, Os};
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -89,14 +92,45 @@ fn run(app: &mut Headless, q: &str) {
     settle(app, 100);
 }
 
-/// One SSH Device, prod-2 (its Server saved as the Devices dock reads it).
+fn menu(app: &Headless) -> Vec<String> {
+    app.menu().unwrap_or_default().into_iter().map(|e| e.label).filter(|l| !l.is_empty() && !l.starts_with('-')).collect()
+}
+
+/// The newest "N new lines in …" link of the console (its test id), if any.
+fn last_link(app: &Headless) -> Option<String> {
+    (0..300).rev().map(|i| format!("id:term-caused-{i}")).find(|id| shows(app, id))
+}
+
+/// Every file under `dir`, with what it holds.
+fn files_under(dir: &Path) -> Vec<(PathBuf, String)> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(files_under(&p));
+        } else {
+            out.push((p.clone(), String::from_utf8_lossy(&std::fs::read(&p).unwrap_or_default()).to_string()));
+        }
+    }
+    out
+}
+
+fn log_line(s: u32, msg: &str) -> String {
+    format!("2026-12-08 10:{:02}:{:02}.000 INFO api {msg}\n", s / 60, s % 60)
+}
+
+/// Two SSH Devices, prod-2 and stg-1 (their Servers saved as the Devices
+/// dock reads them), and a small Live Window.
 fn seed(cfg: &Path) {
     let mut servers = ServerStore::default();
-    let agent = AuthMethod::Agent { socket: Default::default(), preferred_key: None };
-    servers.save(Server::new("prod-2", "10.20.4.12", "deploy", agent)).unwrap();
+    for (name, host) in [("prod-2", "10.20.4.12"), ("stg-1", "10.20.9.3")] {
+        let agent = AuthMethod::Agent { socket: Default::default(), preferred_key: None };
+        servers.save(Server::new(name, host, "deploy", agent)).unwrap();
+    }
     std::fs::create_dir_all(cfg).unwrap();
     servers.save_to(&cfg.join("servers.json")).unwrap();
     assert!(Store::load().devices().iter().any(|d| d.name == "prod-2"));
+    std::fs::write(cfg.join("settings.tsv"), "liveWindow\t20\n").unwrap();
 }
 
 #[test]
@@ -115,7 +149,9 @@ fn terminal_commands_shell_and_shortcuts() {
     seed(&cfg);
     std::fs::write(cfg.join("commands.toml"), MINE).unwrap();
     let fake = FakeRemote::new();
-    fake.put("/var/log/api/api.log", LOG);
+    const API: &str = "/var/log/api/api.log";
+    fake.put(API, LOG);
+    fake.put("/var/log/web/web.log", LOG);
     device::set_remote(fake.clone() as Arc<dyn device::Remote>);
 
     log_nsh::set_open_path(Some(log.clone()));
@@ -127,10 +163,15 @@ fn terminal_commands_shell_and_shortcuts() {
     settle(&mut app, 1500);
     assert!(has(&app, "2 lines"), "{:?}", texts(&app));
 
-    // A static file has no Terminal.
+    // A static file has no Terminal: ⌃` opens nothing, a Terminal Command's shortcut neither.
     app.press_key("ctrl+`").unwrap();
     settle(&mut app, 150);
-    assert!(!shows(&app, "id:terminal") && has(&app, "The Terminal is there on a Live Log Space only"), "{:?}", texts(&app));
+    assert!(!shows(&app, "id:terminal") && has(&app, "This Log Space has no Device to run commands on"), "{:?}", texts(&app));
+    app.press_key("mod+j").unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:focus") && !shows(&app, "id:bv-tab-term"), "{:?}", texts(&app));
+    app.press_key("mod+j").unwrap();
+    settle(&mut app, 150);
 
     // Follow api.log on prod-2: a Live Log Space.
     app.press_key("mod+o").unwrap();
@@ -147,6 +188,8 @@ fn terminal_commands_shell_and_shortcuts() {
     settle(&mut app, 200);
     assert!(shows(&app, "id:terminal"), "⌃`: {:?}", texts(&app));
     assert!(has(&app, "prod-2 · ! runs on prod-2 · / for commands"), "{:?}", texts(&app));
+    // The prompt says where `!` runs.
+    assert!(has(&app, "prod-2 ›"), "{:?}", texts(&app));
     // No head and no grip as a tab, and no ×: the group's buttons split it or dock it.
     assert!(!shows(&app, "id:term-grip") && !shows(&app, "id:term-close") && shows(&app, "id:term-split") && shows(&app, "id:term-dock"));
 
@@ -165,6 +208,20 @@ fn terminal_commands_shell_and_shortcuts() {
     settle(&mut app, 150);
     assert!(shows(&app, "id:term-pinned-smoke"), "pinned: {:?}", texts(&app));
     assert_eq!(std::fs::read_to_string(cfg.join("pinned-commands.txt")).unwrap(), "smoke\n");
+    // A right click on the chip opens Run, Edit…, Unpin; the chip stays.
+    app.right_click("id:term-pinned-smoke").unwrap();
+    settle(&mut app, 100);
+    assert_eq!(menu(&app), vec!["Run", "Edit…", "Unpin"]);
+    assert!(shows(&app, "id:term-pinned-smoke"));
+    app.close_menu().unwrap();
+    settle(&mut app, 100);
+    assert!(shows(&app, "id:term-pinned-smoke"), "a right click alone does not unpin");
+    // Unpin: the chip goes, /smoke is still listed.
+    app.right_click("id:term-pinned-smoke").unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Unpin").unwrap();
+    settle(&mut app, 150);
+    assert!(!shows(&app, "id:term-pinned-smoke") && shows(&app, "id:term-cmd-smoke"), "{:?}", texts(&app));
     assert!(shows(&app, "id:term-manage"), "Manage commands… in the / list");
     assert!(has(&app, "⌃1") && has(&app, "⌃L"), "shortcuts shown: {:?}", texts(&app));
     // Letters in order: /chk keeps /checkout alone.
@@ -186,6 +243,7 @@ fn terminal_commands_shell_and_shortcuts() {
     run(&mut app, "!echo hello there");
     until(&mut app, "echo output", |a| has(a, "hello there"));
     until(&mut app, "the count", |a| texts(a).iter().any(|t| t.starts_with("ran on prod-2 · ") && t.ends_with(" · 0 new lines in prod-2")));
+    assert_eq!(last_link(&app), None, "0 new lines is no link");
     assert_eq!(fake.ran.lock().unwrap().last().map(String::as_str), Some("echo hello there"));
     // A Static Log Space never grows: nothing to bookmark.
     run(&mut app, "/bookmark");
@@ -234,6 +292,47 @@ fn terminal_commands_shell_and_shortcuts() {
     std::fs::write(cfg.join("commands.toml"), MINE).unwrap();
     settle(&mut app, 700);
 
+    // The console's menu: no Copy with nothing selected; Copy all takes every line in order; Clear empties it.
+    run(&mut app, "/clear");
+    run(&mut app, "/checkout 8816");
+    until(&mut app, "checkout counted", |a| has_start(a, "ran on prod-2 · "));
+    app.right_click("id:term-console").unwrap();
+    settle(&mut app, 100);
+    assert_eq!(menu(&app), vec!["Copy all", "Clear"]);
+    app.choose_menu_item("Copy all").unwrap();
+    settle(&mut app, 100);
+    let clip = app.screen().clipboard().unwrap_or_default().to_string();
+    let clip: Vec<&str> = clip.lines().collect();
+    assert_eq!(clip.len(), 4, "{clip:?}");
+    assert_eq!(clip[0], "› /checkout 8816");
+    assert_eq!(clip[1], "runs curl -s -X POST https://stg-api.internal/checkout -d order=8816");
+    assert_eq!(clip[2], "ran: curl -s -X POST https://stg-api.internal/checkout -d order=8816");
+    assert!(clip[3].starts_with("ran on prod-2 · "), "{clip:?}");
+    app.right_click("id:term-console").unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Clear").unwrap();
+    settle(&mut app, 150);
+    assert!(!has_start(&app, "ran: curl") && !has_start(&app, "ran on prod-2"), "cleared: {:?}", texts(&app));
+
+    // "2 new lines in prod-2": a press shows the first of them as the current line.
+    settle(&mut app, 700);
+    run(&mut app, "!echo go");
+    fake.grow(API, &(log_line(5, "caused one") + &log_line(6, "caused two")));
+    until(&mut app, "counted", |a| has(a, "2 new lines in prod-2"));
+    let link = last_link(&app).expect("a link");
+    app.press(&link).unwrap();
+    until(&mut app, "the first caused line", |a| has(a, "3 of 4"));
+    // Once they all left the Live Window: they are no longer held, the current line stays.
+    settle(&mut app, 700);
+    let more: String = (10..40).map(|i| log_line(i, &format!("later {i}"))).collect();
+    fake.grow(API, &more);
+    until(&mut app, "the Live Window", |a| has(a, "api later 39") && !has(a, "api caused one"));
+    let at: Vec<String> = texts(&app).into_iter().filter(|t| t.ends_with(" of 20")).collect();
+    app.press(&link).unwrap();
+    settle(&mut app, 150);
+    assert!(has(&app, "Those lines are no longer held"), "{:?}", texts(&app));
+    assert_eq!(texts(&app).into_iter().filter(|t| t.ends_with(" of 20")).collect::<Vec<_>>(), at);
+
     // A shortcut from commands.toml: ⌃2 runs /smoke (a shell step, then /launch with the project's launch).
     app.press_key("ctrl+2").unwrap();
     until(&mut app, "smoke ran", |a| has(a, "smoke ok") && has(a, "▸ Opened home on the test device"));
@@ -249,6 +348,40 @@ fn terminal_commands_shell_and_shortcuts() {
     run(&mut app, "/server prod-2");
     assert!(has_start(&app, "No command /server"), "{:?}", texts(&app));
 
+    // The prompt follows the Log Space shown: another one on stg-1, then back.
+    app.press_key("mod+o").unwrap();
+    settle(&mut app, 150);
+    app.clear("id:pk-input").unwrap();
+    app.type_text("id:pk-input", "stg-1:/var/log/web/web.log").unwrap();
+    settle(&mut app, 250);
+    app.press("id:pk-follow").unwrap();
+    until(&mut app, "stg-1", |a| has(a, "Live · stg-1") && shows(a, "id:bv-tab-term"));
+    app.press("id:bv-tab-term").unwrap();
+    until(&mut app, "stg-1's prompt", |a| has(a, "stg-1 ›"));
+    app.press("id:tab-2").unwrap();
+    until(&mut app, "prod-2's prompt", |a| has(a, "prod-2 ›"));
+    // Lost: the name is faint, "(offline)".
+    fake.lose(API);
+    until(&mut app, "offline", |a| has(a, "prod-2 (offline) ›"));
+    fake.restore(API);
+    app.press("id:live-retry").unwrap();
+    fake.grow(API, &log_line(50, "back"));
+    until(&mut app, "online", |a| has(a, "prod-2 ›"));
+
+    // The Terminal split to the right: gone on a Log Space without a Device, back on prod-2's.
+    app.press("id:term-split").unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:split-term"), "{:?}", texts(&app));
+    app.press("id:tab-1").unwrap();
+    until(&mut app, "the static file", |a| has(a, "2 lines"));
+    assert!(shows(&app, "id:focus") && !shows(&app, "id:split-term") && !shows(&app, "id:terminal"), "{:?}", texts(&app));
+    assert!(std::fs::read_to_string(cfg.join("bottom_view.tsv")).unwrap().contains("place.terminal\tsplit"), "its place is kept");
+    app.press("id:tab-2").unwrap();
+    until(&mut app, "split again", |a| shows(a, "id:split-term"));
+    app.press("id:term-unsplit").unwrap();
+    settle(&mut app, 150);
+    assert!(!shows(&app, "id:split-term"));
+
     // ⌘J hides the Bottom View; ⌃` opens it again on the Terminal with what it said.
     app.press_key("mod+j").unwrap();
     settle(&mut app, 150);
@@ -256,6 +389,35 @@ fn terminal_commands_shell_and_shortcuts() {
     app.press_key("ctrl+`").unwrap();
     settle(&mut app, 150);
     assert!(has(&app, "smoke ok"), "kept: {:?}", texts(&app));
+
+    // Edit… on a pinned command of the Project opens the Commands dock and the command; a built-in's is dim.
+    app.press_key("mod+j").unwrap();
+    settle(&mut app, 150);
+    if !shows(&app, "id:terminal") {
+        app.press_key("ctrl+`").unwrap();
+        settle(&mut app, 150);
+    }
+    typed(&mut app, "/");
+    app.press("id:term-pin-clear").unwrap();
+    app.press("id:term-pin-checkout").unwrap();
+    settle(&mut app, 150);
+    typed(&mut app, "");
+    app.right_click("id:term-pinned-clear").unwrap();
+    settle(&mut app, 100);
+    let items = app.menu().unwrap_or_default();
+    assert!(items.iter().any(|e| e.label == "Edit…" && e.disabled), "{:?}", menu(&app));
+    app.close_menu().unwrap();
+    settle(&mut app, 100);
+    app.right_click("id:term-pinned-checkout").unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Edit…").unwrap();
+    settle(&mut app, 200);
+    assert!(shows(&app, "id:commands-dock") && shows(&app, "id:page-command"), "{:?}", texts(&app));
+
+    // Nothing typed was written to a file.
+    for (f, text) in files_under(&cfg) {
+        assert!(!text.contains("hello there"), "{} holds a typed line", f.display());
+    }
 
     // Settings › Terminal commands points to the Commands dock, which lists the same commands and follows the files.
     app.press_key("mod+,").unwrap();

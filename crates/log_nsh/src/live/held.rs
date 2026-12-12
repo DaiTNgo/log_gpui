@@ -615,19 +615,41 @@ impl LiveSpace {
     /// The rows of the last build (or of file `part` shown alone) whose lines
     /// came after `marks` (each file's [`LiveFile::next_seq`] then; a file
     /// added since counts all its lines), sorted.
+    #[cfg(test)]
     pub fn new_rows(&self, marks: &[i64], part: Option<usize>) -> Vec<usize> {
-        let Some(space) = &self.built else { return Vec::new() };
-        let mut rows = Vec::new();
+        self.rows_held(&self.lines_since(marks, part), part)
+    }
+
+    /// The lines that came after `marks` (as [`Self::new_rows`] takes them):
+    /// each one's file and its place among every line that file held, which
+    /// stays the same while rows move (older lines left, a clear).
+    pub fn lines_since(&self, marks: &[i64], part: Option<usize>) -> Vec<(usize, i64)> {
+        let mut out = Vec::new();
         for (i, f) in self.files.iter().enumerate() {
             if part.is_some_and(|p| p != i) {
                 continue;
             }
-            let m = marks.get(i).copied().unwrap_or(f.first);
-            for line in (m - f.first).max(0) as usize..f.held() {
-                let row = if part.is_some() { Some(line) } else { space.row_of(i, line) };
-                rows.extend(row);
-            }
+            let m = marks.get(i).copied().unwrap_or(f.first).max(f.first);
+            out.extend((m..f.next_seq()).map(|seq| (i, seq)));
         }
+        out
+    }
+
+    /// The rows of the last build (or of file `part` alone) of those of
+    /// `lines` still held, sorted: none once they all left.
+    pub fn rows_held(&self, lines: &[(usize, i64)], part: Option<usize>) -> Vec<usize> {
+        let Some(space) = &self.built else { return Vec::new() };
+        let mut rows: Vec<usize> = lines
+            .iter()
+            .filter_map(|&(i, seq)| {
+                let f = self.files.get(i)?;
+                if seq < f.first || seq >= f.next_seq() {
+                    return None;
+                }
+                let line = (seq - f.first) as usize;
+                if part.is_some() { Some(line) } else { space.row_of(i, line) }
+            })
+            .collect();
         rows.sort_unstable();
         rows
     }

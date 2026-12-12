@@ -348,8 +348,10 @@ fn rows(w: Ws) -> (Vec<Row>, usize, usize) {
     let p = w.palette;
     let in_log = w.page.with(|p| p.is_none());
     let live = in_log && crate::view_nav::shows_live(w);
+    // The Terminal's commands only where there is a Terminal.
+    let term = in_log && crate::terminal::has_terminal(w);
     let avail: Vec<Command> = p.commands.with(|v| {
-        v.iter().filter(|c| in_log || !c.log_only).filter(|c| live || !LIVE_ONLY.contains(&c.id)).filter(|c| c.id != "command_palette.toggle").copied().collect()
+        v.iter().filter(|c| in_log || !c.log_only).filter(|c| live || !LIVE_ONLY.contains(&c.id)).filter(|c| term || !crate::terminal::needs_terminal(c.id)).filter(|c| c.id != "command_palette.toggle").copied().collect()
     });
     let words = words_of(&p.q.get());
     if words.is_empty() {
