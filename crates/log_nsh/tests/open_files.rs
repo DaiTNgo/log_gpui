@@ -50,7 +50,7 @@ fn opens_ticked_files_as_one_space_then_a_glob_then_recent() {
     settle(&mut app, 800);
     assert!(has(&app, "No Log Space"), "{:?}", texts(&app));
     // Nothing open: the status bar has only the docks, the title names no space.
-    for id in ["id:errors", "id:warnings", "id:info", "id:log-format", "id:bottom-view", "id:dock-right", "id:space", "id:tab-back", "id:tab-forward", "id:hide-right-dock"] {
+    for id in ["id:errors", "id:warnings", "id:info", "id:log-format", "id:bottom-view", "id:dock-right", "id:space", "id:hide-right-dock"] {
         assert!(app.press(id).is_err(), "{id} on the start page: {:?}", texts(&app));
     }
     assert!(!has(&app, "static") && !has(&app, "Auto-detect") && !has(&app, "0 lines"), "{:?}", texts(&app));

@@ -258,7 +258,7 @@ fn live_log_spaces() {
     assert!(has(&app, "20 lines") && has(&app, "prod-2:/var/log/big/big.log · older lines left the window (Live Window 20)"), "big.log still shown: {:?}", texts(&app));
     fake.restore(APP);
     // The one-file space shown: its sources, then its file's items.
-    app.press("id:more-actions").unwrap();
+    app.right_click(&newest_row(&app)).unwrap();
     settle(&mut app, 100);
     assert_eq!(menu(&app), vec!["Follow other files…", "Open Device", "Download", "Copy path", "Rename…", "Remove Log Space"]);
     app.close_menu().unwrap();
@@ -307,7 +307,7 @@ fn live_log_spaces() {
     until(&mut app, "its own space", |a| has(a, "Live · prod-3"));
 
     // ---- Rename… on a Live Log Space: it keeps its lines and follows on under the new name.
-    app.press("id:more-actions").unwrap();
+    app.right_click(&newest_row(&app)).unwrap();
     settle(&mut app, 100);
     app.choose_menu_item("Rename…").unwrap();
     settle(&mut app, 200);
@@ -320,7 +320,7 @@ fn live_log_spaces() {
     until(&mut app, "still following", |a| has(a, "api line 50"));
 
     // ---- Remove Log Space asks nothing (Undo instead); it stops reading and takes it away.
-    app.press("id:more-actions").unwrap();
+    app.right_click(&newest_row(&app)).unwrap();
     settle(&mut app, 100);
     app.choose_menu_item("Remove Log Space").unwrap();
     settle(&mut app, 200);
@@ -389,7 +389,7 @@ fn live_log_spaces() {
     settle(&mut app, 100);
     app.press("id:pk-open").unwrap();
     until(&mut app, "following here.log", |a| has(a, "Live · This Mac"));
-    app.press("id:more-actions").unwrap();
+    app.right_click(&newest_row(&app)).unwrap();
     settle(&mut app, 100);
     let items = menu(&app);
     assert!(items.iter().any(|x| x == "Follow other files…"), "{items:?}");
@@ -435,4 +435,9 @@ fn live_log_spaces() {
     assert!(in_sight(&app, "fp-row-2") && !in_sight(&app, "fp-row-18"), "the rows in sight did not move");
 
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The sidebar row of the Log Space opened last.
+fn newest_row(app: &Headless) -> String {
+    (0..64).rev().map(|n| format!("id:space-{n}")).find(|r| shows(app, r)).unwrap()
 }

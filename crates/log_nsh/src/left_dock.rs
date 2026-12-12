@@ -7,8 +7,8 @@
 //! a chevron, the only thing that collapses or expands it, and its files one
 //! level below, each with its Device in faint text. A click on the space's
 //! row opens its tab (or shows the one it has), its files merged; a click on
-//! a file opens its File View, a tab of its own. A right-click shows the
-//! same menu as the ⋯ of the log tab's top bar (`actions`). A space's row
+//! a file opens its File View, a tab of its own. A right-click, or the ⋯ of a
+//! hovered row, shows what can be done to it (`actions`). A space's row
 //! can be dragged up or down to put the Log Space elsewhere in the list.
 
 use crate::actions::Target;

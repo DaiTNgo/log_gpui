@@ -2,8 +2,8 @@
 //! the start page while nothing is open, a dropped folder opening as one
 //! space, rows of names only, the chevron, the merged view against one file
 //! alone, names numbered when taken (and a red field for a taken name typed
-//! by hand), and the ⋯ menu, the same as a right-click on the row (Add
-//! files… on a Static space's row, open or closed).
+//! by hand), and the menu of a right-click on the row (Add files… on a
+//! Static space's row, open or closed).
 //! Its own test binary: no file comes from the command line.
 //! Needs the `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
 
@@ -161,17 +161,13 @@ fn start_page_then_spaces_sidebar() {
     settle(&mut app, 1500);
     assert!(has(&app, "app 2.log"), "{:?}", texts(&app));
 
-    // The ⋯ menu of the space shown, and a right-click on the row: the same items.
+    // A right-click on the row of the space shown.
     app.press("id:space-1").unwrap();
     settle(&mut app, 300);
-    app.press("id:more-actions").unwrap();
+    app.right_click("id:space-1").unwrap();
     settle(&mut app, 100);
     // Log Format: the Log Space's own (ADR-0022), picked from its submenu.
     assert_eq!(menu(&app), vec!["Add files…", "Log Format > Auto-detect", "Log Format > Spring Boot", "Log Format > logcat", "Log Format > syslog", "Log Format > nginx access", "Log Format > JSON lines", "Rename…", "Remove Log Space"], "a space of several files");
-    app.close_menu().unwrap();
-    app.right_click("id:space-1").unwrap();
-    settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Add files…", "Log Format > Auto-detect", "Log Format > Spring Boot", "Log Format > logcat", "Log Format > syslog", "Log Format > nginx access", "Log Format > JSON lines", "Rename…", "Remove Log Space"]);
     // Rename…: the new name shows in the sidebar.
     app.choose_menu_item("Rename…").unwrap();
     settle(&mut app, 200);
@@ -184,20 +180,16 @@ fn start_page_then_spaces_sidebar() {
     // A file of it: Open in new Log Space, Reveal in Finder, Copy path, Log Format…, Rename…, Remove from Log Space.
     app.press("id:space-1-file-0").unwrap();
     settle(&mut app, 800);
-    app.press("id:more-actions").unwrap();
+    app.right_click("id:space-1-file-0").unwrap();
     settle(&mut app, 100);
     let items = vec!["Open in new Log Space", "Reveal in Finder", "Copy path", "Log Format > Auto-detect", "Log Format > Spring Boot", "Log Format > logcat", "Log Format > syslog", "Log Format > nginx access", "Log Format > JSON lines", "Rename…", "Remove from Log Space"];
     assert_eq!(menu(&app), items, "a file of the space shown alone");
-    app.close_menu().unwrap();
-    app.right_click("id:space-1-file-0").unwrap();
-    settle(&mut app, 100);
-    assert_eq!(menu(&app), items, "right-click: the same menu");
     app.choose_menu_item("Open in new Log Space").unwrap();
     settle(&mut app, 1500);
     // A one-file space: one row, no chevron; its menu has no Open in new Log Space.
     let all = texts(&app);
     assert!(on(&app, "id:space-3") && !on(&app, "id:chevron-3") && !on(&app, "id:space-3-file-0"), "one file, one row, no chevron: {all:?}");
-    app.press("id:more-actions").unwrap();
+    app.right_click("id:space-3").unwrap();
     settle(&mut app, 100);
     assert_eq!(menu(&app), vec!["Add files…", "Reveal in Finder", "Copy path", "Log Format > Auto-detect", "Log Format > Spring Boot", "Log Format > logcat", "Log Format > syslog", "Log Format > nginx access", "Log Format > JSON lines", "Rename…", "Remove Log Space"]);
     // Remove Log Space asks nothing: it goes, and the note offers Undo.

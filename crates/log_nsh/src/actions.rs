@@ -1,6 +1,5 @@
-//! What can be done to a Log Space or one of its files: the menu of the ⋯
-//! button at the right of the log tab's top bar, which a right-click on the
-//! sidebar's row shows too, in the same order. Items that do not apply to the
+//! What can be done to a Log Space or one of its files: the menu a right-click
+//! on the sidebar's row shows (or the ⋯ of a hovered row). Items that do not apply to the
 //! file are left out, never greyed: on a Static Log Space's row, Add files…
 //! (Open Files with it picked as where they go); for local files, Open in new Log Space
 //! (a file of a space of several), Reveal in Finder, Copy path (a file, or
@@ -8,7 +7,6 @@
 //! question, Undo instead) or Remove from Log Space (a file of a space of several). Also the other ways
 //! in: a file shown alone, files dropped on the window, Open Folder….
 
-use crate::kit::*;
 use crate::state::*;
 use nsh_core::element::FileDropEvent;
 use nsh_core::element::desktop::{MenuItem, popup_menu};
@@ -36,16 +34,6 @@ impl Ws {
     /// The Log Space `id` as read now (None: no tab reads it).
     fn space_of(self, id: u64) -> Option<SharedSpace> {
         self.loaded_space(id)
-    }
-
-    /// What the log tab shows now: the space, or the file shown alone.
-    pub fn shown_target(self) -> Option<Target> {
-        self.file.with(|f| {
-            f.as_ref().map(|f| match f.part {
-                Some(i) => Target::File(f.id, i),
-                None => Target::Space(f.id),
-            })
-        })
     }
 
     /// Shows file `i` of the space `id` alone, read from the space's own copy of it.
@@ -371,27 +359,6 @@ impl Ws {
         );
         self.say(format!("Removed {gone} from {} — the file is unchanged", sp.space.name));
     }
-}
-
-/// The ⋯ button at the right of the log tab's top bar: the menu of what it shows.
-pub fn more_button(w: Ws) -> View {
-    view()
-        .w(px(26.0))
-        .h(px(24.0))
-        .flex_none()
-        .rounded(px(5.0))
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .hover(|s| s.bg(rgb(pal::HOVER)))
-        .label("Log Space actions")
-        .test_id("more-actions")
-        .on_press(move || {
-            if let Some(t) = w.shown_target() {
-                w.popup_actions(t);
-            }
-        })
-        .child(ui("⋯").text_size(px(14.0)).text_color(rgb(pal::MUTED)))
 }
 
 /// The regular files of `dir` (not its folders, not hidden ones), by name.
