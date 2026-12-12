@@ -21,6 +21,8 @@ pub enum Undo {
     Line(Option<usize>),
     /// Bookmarks, Markers, Text Highlights as they were.
     Marks(crate::marks::Kept),
+    /// Terminal Command files as they were (`None`: the file was not there).
+    Files(Vec<(PathBuf, Option<String>)>),
 }
 
 /// Stretches of the file the overview ruler marks, and clock labels of the Contents dock.
@@ -53,7 +55,7 @@ impl SharedSpace {
 pub enum LeftPanel {
     Spaces,
     Devices,
-    Contents,
+    Commands,
 }
 
 /// What a tab shows when it is not a Log Space: Settings, a Log Format's
@@ -63,6 +65,8 @@ pub enum Page {
     Settings,
     LogFormat(String),
     Device(String),
+    /// A Terminal Command's editor, by its name.
+    Command(String),
 }
 
 impl Page {
@@ -71,6 +75,7 @@ impl Page {
             Page::Settings => "Settings".to_string(),
             Page::LogFormat(n) => format!("{n} · Log Format"),
             Page::Device(n) => n.clone(),
+            Page::Command(n) => format!("/{n} · Command"),
         }
     }
     pub fn test_id(&self) -> String {
@@ -78,6 +83,7 @@ impl Page {
             Page::Settings => "page-settings".to_string(),
             Page::LogFormat(n) => format!("page-format-{n}"),
             Page::Device(n) => format!("page-device-{n}"),
+            Page::Command(n) => format!("page-command-{n}"),
         }
     }
 }
@@ -204,6 +210,8 @@ pub struct Ws {
     pub fp: crate::focus_pane::Fp,
     /// The Terminal of the log tab (`/` commands, `!` on a Device).
     pub term: crate::terminal::Term,
+    /// The Commands dock, the Commands tabs and the Terminal's pins.
+    pub cmds: crate::commands::Cmds,
     /// What the Log Spaces menu asks first: Rename…, Remove Log Space….
     pub ask: crate::space_ask::SpaceAsk,
     /// Live Log Spaces: what they show, Follow, the picker on a Device.
@@ -261,6 +269,7 @@ impl Ws {
             dev: crate::devices::Devs::new(),
             fp: crate::focus_pane::Fp::new(),
             term: crate::terminal::Term::new(),
+            cmds: crate::commands::Cmds::new(),
             ask: crate::space_ask::SpaceAsk::new(),
             live: crate::live::Live::new(),
             bottom: crate::bottom::Bottom::new(),
@@ -344,6 +353,7 @@ impl Ws {
             Undo::Line(Some(n)) => self.show_line(n),
             Undo::Line(None) => selected.set(None),
             Undo::Marks(kept) => self.marks.kept.set(kept),
+            Undo::Files(files) => crate::commands::restore(self, files),
         }
         toast.set(String::new());
         toast_undo.set(false);

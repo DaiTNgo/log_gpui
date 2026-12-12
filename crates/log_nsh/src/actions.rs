@@ -261,7 +261,7 @@ pub fn folder_files(dir: &std::path::Path) -> Vec<PathBuf> {
 }
 
 /// The path of a `file:` URL (percent-decoded), or the text itself when it is a plain path.
-fn file_path(uri: &str) -> Option<PathBuf> {
+pub(crate) fn file_path(uri: &str) -> Option<PathBuf> {
     let Some(rest) = uri.strip_prefix("file://") else { return uri.starts_with('/').then(|| PathBuf::from(uri)) };
     let rest = rest.strip_prefix("localhost").unwrap_or(rest);
     let bytes = rest.as_bytes();

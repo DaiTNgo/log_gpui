@@ -5,7 +5,7 @@
 //! `virtual_list`, with a SOURCE column when there is more than one file.
 //!
 //! Layout: the app's own title bar (the system's is hidden) across the top.
-//! Under it, on the left, the left dock (Log Spaces / Devices / Contents) and
+//! Under it, on the left, the left dock (Log Spaces / Devices / Commands) and
 //! the center (tab bar; view bar with Search and Go to time; the Parsed View
 //! with its overview ruler; the Bottom View under it, `bottom`),
 //! with the status bar under both. On the right, the right dock runs the full
@@ -57,6 +57,7 @@ mod actions;
 mod filter_hl;
 mod bookmarks;
 mod bottom;
+mod commands;
 mod focus_pane;
 mod grid;
 mod inspector;
@@ -132,6 +133,7 @@ pub fn App() -> impl IntoElement {
     marks::keys(w);
     focus_pane::install(w);
     terminal::install(w);
+    commands::install(w);
     bottom::install(w);
     kept_bookmarks::install(w);
 

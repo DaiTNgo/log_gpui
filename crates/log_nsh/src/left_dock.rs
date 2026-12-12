@@ -1,4 +1,4 @@
-//! The left dock: Log Spaces, Devices or Contents, with Open Files on top.
+//! The left dock: Log Spaces, Devices or Commands, with Open Files on top.
 //!
 //! Log Spaces is flat: each open is one Log Space, one row of its icon and
 //! name (no counts: the path and state are in the tooltip). A one-file space
@@ -136,10 +136,10 @@ fn common_dir<'a>(mut paths: impl Iterator<Item = &'a std::path::Path>) -> Strin
 }
 
 pub fn left_dock(w: Ws) -> View {
-    let Ws { stats, open_menu, left, .. } = w;
+    let Ws { open_menu, left, .. } = w;
     let open_picker = move || w.open_picker();
     let devices = move || left.get() == Some(LeftPanel::Devices);
-    let head = view().flex_none().px(px(8.0)).pt(px(8.0)).pb(px(6.0)).border_b(px(1.0)).border_color(rgb(pal::LINE_SOFT)).child(
+    let head = move || view().flex_none().px(px(8.0)).pt(px(8.0)).pb(px(6.0)).border_b(px(1.0)).border_color(rgb(pal::LINE_SOFT)).child(
         view()
             .h(px(28.0))
             .flex_row()
@@ -220,14 +220,7 @@ pub fn left_dock(w: Ws) -> View {
     });
     let body = dynamic(move || match left.get() {
         Some(LeftPanel::Devices) => crate::devices::dock::panel(w),
-        Some(LeftPanel::Contents) => {
-            let labels = stats.with(|s| s.as_ref().map(|s| s.labels.clone()).unwrap_or_default());
-            let mut v = view().py(px(4.0));
-            for l in labels.into_iter().filter(|l| !l.is_empty()) {
-                v = v.child(view().h(px(24.0)).flex_row().items_center().px(px(10.0)).hover(|s| s.bg(rgb(pal::HOVER))).child(mono(l).flex_1().text_color(rgb(pal::FG2))));
-            }
-            v
-        }
+        Some(LeftPanel::Commands) => crate::commands::dock::panel(w),
         _ => spaces_tree(w),
     });
     view()
@@ -237,7 +230,8 @@ pub fn left_dock(w: Ws) -> View {
         .border_r(px(1.0))
         .border_color(rgb(pal::LINE))
         .test_id("left-dock")
-        .child(head)
+        // The Commands dock has its own head (filter, + New command).
+        .child(when(move || left.get() != Some(LeftPanel::Commands), head))
         .child(menu)
         .child(view().flex_1().child(body))
 }

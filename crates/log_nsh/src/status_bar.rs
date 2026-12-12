@@ -6,7 +6,7 @@ use nsh_core::prelude::*;
 
 /// The status bar of the tab shown: Settings and a Log Format have only the dock icons.
 pub fn status_bar(w: Ws) -> View {
-    let only_docks = computed(move || w.page.with(|p| matches!(p, Some(Page::Settings | Page::LogFormat(_)))));
+    let only_docks = computed(move || w.page.with(|p| matches!(p, Some(Page::Settings | Page::LogFormat(_) | Page::Command(_)))));
     view().flex_none().child(dynamic(move || if only_docks.get() { docks_bar(w) } else { log_status_bar(w) }))
 }
 
@@ -28,7 +28,7 @@ fn docks_bar(w: Ws) -> View {
         .test_id("statusbar")
         .child(dock(LeftPanel::Spaces, ic::SPACES, "Log Spaces", "dock-spaces"))
         .child(dock(LeftPanel::Devices, ic::DEVICES, "Devices", "dock-devices"))
-        .child(dock(LeftPanel::Contents, ic::CONTENTS, "Contents", "dock-contents"))
+        .child(dock(LeftPanel::Commands, ic::COMMANDS, "Commands", "dock-commands"))
 }
 
 fn log_status_bar(w: Ws) -> View {
@@ -68,7 +68,7 @@ fn log_status_bar(w: Ws) -> View {
         .test_id("statusbar")
         .child(dock(LeftPanel::Spaces, ic::SPACES, "Log Spaces", "dock-spaces"))
         .child(dock(LeftPanel::Devices, ic::DEVICES, "Devices", "dock-devices"))
-        .child(dock(LeftPanel::Contents, ic::CONTENTS, "Contents", "dock-contents"))
+        .child(dock(LeftPanel::Commands, ic::COMMANDS, "Commands", "dock-commands"))
         .child(vsep())
         .child(counts(true))
         .child(counts(false))

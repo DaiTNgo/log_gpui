@@ -458,7 +458,7 @@ pub fn status_bar(w: Ws, name: String) -> View {
         .test_id("statusbar-device")
         .child(dock(LeftPanel::Spaces, ic::SPACES, "Log Spaces", "dock-spaces"))
         .child(dock(LeftPanel::Devices, ic::DEVICES, "Devices", "dock-devices"))
-        .child(dock(LeftPanel::Contents, ic::CONTENTS, "Contents", "dock-contents"))
+        .child(dock(LeftPanel::Commands, ic::COMMANDS, "Commands", "dock-commands"))
         .child(vsep())
         .child(view().flex_1().min_w(px(0.0)).flex_row().items_center().child(state))
         .child(when(move || !toast.get().is_empty(), move || ui(move || SharedString::from(toast.get())).text_size(px(12.0)).text_color(rgb(pal::FG2)).mr(px(10.0)).test_id("toast")))

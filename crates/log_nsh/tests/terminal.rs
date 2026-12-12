@@ -158,7 +158,14 @@ fn terminal_commands_shell_and_shortcuts() {
     }
     // The Live Log Space's files are on prod-2: the project is the one of the
     // Log Space open from this Mac (shop/logs/api.log).
-    assert!(has(&app, "This Project · .logviewer/commands.toml") && has(&app, "Yours · commands.toml"), "{:?}", texts(&app));
+    assert!(has(&app, "Project · .logviewer/commands.toml") && has(&app, "My commands"), "{:?}", texts(&app));
+    // Pinning one keeps it above the prompt (and for a restart).
+    assert!(!shows(&app, "id:term-pinned-smoke"));
+    app.press("id:term-pin-smoke").unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:term-pinned-smoke"), "pinned: {:?}", texts(&app));
+    assert_eq!(std::fs::read_to_string(cfg.join("pinned-commands.txt")).unwrap(), "smoke\n");
+    assert!(shows(&app, "id:term-manage"), "Manage commands… in the / list");
     assert!(has(&app, "⌃1") && has(&app, "⌃L"), "shortcuts shown: {:?}", texts(&app));
     // Letters in order: /chk keeps /checkout alone.
     typed(&mut app, "/chk");
@@ -212,6 +219,21 @@ fn terminal_commands_shell_and_shortcuts() {
     run(&mut app, "/clear");
     assert!(!has(&app, "hello there") && !has(&app, "/help"), "cleared: {:?}", texts(&app));
 
+    // A line typed with ! can be saved as a command of My commands, named after its first word.
+    run(&mut app, "!echo saved");
+    until(&mut app, "echo saved", |a| has(a, "saved"));
+    app.press("id:term-save-0").unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:term-save-form"), "{:?}", texts(&app));
+    assert_eq!(app.screen().input_text("id:term-save-name"), Ok(Some("echo")));
+    app.press("id:term-save-do").unwrap();
+    settle(&mut app, 200);
+    assert!(!shows(&app, "id:term-save-form"));
+    let mine = std::fs::read_to_string(cfg.join("commands.toml")).unwrap();
+    assert!(mine.contains("name = \"echo\"") && mine.contains("run = \"echo saved\""), "{mine}");
+    std::fs::write(cfg.join("commands.toml"), MINE).unwrap();
+    settle(&mut app, 700);
+
     // A shortcut from commands.toml: ⌃2 runs /smoke (a shell step, then /launch with the project's launch).
     app.press_key("ctrl+2").unwrap();
     until(&mut app, "smoke ran", |a| has(a, "smoke ok") && has(a, "▸ Opened home on the test device"));
@@ -235,16 +257,52 @@ fn terminal_commands_shell_and_shortcuts() {
     settle(&mut app, 150);
     assert!(has(&app, "smoke ok"), "kept: {:?}", texts(&app));
 
-    // Settings › Terminal commands lists the same commands, and follows the file.
+    // Settings › Terminal commands points to the Commands dock, which lists the same commands and follows the files.
     app.press_key("mod+,").unwrap();
     settle(&mut app, 300);
     app.press("id:set-page-cmds").unwrap();
     settle(&mut app, 200);
+    assert!(shows(&app, "id:set-term-card"), "{:?}", texts(&app));
+    app.press("id:set-term-open-dock").unwrap();
+    settle(&mut app, 200);
+    assert!(shows(&app, "id:commands-dock"), "{:?}", texts(&app));
     for c in ["launch", "clear", "checkout", "smoke", "login"] {
-        assert!(shows(&app, &format!("id:set-term-{c}")), "Settings lists /{c}: {:?}", texts(&app));
+        assert!(shows(&app, &format!("id:cmds-row-{c}")), "the dock lists /{c}: {:?}", texts(&app));
     }
+    assert!(shows(&app, "id:cmds-set-shop") && shows(&app, "id:cmds-set-Mine"), "grouped by Set: {:?}", texts(&app));
     std::fs::write(cfg.join("commands.toml"), format!("{MINE}\n[[command]]\nname = \"deploy\"\nrun = \"./deploy.sh\"\n")).unwrap();
-    until(&mut app, "/deploy shows in Settings", |a| shows(a, "id:set-term-deploy"));
+    until(&mut app, "/deploy shows in the dock", |a| shows(a, "id:cmds-row-deploy"));
+
+    // ✎ opens the Commands tab; what it does is saved as it is typed.
+    app.press("id:cmds-edit-login").unwrap();
+    settle(&mut app, 200);
+    assert!(shows(&app, "id:page-command"), "{:?}", texts(&app));
+    assert!(has(&app, "in every Project · saved as you type"), "{:?}", texts(&app));
+    app.clear("id:cmd-about").unwrap();
+    app.type_text("id:cmd-about", "Sign in").unwrap();
+    settle(&mut app, 200);
+    let mine = std::fs::read_to_string(cfg.join("commands.toml")).unwrap();
+    assert!(mine.contains("about = \"Sign in\"") && mine.contains("name = \"deploy\""), "{mine}");
+
+    // + New command lands in My commands, opened in its tab, with Undo in the banner.
+    app.press("id:cmds-new").unwrap();
+    settle(&mut app, 200);
+    assert!(shows(&app, "id:cmds-banner") && shows(&app, "id:page-command"), "{:?}", texts(&app));
+    assert!(std::fs::read_to_string(cfg.join("commands.toml")).unwrap().contains("my-command"));
+    app.press("id:cmds-banner-undo").unwrap();
+    settle(&mut app, 200);
+    assert!(!std::fs::read_to_string(cfg.join("commands.toml")).unwrap().contains("my-command"));
+
+    // + Add Set makes a named Set used in this Project.
+    app.press("id:cmds-add-set").unwrap();
+    settle(&mut app, 150);
+    app.type_text("id:cmds-add-name", "ops").unwrap();
+    settle(&mut app, 150);
+    app.press("id:cmds-add-create").unwrap();
+    settle(&mut app, 300);
+    let set = std::fs::read_to_string(cfg.join("command-sets/ops.toml")).unwrap_or_else(|e| panic!("{e}: {:?} {:?}", app.screen().input_text("id:cmds-add-name"), texts(&app)));
+    assert!(set.contains(&proj.display().to_string()), "{set}");
+    until(&mut app, "the Set shows", |a| shows(a, "id:cmds-set-ops"));
 
     let _ = std::fs::remove_dir_all(&root);
 }

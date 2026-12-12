@@ -37,7 +37,12 @@ pub(crate) mod pal {
 pub(crate) mod ic {
     pub const SPACES: &str = "M2 4.5h4.2l1.5 1.6H14v6.4H2z";
     pub const DEVICES: &str = "M2.5 2.5h11v4.5h-11z M2.5 9h11v4.5h-11z M5 4.75h1 M5 11.25h1";
-    pub const CONTENTS: &str = "M3 4h10 M3 8h10 M3 12h6";
+    /// The Commands dock: three sliders.
+    pub const COMMANDS: &str = "M2.5 4h11 M2.5 8h11 M2.5 12h11 M5 2.5v3 M10.5 6.5v3 M7 10.5v3";
+    pub const PIN: &str = "M10 2l4 4-2.5 1L9 9.5 9.5 13 3 6.5 6.5 7 9 4.5z M5.5 10.5L2 14";
+    pub const PEN: &str = "M10.5 2.5l3 3L6 13H3v-3z";
+    pub const DOTS: &str = "M3.5 8h.01 M8 8h.01 M12.5 8h.01";
+    pub const PLAY: &str = "M4 2.5l9 5.5-9 5.5z";
     pub const GEAR: &str = "M8 5.7a2.3 2.3 0 1 1 0 4.6a2.3 2.3 0 0 1 0-4.6z M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4";
     pub const SEARCH: &str = "M7 2.5a4.5 4.5 0 1 1 0 9a4.5 4.5 0 0 1 0-9z M10.3 10.3L14 14";
     pub const CLOCK: &str = "M8 2.5a5.5 5.5 0 1 1 0 11a5.5 5.5 0 0 1 0-11z M8 5v3.2l2.2 1.4";

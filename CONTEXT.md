@@ -180,6 +180,10 @@ _Avoid_: Shell, console, SSH session, Remote Command (that is a source of log li
 A named action run from the Terminal with `/` and its arguments, such as `/launch home`, each with its own Shortcut: built into the app (`/launch`, `/bookmark`, `/server`, `/clear`, `/help`) or declared by the project in `.logviewer/commands.toml`.
 _Avoid_: Slash command, macro, alias.
 
+**Command Set**:
+A named file of Terminal Commands, used in the Projects chosen for it and run on the Devices chosen for it (none chosen: every Device). "My commands" is in every Project; the Project's own `.logviewer/commands.toml` is in that Project only. Managed in the Commands dock; ✎ on a command edits it in a Commands tab.
+_Avoid_: Command group, command library, profile.
+
 **Full Read Limit**:
 The most lines one Open in full reads, one value for the whole app.
 _Avoid_: Max lines, cap.

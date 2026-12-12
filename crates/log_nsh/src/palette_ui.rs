@@ -170,7 +170,7 @@ pub fn builtin() -> Vec<Command> {
         }),
         c("dock.log_spaces", "Dock", "Log Spaces", "", None, false, Some(|w| w.left.get() == Some(LeftPanel::Spaces)), |w| toggle_left(w, LeftPanel::Spaces)),
         c("dock.devices", "Dock", "Devices", "", None, false, Some(|w| w.left.get() == Some(LeftPanel::Devices)), |w| toggle_left(w, LeftPanel::Devices)),
-        c("dock.contents", "Dock", "Contents", "", None, true, Some(|w| w.left.get() == Some(LeftPanel::Contents)), |w| toggle_left(w, LeftPanel::Contents)),
+        c("dock.commands", "Dock", "Commands", "", None, false, Some(|w| w.left.get() == Some(LeftPanel::Commands)), |w| toggle_left(w, LeftPanel::Commands)),
         c("sidebar.toggle_right", "Dock", "Right Sidebar", "", Some(K::ToggleContextSidebar), false, Some(|w| w.side.get()), |w| w.side.set(!w.side.get())),
         c("panel.filter", "Panel", "Filter", "mod+alt+1", None, true, None, |w| show_panel(w, Panel::Filter)),
         c("panel.columns", "Panel", "Columns", "mod+alt+2", None, true, None, |w| show_panel(w, Panel::Columns)),
