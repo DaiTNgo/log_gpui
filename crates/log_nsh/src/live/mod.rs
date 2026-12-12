@@ -765,30 +765,23 @@ pub fn follow_end(w: Ws) {
 pub fn install(w: Ws) {
     register(w);
     picker::install(w);
-    crate::terminal::set_growth(growth_of);
 }
 
-/// What the Terminal counts after a command on a Live Log Space: the lines
-/// that came since it ran, wherever they sit in the merged view.
-struct LiveGrowth {
-    id: u64,
-    part: Option<usize>,
-    marks: RefCell<Vec<i64>>,
+/// What the Terminal takes before a command runs on the Live Log Space
+/// `id`: each file's [`held::LiveFile::next_seq`].
+pub fn mark(id: u64) -> Option<Vec<i64>> {
+    with_space(id, |s| s.files.iter().map(|f| f.next_seq()).collect())
 }
 
-impl crate::terminal::Growth for LiveGrowth {
-    fn mark(&self) -> usize {
-        *self.marks.borrow_mut() = with_space(self.id, |s| s.files.iter().map(|f| f.next_seq()).collect()).unwrap_or_default();
-        0
-    }
-    fn since(&self, _mark: usize) -> Vec<usize> {
-        let marks = self.marks.borrow().clone();
-        with_space(self.id, |s| s.new_rows(&marks, self.part)).unwrap_or_default()
-    }
+/// The lines of the Live Log Space `id` (or of its file `part`) that came
+/// after `marks`: each one's file and place among every line it held.
+pub fn lines_since(id: u64, part: Option<usize>, marks: &[i64]) -> Vec<(usize, i64)> {
+    with_space(id, |s| s.lines_since(marks, part)).unwrap_or_default()
 }
 
-fn growth_of(sp: &SharedSpace) -> Option<Box<dyn crate::terminal::Growth>> {
-    SPACES.with(|s| s.borrow().contains_key(&sp.id)).then(|| Box::new(LiveGrowth { id: sp.id, part: sp.part, marks: RefCell::new(Vec::new()) }) as Box<dyn crate::terminal::Growth>)
+/// The rows of those of `lines` still held, sorted (none once they left the Live Window).
+pub fn rows_held(id: u64, part: Option<usize>, lines: &[(usize, i64)]) -> Vec<usize> {
+    with_space(id, |s| s.rows_held(lines, part)).unwrap_or_default()
 }
 
 /// The Live commands of the Command Palette (Pause/Resume, Clear, Load more, Follow).

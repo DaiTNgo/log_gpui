@@ -3,7 +3,8 @@
 //! added at the end, Pause with lines waiting, Clear, a lost connection and its
 //! Break, Load more up to the Full Read Limit, a Remote Command, the palette's
 //! Live commands, the menu of a Live Log Space's row (no Pause, Clear or Load
-//! more; Reconnect while lost, Open Device). Its own test binary: the config folder and the fake are per
+//! more; Reconnect while lost, Open Device), the Terminal there on a Device
+//! only. Its own test binary: the config folder and the fake are per
 //! process. Needs the `[patch]` of `.cargo/config.toml`: run
 //! `bench/make-qjs-patch.sh` first.
 
@@ -123,6 +124,13 @@ fn live_log_spaces() {
     assert!(shows(&app, "id:live-following"), "Follow is on");
     assert!(shows(&app, "id:live-pause") && shows(&app, "id:live-clear"), "Pause and Clear in the top bar while live");
     assert!(has(&app, "api line 2") && has(&app, "api line 3"), "both files merged: {:?}", texts(&app));
+    // A Live Log Space on a Device has the Terminal: ⌃` opens it, a tab of the Bottom View.
+    app.press_key("ctrl+`").unwrap();
+    settle(&mut app, 200);
+    assert!(shows(&app, "id:terminal") && shows(&app, "id:bv-tab-term"), "{:?}", texts(&app));
+    app.press_key("mod+j").unwrap();
+    settle(&mut app, 150);
+    assert!(!shows(&app, "id:focus"));
 
     // ---- Open Files of this Mac does not offer the Live space as where files go.
     let here = root.join("here.log");
@@ -386,6 +394,13 @@ fn live_log_spaces() {
     assert!(items.iter().any(|x| x == "Follow other files…"), "{items:?}");
     assert!(!items.iter().any(|x| x == "Open Device" || x == "Reconnect"), "{items:?}");
     app.close_menu().unwrap();
+    // No Terminal on a Live Log Space of this Mac: no tab, and ⌃` opens nothing.
+    app.press_key("ctrl+`").unwrap();
+    settle(&mut app, 150);
+    assert!(!shows(&app, "id:terminal") && has(&app, "This Log Space has no Device to run commands on"), "{:?}", texts(&app));
+    app.press_key("mod+j").unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:focus") && shows(&app, "id:bv-tab-insp") && !shows(&app, "id:bv-tab-term"), "{:?}", texts(&app));
 
     let _ = std::fs::remove_dir_all(&root);
 }

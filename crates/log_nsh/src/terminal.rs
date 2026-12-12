@@ -16,8 +16,15 @@
 //! lines in api-prod"); those lines are in the view and the Focus Pane like
 //! any other. ↑ / ↓ in an empty list go through the lines typed before.
 //!
-//! How many lines a command caused comes from [`Growth`]: a Static Log Space
-//! never grows (always 0). A Live Log Space gives its own with [`set_growth`].
+//! The Terminal is there only on a Live Log Space that follows a Device
+//! ([`has_terminal`]): `!` runs on that Device and nowhere else, and the
+//! prompt says its name ("prod-2 ›"). How many lines a command caused is
+//! counted by the Live Log Space (`live::mark`, `live::lines_since`); a
+//! press on "12 new lines in api-prod" shows the first of them still held.
+//! Right-click a pinned command for Run, Edit… and Unpin; right-click the
+//! console for Copy, Copy all and Clear. The lines typed (↑ ↓) are kept for
+//! this run of the app only, never in a file: a shell command can hold a
+//! password or a token.
 //!
 //! # `commands.toml`
 //!
@@ -62,8 +69,8 @@ use crate::device::{self, Device, ExecOut};
 use crate::kit::*;
 use crate::palette_ui::{self, Command, key_label};
 use crate::picker::config_dir;
-use crate::space::Space;
 use crate::state::{SharedSpace, Ws};
+use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use nsh_core::element::input;
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
@@ -81,48 +88,58 @@ const RELOAD: Duration = Duration::from_secs(2);
 /// The most nested `/command` steps followed.
 const DEPTH: usize = 4;
 
-// ----- how many lines a command caused --------------------------------------
+// ----- where the Terminal is -----------------------------------------------------
 
-/// What a Log Space tells the Terminal about the lines a command caused.
-pub trait Growth {
-    /// A mark taken before the command runs.
-    fn mark(&self) -> usize;
-    /// Rows of the space's view added since `mark` (sorted).
-    fn since(&self, mark: usize) -> Vec<usize>;
+/// What the Terminal says where it cannot run anything.
+pub const NO_DEVICE: &str = "This Log Space has no Device to run commands on";
+
+/// The name of the Device the Log Space shown follows: a Live Log Space
+/// reading Remote Files or a Remote Command on it (not this Mac).
+pub fn device_name(w: Ws) -> Option<String> {
+    let id = w.file.with(|f| f.as_ref().map(|f| f.id))?;
+    crate::live::device_of(w, id).filter(|n| n != crate::live::THIS_MAC)
 }
 
-/// A Static Log Space never grows.
-impl Growth for Space {
-    fn mark(&self) -> usize {
-        self.len()
+/// The Terminal is there (its tab, ⌃`, its commands in the Command Palette)
+/// only on a Live Log Space that follows a Device.
+pub fn has_terminal(w: Ws) -> bool {
+    device_name(w).is_some()
+}
+
+/// The Command Palette's commands that need the Terminal: its own
+/// (`terminal.…`, each Terminal Command) and "Move Terminal to…".
+pub fn needs_terminal(id: &str) -> bool {
+    id.starts_with("terminal.") || id.starts_with("bottom_view.terminal_")
+}
+
+/// The Device's name as the prompt says it: cut in the middle past 24 characters.
+pub fn prompt_name(name: &str) -> String {
+    const MAX: usize = 24;
+    let chars: Vec<char> = name.chars().collect();
+    if chars.len() <= MAX {
+        return name.to_string();
     }
-    fn since(&self, _mark: usize) -> Vec<usize> {
-        Vec::new()
-    }
+    let head = (MAX - 1) / 2;
+    let tail = MAX - 1 - head;
+    let mut out: String = chars[..head].iter().collect();
+    out.push('…');
+    out.extend(&chars[chars.len() - tail..]);
+    out
 }
 
-/// Gives the [`Growth`] of a shown space, or `None` for the Static one.
-pub type GrowthOf = fn(&SharedSpace) -> Option<Box<dyn Growth>>;
-
-static GROWTH_OF: Mutex<Option<GrowthOf>> = Mutex::new(None);
-
-/// The hook for Live Log Spaces: how a space counts the lines added.
-pub fn set_growth(f: GrowthOf) {
-    *GROWTH_OF.lock().unwrap() = Some(f);
+/// The connection to the Device is lost: its Live files are reconnecting, or its tab lost it.
+fn offline(w: Ws, name: &str) -> bool {
+    w.dev.rt_of(name).conn == crate::devices::Conn::Lost || crate::live::shown(w).is_some_and(|(_, _, i)| i.files.iter().any(|f| f.device == name && f.lost.is_some()))
 }
 
-fn growth(sp: &SharedSpace) -> Box<dyn Growth> {
-    let hook = *GROWTH_OF.lock().unwrap();
-    hook.and_then(|f| f(sp)).unwrap_or_else(|| Box::new(StaticOf(sp.space.clone())))
-}
-
-struct StaticOf(std::sync::Arc<Space>);
-impl Growth for StaticOf {
-    fn mark(&self) -> usize {
-        self.0.mark()
-    }
-    fn since(&self, mark: usize) -> Vec<usize> {
-        self.0.since(mark)
+/// "prod-2 ›", or "prod-2 (offline) ›" while the connection is lost.
+fn prompt_text(w: Ws) -> (String, bool) {
+    match device_name(w) {
+        Some(n) => {
+            let off = offline(w, &n);
+            (format!("{}{} ›", prompt_name(&n), if off { " (offline)" } else { "" }), off)
+        }
+        None => ("›".to_string(), false),
     }
 }
 
@@ -437,6 +454,9 @@ impl Loaded {
 pub struct Line {
     pub kind: Kind,
     pub text: String,
+    /// A command's result line: the part of `text` saying "12 new lines in
+    /// api-prod" (when more than 0), and the lines it means.
+    pub link: Option<(std::ops::Range<usize>, Caused)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -453,12 +473,23 @@ pub enum Kind {
     Caused,
 }
 
-/// The lines the last command caused: rows of the space with key `space`.
+/// The lines a command caused in the Live Log Space `id` (file `part`
+/// alone, or merged; `space` is the key of that view): each one's file and
+/// place among every line it held, so they are found while rows move.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Caused {
     pub space: u64,
-    pub rows: Vec<usize>,
+    pub id: u64,
+    pub part: Option<usize>,
+    pub lines: Vec<(usize, i64)>,
     pub what: String,
+}
+
+impl Caused {
+    /// The rows of those still held, sorted.
+    pub fn rows(&self) -> Vec<usize> {
+        crate::live::rows_held(self.id, self.part, &self.lines)
+    }
 }
 
 /// The Terminal's signals: one field of `Ws`.
@@ -472,12 +503,15 @@ pub struct Term {
     pub lines: Signal<Vec<Line>>,
     pub loaded: Signal<Loaded>,
     pub caused: Signal<Option<Caused>>,
-    /// Lines typed before (oldest first), and where ↑ is among them.
+    /// Lines typed before (oldest first), and where ↑ is among them: in
+    /// memory for this run of the app only, never written to a file.
     pub history: Signal<Vec<String>>,
     pub hist_at: Signal<Option<usize>>,
     /// A command is running: what is typed waits.
     pub busy: Signal<bool>,
     pub focused: Signal<bool>,
+    /// The console's text selected now (empty: none).
+    pub selected: Signal<String>,
     pub field: ElementRef,
     pub scroller: ElementRef,
 }
@@ -495,6 +529,7 @@ impl Term {
             hist_at: signal(None),
             busy: signal(false),
             focused: signal(false),
+            selected: signal(String::new()),
             field: element_ref(),
             scroller: element_ref(),
         }
@@ -604,6 +639,9 @@ fn register(w: Ws) {
 fn run_bound(w: Ws) {
     let Some(name) = palette_ui::running().strip_prefix(PREFIX) else { return };
     let Some(c) = all(w).into_iter().find(|c| c.name == name) else { return };
+    if !has_terminal(w) {
+        return w.say(NO_DEVICE.to_string());
+    }
     show(w);
     if c.args.starts_with('<') {
         w.term.q.set(format!("/{} ", c.name));
@@ -647,7 +685,7 @@ pub(crate) fn focus(w: Ws) {
 fn head(w: Ws) {
     let on = server(w).map_or("no Device yet".to_string(), |d| format!("! runs on {}", d.name));
     let text = format!("{} · {on} · / for commands", w.space_name());
-    w.term.lines.set(vec![Line { kind: Kind::Head, text }]);
+    w.term.lines.set(vec![Line { kind: Kind::Head, text, link: None }]);
 }
 
 // ----- the / list ----------------------------------------------------------------
@@ -738,7 +776,7 @@ fn submit(w: Ws) {
 
 fn say(w: Ws, kind: Kind, text: impl Into<String>) {
     let text = text.into();
-    w.term.lines.update(|v| v.push(Line { kind, text }));
+    w.term.lines.update(|v| v.push(Line { kind, text, link: None }));
     let s = w.term.scroller;
     set_timeout(Duration::from_millis(20), move || s.scroll_to_end(false));
 }
@@ -830,9 +868,8 @@ pub fn run_line(w: Ws, line: String) {
     if let [Step::Built(name, args)] = steps.as_slice() {
         return builtin(w, name, args);
     }
-    let sp = w.file.get();
-    let g = sp.as_ref().map(growth);
-    let mark = g.as_ref().map(|g| g.mark());
+    // Each file's place before it runs: the lines after it are the ones it caused.
+    let at = w.file.get().and_then(|sp| crate::live::mark(sp.id).map(|m| (sp.key(), sp.id, sp.part, m)));
     let t = w.term;
     t.busy.set(true);
     w.root.run(|| {
@@ -859,11 +896,8 @@ pub fn run_line(w: Ws, line: String) {
             }
             if ok || on.is_some() {
                 set_timeout(SETTLE, move || {
-                    let rows = match (&g, mark) {
-                        (Some(g), Some(m)) => g.since(m),
-                        _ => Vec::new(),
-                    };
-                    caused(w, sp.as_ref(), rows, on, line);
+                    let c = at.map(|(space, id, part, m)| Caused { space, id, part, lines: crate::live::lines_since(id, part, &m), what: line });
+                    caused(w, c, on);
                     t.busy.set(false);
                 });
             } else {
@@ -873,21 +907,38 @@ pub fn run_line(w: Ws, line: String) {
     });
 }
 
-/// Says how many lines the command caused, and keeps them for `/bookmark`.
-fn caused(w: Ws, sp: Option<&SharedSpace>, rows: Vec<usize>, on: Option<String>, what: String) {
-    let n = rows.len();
+/// Says how many lines the command caused (a press on the count shows the
+/// first), and keeps them for `/bookmark`.
+fn caused(w: Ws, c: Option<Caused>, on: Option<String>) {
+    let n = c.as_ref().map_or(0, |c| c.lines.len());
     let at = chrono::Local::now().format("%H:%M:%S");
     let mut text = match on {
         Some(d) => format!("ran on {d} · {at}"),
         None => format!("ran · {at}"),
     };
-    let space = w.space_name();
-    text.push_str(&format!(" · {n} new line{} in {space}", if n == 1 { "" } else { "s" }));
+    text.push_str(" · ");
+    let from = text.len();
+    text.push_str(&format!("{n} new line{} in {}", if n == 1 { "" } else { "s" }, w.space_name()));
+    let link = c.clone().filter(|_| n > 0).map(|c| (from..text.len(), c));
     if n > 0 {
         text.push_str(" · /bookmark keeps them");
     }
-    say(w, Kind::Caused, text);
-    w.term.caused.set(sp.map(|sp| Caused { space: sp.key(), rows, what }));
+    w.term.lines.update(|v| v.push(Line { kind: Kind::Caused, text, link }));
+    let s = w.term.scroller;
+    set_timeout(Duration::from_millis(20), move || s.scroll_to_end(false));
+    w.term.caused.set(c);
+}
+
+/// A press on "12 new lines in api-prod": the Main View shows the first of
+/// them still held (its Log Space first, when another shows), as the current line.
+pub fn show_caused(w: Ws, c: &Caused) {
+    let Some(&first) = c.rows().first() else {
+        return w.say("Those lines are no longer held".to_string());
+    };
+    if w.file.with_untracked(|f| f.as_ref().map(|f| f.key())) != Some(c.space) {
+        w.open_entry(c.id, c.part);
+    }
+    w.show_line(first);
 }
 
 /// Runs `cmd` on `d`, its output streamed into the console. `true` when it ended well.
@@ -951,15 +1002,9 @@ async fn shell(w: Ws, d: Device, cmd: String) -> bool {
 }
 
 /// The Device `!` runs on: the one the Live Log Space shown follows (a Live
-/// Log Space reads from one Device only). Until the Terminal shows on Live
-/// Log Spaces alone, a static one uses the first Device connected, else the
-/// first that can connect.
+/// Log Space reads from one Device only); none elsewhere.
 pub fn server(w: Ws) -> Option<Device> {
-    if let Some(n) = w.file.with(|f| f.as_ref().map(|f| f.id)).and_then(|id| crate::live::device_of(w, id)) {
-        return w.dev.get(&n);
-    }
-    let list = w.dev.list.get();
-    list.iter().find(|d| w.dev.rt_of(&d.name).conn == crate::devices::Conn::On).or_else(|| list.iter().find(|d| d.supported())).cloned()
+    device_name(w).and_then(|n| w.dev.get(&n))
 }
 
 fn builtin(w: Ws, name: &str, args: &str) {
@@ -981,19 +1026,23 @@ fn builtin(w: Ws, name: &str, args: &str) {
 
 /// `/bookmark`: the lines the last command caused become one Bookmark.
 fn bookmark(w: Ws, note: &str) {
-    let Some(c) = w.term.caused.get().filter(|c| !c.rows.is_empty()) else {
+    let Some(c) = w.term.caused.get().filter(|c| !c.lines.is_empty()) else {
         return say(w, Kind::Note, "The last command caused no new lines: nothing to bookmark");
     };
     if w.file.with(|f| f.as_ref().map(|f| f.key())) != Some(c.space) {
         return say(w, Kind::Note, "Those lines are in another Log Space: show it to bookmark them");
     }
-    let n = c.rows.len();
+    let rows = c.rows();
+    if rows.is_empty() {
+        return say(w, Kind::Note, "Those lines are no longer held");
+    }
+    let n = rows.len();
     let note = if note.is_empty() { c.what.clone() } else { note.to_string() };
     let list = w.bottom.list.get_untracked();
     w.change_kept("Bookmarked", |k| {
         let id = k.next_id;
         k.next_id += 1;
-        k.bookmarks.push(crate::marks::Bookmark { id, space: c.space, rows: c.rows.clone(), note, list });
+        k.bookmarks.push(crate::marks::Bookmark { id, space: c.space, rows: rows.clone(), note, list });
         k.last = Some(id);
     });
     say(w, Kind::Note, format!("▸ Bookmarked {n} line{}", if n == 1 { "" } else { "s" }));
@@ -1006,7 +1055,7 @@ const SHELL: u32 = 0x1F7A4D;
 
 /// A line typed with `!` offers "Save as command"; while saving, the name field and Save under it.
 fn line_with_save(w: Ws, i: usize, l: &Line) -> View {
-    let row = line_view(l);
+    let row = line_view(w, i, l);
     if l.kind != Kind::You || !l.text.starts_with('!') || l.text.trim() == "!" {
         return row;
     }
@@ -1072,7 +1121,7 @@ fn line_with_save(w: Ws, i: usize, l: &Line) -> View {
     view().child(row).child(form)
 }
 
-fn line_view(l: &Line) -> View {
+fn line_view(w: Ws, i: usize, l: &Line) -> View {
     let (pre, color, weight) = match l.kind {
         Kind::Head => ("", pal::FAINT, 400),
         Kind::You => ("› ", if l.text.starts_with('!') { SHELL } else { PROMPT }, 600),
@@ -1085,7 +1134,73 @@ fn line_view(l: &Line) -> View {
     if !pre.is_empty() {
         row = row.child(mono(pre).text_color(rgb(pal::FAINT)).font_weight(FontWeight(600)));
     }
-    row.child(mono(l.text.clone()).whitespace_normal().flex_1().min_w(px(0.0)).text_color(rgb(color)).font_weight(FontWeight(weight)))
+    let Some((r, c)) = l.link.clone() else {
+        return row.child(mono(l.text.clone()).whitespace_normal().flex_1().min_w(px(0.0)).text_color(rgb(color)).font_weight(FontWeight(weight)));
+    };
+    // "12 new lines in api-prod" is a link to the first of them.
+    let piece = |s: &str| mono(s.to_string()).text_color(rgb(color));
+    let parts = view()
+        .flex_row()
+        .flex_wrap()
+        .flex_1()
+        .min_w(px(0.0))
+        .child(piece(&l.text[..r.start]))
+        .child(
+            mono(l.text[r.clone()].to_string())
+                .text_color(rgb(pal::ACCENT))
+                .cursor_pointer()
+                .label("Show the first of these lines in the view")
+                .tooltip(crate::start::tip("Show the first of these lines in the view"))
+                .test_id(&format!("term-caused-{i}"))
+                .on_press(move || show_caused(w, &c)),
+        )
+        .child(piece(&l.text[r.end..]));
+    row.child(parts)
+}
+
+/// The console's text as it shows: what was typed after "› ", every line in order.
+pub fn console_text(w: Ws) -> String {
+    w.term.lines.with_untracked(|v| v.iter().map(|l| if l.kind == Kind::You { format!("› {}", l.text) } else { l.text.clone() }).collect::<Vec<_>>().join("\n"))
+}
+
+/// A right click in the console: Copy (while text is selected), Copy all, Clear.
+fn console_menu(w: Ws, at: Point<Points>) {
+    let sel = w.term.selected.get_untracked();
+    let mut items = Vec::new();
+    if !sel.is_empty() {
+        items.push(MenuItem::new("Copy").on_select(move || {
+            let _ = set_clipboard(sel.clone());
+        }));
+    }
+    items.push(MenuItem::new("Copy all").on_select(move || {
+        let _ = set_clipboard(console_text(w));
+    }));
+    items.push(MenuItem::new("Clear").on_select(move || builtin(w, "clear", "")));
+    let _ = popup_menu_at(items, at);
+}
+
+/// Runs a pinned command (one that takes `<args>` is typed in the prompt instead).
+fn run_pinned(w: Ws, c: &TermCmd) {
+    if c.args.starts_with('<') {
+        w.term.q.set(format!("/{} ", c.name));
+        focus(w);
+    } else {
+        run_line(w, format!("/{}", c.name));
+    }
+}
+
+/// A right click on a pinned command: Run, Edit… (not a built-in), Unpin.
+fn pin_menu(w: Ws, c: TermCmd, at: Point<Points>) {
+    let (run_c, edit_c, name) = (c.clone(), c.clone(), c.name.clone());
+    let items = vec![
+        MenuItem::new("Run").on_select(move || run_pinned(w, &run_c)),
+        MenuItem::new("Edit…").disabled(c.from == Source::Built).on_select(move || {
+            crate::commands::show_dock(w);
+            crate::commands::edit(w, &edit_c);
+        }),
+        MenuItem::new("Unpin").on_select(move || crate::commands::toggle_pin(w, &name)),
+    ];
+    let _ = popup_menu_at(items, at);
 }
 
 fn slash_list(w: Ws, v: Vec<TermCmd>) -> View {
@@ -1198,15 +1313,15 @@ fn slash_list(w: Ws, v: Vec<TermCmd>) -> View {
 }
 
 /// The pinned commands, above the prompt: a click runs one (one that takes
-/// `<args>` is typed in the prompt instead); right-click unpins it.
+/// `<args>` is typed in the prompt instead); a right click opens Run, Edit…, Unpin.
 fn pins_row(w: Ws) -> View {
     let pins = crate::commands::pins(w);
     let dn = server(w).map_or("this Device".to_string(), |d| d.name);
     let mut row = view().flex_row().flex_wrap().items_center().gap(px(6.0)).pt(px(6.0)).pl(px(14.0)).pr(px(10.0)).label("Pinned commands").test_id("term-pins");
     for c in &pins {
         let key = if c.key.is_empty() { String::new() } else { format!("  {}", key_label(&c.key)) };
-        let tip_text = if c.args.starts_with('<') { format!("Fill /{} in the prompt: it needs {}{key} · right-click to unpin", c.name, c.args) } else { format!("Run /{} on {dn}{key} · right-click to unpin", c.name) };
-        let (run_c, unpin) = (c.clone(), c.name.clone());
+        let tip_text = if c.args.starts_with('<') { format!("Fill /{} in the prompt: it needs {}{key} · right-click for more", c.name, c.args) } else { format!("Run /{} on {dn}{key} · right-click for more", c.name) };
+        let (run_c, menu_c) = (c.clone(), c.clone());
         let mut chip = view()
             .h(px(22.0))
             .flex_row()
@@ -1221,15 +1336,8 @@ fn pins_row(w: Ws) -> View {
             .hover(|s| s.bg(rgb(pal::HOVER)))
             .tooltip(crate::start::tip(tip_text))
             .test_id(&format!("term-pinned-{}", c.name))
-            .on_press(move || {
-                if run_c.args.starts_with('<') {
-                    w.term.q.set(format!("/{} ", run_c.name));
-                    focus(w);
-                } else {
-                    run_line(w, format!("/{}", run_c.name));
-                }
-            })
-            .on_context_menu(move |_: &ContextMenuEvent| crate::commands::toggle_pin(w, &unpin))
+            .on_press(move || run_pinned(w, &run_c))
+            .on_context_menu(move |e: &ContextMenuEvent| pin_menu(w, menu_c.clone(), e.page_position))
             .child(mono(format!("/{}", c.name)).text_size(px(11.5)).font_weight(FontWeight(600)).text_color(rgb(PROMPT)));
         if !c.args.is_empty() {
             chip = chip.child(mono(c.args.clone()).text_size(px(11.5)).text_color(rgb(pal::FAINT)));
@@ -1263,13 +1371,23 @@ fn pins_row(w: Ws) -> View {
 /// of the Bottom View by default); as a tab it has no head of its own.
 pub fn body(w: Ws) -> View {
     let t = w.term;
-    let body = scroll().flex_1().min_h(px(0.0)).bg(rgb(0xFCFCFD)).element_ref(&t.scroller).child(dynamic(move || {
-        let mut v = view().px(px(14.0)).pt(px(8.0)).pb(px(4.0)).test_id("term-lines");
-        for (i, l) in t.lines.get().iter().enumerate() {
-            v = v.child(line_with_save(w, i, l));
-        }
-        v
-    }));
+    let body = scroll()
+        .flex_1()
+        .min_h(px(0.0))
+        .bg(rgb(0xFCFCFD))
+        .element_ref(&t.scroller)
+        .selectable(true)
+        .on_text_selection_change(move |e: &TextSelectionEvent| t.selected.set(e.text.to_string()))
+        .on_context_menu(move |e: &ContextMenuEvent| console_menu(w, e.page_position))
+        .label("Terminal — right-click: Copy all, Clear")
+        .test_id("term-console")
+        .child(dynamic(move || {
+            let mut v = view().px(px(14.0)).pt(px(8.0)).pb(px(4.0)).test_id("term-lines");
+            for (i, l) in t.lines.get().iter().enumerate() {
+                v = v.child(line_with_save(w, i, l));
+            }
+            v
+        }));
     let field = view()
         .flex_none()
         .relative()
@@ -1285,7 +1403,14 @@ pub fn body(w: Ws) -> View {
                 .gap(px(8.0))
                 .pl(px(14.0))
                 .pr(px(10.0))
-                .child(mono("›").font_weight(FontWeight(700)).text_color(move || rgb(if t.q.with(|q| q.starts_with('!')) { SHELL } else { PROMPT })))
+                // The Device `!` runs on, then the prompt: "prod-2 ›" (faint and "(offline)" while lost).
+                .child(
+                    mono(move || SharedString::from(prompt_text(w).0))
+                        .flex_none()
+                        .font_weight(FontWeight(700))
+                        .text_color(move || rgb(if prompt_text(w).1 { pal::GHOST } else if t.q.with(|q| q.starts_with('!')) { SHELL } else { PROMPT }))
+                        .test_id("term-prompt"),
+                )
                 .child(
                     input()
                         .flex_1()
@@ -1432,6 +1557,17 @@ run = ["/launch home", "!systemctl is-active api"]
         assert_eq!(fill("systemctl restart {service} {n}", "<service> [n]", "api 5"), "systemctl restart api 5");
         assert!(in_order("chk", "checkout"));
         assert!(!in_order("kc", "checkout"));
+    }
+
+    #[test]
+    fn a_long_device_name_is_cut_in_the_middle() {
+        assert_eq!(prompt_name("prod-2"), "prod-2");
+        assert_eq!(prompt_name("a".repeat(24).as_str()), "a".repeat(24));
+        let cut = prompt_name("payments-eu-west-1-primary-replica-07");
+        assert_eq!(cut.chars().count(), 24);
+        assert_eq!(cut, "payments-eu…y-replica-07");
+        assert!(needs_terminal("terminal.toggle") && needs_terminal("terminal./smoke") && needs_terminal("bottom_view.terminal_split"));
+        assert!(!needs_terminal("bottom_view.inspector_split") && !needs_terminal("inspector.toggle"));
     }
 
     #[test]
