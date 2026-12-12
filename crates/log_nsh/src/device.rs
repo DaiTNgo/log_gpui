@@ -163,15 +163,16 @@ impl Device {
         }
     }
 
-    /// The short label of its row when it is not connected.
-    pub fn idle_label(&self) -> String {
+    /// Its short address, on its row in the dock: the host (and port when
+    /// not the usual one), the ADB serial, the serial port's name.
+    pub fn short(&self) -> String {
+        let port = |usual: u16| if self.port == usual { String::new() } else { format!(":{}", self.port) };
         match self.kind {
-            Kind::Ssh if self.jump_for > 0 => "jump".to_string(),
-            Kind::Ssh => "idle".to_string(),
-            Kind::Adb if self.host.is_empty() => "USB".to_string(),
-            Kind::Adb => "Wi-Fi".to_string(),
-            Kind::Serial => self.baud.to_string(),
-            Kind::Telnet => "telnet".to_string(),
+            Kind::Ssh => format!("{}{}", self.host, port(22)),
+            Kind::Adb if self.host.is_empty() => format!("USB · {}", self.adb_serial),
+            Kind::Adb => format!("{}:{}", self.host, self.port),
+            Kind::Serial => self.serial_port.rsplit('/').next().unwrap_or(&self.serial_port).to_string(),
+            Kind::Telnet => format!("{}{}", self.host, port(23)),
         }
     }
 
@@ -889,6 +890,8 @@ pub struct FakeRemote {
     pub ran: Mutex<Vec<String>>,
     /// The files and commands followed, newest last.
     follows: Mutex<Vec<FakeFollow>>,
+    /// The Devices whose connection was ended ([`Remote::disconnect`]), in order.
+    pub disconnected: Mutex<Vec<String>>,
 }
 
 /// One file or command a [`FakeRemote`] follows: what it sends and what the app told it.
@@ -1026,7 +1029,8 @@ impl Remote for FakeRemote {
         });
     }
 
-    fn disconnect(&self, _d: &Device) {
+    fn disconnect(&self, d: &Device) {
+        self.disconnected.lock().unwrap().push(d.name.clone());
         self.drop_shells();
     }
 

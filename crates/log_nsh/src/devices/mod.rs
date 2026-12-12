@@ -155,8 +155,10 @@ struct Side {
     /// The Shell's output so far, written again into a new Terminal (the tab was closed and opened).
     transcript: Vec<u8>,
     term: Option<ComponentRef<Terminal>>,
-    /// Disconnect was pressed: a Shell that ends is not a lost connection.
+    /// The tab was closed (or Cancel pressed): a Shell that ends is not a lost connection.
     leaving: bool,
+    /// Which connect is current: events of an older one are not shown.
+    conn_gen: u64,
     /// The Files path field has the focus. Kept here, not in the panel: the
     /// panel is built again while the field keeps its focus.
     path_focus: bool,
@@ -244,14 +246,23 @@ pub fn shown(w: Ws) -> Option<String> {
     }
 }
 
-/// Opens a Device's tab; a Device not connected connects (a click is like `ssh`).
-pub fn open(w: Ws, name: &str) {
+/// A click on a Device in the dock: its tab, on Device Settings. Nothing connects.
+pub fn open_settings(w: Ws, name: &str) {
+    if w.dev.get(name).is_none() {
+        return;
+    }
+    w.dev.update(name, |rt| rt.view = View::Settings);
     w.show_page(Page::Device(name.to_string()));
+}
+
+/// A double click on a Device in the dock (and Quick Connect): its tab, on
+/// the Shell, connecting it when it is not connected (or lost: now, not later).
+pub fn open(w: Ws, name: &str) {
     let Some(d) = w.dev.get(name) else { return };
-    if d.supported() && w.dev.rt_of(name).conn == Conn::Off && w.dev.rt.with(|m| !m.contains_key(name)) {
+    w.dev.update(name, |rt| rt.view = View::Shell);
+    w.show_page(Page::Device(name.to_string()));
+    if d.supported() && matches!(w.dev.rt_of(name).conn, Conn::Off | Conn::Lost) {
         connect(w, name);
-    } else {
-        w.dev.update(name, |_| {});
     }
 }
 
@@ -273,19 +284,32 @@ pub fn connect(w: Ws, name: &str) {
         rt.error.clear();
         rt.done.clear();
     });
-    side(name, |s| s.leaving = false);
+    let generation = side(name, |s| {
+        s.leaving = false;
+        s.conn_gen += 1;
+        s.conn_gen
+    });
     let (tx, mut rx) = mpsc::unbounded_channel();
     device::remote().connect(&d, tx);
     let name = name.to_string();
     w.root.run(|| {
         spawn(async move {
             while let Some(ev) = rx.recv().await {
-                // Disconnect or Cancel was pressed meanwhile.
-                if side(&name, |s| s.leaving) {
-                    if let ConnEvent::Ask { reply, .. } = ev {
-                        let _ = reply.send(None);
+                // The tab was closed or Cancel pressed meanwhile: questions
+                // are answered Cancel, and a connection made all the same ends.
+                if side(&name, |s| s.leaving || s.conn_gen != generation) {
+                    match ev {
+                        ConnEvent::Ask { reply, .. } => {
+                            let _ = reply.send(None);
+                        }
+                        ConnEvent::HostKey { reply, .. } => {
+                            let _ = reply.send(false);
+                        }
+                        ConnEvent::Ready(_) => return release(w, &name),
+                        ConnEvent::Failed(_) => return,
+                        ConnEvent::Step(_) => {}
                     }
-                    return;
+                    continue;
                 }
                 match ev {
                     ConnEvent::Step(t) => devs.update(&name, |rt| rt.steps.push(t)),
@@ -371,12 +395,15 @@ pub fn trust(w: Ws, name: &str, ok: bool) {
     });
 }
 
-/// Disconnects (or cancels connecting): the Shell ends, Files empties.
+/// Cancels connecting (or ends the connection): the Shell ends, Files
+/// empties, a question asked is answered Cancel. What else reads the Device
+/// keeps the connection (see [`release`]).
 pub fn disconnect(w: Ws, name: &str) {
-    let Some(d) = w.dev.get(name) else { return };
     let (shell, ask, key) = side(name, |s| {
         s.leaving = true;
         s.pid = None;
+        s.shell_gen += 1;
+        s.conn_gen += 1;
         (s.shell.take(), s.ask_reply.take(), s.key_reply.take())
     });
     if let Some(sh) = shell {
@@ -388,15 +415,56 @@ pub fn disconnect(w: Ws, name: &str) {
     if let Some(k) = key {
         let _ = k.send(false);
     }
-    w.dev.update(name, |rt| {
-        rt.conn = Conn::Off;
-        rt.ask = None;
-        rt.host_key = None;
-        rt.steps.clear();
-        rt.retries = 0;
-        rt.entries = None;
-        rt.menu = None;
+    if w.dev.get(name).is_some() {
+        w.dev.update(name, |rt| {
+            rt.conn = Conn::Off;
+            rt.ask = None;
+            rt.host_key = None;
+            rt.steps.clear();
+            rt.retries = 0;
+            rt.entries = None;
+            rt.menu = None;
+            rt.shell_ended = false;
+            rt.shell_menu = false;
+        });
+    }
+    release(w, name);
+}
+
+/// The Device's tab was closed: that is its disconnect. The Shell, Files,
+/// questions waiting and the Shell's output all go; opened again, the tab
+/// starts afresh (on its Settings, or connecting on a double click).
+pub fn tab_closed(w: Ws, name: &str) {
+    disconnect(w, name);
+    // `leaving` and the generations stay: a connect or Shell still under way is dropped.
+    side(name, |s| {
+        s.transcript.clear();
+        s.term = None;
+        s.path_focus = false;
     });
+    w.dev.rt.update(|m| {
+        m.remove(name);
+    });
+    w.dev.drafts.update(|m| {
+        m.remove(name);
+    });
+}
+
+/// Whether a Live Log Space reads the Device.
+fn followed(w: Ws, name: &str) -> bool {
+    w.live.info.with_untracked(|m| m.values().any(|i| i.files.iter().any(|f| f.device == name)))
+}
+
+/// Ends the connection to the Device unless something still uses it: its
+/// tab while connected, or a Live Log Space reading it (which then keeps the
+/// connection until it is closed; it shares it with the tab). Called when
+/// the tab disconnects or closes, and when a Live Log Space closes.
+pub fn release(w: Ws, name: &str) {
+    let tab_on = w.pages.with_untracked(|v| v.contains(&Page::Device(name.to_string()))) && w.dev.rt.with_untracked(|m| m.get(name).is_some_and(|r| r.conn != Conn::Off));
+    if tab_on || followed(w, name) {
+        return;
+    }
+    let Some(d) = w.dev.get(name) else { return };
     let _ = blocking(move || device::remote().disconnect(&d));
 }
 

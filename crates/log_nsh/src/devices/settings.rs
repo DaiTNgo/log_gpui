@@ -298,6 +298,10 @@ fn body(w: Ws, name: &str, d: Device) -> View {
 
 fn save(w: Ws, name: &str) {
     let Some(d) = w.dev.drafts.with(|m| m.get(name).cloned()) else { return };
+    // Renamed: its tab closes and opens under the new name, so it disconnects first.
+    if d.name != name {
+        super::disconnect(w, name);
+    }
     let mut store = Store::load();
     match store.put(name, &d) {
         Ok(()) => {

@@ -256,6 +256,7 @@ fn start(w: Ws) {
 fn tick(w: Ws) {
     let ids: Vec<u64> = SPACES.with(|s| s.borrow().keys().copied().collect());
     let open: Vec<u64> = w.spaces.with_untracked(|v| v.iter().map(|s| s.id).collect());
+    let mut left: Vec<String> = Vec::new();
     for id in ids {
         // A space whose tab was closed stops reading.
         if !open.contains(&id) {
@@ -265,11 +266,19 @@ fn tick(w: Ws) {
                 }
             });
             w.live.info.update(|m| {
-                m.remove(&id);
+                if let Some(i) = m.remove(&id) {
+                    left.extend(i.files.into_iter().map(|f| f.device));
+                }
             });
             continue;
         }
         tick_space(w, id, false);
+    }
+    // The connection to a Device nothing reads any more ends.
+    left.sort();
+    left.dedup();
+    for d in left {
+        crate::devices::release(w, &d);
     }
 }
 

@@ -549,7 +549,8 @@ impl Ws {
         self.page.set(Some(p));
     }
 
-    /// Closes the tab of `p`; if it showed, the Log Space shows again.
+    /// Closes the tab of `p`; if it showed, the Log Space shows again. A
+    /// Device's tab disconnects it.
     pub fn close_page(self, p: &Page) {
         // A Log Format with changes not saved asks first.
         if crate::log_format_ui::ask_before_close(self, p) {
@@ -560,6 +561,10 @@ impl Ws {
         self.pages.set(v);
         if self.page.with(|s| s.as_ref() == Some(p)) {
             self.page.set(None);
+        }
+        // Closing a Device's tab is how it disconnects.
+        if let Page::Device(n) = p {
+            crate::devices::tab_closed(self, n);
         }
     }
 
