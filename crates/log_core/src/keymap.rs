@@ -17,6 +17,8 @@ pub enum Command {
     ToggleSearch,
     NextMatch,
     PrevMatch,
+    ShowSearchHistory,
+    ShowFindHistory,
     ToggleFilter,
     ToggleFocusPane,
     MoveFocusToWindow,
@@ -70,10 +72,12 @@ pub enum Command {
 
 impl Command {
     /// In the order the Command Palette and the Keymap settings list them.
-    pub const ALL: [Command; 52] = [
+    pub const ALL: [Command; 54] = [
         Command::ToggleSearch,
         Command::NextMatch,
         Command::PrevMatch,
+        Command::ShowSearchHistory,
+        Command::ShowFindHistory,
         Command::ToggleFilter,
         Command::ToggleFocusPane,
         Command::MoveFocusToWindow,
@@ -145,6 +149,9 @@ impl Command {
             Command::ToggleSearch => ("search.find", "Search: Find in Log", &["cmd-f"]),
             Command::NextMatch => ("search.next_match", "Search: Next Match", &["cmd-g", "enter"]),
             Command::PrevMatch => ("search.prev_match", "Search: Previous Match", &["cmd-shift-g", "shift-enter"]),
+            // No default Shortcut: the history opens from the clock in the field.
+            Command::ShowSearchHistory => ("search.show_history", "Search: Show History", &[]),
+            Command::ShowFindHistory => ("focus_find.show_history", "Focus Find: Show History", &[]),
             Command::ToggleFilter => ("filter.open", "Filter: Open Filter Builder", &["cmd-shift-f"]),
             Command::ToggleFocusPane => ("focus_pane.toggle", "Focus Pane: Show or Hide", &["cmd-j"]),
             Command::MoveFocusToWindow => ("focus_pane.to_window", "Focus Pane: Move to Window", &[]),

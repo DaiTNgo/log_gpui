@@ -82,6 +82,8 @@ impl AppView {
             Command::ToggleInspectorPretty => {}
             // Focus Find is log_nsh's Bottom View: nothing here has it.
             Command::FocusFind => {}
+            // log_nsh's Search History; the gpui shell has none.
+            Command::ShowSearchHistory | Command::ShowFindHistory => {}
             Command::LoadDemo => {
                 self.load_demo(cx);
             }

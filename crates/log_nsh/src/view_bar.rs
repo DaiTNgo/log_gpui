@@ -86,9 +86,11 @@ pub fn go_to_field(w: Ws) -> View {
 /// Search, left of Go to time: a Search Expression (or one regex with `.*`), each
 /// Phrase on its color; red with a wavy underline while it is wrong, the
 /// Matches of the last valid Search staying. ↑↓, Enter and ⇧Enter move between
-/// the Matches.
+/// the Matches. The clock before `.*` opens its Search History.
 pub fn search_field(w: Ws) -> View {
+    use crate::history::{self, Which};
     let Ws { regex, query, search, .. } = w;
+    let me = element_ref();
     let bad = move || search.error.with(|e| e.is_some());
     let step = move |forward: bool| crate::search::step(w, forward);
     let tip = move || {
@@ -131,7 +133,7 @@ pub fn search_field(w: Ws) -> View {
     };
     view()
         .flex_1()
-        .min_w(px(320.0))
+        .min_w(px(350.0))
         .h(px(30.0))
         .flex_row()
         .items_center()
@@ -142,6 +144,7 @@ pub fn search_field(w: Ws) -> View {
         .border_1()
         .border_color(move || rgb(if bad() { 0xE7B4AF } else if regex.get() { 0x9DB8F0 } else { pal::LINE }))
         .bg(rgb(pal::BG))
+        .element_ref(&me)
         .test_id("search-field")
         .tooltip(view().px(px(8.0)).py(px(4.0)).rounded(px(5.0)).bg(rgb(pal::FG)).child(ui(tip).text_size(px(11.5)).text_color(rgb(pal::BG))))
         .child(icon(ic::SEARCH, 14.0).text_color(move || rgb(if bad() { pal::ERROR } else { pal::MUTED })))
@@ -156,9 +159,16 @@ pub fn search_field(w: Ws) -> View {
                     .on_change(move |s: &str| query.set(s.to_string()))
                     // Enter goes to the next Match and the field keeps the focus, for the next Enter.
                     .submit_behavior(nsh_core::SubmitBehavior::Submit)
-                    .on_submit(move |_: &str| step(true))
+                    // Enter (and the focus leaving) writes the Search History entry.
+                    .on_submit(move |_: &str| {
+                        step(true);
+                        history::note(w, Which::Search);
+                    })
                     .on_focus(move || search.focused.set(true))
-                    .on_blur(move || search.focused.set(false))
+                    .on_blur(move || {
+                        search.focused.set(false);
+                        history::note(w, Which::Search);
+                    })
                     .element_ref(&search.field)
                     .test_id("search"),
             ),
@@ -171,6 +181,7 @@ pub fn search_field(w: Ws) -> View {
         )
         .child(arrow("↑", "Previous match  ⇧Enter", "search-prev", false))
         .child(arrow("↓", "Next match  Enter", "search-next", true))
+        .child(history::button(w, Which::Search))
         .child(
             view()
                 .w(px(26.0))
@@ -185,6 +196,7 @@ pub fn search_field(w: Ws) -> View {
                 .on_press(move || regex.set(!regex.get()))
                 .child(mono(".*").font_weight(FontWeight(600)).text_color(move || rgb(if regex.get() { pal::ACCENT } else { pal::MUTED }))),
         )
+        .child(history::list(w, Which::Search, me, 420.0))
 }
 
 pub fn view_bar(w: Ws) -> View {

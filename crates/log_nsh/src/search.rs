@@ -194,14 +194,24 @@ pub fn install(w: Ws) {
     let Search { found, error, pending, focused, .. } = search;
     // ↑↓ and ⇧Enter while the field has the focus (a native input keeps its
     // keys from the views around it, so they are bindings that let the key
-    // go on elsewhere); Enter is the field's submit.
+    // go on elsewhere); Enter is the field's submit. While the field's
+    // Search History is open, its list takes them (`history`).
+    use crate::history::{self, Which};
     let keys = KeyOptions { when: nsh_core::keymap::When::Always, pass_through: true, ..KeyOptions::default() };
     for (stroke, forward) in [("down", true), ("up", false), ("shift+enter", false)] {
         // ⇧Enter is kept from the field, which would submit it too.
         let keys = KeyOptions { pass_through: stroke != "shift+enter", ..keys };
         on_key_with(stroke, keys, move |_| {
-            if focused.get() {
+            if focused.get() && !history::is_open(w, Which::Search) {
                 step(w, forward);
+            }
+            // ⇧Enter writes the field's Search History entry (Focus Find's too).
+            if stroke == "shift+enter" {
+                if focused.get() {
+                    history::note(w, Which::Search);
+                } else if w.hist.find_focused.get() {
+                    history::note(w, Which::Find);
+                }
             }
         });
     }

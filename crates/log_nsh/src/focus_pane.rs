@@ -1036,6 +1036,8 @@ pub(crate) fn focus_tab(w: Ws) -> View {
             .on_press(move || find_step(w, forward))
             .child(ui(label).text_size(px(12.0)).text_color(rgb(pal::MUTED)))
     };
+    use crate::history::{self, Which};
+    let find_box = element_ref();
     let find_bar = view()
         .h(px(36.0))
         .flex_none()
@@ -1057,6 +1059,7 @@ pub(crate) fn focus_tab(w: Ws) -> View {
                 .rounded(px(5.0))
                 .border(px(1.0))
                 .border_color(move || rgb(if fp.find_bad.get() { pal::ERROR } else { pal::LINE }))
+                .element_ref(&find_box)
                 .child(icon(ic::SEARCH, 12.0).text_color(rgb(pal::FAINT)))
                 .child(
                     input()
@@ -1072,22 +1075,34 @@ pub(crate) fn focus_tab(w: Ws) -> View {
                             fp.find_at.set(None);
                         })
                         .submit_behavior(nsh_core::SubmitBehavior::Submit)
-                        .on_submit(move |_: &str| find_step(w, true))
+                        // Enter (and the focus leaving) writes the Focus Find History entry.
+                        .on_submit(move |_: &str| {
+                            find_step(w, true);
+                            history::note(w, Which::Find);
+                        })
                         // ↑↓ in the field go from one hit to the next (keys of the field, not of
-                        // the window: the window's ↑↓ belong to Search's field).
+                        // the window: the window's ↑↓ belong to Search's field); while the
+                        // history is open, its list takes them.
                         .on_key_press(move |k: &str| match k {
+                            _ if history::is_open(w, Which::Find) => {}
                             "ArrowDown" => find_step(w, true),
                             "ArrowUp" => find_step(w, false),
                             _ => {}
                         })
                         .on_focus(move || {
+                            w.hist.find_focused.set(true);
                             fp.find_focused.set(true);
                             fp.keys_here.set(true);
                         })
-                        .on_blur(move || fp.find_focused.set(false))
+                        .on_blur(move || {
+                            w.hist.find_focused.set(false);
+                            fp.find_focused.set(false);
+                            history::note(w, Which::Find);
+                        })
                         .element_ref(&fp.find_field)
                         .test_id("fp-find"),
                 )
+                .child(history::button(w, Which::Find))
                 .child(
                     view()
                         .w(px(24.0))
@@ -1101,7 +1116,8 @@ pub(crate) fn focus_tab(w: Ws) -> View {
                         .test_id("fp-find-regex")
                         .on_press(move || fp.find_regex.set(!fp.find_regex.get()))
                         .child(mono(".*").text_size(px(11.5)).text_color(move || rgb(if fp.find_regex.get() { pal::ACCENT } else { pal::MUTED }))),
-                ),
+                )
+                .child(history::list(w, Which::Find, find_box, 360.0)),
         )
         .child(icon_btn(ic::FILTER, "Show only lines with a find (Find Filter)", "fp-find-filter", move || fp.find_filter.get(), move || fp.find_filter.set(!fp.find_filter.get())))
         .child(mono(move || SharedString::from(count_now(w))).ml(px(6.0)).text_size(px(11.5)).text_color(rgb(pal::MUTED)).test_id("fp-count"))
