@@ -87,7 +87,7 @@ pub const DENSITY_OPTS: &[(&str, &str)] = &[("compact", "Compact"), ("comfortabl
 
 /// Every setting, page by page.
 pub const DEFS: [Def; 14] = [
-    def(SetPage::LogView, "searchHighlight", "Search Highlight", "Focus Pane", "Paint what the Search above finds in the Focus Pane. Off, the pane only lists the lines. Also the pen in the Focus Find bar.", Kind::Switch(true), true),
+    def(SetPage::LogView, "searchHighlight", "Search Highlight", "Focus Pane", "Paint what the Search above finds in the Focus Pane. Off, the pane only lists the lines.", Kind::Switch(true), true),
     def(SetPage::LogView, "syntaxColor", "Syntax Color", "", "Color timestamps, levels, numbers, strings, IDs and stack traces by kind. Text color only, never a background.", Kind::Switch(true), true),
     def(SetPage::LogView, "valueColors", "Value Colors", "", "Give each value of a column its own steady color, such as each module.", Kind::Switch(true), true),
     def(SetPage::LogView, "timeHistogram", "Time histogram", "", "Show how many lines each stretch of time has, above the view.", Kind::Switch(true), false),

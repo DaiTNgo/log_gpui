@@ -397,6 +397,7 @@ impl SettingsPort for AppModel {
             | Command::ToggleInspector
             | Command::ToggleInspectorPretty
             | Command::LoadDemo
+            | Command::FocusFind
             | Command::NewLogSpace
             | Command::SaveScratch
             | Command::ToggleProjectSwitcher => settings_effect(cx, SettingsEffect::Run(command)),

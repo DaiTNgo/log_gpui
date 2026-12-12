@@ -22,6 +22,7 @@ use log_core::palette::Tone;
 use log_core::row_set::RowSet;
 use log_core::search_color::{CURRENT_MATCH_OPACITY, MATCH_OPACITY, phrase_hues, phrase_rgb};
 use log_core::search_expr::{self, Matcher};
+use nsh_core::element::ElementRef;
 use nsh_core::prelude::*;
 use regex::{Regex, RegexBuilder};
 use std::ops::Range;
@@ -148,11 +149,13 @@ pub struct Search {
     pub pending: Signal<bool>,
     /// The field has the keyboard focus: ↑↓ and ⇧Enter move between the Matches.
     pub focused: Signal<bool>,
+    /// The field, for ⌘F.
+    pub field: ElementRef,
 }
 
 impl Search {
     pub fn new() -> Self {
-        Search { found: signal(Matches::default()), error: signal(None), pending: signal(false), focused: signal(false) }
+        Search { found: signal(Matches::default()), error: signal(None), pending: signal(false), focused: signal(false), field: element_ref() }
     }
 }
 
@@ -188,7 +191,7 @@ pub fn marks(rows: &RowSet, len: usize, buckets: usize) -> Vec<bool> {
 /// Log Space shown changes. Installed once, by the root component.
 pub fn install(w: Ws) {
     let Ws { query, regex, file, root, search, .. } = w;
-    let Search { found, error, pending, focused } = search;
+    let Search { found, error, pending, focused, .. } = search;
     // ↑↓ and ⇧Enter while the field has the focus (a native input keeps its
     // keys from the views around it, so they are bindings that let the key
     // go on elsewhere); Enter is the field's submit.

@@ -21,6 +21,7 @@ pub enum Command {
     ToggleFocusPane,
     MoveFocusToWindow,
     ToggleFindFilter,
+    FocusFind,
     ToggleSearchHighlight,
     ToggleSyntaxColor,
     ToggleHistogram,
@@ -69,7 +70,7 @@ pub enum Command {
 
 impl Command {
     /// In the order the Command Palette and the Keymap settings list them.
-    pub const ALL: [Command; 51] = [
+    pub const ALL: [Command; 52] = [
         Command::ToggleSearch,
         Command::NextMatch,
         Command::PrevMatch,
@@ -77,6 +78,7 @@ impl Command {
         Command::ToggleFocusPane,
         Command::MoveFocusToWindow,
         Command::ToggleFindFilter,
+        Command::FocusFind,
         Command::ToggleSearchHighlight,
         Command::ToggleSyntaxColor,
         Command::ToggleHistogram,
@@ -147,6 +149,9 @@ impl Command {
             Command::ToggleFocusPane => ("focus_pane.toggle", "Focus Pane: Show or Hide", &["cmd-j"]),
             Command::MoveFocusToWindow => ("focus_pane.to_window", "Focus Pane: Move to Window", &[]),
             Command::ToggleFindFilter => ("focus_pane.toggle_find_filter", "Focus Pane: Toggle Find Filter", &[]),
+            // No Shortcut of its own: ⌘F (Search: Find in Log) runs it while the
+            // keyboard is in the Bottom View (log_nsh).
+            Command::FocusFind => ("focus_pane.find", "Focus Find: Focus the Find Field", &[]),
             Command::ToggleSearchHighlight => {
                 ("focus_pane.toggle_search_highlight", "Focus Pane: Toggle Search Highlight", &[])
             }

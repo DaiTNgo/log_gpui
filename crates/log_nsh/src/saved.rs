@@ -168,8 +168,7 @@ impl ViewState {
     /// Focus Tab; its own columns: every column of its Log Format on, SOURCE as Settings'
     /// Source Column says, no Detected Field.
     pub fn fresh(w: Ws) -> Self {
-        let pen = w.set.prefs.with_untracked(|p| p.switch("searchHighlight"));
-        ViewState { focus_tabs: vec![FTab::new(1, pen)], cols: Self::starting_cols(w), ..ViewState::default() }
+        ViewState { focus_tabs: vec![FTab::new(1)], cols: Self::starting_cols(w), ..ViewState::default() }
     }
 
     /// The view a new Log Space starts with: while no Log Space shows, the
@@ -609,10 +608,10 @@ mod tests {
 
     #[test]
     fn search_and_focus_tabs_are_not_written() {
-        let mut tab = FTab::new(2, true);
+        let mut tab = FTab::new(2);
         tab.find = "user=42".into();
         tab.find_filter = true;
-        let v = ViewState { query: "timeout".into(), regex: true, focus_tabs: vec![FTab::new(1, true), tab], focus_active: 1, time_from: "-15m".into(), ..ViewState::default() };
+        let v = ViewState { query: "timeout".into(), regex: true, focus_tabs: vec![FTab::new(1), tab], focus_active: 1, time_from: "-15m".into(), ..ViewState::default() };
         let json = serde_json::to_string(&v).unwrap();
         assert!(!json.contains("timeout") && !json.contains("user=42") && !json.contains("focus_"), "{json}");
         let back: ViewState = serde_json::from_str(&json).unwrap();
@@ -626,7 +625,7 @@ mod tests {
 
     #[test]
     fn a_closed_tab_forgets_its_search_and_focus_tabs_and_keeps_its_filter() {
-        let mut e = SpaceEntry::new(1, "a".into(), SpaceKind::Static, ViewState { query: "x".into(), focus_tabs: vec![FTab::new(1, true), FTab::new(2, true)], time_from: "-15m".into(), ..ViewState::default() });
+        let mut e = SpaceEntry::new(1, "a".into(), SpaceKind::Static, ViewState { query: "x".into(), focus_tabs: vec![FTab::new(1), FTab::new(2)], time_from: "-15m".into(), ..ViewState::default() });
         e.keep_view(Some(0), ViewState { query: "y".into(), ..ViewState::default() });
         e.forget_session(None);
         assert_eq!((e.view.query.as_str(), e.view.focus_tabs.len(), e.view.time_from.as_str()), ("", 0, "-15m"));

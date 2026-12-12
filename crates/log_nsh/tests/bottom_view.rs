@@ -111,11 +111,22 @@ fn the_bottom_view() {
     settle(&mut app, 150);
     // Names only: one Focus Tab has no number.
     assert!(has(&app, "Focus Tab") && has(&app, "Bookmarks") && has(&app, "Inspector"), "{:?}", texts(&app));
-    // The open group's buttons: + split dock copy ⋯; one Focus Tab: no ×.
-    for id in ["new-focus-tab", "fp-split", "fp-dock", "fp-copy", "fp-more"] {
+    // The open group's buttons: + split dock copy, no ⋯ (its actions are in
+    // the tab's menu); one Focus Tab: no ×, not even on hover.
+    for id in ["new-focus-tab", "fp-split", "fp-dock", "fp-copy"] {
         assert!(shows(&app, &format!("id:{id}")), "{id}: {:?}", texts(&app));
     }
+    assert!(!shows(&app, "id:fp-more"), "no ⋯ on a Focus Tab");
+    app.hover("id:focus-tab-1").unwrap();
+    settle(&mut app, 100);
     assert!(!shows(&app, "id:focus-tab-1-close"));
+    // Its menu has Export lines… and no Open in new tab.
+    app.right_click("id:focus-tab-1").unwrap();
+    settle(&mut app, 100);
+    let m = menu(&app);
+    assert!(m.iter().any(|l| l == "Export lines…") && !m.iter().any(|l| l == "Open in new tab"), "{m:?}");
+    app.press_key("escape").unwrap();
+    settle(&mut app, 100);
 
     // New Bookmarks: a second, empty list at the end of its group, opened; × on it now.
     app.press("id:fp-bookmarks").unwrap();
@@ -139,12 +150,18 @@ fn the_bottom_view() {
     app.press("id:bm-list-2-close").unwrap();
     settle(&mut app, 200);
     assert!(!shows(&app, "id:fp-bookmarks-2") && !shows(&app, "id:bm-list-1-close"));
-    // Two Focus Tabs: × on the open one.
+    // Two Focus Tabs: × on the one hovered (open or not), none on the other.
     app.press("id:focus-tab-1").unwrap();
     app.press("id:new-focus-tab").unwrap();
     settle(&mut app, 200);
-    assert!(shows(&app, "id:focus-tab-2") && shows(&app, "id:focus-tab-2-close"));
+    assert!(shows(&app, "id:focus-tab-2") && !shows(&app, "id:focus-tab-2-close"), "× only on hover");
     assert!(has(&app, "Focus Tab 1") && has(&app, "Focus Tab 2"), "numbered: {:?}", texts(&app));
+    app.hover("id:focus-tab-1").unwrap();
+    settle(&mut app, 100);
+    assert!(shows(&app, "id:focus-tab-1-close") && !shows(&app, "id:focus-tab-2-close"));
+    app.hover("id:focus-tab-2").unwrap();
+    settle(&mut app, 100);
+    assert!(shows(&app, "id:focus-tab-2-close") && !shows(&app, "id:focus-tab-1-close"));
     app.press("id:focus-tab-2-close").unwrap();
     settle(&mut app, 200);
     assert!(!shows(&app, "id:focus-tab-2"));

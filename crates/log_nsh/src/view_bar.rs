@@ -159,6 +159,7 @@ pub fn search_field(w: Ws) -> View {
                     .on_submit(move |_: &str| step(true))
                     .on_focus(move || search.focused.set(true))
                     .on_blur(move || search.focused.set(false))
+                    .element_ref(&search.field)
                     .test_id("search"),
             ),
         )
