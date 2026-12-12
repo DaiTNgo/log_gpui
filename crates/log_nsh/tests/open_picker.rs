@@ -206,15 +206,14 @@ fn the_pickers_choices() {
     assert!(shows(&app, "id:open-files") && !shows(&app, "id:open-more"), "no dropdown");
     app.press_key("mod+shift+o").unwrap();
     settle(&mut app, 200);
-    assert!(shows(&app, "id:picker") && shows(&app, "id:pk-quick-help") && shows(&app, "id:pk-quick-how"), "Quick Connect is the picker: {:?}", texts(&app));
+    assert!(shows(&app, "id:picker") && shows(&app, "id:pk-quick-how") && shows(&app, "id:pk-back"), "Quick Connect is the picker: {:?}", texts(&app));
     // How to sign in is laid out before anything is typed; Back goes to the start list.
     press(&mut app, "pk-sign-password");
-    assert!(has(&app, "Asked here when it connects."), "{:?}", texts(&app));
     press(&mut app, "pk-back");
     assert!(has(&app, "Browse this Mac…") && shows(&app, "id:pk-quick"), "{:?}", texts(&app));
     // ... and the row of the start list opens it too.
     press(&mut app, "pk-quick");
-    assert!(shows(&app, "id:pk-quick-help"), "{:?}", texts(&app));
+    assert!(shows(&app, "id:pk-quick-how"), "{:?}", texts(&app));
     app.press_key("escape").unwrap();
     settle(&mut app, 150);
 

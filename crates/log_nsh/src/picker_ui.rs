@@ -996,22 +996,12 @@ fn quick_parts(q: &str) -> (String, String, u16, String) {
 /// Server. A password or a new host key is asked here once it connects.
 fn quick_list(w: Ws, q: &str) -> View {
     let o = w.pk_opt;
-    let mut v = view().py(px(4.0)).child(head("Quick Connect — a server that is no Device yet".into()));
-    if q.trim().is_empty() {
-        v = v.child(
-            view()
-                .px(px(14.0))
-                .py(px(6.0))
-                .gap(px(4.0))
-                .test_id("pk-quick-help")
-                .child(ui("Type it above, as for ssh:").text_size(px(12.0)).text_color(rgb(pal::MUTED)))
-                .child(mono("ops@10.0.9.14   ops@logs.example.com:2222   ops@10.0.9.14:/var/log/").text_size(px(12.0)).text_color(rgb(pal::FG2))),
-        );
-    } else {
+    let mut v = view().py(px(4.0)).child(head("Quick Connect".into()));
+    if !q.trim().is_empty() {
         let (who, host, port, _) = quick_parts(q);
         let typed = q.trim().to_string();
         v = v.child(
-            row(ic::DEVICES, pal::HINT, format!("Connect to {who}"), format!("saved as {host} once it connects"), format!("port {port}"))
+            row(ic::DEVICES, pal::HINT, format!("Connect to {who}"), String::new(), format!("port {port}"))
                 .bg(rgb(pal::SELECTED))
                 .test_id("pk-quick-go")
                 .on_press(move || quick_go(w, &typed)),
@@ -1019,17 +1009,12 @@ fn quick_list(w: Ws, q: &str) -> View {
         // A saved Device on the same host: maybe that one was meant.
         for d in w.dev.list.get().into_iter().filter(|d| d.host == host) {
             let n = d.name.clone();
-            v = v.child(row(ic::DEVICES, pal::HINT, d.full(), format!("saved as {} — did you mean this?", d.name), String::new()).test_id(&format!("pk-mean-{n}")).on_press(move || nav(w, format!("{n}:"))));
+            v = v.child(row(ic::DEVICES, pal::HINT, d.full(), format!("saved as {}", d.name), String::new()).test_id(&format!("pk-mean-{n}")).on_press(move || nav(w, format!("{n}:"))));
         }
     }
     let sign = o.sign_in.get();
     let ways = [(SignIn::Agent, "ssh-agent", "pk-sign-agent"), (SignIn::Key, "Key file", "pk-sign-key"), (SignIn::Password, "Password", "pk-sign-password")];
     let sign_seg = seg(ways.iter().map(|&(s, l, id)| (l.to_string(), sign == s, id.to_string(), Rc::new(move || o.sign_in.set(s)) as Rc<dyn Fn()>)).collect());
-    let sign_note = match sign {
-        SignIn::Agent => "The keys ssh-agent holds.",
-        SignIn::Key => "~/.ssh/id_ed25519 (or id_ecdsa, id_rsa); its passphrase is asked here.",
-        SignIn::Password => "Asked here when it connects.",
-    };
     let jump = o.jump.get();
     let mut jumps = vec![("Directly".to_string(), jump.is_none(), "pk-through-none".to_string(), Rc::new(move || o.jump.set(None)) as Rc<dyn Fn()>)];
     for d in w.dev.list.get().into_iter().filter(|d| d.kind == crate::device::Kind::Ssh).take(4) {
@@ -1038,17 +1023,12 @@ fn quick_list(w: Ws, q: &str) -> View {
     }
     v.child(
         view()
-            .mx(px(14.0))
-            .mt(px(10.0))
-            .pt(px(10.0))
-            .gap(px(6.0))
-            .border_t(px(1.0))
-            .border_color(rgb(pal::LINE_SOFT))
+            .px(px(14.0))
+            .pt(px(6.0))
+            .gap(px(8.0))
             .test_id("pk-quick-how")
             .child(orow("Sign in", sign_seg))
-            .child(view().pl(px(96.0)).child(ui(sign_note).text_size(px(11.5)).text_color(rgb(pal::FAINT))))
-            .child(orow("Through", seg(jumps)))
-            .child(view().pl(px(96.0)).child(ui("A new host key is shown here to trust before anything is sent.").text_size(px(11.5)).text_color(rgb(pal::FAINT)))),
+            .child(orow("Through", seg(jumps))),
     )
 }
 
@@ -1069,7 +1049,7 @@ fn quick_foot(w: Ws) -> View {
     let o = w.pk_opt;
     let q = w.pk_q.get();
     if q.trim().is_empty() {
-        return foot(sentence(vec![hint_line("Type user@host above, then Connect")]), vec![go_button("Connect", "pk-connect", false, || {})], Vec::new());
+        return foot(sentence(Vec::new()), vec![go_button("Connect", "pk-connect", false, || {})], Vec::new());
     }
     let (who, _, _, path) = quick_parts(&q);
     let sign = o.sign_in.get();
@@ -1199,7 +1179,8 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
                             .flex_1()
                             .font_family(MONO)
                             .text_size(px(13.5))
-                            .placeholder("Open a file, folder, *.log or user@host:/path")
+                            // Quick Connect: what to type, in place of a line saying it.
+                            .placeholder(move || if o.quick.get() { "user@host[:port][:/path]".to_string() } else { "Open a file, folder, *.log or user@host:/path".to_string() })
                             .label("Path or user@host:/path")
                             .value(pk_q)
                             .on_change(move |s: &str| {

@@ -458,14 +458,7 @@ fn connecting(w: Ws, name: &str) -> Option<View> {
             ),
         );
     }
-    let why = if rt.host_key.is_some() {
-        "The first time on this server: check its key before trusting it. Once trusted it is not asked again."
-    } else if rt.ask.is_some() {
-        "Its folders show once you sign in. Nothing typed here is kept unless the Device's Settings say so."
-    } else {
-        "Its folders show once it is connected."
-    };
-    card = card.child(ui(why).text_size(px(12.0)).text_color(rgb(pal::MUTED))).child(crate::devices::tab::sign_in(w, n.clone()));
+    card = card.child(crate::devices::tab::sign_in(w, n.clone()));
     let cancel = crate::devices::tab::button("Cancel", "pk-connect-cancel", false, move || {
         if w.dev.rt_of(&n).host_key.is_some() {
             crate::devices::trust(w, &n, false);
