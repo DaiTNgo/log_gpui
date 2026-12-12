@@ -36,6 +36,47 @@ fn wait_for_text(app: &mut Headless, t: &str) {
     panic!("{t:?} never showed: {:?}", texts(app));
 }
 
+fn shows(app: &Headless, id: &str) -> bool {
+    app.screen().count(&format!("id:{id}")).unwrap_or(0) > 0
+}
+
+/// The rows the Focus Tab lists, by line number.
+fn listed(app: &Headless) -> Vec<usize> {
+    (1..=5).filter(|n| shows(app, &format!("fp-row-{n}"))).collect()
+}
+
+fn wait_listed(app: &mut Headless, want: &[usize]) {
+    for _ in 0..60 {
+        if listed(app) == want {
+            return;
+        }
+        app.wait(Duration::from_millis(50)).unwrap();
+    }
+    panic!("listed {:?}, not {want:?}: {:?}", listed(app), texts(app));
+}
+
+/// The Filter panel's head says "paused" (and nothing else while the Filter runs).
+fn says_paused(app: &Headless) -> bool {
+    has(app, "paused")
+}
+
+/// The texts that are only a number.
+fn numbers(app: &Headless) -> Vec<String> {
+    let mut v: Vec<String> = texts(app).into_iter().filter(|t| !t.is_empty() && t.chars().all(|c| c.is_ascii_digit() || c == ' ')).collect();
+    v.sort();
+    v
+}
+
+/// No count of conditions or of lines in the Filter panel.
+fn no_counts(app: &Headless) {
+    let t = texts(app);
+    assert!(!t.iter().any(|x| x.contains("condition") || x.starts_with("Focus Pane:")), "{t:?}");
+}
+
+fn y(app: &Headless, sel: &str) -> f32 {
+    app.screen().layout(sel).unwrap().unwrap_or_else(|| panic!("{sel} not shown")).bounds.origin.y.0
+}
+
 fn type_in(app: &mut Headless, id: &str, text: &str) {
     app.clear(id).unwrap();
     if !text.is_empty() {
@@ -75,52 +116,107 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     app.wait(Duration::from_millis(1500)).unwrap();
     println!("START {:?}", texts(&app));
     assert!(has(&app, "5 lines"), "{:?}", texts(&app));
+    // No Filter: the empty state, no "Clear all", no ×, nothing in the head, no count at the end.
     assert!(has(&app, "No conditions — every line shows"), "{:?}", texts(&app));
-    wait_for_text(&mut app, "Focus Pane: every line (5)");
+    assert!(!shows(&app, "filter-clear-all") && !shows(&app, "time-clear") && !shows(&app, "filter-pass"), "{:?}", texts(&app));
+    assert!(!says_paused(&app), "{:?}", texts(&app));
+    // The lines that pass are read in the Bottom View (it lists none while no Filter and no Search is on).
+    app.press_key("mod+j").unwrap();
+    wait_listed(&mut app, &[]);
 
     // Time range: a clock (on the file's day), then -15m back from the newest line (10:20:00).
     type_in(&mut app, "id:time-from", "10:00:04");
-    wait_for_text(&mut app, "1 condition on");
-    wait_for_text(&mut app, "Focus Pane: 3 of 5 lines");
+    wait_listed(&mut app, &[3, 4, 5]);
+    no_counts(&app);
+    assert!(shows(&app, "filter-clear-all") && shows(&app, "time-clear") && !has(&app, "No conditions — every line shows"), "{:?}", texts(&app));
     type_in(&mut app, "id:time-from", "-15m");
-    wait_for_text(&mut app, "Focus Pane: 1 of 5 lines");
+    wait_listed(&mut app, &[5]);
     type_in(&mut app, "id:time-from", "2026-12-08 10:00:02");
     type_in(&mut app, "id:time-to", "10:00:06");
-    // From and To make one condition, the Time Range.
-    wait_for_text(&mut app, "Focus Pane: 2 of 5 lines");
-    assert!(has(&app, "1 condition on"), "{:?}", texts(&app));
-    type_in(&mut app, "id:time-from", "");
-    type_in(&mut app, "id:time-to", "");
+    wait_listed(&mut app, &[2, 3]);
+    no_counts(&app);
+    // × of the Time Range: both fields empty, every line; ⌘Z puts it back.
+    app.press("id:time-clear").unwrap();
+    wait_listed(&mut app, &[]);
+    assert_eq!(app.screen().input_text("id:time-from"), Ok(Some("")));
+    assert_eq!(app.screen().input_text("id:time-to"), Ok(Some("")));
+    assert!(!shows(&app, "time-clear") && !shows(&app, "filter-clear-all"), "{:?}", texts(&app));
     wait_for_text(&mut app, "No conditions — every line shows");
-    wait_for_text(&mut app, "Focus Pane: every line (5)");
+    app.press_key("mod+z").unwrap();
+    wait_listed(&mut app, &[2, 3]);
+    assert_eq!(app.screen().input_text("id:time-from"), Ok(Some("2026-12-08 10:00:02")));
+    assert_eq!(app.screen().input_text("id:time-to"), Ok(Some("10:00:06")));
+    // Only To: the × still shows, and clears it.
+    type_in(&mut app, "id:time-from", "");
+    assert!(shows(&app, "time-clear"), "{:?}", texts(&app));
+    app.press("id:time-clear").unwrap();
+    wait_listed(&mut app, &[]);
+    assert_eq!(app.screen().input_text("id:time-to"), Ok(Some("")));
 
-    // LEVEL: its row summarizes the condition; Show only, then Hide.
+    // LEVEL: its row summarizes the condition; its values are a checkbox and text, no count.
     wait_for_text(&mut app, "LEVEL");
     assert_eq!(app.screen().count("id:fsum-level").unwrap(), 1);
     assert!(has(&app, "any"), "{:?}", texts(&app));
+    let before = numbers(&app);
     app.press("id:fcol-level").unwrap();
     wait_for_text(&mut app, "Show only");
     println!("LEVEL OPEN {:?}", texts(&app));
+    assert_eq!(numbers(&app), before, "no count by a value: {:?}", texts(&app));
+    assert!(!texts(&app).iter().any(|t| t.ends_with(" values")), "{:?}", texts(&app));
+    // Most frequent first: INFO and ERROR (2 lines each) above WARN (1).
+    assert!(y(&app, "id:fval-level-warn") > y(&app, "id:fval-level-info") && y(&app, "id:fval-level-warn") > y(&app, "id:fval-level-error"));
     app.press("id:fval-level-error").unwrap();
-    wait_for_text(&mut app, "1 condition on");
-    wait_for_text(&mut app, "Focus Pane: 2 of 5 lines");
+    wait_listed(&mut app, &[4, 5]);
     assert!(has(&app, "ERROR"), "{:?}", texts(&app));
+    no_counts(&app);
     app.press("id:fmode-level-hide").unwrap();
     wait_for_text(&mut app, "not ERROR");
-    wait_for_text(&mut app, "Focus Pane: 3 of 5 lines");
+    wait_listed(&mut app, &[1, 2, 3]);
     // The Filter never hides a row of the Parsed View.
     assert!(has(&app, "5 lines"), "{:?}", texts(&app));
 
-    // Dock hidden, Filter still on: the status bar says so and leads back to the panel.
+    // Paused: the head says "paused", every line passes; Resume.
+    app.press("id:filter-pause").unwrap();
+    wait_for_text(&mut app, "paused");
+    app.press("id:filter-pause").unwrap();
+    wait_listed(&mut app, &[1, 2, 3]);
+    assert!(!says_paused(&app), "{:?}", texts(&app));
+
+    // Clear all: every condition and the Time Range go, the columns stay, ⌘Z puts it back.
+    type_in(&mut app, "id:time-from", "10:00:02");
+    wait_listed(&mut app, &[2, 3]);
+    app.press("id:filter-clear-all").unwrap();
+    wait_listed(&mut app, &[]);
+    assert_eq!(app.screen().input_text("id:time-from"), Ok(Some("")));
+    assert!(shows(&app, "fcol-level"), "the column stays: {:?}", texts(&app));
+    assert!(!shows(&app, "fval-level-error"), "folded: {:?}", texts(&app));
+    assert!(has(&app, "any") && !has(&app, "not ERROR"), "nothing ticked: {:?}", texts(&app));
+    assert!(!shows(&app, "filter-clear-all") && has(&app, "No conditions — every line shows"), "{:?}", texts(&app));
+    app.press_key("mod+z").unwrap();
+    wait_listed(&mut app, &[2, 3]);
+    wait_for_text(&mut app, "not ERROR");
+    assert_eq!(app.screen().input_text("id:time-from"), Ok(Some("10:00:02")));
+    type_in(&mut app, "id:time-from", "");
+    wait_listed(&mut app, &[1, 2, 3]);
+
+    // Dock hidden, Filter still on: the status bar says "Filter", no number, and leads back to the panel.
     assert!(app.press("id:filter-chip").is_err(), "no chip while the Filter panel shows");
     app.press("id:hide-right-dock").unwrap();
-    wait_for_text(&mut app, "Filter · 1");
+    wait_for_text(&mut app, "Filter");
+    assert!(!texts(&app).iter().any(|t| t.starts_with("Filter ·")), "{:?}", texts(&app));
     app.press("id:filter-chip").unwrap();
-    wait_for_text(&mut app, "1 condition on");
-    assert!(!has(&app, "Filter · 1"), "chip gone with the panel up: {:?}", texts(&app));
+    wait_for_text(&mut app, "not ERROR");
+    assert!(!shows(&app, "filter-chip"), "chip gone with the panel up: {:?}", texts(&app));
+    // Paused: "Filter paused".
+    app.press("id:filter-pause").unwrap();
+    app.press("id:panel-highlights").unwrap();
+    wait_for_text(&mut app, "Filter paused");
+    app.press("id:panel-filter").unwrap();
+    app.press("id:filter-pause").unwrap();
     // Another panel up: the chip shows too.
     app.press("id:panel-highlights").unwrap();
-    wait_for_text(&mut app, "Filter · 1");
+    wait_for_text(&mut app, "Filter");
+    assert!(shows(&app, "filter-chip") && !has(&app, "Filter paused"), "{:?}", texts(&app));
 
     // Highlights: LEVEL = ERROR paints rows 4 and 5 in the first color.
     assert!(has(&app, "0 on"), "{:?}", texts(&app));
@@ -148,7 +244,7 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     app.press("id:hl-remove-2").unwrap();
     wait_for_text(&mut app, "0 on");
     wait_for_bg(&mut app, 2, WHITE);
-    assert!(!has(&app, "cache miss") || texts(&app).iter().filter(|t| t.contains("cache miss")).count() <= 1, "{:?}", texts(&app));
+    assert!(!shows(&app, "hl-rule-2"), "{:?}", texts(&app));
 
     // A rule that cannot be read says why.
     app.press("id:hl-new").unwrap();

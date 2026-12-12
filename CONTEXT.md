@@ -364,7 +364,7 @@ A log line of the view whose raw line satisfies the Search Expression, with ever
 _Avoid_: Hit, result.
 
 **Filter**:
-Narrowing the lines of the Bottom View by the values of the file's columns, in the Parsed View only. Columns and their values are detected when the file is loaded, and the user picks values to show or hide. The only place where the user asks about a specific column. It lives only in the Filter section of the context sidebar; nothing above the view shows it, since the view always shows every line. Pausing it keeps the conditions but lets every line into the Bottom View until it is applied again or a condition changes; pausing is not remembered.
+Narrowing the lines of the Bottom View by the values of the file's columns, in the Parsed View only. Columns and their values are detected when the file is loaded, and the user picks values to show or hide. The only place where the user asks about a specific column. It lives only in the Filter section of the context sidebar; nothing above the view shows it, since the view always shows every line. Outside that section only a chip in the status bar says "Filter" (or "Filter paused"), with no number, and opens it. The section shows no counts: how many lines pass is read in the Focus Tab's Find bar. Pausing it keeps the conditions but lets every line into the Bottom View until it is applied again or a condition changes; pausing is not remembered. "Clear all" removes every condition and the Time Range at once, keeping the columns in the section; ⌘Z takes it back.
 _Avoid_: Query, view.
 
 **Main View**:
@@ -404,7 +404,7 @@ Moving the view to a moment, typed in the Go to time field beside Search (⌃G p
 _Avoid_: Go to Line (removed), jump to line, goto, seek.
 
 **Filterable Column**:
-A detected column the user may filter on: it has at most 1000 distinct values, and it is not `timestamp` or `message`/payload. A column with more than 1000 distinct values is shown as unavailable with its distinct count and the reason.
+A detected column the user may filter on: it has at most 1000 distinct values, and it is not `timestamp` or `message`/payload. A column with more than 1000 distinct values is shown dimmed as unavailable, with "too many values" (no number) and the reason.
 _Avoid_: Facet, filter field.
 
 **Distinct Count**:
@@ -412,7 +412,7 @@ The number of different values a column holds in the loaded file, shown next to 
 _Avoid_: Cardinality, unique count.
 
 **Filter Value**:
-A value taken from the loaded file and shown as a checkbox under its Filterable Column. Ticking it matches rows whose value in that column equals it. Values that differ only by letter case are one Filter Value, shown in their most frequent form with counts added together; values that differ by diacritics stay separate.
+A value taken from the loaded file and shown as a checkbox under its Filterable Column. Ticking it matches rows whose value in that column equals it. Values are listed most frequent first, with no count shown. Values that differ only by letter case are one Filter Value, shown in their most frequent form; values that differ by diacritics stay separate.
 _Avoid_: Option, facet value.
 
 **Custom Value**:
@@ -448,7 +448,7 @@ How a line is read when no Log Format applies to it: JSON and the built-in layou
 _Avoid_: Default parser.
 
 **Detected Field**:
-A field the app finds in lines on its own (a JSON key, or a `key=value` pair in MESSAGE), listed in the *Detected* group of the Columns section with its line count and a switch, off by default. A `key=value` field is read only while its switch is on; on, it shows in the Main View and the Bottom View alike (ADR-0015, ADR-0021).
+A field the app finds in lines on its own (a JSON key, or a `key=value` pair in MESSAGE), listed in the *Detected* group of the Columns section with a switch, off by default, the one most lines hold on top (no count shown). A `key=value` field is read only while its switch is on; on, it shows in the Main View and the Bottom View alike (ADR-0015, ADR-0021).
 _Avoid_: Suggested column, auto column.
 
 **Side Panel**:
