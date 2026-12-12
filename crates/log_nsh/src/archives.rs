@@ -37,6 +37,25 @@ pub fn unpacked(archive: &Path, entry: &str) -> Option<PathBuf> {
     ORIGINS.lock().unwrap().as_ref().and_then(|m| m.iter().find(|(_, o)| o.archive == archive && o.entry == entry).map(|(p, _)| p.clone()))
 }
 
+/// The unpacked file of the entry `entry` of `archive`, unpacked again into
+/// the archive cache when it is not there (the cache was cleared, or it was
+/// unpacked in an earlier run). None when the Archive is gone or no longer
+/// holds the entry. Blocking.
+pub fn reopen(archive: &Path, entry: &str) -> Option<PathBuf> {
+    reopen_in(&cache_root(), archive, entry)
+}
+
+fn reopen_in(root: &Path, archive: &Path, entry: &str) -> Option<PathBuf> {
+    if let Some(p) = unpacked(archive, entry).filter(|p| p.is_file()) {
+        return Some(p);
+    }
+    let k = kind(archive)?;
+    let got = archive_cache::unpack(root, archive, k, &[entry], ENTRY_LIMIT).ok()?;
+    let path = got.get(entry)?.as_ref().ok()?.clone();
+    ORIGINS.lock().unwrap().get_or_insert_with(HashMap::new).insert(path.clone(), Origin { archive: archive.to_path_buf(), entry: entry.to_string() });
+    Some(path)
+}
+
 pub fn kind(path: &Path) -> Option<ArchiveKind> {
     if !path.is_file() {
         return None;
@@ -106,6 +125,28 @@ mod tests {
         assert_eq!(names, vec!["app.log".to_string()]);
         assert_eq!(std::fs::read_to_string(&paths[0]).unwrap(), "2026-12-08 10:00:00 INFO a\n");
         assert_eq!(origin(&paths[0]).map(|o| o.archive), Some(gz));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_entry_gone_from_the_cache_is_unpacked_again() {
+        let dir = std::env::temp_dir().join(format!("log_nsh_arch_again_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let gz = dir.join("a.log.gz");
+        let mut enc = flate2_like(&gz);
+        enc.write_all(b"2026-12-08 10:00:00 INFO a\n").unwrap();
+        drop(enc);
+        let cache = dir.join("cache");
+        let (paths, _) = expand_in(&cache, &[gz.clone()], &[]).unwrap();
+        let entry = origin(&paths[0]).unwrap().entry;
+        std::fs::remove_dir_all(&cache).unwrap();
+        let again = reopen_in(&cache, &gz, &entry).expect("unpacked again");
+        assert_eq!(std::fs::read_to_string(&again).unwrap(), "2026-12-08 10:00:00 INFO a\n");
+        // The Archive gone too: nothing to read.
+        std::fs::remove_dir_all(&cache).unwrap();
+        std::fs::remove_file(&gz).unwrap();
+        assert_eq!(reopen_in(&cache, &gz, &entry), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

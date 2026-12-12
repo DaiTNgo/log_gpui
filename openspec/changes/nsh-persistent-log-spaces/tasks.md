@@ -31,9 +31,9 @@
 
 ## 6. File thiếu
 
-- [ ] 6.1 Mở từng nguồn riêng; nguồn không tìm thấy thành file rỗng có cờ `missing` thay vì làm hỏng cả Log Space (D7)
-- [ ] 6.2 Archive Entry không còn trong cache: giải nén lại từ Archive nếu Archive còn
-- [ ] 6.3 Nhãn "Missing" trên sidebar cùng "Locate…" và "Remove from Log Space"; test Locate giữ chỗ của file
+- [x] 6.1 Mở từng nguồn riêng; nguồn không tìm thấy thành file rỗng có cờ `missing` thay vì làm hỏng cả Log Space (D7)
+- [x] 6.2 Archive Entry không còn trong cache: giải nén lại từ Archive nếu Archive còn
+- [x] 6.3 Nhãn "Missing" trên sidebar cùng "Locate…" và "Remove from Log Space"; test Locate giữ chỗ của file
 
 ## 7. Live Log Space
 

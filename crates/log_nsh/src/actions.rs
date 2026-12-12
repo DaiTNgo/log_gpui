@@ -123,6 +123,21 @@ impl Ws {
             Target::Space(_) if !many => sp.space.files.first(),
             Target::Space(_) => None,
         };
+        // A file not found when the space was read: Locate… it, or take it out.
+        if let Some(f) = file.filter(|f| f.missing) {
+            let i = match t {
+                Target::File(_, i) => i,
+                Target::Space(_) => 0,
+            };
+            let name = f.name.clone();
+            out.push(Item { label: "Locate…", sep: false, run: Box::new(move || self.locate_file(id, i, name.clone())) });
+            let sep = true;
+            match t {
+                Target::File(id, i) if many => out.push(Item { label: "Remove from Log Space", sep, run: Box::new(move || self.remove_file(id, i)) }),
+                _ => out.push(Item { label: "Remove Log Space…", sep, run: Box::new(move || crate::space_ask::remove(self, id)) }),
+            }
+            return out;
+        }
         let file = file.map(|f| (f.path.clone(), f.name.clone()));
         if let (Target::File(..), Some((path, name))) = (t, file.clone()) {
             out.push(Item {
@@ -204,6 +219,37 @@ impl Ws {
             Target::Space(id) | Target::File(id, _) => out.push(Item { label: "Remove Log Space…", sep: false, run: Box::new(move || crate::space_ask::remove(self, id)) }),
         }
         out
+    }
+
+    /// Locate…: the system's open dialog for file `i` (called `name`) of the
+    /// Log Space `id`, which was not found; the file picked takes its place.
+    pub fn locate_file(self, id: u64, i: usize, name: String) {
+        self.root.run(|| spawn(async move {
+            let dialog = nsh_core::file_dialog::OpenDialog::files().title(format!("Locate {name}")).button_label("Locate");
+            if let Ok(Some(paths)) = nsh_core::element::pick_paths(dialog).await {
+                if let Some(path) = paths.into_iter().next() {
+                    self.locate(id, i, path);
+                }
+            }
+        }));
+    }
+
+    /// File `i` of the Log Space `id` is read from `path` from now on: the
+    /// space is read again, the file keeping its place and name.
+    pub fn locate(self, id: u64, i: usize, path: PathBuf) {
+        let mut entry = None;
+        self.spaces.update(|v| {
+            if let Some(e) = v.iter_mut().find(|e| e.id == id) {
+                if e.locate(i, &path) {
+                    entry = Some(e.clone());
+                }
+            }
+        });
+        let Some(e) = entry else { return };
+        let name = e.names.get(i).cloned().unwrap_or_default();
+        let recent = e.sources.iter().filter_map(|s| s.local_path()).collect();
+        self.load_with(Some(id), e.name.clone(), recent, move || e.open_files());
+        self.say(format!("Located {name} at {}", path.display()));
     }
 
     /// Shows the menu of `t` at the pointer.

@@ -52,6 +52,21 @@ impl SharedSpace {
     }
 }
 
+/// `all` (called `all_names`) with each of `paths` not in it yet, called by
+/// `names` (in the order of `paths`) or its file name, numbered if taken.
+fn with_new(mut all: Vec<PathBuf>, mut all_names: Vec<String>, paths: Vec<PathBuf>, names: Vec<String>) -> (Vec<PathBuf>, Vec<String>) {
+    let mut names = names.into_iter();
+    for p in paths {
+        let given = names.next();
+        if !all.contains(&p) {
+            all.push(p.clone());
+            let n = given.unwrap_or_else(|| crate::space::file_names(&[p], &all_names).remove(0));
+            all_names.push(n);
+        }
+    }
+    (all, all_names)
+}
+
 /// Which panel the left dock shows (the three icons at the left of the status bar).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LeftPanel {
@@ -481,12 +496,14 @@ impl Ws {
         match e.kind {
             SpaceKind::Live => crate::live::reopen(self, id),
             SpaceKind::Static => {
-                let (paths, names) = e.local_files();
-                if paths.is_empty() {
+                if e.sources.is_empty() {
                     self.say(format!("Could not open {}: none of its files is here", e.name));
                     return;
                 }
-                self.load_space(Some(id), e.name.clone(), paths, names);
+                // A file not there opens as missing; an Archive Entry gone
+                // from the archive cache is unpacked again first.
+                let recent = e.sources.iter().filter_map(|s| s.local_path()).collect();
+                self.load_with(Some(id), e.name.clone(), recent, move || e.open_files());
             }
         }
     }
@@ -505,39 +522,44 @@ impl Ws {
             return;
         }
         let target = into.and_then(|id| spaces.with_untracked(|v| v.iter().find(|e| e.id == id).cloned()));
-        let (space_label, mut all, mut all_names) = match &target {
-            Some(t) => {
-                let (paths, names) = t.local_files();
-                (t.name.clone(), paths, names)
-            }
-            None => (name.unwrap_or_else(|| numbered(&name_of(&paths), &self.names_taken())), Vec::new(), Vec::new()),
+        let Some(t) = target else {
+            let label = name.unwrap_or_else(|| numbered(&name_of(&paths), &self.names_taken()));
+            let (all, all_names) = with_new(Vec::new(), Vec::new(), paths, names);
+            self.load_space(None, label, all, all_names);
+            return;
         };
-        let mut names = names.into_iter();
-        for p in paths {
-            let given = names.next();
-            if !all.contains(&p) {
-                all.push(p.clone());
-                let n = given.unwrap_or_else(|| crate::space::file_names(&[p], &all_names).remove(0));
-                all_names.push(n);
-            }
-        }
-        self.load_space(target.map(|t| t.id), space_label, all, all_names);
+        // Into a Log Space: its files as they are kept (made ready off the UI thread), then these.
+        let mut recent: Vec<PathBuf> = t.sources.iter().filter_map(|s| s.local_path()).collect();
+        recent.extend(paths.iter().filter(|p| !recent.contains(p)).cloned().collect::<Vec<_>>());
+        self.load_with(Some(t.id), t.name.clone(), recent, move || {
+            let (all, all_names) = t.open_files();
+            with_new(all, all_names, paths, names)
+        });
     }
 
     /// Reads `all` (called `names`) as the Log Space `label`: the Log Space
     /// `id` again, or a new one; then shows it in its tab and remembers it in
     /// Recent.
     pub fn load_space(self, id: Option<u64>, space_label: String, all: Vec<PathBuf>, names: Vec<String>) {
+        let recent = all.clone();
+        self.load_with(id, space_label, recent, move || (all, names));
+    }
+
+    /// As [`Ws::load_space`], the files and their names given by `files`,
+    /// called off the UI thread (it may unpack Archives); `recent` is what
+    /// Recent keeps of them.
+    pub fn load_with(self, id: Option<u64>, space_label: String, recent_paths: Vec<PathBuf>, files: impl FnOnce() -> (Vec<PathBuf>, Vec<String>) + Send + 'static) {
         let Ws { root, next_id, status, recent, .. } = self;
         let say = move |t: String| self.say(t);
         let activate = move |sp: Option<SharedSpace>| self.activate(sp);
+        let all = recent_paths;
         let count = all.len();
         status.set(format!("Opening {count} file{}…", if count == 1 { "" } else { "s" }));
         root.run(|| spawn(async move {
             let label = space_label.clone();
-            let opened = all.clone();
             // An Archive opens as the files inside it.
             let open = move || {
+                let (opened, names) = files();
                 let (opened, names) = crate::archives::expand(&opened, &names).map_err(std::io::Error::other)?;
                 Space::open_named(label, &opened, &names, RULER_BUCKETS, CONTENTS_LABELS)
             };

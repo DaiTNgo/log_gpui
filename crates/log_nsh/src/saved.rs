@@ -74,6 +74,17 @@ impl SourceSpec {
         }
     }
 
+    /// The file on this computer to read it from, made ready: an Archive
+    /// Entry gone from the archive cache is unpacked again from its Archive.
+    /// When it cannot be (the Archive is gone too), a path that is not there,
+    /// so the file reads as missing. None: a Live source. Blocking.
+    pub fn open_path(&self) -> Option<PathBuf> {
+        match self {
+            SourceSpec::ArchiveEntry { archive, inner } => Some(crate::archives::reopen(archive, inner).unwrap_or_else(|| PathBuf::from(self.label()))),
+            other => other.local_path(),
+        }
+    }
+
     /// How the sidebar writes it: the path, `<server>:<path>`, `<archive> › <entry>`.
     pub fn label(&self) -> String {
         match self {
@@ -256,10 +267,25 @@ impl SpaceEntry {
     }
 
     /// Takes the name, files and their names from `sp`, the Log Space as just read.
+    /// A file keeps its [`SourceSpec`] (found by its name) when it was read
+    /// from it, or is missing: an Archive Entry whose Archive is gone stays one.
     pub fn read_from(&mut self, sp: &Arc<Space>) {
         self.name = sp.name.clone();
         if self.kind == SpaceKind::Static {
-            self.sources = sp.files.iter().map(|f| SourceSpec::of_path(&f.path)).collect();
+            let (old, old_names) = (std::mem::take(&mut self.sources), &self.names);
+            let same_count = old.len() == sp.files.len();
+            self.sources = sp
+                .files
+                .iter()
+                .enumerate()
+                .map(|(i, f)| {
+                    let at = old_names.iter().position(|n| *n == f.name).or_else(|| (f.missing && same_count).then_some(i));
+                    match at.and_then(|j| old.get(j)) {
+                        Some(s) if f.missing || s.local_path().as_ref() == Some(&f.path) => s.clone(),
+                        _ => SourceSpec::of_path(&f.path),
+                    }
+                })
+                .collect();
         }
         self.names = sp.files.iter().map(|f| f.name.clone()).collect();
         if self.file_order.len() != self.names.len() {
@@ -268,9 +294,22 @@ impl SpaceEntry {
         self.loaded = Some(sp.clone());
     }
 
-    /// The files on this computer a Static Log Space reads, with their names.
-    pub fn local_files(&self) -> (Vec<PathBuf>, Vec<String>) {
-        self.sources.iter().enumerate().filter_map(|(i, s)| Some((s.local_path()?, self.names.get(i).cloned().unwrap_or_default()))).unzip()
+    /// The files on this computer a Static Log Space reads, with their names,
+    /// made ready to read ([`SourceSpec::open_path`]): every file, those not
+    /// there as paths that are not. Blocking.
+    pub fn open_files(&self) -> (Vec<PathBuf>, Vec<String>) {
+        self.sources.iter().enumerate().filter_map(|(i, s)| Some((s.open_path()?, self.names.get(i).cloned().unwrap_or_default()))).unzip()
+    }
+
+    /// Locate…: file `i` is read from `path` from now on, keeping its place and name.
+    pub fn locate(&mut self, i: usize, path: &Path) -> bool {
+        match self.sources.get_mut(i) {
+            Some(s) => {
+                *s = SourceSpec::of_path(path);
+                true
+            }
+            None => false,
+        }
     }
 
     /// The view kept for the Log Space (`part` None) or a File View of it.

@@ -75,10 +75,11 @@ fn spaces_tree(w: Ws) -> View {
     let collapsed = sb.collapsed.get();
     for e in all {
         let id = e.id;
-        // Its files as read, or (no tab reads it) as kept: name and where it is.
-        let files: Vec<(String, String)> = match &e.loaded {
-            Some(sp) => sp.files.iter().map(|f| (f.name.clone(), f.path.display().to_string())).collect(),
-            None => e.sources.iter().enumerate().map(|(i, s)| (e.names.get(i).cloned().unwrap_or_default(), s.label())).collect(),
+        // Its files as read, or (no tab reads it) as kept: name, where it is,
+        // and whether it was not found when read.
+        let files: Vec<(String, String, bool)> = match &e.loaded {
+            Some(sp) => sp.files.iter().map(|f| (f.name.clone(), f.path.display().to_string(), f.missing)).collect(),
+            None => e.sources.iter().enumerate().map(|(i, s)| (e.names.get(i).cloned().unwrap_or_default(), s.label(), false)).collect(),
         };
         let many = files.len() > 1;
         let open = !collapsed.contains(&id);
@@ -117,7 +118,8 @@ fn spaces_tree(w: Ws) -> View {
         } else {
             view().w(px(16.0)).flex_none()
         };
-        let row = row_of(if many { ic::STATIC } else { ic::FILE }, e.name.clone(), live.as_ref().map(|l| l.state.clone()).unwrap_or_default(), on)
+        let one_missing = !many && files.first().is_some_and(|f| f.2);
+        let row = row_of(if many { ic::STATIC } else { ic::FILE }, e.name.clone(), live.as_ref().map(|l| l.state.clone()).unwrap_or_default(), on, one_missing.then_some(id_missing(id, None)))
             .flex_1()
             .min_w(px(0.0))
             .cursor_pointer()
@@ -127,11 +129,11 @@ fn spaces_tree(w: Ws) -> View {
             .on_context_menu(move |_: &ContextMenuEvent| w.popup_actions(Target::Space(id)));
         v = v.child(hovered(w, view().h(px(26.0)).flex_row().items_center().pl(px(6.0)).bg(rgb(if on { pal::SELECTED } else { pal::DOCK })).child(chevron).child(row).child(more(w, (id, None), Target::Space(id))), (id, None)));
         if many && open {
-            for (i, (name, path)) in files.iter().enumerate() {
+            for (i, (name, path, missing)) in files.iter().enumerate() {
                 let on = shown == Some((id, Some(i)));
                 let file_row = view().h(px(26.0)).flex_row().items_center().pl(px(28.0)).bg(rgb(if on { pal::SELECTED } else { pal::DOCK })).child(
                         // A Live file is on its Device.
-                        row_of(ic::FILE, name.clone(), live.as_ref().and_then(|l| l.devices.get(i).cloned()).unwrap_or_else(|| THIS_MAC.to_string()), on)
+                        row_of(ic::FILE, name.clone(), live.as_ref().and_then(|l| l.devices.get(i).cloned()).unwrap_or_else(|| THIS_MAC.to_string()), on, missing.then(|| id_missing(id, Some(i))))
                             .flex_1()
                             .min_w(px(0.0))
                             .cursor_pointer()
@@ -150,8 +152,22 @@ fn spaces_tree(w: Ws) -> View {
     v
 }
 
+/// The test id of the "Missing" label of a space's row (`file` None) or a file's.
+fn id_missing(id: u64, file: Option<usize>) -> String {
+    match file {
+        Some(i) => format!("missing-{id}-{i}"),
+        None => format!("missing-{id}"),
+    }
+}
+
 /// A row's icon, name and the faint text after it; blue while it shows.
-fn row_of(glyph: &'static str, name: String, sub: String, on: bool) -> View {
+/// `missing` (its test id): the file was not found, "Missing" stands in
+/// place of the faint text.
+fn row_of(glyph: &'static str, name: String, sub: String, on: bool, missing: Option<String>) -> View {
+    let sub = match missing {
+        Some(tid) => ui("Missing").flex_1().truncate().text_size(px(11.0)).text_color(rgb(pal::ERROR)).test_id(&tid),
+        None => ui(sub).flex_1().truncate().text_size(px(11.0)).text_color(rgb(pal::GHOST)),
+    };
     view()
         .h(px(26.0))
         .flex_row()
@@ -162,7 +178,7 @@ fn row_of(glyph: &'static str, name: String, sub: String, on: bool) -> View {
         .hover(|s| s.bg(rgb(pal::HOVER)))
         .child(icon(glyph, 14.0).text_color(rgb(if on { pal::ACCENT } else { pal::MUTED })))
         .child(ui(name).max_w(px(150.0)).truncate().text_color(rgb(if on { pal::ACCENT } else { pal::FG })).font_weight(FontWeight(if on { 600 } else { 400 })))
-        .child(ui(sub).flex_1().truncate().text_size(px(11.0)).text_color(rgb(pal::GHOST)))
+        .child(sub)
 }
 
 /// The folder the paths share (`~/logs/payments`), or `several folders`.
