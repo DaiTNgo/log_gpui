@@ -215,7 +215,16 @@ fn the_bottom_view() {
     let h: f32 = kept(&cfg).lines().find_map(|l| l.strip_prefix("bottom_h\t")).unwrap().parse().unwrap();
     assert!(h > 350.0, "taller: {h}");
 
-    // Kept for a restart: the Bookmarks split, the Inspector tab open, shown.
+    // Kept for a restart: a second Focus Tab with its Search, a second
+    // Bookmarks list, the Bookmarks split, the Inspector tab open, shown.
+    app.press("id:focus-tab-1").unwrap();
+    settle(&mut app, 150);
+    app.press("id:new-focus-tab").unwrap();
+    settle(&mut app, 200);
+    app.press("id:fp-bookmarks").unwrap();
+    settle(&mut app, 150);
+    app.press("id:new-bookmarks").unwrap();
+    settle(&mut app, 200);
     app.press("id:fp-bookmarks").unwrap();
     settle(&mut app, 150);
     app.press("id:bm-split").unwrap();
@@ -226,6 +235,7 @@ fn the_bottom_view() {
     let mut app = start(&log);
     assert!(shows(&app, "id:focus") && shows(&app, "id:split-bm") && shows(&app, "id:inspector"), "restart: {:?}", texts(&app));
     assert!(kept(&cfg).contains(&format!("bottom_h\t{h}")), "{}", kept(&cfg));
+    assert!(shows(&app, "id:focus-tab-2") && shows(&app, "id:fp-bookmarks-2"), "tabs kept: {:?}", texts(&app));
 
     // Reset Panel Layout: every part a tab again, first sizes.
     palette(&mut app, "reset panel layout", "bottom_view.reset");
