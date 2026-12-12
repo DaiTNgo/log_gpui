@@ -56,7 +56,7 @@ pub fn entry_path(dir: &Path, entry: &str) -> PathBuf {
 /// Copy at most `declared` bytes, and never more than `limit`, from
 /// `reader` to `out`; more than either is `TooLarge`.
 /// Stops with `Cancelled` once `cancel` is set.
-fn copy_bounded(reader: &mut dyn Read, out: &mut impl Write, declared: u64, limit: u64, cancel: &AtomicBool) -> Result<(), ArchiveError> {
+fn copy_bounded(reader: &mut dyn Read, out: &mut dyn Write, declared: u64, limit: u64, cancel: &AtomicBool) -> Result<(), ArchiveError> {
     let cap = declared.min(limit);
     let mut reader = reader.take(cap.saturating_add(1));
     let mut buf = vec![0u8; 64 << 10];
@@ -136,19 +136,8 @@ pub fn unpack_with(
             return Err(ArchiveError::Cancelled);
         }
         let path = entry_path(&dir, name);
-        let part = path.with_extension("part");
-        let written = std::fs::File::create(&part)
-            .map_err(io_err)
-            .and_then(|file| {
-                let mut file = io::BufWriter::new(file);
-                copy_bounded(reader, &mut file, declared, limit, &how.cancel)?;
-                file.flush().map_err(io_err)
-            })
-            .and_then(|()| std::fs::rename(&part, &path).map_err(io_err));
-        if written.is_err() {
-            let _ = std::fs::remove_file(&part);
-        }
-        written.map(|()| path)
+        crate::fs_util::write_atomic_with(&path, |out| copy_bounded(reader, out, declared, limit, &how.cancel))?;
+        Ok(path)
     })?;
     if how.cancel.load(Ordering::Acquire) || unpacked.values().any(|r| matches!(r, Err(ArchiveError::Cancelled))) {
         return Err(ArchiveError::Cancelled);

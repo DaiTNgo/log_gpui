@@ -51,6 +51,6 @@ impl KnownHosts {
         }
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        std::fs::write(path, json)
+        crate::fs_util::write_atomic(path, json.as_bytes())
     }
 }

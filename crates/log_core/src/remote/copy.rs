@@ -16,6 +16,12 @@ use std::path::{Path, PathBuf};
 
 pub const META_FILE: &str = "meta.json";
 
+/// A temporary `meta.json` left by a crash while it was saved: today's
+/// unique name, or the fixed one earlier versions used.
+pub(crate) fn is_meta_temp(name: &str) -> bool {
+    name == "meta.json.tmp" || (name.starts_with("meta.json.") && crate::fs_util::is_temp_name(name))
+}
+
 /// Why the lines of a Generation stop short of the end of its file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StopReason {
@@ -146,9 +152,7 @@ fn unique_id() -> String {
 pub fn write_meta(dir: &Path, meta: &CopyMeta) -> io::Result<()> {
     let json = serde_json::to_vec_pretty(meta).map_err(io::Error::other)?;
     // Written whole and renamed, so a crash leaves the old one.
-    let tmp = dir.join("meta.json.tmp");
-    std::fs::write(&tmp, json)?;
-    std::fs::rename(tmp, dir.join(META_FILE))
+    crate::fs_util::write_atomic(&dir.join(META_FILE), &json)
 }
 
 pub fn read_meta(dir: &Path) -> io::Result<CopyMeta> {
@@ -209,7 +213,7 @@ pub fn remove(dir: &Path) -> io::Result<()> {
     }
     for entry in std::fs::read_dir(dir)? {
         let name = entry?.file_name().to_string_lossy().to_string();
-        let ours = name == META_FILE || name == "meta.json.tmp" || (name.starts_with("gen-") && name.ends_with(".log"));
+        let ours = name == META_FILE || is_meta_temp(&name) || (name.starts_with("gen-") && name.ends_with(".log"));
         if !ours {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("not a Remote Copy folder: {}", dir.display())));
         }
