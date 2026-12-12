@@ -126,13 +126,20 @@ fn a_broken_meta_is_a_cache_with_no_lines() {
     assert_eq!(cache.lines(), 0);
 }
 
+/// The cache's lock file in `dir`, locked as another app window holds it.
+fn hold_lock(dir: &std::path::Path) -> std::fs::File {
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("lock")).unwrap();
+    file.try_lock().unwrap();
+    file
+}
+
 #[test]
 fn another_running_app_holds_the_cache() {
     let root = tempfile::tempdir().unwrap();
     let dir = dir_for(root.path(), "srv-1", &target());
     std::fs::create_dir_all(&dir).unwrap();
-    // pid 1 (launchd or init) always runs.
-    std::fs::write(dir.join("lock"), "1").unwrap();
+    // Another app window holds the cache's lock file.
+    let _other = hold_lock(&dir);
     let err = RemoteCache::open(&dir, "srv-1", target(), 10).unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock);
 }
@@ -245,8 +252,8 @@ fn a_folder_that_is_not_a_cache_is_never_removed() {
 fn a_cache_another_app_window_uses_is_left() {
     let root = tempfile::tempdir().unwrap();
     let dir = cache_of(root.path(), "/a.log", 10);
-    // pid 1 runs on every Unix.
-    std::fs::write(dir.join("lock"), "1").unwrap();
+    // Another app window holds the cache's lock file.
+    let _other = hold_lock(&dir);
     assert_eq!(cache::sweep(root.path(), &HashSet::new()), 0);
     assert!(dir.is_dir());
 }
