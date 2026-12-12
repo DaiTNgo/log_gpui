@@ -538,6 +538,9 @@ pub fn install(w: Ws) {
     for c in COMMANDS {
         w.palette.add(Command { id: c.0, group: "Bottom View", title: c.1, key: "", keymap: None, log_only: true, on: None, run: run_command });
     }
+    // ⌘I and ⌃` hide what they show (the same ids as the commands they replace).
+    w.palette.add(Command { id: "inspector.toggle", group: "Inspector", title: "Show / Hide", key: "", keymap: Some(log_core::keymap::Command::ToggleInspector), log_only: true, on: Some(|w| in_sight(w, FpTab::Inspector)), run: |w| toggle_part(w, FpTab::Inspector) });
+    w.palette.add(Command { id: "terminal.toggle", group: "Terminal", title: "Show / Hide", key: "ctrl+`", keymap: None, log_only: true, on: Some(|w| in_sight(w, FpTab::Terminal)), run: |w| toggle_part(w, FpTab::Terminal) });
     w.palette.add(Command { id: "bottom_view.reset", group: "Bottom View", title: "Reset Panel Layout", key: "", keymap: None, log_only: true, on: None, run: reset });
     w.palette.add(Command { id: "bottom_view.new_bookmarks", group: "Bottom View", title: "New Bookmarks", key: "", keymap: None, log_only: true, on: None, run: new_list });
 }
@@ -579,10 +582,50 @@ pub fn place_items(w: Ws, k: FpTab, first: impl Fn() + Clone + 'static) -> Vec<M
         .collect()
 }
 
-/// The dock button: Float, Open in new window.
+/// The dock button: Float, Open in new window. For the Inspector and the
+/// Terminal: every place, ✓ on the one it is in, then Hide Inspector (⌘I) or
+/// Close Terminal (⌃`).
 fn dock_menu(w: Ws, k: FpTab, at: Point<Points>) {
-    let items = vec![MenuItem::new("Float").on_select(move || move_to(w, k, Place::Float)), MenuItem::new("Open in new window").on_select(move || move_to(w, k, Place::Window))];
+    if !matches!(k, FpTab::Inspector | FpTab::Terminal) {
+        let items = vec![MenuItem::new("Float").on_select(move || move_to(w, k, Place::Float)), MenuItem::new("Open in new window").on_select(move || move_to(w, k, Place::Window))];
+        let _ = popup_menu_at(items, at);
+        return;
+    }
+    let now = place(w, k);
+    let mut items: Vec<MenuItem> = PLACES
+        .into_iter()
+        .map(|(p, label)| MenuItem::new(label).checked(p == now).on_select(move || move_to(w, k, p)))
+        .collect();
+    items.push(MenuItem::separator());
+    items.push(MenuItem::new(hide_label(k)).shortcut(if k == FpTab::Terminal { "ctrl+`" } else { "mod+i" }).on_select(move || hide(w, k)));
     let _ = popup_menu_at(items, at);
+}
+
+/// The places a part can be put, as the dock menu names them.
+const PLACES: [(Place, &str); 4] = [(Place::Tab, "Tab in the Bottom View"), (Place::Split, "Split right in the Bottom View"), (Place::Float, "Floating"), (Place::Window, "Open in new window")];
+
+fn hide_label(k: FpTab) -> &'static str {
+    if k == FpTab::Terminal { "Close Terminal" } else { "Hide Inspector" }
+}
+
+/// Hide Inspector, Close Terminal: the part goes out of sight; it comes back
+/// as a tab (⌘I, ⌃`). Another group's tab shows, or the Bottom View hides
+/// when none is left.
+pub fn hide(w: Ws, k: FpTab) {
+    if place(w, k) != Place::Tab {
+        w.bottom.layout.update(|l| *l = l.moved(k, Place::Tab));
+    }
+    if w.marks.tab.get_untracked() == k {
+        match KINDS.into_iter().find(|&o| o != k && present(w, o) && place(w, o) == Place::Tab) {
+            Some(o) => w.marks.tab.set(o),
+            None => w.focus_open.set(false),
+        }
+    }
+}
+
+/// ⌘I and ⌃`: the part shows, or hides when it is in sight.
+fn toggle_part(w: Ws, k: FpTab) {
+    if in_sight(w, k) { hide(w, k) } else { open_on(w, k) }
 }
 
 fn tab_menu(w: Ws, k: FpTab, at: Point<Points>) {
@@ -796,6 +839,8 @@ fn actions(w: Ws, k: FpTab) -> View {
         v = v.child(crate::inspector::where_text(w).flex_none().text_size(px(11.5)).text_color(rgb(pal::MUTED)));
         // The path takes the rest of the row and is cut short there, before the buttons.
         v = v.child(crate::inspector::path_text(w).ml(px(8.0)).flex_1().min_w(px(0.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT)).truncate());
+    } else if k == FpTab::Terminal {
+        v = v.child(terminal_note(w)).child(spacer());
     } else {
         v = v.child(spacer());
     }
@@ -806,7 +851,11 @@ fn actions(w: Ws, k: FpTab) -> View {
     }
     v = v
         .child(btn(w, SPLIT_ICON, "Split right", format!("{id}-split"), move |w, _| move_to(w, k, Place::Split)))
-        .child(btn(w, DOCK_ICON, "Dock: float or open in a new window", format!("{id}-dock"), move |w, at| dock_menu(w, k, at)));
+        .child(btn(w, DOCK_ICON, match k {
+            FpTab::Inspector => "Move the Inspector",
+            FpTab::Terminal => "Move the Terminal",
+            _ => "Dock: float or open in a new window",
+        }, format!("{id}-dock"), move |w, at| dock_menu(w, k, at)));
     match k {
         FpTab::Focus => v
             .child(btn(w, ic::COPY, "Copy the lines of this Focus Tab  ⇧⌘C", "fp-copy".into(), |w, _| crate::focus_pane::copy_lines(w)))
@@ -1039,9 +1088,32 @@ fn split_bar(w: Ws, k: FpTab) -> View {
 fn head(w: Ws, k: FpTab, floating: bool) -> View {
     let mut h = view().h(px(30.0)).flex_none().flex_row().items_center().gap(px(6.0)).pl(px(4.0)).pr(px(4.0)).bg(rgb(pal::CHROME)).border_b(px(1.0)).border_color(rgb(pal::LINE));
     h = if floating { h.child(grip(w, k)) } else { h.pl(px(10.0)) };
-    h.child(group_tabs(w, k))
-        .child(spacer())
-        .child(btn(w, SPLIT_ICON, "Back to a tab of the Bottom View", format!("{}-to-tab", id_of(k)), move |w, _| move_to(w, k, Place::Tab)))
+    h = h.child(group_tabs(w, k));
+    if k == FpTab::Terminal {
+        h = h.child(terminal_note(w));
+    }
+    h = h.child(spacer());
+    if matches!(k, FpTab::Inspector | FpTab::Terminal) {
+        // The places menu, and × that hides the part.
+        let id = id_of(k);
+        h.child(btn(w, DOCK_ICON, if k == FpTab::Terminal { "Move the Terminal" } else { "Move the Inspector" }, format!("{id}-head-dock"), move |w, at| dock_menu(w, k, at)))
+            .child(btn(w, ic::CLOSE, hide_label(k), format!("{id}-head-close"), move |w, _| hide(w, k)))
+    } else {
+        h.child(btn(w, SPLIT_ICON, "Back to a tab of the Bottom View", format!("{}-to-tab", id_of(k)), move |w, _| move_to(w, k, Place::Tab)))
+    }
+}
+
+/// "Lines it causes in api-prod show in the view above": what the Terminal's head says.
+fn terminal_note(w: Ws) -> View {
+    view()
+        .flex_row()
+        .min_w(px(0.0))
+        .overflow_hidden()
+        .ml(px(6.0))
+        .test_id("term-note")
+        .child(ui("Lines it causes in ").text_size(px(11.5)).text_color(rgb(pal::FAINT)))
+        .child(ui(move || SharedString::from(w.space_name())).text_size(px(11.5)).font_weight(FontWeight(600)).text_color(rgb(pal::FG2)))
+        .child(ui(" show in the view above").truncate().text_size(px(11.5)).text_color(rgb(pal::FAINT)))
 }
 
 /// The Bottom View: its top edge resizes it; the tab row; the open tab and the part split to its right.

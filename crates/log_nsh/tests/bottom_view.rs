@@ -168,13 +168,13 @@ fn the_bottom_view() {
     settle(&mut app, 200);
     assert!(!shows(&app, "id:split-bm") && shows(&app, "id:fp-bookmarks") && shows(&app, "id:bookmarks"));
 
-    // The dock button: Float, Open in new window. The Inspector floats.
+    // The Inspector's dock button: every place, then Hide Inspector. The Inspector floats.
     app.press("id:bv-tab-insp").unwrap();
     settle(&mut app, 150);
     app.press("id:insp-dock").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Float", "Open in new window"]);
-    app.choose_menu_item("Float").unwrap();
+    assert_eq!(menu(&app), vec!["Tab in the Bottom View", "Split right in the Bottom View", "Floating", "Open in new window", "Hide Inspector"]);
+    app.choose_menu_item("Floating").unwrap();
     settle(&mut app, 200);
     assert!(shows(&app, "id:float-insp") && shows(&app, "id:inspector") && !shows(&app, "id:bv-tab-insp"), "{:?}", texts(&app));
     // ⌘J leaves it floating.
