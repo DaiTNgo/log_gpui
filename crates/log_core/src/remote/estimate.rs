@@ -168,56 +168,42 @@ pub fn disk_has_room(needed: u64, free: u64) -> bool {
     needed.saturating_mul(DISK_MARGIN_PERCENT) / 100 <= free
 }
 
-/// Free bytes on the disk that holds `dir`, when the system can tell.
+/// Free bytes on the disk that holds `dir`, when the system can tell: the
+/// bytes available to this user. `None` when the call fails, so the caller
+/// never refuses on a guess.
 pub fn free_bytes(dir: &std::path::Path) -> Option<u64> {
     #[cfg(unix)]
     {
-        let out = std::process::Command::new("df").arg("-Pk").arg(dir).output().ok()?;
-        let text = String::from_utf8_lossy(&out.stdout);
-        let line = text.lines().nth(1)?;
-        let available_kb: u64 = line.split_whitespace().nth(3)?.parse().ok()?;
-        Some(available_kb.saturating_mul(1024))
+        use std::os::unix::ffi::OsStrExt;
+        let c = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+        // SAFETY: an all-zero `statvfs` is a valid value of the plain C struct.
+        let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+        // SAFETY: `c` is NUL-terminated and `st` is valid for writes; both
+        // outlive the call.
+        if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+            return None;
+        }
+        #[allow(clippy::unnecessary_cast)] // the field widths differ by platform
+        Some((st.f_bavail as u64).saturating_mul(st.f_frsize as u64))
     }
     #[cfg(windows)]
     {
-        windows_free_bytes(dir)
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+        let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let mut free_to_caller = 0u64;
+        // SAFETY: `wide` is NUL-terminated and outlives the call; the
+        // out-pointers are valid (or null, which the API allows) for its duration.
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(wide.as_ptr(), &mut free_to_caller, std::ptr::null_mut(), std::ptr::null_mut())
+        };
+        (ok != 0).then_some(free_to_caller)
     }
     #[cfg(not(any(unix, windows)))]
     {
         let _ = dir;
         None
     }
-}
-
-/// `GetDiskFreeSpaceExW`: the bytes available to this user on the disk that
-/// holds `dir`. `None` when the call fails, so the caller never refuses on a guess.
-#[cfg(windows)]
-fn windows_free_bytes(dir: &std::path::Path) -> Option<u64> {
-    use std::os::windows::ffi::OsStrExt;
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetDiskFreeSpaceExW(
-            directory: *const u16,
-            free_to_caller: *mut u64,
-            total: *mut u64,
-            total_free: *mut u64,
-        ) -> i32;
-    }
-
-    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
-    let mut free_to_caller = 0u64;
-    // SAFETY: `wide` is NUL-terminated and outlives the call; the out-pointers
-    // are valid (or null, which the API allows) for the call's duration.
-    let ok = unsafe {
-        GetDiskFreeSpaceExW(
-            wide.as_ptr(),
-            &mut free_to_caller,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        )
-    };
-    (ok != 0).then_some(free_to_caller)
 }
 
 #[cfg(test)]

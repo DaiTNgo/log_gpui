@@ -107,11 +107,9 @@ const MAX_AGENT_KEYS: usize = 5;
 /// How long the agent gets to sign (a touch, a 1Password or Touch ID approval).
 const AGENT_SIGN_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Overwrite a secret in place before it is dropped.
+/// Overwrite a secret in place before it is dropped (and leave it empty).
 fn wipe(secret: &mut String) {
-    // SAFETY: writing zeros keeps the string valid UTF-8.
-    unsafe { secret.as_bytes_mut() }.fill(0);
-    secret.clear();
+    zeroize::Zeroize::zeroize(secret);
 }
 
 struct ClientHandler {
