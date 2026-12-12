@@ -35,6 +35,9 @@ pub enum Undo {
     /// The Filter and its Time Range as they were before "Clear all" or the
     /// Time Range's ×, in the view it was cleared in.
     Filter { at: Option<(u64, Option<usize>)>, filter: log_core::filter::FilterState, from: String, to: String },
+    /// The Highlight Rules as they were before one was edited, recolored,
+    /// moved or removed (the Project's: in every Log Space).
+    Rules(Vec<crate::filter_hl::Rule>),
 }
 
 /// What Remove Log Space took away, for its Undo.
@@ -739,6 +742,11 @@ impl Ws {
                     self.time_from.set(from);
                     self.time_to.set(to);
                 }
+            }
+            Undo::Rules(rules) => {
+                self.fh.cancel_edit();
+                self.fh.recolor.set(None);
+                self.fh.put_rules(rules);
             }
         }
         toast.set(String::new());

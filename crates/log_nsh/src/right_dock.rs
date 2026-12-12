@@ -3,8 +3,10 @@
 use crate::kit::*;
 use crate::state::*;
 use nsh_core::prelude::*;
-use crate::filter_hl::{RULE_COLORS, Rule, time_ok};
+use crate::filter_hl::{RULE_COLORS, Rule, RuleKind, time_ok};
 use nsh_core::element::input;
+use nsh_core::keymap::When;
+use nsh_core::{TouchEvent, TouchPhase};
 
 pub fn right_dock(w: Ws) -> impl IntoElement {
     let Ws { side, panel, cols, fh, .. } = w;
@@ -638,11 +640,27 @@ fn highlights(w: Ws) -> View {
             if rules.is_empty() {
                 return view().pt(px(10.0)).px(px(18.0)).child(text("A Highlight Rule paints every row that matches it.").font_family(SANS).text_size(px(11.5)).text_color(rgb(pal::HINT)));
             }
-            let mut list = view().pt(px(4.0));
+            // Built again when a rule starts or ends being edited or recolored,
+            // not while its field is typed in.
+            let (editing, recolor) = (fh.editing.get(), fh.recolor.get());
+            let mut list = view().pt(px(4.0)).test_id("hl-rules");
             for r in rules {
-                list = list.child(rule_row(w, r));
+                let id = r.id;
+                list = list.child(rule_row(w, r, editing == Some(id)));
+                if recolor == Some(id) {
+                    list = list.child(recolor_row(w, id));
+                }
             }
             list
+        }))
+        // Esc closes the field of a rule being edited, or its swatches.
+        .child(when(move || fh.editing.get().is_some() || fh.recolor.get().is_some(), move || {
+            let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
+            on_key_with("escape", always, move |_| {
+                fh.cancel_edit();
+                fh.recolor.set(None);
+            });
+            view()
         }))
         // The Text Highlights (H): the text painted everywhere, each with its switch.
         .child(dynamic(move || {
@@ -743,24 +761,162 @@ fn new_rule(w: Ws) -> View {
         .child(when(move || !fh.new_err.get().is_empty(), move || ui(move || SharedString::from(fh.new_err.get())).text_size(px(11.0)).text_color(rgb(BAD)).test_id("hl-error")))
 }
 
-fn rule_row(w: Ws, r: Rule) -> View {
+/// How tall a rule's row is: a drag moves it by as many places as rows it went.
+const RULE_ROW: f32 = 26.0;
+
+/// A press, move or lift on a rule's grip or condition: dragging it up or
+/// down puts it at another place of the list (the rule on top wins).
+fn rule_touch(w: Ws, id: u64, e: &TouchEvent) {
+    let fh = w.fh;
+    let Some(p) = e.points.iter().find(|p| p.changed).or(e.points.first()) else { return };
+    let y = p.page.y.0;
+    match e.phase {
+        TouchPhase::Start => {
+            fh.dragged.set(false);
+            fh.drag.set(Some((id, y)));
+        }
+        TouchPhase::Move => {
+            if let Some((d, from)) = fh.drag.get_untracked() {
+                if d == id && (y - from).abs() >= 6.0 {
+                    fh.dragged.set(true);
+                }
+            }
+        }
+        TouchPhase::End => {
+            if let Some((d, from)) = fh.drag.get_untracked() {
+                let dy = y - from;
+                if d == id && dy.abs() >= 6.0 {
+                    fh.dragged.set(true);
+                    let rules = fh.rules.get_untracked();
+                    if let Some(at) = rules.iter().position(|r| r.id == id) {
+                        let to = (at as f32 + (dy / RULE_ROW).round()).clamp(0.0, (rules.len() - 1) as f32) as usize;
+                        if to != at {
+                            fh.move_rule(w, id, to);
+                        }
+                    }
+                }
+            }
+            fh.drag.set(None);
+        }
+        TouchPhase::Cancel => fh.drag.set(None),
+    }
+}
+
+/// A Highlight Rule in the list: its grip (while the pointer is on the row),
+/// its color (pressed: the swatches to pick another), its condition (a
+/// double click edits it in place), its switch and its ×. No count of the
+/// rows it paints. One on a column the Log Space shown has not is dimmed.
+fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
     let fh = w.fh;
     let id = r.id;
-    view()
-        .h(px(26.0))
+    let gone = match &r.kind {
+        RuleKind::Column(h) if w.column_gone(&h.column) => Some(r.text.split(" = ").next().unwrap_or(&h.column).to_string()),
+        _ => None,
+    };
+    let grip = view()
+        .w(px(10.0))
+        .h(px(20.0))
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .label("Drag to reorder: the rule on top wins")
+        .test_id(&format!("hl-grip-{id}"))
+        .on_touch(move |e: &TouchEvent| rule_touch(w, id, e))
+        .child(icon(ic::GRIP, 10.0).text_color(move || rgba(if fh.hover.get() == Some(id) || fh.drag.get().is_some_and(|d| d.0 == id) { (pal::FAINT << 8) | 0xFF } else { 0 })));
+    let swatch = view()
+        .w(px(12.0))
+        .h(px(12.0))
+        .rounded(px(3.0))
+        .flex_none()
+        .cursor_pointer()
+        .bg(rgb(r.color))
+        .label("Change the color")
+        .test_id(&format!("hl-swatch-{id}"))
+        .on_press(move || {
+            fh.cancel_edit();
+            fh.recolor.set(if fh.recolor.get_untracked() == Some(id) { None } else { Some(id) });
+        });
+    let condition = if editing {
+        view()
+            .flex_1()
+            .min_w(px(0.0))
+            .child(
+                input()
+                    .h(px(22.0))
+                    .px(px(6.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(move || rgb(if fh.edit_err.get().is_empty() { 0x9DB8F0 } else { BAD }))
+                    .bg(rgb(pal::BG))
+                    .font_family(MONO)
+                    .text_size(px(11.5))
+                    .label("The rule's condition: Enter keeps it, Esc leaves it as it was")
+                    .value(fh.edit_text)
+                    .auto_focus(true)
+                    .select_text_on_focus(true)
+                    .on_change(move |s: &str| {
+                        fh.edit_text.set(s.to_string());
+                        fh.edit_err.set(String::new());
+                    })
+                    // Enter keeps the focus: a condition it cannot take leaves the field open.
+                    .submit_behavior(nsh_core::SubmitBehavior::Submit)
+                    .on_submit(move |_: &str| fh.commit_edit(w))
+                    .on_key_press(move |k: &str| {
+                        if k == "Escape" {
+                            fh.cancel_edit();
+                        }
+                    })
+                    // A press elsewhere: as Esc.
+                    .on_blur(move || {
+                        if fh.editing.get_untracked() == Some(id) {
+                            fh.cancel_edit();
+                        }
+                    })
+                    .test_id("hl-edit-input"),
+            )
+    } else {
+        view()
+            .flex_1()
+            .min_w(px(0.0))
+            .h(px(20.0))
+            .justify_center()
+            .label("Double-click to edit")
+            .test_id(&format!("hl-text-{id}"))
+            .on_press(move |e: &PressEvent| {
+                if e.clicks >= 2 && !fh.dragged.get_untracked() {
+                    fh.start_edit(id);
+                }
+            })
+            .on_touch(move |e: &TouchEvent| rule_touch(w, id, e))
+            .child(mono(r.text.clone()).truncate().text_color(rgb(pal::FG)))
+    };
+    let row = view()
+        .h(px(RULE_ROW))
         .flex_row()
         .items_center()
-        .gap(px(8.0))
-        .pl(px(14.0))
+        .gap(px(6.0))
+        .pl(px(4.0))
         .pr(px(6.0))
         .mx(px(6.0))
         .rounded(px(5.0))
         .hover(|s| s.bg(rgb(pal::HOVER)))
-        // Off, or on a column not in the Log Format any more (it matches nothing): dimmed.
-        .opacity(if !r.on { 0.6 } else if matches!(&r.kind, crate::filter_hl::RuleKind::Column(h) if w.column_gone(&h.column)) { 0.45 } else { 1.0 })
-        .label("Highlight Rule — tints the rows")
-        .child(view().w(px(12.0)).h(px(12.0)).rounded(px(3.0)).flex_none().bg(rgb(r.color)))
-        .child(mono(r.text.clone()).flex_1().truncate().text_color(rgb(pal::FG)))
+        // Off, or on a column the Log Space shown has not (it paints nothing there): dimmed.
+        .opacity(if gone.is_some() { 0.45 } else if !r.on { 0.6 } else { 1.0 })
+        .label(match &gone {
+            Some(c) => format!("This Log Space has no column {c}"),
+            None => "Highlight Rule — tints the rows".to_string(),
+        })
+        .test_id(&format!("hl-row-{id}"))
+        .on_mouse_enter(move |_: &MouseEvent| fh.hover.set(Some(id)))
+        .on_mouse_leave(move |_: &MouseEvent| {
+            if fh.hover.get_untracked() == Some(id) {
+                fh.hover.set(None);
+            }
+        })
+        .child(grip)
+        .child(swatch)
+        .child(condition)
         .child(view().cursor_pointer().test_id(&format!("hl-rule-{id}")).on_press(move || fh.flip_rule(id)).child(switch(r.on)))
         .child(
             view()
@@ -773,9 +929,39 @@ fn rule_row(w: Ws, r: Rule) -> View {
                 .hover(|s| s.bg(rgb(pal::HOVER)))
                 .label("Remove the rule")
                 .test_id(&format!("hl-remove-{id}"))
-                .on_press(move || fh.remove_rule(id))
+                .on_press(move || fh.remove_rule(w, id))
                 .child(icon(ic::CLOSE, 10.0).text_color(rgb(pal::MUTED))),
-        )
+        );
+    if !editing {
+        return row;
+    }
+    // Why Enter could not take what is typed, under the field.
+    view().child(row).child(when(move || !fh.edit_err.get().is_empty(), move || {
+        ui(move || SharedString::from(fh.edit_err.get())).pl(px(42.0)).pr(px(12.0)).pb(px(4.0)).text_size(px(11.0)).text_color(rgb(BAD)).test_id("hl-edit-error")
+    }))
+}
+
+/// The swatches under a rule whose color was pressed: its color outlined;
+/// one pressed paints the rule with it.
+fn recolor_row(w: Ws, id: u64) -> View {
+    let fh = w.fh;
+    let now = fh.rules.with_untracked(|v| v.iter().find(|r| r.id == id).map(|r| r.color));
+    let mut swatches = view().flex_row().items_center().gap(px(6.0)).pl(px(30.0)).pt(px(2.0)).pb(px(6.0)).test_id(&format!("hl-recolor-{id}"));
+    for (i, c) in RULE_COLORS.iter().copied().enumerate() {
+        swatches = swatches.child(
+            view()
+                .w(px(18.0))
+                .h(px(18.0))
+                .rounded(px(4.0))
+                .cursor_pointer()
+                .bg(rgb(c))
+                .border_2()
+                .border_color(rgb(if now == Some(c) { pal::FG2 } else { pal::BG }))
+                .test_id(&format!("hl-recolor-{id}-{i}"))
+                .on_press(move || fh.set_rule_color(w, id, c)),
+        );
+    }
+    swatches
 }
 
 /// In the status bar while the Filter has conditions on and its panel does not

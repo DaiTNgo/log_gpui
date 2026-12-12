@@ -1,10 +1,12 @@
-//! The Filter and Highlights panels of the right dock (headless, `nsh-testing`):
+//! The Filter and Highlights panels of the right dock (headless, `nsh-testing`);
+//! Highlight Rules edited in place, recolored, reordered (the rule on top
+//! wins), undone, and shared by every Log Space of the Project across a restart:
 //! a file of its own, so it sits in its own test binary (the open path is one
 //! per process). Needs the `[patch]` of `.cargo/config.toml`: run
 //! `bench/make-qjs-patch.sh` first.
 
 use nsh_core::element::Root;
-use nsh_core::geometry::{Points, Size};
+use nsh_core::geometry::{Points, Size, point};
 use nsh_core::platform::{Environment, Idiom, Os};
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
@@ -100,20 +102,57 @@ fn wait_for_bg(app: &mut Headless, row: usize, want: u32) {
 }
 
 const WHITE: u32 = 0xFFFFFFFF;
+const ORANGE: u32 = 0xFFC98AFF;
+const BLUE: u32 = 0xB9D5F5FF;
+const PURPLE: u32 = 0xE2CCF5FF;
 
-#[test]
-fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
-    let path = std::env::temp_dir().join(format!("log_nsh_filter_hl_{}.log", std::process::id()));
-    std::fs::File::create(&path).unwrap().write_all(LOG.as_bytes()).unwrap();
-    // SAFETY: set before the engine starts, in this test binary's only test.
-    unsafe { std::env::set_var("LOG_NSH_CONFIG_DIR", std::env::temp_dir().join(format!("log_nsh_cfg_fh_{}", std::process::id()))) };
-    log_nsh::set_open_path(Some(path.clone()));
+/// A JSON log with LEVEL, and a field (region) the first log has not.
+const JSON: &str = r#"{"time":"2026-12-08T10:00:01.000Z","level":"INFO","msg":"order placed","region":"eu"}
+{"time":"2026-12-08T10:00:02.000Z","level":"ERROR","msg":"order failed","region":"us"}
+"#;
+const GREEN: u32 = 0xBDE5C8FF;
+
+fn settle(app: &mut Headless, ms: u64) {
+    app.wait(Duration::from_millis(ms)).unwrap();
+}
+
+fn wait_until(app: &mut Headless, what: &str, ok: impl Fn(&Headless) -> bool) {
+    for _ in 0..60 {
+        if ok(app) {
+            return;
+        }
+        app.wait(Duration::from_millis(50)).unwrap();
+    }
+    panic!("{what}: {:?}", texts(app));
+}
+
+fn start() -> Headless {
     let mut config = EngineConfig::new(Root::of::<log_nsh::App>());
     config.environment = Environment { os: Os::MacOs, idiom: Idiom::Desktop, ..Environment::default() };
     config.viewport = Size { width: Points(1200.0), height: Points(800.0) };
     config.environment.window = config.viewport;
     let mut app = Headless::start(config).unwrap();
     app.wait(Duration::from_millis(1500)).unwrap();
+    app
+}
+
+/// A double click on a rule's condition.
+fn double_click(app: &mut Headless, id: &str) {
+    app.press(id).unwrap();
+    app.press(id).unwrap();
+    settle(app, 100);
+}
+
+#[test]
+fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
+    let path = std::env::temp_dir().join(format!("log_nsh_filter_hl_{}.log", std::process::id()));
+    std::fs::File::create(&path).unwrap().write_all(LOG.as_bytes()).unwrap();
+    // SAFETY: set before the engine starts, in this test binary's only test.
+    let cfg = std::env::temp_dir().join(format!("log_nsh_cfg_fh_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&cfg);
+    unsafe { std::env::set_var("LOG_NSH_CONFIG_DIR", &cfg) };
+    log_nsh::set_open_path(Some(path.clone()));
+    let mut app = start();
     println!("START {:?}", texts(&app));
     assert!(has(&app, "5 lines"), "{:?}", texts(&app));
     // No Filter: the empty state, no "Clear all", no ×, nothing in the head, no count at the end.
@@ -252,5 +291,138 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     app.press("id:hl-add").unwrap();
     app.wait(Duration::from_millis(100)).unwrap();
     assert_eq!(app.screen().count("id:hl-error").unwrap(), 1, "{:?}", texts(&app));
+    app.press("id:hl-new").unwrap();
+
+    // ---- Order: two rules match rows 4 and 5; the one on top wins.
+    let no_rule_numbers = numbers(&app);
+    app.press("id:hl-rule-1").unwrap();
+    wait_for_bg(&mut app, 3, ORANGE);
+    app.press("id:hl-new").unwrap();
+    app.press("id:hl-color-3").unwrap();
+    type_in(&mut app, "id:hl-new-input", "failed");
+    app.press("id:hl-add").unwrap();
+    wait_for_text(&mut app, "failed");
+    // The new rule is last in the list.
+    assert!(y(&app, "id:hl-row-3") > y(&app, "id:hl-row-1"));
+    settle(&mut app, 300);
+    assert_eq!(background(&app, 3), Some(ORANGE));
+    assert_eq!(background(&app, 4), Some(ORANGE));
+    // No count by a rule.
+    assert_eq!(numbers(&app), no_rule_numbers, "no count: {:?}", texts(&app));
+    // Dragged above the first: it wins; ⌘Z puts the order back.
+    app.drag("id:hl-grip-3", point(Points(0.0), Points(-26.0)), Default::default()).unwrap();
+    wait_for_bg(&mut app, 3, BLUE);
+    wait_for_bg(&mut app, 4, BLUE);
+    assert!(y(&app, "id:hl-row-3") < y(&app, "id:hl-row-1"));
+    app.press_key("mod+z").unwrap();
+    wait_for_bg(&mut app, 3, ORANGE);
+    assert!(y(&app, "id:hl-row-3") > y(&app, "id:hl-row-1"));
+    // A drag from the switch moves nothing.
+    app.drag("id:hl-rule-3", point(Points(0.0), Points(-26.0)), Default::default()).unwrap();
+    settle(&mut app, 200);
+    assert!(y(&app, "id:hl-row-3") > y(&app, "id:hl-row-1"));
+
+    // ---- Color: the rule's swatch shows the colors; one picked repaints its rows; ⌘Z.
+    app.press("id:hl-swatch-1").unwrap();
+    wait_until(&mut app, "swatches", |a| shows(a, "hl-recolor-1-4"));
+    app.press("id:hl-recolor-1-4").unwrap();
+    wait_for_bg(&mut app, 3, PURPLE);
+    assert!(!shows(&app, "hl-recolor-1"), "closed once picked");
+    app.press_key("mod+z").unwrap();
+    wait_for_bg(&mut app, 3, ORANGE);
+    // Esc closes the swatches.
+    app.press("id:hl-swatch-1").unwrap();
+    wait_until(&mut app, "swatches", |a| shows(a, "hl-recolor-1"));
+    app.press_key("escape").unwrap();
+    wait_until(&mut app, "swatches closed", |a| !shows(a, "hl-recolor-1"));
+
+    // ---- Editing in place: a double click opens the condition in a field.
+    assert_eq!(app.screen().count("label:Double-click to edit").unwrap(), 2);
+    double_click(&mut app, "id:hl-text-1");
+    wait_until(&mut app, "field", |a| shows(a, "hl-edit-input"));
+    assert_eq!(app.screen().input_text("id:hl-edit-input"), Ok(Some("LEVEL = ERROR")));
+    type_in(&mut app, "id:hl-edit-input", "LEVEL = WARN");
+    app.submit("id:hl-edit-input").unwrap();
+    wait_for_text(&mut app, "LEVEL = WARN");
+    assert!(!shows(&app, "hl-edit-input") && !has(&app, "LEVEL = ERROR"), "{:?}", texts(&app));
+    // Same place, same color; WARN painted, the ERROR rows now the second rule's.
+    assert!(y(&app, "id:hl-row-1") < y(&app, "id:hl-row-3"));
+    wait_for_bg(&mut app, 2, ORANGE);
+    wait_for_bg(&mut app, 3, BLUE);
+    app.press_key("mod+z").unwrap();
+    wait_for_text(&mut app, "LEVEL = ERROR");
+    wait_for_bg(&mut app, 3, ORANGE);
+    wait_for_bg(&mut app, 2, WHITE);
+    // Esc leaves the rule as it was.
+    double_click(&mut app, "id:hl-text-1");
+    wait_until(&mut app, "field", |a| shows(a, "hl-edit-input"));
+    type_in(&mut app, "id:hl-edit-input", "LEVEL = INFO");
+    app.press_key("escape").unwrap();
+    wait_until(&mut app, "field closed", |a| !shows(a, "hl-edit-input"));
+    assert!(has(&app, "LEVEL = ERROR") && !has(&app, "LEVEL = INFO"), "{:?}", texts(&app));
+    // Emptied: the field stays open and says why; the rule is unchanged.
+    double_click(&mut app, "id:hl-text-1");
+    wait_until(&mut app, "field", |a| shows(a, "hl-edit-input"));
+    type_in(&mut app, "id:hl-edit-input", "");
+    app.submit("id:hl-edit-input").unwrap();
+    wait_until(&mut app, "why", |a| shows(a, "hl-edit-error"));
+    assert!(shows(&app, "hl-edit-input") && shows(&app, "hl-row-1"), "{:?}", texts(&app));
+    app.press_key("escape").unwrap();
+    wait_until(&mut app, "field closed", |a| !shows(a, "hl-edit-input"));
+    assert!(has(&app, "LEVEL = ERROR"), "{:?}", texts(&app));
+    wait_for_bg(&mut app, 3, ORANGE);
+
+    // ---- Removed with the ×: ⌘Z brings it back at its place.
+    app.press("id:hl-remove-3").unwrap();
+    wait_until(&mut app, "removed", |a| !shows(a, "hl-row-3"));
+    app.press_key("mod+z").unwrap();
+    wait_until(&mut app, "back", |a| shows(a, "hl-row-3"));
+    assert!(y(&app, "id:hl-row-3") > y(&app, "id:hl-row-1"));
+
+    // ---- Another Log Space of the Project: the same rules paint it.
+    let json = std::env::temp_dir().join(format!("log_nsh_filter_hl_{}.json.log", std::process::id()));
+    std::fs::write(&json, JSON).unwrap();
+    app.press("id:open-files").unwrap();
+    settle(&mut app, 200);
+    app.type_text("id:pk-input", &json.display().to_string()).unwrap();
+    settle(&mut app, 200);
+    app.submit("id:pk-input").unwrap();
+    wait_for_text(&mut app, "2 lines");
+    app.press("id:panel-highlights").unwrap();
+    wait_for_text(&mut app, "LEVEL = ERROR");
+    assert!(has(&app, "failed"), "{:?}", texts(&app));
+    wait_for_bg(&mut app, 1, ORANGE);
+    assert_eq!(background(&app, 0), Some(WHITE));
+    // A rule on region, a field of these lines only.
+    app.press("id:hl-new").unwrap();
+    app.press("id:hl-color-2").unwrap();
+    type_in(&mut app, "id:hl-new-input", "region = eu");
+    app.press("id:hl-add").unwrap();
+    wait_for_bg(&mut app, 0, GREEN);
+    assert!(shows(&app, "hl-row-4") && app.screen().count("label:This Log Space has no column region").unwrap() == 0, "{:?}", texts(&app));
+    // ---- In the first Log Space, which has no region: dimmed, with why, and painting nothing.
+    app.press("id:tab-1").unwrap();
+    wait_for_text(&mut app, "5 lines");
+    wait_until(&mut app, "dimmed", |a| a.screen().count("label:This Log Space has no column region").unwrap_or(0) == 1);
+    wait_for_bg(&mut app, 3, ORANGE);
+    assert_eq!(background(&app, 0), Some(WHITE));
+    settle(&mut app, 900);
+    drop(app);
+
+    // ---- Reopened: the rules are back, in their order, in every Log Space.
+    log_nsh::set_open_path(None);
+    let mut app = start();
+    wait_for_text(&mut app, "5 lines");
+    app.press("id:panel-highlights").unwrap();
+    wait_for_text(&mut app, "region = eu");
+    assert!(y(&app, "id:hl-row-1") < y(&app, "id:hl-row-3") && y(&app, "id:hl-row-3") < y(&app, "id:hl-row-4"));
+    wait_for_bg(&mut app, 3, ORANGE);
+    app.press("id:tab-2").unwrap();
+    wait_for_text(&mut app, "2 lines");
+    wait_for_bg(&mut app, 1, ORANGE);
+    wait_for_bg(&mut app, 0, GREEN);
+    drop(app);
     let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(&json);
+    let _ = std::fs::remove_dir_all(&cfg);
 }
