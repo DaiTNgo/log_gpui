@@ -179,6 +179,13 @@ impl Ws {
                 }),
             });
         }
+        if let Some(path) = match t {
+            Target::File(_, i) => sp.space.files.get(i).map(|f| f.path.clone()),
+            Target::Space(_) if !many => sp.space.files.first().map(|f| f.path.clone()),
+            Target::Space(_) => None,
+        } {
+            out.push(Item { label: "Log Format…", sep: false, run: Box::new(move || crate::log_format_ui::open_file_format(self, &path)) });
+        }
         let sep = !out.is_empty();
         let rename_t = match t {
             Target::File(id, i) if many => Target::File(id, i),
