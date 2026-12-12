@@ -55,66 +55,19 @@ pub fn parse_timestamp(_preset: &PresetFields, line: &str) -> Option<Timestamp> 
 }
 
 fn parse_rfc3339(token: &str) -> Option<Timestamp> {
-    let b = token.as_bytes();
-    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || (b[10] != b'T' && b[10] != b't') || b[13] != b':' || b[16] != b':' {
-        return None;
-    }
-    let num = |from: usize, len: usize| -> Option<i64> {
-        let part = token.get(from..from + len)?;
-        part.bytes().all(|c| c.is_ascii_digit()).then(|| part.parse().ok())?
-    };
-    let (year, month, day) = (num(0, 4)?, num(5, 2)?, num(8, 2)?);
-    let (hour, minute, second) = (num(11, 2)?, num(14, 2)?, num(17, 2)?);
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
-        return None;
-    }
-    let mut rest = &token[19..];
-    let mut nanos: i128 = 0;
-    if let Some(after) = rest.strip_prefix('.') {
-        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
-        if digits == 0 {
-            return None;
-        }
-        let used = &after[..digits.min(9)];
-        nanos = used.parse::<i128>().ok()? * 10i128.pow(9 - used.len() as u32);
-        rest = &after[digits..];
-    }
+    use chrono::{DateTime, Timelike};
     // The offset is required: without it the time is not the Server's.
-    let offset_seconds: i64 = match rest {
-        "Z" | "z" => 0,
-        _ => {
-            let sign = match rest.as_bytes().first()? {
-                b'+' => 1,
-                b'-' => -1,
-                _ => return None,
-            };
-            let digits: String = rest[1..].chars().filter(|c| *c != ':').collect();
-            if digits.len() != 4 || !digits.bytes().all(|c| c.is_ascii_digit()) {
-                return None;
-            }
-            let (oh, om): (i64, i64) = (digits[..2].parse().ok()?, digits[2..].parse().ok()?);
-            sign * (oh * 3600 + om * 60)
-        }
-    };
-    let days = days_from_civil(year, month, day);
-    let local = days * 86_400 + hour * 3600 + minute * 60 + second;
-    let epoch = local - offset_seconds;
+    // `+07:00` and `Z` are RFC 3339; journalctl writes `+0700`.
+    let dt = DateTime::parse_from_rfc3339(token)
+        .or_else(|_| DateTime::parse_from_str(token, "%Y-%m-%dT%H:%M:%S%.f%z"))
+        .ok()?;
+    // A leap second (`:60`) comes back as second 59 with a nanosecond past 1e9.
+    let nanosecond = i128::from(dt.nanosecond());
     Some(Timestamp {
-        nanos: i128::from(epoch) * 1_000_000_000 + nanos,
+        nanos: i128::from(dt.timestamp()) * 1_000_000_000 + nanosecond,
         text: token.to_string(),
-        seconds_of_day: (hour * 3600 + minute * 60 + second) as u32,
+        seconds_of_day: dt.num_seconds_from_midnight() + (nanosecond / 1_000_000_000) as u32,
     })
-}
-
-/// Days from 1970-01-01 to a date of the proleptic Gregorian calendar.
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
 }
 
 /// One line kept for the boundary.
@@ -296,5 +249,45 @@ impl ResumePoint {
     /// The Run ended: no more comparing for the next one unless asked.
     pub fn end_filtering(&mut self) {
         self.filtering = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_rfc3339;
+
+    #[test]
+    fn reads_z_and_journalctl_offsets_with_nanoseconds() {
+        let z = parse_rfc3339("2026-10-19T03:02:03.123456789Z").unwrap();
+        assert_eq!(z.text, "2026-10-19T03:02:03.123456789Z");
+        assert_eq!(z.seconds_of_day, 3 * 3600 + 2 * 60 + 3);
+        assert_eq!(z.nanos.rem_euclid(1_000_000_000), 123_456_789);
+        // The same instant written by journalctl at +0700, and with a colon.
+        let journal = parse_rfc3339("2026-10-19T10:02:03.123456789+0700").unwrap();
+        assert_eq!(journal.nanos, z.nanos);
+        assert_eq!(journal.seconds_of_day, 10 * 3600 + 2 * 60 + 3, "seconds of day in the Server's own offset");
+        assert_eq!(journal.text, "2026-10-19T10:02:03.123456789+0700");
+        assert_eq!(parse_rfc3339("2026-10-19T10:02:03.123456789+07:00").unwrap().nanos, z.nanos);
+        // Microseconds only, as journalctl writes them.
+        let micros = parse_rfc3339("2026-10-19T10:02:03.123456+0700").unwrap();
+        assert_eq!(micros.nanos, z.nanos - 789);
+        assert_eq!(parse_rfc3339("2000-03-01T00:00:00Z").unwrap().nanos, 951_868_800 * 1_000_000_000);
+    }
+
+    #[test]
+    fn refuses_impossible_dates_and_times_without_an_offset() {
+        for token in [
+            "2026-02-31T10:00:00Z",
+            "2025-02-29T10:00:00+0700",
+            "2026-13-01T10:00:00Z",
+            "2026-10-19T24:00:00Z",
+            "2026-10-19T10:02:03",
+            "2026-10-19T10:02:03.123",
+            "2026-10-19 10:02:03",
+            "not-a-time",
+        ] {
+            assert_eq!(parse_rfc3339(token), None, "{token}");
+        }
+        assert!(parse_rfc3339("2024-02-29T10:00:00Z").is_some(), "a leap day");
     }
 }
