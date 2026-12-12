@@ -4,7 +4,8 @@
 //! Break, Load more up to the Full Read Limit, a Remote Command, the palette's
 //! Live commands, the menu of a Live Log Space's row (no Pause, Clear or Load
 //! more; Reconnect while lost, Open Device), the Terminal there on a Device
-//! only. Its own test binary: the config folder and the fake are per
+//! only; a Focus Tab following new lines while its last row shows, on its
+//! own, and standing still once scrolled up. Its own test binary: the config folder and the fake are per
 //! process. Needs the `[patch]` of `.cargo/config.toml`: run
 //! `bench/make-qjs-patch.sh` first.
 
@@ -12,7 +13,7 @@ use log_core::live::SourceCommand;
 use log_core::remote::server::{AuthMethod, Server, ServerStore};
 use log_nsh::device::{self, FakeRemote, Store};
 use nsh_core::element::Root;
-use nsh_core::geometry::{Points, Size};
+use nsh_core::geometry::{Points, Size, point};
 use nsh_core::platform::{Environment, Idiom, Os};
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
@@ -401,6 +402,37 @@ fn live_log_spaces() {
     app.press_key("mod+j").unwrap();
     settle(&mut app, 150);
     assert!(shows(&app, "id:focus") && shows(&app, "id:bv-tab-insp") && !shows(&app, "id:bv-tab-term"), "{:?}", texts(&app));
+
+    // ---- A Focus Tab keeps up with new lines while its last row shows, whatever
+    // the Main View's Follow; scrolled up, it stays where it is.
+    app.set_viewport(Size { width: Points(1400.0), height: Points(600.0) }).unwrap();
+    settle(&mut app, 200);
+    let add = |from: usize, to: usize| {
+        use std::io::Write;
+        std::fs::OpenOptions::new().append(true).open(&here).unwrap().write_all(lines(from, to).as_bytes()).unwrap();
+    };
+    // In sight: drawn, and not clipped away by the list around it.
+    let in_sight = |a: &Headless, id: &str| shows(a, &format!("id:{id}")) && a.screen().layout(&format!("id:{id}")).ok().flatten().is_some_and(|l| !l.clipped);
+    add(1, 16);
+    until(&mut app, "15 more lines", |a| has(a, "16 lines"));
+    app.clear("id:search").unwrap();
+    app.type_text("id:search", "line").unwrap();
+    // Listed while the (empty) tab was at its end: it shows the newest lines.
+    until(&mut app, "the tab lists them", |a| has(a, "15 lines") && in_sight(a, "fp-row-16"));
+    assert!(!in_sight(&app, "fp-row-2"), "more lines than the tab shows");
+    // The Main View scrolled up (no Follow).
+    app.wheel("id:grid", point(Points(0.0), Points(-5000.0))).unwrap();
+    until(&mut app, "Main View scrolled up", |a| shows(a, "id:live-follow"));
+    add(16, 17);
+    until(&mut app, "the newest line in sight in the tab", |a| has(a, "17 lines") && has(a, "16 lines") && in_sight(a, "fp-row-17"));
+    assert!(shows(&app, "id:live-follow") && in_sight(&app, "row-0"), "the Main View stays where it was");
+    // Scrolled up, the tab stays; only its count grows.
+    app.wheel("id:fp-list", point(Points(0.0), Points(-5000.0))).unwrap();
+    until(&mut app, "tab at its top", |a| in_sight(a, "fp-row-2"));
+    add(17, 18);
+    until(&mut app, "counted", |a| has(a, "18 lines") && has(a, "17 lines"));
+    settle(&mut app, 200);
+    assert!(in_sight(&app, "fp-row-2") && !in_sight(&app, "fp-row-18"), "the rows in sight did not move");
 
     let _ = std::fs::remove_dir_all(&root);
 }

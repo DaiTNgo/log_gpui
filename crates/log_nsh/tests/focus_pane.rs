@@ -1,10 +1,12 @@
 //! The Focus Tab of the Focus Pane (headless, `nsh-testing`): it lists the
 //! lines passing Search and Filter, a stack trace after its line with "_" in
 //! the other columns; a click goes to the line; Find paints its hits in the
-//! pane, ↓ goes to the next, the funnel keeps only them, the pen switches
-//! Search's paint; a Bookmark made here gets the tab's note; "Bookmark all
-//! lines"; Search shared by every Focus Tab, each with its own Find and
-//! Find Filter; the tabs' numbers, Duplicate and Close.
+//! pane, ↓ goes to the next, the funnel keeps only them (and marks the tab's
+//! name); the bar's count; the three empty states; ⌘F where the keyboard is;
+//! no pen: Search Highlight is switched in Settings; a Bookmark made here
+//! gets the tab's note; "Bookmark all lines"; Search shared by every Focus
+//! Tab, each with its own Find and Find Filter; the tabs' numbers, Duplicate
+//! and Close; ⌘W closes the Log Space's tab, not a Focus Tab.
 //! Its own test binary (the open path is one per process). Needs the
 //! `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
 
@@ -89,12 +91,21 @@ fn lists_search_and_filter_finds_and_bookmarks() {
 
     // ⌘J shows the Bottom View on the Focus Tab; nothing narrows it yet: a hint, no lines.
     app.press_key("mod+j").unwrap();
-    wait_until(&mut app, "hint", |a| has(a, "Type a Search Expression, or pick a Filter, to list lines here"));
+    wait_until(&mut app, "hint", |a| has(a, "Search above or add a Filter to list lines here"));
     assert!(listed(&app).is_empty());
+    assert!(!shows(&app, "fp-find-filter-off"));
+    // The Find bar: no pen (Search Highlight is a Setting).
+    assert!(!shows(&app, "fp-pen"), "no Search Highlight switch in the Find bar");
+
+    // Search for what no line has: not the hint, the second sentence.
+    type_in(&mut app, "id:search", "zzzz");
+    wait_until(&mut app, "none passes", |a| has(a, "No line passes the Filter and Search"));
 
     // Search "payment": its lines, line 2's stack trace after it with "_".
     type_in(&mut app, "id:search", "payment");
     wait_until(&mut app, "Search lists", |a| listed(a) == vec![1, 2, 3, 4, 5, 7, 8]);
+    // No Find: the bar says how many lines the tab lists (the trace's included).
+    wait_until(&mut app, "count", |a| has(a, "7 lines"));
     assert!(texts(&app).iter().filter(|t| *t == "_").count() >= 6, "'_' in a trace's columns: {:?}", texts(&app));
     assert!(span(&app, "fp-2-hit-0"), "Search paints in the pane (the pen is on)");
     // The view above keeps every line.
@@ -109,30 +120,93 @@ fn lists_search_and_filter_finds_and_bookmarks() {
     // A click on a line: the view and the Inspector go there.
     app.press("id:fp-row-8").unwrap();
     wait_until(&mut app, "jump", |a| has(a, "8 of 8"));
+    wait_until(&mut app, "count", |a| has(a, "4 lines"));
+
+    // ⌘F with the keyboard in the Bottom View (a row was just clicked): the Find field.
+    app.press_key("mod+f").unwrap();
+    settle(&mut app, 150);
+    app.press_key("q").unwrap();
+    settle(&mut app, 100);
+    assert_eq!(app.screen().input_text("id:fp-find").unwrap(), Some("q"), "the keyboard is in the Find field");
+    assert_eq!(app.screen().input_text("id:search").unwrap(), Some("payment"));
+    // ⌘F there again keeps the keyboard there (and selects the text, which
+    // headless does not apply to an input's typing).
+    app.press_key("mod+f").unwrap();
+    settle(&mut app, 150);
+    app.press_key("z").unwrap();
+    settle(&mut app, 100);
+    assert_eq!(app.screen().input_text("id:fp-find").unwrap(), Some("qz"));
+    type_in(&mut app, "id:fp-find", "");
+    // A line of the Main View clicked: ⌘F goes to Search.
+    app.press("id:row-0").unwrap();
+    settle(&mut app, 100);
+    app.press_key("mod+f").unwrap();
+    settle(&mut app, 150);
+    app.press_key("q").unwrap();
+    settle(&mut app, 100);
+    assert_eq!(app.screen().input_text("id:search").unwrap(), Some("paymentq"), "the keyboard is in Search");
+    assert_eq!(app.screen().input_text("id:fp-find").unwrap(), Some(""));
+    type_in(&mut app, "id:search", "payment");
+    wait_until(&mut app, "Search ∩ Filter again", |a| listed(a) == vec![2, 3, 4, 8]);
+    app.press("id:fp-row-8").unwrap();
+    wait_until(&mut app, "jump", |a| has(a, "8 of 8"));
 
     // Find "10.20.8.4": its hits painted in the pane only; ↓ goes from hit to hit.
     type_in(&mut app, "id:fp-find", "10.20.8.4");
     wait_until(&mut app, "Find paints", |a| span(a, "fp-2-find-0") && span(a, "fp-8-find-0"));
     assert!(!span(&app, "fp-3-find-0"));
     // (↓ in the field is the field's own key, which headless does not send to an input.)
+    // Find, the Find Filter off: the find it is on among all of them (line 8 is the second).
+    wait_until(&mut app, "find count", |a| has(a, "2 of 2"));
     app.press("id:fp-find-next").unwrap();
-    wait_until(&mut app, "↓ wraps to line 2", |a| has(a, "2 of 8"));
+    wait_until(&mut app, "↓ wraps to line 2", |a| has(a, "2 of 8") && has(a, "1 of 2"));
     app.press("id:fp-find-next").unwrap();
-    wait_until(&mut app, "↓ to line 8", |a| has(a, "8 of 8"));
-    // The funnel keeps only the lines with a hit.
+    wait_until(&mut app, "↓ to line 8", |a| has(a, "8 of 8") && has(a, "2 of 2"));
+    // The funnel keeps only the lines with a hit; the bar says how many of the listed.
+    assert!(!shows(&app, "focus-tab-1-funnel"));
     app.press("id:fp-find-filter").unwrap();
     wait_until(&mut app, "Find Filter", |a| listed(a) == vec![2, 8]);
-    // The pen off: Search's matches are not painted, Find's still are.
-    app.press("id:fp-pen").unwrap();
-    wait_until(&mut app, "pen off", |a| !span(a, "fp-2-hit-0"));
+    wait_until(&mut app, "kept count", |a| has(a, "2 of 4 lines"));
+    // ...and the tab's name has a funnel.
+    assert!(shows(&app, "focus-tab-1-funnel"), "funnel on the tab's name");
+
+    // The Find Filter keeps none: the third sentence, and its button turns the funnel off.
+    type_in(&mut app, "id:fp-find", "zzzz");
+    wait_until(&mut app, "Find keeps none", |a| has(a, "Find matches none of the 4 lines") && shows(a, "fp-find-filter-off"));
+    app.press("id:fp-find-filter-off").unwrap();
+    wait_until(&mut app, "funnel off", |a| listed(a) == vec![2, 3, 4, 8] && !shows(a, "fp-notice"));
+    assert!(!shows(&app, "focus-tab-1-funnel"));
+    type_in(&mut app, "id:fp-find", "10.20.8.4");
+    app.press("id:fp-find-filter").unwrap();
+    wait_until(&mut app, "Find Filter again", |a| listed(a) == vec![2, 8]);
+
+    // Search Highlight off in Settings › Log view: Search's matches are not
+    // painted in the pane, Find's still are.
+    assert!(span(&app, "fp-2-hit-0"), "Search paints in the pane");
+    app.press("id:settings").unwrap();
+    settle(&mut app, 300);
+    app.press("id:set-page-log").unwrap();
+    settle(&mut app, 200);
+    app.press("id:set-searchHighlight").unwrap();
+    settle(&mut app, 200);
+    app.press("id:close-tab-page-settings").unwrap();
+    wait_until(&mut app, "Search Highlight off", |a| shows(a, "fp-find") && !span(a, "fp-2-hit-0"));
     assert!(span(&app, "fp-2-find-0"), "Find stays yellow");
-    app.press("id:fp-pen").unwrap();
+    app.press("id:settings").unwrap();
+    settle(&mut app, 300);
+    app.press("id:set-page-log").unwrap();
+    settle(&mut app, 200);
+    app.press("id:set-searchHighlight").unwrap();
+    settle(&mut app, 200);
+    app.press("id:close-tab-page-settings").unwrap();
+    wait_until(&mut app, "Search Highlight on", |a| span(a, "fp-2-hit-0"));
 
     // Right click on the tab: Bookmark all lines makes one Bookmark of what it shows, with the note.
     app.right_click("id:focus-tab-1").unwrap();
     settle(&mut app, 100);
     let menu: Vec<String> = app.menu().unwrap_or_default().into_iter().map(|e| e.label.to_string()).collect();
-    assert!(["Bookmark all lines", "Split right", "Float", "Open in new window", "Duplicate tab", "Close tab"].iter().all(|l| menu.iter().any(|m| m == l)), "menu: {menu:?}");
+    assert!(["Bookmark all lines", "Export lines…", "Split right", "Float", "Open in new window", "Duplicate tab", "Close tab"].iter().all(|l| menu.iter().any(|m| m == l)), "menu: {menu:?}");
+    assert!(!menu.iter().any(|m| m == "Open in new tab"), "menu: {menu:?}");
     app.choose_menu_item("Bookmark all lines").unwrap();
     wait_until(&mut app, "bookmarked", |a| has(a, "Bookmarked all lines"));
 
@@ -192,10 +266,18 @@ fn lists_search_and_filter_finds_and_bookmarks() {
     assert_eq!(app.screen().input_text("id:fp-find").unwrap(), Some(""));
     assert_eq!(app.screen().input_text("id:search").unwrap(), Some("payment"));
     assert!(span(&app, "hit-0-0"), "the view still paints Search's Matches");
+    // Tab 1 is narrowed by its Find Filter, tab 2 is not.
+    assert!(shows(&app, "focus-tab-1-funnel") && !shows(&app, "focus-tab-2-funnel"));
+    // Tab 2's Find Filter on with no Find narrows nothing: no funnel.
+    app.press("id:fp-find-filter").unwrap();
+    settle(&mut app, 150);
+    assert!(!shows(&app, "focus-tab-2-funnel"));
+    app.press("id:fp-find-filter").unwrap();
     // Two tabs, two Finds with the Find Filter on: each lists its own on the same Search.
     type_in(&mut app, "id:fp-find", "refused");
     app.press("id:fp-find-filter").unwrap();
     wait_until(&mut app, "tab 2's Find Filter", |a| listed(a) == vec![8]);
+    assert!(shows(&app, "focus-tab-1-funnel") && shows(&app, "focus-tab-2-funnel"));
     app.press("id:focus-tab-1").unwrap();
     wait_until(&mut app, "tab 1's Find Filter", |a| listed(a) == vec![2, 8]);
     assert_eq!(app.screen().input_text("id:fp-find").unwrap(), Some("10.20.8.4"));
@@ -238,5 +320,11 @@ fn lists_search_and_filter_finds_and_bookmarks() {
     let clip = app.screen().clipboard().unwrap_or_default().to_string();
     assert_eq!(clip.lines().count(), 4, "{clip:?}");
     assert!(clip.contains("payment refused") && !clip.contains("disk full"), "{clip:?}");
+
+    // ⌘W with the keyboard in the Bottom View closes the Log Space's tab, not a Focus Tab.
+    app.press("id:fp-row-8").unwrap();
+    settle(&mut app, 100);
+    app.press_key("mod+w").unwrap();
+    wait_until(&mut app, "the Log Space's tab closed", |a| !shows(a, "fp-find") && !shows(a, "row-0"));
     let _ = std::fs::remove_file(&path);
 }

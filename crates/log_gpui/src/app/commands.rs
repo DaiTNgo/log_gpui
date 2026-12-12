@@ -80,6 +80,8 @@ impl AppView {
             }
             // Pretty is the Inspector of log_nsh's: nothing here has it.
             Command::ToggleInspectorPretty => {}
+            // Focus Find is log_nsh's Bottom View: nothing here has it.
+            Command::FocusFind => {}
             Command::LoadDemo => {
                 self.load_demo(cx);
             }

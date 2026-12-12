@@ -4,9 +4,11 @@
 //! shows its name only. The group of the open tab sits on white; after its
 //! last tab one set of buttons acts on the open tab and fills the rest of the
 //! row: + (Focus Tabs and Bookmarks only: New Focus Tab, New Bookmarks),
-//! split, dock, and Copy and ⋯ where there are lines. × sits after the open
-//! tab's name when its group has two tabs or more; the Terminal and the
-//! Inspector have none. The Terminal group is there only on a Live Log Space
+//! split, dock, Copy, and ⋯ for Bookmarks (a Focus Tab's other actions are
+//! in its right-click menu). × sits after the open Bookmarks list's name when
+//! there are two or more, and on a hovered Focus Tab while there are two or
+//! more (with a funnel while its Find Filter narrows it); the Terminal and
+//! the Inspector have none. The Terminal group is there only on a Live Log Space
 //! that follows a Device (`terminal::has_terminal`): elsewhere its split
 //! half is not drawn and its own window says why, its place kept for when
 //! such a Log Space shows again.
@@ -819,9 +821,8 @@ fn actions(w: Ws, k: FpTab) -> View {
             _ => "Dock: float or open in a new window",
         }, format!("{id}-dock"), move |w, at| dock_menu(w, k, at)));
     match k {
-        FpTab::Focus => v
-            .child(btn(w, ic::COPY, "Copy the lines of this Focus Tab  ⇧⌘C", "fp-copy".into(), |w, _| crate::focus_pane::copy_lines(w)))
-            .child(btn(w, MORE_ICON, "More actions on these lines", "fp-more".into(), crate::focus_pane::more_menu)),
+        // Its other actions are in the tab's right-click menu.
+        FpTab::Focus => v.child(btn(w, ic::COPY, "Copy the lines of this Focus Tab  ⇧⌘C", "fp-copy".into(), |w, _| crate::focus_pane::copy_lines(w))),
         FpTab::Bookmarks => v.child(when(move || !w.bookmarks().is_empty(), move || {
             view()
                 .flex_row()
@@ -869,6 +870,38 @@ fn tab(label: Text, id: String, open: bool, in_group: bool, close: Option<(Strin
     t
 }
 
+/// Focus Tab `i` (number `number`) of a row of `count`: its name, a funnel
+/// while its Find Filter narrows it, and × on hover while there are two or
+/// more (no key closes a Focus Tab: ⌘W is the Log Space's tab).
+fn focus_tab(w: Ws, i: usize, number: u32, count: usize, open: bool, in_group: bool) -> View {
+    let hover = signal(false);
+    let funnel = when(move || crate::focus_pane::narrows(w, i), move || {
+        view().label("Find Filter is on").test_id(&format!("focus-tab-{number}-funnel")).child(icon(ic::FILTER, 10.0).text_color(rgb(pal::ACCENT)))
+    });
+    let mut t = tab(ui(crate::focus_pane::tab_name(number, count)), format!("focus-tab-{number}"), open, in_group, None)
+        .child(funnel)
+        .on_mouse_enter(move |_: &MouseEvent| hover.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| hover.set(false));
+    if count > 1 {
+        t = t.child(when(move || hover.get(), move || {
+            view()
+                .w(px(16.0))
+                .h(px(16.0))
+                .ml(px(-6.0))
+                .mr(px(-6.0))
+                .rounded(px(3.0))
+                .items_center()
+                .justify_center()
+                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .label("Close tab")
+                .test_id(&format!("focus-tab-{number}-close"))
+                .on_press(move || crate::focus_pane::close_tab(w, i))
+                .child(icon(ic::CLOSE, 9.0).text_color(rgb(pal::MUTED)))
+        }));
+    }
+    t
+}
+
 /// The tab row: the four groups (each there with a tab in the row), split by
 /// thin rules; the open group's buttons after its last tab; then a chip for
 /// each part away in a window of its own.
@@ -894,14 +927,11 @@ fn tab_row(w: Ws) -> View {
                 let mut group: Vec<View> = Vec::new();
                 match k {
                     FpTab::Focus => {
-                        let many = tabs.len() > 1;
                         // Split, floating or in a window, the whole group went there.
                         for (i, t) in tabs.iter().enumerate().filter(|_| tab_place) {
                             let is_open = in_group && i == active;
-                            let label = ui(crate::focus_pane::tab_name(t.number, tabs.len()));
-                            let close: Option<(String, Box<dyn Fn()>)> = (is_open && many).then(|| (format!("focus-tab-{}-close", t.number), Box::new(move || crate::focus_pane::close_tab(w, i)) as Box<dyn Fn()>));
                             group.push(
-                                tab(label, format!("focus-tab-{}", t.number), is_open, in_group, close)
+                                focus_tab(w, i, t.number, tabs.len(), is_open, in_group)
                                     .label("Focus Tab — the lines passing Filter and Search, looked through with its own Find")
                                     .on_press(move || crate::focus_pane::open_tab(w, i))
                                     .on_context_menu(move |e: &ContextMenuEvent| crate::focus_pane::tab_menu(w, i, e.page_position)),
@@ -991,12 +1021,9 @@ fn group_tabs(w: Ws, k: FpTab) -> View {
         if k == FpTab::Focus {
             let tabs = w.fp.tabs.get();
             let active = w.fp.active.get();
-            let many = tabs.len() > 1;
             for (i, t) in tabs.iter().enumerate() {
                 let open = i == active;
-                let label = ui(crate::focus_pane::tab_name(t.number, tabs.len()));
-                let close: Option<(String, Box<dyn Fn()>)> = (open && many).then(|| (format!("focus-tab-{}-close", t.number), Box::new(move || crate::focus_pane::close_tab(w, i)) as Box<dyn Fn()>));
-                v = v.child(tab(label, format!("focus-tab-{}", t.number), open, true, close).on_press(move || crate::focus_pane::switch_tab(w, i)));
+                v = v.child(focus_tab(w, i, t.number, tabs.len(), open, true).on_press(move || crate::focus_pane::switch_tab(w, i)));
             }
             v = v.child(btn(w, ic::PLUS, "New Focus Tab  ⌘⇧F", "new-focus-tab".into(), |w, _| crate::focus_pane::new_tab(w)).self_center());
         } else {

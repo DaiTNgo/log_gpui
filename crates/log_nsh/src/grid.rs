@@ -148,7 +148,11 @@ pub(crate) fn gutter(w: Ws, n: usize, marker: Option<u32>, g: GutterState) -> Vi
         .cursor_pointer()
         .label("Click, drag or Shift-click to select lines")
         .test_id(&format!("gutter-{}", n + 1))
-        .on_press(move |e: &PressEvent| w.gutter_press(n, e.modifiers.shift, e.modifiers.cmd || e.modifiers.ctrl))
+        .on_press(move |e: &PressEvent| {
+            // The keyboard is in the Main View: ⌘F goes to Search.
+            w.fp.keys_here.set(false);
+            w.gutter_press(n, e.modifiers.shift, e.modifiers.cmd || e.modifiers.ctrl)
+        })
         // A drag: the moves come to the gutter it started on; the rows passed are the distance over the row height.
         .on_touch(move |e: &TouchEvent| {
             let Some(p) = e.points.iter().find(|p| p.changed).or(e.points.first()) else { return };
@@ -379,7 +383,11 @@ pub fn grid(w: Ws) -> impl IntoElement {
         // A row under a Break (a rotated file, a connection back) is as tall as both.
         view()
             .min_h(px(row_h))
-            .on_press(move || selected.set(Some(at.index())))
+            .on_press(move || {
+                // The keyboard is in the Main View: ⌘F goes to Search.
+                w.fp.keys_here.set(false);
+                selected.set(Some(at.index()))
+            })
             .on_context_menu(move |e: &ContextMenuEvent| w.lines_menu(at.index(), e.page_position))
             .child(dynamic(move || {
             let n = at.index();

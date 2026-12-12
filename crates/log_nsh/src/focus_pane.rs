@@ -13,8 +13,14 @@
 //! The Find field at the top of the tab looks among the tab's lines like
 //! Search does (&& || " ", `.*` for a regex). Its hits are painted yellow in
 //! the pane only, ↑↓ go from one to the next, and the funnel (Find Filter)
-//! keeps only the lines with a hit. The pen (Search Highlight) paints what
-//! Search finds in the pane, or not.
+//! keeps only the lines with a hit (the tab's name then has a funnel). The
+//! bar always says a number: the lines listed, the find ↑↓ is on, or the
+//! lines the Find Filter kept. Whether Search's Matches are painted here is
+//! the Setting Search Highlight (Settings › Log view), not a switch of the bar.
+//! ⌘F with the keyboard in the Bottom View goes to the Find field.
+//!
+//! In a Live Log Space the tab keeps up with new lines while its last row
+//! shows, and stays put once scrolled up.
 //!
 //! The rows have the view's gutter: + on hover, a click or a drag selects,
 //! B bookmarks. A Bookmark made here gets the Search, the tab's Find (while
@@ -32,7 +38,6 @@ use crate::marks::{Bookmark, FpTab};
 use crate::search::{Compiled, hit_bg};
 use crate::state::*;
 use log_core::filter::FilterPass;
-use log_core::focus::FocusPaneNotice;
 use log_core::rows::Rows;
 use nsh_core::element::ElementRef;
 use nsh_core::element::desktop::{MenuItem, popup_menu_at};
@@ -57,12 +62,17 @@ pub struct FTab {
     pub find: String,
     pub find_regex: bool,
     pub find_filter: bool,
-    pub pen: bool,
 }
 
 impl FTab {
-    pub fn new(number: u32, pen: bool) -> Self {
-        FTab { number, find: String::new(), find_regex: false, find_filter: false, pen }
+    pub fn new(number: u32) -> Self {
+        FTab { number, find: String::new(), find_regex: false, find_filter: false }
+    }
+
+    /// The tab's Find Filter narrows it: on, with something to find. Its
+    /// name then has a funnel.
+    pub fn narrows(&self) -> bool {
+        self.find_filter && !self.find.trim().is_empty()
     }
 }
 
@@ -108,11 +118,15 @@ pub struct Fp {
     pub listed: Signal<Listed>,
     /// The lines shown: the listed ones, or only Find's hits while the Find Filter is on.
     pub shown: Signal<Arc<Vec<usize>>>,
-    /// The open tab's Find: the field, Regex, Find Filter, the pen (Search Highlight).
+    /// The open tab's Find: the field, Regex, Find Filter.
     pub find: Signal<String>,
     pub find_regex: Signal<bool>,
     pub find_filter: Signal<bool>,
-    pub pen: Signal<bool>,
+    /// The keyboard is in the Bottom View (a row or the Find field was the
+    /// last thing used): ⌘F goes to the Find field, not to Search.
+    pub keys_here: Signal<bool>,
+    /// The Find field has the keyboard: ⌘F selects what it holds.
+    pub find_focused: Signal<bool>,
     /// The Find field holds no valid Find (the hits of the last valid one stay).
     pub find_bad: Signal<bool>,
     pub hits: Signal<Hits>,
@@ -136,14 +150,15 @@ pub struct Fp {
 impl Fp {
     pub fn new() -> Self {
         Fp {
-            tabs: signal(vec![FTab::new(1, true)]),
+            tabs: signal(vec![FTab::new(1)]),
             active: signal(0),
             listed: signal(Listed::default()),
             shown: signal(Arc::new(Vec::new())),
             find: signal(String::new()),
             find_regex: signal(false),
             find_filter: signal(false),
-            pen: signal(true),
+            keys_here: signal(false),
+            find_focused: signal(false),
             find_bad: signal(false),
             hits: signal(Hits::default()),
             find_at: signal(None),
@@ -210,8 +225,6 @@ pub fn with_traces<R: Rows + ?Sized>(rows: &R, base: &[usize]) -> (Vec<usize>, V
 /// Find change; and registers the pane's commands. Called once.
 pub fn install(w: Ws) {
     let Ws { file, search, fh, fp, root, .. } = w;
-    fp.pen.set(w.set.prefs.with_untracked(|p| p.switch("searchHighlight")));
-    fp.tabs.update(|v| v[0].pen = fp.pen.get_untracked());
 
     // The lines: Search ∩ Filter, with the stack traces after their lines.
     effect(move || {
@@ -234,16 +247,12 @@ pub fn install(w: Ws) {
             _ => None,
         };
         if !searching && f_rows.is_none() {
-            let notice = FocusPaneNotice::Hint.title();
-            fp.listed.set(Listed { space: key, seq, notice: Some(notice), ..Listed::default() });
+            fp.listed.set(Listed { space: key, seq, notice: Some(NO_CONDITION.to_string()), ..Listed::default() });
             return;
         }
-        let expression = untracked(|| w.query.get());
         root.run(|| {
             spawn(async move {
                 let space = sp.space.clone();
-                let filtering = f_rows.is_some();
-                let none_pass = f_rows.as_ref().is_some_and(|r| r.is_empty());
                 let Ok((rows, cont)) = blocking(move || {
                     let base: Vec<usize> = match (&f_rows, searching) {
                         (Some(f), true) => s_rows.intersect(f).to_vec(),
@@ -259,7 +268,7 @@ pub fn install(w: Ws) {
                 if fp.seq.get_untracked() != seq {
                     return;
                 }
-                let notice = (rows.is_empty() && !search.pending.get_untracked()).then(|| FocusPaneNotice::for_empty_pane(searching.then_some(expression.as_str()), filtering, none_pass).title());
+                let notice = (rows.is_empty() && !search.pending.get_untracked()).then(|| NONE_PASSES.to_string());
                 fp.listed.set(Listed { space: key, seq, rows: Arc::new(rows), cont: Arc::new(cont), notice });
             });
         });
@@ -342,13 +351,64 @@ fn commands(w: Ws) {
         c("focus_pane.toggle", "Show / Hide", "", Some(K::ToggleFocusPane), Some(|w| w.focus_open.get()), crate::bottom::toggle),
         c("focus_pane.bookmarks", "Bookmarks", "mod+shift+b", None, None, |w| crate::bottom::open_on(w, FpTab::Bookmarks)),
         c("focus_pane.toggle_find_filter", "Find Filter", "", Some(K::ToggleFindFilter), Some(|w| w.fp.find_filter.get()), |w| w.fp.find_filter.set(!w.fp.find_filter.get())),
-        c("focus_pane.toggle_search_highlight", "Search Highlight", "", Some(K::ToggleSearchHighlight), Some(|w| w.fp.pen.get()), |w| w.fp.pen.set(!w.fp.pen.get())),
+        Command { group: "Focus Find", ..c("focus_pane.find", "Focus the Find Field", "", Some(K::FocusFind), None, focus_find) },
+        // ⌘F: the Find field while the keyboard is in the Bottom View, else Search.
+        Command { group: "Search", ..c("search.find", "Find in Log", "", Some(K::ToggleSearch), None, find_here) },
+        c("focus_pane.toggle_search_highlight", "Search Highlight", "", Some(K::ToggleSearchHighlight), Some(search_highlight), |w| {
+            crate::settings::set_value(w, "searchHighlight", (!search_highlight(w)).to_string())
+        }),
         c("focus_pane.copy_lines", "Copy All Lines", "", Some(K::CopyFocusLines), None, copy_lines),
         c("focus_pane.save_lines", "Export Lines…", "", Some(K::SaveFocusLines), None, export_lines),
         c("focus_pane.bookmark_all", "Bookmark All Lines", "", None, None, bookmark_all),
     ] {
         w.palette.add(cmd);
     }
+}
+
+/// The Setting Search Highlight: Search's Matches are painted in the Bottom View.
+pub fn search_highlight(w: Ws) -> bool {
+    w.set.prefs.with(|p| p.switch("searchHighlight"))
+}
+
+/// Selects the whole text `text` of input `f` (an input's own selection:
+/// `select_all` is for selectable views).
+fn select_text(f: ElementRef, text: &str) {
+    f.set_selection(0, text.encode_utf16().count() as u32);
+}
+
+/// Focus Find: Focus the Find Field. The keyboard goes to the open Focus
+/// Tab's Find field (the Bottom View shows on it first); already there, what
+/// it holds is selected.
+pub fn focus_find(w: Ws) {
+    let fp = w.fp;
+    fp.keys_here.set(true);
+    let f = fp.find_field;
+    if fp.find_focused.get_untracked() && crate::bottom::in_sight(w, FpTab::Focus) {
+        return select_text(f, &fp.find.get_untracked());
+    }
+    if !crate::bottom::in_sight(w, FpTab::Focus) {
+        crate::bottom::open_on(w, FpTab::Focus);
+    }
+    set_timeout(std::time::Duration::from_millis(30), move || {
+        f.focus();
+        select_text(f, &fp.find.get_untracked());
+    });
+}
+
+/// ⌘F where the keyboard is: in the Bottom View, the Focus Tab's Find field;
+/// elsewhere the Search field (what it holds selected).
+pub fn find_here(w: Ws) {
+    if w.fp.keys_here.get_untracked() && w.focus_open.get_untracked() && !w.search.focused.get_untracked() {
+        return focus_find(w);
+    }
+    let (f, q) = (w.search.field, w.query);
+    if w.search.focused.get_untracked() {
+        return select_text(f, &q.get_untracked());
+    }
+    set_timeout(std::time::Duration::from_millis(30), move || {
+        f.focus();
+        select_text(f, &q.get_untracked());
+    });
 }
 
 // ----- tabs ----------------------------------------------------------------
@@ -362,7 +422,6 @@ fn current(w: Ws) -> FTab {
         find: fp.find.get_untracked(),
         find_regex: fp.find_regex.get_untracked(),
         find_filter: fp.find_filter.get_untracked(),
-        pen: fp.pen.get_untracked(),
     }
 }
 
@@ -383,7 +442,7 @@ pub fn kept_tabs(w: Ws) -> (Vec<FTab>, usize) {
 pub fn put_tabs(w: Ws, mut tabs: Vec<FTab>, at: usize) {
     let fp = w.fp;
     if tabs.is_empty() {
-        tabs.push(FTab::new(1, w.set.prefs.with_untracked(|p| p.switch("searchHighlight"))));
+        tabs.push(FTab::new(1));
     }
     let at = at.min(tabs.len() - 1);
     let t = tabs[at].clone();
@@ -399,7 +458,6 @@ fn show_find(w: Ws, t: &FTab) {
     fp.find.set(t.find.clone());
     fp.find_regex.set(t.find_regex);
     fp.find_filter.set(t.find_filter);
-    fp.pen.set(t.pen);
     fp.find_at.set(None);
 }
 
@@ -432,7 +490,7 @@ pub fn switch_tab(w: Ws, i: usize) {
 /// empty Find and the Find Filter off (it lists what the others list); the
 /// keyboard goes to its Find field.
 pub fn new_tab(w: Ws) {
-    add_tab(w, |n| FTab::new(n, w.set.prefs.with_untracked(|p| p.switch("searchHighlight"))));
+    add_tab(w, FTab::new);
     let f = w.fp.find_field;
     set_timeout(std::time::Duration::from_millis(30), move || f.focus());
 }
@@ -458,6 +516,17 @@ fn add_tab(w: Ws, make: impl FnOnce(u32) -> FTab) {
         open_tab(w, i);
     } else {
         switch_tab(w, i);
+    }
+}
+
+/// Focus Tab `i`'s Find Filter narrows it now (the open one's Find is the
+/// pane's signals; tracked): its name has a funnel.
+pub fn narrows(w: Ws, i: usize) -> bool {
+    let fp = w.fp;
+    if fp.active.get() == i {
+        fp.find_filter.get() && fp.find.with(|f| !f.trim().is_empty())
+    } else {
+        fp.tabs.with(|v| v.get(i).is_some_and(FTab::narrows))
     }
 }
 
@@ -535,6 +604,10 @@ pub(crate) fn tab_menu(w: Ws, i: usize, at: Point<Points>) {
             } else {
                 bookmark_all(w);
             }
+        }),
+        MenuItem::new("Export lines…").on_select(move || {
+            open();
+            export_lines(w)
         }),
         MenuItem::separator(),
     ];
@@ -640,16 +713,45 @@ pub fn export_lines(w: Ws) {
     });
 }
 
-/// ⋯ of a Focus Tab: Export lines…, Open in new tab.
-pub(crate) fn more_menu(w: Ws, at: Point<Points>) {
-    let items = vec![
-        MenuItem::new("Export lines…").on_select(move || export_lines(w)),
-        MenuItem::new("Open in new tab").on_select(move || {
-            let rows = w.fp.shown.get_untracked();
-            w.open_lines_in_tab(&rows, "focus")
-        }),
-    ];
-    let _ = popup_menu_at(items, at);
+/// What the Find bar says, always a number: with no Find the lines listed
+/// ("1 204 lines", "1 line"); with a Find and the Find Filter off, the find
+/// ↑↓ is on among all of them ("3 of 41", or "41 finds" before ↑↓); with the
+/// Find Filter on, the lines it kept among those listed ("41 of 1 204 lines").
+pub fn count_text(finding: bool, find_filter: bool, at: Option<usize>, hits: usize, shown: usize, listed: usize) -> String {
+    let lines = |n: usize| if n == 1 { "1 line".to_string() } else { format!("{} lines", spaced(n)) };
+    match (finding, find_filter) {
+        (false, _) => lines(shown),
+        (true, true) => format!("{} of {}", spaced(shown), lines(listed)),
+        (true, false) => match at {
+            Some(i) => format!("{} of {}", spaced(i + 1), spaced(hits)),
+            None if hits == 1 => "1 find".to_string(),
+            None => format!("{} finds", spaced(hits)),
+        },
+    }
+}
+
+/// [`count_text`] of the open tab now (tracked).
+fn count_now(w: Ws) -> String {
+    let fp = w.fp;
+    let (finding, hits) = fp.hits.with(|h| (h.compiled.is_some(), h.rows.clone()));
+    let at = fp.find_at.get().or(w.selected.get()).and_then(|r| hits.binary_search(&r).ok());
+    count_text(finding, fp.find_filter.get(), at, hits.len(), fp.shown.with(|v| v.len()), fp.listed.with(|l| l.rows.len()))
+}
+
+/// The tab lists no line: Search and Filter set nothing.
+pub const NO_CONDITION: &str = "Search above or add a Filter to list lines here";
+/// The tab lists no line: no line passes Search and Filter.
+pub const NONE_PASSES: &str = "No line passes the Filter and Search";
+
+/// What an empty tab says: the listed lines' notice, or that the Find
+/// Filter kept none of them (`None` while it lists lines).
+fn empty_text(w: Ws) -> Option<String> {
+    let fp = w.fp;
+    if let Some(n) = fp.listed.with(|l| l.notice.clone()) {
+        return Some(n);
+    }
+    let listed = fp.listed.with(|l| l.rows.len());
+    (listed > 0 && fp.shown.with(|v| v.is_empty())).then(|| format!("Find matches none of the {} lines", spaced(listed)))
 }
 
 /// ↑↓: the next (or previous) Find hit after the line selected, wrapping
@@ -715,6 +817,7 @@ fn gutter_press(w: Ws, at: usize, n: usize, shift: bool, add: bool) {
     }
     fp.sel.set(lines.get_untracked());
     fp.from_pane.set(true);
+    fp.keys_here.set(true);
     w.selected.set(Some(n));
     w.list.scroll_to_index(n as u32, percentage(0.3), px(0.0), false);
 }
@@ -977,11 +1080,14 @@ pub(crate) fn focus_tab(w: Ws) -> View {
                             "ArrowUp" => find_step(w, false),
                             _ => {}
                         })
+                        .on_focus(move || {
+                            fp.find_focused.set(true);
+                            fp.keys_here.set(true);
+                        })
+                        .on_blur(move || fp.find_focused.set(false))
                         .element_ref(&fp.find_field)
                         .test_id("fp-find"),
                 )
-                .child(arrow("↑", "Previous find  ↑", "fp-find-prev", false))
-                .child(arrow("↓", "Next find  ↓", "fp-find-next", true))
                 .child(
                     view()
                         .w(px(24.0))
@@ -997,8 +1103,10 @@ pub(crate) fn focus_tab(w: Ws) -> View {
                         .child(mono(".*").text_size(px(11.5)).text_color(move || rgb(if fp.find_regex.get() { pal::ACCENT } else { pal::MUTED }))),
                 ),
         )
-        .child(icon_btn(ic::HIGHLIGHTS, "Search Highlight: paint what the Search above finds in this pane", "fp-pen", move || fp.pen.get(), move || fp.pen.set(!fp.pen.get())))
-        .child(icon_btn(ic::FILTER, "Show only lines with a find (Find Filter)", "fp-find-filter", move || fp.find_filter.get(), move || fp.find_filter.set(!fp.find_filter.get())));
+        .child(icon_btn(ic::FILTER, "Show only lines with a find (Find Filter)", "fp-find-filter", move || fp.find_filter.get(), move || fp.find_filter.set(!fp.find_filter.get())))
+        .child(mono(move || SharedString::from(count_now(w))).ml(px(6.0)).text_size(px(11.5)).text_color(rgb(pal::MUTED)).test_id("fp-count"))
+        .child(arrow("↑", "Previous find  ↑", "fp-find-prev", false))
+        .child(arrow("↓", "Next find  ↓", "fp-find-next", true));
 
     let hscroll = element_ref();
     let list = virtual_list(move || fp.shown.with(|v| v.len()), move |at| {
@@ -1009,7 +1117,7 @@ pub(crate) fn focus_tab(w: Ws) -> View {
             let cont = fp.listed.with(|l| l.cont.binary_search(&n).is_ok());
             let r = sp.space.parsed(n, 1).pop().unwrap_or_default();
             let raw = sp.space.raw(n).map(|(t, _)| t).unwrap_or_default();
-            let hl = if fp.pen.get() { search.found.with(|f| f.compiled.clone()) } else { None };
+            let hl = if search_highlight(w) { search.found.with(|f| f.compiled.clone()) } else { None };
             let find = fp.hits.with(|h| h.compiled.clone());
             let find_here = fp.find_at.get() == Some(n);
             let paint = fh.paints.with(|p| p.as_ref().and_then(|p| p.color(sp.key(), n)));
@@ -1017,6 +1125,7 @@ pub(crate) fn focus_tab(w: Ws) -> View {
             let v = row(w, i, n, &r, cont, &raw, &layout, hl.as_deref(), find.as_deref(), find_here, row_h, syntax)
                 .on_press(move || {
                     fp.from_pane.set(true);
+                    fp.keys_here.set(true);
                     w.show_line(n);
                 })
                 .on_context_menu(move |e: &ContextMenuEvent| {
@@ -1033,6 +1142,10 @@ pub(crate) fn focus_tab(w: Ws) -> View {
         }))
     })
     .estimated_item_size(px(row_h))
+    // New lines (Live): while its last row shows, the tab stays at its end
+    // (the newest line in sight); scrolled up, what shows stays where it is.
+    // Its own, whatever the Main View's Follow; the current line stays.
+    .follow_end(px(row_h))
     .size_full()
     .element_ref(&fp.list)
     .test_id("fp-list");
@@ -1068,14 +1181,29 @@ pub(crate) fn focus_tab(w: Ws) -> View {
                 )
                 .child(crate::grid::bar(hscroll, nsh_core::geometry::Axis::Horizontal, "fp-hbar", "Scroll the pane sideways")),
         )
-        .child(when(move || fp.listed.with(|l| l.notice.is_some()), move || {
-            view().absolute().top(px(70.0)).left(px(0.0)).right(px(0.0)).items_center().child(
-                text(move || SharedString::from(fp.listed.with(|l| l.notice.clone().unwrap_or_default())))
-                    .font_family(SANS)
-                    .text_size(px(12.5))
-                    .text_color(rgb(pal::FAINT))
-                    .test_id("fp-notice"),
-            )
+        .child(when(move || empty_text(w).is_some(), move || {
+            view()
+                .absolute()
+                .top(px(70.0))
+                .left(px(0.0))
+                .right(px(0.0))
+                .items_center()
+                .gap(px(8.0))
+                .child(text(move || SharedString::from(empty_text(w).unwrap_or_default())).font_family(SANS).text_size(px(12.5)).text_color(rgb(pal::FAINT)).test_id("fp-notice"))
+                // Only the Find Filter emptied the tab: turning it off lists them again.
+                .child(when(move || fp.listed.with(|l| l.notice.is_none()), move || {
+                    view()
+                        .px(px(10.0))
+                        .py(px(4.0))
+                        .rounded(px(5.0))
+                        .border(px(1.0))
+                        .border_color(rgb(pal::LINE))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(pal::HOVER)))
+                        .test_id("fp-find-filter-off")
+                        .on_press(move || fp.find_filter.set(false))
+                        .child(ui("Turn off Find Filter").text_size(px(12.0)).text_color(rgb(pal::FG2)))
+                }))
         }))
 }
 
@@ -1086,24 +1214,24 @@ mod tests {
     #[test]
     fn a_lone_tab_has_no_number_and_is_1_again() {
         let names = |v: &[FTab]| v.iter().map(|t| tab_name(t.number, v.len())).collect::<Vec<_>>();
-        let mut v = vec![FTab::new(1, true)];
+        let mut v = vec![FTab::new(1)];
         assert_eq!(names(&v), ["Focus Tab"]);
         // A second tab: both numbered.
-        v.push(FTab::new(next_number(&[1]), true));
+        v.push(FTab::new(next_number(&[1])));
         assert_eq!(names(&v), ["Focus Tab 1", "Focus Tab 2"]);
         // 1, 2, 3; 2 closed; a new one is 4 (no number is used again).
-        v.push(FTab::new(3, true));
+        v.push(FTab::new(3));
         v.remove(1);
         renumber_lone(&mut v);
         let n: Vec<u32> = v.iter().map(|t| t.number).collect();
-        v.push(FTab::new(next_number(&n), true));
+        v.push(FTab::new(next_number(&n)));
         assert_eq!(names(&v), ["Focus Tab 1", "Focus Tab 3", "Focus Tab 4"]);
         // 1 and 3; 1 closed: the one left has no number, and is 1 for the next.
-        let mut v = vec![FTab::new(1, true), FTab::new(3, true)];
+        let mut v = vec![FTab::new(1), FTab::new(3)];
         v.remove(0);
         renumber_lone(&mut v);
         assert_eq!(names(&v), ["Focus Tab"]);
-        v.push(FTab::new(next_number(&[v[0].number]), true));
+        v.push(FTab::new(next_number(&[v[0].number])));
         assert_eq!(names(&v), ["Focus Tab 1", "Focus Tab 2"]);
     }
 
@@ -1120,5 +1248,34 @@ mod tests {
         assert_eq!(window_title("", "user=42", true, "Payment"), "Payment · user=42");
         // Search changed: the title follows.
         assert_eq!(window_title("refused", "", false, "Payment"), "refused");
+    }
+
+    #[test]
+    fn the_find_bar_always_says_a_number() {
+        // No Find: the lines listed.
+        assert_eq!(count_text(false, false, None, 0, 1204, 1204), "1 204 lines");
+        assert_eq!(count_text(false, true, None, 0, 1, 1), "1 line");
+        assert_eq!(count_text(false, false, None, 0, 0, 0), "0 lines");
+        // Find, the Find Filter off: the find ↑↓ is on among all of them.
+        assert_eq!(count_text(true, false, Some(2), 41, 1204, 1204), "3 of 41");
+        assert_eq!(count_text(true, false, None, 41, 1204, 1204), "41 finds");
+        assert_eq!(count_text(true, false, None, 1, 1204, 1204), "1 find");
+        // Find, the Find Filter on: the lines kept among those listed.
+        assert_eq!(count_text(true, true, Some(2), 41, 41, 1204), "41 of 1 204 lines");
+        assert_eq!(count_text(true, true, None, 1, 1, 1), "1 of 1 line");
+    }
+
+    #[test]
+    fn the_funnel_marks_a_tab_its_find_filter_narrows() {
+        let mut t = FTab::new(1);
+        assert!(!t.narrows());
+        t.find_filter = true;
+        assert!(!t.narrows(), "the Find Filter on with no Find narrows nothing");
+        t.find = "  ".into();
+        assert!(!t.narrows());
+        t.find = "user=42".into();
+        assert!(t.narrows());
+        t.find_filter = false;
+        assert!(!t.narrows());
     }
 }
