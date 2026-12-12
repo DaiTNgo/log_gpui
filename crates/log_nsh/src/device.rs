@@ -515,6 +515,13 @@ pub trait Remote: Send + Sync {
     fn follow(&self, _d: &Device, _what: &Follow, _window: usize) -> Result<SourceHandle, String> {
         Err("This Device cannot follow files".into())
     }
+
+    /// Like [`Remote::follow`], a Remote File read from its Starting Time
+    /// (`start`; None: its last lines). A command has none.
+    fn follow_from(&self, d: &Device, what: &Follow, window: usize, start: Option<&str>) -> Result<SourceHandle, String> {
+        let _ = start;
+        self.follow(d, what, window)
+    }
 }
 
 /// A piece of what a command run with [`Remote::exec`] prints.
@@ -840,6 +847,10 @@ impl Remote for SshRemote {
     }
 
     fn follow(&self, d: &Device, what: &Follow, window: usize) -> Result<SourceHandle, String> {
+        self.follow_from(d, what, window, None)
+    }
+
+    fn follow_from(&self, d: &Device, what: &Follow, window: usize, start: Option<&str>) -> Result<SourceHandle, String> {
         let server_id = d.server_id.clone().ok_or("Not an SSH Device")?;
         let servers = Arc::new(Mutex::new(Store::load().servers));
         let hub = self.hub.clone();
@@ -851,7 +862,7 @@ impl Remote for SshRemote {
                 path: path.clone(),
                 name: format!("{}:{path}", d.name),
                 window,
-                start_time: None,
+                start_time: start.map(str::to_string),
                 glob_inodes: None,
                 resume: None,
             }
@@ -924,6 +935,8 @@ pub struct FakeRemote {
     follows: Mutex<Vec<FakeFollow>>,
     /// The Devices whose connection was ended ([`Remote::disconnect`]), in order.
     pub disconnected: Mutex<Vec<String>>,
+    /// Each file or command followed, with the Starting Time asked, oldest first.
+    pub starts: Mutex<Vec<(String, Option<String>)>>,
 }
 
 /// One file or command a [`FakeRemote`] follows: what it sends and what the app told it.
@@ -952,6 +965,11 @@ impl FakeRemote {
             }
             d = dir_of(&d[..d.len() - 1]);
         }
+    }
+
+    /// Deletes a file (its folders stay).
+    pub fn remove(&self, path: &str) {
+        self.files.lock().unwrap().remove(path);
     }
 
     /// The folder the Shell says it is in.
@@ -1205,6 +1223,16 @@ impl Remote for FakeRemote {
         });
         self.follows.lock().unwrap().push(FakeFollow { what: what.clone(), events, told });
         Ok(SourceHandle { events: event_rx, commands })
+    }
+
+    /// Notes the Starting Time asked, then follows as [`Remote::follow`] does
+    /// (the fake reads the last lines whatever the time).
+    fn follow_from(&self, d: &Device, what: &Follow, window: usize, start: Option<&str>) -> Result<SourceHandle, String> {
+        let on = match what {
+            Follow::File(p) | Follow::Command(p) => p.clone(),
+        };
+        self.starts.lock().unwrap().push((on, start.map(str::to_string)));
+        self.follow(d, what, window)
     }
 
     fn shell_cwd(&self, _d: &Device, _pid: u32) -> Option<String> {

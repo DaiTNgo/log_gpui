@@ -37,9 +37,10 @@
 
 ## 7. Live Log Space
 
-- [ ] 7.1 Đóng tab cuối: ngừng đọc, bỏ Remote Cache, trả Device khi không còn tab nào dùng (D8)
-- [ ] 7.2 Mở lại từ `SourceSpec`: kết nối lại, đọc từ Starting Time, Live Glob theo file khớp lúc đó, giữ trạng thái stopped; file Gone không được lưu
-- [ ] 7.3 Khởi động với tab đang xem là Live: tự kết nối, lỗi thì hiện Retry; test với sshd local theo `project-remote-live-log-testing` khi được yêu cầu
+- [x] 7.1 Đóng tab cuối: ngừng đọc, bỏ Remote Cache, trả Device khi không còn tab nào dùng (D8)
+- [x] 7.2 Mở lại từ `SourceSpec`: kết nối lại, đọc từ Starting Time, Live Glob theo file khớp lúc đó, giữ trạng thái stopped; file Gone không được lưu
+- [x] 7.3 Khởi động với tab đang xem là Live: tự kết nối, lỗi thì hiện Retry; test với sshd local theo `project-remote-live-log-testing` khi được yêu cầu
+  - Ghi chú: `live::reopen` chỉ cần `SpaceEntry` (không cần trạng thái Live trong bộ nhớ). Test (`tests/live.rs`) chạy trên `FakeRemote`; đường SSH thật (kết nối lại, `start_time` cho `RemoteFileSource`, Retry khi Device không tới được lúc khởi động) chưa test với sshd. Remote Cache của log_nsh là các dòng giữ trong bộ nhớ (`LiveSpace`), bỏ khi dừng; chưa có cache trên đĩa. File do Live Glob mang vào không được lưu thành `RemoteFile` riêng.
 
 ## 8. Chống trùng và Bookmark
 

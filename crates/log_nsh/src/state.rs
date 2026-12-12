@@ -494,7 +494,13 @@ impl Ws {
             return;
         }
         match e.kind {
-            SpaceKind::Live => crate::live::reopen(self, id),
+            SpaceKind::Live => {
+                crate::live::reopen(self, id);
+                // A File View shows its file again once the space reads (a Live Glob's files come later).
+                if let Some(i) = part.filter(|_| self.loaded_space_untracked(id).is_some()) {
+                    self.show_file(id, i);
+                }
+            }
             SpaceKind::Static => {
                 if e.sources.is_empty() {
                     self.say(format!("Could not open {}: none of its files is here", e.name));
@@ -631,16 +637,22 @@ impl Ws {
         }
     }
 
-    /// The Log Space `id` lets its lines go when no tab shows it.
+    /// The Log Space `id` lets its lines go when no tab shows it; a Live one
+    /// also stops reading and lets its Devices go (`live::stop`).
     fn let_go_unless_tabbed(self, id: u64) {
         if self.tabs.with_untracked(|v| v.iter().any(|t| t.space == id)) {
             return;
         }
+        let mut live = false;
         self.spaces.update(|v| {
             if let Some(e) = v.iter_mut().find(|e| e.id == id) {
                 e.loaded = None;
+                live = e.kind == SpaceKind::Live;
             }
         });
+        if live {
+            crate::live::stop(self, id);
+        }
     }
 
     /// Removes the Log Space `id`: out of the sidebar, its tabs closed. Its
