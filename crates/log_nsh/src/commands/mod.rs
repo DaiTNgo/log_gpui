@@ -146,7 +146,7 @@ pub fn toggle_pin(w: Ws, name: &str) {
     if let Some(d) = f.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(f, text);
+    let _ = log_core::fs_util::write_atomic(&f, text.as_bytes());
 }
 
 /// The pinned commands usable here, in the order pinned.
@@ -170,7 +170,7 @@ pub fn restore(w: Ws, files: Vec<(PathBuf, Option<String>)>) {
                 if let Some(d) = f.parent() {
                     let _ = std::fs::create_dir_all(d);
                 }
-                let _ = std::fs::write(&f, t);
+                let _ = log_core::fs_util::write_atomic(&f, t.as_bytes());
             }
             None => {
                 let _ = std::fs::remove_file(&f);
@@ -452,7 +452,7 @@ pub fn import(w: Ws, path: &Path) {
     let name = if set_taken(w, &base) { (2..).map(|i| format!("{base}-{i}")).find(|n| !set_taken(w, n)).expect("free") } else { base };
     let f = terminal::sets_dir().join(format!("{name}.toml"));
     let before = snapshot(&[&f]);
-    let written = std::fs::create_dir_all(terminal::sets_dir()).and_then(|_| std::fs::write(&f, &text)).map_err(|e| e.to_string()).and_then(|_| store::set_meta(&f, Some(&[root]), None));
+    let written = std::fs::create_dir_all(terminal::sets_dir()).and_then(|_| log_core::fs_util::write_atomic(&f, text.as_bytes())).map_err(|e| e.to_string()).and_then(|_| store::set_meta(&f, Some(&[root]), None));
     if let Err(e) = written {
         restore(w, before);
         return w.say(e);

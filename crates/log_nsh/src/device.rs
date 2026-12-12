@@ -277,7 +277,7 @@ impl Store {
         let _ = std::fs::create_dir_all(config_dir());
         self.servers.save_to(&servers_file()).map_err(|e| e.to_string())?;
         let text = serde_json::to_string_pretty(&self.extras).map_err(|e| e.to_string())?;
-        std::fs::write(extras_file(), text).map_err(|e| e.to_string())
+        log_core::fs_util::write_atomic(&extras_file(), text.as_bytes()).map_err(|e| e.to_string())
     }
 
     /// Every Device, sorted by name.

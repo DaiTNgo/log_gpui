@@ -255,7 +255,7 @@ pub fn remember(list: &mut Vec<Recent>, r: Recent) {
     list.truncate(RECENT_MAX);
     let text: String = list.iter().map(write_line).collect();
     let _ = std::fs::create_dir_all(config_dir());
-    let _ = std::fs::write(recent_file(), text);
+    let _ = log_core::fs_util::write_atomic(&recent_file(), text.as_bytes());
 }
 
 #[cfg(test)]

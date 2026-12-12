@@ -217,7 +217,7 @@ pub fn install(w: Ws) {
             return;
         }
         let _ = std::fs::create_dir_all(crate::picker::config_dir());
-        let _ = std::fs::write(file(), text);
+        let _ = log_core::fs_util::write_atomic(&file(), text.as_bytes());
     });
     use crate::palette_ui::Command;
     use log_core::keymap::Command as K;

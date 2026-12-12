@@ -166,7 +166,7 @@ impl Prefs {
     pub fn save(&self) {
         let text: String = self.changed.iter().map(|(k, v)| format!("{k}\t{v}\n")).collect();
         let _ = std::fs::create_dir_all(config_dir());
-        let _ = std::fs::write(prefs_file(), text);
+        let _ = log_core::fs_util::write_atomic(&prefs_file(), text.as_bytes());
     }
 
     pub fn is_changed(&self, key: &str) -> bool {

@@ -651,13 +651,13 @@ pub fn install(w: Ws) {
         let mut l = w.bottom.layout.get();
         l.open = w.marks.tab.get();
         let _ = std::fs::create_dir_all(crate::picker::config_dir());
-        let _ = std::fs::write(layout_file(), l.to_text());
+        let _ = log_core::fs_util::write_atomic(&layout_file(), l.to_text().as_bytes());
     });
     load_tabs(w);
     effect(move || {
         let text = tabs_now(w).to_text();
         let _ = std::fs::create_dir_all(crate::picker::config_dir());
-        let _ = std::fs::write(tabs_file(), text);
+        let _ = log_core::fs_util::write_atomic(&tabs_file(), text.as_bytes());
     });
     effect(move || fix_open(w));
     auto_show(w);
