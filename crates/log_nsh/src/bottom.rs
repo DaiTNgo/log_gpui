@@ -799,6 +799,8 @@ fn actions(w: Ws, k: FpTab) -> View {
         v = v.child(crate::inspector::where_text(w).flex_none().text_size(px(11.5)).text_color(rgb(pal::MUTED)));
         // The path takes the rest of the row and is cut short there, before the buttons.
         v = v.child(crate::inspector::path_text(w).ml(px(8.0)).flex_1().min_w(px(0.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT)).truncate());
+        // Pretty: how the JSON of a line shows, before the buttons of its place.
+        v = v.child(crate::inspector::pretty_switch(w));
     } else if k == FpTab::Terminal {
         v = v.child(terminal_note(w)).child(spacer());
     } else {

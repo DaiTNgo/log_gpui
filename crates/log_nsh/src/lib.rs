@@ -71,6 +71,7 @@ mod marks;
 mod more_cmds;
 mod log_format_ui;
 mod page;
+mod pretty;
 mod palette_ui;
 mod devices;
 mod picker_ui;

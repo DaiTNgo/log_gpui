@@ -51,6 +51,7 @@ pub enum Command {
     ClearFile,
     OpenInFull,
     ToggleInspector,
+    ToggleInspectorPretty,
     NewLogSpace,
     ToggleRawParsed,
     SaveScratch,
@@ -68,7 +69,7 @@ pub enum Command {
 
 impl Command {
     /// In the order the Command Palette and the Keymap settings list them.
-    pub const ALL: [Command; 50] = [
+    pub const ALL: [Command; 51] = [
         Command::ToggleSearch,
         Command::NextMatch,
         Command::PrevMatch,
@@ -106,6 +107,7 @@ impl Command {
         Command::ClearFile,
         Command::OpenInFull,
         Command::ToggleInspector,
+        Command::ToggleInspectorPretty,
         Command::NewLogSpace,
         Command::ToggleRawParsed,
         Command::SaveScratch,
@@ -178,6 +180,7 @@ impl Command {
             Command::ClearFile => ("live.clear_file", "Live: Clear File", &[]),
             Command::OpenInFull => ("live.open_in_full", "Live: Open in Full…", &[]),
             Command::ToggleInspector => ("inspector.toggle", "Inspector: Toggle Slide-out Inspector", &["cmd-i"]),
+            Command::ToggleInspectorPretty => ("inspector.toggle_pretty", "Inspector: Toggle Pretty", &[]),
             Command::NewLogSpace => ("log_space.new", "Log Space: New Log Space…", &["cmd-o"]),
             Command::ToggleRawParsed => ("view.raw_parsed", "View: Toggle Raw / Parsed", &["cmd-shift-r"]),
             Command::SaveScratch => ("log_space.save", "Log Space: Save Scratch Files", &["cmd-s"]),

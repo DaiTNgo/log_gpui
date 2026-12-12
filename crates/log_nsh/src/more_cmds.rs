@@ -1,6 +1,7 @@
 //! Commands of the Command Palette (⌘K) that other parts of the window
 //! bring: Quick Connect, the Devices' Add and Import, Search's Regex switch,
-//! Markers, Text Highlights, Bookmarks, and the Log Format of the file shown.
+//! Markers, Text Highlights, Bookmarks, the Log Format of the file shown, and
+//! the Inspector's Pretty switch.
 //! They join the registry at start ([`install`]), so their shortcuts are
 //! bound by it like the built-in ones.
 
@@ -26,6 +27,8 @@ pub fn commands() -> Vec<Command> {
         c("bookmark.add_lines", "Bookmark", "Add Lines", "b", true, None, |w| w.bookmark_lines(None)),
         c("bookmark.add_to_last", "Bookmark", "Add to Last Used", "shift+b", true, None, |w| w.add_to_last()),
         c("log_format.edit_this", "Log Format", "Edit for This File…", "", true, None, crate::log_format_ui::open_space_format),
+        // No Shortcut of its own: the Keymap can give it one.
+        Command { keymap: Some(log_core::keymap::Command::ToggleInspectorPretty), ..c("inspector.toggle_pretty", "Inspector", "Toggle Pretty", "", false, Some(crate::inspector::pretty_on), crate::inspector::toggle_pretty) },
     ]
 }
 

@@ -395,6 +395,7 @@ impl SettingsPort for AppModel {
             | Command::GoPrevBreak
             | Command::OpenInFull
             | Command::ToggleInspector
+            | Command::ToggleInspectorPretty
             | Command::LoadDemo
             | Command::NewLogSpace
             | Command::SaveScratch
