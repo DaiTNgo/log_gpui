@@ -190,8 +190,8 @@ fn terminal_commands_shell_and_shortcuts() {
     assert!(has(&app, "prod-2 · ! runs on prod-2 · / for commands"), "{:?}", texts(&app));
     // The prompt says where `!` runs.
     assert!(has(&app, "prod-2 ›"), "{:?}", texts(&app));
-    // No head and no grip as a tab, and no ×: the group's buttons split it or dock it.
-    assert!(!shows(&app, "id:term-grip") && !shows(&app, "id:term-close") && shows(&app, "id:term-split") && shows(&app, "id:term-dock"));
+    // No head and no grip as a tab, and no ×: the group's place icon moves it.
+    assert!(!shows(&app, "id:term-grip") && !shows(&app, "id:term-close") && shows(&app, "id:term-place") && !shows(&app, "id:term-split") && !shows(&app, "id:term-dock"));
 
     // `/` lists every command: built in, the project's, the user's.
     typed(&mut app, "/");
@@ -355,8 +355,10 @@ fn terminal_commands_shell_and_shortcuts() {
     app.type_text("id:pk-input", "stg-1:/var/log/web/web.log").unwrap();
     settle(&mut app, 250);
     app.press("id:pk-follow").unwrap();
-    until(&mut app, "stg-1", |a| has(a, "Live · stg-1") && shows(a, "id:bv-tab-term"));
-    app.press("id:bv-tab-term").unwrap();
+    // A new Log Space opens with its Bottom View hidden: ⌃` shows it on the Terminal.
+    until(&mut app, "stg-1", |a| has(a, "Live · stg-1"));
+    assert!(!shows(&app, "id:focus"), "hidden at first: {:?}", texts(&app));
+    app.press_key("ctrl+`").unwrap();
     until(&mut app, "stg-1's prompt", |a| has(a, "stg-1 ›"));
     app.press("id:tab-2").unwrap();
     until(&mut app, "prod-2's prompt", |a| has(a, "prod-2 ›"));
@@ -368,17 +370,26 @@ fn terminal_commands_shell_and_shortcuts() {
     fake.grow(API, &log_line(50, "back"));
     until(&mut app, "online", |a| has(a, "prod-2 ›"));
 
-    // The Terminal split to the right: gone on a Log Space without a Device, back on prod-2's.
-    app.press("id:term-split").unwrap();
-    settle(&mut app, 150);
-    assert!(shows(&app, "id:split-term"), "{:?}", texts(&app));
+    // The Terminal on the Right: gone on a Log Space without a Device, back on prod-2's.
+    app.press("id:term-place").unwrap();
+    settle(&mut app, 100);
+    assert_eq!(menu(&app), vec!["Left", "Right", "Open in new window"]);
+    app.choose_menu_item("Right").unwrap();
+    until(&mut app, "on the right", |a| shows(a, "id:split-term"));
     app.press("id:tab-1").unwrap();
     until(&mut app, "the static file", |a| has(a, "2 lines"));
+    // Its Bottom View is its own: hidden there until ⌘J; shown, no Terminal half.
+    assert!(!shows(&app, "id:focus"), "{:?}", texts(&app));
+    app.press_key("mod+j").unwrap();
+    settle(&mut app, 150);
     assert!(shows(&app, "id:focus") && !shows(&app, "id:split-term") && !shows(&app, "id:terminal"), "{:?}", texts(&app));
-    assert!(std::fs::read_to_string(cfg.join("bottom_view.tsv")).unwrap().contains("place.terminal\tsplit"), "its place is kept");
+    assert!(std::fs::read_to_string(cfg.join("bottom_view.tsv")).unwrap().contains("place.terminal\tright"), "its place is kept");
     app.press("id:tab-2").unwrap();
     until(&mut app, "split again", |a| shows(a, "id:split-term"));
-    app.press("id:term-unsplit").unwrap();
+    app.press("id:split-term >> id:term-place").unwrap();
+    settle(&mut app, 100);
+    assert_eq!(menu(&app), vec!["Left", "Right", "Open in new window", "Back to tab"]);
+    app.choose_menu_item("Back to tab").unwrap();
     settle(&mut app, 150);
     assert!(!shows(&app, "id:split-term"));
 

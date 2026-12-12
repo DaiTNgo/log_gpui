@@ -30,8 +30,9 @@
 //! The Terminal (⌃`, `terminal`) runs `/` commands and `!` shell commands
 //! on a Device, and says how many lines each caused. The Bottom View
 //! (`bottom`, ⌘J) has four groups of tabs: Focus Tabs, Bookmarks, the
-//! Terminal (on a Live Log Space) and the Inspector (⌘I); any part can be
-//! split to the right, float, or open in a window of its own.
+//! Terminal (on a Live Log Space) and the Inspector (⌘I); any part can sit
+//! on the Left or Right of it or open in a window of its own. It starts
+//! hidden on each opening of a Log Space.
 //!
 //! Go to time (⌃G) jumps to the first line at or after a clock or `-15m`, with
 //! Undo in the status bar. Search (`search`) paints its Matches in the view,
@@ -270,11 +271,7 @@ pub fn App() -> impl IntoElement {
                         None => untracked(|| view().flex_none().flex_row().child(right_dock::right_dock(w))),
                     })),
             )
-            // Parts of the Bottom View floating, its drop places while a ⋮⋮ is held, and the parts in windows of their own.
-            .child(bottom::floating(w, marks::FpTab::Focus))
-            .child(bottom::floating(w, marks::FpTab::Bookmarks))
-            .child(bottom::floating(w, marks::FpTab::Terminal))
-            .child(bottom::floating(w, marks::FpTab::Inspector))
+            // The Bottom View's drop places while a ⋮⋮ is held, and the parts in windows of their own.
             .child(bottom::drop_hint(w))
             .child(bottom::windows(w))
             .child(picker_ui::picker_overlay(w))

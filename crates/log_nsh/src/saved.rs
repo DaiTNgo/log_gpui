@@ -132,6 +132,13 @@ pub struct ViewState {
     pub focus_tabs: Vec<FTab>,
     #[serde(skip)]
     pub focus_active: usize,
+    /// Whether its Bottom View shows, and whether it showed by itself or
+    /// was shown or hidden by hand already (spec `bottom-view-layout`): for
+    /// the session only, so each opening starts hidden.
+    #[serde(skip)]
+    pub bottom_shown: bool,
+    #[serde(skip)]
+    pub bottom_auto_done: bool,
     /// log_nsh shows the Parsed View only: kept for the saved file.
     pub mode: ViewMode,
     /// Its columns, one switch for the Main View and the Bottom View.
@@ -155,6 +162,8 @@ impl Default for ViewState {
             // None kept: one tab with no Find when shown (`focus_pane::put_tabs`).
             focus_tabs: Vec::new(),
             focus_active: 0,
+            bottom_shown: false,
+            bottom_auto_done: false,
             mode: ViewMode::Parsed,
             cols: Cols::starting(true),
             det_cols: Vec::new(),
@@ -185,13 +194,16 @@ impl ViewState {
         }
     }
 
-    /// Lets go of what lives for the session only: Search, its Regex and the
-    /// Focus Tabs (shown again: no Search, one Focus Tab with no Find).
+    /// Lets go of what lives for the session only: Search, its Regex, the
+    /// Focus Tabs and whether the Bottom View shows (shown again: no Search,
+    /// one Focus Tab with no Find, the Bottom View hidden).
     pub fn forget_session(&mut self) {
         self.query.clear();
         self.regex = false;
         self.focus_tabs.clear();
         self.focus_active = 0;
+        self.bottom_shown = false;
+        self.bottom_auto_done = false;
     }
 
     /// A new Log Space's columns.
@@ -212,6 +224,8 @@ impl ViewState {
             rules: w.fh.rules.get_untracked(),
             focus_tabs,
             focus_active,
+            bottom_shown: w.focus_open.get_untracked(),
+            bottom_auto_done: w.bottom.auto_done.get_untracked(),
             mode: ViewMode::Parsed,
             cols: w.cols.get_untracked(),
             det_cols: w.det_cols.get_untracked(),
@@ -221,26 +235,30 @@ impl ViewState {
 
     /// Shows this view: sets the window's signals from it.
     pub fn apply(&self, w: Ws) {
-        let fh = w.fh;
-        fh.filter.set(self.filter.clone());
-        fh.shown.set(self.filter_columns.clone());
-        fh.open.set(Vec::new());
-        fh.find.set(Vec::new());
-        fh.adding.set(false);
-        fh.put_rules(self.rules.clone());
-        w.time_from.set(self.time_from.clone());
-        w.time_to.set(self.time_to.clone());
-        // SOURCE never switched in this view's Columns follows Settings' Source Column.
-        let mut cols = self.cols.clone();
-        if !cols.source_own {
-            cols.source = Self::starting_cols(w).source;
-        }
-        w.cols.set(cols);
-        w.det_cols.set(self.det_cols.clone());
-        crate::focus_pane::put_tabs(w, self.focus_tabs.clone(), self.focus_active);
-        // The view bar's Search is the Log Space's.
-        w.query.set(self.query.clone());
-        w.regex.set(self.regex);
+        // Its Search and Filter put back are not the user's first ones (the
+        // Bottom View does not show by itself for them).
+        crate::bottom::restore(w, self.bottom_shown, self.bottom_auto_done, || {
+            let fh = w.fh;
+            fh.filter.set(self.filter.clone());
+            fh.shown.set(self.filter_columns.clone());
+            fh.open.set(Vec::new());
+            fh.find.set(Vec::new());
+            fh.adding.set(false);
+            fh.put_rules(self.rules.clone());
+            w.time_from.set(self.time_from.clone());
+            w.time_to.set(self.time_to.clone());
+            // SOURCE never switched in this view's Columns follows Settings' Source Column.
+            let mut cols = self.cols.clone();
+            if !cols.source_own {
+                cols.source = Self::starting_cols(w).source;
+            }
+            w.cols.set(cols);
+            w.det_cols.set(self.det_cols.clone());
+            crate::focus_pane::put_tabs(w, self.focus_tabs.clone(), self.focus_active);
+            // The view bar's Search is the Log Space's.
+            w.query.set(self.query.clone());
+            w.regex.set(self.regex);
+        });
     }
 }
 

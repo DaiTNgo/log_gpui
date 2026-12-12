@@ -109,8 +109,10 @@ fn selection_delta_and_the_time_band() {
     assert_eq!(app.screen().in_selectable_view("id:time-band"), Ok(false));
     assert_eq!(app.screen().in_selectable_view("id:inspector-text"), Ok(true));
 
-    // Split to the right, the Inspector keeps its band (every place shows the same body).
-    app.press("id:insp-split").unwrap();
+    // On the Right, the Inspector keeps its band (every place shows the same body).
+    app.press("id:insp-place").unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Right").unwrap();
     settle(&mut app, 200);
     assert!(shows(&app, "split-insp") && says(&app, "time-module", "+2.4 s"), "{:?}", texts(&app));
 

@@ -413,7 +413,7 @@ pub fn open_tab(w: Ws, i: usize) {
 /// Keeps the open tab, then makes tab `i` the open one: its Find goes into
 /// the pane; Search and its Matches stay, so the listed lines are not worked
 /// out again (only the shown ones, by the tab's Find Filter). Where the group sits does not change (a tab pressed
-/// in the split part, a floating part or its window).
+/// in the part on a side or its window).
 pub fn switch_tab(w: Ws, i: usize) {
     let fp = w.fp;
     let now = current(w);
@@ -454,10 +454,15 @@ fn add_tab(w: Ws, make: impl FnOnce(u32) -> FTab) {
     let number = fp.tabs.with_untracked(|v| next_number(&v.iter().map(|t| t.number).collect::<Vec<_>>()));
     fp.tabs.update(|v| v.push(make(number)));
     let i = fp.tabs.with_untracked(|v| v.len() - 1);
-    if crate::bottom::place(w, FpTab::Focus) == crate::bottom::Place::Tab {
+    let place = crate::bottom::place(w, FpTab::Focus);
+    if place == crate::bottom::Place::Tab {
         open_tab(w, i);
     } else {
         switch_tab(w, i);
+        // On a side, the Bottom View shows it.
+        if place.is_side() {
+            w.focus_open.set(true);
+        }
     }
 }
 
@@ -538,7 +543,7 @@ pub(crate) fn tab_menu(w: Ws, i: usize, at: Point<Points>) {
         }),
         MenuItem::separator(),
     ];
-    // Split right, Float, Open in new window: this tab becomes the Focus part there.
+    // Left, Right, Open in new window: this tab becomes the Focus part there.
     let mut items = items;
     items.extend(crate::bottom::place_items(w, FpTab::Focus, move || {
         if w.fp.active.get_untracked() != i {
