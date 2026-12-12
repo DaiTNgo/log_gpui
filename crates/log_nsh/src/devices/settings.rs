@@ -273,7 +273,15 @@ fn body(w: Ws, name: &str, d: Device) -> View {
 
     // Where it came from.
     if let Some(alias) = &d.imported {
-        v = v.child(section("Source", "The app does not read the config while connecting. Edits here are kept.")).child(ui(format!("Imported from ~/.ssh/config · Host {alias}")).text_color(rgb(pal::FG2)));
+        let nr = n.clone();
+        v = v.child(section("Source", "The app does not read the config while connecting. Edits here are kept.")).child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(10.0))
+                .child(ui(format!("Imported from ~/.ssh/config · Host {alias}")).text_color(rgb(pal::FG2)))
+                .child(super::tab::button("Refresh from config", "set-refresh-config", false, move || refresh(w, &nr))),
+        );
     }
 
     // Remove (asks first).
@@ -294,6 +302,22 @@ fn body(w: Ws, name: &str, d: Device) -> View {
         }
     }));
     v
+}
+
+/// Refresh from config: the Device takes what its Host says now; the form shows it.
+fn refresh(w: Ws, name: &str) {
+    let mut store = Store::load();
+    match store.refresh_from_config(name) {
+        Ok(ch) if ch.is_empty() => w.say(format!("{name} is the same as ~/.ssh/config")),
+        Ok(ch) => {
+            w.dev.reload();
+            w.dev.drafts.update(|m| {
+                m.remove(name);
+            });
+            w.say(format!("Refreshed {name} from ~/.ssh/config: {}", ch.join(", ")));
+        }
+        Err(e) => w.say(e),
+    }
 }
 
 fn save(w: Ws, name: &str) {

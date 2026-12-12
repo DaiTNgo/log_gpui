@@ -67,12 +67,21 @@ pub struct Transfer {
     pub error: Option<String>,
     /// Where a download was saved.
     pub saved: Option<PathBuf>,
+    /// When it started (ms since the epoch): its speed.
+    pub started_ms: u64,
 }
+
 
 impl Transfer {
     pub fn running(&self) -> bool {
         !self.finished
     }
+    /// Bytes a second so far, once it has run a moment.
+    pub fn speed(&self, now_ms: u64) -> Option<u64> {
+        let ms = now_ms.saturating_sub(self.started_ms);
+        (ms >= 500 && self.done > 0).then(|| self.done * 1000 / ms)
+    }
+
     pub fn pct(&self) -> u64 {
         if self.finished && self.error.is_none() {
             100
@@ -125,6 +134,8 @@ pub struct Rt {
     pub transfers: Vec<Transfer>,
     /// What Follow or Open a copy did.
     pub done: String,
+    /// The first Log Space id that Follow or Open a copy could make: "Open Log Space" shows it.
+    pub done_from: u64,
     /// The Shell's right-click menu.
     pub shell_menu: bool,
     /// The Shell ended (exit): New Shell starts another.
@@ -434,7 +445,7 @@ fn retry_later(w: Ws, name: &str) {
     });
 }
 
-fn now_ms() -> u64 {
+pub fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
@@ -511,7 +522,7 @@ fn transfer(w: Ws, name: &str, up: bool, local: PathBuf, remote_path: String, th
     } else {
         format!("{name}:{remote_path} → {}", local.parent().map(|p| p.display().to_string()).unwrap_or_default())
     };
-    w.dev.update(name, |rt| rt.transfers.insert(0, Transfer { id, up, what, done: 0, total: 0, finished: false, error: None, saved: None }));
+    w.dev.update(name, |rt| rt.transfers.insert(0, Transfer { id, up, what, done: 0, total: 0, finished: false, error: None, saved: None, started_ms: now_ms() }));
     let (ptx, mut prx) = mpsc::unbounded_channel::<(u64, u64)>();
     let name = name.to_string();
     w.root.run(|| {
@@ -585,6 +596,8 @@ pub fn open_files(w: Ws, name: &str, files: Vec<String>, follow: bool) {
         return;
     }
     // Follow: the files are read live, in a new Live Log Space.
+    let from = w.next_id.get_untracked();
+    w.dev.update(name, |rt| rt.done_from = from);
     if follow {
         let what: Vec<String> = files.iter().map(|f| base(f)).collect();
         w.dev.update(name, |rt| {

@@ -394,6 +394,28 @@ impl Store {
         Ok(report.created)
     }
 
+    /// Refresh from config: the imported Device `name` takes what its `Host`
+    /// in ~/.ssh/config says now (address, port, user, sign-in, Jump Server).
+    /// The changes, as "address a → b"; empty when it is the same.
+    pub fn refresh_from_config(&mut self, name: &str) -> Result<Vec<String>, String> {
+        let env = Env::current();
+        let Some(parsed) = ssh_config::read_config(&RealFs, &env) else { return Err("No ~/.ssh/config".to_string()) };
+        let all = ssh_config::candidates(&parsed, &RealFs, &env, &self.servers);
+        let Some(i) = self.servers.servers.iter().position(|s| s.name == name) else { return Err(format!("No Device called {name}")) };
+        let Some(Origin::SshConfig { alias }) = self.servers.servers[i].origin.clone() else { return Err(format!("{name} was not imported from ~/.ssh/config")) };
+        let Some(c) = all.iter().find(|c| c.alias == alias) else { return Err(format!("Host {alias} is no longer in ~/.ssh/config; {name} is kept")) };
+        let changes = ssh_config::changes_for(&self.servers.servers[i], c, &self.servers);
+        if changes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let fields: Vec<&str> = changes.iter().map(|f| f.field).collect();
+        let mut server = self.servers.servers[i].clone();
+        ssh_config::apply_changes(&mut server, c, &fields, &self.servers);
+        self.servers.servers[i] = server;
+        self.save()?;
+        Ok(changes.iter().map(|f| f.describe()).collect())
+    }
+
     /// A Device from a Quick Connect string (`ops@10.0.9.14[:port][:/path]`): its name.
     pub fn quick_connect(&mut self, typed: &str) -> Result<(String, Option<String>), String> {
         let typed = typed.trim();
