@@ -518,7 +518,7 @@ pub fn save_line(w: Ws, line: &str, name: &str) {
 
 /// The Command Palette's commands for the Commands dock.
 pub fn install(w: Ws) {
-    let add = |id, title, run: fn(Ws)| w.palette.add(Command { id, group: "Commands", title, key: "", keymap: None, log_only: false, on: None, run });
+    let add = |id: &'static str, title: &'static str, run: fn(Ws)| w.palette.add(Command::new(id, "Commands", title, run));
     add("commands.new", "New Command", new_command);
     add("commands.add_set", "Add Set…", |w| {
         show_dock(w);

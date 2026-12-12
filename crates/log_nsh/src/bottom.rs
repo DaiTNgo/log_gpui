@@ -661,14 +661,14 @@ pub fn install(w: Ws) {
     });
     effect(move || fix_open(w));
     auto_show(w);
-    for c in COMMANDS {
-        w.palette.add(Command { id: c.0, group: "Bottom View", title: c.1, key: "", keymap: None, log_only: true, on: None, run: run_command });
+    for (id, title, k, to) in COMMANDS {
+        w.palette.add(Command { log_only: true, ..Command::new(id, "Bottom View", title, move |w| move_command(w, k, to)) });
     }
     // ⌘I and ⌃` hide what they show (the same ids as the commands they replace).
-    w.palette.add(Command { id: "inspector.toggle", group: "Inspector", title: "Show / Hide", key: "", keymap: Some(log_core::keymap::Command::ToggleInspector), log_only: true, on: Some(|w| in_sight(w, FpTab::Inspector)), run: |w| toggle_part(w, FpTab::Inspector) });
-    w.palette.add(Command { id: "terminal.toggle", group: "Terminal", title: "Show / Hide", key: "ctrl+`", keymap: None, log_only: true, on: Some(|w| in_sight(w, FpTab::Terminal)), run: |w| toggle_part(w, FpTab::Terminal) });
-    w.palette.add(Command { id: "bottom_view.reset", group: "Bottom View", title: "Reset Panel Layout", key: "", keymap: None, log_only: true, on: None, run: reset });
-    w.palette.add(Command { id: "bottom_view.new_bookmarks", group: "Bottom View", title: "New Bookmarks", key: "", keymap: None, log_only: true, on: None, run: new_list });
+    w.palette.add(Command { keymap: Some(log_core::keymap::Command::ToggleInspector), log_only: true, on: Some(|w| in_sight(w, FpTab::Inspector)), ..Command::new("inspector.toggle", "Inspector", "Show / Hide", |w| toggle_part(w, FpTab::Inspector)) });
+    w.palette.add(Command { key: "ctrl+`".into(), log_only: true, on: Some(|w| in_sight(w, FpTab::Terminal)), ..Command::new("terminal.toggle", "Terminal", "Show / Hide", |w| toggle_part(w, FpTab::Terminal)) });
+    w.palette.add(Command { log_only: true, ..Command::new("bottom_view.reset", "Bottom View", "Reset Panel Layout", reset) });
+    w.palette.add(Command { log_only: true, ..Command::new("bottom_view.new_bookmarks", "Bottom View", "New Bookmarks", new_list) });
 }
 
 /// (id, title, part, place) of each "Move … to …" command. Right keeps the
@@ -684,15 +684,12 @@ const COMMANDS: [(&str, &str, FpTab, Place); 8] = [
     ("bottom_view.terminal_window", "Move Terminal to a New Window", FpTab::Terminal, Place::Window),
 ];
 
-fn run_command(w: Ws) {
-    let id = crate::palette_ui::running();
-    if let Some(c) = COMMANDS.iter().find(|c| c.0 == id) {
-        if !present(w, c.2) {
-            w.say(crate::terminal::NO_DEVICE.to_string());
-            return;
-        }
-        move_to(w, c.2, c.3);
+fn move_command(w: Ws, k: FpTab, to: Place) {
+    if !present(w, k) {
+        w.say(crate::terminal::NO_DEVICE.to_string());
+        return;
     }
+    move_to(w, k, to);
 }
 
 /// The places menu of part `k` (its place icon, a right click on its tab):

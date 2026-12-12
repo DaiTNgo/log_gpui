@@ -67,7 +67,7 @@
 
 use crate::device::{self, Device, ExecOut};
 use crate::kit::*;
-use crate::palette_ui::{self, Command, key_label};
+use crate::palette_ui::{Command, key_label};
 use crate::picker::config_dir;
 use crate::state::{SharedSpace, Ws};
 use nsh_core::element::desktop::{MenuItem, popup_menu_at};
@@ -75,10 +75,8 @@ use nsh_core::element::input;
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use serde::Deserialize;
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 /// How long after a command ends its lines are counted (a Live space's
@@ -599,39 +597,17 @@ pub fn reload_now(w: Ws) {
 
 // ----- shortcuts, through the Command Palette's registry -------------------------
 
-static NAMES: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
-
-/// A `&'static str` for `s`, made once per text (the registry's ids are static).
-fn intern(s: String) -> &'static str {
-    let mut g = NAMES.lock().unwrap();
-    let set = g.get_or_insert_with(HashSet::new);
-    if let Some(&k) = set.get(s.as_str()) {
-        return k;
-    }
-    let k: &'static str = Box::leak(s.into_boxed_str());
-    set.insert(k);
-    k
-}
-
 const PREFIX: &str = "terminal./";
 
 /// Puts every Terminal Command into the palette's registry (with its shortcut),
 /// and takes out those no longer in a file.
 fn register(w: Ws) {
     let cmds = all(w);
-    let ids: Vec<&'static str> = cmds.iter().map(|c| intern(format!("{PREFIX}{}", c.name))).collect();
-    w.palette.commands.update(|v| v.retain(|c| !c.id.starts_with(PREFIX) || ids.contains(&c.id)));
+    let ids: Vec<String> = cmds.iter().map(|c| format!("{PREFIX}{}", c.name)).collect();
+    w.palette.commands.update(|v| v.retain(|c| !c.id.starts_with(PREFIX) || ids.iter().any(|id| *id == *c.id)));
     for (c, id) in cmds.into_iter().zip(ids) {
-        w.palette.add(Command {
-            id,
-            group: "Terminal",
-            title: intern(format!("/{}", c.name)),
-            key: intern(c.key.clone()),
-            keymap: None,
-            log_only: true,
-            on: None,
-            run: run_bound,
-        });
+        let name = c.name.clone();
+        w.palette.add(Command { key: c.key.into(), log_only: true, ..Command::new(id, "Terminal", format!("/{}", c.name), move |w| run_bound(w, &name)) });
     }
 }
 
@@ -639,8 +615,7 @@ fn register(w: Ws) {
 /// args runs at once; one that takes args opens the Terminal with its name
 /// typed. Where no Terminal is, it runs in its Commands tab, as a double
 /// click in the Commands dock does.
-fn run_bound(w: Ws) {
-    let Some(name) = palette_ui::running().strip_prefix(PREFIX) else { return };
+fn run_bound(w: Ws, name: &str) {
     let Some(c) = all(w).into_iter().find(|c| c.name == name) else { return };
     if !has_terminal(w) {
         return crate::commands::run_in_tab(w, &c);

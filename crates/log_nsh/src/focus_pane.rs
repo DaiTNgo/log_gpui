@@ -345,15 +345,15 @@ pub fn install(w: Ws) {
 fn commands(w: Ws) {
     use crate::palette_ui::Command;
     use log_core::keymap::Command as K;
-    let c = |id, title, key, keymap: Option<K>, on: Option<fn(Ws) -> bool>, run: fn(Ws)| Command { id, group: "Bottom View", title, key, keymap, log_only: true, on, run };
+    let c = |id: &'static str, title: &'static str, key: &'static str, keymap: Option<K>, on: Option<fn(Ws) -> bool>, run: fn(Ws)| Command { key: key.into(), keymap, log_only: true, on, ..Command::new(id, "Bottom View", title, run) };
     for cmd in [
         c("focus_pane.new_tab", "New Focus Tab", "mod+shift+f", None, None, new_tab),
         c("focus_pane.toggle", "Show / Hide", "", Some(K::ToggleFocusPane), Some(|w| w.focus_open.get()), crate::bottom::toggle),
         c("focus_pane.bookmarks", "Bookmarks", "mod+shift+b", None, None, |w| crate::bottom::open_on(w, FpTab::Bookmarks)),
         c("focus_pane.toggle_find_filter", "Find Filter", "", Some(K::ToggleFindFilter), Some(|w| w.fp.find_filter.get()), |w| w.fp.find_filter.set(!w.fp.find_filter.get())),
-        Command { group: "Focus Find", ..c("focus_pane.find", "Focus the Find Field", "", Some(K::FocusFind), None, focus_find) },
+        Command { group: "Focus Find".into(), ..c("focus_pane.find", "Focus the Find Field", "", Some(K::FocusFind), None, focus_find) },
         // ⌘F: the Find field while the keyboard is in the Bottom View, else Search.
-        Command { group: "Search", ..c("search.find", "Find in Log", "", Some(K::ToggleSearch), None, find_here) },
+        Command { group: "Search".into(), ..c("search.find", "Find in Log", "", Some(K::ToggleSearch), None, find_here) },
         c("focus_pane.toggle_search_highlight", "Search Highlight", "", Some(K::ToggleSearchHighlight), Some(search_highlight), |w| {
             crate::settings::set_value(w, "searchHighlight", (!search_highlight(w)).to_string())
         }),
