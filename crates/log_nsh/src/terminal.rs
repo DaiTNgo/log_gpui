@@ -23,7 +23,9 @@
 //!
 //! The project's commands are in `.logviewer/commands.toml`, in the folder of
 //! the shown Log Space's first file or the nearest folder above it that has
-//! one; the user's own are in `commands.toml` of the app's config folder.
+//! one; the user's own are in `commands.toml` of the app's config folder. A
+//! Live Log Space's files are on its Device, so it looks from the first Log
+//! Space open from this Mac instead, else from the folder the app started in.
 //! Both are read again when they change. The format:
 //!
 //! ```toml
@@ -366,10 +368,21 @@ pub fn all(w: Ws) -> Vec<TermCmd> {
     v
 }
 
-/// The project's `commands.toml` for the shown Log Space.
+/// The project's `commands.toml` for the shown Log Space: the one of its first
+/// file's folder. A Live Log Space's files are on its Device, so it takes the
+/// project of the first Log Space open from this Mac, else of the folder the
+/// app was started in.
 fn project_of(w: Ws) -> Option<PathBuf> {
-    let dir = w.file.with(|f| f.as_ref().and_then(|f| f.space.files.first().and_then(|sf| sf.path.parent().map(Path::to_path_buf))))?;
-    project_file(&dir)
+    fn local_dir(s: &SharedSpace) -> Option<PathBuf> {
+        let d = s.space.files.first()?.path.parent()?.to_path_buf();
+        (d.is_absolute() && d.is_dir()).then_some(d)
+    }
+    let shown = w.file.with(|f| f.as_ref().map(|f| (f.id, local_dir(f))));
+    if let Some((_, Some(d))) = &shown {
+        return project_file(d);
+    }
+    let other = w.spaces.with(|v| v.iter().filter(|s| shown.as_ref().map(|x| x.0) != Some(s.id)).find_map(local_dir));
+    project_file(&other.or_else(|| std::env::current_dir().ok())?)
 }
 
 /// Reads the files again when they changed (or the shown space's project did);

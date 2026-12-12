@@ -103,16 +103,17 @@ fn seed(cfg: &Path) {
 fn terminal_commands_shell_and_shortcuts() {
     let root = std::env::temp_dir().join(format!("log_nsh_terminal_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let log = root.join("api.log");
+    let proj = root.join("shop");
+    std::fs::create_dir_all(proj.join("logs")).unwrap();
+    std::fs::create_dir_all(proj.join(".logviewer")).unwrap();
+    std::fs::write(proj.join(".logviewer/commands.toml"), PROJECT).unwrap();
+    let log = proj.join("logs/api.log");
     std::fs::write(&log, LOG).unwrap();
     let cfg = root.join("cfg");
     // SAFETY: set before the engine starts, in this test binary's only test.
     unsafe { std::env::set_var("LOG_NSH_CONFIG_DIR", &cfg) };
     seed(&cfg);
-    // A Live Log Space's files are on the Device, so no project folder is found
-    // next to them: the commands (and `launch`) come from the user's file.
-    std::fs::write(cfg.join("commands.toml"), format!("{PROJECT}\n{MINE}")).unwrap();
+    std::fs::write(cfg.join("commands.toml"), MINE).unwrap();
     let fake = FakeRemote::new();
     fake.put("/var/log/api/api.log", LOG);
     device::set_remote(fake.clone() as Arc<dyn device::Remote>);
@@ -155,7 +156,9 @@ fn terminal_commands_shell_and_shortcuts() {
     for c in ["launch", "bookmark", "clear", "help", "checkout", "smoke", "login"] {
         assert!(shows(&app, &format!("id:term-cmd-{c}")), "/{c} listed: {:?}", texts(&app));
     }
-    assert!(has(&app, "Yours · commands.toml"), "{:?}", texts(&app));
+    // The Live Log Space's files are on prod-2: the project is the one of the
+    // Log Space open from this Mac (shop/logs/api.log).
+    assert!(has(&app, "This Project · .logviewer/commands.toml") && has(&app, "Yours · commands.toml"), "{:?}", texts(&app));
     assert!(has(&app, "⌃1") && has(&app, "⌃L"), "shortcuts shown: {:?}", texts(&app));
     // Letters in order: /chk keeps /checkout alone.
     typed(&mut app, "/chk");
@@ -240,7 +243,7 @@ fn terminal_commands_shell_and_shortcuts() {
     for c in ["launch", "clear", "checkout", "smoke", "login"] {
         assert!(shows(&app, &format!("id:set-term-{c}")), "Settings lists /{c}: {:?}", texts(&app));
     }
-    std::fs::write(cfg.join("commands.toml"), format!("{PROJECT}\n{MINE}\n[[command]]\nname = \"deploy\"\nrun = \"./deploy.sh\"\n")).unwrap();
+    std::fs::write(cfg.join("commands.toml"), format!("{MINE}\n[[command]]\nname = \"deploy\"\nrun = \"./deploy.sh\"\n")).unwrap();
     until(&mut app, "/deploy shows in Settings", |a| shows(a, "id:set-term-deploy"));
 
     let _ = std::fs::remove_dir_all(&root);
