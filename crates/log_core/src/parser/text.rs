@@ -2,6 +2,7 @@ use crate::model::{LogEntry, LogLevel};
 use crate::parser::event::{json_to_log_value, LogEvent, LogValue, SpanList};
 use crate::parser::schema::{FieldType, LogSchema, QueryField};
 use chrono::{DateTime, NaiveDateTime};
+use rayon::prelude::*;
 use regex::Regex;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
@@ -150,7 +151,7 @@ pub fn parse_entries(content: &str) -> Vec<LogEntry> {
 /// `parse_entries`, telling `progress` the bytes read every 16,384 lines;
 /// `None` when it answers false (stop).
 pub fn parse_entries_with_progress(content: &str, mut progress: impl FnMut(usize) -> bool) -> Option<Vec<LogEntry>> {
-    let mut entries = Vec::with_capacity(content.bytes().filter(|b| *b == b'\n').count() + 1);
+    let mut entries = Vec::with_capacity(memchr::memchr_iter(b'\n', content.as_bytes()).count() + 1);
     let mut parent: Option<usize> = None;
     let mut read = 0usize;
     for (i, line) in content.lines().enumerate() {
@@ -203,36 +204,31 @@ pub fn parse_entries_parallel(
         first_line.push(lines);
         lines += content[block.clone()].lines().count();
     }
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let workers = rayon::current_num_threads();
     let mut entries: Vec<LogEntry> = Vec::with_capacity(lines);
     let mut parent: Option<usize> = None;
     let mut done = 0usize;
     for round in (0..blocks.len()).collect::<Vec<_>>().chunks(workers) {
-        let parsed: Vec<Vec<LogEntry>> = std::thread::scope(|s| {
-            let handles: Vec<_> = round
-                .iter()
-                .map(|&b| {
-                    let (text, first) = (&content[blocks[b].clone()], first_line[b]);
-                    s.spawn(move || {
-                        let mut parent: Option<usize> = None;
-                        text.lines()
-                            .enumerate()
-                            .map(|(i, line)| {
-                                let index = first + i + 1;
-                                let mut event = parse_line(index, line, None);
-                                if event.has_time {
-                                    parent = Some(index);
-                                } else if let Some(p) = parent {
-                                    event = event.into_continuation(p);
-                                }
-                                LogEntry::from_event(&event)
-                            })
-                            .collect()
+        let parsed: Vec<Vec<LogEntry>> = round
+            .par_iter()
+            .map(|&b| {
+                let (text, first) = (&content[blocks[b].clone()], first_line[b]);
+                let mut parent: Option<usize> = None;
+                text.lines()
+                    .enumerate()
+                    .map(|(i, line)| {
+                        let index = first + i + 1;
+                        let mut event = parse_line(index, line, None);
+                        if event.has_time {
+                            parent = Some(index);
+                        } else if let Some(p) = parent {
+                            event = event.into_continuation(p);
+                        }
+                        LogEntry::from_event(&event)
                     })
-                })
-                .collect();
-            handles.into_iter().map(|h| h.join().expect("a parse block panicked")).collect()
-        });
+                    .collect()
+            })
+            .collect();
         for (&b, block) in round.iter().zip(parsed) {
             // The lines at the top without a time continue the last line with
             // one, when an earlier block has it.

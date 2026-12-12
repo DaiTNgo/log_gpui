@@ -101,6 +101,12 @@ impl From<ArchiveError> for io::Error {
     }
 }
 
+impl From<io::Error> for ArchiveError {
+    fn from(e: io::Error) -> Self {
+        io_err(e)
+    }
+}
+
 pub(crate) fn io_err(e: io::Error) -> ArchiveError {
     match e.kind() {
         io::ErrorKind::NotFound => ArchiveError::NotFound,
@@ -164,10 +170,7 @@ fn read_up_to(reader: &mut impl Read, n: usize) -> io::Result<Vec<u8>> {
 /// file (zip, gzip, bzip2, xz, zstd or tar), not a log to read.
 pub fn looks_like_archive(head: &[u8]) -> bool {
     ZIP_MAGIC.iter().any(|m| head.starts_with(m))
-        || head.starts_with(&[0x1f, 0x8b])
-        || head.starts_with(b"BZh")
-        || head.starts_with(&[0xfd, b'7', b'z', b'X', b'Z', 0x00])
-        || head.starts_with(&[0x28, 0xb5, 0x2f, 0xfd])
+        || matches!(Compression::detect(head), Compression::Gzip | Compression::Bzip2 | Compression::Xz | Compression::Zstd)
         || has_ustar(head)
 }
 
@@ -428,6 +431,19 @@ fn visit_tar_entries<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn looks_like_archive_by_magic_bytes() {
+        let mut tar = vec![0u8; 512];
+        tar[257..262].copy_from_slice(b"ustar");
+        for head in [&b"PK\x03\x04"[..], b"PK\x05\x06", &[0x1f, 0x8b, 8], b"BZh9", &[0xfd, b'7', b'z', b'X', b'Z', 0], &[0x28, 0xb5, 0x2f, 0xfd], &tar] {
+            assert!(looks_like_archive(head), "{head:?}");
+        }
+        // lz4 and 7z are compressed but not read as archives; text is a log.
+        for head in [&[0x04, 0x22, 0x4d, 0x18][..], &[b'7', b'z', 0xbc, 0xaf, 0x27, 0x1c], b"2024-01-01 INFO up", b""] {
+            assert!(!looks_like_archive(head), "{head:?}");
+        }
+    }
 
     #[test]
     fn read_bounded_stops_past_declared_size() {

@@ -2,6 +2,7 @@
 //! the files of a folder on this machine, and the Recent list, kept between
 //! runs. No nsh in here.
 
+use log_core::glob::Glob;
 use std::path::{Path, PathBuf};
 
 /// One row of a folder: a folder to go into, or a file to tick.
@@ -56,30 +57,17 @@ pub fn split_query(q: &str) -> (PathBuf, String) {
     }
 }
 
-/// `*` and `?` match, nothing else is special; no `*` or `?` matches a prefix.
-/// Case is ignored.
+/// A glob (see `log_core::glob`) with case ignored; a pattern with no glob
+/// characters matches as a prefix.
 pub fn matches(pattern: &str, name: &str) -> bool {
-    let (p, n) = (pattern.to_lowercase(), name.to_lowercase());
-    if !p.contains(['*', '?']) {
-        return n.starts_with(&p);
+    if !is_glob(pattern) {
+        return name.to_lowercase().starts_with(&pattern.to_lowercase());
     }
-    fn go(p: &[char], n: &[char]) -> bool {
-        match (p.first(), n.first()) {
-            (None, None) => true,
-            (Some('*'), _) => go(&p[1..], n) || (!n.is_empty() && go(p, &n[1..])),
-            (Some('?'), Some(_)) => go(&p[1..], &n[1..]),
-            (Some(a), Some(b)) if a == b => go(&p[1..], &n[1..]),
-            _ => false,
-        }
-    }
-    let (p, n): (Vec<char>, Vec<char>) = (p.chars().collect(), n.chars().collect());
-    go(&p, &n)
+    Glob::ignore_case(pattern).is_match(name)
 }
 
 /// Whether `pattern` picks several files at once (`*.log`).
-pub fn is_glob(pattern: &str) -> bool {
-    pattern.contains(['*', '?'])
-}
+pub use log_core::glob::is_glob;
 
 /// The folders, then the files, of `dir` whose names `pattern` matches;
 /// hidden ones (`.x`) are left out unless the pattern starts with a dot.
@@ -100,21 +88,6 @@ pub fn list(dir: &Path, pattern: &str) -> std::io::Result<Vec<Entry>> {
         .collect();
     out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     Ok(out)
-}
-
-/// `1536` -> `1.5 KB`.
-pub fn fmt_size(n: u64) -> String {
-    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
-    if n < 1024 {
-        return format!("{n} B");
-    }
-    let mut v = n as f64 / 1024.0;
-    let mut u = 0;
-    while v >= 1024.0 && u < UNITS.len() - 1 {
-        v /= 1024.0;
-        u += 1;
-    }
-    if v >= 10.0 { format!("{v:.0} {}", UNITS[u]) } else { format!("{v:.1} {}", UNITS[u]) }
 }
 
 /// How a Recent entry was opened, and so how one click opens it again.
@@ -282,7 +255,7 @@ pub fn remember(list: &mut Vec<Recent>, r: Recent) {
     list.truncate(RECENT_MAX);
     let text: String = list.iter().map(write_line).collect();
     let _ = std::fs::create_dir_all(config_dir());
-    let _ = std::fs::write(recent_file(), text);
+    let _ = log_core::fs_util::write_atomic(&recent_file(), text.as_bytes());
 }
 
 #[cfg(test)]
@@ -307,6 +280,7 @@ mod tests {
         assert!(matches("a?p.log", "app.log"));
         assert!(matches("", "anything"));
         assert!(is_glob("*.log") && !is_glob("app"));
+        assert!(matches("APP[0-9].log", "app7.log") && is_glob("app[0-9]"));
     }
 
     #[test]
@@ -320,7 +294,6 @@ mod tests {
         let names: Vec<_> = list(&d, "").unwrap().into_iter().map(|e| (e.name, e.is_dir, e.size)).collect();
         assert_eq!(names, vec![("old".into(), true, 0), ("a.log".into(), false, 2), ("b.log".into(), false, 1)]);
         assert_eq!(list(&d, "*.log").unwrap().len(), 2);
-        assert_eq!(fmt_size(1536), "1.5 KB");
 
         // SAFETY of the env: this test alone sets it, in its own process run.
         unsafe { std::env::set_var("LOG_NSH_CONFIG_DIR", d.join("cfg")) };

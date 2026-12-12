@@ -613,11 +613,6 @@ impl IndexedFile {
 pub(crate) fn fingerprint_of(source: &dyn LineSource, end: u64) -> Fingerprint {
     let len = source.len().unwrap_or(0).min(end);
     let n = len.min(FINGERPRINT_BYTES);
-    let hash = |at: u64| source.read_range(at, n as usize).map(|b| fnv(&b)).unwrap_or(0);
+    let hash = |at: u64| source.read_range(at, n as usize).map(|b| crate::hash::fnv1a(&b)).unwrap_or(0);
     Fingerprint { identity: source.identity(), len, head: hash(0), tail: hash(len - n), seen: None }
-}
-
-/// FNV-1a: the same across runs.
-fn fnv(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf29ce484222325, |hash, &b| (hash ^ u64::from(b)).wrapping_mul(0x100000001b3))
 }

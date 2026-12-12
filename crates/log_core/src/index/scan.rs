@@ -8,6 +8,7 @@
 use super::line_index::{line_text, split_lines};
 use super::{Indexed, LineIndex, LineSource};
 use crate::row_set::RowSet;
+use rayon::prelude::*;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -152,11 +153,11 @@ impl Scan {
     /// Read `lines` from `texts` with `matcher`, the blocks around line
     /// `around` first.
     pub fn start(texts: Arc<dyn ScanTexts>, lines: Range<usize>, around: usize, matcher: Arc<Matcher>) -> Self {
-        let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let workers = rayon::current_num_threads();
         Self::start_with(texts, lines, around, matcher, workers)
     }
 
-    /// `start` with `workers` threads reading blocks.
+    /// `start` with `workers` blocks read at a time.
     pub fn start_with(
         texts: Arc<dyn ScanTexts>,
         lines: Range<usize>,
@@ -208,7 +209,7 @@ impl Drop for Scan {
 pub fn scan_all(texts: &dyn ScanTexts, lines: Range<usize>, matcher: &Matcher) -> Found {
     let found = Mutex::new(Found { total: lines.len(), ..Found::default() });
     let (tx, _rx) = async_channel::unbounded();
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let workers = rayon::current_num_threads();
     run(texts, lines.clone(), lines.start, matcher, workers, &found, &AtomicBool::new(false), &tx);
     texts.release();
     found.into_inner().unwrap()
@@ -279,10 +280,7 @@ pub fn scan_blocks(
         let results: Vec<Result<Vec<u32>, String>> = if round.len() == 1 {
             vec![look(&round[0])]
         } else {
-            std::thread::scope(|s| {
-                let handles: Vec<_> = round.iter().map(|block| s.spawn(move || look(block))).collect();
-                handles.into_iter().map(|h| h.join().expect("a scan block panicked")).collect()
-            })
+            round.par_iter().with_max_len(1).map(look).collect()
         };
         for (block, result) in round.iter().zip(results) {
             match result {

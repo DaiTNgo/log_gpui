@@ -21,20 +21,6 @@ pub fn root_in(base: &Path) -> PathBuf {
     base.join("archive-cache")
 }
 
-/// FNV-1a: a hash that stays the same across runs and builds.
-fn fnv(parts: &[&[u8]]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for part in parts {
-        for &b in *part {
-            h ^= u64::from(b);
-            h = h.wrapping_mul(0x0100_0000_01b3);
-        }
-        h ^= 0xff;
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    h
-}
-
 /// The folder of the Archive at `archive` as it is now on disk.
 pub fn dir_of(root: &Path, archive: &Path) -> io::Result<PathBuf> {
     let meta = std::fs::metadata(archive)?;
@@ -44,19 +30,19 @@ pub fn dir_of(root: &Path, archive: &Path) -> io::Result<PathBuf> {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_nanos());
     let path = archive.to_string_lossy();
-    let hash = fnv(&[path.as_bytes(), &meta.len().to_le_bytes(), &modified.to_le_bytes()]);
+    let hash = crate::hash::fnv1a_parts(&[path.as_bytes(), &meta.len().to_le_bytes(), &modified.to_le_bytes()]);
     Ok(root.join(format!("{hash:016x}")))
 }
 
 /// The file entry `entry` is unpacked to in `dir`.
 pub fn entry_path(dir: &Path, entry: &str) -> PathBuf {
-    dir.join(format!("{:016x}.log", fnv(&[entry.as_bytes()])))
+    dir.join(format!("{:016x}.log", crate::hash::fnv1a_parts(&[entry.as_bytes()])))
 }
 
 /// Copy at most `declared` bytes, and never more than `limit`, from
 /// `reader` to `out`; more than either is `TooLarge`.
 /// Stops with `Cancelled` once `cancel` is set.
-fn copy_bounded(reader: &mut dyn Read, out: &mut impl Write, declared: u64, limit: u64, cancel: &AtomicBool) -> Result<(), ArchiveError> {
+fn copy_bounded(reader: &mut dyn Read, out: &mut dyn Write, declared: u64, limit: u64, cancel: &AtomicBool) -> Result<(), ArchiveError> {
     let cap = declared.min(limit);
     let mut reader = reader.take(cap.saturating_add(1));
     let mut buf = vec![0u8; 64 << 10];
@@ -136,19 +122,8 @@ pub fn unpack_with(
             return Err(ArchiveError::Cancelled);
         }
         let path = entry_path(&dir, name);
-        let part = path.with_extension("part");
-        let written = std::fs::File::create(&part)
-            .map_err(io_err)
-            .and_then(|file| {
-                let mut file = io::BufWriter::new(file);
-                copy_bounded(reader, &mut file, declared, limit, &how.cancel)?;
-                file.flush().map_err(io_err)
-            })
-            .and_then(|()| std::fs::rename(&part, &path).map_err(io_err));
-        if written.is_err() {
-            let _ = std::fs::remove_file(&part);
-        }
-        written.map(|()| path)
+        crate::fs_util::write_atomic_with(&path, |out| copy_bounded(reader, out, declared, limit, &how.cancel))?;
+        Ok(path)
     })?;
     if how.cancel.load(Ordering::Acquire) || unpacked.values().any(|r| matches!(r, Err(ArchiveError::Cancelled))) {
         return Err(ArchiveError::Cancelled);

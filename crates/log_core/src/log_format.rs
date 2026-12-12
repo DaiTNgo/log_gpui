@@ -268,19 +268,9 @@ impl FormatChoices {
     }
 }
 
-/// Whether `name` matches the glob `glob` (`*` any run, `?` one character).
+/// Whether `name` matches the glob `glob` (see `crate::glob`).
 pub fn glob_matches(glob: &str, name: &str) -> bool {
-    fn go(g: &[char], n: &[char]) -> bool {
-        match (g.first(), n.first()) {
-            (None, None) => true,
-            (Some('*'), _) => go(&g[1..], n) || (!n.is_empty() && go(g, &n[1..])),
-            (Some('?'), Some(_)) => go(&g[1..], &n[1..]),
-            (Some(a), Some(b)) => a == b && go(&g[1..], &n[1..]),
-            _ => false,
-        }
-    }
-    let (g, n): (Vec<char>, Vec<char>) = (glob.chars().collect(), name.chars().collect());
-    go(&g, &n)
+    crate::glob::matches(glob, name)
 }
 
 /// The Log Format of a Source File: chosen for the file, else for its Log
@@ -366,7 +356,7 @@ impl LogFormatStore {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::write(path, serde_json::to_string_pretty(self).map_err(std::io::Error::other)?)
+        crate::fs_util::write_atomic(path, serde_json::to_string_pretty(self).map_err(std::io::Error::other)?.as_bytes())
     }
 
     pub fn get(&self, id: &str) -> Option<&LogFormat> {

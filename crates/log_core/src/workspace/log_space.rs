@@ -69,13 +69,7 @@ fn read_files<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<LogFile>, D:
 
 /// Stable hash of a line's content.
 pub fn line_hash(text: &str) -> u64 {
-    // FNV-1a: deterministic across runs, unlike `DefaultHasher`.
-    let mut hash: u64 = 0xcbf29ce484222325;
-    for byte in text.as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    hash
+    crate::hash::fnv1a(text.as_bytes())
 }
 
 /// What a member of a Remote Log Space is on its Server.
@@ -634,6 +628,7 @@ impl LiveGlob {
     /// still matches (none when the Server changed).
     pub fn edited(&self, server_id: &str, dir: &str, pattern: &str) -> LiveGlob {
         let same_server = self.server_id == server_id;
+        let glob = crate::glob::Glob::new(pattern);
         LiveGlob {
             glob_id: self.glob_id.clone(),
             server_id: server_id.to_string(),
@@ -645,7 +640,7 @@ impl LiveGlob {
                 .filter(|path| {
                     same_server
                         && crate::remote::browse::dirname(path) == dir
-                        && crate::remote::browse::glob_match(pattern, path.rsplit('/').next().unwrap_or(""))
+                        && glob.is_match(path.rsplit('/').next().unwrap_or(""))
                 })
                 .cloned()
                 .collect(),

@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] One formatter; the copies are gone
 - [ ] Open picker and Device Files show identical text for identical sizes

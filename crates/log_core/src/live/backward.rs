@@ -124,7 +124,7 @@ impl BackwardLines {
         block.extend_from_slice(&self.data);
         self.data = block;
         if self.first {
-            if let Some(last) = self.data.iter().rposition(|b| *b == b'\n') {
+            if let Some(last) = memchr::memrchr(b'\n', &self.data) {
                 // Drop the unfinished tail line.
                 self.follow_offset = self.pos + last as u64 + 1;
                 self.data.truncate(last + 1);
@@ -136,7 +136,7 @@ impl BackwardLines {
                 self.first = false;
             }
         }
-        self.newlines = self.data.iter().filter(|b| **b == b'\n').count();
+        self.newlines = memchr::memchr_iter(b'\n', &self.data).count();
     }
 
     /// The next `max_lines` complete lines above what was returned before, in
@@ -159,7 +159,16 @@ impl BackwardLines {
             return (Vec::new(), Vec::new());
         }
         let data = std::mem::take(&mut self.data);
-        let mut segments: Vec<&[u8]> = data.split_inclusive(|b| *b == b'\n').collect();
+        // Split after each newline (as `split_inclusive`), found with memchr.
+        let mut segments: Vec<&[u8]> = Vec::with_capacity(self.newlines + 1);
+        let mut start = 0;
+        for end in memchr::memchr_iter(b'\n', &data) {
+            segments.push(&data[start..=end]);
+            start = end + 1;
+        }
+        if start < data.len() {
+            segments.push(&data[start..]);
+        }
         // The first segment is whole only when we reached the file start.
         let mut cut_head: Option<&[u8]> = None;
         if self.pos > 0 && !segments.is_empty() {
@@ -178,7 +187,7 @@ impl BackwardLines {
             .map(|s| decode_line(&s[..s.len() - 1]))
             .collect();
         let lens: Vec<u32> = segments[keep_from..].iter().map(|s| s.len() as u32).collect();
-        self.newlines = rest.iter().filter(|b| **b == b'\n').count();
+        self.newlines = memchr::memchr_iter(b'\n', &rest).count();
         self.data = rest;
         self.cut_at_start_time(lines, lens)
     }

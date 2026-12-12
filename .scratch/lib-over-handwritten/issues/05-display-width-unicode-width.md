@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] One width function in log_core; the three range tables are gone
 - [ ] Column and header sizing count display cells, not chars

@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] One copy of each colour function in log_core
 - [ ] log_nsh's ANSI and kit colour helpers call nsh-core

@@ -205,7 +205,7 @@ impl<R: Read> Read for LineCounter<R> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         let n = self.inner.read(out)?;
         if n > 0 {
-            let newlines = out[..n].iter().filter(|b| **b == b'\n').count() as u64;
+            let newlines = memchr::memchr_iter(b'\n', &out[..n]).count() as u64;
             self.lines.fetch_add(newlines, Ordering::Relaxed);
             self.last = out[n - 1];
             self.any = true;

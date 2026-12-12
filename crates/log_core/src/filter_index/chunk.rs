@@ -13,6 +13,7 @@
 use super::{ColumnIndex, FilterIndex, MISSING, Source, has_timestamp};
 use crate::column::FieldMaxChars;
 use crate::model::{FieldKey, LogEntry, Stream};
+use crate::text_metrics::text_cells;
 use crate::unicode_text;
 use std::collections::{HashMap, HashSet};
 
@@ -192,7 +193,7 @@ const FIXED: [Source; 7] = [
 
 fn add_lengths(max: &mut FieldMaxChars, fields: &[(FieldKey, &str)]) {
     for (key, text) in fields {
-        let n = text.chars().count();
+        let n = text_cells(text);
         let m = max.fields.entry(*key).or_default();
         *m = (*m).max(n);
     }
@@ -271,12 +272,12 @@ impl ChunkColumns {
             *kv.entry(*key).or_default() += 1;
         }
         let max = if settled { &mut self.max_chars } else { &mut self.max_if_parents };
-        max.timestamp = max.timestamp.max(facts.time_str.chars().count());
-        max.level = max.level.max(facts.level_text.chars().count());
-        max.module = max.module.max(facts.tag.chars().count());
+        max.timestamp = max.timestamp.max(text_cells(facts.time_str));
+        max.level = max.level.max(text_cells(facts.level_text));
+        max.module = max.module.max(text_cells(facts.tag));
         if let Some(source) = facts.source {
-            max.source = max.source.max(source.chars().count());
-            max.log_name = max.log_name.max(crate::rotation_name::log_name(source).chars().count());
+            max.source = max.source.max(text_cells(source));
+            max.log_name = max.log_name.max(text_cells(&crate::rotation_name::log_name(source)));
         }
         if let Some(stream) = facts.stream {
             self.max_chars.stream = self.max_chars.stream.max(stream.as_str().len());

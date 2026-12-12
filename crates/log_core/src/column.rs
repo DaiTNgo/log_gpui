@@ -1,5 +1,6 @@
 use crate::model::{FieldKey, LogEntry};
 use crate::density::TextScale;
+use crate::text_metrics::text_cells;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 
@@ -164,7 +165,7 @@ impl PinnableColumn {
         matches!(self, PinnableColumn::Level)
     }
 
-    /// Character length of the Column Header label, for estimating its width
+    /// Width in cells of the Column Header label, for estimating its width
     /// before the UI font is measured.
     #[inline]
     pub fn title_chars(&self) -> usize {
@@ -175,7 +176,7 @@ impl PinnableColumn {
             PinnableColumn::Source => 6,    // "SOURCE"
             PinnableColumn::LogName => 8,   // "LOG NAME"
             PinnableColumn::Stream => 6,    // "STREAM", and "stdout" / "stderr"
-            PinnableColumn::Field(k) => k.as_str().chars().count(),
+            PinnableColumn::Field(k) => text_cells(k.as_str()),
         }
     }
 }
@@ -217,7 +218,10 @@ impl PinToggleState {
     }
 }
 
-/// Tracks the maximum character lengths per structured field observed across log entries.
+/// Tracks the widest value per structured field observed across log entries,
+/// in monospace cells (`text_metrics::text_cells`). Saved in the Index Cache;
+/// a cache written before widths were counted in cells holds character
+/// counts, which only differ for wide or combining characters.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct FieldMaxChars {
     pub timestamp: usize,
@@ -282,19 +286,19 @@ impl FieldMaxChars {
 
     /// `record_entry` for a row whose Source File is named `source`.
     pub fn record_row(&mut self, entry: &LogEntry, source: Option<&str>) {
-        self.timestamp = self.timestamp.max(entry.time_str().chars().count());
-        self.level = self.level.max(entry.level_text().chars().count());
-        self.module = self.module.max(entry.tag().chars().count());
+        self.timestamp = self.timestamp.max(text_cells(entry.time_str()));
+        self.level = self.level.max(text_cells(entry.level_text()));
+        self.module = self.module.max(text_cells(entry.tag()));
         if let Some(source) = source {
-            self.source = self.source.max(source.chars().count());
-            self.log_name = self.log_name.max(crate::rotation_name::log_name(source).chars().count());
+            self.source = self.source.max(text_cells(source));
+            self.log_name = self.log_name.max(text_cells(&crate::rotation_name::log_name(source)));
         }
         if let Some(stream) = entry.stream {
             self.stream = self.stream.max(stream.as_str().len());
         }
         if entry.parent.is_none() {
             for (key, text) in entry.fields() {
-                let n = text.chars().count();
+                let n = text_cells(text);
                 match self.fields.get_mut(&key) {
                     Some(m) => *m = (*m).max(n),
                     None => {

@@ -6,7 +6,7 @@
 //! ```text
 //! remote-cache/<server id>/<fnv64 of the path>/   (cmd-<fnv64> for a command)
 //!   meta.json          the Generations, their segments and checkpoints
-//!   lock               the pid of the app using it
+//!   lock               held with an OS file lock by the app using it
 //!   gen-<id>/seg-<k>.log
 //!   gen-<id>/seg-<k>.lens     length of each line on the Server (u32 LE)
 //!   gen-<id>/seg-<k>.stream   a command's output of each line (one byte)
@@ -38,7 +38,7 @@ pub enum CacheTarget {
 
 /// FNV-1a: the same across runs and platforms.
 pub fn fnv64(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf29ce484222325, |hash, &b| (hash ^ u64::from(b)).wrapping_mul(0x100000001b3))
+    crate::hash::fnv1a(bytes)
 }
 
 /// The folder of the cache of `target` on Server `server_id`.
@@ -129,26 +129,36 @@ pub struct RemoteCache {
     meta: CacheMeta,
     /// Lines a segment takes before the next one starts.
     segment_lines: usize,
+    /// The `lock` file, locked for as long as this cache is open. The OS
+    /// lets the lock go when the process ends, crashed or not.
+    _lock: std::fs::File,
 }
 
 fn locked() -> io::Error {
     io::Error::new(io::ErrorKind::WouldBlock, "the Remote Cache is used by another app window")
 }
 
-/// Whether process `pid` runs.
-fn alive(pid: u32) -> bool {
-    #[cfg(unix)]
-    {
-        // SAFETY: signal 0 only checks that the process exists; EPERM
-        // means it does, run by another user.
-        let sent = unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
-        sent || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+/// Lock `file` with the OS file lock; `Ok(false)` when another handle
+/// holds it. A child process started by another thread shares the handle
+/// for a moment (between fork and exec), so a held lock is tried again for
+/// a little while before it counts.
+fn try_lock_briefly(file: &std::fs::File) -> io::Result<bool> {
+    for attempt in 0..20 {
+        match file.try_lock() {
+            Ok(()) => return Ok(true),
+            Err(std::fs::TryLockError::WouldBlock) if attempt < 19 => std::thread::sleep(std::time::Duration::from_millis(5)),
+            Err(std::fs::TryLockError::WouldBlock) => return Ok(false),
+            Err(std::fs::TryLockError::Error(e)) => return Err(e),
+        }
     }
-    #[cfg(not(unix))]
-    {
-        let _ = pid;
-        true
-    }
+    Ok(false)
+}
+
+/// Take the OS file lock on the `lock` file of the cache in `dir`, made
+/// when there is none. `locked()` when another handle holds it.
+fn take_lock(dir: &Path) -> io::Result<std::fs::File> {
+    let file = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(dir.join(LOCK_FILE))?;
+    if try_lock_briefly(&file)? { Ok(file) } else { Err(locked()) }
 }
 
 impl RemoteCache {
@@ -165,15 +175,7 @@ impl RemoteCache {
                 let _ = std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700));
             }
         }
-        let lock = dir.join(LOCK_FILE);
-        if let Ok(text) = std::fs::read_to_string(&lock)
-            && let Ok(pid) = text.trim().parse::<u32>()
-            && pid != std::process::id()
-            && alive(pid)
-        {
-            return Err(locked());
-        }
-        std::fs::write(&lock, std::process::id().to_string())?;
+        let lock = take_lock(dir)?;
         let meta = match read_meta(dir) {
             Ok(meta) if meta.target == target && meta.server_id == server_id => meta,
             _ => CacheMeta {
@@ -183,7 +185,7 @@ impl RemoteCache {
                 ended: None,
             },
         };
-        let mut cache = Self { dir: dir.to_path_buf(), meta, segment_lines: segment_lines.max(1) };
+        let mut cache = Self { dir: dir.to_path_buf(), meta, segment_lines: segment_lines.max(1), _lock: lock };
         cache.recover()?;
         cache.save()?;
         Ok(cache)
@@ -277,9 +279,7 @@ impl RemoteCache {
     /// Write `meta.json`, whole and renamed, so a crash leaves the old one.
     pub fn save(&self) -> io::Result<()> {
         let json = serde_json::to_vec_pretty(&self.meta).map_err(io::Error::other)?;
-        let tmp = self.dir.join("meta.json.tmp");
-        std::fs::write(&tmp, json)?;
-        std::fs::rename(tmp, self.dir.join(META_FILE))
+        crate::fs_util::write_atomic(&self.dir.join(META_FILE), &json)
     }
 
     /// A new Generation below the others, its first line numbered
@@ -572,8 +572,9 @@ impl RemoteCache {
 
 impl Drop for RemoteCache {
     fn drop(&mut self) {
+        // The lock goes with `_lock`, after the save. The file stays: one
+        // removed while another window opens it could be locked twice.
         let _ = self.save();
-        let _ = std::fs::remove_file(self.dir.join(LOCK_FILE));
     }
 }
 
@@ -665,12 +666,11 @@ pub struct CacheInfo {
     pub dir: PathBuf,
 }
 
-/// Whether another app process uses the cache in `dir` now.
+/// Whether an open `RemoteCache`, of any app window, holds the cache in
+/// `dir` now. A `lock` file no one holds (left by a crash) is not a use.
 fn used_by_another(dir: &Path) -> bool {
-    std::fs::read_to_string(dir.join(LOCK_FILE))
-        .ok()
-        .and_then(|text| text.trim().parse::<u32>().ok())
-        .is_some_and(|pid| pid != std::process::id() && alive(pid))
+    let Ok(file) = std::fs::OpenOptions::new().write(true).open(dir.join(LOCK_FILE)) else { return false };
+    matches!(try_lock_briefly(&file), Ok(false))
 }
 
 /// Remove the cache in `dir`. Only a folder holding nothing but what a cache
@@ -685,7 +685,7 @@ pub fn remove(dir: &Path) -> io::Result<()> {
     }
     for entry in std::fs::read_dir(dir)? {
         let name = entry?.file_name().to_string_lossy().to_string();
-        let ours = name == META_FILE || name == "meta.json.tmp" || name == LOCK_FILE || name.starts_with("gen-");
+        let ours = name == META_FILE || crate::remote::copy::is_meta_temp(&name) || name == LOCK_FILE || name.starts_with("gen-");
         if !ours {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("not a Remote Cache folder: {}", dir.display())));
         }
@@ -732,3 +732,45 @@ pub fn sweep(root: &Path, keep: &std::collections::HashSet<PathBuf>) -> usize {
     removed
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn target() -> CacheTarget {
+        CacheTarget::File { path: "/var/log/app.log".into() }
+    }
+
+    #[test]
+    fn a_second_open_is_refused_while_the_first_lives() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("srv-1").join("a");
+        let first = RemoteCache::open(&dir, "srv-1", target(), 10).unwrap();
+        let err = RemoteCache::open(&dir, "srv-1", target(), 10).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
+        assert!(err.to_string().contains("used by another app window"));
+        assert_eq!(sweep(root.path(), &Default::default()), 0, "a held cache stays");
+        assert!(dir.is_dir());
+        drop(first);
+        let _again = RemoteCache::open(&dir, "srv-1", target(), 10).expect("the lock goes with the cache");
+    }
+
+    #[test]
+    fn a_lock_file_left_by_a_gone_holder_does_not_block() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("srv-1").join("a");
+        std::fs::create_dir_all(&dir).unwrap();
+        // A holder that is gone: the file was locked, then its handle
+        // closed without any cleanup, as when the process ends.
+        {
+            let file = take_lock(&dir).unwrap();
+            std::fs::write(dir.join(LOCK_FILE), "1").unwrap();
+            drop(file);
+        }
+        assert!(dir.join(LOCK_FILE).exists());
+        let cache = RemoteCache::open(&dir, "srv-1", target(), 10).unwrap();
+        drop(cache);
+        assert_eq!(sweep(root.path(), &Default::default()), 1, "an unheld cache goes");
+        assert!(!dir.exists());
+    }
+}

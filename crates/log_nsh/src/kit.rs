@@ -139,21 +139,18 @@ pub(crate) mod pal {
     /// A row's ground under the pointer: its own ground a little darker,
     /// so a chosen or painted row keeps its color.
     pub fn hovered(ground: u32) -> u32 {
-        let mix = |s: u32| {
-            let c = ((ground >> s) & 0xFF) as f32;
-            let f = ((FG >> s) & 0xFF) as f32;
-            ((c * 0.955 + f * 0.045).round() as u32) << s
-        };
-        mix(16) | mix(8) | mix(0)
+        blend(ground, FG, 0.045)
     }
 
     /// `color` laid over BG at `alpha` (0..1): a lighter ground of the same hue.
     pub fn tint(color: u32, alpha: f32) -> u32 {
-        let mix = |s: u32| {
-            let c = ((color >> s) & 0xFF) as f32;
-            ((c * alpha + 255.0 * (1.0 - alpha)).round() as u32) << s
-        };
-        mix(16) | mix(8) | mix(0)
+        blend(BG, color, alpha)
+    }
+
+    /// `over` laid on `base` at `alpha` (0..1), mixed in sRGB.
+    pub fn blend(base: u32, over: u32, alpha: f32) -> u32 {
+        use nsh_core::color::rgb;
+        u32::from(rgb(base).blend(rgb(over).alpha(alpha))) >> 8
     }
 }
 
@@ -247,6 +244,22 @@ pub(crate) fn icon_btn(path: &'static str, label: &'static str, id: &'static str
         .test_id(id)
         .on_press(press)
         .child(icon(path, 14.0).text_color(move || rgb(if on_fg() { pal::ACCENT } else { pal::MUTED })))
+}
+
+/// A `size`-point square checkbox: ticked, it is filled with `color` and
+/// shows `mark` (an icon path) in the ground color; unticked, an empty box.
+pub(crate) fn checkbox(ticked: bool, size: f32, color: u32, mark: &'static str) -> View {
+    view()
+        .w(px(size))
+        .h(px(size))
+        .flex_none()
+        .rounded(px(3.0))
+        .border_1()
+        .border_color(rgb(if ticked { color } else { pal::CONTROL_EDGE }))
+        .bg(rgb(if ticked { color } else { pal::BG }))
+        .items_center()
+        .justify_center()
+        .child(icon(mark, size - 4.0).text_color(rgb(pal::BG)).opacity(if ticked { 1.0 } else { 0.0 }))
 }
 
 /// A switch of the Columns panel.

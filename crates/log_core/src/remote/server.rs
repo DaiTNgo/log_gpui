@@ -148,13 +148,7 @@ impl AgentSocket {
 /// `~` or `~/…` as the home directory.
 pub fn expand_home(path: &str) -> String {
     let home = crate::workspace::session::home_dir().map(|h| h.display().to_string()).unwrap_or_default();
-    if path == "~" {
-        home
-    } else if let Some(rest) = path.strip_prefix("~/") {
-        crate::local_path::join_like(&home, rest)
-    } else {
-        path.to_string()
-    }
+    crate::local_path::expand_tilde(path, &home)
 }
 
 /// Where a Server came from, when not typed in by hand.
@@ -508,7 +502,7 @@ impl ServerStore {
         self.back_up_before_new_sign_in(path);
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        std::fs::write(path, json)
+        crate::fs_util::write_atomic(path, json.as_bytes())
     }
 
     /// The first time a Server using Agent or keyboard-interactive is about

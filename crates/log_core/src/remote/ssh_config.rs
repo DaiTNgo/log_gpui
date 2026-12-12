@@ -3,7 +3,7 @@
 //! and never written. Only the options that decide where and how to sign in
 //! are understood; the rest is listed as skipped.
 
-use super::browse::glob_match;
+use crate::glob::{Glob, is_glob};
 use crate::local_path::{PathStyle, is_absolute, join_like, split_last};
 use super::server::{AgentSocket, AuthMethod, MAX_JUMPS, Origin, Server, ServerStore};
 use std::collections::{HashMap, HashSet};
@@ -172,10 +172,11 @@ fn include_paths(fs: &dyn ConfigFs, env: &Env, pattern: &str, style: PathStyle) 
     let expanded = tilde(pattern, env);
     let full = if is_absolute(&expanded, style) { expanded } else { join_like(&env.ssh_dir(), &expanded) };
     let Some((dir, name, sep)) = split_include_glob(&full, style) else { return Vec::new() };
-    if !name.contains(['*', '?', '[']) {
+    if !is_glob(&name) {
         return if fs.exists(&full) { vec![full] } else { Vec::new() };
     }
-    fs.list(&dir).into_iter().filter(|n| glob_match(&name, n)).map(|n| format!("{dir}{sep}{n}")).collect()
+    let glob = Glob::new(&name);
+    fs.list(&dir).into_iter().filter(|n| glob.is_match(n)).map(|n| format!("{dir}{sep}{n}")).collect()
 }
 
 /// An `Include` path cut into its folder, its (possibly glob) file name and
@@ -192,11 +193,11 @@ fn host_matches(patterns: &[String], alias: &str) -> bool {
     for pattern in patterns {
         match pattern.strip_prefix('!') {
             Some(negated) => {
-                if glob_match(&negated.to_lowercase(), &alias) {
+                if Glob::ssh_host(&negated.to_lowercase()).is_match(&alias) {
                     return false;
                 }
             }
-            None => hit |= glob_match(&pattern.to_lowercase(), &alias),
+            None => hit |= Glob::ssh_host(&pattern.to_lowercase()).is_match(&alias),
         }
     }
     hit
@@ -308,13 +309,7 @@ fn resolve_host(items: &[Item], env: &Env, alias: &str) -> ConfigHost {
 
 /// `~` and `~/…` as the home folder.
 fn tilde(path: &str, env: &Env) -> String {
-    if path == "~" {
-        env.home.clone()
-    } else if let Some(rest) = path.strip_prefix("~/") {
-        join_like(&env.home, rest)
-    } else {
-        path.to_string()
-    }
+    crate::local_path::expand_tilde(path, &env.home)
 }
 
 /// `%h` (the host: `HostName`, or the alias while expanding `HostName`

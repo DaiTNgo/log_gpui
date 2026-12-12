@@ -475,7 +475,7 @@ fn save_recent(r: &[String]) {
     if let Some(d) = f.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(f, r.join("\n"));
+    let _ = log_core::fs_util::write_atomic(&f, r.join("\n").as_bytes());
 }
 
 // ----- the overlay -------------------------------------------------------------

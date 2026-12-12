@@ -74,17 +74,7 @@ impl<P> ColorBar<P> {
     }
 }
 
-/// The bar's text cut in the middle when it is long.
-pub fn short_text(text: &str, max_chars: usize) -> String {
-    let n = text.chars().count();
-    if n <= max_chars {
-        return text.to_string();
-    }
-    let keep = max_chars.saturating_sub(1);
-    let head: String = text.chars().take(keep.div_ceil(2)).collect();
-    let tail: String = text.chars().skip(n - keep / 2).collect();
-    format!("{head}…{tail}")
-}
+pub use crate::unicode_text::short_text;
 
 /// Colors a bar offers before the user has used any: the medium shade of the
 /// first hues.
@@ -119,7 +109,7 @@ pub fn count_lines_holding(texts: &ViewTexts, text: &str, cancel: &AtomicBool) -
     let matcher: Arc<ScanMatcher> = Arc::new(move |first: usize, lines: &[&str]| {
         lines.iter().enumerate().filter(|(_, l)| needle.is_in(l)).map(|(i, _)| (first + i) as u32).collect()
     });
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let workers = rayon::current_num_threads();
     let found = scan_in_steps(texts, 0..rows, 0, &*matcher, workers, cancel, |_| {});
     if cancel.load(Ordering::Acquire) || !found.done || found.error.is_some() {
         return None;

@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] One helper; the five hand-written temp-then-rename copies are gone
 - [ ] The session file, known hosts and server list are written atomically

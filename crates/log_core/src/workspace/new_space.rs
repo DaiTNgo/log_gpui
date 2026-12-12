@@ -105,7 +105,7 @@ impl PendingFile {
             PendingStatus::Binary => "Not a text file",
             PendingStatus::LargeFile => match &self.source {
                 PendingSource::Entry { size, .. } => {
-                    return Some(format!("Large file: {} unpacked", crate::live::buffer::size_text(*size)));
+                    return Some(format!("Large file: {} unpacked", crate::units::format_bytes(*size)));
                 }
                 PendingSource::Disk(_) => "Large file",
             },

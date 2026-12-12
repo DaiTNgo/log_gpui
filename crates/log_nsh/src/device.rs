@@ -9,7 +9,8 @@
 //! uses [`SshRemote`] (log_core's `RemoteHub`); tests use [`FakeRemote`].
 
 use crate::picker::config_dir;
-use log_core::remote::browse::{self, glob_match};
+use log_core::glob::{self, Glob};
+use log_core::remote::browse;
 use log_core::remote::server::{AuthMethod, Origin, Server, ServerStore};
 use log_core::remote::ssh_config::{self, Env, RealFs};
 use log_core::remote::{ConnectError, Keychain, KnownHosts, RemoteHub, RemoteSession};
@@ -276,7 +277,7 @@ impl Store {
         let _ = std::fs::create_dir_all(config_dir());
         self.servers.save_to(&servers_file()).map_err(|e| e.to_string())?;
         let text = serde_json::to_string_pretty(&self.extras).map_err(|e| e.to_string())?;
-        std::fs::write(extras_file(), text).map_err(|e| e.to_string())
+        log_core::fs_util::write_atomic(&extras_file(), text.as_bytes()).map_err(|e| e.to_string())
     }
 
     /// Every Device, sorted by name.
@@ -594,37 +595,22 @@ pub fn remote() -> Arc<dyn Remote> {
 
 /// The files of `dir` that a glob (the last part of `path`) picks.
 pub fn glob_picks(path: &str, entries: &[FileEntry]) -> Vec<String> {
-    let pat = &path[dir_of(path).len()..];
-    entries.iter().filter(|e| !e.is_dir && glob_match(pat, &e.name)).map(|e| e.name.clone()).collect()
+    let pat = Glob::new(&path[dir_of(path).len()..]);
+    entries.iter().filter(|e| !e.is_dir && pat.is_match(&e.name)).map(|e| e.name.clone()).collect()
 }
 
 /// A Live Glob's files when at most `cap` are read at once: the newest-changed
 /// win (then by name); also how many more match and wait.
 pub fn glob_newest(path: &str, entries: &[FileEntry], cap: usize) -> (Vec<String>, usize) {
-    let pat = &path[dir_of(path).len()..];
-    let mut v: Vec<&FileEntry> = entries.iter().filter(|e| !e.is_dir && glob_match(pat, &e.name)).collect();
+    let pat = Glob::new(&path[dir_of(path).len()..]);
+    let mut v: Vec<&FileEntry> = entries.iter().filter(|e| !e.is_dir && pat.is_match(&e.name)).collect();
     v.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.name.cmp(&b.name)));
     let waiting = v.len().saturating_sub(cap);
     (v.into_iter().take(cap).map(|e| e.name.clone()).collect(), waiting)
 }
 
 pub fn is_glob(path: &str) -> bool {
-    browse::is_glob(path)
-}
-
-/// `48.2 MB`, as the Files list writes sizes.
-pub fn fmt_size(n: u64) -> String {
-    const U: [&str; 4] = ["KB", "MB", "GB", "TB"];
-    if n < 1000 {
-        return format!("{n} B");
-    }
-    let mut v = n as f64 / 1000.0;
-    let mut i = 0;
-    while v >= 1000.0 && i < U.len() - 1 {
-        v /= 1000.0;
-        i += 1;
-    }
-    if v < 10.0 { format!("{v:.1} {}", U[i]) } else { format!("{v:.0} {}", U[i]) }
+    glob::is_glob(path)
 }
 
 /// The first line the shell prints is its process id, then it becomes the login shell.
@@ -1359,13 +1345,6 @@ mod tests {
         let mut buf = b"__LOG_NSH_PID=77\r\nlast login\r\n$ ".to_vec();
         assert_eq!(strip_pid(&mut buf, &pid), Some(b"last login\r\n$ ".to_vec()));
         assert_eq!(pid.load(Ordering::SeqCst), 77);
-    }
-
-    #[test]
-    fn sizes() {
-        assert_eq!(fmt_size(48_200_000), "48 MB");
-        assert_eq!(fmt_size(1_100_000), "1.1 MB");
-        assert_eq!(fmt_size(12), "12 B");
     }
 
     #[test]

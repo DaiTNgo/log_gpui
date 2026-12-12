@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] The hand-written RFC 3339 parser and civil-date arithmetic are gone
 - [ ] Resume keeps the original text and seconds of day it uses today

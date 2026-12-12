@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] No byte-by-byte search for `\n` remains on those paths
 - [ ] Existing live, full-read and backward tests pass unchanged

@@ -688,20 +688,6 @@ pub fn go_local(w: Ws) {
     });
 }
 
-fn checkbox(on: bool) -> View {
-    view()
-        .w(px(14.0))
-        .h(px(14.0))
-        .flex_none()
-        .rounded(px(3.0))
-        .border_1()
-        .border_color(rgb(if on { pal::ACCENT } else { pal::CONTROL_EDGE }))
-        .bg(rgb(if on { pal::ACCENT } else { pal::BG }))
-        .items_center()
-        .justify_center()
-        .child(icon(ic::CHECK, 10.0).text_color(rgb(pal::BG)).opacity(if on { 1.0 } else { 0.0 }))
-}
-
 /// A row of the list: icon, name, a muted part after it, meta on the right.
 fn row(glyph: &'static str, glyph_c: u32, name: String, sub: String, meta: String) -> View {
     view()
@@ -737,10 +723,10 @@ fn file_row(w: Ws, glyph: &'static str, name: String, tip: String, size: u64, on
         .bg(rgb(if on { pal::SELECTED } else { pal::BG }))
         .opacity(if ok { 1.0 } else { 0.5 })
         .test_id(&id)
-        .child(checkbox(on))
+        .child(checkbox(on, 14.0, pal::ACCENT, ic::CHECK))
         .child(icon(glyph, 14.0).text_color(rgb(pal::HINT)))
         .child(mono(name).flex_1().min_w(px(0.0)).truncate().text_size(px(12.5)).text_color(rgb(pal::FG)))
-        .child(mono(picker::fmt_size(size)).flex_none().text_size(px(11.0)).text_color(rgb(pal::FAINT)));
+        .child(mono(log_core::units::format_bytes(size)).flex_none().text_size(px(11.0)).text_color(rgb(pal::FAINT)));
     let _ = w;
     let r = if tip.is_empty() { r } else { r.tooltip(crate::start::tip(tip)) };
     if ok {

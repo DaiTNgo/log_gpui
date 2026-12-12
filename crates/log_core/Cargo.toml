@@ -15,6 +15,9 @@ anyhow = "*"
 serde = { version = "*", features = ["derive"] }
 serde_json = "*"
 unicode-normalization = "0.1.26"
+# How many monospace cells a character takes (CJK and emoji two, combining
+# marks none): `text_metrics::char_cells`.
+unicode-width = "0.2"
 # The text of a log line: inline up to 23 bytes, else a shared `Arc<str>`;
 # cheap to clone. Same representation as gpui's `SharedString`, which is a
 # newtype over it.
@@ -25,12 +28,17 @@ russh-sftp = "=3.0.1"
 tokio = { version = "=1.54.1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros", "fs"] }
 async-channel = "=2.5.0"
 keyring = "=4.2.0"
+# Wiping a password or passphrase so the compiler cannot drop the write
+# (already in the tree through russh).
+zeroize = "1.9"
 zip = { version = "9.4.1", default-features = false, features = ["deflate"] }
 tar = "0.4.46"
 flate2 = "1.1.11"
 ruzstd = "=0.9.1"
 lzma-rs = "=0.3.0"
 bzip2 = "=0.6.1"
+# Glob patterns (`glob`): compiled, so no pattern backtracks.
+globset = "0.4"
 # Finding line breaks while indexing a file.
 memchr = "2.8.3"
 # Sets of rows (Matches, rows passing a Filter): `row_set::RowSet`.
@@ -41,18 +49,24 @@ crc32fast = "1.5"
 # (`read_recursive`), which std's RwLock may deadlock on while Indexing
 # waits to write.
 parking_lot = "0.12.5"
+# Parallel row work (Filter, Search, counts, Scans, parsing a text file) on
+# one global thread pool instead of new threads on every call (`par`).
+rayon = "1.12"
 
-# `ui_model::testing` (TestApp) keeps its files in a temp dir.
-tempfile = { version = "3", optional = true }
+# State files are saved through a uniquely named temp file in the same
+# folder, flushed and renamed over the real one (`fs_util::write_atomic`).
+# `ui_model::testing` (TestApp) also keeps its files in a temp dir.
+tempfile = "3"
 
 [features]
-testing = ["dep:tempfile"]
+testing = []
 
 [dev-dependencies]
 tempfile = "3"
 
 [target.'cfg(unix)'.dependencies]
-# `getrlimit`: how many files the process may hold open.
+# `getrlimit`: how many files the process may hold open; `statvfs`: free
+# disk space before a Remote Copy.
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]

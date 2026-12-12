@@ -4292,11 +4292,13 @@ dependencies = [
  "chrono",
  "crc32fast",
  "flate2",
+ "globset",
  "keyring",
  "libc",
  "lzma-rs",
  "memchr",
  "parking_lot",
+ "rayon",
  "regex",
  "roaring",
  "russh",
@@ -4309,7 +4311,9 @@ dependencies = [
  "tempfile",
  "tokio",
  "unicode-normalization",
+ "unicode-width",
  "windows-sys 0.61.2",
+ "zeroize",
  "zip",
 ]
 

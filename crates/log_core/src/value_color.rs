@@ -3,6 +3,7 @@
 //! colors), so one value has one color in every file and every session. The
 //! user cannot change it per column or value, only turn it off app-wide.
 
+pub use crate::color_math::hue_of;
 use crate::model::{FieldKey, LogEntry};
 use crate::palette::{HighlightColor, Tone, contrast_ratio};
 use crate::search_color::{MIN_HUE_GAP, hsl_to_rgb, hue_distance, hue_for_key};
@@ -21,25 +22,6 @@ pub const SAMPLE_VALUES: usize = 64;
 /// Names of fields that hold a time, a level or the message: never colored.
 const FIXED_NAMES: [&str; 11] =
     ["time", "timestamp", "@timestamp", "datetime", "date", "ts", "level", "lvl", "severity", "msg", "message"];
-
-/// The hue of a color, in degrees.
-pub fn hue_of(rgb: u32) -> f32 {
-    let ch = |shift: u32| ((rgb >> shift) & 0xFF) as f32 / 255.0;
-    let (r, g, b) = (ch(16), ch(8), ch(0));
-    let max = r.max(g).max(b);
-    let d = max - r.min(g).min(b);
-    if d <= f32::EPSILON {
-        return 0.0;
-    }
-    let h = if max == r {
-        ((g - b) / d).rem_euclid(6.0)
-    } else if max == g {
-        (b - r) / d + 2.0
-    } else {
-        (r - g) / d + 4.0
-    };
-    h * 60.0
-}
 
 /// The hues a Value Color keeps away from: those of the Text Highlights.
 pub fn hues_to_avoid<'a>(colors: impl Iterator<Item = &'a HighlightColor>, tone: Tone) -> Vec<f32> {

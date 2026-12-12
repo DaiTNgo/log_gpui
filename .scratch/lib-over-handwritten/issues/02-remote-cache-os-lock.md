@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Opening a cache another live process holds fails with the existing "used by another app window" error
 - [ ] A lock left by a process that is gone does not block opening (test by dropping the holder without cleanup)

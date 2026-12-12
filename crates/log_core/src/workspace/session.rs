@@ -322,7 +322,7 @@ impl SessionPersistence {
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(&self.path, json)
+        crate::fs_util::write_atomic(&self.path, json.as_bytes())
     }
 
     /// Load the session manifest from disk, if present.

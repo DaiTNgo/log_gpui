@@ -57,7 +57,7 @@ pub enum Scope {
 
 /// The tokens of `line`, in order and without overlap.
 pub fn tokenize(line: &str, scope: Scope) -> Vec<Token> {
-    let end = floor_boundary(line, line.len().min(MAX_TOKENIZE_BYTES));
+    let end = line.floor_char_boundary(MAX_TOKENIZE_BYTES);
     let head = &line[..end];
     let bytes = head.as_bytes();
     let mut tokens = Vec::new();
@@ -438,13 +438,6 @@ fn scan_rest(bytes: &[u8], from: usize, specials: &[Token], out: &mut Vec<Token>
             i += 1;
         }
     }
-}
-
-fn floor_boundary(s: &str, mut i: usize) -> usize {
-    while i > 0 && !s.is_char_boundary(i) {
-        i -= 1;
-    }
-    i
 }
 
 #[cfg(test)]

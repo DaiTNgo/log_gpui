@@ -369,7 +369,7 @@ impl Keymap {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::write(path, serde_json::to_string_pretty(&file).map_err(std::io::Error::other)?)
+        crate::fs_util::write_atomic(path, serde_json::to_string_pretty(&file).map_err(std::io::Error::other)?.as_bytes())
     }
 
     pub fn shortcuts(&self, command: Command) -> Vec<Shortcut> {

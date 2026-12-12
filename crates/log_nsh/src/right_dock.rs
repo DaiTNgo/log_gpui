@@ -235,19 +235,9 @@ fn link(label: impl IntoReactive<SharedString>, id: String, press: impl Fn() + '
 }
 
 /// A checkbox of a Filter Value: ticked shows the value; in Hide mode it is crossed out in grey.
-fn checkbox(ticked: bool, hide: bool) -> View {
-    let c = if hide { pal::FAINT } else { pal::ACCENT };
-    let b = view()
-        .w(px(13.0))
-        .h(px(13.0))
-        .flex_none()
-        .rounded(px(3.0))
-        .items_center()
-        .justify_center()
-        .border_1()
-        .border_color(rgb(if ticked { c } else { pal::CONTROL_EDGE }))
-        .bg(rgb(if ticked { c } else { pal::BG }));
-    if ticked { b.child(icon(if hide { ic::CLOSE } else { ic::CHECK }, 9.0).text_color(rgb(pal::BG))) } else { b }
+fn value_checkbox(ticked: bool, hide: bool) -> View {
+    let (color, mark) = if hide { (pal::FAINT, ic::CLOSE) } else { (pal::ACCENT, ic::CHECK) };
+    checkbox(ticked, 13.0, color, mark)
 }
 
 const BAD: u32 = pal::ERROR;
@@ -567,7 +557,7 @@ fn expanded(w: Ws, key: String) -> View {
                         .hover(|s| s.bg(rgb(pal::HOVER)))
                         .test_id(&format!("fval-{key}-{folded}"))
                         .on_press(move || fh.edit(|f| f.toggle_value(&k, &d)))
-                        .child(checkbox(on, hide))
+                        .child(value_checkbox(on, hide))
                         .child(mono(display).flex_1().truncate().text_color(rgb(pal::FG))),
                 );
             }
@@ -586,7 +576,7 @@ fn expanded(w: Ws, key: String) -> View {
                         .hover(|s| s.bg(rgb(pal::HOVER)))
                         .test_id(&format!("fcustom-{key}-{t}"))
                         .on_press(move || fh.edit(|f| f.remove_custom(&k, &t2)))
-                        .child(checkbox(true, hide))
+                        .child(value_checkbox(true, hide))
                         .child(mono(format!("“{t}”")).truncate().text_color(rgb(pal::FG)))
                         .child(ui("contains").text_size(px(11.0)).text_color(rgb(pal::FAINT))),
                 );
