@@ -18,6 +18,7 @@ use crate::file::fmt_clock;
 use crate::picker::config_dir;
 use crate::state::{Page, Ws};
 use nsh_base::{Terminal, TerminalApi};
+use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use nsh_core::prelude::*;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -207,6 +208,8 @@ pub struct Devs {
     /// Device Settings forms being edited, by the Device's saved name.
     pub drafts: Signal<BTreeMap<String, Device>>,
     pub next_transfer: Signal<u64>,
+    /// The Device whose row in the dock asks "Delete …?" (its menu's Delete Device…).
+    pub deleting: Signal<Option<String>>,
 }
 
 impl Devs {
@@ -218,6 +221,7 @@ impl Devs {
             quick: signal(None),
             drafts: signal(BTreeMap::new()),
             next_transfer: signal(1),
+            deleting: signal(None),
         }
     }
 
@@ -897,6 +901,67 @@ pub fn add_device(w: Ws) {
     w.dev.reload();
     w.dev.update(&name, |rt| rt.view = View::Settings);
     w.show_page(Page::Device(name));
+}
+
+/// The menu of a Device's row in the dock (right click): Duplicate, Copy
+/// address, Delete Device…. Nothing that connects, disconnects or opens
+/// Settings: a double click, a click and the tab's status bar do those.
+pub fn row_menu(w: Ws, name: &str, at: Point<Points>) {
+    let (a, b, c) = (name.to_string(), name.to_string(), name.to_string());
+    let items = vec![
+        MenuItem::new("Duplicate").on_select(move || duplicate(w, &a)),
+        MenuItem::new("Copy address").on_select(move || copy_address(w, &b)),
+        MenuItem::separator(),
+        MenuItem::new("Delete Device…").on_select(move || w.dev.deleting.set(Some(c.clone()))),
+    ];
+    let _ = popup_menu_at(items, at);
+}
+
+/// Duplicate: a new Device like `name` (see [`Store::duplicate`]), its tab
+/// opened on Device Settings, not connected.
+pub fn duplicate(w: Ws, name: &str) {
+    let mut store = Store::load();
+    let new = match store.duplicate(name) {
+        Ok(n) => n,
+        Err(e) => {
+            w.say(format!("Could not add a Device: {e}"));
+            return;
+        }
+    };
+    w.dev.reload();
+    w.dev.update(&new, |rt| rt.view = View::Settings);
+    w.show_page(Page::Device(new));
+}
+
+/// Copy address: the Device's whole address on the clipboard.
+pub fn copy_address(w: Ws, name: &str) {
+    let Some(d) = w.dev.get(name) else { return };
+    let addr = d.copy_address();
+    let _ = set_clipboard(addr.clone());
+    w.say(format!("Copied {addr}"));
+}
+
+/// Deletes a Device, from Device Settings' Remove or its row's Delete
+/// Device…: its tab disconnects and closes; a Live Log Space reading it
+/// keeps the lines it has.
+pub fn remove(w: Ws, name: &str) {
+    w.dev.deleting.set(None);
+    disconnect(w, name);
+    let mut store = Store::load();
+    match store.remove(name) {
+        Ok(()) => {
+            w.close_page(&Page::Device(name.to_string()));
+            w.dev.rt.update(|m| {
+                m.remove(name);
+            });
+            w.dev.drafts.update(|m| {
+                m.remove(name);
+            });
+            w.dev.reload();
+            w.say(format!("Deleted {name}"));
+        }
+        Err(e) => w.say(format!("Could not delete: {e}")),
+    }
 }
 
 pub fn import_ssh_config(w: Ws) {

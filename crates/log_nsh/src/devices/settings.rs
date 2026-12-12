@@ -295,7 +295,7 @@ fn body(w: Ws, name: &str, d: Device) -> View {
                 .gap(px(8.0))
                 .items_center()
                 .child(ui(format!("Delete {n}? This cannot be undone.")).text_color(rgb(pal::ERROR)))
-                .child(super::tab::button("Delete", "set-delete-go", true, move || remove(w, &n)))
+                .child(super::tab::button("Delete", "set-delete-go", true, move || super::remove(w, &n)))
                 .child(super::tab::button("Cancel", "set-delete-cancel", false, move || ask.set(false)))
         } else {
             view().flex_row().child(super::tab::button("Delete Device…", "set-delete", false, move || ask.set(true)))
@@ -346,21 +346,5 @@ fn save(w: Ws, name: &str) {
             w.say(format!("Saved {}", d.name));
         }
         Err(e) => w.say(format!("Could not save: {e}")),
-    }
-}
-
-fn remove(w: Ws, name: &str) {
-    super::disconnect(w, name);
-    let mut store = Store::load();
-    match store.remove(name) {
-        Ok(()) => {
-            w.close_page(&Page::Device(name.to_string()));
-            w.dev.rt.update(|m| {
-                m.remove(name);
-            });
-            w.dev.reload();
-            w.say(format!("Deleted {name}"));
-        }
-        Err(e) => w.say(format!("Could not delete: {e}")),
     }
 }

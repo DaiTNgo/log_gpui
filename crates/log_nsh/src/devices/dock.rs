@@ -6,12 +6,15 @@
 //! A row says only what a Device is: its kind's icon with the connection's
 //! dot, its name, its short address. A click opens its tab on Device
 //! Settings; a double click opens it connecting. Closing the tab disconnects.
+//! A right click opens its menu: Duplicate, Copy address, Delete Device…
+//! (which asks on the row itself).
 
 use super::{Conn, open, open_settings};
 use crate::device::{Device, Kind};
 use crate::kit::*;
 use crate::state::*;
-use nsh_core::element::input;
+use nsh_core::element::{input, overlay};
+use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
 /// Connection colors: the dot, and the Device status bar's text.
@@ -183,11 +186,15 @@ pub fn panel(w: Ws) -> View {
 }
 
 /// One Device: its kind's icon with the connection's dot, its name, its
-/// short address. Click: its Settings. Double click: connect.
+/// short address. Click: its Settings. Double click: connect. Right click:
+/// its menu ([`super::row_menu`]); while it asks "Delete …?", the question.
 fn row(w: Ws, d: Device) -> View {
     let name = d.name.clone();
     let n = d.name.clone();
     let look = dynamic(move || {
+        if w.dev.deleting.with(|x| x.as_deref() == Some(n.as_str())) {
+            return ask_delete(w, n.clone());
+        }
         let on = super::shown(w).as_deref() == Some(n.as_str());
         let rt = w.dev.rt.with(|m| m.get(&n).cloned());
         let conn = rt.as_ref().map(|r| r.conn).unwrap_or_default();
@@ -222,9 +229,54 @@ fn row(w: Ws, d: Device) -> View {
             .child(ui(d.name.clone()).flex_1().min_w(px(0.0)).truncate().text_color(rgb(if on { pal::ACCENT } else { pal::FG })).font_weight(FontWeight(if on { 500 } else { 400 })))
             .child(text(d.short()).max_w(percentage(0.5)).truncate().font_family(SANS).text_size(px(11.0)).whitespace_nowrap().text_color(rgb(pal::FAINT)))
     });
+    let (m, asking) = (name.clone(), name.clone());
     view()
         .cursor_pointer()
         .test_id(&format!("dev-{name}"))
-        .on_press(move |e: &PressEvent| if e.clicks >= 2 { open(w, &name) } else { open_settings(w, &name) })
+        .on_press(move |e: &PressEvent| {
+            if w.dev.deleting.with_untracked(|x| x.as_deref() == Some(asking.as_str())) {
+                return;
+            }
+            if e.clicks >= 2 { open(w, &name) } else { open_settings(w, &name) }
+        })
+        .on_context_menu(move |e: &ContextMenuEvent| super::row_menu(w, &m, e.page_position))
         .child(look)
+}
+
+/// Delete Device… asks on the row: the same question as Device Settings'
+/// Remove, with Delete and Cancel. Esc or a press anywhere else is Cancel.
+/// The name is cut in its middle when the dock is narrow; the buttons always show.
+fn ask_delete(w: Ws, name: String) -> View {
+    let cancel = move || w.dev.deleting.set(None);
+    let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
+    on_key_with("escape", always, move |_| cancel());
+    let me = element_ref();
+    let n = name.clone();
+    view()
+        .px(px(10.0))
+        .py(px(6.0))
+        .gap(px(6.0))
+        .bg(rgb(pal::BG))
+        .border_l(px(2.0))
+        .border_color(rgb(pal::ERROR))
+        .element_ref(&me)
+        .test_id(&format!("dev-ask-delete-{name}"))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .child(ui("Delete ").flex_none().text_color(rgb(pal::ERROR)))
+                .child(ui(name.clone()).flex_shrink(1.0).min_w(px(0.0)).number_of_lines(1u32).text_overflow(nsh_core::EllipsizeMode::Middle).text_color(rgb(pal::ERROR)).font_weight(FontWeight(500)))
+                .child(ui("?").flex_none().text_color(rgb(pal::ERROR))),
+        )
+        .child(ui("This cannot be undone.").text_size(px(11.5)).text_color(rgb(pal::MUTED)))
+        .child(
+            view()
+                .flex_row()
+                .gap(px(6.0))
+                .justify_end()
+                .child(super::tab::button("Cancel", "dev-delete-cancel", false, cancel))
+                .child(super::tab::button("Delete", "dev-delete-go", true, move || super::remove(w, &n))),
+        )
+        .child(overlay().anchor(&me).on_press_outside(move |_: &Point<Points>| cancel()))
 }
