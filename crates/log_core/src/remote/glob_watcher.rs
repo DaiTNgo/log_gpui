@@ -5,7 +5,7 @@
 use super::browse::{DirEntry, list_dir};
 use super::command::shell_quote;
 use crate::glob::{Glob, is_glob};
-use super::hub::RemoteSession;
+use super::session::RemoteSession;
 use super::{RemoteHub, ServerStore};
 use async_channel::{Receiver, Sender};
 use std::collections::{HashMap, HashSet};
