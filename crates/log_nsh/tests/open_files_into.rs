@@ -58,7 +58,7 @@ fn many_files_keep_open_on_screen_and_a_closed_space_stays_closed() {
     settle(&mut app, 200);
     app.type_text("id:pk-input", &format!("{}/*.log", many.display())).unwrap();
     settle(&mut app, 300);
-    assert!(has(&app, "Open all 40 matching files"), "{:?}", texts(&app));
+    assert!(has(&app, "all 40 matching files"), "{:?}", texts(&app));
     let open = app.screen().layout("id:pk-open").unwrap().expect("Open shows");
     assert!(!open.hidden && !open.clipped, "Open is cut: {open:?}");
     app.press("id:picker-backdrop").unwrap();

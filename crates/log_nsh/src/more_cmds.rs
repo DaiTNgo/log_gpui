@@ -7,11 +7,10 @@
 use crate::palette_ui::Command;
 use crate::state::*;
 
-/// Quick Connect (⌘⇧O): the Devices dock with its `user@host` field open.
+/// Quick Connect (⌘⇧O): the Open picker, its field ready for
+/// `user@host:/path`; the server is listed there, without leaving it.
 pub fn quick_connect(w: Ws) {
-    w.close_picker();
-    w.left.set(Some(LeftPanel::Devices));
-    w.dev.quick.set(Some(String::new()));
+    w.open_picker();
 }
 
 pub fn commands() -> Vec<Command> {

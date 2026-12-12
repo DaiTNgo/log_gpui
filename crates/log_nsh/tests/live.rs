@@ -111,7 +111,7 @@ fn live_log_spaces() {
     // ---- ⌘O with a Device's name: its Default Logs' folder, the logs in it ticked (not the rotated one).
     open_on(&mut app, "prod-2");
     until(&mut app, "listed", |a| shows(a, "id:pk-rfile-app.log") && shows(a, "id:pk-rfile-app.log.1"));
-    until(&mut app, "default logs ticked", |a| has(a, "Follow app.log, worker.log of prod-2 in"));
+    until(&mut app, "default logs ticked", |a| has(a, "app.log, worker.log") && has(a, "the newest lines"));
     assert!(has(&app, "a new Live Log Space “prod-2”"), "{:?}", texts(&app));
     app.press("id:pk-follow").unwrap();
     until(&mut app, "following", |a| has(a, "4 lines") && has(a, "Live · prod-2"));
@@ -178,7 +178,7 @@ fn live_log_spaces() {
 
     // ---- Load more on a file bigger than the Live Window (20): 10 older lines, Extended, back, the Full Read Limit (35).
     open_on(&mut app, "prod-2:/var/log/big/big.log");
-    until(&mut app, "typed file", |a| has(a, "Follow big.log of prod-2 in"));
+    until(&mut app, "typed file", |a| has(a, "big.log") && has(a, "prod-2") && has(a, "the newest lines"));
     app.press("id:pk-follow").unwrap();
     until(&mut app, "big", |a| has(a, "20 lines") && has(a, "Live · prod-2"));
     assert!(has(&app, "prod-2:/var/log/big/big.log · older lines left the window (Live Window 20)"), "{:?}", texts(&app));
@@ -200,7 +200,7 @@ fn live_log_spaces() {
 
     // ---- A Remote Command: its output is the log.
     open_on(&mut app, "prod-2$ kubectl logs -f worker");
-    until(&mut app, "command", |a| has(a, "Follow kubectl logs -f worker of prod-2 in"));
+    until(&mut app, "command", |a| has(a, "kubectl logs -f worker") && !has(a, "the newest lines"));
     app.press("id:pk-follow").unwrap();
     until(&mut app, "command space", |a| has(a, "Live · prod-2") && has(a, "0 lines"));
     fake.grow("kubectl logs -f worker", &line(1, "INFO"));
@@ -218,7 +218,7 @@ fn live_log_spaces() {
 
     // ---- A Live Log Space reads from one Device: in the picker, those of another Device are dimmed.
     open_on(&mut app, "prod-3:/var/log/big/big.log");
-    until(&mut app, "prod-3 file", |a| has(a, "Follow big.log of prod-3 in"));
+    until(&mut app, "prod-3 file", |a| has(a, "big.log") && has(a, "prod-3") && has(a, "the newest lines"));
     app.press("id:pk-live-into").unwrap();
     settle(&mut app, 150);
     assert!(has(&app, "prod-2 2 (Live on prod-2)"), "dimmed: {:?}", texts(&app));

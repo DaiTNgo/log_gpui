@@ -4,10 +4,22 @@ use crate::kit::*;
 use crate::state::*;
 use nsh_core::prelude::*;
 
-/// The status bar of the tab shown: Settings and a Log Format have only the dock icons.
+/// The status bar of the tab shown: Settings and a Log Format have only the dock
+/// icons; the start page (no Log Space open) has them and says so, nothing more.
 pub fn status_bar(w: Ws) -> View {
     let only_docks = computed(move || w.page.with(|p| matches!(p, Some(Page::Settings | Page::LogFormat(_) | Page::Command(_)))));
-    view().flex_none().child(dynamic(move || if only_docks.get() { docks_bar(w) } else { log_status_bar(w) }))
+    let start = computed(move || w.page.with(|p| p.is_none()) && w.spaces.with(|v| v.is_empty()));
+    view().flex_none().child(dynamic(move || {
+        if only_docks.get() {
+            docks_bar(w)
+        } else if start.get() {
+            docks_bar(w)
+                .child(vsep())
+                .child(view().flex_row().items_center().gap(px(6.0)).ml(px(6.0)).child(dot(pal::GHOST, 7.0)).child(ui("No Log Space").text_size(px(12.0)).text_color(rgb(pal::MUTED))))
+        } else {
+            log_status_bar(w)
+        }
+    }))
 }
 
 fn docks_bar(w: Ws) -> View {

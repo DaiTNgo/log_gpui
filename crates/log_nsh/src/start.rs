@@ -96,7 +96,7 @@ pub fn start_page(w: Ws) -> View {
         .child(ui(".log, .txt, .gz and .zip · files are read where they are, never changed").text_size(px(11.5)).text_color(rgb(pal::FAINT)));
     let servers = view()
         .child(ui("ON A SERVER").text_size(px(11.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FAINT)).px(px(12.0)).pb(px(4.0)))
-        .child(server_row(TERMINAL, "Quick Connect…", "user@host:/var/log/app.log — opened at once", Some("⌘⇧O"), "start-quick-connect", move || crate::more_cmds::quick_connect(w)))
+        .child(server_row(TERMINAL, "Quick Connect…", "user@host:/var/log/app.log — in the Open picker", Some("⌘⇧O"), "start-quick-connect", move || crate::more_cmds::quick_connect(w)))
         .child(server_row(ic::DEVICES, "Import hosts from ~/.ssh/config", "every Host that is not a Device yet", None, "start-import-ssh", move || {
             w.left.set(Some(LeftPanel::Devices));
             crate::devices::import_ssh_config(w)

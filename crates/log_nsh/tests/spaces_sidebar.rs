@@ -109,6 +109,9 @@ fn start_page_then_spaces_sidebar() {
     app.clear("id:pk-input").unwrap();
     app.type_text("id:pk-input", &format!("{}/*.log", dir.display())).unwrap();
     settle(&mut app, 300);
+    // The names are in Options (⌘.).
+    app.press_key("mod+.").unwrap();
+    settle(&mut app, 200);
     assert_eq!(app.screen().input_text("id:pk-space-name"), Ok(Some("payments 2")));
     assert!(has(&app, "payments is taken, so it got a number"), "{:?}", texts(&app));
     assert_eq!(app.screen().input_text("id:pk-name-0"), Ok(Some("app.log")));
@@ -142,6 +145,7 @@ fn start_page_then_spaces_sidebar() {
     settle(&mut app, 200);
     app.clear("id:pk-input").unwrap();
     app.type_text("id:pk-input", &format!("{}/app.log", other.display())).unwrap();
+    app.press_key("mod+.").unwrap();
     settle(&mut app, 200);
     app.press("id:pk-into").unwrap();
     app.press("id:pk-into-1").unwrap();

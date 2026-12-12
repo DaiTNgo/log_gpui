@@ -117,11 +117,96 @@ pub fn fmt_size(n: u64) -> String {
     if v >= 10.0 { format!("{v:.0} {}", UNITS[u]) } else { format!("{v:.1} {}", UNITS[u]) }
 }
 
+/// How a Recent entry was opened, and so how one click opens it again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Verb {
+    /// As they are: a Static Log Space.
+    #[default]
+    Open,
+    /// As they grow: a Live Log Space.
+    Follow,
+    /// Copied whole from a Device once: a Static Log Space.
+    Copy,
+}
+
+impl Verb {
+    pub fn label(self) -> &'static str {
+        match self {
+            Verb::Open => "Open",
+            Verb::Follow => "Follow",
+            Verb::Copy => "Copy",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Verb::Open => "open",
+            Verb::Follow => "follow",
+            Verb::Copy => "copy",
+        }
+    }
+
+    fn from_key(k: &str) -> Self {
+        match k {
+            "follow" => Verb::Follow,
+            "copy" => Verb::Copy,
+            _ => Verb::Open,
+        }
+    }
+}
+
 /// A set of files opened together: one click in Recent opens them again.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// On this Mac `paths` are its files; on a Device (`device`) they are paths
+/// on it, and `glob` is the pattern typed when the files came from one.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Recent {
     pub name: String,
     pub paths: Vec<PathBuf>,
+    pub device: Option<String>,
+    pub verb: Verb,
+    pub glob: Option<String>,
+    /// When it was opened, in seconds since the epoch (0: not known).
+    pub at: u64,
+}
+
+impl Recent {
+    /// Files of this Mac opened as they are.
+    pub fn local(name: impl Into<String>, paths: Vec<PathBuf>) -> Self {
+        Recent { name: name.into(), paths, at: now(), ..Default::default() }
+    }
+
+    /// Where its files are: `~/Downloads`, `3 files`, `prod-2:/var/log/api`.
+    pub fn place(&self) -> String {
+        match (&self.device, self.paths.as_slice()) {
+            (Some(d), [one, ..]) => {
+                let p = one.to_string_lossy();
+                let dir = p.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+                format!("{d}:{}", if dir.is_empty() { "/" } else { dir })
+            }
+            (Some(d), []) => d.clone(),
+            (None, [one]) => one.parent().map(tilde).unwrap_or_default(),
+            (None, many) => format!("{} files", many.len()),
+        }
+    }
+}
+
+/// Seconds since the epoch.
+pub fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// How long ago `at` was, as the Recent list says it: `5 min`, `2 h`, `3 d`.
+pub fn ago(at: u64, now: u64) -> String {
+    if at == 0 || at > now {
+        return String::new();
+    }
+    let s = now - at;
+    match s {
+        0..=59 => "now".into(),
+        60..=3599 => format!("{} min", s / 60),
+        3600..=86_399 => format!("{} h", s / 3600),
+        _ => format!("{} d", s / 86_400),
+    }
 }
 
 /// The most Recent entries kept.
@@ -146,32 +231,56 @@ fn recent_file() -> PathBuf {
     config_dir().join("recent.tsv")
 }
 
-/// The Recent list, newest first: one line each, the name then its paths, tab-separated.
-pub fn load_recent() -> Vec<Recent> {
-    let Ok(text) = std::fs::read_to_string(recent_file()) else { return Vec::new() };
-    text.lines()
-        .filter_map(|l| {
-            let mut parts = l.split('\t');
-            let name = parts.next()?.to_string();
-            let paths: Vec<PathBuf> = parts.filter(|p| !p.is_empty()).map(PathBuf::from).collect();
-            (!paths.is_empty()).then_some(Recent { name, paths })
-        })
-        .take(RECENT_MAX)
-        .collect()
+/// One line of `recent.tsv`: the name, then `@key=value` fields (Device,
+/// verb, glob, time), then the paths, tab-separated. Older lines have no
+/// `@` fields: files of this Mac, opened as they are.
+fn read_line(l: &str) -> Option<Recent> {
+    let mut parts = l.split('\t');
+    let mut r = Recent { name: parts.next()?.to_string(), ..Default::default() };
+    for p in parts.filter(|p| !p.is_empty()) {
+        match p.strip_prefix('@').and_then(|kv| kv.split_once('=')) {
+            Some(("dev", v)) => r.device = Some(v.to_string()),
+            Some(("verb", v)) => r.verb = Verb::from_key(v),
+            Some(("glob", v)) => r.glob = Some(v.to_string()),
+            Some(("t", v)) => r.at = v.parse().unwrap_or(0),
+            Some(_) => {}
+            None => r.paths.push(PathBuf::from(p)),
+        }
+    }
+    (!r.paths.is_empty()).then_some(r)
 }
 
-/// Puts `r` first (dropping an older entry of the same files) and saves the list.
+fn write_line(r: &Recent) -> String {
+    let mut f = vec![r.name.replace('\t', " ")];
+    if let Some(d) = &r.device {
+        f.push(format!("@dev={d}"));
+    }
+    if r.verb != Verb::Open {
+        f.push(format!("@verb={}", r.verb.key()));
+    }
+    if let Some(g) = &r.glob {
+        f.push(format!("@glob={g}"));
+    }
+    if r.at != 0 {
+        f.push(format!("@t={}", r.at));
+    }
+    f.extend(r.paths.iter().map(|p| p.display().to_string()));
+    format!("{}\n", f.join("\t"))
+}
+
+/// The Recent list, newest first.
+pub fn load_recent() -> Vec<Recent> {
+    let Ok(text) = std::fs::read_to_string(recent_file()) else { return Vec::new() };
+    text.lines().filter_map(read_line).take(RECENT_MAX).collect()
+}
+
+/// Puts `r` first (dropping an older entry of the same files, on the same
+/// Device, opened the same way) and saves the list.
 pub fn remember(list: &mut Vec<Recent>, r: Recent) {
-    list.retain(|x| x.paths != r.paths);
+    list.retain(|x| !(x.paths == r.paths && x.device == r.device && x.verb == r.verb));
     list.insert(0, r);
     list.truncate(RECENT_MAX);
-    let text: String = list
-        .iter()
-        .map(|r| {
-            let paths: Vec<String> = r.paths.iter().map(|p| p.display().to_string()).collect();
-            format!("{}\t{}\n", r.name.replace('\t', " "), paths.join("\t"))
-        })
-        .collect();
+    let text: String = list.iter().map(write_line).collect();
     let _ = std::fs::create_dir_all(config_dir());
     let _ = std::fs::write(recent_file(), text);
 }
@@ -217,11 +326,22 @@ mod tests {
         unsafe { std::env::set_var("LOG_NSH_CONFIG_DIR", d.join("cfg")) };
         let mut r = load_recent();
         assert!(r.is_empty());
-        remember(&mut r, Recent { name: "one".into(), paths: vec![d.join("a.log")] });
-        remember(&mut r, Recent { name: "two".into(), paths: vec![d.join("a.log"), d.join("b.log")] });
-        remember(&mut r, Recent { name: "one again".into(), paths: vec![d.join("a.log")] });
+        remember(&mut r, Recent::local("one", vec![d.join("a.log")]));
+        remember(&mut r, Recent::local("two", vec![d.join("a.log"), d.join("b.log")]));
+        remember(&mut r, Recent::local("one again", vec![d.join("a.log")]));
         let back = load_recent();
         assert_eq!(back.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), vec!["one again", "two"]);
+        // A Device's Follow is kept with its Device, verb and glob; an old line still reads.
+        let mut f = Recent { name: "api".into(), paths: vec![PathBuf::from("/var/log/api/app.log")], device: Some("prod-2".into()), verb: Verb::Follow, glob: Some("/var/log/api/*.log".into()), at: 100 };
+        remember(&mut r, f.clone());
+        assert_eq!(load_recent()[0], f);
+        assert_eq!(f.place(), "prod-2:/var/log/api");
+        f.verb = Verb::Copy;
+        remember(&mut r, f);
+        assert_eq!(load_recent().len(), 4, "Follow and Copy of the same files are two entries");
+        assert_eq!(read_line("old\t/tmp/a.log").unwrap(), Recent { name: "old".into(), paths: vec![PathBuf::from("/tmp/a.log")], ..Default::default() });
+        assert_eq!(ago(0, 10), "");
+        assert_eq!(ago(100, 100 + 7200), "2 h");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

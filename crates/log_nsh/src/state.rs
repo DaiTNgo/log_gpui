@@ -201,6 +201,8 @@ pub struct Ws {
     pub sb: crate::left_dock::Sidebar,
     /// The picker's Name fields (a new Log Space's, each file's).
     pub pk_names: crate::picker_ui::PkNames,
+    /// The picker's choices: Open or Follow, from when, Options shown, ….
+    pub pk_opt: crate::picker_ui::PkOpts,
     /// Search: its Matches (for the view, the ruler and the Focus Pane) and its error.
     pub search: crate::search::Search,
     /// Filter and Highlight Rules (the right dock's panels).
@@ -269,6 +271,7 @@ impl Ws {
             page: signal(None),
             sb: crate::left_dock::Sidebar::new(),
             pk_names: crate::picker_ui::PkNames::new(),
+            pk_opt: crate::picker_ui::PkOpts::new(),
             search: crate::search::Search::new(),
             fh: crate::filter_hl::FilterHl::new(),
             marks: crate::marks::Marks::new(),
@@ -450,6 +453,12 @@ impl Ws {
         let Some((space_label, all, names)) = plan(base.as_ref()) else { return };
         let base = base.map(|b| b.space);
         let count = all.len();
+        // What the Done line names: the file's own name, as the space shows it.
+        let what = if count == 1 {
+            names.first().filter(|n| !n.trim().is_empty()).cloned().unwrap_or_else(|| all[0].file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default())
+        } else {
+            format!("{count} files")
+        };
         status.set(format!("Opening {count} file{}…", if count == 1 { "" } else { "s" }));
         root.run(|| spawn(async move {
             let label = space_label.clone();
@@ -490,9 +499,14 @@ impl Ws {
                     spaces.set(v);
                     activate(Some(shared));
                     status.set(String::new());
-                    let mut r = recent.get();
-                    picker::remember(&mut r, Recent { name: space_label, paths: all });
-                    recent.set(r);
+                    say(format!("Opened {what} in {space_label}"));
+                    // Copies of a Device's files: its own Recent entry opens them again.
+                    let copies = picker::config_dir().join("device-copies");
+                    if !all.iter().all(|p| p.starts_with(&copies)) {
+                        let mut r = recent.get();
+                        picker::remember(&mut r, Recent::local(space_label, all));
+                        recent.set(r);
+                    }
                 }
                 Ok(Err(e)) => {
                     status.set(String::new());
@@ -528,6 +542,7 @@ impl Ws {
         pk_into_menu.set(false);
         open_menu.set(false);
         self.pk_names.reset();
+        self.pk_opt.reset();
         self.live.pk.reset();
         pk_open.set(true);
         set_timeout(std::time::Duration::from_millis(30), move || pk_field.focus());
@@ -537,6 +552,7 @@ impl Ws {
         let Ws { pk_open, pk_into_menu, .. } = self;
         pk_open.set(false);
         pk_into_menu.set(false);
+        self.pk_opt.pop.set(None);
     }
 
     /// A path on this Mac lists its folder; anything else (a server) waits for the Devices dock.
@@ -573,23 +589,12 @@ impl Ws {
     }
 
     pub fn pk_go(self) {
-        let Ws { pk_into, .. } = self;
-        // A Device typed: Follow.
+        // A Device typed: Follow (or Copy whole).
         if !self.pk_q.get().trim().is_empty() && !self.pk_local() {
             crate::live::picker::go(self);
             return;
         }
-        let close_picker = move || self.close_picker();
-        let pk_targets = move || self.pk_targets();
-        let paths = pk_targets();
-        if paths.is_empty() {
-            return;
-        }
-        let into = pk_into.get();
-        // The names in the picker's fields; Open is off while one is taken.
-        let Some((name, names)) = self.pk_names.chosen(self, &paths) else { return };
-        close_picker();
-        self.open_space_as(paths, into, name, names);
+        crate::picker_ui::go_local(self);
     }
 
     pub fn browse_mac(self) {

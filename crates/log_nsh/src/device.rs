@@ -515,6 +515,13 @@ pub trait Remote: Send + Sync {
     fn follow(&self, _d: &Device, _what: &Follow, _window: usize) -> Result<SourceHandle, String> {
         Err("This Device cannot follow files".into())
     }
+
+    /// As [`Remote::follow`], a file read from its Starting Time `start` (a
+    /// span such as `1h`, or a time on the file's clock; None: its newest lines).
+    fn follow_from(&self, d: &Device, what: &Follow, window: usize, start: Option<String>) -> Result<SourceHandle, String> {
+        let _ = start;
+        self.follow(d, what, window)
+    }
 }
 
 /// A piece of what a command run with [`Remote::exec`] prints.
@@ -840,6 +847,10 @@ impl Remote for SshRemote {
     }
 
     fn follow(&self, d: &Device, what: &Follow, window: usize) -> Result<SourceHandle, String> {
+        self.follow_from(d, what, window, None)
+    }
+
+    fn follow_from(&self, d: &Device, what: &Follow, window: usize, start: Option<String>) -> Result<SourceHandle, String> {
         let server_id = d.server_id.clone().ok_or("Not an SSH Device")?;
         let servers = Arc::new(Mutex::new(Store::load().servers));
         let hub = self.hub.clone();
@@ -851,7 +862,7 @@ impl Remote for SshRemote {
                 path: path.clone(),
                 name: format!("{}:{path}", d.name),
                 window,
-                start_time: None,
+                start_time: start.filter(|t| !t.trim().is_empty()),
                 glob_inodes: None,
                 resume: None,
             }
