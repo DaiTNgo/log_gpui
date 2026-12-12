@@ -460,6 +460,10 @@ impl Ws {
             self.marks.text_sel.set(None);
             return;
         }
+        // Selecting text in a row makes it the current line (a drag is no click).
+        if self.selected.get_untracked() != Some(n) {
+            self.selected.set(Some(n));
+        }
         let begin = match start {
             Some(s) => utf16_to_byte(shown, s),
             None => shown.find(text).unwrap_or(0),

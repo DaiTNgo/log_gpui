@@ -59,6 +59,7 @@ mod filter_hl;
 mod bookmarks;
 mod bottom;
 mod commands;
+mod duration_fmt;
 mod focus_pane;
 mod grid;
 mod inspector;
@@ -86,6 +87,7 @@ mod tab_bar;
 mod terminal;
 mod title;
 mod view_bar;
+mod view_nav;
 
 pub use crate::grid::ROW_H;
 pub use crate::state::{Cols, SharedSpace};
