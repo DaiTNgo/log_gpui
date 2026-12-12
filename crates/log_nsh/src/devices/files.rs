@@ -12,7 +12,8 @@ use super::{Conn, DPanel, Rt, View as DView, picked};
 use crate::device::{self, FileEntry, fmt_size};
 use crate::kit::*;
 use crate::state::*;
-use nsh_core::element::input;
+use nsh_core::element::{input, overlay};
+use nsh_core::overlay::{Align, Placement};
 use nsh_core::prelude::*;
 use std::path::PathBuf;
 
@@ -519,6 +520,7 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
     let modified = at.map(|t| modified_label(t, chrono::Local::now())).unwrap_or_default();
     let modified_full = at.map(|t| t.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
     let menu_open = rt.menu.as_deref() == Some(full.as_str());
+    let more = element_ref();
     let (n1, n2) = (name.to_string(), name.to_string());
     let (f1, f2) = (full.clone(), full.clone());
     let is_dir = e.is_dir;
@@ -582,6 +584,7 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
                 .rounded(px(4.0))
                 .items_center()
                 .justify_center()
+                .element_ref(&more)
                 .bg(rgb(if menu_open { pal::ACCENT_SOFT } else { pal::DOCK }))
                 .hover(|s| s.bg(rgb(pal::HOVER)))
                 .label(format!("More for {}", e.name))
@@ -590,7 +593,19 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
                 .child(ui("⋯").text_color(rgb(pal::MUTED))),
         );
     if menu_open {
-        row = view().child(row).child(row_menu(w, name, &full, e.is_dir, archive));
+        // It floats under the ⋯, over the rows below: nothing moves. Beside
+        // the row, not in it, so its presses do not reach the row's.
+        let (na, nb) = (name.to_string(), name.to_string());
+        row = view().child(row).child(
+            overlay()
+                .anchor(&more)
+                .placement(Placement::Bottom)
+                .align(Align::End)
+                .offset(Points(4.0))
+                .on_press_outside(move |_: &Point<Points>| devs.update(&na, |rt| rt.menu = None))
+                .on_cancel(move || devs.update(&nb, |rt| rt.menu = None))
+                .child(row_menu(w, name, &full, e.is_dir, archive)),
+        );
     }
     row
 }
@@ -638,7 +653,7 @@ fn row_menu(w: Ws, name: &str, full: &str, is_dir: bool, archive: bool) -> View 
     let sep = || view().h(px(1.0)).mx(px(6.0)).my(px(3.0)).bg(rgb(pal::LINE_SOFT));
     let n = name.to_string();
     let f = full.to_string();
-    let mut m = view().mx(px(10.0)).mb(px(4.0)).py(px(4.0)).rounded(px(7.0)).border_1().border_color(rgb(pal::LINE)).bg(rgb(pal::BG)).test_id("dev-row-menu");
+    let mut m = view().w(px(230.0)).py(px(4.0)).rounded(px(7.0)).border_1().border_color(rgb(pal::LINE)).bg(rgb(pal::BG)).test_id("dev-row-menu");
     if is_dir {
         let (a, b, c, d) = (n.clone(), n.clone(), n.clone(), n.clone());
         let (fa, fb, fc, fd) = (f.clone(), f.clone(), f.clone(), f.clone());

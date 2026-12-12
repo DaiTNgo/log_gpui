@@ -13,7 +13,8 @@ use super::{Conn, open, open_settings};
 use crate::device::{Device, Kind};
 use crate::kit::*;
 use crate::state::*;
-use nsh_core::element::{input, overlay};
+use nsh_core::element::{ElementRef, input, overlay};
+use nsh_core::overlay::{Align, Placement};
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
@@ -54,9 +55,9 @@ pub fn dot_color(c: Conn) -> u32 {
     }
 }
 
-/// The panel under the dock's head (its ▾ menu included).
+/// The panel under the dock's head (its ▾ menu and Quick Connect float: [`add_menu`]).
 pub fn panel(w: Ws) -> View {
-    let Ws { dev, open_menu, .. } = w;
+    let Ws { dev, .. } = w;
     let field = |id: &'static str, placeholder: &'static str, sig: Signal<String>| {
         input()
             .flex_1()
@@ -75,74 +76,6 @@ pub fn panel(w: Ws) -> View {
     };
     let q = dev.q;
     let filter = view().flex_none().flex_row().items_center().gap(px(6.0)).px(px(8.0)).pt(px(8.0)).pb(px(4.0)).child(icon(ic::SEARCH, 12.0).text_color(rgb(pal::FAINT))).child(field("dev-filter", "Filter: name, address, kind or tag", q));
-
-    // Quick Connect: `user@host[:port][:/path]`, Enter opens it.
-    let quick = when(move || dev.quick.get().is_some(), move || {
-        let typed = signal(dev.quick.get_untracked().unwrap_or_default());
-        view()
-            .px(px(8.0))
-            .pb(px(6.0))
-            .gap(px(4.0))
-            .child(ui("Quick Connect").text_size(px(11.0)).font_weight(FontWeight(600)).text_color(rgb(pal::MUTED)))
-            .child(
-                view().flex_row().gap(px(6.0)).child(
-                    input()
-                        .flex_1()
-                        .h(px(26.0))
-                        .px(px(8.0))
-                        .rounded(px(5.0))
-                        .border_1()
-                        .border_color(rgb(pal::ACCENT_BORDER))
-                        .bg(rgb(pal::BG))
-                        .font_family(MONO)
-                        .text_size(px(11.5))
-                        .placeholder("user@host[:port][:/path]")
-                        .value(typed)
-                        .on_change(move |s: &str| typed.set(s.to_string()))
-                        .on_submit(move |s: &str| super::quick_connect(w, s))
-                        .test_id("dev-quick"),
-                ),
-            )
-            .child(
-                text("Opens the Device with that address, saving it when it is new.")
-                    .font_family(SANS)
-                    .text_size(px(11.0))
-                    .text_color(rgb(pal::HINT)),
-            )
-    });
-
-    // The ▾ menu of the dock's head, while the Devices panel shows.
-    let menu = when(move || open_menu.get(), move || {
-        let item = |label: &'static str, hint: &'static str, key: &'static str, id: &'static str, go: Box<dyn Fn()>| {
-            view()
-                .h(px(40.0))
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .px(px(10.0))
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(pal::HOVER)))
-                .test_id(id)
-                .on_press(move || {
-                    open_menu.set(false);
-                    go();
-                })
-                .child(view().flex_1().child(ui(label).text_color(rgb(pal::FG))).child(ui(hint).text_size(px(11.0)).text_color(rgb(pal::FAINT))))
-                .child(mono(key).text_size(px(11.0)).text_color(rgb(pal::FAINT)))
-        };
-        view()
-            .mx(px(8.0))
-            .mb(px(6.0))
-            .py(px(4.0))
-            .rounded(px(7.0))
-            .border_1()
-            .border_color(rgb(pal::LINE))
-            .bg(rgb(pal::BG))
-            .test_id("dev-menu")
-            .child(item("Quick Connect…", "user@host, opened at once", "⌘⇧O", "dev-menu-quick", Box::new(move || dev.quick.set(Some(String::new())))))
-            .child(item("Import from ~/.ssh/config…", "every Host that is not a Device yet", "", "dev-menu-import", Box::new(move || super::import_ssh_config(w))))
-            .child(item("Add Device…", "SSH, ADB, Serial or Telnet", "", "dev-menu-add", Box::new(move || super::add_device(w))))
-    });
 
     // Built again only when the Devices or the filter change: a row stays
     // the same view while its tab opens or connects, so a double click on it
@@ -183,7 +116,102 @@ pub fn panel(w: Ws) -> View {
         v
     });
 
-    view().flex_1().min_h(px(0.0)).test_id("devices-panel").child(menu).child(filter).child(quick).child(scroll().flex_1().min_h(px(0.0)).child(list))
+    view().flex_1().min_h(px(0.0)).test_id("devices-panel").child(filter).child(scroll().flex_1().min_h(px(0.0)).child(list))
+}
+
+/// The ▾ menu of the dock's head and its Quick Connect field, while the
+/// Devices panel shows: they float under the ▾ (`anchor`), over the panel,
+/// and push nothing down.
+pub fn add_menu(w: Ws, anchor: ElementRef) -> View {
+    let Ws { dev, open_menu, .. } = w;
+    // Quick Connect: `user@host[:port][:/path]`, Enter opens it. It floats
+    // under the ▾ too, like the menu, over the panel.
+    let quick = when(move || dev.quick.get().is_some(), move || {
+        let typed = signal(dev.quick.get_untracked().unwrap_or_default());
+        let card = view()
+            .w(px(234.0))
+            .p(px(8.0))
+            .gap(px(4.0))
+            .rounded(px(7.0))
+            .border_1()
+            .border_color(rgb(pal::LINE))
+            .bg(rgb(pal::BG))
+            .test_id("dev-quick-card")
+            .child(ui("Quick Connect").text_size(px(11.0)).font_weight(FontWeight(600)).text_color(rgb(pal::MUTED)))
+            .child(
+                view().flex_row().gap(px(6.0)).child(
+                    input()
+                        .flex_1()
+                        .h(px(26.0))
+                        .px(px(8.0))
+                        .rounded(px(5.0))
+                        .border_1()
+                        .border_color(rgb(pal::ACCENT_BORDER))
+                        .bg(rgb(pal::BG))
+                        .font_family(MONO)
+                        .text_size(px(11.5))
+                        .placeholder("user@host[:port][:/path]")
+                        .value(typed)
+                        .on_change(move |s: &str| typed.set(s.to_string()))
+                        .auto_focus(true)
+                        .on_submit(move |s: &str| super::quick_connect(w, s))
+                        .test_id("dev-quick"),
+                ),
+            )
+            .child(
+                text("Opens the Device with that address, saving it when it is new.")
+                    .font_family(SANS)
+                    .text_size(px(11.0))
+                    .text_color(rgb(pal::HINT)),
+            );
+        overlay()
+            .anchor(&anchor)
+            .placement(Placement::Bottom)
+            .align(Align::End)
+            .offset(Points(4.0))
+            .on_press_outside(move |_: &Point<Points>| dev.quick.set(None))
+            .on_cancel(move || dev.quick.set(None))
+            .child(card)
+    });
+
+    view().child(quick).child(when(move || open_menu.get(), move || {
+        let item = |label: &'static str, hint: &'static str, key: &'static str, id: &'static str, go: Box<dyn Fn()>| {
+            view()
+                .h(px(40.0))
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .px(px(10.0))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .test_id(id)
+                .on_press(move || {
+                    open_menu.set(false);
+                    go();
+                })
+                .child(view().flex_1().child(ui(label).text_color(rgb(pal::FG))).child(ui(hint).text_size(px(11.0)).text_color(rgb(pal::FAINT))))
+                .child(mono(key).text_size(px(11.0)).text_color(rgb(pal::FAINT)))
+        };
+        let card = view()
+            .w(px(234.0))
+            .py(px(4.0))
+            .rounded(px(7.0))
+            .border_1()
+            .border_color(rgb(pal::LINE))
+            .bg(rgb(pal::BG))
+            .test_id("dev-menu")
+            .child(item("Quick Connect…", "user@host, opened at once", "⌘⇧O", "dev-menu-quick", Box::new(move || dev.quick.set(Some(String::new())))))
+            .child(item("Import from ~/.ssh/config…", "every Host that is not a Device yet", "", "dev-menu-import", Box::new(move || super::import_ssh_config(w))))
+            .child(item("Add Device…", "SSH, ADB, Serial or Telnet", "", "dev-menu-add", Box::new(move || super::add_device(w))));
+        overlay()
+            .anchor(&anchor)
+            .placement(Placement::Bottom)
+            .align(Align::End)
+            .offset(Points(4.0))
+            .on_press_outside(move |_: &Point<Points>| open_menu.set(false))
+            .on_cancel(move || open_menu.set(false))
+            .child(card)
+    }))
 }
 
 /// One Device: its kind's icon with the connection's dot, its name, its

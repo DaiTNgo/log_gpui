@@ -341,7 +341,10 @@ pub fn left_dock(w: Ws) -> View {
     let Ws { open_menu, left, .. } = w;
     let open_picker = move || w.open_picker();
     let devices = move || left.get() == Some(LeftPanel::Devices);
-    let head = move || view().flex_none().px(px(8.0)).pt(px(8.0)).pb(px(6.0)).border_b(px(1.0)).border_color(rgb(pal::LINE_SOFT)).child(
+    let head = move || {
+        // The ▾: its menu floats under it, over the panel.
+        let more = element_ref();
+        view().flex_none().px(px(8.0)).pt(px(8.0)).pb(px(6.0)).border_b(px(1.0)).border_color(rgb(pal::LINE_SOFT)).child(
         view()
             .h(px(28.0))
             .flex_row()
@@ -385,11 +388,18 @@ pub fn left_dock(w: Ws) -> View {
                     .bg(move || if open_menu.get() { rgb(pal::ACCENT_SOFT) } else { rgba(0) })
                     .hover(|s| s.bg(rgb(pal::HOVER)))
                     .label("More ways to open logs")
+                    .element_ref(&more)
                     .test_id("open-more")
-                    .on_press(move || open_menu.set(!open_menu.get()))
+                    .on_press(move || {
+                        // Quick Connect floats where the menu does: one at a time.
+                        w.dev.quick.set(None);
+                        open_menu.set(!open_menu.get());
+                    })
                     .child(icon(ic::CHEV_DOWN, 10.0).text_color(rgb(pal::ACCENT)))
             })),
-    );
+        )
+        .child(when(devices, move || crate::devices::dock::add_menu(w, more)))
+    };
     let body = dynamic(move || match left.get() {
         Some(LeftPanel::Devices) => crate::devices::dock::panel(w),
         Some(LeftPanel::Commands) => crate::commands::dock::panel(w),
