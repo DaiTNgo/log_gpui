@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] The shared parallel helpers use rayon; per-call thread spawning is gone
 - [ ] The continuation-line fix-up after parallel parsing is unchanged

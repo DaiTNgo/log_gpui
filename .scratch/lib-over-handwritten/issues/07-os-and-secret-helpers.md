@@ -7,7 +7,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] No `unsafe` byte fill for secrets remains
 - [ ] Free space needs no child process and no hand-written `extern` block

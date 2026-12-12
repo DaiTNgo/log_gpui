@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] One matcher in log_core; the three recursive matchers are gone
 - [ ] The Open picker keeps its rules: case-insensitive, and a pattern with no wildcard matches as a prefix (a thin wrapper over the shared matcher)

@@ -4,7 +4,7 @@
 
 **Blocked by:** 03 (Atomic save helper, used by log_core)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] History, prefs and recent files save through the shared helper
 - [ ] log_nsh's own whole-file writer is replaced by the shared helper

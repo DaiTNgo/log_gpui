@@ -10,7 +10,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Each helper has one definition
 - [ ] A test pins FNV-1a outputs for a few known inputs before and after
