@@ -27,7 +27,7 @@ A tab of the tab strip kept at its start. It moves in front of the other tabs, s
 _Avoid_: Pin Toggle (that pins a column), frozen tab, sticky tab.
 
 **Source Column**:
-The column in a Log Space's Parsed View that names each row's Source File. It is pinnable and filterable. Whether the Focus Pane shows it is a switch in the Columns section.
+The column in a Log Space's Parsed View that names each row's Source File. It is pinnable and filterable. Whether it shows, in the Canvas and the Focus Pane alike, is its switch in the Columns section, kept by the Log Space; a new Log Space takes it from the "Source Column" setting, which also sets it in any Log Space whose switch was never changed (ADR-0021).
 _Avoid_: File column, origin column.
 
 **Log Name Column**:
@@ -215,17 +215,17 @@ The most memory every Warm Tab may keep, one value for the whole app (512 MB by 
 _Avoid_: Tab cache size, memory limit.
 
 **Parsed View**:
-The one view of a log, the Unified Canvas: the file split into detected columns, with Search, Markers and Highlight Rules. It always shows every line and every column (every Detected Field, Source for a Log Space of two or more files, Stream for a Log Space with a Remote Command, Log Name once turned on), scrolling sideways when they do not fit; Filter narrows only the Focus Pane below it. There is no other view of the lines (ADR-0018).
+The one view of a log, the Unified Canvas: the file split into detected columns, with Search, Markers and Highlight Rules. It always shows every line, and the columns switched on in the Columns section, the same ones as the Focus Pane below it (TIMESTAMP and MESSAGE always; Source only for a Log Space of two or more files), scrolling sideways when they do not fit; Filter narrows only the Focus Pane (ADR-0021). There is no other view of the lines (ADR-0018).
 _Avoid_: Raw View, table view, grid view.
 
 ### Marking
 
 **Marker**:
-A color the user puts by hand on text they selected within one line of one file, so it stands out when reading or in a screenshot. It never spans lines: a stretch of lines is kept as a Bookmark. Selecting text never opens anything: `M` paints it in the color used last (`M` again changes to the next color), "Mark here" in the Selection Menu paints it in a chosen color, and "Color…" there or Color Selection (⌘⇧H) opens the color bar.
+A color the user puts by hand on text they selected within one cell of one line of one file (any cell: TIMESTAMP, LEVEL, MODULE, a field, MESSAGE; or the Inspector), so it stands out when reading or in a screenshot. It sits on the characters of the stored line, so the Inspector paints the same ones. It never spans lines: a stretch of lines is kept as a Bookmark. Selecting text never opens anything: `M` paints it in the color used last (`M` again changes to the next color), "Mark here" in the Selection Menu paints it in a chosen color, and "Color…" there or Color Selection (⌘⇧H) opens the color bar.
 _Avoid_: Tag, annotation, Bookmark (that keeps whole lines).
 
 **Line Selection**:
-Whole lines selected by clicking or dragging in the Gutter of the view or the Focus Pane (Shift extends, ⌘ adds). It is apart from selecting text in cells: it is for copying lines and making Bookmarks, never for colors or Filter.
+Whole lines selected by clicking or dragging in the Gutter of the view or the Focus Pane (Shift extends, ⌘ adds). It is apart from selecting text in a cell, the only other kind of selection (text never runs from one cell or line into another): it is for copying lines (⌘C when no text is selected) and making Bookmarks, never for colors or Filter. A right click on a line outside it replaces it with that line, without Undo.
 _Avoid_: Row selection, multi-select.
 
 **Bookmark**:
@@ -241,11 +241,11 @@ The tab of the Focus Pane listing the Log Space's Bookmarks as cards, each with 
 _Avoid_: Evidence tab, bookmark panel.
 
 **Line Menu**:
-The right-click menu on a Line Selection: Copy lines, Bookmark, and adding the lines to an existing Bookmark.
+The right-click menu on a line where no text is selected under the pointer: on the Line Selection when the line is in it, else on that line alone (which becomes the Line Selection). It has Copy line / Copy N lines, Bookmark, and an "Add to Bookmark" submenu (the Bookmark used last first, with `⇧B`; absent while the Log Space has none). Never colors, Filter or Log Format….
 _Avoid_: Gutter menu, row menu.
 
 **Selection Menu**:
-The one right-click menu on text, in the Parsed View and the Focus Pane. On a selection it offers Copy, "Mark here" (`M`) and "Highlight everywhere" (`H`), each a row of colors, and "Color…"; on a cell, Show only / Hide its value and "Highlight rows where …" (not on TIMESTAMP); on a Marker or Text Highlight, changing or removing it. Lines selected in the Gutter have the Line Menu instead.
+The right-click menu on text selected in one cell, in the Parsed View, the Focus Pane or the Inspector. It offers Copy, "Mark here" (`M`), "Highlight everywhere" (`H`) and "Color…", then removing the Marker or Text Highlight the selection is on. A selection over several lines in the Inspector offers Copy only. It never filters nor makes a Highlight Rule: those are made in the right dock. A right click on a cell with nothing selected opens the Line Menu.
 _Avoid_: Cell menu, context menu.
 
 **Level Marker**:
@@ -282,10 +282,14 @@ _Avoid_: Sub line, child line, stack line.
 The nearest line above a Continuation Line that has its own timestamp.
 _Avoid_: Head line, main line.
 
+**Time Gap**:
+A thin rule along the top edge of a Main View row, with a label such as "+12.4 s" starting in the Gutter, drawn when the line comes more than the Time Gap setting (5 s by default; 0 turns it off) after the nearest line above it in the view that has its own timestamp. Continuation Lines never have one and are passed over when looking up; a row under a Break has none, since the Break explains the quiet. It is not a row: it has no line number, does not change the row's height, is never a Match, never copied, and has no effect on Filter. Unlike a Break, it says nothing about the file, only about the time between two lines shown. The Bottom View does not draw it.
+_Avoid_: Gap row, pause marker, delta row.
+
 ### Canvas, Search and Filter
 
 **Column Header**:
-The top-anchored label area of a data column providing title identification, resize handling, and column-level controls (the Sticky Column pin; a column cannot be hidden or renamed on the Canvas).
+The top-anchored label area of a data column providing title identification, resize handling, and column-level controls (the Sticky Column pin). The Canvas and the Focus Pane each have one, with the same columns. Its right-click menu has "Hide column" (not on TIMESTAMP or MESSAGE, which always show), undone with ⌘Z, and "Columns…"; while columns are switched off, "+N hidden" at its end opens the Columns section. A column is never renamed there (ADR-0021).
 _Avoid_: Column title, table header.
 
 **Sticky Column**:
@@ -307,7 +311,7 @@ The persistent non-scrolling leftmost margin displaying line numbers and row mar
 _Avoid_: Margin, line number bar.
 
 **Unified Canvas**:
-The continuous scrollable rendering surface encompassing both sticky and free-scrolling columns, governed by a single full-width horizontal scrollbar. It shows every column of the lines and the Log Space; the user cannot hide one.
+The continuous scrollable rendering surface encompassing both sticky and free-scrolling columns, governed by a single full-width horizontal scrollbar. It shows the columns switched on in the Columns section, the same as the Focus Pane; TIMESTAMP and MESSAGE always show (ADR-0021).
 _Avoid_: Split pane, dual grid.
 
 **Partition Divider**:
@@ -355,7 +359,7 @@ Narrowing the lines of the Focus Pane by the values of the file's columns, in th
 _Avoid_: Query, view.
 
 **Focus Pane**:
-The full-width pane under the view and both sidebars, holding one or more Focus Tabs and the Bookmarks Tab; it shows one of them at a time, never two. The open Focus Tab lists only the lines passing both Filter and its Search Expression. Each line shows the columns switched on for the Focus Pane in the Columns section (in a fixed order by source: built-in, from Log Format, then Detected; hiding one here never hides it in the Canvas), with its line number in a Gutter that makes Line Selections as the view's does. An empty Search Expression or an empty Filter sets no limit; when both are empty the pane is empty. Its current line and the view's selection always follow each other. It shows Markers, Level Markers and the Gutter bar of Bookmarks, and keeps up with tailed lines.
+The full-width pane under the view and both sidebars, holding one or more Focus Tabs and the Bookmarks Tab; it shows one of them at a time, never two. The open Focus Tab lists only the lines passing both Filter and its Search Expression. Each line shows the same columns as the Canvas above it, switched on in the Columns section, in the same order (built-in, from Log Format, then Detected; ADR-0021), with its line number in a Gutter that makes Line Selections as the view's does. An empty Search Expression or an empty Filter sets no limit; when both are empty the pane is empty. Its current line and the view's selection always follow each other. It shows Markers, Level Markers and the Gutter bar of Bookmarks, and keeps up with tailed lines.
 _Avoid_: Match Pane, Filter Log, result pane, search results.
 
 **Focus Window**:
@@ -379,7 +383,7 @@ A mode of Focus Find, switched on and off per Focus Tab with the funnel in the f
 _Avoid_: Pane filter, find-only mode.
 
 **Inspector**:
-A panel that always shows the whole stored text of the current line, with its Continuation Lines; clicking a line changes it, and ⌘I or its button at the right of the status bar hides and shows it. It is docked below the view by default, and can be dragged to dock beside the Focus Pane or under the context sidebar, or to float anywhere; where it is is remembered. It is the only place a line is read exactly as stored, all at once.
+A panel that always shows the whole stored text of the current line, with its Continuation Lines; clicking a line changes it, and ⌘I or its button at the right of the status bar hides and shows it. It is docked below the view by default, and can be dragged to dock beside the Focus Pane or under the context sidebar, or to float anywhere; where it is is remembered. It is the only place a line is read exactly as stored, all at once. Above that text, the Time band says how long the current line (a Continuation Line: its Parent Line) comes after the line above it, the line above of the same MODULE, the line above of the same Source File (a Log Space of two files or more), and the first line (a Static Log Space) or the last Break (a Live one); each row is a press away from the line it measures from. The band is not part of the line's text: selecting and copying the text never takes it.
 _Avoid_: Details, fields panel, Raw View.
 
 **Go to Line**:
@@ -435,7 +439,7 @@ How a line is read when no Log Format applies to it: JSON and the built-in layou
 _Avoid_: Default parser.
 
 **Detected Field**:
-A field the app finds in lines on its own (a JSON key, or a `key=value` pair in MESSAGE), listed in the *Detected* group of the Columns section with its line count and a switch, off by default. A `key=value` field is read only while its switch is on, so it shows in the Canvas only while on there (ADR-0015).
+A field the app finds in lines on its own (a JSON key, or a `key=value` pair in MESSAGE), listed in the *Detected* group of the Columns section with its line count and a switch, off by default. A `key=value` field is read only while its switch is on; on, it shows in the Canvas and the Focus Pane alike (ADR-0015, ADR-0021).
 _Avoid_: Suggested column, auto column.
 
 **Side Panel**:
@@ -443,7 +447,7 @@ One of Filter, Highlights and Columns in the column at the right of a view. Each
 _Avoid_: Context sidebar, section, inspector panel.
 
 **Columns** (a Side Panel):
-The one place to show or hide the columns of the Focus Pane (Source and Stream included; Detected Fields are off by default), kept per Project; the Log Name Column's switch is the exception, kept by the Log Space. Each column is a switch and nothing else: columns are not reordered (the Focus Pane keeps the order by source) and not renamed, and the Log Format is chosen and edited from the sidebar's "Log Format…". It never changes the Unified Canvas, which shows every column, except the Log Name Column, whose switch shows it in both.
+The one place to show or hide columns, with one switch per column for the Unified Canvas and the Focus Pane both (Source and Stream included; Detected Fields are off by default), kept by the Log Space across restarts. TIMESTAMP and MESSAGE are listed with no switch: they always show. Each column is a switch and nothing else: columns are not reordered (both views keep the order by source) and not renamed, and the Log Format is chosen and edited from the sidebar's "Log Format…". Hiding a column only stops drawing it: Filter, Highlight Rules, Search and Value Colors give the same results (ADR-0021).
 _Avoid_: Column manager, view panel.
 
 ## Rules & Constraints
@@ -501,7 +505,7 @@ L29. **Closing The Device Tab Disconnects**: The Devices list says only what eac
 14. **Filter Has No Regex**: Filter matches by equality (Filter Value) or contains (Custom Value) only.
 15. **Filter Counts Ignore Other Filters**: A column's Filter Values and their row counts never change because other filters are applied. They count the lines the view holds: counted as the file is read (the values read so far show while Indexing goes on), new values appended unticked and counts grown as lines arrive, and counts shrunk as lines leave a Live Window. A column that grows past 1000 distinct values keeps the conditions already set but accepts no new ones.
 16. **Search Counts Only Filtered Lines**: In the Parsed View, only lines that pass Filter count as Matches. The Match count, next/previous, the overview ruler, the highlights in the view and the Focus Pane all use this one set.
-17. **Quick Settings Only**: There is no View panel. Column pinning stays on the Column Header and column width stays adjustable by drag and Auto-fit. Quick Settings holds only display switches (density). Showing and hiding the Focus Pane's columns lives in the Columns section, and Log Formats are edited from "Log Format…"; the Canvas has no switch for its columns.
+17. **Quick Settings Only**: There is no View panel. Column pinning stays on the Column Header and column width stays adjustable by drag and Auto-fit. Quick Settings holds only display switches (density). Showing and hiding columns lives in the Columns section (one switch for the Canvas and the Focus Pane both; the Column Header's "Hide column" and "+N hidden" lead there), and Log Formats are edited from "Log Format…".
 18. **Missing Value Never Matches**: A row with no value in a column never matches any Filter Value or Custom Value of that column. It is hidden when the column shows only the chosen values, and stays visible in Hide Mode. There is no "(empty)" value.
 19. **Continuation Lines Inherit**: A Continuation Line takes the timestamp, level, module and every other value of its Parent Line, so Filter, Time Range and Highlight Rules treat it like its Parent Line; it passes Filter when its Parent Line does. Its own text stays its message. Filter counts and Level Markers count only the Parent Line. Lines before the first timestamp have no Parent Line and are always shown. Times are compared in the file's own clock, with no timezone conversion.
 20. **Filter Per View, Marker Per Line**: A Log Space's Filter is shared by all its files, and each File View has its own separate Filter; both are remembered automatically and restored when reopened. A Marker belongs to one line of one file and shows wherever that line is shown; removing the file from the Log Space removes its Markers. Focus Tabs, with their Search Expressions, Regex Switches, Focus Finds and current lines, and Bookmarks are remembered per view in the same way. There are no project-level saved presets.
@@ -530,7 +534,7 @@ L29. **Closing The Device Tab Disconnects**: The Devices list says only what eac
 43. **Text Stays On Disk**: The app never holds the text of every line in memory: only the lines shown and a small set around them. A Remote File's lines are on disk in its Remote Cache (L10).
 44. **Only The Open Tab Reads**: When the app opens only the chosen tab is read; every other tab is a Dormant Tab. Only the open tab reads: a tab the user leaves stops reading at once. Its Line Indexes stay in memory as a Warm Tab while they fit in the Warm Tab Budget, the tab left longest ago going Dormant first; a Dormant Tab reads its files again when chosen (a Remote File from its Remote Cache, then only what is new on the Device). Closing the last tab that shows files of a Device ends the connection to it.
 45. **Syntax Color Sits Lowest**: Text is painted, from the top, by a Marker, a Highlight Rule, a Search Match, a Text Highlight, Syntax Color or a Value Color (they color different cells), then the default color. A higher paint covers a lower one only over the characters (or cell) it covers. Turning off Search Highlight or Syntax Color changes nothing about the other, nor about which lines Match. Only the lines on screen are tokenized, and at most their first 4096 bytes.
-46. **Lines And Text Are Selected Apart**: The Gutter makes a Line Selection; a drag in cells selects text. Selecting either opens nothing. Line Selections are for copying lines and Bookmarks; selected text is for copying, Markers, Text Highlights and Filter.
+46. **Lines And Text Are Selected Apart**: The Gutter makes a Line Selection; a drag in cells selects text. Selecting either opens nothing. Line Selections are for copying lines and Bookmarks; selected text, inside one cell, is for copying, Markers and Text Highlights.
 47. **A Marker Stays In One Line**: A Marker never spans lines. Marking a stretch of several lines is done by making them a Bookmark.
 48. **One Key Per Mark**: `M` puts a Marker on the selected text in the color used last, and `M` again changes it to the next color; `H` makes a Text Highlight of it; `B` makes a Bookmark of the Line Selection, or adds it to the Target Bookmark when one is set; `⇧B` adds it to the Bookmark used last.
 49. **Bookmarks Are Undone, Not Confirmed**: Making, changing and removing a Bookmark asks nothing; the status bar offers Undo (⌘Z) for a moment.

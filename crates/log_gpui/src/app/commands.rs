@@ -53,6 +53,8 @@ impl AppView {
             Command::GoNextMarker => self.jump_to_next_marker(cx),
             Command::GoPrevMarker => self.jump_to_prev_marker(cx),
             Command::GoToLine => self.open_go_to_line(window, cx),
+            // Bookmark and Break navigation are log_nsh's (main-view-navigation); this app has none.
+            Command::GoNextBookmark | Command::GoPrevBookmark | Command::GoNextBreak | Command::GoPrevBreak => {}
             Command::SetComfortable => {
                 self.model.settings.density = Density::Comfortable;
                 self.model.settings.column_layout.update_density(self.text_scale());

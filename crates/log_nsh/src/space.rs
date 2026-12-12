@@ -3,7 +3,7 @@
 //! Line Index, so no row text is kept: the rows on screen are read again. No
 //! nsh in here.
 
-use crate::file::{GoTo, ParsedRow, Stats, clock, clock_ms, level_color, level_marker};
+use crate::file::{GoTo, ParsedRow, Stats, clock, clock_ms};
 use log_core::filter_index::{ViewIndex, ViewIndexRead};
 use log_core::space_view::{ParsedFile, build_space_view};
 use log_core::view_data::{BoundRows, ViewData};
@@ -302,20 +302,21 @@ impl Space {
                 let Some((f, line)) = self.at(n) else { return ParsedRow::default() };
                 let file = &self.files[f];
                 match file.parsed.entry(line) {
-                    Some(e) => ParsedRow {
-                        time: e.time_str().to_string(),
-                        level: e.level_text().to_string(),
-                        level_color: level_color(e.level),
-                        marker: level_marker(e.level),
-                        tag: e.tag().to_string(),
-                        message: e.payload().to_string(),
-                        source: file.name.clone(),
-                        fields: e.fields().map(|(k, v)| (k.as_str(), v.to_string())).collect(),
-                    },
+                    Some(e) => ParsedRow::of(&e, file.name.clone()),
                     None => ParsedRow { source: file.name.clone(), ..ParsedRow::default() },
                 }
             })
             .collect()
+    }
+
+    /// Row `n`'s own time (µs, `None` when it has none of its own) and
+    /// whether it is a Continuation Line, from the Line Index: nothing is read.
+    pub fn row_time(&self, n: usize) -> Option<(Option<i64>, bool)> {
+        use log_core::index::meta::flags::OWN_TS;
+        let (f, line) = self.at(n)?;
+        let m = self.files.get(f)?.parsed.indexed.as_ref()?.meta(line)?;
+        let own = (m.has_time() && m.flags & OWN_TS != 0).then_some(m.ts_us);
+        Some((own, m.parent_dist > 0))
     }
 
     /// Row `n`'s text as stored, not copied (what Search matches).
@@ -344,6 +345,33 @@ impl Space {
             from += rows.len().max(1);
         }
         None
+    }
+
+    /// Row `n`'s own timestamp (µs) from the Line Index, when the line has
+    /// one (a Continuation Line has none of its own).
+    pub fn own_time(&self, n: usize) -> Option<i64> {
+        let (f, line) = self.at(n)?;
+        let m = self.files[f].parsed.indexed.as_ref()?.meta(line)?;
+        (m.flags & log_core::index::meta::flags::OWN_TS != 0).then_some(m.ts_us)
+    }
+
+    /// The row whose timestamp row `n` goes by: itself when it has one, its
+    /// Parent Line's row when it is a Continuation Line; None when neither
+    /// has a timestamp.
+    pub fn timed_row(&self, n: usize) -> Option<usize> {
+        if self.own_time(n).is_some() {
+            return Some(n);
+        }
+        let (f, line) = self.at(n)?;
+        let parent = self.files[f].parsed.indexed.as_ref()?.meta(line)?.parent_of(line)?;
+        let row = self.row_of(f, parent)?;
+        self.own_time(row).map(|_| row)
+    }
+
+    /// Row `n`'s MODULE (empty when it has none), read again from its line.
+    pub fn module_of(&self, n: usize) -> String {
+        let Some((f, line)) = self.at(n) else { return String::new() };
+        self.files[f].parsed.entry(line).map(|e| e.tag().to_string()).unwrap_or_default()
     }
 
     /// What the Go to time field holds is a time this space has.

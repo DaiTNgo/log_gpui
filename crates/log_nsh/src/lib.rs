@@ -59,6 +59,7 @@ mod filter_hl;
 mod bookmarks;
 mod bottom;
 mod commands;
+mod duration_fmt;
 mod focus_pane;
 mod grid;
 mod inspector;
@@ -84,8 +85,10 @@ mod state;
 mod status_bar;
 mod tab_bar;
 mod terminal;
+mod time_delta;
 mod title;
 mod view_bar;
+mod view_nav;
 
 pub use crate::grid::ROW_H;
 pub use crate::state::{Cols, SharedSpace};
@@ -130,8 +133,11 @@ pub fn App() -> impl IntoElement {
     on_key("escape", move |_| {
         if w.pk_open.get() {
             w.close_picker();
-        } else {
+        } else if w.target().is_some() {
             w.end_target();
+        } else if !w.palette.open.get() && w.marks.lines.with(|v| !v.is_empty()) {
+            // Esc lets go of the Line Selection.
+            w.marks.lines.set(Vec::new());
         }
     });
     marks::keys(w);
@@ -171,7 +177,7 @@ pub fn App() -> impl IntoElement {
                                 view()
                                     .flex_1()
                                     .min_w(px(0.0))
-                                    .child(dynamic(move || grid::column_header(w.cols.get(), w.merged(), &w.det_cols.get())))
+                                    .child(dynamic(move || grid::column_header(w, w.cols.get(), w.merged(), &w.det_cols.get(), "columns")))
                                     .child(view().flex_1().min_h(px(0.0)).test_id("gridbox").child(dynamic(move || {
                                         // Density, Syntax Color and Value Colors draw the rows anew.
                                         look.get();

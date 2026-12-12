@@ -22,12 +22,103 @@ use nsh_core::prelude::*;
 pub const SWATCHES: [Hue; 6] = [Hue::Orange, Hue::Amber, Hue::Green, Hue::Cyan, Hue::Purple, Hue::Pink];
 pub const SWATCH_NAMES: [&str; 6] = ["Orange", "Amber", "Green", "Cyan", "Purple", "Pink"];
 
-/// What "… rows where…" of the selection menu does with the selected text.
+/// Where a cell's text is in its row's stored line (bytes), to count a
+/// Marker on it from there.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum RowsWhere {
-    ShowOnly,
-    Hide,
-    Highlight,
+pub enum CellAt {
+    /// Known from splitting the line into cells.
+    At(usize),
+    /// Not known: where the text is in the line, if it is there once.
+    Find,
+    /// Not known: the last place the text is in the line (a message ends it).
+    FindLast,
+    /// Not text of the line (the SOURCE column's file name): copied, not painted.
+    Outside,
+}
+
+impl CellAt {
+    /// Where `shown` starts in `raw`.
+    pub fn resolve(self, raw: &str, shown: &str) -> Option<usize> {
+        match self {
+            CellAt::At(at) => Some(at),
+            CellAt::Find if !shown.is_empty() => raw.find(shown).filter(|&i| raw[i + 1..].find(shown).is_none()),
+            CellAt::FindLast if !shown.is_empty() => raw.rfind(shown),
+            _ => None,
+        }
+    }
+}
+
+/// What the Selection Menu offers besides Copy (the system's): the colors
+/// when the text is in one line, and the removals of what it is on.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct TextMenu {
+    pub colors: bool,
+    /// The selection is on a Marker.
+    pub marker: bool,
+    /// The selection is on this Text Highlight (its key).
+    pub highlight: Option<String>,
+}
+
+/// The items of the Selection Menu after Copy; `None` is a separator.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TextAct {
+    Mark,
+    Everywhere,
+    Color,
+    RemoveMarker,
+    RemoveHighlight,
+}
+
+impl TextAct {
+    pub fn label(self) -> &'static str {
+        match self {
+            TextAct::Mark => "Mark here  M",
+            TextAct::Everywhere => "Highlight everywhere  H",
+            TextAct::Color => "Color…  ⌘⇧H",
+            TextAct::RemoveMarker => "Remove marker",
+            TextAct::RemoveHighlight => "Remove highlight",
+        }
+    }
+}
+
+/// Copy, then the colors, then the removals: what the menu adds to Copy.
+pub fn text_menu_items(m: &TextMenu) -> Vec<Option<TextAct>> {
+    if !m.colors {
+        return Vec::new();
+    }
+    let mut out = vec![Some(TextAct::Mark), Some(TextAct::Everywhere), None, Some(TextAct::Color)];
+    if m.marker || m.highlight.is_some() {
+        out.push(None);
+    }
+    if m.marker {
+        out.push(Some(TextAct::RemoveMarker));
+    }
+    if m.highlight.is_some() {
+        out.push(Some(TextAct::RemoveHighlight));
+    }
+    out
+}
+
+/// The Selection Menu of `sel`, with what is kept now.
+fn text_menu_of(k: &Kept, sel: &TextSel) -> TextMenu {
+    let over = |r: &std::ops::Range<usize>| r.start < sel.range.end && sel.range.start < r.end;
+    let marker = k.markers.iter().any(|m| m.space == sel.space && m.row == sel.row && m.marks.iter().any(|t| over(&t.range)));
+    let text = log_core::unicode_text::fold(&sel.text);
+    let highlight = k.highlights.iter().map(|h| h.key()).find(|key| !key.is_empty() && (text.contains(key.as_str()) || key.contains(text.as_str())));
+    TextMenu { colors: true, marker, highlight }
+}
+
+/// "Add to Bookmark ▸": the Bookmark used last first (with ⇧B), then the
+/// others by number, each with its note.
+pub fn add_to_items(bms: &[Bookmark], last: Option<u64>) -> Vec<(u64, String)> {
+    let label = |i: usize, b: &Bookmark| {
+        let note = if b.note.is_empty() { String::new() } else { format!(" · {}", b.note) };
+        let key = if Some(b.id) == last { "  ⇧B" } else { "" };
+        format!("Bookmark {}{note}{key}", i + 1)
+    };
+    let mut out: Vec<(u64, String)> = bms.iter().enumerate().filter(|(_, b)| Some(b.id) == last).map(|(i, b)| (b.id, label(i, b))).collect();
+    out.extend(bms.iter().enumerate().filter(|(_, b)| Some(b.id) != last).map(|(i, b)| (b.id, label(i, b))));
+    out
 }
 
 pub fn swatch(i: usize) -> HighlightColor {
@@ -104,7 +195,12 @@ pub struct Marks {
     pub drag: Signal<Option<(usize, f32)>>,
     /// The row whose gutter the mouse is over (it shows +).
     pub hover: Signal<Option<usize>>,
+    /// The text selected in a line, to paint (none when it is not in one line).
     pub text_sel: Signal<Option<TextSel>>,
+    /// Any text selected in a cell or the Inspector, and where (what ⌘C copies).
+    pub sel_text: Signal<Option<(String, String)>>,
+    /// What the Selection Menu offers for `text_sel`.
+    pub menu: Memo<TextMenu>,
     pub tab: Signal<FpTab>,
     /// The gaps opened in Bookmark cards: (Bookmark, the row after the gap).
     pub open_gaps: Signal<Vec<(u64, usize)>>,
@@ -116,13 +212,17 @@ pub struct Marks {
 
 impl Marks {
     pub fn new() -> Self {
+        let kept = signal(Kept { next_id: 1, ..Kept::default() });
+        let text_sel: Signal<Option<TextSel>> = signal(None);
         Marks {
-            kept: signal(Kept { next_id: 1, ..Kept::default() }),
+            kept,
             lines: signal(Vec::new()),
             anchor: signal(None),
             drag: signal(None),
             hover: signal(None),
-            text_sel: signal(None),
+            text_sel,
+            sel_text: signal(None),
+            menu: computed(move || text_sel.with(|s| s.as_ref().map(|s| kept.with(|k| text_menu_of(k, s)))).unwrap_or_default()),
             tab: signal(FpTab::Focus),
             open_gaps: signal(Vec::new()),
             card_drag: signal(None),
@@ -422,7 +522,20 @@ impl Ws {
         self.say(format!("Copied {} line{}", rows.len(), if rows.len() == 1 { "" } else { "s" }));
     }
 
-    /// The menu of a right click on a line: on the selected lines when it is one of them.
+    /// ⌘C: the text selected in a cell or the Inspector; else the lines
+    /// selected in the gutter, as "Copy lines".
+    pub fn copy(self) {
+        match self.marks.sel_text.get_untracked() {
+            Some((_, text)) => {
+                let _ = set_clipboard(text);
+            }
+            None => self.copy_lines(),
+        }
+    }
+
+    /// The Line Menu, of a right click on a line that is not on selected
+    /// text: on the selected lines when it is one of them, else on it alone
+    /// (it becomes the selection).
     pub fn lines_menu(self, n: usize, at: Point<Points>) {
         if !self.marks.lines.with(|v| v.contains(&n)) {
             self.marks.lines.set(vec![n]);
@@ -434,38 +547,53 @@ impl Ws {
             MenuItem::separator(),
             MenuItem::new("Bookmark  B").on_select(move || self.bookmark_lines(None)),
         ];
-        let bms = self.bookmarks();
         let last = self.marks.kept.with(|k| k.last);
-        for (i, b) in bms.iter().enumerate() {
-            let id = b.id;
-            let note = if b.note.is_empty() { String::new() } else { format!(" · {}", b.note) };
-            let key = if Some(id) == last { "  ⇧B" } else { "" };
-            items.push(MenuItem::new(format!("Add to bookmark {}{note}{key}", i + 1)).on_select(move || self.add_to_bookmark(id, self.lines_for(None))));
-        }
-        // The Log Format of the line's file.
-        if let Some(path) = self.file.with_untracked(|f| f.as_ref().and_then(|sp| sp.space.place(n).and_then(|(fi, _)| sp.space.files.get(fi).map(|f| f.path.clone())))) {
-            items.push(MenuItem::separator());
-            items.push(MenuItem::new("Log Format…").on_select(move || crate::log_format_ui::open_file_format(self, &path)));
+        let add: Vec<MenuItem> = add_to_items(&self.bookmarks(), last)
+            .into_iter()
+            .map(|(id, label)| MenuItem::new(label).on_select(move || self.add_to_bookmark(id, self.lines_for(None))))
+            .collect();
+        if !add.is_empty() {
+            items.push(MenuItem::submenu("Add to Bookmark", add));
         }
         let _ = popup_menu_at(items, at);
     }
 
     // ----- Markers and Text Highlights ---------------------------------------
 
-    /// What a selectable cell or the Inspector reports: `start` (UTF-16) in
-    /// `shown`, which starts at byte `offset` of row `n`'s stored text.
-    pub fn text_selected(self, n: usize, shown: &str, offset: usize, text: &str, start: Option<u32>) {
-        let Some(space) = self.space_id() else { return };
-        if text.is_empty() || text.contains('\n') {
-            self.marks.text_sel.set(None);
+    /// What a selectable cell or the Inspector (`cell` says which) reports:
+    /// `start` (UTF-16) in `shown`, which is at `at` of row `n`'s stored
+    /// text. Text over two lines, or not in the line, is copied, not painted.
+    pub fn text_selected(self, n: usize, cell: &str, shown: &str, at: CellAt, text: &str, start: Option<u32>) {
+        let Marks { text_sel, sel_text, .. } = self.marks;
+        let from = format!("{n}:{cell}");
+        if text.is_empty() {
+            // Another cell's selection may have come first: only this cell's goes.
+            if sel_text.with_untracked(|s| s.as_ref().is_some_and(|(f, _)| *f == from)) {
+                sel_text.set(None);
+                text_sel.set(None);
+            }
             return;
+        }
+        sel_text.set(Some((from, text.to_string())));
+        // Selecting text in a row makes it the current line (a drag is no click).
+        if self.selected.get_untracked() != Some(n) {
+            self.selected.set(Some(n));
+        }
+        let offset = match at {
+            CellAt::At(o) => Some(o),
+            CellAt::Outside => None,
+            _ => self.file.with_untracked(|f| f.as_ref().and_then(|f| f.space.raw(n))).and_then(|(raw, _)| at.resolve(&raw, shown)),
+        };
+        let (Some(space), Some(offset)) = (self.space_id(), offset) else { return text_sel.set(None) };
+        if text.contains('\n') {
+            return text_sel.set(None);
         }
         let begin = match start {
             Some(s) => utf16_to_byte(shown, s),
             None => shown.find(text).unwrap_or(0),
         };
         let end = (begin + text.len()).min(shown.len());
-        self.marks.text_sel.set(Some(TextSel { space, row: n, range: offset + begin..offset + end, text: text.to_string() }));
+        text_sel.set(Some(TextSel { space, row: n, range: offset + begin..offset + end, text: text.to_string() }));
     }
 
     /// M: a Marker on the selected text in the color used last; on a
@@ -508,6 +636,17 @@ impl Ws {
             };
             k.color = color;
             add_text_highlight(&mut k.highlights, &sel.text, swatch(color));
+        });
+    }
+
+    /// "Remove marker": the Markers under the selected text go.
+    pub fn remove_marker(self) {
+        let Some(sel) = self.marks.text_sel.get_untracked() else { return };
+        self.change_kept("Marker removed", |k| {
+            for m in k.markers.iter_mut().filter(|m| m.space == sel.space && m.row == sel.row) {
+                m.marks.retain(|t| t.range.end <= sel.range.start || t.range.start >= sel.range.end);
+            }
+            k.markers.retain(|m| !m.marks.is_empty());
         });
     }
 
@@ -557,20 +696,29 @@ impl Ws {
         self.marks.kept.with(|k| !k.highlights.is_empty() || !k.markers.is_empty())
     }
 
-    /// The items a right click on selected text adds to the system's menu
-    /// (Copy is the system's). A selection menu takes plain items only, so
+    /// The Selection Menu: what a right click on selected text adds to the
+    /// system's menu (Copy is the system's). It reads what is selected, so
+    /// it changes with it. A selection menu takes plain items only, so
     /// Color… shows the six colors in a menu of its own.
     pub fn text_menu(self) -> Vec<MenuItem> {
-        vec![
-            MenuItem::new("Mark here  M").on_select(move || self.mark_here(None)),
-            MenuItem::new("Everywhere  H").on_select(move || self.mark_everywhere(None)),
-            MenuItem::separator(),
-            MenuItem::new("Color…  ⌘⇧H").on_select(move || self.color_menu()),
-            MenuItem::separator(),
-            MenuItem::new("Show only rows where…").on_select(move || self.rows_where(RowsWhere::ShowOnly)),
-            MenuItem::new("Hide rows where…").on_select(move || self.rows_where(RowsWhere::Hide)),
-            MenuItem::new("Highlight rows where…").on_select(move || self.rows_where(RowsWhere::Highlight)),
-        ]
+        let m = self.marks.menu.get();
+        text_menu_items(&m)
+            .into_iter()
+            .map(|a| match a {
+                None => MenuItem::separator(),
+                Some(a) => MenuItem::new(a.label()).on_select(move || match a {
+                    TextAct::Mark => self.mark_here(None),
+                    TextAct::Everywhere => self.mark_everywhere(None),
+                    TextAct::Color => self.color_menu(),
+                    TextAct::RemoveMarker => self.remove_marker(),
+                    TextAct::RemoveHighlight => {
+                        if let Some(key) = self.marks.menu.get_untracked().highlight {
+                            self.remove_text_highlight(&key);
+                        }
+                    }
+                }),
+            })
+            .collect()
     }
 
     /// Color… (⌘⇧H): the six colors, for a Marker here or the text everywhere.
@@ -587,38 +735,6 @@ impl Ws {
             items.push(MenuItem::new(format!("Everywhere in {name}")).on_select(move || self.mark_everywhere(Some(i))));
         }
         let _ = popup_menu(items);
-    }
-
-    /// Show only / Hide / Highlight rows whose MESSAGE has the selected text:
-    /// a condition of the Filter, or a Highlight Rule; the right dock shows it.
-    pub fn rows_where(self, how: RowsWhere) {
-        let Some(sel) = self.marks.text_sel.get_untracked() else { return self.say("Select some text in a line first".into()) };
-        let text = sel.text.trim().to_string();
-        if text.is_empty() {
-            return;
-        }
-        let fh = self.fh;
-        match how {
-            RowsWhere::ShowOnly | RowsWhere::Hide => {
-                let hide = how == RowsWhere::Hide;
-                fh.edit(|f| f.apply_from_selection(log_core::highlight::MESSAGE_COLUMN, &text, true, hide));
-                let mut shown = fh.shown.get_untracked();
-                if !shown.iter().any(|k| k == log_core::highlight::MESSAGE_COLUMN) {
-                    shown.push(log_core::highlight::MESSAGE_COLUMN.to_string());
-                    fh.shown.set(shown);
-                }
-                self.panel.set(crate::state::Panel::Filter);
-                self.say(format!("Filter: {} rows where MESSAGE has “{text}”", if hide { "hides" } else { "shows only" }));
-            }
-            RowsWhere::Highlight => {
-                if let Err(e) = fh.add_rule_text(&format!("MESSAGE = {text}")) {
-                    return self.say(e);
-                }
-                self.panel.set(crate::state::Panel::Highlights);
-                self.say(format!("Highlighted rows where MESSAGE has “{text}”"));
-            }
-        }
-        self.side.set(true);
     }
 
     // ----- the Bookmarks tab's actions ----------------------------------------
@@ -698,6 +814,7 @@ impl Ws {
 /// B, ⇧B, M, H and ⌘⇧H are commands of the palette's registry (`more_cmds`), which binds them.
 pub fn keys(w: Ws) {
     on_key("mod+z", move |_| w.undo());
+    on_key("mod+c", move |_| w.copy());
 }
 
 #[cfg(test)]
@@ -708,6 +825,52 @@ mod tests {
     fn runs_split_where_rows_are_not_next_to_each_other() {
         assert_eq!(runs(&[1, 2, 3, 7, 9, 10]), vec![vec![1, 2, 3], vec![7], vec![9, 10]]);
         assert!(runs(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_cell_is_found_in_its_line_once_or_last() {
+        let raw = "10:00 ERROR DB DB down";
+        assert_eq!(CellAt::At(6).resolve(raw, "ERROR"), Some(6));
+        assert_eq!(CellAt::Find.resolve(raw, "ERROR"), Some(6));
+        assert_eq!(CellAt::Find.resolve(raw, "DB"), None, "twice: not a guess");
+        assert_eq!(CellAt::FindLast.resolve(raw, "DB down"), Some(15));
+        assert_eq!(CellAt::Outside.resolve(raw, "ERROR"), None);
+    }
+
+    #[test]
+    fn the_selection_menu_has_copy_colors_and_removals_only() {
+        let labels = |m: &TextMenu| text_menu_items(m).into_iter().map(|a| a.map_or("—", TextAct::label)).collect::<Vec<_>>();
+        // Over two lines (or not in a line): Copy alone.
+        assert!(text_menu_items(&TextMenu::default()).is_empty());
+        let plain = TextMenu { colors: true, ..TextMenu::default() };
+        assert_eq!(labels(&plain), vec!["Mark here  M", "Highlight everywhere  H", "—", "Color…  ⌘⇧H"]);
+        let on = TextMenu { colors: true, marker: true, highlight: Some("timeout".into()) };
+        assert_eq!(labels(&on)[4..], ["—", "Remove marker", "Remove highlight"]);
+        for l in labels(&on) {
+            assert!(!l.contains("rows where") && !l.contains("Show only") && !l.contains("Hide"), "{l}");
+        }
+    }
+
+    #[test]
+    fn the_selection_menu_sees_the_marker_and_highlight_it_is_on() {
+        let sel = TextSel { space: 1, row: 4, range: 6..11, text: "ERROR".into() };
+        let mut k = Kept::default();
+        assert_eq!(text_menu_of(&k, &sel), TextMenu { colors: true, ..TextMenu::default() });
+        k.markers.push(RowMarks { space: 1, row: 4, marks: vec![TextMarker { range: 8..10, color: swatch(0) }] });
+        add_text_highlight(&mut k.highlights, "err", swatch(1));
+        let m = text_menu_of(&k, &sel);
+        assert!(m.marker);
+        assert_eq!(m.highlight.as_deref(), Some("err"));
+        let other = TextSel { row: 5, text: "INFO".into(), ..sel };
+        assert_eq!(text_menu_of(&k, &other), TextMenu { colors: true, ..TextMenu::default() });
+    }
+
+    #[test]
+    fn add_to_bookmark_lists_the_last_used_first() {
+        let bm = |id, note: &str| Bookmark { id, space: 1, rows: vec![id as usize], note: note.into(), list: 1 };
+        let bms = vec![bm(10, ""), bm(11, "timeouts"), bm(12, "")];
+        assert_eq!(add_to_items(&bms, Some(11)), vec![(11, "Bookmark 2 · timeouts  ⇧B".to_string()), (10, "Bookmark 1".to_string()), (12, "Bookmark 3".to_string())]);
+        assert!(add_to_items(&[], None).is_empty());
     }
 
     #[test]

@@ -127,6 +127,7 @@ pub struct ViewState {
     pub focus_active: usize,
     /// log_nsh shows the Parsed View only: kept for the saved file.
     pub mode: ViewMode,
+    /// Its columns, one switch for the Main View and the Bottom View.
     pub cols: Cols,
     /// Detected columns switched on in Columns.
     pub det_cols: Vec<String>,
@@ -147,7 +148,7 @@ impl Default for ViewState {
             focus_tabs: vec![FTab::new(1, true)],
             focus_active: 0,
             mode: ViewMode::Parsed,
-            cols: Cols { source: true, level: true, module: true, message: true },
+            cols: Cols::starting(true),
             det_cols: Vec::new(),
             log_name_column: false,
         }
@@ -156,17 +157,27 @@ impl Default for ViewState {
 
 impl ViewState {
     /// The view of a new Log Space: no Search, Filter or Highlights, one
-    /// Focus Tab; the columns as they are now.
+    /// Focus Tab; its own columns: LEVEL and MODULE on, SOURCE as Settings'
+    /// Source Column says, no Detected Field.
     pub fn fresh(w: Ws) -> Self {
         let pen = w.set.prefs.with_untracked(|p| p.switch("searchHighlight"));
-        ViewState { focus_tabs: vec![FTab::new(1, pen)], cols: w.cols.get_untracked(), det_cols: w.det_cols.get_untracked(), ..ViewState::default() }
+        ViewState { focus_tabs: vec![FTab::new(1, pen)], cols: Self::starting_cols(w), ..ViewState::default() }
     }
 
     /// The view a new Log Space starts with: while no Log Space shows, the
     /// window's view as it is (the Focus Tabs `bottom_tabs.tsv` put back at
-    /// start); else [`ViewState::fresh`].
+    /// start) with a new Log Space's columns; else [`ViewState::fresh`].
     pub fn for_new(w: Ws) -> Self {
-        if w.file.with_untracked(|f| f.is_none()) { ViewState::capture(w) } else { ViewState::fresh(w) }
+        if w.file.with_untracked(|f| f.is_none()) {
+            ViewState { cols: Self::starting_cols(w), det_cols: Vec::new(), ..ViewState::capture(w) }
+        } else {
+            ViewState::fresh(w)
+        }
+    }
+
+    /// A new Log Space's columns.
+    fn starting_cols(w: Ws) -> Cols {
+        Cols::starting(w.set.prefs.with_untracked(|p| p.switch("sourceCol")))
     }
 
     /// The view shown now.
@@ -200,7 +211,12 @@ impl ViewState {
         fh.put_rules(self.rules.clone());
         w.time_from.set(self.time_from.clone());
         w.time_to.set(self.time_to.clone());
-        w.cols.set(self.cols);
+        // SOURCE never switched in this view's Columns follows Settings' Source Column.
+        let mut cols = self.cols;
+        if !cols.source_own {
+            cols.source = Self::starting_cols(w).source;
+        }
+        w.cols.set(cols);
         w.det_cols.set(self.det_cols.clone());
         crate::focus_pane::put_tabs(w, self.focus_tabs.clone(), self.focus_active);
         // The view bar's Search is the open Focus Tab's.
@@ -568,6 +584,19 @@ mod tests {
         let old: SpaceEntry = serde_json::from_str(r#"{"id":1,"name":"a","kind":"Live","sources":[]}"#).unwrap();
         assert_eq!(old.view, ViewState::default());
         assert_eq!(old.kind, SpaceKind::Live);
+    }
+
+    #[test]
+    fn columns_count_what_is_hidden_and_read_old_files() {
+        let c = Cols { level: false, ..Cols::starting(false) };
+        // SOURCE counts only in a Log Space of several files.
+        assert_eq!(c.hidden(false), 1);
+        assert_eq!(c.hidden(true), 2);
+        assert_eq!(Cols::starting(true).hidden(true), 0);
+        // A file written when MESSAGE had a switch: the switch is dropped, MESSAGE shows.
+        let old: ViewState = serde_json::from_str(r#"{"cols":{"source":true,"level":true,"module":false,"message":false}}"#).unwrap();
+        assert_eq!(old.cols, Cols { module: false, ..Cols::starting(true) });
+        round_trip(&ViewState { cols: Cols { source: false, source_own: true, ..Cols::starting(true) }, det_cols: vec!["region".into()], ..ViewState::default() });
     }
 
     #[test]

@@ -33,6 +33,52 @@ pub struct ParsedRow {
     /// The line's fields that are not fixed cells (a Log Format's, Detected
     /// Fields), by key: what the Detected columns of Columns show.
     pub fields: Vec<(&'static str, String)>,
+    /// Where each cell's text starts in the stored line (bytes), when the
+    /// line was split into it: what a Marker on a cell counts from.
+    pub at: CellsAt,
+}
+
+/// Where the cells of a [`ParsedRow`] start in the stored line, `None` for
+/// a cell whose text is not a stretch of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CellsAt {
+    pub time: Option<usize>,
+    pub level: Option<usize>,
+    pub tag: Option<usize>,
+    pub message: Option<usize>,
+    /// One per field of `fields`, in its order.
+    pub fields: Vec<Option<usize>>,
+}
+
+/// Where `part` starts in `line`, when it is a stretch of it (not a copy).
+fn offset_in(line: &str, part: &str) -> Option<usize> {
+    let (l, p) = (line.as_ptr() as usize, part.as_ptr() as usize);
+    (p >= l && p + part.len() <= l + line.len() && !part.is_empty()).then(|| p - l)
+}
+
+impl ParsedRow {
+    /// The cells of a parsed line; `source` is its file's name.
+    pub fn of(e: &log_core::model::LogEntry, source: String) -> ParsedRow {
+        let line: &str = &e.raw_line;
+        let fields: Vec<(&'static str, &str)> = e.fields().map(|(k, v)| (k.as_str(), v)).collect();
+        ParsedRow {
+            time: e.time_str().to_string(),
+            level: e.level_text().to_string(),
+            level_color: level_color(e.level),
+            marker: level_marker(e.level),
+            tag: e.tag().to_string(),
+            message: e.payload().to_string(),
+            source,
+            at: CellsAt {
+                time: offset_in(line, e.time_str()),
+                level: offset_in(line, e.level_text()),
+                tag: offset_in(line, e.tag()),
+                message: offset_in(line, e.payload()),
+                fields: fields.iter().map(|(_, v)| offset_in(line, v)).collect(),
+            },
+            fields: fields.into_iter().map(|(k, v)| (k, v.to_string())).collect(),
+        }
+    }
 }
 
 /// Counts of one stretch of the file for the overview ruler.
@@ -287,16 +333,7 @@ impl LogFile {
         read_entries(self.source.as_ref() as &dyn LineSource, &self.index, from..to, &mut parser)
             .unwrap_or_default()
             .iter()
-            .map(|e| ParsedRow {
-                time: e.time_str().to_string(),
-                level: e.level_text().to_string(),
-                level_color: level_color(e.level),
-                marker: level_marker(e.level),
-                tag: e.tag().to_string(),
-                message: e.payload().to_string(),
-                source: String::new(),
-                fields: e.fields().map(|(k, v)| (k.as_str(), v.to_string())).collect(),
-            })
+            .map(|e| ParsedRow::of(e, String::new()))
             .collect()
     }
 }
@@ -377,6 +414,36 @@ mod tests {
         assert_eq!(f.first_at_or_after(clock_ms("10:01").unwrap()), None);
         let st = f.stats(2, 2);
         assert_eq!((st.first_ms, st.last_ms), (clock_ms("10:00:01.123"), clock_ms("10:00:09")));
+    }
+
+    #[test]
+    fn cells_know_where_they_are_in_the_line() {
+        let line = "2026-10-20 10:00:01.123 ERROR billing.gateway timeout";
+        let (_g, f) = file(&format!("{line}\n"));
+        let r = &f.parsed(0, 1)[0];
+        let cut = |at: Option<usize>, s: &str| at.map(|a| &line[a..a + s.len()]);
+        assert_eq!(cut(r.at.level, &r.level), Some("ERROR"));
+        assert_eq!(cut(r.at.time, &r.time), Some(r.time.as_str()));
+        // An empty cell has no place: nothing in it to paint.
+        assert_eq!(cut(r.at.tag, &r.tag), if r.tag.is_empty() { None } else { Some(r.tag.as_str()) });
+        assert_eq!(cut(r.at.message, &r.message), Some(r.message.as_str()));
+    }
+
+    #[test]
+    fn fields_know_where_they_are_in_the_line() {
+        let line = r#"{"ts":"2026-10-20T10:00:01Z","level":"error","msg":"db down","user":"db","db":"orders"}"#;
+        let (_g, f) = file(&format!("{line}\n"));
+        let r = &f.parsed(0, 1)[0];
+        assert_eq!(r.at.fields.len(), r.fields.len());
+        assert!(!r.fields.is_empty(), "{r:?}");
+        for ((k, v), at) in r.fields.iter().zip(&r.at.fields) {
+            let at = at.unwrap_or_else(|| panic!("{k} has no place"));
+            assert_eq!(&line[at..at + v.len()], v, "{k}");
+        }
+        // "db" is in the line many times: the field's own place, not the first one.
+        if let Some(i) = r.fields.iter().position(|(k, _)| *k == "user") {
+            assert_eq!(r.at.fields[i], line.find(r#""user":"db""#).map(|p| p + 8));
+        }
     }
 
     #[test]

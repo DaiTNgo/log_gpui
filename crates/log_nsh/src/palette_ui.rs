@@ -81,6 +81,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting { key: "valueColors", label: "Value Colors", page: "Log view" },
     Setting { key: "sourceCol", label: "Source Column", page: "Log view" },
     Setting { key: "density", label: "Density", page: "Log view" },
+    Setting { key: "timeGap", label: "Time Gap", page: "Log view" },
     Setting { key: "liveWindow", label: "Live Window", page: "Live & remote" },
     Setting { key: "loadMore", label: "Load More Step", page: "Live & remote" },
     Setting { key: "fullRead", label: "Full Read Limit", page: "Live & remote" },
@@ -151,6 +152,9 @@ impl Palette {
 
 // ----- the registry ---------------------------------------------------------
 
+/// Commands the palette lists only on a Live Log Space's tab (a Static one has no Breaks).
+const LIVE_ONLY: &[&str] = &["navigate.next_break", "navigate.prev_break"];
+
 /// The workspace's own commands.
 pub fn builtin() -> Vec<Command> {
     use keymap::Command as K;
@@ -193,6 +197,11 @@ pub fn builtin() -> Vec<Command> {
         }),
         c("navigate.next_error", "Navigate", "Next Error", "", Some(K::GoNextError), true, None, |w| jump_error(w, true)),
         c("navigate.prev_error", "Navigate", "Previous Error", "", Some(K::GoPrevError), true, None, |w| jump_error(w, false)),
+        c("navigate.next_bookmark", "Navigate", "Next Bookmark", "", Some(K::GoNextBookmark), true, None, |w| crate::view_nav::jump_bookmark(w, true)),
+        c("navigate.prev_bookmark", "Navigate", "Previous Bookmark", "", Some(K::GoPrevBookmark), true, None, |w| crate::view_nav::jump_bookmark(w, false)),
+        // Listed only on a Live Log Space's tab (see LIVE_ONLY).
+        c("navigate.next_break", "Navigate", "Next Break", "", Some(K::GoNextBreak), true, None, |w| crate::view_nav::jump_break(w, true)),
+        c("navigate.prev_break", "Navigate", "Previous Break", "", Some(K::GoPrevBreak), true, None, |w| crate::view_nav::jump_break(w, false)),
         c("inspector.toggle", "Inspector", "Show / Hide", "", Some(K::ToggleInspector), true, Some(|w| crate::bottom::in_sight(w, FpTab::Inspector)), |w| crate::bottom::open_on(w, FpTab::Inspector)),
         c("command_palette.toggle", "Workspace", "Command Palette", "", Some(K::CommandPalette), false, None, toggle),
     ]
@@ -203,7 +212,7 @@ fn toggle_left(w: Ws, p: LeftPanel) {
 }
 
 /// Shows the right dock at panel `p` (a Log Space's tab, where the panels are).
-fn show_panel(w: Ws, p: Panel) {
+pub(crate) fn show_panel(w: Ws, p: Panel) {
     w.page.set(None);
     w.panel.set(p);
     w.side.set(true);
@@ -338,7 +347,10 @@ enum Row {
 fn rows(w: Ws) -> (Vec<Row>, usize, usize) {
     let p = w.palette;
     let in_log = w.page.with(|p| p.is_none());
-    let avail: Vec<Command> = p.commands.with(|v| v.iter().filter(|c| in_log || !c.log_only).filter(|c| c.id != "command_palette.toggle").copied().collect());
+    let live = in_log && crate::view_nav::shows_live(w);
+    let avail: Vec<Command> = p.commands.with(|v| {
+        v.iter().filter(|c| in_log || !c.log_only).filter(|c| live || !LIVE_ONLY.contains(&c.id)).filter(|c| c.id != "command_palette.toggle").copied().collect()
+    });
     let words = words_of(&p.q.get());
     if words.is_empty() {
         let recent: Vec<Command> = p.recent.with(|r| r.iter().filter_map(|id| avail.iter().find(|c| c.id == id).copied()).collect());

@@ -323,10 +323,11 @@ pub fn hit_bg(color: u32, current: bool) -> u32 {
     tint(color, if current { CURRENT_MATCH_OPACITY } else { MATCH_OPACITY })
 }
 
-/// A cell's text in `color` with its Matches painted behind; `id` names
-/// the painted stretches (`<id>-0`, `<id>-1`, ...) for tests.
-pub fn painted(s: &str, color: u32, hl: Option<&Compiled>, current: bool, id: &str) -> Text {
-    painted_spans(s, &[], &[], color, hl, current, id)
+/// A cell's text in `color` with its Matches painted behind, and Markers
+/// and Text Highlights (`marks`: bytes of `s`, colors) behind the text;
+/// `id` names the painted stretches (`<id>-0`, `<id>-1`, ...) for tests.
+pub fn painted_marked(s: &str, color: u32, hl: Option<&Compiled>, current: bool, id: &str, marks: &[(Range<usize>, u32)]) -> Text {
+    painted_spans(s, &[], marks, color, hl, current, id)
 }
 
 /// A message cell: Syntax Color when `syntax` (Settings can switch it off),

@@ -2,9 +2,10 @@
 
 use crate::file::ParsedRow;
 use crate::kit::*;
-use crate::search::{Compiled, painted, painted_message};
-use crate::marks::Marks;
+use crate::search::{Compiled, painted_marked, painted_message};
+use crate::marks::{CellAt, Marks};
 use nsh_core::{TouchEvent, TouchPhase};
+use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use crate::state::*;
 use nsh_core::prelude::*;
 use std::sync::{Arc, Mutex};
@@ -131,9 +132,42 @@ pub(crate) fn cell(w: f32) -> View {
     view().w(px(w)).h_full().flex_none().justify_center().px(px(8.0)).overflow_hidden()
 }
 
-/// A row; `hl` is the Search whose Matches are painted in its cells.
+/// Markers and Text Highlights of a cell: `paint` (bytes of the stored
+/// line, colors) in bytes of the cell's text, which is `len` long at `at`.
+pub(crate) fn cell_paint(paint: &[(std::ops::Range<usize>, u32)], at: Option<usize>, len: usize) -> Vec<(std::ops::Range<usize>, u32)> {
+    let Some(at) = at else { return Vec::new() };
+    paint.iter().filter(|(r, _)| r.end > at && r.start < at + len).map(|(r, c)| (r.start.max(at) - at..r.end.min(at + len) - at, *c)).collect()
+}
+
+/// A cell whose text can be selected, inside it only: to copy it (⌘C), or
+/// paint it (M, H, the Selection Menu a right click on it opens). `shown`
+/// is at `at` of row `n`'s stored line; `name` tells the row's cells apart.
+pub(crate) fn text_cell(v: View, w: Ws, n: usize, name: &str, shown: &str, at: CellAt) -> View {
+    let (name, shown) = (name.to_string(), shown.to_string());
+    v.selectable(true).selection_menu(move || w.text_menu()).on_text_selection_change(move |e: &TextSelectionEvent| w.text_selected(n, &name, &shown, at, &e.text, e.start))
+}
+
+/// Where a cell is in the stored line: known from the split, else found.
+pub(crate) fn at_or(known: Option<usize>, last: bool) -> CellAt {
+    match known {
+        Some(at) => CellAt::At(at),
+        None if last => CellAt::FindLast,
+        None => CellAt::Find,
+    }
+}
+
+/// A row; `hl` is the Search whose Matches are painted in its cells. Each
+/// cell's text can be selected (`text_cell`), with its Markers painted.
 pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, cols: Cols, merged: bool, hl: Option<&Compiled>, look: Look, det: &[String]) -> View {
     let selected = g.current;
+    // Markers and Text Highlights, in bytes of the stored line.
+    let raw = if w.has_paint() { w.file.with(|f| f.as_ref().and_then(|f| f.space.raw(n)).map(|(t, _)| t)) } else { None };
+    let paint = raw.as_deref().map(|raw| w.paint_of(n, raw)).unwrap_or_default();
+    let marks = |at: CellAt, shown: &str| cell_paint(&paint, raw.as_deref().and_then(|raw| at.resolve(raw, shown)), shown.len());
+    let one = |v: View, name: &str, shown: &str, at: CellAt, color: u32| {
+        let body = painted_marked(shown, color, hl, selected, &format!("hit-{n}-{name}"), &marks(at, shown)).truncate();
+        text_cell(v, w, n, name, shown, at).test_id(&format!("cell-{name}-{}", n + 1)).child(body)
+    };
     let mut row = view()
         .h(px(look.row_h))
         .flex_row()
@@ -141,64 +175,33 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, cols: C
         .bg(rgb(if selected { pal::SELECTED } else { pal::BG }))
         .hover(|s| s.bg(rgb(pal::ROW_HOVER)))
         .child(gutter(w, n, r.marker, g))
-        .child(
-            cell(COL_TIME)
-                .bg(if selected { rgb(pal::SELECTED) } else { rgba(0) })
-                .border_r(px(1.0))
-                .border_color(rgb(pal::LINE))
-                .child(painted(&r.time, pal::MUTED, hl, selected, &format!("hit-{n}-time")).truncate()),
-        );
+        .child(one(cell(COL_TIME).bg(if selected { rgb(pal::SELECTED) } else { rgba(0) }).border_r(px(1.0)).border_color(rgb(pal::LINE)), "time", &r.time, at_or(r.at.time, false), pal::MUTED));
     if merged && cols.source {
         let c = if look.value_colors { value_color(&r.source) } else { 0x7A3EB1 };
-        row = row.child(cell(COL_SOURCE).child(painted(&r.source, c, hl, selected, &format!("hit-{n}-source")).truncate()));
+        row = row.child(one(cell(COL_SOURCE), "source", &r.source, CellAt::Outside, c));
     }
     if cols.level {
-        row = row.child(cell(COL_LEVEL).child(painted(&r.level, r.level_color, hl, selected, &format!("hit-{n}-level")).font_weight(FontWeight(if r.marker.is_some() { 600 } else { 400 }))));
+        let at = at_or(r.at.level, false);
+        let body = painted_marked(&r.level, r.level_color, hl, selected, &format!("hit-{n}-level"), &marks(at, &r.level)).font_weight(FontWeight(if r.marker.is_some() { 600 } else { 400 }));
+        row = row.child(text_cell(cell(COL_LEVEL), w, n, "level", &r.level, at).test_id(&format!("cell-level-{}", n + 1)).child(body));
     }
     if cols.module {
         let c = if look.value_colors { value_color(&r.tag) } else { 0x1D4FB0 };
-        row = row.child(cell(COL_MODULE).child(painted(&r.tag, c, hl, selected, &format!("hit-{n}-module")).truncate()));
+        row = row.child(one(cell(COL_MODULE), "module", &r.tag, at_or(r.at.tag, false), c));
     }
     for key in det {
-        let v = r.fields.iter().find(|(k, _)| k == key).map_or("", |(_, v)| v.as_str());
+        let i = r.fields.iter().position(|(k, _)| k == key);
+        let v = i.map_or("", |i| r.fields[i].1.as_str());
+        let at = at_or(i.and_then(|i| r.at.fields.get(i).copied().flatten()), false);
         let c = if look.value_colors { value_color(v) } else { pal::FG2 };
-        row = row.child(cell(COL_DETECTED).child(painted(v, c, hl, selected, &format!("hit-{n}-{key}")).truncate()));
+        row = row.child(one(cell(COL_DETECTED), key, v, at, c));
     }
-    if cols.message {
-        row = row.child(message_cell(w, n, &r.message, hl, selected, look.syntax));
+    {
+        let at = at_or(r.at.message, true);
+        let body = painted_message(&r.message, 12.0, look.syntax, hl, selected, &format!("hit-{n}"), &marks(at, &r.message));
+        row = row.child(text_cell(view().flex_1().px(px(8.0)).overflow_hidden(), w, n, "msg", &r.message, at).test_id(&format!("msg-{}", n + 1)).child(body));
     }
     row
-}
-
-/// The MESSAGE cell: its text can be selected, to paint it (M, H, or the
-/// items a right click adds to the system's menu).
-fn message_cell(w: Ws, n: usize, message: &str, hl: Option<&Compiled>, current: bool, syntax: bool) -> View {
-    let msg = message.to_string();
-    // Where the message starts in the stored line (Markers count bytes of that).
-    let offset = move |msg: &str| w.file.with(|f| f.as_ref().and_then(|f| f.space.raw(n)).map(|(raw, _)| (raw.rfind(msg).unwrap_or(0), raw)));
-    // Markers and Text Highlights, in bytes of the message.
-    let paint: Vec<_> = match w.has_paint().then(|| offset(&msg)).flatten() {
-        Some((at, raw)) => w
-            .paint_of(n, &raw)
-            .into_iter()
-            .filter(|(r, _)| r.end > at && r.start < at + msg.len())
-            .map(|(r, c)| (r.start.max(at) - at..r.end.min(at + msg.len()) - at, c))
-            .collect(),
-        None => Vec::new(),
-    };
-    let body = painted_message(&msg, 12.0, syntax, hl, current, &format!("hit-{n}"), &paint);
-    view()
-        .flex_1()
-        .px(px(8.0))
-        .overflow_hidden()
-        .selectable(true)
-        .selection_menu(w.text_menu())
-        .on_text_selection_change(move |e: &TextSelectionEvent| {
-            let at = offset(&msg).map_or(0, |(a, _)| a);
-            w.text_selected(n, &msg, at, &e.text, e.start);
-        })
-        .test_id(&format!("msg-{}", n + 1))
-        .child(body)
 }
 
 /// How rows are drawn, from Settings: Density's row height and Syntax Color.
@@ -219,8 +222,11 @@ pub(crate) fn value_color(v: &str) -> u32 {
     log_core::value_color::value_rgb(v, log_core::palette::Tone::Light, &[])
 }
 
-/// The column headers above the grid.
-pub(crate) fn column_header(cols: Cols, merged: bool, det: &[String]) -> View {
+/// The Column Header of the Main View (`id` "columns") or of the Bottom
+/// View ("fp-columns"): the same columns, in the same order. A right click
+/// on a column's header: "Hide column" (not on TIMESTAMP or MESSAGE) and
+/// "Columns…". "+N hidden" at its end while columns are switched off.
+pub(crate) fn column_header(w: Ws, cols: Cols, merged: bool, det: &[String], id: &'static str) -> View {
     let head = |name: &'static str, tag: &'static str, w: Option<f32>| {
         let v = view()
             .h_full()
@@ -237,6 +243,19 @@ pub(crate) fn column_header(cols: Cols, merged: bool, det: &[String]) -> View {
             None => v.flex_1(),
         }
     };
+    // The menu of a right click on the header of column `key` (`hideable`:
+    // not TIMESTAMP or MESSAGE, which always show); its id `<id>-head-<key>`.
+    let menu = move |v: View, key: String, hideable: bool| {
+        v.test_id(&format!("{id}-head-{key}")).on_context_menu(move |e: &ContextMenuEvent| {
+            let mut items = Vec::new();
+            if hideable {
+                let k = key.clone();
+                items.push(MenuItem::new("Hide column").on_select(move || w.hide_column(&k)));
+            }
+            items.push(MenuItem::new("Columns…").on_select(move || crate::palette_ui::show_panel(w, Panel::Columns)));
+            let _ = popup_menu_at(items, e.page_position);
+        })
+    };
     let mut h = view()
         .h(px(26.0))
         .flex_none()
@@ -244,25 +263,41 @@ pub(crate) fn column_header(cols: Cols, merged: bool, det: &[String]) -> View {
         .bg(rgb(pal::DOCK))
         .border_b(px(1.0))
         .border_color(rgb(pal::LINE))
-        .test_id("columns")
+        .test_id(id)
         .child(view().w(px(COL_GUTTER)).flex_none())
-        .child(head("TIMESTAMP", "pinned", Some(COL_TIME)).border_color(rgb(pal::LINE)));
+        .child(menu(head("TIMESTAMP", "pinned", Some(COL_TIME)).border_color(rgb(pal::LINE)), "time".into(), false));
     if merged && cols.source {
-        h = h.child(head("SOURCE", "", Some(COL_SOURCE)));
+        h = h.child(menu(head("SOURCE", "", Some(COL_SOURCE)), "source".into(), true));
     }
     if cols.level {
-        h = h.child(head("LEVEL", "", Some(COL_LEVEL)));
+        h = h.child(menu(head("LEVEL", "", Some(COL_LEVEL)), "level".into(), true));
     }
     if cols.module {
-        h = h.child(head("MODULE", "", Some(COL_MODULE)));
+        h = h.child(menu(head("MODULE", "", Some(COL_MODULE)), "module".into(), true));
     }
     for key in det {
-        h = h.child(head_owned(key.clone(), "detected", COL_DETECTED));
+        h = h.child(menu(head_owned(key.clone(), "detected", COL_DETECTED), key.clone(), true));
     }
-    if cols.message {
-        h = h.child(head("MESSAGE", "", None));
+    // MESSAGE, and at its end "+N hidden", which opens Columns.
+    let hidden = cols.hidden(merged);
+    let mut message = head("MESSAGE", "", None);
+    if hidden > 0 {
+        message = message.child(spacer()).child(
+            view()
+                .h(px(18.0))
+                .px(px(6.0))
+                .rounded(px(4.0))
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .label("Columns switched off: show Columns")
+                .test_id(&format!("{id}-hidden"))
+                .on_press(move || crate::palette_ui::show_panel(w, Panel::Columns))
+                .child(ui(format!("+{hidden} hidden")).text_size(px(10.5)).text_color(rgb(pal::ACCENT))),
+        );
     }
-    h
+    h.child(menu(message, "message".into(), false))
 }
 
 /// The header of a Detected column: its key, and "detected".
@@ -307,15 +342,26 @@ pub fn grid(w: Ws) -> impl IntoElement {
             let hl = search.found.with(|f| f.compiled.clone());
             // A Highlight Rule that matches the row paints its background.
             let paint = fh.paints.with(|p| p.as_ref().and_then(|p| p.color(sp.key(), n)));
-            let row = with_row(&cache, &sp, n, |cache, i| match cache.rows.get(i) {
-                Some(r) => parsed_row(w, n, r, g, c, m, hl.as_deref(), look, &det),
-                None => view().h(px(row_h)),
+            // A Break above the row explains the quiet before it: no Time Gap then.
+            let brk = crate::live::ui::row_break(w, n);
+            let gap_s = w.set.prefs.with(|p| p.number("timeGap"));
+            let (row, gap) = with_row(&cache, &sp, n, |cache, i| match cache.rows.get(i) {
+                Some(r) => {
+                    let gap = if brk.is_none() { crate::view_nav::row_gap(&sp, n, &r.time, gap_s) } else { None };
+                    (parsed_row(w, n, r, g, c, m, hl.as_deref(), look, &det), gap)
+                }
+                None => (view().h(px(row_h)), None),
             });
             let row = match paint {
                 Some(c) if !g.current => row.bg(rgb(c)).test_id(&format!("row-{n}")),
                 _ => row.test_id(&format!("row-{n}")),
             };
-            match crate::live::ui::row_break(w, n) {
+            // The Time Gap: over the row's top edge, not a row of its own.
+            let row = match gap {
+                Some(label) => row.relative().child(crate::view_nav::gap_mark(label, n)),
+                None => row,
+            };
+            match brk {
                 Some(b) => view().child(b).child(row),
                 None => row,
             }
