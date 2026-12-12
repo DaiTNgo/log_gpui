@@ -19,7 +19,7 @@ pub mod bin;
 
 use super::file::Fingerprint;
 use super::indexing::{IndexOptions, IndexedData};
-use super::{FileIndex, LineIndex, LineSource};
+use super::{FileIndex, LineIndex, ByteSource};
 use crate::column::FieldMaxChars;
 use crate::filter_index::FilterIndex;
 use crate::fs_util::write_atomic;
@@ -219,7 +219,7 @@ impl IndexCache {
     /// file `source` is now (it may have been written on since). A cache of
     /// another file, another way of reading, or that cannot be read is
     /// removed.
-    pub fn open(&self, path: &str, key: &str, source: &dyn LineSource) -> Found {
+    pub fn open(&self, path: &str, key: &str, source: &dyn ByteSource) -> Found {
         let dir = dir_for(&self.root, path);
         let Some(meta) = read_meta(&dir) else {
             if dir.exists() {
@@ -283,7 +283,7 @@ impl IndexCache {
         &self,
         path: &str,
         key: &str,
-        source: &dyn LineSource,
+        source: &dyn ByteSource,
         indexed: &super::indexing::Indexed,
         keep: &[String],
     ) -> std::io::Result<()> {

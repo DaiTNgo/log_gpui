@@ -249,7 +249,7 @@ impl RemoteCache {
         &self,
         budget: std::sync::Arc<crate::index::HandleBudget>,
     ) -> io::Result<(crate::index::ChainSource, Vec<(usize, u64)>)> {
-        use crate::index::{ChainSource, DiskSource, LineSource};
+        use crate::index::{ChainSource, DiskSource, ByteSource};
         use std::sync::Arc;
         let mut starts = Vec::new();
         let mut at = 0;
@@ -260,7 +260,7 @@ impl RemoteCache {
             let gen_dir = self.dir.join(gen_name(generation.id));
             for seg in &generation.segments {
                 let disk = DiskSource::on_demand(gen_dir.join(seg_name(seg.id)), budget.clone());
-                let source: Arc<dyn LineSource> = match seg.skip_bytes {
+                let source: Arc<dyn ByteSource> = match seg.skip_bytes {
                     0 => Arc::new(disk),
                     skip => Arc::new(crate::index::source::OffsetSource::new(Arc::new(disk), skip)),
                 };

@@ -1,5 +1,5 @@
 //! Where the bytes of a file are read from (decision 2): a file on disk or
-//! bytes in memory, behind one `LineSource`. The Line Index, Scans and the
+//! bytes in memory, behind one `ByteSource`. The Line Index, Scans and the
 //! rows drawn on screen only see this trait, so a source that later moves
 //! from memory to a cache file on disk only changes its implementation.
 
@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 /// The bytes of one file, read at any position.
-pub trait LineSource: Send + Sync {
+pub trait ByteSource: Send + Sync {
     /// Bytes the source has now; a live source grows.
     fn len(&self) -> io::Result<u64>;
 
@@ -125,7 +125,7 @@ impl DiskSource {
     }
 }
 
-impl LineSource for DiskSource {
+impl ByteSource for DiskSource {
     fn len(&self) -> io::Result<u64> {
         self.with_file(|file| Ok(file.metadata()?.len()))
     }
@@ -162,17 +162,17 @@ impl LineSource for DiskSource {
 /// A source read from `start` on: the lines of a Remote Cache segment
 /// after those that left the Live Window.
 pub struct OffsetSource {
-    inner: Arc<dyn LineSource>,
+    inner: Arc<dyn ByteSource>,
     start: u64,
 }
 
 impl OffsetSource {
-    pub fn new(inner: Arc<dyn LineSource>, start: u64) -> Self {
+    pub fn new(inner: Arc<dyn ByteSource>, start: u64) -> Self {
         Self { inner, start }
     }
 }
 
-impl LineSource for OffsetSource {
+impl ByteSource for OffsetSource {
     fn len(&self) -> io::Result<u64> {
         Ok(self.inner.len()?.saturating_sub(self.start))
     }
@@ -204,7 +204,7 @@ pub struct ChainSource {
 }
 
 struct Part {
-    source: Arc<dyn LineSource>,
+    source: Arc<dyn ByteSource>,
     /// Where it starts in the chain.
     base: u64,
     /// An older Generation: the bytes of the source it keeps, and whether a
@@ -213,7 +213,7 @@ struct Part {
 }
 
 impl ChainSource {
-    pub fn new(source: Arc<dyn LineSource>) -> Self {
+    pub fn new(source: Arc<dyn ByteSource>) -> Self {
         Self { parts: RwLock::new(vec![Part { source, base: 0, frozen: None }]) }
     }
 
@@ -233,7 +233,7 @@ impl ChainSource {
 
     /// A new Generation after the frozen ones, read through `source`; where
     /// it starts in the chain.
-    pub fn push(&self, source: Arc<dyn LineSource>) -> io::Result<u64> {
+    pub fn push(&self, source: Arc<dyn ByteSource>) -> io::Result<u64> {
         self.freeze()?;
         let mut parts = self.parts.write().unwrap();
         let last = parts.last().expect("a chain has a part");
@@ -279,7 +279,7 @@ impl Part {
     }
 }
 
-impl LineSource for ChainSource {
+impl ByteSource for ChainSource {
     fn len(&self) -> io::Result<u64> {
         let parts = self.parts.read().unwrap();
         let last = parts.last().expect("a chain has a part");
@@ -351,7 +351,7 @@ impl BytesSource {
     }
 }
 
-impl LineSource for BytesSource {
+impl ByteSource for BytesSource {
     fn len(&self) -> io::Result<u64> {
         Ok(self.bytes.read().unwrap().len() as u64)
     }

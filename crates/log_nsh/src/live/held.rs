@@ -10,7 +10,7 @@ use crate::space::{Space, SpaceFile};
 use log_core::index::BytesSource;
 use log_core::index::file::{Extended, IndexedFile};
 use log_core::index::indexing::IndexOptions;
-use log_core::index::source::LineSource as Bytes;
+use log_core::index::source::ByteSource as Bytes;
 use log_core::live::source::EarlierFile;
 use log_core::live::{BreakKind, SourceCommand, SourceEvent, SourceHandle, SourceStatus};
 use log_core::space_view::ParsedFile;

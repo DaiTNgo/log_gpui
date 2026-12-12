@@ -13,7 +13,7 @@ use crate::index::cache::{Found, IndexCache, WORTH_BYTES, WORTH_TIME};
 use crate::index::file::{Extended, IndexedFile};
 use crate::index::indexing::{IndexOptions, Indexed, Outcome, index_into};
 use crate::index::tail::{TAIL_BYTES, Tail, read_tail};
-use crate::index::{ChainSource, DiskSource, HandleBudget, LineSource};
+use crate::index::{ChainSource, DiskSource, HandleBudget, ByteSource};
 use crate::model::LogEntry;
 use crate::space_view::ParsedFile;
 use crate::workspace::log_space::LogFile;
@@ -150,7 +150,7 @@ pub fn index_file_cached(
 ) -> Option<std::io::Result<ParsedFile>> {
     // Read as a chain: a Live Log Space's file can take on a new Generation.
     let source = match DiskSource::stay_open(path, budget) {
-        Ok(source) => Arc::new(ChainSource::new(Arc::new(source) as Arc<dyn LineSource>)),
+        Ok(source) => Arc::new(ChainSource::new(Arc::new(source) as Arc<dyn ByteSource>)),
         Err(e) => return Some(Err(e)),
     };
     if let Some(c) = &cache
@@ -217,7 +217,7 @@ fn open_from_cache(
 
 /// Write the Index Cache of the file at `path` on a thread of its own: what
 /// `indexed` holds of `source`, the index locked only while it is encoded.
-pub fn write_cache_in_background(path: &str, source: Arc<dyn LineSource>, indexed: &Arc<Indexed>, c: CacheUse) {
+pub fn write_cache_in_background(path: &str, source: Arc<dyn ByteSource>, indexed: &Arc<Indexed>, c: CacheUse) {
     let (path, indexed) = (path.to_string(), indexed.clone());
     std::thread::Builder::new()
         .name("index cache".into())
@@ -484,7 +484,7 @@ mod cache_tests {
     /// The file at `path` opened from its cache: `None` when it was not.
     fn from_cache(path: &str, options: &IndexOptions, c: &CacheUse) -> Option<Arc<Indexed>> {
         let disk = DiskSource::stay_open(path, HandleBudget::shared()).unwrap();
-        let source = Arc::new(ChainSource::new(Arc::new(disk) as Arc<dyn LineSource>));
+        let source = Arc::new(ChainSource::new(Arc::new(disk) as Arc<dyn ByteSource>));
         let indexed = Arc::new(Indexed::default());
         let parsed = open_from_cache(path, &source, options, &indexed, &AtomicBool::new(false), c)?;
         Some(parsed.unwrap().unwrap().indexed.unwrap().indexed.clone())
