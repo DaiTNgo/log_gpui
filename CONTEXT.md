@@ -282,6 +282,10 @@ _Avoid_: Sub line, child line, stack line.
 The nearest line above a Continuation Line that has its own timestamp.
 _Avoid_: Head line, main line.
 
+**Time Gap**:
+A thin rule along the top edge of a Main View row, with a label such as "+12.4 s" starting in the Gutter, drawn when the line comes more than the Time Gap setting (5 s by default; 0 turns it off) after the nearest line above it in the view that has its own timestamp. Continuation Lines never have one and are passed over when looking up; a row under a Break has none, since the Break explains the quiet. It is not a row: it has no line number, does not change the row's height, is never a Match, never copied, and has no effect on Filter. Unlike a Break, it says nothing about the file, only about the time between two lines shown. The Bottom View does not draw it.
+_Avoid_: Gap row, pause marker, delta row.
+
 ### Canvas, Search and Filter
 
 **Column Header**:

@@ -171,15 +171,42 @@ fn live_log_spaces() {
     settle(&mut app, 200);
     assert!(fake.told(APP).contains(&SourceCommand::Reconnect));
     fake.restore(APP);
-    fake.grow(APP, &line(9, "INFO"));
+    // A minute after the line before the drop: the Break explains it, so no Time Gap.
+    fake.grow(APP, &line(69, "INFO"));
     until(&mut app, "back", |a| has(a, "2 lines") && has(a, "Live · prod-2"));
     assert!(!shows(&app, "id:live-lost"));
     assert!(shows(&app, "id:live-break-1"), "a Break above the first line after the drop: {:?}", texts(&app));
     assert!(texts(&app).iter().any(|t| t.starts_with("prod-2 · connection lost")));
+    assert!(!shows(&app, "id:gap-2"), "no Time Gap under a Break: {:?}", texts(&app));
 
     // ---- A rotated file: a Break, and its lines go on.
     fake.rotate(APP, &line(10, "INFO"));
     until(&mut app, "rotated", |a| has(a, "3 lines") && texts(a).iter().any(|t| t.contains("rotated") && t.contains("this is line 1")));
+
+    // ---- Next / Previous Break (palette only on a Live Log Space): the line under each Break, no wrap.
+    let palette_run = |app: &mut Headless, q: &str, id: &str| {
+        app.press_key("mod+k").unwrap();
+        settle(app, 150);
+        app.clear("id:pal-input").unwrap();
+        app.type_text("id:pal-input", q).unwrap();
+        settle(app, 150);
+        assert!(shows(app, &format!("id:{id}")), "{id}: {:?}", texts(app));
+        app.press(&format!("id:{id}")).unwrap();
+        settle(app, 200);
+    };
+    app.press("id:gutter-1").unwrap();
+    settle(&mut app, 100);
+    assert!(has(&app, "1 of 3"), "{:?}", texts(&app));
+    palette_run(&mut app, "next break", "pal-navigate-next_break");
+    assert!(has(&app, "2 of 3") && shows(&app, "id:live-break-1"), "the line under “connection lost”: {:?}", texts(&app));
+    palette_run(&mut app, "next break", "pal-navigate-next_break");
+    assert!(has(&app, "3 of 3") && shows(&app, "id:live-break-2"), "the line under “rotated”: {:?}", texts(&app));
+    palette_run(&mut app, "next break", "pal-navigate-next_break");
+    assert!(has(&app, "3 of 3") && has(&app, "No Break after this line"), "{:?}", texts(&app));
+    palette_run(&mut app, "previous break", "pal-navigate-prev_break");
+    assert!(has(&app, "2 of 3"), "{:?}", texts(&app));
+    palette_run(&mut app, "previous break", "pal-navigate-prev_break");
+    assert!(has(&app, "2 of 3") && has(&app, "No Break before this line"), "{:?}", texts(&app));
 
     // ---- Load more on a file bigger than the Live Window (20): 10 older lines, Extended, back, the Full Read Limit (35).
     open_on(&mut app, "prod-2:/var/log/big/big.log");

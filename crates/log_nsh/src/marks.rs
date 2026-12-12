@@ -575,6 +575,10 @@ impl Ws {
             return;
         }
         sel_text.set(Some((from, text.to_string())));
+        // Selecting text in a row makes it the current line (a drag is no click).
+        if self.selected.get_untracked() != Some(n) {
+            self.selected.set(Some(n));
+        }
         let offset = match at {
             CellAt::At(o) => Some(o),
             CellAt::Outside => None,

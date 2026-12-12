@@ -309,6 +309,16 @@ impl Space {
             .collect()
     }
 
+    /// Row `n`'s own time (µs, `None` when it has none of its own) and
+    /// whether it is a Continuation Line, from the Line Index: nothing is read.
+    pub fn row_time(&self, n: usize) -> Option<(Option<i64>, bool)> {
+        use log_core::index::meta::flags::OWN_TS;
+        let (f, line) = self.at(n)?;
+        let m = self.files.get(f)?.parsed.indexed.as_ref()?.meta(line)?;
+        let own = (m.has_time() && m.flags & OWN_TS != 0).then_some(m.ts_us);
+        Some((own, m.parent_dist > 0))
+    }
+
     /// Row `n`'s text as stored, not copied (what Search matches).
     pub fn line_text(&self, n: usize) -> Option<log_core::text::Text> {
         let (f, line) = self.at(n)?;

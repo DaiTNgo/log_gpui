@@ -34,6 +34,10 @@ pub enum Command {
     GoPrevError,
     GoNextMarker,
     GoPrevMarker,
+    GoNextBookmark,
+    GoPrevBookmark,
+    GoNextBreak,
+    GoPrevBreak,
     GoToLine,
     ZoomIn,
     ZoomOut,
@@ -64,7 +68,7 @@ pub enum Command {
 
 impl Command {
     /// In the order the Command Palette and the Keymap settings list them.
-    pub const ALL: [Command; 46] = [
+    pub const ALL: [Command; 50] = [
         Command::ToggleSearch,
         Command::NextMatch,
         Command::PrevMatch,
@@ -85,6 +89,10 @@ impl Command {
         Command::GoPrevError,
         Command::GoNextMarker,
         Command::GoPrevMarker,
+        Command::GoNextBookmark,
+        Command::GoPrevBookmark,
+        Command::GoNextBreak,
+        Command::GoPrevBreak,
         Command::GoToLine,
         Command::ZoomIn,
         Command::ZoomOut,
@@ -152,6 +160,11 @@ impl Command {
             Command::GoPrevError => ("navigate.prev_error", "Navigate: Jump to Previous Error", &["cmd-shift-e"]),
             Command::GoNextMarker => ("navigate.next_marker", "Navigate: Jump to Next Marker", &["cmd-alt-down"]),
             Command::GoPrevMarker => ("navigate.prev_marker", "Navigate: Jump to Previous Marker", &["cmd-alt-up"]),
+            // No default Shortcut: M, H and B are taken, and no pair has proved itself yet.
+            Command::GoNextBookmark => ("navigate.next_bookmark", "Navigate: Next Bookmark", &[]),
+            Command::GoPrevBookmark => ("navigate.prev_bookmark", "Navigate: Previous Bookmark", &[]),
+            Command::GoNextBreak => ("navigate.next_break", "Navigate: Next Break", &[]),
+            Command::GoPrevBreak => ("navigate.prev_break", "Navigate: Previous Break", &[]),
             Command::GoToLine => ("navigate.go_to_line", "Navigate: Go to Line…", &["cmd-l"]),
             Command::ZoomIn => ("view.zoom_in", "View: Larger Text", &["cmd-=", "cmd-+", "cmd-shift-="]),
             Command::ZoomOut => ("view.zoom_out", "View: Smaller Text", &["cmd--"]),

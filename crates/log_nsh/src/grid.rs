@@ -342,15 +342,26 @@ pub fn grid(w: Ws) -> impl IntoElement {
             let hl = search.found.with(|f| f.compiled.clone());
             // A Highlight Rule that matches the row paints its background.
             let paint = fh.paints.with(|p| p.as_ref().and_then(|p| p.color(sp.key(), n)));
-            let row = with_row(&cache, &sp, n, |cache, i| match cache.rows.get(i) {
-                Some(r) => parsed_row(w, n, r, g, c, m, hl.as_deref(), look, &det),
-                None => view().h(px(row_h)),
+            // A Break above the row explains the quiet before it: no Time Gap then.
+            let brk = crate::live::ui::row_break(w, n);
+            let gap_s = w.set.prefs.with(|p| p.number("timeGap"));
+            let (row, gap) = with_row(&cache, &sp, n, |cache, i| match cache.rows.get(i) {
+                Some(r) => {
+                    let gap = if brk.is_none() { crate::view_nav::row_gap(&sp, n, &r.time, gap_s) } else { None };
+                    (parsed_row(w, n, r, g, c, m, hl.as_deref(), look, &det), gap)
+                }
+                None => (view().h(px(row_h)), None),
             });
             let row = match paint {
                 Some(c) if !g.current => row.bg(rgb(c)).test_id(&format!("row-{n}")),
                 _ => row.test_id(&format!("row-{n}")),
             };
-            match crate::live::ui::row_break(w, n) {
+            // The Time Gap: over the row's top edge, not a row of its own.
+            let row = match gap {
+                Some(label) => row.relative().child(crate::view_nav::gap_mark(label, n)),
+                None => row,
+            };
+            match brk {
                 Some(b) => view().child(b).child(row),
                 None => row,
             }

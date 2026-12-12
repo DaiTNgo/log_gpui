@@ -88,6 +88,7 @@ mod terminal;
 mod time_delta;
 mod title;
 mod view_bar;
+mod view_nav;
 
 pub use crate::grid::ROW_H;
 pub use crate::state::{Cols, SharedSpace};

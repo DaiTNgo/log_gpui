@@ -389,6 +389,10 @@ impl SettingsPort for AppModel {
             | Command::GoPrevError
             | Command::GoNextMarker
             | Command::GoPrevMarker
+            | Command::GoNextBookmark
+            | Command::GoPrevBookmark
+            | Command::GoNextBreak
+            | Command::GoPrevBreak
             | Command::OpenInFull
             | Command::ToggleInspector
             | Command::LoadDemo
