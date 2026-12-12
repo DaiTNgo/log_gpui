@@ -616,16 +616,7 @@ fn run_bound(w: Ws) {
 /// Binds ⌃` and the commands' shortcuts, and reads the `commands.toml` files
 /// now, whenever the shown space changes, and every few seconds.
 pub fn install(w: Ws) {
-    w.palette.add(Command {
-        id: "terminal.toggle",
-        group: "Terminal",
-        title: "Show / Hide",
-        key: "ctrl+`",
-        keymap: None,
-        log_only: true,
-        on: Some(|w| crate::bottom::in_sight(w, crate::marks::FpTab::Terminal)),
-        run: |w| crate::bottom::open_on(w, crate::marks::FpTab::Terminal),
-    });
+    // ⌃` (terminal.toggle) is registered by `bottom::install`, which also hides it.
     reload(w);
     effect(move || {
         w.file.with(|_| ());
