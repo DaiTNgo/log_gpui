@@ -13,9 +13,9 @@
 
 ## 3. Lưu và khôi phục
 
-- [ ] 3.1 Ghi `spaces.json` (D4): file tạm rồi rename, gom 500 ms, ghi khi thoát; JSON hỏng thì đổi tên thành `.bad` và báo một lần
-- [ ] 3.2 Khởi động: đọc `spaces.json`, dựng sidebar và các tab Dormant đúng thứ tự, kích hoạt và đọc tab đang xem lúc thoát
-- [ ] 3.3 Test (nsh-testing): tạo hai Log Space, ba tab, thoát rồi mở lại → đúng sidebar, đúng tab, chỉ tab đang xem được đọc
+- [x] 3.1 Ghi `spaces.json` (D4): file tạm rồi rename, gom 500 ms, ghi khi thoát; JSON hỏng thì đổi tên thành `.bad` và báo một lần
+- [x] 3.2 Khởi động: đọc `spaces.json`, dựng sidebar và các tab Dormant đúng thứ tự, kích hoạt và đọc tab đang xem lúc thoát
+- [x] 3.3 Test (nsh-testing): tạo hai Log Space, ba tab, thoát rồi mở lại → đúng sidebar, đúng tab, chỉ tab đang xem được đọc
 
 ## 4. Remove có Undo và dọn dữ liệu
 

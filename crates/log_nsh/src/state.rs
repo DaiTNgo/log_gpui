@@ -509,7 +509,7 @@ impl Ws {
                 // A file not there opens as missing; an Archive Entry gone
                 // from the archive cache is unpacked again first.
                 let recent = e.sources.iter().filter_map(|s| s.local_path()).collect();
-                self.load_with(Some(id), e.name.clone(), recent, move || e.open_files());
+                self.load_with(Some(id), e.name.clone(), recent, part, move || e.open_files());
             }
         }
     }
@@ -537,7 +537,7 @@ impl Ws {
         // Into a Log Space: its files as they are kept (made ready off the UI thread), then these.
         let mut recent: Vec<PathBuf> = t.sources.iter().filter_map(|s| s.local_path()).collect();
         recent.extend(paths.iter().filter(|p| !recent.contains(p)).cloned().collect::<Vec<_>>());
-        self.load_with(Some(t.id), t.name.clone(), recent, move || {
+        self.load_with(Some(t.id), t.name.clone(), recent, None, move || {
             let (all, all_names) = t.open_files();
             with_new(all, all_names, paths, names)
         });
@@ -548,13 +548,14 @@ impl Ws {
     /// Recent.
     pub fn load_space(self, id: Option<u64>, space_label: String, all: Vec<PathBuf>, names: Vec<String>) {
         let recent = all.clone();
-        self.load_with(id, space_label, recent, move || (all, names));
+        self.load_with(id, space_label, recent, None, move || (all, names));
     }
 
     /// As [`Ws::load_space`], the files and their names given by `files`,
     /// called off the UI thread (it may unpack Archives); `recent` is what
-    /// Recent keeps of them.
-    pub fn load_with(self, id: Option<u64>, space_label: String, recent_paths: Vec<PathBuf>, files: impl FnOnce() -> (Vec<PathBuf>, Vec<String>) + Send + 'static) {
+    /// Recent keeps of them. Then shows its file `part` alone (a File View
+    /// tab kept from the last run), or the Log Space when `part` is None.
+    pub fn load_with(self, id: Option<u64>, space_label: String, recent_paths: Vec<PathBuf>, part: Option<usize>, files: impl FnOnce() -> (Vec<PathBuf>, Vec<String>) + Send + 'static) {
         let Ws { root, next_id, status, recent, .. } = self;
         let say = move |t: String| self.say(t);
         let activate = move |sp: Option<SharedSpace>| self.activate(sp);
@@ -581,7 +582,10 @@ impl Ws {
                     };
                     let space = Arc::new(sp);
                     self.put_loaded(id, SpaceKind::Static, space.clone());
-                    activate(Some(SharedSpace { id, space, part: None }));
+                    match part {
+                        Some(i) => self.show_file(id, i),
+                        None => activate(Some(SharedSpace { id, space, part: None })),
+                    }
                     status.set(String::new());
                     let mut r = recent.get();
                     picker::remember(&mut r, Recent { name: space_label, paths: all });

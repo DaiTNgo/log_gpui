@@ -248,7 +248,7 @@ impl Ws {
         let Some(e) = entry else { return };
         let name = e.names.get(i).cloned().unwrap_or_default();
         let recent = e.sources.iter().filter_map(|s| s.local_path()).collect();
-        self.load_with(Some(id), e.name.clone(), recent, move || e.open_files());
+        self.load_with(Some(id), e.name.clone(), recent, None, move || e.open_files());
         self.say(format!("Located {name} at {}", path.display()));
     }
 
