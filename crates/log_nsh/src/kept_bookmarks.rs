@@ -1,27 +1,34 @@
-//! Bookmarks kept for a restart. Log Spaces are not opened again when the
-//! app starts, so a Bookmark is kept by the files it was made on and its
-//! lines in them (not by rows of a view), in `bookmarks.tsv` in the config
-//! folder. When a Static Log Space of the same files opens again (or a space
-//! with that one file, for a Bookmark made on a file shown alone), its
-//! Bookmarks come back, in their Bookmarks list, with their note. A Live Log
-//! Space's lines leave its window, so its Bookmarks are not kept.
+//! Bookmarks kept with their Log Space. A Static Log Space keeps its
+//! Bookmarks (those of its File Views too) in `SpaceEntry::bookmarks`, by the
+//! files they were made on and their lines in them ([`Saved`]), not by rows
+//! of a view: while a tab shows the Log Space they follow every change, and
+//! when its lines are read again (its tab closed and opened again, or files
+//! added) they come back from there, in their Bookmarks list, with their
+//! note. A Live Log Space's lines leave its window, so its Bookmarks are not
+//! kept.
 //!
-//! A Bookmark of a space closed in this run is kept too, and comes back when
-//! a space of its files opens again.
+//! What is left of `bookmarks.tsv` (where the app kept Bookmarks by file
+//! before Log Spaces were kept) is a move, once: read at start, each of its
+//! Bookmarks goes to the first Static Log Space of exactly its files, and
+//! the file is renamed `bookmarks.tsv.migrated` when all are placed or the
+//! app quits. It is not read again after that.
 
-use crate::bottom::{esc, unesc};
+use crate::bottom::unesc;
+#[cfg(test)]
+use crate::bottom::esc;
 use crate::marks::Bookmark;
+use crate::saved::{SpaceEntry, SpaceKind};
 use crate::space::Space;
-use crate::state::{SharedSpace, Ws};
+use crate::state::Ws;
 use nsh_core::prelude::*;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 /// One Bookmark as kept: the files of the view it was made on, and its lines
 /// as (place in `paths`, line in that file).
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Saved {
     pub list: u32,
     pub note: String,
@@ -31,14 +38,13 @@ pub struct Saved {
 
 #[derive(Default)]
 struct State {
-    /// Kept in the file, not yet back in an open space.
+    /// Bookmarks of `bookmarks.tsv` not yet in a Log Space.
     waiting: Vec<Saved>,
-    /// What each Bookmark (by id) was when its space was last open.
-    last: HashMap<u64, Saved>,
-    /// The spaces already looked at for Bookmarks to bring back.
-    seen: HashSet<u64>,
-    /// What was written last.
-    written: String,
+    /// `bookmarks.tsv` was read and is still to be renamed.
+    migrating: bool,
+    /// The lines each Log Space showed when its Bookmarks were last put
+    /// back: other lines (read again) put them back again.
+    shown: HashMap<u64, Weak<Space>>,
 }
 
 thread_local! {
@@ -49,8 +55,14 @@ pub fn file() -> PathBuf {
     crate::picker::config_dir().join("bookmarks.tsv")
 }
 
+/// Where `bookmarks.tsv` goes once its Bookmarks are moved.
+pub fn migrated_file() -> PathBuf {
+    crate::picker::config_dir().join("bookmarks.tsv.migrated")
+}
+
 /// `bookmark<TAB>list<TAB>note`, then a `file<TAB>path` line for each file
 /// of its view, then a `line<TAB>file<TAB>line` line for each line.
+#[cfg(test)]
 pub fn to_text(v: &[Saved]) -> String {
     let mut s = String::new();
     for b in v {
@@ -65,7 +77,7 @@ pub fn to_text(v: &[Saved]) -> String {
     s
 }
 
-/// What `to_text` wrote; a Bookmark with no file or no line is left out.
+/// What `bookmarks.tsv` holds; a Bookmark with no file or no line is left out.
 pub fn from_text(text: &str) -> Vec<Saved> {
     let mut out: Vec<Saved> = Vec::new();
     for line in text.lines() {
@@ -91,141 +103,182 @@ pub fn from_text(text: &str) -> Vec<Saved> {
     out
 }
 
-/// A space whose Bookmarks are kept: open, not Live, its files on this Mac.
-fn kept_space(w: Ws, s: &SharedSpace) -> bool {
-    !crate::live::is_live(w, s.id) && s.space.files.iter().all(|f| f.path.is_absolute())
-}
-
-/// The view a Bookmark's key names (the merged view, or one file alone), if its space is open and kept.
-fn view_of(w: Ws, spaces: &[SharedSpace], key: u64) -> Option<Arc<Space>> {
-    let id = key >> 16;
-    let part = (key & 0xffff) as usize;
-    let s = spaces.iter().find(|s| s.id == id && kept_space(w, s))?;
-    if part == 0 { Some(s.space.clone()) } else { s.space.alone(part - 1) }
-}
-
+/// The Bookmark `b` of the view `view` (a Log Space, or one file alone), as kept.
 fn saved_of(view: &Space, b: &Bookmark) -> Option<Saved> {
     let lines: Vec<(usize, usize)> = b.rows.iter().filter_map(|&r| view.at(r)).collect();
     (!lines.is_empty()).then(|| Saved { list: b.list, note: b.note.clone(), paths: view.files.iter().map(|f| f.path.clone()).collect(), lines })
 }
 
-/// Where `s` goes in space `sp` (id `id`): the key of its view and its rows there.
+/// Where `s` goes in the Log Space `sp` (id `id`): the key of its view and
+/// its rows there. A Bookmark of one file of several is the File View's; any
+/// other is the Log Space's, its lines found by file (files added since
+/// keep it; a line of a file no longer there leaves it).
 fn place_in(id: u64, sp: &Space, s: &Saved) -> Option<(u64, Vec<usize>)> {
     let mine: Vec<&PathBuf> = sp.files.iter().map(|f| &f.path).collect();
-    let (key, view) = if s.paths.iter().collect::<Vec<_>>() == mine {
-        (id << 16, None)
-    } else if s.paths.len() == 1 && mine.len() > 1 {
-        let p = mine.iter().position(|m| **m == s.paths[0])?;
-        (id << 16 | (p as u64 + 1), Some(sp.alone(p)?))
-    } else {
-        return None;
+    let alone = (s.paths.len() == 1 && mine.len() > 1).then(|| mine.iter().position(|m| **m == s.paths[0])).flatten();
+    let (key, view, files): (u64, Option<Arc<Space>>, Vec<Option<usize>>) = match alone {
+        Some(p) => (id << 16 | (p as u64 + 1), Some(sp.alone(p)?), vec![Some(0)]),
+        None => (id << 16, None, s.paths.iter().map(|p| mine.iter().position(|m| *m == p)).collect()),
     };
     let view: &Space = view.as_deref().unwrap_or(sp);
-    let mut rows: Vec<usize> = s.lines.iter().filter_map(|&(f, l)| view.row_of(f, l)).collect();
+    let mut rows: Vec<usize> = s.lines.iter().filter_map(|&(f, l)| view.row_of((*files.get(f)?)?, l)).collect();
     rows.sort_unstable();
     rows.dedup();
     (!rows.is_empty()).then_some((key, rows))
 }
 
-/// Brings back into space `s` the Bookmarks kept for its files: those from
-/// the file, and those of a space of the same files closed in this run.
-fn bring_back(w: Ws, spaces: &[SharedSpace], s: &SharedSpace) {
-    let open: HashSet<u64> = spaces.iter().map(|s| s.id).collect();
-    let mut kept = w.marks.kept.get_untracked();
-    let mut changed = false;
-    let mut lists: Vec<u32> = Vec::new();
+/// The Bookmarks of the Log Space `id` now, as kept, in their order.
+fn saved_now(id: u64, sp: &Arc<Space>, bookmarks: &[Bookmark]) -> Vec<Saved> {
+    bookmarks
+        .iter()
+        .filter(|b| b.space >> 16 == id)
+        .filter_map(|b| {
+            let part = (b.space & 0xffff) as usize;
+            let view = if part == 0 { sp.clone() } else { sp.alone(part - 1)? };
+            saved_of(&view, b)
+        })
+        .collect()
+}
+
+/// The files of `e` (as read, while read).
+fn files_of(e: &SpaceEntry) -> Vec<PathBuf> {
+    match &e.loaded {
+        Some(sp) => sp.files.iter().map(|f| f.path.clone()).collect(),
+        None => e.sources.iter().filter_map(|s| s.local_path()).collect(),
+    }
+}
+
+/// Moves each waiting Bookmark of `bookmarks.tsv` into the first Static Log
+/// Space of exactly its files. Returns the Log Spaces read now that got one.
+fn place_waiting(spaces: &mut [SpaceEntry]) -> HashSet<u64> {
+    let mut got = HashSet::new();
     ST.with(|st| {
         let mut st = st.borrow_mut();
-        // Of a space closed in this run: the same Bookmark, moved here.
-        for b in kept.bookmarks.iter_mut().filter(|b| !open.contains(&(b.space >> 16))) {
-            if let Some((key, rows)) = st.last.get(&b.id).and_then(|saved| place_in(s.id, &s.space, saved)) {
-                b.space = key;
-                b.rows = rows;
-                changed = true;
-            }
+        if st.waiting.is_empty() {
+            return;
         }
-        // From the file.
+        let statics: Vec<(usize, HashSet<PathBuf>)> = spaces.iter().enumerate().filter(|(_, e)| e.kind == SpaceKind::Static).map(|(i, e)| (i, files_of(e).into_iter().collect())).collect();
         let waiting = std::mem::take(&mut st.waiting);
         for saved in waiting {
-            match place_in(s.id, &s.space, &saved) {
-                Some((key, rows)) => {
-                    let id = kept.next_id;
-                    kept.next_id += 1;
-                    lists.push(saved.list);
-                    kept.bookmarks.push(Bookmark { id, space: key, rows, note: saved.note.clone(), list: saved.list });
-                    st.last.insert(id, saved);
-                    changed = true;
+            let theirs: HashSet<PathBuf> = saved.paths.iter().cloned().collect();
+            match statics.iter().find(|(_, files)| !files.is_empty() && *files == theirs) {
+                Some(&(i, _)) => {
+                    let e = &mut spaces[i];
+                    if e.loaded.is_some() {
+                        got.insert(e.id);
+                    }
+                    e.bookmarks.push(saved);
                 }
                 None => st.waiting.push(saved),
             }
         }
     });
-    if !changed {
-        return;
-    }
-    // A list they were in that is not there now comes back too.
-    let mut have = w.bottom.lists.get_untracked();
-    let before = have.len();
-    for n in lists {
-        if !have.contains(&n) {
-            have.push(n);
-        }
-    }
-    if have.len() != before {
-        have.sort_unstable();
-        w.bottom.lists.set(have);
-    }
-    w.marks.kept.set(kept);
+    got
 }
 
-/// Writes what is kept now: the Bookmarks in order (as they are in an open
-/// space, else as they were last), then those still waiting.
-fn write(w: Ws, spaces: &[SharedSpace]) {
-    let kept = w.marks.kept.get_untracked();
-    let text = ST.with(|st| {
+/// Renames `bookmarks.tsv` to `bookmarks.tsv.migrated` if it was read and
+/// not yet renamed: the app quits, or all its Bookmarks are placed.
+pub fn finish_migration() {
+    let go = ST.with(|st| std::mem::replace(&mut st.borrow_mut().migrating, false));
+    if go {
+        let _ = std::fs::rename(file(), migrated_file());
+    }
+}
+
+/// Puts Bookmarks back into Log Spaces read again (or read the first time,
+/// from `bookmarks.tsv`), and keeps those of Log Spaces read now in
+/// `SpaceEntry::bookmarks`.
+fn sync(w: Ws) {
+    let mut spaces = w.spaces.get_untracked();
+    let before = spaces.clone();
+    let mut kept = w.marks.kept.get_untracked();
+    let kept_before = kept.clone();
+    // Read again (or first): its Bookmarks come back from its entry.
+    let mut back: HashSet<u64> = ST.with(|st| {
         let mut st = st.borrow_mut();
-        let mut out = Vec::new();
-        for b in &kept.bookmarks {
-            if let Some(saved) = view_of(w, spaces, b.space).and_then(|v| saved_of(&v, b)) {
-                st.last.insert(b.id, saved.clone());
-                out.push(saved);
-            } else if let Some(saved) = st.last.get(&b.id) {
-                out.push(Saved { list: b.list, note: b.note.clone(), ..saved.clone() });
+        st.shown.retain(|id, weak| spaces.iter().any(|e| e.id == *id && e.loaded.as_ref().is_some_and(|sp| std::ptr::eq(Arc::as_ptr(sp), weak.as_ptr()))));
+        let mut back = HashSet::new();
+        for e in spaces.iter().filter(|e| e.kind == SpaceKind::Static) {
+            if let Some(sp) = &e.loaded {
+                if !st.shown.contains_key(&e.id) {
+                    st.shown.insert(e.id, Arc::downgrade(sp));
+                    back.insert(e.id);
+                }
             }
         }
-        out.extend(st.waiting.iter().cloned());
-        let text = to_text(&out);
-        if text == st.written {
-            return None;
-        }
-        st.written = text.clone();
-        Some(text)
+        back
     });
-    if let Some(text) = text {
-        let _ = std::fs::create_dir_all(crate::picker::config_dir());
-        let _ = std::fs::write(file(), text);
+    back.extend(place_waiting(&mut spaces));
+    let mut lists: Vec<u32> = Vec::new();
+    for e in spaces.iter().filter(|e| back.contains(&e.id)) {
+        let Some(sp) = &e.loaded else { continue };
+        kept.bookmarks.retain(|b| b.space >> 16 != e.id);
+        for saved in &e.bookmarks {
+            if let Some((key, rows)) = place_in(e.id, sp, saved) {
+                let id = kept.next_id;
+                kept.next_id += 1;
+                lists.push(saved.list);
+                kept.bookmarks.push(Bookmark { id, space: key, rows, note: saved.note.clone(), list: saved.list });
+            }
+        }
+    }
+    // A Static Log Space no tab shows keeps its Bookmarks in its entry only.
+    let resting: HashSet<u64> = spaces.iter().filter(|e| e.kind == SpaceKind::Static && e.loaded.is_none()).map(|e| e.id).collect();
+    kept.bookmarks.retain(|b| !resting.contains(&(b.space >> 16)));
+    for t in [&mut kept.target, &mut kept.last] {
+        if t.is_some_and(|id| !kept.bookmarks.iter().any(|b| b.id == id)) {
+            *t = None;
+        }
+    }
+    // Kept as they are now, in every Static Log Space read now.
+    for e in spaces.iter_mut() {
+        match (&e.loaded, e.kind) {
+            (Some(sp), SpaceKind::Static) => e.bookmarks = saved_now(e.id, sp, &kept.bookmarks),
+            (_, SpaceKind::Live) => e.bookmarks.clear(),
+            _ => {}
+        }
+    }
+    if kept != kept_before {
+        // A list they were in that is not there now comes back too.
+        let mut have = w.bottom.lists.get_untracked();
+        let n = have.len();
+        for l in lists {
+            if !have.contains(&l) {
+                have.push(l);
+            }
+        }
+        if have.len() != n {
+            have.sort_unstable();
+            w.bottom.lists.set(have);
+        }
+        w.marks.kept.set(kept);
+    }
+    if spaces != before {
+        w.spaces.set(spaces);
+    }
+    if ST.with(|st| st.borrow().waiting.is_empty()) {
+        finish_migration();
     }
 }
 
-/// Reads `bookmarks.tsv`; brings Bookmarks back as spaces open, and keeps
-/// them whenever they change.
+/// Reads `bookmarks.tsv` once, if it is there; keeps Bookmarks with their
+/// Log Space whenever either changes.
 pub fn install(w: Ws) {
-    let text = std::fs::read_to_string(file()).unwrap_or_default();
-    ST.with(|st| {
-        let mut st = st.borrow_mut();
-        st.waiting = from_text(&text);
-        st.written = text;
-    });
-    effect(move || {
-        let spaces = w.spaces.get();
-        w.marks.kept.with(|_| ());
-        untracked(|| {
-            let fresh: Vec<SharedSpace> = spaces.iter().filter(|s| kept_space(w, s) && ST.with(|st| st.borrow_mut().seen.insert(s.id))).cloned().collect();
-            for s in &fresh {
-                bring_back(w, &spaces, s);
-            }
-            write(w, &spaces);
+    if let Ok(text) = std::fs::read_to_string(file()) {
+        ST.with(|st| {
+            let mut st = st.borrow_mut();
+            st.waiting = from_text(&text);
+            st.migrating = true;
         });
+        nsh_core::element::desktop::on_app_quit(|| {
+            finish_migration();
+            async {}
+        });
+    }
+    effect(move || {
+        w.spaces.with(|_| ());
+        w.marks.kept.with(|_| ());
+        untracked(|| sync(w));
     });
 }
 
@@ -242,5 +295,29 @@ mod tests {
         assert_eq!(from_text(&to_text(&v)), v);
         // No line, or a line of a file not listed: left out.
         assert_eq!(from_text("bookmark\t1\tn\nfile\t/a\nline\t1\t2\n"), vec![]);
+    }
+
+    #[test]
+    fn a_waiting_bookmark_goes_to_the_first_static_space_of_exactly_its_files() {
+        use crate::saved::{SourceSpec, ViewState};
+        let entry = |id: u64, kind: SpaceKind, files: &[&str]| {
+            let mut e = SpaceEntry::new(id, format!("s{id}"), kind, ViewState::default());
+            e.sources = files.iter().map(|f| SourceSpec::Local(PathBuf::from(f))).collect();
+            e
+        };
+        let mut spaces = vec![
+            entry(1, SpaceKind::Static, &["/x/api.log"]),
+            entry(2, SpaceKind::Live, &["/x/api.log", "/x/worker.log"]),
+            entry(3, SpaceKind::Static, &["/x/worker.log", "/x/api.log"]),
+            entry(4, SpaceKind::Static, &["/x/api.log", "/x/worker.log"]),
+        ];
+        let both = Saved { list: 1, note: "n".into(), paths: vec!["/x/api.log".into(), "/x/worker.log".into()], lines: vec![(1, 2)] };
+        let other = Saved { list: 1, note: String::new(), paths: vec!["/x/db.log".into()], lines: vec![(0, 0)] };
+        ST.with(|st| st.borrow_mut().waiting = vec![both.clone(), other.clone()]);
+        // Not read: nothing to put back now.
+        assert!(place_waiting(&mut spaces).is_empty());
+        assert_eq!(spaces[2].bookmarks, vec![both]);
+        assert!(spaces[0].bookmarks.is_empty() && spaces[1].bookmarks.is_empty() && spaces[3].bookmarks.is_empty());
+        assert_eq!(ST.with(|st| st.borrow().waiting.clone()), vec![other]);
     }
 }

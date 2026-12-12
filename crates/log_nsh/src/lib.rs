@@ -74,9 +74,11 @@ mod palette_ui;
 mod devices;
 mod picker_ui;
 mod right_dock;
+mod saved;
 mod start;
 mod search;
 mod space_ask;
+mod space_cleanup;
 mod settings;
 mod state;
 mod status_bar;
@@ -139,10 +141,15 @@ pub fn App() -> impl IntoElement {
     commands::install(w);
     bottom::install(w);
     kept_bookmarks::install(w);
+    // The Log Spaces and tabs kept at quit come back; the tab shown then is
+    // read, unless a file from the command line is to show.
+    saved::install(w, open_path().is_none());
+    space_cleanup::install(w);
 
-    // The file from the command line opens as the first Log Space.
+    // The file from the command line opens as a new Log Space, after the kept
+    // ones; a Static Log Space of just that file opens instead, if there is one.
     if let Some(path) = open_path() {
-        w.open_space(vec![path], None);
+        w.open_new_space(vec![path], None, Vec::new());
     }
 
     // Title bar on top; under it the left dock and the center, with the status bar
@@ -181,8 +188,8 @@ pub fn App() -> impl IntoElement {
             .child(tab_bar::tab_bar(w))
             .child(dynamic(move || match w.page.get() {
                 Some(p) => page::page_view(w, p),
-                // No Log Space yet (or none left): the start page.
-                None if w.spaces.with(|v| v.is_empty()) => start::start_page(w),
+                // No tab yet (or none left): the start page.
+                None if w.tabs.with(|v| v.is_empty()) => start::start_page(w),
                 None => log_view(),
             }));
         view()

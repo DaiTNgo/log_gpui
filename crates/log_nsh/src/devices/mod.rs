@@ -576,7 +576,7 @@ fn downloads_dir() -> PathBuf {
 }
 
 /// Where copies of a Device's files are kept to open as Log Spaces.
-fn copies_dir(name: &str) -> PathBuf {
+pub fn copies_dir(name: &str) -> PathBuf {
     config_dir().join("device-copies").join(name)
 }
 

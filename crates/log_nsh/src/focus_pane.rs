@@ -44,7 +44,7 @@ const MAX_TRACE: usize = 500;
 /// A Focus Tab: its number, its Search, and its Find. The open tab's Search
 /// is the view bar's field (`Ws::query`, `Ws::regex`) and its Find the
 /// signals of [`Fp`]; what is kept here is written when another tab opens.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FTab {
     pub number: u32,
     pub query: String,
@@ -56,7 +56,7 @@ pub struct FTab {
 }
 
 impl FTab {
-    fn new(number: u32, pen: bool) -> Self {
+    pub fn new(number: u32, pen: bool) -> Self {
         FTab { number, query: String::new(), regex: false, find: String::new(), find_regex: false, find_filter: false, pen }
     }
 }
@@ -360,6 +360,39 @@ fn current(w: Ws) -> FTab {
         find_filter: fp.find_filter.get_untracked(),
         pen: fp.pen.get_untracked(),
     }
+}
+
+/// Every Focus Tab as it is now (the open one with the view bar's Search),
+/// and the place of the open one: what a Log Space keeps when its tab is left.
+pub fn kept_tabs(w: Ws) -> (Vec<FTab>, usize) {
+    let fp = w.fp;
+    let at = fp.active.get_untracked();
+    let mut v = fp.tabs.get_untracked();
+    if let Some(t) = v.get_mut(at) {
+        *t = current(w);
+    }
+    (v, at)
+}
+
+/// Puts back the Focus Tabs a Log Space kept: the open one's Search goes into
+/// the view bar's field, its Find into the pane.
+pub fn put_tabs(w: Ws, mut tabs: Vec<FTab>, at: usize) {
+    let fp = w.fp;
+    if tabs.is_empty() {
+        tabs.push(FTab::new(1, w.set.prefs.with_untracked(|p| p.switch("searchHighlight"))));
+    }
+    let at = at.min(tabs.len() - 1);
+    let t = tabs[at].clone();
+    fp.tabs.set(tabs);
+    fp.active.set(at);
+    w.query.set(t.query);
+    w.regex.set(t.regex);
+    fp.find.set(t.find);
+    fp.find_regex.set(t.find_regex);
+    fp.find_filter.set(t.find_filter);
+    fp.pen.set(t.pen);
+    fp.find_at.set(None);
+    fp.sel.set(Vec::new());
 }
 
 /// Keeps the open tab, then opens tab `i` and shows the Bottom View on it.

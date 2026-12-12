@@ -11,7 +11,7 @@ The top-level investigation unit the user switches between. It holds Log Spaces 
 _Avoid_: Workspace.
 
 **Log Space**:
-A named group of log files inside a Project, opened as one canvas whose rows from all its files are interleaved by timestamp. It is exactly one of a Static Log Space or a Live Log Space, and files can be added or removed after it is created.
+A named group of log files inside a Project, opened as one canvas whose rows from all its files are interleaved by timestamp. It is exactly one of a Static Log Space or a Live Log Space, and files can be added or removed after it is created. It stays in the sidebar when its tabs are closed and across restarts, with its files, Filter, Highlights, Focus Tabs and Bookmarks, until the user removes it; removing asks nothing and can be undone.
 _Avoid_: Log File Space, file space.
 
 **Source File**:
@@ -23,7 +23,7 @@ A single file of a Log Space opened on its own, showing only that file's rows.
 _Avoid_: File tab, single view.
 
 **Pinned Tab**:
-A tab of the tab strip kept at its start. It moves in front of the other tabs, shows a pin in place of the close button, and stays when Close Others, Close to the Left/Right or Close All run and when `⌘W` is pressed on it; clicking its pin closes it. It is kept across restarts. The right-click menu of a tab also copies the path of a File View's file, shows it in Finder, and shows its Log Space in the sidebar.
+A tab of the tab strip kept at its start. It moves in front of the other tabs, shows a pin in place of the close button, and stays when Close Others, Close to the Left/Right or Close All run and when `⌘W` is pressed on it; clicking its pin closes it. Like every tab, it is kept across restarts. The right-click menu of a tab also copies the path of a File View's file, shows it in Finder, and shows its Log Space in the sidebar.
 _Avoid_: Pin Toggle (that pins a column), frozen tab, sticky tab.
 
 **Source Column**:
@@ -91,7 +91,7 @@ A Live Glob the user has stopped watching: the files it already brought keep rea
 _Avoid_: Paused glob, frozen glob, disabled glob.
 
 **Gone**:
-The state of a Remote File that came from a Live Glob and no longer exists on its Device. Its lines stay until the Log Space is closed; it is not brought back when the Project is reopened.
+The state of a Remote File that came from a Live Glob and no longer exists on its Device. Its lines stay until the Log Space's last tab is closed; it is not brought back when the Log Space is opened again.
 _Avoid_: Deleted, missing, stale.
 
 **Recent Paths**:
@@ -203,7 +203,7 @@ Reading the text of every line again in the background for something that needs 
 _Avoid_: Search job, background search.
 
 **Dormant Tab**:
-A tab whose lines are not read: not yet since the app opened, or let go when the user left it and it no longer fit in the Warm Tab Budget. It keeps its Filter, Focus Tabs, Search Expression, place, Markers and Bookmarks, and is read again when chosen; its Remote Files show the lines in their Remote Cache at once and read only what is new.
+A tab whose lines are not read: not yet since the app opened (the tabs open at quit come back Dormant, but for the one shown), or let go when the user left it and it no longer fit in the Warm Tab Budget. It keeps its Filter, Focus Tabs, Search Expression, place, Markers and Bookmarks, and is read again when chosen; its Remote Files show the lines in their Remote Cache at once and read only what is new.
 _Avoid_: Unloaded tab, sleeping tab, lazy tab.
 
 **Warm Tab**:

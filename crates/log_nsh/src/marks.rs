@@ -405,7 +405,7 @@ impl Ws {
         let text = self.lines_text(rows) + "\n";
         match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, text)) {
             Ok(()) => {
-                let taken = self.spaces.with_untracked(|v| v.iter().map(|s| s.space.name.clone()).collect::<Vec<_>>());
+                let taken = self.names_taken();
                 let name = crate::space::numbered(&name, &taken);
                 self.open_space_as(vec![path], None, Some(name.clone()), vec![name]);
             }

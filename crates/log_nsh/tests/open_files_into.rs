@@ -1,6 +1,7 @@
 //! Open Files… (headless, `nsh-testing`), the edges of opening: a glob of
 //! many files keeps Open on screen (the Name fields scroll), and a space
-//! closed while files are being added to it stays closed. Its own test
+//! whose tab is closed while files are being added to it stays closed (in
+//! the sidebar, without a tab) and keeps the files added. Its own test
 //! binary: it sets the config folder before the engine starts.
 //! Needs the `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
 
@@ -18,6 +19,10 @@ fn texts(app: &Headless) -> Vec<String> {
 
 fn has(app: &Headless, t: &str) -> bool {
     texts(app).iter().any(|x| x == t)
+}
+
+fn shows(app: &Headless, id: &str) -> bool {
+    app.screen().layout(id).ok().flatten().is_some_and(|l| !l.hidden)
 }
 
 fn settle(app: &mut Headless, ms: u64) {
@@ -83,8 +88,9 @@ fn many_files_keep_open_on_screen_and_a_closed_space_stays_closed() {
     assert!(has(&app, "Opening 2 files…"), "read under way: {:?}", texts(&app));
     app.press("id:close-tab-1").unwrap();
     settle(&mut app, 200);
-    assert!(!has(&app, "small.log"), "closed: {:?}", texts(&app));
-    // The read ends: the space does not come back.
+    // Closing a tab leaves its Log Space in the sidebar.
+    assert!(!shows(&app, "id:tab-1") && shows(&app, "id:space-1"), "closed: {:?}", texts(&app));
+    // The read ends: the tab does not come back.
     for _ in 0..120 {
         if !has(&app, "Opening 2 files…") {
             break;
@@ -94,7 +100,16 @@ fn many_files_keep_open_on_screen_and_a_closed_space_stays_closed() {
     settle(&mut app, 300);
     let all = texts(&app);
     assert!(!all.iter().any(|t| t.contains("Opening") || t.contains("Could not open")), "read ended cleanly: {all:?}");
-    assert!(!all.iter().any(|t| t == "small.log" || t == "big.log"), "came back: {all:?}");
+    assert!(!shows(&app, "id:tab-1") && shows(&app, "id:space-1"), "came back: {all:?}");
+    // It kept the file added: opened again, it has both.
+    app.press("id:space-1").unwrap();
+    for _ in 0..120 {
+        if texts(&app).iter().any(|t| t.contains("big line 399999")) || has(&app, "Static · 2 files") {
+            break;
+        }
+        settle(&mut app, 500);
+    }
+    assert!(shows(&app, "id:tab-1") && has(&app, "Static · 2 files"), "both files: {:?}", texts(&app));
 
     let _ = std::fs::remove_dir_all(&root);
 }

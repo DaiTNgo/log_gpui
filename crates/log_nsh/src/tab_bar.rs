@@ -1,5 +1,7 @@
-//! The tab bar: ← → go back and forward through the tabs shown, one tab per
-//! open Log Space then one per page, and + (Open Files…, ⌘O) at the end.
+//! The tab bar: ← → go back and forward through the tabs shown, the tabs of
+//! Log Spaces and File Views (`Ws::tabs`: a Log Space and each of its files
+//! shown alone have tabs of their own) then one per page, and + (Open
+//! Files…, ⌘O) at the end. ✕ closes a tab; its Log Space stays in the sidebar.
 
 use crate::kit::*;
 use crate::state::*;
@@ -8,7 +10,8 @@ use nsh_core::prelude::*;
 /// A tab shown, for ← and →.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Spot {
-    Space(u64),
+    /// A Log Space's tab, or (`Some(file)`) a File View's.
+    Tab(u64, Option<usize>),
     Page(Page),
 }
 
@@ -52,7 +55,7 @@ impl History {
 
 fn is_open(w: Ws, s: &Spot) -> bool {
     match s {
-        Spot::Space(id) => w.spaces.with(|v| v.iter().any(|x| x.id == *id)),
+        Spot::Tab(id, part) => w.tabs.with(|v| v.iter().any(|t| t.space == *id && t.part == *part)),
         Spot::Page(p) => w.pages.with(|v| v.contains(p)),
     }
 }
@@ -63,11 +66,11 @@ fn go(w: Ws, hist: Signal<History>, moving: Signal<bool>, back: bool) {
     hist.set(h);
     moving.set(true);
     match s {
-        Spot::Space(id) => {
-            if w.file.with_untracked(|f| f.as_ref().map(|f| f.id)) == Some(id) {
+        Spot::Tab(id, part) => {
+            if w.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part))) == Some((id, part)) {
                 w.page.set(None);
-            } else if let Some(sp) = w.spaces.with_untracked(|v| v.iter().find(|x| x.id == id).cloned()) {
-                w.activate(Some(sp));
+            } else if let Some(i) = w.tabs.with_untracked(|v| v.iter().position(|t| t.space == id && t.part == part)) {
+                w.activate_tab(i);
             }
         }
         Spot::Page(p) => w.show_page(p),
@@ -76,16 +79,14 @@ fn go(w: Ws, hist: Signal<History>, moving: Signal<bool>, back: bool) {
 }
 
 pub fn tab_bar(w: Ws) -> View {
-    let Ws { spaces, file, status, .. } = w;
-    let activate = move |sp: Option<SharedSpace>| w.activate(sp);
-    let close_space = move |id: u64| w.close_space(id);
+    let Ws { spaces, tabs, file, status, .. } = w;
     let hist = signal(History::default());
     let moving = signal(false);
     // Every tab shown joins the history, unless ← or → showed it.
     effect(move || {
         let spot = match w.page.get() {
             Some(p) => Some(Spot::Page(p)),
-            None => file.with(|f| f.as_ref().map(|f| Spot::Space(f.id))),
+            None => file.with(|f| f.as_ref().map(|f| Spot::Tab(f.id, f.part))),
         };
         if let Some(s) = spot {
             if !moving.get_untracked() {
@@ -96,7 +97,7 @@ pub fn tab_bar(w: Ws) -> View {
     let arrow = move |back: bool| {
         let can = move || {
             // Read the tabs open, so the arrow updates when one closes.
-            spaces.with(|_| ());
+            tabs.with(|_| ());
             w.pages.with(|_| ());
             hist.with(|h| h.can(back, |s| is_open(w, s)))
         };
@@ -123,7 +124,7 @@ pub fn tab_bar(w: Ws) -> View {
         .border_color(rgb(pal::LINE))
         .test_id("tabbar")
         // ← → only once a tab is open: the start page has nowhere to go.
-        .child(when(move || !spaces.with(|v| v.is_empty()) || !w.pages.with(|v| v.is_empty()), move || {
+        .child(when(move || !tabs.with(|v| v.is_empty()) || !w.pages.with(|v| v.is_empty()), move || {
             view()
                 .flex_row()
                 .items_center()
@@ -134,14 +135,27 @@ pub fn tab_bar(w: Ws) -> View {
                 .child(arrow(true))
                 .child(arrow(false))
         }))
-        // One tab per open Log Space; × closes it.
+        // The tabs of Log Spaces and File Views; × closes one (its Log Space stays).
         .child(dynamic(move || {
-            // A space's tab is current only while no page shows over it.
-            let shown = if w.page.with(|p| p.is_some()) { None } else { file.with(|f| f.as_ref().map(|f| f.id)) };
+            // A tab is current only while no page shows over it.
+            let shown = if w.page.with(|p| p.is_some()) { None } else { file.with(|f| f.as_ref().map(|f| (f.id, f.part))) };
             let mut row = view().flex_row().items_stretch().overflow_hidden();
-            for sp in spaces.get() {
-                let on = shown == Some(sp.id);
-                let (pick, id) = (sp.clone(), sp.id);
+            for (i, t) in tabs.get().into_iter().enumerate() {
+                let (id, part) = (t.space, t.part);
+                let on = shown == Some((id, part));
+                // A File View's tab is its file's name.
+                let name = spaces
+                    .with(|v| {
+                        v.iter().find(|e| e.id == id).map(|e| match part {
+                            None => e.name.clone(),
+                            Some(p) => e.loaded.as_ref().and_then(|sp| sp.files.get(p).map(|f| f.name.clone())).or_else(|| e.names.get(p).cloned()).unwrap_or_default(),
+                        })
+                    })
+                    .unwrap_or_default();
+                let key = match part {
+                    None => id.to_string(),
+                    Some(p) => format!("{id}-{p}"),
+                };
                 row = row.child(
                     view()
                         .flex_row()
@@ -153,17 +167,20 @@ pub fn tab_bar(w: Ws) -> View {
                         .bg(rgb(if on { pal::BG } else { pal::CHROME }))
                         .border_r(px(1.0))
                         .border_color(rgb(pal::LINE))
-                        .test_id(&format!("tab-{id}"))
+                        .test_id(&format!("tab-{key}"))
                         .on_press(move || {
-                            // Back from a page to the space it covered: keep its line and scroll.
-                            if w.file.with(|f| f.as_ref().map(|f| f.id)) == Some(pick.id) {
+                            // Back from a page to the tab it covered: keep its line and scroll.
+                            if w.file.with(|f| f.as_ref().map(|f| (f.id, f.part))) == Some((id, part)) {
                                 w.page.set(None);
                             } else {
-                                activate(Some(pick.clone()));
+                                w.activate_tab(i);
                             }
                         })
-                        .child(dot(if on { pal::ACCENT } else { pal::GHOST }, 7.0))
-                        .child(ui(sp.space.name.clone()).max_w(px(180.0)).truncate().text_color(rgb(if on { pal::FG } else { pal::MUTED })))
+                        .child(match part {
+                            None => dot(if on { pal::ACCENT } else { pal::GHOST }, 7.0),
+                            Some(_) => view().flex_none().child(icon(ic::FILE, 11.0).text_color(rgb(if on { pal::ACCENT } else { pal::GHOST }))),
+                        })
+                        .child(ui(name).max_w(px(180.0)).truncate().text_color(rgb(if on { pal::FG } else { pal::MUTED })))
                         .child(
                             view()
                                 .w(px(18.0))
@@ -172,9 +189,9 @@ pub fn tab_bar(w: Ws) -> View {
                                 .items_center()
                                 .justify_center()
                                 .hover(|s| s.bg(rgb(pal::HOVER)))
-                                .label("Close Log Space")
-                                .test_id(&format!("close-tab-{id}"))
-                                .on_press(move || close_space(id))
+                                .label("Close Tab")
+                                .test_id(&format!("close-tab-{key}"))
+                                .on_press(move || w.close_tab(i))
                                 .child(icon(ic::CLOSE, 8.0).text_color(rgb(pal::FAINT))),
                         ),
                 );
@@ -252,15 +269,15 @@ mod tests {
     fn back_and_forward_skip_closed_tabs() {
         let mut h = History::default();
         for i in 1..=3 {
-            h.visit(Spot::Space(i));
+            h.visit(Spot::Tab(i, None));
         }
-        let open = |s: &Spot| *s != Spot::Space(2);
-        assert_eq!(h.step(true, open), Some(Spot::Space(1)));
+        let open = |s: &Spot| *s != Spot::Tab(2, None);
+        assert_eq!(h.step(true, open), Some(Spot::Tab(1, None)));
         assert_eq!(h.step(true, open), None);
-        assert_eq!(h.step(false, open), Some(Spot::Space(3)));
+        assert_eq!(h.step(false, open), Some(Spot::Tab(3, None)));
         // A new tab shown after going back drops what was ahead.
         h.step(true, |_| true);
         h.visit(Spot::Page(Page::Settings));
-        assert_eq!(h.spots, vec![Spot::Space(1), Spot::Space(2), Spot::Page(Page::Settings)]);
+        assert_eq!(h.spots, vec![Spot::Tab(1, None), Spot::Tab(2, None), Spot::Page(Page::Settings)]);
     }
 }

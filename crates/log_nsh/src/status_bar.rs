@@ -5,10 +5,10 @@ use crate::state::*;
 use nsh_core::prelude::*;
 
 /// The status bar of the tab shown: Settings and a Log Format have only the dock
-/// icons; the start page (no Log Space open) has them and says so, nothing more.
+/// icons; the start page (no tab open) has them and says so, nothing more.
 pub fn status_bar(w: Ws) -> View {
     let only_docks = computed(move || w.page.with(|p| matches!(p, Some(Page::Settings | Page::LogFormat(_) | Page::Command(_)))));
-    let start = computed(move || w.page.with(|p| p.is_none()) && w.spaces.with(|v| v.is_empty()));
+    let start = computed(move || w.page.with(|p| p.is_none()) && w.tabs.with(|v| v.is_empty()));
     view().flex_none().child(dynamic(move || {
         if only_docks.get() {
             docks_bar(w)
@@ -16,6 +16,9 @@ pub fn status_bar(w: Ws) -> View {
             docks_bar(w)
                 .child(vsep())
                 .child(view().flex_row().items_center().gap(px(6.0)).ml(px(6.0)).child(dot(pal::GHOST, 7.0)).child(ui("No Log Space").text_size(px(12.0)).text_color(rgb(pal::MUTED))))
+                // What the app says shows here too (a Log Space removed, with Undo; a file that could not open).
+                .child(spacer())
+                .child(toast_view(w))
         } else {
             log_status_bar(w)
         }
@@ -44,8 +47,7 @@ fn docks_bar(w: Ws) -> View {
 }
 
 fn log_status_bar(w: Ws) -> View {
-        let Ws { file, stats, selected, left, side, focus_open, toast_undo, toast, .. } = w;
-    let undo = move || w.undo();
+        let Ws { file, stats, selected, left, side, focus_open, .. } = w;
     let line_count = move || w.line_count();
     let dock = |p: LeftPanel, path: &'static str, label: &'static str, id: &'static str| {
         icon_btn(path, label, id, move || left.get() == Some(p), move || left.set(if left.get() == Some(p) { None } else { Some(p) }))
@@ -101,29 +103,7 @@ fn log_status_bar(w: Ws) -> View {
         ) }))
         .child(crate::right_dock::filter_chip(w))
         .child(spacer())
-        .child(when(move || !toast.get().is_empty(), move || {
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .mr(px(12.0))
-                .test_id("toast")
-                .child(ui(move || SharedString::from(toast.get())).text_size(px(12.0)).text_color(rgb(pal::FG2)))
-                .child(when(move || toast_undo.get(), move || {
-                    view()
-                        .px(px(6.0))
-                        .py(px(1.0))
-                        .rounded(px(4.0))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(rgb(pal::HOVER)))
-                        .test_id("undo")
-                        .on_press(undo)
-                        .flex_row()
-                        .gap(px(5.0))
-                        .child(ui("Undo").text_size(px(12.0)).text_color(rgb(pal::ACCENT)).font_weight(FontWeight(600)))
-                        .child(ui("⌘Z").text_size(px(11.0)).text_color(rgb(pal::FAINT)))
-                }))
-        }))
+        .child(toast_view(w))
         // Where the selection is among the Matches of Search.
         .child(when(move || crate::search::position(w).is_some(), move || {
             mono(move || SharedString::from(crate::search::position(w).unwrap_or_default())).mr(px(12.0)).text_size(px(11.5)).text_color(rgb(pal::ACCENT)).test_id("match-pos")
@@ -163,3 +143,43 @@ fn log_status_bar(w: Ws) -> View {
 }
 
 const BOTTOM_VIEW: &str = "M2 3h12v10H2z M2 9.5h12";
+
+/// The note the app says (with Undo, or another button), at the right of the status bar.
+fn toast_view(w: Ws) -> impl IntoElement {
+    let Ws { toast_undo, toast_action, toast, .. } = w;
+    let undo = move || w.undo();
+    when(move || !toast.get().is_empty(), move || {
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .mr(px(12.0))
+        .test_id("toast")
+        .child(ui(move || SharedString::from(toast.get())).text_size(px(12.0)).text_color(rgb(pal::FG2)))
+        .child(when(move || toast_undo.get(), move || {
+            view()
+                .px(px(6.0))
+                .py(px(1.0))
+                .rounded(px(4.0))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .test_id("undo")
+                .on_press(undo)
+                .flex_row()
+                .gap(px(5.0))
+                .child(ui("Undo").text_size(px(12.0)).text_color(rgb(pal::ACCENT)).font_weight(FontWeight(600)))
+                .child(ui("⌘Z").text_size(px(11.0)).text_color(rgb(pal::FAINT)))
+        }))
+        .child(when(move || toast_action.with(|a| a.is_some()), move || {
+            view()
+                .px(px(6.0))
+                .py(px(1.0))
+                .rounded(px(4.0))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .test_id("toast-action")
+                .on_press(move || w.toast_act())
+                .child(ui(move || SharedString::from(toast_action.with(|a| a.as_ref().map_or("", |a| a.label())))).text_size(px(12.0)).text_color(rgb(pal::ACCENT)).font_weight(FontWeight(600)))
+        }))
+})
+}

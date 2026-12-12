@@ -19,6 +19,9 @@ pub struct SpaceFile {
     pub name: String,
     pub path: PathBuf,
     parsed: ParsedFile,
+    /// It was not found when the Log Space was read: it is there with no
+    /// lines, keeping its place and name, until it is located or removed.
+    pub missing: bool,
 }
 
 pub struct Space {
@@ -46,7 +49,12 @@ impl SpaceFile {
     /// A file already read (the lines a Live file holds), called `name`;
     /// `path` is what it is known by (`prod-2:/var/log/api/app.log`).
     pub fn read(name: String, path: PathBuf, parsed: ParsedFile) -> Self {
-        Self { name, path, parsed }
+        Self { name, path, parsed, missing: false }
+    }
+
+    /// The same file, for another Log Space made from it.
+    fn again(&self) -> Self {
+        Self { name: self.name.clone(), path: self.path.clone(), parsed: self.parsed.clone(), missing: self.missing }
     }
 
     pub fn line_count(&self) -> usize {
@@ -105,7 +113,8 @@ pub fn file_names(paths: &[PathBuf], taken: &[String]) -> Vec<String> {
 
 impl Space {
     /// Opens and indexes every file (blocking: run it off the UI thread), merges
-    /// them by timestamp and counts what the status bar shows. A file that
+    /// them by timestamp and counts what the status bar shows. A file that is
+    /// not there is kept with no lines, marked `missing`; any other file that
     /// cannot be read fails the whole open, naming it.
     pub fn open(name: String, paths: &[PathBuf], buckets: usize, labels: usize) -> io::Result<Self> {
         Self::open_named(name, paths, &[], buckets, labels)
@@ -116,13 +125,18 @@ impl Space {
     pub fn open_named(name: String, paths: &[PathBuf], names: &[String], buckets: usize, labels: usize) -> io::Result<Self> {
         let mut parsed = Vec::new();
         for path in paths {
-            let p = crate::formats::parsed(path).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
-            parsed.push((path.clone(), p));
+            match crate::formats::parsed(path) {
+                Ok(p) => parsed.push((path.clone(), p, false)),
+                Err(e) if e.kind() == io::ErrorKind::NotFound || matches!(path.try_exists(), Ok(false)) => {
+                    parsed.push((path.clone(), ParsedFile::failed(format!("{}: not found", path.display())), true));
+                }
+                Err(e) => return Err(io::Error::new(e.kind(), format!("{}: {e}", path.display()))),
+            }
         }
         let mut given: Vec<String> = names.iter().take(paths.len()).cloned().collect();
         let rest = file_names(&paths[given.len()..], &given);
         given.extend(rest);
-        let files = parsed.into_iter().zip(given).map(|((path, parsed), name)| SpaceFile { name, path, parsed }).collect();
+        let files = parsed.into_iter().zip(given).map(|((path, parsed, missing), name)| SpaceFile { name, path, parsed, missing }).collect();
         Ok(Self::of(name, files, buckets, labels))
     }
 
@@ -210,7 +224,7 @@ impl Space {
             }
             _ => return None,
         };
-        let files = self.files.iter().map(|f| SpaceFile { name: f.name.clone(), path: f.path.clone(), parsed: f.parsed.clone() }).collect::<Vec<_>>();
+        let files = self.files.iter().map(SpaceFile::again).collect::<Vec<_>>();
         let alone = files.iter().map(|_| OnceLock::new()).collect();
         let mut out = Self {
             name: self.name.clone(),
@@ -243,8 +257,7 @@ impl Space {
         let cell = self.alone.get(i)?;
         Some(
             cell.get_or_init(|| {
-                let one = SpaceFile { name: f.name.clone(), path: f.path.clone(), parsed: f.parsed.clone() };
-                Arc::new(Self::of(f.name.clone(), vec![one], self.buckets, self.labels))
+                Arc::new(Self::of(f.name.clone(), vec![f.again()], self.buckets, self.labels))
             })
             .clone(),
         )
@@ -482,6 +495,19 @@ mod tests {
         b_src.append(b"2026-12-08 10:00:00.000 INFO gw early\n");
         b.indexed.as_ref().unwrap().extend().unwrap();
         assert!(t.appended(&[2, 2]).is_none());
+    }
+
+    #[test]
+    fn a_file_not_there_is_kept_empty_and_missing() {
+        let d = Dir::new("missing");
+        let a = d.file("api.log", "2026-12-08 10:00:01.000 INFO api one\n2026-12-08 10:00:05.000 ERROR api three\n");
+        let gone = d.0.join("worker.log");
+        let s = Space::open_named("pay".into(), &[a, gone.clone()], &["api.log".into(), "worker.log".into()], 4, 2).unwrap();
+        assert_eq!(s.files.iter().map(|f| (f.name.as_str(), f.missing)).collect::<Vec<_>>(), vec![("api.log", false), ("worker.log", true)]);
+        assert_eq!(s.files[1].path, gone);
+        assert_eq!(s.len(), 2);
+        assert!(s.alone(1).unwrap().is_empty());
+        assert!(s.alone(1).unwrap().files[0].missing);
     }
 
     #[test]

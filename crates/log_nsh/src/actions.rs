@@ -3,8 +3,8 @@
 //! sidebar's row shows too, in the same order. Items that do not apply to the
 //! file are left out, never greyed: for local files, Open in new Log Space
 //! (a file of a space of several), Reveal in Finder, Copy path (a file, or
-//! a one-file space), then Rename… and Remove Log Space… (a space; asks
-//! first) or Remove from Log Space (a file of a space of several). Also the other ways
+//! a one-file space), then Rename… and Remove Log Space (a space; no
+//! question, Undo instead) or Remove from Log Space (a file of a space of several). Also the other ways
 //! in: a file shown alone, files dropped on the window, Open Folder….
 
 use crate::kit::*;
@@ -30,8 +30,9 @@ pub struct Item {
 }
 
 impl Ws {
+    /// The Log Space `id` as read now (None: no tab reads it).
     fn space_of(self, id: u64) -> Option<SharedSpace> {
-        self.spaces.with(|v| v.iter().find(|s| s.id == id).cloned())
+        self.loaded_space(id)
     }
 
     /// What the log tab shows now: the space, or the file shown alone.
@@ -63,7 +64,7 @@ impl Ws {
     }
 
     /// Opens files and folders (every file in a folder, not its folders), as
-    /// one new Log Space.
+    /// one new Log Space (or the Static Log Space of exactly these files).
     pub fn open_paths(self, paths: Vec<PathBuf>) {
         let mut files = Vec::new();
         for p in paths {
@@ -77,7 +78,7 @@ impl Ws {
             self.say("Nothing to open: no files there".to_string());
             return;
         }
-        self.open_space(files, None);
+        self.open_new_space(files, None, Vec::new());
     }
 
     /// Files dropped anywhere on the window open as one new Log Space.
@@ -104,9 +105,15 @@ impl Ws {
             return items;
         }
         let mut out: Vec<Item> = Vec::new();
-        let Some(sp) = self.space_of(match t {
+        let id = match t {
             Target::Space(id) | Target::File(id, _) => id,
-        }) else {
+        };
+        let Some(sp) = self.space_of(id) else {
+            // Not read now (no tab): only what needs no file.
+            if self.name_of(id).is_some() {
+                out.push(Item { label: "Rename…", sep: false, run: Box::new(move || crate::space_ask::rename(self, Target::Space(id))) });
+                out.push(Item { label: "Remove Log Space", sep: false, run: Box::new(move || self.remove_space(id)) });
+            }
             return out;
         };
         let many = sp.space.files.len() > 1;
@@ -116,6 +123,21 @@ impl Ws {
             Target::Space(_) if !many => sp.space.files.first(),
             Target::Space(_) => None,
         };
+        // A file not found when the space was read: Locate… it, or take it out.
+        if let Some(f) = file.filter(|f| f.missing) {
+            let i = match t {
+                Target::File(_, i) => i,
+                Target::Space(_) => 0,
+            };
+            let name = f.name.clone();
+            out.push(Item { label: "Locate…", sep: false, run: Box::new(move || self.locate_file(id, i, name.clone())) });
+            let sep = true;
+            match t {
+                Target::File(id, i) if many => out.push(Item { label: "Remove from Log Space", sep, run: Box::new(move || self.remove_file(id, i)) }),
+                _ => out.push(Item { label: "Remove Log Space", sep, run: Box::new(move || self.remove_space(id)) }),
+            }
+            return out;
+        }
         let file = file.map(|f| (f.path.clone(), f.name.clone()));
         if let (Target::File(..), Some((path, name))) = (t, file.clone()) {
             out.push(Item {
@@ -194,9 +216,40 @@ impl Ws {
         out.push(Item { label: "Rename…", sep, run: Box::new(move || crate::space_ask::rename(self, rename_t)) });
         match t {
             Target::File(id, i) if many => out.push(Item { label: "Remove from Log Space", sep: false, run: Box::new(move || self.remove_file(id, i)) }),
-            Target::Space(id) | Target::File(id, _) => out.push(Item { label: "Remove Log Space…", sep: false, run: Box::new(move || crate::space_ask::remove(self, id)) }),
+            Target::Space(id) | Target::File(id, _) => out.push(Item { label: "Remove Log Space", sep: false, run: Box::new(move || self.remove_space(id)) }),
         }
         out
+    }
+
+    /// Locate…: the system's open dialog for file `i` (called `name`) of the
+    /// Log Space `id`, which was not found; the file picked takes its place.
+    pub fn locate_file(self, id: u64, i: usize, name: String) {
+        self.root.run(|| spawn(async move {
+            let dialog = nsh_core::file_dialog::OpenDialog::files().title(format!("Locate {name}")).button_label("Locate");
+            if let Ok(Some(paths)) = nsh_core::element::pick_paths(dialog).await {
+                if let Some(path) = paths.into_iter().next() {
+                    self.locate(id, i, path);
+                }
+            }
+        }));
+    }
+
+    /// File `i` of the Log Space `id` is read from `path` from now on: the
+    /// space is read again, the file keeping its place and name.
+    pub fn locate(self, id: u64, i: usize, path: PathBuf) {
+        let mut entry = None;
+        self.spaces.update(|v| {
+            if let Some(e) = v.iter_mut().find(|e| e.id == id) {
+                if e.locate(i, &path) {
+                    entry = Some(e.clone());
+                }
+            }
+        });
+        let Some(e) = entry else { return };
+        let name = e.names.get(i).cloned().unwrap_or_default();
+        let recent = e.sources.iter().filter_map(|s| s.local_path()).collect();
+        self.load_with(Some(id), e.name.clone(), recent, None, None, move || e.open_files());
+        self.say(format!("Located {name} at {}", path.display()));
     }
 
     /// Shows the menu of `t` at the pointer.
@@ -221,7 +274,18 @@ impl Ws {
         let id = match t {
             Target::Space(id) | Target::File(id, _) => id,
         };
-        let Some(sp) = self.space_of(id) else { return };
+        let Some(sp) = self.space_of(id) else {
+            // Not read now: only its name changes.
+            if let (Target::Space(_), Some(old)) = (t, self.name_of(id)) {
+                self.spaces.update(|v| {
+                    if let Some(e) = v.iter_mut().find(|e| e.id == id) {
+                        e.name = new.clone();
+                    }
+                });
+                self.say(format!("Renamed {old} to {new}"));
+            }
+            return;
+        };
         let old_name = match t {
             Target::Space(_) => sp.space.name.clone(),
             Target::File(_, i) => sp.space.files.get(i).map(|f| f.name.clone()).unwrap_or_default(),
@@ -241,16 +305,15 @@ impl Ws {
         // From the space as it is when the read starts (another open may have added files).
         let to = new.clone();
         self.load_planned(
-            Some(id),
-            std::rc::Rc::new(move |cur: Option<&SharedSpace>| {
-                let sp = cur?;
-                let (paths, mut names): (Vec<PathBuf>, Vec<String>) = sp.space.files.iter().map(|f| (f.path.clone(), f.name.clone())).unzip();
-                let mut space_name = sp.space.name.clone();
+            id,
+            false,
+            std::rc::Rc::new(move |e: &crate::saved::SpaceEntry| {
+                let mut e = e.clone();
                 match t {
-                    Target::Space(_) => space_name = to.clone(),
-                    Target::File(_, i) => *names.get_mut(i)? = to.clone(),
+                    Target::Space(_) => e.name = to.clone(),
+                    Target::File(_, i) => *e.names.get_mut(i)? = to.clone(),
                 }
-                Some((space_name, paths, names))
+                Some(e)
             }),
         );
         self.say(format!("Renamed {old} to {new}"));
@@ -264,13 +327,18 @@ impl Ws {
         }
         let path = paths.remove(i);
         let gone = names.remove(i);
-        // From the space as it is when the read starts, by path (another open may have added files).
+        self.file_removed(id, i);
+        // From the space as it is when the read starts, by name (another open may have added files).
+        let gone_name = gone.clone();
         self.load_planned(
-            Some(id),
-            std::rc::Rc::new(move |cur: Option<&SharedSpace>| {
-                let sp = cur?;
-                let (paths, names): (Vec<PathBuf>, Vec<String>) = sp.space.files.iter().filter(|f| f.path != path).map(|f| (f.path.clone(), f.name.clone())).unzip();
-                (!paths.is_empty()).then(|| (sp.space.name.clone(), paths, names))
+            id,
+            false,
+            std::rc::Rc::new(move |e: &crate::saved::SpaceEntry| {
+                let mut e = e.clone();
+                let j = e.names.iter().position(|n| *n == gone_name).or_else(|| e.sources.iter().position(|s| s.local_path().as_ref() == Some(&path)))?;
+                e.names.remove(j);
+                e.sources.remove(j);
+                (!e.sources.is_empty()).then_some(e)
             }),
         );
         self.say(format!("Removed {gone} from {} — the file is unchanged", sp.space.name));

@@ -8,6 +8,7 @@ use crate::device::SignIn;
 use crate::kit::*;
 use crate::live::THIS_MAC;
 use crate::picker::{self, Recent, Verb};
+use crate::saved::SpaceKind;
 use crate::space::{file_names, numbered, space_name};
 use crate::state::*;
 use nsh_core::element::input;
@@ -129,10 +130,11 @@ impl Default for PkOpts {
 /// Whether the Log Space `id` can take files of this Mac opened the way the
 /// picker says: a Static one for Open, a Live one of this Mac for Follow.
 fn into_ok(w: Ws, id: u64, follow: bool) -> bool {
+    let kind = w.spaces.with(|v| v.iter().find(|e| e.id == id).map(|e| e.kind));
     if follow {
-        crate::live::is_live(w, id) && crate::live::device_of(w, id).as_deref() == Some(THIS_MAC)
+        kind == Some(SpaceKind::Live) && crate::live::is_live(w, id) && crate::live::device_of(w, id).as_deref() == Some(THIS_MAC)
     } else {
-        !crate::live::is_live(w, id)
+        kind == Some(SpaceKind::Static)
     }
 }
 
@@ -199,8 +201,8 @@ impl PkNames {
     /// The Log Space's field (None when the files go into an open space),
     /// and each file's, for opening `paths`.
     pub fn fields(self, w: Ws, paths: &[PathBuf]) -> (Option<NameField>, Vec<NameField>) {
-        let target = local_into(w).and_then(|id| w.spaces.with(|v| v.iter().find(|s| s.id == id).cloned()));
-        let in_target: Vec<String> = target.as_ref().map(|t| t.space.files.iter().map(|f| f.name.clone()).collect()).unwrap_or_default();
+        let target = local_into(w).and_then(|id| w.spaces.with(|v| v.iter().find(|e| e.id == id).cloned()));
+        let in_target: Vec<String> = target.as_ref().map(|t| t.names.clone()).unwrap_or_default();
         let suggested = file_names(paths, &in_target);
         let edits = self.files.get();
         let edit_of = |p: &PathBuf| edits.iter().find(|(q, _)| q == p).map(|(_, v)| v.clone());
@@ -223,7 +225,7 @@ impl PkNames {
             })
             .collect();
         let space = target.is_none().then(|| {
-            let taken = w.spaces.with(|v| v.iter().map(|s| s.space.name.clone()).collect::<Vec<_>>());
+            let taken = w.spaces.with(|v| v.iter().map(|e| e.name.clone()).collect::<Vec<_>>());
             let base = space_name(paths);
             let suggested = numbered(&base, &taken);
             let typed = self.space.get();
@@ -545,7 +547,7 @@ fn local_what(w: Ws, targets: &[PathBuf], entries: &[(PathBuf, String)]) -> Stri
 
 fn local_into_text(w: Ws) -> String {
     let follow = w.pk_opt.follow_local.get();
-    match local_into(w).and_then(|id| w.spaces.with(|v| v.iter().find(|s| s.id == id).map(|s| s.space.name.clone()))) {
+    match local_into(w).and_then(|id| w.spaces.with(|v| v.iter().find(|e| e.id == id).map(|e| e.name.clone()))) {
         Some(n) => n,
         None if follow => "a new Live Log Space".into(),
         None => "a new Static Log Space".into(),
@@ -558,21 +560,21 @@ fn local_into_opts(w: Ws, seg_ids: bool) -> Vec<Opt> {
     let into = local_into(w);
     let pk_into = w.pk_into;
     let mut v = vec![opt(if follow { "a new Live Log Space" } else { "a new Static Log Space" }, "", into.is_none(), if seg_ids { "pk-into-seg-new" } else { "pk-into-new" }, move || pk_into.set(None))];
-    for sp in w.spaces.get() {
-        let id = sp.id;
-        let live = crate::live::is_live(w, id);
-        let n = sp.space.files.len();
+    for e in w.spaces.get() {
+        let id = e.id;
+        let live = e.kind == SpaceKind::Live;
+        let n = e.names.len();
         let files = format!("{n} file{}", if n == 1 { "" } else { "s" });
         if into_ok(w, id, follow) {
             let hint = if live { format!("Live · {files}") } else { format!("Static · {files}") };
-            v.push(opt(sp.space.name.clone(), hint, into == Some(id), if seg_ids { format!("pk-into-seg-{id}") } else { format!("pk-into-{id}") }, move || pk_into.set(Some(id))));
+            v.push(opt(e.name.clone(), hint, into == Some(id), if seg_ids { format!("pk-into-seg-{id}") } else { format!("pk-into-{id}") }, move || pk_into.set(Some(id))));
         } else {
             let why = match (follow, live) {
                 (true, false) => "Static — can't follow".to_string(),
                 (true, true) => format!("Live on {}", crate::live::device_of(w, id).unwrap_or_default()),
                 (false, _) => "Live — opens no files as they are".to_string(),
             };
-            v.push(opt_off(sp.space.name.clone(), why, format!("pk-into-off-{id}")));
+            v.push(opt_off(e.name.clone(), why, format!("pk-into-off-{id}")));
         }
     }
     v
@@ -614,6 +616,15 @@ fn local_options(w: Ws) -> View {
     view().gap(px(6.0)).child(orow("Read", read)).child(orow("Into", into)).child(names_panel(w))
 }
 
+/// Opens `paths` into the Static Log Space `into`, or as a new one (the
+/// Static Log Space of exactly these files, if there is one).
+fn open_local(w: Ws, paths: Vec<PathBuf>, into: Option<u64>, name: Option<String>, names: Vec<String>) {
+    match into {
+        Some(_) => w.open_space_as(paths, into, name, names),
+        None => w.open_new_space(paths, name, names),
+    }
+}
+
 /// Open or Follow, for files of this Mac.
 pub fn go_local(w: Ws) {
     let o = w.pk_opt;
@@ -635,7 +646,7 @@ pub fn go_local(w: Ws) {
         return;
     }
     if entries.is_empty() {
-        w.open_space_as(paths, into, name, names);
+        open_local(w, paths, into, name, names);
         return;
     }
     // Files inside Archives: only those are unpacked, then they open with the rest.
@@ -669,7 +680,7 @@ pub fn go_local(w: Ws) {
                     let (mut all, mut all_names) = (paths, names);
                     all.extend(more);
                     all_names.extend(more_names);
-                    w.open_space_as(all, into, name, all_names);
+                    open_local(w, all, into, name, all_names);
                 }
                 Err(e) => w.say(format!("Could not open: {e}")),
             }
@@ -851,7 +862,7 @@ pub fn reopen(w: Ws, r: Recent) {
             crate::live::follow_local(w, r.paths.clone(), None, Some(r.name.clone()), Vec::new());
             keep_recent(w, Recent { at: picker::now(), ..r });
         }
-        (None, _) => w.open_space(r.paths, None),
+        (None, _) => w.open_new_space(r.paths, None, Vec::new()),
         (Some(_), _) => crate::live::picker::reopen(w, r),
     }
 }

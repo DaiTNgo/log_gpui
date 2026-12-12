@@ -1,7 +1,8 @@
 //! Open Files… (headless, `nsh-testing`): the ⌘O picker lists a folder on this
 //! machine, ticked files open as one Static Log Space merged by timestamp, a
 //! glob opens every match, Recent opens a set again, and files can go into an
-//! open space. Its own test binary: no file comes from the command line.
+//! open space. Closing a tab keeps its Log Space in the sidebar; a click there
+//! opens it again with the same files. Its own test binary: no file comes from the command line.
 //! Needs the `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
 
 use nsh_core::element::Root;
@@ -18,6 +19,10 @@ fn texts(app: &Headless) -> Vec<String> {
 
 fn has(app: &Headless, t: &str) -> bool {
     texts(app).iter().any(|x| x == t)
+}
+
+fn shows(app: &Headless, sel: &str) -> bool {
+    app.screen().count(sel).unwrap_or(0) > 0
 }
 
 fn settle(app: &mut Headless, ms: u64) {
@@ -80,7 +85,8 @@ fn opens_ticked_files_as_one_space_then_a_glob_then_recent() {
     let (one, two, three) = (joined.find("api one").unwrap(), joined.find("gw two").unwrap(), joined.find("api three").unwrap());
     assert!(one < two && two < three, "merged by time: {joined}");
 
-    // A glob opens every match, as a second space ("payments 2"); a tab each.
+    // A glob of the same files opens "payments" again; "Make a new one"
+    // makes a second space ("payments 2"); a tab each.
     app.press("id:open-files").unwrap();
     settle(&mut app, 200);
     app.type_text("id:pk-input", &format!("{}/*.log", dir.display())).unwrap();
@@ -88,12 +94,26 @@ fn opens_ticked_files_as_one_space_then_a_glob_then_recent() {
     assert!(has(&app, "all 2 matching files"), "{:?}", texts(&app));
     app.submit("id:pk-input").unwrap();
     settle(&mut app, 1500);
+    assert!(has(&app, "Opened the existing Log Space payments") && has(&app, "Make a new one"), "{:?}", texts(&app));
+    assert!(!shows(&app, "id:space-2") && !shows(&app, "id:tab-2"), "no second space: {:?}", texts(&app));
+    app.press("id:toast-action").unwrap();
+    settle(&mut app, 1500);
     assert!(has(&app, "payments 2"), "second space: {:?}", texts(&app));
     app.press("id:tab-1").unwrap();
     settle(&mut app, 200);
     app.press("id:close-tab-2").unwrap();
     settle(&mut app, 200);
-    assert!(!has(&app, "payments 2"), "closed: {:?}", texts(&app));
+    // The tab closed; the Log Space stays in the sidebar.
+    assert!(!shows(&app, "id:tab-2") && shows(&app, "id:tab-1"), "tab closed: {:?}", texts(&app));
+    assert!(shows(&app, "id:space-2") && has(&app, "payments 2"), "still in the sidebar: {:?}", texts(&app));
+    // A click on it in the sidebar opens it again in a tab, with the same files.
+    app.press("id:space-2").unwrap();
+    settle(&mut app, 1500);
+    let all = texts(&app);
+    assert!(shows(&app, "id:tab-2") && all.iter().any(|t| t == "Static · 2 files") && all.iter().any(|t| t == "3 lines"), "opened again: {all:?}");
+    app.press("id:close-tab-2").unwrap();
+    settle(&mut app, 200);
+    assert!(!shows(&app, "id:tab-2") && shows(&app, "id:space-2"), "{:?}", texts(&app));
 
     // Recent opens the set again; the backdrop closes the picker.
     app.press("id:open-files").unwrap();
@@ -116,7 +136,7 @@ fn opens_ticked_files_as_one_space_then_a_glob_then_recent() {
     settle(&mut app, 1500);
     let all = texts(&app);
     assert!(all.iter().any(|t| t == "Static · 3 files") && all.iter().any(|t| t == "4 lines"), "into payments: {all:?}");
-    assert!(!all.iter().any(|t| t == "payments 2"), "no new space: {all:?}");
+    assert!(!shows(&app, "id:space-3"), "no new space: {all:?}");
 
     let _ = std::fs::remove_dir_all(&root);
 }
