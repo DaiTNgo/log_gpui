@@ -60,6 +60,7 @@ mod bottom;
 mod focus_pane;
 mod grid;
 mod inspector;
+mod kept_bookmarks;
 mod kit;
 mod left_dock;
 mod live;
@@ -132,6 +133,7 @@ pub fn App() -> impl IntoElement {
     focus_pane::install(w);
     terminal::install(w);
     bottom::install(w);
+    kept_bookmarks::install(w);
 
     // The file from the command line opens as the first Log Space.
     if let Some(path) = open_path() {
