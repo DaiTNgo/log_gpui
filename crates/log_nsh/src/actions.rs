@@ -25,6 +25,8 @@ pub enum Target {
 /// One item of the menu.
 pub struct Item {
     pub label: &'static str,
+    /// Shown as a submenu of these instead of running `run`.
+    pub sub: Option<Vec<MenuItem>>,
     /// A line above it.
     pub sep: bool,
     pub run: Box<dyn Fn()>,
@@ -112,14 +114,14 @@ impl Ws {
         // The row of a Static Log Space (open or not): Add files… into it.
         let is_static = self.spaces.with(|v| v.iter().any(|e| e.id == id && e.kind == crate::saved::SpaceKind::Static));
         if matches!(t, Target::Space(_)) && is_static {
-            out.push(Item { label: "Add files…", sep: false, run: Box::new(move || self.open_picker_into(id)) });
+            out.push(Item { sub: None, label: "Add files…", sep: false, run: Box::new(move || self.open_picker_into(id)) });
         }
         let Some(sp) = self.space_of(id) else {
             // Not read now (no tab): only what needs no file.
             if self.name_of(id).is_some() {
                 let sep = !out.is_empty();
-                out.push(Item { label: "Rename…", sep, run: Box::new(move || crate::space_ask::rename(self, Target::Space(id))) });
-                out.push(Item { label: "Remove Log Space", sep: false, run: Box::new(move || self.remove_space(id)) });
+                out.push(Item { sub: None, label: "Rename…", sep, run: Box::new(move || crate::space_ask::rename(self, Target::Space(id))) });
+                out.push(Item { sub: None, label: "Remove Log Space", sep: false, run: Box::new(move || self.remove_space(id)) });
             }
             return out;
         };
@@ -138,11 +140,11 @@ impl Ws {
             };
             let name = f.name.clone();
             let sep = !out.is_empty();
-            out.push(Item { label: "Locate…", sep, run: Box::new(move || self.locate_file(id, i, name.clone())) });
+            out.push(Item { sub: None, label: "Locate…", sep, run: Box::new(move || self.locate_file(id, i, name.clone())) });
             let sep = true;
             match t {
-                Target::File(id, i) if many => out.push(Item { label: "Remove from Log Space", sep, run: Box::new(move || self.remove_file(id, i)) }),
-                _ => out.push(Item { label: "Remove Log Space", sep, run: Box::new(move || self.remove_space(id)) }),
+                Target::File(id, i) if many => out.push(Item { sub: None, label: "Remove from Log Space", sep, run: Box::new(move || self.remove_file(id, i)) }),
+                _ => out.push(Item { sub: None, label: "Remove Log Space", sep, run: Box::new(move || self.remove_space(id)) }),
             }
             return out;
         }
@@ -151,6 +153,7 @@ impl Ws {
         let group = out.len();
         if let (Target::File(..), Some((path, name))) = (t, file.clone()) {
             out.push(Item {
+                sub: None,
                 label: "Open in new Log Space",
                 sep: false,
                 run: Box::new(move || self.open_space_as(vec![path.clone()], None, None, vec![name.clone()])),
@@ -160,6 +163,7 @@ impl Ws {
         let from_archive = file.as_ref().and_then(|(p, _)| crate::archives::origin(p).map(|o| (p.clone(), o)));
         if let Some((unpacked, o)) = from_archive.clone() {
             out.push(Item {
+                sub: None,
                 label: "Extract this file…",
                 sep: false,
                 run: Box::new(move || {
@@ -183,6 +187,7 @@ impl Ws {
         };
         if let Some((path, name)) = file {
             out.push(Item {
+                sub: None,
                 label: "Reveal in Finder",
                 sep: false,
                 run: Box::new(move || {
@@ -202,6 +207,7 @@ impl Ws {
             Target::Space(_) => None,
         } {
             out.push(Item {
+                sub: None,
                 label: "Copy path",
                 sep: false,
                 run: Box::new(move || {
@@ -211,21 +217,14 @@ impl Ws {
                 }),
             });
         }
-        // Log Format…: a file's own, or a Log Space's of several files (ADR-0022).
-        match t {
-            Target::Space(id) if many => out.push(Item { label: "Log Format…", sep: false, run: Box::new(move || crate::log_format_ui::open_space_log_format(self, id)) }),
-            _ => {
-                let origin = match t {
-                    Target::File(id, i) if many => Some(crate::log_format_ui::Origin::File(id, i)),
-                    _ => None,
-                };
-                if let Some(path) = match t {
-                    Target::File(_, i) => sp.space.files.get(i).map(|f| f.path.clone()),
-                    Target::Space(_) => sp.space.files.first().map(|f| f.path.clone()),
-                } {
-                    out.push(Item { label: "Log Format…", sep: false, run: Box::new(move || crate::log_format_ui::open_file_format(self, &path, origin)) });
-                }
-            }
+        // Log Format ▸: a file's own, or a Log Space's of several files (ADR-0022), picked from the list.
+        let formats = match t {
+            Target::Space(id) if many => Some(crate::log_format_ui::space_format_items(self, id)),
+            Target::File(_, i) => sp.space.files.get(i).map(|f| crate::log_format_ui::file_format_items(self, &f.path)),
+            Target::Space(_) => sp.space.files.first().map(|f| crate::log_format_ui::file_format_items(self, &f.path)),
+        };
+        if let Some(sub) = formats {
+            out.push(Item { sub: Some(sub), label: "Log Format", sep: false, run: Box::new(|| {}) });
         }
         if group > 0 {
             if let Some(first) = out.get_mut(group) {
@@ -237,10 +236,10 @@ impl Ws {
             Target::File(id, i) if many => Target::File(id, i),
             Target::Space(id) | Target::File(id, _) => Target::Space(id),
         };
-        out.push(Item { label: "Rename…", sep, run: Box::new(move || crate::space_ask::rename(self, rename_t)) });
+        out.push(Item { sub: None, label: "Rename…", sep, run: Box::new(move || crate::space_ask::rename(self, rename_t)) });
         match t {
-            Target::File(id, i) if many => out.push(Item { label: "Remove from Log Space", sep: false, run: Box::new(move || self.remove_file(id, i)) }),
-            Target::Space(id) | Target::File(id, _) => out.push(Item { label: "Remove Log Space", sep: false, run: Box::new(move || self.remove_space(id)) }),
+            Target::File(id, i) if many => out.push(Item { sub: None, label: "Remove from Log Space", sep: false, run: Box::new(move || self.remove_file(id, i)) }),
+            Target::Space(id) | Target::File(id, _) => out.push(Item { sub: None, label: "Remove Log Space", sep: false, run: Box::new(move || self.remove_space(id)) }),
         }
         out
     }
@@ -283,6 +282,10 @@ impl Ws {
         for it in self.menu_items(t) {
             if it.sep {
                 items.push(MenuItem::separator());
+            }
+            if let Some(sub) = it.sub {
+                items.push(MenuItem::submenu(it.label, sub));
+                continue;
             }
             let run = it.run;
             items.push(MenuItem::new(it.label).on_select(move || run()));

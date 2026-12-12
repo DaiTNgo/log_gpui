@@ -207,13 +207,13 @@ Hệ thống SHALL mở session đã lưu với loại cũ: Imported Log Space S
 ### Requirement: Hành động theo loại file
 Thanh trên của tab log SHALL có, ở góc phải, nút Pause/Resume và Clear (chỉ khi thứ đang xem có file live). Menu ⋯ của dock Log Spaces và menu chuột phải trên sidebar của cùng Log Space hay file SHALL có cùng các mục, cùng thứ tự, chia ba nhóm cách nhau bằng dấu ngăn:
 1. Nguồn: Add files…; Follow other files…, Reconnect, Open Device.
-2. File: Download, "Save output as .log…", "Download remote files…", Open in new Log Space, "Extract this file…", Reveal in Finder, Copy path hoặc "Copy command", "Log Format…".
+2. File: Download, "Save output as .log…", "Download remote files…", Open in new Log Space, "Extract this file…", Reveal in Finder, Copy path hoặc "Copy command", submenu "Log Format".
 3. Rename…, Remove.
 
 Menu SHALL NOT có Pause/Resume, Clear hay Load more: các việc đó chỉ ở thanh trên, trong view và Command Palette. Dòng trên sidebar SHALL NOT có icon hành động. Mục nào không áp dụng SHALL bị bỏ hẳn, SHALL NOT hiện mờ; nhóm không còn mục nào SHALL NOT để lại dấu ngăn:
 - Remote File và file do Live Glob tìm thấy: Download (Open in full thành Remote Copy), Open in new Log Space, Copy path.
 - Remote Command: "Save output as .log…", Open in new Log Space, "Copy command".
-- File local: Open in new Log Space, Reveal in Finder, Copy path, "Log Format…".
+- File local: Open in new Log Space, Reveal in Finder, Copy path, submenu "Log Format".
 - Archive Entry: "Extract this file…", Open in new Log Space, "Reveal logs.zip in Finder", Copy path.
 - File đã mất (gone): chỉ Copy path, Rename và Remove from Log Space.
 - Dòng của một Static Log Space: "Add files…", Rename, "Remove Log Space…".
@@ -232,7 +232,7 @@ Log Space một file SHALL có các mục của dòng Log Space cùng các mục
 
 #### Scenario: File local Static
 - **WHEN** người dùng mở `db.log.1.gz` và mở menu ⋯
-- **THEN** thanh trên không có Pause hay Clear, và menu có Add files…, Reveal in Finder, Copy path, Log Format…, Rename… và Remove Log Space…, theo thứ tự đó
+- **THEN** thanh trên không có Pause hay Clear, và menu có Add files…, Reveal in Finder, Copy path, Log Format (submenu), Rename… và Remove Log Space…, theo thứ tự đó
 
 #### Scenario: Add files vào Static Log Space
 - **WHEN** người dùng chuột phải lên Static Log Space "Checkout" và chọn "Add files…"

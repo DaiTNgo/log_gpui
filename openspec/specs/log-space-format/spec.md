@@ -30,15 +30,19 @@ Khi một Log Space được tạo từ nhiều file, Log Format của nó SHALL
 - **THEN** Log Space được đọc bằng format "worker"
 
 ### Requirement: Nơi đặt Log Format
-Menu chuột phải của một Log Space, có một hay nhiều file, SHALL có "Log Format…": với Log Space một file nó mở Log Format của file; với Log Space nhiều file nó mở Log Format của Log Space. Menu của một dòng file trong Log Space nhiều file SHALL có "Log Format…" mở Log Format riêng của file đó. Trình soạn mở từ dòng file của một Log Space nhiều file SHALL ghi rõ ở đầu rằng format này dùng khi file được mở một mình. Đổi Log Format riêng của một file SHALL NOT đổi cách file đó hiện trong Log Space nhiều file.
+Menu chuột phải của một Log Space, có một hay nhiều file, SHALL có submenu "Log Format" liệt kê Auto-detect rồi mọi Log Format, mục đang dùng có dấu tick; chọn một mục SHALL áp nó ngay, SHALL NOT mở trình soạn hay Settings. Với Log Space một file, mục chọn là Log Format riêng của file đó; với Log Space nhiều file, là Log Format của Log Space. Menu của một dòng file trong Log Space nhiều file SHALL có submenu "Log Format" để chọn Log Format riêng của file đó. Format chọn cho một file SHALL được giữ theo đường dẫn của file và thắng glob; nếu format đó không còn, glob quyết định lại. Đổi Log Format riêng của một file SHALL NOT đổi cách file đó hiện trong Log Space nhiều file.
 
 #### Scenario: Log Space nhiều file
 - **WHEN** người dùng chuột phải Log Space "Checkout" có hai file
-- **THEN** menu có "Log Format…", và chọn nó mở Log Format của "Checkout"
+- **THEN** menu có submenu "Log Format" với "api" được tick, và chọn "worker" trong đó tách lại mọi dòng của "Checkout" bằng "worker"
 
 #### Scenario: Dòng file
-- **WHEN** người dùng chuột phải `worker.log` trong "Checkout" và chọn "Log Format…"
-- **THEN** trình soạn mở format riêng của `worker.log`, và đầu trình soạn ghi "Used when this file is opened on its own"
+- **WHEN** người dùng chuột phải `worker.log` trong "Checkout" và chọn "Log Format › syslog"
+- **THEN** các dòng trong "Checkout" không đổi, và khi `worker.log` được mở một mình nó đọc bằng "syslog"
+
+#### Scenario: Log Space một file
+- **WHEN** người dùng chuột phải Log Space chỉ có `gateway.log` và chọn "Log Format › syslog"
+- **THEN** `gateway.log` được đọc lại bằng "syslog", và lần sau mở `gateway.log` một mình nó vẫn đọc bằng "syslog"
 
 #### Scenario: Đổi format của file
 - **WHEN** người dùng đổi format riêng của `worker.log` trong lúc "Checkout" đang mở

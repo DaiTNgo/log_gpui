@@ -281,24 +281,24 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
     let mut out: Vec<Item> = Vec::new();
     // Where its lines come from: only on the space's row.
     if let Target::Space(_) = t {
-        out.push(Item { label: "Follow other files…", sep: false, run: Box::new(move || super::follow_other_in(w, id)) });
+        out.push(Item { sub: None, label: "Follow other files…", sep: false, run: Box::new(move || super::follow_other_in(w, id)) });
         if info.files.iter().any(|f| f.lost.is_some()) {
-            out.push(Item { label: "Reconnect", sep: false, run: Box::new(move || super::retry_space(w, id)) });
+            out.push(Item { sub: None, label: "Reconnect", sep: false, run: Box::new(move || super::retry_space(w, id)) });
         }
         let device = info.files.first().map(|f| f.device.clone()).filter(|d| !d.is_empty() && w.dev.get(d).is_some());
         if let Some(d) = device {
-            out.push(Item { label: "Open Device", sep: false, run: Box::new(move || crate::devices::open(w, &d)) });
+            out.push(Item { sub: None, label: "Open Device", sep: false, run: Box::new(move || crate::devices::open(w, &d)) });
         }
     }
     let mut sep = !out.is_empty();
     match one.as_ref().map(|f| f.what.clone()) {
         Some(Follow::File(p)) => {
             let d = one.as_ref().map(|f| f.device.clone()).unwrap_or_default();
-            out.push(Item { label: "Download", sep, run: Box::new(move || super::download(w, d.clone(), p.clone())) });
+            out.push(Item { sub: None, label: "Download", sep, run: Box::new(move || super::download(w, d.clone(), p.clone())) });
             sep = false;
         }
         Some(Follow::Command(_)) => {
-            out.push(Item { label: "Save output as .log…", sep, run: Box::new(move || super::save_output(w, id, file_ix)) });
+            out.push(Item { sub: None, label: "Save output as .log…", sep, run: Box::new(move || super::save_output(w, id, file_ix)) });
             sep = false;
         }
         None => {}
@@ -308,6 +308,7 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
         let files: Vec<(String, String)> = info.files.iter().filter_map(|f| if let Follow::File(p) = &f.what { Some((f.device.clone(), p.clone())) } else { None }).collect();
         if !files.is_empty() {
             out.push(Item {
+                sub: None,
                 label: "Download remote files…",
                 sep,
                 run: Box::new(move || {
@@ -322,12 +323,13 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
     // One file of several: the same file followed alone, in a Log Space of its own.
     if let (Target::File(..), true, Some(f)) = (t, info.files.len() > 1, one.as_ref()) {
         let (d, what, name) = (f.device.clone(), f.what.clone(), f.name.clone());
-        out.push(Item { label: "Open in new Log Space", sep, run: Box::new(move || super::follow(w, &d, vec![what.clone()], None, Some(name.clone()))) });
+        out.push(Item { sub: None, label: "Open in new Log Space", sep, run: Box::new(move || super::follow(w, &d, vec![what.clone()], None, Some(name.clone()))) });
         sep = false;
     }
     if let Some(f) = one {
         let (label, is_cmd) = (f.label.clone(), matches!(f.what, Follow::Command(_)));
         out.push(Item {
+            sub: None,
             label: if is_cmd { "Copy command" } else { "Copy path" },
             sep,
             run: Box::new(move || {
@@ -345,12 +347,12 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
         _ => Target::Space(id),
     };
     let sep = !out.is_empty();
-    out.push(Item { label: "Rename…", sep, run: Box::new(move || crate::space_ask::rename(w, rename_t)) });
+    out.push(Item { sub: None, label: "Rename…", sep, run: Box::new(move || crate::space_ask::rename(w, rename_t)) });
     match t {
-        Target::File(id, i) if info.files.len() > 1 => out.push(Item { label: "Remove from Log Space", sep: false, run: Box::new(move || {
+        Target::File(id, i) if info.files.len() > 1 => out.push(Item { sub: None, label: "Remove from Log Space", sep: false, run: Box::new(move || {
             super::remove_file(w, id, i);
         }) }),
-        _ => out.push(Item { label: "Remove Log Space", sep: false, run: Box::new(move || w.remove_space(id)) }),
+        _ => out.push(Item { sub: None, label: "Remove Log Space", sep: false, run: Box::new(move || w.remove_space(id)) }),
     }
     Some(out)
 }

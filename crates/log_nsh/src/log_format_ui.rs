@@ -67,10 +67,8 @@ pub struct FormatState {
 /// Where a Log Format's editor was opened from (ADR-0022).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Origin {
-    /// "Log Format…" of a Log Space of several files, or its status bar chip: the Log Space's format.
+    /// The status bar chip of a Log Space of several files: the Log Space's format.
     Space(u64),
-    /// "Log Format…" of file `.1` of the Log Space `.0` of several files: the file's own.
-    File(u64, usize),
 }
 
 impl FormatState {
@@ -204,38 +202,57 @@ fn open_from(w: Ws, name: &str, origin: Option<Origin>) {
     }
 }
 
-/// "Log Format…" on a file row or a line: the editor of the file's own
-/// format, else Settings › Log Formats. `origin`: a file row of a Log Space
-/// of several files (the editor says the format is used when the file is
-/// opened on its own, and previews that file).
-pub fn open_file_format(w: Ws, path: &Path, origin: Option<Origin>) {
-    match formats::format_for(&formats::library(), path) {
-        Some(f) => {
-            open_from(w, &f.name, origin);
-            if origin.is_some() {
-                let (page, path) = (f.name.clone(), path.to_path_buf());
-                w.fmt.preview.update(|v| {
-                    v.retain(|(p, _)| *p != page);
-                    v.push((page, path));
-                });
-            }
-        }
-        None => crate::settings::open(w, SetPage::Formats),
-    }
-}
-
 /// The formats a Log Space of several files can read with, the one it reads with checked.
 pub fn choose_space_format(w: Ws, id: u64) {
+    let _ = nsh_core::element::desktop::popup_menu(space_format_items(w, id));
+}
+
+/// Auto-detect and every Log Format, `now` (a format's id; None: Auto-detect) checked; `pick` sets one.
+fn format_items(now: Option<String>, pick: impl Fn(log_core::log_format::FormatChoice) + Clone + 'static) -> Vec<nsh_core::element::desktop::MenuItem> {
     use log_core::log_format::FormatChoice;
-    use nsh_core::element::desktop::{MenuItem, popup_menu};
-    let now = merged_space(w, id).and_then(|s| s.space.reading.format.as_ref().map(|f| f.id.clone()));
-    let mut items = vec![MenuItem::new("Auto-detect").checked(now.is_none()).on_select(move || set_space_format(w, id, FormatChoice::AutoDetect))];
+    use nsh_core::element::desktop::MenuItem;
+    let p = pick.clone();
+    let mut items = vec![MenuItem::new("Auto-detect").checked(now.is_none()).on_select(move || p(FormatChoice::AutoDetect))];
     for f in formats::library() {
         let on = now.as_deref() == Some(f.id.as_str());
-        let choice = FormatChoice::Format(f.id.clone());
-        items.push(MenuItem::new(f.name.clone()).checked(on).on_select(move || set_space_format(w, id, choice.clone())));
+        let (choice, p) = (FormatChoice::Format(f.id.clone()), pick.clone());
+        items.push(MenuItem::new(f.name.clone()).checked(on).on_select(move || p(choice.clone())));
     }
-    let _ = popup_menu(items);
+    items
+}
+
+/// The Log Format submenu of a Log Space of several files: the format it reads every file with.
+pub fn space_format_items(w: Ws, id: u64) -> Vec<nsh_core::element::desktop::MenuItem> {
+    let now = merged_space(w, id).and_then(|s| s.space.reading.format.as_ref().map(|f| f.id.clone()));
+    format_items(now, move |c| set_space_format(w, id, c))
+}
+
+/// The Log Format submenu of a file (a Log Space of one file, or a file
+/// row of one of several): the file's own format, used when it is opened on its own.
+pub fn file_format_items(w: Ws, path: &std::path::Path) -> Vec<nsh_core::element::desktop::MenuItem> {
+    let now = formats::format_for(&formats::library(), path).map(|f| f.id);
+    let path = path.to_path_buf();
+    format_items(now, move |c| set_file_format(w, &path, c))
+}
+
+/// The file at `path` reads with `choice` on its own from now on: the Log
+/// Spaces of only that file read it again. A Log Space of several files
+/// keeps reading it with its own format (ADR-0022).
+pub fn set_file_format(w: Ws, path: &std::path::Path, choice: log_core::log_format::FormatChoice) {
+    let lib = formats::library();
+    let what = choice.format(&lib).map_or("Auto-detect".to_string(), |f| f.name.clone());
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if let Err(e) = formats::choose_for(path, choice) {
+        w.say(format!("Could not keep the Log Format of {name}: {e}"));
+        return;
+    }
+    w.say(format!("{name} reads with {what}"));
+    let alone: Vec<u64> = w.spaces.with_untracked(|v| {
+        v.iter().filter_map(|e| e.loaded.as_ref().filter(|s| !s.is_merged() && s.files.first().is_some_and(|f| f.path == path)).map(|_| e.id)).collect()
+    });
+    for id in alone {
+        w.load_planned(id, false, std::rc::Rc::new(|e: &crate::saved::SpaceEntry| Some(e.clone())));
+    }
 }
 
 /// The Log Space `id` reads every file with `choice` from now on (ADR-0022):
@@ -671,10 +688,6 @@ fn origin_note(w: Ws, page: String) -> View {
             view().cursor_pointer().test_id(id).on_press(move || go()).child(ui(t).text_size(px(12.0)).text_color(rgb(pal::ACCENT)))
         };
         let (text, action) = match origin_of(w, &page) {
-            Some(Origin::File(id, _)) if merged_space(w, id).is_some() => {
-                let name = w.name_of(id).unwrap_or_default();
-                (format!("Used when this file is opened on its own. {name} uses its own Log Format."), link(format!("Open {name}'s Log Format"), "format-space-link", Box::new(move || open_space_log_format(w, id))))
-            }
             Some(Origin::Space(id)) if merged_space(w, id).is_some() => {
                 let name = w.name_of(id).unwrap_or_default();
                 (format!("{name} reads all its files with this Log Format."), link("Use another…".into(), "format-use-another", Box::new(move || choose_space_format(w, id))))

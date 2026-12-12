@@ -9,7 +9,7 @@ use crate::picker::config_dir;
 use log_core::index::file::IndexedFile;
 use log_core::index::indexing::IndexOptions;
 use log_core::index::{DiskSource, HandleBudget};
-use log_core::log_format::{CompiledFormat, FormatChoices, LogFormat, LogFormatStore, compile_template, resolve};
+use log_core::log_format::{CompiledFormat, FormatChoice, FormatChoices, LogFormat, LogFormatStore, compile_template, resolve};
 use log_core::space_view::ParsedFile;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -93,10 +93,59 @@ pub fn save(f: LogFormat) -> std::io::Result<String> {
     Ok(id)
 }
 
-/// The format a file named like `path` uses, if any (else Auto-detect).
+/// The format the file at `path` uses, if any (else Auto-detect): the one
+/// chosen for it from a Log Space's menu, else the first whose glob matches its name.
 pub fn format_for(lib: &[LogFormat], path: &Path) -> Option<LogFormat> {
+    format_with(lib, &file_choices(), path)
+}
+
+fn format_with(lib: &[LogFormat], choices: &FormatChoices, path: &Path) -> Option<LogFormat> {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    resolve(lib, &FormatChoices::default(), "", "", &name).cloned()
+    let key = path.to_string_lossy();
+    match choices.files.get(key.as_ref()) {
+        // A chosen format that no longer exists: the file reads as if none was chosen.
+        Some(FormatChoice::Format(id)) if !lib.iter().any(|f| f.id == *id) => resolve(lib, &FormatChoices::default(), "", "", &name).cloned(),
+        _ => resolve(lib, choices, "", &key, &name).cloned(),
+    }
+}
+
+pub fn choices_path() -> PathBuf {
+    config_dir().join("log_format_choices.json")
+}
+
+/// The Log Formats chosen for files, by path, as last read or saved.
+static CHOICES: Mutex<Option<(PathBuf, FormatChoices)>> = Mutex::new(None);
+
+fn file_choices() -> FormatChoices {
+    let path = choices_path();
+    let mut c = CHOICES.lock().unwrap();
+    if let Some((p, v)) = c.as_ref() {
+        if *p == path {
+            return v.clone();
+        }
+    }
+    let v: FormatChoices = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    *c = Some((path, v.clone()));
+    v
+}
+
+/// What was chosen for the file at `path` (None: nothing, its name decides).
+pub fn chosen_for(path: &Path) -> Option<FormatChoice> {
+    file_choices().files.get(path.to_string_lossy().as_ref()).cloned()
+}
+
+/// The file at `path` reads with `choice` from now on, wherever it is
+/// opened on its own (a Log Space of several files reads it with its own).
+pub fn choose_for(path: &Path, choice: FormatChoice) -> std::io::Result<()> {
+    let at = choices_path();
+    let mut v = file_choices();
+    v.files.insert(path.to_string_lossy().into_owned(), choice);
+    if let Some(dir) = at.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(&at, serde_json::to_string_pretty(&v).map_err(std::io::Error::other)?)?;
+    *CHOICES.lock().unwrap() = Some((at, v));
+    Ok(())
 }
 
 /// `path` indexed with its Log Format (blocking).
@@ -182,6 +231,19 @@ mod tests {
         let lib: Vec<LogFormat> = BUILT_IN.iter().map(|b| built_in(b.0).unwrap()).collect();
         assert_eq!(format_for(&lib, Path::new("/x/app-1.log")).map(|f| f.name), Some("Spring Boot".into()));
         assert_eq!(format_for(&lib, Path::new("/x/gateway.log")), None);
+    }
+
+    #[test]
+    fn a_format_chosen_for_a_file_wins_over_its_name() {
+        let lib: Vec<LogFormat> = BUILT_IN.iter().map(|b| built_in(b.0).unwrap()).collect();
+        let mut c = FormatChoices::default();
+        c.files.insert("/x/gateway.log".into(), FormatChoice::Format("builtin-syslog".into()));
+        c.files.insert("/x/app-1.log".into(), FormatChoice::AutoDetect);
+        c.files.insert("/x/app-2.log".into(), FormatChoice::Format("gone".into()));
+        assert_eq!(format_with(&lib, &c, Path::new("/x/gateway.log")).map(|f| f.name), Some("syslog".into()));
+        assert_eq!(format_with(&lib, &c, Path::new("/x/app-1.log")), None);
+        // A chosen format no longer there: its name decides again.
+        assert_eq!(format_with(&lib, &c, Path::new("/x/app-2.log")).map(|f| f.name), Some("Spring Boot".into()));
     }
 
     #[test]

@@ -2,9 +2,9 @@
 //! (headless, `nsh-testing`; ADR-0022): a new Log Space shows every column
 //! of its file's format, in its order; "Show all" and its Undo; Add files…
 //! on a Log Space of one file keeps its columns and adds SOURCE; a file of
-//! another format is marked in the sidebar; "Log Format…" on the three kinds
-//! of rows opens the right format, the file row's saying so; changing a
-//! file's own format leaves the Log Space as it is; one file left reads with
+//! another format is marked in the sidebar; "Log Format" on the three kinds
+//! of rows is a submenu to pick a format from; picking a file's own format
+//! leaves the Log Space as it is; one file left reads with
 //! its own; changing the Log Space's format reads every file again with it,
 //! keeping the switches by column name. Its own test binary (one test:
 //! `LOG_NSH_CONFIG_DIR` is the process's). Needs the `[patch]` of
@@ -29,7 +29,7 @@ const WORKER: &str = "\
 
 const FORMATS: &str = r#"{"formats":[
 {"id":"fmt-api","name":"api","template":"%{TIMESTAMP:timestamp} %{LEVEL:level} %{INT:pid} %{NOTSPACE:module} %{GREEDY:message}","globs":["api*.log"]},
-{"id":"fmt-worker","name":"worker","template":"%{TIMESTAMP:timestamp} [%{DATA:thread}] %{LEVEL:level} %{GREEDY:message}","globs":["worker*.log"]}
+{"id":"fmt-worker","name":"worker","template":"%{TIMESTAMP:timestamp} [%{DATA:thread}] %{LEVEL:level} %{WORD:verb} %{GREEDY:message}","globs":["worker*.log"]}
 ]}"#;
 
 fn texts(app: &Headless) -> Vec<String> {
@@ -97,12 +97,6 @@ fn start() -> Headless {
     app
 }
 
-/// Shows the first Log Space's tab again (after a Log Format's tab).
-fn back(app: &mut Headless) {
-    app.press("id:tab-1").unwrap();
-    settle(app, 300);
-}
-
 #[test]
 fn a_log_space_reads_with_one_log_format_and_its_columns_follow_it() {
     let root = std::env::temp_dir().join(format!("log_nsh_log_format_{}", std::process::id()));
@@ -155,36 +149,23 @@ fn a_log_space_reads_with_one_log_format_and_its_columns_follow_it() {
     assert!(!shows(&app, "mismatch-1-0"));
     assert!(has(&app, "retry 1 of 3") || texts(&app).join("|").contains("retry 1 of 3"), "its lines are rows: {:?}", texts(&app));
 
-    // "Log Format…" on the Log Space of several files: the Log Space's format, saying so.
+    // "Log Format" on the Log Space of several files: a submenu of formats.
     app.right_click("id:space-1").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), v(&["Add files…", "Log Format…", "Rename…", "Remove Log Space"]));
-    app.choose_menu_item("Log Format…").unwrap();
-    wait_until(&mut app, "api's editor", |a| shows(a, "format-origin"));
-    assert!(shows(&app, "tab-page-format-api") && shows(&app, "format-use-another"), "{:?}", texts(&app));
-    assert!(has(&app, "api.log reads all its files with this Log Format."), "{:?}", texts(&app));
+    assert_eq!(menu(&app), v(&["Add files…", "Log Format > Auto-detect", "Log Format > Spring Boot", "Log Format > logcat", "Log Format > syslog", "Log Format > nginx access", "Log Format > JSON lines", "Log Format > api", "Log Format > worker", "Rename…", "Remove Log Space"]));
+    app.close_menu().unwrap();
 
-    // "Log Format…" on worker.log's row: its own format, used when it is opened on its own.
+    // "Log Format" on worker.log's row picks its own format: the Log Space is unchanged.
     app.right_click("id:space-1-file-1").unwrap();
     settle(&mut app, 100);
-    assert!(menu(&app).contains(&"Log Format…".to_string()), "{:?}", menu(&app));
-    app.choose_menu_item("Log Format…").unwrap();
-    wait_until(&mut app, "worker's editor", |a| shows(a, "tab-page-format-worker"));
-    let note = texts(&app).into_iter().find(|t| t.starts_with("Used when this file is opened on its own")).unwrap_or_default();
-    assert_eq!(note, "Used when this file is opened on its own. api.log uses its own Log Format.");
-    assert!(shows(&app, "format-space-link"));
-    // Its preview reads worker.log's own lines.
-    assert!(texts(&app).iter().any(|t| t.contains("pool-1")), "{:?}", texts(&app));
-
-    // Changing worker's own format changes nothing in the Log Space.
-    let good = app.screen().input_text("id:format-template").unwrap().unwrap().to_string();
-    app.clear("id:format-template").unwrap();
-    app.type_text("id:format-template", &good.replace("%{LEVEL:level} %{GREEDY:message}", "%{LEVEL:level} %{WORD:verb} %{GREEDY:message}")).unwrap();
-    settle(&mut app, 200);
-    app.press("id:format-save").unwrap();
-    // Saved, and no open file reads with it (the Log Space reads with "api").
-    wait_until(&mut app, "saved", |a| has(a, "Saved · used by 0 open files"));
-    back(&mut app);
+    assert!(menu(&app).contains(&"Log Format > worker".to_string()), "{:?}", menu(&app));
+    app.choose_menu_item("Log Format > syslog").unwrap();
+    settle(&mut app, 300);
+    assert_eq!(heads(&app), v(&["time", "source", "pid", "module", "message"]));
+    app.right_click("id:space-1-file-1").unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Log Format > worker").unwrap();
+    settle(&mut app, 300);
     assert_eq!(heads(&app), v(&["time", "source", "pid", "module", "message"]));
 
     // One file left: worker.log reads with its own format again.
@@ -207,16 +188,10 @@ fn a_log_space_reads_with_one_log_format_and_its_columns_follow_it() {
     wait_until(&mut app, "two files again", |a| has(a, "4 lines") && shows(a, "columns-head-source"));
     assert_eq!(heads(&app), v(&["time", "source", "thread", "verb", "message"]));
 
-    // Its own format becomes "api": every file read again with it; LEVEL is still off, PID and MODULE show.
+    // Its own format becomes "api", picked from the menu: every file read again with it; LEVEL is still off, PID and MODULE show.
     app.right_click("id:space-1").unwrap();
     settle(&mut app, 100);
-    app.choose_menu_item("Log Format…").unwrap();
-    wait_until(&mut app, "worker's editor for the Log Space", |a| shows(a, "format-use-another"));
-    app.press("id:format-use-another").unwrap();
-    settle(&mut app, 100);
-    assert_eq!(menu(&app), v(&["Auto-detect", "Spring Boot", "logcat", "syslog", "nginx access", "JSON lines", "api", "worker"]));
-    app.choose_menu_item("api").unwrap();
-    back(&mut app);
+    app.choose_menu_item("Log Format > api").unwrap();
     wait_until(&mut app, "read with api", |a| shows(a, "columns-head-pid"));
     assert_eq!(heads(&app), v(&["time", "source", "pid", "module", "message"]));
     assert!(shows(&app, "columns-hidden"), "LEVEL still off: {:?}", texts(&app));
