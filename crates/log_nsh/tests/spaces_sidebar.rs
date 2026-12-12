@@ -134,6 +134,10 @@ fn start_page_then_spaces_sidebar() {
     settle(&mut app, 200);
     app.press("id:pk-open").unwrap();
     settle(&mut app, 1500);
+    // The same files as "payments": that one opens; "Make a new one" keeps the names typed.
+    assert!(has(&app, "Opened the existing Log Space payments"), "{:?}", texts(&app));
+    app.press("id:toast-action").unwrap();
+    settle(&mut app, 1500);
     let all = texts(&app);
     assert!(all.iter().any(|x| x == "pay copy") && all.iter().any(|x| x == "gw.log"), "opened with the typed names: {all:?}");
 

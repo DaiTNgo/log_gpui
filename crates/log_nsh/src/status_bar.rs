@@ -32,7 +32,7 @@ fn docks_bar(w: Ws) -> View {
 }
 
 fn log_status_bar(w: Ws) -> View {
-        let Ws { file, stats, selected, left, side, focus_open, toast_undo, toast, .. } = w;
+        let Ws { file, stats, selected, left, side, focus_open, toast_undo, toast_action, toast, .. } = w;
     let undo = move || w.undo();
     let line_count = move || w.line_count();
     let dock = |p: LeftPanel, path: &'static str, label: &'static str, id: &'static str| {
@@ -110,6 +110,17 @@ fn log_status_bar(w: Ws) -> View {
                         .gap(px(5.0))
                         .child(ui("Undo").text_size(px(12.0)).text_color(rgb(pal::ACCENT)).font_weight(FontWeight(600)))
                         .child(ui("⌘Z").text_size(px(11.0)).text_color(rgb(pal::FAINT)))
+                }))
+                .child(when(move || toast_action.with(|a| a.is_some()), move || {
+                    view()
+                        .px(px(6.0))
+                        .py(px(1.0))
+                        .rounded(px(4.0))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(pal::HOVER)))
+                        .test_id("toast-action")
+                        .on_press(move || w.toast_act())
+                        .child(ui(move || SharedString::from(toast_action.with(|a| a.as_ref().map_or("", |a| a.label())))).text_size(px(12.0)).text_color(rgb(pal::ACCENT)).font_weight(FontWeight(600)))
                 }))
         }))
         // Where the selection is among the Matches of Search.

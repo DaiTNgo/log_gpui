@@ -44,9 +44,9 @@
 
 ## 8. Chống trùng và Bookmark
 
-- [ ] 8.1 Thả file hoặc picker vào Log Space mới: so với Static Log Space đã có (D9), mở cái đã có kèm "Make a new one"; test cả hai nhánh
-- [ ] 8.2 Bookmark của Static Log Space lưu trong `SpaceEntry.bookmarks`; Live không lưu
-- [ ] 8.3 Thu `kept_bookmarks.rs` còn bước chuyển `bookmarks.tsv` một lần (D10); cập nhật `tests/kept_bookmarks.rs`
+- [x] 8.1 Thả file hoặc picker vào Log Space mới: so với Static Log Space đã có (D9), mở cái đã có kèm "Make a new one"; test cả hai nhánh
+- [x] 8.2 Bookmark của Static Log Space lưu trong `SpaceEntry.bookmarks`; Live không lưu
+- [x] 8.3 Thu `kept_bookmarks.rs` còn bước chuyển `bookmarks.tsv` một lần (D10); cập nhật `tests/kept_bookmarks.rs`
 
 ## 9. Tài liệu
 

@@ -1,9 +1,10 @@
-//! Bookmarks kept for a restart (headless, `nsh-testing`): made in two
-//! Bookmarks lists, they are in `bookmarks.tsv` by file and line; the app
-//! started again on the same file brings both back, each in its list. Its
-//! own test binary: the config folder and the open path are per process.
-//! Needs the `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh`
-//! first.
+//! Bookmarks kept with their Log Space (headless, `nsh-testing`): those of
+//! `bookmarks.tsv` (where an older app kept them by file) move once into the
+//! Static Log Space of their files, each in its list, and the file becomes
+//! `bookmarks.tsv.migrated`; a Bookmark made then is there again when the
+//! Log Space's tab is closed and opened again. Its own test binary: the
+//! config folder and the open path are per process. Needs the `[patch]` of
+//! `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};
@@ -45,49 +46,65 @@ fn start(log: &Path) -> Headless {
     app
 }
 
+/// Shows the Bookmarks list `list` (1: "Bookmarks") in the Bottom View.
+fn bookmarks_list(app: &mut Headless, list: u32) {
+    if !shows(app, "id:fp-bookmarks") {
+        app.press_key("mod+shift+b").unwrap();
+        settle(app, 200);
+    }
+    app.press(if list == 1 { "id:fp-bookmarks".to_string() } else { format!("id:fp-bookmarks-{list}") }.as_str()).unwrap();
+    settle(app, 200);
+}
+
+fn card_with(app: &Headless, n: usize, text: &str) -> bool {
+    shows(app, &format!("id:bm-card-{n}")) && texts(app).iter().any(|t| t.contains(text))
+}
+
 #[test]
-fn bookmarks_come_back_after_a_restart() {
+fn bookmarks_tsv_moves_into_its_log_space_once_and_bookmarks_stay_with_it() {
     let root = std::env::temp_dir().join(format!("log_nsh_kept_bm_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let log = root.join("api.log");
     std::fs::write(&log, LOG).unwrap();
     let cfg = root.join("cfg");
+    std::fs::create_dir_all(&cfg).unwrap();
+    // As the app before kept them: line 1 in Bookmarks, line 3 in Bookmarks 2.
+    let file = format!("file\t{}\n", log.display());
+    let old = format!("bookmark\t1\t\n{file}line\t0\t0\nbookmark\t2\t\n{file}line\t0\t2\n");
+    std::fs::write(cfg.join("bookmarks.tsv"), &old).unwrap();
     // SAFETY: set before the engine starts, in this test binary's only test.
     unsafe { std::env::set_var("LOG_NSH_CONFIG_DIR", &cfg) };
 
     let mut app = start(&log);
-    // Line 1 into Bookmarks, line 3 into a new list, Bookmarks 2.
-    app.press_key("mod+shift+b").unwrap();
-    settle(&mut app, 200);
-    app.press("id:gutter-1").unwrap();
-    app.press_key("b").unwrap();
-    settle(&mut app, 200);
-    assert!(shows(&app, "id:bm-card-1"), "{:?}", texts(&app));
-    app.press("id:new-bookmarks").unwrap();
-    settle(&mut app, 200);
-    app.press("id:gutter-3").unwrap();
-    app.press_key("b").unwrap();
-    settle(&mut app, 200);
-    assert!(shows(&app, "id:bm-card-1") && has(&app, "Bookmarks 2"), "{:?}", texts(&app));
-    let kept = std::fs::read_to_string(cfg.join("bookmarks.tsv")).unwrap_or_default();
-    let file = format!("file\t{}\n", log.display());
-    assert_eq!(kept, format!("bookmark\t1\t\n{file}line\t0\t0\nbookmark\t2\t\n{file}line\t0\t2\n"));
-    drop(app);
+    // Both are in the Log Space of api.log, each in its list.
+    bookmarks_list(&mut app, 1);
+    assert!(card_with(&app, 1, "api starting") && !shows(&app, "id:bm-card-2"), "list 1: {:?}", texts(&app));
+    bookmarks_list(&mut app, 2);
+    assert!(card_with(&app, 1, "api first failure"), "list 2: {:?}", texts(&app));
+    // Moved once: the file is renamed, not read again.
+    assert!(!cfg.join("bookmarks.tsv").exists(), "bookmarks.tsv renamed");
+    assert_eq!(std::fs::read_to_string(cfg.join("bookmarks.tsv.migrated")).unwrap_or_default(), old);
 
-    // Started again on the same file: both are back, each in its list.
-    let mut app = start(&log);
-    app.press_key("mod+shift+b").unwrap();
+    // A new Bookmark in Bookmarks: line 2.
+    bookmarks_list(&mut app, 1);
+    app.press("id:gutter-2").unwrap();
+    app.press_key("b").unwrap();
     settle(&mut app, 200);
-    app.press("id:fp-bookmarks").unwrap();
-    settle(&mut app, 200);
-    assert!(shows(&app, "id:bm-card-1") && !shows(&app, "id:bm-card-2"), "list 1: {:?}", texts(&app));
-    assert!(texts(&app).iter().any(|t| t.contains("api starting")), "{:?}", texts(&app));
-    app.press("id:fp-bookmarks-2").unwrap();
-    settle(&mut app, 200);
-    assert!(shows(&app, "id:bm-card-1") && texts(&app).iter().any(|t| t.contains("api first failure")), "list 2: {:?}", texts(&app));
-    // Still kept as they were.
-    assert_eq!(std::fs::read_to_string(cfg.join("bookmarks.tsv")).unwrap_or_default(), kept);
+    assert!(card_with(&app, 2, "api slow request"), "{:?}", texts(&app));
+
+    // The tab closed and the Log Space opened again from the sidebar: all three are there.
+    app.press("id:close-tab-1").unwrap();
+    settle(&mut app, 300);
+    assert!(!shows(&app, "id:tab-1"), "{:?}", texts(&app));
+    app.press("id:space-1").unwrap();
+    settle(&mut app, 1500);
+    assert!(has(&app, "3 lines"), "{:?}", texts(&app));
+    bookmarks_list(&mut app, 1);
+    assert!(card_with(&app, 1, "api starting") && card_with(&app, 2, "api slow request"), "list 1 again: {:?}", texts(&app));
+    bookmarks_list(&mut app, 2);
+    assert!(card_with(&app, 1, "api first failure") && !shows(&app, "id:bm-card-2"), "list 2 again: {:?}", texts(&app));
+    assert!(!cfg.join("bookmarks.tsv").exists(), "nothing writes bookmarks.tsv");
 
     let _ = std::fs::remove_dir_all(&root);
 }

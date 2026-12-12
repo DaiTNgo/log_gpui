@@ -8,7 +8,7 @@
 use crate::file::{GoTo, Stats, clock, fmt_clock, parse_go_to};
 use crate::kit::ic;
 use crate::picker::{self, Entry, Recent};
-use crate::saved::{SpaceEntry, SpaceKind, TabRef, ViewState, schedule_save};
+use crate::saved::{SourceSpec, SpaceEntry, SpaceKind, TabRef, ViewState, schedule_save};
 use crate::space::{Space, numbered, space_name as name_of};
 use nsh_core::element::ElementRef;
 use nsh_core::prelude::*;
@@ -24,6 +24,51 @@ pub enum Undo {
     Marks(crate::marks::Kept),
     /// Terminal Command files as they were (`None`: the file was not there).
     Files(Vec<(PathBuf, Option<String>)>),
+}
+
+/// What the toast's button does when it is not Undo.
+#[derive(Clone, PartialEq, Debug)]
+pub enum ToastAction {
+    /// "Make a new one": opens `paths` as a new Static Log Space, even though
+    /// one of the same files is there.
+    NewSpace { paths: Vec<PathBuf>, name: Option<String>, names: Vec<String> },
+}
+
+impl ToastAction {
+    pub fn label(&self) -> &'static str {
+        match self {
+            ToastAction::NewSpace { .. } => "Make a new one",
+        }
+    }
+}
+
+/// What reading files for a Log Space came to: its lines, or a Static Log
+/// Space of the same files that is already there (its id and name).
+enum Opened {
+    Read(Space),
+    Existing(u64, String),
+}
+
+/// One file of a Static Log Space, as compared for "the same files": its
+/// canonical path, or an Archive Entry's Archive (canonical) and name in it.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum FileKey {
+    File(PathBuf),
+    Entry(PathBuf, String),
+}
+
+/// The files read from `sources`, order and repeats aside. Blocking (it
+/// asks the file system for canonical paths).
+fn file_keys(sources: impl Iterator<Item = SourceSpec>) -> std::collections::BTreeSet<FileKey> {
+    let canon = |p: PathBuf| std::fs::canonicalize(&p).unwrap_or(p);
+    sources
+        .map(|s| match s {
+            SourceSpec::ArchiveEntry { archive, inner } => FileKey::Entry(canon(archive), inner),
+            SourceSpec::Local(p) | SourceSpec::RemoteCopy { data_path: p, .. } => FileKey::File(canon(p)),
+            // Not in a Static Log Space: never the same as a file.
+            other => FileKey::Entry(PathBuf::new(), other.label()),
+        })
+        .collect()
 }
 
 /// Stretches of the file the overview ruler marks, and clock labels of the Contents dock.
@@ -194,9 +239,11 @@ pub struct Ws {
     pub gt_field: ElementRef,
     /// What ⌘Z takes back, newest last.
     pub undo_stack: Signal<Vec<Undo>>,
-    /// A short note in the status bar, whether it shows Undo, and which one is current.
+    /// A short note in the status bar, whether it shows Undo (or another
+    /// button), and which one is current.
     pub toast: Signal<String>,
     pub toast_undo: Signal<bool>,
+    pub toast_action: Signal<Option<ToastAction>>,
     pub toast_seq: Signal<u64>,
     pub regex: Signal<bool>,
     pub cols: Signal<Cols>,
@@ -272,6 +319,7 @@ impl Ws {
             undo_stack: signal(Vec::new()),
             toast: signal(String::new()),
             toast_undo: signal(false),
+            toast_action: signal(None),
             toast_seq: signal(0),
             regex: signal(false),
             cols: signal(Cols { source: true, level: true, module: true, message: true }),
@@ -321,7 +369,22 @@ impl Ws {
     }
 
     pub fn say(self, text: String) {
-        self.toast_for(text, false);
+        self.toast_for(text, false, None);
+    }
+
+    /// Says `text` with a button that does `action`.
+    pub fn say_with(self, text: String, action: ToastAction) {
+        self.toast_for(text, false, Some(action));
+    }
+
+    /// The toast's button (not Undo): does what it says, and the toast goes.
+    pub fn toast_act(self) {
+        let Some(action) = self.toast_action.get_untracked() else { return };
+        self.toast.set(String::new());
+        self.toast_action.set(None);
+        match action {
+            ToastAction::NewSpace { paths, name, names } => self.open_space_as(paths, None, name, names),
+        }
     }
 
     /// A change that ⌘Z takes back: says `text` with Undo.
@@ -329,19 +392,21 @@ impl Ws {
         let mut v = self.undo_stack.get();
         v.push(undo);
         self.undo_stack.set(v);
-        self.toast_for(text, true);
+        self.toast_for(text, true, None);
     }
 
-    fn toast_for(self, text: String, undo: bool) {
-        let Ws { toast, toast_undo, toast_seq, .. } = self;
+    fn toast_for(self, text: String, undo: bool, action: Option<ToastAction>) {
+        let Ws { toast, toast_undo, toast_action, toast_seq, .. } = self;
         let seq = toast_seq.get() + 1;
         toast_seq.set(seq);
         toast.set(text);
         toast_undo.set(undo);
+        toast_action.set(action);
         set_timeout(std::time::Duration::from_secs(6), move || {
             if toast_seq.get() == seq {
                 toast.set(String::new());
                 toast_undo.set(false);
+                toast_action.set(None);
             }
         });
     }
@@ -509,7 +574,7 @@ impl Ws {
                 // A file not there opens as missing; an Archive Entry gone
                 // from the archive cache is unpacked again first.
                 let recent = e.sources.iter().filter_map(|s| s.local_path()).collect();
-                self.load_with(Some(id), e.name.clone(), recent, part, move || e.open_files());
+                self.load_with(Some(id), e.name.clone(), recent, part, None, move || e.open_files());
             }
         }
     }
@@ -523,21 +588,36 @@ impl Ws {
     /// the files' names in the order of `paths`; a file without one gets its
     /// file name, numbered if the space has it.
     pub fn open_space_as(self, paths: Vec<PathBuf>, into: Option<u64>, name: Option<String>, names: Vec<String>) {
+        self.open_as(paths, into, name, names, false);
+    }
+
+    /// Opens `paths` (files dropped, or chosen in the Open picker) as a new
+    /// Static Log Space, unless a Static Log Space of exactly these files is
+    /// there (in any order): that one opens instead, and the toast offers
+    /// "Make a new one".
+    pub fn open_new_space(self, paths: Vec<PathBuf>, name: Option<String>, names: Vec<String>) {
+        self.open_as(paths, None, name, names, true);
+    }
+
+    fn open_as(self, paths: Vec<PathBuf>, into: Option<u64>, name: Option<String>, names: Vec<String>, check: bool) {
         let Ws { spaces, .. } = self;
         if paths.is_empty() {
             return;
         }
         let target = into.and_then(|id| spaces.with_untracked(|v| v.iter().find(|e| e.id == id).cloned()));
+        let name_given = name.clone();
         let Some(t) = target else {
             let label = name.unwrap_or_else(|| numbered(&name_of(&paths), &self.names_taken()));
+            let again = check.then(|| ToastAction::NewSpace { paths: paths.clone(), name: name_given.clone(), names: names.clone() });
             let (all, all_names) = with_new(Vec::new(), Vec::new(), paths, names);
-            self.load_space(None, label, all, all_names);
+            let recent = all.clone();
+            self.load_with(None, label, recent, None, again, move || (all, all_names));
             return;
         };
         // Into a Log Space: its files as they are kept (made ready off the UI thread), then these.
         let mut recent: Vec<PathBuf> = t.sources.iter().filter_map(|s| s.local_path()).collect();
         recent.extend(paths.iter().filter(|p| !recent.contains(p)).cloned().collect::<Vec<_>>());
-        self.load_with(Some(t.id), t.name.clone(), recent, None, move || {
+        self.load_with(Some(t.id), t.name.clone(), recent, None, None, move || {
             let (all, all_names) = t.open_files();
             with_new(all, all_names, paths, names)
         });
@@ -548,15 +628,23 @@ impl Ws {
     /// Recent.
     pub fn load_space(self, id: Option<u64>, space_label: String, all: Vec<PathBuf>, names: Vec<String>) {
         let recent = all.clone();
-        self.load_with(id, space_label, recent, None, move || (all, names));
+        self.load_with(id, space_label, recent, None, None, move || (all, names));
     }
 
     /// As [`Ws::load_space`], the files and their names given by `files`,
     /// called off the UI thread (it may unpack Archives); `recent` is what
     /// Recent keeps of them. Then shows its file `part` alone (a File View
     /// tab kept from the last run), or the Log Space when `part` is None.
-    pub fn load_with(self, id: Option<u64>, space_label: String, recent_paths: Vec<PathBuf>, part: Option<usize>, files: impl FnOnce() -> (Vec<PathBuf>, Vec<String>) + Send + 'static) {
+    /// With `again` (a new Log Space only), a Static Log Space of the same
+    /// files, once Archives are read, opens instead, and the toast's button
+    /// does `again`.
+    pub fn load_with(self, id: Option<u64>, space_label: String, recent_paths: Vec<PathBuf>, part: Option<usize>, again: Option<ToastAction>, files: impl FnOnce() -> (Vec<PathBuf>, Vec<String>) + Send + 'static) {
         let Ws { root, next_id, status, recent, .. } = self;
+        // The Static Log Spaces to look for the same files in, in sidebar order.
+        let existing: Vec<(u64, String, Vec<SourceSpec>)> = match (&again, id) {
+            (Some(_), None) => self.spaces.with_untracked(|v| v.iter().filter(|e| e.kind == SpaceKind::Static && !e.sources.is_empty()).map(|e| (e.id, e.name.clone(), e.sources.clone())).collect()),
+            _ => Vec::new(),
+        };
         let say = move |t: String| self.say(t);
         let activate = move |sp: Option<SharedSpace>| self.activate(sp);
         let all = recent_paths;
@@ -568,10 +656,23 @@ impl Ws {
             let open = move || {
                 let (opened, names) = files();
                 let (opened, names) = crate::archives::expand(&opened, &names).map_err(std::io::Error::other)?;
-                Space::open_named(label, &opened, &names, RULER_BUCKETS, CONTENTS_LABELS)
+                if !existing.is_empty() {
+                    let mine = file_keys(opened.iter().map(|p| SourceSpec::of_path(p)));
+                    if let Some((id, name, _)) = existing.into_iter().find(|(_, _, sources)| file_keys(sources.iter().cloned()) == mine) {
+                        return Ok(Opened::Existing(id, name));
+                    }
+                }
+                Space::open_named(label, &opened, &names, RULER_BUCKETS, CONTENTS_LABELS).map(Opened::Read)
             };
             match blocking(open).await {
-                Ok(Ok(sp)) => {
+                Ok(Ok(Opened::Existing(found, name))) => {
+                    status.set(String::new());
+                    self.open_entry(found, None);
+                    if let Some(again) = again {
+                        self.say_with(format!("Opened the existing Log Space {name}"), again);
+                    }
+                }
+                Ok(Ok(Opened::Read(sp))) => {
                     let id = match id {
                         Some(id) => id,
                         None => {
@@ -746,18 +847,20 @@ impl Ws {
         // The names in the picker's fields; Open is off while one is taken.
         let Some((name, names)) = self.pk_names.chosen(self, &paths) else { return };
         close_picker();
-        self.open_space_as(paths, into, name, names);
+        match into {
+            Some(_) => self.open_space_as(paths, into, name, names),
+            None => self.open_new_space(paths, name, names),
+        }
     }
 
     pub fn browse_mac(self) {
         let Ws { root, .. } = self;
-        let open_space = move |p: Vec<PathBuf>, into: Option<u64>| self.open_space(p, into);
         let close_picker = move || self.close_picker();
         close_picker();
         root.run(|| spawn(async move {
             let dialog = nsh_core::file_dialog::OpenDialog::files().multiple(true).title("Open log files").button_label("Open");
             if let Ok(Some(paths)) = nsh_core::element::pick_paths(dialog).await {
-                open_space(paths, None);
+                self.open_new_space(paths, None, Vec::new());
             }
         }));
     }
