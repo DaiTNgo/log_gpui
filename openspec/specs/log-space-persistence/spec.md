@@ -15,11 +15,11 @@ Hệ thống SHALL giữ một Log Space cho tới khi người dùng Remove nó
 - **THEN** không còn tab nào và sidebar vẫn có đủ ba Log Space
 
 ### Requirement: Log Space được lưu qua lần khởi động
-Hệ thống SHALL lưu mọi Log Space và khôi phục chúng khi khởi động. Mỗi Log Space SHALL giữ: tên, loại (Static hay Live), danh sách file (file local, Archive Entry, Remote Copy, Remote File và Live Glob kèm Device và Starting Time), thứ tự file, công tắc Log Name Column, Filter, Highlights, các Focus Tab cùng Search Expression, chế độ xem và Bookmark của Static Log Space. Vị trí cuộn và dòng đang chọn SHALL NOT được giữ. Một thay đổi SHALL được ghi mà không cần người dùng lưu.
+Hệ thống SHALL lưu mọi Log Space và khôi phục chúng khi khởi động. Mỗi Log Space SHALL giữ: tên, loại (Static hay Live), danh sách file (file local, Archive Entry, Remote Copy, Remote File và Live Glob kèm Device và Starting Time), thứ tự file, công tắc Log Name Column, Filter, Highlights, chế độ xem và Bookmark của Static Log Space. Search Expression, các Focus Tab, Focus Find và Find Filter SHALL NOT được giữ, theo spec `focus-group`. Vị trí cuộn và dòng đang chọn SHALL NOT được giữ. Một thay đổi SHALL được ghi mà không cần người dùng lưu.
 
 #### Scenario: Thoát rồi mở lại
-- **WHEN** Static Log Space "Payment" có Filter `level = ERROR` và Focus Tab 2 tìm `timeout`, người dùng thoát rồi mở lại app và mở "Payment"
-- **THEN** "Payment" có đúng các file đó, Filter `level = ERROR` và Focus Tab 2 với `timeout`
+- **WHEN** Static Log Space "Payment" có Filter `level = ERROR`, Search `timeout` và hai Focus Tab, người dùng thoát rồi mở lại app và mở "Payment"
+- **THEN** "Payment" có đúng các file đó và Filter `level = ERROR`, ô Search rỗng, và chỉ có một Focus Tab
 
 #### Scenario: Filter theo từng Log Space
 - **WHEN** "Payment" có Filter `level = ERROR`, "Auth" không có Filter, và người dùng chuyển từ tab "Payment" sang tab "Auth"

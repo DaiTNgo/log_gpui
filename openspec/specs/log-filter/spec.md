@@ -45,20 +45,6 @@ Hệ thống SHALL có mục Message ở cuối danh sách chọn cột để th
 - **WHEN** người dùng mở thẻ Message
 - **THEN** thẻ chỉ có ô nhập Custom Value, không có danh sách giá trị
 
-### Requirement: Hiển thị số giá trị riêng biệt khi chọn cột
-Hệ thống SHALL hiển thị số giá trị riêng biệt (Distinct Count) của từng cột trong danh sách chọn cột để thêm Filter.
-
-#### Scenario: Số đếm bên cạnh cột
-- **WHEN** người dùng mở danh sách chọn cột để thêm Filter
-- **THEN** mỗi cột hiển thị số giá trị riêng biệt của nó, và cột vượt ngưỡng hiển thị "> 1000"
-
-### Requirement: Checkbox giá trị với số dòng
-Hệ thống SHALL hiển thị mỗi giá trị của cột lọc được dưới dạng một checkbox kèm số dòng có giá trị đó. Tích checkbox SHALL khớp các dòng có giá trị bằng đúng giá trị đó.
-
-#### Scenario: Tích một giá trị
-- **WHEN** người dùng tích `DB` ở cột `module`
-- **THEN** chỉ các dòng có `module` là `DB` được hiển thị
-
 ### Requirement: Gộp giá trị chỉ khác hoa thường
 Hệ thống SHALL gộp các giá trị chỉ khác nhau về hoa thường thành một checkbox, hiển thị dạng xuất hiện nhiều nhất với số đếm cộng dồn, và SHALL NOT gộp các giá trị khác nhau về dấu.
 
@@ -113,13 +99,6 @@ Hệ thống SHALL coi dòng không có giá trị ở một cột là không kh
 #### Scenario: Hide Mode
 - **WHEN** người dùng bật Hide Mode ở cột `level`, tích `DEBUG`, và có dòng không có `level`
 - **THEN** dòng không có `level` vẫn được hiển thị
-
-### Requirement: Số đếm không đổi theo Filter khác
-Hệ thống SHALL tính danh sách giá trị và số dòng của mỗi cột khi nạp file, và SHALL NOT thay đổi chúng khi áp dụng điều kiện của cột khác.
-
-#### Scenario: Áp Filter không đổi số đếm
-- **WHEN** cột `module` có `DB` với số đếm 120 và người dùng tích `ERROR` ở cột `level`
-- **THEN** số đếm của `DB` vẫn là 120
 
 ### Requirement: Khi tail
 Khi file đang được tail và xuất hiện giá trị mới ở một cột lọc được, hệ thống SHALL thêm giá trị đó vào cuối danh sách chưa tích và cộng số đếm theo dòng mới. Nếu cột vượt 1000 giá trị riêng biệt, hệ thống SHALL giữ các điều kiện đã bật và SHALL NOT cho thêm điều kiện mới.
@@ -224,7 +203,7 @@ Hệ thống SHALL tính các cột lọc được, Filter Value, số dòng và
 - **THEN** Filter cột `module` của Log Space liệt kê cả `API` và `JOB`
 
 ### Requirement: Tạm tắt Filter
-Filter chỉ nằm ở section Filter của context sidebar; ngoài sidebar SHALL NOT có thanh hay chip nào hiện Filter. Header của section Filter SHALL có nút tạm tắt khi Filter khác rỗng. Khi Filter đang tạm tắt, Bottom View SHALL liệt kê mọi dòng như khi Filter rỗng (bảng ở trên vẫn luôn hiện toàn bộ log), nhưng các điều kiện SHALL vẫn còn và hiện gạch ngang. Bấm lại, hoặc sửa bất kỳ điều kiện nào, SHALL bật lại Filter. Trạng thái tạm tắt SHALL NOT được lưu.
+Các điều kiện Filter chỉ sửa được ở section Filter của context sidebar. Ngoài sidebar, status bar SHALL có một chip ghi "Filter" khi Filter có điều kiện đang chạy và "Filter paused" khi đang tạm tắt, không kèm số; bấm chip SHALL mở section Filter; ngoài chip đó SHALL NOT có thanh hay chip nào khác hiện Filter. Header của section Filter SHALL có nút tạm tắt khi Filter khác rỗng. Khi Filter đang tạm tắt, Bottom View SHALL liệt kê mọi dòng như khi Filter rỗng (bảng ở trên vẫn luôn hiện toàn bộ log), nhưng các điều kiện SHALL vẫn còn và hiện gạch ngang. Bấm lại, hoặc sửa bất kỳ điều kiện nào, SHALL bật lại Filter. Trạng thái tạm tắt SHALL NOT được lưu.
 
 #### Scenario: Tạm tắt rồi bật lại
 - **WHEN** Filter đang ẩn dòng `DEBUG`, người dùng bấm tạm tắt rồi bấm lại
@@ -234,10 +213,88 @@ Filter chỉ nằm ở section Filter của context sidebar; ngoài sidebar SHAL
 - **WHEN** người dùng tạm tắt Filter rồi đóng và mở lại view
 - **THEN** Filter đang bật
 
+#### Scenario: Chip không có số
+- **WHEN** Filter có hai điều kiện đang chạy và right dock đang ẩn
+- **THEN** status bar có chip ghi "Filter", không kèm con số
+
 ### Requirement: Thẻ Filter dạng tóm tắt
-Mỗi cột có điều kiện SHALL hiện là một dòng tóm tắt (tên cột, các giá trị, `not` khi ở Hide Mode, nút ×). Bấm vào dòng SHALL mở khối chọn giá trị của cột. Khối này có một ô nhập: gõ chữ thì lọc danh sách giá trị, Enter thêm chữ đã gõ làm Custom Value. Mỗi giá trị hiện số dòng căn phải. Ở cuối khối có lựa chọn chuyển giữa hiện và Hide Mode.
+Mỗi cột có điều kiện SHALL hiện là một dòng tóm tắt (tên cột, các giá trị, `not` khi ở Hide Mode, nút ×). Bấm vào dòng SHALL mở khối chọn giá trị của cột. Khối này có một ô nhập: gõ chữ thì lọc danh sách giá trị, Enter thêm chữ đã gõ làm Custom Value. Mỗi giá trị SHALL hiện bằng checkbox và text, không kèm số dòng. Ở cuối khối có lựa chọn chuyển giữa hiện và Hide Mode.
 
 #### Scenario: Tìm rồi thêm
 - **WHEN** người dùng mở thẻ `module`, gõ `pay` và nhấn Enter
 - **THEN** danh sách chỉ còn các giá trị chứa `pay`, và `pay` được thêm làm Custom Value
+
+### Requirement: Checkbox giá trị
+Hệ thống SHALL hiển thị mỗi giá trị của cột lọc được dưới dạng một checkbox kèm text của giá trị, sắp theo số dòng có giá trị đó, nhiều nhất ở trên. Hệ thống SHALL NOT hiện số dòng cạnh giá trị. Tích checkbox SHALL khớp các dòng có giá trị bằng đúng giá trị đó.
+
+#### Scenario: Tích một giá trị
+- **WHEN** người dùng tích `DB` ở cột `module`
+- **THEN** chỉ các dòng có `module` là `DB` được liệt kê ở Bottom View
+
+#### Scenario: Không có số
+- **WHEN** người dùng mở cột `level` trong mục Filter
+- **THEN** mỗi giá trị là một checkbox và text, không có con số nào cạnh nó
+
+#### Scenario: Thứ tự
+- **WHEN** cột `level` có `INFO` ở 9 000 dòng và `ERROR` ở 300 dòng
+- **THEN** `INFO` đứng trên `ERROR`
+
+### Requirement: Danh sách giá trị không đổi theo Filter khác
+Hệ thống SHALL lập danh sách giá trị và thứ tự của chúng cho mỗi cột khi nạp file, và SHALL NOT đổi danh sách hay thứ tự đó khi điều kiện của cột khác được áp.
+
+#### Scenario: Áp Filter không đổi danh sách
+- **WHEN** cột `module` liệt kê `API`, `DB`, `AUTH` và người dùng tích `ERROR` ở cột `level`
+- **THEN** cột `module` vẫn liệt kê `API`, `DB`, `AUTH` theo đúng thứ tự đó
+
+### Requirement: Cột vượt ngưỡng trong danh sách chọn cột
+Danh sách chọn cột để thêm Filter SHALL liệt kê mỗi cột bằng tên, không kèm số đếm. Cột có hơn 1000 giá trị riêng biệt SHALL hiện mờ kèm chữ "too many values", và chọn nó SHALL báo rằng cột có quá nhiều giá trị để lọc thay vì thêm nó.
+
+#### Scenario: Cột lọc được
+- **WHEN** người dùng mở "+ Filter by column"
+- **THEN** `level` và `module` được liệt kê bằng tên, không có con số
+
+#### Scenario: Cột vượt ngưỡng
+- **WHEN** cột `request_id` có hơn 1000 giá trị riêng biệt và người dùng chọn nó
+- **THEN** cột không được thêm, và hệ thống báo cột có quá nhiều giá trị để lọc
+
+### Requirement: Mục Filter không hiện số đếm
+Mục Filter SHALL NOT hiện số điều kiện đang bật, số dòng qua Filter, hay tổng số dòng. Dòng đầu của mục SHALL ghi "paused" khi Filter đang tạm tắt và SHALL NOT ghi gì khi Filter đang chạy.
+
+#### Scenario: Đang chạy
+- **WHEN** Filter có hai điều kiện đang chạy
+- **THEN** dòng đầu mục Filter không có chữ hay số nào về điều kiện, và cuối mục không có dòng đếm
+
+#### Scenario: Tạm tắt
+- **WHEN** người dùng tạm tắt Filter
+- **THEN** dòng đầu mục Filter ghi "paused"
+
+### Requirement: Clear all
+Dòng đầu mục Filter SHALL có "Clear all" khi Filter có ít nhất một điều kiện hoặc Time Range khác rỗng. Bấm SHALL bỏ mọi giá trị đã tích và mọi Custom Value, đưa mọi cột về chế độ hiện, xoá Time Range và bỏ trạng thái tạm tắt; các cột đã thêm vào mục SHALL ở lại. Thao tác SHALL NOT hỏi xác nhận và SHALL hoàn tác được bằng Undo. Khi Filter rỗng, "Clear all" SHALL NOT hiện.
+
+#### Scenario: Gỡ hết
+- **WHEN** Filter có `level` = `ERROR`, `module` ẩn `HEALTH`, và Time Range từ 10:00, rồi người dùng bấm "Clear all"
+- **THEN** Bottom View liệt kê mọi dòng qua Search, hai ô Time Range trống, và mục Filter vẫn có hai cột `level` và `module` không có giá trị nào được tích
+
+#### Scenario: Undo
+- **WHEN** người dùng vừa bấm "Clear all" rồi nhấn ⌘Z
+- **THEN** ba điều kiện trở lại như trước
+
+#### Scenario: Filter rỗng
+- **WHEN** Filter không có điều kiện và Time Range trống
+- **THEN** mục Filter không có "Clear all"
+
+### Requirement: Xoá Time Range
+Hàng Time Range của mục Filter SHALL có nút × khi ít nhất một trong hai ô Từ và Đến khác rỗng. Bấm SHALL xoá cả hai ô, dù Time Range được gõ hay được đặt bằng cách kéo trên histogram, và SHALL hoàn tác được bằng Undo.
+
+#### Scenario: Xoá
+- **WHEN** Time Range là từ 10:00 đến 10:05 và người dùng bấm ×
+- **THEN** hai ô trống và Bottom View không còn bị giới hạn theo thời gian
+
+#### Scenario: Đặt từ histogram
+- **WHEN** người dùng kéo trên histogram để đặt Time Range rồi bấm × ở mục Filter
+- **THEN** Time Range được gỡ
+
+#### Scenario: Ô trống
+- **WHEN** cả hai ô Từ và Đến đều trống
+- **THEN** hàng Time Range không có nút ×
 
