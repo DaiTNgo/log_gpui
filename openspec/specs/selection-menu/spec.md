@@ -4,15 +4,19 @@
 Selection Menu: menu chuột phải duy nhất trên text ở Parsed View và Bottom View, để copy, tô Marker hoặc Text Highlight, lọc theo giá trị ô, tạo Highlight Rule và gỡ màu có sẵn. Line Menu: menu chuột phải trên các dòng chọn ở Gutter, để copy dòng và tạo Bookmark. Chọn text hay chọn dòng không tự mở gì.
 ## Requirements
 ### Requirement: Selection Menu trên vùng chọn
-Chuột phải lên vùng chọn text khác rỗng trong Parsed View hoặc Bottom View SHALL mở Selection Menu. Chuột phải lên một ô của Parsed View khi không có vùng chọn SHALL mở Selection Menu như thể giá trị ô đó đang được chọn trọn. Selection Menu SHALL chỉ chứa các mục dùng được cho vùng chọn đó, theo thứ tự: Copy; nhóm màu; nhóm lọc; nhóm gỡ màu; Log Format…
+Chuột phải lên vùng chọn text khác rỗng trong Parsed View, Bottom View hoặc Inspector SHALL mở Selection Menu. Chuột phải lên một ô khi không có vùng chọn text SHALL NOT mở Selection Menu; nó SHALL mở Line Menu của dòng đó. Selection Menu SHALL chỉ chứa các mục dùng được cho vùng chọn đó, theo thứ tự: Copy; nhóm màu; nhóm gỡ màu. Selection Menu SHALL NOT có mục lọc, mục tạo Highlight Rule hay "Log Format…".
 
 #### Scenario: Mở menu trên vùng chọn
 - **WHEN** người dùng chọn `POST /checkout` trong ô MESSAGE rồi chuột phải lên chỗ đã chọn
-- **THEN** Selection Menu mở với Copy, Mark here, Highlight everywhere, Color…, Show only và Hide
+- **THEN** Selection Menu mở với Copy, Mark here, Highlight everywhere và Color…, không có Show only, Hide hay "Highlight rows where…"
 
 #### Scenario: Chuột phải lên ô không có vùng chọn
-- **WHEN** không có vùng chọn và người dùng chuột phải lên ô `source` có giá trị `web`
-- **THEN** Selection Menu mở với các mục cho `web`, gồm "Highlight rows where source = web…"
+- **WHEN** không có vùng chọn và người dùng chuột phải lên ô `source` có giá trị `web` của dòng 12
+- **THEN** Line Menu của dòng 12 mở, với Copy line và Bookmark
+
+#### Scenario: Vùng chọn trong ô khác MESSAGE
+- **WHEN** người dùng chọn `DB` trong ô MODULE rồi chuột phải lên chỗ đã chọn
+- **THEN** Selection Menu mở với đúng các mục như khi chọn trong MESSAGE
 
 ### Requirement: Copy trong Selection Menu
 Selection Menu SHALL có "Copy" ở đầu, kèm phím tắt ⌘C. Copy SHALL chép vùng chọn như ⌘C.
@@ -25,9 +29,9 @@ Selection Menu SHALL có "Copy" ở đầu, kèm phím tắt ⌘C. Copy SHALL ch
 Selection Menu SHALL có:
 - Hàng "Mark here" với 6 màu, kèm phím `M`. Bấm một màu SHALL tô Marker lên vùng chọn rồi đóng menu.
 - Hàng "Highlight everywhere" với 6 màu, kèm phím `H`. Bấm một màu SHALL tạo Text Highlight cho text đã chọn rồi đóng menu. Hàng này SHALL NOT hiện số chỗ khớp.
-
-Nhóm màu SHALL chỉ có khi vùng chọn nằm trong một dòng.
 - Mục "Color…", kèm phím tắt của lệnh "Mark: Color Selection…". Mục này SHALL mở thanh màu đầy đủ cho vùng chọn.
+
+Nhóm màu SHALL có với vùng chọn trong bất kỳ ô nào của một dòng. Trong Inspector, khi vùng chọn đi qua nhiều dòng, nhóm màu SHALL NOT có.
 
 6 màu SHALL là các màu dùng gần đây, bù bằng màu đầu của Highlight Palette khi chưa đủ. Màu vừa dùng SHALL vào danh sách màu dùng gần đây.
 
@@ -39,36 +43,13 @@ Nhóm màu SHALL chỉ có khi vùng chọn nằm trong một dòng.
 - **WHEN** người dùng chọn `timeout`, chuột phải và bấm màu tím ở hàng "Highlight everywhere"
 - **THEN** mọi chỗ có `timeout` trong Project có nền tím
 
-#### Scenario: Vùng chọn text nhiều dòng
-- **WHEN** vùng chọn text đi từ dòng 3 tới dòng 5 và người dùng chuột phải
+#### Scenario: Marker trong ô LEVEL
+- **WHEN** người dùng chọn `ERROR` trong ô LEVEL của dòng 42, chuột phải và bấm màu đỏ ở hàng "Mark here"
+- **THEN** `ERROR` trong ô LEVEL của dòng 42 có Marker đỏ, và Inspector của dòng 42 cũng tô đúng chữ `ERROR` đó
+
+#### Scenario: Vùng chọn nhiều dòng trong Inspector
+- **WHEN** trong Inspector, vùng chọn đi từ dòng lỗi sang Continuation Line thứ hai và người dùng chuột phải
 - **THEN** menu có Copy nhưng không có "Mark here" hay "Highlight everywhere"
-
-### Requirement: Lọc từ Selection Menu
-Trong Parsed View, khi vùng chọn nằm trong một ô, Selection Menu SHALL có "Show only" và "Hide". Nhãn của hai mục SHALL ghi đúng điều kiện sẽ tạo:
-- Chọn trọn giá trị của một ô thuộc cột lọc được SHALL tạo Filter Value trên cột đó.
-- Chọn một phần ô, hoặc ô thuộc cột vượt ngưỡng giá trị riêng biệt, SHALL tạo Custom Value bằng text đã chọn trên cột đó.
-- Chọn trong MESSAGE SHALL tạo Custom Value trên thẻ Message.
-
-Nếu cột đã có điều kiện cùng chế độ (hiện hoặc Hide Mode), giá trị mới SHALL được thêm vào điều kiện đó. Nếu khác chế độ, điều kiện của cột SHALL được thay bằng giá trị mới với chế độ mới. Hai mục SHALL NOT có khi vùng chọn trải qua nhiều ô hoặc nhiều dòng.
-
-#### Scenario: Show only trọn ô
-- **WHEN** người dùng chuột phải lên ô `level` có giá trị `error` và chọn "Show only level = error"
-- **THEN** Filter có `level` = `error` và chỉ các dòng `error` được hiển thị
-
-#### Scenario: Hide một phần message
-- **WHEN** người dùng chọn `POST /checkout` trong MESSAGE và chọn `Hide Message ∋ "POST /checkout"`
-- **THEN** thẻ Message ở Hide Mode có Custom Value `POST /checkout`, và các dòng chứa nó bị ẩn
-
-#### Scenario: Thêm vào điều kiện cùng chế độ
-- **WHEN** Filter đang hiện `level` = `error` và người dùng chọn "Show only level = warn" trên một ô `warn`
-- **THEN** Filter hiện `level` là `error` hoặc `warn`
-
-### Requirement: Highlight Rule từ Selection Menu
-Khi vùng chọn phủ trọn giá trị một ô của cột dùng được cho Highlight Rule, Selection Menu SHALL có "Highlight rows where <cột> = <giá trị>…". Mục này SHALL mở form New rule trong mục Highlights, đã điền cột, giá trị và màu kế tiếp.
-
-#### Scenario: Tạo rule từ ô
-- **WHEN** người dùng chuột phải lên ô `module` = `DB` và chọn "Highlight rows where module = DB…"
-- **THEN** form New rule mở với cột `module`, `DB` đã tick, và khi bấm Add thì các hàng `DB` được tô
 
 ### Requirement: Gỡ màu từ Selection Menu
 Khi con trỏ lúc chuột phải nằm trên một Marker, Selection Menu SHALL có "Remove marker". Khi con trỏ nằm trên một Text Highlight, Selection Menu SHALL có "Remove highlight".
@@ -78,17 +59,42 @@ Khi con trỏ lúc chuột phải nằm trên một Marker, Selection Menu SHALL
 - **THEN** Marker đó biến mất
 
 ### Requirement: Line Menu trên các dòng chọn ở Gutter
-Chuột phải lên các dòng đang chọn ở Gutter (Line Selection), trong view hay Bottom View, SHALL mở Line Menu thay cho Selection Menu, gồm theo thứ tự:
-- "Copy lines", chép text lưu trữ của các dòng đó, kèm Continuation Line.
-- "Bookmark", kèm phím `B`, tạo Bookmark từ các dòng đó (hoặc thêm vào Target Bookmark khi có).
-- "or add to bookmark", kèm phím `⇧B` cho Bookmark dùng gần nhất, rồi danh sách các Bookmark của Log Space, mỗi mục ghi số và ghi chú; chọn một mục SHALL thêm các dòng vào Bookmark đó.
+Line Menu SHALL mở khi chuột phải lên một dòng của view hay Bottom View mà con trỏ không ở trên vùng chọn text. Nó SHALL tác động lên:
+- cả Line Selection, khi dòng dưới con trỏ thuộc Line Selection đó;
+- chỉ dòng dưới con trỏ trong mọi trường hợp khác; khi đó Line Selection cũ SHALL được thay bằng đúng dòng này, và việc thay SHALL NOT hoàn tác được.
 
-Line Menu SHALL NOT có mục màu hay mục lọc.
+Line Menu SHALL gồm, theo thứ tự:
+- "Copy line" khi có một dòng, "Copy N lines" khi có nhiều dòng: chép text lưu trữ của các dòng đó, kèm Continuation Line.
+- "Bookmark", kèm phím `B`, tạo Bookmark từ các dòng đó (hoặc thêm vào Target Bookmark khi có).
+- "Add to Bookmark", là một menu con: Bookmark dùng gần nhất ở đầu kèm phím `⇧B`, rồi các Bookmark của Log Space, mỗi mục ghi số và ghi chú; chọn một mục SHALL thêm các dòng vào Bookmark đó. Khi Log Space chưa có Bookmark nào, mục này SHALL NOT hiện.
+
+Line Menu SHALL NOT có mục màu, mục lọc hay "Log Format…".
 
 #### Scenario: Tạo Bookmark từ menu
-- **WHEN** người dùng chọn dòng 9 tới 11 ở Gutter, chuột phải và chọn "Bookmark"
+- **WHEN** người dùng chọn dòng 9 tới 11 ở Gutter, chuột phải lên dòng 10 và chọn "Bookmark"
 - **THEN** một Bookmark mới chứa dòng 9 tới 11 được tạo và các dòng đó có vạch ở Gutter
 
 #### Scenario: Thêm vào Bookmark có sẵn
-- **WHEN** Log Space có Bookmark 2 và người dùng chuột phải lên dòng đã chọn ở Gutter rồi chọn Bookmark 2 trong danh sách
+- **WHEN** Log Space có Bookmark 2 và người dùng chuột phải lên dòng đã chọn ở Gutter, mở "Add to Bookmark" rồi chọn Bookmark 2
 - **THEN** các dòng đó được thêm vào Bookmark 2 theo thứ tự dòng
+
+#### Scenario: Chưa chọn gì
+- **WHEN** không có Line Selection và người dùng chuột phải lên dòng 30
+- **THEN** Line Menu mở với "Copy line", "Bookmark" và "Add to Bookmark", và tác động lên dòng 30
+
+#### Scenario: Chuột phải ngoài vùng chọn
+- **WHEN** dòng 9 tới 11 đang chọn ở Gutter và người dùng chuột phải lên dòng 30
+- **THEN** Line Selection chỉ còn dòng 30, và menu ghi "Copy line"
+
+#### Scenario: Nhiều dòng
+- **WHEN** dòng 9 tới 11 đang chọn và người dùng chuột phải lên dòng 10
+- **THEN** menu ghi "Copy 3 lines", và dòng 9 tới 11 vẫn đang chọn
+
+#### Scenario: Không có Log Format
+- **WHEN** người dùng mở Line Menu trên một dòng bất kỳ
+- **THEN** menu không có "Log Format…"
+
+#### Scenario: Chưa có Bookmark
+- **WHEN** Log Space chưa có Bookmark nào và người dùng mở Line Menu
+- **THEN** menu có "Copy line" và "Bookmark", không có "Add to Bookmark"
+

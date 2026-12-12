@@ -129,7 +129,7 @@ fn a_log_space_reads_with_one_log_format_and_its_columns_follow_it() {
     assert!(has(&app, "api"), "the status bar names the format: {:?}", texts(&app));
     app.press("id:panel-columns").unwrap();
     wait_until(&mut app, "Columns", |a| shows(a, "col-pid"));
-    assert!(has(&app, "PID") && has(&app, "5 shown") && !shows(&app, "col-thread") && !shows(&app, "cols-show-all"), "{:?}", texts(&app));
+    assert!(has(&app, "PID") && !texts(&app).iter().any(|t| t.ends_with(" shown") && t != "always shown") && !shows(&app, "col-thread") && !shows(&app, "cols-show-all"), "{:?}", texts(&app));
 
     // Show all: on while a column is off; it puts LEVEL back, ⌘Z takes it back.
     app.press("id:col-level").unwrap();

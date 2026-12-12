@@ -179,7 +179,7 @@ Hệ thống SHALL so khớp chuỗi trong Filter không phân biệt hoa thư�
 - **THEN** dòng đó khớp
 
 ### Requirement: Không còn các điểm vào cũ
-Hệ thống SHALL NOT có panel "View", danh sách module cố định, "Saved View" hay panel Marker. Lọc theo giá trị SHALL làm được từ context sidebar và từ Selection Menu, theo quy tắc của `selection-menu`. Ghim cột trên Column Header, đổi độ rộng cột và Auto-fit SHALL vẫn hoạt động. Cạnh thanh Search SHALL NOT có Quick Settings hay Time Histogram. Density SHALL nằm ở Settings › Log view và Command Palette; hiện/ẩn Source Column SHALL nằm ở panel Columns.
+Hệ thống SHALL NOT có panel "View", danh sách module cố định, "Saved View" hay panel Marker. Lọc theo giá trị SHALL chỉ làm được từ context sidebar; Selection Menu và Line Menu SHALL NOT có mục lọc. Ghim cột trên Column Header, đổi độ rộng cột và Auto-fit SHALL vẫn hoạt động. Cạnh thanh Search SHALL NOT có Quick Settings hay Time Histogram. Density SHALL nằm ở Settings › Log view và Command Palette; hiện/ẩn Source Column SHALL nằm ở panel Columns.
 
 #### Scenario: Các mục của context sidebar
 - **WHEN** người dùng mở context sidebar trên Parsed View
@@ -192,6 +192,10 @@ Hệ thống SHALL NOT có panel "View", danh sách module cố định, "Saved 
 #### Scenario: Density ở Settings
 - **WHEN** người dùng mở Settings › Log view
 - **THEN** có lựa chọn Density, và thanh Search không có nút Quick Settings
+
+#### Scenario: Menu chuột phải không lọc
+- **WHEN** người dùng chọn `POST /checkout` trong ô MESSAGE rồi chuột phải
+- **THEN** menu không có "Show only" hay "Hide"
 
 ### Requirement: Filter và Marker theo view
 Hệ thống SHALL giữ một Filter chung cho mỗi Log Space và một Filter riêng cho mỗi File View, tự động lưu và khôi phục khi mở lại hoặc khởi động lại ứng dụng. Marker SHALL gắn với một dòng của một file, và SHALL hiện ở mọi view có dòng đó. Hệ thống SHALL NOT lưu Search Expression, và SHALL NOT có preset Filter theo Project.
@@ -236,3 +240,4 @@ Mỗi cột có điều kiện SHALL hiện là một dòng tóm tắt (tên c�
 #### Scenario: Tìm rồi thêm
 - **WHEN** người dùng mở thẻ `module`, gõ `pay` và nhấn Enter
 - **THEN** danh sách chỉ còn các giá trị chứa `pay`, và `pay` được thêm làm Custom Value
+

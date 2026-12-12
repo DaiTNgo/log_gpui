@@ -28,6 +28,7 @@ Hệ thống SHALL NOT có dialog New Log Space hay cách nào tạo một Log S
 #### Scenario: Không tạo Log Space rỗng
 - **WHEN** người dùng bấm **+** trên thanh tab
 - **THEN** Open Files mở ra; không có ô tên hay nút Create nào
+
 ### Requirement: Tên gợi ý, tự tăng số, sửa được
 Khi mở vào một Log Space mới, ô Name SHALL điền sẵn tên gợi ý: tên file nếu chỉ có một file; tên thư mục, glob hoặc Device nếu các file đến từ đó; nếu không thì tên file đầu tiên. Mỗi file được thêm, vào Log Space mới hay Log Space đã có, SHALL có một tên trong Log Space đó, điền sẵn bằng tên file. Tên gợi ý đã có SHALL được thêm số trước phần mở rộng (`app.log` → `app 2.log`, `payments` → `payments 2`), kèm một dòng nhỏ nói tên gốc đã có. Người dùng SHALL sửa được mọi tên trước khi bấm Open hay Follow. Tên rỗng, hoặc tên đã có (Log Space khác trong Project, file khác trong Log Space đó hay file khác trong cùng lần mở), SHALL tô đỏ và làm mờ nút Open/Follow. Tên SHALL chỉ là tên hiển thị trên sidebar và tab; đường dẫn thật SHALL nằm ở tooltip. Người dùng SHALL đổi được tên sau đó qua menu chuột phải.
 
@@ -50,6 +51,7 @@ Khi mở vào một Log Space mới, ô Name SHALL điền sẵn tên gợi ý: 
 #### Scenario: Sửa thành tên đã có
 - **WHEN** người dùng sửa tên một file thành "access.log" trong khi Log Space đã có `access.log`
 - **THEN** ô đó tô đỏ ghi "taken" và nút Follow mờ đi cho tới khi tên khác đi
+
 ### Requirement: Nhận file khi mở
 Thư mục được mở SHALL được mở rộng một cấp và chỉ lấy file text. File binary SHALL NOT được thêm và SHALL được báo trong Open Files kèm cảnh báo "Not a text file". Archive SHALL chỉ mở được thành Static Log Space; mở Archive khi đang chọn Live SHALL báo "Archives can only be opened as Static".
 
@@ -60,6 +62,7 @@ Thư mục được mở SHALL được mở rộng một cấp và chỉ lấy 
 #### Scenario: File binary
 - **WHEN** người dùng chọn `api.log` cùng `core.dump` có byte NUL
 - **THEN** Open Files báo `core.dump` "Not a text file" và chỉ mở `api.log`
+
 ### Requirement: Xóa Log Space
 Hệ thống SHALL xóa Log Space bằng "Remove Log Space" trong menu chuột phải của nó trên sidebar hoặc trong Command Palette, mà SHALL NOT hỏi xác nhận. Status bar SHALL hiện ngay "Removed the Log Space <tên> — the files stay where they are" kèm "Undo ⌘Z", và ⌘Z SHALL đưa Log Space về như trước, cùng các tab, File View và Bookmark của nó. Xóa Log Space SHALL đóng mọi tab và File View của nó. Xóa Log Space SHALL NOT đụng tới file trên đĩa hay trên server. Nút ✕ của tab SHALL NOT xóa Log Space.
 
@@ -100,6 +103,7 @@ Sidebar SHALL liệt kê Log Space thành một danh sách phẳng, không có t
 #### Scenario: Xem từng file của Log Space nhiều file
 - **WHEN** người dùng bấm chevron của "api-prod" rồi bấm `app.log` có tooltip `prod-2:/var/log/api/app.log`
 - **THEN** các file của "api-prod" hiện ngay một cấp bên dưới, và File View của `prod-2:/var/log/api/app.log` mở trong tab riêng
+
 ### Requirement: Tab theo view
 Hệ thống SHALL mở mỗi Log Space và mỗi File View trong một tab riêng. Mở một Log Space hoặc File View đã có tab SHALL kích hoạt tab đó thay vì mở tab mới. Đóng tab bằng ✕, ⌘W hoặc "Close Tab" SHALL chỉ đóng tab, và Log Space SHALL vẫn còn.
 
@@ -157,11 +161,11 @@ Hệ thống SHALL quy định loại file theo loại Log Space:
 
 #### Scenario: Menu của Static
 - **WHEN** người dùng chuột phải lên một Static Log Space
-- **THEN** menu có "Add files…" và không có "Add remote files…"
+- **THEN** menu có "Add files…" và không có "Follow other files…"
 
 #### Scenario: Menu của Live
 - **WHEN** người dùng chuột phải lên một Live Log Space
-- **THEN** menu có "Add files…", "Add remote files…" và "Add remote command…"
+- **THEN** menu có "Follow other files…" và không có "Add files…"
 
 #### Scenario: Open in full tạo Remote Copy trong Static
 - **WHEN** người dùng chọn "Open in full" trên Remote File `web1:/app/app.log` của một Live Log Space
@@ -201,25 +205,65 @@ Hệ thống SHALL mở session đã lưu với loại cũ: Imported Log Space S
 - **THEN** "Checkout" mở thành Live Log Space và `web1:/app/app.log` được đọc live như trước
 
 ### Requirement: Hành động theo loại file
-Thanh trên của tab log SHALL có, ở góc phải, nút Pause/Resume và Clear (chỉ khi thứ đang xem có file live) và một nút ⋯. Menu ⋯ và menu chuột phải trên sidebar của cùng Log Space hay file SHALL có cùng các mục, cùng thứ tự: Pause/Resume, Clear, Load more; Download, Open in new Log Space, Reveal in Finder, Copy path; Rename…, Remove. Dòng trên sidebar SHALL NOT có icon hành động. Mục nào không áp dụng cho loại file SHALL bị bỏ hẳn, SHALL NOT hiện mờ:
-- Remote File và file do Live Glob tìm thấy: Pause, Clear, Load more, Download (Open in full thành Remote Copy), Open in new Log Space, Copy path.
-- Remote Command: Pause, Clear, "Save output as .log…", Open in new Log Space, "Copy command"; không có Load more.
-- File local (Static, hoặc Live theo Requirement "Thao tác chỉ của Remote File" nên không có Clear và Load more): Open in new Log Space, Reveal in Finder, Copy path; file local Live có thêm Pause.
+Thanh trên của tab log SHALL có, ở góc phải, nút Pause/Resume và Clear (chỉ khi thứ đang xem có file live). Menu ⋯ của dock Log Spaces và menu chuột phải trên sidebar của cùng Log Space hay file SHALL có cùng các mục, cùng thứ tự, chia ba nhóm cách nhau bằng dấu ngăn:
+1. Nguồn: Add files…; Follow other files…, Reconnect, Open Device.
+2. File: Download, "Save output as .log…", "Download remote files…", Open in new Log Space, "Extract this file…", Reveal in Finder, Copy path hoặc "Copy command", "Log Format…".
+3. Rename…, Remove.
+
+Menu SHALL NOT có Pause/Resume, Clear hay Load more: các việc đó chỉ ở thanh trên, trong view và Command Palette. Dòng trên sidebar SHALL NOT có icon hành động. Mục nào không áp dụng SHALL bị bỏ hẳn, SHALL NOT hiện mờ; nhóm không còn mục nào SHALL NOT để lại dấu ngăn:
+- Remote File và file do Live Glob tìm thấy: Download (Open in full thành Remote Copy), Open in new Log Space, Copy path.
+- Remote Command: "Save output as .log…", Open in new Log Space, "Copy command".
+- File local: Open in new Log Space, Reveal in Finder, Copy path, "Log Format…".
 - Archive Entry: "Extract this file…", Open in new Log Space, "Reveal logs.zip in Finder", Copy path.
 - File đã mất (gone): chỉ Copy path, Rename và Remove from Log Space.
-- Log Space nhiều file: Pause và Clear tác động lên mọi file live của nó, "Download remote files…" khi có Remote File, Rename, "Remove Log Space…"; không có Open in new Log Space.
-Log Space một file SHALL có các mục của file đó, trừ Open in new Log Space. Clear SHALL chỉ bỏ dòng đã nhận khỏi view, SHALL NOT đụng tới file thật.
+- Dòng của một Static Log Space: "Add files…", Rename, "Remove Log Space…".
+- Dòng của một Live Log Space: "Follow other files…"; Reconnect chỉ khi có file của nó đang mất kết nối; Open Device chỉ khi nó đọc từ một Device còn trong danh sách Device; "Download remote files…" khi có từ hai file và có Remote File; Rename, "Remove Log Space…".
+- Log Space nhiều file SHALL NOT có Open in new Log Space trên dòng của Log Space.
+
+Log Space một file SHALL có các mục của dòng Log Space cùng các mục của file đó, trừ Open in new Log Space. Mọi mục SHALL tác động lên Log Space hay file của dòng được bấm, kể cả khi nó không phải tab đang mở. Clear SHALL chỉ bỏ dòng đã nhận khỏi view, SHALL NOT đụng tới file thật.
 
 #### Scenario: Remote File trong Log Space nhiều file
 - **WHEN** người dùng chuột phải lên `app 2.log` (prod-2) của "api-prod"
-- **THEN** menu có Pause, Clear, Load more, Download, Open in new Log Space, Copy path, Rename… và Remove from Log Space, giống hệt menu ⋯ khi `app 2.log` đang mở trong tab
+- **THEN** menu có Download, Open in new Log Space, Copy path, Rename… và Remove from Log Space, theo thứ tự đó, giống hệt menu ⋯ khi dòng `app 2.log` đang được chọn
+
+#### Scenario: Menu không lặp nút của thanh trên
+- **WHEN** người dùng chuột phải lên Live Log Space "api-prod" đang có Remote File
+- **THEN** menu không có Pause, Resume, Clear hay Load more, và thanh trên của tab "api-prod" vẫn có Pause và Clear
 
 #### Scenario: File local Static
-- **WHEN** người dùng mở `db.log.1.gz`
-- **THEN** thanh trên không có Pause hay Clear, và menu ⋯ chỉ có Reveal in Finder, Copy path, Rename… và Remove Log Space…
+- **WHEN** người dùng mở `db.log.1.gz` và mở menu ⋯
+- **THEN** thanh trên không có Pause hay Clear, và menu có Add files…, Reveal in Finder, Copy path, Log Format…, Rename… và Remove Log Space…, theo thứ tự đó
+
+#### Scenario: Add files vào Static Log Space
+- **WHEN** người dùng chuột phải lên Static Log Space "Checkout" và chọn "Add files…"
+- **THEN** Open Files mở với đích đã chọn sẵn là "Checkout", và file được chọn ở đó thêm vào "Checkout"
+
+#### Scenario: Dòng file không có Add files
+- **WHEN** người dùng chuột phải lên `a.log` trong Static Log Space "Checkout" có hai file
+- **THEN** menu không có "Add files…"
+
+#### Scenario: Reconnect khi mất kết nối
+- **WHEN** kết nối tới `prod-2` bị mất, và người dùng chuột phải lên "api-prod" rồi chọn Reconnect
+- **THEN** mọi file đang mất kết nối của "api-prod" thử kết nối lại ngay, không chờ hết thời gian đếm ngược
+
+#### Scenario: Không có Reconnect khi đang kết nối
+- **WHEN** mọi file của "api-prod" đang nhận dòng bình thường, và người dùng chuột phải lên "api-prod"
+- **THEN** menu không có Reconnect
+
+#### Scenario: Reconnect trên Log Space không mở
+- **WHEN** tab đang mở là "Checkout", "api-prod" đang mất kết nối, và người dùng chuột phải lên "api-prod" rồi chọn Reconnect
+- **THEN** "api-prod" thử kết nối lại, và "Checkout" không đổi
+
+#### Scenario: Open Device
+- **WHEN** người dùng chuột phải lên "api-prod" (đọc từ `prod-2`) và chọn Open Device
+- **THEN** tab của Device `prod-2` mở ra
+
+#### Scenario: Live Log Space local không có Open Device
+- **WHEN** người dùng chuột phải lên một Live Log Space chỉ chứa `api.log` và `worker.log` trên máy này
+- **THEN** menu không có Open Device và không có Reconnect
 
 #### Scenario: Clear không đụng file
-- **WHEN** người dùng bấm Clear khi đang xem `app 2.log`
+- **WHEN** người dùng bấm Clear ở thanh trên khi đang xem `app 2.log`
 - **THEN** các dòng đã nhận biến khỏi view, và file `/var/log/api/app.log` trên prod-2 không đổi
 
 ### Requirement: Màn mở đầu khi chưa có gì
@@ -237,3 +281,4 @@ Trang SHALL NOT có Recent, mẹo hay tour. Dock Log Spaces SHALL ghi "No Log Sp
 #### Scenario: Thả file vào trang mở đầu
 - **WHEN** người dùng thả `api.log` vào trang mở đầu
 - **THEN** Log Space "api.log" được tạo, hiện trong dock Log Spaces, và mở trong tab đầu tiên thay cho trang mở đầu
+

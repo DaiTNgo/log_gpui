@@ -2,9 +2,7 @@
 
 ## Purpose
 Parsed View hiện đúng text lưu trong file, mỗi dòng một hàng.
-
 ## Requirements
-
 ### Requirement: Ô hiện đúng text lưu trong file
 Mọi ô của Parsed View lấy từ dòng log SHALL hiện đúng các ký tự của dòng đó như lưu trong file. Hệ thống SHALL NOT viết lại text hiển thị: không chuẩn hóa level, không định dạng lại timestamp, không giải mã escape. Gutter, Source Column và dấu `_` của Continuation Line không thuộc quy định này. Hệ thống SHALL NOT tự điền giá trị không có trong dòng, ví dụ module mặc định hay level đoán từ chữ trong dòng.
 
@@ -94,27 +92,20 @@ Số dòng của Filter Value SHALL NOT đếm Continuation Line. Level Marker S
 - **WHEN** dòng 10 là `ERROR` kèm stack trace dòng 11–15
 - **THEN** chỉ Gutter của dòng 10 có Level Marker lỗi
 
-### Requirement: Chọn text qua nhiều ô và nhiều hàng
-Hệ thống SHALL cho kéo chuột để chọn text trong Parsed View, qua nhiều ô và nhiều hàng. Hàng đầu được chọn từ điểm bắt đầu tới cuối dòng, các hàng giữa được chọn cả dòng, hàng cuối từ đầu dòng tới điểm thả. Kéo ra mép SHALL làm canvas tự cuộn. Bấm mà không kéo SHALL chọn hàng như hiện nay.
-
-#### Scenario: Kéo qua ba hàng
-- **WHEN** người dùng kéo từ giữa ô MESSAGE của hàng 3 tới giữa ô LEVEL của hàng 5
-- **THEN** phần cuối hàng 3, cả hàng 4, và phần đầu hàng 5 tới giữa ô LEVEL được tô vùng chọn
-
-#### Scenario: Tự cuộn
-- **WHEN** người dùng kéo chọn xuống quá mép dưới canvas
-- **THEN** canvas cuộn xuống và vùng chọn mở rộng theo
-
 ### Requirement: Chép vùng chọn ra text gốc
-Hệ thống SHALL chép vào clipboard đúng text lưu trong file của vùng chọn khi người dùng bấm ⌘C, mỗi hàng một dòng. Hàng bị Filter ẩn SHALL NOT được chép.
+Khi người dùng bấm ⌘C, hệ thống SHALL chép vào clipboard đúng text lưu trong file: text đã chọn khi có vùng chọn text; nếu không, text lưu của các dòng trong Line Selection, mỗi dòng một dòng, kèm Continuation Line của chúng. Dòng không thuộc Line Selection SHALL NOT được chép, kể cả khi nằm giữa hai dòng được chọn.
 
 #### Scenario: Chép nhiều hàng
-- **WHEN** người dùng chọn trọn hàng 4 và hàng 5 rồi bấm ⌘C
+- **WHEN** người dùng chọn hàng 4 và hàng 5 ở Gutter rồi bấm ⌘C
 - **THEN** clipboard chứa đúng hai dòng 4 và 5 như trong file
 
-#### Scenario: Hàng bị ẩn
-- **WHEN** vùng chọn đi từ hàng 3 tới hàng 7 và hàng 5 bị Filter ẩn
-- **THEN** clipboard không chứa dòng 5
+#### Scenario: Dòng ở giữa không được chọn
+- **WHEN** người dùng ⌘-click hàng 3 và hàng 7 ở Gutter rồi bấm ⌘C
+- **THEN** clipboard chứa dòng 3 và dòng 7, không chứa dòng 4 tới 6
+
+#### Scenario: Vùng chọn text thắng Line Selection
+- **WHEN** hàng 4 và 5 đang chọn ở Gutter, người dùng bôi `timeout` trong ô MESSAGE của hàng 9 rồi bấm ⌘C
+- **THEN** clipboard chứa `timeout`
 
 ### Requirement: Filter Value của LEVEL hiện nguyên văn
 Hệ thống SHALL liệt kê Filter Value của cột LEVEL theo text nguyên văn, chỉ gộp các giá trị khác nhau về hoa thường.
@@ -122,3 +113,23 @@ Hệ thống SHALL liệt kê Filter Value của cột LEVEL theo text nguyên v
 #### Scenario: Hai cách viết
 - **WHEN** file có các dòng level `E`, `ERROR` và `error`
 - **THEN** Filter cột LEVEL có hai checkbox: `E` và `ERROR` (gộp với `error`)
+
+### Requirement: Chọn text trong một ô
+Hệ thống SHALL cho kéo chuột để chọn text trong một ô của một hàng, ở Parsed View và Bottom View, với mọi cột: TIMESTAMP, SOURCE, Log Name, LEVEL, MODULE, cột từ Log Format, Detected Field và MESSAGE. Vùng chọn text SHALL NOT đi ra ngoài ô nơi nó bắt đầu, sang ô khác hay hàng khác. Ô của Continuation Line chỉ hiện `_` SHALL NOT chọn được. Bấm mà không kéo SHALL đặt hàng đó làm dòng hiện tại và SHALL NOT tạo vùng chọn text. Chọn nhiều dòng SHALL chỉ làm được bằng Line Selection ở Gutter.
+
+#### Scenario: Chọn trong ô TIMESTAMP
+- **WHEN** người dùng kéo qua toàn bộ text của ô TIMESTAMP ở hàng 7
+- **THEN** text của ô đó được tô vùng chọn, và ⌘C chép đúng timestamp như trong file
+
+#### Scenario: Kéo ra khỏi ô
+- **WHEN** người dùng bắt đầu kéo ở giữa ô MESSAGE của hàng 3 và thả ở hàng 5
+- **THEN** vùng chọn dừng ở cuối ô MESSAGE của hàng 3, và hàng 4, hàng 5 không có gì được chọn
+
+#### Scenario: Bấm không kéo
+- **WHEN** người dùng bấm một lần vào ô LEVEL của hàng 9
+- **THEN** hàng 9 là dòng hiện tại và không có vùng chọn text
+
+#### Scenario: Ô của Continuation Line
+- **WHEN** người dùng kéo trên ô LEVEL của một Continuation Line đang hiện `_`
+- **THEN** không có vùng chọn text nào được tạo
+
