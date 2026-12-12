@@ -244,6 +244,22 @@ pub(crate) fn icon_btn(path: &'static str, label: &'static str, id: &'static str
         .child(icon(path, 14.0).text_color(move || rgb(if on_fg() { pal::ACCENT } else { pal::MUTED })))
 }
 
+/// A `size`-point square checkbox: ticked, it is filled with `color` and
+/// shows `mark` (an icon path) in the ground color; unticked, an empty box.
+pub(crate) fn checkbox(ticked: bool, size: f32, color: u32, mark: &'static str) -> View {
+    view()
+        .w(px(size))
+        .h(px(size))
+        .flex_none()
+        .rounded(px(3.0))
+        .border_1()
+        .border_color(rgb(if ticked { color } else { pal::CONTROL_EDGE }))
+        .bg(rgb(if ticked { color } else { pal::BG }))
+        .items_center()
+        .justify_center()
+        .child(icon(mark, size - 4.0).text_color(rgb(pal::BG)).opacity(if ticked { 1.0 } else { 0.0 }))
+}
+
 /// A switch of the Columns panel.
 pub(crate) fn switch(on: bool) -> View {
     view()

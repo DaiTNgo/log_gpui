@@ -552,19 +552,7 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
                 });
             }
         })
-        .child(
-            view()
-                .w(px(14.0))
-                .h(px(14.0))
-                .rounded(px(3.0))
-                .border_1()
-                .border_color(rgb(if on { pal::ACCENT } else { pal::CONTROL_EDGE }))
-                .bg(rgb(if on { pal::ACCENT } else { pal::BG }))
-                .opacity(if e.is_dir { 0.0 } else { 1.0 })
-                .items_center()
-                .justify_center()
-                .child(icon(ic::CHECK, 10.0).text_color(rgb(pal::BG)).opacity(if on { 1.0 } else { 0.0 })),
-        )
+        .child(checkbox(on, 14.0, pal::ACCENT, ic::CHECK).opacity(if e.is_dir { 0.0 } else { 1.0 }))
         .child(icon(if e.is_dir { ic::FOLDER } else { ic::FILE }, 14.0).text_color(rgb(if e.is_dir { pal::MUTED } else { pal::FG2 })))
         .child(
             view()

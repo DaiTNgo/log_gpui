@@ -154,17 +154,7 @@ pub fn everywhere_of_pieces(pieces: &[(usize, Range<usize>, String)]) -> Option<
     line.get(range.clone()).map(str::to_string).filter(|t| crate::text_highlight::can_highlight(t))
 }
 
-/// The text cut in the middle when it is long.
-pub fn short_text(text: &str, max_chars: usize) -> String {
-    let n = text.chars().count();
-    if n <= max_chars {
-        return text.to_string();
-    }
-    let keep = max_chars.saturating_sub(1);
-    let head: String = text.chars().take(keep.div_ceil(2)).collect();
-    let tail: String = text.chars().skip(n - keep / 2).collect();
-    format!("{head}…{tail}")
-}
+pub use crate::unicode_text::short_text;
 
 /// The condition the filter items name: `level = error`, `message contains “time”`.
 pub fn condition_label(cell: &CellValue, custom: bool) -> String {

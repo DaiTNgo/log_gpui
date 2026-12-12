@@ -14,6 +14,7 @@ pub mod focus;
 pub mod fs_util;
 pub mod glob;
 pub mod go_to;
+pub mod hash;
 pub mod highlight;
 pub mod index;
 pub mod keymap;

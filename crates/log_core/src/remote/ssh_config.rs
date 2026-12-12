@@ -309,13 +309,7 @@ fn resolve_host(items: &[Item], env: &Env, alias: &str) -> ConfigHost {
 
 /// `~` and `~/…` as the home folder.
 fn tilde(path: &str, env: &Env) -> String {
-    if path == "~" {
-        env.home.clone()
-    } else if let Some(rest) = path.strip_prefix("~/") {
-        join_like(&env.home, rest)
-    } else {
-        path.to_string()
-    }
+    crate::local_path::expand_tilde(path, &env.home)
 }
 
 /// `%h` (the host: `HostName`, or the alias while expanding `HostName`

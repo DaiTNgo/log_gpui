@@ -59,17 +59,13 @@ pub fn content_key(options: &IndexOptions) -> String {
         None => "auto".to_string(),
     };
     let text = format!("v{INDEX_CACHE_VERSION}|{}|{format}|{:?}", env!("CARGO_PKG_VERSION"), options.config);
-    format!("{:016x}", fnv64(text.as_bytes()))
-}
-
-fn fnv64(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf29ce484222325, |hash, &b| (hash ^ u64::from(b)).wrapping_mul(0x100000001b3))
+    format!("{:016x}", crate::hash::fnv1a(text.as_bytes()))
 }
 
 /// Where the cache of the file at `path` is.
 pub fn dir_for(root: &Path, path: &str) -> PathBuf {
     let absolute = std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path));
-    root.join(format!("{:016x}", fnv64(absolute.to_string_lossy().as_bytes())))
+    root.join(format!("{:016x}", crate::hash::fnv1a(absolute.to_string_lossy().as_bytes())))
 }
 
 // ── index.bin ──────────────────────────────────────────────────────────────

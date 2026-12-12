@@ -127,12 +127,7 @@ pub fn rgb_override(key: &str) -> Option<u32> {
 /// already case-folded (see `Matcher::phrase_keys`).
 /// FNV-1a over the UTF-8 bytes: fixed forever, never `std`'s hasher.
 pub fn hue_for_key(key: &str) -> f32 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in key.bytes() {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    (h % 3600) as f32 / 10.0
+    (crate::hash::fnv1a(key.as_bytes()) % 3600) as f32 / 10.0
 }
 
 /// Shortest distance between two hues around the color wheel, in degrees.
