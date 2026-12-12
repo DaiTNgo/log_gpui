@@ -160,6 +160,21 @@ fn names_panel(w: Ws) -> View {
     view().flex_none().border_t(px(1.0)).border_color(rgb(pal::LINE_SOFT)).test_id("pk-names").child(body)
 }
 
+/// `user@host[:port][:/path]` whose host is not a Device: Quick Connect.
+pub fn is_quick(w: Ws, q: &str) -> bool {
+    let q = q.trim();
+    let Some((user, rest)) = q.split_once('@') else { return false };
+    if user.is_empty() || user.contains([' ', '/', ':']) || rest.is_empty() {
+        return false;
+    }
+    let host = rest.split(':').next().unwrap_or(rest);
+    !host.is_empty() && w.dev.get(host).is_none() && w.dev.get(q.split(':').next().unwrap_or(q)).is_none()
+}
+
+fn is_archive_name(name: &str) -> bool {
+    [".gz", ".zip", ".tar", ".tgz", ".zst", ".xz", ".bz2"].iter().any(|x| name.ends_with(x))
+}
+
 pub fn picker_overlay(w: Ws) -> impl IntoElement {
     let Ws { spaces, pk_open, pk_q, pk_ticked, pk_into, pk_into_menu, pk_field, recent, .. } = w;
     let open_space = move |p: Vec<PathBuf>, into: Option<u64>| w.open_space(p, into);
@@ -225,10 +240,28 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
                         );
                     }
                 }
+                // Devices: a press types `name:` to browse it; Quick Connect for a host that is not one.
+                let devs = w.dev.list.get();
+                v = v.child(head("Devices".into()));
+                for d in devs {
+                    let typed = format!("{}:", d.name);
+                    v = v.child(row(ic::DEVICES, pal::HINT, d.name.clone(), d.full(), "Follow".into()).test_id(&format!("pk-dev-{}", d.name)).on_press(move || pk_q.set(typed.clone())));
+                }
+                v = v.child(row(ic::PLUS, pal::HINT, "Quick Connect…".into(), "type user@host:/path above".into(), "⌘⇧O".into()).test_id("pk-quick").on_press(move || pk_field.focus()));
                 v = v.child(head("This Mac".into()));
                 v = v.child(row(ic::FOLDER, pal::HINT, "~/".into(), "your home folder: tick files in it, or type a path above".into(), String::new()).test_id("pk-home").on_press(move || pk_q.set("~/".into())));
                 v = v.child(row(ic::MAC, pal::HINT, "Browse this Mac…".into(), "the system's open dialog".into(), String::new()).test_id("pk-browse").on_press(browse_mac));
                 return v;
+            }
+            // user@host that is no Device yet: Quick Connect makes it and opens it.
+            if is_quick(w, &q) {
+                let typed = q.trim().to_string();
+                return v.child(head("Quick Connect".into())).child(
+                    row(ic::DEVICES, pal::HINT, typed.clone(), "a new Device, opened at once".into(), "Connect ⏎".into()).test_id("pk-quick-go").on_press(move || {
+                        w.close_picker();
+                        crate::devices::quick_connect(w, &typed);
+                    }),
+                );
             }
             // A Device: its folders over SFTP, Follow as the verb (`live::picker`).
             if !pk_local() {
@@ -278,6 +311,8 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
                                     .child(checkbox(on))
                                     .child(icon(ic::FILE, 14.0).text_color(rgb(pal::HINT)))
                                     .child(mono(e.name.clone()).flex_1().truncate().text_size(px(12.5)).text_color(rgb(pal::FG)))
+                                    // An Archive opens as the files inside it.
+                                    .child(ui(if is_archive_name(&e.name) { "archive · opens its files" } else { "" }).text_size(px(11.0)).text_color(rgb(pal::FAINT)))
                                     .child(mono(picker::fmt_size(e.size)).text_size(px(11.0)).text_color(rgb(pal::FAINT))),
                             );
                         }
@@ -391,7 +426,15 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
                                 pk_q.set(s.to_string());
                                 pk_into_menu.set(false);
                             })
-                            .on_submit(move |_: &str| pk_go())
+                            .on_submit(move |q: &str| {
+                                if is_quick(w, q) {
+                                    let typed = q.trim().to_string();
+                                    w.close_picker();
+                                    crate::devices::quick_connect(w, &typed);
+                                } else {
+                                    pk_go()
+                                }
+                            })
                             .element_ref(&pk_field)
                             .test_id("pk-input"),
                     )
