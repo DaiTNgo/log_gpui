@@ -103,7 +103,7 @@ fn devices_dock_and_device_tab() {
     let all = texts(&app);
     let pos = |n: &str| all.iter().position(|t| t == n).unwrap_or_else(|| panic!("{n} missing: {all:?}"));
     assert!(pos("board-01") < pos("pixel-7") && pos("pixel-7") < pos("prod-2") && pos("prod-2") < pos("stg-db"), "sorted by name: {all:?}");
-    assert!(has(&app, "115200") && has(&app, "USB") && has(&app, "idle"), "short labels: {all:?}");
+    assert!(has(&app, "tty.usbserial-1410") && has(&app, "USB · R58N123ABC") && has(&app, "10.20.4.12"), "short addresses: {all:?}");
 
     app.type_text("id:dev-filter", "lab adb").unwrap();
     settle(&mut app, 150);
@@ -119,14 +119,21 @@ fn devices_dock_and_device_tab() {
     app.clear("id:dev-filter").unwrap();
     settle(&mut app, 150);
 
-    // ---- A click opens the Device's tab and connects; its status bar replaces the Log Space's.
+    // ---- A click opens the Device's tab on its Settings: nothing connects.
     assert!(shows(&app, "id:statusbar"));
     app.press("id:dev-prod-2").unwrap();
-    until(&mut app, "connected", |a| has(a, "Connected · 38 ms"));
+    settle(&mut app, 300);
+    assert!(shows(&app, "id:dev-settings") && has(&app, "Not connected"), "{:?}", texts(&app));
     assert!(shows(&app, "id:statusbar-device") && !shows(&app, "id:statusbar"), "per-tab status bar");
     assert!(has(&app, "deploy@10.20.4.12"), "address: {:?}", texts(&app));
-    assert!(has(&app, "Disconnect"));
-    assert!(has(&app, "38 ms"), "the dock row says the latency: {:?}", texts(&app));
+    settle(&mut app, 600);
+
+    // ---- A double click connects; there is no Disconnect (closing the tab is).
+    app.press("id:dev-prod-2").unwrap();
+    app.press("id:dev-prod-2").unwrap();
+    until(&mut app, "connected", |a| has(a, "Connected · 38 ms"));
+    assert!(!shows(&app, "id:dev-settings"), "the Shell, not Settings");
+    assert!(!has(&app, "Disconnect") && !shows(&app, "id:dev-conn-btn"), "{:?}", texts(&app));
 
     // Files lists the Default Logs' folder.
     until(&mut app, "files listed", |a| has(a, "app.log") && has(a, "worker.log") && has(a, "rotated"));
@@ -213,12 +220,32 @@ fn devices_dock_and_device_tab() {
     app.press("id:dev-retry").unwrap();
     until(&mut app, "back", |a| has(a, "Connected · 38 ms") && !shows(a, "id:dev-lost"));
 
-    // ---- Disconnect.
-    app.press("id:dev-conn-btn").unwrap();
-    until(&mut app, "off", |a| has(a, "Not connected"));
-    assert!(!shows(&app, "id:device-dock"), "no Files while not connected");
+    // ---- Closing the tab disconnects; the Live Log Space reading prod-2 keeps the connection.
+    let following = fake.following();
+    assert!(following >= 2, "the Live Log Space follows: {following}");
+    app.press("id:close-tab-page-device-prod-2").unwrap();
+    settle(&mut app, 400);
+    assert!(!shows(&app, "id:tab-page-device-prod-2") && !shows(&app, "id:statusbar-device"));
+    assert_eq!(fake.following(), following, "the Live Log Space still reads");
+    assert!(fake.disconnected.lock().unwrap().is_empty(), "the Live Log Space still uses the connection");
+    assert!(shows(&app, "id:dev-dot-prod-2"));
+
+    // Opened again, it starts afresh on its Settings, not connected.
+    app.press("id:dev-prod-2").unwrap();
+    settle(&mut app, 300);
+    assert!(shows(&app, "id:dev-settings") && has(&app, "Not connected"), "{:?}", texts(&app));
+    settle(&mut app, 600);
+    app.press("id:close-tab-page-device-prod-2").unwrap();
+    settle(&mut app, 200);
+
+    // Closing the Live Log Space, the last thing reading prod-2, ends the connection.
+    let live_tab = (1..10).map(|i| format!("id:close-tab-{i}")).find(|t| shows(&app, t)).expect("the Live Log Space's tab");
+    app.press(&live_tab).unwrap();
+    until(&mut app, "prod-2 disconnected", |_| fake.disconnected.lock().unwrap().iter().any(|d| d == "prod-2"));
+    assert_eq!(fake.following(), 0, "nothing reads prod-2");
 
     // ---- A Device that asks a code while signing in.
+    app.press("id:dev-stg-db").unwrap();
     app.press("id:dev-stg-db").unwrap();
     until(&mut app, "asks", |a| shows(a, "id:dev-ask"));
     assert!(has(&app, "Verification code (asked by stg-db)"), "{:?}", texts(&app));
@@ -226,12 +253,15 @@ fn devices_dock_and_device_tab() {
     app.press("id:dev-answer-go").unwrap();
     until(&mut app, "stg-db connected", |a| has(a, "Connected · 38 ms"));
 
-    // ---- ADB: listed and set up, its tab is a stub; the gear opens and closes Device Settings.
+    // Closing its tab ends its connection: nothing else reads stg-db.
+    app.press("id:close-tab-page-device-stg-db").unwrap();
+    until(&mut app, "stg-db disconnected", |_| fake.disconnected.lock().unwrap().iter().any(|d| d == "stg-db"));
+    assert!(!shows(&app, "id:tab-page-device-stg-db"));
+
+    // ---- ADB: listed and set up; a click opens its Settings, the gear its tab (a stub).
     app.press("id:dev-pixel-7").unwrap();
     settle(&mut app, 200);
-    assert!(shows(&app, "id:dev-unsupported") && has(&app, "ADB · not built yet"), "{:?}", texts(&app));
-    app.press("id:dev-gear").unwrap();
-    settle(&mut app, 200);
+    assert!(has(&app, "ADB · not built yet"), "{:?}", texts(&app));
     assert!(shows(&app, "id:dev-settings") && has(&app, "Connect with") && has(&app, "Tags") && has(&app, "Default Logs"), "{:?}", texts(&app));
     assert!(!has(&app, "Device Group"));
     app.type_text("id:set-tag-new", "usb").unwrap();

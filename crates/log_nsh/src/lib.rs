@@ -54,6 +54,7 @@ pub mod prefs;
 pub mod space;
 
 mod actions;
+mod archives;
 mod filter_hl;
 mod bookmarks;
 mod bottom;
@@ -66,6 +67,7 @@ mod kit;
 mod left_dock;
 mod live;
 mod marks;
+mod more_cmds;
 mod log_format_ui;
 mod page;
 mod palette_ui;
@@ -117,7 +119,7 @@ fn native(registry: &mut Registry) {
 pub fn App() -> impl IntoElement {
     let w = Ws::new();
     settings::apply_at_start(w);
-    let look = computed(move || w.set.prefs.with(|p| (p.row_h().to_bits(), p.switch("syntaxColor"))));
+    let look = computed(move || w.set.prefs.with(|p| (p.row_h().to_bits(), p.switch("syntaxColor"), p.switch("valueColors"))));
 
     search::install(w);
     live::install(w);
@@ -131,6 +133,7 @@ pub fn App() -> impl IntoElement {
         }
     });
     marks::keys(w);
+    more_cmds::install(w);
     focus_pane::install(w);
     terminal::install(w);
     commands::install(w);
@@ -161,9 +164,9 @@ pub fn App() -> impl IntoElement {
                                 view()
                                     .flex_1()
                                     .min_w(px(0.0))
-                                    .child(dynamic(move || grid::column_header(w.cols.get(), w.merged())))
+                                    .child(dynamic(move || grid::column_header(w.cols.get(), w.merged(), &w.det_cols.get())))
                                     .child(view().flex_1().min_h(px(0.0)).test_id("gridbox").child(dynamic(move || {
-                                        // Density and Syntax Color draw the rows anew.
+                                        // Density, Syntax Color and Value Colors draw the rows anew.
                                         look.get();
                                         grid::grid(w)
                                     }))),

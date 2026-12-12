@@ -436,6 +436,17 @@ fn files_panel(w: Ws, name: String) -> View {
             .test_id("dev-done")
             .child(dot(super::dock::col::ON, 7.0).mt(px(4.0)))
             .child(text(rt.done).flex_1().font_family(SANS).text_size(px(12.0)).text_color(rgb(super::dock::col::ON_TEXT)))
+            .child(match w.spaces.with(|v| v.iter().find(|s| s.id >= rt.done_from).cloned()) {
+                Some(sp) => view()
+                    .px(px(8.0))
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(0xD3ECDD)))
+                    .test_id("dev-done-open")
+                    .on_press(move || w.activate(Some(sp.clone())))
+                    .child(ui("Open Log Space").text_size(px(12.0)).font_weight(FontWeight(600)).text_color(rgb(super::dock::col::ON_TEXT))),
+                None => view(),
+            })
     });
 
     // Only once something is ticked (or a glob matches): what will be read, Open a copy, Follow.
@@ -699,8 +710,29 @@ fn transfers_panel(w: Ws, name: String) -> View {
                 (Some(e), _) => format!("Failed: {e}"),
                 (None, true) => (if t.up { "Uploaded" } else { "Saved" }).to_string(),
                 (None, false) if t.done == 0 => "Waiting".to_string(),
-                (None, false) => format!("{pct}% · {}", fmt_size(t.done)),
+                (None, false) => match t.speed(super::now_ms()) {
+                    Some(b) => format!("{pct}% · {} · {}/s", fmt_size(t.done), fmt_size(b)),
+                    None => format!("{pct}% · {}", fmt_size(t.done)),
+                },
             };
+            // A finished download: Show in Finder.
+            let reveal = t.saved.clone().map(|p| {
+                view()
+                    .px(px(6.0))
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(pal::HOVER)))
+                    .test_id(&format!("dev-x-reveal-{}", t.id))
+                    .on_press(move || {
+                        let p = p.clone();
+                        w.root.run(|| spawn(async move {
+                            if let Err(e) = nsh_core::element::reveal_path(p).await {
+                                w.say(format!("Could not show it: {e}"));
+                            }
+                        }));
+                    })
+                    .child(ui("Show in Finder").text_size(px(11.0)).text_color(rgb(pal::ACCENT)))
+            });
             let bar = if t.error.is_some() { pal::ERROR } else if t.finished { super::dock::col::ON } else { pal::ACCENT };
             v = v.child(
                 view()
@@ -724,7 +756,8 @@ fn transfers_panel(w: Ws, name: String) -> View {
                             .items_center()
                             .gap(px(8.0))
                             .child(view().flex_1().h(px(4.0)).rounded(px(2.0)).bg(rgb(pal::LINE)).child(view().h(px(4.0)).rounded(px(2.0)).w(percentage(pct as f32 / 100.0)).bg(rgb(bar))))
-                            .child(ui(state).text_size(px(11.0)).text_color(rgb(if t.error.is_some() { pal::ERROR } else { pal::HINT }))),
+                            .child(ui(state).text_size(px(11.0)).text_color(rgb(if t.error.is_some() { pal::ERROR } else { pal::HINT })))
+                            .child(reveal.unwrap_or_else(view)),
                     ),
             );
         }

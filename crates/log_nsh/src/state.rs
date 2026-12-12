@@ -180,6 +180,8 @@ pub struct Ws {
     pub toast_seq: Signal<u64>,
     pub regex: Signal<bool>,
     pub cols: Signal<Cols>,
+    /// Detected columns switched on in Columns (off by default), by key.
+    pub det_cols: Signal<Vec<String>>,
     pub query: Signal<String>,
     pub time_from: Signal<String>,
     pub time_to: Signal<String>,
@@ -252,6 +254,7 @@ impl Ws {
             toast_seq: signal(0),
             regex: signal(false),
             cols: signal(Cols { source: true, level: true, module: true, message: true }),
+            det_cols: signal(Vec::new()),
             query: signal(String::new()),
             time_from: signal(String::new()),
             time_to: signal(String::new()),
@@ -415,7 +418,12 @@ impl Ws {
         root.run(|| spawn(async move {
             let label = space_label.clone();
             let opened = all.clone();
-            match blocking(move || Space::open_named(label, &opened, &names, RULER_BUCKETS, CONTENTS_LABELS)).await {
+            // An Archive opens as the files inside it.
+            let open = move || {
+                let (opened, names) = crate::archives::expand(&opened, &names).map_err(std::io::Error::other)?;
+                Space::open_named(label, &opened, &names, RULER_BUCKETS, CONTENTS_LABELS)
+            };
+            match blocking(open).await {
                 Ok(Ok(sp)) => {
                     let id = match id {
                         Some(id) => id,
@@ -559,7 +567,8 @@ impl Ws {
         self.page.set(Some(p));
     }
 
-    /// Closes the tab of `p`; if it showed, the Log Space shows again.
+    /// Closes the tab of `p`; if it showed, the Log Space shows again. A
+    /// Device's tab disconnects it.
     pub fn close_page(self, p: &Page) {
         // A Log Format with changes not saved asks first.
         if crate::log_format_ui::ask_before_close(self, p) {
@@ -570,6 +579,10 @@ impl Ws {
         self.pages.set(v);
         if self.page.with(|s| s.as_ref() == Some(p)) {
             self.page.set(None);
+        }
+        // Closing a Device's tab is how it disconnects.
+        if let Page::Device(n) = p {
+            crate::devices::tab_closed(self, n);
         }
     }
 

@@ -568,8 +568,10 @@ pub fn export_lines(w: Ws) {
 pub(crate) fn more_menu(w: Ws, at: Point<Points>) {
     let items = vec![
         MenuItem::new("Export lines…").on_select(move || export_lines(w)),
-        // A second tab of one Log Space, with this Search as its Filter, is not there yet.
-        MenuItem::new("Open in new tab").disabled(true),
+        MenuItem::new("Open in new tab").on_select(move || {
+            let rows = w.fp.shown.get_untracked();
+            w.open_lines_in_tab(&rows, "focus")
+        }),
     ];
     let _ = popup_menu_at(items, at);
 }
@@ -801,14 +803,15 @@ fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, cont: bool, raw: &str, cols: C
         .hover(|s| s.bg(rgb(pal::ROW_HOVER)))
         .child(gutter(w, at, n, if cont { None } else { r.marker }, current, kept, row_h))
         .child(cell(COL_TIME).border_r(px(1.0)).border_color(rgb(pal::LINE)).child(under(&r.time, pal::MUTED, "time")));
+    let vc = w.set.prefs.with_untracked(|p| p.switch("valueColors"));
     if merged && cols.source {
-        v = v.child(cell(COL_SOURCE).child(under(&r.source, 0x7A3EB1, "source")));
+        v = v.child(cell(COL_SOURCE).child(under(&r.source, if vc { crate::grid::value_color(&r.source) } else { 0x7A3EB1 }, "source")));
     }
     if cols.level {
         v = v.child(cell(COL_LEVEL).child(under(&r.level, r.level_color, "level")));
     }
     if cols.module {
-        v = v.child(cell(COL_MODULE).child(under(&r.tag, 0x1D4FB0, "module")));
+        v = v.child(cell(COL_MODULE).child(under(&r.tag, if vc { crate::grid::value_color(&r.tag) } else { 0x1D4FB0 }, "module")));
     }
     if cols.message {
         // A stack trace line shows its whole text.
@@ -963,7 +966,7 @@ pub(crate) fn focus_tab(w: Ws) -> View {
         .relative()
         .child(crate::bookmarks::target_strip(w, "fp-target-strip"))
         .child(find_bar)
-        .child(dynamic(move || crate::grid::column_header(cols.get(), w.merged()).test_id("fp-columns")))
+        .child(dynamic(move || crate::grid::column_header(cols.get(), w.merged(), &[]).test_id("fp-columns")))
         .child(view().flex_1().min_h(px(0.0)).child(list))
         .child(when(move || fp.listed.with(|l| l.notice.is_some()), move || {
             view().absolute().top(px(70.0)).left(px(0.0)).right(px(0.0)).items_center().child(

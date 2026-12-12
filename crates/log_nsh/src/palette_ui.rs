@@ -133,7 +133,6 @@ impl Palette {
     }
 
     /// Adds `c` to the registry (its shortcut is bound at once); one with the same id is replaced.
-    #[allow(dead_code)] // For the features that bring their own commands.
     pub fn add(self, c: Command) {
         self.commands.update(|v| match v.iter().position(|x| x.id == c.id) {
             Some(i) => v[i] = c,
@@ -200,6 +199,13 @@ fn show_panel(w: Ws, p: Panel) {
 
 /// Selects the next (or previous) Error or Fatal line after the selected one.
 fn jump_error(w: Ws, forward: bool) {
+    jump_marked(w, ERROR_MARK, forward)
+}
+
+/// Selects the next (or previous) line with the marker `mark` (Error, or
+/// Warn) after the selected one: the status bar's counts, and Next Error.
+pub fn jump_marked(w: Ws, mark: u32, forward: bool) {
+    let word = if mark == ERROR_MARK { "error" } else { "warning" };
     let Some(sp) = w.file.get() else { return };
     let from = w.selected.get();
     let say = move |t: String| w.say(t);
@@ -208,12 +214,12 @@ fn jump_error(w: Ws, forward: bool) {
         let f = sp.space.clone();
         let found = blocking(move || {
             const CHUNK: usize = 4096;
-            let is_error = |n: usize| f.parsed(n, 1).first().is_some_and(|r| r.marker == Some(ERROR_MARK));
+            let is_error = |n: usize| f.parsed(n, 1).first().is_some_and(|r| r.marker == Some(mark));
             if forward {
                 let mut at = from.map_or(0, |n| n + 1);
                 while at < f.len() {
                     let rows = f.parsed(at, CHUNK);
-                    if let Some(i) = rows.iter().position(|r| r.marker == Some(ERROR_MARK)) {
+                    if let Some(i) = rows.iter().position(|r| r.marker == Some(mark)) {
                         return Some(at + i);
                     }
                     at += rows.len().max(1);
@@ -226,7 +232,7 @@ fn jump_error(w: Ws, forward: bool) {
         .await;
         match found {
             Ok(Some(n)) => show_line(n),
-            _ => say(format!("No error {} this line", if forward { "after" } else { "before" })),
+            _ => say(format!("No {word} {} this line", if forward { "after" } else { "before" })),
         }
     }));
 }

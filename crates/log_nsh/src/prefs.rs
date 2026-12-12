@@ -87,17 +87,17 @@ pub const DENSITY_OPTS: &[(&str, &str)] = &[("compact", "Compact"), ("comfortabl
 
 /// Every setting, page by page.
 pub const DEFS: [Def; 12] = [
-    def(SetPage::LogView, "searchHighlight", "Search Highlight", "Focus Pane", "Paint what the Search above finds in the Focus Pane. Off, the pane only lists the lines. Also the pen in the Focus Find bar.", Kind::Switch(true), false),
+    def(SetPage::LogView, "searchHighlight", "Search Highlight", "Focus Pane", "Paint what the Search above finds in the Focus Pane. Off, the pane only lists the lines. Also the pen in the Focus Find bar.", Kind::Switch(true), true),
     def(SetPage::LogView, "syntaxColor", "Syntax Color", "", "Color timestamps, levels, numbers, strings, IDs and stack traces by kind. Text color only, never a background.", Kind::Switch(true), true),
-    def(SetPage::LogView, "valueColors", "Value Colors", "", "Give each value of a column its own steady color, such as each module.", Kind::Switch(true), false),
+    def(SetPage::LogView, "valueColors", "Value Colors", "", "Give each value of a column its own steady color, such as each module.", Kind::Switch(true), true),
     def(SetPage::LogView, "timeHistogram", "Time histogram", "", "Show how many lines each stretch of time has, above the view.", Kind::Switch(true), false),
     def(SetPage::LogView, "sourceCol", "Source Column", "Log Spaces of several files", "Show which server and file each line came from when a space reads more than one.", Kind::Switch(true), true),
     def(SetPage::LogView, "density", "Density", "view and Focus Pane", "Row height of the view and the Focus Pane.", Kind::Choice { def: "comfortable", opts: DENSITY_OPTS }, true),
-    Def { group: "Live files", ..def(SetPage::Live, "liveWindow", "Live Window", "per Remote File", "The newest lines each Remote File keeps. Older lines leave the view; Open in full still reads them.", Kind::Number { def: 100_000, unit: "lines" }, false) },
-    def(SetPage::Live, "loadMore", "Load More Step", "", "How many older lines one Load more adds to a Remote File.", Kind::Number { def: 10_000, unit: "lines" }, false),
-    def(SetPage::Live, "fullRead", "Full Read Limit", "", "The most lines one Open in full reads, every file and generation together. Above it, the app asks first.", Kind::Number { def: 2_000_000, unit: "lines" }, false),
-    Def { group: "Live Globs", ..def(SetPage::Live, "globFiles", "Files per Live Glob", "", "The most files one Live Glob reads at once. Past it, the newest-changed files win and the status bar says how many wait.", Kind::Number { def: 50, unit: "files" }, false) },
-    def(SetPage::Live, "globScan", "Look for new files every", "", "How often a Live Glob checks its folder for files that start to match.", Kind::Number { def: 5, unit: "s" }, false),
+    Def { group: "Live files", ..def(SetPage::Live, "liveWindow", "Live Window", "per Remote File", "The newest lines each Remote File keeps. Older lines leave the view; Open in full still reads them.", Kind::Number { def: 100_000, unit: "lines" }, true) },
+    def(SetPage::Live, "loadMore", "Load More Step", "", "How many older lines one Load more adds to a Remote File.", Kind::Number { def: 10_000, unit: "lines" }, true),
+    def(SetPage::Live, "fullRead", "Full Read Limit", "", "The most lines one Open in full reads, every file and generation together. Above it, the app asks first.", Kind::Number { def: 2_000_000, unit: "lines" }, true),
+    Def { group: "Live Globs", ..def(SetPage::Live, "globFiles", "Files per Live Glob", "", "The most files one Live Glob reads at once. Past it, the newest-changed files win and the status bar says how many wait.", Kind::Number { def: 50, unit: "files" }, true) },
+    def(SetPage::Live, "globScan", "Look for new files every", "", "How often a Live Glob checks its folder for files that start to match.", Kind::Number { def: 5, unit: "s" }, true),
     def(SetPage::Memory, "warmBudget", "Warm Tab Budget", "all tabs", "Memory tabs you left may keep so they come back at once. 0 turns it off: a tab stops holding lines as soon as you leave it.", Kind::Number { def: 512, unit: "MB" }, false),
 ];
 

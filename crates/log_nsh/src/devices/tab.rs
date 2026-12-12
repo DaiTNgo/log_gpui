@@ -1,11 +1,12 @@
 //! The Device tab: laid out like a log tab. Its Shell is the middle (where
 //! a log tab has its log); the right dock (Files / Transfers) runs the full
-//! height beside it; its own status bar (state, address, transfers,
-//! Disconnect, the gear of Device Settings) replaces the Log Space's. No
-//! thin bar on top: the Device's name is on its tab.
+//! height beside it; its own status bar (state, address, transfers, the
+//! gear of Device Settings) replaces the Log Space's. No thin bar on top:
+//! the Device's name is on its tab.
 //!
 //! Before it is connected, the middle shows where connecting is (each step,
-//! a question the Device asks, a new host key), or Connect.
+//! a question the Device asks, a new host key, and Cancel), or Connect.
+//! There is no Disconnect: closing the tab disconnects (`devices::tab_closed`).
 
 use super::dock::{col, dot_color};
 use super::{Conn, DPanel, View as DView};
@@ -343,8 +344,9 @@ fn shell(w: Ws, name: String) -> View {
 }
 
 /// The Device tab's status bar: the dock icons, then ● state and address,
-/// the transfers chip, Connect / Cancel / Disconnect, the gear of Device
-/// Settings, and (while the right dock is hidden) the button that shows it.
+/// the transfers chip, the gear of Device Settings, and (while the right
+/// dock is hidden) the button that shows it. Connect and Cancel are in the
+/// middle of the tab; closing the tab disconnects.
 pub fn status_bar(w: Ws, name: String) -> View {
     let Ws { left, toast, dev: devs, .. } = w;
     let dock = |p: LeftPanel, path: &'static str, label: &'static str, id: &'static str| {
@@ -405,29 +407,6 @@ pub fn status_bar(w: Ws, name: String) -> View {
                         })
                     })
                     .child(ui(format!("↑↓ {running} transfer{}", if running == 1 { "" } else { "s" })).text_size(px(12.0)).text_color(rgb(pal::ACCENT))),
-            );
-        }
-        if d.supported() {
-            let n2 = n.clone();
-            let (label, primary) = match rt.conn {
-                Conn::On | Conn::Lost => ("Disconnect", false),
-                Conn::Connecting => ("Cancel", false),
-                Conn::Off => ("Connect", true),
-            };
-            v = v.child(
-                view()
-                    .h(px(20.0))
-                    .px(px(9.0))
-                    .rounded(px(4.0))
-                    .items_center()
-                    .justify_center()
-                    .border_1()
-                    .border_color(rgb(if primary { pal::ACCENT } else { pal::LINE }))
-                    .bg(rgb(if primary { pal::ACCENT } else { pal::BG }))
-                    .cursor_pointer()
-                    .test_id("dev-conn-btn")
-                    .on_press(move || if primary { super::connect(w, &n2) } else { super::disconnect(w, &n2) })
-                    .child(ui(label).text_size(px(12.0)).text_color(rgb(if primary { pal::BG } else { pal::FG2 }))),
             );
         }
         let n3 = n.clone();

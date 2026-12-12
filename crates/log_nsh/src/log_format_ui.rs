@@ -53,11 +53,17 @@ pub struct FormatState {
     pub lib: Signal<u64>,
     /// Why the last Save did not happen (a name taken or empty).
     pub note: Signal<String>,
+    /// The file each tab previews (by page), when the user picked one.
+    pub preview: Signal<Vec<(String, std::path::PathBuf)>>,
+    /// What "Find a token" has typed.
+    pub tok_q: Signal<String>,
+    /// "+ Custom token": its form shows; the name and regex typed.
+    pub custom: Signal<Option<(String, String)>>,
 }
 
 impl FormatState {
     pub fn new() -> Self {
-        FormatState { drafts: signal(Vec::new()), ask: signal(None), lib: signal(0), note: signal(String::new()) }
+        FormatState { drafts: signal(Vec::new()), ask: signal(None), lib: signal(0), note: signal(String::new()), preview: signal(Vec::new()), tok_q: signal(String::new()), custom: signal(None) }
     }
 }
 
@@ -141,6 +147,14 @@ pub fn space_format(w: Ws) -> Option<String> {
 pub fn open_space_format(w: Ws) {
     match space_format(w) {
         Some(name) => open(w, &name),
+        None => crate::settings::open(w, SetPage::Formats),
+    }
+}
+
+/// "Log Format…" on a file row or a line: the editor of the format that file reads with, else Settings › Log Formats.
+pub fn open_file_format(w: Ws, path: &Path) {
+    match formats::format_for(&formats::library(), path) {
+        Some(f) => open(w, &f.name),
         None => crate::settings::open(w, SetPage::Formats),
     }
 }
@@ -329,19 +343,40 @@ const SAMPLE: [&str; 6] = [
     "2026-12-07 10:05:14.120 DEBUG 4121 --- [main] c.s.api.HealthCheck : ok",
 ];
 
-/// Where the preview's lines come from, and the lines: the first 20 of an open file the format reads.
-fn sample(w: Ws, d: &Draft) -> (String, Vec<String>) {
+/// The open files the format reads, the shown space's first: (label, path).
+fn preview_files(w: Ws, d: &Draft) -> Vec<(String, std::path::PathBuf)> {
     let lib = formats::library();
     let globs = formats::globs_of(&d.globs);
     let shown = w.file.with(|f| f.as_ref().map(|f| f.id));
     let mut spaces = w.spaces.get();
     spaces.sort_by_key(|s| Some(s.id) != shown);
+    let mut out = Vec::new();
     for s in &spaces {
         for f in &s.space.files {
-            if file_uses(&lib, &globs, d, &f.path) {
-                if let Ok(file) = std::fs::File::open(&f.path) {
+            if file_uses(&lib, &globs, d, &f.path) && !out.iter().any(|(_, p)| p == &f.path) {
+                out.push((format!("{} › {}", s.space.name, f.name), f.path.clone()));
+            }
+        }
+    }
+    out
+}
+
+/// Where the preview's lines come from, and the lines: the first 20 of the
+/// file picked, else of an open file the format reads.
+fn sample(w: Ws, d: &Draft) -> (String, Vec<String>) {
+    let mut files = preview_files(w, d);
+    if let Some(p) = w.fmt.preview.with(|v| v.iter().find(|(pg, _)| *pg == d.page).map(|(_, p)| p.clone())) {
+        if let Some(i) = files.iter().position(|(_, x)| *x == p) {
+            let picked = files.remove(i);
+            files.insert(0, picked);
+        }
+    }
+    for (label, path) in &files {
+        {
+            {
+                if let Ok(file) = std::fs::File::open(path) {
                     let lines: Vec<String> = std::io::BufReader::new(file).lines().take(20).map_while(Result::ok).map(|l| l.chars().take(400).collect()).collect();
-                    return (format!("{} › {}", s.space.name, f.name), lines);
+                    return (label.clone(), lines);
                 }
             }
         }
@@ -676,7 +711,9 @@ fn fields_and_preview(w: Ws, d: &Draft) -> View {
             .mt(px(22.0))
             .mb(px(6.0))
             .child(cap("Preview"))
-            .child(ui(format!("sample from {source} · first {} lines", lines.len())).text_size(px(12.0)).text_color(rgb(pal::HINT)).truncate().flex_1())
+            .child(ui("sample from").text_size(px(12.0)).text_color(rgb(pal::HINT)))
+            .child(preview_pick(w, d, source))
+            .child(ui(format!("· first {} lines", lines.len())).text_size(px(12.0)).text_color(rgb(pal::HINT)).truncate().flex_1())
             .child(ui(summary).text_size(px(12.0)).text_color(rgb(if all { GREEN } else { AMBER })).test_id("format-count")),
     );
     if stale {
@@ -735,6 +772,99 @@ fn fields_and_preview(w: Ws, d: &Draft) -> View {
     )
 }
 
+/// "sample from api-prod › app.log ▾": another open file this Log Format reads.
+fn preview_pick(w: Ws, d: &Draft, source: String) -> View {
+    let files = preview_files(w, d);
+    let page = d.page.clone();
+    let mut v = view().flex_row().items_center().gap(px(4.0)).px(px(4.0)).rounded(px(4.0)).test_id("format-preview-pick").child(mono(source).text_size(px(11.5)).text_color(rgb(pal::FG2)));
+    if files.len() > 1 {
+        v = v.cursor_pointer().hover(|s| s.bg(rgb(pal::HOVER))).label("Pick another open file this Log Format reads").child(ui("▾").text_size(px(11.0)).text_color(rgb(pal::MUTED))).on_press(move || {
+            let items: Vec<nsh_core::element::desktop::MenuItem> = files
+                .iter()
+                .map(|(label, path)| {
+                    let (page, path) = (page.clone(), path.clone());
+                    nsh_core::element::desktop::MenuItem::new(label.clone()).on_select(move || {
+                        w.fmt.preview.update(|v| {
+                            v.retain(|(p, _)| *p != page);
+                            v.push((page.clone(), path.clone()));
+                        });
+                    })
+                })
+                .collect();
+            let _ = nsh_core::element::desktop::popup_menu(items);
+        });
+    }
+    v
+}
+
+/// The Format Tokens whose name or help has `q` (any case).
+pub fn tokens_matching(q: &str) -> Vec<&'static str> {
+    let q = q.trim().to_lowercase();
+    TOKENS.iter().map(|(t, _)| *t).filter(|t| {
+        let (d, ex) = token_help(t);
+        q.is_empty() || format!("{t} {d} {ex}").to_lowercase().contains(&q)
+    }).collect()
+}
+
+/// "+ Custom token (name + regex)…": a named group `(?<name>regex)` at the end of the template.
+fn custom_token(w: Ws, page: String) -> View {
+    let c = w.fmt.custom;
+    let form = move || {
+        let page = page.clone();
+        let field = |placeholder: &'static str, id: &'static str, get: fn(&(String, String)) -> String, set: fn(&mut (String, String), String)| {
+            input()
+                .h(px(24.0))
+                .px(px(6.0))
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(rgb(pal::LINE))
+                .bg(rgb(pal::BG))
+                .font_family(MONO)
+                .text_size(px(11.5))
+                .placeholder(placeholder)
+                .value(move || c.with(|v| v.as_ref().map(get).unwrap_or_default()))
+                .on_change(move |t: &str| c.update(|v| if let Some(v) = v { set(v, t.to_string()) }))
+                .test_id(id)
+        };
+        let add = move || {
+            let Some((name, re)) = c.get_untracked() else { return };
+            let (name, re) = (name.trim().to_string(), re.trim().to_string());
+            if name.is_empty() || re.is_empty() || !name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_') {
+                w.say("A custom token needs a name (letters, digits, _) and a regex".into());
+                return;
+            }
+            edit(w, &page, |d| d.template = format!("{} (?<{name}>{re})", d.template.trim_end()));
+            c.set(None);
+        };
+        view()
+            .gap(px(6.0))
+            .mt(px(6.0))
+            .child(field("name", "custom-token-name", |v| v.0.clone(), |v, t| v.0 = t))
+            .child(field("regex, such as [A-Z]{3}-\\d+", "custom-token-regex", |v| v.1.clone(), |v, t| v.1 = t))
+            .child(
+                view()
+                    .flex_row()
+                    .gap(px(6.0))
+                    .child(view().px(px(8.0)).py(px(3.0)).rounded(px(4.0)).bg(rgb(pal::ACCENT)).cursor_pointer().test_id("custom-token-add").on_press(add).child(ui("Add").text_size(px(12.0)).text_color(rgb(pal::BG))))
+                    .child(view().px(px(8.0)).py(px(3.0)).rounded(px(4.0)).border_1().border_color(rgb(pal::LINE)).cursor_pointer().on_press(move || c.set(None)).child(ui("Cancel").text_size(px(12.0)))),
+            )
+    };
+    view()
+        .px(px(12.0))
+        .py(px(10.0))
+        .border_t(px(1.0))
+        .border_color(rgb(pal::LINE_SOFT))
+        .child(
+            view()
+                .cursor_pointer()
+                .test_id("custom-token")
+                .on_press(move || c.set(if c.get_untracked().is_some() { None } else { Some(Default::default()) }))
+                .child(ui("+ Custom token (name + regex)…").text_size(px(12.0)).text_color(rgb(pal::ACCENT))),
+        )
+        .child(ui("Regex lives only here, to say which stretch of a line a field takes.").whitespace_normal().mt(px(3.0)).text_size(px(11.0)).text_color(rgb(pal::HINT)))
+        .child(when(move || c.get().is_some(), form))
+}
+
 /// The right side: templates to start from, then the Format Tokens (a click adds one at the end).
 fn aside(w: Ws, page: String) -> View {
     let mut starts = view().px(px(12.0)).pt(px(12.0)).pb(px(10.0)).border_b(px(1.0)).border_color(rgb(pal::LINE_SOFT)).child(cap("Start from").mb(px(6.0)));
@@ -753,8 +883,15 @@ fn aside(w: Ws, page: String) -> View {
                 .child(mono(*t).truncate().text_size(px(11.0)).text_color(rgb(pal::FAINT))),
         );
     }
+    let p2 = page.clone();
+    let toks = dynamic(move || {
+    let page = p2.clone();
     let mut toks = view().px(px(6.0)).pb(px(8.0));
-    for (tok, _) in TOKENS {
+    let found = tokens_matching(&w.fmt.tok_q.get());
+    if found.is_empty() {
+        toks = toks.child(ui("No token has that").px(px(8.0)).py(px(6.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT)));
+    }
+    for tok in found {
         let p = page.clone();
         let (d, ex) = token_help(tok);
         toks = toks.child(
@@ -779,6 +916,21 @@ fn aside(w: Ws, page: String) -> View {
                 .child(mono(ex).truncate().text_size(px(11.0)).text_color(rgb(pal::FAINT))),
         );
     }
+    toks
+    });
+    let find = input()
+        .mt(px(6.0))
+        .h(px(24.0))
+        .px(px(6.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(rgb(pal::LINE))
+        .bg(rgb(pal::BG))
+        .text_size(px(12.0))
+        .placeholder("Find a token")
+        .value(w.fmt.tok_q)
+        .on_change(move |t: &str| w.fmt.tok_q.set(t.to_string()))
+        .test_id("token-find");
     view()
         .w(px(270.0))
         .flex_none()
@@ -786,6 +938,7 @@ fn aside(w: Ws, page: String) -> View {
         .border_l(px(1.0))
         .border_color(rgb(pal::LINE_SOFT))
         .child(starts)
-        .child(view().px(px(12.0)).pt(px(12.0)).pb(px(8.0)).child(cap("Format Tokens")))
+        .child(view().px(px(12.0)).pt(px(12.0)).pb(px(8.0)).child(cap("Format Tokens")).child(find))
         .child(scroll().flex_1().min_h(px(0.0)).child(toks))
+        .child(custom_token(w, page))
 }

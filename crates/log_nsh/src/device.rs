@@ -163,15 +163,16 @@ impl Device {
         }
     }
 
-    /// The short label of its row when it is not connected.
-    pub fn idle_label(&self) -> String {
+    /// Its short address, on its row in the dock: the host (and port when
+    /// not the usual one), the ADB serial, the serial port's name.
+    pub fn short(&self) -> String {
+        let port = |usual: u16| if self.port == usual { String::new() } else { format!(":{}", self.port) };
         match self.kind {
-            Kind::Ssh if self.jump_for > 0 => "jump".to_string(),
-            Kind::Ssh => "idle".to_string(),
-            Kind::Adb if self.host.is_empty() => "USB".to_string(),
-            Kind::Adb => "Wi-Fi".to_string(),
-            Kind::Serial => self.baud.to_string(),
-            Kind::Telnet => "telnet".to_string(),
+            Kind::Ssh => format!("{}{}", self.host, port(22)),
+            Kind::Adb if self.host.is_empty() => format!("USB · {}", self.adb_serial),
+            Kind::Adb => format!("{}:{}", self.host, self.port),
+            Kind::Serial => self.serial_port.rsplit('/').next().unwrap_or(&self.serial_port).to_string(),
+            Kind::Telnet => format!("{}{}", self.host, port(23)),
         }
     }
 
@@ -394,6 +395,28 @@ impl Store {
         Ok(report.created)
     }
 
+    /// Refresh from config: the imported Device `name` takes what its `Host`
+    /// in ~/.ssh/config says now (address, port, user, sign-in, Jump Server).
+    /// The changes, as "address a → b"; empty when it is the same.
+    pub fn refresh_from_config(&mut self, name: &str) -> Result<Vec<String>, String> {
+        let env = Env::current();
+        let Some(parsed) = ssh_config::read_config(&RealFs, &env) else { return Err("No ~/.ssh/config".to_string()) };
+        let all = ssh_config::candidates(&parsed, &RealFs, &env, &self.servers);
+        let Some(i) = self.servers.servers.iter().position(|s| s.name == name) else { return Err(format!("No Device called {name}")) };
+        let Some(Origin::SshConfig { alias }) = self.servers.servers[i].origin.clone() else { return Err(format!("{name} was not imported from ~/.ssh/config")) };
+        let Some(c) = all.iter().find(|c| c.alias == alias) else { return Err(format!("Host {alias} is no longer in ~/.ssh/config; {name} is kept")) };
+        let changes = ssh_config::changes_for(&self.servers.servers[i], c, &self.servers);
+        if changes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let fields: Vec<&str> = changes.iter().map(|f| f.field).collect();
+        let mut server = self.servers.servers[i].clone();
+        ssh_config::apply_changes(&mut server, c, &fields, &self.servers);
+        self.servers.servers[i] = server;
+        self.save()?;
+        Ok(changes.iter().map(|f| f.describe()).collect())
+    }
+
     /// A Device from a Quick Connect string (`ops@10.0.9.14[:port][:/path]`): its name.
     pub fn quick_connect(&mut self, typed: &str) -> Result<(String, Option<String>), String> {
         let typed = typed.trim();
@@ -525,6 +548,16 @@ pub fn remote() -> Arc<dyn Remote> {
 pub fn glob_picks(path: &str, entries: &[FileEntry]) -> Vec<String> {
     let pat = &path[dir_of(path).len()..];
     entries.iter().filter(|e| !e.is_dir && glob_match(pat, &e.name)).map(|e| e.name.clone()).collect()
+}
+
+/// A Live Glob's files when at most `cap` are read at once: the newest-changed
+/// win (then by name); also how many more match and wait.
+pub fn glob_newest(path: &str, entries: &[FileEntry], cap: usize) -> (Vec<String>, usize) {
+    let pat = &path[dir_of(path).len()..];
+    let mut v: Vec<&FileEntry> = entries.iter().filter(|e| !e.is_dir && glob_match(pat, &e.name)).collect();
+    v.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.name.cmp(&b.name)));
+    let waiting = v.len().saturating_sub(cap);
+    (v.into_iter().take(cap).map(|e| e.name.clone()).collect(), waiting)
 }
 
 pub fn is_glob(path: &str) -> bool {
@@ -889,6 +922,8 @@ pub struct FakeRemote {
     pub ran: Mutex<Vec<String>>,
     /// The files and commands followed, newest last.
     follows: Mutex<Vec<FakeFollow>>,
+    /// The Devices whose connection was ended ([`Remote::disconnect`]), in order.
+    pub disconnected: Mutex<Vec<String>>,
 }
 
 /// One file or command a [`FakeRemote`] follows: what it sends and what the app told it.
@@ -1026,7 +1061,8 @@ impl Remote for FakeRemote {
         });
     }
 
-    fn disconnect(&self, _d: &Device) {
+    fn disconnect(&self, d: &Device) {
+        self.disconnected.lock().unwrap().push(d.name.clone());
         self.drop_shells();
     }
 
@@ -1226,5 +1262,13 @@ mod tests {
         assert_eq!(fmt_size(48_200_000), "48 MB");
         assert_eq!(fmt_size(1_100_000), "1.1 MB");
         assert_eq!(fmt_size(12), "12 B");
+    }
+
+    #[test]
+    fn a_glob_reads_its_newest_files_first() {
+        let e = |n: &str, m: u64| FileEntry { name: n.into(), is_dir: false, size: 1, modified: Some(m) };
+        let v = vec![e("a.log", 1), e("b.log", 3), e("c.txt", 9), e("d.log", 2)];
+        assert_eq!(glob_newest("/var/log/*.log", &v, 2), (vec!["b.log".to_string(), "d.log".to_string()], 1));
+        assert_eq!(glob_newest("/var/log/*.log", &v, 50).1, 0);
     }
 }

@@ -15,11 +15,20 @@ use crate::state::{Undo, Ws};
 use log_core::marker::{TextMarker, add_marker};
 use log_core::palette::{HighlightColor, Hue, Shade, Tone};
 use log_core::text_highlight::{HighlightMatcher, TextHighlight, add_text_highlight};
-use nsh_core::element::desktop::{MenuItem, popup_menu_at};
+use nsh_core::element::desktop::{MenuItem, popup_menu, popup_menu_at};
 use nsh_core::prelude::*;
 
 /// The colors of "Mark here" and "Everywhere", in the order M cycles them.
 pub const SWATCHES: [Hue; 6] = [Hue::Orange, Hue::Amber, Hue::Green, Hue::Cyan, Hue::Purple, Hue::Pink];
+pub const SWATCH_NAMES: [&str; 6] = ["Orange", "Amber", "Green", "Cyan", "Purple", "Pink"];
+
+/// What "… rows where…" of the selection menu does with the selected text.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RowsWhere {
+    ShowOnly,
+    Hide,
+    Highlight,
+}
 
 pub fn swatch(i: usize) -> HighlightColor {
     HighlightColor::palette(SWATCHES[i % SWATCHES.len()], Shade::Medium)
@@ -101,6 +110,8 @@ pub struct Marks {
     pub open_gaps: Signal<Vec<(u64, usize)>>,
     /// The Bookmark whose ⋮⋮ is held, to reorder.
     pub card_drag: Signal<Option<u64>>,
+    /// Text Highlights switched off in the Highlights panel (by key): kept, not painted.
+    pub hl_off: Signal<Vec<String>>,
 }
 
 impl Marks {
@@ -115,6 +126,7 @@ impl Marks {
             tab: signal(FpTab::Focus),
             open_gaps: signal(Vec::new()),
             card_drag: signal(None),
+            hl_off: signal(Vec::new()),
         }
     }
 }
@@ -380,6 +392,27 @@ impl Ws {
         rows.iter().filter_map(|&r| sp.space.raw(r).map(|(t, _)| t)).collect::<Vec<_>>().join("\n")
     }
 
+    /// Open in new tab: `rows` of the shown Log Space as a Log Space of
+    /// their own ("api-prod · bookmarks"), read from a copy kept under the
+    /// config folder; the files they came from are unchanged.
+    pub fn open_lines_in_tab(self, rows: &[usize], what: &str) {
+        if rows.is_empty() {
+            return self.say("No lines to open".into());
+        }
+        let name = format!("{} · {what}", self.space_name());
+        let dir = crate::picker::config_dir().join("tabs");
+        let path = dir.join(format!("{}-{}.log", what, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis())));
+        let text = self.lines_text(rows) + "\n";
+        match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, text)) {
+            Ok(()) => {
+                let taken = self.spaces.with_untracked(|v| v.iter().map(|s| s.space.name.clone()).collect::<Vec<_>>());
+                let name = crate::space::numbered(&name, &taken);
+                self.open_space_as(vec![path], None, Some(name.clone()), vec![name]);
+            }
+            Err(e) => self.say(format!("Could not open the lines: {e}")),
+        }
+    }
+
     pub fn copy_lines(self) {
         let rows = self.lines_for(None);
         if rows.is_empty() {
@@ -408,6 +441,11 @@ impl Ws {
             let note = if b.note.is_empty() { String::new() } else { format!(" · {}", b.note) };
             let key = if Some(id) == last { "  ⇧B" } else { "" };
             items.push(MenuItem::new(format!("Add to bookmark {}{note}{key}", i + 1)).on_select(move || self.add_to_bookmark(id, self.lines_for(None))));
+        }
+        // The Log Format of the line's file.
+        if let Some(path) = self.file.with_untracked(|f| f.as_ref().and_then(|sp| sp.space.place(n).and_then(|(fi, _)| sp.space.files.get(fi).map(|f| f.path.clone())))) {
+            items.push(MenuItem::separator());
+            items.push(MenuItem::new("Log Format…").on_select(move || crate::log_format_ui::open_file_format(self, &path)));
         }
         let _ = popup_menu_at(items, at);
     }
@@ -479,8 +517,10 @@ impl Ws {
         let Some(space) = self.space_id() else { return Vec::new() };
         self.marks.kept.with(|k| {
             let mut out: Vec<(std::ops::Range<usize>, u32)> = Vec::new();
-            if !k.highlights.is_empty() {
-                for r in HighlightMatcher::new(&k.highlights).ranges(raw) {
+            let off = self.marks.hl_off.get();
+            let on: Vec<TextHighlight> = k.highlights.iter().filter(|h| !off.contains(&h.key())).cloned().collect();
+            if !on.is_empty() {
+                for r in HighlightMatcher::new(&on).ranges(raw) {
                     out.push((r.range, paint_rgb(&r.color)));
                 }
             }
@@ -495,24 +535,90 @@ impl Ws {
         })
     }
 
+    /// Switches the Text Highlight `key` on or off (the Highlights panel).
+    pub fn flip_text_highlight(self, key: &str) {
+        let mut v = self.marks.hl_off.get_untracked();
+        match v.iter().position(|k| k == key) {
+            Some(i) => {
+                v.remove(i);
+            }
+            None => v.push(key.to_string()),
+        }
+        self.marks.hl_off.set(v);
+    }
+
+    /// Removes the Text Highlight `key` everywhere (⌘Z brings it back).
+    pub fn remove_text_highlight(self, key: &str) {
+        let key = key.to_string();
+        self.change_kept("Removed the highlight everywhere", |k| k.highlights.retain(|h| h.key() != key));
+    }
+
     pub fn has_paint(self) -> bool {
         self.marks.kept.with(|k| !k.highlights.is_empty() || !k.markers.is_empty())
     }
 
     /// The items a right click on selected text adds to the system's menu
-    /// (Copy is the system's). A selection menu takes plain items only, so the
-    /// six colors are left to M and H (each press the next color).
+    /// (Copy is the system's). A selection menu takes plain items only, so
+    /// Color… shows the six colors in a menu of its own.
     pub fn text_menu(self) -> Vec<MenuItem> {
         vec![
             MenuItem::new("Mark here  M").on_select(move || self.mark_here(None)),
             MenuItem::new("Everywhere  H").on_select(move || self.mark_everywhere(None)),
             MenuItem::separator(),
-            MenuItem::new("Color…  ⌘⇧H").disabled(true),
+            MenuItem::new("Color…  ⌘⇧H").on_select(move || self.color_menu()),
             MenuItem::separator(),
-            MenuItem::new("Show only rows where…").disabled(true),
-            MenuItem::new("Hide rows where…").disabled(true),
-            MenuItem::new("Highlight rows where…").disabled(true),
+            MenuItem::new("Show only rows where…").on_select(move || self.rows_where(RowsWhere::ShowOnly)),
+            MenuItem::new("Hide rows where…").on_select(move || self.rows_where(RowsWhere::Hide)),
+            MenuItem::new("Highlight rows where…").on_select(move || self.rows_where(RowsWhere::Highlight)),
         ]
+    }
+
+    /// Color… (⌘⇧H): the six colors, for a Marker here or the text everywhere.
+    pub fn color_menu(self) {
+        if self.marks.text_sel.get_untracked().is_none() {
+            return self.say("Select some text in a line first, then pick its color".into());
+        }
+        let mut items = Vec::new();
+        for (i, name) in SWATCH_NAMES.iter().enumerate() {
+            items.push(MenuItem::new(format!("Mark here in {name}")).on_select(move || self.mark_here(Some(i))));
+        }
+        items.push(MenuItem::separator());
+        for (i, name) in SWATCH_NAMES.iter().enumerate() {
+            items.push(MenuItem::new(format!("Everywhere in {name}")).on_select(move || self.mark_everywhere(Some(i))));
+        }
+        let _ = popup_menu(items);
+    }
+
+    /// Show only / Hide / Highlight rows whose MESSAGE has the selected text:
+    /// a condition of the Filter, or a Highlight Rule; the right dock shows it.
+    pub fn rows_where(self, how: RowsWhere) {
+        let Some(sel) = self.marks.text_sel.get_untracked() else { return self.say("Select some text in a line first".into()) };
+        let text = sel.text.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let fh = self.fh;
+        match how {
+            RowsWhere::ShowOnly | RowsWhere::Hide => {
+                let hide = how == RowsWhere::Hide;
+                fh.edit(|f| f.apply_from_selection(log_core::highlight::MESSAGE_COLUMN, &text, true, hide));
+                let mut shown = fh.shown.get_untracked();
+                if !shown.iter().any(|k| k == log_core::highlight::MESSAGE_COLUMN) {
+                    shown.push(log_core::highlight::MESSAGE_COLUMN.to_string());
+                    fh.shown.set(shown);
+                }
+                self.panel.set(crate::state::Panel::Filter);
+                self.say(format!("Filter: {} rows where MESSAGE has “{text}”", if hide { "hides" } else { "shows only" }));
+            }
+            RowsWhere::Highlight => {
+                if let Err(e) = fh.add_rule_text(&format!("MESSAGE = {text}")) {
+                    return self.say(e);
+                }
+                self.panel.set(crate::state::Panel::Highlights);
+                self.say(format!("Highlighted rows where MESSAGE has “{text}”"));
+            }
+        }
+        self.side.set(true);
     }
 
     // ----- the Bookmarks tab's actions ----------------------------------------
@@ -579,17 +685,18 @@ impl Ws {
         let items = vec![
             MenuItem::new("Copy as Markdown").on_select(move || self.copy_markdown()),
             MenuItem::new("Export lines…").on_select(move || self.export_bookmarks()),
+            MenuItem::new("Open in new tab").on_select(move || {
+                let rows: Vec<usize> = self.bookmarks().iter().flat_map(|b| b.rows.clone()).collect();
+                self.open_lines_in_tab(&rows, "bookmarks")
+            }),
         ];
         let _ = popup_menu_at(items, at);
     }
 }
 
 /// The keys of line selection, Bookmarks and Markers (bound in the root component).
+/// B, ⇧B, M, H and ⌘⇧H are commands of the palette's registry (`more_cmds`), which binds them.
 pub fn keys(w: Ws) {
-    on_key("b", move |_| w.bookmark_lines(None));
-    on_key("shift+b", move |_| w.add_to_last());
-    on_key("m", move |_| w.mark_here(None));
-    on_key("h", move |_| w.mark_everywhere(None));
     on_key("mod+z", move |_| w.undo());
 }
 

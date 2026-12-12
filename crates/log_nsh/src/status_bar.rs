@@ -46,7 +46,10 @@ fn log_status_bar(w: Ws) -> View {
             .px(px(6.0))
             .py(px(2.0))
             .rounded(px(4.0))
+            .cursor_pointer()
             .hover(|s| s.bg(rgb(pal::HOVER)))
+            .label(if error { "Errors — go to the next one" } else { "Warnings — go to the next one" })
+            .on_press(move || crate::palette_ui::jump_marked(w, if error { crate::file::ERROR_MARK } else { crate::file::WARN_MARK }, true))
             .test_id(if error { "errors" } else { "warnings" })
             .child(view().w(px(7.0)).h(px(7.0)).rounded(px(if error { 1.0 } else { 4.0 })).bg(rgb(if error { pal::ERROR } else { pal::WARN_DOT })))
             .child(

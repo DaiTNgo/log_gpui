@@ -18,12 +18,45 @@ use nsh_core::prelude::*;
 #[derive(Clone, Copy)]
 pub struct Sidebar {
     pub collapsed: Signal<Vec<u64>>,
+    /// The row under the pointer (a space, or a file of it): it shows ⋯.
+    pub hover: Signal<Option<(u64, Option<usize>)>>,
 }
 
 impl Sidebar {
     pub fn new() -> Self {
-        Sidebar { collapsed: signal(Vec::new()) }
+        Sidebar { collapsed: signal(Vec::new()), hover: signal(None) }
     }
+}
+
+/// The ⋯ of a hovered row: the same menu as a right-click.
+fn more(w: Ws, key: (u64, Option<usize>), t: Target) -> impl IntoElement {
+    let hover = w.sb.hover;
+    when(move || hover.get() == Some(key), move || {
+        view()
+            .w(px(20.0))
+            .h(px(18.0))
+            .flex_none()
+            .mr(px(6.0))
+            .rounded(px(4.0))
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(pal::HOVER)))
+            .label("Log Space actions")
+            .test_id(&format!("row-more-{}-{}", key.0, key.1.map_or("space".to_string(), |i| i.to_string())))
+            .on_press(move || w.popup_actions(t))
+            .child(ui("⋯").text_size(px(13.0)).text_color(rgb(pal::MUTED)))
+    })
+}
+
+/// A row that shows ⋯ while the pointer is on it.
+fn hovered(w: Ws, row: View, key: (u64, Option<usize>)) -> View {
+    let hover = w.sb.hover;
+    row.on_mouse_enter(move |_: &MouseEvent| hover.set(Some(key))).on_mouse_leave(move |_: &MouseEvent| {
+        if hover.get_untracked() == Some(key) {
+            hover.set(None);
+        }
+    })
 }
 
 /// Where a local file is: this computer.
@@ -88,12 +121,11 @@ fn spaces_tree(w: Ws) -> View {
             .tooltip(tip(tooltip))
             .on_press(move || w.activate(Some(pick.clone())))
             .on_context_menu(move |_: &ContextMenuEvent| w.popup_actions(Target::Space(id)));
-        v = v.child(view().h(px(26.0)).flex_row().items_center().pl(px(6.0)).bg(rgb(if on { pal::SELECTED } else { pal::DOCK })).child(chevron).child(row));
+        v = v.child(hovered(w, view().h(px(26.0)).flex_row().items_center().pl(px(6.0)).bg(rgb(if on { pal::SELECTED } else { pal::DOCK })).child(chevron).child(row).child(more(w, (id, None), Target::Space(id))), (id, None)));
         if many && open {
             for (i, f) in files.iter().enumerate() {
                 let on = shown == Some((id, Some(i)));
-                v = v.child(
-                    view().h(px(26.0)).flex_row().items_center().pl(px(28.0)).bg(rgb(if on { pal::SELECTED } else { pal::DOCK })).child(
+                let file_row = view().h(px(26.0)).flex_row().items_center().pl(px(28.0)).bg(rgb(if on { pal::SELECTED } else { pal::DOCK })).child(
                         // A Live file is on its Device.
                         row_of(ic::FILE, f.name.clone(), live.as_ref().and_then(|l| l.devices.get(i).cloned()).unwrap_or_else(|| THIS_MAC.to_string()), on)
                             .flex_1()
@@ -106,8 +138,8 @@ fn spaces_tree(w: Ws) -> View {
                             }))
                             .on_press(move || w.show_file(id, i))
                             .on_context_menu(move |_: &ContextMenuEvent| w.popup_actions(Target::File(id, i))),
-                    ),
-                );
+                    );
+                v = v.child(hovered(w, file_row.child(more(w, (id, Some(i)), Target::File(id, i))), (id, Some(i))));
             }
         }
     }
@@ -186,7 +218,7 @@ pub fn left_dock(w: Ws) -> View {
                     .child(icon(ic::CHEV_DOWN, 10.0).text_color(rgb(pal::ACCENT))),
             ),
     );
-    // The ▾ menu: Open Files… and Quick Connect (which comes with the Devices dock).
+    // The ▾ menu: Open Files… and Quick Connect (the Devices dock's field).
     let menu = when(move || open_menu.get() && !devices(), move || {
         let item = |label: &'static str, hint: &'static str, key: &'static str, enabled: bool, id: &'static str| {
             view()
@@ -216,7 +248,10 @@ pub fn left_dock(w: Ws) -> View {
             .bg(rgb(pal::BG))
             .test_id("open-menu")
             .child(item("Open Files…", "one or more files on this Mac", "⌘O", true, "menu-open-files").cursor_pointer().on_press(move || open_picker()))
-            .child(item("Quick Connect…", "a server: comes with the Devices dock", "", false, "menu-quick-connect"))
+            .child(item("Quick Connect…", "user@host, opened at once", "⌘⇧O", true, "menu-quick-connect").cursor_pointer().on_press(move || {
+                open_menu.set(false);
+                crate::more_cmds::quick_connect(w)
+            }))
     });
     let body = dynamic(move || match left.get() {
         Some(LeftPanel::Devices) => crate::devices::dock::panel(w),

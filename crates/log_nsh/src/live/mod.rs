@@ -114,6 +114,15 @@ pub fn device_of(w: Ws, id: u64) -> Option<String> {
     w.live.info.with(|m| m.get(&id).and_then(|i| i.files.first().map(|f| f.device.clone())))
 }
 
+/// The paths a Live Log Space follows (not its commands).
+pub fn followed_files(w: Ws, id: u64) -> Vec<String> {
+    w.live.info.with_untracked(|m| {
+        m.get(&id)
+            .map(|i| i.files.iter().filter_map(|f| if let Follow::File(p) = &f.what { Some(p.clone()) } else { None }).collect())
+            .unwrap_or_default()
+    })
+}
+
 pub fn is_live(w: Ws, id: u64) -> bool {
     w.live.info.with(|m| m.contains_key(&id))
 }
@@ -256,6 +265,7 @@ fn start(w: Ws) {
 fn tick(w: Ws) {
     let ids: Vec<u64> = SPACES.with(|s| s.borrow().keys().copied().collect());
     let open: Vec<u64> = w.spaces.with_untracked(|v| v.iter().map(|s| s.id).collect());
+    let mut left: Vec<String> = Vec::new();
     for id in ids {
         // A space whose tab was closed stops reading.
         if !open.contains(&id) {
@@ -265,11 +275,19 @@ fn tick(w: Ws) {
                 }
             });
             w.live.info.update(|m| {
-                m.remove(&id);
+                if let Some(i) = m.remove(&id) {
+                    left.extend(i.files.into_iter().map(|f| f.device));
+                }
             });
             continue;
         }
         tick_space(w, id, false);
+    }
+    // The connection to a Device nothing reads any more ends.
+    left.sort();
+    left.dedup();
+    for d in left {
+        crate::devices::release(w, &d);
     }
 }
 

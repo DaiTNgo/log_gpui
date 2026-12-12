@@ -297,6 +297,7 @@ impl Space {
                         tag: e.tag().to_string(),
                         message: e.payload().to_string(),
                         source: file.name.clone(),
+                        fields: e.fields().map(|(k, v)| (k.as_str(), v.to_string())).collect(),
                     },
                     None => ParsedRow { source: file.name.clone(), ..ParsedRow::default() },
                 }
