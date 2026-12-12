@@ -508,7 +508,7 @@ impl ServerStore {
         self.back_up_before_new_sign_in(path);
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        std::fs::write(path, json)
+        crate::fs_util::write_atomic(path, json.as_bytes())
     }
 
     /// The first time a Server using Agent or keyboard-interactive is about

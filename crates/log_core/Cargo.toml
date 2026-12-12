@@ -53,11 +53,13 @@ parking_lot = "0.12.5"
 # one global thread pool instead of new threads on every call (`par`).
 rayon = "1.12"
 
-# `ui_model::testing` (TestApp) keeps its files in a temp dir.
-tempfile = { version = "3", optional = true }
+# State files are saved through a uniquely named temp file in the same
+# folder, flushed and renamed over the real one (`fs_util::write_atomic`).
+# `ui_model::testing` (TestApp) also keeps its files in a temp dir.
+tempfile = "3"
 
 [features]
-testing = ["dep:tempfile"]
+testing = []
 
 [dev-dependencies]
 tempfile = "3"

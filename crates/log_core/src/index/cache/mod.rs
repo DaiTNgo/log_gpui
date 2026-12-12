@@ -22,6 +22,7 @@ use super::indexing::{IndexOptions, IndexedData};
 use super::{FileIndex, LineIndex, LineSource};
 use crate::column::FieldMaxChars;
 use crate::filter_index::FilterIndex;
+use crate::fs_util::write_atomic;
 use bin::{Bad, Read, Reader, Writer};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -179,16 +180,6 @@ fn now_secs() -> u64 {
 
 fn read_meta(dir: &Path) -> Option<Meta> {
     serde_json::from_slice(&std::fs::read(dir.join("meta.json")).ok()?).ok()
-}
-
-/// Write `bytes` to `path` through a `.part` file renamed into place.
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let part = path.with_extension("part");
-    let result = std::fs::write(&part, bytes).and_then(|()| std::fs::rename(&part, path));
-    if result.is_err() {
-        let _ = std::fs::remove_file(&part);
-    }
-    result
 }
 
 fn make_private_dir(dir: &Path) -> std::io::Result<()> {

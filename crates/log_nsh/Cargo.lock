@@ -2978,6 +2978,7 @@ dependencies = [
  "serde_json",
  "smol_str",
  "tar",
+ "tempfile",
  "tokio",
  "unicode-normalization",
  "unicode-width",

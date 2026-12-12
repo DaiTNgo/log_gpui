@@ -101,6 +101,12 @@ impl From<ArchiveError> for io::Error {
     }
 }
 
+impl From<io::Error> for ArchiveError {
+    fn from(e: io::Error) -> Self {
+        io_err(e)
+    }
+}
+
 pub(crate) fn io_err(e: io::Error) -> ArchiveError {
     match e.kind() {
         io::ErrorKind::NotFound => ArchiveError::NotFound,

@@ -279,9 +279,7 @@ impl RemoteCache {
     /// Write `meta.json`, whole and renamed, so a crash leaves the old one.
     pub fn save(&self) -> io::Result<()> {
         let json = serde_json::to_vec_pretty(&self.meta).map_err(io::Error::other)?;
-        let tmp = self.dir.join("meta.json.tmp");
-        std::fs::write(&tmp, json)?;
-        std::fs::rename(tmp, self.dir.join(META_FILE))
+        crate::fs_util::write_atomic(&self.dir.join(META_FILE), &json)
     }
 
     /// A new Generation below the others, its first line numbered
@@ -687,7 +685,7 @@ pub fn remove(dir: &Path) -> io::Result<()> {
     }
     for entry in std::fs::read_dir(dir)? {
         let name = entry?.file_name().to_string_lossy().to_string();
-        let ours = name == META_FILE || name == "meta.json.tmp" || name == LOCK_FILE || name.starts_with("gen-");
+        let ours = name == META_FILE || crate::remote::copy::is_meta_temp(&name) || name == LOCK_FILE || name.starts_with("gen-");
         if !ours {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("not a Remote Cache folder: {}", dir.display())));
         }

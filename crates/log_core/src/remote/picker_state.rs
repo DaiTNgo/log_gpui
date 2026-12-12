@@ -84,16 +84,14 @@ impl PickerState {
             .unwrap_or_default()
     }
 
-    /// Written to a temporary file first, then renamed over the real one.
+    /// Written whole: to a temporary file first, then renamed over the real one.
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, json)?;
-        std::fs::rename(&tmp, path)
+        crate::fs_util::write_atomic(path, json.as_bytes())
     }
 
     pub fn last_dir(&self, server_id: &str) -> Option<&str> {
@@ -158,7 +156,8 @@ mod tests {
         state.add_recent("srv-1", "/var/log/syslog", false);
         state.add_recent("srv-1", "/var/log/app/*.log", true);
         state.save_to(&path).unwrap();
-        assert!(!dir.join("picker_state.json.tmp").exists());
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, vec![std::ffi::OsString::from("picker_state.json")], "no temporary file left");
         assert_eq!(PickerState::load(&path), state);
         let _ = std::fs::remove_dir_all(&dir);
     }

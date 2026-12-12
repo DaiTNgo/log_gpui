@@ -11,6 +11,7 @@ pub mod extract;
 pub mod filter;
 pub mod filter_index;
 pub mod focus;
+pub mod fs_util;
 pub mod glob;
 pub mod go_to;
 pub mod highlight;
