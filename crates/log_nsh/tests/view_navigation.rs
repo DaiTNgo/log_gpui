@@ -106,6 +106,9 @@ fn moves_by_landmarks_and_marks_time_gaps() {
     assert_eq!(clip, "2026-12-08 10:00:00.100 INFO api first\n2026-12-08 10:00:12.500 INFO api after a pause");
 
     // ---- A click on the MESSAGE text makes the line current; the Inspector shows it.
+    // Esc first: with a Line Selection the status bar shows its Δt, not the current line.
+    app.press_key("escape").unwrap();
+    settle(&mut app, 50);
     app.press("id:msg-3").unwrap();
     settle(&mut app, 150);
     assert!(has(&app, "3 of 30"), "{:?}", texts(&app));

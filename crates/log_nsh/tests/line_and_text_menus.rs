@@ -119,10 +119,15 @@ fn line_menu_selection_menu_and_copy() {
     // A click without a drag in a narrow cell makes its line the current one, selecting no text.
     app.press("id:cell-level-9").unwrap();
     settle(&mut app, 100);
-    assert!(has(&app, "9 of 12"), "{:?}", texts(&app));
+    // The Line Selection stays, so the status bar shows its Δt (line-time-deltas).
+    assert!(texts(&app).iter().any(|t| t.starts_with("2 lines · Δt")), "{:?}", texts(&app));
     app.press_key("mod+c").unwrap();
     settle(&mut app, 50);
     assert_eq!(clipboard(&app), [line(4), line(6)].join("\n"), "no text was selected: ⌘C still copies the lines");
+    // Esc ends the Line Selection: the status bar names the current line, the one clicked.
+    app.press_key("escape").unwrap();
+    settle(&mut app, 50);
+    assert!(has(&app, "9 of 12"), "{:?}", texts(&app));
 
     // Text selected in a cell wins over the selected lines.
     let picked = select_in(&mut app, "msg-10");
