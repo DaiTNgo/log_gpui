@@ -61,13 +61,13 @@ fn first_parent_after<R: ReadAt>(src: &mut R, from: u64, size: u64, limit: usize
     block.truncate(n);
     let mut pos = 0usize;
     if from > 0 {
-        match block.iter().position(|b| *b == b'\n') {
+        match memchr::memchr(b'\n', &block) {
             Some(i) => pos = i + 1,
             None => return Ok(None),
         }
     }
     while pos < block.len() {
-        let Some(end) = block[pos..].iter().position(|b| *b == b'\n') else { break };
+        let Some(end) = memchr::memchr(b'\n', &block[pos..]) else { break };
         let line = decode_line(&block[pos..pos + end]);
         if let Some(t) = line_timestamp(&line) {
             return Ok(Some((from + pos as u64, t)));
@@ -115,7 +115,7 @@ fn scan_forward<R: ReadAt>(src: &mut R, from: u64, size: u64, past: impl Fn(f64)
         offset += n as u64;
         carry.extend_from_slice(&block[..n]);
         let mut pos = 0;
-        while let Some(end) = carry[pos..].iter().position(|b| *b == b'\n') {
+        while let Some(end) = memchr::memchr(b'\n', &carry[pos..]) {
             let at = carry_at + pos as u64;
             if skipping {
                 skipping = false;
@@ -151,7 +151,7 @@ pub fn align_to_line<R: ReadAt>(src: &mut R, offset: u64, size: u64) -> io::Resu
     let mut at = offset - 1;
     loop {
         let n = src.read_at(at, &mut block)?;
-        if let Some(i) = block[..n].iter().position(|b| *b == b'\n') {
+        if let Some(i) = memchr::memchr(b'\n', &block[..n]) {
             return Ok(at + i as u64 + 1);
         }
         if n == 0 || at + n as u64 >= size {
