@@ -910,7 +910,7 @@ fn tab_row(w: Ws) -> View {
                 match k {
                     FpTab::Focus => {
                         let many = tabs.len() > 1;
-                        // Split, floating or in a window, the whole group went there.
+                        // On a side or in a window, the whole group went there.
                         for (i, t) in tabs.iter().enumerate().filter(|_| tab_place) {
                             let is_open = in_group && i == active;
                             let label = ui(crate::focus_pane::tab_name(t.number, tabs.len()));
