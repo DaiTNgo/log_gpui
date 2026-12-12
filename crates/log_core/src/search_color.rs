@@ -6,6 +6,8 @@
 //! chose for a Phrase is stored. Lightness and saturation are fixed per theme so text stays
 //! readable.
 
+pub use crate::color_math::hsl_to_rgb;
+use crate::color_math::{mix, relative_luminance};
 use crate::palette::Tone;
 
 /// Hues closer than this (in degrees) are pushed apart.
@@ -217,42 +219,11 @@ const DARK_TEXT: u32 = 0xd4d4d4;
 /// hue at `CURRENT_MATCH_OPACITY`: yellows and greens are brighter than blues
 /// and purples at the same lightness, so they get less.
 fn dark_lightness(hue: f32, s: f32) -> f32 {
-    let lum = |rgb: u32| {
-        let ch = |shift: u32| {
-            let v = ((rgb >> shift) & 0xff) as f32 / 255.0;
-            if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-        };
-        0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0)
-    };
-    let blend = |c: u32| {
-        let mix = |shift: u32| {
-            let f = ((c >> shift) & 0xff) as f32;
-            let b = ((DARK_PAGE >> shift) & 0xff) as f32;
-            ((f * CURRENT_MATCH_OPACITY + b * (1.0 - CURRENT_MATCH_OPACITY)).round() as u32) << shift
-        };
-        mix(16) | mix(8) | mix(0)
-    };
-    let text = lum(DARK_TEXT);
+    let text = relative_luminance(DARK_TEXT);
     (20..=45)
         .rev()
         .map(|l| l as f32 / 100.0)
-        .find(|&l| (text + 0.05) / (lum(blend(hsl_to_rgb(hue, s, l))) + 0.05) >= 4.6)
+        .find(|&l| (text + 0.05) / (relative_luminance(mix(hsl_to_rgb(hue, s, l), DARK_PAGE, CURRENT_MATCH_OPACITY)) + 0.05) >= 4.6)
         .unwrap_or(0.20)
 }
 
-pub fn hsl_to_rgb(hue: f32, s: f32, l: f32) -> u32 {
-    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
-    let h = (hue.rem_euclid(360.0)) / 60.0;
-    let x = c * (1.0 - (h % 2.0 - 1.0).abs());
-    let (r, g, b) = match h as u32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    let m = l - c / 2.0;
-    let byte = |v: f32| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u32;
-    (byte(r) << 16) | (byte(g) << 8) | byte(b)
-}

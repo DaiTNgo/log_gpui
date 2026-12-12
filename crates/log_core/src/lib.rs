@@ -2,6 +2,7 @@
 
 pub mod archive;
 pub mod archive_cache;
+pub mod color_math;
 pub mod column;
 pub mod columns;
 pub mod count;

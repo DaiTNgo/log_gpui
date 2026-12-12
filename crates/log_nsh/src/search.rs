@@ -322,14 +322,9 @@ pub fn position(w: Ws) -> Option<String> {
     })
 }
 
-/// `color` at `alpha` over the white of the view.
-fn tint(color: u32, alpha: f32) -> u32 {
-    crate::kit::pal::tint(color, alpha)
-}
-
 /// The color behind a Match: stronger on the selected row.
 pub fn hit_bg(color: u32, current: bool) -> u32 {
-    tint(color, if current { CURRENT_MATCH_OPACITY } else { MATCH_OPACITY })
+    pal::tint(color, if current { CURRENT_MATCH_OPACITY } else { MATCH_OPACITY })
 }
 
 /// A cell's text in `color` with its Matches painted behind, and Markers
@@ -423,7 +418,7 @@ pub fn field_segments(text: &str, regex: bool, bad: Option<&Bad>) -> Vec<(Range<
         .filter(|w| w[0] < w[1])
         .map(|w| {
             let r = w[0]..w[1];
-            let bg = colored.iter().find(|(c, _)| c.start <= r.start && r.end <= c.end).map(|(_, col)| tint(*col, MATCH_OPACITY));
+            let bg = colored.iter().find(|(c, _)| c.start <= r.start && r.end <= c.end).map(|(_, col)| pal::tint(*col, MATCH_OPACITY));
             let ud = wrong.as_ref().is_some_and(|x| x.start <= r.start && r.end <= x.end);
             (r, bg, ud)
         })

@@ -137,21 +137,18 @@ pub(crate) mod pal {
     /// A row's ground under the pointer: its own ground a little darker,
     /// so a chosen or painted row keeps its color.
     pub fn hovered(ground: u32) -> u32 {
-        let mix = |s: u32| {
-            let c = ((ground >> s) & 0xFF) as f32;
-            let f = ((FG >> s) & 0xFF) as f32;
-            ((c * 0.955 + f * 0.045).round() as u32) << s
-        };
-        mix(16) | mix(8) | mix(0)
+        blend(ground, FG, 0.045)
     }
 
     /// `color` laid over BG at `alpha` (0..1): a lighter ground of the same hue.
     pub fn tint(color: u32, alpha: f32) -> u32 {
-        let mix = |s: u32| {
-            let c = ((color >> s) & 0xFF) as f32;
-            ((c * alpha + 255.0 * (1.0 - alpha)).round() as u32) << s
-        };
-        mix(16) | mix(8) | mix(0)
+        blend(BG, color, alpha)
+    }
+
+    /// `over` laid on `base` at `alpha` (0..1), mixed in sRGB.
+    pub fn blend(base: u32, over: u32, alpha: f32) -> u32 {
+        use nsh_core::color::rgb;
+        u32::from(rgb(base).blend(rgb(over).alpha(alpha))) >> 8
     }
 }
 
