@@ -80,13 +80,18 @@ fn opens_ticked_files_as_one_space_then_a_glob_then_recent() {
     let (one, two, three) = (joined.find("api one").unwrap(), joined.find("gw two").unwrap(), joined.find("api three").unwrap());
     assert!(one < two && two < three, "merged by time: {joined}");
 
-    // A glob opens every match, as a second space ("payments 2"); a tab each.
+    // A glob of the same files opens "payments" again; "Make a new one"
+    // makes a second space ("payments 2"); a tab each.
     app.press("id:open-files").unwrap();
     settle(&mut app, 200);
     app.type_text("id:pk-input", &format!("{}/*.log", dir.display())).unwrap();
     settle(&mut app, 200);
     assert!(has(&app, "Open all 2 matching files"), "{:?}", texts(&app));
     app.submit("id:pk-input").unwrap();
+    settle(&mut app, 1500);
+    assert!(has(&app, "Opened the existing Log Space payments") && has(&app, "Make a new one"), "{:?}", texts(&app));
+    assert!(!shows(&app, "id:space-2") && !shows(&app, "id:tab-2"), "no second space: {:?}", texts(&app));
+    app.press("id:toast-action").unwrap();
     settle(&mut app, 1500);
     assert!(has(&app, "payments 2"), "second space: {:?}", texts(&app));
     app.press("id:tab-1").unwrap();

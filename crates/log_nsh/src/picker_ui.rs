@@ -177,7 +177,6 @@ fn is_archive_name(name: &str) -> bool {
 
 pub fn picker_overlay(w: Ws) -> impl IntoElement {
     let Ws { spaces, pk_open, pk_q, pk_ticked, pk_into, pk_into_menu, pk_field, recent, .. } = w;
-    let open_space = move |p: Vec<PathBuf>, into: Option<u64>| w.open_space(p, into);
     let close_picker = move || w.close_picker();
     let pk_local = move || w.pk_local();
     let pk_listing = move || w.pk_listing();
@@ -235,7 +234,7 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
                                 .test_id(&format!("recent-{i}"))
                                 .on_press(move || {
                                     close_picker();
-                                    open_space(paths.clone(), None);
+                                    w.open_new_space(paths.clone(), None, Vec::new());
                                 }),
                         );
                     }

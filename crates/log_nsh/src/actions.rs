@@ -64,7 +64,7 @@ impl Ws {
     }
 
     /// Opens files and folders (every file in a folder, not its folders), as
-    /// one new Log Space.
+    /// one new Log Space (or the Static Log Space of exactly these files).
     pub fn open_paths(self, paths: Vec<PathBuf>) {
         let mut files = Vec::new();
         for p in paths {
@@ -78,7 +78,7 @@ impl Ws {
             self.say("Nothing to open: no files there".to_string());
             return;
         }
-        self.open_space(files, None);
+        self.open_new_space(files, None, Vec::new());
     }
 
     /// Files dropped anywhere on the window open as one new Log Space.
