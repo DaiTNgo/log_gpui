@@ -229,6 +229,9 @@ fn a_log_space_reads_with_one_log_format_and_its_columns_follow_it() {
     settle(&mut app, 100);
     app.choose_menu_item("Open in new Log Space").unwrap();
     wait_until(&mut app, "worker alone", |a| has(a, "2 lines") && shows(a, "columns-head-thread"));
+    // A new Log Space opens with its Bottom View hidden: ⌘J shows it.
+    app.press_key("mod+j").unwrap();
+    settle(&mut app, 200);
     assert_eq!(heads(&app), v(&["time", "thread", "level", "verb", "message"]), "a new Log Space: every column on");
     drop(app);
     let _ = std::fs::remove_dir_all(&root);

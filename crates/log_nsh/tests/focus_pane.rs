@@ -205,8 +205,8 @@ fn lists_search_and_filter_finds_and_bookmarks() {
     app.right_click("id:focus-tab-1").unwrap();
     settle(&mut app, 100);
     let menu: Vec<String> = app.menu().unwrap_or_default().into_iter().map(|e| e.label.to_string()).collect();
-    assert!(["Bookmark all lines", "Export lines…", "Split right", "Float", "Open in new window", "Duplicate tab", "Close tab"].iter().all(|l| menu.iter().any(|m| m == l)), "menu: {menu:?}");
-    assert!(!menu.iter().any(|m| m == "Open in new tab"), "menu: {menu:?}");
+    assert!(["Bookmark all lines", "Export lines…", "Left", "Right", "Open in new window", "Duplicate tab", "Close tab"].iter().all(|l| menu.iter().any(|m| m == l)), "menu: {menu:?}");
+    assert!(!menu.iter().any(|m| m.contains("Float") || m == "Back to tab" || m == "Open in new tab"), "menu: {menu:?}");
     app.choose_menu_item("Bookmark all lines").unwrap();
     wait_until(&mut app, "bookmarked", |a| has(a, "Bookmarked all lines"));
 

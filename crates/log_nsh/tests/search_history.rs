@@ -238,7 +238,10 @@ fn search_and_find_keep_their_histories() {
     // Focus Find: its own history.
     let fh = "fp-find-history";
     search(&mut app, "payment || user");
-    app.press_key("mod+j").unwrap();
+    // The first Search already showed the Bottom View (bottom-view-placement).
+    if !shows(&app, "id:fp-find") {
+        app.press_key("mod+j").unwrap();
+    }
     wait_until(&mut app, "the Focus Tab", |a| shows(a, "id:fp-find"));
     open_list(&mut app, fh);
     assert_list(&mut app, fh, &["seed-find"]);

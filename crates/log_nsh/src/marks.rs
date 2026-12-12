@@ -564,27 +564,6 @@ impl Ws {
         rows.iter().filter_map(|&r| sp.space.raw(r).map(|(t, _)| t)).collect::<Vec<_>>().join("\n")
     }
 
-    /// Open in new tab: `rows` of the shown Log Space as a Log Space of
-    /// their own ("api-prod · bookmarks"), read from a copy kept under the
-    /// config folder; the files they came from are unchanged.
-    pub fn open_lines_in_tab(self, rows: &[usize], what: &str) {
-        if rows.is_empty() {
-            return self.say("No lines to open".into());
-        }
-        let name = format!("{} · {what}", self.space_name());
-        let dir = crate::picker::config_dir().join("tabs");
-        let path = dir.join(format!("{}-{}.log", what, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis())));
-        let text = self.lines_text(rows) + "\n";
-        match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, text)) {
-            Ok(()) => {
-                let taken = self.names_taken();
-                let name = crate::space::numbered(&name, &taken);
-                self.open_space_as(vec![path], None, Some(name.clone()), vec![name]);
-            }
-            Err(e) => self.say(format!("Could not open the lines: {e}")),
-        }
-    }
-
     pub fn copy_lines(self) {
         let rows = self.lines_for(None);
         if rows.is_empty() {
