@@ -196,6 +196,20 @@ pub fn install_leave(w: Ws) {
     });
 }
 
+/// The folder above the one listed on a Device, for Back (None at `/`, or
+/// for a file, a glob or a command).
+pub fn up_of(w: Ws, q: &str) -> Option<String> {
+    let t = parse(q)?;
+    match &t {
+        Typed::Device(_) => {}
+        Typed::Path(_, p) if p.is_empty() || (p.ends_with('/') && !device::is_glob(p)) => {}
+        _ => return None,
+    }
+    let name = device_of(&t).to_string();
+    let dir = w.live.pk.listing.with(|l| l.as_ref().filter(|(n, _, _)| *n == name).map(|(_, d, _)| d.clone()))?;
+    (dir != "/").then(|| format!("{name}:{}", device::dir_of(dir.trim_end_matches('/'))))
+}
+
 /// What Follow reads now: the files ticked, or the file or glob typed, or the command.
 pub fn targets(w: Ws) -> Option<(String, Vec<Follow>, bool)> {
     let t = parse(&w.pk_q.get())?;
@@ -519,30 +533,16 @@ pub fn body(w: Ws) -> View {
     let listing = pk.listing.get();
     let Some((n, dir, r)) = listing.filter(|(n, _, _)| *n == name) else { return note(format!("Reading {name}…"), pal::FAINT) };
     let _ = n;
-    let mut v = view().py(px(4.0)).child(view().h(px(26.0)).justify_end().pb(px(3.0)).px(px(14.0)).child(ui(format!("{name}:{dir}")).text_size(px(11.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FAINT))));
+    let mut v = view().py(px(4.0));
+    // The folder is in the field, unless only the Device (or a glob) is typed.
+    if matches!(t, Typed::Device(_)) || glob || matches!(&t, Typed::Path(_, p) if p.is_empty()) {
+        v = v.child(view().h(px(26.0)).justify_end().pb(px(3.0)).px(px(14.0)).child(ui(format!("{name}:{dir}")).text_size(px(11.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FAINT))));
+    }
     let entries = match r {
         None => return v.child(note(format!("Listing {dir} on {name}…"), pal::FAINT)),
         Some(Err(e)) => return v.child(note(format!("Can't list {dir} on {name}: {e}"), pal::ERROR)),
         Some(Ok(e)) => e,
     };
-    if dir != "/" {
-        let up = device::dir_of(dir.trim_end_matches('/'));
-        let n2 = name.clone();
-        v = v.child(
-            view()
-                .h(px(30.0))
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .px(px(14.0))
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(pal::HOVER)))
-                .test_id("pk-up")
-                .on_press(move || crate::picker_ui::nav(w, format!("{n2}:{up}")))
-                .child(icon(ic::UP, 14.0).text_color(rgb(pal::FAINT)))
-                .child(mono("..").text_size(px(12.5))),
-        );
-    }
     let typed_path = match &t {
         Typed::Path(_, p) => p.clone(),
         _ => String::new(),
@@ -677,7 +677,7 @@ pub fn footer(w: Ws) -> View {
     let since = o.since.get();
     let at = o.at.get();
     let parts = if n == 0 {
-        vec![view().child(ui("Tick files, or type a path or glob after the Device").text_size(px(12.5)).text_color(rgb(pal::FAINT)))]
+        Vec::new()
     } else if copy {
         vec![tok(w, "Copy whole", "how", "pk-how"), view().child(ui(what_text).truncate().text_size(px(12.5)).text_color(rgb(pal::FG))), view().child(ui("from").text_size(px(12.5)).text_color(rgb(pal::FG2))), tok(w, device.clone(), "on", "pk-on"), view().child(ui("into a new Static Log Space").text_size(px(12.5)).text_color(rgb(pal::FG2)))]
     } else {

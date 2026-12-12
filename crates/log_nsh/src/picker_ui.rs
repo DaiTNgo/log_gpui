@@ -389,7 +389,8 @@ pub fn opt_off(label: impl Into<String>, hint: impl Into<String>, id: impl Into<
 pub fn pop_menu(w: Ws, which: &'static str, left: f32, id: &str, items: Vec<Opt>) -> View {
     let pop = w.pk_opt.pop;
     if pop.get() != Some(which) {
-        return view();
+        // Out of the row's flow: a closed menu adds no gap beside the buttons.
+        return view().absolute();
     }
     let mut m = view().absolute().left(px(left)).bottom(px(44.0)).w(px(300.0)).py(px(4.0)).rounded(px(7.0)).border_1().border_color(rgb(pal::LINE)).bg(rgb(pal::BG)).test_id(id);
     for o in items {
@@ -458,8 +459,9 @@ pub fn go_button(label: &str, id: &str, can: bool, go: impl Fn() + 'static) -> V
         .px(px(12.0))
         .rounded(px(6.0))
         .cursor_pointer()
-        .bg(rgb(if can { pal::ACCENT } else { pal::TRACK_OFF }))
-        .opacity(if can { 1.0 } else { 0.45 })
+        .border_1()
+        .border_color(rgb(if can { pal::ACCENT } else { pal::LINE }))
+        .bg(rgb(if can { pal::ACCENT } else { pal::CHROME }))
         .label(label.to_string())
         .test_id(id)
         .on_press(move || {
@@ -467,8 +469,8 @@ pub fn go_button(label: &str, id: &str, can: bool, go: impl Fn() + 'static) -> V
                 go();
             }
         })
-        .child(ui(label.to_string()).text_color(rgb(pal::BG)).font_weight(FontWeight(600)))
-        .child(ui("⏎").text_size(px(11.0)).text_color(rgb(pal::BG)))
+        .child(ui(label.to_string()).text_color(rgb(if can { pal::BG } else { pal::GHOST })).font_weight(FontWeight(600)))
+        .child(ui("⏎").text_size(px(11.0)).text_color(rgb(if can { pal::BG } else { pal::GHOST })))
 }
 
 /// The Options button beside the sentence (⌘.).
@@ -526,10 +528,6 @@ pub fn sentence(parts: Vec<View>) -> View {
         v = v.child(p);
     }
     v
-}
-
-fn hint_line(t: impl Into<String>) -> View {
-    view().child(ui(t.into()).text_size(px(12.5)).text_color(rgb(pal::FAINT)))
 }
 
 // ----- this Mac ---------------------------------------------------------------
@@ -592,18 +590,15 @@ fn local_foot(w: Ws) -> View {
     let entries = if follow { Vec::new() } else { o.entries.get() };
     let what = local_what(w, &targets, &entries);
     let can = (!targets.is_empty() || !entries.is_empty()) && w.pk_names.chosen(w, &local_named(w)).is_some();
-    let parts = if what.is_empty() {
-        vec![hint_line("Tick files, or type a file or a glob like *.log")]
-    } else {
-        vec![tok(w, if follow { "Follow" } else { "Open" }, "lhow", "pk-lhow"), word(what), word("in"), tok(w, local_into_text(w), "into", "pk-into")]
-    };
+    // Nothing to open yet: no sentence and no Options, only the list.
+    let parts = if what.is_empty() { Vec::new() } else { vec![tok(w, if follow { "Follow" } else { "Open" }, "lhow", "pk-lhow"), word(what.clone()), word("in"), tok(w, local_into_text(w), "into", "pk-into")] };
     let lhow = vec![
         opt("Open", "as they are · Static", !follow, "pk-lhow-open", move || o.follow_local.set(false)),
         opt("Follow", "as they grow · Live", follow, "pk-lhow-follow", move || o.follow_local.set(true)),
     ];
     foot(
         sentence(parts),
-        vec![options_button(w), go_button(if follow { "Follow" } else { "Open" }, "pk-open", can, move || go_local(w))],
+        if what.is_empty() { vec![go_button(if follow { "Follow" } else { "Open" }, "pk-open", false, || {})] } else { vec![options_button(w), go_button(if follow { "Follow" } else { "Open" }, "pk-open", can, move || go_local(w))] },
         vec![pop_menu(w, "lhow", 14.0, "pk-lhow-menu", lhow), pop_menu(w, "into", 90.0, "pk-into-menu", local_into_opts(w, false))],
     )
 }
@@ -749,10 +744,9 @@ fn local_list(w: Ws) -> View {
         Err(e) => v.child(view().p(px(14.0)).child(text(format!("Can't read this folder: {e}")).font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::ERROR)))),
         Ok((dir, pat, entries)) => {
             let follow = o.follow_local.get();
-            v = v.child(head(format!("{}{}", picker::tilde(&dir), if pat.is_empty() { String::new() } else { format!(" · {pat}") })));
-            if let Some(parent) = dir.parent() {
-                let up = format!("{}/", picker::tilde(parent).trim_end_matches('/'));
-                v = v.child(row(ic::UP, pal::FAINT, "..".into(), String::new(), String::new()).test_id("pk-up").on_press(move || nav(w, up.clone())));
+            // The folder is in the field; a pattern says which folder it filters.
+            if !pat.is_empty() {
+                v = v.child(head(format!("{} · {pat}", picker::tilde(&dir))));
             }
             if entries.is_empty() {
                 v = v.child(view().px(px(14.0)).py(px(8.0)).child(ui("Nothing here matches.").text_size(px(12.0)).text_color(rgb(pal::FAINT))));
@@ -964,11 +958,61 @@ pub fn nav(w: Ws, q: impl Into<String>) {
     w.pk_q.set(q);
 }
 
-/// Back: where the picker was before the last step, else its start list.
+/// The folder above the one listed, for Back: of this Mac up to `~/` or `/`,
+/// of a Device up to `/`. None for anything else (a glob, a file, a server).
+pub fn up_of(w: Ws, q: &str) -> Option<String> {
+    let q = q.trim();
+    if q.is_empty() || is_quick(w, q) {
+        return None;
+    }
+    if !picker::is_local(q) {
+        return crate::live::picker::up_of(w, q);
+    }
+    if !q.ends_with('/') {
+        return None;
+    }
+    let p = picker::expand(q);
+    if picker::tilde(&p) == "~/" {
+        return None;
+    }
+    let parent = p.parent()?;
+    Some(format!("{}/", picker::tilde(parent).trim_end_matches('/')))
+}
+
+/// What Back names: the folder it goes up to, else Back.
+fn back_label(w: Ws, q: &str) -> String {
+    match up_of(w, q) {
+        Some(up) => {
+            let t = up.trim_end_matches('/');
+            match t.rsplit(['/', ':']).next() {
+                _ if t.is_empty() => "/".to_string(),
+                Some("") => t.to_string(),
+                Some(last) => last.to_string(),
+                None => "Back".to_string(),
+            }
+        }
+        None => "Back".to_string(),
+    }
+}
+
+/// Back: up a folder, else where the picker was before the last step, else its start list.
 pub fn go_back(w: Ws) {
     // Quick Connect with nothing typed: back to the start list.
     if w.pk_opt.quick.get_untracked() && w.pk_q.get_untracked().trim().is_empty() {
         w.pk_opt.quick.set(false);
+        w.pk_field.focus();
+        return;
+    }
+    // In a folder: up to the one holding it (the step down here is undone).
+    let q = w.pk_q.get_untracked();
+    if let Some(up) = untracked(|| up_of(w, &q)) {
+        w.pk_opt.back.update(|b| {
+            if b.last() == Some(&up) {
+                b.pop();
+            }
+        });
+        w.pk_opt.pop.set(None);
+        w.pk_q.set(up);
         w.pk_field.focus();
         return;
     }
@@ -1114,9 +1158,10 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
                 2
             }
         });
+        let has_files = computed(move || !local_targets(w).is_empty() || (!o.follow_local.get() && !o.entries.with(|e| e.is_empty())));
         let options = dynamic(move || {
             let m = mode.get();
-            if !o.adv.get() || m == 0 {
+            if !o.adv.get() || m == 0 || (m == 1 && !has_files.get()) {
                 return view();
             }
             let inner = untracked(|| if m == 1 { local_options(w) } else { crate::live::picker::options(w) });
@@ -1150,7 +1195,7 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
             .on_press(|| {})
             .child(
                 view()
-                    .h(px(46.0))
+                    .h(px(50.0))
                     .flex_none()
                     .flex_row()
                     .items_center()
@@ -1158,44 +1203,65 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
                     .px(px(14.0))
                     .border_b(px(1.0))
                     .border_color(rgb(pal::LINE_SOFT))
-                    // Back: to where the picker was before (the start list at last).
+                    // Back: up a folder, else to where the picker was before; it names where.
                     .child(when(move || !pk_q.get().trim().is_empty() || o.quick.get(), move || {
                         view()
-                            .w(px(24.0))
-                            .h(px(24.0))
+                            .h(px(28.0))
                             .flex_none()
-                            .rounded(px(5.0))
+                            .flex_row()
                             .items_center()
-                            .justify_center()
+                            .gap(px(4.0))
+                            .pl(px(6.0))
+                            .pr(px(9.0))
+                            .rounded(px(6.0))
+                            .border_1()
+                            .border_color(rgb(pal::LINE))
+                            .bg(rgb(pal::BG))
                             .cursor_pointer()
                             .hover(|s| s.bg(rgb(pal::HOVER)))
                             .label("Back")
                             .test_id("pk-back")
                             .on_press(move || go_back(w))
-                            .child(icon(ic::BACK, 14.0).text_color(rgb(pal::MUTED)))
+                            .child(icon(ic::BACK, 14.0).text_color(rgb(pal::FG2)))
+                            .child(ui(move || SharedString::from(back_label(w, &pk_q.get()))).max_w(px(140.0)).truncate().text_size(px(12.0)).text_color(rgb(pal::FG2)).test_id("pk-back-label"))
                     }))
+                    // The field: framed, and its frame turns accent while typed in.
                     .child(
-                        input()
+                        view()
                             .flex_1()
-                            .font_family(MONO)
-                            .text_size(px(13.5))
-                            // Quick Connect: what to type, in place of a line saying it.
-                            .placeholder(move || if o.quick.get() { "user@host[:port][:/path]".to_string() } else { "Open a file, folder, *.log or user@host:/path".to_string() })
-                            .label("Path or user@host:/path")
-                            .value(pk_q)
-                            .on_change(move |s: &str| {
-                                pk_q.set(s.to_string());
-                                o.pop.set(None);
-                            })
-                            .on_submit(move |q: &str| {
-                                if is_quick(w, q) {
-                                    quick_go(w, q);
-                                } else {
-                                    w.pk_go()
-                                }
-                            })
-                            .element_ref(&pk_field)
-                            .test_id("pk-input"),
+                            .min_w(px(0.0))
+                            .h(px(30.0))
+                            .flex_row()
+                            .items_center()
+                            .px(px(10.0))
+                            .rounded(px(6.0))
+                            .border_1()
+                            .border_color(rgb(pal::LINE))
+                            .bg(rgb(pal::BG))
+                            .focus_within(|s| s.border_color(rgb(pal::ACCENT)))
+                            .child(
+                                input()
+                                    .flex_1()
+                                    .font_family(MONO)
+                                    .text_size(px(13.5))
+                                    // Quick Connect: what to type, in place of a line saying it.
+                                    .placeholder(move || if o.quick.get() { "user@host[:port][:/path]".to_string() } else { "Open a file, folder, *.log or user@host:/path".to_string() })
+                                    .label("Path or user@host:/path")
+                                    .value(pk_q)
+                                    .on_change(move |s: &str| {
+                                        pk_q.set(s.to_string());
+                                        o.pop.set(None);
+                                    })
+                                    .on_submit(move |q: &str| {
+                                        if is_quick(w, q) {
+                                            quick_go(w, q);
+                                        } else {
+                                            w.pk_go()
+                                        }
+                                    })
+                                    .element_ref(&pk_field)
+                                    .test_id("pk-input"),
+                            ),
                     )
                     .child(ui(move || {
                         let q = pk_q.get();
