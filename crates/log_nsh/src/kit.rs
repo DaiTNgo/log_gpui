@@ -32,7 +32,9 @@ pub(crate) mod pal {
     pub const BACKDROP: u32 = 0x1F24301A;
     /// Under the Open picker, which covers more of the window.
     pub const BACKDROP_STRONG: u32 = 0x1F243033;
-    pub const SCROLL_THUMB: u32 = 0x4B55638C;
+    /// A scroll bar's thumb: this grey at a low alpha, darker under the
+    /// pointer and while dragged (`kit::bars`).
+    pub const SCROLL_THUMB: u32 = 0x4B5563;
 
     // ----- text, darkest to faintest (all but GHOST read at 4.5:1 on BG)
     pub const FG: u32 = 0x1F2430;
@@ -296,4 +298,64 @@ pub(crate) fn colored(line: &str, size: f32) -> Text {
         out = out.child(SharedString::from(line[at..].to_string()));
     }
     out
+}
+
+/// Scroll bars in the manner of Zed's: no track, a thin rounded thumb laid
+/// over the content's edge, faint until the pointer is on it. It shows while
+/// the view scrolls (and while the pointer is on it), then fades away.
+pub(crate) mod bars {
+    use super::pal;
+    use nsh_base::{ScrollbarEntrance, ScrollbarLook, ScrollbarMode, ScrollbarMotion, ScrollbarTheme};
+    use nsh_core::prelude::*;
+
+    /// The shortest a thumb gets, so it stays easy to grab.
+    pub(crate) const MIN_THUMB: f32 = 32.0;
+    /// Shown while scrolling, not on hover: a hidden `hover` bar would take the
+    /// clicks of the 12 pt along every list's edge (a row's buttons there).
+    pub(crate) const MODE: ScrollbarMode = ScrollbarMode::Scrolling;
+
+    /// How the bars come and go: a quick fade in, a slower fade out.
+    pub(crate) fn motion() -> ScrollbarMotion {
+        let mut m = ScrollbarMotion::default();
+        m.idle = 1200.0;
+        m.enter = 120.0;
+        m.exit = 300.0;
+        m.entrance = ScrollbarEntrance::Fade;
+        m
+    }
+
+    /// The thumb: a pill, faint, darker under the pointer and while dragged.
+    pub(crate) fn thumb_class() -> String {
+        let c = format!("#{:06X}", pal::SCROLL_THUMB);
+        format!("w-full h-full rounded-full bg-[{c}]/30 hover:bg-[{c}]/50 active:bg-[{c}]/65 transition-colors duration-150")
+    }
+
+    /// The track, along the right edge (vertical) or the bottom (horizontal):
+    /// a 12 pt strip whose thumb is 6 pt thick, 8 pt under the pointer.
+    pub(crate) fn track_class(vertical: bool) -> &'static str {
+        if vertical {
+            "absolute inset-y-0 right-0 w-[12px] p-[3px] hover:px-[2px] transition-all duration-150"
+        } else {
+            "absolute inset-x-0 bottom-0 h-[12px] p-[3px] hover:py-[2px] transition-all duration-150"
+        }
+    }
+
+    fn look(vertical: bool) -> ScrollbarLook {
+        let mut l = ScrollbarLook::default();
+        l.class = Some(track_class(vertical).into());
+        l.thumb_class = Some(thumb_class().into());
+        l
+    }
+
+    /// Every scroll view and list of the app draws these bars in place of
+    /// the platform's indicator (the Main View draws its own: `grid::bar`).
+    pub(crate) fn install() {
+        let mut t = ScrollbarTheme::default();
+        t.mode = MODE;
+        t.motion = motion();
+        t.min_thumb_length = px(MIN_THUMB);
+        t.vertical = Some(look(true));
+        t.horizontal = Some(look(false));
+        nsh_base::set_scrollbar_theme(Some(t));
+    }
 }

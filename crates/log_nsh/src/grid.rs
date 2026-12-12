@@ -463,23 +463,37 @@ pub(crate) fn content_width(w: Ws) -> f32 {
     fixed + 16.0 + (widest.min(MAX_CHARS) + 1.0) * CHAR_W
 }
 
-/// A scroll bar of the Main View, over what it scrolls: it shows while the
-/// view scrolls (and while the pointer is on it), then fades; its thumb is
-/// dragged, its track pressed. The vertical one lies over the overview
-/// ruler (under the Column Header), the horizontal one over the rows' bottom.
+/// A scroll bar of the Main View, over what it scrolls, in the app's look
+/// (`kit::bars`): it shows while the view scrolls and while the pointer is
+/// on it, then fades; its thumb is dragged, its track pressed. The vertical
+/// one lies over the overview ruler (under the Column Header), its thumb as
+/// wide as the ruler and see-through, so the marks stay in view, as Zed's
+/// editor does; the horizontal one is a thin pill over the rows' bottom.
 pub(crate) fn bar(target: ElementRef, axis: nsh_core::geometry::Axis, id: &str, label: &'static str) -> View {
+    use crate::kit::bars;
     use nsh_core::geometry::Axis;
     let vertical = axis == Axis::Vertical;
+    let thumb = if vertical {
+        let c = format!("#{:06X}", pal::SCROLL_THUMB);
+        format!("w-full h-full rounded-[3px] bg-[{c}]/20 border border-[{c}]/25 hover:bg-[{c}]/35 active:bg-[{c}]/45 transition-colors duration-150")
+    } else {
+        bars::thumb_class()
+    };
     let bar = nsh_base::scrollbar()
         .scroll(target)
         .axis(axis)
-        .mode(nsh_base::ScrollbarMode::Scrolling)
-        .min_thumb_length(px(32.0))
+        .mode(bars::MODE)
+        .motion(bars::motion())
+        .min_thumb_length(px(bars::MIN_THUMB))
         .accessibility_label(label)
-        .thumb_style(|s| s.bg(rgba(pal::SCROLL_THUMB)).rounded(px(4.0)))
+        .thumb_class(thumb)
         .size_full();
-    let v = view().absolute().p(px(2.0)).pointer_events(PointerEvents::BoxNone).test_id(id);
-    let v = if vertical { v.top(px(0.0)).bottom(px(0.0)).left(px(0.0)).right(px(0.0)) } else { v.left(px(0.0)).right(px(0.0)).bottom(px(0.0)).h(px(10.0)) };
+    let v = view().absolute().pointer_events(PointerEvents::BoxNone).test_id(id);
+    let v = if vertical {
+        v.top(px(0.0)).bottom(px(0.0)).left(px(1.0)).right(px(0.0)).py(px(1.0)).px(px(1.0))
+    } else {
+        v.left(px(0.0)).right(px(0.0)).bottom(px(0.0)).h(px(12.0)).p(px(3.0))
+    };
     v.child(bar)
 }
 
