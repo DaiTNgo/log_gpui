@@ -1,8 +1,11 @@
 //! The Bookmarks tab of the Focus Pane: a card per Bookmark (number, a note
-//! to type, file : lines, time, × to remove, ⋮⋮ to reorder), its lines (a
-//! click goes to the line in the view and the Inspector), "↑ More above /
-//! ↓ More below", a "⋯" row for the lines in between, which a click shows;
-//! and the blue "Adding to" strip while "+ Add lines" is on.
+//! to type, file : lines, time and Δt, × to remove, ⋮⋮ to reorder; a right
+//! click offers "Move to ▸" another list and "Remove bookmark"), its lines
+//! as stored, whatever columns show (a click on one goes to it in the view
+//! and the Inspector; a line that left the Live Window shows dimmed as "no
+//! longer held"), "↑ More above / ↓ More below", a "⋯" row for the lines in
+//! between, which a click shows; and the blue "Adding to" strip while "+ Add
+//! lines" is on.
 
 use crate::file::clock;
 use crate::kit::*;
@@ -61,15 +64,16 @@ fn text_btn(label: impl IntoReactive<SharedString>, id: String, press: impl Fn()
         .child(ui(label).text_size(px(11.5)).text_color(rgb(pal::ACCENT)))
 }
 
-/// One line of a card: its number in the file and its text. A click goes to
-/// it; × takes it out of the Bookmark. `dim` is a line in a gap, shown but not kept.
+/// One line of a card: its number in the file and its stored text (whole,
+/// whatever columns show). A click on it goes to it in the view; × takes it
+/// out of the Bookmark. `dim` is a line in a gap, shown but not kept.
 fn card_line(w: Ws, b: &Bookmark, k: usize, row: usize, dim: bool) -> View {
     let Some(sp) = w.file.get() else { return view() };
     let (line, _) = sp.space.raw(row).unwrap_or_default();
     let num = sp.space.place(row).map_or(row + 1, |(_, l)| l + 1);
     let paint = w.paint_of(row, &line);
     let (id, rows) = (b.id, b.rows.clone());
-    let can_x = !dim && rows.len() > 1;
+    let can_x = !dim && b.len() > 1;
     view()
         .h(px(20.0))
         .flex_row()
@@ -77,7 +81,6 @@ fn card_line(w: Ws, b: &Bookmark, k: usize, row: usize, dim: bool) -> View {
         .opacity(if dim { 0.55 } else { 1.0 })
         .cursor_pointer()
         .hover(|s| s.bg(rgb(pal::ROW_HOVER)))
-        .label("Go to this line in the view")
         .test_id(&format!("bm-{k}-line-{num}"))
         .on_press(move || w.show_line(row))
         .child(mono(spaced(num)).w(px(56.0)).pr(px(10.0)).text_right().text_size(px(11.0)).text_color(rgb(pal::GHOST)))
@@ -97,13 +100,51 @@ fn card_line(w: Ws, b: &Bookmark, k: usize, row: usize, dim: bool) -> View {
         }))
 }
 
+/// A line of a card that left the Live Window: the number it had and "no
+/// longer held", dimmed; no click, no text to copy; × still takes it out.
+fn gone_line(w: Ws, b: &Bookmark, k: usize, g: &crate::marks::Gone) -> View {
+    let (id, file, seq, num) = (b.id, g.file, g.seq, g.line);
+    let can_x = b.len() > 1;
+    view()
+        .h(px(20.0))
+        .flex_row()
+        .items_center()
+        .opacity(0.55)
+        .test_id(&format!("bm-{k}-gone-{num}"))
+        .child(mono(spaced(num)).w(px(56.0)).pr(px(10.0)).text_right().text_size(px(11.0)).text_color(rgb(pal::GHOST)))
+        .child(ui("no longer held").flex_1().text_size(px(12.0)).italic().text_color(rgb(pal::FAINT)))
+        .child(when(move || can_x, move || {
+            view()
+                .w(px(20.0))
+                .h(px(20.0))
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .label("Remove this line from the bookmark")
+                .test_id(&format!("bm-{k}-gone-x-{num}"))
+                .on_press(move || w.remove_gone_line(id, file, seq))
+                .child(icon(ic::CLOSE, 10.0).text_color(rgb(pal::FAINT)))
+        }))
+}
+
+/// "10:00:12 · 2.4 s": the time of the card's first line held, then the Δt
+/// of its lines when two of them or more have a timestamp.
+fn card_time(w: Ws, b: &Bookmark) -> String {
+    let time = w.file.with(|f| f.as_ref().and_then(|f| b.rows.first().and_then(|&r| f.space.parsed(r, 1).first().map(|r| clock(&r.time))))).unwrap_or_default();
+    match w.bookmark_span(b) {
+        Some(span) if time.is_empty() => span.text(),
+        Some(span) => format!("{time} · {}", span.text()),
+        None => time,
+    }
+}
+
 /// One Bookmark's card; `k` is its number (1-based).
 fn card(w: Ws, b: Bookmark, k: usize) -> View {
     let marks = w.marks;
     let id = b.id;
     let is_target = w.target() == Some(id);
     let (file, lo, hi) = w.range_of(&b);
-    let time = w.file.with(|f| f.as_ref().and_then(|f| f.space.parsed(b.rows[0], 1).first().map(|r| clock(&r.time)))).unwrap_or_default();
+    let time = card_time(w, &b);
     let range = if hi != lo { format!(": {}–{}", spaced(lo), spaced(hi)) } else { format!(": {}", spaced(lo)) };
 
     let head = view()
@@ -136,7 +177,7 @@ fn card(w: Ws, b: Bookmark, k: usize) -> View {
         )
         .child(mono(file).text_size(px(11.5)).text_color(rgb(0x7A3EB1)))
         .child(mono(range).text_size(px(11.5)).text_color(rgb(pal::MUTED)).test_id(&format!("bm-{k}-range")))
-        .child(mono(time).text_size(px(11.5)).text_color(rgb(pal::FAINT)))
+        .child(mono(time).text_size(px(11.5)).text_color(rgb(pal::FAINT)).test_id(&format!("bm-{k}-time")))
         .child(
             view()
                 .px(px(8.0))
@@ -171,7 +212,11 @@ fn card(w: Ws, b: Bookmark, k: usize) -> View {
     let open = marks.open_gaps.get();
     let file_of = |r: usize| w.file.with(|f| f.as_ref().and_then(|f| f.space.place(r)).map(|(g, _)| g));
     let mut body = view().py(px(2.0));
-    {
+    // Lines that left the Live Window were its oldest: first.
+    for g in &b.gone {
+        body = body.child(gone_line(w, &b, k, g));
+    }
+    if !b.rows.is_empty() {
         let rows = b.rows.clone();
         body = body.child(view().flex_row().pl(px(56.0)).child(text_btn("↑ More above", format!("bm-{k}-above"), move || {
             if let Some(r) = w.neighbour(rows[0], false) {
@@ -181,7 +226,7 @@ fn card(w: Ws, b: Bookmark, k: usize) -> View {
             }
         })));
     }
-    let first_file = file_of(b.rows[0]);
+    let first_file = b.rows.first().and_then(|&r| file_of(r));
     for (i, &row) in b.rows.iter().enumerate() {
         if i > 0 {
             let prev = b.rows[i - 1];
@@ -210,7 +255,7 @@ fn card(w: Ws, b: Bookmark, k: usize) -> View {
         }
         body = body.child(card_line(w, &b, k, row, false));
     }
-    {
+    if !b.rows.is_empty() {
         let rows = b.rows.clone();
         body = body.child(view().flex_row().pl(px(56.0)).child(text_btn("↓ More below", format!("bm-{k}-below"), move || {
             if let Some(r) = w.neighbour(*rows.last().unwrap(), true) {
@@ -230,6 +275,7 @@ fn card(w: Ws, b: Bookmark, k: usize) -> View {
         .border_color(rgb(if is_target { pal::ACCENT } else { pal::CELL_LINE }))
         .bg(rgb(pal::BG))
         .test_id(&format!("bm-card-{k}"))
+        .on_context_menu(move |e: &ContextMenuEvent| w.card_menu(id, e.page_position))
         // Holding ⋮⋮ of another card and coming over this one moves that card here.
         .on_mouse_enter(move |e: &MouseEvent| {
             if let Some(from) = marks.card_drag.get() {

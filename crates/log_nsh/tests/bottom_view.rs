@@ -133,7 +133,7 @@ fn the_bottom_view() {
     app.press("id:fp-bookmarks").unwrap();
     settle(&mut app, 150);
     assert!(shows(&app, "id:bm-empty") && !shows(&app, "id:bm-card-1"), "list 1 is empty");
-    // × closes list 2 (with its Bookmark); one list again, no ×.
+    // × closes list 2 (its Bookmark moves to list 1); one list again, no ×.
     app.press("id:fp-bookmarks-2").unwrap();
     settle(&mut app, 150);
     app.press("id:bm-list-2-close").unwrap();
@@ -169,7 +169,7 @@ fn the_bottom_view() {
     // Bookmarks split instead: the Inspector goes back to its tab.
     app.right_click("id:fp-bookmarks").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Split right", "Float", "Open in new window", "Close list"]);
+    assert_eq!(menu(&app), vec!["Rename…", "Split right", "Float", "Open in new window", "Close list"]);
     app.choose_menu_item("Split right").unwrap();
     settle(&mut app, 200);
     assert!(shows(&app, "id:split-bm") && !shows(&app, "id:split-insp") && shows(&app, "id:bv-tab-insp"), "{:?}", texts(&app));

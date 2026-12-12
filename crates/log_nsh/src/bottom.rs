@@ -25,8 +25,9 @@
 //! hidden, it keeps its tabs and split. ⌘⇧F, ⇧⌘B, ⌃` and ⌘I open it on their
 //! group. The open tab, the places, whether it shows and the sizes are kept
 //! in `bottom_view.tsv` in the config folder; "Reset Panel Layout" puts the
-//! first ones back. The Bookmarks lists are kept in `bottom_tabs.tsv` next
-//! to it; the Focus Tabs are not kept over a restart (`focus_pane`): the
+//! first ones back. The Bookmarks lists (and the names given to them: a
+//! double click on a list's tab, or "Rename…", edits its name in place) are
+//! kept in `bottom_tabs.tsv` next to it; the Focus Tabs are not kept over a restart (`focus_pane`): the
 //! `tab` lines an older version wrote there are passed over.
 
 use crate::kit::*;
@@ -246,15 +247,19 @@ fn load() -> Layout {
     std::fs::read_to_string(layout_file()).map_or_else(|_| Layout::default(), |t| Layout::from_text(&t))
 }
 
-/// What `bottom_tabs.tsv` keeps: the Bookmarks lists and the open one.
+/// What `bottom_tabs.tsv` keeps: the Bookmarks lists, the open one, and
+/// the names given to them.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Tabs {
     pub lists: Vec<u32>,
     pub list: u32,
+    pub names: Vec<(u32, String)>,
 }
 
+/// The longest name of a Bookmarks list.
+pub const LIST_NAME_MAX: usize = 40;
+
 /// A text with no tab or line break in it (`\\`, `\t`, `\n`).
-#[cfg(test)]
 pub(crate) fn esc(s: &str) -> String {
     s.replace('\\', "\\\\").replace('\t', "\\t").replace('\n', "\\n")
 }
@@ -280,14 +285,18 @@ pub(crate) fn unesc(s: &str) -> String {
 impl Tabs {
     pub fn to_text(&self) -> String {
         let lists: Vec<String> = self.lists.iter().map(u32::to_string).collect();
-        format!("lists\t{}\nlist\t{}\n", lists.join(" "), self.list)
+        let mut s = format!("lists\t{}\nlist\t{}\n", lists.join(" "), self.list);
+        for (n, name) in self.names.iter().filter(|(n, _)| self.lists.contains(n)) {
+            s += &format!("name\t{n}\t{}\n", esc(name));
+        }
+        s
     }
 
     /// What `to_text` wrote; `None` when it holds no list (keep the
     /// defaults). The `tab` and `active` lines of an older file (its Focus
     /// Tabs) are passed over.
     pub fn from_text(text: &str) -> Option<Self> {
-        let mut t = Tabs { lists: Vec::new(), list: 1 };
+        let mut t = Tabs { lists: Vec::new(), list: 1, names: Vec::new() };
         let mut any = false;
         for line in text.lines() {
             let f: Vec<&str> = line.split('\t').collect();
@@ -297,6 +306,13 @@ impl Tabs {
                     t.lists = v.split(' ').filter_map(|x| x.parse().ok()).filter(|&n| n > 0).collect();
                 }
                 ["list", n] => t.list = n.parse().unwrap_or(1),
+                ["name", n, name] => {
+                    let name = unesc(name);
+                    if let (Ok(n), false) = (n.parse::<u32>(), name.trim().is_empty()) {
+                        t.names.retain(|(m, _)| *m != n);
+                        t.names.push((n, name));
+                    }
+                }
                 _ => {}
             }
         }
@@ -311,6 +327,8 @@ impl Tabs {
         if !t.lists.contains(&t.list) {
             t.list = t.lists[0];
         }
+        let lists = t.lists.clone();
+        t.names.retain(|(n, _)| lists.contains(n));
         Some(t)
     }
 }
@@ -321,7 +339,7 @@ pub fn tabs_file() -> PathBuf {
 
 /// The Bookmarks lists as they are now.
 fn tabs_now(w: Ws) -> Tabs {
-    Tabs { lists: w.bottom.lists.get(), list: w.bottom.list.get() }
+    Tabs { lists: w.bottom.lists.get(), list: w.bottom.list.get(), names: w.bottom.names.get() }
 }
 
 /// Puts back what `bottom_tabs.tsv` kept.
@@ -329,6 +347,7 @@ fn load_tabs(w: Ws) {
     let Some(t) = std::fs::read_to_string(tabs_file()).ok().and_then(|s| Tabs::from_text(&s)) else { return };
     w.bottom.lists.set(t.lists);
     w.bottom.list.set(t.list);
+    w.bottom.names.set(t.names);
 }
 
 /// What a held splitter or floating head moves, and its size when it was taken.
@@ -348,6 +367,11 @@ pub struct Bottom {
     /// The Bookmarks lists (their numbers, the first is 1) and the open one.
     pub lists: Signal<Vec<u32>>,
     pub list: Signal<u32>,
+    /// The names given to lists (a list not here has its default name).
+    pub names: Signal<Vec<(u32, String)>>,
+    /// The list whose tab name is being edited in place, and the text typed.
+    pub renaming: Signal<Option<u32>>,
+    pub rename_text: Signal<String>,
     /// A ⋮⋮ held: the part, and where the pointer is (in the window).
     pub drag: Signal<Option<(FpTab, f32, f32)>>,
     /// The Bottom View in the window, measured when a ⋮⋮ is taken (None while hidden).
@@ -359,7 +383,7 @@ pub struct Bottom {
 
 impl Bottom {
     pub fn new() -> Self {
-        Bottom { layout: signal(load()), lists: signal(vec![1]), list: signal(1), drag: signal(None), shown_at: signal(None), view_ref: element_ref(), drag_from: signal((0.0, 0.0)), grab: signal(None) }
+        Bottom { layout: signal(load()), lists: signal(vec![1]), list: signal(1), names: signal(Vec::new()), renaming: signal(None), rename_text: signal(String::new()), drag: signal(None), shown_at: signal(None), view_ref: element_ref(), drag_from: signal((0.0, 0.0)), grab: signal(None) }
     }
 }
 
@@ -457,22 +481,134 @@ pub fn new_list(w: Ws) {
     open_list(w, n);
 }
 
-/// × of a Bookmarks list (while there are two or more): it goes, with its Bookmarks (⌘Z brings them back).
+/// Close list (× of a list, while there are two or more): its Bookmarks
+/// move, in their order, to the end of the first list left; none is
+/// removed and nothing is asked. ⌘Z opens the list again with its name and
+/// its Bookmarks.
 pub fn close_list(w: Ws, n: u32) {
     let lists = w.bottom.lists.get_untracked();
-    if lists.len() < 2 {
+    if lists.len() < 2 || !lists.contains(&n) {
         return;
     }
-    w.change_kept("Bookmarks list closed", |k| k.bookmarks.retain(|b| b.list != n));
-    let rest: Vec<u32> = lists.into_iter().filter(|&x| x != n).collect();
+    let rest: Vec<u32> = lists.iter().copied().filter(|&x| x != n).collect();
+    let to = rest[0];
+    let undo = Undo::Lists { kept: w.marks.kept.get_untracked(), lists, list: w.bottom.list.get_untracked(), names: w.bottom.names.get_untracked() };
+    let to_name = list_name(w, to);
+    let mut moved = 0;
+    w.marks.kept.update(|k| {
+        let (mut theirs, others): (Vec<_>, Vec<_>) = std::mem::take(&mut k.bookmarks).into_iter().partition(|b| b.list == n);
+        moved = theirs.len();
+        for b in &mut theirs {
+            b.list = to;
+        }
+        k.bookmarks = others;
+        k.bookmarks.extend(theirs);
+    });
     if w.bottom.list.get_untracked() == n {
-        w.bottom.list.set(rest[0]);
+        w.bottom.list.set(to);
     }
     w.bottom.lists.set(rest);
+    w.bottom.names.update(|v| v.retain(|(m, _)| *m != n));
+    if w.bottom.renaming.get_untracked() == Some(n) {
+        w.bottom.renaming.set(None);
+    }
+    let text = match moved {
+        0 => "Bookmarks list closed".to_string(),
+        1 => format!("Moved 1 bookmark to {to_name}"),
+        m => format!("Moved {m} bookmarks to {to_name}"),
+    };
+    w.did(text, undo);
 }
 
-fn list_name(n: u32) -> String {
+/// Undo of Close list: the lists, their names and the Bookmarks as they were.
+pub fn put_lists_back(w: Ws, kept: crate::marks::Kept, lists: Vec<u32>, list: u32, names: Vec<(u32, String)>) {
+    w.marks.kept.set(kept);
+    w.bottom.lists.set(lists);
+    w.bottom.names.set(names);
+    w.bottom.list.set(list);
+}
+
+/// The name of Bookmarks list `n`: the one given to it, else "Bookmarks"
+/// (the first) or "Bookmarks N".
+pub fn list_name(w: Ws, n: u32) -> String {
+    w.bottom.names.with_untracked(|v| v.iter().find(|(m, _)| *m == n).map(|(_, s)| s.clone())).unwrap_or_else(|| default_list_name(n))
+}
+
+pub fn default_list_name(n: u32) -> String {
     if n == 1 { "Bookmarks".to_string() } else { format!("Bookmarks {n}") }
+}
+
+/// A name as typed, kept: trimmed, at most [`LIST_NAME_MAX`] characters;
+/// None when empty (the default name comes back).
+pub fn clean_list_name(typed: &str) -> Option<String> {
+    let t: String = typed.trim().chars().take(LIST_NAME_MAX).collect();
+    let t = t.trim_end().to_string();
+    (!t.is_empty()).then_some(t)
+}
+
+/// Double click on a list's tab name, or "Rename…": its name becomes a field.
+pub fn start_rename(w: Ws, n: u32) {
+    w.bottom.rename_text.set(list_name(w, n));
+    w.bottom.renaming.set(Some(n));
+}
+
+/// Enter: the name typed is kept (empty: the default name).
+pub fn commit_rename(w: Ws) {
+    let Some(n) = w.bottom.renaming.get_untracked() else { return };
+    w.bottom.renaming.set(None);
+    let name = clean_list_name(&w.bottom.rename_text.get_untracked());
+    w.bottom.names.update(|v| {
+        v.retain(|(m, _)| *m != n);
+        if let Some(name) = name {
+            v.push((n, name));
+        }
+    });
+}
+
+/// Esc: the name stays as it was.
+pub fn cancel_rename(w: Ws) {
+    w.bottom.renaming.set(None);
+}
+
+/// The name on list `n`'s tab: its name, or the field while it is renamed.
+fn list_label(w: Ws, n: u32, open: bool) -> View {
+    let id = if n == 1 { "fp-bookmarks".to_string() } else { format!("fp-bookmarks-{n}") };
+    view().flex_row().items_center().min_w(px(0.0)).child(dynamic(move || {
+        if w.bottom.renaming.get() != Some(n) {
+            w.bottom.names.with(|_| ());
+            return view().min_w(px(0.0)).child(tab_text(ui(list_name(w, n)), open).test_id(&format!("{id}-name")));
+        }
+        let always = KeyOptions { when: nsh_core::keymap::When::Always, ..KeyOptions::default() };
+        on_key_with("escape", always, move |_| cancel_rename(w));
+        let field = element_ref();
+        set_timeout(std::time::Duration::from_millis(30), move || field.focus());
+        let t = w.bottom.rename_text;
+        view().child(
+            nsh_core::element::input()
+                .w(px(140.0))
+                .h(px(20.0))
+                .px(px(4.0))
+                .rounded(px(3.0))
+                .border_1()
+                .border_color(rgb(pal::ACCENT_BORDER))
+                .text_size(px(12.0))
+                .label("List name")
+                .value(t)
+                .on_change(move |s: &str| t.set(s.chars().take(LIST_NAME_MAX).collect()))
+                .on_submit(move |_: &str| commit_rename(w))
+                .element_ref(&field)
+                .test_id(&format!("{id}-rename")),
+        )
+    }))
+}
+
+/// A press on list `n`'s tab: opens it; a double click edits its name.
+fn press_list(w: Ws, n: u32, e: &PressEvent, open: impl Fn()) {
+    if e.clicks == 2 {
+        start_rename(w, n);
+    } else if e.clicks < 2 {
+        open();
+    }
 }
 
 /// Loads the open group and whether it shows; keeps the layout whenever it
@@ -594,7 +730,8 @@ fn tab_menu(w: Ws, k: FpTab, at: Point<Points>) {
 
 fn list_menu(w: Ws, n: u32, at: Point<Points>) {
     let one = w.bottom.lists.with_untracked(|v| v.len() < 2);
-    let mut items = place_items(w, FpTab::Bookmarks, move || w.bottom.list.set(n));
+    let mut items = vec![MenuItem::new("Rename…").on_select(move || start_rename(w, n)), MenuItem::separator()];
+    items.extend(place_items(w, FpTab::Bookmarks, move || w.bottom.list.set(n)));
     items.push(MenuItem::separator());
     items.push(MenuItem::new("Close list").disabled(one).on_select(move || close_list(w, n)));
     let _ = popup_menu_at(items, at);
@@ -835,6 +972,16 @@ fn actions(w: Ws, k: FpTab) -> View {
 
 /// A tab of the row: its name, × after it when it is open and its group has two tabs or more.
 fn tab(label: Text, id: String, open: bool, in_group: bool, close: Option<(String, Box<dyn Fn()>)>) -> View {
+    tab_of(tab_text(label, open), id, open, in_group, close)
+}
+
+/// A tab's name as it shows: darker and heavier on the open tab.
+fn tab_text(label: Text, open: bool) -> Text {
+    label.truncate().text_color(rgb(if open { pal::FG } else { pal::MUTED })).font_weight(FontWeight(if open { 500 } else { 400 }))
+}
+
+/// A tab of the row around `label` (its name, or a field for it).
+fn tab_of(label: impl IntoElement + 'static, id: String, open: bool, in_group: bool, close: Option<(String, Box<dyn Fn()>)>) -> View {
     let mut t = view()
         .flex_row()
         .items_center()
@@ -849,7 +996,7 @@ fn tab(label: Text, id: String, open: bool, in_group: bool, close: Option<(Strin
         .bg(rgb(if in_group { pal::BG } else { pal::DOCK }))
         .relative()
         .test_id(&id)
-        .child(label.truncate().text_color(rgb(if open { pal::FG } else { pal::MUTED })).font_weight(FontWeight(if open { 500 } else { 400 })))
+        .child(label)
         .child(when(move || open, || view().absolute().left(px(10.0)).right(px(10.0)).bottom(px(-4.0)).h(px(2.0)).rounded(px(1.0)).bg(rgb(pal::ACCENT))));
     if let Some((cid, f)) = close {
         t = t.child(
@@ -915,9 +1062,9 @@ fn tab_row(w: Ws) -> View {
                             let id = if n == 1 { "fp-bookmarks".to_string() } else { format!("fp-bookmarks-{n}") };
                             let close: Option<(String, Box<dyn Fn()>)> = (is_open && many).then(|| (format!("bm-list-{n}-close"), Box::new(move || close_list(w, n)) as Box<dyn Fn()>));
                             group.push(
-                                tab(ui(list_name(n)), id, is_open, in_group, close)
+                                tab_of(list_label(w, n, is_open), id, is_open, in_group, close)
                                     .label("Bookmarks — lines kept by hand, with a note")
-                                    .on_press(move || open_list(w, n))
+                                    .on_press(move |e: &PressEvent| press_list(w, n, e, || open_list(w, n)))
                                     .on_context_menu(move |e: &ContextMenuEvent| list_menu(w, n, e.page_position)),
                             );
                         }
@@ -1007,7 +1154,7 @@ fn group_tabs(w: Ws, k: FpTab) -> View {
                 let open = n == list;
                 let id = if n == 1 { "fp-bookmarks".to_string() } else { format!("fp-bookmarks-{n}") };
                 let close: Option<(String, Box<dyn Fn()>)> = (open && many).then(|| (format!("bm-list-{n}-close"), Box::new(move || close_list(w, n)) as Box<dyn Fn()>));
-                v = v.child(tab(ui(list_name(n)), id, open, true, close).on_press(move || w.bottom.list.set(n)));
+                v = v.child(tab_of(list_label(w, n, open), id, open, true, close).on_press(move |e: &PressEvent| press_list(w, n, e, || w.bottom.list.set(n))).on_context_menu(move |e: &ContextMenuEvent| list_menu(w, n, e.page_position)));
             }
             v = v.child(btn(w, ic::PLUS, "New Bookmarks", "new-bookmarks".into(), |w, _| new_list(w)).self_center());
         }
@@ -1206,8 +1353,11 @@ mod tests {
 
     #[test]
     fn tabs_text_round_trip() {
-        let t = Tabs { lists: vec![1, 2, 4], list: 4 };
+        let t = Tabs { lists: vec![1, 2, 4], list: 4, names: vec![(2, "db\ttimeout".into())] };
         assert_eq!(Tabs::from_text(&t.to_text()), Some(t.clone()));
+        // A name of a list not there is not kept.
+        let t2 = Tabs { names: vec![(3, "gone".into())], ..t.clone() };
+        assert!(Tabs::from_text(&t2.to_text()).unwrap().names.is_empty());
         // No Focus Tab is written.
         assert!(!t.to_text().contains("tab\t") && !t.to_text().contains("active"), "{}", t.to_text());
         // No list kept: the defaults stay.
@@ -1215,6 +1365,15 @@ mod tests {
         // An older file's Focus Tabs are passed over; a list not there opens the first.
         let t = Tabs::from_text("tab\t2\t0001\tq\t\nactive\t9\nlists\t3 2\nlist\t7\n").unwrap();
         assert_eq!((t.lists, t.list), (vec![2, 3], 2));
+    }
+
+    #[test]
+    fn a_list_name_is_trimmed_cut_at_40_and_empty_is_the_default() {
+        assert_eq!(clean_list_name("  db timeout "), Some("db timeout".to_string()));
+        assert_eq!(clean_list_name("   "), None);
+        assert_eq!(clean_list_name(&"x".repeat(60)).map(|s| s.chars().count()), Some(LIST_NAME_MAX));
+        assert_eq!(default_list_name(1), "Bookmarks");
+        assert_eq!(default_list_name(3), "Bookmarks 3");
     }
 
     #[test]

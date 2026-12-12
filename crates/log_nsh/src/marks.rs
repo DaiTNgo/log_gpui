@@ -121,6 +121,11 @@ pub fn add_to_items(bms: &[Bookmark], last: Option<u64>) -> Vec<(u64, String)> {
     out
 }
 
+/// "Move to ▸" of a card in list `from`: the other lists, in the order of their tabs.
+pub fn move_to_items(lists: &[u32], from: u32) -> Vec<u32> {
+    lists.iter().copied().filter(|&n| n != from).collect()
+}
+
 pub fn swatch(i: usize) -> HighlightColor {
     HighlightColor::palette(SWATCHES[i % SWATCHES.len()], Shade::Medium)
 }
@@ -134,11 +139,36 @@ pub fn paint_rgb(c: &HighlightColor) -> u32 {
 pub struct Bookmark {
     pub id: u64,
     pub space: u64,
-    /// Rows of the space's view, sorted, no repeats.
+    /// Rows of the space's view, sorted, no repeats: the lines still held.
     pub rows: Vec<usize>,
     pub note: String,
     /// The Bookmarks list of the Bottom View it is in (the first is 1).
     pub list: u32,
+    /// Lines of a Live Log Space that left its Live Window: no longer held,
+    /// kept where they were (the card says so; nothing copies them).
+    pub gone: Vec<Gone>,
+}
+
+/// A line of a Bookmark that left the Live Window: its file (place in the
+/// Live Log Space and name), its place among every line that file held,
+/// and the number it showed with when it was last held.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Gone {
+    pub file: usize,
+    pub seq: i64,
+    pub line: usize,
+    pub name: String,
+}
+
+impl Bookmark {
+    /// Its lines, held or not.
+    pub fn len(&self) -> usize {
+        self.rows.len() + self.gone.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 /// The Markers of one row of one space.
@@ -379,7 +409,7 @@ impl Ws {
                     for run in runs(&rows) {
                         let id = k.next_id;
                         k.next_id += 1;
-                        k.bookmarks.push(Bookmark { id, space, rows: run, note: note.clone(), list });
+                        k.bookmarks.push(Bookmark { id, space, rows: run, note: note.clone(), list, gone: Vec::new() });
                         k.last = Some(id);
                     }
                 });
@@ -424,9 +454,10 @@ impl Ws {
         });
     }
 
-    /// Sets the rows of Bookmark `id` (a line taken out, lines added around it).
+    /// Sets the rows of Bookmark `id` (a line taken out, lines added around
+    /// it); with no line left, held or not, it goes.
     pub fn set_bookmark_rows(self, id: u64, rows: Vec<usize>) {
-        if rows.is_empty() {
+        if rows.is_empty() && self.marks.kept.with_untracked(|k| k.bookmarks.iter().find(|b| b.id == id).is_none_or(|b| b.gone.is_empty())) {
             return self.remove_bookmark(id);
         }
         self.change_kept("Bookmark changed", |k| {
@@ -434,6 +465,47 @@ impl Ws {
                 b.rows = rows;
             }
         });
+    }
+
+    /// × on a line no longer held: it leaves Bookmark `id` (which goes with no line left).
+    pub fn remove_gone_line(self, id: u64, file: usize, seq: i64) {
+        let last = self.marks.kept.with_untracked(|k| k.bookmarks.iter().find(|b| b.id == id).is_some_and(|b| b.len() == 1 && b.gone.iter().any(|g| g.file == file && g.seq == seq)));
+        if last {
+            return self.remove_bookmark(id);
+        }
+        self.change_kept("Bookmark changed", |k| {
+            if let Some(b) = k.bookmarks.iter_mut().find(|b| b.id == id) {
+                b.gone.retain(|g| !(g.file == file && g.seq == seq));
+            }
+        });
+    }
+
+    /// "Move to ▸": Bookmark `id` goes to the end of list `to`, with its
+    /// lines and note; Target and the Bookmark used last stay.
+    pub fn move_to_list(self, id: u64, to: u32) {
+        let name = crate::bottom::list_name(self, to);
+        self.change_kept(format!("Moved to {name}"), |k| {
+            let Some(at) = k.bookmarks.iter().position(|b| b.id == id && b.list != to) else { return };
+            let mut b = k.bookmarks.remove(at);
+            b.list = to;
+            k.bookmarks.push(b);
+        });
+    }
+
+    /// The right-click menu of a card: "Move to ▸" (the other lists, by
+    /// name, while there are two or more), then "Remove bookmark".
+    pub fn card_menu(self, id: u64, at: Point<Points>) {
+        let mut items = Vec::new();
+        let moves: Vec<MenuItem> = move_to_items(&self.bottom.lists.get_untracked(), self.marks.kept.with_untracked(|k| k.bookmarks.iter().find(|b| b.id == id).map(|b| b.list)).unwrap_or(1))
+            .into_iter()
+            .map(|n| MenuItem::new(crate::bottom::list_name(self, n)).on_select(move || self.move_to_list(id, n)))
+            .collect();
+        if !moves.is_empty() {
+            items.push(MenuItem::submenu("Move to", moves));
+            items.push(MenuItem::separator());
+        }
+        items.push(MenuItem::new("Remove bookmark").on_select(move || self.remove_bookmark(id)));
+        let _ = popup_menu_at(items, at);
     }
 
     /// The note is typed letter by letter: it changes without a toast; the
@@ -739,27 +811,43 @@ impl Ws {
 
     // ----- the Bookmarks tab's actions ----------------------------------------
 
-    /// The Bookmarks as Markdown: a heading per Bookmark with its note, its lines in a code block.
+    /// The Bookmarks as Markdown: a heading per Bookmark with its note, its
+    /// lines in a code block (lines no longer held are left out).
     pub fn bookmarks_markdown(self) -> String {
         let Some(sp) = self.file.get() else { return String::new() };
         let mut out = String::new();
         for (i, b) in self.bookmarks().iter().enumerate() {
             let (file, lo, hi) = self.range_of(b);
-            let time = sp.space.parsed(b.rows[0], 1).first().map(|r| clock(&r.time)).unwrap_or_default();
+            let time = b.rows.first().and_then(|&r| sp.space.parsed(r, 1).first().map(|r| clock(&r.time))).unwrap_or_default();
             let note = if b.note.is_empty() { String::new() } else { format!(" — {}", b.note) };
-            out.push_str(&format!("### {}. {file} : {}{}{} {time}\n\n```\n", i + 1, lo, if hi != lo { format!("–{hi}") } else { String::new() }, note));
-            out.push_str(&self.lines_text(&b.rows));
-            out.push_str("\n```\n\n");
+            out.push_str(&format!("### {}. {file} : {}{}{} {time}\n\n", i + 1, lo, if hi != lo { format!("–{hi}") } else { String::new() }, note));
+            if !b.rows.is_empty() {
+                out.push_str("```\n");
+                out.push_str(&self.lines_text(&b.rows));
+                out.push_str("\n```\n\n");
+            }
         }
         out
     }
 
-    /// A Bookmark's file and the file's line numbers (1-based) of its first and last line.
+    /// A Bookmark's file and the file's line numbers (1-based) of its first
+    /// and last line (lines no longer held count by the number they had).
     pub fn range_of(self, b: &Bookmark) -> (String, usize, usize) {
         let Some(sp) = self.file.get() else { return (String::new(), 0, 0) };
         let line = |r: usize| sp.space.place(r).map_or(r + 1, |(_, l)| l + 1);
-        let file = sp.space.place(b.rows[0]).map(|(f, _)| sp.space.files[f].name.clone()).unwrap_or_default();
-        (file, line(b.rows[0]), line(*b.rows.last().unwrap()))
+        let mut nums: Vec<usize> = b.gone.iter().map(|g| g.line).chain(b.rows.iter().map(|&r| line(r))).collect();
+        nums.sort_unstable();
+        let file = match b.rows.first() {
+            Some(&r) => sp.space.place(r).map(|(f, _)| sp.space.files[f].name.clone()).unwrap_or_default(),
+            None => b.gone.first().map(|g| g.name.clone()).unwrap_or_default(),
+        };
+        (file, nums.first().copied().unwrap_or(0), nums.last().copied().unwrap_or(0))
+    }
+
+    /// The card's Δt: from the earliest to the latest timestamp of its lines
+    /// still held, with two of them or more.
+    pub fn bookmark_span(self, b: &Bookmark) -> Option<crate::time_delta::Span> {
+        self.file.with(|f| f.as_ref().and_then(|f| crate::time_delta::card_span(&f.space, &b.rows)))
     }
 
     pub fn copy_bookmarked(self) {
@@ -801,10 +889,6 @@ impl Ws {
         let items = vec![
             MenuItem::new("Copy as Markdown").on_select(move || self.copy_markdown()),
             MenuItem::new("Export lines…").on_select(move || self.export_bookmarks()),
-            MenuItem::new("Open in new tab").on_select(move || {
-                let rows: Vec<usize> = self.bookmarks().iter().flat_map(|b| b.rows.clone()).collect();
-                self.open_lines_in_tab(&rows, "bookmarks")
-            }),
         ];
         let _ = popup_menu_at(items, at);
     }
@@ -867,10 +951,16 @@ mod tests {
 
     #[test]
     fn add_to_bookmark_lists_the_last_used_first() {
-        let bm = |id, note: &str| Bookmark { id, space: 1, rows: vec![id as usize], note: note.into(), list: 1 };
+        let bm = |id, note: &str| Bookmark { id, space: 1, rows: vec![id as usize], note: note.into(), list: 1, gone: Vec::new() };
         let bms = vec![bm(10, ""), bm(11, "timeouts"), bm(12, "")];
         assert_eq!(add_to_items(&bms, Some(11)), vec![(11, "Bookmark 2 · timeouts  ⇧B".to_string()), (10, "Bookmark 1".to_string()), (12, "Bookmark 3".to_string())]);
         assert!(add_to_items(&[], None).is_empty());
+    }
+
+    #[test]
+    fn move_to_lists_the_other_lists_only() {
+        assert_eq!(move_to_items(&[1, 2, 4], 2), vec![1, 4]);
+        assert!(move_to_items(&[1], 1).is_empty(), "one list: no Move to");
     }
 
     #[test]

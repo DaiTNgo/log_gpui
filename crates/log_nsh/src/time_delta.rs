@@ -62,6 +62,22 @@ pub fn selection_span(space: &Space, rows: &[usize]) -> Option<Span> {
     (lo <= hi).then(|| Span::between(lo, hi))
 }
 
+/// The Δt of a Bookmark's card: between the earliest and the latest
+/// timestamp of `rows`, when two lines of them or more have one (a
+/// Continuation Line goes by its Parent Line's, so a Parent Line and its
+/// Continuation Lines count once). None otherwise.
+pub fn card_span(space: &Space, rows: &[usize]) -> Option<Span> {
+    let mut timed: Vec<(usize, i64)> = rows.iter().filter_map(|&r| space.timed_row(r).and_then(|t| Some((t, space.own_time(t)?)))).collect();
+    timed.sort_unstable();
+    timed.dedup_by_key(|(t, _)| *t);
+    if timed.len() < 2 {
+        return None;
+    }
+    let lo = timed.iter().map(|(_, t)| *t).min()?;
+    let hi = timed.iter().map(|(_, t)| *t).max()?;
+    Some(Span::between(lo, hi))
+}
+
 /// `selection_span` without reading every row, when its ends are enough:
 /// the rows are one run in a one-file view, so the first and the last timed
 /// rows of the run stand for it. None when that is not so (read it all, in
@@ -344,6 +360,21 @@ mod tests {
         let plain = space(&[("plain.log", "just text\nmore text\n")]);
         assert_eq!(selection_span(&plain, &[0, 1]), None);
         assert_eq!(selection_span_quick(&plain, &[0, 1]), Some(None));
+    }
+
+    #[test]
+    fn card_span_needs_two_timed_lines() {
+        let s = space(&[("api.log", ONE)]);
+        assert_eq!(card_span(&s, &[1, 4]).map(Span::text), Some("252 ms".into()));
+        assert_eq!(card_span(&s, &[0, 5]).map(Span::text), Some("14 m 32 s".into()));
+        assert_eq!(card_span(&s, &[2]), None, "one line");
+        // A Parent Line and its Continuation Line are one time.
+        assert_eq!(card_span(&s, &[2, 3]), None);
+        assert_eq!(card_span(&s, &[3, 4]).map(Span::text), Some("12 ms".into()));
+        let plain = space(&[("plain.log", "just text\nmore text\n")]);
+        assert_eq!(card_span(&plain, &[0, 1]), None);
+        let two = space(&[("t.log", "2026-12-08 10:00:12.500 INFO a\n2026-12-08 10:00:14.900 INFO b\n")]);
+        assert_eq!(card_span(&two, &[0, 1]).map(Span::text), Some("2.4 s".into()));
     }
 
     #[test]

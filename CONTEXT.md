@@ -238,7 +238,7 @@ Whole lines selected by clicking or dragging in the Gutter of the view or the Bo
 _Avoid_: Row selection, multi-select.
 
 **Bookmark**:
-One or more lines of a Log Space kept together with a note, as proof of what happened, in an order the user arranges. Made from a Line Selection with `B`, the `+` the Gutter shows on hover, or the Line Menu; lines can be added later and single lines removed. The lines of the Bookmarks show a bar in the Gutter.
+One or more lines of a Log Space kept together with a note, as proof of what happened, in an order the user arranges. Made from a Line Selection with `B`, the `+` the Gutter shows on hover, or the Line Menu; lines can be added later and single lines removed. The lines of the Bookmarks show a bar in the Gutter. Its card shows its lines as stored (whatever columns show), a click on one goes to it, and its time is followed by how long its lines span (Δt). A line that left the Live Window stays in it as "no longer held".
 _Avoid_: Evidence, clip, Marker (that colors text).
 
 **Target Bookmark**:
@@ -246,7 +246,7 @@ The Bookmark that `B` and the Gutter's `+` add lines to instead of making a new 
 _Avoid_: Active bookmark, current bookmark.
 
 **Bookmarks Tab**:
-A tab of the Bottom View holding one list of the Log Space's Bookmarks as cards, each with its note, file and lines; from it they are reordered, edited, copied as Markdown or exported. A Log Space can have several, each its own list (Bookmarks, Bookmarks 2, …); a new one starts empty.
+A tab of the Bottom View holding one list of the Log Space's Bookmarks as cards, each with its note, file and lines; from it they are reordered, edited, moved to another list ("Move to ▸"), copied as Markdown or exported. A Log Space can have several, each its own list, named by the user or Bookmarks, Bookmarks 2, …; a new one starts empty. Closing a list moves its Bookmarks to the first list left.
 _Avoid_: Evidence tab, bookmark panel.
 
 **Line Menu**:
@@ -547,6 +547,6 @@ L29. **Closing The Device Tab Disconnects**: The Devices list says only what eac
 47. **A Marker Stays In One Line**: A Marker never spans lines. Marking a stretch of several lines is done by making them a Bookmark.
 48. **One Key Per Mark**: `M` puts a Marker on the selected text in the color used last, and `M` again changes it to the next color; `H` makes a Text Highlight of it; `B` makes a Bookmark of the Line Selection, or adds it to the Target Bookmark when one is set; `⇧B` adds it to the Bookmark used last.
 49. **Bookmarks Are Undone, Not Confirmed**: Making, changing and removing a Bookmark asks nothing; the status bar offers Undo (⌘Z) for a moment.
-50. **A Bookmark Keeps Lines, Not Copies**: A Bookmark holds lines of its Log Space by file, Generation and line number, like a Marker, and shows them as stored. A line that leaves a Live Window, or whose file is removed from the Log Space, leaves the Bookmark.
+50. **A Bookmark Keeps Lines, Not Copies**: A Bookmark holds lines of its Log Space by file, Generation and line number, like a Marker, and shows them as stored. A line that leaves a Live Window stays in the Bookmark as "no longer held": its number, no text, nothing copies it. A line whose file is removed from the Log Space leaves the Bookmark.
 51. **Bookmarks From The Bottom View**: A Bookmark made from a Focus Tab starts with the tab's Search and Filter as its note. "Bookmark all lines" on a Focus Tab makes one Bookmark of every line it lists.
 52. **One Script, Every Device**: A Terminal Command is written once, in the app or the Project, and never copied to a Device. What differs between Devices goes into Device Variables, not into a second copy of the command. Since a Live Log Space listens to one place, a Terminal Command never asks where to run.

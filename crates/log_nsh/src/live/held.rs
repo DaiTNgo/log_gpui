@@ -415,6 +415,10 @@ pub struct LiveSpace {
     built: Option<Arc<Space>>,
     /// Each file's line count when `built` was made.
     had: Vec<usize>,
+    /// Each file's `first` when `built` was made.
+    built_first: Vec<i64>,
+    /// The files removed since `built` was made (their place then), in order.
+    removed: Vec<usize>,
     /// The rows must be built from scratch next time.
     rebuild: bool,
     /// What the sources said that the status does not, for the status bar.
@@ -430,7 +434,7 @@ pub const LINES_PER_PUMP: usize = 20_000;
 
 impl LiveSpace {
     pub fn new(name: String, limits: Limits) -> Self {
-        LiveSpace { name, files: Vec::new(), paused: None, limits, built: None, had: Vec::new(), rebuild: true, said: Vec::new(), format: None, reading: Default::default() }
+        LiveSpace { name, files: Vec::new(), paused: None, limits, built: None, had: Vec::new(), built_first: Vec::new(), removed: Vec::new(), rebuild: true, said: Vec::new(), format: None, reading: Default::default() }
     }
 
     /// Works out the Log Format its files are read with, from how many it
@@ -628,6 +632,7 @@ impl LiveSpace {
         }
         let f = self.files.remove(i);
         f.send(SourceCommand::Close);
+        self.removed.push(i);
         self.rebuild = true;
         self.apply_format();
         Some(f.name)
@@ -660,6 +665,8 @@ impl LiveSpace {
         let space = Arc::new(space);
         self.built = Some(space.clone());
         self.had = now;
+        self.built_first = self.files.iter().map(|f| f.first).collect();
+        self.removed.clear();
         self.rebuild = false;
         Some(space)
     }
@@ -690,20 +697,47 @@ impl LiveSpace {
     /// The rows of the last build (or of file `part` alone) of those of
     /// `lines` still held, sorted: none once they all left.
     pub fn rows_held(&self, lines: &[(usize, i64)], part: Option<usize>) -> Vec<usize> {
-        let Some(space) = &self.built else { return Vec::new() };
-        let mut rows: Vec<usize> = lines
-            .iter()
-            .filter_map(|&(i, seq)| {
-                let f = self.files.get(i)?;
-                if seq < f.first || seq >= f.next_seq() {
-                    return None;
-                }
-                let line = (seq - f.first) as usize;
-                if part.is_some() { Some(line) } else { space.row_of(i, line) }
-            })
-            .collect();
+        let mut rows: Vec<usize> = lines.iter().filter_map(|&(i, seq)| self.row_held(i, seq, part)).collect();
         rows.sort_unstable();
         rows
+    }
+
+    /// The row of the last build (or of file `part` alone) of line `seq` of
+    /// file `i`, while it is held.
+    pub fn row_held(&self, i: usize, seq: i64, part: Option<usize>) -> Option<usize> {
+        let space = self.built.as_ref()?;
+        let f = self.files.get(i)?;
+        if seq < f.first || seq >= f.next_seq() {
+            return None;
+        }
+        let line = (seq - f.first) as usize;
+        if part.is_some() { Some(line) } else { space.row_of(i, line) }
+    }
+
+    /// Row `row` of the last build (or of file `part` alone, by its place
+    /// then): its file now, its place among every line that file held, and
+    /// the number it shows with (1-based). None when its file was removed since.
+    pub fn line_at(&self, row: usize, part: Option<usize>) -> Option<(usize, i64, usize)> {
+        let space = self.built.as_ref()?;
+        let (i, line) = match part {
+            Some(p) => (p, row),
+            None => space.place(row)?,
+        };
+        let seq = self.built_first.get(i)? + line as i64;
+        Some((self.file_now(i)?, seq, line + 1))
+    }
+
+    /// File `i` of the last build: its place now; None when it was removed since.
+    pub fn file_now(&self, mut i: usize) -> Option<usize> {
+        for &r in &self.removed {
+            if i == r {
+                return None;
+            }
+            if i > r {
+                i -= 1;
+            }
+        }
+        Some(i)
     }
 
     /// The Breaks drawn above rows of `space` (built from this space), by row.
@@ -784,6 +818,47 @@ mod tests {
         s.pump();
         s.build(8, 2);
         assert_eq!(s.new_rows(&mark, None), vec![0]);
+    }
+
+    #[test]
+    fn a_row_is_taken_as_its_line_and_found_again_after_lines_left() {
+        let (f, tx, _rx) = fake(3);
+        let mut s = LiveSpace::new("prod-2".into(), Limits { window: 3, step: 2, full: 10 });
+        s.add(f);
+        tx.try_send(SourceEvent::Tail { lines: lines(0, 3), generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+        s.pump();
+        s.build(8, 2);
+        let (a, b) = (s.line_at(0, None).unwrap(), s.line_at(2, None).unwrap());
+        assert_eq!((a.0, a.2, b.2), (0, 1, 3));
+        // Two more lines push the first two out of the Live Window.
+        tx.try_send(SourceEvent::Append { lines: lines(3, 5), bytes: vec![], streams: None }).unwrap();
+        s.pump();
+        // Before the build, rows are still the last build's.
+        assert_eq!(s.line_at(2, None), Some(b));
+        let sp = s.build(8, 2).unwrap();
+        assert_eq!(msgs(&sp), vec!["api line 2", "api line 3", "api line 4"]);
+        assert_eq!(s.row_held(a.0, a.1, None), None, "line 0 left");
+        assert_eq!(s.row_held(b.0, b.1, None), Some(0), "line 2 is the first row now");
+    }
+
+    #[test]
+    fn a_file_removed_since_the_build_has_no_place_now() {
+        let mut s = LiveSpace::new("prod-2".into(), Limits::default());
+        let mut txs = Vec::new();
+        for _ in 0..3 {
+            let (f, tx, rx) = fake(100);
+            s.add(f);
+            txs.push((tx, rx));
+        }
+        for (i, (tx, _)) in txs.iter().enumerate() {
+            tx.try_send(SourceEvent::Tail { lines: lines(i * 10, i * 10 + 2), generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+        }
+        s.pump();
+        s.build(8, 2);
+        s.remove(1);
+        assert_eq!((s.file_now(0), s.file_now(1), s.file_now(2)), (Some(0), None, Some(1)));
+        s.build(8, 2);
+        assert_eq!(s.file_now(1), Some(1), "counted from the new build");
     }
 
     #[test]

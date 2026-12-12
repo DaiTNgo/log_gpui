@@ -439,6 +439,11 @@ pub fn stop(w: Ws, id: u64) {
     if let Some(ls) = SPACES.with(|s| s.borrow_mut().remove(&id)) {
         ls.close();
         left.extend(ls.files.iter().map(|f| f.device.clone()));
+        // The lines it held go: its Bookmarks keep them as no longer held.
+        let anchored = anchor_bookmarks(w, id, &ls);
+        if let Some(kept) = follow_bookmarks(w, id, &ls, anchored, false) {
+            w.marks.kept.set(kept);
+        }
     }
     if w.live.info.with_untracked(|m| m.contains_key(&id)) {
         w.live.info.update(|m| {
@@ -496,14 +501,20 @@ fn tick(w: Ws) {
 /// Reads what the sources of space `id` sent, builds the space again if it
 /// changed (adding the new rows), and tells the UI.
 fn tick_space(w: Ws, id: u64, first: bool) {
-    let Some((changed, said, built)) = with_space(id, |ls| {
+    let Some((changed, said, built, kept)) = with_space(id, |ls| {
         let changed = ls.pump();
         let said = std::mem::take(&mut ls.said);
+        let anchored = anchor_bookmarks(w, id, ls);
         let built = ls.build(RULER_BUCKETS, CONTENTS_LABELS);
-        (changed, said, built)
+        let kept = if built.is_some() { follow_bookmarks(w, id, ls, anchored, true) } else { None };
+        (changed, said, built, kept)
     }) else {
         return;
     };
+    // Set out of the Live Log Space's borrow: what it wakes may read it.
+    if let Some(kept) = kept {
+        w.marks.kept.set(kept);
+    }
     for s in said {
         w.say(s);
     }
@@ -543,6 +554,89 @@ fn tick_space(w: Ws, id: u64, first: bool) {
             });
         }
     }
+}
+
+/// A Bookmark of a Live Log Space taken out of the rows of a build: its
+/// File View (by the file's place now; None for the Log Space), each line
+/// as (file now, place among every line that file held, number shown), and
+/// its lines no longer held. `part` is `Err` when its file was removed.
+struct Anchored {
+    id: u64,
+    part: Result<Option<usize>, ()>,
+    lines: Vec<(usize, i64, usize)>,
+    gone: Vec<crate::marks::Gone>,
+}
+
+/// Before a build: the lines of the Bookmarks of Live Log Space `id`, by
+/// what stays the same while rows move (the last build's rows are theirs).
+fn anchor_bookmarks(w: Ws, id: u64, ls: &LiveSpace) -> Vec<Anchored> {
+    w.marks.kept.with_untracked(|k| {
+        k.bookmarks
+            .iter()
+            .filter(|b| b.space >> 16 == id)
+            .map(|b| {
+                let part = match (b.space & 0xffff) as usize {
+                    0 => Ok(None),
+                    p => ls.file_now(p - 1).map(Some).ok_or(()),
+                };
+                let old = match b.space & 0xffff {
+                    0 => None,
+                    p => Some(p as usize - 1),
+                };
+                let lines = b.rows.iter().filter_map(|&r| ls.line_at(r, old)).collect();
+                let gone = b.gone.iter().filter_map(|g| Some(crate::marks::Gone { file: ls.file_now(g.file)?, ..g.clone() })).collect();
+                Anchored { id: b.id, part, lines, gone }
+            })
+            .collect()
+    })
+}
+
+/// After a build: each Bookmark's lines still held are its rows again; one
+/// that left the Live Window stays as no longer held; one of a removed file
+/// leaves it, and a Bookmark left with no line at all goes. Returns what
+/// Undo keeps, when that changed.
+fn follow_bookmarks(w: Ws, id: u64, ls: &LiveSpace, anchored: Vec<Anchored>, held: bool) -> Option<crate::marks::Kept> {
+    if anchored.is_empty() {
+        return None;
+    }
+    let mut kept = w.marks.kept.get_untracked();
+    let before = kept.clone();
+    for a in anchored {
+        let Some(at) = kept.bookmarks.iter().position(|b| b.id == a.id) else { continue };
+        let Ok(part) = a.part else {
+            kept.bookmarks.remove(at);
+            continue;
+        };
+        let mut rows = Vec::new();
+        let mut gone = Vec::new();
+        let name = |i: usize| ls.files.get(i).map(|f| f.name.clone()).unwrap_or_default();
+        for (i, seq, line) in a.lines {
+            match ls.row_held(i, seq, part).filter(|_| held) {
+                Some(r) => rows.push(r),
+                None => gone.push(crate::marks::Gone { file: i, seq, line, name: name(i) }),
+            }
+        }
+        // A line no longer held stays so (a line read back by Load more, or
+        // one of the same place after the Log Space opened again, is not it for sure).
+        gone.extend(a.gone);
+        rows.sort_unstable();
+        rows.dedup();
+        gone.sort_by_key(|g| (g.file, g.seq));
+        gone.dedup_by_key(|g| (g.file, g.seq));
+        let b = &mut kept.bookmarks[at];
+        b.space = id << 16 | part.map_or(0, |p| p as u64 + 1);
+        b.rows = rows;
+        b.gone = gone;
+        if b.is_empty() {
+            kept.bookmarks.remove(at);
+        }
+    }
+    for t in [&mut kept.target, &mut kept.last] {
+        if t.is_some_and(|x| !kept.bookmarks.iter().any(|b| b.id == x)) {
+            *t = None;
+        }
+    }
+    (kept != before).then_some(kept)
 }
 
 fn info_of(ls: &LiveSpace, space: Option<&crate::space::Space>) -> Info {
