@@ -49,7 +49,7 @@ impl SearchScanRun {
     /// Look for the Matches among every row: the rows around the one shown
     /// first, handing each step to `send`.
     pub fn run(self, send: &dyn Fn(Found)) {
-        let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let workers = rayon::current_num_threads();
         let end = scan_in_steps(&*self.texts, 0..self.rows, self.around, &*self.matcher, workers, &self.cancel, |f| send(f));
         if !self.cancel.load(Ordering::Acquire) {
             send(end);

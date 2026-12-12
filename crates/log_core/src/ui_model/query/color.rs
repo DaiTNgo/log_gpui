@@ -119,7 +119,7 @@ pub fn count_lines_holding(texts: &ViewTexts, text: &str, cancel: &AtomicBool) -
     let matcher: Arc<ScanMatcher> = Arc::new(move |first: usize, lines: &[&str]| {
         lines.iter().enumerate().filter(|(_, l)| needle.is_in(l)).map(|(i, _)| (first + i) as u32).collect()
     });
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let workers = rayon::current_num_threads();
     let found = scan_in_steps(texts, 0..rows, 0, &*matcher, workers, cancel, |_| {});
     if cancel.load(Ordering::Acquire) || !found.done || found.error.is_some() {
         return None;

@@ -4297,6 +4297,7 @@ dependencies = [
  "lzma-rs",
  "memchr",
  "parking_lot",
+ "rayon",
  "regex",
  "roaring",
  "russh",

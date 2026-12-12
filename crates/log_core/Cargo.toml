@@ -41,6 +41,9 @@ crc32fast = "1.5"
 # (`read_recursive`), which std's RwLock may deadlock on while Indexing
 # waits to write.
 parking_lot = "0.12.5"
+# Parallel row work (Filter, Search, counts, Scans, parsing a text file) on
+# one global thread pool instead of new threads on every call (`par`).
+rayon = "1.12"
 
 # `ui_model::testing` (TestApp) keeps its files in a temp dir.
 tempfile = { version = "3", optional = true }
