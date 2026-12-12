@@ -16,48 +16,11 @@ pub struct DirEntry {
     pub modified: Option<u64>,
 }
 
-/// Whether the text has glob characters.
-pub fn is_glob(text: &str) -> bool {
-    text.contains(['*', '?', '['])
-}
+pub use crate::glob::is_glob;
 
-/// Match a file name against a pattern with `*`, `?` and `[abc]`/`[a-z]`.
+/// Match a file name against a pattern (see `crate::glob`).
 pub fn glob_match(pattern: &str, name: &str) -> bool {
-    fn go(p: &[char], n: &[char]) -> bool {
-        match p.first() {
-            None => n.is_empty(),
-            Some('*') => (0..=n.len()).any(|i| go(&p[1..], &n[i..])),
-            Some('?') => !n.is_empty() && go(&p[1..], &n[1..]),
-            Some('[') => {
-                let Some(close) = p.iter().position(|c| *c == ']').filter(|c| *c > 1) else {
-                    return !n.is_empty() && n[0] == '[' && go(&p[1..], &n[1..]);
-                };
-                if n.is_empty() {
-                    return false;
-                }
-                let (set, negate) = match p[1] {
-                    '!' | '^' => (&p[2..close], true),
-                    _ => (&p[1..close], false),
-                };
-                let mut hit = false;
-                let mut i = 0;
-                while i < set.len() {
-                    if i + 2 < set.len() && set[i + 1] == '-' {
-                        hit |= set[i] <= n[0] && n[0] <= set[i + 2];
-                        i += 3;
-                    } else {
-                        hit |= set[i] == n[0];
-                        i += 1;
-                    }
-                }
-                hit != negate && go(&p[close + 1..], &n[1..])
-            }
-            Some(c) => !n.is_empty() && n[0] == *c && go(&p[1..], &n[1..]),
-        }
-    }
-    let p: Vec<char> = pattern.chars().collect();
-    let n: Vec<char> = name.chars().collect();
-    go(&p, &n)
+    crate::glob::matches(pattern, name)
 }
 
 /// The folder part of an absolute path (`/` for a file at the root).
@@ -126,7 +89,8 @@ pub fn filter_entries<'a>(entries: &'a [DirEntry], filter: &str) -> Vec<&'a DirE
         return entries.iter().collect();
     }
     if is_glob(filter) {
-        return entries.iter().filter(|e| glob_match(filter, &e.name)).collect();
+        let glob = crate::glob::Glob::new(filter);
+        return entries.iter().filter(|e| glob.is_match(&e.name)).collect();
     }
     let needle = filter.to_lowercase();
     entries.iter().filter(|e| e.name.to_lowercase().contains(&needle)).collect()

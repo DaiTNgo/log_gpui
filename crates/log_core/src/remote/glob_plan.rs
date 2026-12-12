@@ -2,7 +2,8 @@
 //! to add, which of its files are gone, and how many matching files wait
 //! because of the file limit. Pure, so it needs no Server to be tested.
 
-use super::browse::{DirEntry, glob_match};
+use super::browse::DirEntry;
+use crate::glob::Glob;
 use super::rotated::is_rotated_file;
 use crate::workspace::log_space::LiveGlob;
 use std::collections::{HashMap, HashSet};
@@ -52,10 +53,11 @@ pub fn candidates<'a>(
     listing: &Listing<'a>,
     read_inodes: &ReadInodes,
 ) -> Vec<&'a DirEntry> {
+    let pattern = Glob::new(&glob.pattern);
     let matching: HashSet<&str> = listing
         .entries
         .iter()
-        .filter(|e| !e.is_dir && glob_match(&glob.pattern, &e.name))
+        .filter(|e| !e.is_dir && pattern.is_match(&e.name))
         .map(|e| e.name.as_str())
         .collect();
     let in_space = |name: &str| {
@@ -131,10 +133,11 @@ pub fn plan_glob_edit(
     limit: usize,
 ) -> GlobEditPlan {
     let same_place = old.server_id == new.server_id && old.dir == new.dir;
+    let pattern = Glob::new(&new.pattern);
     let (keep, remove): (Vec<String>, Vec<String>) = own.iter().cloned().partition(|path| {
         same_place
             && !new.excluded.contains(path)
-            && glob_match(&new.pattern, path.rsplit('/').next().unwrap_or(""))
+            && pattern.is_match(path.rsplit('/').next().unwrap_or(""))
     });
     if new.stopped {
         return GlobEditPlan { add: Vec::new(), remove, keep };

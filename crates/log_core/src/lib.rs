@@ -10,6 +10,7 @@ pub mod extract;
 pub mod filter;
 pub mod filter_index;
 pub mod focus;
+pub mod glob;
 pub mod go_to;
 pub mod highlight;
 pub mod index;

@@ -9,7 +9,8 @@
 //! uses [`SshRemote`] (log_core's `RemoteHub`); tests use [`FakeRemote`].
 
 use crate::picker::config_dir;
-use log_core::remote::browse::{self, glob_match};
+use log_core::glob::{self, Glob};
+use log_core::remote::browse;
 use log_core::remote::server::{AuthMethod, Origin, Server, ServerStore};
 use log_core::remote::ssh_config::{self, Env, RealFs};
 use log_core::remote::{ConnectError, Keychain, KnownHosts, RemoteHub, RemoteSession};
@@ -594,22 +595,22 @@ pub fn remote() -> Arc<dyn Remote> {
 
 /// The files of `dir` that a glob (the last part of `path`) picks.
 pub fn glob_picks(path: &str, entries: &[FileEntry]) -> Vec<String> {
-    let pat = &path[dir_of(path).len()..];
-    entries.iter().filter(|e| !e.is_dir && glob_match(pat, &e.name)).map(|e| e.name.clone()).collect()
+    let pat = Glob::new(&path[dir_of(path).len()..]);
+    entries.iter().filter(|e| !e.is_dir && pat.is_match(&e.name)).map(|e| e.name.clone()).collect()
 }
 
 /// A Live Glob's files when at most `cap` are read at once: the newest-changed
 /// win (then by name); also how many more match and wait.
 pub fn glob_newest(path: &str, entries: &[FileEntry], cap: usize) -> (Vec<String>, usize) {
-    let pat = &path[dir_of(path).len()..];
-    let mut v: Vec<&FileEntry> = entries.iter().filter(|e| !e.is_dir && glob_match(pat, &e.name)).collect();
+    let pat = Glob::new(&path[dir_of(path).len()..]);
+    let mut v: Vec<&FileEntry> = entries.iter().filter(|e| !e.is_dir && pat.is_match(&e.name)).collect();
     v.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.name.cmp(&b.name)));
     let waiting = v.len().saturating_sub(cap);
     (v.into_iter().take(cap).map(|e| e.name.clone()).collect(), waiting)
 }
 
 pub fn is_glob(path: &str) -> bool {
-    browse::is_glob(path)
+    glob::is_glob(path)
 }
 
 /// `48.2 MB`, as the Files list writes sizes.
