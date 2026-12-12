@@ -5,8 +5,27 @@ use crate::state::*;
 use nsh_core::prelude::*;
 use nsh_core::element::desktop::title_bar;
 
+/// The Project's name: the folder that holds `.logviewer/` at or above the
+/// shown Log Space's first file on this Mac, else the folder the app was
+/// started in.
+pub fn project_name(first_file: Option<&std::path::Path>) -> String {
+    let named = |d: &std::path::Path| d.file_name().map(|n| n.to_string_lossy().into_owned());
+    if let Some(dir) = first_file.and_then(|f| f.parent()).filter(|d| d.is_absolute()) {
+        if let Some(root) = dir.ancestors().find(|d| d.join(".logviewer").is_dir()) {
+            if let Some(n) = named(root) {
+                return n;
+            }
+        }
+    }
+    std::env::current_dir().ok().and_then(|d| named(&d)).unwrap_or_else(|| "Project".to_string())
+}
+
 pub fn title(w: Ws) -> View {
     let space_name = move || w.space_name();
+    let project = computed(move || {
+        let first = w.file.with(|f| f.as_ref().and_then(|f| f.space.files.first().map(|x| x.path.clone())));
+        project_name(first.as_deref())
+    });
     view()
         .h(px(34.0))
         .flex_none()
@@ -20,7 +39,7 @@ pub fn title(w: Ws) -> View {
         .border_color(rgb(pal::LINE))
         .test_id("titlebar")
         .window_drag(true)
-        .child(view().px(px(8.0)).py(px(3.0)).rounded(px(5.0)).hover(|s| s.bg(rgb(pal::HOVER))).child(ui("log_nsh").text_size(px(13.0)).font_weight(FontWeight(600))))
+        .child(view().px(px(8.0)).py(px(3.0)).rounded(px(5.0)).hover(|s| s.bg(rgb(pal::HOVER))).label("Project").test_id("project").child(ui(move || SharedString::from(project.get())).text_size(px(13.0)).font_weight(FontWeight(600))))
         .child(ui("/").text_color(rgb(pal::GHOST)))
         .child(
             view()

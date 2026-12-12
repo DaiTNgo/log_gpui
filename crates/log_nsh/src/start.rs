@@ -21,9 +21,8 @@ fn kbd(k: &'static str, on_accent: bool) -> View {
         .child(mono(k).text_size(px(10.5)).text_color(rgb(if on_accent { pal::BG } else { pal::FAINT })))
 }
 
-/// A row of "On a server": icon, name, what it does, a key; the Devices dock
-/// is not built yet, so these are shown but off, and say so.
-fn server_row(glyph: &'static str, name: &'static str, hint: &'static str, key: Option<&'static str>, id: &'static str) -> View {
+/// A row of "On a server": icon, name, what it does, a key; a press does it.
+fn server_row(glyph: &'static str, name: &'static str, hint: &'static str, key: Option<&'static str>, id: &'static str, press: impl Fn() + 'static) -> View {
     let mut row = view()
         .w_full()
         .flex_row()
@@ -32,10 +31,11 @@ fn server_row(glyph: &'static str, name: &'static str, hint: &'static str, key: 
         .px(px(12.0))
         .py(px(9.0))
         .rounded(px(7.0))
-        .opacity(0.55)
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(pal::HOVER)))
         .label(name)
         .test_id(id)
-        .tooltip(tip("Comes with the Devices dock"))
+        .on_press(press)
         .child(icon(glyph, 16.0).text_color(rgb(pal::FG2)))
         .child(
             view()
@@ -96,9 +96,12 @@ pub fn start_page(w: Ws) -> View {
         .child(ui("Files are read where they are, never changed").text_size(px(11.5)).text_color(rgb(pal::FAINT)));
     let servers = view()
         .child(ui("ON A SERVER").text_size(px(11.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FAINT)).px(px(12.0)).pb(px(4.0)))
-        .child(server_row(TERMINAL, "Quick Connect…", "user@host:/var/log/app.log — comes with the Devices dock", Some("⌘⇧O"), "start-quick-connect"))
-        .child(server_row(ic::DEVICES, "Import hosts from ~/.ssh/config", "comes with the Devices dock", None, "start-import-ssh"))
-        .child(server_row(ic::PLUS, "Add Device…", "SSH, ADB, Serial or Telnet — comes with the Devices dock", None, "start-add-device"));
+        .child(server_row(TERMINAL, "Quick Connect…", "user@host:/var/log/app.log — opened at once", Some("⌘⇧O"), "start-quick-connect", move || crate::more_cmds::quick_connect(w)))
+        .child(server_row(ic::DEVICES, "Import hosts from ~/.ssh/config", "every Host that is not a Device yet", None, "start-import-ssh", move || {
+            w.left.set(Some(LeftPanel::Devices));
+            crate::devices::import_ssh_config(w)
+        }))
+        .child(server_row(ic::PLUS, "Add Device…", "SSH, ADB, Serial or Telnet", None, "start-add-device", move || crate::devices::add_device(w)));
     let link = |label: &'static str, key: &'static str, id: &'static str| {
         view().flex_row().items_center().gap(px(6.0)).label(label).test_id(id).child(ui(label).text_size(px(12.0)).text_color(rgb(pal::MUTED))).child(kbd(key, false))
     };
@@ -106,8 +109,7 @@ pub fn start_page(w: Ws) -> View {
         .flex_row()
         .gap(px(16.0))
         .px(px(12.0))
-        // The Command Palette is not built yet: shown, but off.
-        .child(link("Command Palette", "⌘⇧P", "start-palette").opacity(0.55).tooltip(tip("The Command Palette is not built yet")))
+        .child(link("Command Palette", "⌘K", "start-palette").cursor_pointer().on_press(move || crate::palette_ui::open(w)))
         .child(link("Settings", "⌘,", "start-settings").cursor_pointer().on_press(move || w.show_page(Page::Settings)));
     view()
         .flex_1()
