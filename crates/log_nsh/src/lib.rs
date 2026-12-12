@@ -146,9 +146,10 @@ pub fn App() -> impl IntoElement {
     saved::install(w, open_path().is_none());
     space_cleanup::install(w);
 
-    // The file from the command line opens as a new Log Space, after the kept ones.
+    // The file from the command line opens as a new Log Space, after the kept
+    // ones; a Static Log Space of just that file opens instead, if there is one.
     if let Some(path) = open_path() {
-        w.open_space(vec![path], None);
+        w.open_new_space(vec![path], None, Vec::new());
     }
 
     // Title bar on top; under it the left dock and the center, with the status bar
