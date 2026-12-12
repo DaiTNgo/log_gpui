@@ -63,6 +63,8 @@ pub(crate) mod ic {
     pub const UP: &str = "M8 13V3 M4 7l4-4 4 4";
     pub const BACK: &str = "M13 8H3 M7 4L3 8l4 4";
     pub const CHECK: &str = "M3.5 8.5l3 3 6-7";
+    /// A clock with an arrow going back round it (Search History).
+    pub const HISTORY: &str = "M2.8 8a5.2 5.2 0 1 0 1.6-3.8 M2.6 2.4v2.4H5 M8 5.2v3l2 1.3";
 }
 
 pub(crate) const MONO: &str = "IBM Plex Mono, Menlo";

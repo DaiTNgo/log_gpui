@@ -62,6 +62,7 @@ mod commands;
 mod duration_fmt;
 mod focus_pane;
 mod grid;
+mod history;
 mod inspector;
 mod kept_bookmarks;
 mod kit;
@@ -159,6 +160,7 @@ pub fn App() -> impl IntoElement {
     marks::keys(w);
     more_cmds::install(w);
     focus_pane::install(w);
+    history::install(w);
     terminal::install(w);
     commands::install(w);
     bottom::install(w);

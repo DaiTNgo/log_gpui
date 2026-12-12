@@ -516,6 +516,8 @@ pub struct Ws {
     pub live: crate::live::Live,
     /// The Bottom View: where each part sits, its sizes, the Bookmarks lists.
     pub bottom: crate::bottom::Bottom,
+    /// Search History: Search's and Focus Find's, and the list open.
+    pub hist: crate::history::Hist,
 }
 
 impl Ws {
@@ -577,6 +579,7 @@ impl Ws {
             ask: crate::space_ask::SpaceAsk::new(),
             live: crate::live::Live::new(),
             bottom: crate::bottom::Bottom::new(),
+            hist: crate::history::Hist::new(),
         }
     }
 
