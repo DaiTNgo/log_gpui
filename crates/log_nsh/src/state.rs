@@ -12,6 +12,7 @@ use crate::space::{Space, numbered, space_name as name_of};
 use nsh_core::element::ElementRef;
 use nsh_core::prelude::*;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// A change ⌘Z (or the toast's Undo) takes back: what to put back.
@@ -38,6 +39,11 @@ pub struct SharedSpace {
     pub space: Arc<Space>,
     pub part: Option<usize>,
 }
+/// What to read for a Log Space, worked out from the open space it goes
+/// into (None for a new one): its name, its files and their names; None:
+/// nothing to read any more.
+pub type Plan = Rc<dyn Fn(Option<&SharedSpace>) -> Option<(String, Vec<PathBuf>, Vec<String>)>>;
+
 impl PartialEq for SharedSpace {
     fn eq(&self, o: &Self) -> bool {
         self.id == o.id && self.part == o.part && Arc::ptr_eq(&self.space, &o.space)
@@ -387,32 +393,62 @@ impl Ws {
         if paths.is_empty() {
             return;
         }
-        let target = into.and_then(|id| spaces.with(|v| v.iter().find(|s| s.id == id).cloned()));
-        let (space_label, mut all, mut all_names) = match &target {
-            Some(t) => (t.space.name.clone(), t.space.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>(), t.space.files.iter().map(|f| f.name.clone()).collect::<Vec<_>>()),
+        // Files go into an open Static space only: a Live one is built from what it follows.
+        let target = into.filter(|&id| !crate::live::is_live(self, id) && spaces.with(|v| v.iter().any(|s| s.id == id)));
+        let suggested = name_of(&paths);
+        let add = move |base: Vec<PathBuf>, base_names: Vec<String>| {
+            let (mut all, mut all_names) = (base, base_names);
+            let mut names = names.clone().into_iter();
+            for p in &paths {
+                let given = names.next();
+                if !all.contains(p) {
+                    all.push(p.clone());
+                    let n = given.unwrap_or_else(|| crate::space::file_names(std::slice::from_ref(p), &all_names).remove(0));
+                    all_names.push(n);
+                }
+            }
+            (all, all_names)
+        };
+        match target {
+            // Into an open space: its files as they are when the read starts, then these.
+            Some(id) => self.load_planned(
+                Some(id),
+                Rc::new(move |cur: Option<&SharedSpace>| {
+                    let t = cur?;
+                    let (all, names) = add(t.space.files.iter().map(|f| f.path.clone()).collect(), t.space.files.iter().map(|f| f.name.clone()).collect());
+                    Some((t.space.name.clone(), all, names))
+                }),
+            ),
             None => {
                 let taken = spaces.with(|v| v.iter().map(|s| s.space.name.clone()).collect::<Vec<_>>());
-                (name.unwrap_or_else(|| numbered(&name_of(&paths), &taken)), Vec::new(), Vec::new())
-            }
-        };
-        let mut names = names.into_iter();
-        for p in paths {
-            let given = names.next();
-            if !all.contains(&p) {
-                all.push(p.clone());
-                let n = given.unwrap_or_else(|| crate::space::file_names(&[p], &all_names).remove(0));
-                all_names.push(n);
+                let label = name.unwrap_or_else(|| numbered(&suggested, &taken));
+                let (all, names) = add(Vec::new(), Vec::new());
+                self.load_space(None, label, all, names);
             }
         }
-        self.load_space(target.map(|t| t.id), space_label, all, all_names);
     }
 
     /// Reads `all` (called `names`) as the Log Space `label`: the open space
     /// `id` again, or a new one; then shows it and remembers it in Recent.
     pub fn load_space(self, id: Option<u64>, space_label: String, all: Vec<PathBuf>, names: Vec<String>) {
+        self.load_planned(id, Rc::new(move |_: Option<&SharedSpace>| Some((space_label.clone(), all.clone(), names.clone()))));
+    }
+
+    /// As [`Ws::load_space`], with what to read worked out by `plan` from the
+    /// open space `id` (None for a new space). The space is read again from
+    /// `plan` if it changed while it was read (another open into it, a rename),
+    /// so neither change is lost; if its tab was closed meanwhile, the read is
+    /// dropped and the space stays closed.
+    pub fn load_planned(self, id: Option<u64>, plan: Plan) {
         let Ws { root, spaces, next_id, status, recent, .. } = self;
         let say = move |t: String| self.say(t);
         let activate = move |sp: Option<SharedSpace>| self.activate(sp);
+        let base = id.and_then(|id| spaces.with_untracked(|v| v.iter().find(|s| s.id == id).cloned()));
+        if id.is_some() && base.is_none() {
+            return;
+        }
+        let Some((space_label, all, names)) = plan(base.as_ref()) else { return };
+        let base = base.map(|b| b.space);
         let count = all.len();
         status.set(format!("Opening {count} file{}…", if count == 1 { "" } else { "s" }));
         root.run(|| spawn(async move {
@@ -425,16 +461,28 @@ impl Ws {
             };
             match blocking(open).await {
                 Ok(Ok(sp)) => {
+                    let mut v = spaces.get_untracked();
                     let id = match id {
-                        Some(id) => id,
+                        Some(id) => {
+                            let Some(i) = v.iter().position(|s| s.id == id) else {
+                                // Its tab was closed while it was read: it stays closed.
+                                status.set(String::new());
+                                return;
+                            };
+                            if base.as_ref().is_some_and(|b| !Arc::ptr_eq(b, &v[i].space)) {
+                                // It changed meanwhile: read it again from what it is now.
+                                self.load_planned(Some(id), plan);
+                                return;
+                            }
+                            id
+                        }
                         None => {
-                            let id = next_id.get();
+                            let id = next_id.get_untracked();
                             next_id.set(id + 1);
                             id
                         }
                     };
                     let shared = SharedSpace { id, space: Arc::new(sp), part: None };
-                    let mut v = spaces.get();
                     match v.iter().position(|s| s.id == id) {
                         Some(i) => v[i] = shared.clone(),
                         None => v.push(shared.clone()),

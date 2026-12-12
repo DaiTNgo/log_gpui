@@ -119,6 +119,19 @@ fn live_log_spaces() {
     assert!(shows(&app, "id:live-pause") && shows(&app, "id:live-clear"), "Pause and Clear in the top bar while live");
     assert!(has(&app, "api line 2") && has(&app, "api line 3"), "both files merged: {:?}", texts(&app));
 
+    // ---- Open Files of this Mac does not offer the Live space as where files go.
+    let here = root.join("here.log");
+    std::fs::write(&here, "2026-12-08 10:00:00.000 INFO here\n").unwrap();
+    app.press("id:open-files").unwrap();
+    settle(&mut app, 200);
+    app.type_text("id:pk-input", &here.display().to_string()).unwrap();
+    settle(&mut app, 200);
+    app.press("id:pk-into").unwrap();
+    settle(&mut app, 100);
+    assert!(shows(&app, "id:pk-into-new") && !shows(&app, "id:pk-into-1"), "no Live space in the menu: {:?}", texts(&app));
+    app.press("id:picker-backdrop").unwrap();
+    settle(&mut app, 200);
+
     // ---- New lines come at the end, and show.
     fake.grow(APP, &line(4, "ERROR"));
     until(&mut app, "appended", |a| has(a, "5 lines") && has(a, "api line 4"));

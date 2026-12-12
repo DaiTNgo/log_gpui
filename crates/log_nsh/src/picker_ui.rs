@@ -157,7 +157,8 @@ fn names_panel(w: Ws) -> View {
         }
         v
     });
-    view().flex_none().border_t(px(1.0)).border_color(rgb(pal::LINE_SOFT)).test_id("pk-names").child(body)
+    // Scrolls on its own, so many files (a glob) never push Open out of the dialog.
+    view().flex_none().border_t(px(1.0)).border_color(rgb(pal::LINE_SOFT)).test_id("pk-names").child(scroll().max_h(px(150.0)).child(body))
 }
 
 /// `user@host[:port][:/path]` whose host is not a Device: Quick Connect.
@@ -381,7 +382,8 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
             };
             let into = pk_into.get();
             m = m.child(opt("a new Static Log Space".into(), String::new(), into.is_none(), "pk-into-new".into(), None));
-            for sp in spaces.get() {
+            // A Live space is built from what it follows: files go into Static ones only.
+            for sp in spaces.get().into_iter().filter(|s| !crate::live::is_live(w, s.id)) {
                 let n = sp.space.files.len();
                 m = m.child(opt(sp.space.name.clone(), format!("Static · {n} file{}", if n == 1 { "" } else { "s" }), into == Some(sp.id), format!("pk-into-{}", sp.id), Some(sp.id)));
             }

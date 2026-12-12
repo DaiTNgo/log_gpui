@@ -231,16 +231,28 @@ impl Ws {
             self.say(format!("Renamed {old_name} to {new}"));
             return;
         }
-        let (paths, mut names): (Vec<PathBuf>, Vec<String>) = sp.space.files.iter().map(|f| (f.path.clone(), f.name.clone())).unzip();
-        let mut space_name = sp.space.name.clone();
         let old = match t {
-            Target::Space(_) => std::mem::replace(&mut space_name, new.clone()),
-            Target::File(_, i) => match names.get_mut(i) {
-                Some(n) => std::mem::replace(n, new.clone()),
+            Target::Space(_) => sp.space.name.clone(),
+            Target::File(_, i) => match sp.space.files.get(i) {
+                Some(f) => f.name.clone(),
                 None => return,
             },
         };
-        self.load_space(Some(id), space_name, paths, names);
+        // From the space as it is when the read starts (another open may have added files).
+        let to = new.clone();
+        self.load_planned(
+            Some(id),
+            std::rc::Rc::new(move |cur: Option<&SharedSpace>| {
+                let sp = cur?;
+                let (paths, mut names): (Vec<PathBuf>, Vec<String>) = sp.space.files.iter().map(|f| (f.path.clone(), f.name.clone())).unzip();
+                let mut space_name = sp.space.name.clone();
+                match t {
+                    Target::Space(_) => space_name = to.clone(),
+                    Target::File(_, i) => *names.get_mut(i)? = to.clone(),
+                }
+                Some((space_name, paths, names))
+            }),
+        );
         self.say(format!("Renamed {old} to {new}"));
     }
 
@@ -250,9 +262,17 @@ impl Ws {
         if i >= paths.len() || paths.len() < 2 {
             return;
         }
-        paths.remove(i);
+        let path = paths.remove(i);
         let gone = names.remove(i);
-        self.load_space(Some(id), sp.space.name.clone(), paths, names);
+        // From the space as it is when the read starts, by path (another open may have added files).
+        self.load_planned(
+            Some(id),
+            std::rc::Rc::new(move |cur: Option<&SharedSpace>| {
+                let sp = cur?;
+                let (paths, names): (Vec<PathBuf>, Vec<String>) = sp.space.files.iter().filter(|f| f.path != path).map(|f| (f.path.clone(), f.name.clone())).unzip();
+                (!paths.is_empty()).then(|| (sp.space.name.clone(), paths, names))
+            }),
+        );
         self.say(format!("Removed {gone} from {} — the file is unchanged", sp.space.name));
     }
 }
