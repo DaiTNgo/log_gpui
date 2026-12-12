@@ -123,7 +123,8 @@ pub fn tab_bar(w: Ws) -> View {
         .border_b(px(1.0))
         .border_color(rgb(pal::LINE))
         .test_id("tabbar")
-        .child(
+        // ← → only once a tab is open: the start page has nowhere to go.
+        .child(when(move || !tabs.with(|v| v.is_empty()) || !w.pages.with(|v| v.is_empty()), move || {
             view()
                 .flex_row()
                 .items_center()
@@ -132,8 +133,8 @@ pub fn tab_bar(w: Ws) -> View {
                 .border_r(px(1.0))
                 .border_color(rgb(pal::LINE))
                 .child(arrow(true))
-                .child(arrow(false)),
-        )
+                .child(arrow(false))
+        }))
         // The tabs of Log Spaces and File Views; × closes one (its Log Space stays).
         .child(dynamic(move || {
             // A tab is current only while no page shows over it.

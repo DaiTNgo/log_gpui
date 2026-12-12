@@ -1,0 +1,207 @@
+//! The Open picker's choices (headless, `nsh-testing`): Follow files of this
+//! Mac (Archives dimmed), files picked inside a zip, Options (⌘.), on a
+//! Device "from the last hour" and Copy whole with the Rotated Files, Recent
+//! saying how each opened, and Quick Connect's sign-in sentence. Its own test
+//! binary: the config folder and the fake are per process. Needs the
+//! `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+
+use log_core::remote::server::{AuthMethod, Server, ServerStore};
+use log_nsh::device::{self, FakeRemote, Store};
+use nsh_core::element::Root;
+use nsh_core::geometry::{Points, Size};
+use nsh_core::platform::{Environment, Idiom, Os};
+use nsh_engine::EngineConfig;
+use nsh_testing::Headless;
+use std::sync::Arc;
+use std::time::Duration;
+
+fn texts(app: &Headless) -> Vec<String> {
+    app.screen().texts().into_iter().map(str::to_string).collect()
+}
+
+fn has(app: &Headless, t: &str) -> bool {
+    texts(app).iter().any(|x| x == t)
+}
+
+fn has_start(app: &Headless, t: &str) -> bool {
+    texts(app).iter().any(|x| x.starts_with(t))
+}
+
+fn shows(app: &Headless, sel: &str) -> bool {
+    app.screen().count(sel).unwrap_or(0) > 0
+}
+
+fn settle(app: &mut Headless, ms: u64) {
+    app.wait(Duration::from_millis(ms)).unwrap();
+}
+
+/// Waits up to 3 s for `f`.
+fn until(app: &mut Headless, what: &str, f: impl Fn(&Headless) -> bool) {
+    for _ in 0..60 {
+        if f(app) {
+            return;
+        }
+        settle(app, 50);
+    }
+    panic!("never: {what}\n{:?}", texts(app));
+}
+
+fn pick(app: &mut Headless, q: &str) {
+    app.press_key("mod+o").unwrap();
+    settle(app, 150);
+    app.clear("id:pk-input").unwrap();
+    app.type_text("id:pk-input", q).unwrap();
+    settle(app, 250);
+}
+
+fn press(app: &mut Headless, id: &str) {
+    app.press(&format!("id:{id}")).unwrap();
+    settle(app, 120);
+}
+
+#[test]
+fn the_pickers_choices() {
+    let root = std::env::temp_dir().join(format!("log_nsh_pick_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = root.join("here");
+    std::fs::create_dir_all(dir.join("inner")).unwrap();
+    std::fs::write(dir.join("a.log"), "2026-12-08 10:00:01.000 INFO mac one\n").unwrap();
+    std::fs::write(dir.join("inner/x.log"), "2026-12-08 10:00:02.000 INFO zip x line\n").unwrap();
+    std::fs::write(dir.join("inner/y.log"), "2026-12-08 10:00:03.000 INFO zip y line\n").unwrap();
+    let ok = std::process::Command::new("zip").current_dir(&dir).args(["-q", "-r", "bundle.zip", "inner"]).status().map(|s| s.success()).unwrap_or(false);
+    assert!(ok, "zip(1) makes the test archive");
+    std::fs::remove_dir_all(dir.join("inner")).unwrap();
+    // SAFETY: set before the engine starts, in this test binary's only test.
+    unsafe {
+        std::env::set_var("LOG_NSH_CONFIG_DIR", root.join("cfg"));
+        std::env::set_var("LOG_NSH_DOWNLOAD_DIR", root.join("downloads"));
+    }
+    let mut servers = ServerStore::default();
+    servers.save(Server::new("prod-2", "10.20.4.12", "deploy", AuthMethod::Agent { socket: Default::default(), preferred_key: None })).unwrap();
+    std::fs::create_dir_all(root.join("cfg")).unwrap();
+    servers.save_to(&root.join("cfg/servers.json")).unwrap();
+    let mut store = Store::load();
+    let mut p2 = store.devices().into_iter().find(|d| d.name == "prod-2").unwrap();
+    p2.default_logs = "/var/log/api/".into();
+    store.put("prod-2", &p2).unwrap();
+    let fake = FakeRemote::new();
+    fake.put("/var/log/api/app.log", "2026-12-08 10:00:00.000 INFO api line\n");
+    fake.put("/var/log/api/app.log.1", "2026-12-07 10:00:00.000 INFO old line\n");
+    fake.put("/var/log/api/worker.log", "2026-12-08 10:00:01.000 WARN worker line\n");
+    device::set_remote(fake.clone() as Arc<dyn device::Remote>);
+
+    log_nsh::set_open_path(None);
+    let mut config = EngineConfig::new(Root::of::<log_nsh::App>());
+    config.environment = Environment { os: Os::MacOs, idiom: Idiom::Desktop, ..Environment::default() };
+    config.viewport = Size { width: Points(1400.0), height: Points(900.0) };
+    config.environment.window = config.viewport;
+    let mut app = Headless::start(config).unwrap();
+    settle(&mut app, 600);
+    let folder = format!("{}/", dir.display());
+
+    // ---- This Mac: Open or Follow is a choice of the sentence; Follow dims the archive.
+    pick(&mut app, &folder);
+    press(&mut app, "pk-file-a.log");
+    assert!(has(&app, "Open") && has(&app, "a.log") && has(&app, "a new Static Log Space"), "{:?}", texts(&app));
+    press(&mut app, "pk-lhow");
+    press(&mut app, "pk-lhow-follow");
+    assert!(has(&app, "Follow") && has(&app, "a new Live Log Space") && has(&app, "archive — Static only"), "{:?}", texts(&app));
+    assert!(!shows(&app, "id:pk-zip-bundle.zip"), "an archive cannot be followed, nor opened to pick");
+
+    // ---- ⌘. shows Options, with the same choices laid out; again hides them.
+    app.press_key("mod+.").unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:pk-options-panel") && shows(&app, "id:pk-read-live"), "{:?}", texts(&app));
+    app.press_key("mod+.").unwrap();
+    settle(&mut app, 150);
+    assert!(!shows(&app, "id:pk-options-panel"));
+
+    // Follow: a Live Log Space of this Mac.
+    press(&mut app, "pk-open");
+    until(&mut app, "followed", |a| has(a, "mac one"));
+
+    // ---- Files picked inside a zip open, the others in it do not; Done says so.
+    pick(&mut app, &folder);
+    press(&mut app, "pk-zip-bundle.zip");
+    until(&mut app, "zip listed", |a| shows(a, "id:pk-entry-inner/x.log") && shows(a, "id:pk-entry-inner/y.log"));
+    press(&mut app, "pk-entry-inner/x.log");
+    assert!(has(&app, "x.log") && has(&app, "1 ticked"), "{:?}", texts(&app));
+    press(&mut app, "pk-open");
+    until(&mut app, "zip entry opened", |a| has(a, "zip x line") && has_start(a, "Opened x.log in"));
+    assert!(!has(&app, "zip y line"), "only the ticked entry: {:?}", texts(&app));
+
+    // ---- On a Device: from the last hour, then Copy whole with the Rotated Files.
+    pick(&mut app, "prod-2");
+    until(&mut app, "default logs ticked", |a| has(a, "app.log, worker.log") && has(a, "the newest lines"));
+    press(&mut app, "pk-from");
+    assert!(!app.screen().layout("id:pk-from-menu").unwrap().unwrap().clipped, "the menu fits in the dialog");
+    press(&mut app, "pk-from-1h");
+    assert!(has(&app, "the last hour"), "{:?}", texts(&app));
+    press(&mut app, "pk-how");
+    press(&mut app, "pk-how-copy");
+    assert!(has(&app, "Copy whole") && has(&app, "into a new Static Log Space") && !has(&app, "the last hour"), "{:?}", texts(&app));
+    press(&mut app, "pk-options");
+    assert!(shows(&app, "id:pk-opt-rot") && has(&app, "app.log.1"), "the rotated file is named: {:?}", texts(&app));
+    press(&mut app, "pk-opt-rot");
+    press(&mut app, "pk-follow");
+    for _ in 0..60 {
+        if fake.downloads.lock().unwrap().iter().any(|p| p.ends_with("app.log.1")) {
+            break;
+        }
+        settle(&mut app, 50);
+    }
+    let got = fake.downloads.lock().unwrap().clone();
+    assert!(["app.log", "worker.log", "app.log.1"].iter().all(|f| got.iter().any(|p| p.ends_with(&format!("/{f}")))), "{got:?}");
+
+    // ---- Recent says how each opened; ⋯ shows it in the picker to change first.
+    app.press_key("mod+o").unwrap();
+    settle(&mut app, 200);
+    assert!(has(&app, "Copy ⏎") && has(&app, "Follow ⏎") && has(&app, "Open ⏎"), "{:?}", texts(&app));
+    assert!(has(&app, "prod-2:/var/log/api"), "a Device's Recent says where: {:?}", texts(&app));
+    press(&mut app, "recent-edit-0");
+    assert!(shows(&app, "id:pk-options-panel") && has(&app, "Copy whole"), "{:?}", texts(&app));
+
+    // ---- Quick Connect: how to sign in is a choice of the sentence.
+    app.clear("id:pk-input").unwrap();
+    app.type_text("id:pk-input", "ops@10.0.9.14:/var/log/").unwrap();
+    settle(&mut app, 200);
+    assert!(has(&app, "Sign in to") && has(&app, "ssh-agent") && has(&app, "directly") && has(&app, "/var/log/"), "{:?}", texts(&app));
+    press(&mut app, "pk-auth");
+    press(&mut app, "pk-auth-key");
+    press(&mut app, "pk-jump");
+    press(&mut app, "pk-jump-prod-2");
+    assert!(has(&app, "a key file") && has(&app, "through prod-2"), "{:?}", texts(&app));
+    press(&mut app, "pk-connect");
+    until(&mut app, "saved", |_| Store::load().devices().iter().any(|d| d.host == "10.0.9.14"));
+    let d = Store::load().devices().into_iter().find(|d| d.host == "10.0.9.14").unwrap();
+    assert!(d.sign_in == device::SignIn::Key && d.jump.as_deref() == Some("prod-2"), "{d:?}");
+
+    // ---- ... and the picker stays, listing the new Device; no Device page opens.
+    assert!(shows(&app, "id:picker"), "the picker stays open: {:?}", texts(&app));
+    let listed = format!("{}:/var/log/", d.name);
+    assert!(!has(&app, "Sign in to") && has(&app, &listed), "lists the Device: {:?}", texts(&app));
+    // Back: to before the server was typed (here, the start list); then no Back.
+    press(&mut app, "pk-back");
+    assert!(has(&app, "Browse this Mac…") && !shows(&app, "id:pk-back"), "back to the start: {:?}", texts(&app));
+
+    // ---- Back after steps into folders goes up them one by one.
+    press(&mut app, "pk-home");
+    assert!(shows(&app, "id:pk-back"), "{:?}", texts(&app));
+    app.clear("id:pk-input").unwrap();
+    app.type_text("id:pk-input", &format!("{}/", root.display())).unwrap();
+    settle(&mut app, 200);
+    press(&mut app, "pk-dir-here");
+    assert!(shows(&app, "id:pk-file-a.log"), "{:?}", texts(&app));
+    press(&mut app, "pk-back");
+    assert!(shows(&app, "id:pk-dir-here"), "back to the typed folder: {:?}", texts(&app));
+    press(&mut app, "pk-back");
+    assert!(has(&app, "Browse this Mac…"), "back past ~/ to the start: {:?}", texts(&app));
+    app.press_key("escape").unwrap();
+    settle(&mut app, 150);
+
+    // ---- Open Files has no ▾ menu on the Log Spaces dock; ⌘⇧O is the picker.
+    assert!(shows(&app, "id:open-files") && !shows(&app, "id:open-more"), "no dropdown");
+    app.press_key("mod+shift+o").unwrap();
+    settle(&mut app, 200);
+    assert!(shows(&app, "id:picker") && shows(&app, "id:pk-quick"), "Quick Connect is the picker: {:?}", texts(&app));
+}

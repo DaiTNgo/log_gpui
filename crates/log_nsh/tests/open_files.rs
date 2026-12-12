@@ -49,6 +49,11 @@ fn opens_ticked_files_as_one_space_then_a_glob_then_recent() {
     let mut app = Headless::start(config).unwrap();
     settle(&mut app, 800);
     assert!(has(&app, "No Log Space"), "{:?}", texts(&app));
+    // Nothing open: the status bar has only the docks, the title names no space.
+    for id in ["id:errors", "id:warnings", "id:info", "id:log-format", "id:bottom-view", "id:dock-right", "id:space", "id:tab-back", "id:tab-forward", "id:hide-right-dock"] {
+        assert!(app.press(id).is_err(), "{id} on the start page: {:?}", texts(&app));
+    }
+    assert!(!has(&app, "static") && !has(&app, "Auto-detect") && !has(&app, "0 lines"), "{:?}", texts(&app));
 
     // Open Files… shows the picker; its start lists this Mac.
     app.press("id:open-files").unwrap();
@@ -65,7 +70,7 @@ fn opens_ticked_files_as_one_space_then_a_glob_then_recent() {
     app.press("id:pk-file-app.log").unwrap();
     app.press("id:pk-file-gateway.log").unwrap();
     settle(&mut app, 200);
-    assert!(has(&app, "2 ticked") && has(&app, "Open 2 files"), "{:?}", texts(&app));
+    assert!(has(&app, "2 ticked") && has(&app, "2 files") && has(&app, "a new Static Log Space"), "{:?}", texts(&app));
     app.press("id:pk-open").unwrap();
     settle(&mut app, 1500);
 
@@ -86,7 +91,7 @@ fn opens_ticked_files_as_one_space_then_a_glob_then_recent() {
     settle(&mut app, 200);
     app.type_text("id:pk-input", &format!("{}/*.log", dir.display())).unwrap();
     settle(&mut app, 200);
-    assert!(has(&app, "Open all 2 matching files"), "{:?}", texts(&app));
+    assert!(has(&app, "all 2 matching files"), "{:?}", texts(&app));
     app.submit("id:pk-input").unwrap();
     settle(&mut app, 1500);
     assert!(has(&app, "Opened the existing Log Space payments") && has(&app, "Make a new one"), "{:?}", texts(&app));

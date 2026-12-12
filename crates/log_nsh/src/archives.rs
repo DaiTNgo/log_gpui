@@ -110,6 +110,38 @@ fn expand_in(root: &Path, paths: &[PathBuf], names: &[String]) -> Result<(Vec<Pa
     Ok((out, out_names))
 }
 
+/// The files inside the Archive `path` and their sizes, for the Open
+/// picker to tick one by one. Blocking.
+pub fn entries(path: &Path) -> Result<Vec<(String, u64)>, String> {
+    let k = kind(path).ok_or_else(|| "not an archive".to_string())?;
+    let v = archive::list(path, k).map_err(|e| e.to_string())?;
+    Ok(v.into_iter().map(|e| (e.name, e.size)).collect())
+}
+
+/// Unpacks the entries `wanted` of the Archive `path` only, and names each
+/// as `<archive>/<entry>` (its entry's name alone when `names` gives one).
+/// Blocking.
+pub fn unpack_entries(path: &Path, wanted: &[String], names: &[String]) -> Result<(Vec<PathBuf>, Vec<String>), String> {
+    let root = cache_root();
+    let k = kind(path).ok_or_else(|| format!("{}: not an archive", path.display()))?;
+    let want: Vec<&str> = wanted.iter().map(String::as_str).collect();
+    let got = archive_cache::unpack(&root, path, k, &want, ENTRY_LIMIT).map_err(|e| format!("{}: {e}", path.display()))?;
+    let arch_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let (mut out, mut out_names) = (Vec::new(), Vec::new());
+    for (i, e) in wanted.iter().enumerate() {
+        let p = match got.get(e) {
+            Some(Ok(p)) => p.clone(),
+            Some(Err(err)) => return Err(format!("{e}: {err}")),
+            None => return Err(format!("{e}: not in {arch_name}")),
+        };
+        let short = e.rsplit('/').next().unwrap_or(e).to_string();
+        ORIGINS.lock().unwrap().get_or_insert_with(HashMap::new).insert(p.clone(), Origin { archive: path.to_path_buf(), entry: e.clone() });
+        out.push(p);
+        out_names.push(names.get(i).filter(|n| !n.trim().is_empty()).cloned().unwrap_or(short));
+    }
+    Ok((out, out_names))
+}
+
 /// Extract this file…: copies the unpacked entry to `to`.
 pub fn extract(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::copy(from, to).map(|_| ()).map_err(|e| e.to_string())

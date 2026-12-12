@@ -52,3 +52,10 @@ nsh-platform-windows = { version = "=0.8.1", default-features = false, features 
 [dev-dependencies]
 nsh-testing = "=0.8.1"
 nsh-engine = "=0.8.1"
+
+# Smaller target/ (full DWARF is most of its size); backtraces still work.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.test]
+debug = "line-tables-only"

@@ -111,13 +111,26 @@ fn live_log_spaces() {
     // ---- ⌘O with a Device's name: its Default Logs' folder, the logs in it ticked (not the rotated one).
     open_on(&mut app, "prod-2");
     until(&mut app, "listed", |a| shows(a, "id:pk-rfile-app.log") && shows(a, "id:pk-rfile-app.log.1"));
-    until(&mut app, "default logs ticked", |a| has(a, "Follow app.log, worker.log of prod-2 in"));
+    until(&mut app, "default logs ticked", |a| has(a, "app.log, worker.log") && has(a, "the newest lines"));
     assert!(has(&app, "a new Live Log Space “prod-2”"), "{:?}", texts(&app));
     app.press("id:pk-follow").unwrap();
     until(&mut app, "following", |a| has(a, "4 lines") && has(a, "Live · prod-2"));
     assert!(shows(&app, "id:live-following"), "Follow is on");
     assert!(shows(&app, "id:live-pause") && shows(&app, "id:live-clear"), "Pause and Clear in the top bar while live");
     assert!(has(&app, "api line 2") && has(&app, "api line 3"), "both files merged: {:?}", texts(&app));
+
+    // ---- Open Files of this Mac does not offer the Live space as where files go.
+    let here = root.join("here.log");
+    std::fs::write(&here, "2026-12-08 10:00:00.000 INFO here\n").unwrap();
+    app.press("id:open-files").unwrap();
+    settle(&mut app, 200);
+    app.type_text("id:pk-input", &here.display().to_string()).unwrap();
+    settle(&mut app, 200);
+    app.press("id:pk-into").unwrap();
+    settle(&mut app, 100);
+    assert!(shows(&app, "id:pk-into-new") && !shows(&app, "id:pk-into-1"), "no Live space in the menu: {:?}", texts(&app));
+    app.press("id:picker-backdrop").unwrap();
+    settle(&mut app, 200);
 
     // ---- New lines come at the end, and show.
     fake.grow(APP, &line(4, "ERROR"));
@@ -165,7 +178,7 @@ fn live_log_spaces() {
 
     // ---- Load more on a file bigger than the Live Window (20): 10 older lines, Extended, back, the Full Read Limit (35).
     open_on(&mut app, "prod-2:/var/log/big/big.log");
-    until(&mut app, "typed file", |a| has(a, "Follow big.log of prod-2 in"));
+    until(&mut app, "typed file", |a| has(a, "big.log") && has(a, "prod-2") && has(a, "the newest lines"));
     app.press("id:pk-follow").unwrap();
     until(&mut app, "big", |a| has(a, "20 lines") && has(a, "Live · prod-2"));
     assert!(has(&app, "prod-2:/var/log/big/big.log · older lines left the window (Live Window 20)"), "{:?}", texts(&app));
@@ -187,7 +200,7 @@ fn live_log_spaces() {
 
     // ---- A Remote Command: its output is the log.
     open_on(&mut app, "prod-2$ kubectl logs -f worker");
-    until(&mut app, "command", |a| has(a, "Follow kubectl logs -f worker of prod-2 in"));
+    until(&mut app, "command", |a| has(a, "kubectl logs -f worker") && !has(a, "the newest lines"));
     app.press("id:pk-follow").unwrap();
     until(&mut app, "command space", |a| has(a, "Live · prod-2") && has(a, "0 lines"));
     fake.grow("kubectl logs -f worker", &line(1, "INFO"));
@@ -205,7 +218,7 @@ fn live_log_spaces() {
 
     // ---- A Live Log Space reads from one Device: in the picker, those of another Device are dimmed.
     open_on(&mut app, "prod-3:/var/log/big/big.log");
-    until(&mut app, "prod-3 file", |a| has(a, "Follow big.log of prod-3 in"));
+    until(&mut app, "prod-3 file", |a| has(a, "big.log") && has(a, "prod-3") && has(a, "the newest lines"));
     app.press("id:pk-live-into").unwrap();
     settle(&mut app, 150);
     assert!(has(&app, "prod-2 2 (Live on prod-2)"), "dimmed: {:?}", texts(&app));
@@ -258,7 +271,7 @@ fn live_log_spaces() {
     fake.put("/var/log/glob/a.log", &line(60, "INFO"));
     fake.put("/var/log/glob/b.log", &line(61, "WARN"));
     open_on(&mut app, "prod-3:/var/log/glob/*.log");
-    until(&mut app, "glob typed", |a| texts(a).iter().any(|t| t.starts_with("Follow a.log, b.log of prod-3")));
+    until(&mut app, "glob typed", |a| has(a, "*.log — 2 files now") && has(a, "prod-3") && has(a, "the newest lines"));
     app.press("id:pk-follow").unwrap();
     until(&mut app, "glob space", |a| has(a, "api line 60") && has(a, "api line 61") && has(a, "Live · prod-3"));
     let id = (0..64).rev().find(|n| shows(&app, &format!("id:tab-{n}"))).unwrap();

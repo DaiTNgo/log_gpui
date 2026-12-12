@@ -517,7 +517,8 @@ pub trait Remote: Send + Sync {
     }
 
     /// Like [`Remote::follow`], a Remote File read from its Starting Time
-    /// (`start`; None: its last lines). A command has none.
+    /// `start` (a span such as `1h`, or a time on the file's clock; None:
+    /// its newest lines). A command has none.
     fn follow_from(&self, d: &Device, what: &Follow, window: usize, start: Option<&str>) -> Result<SourceHandle, String> {
         let _ = start;
         self.follow(d, what, window)
@@ -862,7 +863,7 @@ impl Remote for SshRemote {
                 path: path.clone(),
                 name: format!("{}:{path}", d.name),
                 window,
-                start_time: start.map(str::to_string),
+                start_time: start.filter(|t| !t.trim().is_empty()).map(str::to_string),
                 glob_inodes: None,
                 resume: None,
             }

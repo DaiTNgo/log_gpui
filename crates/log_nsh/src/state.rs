@@ -13,6 +13,7 @@ use crate::space::{Space, numbered, space_name as name_of};
 use nsh_core::element::ElementRef;
 use nsh_core::prelude::*;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// A change ⌘Z (or the toast's Undo) takes back: what to put back.
@@ -102,6 +103,21 @@ pub struct SharedSpace {
     pub space: Arc<Space>,
     pub part: Option<usize>,
 }
+
+/// What to read for a Log Space, worked out from its entry as it is when
+/// the read starts: the entry with its name, files and their names as they
+/// are to be read; None: nothing to read any more.
+pub type Plan = Rc<dyn Fn(&SpaceEntry) -> Option<SpaceEntry>>;
+
+/// A read of a Log Space from a [`Plan`]: the entry it was worked out from,
+/// whether a tab showed it then, and whether the Done line says what was opened.
+struct Guard {
+    base: SpaceEntry,
+    plan: Plan,
+    tabbed: bool,
+    opened: bool,
+}
+
 impl PartialEq for SharedSpace {
     fn eq(&self, o: &Self) -> bool {
         self.id == o.id && self.part == o.part && Arc::ptr_eq(&self.space, &o.space)
@@ -279,6 +295,8 @@ pub struct Ws {
     pub sb: crate::left_dock::Sidebar,
     /// The picker's Name fields (a new Log Space's, each file's).
     pub pk_names: crate::picker_ui::PkNames,
+    /// The picker's choices: Open or Follow, from when, Options shown, ….
+    pub pk_opt: crate::picker_ui::PkOpts,
     /// Search: its Matches (for the view, the ruler and the Focus Pane) and its error.
     pub search: crate::search::Search,
     /// Filter and Highlight Rules (the right dock's panels).
@@ -349,6 +367,7 @@ impl Ws {
             page: signal(None),
             sb: crate::left_dock::Sidebar::new(),
             pk_names: crate::picker_ui::PkNames::new(),
+            pk_opt: crate::picker_ui::PkOpts::new(),
             search: crate::search::Search::new(),
             fh: crate::filter_hl::FilterHl::new(),
             marks: crate::marks::Marks::new(),
@@ -617,13 +636,13 @@ impl Ws {
     }
 
     fn open_as(self, paths: Vec<PathBuf>, into: Option<u64>, name: Option<String>, names: Vec<String>, check: bool) {
-        let Ws { spaces, .. } = self;
         if paths.is_empty() {
             return;
         }
-        let target = into.and_then(|id| spaces.with_untracked(|v| v.iter().find(|e| e.id == id).cloned()));
-        let name_given = name.clone();
-        let Some(t) = target else {
+        // Files go into a Static Log Space only: a Live one is built from what it follows.
+        let target = into.filter(|&id| self.spaces.with_untracked(|v| v.iter().any(|e| e.id == id && e.kind == SpaceKind::Static)));
+        let Some(id) = target else {
+            let name_given = name.clone();
             let label = name.unwrap_or_else(|| numbered(&name_of(&paths), &self.names_taken()));
             let again = check.then(|| ToastAction::NewSpace { paths: paths.clone(), name: name_given.clone(), names: names.clone() });
             let (all, all_names) = with_new(Vec::new(), Vec::new(), paths, names);
@@ -631,24 +650,47 @@ impl Ws {
             self.load_with(None, label, recent, None, again, move || (all, all_names));
             return;
         };
-        // Into a Log Space: its files as they are kept (made ready off the UI thread), then these.
-        let mut recent: Vec<PathBuf> = t.sources.iter().filter_map(|s| s.local_path()).collect();
-        recent.extend(paths.iter().filter(|p| !recent.contains(p)).cloned().collect::<Vec<_>>());
-        self.load_with(Some(t.id), t.name.clone(), recent, None, None, move || {
-            let (all, all_names) = t.open_files();
-            with_new(all, all_names, paths, names)
-        });
+        // Into a Log Space: its files as they are kept when the read starts, then these.
+        self.load_planned(
+            id,
+            true,
+            Rc::new(move |e: &SpaceEntry| {
+                let mut e = e.clone();
+                let mut names = names.clone().into_iter();
+                for p in &paths {
+                    let given = names.next();
+                    if !e.sources.iter().any(|s| s.local_path().as_ref() == Some(p)) {
+                        let n = given.unwrap_or_else(|| crate::space::file_names(std::slice::from_ref(p), &e.names).remove(0));
+                        e.sources.push(SourceSpec::of_path(p));
+                        e.names.push(n);
+                    }
+                }
+                Some(e)
+            }),
+        );
     }
 
-    /// Reads `all` (called `names`) as the Log Space `label`: the Log Space
-    /// `id` again, or a new one; then shows it in its tab and remembers it in
-    /// Recent.
-    pub fn load_space(self, id: Option<u64>, space_label: String, all: Vec<PathBuf>, names: Vec<String>) {
-        let recent = all.clone();
-        self.load_with(id, space_label, recent, None, None, move || (all, names));
+    /// Reads the Log Space `id` again as `plan` makes it from its entry as
+    /// it is when the read starts (its name, its files and their names; None:
+    /// nothing to read any more). If the entry changed while it was read
+    /// (another open into it, a rename), it is read again from `plan`, so
+    /// neither change is lost; if it was removed meanwhile, the read is
+    /// dropped; if its last tab was closed meanwhile, it keeps the change and
+    /// stays closed. `opened`: the Done line says what was opened in it.
+    pub fn load_planned(self, id: u64, opened: bool, plan: Plan) {
+        let Some(base) = self.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).cloned()) else { return };
+        let Some(next) = plan(&base) else { return };
+        if next.sources.is_empty() {
+            return;
+        }
+        let tabbed = self.tabs.with_untracked(|v| v.iter().any(|t| t.space == id));
+        let recent = next.sources.iter().filter_map(|s| s.local_path()).collect();
+        let guard = Guard { base, plan, tabbed, opened };
+        self.read(Some(id), next.name.clone(), recent, None, None, Some(guard), move || next.open_files());
     }
 
-    /// As [`Ws::load_space`], the files and their names given by `files`,
+    /// Reads the files and their names `files` gives as the Log Space
+    /// `space_label`: the Log Space `id` again, or a new one; `files` is
     /// called off the UI thread (it may unpack Archives); `recent` is what
     /// Recent keeps of them. Then shows its file `part` alone (a File View
     /// tab kept from the last run), or the Log Space when `part` is None.
@@ -656,6 +698,11 @@ impl Ws {
     /// files, once Archives are read, opens instead, and the toast's button
     /// does `again`.
     pub fn load_with(self, id: Option<u64>, space_label: String, recent_paths: Vec<PathBuf>, part: Option<usize>, again: Option<ToastAction>, files: impl FnOnce() -> (Vec<PathBuf>, Vec<String>) + Send + 'static) {
+        self.read(id, space_label, recent_paths, part, again, None, files);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn read(self, id: Option<u64>, space_label: String, recent_paths: Vec<PathBuf>, part: Option<usize>, again: Option<ToastAction>, guard: Option<Guard>, files: impl FnOnce() -> (Vec<PathBuf>, Vec<String>) + Send + 'static) {
         let Ws { root, next_id, status, recent, .. } = self;
         // The Static Log Spaces to look for the same files in, in sidebar order.
         let existing: Vec<(u64, String, Vec<SourceSpec>)> = match (&again, id) {
@@ -664,6 +711,8 @@ impl Ws {
         };
         let say = move |t: String| self.say(t);
         let activate = move |sp: Option<SharedSpace>| self.activate(sp);
+        // A new Log Space, or files opened into one: the Done line says what.
+        let say_opened = id.is_none() || guard.as_ref().is_some_and(|g| g.opened);
         let all = recent_paths;
         let count = all.len();
         status.set(format!("Opening {count} file{}…", if count == 1 { "" } else { "s" }));
@@ -691,12 +740,46 @@ impl Ws {
                 }
                 Ok(Ok(Opened::Read(sp))) => {
                     let id = match id {
-                        Some(id) => id,
+                        Some(id) => {
+                            let Some(now) = self.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).cloned()) else {
+                                // Removed while it was read: it stays removed.
+                                status.set(String::new());
+                                return;
+                            };
+                            if let Some(g) = guard {
+                                if (&now.name, &now.sources, &now.names) != (&g.base.name, &g.base.sources, &g.base.names) {
+                                    // It changed meanwhile: read it again from what it is now.
+                                    status.set(String::new());
+                                    self.load_planned(id, g.opened, g.plan);
+                                    return;
+                                }
+                                if g.tabbed && !self.tabs.with_untracked(|v| v.iter().any(|t| t.space == id)) {
+                                    // Its tab was closed while it was read: it keeps the
+                                    // change, and stays closed (its lines are let go).
+                                    let space = Arc::new(sp);
+                                    self.spaces.update(|v| {
+                                        if let Some(e) = v.iter_mut().find(|e| e.id == id) {
+                                            e.read_from(&space);
+                                            e.loaded = None;
+                                        }
+                                    });
+                                    schedule_save(self);
+                                    status.set(String::new());
+                                    return;
+                                }
+                            }
+                            id
+                        }
                         None => {
-                            let id = next_id.get();
+                            let id = next_id.get_untracked();
                             next_id.set(id + 1);
                             id
                         }
+                    };
+                    // What the Done line names: the file's own name, as the space shows it.
+                    let what = match sp.files.as_slice() {
+                        [one] => one.name.clone(),
+                        fs => format!("{} files", fs.len()),
                     };
                     let space = Arc::new(sp);
                     self.put_loaded(id, SpaceKind::Static, space.clone());
@@ -705,9 +788,16 @@ impl Ws {
                         None => activate(Some(SharedSpace { id, space, part: None })),
                     }
                     status.set(String::new());
-                    let mut r = recent.get();
-                    picker::remember(&mut r, Recent { name: space_label, paths: all });
-                    recent.set(r);
+                    if say_opened {
+                        say(format!("Opened {what} in {space_label}"));
+                    }
+                    // Copies of a Device's files: its own Recent entry opens them again.
+                    let copies = picker::config_dir().join("device-copies");
+                    if !all.iter().all(|p| p.starts_with(&copies)) {
+                        let mut r = recent.get();
+                        picker::remember(&mut r, Recent::local(space_label, all));
+                        recent.set(r);
+                    }
                 }
                 Ok(Err(e)) => {
                     status.set(String::new());
@@ -878,6 +968,7 @@ impl Ws {
         pk_into_menu.set(false);
         open_menu.set(false);
         self.pk_names.reset();
+        self.pk_opt.reset();
         self.live.pk.reset();
         pk_open.set(true);
         set_timeout(std::time::Duration::from_millis(30), move || pk_field.focus());
@@ -887,6 +978,7 @@ impl Ws {
         let Ws { pk_open, pk_into_menu, .. } = self;
         pk_open.set(false);
         pk_into_menu.set(false);
+        self.pk_opt.pop.set(None);
     }
 
     /// A path on this Mac lists its folder; anything else (a server) waits for the Devices dock.
@@ -923,26 +1015,12 @@ impl Ws {
     }
 
     pub fn pk_go(self) {
-        let Ws { pk_into, .. } = self;
-        // A Device typed: Follow.
+        // A Device typed: Follow (or Copy whole).
         if !self.pk_q.get().trim().is_empty() && !self.pk_local() {
             crate::live::picker::go(self);
             return;
         }
-        let close_picker = move || self.close_picker();
-        let pk_targets = move || self.pk_targets();
-        let paths = pk_targets();
-        if paths.is_empty() {
-            return;
-        }
-        let into = pk_into.get();
-        // The names in the picker's fields; Open is off while one is taken.
-        let Some((name, names)) = self.pk_names.chosen(self, &paths) else { return };
-        close_picker();
-        match into {
-            Some(_) => self.open_space_as(paths, into, name, names),
-            None => self.open_new_space(paths, name, names),
-        }
+        crate::picker_ui::go_local(self);
     }
 
     pub fn browse_mac(self) {

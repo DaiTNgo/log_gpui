@@ -40,8 +40,8 @@ pub fn title(w: Ws) -> View {
         .test_id("titlebar")
         .window_drag(true)
         .child(view().px(px(8.0)).py(px(3.0)).rounded(px(5.0)).hover(|s| s.bg(rgb(pal::HOVER))).label("Project").test_id("project").child(ui(move || SharedString::from(project.get())).text_size(px(13.0)).font_weight(FontWeight(600))))
-        .child(ui("/").text_color(rgb(pal::GHOST)))
-        .child(
+        // The shown Log Space, once there is one: the start page has none to name.
+        .child(when(move || w.file.with(|f| f.is_some()), move || view().flex_row().items_center().gap(px(4.0)).child(ui("/").text_color(rgb(pal::GHOST))).child(
             view()
                 .flex_row()
                 .items_center()
@@ -52,7 +52,7 @@ pub fn title(w: Ws) -> View {
                 .hover(|s| s.bg(rgb(pal::HOVER)))
                 .child(ui(move || SharedString::from(space_name())).text_size(px(13.0)).text_color(rgb(pal::FG2)).test_id("space"))
                 .child(ui(move || SharedString::from(if crate::live::shown(w).is_some() { "live" } else { "static" })).text_size(px(11.0)).text_color(rgb(pal::MUTED))),
-        )
+        )))
         .child(spacer())
         .child(
             view()

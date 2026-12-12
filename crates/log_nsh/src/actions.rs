@@ -295,16 +295,27 @@ impl Ws {
             self.say(format!("Renamed {old_name} to {new}"));
             return;
         }
-        let (paths, mut names): (Vec<PathBuf>, Vec<String>) = sp.space.files.iter().map(|f| (f.path.clone(), f.name.clone())).unzip();
-        let mut space_name = sp.space.name.clone();
         let old = match t {
-            Target::Space(_) => std::mem::replace(&mut space_name, new.clone()),
-            Target::File(_, i) => match names.get_mut(i) {
-                Some(n) => std::mem::replace(n, new.clone()),
+            Target::Space(_) => sp.space.name.clone(),
+            Target::File(_, i) => match sp.space.files.get(i) {
+                Some(f) => f.name.clone(),
                 None => return,
             },
         };
-        self.load_space(Some(id), space_name, paths, names);
+        // From the space as it is when the read starts (another open may have added files).
+        let to = new.clone();
+        self.load_planned(
+            id,
+            false,
+            std::rc::Rc::new(move |e: &crate::saved::SpaceEntry| {
+                let mut e = e.clone();
+                match t {
+                    Target::Space(_) => e.name = to.clone(),
+                    Target::File(_, i) => *e.names.get_mut(i)? = to.clone(),
+                }
+                Some(e)
+            }),
+        );
         self.say(format!("Renamed {old} to {new}"));
     }
 
@@ -314,10 +325,22 @@ impl Ws {
         if i >= paths.len() || paths.len() < 2 {
             return;
         }
-        paths.remove(i);
+        let path = paths.remove(i);
         let gone = names.remove(i);
         self.file_removed(id, i);
-        self.load_space(Some(id), sp.space.name.clone(), paths, names);
+        // From the space as it is when the read starts, by name (another open may have added files).
+        let gone_name = gone.clone();
+        self.load_planned(
+            id,
+            false,
+            std::rc::Rc::new(move |e: &crate::saved::SpaceEntry| {
+                let mut e = e.clone();
+                let j = e.names.iter().position(|n| *n == gone_name).or_else(|| e.sources.iter().position(|s| s.local_path().as_ref() == Some(&path)))?;
+                e.names.remove(j);
+                e.sources.remove(j);
+                (!e.sources.is_empty()).then_some(e)
+            }),
+        );
         self.say(format!("Removed {gone} from {} — the file is unchanged", sp.space.name));
     }
 }

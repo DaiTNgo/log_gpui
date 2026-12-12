@@ -911,7 +911,48 @@ pub fn import_ssh_config(w: Ws) {
     }
 }
 
-/// Quick Connect: `user@host[:port][:/path]` opens that Device (made if new) at the path.
+/// Quick Connect from the Open picker: saves `user@host[:port][:/path]` as
+/// a Device (made if new) and gives its name and the path typed, without
+/// leaving the picker, which then lists the Device. A new Device signs in as
+/// `sign_in` (a key file: `~/.ssh/id_ed25519`, else `id_rsa`), through the
+/// Jump Server `jump` when one is given. A Device already saved keeps its own.
+pub fn quick_save(w: Ws, typed: &str, sign_in: device::SignIn, jump: Option<String>) -> Option<(String, Option<String>)> {
+    let mut store = Store::load();
+    let before: Vec<String> = store.devices().into_iter().map(|d| d.name).collect();
+    match store.quick_connect(typed) {
+        Ok((name, path)) => {
+            let new = !before.contains(&name);
+            if new && (sign_in != device::SignIn::Agent || jump.is_some()) {
+                if let Some(mut d) = store.devices().into_iter().find(|d| d.name == name) {
+                    d.sign_in = sign_in;
+                    if sign_in == device::SignIn::Key {
+                        let ssh = crate::picker::home().join(".ssh");
+                        let key = ["id_ed25519", "id_ecdsa", "id_rsa"].iter().map(|k| ssh.join(k)).find(|p| p.is_file()).unwrap_or_else(|| ssh.join("id_ed25519"));
+                        d.key_path = key.display().to_string();
+                    }
+                    d.jump = jump;
+                    if let Err(e) = store.put(&name, &d) {
+                        w.say(e);
+                    }
+                }
+            }
+            w.dev.reload();
+            w.dev.quick.set(None);
+            if let Some(p) = &path {
+                w.dev.update(&name, |rt| {
+                    rt.path = p.clone();
+                    rt.dir = device::dir_of(&p);
+                });
+            }
+            Some((name, path))
+        }
+        Err(e) => {
+            w.say(e);
+            None
+        }
+    }
+}
+
 pub fn quick_connect(w: Ws, typed: &str) {
     let mut store = Store::load();
     match store.quick_connect(typed) {

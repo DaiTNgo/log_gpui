@@ -10,7 +10,8 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
     let Ws { side, panel, cols, fh, .. } = w;
     let merged = move || w.merged();
     fh.start(w);
-    when(move || side.get(), move || {
+    // No Log Space open: nothing to filter, so no dock (⌘⌥B's choice is kept for later).
+    when(move || side.get() && !w.tabs.with(|v| v.is_empty()), move || {
         let body = dynamic(move || match panel.get() {
             Panel::Highlights => untracked(|| highlights(w)),
             Panel::Columns => {

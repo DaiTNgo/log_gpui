@@ -357,7 +357,9 @@ pub fn left_dock(w: Ws) -> View {
                     .child(spacer())
                     .child(mono(move || SharedString::from(if devices() { "" } else { "⌘O" })).text_size(px(11.0)).text_color(rgb(pal::FAINT))),
             )
-            .child(
+            // ▾ only on the Devices dock (Add Device, Import, Quick Connect): Open
+            // Files has every way to open in its own dialog.
+            .child(when(devices, move || {
                 view()
                     .w(px(26.0))
                     .items_center()
@@ -370,44 +372,9 @@ pub fn left_dock(w: Ws) -> View {
                     .label("More ways to open logs")
                     .test_id("open-more")
                     .on_press(move || open_menu.set(!open_menu.get()))
-                    .child(icon(ic::CHEV_DOWN, 10.0).text_color(rgb(pal::ACCENT))),
-            ),
+                    .child(icon(ic::CHEV_DOWN, 10.0).text_color(rgb(pal::ACCENT)))
+            })),
     );
-    // The ▾ menu: Open Files… and Quick Connect (the Devices dock's field).
-    let menu = when(move || open_menu.get() && !devices(), move || {
-        let item = |label: &'static str, hint: &'static str, key: &'static str, enabled: bool, id: &'static str| {
-            view()
-                .h(px(40.0))
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .px(px(10.0))
-                .opacity(if enabled { 1.0 } else { 0.5 })
-                .hover(|s| s.bg(rgb(pal::HOVER)))
-                .test_id(id)
-                .child(
-                    view()
-                        .flex_1()
-                        .child(ui(label).text_color(rgb(pal::FG)))
-                        .child(ui(hint).text_size(px(11.0)).text_color(rgb(pal::FAINT))),
-                )
-                .child(mono(key).text_size(px(11.0)).text_color(rgb(pal::FAINT)))
-        };
-        view()
-            .mx(px(8.0))
-            .mb(px(6.0))
-            .py(px(4.0))
-            .rounded(px(7.0))
-            .border_1()
-            .border_color(rgb(pal::LINE))
-            .bg(rgb(pal::BG))
-            .test_id("open-menu")
-            .child(item("Open Files…", "one or more files on this Mac", "⌘O", true, "menu-open-files").cursor_pointer().on_press(move || open_picker()))
-            .child(item("Quick Connect…", "user@host, opened at once", "⌘⇧O", true, "menu-quick-connect").cursor_pointer().on_press(move || {
-                open_menu.set(false);
-                crate::more_cmds::quick_connect(w)
-            }))
-    });
     let body = dynamic(move || match left.get() {
         Some(LeftPanel::Devices) => crate::devices::dock::panel(w),
         Some(LeftPanel::Commands) => crate::commands::dock::panel(w),
@@ -422,7 +389,6 @@ pub fn left_dock(w: Ws) -> View {
         .test_id("left-dock")
         // The Commands dock has its own head (filter, + New command).
         .child(when(move || left.get() != Some(LeftPanel::Commands), head))
-        .child(menu)
         .child(view().flex_1().child(body))
 }
 

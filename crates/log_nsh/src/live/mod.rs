@@ -169,30 +169,106 @@ pub fn spaces(w: Ws) -> Vec<(u64, String)> {
     w.spaces.with(|v| v.iter().filter(|e| ids.contains(&e.id)).map(|e| (e.id, e.name.clone())).collect())
 }
 
+/// Where a file of this computer is followed: its Live Log Space's "Device".
+pub const THIS_MAC: &str = "This Mac";
+
 /// Follows `what` on the Device `device` in the Live Log Space `into`, or
 /// in a new one called `name` (None: the Device's name, numbered if taken).
 pub fn follow(w: Ws, device: &str, what: Vec<Follow>, into: Option<u64>, name: Option<String>) {
-    follow_with(w, device, what.into_iter().map(|f| (f, None)).collect(), into, name, true);
+    follow_since(w, device, what, into, name, None);
+}
+
+/// As [`follow`], reading each file from its Starting Time `start` (a span
+/// such as `1h`, or a time; None: its newest lines).
+pub fn follow_since(w: Ws, device: &str, what: Vec<Follow>, into: Option<u64>, name: Option<String>, start: Option<String>) {
+    let start = start.filter(|t| !t.trim().is_empty());
+    follow_with(w, device, what.into_iter().map(|f| (f, start.clone())).collect(), into, name, true);
 }
 
 /// [`follow`], each file read from its Starting Time (None: its last
 /// lines). `keep`: the Log Space keeps them in its sources, to follow them
 /// again when it opens again; files a Live Glob brought are not kept (the
 /// glob finds what matches then, so a Gone file does not come back). The
-/// space's id, if it follows something now.
+/// space's id, if it follows something now. Files of [`THIS_MAC`] (no
+/// Device of that name) are followed on this computer.
 pub(crate) fn follow_with(w: Ws, device: &str, what: Vec<(Follow, Option<String>)>, into: Option<u64>, name: Option<String>, keep: bool) -> Option<u64> {
     if what.is_empty() {
         return None;
     }
+    let window = limits(w).window;
     let Some(d) = w.dev.get(device) else {
+        if device == THIS_MAC {
+            return follow_open(w, THIS_MAC, what, into, name, Vec::new(), keep, move |f, _| local_source(f, window));
+        }
         w.say(format!("No Device called {device}"));
         return None;
     };
+    let on = d.name.clone();
+    follow_open(w, &on, what, into, name, Vec::new(), keep, move |f, start| device::remote().follow_from(&d, f, window, start))
+}
+
+/// Follows files of this computer as they grow, in the Live Log Space `into`
+/// (one that follows this computer) or a new one called `name`; `names` are
+/// the files' names, in the order of `paths`.
+pub fn follow_local(w: Ws, paths: Vec<std::path::PathBuf>, into: Option<u64>, name: Option<String>, names: Vec<String>) {
+    let window = limits(w).window;
+    let what = paths.iter().map(|p| (Follow::File(p.display().to_string()), None)).collect();
+    follow_open(w, THIS_MAC, what, into, name, names, true, move |f, _| local_source(f, window));
+}
+
+/// A file of this computer followed as it grows, from about its last `window` lines.
+fn local_source(f: &Follow, window: usize) -> Result<log_core::live::SourceHandle, String> {
+    use log_core::live::LineSource;
+    match f {
+        Follow::File(p) => Ok(log_core::live::LocalFileSource::new(p, tail_offset(std::path::Path::new(p), window)).spawn()),
+        Follow::Command(_) => Err("This Mac runs no commands as a log".into()),
+    }
+}
+
+/// Where to start reading a local file so about its last `window` lines come
+/// first: a guess by bytes, moved to the start of a line.
+fn tail_offset(path: &std::path::Path, window: usize) -> u64 {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(path) else { return 0 };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let from = len.saturating_sub(window as u64 * 160);
+    if from == 0 {
+        return 0;
+    }
+    let mut buf = vec![0u8; 64 * 1024];
+    if f.seek(SeekFrom::Start(from)).is_err() {
+        return 0;
+    }
+    let n = f.read(&mut buf).unwrap_or(0);
+    match buf[..n].iter().position(|&b| b == b'\n') {
+        Some(i) => from + i as u64 + 1,
+        None => from,
+    }
+}
+
+/// The Live Log Space that `what` joins: `into`, or a new one called `name`;
+/// `names` are the files' names (in the order of `what`). `open` starts
+/// reading one of them from its Starting Time. The space's id, if it
+/// follows something now.
+#[allow(clippy::too_many_arguments)]
+fn follow_open(
+    w: Ws,
+    device: &str,
+    what: Vec<(Follow, Option<String>)>,
+    into: Option<u64>,
+    name: Option<String>,
+    names: Vec<String>,
+    keep: bool,
+    open: impl Fn(&Follow, Option<&str>) -> Result<log_core::live::SourceHandle, String>,
+) -> Option<u64> {
+    if what.is_empty() {
+        return None;
+    }
     let lim = limits(w);
     let into = into.filter(|id| is_live(w, *id) || closed_live(w, *id));
     // A Live Log Space reads from one Device: files of another go in a space of their own.
-    if let Some(on) = into.and_then(|id| device_of(w, id)).filter(|on| *on != d.name) {
-        w.say(format!("{} follows files on {on} only: follow {}'s files in a new Live Log Space", into.and_then(|id| w.name_of(id)).unwrap_or_default(), d.name));
+    if let Some(on) = into.and_then(|id| device_of(w, id)).filter(|on| *on != device) {
+        w.say(format!("{} follows files on {on} only: follow {device}'s files in a new Live Log Space", into.and_then(|id| w.name_of(id)).unwrap_or_default()));
         return None;
     }
     let id = into.unwrap_or_else(|| {
@@ -202,33 +278,35 @@ pub(crate) fn follow_with(w: Ws, device: &str, what: Vec<(Follow, Option<String>
     });
     let space_name = match into {
         Some(id) => w.name_of(id).unwrap_or_default(),
-        None => name.unwrap_or_else(|| crate::space::numbered(&d.name, &w.names_taken())),
+        None => name.unwrap_or_else(|| crate::space::numbered(device, &w.names_taken())),
     };
     let lib = crate::formats::library();
     let mut added = Vec::new();
     let mut followed = Vec::new();
     let mut failed = Vec::new();
+    let mut names = names.into_iter();
     SPACES.with(|s| {
         let mut s = s.borrow_mut();
         let ls = s.entry(id).or_insert_with(|| LiveSpace::new(space_name.clone(), lim));
         for (f, start) in what {
+            let given = names.next().filter(|n| !n.trim().is_empty());
             let base = match &f {
-                Follow::File(p) => p.rsplit('/').next().unwrap_or(p).to_string(),
+                Follow::File(p) => p.rsplit(['/', '\\']).next().unwrap_or(p).to_string(),
                 Follow::Command(c) => command_name(c),
             };
             // A file already followed here is not followed twice.
-            if ls.files.iter().any(|x| x.device == d.name && x.what == f) {
+            if ls.files.iter().any(|x| x.device == device && x.what == f) {
                 continue;
             }
-            match device::remote().follow_from(&d, &f, lim.window, start.as_deref()) {
+            match open(&f, start.as_deref()) {
                 Ok(handle) => {
                     let taken: Vec<String> = ls.files.iter().map(|x| x.name.clone()).collect();
-                    let name = crate::space::numbered(&base, &taken);
+                    let name = given.unwrap_or_else(|| crate::space::numbered(&base, &taken));
                     let options = options_for(&lib, &base);
                     if keep {
-                        followed.push(source_of(&d.name, &f, start));
+                        followed.push(source_of(device, &f, start));
                     }
-                    ls.add(LiveFile::new(name.clone(), d.name.clone(), f, handle, options, lim.window));
+                    ls.add(LiveFile::new(name.clone(), device.to_string(), f, handle, options, lim.window));
                     added.push(name);
                 }
                 Err(e) => failed.push(format!("{base}: {e}")),
@@ -256,7 +334,7 @@ pub(crate) fn follow_with(w: Ws, device: &str, what: Vec<(Follow, Option<String>
         w.live.unseen.set(0);
     }
     let into_text = if into.is_some() { space_name.clone() } else { format!("a new Live Log Space “{space_name}”") };
-    w.say(format!("Following {} of {} in {into_text}", added.join(", "), d.name));
+    w.say(format!("Following {} of {device} in {into_text}", added.join(", ")));
     Some(id)
 }
 
