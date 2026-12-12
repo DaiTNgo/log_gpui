@@ -1,0 +1,468 @@
+//! What a program prints on a Device, in the palette's colors.
+//!
+//! Two places show it: the Device tab's Shell (nsh's `Terminal`, whose
+//! emulator `Lit` wraps so that its colors are ours) and the lines of the
+//! Log Space's Terminal and of a command's result (`parse`, on `vte`).
+//! Both read the 16 ANSI colors from `pal::ANSI` (made for a light page:
+//! "white" and "yellow" text stay readable), 256 and 24-bit colors as given,
+//! and every text color is darkened until it reads on its ground (4.5:1).
+
+use crate::kit::pal;
+use nsh_base::{TerminalColor, TerminalCursor, TerminalEmulator, TerminalEmulatorEvent, TerminalLine, TerminalModes, TerminalSize, VtEmulator};
+use std::ops::Range;
+
+// ----- colors ----------------------------------------------------------------
+
+/// A color a program asked for: an index of the 256 or a 24-bit one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Col {
+    Idx(u8),
+    Rgb(u32),
+}
+
+impl From<TerminalColor> for Col {
+    fn from(c: TerminalColor) -> Self {
+        match c {
+            TerminalColor::Indexed(n) => Col::Idx(n),
+            TerminalColor::Rgb(r, g, b) => Col::Rgb((r as u32) << 16 | (g as u32) << 8 | b as u32),
+        }
+    }
+}
+
+/// The 256-color palette past the 16: a 6×6×6 cube, then 24 grays.
+fn indexed(n: u8) -> u32 {
+    match n {
+        0..=15 => pal::ANSI[n as usize],
+        16..=231 => {
+            let n = n - 16;
+            let level = |v: u8| if v == 0 { 0 } else { 55 + v as u32 * 40 };
+            level(n / 36) << 16 | level(n / 6 % 6) << 8 | level(n % 6)
+        }
+        _ => {
+            let v = 8 + (n - 232) as u32 * 10;
+            v << 16 | v << 8 | v
+        }
+    }
+}
+
+/// `c` as text.
+pub fn fg_rgb(c: Col) -> u32 {
+    match c {
+        Col::Idx(n) => indexed(n),
+        Col::Rgb(v) => v,
+    }
+}
+
+/// `c` as the ground of cells: the 16 a light tint of their hue (black and
+/// grey stay dark: a program that asks for them puts light text on them).
+pub fn bg_rgb(c: Col) -> u32 {
+    match c {
+        Col::Idx(n @ 0..=15) => pal::ANSI_BG[n as usize],
+        other => fg_rgb(other),
+    }
+}
+
+fn luminance(c: u32) -> f32 {
+    let ch = |s: u32| {
+        let x = ((c >> s) & 0xFF) as f32 / 255.0;
+        if x <= 0.03928 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0)
+}
+
+pub fn contrast(a: u32, b: u32) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+fn mix(a: u32, b: u32, t: f32) -> u32 {
+    let m = |s: u32| {
+        let (x, y) = (((a >> s) & 0xFF) as f32, ((b >> s) & 0xFF) as f32);
+        ((x + (y - x) * t).round() as u32) << s
+    };
+    m(16) | m(8) | m(0)
+}
+
+/// `fg`, moved toward dark (or light, on a dark ground) only as far as it
+/// takes to read on `bg` at 4.5:1: its hue kept where it can be.
+pub fn readable(fg: u32, bg: u32) -> u32 {
+    if contrast(fg, bg) >= 4.5 {
+        return fg;
+    }
+    let to = if contrast(pal::FG, bg) >= contrast(pal::BG, bg) { pal::FG } else { pal::BG };
+    (1..=10).map(|i| mix(fg, to, i as f32 / 10.0)).find(|&c| contrast(c, bg) >= 4.5).unwrap_or(to)
+}
+
+// ----- how a stretch is drawn ------------------------------------------------
+
+/// The SGR state: what the program asked for, before it is resolved.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sgr {
+    pub fg: Option<Col>,
+    pub bg: Option<Col>,
+    pub bold: bool,
+    pub dim: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub inverse: bool,
+}
+
+impl Sgr {
+    /// Applies the parameters of one `ESC [ … m`, each a slice of its
+    /// sub-parameters (`38:5:n` one slice, `38;5;n` three).
+    fn apply(&mut self, params: &[Vec<u16>]) {
+        if params.is_empty() {
+            *self = Sgr::default();
+            return;
+        }
+        let first = |p: Option<&Vec<u16>>| p.and_then(|p| p.first()).copied();
+        let rgb = |r: u16, g: u16, b: u16| Col::Rgb((r.min(255) as u32) << 16 | (g.min(255) as u32) << 8 | b.min(255) as u32);
+        let mut k = 0;
+        while k < params.len() {
+            let p = &params[k];
+            match p.first().copied().unwrap_or(0) {
+                0 => *self = Sgr::default(),
+                1 => self.bold = true,
+                2 => self.dim = true,
+                3 => self.italic = true,
+                4 => self.underline = true,
+                7 => self.inverse = true,
+                21 | 22 => {
+                    self.bold = false;
+                    self.dim = false;
+                }
+                23 => self.italic = false,
+                24 => self.underline = false,
+                27 => self.inverse = false,
+                c @ 30..=37 => self.fg = Some(Col::Idx((c - 30) as u8)),
+                c @ 90..=97 => self.fg = Some(Col::Idx((c - 90 + 8) as u8)),
+                39 => self.fg = None,
+                c @ 40..=47 => self.bg = Some(Col::Idx((c - 40) as u8)),
+                c @ 100..=107 => self.bg = Some(Col::Idx((c - 100 + 8) as u8)),
+                49 => self.bg = None,
+                code @ (38 | 48) => {
+                    let col = if p.len() > 1 {
+                        // Colon form: 38:5:n, 38:2:r:g:b or 38:2::r:g:b (an empty colorspace).
+                        let a = &p[1..];
+                        match a.first() {
+                            Some(5) => a.get(1).map(|&n| Col::Idx(n.min(255) as u8)),
+                            Some(2) if a.len() >= 5 => Some(rgb(a[2], a[3], a[4])),
+                            Some(2) if a.len() == 4 => Some(rgb(a[1], a[2], a[3])),
+                            _ => None,
+                        }
+                    } else {
+                        // Semicolon form: the next parameters are its arguments.
+                        let at = |i: usize| first(params.get(k + i));
+                        match at(1) {
+                            Some(5) => {
+                                let c = at(2).map(|n| Col::Idx(n.min(255) as u8));
+                                k += 2;
+                                c
+                            }
+                            Some(2) => {
+                                let c = match (at(2), at(3), at(4)) {
+                                    (Some(r), Some(g), Some(b)) => Some(rgb(r, g, b)),
+                                    _ => None,
+                                };
+                                k += 4;
+                                c
+                            }
+                            _ => None,
+                        }
+                    };
+                    if col.is_some() {
+                        if code == 38 { self.fg = col } else { self.bg = col }
+                    }
+                }
+                _ => {}
+            }
+            k += 1;
+        }
+    }
+
+    /// The same state as escapes: put before a line, it starts that line
+    /// in the colors the line before ended in.
+    pub fn escapes(&self) -> String {
+        if *self == Sgr::default() {
+            return String::new();
+        }
+        let col = |c: Col, base: u16| match c {
+            Col::Idx(n) if n < 8 => format!("{}", base + n as u16),
+            Col::Idx(n) if n < 16 => format!("{}", base + 60 + n as u16 - 8),
+            Col::Idx(n) => format!("{};5;{n}", base + 8),
+            Col::Rgb(v) => format!("{};2;{};{};{}", base + 8, v >> 16, (v >> 8) & 0xFF, v & 0xFF),
+        };
+        let mut p: Vec<String> = Vec::new();
+        for (on, code) in [(self.bold, "1"), (self.dim, "2"), (self.italic, "3"), (self.underline, "4"), (self.inverse, "7")] {
+            if on {
+                p.push(code.into());
+            }
+        }
+        if let Some(c) = self.fg {
+            p.push(col(c, 30));
+        }
+        if let Some(c) = self.bg {
+            p.push(col(c, 40));
+        }
+        format!("\x1b[{}m", p.join(";"))
+    }
+
+    /// Text color and ground, resolved on a page whose text is `base`:
+    /// inverse swapped, the text readable on what is under it.
+    pub fn resolve(&self, base: u32, page: u32) -> (u32, Option<u32>) {
+        let mut fg = self.fg.map(fg_rgb).unwrap_or(base);
+        let mut bg = self.bg.map(bg_rgb);
+        if self.inverse {
+            let under = bg.unwrap_or(page);
+            bg = Some(fg);
+            fg = under;
+        }
+        if self.dim {
+            fg = mix(fg, bg.unwrap_or(page), 0.35);
+        }
+        (readable(fg, bg.unwrap_or(page)), bg)
+    }
+}
+
+/// How a stretch of a line is drawn, resolved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Look {
+    pub fg: u32,
+    pub bg: Option<u32>,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+}
+
+// ----- a line of output ------------------------------------------------------
+
+struct Line {
+    sgr: Sgr,
+    /// The text so far and the state of each char, kept apart so that `\r`
+    /// and backspace can write over it.
+    cells: Vec<(char, Sgr)>,
+    col: usize,
+}
+
+impl Line {
+    fn put(&mut self, c: char) {
+        if self.col < self.cells.len() {
+            self.cells[self.col] = (c, self.sgr);
+        } else {
+            self.cells.push((c, self.sgr));
+        }
+        self.col += 1;
+    }
+}
+
+impl vte::Perform for Line {
+    fn print(&mut self, c: char) {
+        self.put(c);
+    }
+
+    fn execute(&mut self, byte: u8) {
+        match byte {
+            b'\r' => self.col = 0,
+            0x08 => self.col = self.col.saturating_sub(1),
+            b'\t' => {
+                let to = (self.col / 8 + 1) * 8;
+                while self.col < to {
+                    self.put(' ');
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn csi_dispatch(&mut self, params: &vte::Params, _: &[u8], _: bool, action: char) {
+        let ps: Vec<Vec<u16>> = params.iter().map(|p| p.to_vec()).collect();
+        let n = ps.first().and_then(|p| p.first()).copied().unwrap_or(0) as usize;
+        match action {
+            'm' => {
+                // `ESC [ m` arrives as one parameter 0.
+                if ps.len() == 1 && ps[0] == [0] { self.sgr = Sgr::default() } else { self.sgr.apply(&ps) }
+            }
+            // Erase in line: from the cursor (0), to it (1), all (2).
+            'K' => match n {
+                0 => self.cells.truncate(self.col),
+                1 => self.cells.iter_mut().take(self.col).for_each(|c| *c = (' ', Sgr::default())),
+                _ => self.cells.clear(),
+            },
+            // Cursor to a column, back, forward.
+            'G' => self.col = n.saturating_sub(1),
+            'D' => self.col = self.col.saturating_sub(n.max(1)),
+            'C' => self.col += n.max(1),
+            _ => {}
+        }
+    }
+}
+
+/// One line as a command printed it: its text with no escape, the
+/// stretches (bytes of that text) and how each is drawn on a page whose
+/// text is `base`, and the SGR state the line ends in (for the next line).
+pub fn parse_from(raw: &str, start: Sgr, base: u32, page: u32) -> (String, Vec<(Range<usize>, Look)>, Sgr) {
+    let mut line = Line { sgr: start, cells: Vec::new(), col: 0 };
+    let mut parser = vte::Parser::new();
+    parser.advance(&mut line, raw.as_bytes());
+    let mut text = String::with_capacity(line.cells.len());
+    let mut spans: Vec<(Range<usize>, Look)> = Vec::new();
+    for (c, s) in &line.cells {
+        let at = text.len();
+        text.push(*c);
+        if *s == Sgr::default() {
+            continue;
+        }
+        let (fg, bg) = s.resolve(base, page);
+        let look = Look { fg, bg, bold: s.bold, italic: s.italic, underline: s.underline };
+        match spans.last_mut() {
+            Some((r, l)) if r.end == at && *l == look => r.end = text.len(),
+            _ => spans.push((at..text.len(), look)),
+        }
+    }
+    (text, spans, line.sgr)
+}
+
+/// A line as it shows on the console (`base` its text color).
+pub fn parse(raw: &str, base: u32) -> (String, Vec<(Range<usize>, Look)>) {
+    let (t, s, _) = parse_from(raw, Sgr::default(), base, pal::CONSOLE);
+    (t, s)
+}
+
+/// `s` without its escapes, as it shows.
+pub fn strip(s: &str) -> String {
+    if !s.contains(['\x1b', '\r', '\x08']) {
+        return s.to_string();
+    }
+    parse(s, pal::FG).0
+}
+
+/// The colors a command's output leaves on, kept from one line to the
+/// next: `carry` gives each finished line the state it starts in, as
+/// escapes in front of it, so that each stored line draws on its own.
+#[derive(Default)]
+pub struct Carry(Sgr);
+
+impl Carry {
+    pub fn carry(&mut self, line: &str) -> String {
+        let lead = self.0.escapes();
+        self.0 = parse_from(line, self.0, pal::FG, pal::CONSOLE).2;
+        if lead.is_empty() { line.to_string() } else { format!("{lead}{line}") }
+    }
+}
+
+// ----- the Device tab's Shell ------------------------------------------------
+
+/// nsh's own emulator (`vte` too), its colors made the palette's: text it
+/// leaves to the theme takes `pal::FG` (the theme's follows a dark
+/// appearance, the page here is always light), the 16 and every other
+/// color as `pal::ANSI` and `readable` give them.
+pub struct Lit(VtEmulator);
+
+impl Lit {
+    pub fn new(size: TerminalSize, scrollback: usize) -> Self {
+        Self(VtEmulator::new(size, scrollback))
+    }
+}
+
+impl TerminalEmulator for Lit {
+    fn feed(&mut self, bytes: &[u8]) {
+        self.0.feed(bytes)
+    }
+    fn resize(&mut self, size: TerminalSize) {
+        self.0.resize(size)
+    }
+    fn line_count(&self) -> usize {
+        self.0.line_count()
+    }
+    fn line(&self, index: usize) -> TerminalLine {
+        let mut line = self.0.line(index);
+        for run in &mut line.runs {
+            let s = &mut run.style;
+            let sgr = Sgr { fg: s.fg.map(Col::from), bg: s.bg.map(Col::from), bold: s.bold, dim: s.dim, italic: s.italic, underline: s.underline, inverse: s.inverse };
+            let (fg, bg) = sgr.resolve(pal::FG, pal::BG);
+            s.fg = Some(TerminalColor::Rgb((fg >> 16) as u8, (fg >> 8) as u8, fg as u8));
+            s.bg = bg.map(|b| TerminalColor::Rgb((b >> 16) as u8, (b >> 8) as u8, b as u8));
+            // Resolved here: inverse and faint are in the colors already.
+            s.inverse = false;
+            s.dim = false;
+        }
+        line
+    }
+    fn cursor(&self) -> Option<TerminalCursor> {
+        self.0.cursor()
+    }
+    fn cursor_position(&self) -> TerminalCursor {
+        self.0.cursor_position()
+    }
+    fn take_events(&mut self) -> Vec<TerminalEmulatorEvent> {
+        self.0.take_events()
+    }
+    fn modes(&self) -> TerminalModes {
+        self.0.modes()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn look(fg: u32) -> Look {
+        Look { fg, bg: None, bold: false, italic: false, underline: false }
+    }
+
+    #[test]
+    fn plain_text_is_kept() {
+        assert_eq!(parse("a b", pal::FG), ("a b".to_string(), vec![]));
+    }
+
+    #[test]
+    fn the_16_colors_are_the_palettes() {
+        let (t, s) = parse("\x1b[01;31mERR\x1b[0m ok \x1b[32mgood\x1b[m", pal::FG);
+        assert_eq!(t, "ERR ok good");
+        assert_eq!(s, vec![(0..3, Look { bold: true, ..look(pal::ANSI[1]) }), (7..11, look(pal::ANSI[2]))]);
+    }
+
+    #[test]
+    fn white_and_yellow_text_read_on_the_light_page() {
+        for code in ["37", "33", "93", "97", "38;5;255", "38;2;250;250;250"] {
+            let (_, s) = parse(&format!("\x1b[{code}mx"), pal::FG);
+            assert!(contrast(s[0].1.fg, pal::CONSOLE) >= 4.5, "{code}: {:06X}", s[0].1.fg);
+        }
+    }
+
+    #[test]
+    fn text_on_a_dark_ground_turns_light() {
+        for code in ["30;40", "7", "37;47", "97;100"] {
+            let (_, s) = parse(&format!("\x1b[{code}mx"), pal::FG);
+            assert!(contrast(s[0].1.fg, s[0].1.bg.unwrap()) >= 4.5, "{code}");
+        }
+    }
+
+    #[test]
+    fn colon_and_semicolon_forms() {
+        let a = parse("\x1b[38;5;196mx", pal::FG).1;
+        let b = parse("\x1b[38:5:196mx", pal::FG).1;
+        assert_eq!(a, b);
+        let c = parse("\x1b[38;2;0;100;0mx", pal::FG).1;
+        assert_eq!(c[0].1.fg, 0x006400);
+    }
+
+    #[test]
+    fn other_escapes_are_dropped_and_cr_writes_over() {
+        assert_eq!(strip("\x1b[2K\x1b[1Gdone\x1b]0;title\x07!"), "done!");
+        assert_eq!(strip(" 10%\r 55%\r100%"), "100%");
+        assert_eq!(strip("ab\x08c"), "ac");
+        assert_eq!(strip("tail\x1b["), "tail");
+    }
+
+    #[test]
+    fn a_color_carries_to_the_next_lines() {
+        let mut c = Carry::default();
+        let lines: Vec<String> = ["\x1b[34mone", "two", "three\x1b[0m", "four"].iter().map(|l| c.carry(l)).collect();
+        let fg = |l: &str| parse(l, pal::FG).1.first().map(|s| s.1.fg);
+        assert_eq!(fg(&lines[1]), Some(pal::ANSI[4]));
+        assert_eq!(fg(&lines[2]), Some(pal::ANSI[4]));
+        assert_eq!(fg(&lines[3]), None);
+        assert_eq!(strip(&lines[1]), "two");
+    }
+}

@@ -1006,13 +1006,15 @@ async fn shell(sink: Rc<dyn Sink>, d: Device, cmd: String) -> bool {
     });
     // Output comes in pieces: a line shows once it ends (or the command does).
     let mut part = [String::new(), String::new()];
-    let flush = |part: &mut String, kind: Kind, all: bool| {
+    // A color a line leaves on goes on to the next lines of the same stream.
+    let mut carry = [crate::ansi::Carry::default(), crate::ansi::Carry::default()];
+    let flush = |part: &mut String, carry: &mut crate::ansi::Carry, kind: Kind, all: bool| {
         while let Some(i) = part.find('\n') {
             let l: String = part.drain(..=i).collect();
-            sink.say(kind, l.trim_end_matches(['\n', '\r']).to_string());
+            sink.say(kind, carry.carry(l.trim_end_matches(['\n', '\r'])));
         }
         if all && !part.is_empty() {
-            sink.say(kind, std::mem::take(part));
+            sink.say(kind, carry.carry(&std::mem::take(part)));
         }
     };
     while let Some(ev) = rx.recv().await {
@@ -1022,15 +1024,15 @@ async fn shell(sink: Rc<dyn Sink>, d: Device, cmd: String) -> bool {
         match ev {
             Ev::Out(ExecOut::Stdout(b)) => {
                 part[0].push_str(&String::from_utf8_lossy(&b));
-                flush(&mut part[0], Kind::Out, false);
+                flush(&mut part[0], &mut carry[0], Kind::Out, false);
             }
             Ev::Out(ExecOut::Stderr(b)) => {
                 part[1].push_str(&String::from_utf8_lossy(&b));
-                flush(&mut part[1], Kind::Err, false);
+                flush(&mut part[1], &mut carry[1], Kind::Err, false);
             }
             Ev::End(end) => {
-                flush(&mut part[0], Kind::Out, true);
-                flush(&mut part[1], Kind::Err, true);
+                flush(&mut part[0], &mut carry[0], Kind::Out, true);
+                flush(&mut part[1], &mut carry[1], Kind::Err, true);
                 return match end {
                     Ok(Some(0)) => true,
                     Ok(Some(code)) => {
@@ -1101,8 +1103,10 @@ fn bookmark(w: Ws, note: &str) {
 
 // ----- the panel -----------------------------------------------------------------
 
-const PROMPT: u32 = 0x1D5BD6;
-const SHELL: u32 = 0x1F7A4D;
+/// A command's name (`/bookmark`, a pinned chip): it can be pressed.
+const PROMPT: u32 = pal::ACCENT_TEXT;
+/// The prompt while the line starts with `!`: a shell command, not one of the app's.
+const SHELL: u32 = pal::OK_TEXT;
 
 /// A line typed with `!` offers "Save as command"; while saving, the name field and Save under it.
 fn line_with_save(w: Ws, i: usize, l: &Line) -> View {
@@ -1137,8 +1141,8 @@ fn line_with_save(w: Ws, i: usize, l: &Line) -> View {
         .py(px(5.0))
         .rounded(px(6.0))
         .border_1()
-        .border_color(rgb(0xC9D7F2))
-        .bg(rgb(0xF3F7FE))
+        .border_color(rgb(pal::ACCENT_WASH_EDGE))
+        .bg(rgb(pal::ACCENT_WASH))
         .test_id("term-save-form")
         .child(ui("Save as").text_size(px(12.0)).text_color(rgb(pal::MUTED)))
         .child(
@@ -1173,20 +1177,21 @@ fn line_with_save(w: Ws, i: usize, l: &Line) -> View {
 }
 
 fn line_view(w: Ws, i: usize, l: &Line) -> View {
+    // What the command printed reads darkest; what the app says about it is quieter.
     let (pre, color, weight) = match l.kind {
-        Kind::Head => ("", pal::FAINT, 400),
-        Kind::You => ("› ", if l.text.starts_with('!') { SHELL } else { PROMPT }, 600),
-        Kind::Out => ("  ", pal::FG2, 400),
+        Kind::Head => ("", pal::HINT, 400),
+        Kind::You => ("› ", pal::FG, 600),
+        Kind::Out => ("  ", pal::FG, 400),
         Kind::Err => ("  ", pal::ERROR, 400),
-        Kind::Note => ("  ", pal::FG, 400),
-        Kind::Caused => ("  ", pal::FAINT, 400),
+        Kind::Note => ("  ", pal::MUTED, 400),
+        Kind::Caused => ("  ", pal::MUTED, 400),
     };
     let mut row = view().flex_row().mt(px(if l.kind == Kind::You { 8.0 } else { 0.0 }));
     if !pre.is_empty() {
-        row = row.child(mono(pre).text_color(rgb(pal::FAINT)).font_weight(FontWeight(600)));
+        row = row.child(mono(pre).text_color(rgb(if l.kind == Kind::You { pal::ACCENT } else { pal::GHOST })).font_weight(FontWeight(600)));
     }
     let Some((r, c)) = l.link.clone() else {
-        return row.child(mono(l.text.clone()).whitespace_normal().flex_1().min_w(px(0.0)).text_color(rgb(color)).font_weight(FontWeight(weight)));
+        return row.child(ansi_text(&l.text, color).whitespace_normal().flex_1().min_w(px(0.0)).font_weight(FontWeight(weight)));
     };
     // "12 new lines in api-prod" is a link to the first of them.
     let piece = |s: &str| mono(s.to_string()).text_color(rgb(color));
@@ -1199,6 +1204,7 @@ fn line_view(w: Ws, i: usize, l: &Line) -> View {
         .child(
             mono(l.text[r.clone()].to_string())
                 .text_color(rgb(pal::ACCENT))
+                .underline()
                 .cursor_pointer()
                 .label("Show the first of these lines in the view")
                 .tooltip(crate::start::tip("Show the first of these lines in the view"))
@@ -1211,7 +1217,42 @@ fn line_view(w: Ws, i: usize, l: &Line) -> View {
 
 /// The console's text as it shows: what was typed after "› ", every line in order.
 pub fn console_text(w: Ws) -> String {
-    w.term.lines.with_untracked(|v| v.iter().map(|l| if l.kind == Kind::You { format!("› {}", l.text) } else { l.text.clone() }).collect::<Vec<_>>().join("\n"))
+    w.term.lines.with_untracked(|v| v.iter().map(|l| if l.kind == Kind::You { format!("› {}", l.text) } else { crate::ansi::strip(&l.text) }).collect::<Vec<_>>().join("\n"))
+}
+
+/// A line as a command printed it: its ANSI colors in the palette's
+/// (`crate::ansi`), the rest in `color`, no escape shown.
+pub(crate) fn ansi_text(raw: &str, color: u32) -> Text {
+    let (plain, spans) = crate::ansi::parse(raw, color);
+    if spans.is_empty() {
+        return mono(plain).text_color(rgb(color));
+    }
+    let mut out = mono("").text_color(rgb(color));
+    let mut at = 0;
+    for (r, look) in spans {
+        if r.start > at {
+            out = out.child(SharedString::from(plain[at..r.start].to_string()));
+        }
+        let mut t = text(SharedString::from(plain[r.clone()].to_string())).text_color(rgb(look.fg));
+        if let Some(bg) = look.bg {
+            t = t.bg(rgb(bg));
+        }
+        if look.bold {
+            t = t.font_weight(FontWeight(700));
+        }
+        if look.italic {
+            t = t.italic();
+        }
+        if look.underline {
+            t = t.underline();
+        }
+        out = out.child(t);
+        at = r.end;
+    }
+    if at < plain.len() {
+        out = out.child(SharedString::from(plain[at..].to_string()));
+    }
+    out
 }
 
 /// A right click in the console: Copy (while text is selected), Copy all, Clear.
@@ -1399,7 +1440,7 @@ fn pins_row(w: Ws) -> View {
         row = row.child(chip);
     }
     if pins.len() < 3 {
-        row = row.child(ui("Type / and pin a command").text_size(px(11.0)).text_color(rgb(pal::GHOST)));
+        row = row.child(ui("Type / and pin a command").text_size(px(11.0)).text_color(rgb(pal::FAINT)));
     }
     row.child(spacer()).child(
         view()
@@ -1425,7 +1466,7 @@ pub fn body(w: Ws) -> View {
     let body = scroll()
         .flex_1()
         .min_h(px(0.0))
-        .bg(rgb(0xFCFCFD))
+        .bg(rgb(pal::CONSOLE))
         .element_ref(&t.scroller)
         .selectable(true)
         .on_text_selection_change(move |e: &TextSelectionEvent| t.selected.set(e.text.to_string()))
@@ -1459,7 +1500,7 @@ pub fn body(w: Ws) -> View {
                     mono(move || SharedString::from(prompt_text(w).0))
                         .flex_none()
                         .font_weight(FontWeight(700))
-                        .text_color(move || rgb(if prompt_text(w).1 { pal::GHOST } else if t.q.with(|q| q.starts_with('!')) { SHELL } else { PROMPT }))
+                        .text_color(move || rgb(if prompt_text(w).1 { pal::FAINT } else if t.q.with(|q| q.starts_with('!')) { SHELL } else { PROMPT }))
                         .test_id("term-prompt"),
                 )
                 .child(

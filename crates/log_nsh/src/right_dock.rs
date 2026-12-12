@@ -114,7 +114,7 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                     .relative()
                     .child(icon(p.icon(), 14.0).text_color(move || rgb(if on() { pal::ACCENT } else { pal::MUTED })))
                     // A dot while the Filter has conditions on.
-                    .child(when(move || p == Panel::Filter && fh.active(w) > 0, move || view().absolute().top(px(3.0)).right(px(4.0)).child(dynamic(move || dot(if fh.paused() { 0xA3ABB8 } else { pal::ACCENT }, 5.0))))),
+                    .child(when(move || p == Panel::Filter && fh.active(w) > 0, move || view().absolute().top(px(3.0)).right(px(4.0)).child(dynamic(move || dot(if fh.paused() { pal::GHOST } else { pal::ACCENT }, 5.0))))),
             );
         }
         let footer = footer.child(spacer()).child(
@@ -245,12 +245,12 @@ fn checkbox(ticked: bool, hide: bool) -> View {
         .items_center()
         .justify_center()
         .border_1()
-        .border_color(rgb(if ticked { c } else { 0xB4BECC }))
+        .border_color(rgb(if ticked { c } else { pal::CONTROL_EDGE }))
         .bg(rgb(if ticked { c } else { pal::BG }));
     if ticked { b.child(icon(if hide { ic::CLOSE } else { ic::CHECK }, 9.0).text_color(rgb(pal::BG))) } else { b }
 }
 
-const BAD: u32 = 0xC2362F;
+const BAD: u32 = pal::ERROR;
 
 /// The Filter panel: the Time Range, a row per column, "+ Filter by column".
 /// No counts: how many lines pass is read in the Focus Tab's Find bar.
@@ -265,7 +265,7 @@ fn filter(w: Ws) -> View {
             .border_1()
             .border_color(move || {
                 let t = sig.get();
-                rgb(if !time_ok(&t) { BAD } else if t.trim().is_empty() { pal::LINE } else { 0x9DB8F0 })
+                rgb(if !time_ok(&t) { BAD } else if t.trim().is_empty() { pal::LINE } else { pal::ACCENT_RING })
             })
             .bg(rgb(pal::BG))
             .font_family(MONO)
@@ -847,7 +847,7 @@ fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
                     .px(px(6.0))
                     .rounded(px(4.0))
                     .border_1()
-                    .border_color(move || rgb(if fh.edit_err.get().is_empty() { 0x9DB8F0 } else { BAD }))
+                    .border_color(move || rgb(if fh.edit_err.get().is_empty() { pal::ACCENT_RING } else { BAD }))
                     .bg(rgb(pal::BG))
                     .font_family(MONO)
                     .text_size(px(11.5))
@@ -975,7 +975,7 @@ pub fn filter_chip(w: Ws) -> AnyElement {
         }
         let desc = fh.describe(w);
         let paused = fh.paused();
-        let c = if paused { 0x8A93A1 } else { pal::ACCENT };
+        let c = if paused { pal::FAINT } else { pal::ACCENT };
         view()
             .flex_row()
             .items_center()

@@ -493,7 +493,7 @@ fn name_text(name: &str, cut: usize, mask: &[bool]) -> Text {
             j += 1;
         }
         let seg: String = chars[i..j].iter().collect();
-        let color = if hit { 0x1D4FB0 } else if head { pal::HINT } else { pal::FG };
+        let color = if hit { pal::ACCENT_TEXT } else if head { pal::HINT } else { pal::FG };
         out = out.child(text(SharedString::from(seg)).text_color(rgb(color)).font_weight(FontWeight(if hit { 600 } else { 400 })));
         i = j;
     }
@@ -548,14 +548,14 @@ pub fn palette_overlay(w: Ws) -> impl IntoElement {
                             .pr(px(6.0))
                             .rounded(px(5.0))
                             .cursor_pointer()
-                            .bg(rgb(if on_row { 0xE1EAFB } else { pal::BG }))
-                            .hover(|s| s.bg(rgb(if on_row { 0xE1EAFB } else { pal::HOVER })))
+                            .bg(rgb(if on_row { pal::ACCENT_ROW } else { pal::BG }))
+                            .hover(|s| s.bg(rgb(if on_row { pal::ACCENT_ROW } else { pal::HOVER })))
                             .label(name.clone())
                             .test_id(&format!("pal-{}", c.id.replace('.', "-")))
                             .on_press(move || run(w, &c))
                             .child(name_text(&name, cut, &mask).flex_1().min_w(px(0.0)).truncate());
                         if let Some(on) = c.on {
-                            row = row.child(if on(w) { tag("On", 0x1F7A4D, 0xE6F4EC) } else { tag("Off", pal::HINT, pal::CHROME) });
+                            row = row.child(if on(w) { tag("On", pal::OK_TEXT, pal::OK_SOFT) } else { tag("Off", pal::HINT, pal::CHROME) });
                         }
                         if changed {
                             row = row.child(tag("Changed", pal::HINT, pal::CHROME));
@@ -599,8 +599,8 @@ pub fn palette_overlay(w: Ws) -> impl IntoElement {
                                 .pr(px(10.0))
                                 .rounded(px(5.0))
                                 .cursor_pointer()
-                                .bg(rgb(if on_row { 0xE1EAFB } else { pal::BG }))
-                                .hover(|st| st.bg(rgb(if on_row { 0xE1EAFB } else { pal::HOVER })))
+                                .bg(rgb(if on_row { pal::ACCENT_ROW } else { pal::BG }))
+                                .hover(|st| st.bg(rgb(if on_row { pal::ACCENT_ROW } else { pal::HOVER })))
                                 .label(name.clone())
                                 .test_id(&format!("pal-setting-{}", s.key))
                                 .on_press(move || to_settings(w, SettingsJump::Setting(s.key)))
@@ -716,7 +716,7 @@ pub fn palette_overlay(w: Ws) -> impl IntoElement {
             .items_center()
             .pt(px(64.0))
             .test_id("palette-overlay")
-            .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(rgba(0x1F24301A)).test_id("palette-backdrop").on_press(move || close(w)))
+            .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(rgba(pal::BACKDROP)).test_id("palette-backdrop").on_press(move || close(w)))
             .child(dialog)
     })
 }

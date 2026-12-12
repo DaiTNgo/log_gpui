@@ -416,12 +416,13 @@ fn close_now(w: Ws, page: &str) {
 // ----- the page ---------------------------------------------------------------
 
 /// Background of each field, in template order (the design's).
-const FIELD_BG: [u32; 7] = [0xDCE5F6, 0xFBE3C8, 0xD8F0E0, 0xEADCF7, 0xFCE0E3, 0xE3EEF0, 0xF4EDC9];
+/// No red or amber: those mean an error and a warning.
+const FIELD_BG: [u32; 7] = [0xDCE5F6, 0xDDF0F4, 0xD8F0E0, 0xEADCF7, 0xF5E1F1, 0xE3EEF0, 0xECF3DE];
 /// Text of each field in the template line, darker, in the same order.
-const FIELD_FG: [u32; 7] = [0x1D4FB0, 0xA35C00, 0x1F7A4D, 0x7A3EB1, 0xB42318, 0x2F6F7A, 0x8A6D00];
-const RED: u32 = 0xB42318;
-const AMBER: u32 = 0xA35C00;
-const GREEN: u32 = 0x1F7A4D;
+const FIELD_FG: [u32; 7] = [0x1D4FB0, 0x0E7490, 0x1F7A4D, 0x7A3EB1, 0x9C2F8F, 0x2F6F7A, 0x3F6212];
+const RED: u32 = pal::ERROR;
+const AMBER: u32 = pal::WARN_TEXT;
+const GREEN: u32 = pal::OK_TEXT;
 
 /// What each Format Token reads, and an example.
 fn token_help(t: &str) -> (&'static str, &'static str) {
@@ -592,7 +593,7 @@ pub fn format_page(w: Ws, page: String) -> View {
                         .px(px(10.0))
                         .rounded(px(5.0))
                         .justify_center()
-                        .bg(rgb(if ok { pal::ACCENT } else { 0xA9B9D9 }))
+                        .bg(rgb(if ok { pal::ACCENT } else { pal::ACCENT_OFF }))
                         .cursor_pointer()
                         .test_id("format-save")
                         .on_press(move || {
@@ -629,19 +630,19 @@ pub fn format_page(w: Ws, page: String) -> View {
             .gap(px(10.0))
             .px(px(14.0))
             .py(px(8.0))
-            .bg(rgb(0xFFF6E5))
+            .bg(rgb(pal::WARN_SOFT))
             .border_b(px(1.0))
-            .border_color(rgb(0xF1D9A8))
+            .border_color(rgb(pal::WARN_EDGE))
             .label("Unsaved changes")
             .test_id("format-ask")
-            .child(ui(format!("{name} has changes that are not saved.{reads}")).text_color(rgb(0x5C3A00)))
+            .child(ui(format!("{name} has changes that are not saved.{reads}")).text_color(rgb(pal::WARN_INK)))
             .child(spacer())
             .child(btn("Cancel", "ask-cancel", pal::FG2, pal::BG).on_press(move || {
                 let _ = &pc;
                 w.fmt.ask.set(None)
             }))
             .child(btn("Discard", "ask-discard", RED, pal::BG).on_press(move || close_now(w, &pd)))
-            .child(btn("Save", "ask-save", pal::BG, if can { pal::ACCENT } else { 0xA9B9D9 }).on_press(move || {
+            .child(btn("Save", "ask-save", pal::BG, if can { pal::ACCENT } else { pal::ACCENT_OFF }).on_press(move || {
                 if can && save(w, &ps) {
                     let name = draft(w, &ps).map(|d| d.page).unwrap_or(ps.clone());
                     close_now(w, &name);
@@ -740,7 +741,7 @@ fn main(w: Ws, page: String, get: impl Fn() -> Draft + Clone + 'static) -> View 
                     }
                     let files: usize = u.iter().map(|x| x.1).sum();
                     for (name, _) in u {
-                        v = v.child(view().px(px(8.0)).py(px(2.0)).rounded(px(4.0)).bg(rgb(0xE6F4EC)).child(ui(name).text_size(px(12.0)).text_color(rgb(GREEN))));
+                        v = v.child(view().px(px(8.0)).py(px(2.0)).rounded(px(4.0)).bg(rgb(pal::OK_SOFT)).child(ui(name).text_size(px(12.0)).text_color(rgb(GREEN))));
                     }
                     v.child(ui(format!("{files} file{} open", if files == 1 { "" } else { "s" })).text_size(px(12.0)).text_color(rgb(pal::HINT)))
                 }))),
@@ -752,7 +753,7 @@ fn main(w: Ws, page: String, get: impl Fn() -> Draft + Clone + 'static) -> View 
                 .px(px(10.0))
                 .rounded(px(6.0))
                 .border_1()
-                .border_color(move || rgb(if compile_template(&g3().template).is_err() { 0xE7B4AF } else { pal::ACCENT_BORDER }))
+                .border_color(move || rgb(if compile_template(&g3().template).is_err() { pal::ERROR_EDGE } else { pal::ACCENT_BORDER }))
                 .font_family(MONO)
                 .text_size(px(13.0))
                 .label("Template")
@@ -845,11 +846,11 @@ fn fields_and_preview(w: Ws, d: &Draft) -> View {
                 .items_center()
                 .py(px(6.0))
                 .border_b(px(1.0))
-                .border_color(rgb(0xF1F3F6))
+                .border_color(rgb(pal::LINE_FAINT))
                 .test_id(&format!("format-field-{f}"))
                 .child(view().w(px(150.0)).flex_row().items_center().gap(px(7.0)).child(view().w(px(10.0)).h(px(10.0)).rounded(px(3.0)).bg(rgb(FIELD_BG[fi % FIELD_BG.len()]))).child(mono(f.clone())))
                 .child(mono(toks[fi].clone()).w(px(150.0)).text_color(rgb(pal::MUTED)))
-                .child(ui(col).flex_1().text_color(rgb(if fixed { pal::FG2 } else { 0x1D4FB0 })))
+                .child(ui(col).flex_1().text_color(rgb(if fixed { pal::FG2 } else { pal::ACCENT_TEXT })))
                 .child(mono(format!("{hits} of {total} lines")).w(px(110.0)).text_right().text_color(rgb(cov_c))),
         );
     }
@@ -898,7 +899,7 @@ fn fields_and_preview(w: Ws, d: &Draft) -> View {
                 }
                 (t, "", pal::FAINT, pal::BG)
             } else {
-                (mono(l.clone()).text_color(rgb(pal::FG)), "not matched — stays in MESSAGE", AMBER, 0xFFFBF3)
+                (mono(l.clone()).text_color(rgb(pal::FG)), "not matched — stays in MESSAGE", AMBER, pal::WARN_SOFT)
             }
         };
         box_ = box_.child(
@@ -909,7 +910,7 @@ fn fields_and_preview(w: Ws, d: &Draft) -> View {
                 .px(px(10.0))
                 .py(px(5.0))
                 .border_t(px(1.0))
-                .border_color(rgb(0xF1F3F6))
+                .border_color(rgb(pal::LINE_FAINT))
                 .bg(rgb(bg))
                 .child(mono(format!("{}", i + 1)).w(px(44.0)).text_right().text_size(px(11.0)).text_color(rgb(pal::GHOST)))
                 .child(view().flex_1().min_w(px(0.0)).child(body.text_size(px(12.0)).whitespace_normal()))
@@ -1064,7 +1065,7 @@ fn aside(w: Ws, page: String) -> View {
                         d.template = format!("{} %{{{tok}:{name}}}", d.template.trim_end());
                     })
                 })
-                .child(mono(tok).font_weight(FontWeight(600)).text_color(rgb(0x1D4FB0)))
+                .child(mono(tok).font_weight(FontWeight(600)).text_color(rgb(pal::ACCENT_TEXT)))
                 .child(ui(d).text_size(px(11.5)).text_color(rgb(pal::FG2)))
                 .child(mono(ex).truncate().text_size(px(11.0)).text_color(rgb(pal::FAINT))),
         );
@@ -1087,7 +1088,7 @@ fn aside(w: Ws, page: String) -> View {
     view()
         .w(px(270.0))
         .flex_none()
-        .bg(rgb(0xFAFBFC))
+        .bg(rgb(pal::SUNK))
         .border_l(px(1.0))
         .border_color(rgb(pal::LINE_SOFT))
         .child(starts)

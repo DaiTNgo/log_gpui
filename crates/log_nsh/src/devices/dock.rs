@@ -19,13 +19,14 @@ use nsh_core::prelude::*;
 
 /// Connection colors: the dot, and the Device status bar's text.
 pub(crate) mod col {
-    pub const ON: u32 = 0x1F9D5C;
-    pub const ON_TEXT: u32 = 0x1F7A4D;
-    pub const LOST: u32 = 0xD98A1E;
-    pub const LOST_TEXT: u32 = 0xA35C00;
-    pub const CONNECTING: u32 = 0x9DB8F0;
-    pub const OFF: u32 = 0xB4BECC;
-    pub const OFF_TEXT: u32 = 0x6E7787;
+    use crate::kit::pal;
+    pub const ON: u32 = pal::OK_DOT;
+    pub const ON_TEXT: u32 = pal::OK_TEXT;
+    pub const LOST: u32 = pal::WARN_DOT;
+    pub const LOST_TEXT: u32 = pal::WARN_TEXT;
+    pub const CONNECTING: u32 = pal::ACCENT_RING;
+    pub const OFF: u32 = pal::CONTROL_EDGE;
+    pub const OFF_TEXT: u32 = pal::HINT;
 }
 
 /// Icons of the connection kinds (16×16, stroked); SSH is the dock's own.
@@ -212,7 +213,7 @@ fn row(w: Ws, d: Device) -> View {
             .gap(px(7.0))
             .pl(px(10.0))
             .pr(px(10.0))
-            .bg(rgb(if on { 0xE1EAFB } else { pal::DOCK }))
+            .bg(rgb(if on { pal::ACCENT_ROW } else { pal::DOCK }))
             .border_l(px(2.0))
             .border_color(rgb(if on { pal::ACCENT } else { pal::DOCK }))
             .hover(|s| s.bg(rgb(pal::HOVER)))

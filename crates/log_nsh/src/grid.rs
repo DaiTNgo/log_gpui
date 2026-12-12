@@ -142,9 +142,11 @@ pub(crate) fn gutter(w: Ws, n: usize, marker: Option<u32>, g: GutterState) -> Vi
         .pl(px(6.0))
         .pr(px(8.0))
         .relative()
-        .bg(move || rgb(if picked() { pal::ACCENT_SOFT } else if g.current { pal::SELECTED } else { pal::BG }))
-        .border_r(px(1.0))
-        .border_color(rgb(0xEEF0F3))
+        // Clear unless the line is picked: the row's ground (hover, current, a Highlight Rule) shows through.
+        .bg(move || if picked() { rgb(pal::ACCENT_SOFT) } else { rgba(0) })
+        // The current line: an accent edge on the gutter, which hovering does not take away.
+        .border_r(px(if g.current { 2.0 } else { 1.0 }))
+        .border_color(rgb(if g.current { pal::ACCENT } else { pal::LINE_FAINT }))
         .cursor_pointer()
         .label("Click, drag or Shift-click to select lines")
         .test_id(&format!("gutter-{}", n + 1))
@@ -170,7 +172,7 @@ pub(crate) fn gutter(w: Ws, n: usize, marker: Option<u32>, g: GutterState) -> Vi
                 hover.set(None);
             }
         })
-        .child(when(move || g.kept, || view().absolute().left(px(0.0)).top(px(0.0)).bottom(px(0.0)).w(px(3.0)).bg(rgb(0x6F95E6))))
+        .child(when(move || g.kept, || view().absolute().left(px(0.0)).top(px(0.0)).bottom(px(0.0)).w(px(3.0)).bg(rgb(pal::KEPT))))
         .child(view().w(px(8.0)).items_center().child(tri))
         .child(when(move || hover.get() == Some(n) && (!g.kept || w.target().is_some()), move || {
             let tip = match w.target().and_then(|t| w.bookmark_number(t)) {
@@ -194,7 +196,7 @@ pub(crate) fn gutter(w: Ws, n: usize, marker: Option<u32>, g: GutterState) -> Vi
                 .on_press(move || w.bookmark_lines(Some(n)))
                 .child(icon(ic::PLUS, 11.0).text_color(rgb(pal::BG)))
         }))
-        .child(mono(format!("{}", n + 1)).flex_1().text_right().text_size(px(11.0)).text_color(move || rgb(if g.current || picked() { pal::ACCENT } else { pal::GHOST })))
+        .child(mono(format!("{}", n + 1)).flex_1().text_right().text_size(px(11.0)).text_color(move || rgb(if g.current || picked() { pal::ACCENT } else { pal::FAINT })))
 }
 
 pub(crate) fn cell(w: f32) -> View {
@@ -243,13 +245,13 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
         .flex_row()
         .items_center()
         .bg(rgb(if selected { pal::SELECTED } else { pal::BG }))
-        .hover(|s| s.bg(rgb(pal::ROW_HOVER)))
+        .hover(move |s| s.bg(rgb(pal::hovered(if selected { pal::SELECTED } else { pal::BG }))))
         .child(gutter(w, n, r.marker, g));
     for c in layout {
         row = row.child(match c {
-            ViewCol::Time => one(cell(wd.time).bg(if selected { rgb(pal::SELECTED) } else { rgba(0) }).border_r(px(1.0)).border_color(rgb(pal::LINE)), "time", &r.time, at_or(r.at.time, false), pal::MUTED),
+            ViewCol::Time => one(cell(wd.time).border_r(px(1.0)).border_color(rgb(pal::LINE)), "time", &r.time, at_or(r.at.time, false), pal::MUTED),
             ViewCol::Source => {
-                let c = if look.value_colors { value_color(&r.source) } else { 0x7A3EB1 };
+                let c = if look.value_colors { value_color(&r.source) } else { pal::SOURCE };
                 one(cell(wd.source), "source", &r.source, CellAt::Outside, c)
             }
             ViewCol::Level => {
@@ -258,7 +260,7 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
                 text_cell(cell(wd.level), w, n, "level", &r.level, at).test_id(&format!("cell-level-{}", n + 1)).child(body)
             }
             ViewCol::Module => {
-                let c = if look.value_colors { value_color(&r.tag) } else { 0x1D4FB0 };
+                let c = if look.value_colors { value_color(&r.tag) } else { pal::SYN_MODULE };
                 one(cell(wd.module), "module", &r.tag, at_or(r.at.tag, false), c)
             }
             ViewCol::Field(key) | ViewCol::Detected(key) => {
@@ -293,8 +295,13 @@ pub(crate) fn value_color(v: &str) -> u32 {
     if v.is_empty() || log_core::value_color::is_plain_value(v) {
         return pal::FG2;
     }
-    log_core::value_color::value_rgb(v, log_core::palette::Tone::Light, &[])
+    log_core::value_color::value_rgb(v, log_core::palette::Tone::Light, &LEVEL_HUES)
 }
+
+/// Hues a Value Color keeps away from (30° each side): the red of errors
+/// (and the crimson next to it) and the amber of warnings, so that a MODULE
+/// or SOURCE never reads as a level.
+const LEVEL_HUES: [f32; 3] = [345.0, 3.0, 35.0];
 
 /// The Column Header of the Main View (`id` "columns") or of the Bottom
 /// View ("fp-columns"): the same columns, in the same order. A right click
@@ -408,7 +415,10 @@ pub fn grid(w: Ws) -> impl IntoElement {
                 None => (view().h(px(row_h)), None),
             });
             let row = match paint {
-                Some(c) if !g.current => row.bg(rgb(c)).test_id(&format!("row-{n}")),
+                Some(c) if !g.current => {
+                    let c = crate::filter_hl::row_ground(c);
+                    row.bg(rgb(c)).hover(move |s| s.bg(rgb(pal::hovered(c)))).test_id(&format!("row-{n}"))
+                }
                 _ => row.test_id(&format!("row-{n}")),
             };
             // The Time Gap: over the row's top edge, not a row of its own.
@@ -466,7 +476,7 @@ pub(crate) fn bar(target: ElementRef, axis: nsh_core::geometry::Axis, id: &str, 
         .mode(nsh_base::ScrollbarMode::Scrolling)
         .min_thumb_length(px(32.0))
         .accessibility_label(label)
-        .thumb_style(|s| s.bg(rgba(0x4B5563_8C)).rounded(px(4.0)))
+        .thumb_style(|s| s.bg(rgba(pal::SCROLL_THUMB)).rounded(px(4.0)))
         .size_full();
     let v = view().absolute().p(px(2.0)).pointer_events(PointerEvents::BoxNone).test_id(id);
     let v = if vertical { v.top(px(0.0)).bottom(px(0.0)).left(px(0.0)).right(px(0.0)) } else { v.left(px(0.0)).right(px(0.0)).bottom(px(0.0)).h(px(10.0)) };
@@ -493,7 +503,7 @@ pub fn ruler(w: Ws) -> impl IntoElement {
         let marks = search.found.with(|m| m.marks.clone());
         let n = marks.len().max(1) as f32;
         for (i, _) in marks.iter().enumerate().filter(|(_, on)| **on) {
-            r = r.child(view().absolute().left(px(1.0)).w(px(6.0)).h(px(3.0)).top(relative(i as f32 / n)).rounded(px(1.0)).bg(rgb(0xD08A12)).test_id("ruler-match"));
+            r = r.child(view().absolute().left(px(1.0)).w(px(6.0)).h(px(3.0)).top(relative(i as f32 / n)).rounded(px(1.0)).bg(rgb(pal::RULER_MATCH)).test_id("ruler-match"));
         }
         r
     })

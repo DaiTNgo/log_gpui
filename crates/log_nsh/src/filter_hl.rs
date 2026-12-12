@@ -19,6 +19,15 @@ use std::sync::Arc;
 /// The six colors of a new Highlight Rule (the design's swatches).
 pub const RULE_COLORS: [u32; 6] = [0xFFC98A, 0xFFE27A, 0xBDE5C8, 0xB9D5F5, 0xE2CCF5, 0xF7C0C7];
 
+/// How much of a rule's color a painted row shows: light enough that every
+/// Syntax Color and level color on it still reads (4.5:1).
+pub const ROW_ALPHA: f32 = 0.45;
+
+/// The ground of a row a rule paints: its color, lighter. The swatches keep the full color.
+pub fn row_ground(color: u32) -> u32 {
+    crate::kit::pal::tint(color, ROW_ALPHA)
+}
+
 /// A column the Filter can use, with its values and how many rows hold each.
 #[derive(Clone, PartialEq, Debug)]
 pub struct ColInfo {

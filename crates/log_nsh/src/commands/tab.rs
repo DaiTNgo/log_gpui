@@ -22,8 +22,8 @@ use nsh_core::element::desktop::{MenuItem, popup_menu, popup_menu_at};
 use nsh_core::keymap::When;
 use nsh_core::element::input;
 
-const GREEN: u32 = 0x1F7A4D;
-const PURPLE: u32 = 0x7A4FD6;
+const GREEN: u32 = pal::OK_TEXT;
+const PURPLE: u32 = pal::PLACEHOLDER;
 
 /// The values a script takes, in order: `{service}`, not `{args}` / `{1}` / `{device}`.
 pub fn vars_of(script: &str) -> Vec<String> {
@@ -135,7 +135,7 @@ pub fn page(w: Ws, name: String) -> View {
     let page = name.clone();
     let p1 = page.clone();
     let name_field: View = if ro {
-        view().w(px(190.0)).child(mono(format!("/{name}")).text_size(px(14.0)).font_weight(FontWeight(600)).text_color(rgb(0x1D4FB0)))
+        view().w(px(190.0)).child(mono(format!("/{name}")).text_size(px(14.0)).font_weight(FontWeight(600)).text_color(rgb(pal::ACCENT_TEXT)))
     } else {
         let (p2, p3, p4) = (page.clone(), page.clone(), page.clone());
         view().child(input()
@@ -346,7 +346,7 @@ fn result_body(w: Ws, page: String) -> View {
         .flex_1()
         .min_h(px(0.0))
         .mt(px(8.0))
-        .bg(rgb(0xFCFCFD))
+        .bg(rgb(pal::CONSOLE))
         .border_t(px(1.0))
         .border_color(rgb(pal::LINE_SOFT))
         .selectable(true)
@@ -363,17 +363,17 @@ fn result_body(w: Ws, page: String) -> View {
             let Some(run) = run else { return v };
             for (k, t) in run.lines {
                 let (pre, color, weight) = match k {
-                    Kind::You => ("$ ", 0x1F7A4D, 600),
+                    Kind::You => ("$ ", pal::FG, 600),
                     Kind::Err => ("  ", pal::ERROR, 400),
-                    Kind::Note => ("  ", pal::FAINT, 400),
-                    _ => ("  ", pal::FG2, 400),
+                    Kind::Note => ("  ", pal::MUTED, 400),
+                    _ => ("  ", pal::FG, 400),
                 };
                 v = v.child(
                     view()
                         .flex_row()
                         .mt(px(if k == Kind::You { 6.0 } else { 0.0 }))
-                        .child(mono(pre).text_color(rgb(pal::FAINT)))
-                        .child(mono(t).whitespace_normal().flex_1().min_w(px(0.0)).text_color(rgb(color)).font_weight(FontWeight(weight))),
+                        .child(mono(pre).text_color(rgb(if k == Kind::You { pal::ACCENT } else { pal::GHOST })).font_weight(FontWeight(600)))
+                        .child(crate::terminal::ansi_text(&t, color).whitespace_normal().flex_1().min_w(px(0.0)).font_weight(FontWeight(weight))),
                 );
             }
             v
@@ -383,7 +383,7 @@ fn result_body(w: Ws, page: String) -> View {
 
 /// The first line of the result view.
 fn result_head(w: Ws, page: &str, d: &Draft, run: Option<&Run>) -> View {
-    let mut v = view().flex_none().flex_row().items_center().gap(px(10.0)).px(px(16.0)).pt(px(12.0)).child(mono(format!("/{}", d.name)).text_size(px(13.0)).font_weight(FontWeight(600)).text_color(rgb(0x1D4FB0)));
+    let mut v = view().flex_none().flex_row().items_center().gap(px(10.0)).px(px(16.0)).pt(px(12.0)).child(mono(format!("/{}", d.name)).text_size(px(13.0)).font_weight(FontWeight(600)).text_color(rgb(pal::ACCENT_TEXT)));
     let Some(run) = run else {
         let p = page.to_string();
         return v
@@ -571,7 +571,7 @@ fn header(w: Ws, page: &str, d: &Draft, c: &TermCmd) -> View {
         .px(px(10.0))
         .rounded(px(13.0))
         .border_1()
-        .border_color(rgb(if green { 0x9FD0B4 } else { pal::LINE }))
+        .border_color(rgb(if green { pal::OK_EDGE } else { pal::LINE }))
         .bg(rgb(if d.set_open { pal::ACCENT_SOFT } else { pal::BG }))
         .flex_row()
         .items_center()
@@ -636,7 +636,7 @@ fn header(w: Ws, page: &str, d: &Draft, c: &TermCmd) -> View {
             .flex_row()
             .items_center()
             .gap(px(6.0))
-            .bg(rgb(if can { pal::ACCENT } else { 0xA9BCE3 }))
+            .bg(rgb(if can { pal::ACCENT } else { pal::ACCENT_OFF }))
             .cursor_pointer()
             .tooltip(tip(try_tip))
             .test_id("cmd-try")
@@ -772,7 +772,7 @@ fn note(w: Ws, d: &Draft, c: &TermCmd) -> View {
         None
     };
     match note {
-        Some((text, warn)) => view().mb(px(14.0)).px(px(12.0)).py(px(8.0)).rounded(px(6.0)).bg(rgb(if warn { 0xFFF4E0 } else { 0xF3F7FE })).test_id("cmd-note").child(ui(text).whitespace_normal().text_color(rgb(if warn { 0x8A5300 } else { pal::FG2 }))),
+        Some((text, warn)) => view().mb(px(14.0)).px(px(12.0)).py(px(8.0)).rounded(px(6.0)).bg(rgb(if warn { pal::WARN_SOFT } else { pal::ACCENT_WASH })).test_id("cmd-note").child(ui(text).whitespace_normal().text_color(rgb(if warn { 0x8A5300 } else { pal::FG2 }))),
         None => view(),
     }
 }

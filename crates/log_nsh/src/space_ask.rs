@@ -155,7 +155,7 @@ pub fn overlay(w: Ws) -> impl IntoElement {
             .bottom(px(0.0))
             .items_center()
             .pt(px(120.0))
-            .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(rgba(0x1F24301A)).test_id("space-ask-backdrop").on_press(move || cancel(w)))
+            .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(rgba(pal::BACKDROP)).test_id("space-ask-backdrop").on_press(move || cancel(w)))
             .child(card)
     })
 }

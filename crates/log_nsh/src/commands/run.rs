@@ -56,7 +56,7 @@ impl Run {
     }
     /// The lines as they show, one per line.
     pub fn text(&self) -> String {
-        self.lines.iter().map(|(k, t)| if *k == Kind::You { format!("$ {t}") } else { t.clone() }).collect::<Vec<_>>().join("\n")
+        self.lines.iter().map(|(k, t)| if *k == Kind::You { format!("$ {t}") } else { crate::ansi::strip(t) }).collect::<Vec<_>>().join("\n")
     }
 }
 

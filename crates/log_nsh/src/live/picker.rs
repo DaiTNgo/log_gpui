@@ -381,7 +381,7 @@ fn checkbox(on: bool) -> View {
         .flex_none()
         .rounded(px(3.0))
         .border_1()
-        .border_color(rgb(if on { pal::ACCENT } else { 0xB4BECC }))
+        .border_color(rgb(if on { pal::ACCENT } else { pal::CONTROL_EDGE }))
         .bg(rgb(if on { pal::ACCENT } else { pal::BG }))
         .items_center()
         .justify_center()
@@ -490,7 +490,6 @@ pub fn body(w: Ws) -> View {
         // An archive cannot grow: it is copied whole (Copy whole), not followed.
         let archive = (e.name.ends_with(".gz") || e.name.ends_with(".zip")) && !copy;
         let on = !archive && (ticks.contains(&full) || picks.contains(&e.name) || (!glob && typed_path == full));
-        let tag = if archive { "archive — Copy whole reads it, Follow cannot" } else if rotated_or_archive(&e.name) { "rotated" } else { "" };
         let f2 = full.clone();
         let row = view()
             .h(px(30.0))
@@ -503,9 +502,10 @@ pub fn body(w: Ws) -> View {
             .test_id(&format!("pk-rfile-{}", e.name))
             .child(checkbox(on))
             .child(icon(ic::FILE, 14.0).text_color(rgb(pal::HINT)))
-            .child(mono(e.name.clone()).text_size(px(12.5)).text_color(rgb(pal::FG)))
-            .child(ui(tag).flex_1().truncate().text_size(px(11.0)).text_color(rgb(pal::FAINT)))
-            .child(mono(device::fmt_size(e.size)).text_size(px(11.0)).text_color(rgb(pal::FAINT)));
+            .child(mono(e.name.clone()).flex_1().min_w(px(0.0)).truncate().text_size(px(12.5)).text_color(rgb(pal::FG)))
+            .child(mono(device::fmt_size(e.size)).flex_none().text_size(px(11.0)).text_color(rgb(pal::FAINT)));
+        // No tag on the row: a dimmed archive says why when the pointer is on it.
+        let row = if archive { row.tooltip(crate::start::tip("An archive: Copy whole reads it, Follow cannot")) } else { row };
         v = v.child(if archive || glob {
             row
         } else {
@@ -754,7 +754,7 @@ pub fn options(w: Ws) -> View {
                             .h(px(14.0))
                             .rounded(px(3.0))
                             .border_1()
-                            .border_color(rgb(if rot { pal::ACCENT } else { 0xB4BECC }))
+                            .border_color(rgb(if rot { pal::ACCENT } else { pal::CONTROL_EDGE }))
                             .bg(rgb(if rot { pal::ACCENT } else { pal::BG }))
                             .items_center()
                             .justify_center()

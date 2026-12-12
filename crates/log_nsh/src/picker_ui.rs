@@ -282,7 +282,7 @@ fn names_panel(w: Ws) -> View {
                         .px(px(7.0))
                         .rounded(px(5.0))
                         .border_1()
-                        .border_color(move || rgb(if v1().bad { 0xE8A39E } else { pal::LINE }))
+                        .border_color(move || rgb(if v1().bad { pal::ERROR_EDGE } else { pal::LINE }))
                         .font_family(MONO)
                         .text_size(px(12.0))
                         .label(label_text)
@@ -695,7 +695,7 @@ fn checkbox(on: bool) -> View {
         .flex_none()
         .rounded(px(3.0))
         .border_1()
-        .border_color(rgb(if on { pal::ACCENT } else { 0xB4BECC }))
+        .border_color(rgb(if on { pal::ACCENT } else { pal::CONTROL_EDGE }))
         .bg(rgb(if on { pal::ACCENT } else { pal::BG }))
         .items_center()
         .justify_center()
@@ -724,7 +724,9 @@ fn head(t: String) -> View {
 }
 
 /// A file of this Mac in the list: ticked by a press; off (dimmed) when it cannot be followed.
-fn file_row(w: Ws, glyph: &'static str, name: String, sub: String, size: u64, on: bool, ok: bool, id: String, press: impl Fn() + 'static) -> View {
+/// A file of the list: tick, glyph, name, size; no tag. `tip`, when not
+/// empty, says what is special about it (an archive) on hover.
+fn file_row(w: Ws, glyph: &'static str, name: String, tip: String, size: u64, on: bool, ok: bool, id: String, press: impl Fn() + 'static) -> View {
     let r = view()
         .h(px(30.0))
         .flex_none()
@@ -737,10 +739,10 @@ fn file_row(w: Ws, glyph: &'static str, name: String, sub: String, size: u64, on
         .test_id(&id)
         .child(checkbox(on))
         .child(icon(glyph, 14.0).text_color(rgb(pal::HINT)))
-        .child(mono(name).max_w(px(300.0)).truncate().text_size(px(12.5)).text_color(rgb(pal::FG)))
-        .child(ui(sub).flex_1().truncate().text_size(px(11.0)).text_color(rgb(pal::FAINT)))
-        .child(mono(picker::fmt_size(size)).text_size(px(11.0)).text_color(rgb(pal::FAINT)));
+        .child(mono(name).flex_1().min_w(px(0.0)).truncate().text_size(px(12.5)).text_color(rgb(pal::FG)))
+        .child(mono(picker::fmt_size(size)).flex_none().text_size(px(11.0)).text_color(rgb(pal::FAINT)));
     let _ = w;
+    let r = if tip.is_empty() { r } else { r.tooltip(crate::start::tip(tip)) };
     if ok {
         r.cursor_pointer().hover(|s| s.bg(rgb(pal::HOVER))).on_press(press)
     } else {
@@ -787,9 +789,9 @@ fn local_list(w: Ws) -> View {
                     pk_ticked.set(t);
                 };
                 let sub = match (archive, follow) {
-                    (true, true) => "archive — Static only".to_string(),
-                    (true, false) if holds_many(&e.name) => "archive · opens its files, or open it to pick".to_string(),
-                    (true, false) => "archive · opens its file".to_string(),
+                    (true, true) => "An archive: it opens in a Static Log Space only".to_string(),
+                    (true, false) if holds_many(&e.name) => "An archive: opens its files, or open it to pick some".to_string(),
+                    (true, false) => "An archive: opens its file".to_string(),
                     _ => String::new(),
                 };
                 let file = file_row(w, if archive { ZIP } else { ic::FILE }, e.name.clone(), sub, e.size, on, !(follow && archive), format!("pk-file-{}", e.name), tick);
@@ -828,7 +830,6 @@ fn local_list(w: Ws) -> View {
                     None => {}
                     Some(Err(err)) => v = v.child(view().pl(px(44.0)).py(px(4.0)).child(ui(format!("Can't read {}: {err}", e.name)).text_size(px(11.5)).text_color(rgb(pal::ERROR)))),
                     Some(Ok(inside)) => {
-                        let arch = format!("{} ›", e.name);
                         for (entry, size) in inside {
                             let on = picked.iter().any(|(a, x)| *a == e.path && *x == entry);
                             let (a, x) = (e.path.clone(), entry.clone());
@@ -842,7 +843,7 @@ fn local_list(w: Ws) -> View {
                                 }
                                 o.entries.set(t);
                             };
-                            v = v.child(view().pl(px(20.0)).child(file_row(w, ic::FILE, entry.clone(), arch.clone(), size, on, true, format!("pk-entry-{entry}"), tick)));
+                            v = v.child(view().pl(px(20.0)).child(file_row(w, ic::FILE, entry.clone(), String::new(), size, on, true, format!("pk-entry-{entry}"), tick)));
                         }
                     }
                 }
@@ -1193,7 +1194,7 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
             .items_center()
             .pt(px(72.0))
             .test_id("picker-overlay")
-            .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(rgba(0x1F243033)).test_id("picker-backdrop").on_press(close_picker))
+            .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(rgba(pal::BACKDROP_STRONG)).test_id("picker-backdrop").on_press(close_picker))
             .child(dialog)
     })
 }

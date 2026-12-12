@@ -9,6 +9,7 @@ use log_core::syntax_color::{Scope, TokenKind, tokenize};
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
+use crate::kit::pal;
 
 /// A colored stretch of a row: byte offsets in the row's text, `0xRRGGBB`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -194,21 +195,23 @@ pub struct LogFile {
     index: FileIndex,
 }
 
-/// Text on the light workspace (the "Paper" palette of the redesign canvas).
-pub const DEFAULT_COLOR: u32 = 0x1F2430;
+/// Text on the light workspace.
+pub const DEFAULT_COLOR: u32 = pal::SYN_TEXT;
 
-/// Temporary palette: task 4.3 maps the app's theme and Syntax Color colors.
+/// The text color of a level: only Error / Fatal and Warn are colored, so
+/// that they stand out of the lines around them.
 pub fn level_color(level: LogLevel) -> u32 {
     match level {
-        LogLevel::Fatal | LogLevel::Error => 0xC2362F,
-        LogLevel::Warn => 0xA35C00,
-        LogLevel::Info => 0x1D5BD6,
-        _ => 0x6E7787,
+        LogLevel::Fatal | LogLevel::Error => pal::LV_ERROR,
+        LogLevel::Warn => pal::LV_WARN,
+        LogLevel::Info => pal::LV_INFO,
+        _ => pal::LV_DEBUG,
     }
 }
 
-pub const ERROR_MARK: u32 = 0xC2362F;
-pub const WARN_MARK: u32 = 0xD98A1E;
+/// The gutter tick of a row and what "next error / warning" looks for.
+pub const ERROR_MARK: u32 = pal::ERROR;
+pub const WARN_MARK: u32 = pal::WARN_DOT;
 
 /// The gutter tick of a row: red for Error / Fatal, orange for Warn.
 pub fn level_marker(level: LogLevel) -> Option<u32> {
@@ -221,15 +224,15 @@ pub fn level_marker(level: LogLevel) -> Option<u32> {
 
 fn token_color(kind: TokenKind) -> u32 {
     match kind {
-        TokenKind::Timestamp => 0x5B6474,
+        TokenKind::Timestamp => pal::SYN_TIME,
         TokenKind::Level(l) => level_color(l),
-        TokenKind::StackTrace => 0x6E7787,
-        TokenKind::CausedBy => 0xC2362F,
-        TokenKind::Module => 0x1D4FB0,
-        TokenKind::Number => 0x9A5B00,
-        TokenKind::String => 0x1F7A4D,
-        TokenKind::Identifier => 0x7A3EB1,
-        TokenKind::Key => 0xB4235A,
+        TokenKind::StackTrace => pal::SYN_STACK,
+        TokenKind::CausedBy => pal::SYN_CAUSED,
+        TokenKind::Module => pal::SYN_MODULE,
+        TokenKind::Number => pal::SYN_NUMBER,
+        TokenKind::String => pal::SYN_STRING,
+        TokenKind::Identifier => pal::SYN_IDENT,
+        TokenKind::Key => pal::SYN_KEY,
     }
 }
 

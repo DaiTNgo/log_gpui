@@ -28,7 +28,7 @@ pub fn target_strip(w: Ws, id: &'static str) -> impl IntoElement {
             .px(px(12.0))
             .bg(rgb(pal::ACCENT_SOFT))
             .border_b(px(1.0))
-            .border_color(rgb(0x9DB8F0))
+            .border_color(rgb(pal::ACCENT_RING))
             .test_id(id)
             .child(icon(ic::PLUS, 12.0).text_color(rgb(pal::ACCENT)))
             .child(ui("Adding to").text_size(px(12.0)).text_color(rgb(pal::FG2)))
@@ -175,7 +175,7 @@ fn card(w: Ws, b: Bookmark, k: usize) -> View {
                 .on_change(move |s: &str| w.set_note(id, s.to_string()))
                 .test_id(&format!("bm-{k}-note")),
         )
-        .child(mono(file).text_size(px(11.5)).text_color(rgb(0x7A3EB1)))
+        .child(mono(file).text_size(px(11.5)).text_color(rgb(pal::SYN_IDENT)))
         .child(mono(range).text_size(px(11.5)).text_color(rgb(pal::MUTED)).test_id(&format!("bm-{k}-range")))
         .child(mono(time).text_size(px(11.5)).text_color(rgb(pal::FAINT)).test_id(&format!("bm-{k}-time")))
         .child(
@@ -185,7 +185,7 @@ fn card(w: Ws, b: Bookmark, k: usize) -> View {
                 .justify_center()
                 .rounded(px(5.0))
                 .border_1()
-                .border_color(rgb(if is_target { pal::ACCENT } else { 0xC9D8F5 }))
+                .border_color(rgb(if is_target { pal::ACCENT } else { pal::ACCENT_WASH_EDGE }))
                 .bg(rgb(if is_target { pal::ACCENT } else { pal::BG }))
                 .cursor_pointer()
                 .label("Make this the bookmark that + and B add to")

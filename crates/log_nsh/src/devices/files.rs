@@ -327,7 +327,7 @@ fn files_panel(w: Ws, name: String) -> View {
             .p(px(8.0))
             .gap(px(6.0))
             .rounded(px(6.0))
-            .bg(rgb(0xFBEAEA))
+            .bg(rgb(pal::ERROR_SOFT))
             .test_id("dev-delete-ask")
             .child(ui(format!("Delete {} from {n}? It cannot be undone.", what.join(", "))).text_size(px(12.0)).text_color(rgb(pal::ERROR)).whitespace_normal())
             .child(
@@ -357,8 +357,8 @@ fn files_panel(w: Ws, name: String) -> View {
                 .pl(px(32.0))
                 .pr(px(34.0))
                 .child(cap("Name").flex_1())
-                .child(cap("Size").w(px(56.0)))
-                .child(cap("Modified").w(px(64.0))),
+                .child(cap("Size").w(px(56.0)).flex_none().text_right())
+                .child(cap("Modified").w(px(56.0)).flex_none().text_right()),
         );
         match &rt.entries {
             None => v = v.child(text("Listing…").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::FAINT)).px(px(12.0)).py(px(6.0))),
@@ -393,7 +393,7 @@ fn files_panel(w: Ws, name: String) -> View {
                 .rounded(px(8.0))
                 .border_2()
                 .border_color(rgb(pal::ACCENT))
-                .bg(rgba(0xDCE5F6E6))
+                .bg(rgba((pal::ACCENT_SOFT << 8) | 0xE6))
                 .items_center()
                 .justify_center()
                 .test_id("dev-drop")
@@ -432,7 +432,7 @@ fn files_panel(w: Ws, name: String) -> View {
             .px(px(10.0))
             .py(px(7.0))
             .rounded(px(6.0))
-            .bg(rgb(0xE6F4EC))
+            .bg(rgb(pal::OK_SOFT))
             .test_id("dev-done")
             .child(dot(super::dock::col::ON, 7.0).mt(px(4.0)))
             .child(text(rt.done).flex_1().font_family(SANS).text_size(px(12.0)).text_color(rgb(super::dock::col::ON_TEXT)))
@@ -441,7 +441,7 @@ fn files_panel(w: Ws, name: String) -> View {
                     .px(px(8.0))
                     .rounded(px(4.0))
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgb(0xD3ECDD)))
+                    .hover(|s| s.bg(rgb(pal::OK_SOFT_HOVER)))
                     .test_id("dev-done-open")
                     .on_press(move || w.activate(Some(sp.clone())))
                     .child(ui("Open Log Space").text_size(px(12.0)).font_weight(FontWeight(600)).text_color(rgb(super::dock::col::ON_TEXT))),
@@ -514,10 +514,10 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
     let on = !e.is_dir && picks.contains(&full);
     let dimmed = glob && !e.is_dir && !on;
     let archive = [".gz", ".zst", ".xz", ".bz2", ".zip", ".tar"].iter().any(|x| e.name.ends_with(x));
-    let rotated = !archive && e.name.rsplit('.').next().is_some_and(|x| x.chars().all(|c| c.is_ascii_digit()));
-    let tag = if archive { "archive" } else if rotated { "rotated" } else { "" };
     let size = if e.is_dir { String::new() } else { fmt_size(e.size) };
-    let modified = e.modified.map(|s| crate::file::fmt_clock((s % 86_400) * 1000)[..5].to_string()).unwrap_or_default();
+    let at = e.modified.and_then(|s| chrono::DateTime::from_timestamp(s as i64, 0)).map(|t| t.with_timezone(&chrono::Local));
+    let modified = at.map(|t| modified_label(t, chrono::Local::now())).unwrap_or_default();
+    let modified_full = at.map(|t| t.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
     let menu_open = rt.menu.as_deref() == Some(full.as_str());
     let (n1, n2) = (name.to_string(), name.to_string());
     let (f1, f2) = (full.clone(), full.clone());
@@ -529,7 +529,7 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
         .gap(px(6.0))
         .pl(px(10.0))
         .pr(px(6.0))
-        .bg(rgb(if on { 0xF3F6FC } else { pal::DOCK }))
+        .bg(rgb(if on { pal::ACCENT_WASH } else { pal::DOCK }))
         .opacity(if dimmed { 0.45 } else { 1.0 })
         .cursor_pointer()
         .hover(|s| s.bg(rgb(pal::HOVER)))
@@ -555,7 +555,7 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
                 .h(px(14.0))
                 .rounded(px(3.0))
                 .border_1()
-                .border_color(rgb(if on { pal::ACCENT } else { 0xB4BECC }))
+                .border_color(rgb(if on { pal::ACCENT } else { pal::CONTROL_EDGE }))
                 .bg(rgb(if on { pal::ACCENT } else { pal::BG }))
                 .opacity(if e.is_dir { 0.0 } else { 1.0 })
                 .items_center()
@@ -570,11 +570,11 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
                 .flex_row()
                 .items_center()
                 .gap(px(6.0))
-                .child(mono(if e.is_dir { format!("{}/", e.name) } else { e.name.clone() }).truncate().text_color(rgb(pal::FG)))
-                .child(if tag.is_empty() { view() } else { view().px(px(5.0)).rounded(px(3.0)).bg(rgb(pal::CHROME)).child(ui(tag).text_size(px(10.5)).text_color(rgb(pal::HINT))) }),
+                // A long name is cut with …, never into the Size column.
+                .child(mono(if e.is_dir { format!("{}/", e.name) } else { e.name.clone() }).flex_shrink(1.0).min_w(px(0.0)).truncate().text_color(rgb(pal::FG))),
         )
-        .child(mono(size).w(px(56.0)).text_size(px(11.0)).text_color(rgb(pal::FAINT)))
-        .child(ui(modified).w(px(40.0)).text_size(px(11.0)).text_color(rgb(pal::FAINT)))
+        .child(mono(size).w(px(56.0)).flex_none().text_right().text_size(px(11.0)).text_color(rgb(pal::FAINT)))
+        .child(ui(modified).w(px(56.0)).flex_none().text_right().text_size(px(11.0)).text_color(rgb(pal::FAINT)).tooltip(crate::start::tip(modified_full)))
         .child(
             view()
                 .w(px(22.0))
@@ -596,6 +596,22 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
 }
 
 /// The ⋯ menu of a file or folder.
+/// When a file was changed, in the Mac's own time: the hour today, the
+/// day this year ("Dec 11"), else the month and year ("Mar 2025").
+fn modified_label<Tz: chrono::TimeZone>(at: chrono::DateTime<Tz>, now: chrono::DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    use chrono::Datelike;
+    if at.date_naive() == now.date_naive() {
+        at.format("%H:%M").to_string()
+    } else if at.year() == now.year() {
+        at.format("%b %-d").to_string()
+    } else {
+        at.format("%b %Y").to_string()
+    }
+}
+
 fn row_menu(w: Ws, name: &str, full: &str, is_dir: bool, archive: bool) -> View {
     let devs = w.dev;
     let item = |label: &str, key: &str, danger: bool, enabled: bool, id: &str, go: Box<dyn Fn()>| {
@@ -763,4 +779,19 @@ fn transfers_panel(w: Ws, name: String) -> View {
         }
         v
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::modified_label;
+    use chrono::{FixedOffset, TimeZone};
+
+    #[test]
+    fn modified_reads_as_the_hour_the_day_or_the_month() {
+        let tz = FixedOffset::east_opt(7 * 3600).unwrap();
+        let now = tz.with_ymd_and_hms(2026, 12, 12, 9, 30, 0).unwrap();
+        assert_eq!(modified_label(tz.with_ymd_and_hms(2026, 12, 12, 0, 5, 0).unwrap(), now), "00:05");
+        assert_eq!(modified_label(tz.with_ymd_and_hms(2026, 12, 11, 23, 48, 0).unwrap(), now), "Dec 11");
+        assert_eq!(modified_label(tz.with_ymd_and_hms(2025, 3, 4, 8, 0, 0).unwrap(), now), "Mar 2025");
+    }
 }

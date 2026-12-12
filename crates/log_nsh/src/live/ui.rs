@@ -41,7 +41,7 @@ pub fn top_buttons(w: Ws) -> View {
 
 /// A Break: a line across the view with its text and buttons.
 fn strip(text_: String, glyph: &'static str, amber: bool, id: &str, acts: Vec<View>) -> View {
-    let (bg, bc, fg, ic) = if amber { (0xFFFAF2, 0xE8C9A0, 0x8A5A00, 0xB57414) } else { (0xF3F6FC, 0xC9D6EE, 0x3A4A6B, 0x5B76B0) };
+    let (bg, bc, fg, ic) = if amber { (pal::WARN_SOFT, pal::WARN_EDGE, pal::WARN_TEXT, pal::WARN_DOT) } else { (pal::ACCENT_WASH, pal::ACCENT_WASH_EDGE, pal::FG2, pal::ACCENT) };
     let mut v = view()
         .flex_none()
         .flex_row()
@@ -217,7 +217,7 @@ pub fn follow_chip(w: Ws) -> View {
         }
         let unseen = w.live.unseen.get();
         let chip = if w.live.at_end.get() {
-            view().flex_row().items_center().gap(px(6.0)).px(px(6.0)).py(px(1.0)).rounded(px(4.0)).bg(rgb(0xE6F4EC)).test_id("live-following").child(ui("Following").text_size(px(12.0)).text_color(rgb(0x1F7A4D)))
+            view().flex_row().items_center().gap(px(6.0)).px(px(6.0)).py(px(1.0)).rounded(px(4.0)).bg(rgb(pal::OK_SOFT)).test_id("live-following").child(ui("Following").text_size(px(12.0)).text_color(rgb(pal::OK_TEXT)))
         } else {
             view()
                 .flex_row()
@@ -252,7 +252,7 @@ pub fn state_text(info: &Info) -> (String, u32) {
         return (s, pal::GHOST);
     }
     let device = info.files.first().map(|f| f.device.clone()).unwrap_or_default();
-    if live < total { (format!("Live · {device} · {live}/{total}"), 0x1F9D5C) } else { (format!("Live · {device}"), 0x1F9D5C) }
+    if live < total { (format!("Live · {device} · {live}/{total}"), pal::OK_DOT) } else { (format!("Live · {device}"), pal::OK_DOT) }
 }
 
 /// The ⋯ menu of a Live Log Space (or one of its files), in the sidebar's

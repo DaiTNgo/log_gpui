@@ -193,7 +193,7 @@ fn body(w: Ws, name: &str, d: Device) -> View {
                 .child(view().child(ui("Device asks more questions after sign-in").text_color(rgb(pal::FG))).child(ui("Such as a one-time code. Answers are never stored.").text_size(px(11.5)).text_color(rgb(pal::HINT)))),
         );
         if d.asks {
-            v = v.child(text("This device will never reconnect by itself. After a lost connection it waits for you to press Retry.").font_family(SANS).text_size(px(12.0)).text_color(rgb(0xA35C00)).pt(px(6.0)));
+            v = v.child(text("This device will never reconnect by itself. After a lost connection it waits for you to press Retry.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::WARN_TEXT)).pt(px(6.0)));
         }
 
         // Route: a Jump Server.
@@ -216,7 +216,7 @@ fn body(w: Ws, name: &str, d: Device) -> View {
         v = v
             .child(section("Log command", "Runs after signing in; its output is the log."))
             .child(field(w, &n, "Command", "set-log-command", true, |d| d.log_command.clone(), |d, s| d.log_command = s.to_string()))
-            .child(text("Telnet sends the password and every line unencrypted. Use it only on a network you trust.").font_family(SANS).text_size(px(12.0)).text_color(rgb(0xA35C00)).pt(px(6.0)));
+            .child(text("Telnet sends the password and every line unencrypted. Use it only on a network you trust.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::WARN_TEXT)).pt(px(6.0)));
     }
 
     // Default Logs.

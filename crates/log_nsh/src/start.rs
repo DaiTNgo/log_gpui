@@ -16,8 +16,8 @@ fn kbd(k: &'static str, on_accent: bool) -> View {
         .px(px(4.0))
         .rounded(px(3.0))
         .border_1()
-        .border_color(rgb(if on_accent { 0x4A7FE6 } else { pal::LINE }))
-        .bg(rgb(if on_accent { 0x2F6BE0 } else { pal::BG }))
+        .border_color(rgb(if on_accent { pal::ACCENT_LIFT_EDGE } else { pal::LINE }))
+        .bg(rgb(if on_accent { pal::ACCENT_LIFT } else { pal::BG }))
         .child(mono(k).text_size(px(10.5)).text_color(rgb(if on_accent { pal::BG } else { pal::FAINT })))
 }
 
@@ -81,8 +81,8 @@ pub fn start_page(w: Ws) -> View {
         .py(px(26.0))
         .rounded(px(10.0))
         .border_1()
-        .border_color(rgb(0xC9D2DF))
-        .bg(rgb(0xF7F9FC))
+        .border_color(rgb(pal::ACCENT_BORDER))
+        .bg(rgb(pal::DOCK))
         .test_id("drop-zone")
         .child(icon(DROP_ICON, 28.0).text_color(rgb(pal::ACCENT)))
         .child(ui("Drop log files or a folder anywhere in this window").text_size(px(13.0)).text_color(rgb(pal::FG)))

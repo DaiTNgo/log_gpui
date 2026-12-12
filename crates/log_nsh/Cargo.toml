@@ -39,6 +39,8 @@ toml_edit = "0.22"
 async-channel = "=2.5.0"
 # The clock of the Terminal ("ran on prod-2 · 10:07:10") and of Live's Breaks.
 chrono = "0.4"
+# ANSI escapes in what a command prints (the version nsh-base's Terminal uses).
+vte = { version = "0.15", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nsh-platform-linux = { version = "=0.8.1", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "updater", "svg", "net", "sound"] }

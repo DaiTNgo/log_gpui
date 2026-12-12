@@ -55,6 +55,7 @@ pub mod prefs;
 pub mod space;
 
 mod actions;
+mod ansi;
 mod archives;
 mod filter_hl;
 mod bookmarks;
@@ -126,6 +127,8 @@ fn native(registry: &mut Registry) {
 #[component]
 pub fn App() -> impl IntoElement {
     let w = Ws::new();
+    // Every Shell's emulator: nsh's own, in the palette's colors (the page is light in any appearance).
+    provide_context(nsh_base::TerminalEmulatorFactory::new(|size, scrollback| Box::new(ansi::Lit::new(size, scrollback))));
     settings::apply_at_start(w);
     let look = computed(move || w.set.prefs.with(|p| (p.row_h().to_bits(), p.switch("syntaxColor"), p.switch("valueColors"))));
 

@@ -106,7 +106,7 @@ impl Compiled {
     }
 
     pub(crate) fn color(&self, i: usize) -> u32 {
-        self.colors.get(i).or(self.colors.first()).copied().unwrap_or(0xFFE27A)
+        self.colors.get(i).or(self.colors.first()).copied().unwrap_or(crate::focus_pane::FIND_BG)
     }
 }
 
@@ -324,11 +324,7 @@ pub fn position(w: Ws) -> Option<String> {
 
 /// `color` at `alpha` over the white of the view.
 fn tint(color: u32, alpha: f32) -> u32 {
-    let mix = |shift: u32| {
-        let c = ((color >> shift) & 0xFF) as f32;
-        ((c * alpha + 255.0 * (1.0 - alpha)).round() as u32) << shift
-    };
-    mix(16) | mix(8) | mix(0)
+    crate::kit::pal::tint(color, alpha)
 }
 
 /// The color behind a Match: stronger on the selected row.

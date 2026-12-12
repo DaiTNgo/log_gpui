@@ -868,8 +868,8 @@ pub fn drop_hint(w: Ws) -> impl IntoElement {
                     .justify_center()
                     .rounded(px(6.0))
                     .border(px(2.0))
-                    .border_color(move || rgb(if over() { pal::ACCENT } else { 0x9DB8F0 }))
-                    .bg(move || if over() { rgba(0x1D5BD629) } else { rgba(0x1D5BD60F) })
+                    .border_color(move || rgb(if over() { pal::ACCENT } else { pal::ACCENT_RING }))
+                    .bg(move || if over() { rgba(pal::accent_a(0x29)) } else { rgba(pal::accent_a(0x0F)) })
                     .test_id(&format!("panel-drop-{}", p.key()))
                     .child(ui(label).text_color(rgb(pal::ACCENT)).font_weight(FontWeight(600))),
             );

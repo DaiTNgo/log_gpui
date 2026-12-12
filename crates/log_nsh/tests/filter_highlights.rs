@@ -101,16 +101,17 @@ fn wait_for_bg(app: &mut Headless, row: usize, want: u32) {
     panic!("row {row}: background {:08X?}, not {want:08X}", background(app, row));
 }
 
+// A painted row shows its rule's color at `filter_hl::ROW_ALPHA` (45%) over white.
 const WHITE: u32 = 0xFFFFFFFF;
-const ORANGE: u32 = 0xFFC98AFF;
-const BLUE: u32 = 0xB9D5F5FF;
-const PURPLE: u32 = 0xE2CCF5FF;
+const ORANGE: u32 = 0xFFE7CAFF;
+const BLUE: u32 = 0xE0ECFBFF;
+const PURPLE: u32 = 0xF2E8FBFF;
 
 /// A JSON log with LEVEL, and a field (region) the first log has not.
 const JSON: &str = r#"{"time":"2026-12-08T10:00:01.000Z","level":"INFO","msg":"order placed","region":"eu"}
 {"time":"2026-12-08T10:00:02.000Z","level":"ERROR","msg":"order failed","region":"us"}
 "#;
-const GREEN: u32 = 0xBDE5C8FF;
+const GREEN: u32 = 0xE1F3E6FF;
 
 fn settle(app: &mut Headless, ms: u64) {
     app.wait(Duration::from_millis(ms)).unwrap();
@@ -264,8 +265,8 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     app.press("id:hl-add").unwrap();
     wait_for_text(&mut app, "1 on");
     assert!(has(&app, "LEVEL = ERROR"), "{:?}", texts(&app));
-    wait_for_bg(&mut app, 3, 0xFFC98AFF);
-    wait_for_bg(&mut app, 4, 0xFFC98AFF);
+    wait_for_bg(&mut app, 3, 0xFFE7CAFF);
+    wait_for_bg(&mut app, 4, 0xFFE7CAFF);
     assert_eq!(background(&app, 0), Some(WHITE));
 
     // Words to find, in the fourth color: "cache miss" paints row 3.
@@ -274,7 +275,7 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     type_in(&mut app, "id:hl-new-input", "cache miss");
     app.press("id:hl-add").unwrap();
     wait_for_text(&mut app, "2 on");
-    wait_for_bg(&mut app, 2, 0xB9D5F5FF);
+    wait_for_bg(&mut app, 2, 0xE0ECFBFF);
 
     // A rule switched off paints nothing; removed, it leaves the list.
     app.press("id:hl-rule-1").unwrap();

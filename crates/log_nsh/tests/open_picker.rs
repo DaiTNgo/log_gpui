@@ -105,7 +105,7 @@ fn the_pickers_choices() {
     assert!(has(&app, "Open") && has(&app, "a.log") && has(&app, "a new Static Log Space"), "{:?}", texts(&app));
     press(&mut app, "pk-lhow");
     press(&mut app, "pk-lhow-follow");
-    assert!(has(&app, "Follow") && has(&app, "a new Live Log Space") && has(&app, "archive — Static only"), "{:?}", texts(&app));
+    assert!(has(&app, "Follow") && has(&app, "a new Live Log Space") && !has(&app, "archive — Static only"), "{:?}", texts(&app));
     assert!(!shows(&app, "id:pk-zip-bundle.zip"), "an archive cannot be followed, nor opened to pick");
 
     // ---- ⌘. shows Options, with the same choices laid out; again hides them.

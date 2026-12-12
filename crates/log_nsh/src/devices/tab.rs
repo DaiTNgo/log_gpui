@@ -24,7 +24,6 @@ enum Mode {
     Unsupported,
     Settings,
     Off,
-    Connecting,
     Shell,
 }
 
@@ -40,10 +39,11 @@ pub fn center(w: Ws, name: String) -> View {
         if !d.supported() {
             return Mode::Unsupported;
         }
+        // Connecting prints its steps and questions in the Shell, as `ssh` does in a terminal;
+        // after a failure the Shell stays, with why and "Press Enter to try again".
         match rt.conn {
-            Conn::Off => Mode::Off,
-            Conn::Connecting => Mode::Connecting,
-            Conn::On | Conn::Lost => Mode::Shell,
+            Conn::Off if !rt.log => Mode::Off,
+            _ => Mode::Shell,
         }
     });
     // ⌘⌥1 Files, ⌘⌥2 Transfers, ⌘⌥B hides or shows the dock, while this tab shows.
@@ -75,7 +75,6 @@ pub fn center(w: Ws, name: String) -> View {
         Mode::Settings => super::settings::form(w, n.clone()),
         Mode::Unsupported => unsupported(w, n.clone()),
         Mode::Off => off(w, n.clone()),
-        Mode::Connecting => connecting(w, n.clone()),
         Mode::Shell => shell(w, n.clone()),
     }))
 }
@@ -96,7 +95,7 @@ pub(crate) fn button(label: impl Into<SharedString>, id: &str, primary: bool, go
         .border_color(rgb(if primary { pal::ACCENT } else { pal::LINE }))
         .bg(rgb(if primary { pal::ACCENT } else { pal::BG }))
         .cursor_pointer()
-        .hover(move |s| s.bg(rgb(if primary { 0x174BB0 } else { pal::HOVER })))
+        .hover(move |s| s.bg(rgb(if primary { pal::ACCENT_HOVER } else { pal::HOVER })))
         .test_id(id)
         .on_press(go)
         .child(ui(label.into()).text_color(rgb(if primary { pal::BG } else { pal::FG2 })).font_weight(FontWeight(500)))
@@ -120,20 +119,9 @@ fn off(w: Ws, name: String) -> View {
     centered(c.child(view().flex_row().child(button("Connect", "dev-connect", true, move || super::connect(w, &n)))))
 }
 
-fn connecting(w: Ws, name: String) -> View {
-    let n = name.clone();
-    centered(
-        card()
-            .test_id("dev-connecting")
-            .child(ui(format!("Connecting to {name}…")).font_weight(FontWeight(600)).text_color(rgb(pal::FG)))
-            .child(sign_in(w, name))
-            .child(view().flex_row().child(button("Cancel", "dev-cancel", false, move || super::disconnect(w, &n)))),
-    )
-}
-
 /// The steps of connecting to `name`, then its Sign-in Prompt or a host key
-/// to trust, when it asks: in the Device's tab, and where a Terminal
-/// Command waits for the Device to run on.
+/// to trust, when it asks: where a Terminal Command waits for the Device to
+/// run on. (The Device's own tab asks in its Shell: `super::term_input`.)
 pub(crate) fn sign_in(w: Ws, name: String) -> View {
     let devs = w.dev;
     let n = name.clone();
@@ -255,9 +243,9 @@ fn shell(w: Ws, name: String) -> View {
                 .px(px(12.0))
                 .py(px(7.0))
                 .rounded(px(6.0))
-                .bg(rgb(0xFDF3E3))
+                .bg(rgb(pal::WARN_SOFT))
                 .border_1()
-                .border_color(rgb(0xF0D3A6))
+                .border_color(rgb(pal::WARN_EDGE))
                 .test_id("dev-lost")
                 .child(ui(what).flex_1().truncate().text_size(px(12.0)).text_color(rgb(col::LOST_TEXT)))
                 .child(button("Retry now", "dev-retry", false, move || super::connect(w, &n2)))
@@ -266,10 +254,17 @@ fn shell(w: Ws, name: String) -> View {
     let tref = component_ref::<Terminal>();
     super::attach_term(&name, tref);
     let (n1, n2) = (name.clone(), name.clone());
-    let term = Terminal::element(TerminalProps { font_family: Some(SharedString::from(MONO)).into(), font_size: Points(12.5).into(), ..Default::default() })
+    // The cursor in the palette's text color: the theme's would follow a dark appearance onto this light page.
+    let cursor = nsh_core::element::Style::from(nsh_core::element::StyleRefinement::default().bg(rgba((pal::FG << 8) | 0x99)));
+    let term = Terminal::element(TerminalProps {
+        font_family: Some(SharedString::from(MONO)).into(),
+        font_size: Points(12.5).into(),
+        cursor_style: cursor.into(),
+        ..Default::default()
+    })
         .component_ref(&tref)
         .on_event(move |e: &TerminalEvent| match e {
-            TerminalEvent::Data(s) => super::shell_input(&n1, ShellIn::Data(s.as_bytes().to_vec())),
+            TerminalEvent::Data(s) => super::term_input(w, &n1, s),
             TerminalEvent::Resize(c, r) => super::shell_input(&n1, ShellIn::Resize(*c, *r)),
             _ => {}
         });

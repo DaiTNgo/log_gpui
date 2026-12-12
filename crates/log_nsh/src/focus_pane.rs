@@ -48,8 +48,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 /// The yellow of a Find hit, and of the hit Find is on.
-pub const FIND_BG: u32 = 0xFFE27A;
-pub const FIND_CURRENT_BG: u32 = 0xFFC233;
+pub const FIND_BG: u32 = pal::FIND;
+pub const FIND_CURRENT_BG: u32 = pal::FIND_CURRENT;
 /// The most lines of a stack trace that follow their parent line.
 const MAX_TRACE: usize = 500;
 
@@ -925,9 +925,9 @@ fn gutter(w: Ws, at: usize, n: usize, marker: Option<u32>, current: bool, kept: 
         .pl(px(6.0))
         .pr(px(8.0))
         .relative()
-        .bg(move || rgb(if picked() { pal::ACCENT_SOFT } else if current { pal::SELECTED } else { pal::BG }))
-        .border_r(px(1.0))
-        .border_color(rgb(0xEEF0F3))
+        .bg(move || if picked() { rgb(pal::ACCENT_SOFT) } else { rgba(0) })
+        .border_r(px(if current { 2.0 } else { 1.0 }))
+        .border_color(rgb(if current { pal::ACCENT } else { pal::LINE_FAINT }))
         .cursor_pointer()
         .label("Click, drag or Shift-click to select lines")
         .test_id(&format!("fp-gutter-{}", n + 1))
@@ -948,7 +948,7 @@ fn gutter(w: Ws, at: usize, n: usize, marker: Option<u32>, current: bool, kept: 
                 fp.hover.set(None);
             }
         })
-        .child(when(move || kept, || view().absolute().left(px(0.0)).top(px(0.0)).bottom(px(0.0)).w(px(3.0)).bg(rgb(0x6F95E6))))
+        .child(when(move || kept, || view().absolute().left(px(0.0)).top(px(0.0)).bottom(px(0.0)).w(px(3.0)).bg(rgb(pal::KEPT))))
         .child(view().w(px(8.0)).items_center().child(tri))
         .child(when(move || fp.hover.get() == Some(n) && (!kept || w.target().is_some()), move || {
             view()
@@ -967,7 +967,7 @@ fn gutter(w: Ws, at: usize, n: usize, marker: Option<u32>, current: bool, kept: 
                 .on_press(move || bookmark_here(w, n))
                 .child(icon(ic::PLUS, 11.0).text_color(rgb(pal::BG)))
         }))
-        .child(mono(format!("{ln}")).flex_1().text_right().text_size(px(11.0)).text_color(move || rgb(if current || picked() { pal::ACCENT } else { pal::GHOST })))
+        .child(mono(format!("{ln}")).flex_1().text_right().text_size(px(11.0)).text_color(move || rgb(if current || picked() { pal::ACCENT } else { pal::FAINT })))
 }
 
 /// A line of the tab: the Main View's columns, in its order (Detected Fields
@@ -995,16 +995,16 @@ fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, cont: bool, raw: &str, layout:
         .flex_row()
         .items_center()
         .bg(rgb(if current { pal::SELECTED } else { pal::BG }))
-        .hover(|s| s.bg(rgb(pal::ROW_HOVER)))
+        .hover(move |s| s.bg(rgb(pal::hovered(if current { pal::SELECTED } else { pal::BG }))))
         .child(gutter(w, at, n, if cont { None } else { r.marker }, current, kept, row_h));
     let vc = w.set.prefs.with_untracked(|p| p.switch("valueColors"));
     // The Main View's columns, in its order (ADR-0022).
     for c in layout {
         v = v.child(match c {
             ViewCol::Time => under(cell(wd.time).border_r(px(1.0)).border_color(rgb(pal::LINE)), &r.time, at_or(r.at.time, false), pal::MUTED, "time"),
-            ViewCol::Source => under(cell(wd.source), &r.source, CellAt::Outside, if vc { crate::grid::value_color(&r.source) } else { 0x7A3EB1 }, "source"),
+            ViewCol::Source => under(cell(wd.source), &r.source, CellAt::Outside, if vc { crate::grid::value_color(&r.source) } else { pal::SOURCE }, "source"),
             ViewCol::Level => under(cell(wd.level), &r.level, at_or(r.at.level, false), r.level_color, "level"),
-            ViewCol::Module => under(cell(wd.module), &r.tag, at_or(r.at.tag, false), if vc { crate::grid::value_color(&r.tag) } else { 0x1D4FB0 }, "module"),
+            ViewCol::Module => under(cell(wd.module), &r.tag, at_or(r.at.tag, false), if vc { crate::grid::value_color(&r.tag) } else { pal::SYN_MODULE }, "module"),
             ViewCol::Field(key) | ViewCol::Detected(key) => {
                 let i = r.fields.iter().position(|(k, _)| k == key);
                 let val = i.map_or("", |i| r.fields[i].1.as_str());
@@ -1157,7 +1157,10 @@ pub(crate) fn focus_tab(w: Ws) -> View {
                 })
                 .test_id(&format!("fp-row-{}", n + 1));
             match paint {
-                Some(c) if w.selected.get() != Some(n) => v.bg(rgb(c)),
+                Some(c) if w.selected.get() != Some(n) => {
+                    let c = crate::filter_hl::row_ground(c);
+                    v.bg(rgb(c)).hover(move |s| s.bg(rgb(pal::hovered(c))))
+                }
                 _ => v,
             }
         }))

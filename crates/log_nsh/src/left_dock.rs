@@ -154,7 +154,7 @@ fn hovered(w: Ws, row: View, key: (u64, Option<usize>)) -> View {
 const THIS_MAC: &str = "This Mac";
 
 /// The dot of a Live Log Space that is connected.
-const LIVE_DOT: u32 = 0x1F9D5C;
+const LIVE_DOT: u32 = pal::OK_DOT;
 
 fn spaces_tree(w: Ws) -> View {
     let Ws { spaces, file, status, sb, .. } = w;
@@ -290,7 +290,7 @@ fn spaces_tree(w: Ws) -> View {
                             .label("Most lines of this file do not match the Log Space's Log Format")
                             .tooltip(tip("Most lines of this file do not match the Log Space's Log Format".to_string()))
                             .test_id(&format!("mismatch-{id}-{i}"))
-                            .child(ui("⚠").text_size(px(11.0)).text_color(rgb(pal::WARN))),
+                            .child(ui("⚠").text_size(px(11.0)).text_color(rgb(pal::WARN_TEXT))),
                     )
                 } else {
                     file_row

@@ -152,7 +152,7 @@ fn nav(w: Ws) -> View {
     let mut list = view()
         .w(px(216.0))
         .flex_none()
-        .bg(rgb(0xFAFBFC))
+        .bg(rgb(pal::SUNK))
         .border_r(px(1.0))
         .border_color(rgb(pal::LINE_SOFT))
         .px(px(8.0))
@@ -193,7 +193,7 @@ fn nav(w: Ws) -> View {
                 .px(px(10.0))
                 .rounded(px(5.0))
                 .cursor_pointer()
-                .bg(move || if s.q.with(|q| q.trim().is_empty()) && s.page.get() == p { rgb(0xE1EAFB) } else { rgba(0) })
+                .bg(move || if s.q.with(|q| q.trim().is_empty()) && s.page.get() == p { rgb(pal::ACCENT_ROW) } else { rgba(0) })
                 .hover(|st| st.bg(rgb(pal::HOVER)))
                 .test_id(&format!("set-page-{}", p.id()))
                 .on_press(move || {
@@ -202,7 +202,7 @@ fn nav(w: Ws) -> View {
                 })
                 .child(dynamic(move || {
                     let on = s.q.with(|q| q.trim().is_empty()) && s.page.get() == p;
-                    ui(p.label()).text_color(rgb(if on { 0x1D4FB0 } else { pal::FG2 })).font_weight(FontWeight(if on { 500 } else { 400 }))
+                    ui(p.label()).text_color(rgb(if on { pal::ACCENT_TEXT } else { pal::FG2 })).font_weight(FontWeight(if on { 500 } else { 400 }))
                 }))
                 .child(spacer())
                 .child(dot(pal::ACCENT, 6.0).opacity(move || if s.prefs.with(|v| v.page_changed(p)) { 1.0_f32 } else { 0.0 })),
@@ -267,10 +267,10 @@ fn row(w: Ws, d: &'static Def, place: &'static str) -> View {
         )
         .child(ui(d.help).whitespace_normal().text_size(px(11.5)).text_color(rgb(pal::HINT)).mt(px(3.0)).pl(px(13.0)));
     if !d.live {
-        info = info.child(ui("Kept now; this build does not use it yet.").text_size(px(11.0)).text_color(rgb(0xA35C00)).mt(px(2.0)).pl(px(13.0)));
+        info = info.child(ui("Kept now; this build does not use it yet.").text_size(px(11.0)).text_color(rgb(pal::WARN_TEXT)).mt(px(2.0)).pl(px(13.0)));
     }
     info = info.child(dynamic(move || match s.bad.with(|v| v.iter().find(|(k, _)| k == key).map(|(_, t)| t.clone())) {
-        Some(t) => view().mt(px(2.0)).pl(px(13.0)).child(ui(format!("“{t}” is not a whole number — kept the value before.")).text_size(px(11.5)).text_color(rgb(0xB42318)).test_id(&format!("set-{key}-error"))),
+        Some(t) => view().mt(px(2.0)).pl(px(13.0)).child(ui(format!("“{t}” is not a whole number — kept the value before.")).text_size(px(11.5)).text_color(rgb(pal::ERROR)).test_id(&format!("set-{key}-error"))),
         None => view(),
     }));
     let control: View = match d.kind {
@@ -300,7 +300,7 @@ fn row(w: Ws, d: &'static Def, place: &'static str) -> View {
                         .px(px(8.0))
                         .rounded(px(5.0))
                         .border_1()
-                        .border_color(move || rgb(if s.bad.with(|v| v.iter().any(|(k, _)| k == key)) { 0xE7B4AF } else { pal::LINE }))
+                        .border_color(move || rgb(if s.bad.with(|v| v.iter().any(|(k, _)| k == key)) { pal::ERROR_EDGE } else { pal::LINE }))
                         .font_family(MONO)
                         .text_size(px(12.5))
                         .label(d.label)
@@ -553,7 +553,7 @@ fn keymap_page(w: Ws) -> View {
                         .px(px(8.0))
                         .py(px(6.0))
                         .border_b(px(1.0))
-                        .border_color(rgb(0xF1F3F6))
+                        .border_color(rgb(pal::LINE_FAINT))
                         .bg(rgb(if editing { pal::SELECTED } else { pal::BG }))
                         .hover(|st| st.bg(rgb(pal::ROW_HOVER)))
                         .cursor_pointer()
@@ -634,7 +634,7 @@ fn formats_page(w: Ws) -> View {
                 let users = crate::log_format_ui::users(&spaces, &f.id);
                 let files: usize = users.iter().map(|u| u.1).sum();
                 let (tag, tag_c, tag_bg) = match users.first() {
-                    Some((name, _)) => (format!("used by {name}"), 0x1F7A4D, 0xE6F4EC),
+                    Some((name, _)) => (format!("used by {name}"), pal::OK_TEXT, pal::OK_SOFT),
                     None if formats::is_built_in(&f.id) => ("built-in".to_string(), pal::MUTED, pal::CHROME),
                     None => ("yours".to_string(), pal::MUTED, pal::CHROME),
                 };

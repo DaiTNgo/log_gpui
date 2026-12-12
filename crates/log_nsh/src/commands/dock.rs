@@ -15,9 +15,9 @@ use nsh_core::element::desktop::{MenuItem, popup_menu};
 
 /// Over this many rows the head shows a filter instead of the count.
 const FILTER_AT: usize = 15;
-const GREEN: u32 = 0x1F7A4D;
-const AMBER: u32 = 0xA35C00;
-const PROMPT: u32 = 0x1D5BD6;
+const GREEN: u32 = pal::OK_TEXT;
+const AMBER: u32 = pal::WARN_TEXT;
+const PROMPT: u32 = pal::ACCENT;
 
 pub fn panel(w: Ws) -> View {
     view().flex_1().min_h(px(0.0)).test_id("commands-dock").child(head(w)).child(banner(w)).child(list(w)).child(footer(w))
@@ -89,8 +89,8 @@ fn banner(w: Ws) -> View {
             .py(px(8.0))
             .rounded(px(6.0))
             .border_1()
-            .border_color(rgb(0xC9D7F2))
-            .bg(rgb(0xF3F7FE))
+            .border_color(rgb(pal::ACCENT_WASH_EDGE))
+            .bg(rgb(pal::ACCENT_WASH))
             .test_id("cmds-banner")
             .child(ui(b.text.clone()).whitespace_normal().text_size(px(12.0)).line_height(px(17.0)));
         if !b.warn.is_empty() {
@@ -319,7 +319,7 @@ pub(crate) fn chip(name: String, on: bool, tip_text: String, id: &str, press: im
         .px(px(8.0))
         .rounded(px(11.0))
         .border_1()
-        .border_color(rgb(if on { 0x9DB8F0 } else { pal::LINE }))
+        .border_color(rgb(if on { pal::ACCENT_RING } else { pal::LINE }))
         .bg(rgb(if on { pal::ACCENT_SOFT } else { pal::BG }))
         .items_center()
         .justify_center()
@@ -445,7 +445,7 @@ fn add_set(w: Ws) -> View {
             .px(px(8.0))
             .rounded(px(6.0))
             .border_1()
-            .border_color(rgb(0xB9C7E4))
+            .border_color(rgb(pal::ACCENT_WASH_EDGE))
             .cursor_pointer()
             .hover(|s| s.bg(rgb(pal::HOVER)))
             .tooltip(tip("Put a Set of commands in this Project".to_string()))
@@ -467,8 +467,8 @@ fn add_set(w: Ws) -> View {
         .gap(px(8.0))
         .rounded(px(8.0))
         .border_1()
-        .border_color(rgb(0x9DB8F0))
-        .bg(rgb(0xF7FAFF))
+        .border_color(rgb(pal::ACCENT_RING))
+        .bg(rgb(pal::ACCENT_WASH))
         .test_id("cmds-add-panel")
         .child(
             view()
@@ -560,7 +560,7 @@ fn add_set(w: Ws) -> View {
                         .rounded(px(5.0))
                         .items_center()
                         .justify_center()
-                        .bg(move || rgb(if ok() { pal::ACCENT } else { 0xA9BCE3 }))
+                        .bg(move || rgb(if ok() { pal::ACCENT } else { pal::ACCENT_OFF }))
                         .cursor_pointer()
                         .test_id("cmds-add-create")
                         .on_press(move || create_set(w))

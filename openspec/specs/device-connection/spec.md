@@ -15,7 +15,7 @@ Dock Devices SHALL liệt kê mọi Device thành một danh sách phẳng xếp
 - **THEN** chỉ còn "pixel-7" và "tv-box"
 
 ### Requirement: Bấm Device mở Settings, double click kết nối
-Bấm một lần lên một Device trong dock Devices SHALL mở tab của Device ở Device Settings và SHALL NOT kết nối. Double click lên Device SHALL mở tab của Device ở Shell và, khi Device chưa kết nối hoặc đang mất kết nối, kết nối tới nó ngay, như `ssh` tới một server; Quick Connect SHALL làm như double click. Tooltip của dòng Device SHALL ghi hai thao tác này. Device chưa kết nối SHALL hiện "Not connected" kèm lỗi của lần thử gần nhất nếu có và nút Connect. Device đang kết nối SHALL hiện "Connecting…" với các bước (tới địa chỉ, đăng nhập, liệt kê thư mục) và nút Cancel; Device cần Sign-in Prompt SHALL hỏi ngay trong view đó. Device đã kết nối SHALL hiện Shell và Files ngay. Kết nối SHALL NOT tự theo dõi file nào (luật L28). Dòng Device trong dock SHALL NOT có nút ▶ Follow. Nút bánh răng ở status bar của tab Device SHALL chuyển qua lại giữa Device Settings và Shell cùng Files.
+Bấm một lần lên một Device trong dock Devices SHALL mở tab của Device ở Device Settings và SHALL NOT kết nối. Double click lên Device SHALL mở tab của Device ở Shell và, khi Device chưa kết nối hoặc đang mất kết nối, kết nối tới nó ngay, như `ssh` tới một server; Quick Connect SHALL làm như double click. Tooltip của dòng Device SHALL ghi hai thao tác này. Device chưa kết nối SHALL hiện "Not connected" kèm lỗi của lần thử gần nhất nếu có và nút Connect. Device đang kết nối SHALL hiện Shell ngay, như `ssh` trong một terminal: Shell in "Connecting to <tên>…" rồi từng bước (tới địa chỉ, đăng nhập); Sign-in Prompt (passphrase, mã xác minh) và câu hỏi tin host key lần đầu SHALL được in trong Shell và trả lời bằng cách gõ vào Shell rồi Enter (passphrase không hiện ra khi gõ, mã xác minh thì hiện; host key nhận yes/no); ⌃C trong Shell SHALL huỷ kết nối. Kết nối thất bại SHALL in lý do trong Shell kèm "Press Enter to try again", và Enter SHALL kết nối lại. Câu hỏi khi kết nối cho một Terminal Command chạy từ khu quản lý vẫn hỏi ở nơi lệnh chạy. Device đã kết nối SHALL hiện Shell và Files ngay. Kết nối SHALL NOT tự theo dõi file nào (luật L28). Dòng Device trong dock SHALL NOT có nút ▶ Follow. Nút bánh răng ở status bar của tab Device SHALL chuyển qua lại giữa Device Settings và Shell cùng Files.
 
 #### Scenario: Bấm một lần
 - **WHEN** "nas" chưa kết nối và người dùng bấm một lần lên "nas" trong dock
@@ -24,6 +24,14 @@ Bấm một lần lên một Device trong dock Devices SHALL mở tab của Devi
 #### Scenario: Double click Device đang nghỉ
 - **WHEN** "nas" chưa kết nối và người dùng double click "nas" trong dock
 - **THEN** tab "nas" mở ở Shell, hiện "Connecting…", rồi hiện Shell và các file ở `/var/log/` khi đã kết nối, và chưa có gì được theo dõi
+
+#### Scenario: Passphrase hỏi trong Shell
+- **WHEN** "phungthi" cần passphrase của key khi kết nối
+- **THEN** Shell của tab "phungthi" in "Passphrase of the key:", người dùng gõ passphrase (không hiện ra) rồi Enter, và Shell in "Connected." rồi dấu nhắc của server
+
+#### Scenario: Host key lần đầu hỏi trong Shell
+- **WHEN** "personal" kết nối lần đầu và host key chưa từng thấy
+- **THEN** Shell in fingerprint và "Trust it and connect? (yes/no):"; gõ "yes" rồi Enter thì tiếp tục kết nối, gõ "no" thì không kết nối và Shell in "Not trusted."
 
 #### Scenario: Double click Device đã kết nối
 - **WHEN** "prod-2" đã kết nối và người dùng double click nó

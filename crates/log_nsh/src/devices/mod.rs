@@ -110,6 +110,10 @@ pub struct Rt {
     pub answer: String,
     /// A host key never seen, waiting for Trust.
     pub host_key: Option<String>,
+    /// The tab shows its Shell from the start of a connection: the steps,
+    /// the questions and why it failed are printed there, as `ssh` does,
+    /// and answers are typed there.
+    pub log: bool,
     /// Why the last connection failed.
     pub error: String,
     pub latency: Option<u64>,
@@ -310,6 +314,9 @@ fn connect_with(w: Ws, name: &str, shell: bool) {
     devs.update(name, |rt| {
         if !was_lost {
             rt.conn = Conn::Connecting;
+            if shell {
+                rt.log = true;
+            }
         }
         rt.steps.clear();
         rt.ask = None;
@@ -322,6 +329,14 @@ fn connect_with(w: Ws, name: &str, shell: bool) {
         s.conn_gen += 1;
         s.conn_gen
     });
+    if !was_lost {
+        // A new connection: its Shell starts over with what connecting prints.
+        side(name, |s| s.transcript.clear());
+        if let Some(api) = term_api(name) {
+            api.reset();
+        }
+        say(name, &format!("Connecting to {name}…"));
+    }
     let (tx, mut rx) = mpsc::unbounded_channel();
     device::remote().connect(&d, tx);
     let name = name.to_string();
@@ -345,9 +360,20 @@ fn connect_with(w: Ws, name: &str, shell: bool) {
                     continue;
                 }
                 match ev {
-                    ConnEvent::Step(t) => devs.update(&name, |rt| rt.steps.push(t)),
+                    ConnEvent::Step(t) => {
+                        if !was_lost {
+                            say(&name, &format!("\x1b[90m{t}\x1b[0m"));
+                        }
+                        devs.update(&name, |rt| rt.steps.push(t))
+                    }
                     ConnEvent::Ask { title, prompts, reply } => {
                         side(&name, |s| s.ask_reply = Some(reply));
+                        let p0 = prompts.first().map(|p| p.0.clone()).unwrap_or_else(|| "Answer".into());
+                        if !title.is_empty() {
+                            say(&name, &title);
+                        }
+                        write_term(&name, format!("\x1b[1m{p0}:\x1b[0m ").as_bytes());
+                        focus_term(&name);
                         devs.update(&name, |rt| {
                             rt.conn = Conn::Connecting;
                             rt.ask = Some(Ask { title, prompts });
@@ -356,12 +382,19 @@ fn connect_with(w: Ws, name: &str, shell: bool) {
                     }
                     ConnEvent::HostKey { fingerprint, reply } => {
                         side(&name, |s| s.key_reply = Some(reply));
+                        say(&name, &format!("The key of {name} has not been seen before:"));
+                        say(&name, &format!("  {fingerprint}"));
+                        write_term(&name, b"\x1b[1mTrust it and connect? (yes/no):\x1b[0m ");
+                        focus_term(&name);
                         devs.update(&name, |rt| {
                             rt.conn = Conn::Connecting;
                             rt.host_key = Some(fingerprint);
                         });
                     }
                     ConnEvent::Ready(ms) => {
+                        if !was_lost {
+                            say(&name, "\x1b[32mConnected.\x1b[0m");
+                        }
                         devs.update(&name, |rt| {
                             rt.conn = Conn::On;
                             rt.latency = ms;
@@ -390,6 +423,8 @@ fn connect_with(w: Ws, name: &str, shell: bool) {
                             });
                             retry_later(w, &name);
                         } else {
+                            say(&name, &format!("\x1b[31mCould not connect: {e}\x1b[0m"));
+                            say(&name, "Press Enter to try again.");
                             devs.update(&name, |rt| {
                                 rt.conn = Conn::Off;
                                 rt.ask = None;
@@ -457,6 +492,7 @@ pub fn disconnect(w: Ws, name: &str) {
             rt.conn = Conn::Off;
             rt.ask = None;
             rt.host_key = None;
+            rt.log = false;
             rt.steps.clear();
             rt.retries = 0;
             rt.entries = None;
@@ -795,14 +831,15 @@ pub fn start_shell(w: Ws, name: &str) {
     let Some(d) = w.dev.get(name) else { return };
     let (old, generation) = side(name, |s| {
         s.shell_gen += 1;
-        s.transcript.clear();
         (s.shell.take(), s.shell_gen)
     });
+    // A New Shell starts on an empty screen; the first one goes on under what connecting printed.
     if let Some(o) = old {
         let _ = o.send(ShellIn::Close);
-    }
-    if let Some(api) = term_api(name) {
-        api.reset();
+        side(name, |s| s.transcript.clear());
+        if let Some(api) = term_api(name) {
+            api.reset();
+        }
     }
     w.dev.update(name, |rt| {
         rt.shell_ended = false;
@@ -872,6 +909,83 @@ fn write_term(name: &str, bytes: &[u8]) {
     }
 }
 
+/// A line of the Shell's own (not the Device's): what connecting does.
+fn say(name: &str, line: &str) {
+    write_term(name, format!("{line}\r\n").as_bytes());
+}
+
+fn focus_term(name: &str) {
+    if let Some(api) = term_api(name) {
+        api.focus();
+    }
+}
+
+/// What is typed in a Device tab's Shell. While connecting it answers the
+/// question printed there (a passphrase is not echoed, as `ssh` does;
+/// ⌃C cancels); once a connection failed or was cancelled, Enter connects
+/// again; else it goes to the Device's shell.
+pub fn term_input(w: Ws, name: &str, data: &str) {
+    let rt = w.dev.rt_of(name);
+    match rt.conn {
+        Conn::Connecting => {
+            let asking = rt.host_key.is_some() || rt.ask.is_some();
+            let echo = rt.host_key.is_some() || rt.ask.as_ref().is_some_and(|q| q.prompts.first().is_some_and(|p| p.1));
+            for c in data.chars() {
+                match c {
+                    '\x03' => {
+                        write_term(name, b"^C\r\n");
+                        disconnect(w, name);
+                        say(name, "Cancelled. Press Enter to connect again.");
+                        w.dev.update(name, |rt| rt.log = true);
+                        return;
+                    }
+                    _ if !asking => {}
+                    '\r' | '\n' => {
+                        let typed = w.dev.rt_of(name).answer;
+                        write_term(name, b"\r\n");
+                        w.dev.update(name, |rt| rt.answer.clear());
+                        if rt.host_key.is_some() {
+                            match typed.trim().to_ascii_lowercase().as_str() {
+                                "yes" | "y" => trust(w, name, true),
+                                "no" | "n" => {
+                                    trust(w, name, false);
+                                    say(name, "Not trusted.");
+                                }
+                                _ => write_term(name, b"Please type yes or no: "),
+                            }
+                        } else {
+                            answer(w, name, Some(vec![typed]));
+                        }
+                        return;
+                    }
+                    '\x7f' | '\x08' => {
+                        let had = w.dev.rt_of(name).answer.pop().is_some();
+                        w.dev.update(name, |rt| {
+                            rt.answer.pop();
+                        });
+                        if echo && had {
+                            write_term(name, b"\x08 \x08");
+                        }
+                    }
+                    c if !c.is_control() => {
+                        w.dev.update(name, |rt| rt.answer.push(c));
+                        if echo {
+                            write_term(name, c.to_string().as_bytes());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Conn::Off => {
+            if data.contains(['\r', '\n']) {
+                connect(w, name);
+            }
+        }
+        Conn::On | Conn::Lost => shell_input(name, ShellIn::Data(data.as_bytes().to_vec())),
+    }
+}
+
 /// What the Terminal sends: keys typed, and its size.
 pub fn shell_input(name: &str, m: ShellIn) {
     if let Some(sh) = side(name, |s| s.shell.clone()) {
@@ -888,6 +1002,8 @@ pub fn attach_term(name: &str, r: ComponentRef<Terminal>) {
         let bytes = side(&name, |s| s.transcript.clone());
         if let Some(api) = term_api(&name) {
             api.write_bytes(&bytes);
+            // Typing goes to the Shell: a question of connecting is answered there.
+            api.focus();
         }
     });
 }

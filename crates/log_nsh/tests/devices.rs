@@ -136,7 +136,7 @@ fn devices_dock_and_device_tab() {
     assert!(!has(&app, "Disconnect") && !shows(&app, "id:dev-conn-btn"), "{:?}", texts(&app));
 
     // Files lists the Default Logs' folder.
-    until(&mut app, "files listed", |a| has(a, "app.log") && has(a, "worker.log") && has(a, "rotated"));
+    until(&mut app, "files listed", |a| has(a, "app.log") && has(a, "worker.log") && has(a, "app.log.1"));
 
     // The dock's footer: Files, Transfers, hide; while hidden, the show button is in the status bar.
     assert!(shows(&app, "id:dev-panel-files") && shows(&app, "id:dev-panel-transfers") && shows(&app, "id:dev-hide-dock"));
@@ -247,11 +247,13 @@ fn devices_dock_and_device_tab() {
     // ---- A Device that asks a code while signing in.
     app.press("id:dev-stg-db").unwrap();
     app.press("id:dev-stg-db").unwrap();
-    until(&mut app, "asks", |a| shows(a, "id:dev-ask"));
-    assert!(has(&app, "Verification code (asked by stg-db)"), "{:?}", texts(&app));
-    app.type_text("id:dev-answer", "123456").unwrap();
-    app.press("id:dev-answer-go").unwrap();
+    // The question is printed in the Shell, as `ssh` asks in a terminal, and answered there.
+    let shell_has = |a: &Headless, s: &str| texts(a).iter().any(|t| t.contains(s));
+    until(&mut app, "asks", |a| shell_has(a, "Verification code:"));
+    assert!(shell_has(&app, "Connecting to stg-db…"), "{:?}", texts(&app));
+    app.type_text("id:dev-shell", "123456\n").unwrap();
     until(&mut app, "stg-db connected", |a| has(a, "Connected · 38 ms"));
+    assert!(shell_has(&app, "123456") && shell_has(&app, "Connected."), "the code is shown as typed (not a secret): {:?}", texts(&app));
 
     // Closing its tab ends its connection: nothing else reads stg-db.
     app.press("id:close-tab-page-device-stg-db").unwrap();
