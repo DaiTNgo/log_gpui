@@ -26,7 +26,7 @@ fn write_doc(f: &Path, doc: &DocumentMut) -> Result<(), String> {
     if let Some(d) = f.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }
-    std::fs::write(f, doc.to_string()).map_err(|e| format!("{}: {e}", f.display()))
+    log_core::fs_util::write_atomic(f, doc.to_string().as_bytes()).map_err(|e| format!("{}: {e}", f.display()))
 }
 
 fn commands(doc: &mut DocumentMut) -> &mut ArrayOfTables {

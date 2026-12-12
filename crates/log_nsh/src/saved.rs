@@ -499,16 +499,6 @@ impl SpacesFile {
     }
 }
 
-/// Writes `text` to `path` whole: into a file beside it, then renamed over it.
-fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)
-}
-
 /// What the saving of this window knows: its run (a window made again
 /// starts a new one, and a write scheduled by the one before is dropped),
 /// whether a write is waiting, and what `spaces.json` holds.
@@ -554,7 +544,9 @@ pub fn save_now(w: Ws) {
         return;
     }
     // Not written (a full disk, a folder not writable): tried again at the next change.
-    if write_whole(&spaces_file(), &text).is_ok() {
+    let path = spaces_file();
+    let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| log_core::fs_util::write_atomic(&path, text.as_bytes()));
+    if written.is_ok() {
         SAVER.with(|s| s.borrow_mut().written = text);
     }
 }
