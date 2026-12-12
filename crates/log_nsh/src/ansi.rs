@@ -8,6 +8,7 @@
 //! and every text color is darkened until it reads on its ground (4.5:1).
 
 use crate::kit::pal;
+use nsh_core::color::rgb;
 use nsh_base::{TerminalColor, TerminalCursor, TerminalEmulator, TerminalEmulatorEvent, TerminalLine, TerminalModes, TerminalSize, VtEmulator};
 use std::ops::Range;
 
@@ -62,25 +63,9 @@ pub fn bg_rgb(c: Col) -> u32 {
     }
 }
 
-fn luminance(c: u32) -> f32 {
-    let ch = |s: u32| {
-        let x = ((c >> s) & 0xFF) as f32 / 255.0;
-        if x <= 0.03928 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
-    };
-    0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0)
-}
-
+/// WCAG contrast ratio of two colors, `1` to `21`.
 pub fn contrast(a: u32, b: u32) -> f32 {
-    let (a, b) = (luminance(a), luminance(b));
-    (a.max(b) + 0.05) / (a.min(b) + 0.05)
-}
-
-fn mix(a: u32, b: u32, t: f32) -> u32 {
-    let m = |s: u32| {
-        let (x, y) = (((a >> s) & 0xFF) as f32, ((b >> s) & 0xFF) as f32);
-        ((x + (y - x) * t).round() as u32) << s
-    };
-    m(16) | m(8) | m(0)
+    rgb(a).to_hsla().contrast_ratio(rgb(b).to_hsla())
 }
 
 /// `fg`, moved toward dark (or light, on a dark ground) only as far as it
@@ -90,7 +75,7 @@ pub fn readable(fg: u32, bg: u32) -> u32 {
         return fg;
     }
     let to = if contrast(pal::FG, bg) >= contrast(pal::BG, bg) { pal::FG } else { pal::BG };
-    (1..=10).map(|i| mix(fg, to, i as f32 / 10.0)).find(|&c| contrast(c, bg) >= 4.5).unwrap_or(to)
+    (1..=10).map(|i| pal::blend(fg, to, i as f32 / 10.0)).find(|&c| contrast(c, bg) >= 4.5).unwrap_or(to)
 }
 
 // ----- how a stretch is drawn ------------------------------------------------
@@ -218,7 +203,7 @@ impl Sgr {
             fg = under;
         }
         if self.dim {
-            fg = mix(fg, bg.unwrap_or(page), 0.35);
+            fg = pal::blend(fg, bg.unwrap_or(page), 0.35);
         }
         (readable(fg, bg.unwrap_or(page)), bg)
     }
@@ -405,6 +390,36 @@ impl TerminalEmulator for Lit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Pins of what the colors resolve to, kept when the color math moved
+    /// to nsh-core: readable text on a few grounds, a hovered row, a tint.
+    #[test]
+    fn colors_keep_their_values() {
+        let fgs = [0xFFFFFF, 0xFFFF00, 0x00FFFF, 0x777777, 0xFF0000, 0x0000FF, 0x00FF00, 0xFF00FF];
+        let on = |bg: u32| fgs.iter().map(|&f| readable(f, bg)).collect::<Vec<_>>();
+        assert_eq!(on(pal::BG), [0x62666E, 0x626622, 0x137C83, 0x6E6F70, 0xE90405, 0x0000FF, 0x137C1D, 0xBC0BC1]);
+        assert_eq!(on(0x1E1E1E), [0xFFFFFF, 0xFFFF00, 0x00FFFF, 0x858585, 0xFF3333, 0x8080FF, 0x00FF00, 0xFF00FF]);
+        let ansi_on = |bg: u32| pal::ANSI.iter().map(|&f| readable(f, bg)).collect::<Vec<_>>();
+        assert_eq!(ansi_on(pal::BG), pal::ANSI);
+        #[rustfmt::skip]
+        assert_eq!(ansi_on(0x1E1E1E), [
+            0x8F9298, 0xD4726D, 0x4C9571, 0xAE7C33, 0x618CE2, 0xBA6DB1, 0x3E90A6, 0x8C939E,
+            0x89909D, 0xDF6D6D, 0x449964, 0xB48139, 0x5182EF, 0xBE60C7, 0x579F9A, 0x898E96,
+        ]);
+        #[rustfmt::skip]
+        assert_eq!(ansi_on(pal::ANSI_BG[1]), [
+            0x1F2430, 0xB2342F, 0x1F714A, 0x8E5605, 0x1D5BD6, 0x9C2F8F, 0x106C86, 0x5B6474,
+            0x5C6473, 0xAD2D2F, 0x176E3A, 0x87560F, 0x245DD8, 0xA21CAF, 0x116E68, 0x3A4250,
+        ]);
+        let hovered: Vec<u32> = [pal::BG, 0x000000, pal::ANSI_BG[1], 0x3366CC, 0xFFFF00, 0x808080].iter().map(|&g| pal::hovered(g)).collect();
+        assert_eq!(hovered, [0xF5F5F6, 0x010202, 0xECD6D4, 0x3263C5, 0xF5F502, 0x7C7C7C]);
+        let tints: Vec<u32> = [0.0, 0.3, 0.4, 0.55, 0.7, 1.0].iter().map(|&a| pal::tint(0x3366CC, a)).collect();
+        assert_eq!(tints, [0xFFFFFF, 0xC2D1F0, 0xADC2EB, 0x8FABE3, 0x7094DB, 0x3366CC]);
+        assert_eq!(pal::tint(0xFF0000, 0.4), 0xFF9999);
+        assert_eq!(pal::tint(0x00FF7F, 0.55), 0x73FFB9);
+        assert!((contrast(0x3366CC, 0xFFFFFF) - 5.3664).abs() < 1e-3);
+        assert!((contrast(pal::FG, pal::BG) - 15.5177).abs() < 1e-3);
+    }
 
     fn look(fg: u32) -> Look {
         Look { fg, bg: None, bold: false, italic: false, underline: false }

@@ -4,6 +4,8 @@
 //! The palette is a set of tokens with their own values for the light and the
 //! dark theme, so the text on a painted background stays readable in both.
 
+pub use crate::color_math::contrast_ratio;
+use crate::color_math::{hsl_to_rgb, mix, relative_luminance};
 use serde::{Deserialize, Serialize};
 
 /// The most recent colors remembered.
@@ -205,13 +207,6 @@ pub fn text_tone_on(background: u32) -> Tone {
     if on_black >= on_white { Tone::Dark } else { Tone::Light }
 }
 
-/// WCAG contrast ratio between two colors.
-pub fn contrast_ratio(a: u32, b: u32) -> f32 {
-    let (la, lb) = (relative_luminance(a), relative_luminance(b));
-    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
-    (hi + 0.05) / (lo + 0.05)
-}
-
 /// Text color for `tone`: the near-white or near-black used on paint.
 pub fn text_rgb(tone: Tone) -> u32 {
     match tone {
@@ -241,40 +236,6 @@ impl RecentColors {
     pub fn colors(&self) -> &[HighlightColor] {
         &self.colors
     }
-}
-
-fn relative_luminance(rgb: u32) -> f32 {
-    let channel = |shift: u32| {
-        let c = ((rgb >> shift) & 0xFF) as f32 / 255.0;
-        if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
-    };
-    0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
-}
-
-fn mix(base: u32, page: u32, keep: f32) -> u32 {
-    let ch = |shift: u32| {
-        let b = ((base >> shift) & 0xFF) as f32;
-        let p = ((page >> shift) & 0xFF) as f32;
-        (b * keep + p * (1.0 - keep)).round() as u32
-    };
-    (ch(16) << 16) | (ch(8) << 8) | ch(0)
-}
-
-fn hsl_to_rgb(h: f32, s: f32, l: f32) -> u32 {
-    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
-    let hp = (h % 360.0) / 60.0;
-    let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
-    let (r1, g1, b1) = match hp as u32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    let m = l - c / 2.0;
-    let to8 = |v: f32| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u32;
-    (to8(r1) << 16) | (to8(g1) << 8) | to8(b1)
 }
 
 /// `#RRGGBB` (or `RRGGBB`) as `0xRRGGBB`.
