@@ -127,7 +127,7 @@ pub struct FilterScanRun {
 impl FilterScanRun {
     /// Read the rows block by block, handing each result to `send`.
     pub fn run(self, send: &dyn Fn(Found)) {
-        let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let workers = rayon::current_num_threads();
         let look = |block: &Range<usize>| passing_in(block, &self.packed, &self.files, &self.text);
         let end = scan_blocks(0..self.total, self.around, workers, &self.cancel, look, |f| send(f));
         if !self.cancel.load(Ordering::Acquire) {
