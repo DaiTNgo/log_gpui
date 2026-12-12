@@ -568,8 +568,10 @@ pub fn export_lines(w: Ws) {
 pub(crate) fn more_menu(w: Ws, at: Point<Points>) {
     let items = vec![
         MenuItem::new("Export lines…").on_select(move || export_lines(w)),
-        // A second tab of one Log Space, with this Search as its Filter, is not there yet.
-        MenuItem::new("Open in new tab").disabled(true),
+        MenuItem::new("Open in new tab").on_select(move || {
+            let rows = w.fp.shown.get_untracked();
+            w.open_lines_in_tab(&rows, "focus")
+        }),
     ];
     let _ = popup_menu_at(items, at);
 }

@@ -204,15 +204,13 @@ pub(crate) struct Look {
     pub value_colors: bool,
 }
 
-/// Value Colors: the steady color of a value (the same text, the same color, every run).
+/// Value Colors: the steady color of a value (`log_core::value_color`; the same text, the same color, every run).
 pub(crate) fn value_color(v: &str) -> u32 {
-    const COLORS: [u32; 10] = [0x1D4FB0, 0x7A3EB1, 0x0F7B6C, 0xB35C00, 0xA4286A, 0x3B6E1F, 0x2B6CB0, 0x8A5A00, 0x6B46C1, 0xB42318];
-    // FNV-1a: steady across runs (std's hasher is seeded).
-    let mut h: u32 = 0x811C9DC5;
-    for b in v.trim().bytes() {
-        h = (h ^ b as u32).wrapping_mul(0x0100_0193);
+    let v = v.trim();
+    if v.is_empty() || log_core::value_color::is_plain_value(v) {
+        return pal::FG2;
     }
-    COLORS[h as usize % COLORS.len()]
+    log_core::value_color::value_rgb(v, log_core::palette::Tone::Light, &[])
 }
 
 /// The column headers above the grid.

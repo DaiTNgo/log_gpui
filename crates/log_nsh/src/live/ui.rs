@@ -294,6 +294,28 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
         }
         None => {}
     }
+    // A space of several files: every remote file downloaded at once.
+    if matches!(t, Target::Space(_)) && info.files.len() > 1 {
+        let files: Vec<(String, String)> = info.files.iter().filter_map(|f| if let Follow::File(p) = &f.what { Some((f.device.clone(), p.clone())) } else { None }).collect();
+        if !files.is_empty() {
+            out.push(Item {
+                label: "Download remote files…",
+                sep,
+                run: Box::new(move || {
+                    for (d, p) in &files {
+                        super::download(w, d.clone(), p.clone());
+                    }
+                }),
+            });
+            sep = false;
+        }
+    }
+    // One file of several: the same file followed alone, in a Log Space of its own.
+    if let (Target::File(..), true, Some(f)) = (t, info.files.len() > 1, one.as_ref()) {
+        let (d, what, name) = (f.device.clone(), f.what.clone(), f.name.clone());
+        out.push(Item { label: "Open in new Log Space", sep, run: Box::new(move || super::follow(w, &d, vec![what.clone()], None, Some(name.clone()))) });
+        sep = false;
+    }
     out.push(Item { label: "Follow other files…", sep, run: Box::new(move || super::follow_other(w)) });
     if let Some(f) = one {
         let (label, is_cmd) = (f.label.clone(), matches!(f.what, Follow::Command(_)));
