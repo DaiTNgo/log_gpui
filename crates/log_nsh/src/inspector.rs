@@ -63,10 +63,11 @@ pub fn body(w: Ws) -> View {
                     view()
                         .flex_1()
                         .selectable(true)
-                        .selection_menu(w.text_menu())
+                        // Over two lines it offers Copy only: a Marker stays in one line.
+                        .selection_menu(move || w.text_menu())
                         .on_text_selection_change({
                             let line = line.clone();
-                            move |e: &TextSelectionEvent| w.text_selected(n, &line, 0, &e.text, e.start)
+                            move |e: &TextSelectionEvent| w.text_selected(n, "inspector", &line, crate::marks::CellAt::At(0), &e.text, e.start)
                         })
                         .test_id("inspector-text")
                         .child(crate::marks::painted(&line, 12.5, &w.paint_of(n, &line)).whitespace_normal()),
