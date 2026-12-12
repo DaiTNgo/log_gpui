@@ -1042,7 +1042,7 @@ fn bookmark(w: Ws, note: &str) {
     w.change_kept("Bookmarked", |k| {
         let id = k.next_id;
         k.next_id += 1;
-        k.bookmarks.push(crate::marks::Bookmark { id, space: c.space, rows: rows.clone(), note, list });
+        k.bookmarks.push(crate::marks::Bookmark { id, space: c.space, rows: rows.clone(), note, list, gone: Vec::new() });
         k.last = Some(id);
     });
     say(w, Kind::Note, format!("▸ Bookmarked {n} line{}", if n == 1 { "" } else { "s" }));

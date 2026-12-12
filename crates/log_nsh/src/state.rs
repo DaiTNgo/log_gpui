@@ -23,6 +23,9 @@ pub enum Undo {
     Line(Option<usize>),
     /// Bookmarks, Markers, Text Highlights as they were.
     Marks(crate::marks::Kept),
+    /// Close list: the Bookmarks, the Bookmarks lists, the open one and
+    /// their names as they were.
+    Lists { kept: crate::marks::Kept, lists: Vec<u32>, list: u32, names: Vec<(u32, String)> },
     /// Terminal Command files as they were (`None`: the file was not there).
     Files(Vec<(PathBuf, Option<String>)>),
     /// A Log Space removed: put back at `index` in the sidebar, with its
@@ -730,6 +733,7 @@ impl Ws {
             Undo::Line(Some(n)) => self.show_line(n),
             Undo::Line(None) => selected.set(None),
             Undo::Marks(kept) => self.marks.kept.set(kept),
+            Undo::Lists { kept, lists, list, names } => crate::bottom::put_lists_back(self, kept, lists, list, names),
             Undo::Files(files) => crate::commands::restore(self, files),
             Undo::RemoveSpace(r) => self.put_back(*r),
             // Only in the view it was hidden in (another tab shows: nothing).
