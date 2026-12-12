@@ -1,0 +1,244 @@
+//! Every saved Device: `servers.json` and `devices.json`.
+
+use super::*;
+use crate::picker::config_dir;
+use log_core::remote::server::{AuthMethod, Origin, Server, ServerStore};
+use log_core::remote::ssh_config::{self, Env, RealFs};
+use std::path::PathBuf;
+
+
+/// Every saved Device: the Servers of `servers.json` and the rest of `devices.json`.
+pub struct Store {
+    pub servers: ServerStore,
+    pub extras: Vec<Extra>,
+}
+
+fn servers_file() -> PathBuf {
+    config_dir().join("servers.json")
+}
+
+fn extras_file() -> PathBuf {
+    config_dir().join("devices.json")
+}
+
+impl Store {
+    pub fn load() -> Self {
+        let extras = std::fs::read_to_string(extras_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        Store { servers: ServerStore::load(&servers_file()), extras }
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let _ = std::fs::create_dir_all(config_dir());
+        self.servers.save_to(&servers_file()).map_err(|e| e.to_string())?;
+        let text = serde_json::to_string_pretty(&self.extras).map_err(|e| e.to_string())?;
+        log_core::fs_util::write_atomic(&extras_file(), text.as_bytes()).map_err(|e| e.to_string())
+    }
+
+    /// Every Device, sorted by name.
+    pub fn devices(&self) -> Vec<Device> {
+        let mut out = Vec::new();
+        for s in &self.servers.servers {
+            let mut d = Device::new(&s.name, Kind::Ssh);
+            d.host = s.host.clone();
+            d.user = s.user.clone();
+            d.port = s.port;
+            d.server_id = Some(s.id.clone());
+            (d.sign_in, d.key_path, d.asks) = match &s.auth {
+                AuthMethod::Key { path } => (SignIn::Key, path.clone(), s.needs_sign_in_prompt),
+                AuthMethod::Password => (SignIn::Password, String::new(), s.needs_sign_in_prompt),
+                AuthMethod::Agent { .. } => (SignIn::Agent, String::new(), s.needs_sign_in_prompt),
+                AuthMethod::KeyboardInteractive => (SignIn::Password, String::new(), true),
+            };
+            d.jump = s.jump_server_id.as_ref().and_then(|id| self.servers.get(id)).map(|j| j.name.clone());
+            d.tags = s.tags.clone();
+            d.imported = match &s.origin {
+                Some(Origin::SshConfig { alias }) => Some(alias.clone()),
+                _ => None,
+            };
+            d.jump_for = self.servers.servers.iter().filter(|o| o.jump_server_id.as_deref() == Some(s.id.as_str())).count();
+            if let Some(e) = self.extras.iter().find(|e| e.name == s.name && e.kind == Kind::Ssh) {
+                d.default_logs = e.default_logs.clone();
+            }
+            out.push(d);
+        }
+        for e in self.extras.iter().filter(|e| e.kind != Kind::Ssh) {
+            let mut d = Device::new(&e.name, e.kind);
+            d.host = e.host.clone();
+            d.user = e.user.clone();
+            if e.port != 0 {
+                d.port = e.port;
+            }
+            d.tags = e.tags.clone();
+            d.default_logs = e.default_logs.clone();
+            d.adb_serial = e.adb_serial.clone();
+            d.serial_port = e.serial_port.clone();
+            if e.baud != 0 {
+                d.baud = e.baud;
+            }
+            d.log_command = e.log_command.clone();
+            out.push(d);
+        }
+        out.sort_by_key(|d| d.name.to_lowercase());
+        out
+    }
+
+    fn taken(&self, name: &str) -> bool {
+        self.servers.by_name(name).is_some() || self.extras.iter().any(|e| e.name == name && e.kind != Kind::Ssh)
+    }
+
+    /// `base`, or `base 2`, `base 3`… when a Device has that name.
+    pub fn free_name(&self, base: &str) -> String {
+        if !self.taken(base) {
+            return base.to_string();
+        }
+        (2..).map(|i| format!("{base} {i}")).find(|n| !self.taken(n)).unwrap()
+    }
+
+    /// Writes `d` (found by `old_name`), as Device Settings saves it.
+    pub fn put(&mut self, old_name: &str, d: &Device) -> Result<(), String> {
+        if d.name.trim().is_empty() {
+            return Err("A Device needs a name".to_string());
+        }
+        if d.name != old_name && self.taken(&d.name) {
+            return Err(format!("A Device is already called {}", d.name));
+        }
+        // A Device whose kind changed moves between the two files.
+        let old_server = self.servers.by_name(old_name).cloned();
+        self.extras.retain(|e| e.name != old_name);
+        if d.kind == Kind::Ssh {
+            let auth = match d.sign_in {
+                SignIn::Agent => AuthMethod::Agent { socket: Default::default(), preferred_key: None },
+                SignIn::Key => AuthMethod::Key { path: d.key_path.clone() },
+                SignIn::Password if d.asks => AuthMethod::KeyboardInteractive,
+                SignIn::Password => AuthMethod::Password,
+            };
+            let mut s = old_server.clone().unwrap_or_else(|| Server::new(&d.name, &d.host, &d.user, auth.clone()));
+            s.name = d.name.clone();
+            s.host = d.host.clone();
+            s.user = d.user.clone();
+            s.port = if d.port == 0 { 22 } else { d.port };
+            s.auth = auth;
+            s.needs_sign_in_prompt = d.asks;
+            s.tags = d.tags.clone();
+            s.jump_server_id = d.jump.as_ref().and_then(|j| self.servers.by_name(j)).map(|j| j.id.clone());
+            self.servers.save(s).map_err(|e| e.message())?;
+            self.extras.push(Extra { name: d.name.clone(), kind: Kind::Ssh, default_logs: d.default_logs.clone(), ..Extra::default() });
+        } else {
+            if let Some(s) = old_server {
+                self.servers.delete(&s.id, Vec::new()).map_err(|e| e.message())?;
+            }
+            self.extras.push(Extra {
+                name: d.name.clone(),
+                kind: d.kind,
+                host: d.host.clone(),
+                user: d.user.clone(),
+                port: d.port,
+                tags: d.tags.clone(),
+                default_logs: d.default_logs.clone(),
+                adb_serial: d.adb_serial.clone(),
+                serial_port: d.serial_port.clone(),
+                baud: d.baud,
+                log_command: d.log_command.clone(),
+            });
+        }
+        self.save()
+    }
+
+    /// Duplicate: a new Device with everything `name` has (Connection Type,
+    /// address, user, sign-in, Jump Server, Default Logs, tags…) under the
+    /// name `<name> copy` (`<name> copy 2`… when taken); the name made. Not
+    /// copied: where it was imported from (the copy is the user's own), and
+    /// a password or passphrase kept in the Keychain (kept by the Server's
+    /// id, which the copy does not share).
+    pub fn duplicate(&mut self, name: &str) -> Result<String, String> {
+        let new = self.free_name(&format!("{name} copy"));
+        if let Some(s) = self.servers.by_name(name).cloned() {
+            let mut c = s;
+            c.id = String::new();
+            c.name = new.clone();
+            c.origin = None;
+            c.remember_secret = false;
+            self.servers.save(c).map_err(|e| e.message())?;
+            let logs = self.extras.iter().find(|e| e.name == name && e.kind == Kind::Ssh).map(|e| e.default_logs.clone()).unwrap_or_default();
+            self.extras.push(Extra { name: new.clone(), kind: Kind::Ssh, default_logs: logs, ..Extra::default() });
+        } else {
+            let mut e = self.extras.iter().find(|e| e.name == name && e.kind != Kind::Ssh).cloned().ok_or_else(|| format!("No Device called {name}"))?;
+            e.name = new.clone();
+            self.extras.push(e);
+        }
+        self.save()?;
+        Ok(new)
+    }
+
+    /// Deletes a Device (a Jump Server other Devices go through stays).
+    pub fn remove(&mut self, name: &str) -> Result<(), String> {
+        if let Some(s) = self.servers.by_name(name).cloned() {
+            self.servers.delete(&s.id, Vec::new()).map_err(|e| e.message())?;
+        }
+        self.extras.retain(|e| e.name != name);
+        self.save()
+    }
+
+    /// Imports every host of `~/.ssh/config` that has no Device yet; the names made.
+    pub fn import_ssh_config(&mut self) -> Result<Vec<String>, String> {
+        let env = Env::current();
+        let Some(parsed) = ssh_config::read_config(&RealFs, &env) else { return Err("No ~/.ssh/config".to_string()) };
+        let all = ssh_config::candidates(&parsed, &RealFs, &env, &self.servers);
+        let picked: Vec<String> = all.iter().filter(|c| c.error.is_none() && !c.name_taken && self.servers.by_name(&c.name).is_none()).map(|c| c.alias.clone()).collect();
+        let report = ssh_config::apply_import(&mut self.servers, &all, &picked, None);
+        self.save()?;
+        Ok(report.created)
+    }
+
+    /// Refresh from config: the imported Device `name` takes what its `Host`
+    /// in ~/.ssh/config says now (address, port, user, sign-in, Jump Server).
+    /// The changes, as "address a → b"; empty when it is the same.
+    pub fn refresh_from_config(&mut self, name: &str) -> Result<Vec<String>, String> {
+        let env = Env::current();
+        let Some(parsed) = ssh_config::read_config(&RealFs, &env) else { return Err("No ~/.ssh/config".to_string()) };
+        let all = ssh_config::candidates(&parsed, &RealFs, &env, &self.servers);
+        let Some(i) = self.servers.servers.iter().position(|s| s.name == name) else { return Err(format!("No Device called {name}")) };
+        let Some(Origin::SshConfig { alias }) = self.servers.servers[i].origin.clone() else { return Err(format!("{name} was not imported from ~/.ssh/config")) };
+        let Some(c) = all.iter().find(|c| c.alias == alias) else { return Err(format!("Host {alias} is no longer in ~/.ssh/config; {name} is kept")) };
+        let changes = ssh_config::changes_for(&self.servers.servers[i], c, &self.servers);
+        if changes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let fields: Vec<&str> = changes.iter().map(|f| f.field).collect();
+        let mut server = self.servers.servers[i].clone();
+        ssh_config::apply_changes(&mut server, c, &fields, &self.servers);
+        self.servers.servers[i] = server;
+        self.save()?;
+        Ok(changes.iter().map(|f| f.describe()).collect())
+    }
+
+    /// A Device from a Quick Connect string (`ops@10.0.9.14[:port][:/path]`): its name.
+    pub fn quick_connect(&mut self, typed: &str) -> Result<(String, Option<String>), String> {
+        let typed = typed.trim();
+        if let Some(d) = self.devices().into_iter().find(|d| d.name == typed) {
+            return Ok((d.name, None));
+        }
+        let (target, path) = match log_core::remote::quick::parse(typed) {
+            Ok(t) => {
+                let path = Some(t.path.clone());
+                (t, path)
+            }
+            // No path: `user@host[:port]` alone.
+            Err(_) => match log_core::remote::quick::parse(&format!("{typed}:/")) {
+                Ok(t) => (t, None),
+                Err(e) => return Err(e),
+            },
+        };
+        if let Some(d) = self.devices().into_iter().find(|d| d.host == target.host && (target.user.is_none() || target.user.as_deref() == Some(d.user.as_str()))) {
+            return Ok((d.name, path));
+        }
+        let user = target.user.clone().or_else(log_core::workspace::session::user_name).unwrap_or_default();
+        let name = self.free_name(&target.host);
+        let mut s = Server::new(&name, &target.host, &user, AuthMethod::Agent { socket: Default::default(), preferred_key: None });
+        s.port = target.port.unwrap_or(22);
+        s.origin = Some(Origin::QuickConnect);
+        self.servers.save(s).map_err(|e| e.message())?;
+        self.save()?;
+        Ok((name, path))
+    }
+}
