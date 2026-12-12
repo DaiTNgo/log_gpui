@@ -118,7 +118,7 @@ fn varint(bytes: &[u8], pos: &mut usize) -> Option<u64> {
 /// (`sample` is text from the end of the file). A sample with no complete
 /// line counts as a line of 100 bytes.
 pub fn estimate_lines(bytes: u64, sample: &[u8]) -> u64 {
-    let newlines = sample.iter().filter(|b| **b == b'\n').count() as u64;
+    let newlines = memchr::memchr_iter(b'\n', sample).count() as u64;
     let average = (sample.len() as u64).checked_div(newlines).map_or(100, |a| a.max(1));
     bytes / average
 }

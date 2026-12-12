@@ -150,7 +150,7 @@ pub fn parse_entries(content: &str) -> Vec<LogEntry> {
 /// `parse_entries`, telling `progress` the bytes read every 16,384 lines;
 /// `None` when it answers false (stop).
 pub fn parse_entries_with_progress(content: &str, mut progress: impl FnMut(usize) -> bool) -> Option<Vec<LogEntry>> {
-    let mut entries = Vec::with_capacity(content.bytes().filter(|b| *b == b'\n').count() + 1);
+    let mut entries = Vec::with_capacity(memchr::memchr_iter(b'\n', content.as_bytes()).count() + 1);
     let mut parent: Option<usize> = None;
     let mut read = 0usize;
     for (i, line) in content.lines().enumerate() {
