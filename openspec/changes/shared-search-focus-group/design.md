@@ -80,3 +80,5 @@ Không chuyển dữ liệu: Focus Tab và Search đã lưu của bản cũ bị
 ## Open Questions
 
 - Trong `log_nsh`, `Fp` và `bottom_tabs.tsv` có vẻ là trạng thái của cả cửa sổ chứ không theo từng Log Space. Cần xác nhận khi làm; nếu đúng, change này đồng thời đưa nhóm Focus Tab về theo Log Space (trong phiên).
+
+  **Kết quả (task 1.1):** `Fp` là tín hiệu của cửa sổ, nhưng nhóm Focus Tab đã theo từng Log Space (và từng File View): `saved::ViewState` của mỗi `SpaceEntry` giữ `query`, `regex`, `focus_tabs`, `focus_active`; `ViewState::capture` ghi chúng khi rời tab Log Space và `ViewState::apply` đặt lại khi tab đó hiện. `bottom_tabs.tsv` là của cửa sổ: nó chỉ đặt nhóm Focus Tab lúc khởi động, rồi Log Space hiện ra ghi đè. Vì vậy task 2.4 không phải chuyển gì; change này chỉ: bỏ Search khỏi `FTab`, không ghi `query`/`regex`/`focus_tabs`/`focus_active` vào `spaces.json` (`#[serde(skip)]`), quên chúng khi tab của view bị đóng (`SpaceEntry::forget_session`), và thôi ghi Focus Tab vào `bottom_tabs.tsv`.

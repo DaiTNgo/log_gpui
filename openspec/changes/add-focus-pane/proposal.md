@@ -1,3 +1,5 @@
+> **Ghi chú (change `shared-search-focus-group`):** phần Search Expression riêng của mỗi Focus Tab đã bị thay: Search là của Log Space, chung cho cả nhóm Focus Tab; mỗi tab chỉ giữ Focus Find và Find Filter riêng; nhóm Focus Tab không được nhớ qua lần mở lại. Khi archive change này, bỏ hoặc sửa các phần đó theo spec `focus-group`.
+
 ## Why
 
 Search chỉ tô Match và nhảy qua từng Match, còn Filter ẩn dòng ngay trong Parsed View. Muốn đọc ngữ cảnh quanh một Match thì phải bỏ Filter và mất chỗ đang đọc. Muốn thấy mọi Match một lượt thì phải bấm next từng cái. Người dùng cần thấy cả log đầy đủ và các dòng đã thu hẹp trên cùng một màn hình, giống klogg (xem ADR-0008).

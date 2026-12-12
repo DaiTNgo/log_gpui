@@ -5,8 +5,10 @@
 //! and Filter (the right dock), worked out off the UI thread; a stack trace
 //! follows its parent line, with "_" in the other columns. The Parsed View
 //! above keeps every line, and no line is counted anywhere. A click on a
-//! line makes the view and the Inspector go there. Each Focus Tab keeps its
-//! own Search: opening a tab puts its Search in the view bar's field.
+//! line makes the view and the Inspector go there. Search is the Log
+//! Space's (one for the whole group of Focus Tabs): every tab lists the same
+//! lines, and opening another tab changes neither the view bar's field nor
+//! the Matches. Each tab keeps its own Find and Find Filter.
 //!
 //! The Find field at the top of the tab looks among the tab's lines like
 //! Search does (&& || " ", `.*` for a regex). Its hits are painted yellow in
@@ -15,8 +17,12 @@
 //! Search finds in the pane, or not.
 //!
 //! The rows have the view's gutter: + on hover, a click or a drag selects,
-//! B bookmarks. A Bookmark made here gets the tab's Search and Filter as
-//! its note ("timeout && payment · ERROR, WARN").
+//! B bookmarks. A Bookmark made here gets the Search, the tab's Find (while
+//! its Find Filter is on) and the Filter as its note ("timeout && payment ·
+//! ERROR, WARN").
+//!
+//! The group lives in the Log Space's view for the session only
+//! (`saved::ViewState`): nothing of it is kept over a restart or a closed tab.
 
 use crate::file::{DEFAULT_COLOR, ParsedRow, spans_of};
 use crate::grid::{COL_GUTTER, at_or, cell, cell_paint, text_cell};
@@ -42,14 +48,12 @@ pub const FIND_CURRENT_BG: u32 = 0xFFC233;
 /// The most lines of a stack trace that follow their parent line.
 const MAX_TRACE: usize = 500;
 
-/// A Focus Tab: its number, its Search, and its Find. The open tab's Search
-/// is the view bar's field (`Ws::query`, `Ws::regex`) and its Find the
-/// signals of [`Fp`]; what is kept here is written when another tab opens.
-#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+/// A Focus Tab: its number and its Find (Search is the Log Space's,
+/// `Ws::query`). The open tab's Find is the signals of [`Fp`]; what is kept
+/// here is written when another tab opens.
+#[derive(Clone, PartialEq, Debug)]
 pub struct FTab {
     pub number: u32,
-    pub query: String,
-    pub regex: bool,
     pub find: String,
     pub find_regex: bool,
     pub find_filter: bool,
@@ -58,11 +62,12 @@ pub struct FTab {
 
 impl FTab {
     pub fn new(number: u32, pen: bool) -> Self {
-        FTab { number, query: String::new(), regex: false, find: String::new(), find_regex: false, find_filter: false, pen }
+        FTab { number, find: String::new(), find_regex: false, find_filter: false, pen }
     }
 }
 
-/// The lines the open Focus Tab lists before Find: rows of the shown view,
+/// The lines every Focus Tab lists before Find (Filter ∩ the Log Space's
+/// Search; not the tab's): rows of the shown view,
 /// ascending; `cont` are those that continue the line above (a stack trace).
 #[derive(Clone, Default, Debug)]
 pub struct Listed {
@@ -348,14 +353,12 @@ fn commands(w: Ws) {
 
 // ----- tabs ----------------------------------------------------------------
 
-/// The open tab as it is now (its Search is the view bar's field).
+/// The open tab as it is now (its Find is the pane's signals).
 fn current(w: Ws) -> FTab {
     let fp = w.fp;
     let number = fp.tabs.with_untracked(|v| v.get(fp.active.get_untracked()).map_or(1, |t| t.number));
     FTab {
         number,
-        query: w.query.get_untracked(),
-        regex: w.regex.get_untracked(),
         find: fp.find.get_untracked(),
         find_regex: fp.find_regex.get_untracked(),
         find_filter: fp.find_filter.get_untracked(),
@@ -363,7 +366,7 @@ fn current(w: Ws) -> FTab {
     }
 }
 
-/// Every Focus Tab as it is now (the open one with the view bar's Search),
+/// Every Focus Tab as it is now (the open one with the pane's Find),
 /// and the place of the open one: what a Log Space keeps when its tab is left.
 pub fn kept_tabs(w: Ws) -> (Vec<FTab>, usize) {
     let fp = w.fp;
@@ -375,8 +378,8 @@ pub fn kept_tabs(w: Ws) -> (Vec<FTab>, usize) {
     (v, at)
 }
 
-/// Puts back the Focus Tabs a Log Space kept: the open one's Search goes into
-/// the view bar's field, its Find into the pane.
+/// Puts back the Focus Tabs a Log Space kept: the open one's Find goes into
+/// the pane (none kept: one tab, empty).
 pub fn put_tabs(w: Ws, mut tabs: Vec<FTab>, at: usize) {
     let fp = w.fp;
     if tabs.is_empty() {
@@ -386,14 +389,18 @@ pub fn put_tabs(w: Ws, mut tabs: Vec<FTab>, at: usize) {
     let t = tabs[at].clone();
     fp.tabs.set(tabs);
     fp.active.set(at);
-    w.query.set(t.query);
-    w.regex.set(t.regex);
-    fp.find.set(t.find);
+    show_find(w, &t);
+    fp.sel.set(Vec::new());
+}
+
+/// The pane shows tab `t`'s Find (Search stays: it is the Log Space's).
+fn show_find(w: Ws, t: &FTab) {
+    let fp = w.fp;
+    fp.find.set(t.find.clone());
     fp.find_regex.set(t.find_regex);
     fp.find_filter.set(t.find_filter);
     fp.pen.set(t.pen);
     fp.find_at.set(None);
-    fp.sel.set(Vec::new());
 }
 
 /// Keeps the open tab, then opens tab `i` and shows the Bottom View on it.
@@ -403,8 +410,9 @@ pub fn open_tab(w: Ws, i: usize) {
     w.focus_open.set(true);
 }
 
-/// Keeps the open tab, then makes tab `i` the open one: its Search goes into
-/// the view bar's field. Where the group sits does not change (a tab pressed
+/// Keeps the open tab, then makes tab `i` the open one: its Find goes into
+/// the pane; Search and its Matches stay, so the listed lines are not worked
+/// out again (only the shown ones, by the tab's Find Filter). Where the group sits does not change (a tab pressed
 /// in the split part, a floating part or its window).
 pub fn switch_tab(w: Ws, i: usize) {
     let fp = w.fp;
@@ -417,29 +425,33 @@ pub fn switch_tab(w: Ws, i: usize) {
     let Some(t) = v.get(i).cloned() else { return };
     fp.tabs.set(v);
     fp.active.set(i);
-    w.query.set(t.query);
-    w.regex.set(t.regex);
-    fp.find.set(t.find);
-    fp.find_regex.set(t.find_regex);
-    fp.find_filter.set(t.find_filter);
-    fp.pen.set(t.pen);
-    fp.find_at.set(None);
+    show_find(w, &t);
 }
 
-/// + (⌘⇧F): a new, empty Focus Tab, numbered one more than the largest.
+/// New Focus Tab (+, ⌘⇧F): numbered one more than the largest, with an
+/// empty Find and the Find Filter off (it lists what the others list); the
+/// keyboard goes to its Find field.
 pub fn new_tab(w: Ws) {
     add_tab(w, |n| FTab::new(n, w.set.prefs.with_untracked(|p| p.switch("searchHighlight"))));
+    let f = w.fp.find_field;
+    set_timeout(std::time::Duration::from_millis(30), move || f.focus());
 }
 
-/// Duplicate tab: a new tab with the open one's Search and Find.
+/// Duplicate tab: a new tab with the open one's Find, its Regex and Find Filter.
 pub fn duplicate_tab(w: Ws) {
     let now = current(w);
     add_tab(w, move |n| FTab { number: n, ..now.clone() });
 }
 
+/// The number a new tab gets after `numbers` (the tabs there): one more
+/// than the largest; after a lone tab (shown without number), 2.
+pub fn next_number(numbers: &[u32]) -> u32 {
+    numbers.iter().copied().max().unwrap_or(0) + 1
+}
+
 fn add_tab(w: Ws, make: impl FnOnce(u32) -> FTab) {
     let fp = w.fp;
-    let number = fp.tabs.with_untracked(|v| v.iter().map(|t| t.number).max().unwrap_or(0)) + 1;
+    let number = fp.tabs.with_untracked(|v| next_number(&v.iter().map(|t| t.number).collect::<Vec<_>>()));
     fp.tabs.update(|v| v.push(make(number)));
     let i = fp.tabs.with_untracked(|v| v.len() - 1);
     if crate::bottom::place(w, FpTab::Focus) == crate::bottom::Place::Tab {
@@ -449,7 +461,28 @@ fn add_tab(w: Ws, make: impl FnOnce(u32) -> FTab) {
     }
 }
 
+/// The name of a Focus Tab in a row of `count` tabs: "Focus Tab" alone,
+/// "Focus Tab 2" among two or more.
+pub fn tab_name(number: u32, count: usize) -> String {
+    if count <= 1 { "Focus Tab".to_string() } else { format!("Focus Tab {number}") }
+}
+
+/// The title of the window a Focus Tab has of its own: the Search, with
+/// " · " and the tab's Find while its Find Filter is on; the Log Space's
+/// name in place of the Search when there is none.
+pub fn window_title(search: &str, find: &str, find_filter: bool, space: &str) -> String {
+    let (search, find) = (search.trim(), find.trim());
+    let head = if search.is_empty() { space } else { search };
+    if find_filter && !find.is_empty() { format!("{head} · {find}") } else { head.to_string() }
+}
+
+/// [`window_title`] of the open Focus Tab now (tracked: the title follows).
+pub fn open_window_title(w: Ws) -> String {
+    window_title(&w.query.get(), &w.fp.find.get(), w.fp.find_filter.get(), &w.space_name())
+}
+
 /// Close tab: the last Focus Tab stays. The tab after it (or before) opens.
+/// The one left alone shows no number and is number 1 again.
 pub fn close_tab(w: Ws, i: usize) {
     let fp = w.fp;
     if fp.tabs.with_untracked(|v| v.len() <= 1) {
@@ -459,24 +492,28 @@ pub fn close_tab(w: Ws, i: usize) {
     if i == at {
         let mut v = fp.tabs.get_untracked();
         v.remove(i);
+        renumber_lone(&mut v);
         let next = i.min(v.len() - 1);
         // The tab closed is not kept: open the next one as it was kept.
         fp.tabs.set(v);
         fp.active.set(next);
         let t = fp.tabs.with_untracked(|v| v[next].clone());
-        w.query.set(t.query);
-        w.regex.set(t.regex);
-        fp.find.set(t.find);
-        fp.find_regex.set(t.find_regex);
-        fp.find_filter.set(t.find_filter);
-        fp.pen.set(t.pen);
+        show_find(w, &t);
     } else {
         fp.tabs.update(|v| {
             v.remove(i);
+            renumber_lone(v);
         });
         if i < at {
             fp.active.set(at - 1);
         }
+    }
+}
+
+/// A lone Focus Tab is number 1, so the next one made is 2.
+pub fn renumber_lone(tabs: &mut [FTab]) {
+    if let [t] = tabs {
+        t.number = 1;
     }
 }
 
@@ -521,13 +558,18 @@ pub(crate) fn tab_menu(w: Ws, i: usize, at: Point<Points>) {
 
 // ----- the lines' actions ------------------------------------------------------
 
-/// The tab's Search and Filter in words, the note of a Bookmark made here:
-/// "timeout && payment · ERROR, WARN".
+/// The Log Space's Search, the tab's Find (while its Find Filter is on) and
+/// the Filter in words, the note of a Bookmark made here: "timeout && payment
+/// · user=42 · ERROR, WARN". An empty part is left out with its " · ".
 pub fn note(w: Ws) -> String {
     let mut parts = Vec::new();
     let q = w.query.get_untracked();
     if !q.trim().is_empty() {
         parts.push(q.trim().to_string());
+    }
+    let find = w.fp.find.get_untracked();
+    if w.fp.find_filter.get_untracked() && !find.trim().is_empty() {
+        parts.push(find.trim().to_string());
     }
     let cols = w.fh.columns.get_untracked();
     w.fh.filter.with_untracked(|f| {
@@ -1036,4 +1078,48 @@ pub(crate) fn focus_tab(w: Ws) -> View {
                     .test_id("fp-notice"),
             )
         }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lone_tab_has_no_number_and_is_1_again() {
+        let names = |v: &[FTab]| v.iter().map(|t| tab_name(t.number, v.len())).collect::<Vec<_>>();
+        let mut v = vec![FTab::new(1, true)];
+        assert_eq!(names(&v), ["Focus Tab"]);
+        // A second tab: both numbered.
+        v.push(FTab::new(next_number(&[1]), true));
+        assert_eq!(names(&v), ["Focus Tab 1", "Focus Tab 2"]);
+        // 1, 2, 3; 2 closed; a new one is 4 (no number is used again).
+        v.push(FTab::new(3, true));
+        v.remove(1);
+        renumber_lone(&mut v);
+        let n: Vec<u32> = v.iter().map(|t| t.number).collect();
+        v.push(FTab::new(next_number(&n), true));
+        assert_eq!(names(&v), ["Focus Tab 1", "Focus Tab 3", "Focus Tab 4"]);
+        // 1 and 3; 1 closed: the one left has no number, and is 1 for the next.
+        let mut v = vec![FTab::new(1, true), FTab::new(3, true)];
+        v.remove(0);
+        renumber_lone(&mut v);
+        assert_eq!(names(&v), ["Focus Tab"]);
+        v.push(FTab::new(next_number(&[v[0].number]), true));
+        assert_eq!(names(&v), ["Focus Tab 1", "Focus Tab 2"]);
+    }
+
+    #[test]
+    fn the_own_window_is_titled_by_search_and_find() {
+        // Only Search (the Find Filter off: its Find is left out).
+        assert_eq!(window_title("timeout && payment", "user=42", false, "Payment"), "timeout && payment");
+        // The Find Filter on.
+        assert_eq!(window_title("timeout", "user=42", true, "Payment"), "timeout · user=42");
+        // No Search: the Log Space's name; the Find Filter on with no Find changes nothing.
+        assert_eq!(window_title("", "", true, "Payment"), "Payment");
+        assert_eq!(window_title("  ", "", false, "Payment"), "Payment");
+        // No Search but a Find Filter: the name stands for the Search.
+        assert_eq!(window_title("", "user=42", true, "Payment"), "Payment · user=42");
+        // Search changed: the title follows.
+        assert_eq!(window_title("refused", "", false, "Payment"), "refused");
+    }
 }

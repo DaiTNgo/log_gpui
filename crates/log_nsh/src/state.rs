@@ -905,6 +905,12 @@ impl Ws {
                 self.activate_tab(i.min(left - 1));
             }
         }
+        // Opened again, it starts with no Search and one Focus Tab (spec `focus-group`).
+        self.spaces.update(|v| {
+            if let Some(e) = v.iter_mut().find(|e| e.id == t.space) {
+                e.forget_session(t.part);
+            }
+        });
         self.let_go_unless_tabbed(t.space);
     }
 

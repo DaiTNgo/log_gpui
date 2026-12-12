@@ -1,7 +1,9 @@
 //! Log Spaces kept across restarts (headless, `nsh-testing`): the sidebar
 //! and the tabs come back in order, the tab shown at quit shows again and
 //! is read, the others are Dormant (read only when shown); a File View tab
-//! comes back as a File View. A `spaces.json` that does not read is kept as
+//! comes back as a File View. Search lives for the session only: kept
+//! while another tab shows, gone with a closed tab or a restart; the Filter
+//! stays. A `spaces.json` that does not read is kept as
 //! `spaces.json.bad` and the app starts with no Log Space. Its own test
 //! binary (one test: `LOG_NSH_CONFIG_DIR` is the process's). Needs the
 //! `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
@@ -103,6 +105,26 @@ fn log_spaces_and_tabs_come_back_after_a_restart() {
     app.press("id:close-tab-3").unwrap();
     app.wait(Duration::from_millis(200)).unwrap();
     app.type_text("id:search", "login").unwrap();
+    // A Filter on "auth" (LEVEL = INFO): kept over a restart, unlike Search.
+    app.press("id:fcol-level").unwrap();
+    app.wait(Duration::from_millis(200)).unwrap();
+    app.press("id:fval-level-info").unwrap();
+    app.wait(Duration::from_millis(200)).unwrap();
+    // To "jobs" and back: "auth" keeps its Search in the session; "jobs" has none.
+    app.press("id:tab-2").unwrap();
+    wait_for_text(&mut app, "6 lines");
+    assert_eq!(app.screen().input_text("id:search"), Ok(Some("")), "{:?}", texts(&app));
+    app.press("id:tab-4").unwrap();
+    wait_for_text(&mut app, "3 lines");
+    assert_eq!(app.screen().input_text("id:search"), Ok(Some("login")), "{:?}", texts(&app));
+    // Its tab closed and opened again from the sidebar: no Search, its Filter still there.
+    app.press("id:close-tab-4").unwrap();
+    app.wait(Duration::from_millis(200)).unwrap();
+    app.press("id:space-4").unwrap();
+    wait_for_text(&mut app, "3 lines");
+    app.wait(Duration::from_millis(300)).unwrap();
+    assert_eq!(app.screen().input_text("id:search"), Ok(Some("")), "{:?}", texts(&app));
+    app.type_text("id:search", "login").unwrap();
     // Written within half a second of the last change.
     app.wait(Duration::from_millis(900)).unwrap();
     let v = saved(&cfg);
@@ -112,13 +134,17 @@ fn log_spaces_and_tabs_come_back_after_a_restart() {
     assert_eq!(tabs, vec![(1, serde_json::Value::Null), (1, serde_json::json!(1)), (2, serde_json::Value::Null), (4, serde_json::Value::Null)], "{v}");
     assert_eq!(v["active"], 3);
     assert!(v["spaces"][0].get("loaded").is_none());
-    assert_eq!(v["spaces"][3]["view"]["query"], "login");
+    // Search and the Focus Tabs are not written; the Filter is.
+    let view = v["spaces"][3]["view"].as_object().unwrap();
+    assert!(!view.contains_key("query") && !view.contains_key("focus_tabs"), "{v}");
+    assert!(view["filter"].to_string().contains("INFO") || view["filter"].to_string().contains("info"), "the Filter is kept: {v}");
     drop(app);
 
-    // Restart: the same sidebar and tabs; "auth" shows, read, with its Search.
+    // Restart: the same sidebar and tabs; "auth" shows, read, with no Search.
     let mut app = start();
     wait_for_text(&mut app, "3 lines");
-    assert_eq!(app.screen().input_text("id:search"), Ok(Some("login")), "{:?}", texts(&app));
+    assert_eq!(app.screen().input_text("id:search"), Ok(Some("")), "{:?}", texts(&app));
+    assert!(saved(&cfg)["spaces"][3]["view"]["filter"].to_string().to_lowercase().contains("info"), "the Filter came back");
     for id in 1..=4 {
         assert!(shows(&app, &format!("id:space-{id}")), "space {id}: {:?}", texts(&app));
     }

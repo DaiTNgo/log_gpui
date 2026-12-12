@@ -109,11 +109,16 @@ pub enum SpaceKind {
 /// What a Log Space's view was when its tab was left, put back when it is
 /// shown again: Search Expression, Filter, Highlights, Focus Tabs, view
 /// mode and columns. Not the place in the view or the line selected.
+/// Search, its Regex and the Focus Tabs live for the session only (spec
+/// `focus-group`): `spaces.json` does not keep them, and a closed tab
+/// forgets them ([`ViewState::forget_session`]).
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ViewState {
-    /// The Search Expression of the view bar (the open Focus Tab's).
+    /// The Log Space's Search Expression (the view bar's field, for every Focus Tab).
+    #[serde(skip)]
     pub query: String,
+    #[serde(skip)]
     pub regex: bool,
     /// The Filter's conditions, its Time Range, and the columns with a row in the Filter panel.
     pub filter: FilterState,
@@ -122,8 +127,10 @@ pub struct ViewState {
     pub filter_columns: Vec<String>,
     /// The Highlight Rules.
     pub rules: Vec<Rule>,
-    /// The Focus Tabs (each with its Search Expression and Find) and the open one.
+    /// The Focus Tabs (each with its Find) and the open one.
+    #[serde(skip)]
     pub focus_tabs: Vec<FTab>,
+    #[serde(skip)]
     pub focus_active: usize,
     /// log_nsh shows the Parsed View only: kept for the saved file.
     pub mode: ViewMode,
@@ -145,7 +152,8 @@ impl Default for ViewState {
             time_to: String::new(),
             filter_columns: Vec::new(),
             rules: Vec::new(),
-            focus_tabs: vec![FTab::new(1, true)],
+            // None kept: one tab with no Find when shown (`focus_pane::put_tabs`).
+            focus_tabs: Vec::new(),
             focus_active: 0,
             mode: ViewMode::Parsed,
             cols: Cols::starting(true),
@@ -165,14 +173,25 @@ impl ViewState {
     }
 
     /// The view a new Log Space starts with: while no Log Space shows, the
-    /// window's view as it is (the Focus Tabs `bottom_tabs.tsv` put back at
-    /// start) with a new Log Space's columns; else [`ViewState::fresh`].
+    /// window's view as it is with a new Log Space's columns, and no Search
+    /// and one empty Focus Tab; else [`ViewState::fresh`].
     pub fn for_new(w: Ws) -> Self {
         if w.file.with_untracked(|f| f.is_none()) {
-            ViewState { cols: Self::starting_cols(w), det_cols: Vec::new(), ..ViewState::capture(w) }
+            let mut v = ViewState { cols: Self::starting_cols(w), det_cols: Vec::new(), ..ViewState::capture(w) };
+            v.forget_session();
+            v
         } else {
             ViewState::fresh(w)
         }
+    }
+
+    /// Lets go of what lives for the session only: Search, its Regex and the
+    /// Focus Tabs (shown again: no Search, one Focus Tab with no Find).
+    pub fn forget_session(&mut self) {
+        self.query.clear();
+        self.regex = false;
+        self.focus_tabs.clear();
+        self.focus_active = 0;
     }
 
     /// A new Log Space's columns.
@@ -219,7 +238,7 @@ impl ViewState {
         w.cols.set(cols);
         w.det_cols.set(self.det_cols.clone());
         crate::focus_pane::put_tabs(w, self.focus_tabs.clone(), self.focus_active);
-        // The view bar's Search is the open Focus Tab's.
+        // The view bar's Search is the Log Space's.
         w.query.set(self.query.clone());
         w.regex.set(self.regex);
     }
@@ -335,6 +354,19 @@ impl SpaceEntry {
         match part {
             None => self.view.clone(),
             Some(i) => self.part_views.get(&i).cloned().unwrap_or_else(|| self.view.clone()),
+        }
+    }
+
+    /// The tab of the Log Space (`part` None) or of a File View of it closed:
+    /// its Search and Focus Tabs are let go (spec `focus-group`).
+    pub fn forget_session(&mut self, part: Option<usize>) {
+        match part {
+            None => self.view.forget_session(),
+            Some(i) => {
+                if let Some(v) = self.part_views.get_mut(&i) {
+                    v.forget_session();
+                }
+            }
         }
     }
 
@@ -529,15 +561,13 @@ pub fn install(w: Ws, show_active: bool) {
         w.spaces.with(|_| ());
         w.tabs.with(|_| ());
         w.file.with(|_| ());
-        w.query.with(|_| ());
-        w.regex.with(|_| ());
+        // (Not Search or the Focus Tabs: `spaces.json` does not keep them.)
         w.fh.filter.with(|_| ());
         w.fh.rules.with(|_| ());
         w.time_from.with(|_| ());
         w.time_to.with(|_| ());
         w.cols.with(|_| ());
         w.det_cols.with(|_| ());
-        w.fp.tabs.with(|_| ());
         untracked(|| schedule_save(w));
     });
     nsh_core::element::desktop::on_app_quit(move || {
@@ -572,8 +602,37 @@ mod tests {
     }
 
     #[test]
+    fn search_and_focus_tabs_are_not_written() {
+        let mut tab = FTab::new(2, true);
+        tab.find = "user=42".into();
+        tab.find_filter = true;
+        let v = ViewState { query: "timeout".into(), regex: true, focus_tabs: vec![FTab::new(1, true), tab], focus_active: 1, time_from: "-15m".into(), ..ViewState::default() };
+        let json = serde_json::to_string(&v).unwrap();
+        assert!(!json.contains("timeout") && !json.contains("user=42") && !json.contains("focus_"), "{json}");
+        let back: ViewState = serde_json::from_str(&json).unwrap();
+        assert_eq!((back.query.as_str(), back.regex, back.time_from.as_str()), ("", false, "-15m"));
+        assert!(back.focus_tabs.len() <= 1 && back.focus_tabs.iter().all(|t| t.find.is_empty() && !t.find_filter), "{:?}", back.focus_tabs);
+        // An older file's Search and Focus Tabs are passed over.
+        let old: ViewState = serde_json::from_str(r#"{"query":"timeout","regex":true,"focus_tabs":[{"number":2,"query":"x","regex":false,"find":"y","find_regex":false,"find_filter":true,"pen":true}],"focus_active":0,"time_from":"-1h"}"#).unwrap();
+        assert_eq!((old.query.as_str(), old.time_from.as_str()), ("", "-1h"));
+        assert!(old.focus_tabs.iter().all(|t| t.find.is_empty()));
+    }
+
+    #[test]
+    fn a_closed_tab_forgets_its_search_and_focus_tabs_and_keeps_its_filter() {
+        let mut e = SpaceEntry::new(1, "a".into(), SpaceKind::Static, ViewState { query: "x".into(), focus_tabs: vec![FTab::new(1, true), FTab::new(2, true)], time_from: "-15m".into(), ..ViewState::default() });
+        e.keep_view(Some(0), ViewState { query: "y".into(), ..ViewState::default() });
+        e.forget_session(None);
+        assert_eq!((e.view.query.as_str(), e.view.focus_tabs.len(), e.view.time_from.as_str()), ("", 0, "-15m"));
+        // A File View's tab is its own.
+        assert_eq!(e.view_of(Some(0)).query, "y");
+        e.forget_session(Some(0));
+        assert_eq!(e.view_of(Some(0)).query, "");
+    }
+
+    #[test]
     fn a_space_entry_round_trips_without_its_lines() {
-        let mut e = SpaceEntry::new(7, "payments".into(), SpaceKind::Static, ViewState { query: "timeout".into(), regex: true, ..ViewState::default() });
+        let mut e = SpaceEntry::new(7, "payments".into(), SpaceKind::Static, ViewState { time_to: "10:00".into(), ..ViewState::default() });
         e.sources = vec![SourceSpec::Local("/x/api.log".into()), SourceSpec::Local("/x/db.log".into())];
         e.names = vec!["api.log".into(), "db.log".into()];
         e.part_views.insert(1, ViewState { time_from: "-15m".into(), ..ViewState::default() });
