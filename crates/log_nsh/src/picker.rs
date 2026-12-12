@@ -90,21 +90,6 @@ pub fn list(dir: &Path, pattern: &str) -> std::io::Result<Vec<Entry>> {
     Ok(out)
 }
 
-/// `1536` -> `1.5 KB`.
-pub fn fmt_size(n: u64) -> String {
-    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
-    if n < 1024 {
-        return format!("{n} B");
-    }
-    let mut v = n as f64 / 1024.0;
-    let mut u = 0;
-    while v >= 1024.0 && u < UNITS.len() - 1 {
-        v /= 1024.0;
-        u += 1;
-    }
-    if v >= 10.0 { format!("{v:.0} {}", UNITS[u]) } else { format!("{v:.1} {}", UNITS[u]) }
-}
-
 /// How a Recent entry was opened, and so how one click opens it again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Verb {
@@ -309,7 +294,6 @@ mod tests {
         let names: Vec<_> = list(&d, "").unwrap().into_iter().map(|e| (e.name, e.is_dir, e.size)).collect();
         assert_eq!(names, vec![("old".into(), true, 0), ("a.log".into(), false, 2), ("b.log".into(), false, 1)]);
         assert_eq!(list(&d, "*.log").unwrap().len(), 2);
-        assert_eq!(fmt_size(1536), "1.5 KB");
 
         // SAFETY of the env: this test alone sets it, in its own process run.
         unsafe { std::env::set_var("LOG_NSH_CONFIG_DIR", d.join("cfg")) };

@@ -47,6 +47,7 @@ pub mod time_of_day;
 pub mod timeline;
 pub mod ui_model;
 pub mod unicode_text;
+pub mod units;
 pub mod value_color;
 pub mod view_data;
 pub mod warm;

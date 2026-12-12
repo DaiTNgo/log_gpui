@@ -9,7 +9,8 @@
 //! ticked: Open a copy and Follow.
 
 use super::{Conn, DPanel, Rt, View as DView, picked};
-use crate::device::{self, FileEntry, fmt_size};
+use crate::device::{self, FileEntry};
+use log_core::units::format_bytes;
 use crate::kit::*;
 use crate::state::*;
 use nsh_core::element::{input, overlay};
@@ -515,7 +516,7 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
     let on = !e.is_dir && picks.contains(&full);
     let dimmed = glob && !e.is_dir && !on;
     let archive = [".gz", ".zst", ".xz", ".bz2", ".zip", ".tar"].iter().any(|x| e.name.ends_with(x));
-    let size = if e.is_dir { String::new() } else { fmt_size(e.size) };
+    let size = if e.is_dir { String::new() } else { format_bytes(e.size) };
     let at = e.modified.and_then(|s| chrono::DateTime::from_timestamp(s as i64, 0)).map(|t| t.with_timezone(&chrono::Local));
     let modified = at.map(|t| modified_label(t, chrono::Local::now())).unwrap_or_default();
     let modified_full = at.map(|t| t.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
@@ -742,8 +743,8 @@ fn transfers_panel(w: Ws, name: String) -> View {
                 (None, true) => (if t.up { "Uploaded" } else { "Saved" }).to_string(),
                 (None, false) if t.done == 0 => "Waiting".to_string(),
                 (None, false) => match t.speed(super::now_ms()) {
-                    Some(b) => format!("{pct}% · {} · {}/s", fmt_size(t.done), fmt_size(b)),
-                    None => format!("{pct}% · {}", fmt_size(t.done)),
+                    Some(b) => format!("{pct}% · {} · {}/s", format_bytes(t.done), format_bytes(b)),
+                    None => format!("{pct}% · {}", format_bytes(t.done)),
                 },
             };
             // A finished download: Show in Finder.

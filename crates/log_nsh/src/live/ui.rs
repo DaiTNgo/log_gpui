@@ -131,7 +131,7 @@ fn top_strip(w: Ws, info: &Info, f: &FileInfo) -> Option<View> {
             vec![load_more_button(w, info), act("Back to Live Window", "live-back-window", false, move || super::back_to_window(w))],
         ),
         Top::Generation(e) => strip(
-            format!("{label} · this is line 1 of {} — {} ({}) is on {}", f.name, e.name, crate::device::fmt_size(e.size), f.device),
+            format!("{label} · this is line 1 of {} — {} ({}) is on {}", f.name, e.name, log_core::units::format_bytes(e.size), f.device),
             ic::UP,
             false,
             "live-top",

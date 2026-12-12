@@ -142,7 +142,7 @@ impl Estimate {
     /// `≈ 3.4M lines (290 MB)`; the sign is dropped for an exact count.
     pub fn text(&self) -> String {
         let sign = if self.approximate { "≈ " } else { "" };
-        format!("{sign}{} lines ({})", short_count(self.lines), size(self.bytes))
+        format!("{sign}{} lines ({})", short_count(self.lines), crate::units::format_bytes(self.bytes))
     }
 
     pub fn over(&self, limit: usize) -> bool {
@@ -157,10 +157,6 @@ pub fn short_count(n: u64) -> String {
         10_000..=999_999 => format!("{:.1}K", n as f64 / 1_000.0),
         _ => format!("{:.1}M", n as f64 / 1_000_000.0),
     }
-}
-
-fn size(bytes: u64) -> String {
-    crate::live::buffer::size_text(bytes)
 }
 
 /// Whether `free` bytes are enough for `needed` plus the margin.

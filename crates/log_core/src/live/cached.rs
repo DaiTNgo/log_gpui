@@ -9,7 +9,7 @@
 //! line came from; each Run is a Generation, and the last one kept shows
 //! again under a Break "previous run" when its tab is chosen again.
 
-use super::buffer::{BreakMark, ClearMark, HeldStart, PROVISIONAL_BASE, Trimmed, size_text};
+use super::buffer::{BreakMark, ClearMark, HeldStart, PROVISIONAL_BASE, Trimmed};
 use super::source::{BreakKind, EarlierFile, EarlierStart, RestartKind, StreamMask, clock_text};
 use crate::index::file::{GenerationStart, IndexedFile};
 use crate::index::indexing::IndexOptions;
@@ -680,7 +680,7 @@ impl CachedFile {
         match file {
             Some(file) => {
                 if self.top_mark().is_none() && self.top().is_some() {
-                    let label = format!("Earlier generation: {}, {}", file.name, size_text(file.size));
+                    let label = format!("Earlier generation: {}, {}", file.name, crate::units::format_bytes(file.size));
                     self.set_top_mark(BreakMark { kind: BreakKind::EarlierAvailable, label });
                 }
             }
