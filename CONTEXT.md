@@ -27,7 +27,7 @@ A tab of the tab strip kept at its start. It moves in front of the other tabs, s
 _Avoid_: Pin Toggle (that pins a column), frozen tab, sticky tab.
 
 **Source Column**:
-The column in a Log Space's Parsed View that names each row's Source File. It is pinnable and filterable. Whether the Focus Pane shows it is a switch in the Columns section.
+The column in a Log Space's Parsed View that names each row's Source File. It is pinnable and filterable. Whether it shows, in the Canvas and the Focus Pane alike, is its switch in the Columns section, kept by the Log Space; a new Log Space takes it from the "Source Column" setting, which also sets it in any Log Space whose switch was never changed (ADR-0021).
 _Avoid_: File column, origin column.
 
 **Log Name Column**:
@@ -215,7 +215,7 @@ The most memory every Warm Tab may keep, one value for the whole app (512 MB by 
 _Avoid_: Tab cache size, memory limit.
 
 **Parsed View**:
-The one view of a log, the Unified Canvas: the file split into detected columns, with Search, Markers and Highlight Rules. It always shows every line and every column (every Detected Field, Source for a Log Space of two or more files, Stream for a Log Space with a Remote Command, Log Name once turned on), scrolling sideways when they do not fit; Filter narrows only the Focus Pane below it. There is no other view of the lines (ADR-0018).
+The one view of a log, the Unified Canvas: the file split into detected columns, with Search, Markers and Highlight Rules. It always shows every line, and the columns switched on in the Columns section, the same ones as the Focus Pane below it (TIMESTAMP and MESSAGE always; Source only for a Log Space of two or more files), scrolling sideways when they do not fit; Filter narrows only the Focus Pane (ADR-0021). There is no other view of the lines (ADR-0018).
 _Avoid_: Raw View, table view, grid view.
 
 ### Marking
@@ -285,7 +285,7 @@ _Avoid_: Head line, main line.
 ### Canvas, Search and Filter
 
 **Column Header**:
-The top-anchored label area of a data column providing title identification, resize handling, and column-level controls (the Sticky Column pin; a column cannot be hidden or renamed on the Canvas).
+The top-anchored label area of a data column providing title identification, resize handling, and column-level controls (the Sticky Column pin). The Canvas and the Focus Pane each have one, with the same columns. Its right-click menu has "Hide column" (not on TIMESTAMP or MESSAGE, which always show), undone with ⌘Z, and "Columns…"; while columns are switched off, "+N hidden" at its end opens the Columns section. A column is never renamed there (ADR-0021).
 _Avoid_: Column title, table header.
 
 **Sticky Column**:
@@ -307,7 +307,7 @@ The persistent non-scrolling leftmost margin displaying line numbers and row mar
 _Avoid_: Margin, line number bar.
 
 **Unified Canvas**:
-The continuous scrollable rendering surface encompassing both sticky and free-scrolling columns, governed by a single full-width horizontal scrollbar. It shows every column of the lines and the Log Space; the user cannot hide one.
+The continuous scrollable rendering surface encompassing both sticky and free-scrolling columns, governed by a single full-width horizontal scrollbar. It shows the columns switched on in the Columns section, the same as the Focus Pane; TIMESTAMP and MESSAGE always show (ADR-0021).
 _Avoid_: Split pane, dual grid.
 
 **Partition Divider**:
@@ -355,7 +355,7 @@ Narrowing the lines of the Focus Pane by the values of the file's columns, in th
 _Avoid_: Query, view.
 
 **Focus Pane**:
-The full-width pane under the view and both sidebars, holding one or more Focus Tabs and the Bookmarks Tab; it shows one of them at a time, never two. The open Focus Tab lists only the lines passing both Filter and its Search Expression. Each line shows the columns switched on for the Focus Pane in the Columns section (in a fixed order by source: built-in, from Log Format, then Detected; hiding one here never hides it in the Canvas), with its line number in a Gutter that makes Line Selections as the view's does. An empty Search Expression or an empty Filter sets no limit; when both are empty the pane is empty. Its current line and the view's selection always follow each other. It shows Markers, Level Markers and the Gutter bar of Bookmarks, and keeps up with tailed lines.
+The full-width pane under the view and both sidebars, holding one or more Focus Tabs and the Bookmarks Tab; it shows one of them at a time, never two. The open Focus Tab lists only the lines passing both Filter and its Search Expression. Each line shows the same columns as the Canvas above it, switched on in the Columns section, in the same order (built-in, from Log Format, then Detected; ADR-0021), with its line number in a Gutter that makes Line Selections as the view's does. An empty Search Expression or an empty Filter sets no limit; when both are empty the pane is empty. Its current line and the view's selection always follow each other. It shows Markers, Level Markers and the Gutter bar of Bookmarks, and keeps up with tailed lines.
 _Avoid_: Match Pane, Filter Log, result pane, search results.
 
 **Focus Window**:
@@ -435,7 +435,7 @@ How a line is read when no Log Format applies to it: JSON and the built-in layou
 _Avoid_: Default parser.
 
 **Detected Field**:
-A field the app finds in lines on its own (a JSON key, or a `key=value` pair in MESSAGE), listed in the *Detected* group of the Columns section with its line count and a switch, off by default. A `key=value` field is read only while its switch is on, so it shows in the Canvas only while on there (ADR-0015).
+A field the app finds in lines on its own (a JSON key, or a `key=value` pair in MESSAGE), listed in the *Detected* group of the Columns section with its line count and a switch, off by default. A `key=value` field is read only while its switch is on; on, it shows in the Canvas and the Focus Pane alike (ADR-0015, ADR-0021).
 _Avoid_: Suggested column, auto column.
 
 **Side Panel**:
@@ -443,7 +443,7 @@ One of Filter, Highlights and Columns in the column at the right of a view. Each
 _Avoid_: Context sidebar, section, inspector panel.
 
 **Columns** (a Side Panel):
-The one place to show or hide the columns of the Focus Pane (Source and Stream included; Detected Fields are off by default), kept per Project; the Log Name Column's switch is the exception, kept by the Log Space. Each column is a switch and nothing else: columns are not reordered (the Focus Pane keeps the order by source) and not renamed, and the Log Format is chosen and edited from the sidebar's "Log Format…". It never changes the Unified Canvas, which shows every column, except the Log Name Column, whose switch shows it in both.
+The one place to show or hide columns, with one switch per column for the Unified Canvas and the Focus Pane both (Source and Stream included; Detected Fields are off by default), kept by the Log Space across restarts. TIMESTAMP and MESSAGE are listed with no switch: they always show. Each column is a switch and nothing else: columns are not reordered (both views keep the order by source) and not renamed, and the Log Format is chosen and edited from the sidebar's "Log Format…". Hiding a column only stops drawing it: Filter, Highlight Rules, Search and Value Colors give the same results (ADR-0021).
 _Avoid_: Column manager, view panel.
 
 ## Rules & Constraints
@@ -501,7 +501,7 @@ L29. **Closing The Device Tab Disconnects**: The Devices list says only what eac
 14. **Filter Has No Regex**: Filter matches by equality (Filter Value) or contains (Custom Value) only.
 15. **Filter Counts Ignore Other Filters**: A column's Filter Values and their row counts never change because other filters are applied. They count the lines the view holds: counted as the file is read (the values read so far show while Indexing goes on), new values appended unticked and counts grown as lines arrive, and counts shrunk as lines leave a Live Window. A column that grows past 1000 distinct values keeps the conditions already set but accepts no new ones.
 16. **Search Counts Only Filtered Lines**: In the Parsed View, only lines that pass Filter count as Matches. The Match count, next/previous, the overview ruler, the highlights in the view and the Focus Pane all use this one set.
-17. **Quick Settings Only**: There is no View panel. Column pinning stays on the Column Header and column width stays adjustable by drag and Auto-fit. Quick Settings holds only display switches (density). Showing and hiding the Focus Pane's columns lives in the Columns section, and Log Formats are edited from "Log Format…"; the Canvas has no switch for its columns.
+17. **Quick Settings Only**: There is no View panel. Column pinning stays on the Column Header and column width stays adjustable by drag and Auto-fit. Quick Settings holds only display switches (density). Showing and hiding columns lives in the Columns section (one switch for the Canvas and the Focus Pane both; the Column Header's "Hide column" and "+N hidden" lead there), and Log Formats are edited from "Log Format…".
 18. **Missing Value Never Matches**: A row with no value in a column never matches any Filter Value or Custom Value of that column. It is hidden when the column shows only the chosen values, and stays visible in Hide Mode. There is no "(empty)" value.
 19. **Continuation Lines Inherit**: A Continuation Line takes the timestamp, level, module and every other value of its Parent Line, so Filter, Time Range and Highlight Rules treat it like its Parent Line; it passes Filter when its Parent Line does. Its own text stays its message. Filter counts and Level Markers count only the Parent Line. Lines before the first timestamp have no Parent Line and are always shown. Times are compared in the file's own clock, with no timezone conversion.
 20. **Filter Per View, Marker Per Line**: A Log Space's Filter is shared by all its files, and each File View has its own separate Filter; both are remembered automatically and restored when reopened. A Marker belongs to one line of one file and shows wherever that line is shown; removing the file from the Log Space removes its Markers. Focus Tabs, with their Search Expressions, Regex Switches, Focus Finds and current lines, and Bookmarks are remembered per view in the same way. There are no project-level saved presets.

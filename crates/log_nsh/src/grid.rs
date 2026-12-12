@@ -5,6 +5,7 @@ use crate::kit::*;
 use crate::search::{Compiled, painted, painted_message};
 use crate::marks::Marks;
 use nsh_core::{TouchEvent, TouchPhase};
+use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use crate::state::*;
 use nsh_core::prelude::*;
 use std::sync::{Arc, Mutex};
@@ -164,10 +165,7 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, cols: C
         let c = if look.value_colors { value_color(v) } else { pal::FG2 };
         row = row.child(cell(COL_DETECTED).child(painted(v, c, hl, selected, &format!("hit-{n}-{key}")).truncate()));
     }
-    if cols.message {
-        row = row.child(message_cell(w, n, &r.message, hl, selected, look.syntax));
-    }
-    row
+    row.child(message_cell(w, n, &r.message, hl, selected, look.syntax))
 }
 
 /// The MESSAGE cell: its text can be selected, to paint it (M, H, or the
@@ -219,8 +217,11 @@ pub(crate) fn value_color(v: &str) -> u32 {
     log_core::value_color::value_rgb(v, log_core::palette::Tone::Light, &[])
 }
 
-/// The column headers above the grid.
-pub(crate) fn column_header(cols: Cols, merged: bool, det: &[String]) -> View {
+/// The Column Header of the Main View (`id` "columns") or of the Bottom
+/// View ("fp-columns"): the same columns, in the same order. A right click
+/// on a column's header: "Hide column" (not on TIMESTAMP or MESSAGE) and
+/// "Columns…". "+N hidden" at its end while columns are switched off.
+pub(crate) fn column_header(w: Ws, cols: Cols, merged: bool, det: &[String], id: &'static str) -> View {
     let head = |name: &'static str, tag: &'static str, w: Option<f32>| {
         let v = view()
             .h_full()
@@ -237,6 +238,19 @@ pub(crate) fn column_header(cols: Cols, merged: bool, det: &[String]) -> View {
             None => v.flex_1(),
         }
     };
+    // The menu of a right click on the header of column `key` (`hideable`:
+    // not TIMESTAMP or MESSAGE, which always show); its id `<id>-head-<key>`.
+    let menu = move |v: View, key: String, hideable: bool| {
+        v.test_id(&format!("{id}-head-{key}")).on_context_menu(move |e: &ContextMenuEvent| {
+            let mut items = Vec::new();
+            if hideable {
+                let k = key.clone();
+                items.push(MenuItem::new("Hide column").on_select(move || w.hide_column(&k)));
+            }
+            items.push(MenuItem::new("Columns…").on_select(move || crate::palette_ui::show_panel(w, Panel::Columns)));
+            let _ = popup_menu_at(items, e.page_position);
+        })
+    };
     let mut h = view()
         .h(px(26.0))
         .flex_none()
@@ -244,25 +258,41 @@ pub(crate) fn column_header(cols: Cols, merged: bool, det: &[String]) -> View {
         .bg(rgb(pal::DOCK))
         .border_b(px(1.0))
         .border_color(rgb(pal::LINE))
-        .test_id("columns")
+        .test_id(id)
         .child(view().w(px(COL_GUTTER)).flex_none())
-        .child(head("TIMESTAMP", "pinned", Some(COL_TIME)).border_color(rgb(pal::LINE)));
+        .child(menu(head("TIMESTAMP", "pinned", Some(COL_TIME)).border_color(rgb(pal::LINE)), "time".into(), false));
     if merged && cols.source {
-        h = h.child(head("SOURCE", "", Some(COL_SOURCE)));
+        h = h.child(menu(head("SOURCE", "", Some(COL_SOURCE)), "source".into(), true));
     }
     if cols.level {
-        h = h.child(head("LEVEL", "", Some(COL_LEVEL)));
+        h = h.child(menu(head("LEVEL", "", Some(COL_LEVEL)), "level".into(), true));
     }
     if cols.module {
-        h = h.child(head("MODULE", "", Some(COL_MODULE)));
+        h = h.child(menu(head("MODULE", "", Some(COL_MODULE)), "module".into(), true));
     }
     for key in det {
-        h = h.child(head_owned(key.clone(), "detected", COL_DETECTED));
+        h = h.child(menu(head_owned(key.clone(), "detected", COL_DETECTED), key.clone(), true));
     }
-    if cols.message {
-        h = h.child(head("MESSAGE", "", None));
+    // MESSAGE, and at its end "+N hidden", which opens Columns.
+    let hidden = cols.hidden(merged);
+    let mut message = head("MESSAGE", "", None);
+    if hidden > 0 {
+        message = message.child(spacer()).child(
+            view()
+                .h(px(18.0))
+                .px(px(6.0))
+                .rounded(px(4.0))
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .label("Columns switched off: show Columns")
+                .test_id(&format!("{id}-hidden"))
+                .on_press(move || crate::palette_ui::show_panel(w, Panel::Columns))
+                .child(ui(format!("+{hidden} hidden")).text_size(px(10.5)).text_color(rgb(pal::ACCENT))),
+        );
     }
-    h
+    h.child(menu(message, "message".into(), false))
 }
 
 /// The header of a Detected column: its key, and "detected".

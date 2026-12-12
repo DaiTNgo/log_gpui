@@ -38,26 +38,32 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                         .child(switch(on))
                 };
                 let m = merged();
-                let shown = 1 + (m && c.source) as usize + c.level as usize + c.module as usize + c.message as usize + w.det_cols.with(|v| v.len());
+                // TIMESTAMP and MESSAGE always show.
+                let shown = 2 + (m && c.source) as usize + c.level as usize + c.module as usize + w.det_cols.with(|v| v.len());
+                let fixed = |label: &'static str, note: &'static str, id: &'static str| {
+                    view()
+                        .h(px(26.0))
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .pl(px(23.0))
+                        .pr(px(8.0))
+                        .mx(px(6.0))
+                        .test_id(id)
+                        .child(mono(label).flex_1().text_color(rgb(pal::FG)))
+                        .child(ui(note).text_size(px(11.0)).text_color(rgb(pal::FAINT)))
+                };
                 view()
                     .child(head(Panel::Columns.label(), format!("{shown} shown"), None))
-                    .child(
-                        view()
-                            .mt(px(4.0))
-                            .h(px(26.0))
-                            .flex_row()
-                            .items_center()
-                            .gap(px(8.0))
-                            .pl(px(23.0))
-                            .pr(px(8.0))
-                            .mx(px(6.0))
-                            .child(mono("TIMESTAMP").flex_1().text_color(rgb(pal::FG)))
-                            .child(ui("pinned").text_size(px(11.0)).text_color(rgb(pal::FAINT))),
-                    )
-                    .child(when(move || merged(), move || row("SOURCE", cols.get().source, "col-source", |c| c.source = !c.source)))
+                    .child(fixed("TIMESTAMP", "pinned", "col-time").mt(px(4.0)))
+                    // Switched here, SOURCE no longer follows Settings' Source Column.
+                    .child(when(move || merged(), move || row("SOURCE", cols.get().source, "col-source", |c| {
+                        c.source = !c.source;
+                        c.source_own = true;
+                    })))
                     .child(row("LEVEL", c.level, "col-level", |c| c.level = !c.level))
                     .child(row("MODULE", c.module, "col-module", |c| c.module = !c.module))
-                    .child(row("MESSAGE", c.message, "col-message", |c| c.message = !c.message))
+                    .child(fixed("MESSAGE", "always shown", "col-message"))
                     .child(untracked(|| detected_columns(w)))
             }
             Panel::Filter => untracked(|| filter(w)),

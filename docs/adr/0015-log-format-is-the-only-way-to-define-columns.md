@@ -1,5 +1,7 @@
 # 0015. Log Format Is The Only Way To Define Columns; The Extraction Rule Is Removed
 
+_Partly superseded by ADR-0021: one column switch for the Unified Canvas and the Focus Pane both (replaces "The Columns section only shows and hides columns of the Focus Pane" and "The Unified Canvas shows every column")._
+
 _Replaces the part of ADR-0013 that lets users define columns with an Extraction Rule ("Make column…"), and its Focus Pane line about order, widths and Column Labels._
 
 ## Context

@@ -29,6 +29,9 @@ pub enum Undo {
     /// tabs at their places (`tabs`), the one that showed (`shown`), and its
     /// Bookmarks and Markers.
     RemoveSpace(Box<Removed>),
+    /// The columns as they were before one was hidden from its Column
+    /// Header, in the view it was hidden in (a Log Space or a File View).
+    Cols { at: Option<(u64, Option<usize>)>, cols: Cols, det: Vec<String> },
 }
 
 /// What Remove Log Space took away, for its Undo.
@@ -225,14 +228,31 @@ impl Panel {
     }
 }
 
-/// The columns that can be switched off in Columns (TIMESTAMP stays: it is pinned).
+/// The fixed columns that can be switched off in Columns, one switch for
+/// the Main View and the Bottom View both. TIMESTAMP and MESSAGE have no
+/// switch: they always show. A Log Space keeps its own (in its `ViewState`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Cols {
     /// The file of each row: shown only in a Log Space of several files.
     pub source: bool,
     pub level: bool,
     pub module: bool,
-    pub message: bool,
+    /// SOURCE was switched in Columns: Settings' Source Column no longer sets it.
+    #[serde(default)]
+    pub source_own: bool,
+}
+
+impl Cols {
+    /// A new Log Space's columns: LEVEL and MODULE on, SOURCE as Settings' Source Column says.
+    pub fn starting(source: bool) -> Self {
+        Cols { source, level: true, module: true, source_own: false }
+    }
+
+    /// How many columns are switched off ("+N hidden"): SOURCE only counts
+    /// in a Log Space of several files (`merged`).
+    pub fn hidden(&self, merged: bool) -> usize {
+        (merged && !self.source) as usize + !self.level as usize + !self.module as usize
+    }
 }
 
 /// Every signal of the workspace window.
@@ -357,7 +377,7 @@ impl Ws {
             toast_action: signal(None),
             toast_seq: signal(0),
             regex: signal(false),
-            cols: signal(Cols { source: true, level: true, module: true, message: true }),
+            cols: signal(Cols::starting(true)),
             det_cols: signal(Vec::new()),
             query: signal(String::new()),
             time_from: signal(String::new()),
@@ -471,6 +491,38 @@ impl Ws {
         });
     }
 
+    /// "Hide column" of a Column Header: switches column `key` off in both
+    /// views (`source`, `level`, `module`, or a Detected Field's key, which
+    /// is then no longer read), with an Undo. TIMESTAMP and MESSAGE always show.
+    pub fn hide_column(self, key: &str) {
+        let (before, det) = (self.cols.get_untracked(), self.det_cols.get_untracked());
+        let mut c = before;
+        let name = match key {
+            "source" => {
+                c.source = false;
+                c.source_own = true;
+                "SOURCE".to_string()
+            }
+            "level" => {
+                c.level = false;
+                "LEVEL".to_string()
+            }
+            "module" => {
+                c.module = false;
+                "MODULE".to_string()
+            }
+            "time" | "message" => return,
+            k if det.iter().any(|d| d == k) => {
+                self.det_cols.set(det.iter().filter(|d| *d != k).cloned().collect());
+                k.to_string()
+            }
+            _ => return,
+        };
+        self.cols.set(c);
+        let at = self.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part)));
+        self.did(format!("Hid {name}"), Undo::Cols { at, cols: before, det });
+    }
+
     /// ⌘Z, or the toast's Undo: takes back the newest change.
     pub fn undo(self) {
         let Ws { selected, undo_stack, toast, toast_undo, .. } = self;
@@ -483,6 +535,13 @@ impl Ws {
             Undo::Marks(kept) => self.marks.kept.set(kept),
             Undo::Files(files) => crate::commands::restore(self, files),
             Undo::RemoveSpace(r) => self.put_back(*r),
+            // Only in the view it was hidden in (another tab shows: nothing).
+            Undo::Cols { at, cols, det } => {
+                if self.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part))) == at {
+                    self.cols.set(cols);
+                    self.det_cols.set(det);
+                }
+            }
         }
         toast.set(String::new());
         toast_undo.set(false);
