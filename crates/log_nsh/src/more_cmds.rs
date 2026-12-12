@@ -12,6 +12,7 @@ use crate::state::*;
 /// `user@host:/path`; the server is listed there, without leaving it.
 pub fn quick_connect(w: Ws) {
     w.open_picker();
+    w.pk_opt.quick.set(true);
 }
 
 pub fn commands() -> Vec<Command> {

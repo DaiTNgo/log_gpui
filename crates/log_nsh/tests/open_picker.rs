@@ -78,6 +78,9 @@ fn the_pickers_choices() {
     }
     let mut servers = ServerStore::default();
     servers.save(Server::new("prod-2", "10.20.4.12", "deploy", AuthMethod::Agent { socket: Default::default(), preferred_key: None })).unwrap();
+    // `pw` in the host: the fake asks a password when connecting.
+    servers.save(Server::new("vault", "pw.vault", "root", AuthMethod::Password)).unwrap();
+    servers.save(Server::new("vault-2", "pw.vault2", "root", AuthMethod::Password)).unwrap();
     std::fs::create_dir_all(root.join("cfg")).unwrap();
     servers.save_to(&root.join("cfg/servers.json")).unwrap();
     let mut store = Store::load();
@@ -179,7 +182,7 @@ fn the_pickers_choices() {
     // ---- ... and the picker stays, listing the new Device; no Device page opens.
     assert!(shows(&app, "id:picker"), "the picker stays open: {:?}", texts(&app));
     let listed = format!("{}:/var/log/", d.name);
-    assert!(!has(&app, "Sign in to") && has(&app, &listed), "lists the Device: {:?}", texts(&app));
+    until(&mut app, "lists the new Device", |a| !has(a, "Sign in to") && has(a, &listed));
     // Back: to before the server was typed (here, the start list); then no Back.
     press(&mut app, "pk-back");
     assert!(has(&app, "Browse this Mac…") && !shows(&app, "id:pk-back"), "back to the start: {:?}", texts(&app));
@@ -203,5 +206,33 @@ fn the_pickers_choices() {
     assert!(shows(&app, "id:open-files") && !shows(&app, "id:open-more"), "no dropdown");
     app.press_key("mod+shift+o").unwrap();
     settle(&mut app, 200);
-    assert!(shows(&app, "id:picker") && shows(&app, "id:pk-quick"), "Quick Connect is the picker: {:?}", texts(&app));
+    assert!(shows(&app, "id:picker") && shows(&app, "id:pk-quick-help") && shows(&app, "id:pk-quick-how"), "Quick Connect is the picker: {:?}", texts(&app));
+    // How to sign in is laid out before anything is typed; Back goes to the start list.
+    press(&mut app, "pk-sign-password");
+    assert!(has(&app, "Asked here when it connects."), "{:?}", texts(&app));
+    press(&mut app, "pk-back");
+    assert!(has(&app, "Browse this Mac…") && shows(&app, "id:pk-quick"), "{:?}", texts(&app));
+    // ... and the row of the start list opens it too.
+    press(&mut app, "pk-quick");
+    assert!(shows(&app, "id:pk-quick-help"), "{:?}", texts(&app));
+    app.press_key("escape").unwrap();
+    settle(&mut app, 150);
+
+    // ---- A Device that asks a password asks it in the picker; then its folder lists.
+    pick(&mut app, "vault:/var/log/api/");
+    until(&mut app, "asks the password", |a| shows(a, "id:dev-answer"));
+    assert!(has(&app, "Connecting to vault") && shows(&app, "id:pk-connecting"), "{:?}", texts(&app));
+    app.type_text("id:dev-answer", "secret").unwrap();
+    press(&mut app, "dev-answer-go");
+    until(&mut app, "lists the folder", |a| shows(a, "id:pk-rfile-app.log") && !shows(a, "id:pk-connecting"));
+    app.press_key("escape").unwrap();
+    settle(&mut app, 150);
+
+    // ---- Cancel: why it did not connect, and Try again asks again.
+    pick(&mut app, "vault-2:/var/log/api/");
+    until(&mut app, "asks the password", |a| shows(a, "id:dev-answer"));
+    press(&mut app, "pk-connect-cancel");
+    until(&mut app, "says why", |a| shows(a, "id:pk-connect-error") && shows(a, "id:pk-connect-again"));
+    press(&mut app, "pk-connect-again");
+    until(&mut app, "asks again", |a| shows(a, "id:dev-answer"));
 }

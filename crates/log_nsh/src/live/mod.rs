@@ -912,6 +912,7 @@ pub fn follow_end(w: Ws) {
 pub fn install(w: Ws) {
     register(w);
     picker::install(w);
+    picker::install_leave(w);
 }
 
 /// What the Terminal takes before a command runs on the Live Log Space

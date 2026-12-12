@@ -6,6 +6,7 @@
 //! open ("Follow other files…" opens the picker on `prod-2:` into its space).
 
 use crate::device::{self, Device, FileEntry, Follow};
+use crate::devices::Conn;
 use crate::kit::*;
 use crate::picker::{Recent, Verb};
 use crate::picker_ui::{Since, foot, go_button, opt, opt_off, options_button, orow, pop_menu, seg, sentence, tok};
@@ -26,11 +27,14 @@ pub struct PkState {
     pub listing: Signal<Option<(String, String, Option<Result<Vec<FileEntry>, String>>)>>,
     /// The Device the Default Logs were ticked for.
     seeded: Signal<String>,
+    /// The Device the picker started connecting (once: after a failure it
+    /// waits for Try again).
+    tried: Signal<String>,
 }
 
 impl PkState {
     pub fn new() -> Self {
-        PkState { into: signal(None), into_menu: signal(false), ticks: signal(Vec::new()), listing: signal(None), seeded: signal(String::new()) }
+        PkState { into: signal(None), into_menu: signal(false), ticks: signal(Vec::new()), listing: signal(None), seeded: signal(String::new()), tried: signal(String::new()) }
     }
 
     pub fn reset(self) {
@@ -38,6 +42,7 @@ impl PkState {
         self.into_menu.set(false);
         self.ticks.set(Vec::new());
         self.seeded.set(String::new());
+        self.tried.set(String::new());
     }
 }
 
@@ -110,10 +115,22 @@ pub fn install(w: Ws) {
             return;
         }
         let Some(t) = parse(&q) else { return };
+        let Some(d) = w.dev.get(device_of(&t)) else { return };
+        // Not connected yet: it connects first, and asks here (`connecting`).
+        let conn = w.dev.rt.with(|m| m.get(&d.name).map(|r| r.conn)).unwrap_or_default();
+        if d.supported() && conn != Conn::On {
+            let name = d.name.clone();
+            untracked(|| {
+                if conn == Conn::Off && pk.tried.get() != name {
+                    pk.tried.set(name.clone());
+                    crate::devices::connect_quiet(w, &name);
+                }
+            });
+            return;
+        }
         if matches!(t, Typed::Command(..)) {
             return;
         }
-        let Some(d) = w.dev.get(device_of(&t)) else { return };
         let dir = dir_for(&d, &t);
         untracked(|| {
             // Another Device: the ticks were its.
@@ -149,6 +166,32 @@ pub fn install(w: Ws) {
                     pk.listing.set(Some((d.name.clone(), dir, Some(r))));
                 })
             });
+        });
+    });
+}
+
+/// The picker left a Device it was signing in to (another one is typed, a
+/// path of this Mac, or it closed) while that one still asks: the question
+/// is cancelled, so it is not left waiting where nobody sees it.
+pub fn install_leave(w: Ws) {
+    let pk = w.live.pk;
+    effect(move || {
+        let open = w.pk_open.get();
+        let q = w.pk_q.get();
+        let tried = pk.tried.get();
+        if tried.is_empty() {
+            return;
+        }
+        let here = open && !crate::picker::is_local(q.trim()) && parse(&q).is_some_and(|t| device_of(&t) == tried);
+        if here {
+            return;
+        }
+        untracked(|| {
+            let rt = w.dev.rt_of(&tried);
+            if rt.conn == Conn::Connecting && (rt.ask.is_some() || rt.host_key.is_some()) {
+                crate::devices::release_quiet(w, &tried);
+            }
+            pk.tried.set(String::new());
         });
     });
 }
@@ -378,6 +421,64 @@ fn note(t: impl Into<SharedString>, color: u32) -> View {
     view().p(px(14.0)).child(text(t.into()).font_family(SANS).text_size(px(12.0)).text_color(rgb(color)))
 }
 
+/// A Device not connected yet, in place of its folder: the steps of
+/// connecting, then what it asks (a password, a key's passphrase, a one-time
+/// code, a host key to trust), answered here; or why it failed, with Try
+/// again. None once it is connected.
+fn connecting(w: Ws, name: &str) -> Option<View> {
+    let d = w.dev.get(name)?;
+    let rt = w.dev.rt_of(name);
+    if !d.supported() || rt.conn == Conn::On {
+        return None;
+    }
+    let n = name.to_string();
+    let title = view()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .child(icon(ic::DEVICES, 14.0).text_color(rgb(pal::HINT)))
+        .child(ui(format!("Connecting to {name}")).text_size(px(13.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG)))
+        .child(mono(d.full()).flex_1().truncate().text_size(px(11.5)).text_color(rgb(pal::FAINT)));
+    let mut card = view().mx(px(14.0)).my(px(10.0)).p(px(16.0)).gap(px(12.0)).rounded(px(8.0)).border_1().border_color(rgb(pal::LINE)).bg(rgb(pal::BG)).test_id("pk-connecting").child(title);
+    let failed = rt.conn == Conn::Off && w.live.pk.tried.get() == n && !rt.error.is_empty();
+    if failed || (rt.conn == Conn::Lost && d.asks) {
+        let why = if failed { format!("Could not connect: {}", rt.error) } else { format!("Connection lost at {}.", rt.lost_at) };
+        let again = n.clone();
+        let settings = n.clone();
+        return Some(
+            card.child(text(why).font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::ERROR)).test_id("pk-connect-error")).child(
+                view()
+                    .flex_row()
+                    .gap(px(8.0))
+                    .child(crate::devices::tab::button("Try again", "pk-connect-again", true, move || crate::devices::connect_quiet(w, &again)))
+                    .child(crate::devices::tab::button("Device Settings", "pk-connect-settings", false, move || {
+                        w.close_picker();
+                        crate::devices::open_settings(w, &settings);
+                    })),
+            ),
+        );
+    }
+    let why = if rt.host_key.is_some() {
+        "The first time on this server: check its key before trusting it. Once trusted it is not asked again."
+    } else if rt.ask.is_some() {
+        "Its folders show once you sign in. Nothing typed here is kept unless the Device's Settings say so."
+    } else {
+        "Its folders show once it is connected."
+    };
+    card = card.child(ui(why).text_size(px(12.0)).text_color(rgb(pal::MUTED))).child(crate::devices::tab::sign_in(w, n.clone()));
+    let cancel = crate::devices::tab::button("Cancel", "pk-connect-cancel", false, move || {
+        if w.dev.rt_of(&n).host_key.is_some() {
+            crate::devices::trust(w, &n, false);
+        } else if w.dev.rt_of(&n).ask.is_some() {
+            crate::devices::answer(w, &n, None);
+        } else {
+            crate::devices::release_quiet(w, &n);
+            crate::picker_ui::go_back(w);
+        }
+    });
+    Some(view().py(px(4.0)).child(card.child(view().flex_row().child(spacer()).child(cancel))))
+}
+
 /// The list of the picker when a Device is typed.
 pub fn body(w: Ws) -> View {
     let pk = w.live.pk;
@@ -412,6 +513,9 @@ pub fn body(w: Ws) -> View {
         }
         return v;
     };
+    if let Some(v) = connecting(w, &name) {
+        return v;
+    }
     if let Typed::Command(_, c) = &t {
         return note(
             if c.is_empty() { format!("Type the command to run on {name}; its output is the log: {name}$ kubectl logs -f worker") } else { format!("Runs {c} on {name}; what it prints is the log, read as it comes.") },

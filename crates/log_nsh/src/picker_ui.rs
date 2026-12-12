@@ -70,6 +70,9 @@ pub struct PkOpts {
     /// Quick Connect: how to sign in, and through which Jump Server.
     pub sign_in: Signal<SignIn>,
     pub jump: Signal<Option<String>>,
+    /// Quick Connect… was picked: the list shows how to type a server and
+    /// how to sign in to it, before anything is typed.
+    pub quick: Signal<bool>,
     /// Archives opened in the list, with their files (or why not).
     pub zips: Signal<Vec<(PathBuf, Result<Vec<(String, u64)>, String>)>>,
     /// Files inside Archives ticked one by one: the Archive and the entry.
@@ -95,6 +98,7 @@ impl PkOpts {
             pop: signal(None),
             sign_in: signal(SignIn::Agent),
             jump: signal(None),
+            quick: signal(false),
             zips: signal(Vec::new()),
             entries: signal(Vec::new()),
             more_devs: signal(false),
@@ -113,6 +117,7 @@ impl PkOpts {
         self.pop.set(None);
         self.sign_in.set(SignIn::Agent);
         self.jump.set(None);
+        self.quick.set(false);
         self.zips.set(Vec::new());
         self.entries.set(Vec::new());
         self.more_devs.set(false);
@@ -937,7 +942,10 @@ fn start_list(w: Ws) -> View {
     if !all && n > 4 {
         v = v.child(row(ic::DEVICES, pal::GHOST, format!("+{} more", n - 4), String::new(), String::new()).test_id("pk-dev-more").on_press(move || o.more_devs.set(true)));
     }
-    v = v.child(row(ic::PLUS, pal::HINT, "Quick Connect…".into(), "type user@host:/path above".into(), "⌘⇧O".into()).test_id("pk-quick").on_press(move || pk_field.focus()));
+    v = v.child(row(ic::PLUS, pal::HINT, "Quick Connect…".into(), "a server that is no Device yet".into(), "⌘⇧O".into()).test_id("pk-quick").on_press(move || {
+        o.quick.set(true);
+        pk_field.focus();
+    }));
     v = v.child(head("This Mac".into()));
     v = v.child(row(ic::FOLDER, pal::HINT, "~/".into(), "your home folder: tick files in it, or type a path above".into(), String::new()).test_id("pk-home").on_press(move || nav(w, "~/")));
     v.child(row(ic::MAC, pal::HINT, "Browse this Mac…".into(), "the system's open dialog".into(), String::new()).test_id("pk-browse").on_press(move || w.browse_mac()))
@@ -958,6 +966,12 @@ pub fn nav(w: Ws, q: impl Into<String>) {
 
 /// Back: where the picker was before the last step, else its start list.
 pub fn go_back(w: Ws) {
+    // Quick Connect with nothing typed: back to the start list.
+    if w.pk_opt.quick.get_untracked() && w.pk_q.get_untracked().trim().is_empty() {
+        w.pk_opt.quick.set(false);
+        w.pk_field.focus();
+        return;
+    }
     let mut b = w.pk_opt.back.get_untracked();
     let prev = b.pop().unwrap_or_default();
     w.pk_opt.back.set(b);
@@ -977,21 +991,65 @@ fn quick_parts(q: &str) -> (String, String, u16, String) {
     }
 }
 
+/// Quick Connect in the list: the server typed (or how to type one), the
+/// saved Devices on its host, then how to sign in and through which Jump
+/// Server. A password or a new host key is asked here once it connects.
 fn quick_list(w: Ws, q: &str) -> View {
-    let (who, host, port, _) = quick_parts(q);
-    let typed = q.trim().to_string();
-    let mut v = view().py(px(4.0)).child(head("Quick Connect".into())).child(
-        row(ic::DEVICES, pal::HINT, format!("Connect to {who}"), format!("saved as {host} once it connects"), format!("port {port}"))
-            .bg(rgb(pal::SELECTED))
-            .test_id("pk-quick-go")
-            .on_press(move || quick_go(w, &typed)),
-    );
-    // A saved Device on the same host: maybe that one was meant.
-    for d in w.dev.list.get().into_iter().filter(|d| d.host == host) {
-        let n = d.name.clone();
-        v = v.child(row(ic::DEVICES, pal::HINT, d.full(), format!("saved as {} — did you mean this?", d.name), String::new()).test_id(&format!("pk-mean-{n}")).on_press(move || nav(w, format!("{n}:"))));
+    let o = w.pk_opt;
+    let mut v = view().py(px(4.0)).child(head("Quick Connect — a server that is no Device yet".into()));
+    if q.trim().is_empty() {
+        v = v.child(
+            view()
+                .px(px(14.0))
+                .py(px(6.0))
+                .gap(px(4.0))
+                .test_id("pk-quick-help")
+                .child(ui("Type it above, as for ssh:").text_size(px(12.0)).text_color(rgb(pal::MUTED)))
+                .child(mono("ops@10.0.9.14   ops@logs.example.com:2222   ops@10.0.9.14:/var/log/").text_size(px(12.0)).text_color(rgb(pal::FG2))),
+        );
+    } else {
+        let (who, host, port, _) = quick_parts(q);
+        let typed = q.trim().to_string();
+        v = v.child(
+            row(ic::DEVICES, pal::HINT, format!("Connect to {who}"), format!("saved as {host} once it connects"), format!("port {port}"))
+                .bg(rgb(pal::SELECTED))
+                .test_id("pk-quick-go")
+                .on_press(move || quick_go(w, &typed)),
+        );
+        // A saved Device on the same host: maybe that one was meant.
+        for d in w.dev.list.get().into_iter().filter(|d| d.host == host) {
+            let n = d.name.clone();
+            v = v.child(row(ic::DEVICES, pal::HINT, d.full(), format!("saved as {} — did you mean this?", d.name), String::new()).test_id(&format!("pk-mean-{n}")).on_press(move || nav(w, format!("{n}:"))));
+        }
     }
-    v
+    let sign = o.sign_in.get();
+    let ways = [(SignIn::Agent, "ssh-agent", "pk-sign-agent"), (SignIn::Key, "Key file", "pk-sign-key"), (SignIn::Password, "Password", "pk-sign-password")];
+    let sign_seg = seg(ways.iter().map(|&(s, l, id)| (l.to_string(), sign == s, id.to_string(), Rc::new(move || o.sign_in.set(s)) as Rc<dyn Fn()>)).collect());
+    let sign_note = match sign {
+        SignIn::Agent => "The keys ssh-agent holds.",
+        SignIn::Key => "~/.ssh/id_ed25519 (or id_ecdsa, id_rsa); its passphrase is asked here.",
+        SignIn::Password => "Asked here when it connects.",
+    };
+    let jump = o.jump.get();
+    let mut jumps = vec![("Directly".to_string(), jump.is_none(), "pk-through-none".to_string(), Rc::new(move || o.jump.set(None)) as Rc<dyn Fn()>)];
+    for d in w.dev.list.get().into_iter().filter(|d| d.kind == crate::device::Kind::Ssh).take(4) {
+        let n = d.name.clone();
+        jumps.push((format!("via {}", d.name), jump.as_deref() == Some(d.name.as_str()), format!("pk-through-{}", d.name), Rc::new(move || o.jump.set(Some(n.clone())))));
+    }
+    v.child(
+        view()
+            .mx(px(14.0))
+            .mt(px(10.0))
+            .pt(px(10.0))
+            .gap(px(6.0))
+            .border_t(px(1.0))
+            .border_color(rgb(pal::LINE_SOFT))
+            .test_id("pk-quick-how")
+            .child(orow("Sign in", sign_seg))
+            .child(view().pl(px(96.0)).child(ui(sign_note).text_size(px(11.5)).text_color(rgb(pal::FAINT))))
+            .child(orow("Through", seg(jumps)))
+            .child(view().pl(px(96.0)).child(ui("A new host key is shown here to trust before anything is sent.").text_size(px(11.5)).text_color(rgb(pal::FAINT)))),
+    )
 }
 
 /// Saves the server as a Device and lists it here, in the picker: its
@@ -1001,6 +1059,7 @@ fn quick_go(w: Ws, typed: &str) {
     if let Some((name, path)) = crate::devices::quick_save(w, typed, s, j) {
         // In place of what was typed (it names a Device now): Back goes to before it.
         w.pk_opt.pop.set(None);
+        w.pk_opt.quick.set(false);
         w.pk_q.set(format!("{name}:{}", path.unwrap_or_default()));
         w.pk_field.focus();
     }
@@ -1009,6 +1068,9 @@ fn quick_go(w: Ws, typed: &str) {
 fn quick_foot(w: Ws) -> View {
     let o = w.pk_opt;
     let q = w.pk_q.get();
+    if q.trim().is_empty() {
+        return foot(sentence(vec![hint_line("Type user@host above, then Connect")]), vec![go_button("Connect", "pk-connect", false, || {})], Vec::new());
+    }
     let (who, _, _, path) = quick_parts(&q);
     let sign = o.sign_in.get();
     let jump = o.jump.get();
@@ -1049,7 +1111,7 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
         let list_body = dynamic(move || {
             let q = pk_q.get();
             if q.trim().is_empty() {
-                return start_list(w);
+                return if o.quick.get() { quick_list(w, "") } else { start_list(w) };
             }
             if is_quick(w, &q) {
                 return quick_list(w, &q);
@@ -1083,7 +1145,7 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
         let footer = dynamic(move || {
             let q = pk_q.get();
             if q.trim().is_empty() {
-                view()
+                if o.quick.get() { quick_foot(w) } else { view() }
             } else if is_quick(w, &q) {
                 quick_foot(w)
             } else if pk_local() {
@@ -1117,7 +1179,7 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
                     .border_b(px(1.0))
                     .border_color(rgb(pal::LINE_SOFT))
                     // Back: to where the picker was before (the start list at last).
-                    .child(when(move || !pk_q.get().trim().is_empty(), move || {
+                    .child(when(move || !pk_q.get().trim().is_empty() || o.quick.get(), move || {
                         view()
                             .w(px(24.0))
                             .h(px(24.0))

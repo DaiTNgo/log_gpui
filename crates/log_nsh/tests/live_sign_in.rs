@@ -1,9 +1,12 @@
-//! A Live Log Space whose Device wants a password: a dialog asks it over the
-//! window (not only in the Device's tab), and the file reads once it is given.
+//! A Device that wants a password: picked in the Open picker, the picker asks
+//! it in place of the folder, which lists once it is given. A Live Log Space
+//! that reads before anyone signed in (here one opened again from Recent,
+//! without the picker) asks in a dialog over the window, and reads once given.
 //! Its own test binary: the config folder and the fake are per process.
 
 use log_core::remote::server::{AuthMethod, Server, ServerStore};
 use log_nsh::device::{self, FakeRemote, Store};
+use log_nsh::picker::{Recent, Verb};
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};
 use nsh_core::platform::{Environment, Idiom, Os};
@@ -49,6 +52,7 @@ fn live_file_asks_for_the_password_in_a_dialog() {
     }
     let mut servers = ServerStore::default();
     servers.save(Server::new("pw-box", "pw.example", "deploy", AuthMethod::Password)).unwrap();
+    servers.save(Server::new("pw-recent", "pw.recent", "deploy", AuthMethod::Password)).unwrap();
     std::fs::create_dir_all(root.join("cfg")).unwrap();
     servers.save_to(&root.join("cfg/servers.json")).unwrap();
     let mut store = Store::load();
@@ -56,6 +60,9 @@ fn live_file_asks_for_the_password_in_a_dialog() {
     d.default_logs = "/var/log/api/".into();
     store.put("pw-box", &d).unwrap();
 
+    // Followed before: one click in Recent follows it again, without listing first.
+    let again = Recent { name: "pw-recent".into(), paths: vec!["/var/log/api/app.log".into()], device: Some("pw-recent".into()), verb: Verb::Follow, ..Default::default() };
+    log_nsh::picker::remember(&mut Vec::new(), again);
     let fake = FakeRemote::new();
     fake.put("/var/log/api/app.log", "2026-12-08 10:00:01.000 INFO api line 1\n");
     device::set_remote(fake.clone() as Arc<dyn device::Remote>);
@@ -68,21 +75,30 @@ fn live_file_asks_for_the_password_in_a_dialog() {
     let mut app = Headless::start(config).unwrap();
     settle(&mut app, 600);
 
+    // Opened again from Recent: the file cannot read yet, so the dialog asks, whichever tab is shown.
     app.press_key("mod+o").unwrap();
     settle(&mut app, 150);
-    app.clear("id:pk-input").unwrap();
-    app.type_text("id:pk-input", "pw-box").unwrap();
-    until(&mut app, "listed", |a| shows(a, "id:pk-rfile-app.log"));
-    app.press("id:pk-follow").unwrap();
-
-    // The file cannot read yet: the dialog asks, whichever tab is shown.
+    app.press("id:recent-0").unwrap();
     until(&mut app, "dialog", |a| shows(a, "id:live-sign-in"));
-    assert!(has(&app, "Connect to pw-box"), "{:?}", texts(&app));
+    assert!(has(&app, "Connect to pw-recent"), "{:?}", texts(&app));
     assert!(shows(&app, "id:dev-ask"), "the password field");
     assert!(!has(&app, "api line 1"));
-
     app.type_text("id:dev-answer", "secret").unwrap();
     app.submit("id:dev-answer").unwrap();
     until(&mut app, "reads", |a| has(a, "api line 1"));
     assert!(!shows(&app, "id:live-sign-in"), "the dialog closes once connected");
+
+    // Picked in the Open picker: it asks in place of the folder; then it lists.
+    app.press_key("mod+o").unwrap();
+    settle(&mut app, 150);
+    app.clear("id:pk-input").unwrap();
+    app.type_text("id:pk-input", "pw-box").unwrap();
+    until(&mut app, "asked in the picker", |a| shows(a, "id:pk-connecting") && shows(a, "id:dev-answer"));
+    assert!(has(&app, "Connecting to pw-box") && !shows(&app, "id:live-sign-in"), "{:?}", texts(&app));
+    app.type_text("id:dev-answer", "secret").unwrap();
+    app.submit("id:dev-answer").unwrap();
+    until(&mut app, "listed", |a| shows(a, "id:pk-rfile-app.log"));
+    app.press("id:pk-follow").unwrap();
+    settle(&mut app, 300);
+    assert!(!shows(&app, "id:live-sign-in") && !shows(&app, "id:picker"), "signed in already: no dialog: {:?}", texts(&app));
 }
