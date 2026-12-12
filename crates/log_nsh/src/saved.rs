@@ -157,7 +157,7 @@ impl Default for ViewState {
 
 impl ViewState {
     /// The view of a new Log Space: no Search, Filter or Highlights, one
-    /// Focus Tab; its own columns: LEVEL and MODULE on, SOURCE as Settings'
+    /// Focus Tab; its own columns: every column of its Log Format on, SOURCE as Settings'
     /// Source Column says, no Detected Field.
     pub fn fresh(w: Ws) -> Self {
         let pen = w.set.prefs.with_untracked(|p| p.switch("searchHighlight"));
@@ -212,7 +212,7 @@ impl ViewState {
         w.time_from.set(self.time_from.clone());
         w.time_to.set(self.time_to.clone());
         // SOURCE never switched in this view's Columns follows Settings' Source Column.
-        let mut cols = self.cols;
+        let mut cols = self.cols.clone();
         if !cols.source_own {
             cols.source = Self::starting_cols(w).source;
         }
@@ -247,6 +247,10 @@ pub struct SpaceEntry {
     /// Its Bookmarks, by the files and lines they mark.
     #[serde(default)]
     pub bookmarks: Vec<Saved>,
+    /// Its own Log Format, which reads every file while it has two files or
+    /// more (ADR-0022). None: not set yet (the first file's is taken).
+    #[serde(default)]
+    pub format: Option<log_core::log_format::FormatChoice>,
     /// Its lines, while a tab shows it.
     #[serde(skip)]
     pub loaded: Option<Arc<Space>>,
@@ -269,6 +273,7 @@ impl PartialEq for SpaceEntry {
             && self.view == o.view
             && self.part_views == o.part_views
             && self.bookmarks == o.bookmarks
+            && self.format == o.format
     }
 }
 
@@ -280,7 +285,7 @@ impl std::fmt::Debug for SpaceEntry {
 
 impl SpaceEntry {
     pub fn new(id: u64, name: String, kind: SpaceKind, view: ViewState) -> Self {
-        SpaceEntry { id, name, kind, sources: Vec::new(), names: Vec::new(), file_order: Vec::new(), view, part_views: BTreeMap::new(), bookmarks: Vec::new(), loaded: None }
+        SpaceEntry { id, name, kind, sources: Vec::new(), names: Vec::new(), file_order: Vec::new(), view, part_views: BTreeMap::new(), bookmarks: Vec::new(), format: None, loaded: None }
     }
 
     /// Takes the name, files and their names from `sp`, the Log Space as just read.
@@ -308,6 +313,7 @@ impl SpaceEntry {
         if self.file_order.len() != self.names.len() {
             self.file_order.clear();
         }
+        self.format = sp.reading.kept.clone();
         self.loaded = Some(sp.clone());
     }
 
@@ -580,22 +586,27 @@ mod tests {
         e.bookmarks = vec![Saved { list: 1, note: "n".into(), paths: vec!["/x/api.log".into()], lines: vec![(0, 3)] }];
         round_trip(&e);
         round_trip(&TabRef { space: 7, part: Some(1), pinned: true });
+        // Its own Log Format (ADR-0022) is kept.
+        e.format = Some(log_core::log_format::FormatChoice::Format("fmt-1".into()));
+        round_trip(&e);
         // Fields added later read as their defaults.
         let old: SpaceEntry = serde_json::from_str(r#"{"id":1,"name":"a","kind":"Live","sources":[]}"#).unwrap();
         assert_eq!(old.view, ViewState::default());
+        assert_eq!(old.format, None);
         assert_eq!(old.kind, SpaceKind::Live);
     }
 
     #[test]
     fn columns_count_what_is_hidden_and_read_old_files() {
-        let c = Cols { level: false, ..Cols::starting(false) };
+        let c = Cols { off: vec!["level".into()], ..Cols::starting(false) };
+        let auto = crate::formats::fields_of(None);
         // SOURCE counts only in a Log Space of several files.
-        assert_eq!(c.hidden(false), 1);
-        assert_eq!(c.hidden(true), 2);
-        assert_eq!(Cols::starting(true).hidden(true), 0);
+        assert_eq!(c.hidden(&auto, false), 1);
+        assert_eq!(c.hidden(&auto, true), 2);
+        assert_eq!(Cols::starting(true).hidden(&auto, true), 0);
         // A file written when MESSAGE had a switch: the switch is dropped, MESSAGE shows.
         let old: ViewState = serde_json::from_str(r#"{"cols":{"source":true,"level":true,"module":false,"message":false}}"#).unwrap();
-        assert_eq!(old.cols, Cols { module: false, ..Cols::starting(true) });
+        assert_eq!(old.cols, Cols { off: vec!["module".into()], ..Cols::starting(true) });
         round_trip(&ViewState { cols: Cols { source: false, source_own: true, ..Cols::starting(true) }, det_cols: vec!["region".into()], ..ViewState::default() });
     }
 

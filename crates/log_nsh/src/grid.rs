@@ -17,8 +17,9 @@ const BLOCK: usize = 64;
 #[derive(Default)]
 pub(crate) struct Cache {
     space: u64,
-    /// The build of the space read (a Live Log Space is built again as lines come).
-    build: usize,
+    /// The build of the space read (a Live Log Space is built again as lines
+    /// come). Held weakly, so a later build is never at its address.
+    build: std::sync::Weak<crate::space::Space>,
     start: usize,
     rows: Vec<ParsedRow>,
     valid: bool,
@@ -27,10 +28,9 @@ pub(crate) struct Cache {
 pub(crate) fn with_row<T>(cache: &Mutex<Cache>, sp: &SharedSpace, n: usize, f: impl FnOnce(&Cache, usize) -> T) -> T {
     let mut c = cache.lock().unwrap();
     let start = n / BLOCK * BLOCK;
-    let build = Arc::as_ptr(&sp.space) as usize;
-    if !c.valid || c.start != start || c.space != sp.key() || c.build != build {
+    if !c.valid || c.start != start || c.space != sp.key() || !std::ptr::eq(c.build.as_ptr(), Arc::as_ptr(&sp.space)) {
         c.space = sp.key();
-        c.build = build;
+        c.build = Arc::downgrade(&sp.space);
         c.start = start;
         c.valid = true;
         c.rows = sp.space.parsed(start, BLOCK);
@@ -55,7 +55,7 @@ pub(crate) struct ColWidths {
     pub source: f32,
     pub level: f32,
     pub module: f32,
-    /// The Detected Fields switched on, by key.
+    /// The other columns shown (a Log Format's fields, Detected Fields switched on), by key.
     pub det: Vec<(String, f32)>,
 }
 
@@ -69,6 +69,17 @@ impl ColWidths {
     pub fn det(&self, key: &str) -> f32 {
         self.det.iter().find(|(k, _)| k == key).map_or(COL_DETECTED, |(_, w)| *w)
     }
+
+    /// How wide column `c` is.
+    pub fn of(&self, c: &ViewCol) -> f32 {
+        match c {
+            ViewCol::Time => self.time,
+            ViewCol::Source => self.source,
+            ViewCol::Level => self.level,
+            ViewCol::Module => self.module,
+            ViewCol::Field(k) | ViewCol::Detected(k) => self.det(k),
+        }
+    }
 }
 
 /// How wide a column's header is: its name (11 pt, semibold) and, for a
@@ -80,7 +91,7 @@ fn header_width(name: &str, detected: bool) -> f32 {
 /// The widths of the shown space's columns, from the longest value of each
 /// (counted when the lines were indexed: nothing is read).
 pub(crate) fn col_widths(w: Ws) -> ColWidths {
-    let det = w.det_cols.get();
+    let det: Vec<ViewCol> = w.view_cols().into_iter().filter(|c| matches!(c, ViewCol::Field(_) | ViewCol::Detected(_))).collect();
     let Some(max) = w.file.with(|f| f.as_ref().map(|f| f.space.max_chars())) else {
         return ColWidths::default();
     };
@@ -91,7 +102,13 @@ pub(crate) fn col_widths(w: Ws) -> ColWidths {
         source: fit(max.source, "SOURCE", false),
         level: fit(max.level, "LEVEL", false),
         module: fit(max.module, "MODULE", false),
-        det: det.iter().map(|k| (k.clone(), fit(max.fields.get(&log_core::model::FieldKey::new(k)).copied().unwrap_or(0), k, true))).collect(),
+        det: det
+            .iter()
+            .map(|c| {
+                let k = c.key();
+                (k.to_string(), fit(max.fields.get(&log_core::model::FieldKey::new(k)).copied().unwrap_or(0), &c.name(), matches!(c, ViewCol::Detected(_))))
+            })
+            .collect(),
     }
 }
 
@@ -206,7 +223,7 @@ pub(crate) fn at_or(known: Option<usize>, last: bool) -> CellAt {
 
 /// A row; `hl` is the Search whose Matches are painted in its cells. Each
 /// cell's text can be selected (`text_cell`), with its Markers painted.
-pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, cols: Cols, merged: bool, hl: Option<&Compiled>, look: Look, det: &[String]) -> View {
+pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout: &[ViewCol], hl: Option<&Compiled>, look: Look) -> View {
     let selected = g.current;
     // Markers and Text Highlights, in bytes of the stored line.
     let raw = if w.has_paint() { w.file.with(|f| f.as_ref().and_then(|f| f.space.raw(n)).map(|(t, _)| t)) } else { None };
@@ -223,27 +240,31 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, cols: C
         .items_center()
         .bg(rgb(if selected { pal::SELECTED } else { pal::BG }))
         .hover(|s| s.bg(rgb(pal::ROW_HOVER)))
-        .child(gutter(w, n, r.marker, g))
-        .child(one(cell(wd.time).bg(if selected { rgb(pal::SELECTED) } else { rgba(0) }).border_r(px(1.0)).border_color(rgb(pal::LINE)), "time", &r.time, at_or(r.at.time, false), pal::MUTED));
-    if merged && cols.source {
-        let c = if look.value_colors { value_color(&r.source) } else { 0x7A3EB1 };
-        row = row.child(one(cell(wd.source), "source", &r.source, CellAt::Outside, c));
-    }
-    if cols.level {
-        let at = at_or(r.at.level, false);
-        let body = painted_marked(&r.level, r.level_color, hl, selected, &format!("hit-{n}-level"), &marks(at, &r.level)).font_weight(FontWeight(if r.marker.is_some() { 600 } else { 400 }));
-        row = row.child(text_cell(cell(wd.level), w, n, "level", &r.level, at).test_id(&format!("cell-level-{}", n + 1)).child(body));
-    }
-    if cols.module {
-        let c = if look.value_colors { value_color(&r.tag) } else { 0x1D4FB0 };
-        row = row.child(one(cell(wd.module), "module", &r.tag, at_or(r.at.tag, false), c));
-    }
-    for key in det {
-        let i = r.fields.iter().position(|(k, _)| k == key);
-        let v = i.map_or("", |i| r.fields[i].1.as_str());
-        let at = at_or(i.and_then(|i| r.at.fields.get(i).copied().flatten()), false);
-        let c = if look.value_colors { value_color(v) } else { pal::FG2 };
-        row = row.child(one(cell(wd.det(key)), key, v, at, c));
+        .child(gutter(w, n, r.marker, g));
+    for c in layout {
+        row = row.child(match c {
+            ViewCol::Time => one(cell(wd.time).bg(if selected { rgb(pal::SELECTED) } else { rgba(0) }).border_r(px(1.0)).border_color(rgb(pal::LINE)), "time", &r.time, at_or(r.at.time, false), pal::MUTED),
+            ViewCol::Source => {
+                let c = if look.value_colors { value_color(&r.source) } else { 0x7A3EB1 };
+                one(cell(wd.source), "source", &r.source, CellAt::Outside, c)
+            }
+            ViewCol::Level => {
+                let at = at_or(r.at.level, false);
+                let body = painted_marked(&r.level, r.level_color, hl, selected, &format!("hit-{n}-level"), &marks(at, &r.level)).font_weight(FontWeight(if r.marker.is_some() { 600 } else { 400 }));
+                text_cell(cell(wd.level), w, n, "level", &r.level, at).test_id(&format!("cell-level-{}", n + 1)).child(body)
+            }
+            ViewCol::Module => {
+                let c = if look.value_colors { value_color(&r.tag) } else { 0x1D4FB0 };
+                one(cell(wd.module), "module", &r.tag, at_or(r.at.tag, false), c)
+            }
+            ViewCol::Field(key) | ViewCol::Detected(key) => {
+                let i = r.fields.iter().position(|(k, _)| k == key);
+                let v = i.map_or("", |i| r.fields[i].1.as_str());
+                let at = at_or(i.and_then(|i| r.at.fields.get(i).copied().flatten()), false);
+                let c = if look.value_colors { value_color(v) } else { pal::FG2 };
+                one(cell(wd.det(key)), key, v, at, c)
+            }
+        });
     }
     {
         let at = at_or(r.at.message, true);
@@ -275,14 +296,15 @@ pub(crate) fn value_color(v: &str) -> u32 {
 /// View ("fp-columns"): the same columns, in the same order. A right click
 /// on a column's header: "Hide column" (not on TIMESTAMP or MESSAGE) and
 /// "Columns…". "+N hidden" at its end while columns are switched off.
-pub(crate) fn column_header(w: Ws, cols: Cols, merged: bool, det: &[String], id: &'static str) -> View {
-    let head = |name: &'static str, tag: &'static str, w: Option<f32>| {
+pub(crate) fn column_header(w: Ws, layout: &[ViewCol], hidden: usize, id: &'static str) -> View {
+    let head = |name: String, tag: &'static str, w: Option<f32>| {
         let v = view()
             .h_full()
             .flex_row()
             .items_center()
             .gap(px(5.0))
             .px(px(8.0))
+            .overflow_hidden()
             .border_r(px(1.0))
             .border_color(rgb(pal::CELL_LINE))
             .child(cap(name))
@@ -314,23 +336,17 @@ pub(crate) fn column_header(w: Ws, cols: Cols, merged: bool, det: &[String], id:
         .border_b(px(1.0))
         .border_color(rgb(pal::LINE))
         .test_id(id)
-        .child(view().w(px(COL_GUTTER)).flex_none())
-        .child(menu(head("TIMESTAMP", "", Some(wd.time)).border_color(rgb(pal::LINE)), "time".into(), false));
-    if merged && cols.source {
-        h = h.child(menu(head("SOURCE", "", Some(wd.source)), "source".into(), true));
-    }
-    if cols.level {
-        h = h.child(menu(head("LEVEL", "", Some(wd.level)), "level".into(), true));
-    }
-    if cols.module {
-        h = h.child(menu(head("MODULE", "", Some(wd.module)), "module".into(), true));
-    }
-    for key in det {
-        h = h.child(menu(head_owned(key.clone(), "detected", wd.det(key)), key.clone(), true));
+        .child(view().w(px(COL_GUTTER)).flex_none());
+    for c in layout {
+        let tag = if matches!(c, ViewCol::Detected(_)) { "detected" } else { "" };
+        let mut v = head(c.name(), tag, Some(wd.of(c)));
+        if *c == ViewCol::Time {
+            v = v.border_color(rgb(pal::LINE));
+        }
+        h = h.child(menu(v, c.key().to_string(), *c != ViewCol::Time));
     }
     // MESSAGE, and at its end "+N hidden", which opens Columns.
-    let hidden = cols.hidden(merged);
-    let mut message = head("MESSAGE", "", None);
+    let mut message = head("MESSAGE".into(), "", None);
     if hidden > 0 {
         message = message.child(spacer()).child(
             view()
@@ -350,26 +366,9 @@ pub(crate) fn column_header(w: Ws, cols: Cols, merged: bool, det: &[String], id:
     h.child(menu(message, "message".into(), false))
 }
 
-/// The header of a Detected column: its key, and "detected".
-fn head_owned(name: String, tag: &'static str, w: f32) -> View {
-    view()
-        .h_full()
-        .w(px(w))
-        .flex_none()
-        .flex_row()
-        .items_center()
-        .gap(px(5.0))
-        .px(px(8.0))
-        .overflow_hidden()
-        .border_r(px(1.0))
-        .border_color(rgb(pal::CELL_LINE))
-        .child(cap(name))
-        .child(text(tag).font_family(SANS).text_size(px(10.0)).text_color(rgb(pal::FAINT)))
-}
-
 /// The Parsed View: every row of the space shown, read a block at a time.
 pub fn grid(w: Ws) -> impl IntoElement {
-    let Ws { file, selected, cols, list, search, fh, marks, .. } = w;
+    let Ws { file, selected, list, search, fh, marks, .. } = w;
     let line_count = move || w.line_count();
     let cache = Arc::new(Mutex::new(Cache::default()));
     let look = w.set.prefs.with_untracked(|p| Look { row_h: p.row_h(), syntax: p.switch("syntaxColor"), value_colors: p.switch("valueColors") });
@@ -386,9 +385,7 @@ pub fn grid(w: Ws) -> impl IntoElement {
             let n = at.index();
             let Some(sp) = file.get() else { return view().h(px(row_h)) };
             let g = GutterState { current: selected.get() == Some(n), kept: marks.kept.with(|_| w.in_bookmark(n)) };
-            let c = cols.get();
-            let det = w.det_cols.get();
-            let m = sp.space.is_merged();
+            let layout = w.view_cols();
             let hl = search.found.with(|f| f.compiled.clone());
             // A Highlight Rule that matches the row paints its background.
             let paint = fh.paints.with(|p| p.as_ref().and_then(|p| p.color(sp.key(), n)));
@@ -398,7 +395,7 @@ pub fn grid(w: Ws) -> impl IntoElement {
             let (row, gap) = with_row(&cache, &sp, n, |cache, i| match cache.rows.get(i) {
                 Some(r) => {
                     let gap = if brk.is_none() { crate::view_nav::row_gap(&sp, n, &r.time, gap_s) } else { None };
-                    (parsed_row(w, n, r, g, c, m, hl.as_deref(), look, &det), gap)
+                    (parsed_row(w, n, r, g, &layout, hl.as_deref(), look), gap)
                 }
                 None => (view().h(px(row_h)), None),
             });
@@ -441,19 +438,8 @@ const MAX_CHARS: f32 = 4000.0;
 /// columns shown, and MESSAGE as wide as the widest one of the longest
 /// lines. Never less than the view: MESSAGE then fills it.
 pub(crate) fn content_width(w: Ws) -> f32 {
-    let c = w.cols.get();
-    let merged = w.merged();
     let wd = w.widths.get();
-    let mut fixed = COL_GUTTER + wd.time + wd.det.iter().map(|(_, w)| w).sum::<f32>();
-    if merged && c.source {
-        fixed += wd.source;
-    }
-    if c.level {
-        fixed += wd.level;
-    }
-    if c.module {
-        fixed += wd.module;
-    }
+    let fixed = COL_GUTTER + w.view_cols().iter().map(|c| wd.of(c)).sum::<f32>();
     let widest = w.file.with(|f| f.as_ref().map_or(0, |f| f.space.widest_message())) as f32;
     // MESSAGE's padding (8 on each side), and a character to spare.
     fixed + 16.0 + (widest.min(MAX_CHARS) + 1.0) * CHAR_W

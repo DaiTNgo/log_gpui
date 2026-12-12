@@ -5,6 +5,7 @@
 
 use crate::file::{GoTo, ParsedRow, Stats, clock, clock_ms};
 use log_core::filter_index::{ViewIndex, ViewIndexRead};
+use log_core::log_format::{FormatChoice, LogFormat};
 use log_core::space_view::{ParsedFile, build_space_view};
 use log_core::view_data::{BoundRows, ViewData};
 use log_core::workspace::log_space::{LogSpace, LogSpaceKind};
@@ -22,6 +23,35 @@ pub struct SpaceFile {
     /// It was not found when the Log Space was read: it is there with no
     /// lines, keeping its place and name, until it is located or removed.
     pub missing: bool,
+    /// Most of its lines do not match the Log Format of its Log Space (of
+    /// several files): its row in the sidebar carries a warning.
+    pub mismatch: bool,
+}
+
+/// The Log Format a Log Space reads its lines with (ADR-0022), and the
+/// columns it gives the views.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reading {
+    /// The format applied (None: Auto-detect): the file's own in a Log
+    /// Space of one file, the Log Space's in one of several.
+    pub format: Option<LogFormat>,
+    /// The Log Space's own Log Format, to keep with it (None: not set yet).
+    pub kept: Option<FormatChoice>,
+    /// The format's fields in its order (`timestamp`, `pid`, `level`, …).
+    pub fields: Vec<String>,
+}
+
+impl Default for Reading {
+    fn default() -> Self {
+        Reading::of(None, None)
+    }
+}
+
+impl Reading {
+    pub fn of(format: Option<LogFormat>, kept: Option<FormatChoice>) -> Self {
+        let fields = crate::formats::fields_of(format.as_ref());
+        Reading { format, kept, fields }
+    }
 }
 
 pub struct Space {
@@ -43,18 +73,20 @@ pub struct Space {
     /// Each row's level as the ruler counts it (0 other, 1 warn, 2 error), so
     /// rows added at the end are counted without reading the others again.
     levels: Arc<Vec<u8>>,
+    /// The Log Format its lines are read with.
+    pub reading: Reading,
 }
 
 impl SpaceFile {
     /// A file already read (the lines a Live file holds), called `name`;
     /// `path` is what it is known by (`prod-2:/var/log/api/app.log`).
     pub fn read(name: String, path: PathBuf, parsed: ParsedFile) -> Self {
-        Self { name, path, parsed, missing: false }
+        Self { name, path, parsed, missing: false, mismatch: false }
     }
 
     /// The same file, for another Log Space made from it.
     fn again(&self) -> Self {
-        Self { name: self.name.clone(), path: self.path.clone(), parsed: self.parsed.clone(), missing: self.missing }
+        Self { name: self.name.clone(), path: self.path.clone(), parsed: self.parsed.clone(), missing: self.missing, mismatch: self.mismatch }
     }
 
     pub fn line_count(&self) -> usize {
@@ -158,15 +190,27 @@ impl Space {
     /// not there is kept with no lines, marked `missing`; any other file that
     /// cannot be read fails the whole open, naming it.
     pub fn open(name: String, paths: &[PathBuf], buckets: usize, labels: usize) -> io::Result<Self> {
-        Self::open_named(name, paths, &[], buckets, labels)
+        Self::open_named(name, paths, &[], None, buckets, labels)
     }
 
     /// As [`Space::open`], with the files called `names` (in the order of
     /// `paths`); a file without one is called by its file name, numbered.
-    pub fn open_named(name: String, paths: &[PathBuf], names: &[String], buckets: usize, labels: usize) -> io::Result<Self> {
+    /// `kept` is the Log Space's own Log Format: with two files or more,
+    /// every file is read with it (with the first file's when None).
+    pub fn open_named(name: String, paths: &[PathBuf], names: &[String], kept: Option<FormatChoice>, buckets: usize, labels: usize) -> io::Result<Self> {
+        let lib = crate::formats::library();
+        Self::open_in(&lib, name, paths, names, kept, buckets, labels)
+    }
+
+    /// As [`Space::open_named`], with the Log Formats of `lib`.
+    pub fn open_in(lib: &[LogFormat], name: String, paths: &[PathBuf], names: &[String], kept: Option<FormatChoice>, buckets: usize, labels: usize) -> io::Result<Self> {
+        let own: Vec<Option<LogFormat>> = paths.iter().map(|p| crate::formats::format_for(lib, p)).collect();
+        let own_refs: Vec<Option<&LogFormat>> = own.iter().map(Option::as_ref).collect();
+        let (applied, kept) = log_core::log_format::space_format(lib, kept.as_ref(), &own_refs);
+        let reading = Reading::of(applied.cloned(), kept);
         let mut parsed = Vec::new();
         for path in paths {
-            match crate::formats::parsed(path) {
+            match crate::formats::parsed_as(path, reading.format.as_ref()) {
                 Ok(p) => parsed.push((path.clone(), p, false)),
                 Err(e) if e.kind() == io::ErrorKind::NotFound || matches!(path.try_exists(), Ok(false)) => {
                     parsed.push((path.clone(), ParsedFile::failed(format!("{}: not found", path.display())), true));
@@ -177,12 +221,22 @@ impl Space {
         let mut given: Vec<String> = names.iter().take(paths.len()).cloned().collect();
         let rest = file_names(&paths[given.len()..], &given);
         given.extend(rest);
-        let files = parsed.into_iter().zip(given).map(|((path, parsed, missing), name)| SpaceFile { name, path, parsed, missing }).collect();
-        Ok(Self::of(name, files, buckets, labels))
+        let files = parsed.into_iter().zip(given).map(|((path, parsed, missing), name)| SpaceFile { name, path, parsed, missing, mismatch: false }).collect();
+        Ok(Self::of(name, files, reading, buckets, labels))
     }
 
     /// A Log Space of files already read: merged by timestamp, then counted.
-    fn of(name: String, files: Vec<SpaceFile>, buckets: usize, labels: usize) -> Self {
+    /// In a Log Space of several files, a file most of whose lines its Log
+    /// Format does not match is marked (`mismatch`).
+    fn of(name: String, mut files: Vec<SpaceFile>, reading: Reading, buckets: usize, labels: usize) -> Self {
+        if files.len() > 1 {
+            if let Some(f) = &reading.format {
+                for file in files.iter_mut().filter(|x| !x.missing) {
+                    let (miss, seen) = crate::formats::mismatches(&file.parsed, f);
+                    file.mismatch = seen > 0 && miss * 2 > seen;
+                }
+            }
+        }
         let mut space = LogSpace::new(name.clone(), name.clone(), LogSpaceKind::Static);
         let as_text: Vec<String> = files.iter().map(|f| f.path.to_string_lossy().into_owned()).collect();
         let _ = space.add_imported_files(&as_text);
@@ -199,16 +253,16 @@ impl Space {
         }
         let built = build_space_view(&space, &parsed);
         let alone = ordered.iter().map(|_| OnceLock::new()).collect();
-        let mut out = Self { name, files: ordered, view: built.view, parsed, index: built.index, stats: Stats::default(), buckets, labels, alone, levels: Arc::default() };
+        let mut out = Self { name, files: ordered, view: built.view, parsed, index: built.index, stats: Stats::default(), buckets, labels, alone, levels: Arc::default(), reading };
         let mut levels = Vec::new();
         out.stats = out.count(0, Stats::default(), &mut levels);
         out.levels = Arc::new(levels);
         out
     }
 
-    /// A Log Space of files already read (`SpaceFile::read`), merged by timestamp.
-    pub fn of_read(name: String, files: Vec<SpaceFile>, buckets: usize, labels: usize) -> Self {
-        Self::of(name, files, buckets, labels)
+    /// A Log Space of files already read (`SpaceFile::read`) with `reading`, merged by timestamp.
+    pub fn of_read(name: String, files: Vec<SpaceFile>, reading: Reading, buckets: usize, labels: usize) -> Self {
+        Self::of(name, files, reading, buckets, labels)
     }
 
     /// The space with the lines its files took since it was made: file `i`
@@ -278,6 +332,7 @@ impl Space {
             labels: self.labels,
             alone,
             levels: Arc::default(),
+            reading: self.reading.clone(),
         };
         let mut levels = (*self.levels).clone();
         out.stats = out.count(before, self.stats.clone(), &mut levels);
@@ -298,7 +353,8 @@ impl Space {
         let cell = self.alone.get(i)?;
         Some(
             cell.get_or_init(|| {
-                Arc::new(Self::of(f.name.clone(), vec![f.again()], self.buckets, self.labels))
+                // Its lines as this space read them: with this space's Log Format.
+                Arc::new(Self::of(f.name.clone(), vec![f.again()], self.reading.clone(), self.buckets, self.labels))
             })
             .clone(),
         )
@@ -549,7 +605,7 @@ mod tests {
         let (a_src, a) = grow("2026-12-08 10:00:01.000 INFO api one\n");
         let (b_src, b) = grow("2026-12-08 10:00:02.000 WARN gw two\n");
         let files = vec![SpaceFile::read("app.log".into(), "prod-2:/a".into(), a.clone()), SpaceFile::read("gw.log".into(), "prod-2:/b".into(), b.clone())];
-        let s = Space::of_read("prod-2".into(), files, 4, 2);
+        let s = Space::of_read("prod-2".into(), files, Reading::default(), 4, 2);
         assert_eq!(s.len(), 2);
         a_src.append(b"2026-12-08 10:00:04.000 ERROR api four\n");
         b_src.append(b"2026-12-08 10:00:03.000 INFO gw three\n");
@@ -571,7 +627,7 @@ mod tests {
         let d = Dir::new("missing");
         let a = d.file("api.log", "2026-12-08 10:00:01.000 INFO api one\n2026-12-08 10:00:05.000 ERROR api three\n");
         let gone = d.0.join("worker.log");
-        let s = Space::open_named("pay".into(), &[a, gone.clone()], &["api.log".into(), "worker.log".into()], 4, 2).unwrap();
+        let s = Space::open_named("pay".into(), &[a, gone.clone()], &["api.log".into(), "worker.log".into()], None, 4, 2).unwrap();
         assert_eq!(s.files.iter().map(|f| (f.name.as_str(), f.missing)).collect::<Vec<_>>(), vec![("api.log", false), ("worker.log", true)]);
         assert_eq!(s.files[1].path, gone);
         assert_eq!(s.len(), 2);
@@ -579,12 +635,69 @@ mod tests {
         assert!(s.alone(1).unwrap().files[0].missing);
     }
 
+    fn lib() -> Vec<LogFormat> {
+        let f = |id: &str, name: &str, template: &str, glob: &str| LogFormat { id: id.into(), name: name.into(), template: template.into(), globs: vec![glob.into()] };
+        vec![
+            f("api", "api", "%{TIMESTAMP:timestamp} %{LEVEL:level} %{INT:pid} %{NOTSPACE:module} %{GREEDY:message}", "api*.log"),
+            f("worker", "worker", "%{TIMESTAMP:timestamp} [%{DATA:thread}] %{LEVEL:level} %{GREEDY:message}", "worker*.log"),
+        ]
+    }
+
+    #[test]
+    fn a_log_space_of_several_files_reads_them_with_its_own_format() {
+        let d = Dir::new("fmt");
+        let api = d.file("api.log", "2026-12-08 10:00:01.000 INFO 42 checkout api one\n2026-12-08 10:00:05.000 ERROR 42 checkout api three\n");
+        let worker = d.file("worker.log", "2026-12-08 10:00:03.000 [pool-1] WARN worker two\n");
+        let lib = lib();
+        let names = |s: &Space| s.reading.format.as_ref().map(|f| f.name.clone());
+        // One file: its own format.
+        let one = Space::open_in(&lib, "w".into(), std::slice::from_ref(&worker), &[], None, 4, 2).unwrap();
+        assert_eq!(names(&one), Some("worker".into()));
+        assert_eq!(one.reading.fields, vec!["timestamp", "thread", "level", "message"]);
+        assert_eq!(one.reading.kept, None);
+        // Made from two files: the first file's format reads both, and is kept.
+        let both = Space::open_in(&lib, "pay".into(), &[api.clone(), worker.clone()], &[], None, 4, 2).unwrap();
+        assert_eq!(names(&both), Some("api".into()));
+        assert_eq!(both.reading.kept, Some(FormatChoice::Format("api".into())));
+        assert_eq!(both.reading.fields, vec!["timestamp", "level", "pid", "module", "message"]);
+        // The worker's line, not matched by "api": still one row, its text in MESSAGE (rule 39).
+        let rows = both.parsed(0, 9);
+        assert_eq!(rows.len(), 3);
+        assert!(rows.iter().any(|r| r.source == "worker.log" && r.message.contains("worker two")), "{rows:?}");
+        let api_row = rows.iter().find(|r| r.source == "api.log").unwrap();
+        assert_eq!((api_row.tag.as_str(), api_row.fields.iter().find(|f| f.0 == "pid").map(|f| f.1.as_str())), ("checkout", Some("42")));
+        // Its own format, kept: "worker" reads both; a File View reads as its Log Space.
+        let other = Space::open_in(&lib, "pay".into(), &[api.clone(), worker.clone()], &[], Some(FormatChoice::Format("worker".into())), 4, 2).unwrap();
+        assert_eq!(names(&other), Some("worker".into()));
+        assert_eq!(names(&other.alone(0).unwrap()), Some("worker".into()));
+        // One file left: its own format reads it, the Log Space's is kept.
+        let left = Space::open_in(&lib, "pay".into(), std::slice::from_ref(&worker), &[], Some(FormatChoice::Format("api".into())), 4, 2).unwrap();
+        assert_eq!(names(&left), Some("worker".into()));
+        assert_eq!(left.reading.kept, Some(FormatChoice::Format("api".into())));
+        // Auto-detect for the Log Space: every file by Auto-detect.
+        let auto = Space::open_in(&lib, "pay".into(), &[api, worker], &[], Some(FormatChoice::AutoDetect), 4, 2).unwrap();
+        assert_eq!((names(&auto), auto.reading.fields.len()), (None, 4));
+    }
+
+    #[test]
+    fn a_file_without_timestamps_in_the_format_sorts_last_and_is_marked() {
+        let d = Dir::new("nots");
+        let api = d.file("api.log", "2026-12-08 10:00:01.000 INFO 42 checkout api one\n2026-12-08 10:00:05.000 ERROR 42 checkout api three\n");
+        let jobs = d.file("worker.log", "job 1 started\njob 1 done\njob 2 started\n");
+        let s = Space::open_in(&lib(), "pay".into(), &[jobs, api], &["worker.log".into(), "api.log".into()], Some(FormatChoice::Format("api".into())), 4, 2).unwrap();
+        let rows: Vec<_> = s.parsed(0, 9).into_iter().map(|r| (r.source, r.message, r.level, r.tag)).collect();
+        assert_eq!(rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), vec!["api.log", "api.log", "worker.log", "worker.log", "worker.log"], "{rows:?}");
+        assert_eq!((rows[2].1.as_str(), rows[2].2.as_str(), rows[2].3.as_str()), ("job 1 started", "", ""));
+        let marked: Vec<_> = s.files.iter().map(|f| (f.name.as_str(), f.mismatch)).collect();
+        assert_eq!(marked, vec![("worker.log", true), ("api.log", false)]);
+    }
+
     #[test]
     fn shows_one_file_alone() {
         let d = Dir::new("alone");
         let a = d.file("app.log", "2026-12-08 10:00:01.000 INFO api one\n2026-12-08 10:00:05.000 ERROR api three\n");
         let b = d.file("gateway.log", "2026-12-08 10:00:03.000 WARN gw two\n");
-        let s = Space::open_named("pay".into(), &[a, b], &["mine.log".into()], 4, 2).unwrap();
+        let s = Space::open_named("pay".into(), &[a, b], &["mine.log".into()], None, 4, 2).unwrap();
         assert_eq!(s.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), vec!["mine.log", "gateway.log"]);
         let gw = s.alone(1).unwrap();
         assert!(!gw.is_merged());

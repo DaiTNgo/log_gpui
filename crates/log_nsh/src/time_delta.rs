@@ -246,7 +246,7 @@ mod tests {
 
     fn space(files: &[(&str, &str)]) -> Space {
         let files = files.iter().map(|(name, text)| SpaceFile::read(name.to_string(), name.into(), ParsedFile::from_text(text))).collect();
-        Space::of_read("s".into(), files, 4, 2)
+        Space::of_read("s".into(), files, crate::space::Reading::default(), 4, 2)
     }
 
     const ONE: &str = "2026-12-08 10:00:00.000 INFO [DB] open\n\

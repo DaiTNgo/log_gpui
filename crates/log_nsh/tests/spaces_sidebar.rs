@@ -166,11 +166,12 @@ fn start_page_then_spaces_sidebar() {
     settle(&mut app, 300);
     app.press("id:more-actions").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Add files…", "Rename…", "Remove Log Space"], "a space of several files");
+    // Log Format…: the Log Space's own (ADR-0022).
+    assert_eq!(menu(&app), vec!["Add files…", "Log Format…", "Rename…", "Remove Log Space"], "a space of several files");
     app.close_menu().unwrap();
     app.right_click("id:space-1").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Add files…", "Rename…", "Remove Log Space"]);
+    assert_eq!(menu(&app), vec!["Add files…", "Log Format…", "Rename…", "Remove Log Space"]);
     // Rename…: the new name shows in the sidebar.
     app.choose_menu_item("Rename…").unwrap();
     settle(&mut app, 200);

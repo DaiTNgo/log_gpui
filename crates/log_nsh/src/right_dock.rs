@@ -16,7 +16,8 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
             Panel::Highlights => untracked(|| highlights(w)),
             Panel::Columns => {
                 let c = cols.get();
-                let row = move |label: &'static str, on: bool, id: &'static str, flip: fn(&mut Cols)| {
+                let row = move |label: String, on: bool, key: String| {
+                    let k = key.clone();
                     view()
                         .h(px(26.0))
                         .flex_row()
@@ -28,18 +29,23 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                         .rounded(px(5.0))
                         .cursor_pointer()
                         .hover(|s| s.bg(rgb(pal::HOVER)))
-                        .test_id(&id)
-                        .on_press(move || {
-                            let mut c = cols.get();
-                            flip(&mut c);
-                            cols.set(c);
-                        })
+                        .test_id(&format!("col-{key}"))
+                        // Switched here, SOURCE no longer follows Settings' Source Column.
+                        .on_press(move || cols.update(|c| c.flip(&k)))
                         .child(mono(label).flex_1().text_color(rgb(pal::FG)))
                         .child(switch(on))
                 };
                 let m = merged();
+                // The columns of the Log Format the Log Space reads with, in its order (ADR-0022).
+                let fields = w.fmt_fields();
+                let listed = Cols::listed(&fields, m);
+                let det_on = w.det_cols.with(|v| v.iter().filter(|d| !fields.contains(d)).count());
                 // TIMESTAMP and MESSAGE always show.
-                let shown = 2 + (m && c.source) as usize + c.level as usize + c.module as usize + w.det_cols.with(|v| v.len());
+                let shown = 2 + listed.iter().filter(|x| match x {
+                    ViewCol::Time => false,
+                    ViewCol::Source => c.source,
+                    x => c.on(x.key()),
+                }).count() + det_on;
                 let fixed = |label: &'static str, note: &'static str, id: &'static str| {
                     view()
                         .h(px(26.0))
@@ -53,18 +59,31 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                         .child(mono(label).flex_1().text_color(rgb(pal::FG)))
                         .child(ui(note).text_size(px(11.0)).text_color(rgb(pal::FAINT)))
                 };
-                view()
-                    .child(head(Panel::Columns.label(), format!("{shown} shown"), None))
-                    .child(fixed("TIMESTAMP", "always shown", "col-time").mt(px(4.0)))
-                    // Switched here, SOURCE no longer follows Settings' Source Column.
-                    .child(when(move || merged(), move || row("SOURCE", cols.get().source, "col-source", |c| {
-                        c.source = !c.source;
-                        c.source_own = true;
-                    })))
-                    .child(row("LEVEL", c.level, "col-level", |c| c.level = !c.level))
-                    .child(row("MODULE", c.module, "col-module", |c| c.module = !c.module))
-                    .child(fixed("MESSAGE", "always shown", "col-message"))
-                    .child(untracked(|| detected_columns(w)))
+                // "Show all" while a column of the format, or SOURCE, is off.
+                let show_all = (c.hidden(&fields, m) > 0).then(|| {
+                    view()
+                        .h(px(22.0))
+                        .px(px(8.0))
+                        .rounded(px(4.0))
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(pal::HOVER)))
+                        .label("Show every column of the Log Format")
+                        .test_id("cols-show-all")
+                        .on_press(move || w.show_all_columns())
+                        .child(ui("Show all").text_size(px(11.5)).text_color(rgb(pal::ACCENT)))
+                });
+                let mut list = view().child(head(Panel::Columns.label(), format!("{shown} shown"), show_all));
+                for (i, x) in listed.into_iter().enumerate() {
+                    let r = match &x {
+                        ViewCol::Time => fixed("TIMESTAMP", "always shown", "col-time"),
+                        ViewCol::Source => row("SOURCE".into(), c.source, "source".into()),
+                        x => row(x.name(), c.on(x.key()), x.key().to_string()),
+                    };
+                    list = list.child(if i == 0 { r.mt(px(4.0)) } else { r });
+                }
+                list.child(fixed("MESSAGE", "always shown", "col-message")).child(untracked(|| detected_columns(w)))
             }
             Panel::Filter => untracked(|| filter(w)),
         });
@@ -138,7 +157,9 @@ pub fn is_detected(key: &str) -> bool {
 fn detected_columns(w: Ws) -> impl IntoElement {
     let fh = w.fh;
     dynamic(move || {
-        let keys: Vec<(String, usize)> = fh.columns.with(|v| v.iter().filter(|c| is_detected(&c.key)).map(|c| (c.key.clone(), c.values.len())).collect());
+        // Not a column of the Log Format: those are listed above.
+        let fields = w.fmt_fields();
+        let keys: Vec<(String, usize)> = fh.columns.with(|v| v.iter().filter(|c| is_detected(&c.key) && !fields.contains(&c.key)).map(|c| (c.key.clone(), c.values.len())).collect());
         let mut v = view();
         if keys.is_empty() {
             return v;
@@ -414,6 +435,8 @@ fn column_row(w: Ws, key: String) -> View {
             .cursor_pointer()
             .hover(|s| s.bg(rgb(pal::HOVER)))
             .test_id(&format!("fcol-{key}"))
+            // Its column is not in the Log Format any more: kept, matching nothing.
+            .opacity(if w.column_gone(&key) { 0.45 } else { 1.0 })
             .on_press(move || {
                 let mut o = fh.open.get_untracked();
                 if let Some(i) = o.iter().position(|x| *x == k) {
@@ -734,7 +757,8 @@ fn rule_row(w: Ws, r: Rule) -> View {
         .mx(px(6.0))
         .rounded(px(5.0))
         .hover(|s| s.bg(rgb(pal::HOVER)))
-        .opacity(if r.on { 1.0 } else { 0.6 })
+        // Off, or on a column not in the Log Format any more (it matches nothing): dimmed.
+        .opacity(if !r.on { 0.6 } else if matches!(&r.kind, crate::filter_hl::RuleKind::Column(h) if w.column_gone(&h.column)) { 0.45 } else { 1.0 })
         .label("Highlight Rule — tints the rows")
         .child(view().w(px(12.0)).h(px(12.0)).rounded(px(3.0)).flex_none().bg(rgb(r.color)))
         .child(mono(r.text.clone()).flex_1().truncate().text_color(rgb(pal::FG)))

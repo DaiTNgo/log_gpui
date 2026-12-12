@@ -59,12 +59,37 @@ pub struct FormatState {
     pub tok_q: Signal<String>,
     /// "+ Custom token": its form shows; the name and regex typed.
     pub custom: Signal<Option<(String, String)>>,
+    /// Where each tab (by page) was opened from, when it says so at its top:
+    /// a Log Space of several files, or a file row of one.
+    pub origin: Signal<Vec<(String, Origin)>>,
+}
+
+/// Where a Log Format's editor was opened from (ADR-0022).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Origin {
+    /// "Log Format…" of a Log Space of several files, or its status bar chip: the Log Space's format.
+    Space(u64),
+    /// "Log Format…" of file `.1` of the Log Space `.0` of several files: the file's own.
+    File(u64, usize),
 }
 
 impl FormatState {
     pub fn new() -> Self {
-        FormatState { drafts: signal(Vec::new()), ask: signal(None), lib: signal(0), note: signal(String::new()), preview: signal(Vec::new()), tok_q: signal(String::new()), custom: signal(None) }
+        FormatState { drafts: signal(Vec::new()), ask: signal(None), lib: signal(0), note: signal(String::new()), preview: signal(Vec::new()), tok_q: signal(String::new()), custom: signal(None), origin: signal(Vec::new()) }
     }
+}
+
+fn set_origin(w: Ws, page: &str, origin: Option<Origin>) {
+    w.fmt.origin.update(|v| {
+        v.retain(|(p, _)| p != page);
+        if let Some(o) = origin {
+            v.push((page.to_string(), o));
+        }
+    });
+}
+
+fn origin_of(w: Ws, page: &str) -> Option<Origin> {
+    w.fmt.origin.with(|v| v.iter().find(|(p, _)| p == page).map(|(_, o)| *o))
 }
 
 fn draft(w: Ws, page: &str) -> Option<Draft> {
@@ -126,47 +151,139 @@ pub fn ask_before_close(w: Ws, p: &Page) -> bool {
 
 /// The open Log Spaces with files that use the format `id`: (space, how many of its files).
 pub fn users(spaces: &[SharedSpace], id: &str) -> Vec<(String, usize)> {
-    let lib = formats::library();
     spaces
         .iter()
         .filter_map(|s| {
-            let n = s.space.files.iter().filter(|f| formats::format_for(&lib, &f.path).is_some_and(|f| f.id == id)).count();
+            // Every file reads with the format the Log Space reads with (ADR-0022).
+            let n = if s.space.reading.format.as_ref().is_some_and(|f| f.id == id) { s.space.files.len() } else { 0 };
             (n > 0).then(|| (s.space.name.clone(), n))
         })
         .collect()
 }
 
-/// The Log Format the shown Log Space reads with (of its first file that has one).
+/// The Log Space `id` as read, when it has several files (its own Log Format reads them).
+fn merged_space(w: Ws, id: u64) -> Option<SharedSpace> {
+    w.loaded_space_untracked(id).filter(|s| s.space.is_merged())
+}
+
+/// The Log Format the shown Log Space reads with (ADR-0022): the file's own
+/// in a Log Space of one file, the Log Space's in one of several (a file of
+/// it shown alone too). None: Auto-detect.
 pub fn space_format(w: Ws) -> Option<String> {
     w.fmt.lib.get();
-    let lib = formats::library();
-    w.file.with(|f| f.as_ref().and_then(|sp| sp.space.files.iter().find_map(|f| formats::format_for(&lib, &f.path)).map(|f| f.name)))
+    w.file.with(|f| f.as_ref().and_then(|sp| sp.space.reading.format.as_ref().map(|f| f.name.clone())))
 }
 
-/// The status bar's Log Format button: the format of the shown space, else Settings › Log Formats.
+/// The status bar's Log Format button: the format the shown Log Space reads with.
 pub fn open_space_format(w: Ws) {
-    match space_format(w) {
-        Some(name) => open(w, &name),
+    let Some(id) = w.file.with_untracked(|f| f.as_ref().map(|f| f.id)) else { return };
+    if merged_space(w, id).is_some() {
+        return open_space_log_format(w, id);
+    }
+    match untracked(|| space_format(w)) {
+        Some(name) => open_from(w, &name, None),
         None => crate::settings::open(w, SetPage::Formats),
     }
 }
 
-/// "Log Format…" on a file row or a line: the editor of the format that file reads with, else Settings › Log Formats.
-pub fn open_file_format(w: Ws, path: &Path) {
+/// "Log Format…" of a Log Space of several files: the editor of its own Log
+/// Format, saying so; while it reads by Auto-detect, the formats to pick one from.
+pub fn open_space_log_format(w: Ws, id: u64) {
+    let Some(sp) = merged_space(w, id) else { return };
+    match sp.space.reading.format.as_ref() {
+        Some(f) => open_from(w, &f.name.clone(), Some(Origin::Space(id))),
+        None => choose_space_format(w, id),
+    }
+}
+
+/// Opens the editor of the format `name`, saying at its top where it was opened from.
+fn open_from(w: Ws, name: &str, origin: Option<Origin>) {
+    open(w, name);
+    if draft(w, name).is_some() {
+        set_origin(w, name, origin);
+    }
+}
+
+/// "Log Format…" on a file row or a line: the editor of the file's own
+/// format, else Settings › Log Formats. `origin`: a file row of a Log Space
+/// of several files (the editor says the format is used when the file is
+/// opened on its own, and previews that file).
+pub fn open_file_format(w: Ws, path: &Path, origin: Option<Origin>) {
     match formats::format_for(&formats::library(), path) {
-        Some(f) => open(w, &f.name),
+        Some(f) => {
+            open_from(w, &f.name, origin);
+            if origin.is_some() {
+                let (page, path) = (f.name.clone(), path.to_path_buf());
+                w.fmt.preview.update(|v| {
+                    v.retain(|(p, _)| *p != page);
+                    v.push((page, path));
+                });
+            }
+        }
         None => crate::settings::open(w, SetPage::Formats),
     }
+}
+
+/// The formats a Log Space of several files can read with, the one it reads with checked.
+pub fn choose_space_format(w: Ws, id: u64) {
+    use log_core::log_format::FormatChoice;
+    use nsh_core::element::desktop::{MenuItem, popup_menu};
+    let now = merged_space(w, id).and_then(|s| s.space.reading.format.as_ref().map(|f| f.id.clone()));
+    let mut items = vec![MenuItem::new("Auto-detect").checked(now.is_none()).on_select(move || set_space_format(w, id, FormatChoice::AutoDetect))];
+    for f in formats::library() {
+        let on = now.as_deref() == Some(f.id.as_str());
+        let choice = FormatChoice::Format(f.id.clone());
+        items.push(MenuItem::new(f.name.clone()).checked(on).on_select(move || set_space_format(w, id, choice.clone())));
+    }
+    let _ = popup_menu(items);
+}
+
+/// The Log Space `id` reads every file with `choice` from now on (ADR-0022):
+/// they are read again, with the status line's progress.
+pub fn set_space_format(w: Ws, id: u64, choice: log_core::log_format::FormatChoice) {
+    let lib = formats::library();
+    let what = choice.format(&lib).map_or("Auto-detect".to_string(), |f| f.name.clone());
+    let name = w.name_of(id).unwrap_or_default();
+    let files = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map_or(0, |e| e.sources.len()));
+    w.say(format!("{name} reads its {files} files with {what}"));
+    if crate::live::set_format(w, id, choice.clone()) {
+        return;
+    }
+    if w.loaded_space_untracked(id).is_none() {
+        w.spaces.update(|v| {
+            if let Some(e) = v.iter_mut().find(|e| e.id == id) {
+                e.format = Some(choice);
+            }
+        });
+        crate::saved::schedule_save(w);
+        return;
+    }
+    w.load_planned(
+        id,
+        false,
+        std::rc::Rc::new(move |e: &crate::saved::SpaceEntry| {
+            let mut e = e.clone();
+            e.format = Some(choice.clone());
+            Some(e)
+        }),
+    );
 }
 
 /// Files of the open spaces that a save of `d` reads again: those that use it now, or would by its globs.
 fn files_to_read(w: Ws, d: &Draft) -> Vec<u64> {
     let lib = formats::library();
     let globs = formats::globs_of(&d.globs);
-    w.loaded().iter().filter(|s| s.space.files.iter().any(|f| file_uses(&lib, &globs, d, &f.path))).map(|s| s.id).collect()
+    w.loaded().iter().filter(|s| s.space.files.iter().any(|f| file_uses(&lib, &globs, d, &s.space, &f.path))).map(|s| s.id).collect()
 }
 
-fn file_uses(lib: &[LogFormat], globs: &[String], d: &Draft, path: &Path) -> bool {
+/// Whether the file at `path` of `space` reads with `d`: in a Log Space of
+/// several files, when the Log Space's format is `d` (its own format, and
+/// its globs, do not count there: ADR-0022); else when its own is, or
+/// would be by `d`'s globs.
+fn file_uses(lib: &[LogFormat], globs: &[String], d: &Draft, space: &Space, path: &Path) -> bool {
+    if space.is_merged() {
+        return !d.id.is_empty() && space.reading.format.as_ref().is_some_and(|f| f.id == d.id);
+    }
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     (!d.id.is_empty() && formats::format_for(lib, path).is_some_and(|f| f.id == d.id)) || globs.iter().any(|g| glob_matches(g, &name))
 }
@@ -174,7 +291,7 @@ fn file_uses(lib: &[LogFormat], globs: &[String], d: &Draft, path: &Path) -> boo
 fn count_files(w: Ws, d: &Draft) -> usize {
     let lib = formats::library();
     let globs = formats::globs_of(&d.globs);
-    w.loaded().iter().map(|s| s.space.files.iter().filter(|f| file_uses(&lib, &globs, d, &f.path)).count()).sum()
+    w.loaded().iter().map(|s| s.space.files.iter().filter(|f| file_uses(&lib, &globs, d, &s.space, &f.path)).count()).sum()
 }
 
 /// Save: keeps the format and reads again the Log Spaces that use it. `false` when it cannot be saved.
@@ -250,11 +367,12 @@ fn reread(w: Ws, sp: SharedSpace) {
     let paths: Vec<std::path::PathBuf> = sp.space.files.iter().map(|f| f.path.clone()).collect();
     let names: Vec<String> = sp.space.files.iter().map(|f| f.name.clone()).collect();
     let (name, id) = (sp.space.name.clone(), sp.id);
+    let kept = sp.space.reading.kept.clone();
     let part = w.file.with(|f| f.as_ref().filter(|f| f.id == id).and_then(|f| f.part));
     w.root.run(|| {
         spawn(async move {
             let Ok(Ok((new, alone))) = blocking(move || {
-                Space::open_named(name, &paths, &names, RULER_BUCKETS, CONTENTS_LABELS).map(|s| {
+                Space::open_named(name, &paths, &names, kept, RULER_BUCKETS, CONTENTS_LABELS).map(|s| {
                     let alone = part.and_then(|i| s.alone(i));
                     (s, alone)
                 })
@@ -344,7 +462,7 @@ fn preview_files(w: Ws, d: &Draft) -> Vec<(String, std::path::PathBuf)> {
     let mut out = Vec::new();
     for s in &spaces {
         for f in &s.space.files {
-            if file_uses(&lib, &globs, d, &f.path) && !out.iter().any(|(_, p)| p == &f.path) {
+            if file_uses(&lib, &globs, d, &s.space, &f.path) && !out.iter().any(|(_, p)| p == &f.path) {
                 out.push((format!("{} › {}", s.space.name, f.name), f.path.clone()));
             }
         }
@@ -357,9 +475,16 @@ fn preview_files(w: Ws, d: &Draft) -> Vec<(String, std::path::PathBuf)> {
 fn sample(w: Ws, d: &Draft) -> (String, Vec<String>) {
     let mut files = preview_files(w, d);
     if let Some(p) = w.fmt.preview.with(|v| v.iter().find(|(pg, _)| *pg == d.page).map(|(_, p)| p.clone())) {
-        if let Some(i) = files.iter().position(|(_, x)| *x == p) {
-            let picked = files.remove(i);
-            files.insert(0, picked);
+        match files.iter().position(|(_, x)| *x == p) {
+            Some(i) => {
+                let picked = files.remove(i);
+                files.insert(0, picked);
+            }
+            // A file of a Log Space of several files, whose own format this is: its own lines (ADR-0022).
+            None => {
+                let label = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                files.insert(0, (label, p));
+            }
         }
     }
     for (label, path) in &files {
@@ -531,7 +656,44 @@ pub fn format_page(w: Ws, page: String) -> View {
         .test_id("page")
         .child(top)
         .child(ask)
+        .child(origin_note(w, p.clone()))
         .child(view().flex_1().min_h(px(0.0)).flex_row().child(scroll().flex_1().min_w(px(0.0)).child(main(w, p.clone(), get.clone()))).child(aside(w, p)))
+}
+
+/// A line at the top of the editor saying which Log Space reads with it
+/// (ADR-0022): opened from a file row of a Log Space of several files, the
+/// format is the file's own, used when it is opened on its own; opened for
+/// such a Log Space, it reads all its files, and another can be picked.
+fn origin_note(w: Ws, page: String) -> View {
+    view().flex_none().child(dynamic(move || {
+        let link = |t: String, id: &'static str, go: Box<dyn Fn()>| {
+            view().cursor_pointer().test_id(id).on_press(move || go()).child(ui(t).text_size(px(12.0)).text_color(rgb(pal::ACCENT)))
+        };
+        let (text, action) = match origin_of(w, &page) {
+            Some(Origin::File(id, _)) if merged_space(w, id).is_some() => {
+                let name = w.name_of(id).unwrap_or_default();
+                (format!("Used when this file is opened on its own. {name} uses its own Log Format."), link(format!("Open {name}'s Log Format"), "format-space-link", Box::new(move || open_space_log_format(w, id))))
+            }
+            Some(Origin::Space(id)) if merged_space(w, id).is_some() => {
+                let name = w.name_of(id).unwrap_or_default();
+                (format!("{name} reads all its files with this Log Format."), link("Use another…".into(), "format-use-another", Box::new(move || choose_space_format(w, id))))
+            }
+            _ => return view(),
+        };
+        view()
+            .flex_none()
+            .flex_row()
+            .items_center()
+            .gap(px(10.0))
+            .px(px(14.0))
+            .py(px(6.0))
+            .bg(rgb(pal::ACCENT_SOFT))
+            .border_b(px(1.0))
+            .border_color(rgb(pal::LINE_SOFT))
+            .test_id("format-origin")
+            .child(ui(text).text_size(px(12.0)).text_color(rgb(pal::FG2)).test_id("format-origin-text"))
+            .child(action)
+    }))
 }
 
 fn label_input(label: &'static str, field: nsh_core::element::Input) -> View {

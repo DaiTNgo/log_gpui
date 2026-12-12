@@ -27,7 +27,7 @@ A tab of the tab strip kept at its start. It moves in front of the other tabs, s
 _Avoid_: Pin Toggle (that pins a column), frozen tab, sticky tab.
 
 **Source Column**:
-The column in a Log Space's Parsed View that names each row's Source File. It is pinnable and filterable. Whether it shows, in the Main View and the Bottom View alike, is its switch in the Columns section, kept by the Log Space; a new Log Space takes it from the "Source Column" setting, which also sets it in any Log Space whose switch was never changed (ADR-0021).
+The column in a Log Space's Parsed View that names each row's Source File, right after TIMESTAMP, in a Log Space of two files or more only. It is pinnable and filterable. Whether it shows, in the Main View and the Bottom View alike, is its switch in the Columns section, kept by the Log Space; a new Log Space takes it from the "Source Column" setting, which also sets it in any Log Space whose switch was never changed (ADR-0021).
 _Avoid_: File column, origin column.
 
 **Log Name Column**:
@@ -224,7 +224,7 @@ The most memory every Warm Tab may keep, one value for the whole app (512 MB by 
 _Avoid_: Tab cache size, memory limit.
 
 **Parsed View**:
-The one view of a log, the Unified Canvas: the file split into detected columns, with Search, Markers and Highlight Rules. It always shows every line, and the columns switched on in the Columns section, the same ones as the Bottom View below it (TIMESTAMP and MESSAGE always; Source only for a Log Space of two or more files, Stream only for a Log Space with a Remote Command), scrolling sideways when they do not fit; Filter narrows only the Bottom View below it (ADR-0021). There is no other view of the lines (ADR-0018).
+The one view of a log, the Unified Canvas: its lines split into the columns of the Log Format the Log Space reads with (Auto-detect's TIMESTAMP, LEVEL, MODULE, MESSAGE when there is none), with Search, Markers and Highlight Rules. It always shows every line, and the columns switched on in the Columns section, the same ones in the same order as the Bottom View below it: the format's columns in its order, Source right after TIMESTAMP, Detected Fields switched on, MESSAGE last (TIMESTAMP and MESSAGE always; Source only for a Log Space of two or more files, Stream only for a Log Space with a Remote Command; a column the format does not have never; ADR-0022), scrolling sideways when they do not fit; Filter narrows only the Bottom View below it (ADR-0021). There is no other view of the lines (ADR-0018).
 _Avoid_: Raw View, table view, grid view.
 
 ### Marking
@@ -298,7 +298,7 @@ _Avoid_: Gap row, pause marker, delta row.
 ### Canvas, Search and Filter
 
 **Column Header**:
-The top-anchored label area of a data column providing title identification, resize handling, and column-level controls (the Sticky Column pin). The Main View and the Bottom View each have one, with the same columns. Its right-click menu has "Hide column" (not on TIMESTAMP or MESSAGE, which always show), undone with ⌘Z, and "Columns…"; while columns are switched off, "+N hidden" at its end opens the Columns section. A column is never renamed there (ADR-0021).
+The top-anchored label area of a data column providing title identification, resize handling, and column-level controls (the Sticky Column pin). The Main View and the Bottom View each have one, with the same columns, named as the Log Format names them. Its right-click menu has "Hide column" (not on TIMESTAMP or MESSAGE, which always show), undone with ⌘Z, and "Columns…"; while columns are switched off, "+N hidden" at its end opens the Columns section. A column is never renamed there (ADR-0021).
 _Avoid_: Column title, table header.
 
 **Sticky Column**:
@@ -436,7 +436,7 @@ The share of Parent Lines that have a value in a column, over the lines the view
 _Avoid_: Fill rate, match rate.
 
 **Log Format**:
-A named template describing a whole line with Format Tokens, shared by the whole app. It is chosen for a Log Space or a Source File, or applies on its own by a file name glob.
+A named template describing a whole line with Format Tokens, shared by the whole app. It is chosen for a Log Space or a Source File, or applies on its own by a file name glob. A Log Space of one file reads it with the file's own; a Log Space of two files or more reads every line of every file with its own Log Format, which it keeps (taken from its first file at first), never with the files' own (ADR-0022). Its columns are the columns of the Parsed View.
 _Avoid_: Grok, parser, profile, schema.
 
 **Format Token**:

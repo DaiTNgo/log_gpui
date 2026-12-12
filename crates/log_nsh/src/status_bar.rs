@@ -133,7 +133,7 @@ fn log_status_bar(w: Ws) -> View {
                 .rounded(px(4.0))
                 .cursor_pointer()
                 .hover(|s| s.bg(rgb(pal::HOVER)))
-                .label("Log Format of this file")
+                .label("The Log Format this Log Space reads with")
                 .test_id("log-format")
                 .on_press(move || crate::log_format_ui::open_space_format(w))
                 .child(ui(move || SharedString::from(crate::log_format_ui::space_format(w).unwrap_or_else(|| "Auto-detect".to_string()))).text_size(px(12.0)).text_color(rgb(pal::FG2))),
