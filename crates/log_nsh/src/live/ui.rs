@@ -256,10 +256,14 @@ pub fn state_text(info: &Info) -> (String, u32) {
 }
 
 /// The ⋯ menu of a Live Log Space (or one of its files), in the sidebar's
-/// order: Pause/Resume, Clear, Load more, then Download (Remote File) or Save
-/// output (Remote Command), Follow other files…, Copy path, Rename…, then Remove from Log Space (a file of several) or
-/// Remove Log Space (Undo, no question). Items that
-/// do not apply are left out.
+/// order: on the space's row, its sources (Follow other files…, Reconnect
+/// while a file is lost, Open Device); then Download (Remote File) or Save
+/// output (Remote Command), Download remote files…, Open in new Log Space,
+/// Copy path / Copy command; then Rename… and Remove from Log Space (a file
+/// of several) or Remove Log Space (Undo, no question). Pause, Clear and
+/// Load more are not here: they are in the top bar, the view and the Command
+/// Palette, and act on the space shown. Every item acts on the row's space,
+/// shown or not. Items that do not apply are left out.
 pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
     let id = match t {
         Target::Space(id) | Target::File(id, _) => id,
@@ -275,13 +279,18 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
         _ => 0,
     };
     let mut out: Vec<Item> = Vec::new();
-    let paused = info.paused.is_some();
-    out.push(Item { label: if paused { "Resume" } else { "Pause" }, sep: false, run: Box::new(move || super::toggle_pause(w)) });
-    out.push(Item { label: "Clear", sep: false, run: Box::new(move || super::clear(w)) });
-    if info.can_load_more {
-        out.push(Item { label: "Load more", sep: false, run: Box::new(move || super::load_more(w, None)) });
+    // Where its lines come from: only on the space's row.
+    if let Target::Space(_) = t {
+        out.push(Item { label: "Follow other files…", sep: false, run: Box::new(move || super::follow_other_in(w, id)) });
+        if info.files.iter().any(|f| f.lost.is_some()) {
+            out.push(Item { label: "Reconnect", sep: false, run: Box::new(move || super::retry_space(w, id)) });
+        }
+        let device = info.files.first().map(|f| f.device.clone()).filter(|d| !d.is_empty() && w.dev.get(d).is_some());
+        if let Some(d) = device {
+            out.push(Item { label: "Open Device", sep: false, run: Box::new(move || crate::devices::open(w, &d)) });
+        }
     }
-    let mut sep = true;
+    let mut sep = !out.is_empty();
     match one.as_ref().map(|f| f.what.clone()) {
         Some(Follow::File(p)) => {
             let d = one.as_ref().map(|f| f.device.clone()).unwrap_or_default();
@@ -289,7 +298,7 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
             sep = false;
         }
         Some(Follow::Command(_)) => {
-            out.push(Item { label: "Save output as .log…", sep, run: Box::new(move || super::save_output(w, file_ix)) });
+            out.push(Item { label: "Save output as .log…", sep, run: Box::new(move || super::save_output(w, id, file_ix)) });
             sep = false;
         }
         None => {}
@@ -316,12 +325,11 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
         out.push(Item { label: "Open in new Log Space", sep, run: Box::new(move || super::follow(w, &d, vec![what.clone()], None, Some(name.clone()))) });
         sep = false;
     }
-    out.push(Item { label: "Follow other files…", sep, run: Box::new(move || super::follow_other(w)) });
     if let Some(f) = one {
         let (label, is_cmd) = (f.label.clone(), matches!(f.what, Follow::Command(_)));
         out.push(Item {
             label: if is_cmd { "Copy command" } else { "Copy path" },
-            sep: false,
+            sep,
             run: Box::new(move || {
                 let text_ = match &f.what {
                     Follow::Command(c) => c.clone(),
@@ -336,7 +344,8 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
         Target::File(id, i) if info.files.len() > 1 => Target::File(id, i),
         _ => Target::Space(id),
     };
-    out.push(Item { label: "Rename…", sep: true, run: Box::new(move || crate::space_ask::rename(w, rename_t)) });
+    let sep = !out.is_empty();
+    out.push(Item { label: "Rename…", sep, run: Box::new(move || crate::space_ask::rename(w, rename_t)) });
     match t {
         Target::File(id, i) if info.files.len() > 1 => out.push(Item { label: "Remove from Log Space", sep: false, run: Box::new(move || {
             super::remove_file(w, id, i);

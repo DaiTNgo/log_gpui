@@ -1,7 +1,8 @@
 //! What can be done to a Log Space or one of its files: the menu of the ⋯
 //! button at the right of the log tab's top bar, which a right-click on the
 //! sidebar's row shows too, in the same order. Items that do not apply to the
-//! file are left out, never greyed: for local files, Open in new Log Space
+//! file are left out, never greyed: on a Static Log Space's row, Add files…
+//! (Open Files with it picked as where they go); for local files, Open in new Log Space
 //! (a file of a space of several), Reveal in Finder, Copy path (a file, or
 //! a one-file space), then Rename… and Remove Log Space (a space; no
 //! question, Undo instead) or Remove from Log Space (a file of a space of several). Also the other ways
@@ -100,7 +101,7 @@ impl Ws {
 
     /// The menu of `t`, in the order it shows.
     pub fn menu_items(self, t: Target) -> Vec<Item> {
-        // A Live Log Space has its own: Pause, Clear, Load more, Download…
+        // A Live Log Space has its own: Follow other files…, Reconnect, Open Device, Download…
         if let Some(items) = crate::live::ui::menu_items(self, t) {
             return items;
         }
@@ -108,10 +109,16 @@ impl Ws {
         let id = match t {
             Target::Space(id) | Target::File(id, _) => id,
         };
+        // The row of a Static Log Space (open or not): Add files… into it.
+        let is_static = self.spaces.with(|v| v.iter().any(|e| e.id == id && e.kind == crate::saved::SpaceKind::Static));
+        if matches!(t, Target::Space(_)) && is_static {
+            out.push(Item { label: "Add files…", sep: false, run: Box::new(move || self.open_picker_into(id)) });
+        }
         let Some(sp) = self.space_of(id) else {
             // Not read now (no tab): only what needs no file.
             if self.name_of(id).is_some() {
-                out.push(Item { label: "Rename…", sep: false, run: Box::new(move || crate::space_ask::rename(self, Target::Space(id))) });
+                let sep = !out.is_empty();
+                out.push(Item { label: "Rename…", sep, run: Box::new(move || crate::space_ask::rename(self, Target::Space(id))) });
                 out.push(Item { label: "Remove Log Space", sep: false, run: Box::new(move || self.remove_space(id)) });
             }
             return out;
@@ -130,7 +137,8 @@ impl Ws {
                 Target::Space(_) => 0,
             };
             let name = f.name.clone();
-            out.push(Item { label: "Locate…", sep: false, run: Box::new(move || self.locate_file(id, i, name.clone())) });
+            let sep = !out.is_empty();
+            out.push(Item { label: "Locate…", sep, run: Box::new(move || self.locate_file(id, i, name.clone())) });
             let sep = true;
             match t {
                 Target::File(id, i) if many => out.push(Item { label: "Remove from Log Space", sep, run: Box::new(move || self.remove_file(id, i)) }),
@@ -139,6 +147,8 @@ impl Ws {
             return out;
         }
         let file = file.map(|f| (f.path.clone(), f.name.clone()));
+        // The File group: a line above it when Add files… is there.
+        let group = out.len();
         if let (Target::File(..), Some((path, name))) = (t, file.clone()) {
             out.push(Item {
                 label: "Open in new Log Space",
@@ -207,6 +217,11 @@ impl Ws {
             Target::Space(_) => None,
         } {
             out.push(Item { label: "Log Format…", sep: false, run: Box::new(move || crate::log_format_ui::open_file_format(self, &path)) });
+        }
+        if group > 0 {
+            if let Some(first) = out.get_mut(group) {
+                first.sep = true;
+            }
         }
         let sep = !out.is_empty();
         let rename_t = match t {

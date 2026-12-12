@@ -688,8 +688,19 @@ pub fn back_to_window(w: Ws) {
     }
 }
 
+/// Retry now on the Break: the Live Log Space shown reconnects at once.
 pub fn retry(w: Ws) {
-    on_shown(w, |ls| ls.retry());
+    if let Some((id, _, _)) = shown(w) {
+        retry_space(w, id);
+    }
+}
+
+/// Reconnect (the menu of a Live Log Space's row): every file of the Live
+/// Log Space `id` waiting to reconnect tries at once, shown or not.
+pub fn retry_space(w: Ws, id: u64) {
+    if with_space(id, |ls| ls.retry()).is_some() {
+        tick_space(w, id, true);
+    }
 }
 
 /// Download (a Remote File's Open in full): the whole file is read into a
@@ -711,9 +722,9 @@ pub fn download(w: Ws, device: String, path: String) {
     });
 }
 
-/// Save output as .log…: what a Remote Command printed, held now, to a file.
-pub fn save_output(w: Ws, file: usize) {
-    let Some((id, _, _)) = shown(w) else { return };
+/// Save output as .log…: what file `file` (a Remote Command) of the Live
+/// Log Space `id` printed, held now, to a file.
+pub fn save_output(w: Ws, id: u64, file: usize) {
     let Some((name, bytes)) = with_space(id, |ls| ls.files.get(file).map(|f| (f.name.clone(), f.bytes()))).flatten() else { return };
     let to = downloads_dir().join(format!("{name}.log"));
     let r = std::fs::create_dir_all(downloads_dir()).and_then(|_| std::fs::write(&to, bytes));
@@ -791,10 +802,17 @@ pub fn register(w: Ws) {
     w.palette.add(Command { id: "live.follow_other", group: "Live", title: "Follow other files…", key: "", keymap: None, log_only: true, on: None, run: follow_other });
 }
 
-/// Follow other files…: the Open picker on the Device of the space shown, to type paths or globs; they join this space.
+/// Follow other files… (the Command Palette): [`follow_other_in`] the space shown.
 pub fn follow_other(w: Ws) {
-    let Some((id, _, info)) = shown(w) else { return };
-    let Some(device) = info.files.first().map(|f| f.device.clone()) else { return };
+    if let Some((id, _, _)) = shown(w) {
+        follow_other_in(w, id);
+    }
+}
+
+/// Follow other files…: the Open picker on the Device of the Live Log Space
+/// `id`, to type paths or globs; they join that space.
+pub fn follow_other_in(w: Ws, id: u64) {
+    let Some(device) = device_of(w, id) else { return };
     w.open_picker();
     w.pk_q.set(format!("{device}:"));
     w.live.pk.into.set(Some(id));
