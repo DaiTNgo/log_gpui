@@ -94,8 +94,8 @@ fn the_bottom_view() {
     app.press_key("ctrl+`").unwrap();
     settle(&mut app, 150);
     assert!(!shows(&app, "id:terminal") && has(&app, "The Terminal is there on a Live Log Space only"), "{:?}", texts(&app));
-    // Names only: the Focus Tab's is its Search.
-    assert!(has(&app, "(empty)") && has(&app, "Bookmarks") && has(&app, "Inspector"), "{:?}", texts(&app));
+    // Names only: one Focus Tab has no number.
+    assert!(has(&app, "Focus Tab") && has(&app, "Bookmarks") && has(&app, "Inspector"), "{:?}", texts(&app));
     // The open group's buttons: + split dock copy ⋯; one Focus Tab: no ×.
     for id in ["new-focus-tab", "fp-split", "fp-dock", "fp-copy", "fp-more"] {
         assert!(shows(&app, &format!("id:{id}")), "{id}: {:?}", texts(&app));
@@ -129,9 +129,11 @@ fn the_bottom_view() {
     app.press("id:new-focus-tab").unwrap();
     settle(&mut app, 200);
     assert!(shows(&app, "id:focus-tab-2") && shows(&app, "id:focus-tab-2-close"));
+    assert!(has(&app, "Focus Tab 1") && has(&app, "Focus Tab 2"), "numbered: {:?}", texts(&app));
     app.press("id:focus-tab-2-close").unwrap();
     settle(&mut app, 200);
     assert!(!shows(&app, "id:focus-tab-2"));
+    assert!(has(&app, "Focus Tab") && !has(&app, "Focus Tab 1"), "alone: no number: {:?}", texts(&app));
 
     // The Inspector tab: no × of its own; it follows the selection and says the file and line.
     app.press("id:bv-tab-insp").unwrap();
@@ -217,8 +219,8 @@ fn the_bottom_view() {
     let h: f32 = kept(&cfg).lines().find_map(|l| l.strip_prefix("bottom_h\t")).unwrap().parse().unwrap();
     assert!(h > 350.0, "taller: {h}");
 
-    // Kept for a restart: a second Focus Tab with its Search, a second
-    // Bookmarks list, the Bookmarks split, the Inspector tab open, shown.
+    // Kept for a restart: a second Bookmarks list, the Bookmarks split, the
+    // Inspector tab open, shown; not the second Focus Tab.
     app.press("id:focus-tab-1").unwrap();
     settle(&mut app, 150);
     app.press("id:new-focus-tab").unwrap();
@@ -237,7 +239,10 @@ fn the_bottom_view() {
     let mut app = start(&log);
     assert!(shows(&app, "id:focus") && shows(&app, "id:split-bm") && shows(&app, "id:inspector"), "restart: {:?}", texts(&app));
     assert!(kept(&cfg).contains(&format!("bottom_h\t{h}")), "{}", kept(&cfg));
-    assert!(shows(&app, "id:focus-tab-2") && shows(&app, "id:fp-bookmarks-2"), "tabs kept: {:?}", texts(&app));
+    assert!(shows(&app, "id:fp-bookmarks-2"), "lists kept: {:?}", texts(&app));
+    assert!(shows(&app, "id:focus-tab-1") && !shows(&app, "id:focus-tab-2"), "one Focus Tab again: {:?}", texts(&app));
+    let kept_tabs = std::fs::read_to_string(cfg.join("bottom_tabs.tsv")).unwrap_or_default();
+    assert!(!kept_tabs.contains("tab\t") && kept_tabs.contains("lists\t"), "{kept_tabs}");
     // A split takes its whole group: both Bookmarks lists are tabs of the
     // split part, none is left in the tab row; one pressed there opens there.
     assert!(shows(&app, "id:split-bm >> id:fp-bookmarks") && shows(&app, "id:split-bm >> id:fp-bookmarks-2"), "{:?}", texts(&app));

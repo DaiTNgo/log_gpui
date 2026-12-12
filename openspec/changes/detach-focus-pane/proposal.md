@@ -1,3 +1,5 @@
+> **Ghi chú (change `shared-search-focus-group`):** phần Search Expression riêng của mỗi Focus Tab đã bị thay: Search là của Log Space, chung cho cả nhóm Focus Tab; mỗi tab chỉ giữ Focus Find và Find Filter riêng; nhóm Focus Tab không được nhớ qua lần mở lại. Khi archive change này, bỏ hoặc sửa các phần đó theo spec `focus-group`.
+
 ## Why
 
 Bottom View nằm dưới cửa sổ chính nên bị giới hạn chiều cao, và chia màn hình với view. Khi có nhiều dòng cần đọc, hoặc khi có màn hình thứ hai, người dùng muốn Bottom View to và rộng hơn mà vẫn giữ view đầy đủ ở cửa sổ chính.

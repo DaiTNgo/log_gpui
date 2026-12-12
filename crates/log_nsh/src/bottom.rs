@@ -22,10 +22,10 @@
 //! hidden, it keeps its tabs and split. ⌘⇧F, ⇧⌘B, ⌃` and ⌘I open it on their
 //! group. The open tab, the places, whether it shows and the sizes are kept
 //! in `bottom_view.tsv` in the config folder; "Reset Panel Layout" puts the
-//! first ones back. The Focus Tabs (their Search and Find) and the Bookmarks
-//! lists are kept in `bottom_tabs.tsv` next to it.
+//! first ones back. The Bookmarks lists are kept in `bottom_tabs.tsv` next
+//! to it; the Focus Tabs are not kept over a restart (`focus_pane`): the
+//! `tab` lines an older version wrote there are passed over.
 
-use crate::focus_pane::FTab;
 use crate::kit::*;
 use crate::marks::FpTab;
 use crate::palette_ui::Command;
@@ -243,17 +243,15 @@ fn load() -> Layout {
     std::fs::read_to_string(layout_file()).map_or_else(|_| Layout::default(), |t| Layout::from_text(&t))
 }
 
-/// What `bottom_tabs.tsv` keeps: the Focus Tabs and the open one, the
-/// Bookmarks lists and the open one.
+/// What `bottom_tabs.tsv` keeps: the Bookmarks lists and the open one.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Tabs {
-    pub tabs: Vec<FTab>,
-    pub active: usize,
     pub lists: Vec<u32>,
     pub list: u32,
 }
 
 /// A text with no tab or line break in it (`\\`, `\t`, `\n`).
+#[cfg(test)]
 pub(crate) fn esc(s: &str) -> String {
     s.replace('\\', "\\\\").replace('\t', "\\t").replace('\n', "\\n")
 }
@@ -278,46 +276,28 @@ pub(crate) fn unesc(s: &str) -> String {
 
 impl Tabs {
     pub fn to_text(&self) -> String {
-        let b = |x: bool| if x { "1" } else { "0" };
-        let mut s = String::new();
-        for t in &self.tabs {
-            s += &format!(
-                "tab\t{}\t{}{}{}{}\t{}\t{}\n",
-                t.number,
-                b(t.regex),
-                b(t.find_regex),
-                b(t.find_filter),
-                b(t.pen),
-                esc(&t.query),
-                esc(&t.find)
-            );
-        }
         let lists: Vec<String> = self.lists.iter().map(u32::to_string).collect();
-        s += &format!("active\t{}\nlists\t{}\nlist\t{}\n", self.active, lists.join(" "), self.list);
-        s
+        format!("lists\t{}\nlist\t{}\n", lists.join(" "), self.list)
     }
 
-    /// What `to_text` wrote; `None` when it holds no Focus Tab (keep the defaults).
+    /// What `to_text` wrote; `None` when it holds no list (keep the
+    /// defaults). The `tab` and `active` lines of an older file (its Focus
+    /// Tabs) are passed over.
     pub fn from_text(text: &str) -> Option<Self> {
-        let mut t = Tabs { tabs: Vec::new(), active: 0, lists: Vec::new(), list: 1 };
+        let mut t = Tabs { lists: Vec::new(), list: 1 };
+        let mut any = false;
         for line in text.lines() {
             let f: Vec<&str> = line.split('\t').collect();
             match f.as_slice() {
-                ["tab", n, flags, q, find] => {
-                    let (Ok(number), [r, fr, ff, pen]) = (n.parse::<u32>(), flags.as_bytes()) else { continue };
-                    if t.tabs.iter().any(|x| x.number == number) {
-                        continue;
-                    }
-                    let on = |c: &u8| *c == b'1';
-                    t.tabs.push(FTab { number, query: unesc(q), regex: on(r), find: unesc(find), find_regex: on(fr), find_filter: on(ff), pen: on(pen) });
+                ["lists", v] => {
+                    any = true;
+                    t.lists = v.split(' ').filter_map(|x| x.parse().ok()).filter(|&n| n > 0).collect();
                 }
-                ["active", a] => t.active = a.parse().unwrap_or(0),
-                ["lists", v] => t.lists = v.split(' ').filter_map(|x| x.parse().ok()).filter(|&n| n > 0).collect(),
                 ["list", n] => t.list = n.parse().unwrap_or(1),
                 _ => {}
             }
         }
-        if t.tabs.is_empty() {
+        if !any {
             return None;
         }
         t.lists.sort_unstable();
@@ -325,7 +305,6 @@ impl Tabs {
         if t.lists.is_empty() {
             t.lists.push(1);
         }
-        t.active = t.active.min(t.tabs.len() - 1);
         if !t.lists.contains(&t.list) {
             t.list = t.lists[0];
         }
@@ -337,36 +316,14 @@ pub fn tabs_file() -> PathBuf {
     crate::picker::config_dir().join("bottom_tabs.tsv")
 }
 
-/// The Focus Tabs and Bookmarks lists as they are now (the open tab's Search
-/// is the view bar's field, its Find the Focus Pane's).
+/// The Bookmarks lists as they are now.
 fn tabs_now(w: Ws) -> Tabs {
-    let fp = w.fp;
-    let active = fp.active.get();
-    let mut tabs = fp.tabs.get();
-    if let Some(t) = tabs.get_mut(active) {
-        t.query = w.query.get();
-        t.regex = w.regex.get();
-        t.find = fp.find.get();
-        t.find_regex = fp.find_regex.get();
-        t.find_filter = fp.find_filter.get();
-        t.pen = fp.pen.get();
-    }
-    Tabs { tabs, active, lists: w.bottom.lists.get(), list: w.bottom.list.get() }
+    Tabs { lists: w.bottom.lists.get(), list: w.bottom.list.get() }
 }
 
 /// Puts back what `bottom_tabs.tsv` kept.
 fn load_tabs(w: Ws) {
     let Some(t) = std::fs::read_to_string(tabs_file()).ok().and_then(|s| Tabs::from_text(&s)) else { return };
-    let fp = w.fp;
-    let open = t.tabs[t.active].clone();
-    fp.tabs.set(t.tabs);
-    fp.active.set(t.active);
-    w.query.set(open.query);
-    w.regex.set(open.regex);
-    fp.find.set(open.find);
-    fp.find_regex.set(open.find_regex);
-    fp.find_filter.set(open.find_filter);
-    fp.pen.set(open.pen);
     w.bottom.lists.set(t.lists);
     w.bottom.list.set(t.list);
 }
@@ -936,15 +893,11 @@ fn tab_row(w: Ws) -> View {
                         // Split, floating or in a window, the whole group went there.
                         for (i, t) in tabs.iter().enumerate().filter(|_| tab_place) {
                             let is_open = in_group && i == active;
-                            let label = if i == active {
-                                mono(move || SharedString::from(non_empty(w.query.get())))
-                            } else {
-                                mono(non_empty(t.query.clone()))
-                            };
+                            let label = ui(crate::focus_pane::tab_name(t.number, tabs.len()));
                             let close: Option<(String, Box<dyn Fn()>)> = (is_open && many).then(|| (format!("focus-tab-{}-close", t.number), Box::new(move || crate::focus_pane::close_tab(w, i)) as Box<dyn Fn()>));
                             group.push(
                                 tab(label, format!("focus-tab-{}", t.number), is_open, in_group, close)
-                                    .label("Focus Tab — the lines passing Filter and its Search")
+                                    .label("Focus Tab — the lines passing Filter and Search, looked through with its own Find")
                                     .on_press(move || crate::focus_pane::open_tab(w, i))
                                     .on_context_menu(move |e: &ContextMenuEvent| crate::focus_pane::tab_menu(w, i, e.page_position)),
                             );
@@ -1020,10 +973,6 @@ fn tab_row(w: Ws) -> View {
     view().h(px(34.0)).flex_none().flex_row().items_stretch().gap(px(2.0)).pl(px(8.0)).pr(px(6.0)).bg(rgb(pal::DOCK)).border_b(px(1.0)).border_color(rgb(pal::CELL_LINE)).test_id("bv-tabs").child(row)
 }
 
-fn non_empty(s: String) -> String {
-    if s.is_empty() { "(empty)".to_string() } else { s }
-}
-
 /// The tabs of group `k` where it was moved (split, floating, own window):
 /// a press opens one there; × on the open one while there are two or more;
 /// + adds one. The Terminal and the Inspector have one tab: their name.
@@ -1040,7 +989,7 @@ fn group_tabs(w: Ws, k: FpTab) -> View {
             let many = tabs.len() > 1;
             for (i, t) in tabs.iter().enumerate() {
                 let open = i == active;
-                let label = if open { mono(move || SharedString::from(non_empty(w.query.get()))) } else { mono(non_empty(t.query.clone())) };
+                let label = ui(crate::focus_pane::tab_name(t.number, tabs.len()));
                 let close: Option<(String, Box<dyn Fn()>)> = (open && many).then(|| (format!("focus-tab-{}-close", t.number), Box::new(move || crate::focus_pane::close_tab(w, i)) as Box<dyn Fn()>));
                 v = v.child(tab(label, format!("focus-tab-{}", t.number), open, true, close).on_press(move || crate::focus_pane::switch_tab(w, i)));
             }
@@ -1226,7 +1175,8 @@ pub fn windows(w: Ws) -> impl IntoElement {
         v = v.child(
             app_window()
                 .id(format!("bottom-{}", key_of(k)))
-                .title(name_of(k))
+                // A Focus Tab's window says what it lists: Search (and its Find with the Find Filter on).
+                .title(move || if k == FpTab::Focus { crate::focus_pane::open_window_title(w) } else { name_of(k).to_string() })
                 .default_size(size(px(r.w.max(480.0)), px(r.h.max(320.0))))
                 .restore_bounds(true)
                 .open(move || present(w, k) && place(w, k) == Place::Window)
@@ -1243,20 +1193,15 @@ mod tests {
 
     #[test]
     fn tabs_text_round_trip() {
-        let t = Tabs {
-            tabs: vec![
-                FTab { number: 1, query: "level:error".into(), regex: false, find: String::new(), find_regex: false, find_filter: false, pen: true },
-                FTab { number: 3, query: "a\tb\\n".into(), regex: true, find: "x\ny".into(), find_regex: true, find_filter: true, pen: false },
-            ],
-            active: 1,
-            lists: vec![1, 2, 4],
-            list: 4,
-        };
-        assert_eq!(Tabs::from_text(&t.to_text()), Some(t));
-        // No tab kept: the defaults stay; a list not there opens the first.
-        assert_eq!(Tabs::from_text("lists\t2\n"), None);
+        let t = Tabs { lists: vec![1, 2, 4], list: 4 };
+        assert_eq!(Tabs::from_text(&t.to_text()), Some(t.clone()));
+        // No Focus Tab is written.
+        assert!(!t.to_text().contains("tab\t") && !t.to_text().contains("active"), "{}", t.to_text());
+        // No list kept: the defaults stay.
+        assert_eq!(Tabs::from_text(""), None);
+        // An older file's Focus Tabs are passed over; a list not there opens the first.
         let t = Tabs::from_text("tab\t2\t0001\tq\t\nactive\t9\nlists\t3 2\nlist\t7\n").unwrap();
-        assert_eq!((t.active, t.lists, t.list), (0, vec![2, 3], 2));
+        assert_eq!((t.lists, t.list), (vec![2, 3], 2));
     }
 
     #[test]

@@ -3,7 +3,8 @@
 //! the other columns; a click goes to the line; Find paints its hits in the
 //! pane, ↓ goes to the next, the funnel keeps only them, the pen switches
 //! Search's paint; a Bookmark made here gets the tab's note; "Bookmark all
-//! lines", a new Focus Tab with its own Search, and the tabs switching.
+//! lines"; Search shared by every Focus Tab, each with its own Find and
+//! Find Filter; the tabs' numbers, Duplicate and Close.
 //! Its own test binary (the open path is one per process). Needs the
 //! `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
 
@@ -140,7 +141,8 @@ fn lists_search_and_filter_finds_and_bookmarks() {
     wait_until(&mut app, "Bookmarks tab", |a| shows(a, "bm-card-1"));
     assert!(!shows(&app, "fp-find"), "one tab at a time");
     assert!(has(&app, ": 2–8"), "{:?}", texts(&app));
-    assert_eq!(app.screen().input_text("id:bm-1-note").unwrap(), Some("payment · ERROR"));
+    // Made with the Find Filter on: Search · the tab's Find · Filter.
+    assert_eq!(app.screen().input_text("id:bm-1-note").unwrap(), Some("payment · 10.20.8.4 · ERROR"));
 
     // Back to the Focus Tab; ⌘J hides the Bottom View and shows it again on the same tab.
     app.press("id:focus-tab-1").unwrap();
@@ -161,22 +163,74 @@ fn lists_search_and_filter_finds_and_bookmarks() {
     wait_until(&mut app, "B", |a| has(a, "Bookmarked"));
     app.press("id:fp-bookmarks").unwrap();
     wait_until(&mut app, "card 2", |a| shows(a, "bm-card-2"));
+    // The Find Filter off: the Find is left out with its " · ".
     assert_eq!(app.screen().input_text("id:bm-2-note").unwrap(), Some("payment · ERROR"));
     assert!(has(&app, ": 2–4"), "{:?}", texts(&app));
 
-    // ⌘⇧F (+ while the group is open): a new Focus Tab with its own, empty, Search; the Filter stays.
-    app.press_key("mod+shift+f").unwrap();
-    wait_until(&mut app, "tab 2", |a| shows(a, "focus-tab-2") && listed(a) == vec![2, 3, 4, 6, 8]);
-    assert_eq!(app.screen().input_text("id:search").unwrap(), Some(""));
-    // Tab 1 again: its Search comes back.
+    // With the Find Filter on, the tab's Find goes into the note, between Search and Filter.
     app.press("id:focus-tab-1").unwrap();
-    wait_until(&mut app, "tab 1's Search", |a| listed(a) == vec![2, 3, 4, 8]);
+    wait_until(&mut app, "Focus again", |a| shows(a, "fp-find"));
+    app.press("id:fp-find-filter").unwrap();
+    wait_until(&mut app, "funnel on", |a| listed(a) == vec![2, 8]);
+    app.press("id:fp-gutter-8").unwrap();
+    app.press_key("b").unwrap();
+    app.press("id:fp-bookmarks").unwrap();
+    wait_until(&mut app, "card 3", |a| shows(a, "bm-card-3"));
+    assert_eq!(app.screen().input_text("id:bm-3-note").unwrap(), Some("payment · 10.20.8.4 · ERROR"));
+    app.press("id:focus-tab-1").unwrap();
+    wait_until(&mut app, "Focus again", |a| shows(a, "fp-find"));
+
+    // One Focus Tab: its name has no number.
+    assert!(has(&app, "Focus Tab") && !has(&app, "Focus Tab 1"), "{:?}", texts(&app));
+
+    // ⌘⇧F: a new Focus Tab, numbered with the first; its Find is empty and its
+    // Find Filter off, so it lists what Search and Filter let through. Search
+    // is the Log Space's: the field and the view's Matches stay.
+    app.press_key("mod+shift+f").unwrap();
+    wait_until(&mut app, "tab 2", |a| shows(a, "focus-tab-2") && listed(a) == vec![2, 3, 4, 8]);
+    assert!(has(&app, "Focus Tab 1") && has(&app, "Focus Tab 2"), "{:?}", texts(&app));
+    assert_eq!(app.screen().input_text("id:fp-find").unwrap(), Some(""));
     assert_eq!(app.screen().input_text("id:search").unwrap(), Some("payment"));
-    // Close tab 2 from its menu.
-    app.right_click("id:focus-tab-2").unwrap();
+    assert!(span(&app, "hit-0-0"), "the view still paints Search's Matches");
+    // Two tabs, two Finds with the Find Filter on: each lists its own on the same Search.
+    type_in(&mut app, "id:fp-find", "refused");
+    app.press("id:fp-find-filter").unwrap();
+    wait_until(&mut app, "tab 2's Find Filter", |a| listed(a) == vec![8]);
+    app.press("id:focus-tab-1").unwrap();
+    wait_until(&mut app, "tab 1's Find Filter", |a| listed(a) == vec![2, 8]);
+    assert_eq!(app.screen().input_text("id:fp-find").unwrap(), Some("10.20.8.4"));
+    // Switching tabs leaves Search and the view's Matches as they were.
+    assert_eq!(app.screen().input_text("id:search").unwrap(), Some("payment"));
+    assert!(span(&app, "hit-0-0"), "the view still paints Search's Matches");
+    // Search changed: every tab lists from the new one.
+    type_in(&mut app, "id:search", "refused");
+    wait_until(&mut app, "tab 1 on the new Search", |a| listed(a) == vec![8]);
+    app.press("id:focus-tab-2").unwrap();
+    wait_until(&mut app, "tab 2 on the new Search", |a| listed(a) == vec![8]);
+    type_in(&mut app, "id:search", "payment");
+    wait_until(&mut app, "tab 2 on payment again", |a| listed(a) == vec![8]);
+
+    // Duplicate tab (tab 1): its Find, Regex and Find Filter come along as tab 3.
+    app.right_click("id:focus-tab-1").unwrap();
     settle(&mut app, 100);
-    app.choose_menu_item("Close tab").unwrap();
-    wait_until(&mut app, "closed", |a| !shows(a, "focus-tab-2"));
+    app.choose_menu_item("Duplicate tab").unwrap();
+    wait_until(&mut app, "tab 3", |a| shows(a, "focus-tab-3") && listed(a) == vec![2, 8]);
+    assert_eq!(app.screen().input_text("id:fp-find").unwrap(), Some("10.20.8.4"));
+    assert!(has(&app, "Focus Tab 3"), "{:?}", texts(&app));
+
+    // Close tabs 2 and 3 (from their menus): the one left has no number again,
+    // and the next one made is 2.
+    for n in [2, 3] {
+        app.right_click(&format!("id:focus-tab-{n}")).unwrap();
+        settle(&mut app, 100);
+        app.choose_menu_item("Close tab").unwrap();
+        wait_until(&mut app, "closed", |a| !shows(a, &format!("focus-tab-{n}")));
+    }
+    assert!(has(&app, "Focus Tab") && !has(&app, "Focus Tab 1"), "{:?}", texts(&app));
+    app.press("id:focus-tab-1").unwrap();
+    wait_until(&mut app, "tab 1", |a| listed(a) == vec![2, 8]);
+    app.press("id:fp-find-filter").unwrap();
+    wait_until(&mut app, "funnel off", |a| listed(a) == vec![2, 3, 4, 8]);
 
     // Copy in the pane's bar: the lines the tab shows.
     app.press("id:fp-copy").unwrap();
