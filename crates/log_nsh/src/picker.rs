@@ -14,9 +14,19 @@ pub struct Entry {
     pub size: u64,
 }
 
-/// The user's home folder.
+/// The user's home folder: log_core's `home_dir` (`$HOME`, or
+/// `%USERPROFILE%` on Windows), else `/`.
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
+    log_core::workspace::session::home_dir().unwrap_or_else(|| PathBuf::from("/"))
+}
+
+/// Where files the user downloads or exports go: `$LOG_NSH_DOWNLOAD_DIR`,
+/// else `~/Downloads`.
+pub fn downloads_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("LOG_NSH_DOWNLOAD_DIR") {
+        return PathBuf::from(d);
+    }
+    home().join("Downloads")
 }
 
 /// `~/x` -> `/Users/me/x`.
@@ -186,7 +196,8 @@ pub fn ago(at: u64, now: u64) -> String {
 pub const RECENT_MAX: usize = 8;
 
 /// Where the app keeps its own files: `$LOG_NSH_CONFIG_DIR`, else the
-/// platform's config folder.
+/// platform's config folder. This is log_nsh's own folder, apart from the
+/// `log_gpui` one log_core's `app_data_dir` gives (used by log_gpui only).
 pub fn config_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("LOG_NSH_CONFIG_DIR") {
         return PathBuf::from(d);

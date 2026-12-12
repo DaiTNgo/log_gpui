@@ -420,7 +420,7 @@ pub fn delete_set(w: Ws, set: &CmdSet) {
 
 /// Export file…: the Set's file, copied to Downloads.
 pub fn export_set(w: Ws, set: &CmdSet) {
-    let to = crate::picker::home().join("Downloads").join(format!("{}.toml", set.name));
+    let to = crate::picker::downloads_dir().join(format!("{}.toml", set.name));
     w.cmds.set_menu.set(None);
     match std::fs::read_to_string(&set.file).and_then(|t| std::fs::write(&to, t)) {
         Ok(()) => w.say(format!("Saved {}.toml to Downloads: a teammate drops it on their Commands dock", set.name)),

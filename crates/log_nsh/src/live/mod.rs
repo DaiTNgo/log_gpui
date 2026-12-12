@@ -886,10 +886,7 @@ pub fn save_output(w: Ws, id: u64, file: usize) {
 
 /// Where downloads go: `$LOG_NSH_DOWNLOAD_DIR`, else `~/Downloads`.
 fn downloads_dir() -> std::path::PathBuf {
-    if let Some(d) = std::env::var_os("LOG_NSH_DOWNLOAD_DIR") {
-        return d.into();
-    }
-    log_core::workspace::session::home_dir().unwrap_or_default().join("Downloads")
+    crate::picker::downloads_dir()
 }
 
 /// The view moved: Follow is on while its newest row shows; back there, the count of new rows goes.

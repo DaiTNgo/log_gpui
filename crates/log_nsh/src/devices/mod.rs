@@ -653,10 +653,7 @@ fn base(path: &str) -> String {
 
 /// Where downloads go: `$LOG_NSH_DOWNLOAD_DIR`, else `~/Downloads`.
 fn downloads_dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("LOG_NSH_DOWNLOAD_DIR") {
-        return PathBuf::from(d);
-    }
-    log_core::workspace::session::home_dir().unwrap_or_default().join("Downloads")
+    crate::picker::downloads_dir()
 }
 
 /// Where copies of a Device's files are kept to open as Log Spaces.

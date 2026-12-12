@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** needs-triage
+**Status:** resolved
 
 - [ ] Findings written under Comments: the folder each one gives on each platform
 - [ ] If they differ: one function, and a plan for files already on disk
@@ -19,3 +19,5 @@
   - Two "home" functions disagree (log_core `home_dir` → `None` when HOME is unset; picker's `home` → `/`). log_nsh uses log_core's only for Downloads.
   - log_nsh tests isolate with `LOG_NSH_CONFIG_DIR` only. If log_nsh ever calls a log_core path helper, its tests would write to the real `~/.config/log_gpui`.
 - Possible small fix: one `config_dir_for(app)` in log_core that both use, keeping today's defaults (no files move), and one `home_dir`.
+
+**2026-12-12 resolution:** No folder moves. log_nsh's folder stays its own (`picker::config_dir`, documented as apart from log_gpui's). `picker::home` now uses log_core's `home_dir` (falls back to `/`), and one `picker::downloads_dir` (`$LOG_NSH_DOWNLOAD_DIR`, else `~/Downloads`) serves Live, Devices and the command-set export. Before, a missing home gave a relative `Downloads`, and the export ignored the override.
