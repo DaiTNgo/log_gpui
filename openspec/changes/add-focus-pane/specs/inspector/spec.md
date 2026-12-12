@@ -11,13 +11,13 @@ Inspector SHALL chỉ hiện text lưu trữ của dòng đang chọn, đúng t�
 - **WHEN** Inspector đang mở
 - **THEN** không có tab Fields, Raw hay Hex nào
 
-### Requirement: Inspector theo cả view và Focus Pane
-Inspector SHALL theo dòng được chọn gần nhất, dù dòng đó được chọn ở view hay ở Focus Pane.
+### Requirement: Inspector theo cả view và Bottom View
+Inspector SHALL theo dòng được chọn gần nhất, dù dòng đó được chọn ở view hay ở Bottom View.
 
 #### Scenario: Chọn ở view
 - **WHEN** người dùng chọn dòng 42 của `api.log` ở view
 - **THEN** Inspector hiện dòng 42 của `api.log`
 
-#### Scenario: Chọn trong Focus Pane
-- **WHEN** người dùng bấm một dòng trong Focus Pane
+#### Scenario: Chọn trong Bottom View
+- **WHEN** người dùng bấm một dòng trong Bottom View
 - **THEN** Inspector hiện dòng đó

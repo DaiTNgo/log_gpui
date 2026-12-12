@@ -127,7 +127,7 @@ fn moves_by_landmarks_and_marks_time_gaps() {
     settle(&mut app, 300);
 
     // ---- Starting a text selection in a cell makes its line current too.
-    app.drag("api step 2", Point { x: Points(-70.0), y: Points(0.0) }, DragOptions::default()).unwrap();
+    app.drag("id:msg-10", Point { x: Points(-1000.0), y: Points(0.0) }, DragOptions::default()).unwrap();
     settle(&mut app, 200);
     assert!(has(&app, "10 of 30"), "selecting text in line 10: {:?}", texts(&app));
 

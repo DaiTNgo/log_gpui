@@ -1,10 +1,10 @@
 # selection-menu Specification
 
 ## Purpose
-Selection Menu: menu chuột phải duy nhất trên text ở Parsed View và Focus Pane, để copy, tô Marker hoặc Text Highlight, lọc theo giá trị ô, tạo Highlight Rule và gỡ màu có sẵn. Line Menu: menu chuột phải trên các dòng chọn ở Gutter, để copy dòng và tạo Bookmark. Chọn text hay chọn dòng không tự mở gì.
+Selection Menu: menu chuột phải duy nhất trên text ở Parsed View và Bottom View, để copy, tô Marker hoặc Text Highlight, lọc theo giá trị ô, tạo Highlight Rule và gỡ màu có sẵn. Line Menu: menu chuột phải trên các dòng chọn ở Gutter, để copy dòng và tạo Bookmark. Chọn text hay chọn dòng không tự mở gì.
 ## Requirements
 ### Requirement: Selection Menu trên vùng chọn
-Chuột phải lên vùng chọn text khác rỗng trong Parsed View hoặc Focus Pane SHALL mở Selection Menu. Chuột phải lên một ô của Parsed View khi không có vùng chọn SHALL mở Selection Menu như thể giá trị ô đó đang được chọn trọn. Selection Menu SHALL chỉ chứa các mục dùng được cho vùng chọn đó, theo thứ tự: Copy; nhóm màu; nhóm lọc; nhóm gỡ màu; Log Format…
+Chuột phải lên vùng chọn text khác rỗng trong Parsed View hoặc Bottom View SHALL mở Selection Menu. Chuột phải lên một ô của Parsed View khi không có vùng chọn SHALL mở Selection Menu như thể giá trị ô đó đang được chọn trọn. Selection Menu SHALL chỉ chứa các mục dùng được cho vùng chọn đó, theo thứ tự: Copy; nhóm màu; nhóm lọc; nhóm gỡ màu; Log Format…
 
 #### Scenario: Mở menu trên vùng chọn
 - **WHEN** người dùng chọn `POST /checkout` trong ô MESSAGE rồi chuột phải lên chỗ đã chọn
@@ -78,7 +78,7 @@ Khi con trỏ lúc chuột phải nằm trên một Marker, Selection Menu SHALL
 - **THEN** Marker đó biến mất
 
 ### Requirement: Line Menu trên các dòng chọn ở Gutter
-Chuột phải lên các dòng đang chọn ở Gutter (Line Selection), trong view hay Focus Pane, SHALL mở Line Menu thay cho Selection Menu, gồm theo thứ tự:
+Chuột phải lên các dòng đang chọn ở Gutter (Line Selection), trong view hay Bottom View, SHALL mở Line Menu thay cho Selection Menu, gồm theo thứ tự:
 - "Copy lines", chép text lưu trữ của các dòng đó, kèm Continuation Line.
 - "Bookmark", kèm phím `B`, tạo Bookmark từ các dòng đó (hoặc thêm vào Target Bookmark khi có).
 - "or add to bookmark", kèm phím `⇧B` cho Bookmark dùng gần nhất, rồi danh sách các Bookmark của Log Space, mỗi mục ghi số và ghi chú; chọn một mục SHALL thêm các dòng vào Bookmark đó.

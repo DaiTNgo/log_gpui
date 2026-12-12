@@ -19,7 +19,7 @@
 //! its note ("timeout && payment · ERROR, WARN").
 
 use crate::file::{DEFAULT_COLOR, ParsedRow, spans_of};
-use crate::grid::{COL_DETECTED, COL_GUTTER, COL_LEVEL, COL_MODULE, COL_SOURCE, COL_TIME, at_or, cell, cell_paint, text_cell};
+use crate::grid::{COL_GUTTER, at_or, cell, cell_paint, text_cell};
 use crate::marks::CellAt;
 use crate::kit::*;
 use crate::marks::{Bookmark, FpTab};
@@ -836,9 +836,10 @@ fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, cont: bool, raw: &str, cols: C
         if cont {
             return v.child(mono("_").text_color(rgb(pal::GHOST)));
         }
-        let body = painted(s, color, false, search, find, find_here, &marks(place, s), &format!("{id}-{part}")).truncate();
+        let body = painted(s, color, false, search, find, find_here, &marks(place, s), &format!("{id}-{part}"));
         text_cell(v, w, n, &format!("fp-{part}"), s, place).test_id(&format!("fp-{part}-{}", n + 1)).child(body)
     };
+    let wd = w.widths.get();
     let mut v = view()
         .h(px(row_h))
         .flex_row()
@@ -846,22 +847,22 @@ fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, cont: bool, raw: &str, cols: C
         .bg(rgb(if current { pal::SELECTED } else { pal::BG }))
         .hover(|s| s.bg(rgb(pal::ROW_HOVER)))
         .child(gutter(w, at, n, if cont { None } else { r.marker }, current, kept, row_h))
-        .child(under(cell(COL_TIME).border_r(px(1.0)).border_color(rgb(pal::LINE)), &r.time, at_or(r.at.time, false), pal::MUTED, "time"));
+        .child(under(cell(wd.time).border_r(px(1.0)).border_color(rgb(pal::LINE)), &r.time, at_or(r.at.time, false), pal::MUTED, "time"));
     let vc = w.set.prefs.with_untracked(|p| p.switch("valueColors"));
     if merged && cols.source {
-        v = v.child(under(cell(COL_SOURCE), &r.source, CellAt::Outside, if vc { crate::grid::value_color(&r.source) } else { 0x7A3EB1 }, "source"));
+        v = v.child(under(cell(wd.source), &r.source, CellAt::Outside, if vc { crate::grid::value_color(&r.source) } else { 0x7A3EB1 }, "source"));
     }
     if cols.level {
-        v = v.child(under(cell(COL_LEVEL), &r.level, at_or(r.at.level, false), r.level_color, "level"));
+        v = v.child(under(cell(wd.level), &r.level, at_or(r.at.level, false), r.level_color, "level"));
     }
     if cols.module {
-        v = v.child(under(cell(COL_MODULE), &r.tag, at_or(r.at.tag, false), if vc { crate::grid::value_color(&r.tag) } else { 0x1D4FB0 }, "module"));
+        v = v.child(under(cell(wd.module), &r.tag, at_or(r.at.tag, false), if vc { crate::grid::value_color(&r.tag) } else { 0x1D4FB0 }, "module"));
     }
     for key in det {
         let i = r.fields.iter().position(|(k, _)| k == key);
         let val = i.map_or("", |i| r.fields[i].1.as_str());
         let at = at_or(i.and_then(|i| r.at.fields.get(i).copied().flatten()), false);
-        v = v.child(under(cell(COL_DETECTED), val, at, if vc { crate::grid::value_color(val) } else { pal::FG2 }, key));
+        v = v.child(under(cell(wd.det(key)), val, at, if vc { crate::grid::value_color(val) } else { pal::FG2 }, key));
     }
     {
         // A stack trace line shows its whole text.
@@ -958,6 +959,7 @@ pub(crate) fn focus_tab(w: Ws) -> View {
         .child(icon_btn(ic::HIGHLIGHTS, "Search Highlight: paint what the Search above finds in this pane", "fp-pen", move || fp.pen.get(), move || fp.pen.set(!fp.pen.get())))
         .child(icon_btn(ic::FILTER, "Show only lines with a find (Find Filter)", "fp-find-filter", move || fp.find_filter.get(), move || fp.find_filter.set(!fp.find_filter.get())));
 
+    let hscroll = element_ref();
     let list = virtual_list(move || fp.shown.with(|v| v.len()), move |at| {
         view().h(px(row_h)).child(dynamic(move || {
             let i = at.index();
@@ -1000,8 +1002,31 @@ pub(crate) fn focus_tab(w: Ws) -> View {
         .relative()
         .child(crate::bookmarks::target_strip(w, "fp-target-strip"))
         .child(find_bar)
-        .child(dynamic(move || crate::grid::column_header(w, cols.get(), w.merged(), &w.det_cols.get(), "fp-columns")))
-        .child(view().flex_1().min_h(px(0.0)).child(list))
+        // The header and the rows scroll sideways together, as wide as the
+        // Main View's (the same columns, as wide); the bar shows while scrolling.
+        .child(
+            view()
+                .flex_1()
+                .min_h(px(0.0))
+                .relative()
+                .child(
+                    scroll()
+                        .horizontal()
+                        .scrollbar(false)
+                        .element_ref(&hscroll)
+                        .size_full()
+                        .test_id("fp-hscroll")
+                        .child(
+                            view()
+                                .w(move || Length::from(px(crate::grid::content_width(w))))
+                                .min_w(relative(1.0))
+                                .h_full()
+                                .child(dynamic(move || crate::grid::column_header(w, cols.get(), w.merged(), &w.det_cols.get(), "fp-columns")))
+                                .child(view().flex_1().min_h(px(0.0)).child(list)),
+                        ),
+                )
+                .child(crate::grid::bar(hscroll, nsh_core::geometry::Axis::Horizontal, "fp-hbar", "Scroll the pane sideways")),
+        )
         .child(when(move || fp.listed.with(|l| l.notice.is_some()), move || {
             view().absolute().top(px(70.0)).left(px(0.0)).right(px(0.0)).items_center().child(
                 text(move || SharedString::from(fp.listed.with(|l| l.notice.clone().unwrap_or_default())))

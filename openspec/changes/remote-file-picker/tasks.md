@@ -13,12 +13,14 @@
 - [x] 2.5 Lối tắt Home và `/var/log`; lỗi thì giữ thư mục đang mở và báo trong bộ chọn
 - [x] 2.6 Ô đường dẫn: `Dir` mở thư mục và xoá ô
 
-## 3. Nhiều Server
+## 3. Nhiều Server (đã thay bằng một Device cho mỗi Log Space, 9/12)
 
 - [x] 3.1 `staged` thành `Vec<Staged { File, Glob }>`; hiện Live Glob trong danh sách chờ khác file
 - [x] 3.2 Checkbox Server ở hàng Add (Server đang chọn luôn tích, giữ lựa chọn trong phiên bộ chọn)
 - [x] 3.3 `picker_add_typed` và bấm Recent Paths chạy `resolve_input` song song trên từng Server đã tích, gom lỗi theo Server dạng "<server>: <message>"
 - [x] 3.4 `picker_confirm` ghi Recent Paths cho từng Server của các mục thật sự được thêm
+- [x] 3.5 Gỡ chọn nhiều Server: bỏ checkbox Server ở hàng Add, khoá bộ chọn vào Device của Log Space đang thêm, hiện Device khác mờ với "<space> listens to <device> only" (D4b)
+- [x] 3.6 Dialog New Log Space không trộn nơi: Live step giữ Device của file đầu, từ chối Device khác và file local khi đã có Device, tắt "Add remote…" khi đã có file local, Create từ chối nếu vẫn lẫn
 
 ## 4. Live Glob trong Remote Log Space
 

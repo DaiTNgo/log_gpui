@@ -111,7 +111,8 @@ fn one_switch_per_column_for_both_views_kept_per_log_space() {
     app.press("id:panel-columns").unwrap();
     wait_until(&mut app, "Columns", |a| shows(a, "col-message"));
     assert!(has(&app, "4 shown"), "{:?}", texts(&app));
-    assert!(shows(&app, "col-time") && has(&app, "pinned") && has(&app, "always shown"), "{:?}", texts(&app));
+    // No column is pinned: TIMESTAMP is "always shown" like MESSAGE.
+    assert!(shows(&app, "col-time") && !has(&app, "pinned") && texts(&app).iter().filter(|t| *t == "always shown").count() == 2, "{:?}", texts(&app));
     assert!(shows(&app, "col-level") && shows(&app, "col-module"));
     assert!(app.press("id:col-message").is_err() && app.press("id:col-time").is_err(), "no switch for TIMESTAMP or MESSAGE");
 
@@ -199,6 +200,11 @@ fn one_switch_per_column_for_both_views_kept_per_log_space() {
     wait_until(&mut app, "region in both views", |a| in_both(a, "region") == (true, true));
     assert!(has(&app, "eu") && has(&app, "us"), "{:?}", texts(&app));
     assert!(!shows(&app, "columns-hidden"), "a Detected Field is not a hidden column");
+    // As wide in both views: its values ("eu", "us") are shorter than its
+    // header ("region" and "detected"), so the header sets the width.
+    let width = |id: &str| app.screen().layout(&format!("id:{id}")).unwrap().unwrap().bounds.size.width.0;
+    let header = (16.0 + 6.0 * 7.2 + 49.0_f32).ceil();
+    assert!((width("columns-head-region") - header).abs() < 1.0 && (width("fp-columns-head-region") - header).abs() < 1.0, "region {} / {}", width("columns-head-region"), width("fp-columns-head-region"));
 
     // Back to the first Log Space: LEVEL still hidden there.
     app.press("id:tab-1").unwrap();

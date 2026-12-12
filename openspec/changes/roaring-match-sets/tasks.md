@@ -19,7 +19,7 @@
 - [x] 3.1 `Search::matched_rows` thành `RowSet`. `next_match`, `prev_match`, `current_match_pos` và việc chọn Match gần nhất sau dòng đang chọn dùng `nth` và `position` (decision 2).
 - [x] 3.2 `extend_matches` chia dòng mới theo khoảng cho `par`, không dựng `(from..len).collect()` (decision 5).
 - [x] 3.3 Search trên dòng Filter đang hiện: giao Match với `FilterPass`, đổi sang vị trí hiển thị bằng `position`.
-- [x] 3.4 Chạy test của Search và Focus Pane (`ui_model_query_*`); số Match, vị trí và quay vòng phải không đổi.
+- [x] 3.4 Chạy test của Search và Bottom View (`ui_model_query_*`); số Match, vị trí và quay vòng phải không đổi.
 
 ## 4. Filter
 
@@ -29,7 +29,7 @@
 - [x] 4.3 `evaluate`, `evaluate_split`, `evaluate_from` trả `RowSet`. Dòng live mới dùng `push`.
 - [x] 4.4 Chạy test của Filter, Time Range và Hide Mode; danh sách dòng và số đếm phải không đổi.
 
-## 5. Focus Pane và các chỗ đọc khác
+## 5. Bottom View và các chỗ đọc khác
 
 - [x] 5.1 `FocusFind::hits` thành `RowSet`.
 - [x] 5.2 `ui_model/app/focus.rs`, `ui_model/app/histogram.rs`, `ui_model/histogram/model.rs` đọc qua `iter`, `iter_from` và `nth`, không lấy slice.
@@ -41,6 +41,6 @@
   - Đã làm: phần "result sets" của view `space1`. Filter dùng Level = ERROR (mỗi dòng thứ tư) thay cho một khoảng liền: đó là trường hợp tốn nhất cho Roaring. Số đo, 3.000.000 dòng: Search khớp mọi dòng 1,7 KB (0,001 B/dòng; trước đây `Vec<usize>` 24 MB), Search `"user=42 "` 33.781 dòng 26 KB, Filter 750.000 dòng 3,0 MB (1,0 B/dòng).
 - [x] 6.2 Cộng `RowSet::memory_bytes` vào memory của view mà Memory Budget đếm (decision 6).
   - Không cần đổi: Warm Tab Budget chỉ đếm Line Index của file (`memory_of` trong `app/live.rs`). Tập kết quả thuộc view của tab đang mở và được tính lại khi đổi tab, nên không nằm trong phần Warm Tab giữ. `FilterPass::memory_bytes` có sẵn cho probe.
-- [x] 6.3 Chạy test của các module đã đổi (Scan, Search, Filter, Focus Pane, histogram) và `cargo clippy` sạch; `openspec validate roaring-match-sets` qua.
-  - Đã chạy: `log_core` lib và 10 binary test `ui_model_query_*`, `ui_model_focus_*`, `ui_model_histogram_model`, `ui_model_sources_live_test`; 48 binary test của `log_gpui` có dùng Search, Filter, Scan, Focus Pane hay histogram. Tất cả qua. Không chạy cả bộ test, không chạy test sshd. Clippy không có cảnh báo mới ở phần đã sửa.
-- [ ] 6.4 Thử bằng tay trong app trên file 376 MB: Search `INFO`, Search một id hiếm, Filter Level, Time Range, nhảy Match qua lại, Focus Pane cuộn tới cuối. Ghi RSS trước và sau change.
+- [x] 6.3 Chạy test của các module đã đổi (Scan, Search, Filter, Bottom View, histogram) và `cargo clippy` sạch; `openspec validate roaring-match-sets` qua.
+  - Đã chạy: `log_core` lib và 10 binary test `ui_model_query_*`, `ui_model_focus_*`, `ui_model_histogram_model`, `ui_model_sources_live_test`; 48 binary test của `log_gpui` có dùng Search, Filter, Scan, Bottom View hay histogram. Tất cả qua. Không chạy cả bộ test, không chạy test sshd. Clippy không có cảnh báo mới ở phần đã sửa.
+- [ ] 6.4 Thử bằng tay trong app trên file 376 MB: Search `INFO`, Search một id hiếm, Filter Level, Time Range, nhảy Match qua lại, Bottom View cuộn tới cuối. Ghi RSS trước và sau change.

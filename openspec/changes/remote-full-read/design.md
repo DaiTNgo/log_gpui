@@ -34,7 +34,7 @@ Ba yêu cầu (đọc Rotated File, đọc trọn file, đọc từ một thời
 - Lệnh chạy trên một Remote File thì tạo Imported Log Space mới tên `<space> (full)`, hoặc thêm vào một Imported Log Space có sẵn do người dùng chọn trong dialog.
 - Lệnh chạy trên cả Remote Log Space thì tạo một Log Space chứa Remote Copy của mọi file.
 
-Imported Log Space vốn đã là "tĩnh, chỉ đọc, không có Live Window", và Archive Entry đã là tiền lệ cho "file đọc vào từ nguồn khác, không nằm trong thư mục của người dùng". Nhờ vậy Filter, Search, Marker, Focus Pane, persist và mở lại Project dùng được ngay, và L10 vẫn đúng: Remote Log Space vẫn chỉ là một cửa sổ.
+Imported Log Space vốn đã là "tĩnh, chỉ đọc, không có Live Window", và Archive Entry đã là tiền lệ cho "file đọc vào từ nguồn khác, không nằm trong thư mục của người dùng". Nhờ vậy Filter, Search, Marker, Bottom View, persist và mở lại Project dùng được ngay, và L10 vẫn đúng: Remote Log Space vẫn chỉ là một cửa sổ.
 
 *Thay thế đã cân nhắc:*
 - **Loại Log Space thứ tư ("Remote Snapshot Log Space")**: bị loại. Phải lặp lại gần hết hành vi của Imported Log Space, và rule 24 thêm một nhánh.

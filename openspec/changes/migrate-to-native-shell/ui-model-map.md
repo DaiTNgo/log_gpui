@@ -169,7 +169,7 @@ Conventions. `State` = the `AppModel` sub-struct above. "Commands" are the plain
 |---|---|---|---|---|---|
 | `app/time_histogram.rs` (`HistogramState`, `HistogramDrag`, `CountKey`), `ui/time_histogram.rs` (`StripProps`, `HistogramProps`), `time_histogram.rs` core (bins already in `log_core::time_histogram`) | `histogram/mod.rs` (`HistogramModel`) | `histogram`, count generation, zoom, axis, drag, collapsed | `refresh_histogram`, `histogram_set_visible`, `histogram_zoom`, `histogram_show_all`, `toggle_histogram_collapsed`, `histogram_mouse_down/drag/up(x)`, `histogram_set_time_range`, `histogram_clear_time_range`, `histogram_jump_to(_untimed)` | dirty; drives 3.4 filter via `QueryPort` | column drawing (4.6 custom draw), hover tooltip, pixel -> x fraction |
 
-### 2.5 Task 3.6: Focus Pane, Floating Panel, context sidebar (dir `focus/`)
+### 2.5 Task 3.6: Bottom View, Floating Panel, context sidebar (dir `focus/`)
 
 | GPUI source | Target module | State owned | Commands | Events out | Stays in the view layer |
 |---|---|---|---|---|---|
@@ -279,7 +279,7 @@ Tests that cross a port (marked in notes) can only be completed once both groups
 | `highlight_scan_test.rs` | 2 | 0 | VM | Highlight paint scan. |
 | `scratch_color_bar_test.rs` | 9 | 7 | VM | 9 tests on `ColorBar` for a text selection in a Scratch editor; editor selection arrives via `TextField` selection (prelude), not `EditorState`. Bounds/clicks (7 `simulate_*`) -> nsh-testing smoke. |
 | `search_debounce_test.rs` | 6 | 0 | VM | Debounce + scan generation with the prelude `Clock` (fake time replaces gpui executor clock). Uses `FakeLive` (3.7). |
-| `search_highlight_test.rs` | 5 | 1 | VM | Search painting on/off in Focus Pane and Raw View; the setting itself is a 3.8 `SettingsModel` field. |
+| `search_highlight_test.rs` | 5 | 1 | VM | Search painting on/off in Bottom View and Raw View; the setting itself is a 3.8 `SettingsModel` field. |
 | `search_history_test.rs` | 3 | 5 | VM | `simulate_keystrokes("up"/"down")` -> `step_search_history`; persistence with the project -> 3.2 session. |
 | `search_scan_test.rs` | 2 | 0 | VM | Search by scan + rebuild. |
 | `text_highlight_test.rs` | 8 | 2 | VM | Color bar scopes, Text Highlights, Value Colors; Alt-click = `scope: Everywhere` flag. |
@@ -290,12 +290,12 @@ Tests that cross a port (marked in notes) can only be completed once both groups
 |---|---:|---:|---|---|
 | `time_histogram_test.rs` | 6 | 0 | VM+NSH | Bins/zoom/untimed/live lines -> `HistogramModel`; drag-sets-range and click-jumps use model coordinates (`mouse_down/drag/up(x_frac)`); the custom-draw hit-test goes in the nsh-testing histogram flow (design D6). Uses `FakeLive`. |
 
-### 3.6 Focus Pane / Floating Panel / context sidebar (5 files)
+### 3.6 Bottom View / Floating Panel / context sidebar (5 files)
 
 | Test file | `#[gpui::test]` | UI-sim calls | Replacement | Notes |
 |---|---:|---:|---|---|
 | `context_sidebar_test.rs` | 4 | 3 | VM | Width/splitter limits (`ContextSidebarLayout` already in core), collapsed sections, session defaults. `ctx-inspector-splitter` bounds test -> clamp assertions in VM. The two rule-form tests (`plus_again`, `enter_in_value_input`) call 3.4 `RuleFormModel`: move with 3.4 or after. |
-| `find_filter_test.rs` | 13 | 0 | VM | 13 tests: Find filter narrows Focus Pane and Raw View, per-tab state, reopen resets. Raw part via 3.3 port. |
+| `find_filter_test.rs` | 13 | 0 | VM | 13 tests: Find filter narrows Bottom View and Raw View, per-tab state, reopen resets. Raw part via 3.3 port. |
 | `find_history_test.rs` | 4 | 0 | VM | Find history (`find_history_at`/streak) with `TextField` ArrowUp/Down. |
 | `focus_export_test.rs` | 3 | 1 | VM | `export_text` of the listed lines; copy uses `Effect::Clipboard`. |
 | `focus_pane_notice_test.rs` | 6 | 1 | VM | `FocusPaneNotice` / `match_counter_label` strings. |

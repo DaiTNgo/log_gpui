@@ -34,7 +34,7 @@ Hai phím SHALL là lệnh trong Keymap và đổi được.
 - **THEN** chữ `M` vào ô Search và không có Marker nào được tạo
 
 ### Requirement: Thanh màu nổi khi chọn text
-Chọn text SHALL NOT tự mở thanh màu hay bất cứ gì, ở Parsed View lẫn Focus Pane, dù chọn bằng chuột hay bàn phím. Thanh màu nổi SHALL mở cạnh vùng chọn khi người dùng:
+Chọn text SHALL NOT tự mở thanh màu hay bất cứ gì, ở Parsed View lẫn Bottom View, dù chọn bằng chuột hay bàn phím. Thanh màu nổi SHALL mở cạnh vùng chọn khi người dùng:
 - chọn "Color…" trong Selection Menu, hoặc
 - dùng lệnh "Mark: Color Selection…".
 
@@ -67,12 +67,12 @@ Bấm (không kéo) lên một Marker SHALL mở thanh màu để đổi màu ho
 - **WHEN** `abcdef` có Marker đỏ và người dùng tô xanh lên `cd`
 - **THEN** `ab` và `ef` đỏ, `cd` xanh
 
-### Requirement: Marker giống nhau ở Parsed View và Focus Pane
-Hệ thống SHALL hiện Marker ở cả Parsed View và Focus Pane tại đúng các ký tự đã tô. Marker SHALL chỉ đặt được trên text mà một ô hiện; khoảng trắng hay dấu phân cách giữa các trường SHALL NOT tô được.
+### Requirement: Marker giống nhau ở Parsed View và Bottom View
+Hệ thống SHALL hiện Marker ở cả Parsed View và Bottom View tại đúng các ký tự đã tô. Marker SHALL chỉ đặt được trên text mà một ô hiện; khoảng trắng hay dấu phân cách giữa các trường SHALL NOT tô được.
 
-#### Scenario: Tô trong view, xem trong Focus Pane
+#### Scenario: Tô trong view, xem trong Bottom View
 - **WHEN** người dùng tô `timeout` trong ô MESSAGE của view và dòng đó có trong Focus Tab đang mở
-- **THEN** chữ `timeout` của dòng đó trong Focus Pane có cùng màu
+- **THEN** chữ `timeout` của dòng đó trong Bottom View có cùng màu
 
 ### Requirement: Marker nằm trên Highlight Rule
 Hệ thống SHALL vẽ màu Marker trên màu Highlight Rule, màu hàng đang chọn và màu Match của Search.
@@ -107,14 +107,14 @@ Hệ thống SHALL tự lưu Marker theo dòng của từng file và khôi phụ
 - **THEN** ba Marker vẫn ở đúng chỗ
 
 ### Requirement: Lệnh mở thanh màu cho vùng chọn
-Hệ thống SHALL có lệnh "Mark: Color Selection…" trong Command Palette và Keymap, phím mặc định `cmd-shift-h`. Khi có vùng chọn text khác rỗng trong một dòng (Parsed View hoặc Focus Pane), lệnh SHALL mở thanh màu cho vùng chọn đó, cạnh vùng chọn, với lựa chọn "This line only" / "Everywhere" như khi thanh tự mở. Khi không có vùng chọn, lệnh SHALL NOT làm gì.
+Hệ thống SHALL có lệnh "Mark: Color Selection…" trong Command Palette và Keymap, phím mặc định `cmd-shift-h`. Khi có vùng chọn text khác rỗng trong một dòng (Parsed View hoặc Bottom View), lệnh SHALL mở thanh màu cho vùng chọn đó, cạnh vùng chọn, với lựa chọn "This line only" / "Everywhere" như khi thanh tự mở. Khi không có vùng chọn, lệnh SHALL NOT làm gì.
 
 #### Scenario: Tô bằng lệnh
 - **WHEN** người dùng chọn `timeout` ở dòng 3 rồi bấm `cmd-shift-h` và chọn màu đỏ
 - **THEN** `timeout` ở dòng 3 có Marker đỏ và thanh màu đóng lại
 
-#### Scenario: Mở thanh cho vùng chọn trong Focus Pane
-- **WHEN** người dùng kéo chọn text trong một dòng của Focus Pane rồi bấm `cmd-shift-h`
+#### Scenario: Mở thanh cho vùng chọn trong Bottom View
+- **WHEN** người dùng kéo chọn text trong một dòng của Bottom View rồi bấm `cmd-shift-h`
 - **THEN** thanh màu mở cho đúng vùng chọn đó
 
 #### Scenario: Không có vùng chọn

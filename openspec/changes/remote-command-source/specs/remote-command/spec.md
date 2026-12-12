@@ -16,7 +16,7 @@ Hệ thống SHALL cho thêm Remote Command vào Remote Log Space, khi tạo Log
 - **THEN** danh sách thành viên không đổi và hiện thông báo lệnh đã có
 
 ### Requirement: Tên Remote Command
-Hệ thống SHALL gọi một Remote Command bằng `<server>$ <lệnh>` ở sidebar, Source Column, File View và Focus Pane.
+Hệ thống SHALL gọi một Remote Command bằng `<server>$ <lệnh>` ở sidebar, Source Column, File View và Bottom View.
 
 #### Scenario: Gộp với Remote File
 - **WHEN** Log Space có `web1:/app/app.log` và `web1$ docker logs -f --timestamps --tail 1000 api`

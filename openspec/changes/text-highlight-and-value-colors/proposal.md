@@ -1,6 +1,6 @@
 ## Why
 
-Marker chỉ tô đúng một chỗ trên một dòng. Muốn lần theo một id (`conn-7f3a`, `req-91bc`) qua hàng nghìn dòng thì người dùng không có cách nào làm mọi chỗ trùng nổi lên trên view chính: Search Highlight chỉ tô trong Focus Pane, còn Highlight Rule tô cả row theo giá trị cột. Trong một Log Space gộp nhiều file, các luồng (thread, request, host) đan xen mà không có màu nào giúp mắt tách chúng ra, trong khi lnav tô tự động mỗi giá trị định danh một màu ổn định và klogg cho tô mọi chỗ có đoạn text đã chọn.
+Marker chỉ tô đúng một chỗ trên một dòng. Muốn lần theo một id (`conn-7f3a`, `req-91bc`) qua hàng nghìn dòng thì người dùng không có cách nào làm mọi chỗ trùng nổi lên trên view chính: Search Highlight chỉ tô trong Bottom View, còn Highlight Rule tô cả row theo giá trị cột. Trong một Log Space gộp nhiều file, các luồng (thread, request, host) đan xen mà không có màu nào giúp mắt tách chúng ra, trong khi lnav tô tự động mỗi giá trị định danh một màu ổn định và klogg cho tô mọi chỗ có đoạn text đã chọn.
 
 ## What Changes
 

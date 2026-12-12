@@ -66,17 +66,14 @@ Khi người dùng gõ vào ô đường dẫn một đường dẫn tuyệt đ�
 - **WHEN** người dùng gõ `/opt/app/logs` và nhấn Enter, và đó là thư mục
 - **THEN** bộ chọn liệt kê `/opt/app/logs/` và ô đường dẫn được xoá
 
-### Requirement: Cùng đường dẫn trên nhiều Device
-Khi thêm một đường dẫn hoặc Live Glob từ ô đường dẫn hay từ Recent Paths, bộ chọn SHALL cho tích thêm các Device khác ngoài Device đang chọn, và SHALL đưa đúng đường dẫn đó vào danh sách chờ trên từng Device đã tích. Mỗi Device SHALL được kiểm tra riêng theo các luật thêm Remote File (kết nối được, thư mục cha tồn tại); Device bị từ chối SHALL được báo riêng và SHALL NOT chặn các Device khác. Lựa chọn Device được tích SHALL được giữ cho lần thêm tiếp theo trong cùng phiên của bộ chọn.
+### Requirement: Một Device cho mỗi Log Space
+Bộ chọn file SHALL chỉ thêm đường dẫn và Live Glob trên một Device. Khi thêm vào một Remote Log Space đã có file, bộ chọn SHALL chỉ cho duyệt Device của Log Space đó; các Device khác SHALL hiện mờ kèm lý do. Bộ chọn SHALL NOT có cách tích nhiều Device cho cùng một đường dẫn.
 
-#### Scenario: Một đường dẫn, ba Device
-- **WHEN** người dùng gõ `/app/logs/app.log`, tích "web1", "web2", "web3" và bấm Add
-- **THEN** danh sách chờ có `web1:/app/logs/app.log`, `web2:/app/logs/app.log` và `web3:/app/logs/app.log`
+#### Scenario: Thêm vào Log Space đã có Device
+- **WHEN** "api-prod" lắng nghe trên `prod-2` và người dùng mở bộ chọn để thêm file vào "api-prod"
+- **THEN** bộ chọn mở trên `prod-2`, và các Device khác hiện mờ với "api-prod listens to prod-2 only"
 
-#### Scenario: Một Device thiếu thư mục
-- **WHEN** người dùng thêm `/app/logs/app.log` trên "web1" và "web2", và "web2" không có `/app/logs/`
-- **THEN** `web1:/app/logs/app.log` vào danh sách chờ, và bộ chọn báo "web2: The folder /app/logs does not exist"
+#### Scenario: Cùng đường dẫn trên Device khác
+- **WHEN** người dùng muốn theo dõi `/app/logs/app.log` trên cả `web1` và `web2`
+- **THEN** mỗi Device đi vào một Remote Log Space riêng; bộ chọn không có ô tích Device
 
-#### Scenario: Glob trên nhiều Device
-- **WHEN** người dùng gõ `/var/log/app/*.log` và tích "web1", "web2"
-- **THEN** danh sách chờ có hai Live Glob `web1:/var/log/app/*.log` và `web2:/var/log/app/*.log`

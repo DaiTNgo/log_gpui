@@ -21,14 +21,14 @@
 ## 4. Vẽ Text Highlight
 
 - [x] 4.1 Thêm khoảng Text Highlight vào `CellCtx` và vẽ trong Parsed View theo thứ tự nền: Marker > Match > Text Highlight > hàng chọn > Highlight Rule
-- [x] 4.2 Vẽ Text Highlight trong Raw View và Focus Pane; màu chữ trên nền chọn theo `text_tone_on`
+- [x] 4.2 Vẽ Text Highlight trong Raw View và Bottom View; màu chữ trên nền chọn theo `text_tone_on`
 - [x] 4.3 Xác nhận overview ruler không có vạch Text Highlight, text được copy không đổi, và dòng live mới được tô
 
 ## 5. Value Color
 
 - [x] 5.1 Viết hàm chọn cột được tô từ cột của Log Format (loại timestamp, message/payload, level, Number/Boolean/Json); unit test
 - [x] 5.2 Viết `value_rgb(value, tone, avoid_hues)` dùng lại `hue_for_key` / `phrase_rgb`, đẩy hue khỏi màu Text Highlight, có đủ tương phản với nền trang; test cho tính ổn định, cùng màu khi khác hoa thường, việc né màu và tương phản ở cả hai theme
-- [x] 5.3 Truyền Value Color vào `CellCtx` cho mỗi ô ở Parsed View và Focus Pane; nhường cho màu chữ theo tương phản ở chỗ có nền Marker hoặc Text Highlight và trên hàng đang chọn
+- [x] 5.3 Truyền Value Color vào `CellCtx` cho mỗi ô ở Parsed View và Bottom View; nhường cho màu chữ theo tương phản ở chỗ có nền Marker hoặc Text Highlight và trên hàng đang chọn
 - [x] 5.4 Thêm `show_value_colors` (mặc định `true`) vào workspace state, một hàng trong Settings cạnh Search Highlight, và một lệnh Keymap để bật/tắt
 
 ## 6. Kiểm tra

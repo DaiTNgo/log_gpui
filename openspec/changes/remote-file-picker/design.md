@@ -16,7 +16,7 @@ Ràng buộc: L1 (Pause theo Log Space), L4–L5, L11, L13 (Live Window theo t�
 **Goals:**
 - Giảm số thao tác để mở lại đúng log đã dùng: thư mục cuối và Recent Paths theo Server.
 - Tìm file nhanh trong thư mục đông file: lọc khi gõ, sắp xếp, lối tắt.
-- Thêm cùng một đường dẫn trên nhiều Server trong một lần.
+- ~~Thêm cùng một đường dẫn trên nhiều Server trong một lần.~~ Bỏ (9/12): một Log Space chỉ ở một Device, xem D4b.
 - Live Glob: file mới khớp glob tự vào Remote Log Space, với hành vi rõ ràng cho xoá, xoay vòng, gỡ, Pause và mở lại.
 
 **Non-Goals:**
@@ -44,9 +44,13 @@ Một file JSON mới ở thư mục dữ liệu app, cạnh `servers.json`: `{ 
 `resolve_input` đổi kiểu trả về thành `enum Resolved { Dir(String), Files(Vec<String>), Glob { dir, pattern } }`. `Dir` → `picker_load(Some(dir))`. `Glob` chỉ kiểm tra thư mục tồn tại (không bắt buộc có file khớp — L11 mở rộng). Ô lọc của danh sách là cách để "khớp một lần": người dùng lọc bằng glob rồi tích file, nên không cần thêm công tắc "chỉ khớp một lần" ở ô đường dẫn.
 - *Thay vì* công tắc "Watch for new files" cạnh glob: hai cách cho cùng một ô dễ gây nhầm; tách theo vị trí (ô đường dẫn = live, ô lọc = chọn tay) rõ hơn.
 
-### D4. Nhiều Server: tích Server ở hàng thêm, kiểm tra song song
+### D4. ~~Nhiều Server: tích Server ở hàng thêm, kiểm tra song song~~ (thay bằng D4b, 9/12)
 Hàng "Add" của ô đường dẫn có một danh sách Server dạng checkbox (Server đang chọn luôn được tích). `picker_add_typed` chạy `resolve_input` cho từng Server đã tích song song trên `RemoteHub` (mỗi Server một session như hiện tại), gom kết quả: thành công vào `staged`, lỗi thành dòng báo `"<server>: <message>"`. Bấm một mục Recent Paths dùng cùng đường đi này. Duyệt thư mục và tích file vẫn chỉ trên Server đang chọn (một thư mục trên nhiều Server không có cùng nội dung).
 - `staged` đổi thành `Vec<Staged>` với `enum Staged { File { server_id, path }, Glob { server_id, dir, pattern } }`.
+
+
+### D4b. Một Device cho mỗi Log Space (9/12)
+Quyết định mới: một Live Log Space chỉ lắng nghe ở một Device (L22 mới). Bỏ danh sách Server dạng checkbox ở hàng "Add". `staged` vẫn giữ `server_id` trong từng mục nhưng mọi mục phải cùng một Device; khi thêm vào Log Space đã có Device, bộ chọn khoá vào Device đó và hiện các Device khác mờ kèm lý do. Phần code của D4 (resolve song song nhiều Server, gom lỗi theo Server) cần gỡ ở task 3.5.
 
 ### D5. Live Glob là một mục riêng của Remote Log Space, file nó thêm mang `glob_id`
 `LogSpace` thêm `globs: Vec<LiveGlob>` với `LiveGlob { glob_id, server_id, dir, pattern, excluded: Vec<String>, stopped: bool }` (`#[serde(default)]`). `LogFile` thêm `from_glob: Option<String>` (`#[serde(default)]`). File thêm bằng đường dẫn có `from_glob = None`. Trùng được kiểm tra theo `file_id` như hiện tại, nên một đường dẫn đã có thì giữ nguồn gốc ban đầu.

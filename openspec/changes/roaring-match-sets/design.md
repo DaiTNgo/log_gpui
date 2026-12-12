@@ -8,7 +8,7 @@ Sau `line-offset-index`, `lean-view-memory` và `memory-budget`, memory của m�
 | `Search::matched_rows` | `Arc<Vec<usize>>` | tính lại từ `Found::lines` |
 | `FilterPass::Rows` | `Arc<Vec<usize>>` | `merge_sorted(held, found_rows)` |
 | `FilterScan::rows` | `Arc<Vec<usize>>` | dòng Scan của Filter phải đọc |
-| `FocusFind::hits` | `Vec<usize>` | vị trí trong Focus Pane |
+| `FocusFind::hits` | `Vec<usize>` | vị trí trong Bottom View |
 
 `Search::extend_matches` còn dựng `(from..len).collect::<Vec<usize>>()` cho mọi dòng mới chỉ để chia việc cho `par::filter`.
 
@@ -18,8 +18,8 @@ Số đo đã có từ spike (2026-10-25, 3 triệu dòng): với 33.781 Match, 
 
 **Goals:**
 - Memory của tập kết quả không vượt 2 byte mỗi dòng của view, dù khớp bao nhiêu dòng.
-- Kết quả người dùng thấy giữ nguyên: Match, số đếm, thứ tự, điều hướng, Focus Pane, Time Histogram.
-- Chuyển Match, nhảy tới dòng và vẽ Focus Pane không chậm đi thấy được: dưới 1 ms cho một lần tra trên 100 triệu dòng.
+- Kết quả người dùng thấy giữ nguyên: Match, số đếm, thứ tự, điều hướng, Bottom View.
+- Chuyển Match, nhảy tới dòng và vẽ Bottom View không chậm đi thấy được: dưới 1 ms cho một lần tra trên 100 triệu dòng.
 
 **Non-Goals:**
 - Không đổi cách Scan đọc text hay cách so khớp.
@@ -48,10 +48,10 @@ Bọc lại thay vì dùng `RoaringBitmap` trực tiếp ở mọi nơi vì hai 
 
 ### 2. Vị trí trong danh sách dùng `rank` và `select`
 
-Search giữ `current_match_idx`, và Focus Pane vẽ theo vị trí. Hiện chúng là chỉ số mảng. Với `RowSet`:
+Search giữ `current_match_idx`, và Bottom View vẽ theo vị trí. Hiện chúng là chỉ số mảng. Với `RowSet`:
 - Match thứ k là `select(k)`.
 - Match gần nhất sau một dòng là `rank(row)` rồi `select`.
-- Focus Pane đọc một trang bằng `iter_from(select(first))`, không gọi `select` cho từng dòng.
+- Bottom View đọc một trang bằng `iter_from(select(first))`, không gọi `select` cho từng dòng.
 
 `select` của Roaring duyệt danh sách container rồi tìm trong một container, nên chi phí xấp xỉ log của số container, cộng tối đa 1.024 từ 64 bit. Task 1 đo con số thật trên 100 triệu dòng.
 
@@ -92,7 +92,7 @@ Chia các dòng mới theo khoảng (`Range<usize>`) cho `par`, mỗi phần tr�
 2. Đổi Scan (`Matcher`, `Found`).
 3. Đổi Search.
 4. Đổi Filter, bỏ `merge_sorted`.
-5. Đổi `FocusFind::hits` và Focus Pane.
+5. Đổi `FocusFind::hits` và Bottom View.
 6. Cập nhật `view_memory_probe` và Memory Budget.
 
 Mỗi bước là một commit, có thể revert. Không có dữ liệu lưu cần chuyển: session chỉ giữ biểu thức Search và Filter, không giữ kết quả.
@@ -112,5 +112,5 @@ Mọi lần tra đều dưới 1 µs, xa ngưỡng 1 ms, nên không cần bản
 ## Điều chỉnh khi làm
 
 - `Matcher` của Scan vẫn trả `Vec<u32>` cho một khối (tối đa 10.000 dòng). Đó là kết quả tạm, bỏ ngay sau khi gộp. Chỉ `Found::lines`, nơi các khối được gộp và giữ lại, là `RowSet`. Các khối được chèn thẳng vào một `RowSet`, nên không còn `BTreeMap` các khối. Mỗi lần báo tiến độ chỉ clone một `RowSet` đã nén, nên không cần `Arc` cho phần đã gộp như decision 3.
-- Focus Pane vẫn giữ `focus_rows: Vec<FocusRow>` (24 byte mỗi dòng nó liệt kê). Kiểu này còn mang `FocusRow::Raw` của Raw View, nên chưa đổi được sang `RowSet` trong change này. Khi Search khớp gần mọi dòng, đây là phần lớn nhất còn lại. Để change sau, sau khi bỏ Raw View (quyết định 2026-12-07).
+- Bottom View vẫn giữ `focus_rows: Vec<FocusRow>` (24 byte mỗi dòng nó liệt kê). Kiểu này còn mang `FocusRow::Raw` của Raw View, nên chưa đổi được sang `RowSet` trong change này. Khi Search khớp gần mọi dòng, đây là phần lớn nhất còn lại. Để change sau, sau khi bỏ Raw View (quyết định 2026-12-07).
 - `optimize()` được gọi một lần khi Scan xong (0,45 ms cho 100 triệu dòng), vì nó làm tập chứa khoảng dài (Time Range, Filter giữ phần lớn file) nhỏ đi.

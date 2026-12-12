@@ -11,15 +11,15 @@ Change này phụ thuộc `add-text-markers-and-highlight-rules` (Marker theo đ
 ## Goals / Non-Goals
 
 **Goals:**
-- View (Parsed và Raw) luôn hiện mọi dòng; Filter ∩ Search lấp đầy Focus Pane.
+- View (Parsed và Raw) luôn hiện mọi dòng; Filter ∩ Search lấp đầy Bottom View.
 - Nhiều Focus Tab, mỗi tab có Search Expression và Focus Find riêng, được nhớ theo view.
-- Dòng hiện tại đồng bộ hai chiều giữa view và Focus Pane.
+- Dòng hiện tại đồng bộ hai chiều giữa view và Bottom View.
 - Inspector chỉ hiện text lưu trữ, ở cả hai view.
 
 **Non-Goals:**
 - Cài tail. Change này chỉ chừa điểm móc để tính lại Focus Tab khi có dòng mới.
 - Tô Match của nhiều tab cùng lúc ở view, drill-down dạng chuỗi.
-- Sửa text trong Focus Pane.
+- Sửa text trong Bottom View.
 
 ## Decisions
 
@@ -72,7 +72,7 @@ Root trở thành `flex_col[chrome, flex_1 flex_row(sidebar | main | context_sid
 - Chiều cao bị giới hạn sao cho view còn tối thiểu khoảng 120px.
 - `ContextSidebar::render` nhận chiều cao còn lại thay cho `viewport_height`.
 
-### 8. Render Focus Pane
+### 8. Render Bottom View
 Thêm `src/ui/focus_pane.rs` với một `uniform_list`. Mỗi hàng gồm:
 - Gutter: số dòng, và Level Marker khi ở Parsed View;
 - tên Source File, chỉ khi view có nhiều file;
@@ -99,7 +99,7 @@ Thêm `src/ui/focus_pane.rs` với một `uniform_list`. Mỗi hàng gồm:
 - [Tính `focus_rows` trên file lớn mỗi phím gõ] → Đã có debounce và matcher compile sẵn như Search hiện nay. Nếu chậm thì dùng `filter_pass` làm tập duyệt (nhỏ hơn) và tính ở background.
 - [Hai đường search Raw và Parsed lệch nhau] → `FocusRow` gom cả hai về một kiểu để pane chỉ có một code render. Phần còn khác chỉ là nguồn dòng.
 - [Đồng bộ hai chiều dễ gây vòng cuộn] → Mọi thay đổi đi qua `set_current_line(origin)`, và chỉ cuộn bên không phải `origin`.
-- [Đổi nghĩa Filter là thay đổi lớn với người dùng hiện có] → Đã ghi trong ADR-0008 và CONTEXT.md. Status bar và gợi ý trống của pane nói rõ Filter giờ tác động lên Focus Pane.
+- [Đổi nghĩa Filter là thay đổi lớn với người dùng hiện có] → Đã ghi trong ADR-0008 và CONTEXT.md. Status bar và gợi ý trống của pane nói rõ Filter giờ tác động lên Bottom View.
 - [Change phụ thuộc chưa archive] → Áp dụng change này sau khi `add-text-markers-and-highlight-rules` được archive.
 
 ## Migration Plan
@@ -110,4 +110,4 @@ Thêm `src/ui/focus_pane.rs` với một `uniform_list`. Mỗi hàng gồm:
 
 ## Open Questions
 
-- Phím tắt bật/tắt Focus Pane: đề xuất `⌘J`. Kiểm tra trùng với keymap hiện có khi cài.
+- Phím tắt bật/tắt Bottom View: đề xuất `⌘J`. Kiểm tra trùng với keymap hiện có khi cài.

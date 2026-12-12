@@ -57,7 +57,7 @@ Khi hai Text Highlight phủ cùng ký tự, hệ thống SHALL vẽ màu của 
 - **THEN** trong `conn-7f3a` cả đoạn có màu đỏ, còn `conn` ở chỗ khác vẫn xanh
 
 ### Requirement: Text Highlight hiện ở mọi view
-Hệ thống SHALL vẽ Text Highlight trong Parsed View, Focus Pane và Inspector. Trong Parsed View, phần nằm ngoài mọi ô SHALL chỉ thấy trong Inspector. Text Highlight SHALL NOT có vạch trên overview ruler và SHALL NOT thay đổi text được copy.
+Hệ thống SHALL vẽ Text Highlight trong Parsed View, Bottom View và Inspector. Trong Parsed View, phần nằm ngoài mọi ô SHALL chỉ thấy trong Inspector. Text Highlight SHALL NOT có vạch trên overview ruler và SHALL NOT thay đổi text được copy.
 
 #### Scenario: Tạo trong Parsed, xem trong Inspector
 - **WHEN** người dùng tạo Text Highlight cho `retry` trong ô MESSAGE của Parsed View rồi chọn dòng đó

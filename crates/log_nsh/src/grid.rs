@@ -47,6 +47,54 @@ pub(crate) const COL_MODULE: f32 = 160.0;
 pub(crate) const COL_SOURCE: f32 = 130.0;
 pub(crate) const COL_DETECTED: f32 = 110.0;
 
+/// How wide each column is, in both views: as wide as the longest value it
+/// holds, so no value is cut ("…"), and never narrower than its header.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct ColWidths {
+    pub time: f32,
+    pub source: f32,
+    pub level: f32,
+    pub module: f32,
+    /// The Detected Fields switched on, by key.
+    pub det: Vec<(String, f32)>,
+}
+
+impl Default for ColWidths {
+    fn default() -> Self {
+        ColWidths { time: COL_TIME, source: COL_SOURCE, level: COL_LEVEL, module: COL_MODULE, det: Vec::new() }
+    }
+}
+
+impl ColWidths {
+    pub fn det(&self, key: &str) -> f32 {
+        self.det.iter().find(|(k, _)| k == key).map_or(COL_DETECTED, |(_, w)| *w)
+    }
+}
+
+/// How wide a column's header is: its name (11 pt, semibold) and, for a
+/// Detected Field, "detected", with the header's padding.
+fn header_width(name: &str, detected: bool) -> f32 {
+    16.0 + name.chars().count() as f32 * 7.2 + if detected { 5.0 + 44.0 } else { 0.0 }
+}
+
+/// The widths of the shown space's columns, from the longest value of each
+/// (counted when the lines were indexed: nothing is read).
+pub(crate) fn col_widths(w: Ws) -> ColWidths {
+    let det = w.det_cols.get();
+    let Some(max) = w.file.with(|f| f.as_ref().map(|f| f.space.max_chars())) else {
+        return ColWidths::default();
+    };
+    // A cell's padding (8 on each side), and a character to spare.
+    let fit = |chars: usize, name: &str, detected: bool| (16.0 + (chars as f32 + 1.0) * CHAR_W).max(header_width(name, detected)).ceil();
+    ColWidths {
+        time: fit(max.timestamp, "TIMESTAMP", false),
+        source: fit(max.source, "SOURCE", false),
+        level: fit(max.level, "LEVEL", false),
+        module: fit(max.module, "MODULE", false),
+        det: det.iter().map(|k| (k.clone(), fit(max.fields.get(&log_core::model::FieldKey::new(k)).copied().unwrap_or(0), k, true))).collect(),
+    }
+}
+
 /// What a row's gutter shows besides its number (the lines selected in the
 /// gutter it reads itself, so a drag does not build the rows again).
 #[derive(Clone, Copy, Default)]
@@ -165,9 +213,10 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, cols: C
     let paint = raw.as_deref().map(|raw| w.paint_of(n, raw)).unwrap_or_default();
     let marks = |at: CellAt, shown: &str| cell_paint(&paint, raw.as_deref().and_then(|raw| at.resolve(raw, shown)), shown.len());
     let one = |v: View, name: &str, shown: &str, at: CellAt, color: u32| {
-        let body = painted_marked(shown, color, hl, selected, &format!("hit-{n}-{name}"), &marks(at, shown)).truncate();
+        let body = painted_marked(shown, color, hl, selected, &format!("hit-{n}-{name}"), &marks(at, shown));
         text_cell(v, w, n, name, shown, at).test_id(&format!("cell-{name}-{}", n + 1)).child(body)
     };
+    let wd = w.widths.get();
     let mut row = view()
         .h(px(look.row_h))
         .flex_row()
@@ -175,26 +224,26 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, cols: C
         .bg(rgb(if selected { pal::SELECTED } else { pal::BG }))
         .hover(|s| s.bg(rgb(pal::ROW_HOVER)))
         .child(gutter(w, n, r.marker, g))
-        .child(one(cell(COL_TIME).bg(if selected { rgb(pal::SELECTED) } else { rgba(0) }).border_r(px(1.0)).border_color(rgb(pal::LINE)), "time", &r.time, at_or(r.at.time, false), pal::MUTED));
+        .child(one(cell(wd.time).bg(if selected { rgb(pal::SELECTED) } else { rgba(0) }).border_r(px(1.0)).border_color(rgb(pal::LINE)), "time", &r.time, at_or(r.at.time, false), pal::MUTED));
     if merged && cols.source {
         let c = if look.value_colors { value_color(&r.source) } else { 0x7A3EB1 };
-        row = row.child(one(cell(COL_SOURCE), "source", &r.source, CellAt::Outside, c));
+        row = row.child(one(cell(wd.source), "source", &r.source, CellAt::Outside, c));
     }
     if cols.level {
         let at = at_or(r.at.level, false);
         let body = painted_marked(&r.level, r.level_color, hl, selected, &format!("hit-{n}-level"), &marks(at, &r.level)).font_weight(FontWeight(if r.marker.is_some() { 600 } else { 400 }));
-        row = row.child(text_cell(cell(COL_LEVEL), w, n, "level", &r.level, at).test_id(&format!("cell-level-{}", n + 1)).child(body));
+        row = row.child(text_cell(cell(wd.level), w, n, "level", &r.level, at).test_id(&format!("cell-level-{}", n + 1)).child(body));
     }
     if cols.module {
         let c = if look.value_colors { value_color(&r.tag) } else { 0x1D4FB0 };
-        row = row.child(one(cell(COL_MODULE), "module", &r.tag, at_or(r.at.tag, false), c));
+        row = row.child(one(cell(wd.module), "module", &r.tag, at_or(r.at.tag, false), c));
     }
     for key in det {
         let i = r.fields.iter().position(|(k, _)| k == key);
         let v = i.map_or("", |i| r.fields[i].1.as_str());
         let at = at_or(i.and_then(|i| r.at.fields.get(i).copied().flatten()), false);
         let c = if look.value_colors { value_color(v) } else { pal::FG2 };
-        row = row.child(one(cell(COL_DETECTED), key, v, at, c));
+        row = row.child(one(cell(wd.det(key)), key, v, at, c));
     }
     {
         let at = at_or(r.at.message, true);
@@ -256,6 +305,7 @@ pub(crate) fn column_header(w: Ws, cols: Cols, merged: bool, det: &[String], id:
             let _ = popup_menu_at(items, e.page_position);
         })
     };
+    let wd = w.widths.get();
     let mut h = view()
         .h(px(26.0))
         .flex_none()
@@ -265,18 +315,18 @@ pub(crate) fn column_header(w: Ws, cols: Cols, merged: bool, det: &[String], id:
         .border_color(rgb(pal::LINE))
         .test_id(id)
         .child(view().w(px(COL_GUTTER)).flex_none())
-        .child(menu(head("TIMESTAMP", "pinned", Some(COL_TIME)).border_color(rgb(pal::LINE)), "time".into(), false));
+        .child(menu(head("TIMESTAMP", "", Some(wd.time)).border_color(rgb(pal::LINE)), "time".into(), false));
     if merged && cols.source {
-        h = h.child(menu(head("SOURCE", "", Some(COL_SOURCE)), "source".into(), true));
+        h = h.child(menu(head("SOURCE", "", Some(wd.source)), "source".into(), true));
     }
     if cols.level {
-        h = h.child(menu(head("LEVEL", "", Some(COL_LEVEL)), "level".into(), true));
+        h = h.child(menu(head("LEVEL", "", Some(wd.level)), "level".into(), true));
     }
     if cols.module {
-        h = h.child(menu(head("MODULE", "", Some(COL_MODULE)), "module".into(), true));
+        h = h.child(menu(head("MODULE", "", Some(wd.module)), "module".into(), true));
     }
     for key in det {
-        h = h.child(menu(head_owned(key.clone(), "detected", COL_DETECTED), key.clone(), true));
+        h = h.child(menu(head_owned(key.clone(), "detected", wd.det(key)), key.clone(), true));
     }
     // MESSAGE, and at its end "+N hidden", which opens Columns.
     let hidden = cols.hidden(merged);
@@ -313,7 +363,7 @@ fn head_owned(name: String, tag: &'static str, w: f32) -> View {
         .overflow_hidden()
         .border_r(px(1.0))
         .border_color(rgb(pal::CELL_LINE))
-        .child(cap(name).truncate())
+        .child(cap(name))
         .child(text(tag).font_family(SANS).text_size(px(10.0)).text_color(rgb(pal::FAINT)))
 }
 
@@ -368,6 +418,8 @@ pub fn grid(w: Ws) -> impl IntoElement {
         }))
     })
     .estimated_item_size(px(row_h))
+    // The bar beside the view (`bar`) shows instead of the platform's indicator.
+    .scrollbar(false)
     // A Live Log Space: Breaks above and below the rows; the view stays at
     // the newest row as lines come, until the user scrolls up.
     .header(crate::live::ui::top_break(w))
@@ -377,6 +429,54 @@ pub fn grid(w: Ws) -> impl IntoElement {
     .size_full()
     .element_ref(&list)
     .test_id("grid")
+}
+
+/// About the width of a character of the rows' monospace text (12 pt).
+const CHAR_W: f32 = 7.3;
+/// How many characters of the widest MESSAGE the Main View makes room
+/// for: longer ones are read whole in the Inspector.
+const MAX_CHARS: f32 = 4000.0;
+
+/// How wide the Main View's header and rows are, to scroll sideways: the
+/// columns shown, and MESSAGE as wide as the widest one of the longest
+/// lines. Never less than the view: MESSAGE then fills it.
+pub(crate) fn content_width(w: Ws) -> f32 {
+    let c = w.cols.get();
+    let merged = w.merged();
+    let wd = w.widths.get();
+    let mut fixed = COL_GUTTER + wd.time + wd.det.iter().map(|(_, w)| w).sum::<f32>();
+    if merged && c.source {
+        fixed += wd.source;
+    }
+    if c.level {
+        fixed += wd.level;
+    }
+    if c.module {
+        fixed += wd.module;
+    }
+    let widest = w.file.with(|f| f.as_ref().map_or(0, |f| f.space.widest_message())) as f32;
+    // MESSAGE's padding (8 on each side), and a character to spare.
+    fixed + 16.0 + (widest.min(MAX_CHARS) + 1.0) * CHAR_W
+}
+
+/// A scroll bar of the Main View, over what it scrolls: it shows while the
+/// view scrolls (and while the pointer is on it), then fades; its thumb is
+/// dragged, its track pressed. The vertical one lies over the overview
+/// ruler (under the Column Header), the horizontal one over the rows' bottom.
+pub(crate) fn bar(target: ElementRef, axis: nsh_core::geometry::Axis, id: &str, label: &'static str) -> View {
+    use nsh_core::geometry::Axis;
+    let vertical = axis == Axis::Vertical;
+    let bar = nsh_base::scrollbar()
+        .scroll(target)
+        .axis(axis)
+        .mode(nsh_base::ScrollbarMode::Scrolling)
+        .min_thumb_length(px(32.0))
+        .accessibility_label(label)
+        .thumb_style(|s| s.bg(rgba(0x4B5563_8C)).rounded(px(4.0)))
+        .size_full();
+    let v = view().absolute().p(px(2.0)).pointer_events(PointerEvents::BoxNone).test_id(id);
+    let v = if vertical { v.top(px(0.0)).bottom(px(0.0)).left(px(0.0)).right(px(0.0)) } else { v.left(px(0.0)).right(px(0.0)).bottom(px(0.0)).h(px(10.0)) };
+    v.child(bar)
 }
 
 /// The overview ruler: where the errors and warnings are in the whole file, and the Matches of Search.

@@ -1,4 +1,4 @@
-> **Đã bị thay thế một phần (ADR-0015).** Extraction Rule, "Make column…" và Column Label đã bị gỡ; Log Format là cách duy nhất để định nghĩa cột, và mục Columns chỉ bật/tắt cột của Focus Pane. Các nhắc đến Extraction Rule không còn hiệu lực. Các phần nhắc đến chúng dưới đây chỉ còn là lịch sử, không còn đúng với app. Xem `docs/adr/0015-log-format-is-the-only-way-to-define-columns.md` và `CONTEXT.md`.
+> **Đã bị thay thế một phần (ADR-0015).** Extraction Rule, "Make column…" và Column Label đã bị gỡ; Log Format là cách duy nhất để định nghĩa cột, và mục Columns chỉ bật/tắt cột của Bottom View. Các nhắc đến Extraction Rule không còn hiệu lực. Các phần nhắc đến chúng dưới đây chỉ còn là lịch sử, không còn đúng với app. Xem `docs/adr/0015-log-format-is-the-only-way-to-define-columns.md` và `CONTEXT.md`.
 
 ## ADDED Requirements
 
@@ -25,32 +25,32 @@ Khi một cột có điều kiện Filter không còn được đọc (Extractio
 
 #### Scenario: Tắt Extraction Rule
 - **WHEN** Filter chỉ hiện `user` = `alice` và người dùng tắt Extraction Rule `user`
-- **THEN** điều kiện vẫn còn kèm chú thích, và Focus Pane không còn dòng nào qua Filter vì không dòng nào có giá trị `user`
+- **THEN** điều kiện vẫn còn kèm chú thích, và Bottom View không còn dòng nào qua Filter vì không dòng nào có giá trị `user`
 
-### Requirement: Focus Pane giải thích khi Filter dùng cột không còn được đọc
-Khi Focus Pane không còn dòng nào qua Filter, và trong Filter có điều kiện trên một cột không còn được đọc, Focus Pane SHALL hiện empty state nêu tên cột đó (theo Column Label nếu có), lý do (rule bị tắt, rule bị xoá, Log Format bị đổi, Detected Field bị tắt), và hai nút: "Remove condition", và "Turn column back on" khi cột vẫn bật lại được.
+### Requirement: Bottom View giải thích khi Filter dùng cột không còn được đọc
+Khi Bottom View không còn dòng nào qua Filter, và trong Filter có điều kiện trên một cột không còn được đọc, Bottom View SHALL hiện empty state nêu tên cột đó (theo Column Label nếu có), lý do (rule bị tắt, rule bị xoá, Log Format bị đổi, Detected Field bị tắt), và hai nút: "Remove condition", và "Turn column back on" khi cột vẫn bật lại được.
 
 #### Scenario: Tắt rule khi đang lọc
 - **WHEN** Filter chỉ hiện `user` = `alice` và người dùng tắt Extraction Rule `user`
-- **THEN** Focus Pane hiện "No lines: Filter uses user, which is no longer read (rule turned off)" cùng nút "Remove condition" và "Turn column back on"
+- **THEN** Bottom View hiện "No lines: Filter uses user, which is no longer read (rule turned off)" cùng nút "Remove condition" và "Turn column back on"
 
 #### Scenario: Bật lại
 - **WHEN** người dùng bấm "Turn column back on" trong empty state đó
-- **THEN** Extraction Rule `user` được bật lại và Focus Pane hiện lại các dòng `alice`
+- **THEN** Extraction Rule `user` được bật lại và Bottom View hiện lại các dòng `alice`
 
 ## MODIFIED Requirements
 
 ### Requirement: Không còn các điểm vào cũ
-Hệ thống SHALL NOT có panel "View", danh sách module cố định, "Saved View", panel Marker, hay menu nhanh để lọc theo giá trị của ô. Menu chuột phải trên ô SHALL chỉ có các lệnh tô màu ("Mark with color", "Highlight rows where…") và "Make column…". Ghim cột trên Column Header, đổi độ rộng cột và Auto-fit SHALL vẫn hoạt động. Density và công tắc Source Column SHALL nằm trong Quick Settings trên toolbar, và Quick Settings SHALL chỉ chứa các công tắc hiển thị. Hiện/ẩn và thứ tự cột, Extraction Rule và việc chọn Log Format SHALL nằm ở mục Columns của context sidebar.
+Hệ thống SHALL NOT có panel "View", danh sách module cố định, "Saved View", panel Marker, hay menu nhanh để lọc theo giá trị của ô. Menu chuột phải trên ô SHALL chỉ có các lệnh tô màu ("Mark with color", "Highlight rows where…") và "Make column…". Ghim cột trên Column Header, đổi độ rộng cột và Auto-fit SHALL vẫn hoạt động. Cạnh thanh Search SHALL NOT có Quick Settings hay Time Histogram. Density SHALL nằm ở Settings › Log view và Command Palette; hiện/ẩn Source Column SHALL nằm ở panel Columns. Hiện/ẩn và thứ tự cột, Extraction Rule và việc chọn Log Format SHALL nằm ở mục Columns của context sidebar.
 
 #### Scenario: Các mục của context sidebar
 - **WHEN** người dùng mở context sidebar
-- **THEN** các mục là Filter, Highlights, Columns và Inspector, không có View hay Marker
+- **THEN** các mục là Filter, Highlights và Columns, không có View hay Marker
 
 #### Scenario: Ghim cột vẫn dùng được
 - **WHEN** người dùng bấm Pin Toggle trên Column Header `LEVEL`
 - **THEN** cột `LEVEL` được ghim như trước
 
-#### Scenario: Density trong Quick Settings
-- **WHEN** người dùng mở Quick Settings trên toolbar
-- **THEN** có lựa chọn density và công tắc "Show source file", và không có danh sách cột
+#### Scenario: Density ở Settings
+- **WHEN** người dùng mở Settings › Log view
+- **THEN** có lựa chọn Density, và thanh Search không có nút Quick Settings

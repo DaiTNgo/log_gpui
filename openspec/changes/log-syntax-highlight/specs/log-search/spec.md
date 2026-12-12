@@ -8,5 +8,5 @@ Search Phrase và Current Match SHALL được vẽ che lên Syntax Color ở đ
 - **THEN** `ERROR` hiện bằng màu của Phrase, phần còn lại của dòng giữ Syntax Color
 
 #### Scenario: Tắt Search Highlight
-- **WHEN** người dùng tắt Search Highlight trong Focus Pane
+- **WHEN** người dùng tắt Search Highlight trong Bottom View
 - **THEN** các Match không còn được tô, Syntax Color vẫn còn

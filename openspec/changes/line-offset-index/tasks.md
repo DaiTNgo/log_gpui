@@ -85,13 +85,13 @@ Lý do: `all_entries` còn là trạng thái được sửa tại chỗ. Filter 
   - Đã làm: canvas vẽ từng dòng qua `Rows::cached`, không đọc file trong frame. Dòng chưa có trong cache là placeholder "…"; sau frame, `read_rows_soon` đọc các khối `READ_AROUND` của chúng ở worker thread (mỗi khối một lần) rồi `cx.notify()`, chỉ khi có dòng đọc được. Minimap vẫn đọc entry (4.3 mục 5).
 - [x] 4.3 Chuyển lần lượt các chỗ đọc `all_entries` sang `ViewRows`, mỗi nhóm một commit, giữ test xanh. Làm cùng lúc với nhóm 5–8, theo từng tính năng:
   1. canvas và Gutter
-  2. Focus Pane
+  2. Bottom View
   3. Go to
   4. chọn dòng và copy
   5. Minimap
   6. độ rộng cột (`max_chars` tính trong lúc Indexing)
   - Đã xong lớp truy cập: trait `Rows` (3981fc7). `ViewData` thay `all_entries`, view không còn copy dòng (867c99b). Mọi chỗ trong danh sách trên đọc qua `Rows`; entry vẫn lấy từ `ParsedFile.entries`. Còn lại: chuyển nguồn entry sang Line Index cộng `RowCache` (cần Indexing được nối vào app), và bỏ các lần duyệt toàn bộ dòng (Search, Highlight, `FilterIndex::build`) theo nhóm 5–7.
-  - Đã làm (2026-10-28): bỏ các lần đọc mọi dòng trong lúc vẽ và refresh. Canvas (4.2) và Minimap chỉ vẽ dòng có trong cache, dòng còn lại được đọc sau frame. Dòng dài nhất (độ rộng của danh sách) lấy từ độ dài dòng trong Line Index (`LineIndex::longest`), không parse: refresh một file 300k dòng từ 614 ms còn 3 ms. Focus Pane không đọc dòng khi không có matcher. Go to và chọn dòng đã đọc `LineMeta` (4b.4); `max_chars` có từ Indexing (4b.3).
+  - Đã làm (2026-10-28): bỏ các lần đọc mọi dòng trong lúc vẽ và refresh. Canvas (4.2) và Minimap chỉ vẽ dòng có trong cache, dòng còn lại được đọc sau frame. Dòng dài nhất (độ rộng của danh sách) lấy từ độ dài dòng trong Line Index (`LineIndex::longest`), không parse: refresh một file 300k dòng từ 614 ms còn 3 ms. Bottom View không đọc dòng khi không có matcher. Go to và chọn dòng đã đọc `LineMeta` (4b.4); `max_chars` có từ Indexing (4b.3).
   - Còn lại: Search, Highlight Rule trên MESSAGE và Focus Find vẫn đọc text từng dòng, làm theo nhóm 6–7.
 - 4.4 đã chuyển thành 7.4: chuyển tab không clone chỉ làm được khi Filter, Search, Highlight và Marker không còn đọc hay sửa `all_entries`.
 
@@ -139,8 +139,8 @@ Hiện tại (c8bf40d):
   - Giá trị tick trong lúc đọc được lưu vào tab trước khi dựng view, nên lọc ngay khi file đọc xong; picker đang mở vẫn mở.
 - [x] 5.3 Custom Value:
   - Cột còn danh sách giá trị: so trên danh sách đó, không cần text.
-  - Cột tràn `MAX_DISTINCT` hoặc cột `message`: chạy Scan (nhóm 6). Focus Pane nhận dòng dần.
-  - Đã làm: `FilterState::evaluate_split` tính ngay các điều kiện đọc từ `row_ids` và Time Range, và trả về các điều kiện cần text (`TextCondition`). Dòng của file giữ trong RAM được so ngay. Dòng của file đã index được so bằng Scan ở nền (`scan_blocks`, khối quanh dòng đang xem trước, đọc entry qua `IndexedFile::each_entry_at`, không qua cache). Focus Pane nhận dòng dần, Filter ghi tiến độ. Filter mới huỷ Scan cũ. Dòng live đến trong lúc Scan được lọc ngay như trước.
+  - Cột tràn `MAX_DISTINCT` hoặc cột `message`: chạy Scan (nhóm 6). Bottom View nhận dòng dần.
+  - Đã làm: `FilterState::evaluate_split` tính ngay các điều kiện đọc từ `row_ids` và Time Range, và trả về các điều kiện cần text (`TextCondition`). Dòng của file giữ trong RAM được so ngay. Dòng của file đã index được so bằng Scan ở nền (`scan_blocks`, khối quanh dòng đang xem trước, đọc entry qua `IndexedFile::each_entry_at`, không qua cache). Bottom View nhận dòng dần, Filter ghi tiến độ. Filter mới huỷ Scan cũ. Dòng live đến trong lúc Scan được lọc ngay như trước.
   - Thẻ Message: mục Message ở cuối danh sách chọn cột, chỉ nhận Custom Value. Spec chính `log-filter` có thêm Requirement "Thẻ Message".
 
 ## 6. Scan
@@ -151,7 +151,7 @@ Hiện tại (c8bf40d):
   - Scan mới huỷ Scan cũ; dòng live chỉ quét phần mới.
   - Test cho từng hành vi trong spec `progressive-scan`.
 - [x] 6.2 Search chạy qua Scan, dùng lại `search_expr` và so khớp Unicode hiện có.
-  - Đã làm: khi gõ Search, Match được tìm bằng `scan_in_steps` qua `ViewData::texts`. Các khối quanh dòng đang xem được quét trước. Match hiện dần, ô đếm có tiến độ (`3/120 · 30%`), và query mới bỏ Scan cũ. `SearchLines` (bản sao text của mọi dòng) đã bỏ. Text của file đã index đọc từ đĩa qua `FileTexts`. `run_search` (Enter), dựng lại rows, và đổi Focus Tab cũng tìm bằng Scan (`find_matches`) khi view có file đã index; chỉ Enter đi tới Match khi Scan xong. View chỉ có file giữ trong RAM thì vẫn tìm ngay. Đổi Filter không tìm lại Match (Match tính trên mọi dòng, Focus Pane lọc theo Filter).
+  - Đã làm: khi gõ Search, Match được tìm bằng `scan_in_steps` qua `ViewData::texts`. Các khối quanh dòng đang xem được quét trước. Match hiện dần, ô đếm có tiến độ (`3/120 · 30%`), và query mới bỏ Scan cũ. `SearchLines` (bản sao text của mọi dòng) đã bỏ. Text của file đã index đọc từ đĩa qua `FileTexts`. `run_search` (Enter), dựng lại rows, và đổi Focus Tab cũng tìm bằng Scan (`find_matches`) khi view có file đã index; chỉ Enter đi tới Match khi Scan xong. View chỉ có file giữ trong RAM thì vẫn tìm ngay. Đổi Filter không tìm lại Match (Match tính trên mọi dòng, Bottom View lọc theo Filter).
   - Parsed View chỉ đếm dòng Filter đang hiện; Raw View đếm mọi dòng.
   - Ô Search hiện tổng tạm thời và tiến độ; Next/Previous dùng được trên Match đã tìm thấy.
   - Test: chạy lại toàn bộ test của `log-search`.

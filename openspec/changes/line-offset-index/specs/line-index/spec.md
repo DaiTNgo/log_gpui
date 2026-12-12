@@ -74,7 +74,7 @@ Chuyển sang một tab có các file đã được index SHALL NOT clone dòng 
 - **THEN** mỗi lần chuyển hiện view trong vòng khoảng 50ms
 
 ### Requirement: File local không có thao tác của Remote
-Một file local của Live Log Space SHALL được đọc trọn từ đĩa và theo dõi dòng mới khi Live. Status bar của nó SHALL chỉ có Live/Pause, Follow và trạng thái file; một Static Log Space không có cả Live/Pause lẫn Follow. Khi Live Log Space có cả Remote File, các thao tác của Remote File SHALL chỉ tác động lên Remote File. Nó SHALL NOT có Load more, Open in full, Live Window, Back to Live Window, số dòng đang giữ hay Clear. Pause SHALL dừng nhận dòng mới, để view, Filter và Focus Pane đứng yên; Live SHALL index mọi dòng được ghi trong lúc Pause.
+Một file local của Live Log Space SHALL được đọc trọn từ đĩa và theo dõi dòng mới khi Live. Status bar của nó SHALL chỉ có Live/Pause, Follow và trạng thái file; một Static Log Space không có cả Live/Pause lẫn Follow. Khi Live Log Space có cả Remote File, các thao tác của Remote File SHALL chỉ tác động lên Remote File. Nó SHALL NOT có Load more, Open in full, Live Window, Back to Live Window, số dòng đang giữ hay Clear. Pause SHALL dừng nhận dòng mới, để view, Filter và Bottom View đứng yên; Live SHALL index mọi dòng được ghi trong lúc Pause.
 
 #### Scenario: File local lớn đang được ghi
 - **WHEN** người dùng mở một file local 3.000.000 dòng đang được ghi thêm

@@ -57,11 +57,11 @@ Một cột Filter mà không dòng nào có giá trị (ví dụ Stream, Reques
 - **THEN** đúng các dòng mang RequestId đó qua Filter, như trước change
 
 ### Requirement: Kết quả không đổi
-Mọi thứ người dùng thấy SHALL giống hệt trước change, trên cùng dữ liệu: các dòng và thứ tự của chúng, Filter Values và số đếm, Coverage, Search Matches, màu của Highlight Rule, Time Histogram, Go To Time, Marker, và các dòng live mới.
+Mọi thứ người dùng thấy SHALL giống hệt trước change, trên cùng dữ liệu: các dòng và thứ tự của chúng, Filter Values và số đếm, Coverage, Search Matches, màu của Highlight Rule, Go To Time, Marker, và các dòng live mới.
 
 #### Scenario: So sánh trên cùng Log Space
 - **WHEN** cùng một Log Space 3 file được mở trước và sau change, với cùng Filter, Search và Highlight Rule
-- **THEN** danh sách dòng, Filter Values, số Matches, màu từng dòng và các cột của Time Histogram giống hệt nhau
+- **THEN** danh sách dòng, Filter Values, số Matches, và màu từng dòng giống hệt nhau
 
 ### Requirement: Đo được memory theo từng phần
 Repository SHALL có một probe giữ lại được, `examples/view_memory_probe.rs`. Probe SHALL báo memory malloc dùng thêm cho một File View, một Log Space 1 file và một Log Space nhiều file, tách theo từng phần mà view giữ. Probe là cách kiểm các giới hạn của requirement "Memory của một view đang mở theo số dòng".

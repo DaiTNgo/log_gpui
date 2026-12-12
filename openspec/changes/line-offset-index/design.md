@@ -381,11 +381,11 @@ Phần RAM tăng ngoài Line Index là bộ đệm đọc và allocator chưa tr
 
 Trước change này, chuyển tab đọc lại cả file như lúc mở (7,5 s với file 376 MB). Hai chỗ chậm tìm thấy khi đo và đã sửa:
 - Dựng view đọc lại mọi dòng để tính độ rộng cột (7.4): chuyển tab 7,1 s → 0,69 s.
-- Focus Pane đọc text của mọi dòng nó liệt kê: Filter Value 2,39 s → 9 ms, Search 3,39 s → 107 ms.
+- Bottom View đọc text của mọi dòng nó liệt kê: Filter Value 2,39 s → 9 ms, Search 3,39 s → 107 ms.
 
 ## Risks / Trade-offs
 
-- **Thay đổi lõi rất lớn**: `all_entries` được dùng ở rất nhiều nơi (Filter, Search, Focus Pane, Highlight, Minimap, Marker, Go to, Live trim, test). → Làm theo từng giai đoạn trong tasks.md, mỗi giai đoạn giữ test xanh. Dựng một lớp truy vấn (`ViewRows`) trước, chuyển dần các chỗ dùng sang đó, rồi mới bỏ `all_entries`.
+- **Thay đổi lõi rất lớn**: `all_entries` được dùng ở rất nhiều nơi (Filter, Search, Bottom View, Highlight, Minimap, Marker, Go to, Live trim, test). → Làm theo từng giai đoạn trong tasks.md, mỗi giai đoạn giữ test xanh. Dựng một lớp truy vấn (`ViewRows`) trước, chuyển dần các chỗ dùng sang đó, rồi mới bỏ `all_entries`.
 - **Kết quả không còn tức thì với file nhỏ**: Search và Custom Value của một file 1.000 dòng cũng đi qua Scan. → Người dùng đã chấp nhận. Scan của file nhỏ thường xong trong lô đầu, nên trên thực tế không thấy khác.
 - **`copytruncate` làm mất text của Generation cũ** khi file bị truncate tại chỗ. → Phát hiện truncate ngay lúc poll. Dòng của Generation cũ còn trong LRU vẫn hiện; dòng khác hiện "content no longer on disk" và không đọc được. Câu hỏi mở: có sao phần đuôi chưa đọc vào cache của app không.
 - **File Imported bị sửa khi đang mở** (không phải append): offset trỏ sai dòng. → Kiểm tra kích thước và hash đoạn đầu mỗi lần đọc một khối. Lệch thì index lại và báo.

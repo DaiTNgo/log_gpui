@@ -300,6 +300,9 @@ pub struct Ws {
     pub toast_seq: Signal<u64>,
     pub regex: Signal<bool>,
     pub cols: Signal<Cols>,
+    /// How wide each column is, for the Column Headers and the rows of both
+    /// views: the longest value it holds (`grid::col_widths`).
+    pub widths: Signal<crate::grid::ColWidths>,
     /// Detected columns switched on in Columns (off by default), by key.
     pub det_cols: Signal<Vec<String>>,
     pub query: Signal<String>,
@@ -307,6 +310,8 @@ pub struct Ws {
     pub time_to: Signal<String>,
     /// The Parsed View's list (to scroll it).
     pub list: ElementRef,
+    /// The Main View's horizontal scroll view (the header and the rows).
+    pub hscroll: ElementRef,
     /// The open pages (tabs that are not Log Spaces), and the one shown: while
     /// one shows, the center is that page instead of the Log Space in `file`.
     pub pages: Signal<Vec<Page>>,
@@ -379,10 +384,12 @@ impl Ws {
             regex: signal(false),
             cols: signal(Cols::starting(true)),
             det_cols: signal(Vec::new()),
+            widths: signal(crate::grid::ColWidths::default()),
             query: signal(String::new()),
             time_from: signal(String::new()),
             time_to: signal(String::new()),
             list: element_ref(),
+            hscroll: element_ref(),
             pages: signal(Vec::new()),
             page: signal(None),
             sb: crate::left_dock::Sidebar::new(),

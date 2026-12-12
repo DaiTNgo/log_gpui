@@ -1,5 +1,7 @@
 # 0017. Dragging on the Time Histogram Sets the Time Range
 
+**Status: superseded (2026-12-08).** The UI redesign removes the Time Histogram from the view bar, so a Time Range is only typed in the Filter panel's From and To. The text below is kept as the record of the earlier decision.
+
 ## Context
 
 The Time Histogram shows when lines happened. Users want to narrow to a burst they see on it. The Time Range already narrows the Focus Pane by time (ADR-0008, ADR-0012), typed as text in From and To and read by `parse_time_bound`.

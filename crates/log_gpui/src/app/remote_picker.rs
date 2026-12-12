@@ -9,7 +9,6 @@ use crate::remote::browse::{
 use crate::remote::{ConnectError, Server, ServerStore};
 use gpui::{AppContext as _, Context, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
-use std::collections::HashSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PickerTarget {
@@ -144,8 +143,6 @@ pub struct RemotePicker {
     pub info: Option<String>,
     /// What was chosen so far, on any Server.
     pub staged: Vec<Staged>,
-    /// Servers ticked next to the Add button, besides the selected one.
-    pub checked: HashSet<String>,
     pub sort: SortOrder,
     /// What the filter field holds.
     pub filter: String,
@@ -259,11 +256,6 @@ impl RemotePicker {
         sort_entries(&mut entries, self.sort);
         entries
     }
-
-    /// Whether a Server is ticked (the selected one always is).
-    pub fn is_ticked(&self, server_id: &str) -> bool {
-        self.server_id.as_deref() == Some(server_id) || self.checked.contains(server_id)
-    }
 }
 
 /// What a request to a Server found.
@@ -305,7 +297,8 @@ impl AppView {
             self.new_server_form(cx);
             return;
         }
-        let first = self.model.sources.remote.servers.servers[0].id.clone();
+        let locked = self.picker_device_for(&target);
+        let first = locked.unwrap_or_else(|| self.model.sources.remote.servers.servers[0].id.clone());
         self.remote_gui.picker = Some(RemotePicker {
             tab: PickerTab::Files,
             quick_input: None,
@@ -322,7 +315,6 @@ impl AppView {
             info: None,
             error: None,
             staged: Vec::new(),
-            checked: HashSet::new(),
             sort: self.model.sources.remote.picker_state.sort,
             filter: String::new(),
             input: None,
@@ -444,7 +436,57 @@ impl AppView {
         Some(crate::remote::starting_time::StartError::Invalid.to_string())
     }
 
+    /// The Device a target Log Space listens to, if it has one already: a
+    /// Log Space follows one Device only (L22). An Edit leaves out the
+    /// member being edited, so a space's only member can move.
+    pub fn picker_device_for(&self, target: &PickerTarget) -> Option<String> {
+        let (space_id, except) = match target {
+            PickerTarget::NewSpace => return self.new_space_device(),
+            PickerTarget::AddTo(space_id) => (space_id, None),
+            PickerTarget::Edit { space_id, member } => (
+                space_id,
+                Some(match member {
+                    EditMember::File(id) | EditMember::Glob(id) | EditMember::Command(id) => id.as_str(),
+                }),
+            ),
+        };
+        self.active_project()?.log_space(space_id)?.device(except).map(str::to_string)
+    }
+
+    /// The Device the picker is held to: the target Log Space's, or else
+    /// the one of what was chosen so far.
+    pub fn picker_locked_server(&self) -> Option<String> {
+        let picker = self.remote_gui.picker.as_ref()?;
+        self.picker_device_for(&picker.target)
+            .or_else(|| picker.staged.first().map(|s| s.server_id().to_string()))
+    }
+
+    /// Why another Server cannot be chosen now, if it cannot.
+    pub fn picker_lock_reason(&self) -> Option<String> {
+        let locked = self.picker_locked_server()?;
+        let device = self.picker_server(&locked).map(|s| s.name).unwrap_or(locked);
+        let picker = self.remote_gui.picker.as_ref()?;
+        let space = match &picker.target {
+            PickerTarget::AddTo(id) | PickerTarget::Edit { space_id: id, .. } => {
+                self.active_project().and_then(|p| p.log_space(id)).map(|s| s.name.clone())
+            }
+            PickerTarget::NewSpace => None,
+        };
+        Some(match space {
+            Some(name) => format!("{name} listens to {device} only"),
+            None => format!("A Log Space listens to one Device: remove the files of {device} to choose another"),
+        })
+    }
+
     pub fn picker_select_server(&mut self, server_id: &str, cx: &mut Context<Self>) {
+        if self.picker_locked_server().is_some_and(|locked| locked != server_id) {
+            let reason = self.picker_lock_reason();
+            if let Some(picker) = self.remote_gui.picker.as_mut() {
+                picker.error = reason;
+            }
+            cx.notify();
+            return;
+        }
         let remembered = self.model.sources.remote.picker_state.last_dir(server_id).map(str::to_string);
         let on_files = if let Some(picker) = self.remote_gui.picker.as_mut() {
             picker.server_id = Some(server_id.to_string());
@@ -601,18 +643,6 @@ impl AppView {
         cx.notify();
     }
 
-    /// Tick or untick a Server to add the typed path on as well.
-    pub fn picker_toggle_server(&mut self, server_id: &str, cx: &mut Context<Self>) {
-        let Some(picker) = self.remote_gui.picker.as_mut() else { return };
-        if picker.server_id.as_deref() == Some(server_id) {
-            return;
-        }
-        if !picker.checked.remove(server_id) {
-            picker.checked.insert(server_id.to_string());
-        }
-        cx.notify();
-    }
-
     /// Tick or untick a file of the listing.
     pub fn picker_toggle_file(&mut self, name: &str, cx: &mut Context<Self>) {
         let Some(picker) = self.remote_gui.picker.as_mut() else { return };
@@ -675,24 +705,14 @@ impl AppView {
         cx.notify();
     }
 
-    /// Check `text` on every ticked Server at once; what passes goes to the
-    /// waiting list, each failure is reported with its Server's name.
+    /// Check `text` on the selected Server; what passes goes to the waiting
+    /// list, a failure is reported with the Server's name.
     pub fn picker_add_text(&mut self, text: String, cx: &mut Context<Self>) {
         if text.trim().is_empty() {
             return;
         }
-        let Some(picker) = self.remote_gui.picker.as_mut() else { return };
-        let Some(selected) = picker.server_id.clone() else { return };
-        let mut targets = vec![selected.clone()];
-        targets.extend(
-            self.model.sources.remote
-                .servers
-                .servers
-                .iter()
-                .map(|s| s.id.clone())
-                .filter(|id| *id != selected && picker.checked.contains(id)),
-        );
-        self.picker_add_text_on(text, targets, cx);
+        let Some(selected) = self.remote_gui.picker.as_ref().and_then(|p| p.server_id.clone()) else { return };
+        self.picker_add_text_on(text, vec![selected], cx);
     }
 
     /// Like `picker_add_text`, on exactly these Servers (the first is the
@@ -930,6 +950,12 @@ impl AppView {
         let mut remembered: Vec<(String, String, bool)> = Vec::new();
         match picker.target {
             PickerTarget::NewSpace => {
+                // Local files already chosen: this Log Space follows this computer.
+                if let Some(reason) = self.new_space_remote_blocked() {
+                    self.model.workspace.notice = Some(reason);
+                    cx.notify();
+                    return;
+                }
                 for file in files {
                     // The Starting Time goes with the files of this Add only;
                     // one chosen again takes the new Starting Time.

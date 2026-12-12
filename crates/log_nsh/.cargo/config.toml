@@ -1,2 +1,6 @@
 [patch.crates-io]
 quickjs-jit-stdlib = { path = ".patch/quickjs-jit-stdlib" }
+
+# Shared by every git worktree; see ../../.cargo/config.toml.
+[build]
+target-dir = "/Users/dnt/.cargo-targets/log_nsh"

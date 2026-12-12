@@ -64,6 +64,18 @@ impl SpaceFile {
 
 /// What a Log Space of `paths` is called: the file's name for one file, else
 /// the folder they share (`payments`), else the first file's stem.
+/// How many monospace columns `s` takes: a wide character (CJK, Hangul,
+/// full-width forms, most emoji) takes two.
+pub fn text_columns(s: &str) -> usize {
+    s.chars()
+        .map(|c| {
+            let c = c as u32;
+            let wide = matches!(c, 0x1100..=0x115F | 0x2E80..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFF60 | 0xFFE0..=0xFFE6 | 0x1F300..=0x1FAFF | 0x20000..=0x3FFFD);
+            if wide { 2 } else { 1 }
+        })
+        .sum()
+}
+
 pub fn space_name(paths: &[PathBuf]) -> String {
     let stem = |p: &Path| p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let whole = |p: &Path| p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -112,6 +124,35 @@ pub fn file_names(paths: &[PathBuf], taken: &[String]) -> Vec<String> {
 }
 
 impl Space {
+    /// The longest value (in characters) of each column and field, over its
+    /// files, from their indexes: how wide each column of the views is.
+    pub fn max_chars(&self) -> log_core::column::FieldMaxChars {
+        let mut max = log_core::column::FieldMaxChars::new();
+        for f in &self.files {
+            if let Some(indexed) = f.parsed.indexed.as_ref() {
+                max.merge(&indexed.max_chars());
+            }
+        }
+        max
+    }
+
+    /// How many monospace columns the widest MESSAGE takes, among the few
+    /// longest lines of each file (found from the Line Index; only those
+    /// lines are read): how wide the Main View scrolls sideways.
+    pub fn widest_message(&self) -> usize {
+        let mut widest = 0;
+        for (f, file) in self.files.iter().enumerate() {
+            let Some(indexed) = file.parsed.indexed.as_ref() else { continue };
+            for (line, _) in indexed.longest_lines_from(0, 8) {
+                let Some(n) = self.row_of(f, line) else { continue };
+                if let Some(r) = self.parsed(n, 1).first() {
+                    widest = widest.max(text_columns(&r.message));
+                }
+            }
+        }
+        widest
+    }
+
     /// Opens and indexes every file (blocking: run it off the UI thread), merges
     /// them by timestamp and counts what the status bar shows. A file that is
     /// not there is kept with no lines, marked `missing`; any other file that

@@ -26,14 +26,14 @@
 - [x] 3.4 `set_current_line(LineRef, origin)`: đồng bộ `selected_row_pos` / `raw.selected`, `FocusTab.current`, cuộn bên còn lại; next/prev của Search đi qua hàm này
 - [x] 3.5 Thêm, đóng, mở Focus Tab: ô Search đổi theo tab (đánh dấu `search_input_dirty`), view nhảy tới dòng hiện tại của tab
 
-## 4. Bố cục Focus Pane
+## 4. Bố cục Bottom View
 
 - [x] 4.1 `FocusPaneState { visible, height }` trong `src/workspace/state.rs`, lưu cùng app state, có `serde(default)`
-- [x] 4.2 Sắp lại root trong `src/app/view/mod.rs`: hàng (sidebar | main | context sidebar), tay kéo, Focus Pane, status bar; giới hạn chiều cao để view còn tối thiểu khoảng 120px
+- [x] 4.2 Sắp lại root trong `src/app/view/mod.rs`: hàng (sidebar | main | context sidebar), tay kéo, Bottom View, status bar; giới hạn chiều cao để view còn tối thiểu khoảng 120px
 - [x] 4.3 Tay kéo chiều cao theo mẫu `ResizeDrawer`; `ContextSidebar::render` nhận chiều cao còn lại
 - [x] 4.4 Nút bật/tắt trên thanh Search và phím tắt (đề xuất `⌘J`, kiểm tra trùng keymap); thêm vào command palette
 
-## 5. Render Focus Pane
+## 5. Render Bottom View
 
 - [x] 5.1 Đổi `render_text_cell` / `CellCtx` thành `pub(crate)` và thêm `TextCell::Raw` hiện `raw_line`
 - [x] 5.2 `src/ui/focus_pane.rs`: dải tab (số kèm phần đầu expression, "+", nút đóng ẩn khi còn một tab), ô Focus Find kèm `i/n` và next/prev, `uniform_list` các dòng

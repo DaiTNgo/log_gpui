@@ -33,11 +33,11 @@ Khi người dùng đổi truy vấn của một thao tác đang Scan, hệ th�
 - **THEN** Scan cho `time` dừng, và chỉ Match của `timeout` được hiện
 
 ### Requirement: Thao tác không cần text vẫn tức thì
-Tick hay bỏ tick Filter Value, Time Range, Highlight Rule chỉ dựa trên Filter Value, Marker, và Go to SHALL áp dụng ngay, không qua Scan.
+Tick hay bỏ tick Filter Value, Time Range, Highlight Rule chỉ dựa trên Filter Value, Marker, và Go to Time SHALL áp dụng ngay, không qua Scan.
 
 #### Scenario: Tick level
 - **WHEN** người dùng tick `ERROR` ở cột `level` trên một file 3.000.000 dòng đã index
-- **THEN** Focus Pane đổi ngay, không có tiến độ Scan
+- **THEN** Bottom View đổi ngay, không có tiến độ Scan
 
 ### Requirement: Dòng mới khi live
 Khi có dòng mới đến trong lúc một kết quả Scan đang được dùng, hệ thống SHALL chỉ quét các dòng mới để cập nhật kết quả, không quét lại toàn bộ.

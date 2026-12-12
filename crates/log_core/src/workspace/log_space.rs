@@ -1128,6 +1128,18 @@ impl LogSpace {
         self.files.retain(|f| !(f.from_glob.is_some() && file_ids.contains(&f.file_id)));
     }
 
+    /// The one Device this Log Space listens to: the Server of its Remote
+    /// Files, Remote Commands and Live Globs, leaving out the member
+    /// `except` (a `file_id` or `glob_id`). `None` while it has none.
+    pub fn device(&self, except: Option<&str>) -> Option<&str> {
+        self.files
+            .iter()
+            .filter(|f| except != Some(f.file_id.as_str()))
+            .filter_map(|f| f.remote.as_ref().map(|r| r.server_id.as_str()))
+            .chain(self.globs.iter().filter(|g| except != Some(g.glob_id.as_str())).map(|g| g.server_id.as_str()))
+            .next()
+    }
+
     /// Names of the Remote Files on a Server.
     pub fn files_on_server(&self, server_id: &str) -> Vec<&LogFile> {
         self.files

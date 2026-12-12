@@ -1,4 +1,4 @@
-> **Đã bị thay thế một phần (ADR-0015).** Extraction Rule, "Make column…" và Column Label đã bị gỡ; Log Format là cách duy nhất để định nghĩa cột, và mục Columns chỉ bật/tắt cột của Focus Pane.  Các phần nhắc đến chúng dưới đây chỉ còn là lịch sử, không còn đúng với app. Xem `docs/adr/0015-log-format-is-the-only-way-to-define-columns.md` và `CONTEXT.md`.
+> **Đã bị thay thế một phần (ADR-0015).** Extraction Rule, "Make column…" và Column Label đã bị gỡ; Log Format là cách duy nhất để định nghĩa cột, và mục Columns chỉ bật/tắt cột của Bottom View.  Các phần nhắc đến chúng dưới đây chỉ còn là lịch sử, không còn đúng với app. Xem `docs/adr/0015-log-format-is-the-only-way-to-define-columns.md` và `CONTEXT.md`.
 
 ## Context
 
@@ -16,7 +16,7 @@ Ràng buộc từ domain:
 - Rule 9 và 14: Search và Filter không có regex.
 - Rule 19: Continuation Line kế thừa giá trị của Parent Line.
 - Rule 23: cột được gộp theo tên.
-- Rule 17: Quick Settings chỉ chứa công tắc hiển thị.
+- Rule 17: không có View panel và không có Quick Settings cạnh Search (Quick Settings bỏ ngày 2026-12-08).
 - Rule 21 và spec `log-filter`: menu chuột phải trên ô chỉ có lệnh tô màu; context sidebar có Filter, Highlights và Inspector.
 - Rule 12: Search Expression chưa hợp lệ thì giữ Match của bản hợp lệ gần nhất.
 
@@ -163,9 +163,9 @@ Mọi cột trừ MESSAGE và Gutter đều ẩn được. Ẩn không làm cộ
 
 Có hai đường vào mục này:
 - Menu chuột phải trên Column Header: "Hide column", "Rename", "Manage columns…".
-- Công tắc Source Column trong Quick Settings vẫn giữ, và dùng chung trạng thái với dòng Source trong mục Columns.
+- Công tắc Source Column chỉ còn ở dòng Source trong mục Columns: Quick Settings đã bỏ (2026-12-08), density chuyển sang Settings › Log view.
 
-Quick Settings không thêm gì, nên rule 17 vẫn đúng.
+Rule 17 vẫn đúng: không có View panel, không có Quick Settings.
 
 *Thay thế đã cân nhắc:*
 - **Detected Field trong Quick Settings, Extraction Rule trong sidebar** (bản trước của design này): bị loại. Người dùng phải nhớ cột nào nằm ở đâu, và trường của Log Format không có chỗ nào để ẩn.
@@ -235,7 +235,7 @@ Column Label và Name kiểm tra khi bấm Enter hoặc rời khỏi ô, và l�
 - Kéo trong nhóm *Rules* đổi thứ tự ưu tiên, không đổi chỗ vẽ cột. Cột của rule được vẽ theo thứ tự bật (thêm vào cuối).
 - Rename trong menu `⋯` của rule đổi Column Label (rule 37); đổi tên trường thì dùng Edit.
 - Rule bị xoá được nhớ trong phiên làm việc, nên "Turn column back on" khôi phục được rule vừa xoá.
-- Menu dòng của Focus Pane chỉ có "Make column…"; mục này bị tắt (không ẩn) khi chưa có vùng chọn trong một dòng, để menu không trống.
+- Menu dòng của Bottom View chỉ có "Make column…"; mục này bị tắt (không ẩn) khi chưa có vùng chọn trong một dòng, để menu không trống.
 - Preview đếm trên mọi Parent Line khi view có tối đa 20.000 dòng, nếu nhiều hơn thì đếm trên mẫu 20.000 dòng và ghi "in a sample".
 
 ## Ghi chú khi làm Giai đoạn 2

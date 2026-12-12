@@ -4,7 +4,7 @@ Hiện có ba cách tô màu (ADR 0007, 0008):
 
 - **Marker** (`src/marker.rs`, `src/app/marking.rs`): màu trên một khoảng byte của một dòng, lưu trong `LogFile` theo dòng và Generation, hiện ở Raw View và Parsed View, có vạch trên overview ruler.
 - **Highlight Rule** (`src/highlight.rs`, `src/app/highlights.rs`): điều kiện trên giá trị một cột, tô nhạt cả row trong Parsed View, thuộc `Project.highlight_rules`.
-- **Search Highlight** (`src/search_color.rs`): màu của từng Phrase trong Focus Pane. Hue sinh từ Phrase đã đổi về chữ thường bằng FNV-1a (`hue_for_key`), cố định qua mọi phiên; `phrase_rgb` đặt saturation/lightness theo theme để chữ đọc rõ.
+- **Search Highlight** (`src/search_color.rs`): màu của từng Phrase trong Bottom View. Hue sinh từ Phrase đã đổi về chữ thường bằng FNV-1a (`hue_for_key`), cố định qua mọi phiên; `phrase_rgb` đặt saturation/lightness theo theme để chữ đọc rõ.
 
 Thanh màu nổi (`ColorBar`, `ColorTarget` trong `src/app/color.rs`, vẽ ở `src/app/view/color_bar.rs`) là lối vào chung cho Marker (Parsed và Raw) và màu của Highlight Rule. Menu chuột phải của ô (`src/ui/cell_menu.rs`) có "Change color" / "Remove marker".
 
@@ -59,13 +59,13 @@ Khi vẽ, nếu hue của giá trị cách hue của một màu Text Highlight c
 Nền và màu chữ là hai kênh khác nhau, nên thứ tự lớp được định nghĩa riêng cho từng kênh:
 
 ```
-Nền (trên thắng):   Marker > Match của Search (Focus Pane) > Text Highlight > hàng chọn > Highlight Rule > trang
+Nền (trên thắng):   Marker > Match của Search (Bottom View) > Text Highlight > hàng chọn > Highlight Rule > trang
 Màu chữ:            có nền Marker/Text Highlight → chọn theo tương phản (text_tone_on)
                     ngược lại, Value Colors bật và cột được tô → Value Color
                     ngược lại → màu chữ thường
 ```
 
-Match nằm trên Text Highlight vì trong Focus Pane, việc người dùng đang search là ngữ cảnh gần nhất. Quy ước "người dùng tô thì có nền, app tô thì chỉ đổi màu chữ" vẫn giữ đúng.
+Match nằm trên Text Highlight vì trong Bottom View, việc người dùng đang search là ngữ cảnh gần nhất. Quy ước "người dùng tô thì có nền, app tô thì chỉ đổi màu chữ" vẫn giữ đúng.
 
 Trong code, `CellCtx` nhận thêm `text_highlights: &[(Range<usize>, HighlightColor)]` (đã giải quyết chồng lấn theo `seq`) và `value_color: Option<Hsla>` cho mỗi ô. Hàm vẽ text của ô gộp các khoảng Marker, Text Highlight và Match thành các run, giống cách Marker đang làm. Raw View (`src/app/raw.rs` / `raw_list.rs`) nhận cùng danh sách khoảng Text Highlight.
 

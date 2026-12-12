@@ -1,6 +1,6 @@
 ## Context
 
-Một cell text được vẽ bởi `render_text_cell` (`src/ui/canvas.rs`) như một chuỗi các `Layer { range, background, color }` chồng lên nhau: Search, Focus Find, Phrase, Marker, vùng chọn. Chữ mặc định lấy màu theme; màu level chỉ áp ở gutter và ở dòng lỗi/cảnh báo. Raw View và Focus Pane dùng cùng đường vẽ này (`line_match_paints` cho Raw View). Vì vậy Syntax Color không cần đường vẽ mới: nó là một nhóm `Layer` chỉ có `color` (không có `background`), đặt dưới mọi layer khác.
+Một cell text được vẽ bởi `render_text_cell` (`src/ui/canvas.rs`) như một chuỗi các `Layer { range, background, color }` chồng lên nhau: Search, Focus Find, Phrase, Marker, vùng chọn. Chữ mặc định lấy màu theme; màu level chỉ áp ở gutter và ở dòng lỗi/cảnh báo. Raw View và Bottom View dùng cùng đường vẽ này (`line_match_paints` cho Raw View). Vì vậy Syntax Color không cần đường vẽ mới: nó là một nhóm `Layer` chỉ có `color` (không có `background`), đặt dưới mọi layer khác.
 
 File có thể lớn (xem Big-file direction): mọi thứ chạy theo viewport, không bao giờ theo cả file.
 
@@ -26,7 +26,7 @@ File có thể lớn (xem Big-file direction): mọi thứ chạy theo viewport,
 - Thay thế: `regex` với alternation. Bỏ vì khó đảm bảo thời gian tuyến tính trên dòng dài và khó kiểm soát thứ tự ưu tiên giữa các loại. Dùng `regex` chỉ cho UUID nếu viết tay quá dài.
 - Dòng dài hơn `MAX_TOKENIZE_BYTES` (4096) chỉ được tokenize phần đầu; phần sau giữ màu mặc định.
 
-**3. Parsed View dùng cột sẵn có, Raw View và Focus Pane dùng tokenizer.** Trong Canvas, timestamp, level, module đã có cột và màu riêng, nên tokenizer chỉ chạy trên cell Message (bỏ các loại timestamp/level/module). Raw View không có cột, nên chạy đủ. Tránh tô hai lần một thứ.
+**3. Parsed View dùng cột sẵn có, Raw View và Bottom View dùng tokenizer.** Trong Canvas, timestamp, level, module đã có cột và màu riêng, nên tokenizer chỉ chạy trên cell Message (bỏ các loại timestamp/level/module). Raw View không có cột, nên chạy đủ. Tránh tô hai lần một thứ.
 
 **4. Ưu tiên bằng thứ tự layer.** Syntax Color là layer thấp nhất, chỉ đặt `color`. Marker đặt cả nền và màu chữ nên che hẳn nó; Search Phrase đặt nền, và màu chữ do nền đó quyết định như hiện tại. Không cần luật so sánh mới. Highlight Rule chỉ có ở Parsed View, che Syntax Color ở cell nó phủ.
 

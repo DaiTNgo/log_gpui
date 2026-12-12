@@ -4,7 +4,7 @@
 
 **D2. Chỉ là cách vẽ.** Space 1 file không bị đổi trong model. `expanded_spaces` không bị sửa khi chevron bị ẩn, nên khi có file thứ 2 thì trạng thái đã lưu dùng lại.
 
-**D3. Space có Live Glob luôn là nhóm.** Header glob là nơi duy nhất hiện pattern, Stopped và waiting. Ẩn nó sẽ phải dời các trạng thái này lên dòng Space, tốn thêm thiết kế mà lợi ích nhỏ.
+**D3. Space có Live Glob luôn là nhóm.** Header glob là nơi duy nhất hiện pattern, Stopped và waiting. Ẩn nó sẽ phải dời các trạng thái này lên dòng Space, tốn thêm thiết kế mà lợi ích nhỏ. *(Đổi 2026-12-09: sidebar Log Space phẳng, không còn header glob. Pattern, Stopped và waiting chuyển lên tooltip và menu của dòng Space; file glob tìm thấy ghi "· *.log".)*
 
 **D4. Action của file duy nhất.**
 - Status bar: chỉ các nút gắn với live (Load more, Clear, Live/Pause, Back to Live Window), theo điều kiện hiện có của từng loại file.

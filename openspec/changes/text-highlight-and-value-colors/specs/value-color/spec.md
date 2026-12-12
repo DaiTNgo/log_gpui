@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Value Color tô màu chữ theo giá trị
-Trong Parsed View và Focus Pane, hệ thống SHALL tự tô màu chữ của mỗi ô thuộc cột được tô bằng một màu tính từ hash của giá trị ô đã đổi về chữ thường. Cùng giá trị SHALL có cùng màu ở mọi file, mọi Log Space, mọi Project và mọi lần mở ứng dụng. Value Color SHALL chỉ đổi màu chữ, SHALL NOT tô nền, và SHALL giữ chữ đọc rõ ở cả theme sáng lẫn tối.
+Trong Parsed View và Bottom View, hệ thống SHALL tự tô màu chữ của mỗi ô thuộc cột được tô bằng một màu tính từ hash của giá trị ô đã đổi về chữ thường. Cùng giá trị SHALL có cùng màu ở mọi file, mọi Log Space, mọi Project và mọi lần mở ứng dụng. Value Color SHALL chỉ đổi màu chữ, SHALL NOT tô nền, và SHALL giữ chữ đọc rõ ở cả theme sáng lẫn tối.
 
 #### Scenario: Cùng giá trị cùng màu
 - **WHEN** cột `thread` có `T-12` ở dòng 3 và dòng 900, ở hai file khác nhau của Log Space

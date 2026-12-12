@@ -89,9 +89,9 @@ Hệ thống SHALL ghi nhớ alias nguồn của mỗi Device đã import. "Refr
 - **WHEN** `Host old` bị xoá khỏi config và người dùng bấm Refresh
 - **THEN** Device "old" vẫn còn và hiện "No longer in ~/.ssh/config"
 
-### Requirement: Đặt Device Group khi import
-Dialog import SHALL có ô "Device Group" tuỳ chọn; mọi Device được tạo trong lần import đó SHALL thuộc group này.
+### Requirement: Gắn tag khi import
+Dialog import SHALL có ô "Tags" tuỳ chọn; mọi Device được tạo trong lần import đó SHALL mang các tag này. Import SHALL NOT tạo nhóm hay thư mục nào: Device mới nằm trong danh sách Devices phẳng, xếp theo tên.
 
-#### Scenario: Import vào group
-- **WHEN** người dùng gõ "prod" vào ô Device Group và import "web1", "db"
-- **THEN** "web1" và "db" được liệt kê dưới group "prod"
+#### Scenario: Import với tag
+- **WHEN** người dùng gõ "prod" vào ô Tags và import "web1", "db"
+- **THEN** "web1" và "db" nằm trong danh sách Devices theo thứ tự tên, mang tag "prod", và gõ "prod" vào ô lọc thì thấy cả hai

@@ -32,7 +32,7 @@ OTel View SHALL có Bộ lọc OTel riêng gồm:
 - chữ trong body (chứa chuỗi, không phân biệt hoa thường);
 - traceId (khớp đúng, hoặc theo tiền tố từ 7 ký tự trở lên).
 
-Filter, Search Expression, Focus Pane và Highlight Rule của Log Space SHALL không áp dụng trong OTel View.
+Filter, Search Expression, Bottom View và Highlight Rule của Log Space SHALL không áp dụng trong OTel View.
 
 Ở chế độ Traces:
 - service và traceId SHALL lọc Trace List; một trace qua bộ lọc khi có ít nhất một span khớp;

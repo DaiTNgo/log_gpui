@@ -518,11 +518,14 @@ fn a_drop_on_the_live_step_goes_to_its_list(cx: &mut TestAppContext) {
     drop_files(&mut h, vec![a], 40.0, 40.0);
     assert_eq!(kind_of(&mut h), Some(NewSpaceKind::Live));
     assert!(h.cx.debug_bounds("new-space-live-drop").is_some());
+    // The Live step follows the Device of its remote file: the local file
+    // is refused, with the reason, and goes nowhere else.
     h.view.read_with(&h.cx, |app, _| {
         let dialog = app.model.workspace.new_space.as_ref().unwrap();
-        assert_eq!(dialog.live_form.files.len(), 1);
+        assert!(dialog.live_form.files.is_empty());
         assert!(dialog.form.files.is_empty(), "the Static step's list is untouched");
         assert_eq!(app.model.sources.remote.new_space_files.len(), 1);
+        assert!(app.model.workspace.notice.as_deref().is_some_and(|n| n.contains("listens to web only")));
     });
 }
 
@@ -778,7 +781,7 @@ fn the_cursor_reaches_the_kind_switch_and_stays_in_the_dialog(cx: &mut TestAppCo
 /// The Live step lists local files as well as remote ones, apart from the
 /// Static step's list, and makes one Live Log Space of both.
 #[gpui::test]
-fn the_live_step_makes_one_live_space_of_local_and_remote_files(cx: &mut TestAppContext) {
+fn the_live_step_does_not_mix_local_and_remote_files(cx: &mut TestAppContext) {
     let mut h = common::open_app(cx);
     let server = add_server(&mut h);
     open_on(&mut h, NewSpaceKind::Live);
@@ -786,19 +789,19 @@ fn the_live_step_makes_one_live_space_of_local_and_remote_files(cx: &mut TestApp
     std::fs::write(&api, "2026-09-05 10:00:00 [INFO] one\n").unwrap();
     let api = api.to_string_lossy().into_owned();
     h.view.update(&mut h.cx, |app, cx| app.new_space_add_live_paths(vec![api.clone()], cx));
+    // A remote file after a local one is refused: one place per Log Space.
     add_in_picker(&mut h, &server, &["/app/app.log"], "");
     h.cx.update(|window, _| window.refresh());
     h.cx.run_until_parked();
     assert!(h.cx.debug_bounds("new-space-live-files").is_some(), "the local files are listed");
-    assert!(h.cx.debug_bounds("new-space-live-browse").is_some());
-    assert!(h.cx.debug_bounds("new-space-remote").is_some());
+    assert!(h.cx.debug_bounds("new-space-remote-blocked").is_some(), "the reason is shown");
     h.view.read_with(&h.cx, |app, _| {
         let dialog = app.model.workspace.new_space.as_ref().unwrap();
         assert_eq!(dialog.kind, NewSpaceKind::Live);
-        assert!(dialog.form.files.is_empty(), "the Static step's list is untouched");
+        assert!(app.model.sources.remote.new_space_files.is_empty());
         let label = dialog.form.create_label(NewSpaceKind::Live, app.new_space_live_counts());
-        assert_eq!(label, "Create with 1 file and 1 remote file");
-        assert_eq!(dialog.form.name, "api", "named after the local file, listed first");
+        assert_eq!(label, "Create with 1 file");
+        assert_eq!(dialog.form.name, "api");
     });
     h.view.update(&mut h.cx, |app, cx| app.new_space_create(cx));
     h.cx.run_until_parked();
@@ -806,9 +809,8 @@ fn the_live_step_makes_one_live_space_of_local_and_remote_files(cx: &mut TestApp
         let project = app.model.workspace.workspace_state.active_project().unwrap();
         let space = project.log_spaces.last().unwrap();
         assert_eq!(space.kind, log_gpui::workspace::log_space::LogSpaceKind::Live);
-        assert_eq!(space.files.len(), 2);
-        assert!(space.files.iter().any(|f| f.path.as_deref() == Some(api.as_str()) && f.remote.is_none()));
-        assert!(space.files.iter().any(|f| f.remote.is_some()));
+        assert_eq!(space.files.len(), 1);
+        assert!(space.files.iter().all(|f| f.remote.is_none()));
     });
 }
 
@@ -830,4 +832,85 @@ fn an_archive_on_the_live_step_is_listed_but_never_added(cx: &mut TestAppContext
     // Taken out again, the list is empty.
     h.view.update(&mut h.cx, |app, cx| app.new_space_remove_live_file(0, cx));
     h.view.read_with(&h.cx, |app, _| assert!(app.model.workspace.new_space.as_ref().unwrap().live_form.files.is_empty()));
+}
+
+/// A second Server, named `name`, nothing listens on.
+fn add_named_server(h: &mut Harness, name: &str) -> String {
+    h.cx.executor().allow_parking();
+    let name = name.to_string();
+    h.view.update(&mut h.cx, |app, _| {
+        let mut server = Server::new(&name, "127.0.0.1", "u", AuthMethod::Password);
+        server.port = 1;
+        app.model.sources.remote.servers.save(server).unwrap()
+    })
+}
+
+#[gpui::test]
+fn the_live_step_keeps_to_the_device_of_its_first_file(cx: &mut TestAppContext) {
+    let mut h = common::open_app(cx);
+    let web = add_server(&mut h);
+    let db = add_named_server(&mut h, "db");
+    open_on(&mut h, NewSpaceKind::Live);
+    add_in_picker(&mut h, &web, &["/var/log/api.log"], "");
+
+    // The picker opens again on web, and db is refused.
+    h.view.update(&mut h.cx, |app, cx| {
+        app.open_remote_picker(PickerTarget::NewSpace, cx);
+        app.picker_select_server(&db, cx);
+    });
+    let (server, error) = h.view.read_with(&h.cx, |app, _| {
+        let p = app.remote_gui.picker.as_ref().unwrap();
+        (p.server_id.clone(), p.error.clone().unwrap_or_default())
+    });
+    assert_eq!(server.as_deref(), Some(web.as_str()));
+    assert!(error.contains("one Device") && error.contains("web"), "{error}");
+
+    // Local files are refused too: this Log Space listens to web.
+    h.view.update(&mut h.cx, |app, cx| {
+        app.close_remote_picker(cx);
+        app.new_space_add_live_paths(vec!["/tmp/local.log".into()], cx);
+    });
+    h.view.read_with(&h.cx, |app, _| {
+        assert_eq!(app.new_space_live_counts().local, 0);
+        let notice = app.model.workspace.notice.clone().unwrap_or_default();
+        assert!(notice.contains("listens to web only"), "{notice}");
+    });
+}
+
+#[gpui::test]
+fn create_refuses_files_on_two_devices(cx: &mut TestAppContext) {
+    let mut h = common::open_app(cx);
+    let web = add_server(&mut h);
+    let db = add_named_server(&mut h, "db");
+    open_on(&mut h, NewSpaceKind::Live);
+    h.view.update(&mut h.cx, |app, cx| {
+        let files = &mut app.model.sources.remote.new_space_files;
+        files.push((web.clone(), "web".into(), "/var/log/api.log".into()));
+        files.push((db.clone(), "db".into(), "/var/log/pg.log".into()));
+        app.model.workspace.new_space.as_mut().unwrap().form.set_name("Mixed");
+        app.new_space_create(cx);
+    });
+    h.cx.run_until_parked();
+    h.view.read_with(&h.cx, |app, _| {
+        let project = app.model.workspace.workspace_state.active_project().unwrap();
+        assert!(project.log_spaces.iter().all(|s| s.name != "Mixed"), "no Log Space mixes Devices");
+        assert!(app.model.workspace.new_space.is_some(), "the dialog stays open");
+        let notice = app.model.workspace.notice.clone().unwrap_or_default();
+        assert!(notice.contains("one place"), "{notice}");
+    });
+}
+
+#[gpui::test]
+fn local_files_turn_off_adding_remote_ones(cx: &mut TestAppContext) {
+    let mut h = common::open_app(cx);
+    add_server(&mut h);
+    open_on(&mut h, NewSpaceKind::Live);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("api.log");
+    std::fs::write(&path, "one\n").unwrap();
+    h.view.update(&mut h.cx, |app, cx| app.new_space_add_live_paths(vec![path.to_string_lossy().to_string()], cx));
+    h.view.read_with(&h.cx, |app, _| {
+        assert_eq!(app.new_space_live_counts().local, 1);
+        assert!(app.new_space_remote_blocked().is_some_and(|r| r.contains("this computer")));
+    });
 }

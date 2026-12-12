@@ -20,7 +20,7 @@
 - [x] 4.1 Bộ gom sự kiện theo frame (~100 ms) trong app: parse, chèn theo timestamp vào `all_entries`, `FilterIndex::append`, tính lại Search/Focus, `cx.notify()` một lần
 - [x] 4.2 Nạp Tail rồi Backfill chèn lên trên, giữ vị trí đọc theo `LineRef` và độ lệch pixel
 - [x] 4.3 Nối `LocalFileSource` cho mọi file của Imported Log Space khi mở; đóng nguồn khi đóng Log Space hoặc gỡ file
-- [x] 4.4 Vẽ Break giữa hai row trong Parsed View, Raw View và Focus Pane; loại Break khỏi Search, Filter, copy và số dòng
+- [x] 4.4 Vẽ Break giữa hai row trong Parsed View, Raw View và Bottom View; loại Break khỏi Search, Filter, copy và số dòng
 - [x] 4.5 Thay `tail_enabled` bằng `follow` và `paused`; `PaletteAction::ToggleTail` thành `ToggleFollow` và `TogglePause`; Follow tự tắt khi cuộn khỏi cuối và tự bật khi về cuối; status bar hiện "+N new"
 - [x] 4.6 Pause dừng mọi nguồn của Log Space và tiếp tục đọc từ offset; mở Log Space luôn ở Follow bật, không Pause; Scratch Log Space không hiện hai công tắc
 

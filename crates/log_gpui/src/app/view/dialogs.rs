@@ -97,6 +97,7 @@ impl AppView {
 
         let file_list = Self::pending_file_list("new-space-files", &files, false, border, danger, warning, cx);
         let live_files = dialog.live_form.files.clone();
+        let remote_blocked = self.new_space_remote_blocked();
         let live_already_listed = dialog.live_form.already_listed_message();
         let live_file_list = Self::pending_file_list("new-space-live-files", &live_files, true, border, danger, warning, cx);
 
@@ -356,10 +357,20 @@ impl AppView {
                                             )
                                     })),
                             )
+                            .when_some(remote_blocked.clone(), |this, reason| {
+                                this.child(
+                                    div()
+                                        .debug_selector(|| "new-space-remote-blocked".into())
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(reason),
+                                )
+                            })
                             .child(
                                 Button::new("new-space-add-remote")
                                     .small()
                                     .label("Add remote files…")
+                                    .disabled(remote_blocked.is_some())
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.open_remote_picker(crate::app::remote_picker::PickerTarget::NewSpace, cx)
                                     })),
@@ -368,6 +379,7 @@ impl AppView {
                                 Button::new("new-space-add-command")
                                     .small()
                                     .label("Add remote command…")
+                                    .disabled(remote_blocked.is_some())
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.open_remote_command_picker(
                                             crate::app::remote_picker::PickerTarget::NewSpace,

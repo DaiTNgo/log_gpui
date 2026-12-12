@@ -50,11 +50,11 @@ Hệ thống SHALL thêm Source Column vào Parsed View của Log Space, ghi tê
 - **WHEN** Log Space chỉ có một file
 - **THEN** Source Column mặc định bị ẩn
 
-### Requirement: Quick Settings
-Hệ thống SHALL có nút Quick Settings trên toolbar, mở popover chứa công tắc hiện/ẩn Source Column và lựa chọn density. Lựa chọn hiện/ẩn Source Column SHALL được nhớ theo từng Log Space.
+### Requirement: Hiện/ẩn Source Column
+Công tắc hiện/ẩn Source Column SHALL nằm trong panel Columns của dock phải, cùng các cột khác. Lựa chọn hiện/ẩn Source Column SHALL được nhớ theo từng Log Space.
 
 #### Scenario: Ẩn Source Column
-- **WHEN** người dùng tắt "Show source file" trong Quick Settings
+- **WHEN** người dùng tắt `Source` trong panel Columns
 - **THEN** Source Column biến mất, canvas rộng thêm phần đó, và Filter đang đặt trên cột Source vẫn giữ hiệu lực
 
 ### Requirement: File View

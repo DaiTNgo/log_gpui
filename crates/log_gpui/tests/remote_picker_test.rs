@@ -145,29 +145,37 @@ fn picker_remembers_the_last_folder_sorts_filters_and_adds_on_two_servers(cx: &m
     wait_for(&mut h, |app| loaded(app) && app.remote_gui.picker.as_ref().unwrap().dir.ends_with("logs"));
     h.view.read_with(&h.cx, |app, _| assert!(app.remote_gui.picker.as_ref().unwrap().staged.is_empty()));
 
-    // A glob on two Servers: two Live Globs waiting.
+    // A glob goes on the selected Server only: one Live Glob waiting.
     let (a, b) = (web1.clone(), web2.clone());
-    h.view.update(&mut h.cx, |app, cx| {
-        app.picker_toggle_server(&b, cx);
-        app.picker_add_text(format!("{logs_path}/app-*.log"), cx);
-    });
-    wait_for(&mut h, |app| loaded(app) && app.remote_gui.picker.as_ref().unwrap().staged.len() == 2);
+    h.view.update(&mut h.cx, |app, cx| app.picker_add_text(format!("{logs_path}/app-*.log"), cx));
+    wait_for(&mut h, |app| loaded(app) && app.remote_gui.picker.as_ref().unwrap().staged.len() == 1);
     let staged = h.view.read_with(&h.cx, |app, _| app.remote_gui.picker.as_ref().unwrap().staged.clone());
-    assert!(staged.contains(&Staged::Glob { server_id: a.clone(), dir: logs_path.clone(), pattern: "app-*.log".into() }));
-    assert!(staged.contains(&Staged::Glob { server_id: b.clone(), dir: logs_path.clone(), pattern: "app-*.log".into() }));
+    assert_eq!(staged, vec![Staged::Glob { server_id: a.clone(), dir: logs_path.clone(), pattern: "app-*.log".into() }]);
 
-    // A folder missing for one of them is reported with its name.
-    h.view.update(&mut h.cx, |app, cx| app.picker_add_text(format!("{}/nowhere/x.log", root.path().display()), cx));
+    // A Log Space listens to one Device: with web1 chosen, web2 is refused.
+    h.view.update(&mut h.cx, |app, cx| app.picker_select_server(&b, cx));
+    let (server, error) = h.view.read_with(&h.cx, |app, _| {
+        let p = app.remote_gui.picker.as_ref().unwrap();
+        (p.server_id.clone(), p.error.clone().unwrap_or_default())
+    });
+    assert_eq!(server.as_deref(), Some(a.as_str()));
+    assert!(error.contains("one Device") && error.contains("web1"), "{error}");
+
+    // A missing folder is reported with the Server's name.
+    h.view.update(&mut h.cx, |app, cx| {
+        app.remote_gui.picker.as_mut().unwrap().error = None;
+        app.picker_add_text(format!("{}/nowhere/x.log", root.path().display()), cx)
+    });
     wait_for(&mut h, |app| loaded(app) && app.remote_gui.picker.as_ref().unwrap().error.is_some());
     let error = h.view.read_with(&h.cx, |app, _| app.remote_gui.picker.as_ref().unwrap().error.clone().unwrap());
-    assert!(error.contains("web1: The folder") && error.contains("web2: The folder"), "{error}");
+    assert!(error.contains("web1: The folder") && !error.contains("web2"), "{error}");
 
-    // Done: both globs are remembered as Recent Paths, newest first.
+    // Done: the glob is remembered as a Recent Path.
     h.view.update(&mut h.cx, |app, cx| app.picker_confirm(cx));
     let (recent, globs) = h.view.read_with(&h.cx, |app, _| {
         (app.model.sources.remote.picker_state.recent(&a).to_vec(), app.model.sources.remote.new_space_globs.len())
     });
-    assert_eq!(globs, 2);
+    assert_eq!(globs, 1);
     assert_eq!(recent.len(), 1);
     assert!(recent[0].is_glob && recent[0].path.ends_with("app-*.log"));
     // Recent Paths and the folder are on disk, beside servers.json.
@@ -182,8 +190,23 @@ fn picker_remembers_the_last_folder_sorts_filters_and_adds_on_two_servers(cx: &m
     h.view.read_with(&h.cx, |app, _| {
         let space = app.model.workspace.workspace_state.active_project().unwrap().log_space(&space_id).unwrap();
         assert_eq!(space.kind, LogSpaceKind::Live);
-        assert_eq!(space.globs.len(), 2);
+        assert_eq!(space.globs.len(), 1);
+        assert_eq!(space.device(None), Some(a.as_str()));
     });
+
+    // Adding to that Log Space opens on its Device and keeps to it.
+    let sid = space_id.clone();
+    h.view.update(&mut h.cx, |app, cx| {
+        app.close_remote_picker(cx);
+        app.open_remote_picker(PickerTarget::AddTo(sid), cx);
+        app.picker_select_server(&b, cx);
+    });
+    let (server, error) = h.view.read_with(&h.cx, |app, _| {
+        let p = app.remote_gui.picker.as_ref().unwrap();
+        (p.server_id.clone(), p.error.clone().unwrap_or_default())
+    });
+    assert_eq!(server.as_deref(), Some(a.as_str()));
+    assert_eq!(error, "Prod listens to web1 only");
 }
 
 fn space_paths(app: &log_gpui::app::AppView, space_id: &str) -> Vec<String> {

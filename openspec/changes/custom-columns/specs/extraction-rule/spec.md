@@ -1,9 +1,9 @@
-> **Đã bị thay thế một phần (ADR-0015).** Extraction Rule, "Make column…" và Column Label đã bị gỡ; Log Format là cách duy nhất để định nghĩa cột, và mục Columns chỉ bật/tắt cột của Focus Pane. Toàn bộ spec này không còn hiệu lực. Các phần nhắc đến chúng dưới đây chỉ còn là lịch sử, không còn đúng với app. Xem `docs/adr/0015-log-format-is-the-only-way-to-define-columns.md` và `CONTEXT.md`.
+> **Đã bị thay thế một phần (ADR-0015).** Extraction Rule, "Make column…" và Column Label đã bị gỡ; Log Format là cách duy nhất để định nghĩa cột, và mục Columns chỉ bật/tắt cột của Bottom View. Toàn bộ spec này không còn hiệu lực. Các phần nhắc đến chúng dưới đây chỉ còn là lịch sử, không còn đúng với app. Xem `docs/adr/0015-log-format-is-the-only-way-to-define-columns.md` và `CONTEXT.md`.
 
 ## ADDED Requirements
 
 ### Requirement: Make column từ phần chữ bôi đen
-Menu chuột phải trên một ô của Parsed View, và trên dòng trong Focus Pane, SHALL có mục "Make column…" khi đang có vùng chọn nằm trọn trong một dòng. Mục này SHALL mở dialog New Column cho đoạn được chọn. Mục này SHALL NOT có khi vùng chọn trải qua nhiều dòng, hoặc khi ô là `_` của Continuation Line.
+Menu chuột phải trên một ô của Parsed View, và trên dòng trong Bottom View, SHALL có mục "Make column…" khi đang có vùng chọn nằm trọn trong một dòng. Mục này SHALL mở dialog New Column cho đoạn được chọn. Mục này SHALL NOT có khi vùng chọn trải qua nhiều dòng, hoặc khi ô là `_` của Continuation Line.
 
 #### Scenario: Mở dialog
 - **WHEN** người dùng bôi đen `alice` trong `user=alice order=8812`, chuột phải rồi chọn "Make column…"

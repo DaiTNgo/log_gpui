@@ -1,4 +1,4 @@
-> **Đã bị thay thế một phần (ADR-0015).** Extraction Rule, "Make column…" và Column Label đã bị gỡ; Log Format là cách duy nhất để định nghĩa cột, và mục Columns chỉ bật/tắt cột của Focus Pane.  Các phần nhắc đến chúng dưới đây chỉ còn là lịch sử, không còn đúng với app. Xem `docs/adr/0015-log-format-is-the-only-way-to-define-columns.md` và `CONTEXT.md`.
+> **Đã bị thay thế một phần (ADR-0015).** Extraction Rule, "Make column…" và Column Label đã bị gỡ; Log Format là cách duy nhất để định nghĩa cột, và mục Columns chỉ bật/tắt cột của Bottom View.  Các phần nhắc đến chúng dưới đây chỉ còn là lịch sử, không còn đúng với app. Xem `docs/adr/0015-log-format-is-the-only-way-to-define-columns.md` và `CONTEXT.md`.
 
 ## Why
 
@@ -18,10 +18,10 @@ Parsed View chỉ có bốn cột cố định: TIMESTAMP, LEVEL, MODULE, MESSAG
   - *Detected*: lúc này chỉ gồm các trường JSON.
 
   Mỗi cột có công tắc hiện/ẩn và số dòng có giá trị trong view. Cột không có giá trị ở view này hiện `0 lines here` thay vì biến mất không lời giải thích. Kéo trong danh sách để đổi thứ tự Field Column. Mọi cột trừ MESSAGE đều ẩn được, kể cả trường của Log Format. Detected Field mặc định tắt, để log JSON không đột ngột có thêm hàng chục cột.
-- Menu chuột phải trên Column Header có "Hide column" và "Manage columns…" (mở mục Columns). Công tắc Source Column trong Quick Settings vẫn giữ, và dùng chung trạng thái với mục Columns.
+- Menu chuột phải trên Column Header có "Hide column" và "Manage columns…" (mở mục Columns). Công tắc Source Column chỉ nằm ở mục Columns (Quick Settings đã bỏ ngày 2026-12-08).
 
 **Giai đoạn 1: tạo cột từ phần chữ bôi đen (Extraction Rule)**
-- Bôi đen một đoạn trong một ô của Parsed View hoặc trong Focus Pane, chuột phải rồi chọn **"Make column…"**. Dialog New Column mở ra:
+- Bôi đen một đoạn trong một ô của Parsed View hoặc trong Bottom View, chuột phải rồi chọn **"Make column…"**. Dialog New Column mở ra:
   - Ô **Name**, được điền sẵn bằng key đứng ngay trước đoạn được chọn (`user=` cho ra `user`).
   - Vài cách khớp app đoán sẵn, hiện dạng lựa chọn: "sau `user=`", "từ thứ N", hoặc "regex tự viết".
   - **Preview** bằng dòng thật: 3 dòng khớp, mỗi dòng tô sáng đúng đoạn được lấy, và 1 dòng *không* khớp (nếu có) để người dùng thấy ngay cách khớp bị trượt ở đâu. Kèm theo là số dòng khớp trên tổng số dòng và vài giá trị thường gặp.
@@ -60,7 +60,7 @@ Change này không sửa CONTEXT.md hay ADR vì có các session khác đang là
 **Quy tắc đổi:**
 - **2. Pinnability** → "Gutter luôn được ghim; MESSAGE không bao giờ ghim được. TIMESTAMP, LEVEL, MODULE, Source Column và mọi Field Column đều ghim được."
 - **3. Order Preservation** → "Cột đã ghim luôn giữ đúng thứ tự cột của view (TIMESTAMP → LEVEL → MODULE → Source → Field Column theo thứ tự trong mục Columns), bất kể thứ tự người dùng bấm ghim."
-- **17. Quick Settings Only**: giữ nguyên nội dung (Quick Settings chỉ có Source Column và density). Thêm câu "Hiện/ẩn và thứ tự cột, Extraction Rule và Log Format nằm ở mục Columns; công tắc Source Column ở hai nơi dùng chung một trạng thái."
+- **17. No View Panel, No Quick Settings**: giữ nguyên nội dung (không có View panel, không có Quick Settings cạnh Search; density ở Settings › Log view; công tắc cột, Source gồm cả, ở mục Columns).
 - **21. No Quick Filter Menu**: thêm "Menu chuột phải trên ô có thể có 'Make column…', mục này tạo một Extraction Rule."
 - **23. Columns Are United By Name**: thêm "Field Column từ JSON, Extraction Rule, Log Format và Detected Field cũng được gộp theo tên trường. Column Label không tham gia việc gộp."
 
@@ -82,7 +82,7 @@ Change này không sửa CONTEXT.md hay ADR vì có các session khác đang là
 - `detected-field`: nhóm *Detected* của mục Columns, bật thành Field Column. Giai đoạn 0 gồm trường JSON; Giai đoạn 3 thêm nhận diện `key=value`.
 
 ### Modified Capabilities
-- `log-filter`: Field Column là nguồn cột của Filter; Filter hiện Column Label; Focus Pane giải thích khi trống vì điều kiện trên cột không còn được đọc; context sidebar thêm mục Columns; menu chuột phải trên ô có thêm "Make column…".
+- `log-filter`: Field Column là nguồn cột của Filter; Filter hiện Column Label; Bottom View giải thích khi trống vì điều kiện trên cột không còn được đọc; context sidebar thêm mục Columns; menu chuột phải trên ô có thêm "Make column…".
 
 ## Impact
 
@@ -90,7 +90,7 @@ Change này không sửa CONTEXT.md hay ADR vì có các session khác đang là
 - **Model cột** (`src/column.rs`): `PinnableColumn` thêm `Field(name)`; `FieldMaxChars` thêm bảng theo tên trường; `ColumnLayoutState` lưu thứ tự cột và Column Label.
 - **Canvas và ô** (`src/ui/canvas.rs`, `src/ui/cells.rs`): vẽ một số lượng Field Column không cố định, cùng Coverage trên Column Header.
 - **Filter và Highlight** (`src/filter_index.rs`, `src/highlight.rs`): `column_value` đọc Field Column qua span; `Source::Json` mở rộng thành `Source::Field`.
-- **UI mới**: mục Columns trong context sidebar, menu chuột phải trên Column Header, dialog New Column, trình soạn Log Format, sửa Column Label ngay trên Column Header, mục "Make column…" trong `src/ui/cell_menu.rs`, empty state của Focus Pane khi Filter dùng cột không còn được đọc.
+- **UI mới**: mục Columns trong context sidebar, menu chuột phải trên Column Header, dialog New Column, trình soạn Log Format, sửa Column Label ngay trên Column Header, mục "Make column…" trong `src/ui/cell_menu.rs`, empty state của Bottom View khi Filter dùng cột không còn được đọc.
 - **Lưu trữ**: Extraction Rule, Column Label, Detected Field đã bật và Log Format đã chọn lưu trong Project. Thư viện Log Format lưu ở cấu hình app, cạnh Server.
 - **Hiệu năng**: đổi rule hay Log Format phải đọc lại các span của file đã nạp. Việc này chạy ở nền, song song theo khối (`src/par.rs`). Crate `regex` chạy thời gian tuyến tính nên regex người dùng viết không thể làm treo app.
 - Không thêm dependency mới.

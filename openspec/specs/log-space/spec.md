@@ -7,143 +7,59 @@ TBD - created by archiving change add-log-space. Update Purpose after archive.
 Hệ thống SHALL cho mỗi Project chứa nhiều Log Space. Mỗi Log Space SHALL có một tên và một danh sách file. Hai Project SHALL NOT dùng chung Log Space.
 
 #### Scenario: Nhiều Log Space trong một Project
-- **WHEN** người dùng tạo Log Space "Payment" và "Auth" trong Project "Prod"
+- **WHEN** người dùng mở file thành Log Space "Payment" và "Auth" trong Project "Prod"
 - **THEN** sidebar của Project "Prod" hiện cả hai Log Space
 
 #### Scenario: Project khác không thấy
 - **WHEN** người dùng chuyển sang Project "Staging"
 - **THEN** sidebar không hiện "Payment" hay "Auth"
 
-### Requirement: Mở dialog tạo Log Space
-Hệ thống SHALL mở dialog New Log Space khi người dùng bấm nút **+** ở đầu danh sách Log Space trên sidebar. Dialog SHALL gồm thanh chọn loại, ô tên, phần nội dung của nấc đang chọn, nút Create và nút Cancel.
-- Nấc `Static` SHALL gồm vùng kéo thả file, nút "Choose files…" và "Choose folder…", cùng danh sách file đã chọn.
-- Nấc `Live` SHALL gồm vùng kéo thả file, nút "Choose files…", "Add remote files…" và "Add remote command…", cùng một danh sách gồm file local, Remote File, Live Glob và Remote Command đã chọn. Gạt sang nấc này SHALL NOT tự mở remote picker.
+### Requirement: Log Space sinh ra từ lần mở file
+Hệ thống SHALL NOT có dialog New Log Space hay cách nào tạo một Log Space rỗng để sau đó bỏ file vào. Mỗi lần mở SHALL tạo đúng một Log Space từ những gì được mở cùng lúc: Open Files (⌘O), thả file vào cửa sổ, Quick Connect, hoặc Follow từ một Device. Mở một file SHALL tạo Log Space một file; chọn nhiều file, một thư mục hay một glob trong cùng một lần SHALL tạo một Log Space chứa tất cả. Static hay Live, Log Space đích (mới hay đã có) và tên SHALL được chọn ngay trong lần mở đó ("As they are" hay "Follow as they grow"), mặc định Static cho file local và Live cho file trên Device. Nút **+** trên thanh tab SHALL là Open Files.
 
-#### Scenario: Mở dialog
-- **WHEN** người dùng bấm **+** trên sidebar
-- **THEN** dialog New Log Space hiện ra ở nấc `Static` với danh sách trống và nút "Create" tắt
+#### Scenario: Mở một file
+- **WHEN** người dùng mở `api.log` bằng ⌘O
+- **THEN** Static Log Space "api.log" có một file được tạo và mở, không có dialog đặt tên
 
-#### Scenario: Hủy
-- **WHEN** người dùng đã nhập tên và thả file rồi bấm Cancel
-- **THEN** dialog đóng và không có Log Space nào được tạo
+#### Scenario: Mở nhiều file một lần
+- **WHEN** người dùng chọn `api.log` và `worker.log` trong cùng một lần ⌘O
+- **THEN** một Static Log Space chứa cả hai file được tạo, các dòng của hai file nằm trên cùng một timeline
 
-#### Scenario: Tạo Live Log Space từ Remote File
-- **WHEN** người dùng gạt sang `Live`, nhập tên "Checkout", bấm "Add remote files…", chọn `web1:/app/app.log` và `web2:/app/app.log`, rồi bấm Create
-- **THEN** Live Log Space "Checkout" được tạo với hai Remote File đó
+#### Scenario: Không tạo Log Space rỗng
+- **WHEN** người dùng bấm **+** trên thanh tab
+- **THEN** Open Files mở ra; không có ô tên hay nút Create nào
+### Requirement: Tên gợi ý, tự tăng số, sửa được
+Khi mở vào một Log Space mới, ô Name SHALL điền sẵn tên gợi ý: tên file nếu chỉ có một file; tên thư mục, glob hoặc Device nếu các file đến từ đó; nếu không thì tên file đầu tiên. Mỗi file được thêm, vào Log Space mới hay Log Space đã có, SHALL có một tên trong Log Space đó, điền sẵn bằng tên file. Tên gợi ý đã có SHALL được thêm số trước phần mở rộng (`app.log` → `app 2.log`, `payments` → `payments 2`), kèm một dòng nhỏ nói tên gốc đã có. Người dùng SHALL sửa được mọi tên trước khi bấm Open hay Follow. Tên rỗng, hoặc tên đã có (Log Space khác trong Project, file khác trong Log Space đó hay file khác trong cùng lần mở), SHALL tô đỏ và làm mờ nút Open/Follow. Tên SHALL chỉ là tên hiển thị trên sidebar và tab; đường dẫn thật SHALL nằm ở tooltip. Người dùng SHALL đổi được tên sau đó qua menu chuột phải.
 
-#### Scenario: Tạo Live Log Space trộn local và remote
-- **WHEN** người dùng ở nấc `Live` thả `api.log`, thêm `web1:/app/app.log` qua "Add remote files…", rồi bấm "Create with 1 file and 1 remote file"
-- **THEN** một Live Log Space chứa cả `api.log` và `web1:/app/app.log` được tạo, và hai file hiện trên cùng một timeline
+#### Scenario: Log Space trùng tên được thêm số
+- **WHEN** Project đã có Log Space "payments" và người dùng mở hai file trong `logs.zip › payments/` vào một Log Space mới
+- **THEN** ô Name điền sẵn "payments 2" kèm ghi chú "payments is taken"
 
-#### Scenario: Gạt sang Live không mở picker
-- **WHEN** người dùng gạt từ `Static` sang `Live`
-- **THEN** remote picker không mở, và nấc `Live` hiện danh sách trống cùng các nút "Choose files…", "Add remote files…" và "Add remote command…"
+#### Scenario: File trùng tên trong Log Space đã có
+- **WHEN** "api-prod" đã có `app.log`, `app 2.log`, `app 3.log` và người dùng Follow `app.log` của prod-2 vào "api-prod"
+- **THEN** tên điền sẵn cho file đó là "app 4.log"
 
-### Requirement: Điều kiện bật nút Create
-Hệ thống SHALL chỉ bật nút Create khi hai điều kiện cùng đúng:
-- Tên, sau khi bỏ khoảng trắng hai đầu, không rỗng và không trùng tên Log Space khác trong cùng Project.
-- Nấc đang hiện có thứ để tạo:
-  - nấc `Static` cần ít nhất một file thêm được và không còn Archive đang đọc;
-  - nấc `Live` cần ít nhất một file local thêm được, Remote File, Live Glob hoặc Remote Command.
+#### Scenario: Cùng tên trong một lần mở
+- **WHEN** người dùng Follow `app.log` trên prod-2 và prod-1 vào một Log Space mới
+- **THEN** hai tên điền sẵn là "app.log" và "app 2.log"
 
-Hệ thống SHALL hiện lý do ngay dưới ô tên khi tên bị trùng, và hiện hướng dẫn dưới danh sách khi nấc `Static` hoặc `Live` chưa có gì. Nhãn nút Create SHALL cho biết kết quả, ví dụ "Create", "Create with 3 files", "Create with 2 remote files" hoặc "Create with 1 file and 2 remote files".
+#### Scenario: Người dùng sửa tên
+- **WHEN** người dùng sửa "app 2.log" thành "app-prod1.log" rồi bấm Follow
+- **THEN** sidebar hiện "app-prod1.log", tooltip vẫn là `prod-1:/var/log/api/app.log`
 
-#### Scenario: Tên rỗng
-- **WHEN** ô tên chỉ chứa khoảng trắng
-- **THEN** nút Create bị tắt
+#### Scenario: Sửa thành tên đã có
+- **WHEN** người dùng sửa tên một file thành "access.log" trong khi Log Space đã có `access.log`
+- **THEN** ô đó tô đỏ ghi "taken" và nút Follow mờ đi cho tới khi tên khác đi
+### Requirement: Nhận file khi mở
+Thư mục được mở SHALL được mở rộng một cấp và chỉ lấy file text. File binary SHALL NOT được thêm và SHALL được báo trong Open Files kèm cảnh báo "Not a text file". Archive SHALL chỉ mở được thành Static Log Space; mở Archive khi đang chọn Live SHALL báo "Archives can only be opened as Static".
 
-#### Scenario: Tên trùng trong Project
-- **WHEN** Project đã có Log Space "Payment" và người dùng nhập ` Payment `
-- **THEN** nút Create bị tắt và dưới ô tên hiện thông báo tên đã tồn tại
-
-#### Scenario: Tên trùng ở Project khác
-- **WHEN** Project "Staging" có Log Space "Payment" và người dùng đang tạo "Payment" trong Project "Prod"
-- **THEN** nút Create được bật
-
-#### Scenario: Static chưa có file
-- **WHEN** người dùng gạt sang `Static` khi danh sách của nấc này trống
-- **THEN** nút Create bị tắt và dưới danh sách hiện "Choose or drop files"
-
-#### Scenario: Live chưa có gì
-- **WHEN** người dùng gạt sang `Live` khi danh sách của nấc này trống
-- **THEN** nút Create bị tắt và dưới danh sách hiện "Add files to follow, remote files or a command"
-
-#### Scenario: Tạo Static
-- **WHEN** người dùng ở nấc `Static`, nhập tên "Payment", thả `api.log` và `worker.log`, rồi bấm "Create with 2 files"
-- **THEN** Static Log Space "Payment" được tạo với hai file đó
-
-### Requirement: Nhận file vào dialog
-Hệ thống SHALL nhận file vào nấc `Static` và nấc `Live` qua kéo thả và qua nút "Choose files…"; nấc `Static` SHALL nhận thêm qua "Choose folder…".
-- Thả file vào dialog khi đang ở nấc `Live` SHALL thêm file vào danh sách của nấc `Live`.
-- Thả file khi đang ở nấc `Static` SHALL thêm file vào danh sách của nấc `Static`.
-- Thả file SHALL NOT đụng tới danh sách của nấc còn lại.
-
-Thư mục SHALL được mở rộng một cấp và chỉ lấy file text. File binary SHALL hiện trong danh sách kèm cảnh báo và SHALL NOT được thêm khi tạo. Archive trong nấc `Live` SHALL hiện kèm cảnh báo "Archives can only be added to a Static Log Space" và SHALL NOT được thêm khi tạo. Người dùng SHALL bỏ được từng mục khỏi danh sách trước khi bấm Create.
-
-#### Scenario: Thả thư mục
-- **WHEN** người dùng thả thư mục `logs/` chứa `a.log`, `b.log` và thư mục con `old/`
-- **THEN** danh sách có `a.log` và `b.log`, không có file nào trong `old/`
+#### Scenario: Mở thư mục
+- **WHEN** người dùng mở thư mục `logs/` chứa `a.log`, `b.log` và thư mục con `old/`
+- **THEN** một Log Space "logs" có `a.log` và `b.log` được tạo, không có file nào trong `old/`
 
 #### Scenario: File binary
-- **WHEN** người dùng thả `core.dump` có byte NUL
-- **THEN** `core.dump` hiện trong danh sách với cảnh báo "Not a text file" và không được đếm vào nhãn Create
-
-#### Scenario: Bỏ một file
-- **WHEN** danh sách có `a.log` và `b.log` và người dùng bấm bỏ `b.log`
-- **THEN** chỉ còn `a.log` và nhãn nút là "Create with 1 file"
-
-#### Scenario: Thả file khi đang ở nấc Live
-- **WHEN** dialog đang ở nấc `Live` có `web1:/app/app.log` và người dùng thả `api.log` vào dialog
-- **THEN** dialog vẫn ở nấc `Live`, danh sách có cả `web1:/app/app.log` và `api.log`, và danh sách của nấc `Static` không đổi
-
-#### Scenario: Archive ở nấc Live
-- **WHEN** dialog đang ở nấc `Live` và người dùng thả `logs.tar.gz`
-- **THEN** `logs.tar.gz` hiện trong danh sách với cảnh báo "Archives can only be added to a Static Log Space" và không được đếm vào nhãn Create
-
-### Requirement: Chọn loại Log Space bằng thanh chọn
-Dialog New Log Space SHALL có thanh chọn hai nấc `Static`, `Live` ngay dưới tiêu đề, mỗi lúc đúng một nấc được chọn, kèm một dòng mô tả nấc đang chọn bên dưới. Dialog SHALL luôn mở ở nấc `Static` và SHALL NOT nhớ nấc của lần mở trước. Không có nấc nào để gõ hay dán text: log chỉ vào từ file có sẵn hoặc từ server.
-
-Mỗi nấc SHALL giữ danh sách riêng của nó. Gạt sang nấc khác SHALL chỉ ẩn danh sách đang hiện; SHALL NOT xóa nó và SHALL NOT hiện số đếm của nấc bị ẩn.
-
-Nút Create SHALL chỉ tạo Log Space từ nấc đang hiện: `Static` tạo Static, `Live` tạo Live. Danh sách của các nấc khác SHALL bị bỏ.
-
-⌘1, ⌘2 SHALL chọn lần lượt hai nấc khi dialog mở. Thanh chọn SHALL nhận focus bằng Tab và đổi nấc bằng ← và →.
-
-#### Scenario: Mở ở Static
-- **WHEN** người dùng mở dialog New Log Space, kể cả ngay sau khi vừa tạo một Live Log Space
-- **THEN** nấc `Static` được chọn
-
-#### Scenario: Mô tả hai nấc file
-- **WHEN** người dùng gạt sang `Static`, rồi sang `Live`
-- **THEN** dòng mô tả của `Static` nói file được đọc như đang có trên đĩa, không theo dõi dòng mới; dòng mô tả của `Live` nói file local và file trên server được theo dõi khi có dòng mới
-
-#### Scenario: Gạt nấc giữ danh sách
-- **WHEN** nấc `Static` có `a.log` và `b.log`, người dùng gạt sang `Live`, rồi gạt lại `Static`
-- **THEN** ở nấc `Live` không thấy `a.log` hay `b.log` và không có số đếm nào của nấc `Static`, và khi gạt lại thì `a.log` và `b.log` vẫn còn
-
-#### Scenario: Create chỉ dùng nấc đang hiện
-- **WHEN** nấc `Static` có `a.log`, nấc `Live` có `web1:/app/app.log`, nấc đang hiện là `Live`, và người dùng bấm Create
-- **THEN** một Live Log Space chỉ chứa `web1:/app/app.log` được tạo, và `a.log` không được thêm vào đâu
-
-#### Scenario: Chọn nấc bằng phím
-- **WHEN** dialog đang mở ở nấc `Static` và người dùng nhấn ⌘2
-- **THEN** nấc `Live` được chọn và các tab của Working Set không đổi
-
-### Requirement: Tên gợi ý theo nấc
-Khi người dùng chưa tự gõ vào ô tên, dialog SHALL gợi ý tên theo mục đầu tiên trong danh sách của nấc đang hiện; khi danh sách trống, ô tên SHALL để trống. Tên gợi ý SHALL thêm số (" 2", " 3", …) khi trùng tên Log Space khác trong Project. Khi người dùng đã tự gõ tên, gạt nấc hay thêm file SHALL NOT đổi tên.
-
-#### Scenario: Tên trùng được thêm số
-- **WHEN** Project đã có Log Space "api" và người dùng thả `api.log` vào nấc `Static`
-- **THEN** ô tên là "api 2"
-
-#### Scenario: Tên đi theo nấc
-- **WHEN** người dùng chưa gõ tên, thả `api.log` vào nấc `Static`, rồi gạt sang `Live` còn trống
-- **THEN** ô tên là "api" khi ở `Static` và trống khi ở `Live`
-
-#### Scenario: Tên đã gõ được giữ
-- **WHEN** người dùng gõ "Checkout" rồi gạt từ `Live` sang `Static` và thả `api.log`
-- **THEN** ô tên vẫn là "Checkout"
-
+- **WHEN** người dùng chọn `api.log` cùng `core.dump` có byte NUL
+- **THEN** Open Files báo `core.dump` "Not a text file" và chỉ mở `api.log`
 ### Requirement: Xóa Log Space
 Hệ thống SHALL xóa Log Space bằng "Remove Log Space" trong menu chuột phải của nó trên sidebar hoặc trong Command Palette, mà SHALL NOT hỏi xác nhận. Status bar SHALL hiện ngay "Removed the Log Space <tên> — the files stay where they are" kèm "Undo ⌘Z", và ⌘Z SHALL đưa Log Space về như trước, cùng các tab, File View và Bookmark của nó. Xóa Log Space SHALL đóng mọi tab và File View của nó. Xóa Log Space SHALL NOT đụng tới file trên đĩa hay trên server. Nút ✕ của tab SHALL NOT xóa Log Space.
 
@@ -162,12 +78,12 @@ Hệ thống SHALL sắp file trong mỗi Log Space theo thứ tự thêm vào (
 - **WHEN** Log Space thêm `worker.log` trước rồi `api.log`, và người dùng chọn "Sort files by → Name"
 - **THEN** sidebar liệt kê `api.log` trước `worker.log`
 
-### Requirement: Sidebar Log Space
-Hệ thống SHALL hiện mỗi Log Space trên sidebar thành một dòng có chevron để mở danh sách file, cùng biểu tượng phân biệt Static và Live. Log Space không có tab nào đang mở SHALL hiện tên mờ hơn; Live Log Space đang kết nối SHALL có một chấm xanh. Bấm tên Log Space SHALL mở tab của nó, hoặc kích hoạt tab đã có; bấm tên file SHALL mở File View của file đó. Log Space SHALL được xếp theo lúc tạo, mới nhất ở dưới, và người dùng SHALL kéo thả được để đổi thứ tự; thứ tự đó SHALL được giữ qua lần khởi động.
+### Requirement: Sidebar Log Space phẳng
+Sidebar SHALL liệt kê Log Space thành một danh sách phẳng, không có thư mục hay nhóm Log Space. Mỗi dòng SHALL chỉ hiện biểu tượng và tên của Log Space hoặc file: SHALL NOT hiện số dòng, trạng thái (kết nối, retry, gone, mới) hay nơi file nằm. Đường dẫn đầy đủ, Device và trạng thái SHALL nằm ở tooltip. Log Space một file SHALL là một dòng không có chevron. Log Space nhiều file SHALL có chevron; mở ra SHALL hiện file của nó đúng một cấp bên dưới, SHALL NOT có cấp Device hay cấp glob. Chỉ bấm chevron SHALL thu gọn hoặc mở rộng danh sách file. Bấm vào phần còn lại của dòng Log Space SHALL mở Log Space với mọi file gộp theo thời gian, và SHALL NOT thu gọn hay mở rộng. Bấm một file SHALL mở File View của riêng file đó. Log Space không có tab nào đang mở SHALL hiện tên mờ hơn. Bấm Log Space đã có tab SHALL kích hoạt tab đó. Log Space SHALL được xếp theo lúc tạo, mới nhất ở dưới, và người dùng SHALL kéo thả được để đổi thứ tự; thứ tự đó SHALL được giữ qua lần khởi động.
 
-#### Scenario: Mở danh sách file
-- **WHEN** người dùng bấm chevron của "Payment"
-- **THEN** các file của "Payment" hiện bên dưới theo thứ tự file của Log Space
+#### Scenario: Bấm dòng thì mở, bấm chevron thì gập
+- **WHEN** "api-prod" đang mở rộng và người dùng bấm vào tên "api-prod"
+- **THEN** tab "api-prod" mở với các dòng của mọi file gộp theo thời gian, và danh sách file vẫn mở rộng; chỉ khi bấm chevron thì danh sách mới thu gọn
 
 #### Scenario: Log Space chưa mở
 - **WHEN** "Payment" có tab đang mở và "Auth" không có tab nào
@@ -177,6 +93,13 @@ Hệ thống SHALL hiện mỗi Log Space trên sidebar thành một dòng có c
 - **WHEN** sidebar có "Payment" rồi "Auth", người dùng kéo "Auth" lên trên "Payment", rồi khởi động lại app
 - **THEN** sidebar có "Auth" trước "Payment"
 
+#### Scenario: Một file thì không có chevron
+- **WHEN** Project có Log Space "db.log.1.gz" chỉ có một file
+- **THEN** sidebar hiện một dòng chỉ có "db.log.1.gz", không có chevron, không có số dòng hay thư mục
+
+#### Scenario: Xem từng file của Log Space nhiều file
+- **WHEN** người dùng bấm chevron của "api-prod" rồi bấm `app.log` có tooltip `prod-2:/var/log/api/app.log`
+- **THEN** các file của "api-prod" hiện ngay một cấp bên dưới, và File View của `prod-2:/var/log/api/app.log` mở trong tab riêng
 ### Requirement: Tab theo view
 Hệ thống SHALL mở mỗi Log Space và mỗi File View trong một tab riêng. Mở một Log Space hoặc File View đã có tab SHALL kích hoạt tab đó thay vì mở tab mới. Đóng tab bằng ✕, ⌘W hoặc "Close Tab" SHALL chỉ đóng tab, và Log Space SHALL vẫn còn.
 
@@ -193,27 +116,27 @@ Hệ thống SHALL mở mỗi Log Space và mỗi File View trong một tab riê
 - **THEN** tab "Payment" vẫn mở và `api.log` vẫn thuộc "Payment"
 
 ### Requirement: Đổi tên Log Space
-Hệ thống SHALL cho đổi tên Log Space qua menu chuột phải, theo cùng điều kiện tên của dialog.
+Hệ thống SHALL cho đổi tên Log Space qua menu chuột phải. Tên mới, sau khi bỏ khoảng trắng hai đầu, SHALL NOT rỗng và SHALL NOT trùng tên Log Space khác trong cùng Project.
 
 #### Scenario: Đổi sang tên trùng
 - **WHEN** người dùng đổi "Auth" thành "Payment" trong khi "Payment" đã có
 - **THEN** tên không đổi và hiện thông báo tên đã tồn tại
 
 ### Requirement: Thả file vào cửa sổ tạo Static Log Space
-Khi không có dialog nào đang mở, thả file hoặc thư mục vào cửa sổ SHALL tạo ngay một Static Log Space chứa mọi file đã thả, theo cùng quy tắc nhận file như dialog, mà SHALL NOT mở dialog New Log Space.
+Thả file hoặc thư mục vào cửa sổ SHALL tạo ngay một Static Log Space chứa mọi file đã thả, theo cùng quy tắc nhận file như khi mở.
 - Nếu đã có một Static Log Space chứa đúng các file đó (không thêm, không thiếu, không kể thứ tự), hệ thống SHALL mở Log Space đó thay vì tạo mới, và status bar SHALL hiện "Opened the existing Log Space <tên>" kèm "Make a new one". Bấm "Make a new one" SHALL tạo Log Space mới như khi chưa có. Quy tắc này cũng SHALL áp dụng khi mở file bằng Open picker vào một Log Space mới, và khi mở file từ dòng lệnh.
-- Tên SHALL là tên gợi ý theo file đầu tiên, thêm số khi trùng.
+- Tên SHALL là tên gợi ý, theo cùng quy tắc tự tăng số; người dùng đổi được sau qua menu chuột phải.
 - Archive SHALL được đọc xong rồi mới tạo Log Space. Trong lúc đọc, status bar SHALL hiện "Reading archive…".
-- Nếu không có file nào, hoặc có ít nhất một file không thêm được (không phải text, quá lớn, không đọc được, Archive không có file text), hệ thống SHALL NOT tạo Log Space. Thay vào đó, hệ thống SHALL mở dialog New Log Space ở nấc `Static` với danh sách đã thả và lỗi của từng file.
+- Nếu không có file nào, hoặc có ít nhất một file không thêm được (không phải text, quá lớn, không đọc được, Archive không có file text), hệ thống SHALL NOT tạo Log Space. Thay vào đó, hệ thống SHALL mở Open Files với danh sách đã thả và lỗi của từng file.
 - Khi đang có dialog khác mở, thả file SHALL bị bỏ qua.
 
 #### Scenario: Thả một file
 - **WHEN** không có dialog nào mở và người dùng thả `api.log` vào cửa sổ
-- **THEN** Static Log Space "api" chứa `api.log` được tạo, được mở, và không có dialog nào hiện ra
+- **THEN** Static Log Space "api.log" chứa `api.log` được tạo, được mở, và không có dialog nào hiện ra
 
 #### Scenario: Thả nhiều file
-- **WHEN** Project đã có Log Space "api" chỉ chứa `api.log`, và người dùng thả `api.log` cùng `worker.log`
-- **THEN** một Static Log Space "api 2" chứa cả hai file được tạo
+- **WHEN** người dùng thả `api.log` cùng `worker.log`
+- **THEN** một Static Log Space "api.log" chứa cả hai file được tạo ("api.log 2" nếu đã có), có chevron trên sidebar
 
 #### Scenario: Thả lại đúng các file đã có
 - **WHEN** Static Log Space "payments" chứa `api.log` và `worker.log`, và người dùng thả `worker.log` cùng `api.log`
@@ -225,7 +148,7 @@ Khi không có dialog nào đang mở, thả file hoặc thư mục vào cửa s
 
 #### Scenario: Có file không dùng được
 - **WHEN** người dùng thả `api.log` cùng `core.dump` có byte NUL
-- **THEN** không Log Space nào được tạo, và dialog New Log Space mở ở nấc `Static` với `api.log` và `core.dump` kèm cảnh báo "Not a text file"
+- **THEN** không Log Space nào được tạo, và Open Files mở với `api.log` và `core.dump` kèm cảnh báo "Not a text file"
 
 ### Requirement: Loại file theo loại Log Space
 Hệ thống SHALL quy định loại file theo loại Log Space:
@@ -253,10 +176,10 @@ Hệ thống SHALL NOT sửa, đổi tên hay xóa file local của Static Log S
 
 #### Scenario: Gỡ file cuối cùng
 - **WHEN** người dùng gỡ file duy nhất của một Static Log Space
-- **THEN** Log Space vẫn còn, và canvas hiện trạng thái rỗng kèm nút "Add files"
+- **THEN** hệ thống hỏi trước, rồi xoá luôn Log Space đó vì không có Log Space rỗng; file trên đĩa vẫn còn
 
 ### Requirement: Thêm file vào Log Space đã có
-Hệ thống SHALL cho thêm file local vào Static Log Space và Live Log Space qua "Add files…", nhận file theo cùng quy tắc như nấc tương ứng của dialog. File đã có trong Log Space SHALL bị bỏ qua kèm thông báo nhẹ.
+Hệ thống SHALL cho thêm file local vào Static Log Space và Live Log Space qua "Add files…", nhận file theo cùng quy tắc như khi mở. Log Space một file được thêm file SHALL thành Log Space nhiều file có chevron; gỡ về còn một file SHALL trở lại một dòng. File đã có trong Log Space SHALL bị bỏ qua kèm thông báo nhẹ.
 
 #### Scenario: Thêm file trùng
 - **WHEN** Log Space đã có `/var/log/api.log` và người dùng thêm lại file đó
@@ -277,3 +200,40 @@ Hệ thống SHALL mở session đã lưu với loại cũ: Imported Log Space S
 - **WHEN** session đã lưu có Remote Log Space "Checkout" với `web1:/app/app.log`
 - **THEN** "Checkout" mở thành Live Log Space và `web1:/app/app.log` được đọc live như trước
 
+### Requirement: Hành động theo loại file
+Thanh trên của tab log SHALL có, ở góc phải, nút Pause/Resume và Clear (chỉ khi thứ đang xem có file live) và một nút ⋯. Menu ⋯ và menu chuột phải trên sidebar của cùng Log Space hay file SHALL có cùng các mục, cùng thứ tự: Pause/Resume, Clear, Load more; Download, Open in new Log Space, Reveal in Finder, Copy path; Rename…, Remove. Dòng trên sidebar SHALL NOT có icon hành động. Mục nào không áp dụng cho loại file SHALL bị bỏ hẳn, SHALL NOT hiện mờ:
+- Remote File và file do Live Glob tìm thấy: Pause, Clear, Load more, Download (Open in full thành Remote Copy), Open in new Log Space, Copy path.
+- Remote Command: Pause, Clear, "Save output as .log…", Open in new Log Space, "Copy command"; không có Load more.
+- File local (Static, hoặc Live theo Requirement "Thao tác chỉ của Remote File" nên không có Clear và Load more): Open in new Log Space, Reveal in Finder, Copy path; file local Live có thêm Pause.
+- Archive Entry: "Extract this file…", Open in new Log Space, "Reveal logs.zip in Finder", Copy path.
+- File đã mất (gone): chỉ Copy path, Rename và Remove from Log Space.
+- Log Space nhiều file: Pause và Clear tác động lên mọi file live của nó, "Download remote files…" khi có Remote File, Rename, "Remove Log Space…"; không có Open in new Log Space.
+Log Space một file SHALL có các mục của file đó, trừ Open in new Log Space. Clear SHALL chỉ bỏ dòng đã nhận khỏi view, SHALL NOT đụng tới file thật.
+
+#### Scenario: Remote File trong Log Space nhiều file
+- **WHEN** người dùng chuột phải lên `app 2.log` (prod-2) của "api-prod"
+- **THEN** menu có Pause, Clear, Load more, Download, Open in new Log Space, Copy path, Rename… và Remove from Log Space, giống hệt menu ⋯ khi `app 2.log` đang mở trong tab
+
+#### Scenario: File local Static
+- **WHEN** người dùng mở `db.log.1.gz`
+- **THEN** thanh trên không có Pause hay Clear, và menu ⋯ chỉ có Reveal in Finder, Copy path, Rename… và Remove Log Space…
+
+#### Scenario: Clear không đụng file
+- **WHEN** người dùng bấm Clear khi đang xem `app 2.log`
+- **THEN** các dòng đã nhận biến khỏi view, và file `/var/log/api/app.log` trên prod-2 không đổi
+
+### Requirement: Màn mở đầu khi chưa có gì
+Khi Project chưa có Log Space nào, chưa có Device nào và không có tab nào mở, vùng giữa cửa sổ SHALL là một trang mở đầu, không có thanh tab hay status bar của log, và không có dock phải. Trang SHALL chỉ gồm:
+- tiêu đề "Open a log to begin" và một câu nói mỗi lần mở thành một Log Space bên trái;
+- một vùng thả nói rằng thả file hay thư mục vào đâu trong cửa sổ cũng được, với nút "Open Files…" (⌘O) và "Open Folder…", và ghi chú file được đọc tại chỗ, không bị đổi;
+- mục "On a server" với Quick Connect… (⌘⇧O), "Import N hosts from ~/.ssh/config" khi tìm thấy host chưa lưu, và "Add Device…";
+- Command Palette (⌘⇧P) và Settings (⌘,).
+Trang SHALL NOT có Recent, mẹo hay tour. Dock Log Spaces SHALL ghi "No Log Spaces yet" kèm Open Files…. Khi có Log Space đầu tiên, trang SHALL được thay bằng tab của Log Space đó. Đóng tab cuối cùng khi đã có Log Space SHALL NOT quay về trang này, mà để trống vùng giữa.
+
+#### Scenario: Lần đầu mở app
+- **WHEN** người dùng mở app lần đầu, chưa có Log Space hay Device nào
+- **THEN** không có tab nào, vùng giữa là trang mở đầu với vùng thả, Open Files… và mục On a server, và dock Log Spaces ghi "No Log Spaces yet"
+
+#### Scenario: Thả file vào trang mở đầu
+- **WHEN** người dùng thả `api.log` vào trang mở đầu
+- **THEN** Log Space "api.log" được tạo, hiện trong dock Log Spaces, và mở trong tab đầu tiên thay cho trang mở đầu

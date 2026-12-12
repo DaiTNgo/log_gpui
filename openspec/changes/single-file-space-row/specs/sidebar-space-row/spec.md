@@ -27,11 +27,11 @@ Space chỉ có 1 file và không có Live Glob SHALL vẽ thành một dòng g�
 - **THEN** Space canvas mở, và tab hiện tên Space
 
 ### Requirement: Space có Live Glob luôn là nhóm
-Log Space có Live Glob SHALL có chevron và header glob, kể cả khi glob chỉ khớp 1 file hoặc chưa khớp file nào.
+Log Space có Live Glob SHALL có chevron, kể cả khi glob chỉ khớp 1 file hoặc chưa khớp file nào. Sidebar SHALL NOT có dòng header cho glob (danh sách Log Space phẳng, file chỉ nằm một cấp dưới Log Space): file glob tìm thấy SHALL nằm cùng cấp với các file khác và chỉ hiện tên; glob, pattern, Stopped và "waiting for folder" SHALL hiện ở tooltip và menu chuột phải.
 
 #### Scenario: Glob khớp một file
 - **WHEN** Space chỉ có một Live Glob đang khớp đúng 1 file
-- **THEN** dòng Space có chevron, header glob hiện pattern và trạng thái, và file row hiện dưới glob khi Space mở rộng
+- **THEN** dòng Space có chevron, và khi mở rộng thì file đó hiện ngay một cấp dưới Space chỉ với tên file, không có dòng header glob
 
 ### Requirement: Status bar của Space 1 file
 Khi Space 1 file đang mở, status bar SHALL hiện thông tin của file duy nhất và các nút Load more, Clear, Live/Pause và Back to Live Window. Mỗi nút SHALL chỉ hiện khi áp dụng cho loại file đó. Remote Command SHALL NOT có Load more.

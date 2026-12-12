@@ -349,8 +349,39 @@ impl AppView {
         }
     }
 
+    /// The Device the Live step's remote files, Live Globs and commands are
+    /// on, once one was chosen: a Live Log Space listens to one place (L22).
+    pub fn new_space_device(&self) -> Option<String> {
+        let remote = &self.model.sources.remote;
+        remote
+            .new_space_files
+            .first()
+            .map(|f| f.0.clone())
+            .or_else(|| remote.new_space_globs.first().map(|g| g.0.clone()))
+            .or_else(|| remote.new_space_commands.first().map(|c| c.0.clone()))
+    }
+
+    /// Why the Live step cannot take files on a Device now: it holds local
+    /// files, and a Live Log Space does not mix this computer with a Device.
+    pub fn new_space_remote_blocked(&self) -> Option<String> {
+        (self.new_space_live_counts().local > 0)
+            .then(|| "This Log Space follows files on this computer: remove them to follow a Device".to_string())
+    }
+
+    /// Why the Live step cannot take local files now: it follows a Device.
+    pub fn new_space_local_blocked(&self) -> Option<String> {
+        let device = self.new_space_device()?;
+        let name = self.model.sources.remote.servers.get(&device).map(|s| s.name.clone()).unwrap_or(device);
+        Some(format!("This Log Space listens to {name} only: local files go into another Log Space"))
+    }
+
     /// Add dropped or picked paths to the local files of the Live step.
     pub fn new_space_add_live_paths(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
+        if let Some(reason) = self.new_space_local_blocked() {
+            self.model.workspace.notice = Some(reason);
+            cx.notify();
+            return;
+        }
         let Some(dialog) = self.model.workspace.new_space.as_mut() else { return };
         dialog.add_live_paths(&paths);
         self.refresh_suggested_name();
@@ -413,6 +444,21 @@ impl AppView {
         let name = dialog.form.name.clone();
         match kind {
             NewSpaceKind::Live => {
+                // One place only: never two Devices, nor this computer and a Device.
+                let remote = &self.model.sources.remote;
+                let mut devices: Vec<&str> = remote.new_space_files.iter().map(|f| f.0.as_str()).collect();
+                devices.extend(remote.new_space_globs.iter().map(|g| g.0.as_str()));
+                devices.extend(remote.new_space_commands.iter().map(|c| c.0.as_str()));
+                devices.sort_unstable();
+                devices.dedup();
+                let local = self.new_space_live_counts().local;
+                if devices.len() > 1 || (local > 0 && !devices.is_empty()) {
+                    self.model.workspace.notice =
+                        Some("A Live Log Space listens to one place: one Device, or this computer".to_string());
+                    cx.notify();
+                    return;
+                }
+                let Some(dialog) = self.model.workspace.new_space.as_ref() else { return };
                 let files = std::mem::take(&mut self.model.sources.remote.new_space_files);
                 let globs = std::mem::take(&mut self.model.sources.remote.new_space_globs);
                 let commands = std::mem::take(&mut self.model.sources.remote.new_space_commands);

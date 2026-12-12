@@ -19,9 +19,9 @@ Vì vậy change này bắt đầu bằng **spike có cổng go/no-go**. Nếu s
 - **Giai đoạn 0, spike (cổng go/no-go)**: một app nsh `--template rust` nhỏ dùng Line Index có sẵn, mở file 3.000.000 dòng với `virtual_list` có tô màu (Syntax Color, Highlight Rule, Search), histogram 2.000 cột, phím tắt, IME, async và `russh`. So với baseline GPUI. Phần đã đo headless và phần còn phải kiểm trên cửa sổ thật được liệt kê trong tasks.
 - **Giai đoạn 1, tách lõi khỏi GPUI**: crate `log_core` trong workspace Cargo (index, parser, filter_index, remote, live, workspace, search, highlight, palette, column và các model). Bỏ các kiểu GPUI rò vào lõi: `SharedString`, `Keystroke`/`Modifiers`, `Pixels`, `IconName`, `Rope`, `Hsla`/`Theme`. App GPUI vẫn chạy như cũ nên phát hành được độc lập.
 - **Giai đoạn 2, view-model Rust không UI**: trạng thái và lệnh của từng màn hình ra khỏi `Entity`/`Context` của GPUI thành struct Rust thuần có test.
-- **Giai đoạn 3, giao diện Rust trên nsh**: crate `log_nsh` dựng cửa sổ, sidebar, tab, Parsed/Raw View, Time Histogram, Filter/Search/Highlight, Focus Pane, dialog và Settings, dùng chung view-model với bản GPUI. Bản nsh chạy như binary thứ hai song song với `log_gpui` trên cùng thư mục dữ liệu (không nhúng vào GPUI: `gpui-pre` không khớp `gpui-fast` của nsh).
+- **Giai đoạn 3, giao diện Rust trên nsh**: crate `log_nsh` dựng cửa sổ, sidebar, tab, Parsed/Raw View, Filter/Search/Highlight, Bottom View, dialog và Settings, dùng chung view-model với bản GPUI. Bản nsh chạy như binary thứ hai song song với `log_gpui` trên cùng thư mục dữ liệu (không nhúng vào GPUI: `gpui-pre` không khớp `gpui-fast` của nsh).
 - **Giai đoạn 4, gỡ GPUI**: bỏ `gpui-pre`, `gpui-component`, `gpui-kit`. Thay `VisualTestContext` trong khoảng 76 file test bằng test view-model và `nsh-testing`. **BREAKING** cho build: cần CLI `nsh`.
-- Hành vi người dùng thấy được (các spec trong `openspec/specs/`) giữ nguyên. Khác biệt do control gốc được ghi trong design.md.
+- Hành vi người dùng thấy được (các spec trong `openspec/specs/`) giữ nguyên, trừ Time Histogram: nó đã bỏ khỏi thiết kế (2026-12-08) nên bản nsh không có. Khác biệt do control gốc được ghi trong design.md.
 
 Ngoài phạm vi:
 - Không thêm nền tảng mới (iOS, Android, Web, TUI) dù nsh hỗ trợ.

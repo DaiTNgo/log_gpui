@@ -97,7 +97,7 @@ Resume By Time của Run mới chỉ dựa vào dòng của chính Run đó. Khi
 - [Bỏ Marker khi đổi path hoặc Server của Remote File có thể làm người dùng bất ngờ] → Nếu file có Marker, dialog ghi "Markers on this file will be removed" cạnh nút Save.
 - [Dòng của Run cũ hiện tên lệnh mới ở Source Column] → Chấp nhận: Source Column theo tên hiện tại của Remote Command, và lệnh cũ được ghi trên Break "command changed". Tên theo từng Run có thể làm sau nếu cần.
 - [Output của lệnh mới trùng với dòng cũ (ví dụ `--tail 1000` cùng container)] → Chấp nhận: Break tách rõ hai Run, như với Restart.
-- [Filter đang chọn giá trị chỉ có ở file cũ] → Filter giữ nguyên, như khi gỡ file. Empty state hiện có của Focus Pane đã xử lý trường hợp không còn dòng khớp.
+- [Filter đang chọn giá trị chỉ có ở file cũ] → Filter giữ nguyên, như khi gỡ file. Empty state hiện có của Bottom View đã xử lý trường hợp không còn dòng khớp.
 
 ## Migration Plan
 

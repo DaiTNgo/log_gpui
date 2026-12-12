@@ -55,7 +55,7 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                 };
                 view()
                     .child(head(Panel::Columns.label(), format!("{shown} shown"), None))
-                    .child(fixed("TIMESTAMP", "pinned", "col-time").mt(px(4.0)))
+                    .child(fixed("TIMESTAMP", "always shown", "col-time").mt(px(4.0)))
                     // Switched here, SOURCE no longer follows Settings' Source Column.
                     .child(when(move || merged(), move || row("SOURCE", cols.get().source, "col-source", |c| {
                         c.source = !c.source;

@@ -1,4 +1,4 @@
-> **Đã bị thay thế một phần (ADR-0015).** Extraction Rule, "Make column…" và Column Label đã bị gỡ; Log Format là cách duy nhất để định nghĩa cột, và mục Columns chỉ bật/tắt cột của Focus Pane. Các yêu cầu về Column Label, sắp xếp lại cột và việc Columns điều khiển Canvas không còn hiệu lực. Các phần nhắc đến chúng dưới đây chỉ còn là lịch sử, không còn đúng với app. Xem `docs/adr/0015-log-format-is-the-only-way-to-define-columns.md` và `CONTEXT.md`.
+> **Đã bị thay thế một phần (ADR-0015).** Extraction Rule, "Make column…" và Column Label đã bị gỡ; Log Format là cách duy nhất để định nghĩa cột, và mục Columns chỉ bật/tắt cột của Bottom View. Các yêu cầu về Column Label, sắp xếp lại cột và việc Columns điều khiển Canvas không còn hiệu lực. Các phần nhắc đến chúng dưới đây chỉ còn là lịch sử, không còn đúng với app. Xem `docs/adr/0015-log-format-is-the-only-way-to-define-columns.md` và `CONTEXT.md`.
 
 ## ADDED Requirements
 
@@ -125,7 +125,7 @@ Context sidebar SHALL có mục Columns, là nơi duy nhất để hiện/ẩn v
 - **THEN** dòng `user` trong mục Columns hiện `0 lines here`
 
 ### Requirement: Ẩn cột
-Người dùng SHALL ẩn được mọi cột trừ MESSAGE và Gutter, kể cả TIMESTAMP, LEVEL, MODULE và trường của Log Format, bằng công tắc trong mục Columns hoặc "Hide column" trên menu chuột phải của Column Header. Ẩn một cột SHALL NOT làm cột đó thôi được đọc: Filter, Time Range, Highlight Rule và Level Marker trên cột đã ẩn SHALL vẫn chạy. Công tắc Source Column trong Quick Settings và trong mục Columns SHALL dùng chung một trạng thái.
+Người dùng SHALL ẩn được mọi cột trừ MESSAGE và Gutter, kể cả TIMESTAMP, LEVEL, MODULE và trường của Log Format, bằng công tắc trong mục Columns hoặc "Hide column" trên menu chuột phải của Column Header. Ẩn một cột SHALL NOT làm cột đó thôi được đọc: Filter, Time Range, Highlight Rule và Level Marker trên cột đã ẩn SHALL vẫn chạy. Công tắc Source Column SHALL chỉ nằm trong mục Columns.
 
 #### Scenario: Ẩn trường Log Format
 - **WHEN** Log Format có trường `referrer` và người dùng tắt `referrer` trong mục Columns
@@ -135,9 +135,9 @@ Người dùng SHALL ẩn được mọi cột trừ MESSAGE và Gutter, kể c�
 - **WHEN** Filter có `level` = `ERROR` và người dùng ẩn LEVEL
 - **THEN** cột LEVEL biến mất và Filter `level` = `ERROR` vẫn chạy
 
-#### Scenario: Source Column hai nơi
+#### Scenario: Source Column chỉ một nơi
 - **WHEN** người dùng tắt Source trong mục Columns
-- **THEN** công tắc "Show source file" trong Quick Settings cũng tắt
+- **THEN** Source Column biến mất, và cạnh thanh Search không có công tắc Source nào khác
 
 ### Requirement: Thứ tự Field Column
 Người dùng SHALL đổi được thứ tự Field Column bằng cách kéo trong mục Columns, giữa mọi nhóm Field Column. Parsed View SHALL vẽ Field Column theo thứ tự này, sau các cột *Built-in* và trước MESSAGE. Field Column mới SHALL được thêm vào cuối. Kéo SHALL NOT đổi thứ tự ưu tiên giữa các Extraction Rule cùng tên. Cột *Built-in* SHALL giữ thứ tự cố định.

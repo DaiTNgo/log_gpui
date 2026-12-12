@@ -27,7 +27,7 @@ Hệ thống SHALL thêm Log Name Column vào Parsed View của Log Space, ghi L
 
 #### Scenario: Lọc theo Log Name
 - **WHEN** Log Space có `api.log`, `api.log.1` và `db.log`, và người dùng chỉ tích `api.log` ở Log Name Column
-- **THEN** Focus Pane liệt kê dòng của cả `api.log` lẫn `api.log.1`, và không có dòng của `db.log`
+- **THEN** Bottom View liệt kê dòng của cả `api.log` lẫn `api.log.1`, và không có dòng của `db.log`
 
 #### Scenario: Ẩn mà vẫn lọc
 - **WHEN** người dùng tắt Log Name Column trong mục Columns trong khi Filter trên Log Name Column đang bật

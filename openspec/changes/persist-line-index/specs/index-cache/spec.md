@@ -16,7 +16,7 @@ Khi Indexing của một file local hay Archive Entry xong, và Indexing mất t
 - **THEN** view vẫn đầy đủ như khi không có cache, và trong `index-cache/` không còn file ghi dở
 
 ### Requirement: Mở file không đổi từ Index Cache
-Khi mở một file có Index Cache, nếu file trên đĩa giống hệt lúc ghi cache (cùng định danh, độ dài, hash 4 KiB đầu và cuối), và Log Format cùng các Detected Fields đang bật giống lúc ghi, hệ thống SHALL dựng view từ cache mà không đọc lại text của file. View SHALL có đủ Filter Values, số đếm, Coverage và Time Histogram như sau khi Indexing xong.
+Khi mở một file có Index Cache, nếu file trên đĩa giống hệt lúc ghi cache (cùng định danh, độ dài, hash 4 KiB đầu và cuối), và Log Format cùng các Detected Fields đang bật giống lúc ghi, hệ thống SHALL dựng view từ cache mà không đọc lại text của file. View SHALL có đủ Filter Values, số đếm và Coverage như sau khi Indexing xong.
 
 #### Scenario: Mở lại Project
 - **WHEN** người dùng đóng app khi có tab mở file 376 MB, 3.000.000 dòng, rồi mở lại app
@@ -55,11 +55,11 @@ Hệ thống SHALL NOT hiện một view dựng từ cache không khớp.
 - **THEN** file được index lại từ đầu, view đúng, và người dùng không thấy lỗi
 
 ### Requirement: Kết quả dựng từ cache giống hệt index lại
-Mọi thứ người dùng thấy trên một view dựng từ Index Cache SHALL giống hệt view index lại trên cùng file: các dòng và số dòng, level, timestamp và Continuation Line, Filter Values và số đếm, Coverage, độ rộng cột, Search Matches, Time Histogram, Go To Time và Marker.
+Mọi thứ người dùng thấy trên một view dựng từ Index Cache SHALL giống hệt view index lại trên cùng file: các dòng và số dòng, level, timestamp và Continuation Line, Filter Values và số đếm, Coverage, độ rộng cột, Search Matches, Go To Time và Marker.
 
 #### Scenario: So sánh hai đường
 - **WHEN** cùng một file được mở một lần từ Index Cache và một lần index lại, với cùng Log Format, Filter và Search
-- **THEN** danh sách dòng, Filter Values, số đếm, số Matches và các cột của Time Histogram giống hệt nhau
+- **THEN** danh sách dòng, Filter Values, số đếm và số Matches giống hệt nhau
 
 ### Requirement: Dọn Index Cache
 Hệ thống SHALL xoá Index Cache của một file khi file rời Log Space, hoặc khi Log Space chứa nó bị xoá. Lúc khởi động, hệ thống SHALL xoá cache không có Log Space nào trỏ tới, và cache không được mở quá 14 ngày. Tổng dung lượng của `index-cache/` SHALL NOT vượt giới hạn trong Settings (mặc định 1 GB); khi vượt, hệ thống SHALL bỏ cache lâu nhất chưa được mở, trừ cache của file thuộc tab đang mở. Xoá thư mục `index-cache/` SHALL luôn an toàn: file được index lại.

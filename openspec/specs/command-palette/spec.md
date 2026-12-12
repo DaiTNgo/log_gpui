@@ -17,7 +17,7 @@ Hệ thống SHALL mở Command Palette bằng ⌘K hoặc nút ⌘K trên title
 - **THEN** Command Palette đóng, và lần mở sau ô gõ trống
 
 ### Requirement: Dòng Command
-Mỗi dòng của Command Palette SHALL ghi tên Command theo dạng "Nhóm: việc", ví dụ "Navigate: Next Error", phần nhóm nhạt hơn phần việc. Dòng SHALL hiện ở bên phải Shortcut hiện tại của Command theo Keymap, và không hiện gì nếu Command không có Shortcut. Command bật/tắt SHALL có nhãn On hoặc Off theo trạng thái hiện tại. Command có Shortcut do người dùng đổi SHALL có nhãn "Changed". Terminal Command của Project SHALL có nhãn "Project".
+Mỗi dòng của Command Palette SHALL ghi tên Command theo dạng "Nhóm: việc", ví dụ "Navigate: Next Error", phần nhóm nhạt hơn phần việc. Dòng SHALL hiện ở bên phải Shortcut hiện tại của Command theo Keymap, và không hiện gì nếu Command không có Shortcut. Command bật/tắt SHALL có nhãn On hoặc Off theo trạng thái hiện tại. Command có Shortcut do người dùng đổi SHALL có nhãn "Changed". Terminal Command của Project SHALL có nhãn "Project", của người dùng SHALL có nhãn "User". Trong Live Log Space, Terminal Command SHALL hiện dạng "Run /restart on prod-2" với tên Device của space, và SHALL NOT hiện nếu nó không chạy được trên Connection Type của Device đó.
 
 #### Scenario: Shortcut đã đổi
 - **WHEN** người dùng đã đổi Shortcut của "Bookmark: Add Lines" từ ⌘D thành B trên trang Keymap
@@ -38,8 +38,8 @@ Khi ô gõ trống, Command Palette SHALL hiện nhóm "Recently used" gồm t�
 Khi người dùng gõ, Command Palette SHALL chỉ giữ các Command có tên chứa mọi từ đã gõ, không phân biệt hoa thường; từ cách nhau bằng khoảng trắng và có thể khớp ở bất kỳ đâu trong tên. Hệ thống SHALL NOT khớp theo kiểu nhặt từng chữ rời rạc. Phần chữ khớp SHALL được tô đậm bằng màu nhấn. Kết quả SHALL được xếp theo vị trí khớp đầu tiên trong tên, và dòng đầu SHALL được chọn sẵn. ↑ và ↓ SHALL đổi dòng được chọn; Enter hoặc bấm vào dòng SHALL chạy Command đó. Đáy Command Palette SHALL ghi số Command đang hiện.
 
 #### Scenario: Gõ hai từ
-- **WHEN** người dùng gõ "go line"
-- **THEN** "Navigate: Go to Line…" hiện ra với "Go" và "Line" được tô đậm
+- **WHEN** người dùng gõ "go time"
+- **THEN** "Navigate: Go to Time…" hiện ra với "Go" và "Time" được tô đậm
 
 #### Scenario: Không khớp chữ rời
 - **WHEN** người dùng gõ "wrap"

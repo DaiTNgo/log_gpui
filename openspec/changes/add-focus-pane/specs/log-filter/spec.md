@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
-### Requirement: Filter thu hẹp Focus Pane, không ẩn dòng ở view
-Hệ thống SHALL áp dụng Filter lên Focus Pane và SHALL NOT ẩn dòng nào trong Parsed View. Ở mọi yêu cầu của Filter, "hiển thị" nghĩa là được liệt kê trong Focus Tab, và "ẩn" nghĩa là không được liệt kê trong Focus Tab.
+### Requirement: Filter thu hẹp Bottom View, không ẩn dòng ở view
+Hệ thống SHALL áp dụng Filter lên Bottom View và SHALL NOT ẩn dòng nào trong Parsed View. Ở mọi yêu cầu của Filter, "hiển thị" nghĩa là được liệt kê trong Focus Tab, và "ẩn" nghĩa là không được liệt kê trong Focus Tab.
 
 #### Scenario: View vẫn đầy đủ
 - **WHEN** người dùng tích `ERROR` ở cột `level` trong Parsed View
@@ -18,7 +18,7 @@ Hệ thống SHALL áp dụng Filter lên Focus Pane và SHALL NOT ẩn dòng n�
 ## MODIFIED Requirements
 
 ### Requirement: Filter và Marker theo view
-Hệ thống SHALL giữ một Filter chung cho mỗi Log Space và một Filter riêng cho mỗi File View, tự động lưu và khôi phục khi mở lại hoặc khởi động lại ứng dụng. Các Focus Tab của view, cùng Search Expression, Focus Find và dòng hiện tại của chúng, SHALL được lưu và khôi phục theo cùng cách. Marker SHALL gắn với một dòng của một file, và SHALL hiện ở mọi view và Focus Pane có dòng đó. Hệ thống SHALL NOT có preset Filter theo Project.
+Hệ thống SHALL giữ một Filter chung cho mỗi Log Space và một Filter riêng cho mỗi File View, tự động lưu và khôi phục khi mở lại hoặc khởi động lại ứng dụng. Các Focus Tab của view, cùng Search Expression, Focus Find và dòng hiện tại của chúng, SHALL được lưu và khôi phục theo cùng cách. Marker SHALL gắn với một dòng của một file, và SHALL hiện ở mọi view và Bottom View có dòng đó. Hệ thống SHALL NOT có preset Filter theo Project.
 
 #### Scenario: Filter chung của Log Space
 - **WHEN** người dùng đặt Filter `level` = `ERROR` trong Log Space "Payment" có `api.log` và `worker.log`
@@ -30,7 +30,7 @@ Hệ thống SHALL giữ một Filter chung cho mỗi Log Space và một Filter
 
 #### Scenario: Marker dùng chung giữa các view
 - **WHEN** người dùng đặt Marker trên dòng 42 của `api.log` trong File View
-- **THEN** dòng đó cũng có Marker trong Log Space "Payment" và trong Focus Pane khi dòng đó được liệt kê
+- **THEN** dòng đó cũng có Marker trong Log Space "Payment" và trong Bottom View khi dòng đó được liệt kê
 
 #### Scenario: Khôi phục khi mở lại
 - **WHEN** người dùng đóng tab "Payment" có Filter, Marker và Focus Tab `timeout` rồi mở lại

@@ -3,7 +3,7 @@
 App hiện đọc log theo dòng.
 - Line Index giữ vị trí từng dòng.
 - Parsed View hiện mỗi dòng là một row với các ô là text đang lưu (ADR-0007).
-- Filter, Search và Focus Pane làm việc trên các row đó.
+- Filter, Search và Bottom View làm việc trên các row đó.
 
 OpenTelemetry lại mô tả dữ liệu theo **record** và **span**:
 - một log record có severity, body (AnyValue), attributes, resource, scope và trace context;
@@ -30,7 +30,7 @@ Nghiên cứu nền: `docs/research/opentelemetry-logs-schema-and-viewer-ui.md`.
 - Dựng trace gần đúng từ log khi không có span.
 - Critical path, tìm span theo attribute, so sánh hai trace.
 - Cập nhật tăng dần cho Live Log Space: adapter chạy lại cả lượt (xem Open Questions).
-- Dùng Filter, Search, Focus Pane hay Highlight Rule trong OTel View.
+- Dùng Filter, Search, Bottom View hay Highlight Rule trong OTel View.
 
 ## Decisions
 
@@ -39,7 +39,7 @@ Nghiên cứu nền: `docs/research/opentelemetry-logs-schema-and-viewer-ui.md`.
 `ViewMode` thêm `Otel` cạnh `Raw` và `Parsed`. OTel View có bảng, chart và bộ lọc riêng.
 
 - **Phương án bị loại: Parsed View với row là record.** Phải đưa mức (line, record) vào Line Index, `view_rows::pack`, `LineMeta` và RowCache. Filter và Search phải hiểu một row không còn là một dòng. Một span thì không biểu diễn được bằng row trong bất kỳ trường hợp nào. Chi phí lớn mà vẫn phải viết một view riêng cho trace.
-- **Hệ quả:** Filter, Search, Focus Pane và Highlight Rule không có trong OTel View; thay vào đó là Bộ lọc OTel tối giản. Đây là quy tắc 45 mới.
+- **Hệ quả:** Filter, Search, Bottom View và Highlight Rule không có trong OTel View; thay vào đó là Bộ lọc OTel tối giản. Đây là quy tắc 45 mới.
 
 ### 2. OtelInput là cấu trúc trong bộ nhớ, resource và scope được dùng chung
 

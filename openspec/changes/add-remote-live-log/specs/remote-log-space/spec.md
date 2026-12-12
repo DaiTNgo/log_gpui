@@ -1,14 +1,18 @@
 ## ADDED Requirements
 
 ### Requirement: Tạo Remote Log Space
-Hệ thống SHALL cho tạo Remote Log Space từ dialog New Log Space bằng một tên và ít nhất một Remote File. Remote Log Space SHALL chỉ chứa Remote File, và các Remote File SHALL có thể đến từ nhiều Device khác nhau.
+Hệ thống SHALL cho tạo Remote Log Space từ dialog New Log Space bằng một tên và ít nhất một Remote File. Remote Log Space SHALL chỉ chứa Remote File, và mọi Remote File của nó SHALL ở trên cùng một Device: Device của Log Space, chọn khi thêm file đầu tiên. Remote File trên Device khác SHALL NOT thêm được vào Log Space đó và SHALL đi vào một Log Space khác.
 
-#### Scenario: Gộp ba server
-- **WHEN** người dùng tạo Remote Log Space "Checkout" với `web1:/app/app.log`, `web2:/app/app.log` và `db:/var/log/pg.log`
+#### Scenario: Gộp ba file trên một Device
+- **WHEN** người dùng tạo Remote Log Space "Checkout" với `web1:/app/app.log`, `web1:/app/worker.log` và `web1:/var/log/nginx/error.log`
 - **THEN** Log Space mở ra với dòng của cả ba file xếp xen theo timestamp, và Source Column hiện `web1:/app/app.log`…
 
+#### Scenario: File trên Device khác
+- **WHEN** "Checkout" lắng nghe trên `web1` và người dùng chọn `web2:/app/app.log`
+- **THEN** "Checkout" không nhận file đó và báo "Checkout listens to web1 only — add it to another Log Space"
+
 ### Requirement: Tên Remote File
-Hệ thống SHALL gọi một Remote File bằng tên Device và đường dẫn trên Device đó, dạng `<server>:<path>`, ở sidebar, Source Column và Focus Pane. Một Remote Log Space SHALL NOT có hai Remote File cùng Device và cùng đường dẫn.
+Hệ thống SHALL gọi một Remote File bằng tên Device và đường dẫn trên Device đó, dạng `<server>:<path>`, ở sidebar, Source Column và Bottom View. Một Remote Log Space SHALL NOT có hai Remote File cùng Device và cùng đường dẫn.
 
 #### Scenario: Thêm trùng
 - **WHEN** Log Space đã có `web1:/app/app.log` và người dùng thêm lại đúng file đó

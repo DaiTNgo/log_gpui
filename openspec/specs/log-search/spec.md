@@ -158,9 +158,9 @@ Hệ thống SHALL cho phép nhảy tới Match kế tiếp hoặc trước đó
 - **WHEN** đang ở Match cuối và người dùng nhảy tới Match kế tiếp
 - **THEN** vị trí hiện tại là Match đầu tiên
 
-### Requirement: Công tắc Search Highlight ở Focus Pane
-Thanh Focus Find của Focus Pane SHALL có công tắc Search Highlight (nút bút tô), cạnh công tắc Regex của Focus Find. Khi bật, Match của Search SHALL được tô trong Focus Pane. Khi tắt, Focus Pane SHALL chỉ liệt kê các dòng Search và Filter chọn, và SHALL NOT tô Match nào của Search. Công tắc SHALL áp cho mọi Focus Tab, bật mặc định, được nhớ qua lần khởi động lại, và cũng có trong Settings và Keymap. Công tắc SHALL NOT đổi phần tô ở view, Highlight Rule, chỗ tìm của Focus Find hay Syntax Color. Ô Search trên toolbar SHALL NOT có công tắc này.
+### Requirement: Công tắc Search Highlight ở Bottom View
+Thanh Focus Find của Bottom View SHALL có công tắc Search Highlight (nút bút tô), cạnh công tắc Regex của Focus Find. Khi bật, Match của Search SHALL được tô trong Bottom View. Khi tắt, Bottom View SHALL chỉ liệt kê các dòng Search và Filter chọn, và SHALL NOT tô Match nào của Search. Công tắc SHALL áp cho mọi Focus Tab, bật mặc định, được nhớ qua lần khởi động lại, và cũng có trong Settings và Keymap. Công tắc SHALL NOT đổi phần tô ở view, Highlight Rule, chỗ tìm của Focus Find hay Syntax Color. Ô Search trên toolbar SHALL NOT có công tắc này.
 
 #### Scenario: Tắt
 - **WHEN** Search là `timeout` và người dùng tắt nút bút ở thanh Focus Find
-- **THEN** Focus Pane vẫn chỉ liệt kê các dòng chứa `timeout` nhưng không tô `timeout`, còn view vẫn tô `timeout`
+- **THEN** Bottom View vẫn chỉ liệt kê các dòng chứa `timeout` nhưng không tô `timeout`, còn view vẫn tô `timeout`

@@ -41,7 +41,7 @@
 
 ## 6. Stream
 
-- [x] 6.1 Gutter: số dòng stderr màu stderr, tooltip "stderr" trong Parsed View, Raw View, Focus Pane; không đổi màu Highlight Rule/Marker, không vào nội dung copy
+- [x] 6.1 Gutter: số dòng stderr màu stderr, tooltip "stderr" trong Parsed View, Raw View, Bottom View; không đổi màu Highlight Rule/Marker, không vào nội dung copy
 - [x] 6.2 Stream Column như Source Column: ẩn mặc định, công tắc trong Quick Settings, không pin, rỗng cho dòng file
 - [x] 6.3 `FilterIndex`: Stream là Filterable Column khi Log Space có Remote Command (giá trị `stdout`/`stderr`, đếm, giảm khi rời Live Window), không thừa kế qua Continuation Line, dòng file không có giá trị; Highlight Rule dùng được Stream; test Filter, Hide Mode, Highlight
 

@@ -49,7 +49,7 @@ Hệ thống SHALL có một công tắc Syntax Color trong Settings và một l
 
 #### Scenario: Tắt công tắc
 - **WHEN** người dùng tắt Syntax Color trong Settings
-- **THEN** Inspector, Focus Pane và cell Message mọi tab vẽ lại chỉ với màu mặc định và màu level hiện có
+- **THEN** Inspector, Bottom View và cell Message mọi tab vẽ lại chỉ với màu mặc định và màu level hiện có
 
 #### Scenario: Mở bản lưu cũ
 - **WHEN** app mở một workspace state được lưu trước khi có tính năng này

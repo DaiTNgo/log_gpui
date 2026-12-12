@@ -41,7 +41,7 @@ Phía view (`LiveBuffer::clear`):
 
 Break `Cleared` có nhãn "`<file>` cleared 10:42:11". Trong lúc file chưa có dòng mới:
 - Raw View: File Section của file hiện chỉ Break đó, kèm "Waiting for new lines" và nút Load more.
-- Parsed View và Focus Pane: không có row nào của file; Break chờ chỉ hiện khi có dòng đầu tiên, như Break hiện nay.
+- Parsed View và Bottom View: không có row nào của file; Break chờ chỉ hiện khi có dòng đầu tiên, như Break hiện nay.
 
 Clear thay thế Break "left the window" của file (không còn dòng cũ nào để nói "đã rời"). Break "cleared" ở lại chỗ đã Clear cả khi Load more đọc lại các dòng phía trên và dòng hai bên liền nhau: nó cho người dùng biết mình đã Clear ở đâu.
 
@@ -63,7 +63,7 @@ Bỏ dòng do Clear và do rời window đi chung một hàm `remove_lines(file,
 
 Lý do khác ở con trỏ: rời window luôn bỏ dòng cũ nhất, nên "dòng cũ nhất còn giữ" cũng là dòng ngay sau. Clear bỏ cả một file giữa các file khác, nên nhảy về dòng cũ nhất của Log Space sẽ làm mất chỗ đang đọc. Quy tắc "ngay sau" cho kết quả giống L12 trong trường hợp rời window, nên có thể dùng chung về sau.
 
-Search: Match nằm trong dòng bị bỏ ra khỏi tập Match. Match count, overview ruler và Focus Pane được tính lại cho file đó (không tính lại cả Log Space). Timeline gộp: chỉ row của file bị bỏ; row của file khác giữ nguyên thứ tự. Nếu Follow đang bật, view vẫn ở cuối; nếu tắt, view giữ row đang ở đầu màn hình nếu nó còn, không thì row còn giữ ngay sau.
+Search: Match nằm trong dòng bị bỏ ra khỏi tập Match. Match count, overview ruler và Bottom View được tính lại cho file đó (không tính lại cả Log Space). Timeline gộp: chỉ row của file bị bỏ; row của file khác giữ nguyên thứ tự. Nếu Follow đang bật, view vẫn ở cuối; nếu tắt, view giữ row đang ở đầu màn hình nếu nó còn, không thì row còn giữ ngay sau.
 
 Pause (L1): Clear vẫn chạy khi Pause vì người dùng chủ động. Nguồn đang không đọc, nên Clear Point là chỗ đã đọc tới; dòng ghi trong lúc Pause hiện dưới Break "cleared" khi tiếp tục.
 

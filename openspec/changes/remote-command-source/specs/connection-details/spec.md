@@ -12,7 +12,7 @@ Với Remote Log Space, trạng thái kết nối trên status bar SHALL hiện 
 - **THEN** status bar hiện "Exited (1 of 3)"
 
 ### Requirement: Connection Details
-Bấm vào trạng thái kết nối trên status bar SHALL mở popover Connection Details, neo vào status bar, cho Remote Log Space đang mở. Popover SHALL nhóm theo Device và hiện cho mỗi Device: tên, `user@host:port`, các Jump Server từ ngoài vào trong, trạng thái, độ trễ gần nhất và trung bình, thời điểm đã nối, số lần nối lại, khoảng keepalive và số lần mất cho phép, lỗi cuối kèm thời điểm. Dưới mỗi Device, popover SHALL liệt kê từng Remote File và Remote Command của Log Space trên Device đó với trạng thái, thời điểm nhận dòng cuối, số lần nối lại (Remote File) hoặc số Run (Remote Command), lỗi cuối, và mã thoát nếu có.
+Bấm vào trạng thái kết nối trên status bar SHALL mở popover Connection Details, neo vào status bar, cho Remote Log Space đang mở. Vì Log Space chỉ ở một Device, popover SHALL hiện một Device ở đầu: tên, `user@host:port`, các Jump Server từ ngoài vào trong, trạng thái, độ trễ gần nhất và trung bình, thời điểm đã nối, số lần nối lại, khoảng keepalive và số lần mất cho phép, lỗi cuối kèm thời điểm. Dưới Device, popover SHALL liệt kê từng Remote File và Remote Command của Log Space với trạng thái, thời điểm nhận dòng cuối, số lần nối lại (Remote File) hoặc số Run (Remote Command), lỗi cuối, và mã thoát nếu có.
 
 #### Scenario: Xem chi tiết khi chập chờn
 - **WHEN** web2 đã mất kết nối hai lần trong buổi, lần cuối lúc 10:02 với "Connection reset by peer", và người dùng bấm "Reconnecting (1 of 3)"
@@ -23,11 +23,11 @@ Bấm vào trạng thái kết nối trên status bar SHALL mở popover Connect
 - **THEN** popover hiện "via bastion" dưới "db" và độ trễ của "db" là độ trễ tới "db" qua "bastion"
 
 ### Requirement: Thao tác trong Connection Details
-Popover Connection Details SHALL có nút Reconnect cho mỗi Device và mỗi Remote File không live, và nút Restart cho mỗi Remote Command. Reconnect một Device SHALL nối lại mọi thành viên của Log Space trên Device đó.
+Popover Connection Details SHALL có nút Reconnect cho Device và cho mỗi Remote File không live, và nút Restart cho mỗi Remote Command. Reconnect Device SHALL nối lại mọi thành viên của Log Space.
 
 #### Scenario: Reconnect Device sau khi bỏ cuộc
 - **WHEN** web2 ở trạng thái Disconnected sau 5 phút thử và người dùng bấm Reconnect cạnh web2 trong popover
-- **THEN** mọi Remote File và Remote Command trên web2 của Log Space bắt đầu nối lại
+- **THEN** mọi Remote File và Remote Command của Log Space bắt đầu nối lại
 
 ### Requirement: Đo độ trễ
 Hệ thống SHALL đo độ trễ của mỗi Device đang nối bằng một vòng hỏi–đáp SSH theo chu kỳ keepalive của Device đó, kể cả khi Log Space đang Pause. Trung bình SHALL là trung bình của 5 lần đo gần nhất. Khi chưa có lần đo nào, độ trễ SHALL hiện "—".

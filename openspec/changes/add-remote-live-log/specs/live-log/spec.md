@@ -1,11 +1,11 @@
 ## ADDED Requirements
 
 ### Requirement: Nhận dòng mới
-Hệ thống SHALL nhận dòng mới được ghi vào file của Imported Log Space và Remote Log Space trong lúc Log Space đang mở và không bị Pause. Dòng mới SHALL được parse, chèn theo timestamp, và cập nhật Filter, Search và Focus Pane.
+Hệ thống SHALL nhận dòng mới được ghi vào file của Imported Log Space và Remote Log Space trong lúc Log Space đang mở và không bị Pause. Dòng mới SHALL được parse, chèn theo timestamp, và cập nhật Filter, Search và Bottom View.
 
 #### Scenario: File local được ghi thêm
 - **WHEN** Imported Log Space có `/tmp/app.log` và một tiến trình khác ghi thêm 3 dòng vào file
-- **THEN** 3 dòng mới hiện trong view và Focus Pane nếu chúng qua Filter và Search Expression
+- **THEN** 3 dòng mới hiện trong view và Bottom View nếu chúng qua Filter và Search Expression
 
 #### Scenario: Dòng viết dở
 - **WHEN** file được ghi thêm `ERROR db` nhưng chưa có ký tự xuống dòng
@@ -23,7 +23,7 @@ Hệ thống SHALL có công tắc Follow trên status bar. Khi Follow bật, vi
 - **THEN** Follow bật và view tiếp tục cuộn theo dòng mới
 
 ### Requirement: Pause
-Hệ thống SHALL có công tắc Pause trên status bar, áp dụng cho cả Log Space. Khi Pause, Log Space SHALL NOT nhận dòng mới từ bất kỳ file nào, và view, Filter, Focus Pane SHALL NOT thay đổi vì file. Kết nối tới Device SHALL được giữ. Khi tiếp tục, hệ thống SHALL nhận mọi dòng được ghi trong lúc Pause, không bỏ dòng nào.
+Hệ thống SHALL có công tắc Pause trên status bar, áp dụng cho cả Log Space. Khi Pause, Log Space SHALL NOT nhận dòng mới từ bất kỳ file nào, và view, Filter, Bottom View SHALL NOT thay đổi vì file. Kết nối tới Device SHALL được giữ. Khi tiếp tục, hệ thống SHALL nhận mọi dòng được ghi trong lúc Pause, không bỏ dòng nào.
 
 #### Scenario: Pause rồi tiếp tục
 - **WHEN** người dùng Pause lúc 10:00, server ghi thêm 5.000 dòng, và người dùng tiếp tục lúc 10:10
@@ -48,7 +48,7 @@ Hệ thống SHALL hiện trạng thái live của Log Space chỉ trên status 
 - **THEN** status bar hiện "Reconnecting (1 of 3)" và hover thấy `web2:/app/app.log` đang Reconnecting
 
 ### Requirement: Break
-Hệ thống SHALL vẽ một Break giữa hai row ở chỗ dòng của một file không liên tục: file bị xoay vòng, bị cắt ngắn, bị xoá, mất rồi có lại kết nối, hoặc dòng cũ đã rời Live Window. Break SHALL có nhãn nêu lý do, tên file và thời điểm. Break SHALL NOT là row: nó không có số dòng, không bao giờ là Match, không chịu Filter, và không được copy. Break SHALL hiện trong cả Parsed View và Focus Pane.
+Hệ thống SHALL vẽ một Break giữa hai row ở chỗ dòng của một file không liên tục: file bị xoay vòng, bị cắt ngắn, bị xoá, mất rồi có lại kết nối, hoặc dòng cũ đã rời Live Window. Break SHALL có nhãn nêu lý do, tên file và thời điểm. Break SHALL NOT là row: nó không có số dòng, không bao giờ là Match, không chịu Filter, và không được copy. Break SHALL hiện trong cả Parsed View và Bottom View.
 
 #### Scenario: Mất kết nối
 - **WHEN** `web1:/app/app.log` mất kết nối lúc 10:02 và nối lại lúc 10:03

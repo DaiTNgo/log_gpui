@@ -346,6 +346,12 @@ impl IndexedFile {
         self.indexed.data.read_recursive().file.meta.get(n).copied()
     }
 
+    /// The longest value (in characters) of each column and field of the
+    /// lines indexed so far: nothing is read from the file.
+    pub fn max_chars(&self) -> crate::column::FieldMaxChars {
+        self.indexed.data.read_recursive().max_chars.clone()
+    }
+
     /// The longest line (0-based) and its length in bytes, from the Line
     /// Index: nothing is read from the file.
     pub fn longest_line(&self) -> Option<(usize, u64)> {

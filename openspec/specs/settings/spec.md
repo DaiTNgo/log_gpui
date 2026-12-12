@@ -17,14 +17,14 @@ Hệ thống SHALL mở Settings thành tab "Settings" ở vùng giữa của c�
 - **THEN** hệ thống chuyển tới tab Settings có sẵn, không có tab Settings thứ hai
 
 ### Requirement: Các trang của Settings
-Settings SHALL có một cột trái liệt kê các trang theo thứ tự: Log view, Live & remote, Memory, Keymap, Log Formats, Terminal commands. Log view SHALL chứa Search Highlight, Syntax Color, Value Colors, Time histogram, Source Column và Density. Live & remote SHALL chứa Live Window, Load More Step, Full Read Limit, số file tối đa một Live Glob đọc cùng lúc và nhịp quét của Live Glob. Memory SHALL chứa Warm Tab Budget. Mỗi cài đặt SHALL hiện tên, nơi nó áp dụng khi cần, một câu giải thích, và một điều khiển: công tắc cho bật/tắt, ô số kèm đơn vị cho số, nhóm nút chọn một cho lựa chọn. Density SHALL mặc định là Comfortable và SHALL là cùng một cài đặt với lựa chọn density trong Quick Settings.
+Settings SHALL có một cột trái liệt kê các trang theo thứ tự: Log view, Live & remote, Memory, Keymap, Log Formats, Terminal commands. Log view SHALL chứa Search Highlight, Syntax Color, Value Colors, Source Column và Density. Live & remote SHALL chứa Live Window, Load More Step, Full Read Limit, số file tối đa một Live Glob đọc cùng lúc và nhịp quét của Live Glob. Memory SHALL chứa Warm Tab Budget. Mỗi cài đặt SHALL hiện tên, nơi nó áp dụng khi cần, một câu giải thích, và một điều khiển: công tắc cho bật/tắt, ô số kèm đơn vị cho số, nhóm nút chọn một cho lựa chọn. Density SHALL mặc định là Comfortable và SHALL là cùng một cài đặt với lệnh density trong Command Palette.
 
 #### Scenario: Đơn vị đi kèm số
 - **WHEN** người dùng mở trang Live & remote
 - **THEN** Live Window hiện "100,000" kèm "lines", và Warm Tab Budget không có ở trang này mà ở trang Memory với đơn vị "MB"
 
 #### Scenario: Density ở hai nơi
-- **WHEN** người dùng chọn Compact trong Quick Settings rồi mở Settings › Log view
+- **WHEN** người dùng chọn Compact bằng Command Palette rồi mở Settings › Log view
 - **THEN** Density hiện Compact và có dấu đã đổi
 
 ### Requirement: Đổi là áp dụng ngay, có dấu và nút về mặc định
@@ -49,8 +49,8 @@ Thay đổi trong Settings SHALL áp dụng ngay, không có nút Save, và SHAL
 Trang Keymap SHALL liệt kê mọi Command của Command Palette và mọi Terminal Command, mỗi dòng có tên, id, các Shortcut, và nguồn (Default hoặc User). Bấm một dòng SHALL chờ người dùng nhấn Shortcut mới; Esc SHALL huỷ. Shortcut mới SHALL theo luật của Keymap: Shortcut đang thuộc Command khác SHALL được chuyển sang, và Command mất Shortcut SHALL hiện việc đó trên dòng của nó; Fixed Keys SHALL NOT được nhận. Trang SHALL có ô tìm theo tên lệnh hoặc theo phím nhấn, và nút "Only changed" để chỉ hiện lệnh có nguồn User.
 
 #### Scenario: Chuyển Shortcut
-- **WHEN** người dùng gán ⌥⌘R cho "Go to line" trong khi ⌥⌘R đang thuộc "Search: Regex"
-- **THEN** "Go to line" có ⌥⌘R với nguồn User, và dòng "Search: Regex" hiện là nó không còn ⌥⌘R
+- **WHEN** người dùng gán ⌥⌘R cho "Go to time" trong khi ⌥⌘R đang thuộc "Search: Regex"
+- **THEN** "Go to time" có ⌥⌘R với nguồn User, và dòng "Search: Regex" hiện là nó không còn ⌥⌘R
 
 #### Scenario: Fixed Key
 - **WHEN** người dùng nhấn ⌘1 khi đang gán phím cho một lệnh
@@ -64,8 +64,12 @@ Trang Log Formats SHALL liệt kê mọi Log Format, mỗi mục có tên, templ
 - **THEN** mục "Spring Boot" ghi đang dùng bởi api-prod
 
 ### Requirement: Trang Terminal commands
-Trang Terminal commands SHALL liệt kê Terminal Command thành hai nhóm: Built in (`/launch`, `/bookmark`, `/server`, `/clear`, `/help`) và lệnh của Project từ `.logviewer/commands.toml`, mỗi lệnh có tên, việc nó làm, nội dung chạy và Shortcut. Nhóm của Project SHALL có nút mở `.logviewer/commands.toml` và SHALL cập nhật khi file đó đổi. Shortcut của Terminal Command SHALL nằm chung một Keymap với các Command khác, nên đổi ở trang Keymap. Terminal Command built-in SHALL NOT bị xoá.
+Trang Terminal commands SHALL liệt kê Terminal Command thành ba nhóm theo thứ tự: Built in (`/launch`, `/bookmark`, `/clear`, `/help`), của người dùng (giữ cùng app, có ở mọi Project), và của Project từ `.logviewer/commands.toml`; mỗi lệnh có tên, việc nó làm, nội dung chạy, các Connection Type chạy được và Shortcut. Lệnh trùng tên ở nhóm sau SHALL che lệnh ở nhóm trước, và lệnh bị che SHALL được ghi là bị che bởi nhóm nào. Nhóm của người dùng SHALL có nút "+ New command" và nút mở file của nó; nhóm của Project SHALL có nút mở `.logviewer/commands.toml`; cả hai SHALL cập nhật khi file của chúng đổi. Shortcut của Terminal Command SHALL nằm chung một Keymap với các Command khác, nên đổi ở trang Keymap. Terminal Command built-in SHALL NOT bị xoá.
 
 #### Scenario: File của Project đổi
 - **WHEN** người dùng thêm `/deploy` vào `.logviewer/commands.toml` khi trang Terminal commands đang mở
 - **THEN** `/deploy` xuất hiện trong nhóm của Project mà không cần mở lại Settings
+
+#### Scenario: Lệnh của Project che lệnh của người dùng
+- **WHEN** người dùng có `/restart` của riêng mình và Project cũng khai báo `/restart`
+- **THEN** `/restart` của Project là lệnh chạy, và `/restart` của người dùng ghi "hidden by Project"

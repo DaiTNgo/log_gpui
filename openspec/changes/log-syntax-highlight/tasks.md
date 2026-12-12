@@ -16,7 +16,7 @@
 
 - [x] 3.1 Trong `render_text_cell` (`src/ui/canvas.rs`) đổi token thành `Layer` chỉ có `color`, đặt dưới mọi layer khác
 - [x] 3.2 Raw View: gọi tokenizer cho các dòng trong viewport, bỏ qua khi công tắc tắt
-- [x] 3.3 Focus Pane: áp cho dòng ở cả Raw và Parsed View
+- [x] 3.3 Bottom View: áp cho dòng ở cả Raw và Parsed View
 - [x] 3.4 Parsed View của Canvas: chỉ tô cell Message, bỏ loại timestamp/level
 - [x] 3.5 Kiểm tra thứ tự ưu tiên: Marker, Highlight Rule, Phrase che Syntax Color; Search Highlight tắt không tắt Syntax Color
 - [x] 3.6 Chạy các test của phần đã đổi (canvas, raw_view, settings), xem thử trong app trên cả ba theme

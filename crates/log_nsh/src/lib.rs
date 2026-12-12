@@ -128,6 +128,13 @@ pub fn App() -> impl IntoElement {
 
     search::install(w);
     live::install(w);
+    // Each column as wide as its longest value, in both views.
+    effect(move || {
+        let widths = grid::col_widths(w);
+        if w.widths.with_untracked(|v| *v != widths) {
+            w.widths.set(widths);
+        }
+    });
     // The commands' shortcuts (⌘K, ⌘O, ⌃G, ⌘I, ...) are bound by the
     // Command Palette's registry: `palette_ui::palette_keys` below.
     on_key("escape", move |_| {
@@ -174,17 +181,45 @@ pub fn App() -> impl IntoElement {
                             .min_h(px(0.0))
                             .flex_row()
                             .child(
+                                // The header and the rows scroll sideways together (MESSAGE
+                                // as wide as the widest one); the bars show while scrolling,
+                                // over the rows' bottom and over the ruler (no column is pinned).
                                 view()
                                     .flex_1()
                                     .min_w(px(0.0))
-                                    .child(dynamic(move || grid::column_header(w, w.cols.get(), w.merged(), &w.det_cols.get(), "columns")))
-                                    .child(view().flex_1().min_h(px(0.0)).test_id("gridbox").child(dynamic(move || {
-                                        // Density, Syntax Color and Value Colors draw the rows anew.
-                                        look.get();
-                                        grid::grid(w)
-                                    }))),
+                                    .relative()
+                                    .child(
+                                        scroll()
+                                            .horizontal()
+                                            .scrollbar(false)
+                                            .element_ref(&w.hscroll)
+                                            .flex_1()
+                                            .min_h(px(0.0))
+                                            .test_id("hscroll")
+                                            .child(
+                                                view()
+                                                    .w(move || Length::from(px(grid::content_width(w))))
+                                                    .min_w(relative(1.0))
+                                                    .h_full()
+                                                    .child(dynamic(move || grid::column_header(w, w.cols.get(), w.merged(), &w.det_cols.get(), "columns")))
+                                                    .child(view().flex_1().min_h(px(0.0)).test_id("gridbox").child(dynamic(move || {
+                                                        // Density, Syntax Color and Value Colors draw the rows anew.
+                                                        look.get();
+                                                        grid::grid(w)
+                                                    }))),
+                                            ),
+                                    )
+                                    .child(grid::bar(w.hscroll, nsh_core::geometry::Axis::Horizontal, "hbar", "Scroll sideways")),
                             )
-                            .child(grid::ruler(w)),
+                            // The overview ruler starts under the Column Header (whose band goes on
+                            // above it), beside the rows; the vertical bar lies over it.
+                            .child(
+                                view()
+                                    .h_full()
+                                    .flex_none()
+                                    .child(view().h(px(26.0)).flex_none().bg(rgb(pal::DOCK)).border_b(px(1.0)).border_color(rgb(pal::LINE)))
+                                    .child(view().flex_1().min_h(px(0.0)).relative().child(grid::ruler(w)).child(grid::bar(w.list, nsh_core::geometry::Axis::Vertical, "vbar", "Scroll lines"))),
+                            ),
                     )
                     .child(bottom::bottom_view(w))
         };

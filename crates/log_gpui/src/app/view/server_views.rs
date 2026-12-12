@@ -752,6 +752,9 @@ impl AppView {
         let query = server_search.as_ref().map(|i| i.read(cx).value().to_string()).unwrap_or_default();
         let many_servers = self.model.sources.remote.servers.servers.len() > 6;
         let selected_server = server_id.clone();
+        // A Log Space listens to one Device: the others are off once it has one.
+        let locked = self.picker_locked_server();
+        let lock_reason = self.picker_lock_reason();
         let chooser = self.render_server_list(
             "picker-servers",
             &query,
@@ -760,10 +763,12 @@ impl AppView {
             |server, cx| {
                 let id = server.id.clone();
                 let selected = selected_server.as_deref() == Some(id.as_str());
+                let off = locked.as_deref().is_some_and(|l| l != id);
                 Button::new(SharedString::from(format!("picker-server-{id}")))
                     .xsmall()
                     .label(server.name.clone())
                     .selected(selected)
+                    .disabled(off)
                     .on_click(cx.listener(move |this, _, _, cx| this.picker_select_server(&id, cx)))
                     .into_any_element()
             },
@@ -773,6 +778,9 @@ impl AppView {
             .gap_1()
             .when_some(server_search.filter(|_| many_servers), |this, input| this.child(Input::new(&input)))
             .child(v_flex().id("picker-server-list").max_h(px(120.0)).overflow_y_scroll().child(chooser))
+            .when_some(lock_reason, |this, reason| {
+                this.child(div().text_xs().text_color(cx.theme().muted_foreground).child(reason))
+            })
             .child(
                 h_flex().child(
                     Button::new("picker-manage")
@@ -960,22 +968,6 @@ impl AppView {
             && !self.command_text(cx).is_empty()
             && self.command_form_error(cx).is_none();
 
-        // Servers to add the typed path on, the selected one always ticked.
-        let mut ticks = h_flex().gap_2().flex_wrap().items_center();
-        if self.model.sources.remote.servers.servers.len() > 1 {
-            ticks = ticks.child(div().text_xs().text_color(muted).child("Add on:"));
-            for server in &self.model.sources.remote.servers.servers {
-                let id = server.id.clone();
-                let ticked = picker.is_ticked(&id);
-                ticks = ticks.child(
-                    Checkbox::new(SharedString::from(format!("picker-tick-{id}")))
-                        .label(server.name.clone())
-                        .checked(ticked)
-                        .on_click(cx.listener(move |this, _, _, cx| this.picker_toggle_server(&id, cx))),
-                );
-            }
-        }
-
         // Recent Paths of the selected Server.
         let recent: Vec<crate::remote::picker_state::RecentPath> = server_id
             .as_deref()
@@ -1097,7 +1089,6 @@ impl AppView {
                     .child(div().child(filter_input.map(|i| Input::new(&i)).map(|i| i.into_any_element()).unwrap_or_else(|| div().into_any_element())))
                     .child(list)
                     .child(recent_block)
-                    .when(!is_edit, |this| this.child(ticks))
                     .child(
                         h_flex()
                             .gap_2()

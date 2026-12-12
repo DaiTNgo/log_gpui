@@ -7,7 +7,7 @@ Sidebar có nhiều Project, mỗi Project có nhiều Log Space. Log Space ch�
 - **Chevron của Log Space** chỉ hiện khi Space có từ 2 file trở lên, hoặc có Live Glob. Áp dụng cho Imported, Scratch và Remote Log Space.
 - **Log Space 1 file** (không có Live Glob) vẽ thành một dòng duy nhất trong sidebar: tên Space, không chevron, không file row con. Click vẫn mở Space canvas. Space vẫn là Space (tên, loại, thứ tự file, tab), chỉ cách vẽ khác.
 - **Thêm hoặc bớt file**: từ 1 lên 2 file thì dòng thành nhóm có chevron. Từ 2 về 1 thì co lại thành dòng đơn. Trạng thái expand đã lưu (`expanded_spaces`) được giữ nhưng bị bỏ qua khi chưa đủ điều kiện hiện chevron.
-- **Space có Live Glob** luôn là nhóm có chevron, kể cả khi glob chỉ khớp 1 file, vì header của glob mang pattern, Stopped và "waiting for folder".
+- **Space có Live Glob** luôn có chevron, kể cả khi glob chỉ khớp 1 file. Không có dòng header glob (sidebar phẳng, 2026-12-09): file glob tìm thấy ghi "· *.log", còn pattern, Stopped và "waiting for folder" nằm ở tooltip và menu của dòng Space.
 - **Status bar** của Space 1 file hiện thông tin file duy nhất và các nút liên quan đến live: **Load more**, **Clear**, **Live/Pause** và **Back to Live Window**. Nút nào không áp dụng cho file đó thì không hiện (ví dụ Remote Command không có Load more).
 - **Menu chuột phải của dòng Space 1 file** gộp phẳng các action của file duy nhất (Download, Download file, copy path, Show in Finder, ...) cùng các mục của Space, và có mục xóa. Xóa file duy nhất xóa luôn Space: đóng tab của Space, dọn Remote Copy. Scratch Log Space hỏi xác nhận trước, vì xóa file thật trong app data folder.
 - Space nhiều file giữ nguyên menu file và file row như hiện tại.

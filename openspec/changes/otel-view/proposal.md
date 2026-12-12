@@ -15,7 +15,7 @@ Nghiên cứu nền: `docs/research/opentelemetry-logs-schema-and-viewer-ui.md` 
   - Mọi adapter đăng ký chạy trên mọi file của Log Space, rồi kết quả được gộp lại thành một OtelInput.
   - Bản cài đặt đầu tiên là **bộ nạp OTLP/JSON** chuẩn (`resourceLogs` / `resourceSpans`, mỗi dòng một request). Bộ nạp này dùng cho fixture và cho file OTLP do Collector ghi ra.
 - **OTel View**: chế độ thứ ba cạnh Raw và Parsed, tính cho cả Log Space. Nút OTel chỉ hiện khi OtelInput của Log Space có ít nhất một span hoặc record. View có:
-  - **Bộ lọc OTel** riêng: severity tối thiểu, service, chữ trong body và traceId. Filter, Search, Focus Pane và Highlight Rule của app không áp dụng trong OTel View.
+  - **Bộ lọc OTel** riêng: severity tối thiểu, service, chữ trong body và traceId. Filter, Search, Bottom View và Highlight Rule của app không áp dụng trong OTel View.
   - **Chế độ Logs**:
     - Bảng có 5 cột cố định: Timestamp (UTC, đến mili giây) · Severity · Service · Body · Trace (7 ký tự đầu).
     - Có nút thêm cột từ bất kỳ key attribute nào, kể cả `resource.<key>` và `scope.name` / `scope.version`.
@@ -47,7 +47,7 @@ Khi áp dụng change này, cập nhật CONTEXT.md như sau.
 - **OTel Detail**: panel bên phải của OTel View, hiện một record hoặc một span theo nhóm. _Avoid_: Inspector (Inspector hiện dòng thô).
 
 **Quy tắc mới:**
-- **45. OTel View Has Its Own Filter**: Filter, Search Expression, Focus Pane và Highlight Rule không áp dụng trong OTel View. Chỉ Bộ lọc OTel thu hẹp các record và trace mà view hiện.
+- **45. OTel View Has Its Own Filter**: Filter, Search Expression, Bottom View và Highlight Rule không áp dụng trong OTel View. Chỉ Bộ lọc OTel thu hẹp các record và trace mà view hiện.
 - **46. OTel Shows Values, Raw Shows Lines**: OTel View hiện giá trị của OtelInput, không phải text đang lưu (ngoại lệ có chủ ý của ADR-0007). Marker không đặt được trong OTel View. Mọi span và record đều dẫn về dòng gốc của nó.
 - **47. OtelInput Lives In Memory**: OtelInput nằm trong bộ nhớ (ngoại lệ của rule 43). View không giới hạn kích thước; giới hạn là việc của Adapter.
 

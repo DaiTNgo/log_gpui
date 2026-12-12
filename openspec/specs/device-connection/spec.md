@@ -5,8 +5,89 @@ Mỗi Device có đúng một Connection Type: SSH, ADB, Serial hoặc Telnet. T
 
 ## Requirements
 
+### Requirement: Danh sách Devices phẳng
+Dock Devices SHALL liệt kê mọi Device thành một danh sách phẳng xếp theo tên, mỗi Device một dòng với icon theo Connection Type, chấm trạng thái, tên và địa chỉ ngắn của nó; trạng thái kết nối đầy đủ (connected, connecting, connection lost, lỗi của lần thử gần nhất) SHALL nằm ở tooltip của dòng. Danh sách SHALL NOT có Device Group, thư mục hay dòng lồng bên dưới một Device (kể cả các Log Space đang đọc Device đó). Trên danh sách SHALL có ô lọc theo tên, địa chỉ, Connection Type hoặc tag; không khớp Device nào thì SHALL ghi "No Device matches" kèm chữ đã gõ. Settings của Device SHALL có Tags và SHALL NOT có ô chọn group.
+
+#### Scenario: Mở dock Devices
+- **WHEN** người dùng có 12 Device, trong đó 4 Device mang tag "prod"
+- **THEN** dock hiện 12 dòng ngang hàng theo tên, không có dòng nhóm "prod" nào
+
+#### Scenario: Lọc theo tag và kiểu
+- **WHEN** người dùng gõ "lab adb" vào ô lọc
+- **THEN** chỉ còn "pixel-7" và "tv-box"
+
+### Requirement: Bấm Device mở Settings, double click kết nối
+Bấm một lần lên một Device trong dock Devices SHALL mở tab của Device ở Device Settings và SHALL NOT kết nối. Double click lên Device SHALL mở tab của Device ở Shell và, khi Device chưa kết nối hoặc đang mất kết nối, kết nối tới nó ngay, như `ssh` tới một server; Quick Connect SHALL làm như double click. Tooltip của dòng Device SHALL ghi hai thao tác này. Device chưa kết nối SHALL hiện "Not connected" kèm lỗi của lần thử gần nhất nếu có và nút Connect. Device đang kết nối SHALL hiện "Connecting…" với các bước (tới địa chỉ, đăng nhập, liệt kê thư mục) và nút Cancel; Device cần Sign-in Prompt SHALL hỏi ngay trong view đó. Device đã kết nối SHALL hiện Shell và Files ngay. Kết nối SHALL NOT tự theo dõi file nào (luật L28). Dòng Device trong dock SHALL NOT có nút ▶ Follow. Nút bánh răng ở status bar của tab Device SHALL chuyển qua lại giữa Device Settings và Shell cùng Files.
+
+#### Scenario: Bấm một lần
+- **WHEN** "nas" chưa kết nối và người dùng bấm một lần lên "nas" trong dock
+- **THEN** tab "nas" mở ở Device Settings, và "nas" vẫn chưa kết nối
+
+#### Scenario: Double click Device đang nghỉ
+- **WHEN** "nas" chưa kết nối và người dùng double click "nas" trong dock
+- **THEN** tab "nas" mở ở Shell, hiện "Connecting…", rồi hiện Shell và các file ở `/var/log/` khi đã kết nối, và chưa có gì được theo dõi
+
+#### Scenario: Double click Device đã kết nối
+- **WHEN** "prod-2" đã kết nối và người dùng double click nó
+- **THEN** tab "prod-2" mở ở Shell và Files, không kết nối lại
+
+#### Scenario: Mất kết nối
+- **WHEN** "prod-3" mất kết nối và người dùng mở nó
+- **THEN** Files hiện danh sách lúc còn kết nối, kèm dải báo "Connection lost — retrying" và nút Retry now
+
+#### Scenario: Bánh răng
+- **WHEN** tab "prod-2" đang ở Shell và người dùng bấm nút bánh răng
+- **THEN** tab hiện Device Settings, và bấm lần nữa thì trở lại Shell và Files
+
+### Requirement: Tab Device gọn như một app terminal
+Tab Device SHALL NOT có thanh nào ở trên Files và Shell. Status bar ở đáy cửa sổ SHALL đổi theo tab: với tab Device nó SHALL chỉ có chấm trạng thái, trạng thái kết nối (ví dụ "Connected · 38 ms"), địa chỉ kèm user, "↑↓ N transfers" khi có Transfer đang chạy mà panel Transfers không hiện, nút Connect / Disconnect / Cancel, nút bánh răng, và nút hiện dock phải chỉ khi dock đang ẩn; nó SHALL NOT hiện gì của Log Space (số ERROR/WARN, trạng thái Live, Log Format, Follow, Pause, Terminal, Inspector, dock phải). Tên Device đã có trên tab nên SHALL NOT lặp lại trong tab. Tab Device SHALL NOT có breadcrumb, header lớn có icon, hay nút chuyển view Files / Settings. Panel Files SHALL NOT có tiêu đề với SSH và ADB, SHALL có thanh công cụ chỉ gồm icon (tên ở tooltip), và SHALL NOT có dòng hướng dẫn trừ khi đang gõ glob hoặc với Serial và Telnet. Shell SHALL NOT có thanh tiêu đề; Copy, Paste, Clear và New Shell nằm ở menu chuột phải. Thanh dưới của Files SHALL chỉ hiện khi đã tick ít nhất một thứ.
+
+#### Scenario: Mở prod-2
+- **WHEN** "prod-2" đã kết nối và người dùng mở tab của nó
+- **THEN** Files bắt đầu ngay dưới thanh tab với thanh icon và ô đường dẫn, không có tên "prod-2" lặp lại; Shell ở giữa và Files ở dock phải; status bar ghi "● Connected · 38 ms  deploy@10.20.4.12:22" với Disconnect và bánh răng, và không có "412", "Spring Boot" hay nút Terminal của Log Space
+
+#### Scenario: Chưa tick gì
+- **WHEN** người dùng vào một thư mục chưa tick file nào
+- **THEN** không có thanh Follow ở dưới Files
+
+### Requirement: Shell ở giữa, Files và Transfers ở dock phải
+Tab Device đã kết nối SHALL có cùng layout với tab log: Device Shell ở giữa (như view log), và dock phải chạy hết chiều cao cửa sổ (như dock Filter, Columns, Highlights) với hai panel Device Files (Port với Serial, Log command với Telnet) và Transfers, mỗi lần hiện đúng một panel. Hàng nút ở chân dock, thẳng hàng với status bar, SHALL có nút Files (⌘⌥1), Transfers (⌘⌥2, có chấm khi có Transfer đang chạy) và nút ẩn dock (⌘⌥B); bấm nút của panel đang hiện SHALL không làm gì. Dock ẩn thì Shell chiếm cả tab và nút hiện dock nằm ở góc phải status bar. Upload hay download SHALL NOT tự chuyển panel hay tự mở dock. Dock SHALL chỉ có khi Device đã kết nối và đang ở view Files, không có ở Settings. Device Shell SHALL là shell thật của Device: `ssh` với SSH, `adb shell` với ADB, console của cổng với Serial, dấu nhắc sau khi đăng nhập với Telnet. Những gì Device Shell in ra SHALL NOT vào Log Space nào. Với SSH, Device Files SHALL có nút icon "Follow the Shell’s folder" trên thanh công cụ (mặc định bật): `cd` trong Shell thì Files chuyển theo.
+
+#### Scenario: Chỉ cần Shell
+- **WHEN** người dùng bấm nút ẩn dock ở chân dock của tab "prod-2"
+- **THEN** dock ẩn, Shell chiếm cả tab, và nút hiện dock xuất hiện ở góc phải status bar
+
+#### Scenario: Upload khi đang xem Files
+- **WHEN** người dùng upload hai file từ panel Files
+- **THEN** dock vẫn ở panel Files, nút Transfers có chấm, và status bar hiện "↑↓ 2 transfers"; bấm vào đó mở panel Transfers
+
+### Requirement: Upload và download
+Với SSH và ADB, Device Files SHALL có Upload, Download, New folder và Delete dạng icon trên thanh công cụ, và mỗi dòng SHALL có menu ⋯ gồm Follow in a Log Space, Open a copy, Download, Download to…, Rename…, Copy path, Delete…. Thả file từ máy vào danh sách SHALL upload chúng vào thư mục đang xem. Download SHALL lưu vào `~/Downloads` trừ khi chọn Download to…. Delete SHALL hỏi trước khi xoá. Với ADB, upload và download SHALL là `adb push` và `adb pull`, và SHALL có nút cài APK. Mỗi Transfer SHALL hiện trong panel Transfers với chiều, tên, tiến độ và tốc độ, có thể huỷ khi đang chạy, và "Clear finished" SHALL bỏ các Transfer đã xong.
+
+#### Scenario: Upload bằng cách thả file
+- **WHEN** người dùng thả `build.tar.gz` và `config.yaml` lên Files của "prod-2" đang ở `/var/log/api/`
+- **THEN** hai Transfer lên `prod-2:/var/log/api/` hiện ra, cái đầu đang chạy, cái sau chờ
+
+#### Scenario: Tải file log cũ về máy
+- **WHEN** người dùng chọn ⋯ › Download ở `app.log.1`
+- **THEN** file được lưu vào `~/Downloads/app.log.1` và Transfer ghi "Saved"
+
+### Requirement: Device Files
+View Files SHALL có ô đường dẫn (ví dụ `/var/log/api/`; Device đã ghi trên tab và status bar), nút lên một thư mục, nút làm mới trên thanh công cụ, và danh sách tên, kích thước, giờ sửa. Gõ một thư mục SHALL chuyển tới đó; gõ một file SHALL tick nó; gõ một glob SHALL tick mọi file khớp và ghi rằng file khớp xuất hiện sau cũng được đọc. File nén SHALL ghi "archive" và chỉ mở được bằng "Open a copy". Thanh dưới, chỉ hiện khi đã tick, SHALL ghi những gì sẽ được đọc, cho chọn Log Space (Live Log Space mới đặt tên theo Device, hoặc một Live Log Space đang mở), và có Follow cùng "Open a copy" (Remote Copy vào Static Log Space). Theo loại kết nối:
+- ADB: SHALL bắt đầu ở `/sdcard/` và luôn có dòng `logcat` ở đầu danh sách.
+- Serial: SHALL thay danh sách bằng cổng của Device và vài dòng cuối nó in ra.
+- Telnet: ô đường dẫn SHALL là ô lệnh, danh sách là Log Command và các lệnh gần đây, kèm vài dòng cuối của lệnh đang chọn.
+
+#### Scenario: Theo dõi hai file
+- **WHEN** người dùng ở `/var/log/api/` của "prod-2", tick `app.log` và `worker.log`, chọn "New Live Log Space “prod-2”" rồi bấm Follow
+- **THEN** Live Log Space "prod-2" được tạo, theo dõi hai file đó, và Files báo đã theo dõi gì cùng nút Open Log Space
+
+#### Scenario: Gõ glob
+- **WHEN** người dùng gõ `/var/log/api/*.log`
+- **THEN** `app.log`, `worker.log`, `access.log` được tick, `app.log.1` và `app.log.2.gz` mờ đi, và thanh dưới ghi "3 files now, and new ones that match"
+
 ### Requirement: Chọn Connection Type trong tab Device
-Tab Device SHALL có mục "Connect with" với bốn lựa chọn SSH, ADB, Serial, Telnet, và SHALL chỉ hiện các mục của kiểu đang chọn. Device mới SHALL mặc định là SSH; Device import từ `~/.ssh/config` SHALL là SSH. Đổi kiểu SHALL NOT tự kết nối hay theo dõi gì (luật L28), và Live Log Space đang đọc Device đó SHALL giữ các dòng đã có.
+Tab Device SHALL có mục "Connect with" với bốn lựa chọn SSH, ADB, Serial, Telnet, và SHALL chỉ hiện các mục của kiểu đang chọn. Device mới SHALL mặc định là SSH; Device import từ `~/.ssh/config` SHALL là SSH. Đổi kiểu SHALL NOT tự theo dõi gì (luật L28), và Live Log Space đang đọc Device đó SHALL giữ các dòng đã có.
 
 #### Scenario: Đổi sang ADB
 - **WHEN** người dùng mở tab Device của "tv-box" và chọn ADB
@@ -20,7 +101,7 @@ Device ADB SHALL kết nối qua USB hoặc Wi-Fi. Với USB, tab Device SHALL l
 - **THEN** danh sách hiện nó là "Unauthorized — allow on the device" và Test báo cần cho phép trên máy
 
 #### Scenario: Chỉ một app
-- **WHEN** người dùng gõ package `com.example.shop` rồi bấm ▶ ở "pixel-7"
+- **WHEN** người dùng gõ package `com.example.shop` trong Settings của "pixel-7", rồi tick `logcat` trong Files và bấm Follow
 - **THEN** chỉ các dòng Logcat của process app đó được theo dõi
 
 ### Requirement: Device Serial
@@ -31,15 +112,15 @@ Device Serial SHALL có cổng (chọn từ các cổng đang thấy), baud rate
 - **THEN** dòng đó có thời gian 10:42:07 và nằm đúng chỗ trên timeline của Log Space
 
 #### Scenario: Cổng bận
-- **WHEN** một terminal khác đang mở `/dev/tty.usbserial-1410` và người dùng bấm ▶ ở "board-01"
-- **THEN** hệ thống báo cổng đang bị app khác dùng và chưa tạo Live Log Space
+- **WHEN** một terminal khác đang mở `/dev/tty.usbserial-1410` và người dùng bấm "board-01" trong dock
+- **THEN** Files báo cổng đang bị app khác dùng thay vì "Port open", và chưa có Live Log Space nào được tạo
 
 ### Requirement: Device Telnet
 Device Telnet SHALL có host, cổng (mặc định 23), user và password để trả lời lời nhắc đăng nhập, và Log Command (ví dụ `logread -f`). Tab SHALL luôn hiện lời cảnh báo Telnet gửi password và mọi dòng không mã hoá. Password SHALL được lưu như password của Device SSH.
 
 #### Scenario: Không có Log Command
-- **WHEN** "router-old" không có Log Command và người dùng bấm ▶
-- **THEN** hệ thống hỏi lệnh cần chạy trước khi theo dõi
+- **WHEN** "router-old" không có Log Command và người dùng mở Files của nó
+- **THEN** ô lệnh trống, Follow mờ đi cho tới khi người dùng gõ hoặc chọn một lệnh
 
 ### Requirement: Test theo Connection Type
 Nút Test trong tab Device SHALL thử đúng kiểu đang chọn và SHALL báo kết quả bằng một câu: SSH đăng nhập và liệt kê thư mục; ADB tìm thấy máy và Logcat trả lời; Serial mở cổng và đọc vài dòng; Telnet đăng nhập và chạy Log Command. Test SHALL NOT tạo Live Log Space.
@@ -47,3 +128,17 @@ Nút Test trong tab Device SHALL thử đúng kiểu đang chọn và SHALL báo
 #### Scenario: Test Serial
 - **WHEN** người dùng bấm Test ở "board-01"
 - **THEN** hệ thống báo "Opened /dev/tty.usbserial-1410 at 115200 and read 12 lines in 3 s." và không có Live Log Space mới
+
+### Requirement: Dock Devices khi chưa có Device
+Khi chưa có Device nào, dock Devices SHALL ghi "No Devices yet" kèm một câu nói Device là gì (SSH, ADB, Serial hoặc Telnet) và nút Add Device…. Nếu `~/.ssh/config` có host chưa lưu, gợi ý Import SHALL hiện ngay bên dưới; import xong thì danh sách Device thay cho dòng trống.
+
+#### Scenario: Import từ trang mở đầu
+- **WHEN** người dùng bấm "Import 5 hosts from ~/.ssh/config" trên trang mở đầu
+- **THEN** dock Devices mở với 5 Device vừa import, và trang mở đầu vẫn còn vì chưa có Log Space nào
+
+### Requirement: Device Variables
+Tab Device SHALL cho thêm, sửa và xoá Device Variable, mỗi biến có tên và giá trị, với mọi Connection Type. Tên SHALL là chữ, số và `_`, và SHALL NOT trùng `device` hay `user`. Device Variable SHALL được lưu cùng Device, nên có ở mọi Project; nó SHALL NOT là biến môi trường của shell trên Device.
+
+#### Scenario: Thêm biến
+- **WHEN** người dùng thêm `log_dir = /srv/api/logs` cho "prod-2"
+- **THEN** mọi Terminal Command chạy trong Live Log Space của prod-2 thay `{log_dir}` bằng `/srv/api/logs`

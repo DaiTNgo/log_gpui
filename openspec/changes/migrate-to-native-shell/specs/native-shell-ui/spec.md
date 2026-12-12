@@ -22,8 +22,8 @@ Mọi requirement trong `openspec/specs/` SHALL vẫn đúng sau khi chuyển sa
 - **WHEN** người dùng lọc theo Filter Value, tìm bằng Search và thêm Highlight Rule trong một Log Space
 - **THEN** các dòng hiện ra, màu tô và số đếm giống hệt bản GPUI với cùng file và cùng thao tác
 
-#### Scenario: Inspector và Focus Pane
-- **WHEN** người dùng chọn một dòng để xem trong Inspector, chọn văn bản, rồi mở Focus Pane cho dòng đó
+#### Scenario: Inspector và Bottom View
+- **WHEN** người dùng chọn một dòng để xem trong Inspector, chọn văn bản, rồi mở Bottom View cho dòng đó
 - **THEN** nội dung, vùng chọn và ngữ cảnh hiện ra như spec `inspector` và `context-sidebar` mô tả
 
 ### Requirement: Cuộn lưới log không chậm hơn bản GPUI
@@ -70,7 +70,7 @@ Crate lõi (`log_core`) SHALL NOT phụ thuộc `gpui-pre`, `gpui-component`, `g
 - **THEN** cây phụ thuộc không chứa crate GPUI hay crate nsh nào
 
 ### Requirement: Việc theo dòng log không chạy trên engine thread
-Đọc dòng, parse, Filter, Search, Highlight, tô màu, đếm và tính histogram SHALL chạy ở thread nền, không chặn engine thread của nsh. View SHALL NOT giữ bản sao mọi dòng của một file hay Log Space. View chỉ giữ các dòng đang hiện, số đếm và kết quả đã tính.
+Đọc dòng, parse, Filter, Search, Highlight, tô màu và đếm SHALL chạy ở thread nền, không chặn engine thread của nsh. View SHALL NOT giữ bản sao mọi dòng của một file hay Log Space. View chỉ giữ các dòng đang hiện, số đếm và kết quả đã tính.
 
 #### Scenario: Search trên file lớn
 - **WHEN** người dùng gõ một Search trong Log Space có file 3.000.000 dòng

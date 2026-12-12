@@ -14,7 +14,7 @@ Các cache trên đĩa đã có: `remote-cache/` và `archive-cache/`. Cả hai 
 ## Goals / Non-Goals
 
 **Goals:**
-- Mở lại một file đã index mà không đổi: view đầy đủ (Filter Values, số đếm, Time Histogram) trong vòng 200 ms cho 3 triệu dòng, không phụ thuộc có khoá hay không.
+- Mở lại một file đã index mà không đổi: view đầy đủ (Filter Values, số đếm) trong vòng 200 ms cho 3 triệu dòng, không phụ thuộc có khoá hay không.
 - File chỉ được ghi thêm: chỉ index phần mới.
 - Kết quả dựng từ cache giống hệt index lại, từng dòng.
 - Cache hỏng, cũ hay lệch không bao giờ làm sai view: trường hợp xấu nhất là index lại như hiện tại.
@@ -130,7 +130,7 @@ Cổng "đọc nóng dưới 200 ms" đạt. Đọc lạnh (sau khi xoá page ca
 ## Điều chỉnh khi làm
 
 - `FilterIndex` lưu nguyên `effective_ts`, không dựng lại từ `LineMeta::ts_us` (decision 1): dựng lại cần đúng logic Continuation Line của Indexing, lưu thẳng thì chắc giống và chỉ tốn 8 B/dòng.
-- Mã hoá tất định: HashMap ghi theo thứ tự khoá, `FieldMaxChars` đi qua `serde_json::Value`. Nhờ vậy test so được từng byte: cache mở ra, kể cả khi đọc tiếp phần ghi thêm, ra đúng các byte Indexing lại ghi (task 3.5). Search Matches, Time Histogram, Coverage và độ rộng cột dựng từ các phần đó, nên so byte là đủ.
+- Mã hoá tất định: HashMap ghi theo thứ tự khoá, `FieldMaxChars` đi qua `serde_json::Value`. Nhờ vậy test so được từng byte: cache mở ra, kể cả khi đọc tiếp phần ghi thêm, ra đúng các byte Indexing lại ghi (task 3.5). Search Matches, Coverage và độ rộng cột dựng từ các phần đó, nên so byte là đủ.
 - `Fingerprint` là định danh file (inode), độ dài, FNV của 4 KiB đầu và cuối; không có mtime. Đổi một byte giữa file mà giữ nguyên độ dài thì không bắt được, như live tail.
 - File được ghi thêm nhiều hơn phần cache giữ thì index lại từ đầu: Indexing chạy trên mọi lõi nhanh hơn đọc tiếp tuần tự.
 - Chưa làm việc "bỏ qua cache khi đọc cache chậm hơn index lại" (Risks): chưa có số đo trên ổ chậm.

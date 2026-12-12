@@ -7,7 +7,7 @@ Ràng buộc miền: L1 (Pause cả Log Space), L6 (tự nối lại), L7 (trạ
 ## Goals / Non-Goals
 
 **Goals:**
-- Output của một lệnh trên Server là một nguồn live ngang hàng với Remote File: cùng `LineSource`, Follow, Pause, Break, Generation, Live Window, Filter, Search, Focus Pane, timeline gộp.
+- Output của một lệnh trên Server là một nguồn live ngang hàng với Remote File: cùng `LineSource`, Follow, Pause, Break, Generation, Live Window, Filter, Search, Bottom View, timeline gộp.
 - Preset cho journalctl, Docker, Kubernetes sinh lệnh có timestamp để gộp timeline đúng.
 - Người dùng luôn biết chính xác lệnh nào chạy, trên Server nào, bằng user nào; không có đường nào dẫn tới nâng quyền.
 - Preset nối lại không mất, không lặp dòng (Resume By Time).
@@ -142,8 +142,8 @@ Hai luồng stdout/stderr lọc riêng, mỗi luồng một `boundary`.
 
 ### 13. Stream: đánh dấu dòng stderr
 Mỗi dòng của Remote Command có `stream: Stdout | Stderr` lưu trong `LogEntry` (một byte cờ; dòng file là `None`).
-- **Gutter:** số dòng của dòng stderr vẽ bằng màu `stderr` của theme (đỏ nhạt, khác màu Level Marker), tooltip "stderr", trong Parsed View, Raw View và Focus Pane. Chọn Gutter vì nó không đụng màu nền của Highlight Rule và màu chữ của Marker (rule 32), hiện ở cả ba nơi, và không đổi text đã lưu (rule 30).
-- **Stream Column:** cột của app như Source Column, hiện `stdout`/`stderr` (rỗng cho dòng file), ẩn mặc định, bật trong Quick Settings, không pin được.
+- **Gutter:** số dòng của dòng stderr vẽ bằng màu `stderr` của theme (đỏ nhạt, khác màu Level Marker), tooltip "stderr", trong Parsed View, Raw View và Bottom View. Chọn Gutter vì nó không đụng màu nền của Highlight Rule và màu chữ của Marker (rule 32), hiện ở cả ba nơi, và không đổi text đã lưu (rule 30).
+- **Stream Column:** cột của app như Source Column, hiện `stdout`/`stderr` (rỗng cho dòng file), ẩn mặc định, bật bằng công tắc Stream trong panel Columns, không pin được.
 - **Filter:** Stream là Filterable Column khi Log Space có ít nhất một Remote Command, dù Stream Column đang ẩn hay hiện, với Filter Value `stdout` và `stderr`, đếm như mọi cột. Dòng file không có Stream nên không khớp (rule 18), ở Hide Mode thì vẫn hiện.
 - **Highlight Rule:** điều kiện trên cột Stream dùng được như mọi cột, ví dụ "stream = stderr" tô đỏ nhạt.
 - **Search, copy:** bỏ qua Stream (Search khớp raw line, rule 7).

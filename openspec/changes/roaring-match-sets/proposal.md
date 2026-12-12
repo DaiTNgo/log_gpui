@@ -15,7 +15,7 @@ Spike của `line-offset-index` (2026-10-25) đã chốt "Tập kết quả củ
 - **Một kiểu tập dòng chung, `RowSet`, dựa trên Roaring bitmap (crate `roaring`).**
   - `RowSet` thay cho `Vec<usize>` ở mọi chỗ giữ tập dòng khớp: kết quả Search, `FilterPass::Rows`, tập dòng Filter cần quét, hit của Focus Find.
   - Kết quả của một khối Scan (`Matcher`, `Found::lines`) cũng là `RowSet`. Các khối được hợp lại, không nối vector.
-- **Thao tác theo vị trí vẫn nhanh.** Search và Focus Pane cần "Match thứ k" và "dòng này là Match thứ mấy". `RowSet` dùng `select` và `rank` của Roaring thay cho chỉ số mảng và `binary_search`.
+- **Thao tác theo vị trí vẫn nhanh.** Search và Bottom View cần "Match thứ k" và "dòng này là Match thứ mấy". `RowSet` dùng `select` và `rank` của Roaring thay cho chỉ số mảng và `binary_search`.
 - **Kết hợp tập bằng phép toán tập hợp.** Filter gộp phần đã có trong RAM với phần Scan tìm được bằng phép hợp, thay cho `merge_sorted`. Search trên dòng Filter đang hiện dùng phép giao.
 - **Dòng mới của file live** được thêm vào cuối tập như hiện tại. Roaring thêm số tăng dần với chi phí rẻ.
 - **Giới hạn memory mở rộng ra cả khi có Search và Filter.** `view-memory` thêm một requirement: khi có Search và Filter, memory của tập kết quả SHALL không vượt 2 byte mỗi dòng của view, dù khớp bao nhiêu dòng.
@@ -43,4 +43,4 @@ Spike của `line-offset-index` (2026-10-25) đã chốt "Tập kết quả củ
   - các chỗ đọc ở `log_gpui` và `log_nsh`
 - **Dependency:** `roaring` đã có trong `Cargo.lock` qua một crate khác; thêm nó làm dependency trực tiếp của `log_core`.
 - **Giới hạn:** Roaring 32 bit chứa tối đa 2³² dòng trong một view. Đã đủ cho mọi file hiện có. Nếu cần hơn thì đổi sang `RoaringTreemap`, giao diện của `RowSet` không đổi.
-- **Test:** test của Scan, Search, Filter và Focus Pane đang so với `Vec`; chúng đổi sang so `RowSet::iter()`, kết quả phải giống hệt.
+- **Test:** test của Scan, Search, Filter và Bottom View đang so với `Vec`; chúng đổi sang so `RowSet::iter()`, kết quả phải giống hệt.

@@ -1,7 +1,7 @@
 ## Context
 
 - **Hiện trạng**: app là một crate `log_gpui` (khoảng 97k dòng Rust). Khoảng 39k dòng trong 96 file gắn với GPUI: `src/app/` (65/67 file), `src/ui/` (19/21), `main.rs`, `theme.rs`, `keymap.rs`. Lõi gần như sạch GPUI; các chỗ rò (`SharedString`, `Keystroke`, `Pixels`, `IconName`, `Rope`, `Hsla`/`Theme`) đã được tách ở giai đoạn 1.
-- **Các phần vẽ tay** (khó chuyển nhất): lưới log `src/ui/canvas.rs` (1787 dòng: cột co giãn, tô màu từng đoạn, chọn vùng, chiều rộng theo dòng dài nhất), Time Histogram, phrase chips, Floating Panel, Focus Pane.
+- **Các phần vẽ tay** (khó chuyển nhất): lưới log `src/ui/canvas.rs` (1787 dòng: cột co giãn, tô màu từng đoạn, chọn vùng, chiều rộng theo dòng dài nhất), Time Histogram, phrase chips, Floating Panel, Bottom View.
 - **Test**: 152 file, khoảng 76 file dùng `VisualTestContext`/`TestAppContext`.
 - **Native Shell 0.8.1, template `rust`** (nsh.dev: "A whole app can be Rust too: the same elements and signals, compiled to native code"): `#[component]`, `view()`, `text()`, `signal`, `virtual_list`, custom draw. Dựng view gốc của từng nền tảng; text input, selection, IME và accessibility là của hệ điều hành. Signal chỉ dùng được ở engine thread. Crate `nsh-*` đều 0.8.1.
 - **Kết quả spike** (`spike-results/`):
@@ -45,7 +45,7 @@ Spike (`spikes/nsh_grid_rust`, template `rust`) nằm ngoài workspace chính v�
 Không đạt thì dừng change và ghi vào một ADR.
 
 ### D2. Ranh giới view và view-model
-Quy tắc: **view (`log_nsh`) chỉ dựng và sắp xếp. View-model và mọi việc theo dòng nằm trong `log_core`.** Việc nặng (đọc dòng, parse, Filter, Search, Highlight, đếm, histogram) chạy ở thread nền; engine thread chỉ nhận kết quả đã tính. View không giữ bản sao mọi dòng, chỉ các dòng đang hiện.
+Quy tắc: **view (`log_nsh`) chỉ dựng và sắp xếp. View-model và mọi việc theo dòng nằm trong `log_core`.** Việc nặng (đọc dòng, parse, Filter, Search, Highlight, đếm) chạy ở thread nền; engine thread chỉ nhận kết quả đã tính. View không giữ bản sao mọi dòng, chỉ các dòng đang hiện.
 
 *Lý do*: engine thread phải giữ khung hình; test hiện có chuyển được sang view-model bằng `cargo test`.
 
@@ -62,12 +62,12 @@ Trạng thái và lệnh của màn hình chuyển từ `Entity<T>`/`Context<T>`
 ### D5. Chuyển dần bằng hai binary song song
 Không nhúng vào GPUI: `gpui-pre` 0.3.11 (qua gpui-kit 0.9.0) không khớp `gpui-fast` của nsh. `log_nsh` là binary thứ hai, chạy song song với `log_gpui` trên cùng thư mục dữ liệu, hoàn thiện theo thứ tự màn hình trong tasks và thay `log_gpui` khi đủ tính năng. Định dạng session và settings không đổi.
 
-### D6. Lưới log và histogram
-Lưới log là `virtual_list` Rust, tô màu và đo chiều rộng bằng logic hiện có trong lõi. Histogram dùng custom draw (cần `claim_touches(TouchClaim::on_start())` để nhận kéo chọn). Hai phần này cần kiểm trong cửa sổ thật (task 1.8–1.10).
+### D6. Lưới log
+Lưới log là `virtual_list` Rust, tô màu và đo chiều rộng bằng logic hiện có trong lõi. Phần này cần kiểm trong cửa sổ thật (task 1.8–1.10). Time Histogram đã bỏ khỏi thiết kế (2026-12-08) nên bản nsh không dựng nó; phép đo histogram custom draw trong spike chỉ còn là kết quả đã ghi.
 
 ### D7. Test và kiểm kiểu
 - **Logic**: test view-model Rust (`cargo test`) thay cho test `VisualTestContext`; mỗi test cũ ánh xạ sang một test mới (task 3.1).
-- **Luồng giao diện**: `nsh-testing` cho mở file, Filter, Search, Raw View, Focus Pane, dialog Server, với fixture trong `tests/fixtures`. Harness headless không định tuyến `on_key_down` thô trên idiom macOS (chỉ trên Linux), nên phím phải được kiểm thêm trong cửa sổ thật.
+- **Luồng giao diện**: `nsh-testing` cho mở file, Filter, Search, Raw View, Bottom View, dialog Server, với fixture trong `tests/fixtures`. Harness headless không định tuyến `on_key_down` thô trên idiom macOS (chỉ trên Linux), nên phím phải được kiểm thêm trong cửa sổ thật.
 - **Kiểm kiểu**: `nsh check` sạch trên CI.
 - **Hiệu năng**: bản nsh của `perf_probe` và `memory_budget_probe`, đo cùng cách với GPUI.
 

@@ -179,7 +179,7 @@ Hệ thống SHALL so khớp chuỗi trong Filter không phân biệt hoa thư�
 - **THEN** dòng đó khớp
 
 ### Requirement: Không còn các điểm vào cũ
-Hệ thống SHALL NOT có panel "View", danh sách module cố định, "Saved View" hay panel Marker. Lọc theo giá trị SHALL làm được từ context sidebar và từ Selection Menu, theo quy tắc của `selection-menu`. Ghim cột trên Column Header, đổi độ rộng cột và Auto-fit SHALL vẫn hoạt động. Density và công tắc Source Column SHALL nằm trong Quick Settings trên toolbar, và Quick Settings SHALL chỉ chứa các công tắc hiển thị.
+Hệ thống SHALL NOT có panel "View", danh sách module cố định, "Saved View" hay panel Marker. Lọc theo giá trị SHALL làm được từ context sidebar và từ Selection Menu, theo quy tắc của `selection-menu`. Ghim cột trên Column Header, đổi độ rộng cột và Auto-fit SHALL vẫn hoạt động. Cạnh thanh Search SHALL NOT có Quick Settings hay Time Histogram. Density SHALL nằm ở Settings › Log view và Command Palette; hiện/ẩn Source Column SHALL nằm ở panel Columns.
 
 #### Scenario: Các mục của context sidebar
 - **WHEN** người dùng mở context sidebar trên Parsed View
@@ -189,9 +189,9 @@ Hệ thống SHALL NOT có panel "View", danh sách module cố định, "Saved 
 - **WHEN** người dùng bấm Pin Toggle trên Column Header `LEVEL`
 - **THEN** cột `LEVEL` được ghim như trước
 
-#### Scenario: Density trong Quick Settings
-- **WHEN** người dùng mở Quick Settings trên toolbar
-- **THEN** có lựa chọn density và công tắc "Show source file"
+#### Scenario: Density ở Settings
+- **WHEN** người dùng mở Settings › Log view
+- **THEN** có lựa chọn Density, và thanh Search không có nút Quick Settings
 
 ### Requirement: Filter và Marker theo view
 Hệ thống SHALL giữ một Filter chung cho mỗi Log Space và một Filter riêng cho mỗi File View, tự động lưu và khôi phục khi mở lại hoặc khởi động lại ứng dụng. Marker SHALL gắn với một dòng của một file, và SHALL hiện ở mọi view có dòng đó. Hệ thống SHALL NOT lưu Search Expression, và SHALL NOT có preset Filter theo Project.
@@ -220,11 +220,11 @@ Hệ thống SHALL tính các cột lọc được, Filter Value, số dòng và
 - **THEN** Filter cột `module` của Log Space liệt kê cả `API` và `JOB`
 
 ### Requirement: Tạm tắt Filter
-Filter chỉ nằm ở section Filter của context sidebar; ngoài sidebar SHALL NOT có thanh hay chip nào hiện Filter. Header của section Filter SHALL có nút tạm tắt khi Filter khác rỗng. Khi Filter đang tạm tắt, Focus Pane SHALL liệt kê mọi dòng như khi Filter rỗng (bảng ở trên vẫn luôn hiện toàn bộ log), nhưng các điều kiện SHALL vẫn còn và hiện gạch ngang. Bấm lại, hoặc sửa bất kỳ điều kiện nào, SHALL bật lại Filter. Trạng thái tạm tắt SHALL NOT được lưu.
+Filter chỉ nằm ở section Filter của context sidebar; ngoài sidebar SHALL NOT có thanh hay chip nào hiện Filter. Header của section Filter SHALL có nút tạm tắt khi Filter khác rỗng. Khi Filter đang tạm tắt, Bottom View SHALL liệt kê mọi dòng như khi Filter rỗng (bảng ở trên vẫn luôn hiện toàn bộ log), nhưng các điều kiện SHALL vẫn còn và hiện gạch ngang. Bấm lại, hoặc sửa bất kỳ điều kiện nào, SHALL bật lại Filter. Trạng thái tạm tắt SHALL NOT được lưu.
 
 #### Scenario: Tạm tắt rồi bật lại
 - **WHEN** Filter đang ẩn dòng `DEBUG`, người dùng bấm tạm tắt rồi bấm lại
-- **THEN** lúc tạm tắt Focus Pane có dòng `DEBUG`, sau khi bấm lại thì `DEBUG` lại bị ẩn khỏi Focus Pane
+- **THEN** lúc tạm tắt Bottom View có dòng `DEBUG`, sau khi bấm lại thì `DEBUG` lại bị ẩn khỏi Bottom View
 
 #### Scenario: Không lưu khi tạm tắt
 - **WHEN** người dùng tạm tắt Filter rồi đóng và mở lại view
@@ -236,19 +236,3 @@ Mỗi cột có điều kiện SHALL hiện là một dòng tóm tắt (tên c�
 #### Scenario: Tìm rồi thêm
 - **WHEN** người dùng mở thẻ `module`, gõ `pay` và nhấn Enter
 - **THEN** danh sách chỉ còn các giá trị chứa `pay`, và `pay` được thêm làm Custom Value
-
-### Requirement: Time Range từ Time Histogram
-Time Range SHALL đặt, đổi và xoá được từ Time Histogram (xem `time-histogram`), và kết quả SHALL giống hệt nhập Từ và Đến. Hai ô Từ và Đến SHALL hiện giá trị do Time Histogram đặt: chỉ giờ (`HH:MM:SS`, thêm phần lẻ giây khi cột nhỏ hơn 1 giây) khi khoảng nằm trong một ngày, và ngày giờ đầy đủ khi khoảng trải qua nhiều ngày. Sửa hai ô SHALL cập nhật dải tô nền trên Time Histogram.
-
-#### Scenario: Kéo chọn điền hai ô
-- **WHEN** người dùng kéo chọn `10:30:00`–`10:35:00` của cùng một ngày trên Time Histogram
-- **THEN** ô Từ hiện `10:30:00` và ô Đến hiện `10:35:00`
-
-#### Scenario: Khoảng qua nhiều ngày
-- **WHEN** người dùng kéo chọn từ `2026-10-28 23:50:00` tới `2026-10-29 00:10:00`
-- **THEN** hai ô hiện ngày giờ đầy đủ
-
-#### Scenario: Gõ vào ô thì dải đổi theo
-- **WHEN** Time Range là `10:30:00`–`10:35:00` và người dùng sửa ô Đến thành `10:40:00`
-- **THEN** dải tô nền trên Time Histogram trải tới `10:40:00`
-

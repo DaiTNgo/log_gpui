@@ -1,4 +1,4 @@
-> **Đã bị thay thế một phần (ADR-0015).** Extraction Rule, "Make column…" và Column Label đã bị gỡ; Log Format là cách duy nhất để định nghĩa cột, và mục Columns chỉ bật/tắt cột của Focus Pane. Các task về Extraction Rule và Column Label đã làm xong rồi bị gỡ. Các phần nhắc đến chúng dưới đây chỉ còn là lịch sử, không còn đúng với app. Xem `docs/adr/0015-log-format-is-the-only-way-to-define-columns.md` và `CONTEXT.md`.
+> **Đã bị thay thế một phần (ADR-0015).** Extraction Rule, "Make column…" và Column Label đã bị gỡ; Log Format là cách duy nhất để định nghĩa cột, và mục Columns chỉ bật/tắt cột của Bottom View. Các task về Extraction Rule và Column Label đã làm xong rồi bị gỡ. Các phần nhắc đến chúng dưới đây chỉ còn là lịch sử, không còn đúng với app. Xem `docs/adr/0015-log-format-is-the-only-way-to-define-columns.md` và `CONTEXT.md`.
 
 ## 0. Giai đoạn 0 — Nền Field Column
 
@@ -27,11 +27,11 @@
 - [x] 1.6 Dialog New Column: Name, lựa chọn cách khớp, Edit regex, Add column; Esc đóng dialog
 - [x] 1.7 Preview bằng dòng thật: tối đa 3 dòng khớp có đoạn được lấy tô sáng (dòng gốc đứng đầu), tối đa 1 dòng "not matched" chọn từ dòng cùng kiểu với dòng gốc, cắt quanh đoạn tô sáng kèm `…`, bấm dòng thì view nhảy tới mà dialog vẫn mở; kèm số dòng, % và 5 giá trị thường gặp
 - [x] 1.8 Luật lỗi dùng chung cho ô regex và ô template (dùng lại ở 2.5): biên dịch mỗi lần gõ; chưa hợp lệ thì giữ Preview hợp lệ gần nhất ở dạng mờ kèm nhãn "Showing last valid pattern" và tắt nút lưu; lỗi (viền, icon, câu nói cách sửa) chỉ hiện sau 500 ms ngừng gõ hoặc khi rời ô, và ẩn khi gõ tiếp. Name dùng cùng thời điểm báo lỗi
-- [x] 1.9 "Make column…" trong `src/ui/cell_menu.rs` và trong menu dòng của Focus Pane; chỉ có khi vùng chọn nằm trong một dòng và không phải `_`
+- [x] 1.9 "Make column…" trong `src/ui/cell_menu.rs` và trong menu dòng của Bottom View; chỉ có khi vùng chọn nằm trong một dòng và không phải `_`
 - [x] 1.10 Nhóm *Rules* của mục Columns: mô tả cách khớp, số dòng, công tắc, menu `⋯` Edit, Rename, Delete; thứ tự trong nhóm là thứ tự ưu tiên; lưu theo Project
 - [x] 1.11 Filter: Field Column là nguồn cột; điều kiện trên cột không còn được đọc được giữ kèm chú thích "column no longer read"
-- [x] 1.12 Empty state của Focus Pane khi Filter dùng cột không còn được đọc: tên cột, lý do, nút "Remove condition" và "Turn column back on"
-- [x] 1.13 Test GPUI: bôi đen `alice` trong `user=alice` → Make column… → Preview có dòng tô sáng và dòng "not matched" → cột `user` hiện, lọc được, tô màu được; gõ dở regex thì Preview giữ bản cũ và chưa báo lỗi; tắt rule khi đang lọc thì Focus Pane hiện empty state và "Turn column back on" bật lại được; mở lại Project thì rule vẫn còn
+- [x] 1.12 Empty state của Bottom View khi Filter dùng cột không còn được đọc: tên cột, lý do, nút "Remove condition" và "Turn column back on"
+- [x] 1.13 Test GPUI: bôi đen `alice` trong `user=alice` → Make column… → Preview có dòng tô sáng và dòng "not matched" → cột `user` hiện, lọc được, tô màu được; gõ dở regex thì Preview giữ bản cũ và chưa báo lỗi; tắt rule khi đang lọc thì Bottom View hiện empty state và "Turn column back on" bật lại được; mở lại Project thì rule vẫn còn
 
 ## 2. Giai đoạn 2 — Log Format
 

@@ -1,7 +1,8 @@
 # context-sidebar Specification
 
 ## Purpose
-Cột bên phải của một view gồm ba Side Panel riêng: Filter, Highlights, Columns. Mỗi panel là một tab bấm để mở, giống các pane trong app code (Terminal, Files, Preview…), và Split cho xem hai panel cùng lúc. Độ rộng cột kéo được. Inspector và Terminal có thể dock dưới các panel (xem inspector).
+Dock phải của một tab log, chạy hết chiều cao cửa sổ như dock trái (kiểu Zed), chứa ba Side Panel: Filter, Columns, Highlights. Một hàng nút ở chân dock chọn panel đang hiện; mỗi lúc chỉ một panel.
+
 ## Requirements
 ### Requirement: Đổi độ rộng sidebar
 Cạnh trái context sidebar SHALL kéo được để đổi độ rộng, trong khoảng 280–560px, mặc định 320px. Độ rộng SHALL được nhớ.
@@ -10,29 +11,40 @@ Cạnh trái context sidebar SHALL kéo được để đổi độ rộng, tron
 - **WHEN** người dùng kéo cạnh trái sang trái 120px
 - **THEN** sidebar rộng 440px và hai ô Time Range hiện đủ giá trị
 
-### Requirement: Mỗi Side Panel là một tab
-Cột bên phải SHALL có một dải tab ở trên, mỗi tab là một Side Panel đang mở (Filter, Highlights, Columns), và SHALL chỉ hiện nội dung của tab đang chọn, chiếm hết chiều cao. Tab SHALL ghi tên panel và một số đếm khi có: Filter là số điều kiện đang bật (màu mờ khi Filter đang pause), Highlights là số rule đang bật. Tab đang chọn SHALL có nút × để đóng panel; tab khác hiện × khi rê chuột. Đóng tab cuối cùng SHALL ẩn cả cột. Nút "+" ở cuối dải tab SHALL mở menu liệt kê Filter, Highlights, Columns (mở lại panel đã đóng, hoặc chuyển tới panel đang mở) cùng Inspector và Terminal (dock chúng dưới các panel).
+### Requirement: Dock phải chạy hết chiều cao
+Dock phải SHALL bắt đầu ngay dưới thanh tiêu đề và kết thúc ở đáy cửa sổ, giống dock trái; thanh tab, view, Bottom View và status bar SHALL nằm giữa hai dock. Dock phải SHALL chỉ có ở tab log; tab Device, Settings và Log Format SHALL không có nó.
 
-Dưới dải tab, mỗi panel SHALL có một dòng tóm tắt và nút của panel: Filter ghi số điều kiện hoặc "No conditions — every line shows" và có Pause/Resume khi Filter khác rỗng; Highlights ghi số rule đang bật và có "New rule"; Columns ghi số cột đang hiện. Panel SHALL NOT gập lại được bên trong; muốn ẩn thì đóng tab hoặc chuyển tab.
+#### Scenario: Bottom View mở
+- **WHEN** Bottom View đang mở và dock phải đang hiện
+- **THEN** dock phải vẫn chạy xuống tới đáy cửa sổ, cạnh Bottom View, thay vì dừng ở cạnh trên của Bottom View
+
+### Requirement: Hàng nút ở chân dock
+Chân dock phải SHALL là một hàng cao bằng status bar và thẳng hàng với nó, có đúng bốn nút: Filter, Columns, Highlights (⌘⌥1, ⌘⌥2, ⌘⌥3) ở bên trái và nút ẩn dock (⌘⌥B) ở bên phải. Dock SHALL hiện đúng một panel mỗi lúc; không có Split, không đóng, không đổi thứ tự hay kéo panel đi chỗ khác. Nút của panel đang hiện SHALL sáng. Nút Filter SHALL có chấm khi Filter có điều kiện đang bật, chấm mờ khi Filter đang pause. Tooltip của mỗi nút SHALL ghi tên, phím tắt và (với Filter) số điều kiện.
 
 #### Scenario: Chuyển panel
-- **WHEN** Filter đang mở và người dùng bấm tab Highlights
-- **THEN** cột bên phải chỉ hiện các Highlight Rule, tab Filter vẫn ghi số điều kiện đang bật
+- **WHEN** Filter đang hiện và người dùng bấm nút Columns
+- **THEN** dock hiện Columns, nút Filter vẫn có chấm vì Filter có điều kiện
 
-#### Scenario: Mở lại panel đã đóng
-- **WHEN** người dùng đã đóng tab Columns rồi chọn "+" › Columns
-- **THEN** tab Columns quay lại cuối dải tab và được chọn
+### Requirement: Bấm và ẩn không làm mất gì
+Bấm nút của panel đang hiện SHALL không làm gì, để một cú bấm thừa không đóng dock. Chỉ nút ẩn dock ở chân dock, nút hiện dock ở góc phải status bar và ⌘⌥B SHALL ẩn hoặc hiện dock. Nút hiện dock SHALL chỉ có mặt khi dock đang ẩn, để ở góc dưới bên phải lúc nào cũng chỉ có một nút dock phải. Ẩn dock SHALL ẩn cả Inspector hay Terminal đang dock dưới các panel; ⌘I và nút Terminal SHALL hiện chúng lại ở chỗ cũ, mở dock nếu cần. Hiện lại dock SHALL mở panel lần trước. ⌘⌥1, ⌘⌥2, ⌘⌥3 SHALL mở đúng panel đó, kể cả khi dock đang ẩn. Ẩn dock hay chuyển panel SHALL NOT đổi Filter, Columns hay Highlights, SHALL NOT pause Filter, SHALL NOT đổi dòng đang chọn, Search hay vị trí cuộn của view, và SHALL giữ chữ đang gõ dở trong ô tìm giá trị của Filter. Panel nào đang hiện và độ rộng dock SHALL được nhớ theo ứng dụng.
 
-### Requirement: Split hai panel
-Nút Split trên dải tab SHALL chia cột thành hai vùng trên dưới, mỗi vùng một panel, vùng dưới có dải tab riêng và nút × để bỏ chia. Bấm Split SHALL đưa panel mở kế tiếp xuống vùng dưới; chọn ở vùng trên panel đang nằm dưới SHALL đưa nó lên và bỏ chia. Split SHALL không bấm được khi chỉ có một panel mở.
+#### Scenario: Bấm lại nút đang sáng
+- **WHEN** Filter đang hiện và người dùng bấm nút Filter lần nữa
+- **THEN** không có gì thay đổi, dock vẫn mở
 
-#### Scenario: Filter và Highlights cùng lúc
-- **WHEN** Filter đang chọn, Highlights đang mở, và người dùng bấm Split
-- **THEN** Filter ở vùng trên, Highlights ở vùng dưới, mỗi vùng cuộn riêng
+#### Scenario: Ẩn dock khi đang lọc
+- **WHEN** Filter có 3 điều kiện và người dùng ẩn dock
+- **THEN** Bottom View vẫn lọc theo 3 điều kiện đó và status bar hiện "Filter · 3"
 
-### Requirement: Nút panel ở status bar
-Bên phải status bar SHALL có một nhóm ba nút Filter, Highlights, Columns (⌘⌥1, ⌘⌥2, ⌘⌥3), mỗi nút sáng khi panel đó đang hiện. Bấm nút của panel đang ẩn SHALL mở cột (nếu đang ẩn) và chọn panel đó; bấm nút của panel đang hiện SHALL ẩn nó, và ẩn cả cột khi không còn panel nào hiện.
+#### Scenario: Chỉ một nút dock phải
+- **WHEN** dock phải đang mở
+- **THEN** status bar không có nút dock phải; chỉ chân dock có nút ẩn dock
+- **WHEN** người dùng bấm nút ẩn dock
+- **THEN** dock ẩn và nút hiện dock xuất hiện ở góc phải status bar, đúng chỗ nút ẩn vừa nằm
 
-#### Scenario: Ẩn cột từ status bar
-- **WHEN** chỉ Highlights đang hiện và người dùng bấm nút Highlights ở status bar
-- **THEN** cột bên phải ẩn đi; bấm lại thì Highlights hiện lại
+### Requirement: Filter luôn thấy được
+Khi Filter có điều kiện đang bật mà panel Filter không hiện (dock ẩn hoặc dock đang ở panel khác), status bar SHALL hiện "Filter · <số điều kiện>", hoặc "Filter paused" màu mờ khi đang pause, với tooltip ghi các điều kiện. Bấm vào đó SHALL mở dock ở panel Filter. Ngoài các thao tác trên, không gì SHALL tự mở dock hay tự chuyển panel.
+
+#### Scenario: Mở Filter từ status bar
+- **WHEN** dock đang ẩn, Filter có 3 điều kiện và người dùng bấm "Filter · 3" ở status bar
+- **THEN** dock mở ở panel Filter và "Filter · 3" rời khỏi status bar

@@ -4,7 +4,7 @@ Log cần đọc thường nằm trên server và đang được ghi liên tục
 
 ## What Changes
 
-- Thêm loại Log Space thứ ba: **Remote Log Space**, chỉ chứa **Remote File** (Server + đường dẫn), read-only, có thể lấy file từ nhiều Server và gộp theo timestamp.
+- Thêm loại Log Space thứ ba: **Remote Log Space**, chỉ chứa **Remote File** (Server + đường dẫn), read-only, lấy file từ đúng một Device và gộp theo timestamp. Muốn theo dõi Device khác thì tạo Log Space khác.
 - Thêm **Server** lưu chung cho mọi Project: địa chỉ, port, user, đăng nhập bằng private key (kèm passphrase) hoặc mật khẩu lưu trong macOS Keychain, tuỳ chọn **Jump Server** lồng nhau tối đa 4 tầng. Kiểm tra host key: xác nhận fingerprint lần đầu, chặn khi key đổi. Không xoá được Server đang được dùng.
 - Kết nối bằng SSH client nhúng trong app, không dùng lệnh `ssh` hay `~/.ssh/config` của máy (ADR 0009).
 - Chọn file trên server bằng duyệt thư mục SFTP, ô gõ đường dẫn, hoặc glob (khớp một lần lúc thêm). Đường dẫn chưa tồn tại vẫn thêm được và chờ file xuất hiện.

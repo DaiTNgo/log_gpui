@@ -16,7 +16,7 @@ Hệ thống SHALL phát hiện các cột của file log và các giá trị ri
 - **THEN** picker chưa có `SEARCH` và cho biết file chưa đọc hết; khi Indexing xong, `SEARCH` xuất hiện với số đếm đúng
 
 ### Requirement: Add value
-Hệ thống SHALL cho phép người dùng nhập thêm một Custom Value bên dưới danh sách checkbox của cột. Custom Value SHALL khớp các dòng có giá trị ở cột đó chứa chuỗi đã nhập, không phân biệt hoa thường theo Unicode và không phải regex. Khi việc so khớp cần đọc text của các dòng, hệ thống SHALL chạy nó như một Scan ở nền, và Focus Pane SHALL nhận dòng khớp dần cùng tiến độ.
+Hệ thống SHALL cho phép người dùng nhập thêm một Custom Value bên dưới danh sách checkbox của cột. Custom Value SHALL khớp các dòng có giá trị ở cột đó chứa chuỗi đã nhập, không phân biệt hoa thường theo Unicode và không phải regex. Khi việc so khớp cần đọc text của các dòng, hệ thống SHALL chạy nó như một Scan ở nền, và Bottom View SHALL nhận dòng khớp dần cùng tiến độ.
 
 #### Scenario: Khớp chứa chuỗi
 - **WHEN** người dùng thêm Custom Value `pay` ở cột `module`
@@ -28,4 +28,4 @@ Hệ thống SHALL cho phép người dùng nhập thêm một Custom Value bên
 
 #### Scenario: Custom Value trên cột message của file lớn
 - **WHEN** người dùng thêm Custom Value `timeout` ở cột `message` trên file 3.000.000 dòng
-- **THEN** Focus Pane hiện dần các dòng khớp cùng tiến độ, và UI không bị chặn
+- **THEN** Bottom View hiện dần các dòng khớp cùng tiến độ, và UI không bị chặn

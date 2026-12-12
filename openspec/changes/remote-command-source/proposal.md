@@ -10,9 +10,9 @@ Nhiều log trên server không nằm trong file mà chỉ đọc được qua l
 - Mỗi lần chạy lệnh là một **Run**. Run chạy mới bắt đầu một Generation: số dòng là thứ tự dòng trong output, bắt đầu từ 1. Không có nạp ngược; Live Window áp dụng cho từng Remote Command như Remote File.
 - Lệnh kết thúc: hiện "Exited (code N)" và nút Restart. Tuỳ chọn **Restart on exit** (mặc định tắt) tự chạy lại với backoff. Restart và nối lại sau mất kết nối đều chạy lại lệnh và vẽ Break.
 - **Resume by time**: Remote Command sinh từ Command Preset và chưa bị sửa tay, khi chạy lại tự động (sau mất kết nối hoặc Restart on exit), được chạy với `--since`/`--since-time` lấy từ timestamp của dòng cuối đã nhận (theo đồng hồ và offset của chính Server, có sẵn trong output), và các dòng trùng ở ranh giới bị bỏ. Sau mất kết nối, Run tiếp tục cùng Generation và số dòng, nên không mất, không lặp dòng. Lệnh gõ tay vẫn chạy lại nguyên văn với Break "lines may be missing or repeated".
-- **Stream**: mỗi dòng của Remote Command biết nó đến từ stdout hay stderr. Dòng stderr có số dòng ở Gutter màu stderr; **Stream Column** (ẩn mặc định, bật trong Quick Settings) hiện `stdout`/`stderr`, lọc được bằng Filter và dùng được trong Highlight Rule.
+- **Stream**: mỗi dòng của Remote Command biết nó đến từ stdout hay stderr. Dòng stderr có số dòng ở Gutter màu stderr; **Stream Column** (ẩn mặc định, bật trong panel Columns) hiện `stdout`/`stderr`, lọc được bằng Filter và dùng được trong Highlight Rule.
 - Pause với Remote Command: lệnh vẫn chạy, dòng được giữ ở nền (tối đa Live Window) và nạp bù khi tiếp tục.
-- Thêm **Connection Details**: popover mở từ trạng thái kết nối trên status bar, liệt kê từng Server của Log Space (trạng thái, độ trễ, số lần nối lại, lỗi cuối và thời điểm, keepalive, chuỗi Jump Server) và từng Remote File/Remote Command (trạng thái, số lần nối lại/chạy lại, lỗi cuối, mã thoát, thời điểm nhận dòng cuối), kèm nút Reconnect/Restart. Nhãn trạng thái trên status bar kèm độ trễ, ví dụ "Live · 42 ms".
+- Thêm **Connection Details**: popover mở từ trạng thái kết nối trên status bar, hiện Device của Log Space (trạng thái, độ trễ, số lần nối lại, lỗi cuối và thời điểm, keepalive, chuỗi Jump Server) và từng Remote File/Remote Command (trạng thái, số lần nối lại/chạy lại, lỗi cuối, mã thoát, thời điểm nhận dòng cuối), kèm nút Reconnect/Restart. Nhãn trạng thái trên status bar kèm độ trễ, ví dụ "Live · 42 ms".
 - Keepalive SSH chỉnh được cho từng Server (khoảng gửi, số lần mất trước khi coi là đứt); độ trễ đo bằng chính keepalive.
 - Download all bỏ qua Remote Command (không có file để tải) và nói rõ điều đó.
 
@@ -26,15 +26,15 @@ Phần này mô tả thay đổi cho CONTEXT.md; chưa sửa CONTEXT.md vì các
 - **Run** (nhóm Live): One execution of a Remote Command, from start to exit, restart or lost connection. A fresh Run starts a new Generation whose lines are numbered from 1 in the order they were output; a Run resumed by time after a lost connection continues the Generation and numbering of the Run before it. _Avoid_: Session, process, instance.
 - **Resume By Time** (nhóm Live): Running an unedited Command Preset again from the timestamp of the last line already received, written in the Server's own clock and offset, and dropping the lines at that boundary that were already received. _Avoid_: Catch-up, replay, since mode.
 - **Stream** (nhóm Lines): Whether a line of a Remote Command came from the command's standard output or its standard error. Lines of files have no Stream. _Avoid_: Channel, fd, output type.
-- **Stream Column**: The column in a Log Space's Parsed View that shows each Remote Command line's Stream (`stdout` or `stderr`). Hidden by default and shown from Quick Settings; filterable, like the Source Column. _Avoid_: stderr column, fd column.
-- **Connection Details** (nhóm Live): The popover opened from the connection state in the status bar that lists, for the open Remote Log Space, each Server's connection health and each Remote File's and Remote Command's state. _Avoid_: Connection panel, network inspector, diagnostics.
+- **Stream Column**: The column in a Log Space's Parsed View that shows each Remote Command line's Stream (`stdout` or `stderr`). Hidden by default and shown from the Columns panel; filterable, like the Source Column. _Avoid_: stderr column, fd column.
+- **Connection Details** (nhóm Live): The popover opened from the connection state in the status bar that lists, for the open Remote Log Space, its Device's connection health and each Remote File's and Remote Command's state. _Avoid_: Connection panel, network inspector, diagnostics.
 
 **Thuật ngữ sửa:**
-- **Remote Log Space**: "…whose files live on servers…" → "whose members are Remote Files and Remote Commands on servers reached over SSH. Its members are read-only, can come from several servers, and keep receiving new lines while the Log Space is open."
+- **Remote Log Space**: "…whose files live on servers…" → "whose members are Remote Files and Remote Commands on servers reached over SSH. Its members are read-only, all on one Device, and keep receiving new lines while the Log Space is open."
 - **Source File**: "The file inside a Log Space that a row came from" → "The file, or Remote Command, inside a Log Space that a row came from." (Source Column, File Section, File View dùng chung, hiện tên `<server>$ <command>`.)
 - **Generation**: thêm câu "For a Remote Command, a fresh Run starts a Generation; a Run resumed by time after a lost connection continues it."
 - **Gutter**: thêm "The line number of a stderr line is drawn in the stderr color."
-- **Quick Settings**: "such as showing the Source Column and density" → "such as showing the Source Column, the Stream Column and density".
+- **Columns** (Side Panel): đã ghi "Source and Stream included", không đổi. Quick Settings không còn (bỏ ngày 2026-12-08).
 - **Live Window**: "The newest lines a Remote Log Space holds" giữ nguyên; áp dụng cho từng Remote File và từng Remote Command.
 
 **Luật sửa:**
@@ -45,7 +45,7 @@ Phần này mô tả thay đổi cho CONTEXT.md; chưa sửa CONTEXT.md vì các
 - **L10 Live Is A Window, Not An Archive**: thêm "A Remote Command has nothing to download; to keep its lines, the user runs a command that writes a file and adds that file."
 - **L13 Window Per Remote File**: "applied to each Remote File separately" → "applied to each Remote File and each Remote Command separately".
 - **L14 Download For Full Reading**: thêm "Download all skips Remote Commands."
-- **Rule 17 Quick Settings Only**: "Quick Settings holds only display switches (Source Column, density)" → "(Source Column, Stream Column, density)".
+- **Rule 17 No View Panel, No Quick Settings**: "Showing and hiding the Bottom View's columns, Source included" → "Source and Stream included".
 - **Rule 19 Continuation Lines Inherit**: thêm "Stream and Source File are a line's own and are never inherited."
 - **Rule 24 Space Kinds Never Mix**: "a Remote Log Space only gains Remote Files" → "a Remote Log Space only gains Remote Files and Remote Commands".
 
@@ -73,7 +73,7 @@ Các capability dưới đây chưa có trong `openspec/specs/` vì change `add-
 ## Impact
 
 - Code: `src/live/` (nguồn mới `RemoteCommandSource` dùng `LineSource`/`SourceEvent`, thêm trạng thái `Exited`, Break `Restarted`/`Exited`), `src/remote/hub.rs` (exec dạng stream, signal, đo độ trễ, đếm nối lại, keepalive theo Server), `src/remote/server.rs` (trường keepalive), `src/workspace/log_space.rs` (`RemoteRef` thành file hoặc lệnh, persist), `src/app/live.rs`, `src/app/view/status_bar.rs` (nhãn kèm độ trễ, popover Connection Details), dialog thêm Remote File (tab Command), `src/remote/download.rs` (bỏ qua lệnh).
-- `src/filter_index.rs`, Parsed View và Gutter (Stream Column, màu stderr), Quick Settings.
+- `src/filter_index.rs`, Parsed View và Gutter (Stream Column, màu stderr), panel Columns.
 - Không thêm dependency.
 - Dữ liệu lưu: session lưu thêm Remote Command (`server_id`, lệnh, các trường preset nếu lệnh chưa bị sửa, Restart on exit); `servers.json` thêm keepalive với giá trị mặc định qua `serde(default)`. Số liệu Connection Details không được lưu.
 - Tài liệu: CONTEXT.md theo mục "Domain changes" ở trên.

@@ -8,7 +8,7 @@ Ngoài màu của level (error, warn) và màu Phrase của Search, phần còn 
 - Làm theo hai mức, mức 1 trước:
   - **Mức 1**: timestamp (xám xanh, mờ), level (màu của level: đỏ, vàng, xanh lá, xám), Continuation Line như stack trace (xám nhạt, dòng `Caused by:` đỏ nhạt).
   - **Mức 2**: thêm module/logger, số và duration, chuỗi trong dấu nháy, định danh (UUID, IP, URL, request id), `key=value` (key có màu, value giữ màu thường).
-- Syntax Color hiện ở Raw View và ở Focus Pane (Raw và Parsed). Trong Parsed View của Canvas, nó chỉ tô màu trong cell Message; các cột đã tách (timestamp, level, module…) giữ nguyên cách tô hiện có.
+- Syntax Color hiện ở Raw View và ở Bottom View (Raw và Parsed). Trong Parsed View của Canvas, nó chỉ tô màu trong cell Message; các cột đã tách (timestamp, level, module…) giữ nguyên cách tô hiện có.
 - Thứ tự ưu tiên từ trên xuống: Marker, Highlight Rule, Search Phrase / Current Match, Syntax Color, màu mặc định. Lớp trên che lớp dưới ở đúng khoảng ký tự chúng phủ.
 - Công tắc **Syntax Color** trong Settings (và một lệnh Keymap), một cài đặt cho cả app, mặc định bật, nhớ qua các lần chạy. Tắt thì mọi thứ vẽ như hiện tại.
 - Bảng màu cố định theo theme (Dark, Dark Bright, Light), mỗi loại token một màu, không có UI chọn màu. Số màu tối đa 8.
