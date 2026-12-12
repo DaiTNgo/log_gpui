@@ -163,3 +163,16 @@ pub fn eq(a: &str, b: &str) -> bool {
 pub fn contains(hay: &str, needle: &str) -> bool {
     Needle::new(needle).is_in(hay)
 }
+
+/// `text` cut in the middle with `…` when it is longer than `max_chars`
+/// characters, so both ends stay readable.
+pub fn short_text(text: &str, max_chars: usize) -> String {
+    let n = text.chars().count();
+    if n <= max_chars {
+        return text.to_string();
+    }
+    let keep = max_chars.saturating_sub(1);
+    let head: String = text.chars().take(keep.div_ceil(2)).collect();
+    let tail: String = text.chars().skip(n - keep / 2).collect();
+    format!("{head}…{tail}")
+}

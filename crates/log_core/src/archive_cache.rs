@@ -21,20 +21,6 @@ pub fn root_in(base: &Path) -> PathBuf {
     base.join("archive-cache")
 }
 
-/// FNV-1a: a hash that stays the same across runs and builds.
-fn fnv(parts: &[&[u8]]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for part in parts {
-        for &b in *part {
-            h ^= u64::from(b);
-            h = h.wrapping_mul(0x0100_0000_01b3);
-        }
-        h ^= 0xff;
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    h
-}
-
 /// The folder of the Archive at `archive` as it is now on disk.
 pub fn dir_of(root: &Path, archive: &Path) -> io::Result<PathBuf> {
     let meta = std::fs::metadata(archive)?;
@@ -44,13 +30,13 @@ pub fn dir_of(root: &Path, archive: &Path) -> io::Result<PathBuf> {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_nanos());
     let path = archive.to_string_lossy();
-    let hash = fnv(&[path.as_bytes(), &meta.len().to_le_bytes(), &modified.to_le_bytes()]);
+    let hash = crate::hash::fnv1a_parts(&[path.as_bytes(), &meta.len().to_le_bytes(), &modified.to_le_bytes()]);
     Ok(root.join(format!("{hash:016x}")))
 }
 
 /// The file entry `entry` is unpacked to in `dir`.
 pub fn entry_path(dir: &Path, entry: &str) -> PathBuf {
-    dir.join(format!("{:016x}.log", fnv(&[entry.as_bytes()])))
+    dir.join(format!("{:016x}.log", crate::hash::fnv1a_parts(&[entry.as_bytes()])))
 }
 
 /// Copy at most `declared` bytes, and never more than `limit`, from

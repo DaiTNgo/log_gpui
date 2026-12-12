@@ -43,6 +43,18 @@ pub fn join_like(base: &str, rest: &str) -> String {
     }
 }
 
+/// `~` and `~/…` as `home` (joined with `home`'s own separator); any other
+/// path, including `~user/…`, as it is.
+pub fn expand_tilde(path: &str, home: &str) -> String {
+    if path == "~" {
+        home.to_string()
+    } else if let Some(rest) = path.strip_prefix("~/") {
+        join_like(home, rest)
+    } else {
+        path.to_string()
+    }
+}
+
 /// The last component of `path` (`None` when it ends in a separator).
 pub fn file_name(path: &str, style: PathStyle) -> Option<&str> {
     let name = split_last(path, style).map_or(path, |(_, name, _)| name);

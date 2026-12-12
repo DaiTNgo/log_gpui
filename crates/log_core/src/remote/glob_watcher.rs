@@ -3,6 +3,7 @@
 //! serves every Live Glob of the same (Server, folder).
 
 use super::browse::{DirEntry, list_dir};
+use super::command::shell_quote;
 use crate::glob::{Glob, is_glob};
 use super::hub::RemoteSession;
 use super::{RemoteHub, ServerStore};
@@ -211,10 +212,6 @@ fn matches_pattern(pattern: &str, glob: Option<&Glob>, name: &str) -> bool {
         Some(glob) => glob.is_match(name),
         None => pattern == name,
     }
-}
-
-fn shell_quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 /// Inode of each name, one `stat` command per batch (GNU `stat -c`, else BSD

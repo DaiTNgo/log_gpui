@@ -38,7 +38,7 @@ pub enum CacheTarget {
 
 /// FNV-1a: the same across runs and platforms.
 pub fn fnv64(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf29ce484222325, |hash, &b| (hash ^ u64::from(b)).wrapping_mul(0x100000001b3))
+    crate::hash::fnv1a(bytes)
 }
 
 /// The folder of the cache of `target` on Server `server_id`.

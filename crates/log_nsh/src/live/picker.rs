@@ -374,20 +374,6 @@ pub fn watch_glob(w: Ws, id: u64, device: String, pat: String) {
     });
 }
 
-fn checkbox(on: bool) -> View {
-    view()
-        .w(px(14.0))
-        .h(px(14.0))
-        .flex_none()
-        .rounded(px(3.0))
-        .border_1()
-        .border_color(rgb(if on { pal::ACCENT } else { pal::CONTROL_EDGE }))
-        .bg(rgb(if on { pal::ACCENT } else { pal::BG }))
-        .items_center()
-        .justify_center()
-        .child(icon(ic::CHECK, 10.0).text_color(rgb(pal::BG)).opacity(if on { 1.0 } else { 0.0 }))
-}
-
 fn note(t: impl Into<SharedString>, color: u32) -> View {
     view().p(px(14.0)).child(text(t.into()).font_family(SANS).text_size(px(12.0)).text_color(rgb(color)))
 }
@@ -500,7 +486,7 @@ pub fn body(w: Ws) -> View {
             .opacity(if archive || (glob && !on) { 0.45 } else { 1.0 })
             .bg(rgb(if on { pal::SELECTED } else { pal::BG }))
             .test_id(&format!("pk-rfile-{}", e.name))
-            .child(checkbox(on))
+            .child(checkbox(on, 14.0, pal::ACCENT, ic::CHECK))
             .child(icon(ic::FILE, 14.0).text_color(rgb(pal::HINT)))
             .child(mono(e.name.clone()).flex_1().min_w(px(0.0)).truncate().text_size(px(12.5)).text_color(rgb(pal::FG)))
             .child(mono(log_core::units::format_bytes(e.size)).flex_none().text_size(px(11.0)).text_color(rgb(pal::FAINT)));
@@ -748,18 +734,7 @@ pub fn options(w: Ws) -> View {
                     .cursor_pointer()
                     .test_id("pk-opt-rot")
                     .on_press(move || o.rot.set(!o.rot.get_untracked()))
-                    .child(
-                        view()
-                            .w(px(14.0))
-                            .h(px(14.0))
-                            .rounded(px(3.0))
-                            .border_1()
-                            .border_color(rgb(if rot { pal::ACCENT } else { pal::CONTROL_EDGE }))
-                            .bg(rgb(if rot { pal::ACCENT } else { pal::BG }))
-                            .items_center()
-                            .justify_center()
-                            .child(icon(ic::CHECK, 10.0).text_color(rgb(pal::BG)).opacity(if rot { 1.0 } else { 0.0 })),
-                    )
+                    .child(checkbox(rot, 14.0, pal::ACCENT, ic::CHECK))
                     .child(ui("Also copy rotated files").text_size(px(12.0)).text_color(rgb(pal::FG)))
                     .child(mono(hint).truncate().text_size(px(11.0)).text_color(rgb(pal::FAINT))),
             );
