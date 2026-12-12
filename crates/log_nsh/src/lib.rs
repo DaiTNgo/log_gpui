@@ -74,6 +74,7 @@ mod palette_ui;
 mod devices;
 mod picker_ui;
 mod right_dock;
+mod saved;
 mod start;
 mod search;
 mod space_ask;
@@ -139,6 +140,7 @@ pub fn App() -> impl IntoElement {
     commands::install(w);
     bottom::install(w);
     kept_bookmarks::install(w);
+    saved::install(w);
 
     // The file from the command line opens as the first Log Space.
     if let Some(path) = open_path() {
@@ -181,8 +183,8 @@ pub fn App() -> impl IntoElement {
             .child(tab_bar::tab_bar(w))
             .child(dynamic(move || match w.page.get() {
                 Some(p) => page::page_view(w, p),
-                // No Log Space yet (or none left): the start page.
-                None if w.spaces.with(|v| v.is_empty()) => start::start_page(w),
+                // No tab yet (or none left): the start page.
+                None if w.tabs.with(|v| v.is_empty()) => start::start_page(w),
                 None => log_view(),
             }));
         view()

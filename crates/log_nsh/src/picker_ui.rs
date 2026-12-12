@@ -39,8 +39,8 @@ impl PkNames {
     /// The Log Space's field (None when the files go into an open space),
     /// and each file's, for opening `paths`.
     pub fn fields(self, w: Ws, paths: &[PathBuf]) -> (Option<NameField>, Vec<NameField>) {
-        let target = w.pk_into.get().and_then(|id| w.spaces.with(|v| v.iter().find(|s| s.id == id).cloned()));
-        let in_target: Vec<String> = target.as_ref().map(|t| t.space.files.iter().map(|f| f.name.clone()).collect()).unwrap_or_default();
+        let target = w.pk_into.get().and_then(|id| w.spaces.with(|v| v.iter().find(|e| e.id == id).cloned()));
+        let in_target: Vec<String> = target.as_ref().map(|t| t.names.clone()).unwrap_or_default();
         let suggested = file_names(paths, &in_target);
         let edits = self.files.get();
         let edit_of = |p: &PathBuf| edits.iter().find(|(q, _)| q == p).map(|(_, v)| v.clone());
@@ -63,7 +63,7 @@ impl PkNames {
             })
             .collect();
         let space = target.is_none().then(|| {
-            let taken = w.spaces.with(|v| v.iter().map(|s| s.space.name.clone()).collect::<Vec<_>>());
+            let taken = w.spaces.with(|v| v.iter().map(|e| e.name.clone()).collect::<Vec<_>>());
             let base = space_name(paths);
             let suggested = numbered(&base, &taken);
             let typed = self.space.get();
@@ -322,7 +322,7 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
             }
         });
         // The sentence: what Enter does, with where the files go as a choice.
-        let into_text = move || match pk_into.get().and_then(|id| spaces.with(|v| v.iter().find(|s| s.id == id).map(|s| s.space.name.clone()))) {
+        let into_text = move || match pk_into.get().and_then(|id| spaces.with(|v| v.iter().find(|e| e.id == id).map(|e| e.name.clone()))) {
             Some(n) => n,
             None => "a new Static Log Space".to_string(),
         };
@@ -381,9 +381,9 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
             };
             let into = pk_into.get();
             m = m.child(opt("a new Static Log Space".into(), String::new(), into.is_none(), "pk-into-new".into(), None));
-            for sp in spaces.get() {
-                let n = sp.space.files.len();
-                m = m.child(opt(sp.space.name.clone(), format!("Static · {n} file{}", if n == 1 { "" } else { "s" }), into == Some(sp.id), format!("pk-into-{}", sp.id), Some(sp.id)));
+            for e in spaces.get() {
+                let n = e.names.len();
+                m = m.child(opt(e.name.clone(), format!("Static · {n} file{}", if n == 1 { "" } else { "s" }), into == Some(e.id), format!("pk-into-{}", e.id), Some(e.id)));
             }
             m
         });

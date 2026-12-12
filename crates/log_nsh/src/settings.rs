@@ -616,7 +616,7 @@ fn formats_page(w: Ws) -> View {
         )
         .child(dynamic(move || {
             w.fmt.lib.get();
-            let spaces = w.spaces.get();
+            let spaces = w.loaded();
             let mut list = view().test_id("formats-list");
             for f in formats::library() {
                 let users = crate::log_format_ui::users(&spaces, &f.id);

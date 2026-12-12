@@ -1,6 +1,6 @@
 //! The left dock: Log Spaces, Devices or Commands, with Open Files on top.
 //!
-//! Log Spaces is flat: each open is one Log Space, one row of its icon and
+//! Log Spaces is flat: every Log Space (`Ws::spaces`, with a tab or not), one row of its icon and
 //! name (no counts: the path and state are in the tooltip). A one-file space
 //! is that one row; a space of several files has a chevron, the only thing
 //! that collapses or expands it, and its files one level below, each with
@@ -73,17 +73,22 @@ fn spaces_tree(w: Ws) -> View {
         return v.child(text(msg).font_family(SANS).text_size(px(12.0)).line_height(px(18.0)).text_color(rgb(pal::FAINT)).px(px(14.0)).pt(px(10.0)).test_id("spaces-empty"));
     }
     let collapsed = sb.collapsed.get();
-    for sp in all {
-        let id = sp.id;
-        let files = &sp.space.files;
+    for e in all {
+        let id = e.id;
+        // Its files as read, or (no tab reads it) as kept: name and where it is.
+        let files: Vec<(String, String)> = match &e.loaded {
+            Some(sp) => sp.files.iter().map(|f| (f.name.clone(), f.path.display().to_string())).collect(),
+            None => e.sources.iter().enumerate().map(|(i, s)| (e.names.get(i).cloned().unwrap_or_default(), s.label())).collect(),
+        };
         let many = files.len() > 1;
         let open = !collapsed.contains(&id);
         let on = shown == Some((id, None));
         let live = crate::live::sidebar(w, id);
         let tooltip = match (files.as_slice(), &live) {
             (_, Some(l)) => l.tooltip.clone(),
-            ([one], None) => format!("{} · Static", one.path.display()),
-            (fs, None) => format!("Static Log Space · {} files · {}", fs.len(), common_dir(fs.iter().map(|f| f.path.as_path()))),
+            (fs, None) if e.kind == crate::saved::SpaceKind::Live => format!("Live Log Space · {} file{}", fs.len(), if fs.len() == 1 { "" } else { "s" }),
+            ([one], None) => format!("{} · Static", one.1),
+            (fs, None) => format!("Static Log Space · {} files · {}", fs.len(), common_dir(fs.iter().map(|f| std::path::Path::new(&f.1)))),
         };
         // The chevron is its own target: only it collapses or expands.
         let chevron = if many {
@@ -112,31 +117,30 @@ fn spaces_tree(w: Ws) -> View {
         } else {
             view().w(px(16.0)).flex_none()
         };
-        let pick = sp.clone();
-        let row = row_of(if many { ic::STATIC } else { ic::FILE }, sp.space.name.clone(), live.as_ref().map(|l| l.state.clone()).unwrap_or_default(), on)
+        let row = row_of(if many { ic::STATIC } else { ic::FILE }, e.name.clone(), live.as_ref().map(|l| l.state.clone()).unwrap_or_default(), on)
             .flex_1()
             .min_w(px(0.0))
             .cursor_pointer()
             .test_id(&format!("space-{id}"))
             .tooltip(tip(tooltip))
-            .on_press(move || w.activate(Some(pick.clone())))
+            .on_press(move || w.open_entry(id, None))
             .on_context_menu(move |_: &ContextMenuEvent| w.popup_actions(Target::Space(id)));
         v = v.child(hovered(w, view().h(px(26.0)).flex_row().items_center().pl(px(6.0)).bg(rgb(if on { pal::SELECTED } else { pal::DOCK })).child(chevron).child(row).child(more(w, (id, None), Target::Space(id))), (id, None)));
         if many && open {
-            for (i, f) in files.iter().enumerate() {
+            for (i, (name, path)) in files.iter().enumerate() {
                 let on = shown == Some((id, Some(i)));
                 let file_row = view().h(px(26.0)).flex_row().items_center().pl(px(28.0)).bg(rgb(if on { pal::SELECTED } else { pal::DOCK })).child(
                         // A Live file is on its Device.
-                        row_of(ic::FILE, f.name.clone(), live.as_ref().and_then(|l| l.devices.get(i).cloned()).unwrap_or_else(|| THIS_MAC.to_string()), on)
+                        row_of(ic::FILE, name.clone(), live.as_ref().and_then(|l| l.devices.get(i).cloned()).unwrap_or_else(|| THIS_MAC.to_string()), on)
                             .flex_1()
                             .min_w(px(0.0))
                             .cursor_pointer()
                             .test_id(&format!("space-{id}-file-{i}"))
                             .tooltip(tip(match &live {
-                                Some(_) => f.path.display().to_string(),
-                                None => format!("{} · {THIS_MAC}", f.path.display()),
+                                Some(_) => path.clone(),
+                                None => format!("{path} · {THIS_MAC}"),
                             }))
-                            .on_press(move || w.show_file(id, i))
+                            .on_press(move || w.open_entry(id, Some(i)))
                             .on_context_menu(move |_: &ContextMenuEvent| w.popup_actions(Target::File(id, i))),
                     );
                 v = v.child(hovered(w, file_row.child(more(w, (id, Some(i)), Target::File(id, i))), (id, Some(i))));

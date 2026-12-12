@@ -67,7 +67,7 @@ impl PartialEq for Passing {
 }
 
 /// What a Highlight Rule tests.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum RuleKind {
     /// A value of one column (`LEVEL = ERROR`), on `log_core::highlight`.
     Column(HighlightRule),
@@ -75,7 +75,7 @@ pub enum RuleKind {
     Expr(String),
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Rule {
     pub id: u64,
     pub kind: RuleKind,
@@ -190,6 +190,14 @@ impl FilterHl {
             seq: signal(0),
             pass_seq: signal(0),
         }
+    }
+
+    /// Puts `rules` in the Highlights panel (a Log Space's own, when its tab
+    /// opens); a rule added next gets an id none of them has.
+    pub fn put_rules(self, rules: Vec<Rule>) {
+        let next = rules.iter().map(|r| r.id + 1).max().unwrap_or(1).max(self.next_id.get_untracked());
+        self.next_id.set(next);
+        self.rules.set(rules);
     }
 
     fn next_seq(self) -> u64 {

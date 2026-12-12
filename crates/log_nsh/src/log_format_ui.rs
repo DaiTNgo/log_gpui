@@ -163,16 +163,7 @@ pub fn open_file_format(w: Ws, path: &Path) {
 fn files_to_read(w: Ws, d: &Draft) -> Vec<u64> {
     let lib = formats::library();
     let globs = formats::globs_of(&d.globs);
-    let mut ids = Vec::new();
-    w.spaces.with(|v| {
-        for s in v {
-            let hit = s.space.files.iter().any(|f| file_uses(&lib, &globs, d, &f.path));
-            if hit {
-                ids.push(s.id);
-            }
-        }
-    });
-    ids
+    w.loaded().iter().filter(|s| s.space.files.iter().any(|f| file_uses(&lib, &globs, d, &f.path))).map(|s| s.id).collect()
 }
 
 fn file_uses(lib: &[LogFormat], globs: &[String], d: &Draft, path: &Path) -> bool {
@@ -183,7 +174,7 @@ fn file_uses(lib: &[LogFormat], globs: &[String], d: &Draft, path: &Path) -> boo
 fn count_files(w: Ws, d: &Draft) -> usize {
     let lib = formats::library();
     let globs = formats::globs_of(&d.globs);
-    w.spaces.with(|v| v.iter().map(|s| s.space.files.iter().filter(|f| file_uses(&lib, &globs, d, &f.path)).count()).sum())
+    w.loaded().iter().map(|s| s.space.files.iter().filter(|f| file_uses(&lib, &globs, d, &f.path)).count()).sum()
 }
 
 /// Save: keeps the format and reads again the Log Spaces that use it. `false` when it cannot be saved.
@@ -241,7 +232,7 @@ pub fn save(w: Ws, page: &str) -> bool {
     w.fmt.lib.update(|n| *n += 1);
     // Read the spaces again with the format; the editor stays in front.
     for id in &again {
-        if let Some(sp) = w.spaces.with(|v| v.iter().find(|s| s.id == *id).cloned()) {
+        if let Some(sp) = w.loaded_space(*id) {
             reread(w, sp);
         }
     }
@@ -273,11 +264,11 @@ fn reread(w: Ws, sp: SharedSpace) {
                 return;
             };
             let shared = SharedSpace { id, space: Arc::new(new), part: None };
-            w.spaces.update(|v| {
-                if let Some(x) = v.iter_mut().find(|s| s.id == id) {
-                    *x = shared.clone();
-                }
-            });
+            // Only if it is still read (a tab still shows it).
+            if w.loaded_space_untracked(id).is_none() {
+                return;
+            }
+            w.put_loaded(id, crate::saved::SpaceKind::Static, shared.space.clone());
             if w.file.with(|f| f.as_ref().is_some_and(|f| f.id == id)) {
                 let shown = match (part, alone) {
                     (Some(i), Some(a)) => SharedSpace { id, space: a, part: Some(i) },
@@ -348,7 +339,7 @@ fn preview_files(w: Ws, d: &Draft) -> Vec<(String, std::path::PathBuf)> {
     let lib = formats::library();
     let globs = formats::globs_of(&d.globs);
     let shown = w.file.with(|f| f.as_ref().map(|f| f.id));
-    let mut spaces = w.spaces.get();
+    let mut spaces = w.loaded();
     spaces.sort_by_key(|s| Some(s.id) != shown);
     let mut out = Vec::new();
     for s in &spaces {
@@ -557,7 +548,7 @@ fn main(w: Ws, page: String, get: impl Fn() -> Draft + Clone + 'static) -> View 
     let users_now = move || {
         let d = g6();
         w.fmt.lib.get();
-        let spaces = w.spaces.get();
+        let spaces = w.loaded();
         if d.id.is_empty() { Vec::new() } else { users(&spaces, &d.id) }
     };
     view()

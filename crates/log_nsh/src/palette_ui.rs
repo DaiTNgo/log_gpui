@@ -162,11 +162,17 @@ pub fn builtin() -> Vec<Command> {
             w.palette.jump.set(Some(SettingsJump::Search("Keymap".into())));
             w.show_page(Page::Settings)
         }),
-        c("workspace.close_space", "Workspace", "Close Log Space", "", None, true, None, |w| {
-            if let Some(id) = w.file.with(|f| f.as_ref().map(|f| f.id)) {
-                w.close_space(id)
+        c("workspace.close_tab", "Workspace", "Close Tab", "", Some(K::CloseTab), true, None, |w| {
+            if let Some(i) = w.shown_tab() {
+                w.close_tab(i)
             }
         }),
+        c("workspace.close_other_tabs", "Workspace", "Close Other Tabs", "", Some(K::CloseOtherTabs), true, None, |w| {
+            if let Some(i) = w.shown_tab() {
+                w.close_other_tabs(i)
+            }
+        }),
+        c("workspace.close_all_tabs", "Workspace", "Close All Tabs", "", None, true, None, |w| w.close_all_tabs()),
         c("dock.log_spaces", "Dock", "Log Spaces", "", None, false, Some(|w| w.left.get() == Some(LeftPanel::Spaces)), |w| toggle_left(w, LeftPanel::Spaces)),
         c("dock.devices", "Dock", "Devices", "", None, false, Some(|w| w.left.get() == Some(LeftPanel::Devices)), |w| toggle_left(w, LeftPanel::Devices)),
         c("dock.commands", "Dock", "Commands", "", None, false, Some(|w| w.left.get() == Some(LeftPanel::Commands)), |w| toggle_left(w, LeftPanel::Commands)),

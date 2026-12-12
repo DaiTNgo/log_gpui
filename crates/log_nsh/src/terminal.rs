@@ -527,7 +527,7 @@ fn project_of(w: Ws) -> (Option<PathBuf>, Option<PathBuf>) {
     let shown = w.file.with(|f| f.as_ref().map(|f| (f.id, local_dir(f))));
     let dir = match &shown {
         Some((_, Some(d))) => Some(d.clone()),
-        _ => w.spaces.with(|v| v.iter().filter(|s| shown.as_ref().map(|x| x.0) != Some(s.id)).find_map(local_dir)).or_else(|| std::env::current_dir().ok()),
+        _ => w.loaded().iter().filter(|s| shown.as_ref().map(|x| x.0) != Some(s.id)).find_map(local_dir).or_else(|| std::env::current_dir().ok()),
     };
     let Some(dir) = dir else { return (None, None) };
     let file = project_file(&dir);

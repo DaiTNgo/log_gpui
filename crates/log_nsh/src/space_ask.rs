@@ -45,10 +45,10 @@ fn current_name(w: Ws, t: Target) -> Option<String> {
         Target::Space(id) | Target::File(id, _) => id,
     };
     w.spaces.with_untracked(|v| {
-        let sp = v.iter().find(|s| s.id == id)?;
+        let e = v.iter().find(|e| e.id == id)?;
         match t {
-            Target::Space(_) => Some(sp.space.name.clone()),
-            Target::File(_, i) => sp.space.files.get(i).map(|f| f.name.clone()),
+            Target::Space(_) => Some(e.name.clone()),
+            Target::File(_, i) => e.loaded.as_ref().map_or_else(|| e.names.get(i).cloned(), |sp| sp.files.get(i).map(|f| f.name.clone())),
         }
     })
 }
@@ -84,8 +84,8 @@ fn confirm(w: Ws) {
             w.rename(t, new);
         }
         Ask::Remove(id) => {
-            let name = w.spaces.with_untracked(|v| v.iter().find(|s| s.id == id).map(|s| s.space.name.clone())).unwrap_or_default();
-            w.close_space(id);
+            let name = w.name_of(id).unwrap_or_default();
+            w.remove_space(id);
             w.say(format!("Removed the Log Space {name} — the files stay where they are"));
         }
     }
@@ -101,7 +101,7 @@ pub fn overlay(w: Ws) -> impl IntoElement {
             Some(Ask::Rename(Target::Space(_))) => ("Rename Log Space".into(), None, "Rename", false),
             Some(Ask::Rename(Target::File(..))) => ("Rename file in this Log Space".into(), Some("Only its name here changes; the file on disk keeps its name.".into()), "Rename", false),
             Some(Ask::Remove(id)) => {
-                let (name, n) = w.spaces.with_untracked(|v| v.iter().find(|s| s.id == *id).map(|s| (s.space.name.clone(), s.space.files.len()))).unwrap_or_default();
+                let (name, n) = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == *id).map(|e| (e.name.clone(), e.names.len()))).unwrap_or_default();
                 (
                     format!("Remove the Log Space {name}?"),
                     Some(if n == 1 {

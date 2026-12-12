@@ -19,6 +19,7 @@ pub mod picker;
 pub mod ui;
 
 use crate::device::{self, Follow};
+use crate::saved::{SourceSpec, SpaceEntry, SpaceKind, ViewState};
 use crate::state::*;
 use held::{Limits, LiveFile, LiveSpace, Top};
 use nsh_core::prelude::*;
@@ -157,7 +158,7 @@ pub fn sidebar(w: Ws, id: u64) -> Option<SidebarInfo> {
 /// The Live Log Spaces, by id and name (for "Follow … in").
 pub fn spaces(w: Ws) -> Vec<(u64, String)> {
     let ids: Vec<u64> = w.live.info.with(|m| m.keys().copied().collect());
-    w.spaces.with(|v| v.iter().filter(|s| ids.contains(&s.id)).map(|s| (s.id, s.space.name.clone())).collect())
+    w.spaces.with(|v| v.iter().filter(|e| ids.contains(&e.id)).map(|e| (e.id, e.name.clone())).collect())
 }
 
 /// Follows `what` on the Device `device` in the Live Log Space `into`, or
@@ -171,10 +172,10 @@ pub fn follow(w: Ws, device: &str, what: Vec<Follow>, into: Option<u64>, name: O
         return;
     };
     let lim = limits(w);
-    let into = into.filter(|id| is_live(w, *id));
+    let into = into.filter(|id| is_live(w, *id) || closed_live(w, *id));
     // A Live Log Space reads from one Device: files of another go in a space of their own.
     if let Some(on) = into.and_then(|id| device_of(w, id)).filter(|on| *on != d.name) {
-        w.say(format!("{} follows files on {on} only: follow {}'s files in a new Live Log Space", w.spaces.with_untracked(|v| v.iter().find(|s| Some(s.id) == into).map(|s| s.space.name.clone())).unwrap_or_default(), d.name));
+        w.say(format!("{} follows files on {on} only: follow {}'s files in a new Live Log Space", into.and_then(|id| w.name_of(id)).unwrap_or_default(), d.name));
         return;
     }
     let id = into.unwrap_or_else(|| {
@@ -183,14 +184,12 @@ pub fn follow(w: Ws, device: &str, what: Vec<Follow>, into: Option<u64>, name: O
         id
     });
     let space_name = match into {
-        Some(id) => w.spaces.with_untracked(|v| v.iter().find(|s| s.id == id).map(|s| s.space.name.clone())).unwrap_or_default(),
-        None => {
-            let taken = w.spaces.with_untracked(|v| v.iter().map(|s| s.space.name.clone()).collect::<Vec<_>>());
-            name.unwrap_or_else(|| crate::space::numbered(&d.name, &taken))
-        }
+        Some(id) => w.name_of(id).unwrap_or_default(),
+        None => name.unwrap_or_else(|| crate::space::numbered(&d.name, &w.names_taken())),
     };
     let lib = crate::formats::library();
     let mut added = Vec::new();
+    let mut followed = Vec::new();
     let mut failed = Vec::new();
     SPACES.with(|s| {
         let mut s = s.borrow_mut();
@@ -209,6 +208,7 @@ pub fn follow(w: Ws, device: &str, what: Vec<Follow>, into: Option<u64>, name: O
                     let taken: Vec<String> = ls.files.iter().map(|x| x.name.clone()).collect();
                     let name = crate::space::numbered(&base, &taken);
                     let options = options_for(&lib, &base);
+                    followed.push(source_of(&d.name, &f));
                     ls.add(LiveFile::new(name.clone(), d.name.clone(), f, handle, options, lim.window));
                     added.push(name);
                 }
@@ -225,10 +225,12 @@ pub fn follow(w: Ws, device: &str, what: Vec<Follow>, into: Option<u64>, name: O
     if added.is_empty() {
         return;
     }
+    // The Log Space keeps how to follow its files again.
+    keep_sources(w, id, &space_name, followed);
     start(w);
     // The tab shows at once (its lines come with the next pump).
     tick_space(w, id, true);
-    if let Some(sp) = w.spaces.with_untracked(|v| v.iter().find(|s| s.id == id).cloned()) {
+    if let Some(sp) = w.loaded_space_untracked(id) {
         w.activate(Some(sp));
         w.list.scroll_to_end(false);
         w.live.at_end.set(true);
@@ -236,6 +238,60 @@ pub fn follow(w: Ws, device: &str, what: Vec<Follow>, into: Option<u64>, name: O
     }
     let into_text = if into.is_some() { space_name.clone() } else { format!("a new Live Log Space “{space_name}”") };
     w.say(format!("Following {} of {} in {into_text}", added.join(", "), d.name));
+}
+
+/// A Live Log Space no tab reads now: Follow into it follows again under its id.
+fn closed_live(w: Ws, id: u64) -> bool {
+    w.spaces.with_untracked(|v| v.iter().any(|e| e.id == id && e.kind == SpaceKind::Live && e.loaded.is_none()))
+}
+
+/// How a file followed on `device` is followed again.
+fn source_of(device: &str, f: &Follow) -> SourceSpec {
+    match f {
+        Follow::File(p) => SourceSpec::RemoteFile { device: device.to_string(), path: p.clone(), starting_time: None },
+        Follow::Command(c) => SourceSpec::RemoteCommand { device: device.to_string(), command: c.clone() },
+    }
+}
+
+/// Adds `sources` to the Live Log Space `id` (made, called `name`, if there is none).
+pub fn keep_sources(w: Ws, id: u64, name: &str, sources: Vec<SourceSpec>) {
+    let fresh = ViewState::for_new(w);
+    w.spaces.update(|v| {
+        let at = match v.iter().position(|e| e.id == id) {
+            Some(i) => i,
+            None => {
+                v.push(SpaceEntry::new(id, name.to_string(), SpaceKind::Live, fresh));
+                v.len() - 1
+            }
+        };
+        for s in sources {
+            if !v[at].sources.contains(&s) {
+                v[at].sources.push(s);
+            }
+        }
+    });
+}
+
+/// Opens again a Live Log Space whose tabs were all closed: follows its files
+/// again, each on its Device. (Its Live Globs are not watched again yet, and
+/// it reads from the files' last lines, not their Starting Time.)
+pub fn reopen(w: Ws, id: u64) {
+    let Some(sources) = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| e.sources.clone())) else { return };
+    let mut by_device: Vec<(String, Vec<Follow>)> = Vec::new();
+    for s in sources {
+        let (device, what) = match s {
+            SourceSpec::RemoteFile { device, path, .. } => (device, Follow::File(path)),
+            SourceSpec::RemoteCommand { device, command } => (device, Follow::Command(command)),
+            _ => continue,
+        };
+        match by_device.iter_mut().find(|(d, _)| *d == device) {
+            Some((_, v)) => v.push(what),
+            None => by_device.push((device, vec![what])),
+        }
+    }
+    for (device, what) in by_device {
+        follow(w, &device, what, Some(id), None);
+    }
 }
 
 /// `kubectl logs -f worker` -> `worker`: a Remote Command's name in its space.
@@ -264,7 +320,7 @@ fn start(w: Ws) {
 
 fn tick(w: Ws) {
     let ids: Vec<u64> = SPACES.with(|s| s.borrow().keys().copied().collect());
-    let open: Vec<u64> = w.spaces.with_untracked(|v| v.iter().map(|s| s.id).collect());
+    let open: Vec<u64> = w.tabs.with_untracked(|v| v.iter().map(|t| t.space).collect());
     let mut left: Vec<String> = Vec::new();
     for id in ids {
         // A space whose tab was closed stops reading.
@@ -307,13 +363,8 @@ fn tick_space(w: Ws, id: u64, first: bool) {
     }
     if let Some(space) = built {
         let shared = SharedSpace { id, space: space.clone(), part: None };
-        let before = w.spaces.with_untracked(|v| v.iter().find(|s| s.id == id).map(|s| s.space.len()));
-        let mut v = w.spaces.get_untracked();
-        match v.iter().position(|s| s.id == id) {
-            Some(i) => v[i] = shared.clone(),
-            None => v.push(shared.clone()),
-        }
-        w.spaces.set(v);
+        let before = w.loaded_space_untracked(id).map(|s| s.space.len());
+        w.put_loaded(id, SpaceKind::Live, space.clone());
         // The tab shown takes the new build without moving: its selection and place stay.
         let showing = w.file.with_untracked(|f| f.as_ref().filter(|f| f.id == id).map(|f| f.part));
         match showing {
@@ -338,7 +389,7 @@ fn tick_space(w: Ws, id: u64, first: bool) {
     }
     let lost = with_space(id, |ls| ls.files.iter().any(|f| f.lost.is_some())).unwrap_or(false);
     if changed || first || lost || w.live.info.with_untracked(|m| !m.contains_key(&id)) {
-        let space = w.spaces.with_untracked(|v| v.iter().find(|s| s.id == id).map(|s| s.space.clone()));
+        let space = w.loaded_space_untracked(id).map(|s| s.space);
         let info = with_space(id, |ls| info_of(ls, space.as_deref())).unwrap_or_default();
         if w.live.info.with_untracked(|m| m.get(&id) != Some(&info)) {
             w.live.info.update(|m| {
@@ -430,7 +481,7 @@ pub fn rename(w: Ws, t: crate::actions::Target, new: String) -> bool {
     }
     tick_space(w, id, true);
     if w.file.with_untracked(|f| f.as_ref().is_some_and(|f| f.id == id)) {
-        if let Some(name) = w.spaces.with_untracked(|v| v.iter().find(|s| s.id == id).map(|s| s.space.name.clone())) {
+        if let Some(name) = w.name_of(id) {
             w.shown_name.set(name);
         }
     }
@@ -441,12 +492,21 @@ pub fn rename(w: Ws, t: crate::actions::Target, new: String) -> bool {
 /// being followed, and the space is built again without it. `false` when
 /// the space is not live.
 pub fn remove_file(w: Ws, id: u64, i: usize) -> bool {
-    let name = w.spaces.with_untracked(|v| v.iter().find(|s| s.id == id).map(|s| s.space.name.clone())).unwrap_or_default();
+    let name = w.name_of(id).unwrap_or_default();
+    let what = w.live.info.with_untracked(|m| m.get(&id).and_then(|info| info.files.get(i).map(|f| source_of(&f.device, &f.what))));
     let Some(gone) = with_space(id, |ls| ls.remove(i)).flatten() else { return false };
+    // It is not followed again when the Log Space opens again.
+    if let Some(what) = what {
+        w.spaces.update(|v| {
+            if let Some(e) = v.iter_mut().find(|e| e.id == id) {
+                e.sources.retain(|s| *s != what);
+            }
+        });
+    }
     tick_space(w, id, true);
     // The file was shown alone, or the files after it moved up: the whole space shows.
     if w.file.with_untracked(|f| f.as_ref().is_some_and(|f| f.id == id && f.part.is_some())) {
-        let sp = w.spaces.with_untracked(|v| v.iter().find(|s| s.id == id).cloned());
+        let sp = w.loaded_space_untracked(id);
         w.activate(sp);
     }
     let device = device_of(w, id).unwrap_or_default();

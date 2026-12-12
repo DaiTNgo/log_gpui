@@ -1,15 +1,15 @@
 ## 1. Mô hình: Log Space đã lưu và tab đang mở
 
-- [ ] 1.1 Thêm `SourceSpec`, `ViewState`, `SpaceEntry` (D1, D3) với serde; test round-trip JSON cho từng loại nguồn
-- [ ] 1.2 Tách `Ws::spaces` thành `spaces: Vec<SpaceEntry>` và `tabs: Vec<TabRef>`; sửa `open_space_as`/`load_space` ghi vào `SpaceEntry` và mở một `TabRef`
-- [ ] 1.3 Tab bar đọc `tabs`, sidebar đọc `spaces`; `activate` dựng `SharedSpace` từ `SpaceEntry.loaded`, đọc lần đầu nếu chưa có (D2)
-- [ ] 1.4 Tách `close_space` thành `close_tab(index)` (thả `loaded` khi tab cuối của Log Space đóng) và `remove_space(id)`; ✕, ⌘W, Close Others/All dùng `close_tab`; test: đóng tab thì Log Space còn trong `spaces`
+- [x] 1.1 Thêm `SourceSpec`, `ViewState`, `SpaceEntry` (D1, D3) với serde; test round-trip JSON cho từng loại nguồn
+- [x] 1.2 Tách `Ws::spaces` thành `spaces: Vec<SpaceEntry>` và `tabs: Vec<TabRef>`; sửa `open_space_as`/`load_space` ghi vào `SpaceEntry` và mở một `TabRef`
+- [x] 1.3 Tab bar đọc `tabs`, sidebar đọc `spaces`; `activate` dựng `SharedSpace` từ `SpaceEntry.loaded`, đọc lần đầu nếu chưa có (D2)
+- [x] 1.4 Tách `close_space` thành `close_tab(index)` (thả `loaded` khi tab cuối của Log Space đóng) và `remove_space(id)`; ✕, ⌘W, Close Others/All dùng `close_tab`; test: đóng tab thì Log Space còn trong `spaces`
 
 ## 2. Trạng thái xem theo Log Space
 
-- [ ] 2.1 `ViewState::capture(w)` và `ViewState::apply(w)` cho Search Expression, regex, Filter, Highlights, Focus Tab, chế độ xem, `cols`, `det_cols`, Log Name Column
-- [ ] 2.2 `activate` lưu trạng thái của tab rời đi và áp trạng thái của tab tới; File View có `ViewState` riêng
-- [ ] 2.3 Test: Filter trên "Payment", chuyển sang "Auth" thấy mọi dòng, chuyển lại vẫn có Filter
+- [x] 2.1 `ViewState::capture(w)` và `ViewState::apply(w)` cho Search Expression, regex, Filter, Highlights, Focus Tab, chế độ xem, `cols`, `det_cols`, Log Name Column
+- [x] 2.2 `activate` lưu trạng thái của tab rời đi và áp trạng thái của tab tới; File View có `ViewState` riêng
+- [x] 2.3 Test: Filter trên "Payment", chuyển sang "Auth" thấy mọi dòng, chuyển lại vẫn có Filter
 
 ## 3. Lưu và khôi phục
 

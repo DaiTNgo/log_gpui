@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 /// One Bookmark as kept: the files of the view it was made on, and its lines
 /// as (place in `paths`, line in that file).
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Saved {
     pub list: u32,
     pub note: String,
@@ -217,7 +217,7 @@ pub fn install(w: Ws) {
         st.written = text;
     });
     effect(move || {
-        let spaces = w.spaces.get();
+        let spaces = w.loaded();
         w.marks.kept.with(|_| ());
         untracked(|| {
             let fresh: Vec<SharedSpace> = spaces.iter().filter(|s| kept_space(w, s) && ST.with(|st| st.borrow_mut().seen.insert(s.id))).cloned().collect();

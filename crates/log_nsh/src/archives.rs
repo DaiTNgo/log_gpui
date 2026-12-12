@@ -32,6 +32,11 @@ pub fn origin(path: &Path) -> Option<Origin> {
     ORIGINS.lock().unwrap().as_ref().and_then(|m| m.get(path).cloned())
 }
 
+/// Where the entry `entry` of `archive` was unpacked in this run, if it was.
+pub fn unpacked(archive: &Path, entry: &str) -> Option<PathBuf> {
+    ORIGINS.lock().unwrap().as_ref().and_then(|m| m.iter().find(|(_, o)| o.archive == archive && o.entry == entry).map(|(p, _)| p.clone()))
+}
+
 pub fn kind(path: &Path) -> Option<ArchiveKind> {
     if !path.is_file() {
         return None;

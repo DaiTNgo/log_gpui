@@ -198,6 +198,10 @@ pub fn go(w: Ws) {
     // A Live Glob keeps looking for files that start to match.
     if let Some(pat) = typed {
         if super::is_live(w, id) {
+            let dir = device::dir_of(&pat);
+            let pattern = pat.strip_prefix(&dir).unwrap_or(&pat).to_string();
+            let name = w.name_of(id).unwrap_or_default();
+            super::keep_sources(w, id, &name, vec![crate::saved::SourceSpec::LiveGlob { device: device.clone(), dir, pattern, stopped: false }]);
             watch_glob(w, id, device, pat);
         }
     }
@@ -408,7 +412,7 @@ pub fn footer(w: Ws) -> View {
     let into_text = match &into_name {
         Some(n) => n.clone(),
         None => {
-            let taken = w.spaces.with(|v| v.iter().map(|s| s.space.name.clone()).collect::<Vec<_>>());
+            let taken = w.spaces.with(|v| v.iter().map(|e| e.name.clone()).collect::<Vec<_>>());
             format!("a new Live Log Space “{}”", crate::space::numbered(&device, &taken))
         }
     };

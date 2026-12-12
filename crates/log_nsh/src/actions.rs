@@ -30,8 +30,9 @@ pub struct Item {
 }
 
 impl Ws {
+    /// The Log Space `id` as read now (None: no tab reads it).
     fn space_of(self, id: u64) -> Option<SharedSpace> {
-        self.spaces.with(|v| v.iter().find(|s| s.id == id).cloned())
+        self.loaded_space(id)
     }
 
     /// What the log tab shows now: the space, or the file shown alone.
@@ -104,9 +105,15 @@ impl Ws {
             return items;
         }
         let mut out: Vec<Item> = Vec::new();
-        let Some(sp) = self.space_of(match t {
+        let id = match t {
             Target::Space(id) | Target::File(id, _) => id,
-        }) else {
+        };
+        let Some(sp) = self.space_of(id) else {
+            // Not read now (no tab): only what needs no file.
+            if self.name_of(id).is_some() {
+                out.push(Item { label: "Rename…", sep: false, run: Box::new(move || crate::space_ask::rename(self, Target::Space(id))) });
+                out.push(Item { label: "Remove Log Space…", sep: false, run: Box::new(move || crate::space_ask::remove(self, id)) });
+            }
             return out;
         };
         let many = sp.space.files.len() > 1;
@@ -221,7 +228,18 @@ impl Ws {
         let id = match t {
             Target::Space(id) | Target::File(id, _) => id,
         };
-        let Some(sp) = self.space_of(id) else { return };
+        let Some(sp) = self.space_of(id) else {
+            // Not read now: only its name changes.
+            if let (Target::Space(_), Some(old)) = (t, self.name_of(id)) {
+                self.spaces.update(|v| {
+                    if let Some(e) = v.iter_mut().find(|e| e.id == id) {
+                        e.name = new.clone();
+                    }
+                });
+                self.say(format!("Renamed {old} to {new}"));
+            }
+            return;
+        };
         let old_name = match t {
             Target::Space(_) => sp.space.name.clone(),
             Target::File(_, i) => sp.space.files.get(i).map(|f| f.name.clone()).unwrap_or_default(),

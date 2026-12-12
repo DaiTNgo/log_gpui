@@ -1,5 +1,6 @@
-//! The tab bar: ← → go back and forward through the tabs shown, one tab per
-//! open Log Space then one per page, and + (Open Files…, ⌘O) at the end.
+//! The tab bar: ← → go back and forward through the tabs shown, the tabs of
+//! Log Spaces (`Ws::tabs`) then one per page, and + (Open Files…, ⌘O) at the
+//! end. ✕ closes a tab; its Log Space stays in the sidebar.
 
 use crate::kit::*;
 use crate::state::*;
@@ -52,7 +53,7 @@ impl History {
 
 fn is_open(w: Ws, s: &Spot) -> bool {
     match s {
-        Spot::Space(id) => w.spaces.with(|v| v.iter().any(|x| x.id == *id)),
+        Spot::Space(id) => w.tabs.with(|v| v.iter().any(|t| t.space == *id)),
         Spot::Page(p) => w.pages.with(|v| v.contains(p)),
     }
 }
@@ -66,8 +67,8 @@ fn go(w: Ws, hist: Signal<History>, moving: Signal<bool>, back: bool) {
         Spot::Space(id) => {
             if w.file.with_untracked(|f| f.as_ref().map(|f| f.id)) == Some(id) {
                 w.page.set(None);
-            } else if let Some(sp) = w.spaces.with_untracked(|v| v.iter().find(|x| x.id == id).cloned()) {
-                w.activate(Some(sp));
+            } else if let Some(i) = w.tabs.with_untracked(|v| v.iter().position(|t| t.space == id)) {
+                w.activate_tab(i);
             }
         }
         Spot::Page(p) => w.show_page(p),
@@ -76,9 +77,7 @@ fn go(w: Ws, hist: Signal<History>, moving: Signal<bool>, back: bool) {
 }
 
 pub fn tab_bar(w: Ws) -> View {
-    let Ws { spaces, file, status, .. } = w;
-    let activate = move |sp: Option<SharedSpace>| w.activate(sp);
-    let close_space = move |id: u64| w.close_space(id);
+    let Ws { spaces, tabs, file, status, .. } = w;
     let hist = signal(History::default());
     let moving = signal(false);
     // Every tab shown joins the history, unless ← or → showed it.
@@ -96,7 +95,7 @@ pub fn tab_bar(w: Ws) -> View {
     let arrow = move |back: bool| {
         let can = move || {
             // Read the tabs open, so the arrow updates when one closes.
-            spaces.with(|_| ());
+            tabs.with(|_| ());
             w.pages.with(|_| ());
             hist.with(|h| h.can(back, |s| is_open(w, s)))
         };
@@ -133,14 +132,15 @@ pub fn tab_bar(w: Ws) -> View {
                 .child(arrow(true))
                 .child(arrow(false)),
         )
-        // One tab per open Log Space; × closes it.
+        // The tabs of Log Spaces; × closes one (its Log Space stays).
         .child(dynamic(move || {
             // A space's tab is current only while no page shows over it.
             let shown = if w.page.with(|p| p.is_some()) { None } else { file.with(|f| f.as_ref().map(|f| f.id)) };
             let mut row = view().flex_row().items_stretch().overflow_hidden();
-            for sp in spaces.get() {
-                let on = shown == Some(sp.id);
-                let (pick, id) = (sp.clone(), sp.id);
+            for (i, t) in tabs.get().into_iter().enumerate() {
+                let id = t.space;
+                let on = shown == Some(id);
+                let name = spaces.with(|v| v.iter().find(|e| e.id == id).map(|e| e.name.clone())).unwrap_or_default();
                 row = row.child(
                     view()
                         .flex_row()
@@ -155,14 +155,14 @@ pub fn tab_bar(w: Ws) -> View {
                         .test_id(&format!("tab-{id}"))
                         .on_press(move || {
                             // Back from a page to the space it covered: keep its line and scroll.
-                            if w.file.with(|f| f.as_ref().map(|f| f.id)) == Some(pick.id) {
+                            if w.file.with(|f| f.as_ref().map(|f| f.id)) == Some(id) {
                                 w.page.set(None);
                             } else {
-                                activate(Some(pick.clone()));
+                                w.activate_tab(i);
                             }
                         })
                         .child(dot(if on { pal::ACCENT } else { pal::GHOST }, 7.0))
-                        .child(ui(sp.space.name.clone()).max_w(px(180.0)).truncate().text_color(rgb(if on { pal::FG } else { pal::MUTED })))
+                        .child(ui(name).max_w(px(180.0)).truncate().text_color(rgb(if on { pal::FG } else { pal::MUTED })))
                         .child(
                             view()
                                 .w(px(18.0))
@@ -171,9 +171,9 @@ pub fn tab_bar(w: Ws) -> View {
                                 .items_center()
                                 .justify_center()
                                 .hover(|s| s.bg(rgb(pal::HOVER)))
-                                .label("Close Log Space")
+                                .label("Close Tab")
                                 .test_id(&format!("close-tab-{id}"))
-                                .on_press(move || close_space(id))
+                                .on_press(move || w.close_tab(i))
                                 .child(icon(ic::CLOSE, 8.0).text_color(rgb(pal::FAINT))),
                         ),
                 );
