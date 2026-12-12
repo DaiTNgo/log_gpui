@@ -346,6 +346,33 @@ impl Space {
         None
     }
 
+    /// Row `n`'s own timestamp (µs) from the Line Index, when the line has
+    /// one (a Continuation Line has none of its own).
+    pub fn own_time(&self, n: usize) -> Option<i64> {
+        let (f, line) = self.at(n)?;
+        let m = self.files[f].parsed.indexed.as_ref()?.meta(line)?;
+        (m.flags & log_core::index::meta::flags::OWN_TS != 0).then_some(m.ts_us)
+    }
+
+    /// The row whose timestamp row `n` goes by: itself when it has one, its
+    /// Parent Line's row when it is a Continuation Line; None when neither
+    /// has a timestamp.
+    pub fn timed_row(&self, n: usize) -> Option<usize> {
+        if self.own_time(n).is_some() {
+            return Some(n);
+        }
+        let (f, line) = self.at(n)?;
+        let parent = self.files[f].parsed.indexed.as_ref()?.meta(line)?.parent_of(line)?;
+        let row = self.row_of(f, parent)?;
+        self.own_time(row).map(|_| row)
+    }
+
+    /// Row `n`'s MODULE (empty when it has none), read again from its line.
+    pub fn module_of(&self, n: usize) -> String {
+        let Some((f, line)) = self.at(n) else { return String::new() };
+        self.files[f].parsed.entry(line).map(|e| e.tag().to_string()).unwrap_or_default()
+    }
+
     /// What the Go to time field holds is a time this space has.
     pub fn has_time(&self, g: GoTo) -> Option<u64> {
         match (g, self.stats.first_ms, self.stats.last_ms) {

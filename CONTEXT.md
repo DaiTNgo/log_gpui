@@ -379,7 +379,7 @@ A mode of Focus Find, switched on and off per Focus Tab with the funnel in the f
 _Avoid_: Pane filter, find-only mode.
 
 **Inspector**:
-A panel that always shows the whole stored text of the current line, with its Continuation Lines; clicking a line changes it, and ⌘I or its button at the right of the status bar hides and shows it. It is docked below the view by default, and can be dragged to dock beside the Focus Pane or under the context sidebar, or to float anywhere; where it is is remembered. It is the only place a line is read exactly as stored, all at once.
+A panel that always shows the whole stored text of the current line, with its Continuation Lines; clicking a line changes it, and ⌘I or its button at the right of the status bar hides and shows it. It is docked below the view by default, and can be dragged to dock beside the Focus Pane or under the context sidebar, or to float anywhere; where it is is remembered. It is the only place a line is read exactly as stored, all at once. Above that text, the Time band says how long the current line (a Continuation Line: its Parent Line) comes after the line above it, the line above of the same MODULE, the line above of the same Source File (a Log Space of two files or more), and the first line (a Static Log Space) or the last Break (a Live one); each row is a press away from the line it measures from. The band is not part of the line's text: selecting and copying the text never takes it.
 _Avoid_: Details, fields panel, Raw View.
 
 **Go to Line**:

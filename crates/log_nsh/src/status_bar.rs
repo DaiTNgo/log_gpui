@@ -2,6 +2,7 @@
 
 use crate::kit::*;
 use crate::state::*;
+use crate::time_delta::{SCAN_NOW, Span, selection_span, selection_span_quick};
 use nsh_core::prelude::*;
 
 /// The status bar of the tab shown: Settings and a Log Format have only the dock
@@ -49,6 +50,7 @@ fn docks_bar(w: Ws) -> View {
 fn log_status_bar(w: Ws) -> View {
         let Ws { file, stats, selected, left, side, focus_open, .. } = w;
     let line_count = move || w.line_count();
+    let sel = selection_delta(w);
     let dock = |p: LeftPanel, path: &'static str, label: &'static str, id: &'static str| {
         icon_btn(path, label, id, move || left.get() == Some(p), move || left.set(if left.get() == Some(p) { None } else { Some(p) }))
     };
@@ -110,9 +112,12 @@ fn log_status_bar(w: Ws) -> View {
         }))
         .child(
             mono(move || {
-                SharedString::from(match selected.get() {
-                    Some(n) => format!("{} of {}", spaced(n + 1), spaced(line_count())),
-                    None => format!("{} lines", spaced(line_count())),
+                // A Line Selection of two lines or more: how many, and the Δt between them.
+                SharedString::from(match (sel.get(), selected.get()) {
+                    (Some((count, Some(span))), _) => format!("{} lines · Δt {}", spaced(count), span.text()),
+                    (Some((count, None)), _) => format!("{} lines", spaced(count)),
+                    (None, Some(n)) => format!("{} of {}", spaced(n + 1), spaced(line_count())),
+                    (None, None) => format!("{} lines", spaced(line_count())),
                 })
             })
             .text_size(px(11.5))
@@ -140,6 +145,40 @@ fn log_status_bar(w: Ws) -> View {
         .child(icon_btn(BOTTOM_VIEW, "Bottom View  ⌘J — Focus, Bookmarks, Terminal, Inspector", "bottom-view", move || focus_open.get(), move || crate::bottom::toggle(w)))
         // Only while the right dock is hidden: when it shows, its footer's hide button sits in this corner.
         .child(when(move || !side.get(), move || icon_btn(ic::RIGHT_DOCK, "Show the right dock: Filter, Highlights, Columns  ⌘⌥B", "dock-right", || false, move || side.set(true))))
+}
+
+/// The Line Selection while it has two lines or more: how many, and the
+/// span between its earliest and latest timestamps (None without any, or
+/// while a big selection is read in the background).
+fn selection_delta(w: Ws) -> Signal<Option<(usize, Option<Span>)>> {
+    let sel = signal(None);
+    let seq = signal(0u64);
+    effect(move || {
+        let rows = w.marks.lines.get();
+        let sp = w.file.get();
+        untracked(|| {
+            let g = seq.get() + 1;
+            seq.set(g);
+            let Some(sp) = sp.filter(|_| rows.len() >= 2) else { return sel.set(None) };
+            let count = rows.len();
+            if count <= SCAN_NOW {
+                return sel.set(Some((count, selection_span(&sp.space, &rows))));
+            }
+            // A run of lines of one file: its ends are enough; else read it all, in the background.
+            if let Some(span) = selection_span_quick(&sp.space, &rows) {
+                return sel.set(Some((count, span)));
+            }
+            sel.set(Some((count, None)));
+            spawn(async move {
+                let space = sp.space.clone();
+                let Ok(span) = blocking(move || selection_span(&space, &rows)).await else { return };
+                if seq.try_get() == Some(g) {
+                    sel.try_set(Some((count, span)));
+                }
+            });
+        });
+    });
+    sel
 }
 
 const BOTTOM_VIEW: &str = "M2 3h12v10H2z M2 9.5h12";
