@@ -884,10 +884,8 @@ fn tab_row(w: Ws) -> View {
                 match k {
                     FpTab::Focus => {
                         let many = tabs.len() > 1;
-                        for (i, t) in tabs.iter().enumerate() {
-                            if !tab_place && i == active {
-                                continue;
-                            }
+                        // Split, floating or in a window, the whole group went there.
+                        for (i, t) in tabs.iter().enumerate().filter(|_| tab_place) {
                             let is_open = in_group && i == active;
                             let label = if i == active {
                                 mono(move || SharedString::from(non_empty(w.query.get())))
@@ -905,10 +903,7 @@ fn tab_row(w: Ws) -> View {
                     }
                     FpTab::Bookmarks => {
                         let many = lists.len() > 1;
-                        for &n in &lists {
-                            if !tab_place && n == list {
-                                continue;
-                            }
+                        for &n in lists.iter().filter(|_| tab_place) {
                             let is_open = in_group && n == list;
                             let id = if n == 1 { "fp-bookmarks".to_string() } else { format!("fp-bookmarks-{n}") };
                             let close: Option<(String, Box<dyn Fn()>)> = (is_open && many).then(|| (format!("bm-list-{n}-close"), Box::new(move || close_list(w, n)) as Box<dyn Fn()>));
@@ -980,16 +975,41 @@ fn non_empty(s: String) -> String {
     if s.is_empty() { "(empty)".to_string() } else { s }
 }
 
-/// The name of a split or floating part: a Focus Tab's Search, a Bookmarks list's name.
-fn part_name(w: Ws, k: FpTab) -> String {
-    match k {
-        FpTab::Focus => {
-            let q = w.query.get();
-            if q.is_empty() { "Focus Tab".to_string() } else { q }
-        }
-        FpTab::Bookmarks => list_name(w.bottom.list.get()),
-        _ => name_of(k).to_string(),
+/// The tabs of group `k` where it was moved (split, floating, own window):
+/// a press opens one there; × on the open one while there are two or more;
+/// + adds one. The Terminal and the Inspector have one tab: their name.
+fn group_tabs(w: Ws, k: FpTab) -> View {
+    let name = || ui(name_of(k)).text_size(px(12.0)).text_color(rgb(pal::FG2)).font_weight(FontWeight(500));
+    if !matches!(k, FpTab::Focus | FpTab::Bookmarks) {
+        return view().flex_row().items_center().child(name());
     }
+    view().flex_1().min_w(px(0.0)).flex_row().items_stretch().child(dynamic(move || {
+        let mut v = view().flex_row().items_stretch().gap(px(2.0));
+        if k == FpTab::Focus {
+            let tabs = w.fp.tabs.get();
+            let active = w.fp.active.get();
+            let many = tabs.len() > 1;
+            for (i, t) in tabs.iter().enumerate() {
+                let open = i == active;
+                let label = if open { mono(move || SharedString::from(non_empty(w.query.get()))) } else { mono(non_empty(t.query.clone())) };
+                let close: Option<(String, Box<dyn Fn()>)> = (open && many).then(|| (format!("focus-tab-{}-close", t.number), Box::new(move || crate::focus_pane::close_tab(w, i)) as Box<dyn Fn()>));
+                v = v.child(tab(label, format!("focus-tab-{}", t.number), open, true, close).on_press(move || crate::focus_pane::switch_tab(w, i)));
+            }
+            v = v.child(btn(w, ic::PLUS, "New Focus Tab  ⌘⇧F", "new-focus-tab".into(), |w, _| crate::focus_pane::new_tab(w)).self_center());
+        } else {
+            let lists = w.bottom.lists.get();
+            let list = w.bottom.list.get();
+            let many = lists.len() > 1;
+            for &n in &lists {
+                let open = n == list;
+                let id = if n == 1 { "fp-bookmarks".to_string() } else { format!("fp-bookmarks-{n}") };
+                let close: Option<(String, Box<dyn Fn()>)> = (open && many).then(|| (format!("bm-list-{n}-close"), Box::new(move || close_list(w, n)) as Box<dyn Fn()>));
+                v = v.child(tab(ui(list_name(n)), id, open, true, close).on_press(move || w.bottom.list.set(n)));
+            }
+            v = v.child(btn(w, ic::PLUS, "New Bookmarks", "new-bookmarks".into(), |w, _| new_list(w)).self_center());
+        }
+        v
+    }))
 }
 
 /// The small bar of the part split to the right: ⋮⋮, its name, "split",
@@ -1008,7 +1028,7 @@ fn split_bar(w: Ws, k: FpTab) -> View {
         .border_b(px(1.0))
         .border_color(rgb(pal::CELL_LINE))
         .child(grip(w, k))
-        .child(ui(move || SharedString::from(part_name(w, k))).text_size(px(12.0)).text_color(rgb(pal::FG2)).font_weight(FontWeight(500)).truncate())
+        .child(group_tabs(w, k))
         .child(ui("split").text_size(px(11.0)).text_color(rgb(pal::FAINT)))
         .child(spacer())
         .child(btn(w, SPLIT_ICON, "Back to a tab", format!("{id}-unsplit"), move |w, _| move_to(w, k, Place::Tab)))
@@ -1019,7 +1039,7 @@ fn split_bar(w: Ws, k: FpTab) -> View {
 fn head(w: Ws, k: FpTab, floating: bool) -> View {
     let mut h = view().h(px(30.0)).flex_none().flex_row().items_center().gap(px(6.0)).pl(px(4.0)).pr(px(4.0)).bg(rgb(pal::CHROME)).border_b(px(1.0)).border_color(rgb(pal::LINE));
     h = if floating { h.child(grip(w, k)) } else { h.pl(px(10.0)) };
-    h.child(ui(move || SharedString::from(part_name(w, k))).text_color(rgb(pal::FG)).font_weight(FontWeight(500)).truncate())
+    h.child(group_tabs(w, k))
         .child(spacer())
         .child(btn(w, SPLIT_ICON, "Back to a tab of the Bottom View", format!("{}-to-tab", id_of(k)), move |w, _| move_to(w, k, Place::Tab)))
 }

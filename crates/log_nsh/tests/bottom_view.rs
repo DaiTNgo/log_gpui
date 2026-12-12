@@ -238,6 +238,13 @@ fn the_bottom_view() {
     assert!(shows(&app, "id:focus") && shows(&app, "id:split-bm") && shows(&app, "id:inspector"), "restart: {:?}", texts(&app));
     assert!(kept(&cfg).contains(&format!("bottom_h\t{h}")), "{}", kept(&cfg));
     assert!(shows(&app, "id:focus-tab-2") && shows(&app, "id:fp-bookmarks-2"), "tabs kept: {:?}", texts(&app));
+    // A split takes its whole group: both Bookmarks lists are tabs of the
+    // split part, none is left in the tab row; one pressed there opens there.
+    assert!(shows(&app, "id:split-bm >> id:fp-bookmarks") && shows(&app, "id:split-bm >> id:fp-bookmarks-2"), "{:?}", texts(&app));
+    assert!(!shows(&app, "id:bv-tabs >> id:fp-bookmarks") && !shows(&app, "id:bv-tabs >> id:fp-bookmarks-2"));
+    app.press("id:fp-bookmarks-2").unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:split-bm") && shows(&app, "id:split-bm >> id:bm-list-2-close") && shows(&app, "id:inspector"), "{:?}", texts(&app));
 
     // Reset Panel Layout: every part a tab again, first sizes.
     palette(&mut app, "reset panel layout", "bottom_view.reset");

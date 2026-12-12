@@ -362,8 +362,17 @@ fn current(w: Ws) -> FTab {
     }
 }
 
-/// Keeps the open tab, then opens tab `i`: its Search goes into the view bar's field.
+/// Keeps the open tab, then opens tab `i` and shows the Bottom View on it.
 pub fn open_tab(w: Ws, i: usize) {
+    switch_tab(w, i);
+    w.marks.tab.set(FpTab::Focus);
+    w.focus_open.set(true);
+}
+
+/// Keeps the open tab, then makes tab `i` the open one: its Search goes into
+/// the view bar's field. Where the group sits does not change (a tab pressed
+/// in the split part, a floating part or its window).
+pub fn switch_tab(w: Ws, i: usize) {
     let fp = w.fp;
     let now = current(w);
     let mut v = fp.tabs.get_untracked();
@@ -381,8 +390,6 @@ pub fn open_tab(w: Ws, i: usize) {
     fp.find_filter.set(t.find_filter);
     fp.pen.set(t.pen);
     fp.find_at.set(None);
-    w.marks.tab.set(FpTab::Focus);
-    w.focus_open.set(true);
 }
 
 /// + (⌘⇧F): a new, empty Focus Tab, numbered one more than the largest.
@@ -401,7 +408,11 @@ fn add_tab(w: Ws, make: impl FnOnce(u32) -> FTab) {
     let number = fp.tabs.with_untracked(|v| v.iter().map(|t| t.number).max().unwrap_or(0)) + 1;
     fp.tabs.update(|v| v.push(make(number)));
     let i = fp.tabs.with_untracked(|v| v.len() - 1);
-    open_tab(w, i);
+    if crate::bottom::place(w, FpTab::Focus) == crate::bottom::Place::Tab {
+        open_tab(w, i);
+    } else {
+        switch_tab(w, i);
+    }
 }
 
 /// Close tab: the last Focus Tab stays. The tab after it (or before) opens.
