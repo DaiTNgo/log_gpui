@@ -242,5 +242,40 @@ fn live_log_spaces() {
     app.choose_menu_item("Remove from Log Space").unwrap();
     until(&mut app, "file removed", |a| has(a, "Removed worker.log from prod-2 — it is no longer followed; the file on prod-2 is unchanged") && !shows(a, "id:space-1-file-1"));
 
+    // ---- Closing the last tab of a Live Log Space stops it; opened again from the sidebar it follows again.
+    let following = fake.following();
+    app.press("id:close-tab-1").unwrap();
+    until(&mut app, "prod-2 stopped", |a| !shows(a, "id:tab-1"));
+    assert!(fake.told(APP).contains(&SourceCommand::Close), "its source closed at once");
+    assert_eq!(fake.following(), following - 1);
+    assert!(shows(&app, "id:space-1"), "it stays in the sidebar: {:?}", texts(&app));
+    app.press("id:space-1").unwrap();
+    until(&mut app, "prod-2 again", |a| shows(a, "id:tab-1") && has(a, "api line 10") && has(a, "Live · prod-2"));
+    assert!(!has(&app, "api line 3"), "the removed worker.log is not followed again: {:?}", texts(&app));
+    assert_eq!(fake.following(), following);
+    assert_eq!(fake.starts.lock().unwrap().last(), Some(&(APP.to_string(), None)), "read from its Starting Time (none: its last lines)");
+
+    // ---- A Live Glob: closed, its files stop and prod-3 is let go; opened again, it reads the files that match then (a Gone one does not come back).
+    fake.put("/var/log/glob/a.log", &line(60, "INFO"));
+    fake.put("/var/log/glob/b.log", &line(61, "WARN"));
+    open_on(&mut app, "prod-3:/var/log/glob/*.log");
+    until(&mut app, "glob typed", |a| texts(a).iter().any(|t| t.starts_with("Follow a.log, b.log of prod-3")));
+    app.press("id:pk-follow").unwrap();
+    until(&mut app, "glob space", |a| has(a, "api line 60") && has(a, "api line 61") && has(a, "Live · prod-3"));
+    let id = (0..64).rev().find(|n| shows(&app, &format!("id:tab-{n}"))).unwrap();
+    let following = fake.following();
+    let let_go = fake.disconnected.lock().unwrap().iter().filter(|d| *d == "prod-3").count();
+    app.press(&format!("id:close-tab-{id}")).unwrap();
+    until(&mut app, "glob stopped", |a| !shows(a, &format!("id:tab-{id}")));
+    assert_eq!(fake.following(), following - 2, "both files stop");
+    assert_eq!(fake.disconnected.lock().unwrap().iter().filter(|d| *d == "prod-3").count(), let_go + 1, "nothing else reads prod-3: its connection ends");
+    assert!(shows(&app, &format!("id:space-{id}")), "{:?}", texts(&app));
+    fake.remove("/var/log/glob/b.log");
+    fake.put("/var/log/glob/c.log", &line(62, "INFO"));
+    app.press(&format!("id:space-{id}")).unwrap();
+    until(&mut app, "glob again", |a| shows(a, &format!("id:tab-{id}")) && has(a, "api line 60") && has(a, "api line 62"));
+    assert!(!has(&app, "api line 61"), "b.log is Gone: {:?}", texts(&app));
+    assert_eq!(fake.following(), following);
+
     let _ = std::fs::remove_dir_all(&root);
 }
