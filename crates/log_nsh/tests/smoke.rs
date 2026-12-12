@@ -67,7 +67,7 @@ fn opens_a_file_in_the_workspace_and_toggles_the_docks() {
     app.wait(Duration::from_millis(300)).unwrap();
     let all = texts(&app);
     println!("DOCKS {all:?}");
-    assert!(all.iter().any(|t| t == "3 shown"), "Columns: {all:?}");
+    assert!(app.screen().count("id:col-module").unwrap() == 1 && !all.iter().any(|t| t.ends_with(" shown") && t != "always shown"), "Columns, no count: {all:?}");
     assert!(all.iter().any(|t| t == "Inspector") && app.screen().count("id:focus-tab-1").unwrap() == 1, "the Bottom View shows: {all:?}");
     assert!(all.iter().any(|t| t == "Add Device"), "Devices panel: {all:?}");
 
@@ -75,7 +75,7 @@ fn opens_a_file_in_the_workspace_and_toggles_the_docks() {
     // the footer's hide button closes the dock, the status bar's toggle brings it back.
     app.press("id:panel-columns").unwrap();
     app.wait(Duration::from_millis(200)).unwrap();
-    assert!(texts(&app).iter().any(|t| t == "3 shown"), "Columns stays: {:?}", texts(&app));
+    assert!(app.screen().count("id:col-module").unwrap() == 1, "Columns stays: {:?}", texts(&app));
     // One right-dock button in that corner: while the dock shows, only the footer's hide button.
     assert!(app.press("id:dock-right").is_err(), "status bar has no dock button while the dock shows");
     app.press("id:hide-right-dock").unwrap();

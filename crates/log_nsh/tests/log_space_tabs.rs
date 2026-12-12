@@ -35,6 +35,17 @@ fn wait_for_text(app: &mut Headless, t: &str) {
     panic!("{t:?} never showed: {:?}", texts(app));
 }
 
+/// Waits until the Filter panel shows a condition on: its "Clear all".
+fn wait_for_filter(app: &mut Headless) {
+    for _ in 0..40 {
+        if shows(app, "id:filter-clear-all") && !has(app, "No conditions — every line shows") {
+            return;
+        }
+        app.wait(Duration::from_millis(50)).unwrap();
+    }
+    panic!("no Filter condition: {:?}", texts(app));
+}
+
 fn open(app: &mut Headless, path: &std::path::Path) {
     app.press("id:open-files").unwrap();
     app.wait(Duration::from_millis(200)).unwrap();
@@ -79,8 +90,7 @@ fn each_log_space_keeps_its_view_and_closing_tabs_keeps_the_spaces() {
     app.press("id:fcol-level").unwrap();
     wait_for_text(&mut app, "Show only");
     app.press("id:fval-level-error").unwrap();
-    wait_for_text(&mut app, "1 condition on");
-    wait_for_text(&mut app, "Focus Pane: 2 of 5 lines");
+    wait_for_filter(&mut app);
     app.type_text("id:search", "billing").unwrap();
     app.wait(Duration::from_millis(300)).unwrap();
 
@@ -88,14 +98,13 @@ fn each_log_space_keeps_its_view_and_closing_tabs_keeps_the_spaces() {
     open(&mut app, &auth);
     wait_for_text(&mut app, "3 lines");
     wait_for_text(&mut app, "No conditions — every line shows");
-    wait_for_text(&mut app, "Focus Pane: every line (3)");
     assert_eq!(app.screen().input_text("id:search"), Ok(Some("")), "{:?}", texts(&app));
     assert!(shows(&app, "id:tab-1") && shows(&app, "id:tab-2"));
 
     // Back on "payment.log": its Filter and Search are there again.
     app.press("id:tab-1").unwrap();
     wait_for_text(&mut app, "5 lines");
-    wait_for_text(&mut app, "1 condition on");
+    wait_for_filter(&mut app);
     assert_eq!(app.screen().input_text("id:search"), Ok(Some("billing")), "{:?}", texts(&app));
     // And on "auth.log" again: still none.
     app.press("id:tab-2").unwrap();
@@ -113,7 +122,7 @@ fn each_log_space_keeps_its_view_and_closing_tabs_keeps_the_spaces() {
     // Opened again from the sidebar: read again, its Filter kept.
     app.press("id:space-1").unwrap();
     wait_for_text(&mut app, "5 lines");
-    wait_for_text(&mut app, "1 condition on");
+    wait_for_filter(&mut app);
     assert!(shows(&app, "id:tab-1") && !shows(&app, "id:tab-2"), "{:?}", texts(&app));
 
     let _ = std::fs::remove_dir_all(&root);

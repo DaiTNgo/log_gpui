@@ -37,9 +37,6 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                         .child(mono(label).flex_1().text_color(rgb(pal::FG)))
                         .child(switch(on))
                 };
-                let m = merged();
-                // TIMESTAMP and MESSAGE always show.
-                let shown = 2 + (m && c.source) as usize + c.level as usize + c.module as usize + w.det_cols.with(|v| v.len());
                 let fixed = |label: &'static str, note: &'static str, id: &'static str| {
                     view()
                         .h(px(26.0))
@@ -54,7 +51,7 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                         .child(ui(note).text_size(px(11.0)).text_color(rgb(pal::FAINT)))
                 };
                 view()
-                    .child(head(Panel::Columns.label(), format!("{shown} shown"), None))
+                    .child(head(Panel::Columns.label(), "", None))
                     .child(fixed("TIMESTAMP", "always shown", "col-time").mt(px(4.0)))
                     // Switched here, SOURCE no longer follows Settings' Source Column.
                     .child(when(move || merged(), move || row("SOURCE", cols.get().source, "col-source", |c| {
@@ -134,11 +131,13 @@ pub fn is_detected(key: &str) -> bool {
     !log_core::columns::BUILT_IN.iter().any(|(k, _)| *k == key)
 }
 
-/// Columns' "Detected" section: the fields of the lines, each a switch, off at first.
+/// Columns' "Detected" section: the fields of the lines, each a switch, off
+/// at first; the field most lines hold on top, no count shown.
 fn detected_columns(w: Ws) -> impl IntoElement {
     let fh = w.fh;
     dynamic(move || {
-        let keys: Vec<(String, usize)> = fh.columns.with(|v| v.iter().filter(|c| is_detected(&c.key)).map(|c| (c.key.clone(), c.values.len())).collect());
+        let mut keys: Vec<(String, usize)> = fh.columns.with(|v| v.iter().filter(|c| is_detected(&c.key)).map(|c| (c.key.clone(), c.lines)).collect());
+        keys.sort_by(|a, b| b.1.cmp(&a.1));
         let mut v = view();
         if keys.is_empty() {
             return v;
@@ -234,8 +233,8 @@ fn checkbox(ticked: bool, hide: bool) -> View {
 
 const BAD: u32 = 0xC2362F;
 
-/// The Filter panel: the Time Range, a row per column, "+ Filter by column",
-/// and how many lines go to the Focus Pane.
+/// The Filter panel: the Time Range, a row per column, "+ Filter by column".
+/// No counts: how many lines pass is read in the Focus Tab's Find bar.
 fn filter(w: Ws) -> View {
     let Ws { fh, time_from, time_to, .. } = w;
     let time_field = |placeholder: &'static str, sig: Signal<String>, id: &'static str| {
@@ -257,16 +256,15 @@ fn filter(w: Ws) -> View {
             .on_change(move |s: &str| sig.set(s.to_string()))
             .test_id(&id)
     };
-    let summary = move || {
-        let paused = fh.paused();
-        SharedString::from(match fh.active(w) {
-            0 => "No conditions — every line shows".to_string(),
-            1 if paused => "1 condition, paused".to_string(),
-            n if paused => format!("{n} conditions, paused"),
-            1 => "1 condition on".to_string(),
-            n => format!("{n} conditions on"),
-        })
-    };
+    // Only "paused" while the Filter is paused; nothing while it runs.
+    let summary = move || SharedString::from(if fh.active(w) > 0 && fh.paused() { "paused" } else { "" });
+    // "Clear all", while the Filter has a condition or a Time Range: every condition goes, with an Undo.
+    let clear_all = dynamic(move || {
+        if fh.active(w) == 0 {
+            return view();
+        }
+        link("Clear all", "filter-clear-all".to_string(), move || fh.clear_all(w))
+    });
     // Pause / Resume, while the Filter has a condition: every line goes to the Bottom View, the conditions are kept.
     let pause = dynamic(move || {
         if fh.active(w) == 0 {
@@ -289,7 +287,7 @@ fn filter(w: Ws) -> View {
             .child(icon(if paused { "M5 3.5l7 4.5-7 4.5z" } else { "M5.5 3.5v9 M10.5 3.5v9" }, 12.0).text_color(rgb(if paused { pal::ACCENT } else { pal::MUTED })))
     });
     view()
-        .child(head(Panel::Filter.label(), summary, Some(view().child(pause))))
+        .child(head(Panel::Filter.label(), summary, Some(view().flex_row().items_center().child(clear_all).child(pause))))
         .child(
             view()
                 .mt(px(4.0))
@@ -303,8 +301,31 @@ fn filter(w: Ws) -> View {
                 .child(ui("Time").w(px(42.0)).text_size(px(12.0)).text_color(rgb(pal::FG)))
                 .child(time_field("from", time_from, "time-from"))
                 .child(ui("–").text_color(rgb(pal::GHOST)))
-                .child(time_field("to", time_to, "time-to")),
+                .child(time_field("to", time_to, "time-to"))
+                // × while From or To has something: empties both, with an Undo.
+                .child(dynamic(move || {
+                    if time_from.get().trim().is_empty() && time_to.get().trim().is_empty() {
+                        return view();
+                    }
+                    view()
+                        .w(px(18.0))
+                        .h(px(18.0))
+                        .flex_none()
+                        .rounded(px(4.0))
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(pal::HOVER)))
+                        .label("Clear the Time Range")
+                        .test_id("time-clear")
+                        .on_press(move || fh.clear_time(w))
+                        .child(icon(ic::CLOSE, 10.0).text_color(rgb(pal::MUTED)))
+                })),
         )
+        // No column has a condition and no Time Range: the empty state.
+        .child(when(move || fh.active(w) == 0, move || {
+            ui("No conditions — every line shows").pl(px(15.0)).pt(px(4.0)).pb(px(2.0)).text_size(px(11.5)).text_color(rgb(pal::HINT)).test_id("filter-empty")
+        }))
         .child(dynamic(move || {
             let shown = fh.shown.get();
             // SOURCE means something only while several files show merged.
@@ -338,7 +359,8 @@ fn filter(w: Ws) -> View {
                 }
                 for c in cols {
                     let key = c.key.clone();
-                    let n = if c.overflow { "too many values".to_string() } else { format!("{} value{}", spaced(c.values.len()), if c.values.len() == 1 { "" } else { "s" }) };
+                    // The column's name only; "too many values" (no number) on one that cannot be filtered.
+                    let n = if c.overflow { "too many values" } else { "" };
                     let mut item = view()
                         .h(px(24.0))
                         .flex_row()
@@ -350,7 +372,9 @@ fn filter(w: Ws) -> View {
                         .child(ui(if is_detected(&c.key) { "detected" } else { "" }).text_size(px(10.5)).text_color(rgb(pal::FAINT)))
                         .child(ui(n).text_size(px(11.0)).text_color(rgb(pal::FAINT)));
                     if c.overflow {
-                        item = item.label("Too many values to filter (at most 1000). Search for it instead.");
+                        const WHY: &str = "Too many values to filter (at most 1000). Search for it instead.";
+                        // Not added: says why, in the tooltip and when picked.
+                        item = item.label(WHY).on_press(move || w.say(WHY.to_string()));
                     } else {
                         item = item.cursor_pointer().hover(|s| s.bg(rgb(pal::HOVER))).on_press(move || {
                             let mut v = fh.shown.get_untracked();
@@ -367,24 +391,10 @@ fn filter(w: Ws) -> View {
                 menu
             })
         }))
-        .child(
-            ui(move || {
-                SharedString::from(fh.passing.with(|p| match p {
-                    Some(p) if p.rows.len() == p.of => format!("Focus Pane: every line ({})", spaced(p.of)),
-                    Some(p) => format!("Focus Pane: {} of {} lines", spaced(p.rows.len()), spaced(p.of)),
-                    None => String::new(),
-                }))
-            })
-            .mt(px(8.0))
-            .pl(px(15.0))
-            .text_size(px(11.5))
-            .text_color(rgb(pal::HINT))
-            .test_id("filter-pass"),
-        )
 }
 
 /// One column of the Filter: its name and a summary of its condition; expanded,
-/// Show only | Hide, "Find or add value", and its values with their counts.
+/// Show only | Hide, "Find or add value", and its values, most frequent first (no counts).
 fn column_row(w: Ws, key: String) -> View {
     let fh = w.fh;
     let k1 = key.clone();
@@ -466,10 +476,6 @@ fn expanded(w: Ws, key: String) -> View {
             })
             .child(ui(label).text_size(px(11.5)).text_color(move || rgb(if on2() { pal::FG } else { pal::MUTED })))
     };
-    let distinct = {
-        let key = key.clone();
-        move || SharedString::from(fh.columns.with(|c| c.iter().find(|c| c.key == key).map_or(String::new(), |c| format!("{} values", c.values.len()))))
-    };
     let k_find = key.clone();
     let k_add = key.clone();
     let k_list = key.clone();
@@ -495,9 +501,7 @@ fn expanded(w: Ws, key: String) -> View {
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
-                .child(view().flex_row().p(px(2.0)).rounded(px(5.0)).bg(rgb(pal::HOVER)).label("Hide Mode").child(seg("Show only", false)).child(seg("Hide", true)))
-                .child(spacer())
-                .child(ui(distinct).text_size(px(11.0)).text_color(rgb(pal::FAINT))),
+                .child(view().flex_row().p(px(2.0)).rounded(px(5.0)).bg(rgb(pal::HOVER)).label("Hide Mode").child(seg("Show only", false)).child(seg("Hide", true))),
         )
         .child(
             input()
@@ -526,7 +530,7 @@ fn expanded(w: Ws, key: String) -> View {
             let (ticked, custom, hide) = fh.filter.with(|f| f.column(&key).map_or((vec![], vec![], false), |c| (c.values.clone(), c.custom.clone(), c.hide)));
             let mut list = view();
             let values = info.as_ref().map_or(vec![], |i| i.values.clone());
-            for (display, folded, n) in values.iter().filter(|v| ql.is_empty() || v.0.to_lowercase().contains(&ql)).take(6).cloned() {
+            for (display, folded, _) in values.iter().filter(|v| ql.is_empty() || v.0.to_lowercase().contains(&ql)).take(6).cloned() {
                 let on = ticked.contains(&folded);
                 let k = key.clone();
                 let d = display.clone();
@@ -543,8 +547,7 @@ fn expanded(w: Ws, key: String) -> View {
                         .test_id(&format!("fval-{key}-{folded}"))
                         .on_press(move || fh.edit(|f| f.toggle_value(&k, &d)))
                         .child(checkbox(on, hide))
-                        .child(mono(display).flex_1().truncate().text_color(rgb(pal::FG)))
-                        .child(ui(fmt_count(n)).text_size(px(11.0)).text_color(rgb(pal::FAINT))),
+                        .child(mono(display).flex_1().truncate().text_color(rgb(pal::FG))),
                 );
             }
             for t in custom {
@@ -756,13 +759,12 @@ fn rule_row(w: Ws, r: Rule) -> View {
 }
 
 /// In the status bar while the Filter has conditions on and its panel does not
-/// show (the dock hidden, or another panel up): "Filter · N"; pressing it shows
-/// the Filter panel.
+/// show (the dock hidden, or another panel up): "Filter" or "Filter paused",
+/// no number (its tooltip says the conditions); pressing it shows the Filter panel.
 pub fn filter_chip(w: Ws) -> AnyElement {
     let Ws { fh, side, panel, .. } = w;
     dynamic(move || {
-        let n = fh.active(w);
-        if n == 0 || (side.get() && panel.get() == Panel::Filter) {
+        if fh.active(w) == 0 || (side.get() && panel.get() == Panel::Filter) {
             return view();
         }
         let desc = fh.describe(w);
@@ -785,6 +787,6 @@ pub fn filter_chip(w: Ws) -> AnyElement {
                 panel.set(Panel::Filter);
             })
             .child(icon(ic::FILTER, 12.0).text_color(rgb(c)))
-            .child(ui(if paused { "Filter paused".to_string() } else { format!("Filter · {n}") }).text_size(px(12.0)).text_color(rgb(c)))
+            .child(ui(if paused { "Filter paused" } else { "Filter" }).text_size(px(12.0)).text_color(rgb(c)))
     })
 }

@@ -22,7 +22,7 @@ const LOG: &str = "\
 ";
 
 const JSON: &str = r#"{"time":"2026-12-08T10:00:01.000Z","level":"INFO","logger":"api","msg":"order placed","region":"eu"}
-{"time":"2026-12-08T10:00:02.000Z","level":"ERROR","logger":"api","msg":"order failed","region":"us"}
+{"time":"2026-12-08T10:00:02.000Z","level":"ERROR","logger":"api","msg":"order failed","region":"us","user":"bo"}
 "#;
 
 fn texts(app: &Headless) -> Vec<String> {
@@ -59,6 +59,17 @@ fn wait_until(app: &mut Headless, what: &str, ok: impl Fn(&Headless) -> bool) {
 /// The rows the Focus Tab lists, by line number.
 fn listed(app: &Headless) -> Vec<usize> {
     (1..=4).filter(|n| shows(app, &format!("fp-row-{n}"))).collect()
+}
+
+/// The texts that are only a number, sorted.
+fn numbers(app: &Headless) -> Vec<String> {
+    let mut v: Vec<String> = texts(app).into_iter().filter(|t| !t.is_empty() && t.chars().all(|c| c.is_ascii_digit() || c == ' ')).collect();
+    v.sort();
+    v
+}
+
+fn y(app: &Headless, sel: &str) -> f32 {
+    app.screen().layout(sel).unwrap().unwrap_or_else(|| panic!("{sel} not shown")).bounds.origin.y.0
 }
 
 fn background(app: &Headless, row: usize) -> Option<u32> {
@@ -110,7 +121,8 @@ fn one_switch_per_column_for_both_views_kept_per_log_space() {
     // Columns: TIMESTAMP and MESSAGE listed, with a note and no switch.
     app.press("id:panel-columns").unwrap();
     wait_until(&mut app, "Columns", |a| shows(a, "col-message"));
-    assert!(has(&app, "4 shown"), "{:?}", texts(&app));
+    // No count in Columns: its head says nothing next to its name.
+    assert!(!texts(&app).iter().any(|t| t.ends_with(" shown") && t != "always shown"), "{:?}", texts(&app));
     // No column is pinned: TIMESTAMP is "always shown" like MESSAGE.
     assert!(shows(&app, "col-time") && !has(&app, "pinned") && texts(&app).iter().filter(|t| *t == "always shown").count() == 2, "{:?}", texts(&app));
     assert!(shows(&app, "col-level") && shows(&app, "col-module"));
@@ -135,7 +147,7 @@ fn one_switch_per_column_for_both_views_kept_per_log_space() {
     app.press("id:col-level").unwrap();
     wait_until(&mut app, "LEVEL hidden", |a| in_both(a, "level") == (false, false));
     assert_eq!(count(&app, "+1 hidden"), 2, "in both Column Headers: {:?}", texts(&app));
-    assert!(has(&app, "3 shown"), "{:?}", texts(&app));
+    assert!(!texts(&app).iter().any(|t| t.ends_with(" shown") && t != "always shown"), "{:?}", texts(&app));
     app.press("id:col-module").unwrap();
     wait_until(&mut app, "MODULE hidden", |a| in_both(a, "module") == (false, false));
     assert_eq!(count(&app, "+2 hidden"), 2, "{:?}", texts(&app));
@@ -192,7 +204,15 @@ fn one_switch_per_column_for_both_views_kept_per_log_space() {
     assert_eq!(in_both(&app, "level").0, true, "{:?}", texts(&app));
     assert!(shows(&app, "columns-head-module") && !shows(&app, "columns-hidden"), "{:?}", texts(&app));
     app.press("id:panel-columns").unwrap();
+    wait_until(&mut app, "Detected", |a| shows(a, "col-det-region") && shows(a, "col-det-user"));
+    // A Detected Field is its name and a switch, no line count; the one more lines hold on top.
+    let with_columns = numbers(&app);
+    app.press("id:panel-highlights").unwrap();
+    settle(&mut app, 100);
+    assert_eq!(numbers(&app), with_columns, "no count by a Detected Field: {:?}", texts(&app));
+    app.press("id:panel-columns").unwrap();
     wait_until(&mut app, "Detected", |a| shows(a, "col-det-region"));
+    assert!(y(&app, "id:col-det-region") < y(&app, "id:col-det-user"), "region (2 lines) above user (1)");
     assert!(!shows(&app, "columns-head-region"), "Detected Fields start off");
     app.type_text("id:search", "order").unwrap();
     wait_until(&mut app, "Search lists", |a| shows(a, "fp-row-1"));

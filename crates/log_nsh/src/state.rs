@@ -32,6 +32,9 @@ pub enum Undo {
     /// The columns as they were before one was hidden from its Column
     /// Header, in the view it was hidden in (a Log Space or a File View).
     Cols { at: Option<(u64, Option<usize>)>, cols: Cols, det: Vec<String> },
+    /// The Filter and its Time Range as they were before "Clear all" or the
+    /// Time Range's ×, in the view it was cleared in.
+    Filter { at: Option<(u64, Option<usize>)>, filter: log_core::filter::FilterState, from: String, to: String },
 }
 
 /// What Remove Log Space took away, for its Undo.
@@ -547,6 +550,13 @@ impl Ws {
                 if self.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part))) == at {
                     self.cols.set(cols);
                     self.det_cols.set(det);
+                }
+            }
+            Undo::Filter { at, filter, from, to } => {
+                if self.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part))) == at {
+                    self.fh.filter.set(filter);
+                    self.time_from.set(from);
+                    self.time_to.set(to);
                 }
             }
         }

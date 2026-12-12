@@ -29,6 +29,8 @@ pub struct ColInfo {
     pub values: Vec<(String, String, usize)>,
     /// More values than a Filter can tick (log_core's `MAX_DISTINCT`).
     pub overflow: bool,
+    /// Lines that hold the field: Columns lists Detected Fields by it (never shown).
+    pub lines: usize,
 }
 
 impl ColInfo {
@@ -41,7 +43,7 @@ impl ColInfo {
         };
         let mut values: Vec<_> = c.values.iter().filter(|v| v.count > 0).map(|v| (v.display.clone(), v.folded.clone(), v.count)).collect();
         values.sort_by(|a, b| b.2.cmp(&a.2));
-        ColInfo { key: c.key.clone(), name, values, overflow: c.overflow }
+        ColInfo { key: c.key.clone(), name, values, overflow: c.overflow, lines: c.covered() }
     }
 
     /// A Filter Value as the column shows it.
@@ -56,8 +58,6 @@ pub struct Passing {
     pub space: u64,
     seq: u64,
     pub rows: FilterPass,
-    /// Rows of the space.
-    pub of: usize,
 }
 
 impl PartialEq for Passing {
@@ -260,8 +260,7 @@ impl FilterHl {
                     return;
                 };
                 if fh.pass_seq.get_untracked() == seq || fh.passing.with_untracked(|p| p.as_ref().is_none_or(|p| p.space != id)) {
-                    let of = file.with_untracked(|f| f.as_ref().map_or(0, |f| f.space.len()));
-                    fh.passing.set(Some(Passing { space: id, seq, rows, of }));
+                    fh.passing.set(Some(Passing { space: id, seq, rows }));
                 }
             });
         });
@@ -350,6 +349,37 @@ impl FilterHl {
         let mut s = self.filter.get_untracked();
         s.paused = on;
         self.filter.set(s);
+    }
+
+    /// "Clear all": no value ticked, no Custom Value, every column back to
+    /// Show only, no Time Range, not paused. The columns stay in the panel,
+    /// folded. ⌘Z puts the Filter back as it was.
+    pub fn clear_all(self, w: Ws) {
+        let before = self.undo_point(w);
+        self.filter.set(FilterState::default());
+        w.time_from.set(String::new());
+        w.time_to.set(String::new());
+        self.open.set(Vec::new());
+        w.did("Cleared the Filter".to_string(), before);
+    }
+
+    /// The × of the Time Range: empties From and To (typed, or set from the
+    /// histogram), with an Undo.
+    pub fn clear_time(self, w: Ws) {
+        let before = self.undo_point(w);
+        w.time_from.set(String::new());
+        w.time_to.set(String::new());
+        w.did("Cleared the Time Range".to_string(), before);
+    }
+
+    /// What Undo puts back after "Clear all" or the Time Range's ×.
+    fn undo_point(self, w: Ws) -> crate::state::Undo {
+        crate::state::Undo::Filter {
+            at: w.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part))),
+            filter: self.filter.get_untracked(),
+            from: w.time_from.get_untracked(),
+            to: w.time_to.get_untracked(),
+        }
     }
 
     /// How many conditions are on: columns with one, and the Time Range.
@@ -469,7 +499,7 @@ mod tests {
     use super::*;
 
     fn cols() -> Vec<ColInfo> {
-        vec![ColInfo { key: "level".into(), name: "LEVEL".into(), values: vec![("ERROR".into(), "error".into(), 1)], overflow: false }]
+        vec![ColInfo { key: "level".into(), name: "LEVEL".into(), values: vec![("ERROR".into(), "error".into(), 1)], overflow: false, lines: 1 }]
     }
 
     #[test]
