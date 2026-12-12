@@ -2,6 +2,7 @@
 //! the files of a folder on this machine, and the Recent list, kept between
 //! runs. No nsh in here.
 
+use log_core::glob::Glob;
 use std::path::{Path, PathBuf};
 
 /// One row of a folder: a folder to go into, or a file to tick.
@@ -56,30 +57,17 @@ pub fn split_query(q: &str) -> (PathBuf, String) {
     }
 }
 
-/// `*` and `?` match, nothing else is special; no `*` or `?` matches a prefix.
-/// Case is ignored.
+/// A glob (see `log_core::glob`) with case ignored; a pattern with no glob
+/// characters matches as a prefix.
 pub fn matches(pattern: &str, name: &str) -> bool {
-    let (p, n) = (pattern.to_lowercase(), name.to_lowercase());
-    if !p.contains(['*', '?']) {
-        return n.starts_with(&p);
+    if !is_glob(pattern) {
+        return name.to_lowercase().starts_with(&pattern.to_lowercase());
     }
-    fn go(p: &[char], n: &[char]) -> bool {
-        match (p.first(), n.first()) {
-            (None, None) => true,
-            (Some('*'), _) => go(&p[1..], n) || (!n.is_empty() && go(p, &n[1..])),
-            (Some('?'), Some(_)) => go(&p[1..], &n[1..]),
-            (Some(a), Some(b)) if a == b => go(&p[1..], &n[1..]),
-            _ => false,
-        }
-    }
-    let (p, n): (Vec<char>, Vec<char>) = (p.chars().collect(), n.chars().collect());
-    go(&p, &n)
+    Glob::ignore_case(pattern).is_match(name)
 }
 
 /// Whether `pattern` picks several files at once (`*.log`).
-pub fn is_glob(pattern: &str) -> bool {
-    pattern.contains(['*', '?'])
-}
+pub use log_core::glob::is_glob;
 
 /// The folders, then the files, of `dir` whose names `pattern` matches;
 /// hidden ones (`.x`) are left out unless the pattern starts with a dot.
@@ -307,6 +295,7 @@ mod tests {
         assert!(matches("a?p.log", "app.log"));
         assert!(matches("", "anything"));
         assert!(is_glob("*.log") && !is_glob("app"));
+        assert!(matches("APP[0-9].log", "app7.log") && is_glob("app[0-9]"));
     }
 
     #[test]

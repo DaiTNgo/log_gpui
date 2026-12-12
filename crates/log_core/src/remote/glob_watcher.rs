@@ -2,7 +2,8 @@
 //! Globs that point at it, and tells the app what it found. One watcher
 //! serves every Live Glob of the same (Server, folder).
 
-use super::browse::{DirEntry, glob_match, is_glob, list_dir};
+use super::browse::{DirEntry, list_dir};
+use crate::glob::{Glob, is_glob};
 use super::hub::RemoteSession;
 use super::{RemoteHub, ServerStore};
 use async_channel::{Receiver, Sender};
@@ -160,9 +161,10 @@ impl GlobWatcher {
         let count = entries.len();
         // Names a probe is worth: matching files, newest first, not seen as
         // they are now.
+        let patterns: Vec<Option<Glob>> = self.patterns.iter().map(|p| is_glob(p).then(|| Glob::new(p))).collect();
         let mut wanted: Vec<&DirEntry> = entries
             .iter()
-            .filter(|e| !e.is_dir && self.patterns.iter().any(|p| matches_pattern(p, &e.name)))
+            .filter(|e| !e.is_dir && self.patterns.iter().zip(&patterns).any(|(p, g)| matches_pattern(p, g.as_ref(), &e.name)))
             .collect();
         wanted.sort_by_key(|e| std::cmp::Reverse(e.modified));
         wanted.retain(|e| probed.get(&e.name).is_none_or(|p| p.modified != e.modified || p.size != e.size));
@@ -203,8 +205,12 @@ struct Probe {
     archive: bool,
 }
 
-fn matches_pattern(pattern: &str, name: &str) -> bool {
-    if is_glob(pattern) { glob_match(pattern, name) } else { pattern == name }
+/// `glob` is `pattern` compiled when it is a glob; a plain name matches itself.
+fn matches_pattern(pattern: &str, glob: Option<&Glob>, name: &str) -> bool {
+    match glob {
+        Some(glob) => glob.is_match(name),
+        None => pattern == name,
+    }
 }
 
 fn shell_quote(text: &str) -> String {

@@ -634,6 +634,7 @@ impl LiveGlob {
     /// still matches (none when the Server changed).
     pub fn edited(&self, server_id: &str, dir: &str, pattern: &str) -> LiveGlob {
         let same_server = self.server_id == server_id;
+        let glob = crate::glob::Glob::new(pattern);
         LiveGlob {
             glob_id: self.glob_id.clone(),
             server_id: server_id.to_string(),
@@ -645,7 +646,7 @@ impl LiveGlob {
                 .filter(|path| {
                     same_server
                         && crate::remote::browse::dirname(path) == dir
-                        && crate::remote::browse::glob_match(pattern, path.rsplit('/').next().unwrap_or(""))
+                        && glob.is_match(path.rsplit('/').next().unwrap_or(""))
                 })
                 .cloned()
                 .collect(),

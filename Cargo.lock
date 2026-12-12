@@ -4292,6 +4292,7 @@ dependencies = [
  "chrono",
  "crc32fast",
  "flate2",
+ "globset",
  "keyring",
  "libc",
  "lzma-rs",
