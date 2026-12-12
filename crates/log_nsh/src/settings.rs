@@ -58,10 +58,15 @@ impl SettingsState {
     }
 }
 
-/// What the saved settings set when the window opens: the SOURCE column.
+/// What the saved settings set when the window opens: the SOURCE column
+/// (unless the view shown switched SOURCE itself in Columns).
 pub fn apply_at_start(w: Ws) {
     let p = w.set.prefs.get_untracked();
-    w.cols.update(|c| c.source = p.switch("sourceCol"));
+    w.cols.update(|c| {
+        if !c.source_own {
+            c.source = p.switch("sourceCol");
+        }
+    });
 }
 
 /// Sets `key`, keeps it, and does what it does now.
@@ -83,9 +88,16 @@ fn reset(w: Ws, key: &str) {
 }
 
 fn apply(w: Ws, key: &str, p: &Prefs) {
+    // Source Column is the default of SOURCE: a new Log Space's, and the
+    // one shown unless it switched SOURCE itself in Columns (the others
+    // take it when shown again: `ViewState::apply`).
     if key == "sourceCol" {
         let on = p.switch("sourceCol");
-        w.cols.update(|c| c.source = on);
+        w.cols.update(|c| {
+            if !c.source_own {
+                c.source = on;
+            }
+        });
     }
 }
 

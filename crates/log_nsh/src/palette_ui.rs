@@ -203,7 +203,7 @@ fn toggle_left(w: Ws, p: LeftPanel) {
 }
 
 /// Shows the right dock at panel `p` (a Log Space's tab, where the panels are).
-fn show_panel(w: Ws, p: Panel) {
+pub(crate) fn show_panel(w: Ws, p: Panel) {
     w.page.set(None);
     w.panel.set(p);
     w.side.set(true);

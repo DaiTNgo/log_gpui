@@ -19,7 +19,7 @@
 //! its note ("timeout && payment · ERROR, WARN").
 
 use crate::file::{DEFAULT_COLOR, ParsedRow, spans_of};
-use crate::grid::{COL_GUTTER, COL_LEVEL, COL_MODULE, COL_SOURCE, COL_TIME, cell};
+use crate::grid::{COL_DETECTED, COL_GUTTER, COL_LEVEL, COL_MODULE, COL_SOURCE, COL_TIME, cell};
 use crate::kit::*;
 use crate::marks::{Bookmark, FpTab};
 use crate::search::{Compiled, hit_bg};
@@ -819,9 +819,10 @@ fn gutter(w: Ws, at: usize, n: usize, marker: Option<u32>, current: bool, kept: 
         .child(mono(format!("{ln}")).flex_1().text_right().text_size(px(11.0)).text_color(move || rgb(if current || picked() { pal::ACCENT } else { pal::GHOST })))
 }
 
-/// A line of the tab: the view's columns; a stack trace line has "_" in all but MESSAGE.
+/// A line of the tab: the Main View's columns, in its order (Detected Fields
+/// switched on included); a stack trace line has "_" in all but MESSAGE.
 #[allow(clippy::too_many_arguments)]
-fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, cont: bool, raw: &str, cols: Cols, merged: bool, search: Option<&Compiled>, find: Option<&Compiled>, find_here: bool, row_h: f32, syntax: bool) -> View {
+fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, cont: bool, raw: &str, cols: Cols, det: &[String], merged: bool, search: Option<&Compiled>, find: Option<&Compiled>, find_here: bool, row_h: f32, syntax: bool) -> View {
     let current = w.selected.get() == Some(n);
     let kept = w.marks.kept.with(|_| w.in_bookmark(n));
     let id = format!("fp-{}", n + 1);
@@ -846,7 +847,11 @@ fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, cont: bool, raw: &str, cols: C
     if cols.module {
         v = v.child(cell(COL_MODULE).child(under(&r.tag, if vc { crate::grid::value_color(&r.tag) } else { 0x1D4FB0 }, "module")));
     }
-    if cols.message {
+    for key in det {
+        let val = r.fields.iter().find(|(k, _)| k == key).map_or("", |(_, v)| v.as_str());
+        v = v.child(cell(COL_DETECTED).child(under(val, if vc { crate::grid::value_color(val) } else { pal::FG2 }, key)));
+    }
+    {
         // A stack trace line shows its whole text.
         let msg = if cont { raw } else { r.message.as_str() };
         // Markers and Text Highlights, in bytes of the message.
@@ -970,7 +975,8 @@ pub(crate) fn focus_tab(w: Ws) -> View {
             let find = fp.hits.with(|h| h.compiled.clone());
             let find_here = fp.find_at.get() == Some(n);
             let paint = fh.paints.with(|p| p.as_ref().and_then(|p| p.color(sp.key(), n)));
-            let v = row(w, i, n, &r, cont, &raw, cols.get(), sp.space.is_merged(), hl.as_deref(), find.as_deref(), find_here, row_h, syntax)
+            let det = w.det_cols.get();
+            let v = row(w, i, n, &r, cont, &raw, cols.get(), &det, sp.space.is_merged(), hl.as_deref(), find.as_deref(), find_here, row_h, syntax)
                 .on_press(move || {
                     fp.from_pane.set(true);
                     w.show_line(n);
@@ -999,7 +1005,7 @@ pub(crate) fn focus_tab(w: Ws) -> View {
         .relative()
         .child(crate::bookmarks::target_strip(w, "fp-target-strip"))
         .child(find_bar)
-        .child(dynamic(move || crate::grid::column_header(cols.get(), w.merged(), &[]).test_id("fp-columns")))
+        .child(dynamic(move || crate::grid::column_header(w, cols.get(), w.merged(), &w.det_cols.get(), "fp-columns")))
         .child(view().flex_1().min_h(px(0.0)).child(list))
         .child(when(move || fp.listed.with(|l| l.notice.is_some()), move || {
             view().absolute().top(px(70.0)).left(px(0.0)).right(px(0.0)).items_center().child(
