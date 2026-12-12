@@ -37,6 +37,13 @@ pub fn unpacked(archive: &Path, entry: &str) -> Option<PathBuf> {
     ORIGINS.lock().unwrap().as_ref().and_then(|m| m.iter().find(|(_, o)| o.archive == archive && o.entry == entry).map(|(p, _)| p.clone()))
 }
 
+/// The unpacked file `path` was deleted (its Log Space removed): it is no Archive Entry now.
+pub fn forget(path: &Path) {
+    if let Some(m) = ORIGINS.lock().unwrap().as_mut() {
+        m.remove(path);
+    }
+}
+
 pub fn kind(path: &Path) -> Option<ArchiveKind> {
     if !path.is_file() {
         return None;

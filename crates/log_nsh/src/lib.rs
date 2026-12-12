@@ -78,6 +78,7 @@ mod saved;
 mod start;
 mod search;
 mod space_ask;
+mod space_cleanup;
 mod settings;
 mod state;
 mod status_bar;
@@ -141,6 +142,7 @@ pub fn App() -> impl IntoElement {
     bottom::install(w);
     kept_bookmarks::install(w);
     saved::install(w);
+    space_cleanup::install(w);
 
     // The file from the command line opens as the first Log Space.
     if let Some(path) = open_path() {

@@ -24,6 +24,23 @@ pub enum Undo {
     Marks(crate::marks::Kept),
     /// Terminal Command files as they were (`None`: the file was not there).
     Files(Vec<(PathBuf, Option<String>)>),
+    /// A Log Space removed: put back at `index` in the sidebar, with its
+    /// tabs at their places (`tabs`), the one that showed (`shown`), and its
+    /// Bookmarks and Markers.
+    RemoveSpace(Box<Removed>),
+}
+
+/// What Remove Log Space took away, for its Undo.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Removed {
+    pub entry: SpaceEntry,
+    pub index: usize,
+    pub tabs: Vec<(usize, TabRef)>,
+    /// The tab of it that showed (its Log Space, or a File View), if one did.
+    pub shown: Option<Option<usize>>,
+    pub collapsed: bool,
+    pub bookmarks: Vec<crate::marks::Bookmark>,
+    pub markers: Vec<crate::marks::RowMarks>,
 }
 
 /// Stretches of the file the overview ruler marks, and clock labels of the Contents dock.
@@ -219,7 +236,7 @@ pub struct Ws {
     pub term: crate::terminal::Term,
     /// The Commands dock, the Commands tabs and the Terminal's pins.
     pub cmds: crate::commands::Cmds,
-    /// What the Log Spaces menu asks first: Rename…, Remove Log Space….
+    /// What the Log Spaces menu asks first: Rename….
     pub ask: crate::space_ask::SpaceAsk,
     /// Live Log Spaces: what they show, Follow, the picker on a Device.
     pub live: crate::live::Live,
@@ -323,11 +340,14 @@ impl Ws {
         toast_seq.set(seq);
         toast.set(text);
         toast_undo.set(undo);
-        set_timeout(std::time::Duration::from_secs(6), move || {
-            if toast_seq.get() == seq {
-                toast.set(String::new());
-                toast_undo.set(false);
-            }
+        // Under the window's owner: a note said from a menu item outlives the menu.
+        self.root.run(|| {
+            set_timeout(std::time::Duration::from_secs(6), move || {
+                if toast_seq.get() == seq {
+                    toast.set(String::new());
+                    toast_undo.set(false);
+                }
+            })
         });
     }
 
@@ -363,6 +383,7 @@ impl Ws {
             Undo::Line(None) => selected.set(None),
             Undo::Marks(kept) => self.marks.kept.set(kept),
             Undo::Files(files) => crate::commands::restore(self, files),
+            Undo::RemoveSpace(r) => self.put_back(*r),
         }
         toast.set(String::new());
         toast_undo.set(false);
@@ -391,18 +412,14 @@ impl Ws {
             };
             next.unwrap_or_else(|| ViewState::fresh(self)).apply(self);
         }
+        // A Log Space and each of its File Views have tabs of their own; a
+        // new File View's tab goes after the tabs of its Log Space.
         if let Some((id, part)) = arriving {
             let mut tabs = self.tabs.get_untracked();
-            match tabs.iter().position(|t| t.space == id) {
-                Some(i) if tabs[i].part != part => {
-                    tabs[i].part = part;
-                    self.tabs.set(tabs);
-                }
-                Some(_) => {}
-                None => {
-                    tabs.push(TabRef { space: id, part, pinned: false });
-                    self.tabs.set(tabs);
-                }
+            if !tabs.iter().any(|t| t.space == id && t.part == part) {
+                let at = tabs.iter().rposition(|t| t.space == id).map_or(tabs.len(), |i| i + 1);
+                tabs.insert(at, TabRef { space: id, part, pinned: false });
+                self.tabs.set(tabs);
             }
         }
         stats.set(sp.as_ref().map(|s| s.space.stats.clone()));
@@ -458,7 +475,7 @@ impl Ws {
     /// The tab the log tab shows (whether or not a page covers it).
     pub fn shown_tab(self) -> Option<usize> {
         let (id, part) = self.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part)))?;
-        self.tabs.with_untracked(|v| v.iter().position(|t| t.space == id && t.part == part).or_else(|| v.iter().position(|t| t.space == id)))
+        self.tabs.with_untracked(|v| v.iter().position(|t| t.space == id && t.part == part))
     }
 
     /// Shows tab `i`: its Log Space or File View, read first if it is not.
@@ -467,8 +484,8 @@ impl Ws {
         self.open_entry(t.space, t.part);
     }
 
-    /// Shows the Log Space `id` (or its file `part` alone) in its tab, or a
-    /// new one: read again from its files first when no tab had it.
+    /// Shows the Log Space `id` (or its file `part` alone, a File View) in
+    /// its tab, or a new one: read again from its files first when no tab had it.
     pub fn open_entry(self, id: u64, part: Option<usize>) {
         let Some(e) = self.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).cloned()) else { return };
         if let Some(space) = e.loaded.clone() {
@@ -486,7 +503,7 @@ impl Ws {
                     self.say(format!("Could not open {}: none of its files is here", e.name));
                     return;
                 }
-                self.load_space(Some(id), e.name.clone(), paths, names);
+                self.load_space_showing(Some(id), e.name.clone(), paths, names, part);
             }
         }
     }
@@ -528,6 +545,11 @@ impl Ws {
     /// `id` again, or a new one; then shows it in its tab and remembers it in
     /// Recent.
     pub fn load_space(self, id: Option<u64>, space_label: String, all: Vec<PathBuf>, names: Vec<String>) {
+        self.load_space_showing(id, space_label, all, names, None);
+    }
+
+    /// [`Ws::load_space`], then shows its file `part` alone (a File View) instead of the whole Log Space.
+    fn load_space_showing(self, id: Option<u64>, space_label: String, all: Vec<PathBuf>, names: Vec<String>, part: Option<usize>) {
         let Ws { root, next_id, status, recent, .. } = self;
         let say = move |t: String| self.say(t);
         let activate = move |sp: Option<SharedSpace>| self.activate(sp);
@@ -553,7 +575,10 @@ impl Ws {
                     };
                     let space = Arc::new(sp);
                     self.put_loaded(id, SpaceKind::Static, space.clone());
-                    activate(Some(SharedSpace { id, space, part: None }));
+                    match part {
+                        Some(i) => self.show_file(id, i),
+                        None => activate(Some(SharedSpace { id, space, part: None })),
+                    }
                     status.set(String::new());
                     let mut r = recent.get();
                     picker::remember(&mut r, Recent { name: space_label, paths: all });
@@ -577,7 +602,7 @@ impl Ws {
     /// shows (or the one before).
     pub fn close_tab(self, i: usize) {
         let Some(t) = self.tabs.with_untracked(|v| v.get(i).copied()) else { return };
-        let was_shown = self.file.with_untracked(|f| f.as_ref().is_some_and(|f| f.id == t.space));
+        let was_shown = self.file.with_untracked(|f| f.as_ref().is_some_and(|f| f.id == t.space && f.part == t.part));
         self.tabs.update(|v| {
             v.remove(i);
         });
@@ -621,15 +646,41 @@ impl Ws {
         });
     }
 
-    /// Removes the Log Space `id`: out of the sidebar, its tabs closed. Its
-    /// files stay where they are.
+    /// Remove Log Space: out of the sidebar, its tabs and File Views closed,
+    /// its Bookmarks gone; no question, a note with Undo instead (⌘Z puts it
+    /// all back). Its files stay where they are; the copies the app made for
+    /// it are cleared once its Undo is gone (`space_cleanup`).
     pub fn remove_space(self, id: u64) {
-        let first = self.tabs.with_untracked(|v| v.iter().position(|t| t.space == id));
-        let was_shown = self.file.with_untracked(|f| f.as_ref().is_some_and(|f| f.id == id));
+        let Some(index) = self.spaces.with_untracked(|v| v.iter().position(|e| e.id == id)) else { return };
+        // Its view as it is now is what Undo shows again.
+        let shown = self.file.with_untracked(|f| f.as_ref().filter(|f| f.id == id).map(|f| f.part));
+        if let Some(part) = shown {
+            let kept = ViewState::capture(self);
+            self.spaces.update(|v| v[index].keep_view(part, kept));
+        }
+        let mut entry = self.spaces.with_untracked(|v| v[index].clone());
+        // A Live one stops reading with its last tab: Undo follows it again.
+        if entry.kind == SpaceKind::Live {
+            entry.loaded = None;
+        }
+        let tabs: Vec<(usize, TabRef)> = self.tabs.with_untracked(|v| v.iter().copied().enumerate().filter(|(_, t)| t.space == id).collect());
+        let collapsed = self.sb.collapsed.with_untracked(|c| c.contains(&id));
+        let mut kept = self.marks.kept.get_untracked();
+        let of_it = |key: u64| key >> 16 == id;
+        let (bookmarks, others): (Vec<_>, Vec<_>) = std::mem::take(&mut kept.bookmarks).into_iter().partition(|b| of_it(b.space));
+        kept.bookmarks = others;
+        let (markers, others): (Vec<_>, Vec<_>) = std::mem::take(&mut kept.markers).into_iter().partition(|m| of_it(m.space));
+        kept.markers = others;
+        if !bookmarks.is_empty() || !markers.is_empty() {
+            kept.target = kept.target.filter(|t| kept.bookmarks.iter().any(|b| b.id == *t));
+            kept.last = kept.last.filter(|t| kept.bookmarks.iter().any(|b| b.id == *t));
+            self.marks.kept.set(kept);
+        }
+        let first = tabs.first().map(|(i, _)| *i);
         self.tabs.update(|v| v.retain(|t| t.space != id));
         self.spaces.update(|v| v.retain(|e| e.id != id));
         self.sb.collapsed.update(|c| c.retain(|x| *x != id));
-        if was_shown {
+        if shown.is_some() {
             let left = self.tabs.with_untracked(|v| v.len());
             if left == 0 {
                 self.activate(None);
@@ -637,6 +688,55 @@ impl Ws {
                 self.activate_tab(first.unwrap_or(0).min(left - 1));
             }
         }
+        let name = entry.name.clone();
+        let removed = Removed { entry, index, tabs, shown, collapsed, bookmarks, markers };
+        self.did(format!("Removed the Log Space {name} — the files stay where they are"), Undo::RemoveSpace(Box::new(removed.clone())));
+        crate::space_cleanup::removed(self, removed.entry);
+    }
+
+    /// Undo of Remove Log Space: the Log Space at its place, its tabs at
+    /// theirs, its Bookmarks; the tab of it that showed shows again.
+    fn put_back(self, r: Removed) {
+        let id = r.entry.id;
+        crate::space_cleanup::undone(id);
+        if self.spaces.with_untracked(|v| v.iter().any(|e| e.id == id)) {
+            return;
+        }
+        self.spaces.update(|v| {
+            let at = r.index.min(v.len());
+            v.insert(at, r.entry);
+        });
+        self.tabs.update(|v| {
+            for (i, t) in r.tabs {
+                let at = i.min(v.len());
+                v.insert(at, t);
+            }
+        });
+        if r.collapsed {
+            self.sb.collapsed.update(|c| c.push(id));
+        }
+        if !r.bookmarks.is_empty() || !r.markers.is_empty() {
+            self.marks.kept.update(|k| {
+                k.bookmarks.extend(r.bookmarks);
+                k.markers.extend(r.markers);
+            });
+        }
+        if let Some(part) = r.shown {
+            self.open_entry(id, part);
+        }
+    }
+
+    /// File `i` of the Log Space `id` was taken out: its File View's tab
+    /// closes, and the tabs of the files after it follow them up.
+    pub fn file_removed(self, id: u64, i: usize) {
+        self.tabs.update(|v| {
+            v.retain(|t| !(t.space == id && t.part == Some(i)));
+            for t in v.iter_mut().filter(|t| t.space == id) {
+                if let Some(p) = t.part.as_mut().filter(|p| **p > i) {
+                    *p -= 1;
+                }
+            }
+        });
     }
 
     pub fn open_picker(self) {

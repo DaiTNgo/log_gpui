@@ -157,11 +157,11 @@ fn start_page_then_spaces_sidebar() {
     settle(&mut app, 300);
     app.press("id:more-actions").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Rename…", "Remove Log Space…"], "a space of several files");
+    assert_eq!(menu(&app), vec!["Rename…", "Remove Log Space"], "a space of several files");
     app.close_menu().unwrap();
     app.right_click("id:space-1").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Rename…", "Remove Log Space…"]);
+    assert_eq!(menu(&app), vec!["Rename…", "Remove Log Space"]);
     // Rename…: the new name shows in the sidebar.
     app.choose_menu_item("Rename…").unwrap();
     settle(&mut app, 200);
@@ -189,21 +189,12 @@ fn start_page_then_spaces_sidebar() {
     assert!(on(&app, "id:space-3") && !on(&app, "id:chevron-3") && !on(&app, "id:space-3-file-0"), "one file, one row, no chevron: {all:?}");
     app.press("id:more-actions").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Reveal in Finder", "Copy path", "Log Format…", "Rename…", "Remove Log Space…"]);
-    // Remove Log Space… asks first: Cancel keeps it, Remove removes it.
-    app.choose_menu_item("Remove Log Space…").unwrap();
-    settle(&mut app, 200);
-    assert!(on(&app, "id:space-ask") && texts(&app).iter().any(|t| t.contains("stays where it is")), "{:?}", texts(&app));
-    app.press("id:space-ask-cancel").unwrap();
-    settle(&mut app, 200);
-    assert!(on(&app, "id:space-3") && !on(&app, "id:space-ask"));
-    app.press("id:more-actions").unwrap();
-    settle(&mut app, 100);
-    app.choose_menu_item("Remove Log Space…").unwrap();
-    settle(&mut app, 200);
-    app.press("id:space-ask-go").unwrap();
+    assert_eq!(menu(&app), vec!["Reveal in Finder", "Copy path", "Log Format…", "Rename…", "Remove Log Space"]);
+    // Remove Log Space asks nothing: it goes, and the note offers Undo.
+    app.choose_menu_item("Remove Log Space").unwrap();
     settle(&mut app, 300);
-    assert!(!on(&app, "id:space-3"), "closed: {:?}", texts(&app));
+    assert!(!on(&app, "id:space-3") && !on(&app, "id:space-ask"), "removed: {:?}", texts(&app));
+    assert!(on(&app, "id:undo"), "{:?}", texts(&app));
 
     let _ = std::fs::remove_dir_all(&root);
 }

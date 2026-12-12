@@ -19,15 +19,15 @@
 
 ## 4. Remove có Undo và dọn dữ liệu
 
-- [ ] 4.1 Bỏ `Ask::Remove` và hộp thoại; menu sidebar và palette "Remove Log Space" gọi `remove_space`; palette "Close Log Space" đổi thành "Close Tab"
-- [ ] 4.2 `Undo::RemoveSpace` (D5): trả Log Space về đúng chỗ cùng tab, File View và Bookmark; test ⌘Z
-- [ ] 4.3 Dọn Remote Copy và archive cache khi thông báo Undo đóng hoặc khi thoát, theo tham chiếu (D6); test: dùng chung thì không xoá, Undo trước khi dọn thì còn đọc được
+- [x] 4.1 Bỏ `Ask::Remove` và hộp thoại; menu sidebar và palette "Remove Log Space" gọi `remove_space`; palette "Close Log Space" đổi thành "Close Tab"
+- [x] 4.2 `Undo::RemoveSpace` (D5): trả Log Space về đúng chỗ cùng tab, File View và Bookmark; test ⌘Z
+- [x] 4.3 Dọn Remote Copy và archive cache khi thông báo Undo đóng hoặc khi thoát, theo tham chiếu (D6); test: dùng chung thì không xoá, Undo trước khi dọn thì còn đọc được
 
 ## 5. Sidebar
 
-- [ ] 5.1 Tên mờ cho Log Space không có tab; chấm xanh cho Live Log Space đang kết nối
-- [ ] 5.2 Kéo thả để đổi thứ tự Log Space, lưu vào `spaces.json`
-- [ ] 5.3 Bấm Log Space chưa mở thì mở tab; đã mở thì kích hoạt tab đó
+- [x] 5.1 Tên mờ cho Log Space không có tab; chấm xanh cho Live Log Space đang kết nối
+- [x] 5.2 Kéo thả để đổi thứ tự Log Space, lưu vào `spaces.json`
+- [x] 5.3 Bấm Log Space chưa mở thì mở tab; đã mở thì kích hoạt tab đó
 
 ## 6. File thiếu
 
