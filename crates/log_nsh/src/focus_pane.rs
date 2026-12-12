@@ -801,14 +801,15 @@ fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, cont: bool, raw: &str, cols: C
         .hover(|s| s.bg(rgb(pal::ROW_HOVER)))
         .child(gutter(w, at, n, if cont { None } else { r.marker }, current, kept, row_h))
         .child(cell(COL_TIME).border_r(px(1.0)).border_color(rgb(pal::LINE)).child(under(&r.time, pal::MUTED, "time")));
+    let vc = w.set.prefs.with_untracked(|p| p.switch("valueColors"));
     if merged && cols.source {
-        v = v.child(cell(COL_SOURCE).child(under(&r.source, 0x7A3EB1, "source")));
+        v = v.child(cell(COL_SOURCE).child(under(&r.source, if vc { crate::grid::value_color(&r.source) } else { 0x7A3EB1 }, "source")));
     }
     if cols.level {
         v = v.child(cell(COL_LEVEL).child(under(&r.level, r.level_color, "level")));
     }
     if cols.module {
-        v = v.child(cell(COL_MODULE).child(under(&r.tag, 0x1D4FB0, "module")));
+        v = v.child(cell(COL_MODULE).child(under(&r.tag, if vc { crate::grid::value_color(&r.tag) } else { 0x1D4FB0 }, "module")));
     }
     if cols.message {
         // A stack trace line shows its whole text.

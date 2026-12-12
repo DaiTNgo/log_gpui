@@ -148,13 +148,15 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, cols: C
                 .child(painted(&r.time, pal::MUTED, hl, selected, &format!("hit-{n}-time")).truncate()),
         );
     if merged && cols.source {
-        row = row.child(cell(COL_SOURCE).child(painted(&r.source, 0x7A3EB1, hl, selected, &format!("hit-{n}-source")).truncate()));
+        let c = if look.value_colors { value_color(&r.source) } else { 0x7A3EB1 };
+        row = row.child(cell(COL_SOURCE).child(painted(&r.source, c, hl, selected, &format!("hit-{n}-source")).truncate()));
     }
     if cols.level {
         row = row.child(cell(COL_LEVEL).child(painted(&r.level, r.level_color, hl, selected, &format!("hit-{n}-level")).font_weight(FontWeight(if r.marker.is_some() { 600 } else { 400 }))));
     }
     if cols.module {
-        row = row.child(cell(COL_MODULE).child(painted(&r.tag, 0x1D4FB0, hl, selected, &format!("hit-{n}-module")).truncate()));
+        let c = if look.value_colors { value_color(&r.tag) } else { 0x1D4FB0 };
+        row = row.child(cell(COL_MODULE).child(painted(&r.tag, c, hl, selected, &format!("hit-{n}-module")).truncate()));
     }
     if cols.message {
         row = row.child(message_cell(w, n, &r.message, hl, selected, look.syntax));
@@ -198,6 +200,19 @@ fn message_cell(w: Ws, n: usize, message: &str, hl: Option<&Compiled>, current: 
 pub(crate) struct Look {
     pub row_h: f32,
     pub syntax: bool,
+    /// Value Colors: each value of MODULE and SOURCE in a color of its own.
+    pub value_colors: bool,
+}
+
+/// Value Colors: the steady color of a value (the same text, the same color, every run).
+pub(crate) fn value_color(v: &str) -> u32 {
+    const COLORS: [u32; 10] = [0x1D4FB0, 0x7A3EB1, 0x0F7B6C, 0xB35C00, 0xA4286A, 0x3B6E1F, 0x2B6CB0, 0x8A5A00, 0x6B46C1, 0xB42318];
+    // FNV-1a: steady across runs (std's hasher is seeded).
+    let mut h: u32 = 0x811C9DC5;
+    for b in v.trim().bytes() {
+        h = (h ^ b as u32).wrapping_mul(0x0100_0193);
+    }
+    COLORS[h as usize % COLORS.len()]
 }
 
 /// The column headers above the grid.
@@ -248,7 +263,7 @@ pub fn grid(w: Ws) -> impl IntoElement {
     let Ws { file, selected, cols, list, search, fh, marks, .. } = w;
     let line_count = move || w.line_count();
     let cache = Arc::new(Mutex::new(Cache::default()));
-    let look = w.set.prefs.with_untracked(|p| Look { row_h: p.row_h(), syntax: p.switch("syntaxColor") });
+    let look = w.set.prefs.with_untracked(|p| Look { row_h: p.row_h(), syntax: p.switch("syntaxColor"), value_colors: p.switch("valueColors") });
     let row_h = look.row_h;
     virtual_list(line_count, move |at| {
         let cache = cache.clone();

@@ -171,7 +171,9 @@ pub fn targets(w: Ws) -> Option<(String, Vec<Follow>, bool)> {
         _ => None,
     });
     if device::is_glob(p) {
-        let picks = entries.map(|v| device::glob_picks(p, &v)).unwrap_or_default();
+        // Files per Live Glob: the newest-changed files win.
+        let cap = w.set.prefs.with_untracked(|p| p.number("globFiles")).max(1) as usize;
+        let picks = entries.map(|v| device::glob_newest(p, &v, cap).0).unwrap_or_default();
         let dir = device::dir_of(p);
         return Some((d.name, picks.into_iter().map(|n| Follow::File(format!("{dir}{n}"))).collect(), true));
     }
@@ -180,13 +182,65 @@ pub fn targets(w: Ws) -> Option<(String, Vec<Follow>, bool)> {
 
 /// Enter or Follow: the files open in a Live Log Space.
 pub fn go(w: Ws) {
-    let Some((device, what, _)) = targets(w) else { return };
+    let Some((device, what, glob)) = targets(w) else { return };
     if what.is_empty() {
         return;
     }
     let into = w.live.pk.into.get();
+    // The space Follow fills: the one picked, or the next new one.
+    let id = into.filter(|id| super::is_live(w, *id)).unwrap_or_else(|| w.next_id.get_untracked());
+    let typed = match parse(&w.pk_q.get()) {
+        Some(Typed::Path(_, p)) if glob => Some(p),
+        _ => None,
+    };
     w.close_picker();
     super::follow(w, &device, what, into, None);
+    // A Live Glob keeps looking for files that start to match.
+    if let Some(pat) = typed {
+        if super::is_live(w, id) {
+            watch_glob(w, id, device, pat);
+        }
+    }
+}
+
+/// Every "Look for new files every" seconds, while the Live Log Space `id`
+/// is open: files of the glob `pat` that are not followed yet join it, up to
+/// Files per Live Glob; the status bar says how many more wait.
+fn watch_glob(w: Ws, id: u64, device: String, pat: String) {
+    let secs = w.set.prefs.with_untracked(|p| p.number("globScan")).max(1);
+    w.root.run(|| {
+        set_timeout(std::time::Duration::from_secs(secs), move || {
+            if !super::is_live(w, id) {
+                return;
+            }
+            let Some(d) = w.dev.get(&device) else { return };
+            let dir = device::dir_of(&pat);
+            w.root.run(|| {
+                spawn(async move {
+                    let (d2, dir2) = (d.clone(), dir.clone());
+                    if let Ok(Ok(v)) = blocking(move || device::remote().list(&d2, &dir2)).await {
+                        let cap = w.set.prefs.with_untracked(|p| p.number("globFiles")).max(1) as usize;
+                        let (picks, waiting) = device::glob_newest(&pat, &v, cap);
+                        let followed = super::followed_files(w, id);
+                        let new: Vec<Follow> = picks.into_iter().map(|n| format!("{dir}{n}")).filter(|p| !followed.contains(p)).map(Follow::File).collect();
+                        let room = cap.saturating_sub(followed.len());
+                        let more = new.len().saturating_sub(room) + waiting;
+                        let new: Vec<Follow> = new.into_iter().take(room).collect();
+                        if super::is_live(w, id) {
+                            if !new.is_empty() {
+                                let n = new.len();
+                                super::follow(w, &d.name, new, Some(id), None);
+                                w.say(format!("{n} new file{} of {pat} joined", if n == 1 { "" } else { "s" }));
+                            } else if more > 0 {
+                                w.say(format!("{more} more file{} of {pat} wait — Files per Live Glob is {cap}", if more == 1 { "" } else { "s" }));
+                            }
+                        }
+                    }
+                    watch_glob(w, id, device, pat);
+                })
+            });
+        })
+    });
 }
 
 fn checkbox(on: bool) -> View {

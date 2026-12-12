@@ -114,6 +114,15 @@ pub fn device_of(w: Ws, id: u64) -> Option<String> {
     w.live.info.with(|m| m.get(&id).and_then(|i| i.files.first().map(|f| f.device.clone())))
 }
 
+/// The paths a Live Log Space follows (not its commands).
+pub fn followed_files(w: Ws, id: u64) -> Vec<String> {
+    w.live.info.with_untracked(|m| {
+        m.get(&id)
+            .map(|i| i.files.iter().filter_map(|f| if let Follow::File(p) = &f.what { Some(p.clone()) } else { None }).collect())
+            .unwrap_or_default()
+    })
+}
+
 pub fn is_live(w: Ws, id: u64) -> bool {
     w.live.info.with(|m| m.contains_key(&id))
 }

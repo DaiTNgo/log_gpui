@@ -527,6 +527,16 @@ pub fn glob_picks(path: &str, entries: &[FileEntry]) -> Vec<String> {
     entries.iter().filter(|e| !e.is_dir && glob_match(pat, &e.name)).map(|e| e.name.clone()).collect()
 }
 
+/// A Live Glob's files when at most `cap` are read at once: the newest-changed
+/// win (then by name); also how many more match and wait.
+pub fn glob_newest(path: &str, entries: &[FileEntry], cap: usize) -> (Vec<String>, usize) {
+    let pat = &path[dir_of(path).len()..];
+    let mut v: Vec<&FileEntry> = entries.iter().filter(|e| !e.is_dir && glob_match(pat, &e.name)).collect();
+    v.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.name.cmp(&b.name)));
+    let waiting = v.len().saturating_sub(cap);
+    (v.into_iter().take(cap).map(|e| e.name.clone()).collect(), waiting)
+}
+
 pub fn is_glob(path: &str) -> bool {
     browse::is_glob(path)
 }
@@ -1226,5 +1236,13 @@ mod tests {
         assert_eq!(fmt_size(48_200_000), "48 MB");
         assert_eq!(fmt_size(1_100_000), "1.1 MB");
         assert_eq!(fmt_size(12), "12 B");
+    }
+
+    #[test]
+    fn a_glob_reads_its_newest_files_first() {
+        let e = |n: &str, m: u64| FileEntry { name: n.into(), is_dir: false, size: 1, modified: Some(m) };
+        let v = vec![e("a.log", 1), e("b.log", 3), e("c.txt", 9), e("d.log", 2)];
+        assert_eq!(glob_newest("/var/log/*.log", &v, 2), (vec!["b.log".to_string(), "d.log".to_string()], 1));
+        assert_eq!(glob_newest("/var/log/*.log", &v, 50).1, 0);
     }
 }
