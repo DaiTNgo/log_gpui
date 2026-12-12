@@ -73,7 +73,7 @@ fn log_status_bar(w: Ws) -> View {
         .child(counts(true))
         .child(counts(false))
         .child(vsep())
-        // A Live Log Space says how it reads (Live · 3/4, Paused, Reconnecting) and Follow.
+        // A Live Log Space says how it reads (Live · prod-2, Paused, Reconnecting).
         .child(dynamic(move || if crate::live::shown(w).is_some() { crate::live::ui::status_chips(w) } else { view().flex_row().items_center().gap(px(6.0)).ml(px(6.0)).child(dot(pal::GHOST, 7.0)).child(
             ui(move || {
                 SharedString::from(file.with(|f| match f {
@@ -138,6 +138,8 @@ fn log_status_bar(w: Ws) -> View {
                 .on_press(move || crate::log_format_ui::open_space_format(w))
                 .child(ui(move || SharedString::from(crate::log_format_ui::space_format(w).unwrap_or_else(|| "Auto-detect".to_string()))).text_size(px(12.0)).text_color(rgb(pal::FG2))),
         )
+        // Follow on a Live Log Space, after the Log Format.
+        .child(crate::live::ui::follow_chip(w))
         .child(vsep())
         // The Bottom View (⌘J), highlighted while it shows.
         .child(icon_btn(BOTTOM_VIEW, "Bottom View  ⌘J — Focus, Bookmarks, Terminal, Inspector", "bottom-view", move || focus_open.get(), move || crate::bottom::toggle(w)))

@@ -140,6 +140,8 @@ fn the_bottom_view() {
     app.press("id:msg-2").unwrap();
     settle(&mut app, 150);
     assert!(has(&app, "api.log · line 2"), "{:?}", texts(&app));
+    // ...and the file's whole path.
+    assert!(has(&app, &log.display().to_string()), "path: {:?}", texts(&app));
     assert!(texts(&app).iter().any(|t| t.contains("slow request")), "{:?}", texts(&app));
 
     // Split right: the Inspector leaves the row for the right, with its split bar; the Focus Tab opens.

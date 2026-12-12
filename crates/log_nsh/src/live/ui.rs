@@ -197,17 +197,27 @@ pub fn row_break(w: Ws, n: usize) -> Option<View> {
     Some(strip(t, ic::CHEV_DOWN, false, &format!("live-break-{n}"), vec![]))
 }
 
-/// The Live state in the status bar: the connection, then Follow.
+/// The Live state in the status bar: the connection (Follow is [`follow_chip`]).
 pub fn status_chips(w: Ws) -> View {
     view().flex_row().items_center().gap(px(8.0)).ml(px(6.0)).child(dynamic(move || {
         let Some((_, _, info)) = super::shown(w) else { return view() };
         let (text_, color) = state_text(&info);
-        let at_end = w.live.at_end.get();
+        view().flex_row().items_center().gap(px(8.0)).child(dot(color, 7.0)).child(ui(text_).text_size(px(12.0)).text_color(rgb(pal::FG2)).test_id("live-state"))
+    }))
+}
+
+/// Follow, at the right of the status bar after the Log Format (design 01b):
+/// "Following" at the newest line, else "Follow ↓ 12 new" to go back there;
+/// nothing while paused or on a Static Log Space.
+pub fn follow_chip(w: Ws) -> View {
+    view().flex_row().items_center().child(dynamic(move || {
+        let Some((_, _, info)) = super::shown(w) else { return view() };
+        if info.paused.is_some() {
+            return view();
+        }
         let unseen = w.live.unseen.get();
-        let follow = if info.paused.is_some() {
-            view()
-        } else if at_end {
-            view().flex_row().items_center().px(px(6.0)).py(px(1.0)).rounded(px(4.0)).bg(rgb(0xE6F4EC)).test_id("live-following").child(ui("Following").text_size(px(12.0)).text_color(rgb(0x1F7A4D)))
+        let chip = if w.live.at_end.get() {
+            view().flex_row().items_center().gap(px(6.0)).px(px(6.0)).py(px(1.0)).rounded(px(4.0)).bg(rgb(0xE6F4EC)).test_id("live-following").child(ui("Following").text_size(px(12.0)).text_color(rgb(0x1F7A4D)))
         } else {
             view()
                 .flex_row()
@@ -222,13 +232,7 @@ pub fn status_chips(w: Ws) -> View {
                 .on_press(move || super::follow_end(w))
                 .child(ui(if unseen > 0 { format!("Follow ↓ {} new", grouped(unseen)) } else { "Follow ↓".to_string() }).text_size(px(12.0)).text_color(rgb(pal::ACCENT)))
         };
-        view()
-            .flex_row()
-            .items_center()
-            .gap(px(8.0))
-            .child(dot(color, 7.0))
-            .child(ui(text_).text_size(px(12.0)).text_color(rgb(pal::FG2)).test_id("live-state"))
-            .child(follow)
+        view().flex_row().items_center().child(vsep()).child(chip)
     }))
 }
 

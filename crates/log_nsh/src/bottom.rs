@@ -766,10 +766,13 @@ fn actions(w: Ws, k: FpTab) -> View {
     let id = id_of(k);
     let mut v = view().flex_1().min_w(px(0.0)).flex_row().items_center().gap(px(2.0)).pl(px(8.0)).pr(px(6.0)).my(px(4.0)).bg(rgb(pal::BG)).rounded(px(5.0)).test_id("bv-actions");
     if k == FpTab::Inspector {
-        // Only the Inspector says more: the file and the line it shows.
-        v = v.child(crate::inspector::where_text(w).text_size(px(11.5)).text_color(rgb(pal::FAINT)).truncate());
+        // Only the Inspector says more: the file and the line it shows, and the file's path.
+        v = v.child(crate::inspector::where_text(w).flex_none().text_size(px(11.5)).text_color(rgb(pal::MUTED)));
+        // The path takes the rest of the row and is cut short there, before the buttons.
+        v = v.child(crate::inspector::path_text(w).ml(px(8.0)).flex_1().min_w(px(0.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT)).truncate());
+    } else {
+        v = v.child(spacer());
     }
-    v = v.child(spacer());
     match k {
         FpTab::Focus => v = v.child(btn(w, ic::PLUS, "New Focus Tab  ⌘⇧F", "new-focus-tab".into(), |w, _| crate::focus_pane::new_tab(w))),
         FpTab::Bookmarks => v = v.child(btn(w, ic::PLUS, "New Bookmarks", "new-bookmarks".into(), |w, _| new_list(w))),

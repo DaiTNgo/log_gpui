@@ -264,7 +264,7 @@ impl Space {
     }
 
     /// Row `n`'s file (by place) and line in it.
-    fn at(&self, n: usize) -> Option<(usize, usize)> {
+    pub fn at(&self, n: usize) -> Option<(usize, usize)> {
         self.view.get(n)
     }
 

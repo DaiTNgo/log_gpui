@@ -1,6 +1,6 @@
 //! The Inspector: the current line exactly as stored, in full. It sits where
 //! `panels` puts it (a tab of the Bottom View by default); its tab says the
-//! file and the line it shows.
+//! file, the line and the file's whole path.
 
 use crate::kit::*;
 use crate::state::*;
@@ -21,6 +21,24 @@ pub fn where_text(w: Ws) -> Text {
             (false, true) => src,
         })
     })
+}
+
+/// "~/shop/logs/api.log": the whole path of the file the Inspector shows from
+/// (a Live Log Space's file says its Device, "prod-2:/var/log/api.log").
+pub fn path_text(w: Ws) -> Text {
+    mono(move || {
+        let path = w.file.with(|f| {
+            let f = f.as_ref()?;
+            let i = match w.selected.get() {
+                Some(n) => f.space.at(n)?.0,
+                None if f.space.files.len() == 1 => 0,
+                None => return None,
+            };
+            f.space.files.get(i).map(|sf| crate::picker::tilde(&sf.path))
+        });
+        SharedString::from(path.unwrap_or_default())
+    })
+    .test_id("inspector-path")
 }
 
 /// The line shown, in full; its text can be selected, to paint it.
