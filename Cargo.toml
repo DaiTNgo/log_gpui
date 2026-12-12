@@ -11,3 +11,5 @@ opt-level = 3
 
 [profile.dev]
 opt-level = 1
+# Full DWARF made target/ several times larger; line tables keep backtraces.
+debug = "line-tables-only"
