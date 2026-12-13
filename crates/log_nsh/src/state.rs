@@ -736,7 +736,7 @@ impl Ws {
             Undo::Line(Some(n)) => self.show_line(n),
             Undo::Line(None) => selected.set(None),
             Undo::Marks(kept) => self.marks.kept.set(kept),
-            Undo::Lists { kept, lists, list, names } => crate::bottom::put_lists_back(self, kept, lists, list, names),
+            Undo::Lists { kept, lists, list, names } => crate::bookmarks::put_lists_back(self, kept, lists, list, names),
             Undo::Files(files) => crate::commands::restore(self, files),
             Undo::RemoveSpace(r) => self.put_back(*r),
             // Only in the view it was hidden in (another tab shows: nothing).
