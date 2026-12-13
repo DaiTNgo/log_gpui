@@ -93,6 +93,13 @@ mod counts {
         pub parsed: usize,
         /// Calls of `Space::raw` (a line read from its file).
         pub raw: usize,
+        /// Error / Warn marks of the overview ruler made (`grid::ruler`).
+        pub ruler_marks: usize,
+        /// Match ticks of the overview ruler made.
+        pub ruler_matches: usize,
+        /// Times the ruler's Error / Warn marks were made again, and its Match ticks.
+        pub ruler_mark_builds: usize,
+        pub ruler_match_builds: usize,
     }
 
     struct Thread {
@@ -126,6 +133,10 @@ mod counts {
             all.focus_rows.extend(c.focus_rows);
             all.parsed += c.parsed;
             all.raw += c.raw;
+            all.ruler_marks += c.ruler_marks;
+            all.ruler_matches += c.ruler_matches;
+            all.ruler_mark_builds += c.ruler_mark_builds;
+            all.ruler_match_builds += c.ruler_match_builds;
         }
         all
     }
@@ -151,6 +162,24 @@ mod counts {
     /// Calls of `Space::raw` (a line read) on the threads that draw rows.
     pub(crate) fn raw() {
         here(|t| t.counts.raw += 1);
+    }
+
+    /// The ruler's Error / Warn marks made again: `n` of them.
+    pub(crate) fn ruler_marks(n: usize) {
+        here(|t| {
+            t.draws = true;
+            t.counts.ruler_mark_builds += 1;
+            t.counts.ruler_marks += n;
+        });
+    }
+
+    /// The ruler's Match ticks made again: `n` of them.
+    pub(crate) fn ruler_matches(n: usize) {
+        here(|t| {
+            t.draws = true;
+            t.counts.ruler_match_builds += 1;
+            t.counts.ruler_matches += n;
+        });
     }
 
     /// Exports written, each whether it was off the UI thread (any thread).
