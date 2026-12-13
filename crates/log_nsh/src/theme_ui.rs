@@ -313,19 +313,15 @@ pub fn theme_overlay(w: Ws) -> impl IntoElement {
 /// The Theme row's control: the theme's name; a press opens the list.
 pub fn control(w: Ws) -> View {
     let s = w.set;
-    view()
+    row_btn()
         .h(px(26.0))
         .min_w(px(180.0))
-        .flex_row()
-        .items_center()
         .gap(px(8.0))
         .px(px(10.0))
         .rounded(px(5.0))
         .border_1()
         .border_color(rgb(pal::LINE.get()))
         .bg(rgb(pal::BG.get()))
-        .cursor_pointer()
-        .hover(|st| st.bg(rgb(pal::HOVER.get())))
         .label("Theme")
         .test_id("set-theme")
         .on_press(move || open(w))

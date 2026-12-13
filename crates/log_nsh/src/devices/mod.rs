@@ -311,9 +311,29 @@ fn connect_with(w: Ws, name: &str, shell: bool) {
     if !d.supported() {
         return;
     }
-    let devs = w.dev;
-    let was_lost = devs.rt_of(name).conn == Conn::Lost;
-    devs.update(name, |rt| {
+    let was_lost = w.dev.rt_of(name).conn == Conn::Lost;
+    let generation = begin_connecting(w, name, shell, was_lost);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    device::remote().connect(&d, tx);
+    let name = name.to_string();
+    w.root.run(|| {
+        spawn(async move {
+            while let Some(ev) = rx.recv().await {
+                // The tab was closed or Cancel pressed meanwhile: questions
+                // are answered Cancel, and a connection made all the same ends.
+                let done = if side(&name, |s| s.leaving || s.conn_gen != generation) { stale_event(w, &name, ev) } else { conn_event(w, &name, ev, shell, was_lost) };
+                if done {
+                    return;
+                }
+            }
+        })
+    });
+}
+
+/// The Device's state as a connection starts (a Lost one keeps showing
+/// Lost while it reconnects); the connection's generation.
+fn begin_connecting(w: Ws, name: &str, shell: bool, was_lost: bool) -> u64 {
+    w.dev.update(name, |rt| {
         if !was_lost {
             rt.conn = Conn::Connecting;
             if shell {
@@ -339,107 +359,118 @@ fn connect_with(w: Ws, name: &str, shell: bool) {
         }
         say(name, &format!("Connecting to {name}…"));
     }
-    let (tx, mut rx) = mpsc::unbounded_channel();
-    device::remote().connect(&d, tx);
-    let name = name.to_string();
-    w.root.run(|| {
-        spawn(async move {
-            while let Some(ev) = rx.recv().await {
-                // The tab was closed or Cancel pressed meanwhile: questions
-                // are answered Cancel, and a connection made all the same ends.
-                if side(&name, |s| s.leaving || s.conn_gen != generation) {
-                    match ev {
-                        ConnEvent::Ask { reply, .. } => {
-                            let _ = reply.send(None);
-                        }
-                        ConnEvent::HostKey { reply, .. } => {
-                            let _ = reply.send(false);
-                        }
-                        ConnEvent::Ready(_) => return release(w, &name),
-                        ConnEvent::Failed(_) => return,
-                        ConnEvent::Step(_) => {}
-                    }
-                    continue;
-                }
-                match ev {
-                    ConnEvent::Step(t) => {
-                        if !was_lost {
-                            say(&name, &format!("\x1b[90m{t}\x1b[0m"));
-                        }
-                        devs.update(&name, |rt| rt.steps.push(t))
-                    }
-                    ConnEvent::Ask { title, prompts, reply } => {
-                        side(&name, |s| s.ask_reply = Some(reply));
-                        let p0 = prompts.first().map(|p| p.0.clone()).unwrap_or_else(|| "Answer".into());
-                        if !title.is_empty() {
-                            say(&name, &title);
-                        }
-                        write_term(&name, format!("\x1b[1m{p0}:\x1b[0m ").as_bytes());
-                        focus_term(&name);
-                        devs.update(&name, |rt| {
-                            rt.conn = Conn::Connecting;
-                            rt.ask = Some(Ask { title, prompts });
-                            rt.answer.clear();
-                        });
-                    }
-                    ConnEvent::HostKey { fingerprint, reply } => {
-                        side(&name, |s| s.key_reply = Some(reply));
-                        say(&name, &format!("The key of {name} has not been seen before:"));
-                        say(&name, &format!("  {fingerprint}"));
-                        write_term(&name, b"\x1b[1mTrust it and connect? (yes/no):\x1b[0m ");
-                        focus_term(&name);
-                        devs.update(&name, |rt| {
-                            rt.conn = Conn::Connecting;
-                            rt.host_key = Some(fingerprint);
-                        });
-                    }
-                    ConnEvent::Ready(ms) => {
-                        if !was_lost {
-                            say(&name, "\x1b[32mConnected.\x1b[0m");
-                        }
-                        devs.update(&name, |rt| {
-                            rt.conn = Conn::On;
-                            rt.latency = ms;
-                            rt.ask = None;
-                            rt.host_key = None;
-                            rt.retries = 0;
-                            rt.lost_at.clear();
-                        });
-                        // Quiet, unless the Device's tab opened meanwhile.
-                        if !shell && !w.pages.with_untracked(|v| v.contains(&Page::Device(name.clone()))) {
-                            return;
-                        }
-                        let path = devs.rt_of(&name).path;
-                        list(w, &name, &path);
-                        let has_shell = side(&name, |s| s.shell.is_some());
-                        if !has_shell || was_lost {
-                            start_shell(w, &name);
-                        }
-                        return;
-                    }
-                    ConnEvent::Failed(e) => {
-                        if devs.rt_of(&name).conn == Conn::Lost {
-                            devs.update(&name, |rt| {
-                                rt.retries += 1;
-                                rt.error = e;
-                            });
-                            retry_later(w, &name);
-                        } else {
-                            say(&name, &format!("\x1b[31mCould not connect: {e}\x1b[0m"));
-                            say(&name, "Press Enter to try again.");
-                            devs.update(&name, |rt| {
-                                rt.conn = Conn::Off;
-                                rt.ask = None;
-                                rt.host_key = None;
-                                rt.error = e;
-                            });
-                        }
-                        return;
-                    }
-                }
+    generation
+}
+
+/// An event of a connection no longer wanted: questions are answered
+/// Cancel, and one made all the same ends. True: nothing more comes.
+fn stale_event(w: Ws, name: &str, ev: ConnEvent) -> bool {
+    match ev {
+        ConnEvent::Ask { reply, .. } => {
+            let _ = reply.send(None);
+        }
+        ConnEvent::HostKey { reply, .. } => {
+            let _ = reply.send(false);
+        }
+        ConnEvent::Ready(_) => {
+            release(w, name);
+            return true;
+        }
+        ConnEvent::Failed(_) => return true,
+        ConnEvent::Step(_) => {}
+    }
+    false
+}
+
+/// An event of the connection: a step, a question, a host key to trust,
+/// connected or failed. True: the connection is made or failed.
+fn conn_event(w: Ws, name: &str, ev: ConnEvent, shell: bool, was_lost: bool) -> bool {
+    let devs = w.dev;
+    match ev {
+        ConnEvent::Step(t) => {
+            if !was_lost {
+                say(name, &format!("\x1b[90m{t}\x1b[0m"));
             }
-        })
+            devs.update(name, |rt| rt.steps.push(t));
+            false
+        }
+        ConnEvent::Ask { title, prompts, reply } => {
+            side(name, |s| s.ask_reply = Some(reply));
+            let p0 = prompts.first().map(|p| p.0.clone()).unwrap_or_else(|| "Answer".into());
+            if !title.is_empty() {
+                say(name, &title);
+            }
+            write_term(name, format!("\x1b[1m{p0}:\x1b[0m ").as_bytes());
+            focus_term(name);
+            devs.update(name, |rt| {
+                rt.conn = Conn::Connecting;
+                rt.ask = Some(Ask { title, prompts });
+                rt.answer.clear();
+            });
+            false
+        }
+        ConnEvent::HostKey { fingerprint, reply } => {
+            side(name, |s| s.key_reply = Some(reply));
+            say(name, &format!("The key of {name} has not been seen before:"));
+            say(name, &format!("  {fingerprint}"));
+            write_term(name, b"\x1b[1mTrust it and connect? (yes/no):\x1b[0m ");
+            focus_term(name);
+            devs.update(name, |rt| {
+                rt.conn = Conn::Connecting;
+                rt.host_key = Some(fingerprint);
+            });
+            false
+        }
+        ConnEvent::Ready(ms) => {
+            connected(w, name, ms, shell, was_lost);
+            true
+        }
+        ConnEvent::Failed(e) => {
+            if devs.rt_of(name).conn == Conn::Lost {
+                devs.update(name, |rt| {
+                    rt.retries += 1;
+                    rt.error = e;
+                });
+                retry_later(w, name);
+            } else {
+                say(name, &format!("\x1b[31mCould not connect: {e}\x1b[0m"));
+                say(name, "Press Enter to try again.");
+                devs.update(name, |rt| {
+                    rt.conn = Conn::Off;
+                    rt.ask = None;
+                    rt.host_key = None;
+                    rt.error = e;
+                });
+            }
+            true
+        }
+    }
+}
+
+/// Connected: Files and the Shell, unless quiet (and the Device's tab not open).
+fn connected(w: Ws, name: &str, ms: Option<u64>, shell: bool, was_lost: bool) {
+    let devs = w.dev;
+    if !was_lost {
+        say(name, "\x1b[32mConnected.\x1b[0m");
+    }
+    devs.update(name, |rt| {
+        rt.conn = Conn::On;
+        rt.latency = ms;
+        rt.ask = None;
+        rt.host_key = None;
+        rt.retries = 0;
+        rt.lost_at.clear();
     });
+    // Quiet, unless the Device's tab opened meanwhile.
+    if !shell && !w.pages.with_untracked(|v| v.contains(&Page::Device(name.to_string()))) {
+        return;
+    }
+    let path = devs.rt_of(name).path;
+    list(w, name, &path);
+    let has_shell = side(name, |s| s.shell.is_some());
+    if !has_shell || was_lost {
+        start_shell(w, name);
+    }
 }
 
 /// Answers the Device's question (`None`: Cancel).

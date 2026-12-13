@@ -880,18 +880,48 @@ fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, cont: bool, raw: &str, layout:
 
 /// The open Focus Tab: the Find bar, the column headers and its lines.
 pub(crate) fn focus_tab(w: Ws) -> View {
-    let Ws { fp, file, search, fh, .. } = w;
-    let row_h = w.set.prefs.with_untracked(|p| p.row_h());
-    let syntax = w.set.prefs.with_untracked(|p| p.switch("syntaxColor"));
+    let hscroll = element_ref();
+    let hscroll_w = signal(0.0_f32);
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .relative()
+        .child(crate::bookmarks::target_strip(w, "fp-target-strip"))
+        .child(find_bar(w))
+        // The header and the rows scroll sideways together, as wide as the
+        // Main View's (the same columns, as wide); the bar shows while scrolling.
+        .child(
+            view()
+                .flex_1()
+                .min_h(px(0.0))
+                .relative()
+                .child(
+                    scroll()
+                        .horizontal()
+                        .scrollbar(false)
+                        .element_ref(&hscroll)
+                        .size_full()
+                        .on_layout(move |b: &Bounds<Points>| hscroll_w.set(b.size.width.0))
+                        .test_id("fp-hscroll")
+                        .child(
+                            view()
+                                .w(move || Length::from(px(crate::grid::content_width(w))))
+                                .min_w(relative(1.0))
+                                .h_full()
+                                .child(dynamic(move || crate::grid::column_header(w, &w.view_cols(), w.cols_hidden(), "fp-columns")))
+                                .child(view().flex_1().min_h(px(0.0)).child(line_list(w, hscroll_w))),
+                        ),
+                )
+                .child(crate::grid::bar(hscroll, nsh_core::geometry::Axis::Horizontal, "fp-hbar", "Scroll the pane sideways")),
+        )
+        .child(empty_notice(w))
+}
+
+/// The Find bar: the field (history, regex), Find Filter, the count, ↑ ↓.
+fn find_bar(w: Ws) -> View {
+    let fp = w.fp;
     let arrow = move |label: &'static str, tip: &'static str, id: &'static str, forward: bool| {
-        view()
-            .w(px(22.0))
-            .h(px(22.0))
-            .rounded(px(5.0))
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(pal::HOVER.get())))
+        box_btn(22.0, 22.0, 5.0)
             .label(tip)
             .test_id(id)
             .on_press(move || find_step(w, forward))
@@ -899,7 +929,7 @@ pub(crate) fn focus_tab(w: Ws) -> View {
     };
     use crate::history::{self, Which};
     let find_box = element_ref();
-    let find_bar = view()
+    view()
         .h(px(36.0))
         .flex_none()
         .flex_row()
@@ -925,47 +955,7 @@ pub(crate) fn focus_tab(w: Ws) -> View {
                 .border_color(move || rgb(if fp.find_bad.get() { pal::ERROR.get() } else { pal::LINE.get() }))
                 .element_ref(&find_box)
                 .child(icon(ic::SEARCH, 12.0).text_color(rgb(pal::FAINT.get())))
-                .child(
-                    input()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .font_family(MONO)
-                        .text_size(px(12.0))
-                        .placeholder(move || if fp.find_regex.get() { "Find (regex) in these lines".to_string() } else { "Find in these lines — && || \" \"".to_string() })
-                        .label("Find in Focus Tab")
-                        .value(fp.find)
-                        .on_change(move |s: &str| {
-                            fp.find.set(s.to_string());
-                            fp.find_at.set(None);
-                        })
-                        .submit_behavior(nsh_core::SubmitBehavior::Submit)
-                        // Enter (and the focus leaving) writes the Focus Find History entry.
-                        .on_submit(move |_: &str| {
-                            find_step(w, true);
-                            history::note(w, Which::Find);
-                        })
-                        // ↑↓ in the field go from one hit to the next (keys of the field, not of
-                        // the window: the window's ↑↓ belong to Search's field); while the
-                        // history is open, its list takes them.
-                        .on_key_press(move |k: &str| match k {
-                            _ if history::is_open(w, Which::Find) => {}
-                            "ArrowDown" => find_step(w, true),
-                            "ArrowUp" => find_step(w, false),
-                            _ => {}
-                        })
-                        .on_focus(move || {
-                            w.hist.find_focused.set(true);
-                            fp.find_focused.set(true);
-                            fp.keys_here.set(true);
-                        })
-                        .on_blur(move || {
-                            w.hist.find_focused.set(false);
-                            fp.find_focused.set(false);
-                            history::note(w, Which::Find);
-                        })
-                        .element_ref(&fp.find_field)
-                        .test_id("fp-find"),
-                )
+                .child(find_field(w))
                 .child(history::button(w, Which::Find))
                 .child(
                     view()
@@ -986,11 +976,60 @@ pub(crate) fn focus_tab(w: Ws) -> View {
         .child(icon_btn(ic::FILTER, "Show only lines with a find (Find Filter)", "fp-find-filter", move || fp.find_filter.get(), move || fp.find_filter.set(!fp.find_filter.get())).flex_shrink_0())
         .child(mono(move || SharedString::from(count_now(w))).ml(px(6.0)).flex_shrink(1.0).min_w(px(0.0)).truncate().text_size(px(11.5)).text_color(rgb(pal::MUTED.get())).test_id("fp-count"))
         .child(arrow("↑", "Previous find  ↑", "fp-find-prev", false).flex_shrink_0())
-        .child(arrow("↓", "Next find  ↓", "fp-find-next", true).flex_shrink_0());
+        .child(arrow("↓", "Next find  ↓", "fp-find-next", true).flex_shrink_0())
+}
 
-    let hscroll = element_ref();
-    let hscroll_w = signal(0.0_f32);
-    let list = virtual_list(move || fp.shown.with(|v| v.len()), move |at| {
+/// The field of the Find bar.
+fn find_field(w: Ws) -> impl IntoElement {
+    use crate::history::{self, Which};
+    let fp = w.fp;
+    input()
+        .flex_1()
+        .min_w(px(0.0))
+        .font_family(MONO)
+        .text_size(px(12.0))
+        .placeholder(move || if fp.find_regex.get() { "Find (regex) in these lines".to_string() } else { "Find in these lines — && || \" \"".to_string() })
+        .label("Find in Focus Tab")
+        .value(fp.find)
+        .on_change(move |s: &str| {
+            fp.find.set(s.to_string());
+            fp.find_at.set(None);
+        })
+        .submit_behavior(nsh_core::SubmitBehavior::Submit)
+        // Enter (and the focus leaving) writes the Focus Find History entry.
+        .on_submit(move |_: &str| {
+            find_step(w, true);
+            history::note(w, Which::Find);
+        })
+        // ↑↓ in the field go from one hit to the next (keys of the field, not of
+        // the window: the window's ↑↓ belong to Search's field); while the
+        // history is open, its list takes them.
+        .on_key_press(move |k: &str| match k {
+            _ if history::is_open(w, Which::Find) => {}
+            "ArrowDown" => find_step(w, true),
+            "ArrowUp" => find_step(w, false),
+            _ => {}
+        })
+        .on_focus(move || {
+            w.hist.find_focused.set(true);
+            fp.find_focused.set(true);
+            fp.keys_here.set(true);
+        })
+        .on_blur(move || {
+            w.hist.find_focused.set(false);
+            fp.find_focused.set(false);
+            history::note(w, Which::Find);
+        })
+        .element_ref(&fp.find_field)
+        .test_id("fp-find")
+}
+
+/// The tab's lines; `hscroll_w` is the width of the sideways scroll.
+fn line_list(w: Ws, hscroll_w: Signal<f32>) -> impl IntoElement {
+    let Ws { fp, file, search, fh, .. } = w;
+    let row_h = w.set.prefs.with_untracked(|p| p.row_h());
+    let syntax = w.set.prefs.with_untracked(|p| p.switch("syntaxColor"));
+    virtual_list(move || fp.shown.with(|v| v.len()), move |at| {
         view().h(px(row_h)).child(dynamic(move || {
             let i = at.index();
             let Some(n) = fp.shown.with(|v| v.get(i).copied()) else { return view().h(px(row_h)) };
@@ -1034,64 +1073,35 @@ pub(crate) fn focus_tab(w: Ws) -> View {
     .footer(crate::grid::hbar_room(w, hscroll_w))
     .size_full()
     .element_ref(&fp.list)
-    .test_id("fp-list");
+    .test_id("fp-list")
+}
 
-    view()
-        .flex_1()
-        .min_h(px(0.0))
-        .relative()
-        .child(crate::bookmarks::target_strip(w, "fp-target-strip"))
-        .child(find_bar)
-        // The header and the rows scroll sideways together, as wide as the
-        // Main View's (the same columns, as wide); the bar shows while scrolling.
-        .child(
-            view()
-                .flex_1()
-                .min_h(px(0.0))
-                .relative()
-                .child(
-                    scroll()
-                        .horizontal()
-                        .scrollbar(false)
-                        .element_ref(&hscroll)
-                        .size_full()
-                        .on_layout(move |b: &Bounds<Points>| hscroll_w.set(b.size.width.0))
-                        .test_id("fp-hscroll")
-                        .child(
-                            view()
-                                .w(move || Length::from(px(crate::grid::content_width(w))))
-                                .min_w(relative(1.0))
-                                .h_full()
-                                .child(dynamic(move || crate::grid::column_header(w, &w.view_cols(), w.cols_hidden(), "fp-columns")))
-                                .child(view().flex_1().min_h(px(0.0)).child(list)),
-                        ),
-                )
-                .child(crate::grid::bar(hscroll, nsh_core::geometry::Axis::Horizontal, "fp-hbar", "Scroll the pane sideways")),
-        )
-        .child(when(move || empty_text(w).is_some(), move || {
-            view()
-                .absolute()
-                .top(px(70.0))
-                .left(px(0.0))
-                .right(px(0.0))
-                .items_center()
-                .gap(px(8.0))
-                .child(text(move || SharedString::from(empty_text(w).unwrap_or_default())).font_family(SANS).text_size(px(12.5)).text_color(rgb(pal::FAINT.get())).test_id("fp-notice"))
-                // Only the Find Filter emptied the tab: turning it off lists them again.
-                .child(when(move || fp.listed.with(|l| l.notice.is_none()), move || {
-                    view()
-                        .px(px(10.0))
-                        .py(px(4.0))
-                        .rounded(px(5.0))
-                        .border(px(1.0))
-                        .border_color(rgb(pal::LINE.get()))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(rgb(pal::HOVER.get())))
-                        .test_id("fp-find-filter-off")
-                        .on_press(move || fp.find_filter.set(false))
-                        .child(ui("Turn off Find Filter").text_size(px(12.0)).text_color(rgb(pal::FG2.get())))
-                }))
-        }))
+/// Why the tab is empty, over where its lines go; and, when only the Find
+/// Filter emptied it, the button that turns it off.
+fn empty_notice(w: Ws) -> impl IntoElement {
+    let fp = w.fp;
+    when(move || empty_text(w).is_some(), move || {
+        view()
+            .absolute()
+            .top(px(70.0))
+            .left(px(0.0))
+            .right(px(0.0))
+            .items_center()
+            .gap(px(8.0))
+            .child(text(move || SharedString::from(empty_text(w).unwrap_or_default())).font_family(SANS).text_size(px(12.5)).text_color(rgb(pal::FAINT.get())).test_id("fp-notice"))
+            // Only the Find Filter emptied the tab: turning it off lists them again.
+            .child(when(move || fp.listed.with(|l| l.notice.is_none()), move || {
+                pressable()
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .rounded(px(5.0))
+                    .border(px(1.0))
+                    .border_color(rgb(pal::LINE.get()))
+                    .test_id("fp-find-filter-off")
+                    .on_press(move || fp.find_filter.set(false))
+                    .child(ui("Turn off Find Filter").text_size(px(12.0)).text_color(rgb(pal::FG2.get())))
+            }))
+    })
 }
 
 #[cfg(test)]

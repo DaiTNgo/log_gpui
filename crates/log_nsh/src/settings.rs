@@ -190,15 +190,11 @@ fn nav(w: Ws) -> View {
         );
     for p in SetPage::ALL {
         list = list.child(
-            view()
+            row_btn()
                 .h(px(28.0))
-                .flex_row()
-                .items_center()
                 .px(px(10.0))
                 .rounded(px(5.0))
-                .cursor_pointer()
                 .bg(move || if s.q.with(|q| q.trim().is_empty()) && s.page.get() == p { rgb(pal::ACCENT_ROW.get()) } else { rgba(0) })
-                .hover(|st| st.bg(rgb(pal::HOVER.get())))
                 .test_id(&format!("set-page-{}", p.id()))
                 .on_press(move || {
                     s.page.set(p);
@@ -356,15 +352,8 @@ fn row(w: Ws, d: &'static Def, place: &'static str) -> View {
                 .items_center()
                 .gap(px(6.0))
                 .child(
-                    view()
-                        .w(px(22.0))
-                        .h(px(22.0))
-                        .rounded(px(4.0))
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
+                    box_btn(22.0, 22.0, 4.0)
                         .opacity(move || if changed() { 1.0_f32 } else { 0.0 })
-                        .hover(|st| st.bg(rgb(pal::HOVER.get())))
                         .label("Reset to default")
                         .tooltip(view().px(px(8.0)).py(px(4.0)).rounded(px(5.0)).bg(rgb(pal::FG.get())).child(ui(tip).text_size(px(11.5)).text_color(rgb(pal::BG.get()))))
                         .test_id(&format!("reset-{key}"))

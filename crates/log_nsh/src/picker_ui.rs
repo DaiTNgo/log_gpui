@@ -427,7 +427,7 @@ pub fn pop_menu(w: Ws, which: &'static str, left: f32, id: &str, items: Vec<Opt>
             .child(ui(o.hint.clone()).flex_1().truncate().text_size(px(11.5)).text_color(rgb(pal::FAINT.get())));
         m = m.child(if o.ok {
             let pick = o.pick.clone();
-            row.cursor_pointer().hover(|s| s.bg(rgb(pal::HOVER.get()))).on_press(move || {
+            row.cursor_pointer().hover_bg().on_press(move || {
                 pick();
                 pop.set(None);
             })
@@ -711,15 +711,11 @@ pub fn go_local(w: Ws) {
 
 /// A row of the list: icon, name, a muted part after it, meta on the right.
 fn row(glyph: &'static str, glyph_c: u32, name: String, sub: String, meta: String) -> View {
-    view()
+    row_btn()
         .h(px(30.0))
         .flex_none()
-        .flex_row()
-        .items_center()
         .gap(px(8.0))
         .px(px(14.0))
-        .cursor_pointer()
-        .hover(|s| s.bg(rgb(pal::HOVER.get())))
         .child(icon(glyph, 14.0).text_color(rgb(glyph_c)))
         .child(mono(name).max_w(px(320.0)).truncate().text_size(px(12.5)).text_color(rgb(pal::FG.get())))
         .child(mono(sub).flex_1().truncate().text_size(px(11.5)).text_color(rgb(pal::FAINT.get())))
@@ -751,7 +747,7 @@ fn file_row(w: Ws, glyph: &'static str, name: String, tip: String, size: u64, on
     let _ = w;
     let r = if tip.is_empty() { r } else { r.tooltip(crate::start::tip(tip)) };
     if ok {
-        r.cursor_pointer().hover(|s| s.bg(rgb(pal::HOVER.get()))).on_press(press)
+        r.cursor_pointer().hover_bg().on_press(press)
     } else {
         r
     }
@@ -813,13 +809,11 @@ fn local_list(w: Ws) -> View {
                 let (zp, is_open) = (e.path.clone(), opened.is_some());
                 v = v.child(
                     view().flex_row().items_center().child(file.flex_1()).child(
-                        view()
+                        pressable()
                             .w(px(28.0))
                             .h(px(30.0))
                             .items_center()
                             .justify_center()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(pal::HOVER.get())))
                             .label(if is_open { "Close the archive" } else { "Pick files inside" })
                             .test_id(&format!("pk-zip-{}", e.name))
                             .on_press(move || {
@@ -933,13 +927,11 @@ fn start_list(w: Ws) -> View {
                     .items_center()
                     .child(row(glyph, pal::HINT.get(), name, r.place(), picker::ago(r.at, now)).flex_1().test_id(&format!("recent-{i}")).on_press(move || reopen(w, r1.clone())))
                     .child(
-                        view()
+                        pressable()
                             .w(px(26.0))
                             .h(px(30.0))
                             .items_center()
                             .justify_center()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(pal::HOVER.get())))
                             .label("Change before opening")
                             .test_id(&format!("recent-edit-{i}"))
                             .on_press(move || change_first(w, r2.clone()))
@@ -1144,10 +1136,9 @@ fn quick_foot(w: Ws) -> View {
 // ----- the picker ------------------------------------------------------------------
 
 pub fn picker_overlay(w: Ws) -> impl IntoElement {
-    let crate::picker_ui::Picker { open: pk_open, q: pk_q, ticked: pk_ticked, field: pk_field, .. } = w.pk;
     let o = w.pk.opt;
+    let pk_open = w.pk.open;
     let close_picker = move || w.close_picker();
-    let pk_local = move || w.pk_local();
     when(move || pk_open.get(), move || {
         // ⌘. shows or hides Options, in the field too.
         let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
@@ -1157,154 +1148,6 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
         });
         // ⌘↑: up a folder, as the `..` row.
         on_key_with("mod+up", always, move |_| go_up(w));
-        let list_body = dynamic(move || {
-            let q = pk_q.get();
-            if q.trim().is_empty() {
-                return if o.quick.get() { quick_list(w, "") } else { start_list(w) };
-            }
-            if is_quick(w, &q) {
-                return quick_list(w, &q);
-            }
-            // A Device: its folders over SFTP (`live::picker`).
-            if !pk_local() {
-                return view().py(px(4.0)).child(crate::live::picker::body(w));
-            }
-            local_list(w)
-        });
-        // Options: the sentence's choices laid out, and the rarer ones. Built
-        // again only when what is typed changes kind, so its fields keep the caret.
-        let mode = computed(move || {
-            let q = pk_q.get();
-            if q.trim().is_empty() || is_quick(w, &q) {
-                0u8
-            } else if picker::is_local(q.trim()) {
-                1
-            } else {
-                2
-            }
-        });
-        let has_files = computed(move || !local_targets(w).is_empty() || (!o.follow_local.get() && !o.entries.with(|e| e.is_empty())));
-        let options = dynamic(move || {
-            let m = mode.get();
-            if !o.adv.get() || m == 0 || (m == 1 && !has_files.get()) {
-                return view();
-            }
-            let inner = untracked(|| if m == 1 { local_options(w) } else { crate::live::picker::options(w) });
-            view().flex_none().px(px(14.0)).py(px(10.0)).border_t(px(1.0)).border_color(rgb(pal::LINE_SOFT.get())).test_id("pk-options-panel").child(inner)
-        });
-        let footer = dynamic(move || {
-            let q = pk_q.get();
-            if q.trim().is_empty() {
-                if o.quick.get() { quick_foot(w) } else { view() }
-            } else if is_quick(w, &q) {
-                quick_foot(w)
-            } else if pk_local() {
-                local_foot(w)
-            } else {
-                crate::live::picker::footer(w)
-            }
-        });
-        let dialog = view()
-            .w(px(680.0))
-            // A fixed height: the list takes what the input, Options and the
-            // sentence leave, and a choice's menu over it stays inside.
-            .h(px(480.0))
-            .rounded(px(10.0))
-            .border_1()
-            .border_color(rgb(pal::LINE.get()))
-            .bg(rgb(pal::BG.get()))
-            .overflow_hidden()
-            .relative()
-            .label("Open")
-            .test_id("picker")
-            .on_press(|| {})
-            .child(
-                view()
-                    .h(px(50.0))
-                    .flex_none()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(10.0))
-                    .px(px(14.0))
-                    .border_b(px(1.0))
-                    .border_color(rgb(pal::LINE_SOFT.get()))
-                    // Back: up a folder, else to where the picker was before; it names where.
-                    .child(when(move || !pk_q.get().trim().is_empty() || o.quick.get(), move || {
-                        view()
-                            .h(px(28.0))
-                            .flex_none()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(4.0))
-                            .pl(px(6.0))
-                            .pr(px(9.0))
-                            .rounded(px(6.0))
-                            .border_1()
-                            .border_color(rgb(pal::LINE.get()))
-                            .bg(rgb(pal::BG.get()))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(pal::HOVER.get())))
-                            .label("Back")
-                            .test_id("pk-back")
-                            .on_press(move || go_back(w))
-                            .child(icon(ic::BACK, 14.0).text_color(rgb(pal::FG2.get())))
-                            .child(ui("Back").text_size(px(12.0)).text_color(rgb(pal::FG2.get())))
-                    }))
-                    // The field: framed, and its frame turns accent while typed in.
-                    .child(
-                        view()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .h(px(30.0))
-                            .flex_row()
-                            .items_center()
-                            .px(px(10.0))
-                            .rounded(px(6.0))
-                            .border_1()
-                            .border_color(rgb(pal::LINE.get()))
-                            .bg(rgb(pal::BG.get()))
-                            .focus_within(|s| s.border_color(rgb(pal::ACCENT.get())))
-                            .child(
-                                input()
-                                    .flex_1()
-                                    .font_family(MONO)
-                                    .text_size(px(13.5))
-                                    // Quick Connect: what to type, in place of a line saying it.
-                                    .placeholder(move || if o.quick.get() { "user@host[:port][:/path]".to_string() } else { "Open a file, folder, *.log or user@host:/path".to_string() })
-                                    .label("Path or user@host:/path")
-                                    .value(pk_q)
-                                    .on_change(move |s: &str| {
-                                        pk_q.set(s.to_string());
-                                        o.pop.set(None);
-                                    })
-                                    .on_submit(move |q: &str| {
-                                        if is_quick(w, q) {
-                                            quick_go(w, q);
-                                        } else {
-                                            w.pk_go()
-                                        }
-                                    })
-                                    .element_ref(&pk_field)
-                                    .test_id("pk-input"),
-                            ),
-                    )
-                    .child(ui(move || {
-                        let q = pk_q.get();
-                        let n = if picker::is_local(q.trim()) { pk_ticked.with(|t| t.len()) + o.entries.with(|e| e.len()) } else { w.live.pk.ticks.with(|t| t.len()) };
-                        SharedString::from(if is_quick(w, &q) {
-                            "new server".to_string()
-                        } else if n > 0 {
-                            format!("{n} ticked")
-                        } else {
-                            String::new()
-                        })
-                    })
-                    .text_size(px(11.5))
-                    .text_color(rgb(pal::FAINT.get()))),
-            )
-            .child(scroll().flex_1().min_h(px(0.0)).child(list_body))
-            .child(options)
-            .child(footer);
         view()
             .absolute()
             .top(px(0.0))
@@ -1315,6 +1158,178 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
             .pt(px(72.0))
             .test_id("picker-overlay")
             .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(rgba(pal::BACKDROP_STRONG.get())).test_id("picker-backdrop").on_press(close_picker))
-            .child(dialog)
+            .child(picker_dialog(w))
+    })
+}
+
+/// The picker's box: the field bar, the list, Options and the sentence.
+fn picker_dialog(w: Ws) -> View {
+    view()
+        .w(px(680.0))
+        // A fixed height: the list takes what the input, Options and the
+        // sentence leave, and a choice's menu over it stays inside.
+        .h(px(480.0))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(rgb(pal::LINE.get()))
+        .bg(rgb(pal::BG.get()))
+        .overflow_hidden()
+        .relative()
+        .label("Open")
+        .test_id("picker")
+        .on_press(|| {})
+        .child(field_bar(w))
+        .child(scroll().flex_1().min_h(px(0.0)).child(picker_list(w)))
+        .child(options_panel(w))
+        .child(picker_foot(w))
+}
+
+/// Back, the field, and how many are ticked.
+fn field_bar(w: Ws) -> View {
+    let (pk_q, pk_ticked, o) = (w.pk.q, w.pk.ticked, w.pk.opt);
+    view()
+        .h(px(50.0))
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .gap(px(10.0))
+        .px(px(14.0))
+        .border_b(px(1.0))
+        .border_color(rgb(pal::LINE_SOFT.get()))
+        // Back: up a folder, else to where the picker was before; it names where.
+        .child(when(move || !pk_q.get().trim().is_empty() || o.quick.get(), move || {
+            pressable()
+                .h(px(28.0))
+                .flex_none()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .pl(px(6.0))
+                .pr(px(9.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(rgb(pal::LINE.get()))
+                .bg(rgb(pal::BG.get()))
+                .label("Back")
+                .test_id("pk-back")
+                .on_press(move || go_back(w))
+                .child(icon(ic::BACK, 14.0).text_color(rgb(pal::FG2.get())))
+                .child(ui("Back").text_size(px(12.0)).text_color(rgb(pal::FG2.get())))
+        }))
+        // The field: framed, and its frame turns accent while typed in.
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .h(px(30.0))
+                .flex_row()
+                .items_center()
+                .px(px(10.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(rgb(pal::LINE.get()))
+                .bg(rgb(pal::BG.get()))
+                .focus_within(|s| s.border_color(rgb(pal::ACCENT.get())))
+                .child(path_field(w)),
+        )
+        .child(ui(move || {
+            let q = pk_q.get();
+            let n = if picker::is_local(q.trim()) { pk_ticked.with(|t| t.len()) + o.entries.with(|e| e.len()) } else { w.live.pk.ticks.with(|t| t.len()) };
+            SharedString::from(if is_quick(w, &q) {
+                "new server".to_string()
+            } else if n > 0 {
+                format!("{n} ticked")
+            } else {
+                String::new()
+            })
+        })
+        .text_size(px(11.5))
+        .text_color(rgb(pal::FAINT.get())))
+}
+
+/// The field: a path, a glob, a Device's path, or user@host.
+fn path_field(w: Ws) -> impl IntoElement {
+    let (pk_q, o) = (w.pk.q, w.pk.opt);
+    input()
+        .flex_1()
+        .font_family(MONO)
+        .text_size(px(13.5))
+        // Quick Connect: what to type, in place of a line saying it.
+        .placeholder(move || if o.quick.get() { "user@host[:port][:/path]".to_string() } else { "Open a file, folder, *.log or user@host:/path".to_string() })
+        .label("Path or user@host:/path")
+        .value(pk_q)
+        .on_change(move |s: &str| {
+            pk_q.set(s.to_string());
+            o.pop.set(None);
+        })
+        .on_submit(move |q: &str| {
+            if is_quick(w, q) {
+                quick_go(w, q);
+            } else {
+                w.pk_go()
+            }
+        })
+        .element_ref(&w.pk.field)
+        .test_id("pk-input")
+}
+
+/// The list for what is typed: the start, Quick Connect, a Device's or this Mac's files.
+fn picker_list(w: Ws) -> impl IntoElement {
+    let (pk_q, o) = (w.pk.q, w.pk.opt);
+    dynamic(move || {
+        let q = pk_q.get();
+        if q.trim().is_empty() {
+            return if o.quick.get() { quick_list(w, "") } else { start_list(w) };
+        }
+        if is_quick(w, &q) {
+            return quick_list(w, &q);
+        }
+        // A Device: its folders over SFTP (`live::picker`).
+        if !w.pk_local() {
+            return view().py(px(4.0)).child(crate::live::picker::body(w));
+        }
+        local_list(w)
+    })
+}
+
+/// Options: the sentence's choices laid out, and the rarer ones. Built
+/// again only when what is typed changes kind, so its fields keep the caret.
+fn options_panel(w: Ws) -> impl IntoElement {
+    let (pk_q, o) = (w.pk.q, w.pk.opt);
+    let mode = computed(move || {
+        let q = pk_q.get();
+        if q.trim().is_empty() || is_quick(w, &q) {
+            0u8
+        } else if picker::is_local(q.trim()) {
+            1
+        } else {
+            2
+        }
+    });
+    let has_files = computed(move || !local_targets(w).is_empty() || (!o.follow_local.get() && !o.entries.with(|e| e.is_empty())));
+    dynamic(move || {
+        let m = mode.get();
+        if !o.adv.get() || m == 0 || (m == 1 && !has_files.get()) {
+            return view();
+        }
+        let inner = untracked(|| if m == 1 { local_options(w) } else { crate::live::picker::options(w) });
+        view().flex_none().px(px(14.0)).py(px(10.0)).border_t(px(1.0)).border_color(rgb(pal::LINE_SOFT.get())).test_id("pk-options-panel").child(inner)
+    })
+}
+
+/// The sentence of what Enter does, for what is typed.
+fn picker_foot(w: Ws) -> impl IntoElement {
+    let (pk_q, o) = (w.pk.q, w.pk.opt);
+    dynamic(move || {
+        let q = pk_q.get();
+        if q.trim().is_empty() {
+            if o.quick.get() { quick_foot(w) } else { view() }
+        } else if is_quick(w, &q) {
+            quick_foot(w)
+        } else if w.pk_local() {
+            local_foot(w)
+        } else {
+            crate::live::picker::footer(w)
+        }
     })
 }

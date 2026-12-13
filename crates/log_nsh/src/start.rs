@@ -23,16 +23,12 @@ fn kbd(k: &'static str, on_accent: bool) -> View {
 
 /// A row of "On a server": icon, name, what it does, a key; a press does it.
 fn server_row(glyph: &'static str, name: &'static str, hint: &'static str, key: Option<&'static str>, id: &'static str, press: impl Fn() + 'static) -> View {
-    let mut row = view()
+    let mut row = row_btn()
         .w_full()
-        .flex_row()
-        .items_center()
         .gap(px(12.0))
         .px(px(12.0))
         .py(px(9.0))
         .rounded(px(7.0))
-        .cursor_pointer()
-        .hover(|s| s.bg(rgb(pal::HOVER.get())))
         .label(name)
         .test_id(id)
         .on_press(press)
@@ -91,7 +87,7 @@ pub fn start_page(w: Ws) -> View {
                 .flex_row()
                 .gap(px(8.0))
                 .child(button("Open Files…", true, "start-open-files").child(kbd("⌘O", true)).on_press(open_files))
-                .child(button("Open Folder…", false, "start-open-folder").hover(|s| s.bg(rgb(pal::HOVER.get()))).on_press(open_folder)),
+                .child(button("Open Folder…", false, "start-open-folder").hover_bg().on_press(open_folder)),
         )
         .child(ui(".log, .txt, .gz and .zip · files are read where they are, never changed").text_size(px(11.5)).text_color(rgb(pal::FAINT.get())));
     let servers = view()

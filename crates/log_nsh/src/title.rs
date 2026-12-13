@@ -39,7 +39,7 @@ pub fn title(w: Ws) -> View {
         .border_color(rgb(pal::LINE.get()))
         .test_id("titlebar")
         .window_drag(true)
-        .child(view().px(px(8.0)).py(px(3.0)).rounded(px(5.0)).hover(|s| s.bg(rgb(pal::HOVER.get()))).label("Project").test_id("project").child(ui(move || SharedString::from(project.get())).text_size(px(13.0)).font_weight(FontWeight(600))))
+        .child(view().px(px(8.0)).py(px(3.0)).rounded(px(5.0)).hover_bg().label("Project").test_id("project").child(ui(move || SharedString::from(project.get())).text_size(px(13.0)).font_weight(FontWeight(600))))
         // The shown Log Space, once there is one: the start page has none to name.
         .child(when(move || w.file.with(|f| f.is_some()), move || view().flex_row().items_center().gap(px(4.0)).child(ui("/").text_color(rgb(pal::GHOST.get()))).child(
             view()
@@ -49,18 +49,16 @@ pub fn title(w: Ws) -> View {
                 .px(px(8.0))
                 .py(px(3.0))
                 .rounded(px(5.0))
-                .hover(|s| s.bg(rgb(pal::HOVER.get())))
+                .hover_bg()
                 .child(ui(move || SharedString::from(space_name())).text_size(px(13.0)).text_color(rgb(pal::FG2.get())).test_id("space"))
                 .child(ui(move || SharedString::from(if crate::live::shown(w).is_some() { "live" } else { "static" })).text_size(px(11.0)).text_color(rgb(pal::MUTED.get()))),
         )))
         .child(spacer())
         .child(
-            view()
+            pressable()
                 .px(px(8.0))
                 .py(px(3.0))
                 .rounded(px(5.0))
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                 .label("Command Palette")
                 .test_id("palette-button")
                 .on_press(move || crate::palette_ui::open(w))

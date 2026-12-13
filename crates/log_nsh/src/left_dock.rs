@@ -123,16 +123,9 @@ pub(crate) fn move_space(w: Ws, id: u64, to: usize) {
 fn more(w: Ws, key: (u64, Option<usize>), t: Target) -> impl IntoElement {
     let hover = w.sb.hover;
     when(move || hover.get() == Some(key), move || {
-        view()
-            .w(px(20.0))
-            .h(px(18.0))
+        box_btn(20.0, 18.0, 4.0)
             .flex_none()
             .mr(px(6.0))
-            .rounded(px(4.0))
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(pal::HOVER.get())))
             .label("Log Space actions")
             .test_id(&format!("row-more-{}-{}", key.0, key.1.map_or("space".to_string(), |i| i.to_string())))
             .on_press(move || w.popup_actions(t))
@@ -191,15 +184,8 @@ fn spaces_tree(w: Ws) -> View {
         };
         // The chevron is its own target: only it collapses or expands.
         let chevron = if many {
-            view()
-                .w(px(16.0))
-                .h(px(16.0))
+            box_btn(16.0, 16.0, 3.0)
                 .flex_none()
-                .rounded(px(3.0))
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                 .label(if open { "Collapse" } else { "Expand" })
                 .test_id(&format!("chevron-{id}"))
                 .on_press(move || {
@@ -324,7 +310,7 @@ fn row_of(glyph: &'static str, name: String, sub: String, on: bool, missing: Opt
         .gap(px(6.0))
         .pl(px(4.0))
         .pr(px(8.0))
-        .hover(|s| s.bg(rgb(pal::HOVER.get())))
+        .hover_bg()
         .child(icon(glyph, 14.0).text_color(rgb(if on { pal::ACCENT.get() } else { pal::MUTED.get() })))
         .child(ui(name).max_w(px(150.0)).truncate().text_color(rgb(if on { pal::ACCENT.get() } else { pal::FG.get() })).font_weight(FontWeight(if on { 600 } else { 400 })))
         .child(sub)
@@ -353,14 +339,10 @@ pub fn left_dock(w: Ws) -> View {
             .bg(rgb(pal::BG.get()))
             .overflow_hidden()
             .child(
-                view()
+                row_btn()
                     .flex_1()
-                    .flex_row()
-                    .items_center()
                     .gap(px(7.0))
                     .px(px(10.0))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(pal::HOVER.get())))
                     .test_id("open-files")
                     .on_press(move || {
                         if devices() {
@@ -385,7 +367,7 @@ pub fn left_dock(w: Ws) -> View {
                     .border_color(rgb(pal::LINE.get()))
                     .cursor_pointer()
                     .bg(move || if open_menu.get() { rgb(pal::ACCENT_SOFT.get()) } else { rgba(0) })
-                    .hover(|s| s.bg(rgb(pal::HOVER.get())))
+                    .hover_bg()
                     .label("More ways to open logs")
                     .element_ref(&more)
                     .test_id("open-more")
