@@ -456,20 +456,12 @@ pub fn palette_keys(w: Ws) -> impl IntoElement {
 
 // ----- Recently used, kept across restarts -------------------------------------
 
-fn recent_file() -> std::path::PathBuf {
-    config_dir().join("palette_recent")
-}
-
 fn load_recent() -> Vec<String> {
-    std::fs::read_to_string(recent_file()).map(|t| t.lines().filter(|l| !l.is_empty()).take(MAX_RECENT).map(str::to_string).collect()).unwrap_or_default()
+    crate::config_file::read("palette_recent").map(|t| t.lines().filter(|l| !l.is_empty()).take(MAX_RECENT).map(str::to_string).collect()).unwrap_or_default()
 }
 
 fn save_recent(r: &[String]) {
-    let f = recent_file();
-    if let Some(d) = f.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let _ = log_core::fs_util::write_atomic(&f, r.join("\n").as_bytes());
+    crate::config_file::write("palette_recent", &r.join("\n"));
 }
 
 // ----- the overlay -------------------------------------------------------------
@@ -636,9 +628,9 @@ pub fn palette_overlay(w: Ws) -> impl IntoElement {
         };
         let count = move || {
             let (_, nc, ns) = rows(w);
-            let mut t = format!("{nc} command{}", if nc == 1 { "" } else { "s" });
+            let mut t = format!("{}", plural(nc, "command"));
             if ns > 0 {
-                t.push_str(&format!(" · {ns} setting{}", if ns == 1 { "" } else { "s" }));
+                t.push_str(&format!(" · {}", plural(ns, "setting")));
             }
             if w.page.with(|p| p.is_some()) {
                 t.push_str(" · log commands hidden here");

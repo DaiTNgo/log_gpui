@@ -14,6 +14,7 @@
 //! field: ↑↓ pick an entry, Enter uses it, Esc or a press outside closes it.
 //! While it is closed, the field's keys keep their meaning.
 
+use crate::config_file::{esc, unesc};
 use crate::kit::*;
 use crate::search::Compiled;
 use crate::state::*;
@@ -94,30 +95,6 @@ pub fn worth_keeping(text: &str, regex: bool) -> bool {
     matches!(Compiled::compile(text, regex), Ok(Some(_)))
 }
 
-/// A text with no tab or line break in it (`\\`, `\t`, `\n`).
-fn esc(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('\t', "\\t").replace('\n', "\\n").replace('\r', "\\r")
-}
-
-fn unesc(s: &str) -> String {
-    let mut out = String::new();
-    let mut it = s.chars();
-    while let Some(c) = it.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match it.next() {
-            Some('t') => out.push('\t'),
-            Some('n') => out.push('\n'),
-            Some('r') => out.push('\r'),
-            Some(o) => out.push(o),
-            None => out.push('\\'),
-        }
-    }
-    out
-}
-
 /// `history.tsv`: one line per entry, newest first: `search` or `find`,
 /// `1` or `0` (Regex), the text escaped.
 pub fn to_text(search: &History, find: &History) -> String {
@@ -157,7 +134,7 @@ pub fn from_text(text: &str) -> (History, History) {
 }
 
 pub fn file() -> PathBuf {
-    crate::picker::config_dir().join("history.tsv")
+    crate::config_file::path("history.tsv")
 }
 
 fn load() -> (History, History) {
@@ -216,8 +193,7 @@ pub fn install(w: Ws) {
         if first.replace(false) {
             return;
         }
-        let _ = std::fs::create_dir_all(crate::picker::config_dir());
-        let _ = log_core::fs_util::write_atomic(&file(), text.as_bytes());
+        crate::config_file::write_to(&file(), &text);
     });
     use crate::palette_ui::Command;
     use log_core::keymap::Command as K;

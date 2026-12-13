@@ -61,6 +61,7 @@ mod filter_hl;
 mod bookmarks;
 mod bottom;
 mod commands;
+mod config_file;
 mod duration_fmt;
 mod focus_pane;
 mod grid;

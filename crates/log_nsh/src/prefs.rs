@@ -3,7 +3,6 @@
 //! folder (one `key<TAB>value` line per changed setting, so new defaults
 //! still reach the settings nobody changed). No nsh in here.
 
-use crate::picker::config_dir;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -152,7 +151,7 @@ pub struct Prefs {
 }
 
 pub fn prefs_file() -> PathBuf {
-    config_dir().join("settings.tsv")
+    crate::config_file::path("settings.tsv")
 }
 
 impl Prefs {
@@ -172,8 +171,7 @@ impl Prefs {
 
     pub fn save(&self) {
         let text: String = self.changed.iter().map(|(k, v)| format!("{k}\t{v}\n")).collect();
-        let _ = std::fs::create_dir_all(config_dir());
-        let _ = log_core::fs_util::write_atomic(&prefs_file(), text.as_bytes());
+        crate::config_file::write_to(&prefs_file(), &text);
     }
 
     pub fn is_changed(&self, key: &str) -> bool {

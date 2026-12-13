@@ -211,10 +211,6 @@ pub fn config_dir() -> PathBuf {
     }
 }
 
-fn recent_file() -> PathBuf {
-    config_dir().join("recent.tsv")
-}
-
 /// One line of `recent.tsv`: the name, then `@key=value` fields (Device,
 /// verb, glob, time), then the paths, tab-separated. Older lines have no
 /// `@` fields: files of this Mac, opened as they are.
@@ -254,7 +250,7 @@ fn write_line(r: &Recent) -> String {
 
 /// The Recent list, newest first.
 pub fn load_recent() -> Vec<Recent> {
-    let Ok(text) = std::fs::read_to_string(recent_file()) else { return Vec::new() };
+    let Some(text) = crate::config_file::read("recent.tsv") else { return Vec::new() };
     text.lines().filter_map(read_line).take(RECENT_MAX).collect()
 }
 
@@ -265,8 +261,7 @@ pub fn remember(list: &mut Vec<Recent>, r: Recent) {
     list.insert(0, r);
     list.truncate(RECENT_MAX);
     let text: String = list.iter().map(write_line).collect();
-    let _ = std::fs::create_dir_all(config_dir());
-    let _ = log_core::fs_util::write_atomic(&recent_file(), text.as_bytes());
+    crate::config_file::write("recent.tsv", &text);
 }
 
 #[cfg(test)]

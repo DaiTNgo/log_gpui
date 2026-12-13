@@ -588,7 +588,7 @@ fn local_into_opts(w: Ws, seg_ids: bool) -> Vec<Opt> {
         let id = e.id;
         let live = e.kind == SpaceKind::Live;
         let n = e.names.len();
-        let files = format!("{n} file{}", if n == 1 { "" } else { "s" });
+        let files = format!("{}", plural(n, "file"));
         if into_ok(w, id, follow) {
             let hint = if live { format!("Live · {files}") } else { format!("Static · {files}") };
             v.push(opt(e.name.clone(), hint, into == Some(id), if seg_ids { format!("pk-into-seg-{id}") } else { format!("pk-into-{id}") }, move || pk_into.set(Some(id))));

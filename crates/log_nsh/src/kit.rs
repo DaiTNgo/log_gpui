@@ -324,3 +324,9 @@ pub(crate) mod bars {
         nsh_base::set_scrollbar_theme(Some(t));
     }
 }
+
+/// `n` and `word`, with an `s` unless `n` is 1: "1 file", "3 files".
+pub(crate) fn plural<N: std::fmt::Display + PartialEq + From<u8>>(n: N, word: &str) -> String {
+    let s = if n == N::from(1) { "" } else { "s" };
+    format!("{n} {word}{s}")
+}

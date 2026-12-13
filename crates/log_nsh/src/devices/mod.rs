@@ -725,7 +725,7 @@ pub fn upload(w: Ws, name: &str, paths: Vec<PathBuf>) {
     }
     w.dev.update(name, |rt| rt.dropping = false);
     if count > 0 {
-        w.say(format!("Uploading {count} file{} to {name}:{dir}", if count == 1 { "" } else { "s" }));
+        w.say(format!("Uploading {} to {name}:{dir}", crate::kit::plural(count, "file")));
     }
 }
 

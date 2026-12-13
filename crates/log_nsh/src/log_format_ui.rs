@@ -565,7 +565,7 @@ pub fn format_page(w: Ws, page: String) -> View {
             } else if d.dirty() {
                 ("Preview only — the open files still use the saved template".to_string(), pal::WARN_TEXT.get())
             } else {
-                (format!("Saved · used by {n} open file{}", if n == 1 { "" } else { "s" }), pal::OK_TEXT.get())
+                (format!("Saved · used by {}", plural(n, "open file")), pal::OK_TEXT.get())
             };
             let note = w.fmt.note.get();
             let mut v = view().flex_row().items_center().gap(px(6.0));
@@ -578,7 +578,7 @@ pub fn format_page(w: Ws, page: String) -> View {
             } else if n == 0 {
                 "Save".to_string()
             } else {
-                format!("Save · re-reads {n} file{}", if n == 1 { "" } else { "s" })
+                format!("Save · re-reads {}", plural(n, "file"))
             };
             let (pr, ps) = (pr.clone(), ps.clone());
             v.child(ui(t).text_size(px(12.0)).text_color(rgb(c)).test_id("format-state"))
@@ -748,7 +748,7 @@ fn main(w: Ws, page: String, get: impl Fn() -> Draft + Clone + 'static) -> View 
                     for (name, _) in u {
                         v = v.child(view().px(px(8.0)).py(px(2.0)).rounded(px(4.0)).bg(rgb(pal::OK_SOFT.get())).child(ui(name).text_size(px(12.0)).text_color(rgb(pal::OK_TEXT.get()))));
                     }
-                    v.child(ui(format!("{files} file{} open", if files == 1 { "" } else { "s" })).text_size(px(12.0)).text_color(rgb(pal::HINT.get())))
+                    v.child(ui(format!("{} open", plural(files, "file"))).text_size(px(12.0)).text_color(rgb(pal::HINT.get())))
                 }))),
         )
         .child(cap("Template").mt(px(22.0)).mb(px(6.0)))

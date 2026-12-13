@@ -13,9 +13,9 @@
 //! the file is renamed `bookmarks.tsv.migrated` when all are placed or the
 //! app quits. It is not read again after that.
 
-use crate::bottom::unesc;
+use crate::config_file::unesc;
 #[cfg(test)]
-use crate::bottom::esc;
+use crate::config_file::esc;
 use crate::marks::Bookmark;
 use crate::saved::{SpaceEntry, SpaceKind};
 use crate::space::Space;
@@ -52,12 +52,12 @@ thread_local! {
 }
 
 pub fn file() -> PathBuf {
-    crate::picker::config_dir().join("bookmarks.tsv")
+    crate::config_file::path("bookmarks.tsv")
 }
 
 /// Where `bookmarks.tsv` goes once its Bookmarks are moved.
 pub fn migrated_file() -> PathBuf {
-    crate::picker::config_dir().join("bookmarks.tsv.migrated")
+    crate::config_file::path("bookmarks.tsv.migrated")
 }
 
 /// `bookmark<TAB>list<TAB>note`, then a `file<TAB>path` line for each file

@@ -2994,6 +2994,7 @@ dependencies = [
  "async-channel",
  "chrono",
  "env_logger",
+ "log",
  "log_core",
  "log_nsh",
  "nsh-base",
