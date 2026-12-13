@@ -48,8 +48,9 @@ pub(crate) fn with_row<T>(cache: &Mutex<Cache>, sp: &SharedSpace, n: usize, f: i
     c.len = sp.space.len();
     match c.blocks.iter().position(|(at, _)| *at == start) {
         Some(i) => {
-            let last = c.blocks.len() - 1;
-            c.blocks.swap(i, last);
+            // To the end, the others keeping their order: the first is the one used longest ago.
+            let b = c.blocks.remove(i);
+            c.blocks.push(b);
         }
         None => {
             if c.blocks.len() == BLOCKS {
@@ -735,6 +736,22 @@ pub(crate) mod tests {
         // Another build of the space: read again.
         let other = space_of("grid2", 1000);
         assert_eq!(screen(&cache, &other, 960..1000), 1);
+    }
+
+    #[test]
+    fn a_hit_keeps_the_others_in_the_order_last_used() {
+        let sp = space_of("grid_lru", 1000);
+        let cache = Mutex::new(Cache::default());
+        // Blocks A, B, C, D read in that order, then A used again.
+        for n in [0, 64, 128, 192, 0] {
+            with_row(&cache, &sp, n, |_| ());
+        }
+        let order = |c: &Mutex<Cache>| c.lock().unwrap().blocks.iter().map(|(at, _)| *at).collect::<Vec<_>>();
+        assert_eq!(order(&cache), vec![64, 128, 192, 0]);
+        // A miss drops B, the one used longest ago, not D.
+        with_row(&cache, &sp, 256, |_| ());
+        assert_eq!(order(&cache), vec![128, 192, 0, 256]);
+        assert_eq!(screen(&cache, &sp, 192..256), 0);
     }
 
     #[test]
