@@ -139,10 +139,10 @@ fn open_a_copy_of_files_already_open_goes_to_their_log_space() {
     assert_eq!(read(APP), 1, "not read from the Device again");
     assert_eq!(std::fs::read_to_string(copies.join("app.log")).unwrap(), first, "the copy it reads is not written");
     assert!(shows(&app, "id:tab-1") && !shows(&app, "id:tab-2"), "no second Log Space: {:?}", texts(&app));
-    // In the Device tab: one transfer only, and the Done line says the same.
+    // In the Device tab: one transfer only, and no Done line stays over the list.
     app.press("id:tab-page-device-prod-2").unwrap();
     settle(&mut app, 200);
-    assert!(has(&app, &said) && shows(&app, "id:dev-done-open"), "{:?}", texts(&app));
+    assert!(!shows(&app, "id:dev-done"), "{:?}", texts(&app));
     app.press("id:dev-panel-transfers").unwrap();
     until(&mut app, "one transfer", |a| has(a, "0 running · 1 done"));
     app.press("id:dev-panel-files").unwrap();
@@ -155,7 +155,7 @@ fn open_a_copy_of_files_already_open_goes_to_their_log_space() {
     assert_eq!(std::fs::read_to_string(copies.join("app.log")).unwrap(), first, "the copy an open Log Space reads is not written");
     app.press("id:tab-page-device-prod-2").unwrap();
     settle(&mut app, 200);
-    assert!(has(&app, "Opened a copy of worker.log, app.log of prod-2 in a new Static Log Space; app.log already open in a Log Space, not read again."), "{:?}", texts(&app));
+    assert!(!shows(&app, "id:dev-done"), "{:?}", texts(&app));
 
     // ---- The same two files picked in the other order: the same Log Space, nothing read.
     open_a_copy(&mut app, &["app.log", "worker.log"]);

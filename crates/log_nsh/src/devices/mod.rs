@@ -136,13 +136,6 @@ pub struct Rt {
     /// Files follows the Shell's folder.
     pub follow_cwd: bool,
     pub transfers: Vec<Transfer>,
-    /// What Follow or Open a copy did.
-    pub done: String,
-    /// The first Log Space id that Follow or Open a copy could make: "Open Log Space" shows it.
-    pub done_from: u64,
-    /// The Log Space Open a copy went to, as its files were open in it
-    /// already: "Open Log Space" shows that one.
-    pub done_space: Option<u64>,
     /// The Shell's right-click menu.
     pub shell_menu: bool,
     /// The Shell ended (exit): New Shell starts another.
@@ -345,7 +338,6 @@ fn begin_connecting(w: Ws, name: &str, shell: bool, was_lost: bool) -> u64 {
         rt.ask = None;
         rt.host_key = None;
         rt.error.clear();
-        rt.done.clear();
     });
     let generation = side(name, |s| {
         s.leaving = false;
@@ -656,7 +648,6 @@ pub fn list(w: Ws, name: &str, path: &str) {
         rt.path = path.clone();
         rt.dir = dir.clone();
         rt.menu = None;
-        rt.done.clear();
     });
     let name = name.to_string();
     w.root.run(|| {
@@ -845,21 +836,11 @@ pub fn open_files(w: Ws, name: &str, files: Vec<String>, follow: bool) {
         return;
     }
     // Follow: the files are read live, in a new Live Log Space.
-    let from = w.next_id.get_untracked();
-    w.dev.update(name, |rt| {
-        rt.done_from = from;
-        rt.done_space = None;
-    });
     if follow {
-        let what: Vec<String> = files.iter().map(|f| base(f)).collect();
-        w.dev.update(name, |rt| {
-            rt.done = format!("Following {} of {name} in a new Live Log Space “{name}”.", what.join(", "));
-            rt.ticks.clear();
-        });
+        w.dev.update(name, |rt| rt.ticks.clear());
         crate::live::follow(w, name, files.into_iter().map(device::Follow::File).collect(), None, None);
         return;
     }
-    w.dev.update(name, |rt| rt.done_space = None);
     let dir = copies_dir(name);
     // Each file under its own folder path, so two `app.log` of two folders stay apart.
     let locals: Vec<PathBuf> = files.iter().map(|f| dir.join(f.trim_start_matches('/'))).collect();
@@ -883,21 +864,12 @@ pub fn open_files(w: Ws, name: &str, files: Vec<String>, follow: bool) {
             let (copies, was) = if names.len() == 1 { ("A copy", "was") } else { ("Copies", "were") };
             let note = format!("{copies} of {what} of {name} {was} already open in the Log Space {}: not read again.", e.name);
             let id = e.id;
-            w.dev.update(name, |rt| {
-                rt.done = note.clone();
-                rt.done_space = Some(id);
-                rt.ticks.clear();
-            });
+            w.dev.update(name, |rt| rt.ticks.clear());
             w.open_entry(id, None);
             w.say(note);
             return;
         }
     }
-    let kept: Vec<String> = names.iter().zip(&held).filter(|(_, h)| **h).map(|(n, _)| n.clone()).collect();
-    let note = match kept.len() {
-        0 => format!("Opened a copy of {what} of {name} in a new Static Log Space."),
-        _ => format!("Opened a copy of {what} of {name} in a new Static Log Space; {} already open in a Log Space, not read again.", kept.join(", ")),
-    };
     // Every file's copy, in the order picked: there already, or once read (None: it could not be).
     let got: std::rc::Rc<RefCell<Vec<Option<PathBuf>>>> = std::rc::Rc::new(RefCell::new(locals.iter().zip(&held).map(|(p, h)| h.then(|| p.clone())).collect()));
     let left = std::rc::Rc::new(std::cell::Cell::new(held.iter().filter(|h| !**h).count()));
@@ -906,10 +878,7 @@ pub fn open_files(w: Ws, name: &str, files: Vec<String>, follow: bool) {
         let got = got.clone();
         move || {
             let paths: Vec<PathBuf> = got.borrow().iter().flatten().cloned().collect();
-            w.dev.update(&n, |rt| {
-                rt.done = note.clone();
-                rt.ticks.clear();
-            });
+            w.dev.update(&n, |rt| rt.ticks.clear());
             if !paths.is_empty() {
                 w.open_space(paths, None);
             }
@@ -919,7 +888,6 @@ pub fn open_files(w: Ws, name: &str, files: Vec<String>, follow: bool) {
         open();
         return;
     }
-    w.dev.update(name, |rt| rt.done = format!("Copying {what} of {name}…"));
     for (i, (f, local)) in files.into_iter().zip(locals).enumerate() {
         if held[i] {
             continue;

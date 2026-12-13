@@ -388,42 +388,6 @@ fn ask_delete(w: Ws, name: &str, confirm: Signal<Option<Vec<(String, bool)>>>) -
     })
 }
 
-/// What Follow / Open a copy did.
-fn done_note(w: Ws, name: &str) -> impl IntoElement {
-    let devs = w.dev;
-    let n = name.to_string();
-    dynamic(move || {
-        let rt = devs.rt_of(&n);
-        if rt.done.is_empty() {
-            return view();
-        }
-        view()
-            .flex_none()
-            .flex_row()
-            .gap(px(sp::MD))
-            .mx(px(sp::MD))
-            .mb(px(sp::SM))
-            .px(px(sp::LG))
-            .py(px(sp::MD))
-            .rounded(px(radius::MD))
-            .bg(rgb(pal::OK_SOFT.get()))
-            .test_id("dev-done")
-            .child(dot(pal::OK_DOT.get(), size::DOT).mt(px(sp::XS)))
-            .child(text(rt.done).flex_1().font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::OK_TEXT.get())))
-            .child(match w.loaded().into_iter().find(|s| rt.done_space.map_or(s.id >= rt.done_from, |id| s.id == id)) {
-                Some(sp) => view()
-                    .px(px(sp::MD))
-                    .rounded(px(radius::MD))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(pal::OK_SOFT_HOVER.get())))
-                    .test_id("dev-done-open")
-                    .on_press(move || w.activate(Some(sp.clone())))
-                    .child(ui("Open Log Space").text_size(px(font::MONO)).font_weight(font::weight::semibold()).text_color(rgb(pal::OK_TEXT.get()))),
-                None => view(),
-            })
-    })
-}
-
 /// What will be read, Open a copy, Follow. Always there, so a row ticked
 /// near the foot does not go under it (ticket 23, row 6): with nothing
 /// ticked it says how to pick and its buttons are off.
@@ -552,9 +516,6 @@ fn list_box(w: Ws, name: &str) -> View {
         })
         .test_id("dev-drop-target")
         .child(scroll().flex_1().min_h(px(0.0)).child(list))
-        // What Follow / Open a copy did lies over the list's foot: the list
-        // does not move when it comes, re-wraps or goes (ticket 23, row 7).
-        .child(view().absolute().left(px(0.0)).right(px(0.0)).bottom(px(0.0)).child(done_note(w, name)))
         .child(drop_note)
 }
 
@@ -592,7 +553,6 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
                     } else {
                         rt.ticks.push(f1.clone());
                     }
-                    rt.done.clear();
                 });
             }
         })
