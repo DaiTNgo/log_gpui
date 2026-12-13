@@ -52,7 +52,28 @@ impl Since {
     }
 }
 
-/// The picker's choices besides where the files go (`pk_into`, `live.pk.into`).
+/// The Open picker (⌘O): open, what is typed, the files ticked, where they go
+/// (None: a new Static Log Space), its field, the Name fields and its choices.
+#[derive(Clone, Copy)]
+pub struct Picker {
+    pub open: Signal<bool>,
+    pub q: Signal<String>,
+    pub ticked: Signal<Vec<PathBuf>>,
+    pub into: Signal<Option<u64>>,
+    pub field: ElementRef,
+    /// The Name fields (a new Log Space's, each file's).
+    pub names: PkNames,
+    /// Open or Follow, from when, Options shown, ….
+    pub opt: PkOpts,
+}
+
+impl Picker {
+    pub fn new() -> Self {
+        Picker { open: signal(false), q: signal(String::new()), ticked: signal(Vec::new()), into: signal(None), field: element_ref(), names: PkNames::new(), opt: PkOpts::new() }
+    }
+}
+
+/// The picker's choices besides where the files go (`pk.into`, `live.pk.into`).
 #[derive(Clone, Copy)]
 pub struct PkOpts {
     /// Options (⌘.) shows.
@@ -145,15 +166,15 @@ fn into_ok(w: Ws, id: u64, follow: bool) -> bool {
 
 /// Where files of this Mac go: the open Log Space picked, if it can take them.
 pub fn local_into(w: Ws) -> Option<u64> {
-    let follow = w.pk_opt.follow_local.get();
-    w.pk_into.get().filter(|id| into_ok(w, *id, follow))
+    let follow = w.pk.opt.follow_local.get();
+    w.pk.into.get().filter(|id| into_ok(w, *id, follow))
 }
 
 /// What the picker opens on this Mac: the files ticked or typed (not
 /// Archives, when following: what is inside one cannot grow).
 pub fn local_targets(w: Ws) -> Vec<PathBuf> {
     let mut t = w.pk_targets();
-    if w.pk_opt.follow_local.get() {
+    if w.pk.opt.follow_local.get() {
         t.retain(|p| !is_archive_name(&p.to_string_lossy()));
     }
     t
@@ -163,8 +184,8 @@ pub fn local_targets(w: Ws) -> Vec<PathBuf> {
 /// (by their own file name).
 pub fn local_named(w: Ws) -> Vec<PathBuf> {
     let mut v = local_targets(w);
-    if !w.pk_opt.follow_local.get() {
-        v.extend(w.pk_opt.entries.get().into_iter().map(|(_, e)| PathBuf::from(e.rsplit('/').next().unwrap_or(&e))));
+    if !w.pk.opt.follow_local.get() {
+        v.extend(w.pk.opt.entries.get().into_iter().map(|(_, e)| PathBuf::from(e.rsplit('/').next().unwrap_or(&e))));
     }
     v
 }
@@ -262,7 +283,7 @@ impl PkNames {
 
 /// The Name fields under the list: the new Log Space's, then one per file.
 fn names_panel(w: Ws) -> View {
-    let names = w.pk_names;
+    let names = w.pk.names;
     // Rebuilt only when the files change, so typing keeps the caret in its field.
     let body = dynamic(move || {
         let paths = Rc::new(local_named(w));
@@ -271,7 +292,7 @@ fn names_panel(w: Ws) -> View {
         if paths.is_empty() {
             return v;
         }
-        let label = |t: &'static str| ui(t).w(px(96.0)).flex_none().text_size(px(12.0)).text_color(rgb(pal::MUTED));
+        let label = |t: &'static str| ui(t).w(px(96.0)).flex_none().text_size(px(12.0)).text_color(rgb(pal::MUTED.get()));
         let field = |value: Rc<dyn Fn() -> NameField>, w_px: f32, id: String, label_text: &'static str, on: Rc<dyn Fn(String)>| {
             let (v1, v2, v3, v4) = (value.clone(), value.clone(), value.clone(), value);
             view()
@@ -287,7 +308,7 @@ fn names_panel(w: Ws) -> View {
                         .px(px(7.0))
                         .rounded(px(5.0))
                         .border_1()
-                        .border_color(move || rgb(if v1().bad { pal::ERROR_EDGE } else { pal::LINE }))
+                        .border_color(move || rgb(if v1().bad { pal::ERROR_EDGE.get() } else { pal::LINE.get() }))
                         .font_family(MONO)
                         .text_size(px(12.0))
                         .label(label_text)
@@ -295,7 +316,7 @@ fn names_panel(w: Ws) -> View {
                         .on_change(move |s: &str| on(s.to_string()))
                         .test_id(&id),
                 )
-                .child(ui(move || SharedString::from(v3().note)).truncate().text_size(px(11.0)).text_color(move || rgb(if v4().bad { pal::ERROR } else { pal::FAINT })).test_id(&format!("{id}-note")))
+                .child(ui(move || SharedString::from(v3().note)).truncate().text_size(px(11.0)).text_color(move || rgb(if v4().bad { pal::ERROR.get() } else { pal::FAINT.get() })).test_id(&format!("{id}-note")))
         };
         if into_new {
             let p = paths.clone();
@@ -319,7 +340,7 @@ fn names_panel(w: Ws) -> View {
                 .items_center()
                 .child(label(if i == 0 { if paths.len() > 1 { "File names" } else { "File name" } } else { "" }))
                 .child(field(value, 170.0, format!("pk-name-{i}"), "File name", on))
-                .child(mono(picker::tilde(path)).flex_1().min_w(px(0.0)).ml(px(8.0)).truncate().text_size(px(11.0)).text_color(rgb(pal::GHOST)));
+                .child(mono(picker::tilde(path)).flex_1().min_w(px(0.0)).ml(px(8.0)).truncate().text_size(px(11.0)).text_color(rgb(pal::GHOST.get())));
             v = v.child(row);
         }
         v
@@ -351,19 +372,19 @@ fn holds_many(name: &str) -> bool {
 // ----- the parts the sentence and Options are made of --------------------------
 
 fn word(t: impl Into<String>) -> View {
-    view().child(ui(t.into()).text_size(px(12.5)).text_color(rgb(pal::FG2)))
+    view().child(ui(t.into()).text_size(px(12.5)).text_color(rgb(pal::FG2.get())))
 }
 
 /// A choice of the sentence: its value in accent; a press opens its menu.
 pub fn tok(w: Ws, t: impl Into<String>, which: &'static str, id: &str) -> View {
-    let pop = w.pk_opt.pop;
+    let pop = w.pk.opt.pop;
     view()
         .cursor_pointer()
         .border_b(px(1.0))
-        .border_color(rgb(pal::ACCENT_BORDER))
+        .border_color(rgb(pal::ACCENT_BORDER.get()))
         .test_id(id)
         .on_press(move || pop.set(if pop.get_untracked() == Some(which) { None } else { Some(which) }))
-        .child(ui(t.into()).text_size(px(12.5)).font_weight(FontWeight(600)).text_color(rgb(pal::ACCENT)))
+        .child(ui(t.into()).text_size(px(12.5)).font_weight(FontWeight(600)).text_color(rgb(pal::ACCENT.get())))
 }
 
 /// One item of a choice's menu.
@@ -387,12 +408,12 @@ pub fn opt_off(label: impl Into<String>, hint: impl Into<String>, id: impl Into<
 
 /// The menu of the choice `which`, above the sentence, while it is open.
 pub fn pop_menu(w: Ws, which: &'static str, left: f32, id: &str, items: Vec<Opt>) -> View {
-    let pop = w.pk_opt.pop;
+    let pop = w.pk.opt.pop;
     if pop.get() != Some(which) {
         // Out of the row's flow: a closed menu adds no gap beside the buttons.
         return view().absolute();
     }
-    let mut m = view().absolute().left(px(left)).bottom(px(44.0)).w(px(300.0)).py(px(4.0)).rounded(px(7.0)).border_1().border_color(rgb(pal::LINE)).bg(rgb(pal::BG)).test_id(id);
+    let mut m = view().absolute().left(px(left)).bottom(px(44.0)).w(px(300.0)).py(px(4.0)).rounded(px(7.0)).border_1().border_color(rgb(pal::LINE.get())).bg(rgb(pal::BG.get())).test_id(id);
     for o in items {
         let row = view()
             .h(px(28.0))
@@ -401,12 +422,12 @@ pub fn pop_menu(w: Ws, which: &'static str, left: f32, id: &str, items: Vec<Opt>
             .gap(px(8.0))
             .px(px(10.0))
             .test_id(&o.id)
-            .child(view().w(px(12.0)).child(ui(if o.on { "✓" } else { "" }).text_color(rgb(pal::ACCENT))))
-            .child(ui(o.label.clone()).text_size(px(12.5)).text_color(rgb(if o.ok { pal::FG } else { pal::GHOST })))
-            .child(ui(o.hint.clone()).flex_1().truncate().text_size(px(11.5)).text_color(rgb(pal::FAINT)));
+            .child(view().w(px(12.0)).child(ui(if o.on { "✓" } else { "" }).text_color(rgb(pal::ACCENT.get()))))
+            .child(ui(o.label.clone()).text_size(px(12.5)).text_color(rgb(if o.ok { pal::FG.get() } else { pal::GHOST.get() })))
+            .child(ui(o.hint.clone()).flex_1().truncate().text_size(px(11.5)).text_color(rgb(pal::FAINT.get())));
         m = m.child(if o.ok {
             let pick = o.pick.clone();
-            row.cursor_pointer().hover(|s| s.bg(rgb(pal::HOVER))).on_press(move || {
+            row.cursor_pointer().hover(|s| s.bg(rgb(pal::HOVER.get()))).on_press(move || {
                 pick();
                 pop.set(None);
             })
@@ -423,13 +444,13 @@ pub fn orow(label: &str, control: impl IntoElement) -> View {
         .flex_row()
         .items_center()
         .min_h(px(28.0))
-        .child(ui(label.to_string()).w(px(96.0)).flex_none().text_size(px(12.0)).text_color(rgb(pal::MUTED)))
+        .child(ui(label.to_string()).w(px(96.0)).flex_none().text_size(px(12.0)).text_color(rgb(pal::MUTED.get())))
         .child(view().flex_1().min_w(px(0.0)).child(control))
 }
 
 /// A segmented control: one of its parts is on.
 pub fn seg(parts: Vec<(String, bool, String, Rc<dyn Fn()>)>) -> View {
-    let mut v = view().flex_row().items_center().p(px(2.0)).gap(px(2.0)).rounded(px(6.0)).bg(rgb(pal::CHROME));
+    let mut v = view().flex_row().items_center().p(px(2.0)).gap(px(2.0)).rounded(px(6.0)).bg(rgb(pal::CHROME.get()));
     for (label, on, id, pick) in parts {
         v = v.child(
             view()
@@ -439,10 +460,10 @@ pub fn seg(parts: Vec<(String, bool, String, Rc<dyn Fn()>)>) -> View {
                 .justify_center()
                 .rounded(px(5.0))
                 .cursor_pointer()
-                .bg(rgb(if on { pal::BG } else { pal::CHROME }))
+                .bg(rgb(if on { pal::BG.get() } else { pal::CHROME.get() }))
                 .test_id(&id)
                 .on_press(move || pick())
-                .child(ui(label).text_size(px(12.0)).text_color(rgb(if on { pal::FG } else { pal::MUTED }))),
+                .child(ui(label).text_size(px(12.0)).text_color(rgb(if on { pal::FG.get() } else { pal::MUTED.get() }))),
         );
     }
     view().flex_row().child(v)
@@ -460,8 +481,8 @@ pub fn go_button(label: &str, id: &str, can: bool, go: impl Fn() + 'static) -> V
         .rounded(px(6.0))
         .cursor_pointer()
         .border_1()
-        .border_color(rgb(if can { pal::ACCENT } else { pal::LINE }))
-        .bg(rgb(if can { pal::ACCENT } else { pal::CHROME }))
+        .border_color(rgb(if can { pal::ACCENT.get() } else { pal::LINE.get() }))
+        .bg(rgb(if can { pal::ACCENT.get() } else { pal::CHROME.get() }))
         .label(label.to_string())
         .test_id(id)
         .on_press(move || {
@@ -469,13 +490,13 @@ pub fn go_button(label: &str, id: &str, can: bool, go: impl Fn() + 'static) -> V
                 go();
             }
         })
-        .child(ui(label.to_string()).text_color(rgb(if can { pal::BG } else { pal::GHOST })).font_weight(FontWeight(600)))
-        .child(ui("⏎").text_size(px(11.0)).text_color(rgb(if can { pal::BG } else { pal::GHOST })))
+        .child(ui(label.to_string()).text_color(rgb(if can { pal::BG.get() } else { pal::GHOST.get() })).font_weight(FontWeight(600)))
+        .child(ui("⏎").text_size(px(11.0)).text_color(rgb(if can { pal::BG.get() } else { pal::GHOST.get() })))
 }
 
 /// The Options button beside the sentence (⌘.).
 pub fn options_button(w: Ws) -> View {
-    let adv = w.pk_opt.adv;
+    let adv = w.pk.opt.adv;
     let on = adv.get();
     view()
         .h(px(28.0))
@@ -486,17 +507,17 @@ pub fn options_button(w: Ws) -> View {
         .px(px(9.0))
         .rounded(px(6.0))
         .border_1()
-        .border_color(rgb(if on { pal::ACCENT_BORDER } else { pal::LINE }))
-        .bg(rgb(if on { pal::SELECTED } else { pal::BG }))
+        .border_color(rgb(if on { pal::ACCENT_BORDER.get() } else { pal::LINE.get() }))
+        .bg(rgb(if on { pal::SELECTED.get() } else { pal::BG.get() }))
         .cursor_pointer()
         .label("Options (⌘.)")
         .test_id("pk-options")
         .on_press(move || {
             adv.set(!adv.get_untracked());
-            w.pk_opt.pop.set(None);
+            w.pk.opt.pop.set(None);
         })
-        .child(icon(ic::COMMANDS, 13.0).text_color(rgb(if on { pal::ACCENT } else { pal::FG2 })))
-        .child(ui("Options").text_size(px(12.0)).text_color(rgb(if on { pal::ACCENT } else { pal::FG2 })))
+        .child(icon(ic::COMMANDS, 13.0).text_color(rgb(if on { pal::ACCENT.get() } else { pal::FG2.get() })))
+        .child(ui("Options").text_size(px(12.0)).text_color(rgb(if on { pal::ACCENT.get() } else { pal::FG2.get() })))
 }
 
 /// The foot of the picker: the sentence, then its buttons, over its menus.
@@ -509,8 +530,8 @@ pub fn foot(sentence: View, buttons: Vec<View>, menus: Vec<View>) -> View {
         .gap(px(10.0))
         .px(px(14.0))
         .border_t(px(1.0))
-        .border_color(rgb(pal::LINE_SOFT))
-        .bg(rgb(pal::DOCK))
+        .border_color(rgb(pal::LINE_SOFT.get()))
+        .bg(rgb(pal::DOCK.get()))
         .relative()
         .child(sentence.flex_1().min_w(px(0.0)));
     for b in buttons {
@@ -535,7 +556,7 @@ pub fn sentence(parts: Vec<View>) -> View {
 /// The name of what Open or Follow reads now, for the sentence.
 fn local_what(w: Ws, targets: &[PathBuf], entries: &[(PathBuf, String)]) -> String {
     let n = targets.len() + entries.len();
-    let ticked = !w.pk_ticked.get().is_empty() || !entries.is_empty();
+    let ticked = !w.pk.ticked.get().is_empty() || !entries.is_empty();
     match n {
         0 => String::new(),
         1 => match (targets.first(), entries.first()) {
@@ -549,7 +570,7 @@ fn local_what(w: Ws, targets: &[PathBuf], entries: &[(PathBuf, String)]) -> Stri
 }
 
 fn local_into_text(w: Ws) -> String {
-    let follow = w.pk_opt.follow_local.get();
+    let follow = w.pk.opt.follow_local.get();
     match local_into(w).and_then(|id| w.spaces.with(|v| v.iter().find(|e| e.id == id).map(|e| e.name.clone()))) {
         Some(n) => n,
         None if follow => "a new Live Log Space".into(),
@@ -559,15 +580,15 @@ fn local_into_text(w: Ws) -> String {
 
 /// The open Log Spaces the files of this Mac could go into, the others dimmed with why.
 fn local_into_opts(w: Ws, seg_ids: bool) -> Vec<Opt> {
-    let follow = w.pk_opt.follow_local.get();
+    let follow = w.pk.opt.follow_local.get();
     let into = local_into(w);
-    let pk_into = w.pk_into;
+    let pk_into = w.pk.into;
     let mut v = vec![opt(if follow { "a new Live Log Space" } else { "a new Static Log Space" }, "", into.is_none(), if seg_ids { "pk-into-seg-new" } else { "pk-into-new" }, move || pk_into.set(None))];
     for e in w.spaces.get() {
         let id = e.id;
         let live = e.kind == SpaceKind::Live;
         let n = e.names.len();
-        let files = format!("{n} file{}", if n == 1 { "" } else { "s" });
+        let files = format!("{}", plural(n, "file"));
         if into_ok(w, id, follow) {
             let hint = if live { format!("Live · {files}") } else { format!("Static · {files}") };
             v.push(opt(e.name.clone(), hint, into == Some(id), if seg_ids { format!("pk-into-seg-{id}") } else { format!("pk-into-{id}") }, move || pk_into.set(Some(id))));
@@ -584,12 +605,12 @@ fn local_into_opts(w: Ws, seg_ids: bool) -> Vec<Opt> {
 }
 
 fn local_foot(w: Ws) -> View {
-    let o = w.pk_opt;
+    let o = w.pk.opt;
     let follow = o.follow_local.get();
     let targets = local_targets(w);
     let entries = if follow { Vec::new() } else { o.entries.get() };
     let what = local_what(w, &targets, &entries);
-    let can = (!targets.is_empty() || !entries.is_empty()) && w.pk_names.chosen(w, &local_named(w)).is_some();
+    let can = (!targets.is_empty() || !entries.is_empty()) && w.pk.names.chosen(w, &local_named(w)).is_some();
     // Nothing to open yet: no sentence and no Options, only the list.
     let parts = if what.is_empty() { Vec::new() } else { vec![tok(w, if follow { "Follow" } else { "Open" }, "lhow", "pk-lhow"), word(what.clone()), word("in"), tok(w, local_into_text(w), "into", "pk-into")] };
     let lhow = vec![
@@ -604,7 +625,7 @@ fn local_foot(w: Ws) -> View {
 }
 
 fn local_options(w: Ws) -> View {
-    let o = w.pk_opt;
+    let o = w.pk.opt;
     let read = dynamic(move || {
         let follow = o.follow_local.get();
         seg(vec![
@@ -627,7 +648,7 @@ fn open_local(w: Ws, paths: Vec<PathBuf>, into: Option<u64>, name: Option<String
 
 /// Open or Follow, for files of this Mac.
 pub fn go_local(w: Ws) {
-    let o = w.pk_opt;
+    let o = w.pk.opt;
     let follow = o.follow_local.get_untracked();
     let paths = local_targets(w);
     let entries = if follow { Vec::new() } else { o.entries.get_untracked() };
@@ -636,7 +657,7 @@ pub fn go_local(w: Ws) {
     }
     let into = local_into(w);
     // The names in the Options' fields; Open is off while one is taken.
-    let Some((name, mut names)) = w.pk_names.chosen(w, &untracked(|| local_named(w))) else { return };
+    let Some((name, mut names)) = w.pk.names.chosen(w, &untracked(|| local_named(w))) else { return };
     let entry_names = names.split_off(paths.len().min(names.len()));
     w.close_picker();
     if follow {
@@ -698,15 +719,15 @@ fn row(glyph: &'static str, glyph_c: u32, name: String, sub: String, meta: Strin
         .gap(px(8.0))
         .px(px(14.0))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(pal::HOVER)))
+        .hover(|s| s.bg(rgb(pal::HOVER.get())))
         .child(icon(glyph, 14.0).text_color(rgb(glyph_c)))
-        .child(mono(name).max_w(px(320.0)).truncate().text_size(px(12.5)).text_color(rgb(pal::FG)))
-        .child(mono(sub).flex_1().truncate().text_size(px(11.5)).text_color(rgb(pal::FAINT)))
-        .child(mono(meta).text_size(px(11.0)).text_color(rgb(pal::FAINT)))
+        .child(mono(name).max_w(px(320.0)).truncate().text_size(px(12.5)).text_color(rgb(pal::FG.get())))
+        .child(mono(sub).flex_1().truncate().text_size(px(11.5)).text_color(rgb(pal::FAINT.get())))
+        .child(mono(meta).text_size(px(11.0)).text_color(rgb(pal::FAINT.get())))
 }
 
 fn head(t: String) -> View {
-    view().h(px(26.0)).flex_none().justify_end().pb(px(3.0)).px(px(14.0)).child(ui(t).text_size(px(11.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FAINT)))
+    view().h(px(26.0)).flex_none().justify_end().pb(px(3.0)).px(px(14.0)).child(ui(t).text_size(px(11.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FAINT.get())))
 }
 
 /// A file of this Mac in the list: ticked by a press; off (dimmed) when it cannot be followed.
@@ -720,28 +741,28 @@ fn file_row(w: Ws, glyph: &'static str, name: String, tip: String, size: u64, on
         .items_center()
         .gap(px(8.0))
         .px(px(14.0))
-        .bg(rgb(if on { pal::SELECTED } else { pal::BG }))
+        .bg(rgb(if on { pal::SELECTED.get() } else { pal::BG.get() }))
         .opacity(if ok { 1.0 } else { 0.5 })
         .test_id(&id)
-        .child(checkbox(on, 14.0, pal::ACCENT, ic::CHECK))
-        .child(icon(glyph, 14.0).text_color(rgb(pal::HINT)))
-        .child(mono(name).flex_1().min_w(px(0.0)).truncate().text_size(px(12.5)).text_color(rgb(pal::FG)))
-        .child(mono(log_core::units::format_bytes(size)).flex_none().text_size(px(11.0)).text_color(rgb(pal::FAINT)));
+        .child(checkbox(on, 14.0, pal::ACCENT.get(), ic::CHECK))
+        .child(icon(glyph, 14.0).text_color(rgb(pal::HINT.get())))
+        .child(mono(name).flex_1().min_w(px(0.0)).truncate().text_size(px(12.5)).text_color(rgb(pal::FG.get())))
+        .child(mono(log_core::units::format_bytes(size)).flex_none().text_size(px(11.0)).text_color(rgb(pal::FAINT.get())));
     let _ = w;
     let r = if tip.is_empty() { r } else { r.tooltip(crate::start::tip(tip)) };
     if ok {
-        r.cursor_pointer().hover(|s| s.bg(rgb(pal::HOVER))).on_press(press)
+        r.cursor_pointer().hover(|s| s.bg(rgb(pal::HOVER.get()))).on_press(press)
     } else {
         r
     }
 }
 
 fn local_list(w: Ws) -> View {
-    let Ws { pk_ticked, .. } = w;
-    let o = w.pk_opt;
+    let pk_ticked = w.pk.ticked;
+    let o = w.pk.opt;
     let mut v = view().py(px(4.0));
     match w.pk_listing() {
-        Err(e) => v.child(view().p(px(14.0)).child(text(format!("Can't read this folder: {e}")).font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::ERROR)))),
+        Err(e) => v.child(view().p(px(14.0)).child(text(format!("Can't read this folder: {e}")).font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::ERROR.get())))),
         Ok((dir, pat, entries)) => {
             let follow = o.follow_local.get();
             // The folder is in the field; a pattern says which folder it filters.
@@ -749,7 +770,7 @@ fn local_list(w: Ws) -> View {
                 v = v.child(head(format!("{} · {pat}", picker::tilde(&dir))));
             }
             if entries.is_empty() {
-                v = v.child(view().px(px(14.0)).py(px(8.0)).child(ui("Nothing here matches.").text_size(px(12.0)).text_color(rgb(pal::FAINT))));
+                v = v.child(view().px(px(14.0)).py(px(8.0)).child(ui("Nothing here matches.").text_size(px(12.0)).text_color(rgb(pal::FAINT.get()))));
             }
             let ticked = pk_ticked.get();
             let zips = o.zips.get();
@@ -757,7 +778,7 @@ fn local_list(w: Ws) -> View {
             for e in entries {
                 if e.is_dir {
                     let into = format!("{}/", picker::tilde(&e.path).trim_end_matches('/'));
-                    v = v.child(row(ic::FOLDER, pal::HINT, format!("{}/", e.name), String::new(), String::new()).test_id(&format!("pk-dir-{}", e.name)).on_press(move || nav(w, into.clone())));
+                    v = v.child(row(ic::FOLDER, pal::HINT.get(), format!("{}/", e.name), String::new(), String::new()).test_id(&format!("pk-dir-{}", e.name)).on_press(move || nav(w, into.clone())));
                     continue;
                 }
                 let archive = is_archive_name(&e.name);
@@ -795,7 +816,7 @@ fn local_list(w: Ws) -> View {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgb(pal::HOVER)))
+                            .hover(|s| s.bg(rgb(pal::HOVER.get())))
                             .label(if is_open { "Close the archive" } else { "Pick files inside" })
                             .test_id(&format!("pk-zip-{}", e.name))
                             .on_press(move || {
@@ -808,12 +829,12 @@ fn local_list(w: Ws) -> View {
                                 }
                                 o.zips.set(z);
                             })
-                            .child(icon(if is_open { ic::CHEV_DOWN } else { ic::CHEV_RIGHT }, 12.0).text_color(rgb(pal::HINT))),
+                            .child(icon(if is_open { ic::CHEV_DOWN } else { ic::CHEV_RIGHT }, 12.0).text_color(rgb(pal::HINT.get()))),
                     ),
                 );
                 match opened {
                     None => {}
-                    Some(Err(err)) => v = v.child(view().pl(px(44.0)).py(px(4.0)).child(ui(format!("Can't read {}: {err}", e.name)).text_size(px(11.5)).text_color(rgb(pal::ERROR)))),
+                    Some(Err(err)) => v = v.child(view().pl(px(44.0)).py(px(4.0)).child(ui(format!("Can't read {}: {err}", e.name)).text_size(px(11.5)).text_color(rgb(pal::ERROR.get())))),
                     Some(Ok(inside)) => {
                         for (entry, size) in inside {
                             let on = picked.iter().any(|(a, x)| *a == e.path && *x == entry);
@@ -855,13 +876,13 @@ pub fn reopen(w: Ws, r: Recent) {
 
 /// ⋯ on a Recent row: the picker shows it, to change before opening.
 pub fn change_first(w: Ws, r: Recent) {
-    let o = w.pk_opt;
+    let o = w.pk.opt;
     o.adv.set(true);
     match &r.device {
         None => {
             let dir = r.paths.first().and_then(|p| p.parent()).map(picker::tilde).unwrap_or_else(|| "~/".into());
             nav(w, format!("{}/", dir.trim_end_matches('/')));
-            w.pk_ticked.set(r.paths.clone());
+            w.pk.ticked.set(r.paths.clone());
             o.follow_local.set(r.verb == Verb::Follow);
         }
         Some(d) => {
@@ -882,8 +903,9 @@ pub fn change_first(w: Ws, r: Recent) {
 }
 
 fn start_list(w: Ws) -> View {
-    let Ws { pk_field, recent, .. } = w;
-    let o = w.pk_opt;
+    let Ws { recent, .. } = w;
+    let pk_field = w.pk.field;
+    let o = w.pk.opt;
     let mut v = view().py(px(4.0));
     let rec = recent.get();
     if !rec.is_empty() {
@@ -906,7 +928,7 @@ fn start_list(w: Ws) -> View {
                 view()
                     .flex_row()
                     .items_center()
-                    .child(row(glyph, pal::HINT, name, r.place(), picker::ago(r.at, now)).flex_1().test_id(&format!("recent-{i}")).on_press(move || reopen(w, r1.clone())))
+                    .child(row(glyph, pal::HINT.get(), name, r.place(), picker::ago(r.at, now)).flex_1().test_id(&format!("recent-{i}")).on_press(move || reopen(w, r1.clone())))
                     .child(
                         view()
                             .w(px(26.0))
@@ -914,13 +936,13 @@ fn start_list(w: Ws) -> View {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgb(pal::HOVER)))
+                            .hover(|s| s.bg(rgb(pal::HOVER.get())))
                             .label("Change before opening")
                             .test_id(&format!("recent-edit-{i}"))
                             .on_press(move || change_first(w, r2.clone()))
-                            .child(icon(ic::DOTS, 14.0).text_color(rgb(pal::HINT))),
+                            .child(icon(ic::DOTS, 14.0).text_color(rgb(pal::HINT.get()))),
                     )
-                    .child(view().w(px(66.0)).pr(px(14.0)).items_end().child(ui(format!("{} ⏎", r.verb.label())).text_size(px(11.0)).text_color(rgb(pal::FAINT)))),
+                    .child(view().w(px(66.0)).pr(px(14.0)).items_end().child(ui(format!("{} ⏎", r.verb.label())).text_size(px(11.0)).text_color(rgb(pal::FAINT.get())))),
             );
         }
     }
@@ -931,18 +953,18 @@ fn start_list(w: Ws) -> View {
     let n = devs.len();
     for d in devs.into_iter().take(if all { usize::MAX } else { 4 }) {
         let typed = format!("{}:", d.name);
-        v = v.child(row(ic::DEVICES, pal::HINT, d.name.clone(), d.full(), String::new()).test_id(&format!("pk-dev-{}", d.name)).on_press(move || nav(w, typed.clone())));
+        v = v.child(row(ic::DEVICES, pal::HINT.get(), d.name.clone(), d.full(), String::new()).test_id(&format!("pk-dev-{}", d.name)).on_press(move || nav(w, typed.clone())));
     }
     if !all && n > 4 {
-        v = v.child(row(ic::DEVICES, pal::GHOST, format!("+{} more", n - 4), String::new(), String::new()).test_id("pk-dev-more").on_press(move || o.more_devs.set(true)));
+        v = v.child(row(ic::DEVICES, pal::GHOST.get(), format!("+{} more", n - 4), String::new(), String::new()).test_id("pk-dev-more").on_press(move || o.more_devs.set(true)));
     }
-    v = v.child(row(ic::PLUS, pal::HINT, "Quick Connect…".into(), "a server that is no Device yet".into(), "⌘⇧O".into()).test_id("pk-quick").on_press(move || {
+    v = v.child(row(ic::PLUS, pal::HINT.get(), "Quick Connect…".into(), "a server that is no Device yet".into(), "⌘⇧O".into()).test_id("pk-quick").on_press(move || {
         o.quick.set(true);
         pk_field.focus();
     }));
     v = v.child(head("This Mac".into()));
-    v = v.child(row(ic::FOLDER, pal::HINT, "~/".into(), "your home folder: tick files in it, or type a path above".into(), String::new()).test_id("pk-home").on_press(move || nav(w, "~/")));
-    v.child(row(ic::MAC, pal::HINT, "Browse this Mac…".into(), "the system's open dialog".into(), String::new()).test_id("pk-browse").on_press(move || w.browse_mac()))
+    v = v.child(row(ic::FOLDER, pal::HINT.get(), "~/".into(), "your home folder: tick files in it, or type a path above".into(), String::new()).test_id("pk-home").on_press(move || nav(w, "~/")));
+    v.child(row(ic::MAC, pal::HINT.get(), "Browse this Mac…".into(), "the system's open dialog".into(), String::new()).test_id("pk-browse").on_press(move || w.browse_mac()))
 }
 
 // ----- Back: where the picker was before ------------------------------------------
@@ -950,12 +972,12 @@ fn start_list(w: Ws) -> View {
 /// Goes to `q` (a folder, a Device, ...), so that Back comes here again.
 pub fn nav(w: Ws, q: impl Into<String>) {
     let q = q.into();
-    let cur = w.pk_q.get_untracked();
+    let cur = w.pk.q.get_untracked();
     if cur != q {
-        w.pk_opt.back.update(|b| b.push(cur));
+        w.pk.opt.back.update(|b| b.push(cur));
     }
-    w.pk_opt.pop.set(None);
-    w.pk_q.set(q);
+    w.pk.opt.pop.set(None);
+    w.pk.q.set(q);
 }
 
 /// The folder above the one listed, for Back: of this Mac up to `~/` or `/`,
@@ -998,30 +1020,30 @@ fn back_label(w: Ws, q: &str) -> String {
 /// Back: up a folder, else where the picker was before the last step, else its start list.
 pub fn go_back(w: Ws) {
     // Quick Connect with nothing typed: back to the start list.
-    if w.pk_opt.quick.get_untracked() && w.pk_q.get_untracked().trim().is_empty() {
-        w.pk_opt.quick.set(false);
-        w.pk_field.focus();
+    if w.pk.opt.quick.get_untracked() && w.pk.q.get_untracked().trim().is_empty() {
+        w.pk.opt.quick.set(false);
+        w.pk.field.focus();
         return;
     }
     // In a folder: up to the one holding it (the step down here is undone).
-    let q = w.pk_q.get_untracked();
+    let q = w.pk.q.get_untracked();
     if let Some(up) = untracked(|| up_of(w, &q)) {
-        w.pk_opt.back.update(|b| {
+        w.pk.opt.back.update(|b| {
             if b.last() == Some(&up) {
                 b.pop();
             }
         });
-        w.pk_opt.pop.set(None);
-        w.pk_q.set(up);
-        w.pk_field.focus();
+        w.pk.opt.pop.set(None);
+        w.pk.q.set(up);
+        w.pk.field.focus();
         return;
     }
-    let mut b = w.pk_opt.back.get_untracked();
+    let mut b = w.pk.opt.back.get_untracked();
     let prev = b.pop().unwrap_or_default();
-    w.pk_opt.back.set(b);
-    w.pk_opt.pop.set(None);
-    w.pk_q.set(prev);
-    w.pk_field.focus();
+    w.pk.opt.back.set(b);
+    w.pk.opt.pop.set(None);
+    w.pk.q.set(prev);
+    w.pk.field.focus();
 }
 
 // ----- Quick Connect: a server that is no Device yet ------------------------------
@@ -1039,21 +1061,21 @@ fn quick_parts(q: &str) -> (String, String, u16, String) {
 /// saved Devices on its host, then how to sign in and through which Jump
 /// Server. A password or a new host key is asked here once it connects.
 fn quick_list(w: Ws, q: &str) -> View {
-    let o = w.pk_opt;
+    let o = w.pk.opt;
     let mut v = view().py(px(4.0)).child(head("Quick Connect".into()));
     if !q.trim().is_empty() {
         let (who, host, port, _) = quick_parts(q);
         let typed = q.trim().to_string();
         v = v.child(
-            row(ic::DEVICES, pal::HINT, format!("Connect to {who}"), String::new(), format!("port {port}"))
-                .bg(rgb(pal::SELECTED))
+            row(ic::DEVICES, pal::HINT.get(), format!("Connect to {who}"), String::new(), format!("port {port}"))
+                .bg(rgb(pal::SELECTED.get()))
                 .test_id("pk-quick-go")
                 .on_press(move || quick_go(w, &typed)),
         );
         // A saved Device on the same host: maybe that one was meant.
         for d in w.dev.list.get().into_iter().filter(|d| d.host == host) {
             let n = d.name.clone();
-            v = v.child(row(ic::DEVICES, pal::HINT, d.full(), format!("saved as {}", d.name), String::new()).test_id(&format!("pk-mean-{n}")).on_press(move || nav(w, format!("{n}:"))));
+            v = v.child(row(ic::DEVICES, pal::HINT.get(), d.full(), format!("saved as {}", d.name), String::new()).test_id(&format!("pk-mean-{n}")).on_press(move || nav(w, format!("{n}:"))));
         }
     }
     let sign = o.sign_in.get();
@@ -1079,19 +1101,19 @@ fn quick_list(w: Ws, q: &str) -> View {
 /// Saves the server as a Device and lists it here, in the picker: its
 /// files are ticked and followed like any Device's; Back returns.
 fn quick_go(w: Ws, typed: &str) {
-    let (s, j) = (w.pk_opt.sign_in.get_untracked(), w.pk_opt.jump.get_untracked());
+    let (s, j) = (w.pk.opt.sign_in.get_untracked(), w.pk.opt.jump.get_untracked());
     if let Some((name, path)) = crate::devices::quick_save(w, typed, s, j) {
         // In place of what was typed (it names a Device now): Back goes to before it.
-        w.pk_opt.pop.set(None);
-        w.pk_opt.quick.set(false);
-        w.pk_q.set(format!("{name}:{}", path.unwrap_or_default()));
-        w.pk_field.focus();
+        w.pk.opt.pop.set(None);
+        w.pk.opt.quick.set(false);
+        w.pk.q.set(format!("{name}:{}", path.unwrap_or_default()));
+        w.pk.field.focus();
     }
 }
 
 fn quick_foot(w: Ws) -> View {
-    let o = w.pk_opt;
-    let q = w.pk_q.get();
+    let o = w.pk.opt;
+    let q = w.pk.q.get();
     if q.trim().is_empty() {
         return foot(sentence(Vec::new()), vec![go_button("Connect", "pk-connect", false, || {})], Vec::new());
     }
@@ -1104,7 +1126,7 @@ fn quick_foot(w: Ws) -> View {
         SignIn::Password => "a password",
     };
     let jump_text = jump.as_ref().map(|j| format!("through {j}")).unwrap_or_else(|| "directly".into());
-    let parts = vec![word("Sign in to"), view().child(mono(who).text_size(px(12.5)).text_color(rgb(pal::FG))), word("with"), tok(w, auth_text, "auth", "pk-auth"), word(","), tok(w, jump_text, "jump", "pk-jump"), word(", then list"), view().child(mono(path).text_size(px(12.5)).text_color(rgb(pal::FG)))];
+    let parts = vec![word("Sign in to"), view().child(mono(who).text_size(px(12.5)).text_color(rgb(pal::FG.get()))), word("with"), tok(w, auth_text, "auth", "pk-auth"), word(","), tok(w, jump_text, "jump", "pk-jump"), word(", then list"), view().child(mono(path).text_size(px(12.5)).text_color(rgb(pal::FG.get())))];
     let auth = vec![
         opt("ssh-agent", "the keys the agent holds", sign == SignIn::Agent, "pk-auth-agent", move || o.sign_in.set(SignIn::Agent)),
         opt("a key file", "~/.ssh/id_ed25519, or set it in Settings", sign == SignIn::Key, "pk-auth-key", move || o.sign_in.set(SignIn::Key)),
@@ -1121,8 +1143,8 @@ fn quick_foot(w: Ws) -> View {
 // ----- the picker ------------------------------------------------------------------
 
 pub fn picker_overlay(w: Ws) -> impl IntoElement {
-    let Ws { pk_open, pk_q, pk_ticked, pk_field, .. } = w;
-    let o = w.pk_opt;
+    let crate::picker_ui::Picker { open: pk_open, q: pk_q, ticked: pk_ticked, field: pk_field, .. } = w.pk;
+    let o = w.pk.opt;
     let close_picker = move || w.close_picker();
     let pk_local = move || w.pk_local();
     when(move || pk_open.get(), move || {
@@ -1165,7 +1187,7 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
                 return view();
             }
             let inner = untracked(|| if m == 1 { local_options(w) } else { crate::live::picker::options(w) });
-            view().flex_none().px(px(14.0)).py(px(10.0)).border_t(px(1.0)).border_color(rgb(pal::LINE_SOFT)).test_id("pk-options-panel").child(inner)
+            view().flex_none().px(px(14.0)).py(px(10.0)).border_t(px(1.0)).border_color(rgb(pal::LINE_SOFT.get())).test_id("pk-options-panel").child(inner)
         });
         let footer = dynamic(move || {
             let q = pk_q.get();
@@ -1186,8 +1208,8 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
             .h(px(480.0))
             .rounded(px(10.0))
             .border_1()
-            .border_color(rgb(pal::LINE))
-            .bg(rgb(pal::BG))
+            .border_color(rgb(pal::LINE.get()))
+            .bg(rgb(pal::BG.get()))
             .overflow_hidden()
             .relative()
             .label("Open")
@@ -1202,7 +1224,7 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
                     .gap(px(10.0))
                     .px(px(14.0))
                     .border_b(px(1.0))
-                    .border_color(rgb(pal::LINE_SOFT))
+                    .border_color(rgb(pal::LINE_SOFT.get()))
                     // Back: up a folder, else to where the picker was before; it names where.
                     .child(when(move || !pk_q.get().trim().is_empty() || o.quick.get(), move || {
                         view()
@@ -1215,15 +1237,15 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
                             .pr(px(9.0))
                             .rounded(px(6.0))
                             .border_1()
-                            .border_color(rgb(pal::LINE))
-                            .bg(rgb(pal::BG))
+                            .border_color(rgb(pal::LINE.get()))
+                            .bg(rgb(pal::BG.get()))
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgb(pal::HOVER)))
+                            .hover(|s| s.bg(rgb(pal::HOVER.get())))
                             .label("Back")
                             .test_id("pk-back")
                             .on_press(move || go_back(w))
-                            .child(icon(ic::BACK, 14.0).text_color(rgb(pal::FG2)))
-                            .child(ui(move || SharedString::from(back_label(w, &pk_q.get()))).max_w(px(140.0)).truncate().text_size(px(12.0)).text_color(rgb(pal::FG2)).test_id("pk-back-label"))
+                            .child(icon(ic::BACK, 14.0).text_color(rgb(pal::FG2.get())))
+                            .child(ui(move || SharedString::from(back_label(w, &pk_q.get()))).max_w(px(140.0)).truncate().text_size(px(12.0)).text_color(rgb(pal::FG2.get())).test_id("pk-back-label"))
                     }))
                     // The field: framed, and its frame turns accent while typed in.
                     .child(
@@ -1236,9 +1258,9 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
                             .px(px(10.0))
                             .rounded(px(6.0))
                             .border_1()
-                            .border_color(rgb(pal::LINE))
-                            .bg(rgb(pal::BG))
-                            .focus_within(|s| s.border_color(rgb(pal::ACCENT)))
+                            .border_color(rgb(pal::LINE.get()))
+                            .bg(rgb(pal::BG.get()))
+                            .focus_within(|s| s.border_color(rgb(pal::ACCENT.get())))
                             .child(
                                 input()
                                     .flex_1()
@@ -1275,7 +1297,7 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
                         })
                     })
                     .text_size(px(11.5))
-                    .text_color(rgb(pal::FAINT))),
+                    .text_color(rgb(pal::FAINT.get()))),
             )
             .child(scroll().flex_1().min_h(px(0.0)).child(list_body))
             .child(options)
@@ -1289,7 +1311,7 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
             .items_center()
             .pt(px(72.0))
             .test_id("picker-overlay")
-            .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(rgba(pal::BACKDROP_STRONG)).test_id("picker-backdrop").on_press(close_picker))
+            .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(rgba(pal::BACKDROP_STRONG.get())).test_id("picker-backdrop").on_press(close_picker))
             .child(dialog)
     })
 }

@@ -26,66 +26,28 @@
 //! this run of the app only, never in a file: a shell command can hold a
 //! password or a token.
 //!
-//! # `commands.toml`
-//!
-//! The project's commands are in `.logviewer/commands.toml`, in the folder of
-//! the shown Log Space's first file or the nearest folder above it that has
-//! one; the user's own are in `commands.toml` of the app's config folder. A
-//! Live Log Space's files are on its Device, so it looks from the first Log
-//! Space open from this Mac instead, else from the folder the app started in.
-//! Named Command Sets are in `command-sets/<name>.toml` of the config folder,
-//! each used in the Projects (folders) its `projects = [...]` lists and run
-//! on the Devices its `devices = [...]` lists (none: every Device); the
-//! Commands dock (`commands`) makes and edits them. A name taken twice is the
-//! Project's first, then a Set's, then the user's (the others are hidden).
-//! All are read again when they change. The format:
-//!
-//! ```toml
-//! # What /launch <screen> runs on the Device; {screen} is the screen typed.
-//! launch = "adb shell am start -W -d 'myapp://{screen}'"
-//!
-//! [[command]]
-//! name = "checkout"                     # typed as /checkout
-//! args = "<order>"                      # what it takes (shown in the list)
-//! about = "Place a test order on staging"
-//! run = "curl -s -X POST https://stg-api.internal/checkout -d order={1}"
-//! key = "ctrl+1"                        # its shortcut, as nsh writes keys
-//!
-//! [[command]]
-//! name = "smoke"
-//! about = "Open home, then check the api"
-//! run = ["/launch home", "!systemctl is-active api"]
-//! ```
-//!
-//! `run` is one step or a list of steps run in order: a step starting with
-//! `/` is another Terminal Command, any other is a shell command on the
-//! Device (a leading `!` is allowed). `{args}` is all that was typed after
-//! the name, `{1}` … `{9}` its words. A shortcut is bound through the Command
-//! Palette's registry (id `terminal./<name>`), so the Keymap lists it; a
-//! command that takes args opens the Terminal with its name typed instead of
-//! running.
+//! The commands it runs are the Commands': their files are read by
+//! [`crate::commands::model`], their steps run by [`crate::commands::engine`].
 
-use crate::device::{self, Device, ExecOut};
+use crate::commands::engine::{Sink, Step, run_steps, steps_on};
+use crate::commands::model::{Loaded, Source, TermCmd, builtins, load, project_file, set_files, set_name, stamp, user_file};
+use crate::device::Device;
 use crate::kit::*;
 use crate::palette_ui::{Command, key_label};
-use crate::picker::config_dir;
 use crate::state::{SharedSpace, Ws};
 use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use nsh_core::element::input;
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
-use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 /// How long after a command ends its lines are counted (a Live space's
 /// lines come a little after what caused them).
 const SETTLE: Duration = Duration::from_millis(600);
 /// How often the `commands.toml` files are looked at again.
 const RELOAD: Duration = Duration::from_secs(2);
-/// The most nested `/command` steps followed.
-const DEPTH: usize = 4;
 
 // ----- where the Terminal is -----------------------------------------------------
 
@@ -139,310 +101,6 @@ fn prompt_text(w: Ws) -> (String, bool) {
             (format!("{}{} ›", prompt_name(&n), if off { " (offline)" } else { "" }), off)
         }
         None => ("›".to_string(), false),
-    }
-}
-
-// ----- the commands ------------------------------------------------------------
-
-/// Where a Terminal Command comes from.
-#[derive(Clone, PartialEq, Debug)]
-pub enum Source {
-    Built,
-    Project(PathBuf),
-    /// "My commands": the user's own file, in every Project.
-    User(PathBuf),
-    /// A named Command Set (`command-sets/<name>.toml` in the config folder).
-    Set(PathBuf),
-}
-
-impl Source {
-    /// The file it comes from (none for a built-in).
-    pub fn file(&self) -> Option<&Path> {
-        match self {
-            Source::Built => None,
-            Source::Project(f) | Source::User(f) | Source::Set(f) => Some(f),
-        }
-    }
-}
-
-/// What a Command Set is: one `commands.toml`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum SetKind {
-    /// `.logviewer/commands.toml` of the Project: in this Project only.
-    Project,
-    /// The user's `commands.toml`: in every Project.
-    Mine,
-    /// A named Set: in the Projects it lists.
-    Named,
-}
-
-/// A Command Set: a named file of commands, used in the Projects chosen for
-/// it, run on the Devices chosen for it (none: every Device).
-#[derive(Clone, PartialEq, Debug)]
-pub struct CmdSet {
-    pub name: String,
-    pub file: PathBuf,
-    pub kind: SetKind,
-    /// The Projects (their folders) it is used in; Mine and the Project's own say nothing.
-    pub projects: Vec<PathBuf>,
-    /// Device names, or `#tag`s; empty: every Device.
-    pub devices: Vec<String>,
-    /// Used in this Project.
-    pub here: bool,
-    pub cmds: Vec<TermCmd>,
-}
-
-impl CmdSet {
-    /// "My commands", or the Set's name.
-    pub fn label(&self) -> String {
-        match self.kind {
-            SetKind::Mine => "My commands".to_string(),
-            SetKind::Project => "Project".to_string(),
-            SetKind::Named => self.name.clone(),
-        }
-    }
-    /// Whether it runs on `d` (a Device, or none yet).
-    pub fn runs_on(&self, d: Option<&Device>) -> bool {
-        self.devices.is_empty() || d.is_some_and(|d| self.devices.iter().any(|x| match x.strip_prefix('#') {
-            Some(tag) => d.tags.iter().any(|t| t.trim_start_matches('#') == tag),
-            None => *x == d.name,
-        }))
-    }
-    /// `every Device`, or the names and tags ticked.
-    pub fn scope(&self) -> String {
-        if self.devices.is_empty() { "every Device".to_string() } else { self.devices.join(", ") }
-    }
-}
-
-/// A Terminal Command: `/name args`.
-#[derive(Clone, PartialEq, Debug)]
-pub struct TermCmd {
-    /// Without the `/`.
-    pub name: String,
-    pub args: String,
-    pub about: String,
-    /// The steps it runs (empty for a built-in).
-    pub run: Vec<String>,
-    /// Its shortcut as nsh writes keys, or "".
-    pub key: String,
-    pub from: Source,
-}
-
-/// The built-in commands: their name, args, what they do, what the Settings page shows them running, shortcut.
-const BUILT: [(&str, &str, &str, &str, &str); 4] = [
-    ("launch", "<screen>", "Open a screen of the app on the test device", "/launch home", "ctrl+shift+l"),
-    ("bookmark", "[note]", "Bookmark the lines the last command caused", "/bookmark payment timeout", ""),
-    ("clear", "", "Clear the Terminal", "", "ctrl+l"),
-    ("help", "", "List every command and key", "", ""),
-];
-
-pub fn builtins() -> Vec<TermCmd> {
-    BUILT.iter().map(|(n, a, about, runs, k)| TermCmd { name: n.to_string(), args: a.to_string(), about: about.to_string(), run: vec![runs.to_string()], key: k.to_string(), from: Source::Built }).collect()
-}
-
-/// One `commands.toml`.
-#[derive(Deserialize, Default, Debug)]
-#[serde(deny_unknown_fields)]
-struct FileDef {
-    launch: Option<String>,
-    /// A named Set's Projects (their folders) and Devices.
-    #[serde(default)]
-    projects: Vec<String>,
-    #[serde(default)]
-    devices: Vec<String>,
-    #[serde(default)]
-    command: Vec<CmdDef>,
-}
-
-#[derive(Deserialize, Debug)]
-#[serde(deny_unknown_fields)]
-struct CmdDef {
-    name: String,
-    #[serde(default)]
-    args: String,
-    #[serde(default, alias = "description")]
-    about: String,
-    run: Steps,
-    #[serde(default)]
-    key: String,
-}
-
-#[derive(Deserialize, Debug)]
-#[serde(untagged)]
-enum Steps {
-    One(String),
-    Many(Vec<String>),
-}
-
-/// What the `commands.toml` files hold now.
-#[derive(Clone, PartialEq, Default, Debug)]
-pub struct Loaded {
-    /// The project's file, when there is one.
-    pub project: Option<PathBuf>,
-    /// This Project's folder (where `.logviewer/` is, or would be).
-    pub root: Option<PathBuf>,
-    pub user: PathBuf,
-    /// The commands usable here: the Project's, then the Sets' used here, then
-    /// Mine's; a name already taken is hidden by the first one.
-    pub cmds: Vec<TermCmd>,
-    /// Every Command Set: the Project's, Mine, then the named ones (by name).
-    pub sets: Vec<CmdSet>,
-    /// The project's (else the user's) `launch`.
-    pub launch: Option<String>,
-    /// Why a file could not be read.
-    pub errors: Vec<String>,
-    /// When each file was last changed (to read again only on a change).
-    stamp: Vec<Option<SystemTime>>,
-}
-
-/// Parses one `commands.toml`.
-pub fn parse(text: &str, from: Source) -> Result<(Vec<TermCmd>, Option<String>), String> {
-    parse_set(text, from).map(|(c, l, _, _)| (c, l))
-}
-
-/// Parses one `commands.toml`, with a named Set's Projects and Devices.
-fn parse_set(text: &str, from: Source) -> Result<(Vec<TermCmd>, Option<String>, Vec<String>, Vec<String>), String> {
-    let def: FileDef = toml::from_str(text).map_err(|e| e.message().to_string())?;
-    let (projects, devices) = (def.projects.clone(), def.devices.clone());
-    let mut out = Vec::new();
-    for c in def.command {
-        let name = c.name.trim().trim_start_matches('/').to_string();
-        if name.is_empty() || !name.chars().all(|ch| ch.is_alphanumeric() || ch == '-' || ch == '_') {
-            return Err(format!("“{}” is not a command name: letters, digits, - and _", c.name));
-        }
-        let run = match c.run {
-            Steps::One(s) => vec![s],
-            Steps::Many(v) => v,
-        };
-        out.push(TermCmd { name, args: c.args, about: c.about, run, key: to_stroke(&c.key), from: from.clone() });
-    }
-    Ok((out, def.launch, projects, devices))
-}
-
-/// `⌃⇧1` or `ctrl+shift+1` -> `ctrl+shift+1`.
-fn to_stroke(k: &str) -> String {
-    let k = k.trim();
-    if k.is_empty() || k.contains('+') {
-        return k.to_lowercase();
-    }
-    let mut parts = Vec::new();
-    let mut key = String::new();
-    for ch in k.chars() {
-        match ch {
-            '⌃' => parts.push("ctrl".to_string()),
-            '⇧' => parts.push("shift".to_string()),
-            '⌥' => parts.push("alt".to_string()),
-            '⌘' => parts.push("cmd".to_string()),
-            c => key.push(c),
-        }
-    }
-    parts.push(key.to_lowercase());
-    parts.join("+")
-}
-
-/// The project's `commands.toml` for files in `dir`: in it or the nearest folder above.
-pub fn project_file(dir: &Path) -> Option<PathBuf> {
-    dir.ancestors().map(|d| d.join(".logviewer").join("commands.toml")).find(|f| f.is_file())
-}
-
-pub fn user_file() -> PathBuf {
-    config_dir().join("commands.toml")
-}
-
-/// The folder of the named Command Sets.
-pub fn sets_dir() -> PathBuf {
-    config_dir().join("command-sets")
-}
-
-/// The named Sets' files, by name.
-fn set_files() -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = std::fs::read_dir(sets_dir()).map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "toml")).collect()).unwrap_or_default();
-    v.sort();
-    v
-}
-
-/// A Set's name: its file's.
-pub fn set_name(f: &Path) -> String {
-    f.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()
-}
-
-/// Whether `projects` (as a Set lists them) has the Project at `root`.
-fn lists(projects: &[PathBuf], root: Option<&Path>) -> bool {
-    root.is_some_and(|r| projects.iter().any(|p| p == r))
-}
-
-fn stamp(f: &Path) -> Option<SystemTime> {
-    std::fs::metadata(f).and_then(|m| m.modified()).ok()
-}
-
-/// Reads the project's file, the named Sets and the user's file (blocking, small files).
-pub fn load(root: Option<PathBuf>, project: Option<PathBuf>) -> Loaded {
-    let user = user_file();
-    let named = set_files();
-    let mut stamps = vec![project.as_deref().and_then(stamp), stamp(&user)];
-    stamps.extend(named.iter().map(|f| stamp(f)));
-    let mut out = Loaded { project: project.clone(), root: root.clone(), user: user.clone(), stamp: stamps, ..Loaded::default() };
-    let mut user_launch = None;
-    let mut files: Vec<(PathBuf, Source, SetKind)> = Vec::new();
-    // The Project's own Set shows even before its file is made.
-    let pf = project.clone().or_else(|| root.as_ref().map(|r| r.join(".logviewer").join("commands.toml")));
-    if let Some(f) = pf {
-        files.push((f.clone(), Source::Project(f), SetKind::Project));
-    }
-    for f in named {
-        files.push((f.clone(), Source::Set(f), SetKind::Named));
-    }
-    files.push((user.clone(), Source::User(user.clone()), SetKind::Mine));
-    for (f, from, kind) in files {
-        let text = std::fs::read_to_string(&f).unwrap_or_default();
-        let name = match kind {
-            SetKind::Project => root.as_ref().and_then(|r| r.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Project".into()),
-            SetKind::Mine => "Mine".to_string(),
-            SetKind::Named => set_name(&f),
-        };
-        let mut set = CmdSet { name, file: f.clone(), kind, projects: Vec::new(), devices: Vec::new(), here: kind != SetKind::Named, cmds: Vec::new() };
-        match parse_set(&text, from.clone()) {
-            Ok((cmds, launch, projects, devices)) => {
-                set.projects = projects.into_iter().map(PathBuf::from).collect();
-                set.devices = devices;
-                if kind == SetKind::Named {
-                    set.here = lists(&set.projects, root.as_deref());
-                }
-                for c in &cmds {
-                    if BUILT.iter().any(|b| b.0 == c.name) {
-                        out.errors.push(format!("{}: /{} is already a command", f.display(), c.name));
-                        continue;
-                    }
-                    // A name already taken here stays the first one's (the other is hidden).
-                    if set.here && !out.cmds.iter().any(|x| x.name == c.name) {
-                        out.cmds.push(c.clone());
-                    }
-                }
-                set.cmds = cmds.into_iter().filter(|c| !BUILT.iter().any(|b| b.0 == c.name)).collect();
-                match kind {
-                    SetKind::Mine => user_launch = launch,
-                    SetKind::Project => out.launch = launch,
-                    SetKind::Named => {}
-                }
-            }
-            Err(e) => out.errors.push(format!("{}: {e}", f.display())),
-        }
-        out.sets.push(set);
-    }
-    out.launch = out.launch.or(user_launch);
-    out
-}
-
-impl Loaded {
-    /// The Set a command comes from.
-    pub fn set_of(&self, from: &Source) -> Option<&CmdSet> {
-        let f = from.file()?;
-        self.sets.iter().find(|s| s.file == f)
-    }
-    /// The command `c` of a Set used here is hidden by: the label of the Set whose `/name` is used instead.
-    pub fn hidden_by(&self, c: &TermCmd) -> Option<String> {
-        let first = self.cmds.iter().find(|x| x.name == c.name)?;
-        (first.from != c.from).then(|| self.set_of(&first.from).map(|s| s.label()).unwrap_or_default())
     }
 }
 
@@ -759,92 +417,9 @@ fn say(w: Ws, kind: Kind, text: impl Into<String>) {
     set_timeout(Duration::from_millis(20), move || s.scroll_to_end(false));
 }
 
-/// A step of a command: a built-in, or a shell command on the Device.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Step {
-    Built(String, String),
-    Shell(String),
-    Note(String),
-}
-
-/// The names of what a command takes: `<service> [note]` -> `service`, `note`.
-pub fn arg_names(spec: &str) -> Vec<String> {
-    spec.split_whitespace().map(|w| w.trim_matches(|c| c == '<' || c == '>' || c == '[' || c == ']').to_string()).filter(|w| !w.is_empty()).collect()
-}
-
-/// The words after a command's name put into a step: `{args}` all of them,
-/// `{1}` … `{9}` one each, and `{service}` the word typed for `<service>`.
-fn fill(step: &str, spec: &str, args: &str) -> String {
-    let words: Vec<&str> = args.split_whitespace().collect();
-    let mut s = step.replace("{args}", args);
-    for (i, n) in arg_names(spec).iter().enumerate() {
-        s = s.replace(&format!("{{{n}}}"), words.get(i).copied().unwrap_or(""));
-    }
-    for i in 1..=9 {
-        s = s.replace(&format!("{{{i}}}"), words.get(i - 1).copied().unwrap_or(""));
-    }
-    s
-}
-
-/// `{device}` and `{user}` of the Device a step runs on.
-fn fill_device(step: &str, dev: Option<&Device>) -> String {
-    match dev {
-        Some(d) => step.replace("{device}", &d.name).replace("{user}", &d.user),
-        None => step.to_string(),
-    }
-}
-
 /// What `/name args` (or `!cmd`) runs in the Terminal, on its Device.
 fn steps_of(w: Ws, line: &str, depth: usize) -> Result<Vec<Step>, String> {
     steps_on(w, line, server(w).as_ref(), depth)
-}
-
-/// What `/name args` (or `!cmd`) runs on `dev`, step by step; `Err` says why not.
-pub(crate) fn steps_on(w: Ws, line: &str, dev: Option<&Device>, depth: usize) -> Result<Vec<Step>, String> {
-    if let Some(cmd) = line.strip_prefix('!') {
-        let cmd = cmd.trim();
-        return if cmd.is_empty() { Err("Type a shell command after !".into()) } else { Ok(vec![Step::Shell(cmd.to_string())]) };
-    }
-    let Some(rest) = line.strip_prefix('/') else {
-        return Err("Type / for a command, or ! to run a shell command".into());
-    };
-    let (name, args) = rest.split_once(' ').map_or((rest, ""), |(n, a)| (n, a.trim()));
-    if name == "launch" {
-        if args.is_empty() {
-            return Err("Which screen? /launch <screen>".into());
-        }
-        let Some(tpl) = w.term.loaded.with(|l| l.launch.clone()) else {
-            return Err("No launch command: add launch = \"…{screen}…\" to .logviewer/commands.toml".into());
-        };
-        return Ok(vec![Step::Shell(fill_device(&tpl.replace("{screen}", args), dev)), Step::Note(format!("▸ Opened {args} on the test device"))]);
-    }
-    if BUILT.iter().any(|b| b.0 == name) {
-        return Ok(vec![Step::Built(name.to_string(), args.to_string())]);
-    }
-    let Some(c) = w.term.loaded.with(|l| l.cmds.iter().find(|c| c.name == name).cloned()) else {
-        return Err(format!("No command /{name} · /help lists them"));
-    };
-    if depth >= DEPTH {
-        return Err(format!("/{name} runs commands too deep"));
-    }
-    // A Set chosen for some Devices runs only there.
-    if let Some(set) = w.term.loaded.with(|l| l.set_of(&c.from).cloned()) {
-        if !set.runs_on(dev) {
-            return Err(format!("{} runs only on {}: not on {}", set.label(), set.scope(), dev.map_or("this Device".to_string(), |d| d.name.clone())));
-        }
-    }
-    let mut out = Vec::new();
-    for step in &c.run {
-        let s = fill_device(&fill(step, &c.args, args), dev);
-        if s.starts_with('/') {
-            out.extend(steps_on(w, &s, dev, depth + 1)?);
-        } else {
-            let cmd = s.strip_prefix('!').unwrap_or(&s).trim().to_string();
-            out.push(Step::Note(format!("runs {cmd}")));
-            out.push(Step::Shell(cmd));
-        }
-    }
-    Ok(out)
 }
 
 /// Runs a line typed in the Terminal (or a command's shortcut).
@@ -879,18 +454,6 @@ pub fn run_line(w: Ws, line: String) {
     });
 }
 
-/// Where the steps of a command say what they do and print: the Terminal's
-/// console, or the result view of a Commands tab.
-pub(crate) trait Sink {
-    fn say(&self, kind: Kind, text: String);
-    /// A built-in step (`/bookmark`, `/clear`, `/help`).
-    fn built(&self, name: &str, args: &str);
-    /// Still wanted: after a Stop, what comes is dropped and no step follows.
-    fn live(&self) -> bool {
-        true
-    }
-}
-
 /// The Terminal's console.
 struct TermSink(Ws);
 
@@ -901,33 +464,6 @@ impl Sink for TermSink {
     fn built(&self, name: &str, args: &str) {
         builtin(self.0, name, args);
     }
-}
-
-/// Runs `steps` in order on `dev`, saying each into `sink`; a step that
-/// fails stops the rest. Whether all ended well, and the Device a shell
-/// step ran on.
-pub(crate) async fn run_steps(steps: Vec<Step>, dev: Option<Device>, sink: Rc<dyn Sink>) -> (bool, Option<String>) {
-    let mut on: Option<String> = None;
-    for step in steps {
-        if !sink.live() {
-            return (false, on);
-        }
-        match step {
-            Step::Note(n) => sink.say(Kind::Note, n),
-            Step::Built(name, args) => sink.built(&name, &args),
-            Step::Shell(cmd) => {
-                let Some(d) = dev.clone() else {
-                    sink.say(Kind::Err, "No Device to run on: follow files on a Device first".into());
-                    return (false, on);
-                };
-                on = Some(d.name.clone());
-                if !shell(sink.clone(), d, cmd).await {
-                    return (false, on);
-                }
-            }
-        }
-    }
-    (true, on)
 }
 
 /// Says how many lines the command caused (a press on the count shows the
@@ -941,7 +477,7 @@ fn caused(w: Ws, c: Option<Caused>, on: Option<String>) {
     };
     text.push_str(" · ");
     let from = text.len();
-    text.push_str(&format!("{n} new line{} in {}", if n == 1 { "" } else { "s" }, w.space_name()));
+    text.push_str(&format!("{} in {}", plural(n, "new line"), w.space_name()));
     let link = c.clone().filter(|_| n > 0).map(|c| (from..text.len(), c));
     if n > 0 {
         text.push_str(" · /bookmark keeps them");
@@ -962,71 +498,6 @@ pub fn show_caused(w: Ws, c: &Caused) {
         w.open_entry(c.id, c.part);
     }
     w.show_line(first);
-}
-
-/// Runs `cmd` on `d`, its output streamed into `sink`. `true` when it ended well.
-async fn shell(sink: Rc<dyn Sink>, d: Device, cmd: String) -> bool {
-    enum Ev {
-        Out(ExecOut),
-        End(Result<Option<u32>, String>),
-    }
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Ev>();
-    std::thread::spawn(move || {
-        let r = device::remote();
-        let tx2 = tx.clone();
-        let end = r.exec(&d, &cmd, &mut |o| {
-            let _ = tx2.send(Ev::Out(o));
-        });
-        let _ = tx.send(Ev::End(end));
-    });
-    // Output comes in pieces: a line shows once it ends (or the command does).
-    let mut part = [String::new(), String::new()];
-    // A color a line leaves on goes on to the next lines of the same stream.
-    let mut carry = [crate::ansi::Carry::default(), crate::ansi::Carry::default()];
-    let flush = |part: &mut String, carry: &mut crate::ansi::Carry, kind: Kind, all: bool| {
-        while let Some(i) = part.find('\n') {
-            let l: String = part.drain(..=i).collect();
-            sink.say(kind, carry.carry(l.trim_end_matches(['\n', '\r'])));
-        }
-        if all && !part.is_empty() {
-            sink.say(kind, carry.carry(&std::mem::take(part)));
-        }
-    };
-    while let Some(ev) = rx.recv().await {
-        if !sink.live() {
-            return false;
-        }
-        match ev {
-            Ev::Out(ExecOut::Stdout(b)) => {
-                part[0].push_str(&String::from_utf8_lossy(&b));
-                flush(&mut part[0], &mut carry[0], Kind::Out, false);
-            }
-            Ev::Out(ExecOut::Stderr(b)) => {
-                part[1].push_str(&String::from_utf8_lossy(&b));
-                flush(&mut part[1], &mut carry[1], Kind::Err, false);
-            }
-            Ev::End(end) => {
-                flush(&mut part[0], &mut carry[0], Kind::Out, true);
-                flush(&mut part[1], &mut carry[1], Kind::Err, true);
-                return match end {
-                    Ok(Some(0)) => true,
-                    Ok(Some(code)) => {
-                        sink.say(Kind::Err, format!("exit {code}"));
-                        false
-                    }
-                    Ok(None) => {
-                        sink.say(Kind::Err, "ended without an exit status".into());
-                        false
-                    }
-                    Err(e) => {
-                        sink.say(Kind::Err, e);
-                        false
-                    }
-                };
-            }
-        }
-    }
-    false
 }
 
 /// The Device `!` runs on: the one the Live Log Space shown follows (a Live
@@ -1073,15 +544,13 @@ fn bookmark(w: Ws, note: &str) {
         k.bookmarks.push(crate::marks::Bookmark { id, space: c.space, rows: rows.clone(), note, list, gone: Vec::new() });
         k.last = Some(id);
     });
-    say(w, Kind::Note, format!("▸ Bookmarked {n} line{}", if n == 1 { "" } else { "s" }));
+    say(w, Kind::Note, format!("▸ Bookmarked {}", plural(n, "line")));
 }
 
 // ----- the panel -----------------------------------------------------------------
 
 /// A command's name (`/bookmark`, a pinned chip): it can be pressed.
-const PROMPT: u32 = pal::ACCENT_TEXT;
 /// The prompt while the line starts with `!`: a shell command, not one of the app's.
-const SHELL: u32 = pal::OK_TEXT;
 
 /// A line typed with `!` offers "Save as command"; while saving, the name field and Save under it.
 fn line_with_save(w: Ws, i: usize, l: &Line) -> View {
@@ -1096,7 +565,7 @@ fn line_with_save(w: Ws, i: usize, l: &Line) -> View {
         ui("Save as command")
             .ml(px(10.0))
             .text_size(px(11.0))
-            .text_color(rgb(pal::ACCENT))
+            .text_color(rgb(pal::ACCENT.get()))
             .cursor_pointer()
             .tooltip(crate::start::tip("Save this line as a command"))
             .test_id(&format!("term-save-{i}"))
@@ -1116,10 +585,10 @@ fn line_with_save(w: Ws, i: usize, l: &Line) -> View {
         .py(px(5.0))
         .rounded(px(6.0))
         .border_1()
-        .border_color(rgb(pal::ACCENT_WASH_EDGE))
-        .bg(rgb(pal::ACCENT_WASH))
+        .border_color(rgb(pal::ACCENT_WASH_EDGE.get()))
+        .bg(rgb(pal::ACCENT_WASH.get()))
         .test_id("term-save-form")
-        .child(ui("Save as").text_size(px(12.0)).text_color(rgb(pal::MUTED)))
+        .child(ui("Save as").text_size(px(12.0)).text_color(rgb(pal::MUTED.get())))
         .child(
             input()
                 .w(px(130.0))
@@ -1133,37 +602,37 @@ fn line_with_save(w: Ws, i: usize, l: &Line) -> View {
                 .on_submit(move |_: &str| crate::commands::save_line(w, &line, &typed.get_untracked()))
                 .test_id("term-save-name"),
         )
-        .child(ui("My commands, every Project").flex_1().min_w(px(0.0)).truncate().text_size(px(12.0)).text_color(rgb(pal::MUTED)))
+        .child(ui("My commands, every Project").flex_1().min_w(px(0.0)).truncate().text_size(px(12.0)).text_color(rgb(pal::MUTED.get())))
         .child(
             view()
                 .h(px(24.0))
                 .px(px(10.0))
                 .rounded(px(5.0))
-                .bg(rgb(pal::ACCENT))
+                .bg(rgb(pal::ACCENT.get()))
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
                 .test_id("term-save-do")
                 .on_press(move || crate::commands::save_line(w, &line2, &typed.get_untracked()))
-                .child(ui("Save").text_size(px(12.0)).font_weight(FontWeight(500)).text_color(rgb(pal::BG))),
+                .child(ui("Save").text_size(px(12.0)).font_weight(FontWeight(500)).text_color(rgb(pal::BG.get()))),
         )
-        .child(ui("×").text_size(px(14.0)).text_color(rgb(pal::HINT)).cursor_pointer().label("Cancel").test_id("term-save-x").on_press(move || cs.saving.set(None)));
+        .child(ui("×").text_size(px(14.0)).text_color(rgb(pal::HINT.get())).cursor_pointer().label("Cancel").test_id("term-save-x").on_press(move || cs.saving.set(None)));
     view().child(row).child(form)
 }
 
 fn line_view(w: Ws, i: usize, l: &Line) -> View {
     // What the command printed reads darkest; what the app says about it is quieter.
     let (pre, color, weight) = match l.kind {
-        Kind::Head => ("", pal::HINT, 400),
-        Kind::You => ("› ", pal::FG, 600),
-        Kind::Out => ("  ", pal::FG, 400),
-        Kind::Err => ("  ", pal::ERROR, 400),
-        Kind::Note => ("  ", pal::MUTED, 400),
-        Kind::Caused => ("  ", pal::MUTED, 400),
+        Kind::Head => ("", pal::HINT.get(), 400),
+        Kind::You => ("› ", pal::FG.get(), 600),
+        Kind::Out => ("  ", pal::FG.get(), 400),
+        Kind::Err => ("  ", pal::ERROR.get(), 400),
+        Kind::Note => ("  ", pal::MUTED.get(), 400),
+        Kind::Caused => ("  ", pal::MUTED.get(), 400),
     };
     let mut row = view().flex_row().mt(px(if l.kind == Kind::You { 8.0 } else { 0.0 }));
     if !pre.is_empty() {
-        row = row.child(mono(pre).text_color(rgb(if l.kind == Kind::You { pal::ACCENT } else { pal::GHOST })).font_weight(FontWeight(600)));
+        row = row.child(mono(pre).text_color(rgb(if l.kind == Kind::You { pal::ACCENT.get() } else { pal::GHOST.get() })).font_weight(FontWeight(600)));
     }
     let Some((r, c)) = l.link.clone() else {
         return row.child(ansi_text(&l.text, color).whitespace_normal().flex_1().min_w(px(0.0)).font_weight(FontWeight(weight)));
@@ -1178,7 +647,7 @@ fn line_view(w: Ws, i: usize, l: &Line) -> View {
         .child(piece(&l.text[..r.start]))
         .child(
             mono(l.text[r.clone()].to_string())
-                .text_color(rgb(pal::ACCENT))
+                .text_color(rgb(pal::ACCENT.get()))
                 .underline()
                 .cursor_pointer()
                 .label("Show the first of these lines in the view")
@@ -1297,7 +766,7 @@ fn slash_list(w: Ws, v: Vec<TermCmd>) -> View {
         if items.is_empty() {
             continue;
         }
-        list = list.child(ui(title).pt(px(6.0)).pb(px(3.0)).px(px(8.0)).text_size(px(11.0)).text_color(rgb(pal::FAINT)));
+        list = list.child(ui(title).pt(px(6.0)).pb(px(3.0)).px(px(8.0)).text_size(px(11.0)).text_color(rgb(pal::FAINT.get())));
         for c in items {
             let i = v.iter().position(|x| x == c).unwrap_or(0);
             let on = i == sel;
@@ -1313,8 +782,8 @@ fn slash_list(w: Ws, v: Vec<TermCmd>) -> View {
                     .py(px(5.0))
                     .rounded(px(5.0))
                     .cursor_pointer()
-                    .bg(rgb(if on { pal::SELECTED } else { pal::BG }))
-                    .hover(|s| s.bg(rgb(pal::HOVER)))
+                    .bg(rgb(if on { pal::SELECTED.get() } else { pal::BG.get() }))
+                    .hover(|s| s.bg(rgb(pal::HOVER.get())))
                     .test_id(&format!("term-cmd-{}", c.name))
                     .on_press(move || {
                         w.term.q.set(format!("/{name}"));
@@ -1322,9 +791,9 @@ fn slash_list(w: Ws, v: Vec<TermCmd>) -> View {
                         submit(w);
                         focus(w);
                     })
-                    .child(mono(format!("/{}", c.name)).text_color(rgb(PROMPT)).font_weight(FontWeight(600)))
-                    .child(mono(c.args.clone()).text_size(px(11.5)).text_color(rgb(pal::FAINT)))
-                    .child(ui(c.about.clone()).flex_1().min_w(px(0.0)).truncate().text_color(rgb(pal::MUTED)))
+                    .child(mono(format!("/{}", c.name)).text_color(rgb(pal::ACCENT_TEXT.get())).font_weight(FontWeight(600)))
+                    .child(mono(c.args.clone()).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())))
+                    .child(ui(c.about.clone()).flex_1().min_w(px(0.0)).truncate().text_color(rgb(pal::MUTED.get())))
                     .child(
                         view()
                             .w(px(20.0))
@@ -1333,21 +802,21 @@ fn slash_list(w: Ws, v: Vec<TermCmd>) -> View {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgb(pal::HOVER)))
+                            .hover(|s| s.bg(rgb(pal::HOVER.get())))
                             .label(if pin_on { "Unpin from above the prompt" } else { "Pin above the prompt" })
                             .tooltip(crate::start::tip(if pin_on { "Unpin from above the prompt" } else { "Pin above the prompt" }))
                             .test_id(&format!("term-pin-{}", c.name))
                             .on_press(move || crate::commands::toggle_pin(w, &pin_name))
-                            .child(icon(ic::PIN, 12.0).text_color(rgb(if pin_on { PROMPT } else { pal::GHOST }))),
+                            .child(icon(ic::PIN, 12.0).text_color(rgb(if pin_on { pal::ACCENT_TEXT.get() } else { pal::GHOST.get() }))),
                     )
-                    .child(mono(if c.key.is_empty() { String::new() } else { key_label(&c.key) }).text_size(px(11.5)).text_color(rgb(pal::MUTED))),
+                    .child(mono(if c.key.is_empty() { String::new() } else { key_label(&c.key) }).text_size(px(11.5)).text_color(rgb(pal::MUTED.get()))),
             );
         }
     }
     if v.is_empty() {
-        list = list.child(ui("No command matches · /help lists them").p(px(8.0)).text_color(rgb(pal::FAINT)));
+        list = list.child(ui("No command matches · /help lists them").p(px(8.0)).text_color(rgb(pal::FAINT.get())));
     }
-    let hint = |s: &'static str| ui(s).text_size(px(11.0)).text_color(rgb(pal::FAINT));
+    let hint = |s: &'static str| ui(s).text_size(px(11.0)).text_color(rgb(pal::FAINT.get()));
     // A popup over the console, from just above the field.
     view()
         .absolute()
@@ -1356,8 +825,8 @@ fn slash_list(w: Ws, v: Vec<TermCmd>) -> View {
         .w(px(560.0))
         .rounded(px(8.0))
         .border_1()
-        .border_color(rgb(pal::LINE))
-        .bg(rgb(pal::BG))
+        .border_color(rgb(pal::LINE.get()))
+        .bg(rgb(pal::BG.get()))
         .test_id("term-slash")
         .child(scroll().max_h(px(300.0)).child(list))
         .child(
@@ -1369,13 +838,13 @@ fn slash_list(w: Ws, v: Vec<TermCmd>) -> View {
             .pb(px(3.0))
             .mt(px(4.0))
             .border_t(px(1.0))
-            .border_color(rgb(pal::LINE_SOFT))
+            .border_color(rgb(pal::LINE_SOFT.get()))
             .child(hint("↑↓ choose"))
             .child(hint("Tab complete"))
             .child(hint("Enter run"))
             .child(spacer())
-            .child(ui(format!("Pin to keep a command above the prompt · runs on {}", server(w).map_or("no Device".to_string(), |d| d.name))).text_size(px(11.0)).text_color(rgb(pal::FAINT)))
-            .child(ui("Manage commands…").text_size(px(11.0)).text_color(rgb(pal::ACCENT)).cursor_pointer().test_id("term-manage").on_press(move || crate::commands::show_dock(w))),
+            .child(ui(format!("Pin to keep a command above the prompt · runs on {}", server(w).map_or("no Device".to_string(), |d| d.name))).text_size(px(11.0)).text_color(rgb(pal::FAINT.get())))
+            .child(ui("Manage commands…").text_size(px(11.0)).text_color(rgb(pal::ACCENT.get())).cursor_pointer().test_id("term-manage").on_press(move || crate::commands::show_dock(w))),
         )
 }
 
@@ -1397,25 +866,25 @@ fn pins_row(w: Ws) -> View {
             .px(px(8.0))
             .rounded(px(11.0))
             .border_1()
-            .border_color(rgb(pal::LINE))
-            .bg(rgb(pal::DOCK))
+            .border_color(rgb(pal::LINE.get()))
+            .bg(rgb(pal::DOCK.get()))
             .cursor_pointer()
-            .hover(|s| s.bg(rgb(pal::HOVER)))
+            .hover(|s| s.bg(rgb(pal::HOVER.get())))
             .tooltip(crate::start::tip(tip_text))
             .test_id(&format!("term-pinned-{}", c.name))
             .on_press(move || run_pinned(w, &run_c))
             .on_context_menu(move |e: &ContextMenuEvent| pin_menu(w, menu_c.clone(), e.page_position))
-            .child(mono(format!("/{}", c.name)).text_size(px(11.5)).font_weight(FontWeight(600)).text_color(rgb(PROMPT)));
+            .child(mono(format!("/{}", c.name)).text_size(px(11.5)).font_weight(FontWeight(600)).text_color(rgb(pal::ACCENT_TEXT.get())));
         if !c.args.is_empty() {
-            chip = chip.child(mono(c.args.clone()).text_size(px(11.5)).text_color(rgb(pal::FAINT)));
+            chip = chip.child(mono(c.args.clone()).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())));
         }
         if !c.key.is_empty() {
-            chip = chip.child(mono(key_label(&c.key)).text_size(px(10.5)).text_color(rgb(pal::MUTED)));
+            chip = chip.child(mono(key_label(&c.key)).text_size(px(10.5)).text_color(rgb(pal::MUTED.get())));
         }
         row = row.child(chip);
     }
     if pins.len() < 3 {
-        row = row.child(ui("Type / and pin a command").text_size(px(11.0)).text_color(rgb(pal::FAINT)));
+        row = row.child(ui("Type / and pin a command").text_size(px(11.0)).text_color(rgb(pal::FAINT.get())));
     }
     row.child(spacer()).child(
         view()
@@ -1425,12 +894,12 @@ fn pins_row(w: Ws) -> View {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .hover(|s| s.bg(rgb(pal::HOVER)))
+            .hover(|s| s.bg(rgb(pal::HOVER.get())))
             .label("Commands dock")
             .tooltip(crate::start::tip("Commands dock"))
             .test_id("term-cmds-dock")
             .on_press(move || crate::commands::show_dock(w))
-            .child(icon(ic::COMMANDS, 12.0).text_color(rgb(pal::MUTED))),
+            .child(icon(ic::COMMANDS, 12.0).text_color(rgb(pal::MUTED.get()))),
     )
 }
 
@@ -1441,7 +910,7 @@ pub fn body(w: Ws) -> View {
     let body = scroll()
         .flex_1()
         .min_h(px(0.0))
-        .bg(rgb(pal::CONSOLE))
+        .bg(rgb(pal::CONSOLE.get()))
         .element_ref(&t.scroller)
         .selectable(true)
         .on_text_selection_change(move |e: &TextSelectionEvent| t.selected.set(e.text.to_string()))
@@ -1459,8 +928,8 @@ pub fn body(w: Ws) -> View {
         .flex_none()
         .relative()
         .border_t(px(1.0))
-        .border_color(rgb(pal::CELL_LINE))
-        .bg(rgb(pal::BG))
+        .border_color(rgb(pal::CELL_LINE.get()))
+        .bg(rgb(pal::BG.get()))
         .child(dynamic(move || pins_row(w)))
         .child(
             view()
@@ -1475,7 +944,7 @@ pub fn body(w: Ws) -> View {
                     mono(move || SharedString::from(prompt_text(w).0))
                         .flex_none()
                         .font_weight(FontWeight(700))
-                        .text_color(move || rgb(if prompt_text(w).1 { pal::FAINT } else if t.q.with(|q| q.starts_with('!')) { SHELL } else { PROMPT }))
+                        .text_color(move || rgb(if prompt_text(w).1 { pal::FAINT.get() } else if t.q.with(|q| q.starts_with('!')) { pal::OK_TEXT.get() } else { pal::ACCENT_TEXT.get() }))
                         .test_id("term-prompt"),
                 )
                 .child(
@@ -1511,7 +980,7 @@ pub fn body(w: Ws) -> View {
                         })
                     })
                     .text_size(px(11.0))
-                    .text_color(rgb(pal::FAINT)),
+                    .text_color(rgb(pal::FAINT.get())),
                 ),
         )
         .child(dynamic(move || match listed(w) {
@@ -1527,7 +996,7 @@ pub fn body(w: Ws) -> View {
         on_key_with("tab", keys, move |_| complete(w));
         view()
     });
-    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG)).test_id("terminal").child(keys).child(body).child(field)
+    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG.get())).test_id("terminal").child(keys).child(body).child(field)
 }
 
 // ----- Settings › Terminal commands -----------------------------------------------
@@ -1545,35 +1014,35 @@ pub fn settings_page(w: Ws) -> View {
             .p(px(16.0))
             .rounded(px(8.0))
             .border_1()
-            .border_color(rgb(pal::CELL_LINE))
-            .bg(rgb(pal::DOCK))
+            .border_color(rgb(pal::CELL_LINE.get()))
+            .bg(rgb(pal::DOCK.get()))
             .test_id("set-term-card")
             .child(
                 view()
                     .flex_1()
                     .min_w(px(0.0))
                     .child(ui("Terminal Commands have their own dock").text_size(px(13.0)).font_weight(FontWeight(500)))
-                    .child(ui("Run, pin and share them from the Commands dock; ✎ on a command edits it in a tab. Their shortcuts are in Keymap.").whitespace_normal().mt(px(3.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT))),
+                    .child(ui("Run, pin and share them from the Commands dock; ✎ on a command edits it in a tab. Their shortcuts are in Keymap.").whitespace_normal().mt(px(3.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT.get()))),
             )
             .child(
                 view()
                     .h(px(28.0))
                     .px(px(12.0))
                     .rounded(px(5.0))
-                    .bg(rgb(pal::ACCENT))
+                    .bg(rgb(pal::ACCENT.get()))
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
                     .test_id("set-term-open-dock")
                     .on_press(move || crate::commands::show_dock(w))
-                    .child(ui("Open the Commands dock").font_weight(FontWeight(500)).text_color(rgb(pal::BG))),
+                    .child(ui("Open the Commands dock").font_weight(FontWeight(500)).text_color(rgb(pal::BG.get()))),
             ),
     );
     if let Some(p) = l.project.clone() {
-        out = out.child(ui("Open .logviewer/commands.toml").mt(px(10.0)).text_size(px(12.0)).text_color(rgb(pal::ACCENT)).cursor_pointer().test_id("set-term-open").on_press(move || open_file(w, p.clone())));
+        out = out.child(ui("Open .logviewer/commands.toml").mt(px(10.0)).text_size(px(12.0)).text_color(rgb(pal::ACCENT.get())).cursor_pointer().test_id("set-term-open").on_press(move || open_file(w, p.clone())));
     }
     for e in &l.errors {
-        out = out.child(ui(e.clone()).whitespace_normal().mt(px(6.0)).text_size(px(11.5)).text_color(rgb(pal::ERROR)));
+        out = out.child(ui(e.clone()).whitespace_normal().mt(px(6.0)).text_size(px(11.5)).text_color(rgb(pal::ERROR.get())));
     }
     out
 }
@@ -1594,33 +1063,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_commands_and_launch() {
-        let text = r#"
-launch = "am start {screen}"
-[[command]]
-name = "checkout"
-args = "<order>"
-about = "Place a test order"
-run = "curl -d order={1}"
-key = "⌃1"
-[[command]]
-name = "smoke"
-run = ["/launch home", "!systemctl is-active api"]
-"#;
-        let (cmds, launch) = parse(text, Source::User(PathBuf::from("x"))).unwrap();
-        assert_eq!(launch.as_deref(), Some("am start {screen}"));
-        assert_eq!(cmds.len(), 2);
-        assert_eq!(cmds[0].key, "ctrl+1");
-        assert_eq!(cmds[1].run, vec!["/launch home", "!systemctl is-active api"]);
-        assert!(parse("[[command]]\nname = \"a b\"\nrun = \"x\"", Source::Built).is_err());
-        assert!(parse("[[command]]\nname = \"a\"\nrun = \"x\"\nwat = 1", Source::Built).is_err());
-    }
-
-    #[test]
-    fn fills_args_and_matches_letters_in_order() {
-        assert_eq!(fill("curl -d order={1} {2}", "", "8816 eu"), "curl -d order=8816 eu");
-        assert_eq!(fill("say {args}", "", "a b"), "say a b");
-        assert_eq!(fill("systemctl restart {service} {n}", "<service> [n]", "api 5"), "systemctl restart api 5");
+    fn matches_letters_in_order() {
         assert!(in_order("chk", "checkout"));
         assert!(!in_order("kc", "checkout"));
     }
@@ -1634,16 +1077,5 @@ run = ["/launch home", "!systemctl is-active api"]
         assert_eq!(cut, "payments-eu…y-replica-07");
         assert!(needs_terminal("terminal.toggle") && needs_terminal("terminal./smoke") && needs_terminal("bottom_view.terminal_split"));
         assert!(!needs_terminal("bottom_view.inspector_split") && !needs_terminal("inspector.toggle"));
-    }
-
-    #[test]
-    fn finds_the_project_file_up_the_tree() {
-        let root = std::env::temp_dir().join(format!("log_nsh_term_up_{}", std::process::id()));
-        let deep = root.join("a/b/c");
-        std::fs::create_dir_all(&deep).unwrap();
-        std::fs::create_dir_all(root.join(".logviewer")).unwrap();
-        std::fs::write(root.join(".logviewer/commands.toml"), "").unwrap();
-        assert_eq!(project_file(&deep), Some(root.join(".logviewer/commands.toml")));
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

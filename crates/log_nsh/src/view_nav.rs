@@ -132,7 +132,7 @@ pub fn gap_mark(label: String, n: usize) -> View {
         .right(px(0.0))
         .top(px(0.0))
         .h(px(1.0))
-        .bg(rgb(pal::TRACK_OFF))
+        .bg(rgb(pal::TRACK_OFF.get()))
         .label(format!("{label} since the line before"))
         .test_id(&format!("gap-{}", n + 1))
         .child(
@@ -141,8 +141,8 @@ pub fn gap_mark(label: String, n: usize) -> View {
                 .left(px(16.0))
                 .top(px(0.0))
                 .px(px(3.0))
-                .bg(rgb(pal::BG))
-                .child(text(label).font_family(SANS).text_size(px(10.0)).line_height(px(11.0)).text_color(rgb(pal::FAINT))),
+                .bg(rgb(pal::BG.get()))
+                .child(text(label).font_family(SANS).text_size(px(10.0)).line_height(px(11.0)).text_color(rgb(pal::FAINT.get()))),
         )
 }
 

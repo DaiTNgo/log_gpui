@@ -14,11 +14,10 @@
 //! last keystroke, on worker threads, and a scan made stale by newer text
 //! stops between blocks of rows (ADR-0014).
 
-use crate::file::{DEFAULT_COLOR, spans_of};
+use crate::file::{spans_of};
 use crate::kit::*;
 use crate::space::Space;
 use crate::state::*;
-use log_core::palette::Tone;
 use log_core::row_set::RowSet;
 use log_core::search_color::{CURRENT_MATCH_OPACITY, MATCH_OPACITY, phrase_hues, phrase_rgb};
 use log_core::search_expr::{self, Matcher};
@@ -71,14 +70,14 @@ impl Compiled {
                 .dfa_size_limit(4 << 20)
                 .build()
                 .map_err(|e| Bad { message: format!("Not a valid regex: {}", regex_reason(&e)), span: 0..text.len() })?;
-            let colors = vec![phrase_rgb(phrase_hues(&[text])[0], Tone::Light)];
+            let colors = vec![phrase_rgb(phrase_hues(&[text])[0], crate::kit::pal::tone())];
             return Ok(Some(Compiled { engine: Engine::Regex(re), colors }));
         }
         match search_expr::parse(text) {
             Ok(None) => Ok(None),
             Ok(Some(expr)) => {
                 let m = Matcher::compile(&expr);
-                let colors = phrase_hues(&m.phrase_keys()).into_iter().map(|h| phrase_rgb(h, Tone::Light)).collect();
+                let colors = phrase_hues(&m.phrase_keys()).into_iter().map(|h| phrase_rgb(h, crate::kit::pal::tone())).collect();
                 Ok(Some(Compiled { engine: Engine::Expr(m), colors }))
             }
             Err(e) => {
@@ -106,7 +105,7 @@ impl Compiled {
     }
 
     pub(crate) fn color(&self, i: usize) -> u32 {
-        self.colors.get(i).or(self.colors.first()).copied().unwrap_or(crate::focus_pane::FIND_BG)
+        self.colors.get(i).or(self.colors.first()).copied().unwrap_or(pal::FIND.get())
     }
 }
 
@@ -339,7 +338,7 @@ pub fn painted_marked(s: &str, color: u32, hl: Option<&Compiled>, current: bool,
 /// colors) behind the text; a Match paints over a Marker.
 pub fn painted_message(s: &str, size: f32, syntax: bool, hl: Option<&Compiled>, current: bool, id: &str, marks: &[(Range<usize>, u32)]) -> Text {
     let syn: Vec<(usize, usize, u32)> = if syntax { spans_of(s).into_iter().map(|sp| (sp.start, sp.end, sp.color)).collect() } else { Vec::new() };
-    painted_spans(s, &syn, marks, DEFAULT_COLOR, hl, current, id).text_size(px(size))
+    painted_spans(s, &syn, marks, pal::SYN_TEXT.get(), hl, current, id).text_size(px(size))
 }
 
 fn painted_spans(s: &str, syn: &[(usize, usize, u32)], marks: &[(Range<usize>, u32)], color: u32, hl: Option<&Compiled>, current: bool, id: &str) -> Text {

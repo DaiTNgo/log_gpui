@@ -16,9 +16,9 @@ fn kbd(k: &'static str, on_accent: bool) -> View {
         .px(px(4.0))
         .rounded(px(3.0))
         .border_1()
-        .border_color(rgb(if on_accent { pal::ACCENT_LIFT_EDGE } else { pal::LINE }))
-        .bg(rgb(if on_accent { pal::ACCENT_LIFT } else { pal::BG }))
-        .child(mono(k).text_size(px(10.5)).text_color(rgb(if on_accent { pal::BG } else { pal::FAINT })))
+        .border_color(rgb(if on_accent { pal::ACCENT_LIFT_EDGE.get() } else { pal::LINE.get() }))
+        .bg(rgb(if on_accent { pal::ACCENT_LIFT.get() } else { pal::BG.get() }))
+        .child(mono(k).text_size(px(10.5)).text_color(rgb(if on_accent { pal::BG.get() } else { pal::FAINT.get() })))
 }
 
 /// A row of "On a server": icon, name, what it does, a key; a press does it.
@@ -32,17 +32,17 @@ fn server_row(glyph: &'static str, name: &'static str, hint: &'static str, key: 
         .py(px(9.0))
         .rounded(px(7.0))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(pal::HOVER)))
+        .hover(|s| s.bg(rgb(pal::HOVER.get())))
         .label(name)
         .test_id(id)
         .on_press(press)
-        .child(icon(glyph, 16.0).text_color(rgb(pal::FG2)))
+        .child(icon(glyph, 16.0).text_color(rgb(pal::FG2.get())))
         .child(
             view()
                 .flex_1()
                 .min_w(px(0.0))
-                .child(ui(name).text_size(px(13.0)).text_color(rgb(pal::FG)))
-                .child(ui(hint).truncate().text_size(px(11.5)).text_color(rgb(pal::FAINT))),
+                .child(ui(name).text_size(px(13.0)).text_color(rgb(pal::FG.get())))
+                .child(ui(hint).truncate().text_size(px(11.5)).text_color(rgb(pal::FAINT.get()))),
         );
     if let Some(k) = key {
         row = row.child(kbd(k, false));
@@ -52,7 +52,7 @@ fn server_row(glyph: &'static str, name: &'static str, hint: &'static str, key: 
 
 /// A dark tooltip of one line.
 pub(crate) fn tip(t: impl Into<SharedString>) -> View {
-    view().px(px(8.0)).py(px(4.0)).rounded(px(5.0)).bg(rgb(pal::FG)).child(ui(t.into()).text_size(px(11.5)).text_color(rgb(pal::BG)))
+    view().px(px(8.0)).py(px(4.0)).rounded(px(5.0)).bg(rgb(pal::FG.get())).child(ui(t.into()).text_size(px(11.5)).text_color(rgb(pal::BG.get())))
 }
 
 pub fn start_page(w: Ws) -> View {
@@ -68,11 +68,11 @@ pub fn start_page(w: Ws) -> View {
             .rounded(px(6.0))
             .cursor_pointer()
             .border_1()
-            .border_color(rgb(if primary { pal::ACCENT } else { pal::LINE }))
-            .bg(rgb(if primary { pal::ACCENT } else { pal::BG }))
+            .border_color(rgb(if primary { pal::ACCENT.get() } else { pal::LINE.get() }))
+            .bg(rgb(if primary { pal::ACCENT.get() } else { pal::BG.get() }))
             .label(label)
             .test_id(id)
-            .child(ui(label).text_color(rgb(if primary { pal::BG } else { pal::FG })).font_weight(FontWeight(if primary { 500 } else { 400 })))
+            .child(ui(label).text_color(rgb(if primary { pal::BG.get() } else { pal::FG.get() })).font_weight(FontWeight(if primary { 500 } else { 400 })))
     };
     let drop_zone = view()
         .items_center()
@@ -81,21 +81,21 @@ pub fn start_page(w: Ws) -> View {
         .py(px(26.0))
         .rounded(px(10.0))
         .border_1()
-        .border_color(rgb(pal::ACCENT_BORDER))
-        .bg(rgb(pal::DOCK))
+        .border_color(rgb(pal::ACCENT_BORDER.get()))
+        .bg(rgb(pal::DOCK.get()))
         .test_id("drop-zone")
-        .child(icon(DROP_ICON, 28.0).text_color(rgb(pal::ACCENT)))
-        .child(ui("Drop log files or a folder anywhere in this window").text_size(px(13.0)).text_color(rgb(pal::FG)))
+        .child(icon(DROP_ICON, 28.0).text_color(rgb(pal::ACCENT.get())))
+        .child(ui("Drop log files or a folder anywhere in this window").text_size(px(13.0)).text_color(rgb(pal::FG.get())))
         .child(
             view()
                 .flex_row()
                 .gap(px(8.0))
                 .child(button("Open Files…", true, "start-open-files").child(kbd("⌘O", true)).on_press(open_files))
-                .child(button("Open Folder…", false, "start-open-folder").hover(|s| s.bg(rgb(pal::HOVER))).on_press(open_folder)),
+                .child(button("Open Folder…", false, "start-open-folder").hover(|s| s.bg(rgb(pal::HOVER.get()))).on_press(open_folder)),
         )
-        .child(ui(".log, .txt, .gz and .zip · files are read where they are, never changed").text_size(px(11.5)).text_color(rgb(pal::FAINT)));
+        .child(ui(".log, .txt, .gz and .zip · files are read where they are, never changed").text_size(px(11.5)).text_color(rgb(pal::FAINT.get())));
     let servers = view()
-        .child(ui("ON A SERVER").text_size(px(11.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FAINT)).px(px(12.0)).pb(px(4.0)))
+        .child(ui("ON A SERVER").text_size(px(11.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FAINT.get())).px(px(12.0)).pb(px(4.0)))
         .child(server_row(TERMINAL, "Quick Connect…", "user@host:/var/log/app.log — in the Open picker", Some("⌘⇧O"), "start-quick-connect", move || crate::more_cmds::quick_connect(w)))
         .child(server_row(ic::DEVICES, "Import hosts from ~/.ssh/config", "every Host that is not a Device yet", None, "start-import-ssh", move || {
             w.left.set(Some(LeftPanel::Devices));
@@ -103,7 +103,7 @@ pub fn start_page(w: Ws) -> View {
         }))
         .child(server_row(ic::PLUS, "Add Device…", "SSH, ADB, Serial or Telnet", None, "start-add-device", move || crate::devices::add_device(w)));
     let link = |label: &'static str, key: &'static str, id: &'static str| {
-        view().flex_row().items_center().gap(px(6.0)).label(label).test_id(id).child(ui(label).text_size(px(12.0)).text_color(rgb(pal::MUTED))).child(kbd(key, false))
+        view().flex_row().items_center().gap(px(6.0)).label(label).test_id(id).child(ui(label).text_size(px(12.0)).text_color(rgb(pal::MUTED.get()))).child(kbd(key, false))
     };
     let foot = view()
         .flex_row()
@@ -116,7 +116,7 @@ pub fn start_page(w: Ws) -> View {
         .min_h(px(0.0))
         .items_center()
         .justify_center()
-        .bg(rgb(pal::BG))
+        .bg(rgb(pal::BG.get()))
         .test_id("start-page")
         .child(
             view()
@@ -125,8 +125,8 @@ pub fn start_page(w: Ws) -> View {
                 .py(px(32.0))
                 .child(
                     view()
-                        .child(text("Open a log to begin").font_family(SANS).text_size(px(20.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG)))
-                        .child(ui("Files on this computer or on a server. Each open becomes a Log Space on the left.").mt(px(4.0)).text_size(px(13.0)).text_color(rgb(pal::MUTED))),
+                        .child(text("Open a log to begin").font_family(SANS).text_size(px(20.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG.get())))
+                        .child(ui("Files on this computer or on a server. Each open becomes a Log Space on the left.").mt(px(4.0)).text_size(px(13.0)).text_color(rgb(pal::MUTED.get()))),
                 )
                 .child(drop_zone)
                 .child(servers)

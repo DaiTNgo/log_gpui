@@ -41,7 +41,7 @@ pub fn top_buttons(w: Ws) -> View {
 
 /// A Break: a line across the view with its text and buttons.
 fn strip(text_: String, glyph: &'static str, amber: bool, id: &str, acts: Vec<View>) -> View {
-    let (bg, bc, fg, ic) = if amber { (pal::WARN_SOFT, pal::WARN_EDGE, pal::WARN_TEXT, pal::WARN_DOT) } else { (pal::ACCENT_WASH, pal::ACCENT_WASH_EDGE, pal::FG2, pal::ACCENT) };
+    let (bg, bc, fg, ic) = if amber { (pal::WARN_SOFT.get(), pal::WARN_EDGE.get(), pal::WARN_TEXT.get(), pal::WARN_DOT.get()) } else { (pal::ACCENT_WASH.get(), pal::ACCENT_WASH_EDGE.get(), pal::FG2.get(), pal::ACCENT.get()) };
     let mut v = view()
         .flex_none()
         .flex_row()
@@ -71,12 +71,12 @@ fn act(label: impl Into<SharedString>, id: &str, primary: bool, go: impl Fn() + 
         .items_center()
         .rounded(px(4.0))
         .border_1()
-        .border_color(rgb(if primary { pal::ACCENT } else { pal::SEP }))
-        .bg(rgb(if primary { pal::ACCENT } else { pal::BG }))
+        .border_color(rgb(if primary { pal::ACCENT.get() } else { pal::SEP.get() }))
+        .bg(rgb(if primary { pal::ACCENT.get() } else { pal::BG.get() }))
         .cursor_pointer()
         .test_id(id)
         .on_press(go)
-        .child(ui(label.into()).text_size(px(12.0)).text_color(rgb(if primary { pal::BG } else { pal::FG })))
+        .child(ui(label.into()).text_size(px(12.0)).text_color(rgb(if primary { pal::BG.get() } else { pal::FG.get() })))
 }
 
 /// Load more, with ▾ for another count than the Load More Step.
@@ -202,7 +202,7 @@ pub fn status_chips(w: Ws) -> View {
     view().flex_row().items_center().gap(px(8.0)).ml(px(6.0)).child(dynamic(move || {
         let Some((_, _, info)) = super::shown(w) else { return view() };
         let (text_, color) = state_text(&info);
-        view().flex_row().items_center().gap(px(8.0)).child(dot(color, 7.0)).child(ui(text_).text_size(px(12.0)).text_color(rgb(pal::FG2)).test_id("live-state"))
+        view().flex_row().items_center().gap(px(8.0)).child(dot(color, 7.0)).child(ui(text_).text_size(px(12.0)).text_color(rgb(pal::FG2.get())).test_id("live-state"))
     }))
 }
 
@@ -217,7 +217,7 @@ pub fn follow_chip(w: Ws) -> View {
         }
         let unseen = w.live.unseen.get();
         let chip = if w.live.at_end.get() {
-            view().flex_row().items_center().gap(px(6.0)).px(px(6.0)).py(px(1.0)).rounded(px(4.0)).bg(rgb(pal::OK_SOFT)).test_id("live-following").child(ui("Following").text_size(px(12.0)).text_color(rgb(pal::OK_TEXT)))
+            view().flex_row().items_center().gap(px(6.0)).px(px(6.0)).py(px(1.0)).rounded(px(4.0)).bg(rgb(pal::OK_SOFT.get())).test_id("live-following").child(ui("Following").text_size(px(12.0)).text_color(rgb(pal::OK_TEXT.get())))
         } else {
             view()
                 .flex_row()
@@ -226,11 +226,11 @@ pub fn follow_chip(w: Ws) -> View {
                 .py(px(1.0))
                 .rounded(px(4.0))
                 .cursor_pointer()
-                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                 .test_id("live-follow")
                 .label("Follow: back to the newest line")
                 .on_press(move || super::follow_end(w))
-                .child(ui(if unseen > 0 { format!("Follow ↓ {} new", grouped(unseen)) } else { "Follow ↓".to_string() }).text_size(px(12.0)).text_color(rgb(pal::ACCENT)))
+                .child(ui(if unseen > 0 { format!("Follow ↓ {} new", grouped(unseen)) } else { "Follow ↓".to_string() }).text_size(px(12.0)).text_color(rgb(pal::ACCENT.get())))
         };
         view().flex_row().items_center().child(vsep()).child(chip)
     }))
@@ -240,19 +240,19 @@ pub fn follow_chip(w: Ws) -> View {
 pub fn state_text(info: &Info) -> (String, u32) {
     if let Some(f) = info.files.iter().find(|f| f.lost.is_some()) {
         let (_, tries, secs) = f.lost.clone().unwrap_or_default();
-        return (format!("Reconnecting {} · try {tries} in {secs} s", f.device), pal::WARN_DOT);
+        return (format!("Reconnecting {} · try {tries} in {secs} s", f.device), pal::WARN_DOT.get());
     }
     if info.paused.is_some() {
-        return (format!("Paused · {} waiting", grouped(info.waiting)), pal::WARN_DOT);
+        return (format!("Paused · {} waiting", grouped(info.waiting)), pal::WARN_DOT.get());
     }
     let total = info.files.len();
     let live = info.files.iter().filter(|f| f.live).count();
     if live == 0 {
         let s = info.files.first().map(|f| f.status.clone()).unwrap_or_default();
-        return (s, pal::GHOST);
+        return (s, pal::GHOST.get());
     }
     let device = info.files.first().map(|f| f.device.clone()).unwrap_or_default();
-    if live < total { (format!("Live · {device} · {live}/{total}"), pal::OK_DOT) } else { (format!("Live · {device}"), pal::OK_DOT) }
+    if live < total { (format!("Live · {device} · {live}/{total}"), pal::OK_DOT.get()) } else { (format!("Live · {device}"), pal::OK_DOT.get()) }
 }
 
 /// The ⋯ menu of a Live Log Space (or one of its files), in the sidebar's
@@ -392,12 +392,12 @@ pub fn sign_in_overlay(w: Ws) -> impl IntoElement {
             .gap(px(12.0))
             .rounded(px(8.0))
             .border_1()
-            .border_color(rgb(pal::SEP))
-            .bg(rgb(pal::BG))
+            .border_color(rgb(pal::SEP.get()))
+            .bg(rgb(pal::BG.get()))
             .test_id("live-sign-in")
             .on_press(|| {})
-            .child(ui(format!("Connect to {name}")).text_size(px(14.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG)))
-            .child(ui("This Log Space reads a file on this Device and cannot until you sign in.").text_size(px(12.0)).text_color(rgb(pal::MUTED)))
+            .child(ui(format!("Connect to {name}")).text_size(px(14.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG.get())))
+            .child(ui("This Log Space reads a file on this Device and cannot until you sign in.").text_size(px(12.0)).text_color(rgb(pal::MUTED.get())))
             .child(crate::devices::tab::sign_in(w, name))
             .child(view().flex_row().child(spacer()).child(cancel));
         view()
@@ -408,7 +408,7 @@ pub fn sign_in_overlay(w: Ws) -> impl IntoElement {
             .bottom(px(0.0))
             .items_center()
             .pt(px(120.0))
-            .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(rgba(pal::BACKDROP)).test_id("live-sign-in-backdrop"))
+            .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(rgba(pal::BACKDROP.get())).test_id("live-sign-in-backdrop"))
             .child(card)
     })
 }

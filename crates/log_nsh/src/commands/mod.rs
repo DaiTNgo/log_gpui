@@ -3,7 +3,7 @@
 //! printed when run from here ([`run`]), and what the Terminal shows of them
 //! (pins above the prompt, Save as command).
 //!
-//! A Command Set is one `commands.toml` (`terminal::CmdSet`): the Project's
+//! A Command Set is one `commands.toml` (`model::CmdSet`): the Project's
 //! own (`.logviewer/commands.toml`), "My commands" (the user's file, in every
 //! Project), and named Sets in `command-sets/` of the config folder, each used
 //! in the Projects it lists and run on the Devices it lists. Every change is
@@ -11,13 +11,16 @@
 //! as they were, [`restore`]). The Terminal reads the files again.
 
 pub mod dock;
+pub mod engine;
+pub mod model;
 pub mod run;
 pub mod store;
 pub mod tab;
 
 use crate::palette_ui::Command;
 use crate::state::{Page, Undo, Ws};
-use crate::terminal::{self, CmdSet, SetKind, Source, TermCmd};
+use crate::terminal;
+use model::{CmdSet, SetKind, Source, TermCmd};
 use nsh_core::prelude::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -121,7 +124,7 @@ impl Default for Cmds {
 // ----- pins ------------------------------------------------------------------
 
 fn pins_file() -> PathBuf {
-    crate::picker::config_dir().join("pinned-commands.txt")
+    crate::config_file::path("pinned-commands.txt")
 }
 
 fn load_pins() -> Vec<String> {
@@ -142,11 +145,7 @@ pub fn toggle_pin(w: Ws, name: &str) {
         }
     });
     let text: String = w.cmds.pins.get_untracked().iter().map(|n| format!("{n}\n")).collect();
-    let f = pins_file();
-    if let Some(d) = f.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let _ = log_core::fs_util::write_atomic(&f, text.as_bytes());
+    crate::config_file::write_to(&pins_file(), &text);
 }
 
 /// The pinned commands usable here, in the order pinned.
@@ -166,12 +165,7 @@ fn snapshot(fs: &[&Path]) -> Vec<(PathBuf, Option<String>)> {
 pub fn restore(w: Ws, files: Vec<(PathBuf, Option<String>)>) {
     for (f, text) in files {
         match text {
-            Some(t) => {
-                if let Some(d) = f.parent() {
-                    let _ = std::fs::create_dir_all(d);
-                }
-                let _ = log_core::fs_util::write_atomic(&f, t.as_bytes());
-            }
+            Some(t) => crate::config_file::write_to(&f, &t),
             None => {
                 let _ = std::fs::remove_file(&f);
             }
@@ -342,7 +336,7 @@ pub fn create_set(w: Ws) {
         w.say("No Project here yet: open a log file from this Mac first".into());
         return;
     };
-    let f = terminal::sets_dir().join(format!("{name}.toml"));
+    let f = model::sets_dir().join(format!("{name}.toml"));
     let devs = c.add_devs.get_untracked();
     let f2 = f.clone();
     if change(w, &[&f], format!("Made the Set {name} in {}", terminal::project_name(w)), || store::create(&f2, &[root], &devs)) {
@@ -393,7 +387,7 @@ pub fn flip_project(w: Ws, set: &CmdSet, p: &Path) {
         None => v.push(p.to_path_buf()),
     }
     let f = set.file.clone();
-    change(w, &[&set.file], format!("{} is in {} Project{}", set.name, v.len(), if v.len() == 1 { "" } else { "s" }), || store::set_meta(&f, Some(&v), None));
+    change(w, &[&set.file], format!("{} is in {}", set.name, crate::kit::plural(v.len(), "Project")), || store::set_meta(&f, Some(&v), None));
 }
 
 /// Ticks or unticks a Device a Set runs on (none ticked: every Device).
@@ -441,18 +435,18 @@ pub fn import(w: Ws, path: &Path) {
         Ok(t) => t,
         Err(e) => return w.say(format!("Could not read {}: {e}", path.display())),
     };
-    let cmds = match terminal::parse(&text, Source::Set(path.to_path_buf())) {
+    let cmds = match model::parse(&text, Source::Set(path.to_path_buf())) {
         Ok((c, _)) => c,
         Err(e) => return w.say(format!("{}: {e}", path.display())),
     };
     let Some(root) = w.term.loaded.with(|l| l.root.clone()) else {
         return w.say("No Project here yet: open a log file from this Mac first".into());
     };
-    let base = terminal::set_name(path);
+    let base = model::set_name(path);
     let name = if set_taken(w, &base) { (2..).map(|i| format!("{base}-{i}")).find(|n| !set_taken(w, n)).expect("free") } else { base };
-    let f = terminal::sets_dir().join(format!("{name}.toml"));
+    let f = model::sets_dir().join(format!("{name}.toml"));
     let before = snapshot(&[&f]);
-    let written = std::fs::create_dir_all(terminal::sets_dir()).and_then(|_| log_core::fs_util::write_atomic(&f, text.as_bytes())).map_err(|e| e.to_string()).and_then(|_| store::set_meta(&f, Some(&[root]), None));
+    let written = std::fs::create_dir_all(model::sets_dir()).and_then(|_| log_core::fs_util::write_atomic(&f, text.as_bytes())).map_err(|e| e.to_string()).and_then(|_| store::set_meta(&f, Some(&[root]), None));
     if let Err(e) = written {
         restore(w, before);
         return w.say(e);
@@ -461,7 +455,7 @@ pub fn import(w: Ws, path: &Path) {
     let n = cmds.len();
     let warn: Vec<String> = w.term.loaded.with(|l| cmds.iter().filter_map(|c| l.cmds.iter().find(|x| x.name == c.name).filter(|x| x.from.file() != Some(&f)).map(|x| format!("/{} is hidden by the {}'s", c.name, l.set_of(&x.from).map(|s| s.label()).unwrap_or_default()))).collect());
     w.cmds.banner.set(Some(Banner {
-        text: format!("Added {name}: {n} command{}, used in {}.", if n == 1 { "" } else { "s" }, terminal::project_name(w)),
+        text: format!("Added {name}: {}, used in {}.", crate::kit::plural(n, "command"), terminal::project_name(w)),
         warn: warn.join(" · "),
         undo: before,
         undo_note: format!("Removed {name}"),
@@ -503,7 +497,7 @@ pub fn save_line(w: Ws, line: &str, name: &str) {
     if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
         return w.say("A command's name is letters, digits, - and _".into());
     }
-    if find(w, &name).is_some() || terminal::builtins().iter().any(|b| b.name == name) {
+    if find(w, &name).is_some() || model::builtins().iter().any(|b| b.name == name) {
         return w.say(format!("/{name} is already a command: choose another name"));
     }
     let f = mine(w);

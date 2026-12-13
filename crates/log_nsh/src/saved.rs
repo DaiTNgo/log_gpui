@@ -447,7 +447,7 @@ impl SpacesFile {
     /// Log Space (or File View) first.
     pub fn now(w: Ws) -> Self {
         let mut spaces = w.spaces.get_untracked();
-        if let Some((id, part)) = w.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part))) {
+        if let Some((id, part)) = w.view_key() {
             if let Some(e) = spaces.iter_mut().find(|e| e.id == id) {
                 e.keep_view(part, ViewState::capture(w));
             }

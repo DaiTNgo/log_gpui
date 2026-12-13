@@ -482,7 +482,7 @@ impl FilterHl {
     /// What Undo puts back after "Clear all" or the Time Range's ×.
     fn undo_point(self, w: Ws) -> crate::state::Undo {
         crate::state::Undo::Filter {
-            at: w.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part))),
+            at: w.view_key(),
             filter: self.filter.get_untracked(),
             from: w.time_from.get_untracked(),
             to: w.time_to.get_untracked(),

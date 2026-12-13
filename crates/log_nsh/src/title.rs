@@ -34,14 +34,14 @@ pub fn title(w: Ws) -> View {
         .gap(px(4.0))
         .pl(move || px(title_bar().left.0.max(0.0) + 12.0))
         .pr(px(8.0))
-        .bg(rgb(pal::CHROME))
+        .bg(rgb(pal::CHROME.get()))
         .border_b(px(1.0))
-        .border_color(rgb(pal::LINE))
+        .border_color(rgb(pal::LINE.get()))
         .test_id("titlebar")
         .window_drag(true)
-        .child(view().px(px(8.0)).py(px(3.0)).rounded(px(5.0)).hover(|s| s.bg(rgb(pal::HOVER))).label("Project").test_id("project").child(ui(move || SharedString::from(project.get())).text_size(px(13.0)).font_weight(FontWeight(600))))
+        .child(view().px(px(8.0)).py(px(3.0)).rounded(px(5.0)).hover(|s| s.bg(rgb(pal::HOVER.get()))).label("Project").test_id("project").child(ui(move || SharedString::from(project.get())).text_size(px(13.0)).font_weight(FontWeight(600))))
         // The shown Log Space, once there is one: the start page has none to name.
-        .child(when(move || w.file.with(|f| f.is_some()), move || view().flex_row().items_center().gap(px(4.0)).child(ui("/").text_color(rgb(pal::GHOST))).child(
+        .child(when(move || w.file.with(|f| f.is_some()), move || view().flex_row().items_center().gap(px(4.0)).child(ui("/").text_color(rgb(pal::GHOST.get()))).child(
             view()
                 .flex_row()
                 .items_center()
@@ -49,9 +49,9 @@ pub fn title(w: Ws) -> View {
                 .px(px(8.0))
                 .py(px(3.0))
                 .rounded(px(5.0))
-                .hover(|s| s.bg(rgb(pal::HOVER)))
-                .child(ui(move || SharedString::from(space_name())).text_size(px(13.0)).text_color(rgb(pal::FG2)).test_id("space"))
-                .child(ui(move || SharedString::from(if crate::live::shown(w).is_some() { "live" } else { "static" })).text_size(px(11.0)).text_color(rgb(pal::MUTED))),
+                .hover(|s| s.bg(rgb(pal::HOVER.get())))
+                .child(ui(move || SharedString::from(space_name())).text_size(px(13.0)).text_color(rgb(pal::FG2.get())).test_id("space"))
+                .child(ui(move || SharedString::from(if crate::live::shown(w).is_some() { "live" } else { "static" })).text_size(px(11.0)).text_color(rgb(pal::MUTED.get()))),
         )))
         .child(spacer())
         .child(
@@ -60,11 +60,11 @@ pub fn title(w: Ws) -> View {
                 .py(px(3.0))
                 .rounded(px(5.0))
                 .cursor_pointer()
-                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                 .label("Command Palette")
                 .test_id("palette-button")
                 .on_press(move || crate::palette_ui::open(w))
-                .child(mono("⌘K").text_color(rgb(pal::MUTED))),
+                .child(mono("⌘K").text_color(rgb(pal::MUTED.get()))),
         )
         .child(icon_btn(ic::GEAR, "Settings", "settings", move || w.page.with(|p| p == &Some(Page::Settings)), move || w.show_page(Page::Settings)))
 }

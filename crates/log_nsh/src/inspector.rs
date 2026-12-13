@@ -88,12 +88,12 @@ pub fn pretty_switch(w: Ws) -> View {
         .rounded(px(4.0))
         .justify_center()
         .cursor_pointer()
-        .bg(move || if pretty_on(w) { rgb(pal::ACCENT_SOFT) } else { rgba(0) })
-        .hover(|s| s.bg(rgb(pal::HOVER)))
+        .bg(move || if pretty_on(w) { rgb(pal::ACCENT_SOFT.get()) } else { rgba(0) })
+        .hover(|s| s.bg(rgb(pal::HOVER.get())))
         .label("Pretty: show the JSON of a line indented")
         .test_id("inspector-pretty")
         .on_press(move || toggle_pretty(w))
-        .child(ui("Pretty").text_size(px(11.5)).text_color(move || rgb(if pretty_on(w) { pal::ACCENT } else { pal::MUTED })))
+        .child(ui("Pretty").text_size(px(11.5)).text_color(move || rgb(if pretty_on(w) { pal::ACCENT.get() } else { pal::MUTED.get() })))
 }
 
 /// The block of the current line: its Parent Line and every Continuation
@@ -134,11 +134,11 @@ pub fn body(w: Ws) -> View {
             });
         }
     });
-    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG)).test_id("inspector").child(time_band(w)).child(scroll().flex_1().min_h(px(0.0)).element_ref(&scroller).child(dynamic(move || {
+    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG.get())).test_id("inspector").child(time_band(w)).child(scroll().flex_1().min_h(px(0.0)).element_ref(&scroller).child(dynamic(move || {
         let body = view().pt(px(10.0)).pb(px(10.0)).pr(px(14.0));
         let Some((sp, rows)) = block.get() else {
             rows_shown.borrow_mut().clear();
-            return body.pl(px(64.0)).child(text("Click a line to see all of its text here.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::FAINT)));
+            return body.pl(px(64.0)).child(text("Click a line to see all of its text here.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::FAINT.get())));
         };
         let pretty = pretty_on(w);
         let syntax = w.set.prefs.with(|p| p.switch("syntaxColor"));
@@ -170,7 +170,7 @@ pub fn body(w: Ws) -> View {
                 view()
                     .flex_row()
                     .element_ref(&r)
-                    .bg(move || if current() { rgb(pal::HOVER) } else { rgba(0) })
+                    .bg(move || if current() { rgb(pal::HOVER.get()) } else { rgba(0) })
                     .test_id(&format!("inspector-row-{}", row + 1))
                     // Rows a Pretty line adds have no number: it is on its first row only.
                     // It is no list marker to a copy (a short text beside the text is):
@@ -185,7 +185,7 @@ pub fn body(w: Ws) -> View {
                             .text_right()
                             .text_size(px(11.0))
                             // Darker on the current line's row.
-                            .text_color(move || rgb(if current() { pal::FG } else { pal::GHOST })),
+                            .text_color(move || rgb(if current() { pal::FG.get() } else { pal::GHOST.get() })),
                     )
                     .child(texts),
             );
@@ -223,13 +223,13 @@ fn piece(line: &str, at: Range<usize>, look: &Look, k: &mut usize) -> Text {
     cuts.sort_unstable();
     cuts.dedup();
     let within = |rs: &[(Range<usize>, u32)], a: usize, b: usize| rs.iter().find(|(r, _)| r.start <= a && b <= r.end).map(|t| t.1);
-    let mut out = mono("").text_size(px(12.5)).text_color(rgb(crate::file::DEFAULT_COLOR));
+    let mut out = mono("").text_size(px(12.5)).text_color(rgb(pal::SYN_TEXT.get()));
     for c in cuts.windows(2) {
         let (a, b) = (c[0], c[1]);
         if a >= b {
             continue;
         }
-        let mut t = text(SharedString::from(line[a..b].to_string())).text_color(rgb(within(&look.syn, a, b).unwrap_or(crate::file::DEFAULT_COLOR)));
+        let mut t = text(SharedString::from(line[a..b].to_string())).text_color(rgb(within(&look.syn, a, b).unwrap_or(pal::SYN_TEXT.get())));
         match (within(&look.hits, a, b), within(&look.paint, a, b)) {
             (Some(h), _) => {
                 t = t.bg(rgb(h)).rounded(px(2.0)).test_id(&format!("inspector-hit-{k}"));
@@ -315,7 +315,7 @@ fn time_band(w: Ws) -> View {
             return view();
         }
         rows.into_iter().fold(
-            view().flex_none().gap(px(1.0)).px(px(8.0)).py(px(5.0)).bg(rgb(pal::CHROME)).border_b(px(1.0)).border_color(rgb(pal::LINE)).test_id("time-band"),
+            view().flex_none().gap(px(1.0)).px(px(8.0)).py(px(5.0)).bg(rgb(pal::CHROME.get())).border_b(px(1.0)).border_color(rgb(pal::LINE.get())).test_id("time-band"),
             |v, s| v.child(band_row(w, s)),
         )
     }))
@@ -333,10 +333,10 @@ fn band_row(w: Ws, s: Since) -> View {
         .py(px(1.0))
         .rounded(px(4.0))
         .test_id(id)
-        .child(ui(s.label).flex_1().min_w(px(0.0)).truncate().font_family(SANS).text_size(px(11.5)).text_color(rgb(pal::MUTED)))
-        .child(mono(s.mark.text()).text_size(px(11.5)).text_color(rgb(if to.is_some() { pal::FG2 } else { pal::FAINT })).test_id(&format!("{id}-value")));
+        .child(ui(s.label).flex_1().min_w(px(0.0)).truncate().font_family(SANS).text_size(px(11.5)).text_color(rgb(pal::MUTED.get())))
+        .child(mono(s.mark.text()).text_size(px(11.5)).text_color(rgb(if to.is_some() { pal::FG2.get() } else { pal::FAINT.get() })).test_id(&format!("{id}-value")));
     match to {
-        Some(to) => row.cursor_pointer().hover(|st| st.bg(rgb(pal::HOVER))).label("Go to the line it is measured from").on_press(move || w.show_line(to)),
+        Some(to) => row.cursor_pointer().hover(|st| st.bg(rgb(pal::HOVER.get()))).label("Go to the line it is measured from").on_press(move || w.show_line(to)),
         None => row,
     }
 }

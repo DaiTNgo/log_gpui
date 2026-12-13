@@ -14,6 +14,7 @@
 //! field: ↑↓ pick an entry, Enter uses it, Esc or a press outside closes it.
 //! While it is closed, the field's keys keep their meaning.
 
+use crate::config_file::{esc, unesc};
 use crate::kit::*;
 use crate::search::Compiled;
 use crate::state::*;
@@ -94,30 +95,6 @@ pub fn worth_keeping(text: &str, regex: bool) -> bool {
     matches!(Compiled::compile(text, regex), Ok(Some(_)))
 }
 
-/// A text with no tab or line break in it (`\\`, `\t`, `\n`).
-fn esc(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('\t', "\\t").replace('\n', "\\n").replace('\r', "\\r")
-}
-
-fn unesc(s: &str) -> String {
-    let mut out = String::new();
-    let mut it = s.chars();
-    while let Some(c) = it.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match it.next() {
-            Some('t') => out.push('\t'),
-            Some('n') => out.push('\n'),
-            Some('r') => out.push('\r'),
-            Some(o) => out.push(o),
-            None => out.push('\\'),
-        }
-    }
-    out
-}
-
 /// `history.tsv`: one line per entry, newest first: `search` or `find`,
 /// `1` or `0` (Regex), the text escaped.
 pub fn to_text(search: &History, find: &History) -> String {
@@ -157,7 +134,7 @@ pub fn from_text(text: &str) -> (History, History) {
 }
 
 pub fn file() -> PathBuf {
-    crate::picker::config_dir().join("history.tsv")
+    crate::config_file::path("history.tsv")
 }
 
 fn load() -> (History, History) {
@@ -216,8 +193,7 @@ pub fn install(w: Ws) {
         if first.replace(false) {
             return;
         }
-        let _ = std::fs::create_dir_all(crate::picker::config_dir());
-        let _ = log_core::fs_util::write_atomic(&file(), text.as_bytes());
+        crate::config_file::write_to(&file(), &text);
     });
     use crate::palette_ui::Command;
     use log_core::keymap::Command as K;
@@ -324,8 +300,8 @@ pub fn button(w: Ws, which: Which) -> View {
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .bg(move || if open() { rgb(pal::ACCENT_SOFT) } else { rgba(0) })
-        .hover(|s| s.bg(rgb(pal::HOVER)))
+        .bg(move || if open() { rgb(pal::ACCENT_SOFT.get()) } else { rgba(0) })
+        .hover(|s| s.bg(rgb(pal::HOVER.get())))
         .opacity(move || if empty() && !open() { 0.45_f32 } else { 1.0 })
         // Pressed, it leaves the keyboard in the field: no blur, so what is
         // being typed is not written (the field was not left).
@@ -333,7 +309,7 @@ pub fn button(w: Ws, which: Which) -> View {
         .label("History")
         .test_id(&format!("{}-button", which.id()))
         .on_press(move || toggle(w, which))
-        .child(icon(ic::HISTORY, 13.0).text_color(move || rgb(if open() { pal::ACCENT } else { pal::MUTED })))
+        .child(icon(ic::HISTORY, 13.0).text_color(move || rgb(if open() { pal::ACCENT.get() } else { pal::MUTED.get() })))
 }
 
 /// The list of `which`, below `anchor` (the field), while it is open.
@@ -364,7 +340,7 @@ pub fn list(w: Ws, which: Which, anchor: ElementRef, width: f32) -> View {
             let mut col = view();
             if items.is_empty() {
                 return col.child(
-                    view().h(px(30.0)).px(px(10.0)).justify_center().child(ui("No history yet").text_size(px(12.0)).text_color(rgb(pal::FAINT)).test_id(&format!("{id}-empty"))),
+                    view().h(px(30.0)).px(px(10.0)).justify_center().child(ui("No history yet").text_size(px(12.0)).text_color(rgb(pal::FAINT.get())).test_id(&format!("{id}-empty"))),
                 );
             }
             for (i, e) in items.into_iter().enumerate() {
@@ -377,8 +353,8 @@ pub fn list(w: Ws, which: Which, anchor: ElementRef, width: f32) -> View {
                     .pl(px(10.0))
                     .pr(px(4.0))
                     .cursor_pointer()
-                    .bg(move || rgb(if picked() { pal::SELECTED } else { pal::BG }))
-                    .hover(|s| s.bg(rgb(pal::ROW_HOVER)))
+                    .bg(move || rgb(if picked() { pal::SELECTED.get() } else { pal::BG.get() }))
+                    .hover(|s| s.bg(rgb(pal::ROW_HOVER.get())))
                     .focusable(false)
                     .label(e.text.clone())
                     .test_id(&format!("{id}-item-{}", i + 1))
@@ -389,9 +365,9 @@ pub fn list(w: Ws, which: Which, anchor: ElementRef, width: f32) -> View {
                         }
                     })
                     .on_press(move || use_entry(w, which, i))
-                    .child(mono(SharedString::from(e.text.clone())).flex_1().min_w(px(0.0)).truncate().text_size(px(12.5)).text_color(rgb(pal::FG)));
+                    .child(mono(SharedString::from(e.text.clone())).flex_1().min_w(px(0.0)).truncate().text_size(px(12.5)).text_color(rgb(pal::FG.get())));
                 if e.regex {
-                    row = row.child(mono(".*").font_weight(FontWeight(600)).text_size(px(11.0)).text_color(rgb(pal::ACCENT)).test_id(&format!("{id}-regex-{}", i + 1)));
+                    row = row.child(mono(".*").font_weight(FontWeight(600)).text_size(px(11.0)).text_color(rgb(pal::ACCENT.get())).test_id(&format!("{id}-regex-{}", i + 1)));
                 }
                 row = row.child(dynamic(move || {
                     if hover.get() != Some(i) {
@@ -403,7 +379,7 @@ pub fn list(w: Ws, which: Which, anchor: ElementRef, width: f32) -> View {
                         .rounded(px(4.0))
                         .items_center()
                         .justify_center()
-                        .hover(|s| s.bg(rgb(pal::HOVER)))
+                        .hover(|s| s.bg(rgb(pal::HOVER.get())))
                         .focusable(false)
                         .label("Remove from history")
                         .test_id(&format!("{id}-remove-{}", i + 1))
@@ -415,24 +391,24 @@ pub fn list(w: Ws, which: Which, anchor: ElementRef, width: f32) -> View {
                                 at.set(n.saturating_sub(1));
                             }
                         })
-                        .child(icon(ic::CLOSE, 10.0).text_color(rgb(pal::MUTED)))
+                        .child(icon(ic::CLOSE, 10.0).text_color(rgb(pal::MUTED.get())))
                 }));
                 col = col.child(row);
             }
-            col.child(view().h(px(1.0)).my(px(4.0)).bg(rgb(pal::LINE_SOFT))).child(
+            col.child(view().h(px(1.0)).my(px(4.0)).bg(rgb(pal::LINE_SOFT.get()))).child(
                 view()
                     .h(px(26.0))
                     .px(px(10.0))
                     .justify_center()
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgb(pal::ROW_HOVER)))
+                    .hover(|s| s.bg(rgb(pal::ROW_HOVER.get())))
                     .focusable(false)
                     .test_id(&format!("{id}-clear"))
                     .on_press(move || {
                         h.update(History::clear);
                         at.set(0);
                     })
-                    .child(ui("Clear history").text_size(px(12.0)).text_color(rgb(pal::MUTED))),
+                    .child(ui("Clear history").text_size(px(12.0)).text_color(rgb(pal::MUTED.get()))),
             )
         });
         overlay()
@@ -442,7 +418,7 @@ pub fn list(w: Ws, which: Which, anchor: ElementRef, width: f32) -> View {
             .offset(Points(4.0))
             .on_press_outside(move |_: &Point<Points>| close(w))
             .on_cancel(move || close(w))
-            .child(view().w(px(width)).py(px(4.0)).rounded(px(7.0)).border_1().border_color(rgb(pal::LINE)).bg(rgb(pal::BG)).test_id(id).child(rows))
+            .child(view().w(px(width)).py(px(4.0)).rounded(px(7.0)).border_1().border_color(rgb(pal::LINE.get())).bg(rgb(pal::BG.get())).test_id(id).child(rows))
     }))
 }
 

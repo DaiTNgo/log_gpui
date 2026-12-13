@@ -280,7 +280,7 @@ fn test_100k_entries_scan_performance() {
 #[test]
 fn test_parser_tracks_field_max_chars_during_ingestion() {
     let raw = b"2026-09-08 12:34:56.789123 [WARN] [com.example.service.Auth] User signed in\n";
-    let res = log_core::parser::text::parse_text_bytes_with_max_chars(raw).unwrap();
+    let res = log_core::parser::text::parse_text_bytes(raw).unwrap();
     assert_eq!(res.entries.len(), 1);
     assert_eq!(res.max_chars.timestamp, 26);
     assert_eq!(res.max_chars.module, 24);

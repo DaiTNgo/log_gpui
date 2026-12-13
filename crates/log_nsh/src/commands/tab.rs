@@ -22,9 +22,6 @@ use nsh_core::element::desktop::{MenuItem, popup_menu, popup_menu_at};
 use nsh_core::keymap::When;
 use nsh_core::element::input;
 
-const GREEN: u32 = pal::OK_TEXT;
-const PURPLE: u32 = pal::PLACEHOLDER;
-
 /// The values a script takes, in order: `{service}`, not `{args}` / `{1}` / `{device}`.
 pub fn vars_of(script: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -54,7 +51,7 @@ fn draft(w: Ws, page: &str) -> Option<Draft> {
 /// The command as the files hold it now (`None` once it is gone).
 fn current(w: Ws, d: &Draft) -> Option<TermCmd> {
     match &d.file {
-        None => terminal::builtins().into_iter().find(|c| c.name == d.name),
+        None => model::builtins().into_iter().find(|c| c.name == d.name),
         Some(f) => sets(w).into_iter().find(|s| &s.file == f).and_then(|s| s.cmds.into_iter().find(|c| c.name == d.name)),
     }
 }
@@ -66,7 +63,7 @@ fn save(w: Ws, page: &str, rename: bool) {
     let typed = if rename { d.name_q.trim().trim_start_matches('/').to_string() } else { d.name.clone() };
     d.bad = if typed.is_empty() || !typed.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
         "A name is letters, digits, - and _".to_string()
-    } else if typed != d.name && (find(w, &typed).is_some() || terminal::builtins().iter().any(|b| b.name == typed)) {
+    } else if typed != d.name && (find(w, &typed).is_some() || model::builtins().iter().any(|b| b.name == typed)) {
         format!("/{typed} is already a command")
     } else {
         String::new()
@@ -128,14 +125,14 @@ fn set_field(w: Ws, page: &str, f: impl FnOnce(&mut Draft)) {
 /// the command printed when it ran from here ([`result_body`]).
 pub fn page(w: Ws, name: String) -> View {
     let Some(d) = untracked(|| draft(w, &name)) else {
-        return view().flex_1().child(ui("This command is no longer open.").p(px(20.0)).text_color(rgb(pal::FAINT)));
+        return view().flex_1().child(ui("This command is no longer open.").p(px(20.0)).text_color(rgb(pal::FAINT.get())));
     };
     let ro = d.file.is_none();
     let name_q = signal(d.name_q.clone());
     let page = name.clone();
     let p1 = page.clone();
     let name_field: View = if ro {
-        view().w(px(190.0)).child(mono(format!("/{name}")).text_size(px(14.0)).font_weight(FontWeight(600)).text_color(rgb(pal::ACCENT_TEXT)))
+        view().w(px(190.0)).child(mono(format!("/{name}")).text_size(px(14.0)).font_weight(FontWeight(600)).text_color(rgb(pal::ACCENT_TEXT.get())))
     } else {
         let (p2, p3, p4) = (page.clone(), page.clone(), page.clone());
         view().child(input()
@@ -168,7 +165,7 @@ pub fn page(w: Ws, name: String) -> View {
         .gap(px(10.0))
         .px(px(16.0))
         .border_b(px(1.0))
-        .border_color(rgb(pal::LINE_SOFT))
+        .border_color(rgb(pal::LINE_SOFT.get()))
         .child(name_field)
         .child(dynamic(move || {
             w.term.loaded.with(|_| ());
@@ -185,7 +182,7 @@ pub fn page(w: Ws, name: String) -> View {
         CmdView::Edit => untracked(|| edit_body(w, pb.clone())),
         CmdView::Result => untracked(|| result_body(w, pb.clone())),
     });
-    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG)).test_id("page-command").child(head).child(view().flex_1().min_h(px(0.0)).child(body))
+    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG.get())).test_id("page-command").child(head).child(view().flex_1().min_h(px(0.0)).child(body))
 }
 
 /// The form: what it does, its script, its values, pinned.
@@ -204,17 +201,17 @@ fn edit_body(w: Ws, page: String) -> View {
         w.term.loaded.with(|_| ());
         w.cmds.drafts.with(|_| ());
         if gone() {
-            return view().mb(px(14.0)).child(ui("This command is gone from its file.").text_color(rgb(pal::FAINT)));
+            return view().mb(px(14.0)).child(ui("This command is gone from its file.").text_color(rgb(pal::FAINT.get())));
         }
         let Some(d) = untracked(|| draft(w, &pn)) else { return view() };
         let Some(c) = current(w, &d) else { return view() };
         note(w, &d, &c)
     }));
     if ro {
-        let c = terminal::builtins().into_iter().find(|c| c.name == name).unwrap_or_else(|| terminal::builtins().remove(0));
+        let c = model::builtins().into_iter().find(|c| c.name == name).unwrap_or_else(|| model::builtins().remove(0));
         body = body
-            .child(ui(c.about.clone()).whitespace_normal().text_color(rgb(pal::FG2)))
-            .child(mono(if c.run.first().is_some_and(|r| !r.is_empty()) { format!("e.g. {}", c.run[0]) } else { "built into the app".to_string() }).mt(px(10.0)).px(px(11.0)).py(px(9.0)).rounded(px(6.0)).border_1().border_color(rgb(pal::LINE)).bg(rgb(pal::DOCK)).text_color(rgb(pal::FAINT)));
+            .child(ui(c.about.clone()).whitespace_normal().text_color(rgb(pal::FG2.get())))
+            .child(mono(if c.run.first().is_some_and(|r| !r.is_empty()) { format!("e.g. {}", c.run[0]) } else { "built into the app".to_string() }).mt(px(10.0)).px(px(11.0)).py(px(9.0)).rounded(px(6.0)).border_1().border_color(rgb(pal::LINE.get())).bg(rgb(pal::DOCK.get())).text_color(rgb(pal::FAINT.get())));
     } else {
         body = body
             .child(
@@ -250,7 +247,7 @@ fn edit_body(w: Ws, page: String) -> View {
                     })
                     .test_id("cmd-script"),
             )
-            .child(ui("Sent to the Device each time it runs; nothing is installed there. One line per step; a line starting with / runs another command. Write {name} for a value that changes.").whitespace_normal().mt(px(6.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT)))
+            .child(ui("Sent to the Device each time it runs; nothing is installed there. One line per step; a line starting with / runs another command. Write {name} for a value that changes.").whitespace_normal().mt(px(6.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())))
             .child(dynamic(move || vars_view(&untracked(|| draft(w, &pq)).map(|d| d.name).unwrap_or_default(), &script.get())));
     }
     let pp = page.clone();
@@ -266,9 +263,9 @@ fn edit_body(w: Ws, page: String) -> View {
             .test_id("cmd-pin")
             .on_press(move || toggle_pin(w, &n))
             .child(check(on))
-            .child(ui("Pinned above the Terminal's prompt").text_color(rgb(pal::FG2)))
+            .child(ui("Pinned above the Terminal's prompt").text_color(rgb(pal::FG2.get())))
     }));
-    body = body.child(view().flex_row().items_center().mt(px(8.0)).child(small_btn(ic::COMMANDS, "Commands dock", "cmd-dock", pal::MUTED, move || show_dock(w))).child(ui("Open the Commands dock").ml(px(6.0)).text_size(px(12.0)).text_color(rgb(pal::ACCENT)).cursor_pointer().on_press(move || show_dock(w))));
+    body = body.child(view().flex_row().items_center().mt(px(8.0)).child(small_btn(ic::COMMANDS, "Commands dock", "cmd-dock", pal::MUTED.get(), move || show_dock(w))).child(ui("Open the Commands dock").ml(px(6.0)).text_size(px(12.0)).text_color(rgb(pal::ACCENT.get())).cursor_pointer().on_press(move || show_dock(w))));
     view().flex_1().min_h(px(0.0)).child(scroll().flex_1().min_h(px(0.0)).child(body))
 }
 
@@ -283,12 +280,12 @@ fn btn(label: impl Into<String>, id: &str, primary: bool, press: impl Fn() + 'st
         .justify_center()
         .gap(px(6.0))
         .border_1()
-        .border_color(rgb(if primary { pal::ACCENT } else { pal::LINE }))
-        .bg(rgb(if primary { pal::ACCENT } else { pal::BG }))
+        .border_color(rgb(if primary { pal::ACCENT.get() } else { pal::LINE.get() }))
+        .bg(rgb(if primary { pal::ACCENT.get() } else { pal::BG.get() }))
         .cursor_pointer()
         .test_id(id)
         .on_press(press)
-        .child(ui(label.into()).text_size(px(12.0)).font_weight(FontWeight(500)).text_color(rgb(if primary { pal::BG } else { pal::FG2 })))
+        .child(ui(label.into()).text_size(px(12.0)).font_weight(FontWeight(500)).text_color(rgb(if primary { pal::BG.get() } else { pal::FG2.get() })))
 }
 
 /// What the command printed when it last ran from here: its first line
@@ -333,7 +330,7 @@ fn result_body(w: Ws, page: String) -> View {
                 .gap(px(8.0))
                 .rounded(px(8.0))
                 .border_1()
-                .border_color(rgb(pal::LINE))
+                .border_color(rgb(pal::LINE.get()))
                 .test_id("cmd-res-connecting")
                 .child(ui(format!("Connecting to {dev}…")).font_weight(FontWeight(600)))
                 .child(crate::devices::tab::sign_in(w, dev.clone()))
@@ -346,9 +343,9 @@ fn result_body(w: Ws, page: String) -> View {
         .flex_1()
         .min_h(px(0.0))
         .mt(px(8.0))
-        .bg(rgb(pal::CONSOLE))
+        .bg(rgb(pal::CONSOLE.get()))
         .border_t(px(1.0))
-        .border_color(rgb(pal::LINE_SOFT))
+        .border_color(rgb(pal::LINE_SOFT.get()))
         .selectable(true)
         .on_text_selection_change(move |e: &TextSelectionEvent| selected.set(e.text.to_string()))
         .on_context_menu({
@@ -363,16 +360,16 @@ fn result_body(w: Ws, page: String) -> View {
             let Some(run) = run else { return v };
             for (k, t) in run.lines {
                 let (pre, color, weight) = match k {
-                    Kind::You => ("$ ", pal::FG, 600),
-                    Kind::Err => ("  ", pal::ERROR, 400),
-                    Kind::Note => ("  ", pal::MUTED, 400),
-                    _ => ("  ", pal::FG, 400),
+                    Kind::You => ("$ ", pal::FG.get(), 600),
+                    Kind::Err => ("  ", pal::ERROR.get(), 400),
+                    Kind::Note => ("  ", pal::MUTED.get(), 400),
+                    _ => ("  ", pal::FG.get(), 400),
                 };
                 v = v.child(
                     view()
                         .flex_row()
                         .mt(px(if k == Kind::You { 6.0 } else { 0.0 }))
-                        .child(mono(pre).text_color(rgb(if k == Kind::You { pal::ACCENT } else { pal::GHOST })).font_weight(FontWeight(600)))
+                        .child(mono(pre).text_color(rgb(if k == Kind::You { pal::ACCENT.get() } else { pal::GHOST.get() })).font_weight(FontWeight(600)))
                         .child(crate::terminal::ansi_text(&t, color).whitespace_normal().flex_1().min_w(px(0.0)).font_weight(FontWeight(weight))),
                 );
             }
@@ -383,11 +380,11 @@ fn result_body(w: Ws, page: String) -> View {
 
 /// The first line of the result view.
 fn result_head(w: Ws, page: &str, d: &Draft, run: Option<&Run>) -> View {
-    let mut v = view().flex_none().flex_row().items_center().gap(px(10.0)).px(px(16.0)).pt(px(12.0)).child(mono(format!("/{}", d.name)).text_size(px(13.0)).font_weight(FontWeight(600)).text_color(rgb(pal::ACCENT_TEXT)));
+    let mut v = view().flex_none().flex_row().items_center().gap(px(10.0)).px(px(16.0)).pt(px(12.0)).child(mono(format!("/{}", d.name)).text_size(px(13.0)).font_weight(FontWeight(600)).text_color(rgb(pal::ACCENT_TEXT.get())));
     let Some(run) = run else {
         let p = page.to_string();
         return v
-            .child(ui("Not run yet").text_color(rgb(pal::FAINT)).test_id("cmd-res-status"))
+            .child(ui("Not run yet").text_color(rgb(pal::FAINT.get())).test_id("cmd-res-status"))
             .child(spacer())
             .child(btn("Run", "cmd-res-run", true, move || run::run_here(w, &p, false)));
     };
@@ -396,7 +393,7 @@ fn result_head(w: Ws, page: &str, d: &Draft, run: Option<&Run>) -> View {
         let p = page.to_string();
         v = v.child(
             ui(format!("on {dev}"))
-                .text_color(rgb(pal::ACCENT))
+                .text_color(rgb(pal::ACCENT.get()))
                 .cursor_pointer()
                 .tooltip(tip("Run it on another Device".to_string()))
                 .test_id("cmd-res-dev")
@@ -404,9 +401,9 @@ fn result_head(w: Ws, page: &str, d: &Draft, run: Option<&Run>) -> View {
         );
     }
     let color = match run.status {
-        Status::Done => GREEN,
-        Status::Failed(_) => pal::ERROR,
-        _ => pal::MUTED,
+        Status::Done => pal::OK_TEXT.get(),
+        Status::Failed(_) => pal::ERROR.get(),
+        _ => pal::MUTED.get(),
     };
     v = v.child(ui(run.status_text()).text_color(rgb(color)).test_id("cmd-res-status")).child(spacer());
     let p = page.to_string();
@@ -432,10 +429,10 @@ fn run_on(w: Ws, page: &str, runs: bool) -> View {
         .p(px(4.0))
         .rounded(px(8.0))
         .border_1()
-        .border_color(rgb(pal::LINE))
-        .bg(rgb(pal::BG))
+        .border_color(rgb(pal::LINE.get()))
+        .bg(rgb(pal::BG.get()))
         .test_id("cmd-pick")
-        .child(ui(if runs { format!("Run /{} on", c.name) } else { "Run on".to_string() }).px(px(8.0)).py(px(4.0)).text_size(px(11.5)).text_color(rgb(pal::MUTED)));
+        .child(ui(if runs { format!("Run /{} on", c.name) } else { "Run on".to_string() }).px(px(8.0)).py(px(4.0)).text_size(px(11.5)).text_color(rgb(pal::MUTED.get())));
     for d in devs {
         let on = w.dev.rt_of(&d.name).conn == Conn::On;
         let (p, n) = (page.to_string(), d.name.clone());
@@ -448,16 +445,16 @@ fn run_on(w: Ws, page: &str, runs: bool) -> View {
                 .py(px(6.0))
                 .rounded(px(5.0))
                 .cursor_pointer()
-                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                 .test_id(&format!("cmd-pick-{}", d.name))
                 .on_press(move || run::picked(w, &p, &n, false))
-                .child(view().w(px(7.0)).h(px(7.0)).rounded(px(4.0)).bg(rgb(if on { GREEN } else { pal::GHOST })))
+                .child(view().w(px(7.0)).h(px(7.0)).rounded(px(4.0)).bg(rgb(if on { pal::OK_TEXT.get() } else { pal::GHOST.get() })))
                 .child(ui(d.name.clone()).flex_1().font_weight(FontWeight(500)))
-                .child(ui(if on { "connected".to_string() } else { d.short() }).text_size(px(11.0)).text_color(rgb(pal::FAINT))),
+                .child(ui(if on { "connected".to_string() } else { d.short() }).text_size(px(11.0)).text_color(rgb(pal::FAINT.get()))),
         );
     }
     let p = page.to_string();
-    m.child(view().h(px(1.0)).mx(px(2.0)).my(px(4.0)).bg(rgb(pal::LINE_SOFT))).child(
+    m.child(view().h(px(1.0)).mx(px(2.0)).my(px(4.0)).bg(rgb(pal::LINE_SOFT.get()))).child(
         view()
             .flex_row()
             .items_center()
@@ -465,11 +462,11 @@ fn run_on(w: Ws, page: &str, runs: bool) -> View {
             .py(px(5.0))
             .rounded(px(5.0))
             .cursor_pointer()
-            .hover(|s| s.bg(rgb(pal::HOVER)))
+            .hover(|s| s.bg(rgb(pal::HOVER.get())))
             .test_id("cmd-pick-cancel")
             .on_press(move || run::cancel(w, &p))
-            .child(ui("Cancel").flex_1().text_color(rgb(pal::FG2)))
-            .child(ui("Esc").text_size(px(11.0)).text_color(rgb(pal::FAINT))),
+            .child(ui("Cancel").flex_1().text_color(rgb(pal::FG2.get())))
+            .child(ui("Esc").text_size(px(11.0)).text_color(rgb(pal::FAINT.get()))),
     )
 }
 
@@ -478,7 +475,7 @@ fn ask_values(w: Ws, page: &str) -> View {
     let Some(d) = untracked(|| draft(w, page)) else { return view() };
     let Some(c) = current(w, &d) else { return view() };
     let typed = signal(d.asking.clone().unwrap_or_default());
-    let names = terminal::arg_names(&c.args).join(" ");
+    let names = engine::arg_names(&c.args).join(" ");
     let (p1, p2, p3) = (page.to_string(), page.to_string(), page.to_string());
     let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
     on_key_with("escape", always, move |_| run::cancel(w, &p3));
@@ -492,7 +489,7 @@ fn ask_values(w: Ws, page: &str) -> View {
         .items_center()
         .gap(px(8.0))
         .test_id("cmd-res-ask")
-        .child(mono(format!("/{} {}", c.name, c.args)).text_color(rgb(PURPLE)))
+        .child(mono(format!("/{} {}", c.name, c.args)).text_color(rgb(pal::PLACEHOLDER.get())))
         .child(
             input()
                 .w(px(220.0))
@@ -509,7 +506,7 @@ fn ask_values(w: Ws, page: &str) -> View {
                 .test_id("cmd-res-args"),
         )
         .child(btn("Run", "cmd-res-args-run", true, move || run::submit_args(w, &p2, &typed.get_untracked())))
-        .child(ui("Esc cancels").text_size(px(11.0)).text_color(rgb(pal::FAINT)))
+        .child(ui("Esc cancels").text_size(px(11.0)).text_color(rgb(pal::FAINT.get())))
 }
 
 /// A right click in the result: Copy (while text is selected), Copy all.
@@ -537,8 +534,8 @@ fn vars_view(name: &str, script: &str) -> View {
                 .flex_row()
                 .items_center()
                 .gap(px(10.0))
-                .child(mono(format!("{{{x}}}")).min_w(px(96.0)).text_size(px(12.5)).text_color(rgb(PURPLE)))
-                .child(ui(format!("typed when it runs, e.g. /{} {}", name.trim_start_matches('/'), vars.iter().map(|v| if v == x { "api" } else { "…" }).collect::<Vec<_>>().join(" "))).text_color(rgb(pal::MUTED))),
+                .child(mono(format!("{{{x}}}")).min_w(px(96.0)).text_size(px(12.5)).text_color(rgb(pal::PLACEHOLDER.get())))
+                .child(ui(format!("typed when it runs, e.g. /{} {}", name.trim_start_matches('/'), vars.iter().map(|v| if v == x { "api" } else { "…" }).collect::<Vec<_>>().join(" "))).text_color(rgb(pal::MUTED.get()))),
         );
     }
     list
@@ -571,8 +568,8 @@ fn header(w: Ws, page: &str, d: &Draft, c: &TermCmd) -> View {
         .px(px(10.0))
         .rounded(px(13.0))
         .border_1()
-        .border_color(rgb(if green { pal::OK_EDGE } else { pal::LINE }))
-        .bg(rgb(if d.set_open { pal::ACCENT_SOFT } else { pal::BG }))
+        .border_color(rgb(if green { pal::OK_EDGE.get() } else { pal::LINE.get() }))
+        .bg(rgb(if d.set_open { pal::ACCENT_SOFT.get() } else { pal::BG.get() }))
         .flex_row()
         .items_center()
         .gap(px(6.0))
@@ -588,8 +585,8 @@ fn header(w: Ws, page: &str, d: &Draft, c: &TermCmd) -> View {
                 });
             }
         })
-        .child(ui(set_label).text_size(px(12.0)).text_color(rgb(if green { GREEN } else { pal::FG2 })))
-        .child(icon(ic::CHEV_DOWN, 9.0).text_color(rgb(pal::MUTED)));
+        .child(ui(set_label).text_size(px(12.0)).text_color(rgb(if green { pal::OK_TEXT.get() } else { pal::FG2.get() })))
+        .child(icon(ic::CHEV_DOWN, 9.0).text_color(rgb(pal::MUTED.get())));
     let mut set_box = view().relative().child(set_btn);
     if d.set_open && !ro {
         set_box = set_box.child(set_options(w, c, set.as_ref()));
@@ -609,12 +606,12 @@ fn header(w: Ws, page: &str, d: &Draft, c: &TermCmd) -> View {
         .px(px(10.0))
         .rounded(px(5.0))
         .border_1()
-        .border_color(rgb(pal::LINE))
+        .border_color(rgb(pal::LINE.get()))
         .flex_row()
         .items_center()
         .gap(px(6.0))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(pal::HOVER)))
+        .hover(|s| s.bg(rgb(pal::HOVER.get())))
         .tooltip(tip(if result { "Edit the command".to_string() } else { "What it printed when it last ran from here".to_string() }))
         .test_id("cmd-view")
         .on_press(move || {
@@ -624,8 +621,8 @@ fn header(w: Ws, page: &str, d: &Draft, c: &TermCmd) -> View {
                 }
             })
         })
-        .child(icon(if result { ic::PEN } else { ic::PLAY }, 10.0).text_color(rgb(pal::MUTED)))
-        .child(ui(if result { "Edit" } else { "Result" }).text_size(px(12.0)).text_color(rgb(pal::FG2)));
+        .child(icon(if result { ic::PEN } else { ic::PLAY }, 10.0).text_color(rgb(pal::MUTED.get())))
+        .child(ui(if result { "Edit" } else { "Result" }).text_size(px(12.0)).text_color(rgb(pal::FG2.get())));
     let run_btn = if result {
         view()
     } else {
@@ -636,7 +633,7 @@ fn header(w: Ws, page: &str, d: &Draft, c: &TermCmd) -> View {
             .flex_row()
             .items_center()
             .gap(px(6.0))
-            .bg(rgb(if can { pal::ACCENT } else { pal::ACCENT_OFF }))
+            .bg(rgb(if can { pal::ACCENT.get() } else { pal::ACCENT_OFF.get() }))
             .cursor_pointer()
             .tooltip(tip(try_tip))
             .test_id("cmd-try")
@@ -645,17 +642,17 @@ fn header(w: Ws, page: &str, d: &Draft, c: &TermCmd) -> View {
                     run::run_here(w, &pr, false)
                 }
             })
-            .child(icon(ic::PLAY, 10.0).text_color(rgb(pal::BG)))
-            .child(ui("Run").font_weight(FontWeight(500)).text_color(rgb(pal::BG)))
+            .child(icon(ic::PLAY, 10.0).text_color(rgb(pal::BG.get())))
+            .child(ui("Run").font_weight(FontWeight(500)).text_color(rgb(pal::BG.get())))
     };
     view()
         .flex_1()
         .flex_row()
         .items_center()
         .gap(px(10.0))
-        .child(ui("Set").text_color(rgb(pal::MUTED)))
+        .child(ui("Set").text_color(rgb(pal::MUTED.get())))
         .child(set_box)
-        .child(ui(saved).text_size(px(11.5)).text_color(rgb(pal::FAINT)).test_id("cmd-saved"))
+        .child(ui(saved).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())).test_id("cmd-saved"))
         .child(spacer())
         .child(run_btn)
         .child(switch)
@@ -665,16 +662,16 @@ fn header(w: Ws, page: &str, d: &Draft, c: &TermCmd) -> View {
                 .h(px(28.0))
                 .rounded(px(5.0))
                 .border_1()
-                .border_color(rgb(pal::LINE))
+                .border_color(rgb(pal::LINE.get()))
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                 .label("More")
                 .tooltip(tip("More".to_string()))
                 .test_id("cmd-more")
                 .on_press(move || more_menu(w, &mc))
-                .child(icon(ic::DOTS, 14.0).text_color(rgb(pal::MUTED))),
+                .child(icon(ic::DOTS, 14.0).text_color(rgb(pal::MUTED.get()))),
         )
 }
 
@@ -689,8 +686,8 @@ fn set_options(w: Ws, c: &TermCmd, now: Option<&CmdSet>) -> View {
         .p(px(4.0))
         .rounded(px(8.0))
         .border_1()
-        .border_color(rgb(pal::LINE))
-        .bg(rgb(pal::BG))
+        .border_color(rgb(pal::LINE.get()))
+        .bg(rgb(pal::BG.get()))
         .test_id("cmd-set-menu");
     for s in sets(w).into_iter().filter(|s| s.here || now.is_some_and(|n| n.file == s.file)) {
         let on = now.is_some_and(|n| n.file == s.file);
@@ -709,7 +706,7 @@ fn set_options(w: Ws, c: &TermCmd, now: Option<&CmdSet>) -> View {
         m = m.child(option(if on { "✓" } else { "" }, s.label(), sub, &format!("cmd-set-{}", s.name), move || move_into(w, &x, &f)));
     }
     let n = c.name.clone();
-    m.child(view().h(px(1.0)).mx(px(2.0)).my(px(4.0)).bg(rgb(pal::LINE_SOFT))).child(option("", "+ New Set…".to_string(), format!("give it a name; /{n} goes in it"), "cmd-set-new", move || {
+    m.child(view().h(px(1.0)).mx(px(2.0)).my(px(4.0)).bg(rgb(pal::LINE_SOFT.get()))).child(option("", "+ New Set…".to_string(), format!("give it a name; /{n} goes in it"), "cmd-set-new", move || {
         show_dock(w);
         w.cmds.add_for.set(Some(n.clone()));
         w.cmds.add_open.set(true);
@@ -725,11 +722,11 @@ fn option(mark: &'static str, label: String, sub: String, id: &str, press: impl 
         .py(px(6.0))
         .rounded(px(5.0))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(pal::HOVER)))
+        .hover(|s| s.bg(rgb(pal::HOVER.get())))
         .test_id(id)
         .on_press(press)
-        .child(ui(mark).w(px(12.0)).font_weight(FontWeight(600)).text_color(rgb(pal::ACCENT)))
-        .child(view().flex_1().min_w(px(0.0)).child(ui(label).font_weight(FontWeight(500))).child(ui(sub).truncate().text_size(px(11.0)).text_color(rgb(pal::FAINT))))
+        .child(ui(mark).w(px(12.0)).font_weight(FontWeight(600)).text_color(rgb(pal::ACCENT.get())))
+        .child(view().flex_1().min_w(px(0.0)).child(ui(label).font_weight(FontWeight(500))).child(ui(sub).truncate().text_size(px(11.0)).text_color(rgb(pal::FAINT.get()))))
 }
 
 /// ⋯: Pinned above the prompt, Shortcut…, then Make a copy (a built-in) or Delete.
@@ -772,7 +769,7 @@ fn note(w: Ws, d: &Draft, c: &TermCmd) -> View {
         None
     };
     match note {
-        Some((text, warn)) => view().mb(px(14.0)).px(px(12.0)).py(px(8.0)).rounded(px(6.0)).bg(rgb(if warn { pal::WARN_SOFT } else { pal::ACCENT_WASH })).test_id("cmd-note").child(ui(text).whitespace_normal().text_color(rgb(if warn { 0x8A5300 } else { pal::FG2 }))),
+        Some((text, warn)) => view().mb(px(14.0)).px(px(12.0)).py(px(8.0)).rounded(px(6.0)).bg(rgb(if warn { pal::WARN_SOFT.get() } else { pal::ACCENT_WASH.get() })).test_id("cmd-note").child(ui(text).whitespace_normal().text_color(rgb(if warn { pal::WARN_INK.get() } else { pal::FG2.get() }))),
         None => view(),
     }
 }

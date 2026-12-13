@@ -56,6 +56,27 @@ pub struct Removed {
     pub markers: Vec<crate::marks::RowMarks>,
 }
 
+/// A short note in the status bar, with at most one button. `seq` tells one
+/// note from the next (each said note gets a new one).
+#[derive(Clone, PartialEq, Debug)]
+pub struct Toast {
+    pub text: String,
+    pub button: Option<ToastButton>,
+    pub seq: u64,
+}
+
+/// The toast's button: Undo (⌘Z), or another action.
+#[derive(Clone, PartialEq, Debug)]
+pub enum ToastButton {
+    Undo,
+    Act(ToastAction),
+}
+
+thread_local! {
+    /// The `seq` of the newest toast said.
+    static TOAST_SEQ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// What the toast's button does when it is not Undo.
 #[derive(Clone, PartialEq, Debug)]
 pub enum ToastAction {
@@ -446,14 +467,8 @@ pub struct Ws {
     pub stats: Signal<Option<Stats>>,
     pub shown_name: Signal<String>,
     pub status: Signal<String>,
-    /// The Open picker (⌘O): open, what is typed, the files ticked, where they go
-    /// (None: a new Static Log Space), and the Recent list.
-    pub pk_open: Signal<bool>,
-    pub pk_q: Signal<String>,
-    pub pk_ticked: Signal<Vec<PathBuf>>,
-    pub pk_into: Signal<Option<u64>>,
-    pub pk_into_menu: Signal<bool>,
-    pub pk_field: ElementRef,
+    /// The Open picker (⌘O), and its Recent list.
+    pub pk: crate::picker_ui::Picker,
     pub recent: Signal<Vec<Recent>>,
     pub open_menu: Signal<bool>,
     pub selected: Signal<Option<usize>>,
@@ -467,12 +482,8 @@ pub struct Ws {
     pub gt_field: ElementRef,
     /// What ⌘Z takes back, newest last.
     pub undo_stack: Signal<Vec<Undo>>,
-    /// A short note in the status bar, whether it shows Undo (or another
-    /// button), and which one is current.
-    pub toast: Signal<String>,
-    pub toast_undo: Signal<bool>,
-    pub toast_action: Signal<Option<ToastAction>>,
-    pub toast_seq: Signal<u64>,
+    /// The short note in the status bar, if one shows.
+    pub toast: Signal<Option<Toast>>,
     pub regex: Signal<bool>,
     pub cols: Signal<Cols>,
     /// How wide each column is, for the Column Headers and the rows of both
@@ -493,10 +504,6 @@ pub struct Ws {
     pub page: Signal<Option<Page>>,
     /// The Log Spaces sidebar: which spaces are collapsed.
     pub sb: crate::left_dock::Sidebar,
-    /// The picker's Name fields (a new Log Space's, each file's).
-    pub pk_names: crate::picker_ui::PkNames,
-    /// The picker's choices: Open or Follow, from when, Options shown, ….
-    pub pk_opt: crate::picker_ui::PkOpts,
     /// Search: its Matches (for the view, the ruler and the Focus Pane) and its error.
     pub search: crate::search::Search,
     /// Filter and Highlight Rules (the right dock's panels).
@@ -507,6 +514,8 @@ pub struct Ws {
     pub palette: crate::palette_ui::Palette,
     /// Settings and the Log Format editors.
     pub set: crate::settings::SettingsState,
+    /// The Theme in use and its picker.
+    pub theme: crate::theme_ui::ThemeState,
     pub fmt: crate::log_format_ui::FormatState,
     /// The Devices dock and the Device tabs.
     pub dev: crate::devices::Devs,
@@ -538,12 +547,7 @@ impl Ws {
             stats: signal(None),
             shown_name: signal(String::new()),
             status: signal(String::from("No Log Space")),
-            pk_open: signal(false),
-            pk_q: signal(String::new()),
-            pk_ticked: signal(Vec::new()),
-            pk_into: signal(None),
-            pk_into_menu: signal(false),
-            pk_field: element_ref(),
+            pk: crate::picker_ui::Picker::new(),
             recent: signal(picker::load_recent()),
             open_menu: signal(false),
             selected: signal(None),
@@ -554,10 +558,7 @@ impl Ws {
             gt_q: signal(String::new()),
             gt_field: element_ref(),
             undo_stack: signal(Vec::new()),
-            toast: signal(String::new()),
-            toast_undo: signal(false),
-            toast_action: signal(None),
-            toast_seq: signal(0),
+            toast: signal(None),
             regex: signal(false),
             cols: signal(Cols::starting(true)),
             det_cols: signal(Vec::new()),
@@ -570,13 +571,12 @@ impl Ws {
             pages: signal(Vec::new()),
             page: signal(None),
             sb: crate::left_dock::Sidebar::new(),
-            pk_names: crate::picker_ui::PkNames::new(),
-            pk_opt: crate::picker_ui::PkOpts::new(),
             search: crate::search::Search::new(),
             fh: crate::filter_hl::FilterHl::new(),
             marks: crate::marks::Marks::new(),
             palette: crate::palette_ui::Palette::new(),
             set: crate::settings::SettingsState::new(),
+            theme: crate::theme_ui::ThemeState::new(),
             fmt: crate::log_format_ui::FormatState::new(),
             dev: crate::devices::Devs::new(),
             fp: crate::focus_pane::Fp::new(),
@@ -610,19 +610,23 @@ impl Ws {
     }
 
     pub fn say(self, text: String) {
-        self.toast_for(text, false, None);
+        self.toast_for(text, None);
     }
 
     /// Says `text` with a button that does `action`.
     pub fn say_with(self, text: String, action: ToastAction) {
-        self.toast_for(text, false, Some(action));
+        self.toast_for(text, Some(ToastButton::Act(action)));
     }
 
     /// The toast's button (not Undo): does what it says, and the toast goes.
     pub fn toast_act(self) {
-        let Some(action) = self.toast_action.get_untracked() else { return };
-        self.toast.set(String::new());
-        self.toast_action.set(None);
+        let Some(action) = self.toast.with_untracked(|t| match t.as_ref().and_then(|t| t.button.as_ref()) {
+            Some(ToastButton::Act(a)) => Some(a.clone()),
+            _ => None,
+        }) else {
+            return;
+        };
+        self.toast.set(None);
         match action {
             ToastAction::NewSpace { paths, name, names } => self.open_space_as(paths, None, name, names),
         }
@@ -633,23 +637,22 @@ impl Ws {
         let mut v = self.undo_stack.get();
         v.push(undo);
         self.undo_stack.set(v);
-        self.toast_for(text, true, None);
+        self.toast_for(text, Some(ToastButton::Undo));
     }
 
-    fn toast_for(self, text: String, undo: bool, action: Option<ToastAction>) {
-        let Ws { toast, toast_undo, toast_action, toast_seq, .. } = self;
-        let seq = toast_seq.get() + 1;
-        toast_seq.set(seq);
-        toast.set(text);
-        toast_undo.set(undo);
-        toast_action.set(action);
+    /// Shows `text` (with `button`) for six seconds, unless another note comes first.
+    fn toast_for(self, text: String, button: Option<ToastButton>) {
+        let toast = self.toast;
+        let seq = TOAST_SEQ.with(|s| {
+            s.set(s.get() + 1);
+            s.get()
+        });
+        toast.set(Some(Toast { text, button, seq }));
         // Under the window's owner: a note said from a menu item outlives the menu.
         self.root.run(|| {
             set_timeout(std::time::Duration::from_secs(6), move || {
-                if toast_seq.get() == seq {
-                    toast.set(String::new());
-                    toast_undo.set(false);
-                    toast_action.set(None);
+                if toast.with(|t| t.as_ref().map(|t| t.seq)) == Some(seq) {
+                    toast.set(None);
                 }
             })
         });
@@ -704,7 +707,7 @@ impl Ws {
             },
         };
         self.cols.set(c);
-        let at = self.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part)));
+        let at = self.view_key();
         self.did(format!("Hid {name}"), Undo::Cols { at, cols: before, det });
     }
 
@@ -719,13 +722,13 @@ impl Ws {
         let mut c = before.clone();
         c.show_all(untracked(|| self.merged()));
         self.cols.set(c);
-        let at = self.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part)));
-        self.did(format!("Showed {n} column{}", if n == 1 { "" } else { "s" }), Undo::Cols { at, cols: before, det });
+        let at = self.view_key();
+        self.did(format!("Showed {}", crate::kit::plural(n, "column")), Undo::Cols { at, cols: before, det });
     }
 
     /// ⌘Z, or the toast's Undo: takes back the newest change.
     pub fn undo(self) {
-        let Ws { selected, undo_stack, toast, toast_undo, .. } = self;
+        let Ws { selected, undo_stack, toast, .. } = self;
         let mut v = undo_stack.get();
         let Some(last) = v.pop() else { return };
         undo_stack.set(v);
@@ -738,13 +741,13 @@ impl Ws {
             Undo::RemoveSpace(r) => self.put_back(*r),
             // Only in the view it was hidden in (another tab shows: nothing).
             Undo::Cols { at, cols, det } => {
-                if self.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part))) == at {
+                if self.view_key() == at {
                     self.cols.set(cols);
                     self.det_cols.set(det);
                 }
             }
             Undo::Filter { at, filter, from, to } => {
-                if self.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part))) == at {
+                if self.view_key() == at {
                     self.fh.filter.set(filter);
                     self.time_from.set(from);
                     self.time_to.set(to);
@@ -756,8 +759,7 @@ impl Ws {
                 self.fh.put_rules(rules);
             }
         }
-        toast.set(String::new());
-        toast_undo.set(false);
+        toast.set(None);
     }
 
     /// Shows `sp` (None: nothing) in the log tab. The view of what showed is
@@ -766,7 +768,7 @@ impl Ws {
     /// Space now shows it.
     pub fn activate(self, sp: Option<SharedSpace>) {
         let Ws { file, stats, shown_name, selected, list, .. } = self;
-        let leaving = file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part)));
+        let leaving = self.view_key();
         let arriving = sp.as_ref().map(|s| (s.id, s.part));
         if leaving != arriving {
             if let Some((id, part)) = leaving {
@@ -843,9 +845,20 @@ impl Ws {
         self.spaces.set(v);
     }
 
+    /// The key of the view the log tab shows: its Log Space's id and the
+    /// file of a File View (None: nothing shows). Not tracked.
+    pub fn view_key(self) -> Option<(u64, Option<usize>)> {
+        self.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part)))
+    }
+
+    /// `view_key`, tracked: an effect or a view using it runs again when it changes.
+    pub fn view_key_tracked(self) -> Option<(u64, Option<usize>)> {
+        self.file.with(|f| f.as_ref().map(|f| (f.id, f.part)))
+    }
+
     /// The tab the log tab shows (whether or not a page covers it).
     pub fn shown_tab(self) -> Option<usize> {
-        let (id, part) = self.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part)))?;
+        let (id, part) = self.view_key()?;
         self.tabs.with_untracked(|v| v.iter().position(|t| t.space == id && t.part == part))
     }
 
@@ -996,7 +1009,7 @@ impl Ws {
         let say_opened = id.is_none() || guard.as_ref().is_some_and(|g| g.opened);
         let all = recent_paths;
         let count = all.len();
-        status.set(format!("Opening {count} file{}…", if count == 1 { "" } else { "s" }));
+        status.set(format!("Opening {}…", crate::kit::plural(count, "file")));
         root.run(|| spawn(async move {
             let label = space_label.clone();
             // An Archive opens as the files inside it.
@@ -1248,51 +1261,46 @@ impl Ws {
     }
 
     pub fn open_picker(self) {
-        let Ws { pk_open, pk_q, pk_ticked, pk_into, pk_into_menu, pk_field, open_menu, .. } = self;
-        pk_q.set(String::new());
-        pk_ticked.set(Vec::new());
-        pk_into.set(None);
-        pk_into_menu.set(false);
-        open_menu.set(false);
-        self.pk_names.reset();
-        self.pk_opt.reset();
+        let pk = self.pk;
+        pk.q.set(String::new());
+        pk.ticked.set(Vec::new());
+        pk.into.set(None);
+        self.open_menu.set(false);
+        pk.names.reset();
+        pk.opt.reset();
         self.live.pk.reset();
-        pk_open.set(true);
-        set_timeout(std::time::Duration::from_millis(30), move || pk_field.focus());
+        pk.open.set(true);
+        set_timeout(std::time::Duration::from_millis(30), move || pk.field.focus());
     }
 
     /// Add files… (the menu of a Static Log Space's row): Open Files with the
     /// Log Space `id` already picked as where the files go (it can still be changed).
     pub fn open_picker_into(self, id: u64) {
         self.open_picker();
-        self.pk_into.set(Some(id));
+        self.pk.into.set(Some(id));
     }
 
     pub fn close_picker(self) {
-        let Ws { pk_open, pk_into_menu, .. } = self;
-        pk_open.set(false);
-        pk_into_menu.set(false);
-        self.pk_opt.pop.set(None);
+        self.pk.open.set(false);
+        self.pk.opt.pop.set(None);
     }
 
     /// A path on this Mac lists its folder; anything else (a server) waits for the Devices dock.
     pub fn pk_local(self) -> bool {
-        picker::is_local(self.pk_q.get().trim())
+        picker::is_local(self.pk.q.get().trim())
     }
 
     pub fn pk_listing(self) -> Result<(PathBuf, String, Vec<Entry>), String> {
-        let Ws { pk_q, .. } = self;
-        let (dir, pat) = picker::split_query(pk_q.get().trim());
+        let (dir, pat) = picker::split_query(self.pk.q.get().trim());
         picker::list(&dir, &pat).map(|v| (dir, pat, v)).map_err(|e| e.to_string())
     }
 
     pub fn pk_targets(self) -> Vec<PathBuf> {
-        let Ws { pk_q, pk_ticked, .. } = self;
-        let ticked = pk_ticked.get();
+        let ticked = self.pk.ticked.get();
         if !ticked.is_empty() {
             return ticked;
         }
-        let q = pk_q.get();
+        let q = self.pk.q.get();
         let q = q.trim();
         if !picker::is_local(q) {
             return Vec::new();
@@ -1310,7 +1318,7 @@ impl Ws {
 
     pub fn pk_go(self) {
         // A Device typed: Follow (or Copy whole).
-        if !self.pk_q.get().trim().is_empty() && !self.pk_local() {
+        if !self.pk.q.get().trim().is_empty() && !self.pk_local() {
             crate::live::picker::go(self);
             return;
         }

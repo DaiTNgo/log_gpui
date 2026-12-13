@@ -13,6 +13,7 @@ use super::source::{
     BreakKind, LineSource, RestartKind, SourceCommand, SourceEvent, SourceHandle, SourceStatus, StreamMask,
 };
 use super::splitter::LineSplitter;
+use super::supervisor::{Served, Supervised, supervise, wait_for_command};
 use crate::model::Stream;
 use crate::remote::{ConnectError, ExecEvent, ExecStream, PresetFields, RemoteHub, RemoteSession, ServerStore};
 use crate::workspace::log_space::RemoteTarget;
@@ -21,8 +22,6 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Reconnecting stops after this long and waits for the user.
-pub const GIVE_UP_AFTER: Duration = Duration::from_secs(300);
 /// First and longest wait before a Run is started again after the command
 /// exited, with Restart on exit on.
 pub const RESTART_BACKOFF_FIRST: Duration = Duration::from_secs(1);
@@ -65,17 +64,6 @@ impl LineSource for RemoteCommandSource {
         hub.spawn(async move { self.run(event_tx, command_rx).await });
         SourceHandle { events, commands }
     }
-}
-
-/// Why serving a session ended.
-enum Served {
-    Closed,
-    /// The connection dropped.
-    Lost,
-    /// The command was edited and runs on another Server.
-    Replaced,
-    /// Cannot go on; the user must act.
-    Stopped(SourceStatus),
 }
 
 /// How the next Run starts.
@@ -149,13 +137,11 @@ struct State {
     name: String,
     /// An edit waiting to be applied (when no Run is in the way).
     replacement: Option<Replacement>,
-    /// The next Run is the first of an edited command.
-    fresh: bool,
+    /// How the first Run on the next connection starts.
+    next: Plan,
     window: usize,
     paused: bool,
     restart_on_exit: bool,
-    /// Restart was asked while no Run could be restarted.
-    restart_pending: bool,
     /// Lines output while Paused, at most `window`.
     queue: VecDeque<(Stream, String)>,
     /// Lines dropped from `queue` for the Live Window, not yet announced.
@@ -166,10 +152,6 @@ struct State {
     resume_disabled: bool,
     /// A Run has been started before.
     started: bool,
-    /// The connection was lost since the last Run started.
-    was_disconnected: bool,
-    /// The first Run goes below the output of an earlier one.
-    reopened: bool,
 }
 
 impl State {
@@ -216,13 +198,26 @@ impl State {
         self.preset = new.preset;
         self.name = new.name;
         self.resume_disabled = false;
-        self.restart_pending = false;
-        self.fresh = true;
-        self.was_disconnected = false;
+        self.next = Plan::Replaced;
         self.resume = self.preset.clone().map(ResumePoint::new);
         self.queue.clear();
         self.dropped = 0;
         self.splitters = [LineSplitter::new(), LineSplitter::new()];
+    }
+
+    /// Restart was asked while no Run could be restarted: the next one is a
+    /// Restart, unless it is the first of an edited command anyway.
+    fn restart_asked(&mut self) {
+        if self.next != Plan::Replaced {
+            self.next = Plan::Manual;
+        }
+    }
+
+    /// How the first Run on this connection starts; later ones on another
+    /// connection come after a disconnect.
+    fn take_plan(&mut self) -> Plan {
+        let after = if self.started { Plan::AfterDisconnect } else { Plan::First };
+        std::mem::replace(&mut self.next, after)
     }
 
     fn trim_queue(&mut self) {
@@ -265,19 +260,94 @@ fn send_lines(events: &Sender<SourceEvent>, batch: Vec<(Stream, String)>) {
     let _ = events.try_send(SourceEvent::Append { lines, bytes: Vec::new(), streams: Some(streams) });
 }
 
+/// A Remote Command kept connected by the supervisor.
+struct CommandLive<'a> {
+    src: &'a RemoteCommandSource,
+    st: State,
+    events: &'a Sender<SourceEvent>,
+    commands: &'a Receiver<SourceCommand>,
+}
+
+impl Supervised for CommandLive<'_> {
+    fn server_id(&self) -> &str {
+        &self.st.server_id
+    }
+
+    fn shown(&self) -> bool {
+        self.st.started
+    }
+
+    async fn serve(&mut self, session: &Arc<RemoteSession>, _was_down: bool) -> Served {
+        self.src.serve(session, &mut self.st, self.events, self.commands).await
+    }
+
+    fn retrying(&mut self, error: &ConnectError) {
+        let _ = self.events.try_send(SourceEvent::Problem(error.message()));
+    }
+
+    async fn wait_for_reconnect(&mut self) -> bool {
+        loop {
+            match wait(None, self.commands, &mut self.st, self.events).await {
+                Wake::Reconnect => return true,
+                Wake::Closed => return false,
+                Wake::Restart => self.st.restart_asked(),
+                // Nothing runs: the edited command is connected to at once.
+                Wake::Replace => {
+                    self.st.apply_replacement(self.events);
+                    return true;
+                }
+                Wake::Changed | Wake::Timeout => {}
+            }
+        }
+    }
+
+    async fn sleep(&mut self, duration: Duration) -> bool {
+        let deadline = tokio::time::Instant::now() + duration;
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            match wait(Some(left), self.commands, &mut self.st, self.events).await {
+                Wake::Timeout | Wake::Reconnect => return true,
+                Wake::Closed => return false,
+                Wake::Restart => self.st.restart_asked(),
+                Wake::Replace => {
+                    self.st.apply_replacement(self.events);
+                    return true;
+                }
+                Wake::Changed => {}
+            }
+        }
+    }
+}
+
+/// Wait for `duration` (for ever when `None`), handling what the app says
+/// that does not end the wait.
+async fn wait(
+    duration: Option<Duration>,
+    commands: &Receiver<SourceCommand>,
+    st: &mut State,
+    events: &Sender<SourceEvent>,
+) -> Wake {
+    let deadline = duration.map(|d| tokio::time::Instant::now() + d);
+    wait_for_command(deadline, commands, |command| match st.handle(command, events) {
+        Wake::Timeout => None,
+        other => Some(other),
+    })
+    .await
+    .unwrap_or(Wake::Timeout)
+}
+
 impl RemoteCommandSource {
     async fn run(self, events: Sender<SourceEvent>, commands: Receiver<SourceCommand>) {
-        let mut st = State {
+        let st = State {
             server_id: self.server_id.clone(),
             command: self.command.clone(),
             preset: self.preset.clone(),
             name: self.name.clone(),
             replacement: None,
-            fresh: false,
+            next: if self.previous.is_empty() { Plan::First } else { Plan::Reopened },
             window: self.window,
             paused: false,
             restart_on_exit: self.restart_on_exit,
-            restart_pending: false,
             queue: VecDeque::new(),
             dropped: 0,
             splitters: [LineSplitter::new(), LineSplitter::new()],
@@ -290,164 +360,9 @@ impl RemoteCommandSource {
             }),
             resume_disabled: false,
             started: false,
-            was_disconnected: false,
-            reopened: !self.previous.is_empty(),
         };
-        let mut backoff = Duration::from_secs(1);
-        let mut failing_since: Option<Instant> = None;
-        // Only a press of Connect lets a Server ask Sign-in Prompts.
-        let mut interactive = false;
-        let _ = events.try_send(SourceEvent::Status(SourceStatus::Connecting));
-        loop {
-            let store = self.servers.lock().unwrap().clone();
-            match self.hub.session_with(&store, &st.server_id, interactive).await {
-                Ok(session) => {
-                    interactive = false;
-                    backoff = Duration::from_secs(1);
-                    failing_since = None;
-                    match self.serve(&session, &mut st, &events, &commands).await {
-                        Served::Closed => return,
-                        // Another Server now: connect to it at once.
-                        Served::Replaced => continue,
-                        Served::Lost => {
-                            if st.started {
-                                let _ = events.try_send(SourceEvent::Break { kind: BreakKind::Disconnected });
-                                st.was_disconnected = true;
-                            }
-                            let _ = events.try_send(SourceEvent::Status(SourceStatus::Reconnecting));
-                            failing_since = Some(Instant::now());
-                            self.hub.drop_session(&st.server_id).await;
-                        }
-                        Served::Stopped(status) => {
-                            let _ = events.try_send(SourceEvent::Status(status));
-                            if !self.wait_for_reconnect(&commands, &mut st, &events).await {
-                                return;
-                            }
-                        interactive = true;
-                            let _ = events.try_send(SourceEvent::Status(SourceStatus::Connecting));
-                        }
-                    }
-                }
-                Err(e) => {
-                    let status = match &e {
-                        ConnectError::NeedsSecret { .. } => Some(SourceStatus::NeedsSecret),
-                        ConnectError::AuthFailed { .. } => Some(SourceStatus::AuthFailed),
-                        ConnectError::SignInRequired { server_name, .. } => {
-                            Some(SourceStatus::SignInRequired(server_name.clone()))
-                        }
-                        ConnectError::Network(_) | ConnectError::Other(_) => None,
-                        other => Some(SourceStatus::Error(other.message())),
-                    };
-                    if let Some(status) = status {
-                        let _ = events.try_send(SourceEvent::Status(status));
-                        if !self.wait_for_reconnect(&commands, &mut st, &events).await {
-                            return;
-                        }
-                        interactive = true;
-                        let _ = events.try_send(SourceEvent::Status(SourceStatus::Connecting));
-                        continue;
-                    }
-                    let since = *failing_since.get_or_insert_with(Instant::now);
-                    let _ = events.try_send(SourceEvent::Problem(e.message()));
-                    if st.started {
-                        let _ = events.try_send(SourceEvent::Status(SourceStatus::Reconnecting));
-                    }
-                    if since.elapsed() > GIVE_UP_AFTER {
-                        let _ = events.try_send(SourceEvent::Status(SourceStatus::Disconnected));
-                        failing_since = None;
-                        backoff = Duration::from_secs(1);
-                        if !self.wait_for_reconnect(&commands, &mut st, &events).await {
-                            return;
-                        }
-                        interactive = true;
-                        let _ = events.try_send(SourceEvent::Status(SourceStatus::Connecting));
-                        continue;
-                    }
-                }
-            }
-            // Wait before the next try, still hearing the app.
-            if !self.sleep_while_down(backoff, &commands, &mut st, &events).await {
-                return;
-            }
-            backoff = (backoff * 2).min(Duration::from_secs(30));
-        }
-    }
-
-    /// Wait until the app says Reconnect. `false` when it closed the source.
-    async fn wait_for_reconnect(
-        &self,
-        commands: &Receiver<SourceCommand>,
-        st: &mut State,
-        events: &Sender<SourceEvent>,
-    ) -> bool {
-        loop {
-            match self.wait(None, commands, st, events).await {
-                Wake::Reconnect => return true,
-                Wake::Closed => return false,
-                Wake::Restart => st.restart_pending = true,
-                // Nothing runs: the edited command is connected to at once.
-                Wake::Replace => {
-                    st.apply_replacement(events);
-                    return true;
-                }
-                Wake::Changed | Wake::Timeout => {}
-            }
-        }
-    }
-
-    /// Sleep while there is no connection; a Reconnect ends it early. `false`
-    /// when the source was closed.
-    async fn sleep_while_down(
-        &self,
-        duration: Duration,
-        commands: &Receiver<SourceCommand>,
-        st: &mut State,
-        events: &Sender<SourceEvent>,
-    ) -> bool {
-        let deadline = tokio::time::Instant::now() + duration;
-        loop {
-            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-            match self.wait(Some(left), commands, st, events).await {
-                Wake::Timeout | Wake::Reconnect => return true,
-                Wake::Closed => return false,
-                Wake::Restart => st.restart_pending = true,
-                Wake::Replace => {
-                    st.apply_replacement(events);
-                    return true;
-                }
-                Wake::Changed => {}
-            }
-        }
-    }
-
-    /// Wait for `duration` (for ever when `None`), handling what the app says
-    /// that does not end the wait.
-    async fn wait(
-        &self,
-        duration: Option<Duration>,
-        commands: &Receiver<SourceCommand>,
-        st: &mut State,
-        events: &Sender<SourceEvent>,
-    ) -> Wake {
-        let deadline = duration.map(|d| tokio::time::Instant::now() + d);
-        loop {
-            let timer = async {
-                match deadline {
-                    Some(d) => tokio::time::sleep_until(d).await,
-                    None => std::future::pending().await,
-                }
-            };
-            tokio::select! {
-                _ = timer => return Wake::Timeout,
-                cmd = commands.recv() => match cmd {
-                    Ok(command) => match st.handle(command, events) {
-                        Wake::Timeout => {}
-                        other => return other,
-                    },
-                    Err(_) => return Wake::Closed,
-                },
-            }
-        }
+        let mut live = CommandLive { src: &self, st, events: &events, commands: &commands };
+        supervise(&self.hub, &self.servers, &events, &mut live).await;
     }
 
     /// Run the command on `session`, again and again as the plan says, until
@@ -459,21 +374,8 @@ impl RemoteCommandSource {
         events: &Sender<SourceEvent>,
         commands: &Receiver<SourceCommand>,
     ) -> Served {
-        let mut plan = if st.fresh {
-            st.fresh = false;
-            Plan::Replaced
-        } else if st.restart_pending {
-            Plan::Manual
-        } else if st.started {
-            Plan::AfterDisconnect
-        } else if st.reopened {
-            Plan::Reopened
-        } else {
-            Plan::First
-        };
-        st.reopened = false;
-        if st.restart_pending {
-            st.restart_pending = false;
+        let mut plan = st.take_plan();
+        if plan == Plan::Manual {
             self.reset_resume(st);
         }
         let on_server = st.server_id.clone();
@@ -494,7 +396,7 @@ impl RemoteCommandSource {
             let _ = events.try_send(SourceEvent::Run { command: start.command.clone() });
             let _ = events.try_send(SourceEvent::Status(SourceStatus::Live));
             st.started = true;
-            st.was_disconnected = false;
+            st.next = Plan::AfterDisconnect;
             let started = Instant::now();
             match self.pump(&mut stream, st, events, commands, start).await {
                 RunEnd::Closed => {
@@ -507,7 +409,7 @@ impl RemoteCommandSource {
                     if st.server_id != on_server {
                         return Served::Replaced;
                     }
-                    st.fresh = false;
+                    st.next = Plan::AfterDisconnect;
                     plan = Plan::Replaced;
                     quick_failures = 0;
                     backoff = RESTART_BACKOFF_FIRST;
@@ -546,14 +448,14 @@ impl RemoteCommandSource {
                     // the user.
                     loop {
                         let automatic = st.restart_on_exit && quick_failures < QUICK_FAILURES_BEFORE_STOP;
-                        match self.wait(automatic.then_some(backoff), commands, st, events).await {
+                        match wait(automatic.then_some(backoff), commands, st, events).await {
                             Wake::Closed => return Served::Closed,
                             Wake::Replace => {
                                 st.apply_replacement(events);
                                 if st.server_id != on_server {
                                     return Served::Replaced;
                                 }
-                                st.fresh = false;
+                                st.next = Plan::AfterDisconnect;
                                 plan = Plan::Replaced;
                                 quick_failures = 0;
                                 backoff = RESTART_BACKOFF_FIRST;

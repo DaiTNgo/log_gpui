@@ -117,7 +117,7 @@ pub fn limits(w: Ws) -> Limits {
 
 /// The Live Log Space shown (its id and what it shows), if the tab shows one.
 pub fn shown(w: Ws) -> Option<(u64, Option<usize>, Info)> {
-    let (id, part) = w.file.with(|f| f.as_ref().map(|f| (f.id, f.part)))?;
+    let (id, part) = w.view_key_tracked()?;
     w.live.info.with(|m| m.get(&id).cloned()).map(|i| (id, part, i))
 }
 
@@ -957,6 +957,6 @@ pub fn follow_other(w: Ws) {
 pub fn follow_other_in(w: Ws, id: u64) {
     let Some(device) = device_of(w, id) else { return };
     w.open_picker();
-    w.pk_q.set(format!("{device}:"));
+    w.pk.q.set(format!("{device}:"));
     w.live.pk.into.set(Some(id));
 }

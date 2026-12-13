@@ -1,11 +1,10 @@
 use crate::model::{LogEntry, LogLevel};
 use crate::parser::event::{json_to_log_value, LogEvent, LogValue, SpanList};
-use crate::parser::schema::{FieldType, LogSchema, QueryField};
 use chrono::{DateTime, NaiveDateTime};
 use rayon::prelude::*;
 use regex::Regex;
 use serde_json::Value;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, LazyLock};
 
@@ -60,135 +59,44 @@ pub fn is_access_line(trimmed: &str) -> bool {
     RE_ACCESS.is_match(trimmed)
 }
 
-/// How many events to sample when inferring a per-file `LogSchema`.
-const SCHEMA_SAMPLE_LIMIT: usize = 1000;
-/// An enumerable string field must have at most this many distinct values.
-const ENUM_CARDINALITY_CAP: usize = 20;
-
 #[derive(Debug, Clone)]
 pub struct ParseResult {
     pub entries: Vec<LogEntry>,
     pub max_chars: crate::column::FieldMaxChars,
 }
 
-#[derive(Debug, Clone)]
-pub struct SchemaParseResult {
-    pub schema: LogSchema,
-    pub events: Vec<LogEvent>,
-    pub max_chars: crate::column::FieldMaxChars,
-}
-
-pub fn parse_text_bytes(bytes: &[u8]) -> anyhow::Result<Vec<LogEntry>> {
-    parse_text_bytes_with_max_chars(bytes).map(|res| res.entries)
-}
-
-pub fn parse_text_bytes_with_max_chars(bytes: &[u8]) -> anyhow::Result<ParseResult> {
-    parse_text_bytes_with_config(bytes, &LineConfig::default())
-}
-
-/// Parse bytes, reading the fields of `config` from every line as well.
-pub fn parse_text_bytes_with_config(bytes: &[u8], config: &LineConfig) -> anyhow::Result<ParseResult> {
+/// Parse a whole text file by Auto-detect: its entries, and how wide each
+/// field gets.
+pub fn parse_text_bytes(bytes: &[u8]) -> anyhow::Result<ParseResult> {
     let content = String::from_utf8_lossy(bytes);
-    let mut entries = parse_entries(&content);
-    config.apply(&mut entries);
+    let entries = parse_entries(&content, None, usize::MAX, |_| true).expect("never stopped");
     let max_chars = crate::column::FieldMaxChars::scan_entries(&entries);
     Ok(ParseResult { entries, max_chars })
 }
 
-/// Parse bytes into structured events plus a per-file schema inferred from
-/// the discovered fields.
-pub fn parse_text_bytes_with_schema(bytes: &[u8]) -> anyhow::Result<SchemaParseResult> {
-    let content = String::from_utf8_lossy(bytes);
-    let mut events = Vec::new();
-    let mut max_chars = crate::column::FieldMaxChars::new();
-    let mut schema_builder = SchemaBuilder::new();
-
-    for event in parse_events(&content) {
-        schema_builder.record_event(&event);
-        let entry = LogEntry::from_event(&event);
-        max_chars.record_entry(&entry);
-        events.push(event);
-    }
-
-    Ok(SchemaParseResult {
-        schema: schema_builder.build(),
-        events,
-        max_chars,
-    })
-}
-
-/// Parse every stored line (empty ones included) into one event, then mark
-/// the Continuation Lines: a line without a time of its own that follows a
-/// line with one. Its Parent Line is the nearest line above with a time.
-/// Lines before the first timestamp have no Parent Line.
-pub fn parse_events(content: &str) -> Vec<LogEvent> {
-    parse_events_with(content, None)
-}
-
-/// The same, reading the lines `format` matches with it.
-pub fn parse_events_with(content: &str, format: Option<&CompiledFormat>) -> Vec<LogEvent> {
-    let mut events = Vec::new();
-    let mut parent: Option<usize> = None;
-    for (i, line) in content.lines().enumerate() {
-        let index = i + 1;
-        let mut event = parse_line(index, line, format);
-        if event.has_time {
-            parent = Some(index);
-        } else if let Some(p) = parent {
-            event = event.into_continuation(p);
-        }
-        events.push(event);
-    }
-    events
-}
-
-/// The entries of every stored line, read as `parse_events` reads them, one
-/// line at a time: the events of a million lines are never held together.
-pub fn parse_entries(content: &str) -> Vec<LogEntry> {
-    parse_entries_with_progress(content, |_| true).expect("never stopped")
-}
-
-/// `parse_entries`, telling `progress` the bytes read every 16,384 lines;
-/// `None` when it answers false (stop).
-pub fn parse_entries_with_progress(content: &str, mut progress: impl FnMut(usize) -> bool) -> Option<Vec<LogEntry>> {
-    let mut entries = Vec::with_capacity(memchr::memchr_iter(b'\n', content.as_bytes()).count() + 1);
-    let mut parent: Option<usize> = None;
-    let mut read = 0usize;
-    for (i, line) in content.lines().enumerate() {
-        read += line.len() + 1;
-        if i % 16_384 == 16_383 && !progress(read) {
-            return None;
-        }
-        let index = i + 1;
-        let mut event = parse_line(index, line, None);
-        if event.has_time {
-            parent = Some(index);
-        } else if let Some(p) = parent {
-            event = event.into_continuation(p);
-        }
-        entries.push(LogEntry::from_event(&event));
-    }
-    Some(entries)
-}
-
-/// `parse_entries` on several cores: `content` is cut into blocks of about
-/// `block_bytes` at line breaks, each parsed on its own, numbered from where
-/// it starts in the file. A block cannot tell whether the lines at its top
-/// without a time continue a line of the block before: those are read again
-/// as Continuation Lines when it does. The entries are those `parse_entries`
-/// gives. `progress` hears the bytes parsed after each block (on the
+/// The entry of every stored line (empty ones included) of `content`, read
+/// with the Log Format `format` (`None`: Auto-detect) by a `LineParser`, on
+/// several cores: `content` is cut into blocks of about `block_bytes` at line
+/// breaks, each parsed on its own, numbered from where it starts in the file.
+/// A block cannot tell whether the lines at its top without a time continue
+/// a line of the block before: those are read again as Continuation Lines
+/// when it does. The entries are those one `LineParser` gives reading every
+/// line in order. `progress` hears the bytes parsed after each block (on the
 /// calling thread); `None` when it answers false (stop).
-pub fn parse_entries_parallel(
+pub fn parse_entries(
     content: &str,
+    format: Option<Arc<CompiledFormat>>,
     block_bytes: usize,
     mut progress: impl FnMut(usize) -> bool,
 ) -> Option<Vec<LogEntry>> {
+    let mut reader = LineParser::new();
+    reader.set_format(format);
     let bytes = content.as_bytes();
     // Blocks end right after a line break, so they hold whole lines.
     let mut blocks: Vec<std::ops::Range<usize>> = Vec::new();
     let mut start = 0;
     while start < bytes.len() {
-        let want = (start + block_bytes.max(1)).min(bytes.len());
+        let want = start.saturating_add(block_bytes.max(1)).min(bytes.len());
         let end = if want == bytes.len() {
             want
         } else {
@@ -213,20 +121,8 @@ pub fn parse_entries_parallel(
             .par_iter()
             .map(|&b| {
                 let (text, first) = (&content[blocks[b].clone()], first_line[b]);
-                let mut parent: Option<usize> = None;
-                text.lines()
-                    .enumerate()
-                    .map(|(i, line)| {
-                        let index = first + i + 1;
-                        let mut event = parse_line(index, line, None);
-                        if event.has_time {
-                            parent = Some(index);
-                        } else if let Some(p) = parent {
-                            event = event.into_continuation(p);
-                        }
-                        LogEntry::from_event(&event)
-                    })
-                    .collect()
+                let mut parser = reader.clone();
+                text.lines().enumerate().map(|(i, line)| parser.parse(first + i + 1, line)).collect()
             })
             .collect();
         for (&b, block) in round.iter().zip(parsed) {
@@ -235,9 +131,10 @@ pub fn parse_entries_parallel(
             let top = block.iter().position(|e| e.has_time).unwrap_or(block.len());
             for (i, mut entry) in block.into_iter().enumerate() {
                 if i < top {
-                    if let Some(p) = parent {
-                        let event = parse_line(entry.index, &entry.raw_line, None).into_continuation(p);
-                        entry = LogEntry::from_event(&event);
+                    if parent.is_some() {
+                        let mut again = reader.clone();
+                        again.set_parent(parent);
+                        entry = again.parse(entry.index, &entry.raw_line);
                     }
                 } else if entry.has_time {
                     parent = Some(entry.index);
@@ -253,9 +150,10 @@ pub fn parse_entries_parallel(
     Some(entries)
 }
 
-/// Parses lines one at a time as they arrive, the way `parse_events` parses a
-/// whole file: a line without a time of its own continues the nearest line
-/// above that has one.
+/// Parses lines one at a time, in order: a line without a time of its own
+/// is a Continuation Line of the nearest line above that has one (its Parent
+/// Line). Lines before the first time have no Parent Line. Every way of
+/// parsing text goes through it.
 #[derive(Debug, Clone, Default)]
 pub struct LineParser {
     parent: Option<usize>,
@@ -760,170 +658,34 @@ fn parse_json_log_event(
     Some(event)
 }
 
-/// Incremental type discovery used to infer a per-file `LogSchema`.
-struct TypeAccum {
-    saw_string: bool,
-    saw_number: bool,
-    saw_bool: bool,
-    is_json: bool,
-    occurrences: usize,
-    enum_values: Option<BTreeSet<String>>,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl Default for TypeAccum {
-    fn default() -> Self {
-        Self {
-            saw_string: false,
-            saw_number: false,
-            saw_bool: false,
-            is_json: false,
-            occurrences: 0,
-            enum_values: Some(BTreeSet::new()),
+    /// Parsing in blocks gives the entries one `LineParser` gives reading
+    /// every line in order, Continuation Lines across block edges included.
+    #[test]
+    fn blocks_parse_like_one_line_parser() {
+        let content = "stray line before any time\n\
+            2026-09-05 00:00:00.000 [INFO] [api] start\n\
+            \x20   at com.example.Foo.bar(Foo.java:42)\n\
+            \n\
+            \x20   at com.example.Foo.baz(Foo.java:43)\n\
+            {\"ts\":\"2026-09-05T10:00:09Z\",\"level\":\"warn\",\"user\":\"u2\"}\n\
+            continued\n\
+            Sep  5 12:34:56 host app[12]: syslog line\n\
+            more\n";
+        let mut parser = LineParser::new();
+        let expected: Vec<LogEntry> =
+            content.lines().enumerate().map(|(i, line)| parser.parse(i + 1, line)).collect();
+        let key = |e: &LogEntry| (e.index, e.parent, e.has_time, e.timestamp, e.level, e.raw_line.to_string());
+        let want: Vec<_> = expected.iter().map(key).collect();
+        for block_bytes in [1, 7, 40, 64, 100, usize::MAX] {
+            let got = parse_entries(content, None, block_bytes, |_| true).unwrap();
+            assert_eq!(got.iter().map(key).collect::<Vec<_>>(), want, "block_bytes {block_bytes}");
         }
-    }
-}
-
-struct SchemaBuilder {
-    accums: HashMap<String, TypeAccum>,
-    events_seen: usize,
-}
-
-impl SchemaBuilder {
-    fn new() -> Self {
-        Self {
-            accums: HashMap::new(),
-            events_seen: 0,
-        }
-    }
-
-    fn record_event(&mut self, event: &LogEvent) {
-        if self.events_seen >= SCHEMA_SAMPLE_LIMIT {
-            return;
-        }
-        self.events_seen += 1;
-        for (name, value) in &event.fields {
-            let accum = self.accums.entry(name.clone()).or_default();
-            match value {
-                LogValue::Str(s) => {
-                    accum.saw_string = true;
-                    accum.occurrences += 1;
-                    if let Some(set) = &mut accum.enum_values {
-                        if set.len() < ENUM_CARDINALITY_CAP {
-                            set.insert(s.clone());
-                        } else if !set.contains(s) {
-                            accum.enum_values = None;
-                        }
-                    }
-                }
-                LogValue::Number(_) => {
-                    accum.saw_number = true;
-                    accum.occurrences += 1;
-                }
-                LogValue::Bool(_) => {
-                    accum.saw_bool = true;
-                    accum.occurrences += 1;
-                }
-                LogValue::Null => {}
-            }
-        }
-    }
-
-    fn build(mut self) -> LogSchema {
-        let accums: Vec<(String, TypeAccum)> = self.accums.drain().collect();
-        let mut fields = Vec::new();
-        for (name, acc) in accums {
-            let field_type = self.infer_type(&name, &acc);
-            let mut field = QueryField::new(&name, field_type);
-            if field_type == FieldType::Enum {
-                if let Some(values) = acc.enum_values {
-                    field.enum_values = Some(values.into_iter().collect());
-                }
-            }
-            fields.push(field);
-        }
-        fields.sort_by(|a, b| a.name.cmp(&b.name));
-        LogSchema { fields }
-    }
-
-    fn infer_type(&self, name: &str, acc: &TypeAccum) -> FieldType {
-        // Canonical time fields are always timestamps.
-        if matches!(name, "time" | "timestamp" | "@timestamp" | "datetime" | "date") {
-            return FieldType::Timestamp;
-        }
-        if acc.is_json {
-            return FieldType::Json;
-        }
-        match (acc.saw_string, acc.saw_number, acc.saw_bool) {
-            (_, _, _) if acc.saw_number && !acc.saw_string && !acc.saw_bool => FieldType::Number,
-            (_, _, _) if acc.saw_bool && !acc.saw_string && !acc.saw_number => FieldType::Boolean,
-            (_, _, _) if acc.saw_string && !acc.saw_number && !acc.saw_bool => {
-                // Fields with repeated low-cardinality values are enumerable; the
-                // canonical level/module fields always are (when pure strings).
-                if let Some(set) = &acc.enum_values {
-                    let distinct = set.len();
-                    if distinct > 0
-                        && (matches!(name, "level" | "module") || distinct < acc.occurrences)
-                    {
-                        return FieldType::Enum;
-                    }
-                }
-                FieldType::String
-            }
-            (true, _, _) => FieldType::String,
-            _ => FieldType::String,
-        }
-    }
-}
-/// What reading a stored line again needs: its line number, Generation and
-/// text. Copied cheaply out of the cache so it can be read in the background.
-pub type StoredLine = (usize, u32, crate::text::Text);
-
-pub fn stored_lines(entries: &[LogEntry]) -> Vec<StoredLine> {
-    entries.iter().map(|e| (e.index, e.generation, e.raw_line.clone())).collect()
-}
-
-/// Read stored lines again with `format` (`None`: Auto-detect), across the
-/// cores. A line without a time continues the nearest line above it in the
-/// same Generation that has one.
-pub fn reread(lines: &[StoredLine], format: Option<&CompiledFormat>) -> Vec<LogEntry> {
-    let events = crate::par::map_rows(lines.len(), |i| parse_line(lines[i].0, &lines[i].2, format));
-    let mut parent: Option<usize> = None;
-    let mut generation: Option<u32> = None;
-    events
-        .into_iter()
-        .zip(lines)
-        .map(|(mut event, (index, line_gen, _))| {
-            if generation != Some(*line_gen) {
-                generation = Some(*line_gen);
-                parent = None;
-            }
-            if event.has_time {
-                parent = Some(*index);
-            } else if let Some(p) = parent {
-                event = event.into_continuation(p);
-            }
-            LogEntry::from_event(&event)
-        })
-        .collect()
-}
-
-/// Take what was read again from `fresh` into `entry`, keeping what is not
-/// read from the line (number, Generation, stream, Markers, Breaks).
-pub fn adopt(entry: &mut LogEntry, fresh: LogEntry) {
-    entry.timestamp = fresh.timestamp;
-    entry.has_time = fresh.has_time;
-    entry.level = fresh.level;
-    entry.own = None;
-    entry.spans = fresh.spans;
-    entry.extra = Default::default();
-    entry.parent = fresh.parent;
-    entry.request_id = fresh.request_id;
-}
-
-/// Read `entries` again with `format`, in place.
-pub fn reread_entries(entries: &mut [LogEntry], format: Option<&CompiledFormat>) {
-    let fresh = reread(&stored_lines(entries), format);
-    for (entry, f) in entries.iter_mut().zip(fresh) {
-        adopt(entry, f);
+        let whole = parse_text_bytes(content.as_bytes()).unwrap().entries;
+        assert_eq!(whole.iter().map(key).collect::<Vec<_>>(), want);
+        assert!(want.iter().any(|w| w.1.is_some()), "has Continuation Lines");
     }
 }

@@ -30,8 +30,8 @@
 //! The group lives in the Log Space's view for the session only
 //! (`saved::ViewState`): nothing of it is kept over a restart or a closed tab.
 
-use crate::file::{DEFAULT_COLOR, ParsedRow, spans_of};
-use crate::grid::{COL_GUTTER, at_or, cell, cell_paint, text_cell};
+use crate::file::{ParsedRow, spans_of};
+use crate::grid::{Gutter, GutterState, at_or, cell, cell_paint, gutter, text_cell};
 use crate::marks::CellAt;
 use crate::kit::*;
 use crate::marks::{Bookmark, FpTab};
@@ -43,13 +43,9 @@ use nsh_core::element::ElementRef;
 use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use nsh_core::element::input;
 use nsh_core::prelude::*;
-use nsh_core::{TouchEvent, TouchPhase};
 use std::ops::Range;
 use std::sync::Arc;
 
-/// The yellow of a Find hit, and of the hit Find is on.
-pub const FIND_BG: u32 = pal::FIND;
-pub const FIND_CURRENT_BG: u32 = pal::FIND_CURRENT;
 /// The most lines of a stack trace that follow their parent line.
 const MAX_TRACE: usize = 500;
 
@@ -135,11 +131,11 @@ pub struct Fp {
     /// Lines selected in this pane's gutter: B gives their Bookmark the tab's note.
     pub sel: Signal<Vec<usize>>,
     /// Where a Shift-click range starts, and a gutter drag (place in the list, y), in the pane.
-    anchor: Signal<Option<usize>>,
-    drag: Signal<Option<(usize, f32)>>,
+    pub(crate) anchor: Signal<Option<usize>>,
+    pub(crate) drag: Signal<Option<(usize, f32)>>,
     pub hover: Signal<Option<usize>>,
     /// A click in the pane selected the line: the pane does not scroll to it.
-    from_pane: Signal<bool>,
+    pub(crate) from_pane: Signal<bool>,
     /// Counts the works started (the lines, Find's hits), so an older result never replaces a newer one.
     seq: Signal<u64>,
     find_seq: Signal<u64>,
@@ -464,7 +460,7 @@ fn show_find(w: Ws, t: &FTab) {
 /// Keeps the open tab, then opens tab `i` and shows the Bottom View on it.
 pub fn open_tab(w: Ws, i: usize) {
     switch_tab(w, i);
-    w.marks.tab.set(FpTab::Focus);
+    w.bottom.tab.set(FpTab::Focus);
     w.focus_open.set(true);
 }
 
@@ -596,7 +592,7 @@ pub fn renumber_lone(tabs: &mut [FTab]) {
 pub(crate) fn tab_menu(w: Ws, i: usize, at: Point<Points>) {
     let one = w.fp.tabs.with_untracked(|v| v.len() <= 1);
     let open = move || {
-        if w.fp.active.get_untracked() != i || !w.focus_open.get_untracked() || w.marks.tab.get_untracked() != FpTab::Focus {
+        if w.fp.active.get_untracked() != i || !w.focus_open.get_untracked() || w.bottom.tab.get_untracked() != FpTab::Focus {
             open_tab(w, i);
         }
     };
@@ -795,63 +791,10 @@ fn go(w: Ws, n: usize) {
     w.show_line(n);
 }
 
-// ----- the gutter's selection, in the pane's order -----------------------------
-
-/// A click on the gutter of the line at `at` in the list (row `n`): with
-/// Shift the lines of the list from the last click, with ⌘ one more.
-fn gutter_press(w: Ws, at: usize, n: usize, shift: bool, add: bool) {
+/// The pane's gutter: its list is `fp.shown`, with its own anchor, drag and hover.
+fn pane_gutter(w: Ws, row_h: f32) -> Gutter {
     let fp = w.fp;
-    let lines = w.marks.lines;
-    if shift {
-        let from = fp.anchor.get_untracked().unwrap_or(at);
-        let rows = fp.shown.with_untracked(|v| v[from.min(at).min(v.len())..=from.max(at).min(v.len().saturating_sub(1))].to_vec());
-        lines.set(rows);
-    } else if add {
-        let mut v = lines.get_untracked();
-        match v.binary_search(&n) {
-            Ok(i) => {
-                v.remove(i);
-            }
-            Err(i) => v.insert(i, n),
-        }
-        lines.set(v);
-        fp.anchor.set(Some(at));
-    } else {
-        lines.set(vec![n]);
-        fp.anchor.set(Some(at));
-    }
-    fp.sel.set(lines.get_untracked());
-    fp.from_pane.set(true);
-    fp.keys_here.set(true);
-    w.selected.set(Some(n));
-    w.list.scroll_to_index(n as u32, percentage(0.3), px(0.0), false);
-}
-
-/// The mouse, held down since the gutter of line `from` (at `y0`), is at `y`.
-fn gutter_drag_to(w: Ws, y: f32, row_h: f32) {
-    let fp = w.fp;
-    let Some((from, y0)) = fp.drag.get_untracked() else { return };
-    let len = fp.shown.with_untracked(|v| v.len());
-    if len == 0 {
-        return;
-    }
-    let to = (from as i64 + ((y - y0) / row_h).round() as i64).clamp(0, len as i64 - 1) as usize;
-    if to == from && w.marks.lines.with_untracked(|v| v.len() <= 1) {
-        return;
-    }
-    let rows = fp.shown.with_untracked(|v| v[from.min(to)..=from.max(to)].to_vec());
-    w.marks.lines.set(rows.clone());
-    fp.sel.set(rows);
-    fp.anchor.set(Some(from));
-}
-
-/// The gutter's +: bookmarks the line (or the lines selected, when it is one of them).
-fn bookmark_here(w: Ws, n: usize) {
-    let lines = w.marks.lines.get_untracked();
-    let rows = if lines.contains(&n) { lines } else { vec![n] };
-    w.marks.lines.set(rows.clone());
-    w.fp.sel.set(rows);
-    w.bookmark_lines(None);
+    Gutter { shown: Some(fp.shown), anchor: fp.anchor, drag: fp.drag, hover: fp.hover, row_h, pane: true }
 }
 
 // ----- drawing -------------------------------------------------------------------
@@ -891,10 +834,10 @@ fn painted(s: &str, color: u32, syntax: bool, search: Option<&Compiled>, find: O
             t = t.text_color(rgb(c));
         }
         if found.is_some() {
-            t = t.bg(rgb(if find_here { FIND_CURRENT_BG } else { FIND_BG })).rounded(px(2.0)).test_id(&format!("{id}-find-{kf}"));
+            t = t.bg(rgb(if find_here { pal::FIND_CURRENT.get() } else { pal::FIND.get() })).rounded(px(2.0)).test_id(&format!("{id}-find-{kf}"));
             kf += 1;
         } else if let Some(h) = hit {
-            let c = search.and_then(|c| c.colors.get(h).or(c.colors.first()).copied()).unwrap_or(FIND_BG);
+            let c = search.and_then(|c| c.colors.get(h).or(c.colors.first()).copied()).unwrap_or(pal::FIND.get());
             t = t.bg(rgb(hit_bg(c, false))).rounded(px(2.0)).test_id(&format!("{id}-hit-{kh}"));
             kh += 1;
         } else if let Some(m) = mark {
@@ -903,71 +846,6 @@ fn painted(s: &str, color: u32, syntax: bool, search: Option<&Compiled>, find: O
         out = out.child(t);
     }
     out
-}
-
-/// The gutter of the line at `at` in the list (row `n`): the view's, in the pane's order.
-fn gutter(w: Ws, at: usize, n: usize, marker: Option<u32>, current: bool, kept: bool, row_h: f32) -> View {
-    let fp = w.fp;
-    let lines = w.marks.lines;
-    let picked = move || lines.with(|v| v.binary_search(&n).is_ok());
-    let tri = match marker {
-        Some(c) => text("▲").text_size(px(7.0)).text_color(rgb(c)),
-        None => text("").text_size(px(7.0)),
-    };
-    let ln = w.file.with_untracked(|f| f.as_ref().and_then(|f| f.space.place(n)).map_or(n + 1, |(_, l)| l + 1));
-    view()
-        .w(px(COL_GUTTER))
-        .h_full()
-        .flex_none()
-        .flex_row()
-        .items_center()
-        .gap(px(4.0))
-        .pl(px(6.0))
-        .pr(px(8.0))
-        .relative()
-        .bg(move || if picked() { rgb(pal::ACCENT_SOFT) } else { rgba(0) })
-        .border_r(px(if current { 2.0 } else { 1.0 }))
-        .border_color(rgb(if current { pal::ACCENT } else { pal::LINE_FAINT }))
-        .cursor_pointer()
-        .label("Click, drag or Shift-click to select lines")
-        .test_id(&format!("fp-gutter-{}", n + 1))
-        .on_press(move |e: &PressEvent| gutter_press(w, at, n, e.modifiers.shift, e.modifiers.cmd || e.modifiers.ctrl))
-        .on_touch(move |e: &TouchEvent| {
-            let Some(p) = e.points.iter().find(|p| p.changed).or(e.points.first()) else { return };
-            let plain = !(e.modifiers.shift || e.modifiers.cmd || e.modifiers.ctrl);
-            match e.phase {
-                TouchPhase::Start if plain => fp.drag.set(Some((at, p.page.y.0))),
-                TouchPhase::Move => gutter_drag_to(w, p.page.y.0, row_h),
-                TouchPhase::End | TouchPhase::Cancel => fp.drag.set(None),
-                _ => {}
-            }
-        })
-        .on_mouse_enter(move |_: &MouseEvent| fp.hover.set(Some(n)))
-        .on_mouse_leave(move |_: &MouseEvent| {
-            if fp.hover.get() == Some(n) {
-                fp.hover.set(None);
-            }
-        })
-        .child(when(move || kept, || view().absolute().left(px(0.0)).top(px(0.0)).bottom(px(0.0)).w(px(3.0)).bg(rgb(pal::KEPT))))
-        .child(view().w(px(8.0)).items_center().child(tri))
-        .child(when(move || fp.hover.get() == Some(n) && (!kept || w.target().is_some()), move || {
-            view()
-                .absolute()
-                .left(px(3.0))
-                .top(px(3.0))
-                .w(px(16.0))
-                .h(px(16.0))
-                .rounded(px(4.0))
-                .items_center()
-                .justify_center()
-                .bg(rgb(pal::ACCENT))
-                .cursor_pointer()
-                .label("Bookmark this line  B")
-                .test_id(&format!("fp-add-{}", n + 1))
-                .on_press(move || bookmark_here(w, n))
-                .child(icon(ic::PLUS, 11.0).text_color(rgb(pal::BG)))
-        }))
-        .child(mono(format!("{ln}")).flex_1().text_right().text_size(px(11.0)).text_color(move || rgb(if current || picked() { pal::ACCENT } else { pal::FAINT })))
 }
 
 /// A line of the tab: the Main View's columns, in its order (Detected Fields
@@ -979,12 +857,14 @@ fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, cont: bool, raw: &str, layout:
     let current = w.selected.get() == Some(n);
     let kept = w.marks.kept.with(|_| w.in_bookmark(n));
     let id = format!("fp-{}", n + 1);
+    // The gutter shows the line's number in its file.
+    let ln = w.file.with_untracked(|f| f.as_ref().and_then(|f| f.space.place(n)).map_or(n + 1, |(_, l)| l + 1));
     // Markers and Text Highlights, in bytes of the stored line.
     let paint = if w.has_paint() { w.paint_of(n, raw) } else { Vec::new() };
     let marks = |place: CellAt, s: &str| cell_paint(&paint, place.resolve(raw, s), s.len());
     let under = |v: View, s: &str, place: CellAt, color: u32, part: &str| {
         if cont {
-            return v.child(mono("_").text_color(rgb(pal::GHOST)));
+            return v.child(mono("_").text_color(rgb(pal::GHOST.get())));
         }
         let body = painted(s, color, false, search, find, find_here, &marks(place, s), &format!("{id}-{part}"));
         text_cell(v, w, n, &format!("fp-{part}"), s, place).test_id(&format!("fp-{part}-{}", n + 1)).child(body)
@@ -994,29 +874,29 @@ fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, cont: bool, raw: &str, layout:
         .h(px(row_h))
         .flex_row()
         .items_center()
-        .bg(rgb(if current { pal::SELECTED } else { pal::BG }))
-        .hover(move |s| s.bg(rgb(pal::hovered(if current { pal::SELECTED } else { pal::BG }))))
-        .child(gutter(w, at, n, if cont { None } else { r.marker }, current, kept, row_h));
+        .bg(rgb(if current { pal::SELECTED.get() } else { pal::BG.get() }))
+        .hover(move |s| s.bg(rgb(pal::hovered(if current { pal::SELECTED.get() } else { pal::BG.get() }))))
+        .child(gutter(w, pane_gutter(w, row_h), at, n, ln, if cont { None } else { r.marker }, GutterState { current, kept }));
     let vc = w.set.prefs.with_untracked(|p| p.switch("valueColors"));
     // The Main View's columns, in its order (ADR-0022).
     for c in layout {
         v = v.child(match c {
-            ViewCol::Time => under(cell(wd.time).border_r(px(1.0)).border_color(rgb(pal::LINE)), &r.time, at_or(r.at.time, false), pal::MUTED, "time"),
-            ViewCol::Source => under(cell(wd.source), &r.source, CellAt::Outside, if vc { crate::grid::value_color(&r.source) } else { pal::SOURCE }, "source"),
+            ViewCol::Time => under(cell(wd.time).border_r(px(1.0)).border_color(rgb(pal::LINE.get())), &r.time, at_or(r.at.time, false), pal::MUTED.get(), "time"),
+            ViewCol::Source => under(cell(wd.source), &r.source, CellAt::Outside, if vc { crate::grid::value_color(&r.source) } else { pal::SOURCE.get() }, "source"),
             ViewCol::Level => under(cell(wd.level), &r.level, at_or(r.at.level, false), r.level_color, "level"),
-            ViewCol::Module => under(cell(wd.module), &r.tag, at_or(r.at.tag, false), if vc { crate::grid::value_color(&r.tag) } else { pal::SYN_MODULE }, "module"),
+            ViewCol::Module => under(cell(wd.module), &r.tag, at_or(r.at.tag, false), if vc { crate::grid::value_color(&r.tag) } else { pal::SYN_MODULE.get() }, "module"),
             ViewCol::Field(key) | ViewCol::Detected(key) => {
                 let i = r.fields.iter().position(|(k, _)| k == key);
                 let val = i.map_or("", |i| r.fields[i].1.as_str());
                 let at = at_or(i.and_then(|i| r.at.fields.get(i).copied().flatten()), false);
-                under(cell(wd.det(key)), val, at, if vc { crate::grid::value_color(val) } else { pal::FG2 }, key)
+                under(cell(wd.det(key)), val, at, if vc { crate::grid::value_color(val) } else { pal::FG2.get() }, key)
             }
         });
     }
     {
         // A stack trace line shows its whole text.
         let (msg, place) = if cont { (raw, CellAt::At(0)) } else { (r.message.as_str(), at_or(r.at.message, true)) };
-        let body = painted(msg, DEFAULT_COLOR, syntax, search, find, find_here, &marks(place, msg), &id).text_size(px(12.0));
+        let body = painted(msg, pal::SYN_TEXT.get(), syntax, search, find, find_here, &marks(place, msg), &id).text_size(px(12.0));
         v = v.child(text_cell(view().flex_1().px(px(8.0)).overflow_hidden(), w, n, "fp-msg", msg, place).test_id(&format!("fp-msg-{}", n + 1)).child(body));
     }
     v
@@ -1035,11 +915,11 @@ pub(crate) fn focus_tab(w: Ws) -> View {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .hover(|s| s.bg(rgb(pal::HOVER)))
+            .hover(|s| s.bg(rgb(pal::HOVER.get())))
             .label(tip)
             .test_id(id)
             .on_press(move || find_step(w, forward))
-            .child(ui(label).text_size(px(12.0)).text_color(rgb(pal::MUTED)))
+            .child(ui(label).text_size(px(12.0)).text_color(rgb(pal::MUTED.get())))
     };
     use crate::history::{self, Which};
     let find_box = element_ref();
@@ -1051,7 +931,7 @@ pub(crate) fn focus_tab(w: Ws) -> View {
         .gap(px(4.0))
         .px(px(10.0))
         .border_b(px(1.0))
-        .border_color(rgb(pal::LINE_SOFT))
+        .border_color(rgb(pal::LINE_SOFT.get()))
         .child(
             // As wide as 360 when there is room; narrower, the field gives way, not the buttons after it.
             view()
@@ -1066,9 +946,9 @@ pub(crate) fn focus_tab(w: Ws) -> View {
                 .pr(px(2.0))
                 .rounded(px(5.0))
                 .border(px(1.0))
-                .border_color(move || rgb(if fp.find_bad.get() { pal::ERROR } else { pal::LINE }))
+                .border_color(move || rgb(if fp.find_bad.get() { pal::ERROR.get() } else { pal::LINE.get() }))
                 .element_ref(&find_box)
-                .child(icon(ic::SEARCH, 12.0).text_color(rgb(pal::FAINT)))
+                .child(icon(ic::SEARCH, 12.0).text_color(rgb(pal::FAINT.get())))
                 .child(
                     input()
                         .flex_1()
@@ -1119,16 +999,16 @@ pub(crate) fn focus_tab(w: Ws) -> View {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .bg(move || if fp.find_regex.get() { rgb(pal::ACCENT_SOFT) } else { rgba(0) })
+                        .bg(move || if fp.find_regex.get() { rgb(pal::ACCENT_SOFT.get()) } else { rgba(0) })
                         .label("Regex: the whole find is one regex")
                         .test_id("fp-find-regex")
                         .on_press(move || fp.find_regex.set(!fp.find_regex.get()))
-                        .child(mono(".*").text_size(px(11.5)).text_color(move || rgb(if fp.find_regex.get() { pal::ACCENT } else { pal::MUTED }))),
+                        .child(mono(".*").text_size(px(11.5)).text_color(move || rgb(if fp.find_regex.get() { pal::ACCENT.get() } else { pal::MUTED.get() }))),
                 )
                 .child(history::list(w, Which::Find, find_box, 360.0)),
         )
         .child(icon_btn(ic::FILTER, "Show only lines with a find (Find Filter)", "fp-find-filter", move || fp.find_filter.get(), move || fp.find_filter.set(!fp.find_filter.get())).flex_shrink_0())
-        .child(mono(move || SharedString::from(count_now(w))).ml(px(6.0)).flex_shrink(1.0).min_w(px(0.0)).truncate().text_size(px(11.5)).text_color(rgb(pal::MUTED)).test_id("fp-count"))
+        .child(mono(move || SharedString::from(count_now(w))).ml(px(6.0)).flex_shrink(1.0).min_w(px(0.0)).truncate().text_size(px(11.5)).text_color(rgb(pal::MUTED.get())).test_id("fp-count"))
         .child(arrow("↑", "Previous find  ↑", "fp-find-prev", false).flex_shrink_0())
         .child(arrow("↓", "Next find  ↓", "fp-find-next", true).flex_shrink_0());
 
@@ -1216,7 +1096,7 @@ pub(crate) fn focus_tab(w: Ws) -> View {
                 .right(px(0.0))
                 .items_center()
                 .gap(px(8.0))
-                .child(text(move || SharedString::from(empty_text(w).unwrap_or_default())).font_family(SANS).text_size(px(12.5)).text_color(rgb(pal::FAINT)).test_id("fp-notice"))
+                .child(text(move || SharedString::from(empty_text(w).unwrap_or_default())).font_family(SANS).text_size(px(12.5)).text_color(rgb(pal::FAINT.get())).test_id("fp-notice"))
                 // Only the Find Filter emptied the tab: turning it off lists them again.
                 .child(when(move || fp.listed.with(|l| l.notice.is_none()), move || {
                     view()
@@ -1224,12 +1104,12 @@ pub(crate) fn focus_tab(w: Ws) -> View {
                         .py(px(4.0))
                         .rounded(px(5.0))
                         .border(px(1.0))
-                        .border_color(rgb(pal::LINE))
+                        .border_color(rgb(pal::LINE.get()))
                         .cursor_pointer()
-                        .hover(|s| s.bg(rgb(pal::HOVER)))
+                        .hover(|s| s.bg(rgb(pal::HOVER.get())))
                         .test_id("fp-find-filter-off")
                         .on_press(move || fp.find_filter.set(false))
-                        .child(ui("Turn off Find Filter").text_size(px(12.0)).text_color(rgb(pal::FG2)))
+                        .child(ui("Turn off Find Filter").text_size(px(12.0)).text_color(rgb(pal::FG2.get())))
                 }))
         }))
 }

@@ -13,7 +13,7 @@
 use crate::file::clock;
 use crate::state::{Undo, Ws};
 use log_core::marker::{TextMarker, add_marker};
-use log_core::palette::{HighlightColor, Hue, Shade, Tone};
+use log_core::palette::{HighlightColor, Hue, Shade};
 use log_core::text_highlight::{HighlightMatcher, TextHighlight, add_text_highlight};
 use nsh_core::element::desktop::{MenuItem, popup_menu, popup_menu_at};
 use nsh_core::prelude::*;
@@ -131,7 +131,7 @@ pub fn swatch(i: usize) -> HighlightColor {
 }
 
 pub fn paint_rgb(c: &HighlightColor) -> u32 {
-    c.rgb(Tone::Light)
+    c.rgb(crate::kit::pal::tone())
 }
 
 /// Lines kept by hand in one Log Space, with a note.
@@ -204,15 +204,8 @@ pub struct TextSel {
     pub text: String,
 }
 
-/// Which tab the Focus Pane (the Bottom View) shows: the Terminal and the
-/// Inspector are tabs there too while `panels` puts them in a tab.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum FpTab {
-    Focus,
-    Bookmarks,
-    Terminal,
-    Inspector,
-}
+/// The Bottom View's parts live with the Bottom View (`bottom`).
+pub use crate::bottom::FpTab;
 
 #[derive(Clone, Copy)]
 pub struct Marks {
@@ -231,7 +224,6 @@ pub struct Marks {
     pub sel_text: Signal<Option<(String, String)>>,
     /// What the Selection Menu offers for `text_sel`.
     pub menu: Memo<TextMenu>,
-    pub tab: Signal<FpTab>,
     /// The gaps opened in Bookmark cards: (Bookmark, the row after the gap).
     pub open_gaps: Signal<Vec<(u64, usize)>>,
     /// The Bookmark whose ⋮⋮ is held, to reorder.
@@ -253,7 +245,6 @@ impl Marks {
             text_sel,
             sel_text: signal(None),
             menu: computed(move || text_sel.with(|s| s.as_ref().map(|s| kept.with(|k| text_menu_of(k, s)))).unwrap_or_default()),
-            tab: signal(FpTab::Focus),
             open_gaps: signal(Vec::new()),
             card_drag: signal(None),
             hl_off: signal(Vec::new()),
@@ -326,55 +317,6 @@ impl Ws {
         }
         self.marks.kept.set(after);
         self.did(toast.into(), Undo::Marks(before));
-    }
-
-    // ----- lines selected in the gutter --------------------------------------
-
-    /// A click in the gutter: one line; with Shift the lines from the last
-    /// click; with ⌘ (Ctrl elsewhere) that line added or taken out.
-    pub fn gutter_press(self, n: usize, shift: bool, add: bool) {
-        let Marks { lines, anchor, .. } = self.marks;
-        if shift {
-            let from = anchor.get().unwrap_or(n);
-            lines.set((from.min(n)..=from.max(n)).collect());
-        } else if add {
-            let mut v = lines.get();
-            match v.binary_search(&n) {
-                Ok(i) => {
-                    v.remove(i);
-                }
-                Err(i) => v.insert(i, n),
-            }
-            lines.set(v);
-            anchor.set(Some(n));
-        } else {
-            lines.set(vec![n]);
-            anchor.set(Some(n));
-        }
-        self.selected.set(Some(n));
-    }
-
-    /// The mouse went down on a gutter, at `y` in the window: a drag from there selects lines.
-    pub fn gutter_down(self, n: usize, y: f32) {
-        self.marks.drag.set(Some((n, y)));
-    }
-
-    /// The mouse, held down, is at `y` in the window: the lines from where
-    /// it went down to the row it is over are selected.
-    pub fn gutter_drag_to(self, y: f32, row_h: f32) {
-        let Marks { lines, drag, anchor, .. } = self.marks;
-        let Some((from, y0)) = drag.get() else { return };
-        let last = self.line_count().saturating_sub(1) as i64;
-        let to = (from as i64 + ((y - y0) / row_h).round() as i64).clamp(0, last.max(0)) as usize;
-        if to == from && lines.with(|v| v.len() <= 1) {
-            return;
-        }
-        lines.set((from.min(to)..=from.max(to)).collect());
-        anchor.set(Some(from));
-    }
-
-    pub fn gutter_up(self) {
-        self.marks.drag.set(None);
     }
 
     /// What B and the gutter's + act on: the selected lines when `n` is one
@@ -570,7 +512,7 @@ impl Ws {
             return;
         }
         let _ = set_clipboard(self.lines_text(&rows));
-        self.say(format!("Copied {} line{}", rows.len(), if rows.len() == 1 { "" } else { "s" }));
+        self.say(format!("Copied {}", crate::kit::plural(rows.len(), "line")));
     }
 
     /// ⌘C: the text selected in a cell or the Inspector; else the lines
@@ -838,7 +780,7 @@ impl Ws {
     pub fn copy_markdown(self) {
         let n = self.bookmarks().len();
         let _ = set_clipboard(self.bookmarks_markdown());
-        self.say(format!("Copied {n} bookmark{} with notes as Markdown", if n == 1 { "" } else { "s" }));
+        self.say(format!("Copied {} with notes as Markdown", crate::kit::plural(n, "bookmark")));
     }
 
     /// Export…: the bookmarked lines saved to a file the user picks (`.md` gives the Markdown).
@@ -952,7 +894,8 @@ mod tests {
 /// Text with Syntax Color, and `paint` (bytes of `line`, colors) behind it:
 /// Markers and Text Highlights.
 pub(crate) fn painted(line: &str, size: f32, paint: &[(std::ops::Range<usize>, u32)]) -> nsh_core::element::Text {
-    use crate::file::{DEFAULT_COLOR, spans_of};
+    use crate::file::spans_of;
+    use crate::kit::pal;
     use crate::kit::mono;
     if paint.is_empty() {
         return crate::kit::colored(line, size);
@@ -968,10 +911,10 @@ pub(crate) fn painted(line: &str, size: f32, paint: &[(std::ops::Range<usize>, u
     cuts.retain(|&c| line.is_char_boundary(c));
     cuts.sort_unstable();
     cuts.dedup();
-    let mut out = mono("").text_size(px(size)).text_color(rgb(DEFAULT_COLOR));
+    let mut out = mono("").text_size(px(size)).text_color(rgb(pal::SYN_TEXT.get()));
     for w in cuts.windows(2) {
         let (a, b) = (w[0], w[1]);
-        let color = spans.iter().find(|s| s.start <= a && b <= s.end).map_or(DEFAULT_COLOR, |s| s.color);
+        let color = spans.iter().find(|s| s.start <= a && b <= s.end).map_or(pal::SYN_TEXT.get(), |s| s.color);
         let mut piece = text(SharedString::from(line[a..b].to_string())).text_color(rgb(color));
         if let Some((_, bg)) = paint.iter().find(|(r, _)| r.start <= a && b <= r.end) {
             piece = piece.bg(rgb(*bg));

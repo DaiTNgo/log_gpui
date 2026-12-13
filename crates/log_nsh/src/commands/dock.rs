@@ -15,9 +15,6 @@ use nsh_core::element::desktop::{MenuItem, popup_menu};
 
 /// Over this many rows the head shows a filter instead of the count.
 const FILTER_AT: usize = 15;
-const GREEN: u32 = pal::OK_TEXT;
-const AMBER: u32 = pal::WARN_TEXT;
-const PROMPT: u32 = pal::ACCENT;
 
 pub fn panel(w: Ws) -> View {
     view().flex_1().min_h(px(0.0)).test_id("commands-dock").child(head(w)).child(banner(w)).child(list(w)).child(footer(w))
@@ -36,11 +33,11 @@ fn head(w: Ws) -> View {
         .pt(px(8.0))
         .pb(px(6.0))
         .border_b(px(1.0))
-        .border_color(rgb(pal::LINE_SOFT))
+        .border_color(rgb(pal::LINE_SOFT.get()))
         .child(dynamic(move || {
             let n = terminal::all(w).len() + w.term.loaded.with(|l| l.sets.iter().filter(|s| s.here).map(|s| s.cmds.len()).sum::<usize>().saturating_sub(l.cmds.len()));
             if n <= FILTER_AT && empty.get() {
-                view().flex_1().child(ui(format!("{n} commands · double-click runs one")).flex_1().text_size(px(12.0)).text_color(rgb(pal::MUTED)).test_id("cmds-count"))
+                view().flex_1().child(ui(format!("{n} commands · double-click runs one")).flex_1().text_size(px(12.0)).text_color(rgb(pal::MUTED.get())).test_id("cmds-count"))
             } else {
                 view().flex_1().min_w(px(0.0)).child(input()
                     .flex_1()
@@ -61,17 +58,17 @@ fn head(w: Ws) -> View {
                 .h(px(26.0))
                 .rounded(px(5.0))
                 .border_1()
-                .border_color(rgb(pal::LINE))
-                .bg(rgb(pal::BG))
+                .border_color(rgb(pal::LINE.get()))
+                .bg(rgb(pal::BG.get()))
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                 .label("New command")
                 .tooltip(tip("New command".to_string()))
                 .test_id("cmds-new")
                 .on_press(move || new_command(w))
-                .child(icon(ic::PLUS, 11.0).text_color(rgb(pal::ACCENT))),
+                .child(icon(ic::PLUS, 11.0).text_color(rgb(pal::ACCENT.get()))),
         )
 }
 
@@ -89,19 +86,19 @@ fn banner(w: Ws) -> View {
             .py(px(8.0))
             .rounded(px(6.0))
             .border_1()
-            .border_color(rgb(pal::ACCENT_WASH_EDGE))
-            .bg(rgb(pal::ACCENT_WASH))
+            .border_color(rgb(pal::ACCENT_WASH_EDGE.get()))
+            .bg(rgb(pal::ACCENT_WASH.get()))
             .test_id("cmds-banner")
             .child(ui(b.text.clone()).whitespace_normal().text_size(px(12.0)).line_height(px(17.0)));
         if !b.warn.is_empty() {
-            v = v.child(ui(b.warn.clone()).whitespace_normal().text_size(px(12.0)).text_color(rgb(AMBER)));
+            v = v.child(ui(b.warn.clone()).whitespace_normal().text_size(px(12.0)).text_color(rgb(pal::WARN_TEXT.get())));
         }
         v.child(
             view()
                 .flex_row()
                 .gap(px(12.0))
                 .mt(px(4.0))
-                .child(ui("Undo").text_size(px(12.0)).font_weight(FontWeight(500)).text_color(rgb(pal::ACCENT)).cursor_pointer().test_id("cmds-banner-undo").on_press(move || {
+                .child(ui("Undo").text_size(px(12.0)).font_weight(FontWeight(500)).text_color(rgb(pal::ACCENT.get())).cursor_pointer().test_id("cmds-banner-undo").on_press(move || {
                     c.banner.set(None);
                     restore(w, undo.undo.clone());
                     if let Some(n) = &undo.close {
@@ -112,7 +109,7 @@ fn banner(w: Ws) -> View {
                     }
                     w.say(undo.undo_note.clone());
                 }))
-                .child(ui("OK").text_size(px(12.0)).text_color(rgb(pal::HINT)).cursor_pointer().test_id("cmds-banner-ok").on_press(move || c.banner.set(None))),
+                .child(ui("OK").text_size(px(12.0)).text_color(rgb(pal::HINT.get())).cursor_pointer().test_id("cmds-banner-ok").on_press(move || c.banner.set(None))),
         )
     }))
 }
@@ -128,7 +125,7 @@ fn list(w: Ws) -> View {
         let q = c.q.get().to_lowercase();
         let mut v = view().pt(px(2.0)).pb(px(8.0));
         // The built-ins first: they are in every Project.
-        let built: Vec<TermCmd> = terminal::builtins().into_iter().filter(|b| matches(b, &q)).collect();
+        let built: Vec<TermCmd> = model::builtins().into_iter().filter(|b| matches(b, &q)).collect();
         if !built.is_empty() {
             v = v.child(group_head(w, None, "Built in".to_string(), "every Project".to_string()));
             for b in built {
@@ -146,14 +143,14 @@ fn list(w: Ws) -> View {
                 v = v.child(set_menu(w, &s));
             }
             if s.cmds.is_empty() {
-                v = v.child(ui("Empty. Open a command and choose this Set.").whitespace_normal().px(px(12.0)).pt(px(2.0)).pb(px(6.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT)));
+                v = v.child(ui("Empty. Open a command and choose this Set.").whitespace_normal().px(px(12.0)).pt(px(2.0)).pb(px(6.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())));
             }
             for x in shown {
                 v = v.child(row(w, Some(s.clone()), x));
             }
         }
         for e in w.term.loaded.with(|l| l.errors.clone()) {
-            v = v.child(ui(e).whitespace_normal().px(px(12.0)).pt(px(6.0)).text_size(px(11.5)).text_color(rgb(pal::ERROR)));
+            v = v.child(ui(e).whitespace_normal().px(px(12.0)).pt(px(6.0)).text_size(px(11.5)).text_color(rgb(pal::ERROR.get())));
         }
         v.child(add_set(w))
     });
@@ -207,16 +204,16 @@ fn group_head(w: Ws, s: Option<CmdSet>, name: String, sub: String) -> View {
         .pl(px(12.0))
         .pr(px(8.0))
         .test_id(&id)
-        .child(cap(name.to_uppercase()).text_color(rgb(if s.as_ref().is_some_and(|s| s.kind == SetKind::Project) { GREEN } else { pal::MUTED })))
-        .child(ui(sub).flex_1().min_w(px(0.0)).truncate().text_size(px(11.0)).text_color(rgb(pal::GHOST)));
+        .child(cap(name.to_uppercase()).text_color(rgb(if s.as_ref().is_some_and(|s| s.kind == SetKind::Project) { pal::OK_TEXT.get() } else { pal::MUTED.get() })))
+        .child(ui(sub).flex_1().min_w(px(0.0)).truncate().text_size(px(11.0)).text_color(rgb(pal::GHOST.get())));
     if let Some(s) = s {
         let file = s.file.clone();
         v = v
             .cursor_pointer()
-            .hover(|st| st.bg(rgb(pal::HOVER)))
+            .hover(|st| st.bg(rgb(pal::HOVER.get())))
             .tooltip(tip(format!("Where {} is used, and the Devices it runs on", s.label())))
             .on_press(move || c.set_menu.set(if c.set_menu.get_untracked().as_ref() == Some(&file) { None } else { Some(file.clone()) }))
-            .child(icon(ic::DOTS, 12.0).text_color(rgb(pal::FAINT)));
+            .child(icon(ic::DOTS, 12.0).text_color(rgb(pal::FAINT.get())));
     }
     v
 }
@@ -235,10 +232,10 @@ fn set_menu(w: Ws, s: &CmdSet) -> View {
         .p(px(4.0))
         .rounded(px(8.0))
         .border_1()
-        .border_color(rgb(pal::LINE))
-        .bg(rgb(pal::BG))
+        .border_color(rgb(pal::LINE.get()))
+        .bg(rgb(pal::BG.get()))
         .test_id("cmds-set-menu")
-        .child(ui(note).whitespace_normal().px(px(8.0)).py(px(4.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT)));
+        .child(ui(note).whitespace_normal().px(px(8.0)).py(px(4.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())));
     // Runs on: one chip per Device; none ticked is every Device.
     let devs = w.dev.list.get();
     let ticked = s.devices.len();
@@ -250,9 +247,9 @@ fn set_menu(w: Ws, s: &CmdSet) -> View {
         chips = chips.child(chip(d.name.clone(), s.devices.contains(&d.name), format!("{:?}", d.kind).to_uppercase(), &format!("cmds-set-dev-{}", d.name), move || flip_device(w, &set, &name)));
     }
     if devs.is_empty() {
-        chips = chips.child(ui("No Devices yet").text_size(px(11.5)).text_color(rgb(pal::FAINT)));
+        chips = chips.child(ui("No Devices yet").text_size(px(11.5)).text_color(rgb(pal::FAINT.get())));
     }
-    m = m.child(view().px(px(8.0)).pt(px(4.0)).pb(px(6.0)).gap(px(5.0)).child(ui(format!("Runs on · {prev}")).text_size(px(11.0)).text_color(rgb(pal::MUTED))).child(chips));
+    m = m.child(view().px(px(8.0)).pt(px(4.0)).pb(px(6.0)).gap(px(5.0)).child(ui(format!("Runs on · {prev}")).text_size(px(11.0)).text_color(rgb(pal::MUTED.get()))).child(chips));
     // Used in: the Projects it lists, and this one.
     if s.kind == SetKind::Named {
         let root = w.term.loaded.with(|l| l.root.clone());
@@ -262,7 +259,7 @@ fn set_menu(w: Ws, s: &CmdSet) -> View {
                 all.insert(0, r.clone());
             }
         }
-        m = m.child(ui("Used in").px(px(8.0)).pt(px(4.0)).pb(px(2.0)).text_size(px(11.0)).text_color(rgb(pal::FAINT)));
+        m = m.child(ui("Used in").px(px(8.0)).pt(px(4.0)).pb(px(2.0)).text_size(px(11.0)).text_color(rgb(pal::FAINT.get())));
         for p in all {
             let on = s.projects.contains(&p);
             let this = root.as_ref() == Some(&p);
@@ -276,16 +273,16 @@ fn set_menu(w: Ws, s: &CmdSet) -> View {
                     .py(px(5.0))
                     .rounded(px(5.0))
                     .cursor_pointer()
-                    .hover(|st| st.bg(rgb(pal::HOVER)))
+                    .hover(|st| st.bg(rgb(pal::HOVER.get())))
                     .tooltip(tip(p.display().to_string()))
                     .on_press(move || flip_project(w, &set, &p2))
                     .child(check(on))
                     .child(ui(p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()).flex_1().font_weight(FontWeight(if this { 600 } else { 400 })))
-                    .child(ui(if this { "this Project" } else { "" }).text_size(px(11.0)).text_color(rgb(pal::FAINT))),
+                    .child(ui(if this { "this Project" } else { "" }).text_size(px(11.0)).text_color(rgb(pal::FAINT.get()))),
             );
         }
     }
-    m = m.child(view().h(px(1.0)).mx(px(2.0)).my(px(4.0)).bg(rgb(pal::LINE_SOFT)));
+    m = m.child(view().h(px(1.0)).mx(px(2.0)).my(px(4.0)).bg(rgb(pal::LINE_SOFT.get())));
     let act = |label: &'static str, hint: &'static str, color: u32, id: &'static str, f: Box<dyn Fn()>| {
         view()
             .flex_row()
@@ -294,20 +291,20 @@ fn set_menu(w: Ws, s: &CmdSet) -> View {
             .py(px(6.0))
             .rounded(px(5.0))
             .cursor_pointer()
-            .hover(|st| st.bg(rgb(pal::HOVER)))
+            .hover(|st| st.bg(rgb(pal::HOVER.get())))
             .test_id(id)
             .on_press(move || f())
             .child(ui(label).flex_1().text_color(rgb(color)))
-            .child(ui(hint).text_size(px(11.0)).text_color(rgb(pal::FAINT)))
+            .child(ui(hint).text_size(px(11.0)).text_color(rgb(pal::FAINT.get())))
     };
     let (a, b) = (s.clone(), s.clone());
-    m = m.child(act("Export file…", ".toml", pal::FG, "cmds-set-export", Box::new(move || export_set(w, &a))));
-    m = m.child(act("Copy as text", "", pal::FG, "cmds-set-copy", Box::new(move || copy_set(w, &b))));
+    m = m.child(act("Export file…", ".toml", pal::FG.get(), "cmds-set-export", Box::new(move || export_set(w, &a))));
+    m = m.child(act("Copy as text", "", pal::FG.get(), "cmds-set-copy", Box::new(move || copy_set(w, &b))));
     if s.kind == SetKind::Named {
         let (a, b) = (s.clone(), s.clone());
-        m = m.child(view().h(px(1.0)).mx(px(2.0)).my(px(4.0)).bg(rgb(pal::LINE_SOFT)));
-        m = m.child(act("Remove from this Project", "", pal::FG, "cmds-set-remove", Box::new(move || remove_here(w, &a))));
-        m = m.child(act("Delete Set", "", pal::ERROR, "cmds-set-delete", Box::new(move || delete_set(w, &b))));
+        m = m.child(view().h(px(1.0)).mx(px(2.0)).my(px(4.0)).bg(rgb(pal::LINE_SOFT.get())));
+        m = m.child(act("Remove from this Project", "", pal::FG.get(), "cmds-set-remove", Box::new(move || remove_here(w, &a))));
+        m = m.child(act("Delete Set", "", pal::ERROR.get(), "cmds-set-delete", Box::new(move || delete_set(w, &b))));
     }
     m
 }
@@ -319,15 +316,15 @@ pub(crate) fn chip(name: String, on: bool, tip_text: String, id: &str, press: im
         .px(px(8.0))
         .rounded(px(11.0))
         .border_1()
-        .border_color(rgb(if on { pal::ACCENT_RING } else { pal::LINE }))
-        .bg(rgb(if on { pal::ACCENT_SOFT } else { pal::BG }))
+        .border_color(rgb(if on { pal::ACCENT_RING.get() } else { pal::LINE.get() }))
+        .bg(rgb(if on { pal::ACCENT_SOFT.get() } else { pal::BG.get() }))
         .items_center()
         .justify_center()
         .cursor_pointer()
         .tooltip(tip(tip_text))
         .test_id(id)
         .on_press(press)
-        .child(ui(name).text_size(px(11.5)).text_color(rgb(if on { pal::ACCENT } else { pal::FG2 })))
+        .child(ui(name).text_size(px(11.5)).text_color(rgb(if on { pal::ACCENT.get() } else { pal::FG2.get() })))
 }
 
 /// A tick box.
@@ -338,11 +335,11 @@ pub(crate) fn check(on: bool) -> View {
         .flex_none()
         .rounded(px(3.0))
         .border(px(1.5))
-        .border_color(rgb(if on { pal::ACCENT } else { pal::TRACK_OFF }))
-        .bg(rgb(if on { pal::ACCENT } else { pal::BG }))
+        .border_color(rgb(if on { pal::ACCENT.get() } else { pal::TRACK_OFF.get() }))
+        .bg(rgb(if on { pal::ACCENT.get() } else { pal::BG.get() }))
         .items_center()
         .justify_center();
-    if on { b.child(icon(ic::CHECK, 10.0).text_color(rgb(pal::BG))) } else { b }
+    if on { b.child(icon(ic::CHECK, 10.0).text_color(rgb(pal::BG.get()))) } else { b }
 }
 
 /// One command: ▸ name args key ⋯. A click opens it to edit; a double
@@ -372,21 +369,21 @@ fn row(w: Ws, set: Option<CmdSet>, c: TermCmd) -> View {
         .pr(px(4.0))
         .cursor_pointer()
         .opacity(if usable { 1.0 } else { 0.55 })
-        .hover(|s| s.bg(rgb(pal::HOVER)))
+        .hover(|s| s.bg(rgb(pal::HOVER.get())))
         .tooltip(tip(tip_text))
         .test_id(&format!("cmds-row-{}", c.name))
         .on_press(move |e: &PressEvent| if e.clicks >= 2 { run_in_tab(w, &run_c) } else { edit(w, &run_c) })
         .on_context_menu(move |_: &ContextMenuEvent| row_menu(w, &menu_c))
-        .child(icon(ic::PLAY, 9.0).text_color(rgb(if usable { GREEN } else { pal::GHOST })))
-        .child(mono(format!("/{}", c.name)).text_size(px(12.5)).font_weight(FontWeight(600)).text_color(rgb(if hidden.is_some() { pal::GHOST } else { PROMPT })))
-        .child(mono(args).flex_1().min_w(px(0.0)).truncate().text_size(px(11.0)).text_color(rgb(pal::GHOST)));
+        .child(icon(ic::PLAY, 9.0).text_color(rgb(if usable { pal::OK_TEXT.get() } else { pal::GHOST.get() })))
+        .child(mono(format!("/{}", c.name)).text_size(px(12.5)).font_weight(FontWeight(600)).text_color(rgb(if hidden.is_some() { pal::GHOST.get() } else { pal::ACCENT.get() })))
+        .child(mono(args).flex_1().min_w(px(0.0)).truncate().text_size(px(11.0)).text_color(rgb(pal::GHOST.get())));
     if usable && !c.key.is_empty() {
-        r = r.child(mono(crate::palette_ui::key_label(&c.key)).text_size(px(10.5)).text_color(rgb(pal::MUTED)));
+        r = r.child(mono(crate::palette_ui::key_label(&c.key)).text_size(px(10.5)).text_color(rgb(pal::MUTED.get())));
     }
     if pin_on {
-        r = r.child(small_btn(ic::PIN, "Unpin from the Terminal", &format!("cmds-pin-{}", c.name), PROMPT, move || toggle_pin(w, &pin_c.name)));
+        r = r.child(small_btn(ic::PIN, "Unpin from the Terminal", &format!("cmds-pin-{}", c.name), pal::ACCENT.get(), move || toggle_pin(w, &pin_c.name)));
     }
-    r.child(small_btn(ic::DOTS, "More", &format!("cmds-more-{}", c.name), pal::FAINT, move || row_menu(w, &c)))
+    r.child(small_btn(ic::DOTS, "More", &format!("cmds-more-{}", c.name), pal::FAINT.get(), move || row_menu(w, &c)))
 }
 
 pub(crate) fn small_btn(path: &'static str, label: &'static str, id: &str, color: u32, press: impl Fn() + 'static) -> View {
@@ -398,7 +395,7 @@ pub(crate) fn small_btn(path: &'static str, label: &'static str, id: &str, color
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(pal::HOVER)))
+        .hover(|s| s.bg(rgb(pal::HOVER.get())))
         .label(label)
         .tooltip(tip(label.to_string()))
         .test_id(id)
@@ -445,14 +442,14 @@ fn add_set(w: Ws) -> View {
             .px(px(8.0))
             .rounded(px(6.0))
             .border_1()
-            .border_color(rgb(pal::ACCENT_WASH_EDGE))
+            .border_color(rgb(pal::ACCENT_WASH_EDGE.get()))
             .cursor_pointer()
-            .hover(|s| s.bg(rgb(pal::HOVER)))
+            .hover(|s| s.bg(rgb(pal::HOVER.get())))
             .tooltip(tip("Put a Set of commands in this Project".to_string()))
             .test_id("cmds-add-set")
             .on_press(move || c.add_open.set(true))
-            .child(ui("+").font_weight(FontWeight(600)).text_color(rgb(pal::ACCENT)))
-            .child(ui("Add Set").text_color(rgb(pal::ACCENT)));
+            .child(ui("+").font_weight(FontWeight(600)).text_color(rgb(pal::ACCENT.get())))
+            .child(ui("Add Set").text_color(rgb(pal::ACCENT.get())));
     }
     let others: Vec<CmdSet> = sets(w).into_iter().filter(|s| s.kind == SetKind::Named && !s.here).collect();
     // What is typed is read in the parts that show it: the field stays as it is.
@@ -467,8 +464,8 @@ fn add_set(w: Ws) -> View {
         .gap(px(8.0))
         .rounded(px(8.0))
         .border_1()
-        .border_color(rgb(pal::ACCENT_RING))
-        .bg(rgb(pal::ACCENT_WASH))
+        .border_color(rgb(pal::ACCENT_RING.get()))
+        .bg(rgb(pal::ACCENT_WASH.get()))
         .test_id("cmds-add-panel")
         .child(
             view()
@@ -476,13 +473,13 @@ fn add_set(w: Ws) -> View {
                 .items_center()
                 .gap(px(6.0))
                 .child(ui("Add Set").flex_1().font_weight(FontWeight(600)))
-                .child(small_btn(ic::CLOSE, "Close", "cmds-add-close", pal::HINT, move || {
+                .child(small_btn(ic::CLOSE, "Close", "cmds-add-close", pal::HINT.get(), move || {
                     c.add_open.set(false);
                     c.add_for.set(None);
                 })),
         );
     if !others.is_empty() {
-        p = p.child(ui("Your other Sets").text_size(px(11.0)).text_color(rgb(pal::MUTED)));
+        p = p.child(ui("Your other Sets").text_size(px(11.0)).text_color(rgb(pal::MUTED.get())));
         for s in others {
             let used: Vec<String> = s.projects.iter().map(|x| x.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()).collect();
             let sub = if used.is_empty() { "no Project yet".to_string() } else { format!("in {}", used.join(", ")) };
@@ -493,21 +490,21 @@ fn add_set(w: Ws) -> View {
                     .items_center()
                     .gap(px(8.0))
                     .tooltip(tip(format!("{sub} · runs on {}", s.scope())))
-                    .child(view().flex_1().min_w(px(0.0)).child(ui(s.name.clone()).font_weight(FontWeight(500))).child(ui(sub).truncate().text_size(px(11.0)).text_color(rgb(pal::FAINT))))
-                    .child(ui("Use here").text_size(px(11.5)).text_color(rgb(pal::ACCENT)).cursor_pointer().test_id(&format!("cmds-use-{}", s.name)).on_press(move || {
+                    .child(view().flex_1().min_w(px(0.0)).child(ui(s.name.clone()).font_weight(FontWeight(500))).child(ui(sub).truncate().text_size(px(11.0)).text_color(rgb(pal::FAINT.get()))))
+                    .child(ui("Use here").text_size(px(11.5)).text_color(rgb(pal::ACCENT.get())).cursor_pointer().test_id(&format!("cmds-use-{}", s.name)).on_press(move || {
                         use_here(w, &s2);
                         c.add_open.set(false);
                     })),
             );
         }
-        p = p.child(view().h(px(1.0)).bg(rgb(pal::LINE_SOFT)));
+        p = p.child(view().h(px(1.0)).bg(rgb(pal::LINE_SOFT.get())));
     }
     let for_cmd = c.add_for.get();
     p = p
         .child(ui(match &for_cmd {
             Some(n) => format!("New Set · /{n} moves into it"),
             None => "New Set".to_string(),
-        }).text_size(px(11.0)).text_color(rgb(pal::MUTED)))
+        }).text_size(px(11.0)).text_color(rgb(pal::MUTED.get())))
         .child(
             input()
                 .w_full()
@@ -524,7 +521,7 @@ fn add_set(w: Ws) -> View {
     p = p.child(dynamic(move || {
         let name = c.add_name.get();
         if !name.trim().is_empty() && set_taken(w, &name) {
-            view().child(ui(format!("You have a Set named {}: pick it above.", name.trim())).whitespace_normal().text_size(px(11.0)).text_color(rgb(AMBER)))
+            view().child(ui(format!("You have a Set named {}: pick it above.", name.trim())).whitespace_normal().text_size(px(11.0)).text_color(rgb(pal::WARN_TEXT.get())))
         } else {
             view()
         }
@@ -542,13 +539,13 @@ fn add_set(w: Ws) -> View {
             })
         }));
     }
-    p.child(ui(if picked.is_empty() { "Runs on · none ticked: every Device".to_string() } else { format!("Runs on · {}", picked.join(", ")) }).text_size(px(11.0)).text_color(rgb(pal::MUTED)))
+    p.child(ui(if picked.is_empty() { "Runs on · none ticked: every Device".to_string() } else { format!("Runs on · {}", picked.join(", ")) }).text_size(px(11.0)).text_color(rgb(pal::MUTED.get())))
         .child(chips)
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .child(ui("From a file…").text_size(px(12.0)).text_color(rgb(pal::ACCENT)).cursor_pointer().tooltip(tip(".toml a teammate sent".to_string())).test_id("cmds-add-file").on_press(move || {
+                .child(ui("From a file…").text_size(px(12.0)).text_color(rgb(pal::ACCENT.get())).cursor_pointer().tooltip(tip(".toml a teammate sent".to_string())).test_id("cmds-add-file").on_press(move || {
                     c.add_open.set(false);
                     import_dialog(w);
                 }))
@@ -560,11 +557,11 @@ fn add_set(w: Ws) -> View {
                         .rounded(px(5.0))
                         .items_center()
                         .justify_center()
-                        .bg(move || rgb(if ok() { pal::ACCENT } else { pal::ACCENT_OFF }))
+                        .bg(move || rgb(if ok() { pal::ACCENT.get() } else { pal::ACCENT_OFF.get() }))
                         .cursor_pointer()
                         .test_id("cmds-add-create")
                         .on_press(move || create_set(w))
-                        .child(ui("Create Set").font_weight(FontWeight(500)).text_color(rgb(pal::BG))),
+                        .child(ui("Create Set").font_weight(FontWeight(500)).text_color(rgb(pal::BG.get()))),
                 ),
         )
 }
@@ -578,7 +575,7 @@ fn footer(w: Ws) -> View {
         .gap(px(6.0))
         .px(px(12.0))
         .border_t(px(1.0))
-        .border_color(rgb(pal::LINE_SOFT))
-        .child(ui("Click edits · double-click runs").flex_1().min_w(px(0.0)).truncate().text_size(px(11.5)).text_color(rgb(pal::MUTED)).test_id("cmds-target"))
-        .child(ui("Import…").text_size(px(11.5)).text_color(rgb(pal::ACCENT)).cursor_pointer().tooltip(tip("Or drop a .toml file on this list".to_string())).test_id("cmds-import").on_press(move || import_dialog(w)))
+        .border_color(rgb(pal::LINE_SOFT.get()))
+        .child(ui("Click edits · double-click runs").flex_1().min_w(px(0.0)).truncate().text_size(px(11.5)).text_color(rgb(pal::MUTED.get())).test_id("cmds-target"))
+        .child(ui("Import…").text_size(px(11.5)).text_color(rgb(pal::ACCENT.get())).cursor_pointer().tooltip(tip("Or drop a .toml file on this list".to_string())).test_id("cmds-import").on_press(move || import_dialog(w)))
 }

@@ -27,8 +27,8 @@ fn section(title: &str, help: &str) -> View {
         .gap(px(2.0))
         .pt(px(18.0))
         .pb(px(8.0))
-        .child(ui(title.to_string()).text_size(px(13.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG)))
-        .child(text(help.to_string()).font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::HINT)))
+        .child(ui(title.to_string()).text_size(px(13.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG.get())))
+        .child(text(help.to_string()).font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::HINT.get())))
 }
 
 /// A labeled text field of the draft.
@@ -38,15 +38,15 @@ fn field(w: Ws, name: &str, label: &str, id: &str, mono_font: bool, get: fn(&Dev
     view()
         .flex_1()
         .gap(px(4.0))
-        .child(ui(label.to_string()).text_size(px(11.5)).text_color(rgb(pal::MUTED)))
+        .child(ui(label.to_string()).text_size(px(11.5)).text_color(rgb(pal::MUTED.get())))
         .child(
             input()
                 .h(px(28.0))
                 .px(px(8.0))
                 .rounded(px(5.0))
                 .border_1()
-                .border_color(rgb(pal::LINE))
-                .bg(rgb(pal::BG))
+                .border_color(rgb(pal::LINE.get()))
+                .bg(rgb(pal::BG.get()))
                 .font_family(if mono_font { MONO } else { SANS })
                 .text_size(px(12.5))
                 .label(label.to_string())
@@ -62,7 +62,7 @@ fn field(w: Ws, name: &str, label: &str, id: &str, mono_font: bool, get: fn(&Dev
 
 /// A segmented choice (`Connect with`, `Sign in`).
 fn segments(items: Vec<(String, bool, String, Box<dyn Fn()>)>) -> View {
-    let mut v = view().flex_row().p(px(2.0)).gap(px(2.0)).rounded(px(6.0)).bg(rgb(pal::CHROME)).self_start();
+    let mut v = view().flex_row().p(px(2.0)).gap(px(2.0)).rounded(px(6.0)).bg(rgb(pal::CHROME.get())).self_start();
     for (label, on, id, go) in items {
         v = v.child(
             view()
@@ -71,11 +71,11 @@ fn segments(items: Vec<(String, bool, String, Box<dyn Fn()>)>) -> View {
                 .rounded(px(5.0))
                 .items_center()
                 .justify_center()
-                .bg(rgb(if on { pal::BG } else { pal::CHROME }))
+                .bg(rgb(if on { pal::BG.get() } else { pal::CHROME.get() }))
                 .cursor_pointer()
                 .test_id(&id)
                 .on_press(move || go())
-                .child(ui(label).text_color(rgb(if on { pal::FG } else { pal::MUTED })).font_weight(FontWeight(if on { 500 } else { 400 }))),
+                .child(ui(label).text_color(rgb(if on { pal::FG.get() } else { pal::MUTED.get() })).font_weight(FontWeight(if on { 500 } else { 400 }))),
         );
     }
     v
@@ -91,7 +91,7 @@ pub fn form(w: Ws, name: String) -> View {
         let Some(d) = draft(w, &n) else { return view() };
         body(w, &n, d)
     });
-    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG)).test_id("dev-settings").child(scroll().flex_1().min_h(px(0.0)).child(view().max_w(px(640.0)).px(px(28.0)).py(px(18.0)).child(body)))
+    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG.get())).test_id("dev-settings").child(scroll().flex_1().min_h(px(0.0)).child(view().max_w(px(640.0)).px(px(28.0)).py(px(18.0)).child(body)))
 }
 
 fn body(w: Ws, name: &str, d: Device) -> View {
@@ -107,8 +107,8 @@ fn body(w: Ws, name: &str, d: Device) -> View {
             .flex_row()
             .items_center()
             .gap(px(8.0))
-            .child(icon(super::dock::kind_icon(d.kind), 16.0).text_color(rgb(pal::MUTED)))
-            .child(ui(format!("{} · Settings", name)).flex_1().text_size(px(15.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG)))
+            .child(icon(super::dock::kind_icon(d.kind), 16.0).text_color(rgb(pal::MUTED.get())))
+            .child(ui(format!("{} · Settings", name)).flex_1().text_size(px(15.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG.get())))
             .child(if changed { super::tab::button("Revert", "set-revert", false, move || w.dev.drafts.update(|m| { m.remove(&a); })) } else { view() })
             .child(super::tab::button("Save", "set-save", changed, move || save(w, &b))),
     );
@@ -121,7 +121,7 @@ fn body(w: Ws, name: &str, d: Device) -> View {
             (k.label().to_string(), d.kind == k, format!("set-kind-{}", k.word()), Box::new(move || edit(w, &n, |d| d.kind = k)) as Box<dyn Fn()>)
         })
         .collect();
-    v = v.child(section("Connect with", "How the app reaches this device. The rest of the page follows the choice.")).child(segments(kinds)).child(text(d.kind.help()).font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::HINT)).pt(px(4.0)));
+    v = v.child(section("Connect with", "How the app reaches this device. The rest of the page follows the choice.")).child(segments(kinds)).child(text(d.kind.help()).font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::HINT.get())).pt(px(4.0)));
 
     // Address.
     let name_f = field(w, &n, "Name", "set-name", false, |d| d.name.clone(), |d, s| d.name = s.to_string());
@@ -171,13 +171,13 @@ fn body(w: Ws, name: &str, d: Device) -> View {
             .collect();
         v = v.child(section("Sign in", "How the app proves it is you.")).child(segments(ways));
         v = v.child(match d.sign_in {
-            SignIn::Agent => view().pt(px(6.0)).child(text("The private key stays in the agent; the app only asks it to sign.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::HINT))),
+            SignIn::Agent => view().pt(px(6.0)).child(text("The private key stays in the agent; the app only asks it to sign.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::HINT.get()))),
             SignIn::Key => view()
                 .pt(px(8.0))
                 .gap(px(4.0))
                 .child(field(w, &n, "Key file", "set-key", true, |d| d.key_path.clone(), |d, s| d.key_path = s.to_string()))
-                .child(text("If the key has a passphrase, the app asks for it when connecting.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::HINT))),
-            SignIn::Password => view().pt(px(6.0)).child(text("Asked when connecting; kept in the Keychain only if you say so there.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::HINT))),
+                .child(text("If the key has a passphrase, the app asks for it when connecting.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::HINT.get()))),
+            SignIn::Password => view().pt(px(6.0)).child(text("Asked when connecting; kept in the Keychain only if you say so there.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::HINT.get()))),
         });
         let n2 = n.clone();
         v = v.child(
@@ -190,10 +190,10 @@ fn body(w: Ws, name: &str, d: Device) -> View {
                 .test_id("set-asks")
                 .on_press(move || edit(w, &n2, |d| d.asks = !d.asks))
                 .child(switch(d.asks))
-                .child(view().child(ui("Device asks more questions after sign-in").text_color(rgb(pal::FG))).child(ui("Such as a one-time code. Answers are never stored.").text_size(px(11.5)).text_color(rgb(pal::HINT)))),
+                .child(view().child(ui("Device asks more questions after sign-in").text_color(rgb(pal::FG.get()))).child(ui("Such as a one-time code. Answers are never stored.").text_size(px(11.5)).text_color(rgb(pal::HINT.get())))),
         );
         if d.asks {
-            v = v.child(text("This device will never reconnect by itself. After a lost connection it waits for you to press Retry.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::WARN_TEXT)).pt(px(6.0)));
+            v = v.child(text("This device will never reconnect by itself. After a lost connection it waits for you to press Retry.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::WARN_TEXT.get())).pt(px(6.0)));
         }
 
         // Route: a Jump Server.
@@ -210,13 +210,13 @@ fn body(w: Ws, name: &str, d: Device) -> View {
             Some(j) => format!("This Mac → {j} → {}", d.name),
             None => format!("This Mac → {}", d.name),
         };
-        v = v.child(section("Route", "Go through a Jump Server when this machine is not reachable directly.")).child(segments(choices)).child(mono(route).text_size(px(11.5)).text_color(rgb(pal::MUTED)).pt(px(6.0)).test_id("set-route"));
+        v = v.child(section("Route", "Go through a Jump Server when this machine is not reachable directly.")).child(segments(choices)).child(mono(route).text_size(px(11.5)).text_color(rgb(pal::MUTED.get())).pt(px(6.0)).test_id("set-route"));
     }
     if d.kind == Kind::Telnet {
         v = v
             .child(section("Log command", "Runs after signing in; its output is the log."))
             .child(field(w, &n, "Command", "set-log-command", true, |d| d.log_command.clone(), |d, s| d.log_command = s.to_string()))
-            .child(text("Telnet sends the password and every line unencrypted. Use it only on a network you trust.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::WARN_TEXT)).pt(px(6.0)));
+            .child(text("Telnet sends the password and every line unencrypted. Use it only on a network you trust.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::WARN_TEXT.get())).pt(px(6.0)));
     }
 
     // Default Logs.
@@ -237,9 +237,9 @@ fn body(w: Ws, name: &str, d: Device) -> View {
                 .h(px(22.0))
                 .px(px(8.0))
                 .rounded(px(11.0))
-                .bg(rgb(pal::CHROME))
-                .child(ui(t.clone()).text_size(px(12.0)).text_color(rgb(pal::FG2)))
-                .child(view().cursor_pointer().label(format!("Remove {t}")).test_id(&format!("set-tag-x-{t}")).on_press(move || edit(w, &n, |d| d.tags.retain(|x| x != &t2))).child(icon(ic::CLOSE, 9.0).text_color(rgb(pal::MUTED)))),
+                .bg(rgb(pal::CHROME.get()))
+                .child(ui(t.clone()).text_size(px(12.0)).text_color(rgb(pal::FG2.get())))
+                .child(view().cursor_pointer().label(format!("Remove {t}")).test_id(&format!("set-tag-x-{t}")).on_press(move || edit(w, &n, |d| d.tags.retain(|x| x != &t2))).child(icon(ic::CLOSE, 9.0).text_color(rgb(pal::MUTED.get())))),
         );
     }
     let new_tag = signal(String::new());
@@ -251,7 +251,7 @@ fn body(w: Ws, name: &str, d: Device) -> View {
             .px(px(6.0))
             .rounded(px(5.0))
             .border_1()
-            .border_color(rgb(pal::LINE))
+            .border_color(rgb(pal::LINE.get()))
             .font_family(SANS)
             .text_size(px(12.0))
             .placeholder("Add a tag")
@@ -279,7 +279,7 @@ fn body(w: Ws, name: &str, d: Device) -> View {
                 .flex_row()
                 .items_center()
                 .gap(px(10.0))
-                .child(ui(format!("Imported from ~/.ssh/config · Host {alias}")).text_color(rgb(pal::FG2)))
+                .child(ui(format!("Imported from ~/.ssh/config · Host {alias}")).text_color(rgb(pal::FG2.get())))
                 .child(super::tab::button("Refresh from config", "set-refresh-config", false, move || refresh(w, &nr))),
         );
     }
@@ -294,7 +294,7 @@ fn body(w: Ws, name: &str, d: Device) -> View {
                 .flex_row()
                 .gap(px(8.0))
                 .items_center()
-                .child(ui(format!("Delete {n}? This cannot be undone.")).text_color(rgb(pal::ERROR)))
+                .child(ui(format!("Delete {n}? This cannot be undone.")).text_color(rgb(pal::ERROR.get())))
                 .child(super::tab::button("Delete", "set-delete-go", true, move || super::remove(w, &n)))
                 .child(super::tab::button("Cancel", "set-delete-cancel", false, move || ask.set(false)))
         } else {

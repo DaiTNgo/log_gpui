@@ -43,11 +43,11 @@ pub fn go_to_field(w: Ws) -> View {
         .pr(px(5.0))
         .rounded(px(7.0))
         .border_1()
-        .border_color(move || rgb(if wrong() { pal::ERROR_EDGE } else if has() { pal::ACCENT_RING } else { pal::LINE }))
-        .bg(rgb(pal::BG))
+        .border_color(move || rgb(if wrong() { pal::ERROR_EDGE.get() } else if has() { pal::ACCENT_RING.get() } else { pal::LINE.get() }))
+        .bg(rgb(pal::BG.get()))
         .test_id("go-to-time")
-        .tooltip(view().px(px(8.0)).py(px(4.0)).rounded(px(5.0)).bg(rgb(pal::FG)).child(ui(tip).text_size(px(11.5)).text_color(rgb(pal::BG))))
-        .child(icon(ic::CLOCK, 14.0).text_color(move || rgb(if wrong() { pal::ERROR } else if has() { pal::ACCENT } else { pal::MUTED })))
+        .tooltip(view().px(px(8.0)).py(px(4.0)).rounded(px(5.0)).bg(rgb(pal::FG.get())).child(ui(tip).text_size(px(11.5)).text_color(rgb(pal::BG.get()))))
+        .child(icon(ic::CLOCK, 14.0).text_color(move || rgb(if wrong() { pal::ERROR.get() } else if has() { pal::ACCENT.get() } else { pal::MUTED.get() })))
         .child(
             input()
                 .flex_1()
@@ -72,14 +72,14 @@ pub fn go_to_field(w: Ws) -> View {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgb(pal::HOVER)))
+                    .hover(|s| s.bg(rgb(pal::HOVER.get())))
                     .opacity(if ok { 1.0 } else { 0.6 })
                     .label("Go to time")
                     .test_id("go-to-time-go")
                     .on_press(move || go_to_time())
-                    .child(ui("↵").text_size(px(12.0)).text_color(rgb(if ok { pal::ACCENT } else { pal::ERROR })))
+                    .child(ui("↵").text_size(px(12.0)).text_color(rgb(if ok { pal::ACCENT.get() } else { pal::ERROR.get() })))
             } else {
-                view().mr(px(3.0)).px(px(4.0)).rounded(px(3.0)).border_1().border_color(rgb(pal::LINE)).child(mono("⌃G").text_size(px(10.5)).text_color(rgb(pal::FAINT)))
+                view().mr(px(3.0)).px(px(4.0)).rounded(px(3.0)).border_1().border_color(rgb(pal::LINE.get())).child(mono("⌃G").text_size(px(10.5)).text_color(rgb(pal::FAINT.get())))
             }
         }))
 }
@@ -111,7 +111,7 @@ pub fn search_field(w: Ws) -> View {
                 s = s.bg(rgb(c)).rounded(px(2.0));
             }
             if ud {
-                s = s.underline().text_decoration_wavy().text_decoration_color(rgb(pal::ERROR)).test_id("search-wrong");
+                s = s.underline().text_decoration_wavy().text_decoration_color(rgb(pal::ERROR.get())).test_id("search-wrong");
             }
             t = t.child(s);
         }
@@ -125,11 +125,11 @@ pub fn search_field(w: Ws) -> View {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .hover(|s| s.bg(rgb(pal::HOVER)))
+            .hover(|s| s.bg(rgb(pal::HOVER.get())))
             .label(label)
             .test_id(id)
             .on_press(move || step(forward))
-            .child(ui(glyph).text_color(rgb(pal::MUTED)))
+            .child(ui(glyph).text_color(rgb(pal::MUTED.get())))
     };
     view()
         .flex_1()
@@ -142,12 +142,12 @@ pub fn search_field(w: Ws) -> View {
         .pr(px(5.0))
         .rounded(px(7.0))
         .border_1()
-        .border_color(move || rgb(if bad() { pal::ERROR_EDGE } else if regex.get() { pal::ACCENT_RING } else { pal::LINE }))
-        .bg(rgb(pal::BG))
+        .border_color(move || rgb(if bad() { pal::ERROR_EDGE.get() } else if regex.get() { pal::ACCENT_RING.get() } else { pal::LINE.get() }))
+        .bg(rgb(pal::BG.get()))
         .element_ref(&me)
         .test_id("search-field")
-        .tooltip(view().px(px(8.0)).py(px(4.0)).rounded(px(5.0)).bg(rgb(pal::FG)).child(ui(tip).text_size(px(11.5)).text_color(rgb(pal::BG))))
-        .child(icon(ic::SEARCH, 14.0).text_color(move || rgb(if bad() { pal::ERROR } else { pal::MUTED })))
+        .tooltip(view().px(px(8.0)).py(px(4.0)).rounded(px(5.0)).bg(rgb(pal::FG.get())).child(ui(tip).text_size(px(11.5)).text_color(rgb(pal::BG.get()))))
+        .child(icon(ic::SEARCH, 14.0).text_color(move || rgb(if bad() { pal::ERROR.get() } else { pal::MUTED.get() })))
         .child(
             view().flex_1().min_w(px(0.0)).h_full().relative().justify_center().child(backdrop).child(
                 input()
@@ -176,7 +176,7 @@ pub fn search_field(w: Ws) -> View {
         .child(
             mono(move || SharedString::from(crate::search::position(w).unwrap_or_default()))
                 .text_size(px(11.5))
-                .text_color(move || rgb(if bad() { pal::GHOST } else { pal::MUTED }))
+                .text_color(move || rgb(if bad() { pal::GHOST.get() } else { pal::MUTED.get() }))
                 .test_id("search-count"),
         )
         .child(arrow("↑", "Previous match  ⇧Enter", "search-prev", false))
@@ -190,11 +190,11 @@ pub fn search_field(w: Ws) -> View {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .bg(move || if regex.get() { rgb(pal::ACCENT_SOFT) } else { rgba(0) })
+                .bg(move || if regex.get() { rgb(pal::ACCENT_SOFT.get()) } else { rgba(0) })
                 .label("Regex")
                 .test_id("regex")
                 .on_press(move || regex.set(!regex.get()))
-                .child(mono(".*").font_weight(FontWeight(600)).text_color(move || rgb(if regex.get() { pal::ACCENT } else { pal::MUTED }))),
+                .child(mono(".*").font_weight(FontWeight(600)).text_color(move || rgb(if regex.get() { pal::ACCENT.get() } else { pal::MUTED.get() }))),
         )
         .child(history::list(w, Which::Search, me, 420.0))
 }
@@ -209,8 +209,8 @@ pub fn view_bar(w: Ws) -> View {
         .pl(px(14.0))
         .pr(px(10.0))
         .border_b(px(1.0))
-        .border_color(rgb(pal::LINE_SOFT))
-        .bg(rgb(pal::BG))
+        .border_color(rgb(pal::LINE_SOFT.get()))
+        .bg(rgb(pal::BG.get()))
         .test_id("viewbar")
         .child(search_field(w))
         .child(go_to_field(w))

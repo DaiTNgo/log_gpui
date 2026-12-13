@@ -3,13 +3,13 @@
 //! folder (one `key<TAB>value` line per changed setting, so new defaults
 //! still reach the settings nobody changed). No nsh in here.
 
-use crate::picker::config_dir;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// A page of Settings, in the order of the left list.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SetPage {
+    Appearance,
     LogView,
     Live,
     Memory,
@@ -19,10 +19,11 @@ pub enum SetPage {
 }
 
 impl SetPage {
-    pub const ALL: [SetPage; 6] = [SetPage::LogView, SetPage::Live, SetPage::Memory, SetPage::Keymap, SetPage::Formats, SetPage::Terminal];
+    pub const ALL: [SetPage; 7] = [SetPage::Appearance, SetPage::LogView, SetPage::Live, SetPage::Memory, SetPage::Keymap, SetPage::Formats, SetPage::Terminal];
 
     pub fn label(self) -> &'static str {
         match self {
+            SetPage::Appearance => "Appearance",
             SetPage::LogView => "Log view",
             SetPage::Live => "Live & remote",
             SetPage::Memory => "Memory",
@@ -34,6 +35,7 @@ impl SetPage {
 
     pub fn about(self) -> &'static str {
         match self {
+            SetPage::Appearance => "The colors of the whole app. Themes in Zed's format; add your own to the themes folder.",
             SetPage::LogView => "How lines look in the view, the Focus Pane and the Inspector.",
             SetPage::Live => "How much of each remote file the app keeps and reads. One value for the whole app.",
             SetPage::Memory => "What the app keeps in memory for tabs you are not looking at, and on disk for Archives.",
@@ -45,6 +47,7 @@ impl SetPage {
 
     pub fn id(self) -> &'static str {
         match self {
+            SetPage::Appearance => "look",
             SetPage::LogView => "log",
             SetPage::Live => "live",
             SetPage::Memory => "mem",
@@ -62,6 +65,8 @@ pub enum Kind {
     Number { def: u64, unit: &'static str },
     /// One of a few choices: (id, label); the default is the id.
     Choice { def: &'static str, opts: &'static [(&'static str, &'static str)] },
+    /// A Theme by name (the list is read at run time: `theme_ui`); the default is "log_nsh Light".
+    Theme,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -86,7 +91,8 @@ const fn def(page: SetPage, key: &'static str, label: &'static str, place: &'sta
 pub const DENSITY_OPTS: &[(&str, &str)] = &[("compact", "Compact"), ("comfortable", "Comfortable")];
 
 /// Every setting, page by page.
-pub const DEFS: [Def; 15] = [
+pub const DEFS: [Def; 16] = [
+    def(SetPage::Appearance, "theme", "Theme", "all windows", "The colors of every window, light or dark. Moving through the list shows each one; Esc goes back.", Kind::Theme, true),
     def(SetPage::LogView, "searchHighlight", "Search Highlight", "Focus Pane", "Paint what the Search above finds in the Focus Pane. Off, the pane only lists the lines.", Kind::Switch(true), true),
     def(SetPage::LogView, "syntaxColor", "Syntax Color", "", "Color timestamps, levels, numbers, strings, IDs and stack traces by kind. Text color only, never a background.", Kind::Switch(true), true),
     def(SetPage::LogView, "valueColors", "Value Colors", "", "Give each value of a column its own steady color, such as each module.", Kind::Switch(true), true),
@@ -146,7 +152,7 @@ pub struct Prefs {
 }
 
 pub fn prefs_file() -> PathBuf {
-    config_dir().join("settings.tsv")
+    crate::config_file::path("settings.tsv")
 }
 
 impl Prefs {
@@ -166,8 +172,7 @@ impl Prefs {
 
     pub fn save(&self) {
         let text: String = self.changed.iter().map(|(k, v)| format!("{k}\t{v}\n")).collect();
-        let _ = std::fs::create_dir_all(config_dir());
-        let _ = log_core::fs_util::write_atomic(&prefs_file(), text.as_bytes());
+        crate::config_file::write_to(&prefs_file(), &text);
     }
 
     pub fn is_changed(&self, key: &str) -> bool {
@@ -185,6 +190,7 @@ impl Prefs {
             Kind::Switch(b) => b.to_string(),
             Kind::Number { def, .. } => def.to_string(),
             Kind::Choice { def, .. } => def.to_string(),
+            Kind::Theme => log_core::zed_theme::DEFAULT_THEME.to_string(),
         };
         if value == default {
             self.changed.remove(key);
@@ -218,6 +224,7 @@ impl Prefs {
         match (self.changed.get(key), def_of(key).map(|d| d.kind)) {
             (Some(v), _) => v.clone(),
             (None, Some(Kind::Choice { def, .. })) => def.to_string(),
+            (None, Some(Kind::Theme)) => log_core::zed_theme::DEFAULT_THEME.to_string(),
             _ => String::new(),
         }
     }
@@ -237,6 +244,7 @@ pub fn default_text(d: &Def) -> String {
         Kind::Switch(b) => format!("Reset to {}", if b { "on" } else { "off" }),
         Kind::Number { def, unit } => format!("Reset to {} {unit}", grouped(def)),
         Kind::Choice { def, opts } => format!("Reset to {}", opts.iter().find(|o| o.0 == def).map_or(def, |o| o.1)),
+        Kind::Theme => format!("Reset to {}", log_core::zed_theme::DEFAULT_THEME),
     }
 }
 
@@ -266,6 +274,18 @@ mod tests {
         assert_eq!((d.page, d.kind), (SetPage::Memory, Kind::Number { def: 20, unit: "GB" }));
         assert_eq!(Prefs::default().number(crate::archives::LIMIT_KEY), 20);
         assert!(search("archive").iter().any(|x| x.key == d.key));
+    }
+
+    #[test]
+    fn theme_is_first_and_defaults_to_log_nsh_light() {
+        assert_eq!(SetPage::ALL[0], SetPage::Appearance);
+        let mut p = Prefs::default();
+        assert_eq!(p.choice("theme"), "log_nsh Light");
+        p.set("theme", "One Dark".into());
+        assert!(p.is_changed("theme") && p.page_changed(SetPage::Appearance));
+        p.set("theme", "log_nsh Light".into());
+        assert!(!p.is_changed("theme"));
+        assert_eq!(search("theme").first().map(|d| d.key), Some("theme"));
     }
 
     #[test]
