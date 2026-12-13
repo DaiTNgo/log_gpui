@@ -141,79 +141,137 @@ impl RemoteRef {
     }
 }
 
+/// Where a Log File comes from. One value, so a file cannot be, say, both
+/// an Archive Entry and a Remote File.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileOrigin {
+    /// A file on this computer, by absolute path.
+    Disk { path: String },
+    /// An entry of an Archive on this computer: the Archive's absolute path
+    /// and the entry's path inside it.
+    ArchiveEntry { archive: String, entry: String },
+    /// A Remote File or Remote Command on a Server. `from_glob` is the Live
+    /// Glob that brought a Remote File in (`None` when it was added by its
+    /// path).
+    Remote { remote: RemoteRef, from_glob: Option<String> },
+    /// A Remote Copy: the folder in the app's data folder that holds it.
+    RemoteCopy { dir: String },
+}
+
 /// A log file belonging to a Log Space. The file on disk is never modified
 /// or deleted.
+///
+/// Stored flat, as before the origin was one value (`path`, `remote`,
+/// `entry`, `from_glob`, `copy`), so sessions saved by either version read
+/// in the other.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "LogFileRepr", into = "LogFileRepr")]
 pub struct LogFile {
     /// Stable identifier, unique within the Project.
     pub file_id: String,
     /// Name shown in tabs, the sidebar and the Source Column.
     pub display_name: String,
-    /// Absolute path on disk.
-    pub path: Option<String>,
+    /// Where the file comes from.
+    pub origin: FileOrigin,
     /// Sequence number at which the file was added to its Log Space.
-    #[serde(default)]
     pub added_seq: u64,
     /// The colors painted on text, remembered automatically.
-    #[serde(default, deserialize_with = "read_markers")]
     pub markers: Vec<StoredMarker>,
-    /// Where a Remote File is: its Server and path on it.
-    #[serde(default)]
-    pub remote: Option<RemoteRef>,
-    /// For an Archive Entry, its path inside the Archive at `path`.
-    #[serde(default)]
-    pub entry: Option<String>,
-    /// The Live Glob that brought a Remote File in (`None` when it was added
-    /// by its path).
-    #[serde(default)]
-    pub from_glob: Option<String>,
-    /// For a Remote Copy, the folder in the app's data folder that holds it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub copy: Option<String>,
     /// The file's current Generation, counted from 0 each time it is opened
-    /// and raised on every rotation, truncation or deletion.
-    #[serde(skip)]
+    /// and raised on every rotation, truncation or deletion. Not stored.
     pub generation: u32,
 }
 
+/// `LogFile` as stored: its origin in optional fields.
+#[derive(Serialize, Deserialize)]
+struct LogFileRepr {
+    file_id: String,
+    display_name: String,
+    /// Absolute path on disk (of the Archive, for an Archive Entry).
+    path: Option<String>,
+    #[serde(default)]
+    added_seq: u64,
+    #[serde(default, deserialize_with = "read_markers")]
+    markers: Vec<StoredMarker>,
+    #[serde(default)]
+    remote: Option<RemoteRef>,
+    #[serde(default)]
+    entry: Option<String>,
+    #[serde(default)]
+    from_glob: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    copy: Option<String>,
+}
+
+impl TryFrom<LogFileRepr> for LogFile {
+    type Error = String;
+
+    fn try_from(repr: LogFileRepr) -> Result<Self, String> {
+        let origin = match (repr.copy, repr.remote, repr.path, repr.entry) {
+            (Some(dir), ..) => FileOrigin::RemoteCopy { dir },
+            (None, Some(remote), ..) => FileOrigin::Remote { remote, from_glob: repr.from_glob },
+            (None, None, Some(archive), Some(entry)) => FileOrigin::ArchiveEntry { archive, entry },
+            (None, None, Some(path), None) => FileOrigin::Disk { path },
+            (None, None, None, _) => return Err(format!("log file {} has no origin", repr.file_id)),
+        };
+        Ok(LogFile {
+            file_id: repr.file_id,
+            display_name: repr.display_name,
+            origin,
+            added_seq: repr.added_seq,
+            markers: repr.markers,
+            generation: 0,
+        })
+    }
+}
+
+impl From<LogFile> for LogFileRepr {
+    fn from(file: LogFile) -> Self {
+        let (mut path, mut remote, mut entry, mut from_glob, mut copy) = (None, None, None, None, None);
+        match file.origin {
+            FileOrigin::Disk { path: p } => path = Some(p),
+            FileOrigin::ArchiveEntry { archive, entry: e } => (path, entry) = (Some(archive), Some(e)),
+            FileOrigin::Remote { remote: r, from_glob: g } => (remote, from_glob) = (Some(r), g),
+            FileOrigin::RemoteCopy { dir } => copy = Some(dir),
+        }
+        LogFileRepr {
+            file_id: file.file_id,
+            display_name: file.display_name,
+            path,
+            added_seq: file.added_seq,
+            markers: file.markers,
+            remote,
+            entry,
+            from_glob,
+            copy,
+        }
+    }
+}
+
 impl LogFile {
+    fn new(file_id: String, display_name: String, origin: FileOrigin) -> Self {
+        Self { file_id, display_name, origin, added_seq: 0, markers: Vec::new(), generation: 0 }
+    }
+
     /// A file on a Server. Its identity is the Server and the path; it is
     /// shown as `<server>:<path>`.
     pub fn remote(server_id: &str, server_name: &str, path: &str) -> Self {
-        Self {
-            file_id: format!("remote:{server_id}:{path}"),
-            display_name: format!("{server_name}:{path}"),
-            path: None,
-            added_seq: 0,
-            markers: Vec::new(),
-            remote: Some(RemoteRef::file(server_id, path)),
-            entry: None,
-            from_glob: None,
-            copy: None,
-            generation: 0,
-        }
+        Self::new(
+            format!("remote:{server_id}:{path}"),
+            format!("{server_name}:{path}"),
+            FileOrigin::Remote { remote: RemoteRef::file(server_id, path), from_glob: None },
+        )
     }
 
     /// Whether the file is a Remote Command.
     fn is_remote_command(&self) -> bool {
-        self.remote.as_ref().is_some_and(RemoteRef::is_command)
+        matches!(&self.origin, FileOrigin::Remote { remote, .. } if remote.is_command())
     }
 
     /// Build a file from a filesystem path: id and display name come from it.
     pub fn from_path(path: &str) -> Self {
         let display_name = local_path::file_name(path, PathStyle::native()).unwrap_or(path).to_string();
-        Self {
-            file_id: path.to_string(),
-            display_name,
-            path: Some(path.to_string()),
-            added_seq: 0,
-            markers: Vec::new(),
-            remote: None,
-            entry: None,
-            from_glob: None,
-            copy: None,
-            generation: 0,
-        }
+        Self::new(path.to_string(), display_name, FileOrigin::Disk { path: path.to_string() })
     }
 
     /// A file inside an Archive. Its identity is the Archive and the entry;
@@ -223,18 +281,11 @@ impl LogFile {
         let archive_path = Path::new(archive);
         let archive_name = local_path::file_name(archive, PathStyle::native()).unwrap_or(archive).to_string();
         let lone_gz = crate::archive::SINGLE_SUFFIXES.iter().any(|s| archive_name.ends_with(s)) && entry == crate::archive::gz_entry_name(archive_path);
-        Self {
-            file_id: format!("{archive}!/{entry}"),
-            display_name: if lone_gz { entry.to_string() } else { format!("{archive_name} › {entry}") },
-            path: Some(archive.to_string()),
-            added_seq: 0,
-            markers: Vec::new(),
-            remote: None,
-            entry: Some(entry.to_string()),
-            from_glob: None,
-            copy: None,
-            generation: 0,
-        }
+        Self::new(
+            format!("{archive}!/{entry}"),
+            if lone_gz { entry.to_string() } else { format!("{archive_name} › {entry}") },
+            FileOrigin::ArchiveEntry { archive: archive.to_string(), entry: entry.to_string() },
+        )
     }
 
     /// How many Generations back a line read in `generation` is.
@@ -500,7 +551,10 @@ impl LogSpace {
         self.files
             .iter()
             .filter(|f| except != Some(f.file_id.as_str()))
-            .filter_map(|f| f.remote.as_ref().map(|r| r.server_id.as_str()))
+            .filter_map(|f| match &f.origin {
+                FileOrigin::Remote { remote, .. } => Some(remote.server_id.as_str()),
+                _ => None,
+            })
             .chain(self.globs.iter().filter(|g| except != Some(g.glob_id.as_str())).map(|g| g.server_id.as_str()))
             .next()
     }
@@ -515,8 +569,8 @@ impl LogSpace {
         self.forget_file_view(file_id);
         let file = self.files.remove(pos);
         // A file the user takes out of a Live Glob is not added again by it.
-        if let (Some(glob_id), Some(path)) =
-            (file.from_glob.as_deref(), file.remote.as_ref().and_then(|r| r.path()))
+        if let FileOrigin::Remote { remote, from_glob: Some(glob_id) } = &file.origin
+            && let Some(path) = remote.path()
         {
             if let Some(glob) = self.glob_mut(glob_id) {
                 if !glob.excluded.iter().any(|p| p == path) {
@@ -566,5 +620,104 @@ mod tests {
         let space: LogSpace = serde_json::from_str(old).unwrap();
         assert_eq!(space.kind, LogSpaceKind::Static);
         assert_eq!(space.name, "a");
+    }
+
+    /// A file as an older version saved it, with its origin in optional fields.
+    fn saved(origin: &str) -> String {
+        format!(r#"{{"file_id":"f1","display_name":"app.log","added_seq":3,"markers":[],{origin}}}"#)
+    }
+
+    /// Reads a saved file, checks its origin, and that it is written back in
+    /// the same flat shape (what older versions read).
+    fn reads_as(json: &str, origin: FileOrigin) {
+        let file: LogFile = serde_json::from_str(json).unwrap();
+        assert_eq!(file.origin, origin);
+        assert_eq!((file.file_id.as_str(), file.display_name.as_str(), file.added_seq), ("f1", "app.log", 3));
+        let written = serde_json::to_value(&file).unwrap();
+        let mut expected: serde_json::Value = serde_json::from_str(json).unwrap();
+        for key in ["path", "remote", "entry", "from_glob"] {
+            expected.as_object_mut().unwrap().entry(key).or_insert(serde_json::Value::Null);
+        }
+        assert_eq!(written, expected, "written in the shape it was read in");
+        assert_eq!(serde_json::from_value::<LogFile>(written).unwrap(), file, "round-trips");
+    }
+
+    #[test]
+    fn a_saved_file_on_disk_reads_as_disk() {
+        reads_as(&saved(r#""path":"/var/log/app.log","remote":null,"entry":null,"from_glob":null"#), FileOrigin::Disk { path: "/var/log/app.log".into() });
+        // Written before `remote`, `entry` and `from_glob` were there.
+        reads_as(&saved(r#""path":"/var/log/app.log""#), FileOrigin::Disk { path: "/var/log/app.log".into() });
+    }
+
+    #[test]
+    fn a_saved_archive_entry_reads_as_an_archive_entry() {
+        reads_as(
+            &saved(r#""path":"/tmp/logs.zip","remote":null,"entry":"a/app.log","from_glob":null"#),
+            FileOrigin::ArchiveEntry { archive: "/tmp/logs.zip".into(), entry: "a/app.log".into() },
+        );
+    }
+
+    #[test]
+    fn a_saved_remote_file_reads_as_remote() {
+        let remote = RemoteRef::file("srv-1", "/var/log/app.log");
+        reads_as(
+            &saved(r#""path":null,"remote":{"server_id":"srv-1","target":{"File":{"path":"/var/log/app.log"}}},"entry":null,"from_glob":null"#),
+            FileOrigin::Remote { remote: remote.clone(), from_glob: None },
+        );
+        // The older form of the Remote File, a `path` and no `target`, reads too.
+        let old: LogFile = serde_json::from_str(&saved(r#""path":null,"remote":{"server_id":"srv-1","path":"/var/log/app.log"}"#)).unwrap();
+        assert_eq!(old.origin, FileOrigin::Remote { remote, from_glob: None });
+    }
+
+    #[test]
+    fn a_saved_remote_file_of_a_live_glob_keeps_its_glob() {
+        reads_as(
+            &saved(r#""path":null,"remote":{"server_id":"srv-1","target":{"File":{"path":"/var/log/app.log"}}},"entry":null,"from_glob":"glob-2""#),
+            FileOrigin::Remote { remote: RemoteRef::file("srv-1", "/var/log/app.log"), from_glob: Some("glob-2".into()) },
+        );
+    }
+
+    #[test]
+    fn a_saved_remote_command_reads_as_remote_and_drops_its_markers_in_a_space() {
+        let command = r#""path":null,"remote":{"server_id":"srv-1","target":{"Command":{"command":"journalctl -f","preset":null,"restart_on_exit":false}}},"entry":null,"from_glob":null"#;
+        let remote = RemoteRef {
+            server_id: "srv-1".into(),
+            target: RemoteTarget::Command { command: "journalctl -f".into(), preset: None, restart_on_exit: false },
+            start_time: None,
+        };
+        reads_as(&saved(command), FileOrigin::Remote { remote, from_glob: None });
+        let marked = saved(command).replace(r#""markers":[]"#, r##""markers":[{"line":1,"range":{"start":0,"end":2},"color":{"Custom":"#ff0000"}}]"##);
+        assert_eq!(serde_json::from_str::<LogFile>(&marked).unwrap().markers.len(), 1);
+        let space: LogSpace = serde_json::from_str(&format!(r#"{{"id":"s","name":"s","kind":"Live","files":[{marked}]}}"#)).unwrap();
+        assert!(space.files[0].markers.is_empty());
+    }
+
+    #[test]
+    fn a_saved_remote_copy_reads_as_a_remote_copy() {
+        reads_as(
+            &saved(r#""path":null,"remote":null,"entry":null,"from_glob":null,"copy":"/data/copies/c-1""#),
+            FileOrigin::RemoteCopy { dir: "/data/copies/c-1".into() },
+        );
+    }
+
+    #[test]
+    fn a_saved_file_with_no_origin_is_left_out_of_its_space() {
+        let none = saved(r#""path":null,"remote":null,"entry":null,"from_glob":null"#);
+        assert!(serde_json::from_str::<LogFile>(&none).is_err());
+        let disk = saved(r#""path":"/var/log/app.log""#);
+        let space: LogSpace = serde_json::from_str(&format!(r#"{{"id":"s","name":"s","kind":"Static","files":[{none},{disk}]}}"#)).unwrap();
+        assert_eq!(space.files.len(), 1);
+    }
+
+    #[test]
+    fn a_file_taken_out_of_a_live_glob_is_excluded_from_it() {
+        let mut space = LogSpace::new("s".into(), "s".into(), LogSpaceKind::Live);
+        let glob = space.add_live_glob("srv-1", "/var/log", "*.log").unwrap();
+        let mut file = LogFile::remote("srv-1", "srv-1", "/var/log/app.log");
+        file.origin = FileOrigin::Remote { remote: RemoteRef::file("srv-1", "/var/log/app.log"), from_glob: Some(glob.clone()) };
+        let id = file.file_id.clone();
+        space.files.push(file);
+        space.remove_file(&id).unwrap();
+        assert_eq!(space.globs[0].excluded, vec!["/var/log/app.log".to_string()]);
     }
 }
