@@ -705,30 +705,66 @@ const RULER_MATCH: (f32, f32) = (1.0, 6.0);
 const RULER_MARK_H: f32 = 2.0;
 const RULER_MATCH_H: f32 = 3.0;
 
+/// What the ruler marks in one stretch of the file: 0 nothing, 1 a warning, 2 an error.
+fn bucket_mark(b: &crate::file::Bucket) -> u8 {
+    if b.errors > 0 {
+        2
+    } else if b.warns > 0 {
+        1
+    } else {
+        0
+    }
+}
+
 /// The overview ruler: where the errors and warnings are in the whole file, and the Matches of Search.
+///
+/// Its two kinds of marks are made apart, each only when what it shows
+/// changed: the Error / Warn marks when a stretch's mark changes (a Live
+/// batch sets `stats` again with new counts, mostly the same marks), the
+/// Match ticks when Search's `marks` change (by value, not by build).
+/// Views, not a canvas: a canvas drew no faster (`tests/ruler_cost.rs`)
+/// and has to draw again whenever the ruler's height changes.
 pub fn ruler(w: Ws) -> impl IntoElement {
     let Ws { stats, search, .. } = w;
-    dynamic(move || {
-        let mut r = view().w(px(size::RULER_W)).h_full().flex_none().relative().bg(rgb(pal::RULER.get())).border_l(px(1.0)).border_color(rgb(pal::LINE_SOFT.get())).test_id("ruler");
-        if let Some(s) = stats.get() {
-            let n = s.buckets.len().max(1) as f32;
-            for (i, b) in s.buckets.iter().enumerate() {
-                let top = relative(i as f32 / n);
-                if b.errors > 0 {
-                    r = r.child(view().absolute().left(px(RULER_ERROR.0)).w(px(RULER_ERROR.1)).h(px(RULER_MARK_H)).top(top).rounded(px(1.0)).bg(rgb(pal::ERROR.get())));
-                } else if b.warns > 0 {
-                    r = r.child(view().absolute().left(px(RULER_WARN.0)).w(px(RULER_WARN.1)).h(px(RULER_MARK_H)).top(top).rounded(px(1.0)).bg(rgb(pal::WARN.get())));
-                }
+    let levels = computed(move || stats.with(|s| s.as_ref().map(|s| s.buckets.iter().map(bucket_mark).collect::<Vec<u8>>()).unwrap_or_default()));
+    let matches = computed(move || search.found.with(|m| m.marks.clone()));
+    view()
+        .w(px(size::RULER_W))
+        .h_full()
+        .flex_none()
+        .relative()
+        .bg(move || rgb(pal::RULER.get()))
+        .border_l(px(1.0))
+        .border_color(move || rgb(pal::LINE_SOFT.get()))
+        .test_id("ruler")
+        .child(dynamic(move || {
+            let levels = levels.get();
+            let n = levels.len().max(1) as f32;
+            let (error, warn) = (pal::ERROR.get(), pal::WARN.get());
+            let mut marks = Vec::new();
+            for (i, l) in levels.iter().enumerate().filter(|(_, l)| **l > 0) {
+                let ((left, width), color) = if *l == 2 { (RULER_ERROR, error) } else { (RULER_WARN, warn) };
+                marks.push(view().absolute().left(px(left)).w(px(width)).h(px(RULER_MARK_H)).top(relative(i as f32 / n)).rounded(px(1.0)).bg(rgb(color)));
             }
-        }
+            #[cfg(any(test, feature = "testing"))]
+            crate::probe::ruler_marks(marks.len());
+            marks
+        }))
         // The Matches, over the errors: a short amber tick at the left edge.
-        let marks = search.found.with(|m| m.marks.clone());
-        let n = marks.len().max(1) as f32;
-        for (i, _) in marks.iter().enumerate().filter(|(_, on)| **on) {
-            r = r.child(view().absolute().left(px(RULER_MATCH.0)).w(px(RULER_MATCH.1)).h(px(RULER_MATCH_H)).top(relative(i as f32 / n)).rounded(px(1.0)).bg(rgb(pal::RULER_MATCH.get())).test_id("ruler-match"));
-        }
-        r
-    })
+        .child(dynamic(move || {
+            let on = matches.get();
+            let n = on.len().max(1) as f32;
+            let color = pal::RULER_MATCH.get();
+            let ticks: Vec<View> = on
+                .iter()
+                .enumerate()
+                .filter(|(_, on)| **on)
+                .map(|(i, _)| view().absolute().left(px(RULER_MATCH.0)).w(px(RULER_MATCH.1)).h(px(RULER_MATCH_H)).top(relative(i as f32 / n)).rounded(px(1.0)).bg(rgb(color)).test_id("ruler-match"))
+                .collect();
+            #[cfg(any(test, feature = "testing"))]
+            crate::probe::ruler_matches(ticks.len());
+            ticks
+        }))
 }
 
 #[cfg(test)]
