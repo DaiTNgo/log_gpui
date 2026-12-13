@@ -165,7 +165,7 @@ pub fn settings_page(w: Ws) -> View {
                     SetPage::Keymap => keymap_page(w),
                     SetPage::Formats => formats_page(w),
                     SetPage::Terminal => crate::terminal::settings_page(w),
-                    SetPage::Appearance => view().child(rows(w, Some(SetPage::Appearance))).child(dynamic(move || crate::theme_ui::notes(w))),
+                    SetPage::Appearance => view().child(rows(w, Some(SetPage::Appearance))).child(dynamic(move || crate::theme_ui::notes(w))).child(crate::diagnostics::settings_block(w)),
                     SetPage::Agents => view().child(rows(w, Some(SetPage::Agents))).child(dynamic(move || mcp_server(w))),
                     p => rows(w, Some(p)),
                 }

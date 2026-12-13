@@ -27,6 +27,7 @@ pub fn commands() -> Vec<Command> {
         c("highlight.color", "Highlight", "Color…", "mod+shift+h", true, None, |w| w.color_menu()),
         c("bookmark.add_lines", "Bookmark", "Add Lines", "b", true, None, |w| w.bookmark_lines(None)),
         c("bookmark.add_to_last", "Bookmark", "Add to Last Used", "shift+b", true, None, |w| w.add_to_last()),
+        crate::diagnostics::command(),
         c("log_format.edit_this", "Log Format", "Edit for This File…", "", true, None, crate::log_format_ui::open_space_format),
         // No Shortcut of its own: the Keymap can give it one.
         Command { keymap: Some(log_core::keymap::Command::ToggleInspectorPretty), ..c("inspector.toggle_pretty", "Inspector", "Toggle Pretty", "", false, Some(crate::inspector::pretty_on), crate::inspector::toggle_pretty) },

@@ -204,6 +204,11 @@ impl Prefs {
         crate::config_file::write_to(&prefs_file(), &text);
     }
 
+    /// Every changed setting as `(key, value)`, by key.
+    pub fn changed(&self) -> Vec<(String, String)> {
+        self.changed.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+    }
+
     pub fn is_changed(&self, key: &str) -> bool {
         self.changed.contains_key(key)
     }
