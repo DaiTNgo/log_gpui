@@ -84,6 +84,7 @@ pub struct Setting {
 
 /// The settings of the design's Settings tab, by page.
 pub const SETTINGS: &[Setting] = &[
+    Setting { key: "theme", label: "Theme", page: "Appearance" },
     Setting { key: "searchHighlight", label: "Search Highlight", page: "Log view" },
     Setting { key: "syntaxColor", label: "Syntax Color", page: "Log view" },
     Setting { key: "valueColors", label: "Value Colors", page: "Log view" },
@@ -212,6 +213,7 @@ pub fn builtin() -> Vec<Command> {
         c("navigate.prev_break", "Navigate", "Previous Break", "", Some(K::GoPrevBreak), true, None, |w| crate::view_nav::jump_break(w, false)),
         c("inspector.toggle", "Inspector", "Show / Hide", "", Some(K::ToggleInspector), true, Some(|w| crate::bottom::in_sight(w, FpTab::Inspector)), |w| crate::bottom::open_on(w, FpTab::Inspector)),
         c("command_palette.toggle", "Workspace", "Command Palette", "", Some(K::CommandPalette), false, None, toggle),
+        c("theme.select", "Theme", "Select…", "", None, false, None, crate::theme_ui::open),
     ]
 }
 
@@ -485,7 +487,7 @@ fn name_text(name: &str, cut: usize, mask: &[bool]) -> Text {
             j += 1;
         }
         let seg: String = chars[i..j].iter().collect();
-        let color = if hit { pal::ACCENT_TEXT } else if head { pal::HINT } else { pal::FG };
+        let color = if hit { pal::ACCENT_TEXT.get() } else if head { pal::HINT.get() } else { pal::FG.get() };
         out = out.child(text(SharedString::from(seg)).text_color(rgb(color)).font_weight(FontWeight(if hit { 600 } else { 400 })));
         i = j;
     }
@@ -522,7 +524,7 @@ pub fn palette_overlay(w: Ws) -> impl IntoElement {
             for r in rows {
                 match r {
                     Row::Head(h) => {
-                        v = v.child(view().pt(px(8.0)).pb(px(3.0)).px(px(10.0)).child(ui(h.to_uppercase()).text_size(px(11.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FAINT))));
+                        v = v.child(view().pt(px(8.0)).pb(px(3.0)).px(px(10.0)).child(ui(h.to_uppercase()).text_size(px(11.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FAINT.get()))));
                     }
                     Row::Cmd(c, mask) => {
                         let on_row = k == sel;
@@ -540,8 +542,8 @@ pub fn palette_overlay(w: Ws) -> impl IntoElement {
                             .pr(px(6.0))
                             .rounded(px(5.0))
                             .cursor_pointer()
-                            .bg(rgb(if on_row { pal::ACCENT_ROW } else { pal::BG }))
-                            .hover(|s| s.bg(rgb(if on_row { pal::ACCENT_ROW } else { pal::HOVER })))
+                            .bg(rgb(if on_row { pal::ACCENT_ROW.get() } else { pal::BG.get() }))
+                            .hover(|s| s.bg(rgb(if on_row { pal::ACCENT_ROW.get() } else { pal::HOVER.get() })))
                             .label(name.clone())
                             .test_id(&format!("pal-{}", c.id.replace('.', "-")))
                             .on_press({
@@ -550,14 +552,14 @@ pub fn palette_overlay(w: Ws) -> impl IntoElement {
                             })
                             .child(name_text(&name, cut, &mask).flex_1().min_w(px(0.0)).truncate());
                         if let Some(on) = c.on {
-                            row = row.child(if on(w) { tag("On", pal::OK_TEXT, pal::OK_SOFT) } else { tag("Off", pal::HINT, pal::CHROME) });
+                            row = row.child(if on(w) { tag("On", pal::OK_TEXT.get(), pal::OK_SOFT.get()) } else { tag("Off", pal::HINT.get(), pal::CHROME.get()) });
                         }
                         if changed {
-                            row = row.child(tag("Changed", pal::HINT, pal::CHROME));
+                            row = row.child(tag("Changed", pal::HINT.get(), pal::CHROME.get()));
                         }
                         if !stroke.is_empty() {
                             row = row.child(
-                                view().px(px(6.0)).py(px(1.0)).rounded(px(4.0)).border_1().border_color(rgb(pal::LINE)).bg(rgb(pal::RULER)).child(mono(key_label(&stroke)).text_size(px(11.5)).text_color(rgb(pal::MUTED))),
+                                view().px(px(6.0)).py(px(1.0)).rounded(px(4.0)).border_1().border_color(rgb(pal::LINE.get())).bg(rgb(pal::RULER.get())).child(mono(key_label(&stroke)).text_size(px(11.5)).text_color(rgb(pal::MUTED.get()))),
                             );
                         }
                         // The keyboard button: change the shortcut on Settings' Keymap page, without running the command.
@@ -569,11 +571,11 @@ pub fn palette_overlay(w: Ws) -> impl IntoElement {
                                 .items_center()
                                 .justify_center()
                                 .opacity(if on_row { 1.0 } else { 0.35 })
-                                .hover(|s| s.bg(rgb(pal::HOVER)).opacity(1.0))
+                                .hover(|s| s.bg(rgb(pal::HOVER.get())).opacity(1.0))
                                 .label("Change shortcut")
                                 .test_id(&format!("pal-rebind-{}", c.id.replace('.', "-")))
                                 .on_press(move || to_settings(w, SettingsJump::Rebind(c.id.clone())))
-                                .child(icon(KEYBOARD, 14.0).text_color(rgb(pal::HINT))),
+                                .child(icon(KEYBOARD, 14.0).text_color(rgb(pal::HINT.get()))),
                         );
                         v = v.child(row);
                     }
@@ -594,13 +596,13 @@ pub fn palette_overlay(w: Ws) -> impl IntoElement {
                                 .pr(px(10.0))
                                 .rounded(px(5.0))
                                 .cursor_pointer()
-                                .bg(rgb(if on_row { pal::ACCENT_ROW } else { pal::BG }))
-                                .hover(|st| st.bg(rgb(if on_row { pal::ACCENT_ROW } else { pal::HOVER })))
+                                .bg(rgb(if on_row { pal::ACCENT_ROW.get() } else { pal::BG.get() }))
+                                .hover(|st| st.bg(rgb(if on_row { pal::ACCENT_ROW.get() } else { pal::HOVER.get() })))
                                 .label(name.clone())
                                 .test_id(&format!("pal-setting-{}", s.key))
                                 .on_press(move || to_settings(w, SettingsJump::Setting(s.key)))
                                 .child(name_text(&name, "Settings: ".len(), &m).flex_1().min_w(px(0.0)).truncate())
-                                .child(ui(s.page).text_size(px(11.5)).text_color(rgb(pal::FAINT))),
+                                .child(ui(s.page).text_size(px(11.5)).text_color(rgb(pal::FAINT.get()))),
                         );
                     }
                 }
@@ -614,13 +616,13 @@ pub fn palette_overlay(w: Ws) -> impl IntoElement {
                         .pb(px(12.0))
                         .px(px(10.0))
                         .gap(px(8.0))
-                        .child(ui(format!("No command matches “{typed}”.")).text_size(px(13.0)).text_color(rgb(pal::FG2)))
+                        .child(ui(format!("No command matches “{typed}”.")).text_size(px(13.0)).text_color(rgb(pal::FG2.get())))
                         .child(
                             view()
                                 .cursor_pointer()
                                 .test_id("pal-search-settings")
                                 .on_press(move || to_settings(w, SettingsJump::Search(search.clone())))
-                                .child(ui(format!("Search settings for “{typed}” →")).text_size(px(13.0)).text_color(rgb(pal::ACCENT))),
+                                .child(ui(format!("Search settings for “{typed}” →")).text_size(px(13.0)).text_color(rgb(pal::ACCENT.get()))),
                         ),
                 );
             }
@@ -643,14 +645,14 @@ pub fn palette_overlay(w: Ws) -> impl IntoElement {
             }
             SharedString::from(t)
         };
-        let hint = |k: &'static str, t: &'static str| view().flex_row().gap(px(4.0)).child(mono(k).text_size(px(11.5)).text_color(rgb(pal::FAINT))).child(ui(t).text_size(px(11.5)).text_color(rgb(pal::FAINT)));
+        let hint = |k: &'static str, t: &'static str| view().flex_row().gap(px(4.0)).child(mono(k).text_size(px(11.5)).text_color(rgb(pal::FAINT.get()))).child(ui(t).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())));
         let dialog = view()
             .w(px(600.0))
             .max_h(px(560.0))
             .rounded(px(8.0))
             .border_1()
-            .border_color(rgb(pal::SEP))
-            .bg(rgb(pal::BG))
+            .border_color(rgb(pal::SEP.get()))
+            .bg(rgb(pal::BG.get()))
             .overflow_hidden()
             .label("Command Palette")
             .test_id("palette")
@@ -665,8 +667,8 @@ pub fn palette_overlay(w: Ws) -> impl IntoElement {
                     .pl(px(14.0))
                     .pr(px(12.0))
                     .border_b(px(1.0))
-                    .border_color(rgb(pal::LINE_SOFT))
-                    .child(icon(PROMPT, 14.0).text_color(rgb(pal::FAINT)))
+                    .border_color(rgb(pal::LINE_SOFT.get()))
+                    .child(icon(PROMPT, 14.0).text_color(rgb(pal::FAINT.get())))
                     .child(
                         input()
                             .flex_1()
@@ -683,7 +685,7 @@ pub fn palette_overlay(w: Ws) -> impl IntoElement {
                             .element_ref(&p.field)
                             .test_id("pal-input"),
                     )
-                    .child(ui(scope).text_size(px(11.5)).text_color(rgb(pal::FAINT)).test_id("pal-scope")),
+                    .child(ui(scope).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())).test_id("pal-scope")),
             )
             .child(scroll().flex_1().min_h(px(0.0)).max_h(px(470.0)).child(list))
             .child(
@@ -695,12 +697,12 @@ pub fn palette_overlay(w: Ws) -> impl IntoElement {
                     .px(px(12.0))
                     .py(px(6.0))
                     .border_t(px(1.0))
-                    .border_color(rgb(pal::LINE_SOFT))
+                    .border_color(rgb(pal::LINE_SOFT.get()))
                     .child(hint("↑↓", "choose"))
                     .child(hint("↵", "run"))
                     .child(hint("Esc", "close"))
                     .child(spacer())
-                    .child(ui(count).text_size(px(11.5)).text_color(rgb(pal::FAINT)).test_id("pal-count")),
+                    .child(ui(count).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())).test_id("pal-count")),
             );
         view()
             .absolute()
@@ -711,7 +713,7 @@ pub fn palette_overlay(w: Ws) -> impl IntoElement {
             .items_center()
             .pt(px(64.0))
             .test_id("palette-overlay")
-            .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(rgba(pal::BACKDROP)).test_id("palette-backdrop").on_press(move || close(w)))
+            .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(rgba(pal::BACKDROP.get())).test_id("palette-backdrop").on_press(move || close(w)))
             .child(dialog)
     })
 }

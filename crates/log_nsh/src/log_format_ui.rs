@@ -432,14 +432,6 @@ fn close_now(w: Ws, page: &str) {
 
 // ----- the page ---------------------------------------------------------------
 
-/// Background of each field, in template order (the design's).
-/// No red or amber: those mean an error and a warning.
-const FIELD_BG: [u32; 7] = [0xDCE5F6, 0xDDF0F4, 0xD8F0E0, 0xEADCF7, 0xF5E1F1, 0xE3EEF0, 0xECF3DE];
-/// Text of each field in the template line, darker, in the same order.
-const FIELD_FG: [u32; 7] = [0x1D4FB0, 0x0E7490, 0x1F7A4D, 0x7A3EB1, 0x9C2F8F, 0x2F6F7A, 0x3F6212];
-const RED: u32 = pal::ERROR;
-const AMBER: u32 = pal::WARN_TEXT;
-const GREEN: u32 = pal::OK_TEXT;
 
 /// What each Format Token reads, and an example.
 fn token_help(t: &str) -> (&'static str, &'static str) {
@@ -537,14 +529,14 @@ pub fn format_page(w: Ws, page: String) -> View {
     // Read once: the page is built again only when another tab shows.
     let d0 = untracked(|| draft(w, &page));
     let Some(d0) = d0 else {
-        return view().flex_1().p(px(24.0)).bg(rgb(pal::BG)).test_id("page").child(ui(format!("No Log Format named {page}.")).text_color(rgb(pal::MUTED)));
+        return view().flex_1().p(px(24.0)).bg(rgb(pal::BG.get())).test_id("page").child(ui(format!("No Log Format named {page}.")).text_color(rgb(pal::MUTED.get())));
     };
     let get = {
         let p = p.clone();
         move || draft(w, &p).unwrap_or_else(|| d0.clone())
     };
     let crumb = |t: &'static str, id: &'static str| {
-        view().cursor_pointer().test_id(id).on_press(move || crate::settings::open(w, SetPage::Formats)).child(ui(t).text_size(px(12.0)).text_color(rgb(pal::HINT)))
+        view().cursor_pointer().test_id(id).on_press(move || crate::settings::open(w, SetPage::Formats)).child(ui(t).text_size(px(12.0)).text_color(rgb(pal::HINT.get())))
     };
     let g1 = get.clone();
     let g2 = get.clone();
@@ -558,27 +550,27 @@ pub fn format_page(w: Ws, page: String) -> View {
         .pl(px(14.0))
         .pr(px(10.0))
         .border_b(px(1.0))
-        .border_color(rgb(pal::LINE_SOFT))
+        .border_color(rgb(pal::LINE_SOFT.get()))
         .child(crumb("Settings", "crumb-settings"))
-        .child(ui("›").text_color(rgb(pal::GHOST)))
+        .child(ui("›").text_color(rgb(pal::GHOST.get())))
         .child(crumb("Log Formats", "crumb-formats"))
-        .child(ui("›").text_color(rgb(pal::GHOST)))
+        .child(ui("›").text_color(rgb(pal::GHOST.get())))
         .child(ui(move || SharedString::from(g1().name)).text_size(px(12.0)))
         .child(spacer())
         .child(dynamic(move || {
             let d = g2();
             let n = count_files(w, &d);
             let (t, c) = if compile_template(&d.template).is_err() {
-                ("Fix the template to save".to_string(), RED)
+                ("Fix the template to save".to_string(), pal::ERROR.get())
             } else if d.dirty() {
-                ("Preview only — the open files still use the saved template".to_string(), AMBER)
+                ("Preview only — the open files still use the saved template".to_string(), pal::WARN_TEXT.get())
             } else {
-                (format!("Saved · used by {n} open file{}", if n == 1 { "" } else { "s" }), GREEN)
+                (format!("Saved · used by {n} open file{}", if n == 1 { "" } else { "s" }), pal::OK_TEXT.get())
             };
             let note = w.fmt.note.get();
             let mut v = view().flex_row().items_center().gap(px(6.0));
             if !note.is_empty() {
-                v = v.child(ui(note).text_size(px(12.0)).text_color(rgb(RED)).test_id("format-note"));
+                v = v.child(ui(note).text_size(px(12.0)).text_color(rgb(pal::ERROR.get())).test_id("format-note"));
             }
             let ok = compile_template(&d.template).is_ok() && d.dirty();
             let label = if !d.dirty() {
@@ -597,12 +589,12 @@ pub fn format_page(w: Ws, page: String) -> View {
                         .rounded(px(5.0))
                         .justify_center()
                         .border_1()
-                        .border_color(rgb(pal::LINE))
+                        .border_color(rgb(pal::LINE.get()))
                         .opacity(if d.dirty() { 1.0 } else { 0.4 })
                         .cursor_pointer()
                         .test_id("format-revert")
                         .on_press(move || revert(w, &pr))
-                        .child(ui("Revert").text_size(px(12.0)).text_color(rgb(pal::FG2))),
+                        .child(ui("Revert").text_size(px(12.0)).text_color(rgb(pal::FG2.get()))),
                 )
                 .child(
                     view()
@@ -610,7 +602,7 @@ pub fn format_page(w: Ws, page: String) -> View {
                         .px(px(10.0))
                         .rounded(px(5.0))
                         .justify_center()
-                        .bg(rgb(if ok { pal::ACCENT } else { pal::ACCENT_OFF }))
+                        .bg(rgb(if ok { pal::ACCENT.get() } else { pal::ACCENT_OFF.get() }))
                         .cursor_pointer()
                         .test_id("format-save")
                         .on_press(move || {
@@ -618,7 +610,7 @@ pub fn format_page(w: Ws, page: String) -> View {
                                 save(w, &ps);
                             }
                         })
-                        .child(ui(label).text_size(px(12.0)).text_color(rgb(pal::BG)).font_weight(FontWeight(500))),
+                        .child(ui(label).text_size(px(12.0)).text_color(rgb(pal::BG.get())).font_weight(FontWeight(500))),
                 )
         }));
 
@@ -637,7 +629,7 @@ pub fn format_page(w: Ws, page: String) -> View {
             n => format!(" Saving re-reads {n} open files."),
         };
         let btn = |t: &'static str, id: &'static str, fg: u32, bg: u32| {
-            view().h(px(24.0)).px(px(10.0)).rounded(px(5.0)).justify_center().border_1().border_color(rgb(pal::LINE)).bg(rgb(bg)).cursor_pointer().test_id(id).child(ui(t).text_size(px(12.0)).text_color(rgb(fg)))
+            view().h(px(24.0)).px(px(10.0)).rounded(px(5.0)).justify_center().border_1().border_color(rgb(pal::LINE.get())).bg(rgb(bg)).cursor_pointer().test_id(id).child(ui(t).text_size(px(12.0)).text_color(rgb(fg)))
         };
         let (pc, pd, ps) = (pa.clone(), pa.clone(), pa.clone());
         view()
@@ -647,19 +639,19 @@ pub fn format_page(w: Ws, page: String) -> View {
             .gap(px(10.0))
             .px(px(14.0))
             .py(px(8.0))
-            .bg(rgb(pal::WARN_SOFT))
+            .bg(rgb(pal::WARN_SOFT.get()))
             .border_b(px(1.0))
-            .border_color(rgb(pal::WARN_EDGE))
+            .border_color(rgb(pal::WARN_EDGE.get()))
             .label("Unsaved changes")
             .test_id("format-ask")
-            .child(ui(format!("{name} has changes that are not saved.{reads}")).text_color(rgb(pal::WARN_INK)))
+            .child(ui(format!("{name} has changes that are not saved.{reads}")).text_color(rgb(pal::WARN_INK.get())))
             .child(spacer())
-            .child(btn("Cancel", "ask-cancel", pal::FG2, pal::BG).on_press(move || {
+            .child(btn("Cancel", "ask-cancel", pal::FG2.get(), pal::BG.get()).on_press(move || {
                 let _ = &pc;
                 w.fmt.ask.set(None)
             }))
-            .child(btn("Discard", "ask-discard", RED, pal::BG).on_press(move || close_now(w, &pd)))
-            .child(btn("Save", "ask-save", pal::BG, if can { pal::ACCENT } else { pal::ACCENT_OFF }).on_press(move || {
+            .child(btn("Discard", "ask-discard", pal::ERROR.get(), pal::BG.get()).on_press(move || close_now(w, &pd)))
+            .child(btn("Save", "ask-save", pal::BG.get(), if can { pal::ACCENT.get() } else { pal::ACCENT_OFF.get() }).on_press(move || {
                 if can && save(w, &ps) {
                     let name = draft(w, &ps).map(|d| d.page).unwrap_or(ps.clone());
                     close_now(w, &name);
@@ -670,7 +662,7 @@ pub fn format_page(w: Ws, page: String) -> View {
     view()
         .flex_1()
         .min_h(px(0.0))
-        .bg(rgb(pal::BG))
+        .bg(rgb(pal::BG.get()))
         .test_id("page")
         .child(top)
         .child(ask)
@@ -685,7 +677,7 @@ pub fn format_page(w: Ws, page: String) -> View {
 fn origin_note(w: Ws, page: String) -> View {
     view().flex_none().child(dynamic(move || {
         let link = |t: String, id: &'static str, go: Box<dyn Fn()>| {
-            view().cursor_pointer().test_id(id).on_press(move || go()).child(ui(t).text_size(px(12.0)).text_color(rgb(pal::ACCENT)))
+            view().cursor_pointer().test_id(id).on_press(move || go()).child(ui(t).text_size(px(12.0)).text_color(rgb(pal::ACCENT.get())))
         };
         let (text, action) = match origin_of(w, &page) {
             Some(Origin::Space(id)) if merged_space(w, id).is_some() => {
@@ -701,21 +693,21 @@ fn origin_note(w: Ws, page: String) -> View {
             .gap(px(10.0))
             .px(px(14.0))
             .py(px(6.0))
-            .bg(rgb(pal::ACCENT_SOFT))
+            .bg(rgb(pal::ACCENT_SOFT.get()))
             .border_b(px(1.0))
-            .border_color(rgb(pal::LINE_SOFT))
+            .border_color(rgb(pal::LINE_SOFT.get()))
             .test_id("format-origin")
-            .child(ui(text).text_size(px(12.0)).text_color(rgb(pal::FG2)).test_id("format-origin-text"))
+            .child(ui(text).text_size(px(12.0)).text_color(rgb(pal::FG2.get())).test_id("format-origin-text"))
             .child(action)
     }))
 }
 
 fn label_input(label: &'static str, field: nsh_core::element::Input) -> View {
-    view().gap(px(5.0)).child(ui(label).text_size(px(11.5)).text_color(rgb(pal::HINT))).child(field)
+    view().gap(px(5.0)).child(ui(label).text_size(px(11.5)).text_color(rgb(pal::HINT.get()))).child(field)
 }
 
 fn field_box() -> nsh_core::element::Input {
-    input().h(px(28.0)).px(px(8.0)).rounded(px(5.0)).border_1().border_color(rgb(pal::LINE)).text_size(px(12.5))
+    input().h(px(28.0)).px(px(8.0)).rounded(px(5.0)).border_1().border_color(rgb(pal::LINE.get())).text_size(px(12.5))
 }
 
 fn main(w: Ws, page: String, get: impl Fn() -> Draft + Clone + 'static) -> View {
@@ -746,17 +738,17 @@ fn main(w: Ws, page: String, get: impl Fn() -> Draft + Clone + 'static) -> View 
                     )
                     .flex_1(),
                 )
-                .child(view().gap(px(5.0)).child(ui("Used by").text_size(px(11.5)).text_color(rgb(pal::HINT))).child(dynamic(move || {
+                .child(view().gap(px(5.0)).child(ui("Used by").text_size(px(11.5)).text_color(rgb(pal::HINT.get()))).child(dynamic(move || {
                     let u = users_now();
                     let mut v = view().h(px(28.0)).flex_row().items_center().gap(px(6.0));
                     if u.is_empty() {
-                        return v.child(ui("no open file").text_size(px(12.0)).text_color(rgb(pal::FAINT)));
+                        return v.child(ui("no open file").text_size(px(12.0)).text_color(rgb(pal::FAINT.get())));
                     }
                     let files: usize = u.iter().map(|x| x.1).sum();
                     for (name, _) in u {
-                        v = v.child(view().px(px(8.0)).py(px(2.0)).rounded(px(4.0)).bg(rgb(pal::OK_SOFT)).child(ui(name).text_size(px(12.0)).text_color(rgb(GREEN))));
+                        v = v.child(view().px(px(8.0)).py(px(2.0)).rounded(px(4.0)).bg(rgb(pal::OK_SOFT.get())).child(ui(name).text_size(px(12.0)).text_color(rgb(pal::OK_TEXT.get()))));
                     }
-                    v.child(ui(format!("{files} file{} open", if files == 1 { "" } else { "s" })).text_size(px(12.0)).text_color(rgb(pal::HINT)))
+                    v.child(ui(format!("{files} file{} open", if files == 1 { "" } else { "s" })).text_size(px(12.0)).text_color(rgb(pal::HINT.get())))
                 }))),
         )
         .child(cap("Template").mt(px(22.0)).mb(px(6.0)))
@@ -766,7 +758,7 @@ fn main(w: Ws, page: String, get: impl Fn() -> Draft + Clone + 'static) -> View 
                 .px(px(10.0))
                 .rounded(px(6.0))
                 .border_1()
-                .border_color(move || rgb(if compile_template(&g3().template).is_err() { pal::ERROR_EDGE } else { pal::ACCENT_BORDER }))
+                .border_color(move || rgb(if compile_template(&g3().template).is_err() { pal::ERROR_EDGE.get() } else { pal::ACCENT_BORDER.get() }))
                 .font_family(MONO)
                 .text_size(px(13.0))
                 .label("Template")
@@ -780,14 +772,14 @@ fn main(w: Ws, page: String, get: impl Fn() -> Draft + Clone + 'static) -> View 
                 .whitespace_normal()
                 .mt(px(6.0))
                 .text_size(px(11.5))
-                .text_color(rgb(pal::FAINT)),
+                .text_color(rgb(pal::FAINT.get())),
         )
         .child(dynamic(move || fields_and_preview(w, &get())))
 }
 
 /// The template again under its field, each field in its color, the wrong part red and the reason under it.
 fn template_line(t: &str) -> View {
-    let mut line = mono("").text_size(px(12.0)).text_color(rgb(pal::MUTED)).whitespace_normal();
+    let mut line = mono("").text_size(px(12.0)).text_color(rgb(pal::MUTED.get())).whitespace_normal();
     let (err_span, err) = match compile_template(t) {
         Ok(_) => (None, None),
         Err(e) => (Some(e.span.clone()), Some(e.message)),
@@ -802,19 +794,19 @@ fn template_line(t: &str) -> View {
         let bad = err_span.as_ref().is_some_and(|s| s.start < end && (s.end > i || (s.start == s.end && s.start >= i && s.start < end)));
         let mut span = text(SharedString::from(piece.to_string()));
         if bad {
-            span = span.text_color(rgb(RED)).underline().text_decoration_wavy().text_decoration_color(rgb(RED));
+            span = span.text_color(rgb(pal::ERROR.get())).underline().text_decoration_wavy().text_decoration_color(rgb(pal::ERROR.get()));
         } else if piece.starts_with("%{") && piece.contains(':') {
-            span = span.text_color(rgb(FIELD_FG[field % FIELD_FG.len()])).font_weight(FontWeight(600));
+            span = span.text_color(rgb(pal::FIELD_FG[field % pal::FIELD_FG.len()].get())).font_weight(FontWeight(600));
             field += 1;
         } else if piece.starts_with("%{") {
-            span = span.text_color(rgb(pal::FG2));
+            span = span.text_color(rgb(pal::FG2.get()));
         }
         line = line.child(span);
         i = end;
     }
     let mut out = view().mt(px(6.0)).child(line);
     if let Some(e) = err {
-        out = out.child(ui(e).whitespace_normal().mt(px(6.0)).text_size(px(12.0)).text_color(rgb(RED)).test_id("format-error"));
+        out = out.child(ui(e).whitespace_normal().mt(px(6.0)).text_size(px(12.0)).text_color(rgb(pal::ERROR.get())).test_id("format-error"));
     }
     out
 }
@@ -829,20 +821,20 @@ fn fields_and_preview(w: Ws, d: &Draft) -> View {
     let parents: Vec<(usize, &str)> = lines.iter().enumerate().filter(|(i, l)| !cont(*i, l)).map(|(i, l)| (i, l.as_str())).collect();
     let mut out = view();
     let Some(c) = used else {
-        return out.child(ui("The preview starts once the template can be read.").mt(px(22.0)).text_color(rgb(pal::FAINT)));
+        return out.child(ui("The preview starts once the template can be read.").mt(px(22.0)).text_color(rgb(pal::FAINT.get())));
     };
     let preview = preview_format(&c, &parents, parents.iter().map(|(i, l)| (*i, *l)));
     // Fields: name, token, the column it fills, and how many lines it was read on.
     let toks = field_tokens(if stale { &d.good } else { &d.template }, &c.fields);
     let total = parents.len();
     out = out.child(cap("Fields").mt(px(22.0)).mb(px(6.0)));
-    let head = |t: &'static str| ui(t).text_size(px(11.0)).text_color(rgb(pal::FAINT));
+    let head = |t: &'static str| ui(t).text_size(px(11.0)).text_color(rgb(pal::FAINT.get()));
     out = out.child(
         view()
             .flex_row()
             .py(px(4.0))
             .border_b(px(1.0))
-            .border_color(rgb(pal::LINE_SOFT))
+            .border_color(rgb(pal::LINE_SOFT.get()))
             .child(head("Field").w(px(150.0)))
             .child(head("Token").w(px(150.0)))
             .child(head("Column").flex_1())
@@ -852,18 +844,18 @@ fn fields_and_preview(w: Ws, d: &Draft) -> View {
         let hits = preview.lines.iter().filter(|l| l.fields.iter().any(|(r, k)| *k == fi && r.start < r.end)).count();
         let fixed = FIXED_FIELDS.contains(&f.as_str());
         let col = if fixed { format!("{} (fixed column)", f.to_uppercase()) } else { format!("New column “{f}”") };
-        let cov_c = if hits == total { GREEN } else if hits > 0 { AMBER } else { RED };
+        let cov_c = if hits == total { pal::OK_TEXT.get() } else if hits > 0 { pal::WARN_TEXT.get() } else { pal::ERROR.get() };
         out = out.child(
             view()
                 .flex_row()
                 .items_center()
                 .py(px(6.0))
                 .border_b(px(1.0))
-                .border_color(rgb(pal::LINE_FAINT))
+                .border_color(rgb(pal::LINE_FAINT.get()))
                 .test_id(&format!("format-field-{f}"))
-                .child(view().w(px(150.0)).flex_row().items_center().gap(px(7.0)).child(view().w(px(10.0)).h(px(10.0)).rounded(px(3.0)).bg(rgb(FIELD_BG[fi % FIELD_BG.len()]))).child(mono(f.clone())))
-                .child(mono(toks[fi].clone()).w(px(150.0)).text_color(rgb(pal::MUTED)))
-                .child(ui(col).flex_1().text_color(rgb(if fixed { pal::FG2 } else { pal::ACCENT_TEXT })))
+                .child(view().w(px(150.0)).flex_row().items_center().gap(px(7.0)).child(view().w(px(10.0)).h(px(10.0)).rounded(px(3.0)).bg(rgb(pal::FIELD_BG[fi % pal::FIELD_BG.len()].get()))).child(mono(f.clone())))
+                .child(mono(toks[fi].clone()).w(px(150.0)).text_color(rgb(pal::MUTED.get())))
+                .child(ui(col).flex_1().text_color(rgb(if fixed { pal::FG2.get() } else { pal::ACCENT_TEXT.get() })))
                 .child(mono(format!("{hits} of {total} lines")).w(px(110.0)).text_right().text_color(rgb(cov_c))),
         );
     }
@@ -878,24 +870,24 @@ fn fields_and_preview(w: Ws, d: &Draft) -> View {
             .mt(px(22.0))
             .mb(px(6.0))
             .child(cap("Preview"))
-            .child(ui("sample from").text_size(px(12.0)).text_color(rgb(pal::HINT)))
+            .child(ui("sample from").text_size(px(12.0)).text_color(rgb(pal::HINT.get())))
             .child(preview_pick(w, d, source))
-            .child(ui(format!("· first {} lines", lines.len())).text_size(px(12.0)).text_color(rgb(pal::HINT)).truncate().flex_1())
-            .child(ui(summary).text_size(px(12.0)).text_color(rgb(if all { GREEN } else { AMBER })).test_id("format-count")),
+            .child(ui(format!("· first {} lines", lines.len())).text_size(px(12.0)).text_color(rgb(pal::HINT.get())).truncate().flex_1())
+            .child(ui(summary).text_size(px(12.0)).text_color(rgb(if all { pal::OK_TEXT.get() } else { pal::WARN_TEXT.get() })).test_id("format-count")),
     );
     if stale {
-        out = out.child(ui("Showing last valid pattern — the preview updates again once the template is fixed.").mb(px(6.0)).text_size(px(12.0)).text_color(rgb(AMBER)).test_id("format-stale"));
+        out = out.child(ui("Showing last valid pattern — the preview updates again once the template is fixed.").mb(px(6.0)).text_size(px(12.0)).text_color(rgb(pal::WARN_TEXT.get())).test_id("format-stale"));
     }
-    let mut box_ = view().rounded(px(6.0)).border_1().border_color(rgb(pal::LINE_SOFT)).overflow_hidden().opacity(if stale { 0.55 } else { 1.0 }).test_id("format-preview");
+    let mut box_ = view().rounded(px(6.0)).border_1().border_color(rgb(pal::LINE_SOFT.get())).overflow_hidden().opacity(if stale { 0.55 } else { 1.0 }).test_id("format-preview");
     let mut pi = 0usize;
     for (i, l) in lines.iter().enumerate() {
         let (body, note, note_c, bg) = if cont(i, l) {
-            (mono(l.clone()).text_color(rgb(pal::FG)), "goes with the line above", pal::FAINT, pal::BG)
+            (mono(l.clone()).text_color(rgb(pal::FG.get())), "goes with the line above", pal::FAINT.get(), pal::BG.get())
         } else {
             let pl = &preview.lines[pi];
             pi += 1;
             if pl.matched {
-                let mut t = mono("").text_color(rgb(pal::FG));
+                let mut t = mono("").text_color(rgb(pal::FG.get()));
                 let mut at = 0;
                 for (r, k) in &pl.fields {
                     if r.start < at {
@@ -904,15 +896,15 @@ fn fields_and_preview(w: Ws, d: &Draft) -> View {
                     if r.start > at {
                         t = t.child(SharedString::from(l[at..r.start].to_string()));
                     }
-                    t = t.child(text(SharedString::from(l[r.clone()].to_string())).text_color(rgb(FIELD_FG[k % FIELD_FG.len()])));
+                    t = t.child(text(SharedString::from(l[r.clone()].to_string())).text_color(rgb(pal::FIELD_FG[k % pal::FIELD_FG.len()].get())));
                     at = r.end;
                 }
                 if at < l.len() {
                     t = t.child(SharedString::from(l[at..].to_string()));
                 }
-                (t, "", pal::FAINT, pal::BG)
+                (t, "", pal::FAINT.get(), pal::BG.get())
             } else {
-                (mono(l.clone()).text_color(rgb(pal::FG)), "not matched — stays in MESSAGE", AMBER, pal::WARN_SOFT)
+                (mono(l.clone()).text_color(rgb(pal::FG.get())), "not matched — stays in MESSAGE", pal::WARN_TEXT.get(), pal::WARN_SOFT.get())
             }
         };
         box_ = box_.child(
@@ -923,9 +915,9 @@ fn fields_and_preview(w: Ws, d: &Draft) -> View {
                 .px(px(10.0))
                 .py(px(5.0))
                 .border_t(px(1.0))
-                .border_color(rgb(pal::LINE_FAINT))
+                .border_color(rgb(pal::LINE_FAINT.get()))
                 .bg(rgb(bg))
-                .child(mono(format!("{}", i + 1)).w(px(44.0)).text_right().text_size(px(11.0)).text_color(rgb(pal::GHOST)))
+                .child(mono(format!("{}", i + 1)).w(px(44.0)).text_right().text_size(px(11.0)).text_color(rgb(pal::GHOST.get())))
                 .child(view().flex_1().min_w(px(0.0)).child(body.text_size(px(12.0)).whitespace_normal()))
                 .child(ui(note).text_size(px(11.0)).text_color(rgb(note_c))),
         );
@@ -935,7 +927,7 @@ fn fields_and_preview(w: Ws, d: &Draft) -> View {
             .whitespace_normal()
             .mt(px(6.0))
             .text_size(px(11.5))
-            .text_color(rgb(pal::FAINT)),
+            .text_color(rgb(pal::FAINT.get())),
     )
 }
 
@@ -943,9 +935,9 @@ fn fields_and_preview(w: Ws, d: &Draft) -> View {
 fn preview_pick(w: Ws, d: &Draft, source: String) -> View {
     let files = preview_files(w, d);
     let page = d.page.clone();
-    let mut v = view().flex_row().items_center().gap(px(4.0)).px(px(4.0)).rounded(px(4.0)).test_id("format-preview-pick").child(mono(source).text_size(px(11.5)).text_color(rgb(pal::FG2)));
+    let mut v = view().flex_row().items_center().gap(px(4.0)).px(px(4.0)).rounded(px(4.0)).test_id("format-preview-pick").child(mono(source).text_size(px(11.5)).text_color(rgb(pal::FG2.get())));
     if files.len() > 1 {
-        v = v.cursor_pointer().hover(|s| s.bg(rgb(pal::HOVER))).label("Pick another open file this Log Format reads").child(ui("▾").text_size(px(11.0)).text_color(rgb(pal::MUTED))).on_press(move || {
+        v = v.cursor_pointer().hover(|s| s.bg(rgb(pal::HOVER.get()))).label("Pick another open file this Log Format reads").child(ui("▾").text_size(px(11.0)).text_color(rgb(pal::MUTED.get()))).on_press(move || {
             let items: Vec<nsh_core::element::desktop::MenuItem> = files
                 .iter()
                 .map(|(label, path)| {
@@ -984,8 +976,8 @@ fn custom_token(w: Ws, page: String) -> View {
                 .px(px(6.0))
                 .rounded(px(4.0))
                 .border_1()
-                .border_color(rgb(pal::LINE))
-                .bg(rgb(pal::BG))
+                .border_color(rgb(pal::LINE.get()))
+                .bg(rgb(pal::BG.get()))
                 .font_family(MONO)
                 .text_size(px(11.5))
                 .placeholder(placeholder)
@@ -1012,29 +1004,29 @@ fn custom_token(w: Ws, page: String) -> View {
                 view()
                     .flex_row()
                     .gap(px(6.0))
-                    .child(view().px(px(8.0)).py(px(3.0)).rounded(px(4.0)).bg(rgb(pal::ACCENT)).cursor_pointer().test_id("custom-token-add").on_press(add).child(ui("Add").text_size(px(12.0)).text_color(rgb(pal::BG))))
-                    .child(view().px(px(8.0)).py(px(3.0)).rounded(px(4.0)).border_1().border_color(rgb(pal::LINE)).cursor_pointer().on_press(move || c.set(None)).child(ui("Cancel").text_size(px(12.0)))),
+                    .child(view().px(px(8.0)).py(px(3.0)).rounded(px(4.0)).bg(rgb(pal::ACCENT.get())).cursor_pointer().test_id("custom-token-add").on_press(add).child(ui("Add").text_size(px(12.0)).text_color(rgb(pal::BG.get()))))
+                    .child(view().px(px(8.0)).py(px(3.0)).rounded(px(4.0)).border_1().border_color(rgb(pal::LINE.get())).cursor_pointer().on_press(move || c.set(None)).child(ui("Cancel").text_size(px(12.0)))),
             )
     };
     view()
         .px(px(12.0))
         .py(px(10.0))
         .border_t(px(1.0))
-        .border_color(rgb(pal::LINE_SOFT))
+        .border_color(rgb(pal::LINE_SOFT.get()))
         .child(
             view()
                 .cursor_pointer()
                 .test_id("custom-token")
                 .on_press(move || c.set(if c.get_untracked().is_some() { None } else { Some(Default::default()) }))
-                .child(ui("+ Custom token (name + regex)…").text_size(px(12.0)).text_color(rgb(pal::ACCENT))),
+                .child(ui("+ Custom token (name + regex)…").text_size(px(12.0)).text_color(rgb(pal::ACCENT.get()))),
         )
-        .child(ui("Regex lives only here, to say which stretch of a line a field takes.").whitespace_normal().mt(px(3.0)).text_size(px(11.0)).text_color(rgb(pal::HINT)))
+        .child(ui("Regex lives only here, to say which stretch of a line a field takes.").whitespace_normal().mt(px(3.0)).text_size(px(11.0)).text_color(rgb(pal::HINT.get())))
         .child(when(move || c.get().is_some(), form))
 }
 
 /// The right side: templates to start from, then the Format Tokens (a click adds one at the end).
 fn aside(w: Ws, page: String) -> View {
-    let mut starts = view().px(px(12.0)).pt(px(12.0)).pb(px(10.0)).border_b(px(1.0)).border_color(rgb(pal::LINE_SOFT)).child(cap("Start from").mb(px(6.0)));
+    let mut starts = view().px(px(12.0)).pt(px(12.0)).pb(px(10.0)).border_b(px(1.0)).border_color(rgb(pal::LINE_SOFT.get())).child(cap("Start from").mb(px(6.0)));
     for (i, (name, t, _)) in log_core::log_format::BUILT_IN.iter().enumerate() {
         let p = page.clone();
         starts = starts.child(
@@ -1043,11 +1035,11 @@ fn aside(w: Ws, page: String) -> View {
                 .py(px(5.0))
                 .rounded(px(5.0))
                 .cursor_pointer()
-                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                 .test_id(&format!("format-start-{i}"))
                 .on_press(move || edit(w, &p, |d| d.template = t.to_string()))
-                .child(ui(*name).text_color(rgb(pal::FG)))
-                .child(mono(*t).truncate().text_size(px(11.0)).text_color(rgb(pal::FAINT))),
+                .child(ui(*name).text_color(rgb(pal::FG.get())))
+                .child(mono(*t).truncate().text_size(px(11.0)).text_color(rgb(pal::FAINT.get()))),
         );
     }
     let p2 = page.clone();
@@ -1056,7 +1048,7 @@ fn aside(w: Ws, page: String) -> View {
     let mut toks = view().px(px(6.0)).pb(px(8.0));
     let found = tokens_matching(&w.fmt.tok_q.get());
     if found.is_empty() {
-        toks = toks.child(ui("No token has that").px(px(8.0)).py(px(6.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT)));
+        toks = toks.child(ui("No token has that").px(px(8.0)).py(px(6.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())));
     }
     for tok in found {
         let p = page.clone();
@@ -1067,7 +1059,7 @@ fn aside(w: Ws, page: String) -> View {
                 .py(px(6.0))
                 .rounded(px(5.0))
                 .cursor_pointer()
-                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                 .test_id(&format!("token-{tok}"))
                 .on_press(move || {
                     edit(w, &p, |d| {
@@ -1078,9 +1070,9 @@ fn aside(w: Ws, page: String) -> View {
                         d.template = format!("{} %{{{tok}:{name}}}", d.template.trim_end());
                     })
                 })
-                .child(mono(tok).font_weight(FontWeight(600)).text_color(rgb(pal::ACCENT_TEXT)))
-                .child(ui(d).text_size(px(11.5)).text_color(rgb(pal::FG2)))
-                .child(mono(ex).truncate().text_size(px(11.0)).text_color(rgb(pal::FAINT))),
+                .child(mono(tok).font_weight(FontWeight(600)).text_color(rgb(pal::ACCENT_TEXT.get())))
+                .child(ui(d).text_size(px(11.5)).text_color(rgb(pal::FG2.get())))
+                .child(mono(ex).truncate().text_size(px(11.0)).text_color(rgb(pal::FAINT.get()))),
         );
     }
     toks
@@ -1091,8 +1083,8 @@ fn aside(w: Ws, page: String) -> View {
         .px(px(6.0))
         .rounded(px(4.0))
         .border_1()
-        .border_color(rgb(pal::LINE))
-        .bg(rgb(pal::BG))
+        .border_color(rgb(pal::LINE.get()))
+        .bg(rgb(pal::BG.get()))
         .text_size(px(12.0))
         .placeholder("Find a token")
         .value(w.fmt.tok_q)
@@ -1101,9 +1093,9 @@ fn aside(w: Ws, page: String) -> View {
     view()
         .w(px(270.0))
         .flex_none()
-        .bg(rgb(pal::SUNK))
+        .bg(rgb(pal::SUNK.get()))
         .border_l(px(1.0))
-        .border_color(rgb(pal::LINE_SOFT))
+        .border_color(rgb(pal::LINE_SOFT.get()))
         .child(starts)
         .child(view().px(px(12.0)).pt(px(12.0)).pb(px(8.0)).child(cap("Format Tokens")).child(find))
         .child(scroll().flex_1().min_h(px(0.0)).child(toks))

@@ -13,9 +13,9 @@ pub fn tab_bar(w: Ws) -> View {
         .flex_none()
         .flex_row()
         .items_stretch()
-        .bg(rgb(pal::CHROME))
+        .bg(rgb(pal::CHROME.get()))
         .border_b(px(1.0))
-        .border_color(rgb(pal::LINE))
+        .border_color(rgb(pal::LINE.get()))
         .test_id("tabbar")
         // The tabs of Log Spaces and File Views; × closes one (its Log Space stays).
         .child(dynamic(move || {
@@ -46,9 +46,9 @@ pub fn tab_bar(w: Ws) -> View {
                         .pl(px(12.0))
                         .pr(px(8.0))
                         .cursor_pointer()
-                        .bg(rgb(if on { pal::BG } else { pal::CHROME }))
+                        .bg(rgb(if on { pal::BG.get() } else { pal::CHROME.get() }))
                         .border_r(px(1.0))
-                        .border_color(rgb(pal::LINE))
+                        .border_color(rgb(pal::LINE.get()))
                         .test_id(&format!("tab-{key}"))
                         .on_press(move || {
                             // Back from a page to the tab it covered: keep its line and scroll.
@@ -59,10 +59,10 @@ pub fn tab_bar(w: Ws) -> View {
                             }
                         })
                         .child(match part {
-                            None => dot(if on { pal::ACCENT } else { pal::GHOST }, 7.0),
-                            Some(_) => view().flex_none().child(icon(ic::FILE, 11.0).text_color(rgb(if on { pal::ACCENT } else { pal::GHOST }))),
+                            None => dot(if on { pal::ACCENT.get() } else { pal::GHOST.get() }, 7.0),
+                            Some(_) => view().flex_none().child(icon(ic::FILE, 11.0).text_color(rgb(if on { pal::ACCENT.get() } else { pal::GHOST.get() }))),
                         })
-                        .child(ui(name).max_w(px(180.0)).truncate().text_color(rgb(if on { pal::FG } else { pal::MUTED })))
+                        .child(ui(name).max_w(px(180.0)).truncate().text_color(rgb(if on { pal::FG.get() } else { pal::MUTED.get() })))
                         .child(
                             view()
                                 .w(px(18.0))
@@ -70,11 +70,11 @@ pub fn tab_bar(w: Ws) -> View {
                                 .rounded(px(4.0))
                                 .items_center()
                                 .justify_center()
-                                .hover(|s| s.bg(rgb(pal::HOVER)))
+                                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                                 .label("Close Tab")
                                 .test_id(&format!("close-tab-{key}"))
                                 .on_press(move || w.close_tab(i))
-                                .child(icon(ic::CLOSE, 8.0).text_color(rgb(pal::FAINT))),
+                                .child(icon(ic::CLOSE, 8.0).text_color(rgb(pal::FAINT.get()))),
                         ),
                 );
             }
@@ -91,12 +91,12 @@ pub fn tab_bar(w: Ws) -> View {
                         .pl(px(12.0))
                         .pr(px(8.0))
                         .cursor_pointer()
-                        .bg(rgb(if on { pal::BG } else { pal::CHROME }))
+                        .bg(rgb(if on { pal::BG.get() } else { pal::CHROME.get() }))
                         .border_r(px(1.0))
-                        .border_color(rgb(pal::LINE))
+                        .border_color(rgb(pal::LINE.get()))
                         .test_id(&format!("tab-{}", p.test_id()))
                         .on_press(move || w.show_page(show.clone()))
-                        .child(ui(p.label()).max_w(px(180.0)).truncate().text_color(rgb(if on { pal::FG } else { pal::MUTED })))
+                        .child(ui(p.label()).max_w(px(180.0)).truncate().text_color(rgb(if on { pal::FG.get() } else { pal::MUTED.get() })))
                         .child(
                             view()
                                 .w(px(18.0))
@@ -104,17 +104,17 @@ pub fn tab_bar(w: Ws) -> View {
                                 .rounded(px(4.0))
                                 .items_center()
                                 .justify_center()
-                                .hover(|s| s.bg(rgb(pal::HOVER)))
+                                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                                 .label("Close")
                                 .test_id(&format!("close-tab-{}", p.test_id()))
                                 .on_press(move || w.close_page(&close))
-                                .child(icon(ic::CLOSE, 8.0).text_color(rgb(pal::FAINT))),
+                                .child(icon(ic::CLOSE, 8.0).text_color(rgb(pal::FAINT.get()))),
                         ),
                 );
             }
             let msg = status.get();
             if !msg.is_empty() && msg != "No Log Space" {
-                row = row.child(view().flex_row().items_center().px(px(12.0)).child(ui(msg).text_color(rgb(pal::FAINT))));
+                row = row.child(view().flex_row().items_center().px(px(12.0)).child(ui(msg).text_color(rgb(pal::FAINT.get()))));
             }
             row
         }))

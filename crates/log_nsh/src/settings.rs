@@ -88,6 +88,9 @@ fn reset(w: Ws, key: &str) {
 }
 
 fn apply(w: Ws, key: &str, p: &Prefs) {
+    if key == "theme" {
+        crate::theme_ui::chosen_changed(w, &p.choice("theme"));
+    }
     // Source Column is the default of SOURCE: a new Log Space's, and the
     // one shown unless it switched SOURCE itself in Columns (the others
     // take it when shown again: `ViewState::apply`).
@@ -114,7 +117,7 @@ pub fn settings_page(w: Ws) -> View {
         .flex_1()
         .min_h(px(0.0))
         .flex_row()
-        .bg(rgb(pal::BG))
+        .bg(rgb(pal::BG.get()))
         .test_id("page")
         .child(nav(w))
         .child(dynamic(move || {
@@ -129,6 +132,7 @@ pub fn settings_page(w: Ws) -> View {
                     SetPage::Keymap => keymap_page(w),
                     SetPage::Formats => formats_page(w),
                     SetPage::Terminal => crate::terminal::settings_page(w),
+                    SetPage::Appearance => view().child(rows(w, Some(SetPage::Appearance))).child(dynamic(move || crate::theme_ui::notes(w))),
                     p => rows(w, Some(p)),
                 }
             };
@@ -140,7 +144,7 @@ pub fn settings_page(w: Ws) -> View {
                     .pt(px(26.0))
                     .pb(px(48.0))
                     .child(text(title).font_family(SANS).text_size(px(20.0)).font_weight(FontWeight(600)).test_id("settings-title"))
-                    .child(ui(about).mt(px(4.0)).mb(px(14.0)).text_color(rgb(pal::HINT)).whitespace_normal())
+                    .child(ui(about).mt(px(4.0)).mb(px(14.0)).text_color(rgb(pal::HINT.get())).whitespace_normal())
                     .child(body),
             )
         }))
@@ -152,9 +156,9 @@ fn nav(w: Ws) -> View {
     let mut list = view()
         .w(px(216.0))
         .flex_none()
-        .bg(rgb(pal::SUNK))
+        .bg(rgb(pal::SUNK.get()))
         .border_r(px(1.0))
-        .border_color(rgb(pal::LINE_SOFT))
+        .border_color(rgb(pal::LINE_SOFT.get()))
         .px(px(8.0))
         .py(px(12.0))
         .gap(px(2.0))
@@ -168,9 +172,9 @@ fn nav(w: Ws) -> View {
                 .mb(px(8.0))
                 .rounded(px(6.0))
                 .border_1()
-                .border_color(rgb(pal::LINE))
-                .bg(rgb(pal::BG))
-                .child(icon(ic::SEARCH, 12.0).text_color(rgb(pal::FAINT)))
+                .border_color(rgb(pal::LINE.get()))
+                .bg(rgb(pal::BG.get()))
+                .child(icon(ic::SEARCH, 12.0).text_color(rgb(pal::FAINT.get())))
                 .child(
                     input()
                         .flex_1()
@@ -193,8 +197,8 @@ fn nav(w: Ws) -> View {
                 .px(px(10.0))
                 .rounded(px(5.0))
                 .cursor_pointer()
-                .bg(move || if s.q.with(|q| q.trim().is_empty()) && s.page.get() == p { rgb(pal::ACCENT_ROW) } else { rgba(0) })
-                .hover(|st| st.bg(rgb(pal::HOVER)))
+                .bg(move || if s.q.with(|q| q.trim().is_empty()) && s.page.get() == p { rgb(pal::ACCENT_ROW.get()) } else { rgba(0) })
+                .hover(|st| st.bg(rgb(pal::HOVER.get())))
                 .test_id(&format!("set-page-{}", p.id()))
                 .on_press(move || {
                     s.page.set(p);
@@ -202,17 +206,17 @@ fn nav(w: Ws) -> View {
                 })
                 .child(dynamic(move || {
                     let on = s.q.with(|q| q.trim().is_empty()) && s.page.get() == p;
-                    ui(p.label()).text_color(rgb(if on { pal::ACCENT_TEXT } else { pal::FG2 })).font_weight(FontWeight(if on { 500 } else { 400 }))
+                    ui(p.label()).text_color(rgb(if on { pal::ACCENT_TEXT.get() } else { pal::FG2.get() })).font_weight(FontWeight(if on { 500 } else { 400 }))
                 }))
                 .child(spacer())
-                .child(dot(pal::ACCENT, 6.0).opacity(move || if s.prefs.with(|v| v.page_changed(p)) { 1.0_f32 } else { 0.0 })),
+                .child(dot(pal::ACCENT.get(), 6.0).opacity(move || if s.prefs.with(|v| v.page_changed(p)) { 1.0_f32 } else { 0.0 })),
         );
     }
     list.child(spacer()).child(
         ui("Changes apply at once and are kept across restarts. A blue dot marks a value you changed; ↺ puts the default back.")
             .whitespace_normal()
             .text_size(px(11.5))
-            .text_color(rgb(pal::FAINT))
+            .text_color(rgb(pal::FAINT.get()))
             .px(px(10.0))
             .py(px(8.0)),
     )
@@ -233,7 +237,7 @@ fn rows(w: Ws, page: Option<SetPage>) -> View {
                 ui(format!("No setting matches “{}”. Try a Keymap command name in the Keymap page.", q.trim()))
                     .whitespace_normal()
                     .py(px(24.0))
-                    .text_color(rgb(pal::HINT))
+                    .text_color(rgb(pal::HINT.get()))
                     .test_id("settings-empty"),
             );
         }
@@ -261,16 +265,16 @@ fn row(w: Ws, d: &'static Def, place: &'static str) -> View {
                 .flex_row()
                 .items_center()
                 .gap(px(7.0))
-                .child(dot(pal::ACCENT, 6.0).opacity(move || if changed() { 1.0_f32 } else { 0.0 }))
+                .child(dot(pal::ACCENT.get(), 6.0).opacity(move || if changed() { 1.0_f32 } else { 0.0 }))
                 .child(ui(d.label).text_size(px(13.0)).font_weight(FontWeight(500)))
-                .child(mono(place).text_size(px(11.0)).text_color(rgb(pal::GHOST))),
+                .child(mono(place).text_size(px(11.0)).text_color(rgb(pal::GHOST.get()))),
         )
-        .child(ui(d.help).whitespace_normal().text_size(px(11.5)).text_color(rgb(pal::HINT)).mt(px(3.0)).pl(px(13.0)));
+        .child(ui(d.help).whitespace_normal().text_size(px(11.5)).text_color(rgb(pal::HINT.get())).mt(px(3.0)).pl(px(13.0)));
     if !d.live {
-        info = info.child(ui("Kept now; this build does not use it yet.").text_size(px(11.0)).text_color(rgb(pal::WARN_TEXT)).mt(px(2.0)).pl(px(13.0)));
+        info = info.child(ui("Kept now; this build does not use it yet.").text_size(px(11.0)).text_color(rgb(pal::WARN_TEXT.get())).mt(px(2.0)).pl(px(13.0)));
     }
     info = info.child(dynamic(move || match s.bad.with(|v| v.iter().find(|(k, _)| k == key).map(|(_, t)| t.clone())) {
-        Some(t) => view().mt(px(2.0)).pl(px(13.0)).child(ui(format!("“{t}” is not a whole number — kept the value before.")).text_size(px(11.5)).text_color(rgb(pal::ERROR)).test_id(&format!("set-{key}-error"))),
+        Some(t) => view().mt(px(2.0)).pl(px(13.0)).child(ui(format!("“{t}” is not a whole number — kept the value before.")).text_size(px(11.5)).text_color(rgb(pal::ERROR.get())).test_id(&format!("set-{key}-error"))),
         None => view(),
     }));
     let control: View = match d.kind {
@@ -300,7 +304,7 @@ fn row(w: Ws, d: &'static Def, place: &'static str) -> View {
                         .px(px(8.0))
                         .rounded(px(5.0))
                         .border_1()
-                        .border_color(move || rgb(if s.bad.with(|v| v.iter().any(|(k, _)| k == key)) { pal::ERROR_EDGE } else { pal::LINE }))
+                        .border_color(move || rgb(if s.bad.with(|v| v.iter().any(|(k, _)| k == key)) { pal::ERROR_EDGE.get() } else { pal::LINE.get() }))
                         .font_family(MONO)
                         .text_size(px(12.5))
                         .label(d.label)
@@ -310,10 +314,11 @@ fn row(w: Ws, d: &'static Def, place: &'static str) -> View {
                         .on_blur(move || commit_number(w, key, &typed.get_untracked(), typed))
                         .test_id(&format!("set-{key}-input")),
                 )
-                .child(ui(unit).w(px(38.0)).text_size(px(12.0)).text_color(rgb(pal::HINT)))
+                .child(ui(unit).w(px(38.0)).text_size(px(12.0)).text_color(rgb(pal::HINT.get())))
         }
+        Kind::Theme => crate::theme_ui::control(w),
         Kind::Choice { opts, .. } => {
-            let mut seg = view().flex_row().p(px(2.0)).rounded(px(6.0)).bg(rgb(pal::CHROME));
+            let mut seg = view().flex_row().p(px(2.0)).rounded(px(6.0)).bg(rgb(pal::CHROME.get()));
             for &(id, label) in opts {
                 let on = move || s.prefs.with(|p| p.choice(key) == id);
                 seg = seg.child(
@@ -323,10 +328,10 @@ fn row(w: Ws, d: &'static Def, place: &'static str) -> View {
                         .rounded(px(4.0))
                         .justify_center()
                         .cursor_pointer()
-                        .bg(move || if on() { rgb(pal::BG) } else { rgba(0) })
+                        .bg(move || if on() { rgb(pal::BG.get()) } else { rgba(0) })
                         .test_id(&format!("set-{key}-{id}"))
                         .on_press(move || set_value(w, key, id.to_string()))
-                        .child(ui(label).text_size(px(12.0)).text_color(move || rgb(if on() { pal::FG } else { pal::MUTED }))),
+                        .child(ui(label).text_size(px(12.0)).text_color(move || rgb(if on() { pal::FG.get() } else { pal::MUTED.get() }))),
                 );
             }
             seg
@@ -339,7 +344,7 @@ fn row(w: Ws, d: &'static Def, place: &'static str) -> View {
         .gap(px(20.0))
         .py(px(13.0))
         .border_t(px(1.0))
-        .border_color(rgb(pal::LINE_SOFT))
+        .border_color(rgb(pal::LINE_SOFT.get()))
         .test_id(&format!("row-{key}"))
         .child(info)
         .child(
@@ -356,16 +361,16 @@ fn row(w: Ws, d: &'static Def, place: &'static str) -> View {
                         .justify_center()
                         .cursor_pointer()
                         .opacity(move || if changed() { 1.0_f32 } else { 0.0 })
-                        .hover(|st| st.bg(rgb(pal::HOVER)))
+                        .hover(|st| st.bg(rgb(pal::HOVER.get())))
                         .label("Reset to default")
-                        .tooltip(view().px(px(8.0)).py(px(4.0)).rounded(px(5.0)).bg(rgb(pal::FG)).child(ui(tip).text_size(px(11.5)).text_color(rgb(pal::BG))))
+                        .tooltip(view().px(px(8.0)).py(px(4.0)).rounded(px(5.0)).bg(rgb(pal::FG.get())).child(ui(tip).text_size(px(11.5)).text_color(rgb(pal::BG.get()))))
                         .test_id(&format!("reset-{key}"))
                         .on_press(move || {
                             if changed() {
                                 reset(w, key)
                             }
                         })
-                        .child(ui("↺").text_size(px(13.0)).text_color(rgb(pal::MUTED))),
+                        .child(ui("↺").text_size(px(13.0)).text_color(rgb(pal::MUTED.get()))),
                 )
                 .child(control),
         )
@@ -465,7 +470,7 @@ fn record(w: Ws, e: &KeyEvent) {
 
 fn keymap_page(w: Ws) -> View {
     let s = w.set;
-    let head = |t: &'static str| ui(t).text_size(px(11.0)).text_color(rgb(pal::FAINT));
+    let head = |t: &'static str| ui(t).text_size(px(11.0)).text_color(rgb(pal::FAINT.get()));
     view()
         .child(
             view()
@@ -480,7 +485,7 @@ fn keymap_page(w: Ws) -> View {
                         .px(px(8.0))
                         .rounded(px(5.0))
                         .border_1()
-                        .border_color(rgb(pal::LINE))
+                        .border_color(rgb(pal::LINE.get()))
                         .font_family(SANS)
                         .text_size(px(12.5))
                         .placeholder("Search commands, or a shortcut like ⌘O")
@@ -497,12 +502,12 @@ fn keymap_page(w: Ws) -> View {
                         .rounded(px(5.0))
                         .justify_center()
                         .border_1()
-                        .border_color(move || rgb(if s.only_changed.get() { pal::ACCENT } else { pal::LINE }))
-                        .bg(move || if s.only_changed.get() { rgb(pal::ACCENT_SOFT) } else { rgba(0) })
+                        .border_color(move || rgb(if s.only_changed.get() { pal::ACCENT.get() } else { pal::LINE.get() }))
+                        .bg(move || if s.only_changed.get() { rgb(pal::ACCENT_SOFT.get()) } else { rgba(0) })
                         .cursor_pointer()
                         .test_id("keys-only-changed")
                         .on_press(move || s.only_changed.set(!s.only_changed.get_untracked()))
-                        .child(ui("Only changed").text_color(rgb(pal::FG2))),
+                        .child(ui("Only changed").text_color(rgb(pal::FG2.get()))),
                 ),
         )
         // Takes the key presses while a row waits for its new Shortcut.
@@ -515,7 +520,7 @@ fn keymap_page(w: Ws) -> View {
                 .test_id("keys-recorder")
                 .child(dynamic(move || {
                     let note = s.key_note.get();
-                    if note.is_empty() { view() } else { view().py(px(4.0)).child(ui(note).text_color(rgb(pal::ACCENT)).test_id("keys-note")) }
+                    if note.is_empty() { view() } else { view().py(px(4.0)).child(ui(note).text_color(rgb(pal::ACCENT.get())).test_id("keys-note")) }
                 })),
         )
         .child(
@@ -524,7 +529,7 @@ fn keymap_page(w: Ws) -> View {
                 .px(px(8.0))
                 .py(px(6.0))
                 .border_b(px(1.0))
-                .border_color(rgb(pal::LINE_SOFT))
+                .border_color(rgb(pal::LINE_SOFT.get()))
                 .child(head("Command").flex_1())
                 .child(head("Shortcut").w(px(150.0)))
                 .child(head("Source").w(px(70.0))),
@@ -553,9 +558,9 @@ fn keymap_page(w: Ws) -> View {
                         .px(px(8.0))
                         .py(px(6.0))
                         .border_b(px(1.0))
-                        .border_color(rgb(pal::LINE_FAINT))
-                        .bg(rgb(if editing { pal::SELECTED } else { pal::BG }))
-                        .hover(|st| st.bg(rgb(pal::ROW_HOVER)))
+                        .border_color(rgb(pal::LINE_FAINT.get()))
+                        .bg(rgb(if editing { pal::SELECTED.get() } else { pal::BG.get() }))
+                        .hover(|st| st.bg(rgb(pal::ROW_HOVER.get())))
                         .cursor_pointer()
                         .test_id(&format!("key-{}", c.id()))
                         .on_press(move || {
@@ -584,18 +589,18 @@ fn keymap_page(w: Ws) -> View {
                                 .items_center()
                                 .gap(px(6.0))
                                 .child(ui(c.name()))
-                                .child(mono(c.id()).text_size(px(11.0)).text_color(rgb(pal::GHOST)).truncate()),
+                                .child(mono(c.id()).text_size(px(11.0)).text_color(rgb(pal::GHOST.get())).truncate()),
                         )
                         .child(view().w(px(150.0)).child(if editing {
-                            ui("Press keys…  Esc cancels").text_size(px(11.5)).text_color(rgb(pal::ACCENT))
+                            ui("Press keys…  Esc cancels").text_size(px(11.5)).text_color(rgb(pal::ACCENT.get()))
                         } else {
-                            mono(keys_text).text_size(px(11.5)).text_color(rgb(if keys.is_empty() { pal::GHOST } else { pal::FG2 }))
+                            mono(keys_text).text_size(px(11.5)).text_color(rgb(if keys.is_empty() { pal::GHOST.get() } else { pal::FG2.get() }))
                         }))
-                        .child(ui(if user { "User" } else { "Default" }).w(px(70.0)).text_size(px(11.5)).text_color(rgb(if user { pal::ACCENT } else { pal::FAINT }))),
+                        .child(ui(if user { "User" } else { "Default" }).w(px(70.0)).text_size(px(11.5)).text_color(rgb(if user { pal::ACCENT.get() } else { pal::FAINT.get() }))),
                 );
             }
             if n == 0 {
-                list = list.child(ui("No command matches.").py(px(16.0)).text_color(rgb(pal::HINT)));
+                list = list.child(ui("No command matches.").py(px(16.0)).text_color(rgb(pal::HINT.get())));
             }
             list
         }))
@@ -604,7 +609,7 @@ fn keymap_page(w: Ws) -> View {
                 .whitespace_normal()
                 .mt(px(10.0))
                 .text_size(px(11.5))
-                .text_color(rgb(pal::FAINT)),
+                .text_color(rgb(pal::FAINT.get())),
         )
 }
 
@@ -619,11 +624,11 @@ fn formats_page(w: Ws) -> View {
                     .px(px(12.0))
                     .rounded(px(5.0))
                     .justify_center()
-                    .bg(rgb(pal::ACCENT))
+                    .bg(rgb(pal::ACCENT.get()))
                     .cursor_pointer()
                     .test_id("format-new")
                     .on_press(move || crate::log_format_ui::new_format(w))
-                    .child(ui("+ New Log Format").text_color(rgb(pal::BG)).font_weight(FontWeight(500))),
+                    .child(ui("+ New Log Format").text_color(rgb(pal::BG.get())).font_weight(FontWeight(500))),
             ),
         )
         .child(dynamic(move || {
@@ -634,9 +639,9 @@ fn formats_page(w: Ws) -> View {
                 let users = crate::log_format_ui::users(&spaces, &f.id);
                 let files: usize = users.iter().map(|u| u.1).sum();
                 let (tag, tag_c, tag_bg) = match users.first() {
-                    Some((name, _)) => (format!("used by {name}"), pal::OK_TEXT, pal::OK_SOFT),
-                    None if formats::is_built_in(&f.id) => ("built-in".to_string(), pal::MUTED, pal::CHROME),
-                    None => ("yours".to_string(), pal::MUTED, pal::CHROME),
+                    Some((name, _)) => (format!("used by {name}"), pal::OK_TEXT.get(), pal::OK_SOFT.get()),
+                    None if formats::is_built_in(&f.id) => ("built-in".to_string(), pal::MUTED.get(), pal::CHROME.get()),
+                    None => ("yours".to_string(), pal::MUTED.get(), pal::CHROME.get()),
                 };
                 let used = match files {
                     0 => "not used now".to_string(),
@@ -652,7 +657,7 @@ fn formats_page(w: Ws) -> View {
                         .gap(px(12.0))
                         .py(px(12.0))
                         .border_t(px(1.0))
-                        .border_color(rgb(pal::LINE_SOFT))
+                        .border_color(rgb(pal::LINE_SOFT.get()))
                         .child(
                             view()
                                 .flex_1()
@@ -665,8 +670,8 @@ fn formats_page(w: Ws) -> View {
                                         .child(ui(f.name.clone()).text_size(px(13.0)).font_weight(FontWeight(500)))
                                         .child(view().px(px(6.0)).py(px(1.0)).rounded(px(4.0)).bg(rgb(tag_bg)).child(ui(tag).text_size(px(11.0)).text_color(rgb(tag_c)))),
                                 )
-                                .child(mono(f.template.clone()).truncate().mt(px(3.0)).text_size(px(11.5)).text_color(rgb(pal::HINT)))
-                                .child(ui(format!("Applies to {globs} · {used}")).mt(px(2.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT))),
+                                .child(mono(f.template.clone()).truncate().mt(px(3.0)).text_size(px(11.5)).text_color(rgb(pal::HINT.get())))
+                                .child(ui(format!("Applies to {globs} · {used}")).mt(px(2.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT.get()))),
                         )
                         .child(
                             view()
@@ -675,11 +680,11 @@ fn formats_page(w: Ws) -> View {
                                 .rounded(px(5.0))
                                 .justify_center()
                                 .border_1()
-                                .border_color(rgb(pal::ACCENT_BORDER))
+                                .border_color(rgb(pal::ACCENT_BORDER.get()))
                                 .cursor_pointer()
                                 .test_id(&format!("format-edit-{}", f.id))
                                 .on_press(move || crate::log_format_ui::open(w, &name))
-                                .child(ui("Edit…").text_color(rgb(pal::ACCENT))),
+                                .child(ui("Edit…").text_color(rgb(pal::ACCENT.get()))),
                         ),
                 );
             }

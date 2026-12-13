@@ -37,11 +37,15 @@ Một theme SHALL được dùng dù thiếu key hay có key mang giá trị `nu
 - **THEN** ba màu đó lấy từ theme, mọi màu còn lại lấy từ One Dark, và màu accent khi hover được tính từ `text.accent` của theme
 
 ### Requirement: Map giữ nghĩa của màu
-Khi map key của Zed sang token của app, hệ thống SHALL giữ nghĩa của màu: màu lỗi chỉ lấy từ `error`, màu cảnh báo chỉ từ `warning`, màu thành công chỉ từ `success`, accent chỉ từ `text.accent` và `border.focused`. Level INFO SHALL dùng màu chữ thường của theme, không dùng `info`. Key trong Syntax Color SHALL NOT lấy `syntax.property` hay `variable.parameter`; Number SHALL lấy `syntax.number`; String SHALL lấy `syntax.string`. Search Match SHALL lấy `search.match_background` và match hiện tại lấy `search.active_match_background`.
+Khi map key của Zed sang token của app, hệ thống SHALL giữ nghĩa của màu: màu lỗi chỉ lấy từ `error`, màu cảnh báo chỉ từ `warning`, màu thành công chỉ từ `success`, accent chỉ từ `text.accent` và `border.focused`. Level INFO SHALL dùng màu chữ thường của theme, không dùng `info`. Key trong Syntax Color SHALL NOT lấy `syntax.property` hay `variable.parameter`. Number, String, Ident và Key SHALL lấy màu `syntax` tương ứng của theme (`number`, `string`, `function`, `comment.doc`) trừ khi hue của nó gần hue lỗi hoặc cảnh báo của theme (dưới 25°) hay không đọc được trên nền; khi đó SHALL lấy ứng viên kế tiếp. Search Match SHALL lấy `search.match_background` và match hiện tại lấy `search.active_match_background`.
 
 #### Scenario: INFO trong One Light
 - **WHEN** người dùng dùng One Light, nơi `info` là xanh accent
 - **THEN** chữ "INFO" ở cột level có màu chữ thường của One Light, không phải xanh
+
+#### Scenario: Number không màu hổ phách
+- **WHEN** người dùng dùng One Light, nơi `syntax.number` là `#ad6e25` (gần hue cảnh báo)
+- **THEN** số trong `took 182ms` không có màu hổ phách; chỉ dòng WARN có màu hổ phách
 
 #### Scenario: Key không đỏ
 - **WHEN** người dùng dùng One Light, nơi `syntax.property` là đỏ

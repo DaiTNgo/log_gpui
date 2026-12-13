@@ -735,7 +735,7 @@ fn list_label(w: Ws, n: u32, open: bool) -> View {
                 .px(px(4.0))
                 .rounded(px(3.0))
                 .border_1()
-                .border_color(rgb(pal::ACCENT_BORDER))
+                .border_color(rgb(pal::ACCENT_BORDER.get()))
                 .text_size(px(12.0))
                 .label("List name")
                 .value(t)
@@ -1048,7 +1048,7 @@ fn grip(w: Ws, k: FpTab) -> View {
         .label("Drag to move it")
         .test_id(&format!("{}-grip", id_of(k)))
         .on_touch(move |e: &TouchEvent| grip_touch(w, k, e))
-        .child(icon(ic::GRIP, 12.0).text_color(rgb(pal::GHOST)))
+        .child(icon(ic::GRIP, 12.0).text_color(rgb(pal::GHOST.get())))
 }
 
 /// While a ⋮⋮ is held: the places light up (the one under the pointer
@@ -1083,10 +1083,10 @@ pub fn drop_hint(w: Ws) -> impl IntoElement {
                             .justify_center()
                             .rounded(px(6.0))
                             .border(px(2.0))
-                            .border_color(move || rgb(if over() { pal::ACCENT } else { pal::ACCENT_RING }))
+                            .border_color(move || rgb(if over() { pal::ACCENT.get() } else { pal::ACCENT_RING.get() }))
                             .bg(move || if over() { rgba(pal::accent_a(0x29)) } else { rgba(pal::accent_a(0x0F)) })
                             .test_id(&format!("panel-drop-{}", p.key()))
-                            .child(ui(label).text_color(rgb(pal::ACCENT)).font_weight(FontWeight(600))),
+                            .child(ui(label).text_color(rgb(pal::ACCENT.get())).font_weight(FontWeight(600))),
                     );
                 }
                 z
@@ -1106,7 +1106,7 @@ pub fn drop_hint(w: Ws) -> impl IntoElement {
                     .w(px(4.0))
                     .h(px(r.h))
                     .rounded(px(2.0))
-                    .bg(rgb(pal::ACCENT))
+                    .bg(rgb(pal::ACCENT.get()))
                     .test_id("panel-drop-beside"),
                 None => view(),
             })
@@ -1128,8 +1128,8 @@ pub fn drop_hint(w: Ws) -> impl IntoElement {
             .px(px(8.0))
             .py(px(3.0))
             .rounded(px(4.0))
-            .bg(rgb(pal::FG))
-            .text_color(rgb(pal::BG))
+            .bg(rgb(pal::FG.get()))
+            .text_color(rgb(pal::BG.get()))
             .text_size(px(11.5)),
         )
     })
@@ -1236,7 +1236,7 @@ fn splitter(w: Ws, rows: bool, label: &'static str, id: &str, start: impl Fn() -
     let hover = signal(false);
     let v = view().absolute().cursor(if rows { Cursor::RowResize } else { Cursor::ColResize });
     let v = if rows { v.left(px(0.0)).right(px(0.0)).h(px(6.0)) } else { v.top(px(0.0)).bottom(px(0.0)).w(px(6.0)) };
-    let line = view().absolute().bg(move || if hover.get() || held(w, &is) { rgb(pal::ACCENT) } else { rgba(0) });
+    let line = view().absolute().bg(move || if hover.get() || held(w, &is) { rgb(pal::ACCENT.get()) } else { rgba(0) });
     let line = if rows { line.left(px(0.0)).right(px(0.0)).top(px(2.0)).h(px(2.0)) } else { line.top(px(0.0)).bottom(px(0.0)).left(px(2.0)).w(px(2.0)) };
     v.label(label)
         .test_id(id)
@@ -1287,11 +1287,11 @@ fn btn(w: Ws, path: &'static str, label: &'static str, id: String, press: impl F
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(pal::HOVER)))
+        .hover(|s| s.bg(rgb(pal::HOVER.get())))
         .label(label)
         .test_id(&id)
         .on_press(move |e: &PressEvent| press(w, e.page_position))
-        .child(icon(path, 12.0).text_color(rgb(pal::MUTED)))
+        .child(icon(path, 12.0).text_color(rgb(pal::MUTED.get())))
 }
 
 const SPLIT_ICON: &str = "M2 3h12v10H2z M8 3v10";
@@ -1305,12 +1305,12 @@ const MORE_ICON: &str = "M3.5 8h.01 M8 8h.01 M12.5 8h.01";
 /// rest of the row: what the Inspector shows, then [+][place][copy][⋯].
 fn actions(w: Ws, k: FpTab) -> View {
     let id = id_of(k);
-    let mut v = view().flex_1().min_w(px(0.0)).flex_row().items_center().gap(px(2.0)).pl(px(8.0)).pr(px(6.0)).my(px(4.0)).bg(rgb(pal::BG)).rounded(px(5.0)).test_id("bv-actions");
+    let mut v = view().flex_1().min_w(px(0.0)).flex_row().items_center().gap(px(2.0)).pl(px(8.0)).pr(px(6.0)).my(px(4.0)).bg(rgb(pal::BG.get())).rounded(px(5.0)).test_id("bv-actions");
     if k == FpTab::Inspector {
         // Only the Inspector says more: the file and the line it shows, and the file's path.
-        v = v.child(crate::inspector::where_text(w).flex_none().text_size(px(11.5)).text_color(rgb(pal::MUTED)));
+        v = v.child(crate::inspector::where_text(w).flex_none().text_size(px(11.5)).text_color(rgb(pal::MUTED.get())));
         // The path takes the rest of the row and is cut short there, before the buttons.
-        v = v.child(crate::inspector::path_text(w).ml(px(8.0)).flex_1().min_w(px(0.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT)).truncate());
+        v = v.child(crate::inspector::path_text(w).ml(px(8.0)).flex_1().min_w(px(0.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())).truncate());
         // Pretty: how the JSON of a line shows, before the buttons of its place.
         v = v.child(crate::inspector::pretty_switch(w));
     } else if k == FpTab::Terminal {
@@ -1345,7 +1345,7 @@ fn tab(label: Text, id: String, open: bool, in_group: impl Fn() -> bool + Copy +
 
 /// A tab's name as it shows: darker and heavier on the open tab.
 fn tab_text(label: Text, open: bool) -> Text {
-    label.truncate().text_color(rgb(if open { pal::FG } else { pal::MUTED })).font_weight(FontWeight(if open { 500 } else { 400 }))
+    label.truncate().text_color(rgb(if open { pal::FG.get() } else { pal::MUTED.get() })).font_weight(FontWeight(if open { 500 } else { 400 }))
 }
 
 /// A tab of the row around `label` (its name, or a field for it). `open`:
@@ -1365,12 +1365,12 @@ fn tab_of(label: impl IntoElement + 'static, id: String, open: bool, in_group: i
         .flex_shrink_0()
         .rounded(px(5.0))
         .cursor_pointer()
-        .bg(move || rgb(if in_group() { pal::BG } else { pal::DOCK }))
+        .bg(move || rgb(if in_group() { pal::BG.get() } else { pal::DOCK.get() }))
         .relative()
         .test_id(&id)
         .child(label)
         // The accent line: the open tab of the part the user works in only.
-        .child(when(move || open && in_group(), move || view().test_id(&format!("{lit_id}-lit")).absolute().left(px(10.0)).right(px(10.0)).bottom(px(-4.0)).h(px(2.0)).rounded(px(1.0)).bg(rgb(pal::ACCENT))));
+        .child(when(move || open && in_group(), move || view().test_id(&format!("{lit_id}-lit")).absolute().left(px(10.0)).right(px(10.0)).bottom(px(-4.0)).h(px(2.0)).rounded(px(1.0)).bg(rgb(pal::ACCENT.get()))));
     if let Some((cid, f)) = close {
         t = t.child(
             view()
@@ -1379,11 +1379,11 @@ fn tab_of(label: impl IntoElement + 'static, id: String, open: bool, in_group: i
                 .rounded(px(3.0))
                 .items_center()
                 .justify_center()
-                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                 .label("Close tab  ⌘W")
                 .test_id(&cid)
                 .on_press(move || f())
-                .child(icon(ic::CLOSE, 9.0).text_color(rgb(pal::MUTED))),
+                .child(icon(ic::CLOSE, 9.0).text_color(rgb(pal::MUTED.get()))),
         );
     }
     t
@@ -1395,7 +1395,7 @@ fn tab_of(label: impl IntoElement + 'static, id: String, open: bool, in_group: i
 fn focus_tab(w: Ws, i: usize, number: u32, count: usize, open: bool, in_group: impl Fn() -> bool + Copy + 'static) -> View {
     let hover = signal(false);
     let funnel = when(move || crate::focus_pane::narrows(w, i), move || {
-        view().label("Find Filter is on").test_id(&format!("focus-tab-{number}-funnel")).child(icon(ic::FILTER, 10.0).text_color(rgb(pal::ACCENT)))
+        view().label("Find Filter is on").test_id(&format!("focus-tab-{number}-funnel")).child(icon(ic::FILTER, 10.0).text_color(rgb(pal::ACCENT.get())))
     });
     let mut t = tab(ui(crate::focus_pane::tab_name(number, count)), format!("focus-tab-{number}"), open, in_group, None)
         .child(funnel)
@@ -1411,11 +1411,11 @@ fn focus_tab(w: Ws, i: usize, number: u32, count: usize, open: bool, in_group: i
                 .rounded(px(3.0))
                 .items_center()
                 .justify_center()
-                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                 .label("Close tab")
                 .test_id(&format!("focus-tab-{number}-close"))
                 .on_press(move || crate::focus_pane::close_tab(w, i))
-                .child(icon(ic::CLOSE, 9.0).text_color(rgb(pal::MUTED)))
+                .child(icon(ic::CLOSE, 9.0).text_color(rgb(pal::MUTED.get())))
         }));
     }
     t
@@ -1493,7 +1493,7 @@ fn tab_row(w: Ws) -> View {
                     continue;
                 }
                 if !first {
-                    v = v.child(view().w(px(1.0)).h(px(14.0)).mx(px(4.0)).self_center().bg(rgb(pal::LINE)));
+                    v = v.child(view().w(px(1.0)).h(px(14.0)).mx(px(4.0)).self_center().bg(rgb(pal::LINE.get())));
                 }
                 first = false;
                 for t in group {
@@ -1516,21 +1516,21 @@ fn tab_row(w: Ws) -> View {
                             .gap(px(6.0))
                             .rounded(px(4.0))
                             .border(px(1.0))
-                            .border_color(rgb(pal::LINE))
+                            .border_color(rgb(pal::LINE.get()))
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgb(pal::HOVER)))
+                            .hover(|s| s.bg(rgb(pal::HOVER.get())))
                             .label("In a window of its own — click to bring it back as a tab")
                             .test_id(&format!("bv-chip-{}", id_of(k)))
                             .on_press(move || move_to(w, k, Place::Tab))
-                            .child(icon(DOCK_ICON, 12.0).text_color(rgb(pal::MUTED)))
-                            .child(ui(format!("{} · own window", name_of(k))).text_size(px(12.0)).text_color(rgb(pal::MUTED))),
+                            .child(icon(DOCK_ICON, 12.0).text_color(rgb(pal::MUTED.get())))
+                            .child(ui(format!("{} · own window", name_of(k))).text_size(px(12.0)).text_color(rgb(pal::MUTED.get()))),
                     );
                 }
             }
             v
         })
     });
-    view().h(px(34.0)).flex_none().flex_row().items_stretch().gap(px(2.0)).pl(px(8.0)).pr(px(6.0)).bg(rgb(pal::DOCK)).border_b(px(1.0)).border_color(rgb(pal::CELL_LINE)).test_id("bv-tabs").child(row)
+    view().h(px(34.0)).flex_none().flex_row().items_stretch().gap(px(2.0)).pl(px(8.0)).pr(px(6.0)).bg(rgb(pal::DOCK.get())).border_b(px(1.0)).border_color(rgb(pal::CELL_LINE.get())).test_id("bv-tabs").child(row)
 }
 
 /// The tabs of group `k` where it was moved (a side, its own window):
@@ -1593,9 +1593,9 @@ fn split_bar(w: Ws, k: FpTab) -> View {
         .gap(px(6.0))
         .pl(px(4.0))
         .pr(px(4.0))
-        .bg(rgb(pal::DOCK))
+        .bg(rgb(pal::DOCK.get()))
         .border_b(px(1.0))
-        .border_color(rgb(pal::CELL_LINE))
+        .border_color(rgb(pal::CELL_LINE.get()))
         .child(grip(w, k))
         .child(group_tabs(w, k, true))
         .child(spacer())
@@ -1605,7 +1605,7 @@ fn split_bar(w: Ws, k: FpTab) -> View {
 /// The head of a part's own window: its tabs, then the place icon and ×
 /// (Inspector, Terminal) or Back to a tab.
 fn head(w: Ws, k: FpTab) -> View {
-    let mut h = view().h(px(30.0)).flex_none().flex_row().items_center().gap(px(6.0)).pl(px(10.0)).pr(px(4.0)).bg(rgb(pal::CHROME)).border_b(px(1.0)).border_color(rgb(pal::LINE));
+    let mut h = view().h(px(30.0)).flex_none().flex_row().items_center().gap(px(6.0)).pl(px(10.0)).pr(px(4.0)).bg(rgb(pal::CHROME.get())).border_b(px(1.0)).border_color(rgb(pal::LINE.get()));
     h = h.child(group_tabs(w, k, false));
     if k == FpTab::Terminal {
         h = h.child(terminal_note(w));
@@ -1629,9 +1629,9 @@ fn terminal_note(w: Ws) -> View {
         .overflow_hidden()
         .ml(px(6.0))
         .test_id("term-note")
-        .child(ui("Lines it causes in ").text_size(px(11.5)).text_color(rgb(pal::FAINT)))
-        .child(ui(move || SharedString::from(w.space_name())).text_size(px(11.5)).font_weight(FontWeight(600)).text_color(rgb(pal::FG2)))
-        .child(ui(" show in the view above").truncate().text_size(px(11.5)).text_color(rgb(pal::FAINT)))
+        .child(ui("Lines it causes in ").text_size(px(11.5)).text_color(rgb(pal::FAINT.get())))
+        .child(ui(move || SharedString::from(w.space_name())).text_size(px(11.5)).font_weight(FontWeight(600)).text_color(rgb(pal::FG2.get())))
+        .child(ui(" show in the view above").truncate().text_size(px(11.5)).text_color(rgb(pal::FAINT.get())))
 }
 
 /// The parts on the Left and on the Right (left to right), and whether the
@@ -1652,9 +1652,9 @@ pub fn bottom_view(w: Ws) -> impl IntoElement {
             .flex_none()
             .relative()
             .h(move || px(w.bottom.layout.with(|l| l.bottom_h)))
-            .bg(rgb(pal::BG))
+            .bg(rgb(pal::BG.get()))
             .border_t(px(1.0))
-            .border_color(rgb(pal::LINE))
+            .border_color(rgb(pal::LINE.get()))
             .test_id("focus")
             .element_ref(&w.bottom.view_ref)
             .child(splitter(w, true, "Drag to resize the Bottom View", "bv-splitter", move || Grab::Bottom(w.bottom.layout.with_untracked(|l| l.bottom_h)), |g| matches!(g, Grab::Bottom(_))).top(px(-3.0)))
@@ -1706,8 +1706,8 @@ fn side_part(w: Ws, k: FpTab, left: bool, fills: bool) -> View {
     let id = id_of(k);
     let mut v = view()
         .relative()
-        .bg(rgb(pal::BG))
-        .border_color(rgb(pal::LINE))
+        .bg(rgb(pal::BG.get()))
+        .border_color(rgb(pal::LINE.get()))
         .element_ref(&w.bottom.part_refs[idx(k)])
         .test_id(&format!("split-{id}"))
         // A press anywhere in it makes it the part the user works in.
@@ -1749,12 +1749,18 @@ pub fn windows(w: Ws) -> impl IntoElement {
                 .open(move || place(w, k) == Place::Window)
                 .on_open_change(move |_| move_to(w, k, Place::Tab))
                 .content(move || {
-                    let v = view().flex_1().bg(rgb(pal::BG)).text_color(rgb(pal::FG)).test_id(&format!("window-{}", id_of(k)));
-                    if k != FpTab::Terminal {
-                        return v.child(head(w, k)).child(body(w, k));
-                    }
-                    v.child(when(move || present(w, k), move || view().flex_1().min_h(px(0.0)).child(head(w, k)).child(body(w, k))))
-                        .child(when(move || !present(w, k), move || ui(crate::terminal::NO_DEVICE).p(px(16.0)).text_color(rgb(pal::FAINT)).test_id("window-term-none")))
+                    // Built again for a new Theme, like the main window.
+                    view().flex_1().child(dynamic(move || {
+                        w.theme.generation.get();
+                        untracked(move || {
+                            let v = view().flex_1().bg(rgb(pal::BG.get())).text_color(rgb(pal::FG.get())).test_id(&format!("window-{}", id_of(k)));
+                            if k != FpTab::Terminal {
+                                return v.child(head(w, k)).child(body(w, k));
+                            }
+                            v.child(when(move || present(w, k), move || view().flex_1().min_h(px(0.0)).child(head(w, k)).child(body(w, k))))
+                                .child(when(move || !present(w, k), move || ui(crate::terminal::NO_DEVICE).p(px(16.0)).text_color(rgb(pal::FAINT.get())).test_id("window-term-none")))
+                        })
+                    }))
                 }),
         );
     }

@@ -26,28 +26,28 @@ pub fn target_strip(w: Ws, id: &'static str) -> impl IntoElement {
             .items_center()
             .gap(px(8.0))
             .px(px(12.0))
-            .bg(rgb(pal::ACCENT_SOFT))
+            .bg(rgb(pal::ACCENT_SOFT.get()))
             .border_b(px(1.0))
-            .border_color(rgb(pal::ACCENT_RING))
+            .border_color(rgb(pal::ACCENT_RING.get()))
             .test_id(id)
-            .child(icon(ic::PLUS, 12.0).text_color(rgb(pal::ACCENT)))
-            .child(ui("Adding to").text_size(px(12.0)).text_color(rgb(pal::FG2)))
-            .child(ui(move || SharedString::from(w.target().and_then(|t| w.bookmark_number(t)).map_or(String::new(), |n| n.to_string()))).text_size(px(12.0)).font_weight(FontWeight(700)).text_color(rgb(pal::ACCENT)))
-            .child(ui(move || SharedString::from(note())).max_w(px(260.0)).truncate().text_size(px(12.0)).text_color(rgb(pal::FG2)))
-            .child(ui("— + in the gutter and B add here").text_size(px(12.0)).text_color(rgb(pal::FAINT)))
+            .child(icon(ic::PLUS, 12.0).text_color(rgb(pal::ACCENT.get())))
+            .child(ui("Adding to").text_size(px(12.0)).text_color(rgb(pal::FG2.get())))
+            .child(ui(move || SharedString::from(w.target().and_then(|t| w.bookmark_number(t)).map_or(String::new(), |n| n.to_string()))).text_size(px(12.0)).font_weight(FontWeight(700)).text_color(rgb(pal::ACCENT.get())))
+            .child(ui(move || SharedString::from(note())).max_w(px(260.0)).truncate().text_size(px(12.0)).text_color(rgb(pal::FG2.get())))
+            .child(ui("— + in the gutter and B add here").text_size(px(12.0)).text_color(rgb(pal::FAINT.get())))
             .child(spacer())
             .child(
                 view()
                     .px(px(8.0))
                     .py(px(2.0))
                     .rounded(px(4.0))
-                    .bg(rgb(pal::ACCENT))
+                    .bg(rgb(pal::ACCENT.get()))
                     .cursor_pointer()
                     .test_id(&format!("{id}-done"))
                     .on_press(move || w.end_target())
-                    .child(ui("Done").text_size(px(12.0)).font_weight(FontWeight(600)).text_color(rgb(pal::BG))),
+                    .child(ui("Done").text_size(px(12.0)).font_weight(FontWeight(600)).text_color(rgb(pal::BG.get()))),
             )
-            .child(mono("Esc").text_size(px(10.5)).text_color(rgb(pal::FAINT)))
+            .child(mono("Esc").text_size(px(10.5)).text_color(rgb(pal::FAINT.get())))
     })
 }
 
@@ -58,10 +58,10 @@ fn text_btn(label: impl IntoReactive<SharedString>, id: String, press: impl Fn()
         .py(px(1.0))
         .rounded(px(4.0))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(pal::HOVER)))
+        .hover(|s| s.bg(rgb(pal::HOVER.get())))
         .test_id(&id)
         .on_press(press)
-        .child(ui(label).text_size(px(11.5)).text_color(rgb(pal::ACCENT)))
+        .child(ui(label).text_size(px(11.5)).text_color(rgb(pal::ACCENT.get())))
 }
 
 /// One line of a card: its number in the file and its stored text (whole,
@@ -80,10 +80,10 @@ fn card_line(w: Ws, b: &Bookmark, k: usize, row: usize, dim: bool) -> View {
         .items_center()
         .opacity(if dim { 0.55 } else { 1.0 })
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(pal::ROW_HOVER)))
+        .hover(|s| s.bg(rgb(pal::ROW_HOVER.get())))
         .test_id(&format!("bm-{k}-line-{num}"))
         .on_press(move || w.show_line(row))
-        .child(mono(spaced(num)).w(px(56.0)).pr(px(10.0)).text_right().text_size(px(11.0)).text_color(rgb(pal::GHOST)))
+        .child(mono(spaced(num)).w(px(56.0)).pr(px(10.0)).text_right().text_size(px(11.0)).text_color(rgb(pal::GHOST.get())))
         .child(view().flex_1().min_w(px(0.0)).overflow_hidden().child(crate::marks::painted(&line, 12.0, &paint).truncate()))
         .child(when(move || can_x, move || {
             let rows = rows.clone();
@@ -96,7 +96,7 @@ fn card_line(w: Ws, b: &Bookmark, k: usize, row: usize, dim: bool) -> View {
                 .label("Remove this line from the bookmark")
                 .test_id(&format!("bm-{k}-x-{num}"))
                 .on_press(move || w.set_bookmark_rows(id, rows.iter().copied().filter(|&r| r != row).collect()))
-                .child(icon(ic::CLOSE, 10.0).text_color(rgb(pal::FAINT)))
+                .child(icon(ic::CLOSE, 10.0).text_color(rgb(pal::FAINT.get())))
         }))
 }
 
@@ -111,8 +111,8 @@ fn gone_line(w: Ws, b: &Bookmark, k: usize, g: &crate::marks::Gone) -> View {
         .items_center()
         .opacity(0.55)
         .test_id(&format!("bm-{k}-gone-{num}"))
-        .child(mono(spaced(num)).w(px(56.0)).pr(px(10.0)).text_right().text_size(px(11.0)).text_color(rgb(pal::GHOST)))
-        .child(ui("no longer held").flex_1().text_size(px(12.0)).italic().text_color(rgb(pal::FAINT)))
+        .child(mono(spaced(num)).w(px(56.0)).pr(px(10.0)).text_right().text_size(px(11.0)).text_color(rgb(pal::GHOST.get())))
+        .child(ui("no longer held").flex_1().text_size(px(12.0)).italic().text_color(rgb(pal::FAINT.get())))
         .child(when(move || can_x, move || {
             view()
                 .w(px(20.0))
@@ -123,7 +123,7 @@ fn gone_line(w: Ws, b: &Bookmark, k: usize, g: &crate::marks::Gone) -> View {
                 .label("Remove this line from the bookmark")
                 .test_id(&format!("bm-{k}-gone-x-{num}"))
                 .on_press(move || w.remove_gone_line(id, file, seq))
-                .child(icon(ic::CLOSE, 10.0).text_color(rgb(pal::FAINT)))
+                .child(icon(ic::CLOSE, 10.0).text_color(rgb(pal::FAINT.get())))
         }))
 }
 
@@ -154,7 +154,7 @@ fn card(w: Ws, b: Bookmark, k: usize) -> View {
     // goes to a row of its own and the file, range and time are cut with "…".
     let wide = signal(true);
     let note = b.note.clone();
-    let head = view().border_b(px(1.0)).border_color(rgb(pal::LINE_SOFT)).child(dynamic(move || {
+    let head = view().border_b(px(1.0)).border_color(rgb(pal::LINE_SOFT.get())).child(dynamic(move || {
         let wide = wide.get();
         let (file, range, time, note) = (file.clone(), range.clone(), time.clone(), note.clone());
         untracked(|| {
@@ -164,8 +164,8 @@ fn card(w: Ws, b: Bookmark, k: usize) -> View {
                 .label("Drag to reorder")
                 .test_id(&format!("bm-{k}-grip"))
                 .on_press_down(move || marks.card_drag.set(Some(id)))
-                .child(icon(ic::GRIP, 12.0).text_color(rgb(pal::FAINT)));
-            let number = ui(k.to_string()).flex_shrink_0().text_size(px(12.0)).font_weight(FontWeight(700)).text_color(rgb(pal::ACCENT));
+                .child(icon(ic::GRIP, 12.0).text_color(rgb(pal::FAINT.get())));
+            let number = ui(k.to_string()).flex_shrink_0().text_size(px(12.0)).font_weight(FontWeight(700)).text_color(rgb(pal::ACCENT.get()));
             let note = input()
                 .flex_1()
                 .min_w(px(0.0))
@@ -182,9 +182,9 @@ fn card(w: Ws, b: Bookmark, k: usize) -> View {
                 .min_w(px(0.0))
                 .flex_shrink(1.0)
                 .overflow_hidden()
-                .child(mono(file).truncate().flex_shrink(1.0).min_w(px(0.0)).text_size(px(11.5)).text_color(rgb(pal::SYN_IDENT)))
-                .child(mono(range).flex_shrink_0().text_size(px(11.5)).text_color(rgb(pal::MUTED)).test_id(&format!("bm-{k}-range")))
-                .child(mono(time).truncate().flex_shrink(1.0).min_w(px(0.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT)).test_id(&format!("bm-{k}-time")));
+                .child(mono(file).truncate().flex_shrink(1.0).min_w(px(0.0)).text_size(px(11.5)).text_color(rgb(pal::SYN_IDENT.get())))
+                .child(mono(range).flex_shrink_0().text_size(px(11.5)).text_color(rgb(pal::MUTED.get())).test_id(&format!("bm-{k}-range")))
+                .child(mono(time).truncate().flex_shrink(1.0).min_w(px(0.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())).test_id(&format!("bm-{k}-time")));
             let target = view()
                 .px(px(8.0))
                 .h(px(22.0))
@@ -192,8 +192,8 @@ fn card(w: Ws, b: Bookmark, k: usize) -> View {
                 .justify_center()
                 .rounded(px(5.0))
                 .border_1()
-                .border_color(rgb(if is_target { pal::ACCENT } else { pal::ACCENT_WASH_EDGE }))
-                .bg(rgb(if is_target { pal::ACCENT } else { pal::BG }))
+                .border_color(rgb(if is_target { pal::ACCENT.get() } else { pal::ACCENT_WASH_EDGE.get() }))
+                .bg(rgb(if is_target { pal::ACCENT.get() } else { pal::BG.get() }))
                 .cursor_pointer()
                 .label("Make this the bookmark that + and B add to")
                 .test_id(&format!("bm-{k}-target"))
@@ -203,7 +203,7 @@ fn card(w: Ws, b: Bookmark, k: usize) -> View {
                     (true, false) => "Adding",
                     (false, true) => "+ Add lines",
                     (false, false) => "+ Add",
-                }).text_size(px(11.5)).text_color(rgb(if is_target { pal::BG } else { pal::ACCENT })));
+                }).text_size(px(11.5)).text_color(rgb(if is_target { pal::BG.get() } else { pal::ACCENT.get() })));
             let remove = view()
                 .w(px(24.0))
                 .h(px(24.0))
@@ -212,11 +212,11 @@ fn card(w: Ws, b: Bookmark, k: usize) -> View {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                 .label("Remove bookmark")
                 .test_id(&format!("bm-{k}-remove"))
                 .on_press(move || w.remove_bookmark(id))
-                .child(icon(ic::CLOSE, 12.0).text_color(rgb(pal::MUTED)));
+                .child(icon(ic::CLOSE, 12.0).text_color(rgb(pal::MUTED.get())));
             let row = || view().h(px(30.0)).flex_row().items_center().gap(px(8.0)).px(px(8.0));
             if wide {
                 row().child(grip).child(number).child(note).child(place).child(target).child(remove)
@@ -264,11 +264,11 @@ fn card(w: Ws, b: Bookmark, k: usize) -> View {
                             .pl(px(56.0))
                             .justify_center()
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgb(pal::HOVER)))
+                            .hover(|s| s.bg(rgb(pal::HOVER.get())))
                             .label("Show the lines in between")
                             .test_id(&format!("bm-{k}-gap-{i}"))
                             .on_press(move || gaps.update(|v| v.push((id, row))))
-                            .child(mono("⋯").text_size(px(12.0)).text_color(rgb(pal::FAINT))),
+                            .child(mono("⋯").text_size(px(12.0)).text_color(rgb(pal::FAINT.get()))),
                     );
                 }
             }
@@ -292,8 +292,8 @@ fn card(w: Ws, b: Bookmark, k: usize) -> View {
         .mt(px(8.0))
         .rounded(px(6.0))
         .border_1()
-        .border_color(rgb(if is_target { pal::ACCENT } else { pal::CELL_LINE }))
-        .bg(rgb(pal::BG))
+        .border_color(rgb(if is_target { pal::ACCENT.get() } else { pal::CELL_LINE.get() }))
+        .bg(rgb(pal::BG.get()))
         .test_id(&format!("bm-card-{k}"))
         // Narrower than its one-row head needs: the head takes two rows.
         .on_layout(move |b: &Bounds<Points>| {
@@ -332,7 +332,7 @@ pub fn bookmarks_tab(w: Ws) -> View {
                 return view().pt(px(14.0)).pl(px(74.0)).child(
                     ui("Hover a line and press + in its gutter. For several lines, select them in the gutter and press B.")
                         .text_size(px(12.5))
-                        .text_color(rgb(pal::FAINT))
+                        .text_color(rgb(pal::FAINT.get()))
                         .test_id("bm-empty"),
                 );
             }

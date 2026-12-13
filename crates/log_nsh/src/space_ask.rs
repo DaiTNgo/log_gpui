@@ -98,13 +98,13 @@ pub fn overlay(w: Ws) -> impl IntoElement {
             .gap(px(10.0))
             .rounded(px(8.0))
             .border_1()
-            .border_color(rgb(pal::SEP))
-            .bg(rgb(pal::BG))
+            .border_color(rgb(pal::SEP.get()))
+            .bg(rgb(pal::BG.get()))
             .test_id("space-ask")
             .on_press(|| {})
-            .child(ui(title).text_size(px(14.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG)));
+            .child(ui(title).text_size(px(14.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG.get())));
         if let Some(b) = body {
-            card = card.child(ui(b).text_size(px(12.5)).text_color(rgb(pal::MUTED)));
+            card = card.child(ui(b).text_size(px(12.5)).text_color(rgb(pal::MUTED.get())));
         }
         if renaming {
             card = card.child(
@@ -113,7 +113,7 @@ pub fn overlay(w: Ws) -> impl IntoElement {
                     .px(px(8.0))
                     .rounded(px(5.0))
                     .border_1()
-                    .border_color(rgb(pal::ACCENT_BORDER))
+                    .border_color(rgb(pal::ACCENT_BORDER.get()))
                     .font_family(SANS)
                     .text_size(px(13.0))
                     .label("New name")
@@ -130,11 +130,11 @@ pub fn overlay(w: Ws) -> impl IntoElement {
             .items_center()
             .justify_center()
             .rounded(px(5.0))
-            .bg(rgb(if danger { pal::ERROR } else { pal::ACCENT }))
+            .bg(rgb(if danger { pal::ERROR.get() } else { pal::ACCENT.get() }))
             .cursor_pointer()
             .test_id("space-ask-go")
             .on_press(move || confirm(w))
-            .child(ui(go).text_color(rgb(pal::BG)).font_weight(FontWeight(500)));
+            .child(ui(go).text_color(rgb(pal::BG.get())).font_weight(FontWeight(500)));
         card = card.child(
             view()
                 .flex_row()
@@ -155,7 +155,7 @@ pub fn overlay(w: Ws) -> impl IntoElement {
             .bottom(px(0.0))
             .items_center()
             .pt(px(120.0))
-            .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(rgba(pal::BACKDROP)).test_id("space-ask-backdrop").on_press(move || cancel(w)))
+            .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(rgba(pal::BACKDROP.get())).test_id("space-ask-backdrop").on_press(move || cancel(w)))
             .child(card)
     })
 }

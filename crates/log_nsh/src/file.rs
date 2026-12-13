@@ -195,23 +195,32 @@ pub struct LogFile {
     index: FileIndex,
 }
 
-/// Text on the light workspace.
-pub const DEFAULT_COLOR: u32 = pal::SYN_TEXT;
 
 /// The text color of a level: only Error / Fatal and Warn are colored, so
 /// that they stand out of the lines around them.
 pub fn level_color(level: LogLevel) -> u32 {
     match level {
-        LogLevel::Fatal | LogLevel::Error => pal::LV_ERROR,
-        LogLevel::Warn => pal::LV_WARN,
-        LogLevel::Info => pal::LV_INFO,
-        _ => pal::LV_DEBUG,
+        LogLevel::Fatal | LogLevel::Error => pal::LV_ERROR.get(),
+        LogLevel::Warn => pal::LV_WARN.get(),
+        LogLevel::Info => pal::LV_INFO.get(),
+        _ => pal::LV_DEBUG.get(),
     }
 }
 
-/// The gutter tick of a row and what "next error / warning" looks for.
-pub const ERROR_MARK: u32 = pal::ERROR;
-pub const WARN_MARK: u32 = pal::WARN_DOT;
+/// The gutter tick of a row and what "next error / warning" looks for: an
+/// id, not a color (a row keeps it while the Theme changes); [`mark_color`]
+/// gives the color to draw.
+pub const ERROR_MARK: u32 = 0xC2362F;
+pub const WARN_MARK: u32 = 0xD98A1E;
+
+/// The color of a gutter tick in the Theme in use.
+pub fn mark_color(mark: u32) -> u32 {
+    match mark {
+        ERROR_MARK => pal::ERROR.get(),
+        WARN_MARK => pal::WARN_DOT.get(),
+        other => other,
+    }
+}
 
 /// The gutter tick of a row: red for Error / Fatal, orange for Warn.
 pub fn level_marker(level: LogLevel) -> Option<u32> {
@@ -224,15 +233,15 @@ pub fn level_marker(level: LogLevel) -> Option<u32> {
 
 fn token_color(kind: TokenKind) -> u32 {
     match kind {
-        TokenKind::Timestamp => pal::SYN_TIME,
+        TokenKind::Timestamp => pal::SYN_TIME.get(),
         TokenKind::Level(l) => level_color(l),
-        TokenKind::StackTrace => pal::SYN_STACK,
-        TokenKind::CausedBy => pal::SYN_CAUSED,
-        TokenKind::Module => pal::SYN_MODULE,
-        TokenKind::Number => pal::SYN_NUMBER,
-        TokenKind::String => pal::SYN_STRING,
-        TokenKind::Identifier => pal::SYN_IDENT,
-        TokenKind::Key => pal::SYN_KEY,
+        TokenKind::StackTrace => pal::SYN_STACK.get(),
+        TokenKind::CausedBy => pal::SYN_CAUSED.get(),
+        TokenKind::Module => pal::SYN_MODULE.get(),
+        TokenKind::Number => pal::SYN_NUMBER.get(),
+        TokenKind::String => pal::SYN_STRING.get(),
+        TokenKind::Identifier => pal::SYN_IDENT.get(),
+        TokenKind::Key => pal::SYN_KEY.get(),
     }
 }
 
