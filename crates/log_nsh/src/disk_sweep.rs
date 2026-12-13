@@ -60,27 +60,28 @@ pub fn start(spaces: Vec<SpaceEntry>) {
     start_in(spaces, crate::devices::copies_root(), crate::archives::cache_root(), crate::index_cache::root());
 }
 
-fn start_in(spaces: Vec<SpaceEntry>, copies: PathBuf, cache: PathBuf, index: PathBuf) -> Option<std::thread::JoinHandle<usize>> {
+fn start_in(spaces: Vec<SpaceEntry>, copies: PathBuf, archive_cache: PathBuf, index_cache: PathBuf) -> Option<std::thread::JoinHandle<usize>> {
     // Asked for now: what is written from here on is not the sweep's to take.
     let before = SystemTime::now();
     std::thread::Builder::new()
         .name("disk-sweep".into())
         .spawn(move || {
-            let n = sweep(&spaces, &copies, &cache, before) + sweep_index_cache(&spaces, &cache, &index, before);
+            let n = sweep(&spaces, &copies, &archive_cache, before) + sweep_index_cache(&spaces, &archive_cache, &index_cache, before);
             // The Index Cache within its limit: the saved Log Spaces' files keep theirs.
-            crate::index_cache::first_limit_pass_in(&index, &kept(&spaces, &cache).into_iter().collect::<Vec<_>>());
+            crate::index_cache::first_limit_pass_in(&index_cache, &kept(&spaces, &archive_cache).into_iter().collect::<Vec<_>>());
             n
         })
         .ok()
 }
 
-/// Drops from the Index Cache at `index` the caches of files none of
+/// Drops from the Index Cache at `index_cache` the caches of files none of
 /// `spaces` reads (nor an open tab), those not opened for long, and broken
 /// ones; what was written or opened from `before` on stays. How many went.
-pub fn sweep_index_cache(spaces: &[SpaceEntry], cache: &Path, index: &Path, before: SystemTime) -> usize {
-    let abs = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
-    let keep: HashSet<PathBuf> = kept(spaces, cache).iter().map(|p| abs(p)).collect();
-    crate::index_cache::sweep_in(index, |p| keep.contains(&abs(p)), before)
+/// `archive_cache` is where the Archive Entries `spaces` read are.
+pub fn sweep_index_cache(spaces: &[SpaceEntry], archive_cache: &Path, index_cache: &Path, before: SystemTime) -> usize {
+    use crate::index_cache::absolute;
+    let keep: HashSet<PathBuf> = kept(spaces, archive_cache).iter().map(|p| absolute(p)).collect();
+    crate::index_cache::sweep_in(index_cache, |p| keep.contains(&absolute(p)), before)
 }
 
 #[cfg(test)]

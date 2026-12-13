@@ -243,8 +243,12 @@ pub fn sweep_in(root: &Path, wanted: impl Fn(&Path) -> bool, before: std::time::
 /// Whether the paths `a` and `b` name the same file, as the cache compares
 /// them (made absolute).
 pub fn same_file(a: &str, b: &str) -> bool {
-    let abs = |p: &str| std::path::absolute(p).unwrap_or_else(|_| PathBuf::from(p));
-    abs(a) == abs(b)
+    absolute(Path::new(a)) == absolute(Path::new(b))
+}
+
+/// `p` as the cache names its file: made absolute (as given when it cannot be).
+pub fn absolute(p: &Path) -> PathBuf {
+    std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
 #[cfg(test)]
