@@ -77,6 +77,16 @@ fn middle(app: &Headless, sel: &str) -> (f32, f32) {
     (b.origin.x.0 + b.size.width.0 / 2.0, b.origin.y.0 + b.size.height.0 / 2.0)
 }
 
+/// The width of the view `sel`.
+fn width(app: &Headless, sel: &str) -> f32 {
+    app.screen().layout(sel).unwrap().unwrap_or_else(|| panic!("{sel} not on screen")).bounds.size.width.0
+}
+
+/// The height of the Bottom View.
+fn bottom_h(app: &Headless) -> f32 {
+    app.screen().layout("id:focus").unwrap().expect("the Bottom View").bounds.size.height.0
+}
+
 /// The menu item that has its check mark.
 fn checked(app: &Headless) -> Vec<String> {
     app.menu().unwrap_or_default().into_iter().filter(|e| e.checked == Some(true)).map(|e| e.label).collect()
@@ -220,6 +230,16 @@ fn the_bottom_view() {
     assert!(shows(&app, "id:fp-find"), "{:?}", texts(&app));
     assert!(kept(&cfg).contains("place.inspector\tright"), "{}", kept(&cfg));
     assert!(middle(&app, "id:split-insp").0 > middle(&app, "id:fp-find").0, "the Inspector on the right of the Focus Tab");
+    // Its splitter dragged far: it stops where the tab row keeps its room (the Focus Tab's),
+    // and dragged back it follows the pointer at once.
+    app.drag("id:split-splitter-insp", Point { x: Points(-3000.0), y: Points(0.0) }, DragOptions::default()).unwrap();
+    settle(&mut app, 200);
+    let (wide, all) = (width(&app, "id:split-insp"), width(&app, "id:focus"));
+    assert!(wide > 400.0 && wide <= all - 359.0 && shows(&app, "id:fp-find"), "{wide} of {all}");
+    app.drag("id:split-splitter-insp", Point { x: Points(100.0), y: Points(0.0) }, DragOptions::default()).unwrap();
+    settle(&mut app, 200);
+    let back = width(&app, "id:split-insp");
+    assert!((wide - back - 100.0).abs() < 2.0, "follows the pointer back: {wide} → {back}");
     // Its bar's place icon: ✓ on Right, and Back to tab.
     app.press("id:split-insp >> id:insp-place").unwrap();
     settle(&mut app, 100);
@@ -364,6 +384,15 @@ fn the_bottom_view() {
     settle(&mut app, 200);
     let h: f32 = kept(&cfg).lines().find_map(|l| l.strip_prefix("bottom_h\t")).unwrap().parse().unwrap();
     assert!(h > 350.0, "taller: {h}");
+    // Not past the window: the log view keeps its room; dragged back it follows at once.
+    app.drag("id:bv-splitter", Point { x: Points(0.0), y: Points(-3000.0) }, DragOptions::default()).unwrap();
+    settle(&mut app, 200);
+    let tall = bottom_h(&app);
+    assert!(tall <= 900.0 - 28.0 - 220.0 + 1.0, "at most the window allows: {tall}");
+    app.drag("id:bv-splitter", Point { x: Points(0.0), y: Points(100.0) }, DragOptions::default()).unwrap();
+    settle(&mut app, 200);
+    assert!((tall - bottom_h(&app) - 100.0).abs() < 2.0, "follows the pointer back: {tall} → {}", bottom_h(&app));
+    let h: f32 = kept(&cfg).lines().find_map(|l| l.strip_prefix("bottom_h\t")).unwrap().parse().unwrap();
     // The docks' splitters make them wider, kept once let go.
     let kept_w = |key: &str| -> f32 { kept(&cfg).lines().find_map(|l| l.strip_prefix(key)).unwrap().parse().unwrap() };
     assert!(shows(&app, "id:left-dock-splitter") && shows(&app, "id:right-dock-splitter"), "{:?}", texts(&app));

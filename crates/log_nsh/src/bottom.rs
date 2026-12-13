@@ -159,6 +159,10 @@ pub const MIN_LEFT_DOCK_W: f32 = 180.0;
 pub const MAX_LEFT_DOCK_W: f32 = 520.0;
 pub const MIN_RIGHT_DOCK_W: f32 = 240.0;
 pub const MAX_RIGHT_DOCK_W: f32 = 640.0;
+/// What a splitter leaves: the log view above the Bottom View (with the bars
+/// over it), the log view between the docks.
+const ABOVE_KEEP_H: f32 = 220.0;
+const BETWEEN_DOCKS_W: f32 = 360.0;
 
 /// What `bottom_view.tsv` keeps for the whole app: the places, the open
 /// group, and the sizes. Whether the Bottom View shows is not kept: it
@@ -441,6 +445,8 @@ pub struct Bottom {
     focused: Signal<FpTab>,
     drag_from: Signal<(f32, f32)>,
     grab: Signal<Option<(Grab, f32, f32)>>,
+    /// How small and how big the held splitter may make what it moves.
+    room: Signal<(f32, f32)>,
     /// The Log Space shown showed the Bottom View by itself already, or the
     /// user showed or hid it with ⌘J or the status bar: it does not show by
     /// itself again (kept with the Log Space for the session).
@@ -455,7 +461,7 @@ impl Bottom {
     pub fn new() -> Self {
         let layout = signal(load());
         let arrangement = computed(move || layout.with(|l| (l.places, l.order)));
-        Bottom { layout, arrangement, lists: signal(vec![1]), list: signal(1), names: signal(Vec::new()), renaming: signal(None), rename_text: signal(String::new()), drag: signal(None), shown_at: signal(None), view_ref: element_ref(), part_at: signal([None; 4]), part_refs: [element_ref(), element_ref(), element_ref(), element_ref()], center_at: signal(None), center_ref: element_ref(), focused: signal(FpTab::Focus), drag_from: signal((0.0, 0.0)), grab: signal(None), auto_done: signal(false), seen: signal((false, 0)), restoring: signal(false) }
+        Bottom { layout, arrangement, lists: signal(vec![1]), list: signal(1), names: signal(Vec::new()), renaming: signal(None), rename_text: signal(String::new()), drag: signal(None), shown_at: signal(None), view_ref: element_ref(), part_at: signal([None; 4]), part_refs: [element_ref(), element_ref(), element_ref(), element_ref()], center_at: signal(None), center_ref: element_ref(), focused: signal(FpTab::Focus), drag_from: signal((0.0, 0.0)), grab: signal(None), room: signal((0.0, f32::MAX)), auto_done: signal(false), seen: signal((false, 0)), restoring: signal(false) }
     }
 }
 
@@ -1136,19 +1142,86 @@ fn grab_touch(w: Ws, start: Grab, e: &TouchEvent) {
     let (x, y) = (p.page.x.0, p.page.y.0);
     let g = w.bottom.grab;
     match e.phase {
-        TouchPhase::Start => g.set(Some((start, x, y))),
+        TouchPhase::Start => {
+            g.set(Some((start, x, y)));
+            w.bottom.room.set(untracked(|| room(w, start)));
+            if let Grab::Split(k, ..) = start {
+                fit_split(w, k);
+            }
+        }
         TouchPhase::Move => {
             let Some((what, x0, y0)) = g.get_untracked() else { return };
             let (dx, dy) = (x - x0, y - y0);
+            let (lo, hi) = w.bottom.room.get_untracked();
             w.bottom.layout.update(|l| match what {
-                Grab::Bottom(h) => l.bottom_h = (h - dy).clamp(MIN_BOTTOM_H, MAX_BOTTOM_H),
-                Grab::Split(k, sw, left) => l.widths[idx(k)] = (if left { sw + dx } else { sw - dx }).clamp(min_width(k), MAX_SPLIT_W),
-                Grab::Dock(true, dw) => l.left_w = (dw + dx).clamp(MIN_LEFT_DOCK_W, MAX_LEFT_DOCK_W),
-                Grab::Dock(false, dw) => l.right_w = (dw - dx).clamp(MIN_RIGHT_DOCK_W, MAX_RIGHT_DOCK_W),
+                Grab::Bottom(h) => l.bottom_h = (h - dy).clamp(lo, hi),
+                Grab::Split(k, sw, left) => l.widths[idx(k)] = (if left { sw + dx } else { sw - dx }).clamp(lo, hi),
+                Grab::Dock(true, dw) => l.left_w = (dw + dx).clamp(lo, hi),
+                Grab::Dock(false, dw) => l.right_w = (dw - dx).clamp(lo, hi),
             });
         }
         TouchPhase::End | TouchPhase::Cancel => g.set(None),
     }
+}
+
+/// How small and how big what `g` moves may be, from the window: the log
+/// view keeps some room above the Bottom View and between the docks. A
+/// part on a side gets its room once measured (`fit_split`).
+fn room(w: Ws, g: Grab) -> (f32, f32) {
+    let (ww, wh) = surface();
+    let l = w.bottom.layout.get_untracked();
+    let (lo, hi) = match g {
+        Grab::Bottom(_) => (MIN_BOTTOM_H, (wh - STATUS_H - ABOVE_KEEP_H).min(MAX_BOTTOM_H)),
+        Grab::Split(k, ..) => (min_width(k), MAX_SPLIT_W),
+        Grab::Dock(true, _) => (MIN_LEFT_DOCK_W, (ww - BETWEEN_DOCKS_W - if w.side.get_untracked() { l.right_w } else { 0.0 }).min(MAX_LEFT_DOCK_W)),
+        Grab::Dock(false, _) => (MIN_RIGHT_DOCK_W, (ww - BETWEEN_DOCKS_W - if w.left.get_untracked().is_some() { l.left_w } else { 0.0 }).min(MAX_RIGHT_DOCK_W)),
+    };
+    (lo, hi.max(lo))
+}
+
+/// The widest a part on a side may be: the Bottom View less the other parts
+/// (as wide as they show) and what must stay beside them.
+pub fn split_max(view_w: f32, others: f32, keep: f32, min: f32) -> f32 {
+    (view_w - others - keep).max(min)
+}
+
+/// Part `k` on a side is taken by its splitter: every part on a side is
+/// measured and kept as wide as it shows (none is squeezed by the row, so
+/// the edge stays under the pointer), and `k` gets the room the others and
+/// the tab row's column leave.
+fn fit_split(w: Ws, k: FpTab) {
+    let b = w.bottom;
+    let (left, right, center) = untracked(|| sides(w));
+    let parts: Vec<FpTab> = left.into_iter().chain(right).collect();
+    // With no tab row, the last part fills the rest: it keeps its least width.
+    let fill = if center { None } else { parts.last().copied() };
+    // What stays beside them: the tab row's column, as wide as its open tab needs, or that last part.
+    let keep = min_width(fill.unwrap_or_else(|| w.marks.tab.get_untracked()));
+    w.root.run(|| {
+        spawn(async move {
+            let Some(v) = b.view_ref.measure().await else { return };
+            let mut got = Vec::new();
+            for &o in &parts {
+                let Some(m) = b.part_refs[idx(o)].measure().await else { return };
+                got.push((o, m.frame.size.width.0));
+            }
+            let Some((Grab::Split(_, _, left), x0, y0)) = b.grab.get_untracked() else { return };
+            let others: f32 = got.iter().filter(|&&(o, _)| o != k && Some(o) != fill).map(|x| x.1).sum();
+            let lo = min_width(k);
+            let hi = split_max(v.frame.size.width.0, others, keep, lo);
+            let now = got.iter().find(|x| x.0 == k).map_or(lo, |x| x.1).clamp(lo, hi);
+            b.layout.update(|l| {
+                for &(o, ow) in &got {
+                    if Some(o) != fill {
+                        l.widths[idx(o)] = ow.max(min_width(o));
+                    }
+                }
+                l.widths[idx(k)] = now;
+            });
+            b.room.set((lo, hi));
+            b.grab.set(Some((Grab::Split(k, now, left), x0, y0)));
+        })
+    });
 }
 
 /// Whether the splitter that moves what `is` matches is held.
@@ -1156,16 +1229,30 @@ fn held(w: Ws, is: impl Fn(Grab) -> bool) -> bool {
     w.bottom.grab.with(|g| g.is_some_and(|(what, ..)| is(what)))
 }
 
-/// A splitter: a thin strip, tinted under the pointer and while held;
-/// `start` is what it moves, taken when it is pressed.
+/// A splitter: a strip wide enough to take, with a thin line in its middle
+/// that shows under the pointer and while held; `start` is what it moves,
+/// taken when it is pressed.
 fn splitter(w: Ws, rows: bool, label: &'static str, id: &str, start: impl Fn() -> Grab + 'static, is: impl Fn(Grab) -> bool + 'static) -> View {
+    let hover = signal(false);
     let v = view().absolute().cursor(if rows { Cursor::RowResize } else { Cursor::ColResize });
     let v = if rows { v.left(px(0.0)).right(px(0.0)).h(px(6.0)) } else { v.top(px(0.0)).bottom(px(0.0)).w(px(6.0)) };
-    v.bg(move || if held(w, &is) { rgb(pal::ACCENT_SOFT) } else { rgba(0) })
-        .hover(|s| s.bg(rgb(pal::ACCENT_SOFT)))
-        .label(label)
+    let line = view().absolute().bg(move || if hover.get() || held(w, &is) { rgb(pal::ACCENT) } else { rgba(0) });
+    let line = if rows { line.left(px(0.0)).right(px(0.0)).top(px(2.0)).h(px(2.0)) } else { line.top(px(0.0)).bottom(px(0.0)).left(px(2.0)).w(px(2.0)) };
+    v.label(label)
         .test_id(id)
+        .on_mouse_enter(move |_: &MouseEvent| hover.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| hover.set(false))
         .on_touch(move |e: &TouchEvent| grab_touch(w, start(), e))
+        .child(line)
+}
+
+/// While a splitter is held, its resize pointer over the whole window (the
+/// pointer runs ahead of the edge, off the splitter).
+pub fn grab_cursor(w: Ws) -> impl IntoElement {
+    when(move || w.bottom.grab.with(|g| g.is_some()), move || {
+        let rows = w.bottom.grab.with_untracked(|g| matches!(g, Some((Grab::Bottom(_), ..))));
+        view().absolute().left(px(0.0)).right(px(0.0)).top(px(0.0)).bottom(px(0.0)).cursor(if rows { Cursor::RowResize } else { Cursor::ColResize }).test_id("grab-cursor")
+    })
 }
 
 /// The splitter on the inner edge of the left dock (`left`) or the right one.
@@ -1740,6 +1827,14 @@ mod tests {
         assert!(l.to_text().contains("order\tbookmarks inspector focus terminal"), "{}", l.to_text());
         // An order that is not all four parts once keeps the default.
         assert_eq!(Layout::from_text("order\tfocus focus inspector terminal\n").order, KINDS);
+    }
+
+    #[test]
+    fn a_part_on_a_side_grows_only_into_the_room_left() {
+        // 1200 wide, another part 400 wide, the tab row keeps the Focus Tab's 360: up to 440.
+        assert_eq!(split_max(1200.0, 400.0, min_width(FpTab::Focus), 260.0), 440.0);
+        // No room left: it stays at its least width.
+        assert_eq!(split_max(700.0, 600.0, min_width(FpTab::Focus), 260.0), 260.0);
     }
 
     #[test]

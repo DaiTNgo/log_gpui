@@ -279,6 +279,7 @@ pub fn App() -> impl IntoElement {
             )
             // The Bottom View's drop places while a ⋮⋮ is held, and the parts in windows of their own.
             .child(bottom::drop_hint(w))
+            .child(bottom::grab_cursor(w))
             .child(bottom::windows(w))
             .child(picker_ui::picker_overlay(w))
             .child(palette_ui::palette_overlay(w))
