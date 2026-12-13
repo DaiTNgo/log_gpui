@@ -73,7 +73,11 @@ pub struct Space {
     alone: Vec<OnceLock<Arc<Space>>>,
     /// Each row's level as the ruler counts it (0 other, 1 warn, 2 error), so
     /// rows added at the end are counted without reading the others again.
-    levels: Arc<Vec<u8>>,
+    /// Shared with the build it was appended to (`appended`).
+    levels: Levels,
+    /// The same for every build made by `appended` from this one: they hold
+    /// the same rows at the same places, the later ones more at the end.
+    lineage: u64,
     /// The widest MESSAGE, in monospace columns (`widest_message`): found
     /// once when the space is made, off the UI thread.
     widest: usize,
@@ -84,6 +88,86 @@ pub struct Space {
 /// How many rows that have a time are read, from either end of the rows
 /// counted, to find the first and the last clock.
 const CLOCK_TRIES: usize = 64;
+
+/// The next [`Space::lineage`].
+static LINEAGE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// How many rows a mark of [`Levels`] stands for.
+const LEVEL_MARK: usize = 64;
+
+/// The level of each row as the ruler counts it (0 other, 1 warn, 2 error),
+/// shared in chunks with the copies it was made from, and the errors and
+/// warns before every `LEVEL_MARK`-th row: the ruler's stretches are
+/// counted from those, not over every row.
+#[derive(Clone, Default)]
+pub(crate) struct Levels {
+    levels: log_core::chunked::Chunked<u8>,
+    /// (errors, warns) before row `k * LEVEL_MARK`.
+    marks: log_core::chunked::Chunked<[u32; 2]>,
+    /// (errors, warns) of every row.
+    total: [u32; 2],
+}
+
+impl Levels {
+    pub fn len(&self) -> usize {
+        self.levels.len()
+    }
+
+    pub fn push(&mut self, level: u8) {
+        if self.levels.len() % LEVEL_MARK == 0 {
+            self.marks.push(self.total);
+        }
+        self.levels.push(level);
+        match level {
+            2 => self.total[0] += 1,
+            1 => self.total[1] += 1,
+            _ => {}
+        }
+    }
+
+    /// (errors, warns) of the rows before row `n`.
+    fn before(&self, n: usize) -> [u32; 2] {
+        if n >= self.len() {
+            return self.total;
+        }
+        let k = n / LEVEL_MARK;
+        let mut c = self.marks.get(k).copied().unwrap_or_default();
+        for row in k * LEVEL_MARK..n {
+            match self.levels.get(row) {
+                Some(2) => c[0] += 1,
+                Some(1) => c[1] += 1,
+                _ => {}
+            }
+        }
+        c
+    }
+
+    /// Keeps the first `n` rows.
+    pub fn truncate(&mut self, n: usize) {
+        if n >= self.len() {
+            return;
+        }
+        self.total = self.before(n);
+        self.levels.truncate(n);
+        self.marks.truncate(n.div_ceil(LEVEL_MARK));
+    }
+
+    /// The rows in `buckets` equal stretches: row `r` of `n` is in stretch
+    /// `r * buckets / n`.
+    fn buckets(&self, buckets: usize) -> Vec<crate::file::Bucket> {
+        let n = self.len();
+        // The first row of stretch `b`: the least `r` with `r * buckets >= b * n`.
+        let start = |b: usize| (b * n).div_ceil(buckets);
+        (0..buckets)
+            .map(|b| {
+                let (lo, hi) = (start(b), start(b + 1).min(n));
+                let (a, z) = (self.before(lo), self.before(hi));
+                let (errors, warns) = ((z[0] - a[0]) as usize, (z[1] - a[1]) as usize);
+                crate::file::Bucket { errors, warns, others: hi.saturating_sub(lo) - errors - warns }
+            })
+            .collect()
+    }
+}
 
 impl SpaceFile {
     /// A file already read (the lines a Live file holds), called `name`;
@@ -255,10 +339,11 @@ impl Space {
         }
         let built = build_space_view(&space, &parsed);
         let alone = ordered.iter().map(|_| OnceLock::new()).collect();
-        let mut out = Self { name, files: ordered, view: built.view, parsed, index: built.index, stats: Stats::default(), buckets, labels, alone, levels: Arc::default(), widest: 0, reading };
-        let mut levels = Vec::new();
+        let lineage = LINEAGE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut out = Self { name, files: ordered, view: built.view, parsed, index: built.index, stats: Stats::default(), buckets, labels, alone, levels: Levels::default(), lineage, widest: 0, reading };
+        let mut levels = Levels::default();
         out.stats = out.count(0, Stats::default(), &mut levels);
-        out.levels = Arc::new(levels);
+        out.levels = levels;
         out.widest = out.widest_from(&[]);
         out
     }
@@ -323,7 +408,23 @@ impl Space {
             _ => return None,
         };
         let files = self.files.iter().map(SpaceFile::again).collect::<Vec<_>>();
-        let alone = files.iter().map(|_| OnceLock::new()).collect();
+        // A file shown alone that was made: its new lines added too (the
+        // same when it has none), so it is not made and counted again.
+        let alone = self
+            .alone
+            .iter()
+            .enumerate()
+            .map(|(i, cell)| {
+                let next = OnceLock::new();
+                if let Some(one) = cell.get() {
+                    let grown = if had.get(i) == Some(&self.files[i].line_count()) { Some(one.clone()) } else { one.appended(&had[i..=i]).map(Arc::new) };
+                    if let Some(s) = grown {
+                        let _ = next.set(s);
+                    }
+                }
+                next
+            })
+            .collect();
         let mut out = Self {
             name: self.name.clone(),
             files,
@@ -334,13 +435,14 @@ impl Space {
             buckets: self.buckets,
             labels: self.labels,
             alone,
-            levels: Arc::default(),
+            levels: Levels::default(),
+            lineage: self.lineage,
             widest: 0,
             reading: self.reading.clone(),
         };
-        let mut levels = (*self.levels).clone();
+        let mut levels = self.levels.clone();
         out.stats = out.count(before, self.stats.clone(), &mut levels);
-        out.levels = Arc::new(levels);
+        out.levels = levels;
         // Only the new lines are looked at.
         out.widest = self.widest.max(out.widest_from(had));
         Some(out)
@@ -368,6 +470,13 @@ impl Space {
 
     pub fn len(&self) -> usize {
         self.view.len()
+    }
+
+    /// The same for this build and every build `appended` made from it:
+    /// their rows are the same at the same places, a later one has more at
+    /// the end. Another build (from scratch, another space) has another.
+    pub fn lineage(&self) -> u64 {
+        self.lineage
     }
 
     pub fn is_empty(&self) -> bool {
@@ -584,12 +693,11 @@ impl Space {
     /// The levels come from the Line Index: no line is read for them. The
     /// clocks are those of the first and the last row that has one, looked
     /// for among the `CLOCK_TRIES` rows with a time at either end.
-    fn count(&self, from: usize, mut st: Stats, levels: &mut Vec<u8>) -> Stats {
+    fn count(&self, from: usize, mut st: Stats, levels: &mut Levels) -> Stats {
         use std::collections::VecDeque;
         let (buckets, labels) = (self.buckets, self.labels);
         let n = self.len();
         levels.truncate(from);
-        levels.reserve(n.saturating_sub(from));
         // Rows with a time of their own: the first ones and the last ones.
         let mut head: Vec<usize> = Vec::new();
         let mut tail: VecDeque<usize> = VecDeque::with_capacity(CLOCK_TRIES);
@@ -627,16 +735,8 @@ impl Space {
         if let Some(t) = tail.iter().rev().find_map(clock_of) {
             st.last_ms = Some(t);
         }
-        // The stretches and the clock labels are over every row, read from the levels kept.
-        st.buckets = vec![Default::default(); buckets.max(1)];
-        for (line, level) in levels.iter().enumerate() {
-            let b = &mut st.buckets[line * buckets.max(1) / n.max(1)];
-            match level {
-                2 => b.errors += 1,
-                1 => b.warns += 1,
-                _ => b.others += 1,
-            }
-        }
+        // The stretches and the clock labels are over every row, counted from the levels kept.
+        st.buckets = levels.buckets(buckets.max(1));
         st.labels = (0..labels)
             .map(|i| {
                 let row = if labels > 1 { i * n.saturating_sub(1) / (labels - 1) } else { 0 };
@@ -653,6 +753,7 @@ impl Space {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use log_core::index::view_rows::ViewRows;
     use std::io::Write;
 
     struct Dir(PathBuf);
@@ -951,5 +1052,109 @@ mod tests {
         assert_eq!((gw.len(), gw.name.as_str(), gw.stats.warns, gw.stats.errors), (1, "gateway.log", 1, 0));
         assert!(Arc::ptr_eq(&gw, &s.alone(1).unwrap()), "made once");
         assert_eq!(s.alone(0).unwrap().parsed(0, 5).iter().map(|r| r.message.as_str()).collect::<Vec<_>>(), vec!["api one", "api three"]);
+    }
+
+    /// A Live Log Space of `files` files of `lines` lines each, read from
+    /// bytes that grow, and the bytes.
+    fn live(files: usize, lines: usize) -> (Space, Vec<(Arc<log_core::index::BytesSource>, ParsedFile)>) {
+        use log_core::index::BytesSource;
+        use log_core::index::file::IndexedFile;
+        let mut held = Vec::new();
+        let mut read = Vec::new();
+        for f in 0..files {
+            let text: String = (0..lines).map(|i| format!("2026-12-08 10:{:02}:{:02}.{f:03} {} api {f} row {i}\n", i / 60 % 60, i % 60, if i % 7 == 0 { "ERROR" } else if i % 5 == 0 { "WARN" } else { "INFO" })).collect();
+            let src = Arc::new(BytesSource::new(text.into_bytes()));
+            let parsed = ParsedFile::from_indexed(IndexedFile::index_now(src.clone(), Default::default()).unwrap());
+            read.push(SpaceFile::read(format!("f{f}.log"), format!("h:/f{f}").into(), parsed.clone()));
+            held.push((src, parsed));
+        }
+        (Space::of_read("live".into(), read, Reading::default(), 72, 6), held)
+    }
+
+    #[test]
+    fn a_live_batch_shares_the_rows_before_it() {
+        let (s, held) = live(2, 6000);
+        let had: Vec<usize> = held.iter().map(|(_, p)| p.len()).collect();
+        // A File View made before the batch.
+        let alone = s.alone(1).unwrap();
+        held[0].0.append(b"2026-12-08 11:00:00.000 ERROR api 0 new\n2026-12-08 11:00:01.000 WARN api 0 newer\n");
+        held[0].1.indexed.as_ref().unwrap().extend().unwrap();
+        let t = s.appended(&had).expect("appended");
+        assert_eq!(t.len(), s.len() + 2);
+        assert_eq!(t.lineage(), s.lineage(), "the same rows at the same places");
+        // The merged rows and the levels are the build's before, not copies.
+        let (ViewRows::Merged(a), ViewRows::Merged(b)) = (&s.view.rows, &t.view.rows) else { panic!("merged rows") };
+        assert!(b.shares_with(a));
+        assert!(t.levels.levels.shares_with(&s.levels.levels));
+        // Counted as a build from scratch counts.
+        let files: Vec<SpaceFile> = s.files.iter().map(SpaceFile::again).collect();
+        let fresh = Space::of_read("live".into(), files, Reading::default(), 72, 6);
+        assert_eq!(t.stats, fresh.stats);
+        assert_ne!(fresh.lineage(), t.lineage());
+        // The File View of the file that took no line is the same; the other's is made when asked.
+        assert!(Arc::ptr_eq(&t.alone(1).unwrap(), &alone));
+        assert_eq!(t.alone(0).unwrap().len(), 6002);
+        // Shown alone, then a batch: its new rows are added to it too.
+        let one = t.alone(0).unwrap();
+        let had: Vec<usize> = held.iter().map(|(_, p)| p.len()).collect();
+        held[0].0.append(b"2026-12-08 11:00:02.000 INFO api 0 newest\n");
+        held[0].1.indexed.as_ref().unwrap().extend().unwrap();
+        let u = t.appended(&had).expect("appended");
+        let grown = u.alone(0).unwrap();
+        assert_eq!((grown.len(), grown.lineage()), (6003, one.lineage()));
+        assert_eq!(grown.parsed(6002, 1)[0].message, "api 0 newest");
+    }
+
+    #[test]
+    fn the_ruler_counts_its_stretches_as_every_row_counted() {
+        for n in [0, 1, 5, 63, 64, 65, 71, 72, 73, 1000, 4096 + 17] {
+            let level = |r: usize| [0u8, 1, 2, 0, 0, 2, 1][r * 31 % 7];
+            let mut levels = Levels::default();
+            for r in 0..n {
+                levels.push(level(r));
+            }
+            for buckets in [1, 4, 72] {
+                let mut want = vec![crate::file::Bucket::default(); buckets];
+                for r in 0..n {
+                    let b = &mut want[r * buckets / n];
+                    match level(r) {
+                        2 => b.errors += 1,
+                        1 => b.warns += 1,
+                        _ => b.others += 1,
+                    }
+                }
+                let got = levels.buckets(buckets);
+                let same = got.iter().zip(&want).all(|(a, b)| (a.errors, a.warns, a.others) == (b.errors, b.warns, b.others));
+                assert!(same, "{n} rows, {buckets} stretches");
+            }
+            // Cut and counted again.
+            let mut cut = levels.clone();
+            cut.truncate(n / 2);
+            let mut again = Levels::default();
+            for r in 0..n / 2 {
+                again.push(level(r));
+            }
+            assert_eq!(cut.len(), n / 2);
+            assert_eq!((cut.total, cut.before(n / 3)), (again.total, again.before(n / 3)));
+        }
+    }
+
+    /// How long a Live batch takes to add to a large Live Log Space:
+    /// `cargo test --lib space::tests::probe_a_live_batch -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn probe_a_live_batch() {
+        use std::time::Instant;
+        let (mut s, held) = live(2, 250_000);
+        let t = Instant::now();
+        let batches = 20;
+        for b in 0..batches {
+            let had: Vec<usize> = held.iter().map(|(_, p)| p.len()).collect();
+            let text: String = (0..50).map(|i| format!("2026-12-08 11:{:02}:{:02}.000 INFO api 0 batch {b} line {i}\n", b, i)).collect();
+            held[0].0.append(text.as_bytes());
+            held[0].1.indexed.as_ref().unwrap().extend().unwrap();
+            s = s.appended(&had).expect("appended");
+        }
+        println!("{} rows: a batch of 50 lines added in {:.2?}", s.len(), t.elapsed() / batches);
     }
 }

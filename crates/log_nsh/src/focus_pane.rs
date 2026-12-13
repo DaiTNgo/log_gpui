@@ -816,9 +816,9 @@ const BLOCK: usize = 64;
 #[derive(Default)]
 pub(crate) struct LinesRead {
     space: u64,
-    /// The build read (a Live Log Space is built again as lines come); held
-    /// weakly, so a later build is never at its address.
-    build: std::sync::Weak<crate::space::Space>,
+    /// The [`Space::lineage`](crate::space::Space::lineage) read: a Live
+    /// batch keeps it (its lines are the same at the same rows).
+    lineage: u64,
     /// Each line kept and its rows, the one last used at the end.
     lines: Vec<(usize, ParsedRow, String)>,
 }
@@ -834,9 +834,9 @@ impl LinesRead {
 /// run of lines side by side in one read.
 fn with_line<T>(cache: &Mutex<LinesRead>, sp: &SharedSpace, shown: &[usize], i: usize, n: usize, f: impl FnOnce(&ParsedRow, &str) -> T) -> T {
     let mut c = cache.lock().unwrap();
-    if c.space != sp.key() || !std::ptr::eq(c.build.as_ptr(), Arc::as_ptr(&sp.space)) {
+    if c.space != sp.key() || c.lineage != sp.space.lineage() {
         c.space = sp.key();
-        c.build = Arc::downgrade(&sp.space);
+        c.lineage = sp.space.lineage();
         c.lines.clear();
     }
     match c.find(n) {
@@ -1094,6 +1094,13 @@ pub(crate) fn focus_tab(w: Ws) -> View {
     let hscroll = element_ref();
     let hscroll_w = signal(0.0_f32);
     let cache = Arc::new(Mutex::new(LinesRead::default()));
+    // What every row reads that a Live batch sets again (a new build, the
+    // lines listed again, Search and Find compiled again) but does not
+    // change: memos, so the batch draws only the rows it changes.
+    let build = w.build;
+    let layout = computed(move || w.view_cols());
+    let hl = computed(move || crate::search::SameSearch(if search_highlight(w) { search.found.with(|f| f.compiled.clone()) } else { None }));
+    let find = computed(move || crate::search::SameSearch(fp.hits.with(|h| h.compiled.clone())));
     let list = virtual_list(move || fp.shown.with(|v| v.len()), move |at| {
         let cache = cache.clone();
         // The row's line, and whether it is the current line or the Find
@@ -1102,18 +1109,24 @@ pub(crate) fn focus_tab(w: Ws) -> View {
         let line = computed(move || fp.shown.with(|v| v.get(at.index()).copied()));
         let current = computed(move || line.get().is_some_and(|n| w.selected.get() == Some(n)));
         let find_here = computed(move || line.get().is_some_and(|n| fp.find_at.get() == Some(n)));
+        let cont = computed(move || line.get().is_some_and(|n| fp.listed.with(|l| l.cont.binary_search(&n).is_ok())));
+        let paint = computed(move || line.get().and_then(|n| fh.paints.with(|p| p.as_ref().and_then(|p| build.with(|b| b.and_then(|(key, _)| p.color(key, n)))))));
         view().h(px(row_h)).child(dynamic(move || {
             let i = at.index();
             let Some(n) = line.get() else { return view().h(px(row_h)) };
             #[cfg(any(test, feature = "testing"))]
             crate::probe::focus_row(n);
-            let Some(sp) = file.get() else { return view().h(px(row_h)) };
-            let cont = fp.listed.with(|l| l.cont.binary_search(&n).is_ok());
-            let hl = if search_highlight(w) { search.found.with(|f| f.compiled.clone()) } else { None };
-            let find = fp.hits.with(|h| h.compiled.clone());
+            // The build, tracked through `build` (see the Main View's rows).
+            if build.get().is_none() {
+                return view().h(px(row_h));
+            }
+            let Some(sp) = file.get_untracked() else { return view().h(px(row_h)) };
+            let cont = cont.get();
+            let hl = hl.get().0;
+            let find = find.get().0;
             let (current, find_here) = (current.get(), find_here.get());
-            let paint = fh.paints.with(|p| p.as_ref().and_then(|p| p.color(sp.key(), n)));
-            let layout = w.view_cols();
+            let paint = paint.get();
+            let layout = layout.get();
             // The rows near it in the list, read with it (not tracked: the row
             // is drawn again when its own line changes, `line`).
             let v = fp.shown.with_untracked(|shown| with_line(&cache, &sp, shown, i, n, |r, raw| row(w, i, n, r, current, cont, raw, &layout, hl.as_deref(), find.as_deref(), find_here, row_h, syntax)))
