@@ -236,7 +236,7 @@ fn piece(line: &str, at: Range<usize>, look: &Look, k: &mut usize) -> Text {
             *k += 1;
             format!("inspector-hit-{}", *k - 1)
         });
-        Paint { fg, bg: hit.or(mark), id }
+        Paint { fg, bg: hit.or(mark), hit: hit.is_some(), id }
     })
 }
 

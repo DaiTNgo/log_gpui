@@ -68,19 +68,15 @@ pub(crate) fn with_row<T>(cache: &Mutex<Cache>, sp: &SharedSpace, n: usize, f: i
 }
 
 /// The test ids of a row's parts (`row-N`, `gutter-N`, `cell-time-N`,
-/// `msg-N`): only in builds for tests (`testing`). They change with the row
-/// a recycled cell shows, so each is a mount item every bind sends to the
-/// platform (6 of a Main View row's 12); the app as shipped has none. The
-/// frame probe switches them off ([`crate::probe::without_row_ids`]) to
-/// measure the app as shipped.
+/// `msg-N`, and the Focus Pane's `fp-row-N`, `fp-msg-N`, ...): only in
+/// builds for tests (`testing`). They change with the row a recycled cell
+/// shows, so each is a mount item every bind sends to the platform (6 of a
+/// Main View row's 12); the app as shipped has none, and makes no string
+/// for them. The frame probe switches them off
+/// ([`crate::probe::without_row_ids`]) to measure the app as shipped.
 pub(crate) trait RowId: Interactive {
     fn row_id(self, id: impl FnOnce() -> String) -> Self {
-        #[cfg(any(test, feature = "testing"))]
-        if crate::probe::row_ids() {
-            return self.test_id(&id());
-        }
-        let _ = id;
-        self
+        if crate::probe::row_ids() { self.test_id(&id()) } else { self }
     }
 }
 
@@ -300,7 +296,6 @@ pub(crate) fn gutter(w: Ws, g: Gutter, at: usize, n: usize, number: usize, marke
         None => view().w(px(sp::MD)),
     };
     let pre = if g.pane { "fp-" } else { "" };
-    let add_id = format!("{}-{}", if g.pane { "fp-add" } else { "bm-add" }, n + 1);
     let g_view = view()
         .w(px(COL_GUTTER))
         .h_full()
@@ -359,7 +354,7 @@ pub(crate) fn gutter(w: Ws, g: Gutter, at: usize, n: usize, number: usize, marke
                 .bg(rgb(pal::ACCENT.get()))
                 .cursor_pointer()
                 .label(tip)
-                .test_id(&add_id)
+                .test_id(&format!("{}-{}", if g.pane { "fp-add" } else { "bm-add" }, n + 1))
                 .on_press(move || g.bookmark(w, n))
                 .child(icon(ic::PLUS, PLUS_ICON).text_color(rgb(pal::BG.get())))
         }))
@@ -404,7 +399,7 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
     let paint = raw.map(|raw| w.paint_of(n, raw)).unwrap_or_default();
     let marks = |at: CellAt, shown: &str| cell_paint(&paint, raw.and_then(|raw| at.resolve(raw, shown)), shown.len());
     let one = |v: View, name: &str, shown: &str, at: CellAt, color: u32| {
-        let body = painted_marked(shown, color, hl, selected, &format!("hit-{n}-{name}"), &marks(at, shown));
+        let body = painted_marked(shown, color, hl, selected, || format!("hit-{n}-{name}"), &marks(at, shown));
         text_cell(v, w, n, name, shown, at).row_id(|| format!("cell-{name}-{}", n + 1)).child(body)
     };
     let wd = w.widths.get();
@@ -424,7 +419,7 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
             }
             ViewCol::Level => {
                 let at = at_or(r.at.level, false);
-                let body = painted_marked(&r.level, r.level_color, hl, selected, &format!("hit-{n}-level"), &marks(at, &r.level)).font_weight(if r.marker.is_some() { weight::semibold() } else { weight::normal() });
+                let body = painted_marked(&r.level, r.level_color, hl, selected, || format!("hit-{n}-level"), &marks(at, &r.level)).font_weight(if r.marker.is_some() { weight::semibold() } else { weight::normal() });
                 text_cell(cell(wd.level), w, n, "level", &r.level, at).row_id(|| format!("cell-level-{}", n + 1)).child(body)
             }
             ViewCol::Module => {
@@ -442,7 +437,7 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
     }
     {
         let at = at_or(r.at.message, true);
-        let body = painted_message(&r.message, font::MONO, look.syntax, hl, selected, &format!("hit-{n}"), &marks(at, &r.message));
+        let body = painted_message(&r.message, font::MONO, look.syntax, hl, selected, || format!("hit-{n}"), &marks(at, &r.message));
         row = row.child(text_cell(view().flex_1().px(px(sp::MD)).overflow_hidden(), w, n, "msg", &r.message, at).row_id(|| format!("msg-{}", n + 1)).child(body));
     }
     row

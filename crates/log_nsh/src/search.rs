@@ -354,29 +354,31 @@ pub fn hit_bg(color: u32, current: bool) -> u32 {
 
 /// A cell's text in `color` with its Matches painted behind, and Markers
 /// and Text Highlights (`marks`: bytes of `s`, colors) behind the text;
-/// `id` names the painted stretches (`<id>-0`, `<id>-1`, ...) for tests.
-pub fn painted_marked(s: &str, color: u32, hl: Option<&Compiled>, current: bool, id: &str, marks: &[(Range<usize>, u32)]) -> Text {
+/// `id` names the painted stretches (`<id>-0`, `<id>-1`, ...) for tests:
+/// made only in a build for tests, and only when there is a Match.
+pub fn painted_marked(s: &str, color: u32, hl: Option<&Compiled>, current: bool, id: impl FnOnce() -> String, marks: &[(Range<usize>, u32)]) -> Text {
     painted_spans(s, &[], marks, color, hl, current, id)
 }
 
 /// A message cell: Syntax Color when `syntax` (Settings can switch it off),
 /// its Matches, and Markers and Text Highlights (`marks`: bytes of `s`,
 /// colors) behind the text; a Match paints over a Marker.
-pub fn painted_message(s: &str, size: f32, syntax: bool, hl: Option<&Compiled>, current: bool, id: &str, marks: &[(Range<usize>, u32)]) -> Text {
+pub fn painted_message(s: &str, size: f32, syntax: bool, hl: Option<&Compiled>, current: bool, id: impl FnOnce() -> String, marks: &[(Range<usize>, u32)]) -> Text {
     let syn: Vec<Span> = if syntax { spans_of(s).into_iter().map(|sp| (sp.start..sp.end, sp.color)).collect() } else { Vec::new() };
     painted_spans(s, &syn, marks, pal::SYN_TEXT.get(), hl, current, id).text_size(px(size))
 }
 
-fn painted_spans(s: &str, syn: &[Span], marks: &[Span], color: u32, hl: Option<&Compiled>, current: bool, id: &str) -> Text {
+fn painted_spans(s: &str, syn: &[Span], marks: &[Span], color: u32, hl: Option<&Compiled>, current: bool, id: impl FnOnce() -> String) -> Text {
     let hits = hl.map(|c| hit_spans(&c.ranges(s), |i| c.color(i))).unwrap_or_default();
+    let id = (!hits.is_empty() && crate::probe::row_ids()).then(id);
     let mut k = 0usize;
     render_layers(s, mono("").text_color(rgb(color)), 0..s.len(), &[syn, &hits, marks], |on| {
         let (fg, hit, mark) = (on[0], on[1], on[2]);
-        let id = hit.map(|_| {
+        let id = hit.and(id.as_ref()).map(|id| {
             k += 1;
             format!("{id}-{}", k - 1)
         });
-        Paint { fg, bg: hit.map(|h| hit_bg(h, current)).or(mark), id }
+        Paint { fg, bg: hit.map(|h| hit_bg(h, current)).or(mark), hit: hit.is_some(), id }
     })
 }
 
