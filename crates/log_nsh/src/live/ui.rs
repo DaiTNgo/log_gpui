@@ -18,6 +18,10 @@ const CLEAR: &str = "M8 2.5a5.5 5.5 0 1 1 0 11a5.5 5.5 0 0 1 0-11z M4.1 4.1l7.8 
 const MORE: &str = "M8 13.5v-8 M4.5 9L8 5.5l3.5 3.5 M3 2.5h10";
 const LOST: &str = "M2 8h4 M10 8h4 M6.5 4.5l3 7";
 const BIN: &str = "M3 4.5h10 M6 4.5V3h4v1.5 M4.5 4.5l.7 8.5h5.6l.7-8.5";
+/// A Break's icon, a little under `size::ICON` beside its 12 pt text.
+const STRIP_ICON: f32 = 13.0;
+/// The padding of a Break's buttons.
+const ACT_PAD_X: f32 = 9.0; // token-ok: a Break's compact buttons
 
 /// Pause (Resume) and Clear, at the right of the log tab's top bar: only while the tab is live.
 pub fn top_buttons(w: Ws) -> View {
@@ -48,17 +52,17 @@ fn strip(text_: String, glyph: &'static str, amber: bool, id: &str, acts: Vec<Vi
         .flex_none()
         .flex_row()
         .items_center()
-        .gap(px(8.0))
-        .min_h(px(28.0))
-        .px(px(12.0))
-        .py(px(3.0))
+        .gap(px(sp::MD))
+        .min_h(px(size::SMALL_BAR_H))
+        .px(px(sp::XL))
+        .py(px(sp::TINY))
         .bg(rgb(bg))
         .border_t(px(1.0))
         .border_b(px(1.0))
         .border_color(rgb(bc))
         .test_id(id)
-        .child(icon(glyph, 13.0).text_color(rgb(ic)))
-        .child(text(text_).flex_1().min_w(px(0.0)).font_family(SANS).text_size(px(12.0)).text_color(rgb(fg)).truncate());
+        .child(icon(glyph, STRIP_ICON).text_color(rgb(ic)))
+        .child(text(text_).flex_1().min_w(px(0.0)).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(fg)).truncate());
     for a in acts {
         v = v.child(a);
     }
@@ -67,18 +71,18 @@ fn strip(text_: String, glyph: &'static str, amber: bool, id: &str, acts: Vec<Vi
 
 fn act(label: impl Into<SharedString>, id: &str, primary: bool, go: impl Fn() + 'static) -> View {
     view()
-        .h(px(22.0))
-        .px(px(9.0))
+        .h(px(size::BTN_SM))
+        .px(px(ACT_PAD_X))
         .flex_row()
         .items_center()
-        .rounded(px(4.0))
+        .rounded(px(radius::MD))
         .border_1()
         .border_color(rgb(if primary { pal::ACCENT.get() } else { pal::SEP.get() }))
         .bg(rgb(if primary { pal::ACCENT.get() } else { pal::BG.get() }))
         .cursor_pointer()
         .test_id(id)
         .on_press(go)
-        .child(ui(label.into()).text_size(px(12.0)).text_color(rgb(if primary { pal::BG.get() } else { pal::FG.get() })))
+        .child(ui(label.into()).text_size(px(font::MONO)).text_color(rgb(if primary { pal::BG.get() } else { pal::FG.get() })))
 }
 
 /// Load more, with ▾ for another count than the Load More Step.
@@ -207,10 +211,10 @@ pub fn break_of(n: usize, t: Option<String>) -> Option<View> {
 
 /// The Live state in the status bar: the connection (Follow is [`follow_chip`]).
 pub fn status_chips(w: Ws) -> View {
-    view().flex_row().items_center().gap(px(8.0)).ml(px(6.0)).child(dynamic(move || {
+    view().flex_row().items_center().gap(px(sp::MD)).ml(px(sp::SM)).child(dynamic(move || {
         let Some((_, _, info)) = super::shown(w) else { return view() };
         let (text_, color) = state_text(&info);
-        view().flex_row().items_center().gap(px(8.0)).child(dot(color, 7.0)).child(ui(text_).text_size(px(12.0)).text_color(rgb(pal::FG2.get())).test_id("live-state"))
+        view().flex_row().items_center().gap(px(sp::MD)).child(dot(color, 7.0)).child(ui(text_).text_size(px(font::MONO)).text_color(rgb(pal::FG2.get())).test_id("live-state"))
     }))
 }
 
@@ -225,16 +229,16 @@ pub fn follow_chip(w: Ws) -> View {
         }
         let unseen = w.live.unseen.get();
         let chip = if w.live.at_end.get() {
-            view().flex_row().items_center().gap(px(6.0)).px(px(6.0)).py(px(1.0)).rounded(px(4.0)).bg(rgb(pal::OK_SOFT.get())).test_id("live-following").child(ui("Following").text_size(px(12.0)).text_color(rgb(pal::OK_TEXT.get())))
+            view().flex_row().items_center().gap(px(sp::SM)).px(px(sp::SM)).py(px(1.0)).rounded(px(radius::MD)).bg(rgb(pal::OK_SOFT.get())).test_id("live-following").child(ui("Following").text_size(px(font::MONO)).text_color(rgb(pal::OK_TEXT.get())))
         } else {
             row_btn()
-                .px(px(6.0))
+                .px(px(sp::SM))
                 .py(px(1.0))
-                .rounded(px(4.0))
+                .rounded(px(radius::MD))
                 .test_id("live-follow")
                 .label("Follow: back to the newest line")
                 .on_press(move || super::follow_end(w))
-                .child(ui(if unseen > 0 { format!("Follow ↓ {} new", grouped(unseen)) } else { "Follow ↓".to_string() }).text_size(px(12.0)).text_color(rgb(pal::ACCENT.get())))
+                .child(ui(if unseen > 0 { format!("Follow ↓ {} new", grouped(unseen)) } else { "Follow ↓".to_string() }).text_size(px(font::MONO)).text_color(rgb(pal::ACCENT.get())))
         };
         view().flex_row().items_center().child(vsep()).child(chip)
     }))
@@ -361,6 +365,11 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
     Some(out)
 }
 
+/// The sign-in card: its width and padding, and its place under the window's top.
+const CARD_W: f32 = 420.0; // token-ok: the sign-in card's width
+const CARD_PAD: f32 = 18.0; // token-ok: the sign-in card's padding
+const CARD_TOP: f32 = 120.0; // token-ok: the card sits in the upper third
+
 /// The dialog a Live Log Space opens when its Device asks the user something
 /// while connecting (a password, a passphrase, a host key to trust, a
 /// one-time code). Over the window, whichever tab is shown; Esc cancels.
@@ -390,18 +399,13 @@ pub fn sign_in_overlay(w: Ws) -> impl IntoElement {
                 crate::devices::answer(w, &n, None);
             }
         });
-        let card = view()
-            .w(px(420.0))
-            .p(px(18.0))
-            .gap(px(12.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(rgb(pal::SEP.get()))
-            .bg(rgb(pal::BG.get()))
+        let card = dialog_surface(CARD_W)
+            .p(px(CARD_PAD))
+            .gap(px(sp::XL))
             .test_id("live-sign-in")
             .on_press(|| {})
-            .child(ui(format!("Connect to {name}")).text_size(px(14.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG.get())))
-            .child(ui("This Log Space reads a file on this Device and cannot until you sign in.").text_size(px(12.0)).text_color(rgb(pal::MUTED.get())))
+            .child(ui(format!("Connect to {name}")).text_size(px(font::TITLE)).font_weight(weight::semibold()).text_color(rgb(pal::FG.get())))
+            .child(ui("This Log Space reads a file on this Device and cannot until you sign in.").text_size(px(font::MONO)).text_color(rgb(pal::MUTED.get())))
             .child(crate::devices::tab::sign_in(w, name))
             .child(view().flex_row().child(spacer()).child(cancel));
         view()
@@ -411,7 +415,7 @@ pub fn sign_in_overlay(w: Ws) -> impl IntoElement {
             .right(px(0.0))
             .bottom(px(0.0))
             .items_center()
-            .pt(px(120.0))
+            .pt(px(CARD_TOP))
             .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(rgba(pal::BACKDROP.get())).test_id("live-sign-in-backdrop"))
             .child(card)
     })
