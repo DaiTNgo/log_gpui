@@ -506,7 +506,7 @@ pub struct Ws {
     pub cols: Signal<Cols>,
     /// How wide each column is, for the Column Headers and the rows of both
     /// views: the longest value it holds (`grid::col_widths`).
-    pub widths: Signal<crate::grid::ColWidths>,
+    pub(crate) widths: Signal<crate::grid::ColWidths>,
     /// Detected columns switched on in Columns (off by default), by key.
     pub det_cols: Signal<Vec<String>>,
     pub query: Signal<String>,
