@@ -9,7 +9,7 @@ use crate::model::LogEntry;
 use crate::text_metrics::text_cells;
 use crate::view_data::{ViewData, ViewFile};
 use crate::marker::TextMarker;
-use crate::workspace::log_space::{LogFile, LogSpace};
+use crate::workspace::log_space::LogFile;
 use crate::live::BreakMark;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -190,37 +190,34 @@ impl BuiltView {
     }
 }
 
-/// Merge the files of a Log Space by timestamp (in the space's file order),
-/// look up the files' Markers and detect the Filter columns on the merged
-/// rows. No line is copied: the rows point into `parsed`.
-pub fn build_space_view(space: &LogSpace, parsed: &HashMap<String, ParsedFile>) -> BuiltView {
-    let empty = ParsedFile::empty();
-    let files = space.ordered_files();
-    let parsed_of: Vec<&ParsedFile> = files.iter().map(|f| parsed.get(&f.file_id).unwrap_or(&empty)).collect();
+/// Merge the files of a Log Space by timestamp, given in its display order
+/// (`LogSpace::ordered_files`) each with its read lines; look up the files'
+/// Markers and detect the Filter columns on the merged rows. No line is
+/// copied: the rows point into the files' `ParsedFile`s.
+pub fn build_space_view(files: &[(&LogFile, &ParsedFile)]) -> BuiltView {
+    let (logs, parsed_of): (Vec<&LogFile>, Vec<&ParsedFile>) = files.iter().copied().unzip();
     let (rows, no_timestamp) = merge_by_meta(&parsed_of);
-    let mut view = ViewData { rows, files: files.iter().map(|f| ViewFile::new(&f.file_id, Some(&f.display_name))).collect() };
-    view.set_markers(files.iter().copied());
+    let mut view = ViewData { rows, files: logs.iter().map(|f| ViewFile::new(&f.file_id, Some(&f.display_name))).collect() };
+    view.set_markers(logs.iter().copied());
 
     let field_order = union_field_names(&parsed_of);
-    let index = merge_filter_indexes(&files, &parsed_of, &view.rows, &field_order, &no_timestamp);
-    let max_chars = merged_max_chars(&files, &parsed_of);
+    let index = merge_filter_indexes(&logs, &parsed_of, &view.rows, &field_order, &no_timestamp);
+    let max_chars = merged_max_chars(&logs, &parsed_of);
     BuiltView {
         view,
         index,
         max_chars,
-        no_timestamp_files: no_timestamp.iter().map(|i| files[*i].file_id.clone()).collect(),
+        no_timestamp_files: no_timestamp.iter().map(|i| logs[*i].file_id.clone()).collect(),
     }
 }
 
-/// The Filter columns of `space` over the rows `rows` (in the space's file
-/// order), built from its files' own; `untimed` are the files (by place)
-/// with no timestamp at all.
-pub fn space_index(space: &LogSpace, parsed: &HashMap<String, ParsedFile>, rows: &ViewRows, untimed: &[usize]) -> ViewIndex {
-    let empty = ParsedFile::empty();
-    let files = space.ordered_files();
-    let parsed_of: Vec<&ParsedFile> = files.iter().map(|f| parsed.get(&f.file_id).unwrap_or(&empty)).collect();
+/// The Filter columns of a Log Space's `files` (in its display order, each
+/// with its read lines) over the rows `rows`, built from its files' own;
+/// `untimed` are the files (by place) with no timestamp at all.
+pub fn space_index(files: &[(&LogFile, &ParsedFile)], rows: &ViewRows, untimed: &[usize]) -> ViewIndex {
+    let (logs, parsed_of): (Vec<&LogFile>, Vec<&ParsedFile>) = files.iter().copied().unzip();
     let field_order = union_field_names(&parsed_of);
-    merge_filter_indexes(&files, &parsed_of, rows, &field_order, untimed)
+    merge_filter_indexes(&logs, &parsed_of, rows, &field_order, untimed)
 }
 
 /// The fields of the files by name, the first file's order first (as
@@ -344,10 +341,10 @@ pub fn build_file_view(file: &LogFile, parsed: &ParsedFile) -> BuiltView {
 }
 
 /// Restore each file's stored Markers onto the merged rows.
-pub fn apply_markers_merged(space: &LogSpace, entries: &mut [LogEntry]) {
-    let stored: HashMap<&str, (&LogFile, HashMap<(usize, u32), Vec<TextMarker>>)> = space
-        .files
+pub fn apply_markers_merged(files: &[&LogFile], entries: &mut [LogEntry]) {
+    let stored: HashMap<&str, (&LogFile, HashMap<(usize, u32), Vec<TextMarker>>)> = files
         .iter()
+        .copied()
         .filter(|f| !f.markers.is_empty())
         .map(|f| {
             let mut by_line: HashMap<(usize, u32), Vec<TextMarker>> = HashMap::new();
