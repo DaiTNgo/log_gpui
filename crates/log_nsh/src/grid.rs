@@ -1,6 +1,7 @@
 //! The Parsed View: its grid of rows, the column headers above it and the overview ruler beside it.
 
-use crate::file::ParsedRow;
+use crate::file::{Cell, ParsedRow};
+use std::borrow::Cow;
 use crate::kit::*;
 use crate::search::{Compiled, painted_marked, painted_message};
 use crate::marks::CellAt;
@@ -68,19 +69,15 @@ pub(crate) fn with_row<T>(cache: &Mutex<Cache>, sp: &SharedSpace, n: usize, f: i
 }
 
 /// The test ids of a row's parts (`row-N`, `gutter-N`, `cell-time-N`,
-/// `msg-N`): only in builds for tests (`testing`). They change with the row
-/// a recycled cell shows, so each is a mount item every bind sends to the
-/// platform (6 of a Main View row's 12); the app as shipped has none. The
-/// frame probe switches them off ([`crate::probe::without_row_ids`]) to
-/// measure the app as shipped.
+/// `msg-N`, and the Focus Pane's `fp-row-N`, `fp-msg-N`, ...): only in
+/// builds for tests (`testing`). They change with the row a recycled cell
+/// shows, so each is a mount item every bind sends to the platform (6 of a
+/// Main View row's 12); the app as shipped has none, and makes no string
+/// for them. The frame probe switches them off
+/// ([`crate::probe::without_row_ids`]) to measure the app as shipped.
 pub(crate) trait RowId: Interactive {
     fn row_id(self, id: impl FnOnce() -> String) -> Self {
-        #[cfg(any(test, feature = "testing"))]
-        if crate::probe::row_ids() {
-            return self.test_id(&id());
-        }
-        let _ = id;
-        self
+        if crate::probe::row_ids() { self.test_id(&id()) } else { self }
     }
 }
 
@@ -300,7 +297,6 @@ pub(crate) fn gutter(w: Ws, g: Gutter, at: usize, n: usize, number: usize, marke
         None => view().w(px(sp::MD)),
     };
     let pre = if g.pane { "fp-" } else { "" };
-    let add_id = format!("{}-{}", if g.pane { "fp-add" } else { "bm-add" }, n + 1);
     let g_view = view()
         .w(px(COL_GUTTER))
         .h_full()
@@ -359,7 +355,7 @@ pub(crate) fn gutter(w: Ws, g: Gutter, at: usize, n: usize, number: usize, marke
                 .bg(rgb(pal::ACCENT.get()))
                 .cursor_pointer()
                 .label(tip)
-                .test_id(&add_id)
+                .test_id(&format!("{}-{}", if g.pane { "fp-add" } else { "bm-add" }, n + 1))
                 .on_press(move || g.bookmark(w, n))
                 .child(icon(ic::PLUS, PLUS_ICON).text_color(rgb(pal::BG.get())))
         }))
@@ -380,9 +376,39 @@ pub(crate) fn cell_paint(paint: &[(std::ops::Range<usize>, u32)], at: Option<usi
 /// A cell whose text can be selected, inside it only: to copy it (⌘C), or
 /// paint it (M, H, the Selection Menu a right click on it opens). `shown`
 /// is at `at` of row `n`'s stored line; `name` tells the row's cells apart.
-pub(crate) fn text_cell(v: View, w: Ws, n: usize, name: &str, shown: &str, at: CellAt) -> View {
-    let (name, shown) = (name.to_string(), shown.to_string());
-    v.selectable(true).selection_menu(move || w.text_menu()).on_text_selection_change(move |e: &TextSelectionEvent| w.text_selected(n, &name, &shown, at, &e.text, e.start))
+/// The handler keeps where the text is, not a copy of it: it is read when a
+/// selection comes, not each time the row is bound.
+pub(crate) fn text_cell(v: View, w: Ws, n: usize, name: Cow<'static, str>, shown: CellText, at: CellAt) -> View {
+    v.selectable(true).selection_menu(move || w.text_menu()).on_text_selection_change(move |e: &TextSelectionEvent| w.text_selected(n, &name, shown.text(), at, &e.text, e.start))
+}
+
+/// What a selectable cell shows, as its selection handler finds it again:
+/// shared with the row (its stored line, its file's name), not copied.
+#[derive(Clone, Debug)]
+pub(crate) enum CellText {
+    /// A cell of the row whose stored line is the `Text`.
+    Of(log_core::text::Text, Cell),
+    /// Not text of the line: the file's name (SOURCE).
+    Name(Arc<str>),
+}
+
+impl CellText {
+    /// `c`, a cell of `r`.
+    pub(crate) fn of(r: &ParsedRow, c: &Cell) -> Self {
+        CellText::Of(r.raw.clone(), c.clone())
+    }
+
+    /// The whole stored line of `r` (a stack trace line's MESSAGE).
+    pub(crate) fn line(r: &ParsedRow) -> Self {
+        CellText::Of(r.raw.clone(), Cell::Line { at: 0, len: r.raw.len() as u32 })
+    }
+
+    pub(crate) fn text(&self) -> &str {
+        match self {
+            CellText::Of(raw, c) => c.text(raw),
+            CellText::Name(s) => s,
+        }
+    }
 }
 
 /// Where a cell is in the stored line: known from the split, else found.
@@ -403,9 +429,11 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
     let raw = w.has_paint().then_some(r.raw.as_str());
     let paint = raw.map(|raw| w.paint_of(n, raw)).unwrap_or_default();
     let marks = |at: CellAt, shown: &str| cell_paint(&paint, raw.and_then(|raw| at.resolve(raw, shown)), shown.len());
-    let one = |v: View, name: &str, shown: &str, at: CellAt, color: u32| {
-        let body = painted_marked(shown, color, hl, selected, &format!("hit-{n}-{name}"), &marks(at, shown));
-        text_cell(v, w, n, name, shown, at).row_id(|| format!("cell-{name}-{}", n + 1)).child(body)
+    let one = |v: View, name: Cow<'static, str>, text: CellText, at: CellAt, color: u32| {
+        let shown = text.text();
+        let body = painted_marked(shown, color, hl, selected, || format!("hit-{n}-{name}"), &marks(at, shown));
+        let v = v.row_id(|| format!("cell-{name}-{}", n + 1));
+        text_cell(v, w, n, name, text, at).child(body)
     };
     let wd = w.widths.get();
     let mut row = view()
@@ -417,33 +445,38 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
         .child(gutter(w, Gutter::grid(w), n, n, n + 1, r.marker, g));
     for c in layout {
         row = row.child(match c {
-            ViewCol::Time => one(cell(wd.time).border_r(px(1.0)).border_color(rgb(pal::LINE.get())), "time", &r.time, at_or(r.at.time, false), pal::MUTED.get()),
+            ViewCol::Time => one(cell(wd.time).border_r(px(1.0)).border_color(rgb(pal::LINE.get())), "time".into(), CellText::of(r, &r.time), at_or(r.time.at(), false), pal::MUTED.get()),
             ViewCol::Source => {
                 let c = if look.value_colors { value_color(&r.source) } else { pal::SOURCE.get() };
-                one(cell(wd.source), "source", &r.source, CellAt::Outside, c)
+                one(cell(wd.source), "source".into(), CellText::Name(r.source.clone()), CellAt::Outside, c)
             }
             ViewCol::Level => {
-                let at = at_or(r.at.level, false);
-                let body = painted_marked(&r.level, r.level_color, hl, selected, &format!("hit-{n}-level"), &marks(at, &r.level)).font_weight(if r.marker.is_some() { weight::semibold() } else { weight::normal() });
-                text_cell(cell(wd.level), w, n, "level", &r.level, at).row_id(|| format!("cell-level-{}", n + 1)).child(body)
+                let at = at_or(r.level.at(), false);
+                let body = painted_marked(r.level(), r.level_color, hl, selected, || format!("hit-{n}-level"), &marks(at, r.level())).font_weight(if r.marker.is_some() { weight::semibold() } else { weight::normal() });
+                text_cell(cell(wd.level).row_id(|| format!("cell-level-{}", n + 1)), w, n, "level".into(), CellText::of(r, &r.level), at).child(body)
             }
             ViewCol::Module => {
-                let c = if look.value_colors { value_color(&r.tag) } else { pal::SYN_MODULE.get() };
-                one(cell(wd.module), "module", &r.tag, at_or(r.at.tag, false), c)
+                let c = if look.value_colors { value_color(r.tag()) } else { pal::SYN_MODULE.get() };
+                one(cell(wd.module), "module".into(), CellText::of(r, &r.tag), at_or(r.tag.at(), false), c)
             }
             ViewCol::Field(key) | ViewCol::Detected(key) => {
-                let i = r.fields.iter().position(|(k, _)| k == key);
-                let v = i.map_or("", |i| r.fields[i].1.as_str());
-                let at = at_or(i.and_then(|i| r.at.fields.get(i).copied().flatten()), false);
-                let c = if look.value_colors { value_color(v) } else { pal::FG2.get() };
-                one(cell(wd.det(key)), key, v, at, c)
+                // The row's own key (`&'static`) names it: nothing copied.
+                let (name, text) = match r.fields.iter().find(|(k, _)| k == key) {
+                    Some((k, c)) => (Cow::Borrowed(*k), CellText::of(r, c)),
+                    None => (Cow::Owned(key.clone()), CellText::Of(r.raw.clone(), Cell::default())),
+                };
+                let at = at_or(r.field(key).1, false);
+                let c = if look.value_colors { value_color(text.text()) } else { pal::FG2.get() };
+                one(cell(wd.det(key)), name, text, at, c)
             }
         });
     }
     {
-        let at = at_or(r.at.message, true);
-        let body = painted_message(&r.message, font::MONO, look.syntax, hl, selected, &format!("hit-{n}"), &marks(at, &r.message));
-        row = row.child(text_cell(view().flex_1().px(px(sp::MD)).overflow_hidden(), w, n, "msg", &r.message, at).row_id(|| format!("msg-{}", n + 1)).child(body));
+        let at = at_or(r.message.at(), true);
+        // Syntax Color: worked out the first time the row is drawn, kept with it.
+        let syn = if look.syntax { r.message_syntax() } else { Vec::new() };
+        let body = painted_message(r.message(), font::MONO, &syn, hl, selected, || format!("hit-{n}"), &marks(at, r.message()));
+        row = row.child(text_cell(view().flex_1().px(px(sp::MD)).overflow_hidden().row_id(|| format!("msg-{}", n + 1)), w, n, "msg".into(), CellText::of(r, &r.message), at).child(body));
     }
     row
 }
@@ -596,7 +629,7 @@ pub fn grid(w: Ws) -> impl IntoElement {
             let gap_s = gap_s.get();
             let (row, gap) = with_row(&cache, &sp, n, |r| match r {
                 Some(r) => {
-                    let gap = if brk.is_none() { crate::view_nav::row_gap(&sp, n, &r.time, gap_s) } else { None };
+                    let gap = if brk.is_none() { crate::view_nav::row_gap(&sp, n, r.time(), gap_s) } else { None };
                     (parsed_row(w, n, r, g, &layout, hl.as_deref(), look), gap)
                 }
                 None => (view().h(px(row_h)), None),
@@ -785,7 +818,7 @@ pub(crate) mod tests {
     fn screen(cache: &Mutex<Cache>, sp: &SharedSpace, rows: std::ops::Range<usize>) -> usize {
         crate::probe::take();
         for n in rows {
-            let msg = with_row(cache, sp, n, |r| r.map(|r| r.message.clone()));
+            let msg = with_row(cache, sp, n, |r| r.map(|r| r.message().to_string()));
             assert_eq!(msg.as_deref(), Some(format!("api line {n}").as_str()));
         }
         crate::probe::take().parsed
@@ -813,6 +846,33 @@ pub(crate) mod tests {
         // Another build of the space: read again.
         let other = space_of("grid2", 1000);
         assert_eq!(screen(&cache, &other, 960..1000), 1);
+    }
+
+    /// Draws rows `rows` with Syntax Color; how many rows were tokenized.
+    fn colored(cache: &Mutex<Cache>, sp: &SharedSpace, rows: std::ops::Range<usize>) -> usize {
+        crate::probe::take();
+        for n in rows {
+            let syn = with_row(cache, sp, n, |r| r.map(|r| r.message_syntax()));
+            assert!(syn.is_some_and(|s| !s.is_empty()), "row {n} colored");
+        }
+        crate::probe::take().row_syntax
+    }
+
+    #[test]
+    fn syntax_color_is_worked_out_once_per_row_kept() {
+        let sp = space_of("grid_syn", 1000);
+        let cache = Mutex::new(Cache::default());
+        assert_eq!(colored(&cache, &sp, 100..140), 40);
+        // Drawn again (another line chosen, a Search typed): none tokenized.
+        assert_eq!(colored(&cache, &sp, 100..140), 0);
+        // Scrolled down and back: only the rows not drawn yet.
+        assert_eq!(colored(&cache, &sp, 120..160), 20);
+        assert_eq!(colored(&cache, &sp, 100..160), 0);
+        // A block dropped: its rows go with it, and are tokenized when read again.
+        for start in (256..1000).step_by(64) {
+            with_row(&cache, &sp, start, |_| ());
+        }
+        assert_eq!(colored(&cache, &sp, 100..140), 40);
     }
 
     #[test]

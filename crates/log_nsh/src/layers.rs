@@ -117,12 +117,13 @@ pub fn hit_spans(hits: &[(usize, usize, usize)], color: impl Fn(usize) -> u32) -
     hits.iter().map(|&(a, b, i)| (a..b, color(i))).collect()
 }
 
-/// How one piece is drawn: its text color, the color behind it, and a test
-/// id (a named piece is a hit: rounded).
+/// How one piece is drawn: its text color, the color behind it, whether
+/// it is a hit (rounded), and a test id (in builds for tests only).
 #[derive(Default, PartialEq, Eq)]
 pub struct Paint {
     pub fg: Option<u32>,
     pub bg: Option<u32>,
+    pub hit: bool,
     pub id: Option<String>,
 }
 
@@ -142,8 +143,11 @@ pub fn render(s: &str, out: Text, segs: &[Segment], mut paint: impl FnMut(&[Opti
         if let Some(c) = p.bg {
             t = t.bg(rgb(c));
         }
+        if p.hit {
+            t = t.rounded(px(radius::XS));
+        }
         if let Some(id) = p.id {
-            t = t.rounded(px(radius::XS)).test_id(&id);
+            t = t.test_id(&id);
         }
         out.child(t)
     })

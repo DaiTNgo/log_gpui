@@ -7,8 +7,9 @@ use log_core::model::LogLevel;
 use log_core::parser::LineParser;
 use log_core::syntax_color::{Scope, TokenKind, tokenize};
 use std::io;
+use std::ops::Range;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use crate::kit::pal;
 
 /// A colored stretch of a row: byte offsets in the row's text, `0xRRGGBB`.
@@ -19,70 +20,166 @@ pub struct Span {
     pub color: u32,
 }
 
-/// One Parsed View row.
+/// One Parsed View row. Its cells are stretches of the stored line
+/// (`raw`), not copies of it; only a cell whose text is not in the line (a
+/// text the reader made) keeps its own.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParsedRow {
-    pub time: String,
-    pub level: String,
+    pub time: Cell,
+    pub level: Cell,
     pub level_color: u32,
     /// The gutter tick id of an Error / Warn row ([`ERROR_MARK`] / [`WARN_MARK`]), none for the others.
     pub marker: Option<u32>,
-    pub tag: String,
-    pub message: String,
-    /// The name of the row's file (the SOURCE column of a merged Log Space).
-    pub source: String,
+    pub tag: Cell,
+    pub message: Cell,
+    /// The name of the row's file (the SOURCE column of a merged Log Space),
+    /// one for the whole file.
+    pub source: Arc<str>,
     /// The line's fields that are not fixed cells (a Log Format's, Detected
     /// Fields), by key: what the Detected columns of Columns show.
-    pub fields: Vec<(&'static str, String)>,
-    /// Where each cell's text starts in the stored line (bytes), when the
-    /// line was split into it: what a Marker on a cell counts from.
-    pub at: CellsAt,
-    /// The line as stored (shared, not copied): what Markers and Text
-    /// Highlights are found in, read with the row, not again for each draw.
+    pub fields: Vec<(&'static str, Cell)>,
+    /// The line as stored (shared, not copied): what the cells are read
+    /// from, and what Markers and Text Highlights are found in.
     pub raw: log_core::text::Text,
+    /// Syntax Color of MESSAGE and of the stored line, kept with the row.
+    pub syntax: Syntax,
 }
 
-/// Where the cells of a [`ParsedRow`] start in the stored line, `None` for
-/// a cell whose text is not a stretch of it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CellsAt {
-    pub time: Option<usize>,
-    pub level: Option<usize>,
-    pub tag: Option<usize>,
-    pub message: Option<usize>,
-    /// One per field of `fields`, in its order.
-    pub fields: Vec<Option<usize>>,
+/// Token kinds of a whole text, by bytes.
+type Kinds = Vec<(Range<usize>, TokenKind)>;
+
+/// The Syntax Color of a row, kept with it: the token kinds of its whole
+/// MESSAGE (and of its whole stored line, which the Focus Pane shows for a
+/// stack trace line), worked out the first time the row is drawn with
+/// Syntax Color on and not again while the row is kept (`grid::Cache`, the
+/// Focus Pane's lines read). Kinds, not colors: each draw colors them from
+/// the palette in use, so a theme changed shows at once.
+#[derive(Debug, Clone, Default)]
+pub struct Syntax {
+    message: OnceLock<Kinds>,
+    line: OnceLock<Kinds>,
+}
+
+/// Always equal: it is worked out from the row's text, which the row's
+/// other fields compare.
+impl PartialEq for Syntax {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Syntax {}
+
+/// The token kinds of `text`, given whole to the tokenizer (never the
+/// part on screen only).
+fn kinds_of(text: &str) -> Kinds {
+    #[cfg(any(test, feature = "testing"))]
+    crate::probe::row_syntax();
+    tokenize(text, Scope::Line).into_iter().map(|t| (t.range, t.kind)).collect()
+}
+
+fn colored(kinds: &Kinds) -> Vec<(Range<usize>, u32)> {
+    kinds.iter().map(|(r, k)| (r.clone(), token_color(*k))).collect()
+}
+
+/// The text of a [`ParsedRow`] cell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cell {
+    /// Bytes `at..at + len` of the stored line.
+    Line { at: u32, len: u32 },
+    /// A text that is not a stretch of the stored line (or is empty).
+    Own(log_core::text::Text),
+}
+
+impl Default for Cell {
+    fn default() -> Self {
+        Cell::Own(Default::default())
+    }
+}
+
+impl Cell {
+    /// `part` as a cell of `line`: its place when it is a stretch of it,
+    /// else a text of its own.
+    fn of(line: &str, part: &str) -> Cell {
+        match offset_in(line, part) {
+            Some(at) => Cell::Line { at: at as u32, len: part.len() as u32 },
+            None => Cell::Own(part.into()),
+        }
+    }
+
+    /// Where the cell's text starts in the stored line (bytes), `None` when
+    /// it is not a stretch of it: what a Marker on a cell counts from.
+    pub fn at(&self) -> Option<usize> {
+        match self {
+            Cell::Line { at, .. } => Some(*at as usize),
+            Cell::Own(_) => None,
+        }
+    }
+
+    /// The cell's text, `raw` being its row's stored line.
+    pub fn text<'a>(&'a self, raw: &'a str) -> &'a str {
+        match self {
+            Cell::Line { at, len } => raw.get(*at as usize..(*at + *len) as usize).unwrap_or(""),
+            Cell::Own(t) => t,
+        }
+    }
 }
 
 /// Where `part` starts in `line`, when it is a stretch of it (not a copy).
 fn offset_in(line: &str, part: &str) -> Option<usize> {
     let (l, p) = (line.as_ptr() as usize, part.as_ptr() as usize);
-    (p >= l && p + part.len() <= l + line.len() && !part.is_empty()).then(|| p - l)
+    (p >= l && p + part.len() <= l + line.len() && !part.is_empty() && line.len() <= u32::MAX as usize).then(|| p - l)
 }
 
 impl ParsedRow {
     /// The cells of a parsed line; `source` is its file's name.
-    pub fn of(e: &log_core::model::LogEntry, source: String) -> ParsedRow {
+    pub fn of(e: &log_core::model::LogEntry, source: Arc<str>) -> ParsedRow {
         let line: &str = &e.raw_line;
-        let fields: Vec<(&'static str, &str)> = e.fields().map(|(k, v)| (k.as_str(), v)).collect();
         ParsedRow {
-            time: e.time_str().to_string(),
-            level: e.level_text().to_string(),
+            time: Cell::of(line, e.time_str()),
+            level: Cell::of(line, e.level_text()),
             level_color: level_color(e.level),
             marker: level_marker(e.level),
-            tag: e.tag().to_string(),
-            message: e.payload().to_string(),
+            tag: Cell::of(line, e.tag()),
+            message: Cell::of(line, e.payload()),
             source,
-            at: CellsAt {
-                time: offset_in(line, e.time_str()),
-                level: offset_in(line, e.level_text()),
-                tag: offset_in(line, e.tag()),
-                message: offset_in(line, e.payload()),
-                fields: fields.iter().map(|(_, v)| offset_in(line, v)).collect(),
-            },
-            fields: fields.into_iter().map(|(k, v)| (k, v.to_string())).collect(),
+            fields: e.fields().map(|(k, v)| (k.as_str(), Cell::of(line, v))).collect(),
             raw: e.raw_line.clone(),
+            syntax: Syntax::default(),
         }
+    }
+
+    pub fn time(&self) -> &str {
+        self.time.text(&self.raw)
+    }
+
+    pub fn level(&self) -> &str {
+        self.level.text(&self.raw)
+    }
+
+    pub fn tag(&self) -> &str {
+        self.tag.text(&self.raw)
+    }
+
+    pub fn message(&self) -> &str {
+        self.message.text(&self.raw)
+    }
+
+    /// The field `key`: its text and its place in the line, `("", None)`
+    /// when the row has none.
+    pub fn field(&self, key: &str) -> (&str, Option<usize>) {
+        self.fields.iter().find(|(k, _)| *k == key).map_or(("", None), |(_, c)| (c.text(&self.raw), c.at()))
+    }
+
+    /// Syntax Color of MESSAGE in the palette in use: tokenized the first
+    /// time, kept with the row.
+    pub fn message_syntax(&self) -> Vec<(Range<usize>, u32)> {
+        colored(self.syntax.message.get_or_init(|| kinds_of(self.message())))
+    }
+
+    /// Syntax Color of the whole stored line, as `message_syntax`.
+    pub fn line_syntax(&self) -> Vec<(Range<usize>, u32)> {
+        colored(self.syntax.line.get_or_init(|| kinds_of(self.raw.as_str())))
     }
 }
 
@@ -308,13 +405,13 @@ impl LogFile {
                     }
                     None => b.others += 1,
                 }
-                if let Some(t) = clock_ms(&r.time) {
+                if let Some(t) = clock_ms(r.time()) {
                     st.first_ms.get_or_insert(t);
                     st.last_ms = Some(t);
                 }
                 for (k, at) in label_at.iter().enumerate() {
                     if *at == line {
-                        st.labels[k] = clock(&r.time);
+                        st.labels[k] = clock(r.time());
                     }
                 }
             }
@@ -334,8 +431,8 @@ impl LogFile {
             if rows.is_empty() {
                 break;
             }
-            if let Some(i) = rows.iter().position(|r| clock_ms(&r.time).is_some_and(|t| t >= target)) {
-                return Some((from + i, rows[i].time.clone()));
+            if let Some(i) = rows.iter().position(|r| clock_ms(r.time()).is_some_and(|t| t >= target)) {
+                return Some((from + i, rows[i].time().to_string()));
             }
             from += rows.len();
         }
@@ -346,10 +443,11 @@ impl LogFile {
     pub fn parsed(&self, from: usize, count: usize) -> Vec<ParsedRow> {
         let to = (from + count).min(self.len());
         let mut parser = LineParser::new();
+        let source: Arc<str> = Arc::from("");
         read_entries(self.source.as_ref() as &dyn ByteSource, &self.index, from..to, &mut parser)
             .unwrap_or_default()
             .iter()
-            .map(|e| ParsedRow::of(e, String::new()))
+            .map(|e| ParsedRow::of(e, source.clone()))
             .collect()
     }
 }
@@ -438,11 +536,13 @@ mod tests {
         let (_g, f) = file(&format!("{line}\n"));
         let r = &f.parsed(0, 1)[0];
         let cut = |at: Option<usize>, s: &str| at.map(|a| &line[a..a + s.len()]);
-        assert_eq!(cut(r.at.level, &r.level), Some("ERROR"));
-        assert_eq!(cut(r.at.time, &r.time), Some(r.time.as_str()));
+        assert_eq!(cut(r.level.at(), r.level()), Some("ERROR"));
+        assert_eq!(cut(r.time.at(), r.time()), Some(r.time()));
         // An empty cell has no place: nothing in it to paint.
-        assert_eq!(cut(r.at.tag, &r.tag), if r.tag.is_empty() { None } else { Some(r.tag.as_str()) });
-        assert_eq!(cut(r.at.message, &r.message), Some(r.message.as_str()));
+        assert_eq!(cut(r.tag.at(), r.tag()), if r.tag().is_empty() { None } else { Some(r.tag()) });
+        assert_eq!(cut(r.message.at(), r.message()), Some(r.message()));
+        // Stretches of the line, not copies.
+        assert!(matches!((&r.time, &r.level, &r.message), (Cell::Line { .. }, Cell::Line { .. }, Cell::Line { .. })), "{r:?}");
     }
 
     #[test]
@@ -450,16 +550,44 @@ mod tests {
         let line = r#"{"ts":"2026-10-20T10:00:01Z","level":"error","msg":"db down","user":"db","db":"orders"}"#;
         let (_g, f) = file(&format!("{line}\n"));
         let r = &f.parsed(0, 1)[0];
-        assert_eq!(r.at.fields.len(), r.fields.len());
         assert!(!r.fields.is_empty(), "{r:?}");
-        for ((k, v), at) in r.fields.iter().zip(&r.at.fields) {
-            let at = at.unwrap_or_else(|| panic!("{k} has no place"));
+        for (k, c) in &r.fields {
+            let at = c.at().unwrap_or_else(|| panic!("{k} has no place"));
+            let v = c.text(&r.raw);
             assert_eq!(&line[at..at + v.len()], v, "{k}");
         }
         // "db" is in the line many times: the field's own place, not the first one.
-        if let Some(i) = r.fields.iter().position(|(k, _)| *k == "user") {
-            assert_eq!(r.at.fields[i], line.find(r#""user":"db""#).map(|p| p + 8));
+        if r.fields.iter().any(|(k, _)| *k == "user") {
+            assert_eq!(r.field("user"), ("db", line.find(r#""user":"db""#).map(|p| p + 8)));
         }
+        assert_eq!(r.field("none"), ("", None));
+    }
+
+    /// Each cell of `r` shows what `e` gives for it, a stretch of the line or not.
+    fn shows_as_entry(r: &ParsedRow, e: &log_core::model::LogEntry) {
+        assert_eq!((r.time(), r.level(), r.tag(), r.message()), (e.time_str(), e.level_text(), e.tag(), e.payload()));
+        let fields: Vec<(&str, &str)> = e.fields().map(|(k, v)| (k.as_str(), v)).collect();
+        let cells: Vec<(&str, &str)> = r.fields.iter().map(|(k, c)| (*k, c.text(&r.raw))).collect();
+        assert_eq!(cells, fields);
+        assert_eq!(&*r.raw, &*e.raw_line);
+    }
+
+    #[test]
+    fn cells_show_their_text_whether_or_not_it_is_in_the_line() {
+        // A Log Format with fields: every cell a stretch of the line.
+        let format = log_core::log_format::LogFormat { id: "api".into(), name: "api".into(), template: "%{TIMESTAMP:timestamp} %{LEVEL:level} %{INT:pid} %{NOTSPACE:module} %{GREEDY:message}".into(), globs: Vec::new() };
+        let g = tempfile_path::Guard::new("2026-12-08 10:00:01.000 INFO 42 checkout api one\n");
+        let e = crate::formats::parsed_as(&g.path, Some(&format)).unwrap().entry(0).unwrap();
+        let r = ParsedRow::of(&e, Arc::from("api.log"));
+        shows_as_entry(&r, &e);
+        assert_eq!((r.field("pid"), r.tag(), &*r.source), (("42", Some(29)), "checkout", "api.log"));
+        assert!(r.fields.iter().all(|(_, c)| matches!(c, Cell::Line { .. })), "{r:?}");
+        // A time (and level) the reader made, not in the line: kept as its own text.
+        let e = log_core::model::LogEntry::new(1, 1.0, "10:00:01".into(), "api".into(), LogLevel::Warn, "the payload".into(), "the payload".into());
+        let r = ParsedRow::of(&e, Arc::from(""));
+        shows_as_entry(&r, &e);
+        assert_eq!((r.time(), r.time.at(), r.level(), r.level.at()), ("10:00:01", None, "WARN", None));
+        assert!(matches!(r.time, Cell::Own(_)));
     }
 
     #[test]
@@ -467,8 +595,8 @@ mod tests {
         let (_g, f) = file("2026-10-20 10:00:01.123 ERROR billing.gateway timeout\n");
         let rows = f.parsed(0, 1);
         println!("{rows:?}");
-        assert_eq!(rows[0].level, "ERROR");
-        assert!(rows[0].message.contains("timeout"));
+        assert_eq!(rows[0].level(), "ERROR");
+        assert!(rows[0].message().contains("timeout"));
     }
 
     #[test]

@@ -7,7 +7,13 @@
 //! cargo bench --bench frame_probe
 //! LOG_PROBE_LINES=200000 cargo bench --bench frame_probe   # a smaller file
 //! LOG_PROBE_PAINT=1 cargo bench --bench frame_probe   # Text Highlights and Markers on
+//! LOG_PROBE_SEARCH='gateway || orders' cargo bench --bench frame_probe   # a Search on
+//! LOG_PROBE_LINES=2000 LOG_PROBE_LINE_BYTES=100000 LOG_PROBE_STEP_MS=150 cargo bench --bench frame_probe   # lines of 100 KB
 //! ```
+//!
+//! `LOG_PROBE_STEP_MS` is the time between two wheel steps (8 ms, 120 Hz,
+//! by default): longer for long lines, whose frames take longer, so that
+//! each step is a frame of its own.
 //!
 //! It writes a file of `LOG_PROBE_LINES` rows (1,000,000 by default, kept in
 //! the temp folder for the next run), opens it as the command line does,
@@ -51,7 +57,7 @@ use std::time::{Duration, Instant};
 static TEXT_NS: AtomicU64 = AtomicU64::new(0);
 /// The phase the frames recorded now belong to (index in `PHASES`).
 static PHASE: AtomicUsize = AtomicUsize::new(0);
-const PHASES: [&str; 5] = ["open", "warm-up", "wheel 3 rows", "wheel 20 rows", "drag the bar"];
+const PHASES: [&str; 6] = ["open", "warm-up", "wheel 3 rows", "wheel 20 rows", "drag the bar", "wheel back"];
 
 #[derive(Clone, Copy)]
 struct Frame {
@@ -183,10 +189,15 @@ fn start(config: EngineConfig) -> Headless {
 
 /// A file of `lines` rows like a service's log (as `space::tests::probe_open_of_a_large_file`):
 /// key=value pairs and paths for Syntax Color, a stack line under every 97th row.
-fn big_file(lines: usize) -> std::path::PathBuf {
+/// With `bytes`, each row's MESSAGE goes on with more of the same until the
+/// line is that long.
+fn big_file(lines: usize, bytes: Option<usize>) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join("log_nsh_frame_probe");
     std::fs::create_dir_all(&dir).unwrap();
-    let p = dir.join(format!("big-{lines}.log"));
+    let p = dir.join(match bytes {
+        Some(b) => format!("big-{lines}-{b}b.log"),
+        None => format!("big-{lines}.log"),
+    });
     if p.exists() {
         return p;
     }
@@ -200,7 +211,13 @@ fn big_file(lines: usize) -> std::path::PathBuf {
                 1..=3 => "WARN",
                 _ => "INFO",
             };
-            writeln!(w, "2026-12-08 {:02}:{:02}:{:02}.{ms:03} {level} billing.gateway request id={i} took {}ms user=u{} path=/api/v1/orders/{}", s / 3600 % 24, s / 60 % 60, s % 60, i % 250, i % 5000, i * 7).unwrap();
+            let mut line = format!("2026-12-08 {:02}:{:02}:{:02}.{ms:03} {level} billing.gateway request id={i} took {}ms user=u{} path=/api/v1/orders/{}", s / 3600 % 24, s / 60 % 60, s % 60, i % 250, i % 5000, i * 7);
+            let mut k = 0;
+            while bytes.is_some_and(|b| line.len() < b) {
+                line.push_str(&format!(" item{k}={} sku=\"A-{}\" at=/api/v1/items/{k}", k * 31 % 997, i + k));
+                k += 1;
+            }
+            writeln!(w, "{line}").unwrap();
             if i % 97 == 0 {
                 writeln!(w, "  at com.example.Gateway.call(Gateway.java:{})", i % 400).unwrap();
             }
@@ -233,7 +250,7 @@ fn report(frames: &[Frame]) {
     println!("{:<14} {:>6} {:>8} {:>8} {:>8} {:>7}   {:>17} {:>17} {:>17} {:>6} {:>6} {:>7}", "phase", "frames", "median", "p99", "max", ">8.3ms", "rows med/p99", "text med/p99", "layout med/p99", "rows/f", "items", "µs/row");
     // Each phase, then the bar's drag counting only the frames that built
     // rows (the others only move the thumb).
-    let groups = PHASES.iter().enumerate().skip(2).map(|(i, name)| (*name, i, false)).chain([("  drag, new rows", 4, true)]);
+    let groups = PHASES.iter().enumerate().skip(2).take(3).map(|(i, name)| (*name, i, false)).chain([("  drag, new rows", 4, true), (PHASES[5], 5, false)]);
     for (name, i, building) in groups {
         let f: Vec<&Frame> = frames.iter().filter(|f| f.phase == i && (!building || f.built > 0)).collect();
         if f.is_empty() {
@@ -289,9 +306,13 @@ fn main() {
     if paint {
         log_nsh::probe::seed_paint();
     }
+    // A Search typed once the file is open: its Matches painted in the rows.
+    let search = std::env::var("LOG_PROBE_SEARCH").ok().filter(|q| !q.is_empty());
 
     let t = Instant::now();
-    let path = big_file(lines);
+    let bytes: Option<usize> = std::env::var("LOG_PROBE_LINE_BYTES").ok().and_then(|v| v.parse().ok());
+    let step: u64 = std::env::var("LOG_PROBE_STEP_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
+    let path = big_file(lines, bytes);
     let size = std::fs::metadata(&path).unwrap().len();
     println!("file: {} ({:.0} MB, {lines} rows) in {:.2?}", path.display(), size as f64 / 1e6, t.elapsed());
 
@@ -329,19 +350,34 @@ fn main() {
         if paint { ", Text Highlights and Markers on" } else { "" }
     );
     wait(&mut app, 300);
+    if let Some(q) = &search {
+        let t = Instant::now();
+        app.type_text("id:search", q).unwrap();
+        let mut found = false;
+        for _ in 0..1200 {
+            if texts(&app).iter().any(|t| t.ends_with(" matches")) {
+                found = true;
+                break;
+            }
+            wait(&mut app, 50);
+        }
+        assert!(found, "the Search found nothing: {:?}", texts(&app));
+        println!("Search {q:?} on in {:.2?}", t.elapsed());
+        wait(&mut app, 300);
+    }
 
     PHASE.store(1, Relaxed);
     for _ in 0..20 {
         app.wheel("id:grid", point(Points(0.0), Points(66.0))).unwrap();
-        wait(&mut app, 8);
+        wait(&mut app, step);
     }
     wait(&mut app, 100);
 
-    // A wheel notch: 3 rows, a step every 8 ms (120 Hz).
+    // A wheel notch: 3 rows, a step every `step` ms (8 by default, 120 Hz).
     PHASE.store(2, Relaxed);
     for _ in 0..400 {
         app.wheel("id:grid", point(Points(0.0), Points(66.0))).unwrap();
-        wait(&mut app, 8);
+        wait(&mut app, step);
     }
     wait(&mut app, 100);
 
@@ -349,7 +385,7 @@ fn main() {
     PHASE.store(3, Relaxed);
     for _ in 0..300 {
         app.wheel("id:grid", point(Points(0.0), Points(440.0))).unwrap();
-        wait(&mut app, 8);
+        wait(&mut app, step);
     }
     wait(&mut app, 100);
 
@@ -364,6 +400,18 @@ fn main() {
     for dy in [track, -track] {
         app.drag("label:Scroll lines", point(Points(0.0), Points(dy)), Default::default()).unwrap();
         wait(&mut app, 200);
+    }
+    wait(&mut app, 100);
+
+    // A wheel notch down and back up, over and over: the rows that come
+    // back were drawn a moment before (kept in the block cache).
+    app.wheel("id:grid", point(Points(0.0), Points(44.0 * 20.0))).unwrap();
+    wait(&mut app, 200);
+    PHASE.store(5, Relaxed);
+    for k in 0..400 {
+        let dy = if k % 2 == 0 { 66.0 } else { -66.0 };
+        app.wheel("id:grid", point(Points(0.0), Points(dy))).unwrap();
+        wait(&mut app, step);
     }
     PHASE.store(0, Relaxed);
     wait(&mut app, 100);

@@ -30,8 +30,8 @@
 //! The group lives in the Log Space's view for the session only
 //! (`saved::ViewState`): nothing of it is kept over a restart or a closed tab.
 
-use crate::file::{ParsedRow, spans_of};
-use crate::grid::{Gutter, GutterState, at_or, cell, cell_paint, gutter, text_cell};
+use crate::file::{Cell, ParsedRow};
+use crate::grid::{CellText, Gutter, GutterState, RowId, at_or, cell, cell_paint, gutter, text_cell};
 use crate::marks::CellAt;
 use crate::kit::*;
 use crate::layers::{Paint, Span, hit_spans, render_layers};
@@ -950,28 +950,43 @@ fn with_line<T>(cache: &Mutex<LinesRead>, sp: &SharedSpace, shown: &[usize], i: 
 
 // ----- drawing -------------------------------------------------------------------
 
-/// `s` with Syntax Color (`syntax`), what Search finds (`search`, its own
-/// colors), Find's hits (`find`, yellow, over Search's) and Markers behind.
-/// The painted stretches are `<id>-hit-k` and `<id>-find-k`, for tests.
+/// `s` with Syntax Color (`syn`: the row's kept spans, or none), what
+/// Search finds (`search`, its own colors), Find's hits (`find`, yellow,
+/// over Search's) and Markers behind. The painted stretches are
+/// `<id>-hit-k` and `<id>-find-k`, for tests: named only in a build for
+/// tests, and only when there is a hit.
 #[allow(clippy::too_many_arguments)]
-fn painted(s: &str, color: u32, syntax: bool, search: Option<&Compiled>, find: Option<&Compiled>, find_here: bool, marks: &[(Range<usize>, u32)], id: &str) -> Text {
-    let syn: Vec<Span> = if syntax { spans_of(s).into_iter().map(|sp| (sp.start..sp.end, sp.color)).collect() } else { Vec::new() };
+fn painted(s: &str, color: u32, syn: &[Span], search: Option<&Compiled>, find: Option<&Compiled>, find_here: bool, marks: &[(Range<usize>, u32)], id: impl FnOnce() -> String) -> Text {
     let hits = search.map(|c| hit_spans(&c.ranges(s), |i| c.color(i))).unwrap_or_default();
     let finds = find.map(|c| hit_spans(&c.ranges(s), |_| 0)).unwrap_or_default();
+    let id = (!(hits.is_empty() && finds.is_empty()) && crate::probe::row_ids()).then(id);
     let (mut kh, mut kf) = (0usize, 0usize);
-    render_layers(s, mono("").text_color(rgb(color)), 0..s.len(), &[&syn, &hits, &finds, marks], |on| {
+    render_layers(s, mono("").text_color(rgb(color)), 0..s.len(), &[syn, &hits, &finds, marks], |on| {
         let (fg, hit, found, mark) = (on[0], on[1], on[2], on[3]);
-        let (bg, id) = if found.is_some() {
+        let (bg, name) = if found.is_some() {
             kf += 1;
-            (Some(if find_here { pal::FIND_CURRENT.get() } else { pal::FIND.get() }), Some(format!("{id}-find-{}", kf - 1)))
+            (Some(if find_here { pal::FIND_CURRENT.get() } else { pal::FIND.get() }), Some(("find", kf - 1)))
         } else if let Some(c) = hit {
             kh += 1;
-            (Some(hit_bg(c, false)), Some(format!("{id}-hit-{}", kh - 1)))
+            (Some(hit_bg(c, false)), Some(("hit", kh - 1)))
         } else {
             (mark, None)
         };
-        Paint { fg, bg, id }
+        let id = name.and_then(|(what, k)| id.as_ref().map(|id| format!("{id}-{what}-{k}")));
+        Paint { fg, bg, hit: name.is_some(), id }
     })
+}
+
+/// What a cell of the pane is called in a selection (`grid::text_cell`):
+/// made only for a field, the fixed cells' names are not copied.
+fn fp_name(part: &str) -> std::borrow::Cow<'static, str> {
+    match part {
+        "time" => "fp-time".into(),
+        "source" => "fp-source".into(),
+        "level" => "fp-level".into(),
+        "module" => "fp-module".into(),
+        key => format!("fp-{key}").into(),
+    }
 }
 
 /// A line of the tab: the Main View's columns, in its order (Detected Fields
@@ -983,18 +998,19 @@ fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, current: bool, cont: bool, raw
     // Untracked: the row is drawn again when it changes (`line_list`'s
     // memo), not whenever anything of the Bookmarks does (a note typed).
     let kept = untracked(|| w.in_bookmark(n));
-    let id = format!("fp-{}", n + 1);
     // The gutter shows the line's number in its file.
     let ln = w.file.with_untracked(|f| f.as_ref().and_then(|f| f.space.place(n)).map_or(n + 1, |(_, l)| l + 1));
     // Markers and Text Highlights, in bytes of the stored line.
     let paint = if w.has_paint() { w.paint_of(n, raw) } else { Vec::new() };
     let marks = |place: CellAt, s: &str| cell_paint(&paint, place.resolve(raw, s), s.len());
-    let under = |v: View, s: &str, place: CellAt, color: u32, part: &str| {
+    let under = |v: View, text: CellText, place: CellAt, color: u32, part: &str| {
         if cont {
             return v.child(mono("_").text_color(rgb(pal::GHOST.get())));
         }
-        let body = painted(s, color, false, search, find, find_here, &marks(place, s), &format!("{id}-{part}"));
-        text_cell(v, w, n, &format!("fp-{part}"), s, place).test_id(&format!("fp-{part}-{}", n + 1)).child(body)
+        let s = text.text();
+        let body = painted(s, color, &[], search, find, find_here, &marks(place, s), || format!("fp-{}-{part}", n + 1));
+        let v = v.row_id(|| format!("fp-{part}-{}", n + 1));
+        text_cell(v, w, n, fp_name(part), text, place).child(body)
     };
     let wd = w.widths.get();
     let mut v = view()
@@ -1008,23 +1024,30 @@ fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, current: bool, cont: bool, raw
     // The Main View's columns, in its order (ADR-0022).
     for c in layout {
         v = v.child(match c {
-            ViewCol::Time => under(cell(wd.time).border_r(px(1.0)).border_color(rgb(pal::LINE.get())), &r.time, at_or(r.at.time, false), pal::MUTED.get(), "time"),
-            ViewCol::Source => under(cell(wd.source), &r.source, CellAt::Outside, if vc { crate::grid::value_color(&r.source) } else { pal::SOURCE.get() }, "source"),
-            ViewCol::Level => under(cell(wd.level), &r.level, at_or(r.at.level, false), r.level_color, "level"),
-            ViewCol::Module => under(cell(wd.module), &r.tag, at_or(r.at.tag, false), if vc { crate::grid::value_color(&r.tag) } else { pal::SYN_MODULE.get() }, "module"),
+            ViewCol::Time => under(cell(wd.time).border_r(px(1.0)).border_color(rgb(pal::LINE.get())), CellText::of(r, &r.time), at_or(r.time.at(), false), pal::MUTED.get(), "time"),
+            ViewCol::Source => under(cell(wd.source), CellText::Name(r.source.clone()), CellAt::Outside, if vc { crate::grid::value_color(&r.source) } else { pal::SOURCE.get() }, "source"),
+            ViewCol::Level => under(cell(wd.level), CellText::of(r, &r.level), at_or(r.level.at(), false), r.level_color, "level"),
+            ViewCol::Module => under(cell(wd.module), CellText::of(r, &r.tag), at_or(r.tag.at(), false), if vc { crate::grid::value_color(r.tag()) } else { pal::SYN_MODULE.get() }, "module"),
             ViewCol::Field(key) | ViewCol::Detected(key) => {
-                let i = r.fields.iter().position(|(k, _)| k == key);
-                let val = i.map_or("", |i| r.fields[i].1.as_str());
-                let at = at_or(i.and_then(|i| r.at.fields.get(i).copied().flatten()), false);
-                under(cell(wd.det(key)), val, at, if vc { crate::grid::value_color(val) } else { pal::FG2.get() }, key)
+                let (val, at) = r.field(key);
+                let color = if vc { crate::grid::value_color(val) } else { pal::FG2.get() };
+                let text = r.fields.iter().find(|(k, _)| k == key).map_or_else(|| CellText::Of(r.raw.clone(), Cell::default()), |(_, c)| CellText::of(r, c));
+                under(cell(wd.det(key)), text, at_or(at, false), color, key)
             }
         });
     }
     {
         // A stack trace line shows its whole text.
-        let (msg, place) = if cont { (raw, CellAt::At(0)) } else { (r.message.as_str(), at_or(r.at.message, true)) };
-        let body = painted(msg, pal::SYN_TEXT.get(), syntax, search, find, find_here, &marks(place, msg), &id).text_size(px(font::MONO));
-        v = v.child(text_cell(view().flex_1().px(px(sp::MD)).overflow_hidden(), w, n, "fp-msg", msg, place).test_id(&format!("fp-msg-{}", n + 1)).child(body));
+        let (text, place) = if cont { (CellText::line(r), CellAt::At(0)) } else { (CellText::of(r, &r.message), at_or(r.message.at(), true)) };
+        let msg = text.text();
+        // Syntax Color: worked out the first time the row is drawn, kept with it.
+        let syn = match (syntax, cont) {
+            (false, _) => Vec::new(),
+            (true, true) => r.line_syntax(),
+            (true, false) => r.message_syntax(),
+        };
+        let body = painted(msg, pal::SYN_TEXT.get(), &syn, search, find, find_here, &marks(place, msg), || format!("fp-{}", n + 1)).text_size(px(font::MONO));
+        v = v.child(text_cell(view().flex_1().px(px(sp::MD)).overflow_hidden().row_id(|| format!("fp-msg-{}", n + 1)), w, n, "fp-msg".into(), text, place).child(body));
     }
     v
 }
@@ -1242,7 +1265,7 @@ fn line_list(w: Ws, row_h: f32, syntax: bool, hscroll_w: Signal<f32>) -> impl In
                     }
                     w.lines_menu(n, e.page_position)
                 })
-                .test_id(&format!("fp-row-{}", n + 1));
+                .row_id(|| format!("fp-row-{}", n + 1));
             match paint {
                 Some(c) if !current => {
                     let c = crate::filter_hl::row_ground(c);
@@ -1299,7 +1322,7 @@ mod tests {
         crate::probe::take();
         for i in places {
             let n = shown[i];
-            let (msg, raw) = with_line(cache, sp, shown, i, n, |r, raw| (r.message.clone(), raw.to_string()));
+            let (msg, raw) = with_line(cache, sp, shown, i, n, |r, raw| (r.message().to_string(), raw.to_string()));
             assert_eq!(msg, format!("api line {n}"));
             assert!(raw.ends_with(&msg), "{raw}");
         }
@@ -1332,6 +1355,30 @@ mod tests {
             screen(&cache, &sp, &shown, start..(start + 40).min(shown.len()));
             assert!(cache.lock().unwrap().lines.len() <= KEPT);
         }
+    }
+
+    #[test]
+    fn syntax_color_is_worked_out_once_per_line_kept() {
+        let sp = crate::grid::tests::space_of("fp_syn", 3000);
+        let cache = Mutex::new(LinesRead::default());
+        let shown: Vec<usize> = (0..600).map(|k| k * 3).collect();
+        let colored = |shown: &[usize], places: std::ops::Range<usize>| {
+            crate::probe::take();
+            for i in places {
+                let n = shown[i];
+                with_line(&cache, &sp, shown, i, n, |r, _| assert!(!r.message_syntax().is_empty()));
+            }
+            crate::probe::take().row_syntax
+        };
+        assert_eq!(colored(&shown, 10..50), 40);
+        // Drawn again (another line chosen, the next Find hit): none tokenized.
+        assert_eq!(colored(&shown, 10..50), 0);
+        // A Search typed that keeps the lines on screen: none tokenized again.
+        let narrower: Vec<usize> = shown.iter().copied().filter(|n| n % 2 == 0).collect();
+        assert_eq!(colored(&narrower, 5..25), 0);
+        // Scrolled and back: only the lines not drawn yet.
+        assert_eq!(colored(&shown, 30..70), 20);
+        assert_eq!(colored(&shown, 10..70), 0);
     }
 
     #[test]

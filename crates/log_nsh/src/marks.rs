@@ -949,7 +949,7 @@ pub fn bookmarks_markdown_in(sp: &SharedSpace, list: &[Bookmark]) -> String {
     let mut out = String::new();
     for (i, b) in list.iter().enumerate() {
         let (file, lo, hi) = range_in(sp, b);
-        let time = b.rows.first().and_then(|&r| sp.space.parsed(r, 1).first().map(|r| clock(&r.time))).unwrap_or_default();
+        let time = b.rows.first().and_then(|&r| sp.space.parsed(r, 1).first().map(|r| clock(r.time()))).unwrap_or_default();
         let note = if b.note.is_empty() { String::new() } else { format!(" — {}", b.note) };
         out.push_str(&format!("### {}. {file} : {}{}{} {time}\n\n", i + 1, lo, if hi != lo { format!("–{hi}") } else { String::new() }, note));
         if !b.rows.is_empty() {
@@ -1126,5 +1126,5 @@ pub(crate) fn painted(line: &str, size: f32, paint: &[(std::ops::Range<usize>, u
     }
     let syn: Vec<crate::layers::Span> = spans_of(line).into_iter().map(|sp| (sp.start..sp.end, sp.color)).collect();
     let out = mono("").text_size(px(size)).text_color(rgb(pal::SYN_TEXT.get()));
-    crate::layers::render_layers(line, out, 0..line.len(), &[&syn, paint], |on| crate::layers::Paint { fg: on[0], bg: on[1], id: None })
+    crate::layers::render_layers(line, out, 0..line.len(), &[&syn, paint], |on| crate::layers::Paint { fg: on[0], bg: on[1], hit: false, id: None })
 }
