@@ -16,7 +16,7 @@
 
 use crate::file::{spans_of};
 use crate::kit::*;
-use crate::layers::{Paint, Span, hit_spans, layer, render};
+use crate::layers::{Paint, Span, hit_spans, layer, render_layers};
 use crate::space::Space;
 use crate::state::*;
 use log_core::row_set::RowSet;
@@ -122,6 +122,11 @@ impl Compiled {
         }
     }
 
+    /// Whether this Search was compiled from `text` with the Regex switch at `regex`.
+    pub fn compiled_from(&self, text: &str, regex: bool) -> bool {
+        self.source.1 == regex && self.source.0 == text
+    }
+
     pub(crate) fn color(&self, i: usize) -> u32 {
         self.colors.get(i).or(self.colors.first()).copied().unwrap_or(pal::FIND.get())
     }
@@ -176,14 +181,16 @@ impl Search {
     }
 }
 
-/// Every row of `space` the Search matches, or `None` once a newer Search
-/// was typed (looked at between blocks of rows). Runs off the UI thread.
-pub fn scan(space: &Space, c: &Compiled, generation: u64) -> Option<RowSet> {
+/// Every row of `space` the Search matches, or `None` once `cancel` says
+/// to stop (asked between blocks of rows). The user's Search cancels when a
+/// newer Search was typed; other callers (MCP `search_rows`) pass their own.
+/// Runs off the UI thread.
+pub fn scan(space: &Space, c: &Compiled, cancel: &dyn Fn() -> bool) -> Option<RowSet> {
     let n = space.len();
     let mut out = RowSet::new();
     let mut from = 0;
     while from < n {
-        if GENERATION.load(Ordering::Relaxed) != generation {
+        if cancel() {
             return None;
         }
         let to = (from + SCAN_BLOCK).min(n);
@@ -271,7 +278,7 @@ pub fn install(w: Ws) {
                             let space = sp.space.clone();
                             let c2 = c.clone();
                             let Ok(Some((rows, marks))) = blocking(move || {
-                                let rows = scan(&space, &c2, generation)?;
+                                let rows = scan(&space, &c2, &|| GENERATION.load(Ordering::Relaxed) != generation)?;
                                 let marks = marks(&rows, space.len(), MATCH_BUCKETS);
                                 Some((rows, marks))
                             })
@@ -362,7 +369,7 @@ pub fn painted_message(s: &str, size: f32, syntax: bool, hl: Option<&Compiled>, 
 fn painted_spans(s: &str, syn: &[Span], marks: &[Span], color: u32, hl: Option<&Compiled>, current: bool, id: &str) -> Text {
     let hits = hl.map(|c| hit_spans(&c.ranges(s), |i| c.color(i))).unwrap_or_default();
     let mut k = 0usize;
-    render(s, mono("").text_color(rgb(color)), &layer(s, 0..s.len(), &[syn, &hits, marks]), |on| {
+    render_layers(s, mono("").text_color(rgb(color)), 0..s.len(), &[syn, &hits, marks], |on| {
         let (fg, hit, mark) = (on[0], on[1], on[2]);
         let id = hit.map(|_| {
             k += 1;
@@ -374,11 +381,14 @@ fn painted_spans(s: &str, syn: &[Span], marks: &[Span], color: u32, hl: Option<&
 
 /// The field's text as stretches: each Phrase on its color, the operators
 /// grey, and the wrong part with a red wavy underline. The text itself is
-/// transparent: the input draws it on top.
-pub fn field_segments(text: &str, regex: bool, bad: Option<&Bad>) -> Vec<(Range<usize>, Option<u32>, bool)> {
+/// transparent: the input draws it on top. `compiled` is the Search in use
+/// (`Matches::compiled`), already compiled from the field by `install`: it
+/// colors the Phrases only while it was compiled from this very text, so a
+/// keystroke never compiles the Search a second time.
+pub fn field_segments(text: &str, regex: bool, bad: Option<&Bad>, compiled: Option<&Compiled>) -> Vec<(Range<usize>, Option<u32>, bool)> {
     let mut colored: Vec<Span> = Vec::new();
     if bad.is_none() {
-        if let Ok(Some(c)) = Compiled::compile(text, regex) {
+        if let Some(c) = compiled.filter(|c| c.compiled_from(text, regex)) {
             if regex {
                 colored.push((0..text.len(), c.color(0)));
             } else {
@@ -425,6 +435,16 @@ mod tests {
     }
 
     #[test]
+    fn scan_finds_rows_and_stops_when_cancelled() {
+        let sp = crate::grid::tests::space_of("search_scan", 30);
+        let c = Compiled::compile(r"line 1\d*$", true).unwrap().unwrap();
+        let rows = scan(&sp.space, &c, &|| false).expect("not cancelled");
+        // "line 1", "line 10".."line 19".
+        assert_eq!(rows.len(), 11);
+        assert!(scan(&sp.space, &c, &|| true).is_none());
+    }
+
+    #[test]
     fn marks_the_stretches_that_hold_a_match() {
         let mut rows = RowSet::new();
         rows.extend([0usize, 95]);
@@ -434,10 +454,27 @@ mod tests {
 
     #[test]
     fn the_wrong_part_of_the_field_is_underlined() {
-        let segs = field_segments("a || b", false, None);
+        let c = Compiled::compile("a || b", false).unwrap().unwrap();
+        let segs = field_segments("a || b", false, None, Some(&c));
         assert!(segs.iter().filter(|s| s.1.is_some()).count() == 2 && segs.iter().all(|s| !s.2));
         let bad = Compiled::compile("a ||", false).err().unwrap();
-        let segs = field_segments("a ||", false, Some(&bad));
+        let segs = field_segments("a ||", false, Some(&bad), Some(&c));
         assert!(segs.iter().any(|s| s.2) && segs.iter().all(|s| s.1.is_none()));
+    }
+
+    #[test]
+    fn the_field_reuses_the_compiled_search_only_for_its_own_text() {
+        let c = Compiled::compile("a || b", false).unwrap().unwrap();
+        let colored = |segs: Vec<(Range<usize>, Option<u32>, bool)>| segs.iter().filter(|s| s.1.is_some()).count();
+        assert_eq!(colored(field_segments("a || b", false, None, Some(&c))), 2);
+        // Typed ahead of the Search in use, or the Regex switch flipped: no
+        // colors until `install` compiles the new text.
+        assert_eq!(colored(field_segments("a || bc", false, None, Some(&c))), 0);
+        assert_eq!(colored(field_segments("a || b", true, None, Some(&c))), 0);
+        assert_eq!(colored(field_segments("a || b", false, None, None)), 0);
+        let r = Compiled::compile("a || b", true).unwrap().unwrap();
+        let segs = field_segments("a || b", true, None, Some(&r));
+        assert_eq!(colored(segs.clone()), 1);
+        assert_eq!(segs[0].0, 0..6);
     }
 }

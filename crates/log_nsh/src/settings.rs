@@ -273,7 +273,10 @@ fn row(w: Ws, d: &'static Def, place: &'static str) -> View {
         info = info.child(cache_use(w));
     }
     info = info.child(dynamic(move || match s.bad.with(|v| v.iter().find(|(k, _)| k == key).map(|(_, t)| t.clone())) {
-        Some(t) => view().mt(px(2.0)).pl(px(13.0)).child(ui(format!("“{t}” is not a whole number — kept the value before.")).text_size(px(11.5)).text_color(rgb(pal::ERROR.get())).test_id(&format!("set-{key}-error"))),
+        Some(t) => view().mt(px(2.0)).pl(px(13.0)).child(ui(match prefs::range(key) {
+            Some(r) => format!("“{t}” is not a whole number from {} to {} — kept the value before.", r.start(), r.end()),
+            None => format!("“{t}” is not a whole number — kept the value before."),
+        }).text_size(px(11.5)).text_color(rgb(pal::ERROR.get())).test_id(&format!("set-{key}-error"))),
         None => view(),
     }));
     let control: View = match d.kind {
@@ -289,9 +292,9 @@ fn row(w: Ws, d: &'static Def, place: &'static str) -> View {
                 .child(dynamic(move || switch(on()).w(px(28.0)).h(px(16.0))))
         }
         Kind::Number { unit, .. } => {
-            let typed = signal(prefs::grouped(s.prefs.get_untracked().number(key)));
+            let typed = signal(prefs::shown(key, s.prefs.get_untracked().number(key)));
             // The field follows the value (a reset, another window's change).
-            effect(move || typed.set(prefs::grouped(s.prefs.with(|p| p.number(key)))));
+            effect(move || typed.set(prefs::shown(key, s.prefs.with(|p| p.number(key)))));
             view()
                 .flex_row()
                 .items_center()
@@ -392,10 +395,10 @@ fn cache_use(w: Ws) -> View {
 fn commit_number(w: Ws, key: &'static str, typed: &str, field: Signal<String>) {
     let s = w.set;
     // The field still shows the value it has: nothing was typed (a blur after a wrong number).
-    if typed.trim() == prefs::grouped(s.prefs.get_untracked().number(key)) {
+    if typed.trim() == prefs::shown(key, s.prefs.get_untracked().number(key)) {
         return;
     }
-    match prefs::parse_number(typed) {
+    match prefs::parse_number(typed).filter(|n| prefs::range(key).is_none_or(|r| r.contains(n))) {
         Some(n) => {
             s.bad.update(|v| v.retain(|(k, _)| k != key));
             if n != s.prefs.get_untracked().number(key) {
@@ -409,7 +412,7 @@ fn commit_number(w: Ws, key: &'static str, typed: &str, field: Signal<String>) {
                 v.push((key.to_string(), t));
             });
             // The field shows the value that stays.
-            field.set(prefs::grouped(s.prefs.get_untracked().number(key)));
+            field.set(prefs::shown(key, s.prefs.get_untracked().number(key)));
         }
     }
 }

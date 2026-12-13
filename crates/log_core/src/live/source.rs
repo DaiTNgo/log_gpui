@@ -338,3 +338,156 @@ pub trait LineSource: Send + 'static {
     /// Start reading in the background.
     fn spawn(self) -> SourceHandle;
 }
+
+/// Events a remote source may have in flight to the app. A source that is
+/// faster than the app waits for the app to take some (natural
+/// backpressure) instead of piling them up: memory stays bounded at about
+/// this many batches of lines.
+pub(crate) const REMOTE_EVENT_CAPACITY: usize = 32;
+
+/// The source's end of a bounded event channel. `send` waits while the
+/// channel is full; code that cannot wait (a command handled between reads)
+/// `push`es, and what it pushed goes first, in order, on the next `send` or
+/// `flush`, which the source's loop calls before it reads more.
+#[derive(Debug)]
+pub(crate) struct Outbox {
+    tx: Sender<SourceEvent>,
+    /// Pushed while the channel was full, oldest first.
+    waiting: std::sync::Mutex<std::collections::VecDeque<SourceEvent>>,
+}
+
+impl Outbox {
+    pub(crate) fn new(tx: Sender<SourceEvent>) -> Self {
+        Self { tx, waiting: Default::default() }
+    }
+
+    /// A bounded channel for a remote source.
+    pub(crate) fn channel() -> (Self, Receiver<SourceEvent>) {
+        let (tx, rx) = async_channel::bounded(REMOTE_EVENT_CAPACITY);
+        (Self::new(tx), rx)
+    }
+
+    /// Send `event` after what is waiting, waiting for room.
+    pub(crate) async fn send(&self, event: SourceEvent) {
+        self.flush().await;
+        let _ = self.tx.send(event).await;
+    }
+
+    /// Send `event` now if there is room and nothing waits, else keep it for
+    /// the next `send` or `flush`.
+    pub(crate) fn push(&self, event: SourceEvent) {
+        let mut waiting = self.waiting.lock().unwrap();
+        if waiting.is_empty() {
+            match self.tx.try_send(event) {
+                Ok(()) | Err(async_channel::TrySendError::Closed(_)) => {}
+                Err(async_channel::TrySendError::Full(event)) => waiting.push_back(event),
+            }
+        } else {
+            waiting.push_back(event);
+        }
+    }
+
+    /// Send what was pushed, waiting for room.
+    pub(crate) async fn flush(&self) {
+        loop {
+            let Some(event) = self.waiting.lock().unwrap().pop_front() else { return };
+            if self.tx.send(event).await.is_err() {
+                // The app is gone: nothing more will be read.
+                self.waiting.lock().unwrap().clear();
+                return;
+            }
+        }
+    }
+
+    /// Events pushed and not sent yet.
+    #[cfg(test)]
+    pub(crate) fn waiting(&self) -> usize {
+        self.waiting.lock().unwrap().len()
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.tx.is_closed()
+    }
+
+    /// Another sender on the same channel, for a task of its own (it does not
+    /// wait behind what this one pushed).
+    pub(crate) fn sender(&self) -> Sender<SourceEvent> {
+        self.tx.clone()
+    }
+}
+
+#[cfg(test)]
+mod outbox_tests {
+    use super::*;
+
+    fn line(i: usize) -> SourceEvent {
+        SourceEvent::Append { lines: vec![format!("line {i}")], bytes: Vec::new(), streams: None }
+    }
+
+    #[test]
+    fn a_fast_sender_waits_for_the_app_and_keeps_order() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let (out, rx) = Outbox::channel();
+            let producer = tokio::spawn(async move {
+                for i in 0..1_000 {
+                    out.send(line(i)).await;
+                }
+            });
+            // The producer cannot run ahead of the channel's capacity.
+            tokio::task::yield_now().await;
+            tokio::task::yield_now().await;
+            assert!(rx.len() <= REMOTE_EVENT_CAPACITY);
+            for i in 0..1_000 {
+                assert_eq!(rx.recv().await.unwrap(), line(i));
+                assert!(rx.len() <= REMOTE_EVENT_CAPACITY);
+            }
+            producer.await.unwrap();
+        });
+    }
+
+    #[test]
+    fn pushed_events_wait_while_full_and_go_first_in_order() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let (out, rx) = Outbox::channel();
+            for i in 0..REMOTE_EVENT_CAPACITY {
+                out.push(line(i));
+            }
+            assert_eq!(out.waiting(), 0);
+            // Full: these wait, in order.
+            out.push(line(100));
+            out.push(line(101));
+            assert_eq!(out.waiting(), 2);
+            assert_eq!(rx.len(), REMOTE_EVENT_CAPACITY);
+            let drain = async {
+                let mut got = Vec::new();
+                while got.len() < REMOTE_EVENT_CAPACITY + 3 {
+                    got.push(rx.recv().await.unwrap());
+                }
+                got
+            };
+            let (got, ()) = tokio::join!(drain, out.send(line(102)));
+            let mut want: Vec<SourceEvent> = (0..REMOTE_EVENT_CAPACITY).map(line).collect();
+            want.extend([line(100), line(101), line(102)]);
+            assert_eq!(got, want);
+            assert_eq!(out.waiting(), 0);
+        });
+    }
+
+    #[test]
+    fn a_closed_app_ends_waiting() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let (out, rx) = Outbox::channel();
+            for i in 0..REMOTE_EVENT_CAPACITY + 5 {
+                out.push(line(i));
+            }
+            drop(rx);
+            out.flush().await;
+            out.send(line(0)).await;
+            assert_eq!(out.waiting(), 0);
+            assert!(out.is_closed());
+        });
+    }
+}

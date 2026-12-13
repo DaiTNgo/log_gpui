@@ -22,10 +22,23 @@ pub use counts::*;
 static ON: AtomicBool = AtomicBool::new(false);
 static ROW_NS: AtomicU64 = AtomicU64::new(0);
 static ROWS: AtomicU64 = AtomicU64::new(0);
+static PAINT: AtomicBool = AtomicBool::new(false);
 
 /// Switches the row time on (the probe, before the app starts).
 pub fn switch_on() {
     ON.store(true, Relaxed);
+}
+
+/// Starts the app with Text Highlights on, and Markers on many rows of no
+/// shown space (the frame probe's `LOG_PROBE_PAINT=1`): what painting a
+/// row costs (ticket 05 of `.scratch/nsh-core-performance`).
+pub fn seed_paint() {
+    PAINT.store(true, Relaxed);
+}
+
+/// Whether [`seed_paint`] was called.
+pub(crate) fn paint_seeded() -> bool {
+    PAINT.load(Relaxed)
 }
 
 /// Runs `f`, a row of the Main View being built, timed while the probe is on.

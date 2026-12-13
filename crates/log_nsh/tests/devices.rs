@@ -30,6 +30,12 @@ fn shows(app: &Headless, sel: &str) -> bool {
     app.screen().count(sel).unwrap_or(0) > 0
 }
 
+/// The box of `id` on screen: x, y, width, height.
+fn bounds(app: &Headless, id: &str) -> (f32, f32, f32, f32) {
+    let b = app.screen().layout(&format!("id:{id}")).unwrap().unwrap_or_else(|| panic!("{id} is not shown")).bounds;
+    (b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0)
+}
+
 fn settle(app: &mut Headless, ms: u64) {
     app.wait(Duration::from_millis(ms)).unwrap();
 }
@@ -126,6 +132,15 @@ fn devices_dock_and_device_tab() {
     assert!(shows(&app, "id:dev-settings") && has(&app, "Not connected"), "{:?}", texts(&app));
     assert!(shows(&app, "id:statusbar-device") && !shows(&app, "id:statusbar"), "per-tab status bar");
     assert!(has(&app, "deploy@10.20.4.12"), "address: {:?}", texts(&app));
+    // What follows in the status bar holds still through the connection's states (ticket 23, rows 2 and 3).
+    let addr = bounds(&app, "dev-addr");
+    // Sign in: Route stays where it is whichever way is chosen, and with the "asks more" switch (ticket 23, row 12).
+    let route = bounds(&app, "set-route");
+    for id in ["set-signin-key-file", "set-signin-password", "set-signin-ssh-agent", "set-asks", "set-asks"] {
+        app.press(&format!("id:{id}")).unwrap();
+        settle(&mut app, 150);
+        assert_eq!(bounds(&app, "set-route").1, route.1, "after {id}: note {:?}, line {:?}", bounds(&app, "set-signin-note"), bounds(&app, "set-asks-line"));
+    }
     settle(&mut app, 600);
 
     // ---- A double click connects; there is no Disconnect (closing the tab is).
@@ -133,6 +148,7 @@ fn devices_dock_and_device_tab() {
     app.press("id:dev-prod-2").unwrap();
     until(&mut app, "connected", |a| has(a, "Connected · 38 ms"));
     assert!(!shows(&app, "id:dev-settings"), "the Shell, not Settings");
+    assert_eq!(bounds(&app, "dev-addr").0, addr.0, "the address does not move when connected");
     assert!(!has(&app, "Disconnect") && !shows(&app, "id:dev-conn-btn"), "{:?}", texts(&app));
 
     // Files lists the Default Logs' folder.
@@ -149,6 +165,15 @@ fn devices_dock_and_device_tab() {
     app.press("id:dev-hide-dock").unwrap();
     settle(&mut app, 150);
     assert!(!shows(&app, "id:device-dock") && shows(&app, "id:dev-show-dock"), "hidden");
+    // The gear does not move when the show button goes (Settings) and comes back (ticket 23, row 2).
+    let gear = bounds(&app, "dev-gear");
+    app.press("id:dev-gear").unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:dev-settings") && !shows(&app, "id:dev-show-dock"));
+    assert_eq!(bounds(&app, "dev-gear"), gear, "the gear does not move");
+    app.press("id:dev-gear").unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:dev-show-dock") && bounds(&app, "dev-gear") == gear);
     app.press("id:dev-show-dock").unwrap();
     settle(&mut app, 150);
     assert!(shows(&app, "id:device-dock") && !shows(&app, "id:dev-show-dock"), "shown again");
@@ -162,12 +187,22 @@ fn devices_dock_and_device_tab() {
     settle(&mut app, 300);
     assert!(!shows(&app, "id:dev-shell-menu"));
 
-    // ---- Glob guidance only while a glob is typed; it picks what matches.
+    // ---- At the top folder, "Up one folder" stays (off): the path field does not move (ticket 23, row 8).
+    let (path, list) = (bounds(&app, "dev-path"), bounds(&app, "dev-drop-target"));
+    assert!(shows(&app, "id:dev-selection"), "the selection bar is there with nothing ticked (ticket 23, row 6)");
+    app.clear("id:dev-path").unwrap();
+    app.type_text("id:dev-path", "/").unwrap();
+    app.submit("id:dev-path").unwrap();
+    settle(&mut app, 300);
+    assert!(shows(&app, "id:dev-up") && bounds(&app, "dev-path") == path, "{:?}", texts(&app));
+
+    // ---- Glob guidance only while a glob is typed; it picks what matches. The list does not move (ticket 23, row 9).
     assert!(!shows(&app, "id:dev-glob-hint"));
     app.clear("id:dev-path").unwrap();
     app.type_text("id:dev-path", "/var/log/api/*.log").unwrap();
     settle(&mut app, 300);
     assert!(shows(&app, "id:dev-glob-hint"), "{:?}", texts(&app));
+    assert_eq!(bounds(&app, "dev-drop-target"), list, "the list does not move for the glob's line");
     until(&mut app, "glob picks", |a| has(a, "*.log in /var/log/api/ — 2 files now"));
 
     // The ⋯ menu of a file.
@@ -201,6 +236,7 @@ fn devices_dock_and_device_tab() {
     app.press("id:dev-file-worker.log").unwrap();
     settle(&mut app, 150);
     assert!(has(&app, "2 to read: app.log, worker.log"), "{:?}", texts(&app));
+    assert_eq!(bounds(&app, "dev-drop-target"), list, "the list does not shrink once something is ticked");
     app.press("id:dev-follow").unwrap();
     until(&mut app, "log space", |a| has(a, "3 lines"));
     assert!(shows(&app, "id:statusbar") && !shows(&app, "id:statusbar-device"), "the log tab has the Log Space's status bar");
@@ -210,12 +246,16 @@ fn devices_dock_and_device_tab() {
     settle(&mut app, 300);
     assert!(shows(&app, "id:statusbar-device"));
     assert!(has_start(&app, "Following app.log, worker.log of prod-2"), "{:?}", texts(&app));
+    assert_eq!(bounds(&app, "dev-drop-target"), list, "what Follow did lies over the list (ticket 23, row 7)");
 
     // ---- Lost: the shell ends and the Device cannot be reached; Retry now reconnects.
+    let shell = bounds(&app, "dev-shell");
     fake.set_down(true);
     fake.drop_shells();
     until(&mut app, "lost", |a| has(a, "Connection lost · retrying"));
     assert!(shows(&app, "id:dev-lost"));
+    assert_eq!(bounds(&app, "dev-shell"), shell, "the banner lies over the Shell (ticket 23, row 1)");
+    assert_eq!(bounds(&app, "dev-addr").0, addr.0, "the address does not move when lost");
     fake.set_down(false);
     app.press("id:dev-retry").unwrap();
     until(&mut app, "back", |a| has(a, "Connected · 38 ms") && !shows(a, "id:dev-lost"));
@@ -234,6 +274,10 @@ fn devices_dock_and_device_tab() {
     app.press("id:dev-prod-2").unwrap();
     settle(&mut app, 300);
     assert!(shows(&app, "id:dev-settings") && has(&app, "Not connected"), "{:?}", texts(&app));
+    // The dock shows whenever it is on, connected or not (ticket 23, row 4).
+    app.press("id:dev-gear").unwrap();
+    settle(&mut app, 200);
+    assert!(shows(&app, "id:device-dock") && shows(&app, "id:dev-files-wait"), "{:?}", texts(&app));
     settle(&mut app, 600);
     app.press("id:close-tab-page-device-prod-2").unwrap();
     settle(&mut app, 200);

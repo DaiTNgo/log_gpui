@@ -10,14 +10,14 @@
 
 use super::resume::{ResumePoint, Verdict, parse_timestamp};
 use super::source::{
-    BreakKind, LineSource, RestartKind, SourceCommand, SourceEvent, SourceHandle, SourceStatus, StreamMask,
+    BreakKind, LineSource, Outbox, RestartKind, SourceCommand, SourceEvent, SourceHandle, SourceStatus, StreamMask,
 };
 use super::splitter::LineSplitter;
 use super::supervisor::{Served, Supervised, supervise, wait_for_command};
 use crate::model::Stream;
 use crate::remote::{ConnectError, ExecEvent, ExecStream, PresetFields, RemoteHub, RemoteSession, ServerStore};
 use crate::workspace::log_space::RemoteTarget;
-use async_channel::{Receiver, Sender};
+use async_channel::Receiver;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -58,7 +58,7 @@ pub struct RemoteCommandSource {
 
 impl LineSource for RemoteCommandSource {
     fn spawn(self) -> SourceHandle {
-        let (event_tx, events) = async_channel::unbounded();
+        let (event_tx, events) = Outbox::channel();
         let (commands, command_rx) = async_channel::unbounded();
         let hub = self.hub.clone();
         hub.spawn(async move { self.run(event_tx, command_rx).await });
@@ -157,7 +157,7 @@ struct State {
 impl State {
     /// Apply what does not end the Run; `Close` and `Restart` are for the
     /// caller.
-    fn handle(&mut self, command: SourceCommand, events: &Sender<SourceEvent>) -> Wake {
+    fn handle(&mut self, command: SourceCommand, events: &Outbox) -> Wake {
         match command {
             SourceCommand::Close => return Wake::Closed,
             SourceCommand::Restart => return Wake::Restart,
@@ -190,9 +190,9 @@ impl State {
 
     /// Switch to the edited command: the lines held stay, a Break says what
     /// changed, and what runs next is a new Run, a new Generation.
-    fn apply_replacement(&mut self, events: &Sender<SourceEvent>) {
+    fn apply_replacement(&mut self, events: &Outbox) {
         let Some(new) = self.replacement.take() else { return };
-        let _ = events.try_send(SourceEvent::CommandChanged { from: self.name.clone(), to: new.name.clone() });
+        events.push(SourceEvent::CommandChanged { from: self.name.clone(), to: new.name.clone() });
         self.server_id = new.server_id;
         self.command = new.command;
         self.preset = new.preset;
@@ -229,9 +229,9 @@ impl State {
     }
 
     /// Send what was held while Paused.
-    fn flush_queue(&mut self, events: &Sender<SourceEvent>) {
+    fn flush_queue(&mut self, events: &Outbox) {
         if self.dropped > 0 {
-            let _ = events.try_send(SourceEvent::Break { kind: BreakKind::Skipped(self.dropped) });
+            events.push(SourceEvent::Break { kind: BreakKind::Skipped(self.dropped) });
             self.dropped = 0;
         }
         if !self.queue.is_empty() {
@@ -241,7 +241,7 @@ impl State {
     }
 
     /// Give lines to the app now, or hold them while Paused.
-    fn deliver(&mut self, events: &Sender<SourceEvent>, batch: Vec<(Stream, String)>) {
+    fn deliver(&mut self, events: &Outbox, batch: Vec<(Stream, String)>) {
         if batch.is_empty() {
             return;
         }
@@ -254,17 +254,17 @@ impl State {
     }
 }
 
-fn send_lines(events: &Sender<SourceEvent>, batch: Vec<(Stream, String)>) {
+fn send_lines(events: &Outbox, batch: Vec<(Stream, String)>) {
     let streams: StreamMask = batch.iter().map(|(s, _)| *s).collect();
     let lines: Vec<String> = batch.into_iter().map(|(_, l)| l).collect();
-    let _ = events.try_send(SourceEvent::Append { lines, bytes: Vec::new(), streams: Some(streams) });
+    events.push(SourceEvent::Append { lines, bytes: Vec::new(), streams: Some(streams) });
 }
 
 /// A Remote Command kept connected by the supervisor.
 struct CommandLive<'a> {
     src: &'a RemoteCommandSource,
     st: State,
-    events: &'a Sender<SourceEvent>,
+    events: &'a Outbox,
     commands: &'a Receiver<SourceCommand>,
 }
 
@@ -282,7 +282,7 @@ impl Supervised for CommandLive<'_> {
     }
 
     fn retrying(&mut self, error: &ConnectError) {
-        let _ = self.events.try_send(SourceEvent::Problem(error.message()));
+        self.events.push(SourceEvent::Problem(error.message()));
     }
 
     async fn wait_for_reconnect(&mut self) -> bool {
@@ -325,19 +325,25 @@ async fn wait(
     duration: Option<Duration>,
     commands: &Receiver<SourceCommand>,
     st: &mut State,
-    events: &Sender<SourceEvent>,
+    events: &Outbox,
 ) -> Wake {
     let deadline = duration.map(|d| tokio::time::Instant::now() + d);
-    wait_for_command(deadline, commands, |command| match st.handle(command, events) {
-        Wake::Timeout => None,
-        other => Some(other),
-    })
-    .await
-    .unwrap_or(Wake::Timeout)
+    events.flush().await;
+    loop {
+        // What a command pushed (the lines held while Paused) goes out
+        // before the wait goes on.
+        let wake = wait_for_command(deadline, commands, |command| Some(st.handle(command, events))).await;
+        events.flush().await;
+        match wake {
+            None => return Wake::Timeout,
+            Some(Wake::Timeout) => {}
+            Some(other) => return other,
+        }
+    }
 }
 
 impl RemoteCommandSource {
-    async fn run(self, events: Sender<SourceEvent>, commands: Receiver<SourceCommand>) {
+    async fn run(self, events: Outbox, commands: Receiver<SourceCommand>) {
         let st = State {
             server_id: self.server_id.clone(),
             command: self.command.clone(),
@@ -371,7 +377,7 @@ impl RemoteCommandSource {
         &self,
         session: &Arc<RemoteSession>,
         st: &mut State,
-        events: &Sender<SourceEvent>,
+        events: &Outbox,
         commands: &Receiver<SourceCommand>,
     ) -> Served {
         let mut plan = st.take_plan();
@@ -386,6 +392,7 @@ impl RemoteCommandSource {
                 return Served::Closed;
             }
             let start = self.prepare(plan, st, events);
+            events.flush().await;
             let mut stream = match session.exec_stream(&start.command).await {
                 Ok(stream) => stream,
                 Err(_) if session.is_closed() => return Served::Lost,
@@ -393,8 +400,8 @@ impl RemoteCommandSource {
                     return Served::Stopped(SourceStatus::Error(format!("{}: {e}", st.name)));
                 }
             };
-            let _ = events.try_send(SourceEvent::Run { command: start.command.clone() });
-            let _ = events.try_send(SourceEvent::Status(SourceStatus::Live));
+            events.push(SourceEvent::Run { command: start.command.clone() });
+            events.push(SourceEvent::Status(SourceStatus::Live));
             st.started = true;
             st.next = Plan::AfterDisconnect;
             let started = Instant::now();
@@ -426,15 +433,15 @@ impl RemoteCommandSource {
                     self.finish(stream, events, session, st).await;
                     st.resume_disabled = true;
                     st.resume = None;
-                    let _ = events.try_send(SourceEvent::Problem("resume not supported".into()));
+                    events.push(SourceEvent::Problem("resume not supported".into()));
                     plan = Plan::ResumeFailed;
                 }
                 RunEnd::Exited(code) => {
                     if session.is_closed() {
                         return Served::Lost;
                     }
-                    let _ = events.try_send(SourceEvent::Break { kind: BreakKind::Exited(code) });
-                    let _ = events.try_send(SourceEvent::Status(SourceStatus::Exited(code)));
+                    events.push(SourceEvent::Break { kind: BreakKind::Exited(code) });
+                    events.push(SourceEvent::Status(SourceStatus::Exited(code)));
                     let lived = started.elapsed();
                     if code != Some(0) && lived < QUICK_EXIT {
                         quick_failures += 1;
@@ -490,11 +497,11 @@ impl RemoteCommandSource {
     }
 
     /// The command line of the next Run, and the Break that goes before it.
-    fn prepare(&self, plan: Plan, st: &mut State, events: &Sender<SourceEvent>) -> RunStart {
+    fn prepare(&self, plan: Plan, st: &mut State, events: &Outbox) -> RunStart {
         let written = st.command.clone();
         let as_written = |break_kind: Option<BreakKind>| {
             if let Some(kind) = break_kind {
-                let _ = events.try_send(SourceEvent::Break { kind });
+                events.push(SourceEvent::Break { kind });
             }
             RunStart { command: written.clone(), resumed: false, deferred_break: None }
         };
@@ -554,7 +561,7 @@ impl RemoteCommandSource {
         &self,
         stream: &mut ExecStream,
         st: &mut State,
-        events: &Sender<SourceEvent>,
+        events: &Outbox,
         commands: &Receiver<SourceCommand>,
         start: RunStart,
     ) -> RunEnd {
@@ -566,6 +573,9 @@ impl RemoteCommandSource {
         };
         st.splitters = [LineSplitter::new(), LineSplitter::new()];
         loop {
+            // Backpressure: what the last output gave is taken by the app
+            // before more output is read.
+            events.flush().await;
             let proof_timer = async {
                 if proof.pending {
                     tokio::time::sleep_until(proof.deadline).await
@@ -628,7 +638,7 @@ impl RemoteCommandSource {
         lines: Vec<String>,
         proof: &mut Proof,
         st: &mut State,
-        events: &Sender<SourceEvent>,
+        events: &Outbox,
     ) {
         if lines.is_empty() {
             return;
@@ -651,13 +661,13 @@ impl RemoteCommandSource {
 
     /// A resumed Run has shown it works (or time ran out without it failing):
     /// its Break and the lines held are let through.
-    fn release(&self, proof: &mut Proof, st: &mut State, events: &Sender<SourceEvent>) {
+    fn release(&self, proof: &mut Proof, st: &mut State, events: &Outbox) {
         if !proof.pending {
             return;
         }
         proof.pending = false;
         if let Some(kind) = proof.deferred_break.take() {
-            let _ = events.try_send(SourceEvent::Break { kind });
+            events.push(SourceEvent::Break { kind });
         }
         let held = std::mem::take(&mut proof.held);
         self.accept(held, st, events);
@@ -665,7 +675,7 @@ impl RemoteCommandSource {
 
     /// Drop the lines already received (a resumed Run), note them for the next
     /// resume, and deliver the rest.
-    fn accept(&self, batch: Vec<(Stream, String)>, st: &mut State, events: &Sender<SourceEvent>) {
+    fn accept(&self, batch: Vec<(Stream, String)>, st: &mut State, events: &Outbox) {
         let mut kept: Vec<(Stream, String)> = Vec::with_capacity(batch.len());
         for (stream, line) in batch {
             let verdict = match st.resume.as_mut() {
@@ -677,7 +687,7 @@ impl RemoteCommandSource {
                 Verdict::KeepClockWentBack => {
                     let before = std::mem::take(&mut kept);
                     st.deliver(events, before);
-                    let _ = events.try_send(SourceEvent::Break { kind: BreakKind::ClockWentBack });
+                    events.push(SourceEvent::Break { kind: BreakKind::ClockWentBack });
                 }
                 Verdict::Keep => {}
             }
@@ -690,13 +700,14 @@ impl RemoteCommandSource {
     }
 
     /// End a Run on the Server: ask it to stop, and say so when it may not have.
-    async fn finish(&self, stream: ExecStream, events: &Sender<SourceEvent>, session: &RemoteSession, st: &State) {
+    async fn finish(&self, stream: ExecStream, events: &Outbox, session: &RemoteSession, st: &State) {
         if !stream.terminate().await {
-            let _ = events.try_send(SourceEvent::Problem(format!(
+            events.push(SourceEvent::Problem(format!(
                 "{} may still be running on {}",
                 st.command, session.server.name
             )));
         }
+        events.flush().await;
     }
 }
 

@@ -7,7 +7,9 @@
 //! a changed Archive is unpacked again into a new folder. An entry is first
 //! written as `.part` and renamed when whole, so an entry cut off when the
 //! app closed is never read; `sweep` clears such files and the folders no
-//! Log Space uses.
+//! Log Space uses. An entry is not flushed to the disk (`fsync`) before the
+//! rename: it can be unpacked again from its Archive, and a sync per entry
+//! stalls an Archive of many entries.
 //!
 //! Unpacking keeps within the disk ([`Room`]): entries that will not fit in
 //! its free space are refused before anything is written, and an entry
@@ -244,7 +246,7 @@ pub fn unpack_within(
             return Err(refused(room.refusal(written.saturating_add(declared), false, free.saturating_add(written)), &mut full));
         }
         let path = entry_path(&dir, name);
-        crate::fs_util::write_atomic_with(&path, |out| copy_bounded(reader, out, declared, limit, &how.cancel, room, &dir)).map_err(|e| refused(e, &mut full))?;
+        crate::fs_util::write_whole_with(&path, |out| copy_bounded(reader, out, declared, limit, &how.cancel, room, &dir)).map_err(|e| refused(e, &mut full))?;
         written += std::fs::metadata(&path).map_or(0, |m| m.len());
         Ok(path)
     });
@@ -358,7 +360,7 @@ pub fn unpack_all_within(
             }
             std::fs::create_dir_all(&dir).map_err(io_err)?;
             let path = entry_path(&dir, name);
-            crate::fs_util::write_atomic_with(&path, |out| copy_bounded(reader, out, declared, limit, &how.cancel, room, &dir)).map_err(|e| refused(e, &mut full))?;
+            crate::fs_util::write_whole_with(&path, |out| copy_bounded(reader, out, declared, limit, &how.cancel, room, &dir)).map_err(|e| refused(e, &mut full))?;
             written_bytes += std::fs::metadata(&path).map_or(0, |m| m.len());
             written.push(path.clone());
             Ok(path)

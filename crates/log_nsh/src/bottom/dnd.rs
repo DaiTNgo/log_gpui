@@ -15,7 +15,14 @@ pub struct Rect {
     pub h: f32,
 }
 
-const STATUS_H: f32 = 28.0;
+/// The status bar under the Bottom View (hit geometry): the shared token.
+const STATUS_H: f32 = size::SMALL_BAR_H;
+/// A splitter's strip, wide enough to take, and the line in its middle that
+/// shows under the pointer: one of a kind (no visible box of the scale).
+const SPLITTER_W: f32 = 6.0;
+const SPLITTER_LINE: f32 = 2.0;
+/// The bar that says "beside this part" while a ⋮⋮ is dragged: one of a kind.
+const BESIDE_BAR_W: f32 = 4.0;
 /// What a splitter leaves: the log view above the Bottom View (with the bars
 /// over it), the log view between the docks.
 const ABOVE_KEEP_H: f32 = 220.0;
@@ -195,15 +202,15 @@ fn grip_touch(w: Ws, k: FpTab, e: &TouchEvent) {
 /// or beside another part on a side to put it there.
 pub(super) fn grip(w: Ws, k: FpTab) -> View {
     view()
-        .w(px(14.0))
-        .h(px(22.0))
+        .w(px(size::ICON))
+        .h(px(size::BTN_SM))
         .items_center()
         .justify_center()
         .cursor(Cursor::Grab)
         .label("Drag to move it")
         .test_id(&format!("{}-grip", id_of(k)))
         .on_touch(move |e: &TouchEvent| grip_touch(w, k, e))
-        .child(icon(ic::GRIP, 12.0).text_color(rgb(pal::GHOST.get())))
+        .child(icon(ic::GRIP, size::ICON_SM).text_color(rgb(pal::GHOST.get())))
 }
 
 /// While a ⋮⋮ is held: the places light up (the one under the pointer
@@ -236,12 +243,12 @@ pub fn drop_hint(w: Ws) -> impl IntoElement {
                             .h(px(r.h))
                             .items_center()
                             .justify_center()
-                            .rounded(px(6.0))
-                            .border(px(2.0))
+                            .rounded(px(radius::MD))
+                            .border(px(sp::XXS))
                             .border_color(move || rgb(if over() { pal::ACCENT.get() } else { pal::ACCENT_RING.get() }))
                             .bg(move || if over() { rgba(pal::accent_a(0x29)) } else { rgba(pal::accent_a(0x0F)) })
                             .test_id(&format!("panel-drop-{}", p.key()))
-                            .child(ui(label).text_color(rgb(pal::ACCENT.get())).font_weight(FontWeight(600))),
+                            .child(ui(label).text_color(rgb(pal::ACCENT.get())).font_weight(font::weight::semibold())),
                     );
                 }
                 z
@@ -256,11 +263,11 @@ pub fn drop_hint(w: Ws) -> impl IntoElement {
             untracked(|| match bar {
                 Some((r, after)) => view()
                     .absolute()
-                    .left(px(if after { r.x + r.w - 2.0 } else { r.x - 2.0 }))
+                    .left(px(if after { r.x + r.w - BESIDE_BAR_W / 2.0 } else { r.x - BESIDE_BAR_W / 2.0 }))
                     .top(px(r.y))
-                    .w(px(4.0))
+                    .w(px(BESIDE_BAR_W))
                     .h(px(r.h))
-                    .rounded(px(2.0))
+                    .rounded(px(radius::XS))
                     .bg(rgb(pal::ACCENT.get()))
                     .test_id("panel-drop-beside"),
                 None => view(),
@@ -280,12 +287,12 @@ pub fn drop_hint(w: Ws) -> impl IntoElement {
             .absolute()
             .left(move || px(w.bottom.drag.get().map_or(0.0, |d| d.1 + 14.0)))
             .top(move || px(w.bottom.drag.get().map_or(0.0, |d| d.2 + 10.0)))
-            .px(px(8.0))
-            .py(px(3.0))
-            .rounded(px(4.0))
+            .px(px(sp::MD))
+            .py(px(sp::TINY))
+            .rounded(px(radius::MD))
             .bg(rgb(pal::FG.get()))
             .text_color(rgb(pal::BG.get()))
-            .text_size(px(11.5)),
+            .text_size(px(font::SM)),
         )
     })
 }
@@ -390,9 +397,10 @@ fn held(w: Ws, is: impl Fn(Grab) -> bool) -> bool {
 pub(super) fn splitter(w: Ws, rows: bool, label: &'static str, id: &str, start: impl Fn() -> Grab + 'static, is: impl Fn(Grab) -> bool + 'static) -> View {
     let hover = signal(false);
     let v = view().absolute().cursor(if rows { Cursor::RowResize } else { Cursor::ColResize });
-    let v = if rows { v.left(px(0.0)).right(px(0.0)).h(px(6.0)) } else { v.top(px(0.0)).bottom(px(0.0)).w(px(6.0)) };
+    let v = if rows { v.left(px(0.0)).right(px(0.0)).h(px(SPLITTER_W)) } else { v.top(px(0.0)).bottom(px(0.0)).w(px(SPLITTER_W)) };
+    let inset = (SPLITTER_W - SPLITTER_LINE) / 2.0;
     let line = view().absolute().bg(move || if hover.get() || held(w, &is) { rgb(pal::ACCENT.get()) } else { rgba(0) });
-    let line = if rows { line.left(px(0.0)).right(px(0.0)).top(px(2.0)).h(px(2.0)) } else { line.top(px(0.0)).bottom(px(0.0)).left(px(2.0)).w(px(2.0)) };
+    let line = if rows { line.left(px(0.0)).right(px(0.0)).top(px(inset)).h(px(SPLITTER_LINE)) } else { line.top(px(0.0)).bottom(px(0.0)).left(px(inset)).w(px(SPLITTER_LINE)) };
     v.label(label)
         .test_id(id)
         .on_mouse_enter(move |_: &MouseEvent| hover.set(true))
@@ -414,7 +422,7 @@ pub fn grab_cursor(w: Ws) -> impl IntoElement {
 pub fn dock_splitter(w: Ws, left: bool) -> View {
     let (label, id) = if left { ("Drag to resize the left dock", "left-dock-splitter") } else { ("Drag to resize the right dock", "right-dock-splitter") };
     let s = splitter(w, false, label, id, move || Grab::Dock(left, w.bottom.layout.with_untracked(|l| if left { l.left_w } else { l.right_w })), move |g| matches!(g, Grab::Dock(l, _) if l == left));
-    if left { s.right(px(-3.0)) } else { s.left(px(-3.0)) }
+    if left { s.right(px(-SPLITTER_W / 2.0)) } else { s.left(px(-SPLITTER_W / 2.0)) }
 }
 
 /// The width of the left dock (`left`) or the right one.

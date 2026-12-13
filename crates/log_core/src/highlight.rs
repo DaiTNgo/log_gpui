@@ -3,12 +3,13 @@
 //! Custom Values containing text, joined by OR) but never hides a row.
 
 use crate::filter::{ColumnCondition, CompiledCondition};
-use crate::filter_index::ViewIndexRead;
+use crate::filter_index::{ParentCursor, ViewIndexRead};
 use crate::palette::HighlightColor;
 use crate::rows::Rows;
 use crate::unicode_text;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 /// Column key of the message text. Highlight Rules may use it, with Custom
 /// Values only; it is not a Filter column.
@@ -141,8 +142,8 @@ impl<'a> CompiledRule<'a> {
         }
     }
 
-    fn matches_row<R: Rows + ?Sized>(&self, entries: &R, row: usize) -> bool {
-        self.condition.matches_row(entries, row)
+    fn matches_row<R: Rows + ?Sized>(&self, entries: &R, row: usize, parents: &mut ParentCursor) -> bool {
+        self.condition.matches_row(entries, row, parents)
     }
 }
 
@@ -177,16 +178,34 @@ pub fn paint_rows_with<R: Rows + ?Sized>(
     columns: Option<&ViewIndexRead>,
     from: usize,
 ) -> RowPaints {
+    paint_rows_cancellable(rules, entries, columns, from, &AtomicBool::new(false)).unwrap_or_default()
+}
+
+/// [`paint_rows_with`], giving up with `None` soon after `cancel` is set
+/// (the rules changed again). The rows are painted in parts across the
+/// cores; each part walks its rows in order, so a stack trace's lines find
+/// their Parent Line in one step each.
+pub fn paint_rows_cancellable<R: Rows + ?Sized>(
+    rules: &[HighlightRule],
+    entries: &R,
+    columns: Option<&ViewIndexRead>,
+    from: usize,
+    cancel: &AtomicBool,
+) -> Option<RowPaints> {
     // Value ids of rows other than these say nothing of them.
     let columns = columns.filter(|c| c.rows() == entries.len());
     let compiled = compile(rules, columns);
     let count = entries.len().saturating_sub(from);
     let paints = compiled.iter().map(|rule| rule.paint.clone()).collect();
     if compiled.is_empty() {
-        return RowPaints::new(paints, Vec::new(), count);
+        return Some(RowPaints::new(paints, Vec::new(), count));
     }
-    let rows = crate::par::map_rows(count, |i| {
-        compiled.iter().position(|rule| rule.matches_row(entries, from + i)).map_or(0, |at| at as u8 + 1)
-    });
-    RowPaints::new(paints, rows, count)
+    let parts = crate::par::map_parts(from..from + count, cancel, |part| {
+        let mut parents = ParentCursor::new();
+        part.map(|row| {
+            compiled.iter().position(|rule| rule.matches_row(entries, row, &mut parents)).map_or(0, |at| at as u8 + 1)
+        })
+        .collect::<Vec<u8>>()
+    })?;
+    Some(RowPaints::new(paints, parts.concat(), count))
 }

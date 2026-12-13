@@ -1,23 +1,5 @@
-use std::collections::HashMap;
+use std::borrow::Cow;
 use std::ops::Range;
-
-/// A typed value extracted from a structured log field.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum LogValue {
-    Str(String),
-    Number(f64),
-    Bool(bool),
-    Null,
-}
-
-impl LogValue {
-    pub(crate) fn as_str(&self) -> Option<&str> {
-        match self {
-            LogValue::Str(s) => Some(s),
-            _ => None,
-        }
-    }
-}
 
 /// The byte range in the line of each field read from it, by name, while an
 /// event is being built: a short list over interned names, not a map of
@@ -26,11 +8,7 @@ impl LogValue {
 pub(crate) struct SpanList(Vec<(&'static str, Range<usize>)>);
 
 impl SpanList {
-    pub(crate) fn from_map(map: &HashMap<String, Range<usize>>) -> Self {
-        Self(map.iter().map(|(name, range)| (crate::model::intern(name), range.clone())).collect())
-    }
-
-    fn get(&self, name: &str) -> Option<&Range<usize>> {
+    pub(crate) fn get(&self, name: &str) -> Option<&Range<usize>> {
         self.0.iter().find(|(n, _)| *n == name).map(|(_, r)| r)
     }
 
@@ -42,6 +20,12 @@ impl SpanList {
         }
     }
 
+    /// Add the range of a name not in the list yet.
+    pub(crate) fn push(&mut self, name: &'static str, range: Range<usize>) {
+        debug_assert!(self.get(name).is_none(), "{name} is in the list already");
+        self.0.push((name, range));
+    }
+
     pub(crate) fn remove(&mut self, name: &str) {
         self.0.retain(|(n, _)| *n != name);
     }
@@ -51,29 +35,26 @@ impl SpanList {
     }
 
     /// The spans of an entry, in the order of their names.
-    pub(crate) fn to_spans(&self) -> crate::model::Spans {
-        let mut pairs = self.0.clone();
-        pairs.sort_by(|a, b| a.0.cmp(b.0));
-        crate::model::Spans::from_pairs(pairs)
+    pub(crate) fn into_spans(mut self) -> crate::model::Spans {
+        self.0.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        crate::model::Spans::from_pairs(self.0)
     }
 }
 
-/// A parsed log line. `fields` holds the values discovered in the line (JSON
-/// keys, a Log Format's fields) — never hard-coded onto the event.
+/// A parsed log line, borrowing its text: every text it has is a stretch of
+/// `raw_line` (or empty), so building one copies no text.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct LogEvent {
+pub(crate) struct LogEvent<'a> {
     /// 1-based sequential line index in the log file
     pub(crate) index: usize,
     /// Unix timestamp in seconds (with subsecond precision)
     pub(crate) timestamp: f64,
-    /// Formatted time string (e.g. 10:32:02.441)
-    pub(crate) time_str: String,
-    /// Dynamic structured fields keyed by field name
-    fields: HashMap<String, LogValue>,
+    /// The time as written in the line
+    pub(crate) time_str: &'a str,
     /// Human-readable primary payload line
-    pub(crate) message: String,
+    pub(crate) message: &'a str,
     /// Raw unparsed line content
-    pub(crate) raw_line: String,
+    pub(crate) raw_line: &'a str,
     /// Whether `timestamp` was read from the line. Lines without a time of
     /// their own get a pseudo timestamp from their line number.
     pub(crate) has_time: bool,
@@ -83,53 +64,40 @@ pub(crate) struct LogEvent {
     pub(crate) spans: SpanList,
     /// Line number of the Parent Line when this is a Continuation Line.
     pub(crate) parent: Option<usize>,
+    /// The level and module as values, for a line that has them but no span
+    /// for them (a JSON value its key could not be placed for).
+    pub(crate) level: Option<Cow<'a, str>>,
+    pub(crate) module: Option<Cow<'a, str>>,
+    /// The `requestId` the line holds (a JSON key, a Log Format's field).
+    pub(crate) request_id: Option<Cow<'a, str>>,
 }
 
-impl LogEvent {
-    pub(crate) fn new(
-        index: usize,
-        timestamp: f64,
-        time_str: String,
-        message: String,
-        raw_line: String,
-    ) -> Self {
+impl<'a> LogEvent<'a> {
+    pub(crate) fn new(index: usize, timestamp: f64, time_str: &'a str, message: &'a str, raw_line: &'a str) -> Self {
         Self {
             index,
             timestamp,
             time_str,
-            fields: HashMap::new(),
             message,
             raw_line,
             has_time: timestamp.is_finite() && timestamp > 0.0,
             spans: SpanList::default(),
             parent: None,
+            level: None,
+            module: None,
+            request_id: None,
         }
     }
 
     /// The text of the field `name` as stored in the line.
-    pub(crate) fn span_text(&self, name: &str) -> Option<&str> {
-        self.spans.get(name).and_then(|r| self.raw_line.get(r.clone()))
+    pub(crate) fn span_text(&self, name: &str) -> Option<&'a str> {
+        let line: &'a str = self.raw_line;
+        self.spans.get(name).and_then(|r| line.get(r.clone()))
     }
 
     /// Mark the timestamp as a pseudo value, not read from the line.
     pub(crate) fn without_time(mut self) -> Self {
         self.has_time = false;
-        self
-    }
-
-    /// Fill the field map with the level and module exactly as written in
-    /// the line. A value the line does not have is left out.
-    pub(crate) fn with_metadata(mut self, level: Option<&str>, tag: Option<&str>) -> Self {
-        if let Some(level) = level {
-            self.fields.insert("level".to_string(), LogValue::Str(level.to_string()));
-        }
-        if let Some(tag) = tag {
-            self.fields.insert("module".to_string(), LogValue::Str(tag.to_string()));
-        }
-        if !self.time_str.is_empty() {
-            self.fields
-                .insert("time".to_string(), LogValue::Str(self.time_str.clone()));
-        }
         self
     }
 
@@ -145,38 +113,13 @@ impl LogEvent {
     /// is its own, covering the whole line.
     pub(crate) fn into_continuation(mut self, parent: usize) -> Self {
         self.parent = Some(parent);
-        self.time_str = String::new();
-        self.fields.clear();
-        self.message = self.raw_line.clone();
+        self.time_str = "";
+        self.level = None;
+        self.module = None;
+        self.request_id = None;
+        self.message = self.raw_line;
         self.spans.clear();
         self.spans.insert("message", 0..self.raw_line.len());
         self
-    }
-
-    /// Insert a structured field value, overwriting any existing entry.
-    pub(crate) fn set_field(&mut self, name: &str, value: LogValue) {
-        self.fields.insert(name.to_string(), value);
-    }
-
-    pub(crate) fn get_field(&self, name: &str) -> Option<&LogValue> {
-        self.fields.get(name)
-    }
-}
-
-/// Convert a `serde_json::Value` into a `LogValue`, recursing into simple
-/// containers only; nested objects/arrays collapse to a JSON string.
-pub(crate) fn json_to_log_value(value: &serde_json::Value) -> LogValue {
-    match value {
-        serde_json::Value::Null => LogValue::Null,
-        serde_json::Value::Bool(b) => LogValue::Bool(*b),
-        serde_json::Value::Number(n) => {
-            if let Some(f) = n.as_f64() {
-                LogValue::Number(f)
-            } else {
-                LogValue::Str(n.to_string())
-            }
-        }
-        serde_json::Value::String(s) => LogValue::Str(s.clone()),
-        other => LogValue::Str(other.to_string()),
     }
 }

@@ -64,8 +64,12 @@ pub(crate) fn char_cells(ch: char) -> usize {
 
 /// How many monospace cells `text` takes: the sum of `char_cells` of its
 /// characters, so it agrees with hit-testing character by character
-/// (`text_selection::byte_at_x`).
+/// (`text_selection::byte_at_x`). ASCII text is counted by its bytes: every
+/// ASCII character, a control character too, takes one cell.
 pub fn text_cells(text: &str) -> usize {
+    if text.is_ascii() {
+        return text.len();
+    }
     text.chars().map(char_cells).sum()
 }
 
@@ -87,6 +91,16 @@ mod tests {
         assert_eq!(text_cells(COMBINING), 2);
         assert_eq!(char_cells('\t'), 1, "a tab is one cell, as before");
         assert_eq!(char_cells('\u{1b}'), 1);
+    }
+
+    #[test]
+    fn ascii_cells_agree_with_char_cells() {
+        let all: String = (0u8..128).map(char::from).collect();
+        assert_eq!(text_cells(&all), all.chars().map(char_cells).sum::<usize>());
+        for c in (0u8..128).map(char::from) {
+            assert_eq!(text_cells(&c.to_string()), char_cells(c), "{c:?}");
+        }
+        assert_eq!(text_cells("a\0b\tc"), "a\0b\tc".chars().map(char_cells).sum::<usize>());
     }
 
     #[test]

@@ -14,24 +14,30 @@ use std::rc::Rc;
 fn list_label(w: Ws, n: u32, open: bool, lit: impl Fn() -> bool + Copy + 'static) -> View {
     let id = if n == 1 { "fp-bookmarks".to_string() } else { format!("fp-bookmarks-{n}") };
     view().flex_row().items_center().min_w(px(0.0)).child(dynamic(move || {
+        w.bottom.names.with(|_| ());
+        let name = tab_text(ui(list_name(w, n)), open, lit).test_id(&format!("{id}-name"));
         if w.bottom.renaming.get() != Some(n) {
-            w.bottom.names.with(|_| ());
-            return view().min_w(px(0.0)).child(tab_text(ui(list_name(w, n)), open, lit).test_id(&format!("{id}-name")));
+            return view().min_w(px(0.0)).child(name);
         }
         let always = KeyOptions { when: nsh_core::keymap::When::Always, ..KeyOptions::default() };
         on_key_with("escape", always, move |_| cancel_rename(w));
         let field = element_ref();
         set_timeout(std::time::Duration::from_millis(30), move || field.focus());
         let t = w.bottom.rename_text;
-        view().child(
+        // The field lies over the name (kept in place, unseen), as wide as it:
+        // renaming never widens the tab and moves nothing after it.
+        view().min_w(px(0.0)).relative().child(name.opacity(0.0)).child(
             nsh_core::element::input()
-                .w(px(140.0))
-                .h(px(20.0))
-                .px(px(4.0))
-                .rounded(px(3.0))
+                .absolute()
+                .left(px(-sp::XS))
+                .right(px(-sp::XS))
+                .top(px(-sp::XXS))
+                .h(px(size::BTN_XS))
+                .px(px(sp::XS))
+                .rounded(px(radius::SM))
                 .border_1()
                 .border_color(rgb(pal::ACCENT_BORDER.get()))
-                .text_size(px(12.0))
+                .text_size(px(font::MONO))
                 .label("List name")
                 .value(t)
                 .on_change(move |s: &str| t.set(s.chars().take(LIST_NAME_MAX).collect()))
@@ -86,11 +92,11 @@ fn body(w: Ws, k: FpTab) -> View {
 }
 
 fn btn(w: Ws, path: &'static str, label: &'static str, id: String, press: impl Fn(Ws, Point<Points>) + 'static) -> View {
-    box_btn(22.0, 22.0, 4.0)
+    box_btn(size::BTN_SM, size::BTN_SM, radius::MD)
         .label(label)
         .test_id(&id)
         .on_press(move |e: &PressEvent| press(w, e.page_position))
-        .child(icon(path, 12.0).text_color(rgb(pal::MUTED.get())))
+        .child(icon(path, size::ICON_SM).text_color(rgb(pal::MUTED.get())))
 }
 
 const SPLIT_ICON: &str = "M2 3h12v10H2z M8 3v10";
@@ -106,7 +112,7 @@ const MORE_ICON: &str = "M3.5 8h.01 M8 8h.01 M12.5 8h.01";
 /// Pretty and [place].
 fn actions(w: Ws, k: FpTab) -> View {
     let id = id_of(k);
-    let mut v = view().flex_row().items_center().gap(px(2.0)).pl(px(6.0)).pr(px(4.0)).flex_shrink(1.0).min_w(px(0.0)).test_id(&format!("bv-actions-{id}"));
+    let mut v = view().flex_row().items_center().gap(px(sp::XXS)).pl(px(sp::SM)).pr(px(sp::XS)).flex_shrink(1.0).min_w(px(0.0)).test_id(&format!("bv-actions-{id}"));
     match k {
         FpTab::Focus => {
             v = v
@@ -115,28 +121,37 @@ fn actions(w: Ws, k: FpTab) -> View {
                 .child(btn(w, ic::COPY, "Copy the lines of this Focus Tab  ⇧⌘C", "fp-copy".into(), |w, _| crate::focus_pane::copy_lines(w)));
         }
         FpTab::Bookmarks => {
-            v = v.child(btn(w, ic::PLUS, "New Bookmarks", "new-bookmarks".into(), |w, _| new_list(w))).child(when(move || !w.bookmarks().is_empty(), move || {
+            // Copy and ⋯ are always there (dimmed and inert while the list is
+            // empty), so the list filling or emptying never moves the row.
+            let some = move || !w.bookmarks().is_empty();
+            v = v.child(btn(w, ic::PLUS, "New Bookmarks", "new-bookmarks".into(), |w, _| new_list(w))).child(
                 view()
                     .flex_row()
-                    .gap(px(2.0))
-                    .child(btn(w, ic::COPY, "Copy the bookmarked lines  ⇧⌘C", "bm-copy".into(), |w, _| w.copy_bookmarked()))
-                    .child(btn(w, MORE_ICON, "More actions on these lines", "bm-more".into(), |w, at| w.bookmarks_menu(at)))
-            }));
+                    .gap(px(sp::XXS))
+                    .opacity(move || if some() { 1.0 } else { alpha::DISABLED })
+                    .test_id("bm-actions")
+                    .child(btn(w, ic::COPY, "Copy the bookmarked lines  ⇧⌘C", "bm-copy".into(), move |w, _| if some() { w.copy_bookmarked() }))
+                    .child(btn(w, MORE_ICON, "More actions on these lines", "bm-more".into(), move |w, at| if some() { w.bookmarks_menu(at) })),
+            );
         }
-        FpTab::Terminal => v = v.child(terminal_note(w, true).mr(px(4.0))),
+        FpTab::Terminal => v = v.child(terminal_note(w, true).mr(px(sp::XS))),
         FpTab::Inspector => {
             // The file and the line it shows, cut short first; the file's path on hover.
             v = v
                 .child(
+                    // A fixed width, the text to its right end: another line
+                    // (more digits, another file) never moves Pretty or the place button.
                     view()
                         .flex_row()
+                        .justify_end()
+                        .w(px(WHERE_W))
                         .min_w(px(0.0))
                         .flex_shrink(1.0)
                         .overflow_hidden()
-                        .mr(px(6.0))
+                        .mr(px(sp::SM))
                         .label(move || SharedString::from(crate::inspector::path_of(w)))
                         .test_id("insp-where")
-                        .child(crate::inspector::where_text(w).truncate().text_size(px(11.5)).text_color(rgb(pal::MUTED.get()))),
+                        .child(crate::inspector::where_text(w).truncate().text_size(px(font::SM)).text_color(rgb(pal::MUTED.get()))),
                 )
                 // Pretty: how the JSON of a line shows, before the place button.
                 .child(crate::inspector::pretty_switch(w));
@@ -146,12 +161,20 @@ fn actions(w: Ws, k: FpTab) -> View {
 }
 
 /// The tab row's height, and its tabs' (the row less its top inset).
-const ROW_H: f32 = 36.0;
-const TAB_H: f32 = 29.0;
+const ROW_H: f32 = size::BOTTOM_ROW_H;
+const TAB_H: f32 = size::BOTTOM_TAB_H;
+/// The room of the Inspector's "file · line" in its box: one of a kind,
+/// "api.log · line 1 284 902" in `font::SM` mono; a longer one is cut short.
+const WHERE_W: f32 = 180.0;
+/// The widest a tab of the row grows before its name is cut short: one of a kind.
+const TAB_MAX_W: f32 = 200.0;
+/// The × glyph inside a tab's 16 pt close slot: one of a kind, a point
+/// under `size::ICON_XS` so it sits inside the slot's hover square.
+const CLOSE_GLYPH: f32 = 9.0;
 
 /// The strip a group's box sits on: its boxes stand on its bottom line.
 fn strip() -> View {
-    view().h(px(ROW_H)).flex_none().flex_row().items_end().gap(px(8.0)).px(px(8.0)).bg(rgb(pal::DOCK.get())).border_b(px(1.0)).border_color(rgb(pal::LINE.get()))
+    view().h(px(ROW_H)).flex_none().flex_row().items_end().gap(px(sp::MD)).px(px(sp::MD)).bg(rgb(pal::DOCK.get())).border_b(px(1.0)).border_color(rgb(pal::LINE.get()))
 }
 
 /// The box of group `id` in a strip, square-cornered: its tabs side by
@@ -190,9 +213,15 @@ fn rule() -> View {
 }
 
 /// A tab of the row: its name, × on hover when its group has two tabs or more.
-fn tab(label: Text, id: String, open: bool, lit: impl Fn() -> bool + Copy + 'static, close: Option<(String, Box<dyn Fn()>)>) -> View {
+fn tab(label: Text, id: String, open: bool, lit: impl Fn() -> bool + Copy + 'static, close: Close) -> View {
     tab_of(tab_text(label, open, lit), id, open, lit, close)
 }
+
+/// A tab's × slot: `None` for a tab that never closes (Terminal,
+/// Inspector); `Some(None)` for one that could but is alone in its group (its
+/// room kept, nothing in it, so a second tab made or closed never changes
+/// its width); `Some(Some((id, close)))` for × on hover.
+type Close = Option<Option<(String, Box<dyn Fn()>)>>;
 
 /// A tab's name as it shows: dark on the open tab while its group is the
 /// part the user works in, muted otherwise. One weight for every tab, so
@@ -206,17 +235,17 @@ fn tab_text(label: Text, open: bool, lit: impl Fn() -> bool + 'static) -> Text {
 /// shows and over the strip's line, so it joins it. `lit` (tracked): its
 /// group is the part the user works in (read where it is drawn, so a
 /// change does not draw the row anew). `close`: × while the pointer is on
-/// it, its room kept while hidden.
-fn tab_of(label: impl IntoElement + 'static, id: String, open: bool, lit: impl Fn() -> bool + Copy + 'static, close: Option<(String, Box<dyn Fn()>)>) -> View {
+/// it, its room kept while hidden (see [`Close`]).
+fn tab_of(label: impl IntoElement + 'static, id: String, open: bool, lit: impl Fn() -> bool + Copy + 'static, close: Close) -> View {
     let lit_id = id.clone();
     let hover = signal(false);
     let mut t = view()
         .flex_row()
         .items_center()
-        .gap(px(4.0))
-        .pl(px(12.0))
-        .pr(px(if close.is_some() { 6.0 } else { 12.0 }))
-        .max_w(px(200.0))
+        .gap(px(sp::XS))
+        .pl(px(sp::XL))
+        .pr(px(if close.is_some() { sp::SM } else { sp::XL }))
+        .max_w(px(TAB_MAX_W))
         .flex_shrink_0()
         .cursor_pointer()
         .relative()
@@ -226,27 +255,35 @@ fn tab_of(label: impl IntoElement + 'static, id: String, open: bool, lit: impl F
         .child(label)
         // Marks the open tab of the part the user works in (nothing to see: its name is dark).
         .child(when(move || open && lit(), move || view().test_id(&format!("{lit_id}-lit")).absolute().left(px(0.0)).bottom(px(0.0)).w(px(1.0)).h(px(1.0))));
+    let close = match close {
+        Some(c) => {
+            // Its room is kept while alone or hidden: never a shift.
+            t = t.child(view().w(px(size::ICON_LG)).h(px(size::ICON_LG)).flex_none().test_id(&format!("{id}-slot")));
+            c
+        }
+        None => None,
+    };
     // The open tab: the ground of what it shows, over the strip's line. Another: a
     // shade darker under the pointer (lighter on a dark Theme), square like the tab.
-    t = if open { t.bg(rgb(pal::BG.get())).mb(px(-1.0)) } else { t.hover(|s| s.bg(rgb(pal::hovered(pal::DOCK.get())))) };
+    t = if open { t.bg(rgb(pal::BG.get())).mb(px(-1.0)) } else { t.hover(|s| s.bg(rgb(pal::hovered(pal::DOCK.get())))) }; // token-ok: -1 lays the open tab over the strip's 1 pt line
     if let Some((cid, f)) = close {
         // Its room is kept while hidden: the pointer coming on never shifts the row.
         let f = Rc::new(f);
-        t = t.child(view().w(px(16.0)).h(px(16.0)).flex_none().child(when(move || hover.get(), move || {
+        t = t.child(view().absolute().right(px(sp::SM)).top(px(0.0)).bottom(px(0.0)).w(px(size::ICON_LG)).justify_center().child(when(move || hover.get(), move || {
             let f = f.clone();
             // A shade darker than the tab under it (the open tab's ground, or another's under the pointer).
             let ground = if open { pal::BG.get() } else { pal::hovered(pal::DOCK.get()) };
             view()
-                .w(px(16.0))
-                .h(px(16.0))
-                .rounded(px(3.0))
+                .w(px(size::ICON_LG))
+                .h(px(size::ICON_LG))
+                .rounded(px(radius::SM))
                 .items_center()
                 .justify_center()
-                .hover(move |s| s.bg(rgb(pal::blend(ground, pal::FG.get(), 0.12))))
+                .hover(move |s| s.bg(rgb(pal::blend(ground, pal::FG.get(), alpha::HOVER_STRONG))))
                 .label("Close tab")
                 .test_id(&cid)
                 .on_press(move || f())
-                .child(icon(ic::CLOSE, 9.0).text_color(rgb(pal::MUTED.get())))
+                .child(icon(ic::CLOSE, CLOSE_GLYPH).text_color(rgb(pal::MUTED.get())))
         })));
     }
     t
@@ -257,11 +294,11 @@ fn tab_of(label: impl IntoElement + 'static, id: String, open: bool, lit: impl F
 /// more (no key closes a Focus Tab: ⌘W is the Log Space's tab).
 fn focus_tab(w: Ws, i: usize, number: u32, count: usize, open: bool, lit: impl Fn() -> bool + Copy + 'static) -> View {
     let funnel = when(move || crate::focus_pane::narrows(w, i), move || {
-        view().label("Find Filter is on").test_id(&format!("focus-tab-{number}-funnel")).child(icon(ic::FILTER, 10.0).text_color(rgb(pal::ACCENT.get())))
+        view().label("Find Filter is on").test_id(&format!("focus-tab-{number}-funnel")).child(icon(ic::FILTER, size::ICON_XS).text_color(rgb(pal::ACCENT.get())))
     });
-    let close: Option<(String, Box<dyn Fn()>)> = (count > 1).then(|| (format!("focus-tab-{number}-close"), Box::new(move || crate::focus_pane::close_tab(w, i)) as Box<dyn Fn()>));
-    let name = tab_text(ui(crate::focus_pane::tab_name(number, count)), open, lit);
-    tab_of(view().flex_row().items_center().gap(px(4.0)).min_w(px(0.0)).child(name).child(funnel), format!("focus-tab-{number}"), open, lit, close)
+    let close: Close = Some((count > 1).then(|| (format!("focus-tab-{number}-close"), Box::new(move || crate::focus_pane::close_tab(w, i)) as Box<dyn Fn()>)));
+    let name = tab_text(ui(crate::focus_pane::tab_name(number)), open, lit);
+    tab_of(view().flex_row().items_center().gap(px(sp::XS)).min_w(px(0.0)).child(name).child(funnel), format!("focus-tab-{number}"), open, lit, close)
 }
 
 /// The tab row: a box for each of the four groups there with a tab in the
@@ -282,7 +319,7 @@ fn tab_row(w: Ws) -> View {
         let list = w.bottom.list.get();
         let live = present(w, FpTab::Terminal);
         untracked(|| {
-            let mut v = view().flex_1().min_w(px(0.0)).h_full().flex_row().items_end().gap(px(8.0));
+            let mut v = view().flex_1().min_w(px(0.0)).h_full().flex_row().items_end().gap(px(sp::MD));
             for k in KINDS {
                 if k == FpTab::Terminal && !live {
                     continue;
@@ -310,7 +347,7 @@ fn tab_row(w: Ws) -> View {
                         for &n in lists.iter().filter(|_| tab_place) {
                             let is_open = in_group && n == list;
                             let id = if n == 1 { "fp-bookmarks".to_string() } else { format!("fp-bookmarks-{n}") };
-                            let close: Option<(String, Box<dyn Fn()>)> = many.then(|| (format!("bm-list-{n}-close"), Box::new(move || close_list(w, n)) as Box<dyn Fn()>));
+                            let close: Close = Some(many.then(|| (format!("bm-list-{n}-close"), Box::new(move || close_list(w, n)) as Box<dyn Fn()>)));
                             group.push(
                                 tab_of(list_label(w, n, is_open, lit), id, is_open, lit, close)
                                     .label("Bookmarks — lines kept by hand, with a note")
@@ -342,18 +379,18 @@ fn tab_row(w: Ws) -> View {
                         row_btn()
                             .flex_shrink_0()
                             .self_center()
-                            .mt(px(-4.0))
-                            .h(px(22.0))
-                            .px(px(8.0))
-                            .gap(px(6.0))
-                            .rounded(px(4.0))
+                            .mt(px(-sp::XS))
+                            .h(px(size::BTN_SM))
+                            .px(px(sp::MD))
+                            .gap(px(sp::SM))
+                            .rounded(px(radius::MD))
                             .border(px(1.0))
                             .border_color(rgb(pal::LINE.get()))
                             .label("In a window of its own — click to bring it back as a tab")
                             .test_id(&format!("bv-chip-{}", id_of(k)))
                             .on_press(move || move_to(w, k, Place::Tab))
-                            .child(icon(DOCK_ICON, 12.0).text_color(rgb(pal::MUTED.get())))
-                            .child(ui(format!("{} · own window", name_of(k))).text_size(px(12.0)).text_color(rgb(pal::MUTED.get()))),
+                            .child(icon(DOCK_ICON, size::ICON_SM).text_color(rgb(pal::MUTED.get())))
+                            .child(ui(format!("{} · own window", name_of(k))).text_size(px(font::MONO)).text_color(rgb(pal::MUTED.get()))),
                     );
                 }
             }
@@ -376,8 +413,8 @@ fn group_tabs(w: Ws, k: FpTab, side: bool) -> View {
         Some(Rc::new(move || actions(w, k)))
     } else {
         match k {
-            FpTab::Focus => Some(Rc::new(move || view().flex_row().items_center().px(px(4.0)).child(btn(w, ic::PLUS, "New Focus Tab  ⌘⇧F", "new-focus-tab".into(), |w, _| crate::focus_pane::new_tab(w))))),
-            FpTab::Bookmarks => Some(Rc::new(move || view().flex_row().items_center().px(px(4.0)).child(btn(w, ic::PLUS, "New Bookmarks", "new-bookmarks".into(), |w, _| new_list(w))))),
+            FpTab::Focus => Some(Rc::new(move || view().flex_row().items_center().px(px(sp::XS)).child(btn(w, ic::PLUS, "New Focus Tab  ⌘⇧F", "new-focus-tab".into(), |w, _| crate::focus_pane::new_tab(w))))),
+            FpTab::Bookmarks => Some(Rc::new(move || view().flex_row().items_center().px(px(sp::XS)).child(btn(w, ic::PLUS, "New Bookmarks", "new-bookmarks".into(), |w, _| new_list(w))))),
             _ => None,
         }
     };
@@ -410,7 +447,7 @@ fn group_tabs(w: Ws, k: FpTab, side: bool) -> View {
                 for &n in &lists {
                     let open = n == list;
                     let id = if n == 1 { "fp-bookmarks".to_string() } else { format!("fp-bookmarks-{n}") };
-                    let close: Option<(String, Box<dyn Fn()>)> = many.then(|| (format!("bm-list-{n}-close"), Box::new(move || close_list(w, n)) as Box<dyn Fn()>));
+                    let close: Close = Some(many.then(|| (format!("bm-list-{n}-close"), Box::new(move || close_list(w, n)) as Box<dyn Fn()>)));
                     tabs.push(tab_of(list_label(w, n, open, lit), id, open, lit, close).on_press(move |e: &PressEvent| {
                         focus_part(w, k);
                         press_list(w, n, e, || w.bottom.list.set(n))
@@ -427,17 +464,17 @@ fn group_tabs(w: Ws, k: FpTab, side: bool) -> View {
 /// ⋮⋮, then its box (its tabs and buttons, the place icon last; Back to
 /// tab is in its menu).
 fn split_bar(w: Ws, k: FpTab) -> View {
-    strip().pl(px(4.0)).child(grip(w, k).self_center().mb(px(-4.0))).child(group_tabs(w, k, true))
+    strip().pl(px(sp::XS)).child(grip(w, k).self_center().mb(px(-sp::XS))).child(group_tabs(w, k, true))
 }
 
 /// The head of a part's own window: its box, then the place icon and ×
 /// (Inspector, Terminal) or Back to a tab.
 fn head(w: Ws, k: FpTab) -> View {
-    let mut h = strip().gap(px(6.0)).child(group_tabs(w, k, false));
+    let mut h = strip().gap(px(sp::SM)).child(group_tabs(w, k, false));
     if k == FpTab::Terminal {
-        h = h.child(terminal_note(w, false).self_center().mb(px(-6.0)));
+        h = h.child(terminal_note(w, false).self_center().mb(px(-sp::SM)));
     }
-    let buttons = view().flex_row().items_center().gap(px(2.0)).self_center().mb(px(-6.0));
+    let buttons = view().flex_row().items_center().gap(px(sp::XXS)).self_center().mb(px(-sp::SM));
     let buttons = if matches!(k, FpTab::Inspector | FpTab::Terminal) {
         // The places menu, and × that hides the part.
         let id = id_of(k);
@@ -458,22 +495,27 @@ fn terminal_note(w: Ws, short: bool) -> View {
         .flex_row()
         .min_w(px(0.0))
         .overflow_hidden()
-        .ml(px(6.0))
+        .ml(px(sp::SM))
         .label("Lines a command causes show in this Log Space, in the view above")
         .test_id("term-note")
-        .child(ui(if short { "Lines show in " } else { "Lines it causes in " }).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())))
-        .child(ui(move || SharedString::from(w.space_name())).truncate().text_size(px(11.5)).font_weight(FontWeight(600)).text_color(rgb(pal::FG2.get())))
-        .child(when(move || !short, || ui(" show in the view above").truncate().text_size(px(11.5)).text_color(rgb(pal::FAINT.get()))))
+        .child(ui(if short { "Lines show in " } else { "Lines it causes in " }).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())))
+        .child(ui(move || SharedString::from(w.space_name())).truncate().text_size(px(font::SM)).font_weight(font::weight::semibold()).text_color(rgb(pal::FG2.get())))
+        .child(when(move || !short, || ui(" show in the view above").truncate().text_size(px(font::SM)).text_color(rgb(pal::FAINT.get()))))
 }
 
+/// The first size of a part's own window: one of a kind, room for a
+/// Focus Tab's rows or the Terminal's prompt and some lines.
+const OWN_WINDOW_W: f32 = 560.0;
+const OWN_WINDOW_H: f32 = 320.0;
+
 /// The gap around the Bottom View's islands and between them (while a part is on a side).
-const GAP: f32 = 6.0;
+const GAP: f32 = sp::SM;
 
 /// A column of the Bottom View on the ground of what it shows; an island
 /// (edged, rounded) while `split`, a part being on a side.
 fn island(split: bool) -> View {
     let v = view().flex_col().bg(rgb(pal::BG.get())).overflow_hidden();
-    if split { v.border_1().border_color(rgb(pal::LINE.get())).rounded(px(8.0)) } else { v }
+    if split { v.border_1().border_color(rgb(pal::LINE.get())).rounded(px(radius::XL)) } else { v }
 }
 
 /// The Bottom View: its top edge resizes it; the part on its left or right
@@ -581,7 +623,7 @@ pub fn windows(w: Ws) -> impl IntoElement {
                 .id(format!("bottom-{}", key_of(k)))
                 // A Focus Tab's window says what it lists: Search (and its Find with the Find Filter on).
                 .title(move || if k == FpTab::Focus { crate::focus_pane::open_window_title(w) } else { name_of(k).to_string() })
-                .default_size(size(px(560.0), px(320.0)))
+                .default_size(size(px(OWN_WINDOW_W), px(OWN_WINDOW_H)))
                 .restore_bounds(true)
                 .open(move || place(w, k) == Place::Window)
                 .on_open_change(move |_| move_to(w, k, Place::Tab))
@@ -595,7 +637,7 @@ pub fn windows(w: Ws) -> impl IntoElement {
                                 return v.child(head(w, k)).child(body(w, k));
                             }
                             v.child(when(move || present(w, k), move || view().flex_1().min_h(px(0.0)).child(head(w, k)).child(body(w, k))))
-                                .child(when(move || !present(w, k), move || ui(crate::terminal::NO_DEVICE).p(px(16.0)).text_color(rgb(pal::FAINT.get())).test_id("window-term-none")))
+                                .child(when(move || !present(w, k), move || ui(crate::terminal::NO_DEVICE).p(px(sp::XXL)).text_color(rgb(pal::FAINT.get())).test_id("window-term-none")))
                         })
                     }))
                 }),

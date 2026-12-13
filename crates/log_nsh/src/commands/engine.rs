@@ -141,6 +141,8 @@ async fn shell(sink: Rc<dyn Sink>, d: Device, cmd: String) -> bool {
         End(Result<Option<u32>, String>),
     }
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Ev>();
+    let device = d.name.clone();
+    let t = std::time::Instant::now();
     std::thread::spawn(move || {
         let r = device::remote();
         let tx2 = tx.clone();
@@ -178,6 +180,12 @@ async fn shell(sink: Rc<dyn Sink>, d: Device, cmd: String) -> bool {
             Ev::End(end) => {
                 flush(&mut part[0], &mut carry[0], Kind::Out, true);
                 flush(&mut part[1], &mut carry[1], Kind::Err, true);
+                // The command's text is not logged: it may hold a secret.
+                match &end {
+                    Ok(Some(code)) => log::info!("shell step on {device}: exit {code} in {:.2?}", t.elapsed()),
+                    Ok(None) => log::warn!("shell step on {device}: ended without an exit status after {:.2?}", t.elapsed()),
+                    Err(e) => log::warn!("shell step on {device}: could not run: {e}"),
+                }
                 return match end {
                     Ok(Some(0)) => true,
                     Ok(Some(code)) => {

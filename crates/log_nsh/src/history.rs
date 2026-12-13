@@ -24,6 +24,10 @@ use nsh_core::overlay::{Align, Placement};
 use nsh_core::prelude::*;
 use std::path::PathBuf;
 
+/// A Search History entry: 2 pt taller than a list row (`size::ROW_H`), so the
+/// 20 pt × and the 12.5 pt mono text sit with 4 pt to spare above and below.
+const ITEM_H: f32 = 28.0;
+
 /// The most entries a history keeps.
 pub const MAX: usize = 20;
 
@@ -335,18 +339,18 @@ pub fn list(w: Ws, which: Which, anchor: ElementRef, width: f32) -> View {
             let mut col = view();
             if items.is_empty() {
                 return col.child(
-                    view().h(px(30.0)).px(px(10.0)).justify_center().child(ui("No history yet").text_size(px(12.0)).text_color(rgb(pal::FAINT.get())).test_id(&format!("{id}-empty"))),
+                    view().h(px(size::FIELD_H)).px(px(sp::LG)).justify_center().child(ui("No history yet").text_size(px(font::MONO)).text_color(rgb(pal::FAINT.get())).test_id(&format!("{id}-empty"))),
                 );
             }
             for (i, e) in items.into_iter().enumerate() {
                 let picked = move || at.get() == i;
                 let mut row = view()
-                    .h(px(28.0))
+                    .h(px(ITEM_H))
                     .flex_row()
                     .items_center()
-                    .gap(px(6.0))
-                    .pl(px(10.0))
-                    .pr(px(4.0))
+                    .gap(px(sp::SM))
+                    .pl(px(sp::LG))
+                    .pr(px(sp::XS))
                     .cursor_pointer()
                     .bg(move || rgb(if picked() { pal::SELECTED.get() } else { pal::BG.get() }))
                     .hover(|s| s.bg(rgb(pal::ROW_HOVER.get())))
@@ -360,18 +364,18 @@ pub fn list(w: Ws, which: Which, anchor: ElementRef, width: f32) -> View {
                         }
                     })
                     .on_press(move || use_entry(w, which, i))
-                    .child(mono(SharedString::from(e.text.clone())).flex_1().min_w(px(0.0)).truncate().text_size(px(12.5)).text_color(rgb(pal::FG.get())));
+                    .child(mono(SharedString::from(e.text.clone())).flex_1().min_w(px(0.0)).truncate().text_size(px(font::MD)).text_color(rgb(pal::FG.get())));
                 if e.regex {
-                    row = row.child(mono(".*").font_weight(FontWeight(600)).text_size(px(11.0)).text_color(rgb(pal::ACCENT.get())).test_id(&format!("{id}-regex-{}", i + 1)));
+                    row = row.child(mono(".*").font_weight(weight::semibold()).text_size(px(font::CAP)).text_color(rgb(pal::ACCENT.get())).test_id(&format!("{id}-regex-{}", i + 1)));
                 }
                 row = row.child(dynamic(move || {
                     if hover.get() != Some(i) {
-                        return view().w(px(20.0)).h(px(20.0));
+                        return view().w(px(size::BTN_XS)).h(px(size::BTN_XS));
                     }
                     view()
-                        .w(px(20.0))
-                        .h(px(20.0))
-                        .rounded(px(4.0))
+                        .w(px(size::BTN_XS))
+                        .h(px(size::BTN_XS))
+                        .rounded(px(radius::MD))
                         .items_center()
                         .justify_center()
                         .hover_bg()
@@ -390,10 +394,10 @@ pub fn list(w: Ws, which: Which, anchor: ElementRef, width: f32) -> View {
                 }));
                 col = col.child(row);
             }
-            col.child(view().h(px(1.0)).my(px(4.0)).bg(rgb(pal::LINE_SOFT.get()))).child(
+            col.child(view().h(px(1.0)).my(px(sp::XS)).bg(rgb(pal::LINE_SOFT.get()))).child(
                 view()
-                    .h(px(26.0))
-                    .px(px(10.0))
+                    .h(px(size::ROW_H))
+                    .px(px(sp::LG))
                     .justify_center()
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(pal::ROW_HOVER.get())))
@@ -403,7 +407,7 @@ pub fn list(w: Ws, which: Which, anchor: ElementRef, width: f32) -> View {
                         h.update(History::clear);
                         at.set(0);
                     })
-                    .child(ui("Clear history").text_size(px(12.0)).text_color(rgb(pal::MUTED.get()))),
+                    .child(ui("Clear history").text_size(px(font::MONO)).text_color(rgb(pal::MUTED.get()))),
             )
         });
         overlay()
@@ -413,7 +417,7 @@ pub fn list(w: Ws, which: Which, anchor: ElementRef, width: f32) -> View {
             .offset(Points(4.0))
             .on_press_outside(move |_: &Point<Points>| close(w))
             .on_cancel(move || close(w))
-            .child(view().w(px(width)).py(px(4.0)).rounded(px(7.0)).border_1().border_color(rgb(pal::LINE.get())).bg(rgb(pal::BG.get())).test_id(id).child(rows))
+            .child(view().w(px(width)).py(px(sp::XS)).rounded(px(radius::LG)).border_1().border_color(rgb(pal::LINE.get())).bg(rgb(pal::BG.get())).test_id(id).child(rows))
     }))
 }
 

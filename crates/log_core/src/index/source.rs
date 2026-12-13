@@ -8,7 +8,7 @@ use std::fs::File;
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, RwLock};
 
 /// The bytes of one file, read at any position.
 pub trait ByteSource: Send + Sync {
@@ -81,6 +81,11 @@ fn read_full_at(file: &File, mut offset: u64, buf: &mut [u8]) -> io::Result<usiz
 /// A file that does not stay open (one that is not live) opens on the first
 /// read and closes on `release`, after a pass over it. Every open handle
 /// holds a lease of the `HandleBudget` its source was given.
+///
+/// Reads through the open handle share a read lock, so the workers of a
+/// Scan and the rows read for the screen read the file at once (positioned
+/// reads need no exclusive handle); only opening, releasing and parking the
+/// handle lock it to write.
 pub struct DiskSource {
     path: PathBuf,
     budget: Arc<HandleBudget>,
@@ -88,21 +93,30 @@ pub struct DiskSource {
     /// Parked (`park`) while it stayed open: it stays open again once
     /// shown again.
     parked: AtomicBool,
-    open: Mutex<Option<(File, HandleLease)>>,
+    open: parking_lot::RwLock<Option<(File, HandleLease)>>,
 }
 
 impl DiskSource {
     /// A file opened when read and closed after each pass.
     pub fn on_demand(path: impl Into<PathBuf>, budget: Arc<HandleBudget>) -> Self {
-        Self { path: path.into(), budget, stay_open: false.into(), parked: false.into(), open: Mutex::new(None) }
+        Self { path: path.into(), budget, stay_open: false.into(), parked: false.into(), open: Default::default() }
     }
 
+    /// Run `f` on the open file, opening it first when it is closed. The
+    /// open handle is shared: `f` runs under a read lock.
     fn with_file<T>(&self, f: impl FnOnce(&File) -> io::Result<T>) -> io::Result<T> {
-        let mut open = self.open.lock().unwrap();
+        {
+            let open = self.open.read();
+            if let Some((file, _)) = open.as_ref() {
+                return f(file);
+            }
+        }
+        let mut open = self.open.write();
         if open.is_none() {
             let lease = self.budget.acquire()?;
             *open = Some((File::open(&self.path)?, lease));
         }
+        let open = parking_lot::RwLockWriteGuard::downgrade(open);
         f(&open.as_ref().expect("opened above").0)
     }
 }
@@ -122,7 +136,7 @@ impl ByteSource for DiskSource {
 
     fn release(&self) {
         if !self.stay_open.load(Ordering::Acquire) {
-            *self.open.lock().unwrap() = None;
+            *self.open.write() = None;
         }
     }
 
@@ -130,7 +144,7 @@ impl ByteSource for DiskSource {
         if self.stay_open.swap(false, Ordering::AcqRel) {
             self.parked.store(true, Ordering::Release);
         }
-        *self.open.lock().unwrap() = None;
+        *self.open.write() = None;
         true
     }
 
@@ -273,5 +287,65 @@ impl ByteSource for BytesSource {
 
     fn park(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    fn temp_file(bytes: &[u8]) -> tempfile::NamedTempFile {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        std::io::Write::write_all(&mut file, bytes).unwrap();
+        file
+    }
+
+    /// Two reads of one open file run at once: each waits inside its read
+    /// for the other to be inside too, which a lock held across reads never
+    /// lets happen.
+    #[test]
+    fn reads_of_an_open_file_do_not_wait_on_each_other() {
+        let file = temp_file(b"0123456789\n");
+        let source = Arc::new(DiskSource::on_demand(file.path(), HandleBudget::shared()));
+        assert_eq!(source.read_range(0, 4).unwrap(), b"0123");
+        let (a_in, a_seen) = mpsc::channel();
+        let (b_in, b_seen) = mpsc::channel();
+        let reader = |source: Arc<DiskSource>, tell: mpsc::Sender<()>, wait: mpsc::Receiver<()>| {
+            std::thread::spawn(move || {
+                source
+                    .with_file(|file| {
+                        tell.send(()).unwrap();
+                        let both = wait.recv_timeout(Duration::from_secs(5)).is_ok();
+                        let mut buf = [0; 4];
+                        read_full_at(file, 2, &mut buf)?;
+                        assert_eq!(&buf, b"2345");
+                        Ok(both)
+                    })
+                    .unwrap()
+            })
+        };
+        let a = reader(source.clone(), a_in, b_seen);
+        let b = reader(source.clone(), b_in, a_seen);
+        assert!(a.join().unwrap(), "the first read waited for the second to end");
+        assert!(b.join().unwrap(), "the second read waited for the first to end");
+    }
+
+    /// Released, parked and opened again, a file reads the same.
+    #[test]
+    fn a_released_or_parked_file_opens_again_when_read() {
+        let file = temp_file(b"abc\ndef\n");
+        let budget = HandleBudget::new(4);
+        let source = DiskSource::on_demand(file.path(), budget.clone());
+        assert_eq!(source.read_range(4, 3).unwrap(), b"def");
+        assert_eq!(budget.open(), 1);
+        source.release();
+        assert_eq!(budget.open(), 0);
+        assert_eq!(source.len().unwrap(), 8);
+        assert!(source.park());
+        assert_eq!(budget.open(), 0);
+        assert_eq!(source.read_range(0, 3).unwrap(), b"abc");
+        assert_eq!(budget.open(), 1);
     }
 }

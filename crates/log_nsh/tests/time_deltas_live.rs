@@ -95,12 +95,12 @@ fn since_last_break_on_a_live_log_space() {
     app.press("id:pk-follow").unwrap();
     until(&mut app, "following", |a| has(a, "3 lines") && has(a, "Live · prod-2"));
 
-    // No Break yet: since the previous line only; never "Since first line".
+    // No Break yet: since the previous line; the Break's row says "—"; never "Since first line".
     app.press_key("mod+i").unwrap();
     settle(&mut app, 150);
     app.press("id:msg-3").unwrap();
     until(&mut app, "the band", |a| says(a, "time-prev", "+1 s"));
-    assert!(!shows(&app, "time-first") && !shows(&app, "time-break"), "no fourth row: {:?}", texts(&app));
+    assert!(!shows(&app, "time-first") && says(&app, "time-break", "—"), "the fourth row kept: {:?}", texts(&app));
 
     // A lost connection, back: a Break above the next line (10:00:40).
     fake.lose(APP);

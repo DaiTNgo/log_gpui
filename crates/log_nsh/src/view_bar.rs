@@ -198,7 +198,10 @@ pub fn search_field(w: Ws) -> View {
     // The text again, under the input: each Phrase on its color, the wrong part underlined.
     let backdrop = dynamic(move || {
         let q = query.get();
-        let segs = crate::search::field_segments(&q, regex.get(), search.error.get().as_ref());
+        // The Search `search::install` compiled from this text (it sets
+        // `found` in the same effect run): reused, never compiled again here.
+        let compiled = search.found.with(|m| m.compiled.clone());
+        let segs = crate::search::field_segments(&q, regex.get(), search.error.get().as_ref(), compiled.as_deref());
         let mut t = mono("").text_size(px(font::LG)).text_color(rgba(0));
         for (r, bg, ud) in segs {
             let mut s = text(SharedString::from(q[r].to_string()));
@@ -243,7 +246,7 @@ pub fn search_field(w: Ws) -> View {
         .label("Regex")
         .test_id("regex")
         .on_press(move || regex.set(!regex.get()))
-        .child(mono(".*").font_weight(FontWeight(600)).text_color(move || {
+        .child(mono(".*").font_weight(weight::semibold()).text_color(move || {
             rgb(if regex.get() {
                 pal::ACCENT.get()
             } else {
@@ -339,9 +342,9 @@ pub fn search_field(w: Ws) -> View {
         .child(history::list(w, Which::Search, me, HISTORY_W))
 }
 
-/// No `gap` between the parts: the live buttons' holder is there, empty, on
-/// a tab that is not live, and a gap before it would widen the right edge.
-/// Each part that shows brings its own `sp::LG` on its left instead.
+/// No `gap` between the parts: each brings its own `sp::LG` on its left. The
+/// live buttons' holder keeps its room on a tab that is not live (empty), so
+/// Search and Go to time do not move on a tab switch (ticket 15).
 pub fn view_bar(w: Ws) -> View {
     view()
         .h(px(size::BAR_H))

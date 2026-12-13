@@ -1,7 +1,7 @@
 //! The Terminal of a log tab (headless, `nsh-testing`) over a `FakeRemote`:
 //! a static file has none; on a Live Log Space of a Device ⌃` opens it as a
 //! tab of the Bottom View, its prompt saying the Device ("prod-2 ›", another
-//! Log Space's, "(offline)"), `/` lists the commands kept by the letters
+//! Log Space's; "prod-2 is offline" in the hint), `/` lists the commands kept by the letters
 //! typed, /help, /clear, a project command from `.logviewer/commands.toml`,
 //! `!echo` on the Device, the count of new lines and a press on it, the menus
 //! of a pinned command and of the console, the split half that goes with a
@@ -383,13 +383,18 @@ fn terminal_commands_shell_and_shortcuts() {
     until(&mut app, "stg-1's prompt", |a| has(a, "stg-1 ›"));
     app.press("id:tab-2").unwrap();
     until(&mut app, "prod-2's prompt", |a| has(a, "prod-2 ›"));
-    // Lost: the name is faint, "(offline)".
+    // Lost: the name is faint and the hint says so; the prompt's text stays,
+    // so the field (and what is typed in it) does not move.
+    let field_x = |a: &Headless| a.screen().layout("id:term-input").unwrap().expect("the field").bounds.origin.x.0;
+    let before = field_x(&app);
     fake.lose(API);
-    until(&mut app, "offline", |a| has(a, "prod-2 (offline) ›"));
+    until(&mut app, "offline", |a| has(a, "prod-2 is offline"));
+    assert!(has(&app, "prod-2 ›"), "{:?}", texts(&app));
+    assert_eq!(field_x(&app), before, "the field holds still while offline");
     fake.restore(API);
     app.press("id:live-retry").unwrap();
     fake.grow(API, &log_line(50, "back"));
-    until(&mut app, "online", |a| has(a, "prod-2 ›"));
+    until(&mut app, "online", |a| !has(a, "prod-2 is offline") && has(a, "prod-2 ›"));
 
     // The Terminal on the Right: gone on a Log Space without a Device, back on prod-2's.
     app.press("id:term-place").unwrap();

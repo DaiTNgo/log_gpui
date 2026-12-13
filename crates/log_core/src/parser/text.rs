@@ -1,10 +1,10 @@
 use crate::model::{LogEntry, LogLevel};
-use crate::parser::event::{json_to_log_value, LogEvent, LogValue, SpanList};
-use chrono::{DateTime, NaiveDateTime};
+use crate::parser::event::{LogEvent, SpanList};
+use crate::parser::time;
+pub use crate::parser::time::read_timestamp;
 use rayon::prelude::*;
 use regex::Regex;
-use serde_json::Value;
-use std::collections::HashMap;
+use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::{Arc, LazyLock};
 
@@ -191,7 +191,7 @@ impl LineParser {
         } else if let Some(p) = self.parent {
             event = event.into_continuation(p);
         }
-        let mut entry = LogEntry::from_event(&event);
+        let mut entry = LogEntry::from_event(event);
         entry.extra = self.config.extra_spans(&entry);
         entry
     }
@@ -206,102 +206,133 @@ fn group_range(caps: &regex::Captures, i: usize, lead: usize) -> Option<Range<us
 /// A line read with a Log Format, or `None` when the format does not match
 /// it. Its `timestamp` field is read like the time Auto-detect finds, so the
 /// line sorts, filters by time and starts Continuation Lines the same way.
-fn parse_with_format(index: usize, raw_line: &str, format: &CompiledFormat) -> Option<LogEvent> {
-    let mut spans = format.read(raw_line)?;
-    spans.retain(|_, r| r.start < r.end);
-    let text = |name: &str| spans.get(name).map(|r| &raw_line[r.clone()]);
-    let time_str = text("timestamp").unwrap_or_default().to_string();
-    let parsed = text("timestamp").and_then(read_timestamp);
-    let message = text("message").unwrap_or(raw_line).to_string();
-    let mut event = LogEvent::new(index, parsed.unwrap_or_else(|| infer_incrementing_timestamp(index)), time_str, message, raw_line.to_string())
-        .with_metadata(text("level"), text("module"));
-    for (name, range) in &spans {
-        if !matches!(name.as_str(), "timestamp" | "level" | "module" | "message") {
-            event.set_field(name, LogValue::Str(raw_line[range.clone()].to_string()));
+/// The fields are placed by the format's capture groups, found once when it
+/// was compiled; no map is built per line.
+fn parse_with_format<'a>(index: usize, raw_line: &'a str, format: &CompiledFormat) -> Option<LogEvent<'a>> {
+    let mut spans = SpanList::default();
+    format.read_each(raw_line, |name, r| {
+        if r.start < r.end {
+            spans.push(name, r);
         }
+    })?;
+    let text = |name: &str| spans.get(name).map(|r| &raw_line[r.clone()]);
+    let time_str = text("timestamp").unwrap_or_default();
+    let parsed = text("timestamp").and_then(read_timestamp);
+    let message = text("message").unwrap_or(raw_line);
+    let request_id = text("requestId").map(Cow::Borrowed);
+    let mut event = LogEvent::new(index, parsed.unwrap_or_else(|| infer_incrementing_timestamp(index)), time_str, message, raw_line);
+    event.request_id = request_id;
+    if spans.get("message").is_none() {
+        spans.push(crate::model::intern("message"), 0..raw_line.len());
     }
-    if !spans.contains_key("message") {
-        spans.insert("message".to_string(), 0..raw_line.len());
-    }
-    event.spans = SpanList::from_map(&spans);
+    event.spans = spans;
     Some(if parsed.is_some() { event } else { event.without_time() })
 }
 
 /// Read one line: with its Log Format when the format matches it, else by
 /// Auto-detect.
-pub(crate) fn parse_line_with(index: usize, raw_line: &str, format: Option<&CompiledFormat>) -> LogEvent {
+pub(crate) fn parse_line_with<'a>(index: usize, raw_line: &'a str, format: Option<&CompiledFormat>) -> LogEvent<'a> {
     parse_line(index, raw_line, format)
+}
+
+/// Whether `b`, from its start, may be what `prefix` asks: each byte of
+/// `prefix` is `d` for an ASCII digit or else itself. A character that is
+/// not ASCII may be a Unicode digit or space to a regex (and shifts the
+/// bytes after it): from it on, nothing is ruled out.
+fn may_start_with(b: &[u8], prefix: &[u8]) -> bool {
+    for (i, &p) in prefix.iter().enumerate() {
+        match b.get(i) {
+            Some(c) if !c.is_ascii() => return true,
+            Some(&c) if (p == b'd' && c.is_ascii_digit()) || c == p => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Cheap byte checks that tell a line cannot match a layout's regex, so the
+/// regex is not run: they only rule out, never in.
+fn may_be_python(b: &[u8]) -> bool {
+    // `\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:[.,]\d+)? - `
+    may_start_with(b, b"dddd-dd-dd dd:dd:dd") && memchr::memmem::find(b, b" - ").is_some()
+}
+
+fn may_be_access(b: &[u8]) -> bool {
+    // `^\S+ \S+ \S+ \[…\] "`
+    memchr::memmem::find(b, b"] \"").is_some() && memchr::memchr(b'[', b).is_some()
+}
+
+fn may_be_logcat(b: &[u8]) -> bool {
+    // `^\d{2}-\d{2}\s+`
+    may_start_with(b, b"dd-dd")
+}
+
+fn may_be_syslog(b: &[u8]) -> bool {
+    // `^[A-Z][a-z]{2}\s+`: the classes are ASCII only.
+    b.len() > 3 && b[0].is_ascii_uppercase() && b[1].is_ascii_lowercase() && b[2].is_ascii_lowercase()
 }
 
 /// Detect the format of a single line and produce a structured `LogEvent`.
 /// What a cell shows is always a span of `raw_line`; nothing is made up.
-fn parse_line(index: usize, raw_line: &str, format: Option<&CompiledFormat>) -> LogEvent {
+fn parse_line<'a>(index: usize, raw_line: &'a str, format: Option<&CompiledFormat>) -> LogEvent<'a> {
     if let Some(event) = format.and_then(|f| parse_with_format(index, raw_line, f)) {
         return event;
     }
     let line_trimmed = raw_line.trim();
     let lead = raw_line.len() - raw_line.trim_start().len();
     let whole = 0..raw_line.len();
+    let b = line_trimmed.as_bytes();
 
     if line_trimmed.is_empty() {
-        return LogEvent::new(index, infer_incrementing_timestamp(index), String::new(), String::new(), raw_line.to_string())
+        return LogEvent::new(index, infer_incrementing_timestamp(index), "", "", raw_line)
             .without_time()
             .with_span("message", Some(whole));
     }
 
     // Try parsing JSON log line first
     if line_trimmed.starts_with('{') && line_trimmed.ends_with('}') {
-        if let Ok(json_val) = serde_json::from_str::<Value>(line_trimmed) {
-            if let Some(event) = parse_json_log_event(index, &json_val, raw_line) {
-                return event;
-            }
+        if let Some(event) = parse_json_log_event(index, line_trimmed, raw_line) {
+            return event;
         }
     }
 
     // Try Python logging's default format. Its level sits after the logger,
     // so it is a level only when the word is one.
-    if let Some(caps) = RE_PYTHON
-        .captures(line_trimmed)
+    if let Some(caps) = may_be_python(b)
+        .then(|| RE_PYTHON.captures(line_trimmed))
+        .flatten()
         .filter(|caps| LogLevel::from_token(&caps[3]) != LogLevel::Unknown)
     {
         if let Some(timestamp) = read_timestamp(&caps[1]) {
-            let level_range = group_range(&caps, 3, lead);
-            let tag_range = group_range(&caps, 2, lead);
-            let level_text = level_range.as_ref().map(|r| &raw_line[r.clone()]);
-            let tag = tag_range.as_ref().map(|r| &raw_line[r.clone()]);
-            return LogEvent::new(index, timestamp, caps[1].to_string(), caps[4].to_string(), raw_line.to_string())
-                .with_metadata(level_text, tag)
+            let time = caps.get(1).map_or("", |m| m.as_str());
+            let message = caps.get(4).map_or("", |m| m.as_str());
+            return LogEvent::new(index, timestamp, time, message, raw_line)
                 .with_span("timestamp", group_range(&caps, 1, lead))
-                .with_span("level", level_range)
-                .with_span("module", tag_range)
+                .with_span("level", group_range(&caps, 3, lead))
+                .with_span("module", group_range(&caps, 2, lead))
                 .with_span("message", group_range(&caps, 4, lead));
         }
     }
 
     // Try an access log line: its time is in brackets after the client; the
     // whole line stays the message, as written.
-    if let Some(caps) = RE_ACCESS.captures(line_trimmed) {
+    if let Some(caps) = may_be_access(b).then(|| RE_ACCESS.captures(line_trimmed)).flatten() {
         if let Some(timestamp) = read_timestamp(&caps[1]) {
-            return LogEvent::new(index, timestamp, caps[1].to_string(), raw_line.to_string(), raw_line.to_string())
+            let time = caps.get(1).map_or("", |m| m.as_str());
+            return LogEvent::new(index, timestamp, time, raw_line, raw_line)
                 .with_span("timestamp", group_range(&caps, 1, lead))
                 .with_span("message", Some(whole));
         }
     }
 
     // Try Logcat format
-    if let Some(caps) = RE_LOGCAT.captures(line_trimmed) {
-        let time_str = caps.get(1).map_or("", |m| m.as_str()).to_string();
-        let level_text = caps.get(2).map_or("", |m| m.as_str());
-        let tag = caps.get(3).map_or("", |m| m.as_str());
-        let payload = caps.get(4).map_or("", |m| m.as_str()).to_string();
-
+    if let Some(caps) = may_be_logcat(b).then(|| RE_LOGCAT.captures(line_trimmed)).flatten() {
+        let time_str = caps.get(1).map_or("", |m| m.as_str());
+        let payload = caps.get(4).map_or("", |m| m.as_str());
         // The format has no year: read it in a fixed one so files compare.
-        let parsed = NaiveDateTime::parse_from_str(&format!("{PLACEHOLDER_YEAR}-{time_str}"), "%Y-%m-%d %H:%M:%S%.f")
-            .ok()
-            .map(|ndt| ndt.and_utc().timestamp() as f64 + (ndt.and_utc().timestamp_subsec_micros() as f64 / 1_000_000.0));
+        let parsed = time::read_logcat(time_str);
         let timestamp = parsed.unwrap_or_else(|| infer_incrementing_timestamp(index));
-        let event = LogEvent::new(index, timestamp, time_str, payload, raw_line.to_string())
-            .with_metadata(Some(level_text), Some(tag))
+        let event = LogEvent::new(index, timestamp, time_str, payload, raw_line)
             .with_span("timestamp", group_range(&caps, 1, lead))
             .with_span("level", group_range(&caps, 2, lead))
             .with_span("module", group_range(&caps, 3, lead))
@@ -310,17 +341,12 @@ fn parse_line(index: usize, raw_line: &str, format: Option<&CompiledFormat>) -> 
     }
 
     // Try Syslog format
-    if let Some(caps) = RE_SYSLOG.captures(line_trimmed) {
-        let time_str = caps.get(1).map_or("", |m| m.as_str()).to_string();
-        let tag = caps.get(3).map_or("", |m| m.as_str());
-        let payload = caps.get(4).map_or("", |m| m.as_str()).to_string();
-
-        let parsed = NaiveDateTime::parse_from_str(&format!("{PLACEHOLDER_YEAR} {time_str}"), "%Y %b %e %H:%M:%S")
-            .ok()
-            .map(|ndt| ndt.and_utc().timestamp() as f64);
+    if let Some(caps) = may_be_syslog(b).then(|| RE_SYSLOG.captures(line_trimmed)).flatten() {
+        let time_str = caps.get(1).map_or("", |m| m.as_str());
+        let payload = caps.get(4).map_or("", |m| m.as_str());
+        let parsed = time::read_syslog(time_str);
         let timestamp = parsed.unwrap_or_else(|| infer_incrementing_timestamp(index));
-        let event = LogEvent::new(index, timestamp, time_str, payload, raw_line.to_string())
-            .with_metadata(None, Some(tag))
+        let event = LogEvent::new(index, timestamp, time_str, payload, raw_line)
             .with_span("timestamp", group_range(&caps, 1, lead))
             .with_span("module", group_range(&caps, 3, lead))
             .with_span("message", group_range(&caps, 4, lead));
@@ -352,11 +378,10 @@ fn parse_line(index: usize, raw_line: &str, format: Option<&CompiledFormat>) -> 
 
     let mut timestamp = infer_incrementing_timestamp(index);
     let mut has_time = false;
-    let mut time_str = String::new();
+    let mut time_str = "";
     if let Some(ts_match) = caps.get(ts_group) {
-        let s = ts_match.as_str();
-        time_str = s.to_string();
-        if let Some(t) = read_timestamp(s) {
+        time_str = ts_match.as_str();
+        if let Some(t) = read_timestamp(time_str) {
             timestamp = t;
             has_time = true;
         }
@@ -370,61 +395,14 @@ fn parse_line(index: usize, raw_line: &str, format: Option<&CompiledFormat>) -> 
         msg_range = Some(0..raw_line.len());
     }
     let msg_range = msg_range.unwrap_or(0..raw_line.len());
-    let level_text = level_range.as_ref().map(|r| &raw_line[r.clone()]);
-    let tag = tag_range.as_ref().map(|r| &raw_line[r.clone()]);
-    let payload = raw_line[msg_range.clone()].to_string();
+    let payload = &raw_line[msg_range.clone()];
 
-    let event = LogEvent::new(index, timestamp, time_str, payload, raw_line.to_string())
-        .with_metadata(level_text, tag)
+    let event = LogEvent::new(index, timestamp, time_str, payload, raw_line)
         .with_span("timestamp", group_range(&caps, ts_group, lead))
         .with_span("level", level_range)
         .with_span("module", tag_range)
         .with_span("message", Some(msg_range));
     if has_time { event } else { event.without_time() }
-}
-
-/// Year assumed for formats that carry no year (logcat, syslog).
-const PLACEHOLDER_YEAR: i32 = 1972;
-
-static RE_TZ_SUFFIX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?:Z|[+-]\d{2}:?\d{2})$").unwrap());
-
-fn clock_seconds(ndt: NaiveDateTime) -> f64 {
-    let utc = ndt.and_utc();
-    utc.timestamp() as f64 + f64::from(utc.timestamp_subsec_micros()) / 1_000_000.0
-}
-
-/// Read a time as written in a log line, on the file's own clock: a zone
-/// suffix is dropped, never converted, so files compare as written. Knows
-/// every layout the parser reads (ISO-like, logcat, syslog).
-pub(crate) fn read_timestamp(text: &str) -> Option<f64> {
-    let t = text.trim();
-    if let Ok(dt) = DateTime::parse_from_rfc3339(t) {
-        return Some(clock_seconds(dt.naive_local()));
-    }
-    let bare = RE_TZ_SUFFIX.replace(t, "");
-    // Python's logging writes the fraction after a comma.
-    let bare = bare.trim_end().replace(',', ".");
-    let bare = bare.as_str();
-    for fmt in [
-        "%Y-%m-%d %H:%M:%S%.f",
-        "%Y-%m-%dT%H:%M:%S%.f",
-        "%Y/%m/%d %H:%M:%S%.f",
-        "%Y/%m/%dT%H:%M:%S%.f",
-        // nginx / Apache: 10/Oct/2026:13:55:36
-        "%d/%b/%Y:%H:%M:%S",
-    ] {
-        if let Ok(ndt) = NaiveDateTime::parse_from_str(bare, fmt) {
-            return Some(clock_seconds(ndt));
-        }
-    }
-    if let Ok(ndt) = NaiveDateTime::parse_from_str(&format!("{PLACEHOLDER_YEAR}-{t}"), "%Y-%m-%d %H:%M:%S%.f") {
-        return Some(clock_seconds(ndt));
-    }
-    if let Ok(ndt) = NaiveDateTime::parse_from_str(&format!("{PLACEHOLDER_YEAR} {t}"), "%Y %b %e %H:%M:%S") {
-        return Some(clock_seconds(ndt));
-    }
-    None
 }
 
 /// A time written as a number since 1970 (zap, pino, bunyan): seconds,
@@ -490,12 +468,23 @@ fn container_end(b: &[u8], i: usize) -> usize {
     b.len()
 }
 
-/// Byte range of each top-level value of a JSON object line. A string value
-/// is the text between its quotes, escapes kept as written; every other
-/// value is its whole token.
-fn json_value_spans(line: &str) -> HashMap<String, Range<usize>> {
+/// The text of a JSON string `quoted` (quotes included): borrowed when it
+/// has no escape.
+fn json_str(quoted: &str) -> Option<Cow<'_, str>> {
+    let inner = quoted.strip_prefix('"')?.strip_suffix('"')?;
+    if !inner.contains('\\') {
+        return Some(Cow::Borrowed(inner));
+    }
+    serde_json::from_str::<String>(quoted).ok().map(Cow::Owned)
+}
+
+/// Byte range of each top-level value of a JSON object line, by key. A
+/// string value is the text between its quotes, escapes kept as written;
+/// every other value is its whole token. A later key of the same name
+/// replaces an earlier one.
+fn json_value_spans(line: &str) -> SpanList {
     let b = line.as_bytes();
-    let mut spans = HashMap::new();
+    let mut spans = SpanList::default();
     let mut i = skip_ws(b, 0);
     if b.get(i) != Some(&b'{') {
         return spans;
@@ -512,7 +501,7 @@ fn json_value_spans(line: &str) -> HashMap<String, Range<usize>> {
             _ => return spans,
         }
         let key_end = string_end(b, i);
-        let Some(key) = line.get(i..key_end).and_then(|k| serde_json::from_str::<String>(k).ok()) else {
+        let Some(key) = line.get(i..key_end).and_then(json_str) else {
             return spans;
         };
         i = skip_ws(b, key_end);
@@ -538,27 +527,28 @@ fn json_value_spans(line: &str) -> HashMap<String, Range<usize>> {
                 (i..end, end)
             }
         };
-        spans.insert(key, range);
+        spans.insert(&key, range);
         i = end;
     }
 }
 
-fn parse_json_log_event(
-    index: usize,
-    json: &Value,
-    raw_line: &str,
-) -> Option<LogEvent> {
+fn parse_json_log_event<'a>(index: usize, json_text: &'a str, raw_line: &'a str) -> Option<LogEvent<'a>> {
+    let object = json::read_object(json_text)?;
     let key_spans = json_value_spans(raw_line);
-    let text_of = |key: &str| key_spans.get(key).map(|r| raw_line[r.clone()].to_string());
+    let text_of = |key: &str| key_spans.get(key).map(|r| &raw_line[r.clone()]);
+    let str_of = |key: &str| match object.get(key) {
+        Some(json::Value::Str(s)) => Some(s),
+        _ => None,
+    };
 
     let mut timestamp = infer_incrementing_timestamp(index);
     let mut has_time = false;
-    let mut time_str = String::new();
+    let mut time_str = "";
     let mut time_key: Option<&str> = None;
-    for key in &["timestamp", "time", "@timestamp", "datetime", "date", "ts"] {
-        let read = match json.get(*key) {
-            Some(Value::String(val)) => read_timestamp(val),
-            Some(Value::Number(n)) => n.as_f64().and_then(epoch_seconds),
+    for key in ["timestamp", "time", "@timestamp", "datetime", "date", "ts"] {
+        let read = match object.get(key) {
+            Some(json::Value::Str(val)) => read_timestamp(val),
+            Some(json::Value::Number(n)) => epoch_seconds(*n),
             _ => continue,
         };
         time_str = text_of(key).unwrap_or_default();
@@ -570,45 +560,28 @@ fn parse_json_log_event(
         break;
     }
 
-    let mut level_key: Option<&str> = None;
-    for key in &["level", "severity", "loglevel", "log_level"] {
-        if json.get(*key).and_then(|v| v.as_str()).is_some() {
-            level_key = Some(key);
-            break;
-        }
-    }
+    let first_str = |keys: &[&'static str]| keys.iter().copied().find(|k| str_of(k).is_some());
+    let level_key = first_str(&["level", "severity", "loglevel", "log_level"]);
+    let tag_key = first_str(&["service", "tag", "logger", "module", "component", "caller"]);
+    let msg_key = first_str(&["message", "msg", "log", "payload", "text"]);
+    let payload = msg_key.and_then(text_of).unwrap_or(raw_line);
 
-    let mut tag_key: Option<&str> = None;
-    for key in &["service", "tag", "logger", "module", "component", "caller"] {
-        if json.get(*key).and_then(|v| v.as_str()).is_some() {
-            tag_key = Some(key);
-            break;
-        }
-    }
-
-    let mut msg_key: Option<&str> = None;
-    for key in &["message", "msg", "log", "payload", "text"] {
-        if json.get(*key).and_then(|v| v.as_str()).is_some() {
-            msg_key = Some(key);
-            break;
-        }
-    }
-    let payload = msg_key.and_then(text_of).unwrap_or_else(|| raw_line.to_string());
-
-    let mut event = LogEvent::new(index, timestamp, time_str, payload, raw_line.to_string());
+    let mut event = LogEvent::new(index, timestamp, time_str, payload, raw_line);
     if !has_time {
         event = event.without_time();
     }
+    // The level and module as values: what the entry shows when their key
+    // has no span.
+    event.level = str_of("level").cloned();
+    event.module = str_of("module").cloned();
+    event.request_id = str_of("requestId").cloned();
 
-    // Insert every raw JSON key as a dynamic field. A `null` value is no
-    // value: its key has no span.
-    event.spans = SpanList::from_map(&key_spans);
-    if let Value::Object(map) = json {
-        for (key, value) in map {
-            if value.is_null() {
-                event.spans.remove(key);
-            }
-            event.set_field(key, json_to_log_value(value));
+    // Every raw JSON key is a span. A `null` value is no value: its key has
+    // no span.
+    event.spans = key_spans.clone();
+    for (key, value) in object.entries() {
+        if matches!(value, json::Value::Null) {
+            event.spans.remove(key);
         }
     }
 
@@ -617,19 +590,231 @@ fn parse_json_log_event(
     for (name, key) in canonical {
         if let Some(range) = key.and_then(|k| key_spans.get(k)) {
             event.spans.insert(name, range.clone());
-            if name != "timestamp" {
-                event.set_field(name, LogValue::Str(raw_line[range.clone()].to_string()));
-            }
         }
     }
     if msg_key.is_none() {
         event.spans.insert("message", 0..raw_line.len());
     }
-    if !event.time_str.is_empty() {
-        event.set_field("time", LogValue::Str(event.time_str.clone()));
+    Some(event)
+}
+
+/// Reading a JSON object line as `serde_json::Value` would (the same lines
+/// are valid, the same values read), keeping only what the parser looks at:
+/// each top-level key with a string (borrowed unless it has escapes), a
+/// number, `null`, or another value.
+mod json {
+    use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+    use std::borrow::Cow;
+    use std::fmt;
+
+    #[derive(Debug)]
+    pub(super) enum Value<'a> {
+        Str(Cow<'a, str>),
+        /// A number, as `serde_json::Number::as_f64` reads it.
+        Number(f64),
+        Null,
+        /// `true`, `false`, an object or an array.
+        Other,
     }
 
-    Some(event)
+    pub(super) struct Object<'a>(Vec<(Cow<'a, str>, Value<'a>)>);
+
+    impl<'a> Object<'a> {
+        /// The value of `key`: the last one, as a map keeps.
+        pub(super) fn get(&self, key: &str) -> Option<&Value<'a>> {
+            self.0.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v)
+        }
+
+        /// Each key with the value it keeps (the last of its name).
+        pub(super) fn entries(&self) -> impl Iterator<Item = (&str, &Value<'a>)> {
+            self.0.iter().enumerate().filter(|(i, (k, _))| !self.0[i + 1..].iter().any(|(later, _)| later == k)).map(|(_, (k, v))| (k.as_ref(), v))
+        }
+    }
+
+    /// `text` read as a JSON object; `None` when it is not valid JSON or not
+    /// an object.
+    pub(super) fn read_object(text: &str) -> Option<Object<'_>> {
+        serde_json::from_str::<Top>(text).ok()?.0
+    }
+
+    struct Top<'a>(Option<Object<'a>>);
+
+    /// Any value, checked as `serde_json::Value` would read it, kept as
+    /// nothing.
+    struct Checked;
+
+    struct Key<'a>(Cow<'a, str>);
+
+    impl<'de> Deserialize<'de> for Top<'de> {
+        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            struct V;
+            impl<'de> Visitor<'de> for V {
+                type Value = Top<'de>;
+                fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                    f.write_str("a JSON value")
+                }
+                fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Top<'de>, A::Error> {
+                    let mut entries = Vec::with_capacity(map.size_hint().unwrap_or(8));
+                    while let Some(Key(key)) = map.next_key::<Key>()? {
+                        entries.push((key, map.next_value::<Value>()?));
+                    }
+                    Ok(Top(Some(Object(entries))))
+                }
+                fn visit_bool<E>(self, _: bool) -> Result<Top<'de>, E> {
+                    Ok(Top(None))
+                }
+                fn visit_i64<E>(self, _: i64) -> Result<Top<'de>, E> {
+                    Ok(Top(None))
+                }
+                fn visit_u64<E>(self, _: u64) -> Result<Top<'de>, E> {
+                    Ok(Top(None))
+                }
+                fn visit_f64<E>(self, _: f64) -> Result<Top<'de>, E> {
+                    Ok(Top(None))
+                }
+                fn visit_str<E>(self, _: &str) -> Result<Top<'de>, E> {
+                    Ok(Top(None))
+                }
+                fn visit_unit<E>(self) -> Result<Top<'de>, E> {
+                    Ok(Top(None))
+                }
+                fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Top<'de>, A::Error> {
+                    while seq.next_element::<Checked>()?.is_some() {}
+                    Ok(Top(None))
+                }
+            }
+            d.deserialize_any(V)
+        }
+    }
+
+    impl<'de> Deserialize<'de> for Key<'de> {
+        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            struct V;
+            impl<'de> Visitor<'de> for V {
+                type Value = Key<'de>;
+                fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                    f.write_str("a key")
+                }
+                fn visit_borrowed_str<E>(self, s: &'de str) -> Result<Key<'de>, E> {
+                    Ok(Key(Cow::Borrowed(s)))
+                }
+                fn visit_str<E>(self, s: &str) -> Result<Key<'de>, E> {
+                    Ok(Key(Cow::Owned(s.to_string())))
+                }
+                fn visit_string<E>(self, s: String) -> Result<Key<'de>, E> {
+                    Ok(Key(Cow::Owned(s)))
+                }
+            }
+            d.deserialize_str(V)
+        }
+    }
+
+    impl<'de> Deserialize<'de> for Value<'de> {
+        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            struct V;
+            impl<'de> Visitor<'de> for V {
+                type Value = Value<'de>;
+                fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                    f.write_str("a JSON value")
+                }
+                fn visit_bool<E>(self, _: bool) -> Result<Value<'de>, E> {
+                    Ok(Value::Other)
+                }
+                fn visit_i64<E>(self, n: i64) -> Result<Value<'de>, E> {
+                    Ok(Value::Number(n as f64))
+                }
+                fn visit_u64<E>(self, n: u64) -> Result<Value<'de>, E> {
+                    Ok(Value::Number(n as f64))
+                }
+                fn visit_f64<E>(self, n: f64) -> Result<Value<'de>, E> {
+                    // `serde_json::Value` keeps no number that is not finite.
+                    Ok(if n.is_finite() { Value::Number(n) } else { Value::Null })
+                }
+                fn visit_borrowed_str<E>(self, s: &'de str) -> Result<Value<'de>, E> {
+                    Ok(Value::Str(Cow::Borrowed(s)))
+                }
+                fn visit_str<E>(self, s: &str) -> Result<Value<'de>, E> {
+                    Ok(Value::Str(Cow::Owned(s.to_string())))
+                }
+                fn visit_string<E>(self, s: String) -> Result<Value<'de>, E> {
+                    Ok(Value::Str(Cow::Owned(s)))
+                }
+                fn visit_unit<E>(self) -> Result<Value<'de>, E> {
+                    Ok(Value::Null)
+                }
+                fn visit_none<E>(self) -> Result<Value<'de>, E> {
+                    Ok(Value::Null)
+                }
+                fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value<'de>, A::Error> {
+                    while seq.next_element::<Checked>()?.is_some() {}
+                    Ok(Value::Other)
+                }
+                fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value<'de>, A::Error> {
+                    while map.next_entry::<Key, Checked>()?.is_some() {}
+                    Ok(Value::Other)
+                }
+            }
+            d.deserialize_any(V)
+        }
+    }
+
+    impl<'de> Deserialize<'de> for Checked {
+        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            struct V;
+            impl<'de> Visitor<'de> for V {
+                type Value = Checked;
+                fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                    f.write_str("a JSON value")
+                }
+                fn visit_bool<E>(self, _: bool) -> Result<Checked, E> {
+                    Ok(Checked)
+                }
+                fn visit_i64<E>(self, _: i64) -> Result<Checked, E> {
+                    Ok(Checked)
+                }
+                fn visit_u64<E>(self, _: u64) -> Result<Checked, E> {
+                    Ok(Checked)
+                }
+                fn visit_f64<E>(self, _: f64) -> Result<Checked, E> {
+                    Ok(Checked)
+                }
+                fn visit_str<E>(self, _: &str) -> Result<Checked, E> {
+                    Ok(Checked)
+                }
+                fn visit_unit<E>(self) -> Result<Checked, E> {
+                    Ok(Checked)
+                }
+                fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Checked, A::Error> {
+                    while seq.next_element::<Checked>()?.is_some() {}
+                    Ok(Checked)
+                }
+                fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Checked, A::Error> {
+                    while map.next_entry::<IgnoredKey, Checked>()?.is_some() {}
+                    Ok(Checked)
+                }
+            }
+            d.deserialize_any(V)
+        }
+    }
+
+    /// A key read and dropped (checked as a string, as `Value` reads one).
+    struct IgnoredKey;
+
+    impl<'de> Deserialize<'de> for IgnoredKey {
+        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            struct V;
+            impl<'de> Visitor<'de> for V {
+                type Value = IgnoredKey;
+                fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                    f.write_str("a key")
+                }
+                fn visit_str<E: de::Error>(self, _: &str) -> Result<IgnoredKey, E> {
+                    Ok(IgnoredKey)
+                }
+            }
+            d.deserialize_str(V)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -661,5 +846,76 @@ mod tests {
         let whole = parse_text_bytes(content.as_bytes()).unwrap().entries;
         assert_eq!(whole.iter().map(key).collect::<Vec<_>>(), want);
         assert!(want.iter().any(|w| w.1.is_some()), "has Continuation Lines");
+    }
+
+    /// The byte checks before each layout's regex never rule out a line the
+    /// regex matches, Unicode digits and spaces included.
+    #[test]
+    fn prefix_checks_only_rule_out_lines_the_regex_does_not_match() {
+        let lines = [
+            "2026-09-05 12:34:56,789 - payments.api - WARNING - Message",
+            "２０２６-09-05 12:34:56 - x - INFO - fullwidth",
+            "2026-09-05 12:34:56.789 [INFO] [auth] Message",
+            "10.0.0.1 - bob [20/Oct/2026:10:00:01 +0000] \"GET / HTTP/1.1\" 200 1",
+            "09-05 12:34:56.789  1234  5678 E AndroidRuntime: Message",
+            "٠٩-٠٥ 12:34:56.789  1234  5678 E Arabic: digits",
+            "Sep  5 12:34:56 hostname process[1234]: Message",
+            "Sep\u{a0}5 12:34:56 host proc: nbsp",
+            "I think so",
+            "",
+        ];
+        for line in lines {
+            let b = line.as_bytes();
+            assert!(may_be_python(b) || !RE_PYTHON.is_match(line), "{line:?} python");
+            assert!(may_be_access(b) || !RE_ACCESS.is_match(line), "{line:?} access");
+            assert!(may_be_logcat(b) || !RE_LOGCAT.is_match(line), "{line:?} logcat");
+            assert!(may_be_syslog(b) || !RE_SYSLOG.is_match(line), "{line:?} syslog");
+        }
+        let standard = b"2026-09-05 12:34:56.789 [INFO] [auth] Message";
+        assert!(!may_be_access(standard) && !may_be_logcat(standard) && !may_be_syslog(standard));
+    }
+
+    /// A Log Format places its fields by capture group: the same spans
+    /// `CompiledFormat::read` finds by name, empty ones dropped.
+    #[test]
+    fn a_log_format_reads_fields_by_capture_index() {
+        let format = crate::log_format::compile_template(crate::log_format::BUILT_IN[0].1).unwrap();
+        let line = r#"  10.0.0.1 - - [20/Oct/2026:10:00:01 +0000] "GET /health HTTP/1.1" 200 12 "-" "curl/8""#;
+        let event = parse_with_format(3, line, &format).expect("matches");
+        let mut want: Vec<(String, Range<usize>)> =
+            format.read(line).unwrap().into_iter().filter(|(_, r)| r.start < r.end).collect();
+        want.push(("message".to_string(), 0..line.len()));
+        want.sort_by(|a, b| a.0.cmp(&b.0));
+        let entry = LogEntry::from_event(event);
+        let got: Vec<(String, Range<usize>)> = want.iter().map(|(n, _)| (n.clone(), entry.spans.get(n).unwrap())).collect();
+        assert_eq!(got, want);
+        assert_eq!(entry.time_str(), "20/Oct/2026:10:00:01 +0000");
+        assert!(entry.has_time);
+        assert!(parse_with_format(1, "no match", &format).is_none());
+    }
+
+    /// JSON lines are valid exactly when `serde_json::Value` reads them, and
+    /// keep its values: the last of a repeated key, escapes decoded.
+    #[test]
+    fn json_lines_read_as_serde_json_values_do() {
+        for text in [
+            r#"{"a":1e400,"msg":"x"}"#,
+            r#"{"a":"\ud800","msg":"x"}"#,
+            r#"{"a":[1,{"b":null}],"msg":"x"}"#,
+            r#"{"msg":"a","msg":"b"}"#,
+            r#"{"m\u0073g":"esc \"q\""}"#,
+            r#"{"a":1,}"#,
+            r#"{"a" 1}"#,
+            "{}",
+        ] {
+            let valid = serde_json::from_str::<serde_json::Value>(text).is_ok();
+            assert_eq!(json::read_object(text).is_some(), valid, "{text}");
+        }
+        let line = r#"{"msg":"first","msg":"second","m\u0073g2":"x","level":null,"level":"in\u0066o","requestId":"r-1"}"#;
+        let entry = LineParser::new().parse(1, line);
+        assert_eq!(entry.payload(), "second");
+        assert_eq!(entry.level_text(), "in\\u0066o", "the level as written");
+        assert_eq!(entry.request_id.as_deref(), Some("r-1"));
+        assert!(entry.spans.get("msg2").is_some(), "an escaped key is decoded");
     }
 }

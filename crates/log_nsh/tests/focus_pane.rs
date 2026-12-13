@@ -179,6 +179,18 @@ fn lists_search_and_filter_finds_and_bookmarks() {
     type_in(&mut app, "id:fp-find", "10.20.8.4");
     app.press("id:fp-find-filter").unwrap();
     wait_until(&mut app, "Find Filter again", |a| listed(a) == vec![2, 8]);
+    // Typed fast, with no pause between: only the last Find scans and
+    // counts; the one before ("zzzz", which keeps none) never replaces it.
+    app.clear("id:fp-find").unwrap();
+    app.type_text("id:fp-find", "zzzz").unwrap();
+    app.clear("id:fp-find").unwrap();
+    app.type_text("id:fp-find", "timeout").unwrap();
+    wait_until(&mut app, "last Find wins", |a| listed(a) == vec![2]);
+    settle(&mut app, 400);
+    assert_eq!(listed(&app), vec![2], "a stale Find replaced the last one");
+    assert!(!shows(&app, "fp-notice"), "{:?}", texts(&app));
+    type_in(&mut app, "id:fp-find", "10.20.8.4");
+    wait_until(&mut app, "Find Filter again", |a| listed(a) == vec![2, 8]);
 
     // Search Highlight off in Settings › Log view: Search's matches are not
     // painted in the pane, Find's still are.
@@ -254,8 +266,8 @@ fn lists_search_and_filter_finds_and_bookmarks() {
     app.press("id:focus-tab-1").unwrap();
     wait_until(&mut app, "Focus again", |a| shows(a, "fp-find"));
 
-    // One Focus Tab: its name has no number.
-    assert!(has(&app, "Focus Tab") && !has(&app, "Focus Tab 1"), "{:?}", texts(&app));
+    // One Focus Tab: numbered too, so a second one never widens it.
+    assert!(has(&app, "Focus Tab 1") && !has(&app, "Focus Tab 2"), "{:?}", texts(&app));
 
     // ⌘⇧F: a new Focus Tab, numbered with the first; its Find is empty and its
     // Find Filter off, so it lists what Search and Filter let through. Search
@@ -308,7 +320,7 @@ fn lists_search_and_filter_finds_and_bookmarks() {
         app.choose_menu_item("Close tab").unwrap();
         wait_until(&mut app, "closed", |a| !shows(a, &format!("focus-tab-{n}")));
     }
-    assert!(has(&app, "Focus Tab") && !has(&app, "Focus Tab 1"), "{:?}", texts(&app));
+    assert!(has(&app, "Focus Tab 1") && !has(&app, "Focus Tab 2"), "{:?}", texts(&app));
     app.press("id:focus-tab-1").unwrap();
     wait_until(&mut app, "tab 1", |a| listed(a) == vec![2, 8]);
     app.press("id:fp-find-filter").unwrap();
