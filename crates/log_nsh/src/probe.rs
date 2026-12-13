@@ -12,6 +12,9 @@
 //!   runs on a thread of its own) and the caller's, not the reads of other
 //!   threads (Search and Filter work off the UI thread; other tests run
 //!   beside).
+//!
+//! And in `testing` builds, a switch for the frame probe: rows without
+//! their test ids ([`without_row_ids`]), as the app is shipped.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -27,6 +30,22 @@ static PAINT: AtomicBool = AtomicBool::new(false);
 /// Switches the row time on (the probe, before the app starts).
 pub fn switch_on() {
     ON.store(true, Relaxed);
+}
+
+/// Rows of the Main View carry no test ids (`grid::RowId`), as in the app
+/// shipped, in a build for tests: for the frame probe, which is one.
+#[cfg(any(test, feature = "testing"))]
+pub fn without_row_ids() {
+    NO_ROW_IDS.store(true, Relaxed);
+}
+
+#[cfg(any(test, feature = "testing"))]
+static NO_ROW_IDS: AtomicBool = AtomicBool::new(false);
+
+/// Whether rows carry their test ids (yes, unless the probe said no).
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn row_ids() -> bool {
+    !NO_ROW_IDS.load(Relaxed)
 }
 
 /// Starts the app with Text Highlights on, and Markers on many rows of no

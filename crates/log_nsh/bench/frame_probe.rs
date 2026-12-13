@@ -15,7 +15,9 @@
 //! dragging the vertical bar down and up its whole length (10 points a
 //! display frame, as a hand does). Text is laid out by the platform's own
 //! engine (CoreText on macOS, DirectWrite on Windows), not the estimate tests
-//! use, so shaping costs what it costs on screen.
+//! use, so shaping costs what it costs on screen. The rows carry no test ids,
+//! as in the app shipped (`LOG_PROBE_ROW_IDS=1` keeps them: a mount item
+//! each, 6 a row).
 //!
 //! A frame is one commit of the engine (what the screen would get next): its
 //! time is the engine thread's, as nsh's trace (`nsh::perf`) logs it. Split:
@@ -277,6 +279,12 @@ fn main() {
     log::set_logger(&Probe).expect("no other logger");
     log::set_max_level(log::LevelFilter::Info);
     log_nsh::probe::switch_on();
+    // As shipped (built without `testing`), rows carry no test ids;
+    // `LOG_PROBE_ROW_IDS=1` keeps them (each is a mount item per bind).
+    let row_ids = std::env::var_os("LOG_PROBE_ROW_IDS").is_some();
+    if !row_ids {
+        log_nsh::probe::without_row_ids();
+    }
     let paint = std::env::var("LOG_PROBE_PAINT").is_ok_and(|v| v == "1");
     if paint {
         log_nsh::probe::seed_paint();
@@ -306,7 +314,7 @@ fn main() {
     let mut opened = false;
     for _ in 0..1200 {
         if texts(&app).iter().any(|t| t.ends_with(" lines") && t.trim_end_matches(" lines").replace([',', ' ', '\u{202f}', '\u{a0}'], "").parse::<usize>().is_ok_and(|n| n >= lines))
-            && app.screen().count("id:row-0").unwrap_or(0) > 0
+            && texts(&app).iter().any(|t| t.starts_with("2026-12-08 00:00:00.000"))
         {
             opened = true;
             break;
@@ -314,7 +322,12 @@ fn main() {
         wait(&mut app, 50);
     }
     assert!(opened, "the file did not open: {:?}", texts(&app));
-    println!("opened in {:.2?} (headless, {text_engine}, 1600x1000{})", t.elapsed(), if paint { ", Text Highlights and Markers on" } else { "" });
+    println!(
+        "opened in {:.2?} (headless, {text_engine}, 1600x1000, row test ids {}{})",
+        t.elapsed(),
+        if row_ids { "on" } else { "off" },
+        if paint { ", Text Highlights and Markers on" } else { "" }
+    );
     wait(&mut app, 300);
 
     PHASE.store(1, Relaxed);

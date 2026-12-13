@@ -251,7 +251,6 @@ pub fn jump_marked(w: Ws, mark: u32, forward: bool) {
         let f = sp.space.clone();
         let found = blocking(move || {
             const CHUNK: usize = 4096;
-            let is_error = |n: usize| f.parsed(n, 1).first().is_some_and(|r| r.marker == Some(mark));
             if forward {
                 let mut at = from.map_or(0, |n| n + 1);
                 while at < f.len() {
@@ -263,7 +262,17 @@ pub fn jump_marked(w: Ws, mark: u32, forward: bool) {
                 }
                 None
             } else {
-                (0..from.unwrap_or(f.len())).rev().find(|&n| is_error(n))
+                // A chunk at a time, as forward: a row read alone reads only it.
+                let mut end = from.unwrap_or(f.len()).min(f.len());
+                while end > 0 {
+                    let at = end.saturating_sub(CHUNK);
+                    let rows = f.parsed(at, end - at);
+                    if let Some(i) = rows.iter().rposition(|r| r.marker == Some(mark)) {
+                        return Some(at + i);
+                    }
+                    end = at;
+                }
+                None
             }
         })
         .await;

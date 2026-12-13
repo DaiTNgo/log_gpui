@@ -69,6 +69,15 @@ impl ParsedFile {
         self.indexed.as_ref()?.entry(n)
     }
 
+    /// The entries of lines `lines` (0-based), read in one go where the
+    /// cache lacks them (`IndexedFile::entries_in`); `None` past the end.
+    pub fn entries_in(&self, lines: std::ops::Range<usize>) -> Vec<Option<Arc<LogEntry>>> {
+        match &self.indexed {
+            Some(file) => file.entries_in(lines),
+            None => lines.map(|_| None).collect(),
+        }
+    }
+
     /// The text of line `n` (0-based).
     pub fn line(&self, n: usize) -> Option<crate::text::Text> {
         self.indexed.as_ref()?.line(n)

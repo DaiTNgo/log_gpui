@@ -230,19 +230,18 @@ impl IndexedFile {
                 Block::of(&data.file, start..(start + READ_AROUND).min(len))?
             };
             let entries = block.read(&*self.source, &mut parser).ok()?;
-            let found = self.place_block(&block, entries, n, attempt == 0);
-            if found.is_some() {
-                return found.map(|(entry, _)| entry);
+            if let Some(placed) = self.place_block(&block, entries, attempt == 0) {
+                return placed.get(n - block.first).cloned();
             }
         }
         None
     }
 
     /// Place the entries read of `block` and keep them in the Row Cache when
-    /// the index still has the block's lines as they were read; the entry of
-    /// line `n` and whether it was kept. `None` when the block changed and
-    /// `retry` asks for it to be read again.
-    fn place_block(&self, block: &Block, entries: Vec<LogEntry>, n: usize, retry: bool) -> Option<(Arc<LogEntry>, bool)> {
+    /// the index still has the block's lines as they were read; the entries
+    /// placed, kept or not. `None` when the block changed and `retry` asks
+    /// for it to be read again.
+    fn place_block(&self, block: &Block, entries: Vec<LogEntry>, retry: bool) -> Option<Vec<Arc<LogEntry>>> {
         let generations = self.generations.lock().unwrap();
         let marks = self.marks.lock().unwrap();
         let streams = self.streams.lock().unwrap();
@@ -257,7 +256,6 @@ impl IndexedFile {
             })
             .collect();
         drop((generations, marks, streams, marks_after));
-        let found = placed.get(n - block.first)?.clone();
         // Checked and kept under the index's lock: `extend` takes it to
         // write before it forgets a row it read again, so a row read before
         // is either seen changed here or forgotten after.
@@ -268,13 +266,51 @@ impl IndexedFile {
             start + len == block.offset + lens && len == *block.lens.last().expect("a block has a line")
         });
         if !same {
-            return (!retry).then_some((found, false));
+            return (!retry).then_some(placed);
         }
         let mut cache = rows().shard(self.file_key);
-        for (i, entry) in placed.into_iter().enumerate() {
-            cache.insert_weighed((self.file_key, 0, block.first + i), entry, row_weight(block.lens[i] as usize));
+        for (i, entry) in placed.iter().enumerate() {
+            cache.insert_weighed((self.file_key, 0, block.first + i), entry.clone(), row_weight(block.lens[i] as usize));
         }
-        Some((found, true))
+        Some(placed)
+    }
+
+    /// The entries of lines `lines` (0-based), from the cache or read from
+    /// the file: the lines the cache lacks in one read, from the first of
+    /// them to the last, not rounded out to `READ_AROUND` as [`Self::entry`]
+    /// does (the rows a jump of the scroll bar lands on read what they
+    /// show, not the 256 lines around them). `None` past the file's end.
+    pub fn entries_in(&self, lines: std::ops::Range<usize>) -> Vec<Option<Arc<LogEntry>>> {
+        let mut out: Vec<Option<Arc<LogEntry>>> = {
+            let mut cache = rows().shard(self.file_key);
+            lines.clone().map(|n| cache.get((self.file_key, 0, n))).collect()
+        };
+        let (Some(first), Some(last)) = (out.iter().position(Option::is_none), out.iter().rposition(Option::is_none)) else {
+            return out;
+        };
+        let mut parser = LineParser::new();
+        parser.set_config(self.options.config.clone());
+        parser.set_format(self.options.format.clone());
+        // As `entry`: read again once when a Live file's last line changed.
+        for attempt in 0..2 {
+            let block = {
+                let data = self.indexed.data.read_recursive();
+                let (start, end) = (lines.start + first, (lines.start + last + 1).min(data.file.len()));
+                if start >= end {
+                    return out;
+                }
+                let Some(block) = Block::of(&data.file, start..end) else { return out };
+                block
+            };
+            let Ok(entries) = block.read(&*self.source, &mut parser) else { return out };
+            if let Some(placed) = self.place_block(&block, entries, attempt == 0) {
+                for (i, entry) in placed.into_iter().enumerate() {
+                    out[block.first + i - lines.start] = Some(entry);
+                }
+                break;
+            }
+        }
+        out
     }
 
     /// The text of line `n`, through the cache of the rows last read.
@@ -392,6 +428,7 @@ pub(crate) fn fingerprint_of(source: &dyn ByteSource, end: u64) -> Fingerprint {
 mod tests {
     use super::*;
     use crate::index::{DiskSource, HandleBudget};
+    use crate::space_view::ParsedFile;
     use std::io::Write;
 
     fn open(path: &std::path::Path) -> IndexedFile {
@@ -451,5 +488,26 @@ mod tests {
         assert!(indexed.cached_entry(2).is_none());
         assert_eq!(indexed.entry(2).unwrap().raw_line, "third");
         assert_eq!(indexed.entry(3).unwrap().raw_line, "fourth");
+    }
+
+    #[test]
+    fn entries_in_reads_what_entry_reads() {
+        // Continuation Lines among them: one at the top of a read keeps its Parent Line.
+        let text: String = (0..600)
+            .map(|i| if i % 7 == 3 { format!("  at continuation {i}\n") } else { format!("2026-12-08 10:00:{:02}.000 INFO api line {i}\n", i % 60) })
+            .collect();
+        let one_by_one = ParsedFile::from_text(&text);
+        let ranged = ParsedFile::from_text(&text);
+        // Some lines kept already: the read covers the gaps around them.
+        assert_eq!(ranged.entries_in(300..310).len(), 10);
+        let got = ranged.entries_in(250..420);
+        assert_eq!(got.len(), 170);
+        for (k, e) in got.iter().enumerate() {
+            let (e, want) = (e.as_ref().unwrap(), one_by_one.entry(250 + k).unwrap());
+            assert_eq!((&e.raw_line, e.index, e.parent, e.payload(), e.level), (&want.raw_line, want.index, want.parent, want.payload(), want.level), "line {}", 250 + k);
+        }
+        // Past the end: none.
+        let tail = ranged.entries_in(595..605);
+        assert!(tail[..5].iter().all(Option::is_some) && tail[5..].iter().all(Option::is_none));
     }
 }

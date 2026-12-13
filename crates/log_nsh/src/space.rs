@@ -517,16 +517,28 @@ impl Space {
         #[cfg(any(test, feature = "testing"))]
         crate::probe::parsed();
         let to = (from + count).min(self.len());
-        (from..to)
-            .map(|n| {
-                let Some((f, line)) = self.at(n) else { return ParsedRow::default() };
-                let file = &self.files[f];
-                match file.parsed.entry(line) {
+        let places: Vec<Option<(usize, usize)>> = (from..to).map(|n| self.at(n)).collect();
+        let mut out = Vec::with_capacity(places.len());
+        let mut i = 0;
+        while i < places.len() {
+            let Some((f, line)) = places[i] else {
+                out.push(ParsedRow::default());
+                i += 1;
+                continue;
+            };
+            // The rows that follow on in the same file: read in one go
+            // (`entries_in`: only these lines, not the 256 around a line).
+            let run = places[i..].iter().enumerate().take_while(|(k, p)| **p == Some((f, line + k))).count();
+            let file = &self.files[f];
+            for e in file.parsed.entries_in(line..line + run) {
+                out.push(match e {
                     Some(e) => ParsedRow::of(&e, file.name.clone()),
                     None => ParsedRow { source: file.name.clone(), ..ParsedRow::default() },
-                }
-            })
-            .collect()
+                });
+            }
+            i += run;
+        }
+        out
     }
 
     /// Row `n`'s own time (µs, `None` when it has none of its own) and
