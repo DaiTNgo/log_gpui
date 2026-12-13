@@ -136,6 +136,9 @@ fn native(registry: &mut Registry) {
 #[component]
 pub fn App() -> impl IntoElement {
     let w = Ws::new();
+    // Unit tests of the MCP tools reach the window through a bridge.
+    #[cfg(test)]
+    mcp::cmds::testing::hook(w);
     kit::bars::install();
     // Every Shell's emulator: nsh's own, in the palette's colors (the page is light in any appearance).
     provide_context(nsh_base::TerminalEmulatorFactory::new(|size, scrollback| Box::new(ansi::Lit::new(size, scrollback))));
@@ -145,6 +148,9 @@ pub fn App() -> impl IntoElement {
 
     search::install(w);
     live::install(w);
+    // Tests of the MCP tools reach the window through a bridge of their own.
+    #[cfg(feature = "testing")]
+    mcp::rows::testing::install(w);
     // Each column as wide as its longest value, in both views.
     effect(move || {
         let widths = grid::col_widths(w);
@@ -187,6 +193,8 @@ pub fn App() -> impl IntoElement {
     saved::install(w, open_path().is_none());
     space_cleanup::install(w);
     archives::install(w);
+    // The MCP Server follows its settings (off by default).
+    mcp::install(w);
 
     // The file from the command line opens as a new Log Space, after the kept
     // ones; a Static Log Space of just that file opens instead, if there is one.

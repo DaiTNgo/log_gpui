@@ -385,3 +385,113 @@ fn settings_and_the_log_format_editor_keep_their_layout_as_state_changes() {
     app.press("id:key-app.settings").unwrap();
     settle(&mut app, 200);
 }
+
+// ----- Settings › Agents: the MCP Server line (task 6.2) -----------------------
+// The running and failing cases use the pretend server of
+// `log_nsh::mcp::status::testing` (set_fake), which follows the MCP Server
+// switch and Port like the real one.
+
+use log_nsh::mcp::status::testing::{set_fake, Fake};
+
+fn there(app: &Headless, sel: &str) -> bool {
+    app.screen().count(sel).unwrap() > 0
+}
+
+fn agents(app: &mut Headless) {
+    app.press("id:settings").unwrap();
+    settle(app, 300);
+    app.press("id:set-page-agents").unwrap();
+    settle(app, 300);
+}
+
+/// Back to the defaults, for the next test (they share the config folder).
+fn mcp_defaults(app: &mut Headless) {
+    set_fake(None);
+    for k in ["mcpServer", "mcpPort"] {
+        app.press(&format!("id:reset-{k}")).unwrap();
+        settle(app, 200);
+    }
+}
+
+#[test]
+fn searching_mcp_finds_the_agents_settings() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let mut app = app();
+    app.press("id:settings").unwrap();
+    settle(&mut app, 300);
+    app.type_text("id:settings-search", "MCP").unwrap();
+    settle(&mut app, 300);
+    for k in ["mcpServer", "mcpControl", "mcpPort"] {
+        assert!(there(&app, &format!("id:row-{k}")), "{k}: {:?}", texts(&app));
+    }
+    assert!(texts(&app).iter().filter(|x| *x == "Agents").count() >= 2, "each found row names its page: {:?}", texts(&app));
+}
+
+#[test]
+fn the_mcp_server_off_shows_a_hint_and_no_copy() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    set_fake(None);
+    let mut app = app();
+    agents(&mut app);
+    assert!(there(&app, "id:mcp-server-off"), "{:?}", texts(&app));
+    assert!(!there(&app, "id:mcp-server-url"));
+    assert!(!there(&app, "id:mcp-copy-config"), "no copy while off");
+    // Allow control and Port still change while off.
+    app.press("id:set-mcpControl").unwrap();
+    settle(&mut app, 200);
+    assert_eq!(checked(&app, "id:set-mcpControl"), Some(Checked::True));
+    app.press("id:reset-mcpControl").unwrap();
+    settle(&mut app, 200);
+}
+
+#[test]
+fn the_mcp_server_running_shows_its_address_and_copies_the_config() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    set_fake(Some(Fake::Run));
+    let mut app = app();
+    agents(&mut app);
+    app.press("id:set-mcpServer").unwrap();
+    settle(&mut app, 300);
+    assert!(has(&app, "http://127.0.0.1:47821/mcp"), "{:?}", texts(&app));
+    assert!(!there(&app, "id:mcp-server-off"));
+    app.press("id:mcp-copy-config").unwrap();
+    settle(&mut app, 300);
+    let clip = app.screen().clipboard().unwrap_or_default().to_string();
+    assert!(clip.contains("http://127.0.0.1:47821/mcp") && clip.contains("Authorization") && clip.contains("Bearer "), "{clip}");
+    let token = clip.split("Bearer ").nth(1).unwrap().split('"').next().unwrap().to_string();
+    assert!(!token.is_empty());
+    assert!(texts(&app).iter().all(|x| !x.contains(&token)), "the token is never on the page: {:?}", texts(&app));
+    assert!(texts(&app).iter().any(|x| x.starts_with("Copied the MCP connection config")), "said in the status bar: {:?}", texts(&app));
+
+    // A new Port: the address follows.
+    retype(&mut app, "id:set-mcpPort-input", "50100");
+    app.submit("id:set-mcpPort-input").unwrap();
+    settle(&mut app, 300);
+    assert!(has(&app, "http://127.0.0.1:50100/mcp"), "{:?}", texts(&app));
+    assert!(!has(&app, "http://127.0.0.1:47821/mcp"));
+    app.press("id:mcp-copy-config").unwrap();
+    settle(&mut app, 300);
+    assert!(app.screen().clipboard().unwrap_or_default().contains("http://127.0.0.1:50100/mcp"));
+
+    // Off again: no address, no copy.
+    app.press("id:set-mcpServer").unwrap();
+    settle(&mut app, 300);
+    assert!(there(&app, "id:mcp-server-off"));
+    assert!(!there(&app, "id:mcp-copy-config"));
+    mcp_defaults(&mut app);
+}
+
+#[test]
+fn the_mcp_server_that_cannot_start_says_why() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    set_fake(Some(Fake::Fail("port 47821 is in use by another program.".into())));
+    let mut app = app();
+    agents(&mut app);
+    app.press("id:set-mcpServer").unwrap();
+    settle(&mut app, 300);
+    assert!(has(&app, "The MCP Server is not running: port 47821 is in use by another program."), "{:?}", texts(&app));
+    assert!(there(&app, "id:mcp-server-failed"));
+    assert!(!there(&app, "id:mcp-server-url"));
+    assert!(!there(&app, "id:mcp-copy-config"), "no copy when it cannot start");
+    mcp_defaults(&mut app);
+}

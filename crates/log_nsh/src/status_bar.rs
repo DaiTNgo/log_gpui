@@ -6,13 +6,14 @@ use crate::time_delta::{SCAN_NOW, Span, selection_span, selection_span_quick};
 use nsh_core::prelude::*;
 
 /// The status bar of the tab shown: Settings and a Log Format have only the dock
-/// icons; the start page (no tab open) has them and says so, nothing more.
+/// icons and what the app says; the start page (no tab open) has them and says so, nothing more.
 pub fn status_bar(w: Ws) -> View {
     let only_docks = computed(move || w.page.with(|p| matches!(p, Some(Page::Settings | Page::LogFormat(_) | Page::Command(_)))));
     let start = computed(move || w.page.with(|p| p.is_none()) && w.tabs.with(|v| v.is_empty()));
     view().flex_none().child(dynamic(move || {
         if only_docks.get() {
-            docks_bar(w)
+            // What the app says shows here too (Copy connection config on Settings › Agents).
+            docks_bar(w).child(spacer()).child(toast_view(w))
         } else if start.get() {
             docks_bar(w)
                 .child(vsep())

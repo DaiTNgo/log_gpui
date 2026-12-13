@@ -163,6 +163,7 @@ pub fn settings_page(w: Ws) -> View {
                     SetPage::Formats => formats_page(w),
                     SetPage::Terminal => crate::terminal::settings_page(w),
                     SetPage::Appearance => view().child(rows(w, Some(SetPage::Appearance))).child(dynamic(move || crate::theme_ui::notes(w))),
+                    SetPage::Agents => view().child(rows(w, Some(SetPage::Agents))).child(dynamic(move || mcp_server(w))),
                     p => rows(w, Some(p)),
                 }
             };
@@ -433,6 +434,42 @@ fn cache_use(w: Ws) -> View {
         };
         ui(t).text_size(px(font::SM)).text_color(rgb(pal::HINT.get())).test_id("set-archiveCache-used")
     }))
+}
+
+/// Under the Agents settings: the MCP Server's address while it runs, with
+/// a button that copies the config an agent needs (the token goes to the
+/// clipboard only, never on the page); why it could not start; or, when it
+/// is off, a hint.
+fn mcp_server(w: Ws) -> View {
+    use crate::mcp::status::{self, Status};
+    let note = |t: String, color: u32, id: &str| ui(t).whitespace_normal().text_size(px(font::SM)).text_color(rgb(color)).test_id(id);
+    let v = view().pt(px(sp::MD)).border_t(px(1.0)).border_color(rgb(pal::LINE_SOFT.get())).test_id("mcp-server");
+    match status::status(w) {
+        Status::Off => v.child(note("The MCP Server is off. Turn it on to see its address and copy the config for your agent.".to_string(), pal::HINT.get(), "mcp-server-off")),
+        Status::Failed(why) => v.child(note(format!("The MCP Server is not running: {why}"), pal::WARN_TEXT.get(), "mcp-server-failed")),
+        Status::Running { port } => v.child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(sp::XXXL))
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex_row()
+                        .items_center()
+                        .gap(px(sp::SM))
+                        .child(ui("Server:").text_size(px(font::LG)).font_weight(font::weight::medium()))
+                        .child(mono(format!("http://127.0.0.1:{port}/mcp")).selectable(true).text_size(px(font::MONO)).test_id("mcp-server-url")),
+                )
+                .child(action_btn("Copy connection config", "mcp-copy-config", false, move || {
+                    if let Some(config) = status::connect_config(w) {
+                        let _ = set_clipboard(config);
+                        w.say("Copied the MCP connection config (with its token)".to_string());
+                    }
+                })),
+        ),
+    }
 }
 
 /// A number field was left or Enter pressed: a whole number applies; anything else is kept out and said.
