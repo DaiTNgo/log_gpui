@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately). Commit the pending Focus Pane work first.
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] One gutter view and one press/drag selection routine
 - [ ] Test ids `gutter-N` and `fp-gutter-N` unchanged

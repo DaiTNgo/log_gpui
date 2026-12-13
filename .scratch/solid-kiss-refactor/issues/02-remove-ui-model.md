@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] The UI model and its port traits are gone from log_core, with the tests that only covered them
 - [ ] ADR-0018 says log_nsh owns its screen state

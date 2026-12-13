@@ -4,7 +4,7 @@
 
 **Blocked by:** 17
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Commands model and engine are in the commands module
 - [ ] The Terminal module only renders and drives the console

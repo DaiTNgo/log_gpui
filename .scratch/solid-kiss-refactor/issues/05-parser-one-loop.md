@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Schema builder and the with-schema entry points are removed
 - [ ] Every parse entry point goes through one line parser; no copy of the continuation loop remains
