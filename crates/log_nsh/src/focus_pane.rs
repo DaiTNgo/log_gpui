@@ -648,9 +648,9 @@ pub fn note(w: Ws) -> String {
     let cols = w.fh.columns.get_untracked();
     w.fh.filter.with_untracked(|f| {
         for c in f.columns.iter().filter(|c| c.is_active()) {
-            let info = cols.iter().find(|i| i.key == c.column);
-            let mut items: Vec<String> = c.values.iter().map(|v| info.map_or_else(|| v.clone(), |i| i.display(v))).collect();
-            items.extend(c.custom.iter().map(|t| format!("“{t}”")));
+            let info = cols.iter().find(|i| i.key == c.condition.column);
+            let mut items: Vec<String> = c.condition.values.iter().map(|v| info.map_or_else(|| v.clone(), |i| i.display(v))).collect();
+            items.extend(c.condition.custom.iter().map(|t| format!("“{t}”")));
             let items = items.join(", ");
             parts.push(if c.hide { format!("not {items}") } else { items });
         }

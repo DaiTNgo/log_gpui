@@ -2,10 +2,11 @@
 //! condition. A rule is written like a Filter condition (ticked values,
 //! Custom Values containing text, joined by OR) but never hides a row.
 
-use crate::rows::Rows;
-use crate::filter_index::{RowTable, ViewIndexRead, with_value_of};
+use crate::filter::{ColumnCondition, CompiledCondition, ValueTest};
+use crate::filter_index::ViewIndexRead;
 use crate::palette::HighlightColor;
-use crate::unicode_text::{self, Needle};
+use crate::rows::Rows;
+use crate::unicode_text;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -18,14 +19,9 @@ pub const TIMESTAMP_COLUMN: &str = "timestamp";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HighlightRule {
     pub id: u64,
-    /// Column key (`level`, `module`, `source`, `message`, a JSON field …).
-    pub column: String,
-    /// Ticked Filter Values, in folded form.
-    #[serde(default)]
-    pub values: Vec<String>,
-    /// Custom Values: rows whose value contains the text.
-    #[serde(default)]
-    pub custom: Vec<String>,
+    /// The column's condition, as a Filter column's.
+    #[serde(flatten)]
+    pub condition: ColumnCondition,
     pub color: HighlightColor,
     #[serde(default = "enabled_by_default")]
     pub enabled: bool,
@@ -79,21 +75,20 @@ impl HighlightRule {
         if folded.is_empty() && customs.is_empty() {
             return Err(RuleError::NoCondition);
         }
-        Ok(Self { id, column: column.to_string(), values: folded, custom: customs, color, enabled: true })
+        let condition = ColumnCondition { column: column.to_string(), values: folded, custom: customs };
+        Ok(Self { id, condition, color, enabled: true })
     }
 
     /// Whether a row holding `value` in this rule's column meets a condition.
     /// A row with no value never does.
     pub fn matches_value(&self, value: Option<&str>) -> bool {
-        let Some(v) = value else { return false };
-        self.values.iter().any(|f| Needle::new(f).equals(v))
-            || self.custom.iter().any(|c| Needle::new(c).is_in(v))
+        ValueTest::new(&self.condition).matches(value)
     }
 
     /// The conditions as shown in the list: `DB, CACHE, "timeout"`.
     pub fn summary(&self) -> String {
-        let mut parts: Vec<String> = self.values.clone();
-        parts.extend(self.custom.iter().map(|c| format!("\"{c}\"")));
+        let mut parts: Vec<String> = self.condition.values.clone();
+        parts.extend(self.condition.custom.iter().map(|c| format!("\"{c}\"")));
         parts.join(", ")
     }
 }
@@ -182,51 +177,23 @@ impl RowPaints {
 }
 
 
-/// A rule with its conditions folded once, to test a whole log against it.
+/// A rule compiled to test a whole log against it.
 struct CompiledRule<'a> {
-    column: &'a str,
-    values: Vec<Needle>,
-    custom: Vec<Needle>,
+    condition: CompiledCondition<'a>,
     paint: Arc<RowPaint>,
-    /// With the column's value ids: whether each value meets the rule, so a
-    /// row is tested by its id instead of its text.
-    ids: Option<RowTable<'a>>,
 }
 
 impl<'a> CompiledRule<'a> {
-    fn new(index: usize, rule: &'a HighlightRule, columns: Option<&'a ViewIndexRead<'a>>) -> Self {
-        let mut compiled = Self {
-            column: &rule.column,
-            values: rule.values.iter().map(|v| Needle::new(v)).collect(),
-            custom: rule.custom.iter().map(|c| Needle::new(c)).collect(),
-            paint: Arc::new(RowPaint { rule: index, color: rule.color.clone(), column: rule.column.clone() }),
-            ids: None,
-        };
-        let col = columns.and_then(|c| c.column(&rule.column).zip(c.ids(&rule.column)));
-        if let Some((col, ids)) = col {
-            let ticked: Vec<&str> = rule.values.iter().map(String::as_str).collect();
-            let table = col
-                .values
-                .iter()
-                .map(|v| ticked.contains(&v.folded.as_str()) || compiled.custom.iter().any(|n| n.is_in(&v.display)))
-                .collect();
-            compiled.ids = Some(ids.with_table(table));
+    fn new(index: usize, rule: &HighlightRule, columns: Option<&'a ViewIndexRead<'a>>) -> Self {
+        let column = rule.condition.column.clone();
+        Self {
+            condition: CompiledCondition::new(&rule.condition, columns),
+            paint: Arc::new(RowPaint { rule: index, color: rule.color.clone(), column }),
         }
-        compiled
     }
 
-    fn matches_value(&self, value: Option<&str>) -> bool {
-        let Some(v) = value else { return false };
-        self.values.iter().any(|n| n.equals(v)) || self.custom.iter().any(|n| n.is_in(v))
-    }
-
-    /// Whether `row` meets the rule: by its value id when the column keeps
-    /// them, else by its text.
     fn matches_row<R: Rows + ?Sized>(&self, entries: &R, row: usize) -> bool {
-        if let Some(meets) = self.ids.as_ref().and_then(|t| t.get(row)) {
-            return meets;
-        }
-        with_value_of(entries, row, self.column, |v| self.matches_value(v))
+        self.condition.matches_row(entries, row)
     }
 }
 
@@ -290,15 +257,12 @@ pub struct TextRule {
     pub id: u64,
     /// The byte of the rows it paints (its place among the rules, from 1).
     pub at: u8,
-    pub column: String,
-    values: Vec<Needle>,
-    custom: Vec<Needle>,
+    pub test: ValueTest,
 }
 
 impl TextRule {
     pub fn matches(&self, value: Option<&str>) -> bool {
-        let Some(v) = value else { return false };
-        self.values.iter().any(|n| n.equals(v)) || self.custom.iter().any(|n| n.is_in(v))
+        self.test.matches(value)
     }
 }
 
@@ -330,14 +294,8 @@ pub fn paint_rows_split<R: Rows + ?Sized>(
         .iter()
         .zip(rules.iter().filter(|r| r.enabled))
         .enumerate()
-        .filter(|(_, (c, _))| c.ids.is_none())
-        .map(|(at, (c, rule))| TextRule {
-            id: rule.id,
-            at: at as u8 + 1,
-            column: rule.column.clone(),
-            values: c.values.clone(),
-            custom: c.custom.clone(),
-        })
+        .filter(|(_, (c, _))| c.condition.ids.is_none())
+        .map(|(at, (c, rule))| TextRule { id: rule.id, at: at as u8 + 1, test: c.condition.text.clone() })
         .collect();
     let Some(first_text) = text.first().map(|t| t.at) else {
         return SplitPaints { paints: paint_rows_with(rules, entries, columns, from), text, unread: Vec::new() };
@@ -350,7 +308,7 @@ pub fn paint_rows_split<R: Rows + ?Sized>(
             let won = compiled.iter().position(|rule| rule.matches_row(entries, row));
             return (won.map_or(0, |at| at as u8 + 1), false);
         }
-        let by_ids = compiled.iter().position(|rule| rule.ids.is_some() && rule.matches_row(entries, row));
+        let by_ids = compiled.iter().position(|rule| rule.condition.ids.is_some() && rule.matches_row(entries, row));
         (by_ids.map_or(0, |at| at as u8 + 1), true)
     });
     let mut unread = Vec::new();
