@@ -2,7 +2,7 @@
 //! reads the text of the rows on screen again from the file (no row text is
 //! kept). No nsh in here.
 
-use log_core::index::{DiskSource, FileIndex, HandleBudget, LineSource, index_source, read_entries, read_lines};
+use log_core::index::{DiskSource, FileIndex, HandleBudget, ByteSource, index_source, read_entries, read_lines};
 use log_core::model::LogLevel;
 use log_core::parser::LineParser;
 use log_core::syntax_color::{Scope, TokenKind, tokenize};
@@ -264,7 +264,7 @@ impl LogFile {
     /// The text of lines `from..from + count` (0-based), one read.
     pub fn raw(&self, from: usize, count: usize) -> Vec<String> {
         let to = (from + count).min(self.len());
-        read_lines(self.source.as_ref() as &dyn LineSource, &self.index.lines, from..to).unwrap_or_default()
+        read_lines(self.source.as_ref() as &dyn ByteSource, &self.index.lines, from..to).unwrap_or_default()
     }
 
     /// Error / Warn counts over the whole file, in `buckets` stretches, and `labels`
@@ -333,7 +333,7 @@ impl LogFile {
     pub fn parsed(&self, from: usize, count: usize) -> Vec<ParsedRow> {
         let to = (from + count).min(self.len());
         let mut parser = LineParser::new();
-        read_entries(self.source.as_ref() as &dyn LineSource, &self.index, from..to, &mut parser)
+        read_entries(self.source.as_ref() as &dyn ByteSource, &self.index, from..to, &mut parser)
             .unwrap_or_default()
             .iter()
             .map(|e| ParsedRow::of(e, String::new()))

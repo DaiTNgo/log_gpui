@@ -3,7 +3,7 @@
 //! lock takes seconds, so its last lines are read on their own first and
 //! shown until Indexing reaches them. Their line numbers are known only then.
 
-use super::LineSource;
+use super::ByteSource;
 use super::line_index::{line_text, split_lines};
 use crate::model::LogEntry;
 use crate::parser::text::LineParser;
@@ -26,7 +26,7 @@ pub struct Tail {
 /// The whole lines in the last `max_bytes` of `source`, parsed with
 /// `parser`. A line cut by the start of the read is left out, unless the
 /// read starts at the top of the file.
-pub fn read_tail(source: &dyn LineSource, max_bytes: usize, parser: &mut LineParser) -> io::Result<Tail> {
+pub fn read_tail(source: &dyn ByteSource, max_bytes: usize, parser: &mut LineParser) -> io::Result<Tail> {
     let end = source.len()?;
     let from = end.saturating_sub(max_bytes as u64);
     let data = source.read_range(from, (end - from) as usize)?;

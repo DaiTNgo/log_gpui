@@ -9,7 +9,7 @@ use super::buffer::{BreakMark, PROVISIONAL_BASE};
 use super::source::BreakKind;
 use crate::index::file::{GenerationStart, IndexedFile};
 use crate::index::indexing::IndexOptions;
-use crate::index::{BytesSource, ChainSource, DiskSource, HandleBudget, LineSource};
+use crate::index::{BytesSource, ChainSource, DiskSource, HandleBudget, ByteSource};
 use crate::remote::copy::{self, StopReason};
 use std::collections::BTreeMap;
 use std::io;
@@ -44,7 +44,7 @@ impl CopyFile {
     /// A copy about to be read into `dir`: nothing yet.
     pub fn reading(name: impl Into<String>, options: IndexOptions) -> io::Result<Self> {
         let chain = Arc::new(ChainSource::new(Arc::new(BytesSource::new(Vec::new()))));
-        let file = IndexedFile::index_now(chain.clone() as Arc<dyn LineSource>, options).map_err(io::Error::other)?;
+        let file = IndexedFile::index_now(chain.clone() as Arc<dyn ByteSource>, options).map_err(io::Error::other)?;
         Ok(Self {
             name: name.into(),
             chain,
