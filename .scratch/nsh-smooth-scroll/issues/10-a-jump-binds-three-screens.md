@@ -10,10 +10,10 @@ Parent: `.scratch/nsh-smooth-scroll/PRD.md`
 
 **Blocked by:** None (can start immediately).
 
-**Status:** open (the cheaper rows are in; the p99 goal not verified, and the fewer rows bound need nsh)
+**Status:** resolved (both boxes met on macOS; fewer rows bound on a jump still needs nsh, see the comments)
 
-- [ ] `frame_probe`'s "drag, frames with new rows": p99 under 8.3 ms on macOS.
-- [ ] The wheel phases no slower than ticket 09's numbers.
+- [x] `frame_probe`'s "drag, frames with new rows": p99 under 8.3 ms on macOS.
+- [x] The wheel phases no slower than ticket 09's numbers.
 
 ## Comments
 
@@ -44,3 +44,13 @@ Parent: `.scratch/nsh-smooth-scroll/PRD.md`
   **To verify (open):** run `cargo bench --bench frame_probe` on a quiet machine (nothing compiling) a few times: the first box holds if "drag, new rows" p99 < 8.3. Not measured: the main thread (`NSH_FPS=1` in the real window, ticket 09's command; fewer mount items help it most) and the Cloud PC.
 
   Tests: lib (201) and main_view_scroll, smoke, row_redraws, live_row_redraws, search, filter_highlights, focus_pane, bookmarks, columns, time_deltas, palette, go_to_time, view_navigation, no_literals, kept_bookmarks, bookmark_lists pass; `cargo check` of the app (no `testing`) has no warnings; `log_core` `index::file::tests::entries_in_reads_what_entry_reads` (new) passes.
+- 2026-12-13: Verified on a quiet machine (user's run, macOS, `bench` profile, main at 8d8c843, row test ids off):
+
+  | phase | frames | median | p99 | max | > 8.3 ms | rows med/p99 | text med/p99 | layout med/p99 | rows/f | items |
+  |---|---|---|---|---|---|---|---|---|---|---|
+  | wheel 3 rows | 400 | 0.24 | 0.43 | 0.45 | 0 | 0.03/0.18 | 0.05/0.09 | 0.15/0.24 | 3.0 | 20 |
+  | wheel 20 rows | 303 | 1.25 | 1.76 | 6.89 | 0 | 0.21/0.40 | 0.29/0.40 | 0.72/0.98 | 20.2 | 130 |
+  | drag the bar | 170 | 0.02 | 6.54 | 6.68 | 0 | 0.00/1.48 | 0.00/1.61 | 0.02/3.61 | 56.8 | 367 |
+  | drag, new rows | 84 | **5.59** | **6.60** | 6.68 | **0** | 1.30/1.49 | 1.51/1.63 | 2.74/3.62 | 115.0 | 741 |
+
+  Against ticket 09 (7.83 / 9.54, 25% over): p99 under 8.3 ms with no frame over, so both boxes hold; the wheel is faster (3 rows p99 0.99 -> 0.43, 20 rows p99 4.57 -> 1.76). Still not measured: the main thread (`NSH_FPS=1` in the real window) and the Cloud PC (ticket 09). Follow-up outside this app: ask nsh for `ListLayout::paced(true)` or `ListLayout::overscan(..)` for Rust `virtual_list`s (~38 rows bound on a jump instead of ~115).
