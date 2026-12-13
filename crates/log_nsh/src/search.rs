@@ -181,14 +181,16 @@ impl Search {
     }
 }
 
-/// Every row of `space` the Search matches, or `None` once a newer Search
-/// was typed (looked at between blocks of rows). Runs off the UI thread.
-pub fn scan(space: &Space, c: &Compiled, generation: u64) -> Option<RowSet> {
+/// Every row of `space` the Search matches, or `None` once `cancel` says
+/// to stop (asked between blocks of rows). The user's Search cancels when a
+/// newer Search was typed; other callers (MCP `search_rows`) pass their own.
+/// Runs off the UI thread.
+pub fn scan(space: &Space, c: &Compiled, cancel: &dyn Fn() -> bool) -> Option<RowSet> {
     let n = space.len();
     let mut out = RowSet::new();
     let mut from = 0;
     while from < n {
-        if GENERATION.load(Ordering::Relaxed) != generation {
+        if cancel() {
             return None;
         }
         let to = (from + SCAN_BLOCK).min(n);
@@ -276,7 +278,7 @@ pub fn install(w: Ws) {
                             let space = sp.space.clone();
                             let c2 = c.clone();
                             let Ok(Some((rows, marks))) = blocking(move || {
-                                let rows = scan(&space, &c2, generation)?;
+                                let rows = scan(&space, &c2, &|| GENERATION.load(Ordering::Relaxed) != generation)?;
                                 let marks = marks(&rows, space.len(), MATCH_BUCKETS);
                                 Some((rows, marks))
                             })
@@ -430,6 +432,16 @@ mod tests {
         assert_eq!(r.ranges("a 503 b"), vec![(2, 5, 0)]);
         let bad = Compiled::compile("time(out", true).err().unwrap();
         assert_eq!(bad.message, "Not a valid regex: unclosed group");
+    }
+
+    #[test]
+    fn scan_finds_rows_and_stops_when_cancelled() {
+        let sp = crate::grid::tests::space_of("search_scan", 30);
+        let c = Compiled::compile(r"line 1\d*$", true).unwrap().unwrap();
+        let rows = scan(&sp.space, &c, &|| false).expect("not cancelled");
+        // "line 1", "line 10".."line 19".
+        assert_eq!(rows.len(), 11);
+        assert!(scan(&sp.space, &c, &|| true).is_none());
     }
 
     #[test]
