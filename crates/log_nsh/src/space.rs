@@ -212,7 +212,7 @@ impl Space {
         let reading = Reading::of(applied.cloned(), kept);
         let mut parsed = Vec::new();
         for path in paths {
-            match crate::formats::parsed_as(path, reading.format.as_ref()) {
+            match crate::formats::parsed_along(path, reading.format.as_ref(), paths) {
                 Ok(p) => parsed.push((path.clone(), p, false)),
                 Err(e) if e.kind() == io::ErrorKind::NotFound || matches!(path.try_exists(), Ok(false)) => {
                     parsed.push((path.clone(), ParsedFile::failed(format!("{}: not found", path.display())), true));

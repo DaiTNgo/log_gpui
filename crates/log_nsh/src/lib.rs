@@ -70,6 +70,7 @@ mod duration_fmt;
 mod focus_pane;
 mod grid;
 mod history;
+mod index_cache;
 mod inspector;
 mod kept_bookmarks;
 mod kit;
@@ -179,6 +180,8 @@ pub fn App() -> impl IntoElement {
     kept_bookmarks::install(w);
     // The Log Spaces and tabs kept at quit come back; the tab shown then is
     // read, unless a file from the command line is to show.
+    // Before the saved Log Spaces are read: their files open through it.
+    index_cache::install(w);
     saved::install(w, open_path().is_none());
     space_cleanup::install(w);
     archives::install(w);

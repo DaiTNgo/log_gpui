@@ -57,13 +57,25 @@ pub fn spaces_of<E>(read: &Result<Option<crate::saved::SpacesFile>, E>) -> Optio
 /// Starts the sweep of the app's two folders for the saved Log Spaces
 /// `spaces`, on a thread of its own: the caller does not wait for it.
 pub fn start(spaces: Vec<SpaceEntry>) {
-    start_in(spaces, crate::devices::copies_root(), crate::archives::cache_root());
+    start_in(spaces, crate::devices::copies_root(), crate::archives::cache_root(), crate::index_cache::root());
 }
 
-fn start_in(spaces: Vec<SpaceEntry>, copies: PathBuf, cache: PathBuf) -> Option<std::thread::JoinHandle<usize>> {
+fn start_in(spaces: Vec<SpaceEntry>, copies: PathBuf, cache: PathBuf, index: PathBuf) -> Option<std::thread::JoinHandle<usize>> {
     // Asked for now: what is written from here on is not the sweep's to take.
     let before = SystemTime::now();
-    std::thread::Builder::new().name("disk-sweep".into()).spawn(move || sweep(&spaces, &copies, &cache, before)).ok()
+    std::thread::Builder::new()
+        .name("disk-sweep".into())
+        .spawn(move || sweep(&spaces, &copies, &cache, before) + sweep_index_cache(&spaces, &cache, &index))
+        .ok()
+}
+
+/// Drops from the Index Cache at `index` the caches of files none of
+/// `spaces` reads (nor an open tab), those not opened for long, and broken
+/// ones. How many went.
+pub fn sweep_index_cache(spaces: &[SpaceEntry], cache: &Path, index: &Path) -> usize {
+    let abs = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    let keep: HashSet<PathBuf> = kept(spaces, cache).iter().map(|p| abs(p)).collect();
+    crate::index_cache::sweep_in(index, |p| keep.contains(&abs(p)))
 }
 
 #[cfg(test)]
@@ -204,6 +216,25 @@ mod tests {
     }
 
     #[test]
+    fn the_index_caches_of_files_no_saved_log_space_reads_go() {
+        use log_core::index::cache::IndexCache;
+        let (root, copies, cache) = config("index");
+        let index = root.join("index-cache");
+        let store = IndexCache::new(index.clone(), 64);
+        let (read, copy, unread) = (root.join("app.log"), copies.join("web1/app/app.log"), root.join("old.log"));
+        for f in [&read, &copy, &unread] {
+            put(f);
+            store.write_encoded(&f.to_string_lossy(), "k", &Default::default(), b"x", 1, &[]).unwrap();
+        }
+        let spaces = vec![entry(1, vec![SourceSpec::Local(read.clone()), copy_of(&copy)])];
+        assert_eq!(sweep_index_cache(&spaces, &cache, &index), 1);
+        let has = |p: &Path| store.lines_of(&p.to_string_lossy()).is_some();
+        assert!(has(&read) && has(&copy) && !has(&unread));
+        assert!(read.exists() && copy.exists() && unread.exists(), "the files themselves stay");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn what_is_written_while_the_sweep_runs_stays() {
         let (root, copies, cache) = config("meanwhile");
         let asked = SystemTime::now() - std::time::Duration::from_secs(60);
@@ -222,7 +253,7 @@ mod tests {
         put(&part);
         // The file is older than the asking, whatever the clock's step.
         std::thread::sleep(std::time::Duration::from_millis(50));
-        let sweeping = start_in(Vec::new(), copies, cache).expect("a thread");
+        let sweeping = start_in(Vec::new(), copies, cache, root.join("index-cache")).expect("a thread");
         assert_ne!(sweeping.thread().id(), std::thread::current().id());
         assert_eq!(sweeping.join().unwrap(), 1);
         assert!(!part.exists());

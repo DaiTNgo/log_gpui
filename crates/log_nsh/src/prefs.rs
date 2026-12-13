@@ -38,7 +38,7 @@ impl SetPage {
             SetPage::Appearance => "The colors of the whole app. Themes in Zed's format; add your own to the themes folder.",
             SetPage::LogView => "How lines look in the view, the Focus Pane and the Inspector.",
             SetPage::Live => "How much of each remote file the app keeps and reads. One value for the whole app.",
-            SetPage::Memory => "What the app keeps in memory for tabs you are not looking at, and on disk for Archives.",
+            SetPage::Memory => "What the app keeps in memory for tabs you are not looking at, and on disk for Archives and large files.",
             SetPage::Keymap => "Which shortcut runs which command. Same commands as the Command Palette (⌘K).",
             SetPage::Formats => "Templates that turn a line into columns. Shared by every Project.",
             SetPage::Terminal => "The / commands of the Terminal and their shortcuts.",
@@ -91,7 +91,7 @@ const fn def(page: SetPage, key: &'static str, label: &'static str, place: &'sta
 pub const DENSITY_OPTS: &[(&str, &str)] = &[("compact", "Compact"), ("comfortable", "Comfortable")];
 
 /// Every setting, page by page.
-pub const DEFS: [Def; 16] = [
+pub const DEFS: [Def; 18] = [
     def(SetPage::Appearance, "theme", "Theme", "all windows", "The colors of every window, light or dark. Moving through the list shows each one; Esc goes back.", Kind::Theme, true),
     def(SetPage::LogView, "searchHighlight", "Search Highlight", "Focus Pane", "Paint what the Search above finds in the Focus Pane. Off, the pane only lists the lines.", Kind::Switch(true), true),
     def(SetPage::LogView, "syntaxColor", "Syntax Color", "", "Color timestamps, levels, numbers, strings, IDs and stack traces by kind. Text color only, never a background.", Kind::Switch(true), true),
@@ -108,6 +108,8 @@ pub const DEFS: [Def; 16] = [
     def(SetPage::Live, "globScan", "Look for new files every", "", "How often a Live Glob checks its folder for files that start to match.", Kind::Number { def: 5, unit: "s" }, true),
     def(SetPage::Memory, "warmBudget", "Warm Tab Budget", "all tabs", "Memory tabs you left may keep so they come back at once. 0 turns it off: a tab stops holding lines as soon as you leave it.", Kind::Number { def: 512, unit: "MB" }, false),
     Def { group: "Disk", ..def(SetPage::Memory, "archiveCache", "Archive Cache Limit", "all Archives", "The most disk space the files unpacked from Archives may take. Past it, the ones opened longest ago that no open Log Space reads go; they are unpacked again when their Log Space is opened. 0: no limit.", Kind::Number { def: 20, unit: "GB" }, true) },
+    def(SetPage::Memory, "indexCache", "Index Cache", "all files", "Keep on disk what reading a large file built, so it opens again at once, even after a restart. Only what was written since is read. Off: every kept index is deleted.", Kind::Switch(true), true),
+    def(SetPage::Memory, "indexCacheLimit", "Index Cache Limit", "", "The most disk space the Index Cache may take. Past it, the indexes opened longest ago go, never those of the open tabs.", Kind::Number { def: 1024, unit: "MB" }, true),
 ];
 
 pub fn def_of(key: &str) -> Option<&'static Def> {

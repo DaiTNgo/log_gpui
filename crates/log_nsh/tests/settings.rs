@@ -252,3 +252,32 @@ fn the_archive_cache_limit_shows_with_the_space_the_cache_takes_now() {
     assert_eq!(app.screen().input_text("id:set-archiveCache-input").unwrap(), Some("20"));
     let _ = std::fs::remove_file(&held);
 }
+
+#[test]
+fn the_index_cache_is_on_with_a_limit_and_switched_off_it_is_deleted() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let mut app = app();
+    // Written after the start (its sweep is over): a kept index.
+    let held = dir().join("config/index-cache/00000000000000ab/index.bin");
+    std::fs::create_dir_all(held.parent().unwrap()).unwrap();
+    std::fs::write(&held, b"x").unwrap();
+
+    app.press("id:settings").unwrap();
+    settle(&mut app, 300);
+    app.press("id:set-page-mem").unwrap();
+    settle(&mut app, 500);
+    let all = texts(&app);
+    assert!(all.iter().any(|x| x == "Index Cache") && all.iter().any(|x| x == "Index Cache Limit"), "{all:?}");
+    assert_eq!(checked(&app, "id:set-indexCache"), Some(Checked::True), "on by default");
+    assert_eq!(app.screen().input_text("id:set-indexCacheLimit-input").unwrap(), Some("1,024"), "the default, in MB");
+
+    app.press("id:set-indexCache").unwrap();
+    settle(&mut app, 500);
+    assert_eq!(checked(&app, "id:set-indexCache"), Some(Checked::False));
+    let kept = std::fs::read_to_string(dir().join("config/settings.tsv")).unwrap();
+    assert!(kept.contains("indexCache\tfalse"), "{kept}");
+    assert!(!dir().join("config/index-cache").exists(), "switched off, every kept index goes");
+    app.press("id:reset-indexCache").unwrap();
+    settle(&mut app, 300);
+    assert_eq!(checked(&app, "id:set-indexCache"), Some(Checked::True));
+}
