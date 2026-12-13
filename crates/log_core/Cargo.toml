@@ -55,11 +55,7 @@ rayon = "1.12"
 
 # State files are saved through a uniquely named temp file in the same
 # folder, flushed and renamed over the real one (`fs_util::write_atomic`).
-# `ui_model::testing` (TestApp) also keeps its files in a temp dir.
 tempfile = "3"
-
-[features]
-testing = []
 
 [dev-dependencies]
 tempfile = "3"
@@ -71,15 +67,3 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
-
-[[test]]
-name = "ui_model_workspace_empty_canvas"
-required-features = ["testing"]
-
-[[test]]
-name = "ui_model_workspace_tabs"
-required-features = ["testing"]
-
-[[test]]
-name = "ui_model_app_index_cache"
-required-features = ["testing"]

@@ -15,7 +15,7 @@ Native Shell (nsh, v0.8.1) builds each view from the platform's own controls (Ap
 The whole UI moves to nsh, written entirely in Rust (template `rust`; no TSX, no QuickJS in the app). This was decided by the maintainer, ahead of the open verification items below. It replaces GPUI at the end of the migration.
 
 - Row-level work (read, parse, Filter, Search, Highlight, count, histogram) runs in `log_core` on background threads. The UI only keeps visible rows and results.
-- Screen state and commands live in plain Rust view-models in `log_core::ui_model`, shared by the GPUI and nsh layers while both exist.
+- Screen state and commands live in `log_nsh`, next to the views that show them. `log_core` is the UI-free core: rows, parsing, Filter, Search, Highlight, Remote, Live and the saved workspace state, with no screen state of its own.
 - `crates/log_nsh` is a second binary next to `log_gpui`, on the same data directory and session format. It replaces `log_gpui` when it meets every requirement in `openspec/specs/`.
 - No embedding into the GPUI app: `gpui-pre` does not match nsh's `gpui-fast`.
 
@@ -33,3 +33,7 @@ The whole UI moves to nsh, written entirely in Rust (template `rust`; no TSX, no
 - `russh` with RSA conflicts with `quickjs-jit-stdlib`, which the nsh CLI always pulls in. A decision is needed: patch it, drop RSA, or isolate SSH.
 - Still unverified, tracked as tasks 1.8–1.12 and treated as risks to the migration, not as gates: real-window frame time against GPUI, the unexplained hitches, real Vietnamese IME, Windows and Linux builds, column resize, horizontal scroll by widest line, cross-row text selection, menus, dialogs and file drop, and `russh` authentication. If any of these proves unworkable in nsh, revisit this ADR.
 - The core crate `log_core` has no GPUI or nsh dependency, which limits the blast radius of this choice.
+
+## Amendment (2026-12-13)
+
+The first version of this ADR put screen state in plain Rust view-models in `log_core::ui_model`, shared by the GPUI and nsh layers while both existed. `log_nsh` never used them: it keeps its own screen state. With `log_gpui` out of the workspace, `log_core::ui_model` (its view-models, port traits and tests) was removed (solid-kiss-refactor 02). `log_nsh` owns its screen state; `log_core` is the UI-free core.
