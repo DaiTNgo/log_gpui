@@ -1,0 +1,396 @@
+//! A Device in memory, for tests (feature `testing`).
+
+use super::*;
+use log_core::live::{BreakKind, SourceCommand, SourceEvent, SourceHandle, SourceStatus};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use tokio::sync::{mpsc, oneshot};
+
+/// Where a fake Shell's output goes; emptied, the Shell ends.
+type ShellSlot = Arc<Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>>>;
+
+/// A Device in memory, for tests and demos: folders and files are whatever
+/// [`FakeRemote::put`] adds; a host with `ask` in it asks a verification
+/// code, one with `pw` a password (files cannot be read before it is given), one with `down` cannot be reached; the Shell echoes what is typed
+/// and [`FakeRemote::drop_shells`] loses the connection.
+#[derive(Default)]
+pub struct FakeRemote {
+    files: Mutex<HashMap<String, Vec<u8>>>,
+    dirs: Mutex<Vec<String>>,
+    shells: Mutex<Vec<ShellSlot>>,
+    cwd: Mutex<String>,
+    pub downloads: Mutex<Vec<String>>,
+    /// The network is down: nothing connects or lists.
+    down: std::sync::atomic::AtomicBool,
+    /// How long an upload takes, in ms.
+    upload_ms: std::sync::atomic::AtomicU64,
+    /// Every command [`Remote::exec`] ran, oldest first.
+    pub ran: Mutex<Vec<String>>,
+    /// The files and commands followed, newest last.
+    follows: Mutex<Vec<FakeFollow>>,
+    /// The Devices whose connection was ended ([`Remote::disconnect`]), in order.
+    pub disconnected: Mutex<Vec<String>>,
+    /// Each file or command followed, with the Starting Time asked, oldest first.
+    pub starts: Mutex<Vec<(String, Option<String>)>>,
+    /// The Devices signed in to (a host with `pw` in it asks a password the first time).
+    signed: Arc<Mutex<std::collections::HashSet<String>>>,
+}
+
+/// One file or command a [`FakeRemote`] follows: what it sends and what the app told it.
+struct FakeFollow {
+    what: Follow,
+    events: async_channel::Sender<SourceEvent>,
+    told: Arc<Mutex<Vec<SourceCommand>>>,
+}
+
+impl FakeRemote {
+    pub fn new() -> Arc<Self> {
+        let f = FakeRemote::default();
+        *f.cwd.lock().unwrap() = "/var/log/".to_string();
+        f.upload_ms.store(150, Ordering::SeqCst);
+        Arc::new(f)
+    }
+
+    /// Adds a file (and its folders).
+    pub fn put(&self, path: &str, content: &str) {
+        self.files.lock().unwrap().insert(path.to_string(), content.as_bytes().to_vec());
+        let mut dirs = self.dirs.lock().unwrap();
+        let mut d = dir_of(path);
+        while d.len() > 1 {
+            if !dirs.contains(&d) {
+                dirs.push(d.clone());
+            }
+            d = dir_of(&d[..d.len() - 1]);
+        }
+    }
+
+    /// Deletes a file (its folders stay).
+    pub fn remove(&self, path: &str) {
+        self.files.lock().unwrap().remove(path);
+    }
+
+    /// The folder the Shell says it is in.
+    pub fn set_cwd(&self, dir: &str) {
+        *self.cwd.lock().unwrap() = dir.to_string();
+    }
+
+    /// Ends every Shell, as a lost connection does.
+    pub fn drop_shells(&self) {
+        for slot in self.shells.lock().unwrap().drain(..) {
+            slot.lock().unwrap().take();
+        }
+    }
+
+    /// Takes the network down (or brings it back).
+    pub fn set_down(&self, down: bool) {
+        self.down.store(down, Ordering::SeqCst);
+    }
+
+    pub fn set_upload_ms(&self, ms: u64) {
+        self.upload_ms.store(ms, Ordering::SeqCst);
+    }
+
+    /// Sends `event` to every source following `path` (or the command `path`).
+    fn send(&self, path: &str, event: SourceEvent) {
+        for f in self.follows.lock().unwrap().iter() {
+            let on = match &f.what {
+                Follow::File(p) | Follow::Command(p) => p == path,
+            };
+            if on {
+                let _ = f.events.try_send(event.clone());
+            }
+        }
+    }
+
+    /// `text` is written at the end of the file `path` (or printed by the
+    /// command): its whole lines go to the sources that follow it.
+    pub fn grow(&self, path: &str, text: &str) {
+        self.files.lock().unwrap().entry(path.to_string()).or_default().extend_from_slice(text.as_bytes());
+        let lines: Vec<String> = text.lines().map(str::to_string).collect();
+        let bytes = lines.iter().map(|l| l.len() as u32 + 1).collect();
+        self.send(path, SourceEvent::Append { lines, bytes, streams: None });
+    }
+
+    /// The connection of the sources that follow `path` drops: they reconnect.
+    pub fn lose(&self, path: &str) {
+        self.send(path, SourceEvent::Break { kind: BreakKind::Disconnected });
+        self.send(path, SourceEvent::Status(SourceStatus::Reconnecting));
+    }
+
+    /// Another try to reconnect failed.
+    pub fn retry_fails(&self, path: &str) {
+        self.send(path, SourceEvent::Status(SourceStatus::Reconnecting));
+    }
+
+    /// The connection is back: the sources read on where they stopped.
+    pub fn restore(&self, path: &str) {
+        self.send(path, SourceEvent::Status(SourceStatus::Live));
+    }
+
+    /// The file was rotated: `text` is the start of the new file at `path`.
+    pub fn rotate(&self, path: &str, text: &str) {
+        self.files.lock().unwrap().insert(path.to_string(), Vec::new());
+        self.send(path, SourceEvent::Break { kind: BreakKind::Rotated });
+        self.grow(path, text);
+    }
+
+    /// What the app told the sources that follow `path`, oldest first.
+    pub fn told(&self, path: &str) -> Vec<SourceCommand> {
+        self.follows
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|f| matches!(&f.what, Follow::File(p) | Follow::Command(p) if p == path))
+            .flat_map(|f| f.told.lock().unwrap().clone())
+            .collect()
+    }
+
+    /// How many sources follow something now (closed ones left out).
+    pub fn following(&self) -> usize {
+        self.follows.lock().unwrap().iter().filter(|f| !f.events.is_closed() && !f.told.lock().unwrap().contains(&SourceCommand::Close)).count()
+    }
+}
+
+impl Remote for FakeRemote {
+    fn connect(&self, d: &Device, events: mpsc::UnboundedSender<ConnEvent>) {
+        let d = d.clone();
+        let down = self.down.load(Ordering::SeqCst);
+        let signed = self.signed.clone();
+        std::thread::spawn(move || {
+            let _ = events.send(ConnEvent::Step(format!("Reached {}:{}", d.host, d.port)));
+            if down || d.host.contains("down") {
+                let _ = events.send(ConnEvent::Failed("Network is unreachable".into()));
+                return;
+            }
+            if d.host.contains("pw") {
+                let (reply, answer) = oneshot::channel();
+                let _ = events.send(ConnEvent::Ask { title: format!("{} asks for a password", d.name), prompts: vec![("Password".into(), false)], reply });
+                match answer.blocking_recv().ok().flatten() {
+                    Some(v) if v.first().is_some_and(|c| !c.is_empty()) => {
+                        signed.lock().unwrap().insert(d.name.clone());
+                    }
+                    _ => {
+                        let _ = events.send(ConnEvent::Failed("Cancelled".into()));
+                        return;
+                    }
+                }
+            }
+            if d.host.contains("ask") {
+                let (reply, answer) = oneshot::channel();
+                let _ = events.send(ConnEvent::Ask { title: format!("{} asks a question", d.name), prompts: vec![("Verification code".into(), true)], reply });
+                match answer.blocking_recv().ok().flatten() {
+                    Some(v) if v.first().is_some_and(|c| !c.is_empty()) => {}
+                    _ => {
+                        let _ = events.send(ConnEvent::Failed("Cancelled".into()));
+                        return;
+                    }
+                }
+            }
+            let _ = events.send(ConnEvent::Ready(Some(38)));
+        });
+    }
+
+    fn disconnect(&self, d: &Device) {
+        self.disconnected.lock().unwrap().push(d.name.clone());
+        self.drop_shells();
+    }
+
+    fn list(&self, _d: &Device, dir: &str) -> Result<Vec<FileEntry>, String> {
+        if self.down.load(Ordering::SeqCst) {
+            return Err("Connection lost".into());
+        }
+        let dirs = self.dirs.lock().unwrap();
+        if dir != "/" && !dirs.iter().any(|d| d == dir) {
+            return Err(format!("No such folder: {dir}"));
+        }
+        let mut out: Vec<FileEntry> = Vec::new();
+        for d in dirs.iter() {
+            if d.len() > dir.len() && d.starts_with(dir) && !d[dir.len()..d.len() - 1].contains('/') {
+                out.push(FileEntry { name: d[dir.len()..d.len() - 1].to_string(), is_dir: true, size: 0, modified: None });
+            }
+        }
+        for (p, c) in self.files.lock().unwrap().iter() {
+            if dir_of(p) == dir {
+                out.push(FileEntry { name: p[dir.len()..].to_string(), is_dir: false, size: c.len() as u64, modified: Some(1_796_800_000) });
+            }
+        }
+        out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.cmp(&b.name)));
+        Ok(out)
+    }
+
+    fn mkdir(&self, _d: &Device, path: &str) -> Result<(), String> {
+        let p = if path.ends_with('/') { path.to_string() } else { format!("{path}/") };
+        self.dirs.lock().unwrap().push(p);
+        Ok(())
+    }
+
+    fn delete(&self, _d: &Device, path: &str, is_dir: bool) -> Result<(), String> {
+        if is_dir {
+            let p = if path.ends_with('/') { path.to_string() } else { format!("{path}/") };
+            self.dirs.lock().unwrap().retain(|d| d != &p);
+        } else {
+            self.files.lock().unwrap().remove(path);
+        }
+        Ok(())
+    }
+
+    fn upload(&self, _d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
+        let bytes = std::fs::read(local).map_err(|e| e.to_string())?;
+        let n = bytes.len() as u64;
+        progress(n / 2, n);
+        std::thread::sleep(std::time::Duration::from_millis(self.upload_ms.load(Ordering::SeqCst)));
+        self.files.lock().unwrap().insert(remote.to_string(), bytes);
+        progress(n, n);
+        Ok(())
+    }
+
+    fn download(&self, _d: &Device, remote: &str, local: &Path, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
+        let bytes = self.files.lock().unwrap().get(remote).cloned().ok_or_else(|| format!("No such file: {remote}"))?;
+        if let Some(p) = local.parent() {
+            let _ = std::fs::create_dir_all(p);
+        }
+        std::fs::write(local, &bytes).map_err(|e| e.to_string())?;
+        progress(bytes.len() as u64, bytes.len() as u64);
+        self.downloads.lock().unwrap().push(remote.to_string());
+        Ok(())
+    }
+
+    fn shell(&self, d: &Device, _cols: u32, _rows: u32) -> Result<Shell, String> {
+        let (otx, orx) = mpsc::unbounded_channel();
+        let (itx, mut irx) = mpsc::unbounded_channel::<ShellIn>();
+        let prompt = format!("{}@{}:~$ ", d.user, d.name);
+        let _ = otx.send(prompt.clone().into_bytes());
+        // The output's only sender sits in a slot: emptying it ends the Shell.
+        let slot: ShellSlot = Arc::new(Mutex::new(Some(otx)));
+        self.shells.lock().unwrap().push(slot.clone());
+        // Echo each line typed; a line ends with a new prompt.
+        std::thread::spawn(move || {
+            while let Some(m) = irx.blocking_recv() {
+                match m {
+                    ShellIn::Data(b) => {
+                        let text = String::from_utf8_lossy(&b).replace('\r', "\r\n");
+                        let mut out = text.clone();
+                        if text.ends_with('\n') {
+                            out.push_str(&prompt);
+                        }
+                        let sent = slot.lock().unwrap().as_ref().is_some_and(|o| o.send(out.into_bytes()).is_ok());
+                        if !sent {
+                            break;
+                        }
+                    }
+                    ShellIn::Resize(..) => {}
+                    ShellIn::Close => break,
+                }
+            }
+        });
+        Ok(Shell { output: orx, input: itx, pid: Arc::new(AtomicU32::new(4242)) })
+    }
+
+    /// Like the real sources: the last `window` lines of the file at once,
+    /// older ones as the window grows (Load more), new ones as [`FakeRemote::grow`] writes them.
+    fn follow(&self, d: &Device, what: &Follow, window: usize) -> Result<SourceHandle, String> {
+        if self.down.load(Ordering::SeqCst) {
+            return Err("Network is unreachable".into());
+        }
+        let (events, event_rx) = async_channel::unbounded();
+        let (commands, command_rx) = async_channel::unbounded::<SourceCommand>();
+        let all: Vec<String> = match what {
+            Follow::File(p) => self.files.lock().unwrap().get(p).map(|b| String::from_utf8_lossy(b).lines().map(str::to_string).collect()).unwrap_or_default(),
+            Follow::Command(_) => Vec::new(),
+        };
+        // A Device not signed in yet cannot be read: it says so, and reads on Reconnect.
+        let (device, locked) = (d.name.clone(), d.host.contains("pw") && !self.signed.lock().unwrap().contains(&d.name));
+        let signed = self.signed.clone();
+        if locked {
+            let _ = events.try_send(SourceEvent::Status(SourceStatus::NeedsSecret));
+        } else {
+            let _ = events.try_send(SourceEvent::Status(SourceStatus::Live));
+        }
+        // The oldest line sent so far.
+        let mut first = all.len().saturating_sub(window);
+        let tail: Vec<String> = all[first..].to_vec();
+        let bytes: Vec<u32> = tail.iter().map(|l| l.len() as u32 + 1).collect();
+        let end: u64 = bytes.iter().map(|b| *b as u64).sum();
+        if !locked {
+            let _ = events.try_send(SourceEvent::Tail { lines: tail.clone(), generation: 0, bytes: bytes.clone(), end_offset: end });
+        }
+        if first > 0 && !locked {
+            let _ = events.try_send(SourceEvent::Break { kind: BreakKind::LeftWindow });
+        }
+        let told: Arc<Mutex<Vec<SourceCommand>>> = Arc::default();
+        let (t2, tx) = (told.clone(), events.clone());
+        std::thread::spawn(move || {
+            let mut cleared = false;
+            let mut locked = locked;
+            while let Ok(c) = command_rx.recv_blocking() {
+                t2.lock().unwrap().push(c.clone());
+                match c {
+                    SourceCommand::Close => return,
+                    SourceCommand::Reconnect if locked => {
+                        if signed.lock().unwrap().contains(&device) {
+                            locked = false;
+                            let _ = tx.try_send(SourceEvent::Status(SourceStatus::Live));
+                            let _ = tx.try_send(SourceEvent::Tail { lines: tail.clone(), generation: 0, bytes: bytes.clone(), end_offset: end });
+                        } else {
+                            let _ = tx.try_send(SourceEvent::Status(SourceStatus::NeedsSecret));
+                        }
+                    }
+                    SourceCommand::Clear => cleared = true,
+                    // A bigger window: older lines, newest of them first sent last.
+                    SourceCommand::SetWindow(n) if !cleared && first > 0 => {
+                        let held = all.len() - first;
+                        let want = n.saturating_sub(held).min(first);
+                        if want > 0 {
+                            let older: Vec<String> = all[first - want..first].to_vec();
+                            first -= want;
+                            let bytes = older.iter().map(|l| l.len() as u32 + 1).collect();
+                            let _ = tx.try_send(SourceEvent::Backfill { lines: older, generation: 0, bytes });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        });
+        self.follows.lock().unwrap().push(FakeFollow { what: what.clone(), events, told });
+        Ok(SourceHandle { events: event_rx, commands })
+    }
+
+    /// Notes the Starting Time asked, then follows as [`Remote::follow`] does
+    /// (the fake reads the last lines whatever the time).
+    fn follow_from(&self, d: &Device, what: &Follow, window: usize, start: Option<&str>) -> Result<SourceHandle, String> {
+        let on = match what {
+            Follow::File(p) | Follow::Command(p) => p.clone(),
+        };
+        self.starts.lock().unwrap().push((on, start.map(str::to_string)));
+        self.follow(d, what, window)
+    }
+
+    fn shell_cwd(&self, _d: &Device, _pid: u32) -> Option<String> {
+        Some(self.cwd.lock().unwrap().clone())
+    }
+
+    /// `echo …` prints what follows, `false` or `exit N` fails, anything
+    /// else prints `ran: <command>`; a Device that cannot be reached fails.
+    fn exec(&self, d: &Device, command: &str, out: &mut dyn FnMut(ExecOut)) -> Result<Option<u32>, String> {
+        if self.down.load(Ordering::SeqCst) || d.host.contains("down") {
+            return Err("Network is unreachable".into());
+        }
+        self.ran.lock().unwrap().push(command.to_string());
+        let c = command.trim();
+        if let Some(rest) = c.strip_prefix("echo ") {
+            out(ExecOut::Stdout(format!("{}\n", rest.trim_matches(['"', '\''])).into_bytes()));
+            return Ok(Some(0));
+        }
+        if c == "false" {
+            return Ok(Some(1));
+        }
+        if let Some(n) = c.strip_prefix("exit ") {
+            out(ExecOut::Stderr(b"exiting\n".to_vec()));
+            return Ok(n.trim().parse().ok());
+        }
+        out(ExecOut::Stdout(format!("ran: {c}\n").into_bytes()));
+        Ok(Some(0))
+    }
+}

@@ -1,0 +1,274 @@
+//! Devices: the machines logs are read from, saved once for the whole app.
+//!
+//! An SSH Device is a `log_core` Server (`servers.json`, the same store and
+//! `~/.ssh/config` import the rest of the app uses). ADB, Serial and Telnet
+//! Devices, and what a Server does not hold (Default Logs), are kept next to
+//! it in `devices.json`.
+//!
+//! Everything that goes over the network sits behind [`Remote`]: the app
+//! uses [`SshRemote`] (log_core's `RemoteHub`); tests use [`FakeRemote`].
+//!
+//! The model is here; [`store`] keeps it, [`remote`] is what goes over the
+//! network, [`ssh`] and `fake` are its two sides.
+
+mod remote;
+mod ssh;
+mod store;
+#[cfg(any(test, feature = "testing"))]
+mod fake;
+
+pub use remote::{
+    ConnEvent, ExecOut, FileEntry, Follow, Remote, Shell, ShellIn, glob_newest, glob_picks, is_glob, remote, set_remote,
+};
+pub use ssh::SshRemote;
+pub use store::Store;
+#[cfg(any(test, feature = "testing"))]
+pub use fake::FakeRemote;
+
+use serde::{Deserialize, Serialize};
+
+/// How the app reaches a Device.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
+pub enum Kind {
+    #[default]
+    Ssh,
+    Adb,
+    Serial,
+    Telnet,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 4] = [Kind::Ssh, Kind::Adb, Kind::Serial, Kind::Telnet];
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Ssh => "SSH",
+            Kind::Adb => "ADB",
+            Kind::Serial => "Serial",
+            Kind::Telnet => "Telnet",
+        }
+    }
+    pub fn word(self) -> &'static str {
+        match self {
+            Kind::Ssh => "ssh",
+            Kind::Adb => "adb",
+            Kind::Serial => "serial",
+            Kind::Telnet => "telnet",
+        }
+    }
+    pub fn help(self) -> &'static str {
+        match self {
+            Kind::Ssh => "Reads files and runs commands on the machine.",
+            Kind::Adb => "Reads logcat, and files on the device through adb.",
+            Kind::Serial => "Reads whatever the device prints on the port.",
+            Kind::Telnet => "Runs a command after signing in; its output is the log.",
+        }
+    }
+}
+
+/// How an SSH Device signs in, as the Settings form shows it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SignIn {
+    Agent,
+    Key,
+    Password,
+}
+
+impl SignIn {
+    pub fn label(self) -> &'static str {
+        match self {
+            SignIn::Agent => "ssh-agent",
+            SignIn::Key => "Key file",
+            SignIn::Password => "Password",
+        }
+    }
+}
+
+/// One saved Device, as the dock and the Device tab show it.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Device {
+    pub name: String,
+    pub kind: Kind,
+    pub host: String,
+    pub user: String,
+    pub port: u16,
+    /// SSH: the Server's id in `servers.json`.
+    pub server_id: Option<String>,
+    pub sign_in: SignIn,
+    /// The key file, when `sign_in` is `Key`.
+    pub key_path: String,
+    /// The Device asks questions after signing in (a one-time code).
+    pub asks: bool,
+    /// The Jump Server's name.
+    pub jump: Option<String>,
+    pub tags: Vec<String>,
+    /// Paths or globs of this Device's logs (`/var/log/api/*.log`).
+    pub default_logs: String,
+    /// The `Host` alias of `~/.ssh/config` it was imported from.
+    pub imported: Option<String>,
+    /// How many Devices go through this one.
+    pub jump_for: usize,
+    /// ADB: the device's serial; Serial: the port; Telnet: the Log command.
+    pub adb_serial: String,
+    pub serial_port: String,
+    pub baud: u32,
+    pub log_command: String,
+}
+
+impl Device {
+    pub fn new(name: &str, kind: Kind) -> Self {
+        Device {
+            name: name.to_string(),
+            kind,
+            host: String::new(),
+            user: String::new(),
+            port: match kind {
+                Kind::Telnet => 23,
+                Kind::Adb => 5555,
+                _ => 22,
+            },
+            server_id: None,
+            sign_in: SignIn::Agent,
+            key_path: String::new(),
+            asks: false,
+            jump: None,
+            tags: Vec::new(),
+            default_logs: String::new(),
+            imported: None,
+            jump_for: 0,
+            adb_serial: String::new(),
+            serial_port: String::new(),
+            baud: 115200,
+            log_command: String::new(),
+        }
+    }
+
+    /// Where it is reached, as the status bar writes it.
+    pub fn address(&self) -> String {
+        match self.kind {
+            Kind::Ssh => {
+                let at = if self.user.is_empty() { self.host.clone() } else { format!("{}@{}", self.user, self.host) };
+                let port = if self.port == 22 { String::new() } else { format!(":{}", self.port) };
+                match &self.jump {
+                    Some(j) => format!("{at}{port} via {j}"),
+                    None => format!("{at}{port}"),
+                }
+            }
+            Kind::Adb if self.host.is_empty() => format!("adb · USB · {}", self.adb_serial),
+            Kind::Adb => format!("adb · Wi-Fi · {}:{}", self.host, self.port),
+            Kind::Serial => format!("{} · {} 8N1", self.serial_port, self.baud),
+            Kind::Telnet => format!("telnet {}:{}", self.host, self.port),
+        }
+    }
+
+    /// The tooltip of its row in the dock.
+    pub fn full(&self) -> String {
+        match self.kind {
+            Kind::Ssh if self.jump_for > 0 => format!("Jump Server · {} · used by {}", self.address(), self.jump_for),
+            Kind::Ssh => format!("{} · {}", self.address(), self.sign_in.label().to_lowercase()),
+            k => format!("{} · {}", k.label(), self.address()),
+        }
+    }
+
+    /// What "Copy address" of its row's menu copies: the whole address,
+    /// with the port even when it is the usual one (`deploy@10.20.4.12:22`);
+    /// the ADB serial (or `host:port` over Wi-Fi); the serial port and its
+    /// speed.
+    pub fn copy_address(&self) -> String {
+        match self.kind {
+            Kind::Ssh if self.user.is_empty() => format!("{}:{}", self.host, self.port),
+            Kind::Ssh => format!("{}@{}:{}", self.user, self.host, self.port),
+            Kind::Adb if self.host.is_empty() => self.adb_serial.clone(),
+            Kind::Serial => format!("{} {}", self.serial_port, self.baud),
+            Kind::Adb | Kind::Telnet => format!("{}:{}", self.host, self.port),
+        }
+    }
+
+    /// Its short address, on its row in the dock: the host (and port when
+    /// not the usual one), the ADB serial, the serial port's name.
+    pub fn short(&self) -> String {
+        let port = |usual: u16| if self.port == usual { String::new() } else { format!(":{}", self.port) };
+        match self.kind {
+            Kind::Ssh => format!("{}{}", self.host, port(22)),
+            Kind::Adb if self.host.is_empty() => format!("USB · {}", self.adb_serial),
+            Kind::Adb => format!("{}:{}", self.host, self.port),
+            Kind::Serial => self.serial_port.rsplit('/').next().unwrap_or(&self.serial_port).to_string(),
+            Kind::Telnet => format!("{}{}", self.host, port(23)),
+        }
+    }
+
+    /// Whether the dock's filter finds it: every word typed is in its name,
+    /// address, kind or tags (`lab adb`).
+    pub fn matches(&self, q: &str) -> bool {
+        let hay = format!("{} {} {} {} {}", self.name, self.full(), self.kind.word(), if self.jump_for > 0 { "jump" } else { "" }, self.tags.join(" ")).to_lowercase();
+        q.to_lowercase().split_whitespace().all(|w| hay.contains(w))
+    }
+
+    /// The folder Files starts in.
+    pub fn home(&self) -> String {
+        let first = self.default_logs.split([',', ' ']).find(|s| !s.is_empty()).unwrap_or("");
+        if !first.is_empty() {
+            return dir_of(first);
+        }
+        match self.kind {
+            Kind::Adb => "/sdcard/".to_string(),
+            _ => "/var/log/".to_string(),
+        }
+    }
+
+    /// Only SSH Devices connect for now: ADB, Serial and Telnet are saved and set up, not read.
+    pub fn supported(&self) -> bool {
+        self.kind == Kind::Ssh
+    }
+}
+
+/// The folder part of a path: itself when it ends in `/`.
+pub fn dir_of(path: &str) -> String {
+    if path.ends_with('/') {
+        return path.to_string();
+    }
+    match path.rfind('/') {
+        Some(i) => path[..=i].to_string(),
+        None => "/".to_string(),
+    }
+}
+
+/// What `devices.json` keeps of a Device that a Server does not.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Extra {
+    pub name: String,
+    #[serde(default)]
+    pub kind: Kind,
+    #[serde(default)]
+    pub host: String,
+    #[serde(default)]
+    pub user: String,
+    #[serde(default)]
+    pub port: u16,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub default_logs: String,
+    #[serde(default)]
+    pub adb_serial: String,
+    #[serde(default)]
+    pub serial_port: String,
+    #[serde(default)]
+    pub baud: u32,
+    #[serde(default)]
+    pub log_command: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filter_finds_by_every_word() {
+        let mut d = Device::new("pixel-7", Kind::Adb);
+        d.adb_serial = "R58N123ABC".into();
+        d.tags = vec!["lab".into(), "android".into()];
+        assert!(d.matches("lab adb"));
+        assert!(d.matches("R58N"));
+        assert!(!d.matches("lab ssh"));
+    }
+}

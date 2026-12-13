@@ -2995,6 +2995,7 @@ dependencies = [
  "chrono",
  "env_logger",
  "log_core",
+ "log_nsh",
  "nsh-base",
  "nsh-core",
  "nsh-engine",
