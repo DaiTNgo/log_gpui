@@ -1053,8 +1053,11 @@ pub(crate) fn focus_tab(w: Ws) -> View {
         .border_b(px(1.0))
         .border_color(rgb(pal::LINE_SOFT))
         .child(
+            // As wide as 360 when there is room; narrower, the field gives way, not the buttons after it.
             view()
-                .w(px(360.0))
+                .flex_1()
+                .max_w(px(360.0))
+                .min_w(px(120.0))
                 .h(px(26.0))
                 .flex_row()
                 .items_center()
@@ -1124,10 +1127,10 @@ pub(crate) fn focus_tab(w: Ws) -> View {
                 )
                 .child(history::list(w, Which::Find, find_box, 360.0)),
         )
-        .child(icon_btn(ic::FILTER, "Show only lines with a find (Find Filter)", "fp-find-filter", move || fp.find_filter.get(), move || fp.find_filter.set(!fp.find_filter.get())))
-        .child(mono(move || SharedString::from(count_now(w))).ml(px(6.0)).text_size(px(11.5)).text_color(rgb(pal::MUTED)).test_id("fp-count"))
-        .child(arrow("↑", "Previous find  ↑", "fp-find-prev", false))
-        .child(arrow("↓", "Next find  ↓", "fp-find-next", true));
+        .child(icon_btn(ic::FILTER, "Show only lines with a find (Find Filter)", "fp-find-filter", move || fp.find_filter.get(), move || fp.find_filter.set(!fp.find_filter.get())).flex_shrink_0())
+        .child(mono(move || SharedString::from(count_now(w))).ml(px(6.0)).flex_shrink(1.0).min_w(px(0.0)).truncate().text_size(px(11.5)).text_color(rgb(pal::MUTED)).test_id("fp-count"))
+        .child(arrow("↑", "Previous find  ↑", "fp-find-prev", false).flex_shrink_0())
+        .child(arrow("↓", "Next find  ↓", "fp-find-next", true).flex_shrink_0());
 
     let hscroll = element_ref();
     let list = virtual_list(move || fp.shown.with(|v| v.len()), move |at| {

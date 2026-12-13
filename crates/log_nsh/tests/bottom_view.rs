@@ -3,7 +3,7 @@
 //! Tabs, Bookmarks, Inspector here; no Terminal on a static file) and the
 //! button set of the open group; New Bookmarks and the × rules; the place
 //! icon and a right click (Left, Right, a window of its own and its chip,
-//! Back to tab; no Float); one part on a side at most; a ⋮⋮ dropped outside
+//! Back to tab; no Float); several parts on the sides at once, put in order by their ⋮⋮; a ⋮⋮ dropped outside
 //! the lit places; the Inspector tab following the selection; the palette's
 //! Move and Reset commands; the layout kept after a restart with the same
 //! config folder, the Bottom View hidden again. Its own test binary: the config folder and the
@@ -226,15 +226,65 @@ fn the_bottom_view() {
     assert_eq!(menu(&app), vec!["Left", "Right", "Open in new window", "Back to tab"]);
     assert_eq!(checked(&app), vec!["Right"]);
     app.close_menu().unwrap();
-    // Bookmarks to the Left (a right click on its tab): one part on a side, so the Inspector goes back to its tab.
+    // Bookmarks to the Left (a right click on its tab): the Inspector stays on the Right.
     app.right_click("id:fp-bookmarks").unwrap();
     settle(&mut app, 100);
     assert_eq!(menu(&app), vec!["Rename…", "Left", "Right", "Open in new window", "Close list"]);
     app.choose_menu_item("Left").unwrap();
     settle(&mut app, 200);
-    assert!(shows(&app, "id:split-bm") && shows(&app, "id:left-bm") && !shows(&app, "id:split-insp") && shows(&app, "id:bv-tab-insp"), "{:?}", texts(&app));
+    assert!(shows(&app, "id:split-bm") && shows(&app, "id:left-bm") && shows(&app, "id:right-insp") && !shows(&app, "id:bv-tab-insp"), "{:?}", texts(&app));
     assert!(shows(&app, "id:bookmarks") && shows(&app, "id:fp-find"), "Bookmarks left, the Focus Tab beside: {:?}", texts(&app));
     assert!(middle(&app, "id:split-bm").0 < middle(&app, "id:fp-find").0, "Bookmarks on the left of the Focus Tab");
+    // One part is lit, the one last pressed in: the Inspector, then Bookmarks; the Focus Tab not.
+    app.press("id:insp-name").unwrap();
+    settle(&mut app, 100);
+    assert!(shows(&app, "id:insp-name-lit") && !shows(&app, "id:fp-bookmarks-lit") && !shows(&app, "id:focus-tab-1-lit"), "{:?}", texts(&app));
+    app.press("id:split-bm >> id:fp-bookmarks").unwrap();
+    settle(&mut app, 100);
+    assert!(shows(&app, "id:fp-bookmarks-lit") && !shows(&app, "id:insp-name-lit") && !shows(&app, "id:focus-tab-1-lit"), "{:?}", texts(&app));
+    // A press on the tab row's tab lights the Focus Tab.
+    app.press("id:focus-tab-1").unwrap();
+    settle(&mut app, 100);
+    assert!(shows(&app, "id:focus-tab-1-lit") && !shows(&app, "id:fp-bookmarks-lit"), "{:?}", texts(&app));
+    // Each side part is full height: its bar is level with the tab row.
+    assert!((middle(&app, "id:left-bm").1 - middle(&app, "id:bv-tabs").1).abs() < 6.0, "Bookmarks' bar beside the tab row");
+    // The Focus Tab to the Left too: three parts side by side, no tab row left, the last one fills the rest.
+    app.right_click("id:focus-tab-1").unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Left").unwrap();
+    settle(&mut app, 200);
+    assert!(shows(&app, "id:left-fp") && shows(&app, "id:left-bm") && shows(&app, "id:right-insp") && !shows(&app, "id:bv-tabs"), "{:?}", texts(&app));
+    let (f, b, i) = (middle(&app, "id:split-fp").0, middle(&app, "id:split-bm").0, middle(&app, "id:split-insp").0);
+    assert!(f < b && b < i, "Focus Tab, Bookmarks, Inspector from left to right: {f} {b} {i}");
+    assert!(kept(&cfg).contains("place.focus\tleft") && kept(&cfg).contains("place.bookmarks\tleft") && kept(&cfg).contains("place.inspector\tright"), "{}", kept(&cfg));
+    // Bookmarks' ⋮⋮ dropped on the left half of the Focus Tab: a bar on its left edge, then Bookmarks first.
+    let (gx, gy) = middle(&app, "id:bm-grip");
+    let (fx, fy) = middle(&app, "id:split-fp");
+    app.drag_and_hold("id:bm-grip", Point { x: Points(fx - 40.0 - gx), y: Points(fy - gy) }, DragOptions::default()).unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:panel-drop-beside") && has(&app, "Put the Bookmarks left of Focus Tab"), "{:?}", texts(&app));
+    app.drop_held().unwrap();
+    settle(&mut app, 250);
+    let (f, b, i) = (middle(&app, "id:split-fp").0, middle(&app, "id:split-bm").0, middle(&app, "id:split-insp").0);
+    assert!(b < f && f < i, "Bookmarks, Focus Tab, Inspector from left to right: {b} {f} {i}");
+    assert!(kept(&cfg).contains("order\tbookmarks focus"), "{}", kept(&cfg));
+    // The Inspector's ⋮⋮ dropped on the right half of the Bookmarks: it leaves the Right for the Left, between them.
+    let (gx, gy) = middle(&app, "id:insp-grip");
+    let (bx, by) = middle(&app, "id:split-bm");
+    app.drag_and_hold("id:insp-grip", Point { x: Points(bx + 40.0 - gx), y: Points(by - gy) }, DragOptions::default()).unwrap();
+    settle(&mut app, 150);
+    app.drop_held().unwrap();
+    settle(&mut app, 250);
+    assert!(shows(&app, "id:left-insp") && !shows(&app, "id:right-insp"), "{:?}", texts(&app));
+    let (f, b, i) = (middle(&app, "id:split-fp").0, middle(&app, "id:split-bm").0, middle(&app, "id:split-insp").0);
+    assert!(b < i && i < f, "Bookmarks, Inspector, Focus Tab from left to right: {b} {i} {f}");
+    palette(&mut app, "move inspector to the right", "bottom_view.inspector_split");
+    assert!(shows(&app, "id:right-insp"), "{:?}", texts(&app));
+    app.press("id:split-fp >> id:fp-place").unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Back to tab").unwrap();
+    settle(&mut app, 200);
+    assert!(shows(&app, "id:bv-tabs") && !shows(&app, "id:split-fp") && shows(&app, "id:fp-find"), "{:?}", texts(&app));
     // ⌘J hides it all and brings it back with the same split.
     app.press_key("mod+j").unwrap();
     settle(&mut app, 150);
@@ -314,6 +364,15 @@ fn the_bottom_view() {
     settle(&mut app, 200);
     let h: f32 = kept(&cfg).lines().find_map(|l| l.strip_prefix("bottom_h\t")).unwrap().parse().unwrap();
     assert!(h > 350.0, "taller: {h}");
+    // The docks' splitters make them wider, kept once let go.
+    let kept_w = |key: &str| -> f32 { kept(&cfg).lines().find_map(|l| l.strip_prefix(key)).unwrap().parse().unwrap() };
+    assert!(shows(&app, "id:left-dock-splitter") && shows(&app, "id:right-dock-splitter"), "{:?}", texts(&app));
+    app.drag("id:left-dock-splitter", Point { x: Points(80.0), y: Points(0.0) }, DragOptions::default()).unwrap();
+    settle(&mut app, 200);
+    app.drag("id:right-dock-splitter", Point { x: Points(-80.0), y: Points(0.0) }, DragOptions::default()).unwrap();
+    settle(&mut app, 200);
+    let (lw, rw) = (kept_w("left_w\t"), kept_w("right_w\t"));
+    assert!(lw > 300.0 && rw > 370.0, "wider: {lw} {rw}");
 
     // Kept for a restart: a second Bookmarks list, the Bookmarks on the
     // Right, the Inspector tab open; not the second Focus Tab, nor that the

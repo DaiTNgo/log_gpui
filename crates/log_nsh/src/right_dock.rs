@@ -132,7 +132,8 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                 .child(icon(ic::RIGHT_DOCK, 14.0).text_color(rgb(pal::ACCENT))),
         );
         view()
-            .w(px(320.0))
+            .w(move || px(crate::bottom::dock_w(w, false)))
+            .relative()
             .flex_none()
             .bg(rgb(pal::DOCK))
             .border_l(px(1.0))
@@ -140,6 +141,7 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
             .test_id("right-dock")
             .child(view().flex_1().min_h(px(0.0)).child(body))
             .child(footer)
+            .child(crate::bottom::dock_splitter(w, false))
     })
 }
 
