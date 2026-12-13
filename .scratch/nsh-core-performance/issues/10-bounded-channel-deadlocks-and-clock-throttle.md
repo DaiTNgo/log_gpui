@@ -6,7 +6,7 @@ Parent: `.scratch/nsh-core-performance/PRD.md`
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** done (merged into main 2026-12-13)
 
 - [ ] Remote File and Remote Command sources race bounded channel flushes/sends against incoming control commands so Close, Pause, Restart, and Replace never deadlock when the consumer stops draining.
 - [ ] Remote Full Read's decode and plain-read loops check cancellation and receiver closure while sending to a full bounded channel, aborting early if cancelled or if the receiver is dropped.

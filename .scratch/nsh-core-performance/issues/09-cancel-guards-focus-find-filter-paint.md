@@ -6,7 +6,7 @@ Parent: `.scratch/nsh-core-performance/PRD.md`
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** done (merged into main 2026-12-13)
 
 - [ ] Typing an invalid Focus Pane Find expression does not bump the Find sequence or cancel a pending debounced valid Find; the previous valid query still completes as expected.
 - [ ] A Focus Pane Find scan checks both its cancellation flag and current sequence before committing hits, so a superseded or cancelled scan never overwrites `hits` (including across Log Space switches).
