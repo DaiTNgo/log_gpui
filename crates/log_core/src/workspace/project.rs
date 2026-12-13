@@ -5,7 +5,6 @@ pub use crate::workspace::log_space::{
     ImportOutcome, LogFile, LogSpace, LogSpaceKind, RemoveFileError, SpaceNameError, StoredMarker,
     WrongKind, validate_space_name,
 };
-use crate::workspace::working_set::{TabSessionState, TabTarget, WorkingSet};
 use serde::{Deserialize, Serialize};
 
 /// Identifiable color accent badge assigned to a Project for at-a-glance
@@ -67,8 +66,6 @@ pub struct Project {
     pub color: ProjectColorAccent,
     /// Log Spaces owned by this project.
     pub log_spaces: Vec<LogSpace>,
-    /// Open working set (tabs) belonging to this project.
-    pub working_set: WorkingSet,
     /// Investigation cases (incidents) gathered within this project.
     pub investigation_cases: Vec<InvestigationCase>,
     /// Highlight Rules shared by every Log Space of the project, in priority
@@ -103,7 +100,6 @@ impl Project {
             name,
             color,
             log_spaces: Vec::new(),
-            working_set: WorkingSet::new(),
             investigation_cases: Vec::new(),
             highlight_rules: Vec::new(),
             text_highlights: Vec::new(),
@@ -169,62 +165,19 @@ impl Project {
         Ok(())
     }
 
-    /// Remove a Log Space and close every tab that views it. Imported files
-    /// on disk are untouched; the caller deletes a Scratch space's folder.
+    /// Remove a Log Space. Its files on disk are untouched.
     pub fn remove_log_space(&mut self, space_id: &str) -> Option<LogSpace> {
         let pos = self.log_spaces.iter().position(|s| s.id == space_id)?;
-        self.working_set.close_tabs_for_space(space_id);
         Some(self.log_spaces.remove(pos))
     }
 
-    /// Remove a file from a Log Space and close the File View showing it.
+    /// Remove a file from a Log Space.
     pub fn remove_file(
         &mut self,
         space_id: &str,
         file_id: &str,
     ) -> Result<LogFile, RemoveFileError> {
-        let removed = self
-            .log_space_mut(space_id)
-            .ok_or(RemoveFileError::NotFound)?
-            .remove_file(file_id)?;
-        self.working_set.close_tabs_for_file(space_id, file_id);
-        Ok(removed)
-    }
-
-    /// Open a Log Space in the working set, or focus its existing tab.
-    pub fn open_log_space(&mut self, space_id: &str, session: TabSessionState) -> Option<usize> {
-        self.working_set.open_tab(
-            TabTarget::LogSpace {
-                space_id: space_id.to_string(),
-            },
-            session,
-        )
-    }
-
-    /// Open one file of a Log Space on its own, or focus its existing tab.
-    pub fn open_file_view(
-        &mut self,
-        space_id: &str,
-        file_id: &str,
-        session: TabSessionState,
-    ) -> Option<usize> {
-        self.working_set.open_tab(
-            TabTarget::FileView {
-                space_id: space_id.to_string(),
-                file_id: file_id.to_string(),
-            },
-            session,
-        )
-    }
-
-    /// Open an investigation board tab for the given case.
-    pub fn open_investigation_board(&mut self, case_id: &str) -> Option<usize> {
-        self.working_set.open_tab(
-            TabTarget::InvestigationBoard {
-                case_id: case_id.to_string(),
-            },
-            TabSessionState::new(),
-        )
+        self.log_space_mut(space_id).ok_or(RemoveFileError::NotFound)?.remove_file(file_id)
     }
 
     /// Textual identity used by the fuzzy switcher palette.

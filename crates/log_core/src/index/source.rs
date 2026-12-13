@@ -328,7 +328,7 @@ impl ByteSource for ChainSource {
     }
 }
 
-/// Bytes in memory: a Scratch's text, or the Live Window of a Remote File
+/// Bytes in memory: text held in memory, or the Live Window of a Remote File
 /// until Remote is written to a local cache (a later change).
 #[derive(Default)]
 pub struct BytesSource {

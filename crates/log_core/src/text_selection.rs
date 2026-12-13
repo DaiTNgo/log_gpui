@@ -1,6 +1,6 @@
 //! A text selection across rows, counted in bytes of each row's stored line.
 //!
-//! The same model drives the Parsed View and the Raw View: a position is a row
+//! The Parsed View uses it: a position is a row
 //! (its position in the rows shown) and a byte of that row's `raw_line`.
 
 use std::ops::Range;

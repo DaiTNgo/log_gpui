@@ -780,4 +780,20 @@ mod tests {
         assert_eq!(f.active, None);
         assert!(SpacesFile::from_json("{not json").is_err());
     }
+
+    #[test]
+    fn a_saved_view_mode_of_parsed_or_raw_still_loads_as_parsed() {
+        // spaces.json written before the Raw View was dropped: "mode" was "Parsed" or "Raw".
+        let old = r#"{"version":1,"spaces":[{"id":1,"name":"a","kind":"Static","sources":[],"view":{"mode":"Parsed","time_from":"-1h"}},{"id":2,"name":"b","kind":"Live","sources":[],"view":{"mode":"Raw"},"part_views":{"0":{"mode":"Raw"}}}],"tabs":[{"space":1,"part":null},{"space":2,"part":null}],"active":1}"#;
+        let f = SpacesFile::from_json(old).unwrap();
+        assert_eq!(f.spaces.len(), 2);
+        assert_eq!(f.spaces[0].view.mode, ViewMode::Parsed);
+        assert_eq!(f.spaces[0].view.time_from, "-1h");
+        assert_eq!(f.spaces[1].view.mode, ViewMode::Parsed);
+        assert_eq!(f.spaces[1].part_views[&0].mode, ViewMode::Parsed);
+        assert_eq!(f.active, Some(1));
+        // Written back as Parsed.
+        let v: serde_json::Value = serde_json::from_str(&f.to_json()).unwrap();
+        assert_eq!(v["spaces"][1]["view"]["mode"], "Parsed");
+    }
 }

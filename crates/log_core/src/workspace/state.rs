@@ -1,5 +1,4 @@
 use crate::workspace::project::{Project, ProjectColorAccent, slug_project_id};
-use crate::workspace::working_set::WorkingSet;
 use serde::{Deserialize, Serialize};
 
 /// Top-level `WorkspaceState`: the root unit of persistence and isolation
@@ -70,9 +69,6 @@ pub struct WorkspaceState {
     /// Exact colors (`0xRRGGBB`) picked for Phrases, by case-folded key.
     #[serde(default)]
     pub phrase_rgbs: std::collections::BTreeMap<String, u32>,
-    /// Whether the Raw View wraps long lines: an app setting.
-    #[serde(default = "default_true")]
-    pub raw_soft_wrap: bool,
     /// Whether the Focus Pane paints Search Matches (Search Highlight): an
     /// app setting.
     #[serde(default = "default_true")]
@@ -128,7 +124,6 @@ impl Default for WorkspaceState {
             phrase_colors: true,
             phrase_hues: Default::default(),
             phrase_rgbs: Default::default(),
-            raw_soft_wrap: true,
             show_search_highlight: true,
             show_value_colors: true,
             show_syntax_color: true,
@@ -158,14 +153,12 @@ impl WorkspaceState {
         id: String,
         name: String,
         color: ProjectColorAccent,
-        working_set: WorkingSet,
     ) -> &mut Project {
         let project = Project {
             id: id.clone(),
             name,
             color,
             log_spaces: Vec::new(),
-            working_set,
             investigation_cases: Vec::new(),
             highlight_rules: Vec::new(),
             text_highlights: Vec::new(),
