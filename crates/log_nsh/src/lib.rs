@@ -69,6 +69,7 @@ mod config_file;
 mod disk_sweep;
 mod duration_fmt;
 mod focus_pane;
+mod fonts;
 mod grid;
 mod history;
 mod index_cache;
@@ -135,6 +136,8 @@ fn native(registry: &mut Registry) {
 /// Each part of the layout is a module, a function of the state ([`Ws`]).
 #[component]
 pub fn App() -> impl IntoElement {
+    // IBM Plex, built in: before any text is measured.
+    fonts::register();
     let w = Ws::new();
     // Unit tests of the MCP tools reach the window through a bridge.
     #[cfg(test)]

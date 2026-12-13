@@ -145,8 +145,11 @@ pub(crate) mod ic {
     pub const HISTORY: &str = "M2.8 8a5.2 5.2 0 1 0 1.6-3.8 M2.6 2.4v2.4H5 M8 5.2v3l2 1.3";
 }
 
-pub(crate) const MONO: &str = "IBM Plex Mono, Menlo";
-pub(crate) const SANS: &str = "IBM Plex Sans";
+/// The data font: IBM Plex Mono, built in (`fonts`). The rest only shows if
+/// registering it failed; `font::MONO_CHAR_W` is Plex Mono's advance.
+pub(crate) const MONO: &str = "IBM Plex Mono, Menlo, Consolas, monospace";
+/// The UI font: IBM Plex Sans, built in (`fonts`).
+pub(crate) const SANS: &str = "IBM Plex Sans, system-ui";
 
 // ----- length & alpha tokens -------------------------------------------------
 // Every length, font weight and opacity of the UI comes from these, as every
