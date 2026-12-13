@@ -106,7 +106,7 @@ mod view_nav;
 pub use crate::grid::ROW_H;
 pub use crate::state::{Cols, SharedSpace};
 
-use crate::kit::pal;
+use crate::kit::{pal, size};
 use crate::state::Ws;
 use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
 use nsh_core::element::desktop::window as app_window;
@@ -247,7 +247,7 @@ pub fn App() -> impl IntoElement {
                                 view()
                                     .h_full()
                                     .flex_none()
-                                    .child(view().h(px(26.0)).flex_none().bg(rgb(pal::DOCK.get())).border_b(px(1.0)).border_color(rgb(pal::LINE.get())))
+                                    .child(view().h(px(size::COL_HEADER_H)).flex_none().bg(rgb(pal::DOCK.get())).border_b(px(1.0)).border_color(rgb(pal::LINE.get())))
                                     .child(view().flex_1().min_h(px(0.0)).relative().child(grid::ruler(w)).child(grid::bar(w.list, nsh_core::geometry::Axis::Vertical, "vbar", "Scroll lines"))),
                             ),
                     )
@@ -323,7 +323,7 @@ pub fn App() -> impl IntoElement {
     };
     let mut bar = TitleBarOptions::default();
     bar.style = TitleBarStyle::Hidden;
-    bar.height = Some(px(34.0));
+    bar.height = Some(px(size::TITLE_BAR_H));
     let mut attrs = WindowAttributes::default();
     attrs.title_bar = Some(bar);
     app_window().id("main").attributes(attrs).content(content)
