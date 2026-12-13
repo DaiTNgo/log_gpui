@@ -128,6 +128,15 @@ struct LocalColumn {
     folded: HashSet<String>,
     /// Per spelling: whether its folded value is in `folded`.
     counted: Vec<bool>,
+    /// The distinct folded values met in Unsettled lines whose values the
+    /// index keeps only when they settle as Parent Lines.
+    folded_if_parents: HashSet<String>,
+    /// Per spelling: whether its folded value is in `folded_if_parents`.
+    counted_if_parents: Vec<bool>,
+    /// The Unsettled lines hold more distinct values than the index keeps:
+    /// the column overflows if they settle as Parent Lines, and their
+    /// values are no longer kept (only whether they have one).
+    overflow_if_parents: bool,
     /// The column overflowed already: only whether a line has a value.
     presence_only: bool,
 }
@@ -143,6 +152,9 @@ impl LocalColumn {
             lookup: HashMap::new(),
             folded: HashSet::new(),
             counted: Vec::new(),
+            folded_if_parents: HashSet::new(),
+            counted_if_parents: Vec::new(),
+            overflow_if_parents: false,
             presence_only,
         }
     }
@@ -154,6 +166,15 @@ impl LocalColumn {
         self.lookup = HashMap::new();
         self.folded = HashSet::new();
         self.counted = Vec::new();
+        self.folded_if_parents = HashSet::new();
+        self.counted_if_parents = Vec::new();
+    }
+
+    /// The Unsettled lines overflow the column if they settle as Parent
+    /// Lines: stop keeping their values.
+    fn overflow_if_parents(&mut self) {
+        self.overflow_if_parents = true;
+        self.folded_if_parents = HashSet::new();
     }
 
     /// Record the value of the next line. `kept` tells whether the index
@@ -165,25 +186,61 @@ impl LocalColumn {
             Some(_) if self.presence_only => PRESENT,
             Some(v) => match self.lookup.get(v) {
                 Some(&id) => id,
+                // Past the limit on Unsettled lines: no new spelling.
+                None if !kept && self.overflow_if_parents => PRESENT,
                 None if self.spellings.len() >= usize::from(PRESENT) => {
-                    // More spellings than ids: the column overflows anyway.
-                    self.overflow();
+                    // More spellings than ids: the column overflows anyway,
+                    // or would if the Unsettled lines are Parent Lines.
+                    if kept {
+                        self.overflow();
+                    } else {
+                        self.overflow_if_parents();
+                    }
                     PRESENT
                 }
                 None => {
                     let id = self.spellings.len() as u16;
                     self.spellings.push((v.to_string(), unicode_text::fold(v)));
                     self.counted.push(false);
+                    self.counted_if_parents.push(false);
                     self.lookup.insert(v.to_string(), id);
                     id
                 }
             },
         };
-        if kept && id < PRESENT && !self.counted[usize::from(id)] && !self.count(id) {
-            self.ids.push(PRESENT);
-            return;
+        if id < PRESENT {
+            let at = usize::from(id);
+            let fits = if kept {
+                self.counted[at] || self.count(id)
+            } else {
+                self.counted_if_parents[at] || self.count_if_parents(id)
+            };
+            if !fits {
+                self.ids.push(PRESENT);
+                return;
+            }
         }
         self.ids.push(id);
+    }
+
+    /// Count the folded value of spelling `id` among those of the Unsettled
+    /// lines; false when that makes more than `MAX_DISTINCT` (the column
+    /// overflows if they settle as Parent Lines).
+    fn count_if_parents(&mut self, id: u16) -> bool {
+        if self.overflow_if_parents {
+            return false;
+        }
+        self.counted_if_parents[usize::from(id)] = true;
+        let folded = &self.spellings[usize::from(id)].1;
+        if self.folded_if_parents.contains(folded) {
+            return true;
+        }
+        if self.folded_if_parents.len() >= MAX_DISTINCT {
+            self.overflow_if_parents();
+            return false;
+        }
+        self.folded_if_parents.insert(folded.clone());
+        true
     }
 
     /// Count the folded value of spelling `id` among those the index keeps;
@@ -363,11 +420,14 @@ impl ChunkColumns {
 impl ColumnIndex {
     /// Add the lines of a block: `local` its values in this column (`None`
     /// when no line of it has the column), `cont` whether each line is a
-    /// Continuation Line and `parent_rows` the row of each line's Parent
-    /// Line (its own row for a Parent Line).
-    fn push_chunk(&mut self, local: Option<&LocalColumn>, cont: &[bool], parent_rows: &[usize]) {
-        // The block found more distinct values than the index keeps.
-        if local.is_some_and(|l| l.presence_only) && !self.overflow {
+    /// Continuation Line, `parent_rows` the row of each line's Parent Line
+    /// (its own row for a Parent Line) and `parents_on_top` whether the
+    /// Unsettled lines at the block's top settled as Parent Lines.
+    fn push_chunk(&mut self, local: Option<&LocalColumn>, cont: &[bool], parent_rows: &[usize], parents_on_top: bool) {
+        // The block found more distinct values than the index keeps, in
+        // lines the index keeps as settled.
+        let overflowed = local.is_some_and(|l| l.presence_only || (parents_on_top && l.overflow_if_parents));
+        if overflowed && !self.overflow {
             self.mark_overflow();
         }
         let ids = local.map(|l| &l.ids[..]);
@@ -516,7 +576,7 @@ impl FilterIndex {
             chunk.columns.iter().enumerate().map(|(at, c)| (&c.source, at)).collect();
         for col in self.columns.iter_mut().map(std::sync::Arc::make_mut) {
             let local = local_of.get(&col.source).map(|&at| &chunk.columns[at]);
-            col.push_chunk(local, &cont, &parent_rows);
+            col.push_chunk(local, &cont, &parent_rows, parents_on_top);
         }
 
         // No time is kept per row: a file's index reads them from its
@@ -636,6 +696,52 @@ mod tests {
             chunk.push(&facts(false, vec![(user, name)]));
         }
         assert!(!chunk.columns[chunk.field_at[&user]].presence_only);
+    }
+
+    /// A block whose Unsettled lines at the top hold more distinct values
+    /// (and spellings) than the index keeps: the column overflows only if
+    /// they settle as Parent Lines, not when they continue the block above.
+    #[test]
+    fn unsettled_only_overflow_does_not_overflow_when_they_continue() {
+        let user = FieldKey::new("user");
+        // More than there are spelling ids, so the block cannot keep them all.
+        let names: Vec<String> = (0..usize::from(PRESENT) + 10).map(|i| format!("u{i}")).collect();
+        let block = || {
+            let mut chunk = ChunkColumns::new(Overflowed::default());
+            for name in &names {
+                chunk.push(&facts(false, vec![(user, name)]));
+            }
+            chunk.push(&facts(true, vec![(user, "b")]));
+            chunk.push(&facts(true, vec![(user, "c")]));
+            let col = &chunk.columns[chunk.field_at[&user]];
+            assert!(!col.presence_only);
+            assert!(col.overflow_if_parents);
+            assert!(col.spellings.len() <= MAX_DISTINCT + 3, "spellings stop at the limit");
+            chunk
+        };
+
+        // Continuation Lines of the block above: their values are dropped.
+        let mut index = FilterIndex::default();
+        let mut first = ChunkColumns::new(Overflowed::default());
+        first.push(&facts(true, vec![(user, "a")]));
+        index.append_chunk(first, false);
+        index.append_chunk(block(), true);
+        let col = column(&index, user);
+        assert!(!col.overflow, "only Unsettled lines overflowed");
+        let shown: Vec<_> = col.values.iter().map(|v| v.display.as_str()).collect();
+        assert_eq!(shown, ["a", "b", "c"]);
+        let rows = 1 + names.len() + 2;
+        let value_of = |r| col.id_of_row(r).map(|id| col.values[id as usize].display.clone());
+        assert_eq!(value_of(1), Some("a".into()), "a Continuation Line inherits");
+        assert_eq!(value_of(rows - 1), Some("c".into()));
+        assert!(!index.overflowed().0.contains(&Source::Field(user)));
+
+        // Parent Lines starting the file: the column overflows.
+        let mut index = FilterIndex::default();
+        index.append_chunk(block(), false);
+        let col = column(&index, user);
+        assert!(col.overflow);
+        assert_eq!(col.covered(), names.len() + 2);
     }
 
     /// A line's fields go to their columns directly: the first of a name is

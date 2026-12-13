@@ -6,7 +6,7 @@ Parent: `.scratch/nsh-core-performance/PRD.md`
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** done (merged into main 2026-12-13)
 
 - [ ] Live control actions (Pause, Resume, Load more, Cancel load, Retry) update UI status without executing a synchronous Space rebuild on the UI thread; Pause never commits uncommitted lines pumped by an in-flight worker, and Resume immediately schedules a worker tick for queued lines.
 - [ ] Following a file into an existing Live Log Space only increments the space version and clears single-file format state once at least one new file is actually added, and a dropped stale worker build does not publish mismatched status info against an older Space.

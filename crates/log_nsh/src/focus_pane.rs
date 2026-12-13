@@ -319,54 +319,90 @@ pub(crate) fn find_in(rows: &[usize], cancel: &AtomicBool, hit: impl Fn(usize) -
     log_core::par::filter_parts(0..rows.len(), cancel, |part, out| out.extend(part.map(|i| rows[i]).filter(|&r| hit(r))))
 }
 
+/// What Find does when its text or the listed lines change.
+#[derive(Debug, PartialEq)]
+enum FindStep<C> {
+    /// Nothing: the hits and any scan under way stay.
+    Keep,
+    /// No Find: no hits.
+    Clear,
+    /// Scan the listed lines for `C`.
+    Scan(C),
+}
+
+/// The step for what is typed (`Err`: not a valid Find). Wrong text keeps
+/// the last valid Find, its hits and its pending scan, while the lines stay
+/// (`same_lines`); new lines (another Log Space, a Filter) are scanned for
+/// the last valid Find (`last_valid`, `None` before any).
+fn next_find_step<C: Clone>(typed: Result<Option<C>, ()>, same_lines: bool, last_valid: Option<&Option<C>>) -> FindStep<C> {
+    match typed {
+        Ok(None) => FindStep::Clear,
+        Ok(Some(c)) => FindStep::Scan(c),
+        Err(()) if same_lines => FindStep::Keep,
+        Err(()) => match last_valid {
+            None => FindStep::Keep,
+            Some(None) => FindStep::Clear,
+            Some(Some(c)) => FindStep::Scan(c.clone()),
+        },
+    }
+}
+
 /// Find's hits among the listed lines. Typing waits for a pause
 /// ([`FIND_PAUSE`]) before it scans, and a new Find stops the scan of the
 /// one before: keys typed fast never queue full scans behind each other.
+/// Text that is not a valid Find starts nothing and stops nothing.
 fn find_hits(w: Ws) {
     let Ws { file, fp, root, .. } = w;
+    // The lines Find last ran on, and the last valid Find.
+    let seen: std::rc::Rc<std::cell::RefCell<(Option<Listed>, Option<Option<Arc<Compiled>>>)>> = Default::default();
     effect(move || {
         let l = fp.listed.get();
         let text = fp.find.get();
         let rx = fp.find_regex.get();
         let sp = file.get_untracked();
+        let typed = Compiled::compile(&text, rx).map(|c| c.map(Arc::new)).map_err(|_| ());
+        fp.find_bad.set(typed.is_err());
+        let step = {
+            let mut seen = seen.borrow_mut();
+            let same_lines = seen.0.as_ref() == Some(&l);
+            seen.0 = Some(l.clone());
+            if let Ok(c) = &typed {
+                seen.1 = Some(c.clone());
+            }
+            next_find_step(typed, same_lines, seen.1.as_ref())
+        };
+        let c = match step {
+            FindStep::Keep => return,
+            FindStep::Clear => None,
+            FindStep::Scan(c) => Some(c),
+        };
         let seq = fp.find_seq.get_untracked() + 1;
         fp.find_seq.set(seq);
-        match Compiled::compile(&text, rx) {
-            // Wrong text leaves the hits of the last valid Find (and its scan).
-            Err(_) => fp.find_bad.set(true),
-            Ok(None) => {
-                fp.find_run.stop();
-                fp.find_bad.set(false);
-                fp.hits.set(Hits { seq, ..Hits::default() });
-            }
-            Ok(Some(c)) => {
-                let cancel = fp.find_run.start();
-                fp.find_bad.set(false);
-                let Some(sp) = sp else { return };
-                let c = Arc::new(c);
-                root.run(|| {
-                    set_timeout(FIND_PAUSE, move || {
-                        // Typed again since: that Find scans instead.
-                        if fp.find_seq.get_untracked() != seq {
-                            return;
-                        }
-                        spawn(async move {
-                            let (space, c2, rows) = (sp.space.clone(), c.clone(), l.rows.clone());
-                            let Ok(Some(hits)) = blocking(move || {
-                                find_in(&rows, &cancel, |r| space.line_text(r).is_some_and(|t| c2.is_match(&t)))
-                            })
-                            .await
-                            else {
-                                return;
-                            };
-                            if fp.hits.with_untracked(|h| h.seq < seq) {
-                                fp.hits.set(Hits { seq, compiled: Some(c), rows: Arc::new(hits) });
-                            }
-                        });
-                    });
+        let Some(c) = c else {
+            fp.find_run.stop();
+            fp.hits.set(Hits { seq, ..Hits::default() });
+            return;
+        };
+        let cancel = fp.find_run.start();
+        let Some(sp) = sp else { return };
+        root.run(|| {
+            set_timeout(FIND_PAUSE, move || {
+                // Typed again since: that Find scans instead.
+                if fp.find_seq.get_untracked() != seq {
+                    return;
+                }
+                spawn(async move {
+                    let (space, c2, rows, stop) = (sp.space.clone(), c.clone(), l.rows.clone(), cancel.clone());
+                    let Ok(Some(hits)) = blocking(move || find_in(&rows, &stop, |r| space.line_text(r).is_some_and(|t| c2.is_match(&t)))).await else {
+                        return;
+                    };
+                    // Stopped or superseded since (a newer Find, other lines): never written.
+                    if crate::filter_hl::run_commits(&cancel, fp.find_seq.get_untracked(), seq) {
+                        fp.hits.set(Hits { seq, compiled: Some(c), rows: Arc::new(hits) });
+                    }
                 });
-            }
-        }
+            });
+        });
     });
 }
 
@@ -715,7 +751,7 @@ pub fn bookmark_all(w: Ws) {
     w.change_kept("Bookmarked all lines", |k| {
         let id = k.next_id;
         k.next_id += 1;
-        k.bookmarks.push(Bookmark { id, space, rows, note, list, gone: Vec::new() });
+        k.bookmarks.push(Bookmark { id, space, rows: rows.into(), note, list, gone: Default::default() });
         k.last = Some(id);
     });
 }
@@ -1372,8 +1408,34 @@ mod tests {
 
 #[cfg(test)]
 mod find_tests {
-    use super::find_in;
-    use std::sync::atomic::AtomicBool;
+    use super::{FindStep, find_in, next_find_step as find_step};
+    use crate::filter_hl::run_commits;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn wrong_text_keeps_the_pending_find() {
+        // Lines unchanged: nothing starts or stops, so the valid Find typed
+        // before still scans after its pause.
+        assert_eq!(find_step::<&str>(Err(()), true, Some(&Some("timeout"))), FindStep::Keep);
+        assert_eq!(find_step::<&str>(Err(()), true, None), FindStep::Keep);
+        // New lines (another Log Space): the last valid Find scans them.
+        assert_eq!(find_step(Err(()), false, Some(&Some("timeout"))), FindStep::Scan("timeout"));
+        assert_eq!(find_step::<&str>(Err(()), false, Some(&None)), FindStep::Clear);
+        assert_eq!(find_step::<&str>(Err(()), false, None), FindStep::Keep);
+        assert_eq!(find_step(Ok(Some("x")), true, None), FindStep::Scan("x"));
+        assert_eq!(find_step::<&str>(Ok(None), true, Some(&Some("x"))), FindStep::Clear);
+    }
+
+    #[test]
+    fn a_stopped_or_superseded_find_never_writes_its_hits() {
+        let run = AtomicBool::new(false);
+        assert!(run_commits(&run, 4, 4));
+        // A newer Find (or other lines) counted since.
+        assert!(!run_commits(&run, 5, 4));
+        // Stopped (another Log Space, a newer scan), even as the last counted.
+        run.store(true, Ordering::Relaxed);
+        assert!(!run_commits(&run, 4, 4));
+    }
 
     #[test]
     fn finds_the_listed_rows_in_order_across_parts() {

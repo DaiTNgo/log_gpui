@@ -6,7 +6,7 @@
 use super::AppView;
 use super::live::FileDelta;
 use crate::remote::copy;
-use crate::remote::full_read::{GenerationPlan, ReadControl, ReadEvent, ReadPlan, run};
+use crate::remote::full_read::{GenerationPlan, ReadControl, ReadEvent, ReadPlan, read_channel, run};
 use crate::workspace::log_space::{LogFile, LogSpaceKind};
 use crate::space_view::ParsedFile;
 use gpui::Context;
@@ -155,7 +155,7 @@ impl AppView {
             dir: dir.clone(),
         };
         let hub = self.remote_hub(cx);
-        let (tx, rx) = async_channel::unbounded();
+        let (tx, rx) = read_channel();
         let ctl = Arc::new(ReadControl::default());
         if self.model.sources.live.paused_spaces.contains(&space_id) {
             ctl.set_paused(true);

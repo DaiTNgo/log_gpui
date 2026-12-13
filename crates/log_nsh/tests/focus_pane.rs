@@ -191,6 +191,13 @@ fn lists_search_and_filter_finds_and_bookmarks() {
     assert!(!shows(&app, "fp-notice"), "{:?}", texts(&app));
     type_in(&mut app, "id:fp-find", "10.20.8.4");
     wait_until(&mut app, "Find Filter again", |a| listed(a) == vec![2, 8]);
+    // A wrong Find typed before the pause (an open bracket) stops nothing:
+    // the valid Find typed just before still scans and counts.
+    app.clear("id:fp-find").unwrap();
+    app.type_text("id:fp-find", "timeout (").unwrap();
+    wait_until(&mut app, "the valid Find before the wrong one", |a| listed(a) == vec![2]);
+    type_in(&mut app, "id:fp-find", "10.20.8.4");
+    wait_until(&mut app, "Find Filter again", |a| listed(a) == vec![2, 8]);
 
     // Search Highlight off in Settings › Log view: Search's matches are not
     // painted in the pane, Find's still are.

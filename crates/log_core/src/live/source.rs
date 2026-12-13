@@ -345,20 +345,82 @@ pub trait LineSource: Send + 'static {
 /// this many batches of lines.
 pub(crate) const REMOTE_EVENT_CAPACITY: usize = 32;
 
+/// The channels of a remote source: its events (bounded) and the app's
+/// commands, which its `Outbox` hears while it waits for room.
+pub(crate) fn remote_channels() -> (Outbox, Inbox, SourceHandle) {
+    let (mut outbox, events) = Outbox::channel();
+    let (commands, rx) = async_channel::unbounded();
+    let inbox = Inbox::new(rx);
+    outbox.hear(inbox.clone());
+    (outbox, inbox, SourceHandle { events, commands })
+}
+
+/// The source's end of the app's commands. While its `Outbox` waits for
+/// room it takes the commands that come and keeps them here, in order, so
+/// the source's loop still gets each one.
+#[derive(Debug, Clone)]
+pub(crate) struct Inbox {
+    rx: Receiver<SourceCommand>,
+    held: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<SourceCommand>>>,
+}
+
+impl Inbox {
+    pub(crate) fn new(rx: Receiver<SourceCommand>) -> Self {
+        Self { rx, held: Default::default() }
+    }
+
+    pub(crate) fn try_recv(&self) -> Result<SourceCommand, async_channel::TryRecvError> {
+        match self.held.lock().unwrap().pop_front() {
+            Some(command) => Ok(command),
+            None => self.rx.try_recv(),
+        }
+    }
+
+    pub(crate) async fn recv(&self) -> Result<SourceCommand, async_channel::RecvError> {
+        let held = self.held.lock().unwrap().pop_front();
+        match held {
+            Some(command) => Ok(command),
+            None => self.rx.recv().await,
+        }
+    }
+
+    fn hold(&self, command: SourceCommand) {
+        self.held.lock().unwrap().push_back(command);
+    }
+}
+
+/// How a wait for room ended.
+enum Waited {
+    Sent,
+    /// A command the source acts on at once came: the event was not sent.
+    Interrupted(SourceEvent),
+    /// The app is gone or closed the source: nothing more is sent.
+    Closed,
+}
+
 /// The source's end of a bounded event channel. `send` waits while the
 /// channel is full; code that cannot wait (a command handled between reads)
 /// `push`es, and what it pushed goes first, in order, on the next `send` or
 /// `flush`, which the source's loop calls before it reads more.
+///
+/// A source that waits for room still hears the app: a Close ends the wait
+/// at once (and every later send), and a Restart or Replace ends it with
+/// the event kept for later, so the loop acts on it even when the app has
+/// stopped taking events.
 #[derive(Debug)]
 pub(crate) struct Outbox {
     tx: Sender<SourceEvent>,
     /// Pushed while the channel was full, oldest first.
     waiting: std::sync::Mutex<std::collections::VecDeque<SourceEvent>>,
+    /// The app's commands, heard while waiting for room.
+    inbox: Option<Inbox>,
+    /// The app closed the source while it waited: nothing more is sent.
+    closing: std::sync::atomic::AtomicBool,
 }
 
 impl Outbox {
     pub(crate) fn new(tx: Sender<SourceEvent>) -> Self {
-        Self { tx, waiting: Default::default() }
+        Self { tx, waiting: Default::default(), inbox: None, closing: Default::default() }
     }
 
     /// A bounded channel for a remote source.
@@ -367,15 +429,27 @@ impl Outbox {
         (Self::new(tx), rx)
     }
 
-    /// Send `event` after what is waiting, waiting for room.
+    /// Hear `inbox` while waiting for room.
+    pub(crate) fn hear(&mut self, inbox: Inbox) {
+        self.inbox = Some(inbox);
+    }
+
+    /// Send `event` after what is waiting, waiting for room (or for a
+    /// command that ends the wait: then it goes on the next `flush`).
     pub(crate) async fn send(&self, event: SourceEvent) {
+        if self.is_closing() {
+            return;
+        }
+        self.waiting.lock().unwrap().push_back(event);
         self.flush().await;
-        let _ = self.tx.send(event).await;
     }
 
     /// Send `event` now if there is room and nothing waits, else keep it for
     /// the next `send` or `flush`.
     pub(crate) fn push(&self, event: SourceEvent) {
+        if self.is_closing() {
+            return;
+        }
         let mut waiting = self.waiting.lock().unwrap();
         if waiting.is_empty() {
             match self.tx.try_send(event) {
@@ -387,14 +461,62 @@ impl Outbox {
         }
     }
 
-    /// Send what was pushed, waiting for room.
+    /// Send what was pushed, waiting for room (or for a command that ends
+    /// the wait: what is left then waits for the next `flush`).
     pub(crate) async fn flush(&self) {
         loop {
             let Some(event) = self.waiting.lock().unwrap().pop_front() else { return };
-            if self.tx.send(event).await.is_err() {
-                // The app is gone: nothing more will be read.
-                self.waiting.lock().unwrap().clear();
-                return;
+            match self.wait_send(event).await {
+                Waited::Sent => {}
+                Waited::Interrupted(event) => {
+                    self.waiting.lock().unwrap().push_front(event);
+                    return;
+                }
+                Waited::Closed => {
+                    // The app is gone: nothing more will be read.
+                    self.waiting.lock().unwrap().clear();
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Send one event, waiting for room while hearing the app.
+    async fn wait_send(&self, event: SourceEvent) -> Waited {
+        if self.is_closing() {
+            return Waited::Closed;
+        }
+        let event = match self.tx.try_send(event) {
+            Ok(()) => return Waited::Sent,
+            Err(async_channel::TrySendError::Closed(_)) => return Waited::Closed,
+            Err(async_channel::TrySendError::Full(event)) => event,
+        };
+        let Some(inbox) = &self.inbox else {
+            return if self.tx.send(event).await.is_ok() { Waited::Sent } else { Waited::Closed };
+        };
+        // A copy waits in the channel's queue, so that a command that ends
+        // the wait leaves the event itself to send later. Only a full
+        // channel pays for the copy.
+        let send = self.tx.send(event.clone());
+        tokio::pin!(send);
+        loop {
+            tokio::select! {
+                biased;
+                command = inbox.rx.recv() => match command {
+                    Ok(SourceCommand::Close) | Err(_) => {
+                        inbox.hold(SourceCommand::Close);
+                        self.closing.store(true, std::sync::atomic::Ordering::Relaxed);
+                        return Waited::Closed;
+                    }
+                    Ok(command) => {
+                        let ends_wait = matches!(command, SourceCommand::Restart | SourceCommand::Replace { .. });
+                        inbox.hold(command);
+                        if ends_wait {
+                            return Waited::Interrupted(event);
+                        }
+                    }
+                },
+                sent = &mut send => return if sent.is_ok() { Waited::Sent } else { Waited::Closed },
             }
         }
     }
@@ -405,8 +527,13 @@ impl Outbox {
         self.waiting.lock().unwrap().len()
     }
 
+    fn is_closing(&self) -> bool {
+        self.closing.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The app is gone, or closed the source while it waited.
     pub(crate) fn is_closed(&self) -> bool {
-        self.tx.is_closed()
+        self.is_closing() || self.tx.is_closed()
     }
 
     /// Another sender on the same channel, for a task of its own (it does not
@@ -488,6 +615,119 @@ mod outbox_tests {
             out.send(line(0)).await;
             assert_eq!(out.waiting(), 0);
             assert!(out.is_closed());
+        });
+    }
+
+    /// A source whose channel is full, as when the app stopped taking events.
+    fn full() -> (Outbox, Inbox, SourceHandle) {
+        let (out, inbox, handle) = remote_channels();
+        for i in 0..REMOTE_EVENT_CAPACITY {
+            out.push(line(i));
+        }
+        assert_eq!(handle.events.len(), REMOTE_EVENT_CAPACITY);
+        (out, inbox, handle)
+    }
+
+    async fn within<T>(future: impl std::future::Future<Output = T>) -> T {
+        tokio::time::timeout(Duration::from_secs(5), future).await.expect("the source did not hear the app")
+    }
+
+    #[test]
+    fn close_ends_a_send_waiting_on_a_full_channel() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let (out, inbox, handle) = full();
+            let app = handle.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                app.send(SourceCommand::Close);
+            });
+            within(out.send(line(100))).await;
+            assert!(out.is_closed());
+            assert_eq!(out.waiting(), 0);
+            // Later sends do not wait, and the loop still gets the Close.
+            within(out.send(line(101))).await;
+            out.push(line(102));
+            assert_eq!(out.waiting(), 0);
+            assert_eq!(inbox.try_recv(), Ok(SourceCommand::Close));
+            assert_eq!(handle.events.len(), REMOTE_EVENT_CAPACITY);
+        });
+    }
+
+    #[test]
+    fn a_dropped_app_ends_a_send_waiting_on_a_full_channel() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let (out, inbox, handle) = full();
+            // The app keeps its event end but lets go of the commands.
+            let SourceHandle { events, commands } = handle;
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                drop(commands);
+            });
+            within(out.send(line(100))).await;
+            assert!(out.is_closed());
+            assert_eq!(inbox.try_recv(), Ok(SourceCommand::Close));
+            drop(events);
+        });
+    }
+
+    #[test]
+    fn restart_and_replace_end_the_wait_and_keep_the_events() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let (out, inbox, handle) = full();
+            let replace = SourceCommand::Replace {
+                server_id: "s".into(),
+                target: crate::workspace::log_space::RemoteTarget::Command {
+                    command: "x".into(),
+                    preset: None,
+                    restart_on_exit: false,
+                },
+                name: "s$ x".into(),
+            };
+            for command in [SourceCommand::Restart, replace] {
+                let app = handle.clone();
+                let sent = command.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    app.send(sent);
+                });
+                within(out.send(line(100))).await;
+                assert!(!out.is_closed());
+                assert_eq!(inbox.try_recv(), Ok(command));
+                assert_eq!(out.waiting(), 1);
+                // Not sent twice: the kept one goes on the next flush.
+                let first = handle.events.recv().await.unwrap();
+                assert!(matches!(first, SourceEvent::Append { .. }));
+                out.flush().await;
+                assert_eq!(out.waiting(), 0);
+            }
+            let mut got = Vec::new();
+            while let Ok(event) = handle.events.try_recv() {
+                got.push(event);
+            }
+            let mut want: Vec<SourceEvent> = (2..REMOTE_EVENT_CAPACITY).map(line).collect();
+            want.extend([line(100), line(100)]);
+            assert_eq!(got, want);
+        });
+    }
+
+    #[test]
+    fn pause_is_kept_for_the_loop_while_the_send_waits() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let (out, inbox, handle) = full();
+            handle.send(SourceCommand::Pause);
+            let drain = async {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                handle.events.recv().await.unwrap()
+            };
+            let (_, first) = within(async { tokio::join!(out.send(line(100)), drain) }).await;
+            assert_eq!(first, line(0));
+            assert_eq!(out.waiting(), 0);
+            assert_eq!(inbox.try_recv(), Ok(SourceCommand::Pause));
+            assert!(inbox.try_recv().is_err());
         });
     }
 }

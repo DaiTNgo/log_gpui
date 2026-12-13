@@ -136,19 +136,80 @@ pub fn paint_rgb(c: &HighlightColor) -> u32 {
     c.rgb(crate::kit::pal::tone())
 }
 
+/// A value its copies share until one of them changes it (copy on write):
+/// a copy costs nothing, and two copies of one value are equal at once,
+/// unread. What reads a part of [`Kept`] that a change left alone (a
+/// Bookmark's lines when its note is typed) sees it unchanged in O(1).
+#[derive(Debug, Default)]
+pub struct Shared<T>(Arc<T>);
+
+impl<T> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Shared(Arc::clone(&self.0))
+    }
+}
+
+impl<T: PartialEq> PartialEq for Shared<T> {
+    fn eq(&self, o: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &o.0) || *self.0 == *o.0
+    }
+}
+
+impl<T> std::ops::Deref for Shared<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+/// Changing it copies the value first while another copy holds it.
+impl<T: Clone> std::ops::DerefMut for Shared<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl<T> From<T> for Shared<T> {
+    fn from(v: T) -> Self {
+        Shared(Arc::new(v))
+    }
+}
+
+impl<T> Shared<T> {
+    /// Whether `o` is a copy of this very value (not only an equal one).
+    pub fn same(&self, o: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &o.0)
+    }
+}
+
+impl<'a, A> IntoIterator for &'a Shared<Vec<A>> {
+    type Item = &'a A;
+    type IntoIter = std::slice::Iter<'a, A>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<A> FromIterator<A> for Shared<Vec<A>> {
+    fn from_iter<I: IntoIterator<Item = A>>(it: I) -> Self {
+        Shared(Arc::new(it.into_iter().collect()))
+    }
+}
+
 /// Lines kept by hand in one Log Space, with a note.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Bookmark {
     pub id: u64,
     pub space: u64,
     /// Rows of the space's view, sorted, no repeats: the lines still held.
-    pub rows: Vec<usize>,
+    /// Shared by its copies: typing a note copies none of them.
+    pub rows: Shared<Vec<usize>>,
     pub note: String,
     /// The Bookmarks list of the Bottom View it is in (the first is 1).
     pub list: u32,
     /// Lines of a Live Log Space that left its Live Window: no longer held,
     /// kept where they were (the card says so; nothing copies them).
-    pub gone: Vec<Gone>,
+    pub gone: Shared<Vec<Gone>>,
 }
 
 /// A line of a Bookmark that left the Live Window: its file (place in the
@@ -191,7 +252,10 @@ pub struct Kept {
     pub target: Option<u64>,
     /// The Bookmark made or changed last: ⇧B adds to it.
     pub last: Option<u64>,
-    pub markers: Vec<RowMarks>,
+    /// Shared by its copies: the row lookup of Markers ([`Marks::row_marks`])
+    /// is built again only when they change, not for a Bookmark or a Text
+    /// Highlight.
+    pub markers: Shared<Vec<RowMarks>>,
     pub highlights: Vec<TextHighlight>,
     /// The swatch M paints with: the one used last.
     pub color: usize,
@@ -279,6 +343,9 @@ impl Marks {
         let hl_off: Signal<Vec<String>> = signal(Vec::new());
         // The ones switched on, then compiled from them: a change of the
         // Bookmarks or Markers (in `kept` too) compiles nothing.
+        // The Markers alone: a copy of a shared value, unchanged (and equal
+        // at once) when Bookmarks or Text Highlights change.
+        let markers = computed(move || kept.with(|k| k.markers.clone()));
         let hl_list = computed(move || hl_off.with(|off| kept.with(|k| k.highlights.iter().filter(|h| !off.contains(&h.key())).cloned().collect::<Vec<_>>())));
         Marks {
             kept,
@@ -293,7 +360,7 @@ impl Marks {
             card_drag: signal(None),
             hl_off,
             hl_on: computed(move || OnHighlights::of(hl_list.get())),
-            row_marks: computed(move || kept.with(|k| row_mark_index(&k.markers))),
+            row_marks: computed(move || markers.with(|m| row_mark_index(m))),
         }
     }
 }
@@ -410,7 +477,7 @@ impl Ws {
                     for run in runs(&rows) {
                         let id = k.next_id;
                         k.next_id += 1;
-                        k.bookmarks.push(Bookmark { id, space, rows: run, note: note.clone(), list, gone: Vec::new() });
+                        k.bookmarks.push(Bookmark { id, space, rows: run.into(), note: note.clone(), list, gone: Default::default() });
                         k.last = Some(id);
                     }
                 });
@@ -463,7 +530,7 @@ impl Ws {
         }
         self.change_kept("Bookmark changed", |k| {
             if let Some(b) = k.bookmarks.iter_mut().find(|b| b.id == id) {
-                b.rows = rows;
+                b.rows = rows.into();
             }
         });
     }
@@ -804,7 +871,7 @@ impl Ws {
     }
 
     pub fn copy_bookmarked(self) {
-        let rows: Vec<usize> = self.bookmarks().iter().flat_map(|b| b.rows.clone()).collect();
+        let rows: Vec<usize> = self.bookmarks().iter().flat_map(|b| b.rows.iter().copied()).collect();
         let _ = set_clipboard_text(self.lines_text(&rows));
         self.say("Copied the bookmarked lines".into());
     }
@@ -966,7 +1033,7 @@ mod tests {
 
     #[test]
     fn add_to_bookmark_lists_the_last_used_first() {
-        let bm = |id, note: &str| Bookmark { id, space: 1, rows: vec![id as usize], note: note.into(), list: 1, gone: Vec::new() };
+        let bm = |id, note: &str| Bookmark { id, space: 1, rows: vec![id as usize].into(), note: note.into(), list: 1, gone: Default::default() };
         let bms = vec![bm(10, ""), bm(11, "timeouts"), bm(12, "")];
         assert_eq!(add_to_items(&bms, Some(11)), vec![(11, "Bookmark 2 · timeouts  ⇧B".to_string()), (10, "Bookmark 1".to_string()), (12, "Bookmark 3".to_string())]);
         assert!(add_to_items(&[], None).is_empty());
@@ -1000,7 +1067,7 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &matcher()), "read again: the same");
         // Bookmarks and Markers are in `kept` too: nothing is compiled again.
         m.kept.update(|k| {
-            k.bookmarks.push(Bookmark { id: 1, space: 1, rows: vec![3], note: String::new(), list: 1, gone: Vec::new() });
+            k.bookmarks.push(Bookmark { id: 1, space: 1, rows: vec![3].into(), note: String::new(), list: 1, gone: Default::default() });
             k.markers.push(RowMarks { space: 1, row: 3, marks: vec![TextMarker { range: 0..2, color: swatch(2) }] });
         });
         assert!(Arc::ptr_eq(&first, &matcher()), "a Bookmark or Marker compiles nothing");
@@ -1033,6 +1100,18 @@ mod tests {
         assert!(m.row_marks.with(|i| i.is_empty()));
         m.kept.update(|k| k.markers.push(mk(7, 9, 5)));
         assert_eq!(m.row_marks.with(|i| i.get(&(7, 9)).cloned()), Some(mk(7, 9, 5).marks));
+        // A Bookmark, its note or a Text Highlight builds no lookup again.
+        let index = m.row_marks.with(Arc::clone);
+        m.kept.update(|k| k.bookmarks.push(Bookmark { id: 1, space: 7, rows: vec![9].into(), note: String::new(), list: 1, gone: Default::default() }));
+        m.kept.update(|k| k.bookmarks[0].note = "why".into());
+        m.kept.update(|k| {
+            add_text_highlight(&mut k.highlights, "timeout", swatch(1));
+        });
+        assert!(Arc::ptr_eq(&index, &m.row_marks.with(Arc::clone)), "the same lookup");
+        // A Marker does.
+        m.kept.update(|k| k.markers.push(mk(7, 10, 2)));
+        assert!(!Arc::ptr_eq(&index, &m.row_marks.with(Arc::clone)));
+        assert!(m.row_marks.with(|i| i.contains_key(&(7, 10))));
     }
 }
 

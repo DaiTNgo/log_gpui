@@ -1228,8 +1228,8 @@ impl Ws {
         let of_it = |key: u64| key >> 16 == id;
         let (bookmarks, others): (Vec<_>, Vec<_>) = std::mem::take(&mut kept.bookmarks).into_iter().partition(|b| of_it(b.space));
         kept.bookmarks = others;
-        let (markers, others): (Vec<_>, Vec<_>) = std::mem::take(&mut kept.markers).into_iter().partition(|m| of_it(m.space));
-        kept.markers = others;
+        let (markers, others): (Vec<_>, Vec<_>) = std::mem::take(&mut *kept.markers).into_iter().partition(|m| of_it(m.space));
+        kept.markers = others.into();
         if !bookmarks.is_empty() || !markers.is_empty() {
             kept.target = kept.target.filter(|t| kept.bookmarks.iter().any(|b| b.id == *t));
             kept.last = kept.last.filter(|t| kept.bookmarks.iter().any(|b| b.id == *t));

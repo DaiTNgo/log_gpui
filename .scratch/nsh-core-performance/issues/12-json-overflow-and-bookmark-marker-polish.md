@@ -6,7 +6,7 @@ Parent: `.scratch/nsh-core-performance/PRD.md`
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** done (merged into main 2026-12-13)
 
 - [ ] A chunk whose distinct-value overflow occurred only on unsettled lines at the top of the chunk does not mark the Filter column overflowed if those lines settle as continuations of the previous chunk.
 - [ ] JSON line parsing skips duplicate-key scanning when no null values exist, moves its span list directly without cloning, and discards nested-object keys without allocating.

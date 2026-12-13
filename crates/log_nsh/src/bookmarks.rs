@@ -170,7 +170,7 @@ pub fn items<'a>(list: impl IntoIterator<Item = &'a Bookmark>, target: Option<u6
 
 /// The rows of Bookmark `id` now (read when a button is pressed).
 fn rows_of(w: Ws, id: u64) -> Vec<usize> {
-    w.marks.kept.with_untracked(|k| k.bookmarks.iter().find(|b| b.id == id).map(|b| b.rows.clone())).unwrap_or_default()
+    w.marks.kept.with_untracked(|k| k.bookmarks.iter().find(|b| b.id == id).map(|b| b.rows.to_vec())).unwrap_or_default()
 }
 
 /// One line of a card: its number in the file and its stored text (whole,
@@ -413,19 +413,40 @@ fn item_view(w: Ws, item: Item) -> View {
     }
 }
 
+/// What the rows of the tab are worked out from: the Bookmarks shown,
+/// without their notes (their lines shared, not copied), and the one + and
+/// B add to. Typing a note leaves it equal, found so in O(Bookmarks).
+#[derive(Clone, PartialEq, Default)]
+struct Shown {
+    target: Option<u64>,
+    list: Vec<Bookmark>,
+}
+
+/// Bookmark `b` without its note: a copy of what its card's rows show.
+fn without_note(b: &Bookmark) -> Bookmark {
+    Bookmark { rows: b.rows.clone(), gone: b.gone.clone(), note: String::new(), ..*b }
+}
+
 /// The tab's body: the cards, or how to make one; a virtual list of their
-/// rows ([`items`], a memo: a note typed changes none, so nothing is drawn
+/// rows ([`items`], a memo of [`Shown`]: a note typed leaves that equal, so
+/// the rows are neither worked out nor compared again, and nothing is drawn
 /// again; a line added draws the rows that changed).
 pub fn bookmarks_tab(w: Ws) -> View {
     let marks = w.marks;
-    let rows = computed(move || {
-        let Some(space) = w.space_id() else { return Vec::new() };
+    let shown = computed(move || {
+        let Some(space) = w.space_id() else { return Shown::default() };
         let list = w.bottom.list.get();
+        marks.kept.with(|k| Shown {
+            target: k.target,
+            list: k.bookmarks.iter().filter(|b| b.space == space && b.list == list).map(without_note).collect(),
+        })
+    });
+    let rows = computed(move || {
         let open = marks.open_gaps.get();
         let sp = w.file.get();
         let one_file = sp.as_ref().is_some_and(|f| f.space.files.len() == 1);
         let file_of = |r: usize| sp.as_ref().and_then(|f| f.space.place(r)).map(|(g, _)| g);
-        marks.kept.with(|k| items(k.bookmarks.iter().filter(|b| b.space == space && b.list == list), k.target, &open, one_file, file_of))
+        shown.with(|s| items(&s.list, s.target, &open, one_file, file_of))
     });
     let list = nsh_core::element::list(move || rows.with(Vec::len), move |at| {
         let item = computed(move || rows.with(|v| v.get(at.index()).cloned()));
@@ -664,7 +685,7 @@ mod tests {
     }
 
     fn bm(id: u64, rows: Vec<usize>) -> Bookmark {
-        Bookmark { id, space: 1, rows, note: String::new(), list: 1, gone: Vec::new() }
+        Bookmark { id, space: 1, rows: rows.into(), note: String::new(), list: 1, gone: Default::default() }
     }
 
     fn parts(v: &[Item]) -> Vec<Part> {
@@ -689,6 +710,43 @@ mod tests {
         let mixed = |r: usize| Some(if r == 4 { 1 } else { 0 });
         let v = items([&b], None, &[(7, 6)], false, mixed);
         assert_eq!(parts(&v)[4], dim(5));
+    }
+
+    /// Typing a note into a card of a Bookmark of many lines leaves what the
+    /// rows are worked out from equal (its lines shared, not copied): the
+    /// rows are not worked out again. A line taken out does.
+    #[test]
+    fn a_note_typed_works_out_no_row_again() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        let rt = nsh_core::element::Runtime::default();
+        let _in = rt.enter();
+        let runs = Rc::new(Cell::new(0usize));
+        let counted = runs.clone();
+        let (_owner, (marks, rows)) = nsh_core::element::reactive::create_root(move || {
+            let marks = crate::marks::Marks::new();
+            let shown = computed(move || marks.kept.with(|k| Shown { target: k.target, list: k.bookmarks.iter().map(without_note).collect() }));
+            let rows = computed(move || {
+                counted.set(counted.get() + 1);
+                shown.with(|s| items(&s.list, s.target, &[], true, |_| Some(0)))
+            });
+            (marks, rows)
+        });
+        marks.kept.update(|k| k.bookmarks.push(bm(1, (0..100_000).collect())));
+        let before = marks.kept.with(|k| k.bookmarks[0].rows.clone());
+        assert_eq!(rows.with(Vec::len), 100_000 + 4);
+        let first = runs.get();
+        for note in ["w", "wh", "why"] {
+            marks.kept.update(|k| k.bookmarks[0].note = note.into());
+            assert_eq!(rows.with(Vec::len), 100_000 + 4);
+        }
+        assert_eq!(runs.get(), first, "a note works out no row");
+        assert!(marks.kept.with(|k| k.bookmarks[0].rows.same(&before)), "its lines are not copied");
+        marks.kept.update(|k| {
+            k.bookmarks[0].rows.pop();
+        });
+        assert_eq!(rows.with(Vec::len), 100_000 + 3);
+        assert_eq!(runs.get(), first + 1);
     }
 
     #[test]

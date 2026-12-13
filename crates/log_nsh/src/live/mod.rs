@@ -335,12 +335,8 @@ fn follow_open(
         });
         let mut guard = lock(shared);
         let ls = &mut *guard;
-        ls.version += 1;
-        // Files followed into a Live Log Space of one file: it takes that
-        // file's Log Format, so its columns stay.
-        if keep && ls.files.len() == 1 {
-            ls.format = None;
-        }
+        let mut taken: Vec<String> = ls.files.iter().map(|x| x.name.clone()).collect();
+        let mut joining = Vec::new();
         for (f, start) in what {
             let given = names.next().filter(|n| !n.trim().is_empty());
             let base = match &f {
@@ -348,24 +344,25 @@ fn follow_open(
                 Follow::Command(c) => command_name(c),
             };
             // A file already followed here is not followed twice.
-            if ls.files.iter().any(|x| x.device == device && x.what == f) {
+            if ls.follows(device, &f) || joining.iter().any(|x: &LiveFile| x.what == f) {
                 continue;
             }
             match open(&f, start.as_deref()) {
                 Ok(handle) => {
-                    let taken: Vec<String> = ls.files.iter().map(|x| x.name.clone()).collect();
                     let name = given.unwrap_or_else(|| crate::space::numbered(&base, &taken));
                     let options = options_for(&lib, &base);
                     let own = crate::formats::format_for(&lib, std::path::Path::new(&base));
                     if keep {
                         followed.push(source_of(device, &f, start));
                     }
-                    ls.add(LiveFile::new(name.clone(), device.to_string(), f, handle, options, lim.window).with_own(own));
+                    taken.push(name.clone());
+                    joining.push(LiveFile::new(name.clone(), device.to_string(), f, handle, options, lim.window).with_own(own));
                     added.push(name);
                 }
                 Err(e) => failed.push(format!("{base}: {e}")),
             }
         }
+        ls.join(joining, keep);
         let empty = ls.files.is_empty();
         drop(guard);
         if empty {
@@ -554,11 +551,11 @@ fn tick(w: Ws) {
 fn tick_space(w: Ws, id: u64, first: bool) {
     let Some(ls) = shared(id) else { return };
     if first {
-        let (said, prepared) = {
+        let (said, prepared, waits) = {
             let mut g = lock(&ls);
-            (std::mem::take(&mut g.said), g.prepare(RULER_BUCKETS, CONTENTS_LABELS))
+            (std::mem::take(&mut g.said), g.prepare(RULER_BUCKETS, CONTENTS_LABELS), g.needs_ui())
         };
-        take_in(w, id, &ls, true, said, prepared);
+        take_in(w, id, &ls, true, said, prepared, waits);
         return;
     }
     if !BUSY.with(|b| b.borrow_mut().insert(id)) {
@@ -578,16 +575,20 @@ fn tick_space(w: Ws, id: u64, first: bool) {
             }
             let _done = Done(id);
             let worker = ls.clone();
-            let Ok((changed, said, prepared)) = blocking(move || {
-                let mut g = lock(&worker);
-                let changed = g.pump();
-                let said = std::mem::take(&mut g.said);
-                let prepared = g.prepare(RULER_BUCKETS, CONTENTS_LABELS);
-                drop(g);
+            let Ok((changed, said, prepared, waits)) = blocking(move || {
+                // Locked only to pump and take what the build is made of: the
+                // build itself is made with the lock let go, so Pause, Clear,
+                // Close and the Terminal do not wait on it.
+                let (changed, said, plan, waits) = {
+                    let mut g = lock(&worker);
+                    let changed = g.pump();
+                    (changed, std::mem::take(&mut g.said), g.plan(), g.needs_ui())
+                };
+                let prepared = plan.map(|p| p.build(RULER_BUCKETS, CONTENTS_LABELS));
                 if let (Some(p), Some(i)) = (&prepared, part) {
                     let _ = p.space.alone(i);
                 }
-                (changed, said, prepared)
+                (changed, said, prepared, waits)
             })
             .await
             else {
@@ -597,21 +598,35 @@ fn tick_space(w: Ws, id: u64, first: bool) {
             if !shared(id).is_some_and(|now| Arc::ptr_eq(&now, &ls)) {
                 return;
             }
-            take_in(w, id, &ls, changed, said, prepared);
+            take_in(w, id, &ls, changed, said, prepared, waits);
         })
     });
 }
 
 /// On the UI thread: takes in a build of space `id` (Bookmarks follow their
 /// lines), shows it, and updates what the top bar and status bar show.
-fn take_in(w: Ws, id: u64, ls: &Shared, changed: bool, said: Vec<String>, prepared: Option<Prepared>) {
-    let (built, kept) = {
-        let mut g = lock(ls);
-        let anchored = anchor_bookmarks(w, id, &g);
-        let built = prepared.and_then(|p| g.commit(p));
-        let kept = if built.is_some() { follow_bookmarks(w, id, &g, anchored, true) } else { None };
-        (built, kept)
+/// `waits`: a file waits on a lost connection or a sign-in (it shows on
+/// every tick). An idle tick (nothing new, nothing said, nothing built,
+/// nothing waiting) does nothing.
+fn take_in(w: Ws, id: u64, ls: &Shared, changed: bool, said: Vec<String>, prepared: Option<Prepared>, waits: bool) {
+    let has_info = w.live.info.with_untracked(|m| m.contains_key(&id));
+    if !changed && said.is_empty() && prepared.is_none() && !waits && has_info && w.live.signin.with_untracked(Option::is_none) {
+        return;
+    }
+    let tried = prepared.is_some();
+    let (built, kept) = match prepared {
+        Some(p) => {
+            let mut g = lock(ls);
+            let anchored = anchor_bookmarks(w, id, &g);
+            let built = g.commit(p);
+            let kept = if built.is_some() { follow_bookmarks(w, id, &g, anchored, true) } else { None };
+            (built, kept)
+        }
+        None => (None, None),
     };
+    // A build the space changed under is dropped: what it says of its files
+    // waits for the next build (it would not match the rows shown).
+    let stale = tried && built.is_none();
     sign_in(w, id);
     // Set out of the Live Log Space's lock: what it wakes may read it.
     if let Some(kept) = kept {
@@ -620,6 +635,7 @@ fn take_in(w: Ws, id: u64, ls: &Shared, changed: bool, said: Vec<String>, prepar
     for s in said {
         w.say(s);
     }
+    let fresh = built.is_some();
     if let Some(space) = built {
         let shared = SharedSpace { id, space: space.clone(), part: None };
         let before = w.loaded_space_untracked(id).map(|s| s.space.len());
@@ -646,15 +662,20 @@ fn take_in(w: Ws, id: u64, ls: &Shared, changed: bool, said: Vec<String>, prepar
             }
         }
     }
-    let lost = read_space(id, |ls| ls.files.iter().any(|f| f.lost.is_some())).unwrap_or(false);
-    if changed || lost || w.live.info.with_untracked(|m| !m.contains_key(&id)) {
-        let space = w.loaded_space_untracked(id).map(|s| s.space);
-        let info = read_space(id, |ls| info_of(ls, space.as_deref())).unwrap_or_default();
-        if w.live.info.with_untracked(|m| m.get(&id) != Some(&info)) {
-            w.live.info.update(|m| {
-                m.insert(id, info);
-            });
-        }
+    if !has_info || (!stale && (changed || waits || fresh)) {
+        show_info(w, id);
+    }
+}
+
+/// What the top bar and status bar show of the Live Log Space `id`, against
+/// the build shown now.
+fn show_info(w: Ws, id: u64) {
+    let space = w.loaded_space_untracked(id).map(|s| s.space);
+    let Some(info) = read_space(id, |ls| info_of(ls, space.as_deref())) else { return };
+    if w.live.info.with_untracked(|m| m.get(&id) != Some(&info)) {
+        w.live.info.update(|m| {
+            m.insert(id, info);
+        });
     }
 }
 
@@ -753,8 +774,8 @@ fn follow_bookmarks(w: Ws, id: u64, ls: &LiveSpace, anchored: Vec<Anchored>, hel
         gone.dedup_by_key(|g| (g.file, g.seq));
         let b = &mut kept.bookmarks[at];
         b.space = id << 16 | part.map_or(0, |p| p as u64 + 1);
-        b.rows = rows;
-        b.gone = gone;
+        b.rows = rows.into();
+        b.gone = gone.into();
         if b.is_empty() {
             kept.bookmarks.remove(at);
         }
@@ -805,19 +826,46 @@ fn on_shown(w: Ws, f: impl FnOnce(&mut LiveSpace)) -> bool {
     true
 }
 
-/// Pause: new lines wait, nothing is lost; the view, Filter and Bottom View do not change.
+/// A Live control (Pause, Resume, Load more, Cancel load, Retry) on the
+/// Live Log Space `id`: `f` changes where it stands, and the top bar and
+/// status bar show it at once; no build is made here (the worker's next tick
+/// builds what changed). `drop_build`: a build a worker made before is not
+/// taken in. The space's id, if it is live.
+fn control(w: Ws, id: u64, drop_build: bool, f: impl FnOnce(&mut LiveSpace)) -> Option<u64> {
+    let ls = shared(id)?;
+    {
+        let mut g = lock(&ls);
+        if drop_build {
+            g.version += 1;
+        }
+        f(&mut g);
+    }
+    show_info(w, id);
+    Some(id)
+}
+
+/// [`control`] on the Live Log Space shown.
+fn control_shown(w: Ws, drop_build: bool, f: impl FnOnce(&mut LiveSpace)) -> Option<u64> {
+    let (id, _, _) = shown(w)?;
+    control(w, id, drop_build, f)
+}
+
+/// Pause: new lines wait, nothing is lost; the view, Filter and Bottom View
+/// do not change (a build a worker is making now is not taken in).
 pub fn pause(w: Ws) {
     crate::activity::record("live-pause", "paused".to_string());
     let name = w.space_name();
-    if on_shown(w, |ls| ls.pause()) {
+    if control_shown(w, true, |ls| ls.pause()).is_some() {
         w.say(format!("Paused {name} — new lines wait, nothing is lost"));
     }
 }
 
+/// Resume: a worker takes what waited at once.
 pub fn resume(w: Ws) {
     crate::activity::record("live-pause", "resumed".to_string());
     let name = w.space_name();
-    if on_shown(w, |ls| ls.resume()) {
+    if let Some(id) = control_shown(w, false, |ls| ls.resume()) {
+        tick_space(w, id, false);
         w.say(format!("Resumed {name}"));
         if w.live.at_end.get_untracked() {
             w.list.scroll_to_end(false);
@@ -914,7 +962,7 @@ pub fn clear(w: Ws) {
 pub fn load_more(w: Ws, n: Option<usize>) {
     let mut r = (0, 0);
     let name = w.space_name();
-    if !on_shown(w, |ls| r = ls.load_more(n)) {
+    if control_shown(w, false, |ls| r = ls.load_more(n)).is_none() {
         return;
     }
     let step = n.unwrap_or(limits(w).step);
@@ -926,7 +974,7 @@ pub fn load_more(w: Ws, n: Option<usize>) {
 }
 
 pub fn cancel_load(w: Ws) {
-    on_shown(w, |ls| ls.cancel_load());
+    control_shown(w, false, |ls| ls.cancel_load());
 }
 
 pub fn back_to_window(w: Ws) {
@@ -950,9 +998,7 @@ pub fn retry(w: Ws) {
 /// Reconnect (the menu of a Live Log Space's row): every file of the Live
 /// Log Space `id` waiting to reconnect tries at once, shown or not.
 pub fn retry_space(w: Ws, id: u64) {
-    if with_space(id, |ls| ls.retry()).is_some() {
-        tick_space(w, id, true);
-    }
+    control(w, id, false, |ls| ls.retry());
 }
 
 /// Download (a Remote File's Open in full): the whole file is read into a
