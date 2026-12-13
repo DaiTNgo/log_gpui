@@ -84,7 +84,7 @@ fn card_line(w: Ws, b: &Bookmark, k: usize, row: usize, dim: bool) -> View {
         .test_id(&format!("bm-{k}-line-{num}"))
         .on_press(move || w.show_line(row))
         .child(mono(spaced(num)).w(px(56.0)).pr(px(10.0)).text_right().text_size(px(11.0)).text_color(rgb(pal::GHOST.get())))
-        .child(view().flex_1().min_w(px(0.0)).overflow_hidden().child(crate::marks::painted(&line, 12.0, &paint)))
+        .child(view().flex_1().min_w(px(0.0)).overflow_hidden().child(crate::marks::painted(&line, 12.0, &paint).truncate()))
         .child(when(move || can_x, move || {
             let rows = rows.clone();
             view()
@@ -138,6 +138,9 @@ fn card_time(w: Ws, b: &Bookmark) -> String {
     }
 }
 
+/// The least width of a card whose head is one row.
+const CARD_ONE_ROW_W: f32 = 520.0;
+
 /// One Bookmark's card; `k` is its number (1-based).
 fn card(w: Ws, b: Bookmark, k: usize) -> View {
     let marks = w.marks;
@@ -147,41 +150,45 @@ fn card(w: Ws, b: Bookmark, k: usize) -> View {
     let time = card_time(w, &b);
     let range = if hi != lo { format!(": {}–{}", spaced(lo), spaced(hi)) } else { format!(": {}", spaced(lo)) };
 
-    let head = view()
-        .h(px(30.0))
-        .flex_row()
-        .items_center()
-        .gap(px(8.0))
-        .px(px(8.0))
-        .border_b(px(1.0))
-        .border_color(rgb(pal::LINE_SOFT.get()))
-        .child(
-            view()
+    // Its head: one row while the card is wide enough; narrower, the note
+    // goes to a row of its own and the file, range and time are cut with "…".
+    let wide = signal(true);
+    let note = b.note.clone();
+    let head = view().border_b(px(1.0)).border_color(rgb(pal::LINE_SOFT.get())).child(dynamic(move || {
+        let wide = wide.get();
+        let (file, range, time, note) = (file.clone(), range.clone(), time.clone(), note.clone());
+        untracked(|| {
+            let grip = view()
                 .cursor_pointer()
+                .flex_shrink_0()
                 .label("Drag to reorder")
                 .test_id(&format!("bm-{k}-grip"))
                 .on_press_down(move || marks.card_drag.set(Some(id)))
-                .child(icon(ic::GRIP, 12.0).text_color(rgb(pal::FAINT.get()))),
-        )
-        .child(ui(k.to_string()).text_size(px(12.0)).font_weight(FontWeight(700)).text_color(rgb(pal::ACCENT.get())))
-        .child(
-            input()
+                .child(icon(ic::GRIP, 12.0).text_color(rgb(pal::FAINT.get())));
+            let number = ui(k.to_string()).flex_shrink_0().text_size(px(12.0)).font_weight(FontWeight(700)).text_color(rgb(pal::ACCENT.get()));
+            let note = input()
                 .flex_1()
                 .min_w(px(0.0))
                 .text_size(px(12.5))
                 .placeholder("Why these lines matter…")
                 .label("Note")
-                .value(b.note.clone())
+                .value(note)
                 .on_change(move |s: &str| w.set_note(id, s.to_string()))
-                .test_id(&format!("bm-{k}-note")),
-        )
-        .child(mono(file).text_size(px(11.5)).text_color(rgb(pal::SYN_IDENT.get())))
-        .child(mono(range).text_size(px(11.5)).text_color(rgb(pal::MUTED.get())).test_id(&format!("bm-{k}-range")))
-        .child(mono(time).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())).test_id(&format!("bm-{k}-time")))
-        .child(
-            view()
+                .test_id(&format!("bm-{k}-note"));
+            let place = view()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .min_w(px(0.0))
+                .flex_shrink(1.0)
+                .overflow_hidden()
+                .child(mono(file).truncate().flex_shrink(1.0).min_w(px(0.0)).text_size(px(11.5)).text_color(rgb(pal::SYN_IDENT.get())))
+                .child(mono(range).flex_shrink_0().text_size(px(11.5)).text_color(rgb(pal::MUTED.get())).test_id(&format!("bm-{k}-range")))
+                .child(mono(time).truncate().flex_shrink(1.0).min_w(px(0.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())).test_id(&format!("bm-{k}-time")));
+            let target = view()
                 .px(px(8.0))
                 .h(px(22.0))
+                .flex_shrink_0()
                 .justify_center()
                 .rounded(px(5.0))
                 .border_1()
@@ -191,12 +198,16 @@ fn card(w: Ws, b: Bookmark, k: usize) -> View {
                 .label("Make this the bookmark that + and B add to")
                 .test_id(&format!("bm-{k}-target"))
                 .on_press(move || w.toggle_target(id))
-                .child(ui(if is_target { "Adding here" } else { "+ Add lines" }).text_size(px(11.5)).text_color(rgb(if is_target { pal::BG.get() } else { pal::ACCENT.get() }))),
-        )
-        .child(
-            view()
+                .child(ui(match (is_target, wide) {
+                    (true, true) => "Adding here",
+                    (true, false) => "Adding",
+                    (false, true) => "+ Add lines",
+                    (false, false) => "+ Add",
+                }).text_size(px(11.5)).text_color(rgb(if is_target { pal::BG.get() } else { pal::ACCENT.get() })));
+            let remove = view()
                 .w(px(24.0))
                 .h(px(24.0))
+                .flex_shrink_0()
                 .rounded(px(5.0))
                 .items_center()
                 .justify_center()
@@ -205,8 +216,17 @@ fn card(w: Ws, b: Bookmark, k: usize) -> View {
                 .label("Remove bookmark")
                 .test_id(&format!("bm-{k}-remove"))
                 .on_press(move || w.remove_bookmark(id))
-                .child(icon(ic::CLOSE, 12.0).text_color(rgb(pal::MUTED.get()))),
-        );
+                .child(icon(ic::CLOSE, 12.0).text_color(rgb(pal::MUTED.get())));
+            let row = || view().h(px(30.0)).flex_row().items_center().gap(px(8.0)).px(px(8.0));
+            if wide {
+                row().child(grip).child(number).child(note).child(place).child(target).child(remove)
+            } else {
+                view()
+                    .child(row().child(grip).child(number).child(place.flex_1()).child(target).child(remove))
+                    .child(view().h(px(26.0)).flex_row().items_center().pl(px(42.0)).pr(px(8.0)).child(note))
+            }
+        })
+    }));
 
     // The lines, with a "⋯" where lines of the same file are left out.
     let open = marks.open_gaps.get();
@@ -275,6 +295,13 @@ fn card(w: Ws, b: Bookmark, k: usize) -> View {
         .border_color(rgb(if is_target { pal::ACCENT.get() } else { pal::CELL_LINE.get() }))
         .bg(rgb(pal::BG.get()))
         .test_id(&format!("bm-card-{k}"))
+        // Narrower than its one-row head needs: the head takes two rows.
+        .on_layout(move |b: &Bounds<Points>| {
+            let now = b.size.width.0 >= CARD_ONE_ROW_W;
+            if wide.get_untracked() != now {
+                wide.set(now);
+            }
+        })
         .on_context_menu(move |e: &ContextMenuEvent| w.card_menu(id, e.page_position))
         // Holding ⋮⋮ of another card and coming over this one moves that card here.
         .on_mouse_enter(move |e: &MouseEvent| {

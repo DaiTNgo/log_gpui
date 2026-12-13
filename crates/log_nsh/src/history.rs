@@ -221,8 +221,8 @@ pub fn install(w: Ws) {
     });
     use crate::palette_ui::Command;
     use log_core::keymap::Command as K;
-    w.palette.add(Command { id: "search.show_history", group: "Search", title: "Show History", key: "", keymap: Some(K::ShowSearchHistory), log_only: true, on: None, run: |w| show(w, Which::Search) });
-    w.palette.add(Command { id: "focus_find.show_history", group: "Focus Find", title: "Show History", key: "", keymap: Some(K::ShowFindHistory), log_only: true, on: None, run: show_find });
+    w.palette.add(Command { keymap: Some(K::ShowSearchHistory), log_only: true, ..Command::new("search.show_history", "Search", "Show History", |w| show(w, Which::Search)) });
+    w.palette.add(Command { keymap: Some(K::ShowFindHistory), log_only: true, ..Command::new("focus_find.show_history", "Focus Find", "Show History", show_find) });
 }
 
 /// "Focus Find: Show History": the Bottom View shows the Focus Tab first.

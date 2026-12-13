@@ -794,8 +794,8 @@ impl RemoteFileSource {
         let file = sftp.open(self.path.clone()).await.ok()?;
         let handle = tokio::runtime::Handle::current();
         let offset = tokio::task::spawn_blocking(move || {
-            let mut src = crate::remote::full_read::SftpReadAt { handle, file };
-            crate::remote::full_read::find_start_offset(&mut src, size, time)
+            let mut src = crate::remote::time_seek::SftpReadAt { handle, file };
+            crate::remote::time_seek::find_start_offset(&mut src, size, time)
         })
         .await
         .ok()?

@@ -27,28 +27,30 @@ use log_core::keymap::{self, Keymap};
 use nsh_core::element::input;
 use nsh_core::keymap::{Keystroke, When};
 use nsh_core::prelude::*;
+use std::rc::Rc;
 
 /// The most commands "Recently used" lists.
 pub const MAX_RECENT: usize = 5;
 
 /// Something the palette runs. `group` and `title` make the row's name
-/// ("Group: Title", the group fainter).
-#[derive(Clone, Copy)]
+/// ("Group: Title", the group fainter). It owns its names and its action, so a
+/// command made at run time (a Terminal Command's) carries what it runs.
+#[derive(Clone)]
 pub struct Command {
     /// Never changes: Recently used and the Keymap page know it by this.
-    pub id: &'static str,
-    pub group: &'static str,
-    pub title: &'static str,
+    pub id: SharedString,
+    pub group: SharedString,
+    pub title: SharedString,
     /// Its shortcut as nsh writes keystrokes (`mod+alt+b`, `ctrl+g`), or "".
     /// Ignored when `keymap` is set: the Keymap gives it.
-    pub key: &'static str,
+    pub key: SharedString,
     /// The Keymap's command for it, when log_core's Keymap has one.
     pub keymap: Option<keymap::Command>,
     /// Works only on a Log Space's tab (hidden on Settings, a Device, a Log Format).
     pub log_only: bool,
     /// A command that switches something on and off: whether it is on now (the row says On or Off).
     pub on: Option<fn(Ws) -> bool>,
-    pub run: fn(Ws),
+    pub run: Rc<dyn Fn(Ws)>,
 }
 
 /// Commands compare by id (the registry is a signal).
@@ -59,6 +61,12 @@ impl PartialEq for Command {
 }
 
 impl Command {
+    /// A command with no shortcut, listed on every tab, not an on/off one:
+    /// set the other fields with `Command { .., ..Command::new(..) }`.
+    pub fn new(id: impl Into<SharedString>, group: impl Into<SharedString>, title: impl Into<SharedString>, run: impl Fn(Ws) + 'static) -> Self {
+        Command { id: id.into(), group: group.into(), title: title.into(), key: SharedString::default(), keymap: None, log_only: false, on: None, run: Rc::new(run) }
+    }
+
     pub fn name(&self) -> String {
         format!("{}: {}", self.group, self.title)
     }
@@ -100,7 +108,7 @@ pub enum SettingsJump {
     /// Fill "Search settings" with this text.
     Search(String),
     /// The Keymap page, with this command's row waiting for a new shortcut.
-    Rebind(&'static str),
+    Rebind(SharedString),
 }
 
 /// The palette's state: one field of [`Ws`].
@@ -159,7 +167,7 @@ const LIVE_ONLY: &[&str] = &["navigate.next_break", "navigate.prev_break"];
 /// The workspace's own commands.
 pub fn builtin() -> Vec<Command> {
     use keymap::Command as K;
-    let c = |id, group, title, key, keymap: Option<K>, log_only, on: Option<fn(Ws) -> bool>, run: fn(Ws)| Command { id, group, title, key, keymap, log_only, on, run };
+    let c = |id: &'static str, group: &'static str, title: &'static str, key: &'static str, keymap: Option<K>, log_only, on: Option<fn(Ws) -> bool>, run: fn(Ws)| Command { key: key.into(), keymap, log_only, on, ..Command::new(id, group, title, run) };
     vec![
         c("workspace.open", "Workspace", "Open Files…", "", Some(K::NewLogSpace), false, None, |w| w.open_picker()),
         c("workspace.open_settings", "Workspace", "Settings", "", Some(K::OpenSettings), false, None, |w| w.show_page(Page::Settings)),
@@ -204,8 +212,8 @@ pub fn builtin() -> Vec<Command> {
         c("navigate.next_break", "Navigate", "Next Break", "", Some(K::GoNextBreak), true, None, |w| crate::view_nav::jump_break(w, true)),
         c("navigate.prev_break", "Navigate", "Previous Break", "", Some(K::GoPrevBreak), true, None, |w| crate::view_nav::jump_break(w, false)),
         c("inspector.toggle", "Inspector", "Show / Hide", "", Some(K::ToggleInspector), true, Some(|w| crate::bottom::in_sight(w, FpTab::Inspector)), |w| crate::bottom::open_on(w, FpTab::Inspector)),
-        c("theme.select", "Theme", "Select…", "", None, false, None, crate::theme_ui::open),
         c("command_palette.toggle", "Workspace", "Command Palette", "", Some(K::CommandPalette), false, None, toggle),
+        c("theme.select", "Theme", "Select…", "", None, false, None, crate::theme_ui::open),
     ]
 }
 
@@ -285,28 +293,12 @@ fn toggle(w: Ws) {
 pub fn run(w: Ws, c: &Command) {
     close(w);
     let mut r = w.palette.recent.get();
-    r.retain(|id| id != c.id);
+    r.retain(|id| *id != *c.id);
     r.insert(0, c.id.to_string());
     r.truncate(MAX_RECENT);
     save_recent(&r);
     w.palette.recent.set(r);
-    fire(w, c);
-}
-
-thread_local! {
-    static RUNNING: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
-}
-
-/// Runs `c`, telling it which command it is: commands added at run time
-/// (the Terminal's, from `commands.toml`) share one `run` and read [`running`].
-fn fire(w: Ws, c: &Command) {
-    RUNNING.with(|r| r.set(c.id));
     (c.run)(w);
-}
-
-/// The id of the command running now (inside its `run`).
-pub fn running() -> &'static str {
-    RUNNING.with(|r| r.get())
 }
 
 /// Opens the Settings tab where `to` says.
@@ -353,21 +345,21 @@ fn rows(w: Ws) -> (Vec<Row>, usize, usize) {
     // The Terminal's commands only where there is a Terminal.
     let term = in_log && crate::terminal::has_terminal(w);
     let avail: Vec<Command> = p.commands.with(|v| {
-        v.iter().filter(|c| in_log || !c.log_only).filter(|c| live || !LIVE_ONLY.contains(&c.id)).filter(|c| term || !crate::terminal::needs_terminal(c.id)).filter(|c| c.id != "command_palette.toggle").copied().collect()
+        v.iter().filter(|c| in_log || !c.log_only).filter(|c| live || !LIVE_ONLY.contains(&c.id.as_str())).filter(|c| term || !crate::terminal::needs_terminal(&c.id)).filter(|c| c.id != "command_palette.toggle").cloned().collect()
     });
     let words = words_of(&p.q.get());
     if words.is_empty() {
-        let recent: Vec<Command> = p.recent.with(|r| r.iter().filter_map(|id| avail.iter().find(|c| c.id == id).copied()).collect());
+        let recent: Vec<Command> = p.recent.with(|r| r.iter().filter_map(|id| avail.iter().find(|c| *c.id == **id).cloned()).collect());
         let mut out = Vec::new();
         if !recent.is_empty() {
             out.push(Row::Head("Recently used"));
-            out.extend(recent.iter().map(|c| Row::Cmd(*c, Vec::new())));
+            out.extend(recent.iter().map(|c| Row::Cmd(c.clone(), Vec::new())));
         }
         out.push(Row::Head("All commands"));
-        out.extend(avail.iter().filter(|c| !recent.iter().any(|r| r.id == c.id)).map(|c| Row::Cmd(*c, Vec::new())));
+        out.extend(avail.iter().filter(|c| !recent.iter().any(|r| r.id == c.id)).map(|c| Row::Cmd(c.clone(), Vec::new())));
         return (out, avail.len(), 0);
     }
-    let mut cmds: Vec<(Command, Vec<bool>, usize)> = avail.iter().filter_map(|c| hits(&c.name(), &words).map(|(m, f)| (*c, m, f))).collect();
+    let mut cmds: Vec<(Command, Vec<bool>, usize)> = avail.iter().filter_map(|c| hits(&c.name(), &words).map(|(m, f)| (c.clone(), m, f))).collect();
     cmds.sort_by_key(|x| x.2);
     let mut sets: Vec<(Setting, Vec<bool>, usize)> = SETTINGS.iter().filter_map(|s| hits(s.label, &words).map(|(m, f)| (*s, m, f))).collect();
     sets.sort_by_key(|x| x.2);
@@ -455,7 +447,7 @@ pub fn palette_keys(w: Ws) -> impl IntoElement {
                 if c.id != "command_palette.toggle" {
                     close(w);
                 }
-                fire(w, &c)
+                (c.run)(w)
             });
         }
         view()
@@ -554,7 +546,10 @@ pub fn palette_overlay(w: Ws) -> impl IntoElement {
                             .hover(|s| s.bg(rgb(if on_row { pal::ACCENT_ROW.get() } else { pal::HOVER.get() })))
                             .label(name.clone())
                             .test_id(&format!("pal-{}", c.id.replace('.', "-")))
-                            .on_press(move || run(w, &c))
+                            .on_press({
+                                let c = c.clone();
+                                move || run(w, &c)
+                            })
                             .child(name_text(&name, cut, &mask).flex_1().min_w(px(0.0)).truncate());
                         if let Some(on) = c.on {
                             row = row.child(if on(w) { tag("On", pal::OK_TEXT.get(), pal::OK_SOFT.get()) } else { tag("Off", pal::HINT.get(), pal::CHROME.get()) });
@@ -579,7 +574,7 @@ pub fn palette_overlay(w: Ws) -> impl IntoElement {
                                 .hover(|s| s.bg(rgb(pal::HOVER.get())).opacity(1.0))
                                 .label("Change shortcut")
                                 .test_id(&format!("pal-rebind-{}", c.id.replace('.', "-")))
-                                .on_press(move || to_settings(w, SettingsJump::Rebind(c.id)))
+                                .on_press(move || to_settings(w, SettingsJump::Rebind(c.id.clone())))
                                 .child(icon(KEYBOARD, 14.0).text_color(rgb(pal::HINT.get()))),
                         );
                         v = v.child(row);

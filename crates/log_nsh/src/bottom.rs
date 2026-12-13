@@ -15,8 +15,9 @@
 //!
 //! Any part (the open Focus Tab, the open Bookmarks list, the Terminal, the
 //! Inspector) sits in one of three places (spec `bottom-view-layout`): its
-//! tab in the row, the Left or Right half of the Bottom View (at most one
-//! part there), or a window of its own. There is no floating place. A part
+//! tab in the row, the Left or Right of the Bottom View (any number of
+//! parts there, side by side in the row's order, each as tall as the Bottom
+//! View and as wide as its own width), or a window of its own. There is no floating place. A part
 //! on a side leaves the tab row and gets a small bar with ⋮⋮, its tabs and
 //! the place icon. A part away in its own window leaves a chip in the tab
 //! row that brings it back. The place icon (a maximize sign, which resizes
@@ -92,9 +93,9 @@ fn name_of(k: FpTab) -> &'static str {
 pub enum Place {
     /// Its tab in the row (it shows while the tab is open).
     Tab,
-    /// The left half of the Bottom View.
+    /// The left of the Bottom View.
     Left,
-    /// The right half of the Bottom View.
+    /// The right of the Bottom View.
     Right,
     /// In a window of its own.
     Window,
@@ -138,8 +139,26 @@ pub const MIN_BOTTOM_H: f32 = 120.0;
 pub const MAX_BOTTOM_H: f32 = 800.0;
 pub const MIN_SPLIT_W: f32 = 240.0;
 pub const MAX_SPLIT_W: f32 = 1200.0;
+/// The first width of a part on a side.
+pub const SPLIT_W: f32 = 380.0;
+
+/// The narrowest part `k` gets beside others: room for what it shows
+/// (a Focus Tab's Find bar, a Bookmark card's head) without cutting it.
+pub fn min_width(k: FpTab) -> f32 {
+    match k {
+        FpTab::Focus => 360.0,
+        FpTab::Bookmarks => 260.0,
+        FpTab::Terminal | FpTab::Inspector => 220.0,
+    }
+}
 const STATUS_H: f32 = 28.0;
-const RIGHT_DOCK_W: f32 = 320.0;
+/// The left and right docks: their first widths and how far a splitter takes them.
+pub const LEFT_DOCK_W: f32 = 250.0;
+pub const RIGHT_DOCK_W: f32 = 320.0;
+pub const MIN_LEFT_DOCK_W: f32 = 180.0;
+pub const MAX_LEFT_DOCK_W: f32 = 520.0;
+pub const MIN_RIGHT_DOCK_W: f32 = 240.0;
+pub const MAX_RIGHT_DOCK_W: f32 = 640.0;
 
 /// What `bottom_view.tsv` keeps for the whole app: the places, the open
 /// group, and the sizes. Whether the Bottom View shows is not kept: it
@@ -149,13 +168,18 @@ pub struct Layout {
     pub places: [Place; 4],
     pub open: FpTab,
     pub bottom_h: f32,
-    /// The width of the part on a side, Left or Right alike.
-    pub split_w: f32,
+    /// The width of each part when on a side, Left or Right alike (by `idx`).
+    pub widths: [f32; 4],
+    /// The order of the parts on a side, left to right (a ⋮⋮ dropped beside another part changes it).
+    pub order: [FpTab; 4],
+    /// The widths of the left and right docks.
+    pub left_w: f32,
+    pub right_w: f32,
 }
 
 impl Default for Layout {
     fn default() -> Self {
-        Layout { places: [Place::Tab; 4], open: FpTab::Focus, bottom_h: 300.0, split_w: 460.0 }
+        Layout { places: [Place::Tab; 4], open: FpTab::Focus, bottom_h: 300.0, widths: [SPLIT_W; 4], order: KINDS, left_w: LEFT_DOCK_W, right_w: RIGHT_DOCK_W }
     }
 }
 
@@ -164,23 +188,48 @@ impl Layout {
         self.places[idx(k)]
     }
 
-    /// `k` moved to `place`; at most one part is on a side, so one there
-    /// before (Left or Right) goes back to a tab.
+    /// `k` moved to `place`; the others stay where they are.
     pub fn moved(mut self, k: FpTab, place: Place) -> Self {
-        if place.is_side() {
-            for p in self.places.iter_mut() {
-                if p.is_side() {
-                    *p = Place::Tab;
-                }
-            }
-        }
         self.places[idx(k)] = place;
         self
     }
 
-    /// The part on a side, if any, and which side.
-    pub fn split(&self) -> Option<(FpTab, Place)> {
-        KINDS.into_iter().map(|k| (k, self.place(k))).find(|(_, p)| p.is_side())
+    /// The parts on `side` (Left or Right), left to right.
+    pub fn on(&self, side: Place) -> Vec<FpTab> {
+        self.order.into_iter().filter(|&k| self.place(k) == side).collect()
+    }
+
+    /// `k` moved next to `o` (on `o`'s side): just left of it, or right of it when `after`.
+    pub fn beside(mut self, k: FpTab, o: FpTab, after: bool) -> Self {
+        if k == o {
+            return self;
+        }
+        self.places[idx(k)] = self.place(o);
+        let mut v: Vec<FpTab> = self.order.into_iter().filter(|&x| x != k).collect();
+        let at = v.iter().position(|&x| x == o).map_or(v.len(), |i| i + usize::from(after));
+        v.insert(at, k);
+        self.order.copy_from_slice(&v);
+        self
+    }
+
+    /// The parts on a side and the tab row's column (`center`) each get an
+    /// equal share of `total`, the width of the Bottom View; a part not
+    /// below its least width.
+    pub fn shared(mut self, total: f32, sides: &[FpTab], center: bool) -> Self {
+        let n = sides.len() + usize::from(center);
+        if n == 0 || total <= 0.0 {
+            return self;
+        }
+        let each = total / n as f32;
+        for &k in sides {
+            self.widths[idx(k)] = each.max(min_width(k)).clamp(MIN_SPLIT_W.min(min_width(k)), MAX_SPLIT_W);
+        }
+        self
+    }
+
+    /// The width of part `k` when it is on a side.
+    pub fn width(&self, k: FpTab) -> f32 {
+        self.widths[idx(k)]
     }
 
     /// One `key<TAB>value` line each.
@@ -189,38 +238,52 @@ impl Layout {
         for k in KINDS {
             s += &format!("place.{}\t{}\n", key_of(k), self.place(k).key());
         }
-        s += &format!("open\t{}\nbottom_h\t{}\nsplit_w\t{}\n", key_of(self.open), self.bottom_h, self.split_w);
+        s += &format!("open\t{}\nbottom_h\t{}\n", key_of(self.open), self.bottom_h);
+        for k in KINDS {
+            s += &format!("split_w.{}\t{}\n", key_of(k), self.width(k));
+        }
+        let order: Vec<&str> = self.order.into_iter().map(key_of).collect();
+        s += &format!("order\t{}\n", order.join(" "));
+        s += &format!("left_w\t{}\nright_w\t{}\n", self.left_w, self.right_w);
         s
     }
 
     /// What `to_text` wrote; a line it cannot read keeps its default. An
-    /// older file's `shown` and `float.*` lines are passed over.
+    /// older file's `shown` and `float.*` lines are passed over, and its one
+    /// `split_w` is the width of every part.
     pub fn from_text(text: &str) -> Self {
         let mut l = Layout::default();
         let kind = |s: &str| KINDS.into_iter().find(|&k| key_of(k) == s);
+        let width = |v: &str| v.parse::<f32>().ok().map(|w| w.clamp(MIN_SPLIT_W, MAX_SPLIT_W));
         for line in text.lines() {
             let Some((key, v)) = line.split_once('\t') else { continue };
             if let Some(k) = key.strip_prefix("place.").and_then(kind) {
                 if let Some(p) = Place::parse(v) {
                     l.places[idx(k)] = p;
                 }
+            } else if let Some(k) = key.strip_prefix("split_w.").and_then(kind) {
+                if let Some(sw) = width(v) {
+                    l.widths[idx(k)] = sw;
+                }
             } else {
                 match key {
                     "open" => l.open = kind(v).unwrap_or(l.open),
                     "bottom_h" => l.bottom_h = v.parse::<f32>().map_or(l.bottom_h, |h| h.clamp(MIN_BOTTOM_H, MAX_BOTTOM_H)),
-                    "split_w" => l.split_w = v.parse::<f32>().map_or(l.split_w, |w| w.clamp(MIN_SPLIT_W, MAX_SPLIT_W)),
+                    "left_w" => l.left_w = v.parse::<f32>().map_or(l.left_w, |x| x.clamp(MIN_LEFT_DOCK_W, MAX_LEFT_DOCK_W)),
+                    "right_w" => l.right_w = v.parse::<f32>().map_or(l.right_w, |x| x.clamp(MIN_RIGHT_DOCK_W, MAX_RIGHT_DOCK_W)),
+                    "order" => {
+                        let v: Vec<FpTab> = v.split(' ').filter_map(kind).collect();
+                        if v.len() == 4 && KINDS.iter().all(|k| v.contains(k)) {
+                            l.order.copy_from_slice(&v);
+                        }
+                    }
+                    "split_w" => {
+                        if let Some(sw) = width(v) {
+                            l.widths = [sw; 4];
+                        }
+                    }
                     _ => {}
                 }
-            }
-        }
-        // More than one on a side (a file edited by hand): the first keeps it.
-        let mut seen = false;
-        for p in l.places.iter_mut() {
-            if p.is_side() {
-                if seen {
-                    *p = Place::Tab;
-                }
-                seen = true;
             }
         }
         l
@@ -339,11 +402,13 @@ fn load_tabs(w: Ws) {
 }
 
 /// What a held splitter moves, and its size when it was taken (a side
-/// part's: and whether it is on the left, where the splitter is its right edge).
+/// part's: which, and whether it is on the left, where the splitter is its right edge).
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Grab {
     Bottom(f32),
-    Split(f32, bool),
+    Split(FpTab, f32, bool),
+    /// The left dock (true) or the right one, and its width.
+    Dock(bool, f32),
 }
 
 /// The Bottom View's signals (one field of `Ws`). The open group is
@@ -351,6 +416,9 @@ enum Grab {
 #[derive(Clone, Copy)]
 pub struct Bottom {
     pub layout: Signal<Layout>,
+    /// The places and order of the layout, without its sizes: what is built
+    /// from them is not built again while a splitter is dragged.
+    arrangement: Memo<([Place; 4], [FpTab; 4])>,
     /// The Bookmarks lists (their numbers, the first is 1) and the open one.
     pub lists: Signal<Vec<u32>>,
     pub list: Signal<u32>,
@@ -364,6 +432,13 @@ pub struct Bottom {
     /// The Bottom View in the window, measured when a ⋮⋮ is taken (None while hidden).
     shown_at: Signal<Option<Rect>>,
     view_ref: ElementRef,
+    /// The parts on a side and the tab row's column, measured with the Bottom View (by `idx`).
+    part_at: Signal<[Option<Rect>; 4]>,
+    part_refs: [ElementRef; 4],
+    center_at: Signal<Option<Rect>>,
+    center_ref: ElementRef,
+    /// The part last pressed in or opened: the one the user works in (see `active`).
+    focused: Signal<FpTab>,
     drag_from: Signal<(f32, f32)>,
     grab: Signal<Option<(Grab, f32, f32)>>,
     /// The Log Space shown showed the Bottom View by itself already, or the
@@ -378,7 +453,9 @@ pub struct Bottom {
 
 impl Bottom {
     pub fn new() -> Self {
-        Bottom { layout: signal(load()), lists: signal(vec![1]), list: signal(1), names: signal(Vec::new()), renaming: signal(None), rename_text: signal(String::new()), drag: signal(None), shown_at: signal(None), view_ref: element_ref(), drag_from: signal((0.0, 0.0)), grab: signal(None), auto_done: signal(false), seen: signal((false, 0)), restoring: signal(false) }
+        let layout = signal(load());
+        let arrangement = computed(move || layout.with(|l| (l.places, l.order)));
+        Bottom { layout, arrangement, lists: signal(vec![1]), list: signal(1), names: signal(Vec::new()), renaming: signal(None), rename_text: signal(String::new()), drag: signal(None), shown_at: signal(None), view_ref: element_ref(), part_at: signal([None; 4]), part_refs: [element_ref(), element_ref(), element_ref(), element_ref()], center_at: signal(None), center_ref: element_ref(), focused: signal(FpTab::Focus), drag_from: signal((0.0, 0.0)), grab: signal(None), auto_done: signal(false), seen: signal((false, 0)), restoring: signal(false) }
     }
 }
 
@@ -390,7 +467,7 @@ pub fn present(w: Ws, k: FpTab) -> bool {
 }
 
 pub fn place(w: Ws, k: FpTab) -> Place {
-    w.bottom.layout.with(|l| l.place(k))
+    w.bottom.arrangement.with(|a| a.0[idx(k)])
 }
 
 /// Whether part `k` is in sight now, wherever it sits.
@@ -401,6 +478,28 @@ pub fn in_sight(w: Ws, k: FpTab) -> bool {
             Place::Left | Place::Right => w.focus_open.get(),
             Place::Window => true,
         }
+}
+
+/// The part the user works in, the one whose header is lit (tracked): the
+/// part last pressed in or opened when it is on a side; else the open group
+/// of the tab row; else the first part on a side. None while nothing shows.
+pub fn active(w: Ws) -> Option<FpTab> {
+    let f = w.bottom.focused.get();
+    if present(w, f) && place(w, f).is_side() {
+        return Some(f);
+    }
+    let t = w.marks.tab.get();
+    if present(w, t) && place(w, t) == Place::Tab {
+        return Some(t);
+    }
+    w.bottom.layout.with(|l| l.order.into_iter().find(|&k| present(w, k) && l.place(k).is_side()))
+}
+
+/// Part `k` is the one the user works in now.
+pub fn focus_part(w: Ws, k: FpTab) {
+    if w.bottom.focused.get_untracked() != k {
+        w.bottom.focused.set(k);
+    }
 }
 
 /// The open group, made right: a group in its tabs and there. The first one that is, else Focus.
@@ -426,6 +525,9 @@ pub fn open_on(w: Ws, k: FpTab) {
     w.focus_open.set(true);
     if place(w, k) == Place::Tab {
         w.marks.tab.set(k);
+    }
+    if place(w, k) != Place::Window {
+        focus_part(w, k);
     }
     if k == FpTab::Terminal {
         crate::terminal::show(w);
@@ -481,10 +583,17 @@ fn auto_show(w: Ws) {
 
 /// Moves part `k` to `to` and shows it there.
 pub fn move_to(w: Ws, k: FpTab, to: Place) {
+    let was_side = place(w, k).is_side();
     w.bottom.layout.update(|l| *l = l.moved(k, to));
     match to {
         Place::Tab => open_on(w, k),
-        Place::Left | Place::Right => w.focus_open.set(true),
+        Place::Left | Place::Right => {
+            w.focus_open.set(true);
+            focus_part(w, k);
+            if !was_side {
+                share_widths(w);
+            }
+        }
         Place::Window => {}
     }
     if k == FpTab::Terminal {
@@ -650,6 +759,10 @@ pub fn install(w: Ws) {
     effect(move || {
         let mut l = w.bottom.layout.get();
         l.open = w.marks.tab.get();
+        // Kept once a splitter is let go, not at every move of it.
+        if w.bottom.grab.with(|g| g.is_some()) {
+            return;
+        }
         let _ = std::fs::create_dir_all(crate::picker::config_dir());
         let _ = log_core::fs_util::write_atomic(&layout_file(), l.to_text().as_bytes());
     });
@@ -661,14 +774,14 @@ pub fn install(w: Ws) {
     });
     effect(move || fix_open(w));
     auto_show(w);
-    for c in COMMANDS {
-        w.palette.add(Command { id: c.0, group: "Bottom View", title: c.1, key: "", keymap: None, log_only: true, on: None, run: run_command });
+    for (id, title, k, to) in COMMANDS {
+        w.palette.add(Command { log_only: true, ..Command::new(id, "Bottom View", title, move |w| move_command(w, k, to)) });
     }
     // ⌘I and ⌃` hide what they show (the same ids as the commands they replace).
-    w.palette.add(Command { id: "inspector.toggle", group: "Inspector", title: "Show / Hide", key: "", keymap: Some(log_core::keymap::Command::ToggleInspector), log_only: true, on: Some(|w| in_sight(w, FpTab::Inspector)), run: |w| toggle_part(w, FpTab::Inspector) });
-    w.palette.add(Command { id: "terminal.toggle", group: "Terminal", title: "Show / Hide", key: "ctrl+`", keymap: None, log_only: true, on: Some(|w| in_sight(w, FpTab::Terminal)), run: |w| toggle_part(w, FpTab::Terminal) });
-    w.palette.add(Command { id: "bottom_view.reset", group: "Bottom View", title: "Reset Panel Layout", key: "", keymap: None, log_only: true, on: None, run: reset });
-    w.palette.add(Command { id: "bottom_view.new_bookmarks", group: "Bottom View", title: "New Bookmarks", key: "", keymap: None, log_only: true, on: None, run: new_list });
+    w.palette.add(Command { keymap: Some(log_core::keymap::Command::ToggleInspector), log_only: true, on: Some(|w| in_sight(w, FpTab::Inspector)), ..Command::new("inspector.toggle", "Inspector", "Show / Hide", |w| toggle_part(w, FpTab::Inspector)) });
+    w.palette.add(Command { key: "ctrl+`".into(), log_only: true, on: Some(|w| in_sight(w, FpTab::Terminal)), ..Command::new("terminal.toggle", "Terminal", "Show / Hide", |w| toggle_part(w, FpTab::Terminal)) });
+    w.palette.add(Command { log_only: true, ..Command::new("bottom_view.reset", "Bottom View", "Reset Panel Layout", reset) });
+    w.palette.add(Command { log_only: true, ..Command::new("bottom_view.new_bookmarks", "Bottom View", "New Bookmarks", new_list) });
 }
 
 /// (id, title, part, place) of each "Move … to …" command. Right keeps the
@@ -684,15 +797,12 @@ const COMMANDS: [(&str, &str, FpTab, Place); 8] = [
     ("bottom_view.terminal_window", "Move Terminal to a New Window", FpTab::Terminal, Place::Window),
 ];
 
-fn run_command(w: Ws) {
-    let id = crate::palette_ui::running();
-    if let Some(c) = COMMANDS.iter().find(|c| c.0 == id) {
-        if !present(w, c.2) {
-            w.say(crate::terminal::NO_DEVICE.to_string());
-            return;
-        }
-        move_to(w, c.2, c.3);
+fn move_command(w: Ws, k: FpTab, to: Place) {
+    if !present(w, k) {
+        w.say(crate::terminal::NO_DEVICE.to_string());
+        return;
     }
+    move_to(w, k, to);
 }
 
 /// The places menu of part `k` (its place icon, a right click on its tab):
@@ -767,42 +877,131 @@ fn surface() -> (f32, f32) {
     (s.width.0, s.height.0)
 }
 
-/// Measures where the Bottom View is in the window, for the drop zones of a drag.
-fn measure_view(w: Ws) {
-    let r = w.bottom.view_ref;
-    let at = w.bottom.shown_at;
-    if !w.focus_open.get_untracked() {
-        at.set(None);
-        return;
-    }
+/// Measures, for the drop places of a drag, a frame in the window into `at`.
+fn measure_into(w: Ws, r: ElementRef, put: impl FnOnce(Option<Rect>) + 'static) {
     w.root.run(|| {
         spawn(async move {
             let m = r.measure().await;
-            at.set(m.map(|m| Rect { x: m.page.x.0, y: m.page.y.0, w: m.frame.size.width.0, h: m.frame.size.height.0 }));
+            put(m.map(|m| Rect { x: m.page.x.0, y: m.page.y.0, w: m.frame.size.width.0, h: m.frame.size.height.0 }));
         })
     });
 }
 
-/// The Bottom View's three places, as (place, x, y, w, h) in the window:
-/// Left, its tab area, Right. Each side is as wide as a side part (at most a
-/// third of the Bottom View). Where the Bottom View was measured, if it
-/// shows; else where it would open (above the status bar, left of the right dock).
-fn zones(w: Ws) -> [(Place, f32, f32, f32, f32); 3] {
-    let l = w.bottom.layout.get();
-    let (x, y, bw, bh) = match w.bottom.shown_at.get().filter(|_| w.focus_open.get()) {
-        Some(b) => (b.x, b.y, b.w, b.h),
-        None => {
-            let (ww, wh) = surface();
-            let right = ww - if w.side.get() { RIGHT_DOCK_W } else { 0.0 };
-            (0.0, wh - STATUS_H - l.bottom_h, right, l.bottom_h)
-        }
-    };
-    let side = l.split_w.min(bw / 3.0).max(0.0);
-    [(Place::Left, x, y, side, bh), (Place::Tab, x + side, y, bw - 2.0 * side, bh), (Place::Right, x + bw - side, y, side, bh)]
+/// Measures where the Bottom View, its parts on a side and its tab row's column are in the window.
+fn measure_view(w: Ws) {
+    let b = w.bottom;
+    b.part_at.set([None; 4]);
+    b.center_at.set(None);
+    if !w.focus_open.get_untracked() {
+        b.shown_at.set(None);
+        return;
+    }
+    measure_into(w, b.view_ref, move |r| b.shown_at.set(r));
+    let (left, right, center) = untracked(|| sides(w));
+    for k in left.into_iter().chain(right) {
+        measure_into(w, b.part_refs[idx(k)], move |r| b.part_at.update(|a| a[idx(k)] = r));
+    }
+    if center {
+        measure_into(w, b.center_ref, move |r| b.center_at.set(r));
+    }
 }
 
-fn zone_at(w: Ws, x: f32, y: f32) -> Option<Place> {
-    zones(w).into_iter().find(|&(_, zx, zy, zw, zh)| x >= zx && x < zx + zw && y >= zy && y < zy + zh).map(|z| z.0)
+/// Where a held ⋮⋮ would put its part: a place, or next to another part on
+/// a side (just left of it, or right of it when `true`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Target {
+    To(Place),
+    Beside(FpTab, bool),
+}
+
+fn inside(r: Rect, x: f32, y: f32) -> bool {
+    x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
+}
+
+/// The Bottom View in the window: where it was measured, if it shows; else
+/// where it would open (above the status bar, left of the right dock).
+fn view_rect(w: Ws) -> Rect {
+    match w.bottom.shown_at.get().filter(|_| w.focus_open.get()) {
+        Some(b) => b,
+        None => {
+            let (ww, wh) = surface();
+            let h = w.bottom.layout.with(|l| l.bottom_h);
+            let right = ww - if w.side.get() { w.bottom.layout.with(|l| l.right_w) } else { 0.0 };
+            Rect { x: 0.0, y: wh - STATUS_H - h, w: right, h }
+        }
+    }
+}
+
+/// Where part `k`, held by its ⋮⋮, can be dropped, the first that holds the
+/// pointer winning: Left and Right (a strip at the edge, a fifth of the
+/// Bottom View, while no other part is on that side), each half of every
+/// other part on a side (left of it, right of it), and the tab row's column
+/// (Tab). Not measured yet: the three strips Left, Tab, Right.
+fn targets(w: Ws, k: FpTab) -> Vec<(Target, Rect)> {
+    let b = view_rect(w);
+    let strip = SPLIT_W.min(b.w / 5.0).max(0.0);
+    let left = Rect { w: strip, ..b };
+    let right = Rect { x: b.x + b.w - strip, w: strip, ..b };
+    let parts = w.bottom.part_at.get();
+    let center = w.bottom.center_at.get();
+    if parts.iter().all(Option::is_none) && center.is_none() {
+        return vec![(Target::To(Place::Left), left), (Target::To(Place::Tab), Rect { x: b.x + strip, w: (b.w - 2.0 * strip).max(0.0), ..b }), (Target::To(Place::Right), right)];
+    }
+    let (on_left, on_right, _) = sides(w);
+    let mut v = Vec::new();
+    if on_left.iter().all(|&o| o == k) {
+        v.push((Target::To(Place::Left), left));
+    }
+    if on_right.iter().all(|&o| o == k) {
+        v.push((Target::To(Place::Right), right));
+    }
+    for o in on_left.into_iter().chain(on_right).filter(|&o| o != k) {
+        if let Some(r) = parts[idx(o)] {
+            let half = r.w / 2.0;
+            v.push((Target::Beside(o, false), Rect { w: half, ..r }));
+            v.push((Target::Beside(o, true), Rect { x: r.x + half, w: r.w - half, ..r }));
+        }
+    }
+    if let Some(r) = center {
+        v.push((Target::To(Place::Tab), r));
+    }
+    v
+}
+
+fn target_at(w: Ws, k: FpTab, x: f32, y: f32) -> Option<Target> {
+    targets(w, k).into_iter().find(|&(_, r)| inside(r, x, y)).map(|t| t.0)
+}
+
+/// Every part on a side and the tab row's column get an equal share of the
+/// Bottom View's width (a part arriving on a side; a double click on a
+/// splitter). Measured, else where it would open.
+pub fn share_widths(w: Ws) {
+    let guess = untracked(|| view_rect(w)).w;
+    measure_into(w, w.bottom.view_ref, move |r| {
+        let total = r.map_or(guess, |r| r.w);
+        let (left, right, center) = untracked(|| sides(w));
+        let all: Vec<FpTab> = left.into_iter().chain(right).collect();
+        w.bottom.layout.update(|l| *l = l.shared(total, &all, center));
+    });
+}
+
+/// Part `k` dropped on `t`.
+fn drop_on(w: Ws, k: FpTab, t: Target) {
+    match t {
+        Target::To(p) => move_to(w, k, p),
+        Target::Beside(o, after) => {
+            let was_side = place(w, k).is_side();
+            w.bottom.layout.update(|l| *l = l.beside(k, o, after));
+            w.focus_open.set(true);
+            focus_part(w, k);
+            if !was_side {
+                share_widths(w);
+            }
+            if k == FpTab::Terminal {
+                crate::terminal::show(w);
+            }
+        }
+    }
 }
 
 fn grip_touch(w: Ws, k: FpTab, e: &TouchEvent) {
@@ -823,15 +1022,16 @@ fn grip_touch(w: Ws, k: FpTab, e: &TouchEvent) {
                 return;
             }
             // Anywhere but the lit places: it stays where it was.
-            if let Some(p) = untracked(|| zone_at(w, x, y)) {
-                move_to(w, k, p);
+            if let Some(t) = untracked(|| target_at(w, k, x, y)) {
+                drop_on(w, k, t);
             }
         }
         TouchPhase::Cancel => d.set(None),
     }
 }
 
-/// ⋮⋮ of a part on a side: drag it onto another place of the Bottom View.
+/// ⋮⋮ of a part on a side: drag it onto another place of the Bottom View,
+/// or beside another part on a side to put it there.
 fn grip(w: Ws, k: FpTab) -> View {
     view()
         .w(px(14.0))
@@ -845,40 +1045,74 @@ fn grip(w: Ws, k: FpTab) -> View {
         .child(icon(ic::GRIP, 12.0).text_color(rgb(pal::GHOST.get())))
 }
 
-/// While a ⋮⋮ is held: the Bottom View's three places light up (the one
-/// under the pointer more), and the words say what a drop there does.
+/// While a ⋮⋮ is held: the places light up (the one under the pointer
+/// more); over another part on a side, a bar on the edge it would go to;
+/// the words say what a drop there does.
 pub fn drop_hint(w: Ws) -> impl IntoElement {
     when(move || w.bottom.drag.get().is_some(), move || {
         let mut v = view().absolute().left(px(0.0)).top(px(0.0)).right(px(0.0)).bottom(px(0.0)).test_id("panel-drop");
-        for (p, x, y, zw, zh) in zones(w) {
-            let over = move || w.bottom.drag.get().is_some_and(|(_, px_, py)| zone_at(w, px_, py) == Some(p));
-            let label = match p {
-                Place::Left => "Left",
-                Place::Right => "Right",
-                _ => "Tab in the Bottom View",
+        let now = move || w.bottom.drag.get().and_then(|(k, x, y)| target_at(w, k, x, y));
+        // The places, drawn anew as they are measured.
+        v = v.child(dynamic(move || {
+            let Some((k, ..)) = w.bottom.drag.get() else { return view() };
+            let ts = targets(w, k);
+            untracked(|| {
+                let mut z = view().absolute().left(px(0.0)).top(px(0.0)).right(px(0.0)).bottom(px(0.0));
+                for (t, r) in ts {
+                    let Target::To(p) = t else { continue };
+                    let over = move || now() == Some(t);
+                    let label = match p {
+                        Place::Left => "Left",
+                        Place::Right => "Right",
+                        _ => "Tab in the Bottom View",
+                    };
+                    z = z.child(
+                        view()
+                            .absolute()
+                            .left(px(r.x))
+                            .top(px(r.y))
+                            .w(px(r.w))
+                            .h(px(r.h))
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(6.0))
+                            .border(px(2.0))
+                            .border_color(move || rgb(if over() { pal::ACCENT.get() } else { pal::ACCENT_RING.get() }))
+                            .bg(move || if over() { rgba(pal::accent_a(0x29)) } else { rgba(pal::accent_a(0x0F)) })
+                            .test_id(&format!("panel-drop-{}", p.key()))
+                            .child(ui(label).text_color(rgb(pal::ACCENT.get())).font_weight(FontWeight(600))),
+                    );
+                }
+                z
+            })
+        }));
+        // Over another part on a side: a bar on the edge the part would go to.
+        v = v.child(dynamic(move || {
+            let bar = match now() {
+                Some(Target::Beside(o, after)) => w.bottom.part_at.get()[idx(o)].map(|r| (r, after)),
+                _ => None,
             };
-            v = v.child(
-                view()
+            untracked(|| match bar {
+                Some((r, after)) => view()
                     .absolute()
-                    .left(px(x))
-                    .top(px(y))
-                    .w(px(zw))
-                    .h(px(zh))
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.0))
-                    .border(px(2.0))
-                    .border_color(move || rgb(if over() { pal::ACCENT.get() } else { pal::ACCENT_RING.get() }))
-                    .bg(move || if over() { rgba(pal::accent_a(0x29)) } else { rgba(pal::accent_a(0x0F)) })
-                    .test_id(&format!("panel-drop-{}", p.key()))
-                    .child(ui(label).text_color(rgb(pal::ACCENT.get())).font_weight(FontWeight(600))),
-            );
-        }
+                    .left(px(if after { r.x + r.w - 2.0 } else { r.x - 2.0 }))
+                    .top(px(r.y))
+                    .w(px(4.0))
+                    .h(px(r.h))
+                    .rounded(px(2.0))
+                    .bg(rgb(pal::ACCENT.get()))
+                    .test_id("panel-drop-beside"),
+                None => view(),
+            })
+        }));
         v.child(
             ui(move || {
                 SharedString::from(match w.bottom.drag.get() {
-                    Some((k, x, y)) if zone_at(w, x, y).is_none() => format!("Drop on a lit place to move the {}", name_of(k)),
-                    Some((k, ..)) => format!("Moving the {}", name_of(k)),
+                    Some((k, x, y)) => match target_at(w, k, x, y) {
+                        None => format!("Drop on a lit place to move the {}", name_of(k)),
+                        Some(Target::Beside(o, after)) => format!("Put the {} {} of {}", name_of(k), if after { "right" } else { "left" }, name_of(o)),
+                        Some(Target::To(_)) => format!("Moving the {}", name_of(k)),
+                    },
                     None => String::new(),
                 })
             })
@@ -908,11 +1142,42 @@ fn grab_touch(w: Ws, start: Grab, e: &TouchEvent) {
             let (dx, dy) = (x - x0, y - y0);
             w.bottom.layout.update(|l| match what {
                 Grab::Bottom(h) => l.bottom_h = (h - dy).clamp(MIN_BOTTOM_H, MAX_BOTTOM_H),
-                Grab::Split(sw, left) => l.split_w = (if left { sw + dx } else { sw - dx }).clamp(MIN_SPLIT_W, MAX_SPLIT_W),
+                Grab::Split(k, sw, left) => l.widths[idx(k)] = (if left { sw + dx } else { sw - dx }).clamp(min_width(k), MAX_SPLIT_W),
+                Grab::Dock(true, dw) => l.left_w = (dw + dx).clamp(MIN_LEFT_DOCK_W, MAX_LEFT_DOCK_W),
+                Grab::Dock(false, dw) => l.right_w = (dw - dx).clamp(MIN_RIGHT_DOCK_W, MAX_RIGHT_DOCK_W),
             });
         }
         TouchPhase::End | TouchPhase::Cancel => g.set(None),
     }
+}
+
+/// Whether the splitter that moves what `is` matches is held.
+fn held(w: Ws, is: impl Fn(Grab) -> bool) -> bool {
+    w.bottom.grab.with(|g| g.is_some_and(|(what, ..)| is(what)))
+}
+
+/// A splitter: a thin strip, tinted under the pointer and while held;
+/// `start` is what it moves, taken when it is pressed.
+fn splitter(w: Ws, rows: bool, label: &'static str, id: &str, start: impl Fn() -> Grab + 'static, is: impl Fn(Grab) -> bool + 'static) -> View {
+    let v = view().absolute().cursor(if rows { Cursor::RowResize } else { Cursor::ColResize });
+    let v = if rows { v.left(px(0.0)).right(px(0.0)).h(px(6.0)) } else { v.top(px(0.0)).bottom(px(0.0)).w(px(6.0)) };
+    v.bg(move || if held(w, &is) { rgb(pal::ACCENT_SOFT.get()) } else { rgba(0) })
+        .hover(|s| s.bg(rgb(pal::ACCENT_SOFT.get())))
+        .label(label)
+        .test_id(id)
+        .on_touch(move |e: &TouchEvent| grab_touch(w, start(), e))
+}
+
+/// The splitter on the inner edge of the left dock (`left`) or the right one.
+pub fn dock_splitter(w: Ws, left: bool) -> View {
+    let (label, id) = if left { ("Drag to resize the left dock", "left-dock-splitter") } else { ("Drag to resize the right dock", "right-dock-splitter") };
+    let s = splitter(w, false, label, id, move || Grab::Dock(left, w.bottom.layout.with_untracked(|l| if left { l.left_w } else { l.right_w })), move |g| matches!(g, Grab::Dock(l, _) if l == left));
+    if left { s.right(px(-3.0)) } else { s.left(px(-3.0)) }
+}
+
+/// The width of the left dock (`left`) or the right one.
+pub fn dock_w(w: Ws, left: bool) -> f32 {
+    w.bottom.layout.with(|l| if left { l.left_w } else { l.right_w })
 }
 
 // ----- the parts -------------------------------------------------------------------------
@@ -987,7 +1252,7 @@ fn actions(w: Ws, k: FpTab) -> View {
 }
 
 /// A tab of the row: its name, × after it when it is open and its group has two tabs or more.
-fn tab(label: Text, id: String, open: bool, in_group: bool, close: Option<(String, Box<dyn Fn()>)>) -> View {
+fn tab(label: Text, id: String, open: bool, in_group: impl Fn() -> bool + Copy + 'static, close: Option<(String, Box<dyn Fn()>)>) -> View {
     tab_of(tab_text(label, open), id, open, in_group, close)
 }
 
@@ -996,8 +1261,12 @@ fn tab_text(label: Text, open: bool) -> Text {
     label.truncate().text_color(rgb(if open { pal::FG.get() } else { pal::MUTED.get() })).font_weight(FontWeight(if open { 500 } else { 400 }))
 }
 
-/// A tab of the row around `label` (its name, or a field for it).
-fn tab_of(label: impl IntoElement + 'static, id: String, open: bool, in_group: bool, close: Option<(String, Box<dyn Fn()>)>) -> View {
+/// A tab of the row around `label` (its name, or a field for it). `open`:
+/// the open tab of its group (darker name); `in_group` (tracked): its group
+/// is the part the user works in (on white, the open tab underlined). Read
+/// where it is drawn, so a change does not draw the row anew.
+fn tab_of(label: impl IntoElement + 'static, id: String, open: bool, in_group: impl Fn() -> bool + Copy + 'static, close: Option<(String, Box<dyn Fn()>)>) -> View {
+    let lit_id = id.clone();
     let mut t = view()
         .flex_row()
         .items_center()
@@ -1009,11 +1278,12 @@ fn tab_of(label: impl IntoElement + 'static, id: String, open: bool, in_group: b
         .flex_shrink_0()
         .rounded(px(5.0))
         .cursor_pointer()
-        .bg(rgb(if in_group { pal::BG.get() } else { pal::DOCK.get() }))
+        .bg(move || rgb(if in_group() { pal::BG.get() } else { pal::DOCK.get() }))
         .relative()
         .test_id(&id)
         .child(label)
-        .child(when(move || open, || view().absolute().left(px(10.0)).right(px(10.0)).bottom(px(-4.0)).h(px(2.0)).rounded(px(1.0)).bg(rgb(pal::ACCENT.get()))));
+        // The accent line: the open tab of the part the user works in only.
+        .child(when(move || open && in_group(), move || view().test_id(&format!("{lit_id}-lit")).absolute().left(px(10.0)).right(px(10.0)).bottom(px(-4.0)).h(px(2.0)).rounded(px(1.0)).bg(rgb(pal::ACCENT.get()))));
     if let Some((cid, f)) = close {
         t = t.child(
             view()
@@ -1035,7 +1305,7 @@ fn tab_of(label: impl IntoElement + 'static, id: String, open: bool, in_group: b
 /// Focus Tab `i` (number `number`) of a row of `count`: its name, a funnel
 /// while its Find Filter narrows it, and × on hover while there are two or
 /// more (no key closes a Focus Tab: ⌘W is the Log Space's tab).
-fn focus_tab(w: Ws, i: usize, number: u32, count: usize, open: bool, in_group: bool) -> View {
+fn focus_tab(w: Ws, i: usize, number: u32, count: usize, open: bool, in_group: impl Fn() -> bool + Copy + 'static) -> View {
     let hover = signal(false);
     let funnel = when(move || crate::focus_pane::narrows(w, i), move || {
         view().label("Find Filter is on").test_id(&format!("focus-tab-{number}-funnel")).child(icon(ic::FILTER, 10.0).text_color(rgb(pal::ACCENT.get())))
@@ -1068,8 +1338,12 @@ fn focus_tab(w: Ws, i: usize, number: u32, count: usize, open: bool, in_group: b
 /// thin rules; the open group's buttons after its last tab; then a chip for
 /// each part away in a window of its own.
 fn tab_row(w: Ws) -> View {
+    // The lit part is read by each tab where it is drawn: a press that
+    // changes it must not draw the row anew and drop the tab being pressed.
+    let lit_part = computed(move || active(w));
     let row = dynamic(move || {
-        let l = w.bottom.layout.get();
+        let _ = w.bottom.arrangement.get();
+        let l = w.bottom.layout.get_untracked();
         let open = w.marks.tab.get();
         let shows = w.focus_open.get();
         let tabs = w.fp.tabs.get();
@@ -1086,6 +1360,8 @@ fn tab_row(w: Ws) -> View {
                 }
                 let tab_place = l.place(k) == Place::Tab;
                 let in_group = shows && k == open && tab_place;
+                // On white and underlined only while it is the part the user works in.
+                let lit = move || in_group && lit_part.get() == Some(k);
                 let mut group: Vec<View> = Vec::new();
                 match k {
                     FpTab::Focus => {
@@ -1093,7 +1369,7 @@ fn tab_row(w: Ws) -> View {
                         for (i, t) in tabs.iter().enumerate().filter(|_| tab_place) {
                             let is_open = in_group && i == active;
                             group.push(
-                                focus_tab(w, i, t.number, tabs.len(), is_open, in_group)
+                                focus_tab(w, i, t.number, tabs.len(), is_open, lit)
                                     .label("Focus Tab — the lines passing Filter and Search, looked through with its own Find")
                                     .on_press(move || crate::focus_pane::open_tab(w, i))
                                     .on_context_menu(move |e: &ContextMenuEvent| crate::focus_pane::tab_menu(w, i, e.page_position)),
@@ -1107,7 +1383,7 @@ fn tab_row(w: Ws) -> View {
                             let id = if n == 1 { "fp-bookmarks".to_string() } else { format!("fp-bookmarks-{n}") };
                             let close: Option<(String, Box<dyn Fn()>)> = (is_open && many).then(|| (format!("bm-list-{n}-close"), Box::new(move || close_list(w, n)) as Box<dyn Fn()>));
                             group.push(
-                                tab_of(list_label(w, n, is_open), id, is_open, in_group, close)
+                                tab_of(list_label(w, n, is_open), id, is_open, lit, close)
                                     .label("Bookmarks — lines kept by hand, with a note")
                                     .on_press(move |e: &PressEvent| press_list(w, n, e, || open_list(w, n)))
                                     .on_context_menu(move |e: &ContextMenuEvent| list_menu(w, n, e.page_position)),
@@ -1118,7 +1394,7 @@ fn tab_row(w: Ws) -> View {
                         if tab_place {
                             let tip = if k == FpTab::Terminal { "Terminal  ⌃` — / commands and ! on the Device" } else { "Inspector  ⌘I — the current line exactly as stored" };
                             group.push(
-                                tab(ui(name_of(k)), format!("bv-tab-{}", id_of(k)), in_group, in_group, None)
+                                tab(ui(name_of(k)), format!("bv-tab-{}", id_of(k)), in_group, lit, None)
                                     .label(tip)
                                     .on_press(move || open_on(w, k))
                                     .on_context_menu(move |e: &ContextMenuEvent| place_menu(w, k, e.page_position)),
@@ -1173,19 +1449,30 @@ fn tab_row(w: Ws) -> View {
 /// The tabs of group `k` where it was moved (a side, its own window):
 /// a press opens one there; × on the open one while there are two or more;
 /// + adds one. The Terminal and the Inspector have one tab: their name.
-fn group_tabs(w: Ws, k: FpTab) -> View {
-    let name = || ui(name_of(k)).text_size(px(12.0)).text_color(rgb(pal::FG2.get())).font_weight(FontWeight(500));
-    if !matches!(k, FpTab::Focus | FpTab::Bookmarks) {
-        return view().flex_row().items_center().child(name());
-    }
+/// On a side (`side`) they are lit only while it is the part the user
+/// works in; in its own window, always.
+fn group_tabs(w: Ws, k: FpTab, side: bool) -> View {
+    let lit_part = computed(move || !side || active(w) == Some(k));
+    let lit = move || lit_part.get();
     view().flex_1().min_w(px(0.0)).flex_row().items_stretch().child(dynamic(move || {
         let mut v = view().flex_row().items_stretch().gap(px(2.0));
+        if !matches!(k, FpTab::Focus | FpTab::Bookmarks) {
+            return v.child(tab(ui(name_of(k)), format!("{}-name", id_of(k)), true, lit, None).on_press(move || {
+                focus_part(w, k);
+                if k == FpTab::Terminal {
+                    crate::terminal::focus(w);
+                }
+            }));
+        }
         if k == FpTab::Focus {
             let tabs = w.fp.tabs.get();
             let active = w.fp.active.get();
             for (i, t) in tabs.iter().enumerate() {
                 let open = i == active;
-                v = v.child(focus_tab(w, i, t.number, tabs.len(), open, true).on_press(move || crate::focus_pane::switch_tab(w, i)));
+                v = v.child(focus_tab(w, i, t.number, tabs.len(), open, lit).on_press(move || {
+                    focus_part(w, k);
+                    crate::focus_pane::switch_tab(w, i)
+                }));
             }
             v = v.child(btn(w, ic::PLUS, "New Focus Tab  ⌘⇧F", "new-focus-tab".into(), |w, _| crate::focus_pane::new_tab(w)).self_center());
         } else {
@@ -1196,7 +1483,10 @@ fn group_tabs(w: Ws, k: FpTab) -> View {
                 let open = n == list;
                 let id = if n == 1 { "fp-bookmarks".to_string() } else { format!("fp-bookmarks-{n}") };
                 let close: Option<(String, Box<dyn Fn()>)> = (open && many).then(|| (format!("bm-list-{n}-close"), Box::new(move || close_list(w, n)) as Box<dyn Fn()>));
-                v = v.child(tab_of(list_label(w, n, open), id, open, true, close).on_press(move |e: &PressEvent| press_list(w, n, e, || w.bottom.list.set(n))).on_context_menu(move |e: &ContextMenuEvent| list_menu(w, n, e.page_position)));
+                v = v.child(tab_of(list_label(w, n, open), id, open, lit, close).on_press(move |e: &PressEvent| {
+                    focus_part(w, k);
+                    press_list(w, n, e, || w.bottom.list.set(n))
+                }).on_context_menu(move |e: &ContextMenuEvent| list_menu(w, n, e.page_position)));
             }
             v = v.child(btn(w, ic::PLUS, "New Bookmarks", "new-bookmarks".into(), |w, _| new_list(w)).self_center());
         }
@@ -1204,11 +1494,12 @@ fn group_tabs(w: Ws, k: FpTab) -> View {
     }))
 }
 
-/// The small bar of the part on a side: ⋮⋮, its tabs, the place icon (Back to tab is in its menu).
+/// The small bar of the part on a side, as tall as the tab row beside it:
+/// ⋮⋮, its tabs, the place icon (Back to tab is in its menu).
 fn split_bar(w: Ws, k: FpTab) -> View {
     let id = id_of(k);
     view()
-        .h(px(26.0))
+        .h(px(34.0))
         .flex_none()
         .flex_row()
         .items_center()
@@ -1219,7 +1510,7 @@ fn split_bar(w: Ws, k: FpTab) -> View {
         .border_b(px(1.0))
         .border_color(rgb(pal::CELL_LINE.get()))
         .child(grip(w, k))
-        .child(group_tabs(w, k))
+        .child(group_tabs(w, k, true))
         .child(spacer())
         .child(btn(w, PLACE_ICON, PLACE_TIP, format!("{id}-place"), move |w, at| place_menu(w, k, at)))
 }
@@ -1228,7 +1519,7 @@ fn split_bar(w: Ws, k: FpTab) -> View {
 /// (Inspector, Terminal) or Back to a tab.
 fn head(w: Ws, k: FpTab) -> View {
     let mut h = view().h(px(30.0)).flex_none().flex_row().items_center().gap(px(6.0)).pl(px(10.0)).pr(px(4.0)).bg(rgb(pal::CHROME.get())).border_b(px(1.0)).border_color(rgb(pal::LINE.get()));
-    h = h.child(group_tabs(w, k));
+    h = h.child(group_tabs(w, k, false));
     if k == FpTab::Terminal {
         h = h.child(terminal_note(w));
     }
@@ -1256,9 +1547,19 @@ fn terminal_note(w: Ws) -> View {
         .child(ui(" show in the view above").truncate().text_size(px(11.5)).text_color(rgb(pal::FAINT.get())))
 }
 
-/// The Bottom View: its top edge resizes it; the tab row; the open tab and the part on its left or right.
+/// The parts on the Left and on the Right (left to right), and whether the
+/// tab row has anything (a tab, or a window's chip).
+fn sides(w: Ws) -> (Vec<FpTab>, Vec<FpTab>, bool) {
+    let _ = w.bottom.arrangement.get();
+    let l = w.bottom.layout.get_untracked();
+    let there = |side: Place| l.on(side).into_iter().filter(|&k| present(w, k)).collect::<Vec<_>>();
+    let center = KINDS.into_iter().any(|k| present(w, k) && matches!(l.place(k), Place::Tab | Place::Window));
+    (there(Place::Left), there(Place::Right), center)
+}
+
+/// The Bottom View: its top edge resizes it; the part on its left or right
+/// takes the full height, and beside it the tab row over the open tab.
 pub fn bottom_view(w: Ws) -> impl IntoElement {
-    let split = move || w.bottom.layout.with(|l| l.split()).filter(|&(k, _)| present(w, k));
     when(move || w.focus_open.get(), move || {
         view()
             .flex_none()
@@ -1269,46 +1570,80 @@ pub fn bottom_view(w: Ws) -> impl IntoElement {
             .border_color(rgb(pal::LINE.get()))
             .test_id("focus")
             .element_ref(&w.bottom.view_ref)
-            .child(
-                view()
-                    .absolute()
-                    .left(px(0.0))
-                    .right(px(0.0))
-                    .top(px(-3.0))
-                    .h(px(6.0))
-                    .cursor(Cursor::RowResize)
-                    .label("Drag to resize the Bottom View")
-                    .test_id("bv-splitter")
-                    .on_touch(move |e: &TouchEvent| grab_touch(w, Grab::Bottom(w.bottom.layout.get_untracked().bottom_h), e)),
-            )
-            .child(tab_row(w))
+            .child(splitter(w, true, "Drag to resize the Bottom View", "bv-splitter", move || Grab::Bottom(w.bottom.layout.with_untracked(|l| l.bottom_h)), |g| matches!(g, Grab::Bottom(_))).top(px(-3.0)))
             .child(view().flex_1().min_h(px(0.0)).flex_row().child(dynamic(move || {
-                let side = split();
+                let (left, right, center) = sides(w);
+                // With nothing left for the tab row, the last part fills the rest.
+                let n = left.len() + right.len();
                 untracked(|| {
-                    let open = view().flex_1().min_w(px(0.0)).child(dynamic(move || {
+                    // The tab row and the open tab: one column beside the part on a side, which is full height.
+                    let open = view()
+                        .flex_1()
+                        .min_w(move || px(if n > 0 { min_width(w.marks.tab.get()) } else { 0.0 }))
+                        .overflow_hidden()
+                        .flex_col()
+                        .element_ref(&w.bottom.center_ref)
+                        .on_touch(move |e: &TouchEvent| {
+                            if e.phase == TouchPhase::Start {
+                                focus_part(w, w.marks.tab.get_untracked());
+                            }
+                        })
+                        .child(tab_row(w)).child(view().flex_1().min_h(px(0.0)).child(dynamic(move || {
                         let k = w.marks.tab.get();
                         let ok = present(w, k) && place(w, k) == Place::Tab;
                         untracked(|| if ok { body(w, k) } else { view() })
-                    }));
-                    match side {
-                        Some((k, Place::Left)) => view().flex_1().min_w(px(0.0)).flex_row().child(side_part(w, k, true)).child(open),
-                        Some((k, _)) => view().flex_1().min_w(px(0.0)).flex_row().child(open).child(side_part(w, k, false)),
-                        None => view().flex_1().min_w(px(0.0)).flex_row().child(open),
+                    })));
+                    let fills = |i: usize| !center && i + 1 == n;
+                    let mut row = view().flex_1().min_w(px(0.0)).flex_row();
+                    for (i, &k) in left.iter().enumerate() {
+                        row = row.child(side_part(w, k, true, fills(i)));
                     }
+                    if center || n == 0 {
+                        row = row.child(open);
+                    }
+                    for (i, &k) in right.iter().enumerate() {
+                        row = row.child(side_part(w, k, false, fills(left.len() + i)));
+                    }
+                    row
                 })
             })))
     })
 }
 
-/// Part `k` on a side of the Bottom View, as wide as the side width; its
-/// splitter is the edge toward the open tab.
-fn side_part(w: Ws, k: FpTab, left: bool) -> View {
+/// Part `k` on a side of the Bottom View, full height and as wide as its
+/// own width (narrower when the row runs out of room); its splitter is the
+/// edge toward the tab row. `fills`: it takes the rest of the row instead,
+/// with no splitter (no tab row is left beside it).
+fn side_part(w: Ws, k: FpTab, left: bool, fills: bool) -> View {
     let side = if left { "left" } else { "right" };
-    let mut v = view().flex_none().relative().w(move || px(w.bottom.layout.with(|l| l.split_w))).bg(rgb(pal::BG.get())).border_color(rgb(pal::LINE.get())).test_id(&format!("split-{}", id_of(k)));
+    let id = id_of(k);
+    let mut v = view()
+        .relative()
+        .bg(rgb(pal::BG.get()))
+        .border_color(rgb(pal::LINE.get()))
+        .element_ref(&w.bottom.part_refs[idx(k)])
+        .test_id(&format!("split-{id}"))
+        // A press anywhere in it makes it the part the user works in.
+        .on_touch(move |e: &TouchEvent| {
+            if e.phase == TouchPhase::Start {
+                focus_part(w, k);
+            }
+        });
+    v = if fills { v.flex_1().min_w(px(min_width(k))) } else { v.flex_shrink(1.0).min_w(px(min_width(k))).w(move || px(w.bottom.layout.with(|l| l.width(k)))) };
     v = if left { v.border_r(px(1.0)) } else { v.border_l(px(1.0)) };
-    let splitter = view().absolute().top(px(0.0)).bottom(px(0.0)).w(px(6.0)).cursor(Cursor::ColResize).label("Drag to resize the part on the side").test_id("split-splitter").on_touch(move |e: &TouchEvent| grab_touch(w, Grab::Split(w.bottom.layout.get_untracked().split_w, left), e));
+    // What it shows is cut at its edges; its splitter is not.
+    v = v.child(view().flex_1().min_h(px(0.0)).min_w(px(0.0)).overflow_hidden().child(split_bar(w, k).test_id(&format!("{side}-{id}"))).child(body(w, k)));
+    if fills {
+        return v;
+    }
+    let splitter = splitter(w, false, "Drag to resize the part on the side; double-click to give every part the same width", &format!("split-splitter-{id}"), move || Grab::Split(k, w.bottom.layout.with_untracked(|l| l.width(k)), left), move |g| matches!(g, Grab::Split(o, ..) if o == k))
+        .on_press(move |e: &PressEvent| {
+            if e.clicks == 2 {
+                share_widths(w);
+            }
+        });
     let splitter = if left { splitter.right(px(-3.0)) } else { splitter.left(px(-3.0)) };
-    v.child(split_bar(w, k).test_id(&format!("{side}-{}", id_of(k)))).child(body(w, k)).child(splitter)
+    v.child(splitter)
 }
 
 /// A window of its own for each part in that place (titled with its name
@@ -1375,20 +1710,42 @@ mod tests {
     }
 
     #[test]
-    fn one_part_is_on_a_side_at_most() {
-        let l = Layout::default().moved(FpTab::Inspector, Place::Right);
-        assert_eq!(l.split(), Some((FpTab::Inspector, Place::Right)));
-        // Left takes the side: the Inspector goes back to a tab.
-        let l = l.moved(FpTab::Terminal, Place::Left);
-        assert_eq!(l.split(), Some((FpTab::Terminal, Place::Left)));
-        assert_eq!(l.place(FpTab::Inspector), Place::Tab);
-        let l = l.moved(FpTab::Focus, Place::Right);
-        assert_eq!((l.split(), l.place(FpTab::Terminal)), (Some((FpTab::Focus, Place::Right)), Place::Tab));
-        // A window is not a side; back to tab leaves none on a side.
-        let l = l.moved(FpTab::Bookmarks, Place::Window);
-        assert_eq!((l.split(), l.place(FpTab::Bookmarks)), (Some((FpTab::Focus, Place::Right)), Place::Window));
-        let l = l.moved(FpTab::Focus, Place::Tab);
-        assert_eq!(l.split(), None);
+    fn every_part_can_be_on_a_side() {
+        let l = Layout::default().moved(FpTab::Inspector, Place::Left).moved(FpTab::Bookmarks, Place::Left);
+        // Side by side in the tab row's order, the others stay.
+        assert_eq!(l.on(Place::Left), vec![FpTab::Bookmarks, FpTab::Inspector]);
+        let l = l.moved(FpTab::Terminal, Place::Right).moved(FpTab::Focus, Place::Right);
+        assert_eq!((l.on(Place::Left).len(), l.on(Place::Right)), (2, vec![FpTab::Focus, FpTab::Terminal]));
+        // A window is not a side; back to tab takes one off.
+        let l = l.moved(FpTab::Bookmarks, Place::Window).moved(FpTab::Focus, Place::Tab);
+        assert_eq!((l.on(Place::Left), l.on(Place::Right)), (vec![FpTab::Inspector], vec![FpTab::Terminal]));
+    }
+
+    #[test]
+    fn parts_share_the_width_but_not_below_their_least() {
+        let l = Layout::default().shared(1200.0, &[FpTab::Bookmarks, FpTab::Inspector], true);
+        assert_eq!((l.width(FpTab::Bookmarks), l.width(FpTab::Inspector)), (400.0, 400.0));
+        let l = Layout::default().shared(800.0, &[FpTab::Focus, FpTab::Inspector, FpTab::Bookmarks], true);
+        assert_eq!((l.width(FpTab::Focus), l.width(FpTab::Inspector), l.width(FpTab::Bookmarks)), (360.0, 220.0, 260.0));
+        assert_eq!(Layout::default().shared(0.0, &[FpTab::Focus], false), Layout::default());
+    }
+
+    #[test]
+    fn a_part_dropped_beside_another_takes_its_side_and_that_spot() {
+        let l = Layout::default().moved(FpTab::Focus, Place::Left).moved(FpTab::Bookmarks, Place::Left).moved(FpTab::Inspector, Place::Right);
+        assert_eq!(l.on(Place::Left), vec![FpTab::Focus, FpTab::Bookmarks]);
+        // Left of the Focus Tab: first on the Left.
+        let l = l.beside(FpTab::Bookmarks, FpTab::Focus, false);
+        assert_eq!(l.on(Place::Left), vec![FpTab::Bookmarks, FpTab::Focus]);
+        // The Inspector right of the Bookmarks: from the Right to the Left, between them.
+        let l = l.beside(FpTab::Inspector, FpTab::Bookmarks, true);
+        assert_eq!((l.on(Place::Left), l.on(Place::Right)), (vec![FpTab::Bookmarks, FpTab::Inspector, FpTab::Focus], vec![]));
+        // Beside itself: nothing changes. The order is kept in the file.
+        assert_eq!(l.beside(FpTab::Focus, FpTab::Focus, true), l);
+        assert_eq!(Layout::from_text(&l.to_text()), l);
+        assert!(l.to_text().contains("order\tbookmarks inspector focus terminal"), "{}", l.to_text());
+        // An order that is not all four parts once keeps the default.
+        assert_eq!(Layout::from_text("order\tfocus focus inspector terminal\n").order, KINDS);
     }
 
     #[test]
@@ -1396,7 +1753,9 @@ mod tests {
         let mut l = Layout::default().moved(FpTab::Terminal, Place::Window).moved(FpTab::Bookmarks, Place::Left);
         l.open = FpTab::Inspector;
         l.bottom_h = 222.0;
-        l.split_w = 333.0;
+        l.widths[idx(FpTab::Bookmarks)] = 333.0;
+        (l.left_w, l.right_w) = (300.0, 400.0);
+        l = l.moved(FpTab::Inspector, Place::Left);
         assert_eq!(Layout::from_text(&l.to_text()), l);
         assert!(l.to_text().contains("place.bookmarks\tleft") && !l.to_text().contains("shown") && !l.to_text().contains("float"), "{}", l.to_text());
         let l = Layout::default().moved(FpTab::Inspector, Place::Right);
@@ -1407,7 +1766,7 @@ mod tests {
     fn an_older_file_reads_split_as_right_and_float_as_a_tab() {
         let l = Layout::from_text("place.focus\ttab\nplace.bookmarks\twindow\nplace.terminal\tsplit\nplace.inspector\tfloat\nopen\tfocus\nshown\ttrue\nbottom_h\t250\nsplit_w\t400\nfloat.inspector\t1 2 300 200\n");
         assert_eq!(l.places, [Place::Tab, Place::Window, Place::Right, Place::Tab]);
-        assert_eq!((l.bottom_h, l.split_w), (250.0, 400.0));
+        assert_eq!((l.bottom_h, l.widths), (250.0, [400.0; 4]));
         // Written again: the new keys only.
         let t = l.to_text();
         assert!(t.contains("place.terminal\tright") && t.contains("place.inspector\ttab") && !t.contains("split\n") && !t.contains("float") && !t.contains("shown"), "{t}");
@@ -1419,9 +1778,10 @@ mod tests {
         let l = Layout::from_text("place.inspector\tsideways\nbottom_h\t5\nsplit_w\tx\nopen\tnope\n");
         assert_eq!(l.place(FpTab::Inspector), Place::Tab);
         assert_eq!(l.bottom_h, MIN_BOTTOM_H);
-        assert_eq!(l.split_w, d.split_w);
+        assert_eq!(l.widths, d.widths);
         assert_eq!(l.open, FpTab::Focus);
-        let two = Layout::from_text("place.focus\tleft\nplace.terminal\tsplit\n");
-        assert_eq!((two.place(FpTab::Focus), two.place(FpTab::Terminal)), (Place::Left, Place::Tab));
+        let two = Layout::from_text("place.focus\tleft\nplace.terminal\tsplit\nsplit_w.focus\t500\n");
+        assert_eq!((two.place(FpTab::Focus), two.place(FpTab::Terminal)), (Place::Left, Place::Right));
+        assert_eq!((two.width(FpTab::Focus), two.width(FpTab::Terminal)), (500.0, SPLIT_W));
     }
 }

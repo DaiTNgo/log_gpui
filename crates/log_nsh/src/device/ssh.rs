@@ -1,0 +1,350 @@
+//! SSH through log_core's `RemoteHub`.
+
+use super::*;
+use crate::picker::config_dir;
+use log_core::live::{LineSource, RemoteCommandSource, RemoteFileSource, SourceHandle};
+use log_core::remote::browse;
+use log_core::remote::{ConnectError, Keychain, KnownHosts, RemoteHub, RemoteSession};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use tokio::sync::{mpsc, oneshot};
+
+/// The first line the shell prints is its process id, then it becomes the login shell.
+const PID_MARK: &str = "__LOG_NSH_PID=";
+const SHELL_COMMAND: &str = "echo __LOG_NSH_PID=$$; exec \"${SHELL:-/bin/sh}\" -l";
+
+/// Drops the pid line from the start of a shell's output and keeps the pid.
+fn strip_pid(buf: &mut Vec<u8>, pid: &AtomicU32) -> Option<Vec<u8>> {
+    let text = String::from_utf8_lossy(buf).to_string();
+    let Some(at) = text.find(PID_MARK) else {
+        // Not there yet: wait for more (up to a line), else give up on it.
+        return if buf.len() > 256 { Some(std::mem::take(buf)) } else { None };
+    };
+    let rest = &text[at + PID_MARK.len()..];
+    let Some(end) = rest.find('\n') else { return None };
+    pid.store(rest[..end].trim().parse().unwrap_or(0), Ordering::SeqCst);
+    let after = rest[end + 1..].as_bytes().to_vec();
+    buf.clear();
+    Some(after)
+}
+
+/// SSH through log_core's `RemoteHub`: one session per Device, shared by Files and the Shell.
+pub struct SshRemote {
+    hub: Arc<RemoteHub>,
+    /// Where each connecting Device's questions go (by Server name).
+    asks: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<ConnEvent>>>>,
+}
+
+impl SshRemote {
+    pub fn new() -> Self {
+        let known = Arc::new(Mutex::new(KnownHosts::load(&config_dir().join("known_hosts.json"))));
+        let (hub, host_keys) = RemoteHub::new(Arc::new(Keychain), known.clone());
+        let asks: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<ConnEvent>>>> = Arc::default();
+        // Host keys never seen: the connecting Device's tab asks.
+        let a = asks.clone();
+        std::thread::spawn(move || {
+            while let Ok(req) = host_keys.recv_blocking() {
+                let tx = a.lock().unwrap().get(&req.server_name).cloned();
+                let Some(tx) = tx else {
+                    let _ = req.reply.send(false);
+                    continue;
+                };
+                let (reply, answer) = oneshot::channel();
+                let _ = tx.send(ConnEvent::HostKey { fingerprint: req.fingerprint.clone(), reply });
+                let ok = answer.blocking_recv().unwrap_or(false);
+                if ok {
+                    let _ = known.lock().unwrap().save_to(&config_dir().join("known_hosts.json"));
+                }
+                let _ = req.reply.send(ok);
+            }
+        });
+        // Sign-in Prompts (keyboard-interactive): the same.
+        let a = asks.clone();
+        let sign_ins = hub.sign_in_requests();
+        std::thread::spawn(move || {
+            while let Ok(req) = sign_ins.recv_blocking() {
+                let tx = a.lock().unwrap().get(&req.server_name).cloned();
+                let Some(tx) = tx else {
+                    let _ = req.reply.send(None);
+                    continue;
+                };
+                let title = if req.instructions.is_empty() { req.name.clone() } else { req.instructions.clone() };
+                let (reply, answer) = oneshot::channel();
+                let _ = tx.send(ConnEvent::Ask { title, prompts: req.prompts.clone(), reply });
+                let _ = req.reply.send(answer.blocking_recv().unwrap_or(None));
+            }
+        });
+        SshRemote { hub, asks }
+    }
+
+    fn session(&self, d: &Device) -> Result<Arc<RemoteSession>, String> {
+        let store = Store::load().servers;
+        let id = d.server_id.clone().ok_or("Not an SSH Device")?;
+        self.hub.handle().block_on(self.hub.session_with(&store, &id, false)).map_err(|e| e.message())
+    }
+}
+
+impl Default for SshRemote {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Remote for SshRemote {
+    fn connect(&self, d: &Device, events: mpsc::UnboundedSender<ConnEvent>) {
+        let hub = self.hub.clone();
+        let asks = self.asks.clone();
+        let d = d.clone();
+        std::thread::spawn(move || {
+            let store = Store::load().servers;
+            let Some(id) = d.server_id.clone() else {
+                let _ = events.send(ConnEvent::Failed("Not an SSH Device".into()));
+                return;
+            };
+            asks.lock().unwrap().insert(d.name.clone(), events.clone());
+            let _ = events.send(ConnEvent::Step(format!("Reaching {}:{}", d.host, d.port)));
+            let started = std::time::Instant::now();
+            let mut tries = 0;
+            let result = loop {
+                let r = hub.handle().block_on(hub.session_with(&store, &id, true));
+                match r {
+                    // A password not in the Keychain: ask for it, then try again.
+                    Err(ConnectError::NeedsSecret { .. }) | Err(ConnectError::AuthFailed { .. }) if tries < 3 && d.sign_in != SignIn::Agent => {
+                        tries += 1;
+                        let (reply, answer) = oneshot::channel();
+                        let what = if d.sign_in == SignIn::Key { "Passphrase of the key" } else { "Password" };
+                        let _ = events.send(ConnEvent::Ask { title: format!("{} asks for a {}", d.name, what.to_lowercase()), prompts: vec![(what.to_string(), false)], reply });
+                        match answer.blocking_recv().ok().flatten() {
+                            Some(v) => {
+                                if let Some(server) = store.get(&id) {
+                                    hub.provide_secret(server, v.first().map(String::as_str).unwrap_or(""));
+                                }
+                            }
+                            None => break Err("Cancelled".to_string()),
+                        }
+                    }
+                    Ok(_) => break Ok(()),
+                    Err(e) => break Err(e.message()),
+                }
+            };
+            asks.lock().unwrap().remove(&d.name);
+            let _ = events.send(match result {
+                // The keepalive's round trip once measured, else how long connecting took.
+                Ok(()) => ConnEvent::Ready(Some(hub.health().get(&id).latency.map_or(started.elapsed().as_millis() as u64, |l| l.as_millis() as u64))),
+                Err(e) => ConnEvent::Failed(e),
+            });
+        });
+    }
+
+    fn disconnect(&self, d: &Device) {
+        if let Some(id) = &d.server_id {
+            self.hub.handle().block_on(self.hub.drop_session(id));
+        }
+    }
+
+    fn list(&self, d: &Device, dir: &str) -> Result<Vec<FileEntry>, String> {
+        let s = self.session(d)?;
+        let dir = dir.to_string();
+        self.hub.handle().block_on(async move {
+            let sftp = s.open_sftp().await?;
+            let v = browse::list_dir(&sftp, &dir).await?;
+            Ok(v.into_iter().map(|e| FileEntry { name: e.name, is_dir: e.is_dir, size: e.size, modified: e.modified }).collect())
+        })
+    }
+
+    fn mkdir(&self, d: &Device, path: &str) -> Result<(), String> {
+        let s = self.session(d)?;
+        let path = path.to_string();
+        self.hub.handle().block_on(async move {
+            let sftp = s.open_sftp().await?;
+            sftp.create_dir(path).await.map_err(|e| e.to_string())
+        })
+    }
+
+    fn delete(&self, d: &Device, path: &str, is_dir: bool) -> Result<(), String> {
+        let s = self.session(d)?;
+        let path = path.to_string();
+        self.hub.handle().block_on(async move {
+            let sftp = s.open_sftp().await?;
+            if is_dir { sftp.remove_dir(path).await } else { sftp.remove_file(path).await }.map_err(|e| e.to_string())
+        })
+    }
+
+    fn upload(&self, d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
+        use std::io::Read;
+        use tokio::io::AsyncWriteExt;
+        let s = self.session(d)?;
+        let mut file = std::fs::File::open(local).map_err(|e| e.to_string())?;
+        let total = file.metadata().map(|m| m.len()).unwrap_or(0);
+        self.hub.handle().block_on(async {
+            let sftp = s.open_sftp().await?;
+            let mut out = sftp.create(remote.to_string()).await.map_err(|e| e.to_string())?;
+            let mut buf = vec![0u8; 256 * 1024];
+            let mut done = 0u64;
+            loop {
+                let n = file.read(&mut buf).map_err(|e| e.to_string())?;
+                if n == 0 {
+                    break;
+                }
+                out.write_all(&buf[..n]).await.map_err(|e| e.to_string())?;
+                done += n as u64;
+                progress(done, total);
+            }
+            out.shutdown().await.map_err(|e| e.to_string())
+        })
+    }
+
+    fn download(&self, d: &Device, remote: &str, local: &Path, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
+        use std::io::Write;
+        use tokio::io::AsyncReadExt;
+        let s = self.session(d)?;
+        if let Some(p) = local.parent() {
+            let _ = std::fs::create_dir_all(p);
+        }
+        let mut out = std::fs::File::create(local).map_err(|e| e.to_string())?;
+        self.hub.handle().block_on(async {
+            let sftp = s.open_sftp().await?;
+            let total = sftp.metadata(remote.to_string()).await.ok().and_then(|m| m.size).unwrap_or(0);
+            let mut f = sftp.open(remote.to_string()).await.map_err(|e| e.to_string())?;
+            let mut buf = vec![0u8; 256 * 1024];
+            let mut done = 0u64;
+            loop {
+                let n = f.read(&mut buf).await.map_err(|e| e.to_string())?;
+                if n == 0 {
+                    break;
+                }
+                out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+                done += n as u64;
+                progress(done, total);
+            }
+            Ok(())
+        })
+    }
+
+    fn shell(&self, d: &Device, cols: u32, rows: u32) -> Result<Shell, String> {
+        let s = self.session(d)?;
+        let (mut out, input) = self.hub.handle().block_on(s.open_shell(cols, rows, Some(SHELL_COMMAND)))?;
+        let (otx, orx) = mpsc::unbounded_channel();
+        let (itx, mut irx) = mpsc::unbounded_channel::<ShellIn>();
+        let pid = Arc::new(AtomicU32::new(0));
+        let p = pid.clone();
+        self.hub.spawn(async move {
+            let mut head = Vec::new();
+            let mut found = false;
+            while let Some(bytes) = out.next().await {
+                if !found {
+                    head.extend_from_slice(&bytes);
+                    match strip_pid(&mut head, &p) {
+                        Some(rest) => {
+                            found = true;
+                            if !rest.is_empty() && otx.send(rest).is_err() {
+                                break;
+                            }
+                        }
+                        None => continue,
+                    }
+                } else if otx.send(bytes).is_err() {
+                    break;
+                }
+            }
+        });
+        self.hub.spawn(async move {
+            while let Some(m) = irx.recv().await {
+                match m {
+                    ShellIn::Data(b) => {
+                        if input.write(&b).await.is_err() {
+                            break;
+                        }
+                    }
+                    ShellIn::Resize(c, r) => {
+                        let _ = input.resize(c, r).await;
+                    }
+                    ShellIn::Close => {
+                        input.close().await;
+                        break;
+                    }
+                }
+            }
+        });
+        Ok(Shell { output: orx, input: itx, pid })
+    }
+
+    fn follow(&self, d: &Device, what: &Follow, window: usize) -> Result<SourceHandle, String> {
+        self.follow_from(d, what, window, None)
+    }
+
+    fn follow_from(&self, d: &Device, what: &Follow, window: usize, start: Option<&str>) -> Result<SourceHandle, String> {
+        let server_id = d.server_id.clone().ok_or("Not an SSH Device")?;
+        let servers = Arc::new(Mutex::new(Store::load().servers));
+        let hub = self.hub.clone();
+        Ok(match what {
+            Follow::File(path) => RemoteFileSource {
+                hub,
+                servers,
+                server_id,
+                path: path.clone(),
+                name: format!("{}:{path}", d.name),
+                window,
+                start_time: start.filter(|t| !t.trim().is_empty()).map(str::to_string),
+                glob_inodes: None,
+                resume: None,
+            }
+            .spawn(),
+            Follow::Command(command) => RemoteCommandSource {
+                hub,
+                servers,
+                server_id,
+                command: command.clone(),
+                preset: None,
+                restart_on_exit: false,
+                name: format!("{}$ {command}", d.name),
+                window,
+                previous: Vec::new(),
+            }
+            .spawn(),
+        })
+    }
+
+    fn shell_cwd(&self, d: &Device, pid: u32) -> Option<String> {
+        if pid == 0 {
+            return None;
+        }
+        let s = self.session(d).ok()?;
+        // Linux has /proc; elsewhere (a Mac, BSD) lsof knows.
+        let cmd = format!("readlink /proc/{pid}/cwd 2>/dev/null || lsof -a -p {pid} -d cwd -Fn 2>/dev/null | sed -n 's/^n//p'");
+        let out = self.hub.handle().block_on(s.exec(&cmd)).ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (!text.is_empty()).then(|| if text.ends_with('/') { text } else { format!("{text}/") })
+    }
+
+    fn exec(&self, d: &Device, command: &str, out: &mut dyn FnMut(ExecOut)) -> Result<Option<u32>, String> {
+        use log_core::remote::ExecEvent;
+        let s = self.session(d).map_err(|e| format!("{} is not connected: {e}", d.name))?;
+        self.hub.handle().block_on(async {
+            let mut run = s.exec_stream(command).await?;
+            while let Some(ev) = run.next().await {
+                match ev {
+                    ExecEvent::Stdout(b) => out(ExecOut::Stdout(b)),
+                    ExecEvent::Stderr(b) => out(ExecOut::Stderr(b)),
+                    ExecEvent::Exited(code) => return Ok(code),
+                }
+            }
+            Ok(None)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pid_line_is_dropped() {
+        let pid = AtomicU32::new(0);
+        let mut buf = b"__LOG_NSH_PID=77\r\nlast login\r\n$ ".to_vec();
+        assert_eq!(strip_pid(&mut buf, &pid), Some(b"last login\r\n$ ".to_vec()));
+        assert_eq!(pid.load(Ordering::SeqCst), 77);
+    }
+}

@@ -268,6 +268,12 @@ impl FormatChoices {
     }
 }
 
+/// The file name globs of a Log Format typed separated by commas:
+/// `"a*.log, b*.log"` -> `["a*.log", "b*.log"]`.
+pub fn glob_list(text: &str) -> Vec<String> {
+    text.split(',').map(|g| g.trim().to_string()).filter(|g| !g.is_empty()).collect()
+}
+
 /// Whether `name` matches the glob `glob` (see `crate::glob`).
 pub fn glob_matches(glob: &str, name: &str) -> bool {
     crate::glob::matches(glob, name)

@@ -6,7 +6,7 @@
 //! cancels it).
 
 use super::line_index::{line_text, split_lines};
-use super::{Indexed, LineIndex, LineSource};
+use super::{Indexed, LineIndex, ByteSource};
 use crate::row_set::RowSet;
 use rayon::prelude::*;
 use std::ops::Range;
@@ -58,7 +58,7 @@ pub trait ScanTexts: Send + Sync {
 
 /// The lines of a file read from its source, where its Line Index says.
 pub struct FileTexts {
-    pub source: Arc<dyn LineSource>,
+    pub source: Arc<dyn ByteSource>,
     pub spans: Arc<dyn LineSpans>,
 }
 

@@ -15,7 +15,7 @@ use crate::index::file::{GenerationStart, IndexedFile};
 use crate::index::indexing::IndexOptions;
 use crate::index::meta::Runs;
 use crate::model::Stream;
-use crate::index::{ChainSource, HandleBudget, LineSource};
+use crate::index::{ChainSource, HandleBudget, ByteSource};
 use crate::remote::cache::RemoteCache;
 use std::collections::BTreeMap;
 use std::io;
@@ -373,7 +373,7 @@ impl CachedFile {
     ) -> io::Result<(Arc<ChainSource>, Arc<IndexedFile>, usize)> {
         let (chain, _) = cache.chain(budget.clone())?;
         let chain = Arc::new(chain);
-        let file = IndexedFile::index_now(chain.clone() as Arc<dyn LineSource>, options.clone()).map_err(io::Error::other)?;
+        let file = IndexedFile::index_now(chain.clone() as Arc<dyn ByteSource>, options.clone()).map_err(io::Error::other)?;
         Ok((chain, Arc::new(file), cache.segment_paths().len()))
     }
 

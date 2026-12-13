@@ -342,15 +342,15 @@ pub fn install(w: Ws) {
 fn commands(w: Ws) {
     use crate::palette_ui::Command;
     use log_core::keymap::Command as K;
-    let c = |id, title, key, keymap: Option<K>, on: Option<fn(Ws) -> bool>, run: fn(Ws)| Command { id, group: "Bottom View", title, key, keymap, log_only: true, on, run };
+    let c = |id: &'static str, title: &'static str, key: &'static str, keymap: Option<K>, on: Option<fn(Ws) -> bool>, run: fn(Ws)| Command { key: key.into(), keymap, log_only: true, on, ..Command::new(id, "Bottom View", title, run) };
     for cmd in [
         c("focus_pane.new_tab", "New Focus Tab", "mod+shift+f", None, None, new_tab),
         c("focus_pane.toggle", "Show / Hide", "", Some(K::ToggleFocusPane), Some(|w| w.focus_open.get()), crate::bottom::toggle),
         c("focus_pane.bookmarks", "Bookmarks", "mod+shift+b", None, None, |w| crate::bottom::open_on(w, FpTab::Bookmarks)),
         c("focus_pane.toggle_find_filter", "Find Filter", "", Some(K::ToggleFindFilter), Some(|w| w.fp.find_filter.get()), |w| w.fp.find_filter.set(!w.fp.find_filter.get())),
-        Command { group: "Focus Find", ..c("focus_pane.find", "Focus the Find Field", "", Some(K::FocusFind), None, focus_find) },
+        Command { group: "Focus Find".into(), ..c("focus_pane.find", "Focus the Find Field", "", Some(K::FocusFind), None, focus_find) },
         // ⌘F: the Find field while the keyboard is in the Bottom View, else Search.
-        Command { group: "Search", ..c("search.find", "Find in Log", "", Some(K::ToggleSearch), None, find_here) },
+        Command { group: "Search".into(), ..c("search.find", "Find in Log", "", Some(K::ToggleSearch), None, find_here) },
         c("focus_pane.toggle_search_highlight", "Search Highlight", "", Some(K::ToggleSearchHighlight), Some(search_highlight), |w| {
             crate::settings::set_value(w, "searchHighlight", (!search_highlight(w)).to_string())
         }),
@@ -1050,8 +1050,11 @@ pub(crate) fn focus_tab(w: Ws) -> View {
         .border_b(px(1.0))
         .border_color(rgb(pal::LINE_SOFT.get()))
         .child(
+            // As wide as 360 when there is room; narrower, the field gives way, not the buttons after it.
             view()
-                .w(px(360.0))
+                .flex_1()
+                .max_w(px(360.0))
+                .min_w(px(120.0))
                 .h(px(26.0))
                 .flex_row()
                 .items_center()
@@ -1121,10 +1124,10 @@ pub(crate) fn focus_tab(w: Ws) -> View {
                 )
                 .child(history::list(w, Which::Find, find_box, 360.0)),
         )
-        .child(icon_btn(ic::FILTER, "Show only lines with a find (Find Filter)", "fp-find-filter", move || fp.find_filter.get(), move || fp.find_filter.set(!fp.find_filter.get())))
-        .child(mono(move || SharedString::from(count_now(w))).ml(px(6.0)).text_size(px(11.5)).text_color(rgb(pal::MUTED.get())).test_id("fp-count"))
-        .child(arrow("↑", "Previous find  ↑", "fp-find-prev", false))
-        .child(arrow("↓", "Next find  ↓", "fp-find-next", true));
+        .child(icon_btn(ic::FILTER, "Show only lines with a find (Find Filter)", "fp-find-filter", move || fp.find_filter.get(), move || fp.find_filter.set(!fp.find_filter.get())).flex_shrink_0())
+        .child(mono(move || SharedString::from(count_now(w))).ml(px(6.0)).flex_shrink(1.0).min_w(px(0.0)).truncate().text_size(px(11.5)).text_color(rgb(pal::MUTED.get())).test_id("fp-count"))
+        .child(arrow("↑", "Previous find  ↑", "fp-find-prev", false).flex_shrink_0())
+        .child(arrow("↓", "Next find  ↓", "fp-find-next", true).flex_shrink_0());
 
     let hscroll = element_ref();
     let list = virtual_list(move || fp.shown.with(|v| v.len()), move |at| {

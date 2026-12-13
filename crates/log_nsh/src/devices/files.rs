@@ -49,7 +49,8 @@ pub fn right_dock(w: Ws, name: String) -> impl IntoElement {
             DPanel::Transfers => untracked(|| transfers_panel(w, n.clone())),
         });
         view()
-            .w(px(340.0))
+            .w(move || px(crate::bottom::dock_w(w, false)))
+            .relative()
             .flex_none()
             .bg(rgb(pal::DOCK.get()))
             .border_l(px(1.0))
@@ -57,6 +58,7 @@ pub fn right_dock(w: Ws, name: String) -> impl IntoElement {
             .test_id("device-dock")
             .child(view().flex_1().min_h(px(0.0)).child(body))
             .child(footer(w, name.clone()))
+            .child(crate::bottom::dock_splitter(w, false))
     })
 }
 

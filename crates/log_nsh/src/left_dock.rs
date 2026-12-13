@@ -405,7 +405,8 @@ pub fn left_dock(w: Ws) -> View {
         _ => spaces_tree(w),
     });
     view()
-        .w(px(250.0))
+        .w(move || px(crate::bottom::dock_w(w, true)))
+        .relative()
         .flex_none()
         .bg(rgb(pal::DOCK.get()))
         .border_r(px(1.0))
@@ -414,6 +415,7 @@ pub fn left_dock(w: Ws) -> View {
         // The Commands dock has its own head (filter, + New command).
         .child(when(move || left.get() != Some(LeftPanel::Commands), head))
         .child(view().flex_1().child(body))
+        .child(crate::bottom::dock_splitter(w, true))
 }
 
 #[cfg(test)]

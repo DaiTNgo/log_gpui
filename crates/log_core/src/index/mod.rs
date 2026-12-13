@@ -1,6 +1,6 @@
 //! Reading files through a Line Index (openspec change `line-offset-index`):
 //! the app keeps where each line is and a few bytes of metadata per line,
-//! and reads a line's text again from its `LineSource` when it is shown.
+//! and reads a line's text again from its `ByteSource` when it is shown.
 
 pub mod cache;
 pub mod fast;
@@ -18,7 +18,7 @@ pub use handles::HandleBudget;
 pub use line_index::LineIndex;
 pub use meta::{LineMeta, MetaTable, RawMeta};
 pub use indexing::Indexed;
-pub use source::{BytesSource, ChainSource, DiskSource, LineSource};
+pub use source::{BytesSource, ChainSource, DiskSource, ByteSource};
 
 use crate::log_format::CompiledFormat;
 use crate::model::LogEntry;
@@ -74,7 +74,7 @@ pub fn raw_meta(text: &[u8], format: Option<&CompiledFormat>) -> RawMeta {
 /// Index every line of `source`, in order, on this thread. The background
 /// pipeline (Indexing) gives the same index faster; this is what it is
 /// checked against.
-pub fn index_source(source: &dyn LineSource, format: Option<&CompiledFormat>) -> io::Result<FileIndex> {
+pub fn index_source(source: &dyn ByteSource, format: Option<&CompiledFormat>) -> io::Result<FileIndex> {
     let mut index = FileIndex::default();
     let mut carry: Vec<u8> = Vec::new();
     let mut offset = 0u64;
@@ -107,7 +107,7 @@ pub fn index_source(source: &dyn LineSource, format: Option<&CompiledFormat>) ->
 /// The text of lines `lines` (0-based), read from `source` in one read,
 /// without their line breaks. Fails when the source no longer has all of
 /// them (the file shrank).
-pub fn read_lines(source: &dyn LineSource, index: &LineIndex, lines: Range<usize>) -> io::Result<Vec<String>> {
+pub fn read_lines(source: &dyn ByteSource, index: &LineIndex, lines: Range<usize>) -> io::Result<Vec<String>> {
     let Some(bytes) = index.byte_range(lines.start, lines.end.min(index.len())) else {
         return Ok(Vec::new());
     };
@@ -132,7 +132,7 @@ pub fn read_lines(source: &dyn LineSource, index: &LineIndex, lines: Range<usize
 /// they were read when the whole file was parsed: the same line numbers,
 /// and a Continuation Line at the top keeps its Parent Line above.
 pub fn read_entries(
-    source: &dyn LineSource,
+    source: &dyn ByteSource,
     index: &FileIndex,
     lines: Range<usize>,
     parser: &mut LineParser,

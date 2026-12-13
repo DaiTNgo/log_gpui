@@ -9,7 +9,7 @@ use super::indexing::{IndexOptions, Indexed, Outcome, index_all};
 use super::meta::LineMeta;
 use super::scan::FileTexts;
 use super::view_rows::{row_weight, rows};
-use super::{ChainSource, LineSource, read_entries};
+use super::{ChainSource, ByteSource, read_entries};
 use crate::model::LogEntry;
 use crate::parser::text::LineParser;
 use std::sync::{Arc, Mutex};
@@ -23,7 +23,7 @@ pub const FINGERPRINT_BYTES: u64 = 4096;
 
 /// A file and what Indexing built of it.
 pub struct IndexedFile {
-    pub source: Arc<dyn LineSource>,
+    pub source: Arc<dyn ByteSource>,
     pub indexed: Arc<Indexed>,
     options: IndexOptions,
     /// The file's key in the app's Row Cache (`view_rows::rows`).
@@ -124,7 +124,7 @@ impl Drop for IndexedFile {
 
 impl IndexedFile {
     /// The file `source` as Indexing (with `options`) read it into `indexed`.
-    pub fn new(source: Arc<dyn LineSource>, indexed: Arc<Indexed>, options: IndexOptions) -> Self {
+    pub fn new(source: Arc<dyn ByteSource>, indexed: Arc<Indexed>, options: IndexOptions) -> Self {
         let fingerprint = {
             let end = indexed.data.read_recursive().file.lines.end();
             Mutex::new(fingerprint_of(&*source, end))
@@ -202,7 +202,7 @@ impl IndexedFile {
     /// through the old handle. `None`: the file is not read live.
     pub fn begin_generation(
         &self,
-        source: Arc<dyn LineSource>,
+        source: Arc<dyn ByteSource>,
         generation: u32,
         mark: Arc<crate::live::BreakMark>,
     ) -> Option<std::io::Result<Extended>> {
@@ -319,7 +319,7 @@ impl IndexedFile {
     }
 
     /// Index all of `source` now, on this thread.
-    pub fn index_now(source: Arc<dyn LineSource>, options: IndexOptions) -> Result<Self, String> {
+    pub fn index_now(source: Arc<dyn ByteSource>, options: IndexOptions) -> Result<Self, String> {
         let (data, outcome) = index_all(&*source, &options);
         if let Outcome::Failed(error) = outcome {
             return Err(error);
@@ -610,7 +610,7 @@ impl IndexedFile {
 
 /// The fingerprint of the first `end` bytes of `source` (fewer when the
 /// source is shorter now: `len` says how many were there).
-pub(crate) fn fingerprint_of(source: &dyn LineSource, end: u64) -> Fingerprint {
+pub(crate) fn fingerprint_of(source: &dyn ByteSource, end: u64) -> Fingerprint {
     let len = source.len().unwrap_or(0).min(end);
     let n = len.min(FINGERPRINT_BYTES);
     let hash = |at: u64| source.read_range(at, n as usize).map(|b| crate::hash::fnv1a(&b)).unwrap_or(0);

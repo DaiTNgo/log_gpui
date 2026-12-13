@@ -19,6 +19,11 @@ name = "log_nsh"
 name = "log_nsh"
 path = "src/main.rs"
 
+[features]
+# `device::FakeRemote`, a Device in memory: for tests only, out of the app.
+# The integration tests get it through the self dev-dependency below.
+testing = []
+
 [dependencies]
 log_core = { path = "../log_core" }
 # Keep every nsh-* crate at the version of the `nsh` CLI you run (`nsh --version`).
@@ -52,6 +57,8 @@ nsh-platform-macos = { version = "=0.8.1", default-features = false, features = 
 nsh-platform-windows = { version = "=0.8.1", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "updater", "svg", "net"] }
 
 [dev-dependencies]
+# This crate with `testing` on, so `tests/` see `device::FakeRemote`.
+log_nsh = { path = ".", features = ["testing"] }
 nsh-testing = "=0.8.1"
 nsh-engine = "=0.8.1"
 

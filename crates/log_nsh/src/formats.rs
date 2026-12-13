@@ -44,7 +44,7 @@ pub fn built_in(id: &str) -> Option<LogFormat> {
 
 /// `"a*.log, b*.log"` -> `["a*.log", "b*.log"]`.
 pub fn globs_of(text: &str) -> Vec<String> {
-    log_core::ui_model::settings::format_editor::glob_list(text)
+    log_core::log_format::glob_list(text)
 }
 
 pub fn store_path() -> PathBuf {

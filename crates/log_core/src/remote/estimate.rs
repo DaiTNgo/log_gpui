@@ -3,6 +3,11 @@
 //! their last or first bytes; where they do not it is a guess, marked as one.
 
 use super::compress::Compression;
+use super::full_read::GenerationPlan;
+use super::time_seek::{PROBE_BLOCK, SftpReadAt, find_end_offset, find_start_offset};
+use crate::live::backward::ReadAt;
+use std::io;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 /// An unpacked size is taken to be at least this many times the packed one
 /// when the file does not say, or says less than it weighs packed.
@@ -202,6 +207,133 @@ pub fn free_bytes(dir: &std::path::Path) -> Option<u64> {
     }
 }
 
+// ── Estimating and fitting Generations ───────────────────────────────────────
+
+/// What reading one Generation would take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GenerationEstimate {
+    pub distance: u32,
+    pub lines: u64,
+    pub bytes: u64,
+    pub approximate: bool,
+    /// Average bytes of a line, for fitting.
+    pub average_line: u64,
+}
+
+/// Estimate each Generation of `generations` for the time range, reading a
+/// few blocks of each file (no more than the search and the sizes need).
+pub async fn estimate_generations(
+    sftp: &russh_sftp::client::SftpSession,
+    generations: &[GenerationPlan],
+    start: Option<f64>,
+    to: Option<f64>,
+) -> Result<Vec<GenerationEstimate>, String> {
+    let mut out = Vec::new();
+    for gp in generations {
+        let mut file = sftp.open(gp.path.clone()).await.map_err(|e| format!("{}: {e}", gp.name))?;
+        let size = gp.size;
+        if gp.compression.is_compressed() {
+            let tail_len = size.min(8 * 1024) as usize;
+            let mut head = vec![0u8; size.min(64) as usize];
+            let mut tail = vec![0u8; tail_len];
+            read_exact_at(&mut file, 0, &mut head).await.map_err(|e| e.to_string())?;
+            read_exact_at(&mut file, size - tail_len as u64, &mut tail).await.map_err(|e| e.to_string())?;
+            let unpacked = unpacked_size(gp.compression, size, &head, &tail);
+            // The line length of compressed text is not known without
+            // unpacking: 100 bytes a line is taken.
+            let lines = unpacked.bytes / 100;
+            out.push(GenerationEstimate {
+                distance: gp.distance,
+                lines,
+                bytes: unpacked.bytes,
+                approximate: true,
+                average_line: 100,
+            });
+            continue;
+        }
+        let handle = tokio::runtime::Handle::current();
+        let (s, t) = (start, to);
+        let (from, until, sample) = tokio::task::spawn_blocking(move || -> io::Result<(u64, u64, Vec<u8>)> {
+            let mut src = SftpReadAt { handle, file };
+            let from = match s {
+                Some(t) => find_start_offset(&mut src, size, t)?,
+                None => 0,
+            };
+            let until = match t {
+                Some(t) => find_end_offset(&mut src, size, t)?.max(from),
+                None => size,
+            };
+            let take = (until - from).min(PROBE_BLOCK as u64) as usize;
+            let mut sample = vec![0u8; take];
+            let n = src.read_at(until - take as u64, &mut sample)?;
+            sample.truncate(n);
+            Ok((from, until, sample))
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{}: {e}", gp.name))?;
+        let bytes = until - from;
+        let lines = estimate_lines(bytes, &sample);
+        let average_line = bytes.checked_div(lines).map_or(100, |a| a.max(1));
+        out.push(GenerationEstimate { distance: gp.distance, lines, bytes, approximate: true, average_line });
+    }
+    Ok(out)
+}
+
+async fn read_exact_at(file: &mut russh_sftp::client::fs::File, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+    file.seek(io::SeekFrom::Start(offset)).await?;
+    let mut done = 0;
+    while done < buf.len() {
+        let n = file.read(&mut buf[done..]).await?;
+        if n == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        done += n;
+    }
+    Ok(())
+}
+
+/// The total of the estimates of the Generations.
+pub fn total_estimate(estimates: &[GenerationEstimate]) -> Estimate {
+    let mut total = Estimate::default();
+    for e in estimates {
+        total.add(Estimate { lines: e.lines, bytes: e.bytes, approximate: e.approximate });
+    }
+    total
+}
+
+/// "Read newest N lines": keep the newest Generations whole, cut the one the
+/// limit falls in from its start, and leave the older ones out. `plan` and
+/// `estimates` are oldest first, one for one.
+pub fn fit_newest(plan: &mut Vec<GenerationPlan>, estimates: &[GenerationEstimate], limit: usize) {
+    let mut room = limit as u64;
+    let mut keep_from = plan.len();
+    for (i, e) in estimates.iter().enumerate().rev() {
+        if room == 0 {
+            break;
+        }
+        keep_from = i;
+        if e.lines > room {
+            // This one is cut: only its last `room` lines are read.
+            let gp = &mut plan[i];
+            if gp.compression.is_compressed() {
+                gp.skip_lines = (e.lines - room) as usize;
+            } else {
+                gp.start_byte = Some(gp.size.saturating_sub(room * e.average_line));
+            }
+            break;
+        }
+        room -= e.lines;
+    }
+    let dropped = keep_from > 0;
+    plan.drain(..keep_from);
+    if dropped {
+        if let Some(first) = plan.first_mut() {
+            first.older_dropped = true;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -308,5 +440,54 @@ mod tests {
     fn a_folder_that_is_not_there_has_no_known_free_space() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(free_bytes(&dir.path().join("missing").join("deeper")), None);
+    }
+
+    fn gp(distance: u32, size: u64, compressed: bool) -> GenerationPlan {
+        GenerationPlan {
+            distance,
+            name: format!("f{distance}"),
+            path: format!("/f{distance}"),
+            size,
+            modified: None,
+            compression: if compressed { Compression::Gzip } else { Compression::None },
+            start_byte: None,
+            skip_lines: 0,
+            older_dropped: false,
+        }
+    }
+
+    fn est(distance: u32, lines: u64, average_line: u64) -> GenerationEstimate {
+        GenerationEstimate { distance, lines, bytes: lines * average_line, approximate: true, average_line }
+    }
+
+    #[test]
+    fn newest_fits_whole_files_then_cuts_the_one_the_limit_falls_in() {
+        // Oldest first: 2 (compressed, 1,500 lines), 1 (800), 0 (500).
+        let mut plan = vec![gp(2, 3_000, true), gp(1, 80_000, false), gp(0, 50_000, false)];
+        let estimates = [est(2, 1_500, 100), est(1, 800, 100), est(0, 500, 100)];
+        fit_newest(&mut plan, &estimates, 1_000);
+        // 500 of the file, then the last 500 of `app.log.1`; the oldest is out.
+        let names: Vec<_> = plan.iter().map(|p| p.distance).collect();
+        assert_eq!(names, [1, 0]);
+        assert_eq!(plan[0].start_byte, Some(80_000 - 500 * 100));
+        assert!(plan[0].older_dropped);
+        assert_eq!(plan[1].start_byte, None);
+    }
+
+    #[test]
+    fn newest_cuts_a_compressed_file_by_lines_to_skip() {
+        let mut plan = vec![gp(1, 3_000, true), gp(0, 50_000, false)];
+        fit_newest(&mut plan, &[est(1, 1_500, 100), est(0, 500, 100)], 1_000);
+        assert_eq!(plan.len(), 2);
+        assert_eq!(plan[0].skip_lines, 1_000);
+        assert!(!plan[0].older_dropped && plan[0].start_byte.is_none());
+    }
+
+    #[test]
+    fn newest_keeps_everything_that_fits() {
+        let mut plan = vec![gp(1, 100, false), gp(0, 100, false)];
+        fit_newest(&mut plan, &[est(1, 10, 10), est(0, 10, 10)], 1_000);
+        assert_eq!(plan.len(), 2);
+        assert!(plan.iter().all(|p| p.start_byte.is_none() && p.skip_lines == 0 && !p.older_dropped));
     }
 }

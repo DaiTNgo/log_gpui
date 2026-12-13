@@ -1,5 +1,6 @@
 //! Remote files over SSH: Servers, host keys, secrets, and the connections.
 
+pub mod auth;
 pub mod browse;
 pub mod cache;
 pub mod command;
@@ -19,12 +20,17 @@ pub mod rotated;
 pub mod secrets;
 pub mod server;
 pub mod starting_time;
+pub mod time_seek;
 pub mod server_search;
+pub mod session;
 pub mod ssh_config;
+pub mod ssh_import;
 
 pub use command::{Elevation, PresetFields, Start, check_elevation, render, shell_quote};
 pub use health::{HealthBoard, ServerHealth, ServerState, latency_text};
-pub use hub::{ConnectError, ExecEvent, ExecOutput, ExecStream, HostKeyRequest, RemoteHub, RemoteSession, ShellInput, ShellOutput, SignInRequest, TestStep, TestStepKind};
+pub use auth::{HostKeyRequest, SignInRequest};
+pub use hub::{ConnectError, RemoteHub, TestStep, TestStepKind};
+pub use session::{ExecEvent, ExecOutput, ExecStream, RemoteSession, ShellInput, ShellOutput};
 pub use known_hosts::{HostKeyStatus, KnownHosts};
 pub use secrets::{Keychain, MemorySecrets, SecretStore};
 pub use server::{

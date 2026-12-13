@@ -16,7 +16,7 @@
 use super::fast;
 use super::line_index::{line_text, split_lines};
 use super::meta::{RawMeta, micros};
-use super::{FileIndex, LineSource};
+use super::{FileIndex, ByteSource};
 use crate::column::FieldMaxChars;
 use crate::filter_index::{ChunkColumns, FilterIndex, LineFacts, Overflowed};
 use crate::log_format::CompiledFormat;
@@ -156,7 +156,7 @@ pub struct Indexing {
 
 impl Indexing {
     /// Index `source` in the background.
-    pub fn start(source: Arc<dyn LineSource>, options: IndexOptions) -> Self {
+    pub fn start(source: Arc<dyn ByteSource>, options: IndexOptions) -> Self {
         let indexed = Arc::new(Indexed::default());
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, updates) = async_channel::unbounded();
@@ -203,7 +203,7 @@ impl Drop for Indexing {
 
 /// Index all of `source` into `indexed` on the calling thread (the work
 /// still runs on every core), stopping soon after `cancel` is set.
-pub fn index_into(source: &dyn LineSource, options: &IndexOptions, indexed: &Indexed, cancel: &AtomicBool) -> Outcome {
+pub fn index_into(source: &dyn ByteSource, options: &IndexOptions, indexed: &Indexed, cancel: &AtomicBool) -> Outcome {
     let (tx, _rx) = async_channel::unbounded();
     let outcome = run(source, options, indexed, cancel, &tx);
     *indexed.outcome.lock().unwrap() = Some(outcome.clone());
@@ -211,7 +211,7 @@ pub fn index_into(source: &dyn LineSource, options: &IndexOptions, indexed: &Ind
 }
 
 /// Index all of `source` on the calling thread, the same way.
-pub fn index_all(source: &dyn LineSource, options: &IndexOptions) -> (IndexedData, Outcome) {
+pub fn index_all(source: &dyn ByteSource, options: &IndexOptions) -> (IndexedData, Outcome) {
     let indexed = Indexed::default();
     let (tx, _rx) = async_channel::unbounded();
     let outcome = run(source, options, &indexed, &AtomicBool::new(false), &tx);
@@ -337,7 +337,7 @@ fn add_block(data: &mut IndexedData, out: BlockOut) {
 }
 
 fn run(
-    source: &dyn LineSource,
+    source: &dyn ByteSource,
     options: &IndexOptions,
     indexed: &Indexed,
     cancel: &AtomicBool,
