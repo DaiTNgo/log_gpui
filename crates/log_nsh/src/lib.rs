@@ -52,7 +52,7 @@ pub mod file;
 pub mod formats;
 pub mod picker;
 pub mod prefs;
-#[cfg(any(test, feature = "testing"))]
+#[doc(hidden)]
 pub mod probe;
 pub mod space;
 

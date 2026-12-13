@@ -527,7 +527,7 @@ pub fn grid(w: Ws) -> impl IntoElement {
             // rows it changes, not every row on screen.
             let current = computed(move || selected.get() == Some(at.index()));
             let kept = computed(move || marks.kept.with(|_| w.in_bookmark(at.index())));
-            dynamic(move || {
+            dynamic(move || crate::probe::row(|| {
             let n = at.index();
             #[cfg(any(test, feature = "testing"))]
             crate::probe::main_row(n);
@@ -563,7 +563,7 @@ pub fn grid(w: Ws) -> impl IntoElement {
                 Some(b) => view().child(b).child(row),
                 None => row,
             }
-        })})
+        }))})
     })
     .estimated_item_size(px(row_h))
     // The bar beside the view (`bar`) shows instead of the platform's indicator.
