@@ -181,6 +181,9 @@ pub enum Mark {
     Looking,
     /// Not found within the limit: "none nearby".
     NoneNearby,
+    /// Nothing to measure from (no timestamp, no line above, no MODULE, no
+    /// Break): "—". The row stays, so the band keeps its height.
+    Nothing,
 }
 
 impl Mark {
@@ -189,6 +192,7 @@ impl Mark {
             Mark::At(_, s) => s.signed(),
             Mark::Looking => "…".to_string(),
             Mark::NoneNearby => "none nearby".to_string(),
+            Mark::Nothing => "—".to_string(),
         }
     }
 
@@ -209,47 +213,53 @@ pub struct Since {
     pub mark: Mark,
 }
 
-/// The rows of row `n`'s Time band, in their fixed order; empty when neither
-/// it nor its Parent Line has a timestamp. `looked`: what the looks back
-/// found (None while they run). A row with nothing to measure from is left out.
+/// The rows of row `n`'s Time band, in their fixed order: the same rows for
+/// every line of a Log Space (Prev, Module, File on a merged view, then First
+/// or Break), so moving the current line never moves the text under the band.
+/// A row with nothing to measure from says "—" ([`Mark::Nothing`]).
+/// `looked`: what the looks back found (None while they run).
 pub fn band(space: &Space, n: usize, origin: Origin, looked: Option<Looked>) -> Vec<Since> {
-    let Some(base) = space.timed_row(n) else { return Vec::new() };
-    let Some(t) = space.own_time(base) else { return Vec::new() };
-    let at = |r: usize| space.own_time(r).map(|from| Mark::At(r, Span::between(from, t)));
-    let found = |b: Option<Back>| match b {
-        None => Some(Mark::Looking),
-        Some(Back::At(r)) => at(r),
-        Some(Back::TooFar) => Some(Mark::NoneNearby),
-        Some(Back::Absent) => None,
+    let base = space.timed_row(n);
+    let t = base.and_then(|b| space.own_time(b));
+    let at = |r: usize| match t {
+        Some(t) => space.own_time(r).map_or(Mark::Nothing, |from| Mark::At(r, Span::between(from, t))),
+        None => Mark::Nothing,
+    };
+    let found = |b: Option<Back>| match (t, b) {
+        (None, _) => Mark::Nothing,
+        (Some(_), None) => Mark::Looking,
+        (Some(_), Some(Back::At(r))) => at(r),
+        (Some(_), Some(Back::TooFar)) => Mark::NoneNearby,
+        (Some(_), Some(Back::Absent)) => Mark::Nothing,
     };
     let mut out = Vec::new();
-    let mut push = |kind: Kind, label: String, mark: Option<Mark>| {
-        if let Some(mark) = mark {
-            out.push(Since { kind, label, mark });
-        }
+    let mut push = |kind: Kind, label: String, mark: Mark| out.push(Since { kind, label, mark });
+    let prev = match base {
+        Some(b) if t.is_some() => match back(space, b, LOOK_BACK, |_| true) {
+            Back::At(r) => at(r),
+            _ => Mark::Nothing,
+        },
+        _ => Mark::Nothing,
     };
-    if let Back::At(r) = back(space, base, LOOK_BACK, |_| true) {
-        push(Kind::Prev, "Since previous line".into(), at(r));
-    }
-    let m = space.module_of(base);
-    if !m.is_empty() {
-        push(Kind::Module, format!("Since previous {m} line"), found(looked.map(|l| l.module)));
-    }
+    push(Kind::Prev, "Since previous line".into(), prev);
+    let m = space.module_of(base.unwrap_or(n));
+    let module_label = if m.is_empty() { "Since previous line of its module".to_string() } else { format!("Since previous {m} line") };
+    push(Kind::Module, module_label, if m.is_empty() { Mark::Nothing } else { found(looked.map(|l| l.module)) });
     if space.is_merged() {
         push(Kind::File, "Since previous line of this file".into(), found(looked.map(|l| l.file)));
     }
     match origin {
         Origin::First => {
-            if let Some(r) = (0..base).find(|&r| space.own_time(r).is_some()) {
-                push(Kind::First, "Since first line".into(), at(r));
-            }
+            let first = base.and_then(|b| (0..b).find(|&r| space.own_time(r).is_some()));
+            push(Kind::First, "Since first line".into(), first.map_or(Mark::Nothing, at));
         }
-        Origin::Break(Some(b)) if b <= base => {
-            if let Some(r) = (b..=base).find(|&r| space.own_time(r).is_some()) {
-                push(Kind::Break, "Since last Break".into(), at(r));
-            }
+        Origin::Break(b) => {
+            let from = match (b, base) {
+                (Some(b), Some(base)) if b <= base => (b..=base).find(|&r| space.own_time(r).is_some()),
+                _ => None,
+            };
+            push(Kind::Break, "Since last Break".into(), from.map_or(Mark::Nothing, at));
         }
-        Origin::Break(_) => {}
     }
     out
 }
@@ -293,7 +303,9 @@ mod tests {
     #[test]
     fn the_first_line_has_nothing_to_measure_from() {
         let s = space(&[("api.log", ONE)]);
-        assert!(band(&s, 0, Origin::First, Some(look(&s, 0, LOOK_BACK))).is_empty());
+        let b = band(&s, 0, Origin::First, Some(look(&s, 0, LOOK_BACK)));
+        assert_eq!(said(&b), pairs(&[("Since previous line", "—"), ("Since previous DB line", "—"), ("Since first line", "—")]), "the same rows, nothing measured");
+        assert!(b.iter().all(|s| s.mark.row().is_none()));
     }
 
     #[test]
@@ -305,9 +317,11 @@ mod tests {
     }
 
     #[test]
-    fn no_timestamp_no_band() {
+    fn no_timestamp_the_same_rows_with_nothing() {
         let s = space(&[("plain.log", "just text\nmore text\n")]);
-        assert!(band(&s, 1, Origin::First, None).is_empty());
+        let b = band(&s, 1, Origin::First, None);
+        assert_eq!(b.iter().map(|s| s.kind).collect::<Vec<_>>(), vec![Kind::Prev, Kind::Module, Kind::First]);
+        assert!(b.iter().all(|s| s.mark == Mark::Nothing), "{b:?}");
     }
 
     #[test]
@@ -335,7 +349,14 @@ mod tests {
             pairs(&[("Since previous line", "+500 ms"), ("Since previous API line", "+3 s"), ("Since previous line of this file", "+3 s"), ("Since first line", "+3 s")])
         );
         let b = band(&s, 2, Origin::First, Some(look(&s, 2, LOOK_BACK)));
-        assert_eq!(b.iter().map(|s| s.kind).collect::<Vec<_>>(), vec![Kind::Prev, Kind::File, Kind::First], "no MODULE: no row for it");
+        assert_eq!(b.iter().map(|s| s.kind).collect::<Vec<_>>(), vec![Kind::Prev, Kind::Module, Kind::File, Kind::First], "no MODULE: its row stays");
+        assert_eq!(b[1].mark, Mark::Nothing);
+        // The look back answering "absent" keeps the row: "…" becomes "—".
+        let looking = band(&s, 0, Origin::First, None);
+        let answered = band(&s, 0, Origin::First, Some(look(&s, 0, LOOK_BACK)));
+        assert_eq!(looking.len(), answered.len());
+        assert_eq!(looking[1].mark, Mark::Looking);
+        assert_eq!(answered[1].mark, Mark::Nothing);
     }
 
     #[test]
@@ -345,7 +366,8 @@ mod tests {
         assert_eq!(b.last().map(|s| (s.kind, s.mark.text())), Some((Kind::Break, "+14 m 30 s".to_string())));
         assert!(!b.iter().any(|s| s.kind == Kind::First));
         let b = band(&s, 5, Origin::Break(None), Some(look(&s, 5, LOOK_BACK)));
-        assert!(!b.iter().any(|s| matches!(s.kind, Kind::First | Kind::Break)), "no fourth row");
+        assert!(!b.iter().any(|s| s.kind == Kind::First));
+        assert_eq!(b.last().map(|s| (s.kind, s.mark.clone())), Some((Kind::Break, Mark::Nothing)), "no Break: its row says —");
     }
 
     #[test]

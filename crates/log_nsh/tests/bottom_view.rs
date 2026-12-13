@@ -140,7 +140,7 @@ fn the_bottom_view() {
     app.press_key("escape").unwrap();
     settle(&mut app, 150);
     // Names only: one Focus Tab has no number.
-    assert!(has(&app, "Focus Tab") && has(&app, "Bookmarks") && has(&app, "Inspector"), "{:?}", texts(&app));
+    assert!(has(&app, "Focus Tab 1") && has(&app, "Bookmarks") && has(&app, "Inspector"), "{:?}", texts(&app));
     // The open group's buttons: + place copy, no ⋯ (its actions are in the
     // tab's menu), no Split right, no Dock; one Focus Tab: no ×, not even on hover.
     for id in ["new-focus-tab", "fp-place", "fp-copy"] {
@@ -212,7 +212,7 @@ fn the_bottom_view() {
     app.press("id:focus-tab-2-close").unwrap();
     settle(&mut app, 200);
     assert!(!shows(&app, "id:focus-tab-2"));
-    assert!(has(&app, "Focus Tab") && !has(&app, "Focus Tab 1"), "alone: no number: {:?}", texts(&app));
+    assert!(has(&app, "Focus Tab 1") && !has(&app, "Focus Tab 2"), "alone: numbered too: {:?}", texts(&app));
 
     // The Inspector tab: no × of its own; it follows the selection and says the file and line.
     app.press("id:bv-tab-insp").unwrap();
