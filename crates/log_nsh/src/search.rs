@@ -14,7 +14,6 @@
 //! last keystroke, on worker threads, and a scan made stale by newer text
 //! stops between blocks of rows (ADR-0014).
 
-use crate::file::{spans_of};
 use crate::kit::*;
 use crate::layers::{Paint, Span, hit_spans, layer, render_layers};
 use crate::space::Space;
@@ -359,12 +358,12 @@ pub fn painted_marked(s: &str, color: u32, hl: Option<&Compiled>, current: bool,
     painted_spans(s, &[], marks, color, hl, current, id)
 }
 
-/// A message cell: Syntax Color when `syntax` (Settings can switch it off),
-/// its Matches, and Markers and Text Highlights (`marks`: bytes of `s`,
-/// colors) behind the text; a Match paints over a Marker.
-pub fn painted_message(s: &str, size: f32, syntax: bool, hl: Option<&Compiled>, current: bool, id: &str, marks: &[(Range<usize>, u32)]) -> Text {
-    let syn: Vec<Span> = if syntax { spans_of(s).into_iter().map(|sp| (sp.start..sp.end, sp.color)).collect() } else { Vec::new() };
-    painted_spans(s, &syn, marks, pal::SYN_TEXT.get(), hl, current, id).text_size(px(size))
+/// A message cell: its Syntax Color (`syn`, the row's kept spans, none
+/// when Settings switched it off), its Matches, and Markers and Text
+/// Highlights (`marks`: bytes of `s`, colors) behind the text; a Match
+/// paints over a Marker.
+pub fn painted_message(s: &str, size: f32, syn: &[Span], hl: Option<&Compiled>, current: bool, id: &str, marks: &[(Range<usize>, u32)]) -> Text {
+    painted_spans(s, syn, marks, pal::SYN_TEXT.get(), hl, current, id).text_size(px(size))
 }
 
 fn painted_spans(s: &str, syn: &[Span], marks: &[Span], color: u32, hl: Option<&Compiled>, current: bool, id: &str) -> Text {

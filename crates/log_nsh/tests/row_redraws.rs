@@ -1,6 +1,7 @@
 //! What another line chosen draws again (headless, `nsh-testing`): only the
 //! row left and the row chosen, in the Main View and in the Focus Pane; and
-//! the rows on screen drawn again read nothing (`log_nsh::probe`). Its own
+//! the rows on screen drawn again read nothing and work out no Syntax Color
+//! again (`log_nsh::probe`). Its own
 //! test binary (one test: `LOG_NSH_CONFIG_DIR` is the process's). Needs the
 //! `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
 
@@ -77,6 +78,7 @@ fn another_line_chosen_draws_two_rows_and_reads_nothing() {
     let c = log_nsh::probe::take();
     assert_eq!(set(&c.main_rows), set(&[55, 60]), "Main View rows built: {:?}", c.main_rows);
     assert_eq!(c.parsed, 0, "rows read");
+    assert_eq!(c.row_syntax, 0, "rows tokenized again");
 
     // In the Focus Pane, a line chosen there, then another (lines 66 and 67:
     // rows 65, 66). The pane stays where it is; the view goes to the line,
@@ -89,6 +91,7 @@ fn another_line_chosen_draws_two_rows_and_reads_nothing() {
     settle(&mut app, 300);
     let c = log_nsh::probe::take();
     assert_eq!(set(&c.focus_rows), set(&[65, 66]), "Focus Pane rows built: {:?}", c.focus_rows);
+    assert_eq!(c.row_syntax, 0, "rows tokenized again");
 
     // Every row on screen drawn again (Search's paint changes, its lines
     // stay): nothing is read.
@@ -98,6 +101,7 @@ fn another_line_chosen_draws_two_rows_and_reads_nothing() {
     assert!(c.main_rows.len() >= 20, "Main View drawn again: {:?}", c.main_rows);
     assert!(c.focus_rows.len() >= 5, "Focus Pane drawn again: {:?}", c.focus_rows);
     assert_eq!(c.parsed, 0, "rows read for a redraw");
+    assert_eq!(c.row_syntax, 0, "rows tokenized again for a redraw");
 
     // A Bookmark's note typed: no row of the Main View or the Focus Pane is
     // built again (the rows read the Bookmarks through memos the note is not in).

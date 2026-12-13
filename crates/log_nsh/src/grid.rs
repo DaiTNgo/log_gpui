@@ -442,7 +442,9 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
     }
     {
         let at = at_or(r.at.message, true);
-        let body = painted_message(&r.message, font::MONO, look.syntax, hl, selected, &format!("hit-{n}"), &marks(at, &r.message));
+        // Syntax Color: worked out the first time the row is drawn, kept with it.
+        let syn = if look.syntax { r.message_syntax() } else { Vec::new() };
+        let body = painted_message(&r.message, font::MONO, &syn, hl, selected, &format!("hit-{n}"), &marks(at, &r.message));
         row = row.child(text_cell(view().flex_1().px(px(sp::MD)).overflow_hidden(), w, n, "msg", &r.message, at).row_id(|| format!("msg-{}", n + 1)).child(body));
     }
     row
@@ -777,6 +779,33 @@ pub(crate) mod tests {
         // Another build of the space: read again.
         let other = space_of("grid2", 1000);
         assert_eq!(screen(&cache, &other, 960..1000), 1);
+    }
+
+    /// Draws rows `rows` with Syntax Color; how many rows were tokenized.
+    fn colored(cache: &Mutex<Cache>, sp: &SharedSpace, rows: std::ops::Range<usize>) -> usize {
+        crate::probe::take();
+        for n in rows {
+            let syn = with_row(cache, sp, n, |r| r.map(|r| r.message_syntax()));
+            assert!(syn.is_some_and(|s| !s.is_empty()), "row {n} colored");
+        }
+        crate::probe::take().row_syntax
+    }
+
+    #[test]
+    fn syntax_color_is_worked_out_once_per_row_kept() {
+        let sp = space_of("grid_syn", 1000);
+        let cache = Mutex::new(Cache::default());
+        assert_eq!(colored(&cache, &sp, 100..140), 40);
+        // Drawn again (another line chosen, a Search typed): none tokenized.
+        assert_eq!(colored(&cache, &sp, 100..140), 0);
+        // Scrolled down and back: only the rows not drawn yet.
+        assert_eq!(colored(&cache, &sp, 120..160), 20);
+        assert_eq!(colored(&cache, &sp, 100..160), 0);
+        // A block dropped: its rows go with it, and are tokenized when read again.
+        for start in (256..1000).step_by(64) {
+            with_row(&cache, &sp, start, |_| ());
+        }
+        assert_eq!(colored(&cache, &sp, 100..140), 40);
     }
 
     #[test]

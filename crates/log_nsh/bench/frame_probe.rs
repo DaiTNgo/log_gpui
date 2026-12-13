@@ -7,8 +7,12 @@
 //! cargo bench --bench frame_probe
 //! LOG_PROBE_LINES=200000 cargo bench --bench frame_probe   # a smaller file
 //! LOG_PROBE_PAINT=1 cargo bench --bench frame_probe   # Text Highlights and Markers on
-//! LOG_PROBE_LINES=2000 LOG_PROBE_LINE_BYTES=100000 cargo bench --bench frame_probe   # lines of 100 KB
+//! LOG_PROBE_LINES=2000 LOG_PROBE_LINE_BYTES=100000 LOG_PROBE_STEP_MS=150 cargo bench --bench frame_probe   # lines of 100 KB
 //! ```
+//!
+//! `LOG_PROBE_STEP_MS` is the time between two wheel steps (8 ms, 120 Hz,
+//! by default): longer for long lines, whose frames take longer, so that
+//! each step is a frame of its own.
 //!
 //! It writes a file of `LOG_PROBE_LINES` rows (1,000,000 by default, kept in
 //! the temp folder for the next run), opens it as the command line does,
@@ -304,6 +308,7 @@ fn main() {
 
     let t = Instant::now();
     let bytes: Option<usize> = std::env::var("LOG_PROBE_LINE_BYTES").ok().and_then(|v| v.parse().ok());
+    let step: u64 = std::env::var("LOG_PROBE_STEP_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
     let path = big_file(lines, bytes);
     let size = std::fs::metadata(&path).unwrap().len();
     println!("file: {} ({:.0} MB, {lines} rows) in {:.2?}", path.display(), size as f64 / 1e6, t.elapsed());
@@ -346,15 +351,15 @@ fn main() {
     PHASE.store(1, Relaxed);
     for _ in 0..20 {
         app.wheel("id:grid", point(Points(0.0), Points(66.0))).unwrap();
-        wait(&mut app, 8);
+        wait(&mut app, step);
     }
     wait(&mut app, 100);
 
-    // A wheel notch: 3 rows, a step every 8 ms (120 Hz).
+    // A wheel notch: 3 rows, a step every `step` ms (8 by default, 120 Hz).
     PHASE.store(2, Relaxed);
     for _ in 0..400 {
         app.wheel("id:grid", point(Points(0.0), Points(66.0))).unwrap();
-        wait(&mut app, 8);
+        wait(&mut app, step);
     }
     wait(&mut app, 100);
 
@@ -362,7 +367,7 @@ fn main() {
     PHASE.store(3, Relaxed);
     for _ in 0..300 {
         app.wheel("id:grid", point(Points(0.0), Points(440.0))).unwrap();
-        wait(&mut app, 8);
+        wait(&mut app, step);
     }
     wait(&mut app, 100);
 
@@ -388,7 +393,7 @@ fn main() {
     for k in 0..400 {
         let dy = if k % 2 == 0 { 66.0 } else { -66.0 };
         app.wheel("id:grid", point(Points(0.0), Points(dy))).unwrap();
-        wait(&mut app, 8);
+        wait(&mut app, step);
     }
     PHASE.store(0, Relaxed);
     wait(&mut app, 100);
