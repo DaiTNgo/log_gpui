@@ -118,6 +118,9 @@ fn reset(w: Ws, key: &str) {
 }
 
 fn apply(w: Ws, key: &str, p: &Prefs) {
+    if key == crate::perf_monitor::KEY {
+        crate::perf_monitor::apply(&p.choice(key));
+    }
     if key == "theme" {
         crate::theme_ui::chosen_changed(w, &p.choice("theme"));
     }

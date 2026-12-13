@@ -495,3 +495,28 @@ fn the_mcp_server_that_cannot_start_says_why() {
     assert!(!there(&app, "id:mcp-copy-config"), "no copy when it cannot start");
     mcp_defaults(&mut app);
 }
+
+#[test]
+fn the_performance_monitor_is_off_and_its_choice_is_kept() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let mut app = app();
+    app.press("id:settings").unwrap();
+    settle(&mut app, 300);
+    app.press("id:set-page-look").unwrap();
+    settle(&mut app, 300);
+    assert!(has(&app, "Performance Monitor"), "{:?}", texts(&app));
+    for id in ["off", "fps", "panel"] {
+        assert!(app.screen().matches(&format!("id:set-perfMonitor-{id}")).unwrap(), "{id}");
+    }
+    let kept = || std::fs::read_to_string(dir().join("config/settings.tsv")).unwrap_or_default();
+    assert!(!kept().contains("perfMonitor"), "Off is the default: {}", kept());
+    app.press("id:set-perfMonitor-panel").unwrap();
+    settle(&mut app, 300);
+    assert!(kept().contains("perfMonitor\tpanel"), "{}", kept());
+    app.press("id:set-perfMonitor-fps").unwrap();
+    settle(&mut app, 300);
+    assert!(kept().contains("perfMonitor\tfps"), "{}", kept());
+    app.press("id:set-perfMonitor-off").unwrap();
+    settle(&mut app, 300);
+    assert!(!kept().contains("perfMonitor"), "{}", kept());
+}

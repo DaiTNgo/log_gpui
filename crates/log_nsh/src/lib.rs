@@ -83,6 +83,7 @@ mod marks;
 mod more_cmds;
 mod log_format_ui;
 mod page;
+mod perf_monitor;
 mod pretty;
 mod palette_ui;
 mod devices;
@@ -146,6 +147,7 @@ pub fn App() -> impl IntoElement {
     // Every Shell's emulator: nsh's own, in the palette's colors (the page is light in any appearance).
     provide_context(nsh_base::TerminalEmulatorFactory::new(|size, scrollback| Box::new(ansi::Lit::new(size, scrollback))));
     settings::apply_at_start(w);
+    perf_monitor::apply_at_start(&w.set.prefs.get_untracked());
     theme_ui::apply_at_start(w);
     let look = computed(move || w.set.prefs.with(|p| (p.row_h().to_bits(), p.switch("syntaxColor"), p.switch("valueColors"))));
 

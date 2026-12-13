@@ -17,7 +17,7 @@ pub fn quick_connect(w: Ws) {
 
 pub fn commands() -> Vec<Command> {
     let c = |id: &'static str, group: &'static str, title: &'static str, key: &'static str, log_only, on: Option<fn(Ws) -> bool>, run: fn(Ws)| Command { key: key.into(), log_only, on, ..Command::new(id, group, title, run) };
-    vec![
+    let mut v = vec![
         c("workspace.quick_connect", "Workspace", "Quick Connect…", "mod+shift+o", false, None, quick_connect),
         c("devices.add", "Devices", "Add Device…", "", false, None, crate::devices::add_device),
         c("devices.import_ssh", "Devices", "Import from ~/.ssh/config…", "", false, None, crate::devices::import_ssh_config),
@@ -30,7 +30,9 @@ pub fn commands() -> Vec<Command> {
         c("log_format.edit_this", "Log Format", "Edit for This File…", "", true, None, crate::log_format_ui::open_space_format),
         // No Shortcut of its own: the Keymap can give it one.
         Command { keymap: Some(log_core::keymap::Command::ToggleInspectorPretty), ..c("inspector.toggle_pretty", "Inspector", "Toggle Pretty", "", false, Some(crate::inspector::pretty_on), crate::inspector::toggle_pretty) },
-    ]
+    ];
+    v.extend(crate::perf_monitor::commands());
+    v
 }
 
 /// Called once by the root component.

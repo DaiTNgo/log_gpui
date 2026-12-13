@@ -85,6 +85,7 @@ pub struct Setting {
 /// The settings of the design's Settings tab, by page.
 pub const SETTINGS: &[Setting] = &[
     Setting { key: "theme", label: "Theme", page: "Appearance" },
+    Setting { key: "perfMonitor", label: "Performance Monitor", page: "Appearance" },
     Setting { key: "searchHighlight", label: "Search Highlight", page: "Log view" },
     Setting { key: "syntaxColor", label: "Syntax Color", page: "Log view" },
     Setting { key: "valueColors", label: "Value Colors", page: "Log view" },
