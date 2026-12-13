@@ -269,6 +269,9 @@ fn row(w: Ws, d: &'static Def, place: &'static str) -> View {
     if !d.live {
         info = info.child(ui("Kept now; this build does not use it yet.").text_size(px(11.0)).text_color(rgb(pal::WARN_TEXT)).mt(px(2.0)).pl(px(13.0)));
     }
+    if key == crate::archives::LIMIT_KEY {
+        info = info.child(cache_use(w));
+    }
     info = info.child(dynamic(move || match s.bad.with(|v| v.iter().find(|(k, _)| k == key).map(|(_, t)| t.clone())) {
         Some(t) => view().mt(px(2.0)).pl(px(13.0)).child(ui(format!("“{t}” is not a whole number — kept the value before.")).text_size(px(11.5)).text_color(rgb(pal::ERROR)).test_id(&format!("set-{key}-error"))),
         None => view(),
@@ -369,6 +372,26 @@ fn row(w: Ws, d: &'static Def, place: &'static str) -> View {
                 )
                 .child(control),
         )
+}
+
+/// Under the Archive Cache Limit: the disk space the archive cache takes
+/// now, measured (off the UI thread) each time the row is shown.
+fn cache_use(w: Ws) -> View {
+    let used: Signal<Option<u64>> = signal(None);
+    w.root.run(|| {
+        spawn(async move {
+            if let Ok(n) = blocking(crate::archives::cache_size).await {
+                used.set(Some(n));
+            }
+        })
+    });
+    view().mt(px(2.0)).pl(px(13.0)).child(dynamic(move || {
+        let t = match used.get() {
+            Some(n) => format!("The archive cache takes {} now.", log_core::units::format_bytes(n)),
+            None => "Measuring the archive cache…".to_string(),
+        };
+        ui(t).text_size(px(11.5)).text_color(rgb(pal::HINT)).test_id("set-archiveCache-used")
+    }))
 }
 
 /// A number field was left or Enter pressed: a whole number applies; anything else is kept out and said.

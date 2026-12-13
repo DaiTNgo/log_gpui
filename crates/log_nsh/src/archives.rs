@@ -7,9 +7,10 @@
 
 use log_core::archive::{self, ArchiveKind};
 use log_core::archive_cache;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The most one entry may unpack to.
 const ENTRY_LIMIT: u64 = 8 << 30;
@@ -22,6 +23,104 @@ pub struct Origin {
 }
 
 static ORIGINS: Mutex<Option<HashMap<PathBuf, Origin>>> = Mutex::new(None);
+
+/// The setting of the Archive Cache Limit, in GB (0: no limit).
+pub const LIMIT_KEY: &str = "archiveCache";
+
+/// The most the archive cache may hold, in bytes: the Archive Cache Limit
+/// of Settings, kept here for the threads that unpack.
+static CACHE_LIMIT: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// The unpacked entries the open Log Spaces read: they never leave the cache.
+static READ: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+
+/// The Archive Cache Limit is `gb` GB now (0: no limit).
+pub fn set_cache_limit_gb(gb: u64) {
+    CACHE_LIMIT.store(if gb == 0 { u64::MAX } else { gb.saturating_mul(1 << 30) }, Ordering::Release);
+}
+
+/// Keeps what the unpacking threads know in step with the window: the
+/// Archive Cache Limit, and the Archive Entries the open Log Spaces read
+/// (the Log Spaces read now; a Dormant one's entries may leave the cache,
+/// and are unpacked again when it is opened). Called once, by the root
+/// component.
+pub fn install(w: crate::state::Ws) {
+    use nsh_core::prelude::*;
+    effect(move || set_cache_limit_gb(w.set.prefs.with(|p| p.number(LIMIT_KEY))));
+    effect(move || {
+        let read: HashSet<PathBuf> = w.spaces.with(|v| v.iter().filter(|e| e.loaded.is_some()).flat_map(|e| e.sources.iter()).filter_map(read_path).collect());
+        *READ.lock().unwrap() = Some(read);
+    });
+}
+
+/// The file in the archive cache `source` is read from, if it is one.
+fn read_path(source: &crate::saved::SourceSpec) -> Option<PathBuf> {
+    match source {
+        crate::saved::SourceSpec::ArchiveEntry { archive, inner } => unpacked(archive, inner),
+        // An unpacked entry opened as a plain file.
+        crate::saved::SourceSpec::Local(p) => p.starts_with(cache_root()).then(|| p.clone()),
+        _ => None,
+    }
+}
+
+/// Unpacks `wanted` of `archive` into the cache `root` within the disk and
+/// the Archive Cache Limit: entries that will not fit in the free space
+/// are refused (`declared`: the sizes known from the Archive's list), and
+/// past the limit the entries used longest ago that no open Log Space
+/// reads go, never this Archive's. Each entry given back counts as used now.
+fn unpack_kept(root: &Path, archive: &Path, kind: ArchiveKind, wanted: &[&str], declared: &HashMap<String, u64>) -> Result<HashMap<String, Result<PathBuf, archive::ArchiveError>>, archive::ArchiveError> {
+    unpack_kept_under(root, archive, kind, wanted, declared, CACHE_LIMIT.load(Ordering::Acquire))
+}
+
+fn unpack_kept_under(root: &Path, archive: &Path, kind: ArchiveKind, wanted: &[&str], declared: &HashMap<String, u64>, limit: u64) -> Result<HashMap<String, Result<PathBuf, archive::ArchiveError>>, archive::ArchiveError> {
+    let dir = archive_cache::dir_of(root, archive).map_err(archive::ArchiveError::from)?;
+    let read = READ.lock().unwrap().clone().unwrap_or_default();
+    let keep = |p: &Path| p.starts_with(&dir) || read.contains(p);
+    // Room first for what is known to come, so the disk is not filled
+    // before the old entries go; then once more with what really came.
+    let coming: u64 = wanted.iter().filter(|e| !archive_cache::entry_path(&dir, e).is_file()).filter_map(|e| declared.get(*e)).sum();
+    archive_cache::make_room(root, limit, coming, &keep);
+    let got = archive_cache::unpack_within(root, archive, kind, wanted, ENTRY_LIMIT, &archive_cache::Unpacking::default(), &archive_cache::Room::for_sizes(declared))?;
+    for path in got.values().flatten() {
+        archive_cache::touch(path);
+    }
+    archive_cache::make_room(root, limit, 0, &keep);
+    Ok(got)
+}
+
+/// Unpacks every entry of `archive` into the cache `root`, listing and
+/// unpacking in one pass, within the disk and the Archive Cache Limit as
+/// [`unpack_kept`] does. The sizes are known first only where reading them
+/// decodes nothing (a zip, a plain tar); a compressed Archive is checked
+/// entry by entry as it is written.
+fn unpack_all_kept(root: &Path, archive: &Path, kind: ArchiveKind) -> Result<Vec<(String, Result<PathBuf, archive::ArchiveError>)>, archive::ArchiveError> {
+    unpack_all_kept_under(root, archive, kind, CACHE_LIMIT.load(Ordering::Acquire))
+}
+
+fn unpack_all_kept_under(root: &Path, archive: &Path, kind: ArchiveKind, limit: u64) -> Result<Vec<(String, Result<PathBuf, archive::ArchiveError>)>, archive::ArchiveError> {
+    let dir = archive_cache::dir_of(root, archive).map_err(archive::ArchiveError::from)?;
+    let read = READ.lock().unwrap().clone().unwrap_or_default();
+    let keep = |p: &Path| p.starts_with(&dir) || read.contains(p);
+    let declared: HashMap<String, u64> = match kind {
+        ArchiveKind::Zip | ArchiveKind::Tar => archive::list(archive, kind)?.into_iter().map(|e| (e.name, e.size)).collect(),
+        _ => HashMap::new(),
+    };
+    let coming: u64 = declared.iter().filter(|(e, _)| !archive_cache::entry_path(&dir, e).is_file()).map(|(_, size)| *size).sum();
+    archive_cache::make_room(root, limit, coming, &keep);
+    let got = archive_cache::unpack_all_within(root, archive, kind, ENTRY_LIMIT, &archive_cache::Unpacking::default(), &archive_cache::Room::for_sizes(&declared))?;
+    for (_, path) in &got {
+        if let Ok(path) = path {
+            archive_cache::touch(path);
+        }
+    }
+    archive_cache::make_room(root, limit, 0, &keep);
+    Ok(got)
+}
+
+/// The disk space the archive cache takes now. Blocking.
+pub fn cache_size() -> u64 {
+    archive_cache::size(&cache_root())
+}
 
 pub fn cache_root() -> PathBuf {
     archive_cache::root_in(&crate::picker::cache_dir())
@@ -47,10 +146,12 @@ pub fn reopen(archive: &Path, entry: &str) -> Option<PathBuf> {
 
 fn reopen_in(root: &Path, archive: &Path, entry: &str) -> Option<PathBuf> {
     if let Some(p) = unpacked(archive, entry).filter(|p| p.is_file()) {
+        // Used now: it goes last when the cache makes room.
+        archive_cache::touch(&p);
         return Some(p);
     }
     let k = kind(archive)?;
-    let got = archive_cache::unpack(root, archive, k, &[entry], ENTRY_LIMIT).ok()?;
+    let got = unpack_kept(root, archive, k, &[entry], &HashMap::new()).ok()?;
     let path = got.get(entry)?.as_ref().ok()?.clone();
     ORIGINS.lock().unwrap().get_or_insert_with(HashMap::new).insert(path.clone(), Origin { archive: archive.to_path_buf(), entry: entry.to_string() });
     Some(path)
@@ -92,7 +193,7 @@ fn expand_in(root: &Path, paths: &[PathBuf], names: &[String]) -> Result<(Vec<Pa
             continue;
         };
         // Listed and unpacked in the same pass: the Archive is decoded once.
-        let entries = archive_cache::unpack_all(root, p, k, ENTRY_LIMIT).map_err(|e| format!("{}: {e}", p.display()))?;
+        let entries = unpack_all_kept(root, p, k).map_err(|e| format!("{}: {e}", p.display()))?;
         if entries.is_empty() {
             return Err(format!("{}: no files inside", p.display()));
         }
@@ -124,7 +225,7 @@ pub fn unpack_entries(path: &Path, wanted: &[String], names: &[String]) -> Resul
     let root = cache_root();
     let k = kind(path).ok_or_else(|| format!("{}: not an archive", path.display()))?;
     let want: Vec<&str> = wanted.iter().map(String::as_str).collect();
-    let got = archive_cache::unpack(&root, path, k, &want, ENTRY_LIMIT).map_err(|e| format!("{}: {e}", path.display()))?;
+    let got = unpack_kept(&root, path, k, &want, &HashMap::new()).map_err(|e| format!("{}: {e}", path.display()))?;
     let arch_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let (mut out, mut out_names) = (Vec::new(), Vec::new());
     for (i, e) in wanted.iter().enumerate() {
@@ -273,6 +374,43 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn gz(path: &Path, text: &str) {
+        let mut enc = flate2_like(path);
+        enc.write_all(text.as_bytes()).unwrap();
+    }
+
+    #[test]
+    fn past_the_limit_the_oldest_unread_entry_goes_and_is_unpacked_again_when_opened() {
+        let dir = std::env::temp_dir().join(format!("log_nsh_arch_limit_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = dir.join("cache");
+        let (old, mid, new) = (dir.join("old.log.gz"), dir.join("mid.log.gz"), dir.join("new.log.gz"));
+        gz(&old, &"o".repeat(1000));
+        gz(&mid, &"m".repeat(1000));
+        gz(&new, &"n".repeat(1000));
+        let none = HashMap::new();
+        let open = |a: &Path, entry: &str, limit: u64| unpack_kept_under(&cache, a, ArchiveKind::Gz, &[entry], &none, limit).unwrap()[entry].as_ref().unwrap().clone();
+        let old_at = open(&old, "old.log", u64::MAX);
+        let mid_at = open(&mid, "mid.log", u64::MAX);
+        let ago = |s: u64| std::time::SystemTime::now() - std::time::Duration::from_secs(s);
+        archive_cache::set_last_use(&old_at, ago(200));
+        archive_cache::set_last_use(&mid_at, ago(100));
+        // A third Archive under a limit two fit in: the one used longest ago
+        // goes; the Archive just opened stays.
+        let new_at = open(&new, "new.log", 2500);
+        assert!(!old_at.exists() && mid_at.exists() && new_at.exists());
+        // A limit not even the Archive opened fits in: it still stays.
+        let new_at = open(&new, "new.log", 10);
+        assert!(new_at.exists() && !mid_at.exists());
+        // Its Log Space opened again: the entry dropped is unpacked again.
+        ORIGINS.lock().unwrap().get_or_insert_with(HashMap::new).insert(old_at.clone(), Origin { archive: old.clone(), entry: "old.log".into() });
+        let again = reopen_in(&cache, &old, "old.log").expect("unpacked again");
+        assert_eq!(again, old_at);
+        assert_eq!(std::fs::read_to_string(&again).unwrap(), "o".repeat(1000));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn an_archive_with_no_files_inside_says_so() {
         let dir = temp("empty");
@@ -282,6 +420,15 @@ mod tests {
         let err = expand_in(&dir.join("cache"), &[tgz], &[]).unwrap_err();
         assert!(err.ends_with("empty.tar.gz: no files inside"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_limit_setting_is_in_gb_and_zero_is_no_limit() {
+        // (The one test that sets the limit: the others pass theirs.)
+        set_cache_limit_gb(2);
+        assert_eq!(CACHE_LIMIT.load(Ordering::Acquire), 2 << 30);
+        set_cache_limit_gb(0);
+        assert_eq!(CACHE_LIMIT.load(Ordering::Acquire), u64::MAX);
     }
 
     /// A gzip stream by hand (stored blocks): no compression crate needed here.

@@ -4,8 +4,10 @@
 //! writing at the same time never leaves a half-written file behind, only
 //! the old one or the new one.
 
+use std::collections::HashSet;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// What a temporary file's name ends with, so a folder's owner can tell one
 /// left behind by a crash (`<name>.<random>.part`) from its own files.
@@ -70,9 +72,85 @@ fn write_whole<E: From<io::Error>>(
     Ok(())
 }
 
+/// Clear a folder the app owns of what it no longer uses: every file below
+/// `root` that is not in `keep` and was last written before `before` goes,
+/// then the folders left empty (never `root`). A file written since
+/// `before` stays, so what is being written while this runs is not taken.
+/// Only what is found below `root` is removed: a path in `keep` is compared,
+/// never followed, and a link is removed, not what it points to. How many
+/// files went.
+pub fn remove_unkept(root: &Path, keep: &HashSet<PathBuf>, before: SystemTime) -> usize {
+    let Ok(entries) = std::fs::read_dir(root) else { return 0 };
+    let mut removed = 0;
+    for path in entries.flatten().map(|e| e.path()) {
+        // Not followed: a link to a folder is a file here.
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        let old = meta.modified().is_ok_and(|at| at < before);
+        if meta.is_dir() {
+            removed += remove_unkept(&path, keep, before);
+            if old {
+                // Only an empty folder goes.
+                let _ = std::fs::remove_dir(&path);
+            }
+        } else if old && !keep.contains(&path) && (std::fs::remove_file(&path).is_ok() || std::fs::remove_dir(&path).is_ok()) {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn later() -> SystemTime {
+        SystemTime::now() + std::time::Duration::from_secs(60)
+    }
+
+    #[test]
+    fn what_is_not_kept_goes_with_the_folders_it_leaves_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("own");
+        let kept = root.join("a/b/kept.log");
+        let gone = root.join("a/c/gone.log");
+        let part = root.join("a/b/kept.log.x1.part");
+        for f in [&kept, &gone, &part] {
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, "x").unwrap();
+        }
+        let keep = HashSet::from([kept.clone()]);
+        assert_eq!(remove_unkept(&root, &keep, later()), 2);
+        assert!(kept.exists() && !gone.exists() && !part.exists());
+        assert!(!root.join("a/c").exists(), "an empty folder goes");
+        assert_eq!(remove_unkept(&root, &HashSet::new(), later()), 1);
+        assert!(root.exists() && !root.join("a").exists(), "the folder itself stays");
+    }
+
+    #[test]
+    fn a_file_written_since_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("own");
+        let new = root.join("a/new.log.x1.part");
+        std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+        std::fs::write(&new, "x").unwrap();
+        let earlier = SystemTime::now() - std::time::Duration::from_secs(60);
+        assert_eq!(remove_unkept(&root, &HashSet::new(), earlier), 0);
+        assert!(new.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_the_folder_is_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("own");
+        let outside = dir.path().join("mine");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("mine.log"), "x").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+        assert_eq!(remove_unkept(&root, &HashSet::new(), later()), 1);
+        assert!(outside.join("mine.log").exists() && !root.join("link").exists());
+    }
 
     fn temps(dir: &Path) -> Vec<String> {
         std::fs::read_dir(dir)

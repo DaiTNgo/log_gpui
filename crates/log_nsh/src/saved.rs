@@ -594,7 +594,13 @@ pub fn install(w: Ws, show_active: bool) {
         s.run
     });
     crate::cache_move::move_old_folders();
-    let written = match read_file() {
+    let read = read_file();
+    // What no saved Log Space reads goes from the app's folders, on a thread
+    // of its own; with no list that read, nothing goes.
+    if let Some(spaces) = crate::disk_sweep::spaces_of(&read) {
+        crate::disk_sweep::start(spaces);
+    }
+    let written = match read {
         Ok(Some(f)) => {
             let text = f.to_json();
             restore(w, f, show_active);

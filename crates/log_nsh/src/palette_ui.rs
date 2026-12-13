@@ -96,6 +96,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting { key: "globFiles", label: "Files per Live Glob", page: "Live & remote" },
     Setting { key: "globScan", label: "Look for new files every", page: "Live & remote" },
     Setting { key: "warmBudget", label: "Warm Tab Budget", page: "Memory" },
+    Setting { key: "archiveCache", label: "Archive Cache Limit", page: "Memory" },
 ];
 
 /// Where the Settings tab should go when the palette opens it. The Settings
