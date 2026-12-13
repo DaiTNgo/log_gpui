@@ -137,16 +137,58 @@ pub fn read_entries(
     lines: Range<usize>,
     parser: &mut LineParser,
 ) -> io::Result<Vec<LogEntry>> {
-    let texts = read_lines(source, &index.lines, lines.clone())?;
-    let parent = index
-        .meta
-        .get(lines.start)
-        .and_then(|m| m.parent_of(lines.start))
-        .map(|p| p + 1);
-    parser.set_parent(parent);
-    Ok(texts
-        .iter()
-        .enumerate()
-        .map(|(i, text)| parser.parse(lines.start + i + 1, text))
-        .collect())
+    let Some(block) = Block::of(index, lines) else { return Ok(Vec::new()) };
+    block.read(source, parser)
+}
+
+/// What reading a run of lines needs from a file's index, taken under its
+/// lock so the bytes are read and parsed with no lock held.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Block {
+    /// The first line, 0-based.
+    pub(crate) first: usize,
+    /// Where the first line starts in the file.
+    pub(crate) offset: u64,
+    /// The length of each line, its line break included.
+    pub(crate) lens: Vec<u64>,
+    /// The Parent Line (1-based) of a Continuation Line at the top.
+    parent: Option<usize>,
+}
+
+impl Block {
+    /// Lines `lines` of `index`, their lengths decoded in one pass.
+    pub(crate) fn of(index: &FileIndex, lines: Range<usize>) -> Option<Self> {
+        let (offset, lens) = index.lines.spans(lines.start, lines.end)?;
+        let parent = index.meta.get(lines.start).and_then(|m| m.parent_of(lines.start)).map(|p| p + 1);
+        Some(Self { first: lines.start, offset, lens, parent })
+    }
+
+    /// Past the last line.
+    pub(crate) fn end(&self) -> usize {
+        self.first + self.lens.len()
+    }
+
+    /// Read the lines from `source` in one read and parse them with
+    /// `parser`, as they were read when the whole file was parsed. Fails
+    /// when the source no longer has all of them (the file shrank).
+    pub(crate) fn read(&self, source: &dyn ByteSource, parser: &mut LineParser) -> io::Result<Vec<LogEntry>> {
+        let want = usize::try_from(self.lens.iter().sum::<u64>()).map_err(io::Error::other)?;
+        let data = source.read_range(self.offset, want)?;
+        if data.len() < want {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the file no longer has these lines"));
+        }
+        parser.set_parent(self.parent);
+        let mut at = 0;
+        Ok(self
+            .lens
+            .iter()
+            .enumerate()
+            .map(|(i, &len)| {
+                let line = &data[at..at + len as usize];
+                at += len as usize;
+                let text = String::from_utf8_lossy(line_index::line_text(line));
+                parser.parse(self.first + i + 1, &text)
+            })
+            .collect())
+    }
 }

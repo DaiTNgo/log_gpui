@@ -94,6 +94,24 @@ impl LineIndex {
         Some(start..last + len)
     }
 
+    /// Where line `from` starts and the lengths of lines `from..to` (with
+    /// their line breaks), decoded in one pass over the varints. `None`
+    /// when there is no such line.
+    pub(crate) fn spans(&self, from: usize, to: usize) -> Option<(u64, Vec<u64>)> {
+        let to = to.min(self.lines);
+        if from >= to {
+            return None;
+        }
+        let block = from / BLOCK_LINES;
+        let mut at = self.starts[block] as usize;
+        let mut start = self.bases[block];
+        for _ in 0..from % BLOCK_LINES {
+            start += read_varint(&self.lens, &mut at);
+        }
+        let lens = (from..to).map(|_| read_varint(&self.lens, &mut at)).collect();
+        Some((start, lens))
+    }
+
     /// The lengths of lines `from..to`, with their line breaks.
     pub(crate) fn lens(&self, from: usize, to: usize) -> Vec<u64> {
         let to = to.min(self.lines);

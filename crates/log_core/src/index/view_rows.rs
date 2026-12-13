@@ -246,15 +246,41 @@ impl Merger {
 /// its line number.
 type RowKey = (usize, u32, usize);
 
+/// No node: the end of the recency list.
+const NIL: usize = usize::MAX;
+
+/// A kept entry, linked in the recency list (most recently used first).
+#[derive(Debug)]
+struct Node {
+    key: RowKey,
+    entry: Arc<LogEntry>,
+    weight: usize,
+    prev: usize,
+    next: usize,
+}
+
 /// The entries of the rows last shown, parsed again from their source. Each
 /// entry weighs what it was kept with (`insert_weighed`; 1 by default), and
-/// past the capacity the least recently used go.
-#[derive(Debug, Default)]
+/// past the capacity the least recently used go. The entries are linked by
+/// recency in a slab, so using one and letting the oldest go are O(1): no
+/// sort under the shard's lock.
+#[derive(Debug)]
 pub(crate) struct RowCache {
     capacity: usize,
     weight: usize,
-    entries: HashMap<RowKey, (Arc<LogEntry>, u64, usize)>,
-    tick: u64,
+    index: HashMap<RowKey, usize>,
+    nodes: Vec<Option<Node>>,
+    free: Vec<usize>,
+    /// Most recently used.
+    head: usize,
+    /// Least recently used: the next to go.
+    tail: usize,
+}
+
+impl Default for RowCache {
+    fn default() -> Self {
+        Self::new(1)
+    }
 }
 
 /// Bytes of parsed rows the whole app keeps: a few screens around the ones
@@ -272,55 +298,131 @@ pub(crate) fn row_weight(len: usize) -> usize {
 
 impl RowCache {
     fn new(capacity: usize) -> Self {
-        Self { capacity: capacity.max(1), weight: 0, entries: HashMap::new(), tick: 0 }
+        Self {
+            capacity: capacity.max(1),
+            weight: 0,
+            index: HashMap::new(),
+            nodes: Vec::new(),
+            free: Vec::new(),
+            head: NIL,
+            tail: NIL,
+        }
+    }
+
+    fn node(&self, at: usize) -> &Node {
+        self.nodes[at].as_ref().expect("a linked node")
+    }
+
+    fn node_mut(&mut self, at: usize) -> &mut Node {
+        self.nodes[at].as_mut().expect("a linked node")
+    }
+
+    /// Take node `at` out of the recency list.
+    fn unlink(&mut self, at: usize) {
+        let (prev, next) = {
+            let n = self.node(at);
+            (n.prev, n.next)
+        };
+        match prev {
+            NIL => self.head = next,
+            p => self.node_mut(p).next = next,
+        }
+        match next {
+            NIL => self.tail = prev,
+            n => self.node_mut(n).prev = prev,
+        }
+    }
+
+    /// Put node `at` first in the recency list.
+    fn link_front(&mut self, at: usize) {
+        let head = self.head;
+        {
+            let n = self.node_mut(at);
+            n.prev = NIL;
+            n.next = head;
+        }
+        match head {
+            NIL => self.tail = at,
+            h => self.node_mut(h).prev = at,
+        }
+        self.head = at;
+    }
+
+    /// Drop node `at`: out of the list, the index and the weight.
+    fn remove_at(&mut self, at: usize) {
+        self.unlink(at);
+        let node = self.nodes[at].take().expect("a linked node");
+        self.index.remove(&node.key);
+        self.weight -= node.weight;
+        self.free.push(at);
     }
 
     /// The entry of `key`, when it is kept; it counts as used.
     pub(crate) fn get(&mut self, key: RowKey) -> Option<Arc<LogEntry>> {
-        self.tick += 1;
-        let tick = self.tick;
-        self.entries.get_mut(&key).map(|(entry, used, _)| {
-            *used = tick;
-            entry.clone()
-        })
+        let at = *self.index.get(&key)?;
+        if self.head != at {
+            self.unlink(at);
+            self.link_front(at);
+        }
+        Some(self.node(at).entry.clone())
     }
 
-    /// Keep `entry` as the entry of `key`, weighing `weight`. Past a quarter
-    /// over the capacity the least recently used go, down to the capacity.
+    /// Keep `entry` as the entry of `key`, weighing `weight`. Past the
+    /// capacity the least recently used go, one at a time.
     pub(crate) fn insert_weighed(&mut self, key: RowKey, entry: Arc<LogEntry>, weight: usize) {
-        self.tick += 1;
-        if let Some((_, _, old)) = self.entries.insert(key, (entry, self.tick, weight)) {
-            self.weight -= old;
-        }
-        self.weight += weight;
-        if self.weight > self.capacity + self.capacity / 4 {
-            let mut by_age: Vec<(u64, usize)> = self.entries.values().map(|(_, t, w)| (*t, *w)).collect();
-            by_age.sort_unstable();
-            let mut weight = self.weight;
-            let mut oldest_gone = 0;
-            for (tick, w) in by_age {
-                if weight <= self.capacity {
-                    break;
-                }
-                weight -= w;
-                oldest_gone = tick;
+        if let Some(&at) = self.index.get(&key) {
+            let old = std::mem::replace(&mut self.node_mut(at).weight, weight);
+            self.node_mut(at).entry = entry;
+            self.weight = self.weight - old + weight;
+            if self.head != at {
+                self.unlink(at);
+                self.link_front(at);
             }
-            self.entries.retain(|_, (_, t, _)| *t > oldest_gone);
-            self.weight = weight;
+        } else {
+            let node = Node { key, entry, weight, prev: NIL, next: NIL };
+            let at = match self.free.pop() {
+                Some(at) => {
+                    self.nodes[at] = Some(node);
+                    at
+                }
+                None => {
+                    self.nodes.push(Some(node));
+                    self.nodes.len() - 1
+                }
+            };
+            self.index.insert(key, at);
+            self.weight += weight;
+            self.link_front(at);
+        }
+        // The one just kept stays, however much it weighs.
+        while self.weight > self.capacity && self.tail != self.head {
+            self.remove_at(self.tail);
+        }
+    }
+
+    /// Forget the entry of `key`, if it is kept.
+    pub(crate) fn remove(&mut self, key: RowKey) {
+        if let Some(&at) = self.index.get(&key) {
+            self.remove_at(at);
         }
     }
 
     /// Forget every line of file `file`.
     fn forget_file(&mut self, file: usize) {
-        let mut gone = 0;
-        self.entries.retain(|k, (_, _, w)| {
-            let keep = k.0 != file;
-            if !keep {
-                gone += *w;
-            }
-            keep
-        });
-        self.weight -= gone;
+        let gone: Vec<usize> = self.index.iter().filter(|(k, _)| k.0 == file).map(|(_, &at)| at).collect();
+        for at in gone {
+            self.remove_at(at);
+        }
+        if self.index.is_empty() {
+            self.nodes.clear();
+            self.free.clear();
+        }
+    }
+
+    /// Entries kept.
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.index.len()
     }
 }
 
@@ -348,10 +450,92 @@ impl SharedRowCache {
     pub(crate) fn forget(&self, file: usize) {
         self.shard(file).forget_file(file);
     }
+
+    /// Forget only line `line` of file `file` (Generation 0).
+    pub(crate) fn forget_row(&self, file: usize, line: usize) {
+        self.shard(file).remove((file, 0, line));
+    }
 }
 
 /// The app's Row Cache.
 pub(crate) fn rows() -> &'static SharedRowCache {
     static ROWS: std::sync::OnceLock<SharedRowCache> = std::sync::OnceLock::new();
     ROWS.get_or_init(|| SharedRowCache::new(ROW_CACHE_BYTES))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(n: usize) -> Arc<LogEntry> {
+        Arc::new(LogEntry::new(n, 0.0, String::new(), String::new(), crate::model::LogLevel::Info, String::new(), String::new()))
+    }
+
+    fn kept(cache: &mut RowCache, n: usize) -> bool {
+        cache.get((1, 0, n)).is_some()
+    }
+
+    #[test]
+    fn the_least_recently_used_go_first() {
+        let mut cache = RowCache::new(3);
+        for n in 0..3 {
+            cache.insert_weighed((1, 0, n), entry(n), 1);
+        }
+        // Using row 0 makes row 1 the oldest.
+        assert_eq!(cache.get((1, 0, 0)).unwrap().index, 0);
+        cache.insert_weighed((1, 0, 3), entry(3), 1);
+        assert_eq!(cache.len(), 3);
+        assert!(!kept(&mut cache, 1));
+        assert!(kept(&mut cache, 0) && kept(&mut cache, 2) && kept(&mut cache, 3));
+    }
+
+    #[test]
+    fn eviction_goes_by_weight_and_keeps_the_one_just_kept() {
+        let mut cache = RowCache::new(10);
+        for n in 0..5 {
+            cache.insert_weighed((1, 0, n), entry(n), 2);
+        }
+        assert_eq!(cache.weight, 10);
+        cache.insert_weighed((1, 0, 5), entry(5), 5);
+        // Rows 0..3 go to fit 5 more.
+        assert_eq!(cache.weight, 9);
+        assert!((0..3).all(|n| !kept(&mut cache, n)));
+        assert!((3..6).all(|n| kept(&mut cache, n)));
+        // Heavier than the whole cache: it alone stays.
+        cache.insert_weighed((1, 0, 6), entry(6), 50);
+        assert_eq!(cache.len(), 1);
+        assert!(kept(&mut cache, 6));
+    }
+
+    #[test]
+    fn keeping_a_row_again_replaces_it_and_its_weight() {
+        let mut cache = RowCache::new(100);
+        cache.insert_weighed((1, 0, 0), entry(0), 10);
+        cache.insert_weighed((1, 0, 0), entry(7), 4);
+        assert_eq!(cache.weight, 4);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.get((1, 0, 0)).unwrap().index, 7);
+    }
+
+    #[test]
+    fn forgetting_a_row_or_a_file_leaves_the_rest() {
+        let mut cache = RowCache::new(100);
+        for n in 0..4 {
+            cache.insert_weighed((1, 0, n), entry(n), 1);
+            cache.insert_weighed((2, 0, n), entry(n), 1);
+        }
+        cache.remove((1, 0, 3));
+        assert_eq!(cache.weight, 7);
+        assert!(!kept(&mut cache, 3) && kept(&mut cache, 2));
+        cache.forget_file(2);
+        assert_eq!(cache.len(), 3);
+        assert_eq!(cache.weight, 3);
+        assert!(cache.get((2, 0, 0)).is_none());
+        // Slots freed are used again, and the order still holds.
+        for n in 10..14 {
+            cache.insert_weighed((1, 0, n), entry(n), 1);
+        }
+        assert_eq!(cache.nodes.len(), 8);
+        assert!((0..3).chain(10..14).all(|n| kept(&mut cache, n)));
+    }
 }
