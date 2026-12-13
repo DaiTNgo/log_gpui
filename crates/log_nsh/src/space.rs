@@ -74,9 +74,16 @@ pub struct Space {
     /// Each row's level as the ruler counts it (0 other, 1 warn, 2 error), so
     /// rows added at the end are counted without reading the others again.
     levels: Arc<Vec<u8>>,
+    /// The widest MESSAGE, in monospace columns (`widest_message`): found
+    /// once when the space is made, off the UI thread.
+    widest: usize,
     /// The Log Format its lines are read with.
     pub reading: Reading,
 }
+
+/// How many rows that have a time are read, from either end of the rows
+/// counted, to find the first and the last clock.
+const CLOCK_TRIES: usize = 64;
 
 impl SpaceFile {
     /// A file already read (the lines a Live file holds), called `name`;
@@ -158,16 +165,22 @@ impl Space {
     }
 
     /// How many monospace columns the widest MESSAGE takes, among the few
-    /// longest lines of each file (found from the Line Index; only those
-    /// lines are read): how wide the Main View scrolls sideways.
+    /// longest lines of each file: how wide the Main View scrolls sideways.
+    /// Kept from when the space was made: the views ask on every layout.
     pub fn widest_message(&self) -> usize {
+        self.widest
+    }
+
+    /// The widest MESSAGE among the few longest lines of each file from
+    /// line `from[i]` on (0 without one), found from the Line Index; only
+    /// those lines are read (blocking).
+    fn widest_from(&self, from: &[usize]) -> usize {
         let mut widest = 0;
-        for (f, file) in self.files.iter().enumerate() {
+        for (i, file) in self.files.iter().enumerate() {
             let Some(indexed) = file.parsed.indexed.as_ref() else { continue };
-            for (line, _) in indexed.longest_lines_from(0, 8) {
-                let Some(n) = self.row_of(f, line) else { continue };
-                if let Some(r) = self.parsed(n, 1).first() {
-                    widest = widest.max(text_cells(&r.message));
+            for (line, _) in indexed.longest_lines_from(from.get(i).copied().unwrap_or(0), 8) {
+                if let Some(e) = file.parsed.entry(line) {
+                    widest = widest.max(text_cells(e.payload()));
                 }
             }
         }
@@ -242,10 +255,11 @@ impl Space {
         }
         let built = build_space_view(&space, &parsed);
         let alone = ordered.iter().map(|_| OnceLock::new()).collect();
-        let mut out = Self { name, files: ordered, view: built.view, parsed, index: built.index, stats: Stats::default(), buckets, labels, alone, levels: Arc::default(), reading };
+        let mut out = Self { name, files: ordered, view: built.view, parsed, index: built.index, stats: Stats::default(), buckets, labels, alone, levels: Arc::default(), widest: 0, reading };
         let mut levels = Vec::new();
         out.stats = out.count(0, Stats::default(), &mut levels);
         out.levels = Arc::new(levels);
+        out.widest = out.widest_from(&[]);
         out
     }
 
@@ -321,11 +335,14 @@ impl Space {
             labels: self.labels,
             alone,
             levels: Arc::default(),
+            widest: 0,
             reading: self.reading.clone(),
         };
         let mut levels = (*self.levels).clone();
         out.stats = out.count(before, self.stats.clone(), &mut levels);
         out.levels = Arc::new(levels);
+        // Only the new lines are looked at.
+        out.widest = self.widest.max(out.widest_from(had));
         Some(out)
     }
 
@@ -491,18 +508,26 @@ impl Space {
     }
 
     /// Error / Warn counts in `buckets` stretches, `labels` clock labels, the
-    /// first and last clock. The rows from `from` on are read (and their
+    /// first and last clock. The rows from `from` on are counted (and their
     /// levels added to `levels`); `st` holds the counts of the rows before.
+    /// The levels come from the Line Index: no line is read for them. The
+    /// clocks are those of the first and the last row that has one, looked
+    /// for among the `CLOCK_TRIES` rows with a time at either end.
     fn count(&self, from: usize, mut st: Stats, levels: &mut Vec<u8>) -> Stats {
-        const CHUNK: usize = 4096;
+        use std::collections::VecDeque;
         let (buckets, labels) = (self.buckets, self.labels);
         let n = self.len();
         levels.truncate(from);
-        let mut at = from;
-        while at < n {
-            let rows = self.parsed(at, CHUNK);
-            for r in &rows {
-                levels.push(match r.marker {
+        levels.reserve(n.saturating_sub(from));
+        // Rows with a time of their own: the first ones and the last ones.
+        let mut head: Vec<usize> = Vec::new();
+        let mut tail: VecDeque<usize> = VecDeque::with_capacity(CLOCK_TRIES);
+        {
+            // Each file's index is locked once, not once a row.
+            let data: Vec<_> = self.files.iter().map(|f| f.parsed.indexed.as_ref().map(|ix| ix.indexed.data.read_recursive())).collect();
+            for row in from..n {
+                let meta = self.at(row).and_then(|(f, line)| data.get(f)?.as_ref()?.file.meta.get(line).copied());
+                levels.push(match meta.and_then(|m| crate::file::level_marker(m.level())) {
                     Some(crate::file::ERROR_MARK) => {
                         st.errors += 1;
                         2
@@ -513,12 +538,23 @@ impl Space {
                     }
                     None => 0,
                 });
-                if let Some(t) = clock_ms(&r.time) {
-                    st.first_ms.get_or_insert(t);
-                    st.last_ms = Some(t);
+                if meta.is_some_and(|m| m.has_time()) {
+                    if head.len() < CLOCK_TRIES {
+                        head.push(row);
+                    }
+                    if tail.len() == CLOCK_TRIES {
+                        tail.pop_front();
+                    }
+                    tail.push_back(row);
                 }
             }
-            at += rows.len().max(1);
+        }
+        let clock_of = |row: &usize| self.parsed(*row, 1).first().and_then(|r| clock_ms(&r.time));
+        if st.first_ms.is_none() {
+            st.first_ms = head.iter().find_map(clock_of);
+        }
+        if let Some(t) = tail.iter().rev().find_map(clock_of) {
+            st.last_ms = Some(t);
         }
         // The stretches and the clock labels are over every row, read from the levels kept.
         st.buckets = vec![Default::default(); buckets.max(1)];
@@ -582,6 +618,97 @@ mod tests {
         assert_eq!((s.stats.errors, s.stats.warns), (1, 1));
         assert_eq!(s.first_at_or_after(clock_ms("10:00:04").unwrap()).map(|(n, _)| n), Some(2));
         assert_eq!(s.raw(1).map(|(_, f)| f), Some("gateway.log".to_string()));
+    }
+
+    /// What the status bar and the ruler count, the slow way: every row read.
+    fn counted_by_reading(s: &Space) -> (usize, usize, Option<u64>, Option<u64>) {
+        let rows = s.parsed(0, s.len());
+        let errors = rows.iter().filter(|r| r.marker == Some(crate::file::ERROR_MARK)).count();
+        let warns = rows.iter().filter(|r| r.marker.is_some()).count() - errors;
+        let clocks: Vec<u64> = rows.iter().filter_map(|r| clock_ms(&r.time)).collect();
+        (errors, warns, clocks.first().copied(), clocks.last().copied())
+    }
+
+    #[test]
+    fn counts_from_the_index_as_the_rows_read_show() {
+        let d = Dir::new("count");
+        // A stack trace that names a level, lines before the first time, a blank line.
+        let a = d.file(
+            "app.log",
+            "starting ERROR before any time\n\n2026-12-08 10:00:01.000 INFO api one\n2026-12-08 10:00:02.000 ERROR api two\n  at ERROR.in(Trace.java:1)\nCaused by: WARN not a level\n2026-12-08 10:00:03.500 WARN api three\n2026-12-08 10:00:04.000 FATAL api four\ntrailing WARN text\n",
+        );
+        let b = d.file("gw.log", "2026-12-08 10:00:02.500 WARN gw one\n2026-12-08 10:00:09.000 DEBUG gw two\n");
+        for paths in [vec![a.clone()], vec![a.clone(), b.clone()]] {
+            let s = Space::open("x".into(), &paths, 4, 2).unwrap();
+            let st = &s.stats;
+            assert_eq!((st.errors, st.warns, st.first_ms, st.last_ms), counted_by_reading(&s), "{} files", paths.len());
+            assert_eq!(st.buckets.iter().map(|b| b.errors).sum::<usize>(), st.errors);
+            assert_eq!(st.buckets.iter().map(|b| b.errors + b.warns + b.others).sum::<usize>(), s.len());
+        }
+        let s = Space::open("x".into(), &[a], 4, 2).unwrap();
+        assert_eq!((s.stats.first_ms, s.stats.last_ms), (clock_ms("10:00:01"), clock_ms("10:00:04")));
+    }
+
+    #[test]
+    fn the_widest_message_is_kept_and_grows_with_new_lines() {
+        use log_core::index::BytesSource;
+        use log_core::index::file::IndexedFile;
+        let src = Arc::new(BytesSource::new(b"2026-12-08 10:00:01.000 INFO api short\n".to_vec()));
+        let file = ParsedFile::from_indexed(IndexedFile::index_now(src.clone(), Default::default()).unwrap());
+        let s = Space::of_read("live".into(), vec![SpaceFile::read("app.log".into(), "h:/a".into(), file.clone())], Reading::default(), 4, 2);
+        let short = s.parsed(0, 1)[0].message.chars().count();
+        assert_eq!(s.widest_message(), short);
+        let long = "x".repeat(300);
+        src.append(format!("2026-12-08 10:00:02.000 INFO api {long}\n2026-12-08 10:00:03.000 INFO api y\n").as_bytes());
+        file.indexed.as_ref().unwrap().extend().unwrap();
+        let t = s.appended(&[1]).expect("appended");
+        assert_eq!(t.widest_message(), t.parsed(1, 1)[0].message.chars().count());
+        assert!(t.widest_message() >= 300);
+    }
+
+    /// How long a large file takes to open, and a screen of rows to read:
+    /// `LOG_PROBE_LINES=3000000 cargo test --lib space::tests::probe -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn probe_open_of_a_large_file() {
+        use std::time::Instant;
+        let lines: usize = std::env::var("LOG_PROBE_LINES").ok().and_then(|v| v.parse().ok()).unwrap_or(1_000_000);
+        let d = Dir::new("probe");
+        let p = d.0.join("big.log");
+        {
+            let mut w = std::io::BufWriter::new(std::fs::File::create(&p).unwrap());
+            for i in 0..lines {
+                let (s, ms) = (i / 1000, i % 1000);
+                let level = match i % 97 {
+                    0 => "ERROR",
+                    1..=3 => "WARN",
+                    _ => "INFO",
+                };
+                writeln!(w, "2026-12-08 {:02}:{:02}:{:02}.{ms:03} {level} billing.gateway request id={i} took {}ms user=u{} path=/api/v1/orders/{}", s / 3600 % 24, s / 60 % 60, s % 60, i % 250, i % 5000, i * 7).unwrap();
+                if i % 97 == 0 {
+                    writeln!(w, "  at com.example.Gateway.call(Gateway.java:{})", i % 400).unwrap();
+                }
+            }
+        }
+        let size = std::fs::metadata(&p).unwrap().len() >> 20;
+        let t = Instant::now();
+        let file = crate::formats::parsed_as(&p, None).unwrap();
+        let indexed = t.elapsed();
+        drop(file);
+        let t = Instant::now();
+        let s = Space::open("big".into(), std::slice::from_ref(&p), 600, 6).unwrap();
+        let opened = t.elapsed();
+        let t = Instant::now();
+        let mut read = 0;
+        for k in 0..200 {
+            read += s.parsed(k * (s.len() / 200) / 64 * 64, 64).len();
+        }
+        let screens = t.elapsed();
+        println!("{size} MB, {} rows: index {indexed:.2?}, open (index + count + widest) {opened:.2?}, {} errors, {} warns, widest {}", s.len(), s.stats.errors, s.stats.warns, s.widest_message());
+        println!("a block of 64 rows read cold: {:.2?} ({read} rows)", screens / 200);
+        let t = Instant::now();
+        let slow = counted_by_reading(&s);
+        println!("the count by reading every row (as before): {:.2?} {slow:?}", t.elapsed());
     }
 
     #[test]

@@ -13,29 +13,45 @@ use std::sync::{Arc, Mutex};
 pub const ROW_H: f32 = 22.0;
 const BLOCK: usize = 64;
 
-/// One aligned block of parsed rows of one space, so a screen of rows is one read, not one per row.
+/// How many blocks are kept: a screen of rows lies over two of them, and
+/// the rows drawn ahead of a scroll over one more at either end.
+const BLOCKS: usize = 4;
+
+/// The aligned blocks of parsed rows of one space last read, so a screen of
+/// rows is a read or two, not one per row, and drawing the rows on screen
+/// again (another line selected, a scroll back) reads nothing.
 #[derive(Default)]
 pub(crate) struct Cache {
     space: u64,
     /// The build of the space read (a Live Log Space is built again as lines
     /// come). Held weakly, so a later build is never at its address.
     build: std::sync::Weak<crate::space::Space>,
-    start: usize,
-    rows: Vec<ParsedRow>,
-    valid: bool,
+    /// Each block's first row and its rows, the one last used at the end.
+    blocks: Vec<(usize, Vec<ParsedRow>)>,
 }
 
-pub(crate) fn with_row<T>(cache: &Mutex<Cache>, sp: &SharedSpace, n: usize, f: impl FnOnce(&Cache, usize) -> T) -> T {
+/// Row `n` of `sp` (None past its end), read with its block if it is not kept.
+pub(crate) fn with_row<T>(cache: &Mutex<Cache>, sp: &SharedSpace, n: usize, f: impl FnOnce(Option<&ParsedRow>) -> T) -> T {
     let mut c = cache.lock().unwrap();
     let start = n / BLOCK * BLOCK;
-    if !c.valid || c.start != start || c.space != sp.key() || !std::ptr::eq(c.build.as_ptr(), Arc::as_ptr(&sp.space)) {
+    if c.space != sp.key() || !std::ptr::eq(c.build.as_ptr(), Arc::as_ptr(&sp.space)) {
         c.space = sp.key();
         c.build = Arc::downgrade(&sp.space);
-        c.start = start;
-        c.valid = true;
-        c.rows = sp.space.parsed(start, BLOCK);
+        c.blocks.clear();
     }
-    f(&c, n - start)
+    match c.blocks.iter().position(|(at, _)| *at == start) {
+        Some(i) => {
+            let last = c.blocks.len() - 1;
+            c.blocks.swap(i, last);
+        }
+        None => {
+            if c.blocks.len() == BLOCKS {
+                c.blocks.remove(0);
+            }
+            c.blocks.push((start, sp.space.parsed(start, BLOCK)));
+        }
+    }
+    f(c.blocks.last().and_then(|(_, rows)| rows.get(n - start)))
 }
 
 // ----- the Parsed View grid -------------------------------------------------
@@ -505,10 +521,16 @@ pub fn grid(w: Ws) -> impl IntoElement {
                 selected.set(Some(at.index()))
             })
             .on_context_menu(move |e: &ContextMenuEvent| w.lines_menu(at.index(), e.page_position))
-            .child(dynamic(move || {
+            .child({
+            // Whether the row is the current line, and in a Bookmark: memos, so
+            // another line chosen (a click, ↑↓ held down) draws again the two
+            // rows it changes, not every row on screen.
+            let current = computed(move || selected.get() == Some(at.index()));
+            let kept = computed(move || marks.kept.with(|_| w.in_bookmark(at.index())));
+            dynamic(move || {
             let n = at.index();
             let Some(sp) = file.get() else { return view().h(px(row_h)) };
-            let g = GutterState { current: selected.get() == Some(n), kept: marks.kept.with(|_| w.in_bookmark(n)) };
+            let g = GutterState { current: current.get(), kept: kept.get() };
             let layout = w.view_cols();
             let hl = search.found.with(|f| f.compiled.clone());
             // A Highlight Rule that matches the row paints its background.
@@ -516,7 +538,7 @@ pub fn grid(w: Ws) -> impl IntoElement {
             // A Break above the row explains the quiet before it: no Time Gap then.
             let brk = crate::live::ui::row_break(w, n);
             let gap_s = w.set.prefs.with(|p| p.number("timeGap"));
-            let (row, gap) = with_row(&cache, &sp, n, |cache, i| match cache.rows.get(i) {
+            let (row, gap) = with_row(&cache, &sp, n, |r| match r {
                 Some(r) => {
                     let gap = if brk.is_none() { crate::view_nav::row_gap(&sp, n, &r.time, gap_s) } else { None };
                     (parsed_row(w, n, r, g, &layout, hl.as_deref(), look), gap)
@@ -539,7 +561,7 @@ pub fn grid(w: Ws) -> impl IntoElement {
                 Some(b) => view().child(b).child(row),
                 None => row,
             }
-        }))
+        })})
     })
     .estimated_item_size(px(row_h))
     // The bar beside the view (`bar`) shows instead of the platform's indicator.

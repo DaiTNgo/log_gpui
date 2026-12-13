@@ -853,8 +853,7 @@ fn painted(s: &str, color: u32, syntax: bool, search: Option<&Compiled>, find: O
 /// but MESSAGE. Each cell's text can be selected as in the Parsed View
 /// (`grid::text_cell`), but not a "_".
 #[allow(clippy::too_many_arguments)]
-fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, cont: bool, raw: &str, layout: &[ViewCol], search: Option<&Compiled>, find: Option<&Compiled>, find_here: bool, row_h: f32, syntax: bool) -> View {
-    let current = w.selected.get() == Some(n);
+fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, current: bool, cont: bool, raw: &str, layout: &[ViewCol], search: Option<&Compiled>, find: Option<&Compiled>, find_here: bool, row_h: f32, syntax: bool) -> View {
     let kept = w.marks.kept.with(|_| w.in_bookmark(n));
     let id = format!("fp-{}", n + 1);
     // The gutter shows the line's number in its file.
@@ -1015,19 +1014,25 @@ pub(crate) fn focus_tab(w: Ws) -> View {
     let hscroll = element_ref();
     let hscroll_w = signal(0.0_f32);
     let list = virtual_list(move || fp.shown.with(|v| v.len()), move |at| {
+        // The row's line, and whether it is the current line or the Find
+        // hit stood on: memos, so another line chosen (or the next hit)
+        // draws again the two rows it changes, not every row of the pane.
+        let line = computed(move || fp.shown.with(|v| v.get(at.index()).copied()));
+        let current = computed(move || line.get().is_some_and(|n| w.selected.get() == Some(n)));
+        let find_here = computed(move || line.get().is_some_and(|n| fp.find_at.get() == Some(n)));
         view().h(px(row_h)).child(dynamic(move || {
             let i = at.index();
-            let Some(n) = fp.shown.with(|v| v.get(i).copied()) else { return view().h(px(row_h)) };
+            let Some(n) = line.get() else { return view().h(px(row_h)) };
             let Some(sp) = file.get() else { return view().h(px(row_h)) };
             let cont = fp.listed.with(|l| l.cont.binary_search(&n).is_ok());
             let r = sp.space.parsed(n, 1).pop().unwrap_or_default();
             let raw = sp.space.raw(n).map(|(t, _)| t).unwrap_or_default();
             let hl = if search_highlight(w) { search.found.with(|f| f.compiled.clone()) } else { None };
             let find = fp.hits.with(|h| h.compiled.clone());
-            let find_here = fp.find_at.get() == Some(n);
+            let (current, find_here) = (current.get(), find_here.get());
             let paint = fh.paints.with(|p| p.as_ref().and_then(|p| p.color(sp.key(), n)));
             let layout = w.view_cols();
-            let v = row(w, i, n, &r, cont, &raw, &layout, hl.as_deref(), find.as_deref(), find_here, row_h, syntax)
+            let v = row(w, i, n, &r, current, cont, &raw, &layout, hl.as_deref(), find.as_deref(), find_here, row_h, syntax)
                 .on_press(move || {
                     fp.from_pane.set(true);
                     fp.keys_here.set(true);
@@ -1041,7 +1046,7 @@ pub(crate) fn focus_tab(w: Ws) -> View {
                 })
                 .test_id(&format!("fp-row-{}", n + 1));
             match paint {
-                Some(c) if w.selected.get() != Some(n) => {
+                Some(c) if !current => {
                     let c = crate::filter_hl::row_ground(c);
                     v.bg(rgb(c)).hover(move |s| s.bg(rgb(pal::hovered(c))))
                 }
