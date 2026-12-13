@@ -122,6 +122,11 @@ impl Compiled {
         }
     }
 
+    /// Whether this Search was compiled from `text` with the Regex switch at `regex`.
+    pub fn compiled_from(&self, text: &str, regex: bool) -> bool {
+        self.source.1 == regex && self.source.0 == text
+    }
+
     pub(crate) fn color(&self, i: usize) -> u32 {
         self.colors.get(i).or(self.colors.first()).copied().unwrap_or(pal::FIND.get())
     }
@@ -374,11 +379,14 @@ fn painted_spans(s: &str, syn: &[Span], marks: &[Span], color: u32, hl: Option<&
 
 /// The field's text as stretches: each Phrase on its color, the operators
 /// grey, and the wrong part with a red wavy underline. The text itself is
-/// transparent: the input draws it on top.
-pub fn field_segments(text: &str, regex: bool, bad: Option<&Bad>) -> Vec<(Range<usize>, Option<u32>, bool)> {
+/// transparent: the input draws it on top. `compiled` is the Search in use
+/// (`Matches::compiled`), already compiled from the field by `install`: it
+/// colors the Phrases only while it was compiled from this very text, so a
+/// keystroke never compiles the Search a second time.
+pub fn field_segments(text: &str, regex: bool, bad: Option<&Bad>, compiled: Option<&Compiled>) -> Vec<(Range<usize>, Option<u32>, bool)> {
     let mut colored: Vec<Span> = Vec::new();
     if bad.is_none() {
-        if let Ok(Some(c)) = Compiled::compile(text, regex) {
+        if let Some(c) = compiled.filter(|c| c.compiled_from(text, regex)) {
             if regex {
                 colored.push((0..text.len(), c.color(0)));
             } else {
@@ -434,10 +442,27 @@ mod tests {
 
     #[test]
     fn the_wrong_part_of_the_field_is_underlined() {
-        let segs = field_segments("a || b", false, None);
+        let c = Compiled::compile("a || b", false).unwrap().unwrap();
+        let segs = field_segments("a || b", false, None, Some(&c));
         assert!(segs.iter().filter(|s| s.1.is_some()).count() == 2 && segs.iter().all(|s| !s.2));
         let bad = Compiled::compile("a ||", false).err().unwrap();
-        let segs = field_segments("a ||", false, Some(&bad));
+        let segs = field_segments("a ||", false, Some(&bad), Some(&c));
         assert!(segs.iter().any(|s| s.2) && segs.iter().all(|s| s.1.is_none()));
+    }
+
+    #[test]
+    fn the_field_reuses_the_compiled_search_only_for_its_own_text() {
+        let c = Compiled::compile("a || b", false).unwrap().unwrap();
+        let colored = |segs: Vec<(Range<usize>, Option<u32>, bool)>| segs.iter().filter(|s| s.1.is_some()).count();
+        assert_eq!(colored(field_segments("a || b", false, None, Some(&c))), 2);
+        // Typed ahead of the Search in use, or the Regex switch flipped: no
+        // colors until `install` compiles the new text.
+        assert_eq!(colored(field_segments("a || bc", false, None, Some(&c))), 0);
+        assert_eq!(colored(field_segments("a || b", true, None, Some(&c))), 0);
+        assert_eq!(colored(field_segments("a || b", false, None, None)), 0);
+        let r = Compiled::compile("a || b", true).unwrap().unwrap();
+        let segs = field_segments("a || b", true, None, Some(&r));
+        assert_eq!(colored(segs.clone()), 1);
+        assert_eq!(segs[0].0, 0..6);
     }
 }
