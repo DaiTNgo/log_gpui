@@ -5,7 +5,6 @@
 
 use rayon::prelude::*;
 use std::ops::Range;
-#[cfg(test)]
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Below this many rows a scan is not worth the threads.
@@ -25,6 +24,7 @@ fn parts(rows: Range<usize>) -> impl IndexedParallelIterator<Item = Range<usize>
 }
 
 /// `f(row)` for every row in `0..len`, in order.
+#[cfg(test)]
 pub(crate) fn map_rows<T: Send>(len: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     if len < MIN_PARALLEL {
         return (0..len).map(f).collect();
@@ -62,6 +62,51 @@ pub fn filter_range(rows: Range<usize>, keep: impl Fn(usize) -> bool + Sync) -> 
     }
     let parts: Vec<Vec<usize>> = parts(rows).map(|part| part.filter(|&i| keep(i)).collect()).collect();
     parts.concat()
+}
+
+/// Rows per part of a cancellable scan: small enough that rayon's idle
+/// threads steal parts from busy ones (a part of a stack trace or of rows
+/// read from disk costs far more than the others), and that a cancelled
+/// scan stops within one part per thread.
+pub const PART_ROWS: usize = 4096;
+
+/// `part(range)` for each part of [`PART_ROWS`] rows of `rows`, in order,
+/// the parts spread over rayon's pool (in place below `MIN_PARALLEL`
+/// rows). Gives up with `None` soon after `cancel` is set: it is looked at
+/// before each part. A part walks its rows in order, so it can carry what
+/// it learnt of one row to the next (a Continuation Line's Parent Line).
+pub fn map_parts<T: Send>(
+    rows: Range<usize>,
+    cancel: &AtomicBool,
+    part: impl Fn(Range<usize>) -> T + Sync,
+) -> Option<Vec<T>> {
+    let end = rows.end;
+    let one = |start: usize| -> Option<T> {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        Some(part(start..(start + PART_ROWS).min(end)))
+    };
+    if rows.len() < MIN_PARALLEL {
+        return rows.step_by(PART_ROWS).map(one).collect();
+    }
+    // A part that saw `cancel` gives `None`, which stops the collect.
+    rows.into_par_iter().step_by(PART_ROWS).with_max_len(1).map(one).collect()
+}
+
+/// The rows of `rows` satisfying `keep`, ascending, or `None` when `cancel`
+/// was set before the end. `keep` is given a [`map_parts`] part at a time.
+pub fn filter_parts(
+    rows: Range<usize>,
+    cancel: &AtomicBool,
+    keep: impl Fn(Range<usize>, &mut Vec<usize>) + Sync,
+) -> Option<Vec<usize>> {
+    let parts = map_parts(rows, cancel, |part| {
+        let mut out = Vec::new();
+        keep(part, &mut out);
+        out
+    })?;
+    Some(parts.concat())
 }
 
 /// How many rows a cancellable scan looks at between two looks at its flag.

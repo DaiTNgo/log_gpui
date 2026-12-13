@@ -81,20 +81,102 @@ impl Source {
 /// no value of its own: it reads its Parent Line's, found by walking up to the
 /// nearest row that is not a continuation. Its Stream is the exception: that
 /// is always the line's own. `f` is given the value.
+/// For one row; a scan over many rows keeps a [`ColumnRef`] and a
+/// [`ParentCursor`] instead.
 pub fn with_value_of<R: Rows + ?Sized, T>(rows: &R, row: usize, key: &str, f: impl FnOnce(Option<&str>) -> T) -> T {
     let builtin = ColumnKey::parse(key);
-    let mut r = row;
-    if builtin.is_none_or(ColumnKey::inherits) {
-        while r > 0 && rows.get(r).is_some_and(|e| e.parent.is_some()) {
-            r -= 1;
-        }
-    }
+    let r = if builtin.is_none_or(ColumnKey::inherits) { ParentCursor::new().parent_of(rows, row) } else { row };
+    value_at(rows, r, key, builtin, f)
+}
+
+/// `f` of the value row `r` holds itself in the column `key` (`builtin`
+/// its built-in column, if one).
+fn value_at<R: Rows + ?Sized, T>(rows: &R, r: usize, key: &str, builtin: Option<ColumnKey>, f: impl FnOnce(Option<&str>) -> T) -> T {
     if let Some(k) = builtin.filter(|k| k.of_file()) {
         return f(k.file_value(rows.source(r)));
     }
     match rows.get(r) {
-        Some(entry) => f(column_value(&entry, key)),
+        Some(entry) => f(match builtin {
+            Some(k) => k.value(&entry),
+            None => entry.span_text(key).filter(|v| !v.is_empty()),
+        }),
         None => f(None),
+    }
+}
+
+/// The Parent Line of rows looked at in ascending order: what was found for
+/// one row is kept, so the next row of the same stack trace finds its
+/// Parent Line in one step instead of walking back up the whole trace. Over
+/// a part of rows each row is walked past at most once: linear, where a
+/// walk per row is quadratic in the length of a trace.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ParentCursor {
+    /// The last row asked for, and the row it takes its values from.
+    known: Option<(usize, usize)>,
+}
+
+impl ParentCursor {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The row `row` takes its values from: the nearest row at or above it
+    /// that is not a Continuation Line (row 0 at the top). Rows asked for in
+    /// ascending order cost one step each, plus the rows of a trace not
+    /// asked for in between.
+    pub fn parent_of<R: Rows + ?Sized>(&mut self, rows: &R, row: usize) -> usize {
+        let mut r = row;
+        let parent = loop {
+            // Every row from `r + 1` to `row` continues the one above it,
+            // so `row` takes its values from where `r` does.
+            if let Some((k, p)) = self.known
+                && k == r
+            {
+                break p;
+            }
+            if r == 0 || !rows.continues(r) {
+                break r;
+            }
+            r -= 1;
+        };
+        self.known = Some((row, parent));
+        parent
+    }
+}
+
+/// A column named by its key, the key read once (not once per row): which
+/// built-in column it is, if one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnRef {
+    key: String,
+    builtin: Option<ColumnKey>,
+}
+
+impl ColumnRef {
+    pub fn new(key: &str) -> Self {
+        Self { key: key.to_string(), builtin: ColumnKey::parse(key) }
+    }
+
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// Whether a Continuation Line takes its Parent Line's value in it.
+    pub fn inherits(&self) -> bool {
+        self.builtin.is_none_or(ColumnKey::inherits)
+    }
+
+    /// [`with_value_of`], the Parent Line found by `parents` (rows asked for
+    /// in ascending order find it in one step).
+    pub fn with_value<R: Rows + ?Sized, T>(
+        &self,
+        rows: &R,
+        row: usize,
+        parents: &mut ParentCursor,
+        f: impl FnOnce(Option<&str>) -> T,
+    ) -> T {
+        let r = if self.inherits() { parents.parent_of(rows, row) } else { row };
+        value_at(rows, r, &self.key, self.builtin, f)
     }
 }
 
