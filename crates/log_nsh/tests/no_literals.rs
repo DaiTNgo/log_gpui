@@ -25,15 +25,9 @@ const CEILINGS: &[(&str, usize)] = &[
     ("devices/files.rs", 126),
     ("devices/settings.rs", 65),
     ("devices/tab.rs", 61),
-    ("live/picker.rs", 69),
-    ("live/ui.rs", 28),
     ("log_format_ui.rs", 154),
-    ("palette_ui.rs", 51),
-    ("picker_ui.rs", 114),
     ("settings.rs", 114),
-    ("space_ask.rs", 18),
     ("start.rs", 39),
-    ("theme_ui.rs", 41),
 ];
 
 const INT_SUFFIXES: &[&str] = &[

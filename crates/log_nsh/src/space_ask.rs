@@ -11,6 +11,13 @@ use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use std::time::Duration;
 
+/// Width of the card.
+const CARD_W: f32 = 400.0; // token-ok: one-of-a-kind card width
+/// The card's padding.
+const CARD_PAD: f32 = 18.0; // token-ok: the card's own padding
+/// Gap between the window top and the card (one-of-a-kind).
+const BACKDROP_TOP: f32 = 120.0; // token-ok: card sits in the upper third
+
 /// What is being asked.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Ask {
@@ -92,30 +99,25 @@ pub fn overlay(w: Ws) -> impl IntoElement {
             None => (String::new(), None, "", false),
         };
         let renaming = matches!(ask, Some(Ask::Rename(_)));
-        let mut card = view()
-            .w(px(400.0))
-            .p(px(18.0))
-            .gap(px(10.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(rgb(pal::SEP.get()))
-            .bg(rgb(pal::BG.get()))
+        let mut card = dialog_surface(CARD_W)
+            .p(px(CARD_PAD))
+            .gap(px(sp::LG))
             .test_id("space-ask")
             .on_press(|| {})
-            .child(ui(title).text_size(px(14.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG.get())));
+            .child(ui(title).text_size(px(font::TITLE)).font_weight(weight::semibold()).text_color(rgb(pal::FG.get())));
         if let Some(b) = body {
-            card = card.child(ui(b).text_size(px(12.5)).text_color(rgb(pal::MUTED.get())));
+            card = card.child(ui(b).text_size(px(font::MD)).text_color(rgb(pal::MUTED.get())));
         }
         if renaming {
             card = card.child(
                 input()
-                    .h(px(28.0))
-                    .px(px(8.0))
-                    .rounded(px(5.0))
+                    .h(px(size::SMALL_BAR_H))
+                    .px(px(sp::MD))
+                    .rounded(px(radius::MD))
                     .border_1()
                     .border_color(rgb(pal::ACCENT_BORDER.get()))
                     .font_family(SANS)
-                    .text_size(px(13.0))
+                    .text_size(px(font::LG))
                     .label("New name")
                     .value(a.text)
                     .on_change(move |s: &str| a.text.set(s.to_string()))
@@ -125,21 +127,21 @@ pub fn overlay(w: Ws) -> impl IntoElement {
             );
         }
         let go_btn = view()
-            .h(px(26.0))
-            .px(px(12.0))
+            .h(px(size::ROW_H))
+            .px(px(sp::XL))
             .items_center()
             .justify_center()
-            .rounded(px(5.0))
+            .rounded(px(radius::MD))
             .bg(rgb(if danger { pal::ERROR.get() } else { pal::ACCENT.get() }))
             .cursor_pointer()
             .test_id("space-ask-go")
             .on_press(move || confirm(w))
-            .child(ui(go).text_color(rgb(pal::BG.get())).font_weight(FontWeight(500)));
+            .child(ui(go).text_color(rgb(pal::BG.get())).font_weight(weight::medium()));
         card = card.child(
             view()
                 .flex_row()
-                .gap(px(8.0))
-                .pt(px(4.0))
+                .gap(px(sp::MD))
+                .pt(px(sp::XS))
                 .child(spacer())
                 .child(crate::devices::tab::button("Cancel", "space-ask-cancel", false, move || cancel(w)))
                 .child(go_btn),
@@ -154,7 +156,7 @@ pub fn overlay(w: Ws) -> impl IntoElement {
             .right(px(0.0))
             .bottom(px(0.0))
             .items_center()
-            .pt(px(120.0))
+            .pt(px(BACKDROP_TOP))
             .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(rgba(pal::BACKDROP.get())).test_id("space-ask-backdrop").on_press(move || cancel(w)))
             .child(card)
     })
