@@ -191,8 +191,14 @@ fn toast_view(w: Ws) -> impl IntoElement {
         .items_center()
         .gap(px(sp::MD))
         .mr(px(sp::XL))
+        // The note gives way first when the bar is tight, so the reserved
+        // slots after it (line info, Follow) never push the buttons at the
+        // right end under the right dock's footer.
+        .min_w(px(0.0))
+        .flex_shrink(1.0)
+        .overflow_hidden()
         .test_id("toast")
-        .child(ui(move || SharedString::from(toast.with(|t| t.as_ref().map(|t| t.text.clone()).unwrap_or_default()))).text_size(px(font::MONO)).text_color(rgb(pal::FG2.get())))
+        .child(ui(move || SharedString::from(toast.with(|t| t.as_ref().map(|t| t.text.clone()).unwrap_or_default()))).truncate().min_w(px(0.0)).flex_shrink(1.0).text_size(px(font::MONO)).text_color(rgb(pal::FG2.get())))
         .child(when(move || button() == Some(ToastButton::Undo), move || {
             pressable()
                 .px(px(sp::SM))
