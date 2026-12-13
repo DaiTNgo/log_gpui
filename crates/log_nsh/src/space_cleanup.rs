@@ -28,7 +28,7 @@ thread_local! {
 
 /// The Log Space `entry` was removed, and the note now shown offers its Undo.
 pub fn removed(w: Ws, entry: SpaceEntry) {
-    let seq = w.toast_seq.get_untracked();
+    let seq = w.toast.with_untracked(|t| t.as_ref().map_or(0, |t| t.seq));
     PENDING.with(|p| p.borrow_mut().push(Pending { entry, seq }));
 }
 
@@ -41,9 +41,8 @@ pub fn undone(id: u64) {
 /// it when the app quits. Called once, by the root component.
 pub fn install(w: Ws) {
     effect(move || {
-        let seq = w.toast_seq.get();
-        let empty = w.toast.with(|t| t.is_empty());
-        untracked(|| expire(w, |p| p.seq != seq || empty));
+        let shown = w.toast.with(|t| t.as_ref().map(|t| t.seq));
+        untracked(|| expire(w, |p| Some(p.seq) != shown));
     });
     on_app_quit(move || {
         expire(w, |_| true);

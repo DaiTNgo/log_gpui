@@ -52,7 +52,28 @@ impl Since {
     }
 }
 
-/// The picker's choices besides where the files go (`pk_into`, `live.pk.into`).
+/// The Open picker (⌘O): open, what is typed, the files ticked, where they go
+/// (None: a new Static Log Space), its field, the Name fields and its choices.
+#[derive(Clone, Copy)]
+pub struct Picker {
+    pub open: Signal<bool>,
+    pub q: Signal<String>,
+    pub ticked: Signal<Vec<PathBuf>>,
+    pub into: Signal<Option<u64>>,
+    pub field: ElementRef,
+    /// The Name fields (a new Log Space's, each file's).
+    pub names: PkNames,
+    /// Open or Follow, from when, Options shown, ….
+    pub opt: PkOpts,
+}
+
+impl Picker {
+    pub fn new() -> Self {
+        Picker { open: signal(false), q: signal(String::new()), ticked: signal(Vec::new()), into: signal(None), field: element_ref(), names: PkNames::new(), opt: PkOpts::new() }
+    }
+}
+
+/// The picker's choices besides where the files go (`pk.into`, `live.pk.into`).
 #[derive(Clone, Copy)]
 pub struct PkOpts {
     /// Options (⌘.) shows.
@@ -145,15 +166,15 @@ fn into_ok(w: Ws, id: u64, follow: bool) -> bool {
 
 /// Where files of this Mac go: the open Log Space picked, if it can take them.
 pub fn local_into(w: Ws) -> Option<u64> {
-    let follow = w.pk_opt.follow_local.get();
-    w.pk_into.get().filter(|id| into_ok(w, *id, follow))
+    let follow = w.pk.opt.follow_local.get();
+    w.pk.into.get().filter(|id| into_ok(w, *id, follow))
 }
 
 /// What the picker opens on this Mac: the files ticked or typed (not
 /// Archives, when following: what is inside one cannot grow).
 pub fn local_targets(w: Ws) -> Vec<PathBuf> {
     let mut t = w.pk_targets();
-    if w.pk_opt.follow_local.get() {
+    if w.pk.opt.follow_local.get() {
         t.retain(|p| !is_archive_name(&p.to_string_lossy()));
     }
     t
@@ -163,8 +184,8 @@ pub fn local_targets(w: Ws) -> Vec<PathBuf> {
 /// (by their own file name).
 pub fn local_named(w: Ws) -> Vec<PathBuf> {
     let mut v = local_targets(w);
-    if !w.pk_opt.follow_local.get() {
-        v.extend(w.pk_opt.entries.get().into_iter().map(|(_, e)| PathBuf::from(e.rsplit('/').next().unwrap_or(&e))));
+    if !w.pk.opt.follow_local.get() {
+        v.extend(w.pk.opt.entries.get().into_iter().map(|(_, e)| PathBuf::from(e.rsplit('/').next().unwrap_or(&e))));
     }
     v
 }
@@ -262,7 +283,7 @@ impl PkNames {
 
 /// The Name fields under the list: the new Log Space's, then one per file.
 fn names_panel(w: Ws) -> View {
-    let names = w.pk_names;
+    let names = w.pk.names;
     // Rebuilt only when the files change, so typing keeps the caret in its field.
     let body = dynamic(move || {
         let paths = Rc::new(local_named(w));
@@ -356,7 +377,7 @@ fn word(t: impl Into<String>) -> View {
 
 /// A choice of the sentence: its value in accent; a press opens its menu.
 pub fn tok(w: Ws, t: impl Into<String>, which: &'static str, id: &str) -> View {
-    let pop = w.pk_opt.pop;
+    let pop = w.pk.opt.pop;
     view()
         .cursor_pointer()
         .border_b(px(1.0))
@@ -387,7 +408,7 @@ pub fn opt_off(label: impl Into<String>, hint: impl Into<String>, id: impl Into<
 
 /// The menu of the choice `which`, above the sentence, while it is open.
 pub fn pop_menu(w: Ws, which: &'static str, left: f32, id: &str, items: Vec<Opt>) -> View {
-    let pop = w.pk_opt.pop;
+    let pop = w.pk.opt.pop;
     if pop.get() != Some(which) {
         // Out of the row's flow: a closed menu adds no gap beside the buttons.
         return view().absolute();
@@ -475,7 +496,7 @@ pub fn go_button(label: &str, id: &str, can: bool, go: impl Fn() + 'static) -> V
 
 /// The Options button beside the sentence (⌘.).
 pub fn options_button(w: Ws) -> View {
-    let adv = w.pk_opt.adv;
+    let adv = w.pk.opt.adv;
     let on = adv.get();
     view()
         .h(px(28.0))
@@ -493,7 +514,7 @@ pub fn options_button(w: Ws) -> View {
         .test_id("pk-options")
         .on_press(move || {
             adv.set(!adv.get_untracked());
-            w.pk_opt.pop.set(None);
+            w.pk.opt.pop.set(None);
         })
         .child(icon(ic::COMMANDS, 13.0).text_color(rgb(if on { pal::ACCENT.get() } else { pal::FG2.get() })))
         .child(ui("Options").text_size(px(12.0)).text_color(rgb(if on { pal::ACCENT.get() } else { pal::FG2.get() })))
@@ -535,7 +556,7 @@ pub fn sentence(parts: Vec<View>) -> View {
 /// The name of what Open or Follow reads now, for the sentence.
 fn local_what(w: Ws, targets: &[PathBuf], entries: &[(PathBuf, String)]) -> String {
     let n = targets.len() + entries.len();
-    let ticked = !w.pk_ticked.get().is_empty() || !entries.is_empty();
+    let ticked = !w.pk.ticked.get().is_empty() || !entries.is_empty();
     match n {
         0 => String::new(),
         1 => match (targets.first(), entries.first()) {
@@ -549,7 +570,7 @@ fn local_what(w: Ws, targets: &[PathBuf], entries: &[(PathBuf, String)]) -> Stri
 }
 
 fn local_into_text(w: Ws) -> String {
-    let follow = w.pk_opt.follow_local.get();
+    let follow = w.pk.opt.follow_local.get();
     match local_into(w).and_then(|id| w.spaces.with(|v| v.iter().find(|e| e.id == id).map(|e| e.name.clone()))) {
         Some(n) => n,
         None if follow => "a new Live Log Space".into(),
@@ -559,9 +580,9 @@ fn local_into_text(w: Ws) -> String {
 
 /// The open Log Spaces the files of this Mac could go into, the others dimmed with why.
 fn local_into_opts(w: Ws, seg_ids: bool) -> Vec<Opt> {
-    let follow = w.pk_opt.follow_local.get();
+    let follow = w.pk.opt.follow_local.get();
     let into = local_into(w);
-    let pk_into = w.pk_into;
+    let pk_into = w.pk.into;
     let mut v = vec![opt(if follow { "a new Live Log Space" } else { "a new Static Log Space" }, "", into.is_none(), if seg_ids { "pk-into-seg-new" } else { "pk-into-new" }, move || pk_into.set(None))];
     for e in w.spaces.get() {
         let id = e.id;
@@ -584,12 +605,12 @@ fn local_into_opts(w: Ws, seg_ids: bool) -> Vec<Opt> {
 }
 
 fn local_foot(w: Ws) -> View {
-    let o = w.pk_opt;
+    let o = w.pk.opt;
     let follow = o.follow_local.get();
     let targets = local_targets(w);
     let entries = if follow { Vec::new() } else { o.entries.get() };
     let what = local_what(w, &targets, &entries);
-    let can = (!targets.is_empty() || !entries.is_empty()) && w.pk_names.chosen(w, &local_named(w)).is_some();
+    let can = (!targets.is_empty() || !entries.is_empty()) && w.pk.names.chosen(w, &local_named(w)).is_some();
     // Nothing to open yet: no sentence and no Options, only the list.
     let parts = if what.is_empty() { Vec::new() } else { vec![tok(w, if follow { "Follow" } else { "Open" }, "lhow", "pk-lhow"), word(what.clone()), word("in"), tok(w, local_into_text(w), "into", "pk-into")] };
     let lhow = vec![
@@ -604,7 +625,7 @@ fn local_foot(w: Ws) -> View {
 }
 
 fn local_options(w: Ws) -> View {
-    let o = w.pk_opt;
+    let o = w.pk.opt;
     let read = dynamic(move || {
         let follow = o.follow_local.get();
         seg(vec![
@@ -627,7 +648,7 @@ fn open_local(w: Ws, paths: Vec<PathBuf>, into: Option<u64>, name: Option<String
 
 /// Open or Follow, for files of this Mac.
 pub fn go_local(w: Ws) {
-    let o = w.pk_opt;
+    let o = w.pk.opt;
     let follow = o.follow_local.get_untracked();
     let paths = local_targets(w);
     let entries = if follow { Vec::new() } else { o.entries.get_untracked() };
@@ -636,7 +657,7 @@ pub fn go_local(w: Ws) {
     }
     let into = local_into(w);
     // The names in the Options' fields; Open is off while one is taken.
-    let Some((name, mut names)) = w.pk_names.chosen(w, &untracked(|| local_named(w))) else { return };
+    let Some((name, mut names)) = w.pk.names.chosen(w, &untracked(|| local_named(w))) else { return };
     let entry_names = names.split_off(paths.len().min(names.len()));
     w.close_picker();
     if follow {
@@ -737,8 +758,8 @@ fn file_row(w: Ws, glyph: &'static str, name: String, tip: String, size: u64, on
 }
 
 fn local_list(w: Ws) -> View {
-    let Ws { pk_ticked, .. } = w;
-    let o = w.pk_opt;
+    let pk_ticked = w.pk.ticked;
+    let o = w.pk.opt;
     let mut v = view().py(px(4.0));
     match w.pk_listing() {
         Err(e) => v.child(view().p(px(14.0)).child(text(format!("Can't read this folder: {e}")).font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::ERROR.get())))),
@@ -855,13 +876,13 @@ pub fn reopen(w: Ws, r: Recent) {
 
 /// ⋯ on a Recent row: the picker shows it, to change before opening.
 pub fn change_first(w: Ws, r: Recent) {
-    let o = w.pk_opt;
+    let o = w.pk.opt;
     o.adv.set(true);
     match &r.device {
         None => {
             let dir = r.paths.first().and_then(|p| p.parent()).map(picker::tilde).unwrap_or_else(|| "~/".into());
             nav(w, format!("{}/", dir.trim_end_matches('/')));
-            w.pk_ticked.set(r.paths.clone());
+            w.pk.ticked.set(r.paths.clone());
             o.follow_local.set(r.verb == Verb::Follow);
         }
         Some(d) => {
@@ -882,8 +903,9 @@ pub fn change_first(w: Ws, r: Recent) {
 }
 
 fn start_list(w: Ws) -> View {
-    let Ws { pk_field, recent, .. } = w;
-    let o = w.pk_opt;
+    let Ws { recent, .. } = w;
+    let pk_field = w.pk.field;
+    let o = w.pk.opt;
     let mut v = view().py(px(4.0));
     let rec = recent.get();
     if !rec.is_empty() {
@@ -950,12 +972,12 @@ fn start_list(w: Ws) -> View {
 /// Goes to `q` (a folder, a Device, ...), so that Back comes here again.
 pub fn nav(w: Ws, q: impl Into<String>) {
     let q = q.into();
-    let cur = w.pk_q.get_untracked();
+    let cur = w.pk.q.get_untracked();
     if cur != q {
-        w.pk_opt.back.update(|b| b.push(cur));
+        w.pk.opt.back.update(|b| b.push(cur));
     }
-    w.pk_opt.pop.set(None);
-    w.pk_q.set(q);
+    w.pk.opt.pop.set(None);
+    w.pk.q.set(q);
 }
 
 /// The folder above the one listed, for Back: of this Mac up to `~/` or `/`,
@@ -998,30 +1020,30 @@ fn back_label(w: Ws, q: &str) -> String {
 /// Back: up a folder, else where the picker was before the last step, else its start list.
 pub fn go_back(w: Ws) {
     // Quick Connect with nothing typed: back to the start list.
-    if w.pk_opt.quick.get_untracked() && w.pk_q.get_untracked().trim().is_empty() {
-        w.pk_opt.quick.set(false);
-        w.pk_field.focus();
+    if w.pk.opt.quick.get_untracked() && w.pk.q.get_untracked().trim().is_empty() {
+        w.pk.opt.quick.set(false);
+        w.pk.field.focus();
         return;
     }
     // In a folder: up to the one holding it (the step down here is undone).
-    let q = w.pk_q.get_untracked();
+    let q = w.pk.q.get_untracked();
     if let Some(up) = untracked(|| up_of(w, &q)) {
-        w.pk_opt.back.update(|b| {
+        w.pk.opt.back.update(|b| {
             if b.last() == Some(&up) {
                 b.pop();
             }
         });
-        w.pk_opt.pop.set(None);
-        w.pk_q.set(up);
-        w.pk_field.focus();
+        w.pk.opt.pop.set(None);
+        w.pk.q.set(up);
+        w.pk.field.focus();
         return;
     }
-    let mut b = w.pk_opt.back.get_untracked();
+    let mut b = w.pk.opt.back.get_untracked();
     let prev = b.pop().unwrap_or_default();
-    w.pk_opt.back.set(b);
-    w.pk_opt.pop.set(None);
-    w.pk_q.set(prev);
-    w.pk_field.focus();
+    w.pk.opt.back.set(b);
+    w.pk.opt.pop.set(None);
+    w.pk.q.set(prev);
+    w.pk.field.focus();
 }
 
 // ----- Quick Connect: a server that is no Device yet ------------------------------
@@ -1039,7 +1061,7 @@ fn quick_parts(q: &str) -> (String, String, u16, String) {
 /// saved Devices on its host, then how to sign in and through which Jump
 /// Server. A password or a new host key is asked here once it connects.
 fn quick_list(w: Ws, q: &str) -> View {
-    let o = w.pk_opt;
+    let o = w.pk.opt;
     let mut v = view().py(px(4.0)).child(head("Quick Connect".into()));
     if !q.trim().is_empty() {
         let (who, host, port, _) = quick_parts(q);
@@ -1079,19 +1101,19 @@ fn quick_list(w: Ws, q: &str) -> View {
 /// Saves the server as a Device and lists it here, in the picker: its
 /// files are ticked and followed like any Device's; Back returns.
 fn quick_go(w: Ws, typed: &str) {
-    let (s, j) = (w.pk_opt.sign_in.get_untracked(), w.pk_opt.jump.get_untracked());
+    let (s, j) = (w.pk.opt.sign_in.get_untracked(), w.pk.opt.jump.get_untracked());
     if let Some((name, path)) = crate::devices::quick_save(w, typed, s, j) {
         // In place of what was typed (it names a Device now): Back goes to before it.
-        w.pk_opt.pop.set(None);
-        w.pk_opt.quick.set(false);
-        w.pk_q.set(format!("{name}:{}", path.unwrap_or_default()));
-        w.pk_field.focus();
+        w.pk.opt.pop.set(None);
+        w.pk.opt.quick.set(false);
+        w.pk.q.set(format!("{name}:{}", path.unwrap_or_default()));
+        w.pk.field.focus();
     }
 }
 
 fn quick_foot(w: Ws) -> View {
-    let o = w.pk_opt;
-    let q = w.pk_q.get();
+    let o = w.pk.opt;
+    let q = w.pk.q.get();
     if q.trim().is_empty() {
         return foot(sentence(Vec::new()), vec![go_button("Connect", "pk-connect", false, || {})], Vec::new());
     }
@@ -1121,8 +1143,8 @@ fn quick_foot(w: Ws) -> View {
 // ----- the picker ------------------------------------------------------------------
 
 pub fn picker_overlay(w: Ws) -> impl IntoElement {
-    let Ws { pk_open, pk_q, pk_ticked, pk_field, .. } = w;
-    let o = w.pk_opt;
+    let crate::picker_ui::Picker { open: pk_open, q: pk_q, ticked: pk_ticked, field: pk_field, .. } = w.pk;
+    let o = w.pk.opt;
     let close_picker = move || w.close_picker();
     let pk_local = move || w.pk_local();
     when(move || pk_open.get(), move || {

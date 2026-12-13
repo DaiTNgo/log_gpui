@@ -40,13 +40,22 @@
 //! passed over.
 
 use crate::kit::*;
-use crate::marks::FpTab;
 use crate::palette_ui::Command;
 use crate::state::*;
 use nsh_core::element::desktop::{MenuItem, popup_menu_at, window as app_window};
 use nsh_core::prelude::*;
 use nsh_core::{Cursor, TouchEvent, TouchPhase};
 use std::path::PathBuf;
+
+/// A part of the Bottom View, and which tab it shows: the Terminal and the
+/// Inspector are tabs there too while the layout puts them in a tab.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FpTab {
+    Focus,
+    Bookmarks,
+    Terminal,
+    Inspector,
+}
 
 /// The groups, in the order of the tab row.
 pub const KINDS: [FpTab; 4] = [FpTab::Focus, FpTab::Bookmarks, FpTab::Terminal, FpTab::Inspector];
@@ -415,11 +424,13 @@ enum Grab {
     Dock(bool, f32),
 }
 
-/// The Bottom View's signals (one field of `Ws`). The open group is
-/// `marks.tab` and whether it shows is `focus_open`; these are the rest.
+/// The Bottom View's signals (one field of `Ws`). Whether it shows is
+/// `focus_open`; these are the rest.
 #[derive(Clone, Copy)]
 pub struct Bottom {
     pub layout: Signal<Layout>,
+    /// The tab shown in the tab group.
+    pub tab: Signal<FpTab>,
     /// The places and order of the layout, without its sizes: what is built
     /// from them is not built again while a splitter is dragged.
     arrangement: Memo<([Place; 4], [FpTab; 4])>,
@@ -461,7 +472,7 @@ impl Bottom {
     pub fn new() -> Self {
         let layout = signal(load());
         let arrangement = computed(move || layout.with(|l| (l.places, l.order)));
-        Bottom { layout, arrangement, lists: signal(vec![1]), list: signal(1), names: signal(Vec::new()), renaming: signal(None), rename_text: signal(String::new()), drag: signal(None), shown_at: signal(None), view_ref: element_ref(), part_at: signal([None; 4]), part_refs: [element_ref(), element_ref(), element_ref(), element_ref()], center_at: signal(None), center_ref: element_ref(), focused: signal(FpTab::Focus), drag_from: signal((0.0, 0.0)), grab: signal(None), room: signal((0.0, f32::MAX)), auto_done: signal(false), seen: signal((false, 0)), restoring: signal(false) }
+        Bottom { layout, tab: signal(FpTab::Focus), arrangement, lists: signal(vec![1]), list: signal(1), names: signal(Vec::new()), renaming: signal(None), rename_text: signal(String::new()), drag: signal(None), shown_at: signal(None), view_ref: element_ref(), part_at: signal([None; 4]), part_refs: [element_ref(), element_ref(), element_ref(), element_ref()], center_at: signal(None), center_ref: element_ref(), focused: signal(FpTab::Focus), drag_from: signal((0.0, 0.0)), grab: signal(None), room: signal((0.0, f32::MAX)), auto_done: signal(false), seen: signal((false, 0)), restoring: signal(false) }
     }
 }
 
@@ -480,7 +491,7 @@ pub fn place(w: Ws, k: FpTab) -> Place {
 pub fn in_sight(w: Ws, k: FpTab) -> bool {
     present(w, k)
         && match place(w, k) {
-            Place::Tab => w.focus_open.get() && w.marks.tab.get() == k,
+            Place::Tab => w.focus_open.get() && w.bottom.tab.get() == k,
             Place::Left | Place::Right => w.focus_open.get(),
             Place::Window => true,
         }
@@ -494,7 +505,7 @@ pub fn active(w: Ws) -> Option<FpTab> {
     if present(w, f) && place(w, f).is_side() {
         return Some(f);
     }
-    let t = w.marks.tab.get();
+    let t = w.bottom.tab.get();
     if present(w, t) && place(w, t) == Place::Tab {
         return Some(t);
     }
@@ -510,13 +521,13 @@ pub fn focus_part(w: Ws, k: FpTab) {
 
 /// The open group, made right: a group in its tabs and there. The first one that is, else Focus.
 fn fix_open(w: Ws) {
-    let t = w.marks.tab.get();
+    let t = w.bottom.tab.get();
     if present(w, t) && place(w, t) == Place::Tab {
         return;
     }
     let to = KINDS.into_iter().find(|&k| present(w, k) && place(w, k) == Place::Tab).unwrap_or(FpTab::Focus);
     if to != t {
-        untracked(|| w.marks.tab.set(to));
+        untracked(|| w.bottom.tab.set(to));
     }
 }
 
@@ -530,7 +541,7 @@ pub fn open_on(w: Ws, k: FpTab) {
     }
     w.focus_open.set(true);
     if place(w, k) == Place::Tab {
-        w.marks.tab.set(k);
+        w.bottom.tab.set(k);
     }
     if place(w, k) != Place::Window {
         focus_part(w, k);
@@ -610,7 +621,7 @@ pub fn move_to(w: Ws, k: FpTab, to: Place) {
 /// Every part back in its tab, at the first sizes; the Bottom View keeps showing or not.
 pub fn reset(w: Ws) {
     w.bottom.layout.set(Layout::default());
-    w.toast.set("Panel layout reset".to_string());
+    w.say("Panel layout reset".to_string());
 }
 
 /// The Bookmarks list `n` opens (in its place).
@@ -761,10 +772,10 @@ fn press_list(w: Ws, n: u32, e: &PressEvent, open: impl Fn()) {
 /// adds the commands. Whether it shows is the Log Space's (hidden at first).
 pub fn install(w: Ws) {
     let l = w.bottom.layout.get_untracked();
-    w.marks.tab.set(l.open);
+    w.bottom.tab.set(l.open);
     effect(move || {
         let mut l = w.bottom.layout.get();
-        l.open = w.marks.tab.get();
+        l.open = w.bottom.tab.get();
         // Kept once a splitter is let go, not at every move of it.
         if w.bottom.grab.with(|g| g.is_some()) {
             return;
@@ -853,9 +864,9 @@ pub fn hide(w: Ws, k: FpTab) {
     if place(w, k) != Place::Tab {
         w.bottom.layout.update(|l| *l = l.moved(k, Place::Tab));
     }
-    if w.marks.tab.get_untracked() == k {
+    if w.bottom.tab.get_untracked() == k {
         match KINDS.into_iter().find(|&o| o != k && present(w, o) && place(w, o) == Place::Tab) {
-            Some(o) => w.marks.tab.set(o),
+            Some(o) => w.bottom.tab.set(o),
             None => w.focus_open.set(false),
         }
     }
@@ -1196,7 +1207,7 @@ fn fit_split(w: Ws, k: FpTab) {
     // With no tab row, the last part fills the rest: it keeps its least width.
     let fill = if center { None } else { parts.last().copied() };
     // What stays beside them: the tab row's column, as wide as its open tab needs, or that last part.
-    let keep = min_width(fill.unwrap_or_else(|| w.marks.tab.get_untracked()));
+    let keep = min_width(fill.unwrap_or_else(|| w.bottom.tab.get_untracked()));
     w.root.run(|| {
         spawn(async move {
             let Some(v) = b.view_ref.measure().await else { return };
@@ -1431,7 +1442,7 @@ fn tab_row(w: Ws) -> View {
     let row = dynamic(move || {
         let _ = w.bottom.arrangement.get();
         let l = w.bottom.layout.get_untracked();
-        let open = w.marks.tab.get();
+        let open = w.bottom.tab.get();
         let shows = w.focus_open.get();
         let tabs = w.fp.tabs.get();
         let active = w.fp.active.get();
@@ -1666,17 +1677,17 @@ pub fn bottom_view(w: Ws) -> impl IntoElement {
                     // The tab row and the open tab: one column beside the part on a side, which is full height.
                     let open = view()
                         .flex_1()
-                        .min_w(move || px(if n > 0 { min_width(w.marks.tab.get()) } else { 0.0 }))
+                        .min_w(move || px(if n > 0 { min_width(w.bottom.tab.get()) } else { 0.0 }))
                         .overflow_hidden()
                         .flex_col()
                         .element_ref(&w.bottom.center_ref)
                         .on_touch(move |e: &TouchEvent| {
                             if e.phase == TouchPhase::Start {
-                                focus_part(w, w.marks.tab.get_untracked());
+                                focus_part(w, w.bottom.tab.get_untracked());
                             }
                         })
                         .child(tab_row(w)).child(view().flex_1().min_h(px(0.0)).child(dynamic(move || {
-                        let k = w.marks.tab.get();
+                        let k = w.bottom.tab.get();
                         let ok = present(w, k) && place(w, k) == Place::Tab;
                         untracked(|| if ok { body(w, k) } else { view() })
                     })));

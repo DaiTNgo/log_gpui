@@ -955,6 +955,6 @@ pub fn follow_other(w: Ws) {
 pub fn follow_other_in(w: Ws, id: u64) {
     let Some(device) = device_of(w, id) else { return };
     w.open_picker();
-    w.pk_q.set(format!("{device}:"));
+    w.pk.q.set(format!("{device}:"));
     w.live.pk.into.set(Some(id));
 }

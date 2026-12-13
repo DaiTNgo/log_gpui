@@ -460,7 +460,7 @@ fn show_find(w: Ws, t: &FTab) {
 /// Keeps the open tab, then opens tab `i` and shows the Bottom View on it.
 pub fn open_tab(w: Ws, i: usize) {
     switch_tab(w, i);
-    w.marks.tab.set(FpTab::Focus);
+    w.bottom.tab.set(FpTab::Focus);
     w.focus_open.set(true);
 }
 
@@ -592,7 +592,7 @@ pub fn renumber_lone(tabs: &mut [FTab]) {
 pub(crate) fn tab_menu(w: Ws, i: usize, at: Point<Points>) {
     let one = w.fp.tabs.with_untracked(|v| v.len() <= 1);
     let open = move || {
-        if w.fp.active.get_untracked() != i || !w.focus_open.get_untracked() || w.marks.tab.get_untracked() != FpTab::Focus {
+        if w.fp.active.get_untracked() != i || !w.focus_open.get_untracked() || w.bottom.tab.get_untracked() != FpTab::Focus {
             open_tab(w, i);
         }
     };
