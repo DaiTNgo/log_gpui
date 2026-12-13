@@ -215,6 +215,8 @@ fn bookmark_lists_and_cards() {
     app.press("id:new-bookmarks").unwrap();
     settle(&mut app, 200);
     assert!(shows(&app, "id:fp-bookmarks-3"), "{:?}", texts(&app));
+    app.hover("id:fp-bookmarks-3").unwrap();
+    settle(&mut app, 100);
     app.press("id:bm-list-3-close").unwrap();
     settle(&mut app, 200);
     assert!(!shows(&app, "id:fp-bookmarks-3") && has(&app, "Bookmarks list closed"), "{:?}", texts(&app));

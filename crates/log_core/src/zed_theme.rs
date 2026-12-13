@@ -29,7 +29,7 @@ macro_rules! for_each_color_token {
     ($m:ident) => {
         $m! {
             // grounds and lines
-            BG = 0xFFFFFF, CHROME = 0xEEF0F4, DOCK = 0xF7F8FA, SUNK = 0xFAFBFC, CONSOLE = 0xFCFCFD,
+            BG = 0xFFFFFF, CHROME = 0xEEF0F4, DOCK = 0xF7F8FA, SUNK = 0xFAFBFC, CONSOLE = 0xFCFCFD, WELL = 0xE6E9EE,
             LINE = 0xDFE3EA, LINE_SOFT = 0xEBEEF2, LINE_FAINT = 0xEEF0F3, CELL_LINE = 0xE6E9EE, SEP = 0xD5D9E0,
             CONTROL_EDGE = 0xB4BECC, TRACK_OFF = 0xC9D0DB, BACKDROP = 0x1F24301A, BACKDROP_STRONG = 0x1F243033,
             SCROLL_THUMB = 0x4B5563,
@@ -324,6 +324,8 @@ fn map_raw(t: &ZedTheme, base: &Tokens) -> Tokens {
         CHROME: on("title_bar.background").or(on("tab_bar.background")).unwrap_or(b.CHROME),
         DOCK: on("panel.background").unwrap_or(b.DOCK),
         SUNK: sunk,
+        // The ground around the Bottom View's island: the window's own, a step off the panels when it is theirs.
+        WELL: on("background").filter(|&c| c != bg && Some(c) != on("panel.background")).unwrap_or_else(|| mix(fg, on("panel.background").unwrap_or(bg), 0.07)),
         CONSOLE: on("terminal.background").unwrap_or(bg),
         LINE: line,
         LINE_SOFT: line_soft,

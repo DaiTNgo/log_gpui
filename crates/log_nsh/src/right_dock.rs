@@ -106,7 +106,6 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .bg(move || if on() { rgb(pal::ACCENT_SOFT.get()) } else { rgba(0) })
                     .hover(|s| s.bg(rgb(pal::HOVER.get())))
                     .label(p.tip())
                     .test_id(p.button_id())

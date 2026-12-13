@@ -76,7 +76,6 @@ fn footer(w: Ws, name: String) -> View {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .bg(move || if on() { rgb(pal::ACCENT_SOFT.get()) } else { rgba(0) })
             .hover(|s| s.bg(rgb(pal::HOVER.get())))
             .label(tip)
             .test_id(id)
@@ -99,7 +98,7 @@ fn footer(w: Ws, name: String) -> View {
         .child(btn(DPanel::Files, ic::FOLDER, "Files  ⌘⌥1", "dev-panel-files"))
         .child(btn(DPanel::Transfers, tic::TRANSFERS, "Transfers  ⌘⌥2", "dev-panel-transfers"))
         .child(spacer())
-        .child(icon_btn(ic::RIGHT_DOCK, "Hide the right dock  ⌘⌥B", "dev-hide-dock", || true, move || devs.update(&n, |rt| rt.dock = false)))
+        .child(bar_btn(ic::RIGHT_DOCK, "Hide the right dock  ⌘⌥B", "dev-hide-dock", || true, move || devs.update(&n, |rt| rt.dock = false)))
 }
 
 /// A `file:` URL of a drop, as a path.

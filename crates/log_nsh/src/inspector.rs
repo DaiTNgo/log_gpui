@@ -42,9 +42,10 @@ pub fn where_text(w: Ws) -> Text {
 
 /// "~/shop/logs/api.log": the whole path of the file the Inspector shows from
 /// (a Live Log Space's file says its Device, "prod-2:/var/log/api.log").
-pub fn path_text(w: Ws) -> Text {
-    mono(move || {
-        let path = w.file.with(|f| {
+/// The path of the file the current line is in (or of the one file), `~`-shortened.
+pub fn path_of(w: Ws) -> String {
+    w.file
+        .with(|f| {
             let f = f.as_ref()?;
             let i = match w.selected.get() {
                 Some(n) => f.space.at(n)?.0,
@@ -52,10 +53,8 @@ pub fn path_text(w: Ws) -> Text {
                 None => return None,
             };
             f.space.files.get(i).map(|sf| crate::picker::tilde(&sf.path))
-        });
-        SharedString::from(path.unwrap_or_default())
-    })
-    .test_id("inspector-path")
+        })
+        .unwrap_or_default()
 }
 
 /// The Pretty switch's setting (app-wide, off by default).

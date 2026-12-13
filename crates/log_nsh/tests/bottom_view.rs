@@ -147,6 +147,14 @@ fn the_bottom_view() {
         assert!(shows(&app, &format!("id:{id}")), "{id}: {:?}", texts(&app));
     }
     assert!(!shows(&app, "id:fp-more") && !shows(&app, "id:fp-split") && !shows(&app, "id:fp-dock"));
+    // Each group is a box of its own; only the open group's has its
+    // buttons, and the pointer on another box shows none (no shift).
+    assert!(shows(&app, "id:bv-group-fp >> id:fp-copy") && shows(&app, "id:bv-group-bm"), "{:?}", texts(&app));
+    let row = middle(&app, "id:fp-bookmarks");
+    app.hover("id:bv-group-bm").unwrap();
+    settle(&mut app, 100);
+    assert!(!shows(&app, "id:new-bookmarks") && !shows(&app, "id:bm-place"), "another group's buttons only while it is open");
+    assert_eq!(middle(&app, "id:fp-bookmarks"), row, "the row does not shift on hover");
     // No hide button in the tab row: the status bar's button hides it.
     assert!(!shows(&app, "id:bv-tabs >> id:bottom-view") && !shows(&app, "id:bv-hide"));
     app.hover("id:focus-tab-1").unwrap();
@@ -167,7 +175,11 @@ fn the_bottom_view() {
     app.press("id:new-bookmarks").unwrap();
     settle(&mut app, 200);
     assert!(shows(&app, "id:fp-bookmarks-2") && has(&app, "Bookmarks 2") && shows(&app, "id:bm-empty"), "{:?}", texts(&app));
-    assert!(shows(&app, "id:bm-list-2-close"));
+    // × on a list's tab shows while the pointer is on it.
+    assert!(!shows(&app, "id:bm-list-2-close"), "× only on hover");
+    app.hover("id:fp-bookmarks-2").unwrap();
+    settle(&mut app, 100);
+    assert!(shows(&app, "id:bm-list-2-close") && !shows(&app, "id:bm-list-1-close"));
     // A Bookmark made now goes into list 2 only.
     app.press("id:gutter-1").unwrap();
     app.press_key("b").unwrap();
@@ -179,6 +191,9 @@ fn the_bottom_view() {
     // × closes list 2 (its Bookmark moves to list 1); one list again, no ×.
     app.press("id:fp-bookmarks-2").unwrap();
     settle(&mut app, 150);
+    app.hover("id:fp-bookmarks").unwrap();
+    app.hover("id:fp-bookmarks-2").unwrap();
+    settle(&mut app, 100);
     app.press("id:bm-list-2-close").unwrap();
     settle(&mut app, 200);
     assert!(!shows(&app, "id:fp-bookmarks-2") && !shows(&app, "id:bm-list-1-close"));
@@ -206,8 +221,8 @@ fn the_bottom_view() {
     app.press("id:msg-2").unwrap();
     settle(&mut app, 150);
     assert!(has(&app, "api.log · line 2"), "{:?}", texts(&app));
-    // ...and the file's whole path.
-    assert!(has(&app, &log.display().to_string()), "path: {:?}", texts(&app));
+    // The file's whole path is the tooltip of "file · line", not in the row.
+    assert!(shows(&app, "id:bv-group-insp >> id:insp-where") && !has(&app, &log.display().to_string()), "path: {:?}", texts(&app));
     assert!(texts(&app).iter().any(|t| t.contains("slow request")), "{:?}", texts(&app));
 
     // The place icon: Left, Right, Open in new window; no Back to tab (it is a tab), nothing checked, no Float.
@@ -440,6 +455,9 @@ fn the_bottom_view() {
     assert!(!shows(&app, "id:bv-tabs >> id:fp-bookmarks") && !shows(&app, "id:bv-tabs >> id:fp-bookmarks-2"));
     app.press("id:fp-bookmarks-2").unwrap();
     settle(&mut app, 150);
+    app.hover("id:fp-bookmarks").unwrap();
+    app.hover("id:fp-bookmarks-2").unwrap();
+    settle(&mut app, 100);
     assert!(shows(&app, "id:split-bm") && shows(&app, "id:split-bm >> id:bm-list-2-close") && shows(&app, "id:inspector"), "{:?}", texts(&app));
 
     // Reset Panel Layout: every part a tab again, first sizes.

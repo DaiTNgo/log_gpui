@@ -256,7 +256,24 @@ pub(crate) fn icon_btn(path: &'static str, label: &'static str, id: &'static str
         .label(label)
         .test_id(id)
         .on_press(press)
-        .child(icon(path, 14.0).text_color(move || rgb(if on_fg() { pal::ACCENT.get() } else { pal::MUTED.get() })))
+        .child(icon(path, size::ICON).text_color(move || rgb(if on_fg() { pal::ACCENT.get() } else { pal::MUTED.get() })))
+}
+
+/// A toggle of the status bar and the dock footers: no ground while on, only
+/// the icon turns accent (off it is muted); a ground shows on hover only.
+pub(crate) fn bar_btn(path: &'static str, label: &'static str, id: &'static str, on: impl Fn() -> bool + 'static, press: impl Fn() + 'static) -> View {
+    view()
+        .w(px(size::BTN))
+        .h(px(size::BTN))
+        .rounded(px(radius::MD))
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(pal::HOVER.get())))
+        .label(label)
+        .test_id(id)
+        .on_press(press)
+        .child(icon(path, size::ICON).text_color(move || rgb(if on() { pal::ACCENT.get() } else { pal::MUTED.get() })))
 }
 
 /// A `size`-point square checkbox: ticked, it is filled with `color` and

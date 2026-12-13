@@ -356,7 +356,7 @@ fn shell(w: Ws, name: String) -> View {
 pub fn status_bar(w: Ws, name: String) -> View {
     let Ws { left, toast, dev: devs, .. } = w;
     let dock = |p: LeftPanel, path: &'static str, label: &'static str, id: &'static str| {
-        icon_btn(path, label, id, move || left.get() == Some(p), move || left.set(if left.get() == Some(p) { None } else { Some(p) }))
+        bar_btn(path, label, id, move || left.get() == Some(p), move || left.set(if left.get() == Some(p) { None } else { Some(p) }))
     };
     let n = name.clone();
     let state = dynamic(move || {
@@ -416,7 +416,7 @@ pub fn status_bar(w: Ws, name: String) -> View {
             );
         }
         let n3 = n.clone();
-        v = v.child(icon_btn(
+        v = v.child(bar_btn(
             ic::GEAR,
             if settings { "Back to the Shell and Files" } else { "Settings of this Device" },
             "dev-gear",
@@ -426,7 +426,7 @@ pub fn status_bar(w: Ws, name: String) -> View {
         // In the corner where the dock's own hide button sits while it shows.
         if !rt.dock && ready && !settings && d.supported() {
             let n4 = n.clone();
-            v = v.child(icon_btn(ic::RIGHT_DOCK, "Show the right dock: Files, Transfers  ⌘⌥B", "dev-show-dock", || false, move || devs.update(&n4, |rt| rt.dock = true)));
+            v = v.child(bar_btn(ic::RIGHT_DOCK, "Show the right dock: Files, Transfers  ⌘⌥B", "dev-show-dock", || false, move || devs.update(&n4, |rt| rt.dock = true)));
         }
         v
     });

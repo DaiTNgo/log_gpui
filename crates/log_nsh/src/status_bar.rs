@@ -29,7 +29,7 @@ pub fn status_bar(w: Ws) -> View {
 fn docks_bar(w: Ws) -> View {
     let Ws { left, .. } = w;
     let dock = |p: LeftPanel, path: &'static str, label: &'static str, id: &'static str| {
-        icon_btn(path, label, id, move || left.get() == Some(p), move || left.set(if left.get() == Some(p) { None } else { Some(p) }))
+        bar_btn(path, label, id, move || left.get() == Some(p), move || left.set(if left.get() == Some(p) { None } else { Some(p) }))
     };
     view()
         .h(px(28.0))
@@ -52,7 +52,7 @@ fn log_status_bar(w: Ws) -> View {
     let line_count = move || w.line_count();
     let sel = selection_delta(w);
     let dock = |p: LeftPanel, path: &'static str, label: &'static str, id: &'static str| {
-        icon_btn(path, label, id, move || left.get() == Some(p), move || left.set(if left.get() == Some(p) { None } else { Some(p) }))
+        bar_btn(path, label, id, move || left.get() == Some(p), move || left.set(if left.get() == Some(p) { None } else { Some(p) }))
     };
     let counts = move |error: bool| {
         view()
@@ -142,9 +142,9 @@ fn log_status_bar(w: Ws) -> View {
         .child(crate::live::ui::follow_chip(w))
         .child(vsep())
         // The Bottom View (⌘J), highlighted while it shows.
-        .child(icon_btn(BOTTOM_VIEW, "Bottom View  ⌘J — Focus, Bookmarks, Terminal, Inspector", "bottom-view", move || focus_open.get(), move || crate::bottom::toggle(w)))
+        .child(bar_btn(BOTTOM_VIEW, "Bottom View  ⌘J — Focus, Bookmarks, Terminal, Inspector", "bottom-view", move || focus_open.get(), move || crate::bottom::toggle(w)))
         // Only while the right dock is hidden: when it shows, its footer's hide button sits in this corner.
-        .child(when(move || !side.get(), move || icon_btn(ic::RIGHT_DOCK, "Show the right dock: Filter, Highlights, Columns  ⌘⌥B", "dock-right", || false, move || side.set(true))))
+        .child(when(move || !side.get(), move || bar_btn(ic::RIGHT_DOCK, "Show the right dock: Filter, Highlights, Columns  ⌘⌥B", "dock-right", || false, move || side.set(true))))
 }
 
 /// The Line Selection while it has two lines or more: how many, and the
