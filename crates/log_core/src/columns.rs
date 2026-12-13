@@ -8,23 +8,24 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Column key of MESSAGE, which is always shown.
-const MESSAGE_KEY: &str = "message";
-
-/// Column key of the Log Name Column.
-pub(crate) const LOG_NAME_KEY: &str = "log_name";
+use crate::column_key::ColumnKey;
 
 /// The fixed columns the Columns section lists in its *Built-in* group, by
 /// key, with the name their Column Header shows.
-pub const BUILT_IN: [(&str, &str); 7] = [
-    ("timestamp", "TIMESTAMP"),
-    ("level", "LEVEL"),
-    ("module", "MODULE"),
-    ("source", "SOURCE"),
-    (LOG_NAME_KEY, "LOG NAME"),
-    ("stream", "STREAM"),
-    (MESSAGE_KEY, "MESSAGE"),
-];
+pub const BUILT_IN: [(&str, &str); 7] = {
+    const fn pair(k: ColumnKey) -> (&'static str, &'static str) {
+        (k.key(), k.header())
+    }
+    [
+        pair(ColumnKey::Timestamp),
+        pair(ColumnKey::Level),
+        pair(ColumnKey::Module),
+        pair(ColumnKey::Source),
+        pair(ColumnKey::LogName),
+        pair(ColumnKey::Stream),
+        pair(ColumnKey::Message),
+    ]
+};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ColumnSettings {

@@ -5,6 +5,7 @@
 //! is marked as overflowing: it is not offered for filtering. `timestamp` and
 //! `message`/payload are never filterable columns.
 
+use crate::column_key::ColumnKey;
 use crate::model::{FieldKey, LogEntry};
 use crate::rows::Rows;
 use crate::unicode_text;
@@ -23,69 +24,56 @@ pub const MAX_DISTINCT: usize = 1000;
 /// Value id of a row that has no value in a column.
 pub const MISSING: u16 = u16::MAX;
 
+/// Where a column's values come from.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Source {
-    /// The Source File of a row in a Log Space (the Source Column).
-    SourceFile,
-    /// The Log Name of a row's Source File in a Log Space (the Log Name
-    /// Column): its name without a rotation suffix.
-    LogName,
-    /// Which output of a Remote Command the line came from. A line's own:
-    /// a Continuation Line does not take its Parent Line's.
-    Stream,
-    Level,
-    Module,
-    RequestId,
-    TraceId,
+    /// A built-in column.
+    Key(ColumnKey),
     /// A field read from the line: a JSON key, or a Field Column's field.
     Field(FieldKey),
 }
 
+/// The built-in columns the index keeps, in their order before the field
+/// columns. A column's place here is also its tag in the Index Cache.
+const FIXED: [Source; 7] = [
+    Source::Key(ColumnKey::Source),
+    Source::Key(ColumnKey::LogName),
+    Source::Key(ColumnKey::Stream),
+    Source::Key(ColumnKey::Level),
+    Source::Key(ColumnKey::Module),
+    Source::Key(ColumnKey::RequestId),
+    Source::Key(ColumnKey::TraceId),
+];
+
 impl Source {
     fn key(&self) -> String {
         match self {
-            Source::SourceFile => "source".to_string(),
-            Source::LogName => crate::columns::LOG_NAME_KEY.to_string(),
-            Source::Stream => "stream".to_string(),
-            Source::Level => "level".to_string(),
-            Source::Module => "module".to_string(),
-            Source::RequestId => "request_id".to_string(),
-            Source::TraceId => "trace_id".to_string(),
+            Source::Key(k) => k.key().to_string(),
             Source::Field(k) => k.as_str().to_string(),
         }
     }
 
     fn label(&self) -> String {
         match self {
-            Source::SourceFile => "Source".to_string(),
-            Source::LogName => "Log Name".to_string(),
-            Source::Stream => "Stream".to_string(),
-            Source::Level => "Level".to_string(),
-            Source::Module => "Module".to_string(),
-            Source::RequestId => "Request ID".to_string(),
-            Source::TraceId => "Trace ID".to_string(),
+            Source::Key(k) => k.label().to_string(),
             Source::Field(k) => k.as_str().to_string(),
         }
     }
 
     /// Whether a Continuation Line takes its Parent Line's value.
     fn inherits(&self) -> bool {
-        !matches!(self, Source::Stream)
+        match self {
+            Source::Key(k) => k.inherits(),
+            Source::Field(_) => true,
+        }
     }
 
     /// The value of `entry`, whose Source File is named `source`.
     fn value<'a>(&self, entry: &'a LogEntry, source: Option<&'a str>) -> Option<&'a str> {
-        let v = match self {
-            Source::SourceFile => source.unwrap_or(""),
-            Source::LogName => source.map_or("", crate::rotation_name::log_name),
-            Source::Stream => entry.stream.map_or("", |s| s.as_str()),
-            Source::Level => entry.level_text(),
-            Source::Module => entry.tag(),
-            Source::RequestId => entry.request_id.as_deref().unwrap_or(""),
-            Source::TraceId => entry.trace_id.as_deref().unwrap_or(""),
-            Source::Field(k) => entry.span_text(k.as_str()).unwrap_or(""),
-        };
-        if v.is_empty() { None } else { Some(v) }
+        match self {
+            Source::Key(k) => k.value_in(entry, source),
+            Source::Field(k) => entry.span_text(k.as_str()).filter(|v| !v.is_empty()),
+        }
     }
 }
 
@@ -94,17 +82,15 @@ impl Source {
 /// nearest row that is not a continuation. Its Stream is the exception: that
 /// is always the line's own. `f` is given the value.
 pub fn with_value_of<R: Rows + ?Sized, T>(rows: &R, row: usize, key: &str, f: impl FnOnce(Option<&str>) -> T) -> T {
+    let builtin = ColumnKey::parse(key);
     let mut r = row;
-    if key != "stream" {
+    if builtin.is_none_or(ColumnKey::inherits) {
         while r > 0 && rows.get(r).is_some_and(|e| e.parent.is_some()) {
             r -= 1;
         }
     }
-    if key == "source" {
-        return f(rows.source(r).filter(|s| !s.is_empty()));
-    }
-    if key == crate::columns::LOG_NAME_KEY {
-        return f(rows.source(r).map(crate::rotation_name::log_name).filter(|s| !s.is_empty()));
+    if let Some(k) = builtin.filter(|k| k.of_file()) {
+        return f(k.file_value(rows.source(r)));
     }
     match rows.get(r) {
         Some(entry) => f(column_value(&entry, key)),
@@ -115,18 +101,10 @@ pub fn with_value_of<R: Rows + ?Sized, T>(rows: &R, row: usize, key: &str, f: im
 /// The value a row holds in the column `key`, or `None` when it has none.
 pub fn column_value<'a>(entry: &'a LogEntry, key: &str) -> Option<&'a str> {
     // Called once per row by Filter and Highlight Rules: no allocation here.
-    let v = match key {
-        "source" => entry.source.as_deref().unwrap_or(""),
-        crate::columns::LOG_NAME_KEY => entry.source.as_deref().map_or("", crate::rotation_name::log_name),
-        "stream" => entry.stream.map_or("", |s| s.as_str()),
-        "message" => entry.payload(),
-        "level" => entry.level_text(),
-        "module" => entry.tag(),
-        "request_id" => entry.request_id.as_deref().unwrap_or(""),
-        "trace_id" => entry.trace_id.as_deref().unwrap_or(""),
-        other => entry.span_text(other).unwrap_or(""),
-    };
-    if v.is_empty() { None } else { Some(v) }
+    match ColumnKey::parse(key) {
+        Some(k) => k.value(entry),
+        None => entry.span_text(key).filter(|v| !v.is_empty()),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -490,7 +468,7 @@ impl FilterIndex {
         stream_of: impl Fn(usize) -> Option<crate::model::Stream>,
         is_parent: impl Fn(usize) -> bool,
     ) {
-        let Some(col) = self.columns.iter_mut().find(|c| matches!(c.source, Source::Stream)) else { return };
+        let Some(col) = self.columns.iter_mut().find(|c| matches!(c.source, Source::Key(ColumnKey::Stream))) else { return };
         if col.overflow {
             return;
         }
@@ -554,15 +532,7 @@ impl FilterIndex {
     fn init_fixed_columns(&mut self) {
         // Fixed columns come first, in a stable order; empty ones are dropped
         // at the end of `columns_in_use`.
-        for source in [
-            Source::SourceFile,
-            Source::LogName,
-            Source::Stream,
-            Source::Level,
-            Source::Module,
-            Source::RequestId,
-            Source::TraceId,
-        ] {
+        for source in FIXED {
             self.columns.push(ColumnIndex::new(source, 0));
         }
     }
@@ -882,15 +852,9 @@ use crate::index::cache::bin::{Bad, Read, Reader, Writer};
 impl Source {
     fn save(&self, w: &mut Writer) {
         match self {
-            Source::SourceFile => w.u8(0),
-            Source::LogName => w.u8(1),
-            Source::Stream => w.u8(2),
-            Source::Level => w.u8(3),
-            Source::Module => w.u8(4),
-            Source::RequestId => w.u8(5),
-            Source::TraceId => w.u8(6),
+            Source::Key(_) => w.u8(FIXED.iter().position(|s| s == self).expect("a fixed column") as u8),
             Source::Field(k) => {
-                w.u8(7);
+                w.u8(FIXED.len() as u8);
                 w.str(k.as_str());
             }
         }
@@ -898,14 +862,8 @@ impl Source {
 
     fn load(r: &mut Reader) -> Read<Self> {
         Ok(match r.u8()? {
-            0 => Source::SourceFile,
-            1 => Source::LogName,
-            2 => Source::Stream,
-            3 => Source::Level,
-            4 => Source::Module,
-            5 => Source::RequestId,
-            6 => Source::TraceId,
-            7 => Source::Field(FieldKey::new(&r.str()?)),
+            b if usize::from(b) < FIXED.len() => FIXED[usize::from(b)].clone(),
+            b if usize::from(b) == FIXED.len() => Source::Field(FieldKey::new(&r.str()?)),
             b => return Err(Bad(format!("not a column source: {b}"))),
         })
     }

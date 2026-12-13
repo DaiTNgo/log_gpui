@@ -1,3 +1,4 @@
+use crate::column_key::ColumnKey;
 use crate::model::{FieldKey, LogEntry};
 use crate::density::TextScale;
 use crate::text_metrics::text_cells;
@@ -68,31 +69,41 @@ impl PinnableColumn {
         })
     }
 
+    /// The built-in column it is, unless it is a Field Column.
+    pub fn column_key(self) -> Option<ColumnKey> {
+        Some(match self {
+            PinnableColumn::Timestamp => ColumnKey::Timestamp,
+            PinnableColumn::Level => ColumnKey::Level,
+            PinnableColumn::Module => ColumnKey::Module,
+            PinnableColumn::Source => ColumnKey::Source,
+            PinnableColumn::LogName => ColumnKey::LogName,
+            PinnableColumn::Stream => ColumnKey::Stream,
+            PinnableColumn::Field(_) => return None,
+        })
+    }
+
     /// The column key Filter and Highlight Rules use for this column.
     pub fn key(self) -> &'static str {
         match self {
-            PinnableColumn::Timestamp => "timestamp",
-            PinnableColumn::Level => "level",
-            PinnableColumn::Module => "module",
-            PinnableColumn::Source => "source",
-            PinnableColumn::LogName => crate::columns::LOG_NAME_KEY,
-            PinnableColumn::Stream => "stream",
             PinnableColumn::Field(k) => k.as_str(),
+            fixed => fixed.column_key().expect("a fixed column").key(),
         }
     }
 
     /// The column of a Filter or Highlight Rule column key, when it is one
     /// the Parsed View can show.
     pub fn from_key(key: &str) -> Option<Self> {
-        Some(match key {
-            "timestamp" => PinnableColumn::Timestamp,
-            "level" => PinnableColumn::Level,
-            "module" => PinnableColumn::Module,
-            "source" => PinnableColumn::Source,
-            crate::columns::LOG_NAME_KEY => PinnableColumn::LogName,
-            "stream" => PinnableColumn::Stream,
-            "message" | "request_id" | "trace_id" => return None,
-            field => PinnableColumn::Field(FieldKey::new(field)),
+        let Some(builtin) = ColumnKey::parse(key) else {
+            return Some(PinnableColumn::Field(FieldKey::new(key)));
+        };
+        Some(match builtin {
+            ColumnKey::Timestamp => PinnableColumn::Timestamp,
+            ColumnKey::Level => PinnableColumn::Level,
+            ColumnKey::Module => PinnableColumn::Module,
+            ColumnKey::Source => PinnableColumn::Source,
+            ColumnKey::LogName => PinnableColumn::LogName,
+            ColumnKey::Stream => PinnableColumn::Stream,
+            ColumnKey::Message | ColumnKey::RequestId | ColumnKey::TraceId => return None,
         })
     }
 
@@ -145,13 +156,8 @@ impl PinnableColumn {
     #[inline]
     pub fn label(self) -> &'static str {
         match self {
-            PinnableColumn::Timestamp => "TIMESTAMP",
-            PinnableColumn::Level => "LEVEL",
-            PinnableColumn::Module => "MODULE",
-            PinnableColumn::Source => "SOURCE",
-            PinnableColumn::LogName => "LOG NAME",
-            PinnableColumn::Stream => "STREAM",
             PinnableColumn::Field(k) => k.as_str(),
+            fixed => fixed.column_key().expect("a fixed column").header(),
         }
     }
 
