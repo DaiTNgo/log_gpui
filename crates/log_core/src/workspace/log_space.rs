@@ -200,7 +200,7 @@ impl LogFile {
     }
 
     /// Build a file from a filesystem path: id and display name come from it.
-    fn from_path(path: &str) -> Self {
+    pub fn from_path(path: &str) -> Self {
         let display_name = local_path::file_name(path, PathStyle::native()).unwrap_or(path).to_string();
         Self {
             file_id: path.to_string(),
