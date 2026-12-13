@@ -143,6 +143,67 @@ pub(crate) mod ic {
 pub(crate) const MONO: &str = "IBM Plex Mono, Menlo";
 pub(crate) const SANS: &str = "IBM Plex Sans";
 
+// ----- length tokens ----------------------------------------------------------
+// Every length of the UI comes from these, as every color comes from `pal`:
+// `sp` for gaps and padding, `radius` for corners, `size` for the boxes of
+// controls, `font` for text. All in points.
+
+/// The spacing scale: gaps between things and padding inside them. The
+/// whole scale is kept, steps not yet used too.
+#[allow(dead_code)]
+pub(crate) mod sp {
+    pub const XXS: f32 = 2.0;
+    pub const XS: f32 = 4.0;
+    pub const SM: f32 = 6.0;
+    pub const MD: f32 = 8.0;
+    pub const LG: f32 = 10.0;
+    pub const XL: f32 = 12.0;
+}
+
+/// Corner radii.
+pub(crate) mod radius {
+    /// Key caps, small chips.
+    pub const SM: f32 = 3.0;
+    /// Buttons, tooltips.
+    pub const MD: f32 = 5.0;
+    /// Fields.
+    pub const LG: f32 = 7.0;
+}
+
+/// The boxes of controls.
+pub(crate) mod size {
+    /// An icon's square.
+    pub const ICON: f32 = 14.0;
+    /// A button standing alone (`icon_btn`, `bar_btn`).
+    pub const BTN: f32 = 24.0;
+    /// The empty edge inside an `ICON` box before its stroke begins (the
+    /// 16-unit paths start about 2.5 units in, less half the stroke). Taken
+    /// off where an icon must line up with text or a box edge.
+    pub const ICON_BEARING: f32 = 1.5;
+    /// A button inside a field, and the slot of a field's leading icon.
+    pub const BTN_SM: f32 = 22.0;
+    /// A text field's height.
+    pub const FIELD_H: f32 = 30.0;
+    /// The inset of a field: its border to its first and last button, the
+    /// same on every side (the field's height less its 1 pt borders and a
+    /// `BTN_SM`, halved), so both ends of a field look alike.
+    pub const FIELD_INSET: f32 = (FIELD_H - 2.0 - BTN_SM) / 2.0;
+    /// A bar's height (the view bar).
+    pub const BAR_H: f32 = 44.0;
+}
+
+/// Text sizes.
+pub(crate) mod font {
+    /// Key caps.
+    pub const XS: f32 = 10.5;
+    /// Counts, tooltips.
+    pub const SM: f32 = 11.5;
+    /// UI text (`ui`).
+    pub const MD: f32 = 12.5;
+    /// Text typed into a Search field.
+    pub const LG: f32 = 13.0;
+}
+
 // ----- small builders -------------------------------------------------------
 
 /// A stroked icon of the design, in the element's text color.
@@ -184,9 +245,9 @@ pub(crate) fn icon_btn(path: &'static str, label: &'static str, id: &'static str
     let on = Rc::new(on);
     let (on_bg, on_fg) = (on.clone(), on);
     view()
-        .w(px(24.0))
-        .h(px(24.0))
-        .rounded(px(5.0))
+        .w(px(size::BTN))
+        .h(px(size::BTN))
+        .rounded(px(radius::MD))
         .items_center()
         .justify_center()
         .cursor_pointer()

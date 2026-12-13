@@ -293,10 +293,10 @@ pub fn button(w: Ws, which: Which) -> View {
     let empty = move || h.with(|h| h.items.is_empty());
     let open = move || w.hist.open.get() == Some(which);
     view()
-        .w(px(22.0))
-        .h(px(22.0))
+        .w(px(size::BTN_SM))
+        .h(px(size::BTN_SM))
         .flex_none()
-        .rounded(px(5.0))
+        .rounded(px(radius::MD))
         .items_center()
         .justify_center()
         .cursor_pointer()
@@ -314,7 +314,9 @@ pub fn button(w: Ws, which: Which) -> View {
 
 /// The list of `which`, below `anchor` (the field), while it is open.
 pub fn list(w: Ws, which: Which, anchor: ElementRef, width: f32) -> View {
-    view().child(when(move || w.hist.open.get() == Some(which), move || {
+    // Out of the flow: the list is an overlay on `anchor`, so its holder takes
+    // no room and no gap in the row it sits in.
+    view().absolute().child(when(move || w.hist.open.get() == Some(which), move || {
         let Hist { at, hover, .. } = w.hist;
         let h = w.hist.of(which);
         let len = move || h.with_untracked(|h| h.items.len());

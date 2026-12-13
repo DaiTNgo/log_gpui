@@ -24,10 +24,12 @@ pub fn top_buttons(w: Ws) -> View {
     view().flex_none().child(dynamic(move || {
         let Some((_, _, info)) = super::shown(w) else { return view() };
         let paused = info.paused.is_some();
+        // Its own room on the left, only while it shows (the view bar has no gap).
         view()
             .flex_row()
             .items_center()
-            .gap(px(2.0))
+            .ml(px(sp::LG))
+            .gap(px(sp::XXS))
             .child(icon_btn(
                 if paused { PLAY } else { PAUSE },
                 if paused { "Resume — show the lines that waited" } else { "Pause — new lines wait, nothing is lost" },

@@ -1,10 +1,72 @@
 //! The view bar: Search, which takes all the room Go to time leaves, then Go to time.
 
+use crate::file::{fmt_clock, GoTo};
 use crate::kit::*;
 use crate::state::*;
-use nsh_core::prelude::*;
-use crate::file::{GoTo, fmt_clock};
 use nsh_core::element::input;
+use nsh_core::prelude::*;
+
+/// Go to time's width: room for `2026-12-08 10:42:07`.
+const GO_TO_W: f32 = 186.0;
+/// The least Search gets, before Go to time gives way.
+const SEARCH_MIN_W: f32 = 350.0;
+/// The Search History list's width.
+const HISTORY_W: f32 = 420.0;
+
+/// A field's box: `FIELD_INSET` on both ends, so the leading icon's slot and
+/// the last button sit the same distance from the border.
+fn field() -> View {
+    view()
+        .h(px(size::FIELD_H))
+        .flex_row()
+        .items_center()
+        .gap(px(sp::XS))
+        .px(px(size::FIELD_INSET))
+        .rounded(px(radius::LG))
+        .border_1()
+        .bg(rgb(pal::BG.get()))
+}
+
+/// The leading icon of a field, in a `BTN_SM` slot like the buttons at its
+/// other end. The icon sits `ICON_BEARING` left of the slot's middle, so its
+/// stroke (not its box) is as far from the border as the last button's glyph
+/// or the key cap is at the other end.
+fn lead_slot(icon: nsh_core::element::Svg) -> View {
+    view()
+        .w(px(size::BTN_SM))
+        .h(px(size::BTN_SM))
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .pl(px((size::BTN_SM - size::ICON) / 2.0 - size::ICON_BEARING))
+        .child(icon)
+}
+
+/// A button inside a field.
+fn field_btn() -> View {
+    view()
+        .w(px(size::BTN_SM))
+        .h(px(size::BTN_SM))
+        .flex_none()
+        .rounded(px(radius::MD))
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+}
+
+/// The dark tooltip of a field.
+fn tip_box(tip: impl IntoReactive<SharedString>) -> View {
+    view()
+        .px(px(sp::MD))
+        .py(px(sp::XS))
+        .rounded(px(radius::MD))
+        .bg(rgb(pal::FG.get()))
+        .child(
+            ui(tip)
+                .text_size(px(font::SM))
+                .text_color(rgb(pal::BG.get())),
+        )
+}
 
 /// Go to time, right of Search: jumps to the first line at or after a moment, never narrows.
 pub fn go_to_field(w: Ws) -> View {
@@ -24,7 +86,9 @@ pub fn go_to_field(w: Ws) -> View {
     let has = move || !gt_q.get().trim().is_empty();
     let tip = move || {
         let (g, span) = gt_read();
-        let spans = span.map(|(a, b)| format!("{} – {}", fmt_clock(a), fmt_clock(b))).unwrap_or_else(|| "no times".to_string());
+        let spans = span
+            .map(|(a, b)| format!("{} – {}", fmt_clock(a), fmt_clock(b)))
+            .unwrap_or_else(|| "no times".to_string());
         SharedString::from(match g {
             GoTo::Empty => "Go to time  ⌃G — the first line at or after it. 10:42, 10:42:07, 2026-12-08 10:42, -15m".to_string(),
             GoTo::Bad => "Not a time: try 10:42, 10:42:07, 2026-12-08 10:42 or -15m".to_string(),
@@ -32,28 +96,37 @@ pub fn go_to_field(w: Ws) -> View {
             GoTo::At(_) => format!("Outside this view: it spans {spans}"),
         })
     };
-    view()
-        .w(px(186.0))
+    field()
+        .w(px(GO_TO_W))
         .flex_none()
-        .h(px(30.0))
-        .flex_row()
-        .items_center()
-        .gap(px(6.0))
-        .pl(px(9.0))
-        .pr(px(5.0))
-        .rounded(px(7.0))
-        .border_1()
-        .border_color(move || rgb(if wrong() { pal::ERROR_EDGE.get() } else if has() { pal::ACCENT_RING.get() } else { pal::LINE.get() }))
-        .bg(rgb(pal::BG.get()))
+        .border_color(move || {
+            rgb(if wrong() {
+                pal::ERROR_EDGE.get()
+            } else if has() {
+                pal::ACCENT_RING.get()
+            } else {
+                pal::LINE.get()
+            })
+        })
         .test_id("go-to-time")
-        .tooltip(view().px(px(8.0)).py(px(4.0)).rounded(px(5.0)).bg(rgb(pal::FG.get())).child(ui(tip).text_size(px(11.5)).text_color(rgb(pal::BG.get()))))
-        .child(icon(ic::CLOCK, 14.0).text_color(move || rgb(if wrong() { pal::ERROR.get() } else if has() { pal::ACCENT.get() } else { pal::MUTED.get() })))
+        .tooltip(tip_box(tip))
+        .child(lead_slot(icon(ic::CLOCK, size::ICON).text_color(
+            move || {
+                rgb(if wrong() {
+                    pal::ERROR.get()
+                } else if has() {
+                    pal::ACCENT.get()
+                } else {
+                    pal::MUTED.get()
+                })
+            },
+        )))
         .child(
             input()
                 .flex_1()
                 .min_w(px(0.0))
                 .font_family(MONO)
-                .text_size(px(12.5))
+                .text_size(px(font::MD))
                 .placeholder("Go to time")
                 .label("Go to time")
                 .value(gt_q)
@@ -65,21 +138,38 @@ pub fn go_to_field(w: Ws) -> View {
         .child(dynamic(move || {
             if has() {
                 let ok = gt_target().is_some();
-                view()
-                    .w(px(24.0))
-                    .h(px(22.0))
-                    .rounded(px(5.0))
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
+                field_btn()
                     .hover(|s| s.bg(rgb(pal::HOVER.get())))
                     .opacity(if ok { 1.0 } else { 0.6 })
                     .label("Go to time")
                     .test_id("go-to-time-go")
                     .on_press(move || go_to_time())
-                    .child(ui("↵").text_size(px(12.0)).text_color(rgb(if ok { pal::ACCENT.get() } else { pal::ERROR.get() })))
+                    .child(ui("↵").text_size(px(font::MD)).text_color(rgb(if ok {
+                        pal::ACCENT.get()
+                    } else {
+                        pal::ERROR.get()
+                    })))
             } else {
-                view().mr(px(3.0)).px(px(4.0)).rounded(px(3.0)).border_1().border_color(rgb(pal::LINE.get())).child(mono("⌃G").text_size(px(10.5)).text_color(rgb(pal::FAINT.get())))
+                // A `BTN_SM`-high slot, the key cap in its middle: its edge as far
+                // from the border as the clock's stroke at the other end.
+                view()
+                    .h(px(size::BTN_SM))
+                    .flex_none()
+                    .flex_row()
+                    .items_center()
+                    .px(px((size::BTN_SM - size::ICON) / 2.0))
+                    .child(
+                        view()
+                            .px(px(sp::XS))
+                            .rounded(px(radius::SM))
+                            .border_1()
+                            .border_color(rgb(pal::LINE.get()))
+                            .child(
+                                mono("⌃G")
+                                    .text_size(px(font::XS))
+                                    .text_color(rgb(pal::FAINT.get())),
+                            ),
+                    )
             }
         }))
 }
@@ -89,7 +179,12 @@ pub fn go_to_field(w: Ws) -> View {
 /// the Matches. The clock before `.*` opens its Search History.
 pub fn search_field(w: Ws) -> View {
     use crate::history::{self, Which};
-    let Ws { regex, query, search, .. } = w;
+    let Ws {
+        regex,
+        query,
+        search,
+        ..
+    } = w;
     let me = element_ref();
     let bad = move || search.error.with(|e| e.is_some());
     let step = move |forward: bool| crate::search::step(w, forward);
@@ -104,115 +199,161 @@ pub fn search_field(w: Ws) -> View {
     let backdrop = dynamic(move || {
         let q = query.get();
         let segs = crate::search::field_segments(&q, regex.get(), search.error.get().as_ref());
-        let mut t = mono("").text_size(px(13.0)).text_color(rgba(0));
+        let mut t = mono("").text_size(px(font::LG)).text_color(rgba(0));
         for (r, bg, ud) in segs {
             let mut s = text(SharedString::from(q[r].to_string()));
             if let Some(c) = bg {
-                s = s.bg(rgb(c)).rounded(px(2.0));
+                s = s.bg(rgb(c)).rounded(px(sp::XXS));
             }
             if ud {
-                s = s.underline().text_decoration_wavy().text_decoration_color(rgb(pal::ERROR.get())).test_id("search-wrong");
+                s = s
+                    .underline()
+                    .text_decoration_wavy()
+                    .text_decoration_color(rgb(pal::ERROR.get()))
+                    .test_id("search-wrong");
             }
             t = t.child(s);
         }
-        view().absolute().top(px(0.0)).bottom(px(0.0)).left(px(0.0)).right(px(0.0)).justify_center().pointer_events(PointerEvents::None).child(t)
+        view()
+            .absolute()
+            .top(px(0.0))
+            .bottom(px(0.0))
+            .left(px(0.0))
+            .right(px(0.0))
+            .justify_center()
+            .pointer_events(PointerEvents::None)
+            .child(t)
     });
     let arrow = move |glyph: &'static str, label: &'static str, id: &'static str, forward: bool| {
-        view()
-            .w(px(22.0))
-            .h(px(22.0))
-            .rounded(px(5.0))
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
+        field_btn()
             .hover(|s| s.bg(rgb(pal::HOVER.get())))
             .label(label)
             .test_id(id)
             .on_press(move || step(forward))
             .child(ui(glyph).text_color(rgb(pal::MUTED.get())))
     };
-    view()
+    let regex_btn = field_btn()
+        .bg(move || {
+            if regex.get() {
+                rgb(pal::ACCENT_SOFT.get())
+            } else {
+                rgba(0)
+            }
+        })
+        .label("Regex")
+        .test_id("regex")
+        .on_press(move || regex.set(!regex.get()))
+        .child(mono(".*").font_weight(FontWeight(600)).text_color(move || {
+            rgb(if regex.get() {
+                pal::ACCENT.get()
+            } else {
+                pal::MUTED.get()
+            })
+        }));
+    field()
         .flex_1()
-        .min_w(px(350.0))
-        .h(px(30.0))
-        .flex_row()
-        .items_center()
-        .gap(px(8.0))
-        .pl(px(10.0))
-        .pr(px(5.0))
-        .rounded(px(7.0))
-        .border_1()
-        .border_color(move || rgb(if bad() { pal::ERROR_EDGE.get() } else if regex.get() { pal::ACCENT_RING.get() } else { pal::LINE.get() }))
-        .bg(rgb(pal::BG.get()))
+        .min_w(px(SEARCH_MIN_W))
+        .border_color(move || {
+            rgb(if bad() {
+                pal::ERROR_EDGE.get()
+            } else if regex.get() {
+                pal::ACCENT_RING.get()
+            } else {
+                pal::LINE.get()
+            })
+        })
         .element_ref(&me)
         .test_id("search-field")
-        .tooltip(view().px(px(8.0)).py(px(4.0)).rounded(px(5.0)).bg(rgb(pal::FG.get())).child(ui(tip).text_size(px(11.5)).text_color(rgb(pal::BG.get()))))
-        .child(icon(ic::SEARCH, 14.0).text_color(move || rgb(if bad() { pal::ERROR.get() } else { pal::MUTED.get() })))
+        .tooltip(tip_box(tip))
+        .child(lead_slot(icon(ic::SEARCH, size::ICON).text_color(
+            move || {
+                rgb(if bad() {
+                    pal::ERROR.get()
+                } else {
+                    pal::MUTED.get()
+                })
+            },
+        )))
         .child(
-            view().flex_1().min_w(px(0.0)).h_full().relative().justify_center().child(backdrop).child(
-                input()
-                    .font_family(MONO)
-                    .text_size(px(13.0))
-                    .placeholder(move || if regex.get() { "Regex — e.g. timeout|refused".to_string() } else { "Search — use && and || to combine".to_string() })
-                    .label("Search")
-                    .value(query)
-                    .on_change(move |s: &str| query.set(s.to_string()))
-                    // Enter goes to the next Match and the field keeps the focus, for the next Enter.
-                    .submit_behavior(nsh_core::SubmitBehavior::Submit)
-                    // Enter (and the focus leaving) writes the Search History entry.
-                    .on_submit(move |_: &str| {
-                        step(true);
-                        history::note(w, Which::Search);
-                    })
-                    .on_focus(move || search.focused.set(true))
-                    .on_blur(move || {
-                        search.focused.set(false);
-                        history::note(w, Which::Search);
-                    })
-                    .element_ref(&search.field)
-                    .test_id("search"),
-            ),
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .h_full()
+                .relative()
+                .justify_center()
+                .child(backdrop)
+                .child(
+                    input()
+                        .font_family(MONO)
+                        .text_size(px(font::LG))
+                        .placeholder(move || {
+                            if regex.get() {
+                                "Regex — e.g. timeout|refused".to_string()
+                            } else {
+                                "Search — use && and || to combine".to_string()
+                            }
+                        })
+                        .label("Search")
+                        .value(query)
+                        .on_change(move |s: &str| query.set(s.to_string()))
+                        // Enter goes to the next Match and the field keeps the focus, for the next Enter.
+                        .submit_behavior(nsh_core::SubmitBehavior::Submit)
+                        // Enter (and the focus leaving) writes the Search History entry.
+                        .on_submit(move |_: &str| {
+                            step(true);
+                            history::note(w, Which::Search);
+                        })
+                        .on_focus(move || search.focused.set(true))
+                        .on_blur(move || {
+                            search.focused.set(false);
+                            history::note(w, Which::Search);
+                        })
+                        .element_ref(&search.field)
+                        .test_id("search"),
+                ),
         )
         .child(
             mono(move || SharedString::from(crate::search::position(w).unwrap_or_default()))
-                .text_size(px(11.5))
-                .text_color(move || rgb(if bad() { pal::GHOST.get() } else { pal::MUTED.get() }))
+                .text_size(px(font::SM))
+                .text_color(move || {
+                    rgb(if bad() {
+                        pal::GHOST.get()
+                    } else {
+                        pal::MUTED.get()
+                    })
+                })
                 .test_id("search-count"),
         )
-        .child(arrow("↑", "Previous match  ⇧Enter", "search-prev", false))
-        .child(arrow("↓", "Next match  Enter", "search-next", true))
-        .child(history::button(w, Which::Search))
+        // The buttons at the end, close together as one group.
         .child(
             view()
-                .w(px(26.0))
-                .h(px(24.0))
-                .rounded(px(5.0))
+                .flex_none()
+                .flex_row()
                 .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .bg(move || if regex.get() { rgb(pal::ACCENT_SOFT.get()) } else { rgba(0) })
-                .label("Regex")
-                .test_id("regex")
-                .on_press(move || regex.set(!regex.get()))
-                .child(mono(".*").font_weight(FontWeight(600)).text_color(move || rgb(if regex.get() { pal::ACCENT.get() } else { pal::MUTED.get() }))),
+                .gap(px(sp::XXS))
+                .child(arrow("↑", "Previous match  ⇧Enter", "search-prev", false))
+                .child(arrow("↓", "Next match  Enter", "search-next", true))
+                .child(history::button(w, Which::Search))
+                .child(regex_btn),
         )
-        .child(history::list(w, Which::Search, me, 420.0))
+        .child(history::list(w, Which::Search, me, HISTORY_W))
 }
 
+/// No `gap` between the parts: the live buttons' holder is there, empty, on
+/// a tab that is not live, and a gap before it would widen the right edge.
+/// Each part that shows brings its own `sp::LG` on its left instead.
 pub fn view_bar(w: Ws) -> View {
     view()
-        .h(px(44.0))
+        .h(px(size::BAR_H))
         .flex_none()
         .flex_row()
         .items_center()
-        .gap(px(10.0))
-        .pl(px(14.0))
-        .pr(px(10.0))
+        .px(px(sp::LG))
         .border_b(px(1.0))
         .border_color(rgb(pal::LINE_SOFT.get()))
         .bg(rgb(pal::BG.get()))
         .test_id("viewbar")
         .child(search_field(w))
-        .child(go_to_field(w))
+        .child(go_to_field(w).ml(px(sp::LG)))
         .child(crate::live::ui::top_buttons(w))
 }
