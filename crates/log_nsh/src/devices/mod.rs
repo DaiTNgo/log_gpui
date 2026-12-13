@@ -141,6 +141,9 @@ pub struct Rt {
     pub done: String,
     /// The first Log Space id that Follow or Open a copy could make: "Open Log Space" shows it.
     pub done_from: u64,
+    /// The Log Space Open a copy went to, as its files were open in it
+    /// already: "Open Log Space" shows that one.
+    pub done_space: Option<u64>,
     /// The Shell's right-click menu.
     pub shell_menu: bool,
     /// The Shell ended (exit): New Shell starts another.
@@ -778,14 +781,21 @@ pub fn download(w: Ws, name: &str, files: Vec<String>) {
 }
 
 /// Follow: the files are followed live, in a new Live Log Space (`live`).
-/// Open a copy: they are copied to this computer, then open as one Static Log Space.
+/// Open a copy: they are copied to this computer, then open as one Static
+/// Log Space. Files whose Remote Copies a Static Log Space reads already
+/// are not read from the Device again: the app goes to the Log Space of
+/// exactly these files and says so; when only some are held, or no one Log
+/// Space has exactly these, the others are read and all open as a new one.
 pub fn open_files(w: Ws, name: &str, files: Vec<String>, follow: bool) {
     if files.is_empty() {
         return;
     }
     // Follow: the files are read live, in a new Live Log Space.
     let from = w.next_id.get_untracked();
-    w.dev.update(name, |rt| rt.done_from = from);
+    w.dev.update(name, |rt| {
+        rt.done_from = from;
+        rt.done_space = None;
+    });
     if follow {
         let what: Vec<String> = files.iter().map(|f| base(f)).collect();
         w.dev.update(name, |rt| {
@@ -795,25 +805,53 @@ pub fn open_files(w: Ws, name: &str, files: Vec<String>, follow: bool) {
         crate::live::follow(w, name, files.into_iter().map(device::Follow::File).collect(), None, None);
         return;
     }
+    w.dev.update(name, |rt| rt.done_space = None);
     let dir = copies_dir(name);
-    let total = files.len();
-    let got: std::rc::Rc<RefCell<Vec<Option<PathBuf>>>> = std::rc::Rc::new(RefCell::new(Vec::new()));
+    // Each file under its own folder path, so two `app.log` of two folders stay apart.
+    let locals: Vec<PathBuf> = files.iter().map(|f| dir.join(f.trim_start_matches('/'))).collect();
     let names: Vec<String> = files.iter().map(|f| base(f)).collect();
     let what = names.join(", ");
-    w.dev.update(name, |rt| rt.done = format!("Copying {what} of {name}…"));
-    for f in files {
-        // Each file under its own folder path, so two `app.log` of two folders stay apart.
-        let local = dir.join(f.trim_start_matches('/'));
+    // Read by an earlier Open a copy that has not opened its Log Space yet: not read twice at once.
+    if COPYING.with(|c| locals.iter().any(|p| c.borrow().contains(p))) {
+        w.say(format!("Still copying {what} of {name}"));
+        return;
+    }
+    // A Remote Copy a Log Space reads is never written over: not read again.
+    let (spaces, held) = copies_held(w, &locals);
+    if held.iter().all(|h| *h) {
+        // The Static Log Space of exactly these files, in any order: the app goes to it.
+        let mine: std::collections::BTreeSet<&PathBuf> = locals.iter().collect();
+        let same = spaces.iter().find(|e| {
+            let theirs: Vec<Option<&PathBuf>> = e.sources.iter().map(copy_path).collect();
+            theirs.iter().all(|p| p.is_some()) && theirs.into_iter().flatten().collect::<std::collections::BTreeSet<_>>() == mine
+        });
+        if let Some(e) = same {
+            let (copies, was) = if names.len() == 1 { ("A copy", "was") } else { ("Copies", "were") };
+            let note = format!("{copies} of {what} of {name} {was} already open in the Log Space {}: not read again.", e.name);
+            let id = e.id;
+            w.dev.update(name, |rt| {
+                rt.done = note.clone();
+                rt.done_space = Some(id);
+                rt.ticks.clear();
+            });
+            w.open_entry(id, None);
+            w.say(note);
+            return;
+        }
+    }
+    let kept: Vec<String> = names.iter().zip(&held).filter(|(_, h)| **h).map(|(n, _)| n.clone()).collect();
+    let note = match kept.len() {
+        0 => format!("Opened a copy of {what} of {name} in a new Static Log Space."),
+        _ => format!("Opened a copy of {what} of {name} in a new Static Log Space; {} already open in a Log Space, not read again.", kept.join(", ")),
+    };
+    // Every file's copy, in the order picked: there already, or once read (None: it could not be).
+    let got: std::rc::Rc<RefCell<Vec<Option<PathBuf>>>> = std::rc::Rc::new(RefCell::new(locals.iter().zip(&held).map(|(p, h)| h.then(|| p.clone())).collect()));
+    let left = std::rc::Rc::new(std::cell::Cell::new(held.iter().filter(|h| !**h).count()));
+    let n = name.to_string();
+    let open: std::rc::Rc<dyn Fn()> = std::rc::Rc::new({
         let got = got.clone();
-        let n = name.to_string();
-        let what = what.clone();
-        transfer(w, name, false, local, f, move |r| {
-            got.borrow_mut().push(r.ok());
-            if got.borrow().len() < total {
-                return;
-            }
+        move || {
             let paths: Vec<PathBuf> = got.borrow().iter().flatten().cloned().collect();
-            let note = format!("Opened a copy of {what} of {n} in a new Static Log Space.");
             w.dev.update(&n, |rt| {
                 rt.done = note.clone();
                 rt.ticks.clear();
@@ -821,8 +859,54 @@ pub fn open_files(w: Ws, name: &str, files: Vec<String>, follow: bool) {
             if !paths.is_empty() {
                 w.open_space(paths, None);
             }
+        }
+    });
+    if left.get() == 0 {
+        open();
+        return;
+    }
+    w.dev.update(name, |rt| rt.done = format!("Copying {what} of {name}…"));
+    for (i, (f, local)) in files.into_iter().zip(locals).enumerate() {
+        if held[i] {
+            continue;
+        }
+        COPYING.with(|c| c.borrow_mut().push(local.clone()));
+        let (got, left, open, target) = (got.clone(), left.clone(), open.clone(), local.clone());
+        transfer(w, name, false, local, f, move |r| {
+            COPYING.with(|c| c.borrow_mut().retain(|p| p != &target));
+            got.borrow_mut()[i] = r.ok();
+            left.set(left.get() - 1);
+            if left.get() == 0 {
+                open();
+            }
         });
     }
+}
+
+thread_local! {
+    /// The Remote Copies an Open a copy is reading now.
+    static COPYING: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The file a Static Log Space reads the source `s` from, when the app may
+/// have it under the Device copies folder: a Remote Copy's, or a plain path.
+fn copy_path(s: &crate::saved::SourceSpec) -> Option<&PathBuf> {
+    match s {
+        crate::saved::SourceSpec::RemoteCopy { data_path, .. } => Some(data_path),
+        crate::saved::SourceSpec::Local(p) => Some(p),
+        _ => None,
+    }
+}
+
+/// The Static Log Spaces of the sidebar, and which of the Remote Copies
+/// `locals` a Log Space reads: one of those, or one removed whose Undo is
+/// still there (Undo shows it again, read from that copy). Such a copy is
+/// not written: the Log Space reads it through its Line Index.
+fn copies_held(w: Ws, locals: &[PathBuf]) -> (Vec<crate::saved::SpaceEntry>, Vec<bool>) {
+    let spaces: Vec<crate::saved::SpaceEntry> = w.spaces.with_untracked(|v| v.iter().filter(|e| e.kind == crate::saved::SpaceKind::Static).cloned().collect());
+    let undoable = crate::space_cleanup::undoable();
+    let held = locals.iter().map(|p| p.is_file() && spaces.iter().chain(&undoable).any(|e| e.sources.iter().any(|s| copy_path(s) == Some(p)))).collect();
+    (spaces, held)
 }
 
 pub fn mkdir(w: Ws, name: &str, folder: &str) {
