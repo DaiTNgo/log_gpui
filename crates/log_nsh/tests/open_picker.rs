@@ -182,30 +182,42 @@ fn the_pickers_choices() {
     // ---- ... and the picker stays, listing the new Device; no Device page opens.
     assert!(shows(&app, "id:picker"), "the picker stays open: {:?}", texts(&app));
     until(&mut app, "lists the new Device", |a| !has(a, "Sign in to") && shows(a, "id:pk-dir-api"));
-    // Back: up the folders of the Device, naming where; at / to before the
-    // server was typed (here, the start list); then no Back.
-    assert!(has(&app, "var"), "Back names the folder above: {:?}", texts(&app));
-    press(&mut app, "pk-back");
+    // `..` goes up the folders of the Device, naming the folder above; none at /.
+    assert!(shows(&app, "id:pk-up") && has(&app, "var"), "the .. row names the folder above: {:?}", texts(&app));
+    press(&mut app, "pk-up");
     until(&mut app, "up to /var/", |a| shows(a, "id:pk-dir-log"));
+    press(&mut app, "pk-up");
+    until(&mut app, "up to /", |a| shows(a, "id:pk-dir-var"));
+    assert!(!shows(&app, "id:pk-up"), "no .. at /: {:?}", texts(&app));
+    // Back is apart from up: where the picker was before, here /var/.
     press(&mut app, "pk-back");
-    settle(&mut app, 200);
-    assert!(has(&app, "Back"), "at / Back goes back: {:?}", texts(&app));
-    press(&mut app, "pk-back");
+    until(&mut app, "back to /var/", |a| shows(a, "id:pk-dir-log"));
+    for _ in 0..6 {
+        if !shows(&app, "id:pk-back") {
+            break;
+        }
+        press(&mut app, "pk-back");
+        settle(&mut app, 100);
+    }
     assert!(has(&app, "Browse this Mac…") && !shows(&app, "id:pk-back"), "back to the start: {:?}", texts(&app));
 
-    // ---- Back after steps into folders goes up them one by one.
+    // ---- On this Mac too: .. goes up a folder (⌘↑ as well), Back back again.
     press(&mut app, "pk-home");
-    assert!(shows(&app, "id:pk-back"), "{:?}", texts(&app));
+    assert!(shows(&app, "id:pk-back") && !shows(&app, "id:pk-up"), "no .. at ~/: {:?}", texts(&app));
     app.clear("id:pk-input").unwrap();
     app.type_text("id:pk-input", &format!("{}/", root.display())).unwrap();
     settle(&mut app, 200);
     press(&mut app, "pk-dir-here");
-    assert!(shows(&app, "id:pk-file-a.log"), "{:?}", texts(&app));
-    assert!(!shows(&app, "id:pk-up"), "no .. row: Back goes up");
-    press(&mut app, "pk-back");
+    assert!(shows(&app, "id:pk-file-a.log") && shows(&app, "id:pk-up"), "{:?}", texts(&app));
+    let name = root.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(has(&app, &name), "the .. row names the folder above: {:?}", texts(&app));
+    press(&mut app, "pk-up");
     assert!(shows(&app, "id:pk-dir-here"), "up to the typed folder: {:?}", texts(&app));
-    let above = root.parent().unwrap().file_name().unwrap().to_string_lossy().into_owned();
-    assert!(has(&app, &above), "Back names the folder above: {:?}", texts(&app));
+    press(&mut app, "pk-back");
+    assert!(shows(&app, "id:pk-file-a.log"), "Back: into here again: {:?}", texts(&app));
+    app.press_key("mod+up").unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:pk-dir-here"), "⌘↑ goes up: {:?}", texts(&app));
     app.press_key("escape").unwrap();
     settle(&mut app, 150);
 

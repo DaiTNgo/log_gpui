@@ -196,7 +196,7 @@ pub fn install_leave(w: Ws) {
     });
 }
 
-/// The folder above the one listed on a Device, for Back (None at `/`, or
+/// The folder above the one listed on a Device, for Up (None at `/`, or
 /// for a file, a glob or a command).
 pub fn up_of(w: Ws, q: &str) -> Option<String> {
     let t = parse(q)?;
@@ -537,6 +537,9 @@ pub fn body(w: Ws) -> View {
     // The folder is in the field, unless only the Device (or a glob) is typed.
     if matches!(t, Typed::Device(_)) || glob || matches!(&t, Typed::Path(_, p) if p.is_empty()) {
         v = v.child(view().h(px(26.0)).justify_end().pb(px(3.0)).px(px(14.0)).child(ui(format!("{name}:{dir}")).text_size(px(11.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FAINT.get()))));
+    }
+    if let Some(up) = crate::picker_ui::up_row(w) {
+        v = v.child(up);
     }
     let entries = match r {
         None => return v.child(note(format!("Listing {dir} on {name}…"), pal::FAINT.get())),

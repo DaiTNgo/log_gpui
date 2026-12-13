@@ -769,6 +769,9 @@ fn local_list(w: Ws) -> View {
             if !pat.is_empty() {
                 v = v.child(head(format!("{} · {pat}", picker::tilde(&dir))));
             }
+            if let Some(up) = up_row(w) {
+                v = v.child(up);
+            }
             if entries.is_empty() {
                 v = v.child(view().px(px(14.0)).py(px(8.0)).child(ui("Nothing here matches.").text_size(px(12.0)).text_color(rgb(pal::FAINT.get()))));
             }
@@ -980,7 +983,7 @@ pub fn nav(w: Ws, q: impl Into<String>) {
     w.pk.q.set(q);
 }
 
-/// The folder above the one listed, for Back: of this Mac up to `~/` or `/`,
+/// The folder above the one listed, for Up: of this Mac up to `~/` or `/`,
 /// of a Device up to `/`. None for anything else (a glob, a file, a server).
 pub fn up_of(w: Ws, q: &str) -> Option<String> {
     let q = q.trim();
@@ -1001,40 +1004,38 @@ pub fn up_of(w: Ws, q: &str) -> Option<String> {
     Some(format!("{}/", picker::tilde(parent).trim_end_matches('/')))
 }
 
-/// What Back names: the folder it goes up to, else Back.
-fn back_label(w: Ws, q: &str) -> String {
-    match up_of(w, q) {
-        Some(up) => {
-            let t = up.trim_end_matches('/');
-            match t.rsplit(['/', ':']).next() {
-                _ if t.is_empty() => "/".to_string(),
-                Some("") => t.to_string(),
-                Some(last) => last.to_string(),
-                None => "Back".to_string(),
-            }
-        }
-        None => "Back".to_string(),
+/// The name of the folder `up` (`~/a/b/` → `b`, `web:/var/` → `var`, `/` → `/`).
+fn up_name(up: &str) -> String {
+    let t = up.trim_end_matches('/');
+    match t.rsplit(['/', ':']).next() {
+        _ if t.is_empty() || t.ends_with(':') => "/".to_string(),
+        Some("") => t.to_string(),
+        Some(last) => last.to_string(),
+        None => t.to_string(),
     }
 }
 
-/// Back: up a folder, else where the picker was before the last step, else its start list.
+/// The `..` row on top of a folder's list: up to the folder holding it,
+/// named on the right. None at `~/` or `/`, or when no folder is listed.
+pub fn up_row(w: Ws) -> Option<View> {
+    let up = untracked(|| up_of(w, &w.pk.q.get_untracked()))?;
+    Some(row(ic::UP, pal::FAINT.get(), "..".into(), String::new(), up_name(&up)).label("Up to the folder holding this one").test_id("pk-up").on_press(move || go_up(w)))
+}
+
+/// Up (⌘↑, the `..` row): to the folder holding the one listed. Back comes here again.
+pub fn go_up(w: Ws) {
+    let q = w.pk.q.get_untracked();
+    if let Some(up) = untracked(|| up_of(w, &q)) {
+        nav(w, up);
+        w.pk.field.focus();
+    }
+}
+
+/// Back: where the picker was before the last step, else its start list.
 pub fn go_back(w: Ws) {
     // Quick Connect with nothing typed: back to the start list.
     if w.pk.opt.quick.get_untracked() && w.pk.q.get_untracked().trim().is_empty() {
         w.pk.opt.quick.set(false);
-        w.pk.field.focus();
-        return;
-    }
-    // In a folder: up to the one holding it (the step down here is undone).
-    let q = w.pk.q.get_untracked();
-    if let Some(up) = untracked(|| up_of(w, &q)) {
-        w.pk.opt.back.update(|b| {
-            if b.last() == Some(&up) {
-                b.pop();
-            }
-        });
-        w.pk.opt.pop.set(None);
-        w.pk.q.set(up);
         w.pk.field.focus();
         return;
     }
@@ -1154,6 +1155,8 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
             o.adv.set(!o.adv.get_untracked());
             o.pop.set(None);
         });
+        // ⌘↑: up a folder, as the `..` row.
+        on_key_with("mod+up", always, move |_| go_up(w));
         let list_body = dynamic(move || {
             let q = pk_q.get();
             if q.trim().is_empty() {
@@ -1245,7 +1248,7 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
                             .test_id("pk-back")
                             .on_press(move || go_back(w))
                             .child(icon(ic::BACK, 14.0).text_color(rgb(pal::FG2.get())))
-                            .child(ui(move || SharedString::from(back_label(w, &pk_q.get()))).max_w(px(140.0)).truncate().text_size(px(12.0)).text_color(rgb(pal::FG2.get())).test_id("pk-back-label"))
+                            .child(ui("Back").text_size(px(12.0)).text_color(rgb(pal::FG2.get())))
                     }))
                     // The field: framed, and its frame turns accent while typed in.
                     .child(
