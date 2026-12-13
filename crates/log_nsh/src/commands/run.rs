@@ -6,13 +6,14 @@
 //! A Device not connected is connected first, without its tab or its Shell;
 //! its questions are asked in the result view. What it prints shows only in
 //! the result view of its Commands tab, the Terminal's steps run the same
-//! way ([`terminal::run_steps`]); a step that only has a meaning in a Log
+//! way ([`engine::run_steps`]); a step that only has a meaning in a Log
 //! Space's Terminal (`/bookmark`, `/clear`, `/help`) is skipped with a note.
 
 use super::*;
 use crate::device::Device;
 use crate::devices::{self, Conn};
-use crate::terminal::{Kind, Sink, run_steps};
+use crate::commands::engine::{Sink, run_steps};
+use crate::terminal::Kind;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -116,7 +117,7 @@ fn set_draft(w: Ws, page: &str, f: impl FnOnce(&mut Draft)) {
 fn command(w: Ws, page: &str) -> Option<TermCmd> {
     let d = draft(w, page)?;
     match &d.file {
-        None => terminal::builtins().into_iter().find(|c| c.name == d.name),
+        None => model::builtins().into_iter().find(|c| c.name == d.name),
         Some(f) => sets(w).into_iter().find(|s| &s.file == f).and_then(|s| s.cmds.into_iter().find(|c| c.name == d.name)),
     }
 }
@@ -325,7 +326,7 @@ impl Sink for TabSink {
 fn steps(w: Ws, page: String, id: u64, d: Device, args: String) {
     let Some(c) = command(w, &page) else { return fail(w, &page, id, "This command is gone from its file".to_string()) };
     let line = if args.is_empty() { format!("/{}", c.name) } else { format!("/{} {args}", c.name) };
-    let steps = match terminal::steps_on(w, &line, Some(&d), 0) {
+    let steps = match engine::steps_on(w, &line, Some(&d), 0) {
         Ok(s) => s,
         Err(e) => return fail(w, &page, id, e),
     };

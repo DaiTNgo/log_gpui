@@ -3,7 +3,7 @@
 //! printed when run from here ([`run`]), and what the Terminal shows of them
 //! (pins above the prompt, Save as command).
 //!
-//! A Command Set is one `commands.toml` (`terminal::CmdSet`): the Project's
+//! A Command Set is one `commands.toml` (`model::CmdSet`): the Project's
 //! own (`.logviewer/commands.toml`), "My commands" (the user's file, in every
 //! Project), and named Sets in `command-sets/` of the config folder, each used
 //! in the Projects it lists and run on the Devices it lists. Every change is
@@ -11,13 +11,16 @@
 //! as they were, [`restore`]). The Terminal reads the files again.
 
 pub mod dock;
+pub mod engine;
+pub mod model;
 pub mod run;
 pub mod store;
 pub mod tab;
 
 use crate::palette_ui::Command;
 use crate::state::{Page, Undo, Ws};
-use crate::terminal::{self, CmdSet, SetKind, Source, TermCmd};
+use crate::terminal;
+use model::{CmdSet, SetKind, Source, TermCmd};
 use nsh_core::prelude::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -342,7 +345,7 @@ pub fn create_set(w: Ws) {
         w.say("No Project here yet: open a log file from this Mac first".into());
         return;
     };
-    let f = terminal::sets_dir().join(format!("{name}.toml"));
+    let f = model::sets_dir().join(format!("{name}.toml"));
     let devs = c.add_devs.get_untracked();
     let f2 = f.clone();
     if change(w, &[&f], format!("Made the Set {name} in {}", terminal::project_name(w)), || store::create(&f2, &[root], &devs)) {
@@ -441,18 +444,18 @@ pub fn import(w: Ws, path: &Path) {
         Ok(t) => t,
         Err(e) => return w.say(format!("Could not read {}: {e}", path.display())),
     };
-    let cmds = match terminal::parse(&text, Source::Set(path.to_path_buf())) {
+    let cmds = match model::parse(&text, Source::Set(path.to_path_buf())) {
         Ok((c, _)) => c,
         Err(e) => return w.say(format!("{}: {e}", path.display())),
     };
     let Some(root) = w.term.loaded.with(|l| l.root.clone()) else {
         return w.say("No Project here yet: open a log file from this Mac first".into());
     };
-    let base = terminal::set_name(path);
+    let base = model::set_name(path);
     let name = if set_taken(w, &base) { (2..).map(|i| format!("{base}-{i}")).find(|n| !set_taken(w, n)).expect("free") } else { base };
-    let f = terminal::sets_dir().join(format!("{name}.toml"));
+    let f = model::sets_dir().join(format!("{name}.toml"));
     let before = snapshot(&[&f]);
-    let written = std::fs::create_dir_all(terminal::sets_dir()).and_then(|_| log_core::fs_util::write_atomic(&f, text.as_bytes())).map_err(|e| e.to_string()).and_then(|_| store::set_meta(&f, Some(&[root]), None));
+    let written = std::fs::create_dir_all(model::sets_dir()).and_then(|_| log_core::fs_util::write_atomic(&f, text.as_bytes())).map_err(|e| e.to_string()).and_then(|_| store::set_meta(&f, Some(&[root]), None));
     if let Err(e) = written {
         restore(w, before);
         return w.say(e);
@@ -503,7 +506,7 @@ pub fn save_line(w: Ws, line: &str, name: &str) {
     if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
         return w.say("A command's name is letters, digits, - and _".into());
     }
-    if find(w, &name).is_some() || terminal::builtins().iter().any(|b| b.name == name) {
+    if find(w, &name).is_some() || model::builtins().iter().any(|b| b.name == name) {
         return w.say(format!("/{name} is already a command: choose another name"));
     }
     let f = mine(w);

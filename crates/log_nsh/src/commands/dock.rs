@@ -125,7 +125,7 @@ fn list(w: Ws) -> View {
         let q = c.q.get().to_lowercase();
         let mut v = view().pt(px(2.0)).pb(px(8.0));
         // The built-ins first: they are in every Project.
-        let built: Vec<TermCmd> = terminal::builtins().into_iter().filter(|b| matches(b, &q)).collect();
+        let built: Vec<TermCmd> = model::builtins().into_iter().filter(|b| matches(b, &q)).collect();
         if !built.is_empty() {
             v = v.child(group_head(w, None, "Built in".to_string(), "every Project".to_string()));
             for b in built {

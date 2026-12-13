@@ -51,7 +51,7 @@ fn draft(w: Ws, page: &str) -> Option<Draft> {
 /// The command as the files hold it now (`None` once it is gone).
 fn current(w: Ws, d: &Draft) -> Option<TermCmd> {
     match &d.file {
-        None => terminal::builtins().into_iter().find(|c| c.name == d.name),
+        None => model::builtins().into_iter().find(|c| c.name == d.name),
         Some(f) => sets(w).into_iter().find(|s| &s.file == f).and_then(|s| s.cmds.into_iter().find(|c| c.name == d.name)),
     }
 }
@@ -63,7 +63,7 @@ fn save(w: Ws, page: &str, rename: bool) {
     let typed = if rename { d.name_q.trim().trim_start_matches('/').to_string() } else { d.name.clone() };
     d.bad = if typed.is_empty() || !typed.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
         "A name is letters, digits, - and _".to_string()
-    } else if typed != d.name && (find(w, &typed).is_some() || terminal::builtins().iter().any(|b| b.name == typed)) {
+    } else if typed != d.name && (find(w, &typed).is_some() || model::builtins().iter().any(|b| b.name == typed)) {
         format!("/{typed} is already a command")
     } else {
         String::new()
@@ -208,7 +208,7 @@ fn edit_body(w: Ws, page: String) -> View {
         note(w, &d, &c)
     }));
     if ro {
-        let c = terminal::builtins().into_iter().find(|c| c.name == name).unwrap_or_else(|| terminal::builtins().remove(0));
+        let c = model::builtins().into_iter().find(|c| c.name == name).unwrap_or_else(|| model::builtins().remove(0));
         body = body
             .child(ui(c.about.clone()).whitespace_normal().text_color(rgb(pal::FG2.get())))
             .child(mono(if c.run.first().is_some_and(|r| !r.is_empty()) { format!("e.g. {}", c.run[0]) } else { "built into the app".to_string() }).mt(px(10.0)).px(px(11.0)).py(px(9.0)).rounded(px(6.0)).border_1().border_color(rgb(pal::LINE.get())).bg(rgb(pal::DOCK.get())).text_color(rgb(pal::FAINT.get())));
@@ -475,7 +475,7 @@ fn ask_values(w: Ws, page: &str) -> View {
     let Some(d) = untracked(|| draft(w, page)) else { return view() };
     let Some(c) = current(w, &d) else { return view() };
     let typed = signal(d.asking.clone().unwrap_or_default());
-    let names = terminal::arg_names(&c.args).join(" ");
+    let names = engine::arg_names(&c.args).join(" ");
     let (p1, p2, p3) = (page.to_string(), page.to_string(), page.to_string());
     let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
     on_key_with("escape", always, move |_| run::cancel(w, &p3));
