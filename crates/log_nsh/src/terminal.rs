@@ -441,6 +441,7 @@ pub fn run_line(w: Ws, line: String) {
     w.root.run(|| {
         spawn(async move {
             let (ok, on) = run_steps(steps, dev, Rc::new(TermSink(w))).await;
+            log::info!("terminal command {} {}", command_label(&line), if ok { "done" } else { "failed" });
             if ok || on.is_some() {
                 set_timeout(SETTLE, move || {
                     let c = at.map(|(space, id, part, m)| Caused { space, id, part, lines: crate::live::lines_since(id, part, &m), what: line });
@@ -452,6 +453,15 @@ pub fn run_line(w: Ws, line: String) {
             }
         })
     });
+}
+
+/// What the log says a Terminal line ran: `/name` (its arguments left out),
+/// or `!` for a shell command (its text may hold a secret).
+fn command_label(line: &str) -> String {
+    match line.trim_start().strip_prefix('/') {
+        Some(rest) => format!("/{}", rest.split_whitespace().next().unwrap_or("")),
+        None => "!".to_string(),
+    }
 }
 
 /// The Terminal's console.

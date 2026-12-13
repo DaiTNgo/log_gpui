@@ -296,12 +296,20 @@ impl Space {
         let reading = Reading::of(applied.cloned(), kept);
         let mut parsed = Vec::new();
         for path in paths {
+            let t = std::time::Instant::now();
             match crate::formats::parsed_along(path, reading.format.as_ref(), paths) {
-                Ok(p) => parsed.push((path.clone(), p, false)),
+                Ok(p) => {
+                    log::info!("read {}: {} lines in {:.2?}", path.display(), p.len(), t.elapsed());
+                    parsed.push((path.clone(), p, false));
+                }
                 Err(e) if e.kind() == io::ErrorKind::NotFound || matches!(path.try_exists(), Ok(false)) => {
+                    log::warn!("could not read {}: not found", path.display());
                     parsed.push((path.clone(), ParsedFile::failed(format!("{}: not found", path.display())), true));
                 }
-                Err(e) => return Err(io::Error::new(e.kind(), format!("{}: {e}", path.display()))),
+                Err(e) => {
+                    log::warn!("could not read {}: {e}", path.display());
+                    return Err(io::Error::new(e.kind(), format!("{}: {e}", path.display())));
+                }
             }
         }
         let mut given: Vec<String> = names.iter().take(paths.len()).cloned().collect();

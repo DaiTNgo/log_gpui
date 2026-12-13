@@ -332,11 +332,13 @@ fn follow_open(
         }
     });
     if !failed.is_empty() {
+        log::warn!("device {device}: could not follow {}", failed.join(", "));
         w.say(format!("Could not follow {}", failed.join(", ")));
     }
     if added.is_empty() {
         return is_live(w, id).then_some(id);
     }
+    log::info!("opened Live Log Space {id} \"{space_name}\": following {} sources on {device}", added.len());
     // The Log Space keeps how to follow its files again.
     keep_sources(w, id, &space_name, followed);
     start(w);

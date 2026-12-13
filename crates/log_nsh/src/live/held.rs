@@ -391,6 +391,9 @@ impl LiveFile {
             SourceEvent::Status(s) => {
                 match &s {
                     SourceStatus::Reconnecting => {
+                        if self.lost.is_none() {
+                            log::warn!("live file {} on {}: connection lost, reconnecting", self.name, self.device);
+                        }
                         let tries = self.lost.as_ref().map_or(1, |l| l.tries + 1);
                         let at = self.lost.as_ref().map_or_else(now, |l| l.at.clone());
                         self.lost = Some(Lost { at, tries, next: Instant::now() + backoff(tries) });
@@ -398,6 +401,7 @@ impl LiveFile {
                     SourceStatus::Live => {
                         self.asks = 0;
                         if let Some(l) = self.lost.take() {
+                            log::info!("live file {} on {}: reconnected after {} tries", self.name, self.device, l.tries);
                             self.breaks.insert(self.held(), format!("{} · connection lost {} — back {}; it read on where it stopped", self.device, l.at, now()));
                         }
                     }
