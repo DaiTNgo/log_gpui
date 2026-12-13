@@ -65,6 +65,7 @@ mod bookmarks;
 mod bottom;
 mod cache_move;
 mod commands;
+mod diagnostics;
 mod config_file;
 mod disk_sweep;
 mod duration_fmt;
