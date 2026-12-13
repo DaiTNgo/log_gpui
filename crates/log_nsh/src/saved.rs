@@ -51,7 +51,7 @@ impl SourceSpec {
         if let Some(o) = crate::archives::origin(path) {
             return SourceSpec::ArchiveEntry { archive: o.archive, inner: o.entry };
         }
-        let copies = crate::picker::config_dir().join("device-copies");
+        let copies = crate::devices::copies_root();
         if let Ok(rest) = path.strip_prefix(&copies) {
             let mut parts = rest.components();
             if let Some(device) = parts.next() {
@@ -557,7 +557,11 @@ fn read_file() -> Result<Option<SpacesFile>, String> {
     let path = spaces_file();
     let Ok(text) = std::fs::read_to_string(&path) else { return Ok(None) };
     match SpacesFile::from_json(&text) {
-        Ok(f) => Ok(Some(f)),
+        Ok(mut f) => {
+            // What moved to the cache folder is read from there.
+            crate::cache_move::follow_saved(&mut f);
+            Ok(Some(f))
+        }
         Err(e) => {
             let _ = std::fs::rename(&path, path.with_extension("json.bad"));
             Err(e.to_string())
@@ -589,6 +593,7 @@ pub fn install(w: Ws, show_active: bool) {
         s.waiting = false;
         s.run
     });
+    crate::cache_move::move_old_folders();
     let written = match read_file() {
         Ok(Some(f)) => {
             let text = f.to_json();

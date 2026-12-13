@@ -24,7 +24,7 @@ pub struct Origin {
 static ORIGINS: Mutex<Option<HashMap<PathBuf, Origin>>> = Mutex::new(None);
 
 pub fn cache_root() -> PathBuf {
-    archive_cache::root_in(&crate::picker::config_dir())
+    archive_cache::root_in(&crate::picker::cache_dir())
 }
 
 /// The Archive and entry a file of a Log Space was unpacked from.

@@ -66,7 +66,7 @@ fn expire(w: Ws, gone: impl Fn(&Pending) -> bool) {
     w.undo_stack.update(|v| v.retain(|u| !matches!(u, Undo::RemoveSpace(r) if ids.contains(&r.entry.id))));
     let mut keep: Vec<SpaceEntry> = w.spaces.get_untracked();
     PENDING.with(|p| keep.extend(p.borrow().iter().map(|x| x.entry.clone())));
-    let copies = crate::picker::config_dir().join("device-copies");
+    let copies = crate::devices::copies_root();
     let cache = crate::archives::cache_root();
     for e in &ended {
         clear(e, &keep, &copies, &cache);

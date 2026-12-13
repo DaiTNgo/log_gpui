@@ -60,6 +60,7 @@ mod archives;
 mod filter_hl;
 mod bookmarks;
 mod bottom;
+mod cache_move;
 mod commands;
 mod duration_fmt;
 mod focus_pane;
