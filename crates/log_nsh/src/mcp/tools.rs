@@ -223,7 +223,9 @@ fn state_of(w: Ws) -> Value {
             "picker_open": w.pk.open.get_untracked(),
         },
         "status_bar": {
-            "text": w.status.get_untracked(),
+            "text": crate::status_bar::state_label(w),
+            // Reading files: "Opening 3 files…" (none when done).
+            "progress": w.status.with_untracked(|s| (!s.is_empty() && s != "No Log Space").then(|| s.clone())),
             "note": w.toast.with_untracked(|t| t.as_ref().map(|t| t.text.clone())),
         },
     })

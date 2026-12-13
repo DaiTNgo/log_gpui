@@ -217,6 +217,7 @@ fn on_it_serves_six_tools_behind_the_token() {
         assert_eq!(state["tabs"][0]["space"], spaces[0]["id"]);
         assert_eq!(state["space"]["id"], spaces[0]["id"]);
         assert_eq!(state["space"]["rows"], 3);
+        assert_eq!(state["status_bar"]["text"], "Static · 1 file", "the status bar's own text");
         assert!(state["space"]["search"].is_null());
 
         // A Search typed: get_state has it and its Matches.

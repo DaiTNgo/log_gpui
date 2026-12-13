@@ -407,6 +407,9 @@ impl LiveFile {
                     }
                     SourceStatus::Live => {
                         self.asks = 0;
+                        if self.lost.is_none() && !matches!(self.status, SourceStatus::Live) {
+                            log::info!("device {}: connected (live file {})", self.device, self.name);
+                        }
                         if let Some(l) = self.lost.take() {
                             log::info!("live file {} on {}: reconnected after {} tries", self.name, self.device, l.tries);
                             self.breaks.insert(self.held(), format!("{} · connection lost {} — back {}; it read on where it stopped", self.device, l.at, now()));
