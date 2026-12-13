@@ -52,6 +52,8 @@ pub mod file;
 pub mod formats;
 pub mod picker;
 pub mod prefs;
+#[doc(hidden)]
+pub mod probe;
 pub mod space;
 
 mod actions;
