@@ -13,3 +13,5 @@
 ## Comments
 
 2026-12-13: merged. Left for later: `focus_tab` (focus_pane.rs) was not split — main rewrote its line list (memos, Live batch) at the same time, so the merge kept main's file; `files_panel` (devices/files.rs) and the files then under edit elsewhere (bottom/view.rs, devices/files.rs, devices/tab.rs, history.rs, inspector.rs, live/ui.rs, right_dock.rs, status_bar.rs, view_bar.rs) still use the old hover chains and local buttons.
+
+2026-12-13: leftovers merged (e737dee): every plain HOVER chain outside kit.rs now uses the kit builders; `files_panel` 368 → 16 lines, `focus_tab` 228 → 41. Not done: a GUI smoke run.
