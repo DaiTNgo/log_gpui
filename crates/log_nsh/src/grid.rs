@@ -529,6 +529,8 @@ pub fn grid(w: Ws) -> impl IntoElement {
             let kept = computed(move || marks.kept.with(|_| w.in_bookmark(at.index())));
             dynamic(move || {
             let n = at.index();
+            #[cfg(any(test, feature = "testing"))]
+            crate::probe::main_row(n);
             let Some(sp) = file.get() else { return view().h(px(row_h)) };
             let g = GutterState { current: current.get(), kept: kept.get() };
             let layout = w.view_cols();
@@ -664,4 +666,53 @@ pub fn ruler(w: Ws) -> impl IntoElement {
         }
         r
     })
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::space::Space;
+
+    /// A space of `lines` rows, in a file of its own.
+    pub(crate) fn space_of(tag: &str, lines: usize) -> SharedSpace {
+        let p = std::env::temp_dir().join(format!("log_nsh_rows_{tag}_{}.log", std::process::id()));
+        let text: String = (0..lines).map(|i| format!("2026-12-08 10:{:02}:{:02}.000 INFO api line {i}\n", i / 60 % 60, i % 60)).collect();
+        std::fs::write(&p, text).unwrap();
+        let space = Space::open("rows".into(), std::slice::from_ref(&p), 4, 2).unwrap();
+        let _ = std::fs::remove_file(&p);
+        SharedSpace { id: 1, space: Arc::new(space), part: None }
+    }
+
+    fn screen(cache: &Mutex<Cache>, sp: &SharedSpace, rows: std::ops::Range<usize>) -> usize {
+        crate::probe::take();
+        for n in rows {
+            let msg = with_row(cache, sp, n, |r| r.map(|r| r.message.clone()));
+            assert_eq!(msg.as_deref(), Some(format!("api line {n}").as_str()));
+        }
+        crate::probe::take().parsed
+    }
+
+    #[test]
+    fn a_redraw_of_the_rows_on_screen_reads_nothing() {
+        let sp = space_of("grid", 1000);
+        let cache = Mutex::new(Cache::default());
+        // A screen of 40 rows over a block edge (rows 100..140: blocks 64 and 128).
+        assert_eq!(screen(&cache, &sp, 100..140), 2);
+        // Drawn again (another line chosen, a Search typed): no read.
+        assert_eq!(screen(&cache, &sp, 100..140), 0);
+        // Scrolled down and back: the block below (192) is read, then nothing.
+        assert_eq!(screen(&cache, &sp, 160..200), 1);
+        assert_eq!(screen(&cache, &sp, 100..140), 0);
+        assert_eq!(screen(&cache, &sp, 120..160), 0);
+        // Down the whole space: never more than 4 blocks of 64 kept.
+        for start in (0..1000).step_by(40) {
+            screen(&cache, &sp, start..(start + 40).min(1000));
+            let c = cache.lock().unwrap();
+            assert!(c.blocks.len() <= BLOCKS, "{} blocks", c.blocks.len());
+            assert!(c.blocks.iter().all(|(_, r)| r.len() <= BLOCK));
+        }
+        // Another build of the space: read again.
+        let other = space_of("grid2", 1000);
+        assert_eq!(screen(&cache, &other, 960..1000), 1);
+    }
 }

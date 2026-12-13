@@ -52,6 +52,8 @@ pub mod file;
 pub mod formats;
 pub mod picker;
 pub mod prefs;
+#[cfg(any(test, feature = "testing"))]
+pub mod probe;
 pub mod space;
 
 mod actions;
