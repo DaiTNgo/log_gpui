@@ -2,9 +2,7 @@
 
 ## Purpose
 Settings: nơi chỉnh mọi cài đặt chung cho cả app, mở thành một tab trong cửa sổ (kiểu Zed) thay vì cửa sổ riêng. Spec này chỉ quy định cách Settings được mở, sắp xếp, áp dụng và tìm; mỗi cài đặt vẫn do spec của tính năng đó quy định giá trị và tác dụng (Search Highlight ở log-search, Live Window ở live-log, Warm Tab Budget ở memory-budget, v.v.).
-
 ## Requirements
-
 ### Requirement: Mở Settings thành một tab
 Hệ thống SHALL mở Settings thành tab "Settings" ở vùng giữa của cửa sổ, cạnh các tab Log Space và tab Device, bằng nút bánh răng trên title bar hoặc phím ⌘,. Nếu tab Settings đã mở, hệ thống SHALL chuyển tới nó và SHALL NOT mở tab thứ hai. Đóng tab Settings SHALL NOT bỏ hay hoàn tác thay đổi nào.
 
@@ -17,7 +15,7 @@ Hệ thống SHALL mở Settings thành tab "Settings" ở vùng giữa của c�
 - **THEN** hệ thống chuyển tới tab Settings có sẵn, không có tab Settings thứ hai
 
 ### Requirement: Các trang của Settings
-Settings SHALL có một cột trái liệt kê các trang theo thứ tự: Log view, Live & remote, Memory, Keymap, Log Formats, Terminal commands. Log view SHALL chứa Search Highlight, Syntax Color, Value Colors, Source Column và Density. Live & remote SHALL chứa Live Window, Load More Step, Full Read Limit, số file tối đa một Live Glob đọc cùng lúc và nhịp quét của Live Glob. Memory SHALL chứa Warm Tab Budget. Mỗi cài đặt SHALL hiện tên, nơi nó áp dụng khi cần, một câu giải thích, và một điều khiển: công tắc cho bật/tắt, ô số kèm đơn vị cho số, nhóm nút chọn một cho lựa chọn. Density SHALL mặc định là Comfortable và SHALL là cùng một cài đặt với lệnh density trong Command Palette.
+Settings SHALL có một cột trái liệt kê các trang theo thứ tự: Appearance, Log view, Live & remote, Memory, Keymap, Log Formats, Terminal commands. Appearance SHALL chứa Theme. Log view SHALL chứa Search Highlight, Syntax Color, Value Colors, Source Column và Density. Live & remote SHALL chứa Live Window, Load More Step, Full Read Limit, số file tối đa một Live Glob đọc cùng lúc và nhịp quét của Live Glob. Memory SHALL chứa Warm Tab Budget. Mỗi cài đặt SHALL hiện tên, nơi nó áp dụng khi cần, một câu giải thích, và một điều khiển: công tắc cho bật/tắt, ô số kèm đơn vị cho số, nhóm nút chọn một cho lựa chọn, danh sách chọn cho Theme. Density SHALL mặc định là Comfortable và SHALL là cùng một cài đặt với lệnh density trong Command Palette. Theme SHALL là cùng một cài đặt với lệnh "Theme: Select" trong Command Palette.
 
 #### Scenario: Đơn vị đi kèm số
 - **WHEN** người dùng mở trang Live & remote
@@ -26,6 +24,10 @@ Settings SHALL có một cột trái liệt kê các trang theo thứ tự: Log 
 #### Scenario: Density ở hai nơi
 - **WHEN** người dùng chọn Compact bằng Command Palette rồi mở Settings › Log view
 - **THEN** Density hiện Compact và có dấu đã đổi
+
+#### Scenario: Theme ở hai nơi
+- **WHEN** người dùng chọn "Gruvbox Dark" bằng "Theme: Select" rồi mở Settings › Appearance
+- **THEN** Theme hiện "Gruvbox Dark" và có dấu đã đổi; bấm ↺ đưa app về "log_nsh Light"
 
 ### Requirement: Đổi là áp dụng ngay, có dấu và nút về mặc định
 Thay đổi trong Settings SHALL áp dụng ngay, không có nút Save, và SHALL được giữ qua các lần khởi động lại. Ô số SHALL áp dụng khi người dùng rời ô hoặc nhấn Enter; giá trị không hợp lệ SHALL NOT được áp dụng và ô SHALL báo lỗi tại chỗ. Mỗi cài đặt có giá trị khác mặc định SHALL có một chấm xanh và nút ↺ để trả về mặc định; trang có ít nhất một cài đặt như vậy SHALL có chấm xanh ở cột trái.
@@ -73,3 +75,4 @@ Trang Terminal commands SHALL liệt kê Terminal Command thành ba nhóm theo t
 #### Scenario: Lệnh của Project che lệnh của người dùng
 - **WHEN** người dùng có `/restart` của riêng mình và Project cũng khai báo `/restart`
 - **THEN** `/restart` của Project là lệnh chạy, và `/restart` của người dùng ghi "hidden by Project"
+

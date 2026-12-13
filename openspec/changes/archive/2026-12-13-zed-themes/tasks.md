@@ -30,5 +30,5 @@
 
 ## 5. Kiểm tra
 
-- [ ] 5.1 Chạy test của log_core `theme` và các test log_nsh đã chạm; mở app, đổi qua One Light, One Dark, Gruvbox Dark, Ayu Mirage; xem Main View, Bottom View, Terminal có ANSI, Settings, hộp thoại, Marker và dòng ERROR/WARN
+- [x] 5.1 Chạy test của log_core `theme` và các test log_nsh đã chạm; mở app, đổi qua One Light, One Dark, Gruvbox Dark, Ayu Mirage; xem Main View, Bottom View, Terminal có ANSI, Settings, hộp thoại, Marker và dòng ERROR/WARN
 - [x] 5.2 Bỏ một file theme cộng đồng (ví dụ Catppuccin của Zed) và một file hỏng vào `themes/`, kiểm tra danh sách và thông báo lỗi; xoá file của theme đang chọn rồi mở lại app
