@@ -215,9 +215,69 @@ pub fn pick_hue(candidates: &[Option<u32>], avoid: &[u32], bg: u32, fallback: u3
 
 const ANSI_KEYS: [&str; 8] = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
 
+/// `t` as the app's tokens; keys it does not set come from `base`. Text a
+/// theme draws too faint on its grounds is made to read (see [`readable`]).
+pub fn map(t: &ZedTheme, base: &Tokens) -> Tokens {
+    let mut k = map_raw(t, base);
+    readable(&mut k);
+    k
+}
+
+/// `c` moved toward `to` just as far as it takes to reach `min` contrast on
+/// every one of `grounds` (all the way to `to` if it never does).
+fn lift(c: u32, grounds: &[u32], min: f32, to: u32) -> u32 {
+    (0..=20)
+        .map(|i| mix(c, to, 1.0 - i as f32 * 0.05))
+        .find(|&x| grounds.iter().all(|&g| contrast_ratio(x, g) >= min))
+        .unwrap_or(to)
+}
+
+/// Text the app draws on a ground gets 4.5:1 there (hints and marks 3:1):
+/// many themes' red, yellow, green and accent are made for a dot or a
+/// squiggle, not for words. Each color keeps its hue as far as it can — it
+/// moves toward the text color only as far as it must. A ground that text
+/// is written on (a search hit) moves toward the page instead.
+fn readable(k: &mut Tokens) {
+    let (bg, chrome) = (k.BG, k.CHROME);
+    // The page's own text first: the others move toward it.
+    let ink = if crate::color_math::relative_luminance(bg) > 0.4 { 0x000000 } else { 0xFFFFFF };
+    k.FG = lift(k.FG, &[bg, chrome, k.DOCK, k.SUNK], 7.0, ink);
+    let fg = k.FG;
+    let pages = [bg, chrome, k.DOCK, k.SUNK, k.HOVER];
+    for c in [&mut k.FG2, &mut k.MUTED, &mut k.LV_INFO, &mut k.SYN_TIME] {
+        *c = lift(*c, &pages, 4.5, fg);
+    }
+    for c in [&mut k.HINT, &mut k.FAINT, &mut k.LV_DEBUG, &mut k.SYN_STACK] {
+        *c = lift(*c, &pages, 3.0, fg);
+    }
+    // The accent: words and icons on the page, and the page's color on a
+    // filled accent button (the same pair).
+    k.ACCENT = lift(k.ACCENT, &[bg], 4.5, fg);
+    k.ACCENT_TEXT = lift(k.ACCENT_TEXT, &[bg, k.ACCENT_SOFT, k.ACCENT_ROW, k.SELECTED], 4.5, fg);
+    k.RULER_MATCH = k.ACCENT;
+    k.SYN_MODULE = lift(k.SYN_MODULE, &[bg], 4.5, fg);
+    k.ERROR = lift(k.ERROR, &[bg, k.ERROR_SOFT], 4.5, fg);
+    k.LV_ERROR = lift(k.LV_ERROR, &[bg, k.ACCENT_ROW], 4.5, fg);
+    k.SYN_CAUSED = lift(k.SYN_CAUSED, &[bg], 4.5, fg);
+    k.WARN_TEXT = lift(k.WARN_TEXT, &[bg, k.WARN_SOFT], 4.5, fg);
+    k.LV_WARN = lift(k.LV_WARN, &[bg, k.ACCENT_ROW], 4.5, fg);
+    k.WARN_INK = lift(k.WARN_INK, &[k.WARN_SOFT, k.WARN], 4.5, fg);
+    k.OK_TEXT = lift(k.OK_TEXT, &[bg, k.OK_SOFT], 4.5, fg);
+    for c in [&mut k.SYN_KEY, &mut k.SYN_NUMBER, &mut k.SYN_STRING, &mut k.SYN_IDENT, &mut k.SOURCE, &mut k.PLACEHOLDER] {
+        *c = lift(*c, &[bg, k.ACCENT_ROW], 4.5, fg);
+    }
+    for c in k.FIELD_FG.iter_mut() {
+        *c = lift(*c, &[bg], 4.5, fg);
+    }
+    // Grounds text is written on: toward the page until the text reads.
+    for g in [&mut k.FIND, &mut k.FIND_CURRENT, &mut k.ACCENT_ROW, &mut k.SELECTED, &mut k.HOVER] {
+        *g = lift(*g, &[fg], 4.5, bg);
+    }
+}
+
 /// The tokens of a Zed theme. A key the theme lacks takes `base`'s value;
 /// a token Zed has no key for is worked out from the theme's own colors.
-pub fn map(t: &ZedTheme, base: &Tokens) -> Tokens {
+fn map_raw(t: &ZedTheme, base: &Tokens) -> Tokens {
     let b = base;
     let bg = t.on("editor.background", 0).or(t.on("background", 0)).unwrap_or(b.BG);
     let on = |k: &str| t.on(k, bg);
@@ -434,6 +494,63 @@ mod tests {
         bundled_zed().into_iter().find(|t| t.name == name).unwrap()
     }
 
+    /// Text and the grounds it is drawn on reach a readable contrast in every
+    /// bundled theme: 4.5:1 for text, 3:1 for hints and marks.
+    #[test]
+    fn text_reads_on_its_grounds_in_every_theme() {
+        let mut bad = Vec::new();
+        for e in Catalog::load(None).themes {
+            let t = &e.tokens;
+            let pairs: &[(&str, u32, &str, u32, f32)] = &[
+                ("FG", t.FG, "BG", t.BG, 7.0),
+                ("FG", t.FG, "CHROME", t.CHROME, 4.5),
+                ("FG", t.FG, "DOCK", t.DOCK, 4.5),
+                ("FG", t.FG, "SUNK", t.SUNK, 4.5),
+                ("FG", t.FG, "HOVER", t.HOVER, 4.5),
+                ("FG", t.FG, "ACCENT_ROW", t.ACCENT_ROW, 4.5),
+                ("FG", t.FG, "SELECTED", t.SELECTED, 4.5),
+                ("FG", t.FG, "FIND", t.FIND, 4.5),
+                ("FG", t.FG, "FIND_CURRENT", t.FIND_CURRENT, 4.5),
+                ("FG2", t.FG2, "BG", t.BG, 4.5),
+                ("MUTED", t.MUTED, "BG", t.BG, 4.5),
+                ("MUTED", t.MUTED, "CHROME", t.CHROME, 4.5),
+                ("HINT", t.HINT, "BG", t.BG, 3.0),
+                ("FAINT", t.FAINT, "BG", t.BG, 3.0),
+                ("FAINT", t.FAINT, "CHROME", t.CHROME, 3.0),
+                ("ACCENT_TEXT", t.ACCENT_TEXT, "BG", t.BG, 4.5),
+                ("ACCENT_TEXT", t.ACCENT_TEXT, "ACCENT_SOFT", t.ACCENT_SOFT, 4.5),
+                ("BG", t.BG, "ACCENT", t.ACCENT, 4.5),
+                ("ERROR", t.ERROR, "BG", t.BG, 4.5),
+                ("ERROR", t.ERROR, "ERROR_SOFT", t.ERROR_SOFT, 4.5),
+                ("WARN_TEXT", t.WARN_TEXT, "BG", t.BG, 4.5),
+                ("WARN_TEXT", t.WARN_TEXT, "WARN_SOFT", t.WARN_SOFT, 4.5),
+                ("WARN_INK", t.WARN_INK, "WARN_SOFT", t.WARN_SOFT, 4.5),
+                ("OK_TEXT", t.OK_TEXT, "BG", t.BG, 4.5),
+                ("OK_TEXT", t.OK_TEXT, "OK_SOFT", t.OK_SOFT, 4.5),
+                ("LV_ERROR", t.LV_ERROR, "BG", t.BG, 4.5),
+                ("LV_WARN", t.LV_WARN, "BG", t.BG, 4.5),
+                ("LV_INFO", t.LV_INFO, "BG", t.BG, 4.5),
+                ("LV_DEBUG", t.LV_DEBUG, "BG", t.BG, 3.0),
+                ("SYN_TIME", t.SYN_TIME, "BG", t.BG, 4.5),
+                ("SYN_KEY", t.SYN_KEY, "BG", t.BG, 4.5),
+                ("SYN_NUMBER", t.SYN_NUMBER, "BG", t.BG, 4.5),
+                ("SYN_STRING", t.SYN_STRING, "BG", t.BG, 4.5),
+                ("SYN_IDENT", t.SYN_IDENT, "BG", t.BG, 4.5),
+                ("SYN_MODULE", t.SYN_MODULE, "BG", t.BG, 4.5),
+                ("SYN_STACK", t.SYN_STACK, "BG", t.BG, 3.0),
+                ("SOURCE", t.SOURCE, "BG", t.BG, 4.5),
+                ("PLACEHOLDER", t.PLACEHOLDER, "BG", t.BG, 4.5),
+            ];
+            for &(a, x, b, y, min) in pairs {
+                let c = contrast_ratio(x, y);
+                if c < min {
+                    bad.push(format!("{}: {a} #{x:06X} on {b} #{y:06X} = {c:.2} < {min}", e.name));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{} pairs read badly:\n{}", bad.len(), bad.join("\n"));
+    }
+
     #[test]
     fn colors_parse_with_and_without_alpha() {
         assert_eq!(parse_color("#5c78e2ff"), Some((0x5C78E2, 0xFF)));
@@ -466,7 +583,8 @@ mod tests {
         // `syntax.property` is red there; the Key keeps off red.
         assert!(!hue_near(t.SYN_KEY, t.ERROR, 25.0));
         assert_ne!(t.SYN_KEY, 0xD3604F);
-        assert_eq!(t.ERROR, 0xD36151);
+        // Its red is darkened to read as text, keeping its hue.
+        assert!(hue_near(t.ERROR, 0xD36151, 10.0) && contrast_ratio(t.ERROR, t.BG) >= 4.5, "{:06X}", t.ERROR);
         assert_eq!(t.BG, 0xFAFAFA);
     }
 

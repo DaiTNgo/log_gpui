@@ -186,6 +186,14 @@ fn pick(w: Ws, i: usize) {
     }
 }
 
+/// `tok` as it is now, again after each Theme (a preview included).
+fn live(t: ThemeState, tok: &'static pal::Token) -> impl Fn() -> Rgba + 'static {
+    move || {
+        t.generation.get();
+        rgb(tok.get())
+    }
+}
+
 pub fn theme_overlay(w: Ws) -> impl IntoElement {
     let t = w.theme;
     when(move || t.open.get(), move || {
@@ -241,20 +249,20 @@ pub fn theme_overlay(w: Ws) -> impl IntoElement {
             }
             v
         });
-        let hint = |k: &'static str, s: &'static str| view().flex_row().gap(px(4.0)).child(mono(k).text_size(px(11.5)).text_color(rgb(pal::FAINT.get()))).child(ui(s).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())));
+        let hint = |k: &'static str, s: &'static str| view().flex_row().gap(px(4.0)).child(mono(k).text_size(px(11.5)).text_color(live(t, &pal::FAINT))).child(ui(s).text_size(px(11.5)).text_color(live(t, &pal::FAINT)));
         let dialog = view()
             .w(px(480.0))
             .max_h(px(560.0))
             .rounded(px(8.0))
             .border_1()
-            .border_color(rgb(pal::SEP.get()))
-            .bg(rgb(pal::BG.get()))
+            .border_color(live(t, &pal::SEP))
+            .bg(live(t, &pal::BG))
             .overflow_hidden()
             .label("Select a theme")
             .test_id("theme-picker")
             .on_press(|| {})
             .child(
-                view().h(px(42.0)).flex_none().flex_row().items_center().px(px(14.0)).border_b(px(1.0)).border_color(rgb(pal::LINE_SOFT.get())).child(
+                view().h(px(42.0)).flex_none().flex_row().items_center().px(px(14.0)).border_b(px(1.0)).border_color(live(t, &pal::LINE_SOFT)).child(
                     input()
                         .flex_1()
                         .font_family(SANS)
@@ -281,7 +289,7 @@ pub fn theme_overlay(w: Ws) -> impl IntoElement {
                     .px(px(12.0))
                     .py(px(6.0))
                     .border_t(px(1.0))
-                    .border_color(rgb(pal::LINE_SOFT.get()))
+                    .border_color(live(t, &pal::LINE_SOFT))
                     .child(hint("↑↓", "preview"))
                     .child(hint("↵", "use"))
                     .child(hint("Esc", "back")),
@@ -295,7 +303,7 @@ pub fn theme_overlay(w: Ws) -> impl IntoElement {
             .items_center()
             .pt(px(64.0))
             .test_id("theme-overlay")
-            .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(rgba(pal::BACKDROP.get())).on_press(move || close(w, false)))
+            .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(move || { t.generation.get(); rgba(pal::BACKDROP.get()) }).on_press(move || close(w, false)))
             .child(dialog)
     })
 }

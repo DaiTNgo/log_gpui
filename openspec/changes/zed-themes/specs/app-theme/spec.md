@@ -51,6 +51,21 @@ Khi map key của Zed sang token của app, hệ thống SHALL giữ nghĩa củ
 - **WHEN** người dùng dùng One Light, nơi `syntax.property` là đỏ
 - **THEN** Key trong `size=42` không có màu đỏ, và chỉ dòng ERROR có màu đỏ
 
+### Requirement: Chữ đọc được trên mọi theme
+Sau khi map, chữ SHALL đạt độ tương phản tối thiểu trên nền nó được vẽ lên: 7:1 cho chữ chính trên nền trang, 4.5:1 cho chữ thường (chữ phụ, accent, lỗi, cảnh báo, thành công, màu cú pháp, chữ trên nút accent), 3:1 cho gợi ý và dấu. Màu nào của theme chưa đạt SHALL được kéo về phía màu chữ chính vừa đủ để đạt, giữ hue. Nền có chữ viết lên (kết quả tìm, dòng chọn) SHALL được kéo về phía nền trang nếu cần. Mọi phần tử, kể cả overlay nằm ngoài nội dung chính, SHALL có màu chữ của theme, không rơi về màu mặc định.
+
+#### Scenario: Màu nhạt của Ayu Light
+- **WHEN** người dùng chọn Ayu Light, nơi màu cảnh báo `#F1AD49` chỉ đạt 1.9:1 trên nền
+- **THEN** chữ WARN vẫn mang màu hổ phách nhưng đậm hơn, đạt ít nhất 4.5:1
+
+#### Scenario: Danh sách theme trên theme tối
+- **WHEN** đang dùng One Dark và mở danh sách theme
+- **THEN** tên các theme có màu chữ sáng của One Dark, không phải màu đen
+
+#### Scenario: Dòng có Highlight trên theme tối
+- **WHEN** một quy tắc Highlight tô dòng trên theme tối
+- **THEN** nền dòng đủ tối để chữ đạt 4.5:1
+
 ### Requirement: Chọn theme, xem trước và áp dụng
 Người dùng SHALL chọn theme ở Settings › Appearance hoặc bằng lệnh "Theme: Select" trong Command Palette. Danh sách SHALL nhóm theme sáng và theme tối, ghi nguồn (Built in hay tên file), và lọc được theo tên. Di chuyển trong danh sách của "Theme: Select" SHALL xem trước theme đó trên cả cửa sổ; Esc SHALL trả về theme trước đó; Enter SHALL chọn. Theme được chọn SHALL áp dụng ngay trên mọi cửa sổ và mọi view đang mở (kể cả Focus Pane đã tách), không cần khởi động lại, và SHALL được giữ qua các lần mở app.
 
