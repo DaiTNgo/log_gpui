@@ -246,7 +246,7 @@ pub fn search_field(w: Ws) -> View {
         .label("Regex")
         .test_id("regex")
         .on_press(move || regex.set(!regex.get()))
-        .child(mono(".*").font_weight(FontWeight(600)).text_color(move || {
+        .child(mono(".*").font_weight(weight::semibold()).text_color(move || {
             rgb(if regex.get() {
                 pal::ACCENT.get()
             } else {
@@ -342,9 +342,9 @@ pub fn search_field(w: Ws) -> View {
         .child(history::list(w, Which::Search, me, HISTORY_W))
 }
 
-/// No `gap` between the parts: the live buttons' holder is there, empty, on
-/// a tab that is not live, and a gap before it would widen the right edge.
-/// Each part that shows brings its own `sp::LG` on its left instead.
+/// No `gap` between the parts: each brings its own `sp::LG` on its left. The
+/// live buttons' holder keeps its room on a tab that is not live (empty), so
+/// Search and Go to time do not move on a tab switch (ticket 15).
 pub fn view_bar(w: Ws) -> View {
     view()
         .h(px(size::BAR_H))

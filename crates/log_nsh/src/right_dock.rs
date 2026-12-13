@@ -8,6 +8,35 @@ use nsh_core::element::input;
 use nsh_core::keymap::When;
 use nsh_core::{TouchEvent, TouchPhase};
 
+/// Where the names in the dock's lists start: a Filter column's (after its
+/// chevron and gap), the Time label, the Columns' names (inside their
+/// `sp::SM` margin), and what an open Filter column shows under its name.
+const NAME_X: f32 = 29.0;
+/// The + of "Filter by column": 2 pt right of the chevrons above it, so the
+/// thinner glyph reads in line with them (its own).
+const ADD_X: f32 = 15.0;
+/// A dock footer's button: wider than tall, as in the left dock's footer.
+const FOOT_BTN_W: f32 = 26.0;
+/// The dot on the Filter's footer button while it has conditions on: smaller
+/// than `size::DOT`, it sits in the button's corner.
+const ON_DOT: f32 = 5.0;
+/// The Time Range row: its 22 pt fields with 3 pt above and below.
+const TIME_ROW_H: f32 = 28.0;
+/// Room for "Time" (12 pt) before the From field.
+const TIME_LABEL_W: f32 = 42.0;
+/// A Filter column's name, before its summary: room for MODULE in 12 pt mono.
+const COL_NAME_W: f32 = 80.0;
+/// A Filter Value's checkbox, beside its 12 pt mono value.
+const CHECK_BOX: f32 = 13.0;
+/// The empty Highlights panel's hint inset (its own).
+const HINT_X: f32 = 18.0;
+/// A Highlight Palette swatch to pick (new rule, recolor).
+const SWATCH: f32 = 18.0;
+/// The swatches under a rule being recolored: past its grip, under its color.
+const RECOLOR_X: f32 = 30.0;
+/// Why a rule being edited was not taken: under its condition field.
+const EDIT_ERR_X: f32 = 42.0;
+
 pub fn right_dock(w: Ws) -> impl IntoElement {
     let Ws { side, panel, cols, fh, .. } = w;
     let merged = move || w.merged();
@@ -21,12 +50,12 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                 let row = move |label: String, on: bool, key: String| {
                     let k = key.clone();
                     row_btn()
-                        .h(px(26.0))
-                        .gap(px(8.0))
-                        .pl(px(23.0))
-                        .pr(px(8.0))
-                        .mx(px(6.0))
-                        .rounded(px(5.0))
+                        .h(px(size::ROW_H))
+                        .gap(px(sp::MD))
+                        .pl(px(NAME_X - sp::SM))
+                        .pr(px(sp::MD))
+                        .mx(px(sp::SM))
+                        .rounded(px(radius::MD))
                         .test_id(&format!("col-{key}"))
                         // Switched here, SOURCE no longer follows Settings' Source Column.
                         .on_press(move || cols.update(|c| c.flip(&k)))
@@ -39,29 +68,29 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                 let listed = Cols::listed(&fields, m);
                 let fixed = |label: &'static str, note: &'static str, id: &'static str| {
                     view()
-                        .h(px(26.0))
+                        .h(px(size::ROW_H))
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
-                        .pl(px(23.0))
-                        .pr(px(8.0))
-                        .mx(px(6.0))
+                        .gap(px(sp::MD))
+                        .pl(px(NAME_X - sp::SM))
+                        .pr(px(sp::MD))
+                        .mx(px(sp::SM))
                         .test_id(id)
                         .child(mono(label).flex_1().text_color(rgb(pal::FG.get())))
-                        .child(ui(note).text_size(px(11.0)).text_color(rgb(pal::FAINT.get())))
+                        .child(ui(note).text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())))
                 };
                 // "Show all" while a column of the format, or SOURCE, is off.
                 let show_all = (c.hidden(&fields, m) > 0).then(|| {
                     pressable()
-                        .h(px(22.0))
-                        .px(px(8.0))
-                        .rounded(px(4.0))
+                        .h(px(size::BTN_SM))
+                        .px(px(sp::MD))
+                        .rounded(px(radius::MD))
                         .items_center()
                         .justify_center()
                         .label("Show every column of the Log Format")
                         .test_id("cols-show-all")
                         .on_press(move || w.show_all_columns())
-                        .child(ui("Show all").text_size(px(11.5)).text_color(rgb(pal::ACCENT.get())))
+                        .child(ui("Show all").text_size(px(font::SM)).text_color(rgb(pal::ACCENT.get())))
                 });
                 let mut list = view().child(head(Panel::Columns.label(), "", show_all));
                 for (i, x) in listed.into_iter().enumerate() {
@@ -70,7 +99,7 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                         ViewCol::Source => row("SOURCE".into(), c.source, "source".into()),
                         x => row(x.name(), c.on(x.key()), x.key().to_string()),
                     };
-                    list = list.child(if i == 0 { r.mt(px(4.0)) } else { r });
+                    list = list.child(if i == 0 { r.mt(px(sp::XS)) } else { r });
                 }
                 list.child(fixed("MESSAGE", "always shown", "col-message")).child(untracked(|| detected_columns(w)))
             }
@@ -80,12 +109,12 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
         // one that shows does nothing, so a stray click never closes the dock), then
         // the one that hides the dock.
         let mut footer = view()
-            .h(px(28.0))
+            .h(px(size::SMALL_BAR_H))
             .flex_none()
             .flex_row()
             .items_center()
-            .gap(px(2.0))
-            .px(px(6.0))
+            .gap(px(sp::XXS))
+            .px(px(sp::SM))
             .bg(rgb(pal::CHROME.get()))
             .border_t(px(1.0))
             .border_color(rgb(pal::LINE.get()))
@@ -93,22 +122,22 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
         for p in Panel::FOOTER {
             let on = move || panel.get() == p;
             footer = footer.child(
-                box_btn(26.0, 22.0, 4.0)
+                box_btn(FOOT_BTN_W, size::BTN_SM, radius::MD)
                     .label(p.tip())
                     .test_id(p.button_id())
                     .on_press(move || panel.set(p))
                     .relative()
-                    .child(icon(p.icon(), 14.0).text_color(move || rgb(if on() { pal::ACCENT.get() } else { pal::MUTED.get() })))
+                    .child(icon(p.icon(), size::ICON).text_color(move || rgb(if on() { pal::ACCENT.get() } else { pal::MUTED.get() })))
                     // A dot while the Filter has conditions on.
-                    .child(when(move || p == Panel::Filter && fh.active(w) > 0, move || view().absolute().top(px(3.0)).right(px(4.0)).child(dynamic(move || dot(if fh.paused() { pal::GHOST.get() } else { pal::ACCENT.get() }, 5.0))))),
+                    .child(when(move || p == Panel::Filter && fh.active(w) > 0, move || view().absolute().top(px(sp::TINY)).right(px(sp::XS)).child(dynamic(move || dot(if fh.paused() { pal::GHOST.get() } else { pal::ACCENT.get() }, ON_DOT))))),
             );
         }
         let footer = footer.child(spacer()).child(
-            box_btn(26.0, 22.0, 4.0)
+            box_btn(FOOT_BTN_W, size::BTN_SM, radius::MD)
                 .label("Hide the right dock  ⌘⌥B")
                 .test_id("hide-right-dock")
                 .on_press(move || side.set(false))
-                .child(icon(ic::RIGHT_DOCK, 14.0).text_color(rgb(pal::ACCENT.get()))),
+                .child(icon(ic::RIGHT_DOCK, size::ICON).text_color(rgb(pal::ACCENT.get()))),
         );
         view()
             .w(move || px(crate::bottom::dock_w(w, false)))
@@ -142,19 +171,19 @@ fn detected_columns(w: Ws) -> impl IntoElement {
         if keys.is_empty() {
             return v;
         }
-        v = v.child(ui("Detected").pl(px(23.0)).pt(px(8.0)).pb(px(2.0)).text_size(px(11.0)).text_color(rgb(pal::FAINT.get())).test_id("cols-detected"));
+        v = v.child(ui("Detected").pl(px(NAME_X - sp::SM)).pt(px(sp::MD)).pb(px(sp::XXS)).text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())).test_id("cols-detected"));
         for (key, _) in keys {
             let k2 = key.clone();
             let on = move || w.det_cols.with(|v| v.contains(&k2));
             let k3 = key.clone();
             v = v.child(
                 row_btn()
-                    .h(px(26.0))
-                    .gap(px(8.0))
-                    .pl(px(23.0))
-                    .pr(px(8.0))
-                    .mx(px(6.0))
-                    .rounded(px(5.0))
+                    .h(px(size::ROW_H))
+                    .gap(px(sp::MD))
+                    .pl(px(NAME_X - sp::SM))
+                    .pr(px(sp::MD))
+                    .mx(px(sp::SM))
+                    .rounded(px(radius::MD))
                     .test_id(&format!("col-det-{key}"))
                     .on_press(move || {
                         let mut v = w.det_cols.get_untracked();
@@ -177,18 +206,18 @@ fn detected_columns(w: Ws) -> impl IntoElement {
 /// A panel's head line: its name, a summary, and an action on the right.
 fn head(name: &'static str, sum: impl IntoReactive<SharedString>, action: Option<View>) -> View {
     let mut h = view()
-        .h(px(32.0))
+        .h(px(size::TAB_BAR_H))
         .flex_none()
         .flex_row()
         .items_center()
-        .gap(px(8.0))
-        .pl(px(12.0))
-        .pr(px(8.0))
+        .gap(px(sp::MD))
+        .pl(px(sp::XL))
+        .pr(px(sp::MD))
         .border_b(px(1.0))
         .border_color(rgb(pal::CELL_LINE.get()))
         .test_id("panel-head")
-        .child(ui(name).text_size(px(12.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG.get())))
-        .child(ui(sum).flex_1().truncate().text_size(px(11.5)).text_color(rgb(pal::FAINT.get())).test_id("panel-sum"));
+        .child(ui(name).text_size(px(font::MONO)).font_weight(weight::semibold()).text_color(rgb(pal::FG.get())))
+        .child(ui(sum).flex_1().truncate().text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())).test_id("panel-sum"));
     if let Some(a) = action {
         h = h.child(a);
     }
@@ -198,19 +227,19 @@ fn head(name: &'static str, sum: impl IntoReactive<SharedString>, action: Option
 /// A small text button in the accent color.
 fn link(label: impl IntoReactive<SharedString>, id: String, press: impl Fn() + 'static) -> View {
     row_btn()
-        .h(px(22.0))
-        .gap(px(5.0))
-        .px(px(6.0))
-        .rounded(px(4.0))
+        .h(px(size::BTN_SM))
+        .gap(px(sp::XS))
+        .px(px(sp::SM))
+        .rounded(px(radius::MD))
         .test_id(&id)
         .on_press(press)
-        .child(ui(label).text_size(px(11.5)).text_color(rgb(pal::ACCENT.get())))
+        .child(ui(label).text_size(px(font::SM)).text_color(rgb(pal::ACCENT.get())))
 }
 
 /// A checkbox of a Filter Value: ticked shows the value; in Hide mode it is crossed out in grey.
 fn value_checkbox(ticked: bool, hide: bool) -> View {
     let (color, mark) = if hide { (pal::FAINT.get(), ic::CLOSE) } else { (pal::ACCENT.get(), ic::CHECK) };
-    checkbox(ticked, 13.0, color, mark)
+    checkbox(ticked, CHECK_BOX, color, mark)
 }
 
 /// The Filter panel: the Time Range, a row per column, "+ Filter by column".
@@ -220,9 +249,9 @@ fn filter(w: Ws) -> View {
     let time_field = |placeholder: &'static str, sig: Signal<String>, id: &'static str| {
         input()
             .flex_1()
-            .h(px(22.0))
-            .px(px(6.0))
-            .rounded(px(4.0))
+            .h(px(size::BTN_SM))
+            .px(px(sp::SM))
+            .rounded(px(radius::MD))
             .border_1()
             .border_color(move || {
                 let t = sig.get();
@@ -230,14 +259,25 @@ fn filter(w: Ws) -> View {
             })
             .bg(rgb(pal::BG.get()))
             .font_family(MONO)
-            .text_size(px(11.5))
+            .text_size(px(font::SM))
             .placeholder(placeholder)
             .value(sig)
             .on_change(move |s: &str| sig.set(s.to_string()))
             .test_id(&id)
     };
-    // Only "paused" while the Filter is paused; nothing while it runs.
-    let summary = move || SharedString::from(if fh.active(w) > 0 && fh.paused() { "paused" } else { "" });
+    // The empty state while no column has a condition and no Time Range, "paused"
+    // while the Filter is paused, nothing while it runs. Said in the head, not
+    // in a line of its own, so the rows below do not move when the first
+    // condition comes or the last goes (ticket 18).
+    let summary = move || {
+        SharedString::from(if fh.active(w) == 0 {
+            "No conditions — every line shows"
+        } else if fh.paused() {
+            "paused"
+        } else {
+            ""
+        })
+    };
     // "Clear all", while the Filter has a condition or a Time Range: every condition goes, with an Undo.
     let clear_all = dynamic(move || {
         if fh.active(w) == 0 {
@@ -251,47 +291,44 @@ fn filter(w: Ws) -> View {
             return view();
         }
         let paused = fh.paused();
-        box_btn(22.0, 22.0, 4.0)
-            .ml(px(4.0))
-            .bg(if paused { rgb(pal::ACCENT_SOFT.get()) } else { rgba(0) })
+        box_btn(size::BTN_SM, size::BTN_SM, radius::MD)
+            .ml(px(sp::XS))
+            .bg(if paused { rgb(pal::ACCENT_SOFT.get()) } else { no_ground() })
             .label(if paused { "Resume Filter" } else { "Pause Filter — every line goes to the Bottom View, conditions are kept" })
             .test_id("filter-pause")
             .on_press(move || fh.set_paused(!fh.paused()))
-            .child(icon(if paused { "M5 3.5l7 4.5-7 4.5z" } else { "M5.5 3.5v9 M10.5 3.5v9" }, 12.0).text_color(rgb(if paused { pal::ACCENT.get() } else { pal::MUTED.get() })))
+            .child(icon(if paused { "M5 3.5l7 4.5-7 4.5z" } else { "M5.5 3.5v9 M10.5 3.5v9" }, size::ICON_SM).text_color(rgb(if paused { pal::ACCENT.get() } else { pal::MUTED.get() })))
     });
     view()
         .child(head(Panel::Filter.label(), summary, Some(view().flex_row().items_center().child(clear_all).child(pause))))
         .child(
             view()
-                .mt(px(4.0))
-                .h(px(28.0))
+                .mt(px(sp::XS))
+                .h(px(TIME_ROW_H))
                 .label("Any time form a log line has, such as 10:30, 2026-12-08 10:30:00 or -15m")
                 .flex_row()
                 .items_center()
-                .gap(px(6.0))
-                .pl(px(29.0))
-                .pr(px(14.0))
-                .child(ui("Time").w(px(42.0)).text_size(px(12.0)).text_color(rgb(pal::FG.get())))
+                .gap(px(sp::SM))
+                .pl(px(NAME_X))
+                .pr(px(sp::XL2))
+                .child(ui("Time").w(px(TIME_LABEL_W)).text_size(px(font::MONO)).text_color(rgb(pal::FG.get())))
                 .child(time_field("from", time_from, "time-from"))
                 .child(ui("–").text_color(rgb(pal::GHOST.get())))
                 .child(time_field("to", time_to, "time-to"))
                 // × while From or To has something: empties both, with an Undo.
+                // Empty, its room stays, so the fields keep their width while typing.
                 .child(dynamic(move || {
                     if time_from.get().trim().is_empty() && time_to.get().trim().is_empty() {
-                        return view();
+                        return view().w(px(size::BADGE_H)).h(px(size::BADGE_H)).flex_none();
                     }
-                    box_btn(18.0, 18.0, 4.0)
+                    box_btn(size::BADGE_H, size::BADGE_H, radius::MD)
                         .flex_none()
                         .label("Clear the Time Range")
                         .test_id("time-clear")
                         .on_press(move || fh.clear_time(w))
-                        .child(icon(ic::CLOSE, 10.0).text_color(rgb(pal::MUTED.get())))
+                        .child(icon(ic::CLOSE, size::ICON_XS).text_color(rgb(pal::MUTED.get())))
                 })),
         )
-        // No column has a condition and no Time Range: the empty state.
-        .child(when(move || fh.active(w) == 0, move || {
-            ui("No conditions — every line shows").pl(px(15.0)).pt(px(4.0)).pb(px(2.0)).text_size(px(11.5)).text_color(rgb(pal::HINT.get())).test_id("filter-empty")
-        }))
         .child(dynamic(move || {
             let shown = fh.shown.get();
             // SOURCE means something only while several files show merged.
@@ -304,39 +341,39 @@ fn filter(w: Ws) -> View {
         }))
         .child(
             view()
-                .h(px(26.0))
+                .h(px(size::ROW_H))
                 .flex_row()
                 .items_center()
-                .gap(px(7.0))
-                .pl(px(15.0))
+                .gap(px(sp::SM))
+                .pl(px(ADD_X))
                 .cursor_pointer()
                 .test_id("filter-by-column")
                 .on_press(move || fh.adding.set(!fh.adding.get_untracked()))
-                .child(icon(ic::PLUS, 10.0).text_color(rgb(pal::ACCENT.get())))
-                .child(ui("Filter by column").text_size(px(12.0)).text_color(rgb(pal::ACCENT.get()))),
+                .child(icon(ic::PLUS, size::ICON_XS).text_color(rgb(pal::ACCENT.get())))
+                .child(ui("Filter by column").text_size(px(font::MONO)).text_color(rgb(pal::ACCENT.get()))),
         )
         .child(when(move || fh.adding.get(), move || {
             dynamic(move || {
                 let shown = fh.shown.get();
-                let mut menu = view().mx(px(10.0)).py(px(4.0)).rounded(px(6.0)).border_1().border_color(rgb(pal::LINE.get())).bg(rgb(pal::BG.get())).test_id("filter-pick");
+                let mut menu = view().mx(px(sp::LG)).py(px(sp::XS)).rounded(px(radius::MD)).border_1().border_color(rgb(pal::LINE.get())).bg(rgb(pal::BG.get())).test_id("filter-pick");
                 let cols: Vec<_> = fh.columns.get().into_iter().filter(|c| !shown.contains(&c.key)).collect();
                 if cols.is_empty() {
-                    menu = menu.child(ui("Every column has a row").px(px(10.0)).py(px(4.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())));
+                    menu = menu.child(ui("Every column has a row").px(px(sp::LG)).py(px(sp::XS)).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())));
                 }
                 for c in cols {
                     let key = c.key.clone();
                     // The column's name only; "too many values" (no number) on one that cannot be filtered.
                     let n = if c.overflow { "too many values" } else { "" };
                     let mut item = view()
-                        .h(px(24.0))
+                        .h(px(size::BTN))
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
-                        .px(px(10.0))
+                        .gap(px(sp::MD))
+                        .px(px(sp::LG))
                         .test_id(&format!("fpick-{key}"))
                         .child(mono(c.name.clone()).flex_1().text_color(rgb(if c.overflow { pal::GHOST.get() } else { pal::FG.get() })))
-                        .child(ui(if is_detected(&c.key) { "detected" } else { "" }).text_size(px(10.5)).text_color(rgb(pal::FAINT.get())))
-                        .child(ui(n).text_size(px(11.0)).text_color(rgb(pal::FAINT.get())));
+                        .child(ui(if is_detected(&c.key) { "detected" } else { "" }).text_size(px(font::XS)).text_color(rgb(pal::FAINT.get())))
+                        .child(ui(n).text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())));
                     if c.overflow {
                         const WHY: &str = "Too many values to filter (at most 1000). Search for it instead.";
                         // Not added: says why, in the tooltip and when picked.
@@ -381,13 +418,13 @@ fn column_row(w: Ws, key: String) -> View {
         });
         let k = key.clone();
         row_btn()
-            .h(px(26.0))
-            .gap(px(7.0))
-            .pl(px(13.0))
-            .pr(px(12.0))
+            .h(px(size::ROW_H))
+            .gap(px(sp::SM))
+            .pl(px(NAME_X - size::ICON_XS - sp::SM))
+            .pr(px(sp::XL))
             .test_id(&format!("fcol-{key}"))
             // Its column is not in the Log Format any more: kept, matching nothing.
-            .opacity(if w.column_gone(&key) { 0.45 } else { 1.0 })
+            .opacity(if w.column_gone(&key) { alpha::DIM } else { 1.0 })
             .on_press(move || {
                 let mut o = fh.open.get_untracked();
                 if let Some(i) = o.iter().position(|x| *x == k) {
@@ -397,14 +434,14 @@ fn column_row(w: Ws, key: String) -> View {
                 }
                 fh.open.set(o);
             })
-            .child(icon(if open { ic::CHEV_DOWN } else { ic::CHEV_RIGHT }, 10.0).text_color(rgb(pal::MUTED.get())))
-            .child(mono(name).w(px(80.0)).truncate().text_color(rgb(pal::FG.get())))
+            .child(icon(if open { ic::CHEV_DOWN } else { ic::CHEV_RIGHT }, size::ICON_XS).text_color(rgb(pal::MUTED.get())))
+            .child(mono(name).w(px(COL_NAME_W)).truncate().text_color(rgb(pal::FG.get())))
             .child(
                 ui(sum)
                     .flex_1()
                     .truncate()
-                    .text_size(px(11.5))
-                    .font_weight(FontWeight(if on { 500 } else { 400 }))
+                    .text_size(px(font::SM))
+                    .font_weight(if on { weight::medium() } else { weight::normal() })
                     .text_color(rgb(if !on { pal::GHOST.get() } else if hide { pal::MUTED.get() } else { pal::ACCENT.get() }))
                     .test_id(&format!("fsum-{key}")),
             )
@@ -426,19 +463,19 @@ fn expanded(w: Ws, key: String) -> View {
         let on = move || hide() == to_hide;
         let on2 = on.clone();
         view()
-            .h(px(20.0))
-            .px(px(8.0))
-            .rounded(px(4.0))
+            .h(px(size::BTN_XS))
+            .px(px(sp::MD))
+            .rounded(px(radius::MD))
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .bg(move || if on() { rgb(pal::BG.get()) } else { rgba(0) })
+            .bg(move || if on() { rgb(pal::BG.get()) } else { no_ground() })
             .test_id(&format!("fmode-{key}-{}", if to_hide { "hide" } else { "show" }))
             .on_press({
                 let key = key.clone();
                 move || fh.edit(|f| f.set_hide(&key, to_hide))
             })
-            .child(ui(label).text_size(px(11.5)).text_color(move || rgb(if on2() { pal::FG.get() } else { pal::MUTED.get() })))
+            .child(ui(label).text_size(px(font::SM)).text_color(move || rgb(if on2() { pal::FG.get() } else { pal::MUTED.get() })))
     };
     let k_find = key.clone();
     let k_add = key.clone();
@@ -456,27 +493,27 @@ fn expanded(w: Ws, key: String) -> View {
     };
     let add2 = add.clone();
     view()
-        .pl(px(30.0))
-        .pr(px(12.0))
-        .pb(px(6.0))
-        .gap(px(4.0))
+        .pl(px(NAME_X))
+        .pr(px(sp::XL))
+        .pb(px(sp::SM))
+        .gap(px(sp::XS))
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(8.0))
-                .child(view().flex_row().p(px(2.0)).rounded(px(5.0)).bg(rgb(pal::HOVER.get())).label("Hide Mode").child(seg("Show only", false)).child(seg("Hide", true))),
+                .gap(px(sp::MD))
+                .child(view().flex_row().p(px(sp::XXS)).rounded(px(radius::MD)).bg(rgb(pal::HOVER.get())).label("Hide Mode").child(seg("Show only", false)).child(seg("Hide", true))),
         )
         .child(
             input()
-                .h(px(22.0))
-                .px(px(6.0))
-                .rounded(px(4.0))
+                .h(px(size::BTN_SM))
+                .px(px(sp::SM))
+                .rounded(px(radius::MD))
                 .border_1()
                 .border_color(rgb(pal::LINE.get()))
                 .bg(rgb(pal::BG.get()))
                 .font_family(MONO)
-                .text_size(px(11.5))
+                .text_size(px(font::SM))
                 .placeholder("Find or add value…")
                 .label("Find or add a value")
                 .value(q)
@@ -500,10 +537,10 @@ fn expanded(w: Ws, key: String) -> View {
                 let d = display.clone();
                 list = list.child(
                     row_btn()
-                        .h(px(22.0))
-                        .gap(px(7.0))
-                        .px(px(4.0))
-                        .rounded(px(4.0))
+                        .h(px(size::BTN_SM))
+                        .gap(px(sp::SM))
+                        .px(px(sp::XS))
+                        .rounded(px(radius::MD))
                         .test_id(&format!("fval-{key}-{folded}"))
                         .on_press(move || fh.edit(|f| f.toggle_value(&k, &d)))
                         .child(value_checkbox(on, hide))
@@ -515,15 +552,15 @@ fn expanded(w: Ws, key: String) -> View {
                 let t2 = t.clone();
                 list = list.child(
                     row_btn()
-                        .h(px(22.0))
-                        .gap(px(7.0))
-                        .px(px(4.0))
-                        .rounded(px(4.0))
+                        .h(px(size::BTN_SM))
+                        .gap(px(sp::SM))
+                        .px(px(sp::XS))
+                        .rounded(px(radius::MD))
                         .test_id(&format!("fcustom-{key}-{t}"))
                         .on_press(move || fh.edit(|f| f.remove_custom(&k, &t2)))
                         .child(value_checkbox(true, hide))
                         .child(mono(format!("“{t}”")).truncate().text_color(rgb(pal::FG.get())))
-                        .child(ui("contains").text_size(px(11.0)).text_color(rgb(pal::FAINT.get()))),
+                        .child(ui("contains").text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get()))),
                 );
             }
             let exact = values.iter().any(|v| v.0.to_lowercase() == ql);
@@ -551,30 +588,30 @@ fn highlights(w: Ws) -> View {
         SharedString::from(format!("{} on", fh.rules.with(|r| r.iter().filter(|r| r.on).count()) + texts))
     };
     let new_btn = row_btn()
-        .h(px(22.0))
-        .gap(px(5.0))
-        .px(px(6.0))
-        .rounded(px(4.0))
+        .h(px(size::BTN_SM))
+        .gap(px(sp::XS))
+        .px(px(sp::SM))
+        .rounded(px(radius::MD))
         .label("New Highlight Rule")
         .test_id("hl-new")
         .on_press(move || {
             fh.new_open.set(!fh.new_open.get_untracked());
             fh.new_err.set(String::new());
         })
-        .child(icon(ic::PLUS, 10.0).text_color(rgb(pal::ACCENT.get())))
-        .child(ui("New rule").text_size(px(11.5)).text_color(rgb(pal::ACCENT.get())));
+        .child(icon(ic::PLUS, size::ICON_XS).text_color(rgb(pal::ACCENT.get())))
+        .child(ui("New rule").text_size(px(font::SM)).text_color(rgb(pal::ACCENT.get())));
     view()
         .child(head(Panel::Highlights.label(), sum, Some(new_btn)))
         .child(when(move || fh.new_open.get(), move || untracked(|| new_rule(w))))
         .child(dynamic(move || {
             let rules = fh.rules.get();
             if rules.is_empty() {
-                return view().pt(px(10.0)).px(px(18.0)).child(text("A Highlight Rule paints every row that matches it.").font_family(SANS).text_size(px(11.5)).text_color(rgb(pal::HINT.get())));
+                return view().pt(px(sp::LG)).px(px(HINT_X)).child(text("A Highlight Rule paints every row that matches it.").font_family(SANS).text_size(px(font::SM)).text_color(rgb(pal::HINT.get())));
             }
             // Built again when a rule starts or ends being edited or recolored,
             // not while its field is typed in.
             let (editing, recolor) = (fh.editing.get(), fh.recolor.get());
-            let mut list = view().pt(px(4.0)).test_id("hl-rules");
+            let mut list = view().pt(px(sp::XS)).test_id("hl-rules");
             for r in rules {
                 let id = r.id;
                 list = list.child(rule_row(w, r, editing == Some(id)));
@@ -600,7 +637,7 @@ fn highlights(w: Ws) -> View {
             if hs.is_empty() {
                 return list;
             }
-            list = list.child(ui("Text Highlights  H").pl(px(14.0)).pt(px(10.0)).pb(px(2.0)).text_size(px(11.0)).text_color(rgb(pal::FAINT.get())).test_id("hl-texts"));
+            list = list.child(ui("Text Highlights  H").pl(px(sp::XL2)).pt(px(sp::LG)).pb(px(sp::XXS)).text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())).test_id("hl-texts"));
             let off = w.marks.hl_off.get();
             for h in hs {
                 let key = h.key();
@@ -608,26 +645,26 @@ fn highlights(w: Ws) -> View {
                 let (k1, k2) = (key.clone(), key.clone());
                 list = list.child(
                     view()
-                        .h(px(26.0))
+                        .h(px(size::ROW_H))
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
-                        .pl(px(14.0))
-                        .pr(px(6.0))
-                        .mx(px(6.0))
-                        .rounded(px(5.0))
+                        .gap(px(sp::MD))
+                        .pl(px(sp::XL2))
+                        .pr(px(sp::SM))
+                        .mx(px(sp::SM))
+                        .rounded(px(radius::MD))
                         .hover_bg()
-                        .opacity(if on { 1.0 } else { 0.6 })
+                        .opacity(if on { 1.0 } else { alpha::INACTIVE })
                         .label("Text Highlight — paints the text everywhere")
-                        .child(view().w(px(12.0)).h(px(12.0)).rounded(px(3.0)).flex_none().bg(rgb(crate::marks::paint_rgb(&h.color))))
+                        .child(view().w(px(size::ICON_SM)).h(px(size::ICON_SM)).rounded(px(radius::SM)).flex_none().bg(rgb(crate::marks::paint_rgb(&h.color))))
                         .child(mono(h.text.clone()).flex_1().truncate().text_color(rgb(pal::FG.get())))
                         .child(view().cursor_pointer().test_id(&format!("hl-text-{key}")).on_press(move || w.flip_text_highlight(&k1)).child(switch(on)))
                         .child(
-                            box_btn(20.0, 20.0, 4.0)
+                            box_btn(size::BTN_XS, size::BTN_XS, radius::MD)
                                 .label("Remove the highlight everywhere")
                                 .test_id(&format!("hl-text-remove-{key}"))
                                 .on_press(move || w.remove_text_highlight(&k2))
-                                .child(icon(ic::CLOSE, 10.0).text_color(rgb(pal::MUTED.get()))),
+                                .child(icon(ic::CLOSE, size::ICON_XS).text_color(rgb(pal::MUTED.get()))),
                         ),
                 );
             }
@@ -638,13 +675,13 @@ fn highlights(w: Ws) -> View {
 fn new_rule(w: Ws) -> View {
     let fh = w.fh;
     let add = move || fh.add_rule();
-    let mut swatches = view().flex_row().items_center().gap(px(6.0));
+    let mut swatches = view().flex_row().items_center().gap(px(sp::SM));
     for (i, c) in rule_colors().iter().copied().enumerate() {
         swatches = swatches.child(
             view()
-                .w(px(18.0))
-                .h(px(18.0))
-                .rounded(px(4.0))
+                .w(px(SWATCH))
+                .h(px(SWATCH))
+                .rounded(px(radius::MD))
                 .cursor_pointer()
                 .bg(rgb(c))
                 .border_2()
@@ -654,23 +691,23 @@ fn new_rule(w: Ws) -> View {
         );
     }
     view()
-        .mx(px(10.0))
-        .my(px(8.0))
-        .p(px(8.0))
-        .gap(px(8.0))
-        .rounded(px(6.0))
+        .mx(px(sp::LG))
+        .my(px(sp::MD))
+        .p(px(sp::MD))
+        .gap(px(sp::MD))
+        .rounded(px(radius::MD))
         .border_1()
         .border_color(rgb(pal::LINE.get()))
         .bg(rgb(pal::BG.get()))
         .child(
             input()
-                .h(px(24.0))
-                .px(px(6.0))
-                .rounded(px(4.0))
+                .h(px(size::BTN))
+                .px(px(sp::SM))
+                .rounded(px(radius::MD))
                 .border_1()
                 .border_color(move || rgb(if fh.new_err.get().is_empty() { pal::LINE.get() } else { pal::ERROR.get() }))
                 .font_family(MONO)
-                .text_size(px(11.5))
+                .text_size(px(font::SM))
                 .placeholder("LEVEL = ERROR, or timeout && payment")
                 .label("A column value (LEVEL = ERROR) or words to find in the line")
                 .value(fh.new_text)
@@ -682,11 +719,11 @@ fn new_rule(w: Ws) -> View {
                 .test_id("hl-new-input"),
         )
         .child(swatches.child(spacer()).child(link("Add", "hl-add".to_string(), add)))
-        .child(when(move || !fh.new_err.get().is_empty(), move || ui(move || SharedString::from(fh.new_err.get())).text_size(px(11.0)).text_color(rgb(pal::ERROR.get())).test_id("hl-error")))
+        .child(why_line(fh.new_err, "hl-error"))
 }
 
 /// How tall a rule's row is: a drag moves it by as many places as rows it went.
-const RULE_ROW: f32 = 26.0;
+const RULE_ROW: f32 = size::ROW_H;
 
 /// A press, move or lift on a rule's grip or condition: dragging it up or
 /// down puts it at another place of the list (the rule on top wins).
@@ -738,8 +775,8 @@ fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
         _ => None,
     };
     let grip = view()
-        .w(px(10.0))
-        .h(px(20.0))
+        .w(px(size::ICON_XS))
+        .h(px(size::BTN_XS))
         .flex_none()
         .items_center()
         .justify_center()
@@ -747,11 +784,11 @@ fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
         .label("Drag to reorder: the rule on top wins")
         .test_id(&format!("hl-grip-{id}"))
         .on_touch(move |e: &TouchEvent| rule_touch(w, id, e))
-        .child(icon(ic::GRIP, 10.0).text_color(move || rgba(if fh.hover.get() == Some(id) || fh.drag.get().is_some_and(|d| d.0 == id) { (pal::FAINT.get() << 8) | 0xFF } else { 0 })));
+        .child(icon(ic::GRIP, size::ICON_XS).text_color(move || rgba(if fh.hover.get() == Some(id) || fh.drag.get().is_some_and(|d| d.0 == id) { (pal::FAINT.get() << 8) | 0xFF } else { 0 })));
     let swatch = view()
-        .w(px(12.0))
-        .h(px(12.0))
-        .rounded(px(3.0))
+        .w(px(size::ICON_SM))
+        .h(px(size::ICON_SM))
+        .rounded(px(radius::SM))
         .flex_none()
         .cursor_pointer()
         .bg(rgb(r.color))
@@ -767,14 +804,14 @@ fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
             .min_w(px(0.0))
             .child(
                 input()
-                    .h(px(22.0))
-                    .px(px(6.0))
-                    .rounded(px(4.0))
+                    .h(px(size::BTN_SM))
+                    .px(px(sp::SM))
+                    .rounded(px(radius::MD))
                     .border_1()
                     .border_color(move || rgb(if fh.edit_err.get().is_empty() { pal::ACCENT_RING.get() } else { pal::ERROR.get() }))
                     .bg(rgb(pal::BG.get()))
                     .font_family(MONO)
-                    .text_size(px(11.5))
+                    .text_size(px(font::SM))
                     .label("The rule's condition: Enter keeps it, Esc leaves it as it was")
                     .value(fh.edit_text)
                     .auto_focus(true)
@@ -803,7 +840,7 @@ fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
         view()
             .flex_1()
             .min_w(px(0.0))
-            .h(px(20.0))
+            .h(px(size::BTN_XS))
             .justify_center()
             .label("Double-click to edit")
             .test_id(&format!("hl-text-{id}"))
@@ -819,14 +856,14 @@ fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
         .h(px(RULE_ROW))
         .flex_row()
         .items_center()
-        .gap(px(6.0))
-        .pl(px(4.0))
-        .pr(px(6.0))
-        .mx(px(6.0))
-        .rounded(px(5.0))
+        .gap(px(sp::SM))
+        .pl(px(sp::XS))
+        .pr(px(sp::SM))
+        .mx(px(sp::SM))
+        .rounded(px(radius::MD))
         .hover_bg()
         // Off, or on a column the Log Space shown has not (it paints nothing there): dimmed.
-        .opacity(if gone.is_some() { 0.45 } else if !r.on { 0.6 } else { 1.0 })
+        .opacity(if gone.is_some() { alpha::DIM } else if !r.on { alpha::INACTIVE } else { 1.0 })
         .label(match &gone {
             Some(c) => format!("This Log Space has no column {c}"),
             None => "Highlight Rule — tints the rows".to_string(),
@@ -843,18 +880,30 @@ fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
         .child(condition)
         .child(view().cursor_pointer().test_id(&format!("hl-rule-{id}")).on_press(move || fh.flip_rule(id)).child(switch(r.on)))
         .child(
-            box_btn(20.0, 20.0, 4.0)
+            box_btn(size::BTN_XS, size::BTN_XS, radius::MD)
                 .label("Remove the rule")
                 .test_id(&format!("hl-remove-{id}"))
                 .on_press(move || fh.remove_rule(w, id))
-                .child(icon(ic::CLOSE, 10.0).text_color(rgb(pal::MUTED.get()))),
+                .child(icon(ic::CLOSE, size::ICON_XS).text_color(rgb(pal::MUTED.get()))),
         );
     if !editing {
         return row;
     }
     // Why Enter could not take what is typed, under the field.
-    view().child(row).child(when(move || !fh.edit_err.get().is_empty(), move || {
-        ui(move || SharedString::from(fh.edit_err.get())).pl(px(42.0)).pr(px(12.0)).pb(px(4.0)).text_size(px(11.0)).text_color(rgb(pal::ERROR.get())).test_id("hl-edit-error")
+    view().child(row).child(why_line(fh.edit_err, "hl-edit-error").pl(px(EDIT_ERR_X)).pr(px(sp::XL)).pb(px(sp::XS)))
+}
+
+/// Why a Highlight Rule could not be taken, under its field. Its line is kept
+/// while the field is open (a no-break space while there is nothing to say), so the
+/// rules below do not move as the message comes and goes (ticket 18).
+fn why_line(err: Signal<String>, id: &'static str) -> View {
+    view().child(dynamic(move || {
+        let e = err.get();
+        if e.is_empty() {
+            // A no-break space: a line of text, but not a blank "text" to tests.
+            return ui("\u{a0}").text_size(px(font::CAP));
+        }
+        ui(e).text_size(px(font::CAP)).text_color(rgb(pal::ERROR.get())).test_id(id)
     }))
 }
 
@@ -863,13 +912,13 @@ fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
 fn recolor_row(w: Ws, id: u64) -> View {
     let fh = w.fh;
     let now = fh.rules.with_untracked(|v| v.iter().find(|r| r.id == id).map(|r| r.color));
-    let mut swatches = view().flex_row().items_center().gap(px(6.0)).pl(px(30.0)).pt(px(2.0)).pb(px(6.0)).test_id(&format!("hl-recolor-{id}"));
+    let mut swatches = view().flex_row().items_center().gap(px(sp::SM)).pl(px(RECOLOR_X)).pt(px(sp::XXS)).pb(px(sp::SM)).test_id(&format!("hl-recolor-{id}"));
     for (i, c) in rule_colors().iter().copied().enumerate() {
         swatches = swatches.child(
             view()
-                .w(px(18.0))
-                .h(px(18.0))
-                .rounded(px(4.0))
+                .w(px(SWATCH))
+                .h(px(SWATCH))
+                .rounded(px(radius::MD))
                 .cursor_pointer()
                 .bg(rgb(c))
                 .border_2()
@@ -894,18 +943,18 @@ pub fn filter_chip(w: Ws) -> AnyElement {
         let paused = fh.paused();
         let c = if paused { pal::FAINT.get() } else { pal::ACCENT.get() };
         row_btn()
-            .gap(px(6.0))
-            .ml(px(10.0))
-            .px(px(8.0))
-            .py(px(2.0))
-            .rounded(px(4.0))
+            .gap(px(sp::SM))
+            .ml(px(sp::LG))
+            .px(px(sp::MD))
+            .py(px(sp::XXS))
+            .rounded(px(radius::MD))
             .label(if paused { "Filter is paused — open the Filter panel  ⌘⌥1".to_string() } else { format!("Filter: {desc} — open the Filter panel  ⌘⌥1") })
             .test_id("filter-chip")
             .on_press(move || {
                 side.set(true);
                 panel.set(Panel::Filter);
             })
-            .child(icon(ic::FILTER, 12.0).text_color(rgb(c)))
-            .child(ui(if paused { "Filter paused" } else { "Filter" }).text_size(px(12.0)).text_color(rgb(c)))
+            .child(icon(ic::FILTER, size::ICON_SM).text_color(rgb(c)))
+            .child(ui(if paused { "Filter paused" } else { "Filter" }).text_size(px(font::MONO)).text_color(rgb(c)))
     })
 }

@@ -10,7 +10,14 @@ use crate::state::*;
 use nsh_core::prelude::*;
 use std::sync::{Arc, Mutex};
 
+/// A row of the Main View at Density Comfortable: the 12 pt mono line with
+/// room above and below (one of a kind; `prefs` picks it or `ROW_H_COMPACT`).
 pub const ROW_H: f32 = 22.0;
+/// The + in the gutter's 16 pt Bookmark button: between the `size::ICON_*`
+/// steps, so it keeps a 2.5 pt edge inside the button.
+const PLUS_ICON: f32 = 11.0;
+/// The mark triangle in the gutter: smaller than any `font` step, so it stays a glyph beside the number.
+const TRI_SIZE: f32 = 7.0;
 const BLOCK: usize = 64;
 
 /// How many blocks are kept: a screen of rows lies over two of them, and
@@ -62,6 +69,9 @@ pub(crate) fn with_row<T>(cache: &Mutex<Cache>, sp: &SharedSpace, n: usize, f: i
 
 // ----- the Parsed View grid -------------------------------------------------
 
+// The gutter's width and each column's width before a space's lines are
+// counted (`col_widths` then fits them to the longest value): the Main View's
+// own, not steps of a scale.
 pub(crate) const COL_GUTTER: f32 = 80.0;
 pub(crate) const COL_TIME: f32 = 196.0;
 pub(crate) const COL_LEVEL: f32 = 62.0;
@@ -107,8 +117,12 @@ impl ColWidths {
 /// How wide a column's header is: its name (11 pt, semibold) and, for a
 /// Detected Field, "detected", with the header's padding.
 fn header_width(name: &str, detected: bool) -> f32 {
-    16.0 + log_core::text_metrics::text_cells(name) as f32 * 7.2 + if detected { 5.0 + 44.0 } else { 0.0 }
+    2.0 * sp::MD + log_core::text_metrics::text_cells(name) as f32 * font::CAP_CHAR_W + if detected { sp::XS + DETECTED_TAG_W } else { 0.0 }
 }
+
+/// About how wide the "detected" tag of a Detected Field's header is: eight
+/// sans characters of about 0.55 em at its size (`column_header`).
+const DETECTED_TAG_W: f32 = 8.0 * 0.55 * font::XS;
 
 /// The widths of the shown space's columns, from the longest value of each
 /// (counted when the lines were indexed: nothing is read).
@@ -118,7 +132,7 @@ pub(crate) fn col_widths(w: Ws) -> ColWidths {
         return ColWidths::default();
     };
     // A cell's padding (8 on each side), and a character to spare.
-    let fit = |chars: usize, name: &str, detected: bool| (16.0 + (chars as f32 + 1.0) * CHAR_W).max(header_width(name, detected)).ceil();
+    let fit = |chars: usize, name: &str, detected: bool| (2.0 * sp::MD + (chars as f32 + 1.0) * CHAR_W).max(header_width(name, detected)).ceil();
     ColWidths {
         time: fit(max.timestamp, "TIMESTAMP", false),
         source: fit(max.source, "SOURCE", false),
@@ -262,8 +276,8 @@ pub(crate) fn gutter(w: Ws, g: Gutter, at: usize, n: usize, number: usize, marke
     let hover = g.hover;
     let picked = move || lines.with(|v| v.binary_search(&n).is_ok());
     let tri = match marker {
-        Some(c) => text("▲").text_size(px(7.0)).text_color(rgb(crate::file::mark_color(c))),
-        None => text("").text_size(px(7.0)),
+        Some(c) => text("▲").text_size(px(TRI_SIZE)).text_color(rgb(crate::file::mark_color(c))),
+        None => text("").text_size(px(TRI_SIZE)),
     };
     let pre = if g.pane { "fp-" } else { "" };
     let add_id = format!("{}-{}", if g.pane { "fp-add" } else { "bm-add" }, n + 1);
@@ -273,14 +287,14 @@ pub(crate) fn gutter(w: Ws, g: Gutter, at: usize, n: usize, number: usize, marke
         .flex_none()
         .flex_row()
         .items_center()
-        .gap(px(4.0))
-        .pl(px(6.0))
-        .pr(px(8.0))
+        .gap(px(sp::XS))
+        .pl(px(sp::SM))
+        .pr(px(sp::MD))
         .relative()
         // Clear unless the line is picked: the row's ground (hover, current, a Highlight Rule) shows through.
         .bg(move || if picked() { rgb(pal::ACCENT_SOFT.get()) } else { rgba(0) })
         // The current line: an accent edge on the gutter, which hovering does not take away.
-        .border_r(px(if s.current { 2.0 } else { 1.0 }))
+        .border_r(px(if s.current { sp::XXS } else { sp::HAIR }))
         .border_color(rgb(if s.current { pal::ACCENT.get() } else { pal::LINE_FAINT.get() }))
         .cursor_pointer()
         .label("Click, drag or Shift-click to select lines")
@@ -303,8 +317,8 @@ pub(crate) fn gutter(w: Ws, g: Gutter, at: usize, n: usize, number: usize, marke
                 hover.set(None);
             }
         })
-        .child(when(move || s.kept, || view().absolute().left(px(0.0)).top(px(0.0)).bottom(px(0.0)).w(px(3.0)).bg(rgb(pal::KEPT.get()))))
-        .child(view().w(px(8.0)).items_center().child(tri))
+        .child(when(move || s.kept, || view().absolute().left(px(0.0)).top(px(0.0)).bottom(px(0.0)).w(px(sp::TINY)).bg(rgb(pal::KEPT.get()))))
+        .child(view().w(px(sp::MD)).items_center().child(tri))
         .child(when(move || hover.get() == Some(n) && (!s.kept || w.target().is_some()), move || {
             let tip = if g.pane { "Bookmark this line  B".to_string() } else { match w.target().and_then(|t| w.bookmark_number(t)) {
                 Some(k) => format!("Add to bookmark {k}  B"),
@@ -313,11 +327,11 @@ pub(crate) fn gutter(w: Ws, g: Gutter, at: usize, n: usize, number: usize, marke
             } };
             view()
                 .absolute()
-                .left(px(3.0))
-                .top(px(3.0))
-                .w(px(16.0))
-                .h(px(16.0))
-                .rounded(px(4.0))
+                .left(px(sp::TINY))
+                .top(px(sp::TINY))
+                .w(px(size::ICON_LG))
+                .h(px(size::ICON_LG))
+                .rounded(px(radius::MD))
                 .items_center()
                 .justify_center()
                 .bg(rgb(pal::ACCENT.get()))
@@ -325,13 +339,13 @@ pub(crate) fn gutter(w: Ws, g: Gutter, at: usize, n: usize, number: usize, marke
                 .label(tip)
                 .test_id(&add_id)
                 .on_press(move || g.bookmark(w, n))
-                .child(icon(ic::PLUS, 11.0).text_color(rgb(pal::BG.get())))
+                .child(icon(ic::PLUS, PLUS_ICON).text_color(rgb(pal::BG.get())))
         }))
-        .child(mono(format!("{number}")).flex_1().text_right().text_size(px(11.0)).text_color(move || rgb(if s.current || picked() { pal::ACCENT.get() } else { pal::FAINT.get() })))
+        .child(mono(format!("{number}")).flex_1().text_right().text_size(px(font::CAP)).text_color(move || rgb(if s.current || picked() { pal::ACCENT.get() } else { pal::FAINT.get() })))
 }
 
 pub(crate) fn cell(w: f32) -> View {
-    view().w(px(w)).h_full().flex_none().justify_center().px(px(8.0)).overflow_hidden()
+    view().w(px(w)).h_full().flex_none().justify_center().px(px(sp::MD)).overflow_hidden()
 }
 
 /// Markers and Text Highlights of a cell: `paint` (bytes of the stored
@@ -388,7 +402,7 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
             }
             ViewCol::Level => {
                 let at = at_or(r.at.level, false);
-                let body = painted_marked(&r.level, r.level_color, hl, selected, &format!("hit-{n}-level"), &marks(at, &r.level)).font_weight(FontWeight(if r.marker.is_some() { 600 } else { 400 }));
+                let body = painted_marked(&r.level, r.level_color, hl, selected, &format!("hit-{n}-level"), &marks(at, &r.level)).font_weight(if r.marker.is_some() { weight::semibold() } else { weight::normal() });
                 text_cell(cell(wd.level), w, n, "level", &r.level, at).test_id(&format!("cell-level-{}", n + 1)).child(body)
             }
             ViewCol::Module => {
@@ -406,8 +420,8 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
     }
     {
         let at = at_or(r.at.message, true);
-        let body = painted_message(&r.message, 12.0, look.syntax, hl, selected, &format!("hit-{n}"), &marks(at, &r.message));
-        row = row.child(text_cell(view().flex_1().px(px(8.0)).overflow_hidden(), w, n, "msg", &r.message, at).test_id(&format!("msg-{}", n + 1)).child(body));
+        let body = painted_message(&r.message, font::MONO, look.syntax, hl, selected, &format!("hit-{n}"), &marks(at, &r.message));
+        row = row.child(text_cell(view().flex_1().px(px(sp::MD)).overflow_hidden(), w, n, "msg", &r.message, at).test_id(&format!("msg-{}", n + 1)).child(body));
     }
     row
 }
@@ -445,13 +459,13 @@ pub(crate) fn column_header(w: Ws, layout: &[ViewCol], hidden: usize, id: &'stat
             .h_full()
             .flex_row()
             .items_center()
-            .gap(px(5.0))
-            .px(px(8.0))
+            .gap(px(sp::XS))
+            .px(px(sp::MD))
             .overflow_hidden()
             .border_r(px(1.0))
             .border_color(rgb(pal::CELL_LINE.get()))
             .child(cap(name))
-            .child(text(tag).font_family(SANS).text_size(px(10.0)).text_color(rgb(pal::FAINT.get())));
+            .child(text(tag).font_family(SANS).text_size(px(font::XS)).text_color(rgb(pal::FAINT.get())));
         match w {
             Some(w) => v.w(px(w)).flex_none(),
             None => v.flex_1(),
@@ -472,7 +486,7 @@ pub(crate) fn column_header(w: Ws, layout: &[ViewCol], hidden: usize, id: &'stat
     };
     let wd = w.widths.get();
     let mut h = view()
-        .h(px(26.0))
+        .h(px(size::COL_HEADER_H))
         .flex_none()
         .flex_row()
         .bg(rgb(pal::DOCK.get()))
@@ -493,15 +507,15 @@ pub(crate) fn column_header(w: Ws, layout: &[ViewCol], hidden: usize, id: &'stat
     if hidden > 0 {
         message = message.child(spacer()).child(
             pressable()
-                .h(px(18.0))
-                .px(px(6.0))
-                .rounded(px(4.0))
+                .h(px(size::BADGE_H))
+                .px(px(sp::SM))
+                .rounded(px(radius::MD))
                 .items_center()
                 .justify_center()
                 .label("Columns switched off: show Columns")
                 .test_id(&format!("{id}-hidden"))
                 .on_press(move || crate::palette_ui::show_panel(w, Panel::Columns))
-                .child(ui(format!("+{hidden} hidden")).text_size(px(10.5)).text_color(rgb(pal::ACCENT.get()))),
+                .child(ui(format!("+{hidden} hidden")).text_size(px(font::XS)).text_color(rgb(pal::ACCENT.get()))),
         );
     }
     h.child(menu(message, "message".into(), false))
@@ -598,7 +612,7 @@ pub fn grid(w: Ws) -> impl IntoElement {
 }
 
 /// About the width of a character of the rows' monospace text (12 pt).
-const CHAR_W: f32 = 7.3;
+const CHAR_W: f32 = font::MONO_CHAR_W;
 /// How many characters of the widest MESSAGE the Main View makes room
 /// for: longer ones are read whole in the Inspector.
 const MAX_CHARS: f32 = 4000.0;
@@ -611,7 +625,7 @@ pub(crate) fn content_width(w: Ws) -> f32 {
     let fixed = COL_GUTTER + w.view_cols().iter().map(|c| wd.of(c)).sum::<f32>();
     let widest = w.file.with(|f| f.as_ref().map_or(0, |f| f.space.widest_message())) as f32;
     // MESSAGE's padding (8 on each side), and a character to spare.
-    fixed + 16.0 + (widest.min(MAX_CHARS) + 1.0) * CHAR_W
+    fixed + 2.0 * sp::MD + (widest.min(MAX_CHARS) + 1.0) * CHAR_W
 }
 
 /// A scroll bar of the Main View, over what it scrolls, in the app's look
@@ -625,8 +639,7 @@ pub(crate) fn bar(target: ElementRef, axis: nsh_core::geometry::Axis, id: &str, 
     use nsh_core::geometry::Axis;
     let vertical = axis == Axis::Vertical;
     let thumb = if vertical {
-        let c = format!("#{:06X}", pal::SCROLL_THUMB.get());
-        format!("w-full h-full rounded-[3px] bg-[{c}]/20 border border-[{c}]/25 hover:bg-[{c}]/35 active:bg-[{c}]/45 transition-colors duration-150")
+        bars::ruler_thumb_class()
     } else {
         bars::thumb_class()
     };
@@ -643,13 +656,13 @@ pub(crate) fn bar(target: ElementRef, axis: nsh_core::geometry::Axis, id: &str, 
     let v = if vertical {
         v.top(px(0.0)).bottom(px(0.0)).left(px(1.0)).right(px(0.0)).py(px(1.0)).px(px(1.0))
     } else {
-        v.left(px(0.0)).right(px(0.0)).bottom(px(0.0)).h(px(HBAR_H)).p(px(3.0))
+        v.left(px(0.0)).right(px(0.0)).bottom(px(0.0)).h(px(HBAR_H)).p(px(sp::TINY))
     };
     v.child(bar)
 }
 
 /// How tall the horizontal bar is (`bar`): the room `hbar_room` leaves.
-const HBAR_H: f32 = 12.0;
+const HBAR_H: f32 = size::SCROLL_TRACK;
 
 /// Room under the last row for the horizontal bar, while the rows are wider
 /// than `view_w` (the sideways scroll view's width): scrolled to the end, the
@@ -660,19 +673,29 @@ pub(crate) fn hbar_room(w: Ws, view_w: Signal<f32>) -> View {
     view().flex_none().h(move || Length::from(px(if wide.get() { HBAR_H } else { 0.0 }))).test_id("hbar-room")
 }
 
+/// The marks of the overview ruler, `(left, width)` inside its `size::RULER_W`
+/// strip: an error is long, a warning short and to the right (so an error
+/// reads first), a Match a tick at the left edge. Drawn to the pixel, so they
+/// are the ruler's own, not steps of a scale.
+const RULER_ERROR: (f32, f32) = (2.0, 9.0);
+const RULER_WARN: (f32, f32) = (6.0, 5.0);
+const RULER_MATCH: (f32, f32) = (1.0, 6.0);
+const RULER_MARK_H: f32 = 2.0;
+const RULER_MATCH_H: f32 = 3.0;
+
 /// The overview ruler: where the errors and warnings are in the whole file, and the Matches of Search.
 pub fn ruler(w: Ws) -> impl IntoElement {
     let Ws { stats, search, .. } = w;
     dynamic(move || {
-        let mut r = view().w(px(14.0)).h_full().flex_none().relative().bg(rgb(pal::RULER.get())).border_l(px(1.0)).border_color(rgb(pal::LINE_SOFT.get())).test_id("ruler");
+        let mut r = view().w(px(size::RULER_W)).h_full().flex_none().relative().bg(rgb(pal::RULER.get())).border_l(px(1.0)).border_color(rgb(pal::LINE_SOFT.get())).test_id("ruler");
         if let Some(s) = stats.get() {
             let n = s.buckets.len().max(1) as f32;
             for (i, b) in s.buckets.iter().enumerate() {
                 let top = relative(i as f32 / n);
                 if b.errors > 0 {
-                    r = r.child(view().absolute().left(px(2.0)).w(px(9.0)).h(px(2.0)).top(top).rounded(px(1.0)).bg(rgb(pal::ERROR.get())));
+                    r = r.child(view().absolute().left(px(RULER_ERROR.0)).w(px(RULER_ERROR.1)).h(px(RULER_MARK_H)).top(top).rounded(px(1.0)).bg(rgb(pal::ERROR.get())));
                 } else if b.warns > 0 {
-                    r = r.child(view().absolute().left(px(6.0)).w(px(5.0)).h(px(2.0)).top(top).rounded(px(1.0)).bg(rgb(pal::WARN.get())));
+                    r = r.child(view().absolute().left(px(RULER_WARN.0)).w(px(RULER_WARN.1)).h(px(RULER_MARK_H)).top(top).rounded(px(1.0)).bg(rgb(pal::WARN.get())));
                 }
             }
         }
@@ -680,7 +703,7 @@ pub fn ruler(w: Ws) -> impl IntoElement {
         let marks = search.found.with(|m| m.marks.clone());
         let n = marks.len().max(1) as f32;
         for (i, _) in marks.iter().enumerate().filter(|(_, on)| **on) {
-            r = r.child(view().absolute().left(px(1.0)).w(px(6.0)).h(px(3.0)).top(relative(i as f32 / n)).rounded(px(1.0)).bg(rgb(pal::RULER_MATCH.get())).test_id("ruler-match"));
+            r = r.child(view().absolute().left(px(RULER_MATCH.0)).w(px(RULER_MATCH.1)).h(px(RULER_MATCH_H)).top(relative(i as f32 / n)).rounded(px(1.0)).bg(rgb(pal::RULER_MATCH.get())).test_id("ruler-match"));
         }
         r
     })
