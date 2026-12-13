@@ -7,8 +7,9 @@ use log_core::model::LogLevel;
 use log_core::parser::LineParser;
 use log_core::syntax_color::{Scope, TokenKind, tokenize};
 use std::io;
+use std::ops::Range;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use crate::kit::pal;
 
 /// A colored stretch of a row: byte offsets in the row's text, `0xRRGGBB`.
@@ -40,6 +41,45 @@ pub struct ParsedRow {
     /// The line as stored (shared, not copied): what the cells are read
     /// from, and what Markers and Text Highlights are found in.
     pub raw: log_core::text::Text,
+    /// Syntax Color of MESSAGE and of the stored line, kept with the row.
+    pub syntax: Syntax,
+}
+
+/// Token kinds of a whole text, by bytes.
+type Kinds = Vec<(Range<usize>, TokenKind)>;
+
+/// The Syntax Color of a row, kept with it: the token kinds of its whole
+/// MESSAGE (and of its whole stored line, which the Focus Pane shows for a
+/// stack trace line), worked out the first time the row is drawn with
+/// Syntax Color on and not again while the row is kept (`grid::Cache`, the
+/// Focus Pane's lines read). Kinds, not colors: each draw colors them from
+/// the palette in use, so a theme changed shows at once.
+#[derive(Debug, Clone, Default)]
+pub struct Syntax {
+    message: OnceLock<Kinds>,
+    line: OnceLock<Kinds>,
+}
+
+/// Always equal: it is worked out from the row's text, which the row's
+/// other fields compare.
+impl PartialEq for Syntax {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Syntax {}
+
+/// The token kinds of `text`, given whole to the tokenizer (never the
+/// part on screen only).
+fn kinds_of(text: &str) -> Kinds {
+    #[cfg(any(test, feature = "testing"))]
+    crate::probe::row_syntax();
+    tokenize(text, Scope::Line).into_iter().map(|t| (t.range, t.kind)).collect()
+}
+
+fn colored(kinds: &Kinds) -> Vec<(Range<usize>, u32)> {
+    kinds.iter().map(|(r, k)| (r.clone(), token_color(*k))).collect()
 }
 
 /// The text of a [`ParsedRow`] cell.
@@ -105,6 +145,7 @@ impl ParsedRow {
             source,
             fields: e.fields().map(|(k, v)| (k.as_str(), Cell::of(line, v))).collect(),
             raw: e.raw_line.clone(),
+            syntax: Syntax::default(),
         }
     }
 
@@ -128,6 +169,17 @@ impl ParsedRow {
     /// when the row has none.
     pub fn field(&self, key: &str) -> (&str, Option<usize>) {
         self.fields.iter().find(|(k, _)| *k == key).map_or(("", None), |(_, c)| (c.text(&self.raw), c.at()))
+    }
+
+    /// Syntax Color of MESSAGE in the palette in use: tokenized the first
+    /// time, kept with the row.
+    pub fn message_syntax(&self) -> Vec<(Range<usize>, u32)> {
+        colored(self.syntax.message.get_or_init(|| kinds_of(self.message())))
+    }
+
+    /// Syntax Color of the whole stored line, as `message_syntax`.
+    pub fn line_syntax(&self) -> Vec<(Range<usize>, u32)> {
+        colored(self.syntax.line.get_or_init(|| kinds_of(self.raw.as_str())))
     }
 }
 

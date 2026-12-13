@@ -7,7 +7,8 @@
 //!   it on: then one relaxed load per row built.
 //! - Counts ([`Counts`], [`take`]; `testing` builds only, nothing in the
 //!   app): which rows of the Main View and the Focus Pane were built, and
-//!   how many times `Space::parsed` was called. Kept per thread; [`take`]
+//!   how many times `Space::parsed` was called and a row's text tokenized
+//!   for Syntax Color. Kept per thread; [`take`]
 //!   reads the threads that draw rows (the UI thread, which a headless app
 //!   runs on a thread of its own) and the caller's, not the reads of other
 //!   threads (Search and Filter work off the UI thread; other tests run
@@ -38,6 +39,13 @@ pub fn switch_on() {
 #[cfg(any(test, feature = "testing"))]
 pub fn without_row_ids() {
     NO_ROW_IDS.store(true, Relaxed);
+}
+
+/// Uses theme colors `t` from now on, as a theme chosen does (no window is
+/// built again): for tests of colors in light and dark themes.
+#[cfg(any(test, feature = "testing"))]
+pub fn use_theme(t: &log_core::zed_theme::Tokens) {
+    crate::kit::pal::apply(t);
 }
 
 #[cfg(any(test, feature = "testing"))]
@@ -108,6 +116,9 @@ mod counts {
         /// Times the ruler's Error / Warn marks were made again, and its Match ticks.
         pub ruler_mark_builds: usize,
         pub ruler_match_builds: usize,
+        /// A row's text tokenized for Syntax Color (`ParsedRow::message_syntax`,
+        /// `line_syntax`: the Main View's and the Focus Pane's rows).
+        pub row_syntax: usize,
     }
 
     struct Thread {
@@ -145,6 +156,7 @@ mod counts {
             all.ruler_matches += c.ruler_matches;
             all.ruler_mark_builds += c.ruler_mark_builds;
             all.ruler_match_builds += c.ruler_match_builds;
+            all.row_syntax += c.row_syntax;
         }
         all
     }
@@ -188,6 +200,9 @@ mod counts {
             t.counts.ruler_match_builds += 1;
             t.counts.ruler_matches += n;
         });
+    /// A row's text tokenized for Syntax Color.
+    pub(crate) fn row_syntax() {
+        here(|t| t.counts.row_syntax += 1);
     }
 
     /// Exports written, each whether it was off the UI thread (any thread).
