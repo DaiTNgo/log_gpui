@@ -757,14 +757,15 @@ mod tests {
 
     #[test]
     fn highlight_rules_are_the_projects_and_older_files_move_theirs_there() {
-        use crate::filter_hl::{RULE_COLORS, RuleKind};
+        use crate::filter_hl::{RuleKind, rule_colors};
+        let colors = rule_colors();
         let rule = |id: u64, text: &str, color: u32| Rule { id, kind: RuleKind::Expr(text.into()), text: text.into(), color, on: true };
         // Kept once, for the Project, in their order; no view writes any.
-        let f = SpacesFile { rules: vec![rule(2, "timeout", RULE_COLORS[1]), rule(1, "payment", RULE_COLORS[0])], ..SpacesFile::empty() };
+        let f = SpacesFile { rules: vec![rule(2, "timeout", colors[1]), rule(1, "payment", colors[0])], ..SpacesFile::empty() };
         let back = SpacesFile::from_json(&f.to_json()).unwrap();
         assert_eq!(back.rules, f.rules);
         let v: serde_json::Value = serde_json::to_value(&ViewState::default()).unwrap();
-        assert!(serde_json::to_value(&ViewState { rules: vec![rule(9, "x", RULE_COLORS[0])], ..ViewState::default() }).unwrap().get("rules").is_none());
+        assert!(serde_json::to_value(&ViewState { rules: vec![rule(9, "x", colors[0])], ..ViewState::default() }).unwrap().get("rules").is_none());
         assert!(v.get("rules").is_none(), "{v}");
         // An older file: each view's rules move to the Project, one of each condition, numbered anew.
         let old = r#"{"version":1,"tabs":[],"spaces":[

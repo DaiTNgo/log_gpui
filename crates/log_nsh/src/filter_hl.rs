@@ -11,14 +11,24 @@ use log_core::column_key::ColumnKey;
 use log_core::filter::{FilterPass, FilterState, parse_time_bound};
 use log_core::filter_index::{ColumnIndex, ViewIndexRead};
 use log_core::highlight::{HighlightRule, MESSAGE_COLUMN, paint_rows_with};
-use log_core::palette::HighlightColor;
+use log_core::palette::{HighlightColor, Hue, Shade, Tone};
 use log_core::rows::Rows;
 use log_core::search_expr::{Matcher, parse};
 use nsh_core::prelude::*;
 use std::sync::Arc;
 
-/// The six colors of a new Highlight Rule (the design's swatches).
-pub const RULE_COLORS: [u32; 6] = [0xFFC98A, 0xFFE27A, 0xBDE5C8, 0xB9D5F5, 0xE2CCF5, 0xF7C0C7];
+/// The six hues of a new Highlight Rule's swatches, from the Highlight Palette.
+pub const RULE_HUES: [Hue; 6] = [Hue::Orange, Hue::Amber, Hue::Green, Hue::Blue, Hue::Purple, Hue::Pink];
+
+/// The six swatches of a new Highlight Rule for `tone`.
+pub fn rule_colors_for(tone: Tone) -> [u32; 6] {
+    RULE_HUES.map(|hue| HighlightColor::palette(hue, Shade::Medium).rgb(tone))
+}
+
+/// The six swatches of a new Highlight Rule in the Theme in use.
+pub fn rule_colors() -> [u32; 6] {
+    rule_colors_for(crate::kit::pal::tone())
+}
 
 /// How much of a rule's color a painted row shows: light enough that every
 /// Syntax Color and level color on it still reads (4.5:1). A dark Theme's
@@ -97,7 +107,7 @@ pub struct Rule {
     pub kind: RuleKind,
     /// As the list writes it.
     pub text: String,
-    /// One of [`RULE_COLORS`].
+    /// One of [`rule_colors`].
     pub color: u32,
     pub on: bool,
 }
@@ -213,7 +223,7 @@ impl FilterHl {
             paints: signal(None),
             new_open: signal(false),
             new_text: signal(String::new()),
-            new_color: signal(RULE_COLORS[0]),
+            new_color: signal(rule_colors()[0]),
             new_err: signal(String::new()),
             editing: signal(None),
             edit_text: signal(String::new()),
@@ -247,6 +257,20 @@ impl FilterHl {
     pub fn start(self, w: Ws) {
         let Ws { file, time_from, time_to, .. } = w;
         let fh = self;
+        let theme_gen = w.theme.generation;
+        effect(move || {
+            let _ = theme_gen.get();
+            let now = rule_colors();
+            let cur = fh.new_color.get_untracked();
+            if !now.contains(&cur) {
+                let other = rule_colors_for(match crate::kit::pal::tone() {
+                    Tone::Light => Tone::Dark,
+                    Tone::Dark => Tone::Light,
+                });
+                let at = other.iter().position(|&c| c == cur).unwrap_or(0);
+                fh.new_color.set(now[at]);
+            }
+        });
         // The columns of the space shown; its first rows in the panel.
         effect(move || {
             let Some(sp) = file.get() else {
@@ -337,8 +361,9 @@ impl FilterHl {
                 self.new_err.set(String::new());
                 self.new_open.set(false);
                 // The next rule gets the next color.
-                let at = RULE_COLORS.iter().position(|c| *c == self.new_color.get_untracked()).unwrap_or(0);
-                self.new_color.set(RULE_COLORS[(at + 1) % RULE_COLORS.len()]);
+                let colors = rule_colors();
+                let at = colors.iter().position(|c| *c == self.new_color.get_untracked()).unwrap_or(0);
+                self.new_color.set(colors[(at + 1) % colors.len()]);
             }
             Err(e) => self.new_err.set(e),
         }
@@ -618,13 +643,14 @@ mod tests {
 
     #[test]
     fn reads_a_column_rule_or_an_expression() {
-        let r = parse_rule(1, "LEVEL = ERROR", RULE_COLORS[0], &cols()).unwrap();
+        let colors = rule_colors_for(Tone::Light);
+        let r = parse_rule(1, "LEVEL = ERROR", colors[0], &cols()).unwrap();
         assert!(matches!(r.kind, RuleKind::Column(ref h) if h.condition.column == "level" && h.condition.values == vec!["error".to_string()]));
         assert_eq!(r.text, "LEVEL = ERROR");
-        let r = parse_rule(2, "timeout && payment", RULE_COLORS[1], &cols()).unwrap();
+        let r = parse_rule(2, "timeout && payment", colors[1], &cols()).unwrap();
         assert_eq!(r.kind, RuleKind::Expr("timeout && payment".into()));
-        assert!(parse_rule(3, "  ", RULE_COLORS[1], &cols()).is_err());
-        assert!(parse_rule(3, "(open", RULE_COLORS[1], &cols()).is_err());
+        assert!(parse_rule(3, "  ", colors[1], &cols()).is_err());
+        assert!(parse_rule(3, "(open", colors[1], &cols()).is_err());
     }
 
     #[test]
@@ -634,12 +660,34 @@ mod tests {
         assert!(time_ok("10:30") && time_ok("2026-12-08 10:30:00") && time_ok("-15m") && time_ok(""));
         assert!(!time_ok("soon"));
     }
+
+    #[test]
+    fn rule_swatches_follow_theme_tone_and_keep_contrast() {
+        use log_core::color_math::contrast_ratio;
+        let light = rule_colors_for(Tone::Light);
+        let dark = rule_colors_for(Tone::Dark);
+        assert_ne!(light, dark);
+        for (l, d) in light.into_iter().zip(dark) {
+            assert_ne!(l, d);
+        }
+        for e in log_core::zed_theme::Catalog::load(None).themes {
+            let t = &e.tokens;
+            let tone = if t.dark { Tone::Dark } else { Tone::Light };
+            for c in rule_colors_for(tone) {
+                let g = row_ground_on(t.BG, c, t.dark);
+                let r = contrast_ratio(t.FG, g);
+                assert!(r >= 4.5, "{}: FG #{:06X} on rule ground #{g:06X} (swatch #{c:06X}) = {r:.2}", e.name, t.FG);
+            }
+        }
+    }
+
     #[test]
     fn a_painted_row_reads_in_every_theme() {
         use log_core::color_math::contrast_ratio;
         for e in log_core::zed_theme::Catalog::load(None).themes {
             let t = &e.tokens;
-            for c in RULE_COLORS {
+            let tone = if t.dark { Tone::Dark } else { Tone::Light };
+            for c in rule_colors_for(tone) {
                 let g = row_ground_on(t.BG, c, t.dark);
                 for (name, ink) in [("FG", t.FG), ("ERROR", t.LV_ERROR), ("WARN", t.LV_WARN), ("STRING", t.SYN_STRING), ("KEY", t.SYN_KEY)] {
                     let r = contrast_ratio(ink, g);

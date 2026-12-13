@@ -3,7 +3,7 @@
 use crate::kit::*;
 use crate::state::*;
 use nsh_core::prelude::*;
-use crate::filter_hl::{RULE_COLORS, Rule, RuleKind, time_ok};
+use crate::filter_hl::{Rule, RuleKind, rule_colors, time_ok};
 use nsh_core::element::input;
 use nsh_core::keymap::When;
 use nsh_core::{TouchEvent, TouchPhase};
@@ -704,7 +704,7 @@ fn new_rule(w: Ws) -> View {
     let fh = w.fh;
     let add = move || fh.add_rule();
     let mut swatches = view().flex_row().items_center().gap(px(6.0));
-    for (i, c) in RULE_COLORS.iter().copied().enumerate() {
+    for (i, c) in rule_colors().iter().copied().enumerate() {
         swatches = swatches.child(
             view()
                 .w(px(18.0))
@@ -936,7 +936,7 @@ fn recolor_row(w: Ws, id: u64) -> View {
     let fh = w.fh;
     let now = fh.rules.with_untracked(|v| v.iter().find(|r| r.id == id).map(|r| r.color));
     let mut swatches = view().flex_row().items_center().gap(px(6.0)).pl(px(30.0)).pt(px(2.0)).pb(px(6.0)).test_id(&format!("hl-recolor-{id}"));
-    for (i, c) in RULE_COLORS.iter().copied().enumerate() {
+    for (i, c) in rule_colors().iter().copied().enumerate() {
         swatches = swatches.child(
             view()
                 .w(px(18.0))

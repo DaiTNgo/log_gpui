@@ -5,6 +5,8 @@
 //! per process). Needs the `[patch]` of `.cargo/config.toml`: run
 //! `bench/make-qjs-patch.sh` first.
 
+use log_core::palette::{HighlightColor, Hue, Shade, Tone};
+use nsh_core::color::rgb;
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size, point};
 use nsh_core::platform::{Environment, Idiom, Os};
@@ -101,17 +103,18 @@ fn wait_for_bg(app: &mut Headless, row: usize, want: u32) {
     panic!("row {row}: background {:08X?}, not {want:08X}", background(app, row));
 }
 
-// A painted row shows its rule's color at `filter_hl::ROW_ALPHA` (45%) over white.
+// A painted row shows its rule's Highlight Palette swatch at `filter_hl::ROW_ALPHA` (45%) over white.
 const WHITE: u32 = 0xFFFFFFFF;
-const ORANGE: u32 = 0xFFE7CAFF;
-const BLUE: u32 = 0xE0ECFBFF;
-const PURPLE: u32 = 0xF2E8FBFF;
+
+fn row_paint(hue: Hue) -> u32 {
+    let swatch = HighlightColor::palette(hue, Shade::Medium).rgb(Tone::Light);
+    ((u32::from(rgb(0xFFFFFF).blend(rgb(swatch).alpha(0.45))) >> 8) << 8) | 0xFF
+}
 
 /// A JSON log with LEVEL, and a field (region) the first log has not.
 const JSON: &str = r#"{"time":"2026-12-08T10:00:01.000Z","level":"INFO","msg":"order placed","region":"eu"}
 {"time":"2026-12-08T10:00:02.000Z","level":"ERROR","msg":"order failed","region":"us"}
 "#;
-const GREEN: u32 = 0xE1F3E6FF;
 
 fn settle(app: &mut Headless, ms: u64) {
     app.wait(Duration::from_millis(ms)).unwrap();
@@ -258,6 +261,7 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     wait_for_text(&mut app, "Filter");
     assert!(shows(&app, "filter-chip") && !has(&app, "Filter paused"), "{:?}", texts(&app));
 
+    let (orange, green, blue, purple) = (row_paint(Hue::Orange), row_paint(Hue::Green), row_paint(Hue::Blue), row_paint(Hue::Purple));
     // Highlights: LEVEL = ERROR paints rows 4 and 5 in the first color.
     assert!(has(&app, "0 on"), "{:?}", texts(&app));
     app.press("id:hl-new").unwrap();
@@ -265,8 +269,8 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     app.press("id:hl-add").unwrap();
     wait_for_text(&mut app, "1 on");
     assert!(has(&app, "LEVEL = ERROR"), "{:?}", texts(&app));
-    wait_for_bg(&mut app, 3, 0xFFE7CAFF);
-    wait_for_bg(&mut app, 4, 0xFFE7CAFF);
+    wait_for_bg(&mut app, 3, orange);
+    wait_for_bg(&mut app, 4, orange);
     assert_eq!(background(&app, 0), Some(WHITE));
 
     // Words to find, in the fourth color: "cache miss" paints row 3.
@@ -275,7 +279,7 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     type_in(&mut app, "id:hl-new-input", "cache miss");
     app.press("id:hl-add").unwrap();
     wait_for_text(&mut app, "2 on");
-    wait_for_bg(&mut app, 2, 0xE0ECFBFF);
+    wait_for_bg(&mut app, 2, blue);
 
     // A rule switched off paints nothing; removed, it leaves the list.
     app.press("id:hl-rule-1").unwrap();
@@ -297,7 +301,7 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     // ---- Order: two rules match rows 4 and 5; the one on top wins.
     let no_rule_numbers = numbers(&app);
     app.press("id:hl-rule-1").unwrap();
-    wait_for_bg(&mut app, 3, ORANGE);
+    wait_for_bg(&mut app, 3, orange);
     app.press("id:hl-new").unwrap();
     app.press("id:hl-color-3").unwrap();
     type_in(&mut app, "id:hl-new-input", "failed");
@@ -306,17 +310,17 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     // The new rule is last in the list.
     assert!(y(&app, "id:hl-row-3") > y(&app, "id:hl-row-1"));
     settle(&mut app, 300);
-    assert_eq!(background(&app, 3), Some(ORANGE));
-    assert_eq!(background(&app, 4), Some(ORANGE));
+    assert_eq!(background(&app, 3), Some(orange));
+    assert_eq!(background(&app, 4), Some(orange));
     // No count by a rule.
     assert_eq!(numbers(&app), no_rule_numbers, "no count: {:?}", texts(&app));
     // Dragged above the first: it wins; ⌘Z puts the order back.
     app.drag("id:hl-grip-3", point(Points(0.0), Points(-26.0)), Default::default()).unwrap();
-    wait_for_bg(&mut app, 3, BLUE);
-    wait_for_bg(&mut app, 4, BLUE);
+    wait_for_bg(&mut app, 3, blue);
+    wait_for_bg(&mut app, 4, blue);
     assert!(y(&app, "id:hl-row-3") < y(&app, "id:hl-row-1"));
     app.press_key("mod+z").unwrap();
-    wait_for_bg(&mut app, 3, ORANGE);
+    wait_for_bg(&mut app, 3, orange);
     assert!(y(&app, "id:hl-row-3") > y(&app, "id:hl-row-1"));
     // A drag from the switch moves nothing.
     app.drag("id:hl-rule-3", point(Points(0.0), Points(-26.0)), Default::default()).unwrap();
@@ -327,10 +331,10 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     app.press("id:hl-swatch-1").unwrap();
     wait_until(&mut app, "swatches", |a| shows(a, "hl-recolor-1-4"));
     app.press("id:hl-recolor-1-4").unwrap();
-    wait_for_bg(&mut app, 3, PURPLE);
+    wait_for_bg(&mut app, 3, purple);
     assert!(!shows(&app, "hl-recolor-1"), "closed once picked");
     app.press_key("mod+z").unwrap();
-    wait_for_bg(&mut app, 3, ORANGE);
+    wait_for_bg(&mut app, 3, orange);
     // Esc closes the swatches.
     app.press("id:hl-swatch-1").unwrap();
     wait_until(&mut app, "swatches", |a| shows(a, "hl-recolor-1"));
@@ -348,11 +352,11 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     assert!(!shows(&app, "hl-edit-input") && !has(&app, "LEVEL = ERROR"), "{:?}", texts(&app));
     // Same place, same color; WARN painted, the ERROR rows now the second rule's.
     assert!(y(&app, "id:hl-row-1") < y(&app, "id:hl-row-3"));
-    wait_for_bg(&mut app, 2, ORANGE);
-    wait_for_bg(&mut app, 3, BLUE);
+    wait_for_bg(&mut app, 2, orange);
+    wait_for_bg(&mut app, 3, blue);
     app.press_key("mod+z").unwrap();
     wait_for_text(&mut app, "LEVEL = ERROR");
-    wait_for_bg(&mut app, 3, ORANGE);
+    wait_for_bg(&mut app, 3, orange);
     wait_for_bg(&mut app, 2, WHITE);
     // Esc leaves the rule as it was.
     double_click(&mut app, "id:hl-text-1");
@@ -371,7 +375,7 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     app.press_key("escape").unwrap();
     wait_until(&mut app, "field closed", |a| !shows(a, "hl-edit-input"));
     assert!(has(&app, "LEVEL = ERROR"), "{:?}", texts(&app));
-    wait_for_bg(&mut app, 3, ORANGE);
+    wait_for_bg(&mut app, 3, orange);
 
     // ---- Removed with the ×: ⌘Z brings it back at its place.
     app.press("id:hl-remove-3").unwrap();
@@ -392,20 +396,20 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     app.press("id:panel-highlights").unwrap();
     wait_for_text(&mut app, "LEVEL = ERROR");
     assert!(has(&app, "failed"), "{:?}", texts(&app));
-    wait_for_bg(&mut app, 1, ORANGE);
+    wait_for_bg(&mut app, 1, orange);
     assert_eq!(background(&app, 0), Some(WHITE));
     // A rule on region, a field of these lines only.
     app.press("id:hl-new").unwrap();
     app.press("id:hl-color-2").unwrap();
     type_in(&mut app, "id:hl-new-input", "region = eu");
     app.press("id:hl-add").unwrap();
-    wait_for_bg(&mut app, 0, GREEN);
+    wait_for_bg(&mut app, 0, green);
     assert!(shows(&app, "hl-row-4") && app.screen().count("label:This Log Space has no column region").unwrap() == 0, "{:?}", texts(&app));
     // ---- In the first Log Space, which has no region: dimmed, with why, and painting nothing.
     app.press("id:tab-1").unwrap();
     wait_for_text(&mut app, "5 lines");
     wait_until(&mut app, "dimmed", |a| a.screen().count("label:This Log Space has no column region").unwrap_or(0) == 1);
-    wait_for_bg(&mut app, 3, ORANGE);
+    wait_for_bg(&mut app, 3, orange);
     assert_eq!(background(&app, 0), Some(WHITE));
     settle(&mut app, 900);
     drop(app);
@@ -417,11 +421,11 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     app.press("id:panel-highlights").unwrap();
     wait_for_text(&mut app, "region = eu");
     assert!(y(&app, "id:hl-row-1") < y(&app, "id:hl-row-3") && y(&app, "id:hl-row-3") < y(&app, "id:hl-row-4"));
-    wait_for_bg(&mut app, 3, ORANGE);
+    wait_for_bg(&mut app, 3, orange);
     app.press("id:tab-2").unwrap();
     wait_for_text(&mut app, "2 lines");
-    wait_for_bg(&mut app, 1, ORANGE);
-    wait_for_bg(&mut app, 0, GREEN);
+    wait_for_bg(&mut app, 1, orange);
+    wait_for_bg(&mut app, 0, green);
     drop(app);
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_file(&json);
