@@ -35,7 +35,7 @@ The column in a Log Space's Parsed View, right after the Source Column, that nam
 _Avoid_: Stream, Stream Column (that is a Remote Command's stdout/stderr), file family, base name.
 
 **Settings**:
-The tab where every app-wide setting is changed, opened by the gear in the title bar or ⌘,. Its pages are Log view, Live & remote, Memory, Keymap, Log Formats and Terminal commands. A change applies at once and is kept; a changed value can be put back to its default.
+The tab where every app-wide setting is changed, opened by the gear in the title bar or ⌘,. Its pages are Appearance, Log view, Live & remote, Memory, Agents, Keymap, Log Formats and Terminal commands. A change applies at once and is kept; a changed value can be put back to its default.
 _Avoid_: Preferences, options, config window.
 
 
@@ -46,6 +46,10 @@ _Avoid_: Keybindings, hotkeys.
 **Command Palette**:
 The floating box, opened with ⌘K, that runs any Command by typing words of its name. It shows only the Commands that work in the current tab, each with its Shortcut.
 _Avoid_: Command bar, action menu.
+
+**MCP Server**:
+The server inside the running app that lets an AI agent (Claude Code or another MCP client) see what the app has open, read and search the rows of a Log Space, list the Commands of the Command Palette and read the app's own log. It is off until switched on in Settings › Agents, listens on `127.0.0.1` only at the port set there, and answers only requests that carry the app's token, never one sent by a web page. Running Commands needs "Allow control" as well; a Terminal Command is never run through it. What it reads never changes what the user sees: the tabs, selection, Search, Filter and scroll stay as they are (ADR-0023).
+_Avoid_: API, remote control, plugin, agent (that is the client, not the server).
 
 **Static Log Space**:
 A Log Space that is a fixed import of local files, Archive Entries or Remote Copies. It shows its local files as they are on disk and reads one again when it changes; it has no Live/Pause, Follow or Generation. It is made by choosing "Static" on the New Log Space switch, or by dropping files on the window with no dialog open: it is then created at once and named after the first file.

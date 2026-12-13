@@ -8,7 +8,7 @@
 use super::indexing::{IndexOptions, Indexed, Outcome, index_all};
 use super::meta::LineMeta;
 use super::view_rows::{row_weight, rows};
-use super::{ByteSource, read_entries};
+use super::{Block, ByteSource, read_entries};
 use crate::model::LogEntry;
 use crate::parser::text::LineParser;
 use std::sync::{Arc, Mutex};
@@ -37,6 +37,15 @@ pub struct IndexedFile {
     streams: Mutex<super::meta::Runs<Option<crate::model::Stream>>>,
     /// Breaks below lines, by position: where a Remote Copy's read stopped.
     marks_after: Mutex<std::collections::BTreeMap<usize, Arc<crate::live::BreakMark>>>,
+}
+
+/// What placing the entries of a block takes of its file, each locked once
+/// for the whole block.
+struct Placing<'a> {
+    generations: &'a [GenerationStart],
+    marks: &'a std::collections::BTreeMap<usize, Arc<crate::live::BreakMark>>,
+    streams: &'a super::meta::Runs<Option<crate::model::Stream>>,
+    marks_after: &'a std::collections::BTreeMap<usize, Arc<crate::live::BreakMark>>,
 }
 
 /// Most bytes `IndexedFile::extend` indexes in one call.
@@ -140,9 +149,9 @@ impl IndexedFile {
     }
 
     /// Number the entry of line `n` in its Generation, and give the first
-    /// line of a Generation its Break.
-    fn place(&self, generations: &[GenerationStart], n: usize, entry: &mut LogEntry) {
-        let start = self.generation_of(generations, n);
+    /// line of a Generation its Break, with what `Placing` took of the file.
+    fn place(&self, placing: &Placing, n: usize, entry: &mut LogEntry) {
+        let start = self.generation_of(placing.generations, n);
         entry.index = start.first_number + n - start.pos;
         entry.generation = start.generation;
         // The line above a Generation is no parent of its lines.
@@ -150,11 +159,11 @@ impl IndexedFile {
         if n == start.pos {
             entry.break_before = start.mark;
         }
-        if let Some(mark) = self.marks.lock().unwrap().get(&n) {
+        if let Some(mark) = placing.marks.get(&n) {
             entry.break_before = Some(mark.clone());
         }
-        entry.stream = self.streams.lock().unwrap().get(n).flatten();
-        entry.break_after = self.marks_after.lock().unwrap().get(&n).cloned();
+        entry.stream = placing.streams.get(n).flatten();
+        entry.break_after = placing.marks_after.get(&n).cloned();
     }
 
     /// Index all of `source` now, on this thread.
@@ -196,35 +205,74 @@ impl IndexedFile {
 
     /// The entry of line `n` (0-based), from the cache or read from the
     /// file with the lines around it. `None` when the file no longer has it.
+    ///
+    /// On a miss the Line Index is locked only to take where the block's
+    /// lines are (`Block`); the bytes are read and parsed with no lock held,
+    /// so Indexing and other reads go on meanwhile. The file's Generations,
+    /// Breaks and streams are each locked once for the whole block.
     pub fn entry(&self, n: usize) -> Option<Arc<LogEntry>> {
         if let Some(entry) = rows().shard(self.file_key).get((self.file_key, 0, n)) {
             return Some(entry);
         }
-        let data = self.indexed.data.read_recursive();
-        let len = data.file.len();
-        if n >= len {
-            return None;
-        }
-        let start = n - n % READ_AROUND;
-        let end = (start + READ_AROUND).min(len);
         let mut parser = LineParser::new();
         parser.set_config(self.options.config.clone());
         parser.set_format(self.options.format.clone());
-        let entries = read_entries(&*self.source, &data.file, start..end, &mut parser).ok()?;
-        let lens: Vec<usize> = (start..end).map(|i| data.file.lines.span(i).map_or(0, |(_, len)| len as usize)).collect();
-        drop(data);
-        let generations = self.generations.lock().unwrap().clone();
-        let mut cache = rows().shard(self.file_key);
-        let mut found = None;
-        for (i, mut entry) in entries.into_iter().enumerate() {
-            self.place(&generations, start + i, &mut entry);
-            let entry = Arc::new(entry);
-            if start + i == n {
-                found = Some(entry.clone());
+        // A Live file's last line may be read again whole meanwhile: then
+        // the block is read again (once; after that it is not kept).
+        for attempt in 0..2 {
+            let block = {
+                let data = self.indexed.data.read_recursive();
+                let len = data.file.len();
+                if n >= len {
+                    return None;
+                }
+                let start = n - n % READ_AROUND;
+                Block::of(&data.file, start..(start + READ_AROUND).min(len))?
+            };
+            let entries = block.read(&*self.source, &mut parser).ok()?;
+            if let Some(placed) = self.place_block(&block, entries, attempt == 0) {
+                return placed.get(n - block.first).cloned();
             }
-            cache.insert_weighed((self.file_key, 0, start + i), entry, row_weight(lens[i]));
         }
-        found
+        None
+    }
+
+    /// Place the entries read of `block` and keep them in the Row Cache when
+    /// the index still has the block's lines as they were read; the entries
+    /// placed, kept or not. `None` when the block changed and `retry` asks
+    /// for it to be read again.
+    fn place_block(&self, block: &Block, entries: Vec<LogEntry>, retry: bool) -> Option<Vec<Arc<LogEntry>>> {
+        let generations = self.generations.lock().unwrap();
+        let marks = self.marks.lock().unwrap();
+        let streams = self.streams.lock().unwrap();
+        let marks_after = self.marks_after.lock().unwrap();
+        let placing = Placing { generations: &generations, marks: &marks, streams: &streams, marks_after: &marks_after };
+        let placed: Vec<Arc<LogEntry>> = entries
+            .into_iter()
+            .enumerate()
+            .map(|(i, mut entry)| {
+                self.place(&placing, block.first + i, &mut entry);
+                Arc::new(entry)
+            })
+            .collect();
+        drop((generations, marks, streams, marks_after));
+        // Checked and kept under the index's lock: `extend` takes it to
+        // write before it forgets a row it read again, so a row read before
+        // is either seen changed here or forgotten after.
+        let data = self.indexed.data.read_recursive();
+        let last = block.end() - 1;
+        let same = data.file.lines.span(last).is_some_and(|(start, len)| {
+            let lens = block.lens.iter().sum::<u64>();
+            start + len == block.offset + lens && len == *block.lens.last().expect("a block has a line")
+        });
+        if !same {
+            return (!retry).then_some(placed);
+        }
+        let mut cache = rows().shard(self.file_key);
+        for (i, entry) in placed.iter().enumerate() {
+            cache.insert_weighed((self.file_key, 0, block.first + i), entry.clone(), row_weight(block.lens[i] as usize));
+        }
+        Some(placed)
     }
 
     /// The entries of lines `lines` (0-based), from the cache or read from
@@ -240,25 +288,27 @@ impl IndexedFile {
         let (Some(first), Some(last)) = (out.iter().position(Option::is_none), out.iter().rposition(Option::is_none)) else {
             return out;
         };
-        let data = self.indexed.data.read_recursive();
-        let (start, end) = (lines.start + first, (lines.start + last + 1).min(data.file.len()));
-        if start >= end {
-            return out;
-        }
         let mut parser = LineParser::new();
         parser.set_config(self.options.config.clone());
         parser.set_format(self.options.format.clone());
-        let Ok(entries) = read_entries(&*self.source, &data.file, start..end, &mut parser) else { return out };
-        let lens: Vec<usize> = (start..end).map(|i| data.file.lines.span(i).map_or(0, |(_, len)| len as usize)).collect();
-        drop(data);
-        let generations = self.generations.lock().unwrap().clone();
-        let mut cache = rows().shard(self.file_key);
-        for (i, mut entry) in entries.into_iter().enumerate() {
-            let n = start + i;
-            self.place(&generations, n, &mut entry);
-            let entry = Arc::new(entry);
-            cache.insert_weighed((self.file_key, 0, n), entry.clone(), row_weight(lens[i]));
-            out[n - lines.start] = Some(entry);
+        // As `entry`: read again once when a Live file's last line changed.
+        for attempt in 0..2 {
+            let block = {
+                let data = self.indexed.data.read_recursive();
+                let (start, end) = (lines.start + first, (lines.start + last + 1).min(data.file.len()));
+                if start >= end {
+                    return out;
+                }
+                let Some(block) = Block::of(&data.file, start..end) else { return out };
+                block
+            };
+            let Ok(entries) = block.read(&*self.source, &mut parser) else { return out };
+            if let Some(placed) = self.place_block(&block, entries, attempt == 0) {
+                for (i, entry) in placed.into_iter().enumerate() {
+                    out[block.first + i - lines.start] = Some(entry);
+                }
+                break;
+            }
         }
         out
     }
@@ -343,7 +393,8 @@ impl IndexedFile {
             data.file.meta.truncate(last);
             let parent_row = (0..last).rev().find(|&r| data.file.meta.get(r).is_some_and(|m| m.parent_dist == 0)).unwrap_or(0);
             data.filter.truncate_to(last, parent_row, &[removed][..]);
-            rows().forget(self.file_key);
+            // Only the line read again changes: the rows above it stay.
+            rows().forget_row(self.file_key, last);
         }
         super::indexing::add_more(&mut data, lines);
         let (new_len, new_end) = (data.file.len(), data.file.lines.end());
@@ -375,7 +426,69 @@ pub(crate) fn fingerprint_of(source: &dyn ByteSource, end: u64) -> Fingerprint {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::index::{DiskSource, HandleBudget};
     use crate::space_view::ParsedFile;
+    use std::io::Write;
+
+    fn open(path: &std::path::Path) -> IndexedFile {
+        let source: Arc<dyn ByteSource> = Arc::new(DiskSource::on_demand(path, HandleBudget::shared()));
+        IndexedFile::index_now(source, IndexOptions::default()).unwrap()
+    }
+
+    /// The rows read through the Row Cache, block by block, are the rows
+    /// the whole file parses to.
+    #[test]
+    fn rows_read_by_block_are_the_rows_of_the_file() {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        for n in 0..(READ_AROUND * 2 + 17) {
+            writeln!(file, "2024-01-01 00:00:{:02} INFO line {n}", n % 60).unwrap();
+            if n % 7 == 0 {
+                writeln!(file, "  continued {n}").unwrap();
+            }
+        }
+        file.flush().unwrap();
+        let indexed = open(file.path());
+        let all = {
+            let data = indexed.indexed.data.read_recursive();
+            let mut parser = LineParser::new();
+            read_entries(&*indexed.source, &data.file, 0..data.file.len(), &mut parser).unwrap()
+        };
+        assert_eq!(all.len(), indexed.len());
+        // Out of order, so a block starts with a Continuation Line too.
+        for n in (0..indexed.len()).rev().step_by(3).chain(0..indexed.len()) {
+            let got = indexed.entry(n).unwrap();
+            assert_eq!(got.raw_line, all[n].raw_line, "line {n}");
+            assert_eq!(got.index, all[n].index, "line {n}");
+            assert_eq!(got.parent, all[n].parent, "line {n}");
+        }
+        assert!(indexed.entry(indexed.len()).is_none());
+    }
+
+    /// A Live file's last line, cut off before its line break, is read again
+    /// whole when the rest comes: only its row goes from the Row Cache.
+    #[test]
+    fn completing_the_last_line_forgets_only_its_row() {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        write!(file, "first\nsecond\nthi").unwrap();
+        file.flush().unwrap();
+        let indexed = open(file.path());
+        assert_eq!(indexed.len(), 3);
+        let first = indexed.entry(0).unwrap();
+        let second = indexed.entry(1).unwrap();
+        assert_eq!(indexed.entry(2).unwrap().raw_line, "thi");
+
+        write!(file, "rd\nfourth\n").unwrap();
+        file.flush().unwrap();
+        assert_eq!(indexed.extend().unwrap(), Extended::Appended { range: 2..4, replaced_last: true, more: false });
+
+        // The rows above the cut line stay as they were read.
+        assert!(Arc::ptr_eq(&indexed.cached_entry(0).unwrap(), &first));
+        assert!(Arc::ptr_eq(&indexed.cached_entry(1).unwrap(), &second));
+        assert!(indexed.cached_entry(2).is_none());
+        assert_eq!(indexed.entry(2).unwrap().raw_line, "third");
+        assert_eq!(indexed.entry(3).unwrap().raw_line, "fourth");
+    }
 
     #[test]
     fn entries_in_reads_what_entry_reads() {

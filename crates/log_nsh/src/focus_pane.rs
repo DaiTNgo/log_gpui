@@ -34,7 +34,7 @@ use crate::file::{ParsedRow, spans_of};
 use crate::grid::{Gutter, GutterState, at_or, cell, cell_paint, gutter, text_cell};
 use crate::marks::CellAt;
 use crate::kit::*;
-use crate::layers::{Paint, Span, hit_spans, layer, render};
+use crate::layers::{Paint, Span, hit_spans, render_layers};
 use crate::marks::{Bookmark, FpTab};
 use crate::search::{Compiled, hit_bg};
 use crate::state::*;
@@ -45,10 +45,15 @@ use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use nsh_core::element::input;
 use nsh_core::prelude::*;
 use std::ops::Range;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// The most lines of a stack trace that follow their parent line.
 const MAX_TRACE: usize = 500;
+/// How long Find waits after the last key before it scans: typing a word
+/// scans once, not once per letter.
+const FIND_PAUSE: Duration = Duration::from_millis(100);
 
 /// A Focus Tab: its number and its Find (Search is the Log Space's,
 /// `Ws::query`). The open tab's Find is the signals of [`Fp`]; what is kept
@@ -140,6 +145,8 @@ pub struct Fp {
     /// Counts the works started (the lines, Find's hits), so an older result never replaces a newer one.
     seq: Signal<u64>,
     find_seq: Signal<u64>,
+    /// Find's scan under way: a newer Find stops it.
+    find_run: crate::filter_hl::Latest,
     pub list: ElementRef,
     pub find_field: ElementRef,
 }
@@ -166,6 +173,7 @@ impl Fp {
             from_pane: signal(false),
             seq: signal(0),
             find_seq: signal(0),
+            find_run: crate::filter_hl::Latest::new(),
             list: element_ref(),
             find_field: element_ref(),
         }
@@ -304,7 +312,16 @@ fn list_lines(w: Ws) {
     });
 }
 
-/// Find's hits among the listed lines.
+/// The rows of `rows` (the listed ones) that `hit` holds for, in order;
+/// `None` once `cancel` is set (a newer Find). Scanned in parts across the
+/// cores, `cancel` looked at before each part.
+pub(crate) fn find_in(rows: &[usize], cancel: &AtomicBool, hit: impl Fn(usize) -> bool + Sync) -> Option<Vec<usize>> {
+    log_core::par::filter_parts(0..rows.len(), cancel, |part, out| out.extend(part.map(|i| rows[i]).filter(|&r| hit(r))))
+}
+
+/// Find's hits among the listed lines. Typing waits for a pause
+/// ([`FIND_PAUSE`]) before it scans, and a new Find stops the scan of the
+/// one before: keys typed fast never queue full scans behind each other.
 fn find_hits(w: Ws) {
     let Ws { file, fp, root, .. } = w;
     effect(move || {
@@ -315,30 +332,37 @@ fn find_hits(w: Ws) {
         let seq = fp.find_seq.get_untracked() + 1;
         fp.find_seq.set(seq);
         match Compiled::compile(&text, rx) {
-            // Wrong text leaves the hits of the last valid Find.
+            // Wrong text leaves the hits of the last valid Find (and its scan).
             Err(_) => fp.find_bad.set(true),
             Ok(None) => {
+                fp.find_run.stop();
                 fp.find_bad.set(false);
                 fp.hits.set(Hits { seq, ..Hits::default() });
             }
             Ok(Some(c)) => {
+                let cancel = fp.find_run.start();
                 fp.find_bad.set(false);
                 let Some(sp) = sp else { return };
                 let c = Arc::new(c);
                 root.run(|| {
-                    spawn(async move {
-                        let (space, c2, rows) = (sp.space.clone(), c.clone(), l.rows.clone());
-                        let Ok(hits) = blocking(move || {
-                            let at = log_core::par::filter_range(0..rows.len(), |i| space.line_text(rows[i]).is_some_and(|t| c2.is_match(&t)));
-                            at.into_iter().map(|i| rows[i]).collect::<Vec<_>>()
-                        })
-                        .await
-                        else {
+                    set_timeout(FIND_PAUSE, move || {
+                        // Typed again since: that Find scans instead.
+                        if fp.find_seq.get_untracked() != seq {
                             return;
-                        };
-                        if fp.hits.with_untracked(|h| h.seq < seq) {
-                            fp.hits.set(Hits { seq, compiled: Some(c), rows: Arc::new(hits) });
                         }
+                        spawn(async move {
+                            let (space, c2, rows) = (sp.space.clone(), c.clone(), l.rows.clone());
+                            let Ok(Some(hits)) = blocking(move || {
+                                find_in(&rows, &cancel, |r| space.line_text(r).is_some_and(|t| c2.is_match(&t)))
+                            })
+                            .await
+                            else {
+                                return;
+                            };
+                            if fp.hits.with_untracked(|h| h.seq < seq) {
+                                fp.hits.set(Hits { seq, compiled: Some(c), rows: Arc::new(hits) });
+                            }
+                        });
                     });
                 });
             }
@@ -540,10 +564,10 @@ pub fn narrows(w: Ws, i: usize) -> bool {
     }
 }
 
-/// The name of a Focus Tab in a row of `count` tabs: "Focus Tab" alone,
-/// "Focus Tab 2" among two or more.
-pub fn tab_name(number: u32, count: usize) -> String {
-    if count <= 1 { "Focus Tab".to_string() } else { format!("Focus Tab {number}") }
+/// The name of a Focus Tab: always numbered ("Focus Tab 1" alone too), so a
+/// second tab made or closed never changes the first tab's width.
+pub fn tab_name(number: u32) -> String {
+    format!("Focus Tab {number}")
 }
 
 /// The title of the window a Focus Tab has of its own: the Search, with
@@ -707,14 +731,19 @@ pub fn copy_lines(w: Ws) {
     w.say("Copied the lines of this Focus Tab".into());
 }
 
-/// Export lines…: the lines the tab shows, saved to a file the user picks.
+/// Export lines…: the lines the tab shows, saved to a file the user picks;
+/// read and written off the UI thread (`marks::write_off_ui`).
 pub fn export_lines(w: Ws) {
     let name = format!("{}-focus.log", w.space_name());
     w.root.run(|| {
         spawn(async move {
             let dialog = nsh_core::file_dialog::SaveDialog::new().file_name(name).title("Export the lines of this Focus Tab");
             if let Ok(Some(path)) = pick_save_path(dialog).await {
-                match std::fs::write(&path, lines_text(w) + "\n") {
+                let Some(sp) = w.file.get_untracked() else { return };
+                let rows = w.fp.shown.get_untracked();
+                let to = path.clone();
+                let r = crate::marks::write_off_ui(move || std::fs::write(&to, crate::marks::lines_text_in(&sp, &rows) + "\n")).await;
+                match r {
                     Ok(()) => w.say(format!("Saved the lines to {}", path.display())),
                     Err(e) => w.say(format!("Could not save: {e}")),
                 }
@@ -827,7 +856,7 @@ pub(crate) struct LinesRead {
     /// The build read: a Live batch keeps it (its lines are the same at the same rows).
     build: Build,
     /// Each line kept and its rows, the one last used at the end.
-    lines: Vec<(usize, ParsedRow, String)>,
+    lines: Vec<(usize, ParsedRow)>,
 }
 
 impl LinesRead {
@@ -872,15 +901,15 @@ fn with_line<T>(cache: &Mutex<LinesRead>, sp: &SharedSpace, shown: &[usize], i: 
             }
             for m in want {
                 let r = read.iter().position(|(l, _)| *l == m).map(|p| read.swap_remove(p).1).unwrap_or_default();
-                let raw = sp.space.raw(m).map(|(t, _)| t).unwrap_or_default();
-                c.lines.push((m, r, raw));
+                // Its stored text came with it (`ParsedRow::raw`): not read again.
+                c.lines.push((m, r));
             }
             let over = c.lines.len().saturating_sub(KEPT);
             c.lines.drain(..over);
         }
     }
-    let (_, r, raw) = c.lines.last().expect("line just kept");
-    f(r, raw)
+    let (_, r) = c.lines.last().expect("line just kept");
+    f(r, &r.raw)
 }
 
 // ----- drawing -------------------------------------------------------------------
@@ -894,7 +923,7 @@ fn painted(s: &str, color: u32, syntax: bool, search: Option<&Compiled>, find: O
     let hits = search.map(|c| hit_spans(&c.ranges(s), |i| c.color(i))).unwrap_or_default();
     let finds = find.map(|c| hit_spans(&c.ranges(s), |_| 0)).unwrap_or_default();
     let (mut kh, mut kf) = (0usize, 0usize);
-    render(s, mono("").text_color(rgb(color)), &layer(s, 0..s.len(), &[&syn, &hits, &finds, marks]), |on| {
+    render_layers(s, mono("").text_color(rgb(color)), 0..s.len(), &[&syn, &hits, &finds, marks], |on| {
         let (fg, hit, found, mark) = (on[0], on[1], on[2], on[3]);
         let (bg, id) = if found.is_some() {
             kf += 1;
@@ -915,7 +944,9 @@ fn painted(s: &str, color: u32, syntax: bool, search: Option<&Compiled>, find: O
 /// (`grid::text_cell`), but not a "_".
 #[allow(clippy::too_many_arguments)]
 fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, current: bool, cont: bool, raw: &str, layout: &[ViewCol], search: Option<&Compiled>, find: Option<&Compiled>, find_here: bool, row_h: f32, syntax: bool) -> View {
-    let kept = w.marks.kept.with(|_| w.in_bookmark(n));
+    // Untracked: the row is drawn again when it changes (`line_list`'s
+    // memo), not whenever anything of the Bookmarks does (a note typed).
+    let kept = untracked(|| w.in_bookmark(n));
     let id = format!("fp-{}", n + 1);
     // The gutter shows the line's number in its file.
     let ln = w.file.with_untracked(|f| f.as_ref().and_then(|f| f.space.place(n)).map_or(n + 1, |(_, l)| l + 1));
@@ -956,8 +987,8 @@ fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, current: bool, cont: bool, raw
     {
         // A stack trace line shows its whole text.
         let (msg, place) = if cont { (raw, CellAt::At(0)) } else { (r.message.as_str(), at_or(r.at.message, true)) };
-        let body = painted(msg, pal::SYN_TEXT.get(), syntax, search, find, find_here, &marks(place, msg), &id).text_size(px(12.0));
-        v = v.child(text_cell(view().flex_1().px(px(8.0)).overflow_hidden(), w, n, "fp-msg", msg, place).test_id(&format!("fp-msg-{}", n + 1)).child(body));
+        let body = painted(msg, pal::SYN_TEXT.get(), syntax, search, find, find_here, &marks(place, msg), &id).text_size(px(font::MONO));
+        v = v.child(text_cell(view().flex_1().px(px(sp::MD)).overflow_hidden(), w, n, "fp-msg", msg, place).test_id(&format!("fp-msg-{}", n + 1)).child(body));
     }
     v
 }
@@ -1005,30 +1036,41 @@ pub(crate) fn focus_tab(w: Ws) -> View {
         .child(when(move || empty_text(w).is_some(), move || empty_notice(w)))
 }
 
-/// The Find bar: the field, Find Filter, the count and the arrows.
+/// The Find bar's height: one of a kind (the field, `size::ROW_H`, and its
+/// inset above and below).
+const FIND_BAR_H: f32 = 36.0;
+/// The Find field's widest (when there is room) and narrowest: one of a kind.
+const FIND_FIELD_MAX_W: f32 = 360.0;
+const FIND_FIELD_MIN_W: f32 = 120.0;
+/// Where the empty tab's notice sits below the Find bar: one of a kind.
+const NOTICE_TOP: f32 = 70.0;
+
+/// The Find bar: the field, Find Filter, the arrows, then the count. The
+/// count is last: it changes width as it ticks ("41 finds", "1 of 41",
+/// "10 of 41"), so before the arrows it would move them under the pointer.
 fn find_bar(w: Ws) -> View {
     let fp = w.fp;
     let arrow = move |label: &'static str, tip: &'static str, id: &'static str, forward: bool| {
-        box_btn(22.0, 22.0, 5.0)
+        box_btn(size::BTN_SM, size::BTN_SM, radius::MD)
             .label(tip)
             .test_id(id)
             .on_press(move || find_step(w, forward))
-            .child(ui(label).text_size(px(12.0)).text_color(rgb(pal::MUTED.get())))
+            .child(ui(label).text_size(px(font::MONO)).text_color(rgb(pal::MUTED.get())))
     };
     view()
-        .h(px(36.0))
+        .h(px(FIND_BAR_H))
         .flex_none()
         .flex_row()
         .items_center()
-        .gap(px(4.0))
-        .px(px(10.0))
+        .gap(px(sp::XS))
+        .px(px(sp::LG))
         .border_b(px(1.0))
         .border_color(rgb(pal::LINE_SOFT.get()))
         .child(find_field(w))
         .child(icon_btn(ic::FILTER, "Show only lines with a find (Find Filter)", "fp-find-filter", move || fp.find_filter.get(), move || fp.find_filter.set(!fp.find_filter.get())).flex_shrink_0())
-        .child(mono(move || SharedString::from(count_now(w))).ml(px(6.0)).flex_shrink(1.0).min_w(px(0.0)).truncate().text_size(px(11.5)).text_color(rgb(pal::MUTED.get())).test_id("fp-count"))
         .child(arrow("↑", "Previous find  ↑", "fp-find-prev", false).flex_shrink_0())
         .child(arrow("↓", "Next find  ↓", "fp-find-next", true).flex_shrink_0())
+        .child(mono(move || SharedString::from(count_now(w))).ml(px(sp::SM)).flex_shrink(1.0).min_w(px(0.0)).truncate().text_size(px(font::SM)).text_color(rgb(pal::MUTED.get())).test_id("fp-count"))
 }
 
 /// The Find field: as wide as 360 when there is room; narrower, the field gives way, not the buttons after it.
@@ -1038,25 +1080,25 @@ fn find_field(w: Ws) -> View {
     let find_box = element_ref();
     view()
         .flex_1()
-        .max_w(px(360.0))
-        .min_w(px(120.0))
-        .h(px(26.0))
+        .max_w(px(FIND_FIELD_MAX_W))
+        .min_w(px(FIND_FIELD_MIN_W))
+        .h(px(size::ROW_H))
         .flex_row()
         .items_center()
-        .gap(px(4.0))
-        .pl(px(8.0))
-        .pr(px(2.0))
-        .rounded(px(5.0))
+        .gap(px(sp::XS))
+        .pl(px(sp::MD))
+        .pr(px(sp::XXS))
+        .rounded(px(radius::MD))
         .border(px(1.0))
         .border_color(move || rgb(if fp.find_bad.get() { pal::ERROR.get() } else { pal::LINE.get() }))
         .element_ref(&find_box)
-        .child(icon(ic::SEARCH, 12.0).text_color(rgb(pal::FAINT.get())))
+        .child(icon(ic::SEARCH, size::ICON_SM).text_color(rgb(pal::FAINT.get())))
         .child(
             input()
                 .flex_1()
                 .min_w(px(0.0))
                 .font_family(MONO)
-                .text_size(px(12.0))
+                .text_size(px(font::MONO))
                 .placeholder(move || if fp.find_regex.get() { "Find (regex) in these lines".to_string() } else { "Find in these lines — && || \" \"".to_string() })
                 .label("Find in Focus Tab")
                 .value(fp.find)
@@ -1095,9 +1137,9 @@ fn find_field(w: Ws) -> View {
         .child(history::button(w, Which::Find))
         .child(
             view()
-                .w(px(24.0))
-                .h(px(22.0))
-                .rounded(px(4.0))
+                .w(px(size::BTN))
+                .h(px(size::BTN_SM))
+                .rounded(px(radius::MD))
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
@@ -1105,9 +1147,9 @@ fn find_field(w: Ws) -> View {
                 .label("Regex: the whole find is one regex")
                 .test_id("fp-find-regex")
                 .on_press(move || fp.find_regex.set(!fp.find_regex.get()))
-                .child(mono(".*").text_size(px(11.5)).text_color(move || rgb(if fp.find_regex.get() { pal::ACCENT.get() } else { pal::MUTED.get() }))),
+                .child(mono(".*").text_size(px(font::SM)).text_color(move || rgb(if fp.find_regex.get() { pal::ACCENT.get() } else { pal::MUTED.get() }))),
         )
-        .child(history::list(w, Which::Find, find_box, 360.0))
+        .child(history::list(w, Which::Find, find_box, FIND_FIELD_MAX_W))
 }
 
 /// The lines of the tab: a virtual list, a row per line shown.
@@ -1131,9 +1173,12 @@ fn line_list(w: Ws, row_h: f32, syntax: bool, hscroll_w: Signal<f32>) -> impl In
         let find_here = computed(move || line.get().is_some_and(|n| fp.find_at.get() == Some(n)));
         let cont = computed(move || line.get().is_some_and(|n| fp.listed.with(|l| l.cont.binary_search(&n).is_ok())));
         let paint = computed(move || line.get().and_then(|n| fh.paints.with(|p| p.as_ref().and_then(|p| build.with(|b| b.and_then(|b| p.color(b.key, n)))))));
+        let in_bookmark = computed(move || line.get().is_some_and(|n| w.in_bookmark(n)));
         view().h(px(row_h)).child(dynamic(move || {
             let i = at.index();
             let Some(n) = line.get() else { return view().h(px(row_h)) };
+            // Whether the line is in a Bookmark: `row` reads it untracked.
+            let _ = in_bookmark.get();
             #[cfg(any(test, feature = "testing"))]
             crate::probe::focus_row(n);
             // The build, tracked through `build` (see the Main View's rows).
@@ -1188,23 +1233,23 @@ fn empty_notice(w: Ws) -> View {
     let fp = w.fp;
     view()
         .absolute()
-        .top(px(70.0))
+        .top(px(NOTICE_TOP))
         .left(px(0.0))
         .right(px(0.0))
         .items_center()
-        .gap(px(8.0))
-        .child(text(move || SharedString::from(empty_text(w).unwrap_or_default())).font_family(SANS).text_size(px(12.5)).text_color(rgb(pal::FAINT.get())).test_id("fp-notice"))
+        .gap(px(sp::MD))
+        .child(text(move || SharedString::from(empty_text(w).unwrap_or_default())).font_family(SANS).text_size(px(font::MD)).text_color(rgb(pal::FAINT.get())).test_id("fp-notice"))
         // Only the Find Filter emptied the tab: turning it off lists them again.
         .child(when(move || fp.listed.with(|l| l.notice.is_none()), move || {
             pressable()
-                .px(px(10.0))
-                .py(px(4.0))
-                .rounded(px(5.0))
+                .px(px(sp::LG))
+                .py(px(sp::XS))
+                .rounded(px(radius::MD))
                 .border(px(1.0))
                 .border_color(rgb(pal::LINE.get()))
                 .test_id("fp-find-filter-off")
                 .on_press(move || fp.find_filter.set(false))
-                .child(ui("Turn off Find Filter").text_size(px(12.0)).text_color(rgb(pal::FG2.get())))
+                .child(ui("Turn off Find Filter").text_size(px(font::MONO)).text_color(rgb(pal::FG2.get())))
         }))
 }
 
@@ -1254,10 +1299,10 @@ mod tests {
     }
 
     #[test]
-    fn a_lone_tab_has_no_number_and_is_1_again() {
-        let names = |v: &[FTab]| v.iter().map(|t| tab_name(t.number, v.len())).collect::<Vec<_>>();
+    fn a_lone_tab_is_numbered_and_is_1_again() {
+        let names = |v: &[FTab]| v.iter().map(|t| tab_name(t.number)).collect::<Vec<_>>();
         let mut v = vec![FTab::new(1)];
-        assert_eq!(names(&v), ["Focus Tab"]);
+        assert_eq!(names(&v), ["Focus Tab 1"]);
         // A second tab: both numbered.
         v.push(FTab::new(next_number(&[1])));
         assert_eq!(names(&v), ["Focus Tab 1", "Focus Tab 2"]);
@@ -1268,11 +1313,11 @@ mod tests {
         let n: Vec<u32> = v.iter().map(|t| t.number).collect();
         v.push(FTab::new(next_number(&n)));
         assert_eq!(names(&v), ["Focus Tab 1", "Focus Tab 3", "Focus Tab 4"]);
-        // 1 and 3; 1 closed: the one left has no number, and is 1 for the next.
+        // 1 and 3; 1 closed: the one left is 1 again.
         let mut v = vec![FTab::new(1), FTab::new(3)];
         v.remove(0);
         renumber_lone(&mut v);
-        assert_eq!(names(&v), ["Focus Tab"]);
+        assert_eq!(names(&v), ["Focus Tab 1"]);
         v.push(FTab::new(next_number(&[v[0].number])));
         assert_eq!(names(&v), ["Focus Tab 1", "Focus Tab 2"]);
     }
@@ -1319,5 +1364,28 @@ mod tests {
         assert!(t.narrows());
         t.find_filter = false;
         assert!(!t.narrows());
+    }
+}
+
+#[cfg(test)]
+mod find_tests {
+    use super::find_in;
+    use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn finds_the_listed_rows_in_order_across_parts() {
+        let rows: Vec<usize> = (0..50_000).map(|i| i * 3).collect();
+        let go = AtomicBool::new(false);
+        let hits = find_in(&rows, &go, |r| r % 7 == 0).unwrap();
+        let want: Vec<usize> = rows.iter().copied().filter(|r| r % 7 == 0).collect();
+        assert_eq!(hits, want);
+    }
+
+    #[test]
+    fn a_stopped_find_gives_nothing() {
+        let rows: Vec<usize> = (0..50_000).collect();
+        let stop = AtomicBool::new(true);
+        assert!(find_in(&rows, &stop, |_| true).is_none());
+        assert!(find_in(&rows[..10], &stop, |_| true).is_none());
     }
 }

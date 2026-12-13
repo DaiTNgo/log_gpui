@@ -1,7 +1,7 @@
 //! The Terminal of a log tab (headless, `nsh-testing`) over a `FakeRemote`:
 //! a static file has none; on a Live Log Space of a Device ⌃` opens it as a
 //! tab of the Bottom View, its prompt saying the Device ("prod-2 ›", another
-//! Log Space's, "(offline)"), `/` lists the commands kept by the letters
+//! Log Space's; "prod-2 is offline" in the hint), `/` lists the commands kept by the letters
 //! typed, /help, /clear, a project command from `.logviewer/commands.toml`,
 //! `!echo` on the Device, the count of new lines and a press on it, the menus
 //! of a pinned command and of the console, the split half that goes with a
@@ -314,6 +314,27 @@ fn terminal_commands_shell_and_shortcuts() {
     settle(&mut app, 150);
     assert!(!has_start(&app, "ran: curl") && !has_start(&app, "ran on prod-2"), "cleared: {:?}", texts(&app));
 
+    // The console is a virtual list: after many commands only the lines near
+    // the end are made (the first is out of sight, not built), and Copy all
+    // still takes every line.
+    for i in 0..30 {
+        run(&mut app, &format!("!echo many {i}"));
+        // Ran, and counted (the next waits while one runs).
+        until(&mut app, "echo many", |a| has(a, &format!("many {i}")) && !has(a, "running…"));
+    }
+    settle(&mut app, 300);
+    assert!(has(&app, "many 29") && !has(&app, "many 0"), "the first lines are not built: {:?}", texts(&app));
+    app.right_click("id:term-console").unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Copy all").unwrap();
+    settle(&mut app, 100);
+    let clip = app.screen().clipboard().unwrap_or_default().to_string();
+    assert!(clip.lines().any(|l| l == "many 0") && clip.lines().any(|l| l == "many 29"), "{clip}");
+    app.right_click("id:term-console").unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Clear").unwrap();
+    settle(&mut app, 150);
+
     // "2 new lines in prod-2": a press shows the first of them as the current line.
     settle(&mut app, 700);
     run(&mut app, "!echo go");
@@ -362,13 +383,18 @@ fn terminal_commands_shell_and_shortcuts() {
     until(&mut app, "stg-1's prompt", |a| has(a, "stg-1 ›"));
     app.press("id:tab-2").unwrap();
     until(&mut app, "prod-2's prompt", |a| has(a, "prod-2 ›"));
-    // Lost: the name is faint, "(offline)".
+    // Lost: the name is faint and the hint says so; the prompt's text stays,
+    // so the field (and what is typed in it) does not move.
+    let field_x = |a: &Headless| a.screen().layout("id:term-input").unwrap().expect("the field").bounds.origin.x.0;
+    let before = field_x(&app);
     fake.lose(API);
-    until(&mut app, "offline", |a| has(a, "prod-2 (offline) ›"));
+    until(&mut app, "offline", |a| has(a, "prod-2 is offline"));
+    assert!(has(&app, "prod-2 ›"), "{:?}", texts(&app));
+    assert_eq!(field_x(&app), before, "the field holds still while offline");
     fake.restore(API);
     app.press("id:live-retry").unwrap();
     fake.grow(API, &log_line(50, "back"));
-    until(&mut app, "online", |a| has(a, "prod-2 ›"));
+    until(&mut app, "online", |a| !has(a, "prod-2 is offline") && has(a, "prod-2 ›"));
 
     // The Terminal on the Right: gone on a Log Space without a Device, back on prod-2's.
     app.press("id:term-place").unwrap();

@@ -25,6 +25,7 @@ pub use counts::*;
 static ON: AtomicBool = AtomicBool::new(false);
 static ROW_NS: AtomicU64 = AtomicU64::new(0);
 static ROWS: AtomicU64 = AtomicU64::new(0);
+static PAINT: AtomicBool = AtomicBool::new(false);
 
 /// Switches the row time on (the probe, before the app starts).
 pub fn switch_on() {
@@ -45,6 +46,18 @@ static NO_ROW_IDS: AtomicBool = AtomicBool::new(false);
 #[cfg(any(test, feature = "testing"))]
 pub(crate) fn row_ids() -> bool {
     !NO_ROW_IDS.load(Relaxed)
+}
+
+/// Starts the app with Text Highlights on, and Markers on many rows of no
+/// shown space (the frame probe's `LOG_PROBE_PAINT=1`): what painting a
+/// row costs (ticket 05 of `.scratch/nsh-core-performance`).
+pub fn seed_paint() {
+    PAINT.store(true, Relaxed);
+}
+
+/// Whether [`seed_paint`] was called.
+pub(crate) fn paint_seeded() -> bool {
+    PAINT.load(Relaxed)
 }
 
 /// Runs `f`, a row of the Main View being built, timed while the probe is on.
@@ -78,6 +91,8 @@ mod counts {
         pub focus_rows: Vec<usize>,
         /// Calls of `Space::parsed`.
         pub parsed: usize,
+        /// Calls of `Space::raw` (a line read from its file).
+        pub raw: usize,
     }
 
     struct Thread {
@@ -110,6 +125,7 @@ mod counts {
             all.main_rows.extend(c.main_rows);
             all.focus_rows.extend(c.focus_rows);
             all.parsed += c.parsed;
+            all.raw += c.raw;
         }
         all
     }
@@ -130,5 +146,23 @@ mod counts {
 
     pub(crate) fn parsed() {
         here(|t| t.counts.parsed += 1);
+    }
+
+    /// Calls of `Space::raw` (a line read) on the threads that draw rows.
+    pub(crate) fn raw() {
+        here(|t| t.counts.raw += 1);
+    }
+
+    /// Exports written, each whether it was off the UI thread (any thread).
+    static EXPORTS: Mutex<Vec<bool>> = Mutex::new(Vec::new());
+
+    pub(crate) fn export_on(off_ui: bool) {
+        EXPORTS.lock().unwrap_or_else(|e| e.into_inner()).push(off_ui);
+    }
+
+    /// The exports written since the last call: for each, whether it was
+    /// written off the UI thread.
+    pub fn take_exports() -> Vec<bool> {
+        std::mem::take(&mut *EXPORTS.lock().unwrap_or_else(|e| e.into_inner()))
     }
 }

@@ -38,7 +38,7 @@ fn too_many_open(limit: usize) -> io::Error {
 
 impl HandleBudget {
     /// A budget of `limit` handles for file sources.
-    fn new(limit: usize) -> Arc<Self> {
+    pub(crate) fn new(limit: usize) -> Arc<Self> {
         Arc::new(Self { limit: limit.max(1), open: AtomicUsize::new(0) })
     }
 

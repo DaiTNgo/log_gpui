@@ -154,7 +154,7 @@ fn read_line(
         }
     }
     let event = parse_line_with(0, text, options.format.as_deref());
-    let mut entry = LogEntry::from_event(&event);
+    let mut entry = LogEntry::from_event(event);
     entry.extra = options.config.extra_spans(&entry);
     let facts = LineFacts::of_entry(&entry);
     each(RawMeta::of_entry(&entry), &facts);
@@ -370,4 +370,140 @@ fn run(
     let mut data = indexed.data.write();
     data.file.shrink_to_fit();
     outcome
+}
+
+#[cfg(test)]
+mod bench {
+    //! Indexing time of generated ~1M-line files (nsh-core-performance 02).
+    //! Run with `cargo test --release --lib index::indexing::bench -- --ignored --nocapture`.
+    use super::*;
+    use crate::index::BytesSource;
+    use std::fmt::Write as _;
+
+    const LINES: usize = 1_000_000;
+    const LEVELS: [&str; 5] = ["INFO", "WARN", "ERROR", "DEBUG", "TRACE"];
+
+    fn standard() -> Vec<u8> {
+        let mut s = String::new();
+        for i in 0..LINES {
+            let (h, m, sec, ms) = (i / 3_600_000 % 24, i / 60_000 % 60, i / 1000 % 60, i % 1000);
+            let level = LEVELS[i % 5];
+            let _ = writeln!(s, "2026-09-05 {h:02}:{m:02}:{sec:02}.{ms:03} [{level}] [svc{}] request {i} done user=u{} took={}ms", i % 7, i % 1500, i % 300);
+        }
+        s.into_bytes()
+    }
+
+    fn json() -> Vec<u8> {
+        let mut s = String::new();
+        for i in 0..LINES {
+            let (h, m, sec, ms) = (i / 3_600_000 % 24, i / 60_000 % 60, i / 1000 % 60, i % 1000);
+            let level = LEVELS[i % 5].to_lowercase();
+            let _ = writeln!(s, r#"{{"ts":"2026-09-05T{h:02}:{m:02}:{sec:02}.{ms:03}Z","level":"{level}","service":"svc{}","msg":"request {i} done","user":"u{}","took":{},"ok":true}}"#, i % 7, i % 1500, i % 300);
+        }
+        s.into_bytes()
+    }
+
+    fn formatted() -> Vec<u8> {
+        let mut s = String::new();
+        for i in 0..LINES {
+            let (h, m, sec) = (i / 3_600_000 % 24, i / 60_000 % 60, i / 1000 % 60);
+            let _ = writeln!(s, r#"10.0.{}.{} - u{} [05/Sep/2026:{h:02}:{m:02}:{sec:02} +0000] "GET /api/{} HTTP/1.1" {} {} "-" "curl/8""#, i % 250, i % 200, i % 1500, i % 50, [200, 404, 500][i % 3], i % 5000);
+        }
+        s.into_bytes()
+    }
+
+    fn time(label: &str, bytes: &[u8], options: &IndexOptions) {
+        let source = BytesSource::new(bytes.to_vec());
+        let start = Instant::now();
+        let (data, outcome) = index_all(&source, options);
+        let index = start.elapsed();
+        assert_eq!(outcome, Outcome::Done);
+        assert_eq!(data.file.len(), LINES);
+        let text = std::str::from_utf8(bytes).unwrap();
+        let start = Instant::now();
+        let mut parser = crate::parser::text::LineParser::new();
+        parser.set_format(options.format.clone());
+        let mut n = 0usize;
+        for (i, line) in text.lines().enumerate() {
+            n += parser.parse(i + 1, line).spans.get("message").map_or(0, |r| r.len());
+        }
+        let parse = start.elapsed();
+        eprintln!("{label:<24} index {:>8.1} ms   parse rows {:>8.1} ms  ({n})", index.as_secs_f64() * 1e3, parse.as_secs_f64() * 1e3);
+    }
+
+    #[test]
+    #[ignore]
+    fn index_1m_lines() {
+        let auto = IndexOptions::default();
+        let slow = IndexOptions { no_lock: true, ..IndexOptions::default() };
+        let access = crate::log_format::compile_template(crate::log_format::BUILT_IN[0].1).unwrap();
+        let format = IndexOptions { format: Some(Arc::new(access)), ..IndexOptions::default() };
+        let standard = standard();
+        time("standard (fast reader)", &standard, &auto);
+        time("standard (Auto-detect)", &standard, &slow);
+        time("json", &json(), &auto);
+        let formatted = formatted();
+        time("access (Auto-detect)", &formatted, &auto);
+        time("access (Log Format)", &formatted, &format);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::filter_index::FilterIndex;
+    use crate::index::BytesSource;
+    use std::fmt::Write as _;
+
+    /// Each column as a comparable summary: name, overflow, lines covered and
+    /// its values with their counts.
+    fn columns(index: &FilterIndex) -> Vec<(String, bool, usize, Vec<(String, usize)>)> {
+        let mut out: Vec<_> = index
+            .columns
+            .iter()
+            .map(|c| {
+                let mut values: Vec<_> = c.values.iter().map(|v| (v.folded.clone(), v.count)).collect();
+                values.sort();
+                (c.key.clone(), c.overflow, c.covered(), values)
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// Indexing in blocks builds the columns `FilterIndex::build` builds from
+    /// every parsed line: a high-cardinality column overflows the same way,
+    /// case variants are one value, and Continuation Lines at the top of a
+    /// block are settled the same way.
+    #[test]
+    fn blocks_build_the_columns_parsed_lines_build() {
+        let mut s = String::new();
+        for i in 0..3_000 {
+            let _ = writeln!(
+                s,
+                r#"{{"ts":"2026-09-05T00:00:{:02}.{:03}Z","level":"{}","user":"u{}","team":"{}","n":{i}}}"#,
+                i / 1000 % 60,
+                i % 1000,
+                ["info", "WARN", "Error"][i % 3],
+                i % 1_400,
+                if i % 2 == 0 { format!("T{}", i % 600) } else { format!("t{}", i % 600) },
+            );
+            if i % 7 == 0 {
+                s.push_str("    at continuation line\n");
+            }
+        }
+        let bytes = s.into_bytes();
+        let entries = crate::parser::parse_text_bytes(&bytes).unwrap().entries;
+        let want = columns(&FilterIndex::build(&entries));
+        for block_bytes in [997, 64 << 10] {
+            let options = IndexOptions { block_bytes: Some(block_bytes), ..IndexOptions::default() };
+            let (data, outcome) = index_all(&BytesSource::new(bytes.clone()), &options);
+            assert_eq!(outcome, Outcome::Done);
+            assert_eq!(columns(&data.filter), want, "block_bytes {block_bytes}");
+        }
+        let user = want.iter().find(|c| c.0 == "user").unwrap();
+        assert!(user.1, "1400 users overflow");
+        let team = want.iter().find(|c| c.0 == "team").unwrap();
+        assert_eq!((team.1, team.3.len()), (false, 600), "T1 and t1 are one value");
+    }
 }

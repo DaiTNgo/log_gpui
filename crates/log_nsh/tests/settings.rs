@@ -74,7 +74,7 @@ fn the_gear_opens_settings_and_search_finds_across_pages() {
     settle(&mut app, 300);
     let all = texts(&app);
     println!("SETTINGS {all:?}");
-    for t in ["Log view", "Live & remote", "Memory", "Keymap", "Log Formats", "Terminal commands", "Syntax Color", "Density", "Source Column"] {
+    for t in ["Log view", "Live & remote", "Memory", "Agents", "Keymap", "Log Formats", "Terminal commands", "Syntax Color", "Density", "Source Column"] {
         assert!(all.iter().any(|x| x == t), "{t}: {all:?}");
     }
     // Settings has only the dock icons in the status bar.
@@ -186,6 +186,7 @@ fn a_bad_template_says_why_and_closing_with_changes_asks() {
     assert!(all.iter().any(|x| x.starts_with("Showing last valid pattern")), "{all:?}");
 
     // A good change not saved; closing the tab asks. Cancel keeps it open.
+    // A change adds a field (a row of Fields: the Preview moves for its content, not its state).
     let changed = good.replace(" : %{GREEDY:message}", " : %{WORD:verb} %{GREEDY:message}");
     retype(&mut app, "id:format-template", &changed);
     assert!(has(&app, "Save · re-reads 1 file"), "{:?}", texts(&app));
@@ -280,4 +281,217 @@ fn the_index_cache_is_on_with_a_limit_and_switched_off_it_is_deleted() {
     app.press("id:reset-indexCache").unwrap();
     settle(&mut app, 300);
     assert_eq!(checked(&app, "id:set-indexCache"), Some(Checked::True));
+}
+
+#[test]
+fn the_agents_page_has_the_mcp_server_off_on_port_47821() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let mut app = app();
+    app.press("id:settings").unwrap();
+    settle(&mut app, 300);
+    app.press("id:set-page-agents").unwrap();
+    settle(&mut app, 300);
+    let all = texts(&app);
+    for t in ["MCP Server", "Allow control", "Port"] {
+        assert!(all.iter().any(|x| x == t), "{t}: {all:?}");
+    }
+    assert_eq!(checked(&app, "id:set-mcpServer"), Some(Checked::False), "off by default");
+    assert_eq!(checked(&app, "id:set-mcpControl"), Some(Checked::False), "off by default");
+    assert_eq!(app.screen().input_text("id:set-mcpPort-input").unwrap(), Some("47821"), "a port, not grouped");
+    // Not a port: kept out, said in place.
+    retype(&mut app, "id:set-mcpPort-input", "80");
+    app.submit("id:set-mcpPort-input").unwrap();
+    settle(&mut app, 200);
+    assert!(texts(&app).iter().any(|x| x.starts_with("“80” is not a whole number from 1024 to 65535")), "{:?}", texts(&app));
+    assert_eq!(app.screen().input_text("id:set-mcpPort-input").unwrap(), Some("47821"));
+    retype(&mut app, "id:set-mcpPort-input", "50100");
+    app.submit("id:set-mcpPort-input").unwrap();
+    settle(&mut app, 200);
+    let kept = std::fs::read_to_string(dir().join("config/settings.tsv")).unwrap();
+    assert!(kept.contains("mcpPort\t50100"), "{kept}");
+    app.press("id:reset-mcpPort").unwrap();
+    settle(&mut app, 200);
+    assert_eq!(app.screen().input_text("id:set-mcpPort-input").unwrap(), Some("47821"));
+}
+
+fn bounds(app: &Headless, id: &str) -> nsh_core::geometry::Bounds<Points> {
+    app.screen().layout(&format!("id:{id}")).unwrap().unwrap_or_else(|| panic!("{id} is not shown")).bounds
+}
+
+fn top(app: &Headless, id: &str) -> f32 {
+    bounds(app, id).origin.y.0
+}
+
+#[test]
+fn settings_and_the_log_format_editor_keep_their_layout_as_state_changes() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let mut app = app();
+    // The Log Format editor: a bad template, a change, the question on closing, the custom token form.
+    app.press("id:log-format").unwrap();
+    settle(&mut app, 400);
+    let good = app.screen().input_text("id:format-template").unwrap().unwrap().to_string();
+    let (fields, preview, revert, name) = (top(&app, "format-fields-cap"), top(&app, "format-preview"), bounds(&app, "format-revert"), bounds(&app, "format-name"));
+    // Typed at the end, so the last good template (the Preview's) stays the saved one.
+    app.type_text("id:format-template", " %{").unwrap();
+    settle(&mut app, 200);
+    assert!(app.screen().count("id:format-error").unwrap() > 0 && app.screen().count("id:format-stale").unwrap() > 0, "{:?}", texts(&app));
+    assert_eq!(top(&app, "format-fields-cap"), fields, "Fields stay under a bad template");
+    assert_eq!(top(&app, "format-preview"), preview, "the Preview stays under a bad template");
+    // A good change (another test of this binary may have saved the template already).
+    let changed = good.replacen("%{TIMESTAMP:timestamp}", "%{TIMESTAMP:timestamp} ", 1);
+    retype(&mut app, "id:format-template", &changed);
+    assert!(has(&app, "Save · re-reads 1 file"), "{:?}", texts(&app));
+    assert_eq!(bounds(&app, "format-revert"), revert, "Revert stays as Saved becomes Save · re-reads 1 file");
+
+    app.press("id:close-tab-page-format-Spring Boot").unwrap();
+    settle(&mut app, 300);
+    assert!(app.screen().count("id:format-ask").unwrap() > 0, "{:?}", texts(&app));
+    assert_eq!(bounds(&app, "format-name"), name, "the question lies over the editor");
+    app.press("id:ask-cancel").unwrap();
+    settle(&mut app, 200);
+
+    let link = top(&app, "custom-token");
+    app.press("id:custom-token").unwrap();
+    settle(&mut app, 200);
+    assert!(app.screen().count("id:custom-token-name").unwrap() > 0);
+    assert_eq!(top(&app, "custom-token"), link, "the form opens above the link");
+
+    app.press("id:settings").unwrap();
+    settle(&mut app, 300);
+
+    // A number that is not one is said in place of the help: its row and the next do not move.
+    app.press("id:set-page-live").unwrap();
+    settle(&mut app, 300);
+    let (field, next) = (bounds(&app, "set-loadMore-input"), top(&app, "row-fullRead"));
+    retype(&mut app, "id:set-loadMore-input", "abc");
+    app.submit("id:set-loadMore-input").unwrap();
+    settle(&mut app, 200);
+    assert!(app.screen().count("id:set-loadMore-error").unwrap() > 0, "{:?}", texts(&app));
+    assert_eq!(bounds(&app, "set-loadMore-input"), field, "the field stays");
+    assert_eq!(top(&app, "row-fullRead"), next, "the row below stays");
+
+    // Keymap: the note of a recorded key keeps its line, so the table does not move.
+    app.press("id:set-page-keys").unwrap();
+    settle(&mut app, 300);
+    let head = top(&app, "keys-head");
+    app.press("id:key-app.settings").unwrap();
+    settle(&mut app, 300);
+    assert_eq!(top(&app, "keys-head"), head, "recording");
+    // The headless agent's key presses go to the app's shortcuts, not the
+    // recorder, so the note itself is not shown here: its line keeps a
+    // text line's room while empty.
+    let line = bounds(&app, "keys-note-line").size.height.0;
+    assert!(line > 12.0, "the empty note line keeps its room: {line}");
+    app.press("id:key-app.settings").unwrap();
+    settle(&mut app, 200);
+}
+
+// ----- Settings › Agents: the MCP Server line (task 6.2) -----------------------
+// The running and failing cases use the pretend server of
+// `log_nsh::mcp::status::testing` (set_fake), which follows the MCP Server
+// switch and Port like the real one.
+
+use log_nsh::mcp::status::testing::{set_fake, Fake};
+
+fn there(app: &Headless, sel: &str) -> bool {
+    app.screen().count(sel).unwrap() > 0
+}
+
+fn agents(app: &mut Headless) {
+    app.press("id:settings").unwrap();
+    settle(app, 300);
+    app.press("id:set-page-agents").unwrap();
+    settle(app, 300);
+}
+
+/// Back to the defaults, for the next test (they share the config folder).
+fn mcp_defaults(app: &mut Headless) {
+    set_fake(None);
+    for k in ["mcpServer", "mcpPort"] {
+        app.press(&format!("id:reset-{k}")).unwrap();
+        settle(app, 200);
+    }
+}
+
+#[test]
+fn searching_mcp_finds_the_agents_settings() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let mut app = app();
+    app.press("id:settings").unwrap();
+    settle(&mut app, 300);
+    app.type_text("id:settings-search", "MCP").unwrap();
+    settle(&mut app, 300);
+    for k in ["mcpServer", "mcpControl", "mcpPort"] {
+        assert!(there(&app, &format!("id:row-{k}")), "{k}: {:?}", texts(&app));
+    }
+    assert!(texts(&app).iter().filter(|x| *x == "Agents").count() >= 2, "each found row names its page: {:?}", texts(&app));
+}
+
+#[test]
+fn the_mcp_server_off_shows_a_hint_and_no_copy() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    set_fake(None);
+    let mut app = app();
+    agents(&mut app);
+    assert!(there(&app, "id:mcp-server-off"), "{:?}", texts(&app));
+    assert!(!there(&app, "id:mcp-server-url"));
+    assert!(!there(&app, "id:mcp-copy-config"), "no copy while off");
+    // Allow control and Port still change while off.
+    app.press("id:set-mcpControl").unwrap();
+    settle(&mut app, 200);
+    assert_eq!(checked(&app, "id:set-mcpControl"), Some(Checked::True));
+    app.press("id:reset-mcpControl").unwrap();
+    settle(&mut app, 200);
+}
+
+#[test]
+fn the_mcp_server_running_shows_its_address_and_copies_the_config() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    set_fake(Some(Fake::Run));
+    let mut app = app();
+    agents(&mut app);
+    app.press("id:set-mcpServer").unwrap();
+    settle(&mut app, 300);
+    assert!(has(&app, "http://127.0.0.1:47821/mcp"), "{:?}", texts(&app));
+    assert!(!there(&app, "id:mcp-server-off"));
+    app.press("id:mcp-copy-config").unwrap();
+    settle(&mut app, 300);
+    let clip = app.screen().clipboard().unwrap_or_default().to_string();
+    assert!(clip.contains("http://127.0.0.1:47821/mcp") && clip.contains("Authorization") && clip.contains("Bearer "), "{clip}");
+    let token = clip.split("Bearer ").nth(1).unwrap().split('"').next().unwrap().to_string();
+    assert!(!token.is_empty());
+    assert!(texts(&app).iter().all(|x| !x.contains(&token)), "the token is never on the page: {:?}", texts(&app));
+    assert!(texts(&app).iter().any(|x| x.starts_with("Copied the MCP connection config")), "said in the status bar: {:?}", texts(&app));
+
+    // A new Port: the address follows.
+    retype(&mut app, "id:set-mcpPort-input", "50100");
+    app.submit("id:set-mcpPort-input").unwrap();
+    settle(&mut app, 300);
+    assert!(has(&app, "http://127.0.0.1:50100/mcp"), "{:?}", texts(&app));
+    assert!(!has(&app, "http://127.0.0.1:47821/mcp"));
+    app.press("id:mcp-copy-config").unwrap();
+    settle(&mut app, 300);
+    assert!(app.screen().clipboard().unwrap_or_default().contains("http://127.0.0.1:50100/mcp"));
+
+    // Off again: no address, no copy.
+    app.press("id:set-mcpServer").unwrap();
+    settle(&mut app, 300);
+    assert!(there(&app, "id:mcp-server-off"));
+    assert!(!there(&app, "id:mcp-copy-config"));
+    mcp_defaults(&mut app);
+}
+
+#[test]
+fn the_mcp_server_that_cannot_start_says_why() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    set_fake(Some(Fake::Fail("port 47821 is in use by another program.".into())));
+    let mut app = app();
+    agents(&mut app);
+    app.press("id:set-mcpServer").unwrap();
+    settle(&mut app, 300);
+    assert!(has(&app, "The MCP Server is not running: port 47821 is in use by another program."), "{:?}", texts(&app));
+    assert!(there(&app, "id:mcp-server-failed"));
+    assert!(!there(&app, "id:mcp-server-url"));
+    assert!(!there(&app, "id:mcp-copy-config"), "no copy when it cannot start");
+    mcp_defaults(&mut app);
 }

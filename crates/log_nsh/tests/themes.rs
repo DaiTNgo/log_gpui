@@ -87,9 +87,20 @@ fn preview_esc_choose_and_keep_across_restart() {
     assert_eq!(app.screen().count("id:theme-picker").unwrap(), 0);
     assert_eq!(page_bg(&app), LOG_NSH_LIGHT.BG, "Esc puts log_nsh Light back");
 
-    // Filtering then Enter keeps One Dark.
+    // Filtering then Enter keeps One Dark. The list keeps its size as it
+    // filters: the foot and the bottom edge stay put (ticket 21).
     app.press("id:set-theme").unwrap();
     settle(&mut app, 300);
+    let before = app.screen().layout("id:theme-picker").unwrap().unwrap().bounds;
+    app.type_text("id:theme-input", "one dark").unwrap();
+    settle(&mut app, 200);
+    let after = app.screen().layout("id:theme-picker").unwrap().unwrap().bounds;
+    assert_eq!(before, after, "the theme list keeps one size while typing");
+    app.type_text("id:theme-input", " nothing like this").unwrap();
+    settle(&mut app, 200);
+    assert_eq!(app.screen().count("id:theme-none").unwrap(), 1);
+    assert_eq!(app.screen().layout("id:theme-picker").unwrap().unwrap().bounds, before, "and with no theme matching");
+    app.clear("id:theme-input").unwrap();
     app.type_text("id:theme-input", "one dark").unwrap();
     settle(&mut app, 200);
     app.submit("id:theme-input").unwrap();

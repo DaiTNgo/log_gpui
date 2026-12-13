@@ -1,6 +1,7 @@
 use crate::marker::TextMarker;
 use crate::text::Text;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -29,35 +30,48 @@ impl LogLevel {
     }
 
     /// The level a word stands for when the whole word is a level name or
-    /// abbreviation (`E`, `err`, `WARNING`), else `Unknown`.
-    pub(crate) fn from_token(token: &str) -> Self {
-        match token.trim().to_ascii_lowercase().as_str() {
-            "f" | "fatal" | "crit" | "critical" => LogLevel::Fatal,
-            "e" | "err" | "error" => LogLevel::Error,
-            "w" | "wrn" | "warn" | "warning" => LogLevel::Warn,
-            "i" | "inf" | "info" => LogLevel::Info,
-            "d" | "dbg" | "debug" => LogLevel::Debug,
-            "v" | "verb" | "verbose" | "trace" => LogLevel::Verbose,
+    /// abbreviation (`E`, `err`, `WARNING`), else `Unknown`. Allocates
+    /// nothing: the word is folded to ASCII lowercase on the stack (a level
+    /// name is ASCII, so a word with other characters is none).
+    pub fn from_token(token: &str) -> Self {
+        let word = token.trim().as_bytes();
+        let mut buf = [0u8; 8];
+        let Some(low) = buf.get_mut(..word.len()) else { return LogLevel::Unknown };
+        for (to, from) in low.iter_mut().zip(word) {
+            *to = from.to_ascii_lowercase();
+        }
+        match &*low {
+            b"f" | b"fatal" | b"crit" | b"critical" => LogLevel::Fatal,
+            b"e" | b"err" | b"error" => LogLevel::Error,
+            b"w" | b"wrn" | b"warn" | b"warning" => LogLevel::Warn,
+            b"i" | b"inf" | b"info" => LogLevel::Info,
+            b"d" | b"dbg" | b"debug" => LogLevel::Debug,
+            b"v" | b"verb" | b"verbose" | b"trace" => LogLevel::Verbose,
             _ => LogLevel::Unknown,
         }
     }
 
+    /// The level a longer level text holds (`[ERROR]`, `warning:`): the
+    /// first level name found in it, case ignored. ASCII text is searched
+    /// in place; other text is uppercased per Unicode first (`ı` is `I`).
     fn from_str(s: &str) -> Self {
-        let upper = s.to_uppercase();
-        if upper.contains("FATAL") || upper.contains("CRIT") {
-            LogLevel::Fatal
-        } else if upper.contains("ERROR") || upper.contains("ERR") {
-            LogLevel::Error
-        } else if upper.contains("WARN") || upper.contains("WRN") {
-            LogLevel::Warn
-        } else if upper.contains("INFO") || upper.contains("INF") {
-            LogLevel::Info
-        } else if upper.contains("DEBUG") || upper.contains("DBG") {
-            LogLevel::Debug
-        } else if upper.contains("VERB") || upper.contains("TRACE") {
-            LogLevel::Verbose
+        const NAMES: [(&[&str], LogLevel); 6] = [
+            (&["FATAL", "CRIT"], LogLevel::Fatal),
+            (&["ERROR", "ERR"], LogLevel::Error),
+            (&["WARN", "WRN"], LogLevel::Warn),
+            (&["INFO", "INF"], LogLevel::Info),
+            (&["DEBUG", "DBG"], LogLevel::Debug),
+            (&["VERB", "TRACE"], LogLevel::Verbose),
+        ];
+        let find = |has: &dyn Fn(&str) -> bool| {
+            NAMES.iter().find(|(names, _)| names.iter().any(|n| has(n))).map_or(LogLevel::Unknown, |(_, l)| *l)
+        };
+        if s.is_ascii() {
+            let b = s.as_bytes();
+            find(&|name: &str| b.windows(name.len()).any(|w| w.eq_ignore_ascii_case(name.as_bytes())))
         } else {
-            LogLevel::Unknown
+            let upper = s.to_uppercase();
+            find(&|name: &str| upper.contains(name))
         }
     }
 }
@@ -217,7 +231,7 @@ impl Spans {
     pub(crate) fn from_map(map: &HashMap<String, Range<usize>>) -> Self {
         let mut pairs: Vec<(&str, &Range<usize>)> = map.iter().map(|(name, range)| (name.as_str(), range)).collect();
         pairs.sort_by(|a, b| a.0.cmp(b.0));
-        Self::pack(pairs.into_iter().map(|(name, range)| PackedSpan::new(name, range)))
+        Self::pack(pairs.iter().map(|(name, range)| PackedSpan::new(name, range)))
     }
 
     /// Spans from `(name, range)` pairs, kept in the given order.
@@ -225,9 +239,8 @@ impl Spans {
         Self::pack(pairs.iter().map(|(name, range)| PackedSpan::new(name, range)))
     }
 
-    fn pack(spans: impl Iterator<Item = PackedSpan>) -> Self {
-        let list: Vec<PackedSpan> = spans.collect();
-        if list.is_empty() { Self(None) } else { Self(Some(list.into())) }
+    fn pack(spans: impl ExactSizeIterator<Item = PackedSpan>) -> Self {
+        if spans.len() == 0 { Self(None) } else { Self(Some(spans.collect())) }
     }
 
     fn packed(&self) -> &[PackedSpan] {
@@ -398,12 +411,6 @@ impl LogEntry {
     }
 }
 
-impl From<&crate::parser::event::LogEvent> for LogEntry {
-    fn from(event: &crate::parser::event::LogEvent) -> Self {
-        Self::from_event(event)
-    }
-}
-
 impl LogEntry {
     /// The text of the field `name` in the line, empty when it has none.
     fn text_of(&self, name: &str) -> &str {
@@ -466,44 +473,50 @@ impl LogEntry {
         self.spans.fields().chain(rules).filter_map(|(key, r)| Some((key, self.raw_line.get(r.clone())?)))
     }
 
-    /// Convert a schema-typed `LogEvent` back into the rendering model. Every
-    /// text the entry shows is read from the line itself.
-    pub(crate) fn from_event(event: &crate::parser::event::LogEvent) -> Self {
-        Self::from_event_text(event, event.raw_line.as_str().into())
-    }
-
-    /// The same, with the line's text already in the shared form.
-    fn from_event_text(event: &crate::parser::event::LogEvent, raw_line: Text) -> Self {
-        let field = |name: &str| event.get_field(name).and_then(|v| v.as_str());
-        let level_text = event.span_text("level").or_else(|| field("level")).unwrap_or("");
+    /// The entry of a parsed line. Every text it shows is read from the
+    /// line itself through its spans; only the line's text is copied.
+    pub(crate) fn from_event(event: crate::parser::event::LogEvent<'_>) -> Self {
+        let level_span = event.span_text("level");
+        let module_span = event.span_text("module");
+        let level_text = level_span.or(event.level.as_deref()).unwrap_or("");
+        let tag = module_span.or(event.module.as_deref()).unwrap_or("");
         let level = match LogLevel::from_token(level_text) {
             LogLevel::Unknown if !level_text.is_empty() => LogLevel::from_str(level_text),
             known => known,
         };
-        let tag = event.span_text("module").or_else(|| field("module")).unwrap_or("");
-        let request_id = event.get_field("requestId").and_then(|v| v.as_str()).map(|s| s.to_string());
-
-        let mut entry = LogEntry::new(event.index, event.timestamp, String::new(), String::new(), level, String::new(), String::new());
-        entry.own = None;
-        entry.raw_line = raw_line;
-        entry.spans = event.spans.to_spans();
-        entry.parent = event.parent;
-        entry.has_time = event.has_time;
-        entry.request_id = request_id;
-        // An event not read from its line (made by hand) can have texts the
-        // line does not: keep them. A parsed one never does.
-        if entry.time_str() != event.time_str
-            || entry.payload() != event.message
-            || entry.tag() != tag
-            || entry.level_text() != level_text
-        {
-            entry.own = Some(std::sync::Arc::new(OwnTexts {
-                time_str: event.time_str.as_str().into(),
-                tag: tag.to_string().into(),
-                level_text: level_text.to_string().into(),
-                payload: event.message.as_str().into(),
-            }));
+        // An event can have texts its spans do not give (a JSON level its
+        // key could not be placed for): keep them. A parsed line rarely does.
+        let own = (event.span_text("timestamp").unwrap_or("") != event.time_str
+            || event.span_text("message").unwrap_or("") != event.message
+            || module_span.unwrap_or("") != tag
+            || level_span.unwrap_or("") != level_text)
+            .then(|| {
+                std::sync::Arc::new(OwnTexts {
+                    time_str: event.time_str.into(),
+                    tag: tag.into(),
+                    level_text: level_text.into(),
+                    payload: event.message.into(),
+                })
+            });
+        Self {
+            index: event.index,
+            timestamp: event.timestamp,
+            has_time: event.has_time,
+            stream: None,
+            level,
+            spans: event.spans.into_spans(),
+            extra: Spans::default(),
+            parent: event.parent,
+            raw_line: event.raw_line.into(),
+            own,
+            markers: Vec::new(),
+            request_id: event.request_id.map(Cow::into_owned),
+            trace_id: None,
+            generation: 0,
+            break_before: None,
+            break_after: None,
+            file_id: None,
+            source: None,
         }
-        entry
     }
 }

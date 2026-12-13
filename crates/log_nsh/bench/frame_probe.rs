@@ -6,6 +6,7 @@
 //! ```sh
 //! cargo bench --bench frame_probe
 //! LOG_PROBE_LINES=200000 cargo bench --bench frame_probe   # a smaller file
+//! LOG_PROBE_PAINT=1 cargo bench --bench frame_probe   # Text Highlights and Markers on
 //! ```
 //!
 //! It writes a file of `LOG_PROBE_LINES` rows (1,000,000 by default, kept in
@@ -229,7 +230,7 @@ fn pct(sorted: &[Duration], p: f64) -> Duration {
 fn report(frames: &[Frame]) {
     const BUDGET: Duration = Duration::from_micros(8333);
     println!();
-    println!("{:<14} {:>6} {:>8} {:>8} {:>8} {:>7}   {:>17} {:>17} {:>17} {:>6} {:>6}", "phase", "frames", "median", "p99", "max", ">8.3ms", "rows med/p99", "text med/p99", "layout med/p99", "rows/f", "items");
+    println!("{:<14} {:>6} {:>8} {:>8} {:>8} {:>7}   {:>17} {:>17} {:>17} {:>6} {:>6} {:>7}", "phase", "frames", "median", "p99", "max", ">8.3ms", "rows med/p99", "text med/p99", "layout med/p99", "rows/f", "items", "µs/row");
     // Each phase, then the bar's drag counting only the frames that built
     // rows (the others only move the thumb).
     let groups = PHASES.iter().enumerate().skip(2).map(|(i, name)| (*name, i, false)).chain([("  drag, new rows", 4, true)]);
@@ -252,8 +253,10 @@ fn report(frames: &[Frame]) {
         let both = |v: &[Duration]| format!("{:.2}/{:.2}", ms(pct(v, 0.5)), ms(pct(v, 0.99)));
         let built = f.iter().map(|x| x.built).sum::<u64>() as f64 / f.len() as f64;
         let items = f.iter().map(|x| x.items).sum::<u64>() as f64 / f.len() as f64;
+        // What one row costs to build, over the phase.
+        let per_row = f.iter().map(|x| x.rows.as_secs_f64()).sum::<f64>() * 1e6 / (f.iter().map(|x| x.built).sum::<u64>().max(1) as f64);
         println!(
-            "{name:<14} {:>6} {:>8.2} {:>8.2} {:>8.2} {:>7}   {:>17} {:>17} {:>17} {:>6.1} {:>6.0}",
+            "{name:<14} {:>6} {:>8.2} {:>8.2} {:>8.2} {:>7}   {:>17} {:>17} {:>17} {:>6.1} {:>6.0} {:>7.1}",
             f.len(),
             ms(pct(&total, 0.5)),
             ms(pct(&total, 0.99)),
@@ -263,7 +266,8 @@ fn report(frames: &[Frame]) {
             both(&text),
             both(&layout),
             built,
-            items
+            items,
+            per_row
         );
     }
     println!("(ms of the engine thread per frame; layout = the frame less rows and text: nsh's render, Taffy, diff)");
@@ -280,6 +284,10 @@ fn main() {
     let row_ids = std::env::var_os("LOG_PROBE_ROW_IDS").is_some();
     if !row_ids {
         log_nsh::probe::without_row_ids();
+    }
+    let paint = std::env::var("LOG_PROBE_PAINT").is_ok_and(|v| v == "1");
+    if paint {
+        log_nsh::probe::seed_paint();
     }
 
     let t = Instant::now();
@@ -314,7 +322,12 @@ fn main() {
         wait(&mut app, 50);
     }
     assert!(opened, "the file did not open: {:?}", texts(&app));
-    println!("opened in {:.2?} (headless, {text_engine}, 1600x1000, row test ids {})", t.elapsed(), if row_ids { "on" } else { "off" });
+    println!(
+        "opened in {:.2?} (headless, {text_engine}, 1600x1000, row test ids {}{})",
+        t.elapsed(),
+        if row_ids { "on" } else { "off" },
+        if paint { ", Text Highlights and Markers on" } else { "" }
+    );
     wait(&mut app, 300);
 
     PHASE.store(1, Relaxed);

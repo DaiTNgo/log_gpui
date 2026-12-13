@@ -100,6 +100,9 @@ pub const SETTINGS: &[Setting] = &[
     Setting { key: "archiveCache", label: "Archive Cache Limit", page: "Memory" },
     Setting { key: "indexCache", label: "Index Cache", page: "Memory" },
     Setting { key: "indexCacheLimit", label: "Index Cache Limit", page: "Memory" },
+    Setting { key: "mcpServer", label: "MCP Server", page: "Agents" },
+    Setting { key: "mcpControl", label: "Allow control", page: "Agents" },
+    Setting { key: "mcpPort", label: "Port", page: "Agents" },
 ];
 
 /// Where the Settings tab should go when the palette opens it. The Settings
@@ -349,16 +352,56 @@ enum Row {
     Set(Setting, Vec<bool>),
 }
 
+/// What the tab shown offers a Command: see [`available`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Here {
+    /// A log tab (not Settings or another page).
+    pub in_log: bool,
+    /// A Live Log Space's tab.
+    pub live: bool,
+    /// The tab has a Terminal (a Live Log Space that follows a Device).
+    pub term: bool,
+}
+
+impl Here {
+    pub fn of(w: Ws) -> Self {
+        let in_log = w.page.with(|p| p.is_none());
+        let live = in_log && crate::view_nav::shows_live(w);
+        // The Terminal's commands only where there is a Terminal.
+        let term = in_log && crate::terminal::has_terminal(w);
+        Here { in_log, live, term }
+    }
+
+    /// Whether `c` can run here; `Err` says why not, in a few English words.
+    pub fn allows(self, c: &Command) -> Result<(), &'static str> {
+        if c.id == "command_palette.toggle" {
+            return Err("opens the Command Palette itself");
+        }
+        if c.log_only && !self.in_log {
+            return Err("only in a log tab");
+        }
+        if !self.live && LIVE_ONLY.contains(&c.id.as_str()) {
+            return Err("only in a Live Log Space");
+        }
+        if !self.term && crate::terminal::needs_terminal(&c.id) {
+            return Err("needs a Terminal (a Live Log Space that follows a Device)");
+        }
+        Ok(())
+    }
+}
+
+/// Whether Command `c` can run on the tab shown: the Command Palette lists
+/// only these, and MCP's `run_command` refuses the others with the reason.
+pub fn available(w: Ws, c: &Command) -> Result<(), &'static str> {
+    Here::of(w).allows(c)
+}
+
 /// What the list shows for what is typed, in the tab shown; and how many commands.
 fn rows(w: Ws) -> (Vec<Row>, usize, usize) {
     let p = w.palette;
-    let in_log = w.page.with(|p| p.is_none());
-    let live = in_log && crate::view_nav::shows_live(w);
-    // The Terminal's commands only where there is a Terminal.
-    let term = in_log && crate::terminal::has_terminal(w);
-    let avail: Vec<Command> = p.commands.with(|v| {
-        v.iter().filter(|c| in_log || !c.log_only).filter(|c| live || !LIVE_ONLY.contains(&c.id.as_str())).filter(|c| term || !crate::terminal::needs_terminal(&c.id)).filter(|c| c.id != "command_palette.toggle").cloned().collect()
-    });
+    let here = Here::of(w);
+    let in_log = here.in_log;
+    let avail: Vec<Command> = p.commands.with(|v| v.iter().filter(|c| here.allows(c).is_ok()).cloned().collect());
     let words = words_of(&p.q.get());
     if words.is_empty() {
         let recent: Vec<Command> = p.recent.with(|r| r.iter().filter_map(|id| avail.iter().find(|c| *c.id == **id).cloned()).collect());
@@ -478,9 +521,24 @@ fn save_recent(r: &[String]) {
 
 // ----- the overlay -------------------------------------------------------------
 
-/// A name with the typed words in bold accent, the group part fainter.
+// ----- the overlays' own lengths ------------------------------------------------
+// Shared by the Command Palette and the theme list (`theme_ui`), which look alike.
+
+/// From the window's top to the dialog.
+pub(crate) const OVERLAY_TOP: f32 = 64.0; // token-ok: the palette's place in the window
+/// The tallest the dialog gets, and its list.
+pub(crate) const DIALOG_MAX_H: f32 = 560.0; // token-ok: the palette's tallest
+pub(crate) const LIST_H: f32 = 470.0; // token-ok: the palette's list, under its tallest
+/// The field bar: a 14 pt field with room above and below.
+pub(crate) const FIELD_BAR_H: f32 = 42.0; // token-ok: the palette's field bar
+/// The Command Palette's width.
+const PALETTE_W: f32 = 600.0; // token-ok: the palette's own width
+
+/// A name with the typed words in accent, the group part fainter. One
+/// weight throughout: the rest of the name keeps its place as words are
+/// typed (ticket 25).
 fn name_text(name: &str, cut: usize, mask: &[bool]) -> Text {
-    let mut out = ui("").text_size(px(13.0));
+    let mut out = ui("").text_size(px(font::LG));
     let chars: Vec<char> = name.chars().collect();
     let mut i = 0;
     while i < chars.len() {
@@ -492,14 +550,14 @@ fn name_text(name: &str, cut: usize, mask: &[bool]) -> Text {
         }
         let seg: String = chars[i..j].iter().collect();
         let color = if hit { pal::ACCENT_TEXT.get() } else if head { pal::HINT.get() } else { pal::FG.get() };
-        out = out.child(text(SharedString::from(seg)).text_color(rgb(color)).font_weight(FontWeight(if hit { 600 } else { 400 })));
+        out = out.child(text(SharedString::from(seg)).text_color(rgb(color)));
         i = j;
     }
     out
 }
 
 fn tag(label: &str, fg: u32, bg: u32) -> View {
-    view().px(px(6.0)).py(px(1.0)).rounded(px(4.0)).bg(rgb(bg)).child(ui(label.to_string()).text_size(px(11.0)).text_color(rgb(fg)))
+    view().px(px(sp::SM)).py(px(1.0)).rounded(px(radius::MD)).bg(rgb(bg)).child(ui(label.to_string()).text_size(px(font::CAP)).text_color(rgb(fg)))
 }
 
 const KEYBOARD: &str = "M1.5 4.5h13v7h-13z M4 7h1 M7 7h1 M10 7h1 M5 9.5h6";
@@ -525,7 +583,7 @@ pub fn palette_overlay(w: Ws) -> impl IntoElement {
             .right(px(0.0))
             .bottom(px(0.0))
             .items_center()
-            .pt(px(64.0))
+            .pt(px(OVERLAY_TOP))
             .test_id("palette-overlay")
             .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(rgba(pal::BACKDROP.get())).test_id("palette-backdrop").on_press(move || close(w)))
             .child(dialog(w))
@@ -534,19 +592,14 @@ pub fn palette_overlay(w: Ws) -> impl IntoElement {
 
 /// The palette's box: the field, the list, the hints.
 fn dialog(w: Ws) -> View {
-    view()
-        .w(px(600.0))
-        .max_h(px(560.0))
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(rgb(pal::SEP.get()))
-        .bg(rgb(pal::BG.get()))
+    dialog_surface(PALETTE_W)
+        .max_h(px(DIALOG_MAX_H))
         .overflow_hidden()
         .label("Command Palette")
         .test_id("palette")
         .on_press(|| {})
         .child(field_bar(w))
-        .child(scroll().flex_1().min_h(px(0.0)).max_h(px(470.0)).child(list(w)))
+        .child(scroll().flex_1().min_h(px(0.0)).max_h(px(LIST_H)).child(list(w)))
         .child(foot(w))
 }
 
@@ -560,21 +613,21 @@ fn field_bar(w: Ws) -> View {
         })
     };
     view()
-        .h(px(42.0))
+        .h(px(FIELD_BAR_H))
         .flex_none()
         .flex_row()
         .items_center()
-        .gap(px(8.0))
-        .pl(px(14.0))
-        .pr(px(12.0))
+        .gap(px(sp::MD))
+        .pl(px(sp::XL2))
+        .pr(px(sp::XL))
         .border_b(px(1.0))
         .border_color(rgb(pal::LINE_SOFT.get()))
-        .child(icon(PROMPT, 14.0).text_color(rgb(pal::FAINT.get())))
+        .child(icon(PROMPT, size::ICON).text_color(rgb(pal::FAINT.get())))
         .child(
             input()
                 .flex_1()
                 .font_family(SANS)
-                .text_size(px(14.0))
+                .text_size(px(font::TITLE))
                 .placeholder("Run a command…")
                 .label("Run a command")
                 .value(p.q)
@@ -586,7 +639,7 @@ fn field_bar(w: Ws) -> View {
                 .element_ref(&p.field)
                 .test_id("pal-input"),
         )
-        .child(ui(scope).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())).test_id("pal-scope"))
+        .child(ui(scope).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())).test_id("pal-scope"))
 }
 
 /// The keys to use, and how many commands and settings are listed.
@@ -602,21 +655,21 @@ fn foot(w: Ws) -> View {
         }
         SharedString::from(t)
     };
-    let hint = |k: &'static str, t: &'static str| view().flex_row().gap(px(4.0)).child(mono(k).text_size(px(11.5)).text_color(rgb(pal::FAINT.get()))).child(ui(t).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())));
+    let hint = |k: &'static str, t: &'static str| view().flex_row().gap(px(sp::XS)).child(mono(k).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get()))).child(ui(t).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())));
     view()
         .flex_none()
         .flex_row()
         .items_center()
-        .gap(px(14.0))
-        .px(px(12.0))
-        .py(px(6.0))
+        .gap(px(sp::XL2))
+        .px(px(sp::XL))
+        .py(px(sp::SM))
         .border_t(px(1.0))
         .border_color(rgb(pal::LINE_SOFT.get()))
         .child(hint("↑↓", "choose"))
         .child(hint("↵", "run"))
         .child(hint("Esc", "close"))
         .child(spacer())
-        .child(ui(count).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())).test_id("pal-count"))
+        .child(ui(count).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())).test_id("pal-count"))
 }
 
 /// The list: headings, commands and settings for what is typed.
@@ -626,12 +679,12 @@ fn list(w: Ws) -> impl IntoElement {
         let (rows, nc, _) = rows(w);
         let sel = p.sel.get();
         let q = p.q.get();
-        let mut v = view().p(px(4.0));
+        let mut v = view().p(px(sp::XS));
         let mut k = 0usize;
         for r in rows {
             match r {
                 Row::Head(h) => {
-                    v = v.child(view().pt(px(8.0)).pb(px(3.0)).px(px(10.0)).child(ui(h.to_uppercase()).text_size(px(11.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FAINT.get()))));
+                    v = v.child(view().pt(px(sp::MD)).pb(px(sp::TINY)).px(px(sp::LG)).child(ui(h.to_uppercase()).text_size(px(font::CAP)).font_weight(weight::semibold()).text_color(rgb(pal::FAINT.get()))));
                 }
                 Row::Cmd(c, mask) => {
                     v = v.child(cmd_row(w, c, &mask, k == sel));
@@ -656,14 +709,14 @@ fn cmd_row(w: Ws, c: Command, mask: &[bool], on_row: bool) -> View {
     let name = c.name();
     let cut = c.group.chars().count() + 2;
     let mut row = view()
-        .h(px(30.0))
+        .h(px(size::FIELD_H))
         .flex_none()
         .flex_row()
         .items_center()
-        .gap(px(8.0))
-        .pl(px(10.0))
-        .pr(px(6.0))
-        .rounded(px(5.0))
+        .gap(px(sp::MD))
+        .pl(px(sp::LG))
+        .pr(px(sp::SM))
+        .rounded(px(radius::MD))
         .cursor_pointer()
         .bg(rgb(if on_row { pal::ACCENT_ROW.get() } else { pal::BG.get() }))
         .hover(|s| s.bg(rgb(if on_row { pal::ACCENT_ROW.get() } else { pal::HOVER.get() })))
@@ -682,15 +735,15 @@ fn cmd_row(w: Ws, c: Command, mask: &[bool], on_row: bool) -> View {
     }
     if !stroke.is_empty() {
         row = row.child(
-            view().px(px(6.0)).py(px(1.0)).rounded(px(4.0)).border_1().border_color(rgb(pal::LINE.get())).bg(rgb(pal::RULER.get())).child(mono(key_label(&stroke)).text_size(px(11.5)).text_color(rgb(pal::MUTED.get()))),
+            view().px(px(sp::SM)).py(px(1.0)).rounded(px(radius::MD)).border_1().border_color(rgb(pal::LINE.get())).bg(rgb(pal::RULER.get())).child(mono(key_label(&stroke)).text_size(px(font::SM)).text_color(rgb(pal::MUTED.get()))),
         );
     }
     // The keyboard button: change the shortcut on Settings' Keymap page, without running the command.
     row.child(
         view()
-            .w(px(22.0))
-            .h(px(22.0))
-            .rounded(px(4.0))
+            .w(px(size::BTN_SM))
+            .h(px(size::BTN_SM))
+            .rounded(px(radius::MD))
             .items_center()
             .justify_center()
             .opacity(if on_row { 1.0 } else { 0.35 })
@@ -698,7 +751,7 @@ fn cmd_row(w: Ws, c: Command, mask: &[bool], on_row: bool) -> View {
             .label("Change shortcut")
             .test_id(&format!("pal-rebind-{}", c.id.replace('.', "-")))
             .on_press(move || to_settings(w, SettingsJump::Rebind(c.id.clone())))
-            .child(icon(KEYBOARD, 14.0).text_color(rgb(pal::HINT.get()))),
+            .child(icon(KEYBOARD, size::ICON).text_color(rgb(pal::HINT.get()))),
     )
 }
 
@@ -708,14 +761,14 @@ fn set_row(w: Ws, s: Setting, mask: Vec<bool>, on_row: bool) -> View {
     let mut m = vec![false; "Settings: ".len()];
     m.extend(mask);
     view()
-        .h(px(30.0))
+        .h(px(size::FIELD_H))
         .flex_none()
         .flex_row()
         .items_center()
-        .gap(px(8.0))
-        .pl(px(10.0))
-        .pr(px(10.0))
-        .rounded(px(5.0))
+        .gap(px(sp::MD))
+        .pl(px(sp::LG))
+        .pr(px(sp::LG))
+        .rounded(px(radius::MD))
         .cursor_pointer()
         .bg(rgb(if on_row { pal::ACCENT_ROW.get() } else { pal::BG.get() }))
         .hover(|st| st.bg(rgb(if on_row { pal::ACCENT_ROW.get() } else { pal::HOVER.get() })))
@@ -723,24 +776,24 @@ fn set_row(w: Ws, s: Setting, mask: Vec<bool>, on_row: bool) -> View {
         .test_id(&format!("pal-setting-{}", s.key))
         .on_press(move || to_settings(w, SettingsJump::Setting(s.key)))
         .child(name_text(&name, "Settings: ".len(), &m).flex_1().min_w(px(0.0)).truncate())
-        .child(ui(s.page).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())))
+        .child(ui(s.page).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())))
 }
 
 /// No command has what is typed: offer to search the settings for it.
 fn no_match(w: Ws, typed: String) -> View {
     let search = typed.clone();
     view()
-        .pt(px(14.0))
-        .pb(px(12.0))
-        .px(px(10.0))
-        .gap(px(8.0))
-        .child(ui(format!("No command matches “{typed}”.")).text_size(px(13.0)).text_color(rgb(pal::FG2.get())))
+        .pt(px(sp::XL2))
+        .pb(px(sp::XL))
+        .px(px(sp::LG))
+        .gap(px(sp::MD))
+        .child(ui(format!("No command matches “{typed}”.")).text_size(px(font::LG)).text_color(rgb(pal::FG2.get())))
         .child(
             view()
                 .cursor_pointer()
                 .test_id("pal-search-settings")
                 .on_press(move || to_settings(w, SettingsJump::Search(search.clone())))
-                .child(ui(format!("Search settings for “{typed}” →")).text_size(px(13.0)).text_color(rgb(pal::ACCENT.get()))),
+                .child(ui(format!("Search settings for “{typed}” →")).text_size(px(font::LG)).text_color(rgb(pal::ACCENT.get()))),
         )
 }
 
@@ -756,6 +809,26 @@ mod tests {
         assert!(mask[10] && mask[11] && mask[16] && !mask[12]);
         assert!(hits("Workspace: Open Files…", &words_of("wrap")).is_none());
         assert!(hits("Navigate: Next Error", &words_of("err")).is_some());
+    }
+
+    #[test]
+    fn a_command_is_available_only_where_the_tab_offers_it() {
+        let cmd = |id: &'static str, log_only| Command { log_only, ..Command::new(id, "G", "T", |_| {}) };
+        let settings = Here::default();
+        let log = Here { in_log: true, ..Here::default() };
+        let live = Here { in_log: true, live: true, term: false };
+        let device = Here { in_log: true, live: true, term: true };
+        assert_eq!(settings.allows(&cmd("workspace.open", false)), Ok(()));
+        assert_eq!(settings.allows(&cmd("marker.add", true)), Err("only in a log tab"));
+        assert_eq!(log.allows(&cmd("marker.add", true)), Ok(()));
+        assert_eq!(log.allows(&cmd("navigate.next_break", true)), Err("only in a Live Log Space"));
+        assert_eq!(live.allows(&cmd("navigate.next_break", true)), Ok(()));
+        let term = cmd("terminal./smoke", true);
+        assert_eq!(live.allows(&term), Err("needs a Terminal (a Live Log Space that follows a Device)"));
+        assert_eq!(device.allows(&term), Ok(()));
+        assert!(device.allows(&cmd("command_palette.toggle", false)).is_err());
+        // The builtins: the palette's own toggle is never listed.
+        assert!(builtin().iter().filter(|c| device.allows(c).is_err()).all(|c| c.id == "command_palette.toggle"));
     }
 
     #[test]

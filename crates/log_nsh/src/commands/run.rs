@@ -333,7 +333,9 @@ fn steps(w: Ws, page: String, id: u64, d: Device, args: String) {
     let sink = Rc::new(TabSink { w, page: page.clone(), id });
     w.root.run(|| {
         spawn(async move {
+            let device = d.name.clone();
             let (ok, _) = run_steps(steps, Some(d), sink).await;
+            log::info!("command /{} on {device} {}", c.name, if ok { "done" } else { "failed" });
             update_run(w, &page, id, |r| {
                 if !r.running() {
                     return;

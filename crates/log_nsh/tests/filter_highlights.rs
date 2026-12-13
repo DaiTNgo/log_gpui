@@ -81,6 +81,11 @@ fn y(app: &Headless, sel: &str) -> f32 {
     app.screen().layout(sel).unwrap().unwrap_or_else(|| panic!("{sel} not shown")).bounds.origin.y.0
 }
 
+fn bounds(app: &Headless, sel: &str) -> (f32, f32, f32, f32) {
+    let b = app.screen().layout(sel).unwrap().unwrap_or_else(|| panic!("{sel} not shown")).bounds;
+    (b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0)
+}
+
 fn type_in(app: &mut Headless, id: &str, text: &str) {
     app.clear(id).unwrap();
     if !text.is_empty() {
@@ -167,11 +172,16 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     app.press_key("mod+j").unwrap();
     wait_listed(&mut app, &[]);
 
+    // Where things are before the first condition: nothing below moves when it comes (ticket 18).
+    let (by_column, time_to) = (y(&app, "id:filter-by-column"), bounds(&app, "id:time-to"));
+
     // Time range: a clock (on the file's day), then -15m back from the newest line (10:20:00).
     type_in(&mut app, "id:time-from", "10:00:04");
     wait_listed(&mut app, &[3, 4, 5]);
     no_counts(&app);
     assert!(shows(&app, "filter-clear-all") && shows(&app, "time-clear") && !has(&app, "No conditions — every line shows"), "{:?}", texts(&app));
+    assert_eq!(y(&app, "id:filter-by-column"), by_column, "the empty state leaves no room behind");
+    assert_eq!(bounds(&app, "id:time-to"), time_to, "the × of the Time Range does not narrow the fields");
     type_in(&mut app, "id:time-from", "-15m");
     wait_listed(&mut app, &[5]);
     type_in(&mut app, "id:time-from", "2026-12-08 10:00:02");
@@ -293,9 +303,11 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     // A rule that cannot be read says why.
     app.press("id:hl-new").unwrap();
     type_in(&mut app, "id:hl-new-input", "(open");
+    let first_rule = y(&app, "id:hl-row-1");
     app.press("id:hl-add").unwrap();
     app.wait(Duration::from_millis(100)).unwrap();
     assert_eq!(app.screen().count("id:hl-error").unwrap(), 1, "{:?}", texts(&app));
+    assert_eq!(y(&app, "id:hl-row-1"), first_rule, "the error takes the room kept for it");
     app.press("id:hl-new").unwrap();
 
     // ---- Order: two rules match rows 4 and 5; the one on top wins.
@@ -369,8 +381,10 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     double_click(&mut app, "id:hl-text-1");
     wait_until(&mut app, "field", |a| shows(a, "hl-edit-input"));
     type_in(&mut app, "id:hl-edit-input", "");
+    let next_rule = y(&app, "id:hl-row-3");
     app.submit("id:hl-edit-input").unwrap();
     wait_until(&mut app, "why", |a| shows(a, "hl-edit-error"));
+    assert_eq!(y(&app, "id:hl-row-3"), next_rule, "the error takes the room kept for it");
     assert!(shows(&app, "hl-edit-input") && shows(&app, "hl-row-1"), "{:?}", texts(&app));
     app.press_key("escape").unwrap();
     wait_until(&mut app, "field closed", |a| !shows(a, "hl-edit-input"));

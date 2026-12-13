@@ -10,7 +10,7 @@
 //! in bytes of the stored lines.
 
 use crate::kit::*;
-use crate::layers::{Paint, layer, render};
+use crate::layers::{Paint, render_layers};
 use crate::marks::{CellAt, FpTab};
 use crate::state::*;
 use crate::time_delta::{LOOK_BACK, Looked, Origin, Since, band, look};
@@ -27,17 +27,26 @@ const LOOK_AFTER: Duration = Duration::from_millis(120);
 pub fn where_text(w: Ws) -> Text {
     let Ws { file, selected, .. } = w;
     mono(move || {
-        let src = match w.selected_text() {
-            Some((_, _, src)) => src,
-            None => file.with(|f| f.as_ref().and_then(|f| (f.space.files.len() == 1).then(|| f.space.files[0].name.clone())).unwrap_or_default()),
-        };
-        let line = selected.get().map_or(String::new(), |n| format!("line {}", spaced(n + 1)));
-        SharedString::from(match (src.is_empty(), line.is_empty()) {
-            (false, false) => format!("{src} · {line}"),
-            (true, _) => line,
-            (false, true) => src,
-        })
+        let n = selected.get();
+        SharedString::from(file.with(|f| f.as_ref().map(|f| where_label(&f.space, n)).unwrap_or_else(|| where_label_of(None, n))))
     })
+}
+
+/// What [`where_text`] says for row `n` of `space`: the file's name comes
+/// from the view's rows (`Space::file_name`), the line is not read.
+pub fn where_label(space: &crate::space::Space, n: Option<usize>) -> String {
+    let src = n.and_then(|n| space.file_name(n)).map(str::to_string).or_else(|| (space.files.len() == 1).then(|| space.files[0].name.clone()));
+    where_label_of(src, n)
+}
+
+fn where_label_of(src: Option<String>, n: Option<usize>) -> String {
+    let src = src.unwrap_or_default();
+    let line = n.map_or(String::new(), |n| format!("line {}", spaced(n + 1)));
+    match (src.is_empty(), line.is_empty()) {
+        (false, false) => format!("{src} · {line}"),
+        (true, _) => line,
+        (false, true) => src,
+    }
 }
 
 /// "~/shop/logs/api.log": the whole path of the file the Inspector shows from
@@ -65,7 +74,14 @@ const MAX_BLOCK: usize = 2000;
 /// line's text, as it takes a short text beside a text (four word joiners).
 const NOT_A_MARKER: &str = "\u{2060}\u{2060}\u{2060}\u{2060}";
 /// One level of Pretty's indent: two characters of the Inspector's text.
-const INDENT: f32 = 2.0 * 12.5 * 0.6;
+const INDENT: f32 = font::TREE_INDENT;
+/// The line-number gutter on the left of the text (and the empty notice's
+/// inset, so it lines up with the text): one of a kind, room for
+/// "1 284 902" in `font::CAP` plus its right padding.
+const GUTTER_W: f32 = 64.0;
+/// Drops a line number (`font::CAP`) onto the baseline of its line's text
+/// (`font::MD`): half the difference of their line heights, one of a kind.
+const NUMBER_BASELINE: f32 = 1.5;
 
 pub fn pretty_on(w: Ws) -> bool {
     w.set.prefs.with(|p| p.switch(PRETTY))
@@ -82,16 +98,16 @@ pub fn toggle_pretty(w: Ws) {
 pub fn pretty_switch(w: Ws) -> View {
     pressable()
         .flex_none()
-        .h(px(20.0))
-        .px(px(7.0))
-        .mr(px(4.0))
-        .rounded(px(4.0))
+        .h(px(size::BTN_XS))
+        .px(px(sp::MD))
+        .mr(px(sp::XS))
+        .rounded(px(radius::MD))
         .justify_center()
         .bg(move || if pretty_on(w) { rgb(pal::ACCENT_SOFT.get()) } else { rgba(0) })
         .label("Pretty: show the JSON of a line indented")
         .test_id("inspector-pretty")
         .on_press(move || toggle_pretty(w))
-        .child(ui("Pretty").text_size(px(11.5)).text_color(move || rgb(if pretty_on(w) { pal::ACCENT.get() } else { pal::MUTED.get() })))
+        .child(ui("Pretty").text_size(px(font::SM)).text_color(move || rgb(if pretty_on(w) { pal::ACCENT.get() } else { pal::MUTED.get() })))
 }
 
 /// The block of the current line: its Parent Line and every Continuation
@@ -133,10 +149,10 @@ pub fn body(w: Ws) -> View {
         }
     });
     view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG.get())).test_id("inspector").child(time_band(w)).child(scroll().flex_1().min_h(px(0.0)).element_ref(&scroller).child(dynamic(move || {
-        let body = view().pt(px(10.0)).pb(px(10.0)).pr(px(14.0));
+        let body = view().pt(px(sp::LG)).pb(px(sp::LG)).pr(px(sp::XL2));
         let Some((sp, rows)) = block.get() else {
             rows_shown.borrow_mut().clear();
-            return body.pl(px(64.0)).child(text("Click a line to see all of its text here.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::FAINT.get())));
+            return body.pl(px(GUTTER_W)).child(text("Click a line to see all of its text here.").font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::FAINT.get())));
         };
         let pretty = pretty_on(w);
         let syntax = w.set.prefs.with(|p| p.switch("syntaxColor"));
@@ -177,11 +193,11 @@ pub fn body(w: Ws) -> View {
                         mono(format!("{}{NOT_A_MARKER}", spaced(row + 1)))
                             .select_none()
                             .flex_none()
-                            .w(px(64.0))
-                            .pr(px(10.0))
-                            .pt(px(1.5))
+                            .w(px(GUTTER_W))
+                            .pr(px(sp::LG))
+                            .pt(px(NUMBER_BASELINE))
                             .text_right()
-                            .text_size(px(11.0))
+                            .text_size(px(font::CAP))
                             // Darker on the current line's row.
                             .text_color(move || rgb(if current() { pal::FG.get() } else { pal::GHOST.get() })),
                     )
@@ -213,8 +229,8 @@ struct Look {
 /// The bytes `at` of `line` as one text, painted as the whole line is: a
 /// Match paints over a Marker. Matches are named `inspector-hit-0`, … for tests.
 fn piece(line: &str, at: Range<usize>, look: &Look, k: &mut usize) -> Text {
-    let out = mono("").text_size(px(12.5)).text_color(rgb(pal::SYN_TEXT.get()));
-    render(line, out, &layer(line, at, &[&look.syn, &look.hits, &look.paint]), |on| {
+    let out = mono("").text_size(px(font::MD)).text_color(rgb(pal::SYN_TEXT.get()));
+    render_layers(line, out, at, &[&look.syn, &look.hits, &look.paint], |on| {
         let (fg, hit, mark) = (on[0], on[1], on[2]);
         let id = hit.map(|_| {
             *k += 1;
@@ -296,7 +312,7 @@ fn time_band(w: Ws) -> View {
             return view();
         }
         rows.into_iter().fold(
-            view().flex_none().gap(px(1.0)).px(px(8.0)).py(px(5.0)).bg(rgb(pal::CHROME.get())).border_b(px(1.0)).border_color(rgb(pal::LINE.get())).test_id("time-band"),
+            view().flex_none().gap(px(1.0)).px(px(sp::MD)).py(px(sp::SM)).bg(rgb(pal::CHROME.get())).border_b(px(1.0)).border_color(rgb(pal::LINE.get())).test_id("time-band"),
             |v, s| v.child(band_row(w, s)),
         )
     }))
@@ -309,15 +325,41 @@ fn band_row(w: Ws, s: Since) -> View {
     let row = view()
         .flex_row()
         .items_center()
-        .gap(px(12.0))
-        .px(px(6.0))
+        .gap(px(sp::XL))
+        .px(px(sp::SM))
         .py(px(1.0))
-        .rounded(px(4.0))
+        .rounded(px(radius::MD))
         .test_id(id)
-        .child(ui(s.label).flex_1().min_w(px(0.0)).truncate().font_family(SANS).text_size(px(11.5)).text_color(rgb(pal::MUTED.get())))
-        .child(mono(s.mark.text()).text_size(px(11.5)).text_color(rgb(if to.is_some() { pal::FG2.get() } else { pal::FAINT.get() })).test_id(&format!("{id}-value")));
+        .child(ui(s.label).flex_1().min_w(px(0.0)).truncate().font_family(SANS).text_size(px(font::SM)).text_color(rgb(pal::MUTED.get())))
+        .child(mono(s.mark.text()).text_size(px(font::SM)).text_color(rgb(if to.is_some() { pal::FG2.get() } else { pal::FAINT.get() })).test_id(&format!("{id}-value")));
     match to {
         Some(to) => row.cursor_pointer().hover_bg().label("Go to the line it is measured from").on_press(move || w.show_line(to)),
         None => row,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::space::Space;
+
+    #[test]
+    fn the_location_label_names_the_file_without_reading_the_line() {
+        let dir = std::env::temp_dir().join(format!("log_nsh_where_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("api.log"), dir.join("db.log"));
+        std::fs::write(&a, "2026-12-08 10:00:00.000 INFO a one\n2026-12-08 10:00:02.000 INFO a two\n").unwrap();
+        std::fs::write(&b, "2026-12-08 10:00:01.000 INFO b one\n").unwrap();
+        let s = Space::open("x".into(), &[a, b], 4, 2).unwrap();
+        crate::probe::take();
+        let labels: Vec<String> = (0..3).map(|n| where_label(&s, Some(n))).collect();
+        assert_eq!(crate::probe::take().raw, 0, "no line read");
+        // Each matches the file `raw` would have read the line from.
+        for (n, l) in labels.iter().enumerate() {
+            let (_, src) = s.raw(n).unwrap();
+            assert_eq!(*l, format!("{src} · line {}", n + 1));
+        }
+        assert_eq!(where_label(&s, None), "");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

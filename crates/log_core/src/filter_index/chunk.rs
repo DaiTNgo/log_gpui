@@ -10,7 +10,7 @@
 //! start the file (Parent Lines): it reads them both ways, and the block is
 //! settled when it is added.
 
-use super::{ColumnIndex, FIXED, FilterIndex, MISSING, Source, has_timestamp};
+use super::{ColumnIndex, FIXED, FilterIndex, MAX_DISTINCT, MISSING, Source, has_timestamp};
 use crate::column_key::ColumnKey;
 use crate::column::FieldMaxChars;
 use crate::model::{FieldKey, LogEntry, Stream};
@@ -122,6 +122,12 @@ struct LocalColumn {
     /// Each spelling met, with its folded form.
     spellings: Vec<(String, String)>,
     lookup: HashMap<String, u16>,
+    /// The distinct folded values met in lines whose values the index keeps
+    /// however the block is settled: past `MAX_DISTINCT` of them the column
+    /// overflows in the index, so the block stops keeping spellings.
+    folded: HashSet<String>,
+    /// Per spelling: whether its folded value is in `folded`.
+    counted: Vec<bool>,
     /// The column overflowed already: only whether a line has a value.
     presence_only: bool,
 }
@@ -135,11 +141,25 @@ impl LocalColumn {
             ids: vec![MISSING; rows_before],
             spellings: Vec::new(),
             lookup: HashMap::new(),
+            folded: HashSet::new(),
+            counted: Vec::new(),
             presence_only,
         }
     }
 
-    fn record(&mut self, value: Option<&str>) {
+    /// Keep only whether lines have a value from now on.
+    fn overflow(&mut self) {
+        self.presence_only = true;
+        self.spellings = Vec::new();
+        self.lookup = HashMap::new();
+        self.folded = HashSet::new();
+        self.counted = Vec::new();
+    }
+
+    /// Record the value of the next line. `kept` tells whether the index
+    /// keeps it however the block is settled (an Unsettled line's value in a
+    /// column a Continuation Line inherits may be dropped).
+    fn record(&mut self, value: Option<&str>, kept: bool) {
         let id = match value {
             None => MISSING,
             Some(_) if self.presence_only => PRESENT,
@@ -147,18 +167,39 @@ impl LocalColumn {
                 Some(&id) => id,
                 None if self.spellings.len() >= usize::from(PRESENT) => {
                     // More spellings than ids: the column overflows anyway.
-                    self.presence_only = true;
+                    self.overflow();
                     PRESENT
                 }
                 None => {
                     let id = self.spellings.len() as u16;
                     self.spellings.push((v.to_string(), unicode_text::fold(v)));
+                    self.counted.push(false);
                     self.lookup.insert(v.to_string(), id);
                     id
                 }
             },
         };
+        if kept && id < PRESENT && !self.counted[usize::from(id)] && !self.count(id) {
+            self.ids.push(PRESENT);
+            return;
+        }
         self.ids.push(id);
+    }
+
+    /// Count the folded value of spelling `id` among those the index keeps;
+    /// false when that makes more than `MAX_DISTINCT` (the column overflows).
+    fn count(&mut self, id: u16) -> bool {
+        self.counted[usize::from(id)] = true;
+        let folded = &self.spellings[usize::from(id)].1;
+        if self.folded.contains(folded) {
+            return true;
+        }
+        if self.folded.len() >= MAX_DISTINCT {
+            self.overflow();
+            return false;
+        }
+        self.folded.insert(folded.clone());
+        true
     }
 }
 
@@ -183,7 +224,7 @@ pub struct ChunkColumns {
     max_entry: Option<(f64, String)>,
 }
 
-fn add_lengths(max: &mut FieldMaxChars, fields: &[(FieldKey, &str)]) {
+fn add_lengths<'a>(max: &mut FieldMaxChars, fields: impl Iterator<Item = &'a (FieldKey, &'a str)>) {
     for (key, text) in fields {
         let n = text_cells(text);
         let m = max.fields.entry(*key).or_default();
@@ -238,7 +279,7 @@ impl ChunkColumns {
         if role == Role::Continuation {
             for col in &mut self.columns {
                 let value = if col.source.inherits() { None } else { facts.value(&col.source, false) };
-                col.record(value);
+                col.record(value, true);
             }
             if let Some(stream) = facts.stream {
                 self.max_chars.stream = self.max_chars.stream.max(stream.as_str().len());
@@ -249,15 +290,29 @@ impl ChunkColumns {
         }
         let settled = role == Role::Parent;
 
-        // Where each field column first shows (`entry.fields()` order).
+        // The fixed columns.
+        for col in &mut self.columns {
+            if let Source::Key(_) = col.source {
+                let kept = settled || !col.source.inherits();
+                col.record(facts.value(&col.source, true), kept);
+            }
+        }
+        // Each field into its column, where it first shows (`entry.fields()`
+        // order); the first of a name is its value.
         let places = facts.fields.iter().chain(&facts.extra).enumerate();
-        for (place, (key, _)) in places {
+        for (place, (key, value)) in places {
             let col = self.field_column(*key);
             let first = if settled { &mut col.first } else { &mut col.first_if_parents };
             first.get_or_insert((row, place));
+            if col.ids.len() == row {
+                col.record(Some(*value).filter(|v| !v.is_empty()), settled);
+            }
         }
+        // The field columns this line has no value in.
         for col in &mut self.columns {
-            col.record(facts.value(&col.source, true));
+            if col.ids.len() == row {
+                col.record(None, settled);
+            }
         }
         let kv = if settled { &mut self.kv } else { &mut self.kv_if_parents };
         for key in &facts.kv_keys {
@@ -274,17 +329,24 @@ impl ChunkColumns {
         if let Some(stream) = facts.stream {
             self.max_chars.stream = self.max_chars.stream.max(stream.as_str().len());
         }
-        let all_fields: Vec<(FieldKey, &str)> = facts.fields.iter().chain(&facts.extra).copied().collect();
-        add_lengths(if settled { &mut self.max_chars } else { &mut self.max_if_parents }, &all_fields);
+        add_lengths(if settled { &mut self.max_chars } else { &mut self.max_if_parents }, facts.fields.iter().chain(&facts.extra));
 
         match facts.timestamp {
             Some(ts) => {
                 self.timestamps.push(ts);
+                // Rising times replace the latest on every line: its text is
+                // copied into the String it has.
+                let keep = |entry: &mut Option<(f64, String)>| {
+                    let (t, text) = entry.get_or_insert_with(|| (ts, String::new()));
+                    *t = ts;
+                    text.clear();
+                    text.push_str(facts.time_str);
+                };
                 if self.min_entry.as_ref().is_none_or(|(t, _)| ts < *t) {
-                    self.min_entry = Some((ts, facts.time_str.to_string()));
+                    keep(&mut self.min_entry);
                 }
                 if self.max_entry.as_ref().is_none_or(|(t, _)| ts > *t) {
-                    self.max_entry = Some((ts, facts.time_str.to_string()));
+                    keep(&mut self.max_entry);
                 }
             }
             None => self.timestamps.push(f64::NAN),
@@ -304,6 +366,10 @@ impl ColumnIndex {
     /// Continuation Line and `parent_rows` the row of each line's Parent
     /// Line (its own row for a Parent Line).
     fn push_chunk(&mut self, local: Option<&LocalColumn>, cont: &[bool], parent_rows: &[usize]) {
+        // The block found more distinct values than the index keeps.
+        if local.is_some_and(|l| l.presence_only) && !self.overflow {
+            self.mark_overflow();
+        }
         let ids = local.map(|l| &l.ids[..]);
         let mut remap: Vec<Option<u16>> = vec![None; local.map_or(0, |l| l.spellings.len())];
         let mut uses: Vec<usize> = vec![0; remap.len()];
@@ -443,12 +509,12 @@ impl FilterIndex {
             if let Source::Field(key) = source {
                 self.field_cols.insert(key);
             }
-            self.columns.push(ColumnIndex::new(source, start));
+            self.columns.push(std::sync::Arc::new(ColumnIndex::new(source, start)));
         }
 
         let local_of: HashMap<&Source, usize> =
             chunk.columns.iter().enumerate().map(|(at, c)| (&c.source, at)).collect();
-        for col in &mut self.columns {
+        for col in self.columns.iter_mut().map(std::sync::Arc::make_mut) {
             let local = local_of.get(&col.source).map(|&at| &chunk.columns[at]);
             col.push_chunk(local, &cont, &parent_rows);
         }
@@ -475,7 +541,7 @@ impl FilterIndex {
             }
         }
         self.rows += n;
-        for col in &mut self.columns {
+        for col in self.columns.iter_mut().map(std::sync::Arc::make_mut) {
             col.finalize_display();
         }
     }
@@ -489,5 +555,106 @@ impl ChunkColumns {
             max.merge(&self.max_if_parents);
         }
         max
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::LogLevel;
+
+    fn facts<'a>(has_time: bool, fields: Vec<(FieldKey, &'a str)>) -> LineFacts<'a> {
+        LineFacts {
+            has_time,
+            timestamp: has_time.then_some(1e9),
+            level: LogLevel::Info,
+            time_str: if has_time { "2026-09-05 00:00:00" } else { "" },
+            level_text: if has_time { "INFO" } else { "" },
+            tag: "",
+            request_id: "",
+            trace_id: "",
+            source: None,
+            stream: None,
+            fields,
+            extra: Vec::new(),
+            kv_keys: Vec::new(),
+        }
+    }
+
+    fn column<'a>(index: &'a FilterIndex, key: FieldKey) -> &'a ColumnIndex {
+        index.columns.iter().find(|c| c.field() == Some(key)).expect("a column")
+    }
+
+    /// A column turns presence-only in the block as soon as it holds more
+    /// distinct values than the index keeps, instead of collecting spellings.
+    #[test]
+    fn a_column_past_the_distinct_limit_keeps_presence_only_at_once() {
+        let user = FieldKey::new("user");
+        let names: Vec<String> = (0..MAX_DISTINCT + 500).map(|i| format!("u{i}")).collect();
+        let mut chunk = ChunkColumns::new(Overflowed::default());
+        for (i, name) in names.iter().enumerate() {
+            chunk.push(&facts(true, vec![(user, name)]));
+            let col = &chunk.columns[chunk.field_at[&user]];
+            assert_eq!(col.presence_only, i >= MAX_DISTINCT, "line {i}");
+            assert!(col.spellings.len() <= MAX_DISTINCT, "line {i}");
+        }
+        chunk.push(&facts(true, Vec::new()));
+        let mut index = FilterIndex::default();
+        index.append_chunk(chunk, false);
+        let col = column(&index, user);
+        assert!(col.overflow);
+        assert_eq!(col.covered(), names.len(), "every line with a value counts");
+        assert!(index.overflowed().0.contains(&Source::Field(user)));
+    }
+
+    /// Spellings that fold alike are one value: twice the limit of them in
+    /// two letter cases do not overflow.
+    #[test]
+    fn spellings_that_fold_alike_do_not_overflow() {
+        let user = FieldKey::new("user");
+        let names: Vec<String> =
+            (0..MAX_DISTINCT).flat_map(|i| [format!("u{i}"), format!("U{i}")]).collect();
+        let mut chunk = ChunkColumns::new(Overflowed::default());
+        for name in &names {
+            chunk.push(&facts(true, vec![(user, name)]));
+        }
+        let mut index = FilterIndex::default();
+        index.append_chunk(chunk, false);
+        let col = column(&index, user);
+        assert!(!col.overflow);
+        assert_eq!(col.values.len(), MAX_DISTINCT);
+    }
+
+    /// Values of Unsettled lines that may turn out to be Continuation Lines
+    /// do not count toward the limit.
+    #[test]
+    fn unsettled_values_do_not_overflow_a_column() {
+        let user = FieldKey::new("user");
+        let names: Vec<String> = (0..MAX_DISTINCT + 10).map(|i| format!("u{i}")).collect();
+        let mut chunk = ChunkColumns::new(Overflowed::default());
+        for name in &names {
+            chunk.push(&facts(false, vec![(user, name)]));
+        }
+        assert!(!chunk.columns[chunk.field_at[&user]].presence_only);
+    }
+
+    /// A line's fields go to their columns directly: the first of a name is
+    /// its value, an empty one is none, and columns it lacks get none.
+    #[test]
+    fn fields_are_recorded_into_their_columns() {
+        let (a, b, c) = (FieldKey::new("fa"), FieldKey::new("fb"), FieldKey::new("fc"));
+        let mut chunk = ChunkColumns::new(Overflowed::default());
+        chunk.push(&facts(true, vec![(a, "1"), (b, ""), (a, "2")]));
+        chunk.push(&facts(true, vec![(c, "3")]));
+        chunk.push(&facts(true, vec![(b, "4"), (a, "1")]));
+        let mut index = FilterIndex::default();
+        index.append_chunk(chunk, false);
+        let shown = |key| {
+            let col = column(&index, key);
+            (0..3).map(|r| col.id_of_row(r).filter(|&id| id != MISSING).map(|id| col.values[id as usize].display.clone())).collect::<Vec<_>>()
+        };
+        assert_eq!(shown(a), [Some("1".into()), None, Some("1".into())]);
+        assert_eq!(shown(b), [None, None, Some("4".into())]);
+        assert_eq!(shown(c), [None, Some("3".into()), None]);
     }
 }

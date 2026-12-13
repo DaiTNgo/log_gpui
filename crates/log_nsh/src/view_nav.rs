@@ -138,11 +138,11 @@ pub fn gap_mark(label: String, n: usize) -> View {
         .child(
             view()
                 .absolute()
-                .left(px(16.0))
+                .left(px(sp::XXL))
                 .top(px(0.0))
-                .px(px(3.0))
+                .px(px(sp::TINY))
                 .bg(rgb(pal::BG.get()))
-                .child(text(label).font_family(SANS).text_size(px(10.0)).line_height(px(11.0)).text_color(rgb(pal::FAINT.get()))),
+                .child(text(label).font_family(SANS).text_size(px(font::XS)).line_height(px(font::CAP)).text_color(rgb(pal::FAINT.get()))),
         )
 }
 

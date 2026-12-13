@@ -174,6 +174,33 @@ fn commands_run_from_where_they_are_managed() {
     assert!(shows(&app, "id:cmd-result") && shows(&app, "id:cmd-res-run") && status(&app) == "Not run yet", "{:?}", texts(&app));
     click(&mut app, "cmd-view");
     assert!(shows(&app, "id:cmd-script"));
+    // A bad name is said in the head: the form does not move, and it stays said
+    // while another field is edited (ticket 24, row 1).
+    let bounds = |a: &Headless, id: &str| {
+        let b = a.screen().layout(&format!("id:{id}")).unwrap().unwrap_or_else(|| panic!("{id} is not shown")).bounds;
+        (b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0)
+    };
+    let script = bounds(&app, "cmd-script");
+    app.clear("id:cmd-name").unwrap();
+    app.type_text("id:cmd-name", "bad name").unwrap();
+    app.submit("id:cmd-name").unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:cmd-bad") && !shows(&app, "id:cmd-note"), "{:?}", texts(&app));
+    assert_eq!(bounds(&app, "cmd-script"), script);
+    app.type_text("id:cmd-about", "!").unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:cmd-bad"), "still said: {:?}", texts(&app));
+    app.clear("id:cmd-about").unwrap();
+    app.type_text("id:cmd-about", "Free space").unwrap();
+    app.clear("id:cmd-name").unwrap();
+    app.type_text("id:cmd-name", "disk").unwrap();
+    app.submit("id:cmd-name").unwrap();
+    settle(&mut app, 150);
+    assert!(!shows(&app, "id:cmd-bad") && shows(&app, "id:cmd-saved") && shows(&app, "id:cmds-row-disk"), "{:?}", texts(&app));
+    // Leave the Name field (its blur saves and reloads the dock) before the dock is double-clicked.
+    click(&mut app, "cmd-view");
+    click(&mut app, "cmd-view");
+    settle(&mut app, 300);
 
     // ---- A double click with three Devices: "Run on" lists them, nothing runs; Esc cancels.
     double(&mut app, "cmds-row-disk");
@@ -199,9 +226,11 @@ fn commands_run_from_where_they_are_managed() {
     click(&mut app, "cmd-res-again");
     until(&mut app, "again", |a| ran(&fake).len() == 2 && status(a) == "done · exit 0");
     assert!(!shows(&app, "id:cmd-pick"));
-    // A double click in the dock asks again.
+    // A double click in the dock asks again; "Run on" lies over the output (ticket 24, row 2).
+    let console = bounds(&app, "cmd-res-console");
     double(&mut app, "cmds-row-disk");
     until(&mut app, "asked again", |a| shows(a, "id:cmd-pick"));
+    assert_eq!(bounds(&app, "cmd-res-console"), console);
     app.press_key("escape").unwrap();
     settle(&mut app, 150);
     assert_eq!(ran(&fake).len(), 2);

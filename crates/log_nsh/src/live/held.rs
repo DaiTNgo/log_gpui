@@ -233,6 +233,13 @@ impl LiveFile {
         self.source.read_range(0, n).unwrap_or_default()
     }
 
+    /// [`Self::bytes`], to read later on another thread: the lines held now
+    /// (the length is taken here), read when it is called.
+    pub fn bytes_later(&self) -> impl FnOnce() -> Vec<u8> + Send + use<> {
+        let (source, n) = (self.source.clone(), self.source.len().unwrap_or(0) as usize);
+        move || source.read_range(0, n).unwrap_or_default()
+    }
+
     pub fn send(&self, c: SourceCommand) {
         self.handle.send(c);
     }
@@ -391,6 +398,9 @@ impl LiveFile {
             SourceEvent::Status(s) => {
                 match &s {
                     SourceStatus::Reconnecting => {
+                        if self.lost.is_none() {
+                            log::warn!("live file {} on {}: connection lost, reconnecting", self.name, self.device);
+                        }
                         let tries = self.lost.as_ref().map_or(1, |l| l.tries + 1);
                         let at = self.lost.as_ref().map_or_else(now, |l| l.at.clone());
                         self.lost = Some(Lost { at, tries, next: Instant::now() + backoff(tries) });
@@ -398,6 +408,7 @@ impl LiveFile {
                     SourceStatus::Live => {
                         self.asks = 0;
                         if let Some(l) = self.lost.take() {
+                            log::info!("live file {} on {}: reconnected after {} tries", self.name, self.device, l.tries);
                             self.breaks.insert(self.held(), format!("{} · connection lost {} — back {}; it read on where it stopped", self.device, l.at, now()));
                         }
                     }
@@ -451,6 +462,18 @@ pub struct LiveSpace {
     /// now (ADR-0022): the file's own with one file, its own with several.
     pub format: Option<log_core::log_format::FormatChoice>,
     reading: crate::space::Reading,
+    /// Counts the changes made to it from outside a pump (and each build
+    /// taken in): a build prepared before one of them is not taken in.
+    pub version: u64,
+}
+
+/// A build of a Live Log Space made off the UI thread ([`LiveSpace::prepare`]),
+/// to take in on it ([`LiveSpace::commit`]).
+pub struct Prepared {
+    pub space: Arc<Space>,
+    had: Vec<usize>,
+    first: Vec<i64>,
+    version: u64,
 }
 
 /// The most lines one pump takes from one file.
@@ -458,7 +481,7 @@ pub const LINES_PER_PUMP: usize = 20_000;
 
 impl LiveSpace {
     pub fn new(name: String, limits: Limits) -> Self {
-        LiveSpace { name, files: Vec::new(), paused: None, limits, built: None, had: Vec::new(), built_first: Vec::new(), removed: Vec::new(), rebuild: true, said: Vec::new(), format: None, reading: Default::default() }
+        LiveSpace { name, files: Vec::new(), paused: None, limits, built: None, had: Vec::new(), built_first: Vec::new(), removed: Vec::new(), rebuild: true, said: Vec::new(), format: None, reading: Default::default(), version: 0 }
     }
 
     /// Works out the Log Format its files are read with, from how many it
@@ -505,6 +528,15 @@ impl LiveSpace {
         let limits = self.limits;
         for f in &mut self.files {
             let mut taken = 0;
+            // What waited while Paused first, in the order it came (Resume
+            // leaves it to the pump, off the UI thread).
+            if self.paused.is_none() {
+                while let Some(ev) = f.pending.pop_front() {
+                    let (structural, _) = f.apply(ev, &limits);
+                    self.rebuild |= structural;
+                    changed = true;
+                }
+            }
             while taken < LINES_PER_PUMP {
                 let Ok(ev) = f.handle.events.try_recv() else { break };
                 taken += match &ev {
@@ -542,19 +574,11 @@ impl LiveSpace {
         }
     }
 
-    /// Resume: what waited is applied, in the order it came.
+    /// Resume: what waited is applied by the next pump, in the order it came.
     pub fn resume(&mut self) {
         self.paused = None;
-        let limits = self.limits;
         for f in &mut self.files {
             f.waiting = 0;
-            while let Some(ev) = f.pending.pop_front() {
-                let (structural, _) = f.apply(ev, &limits);
-                self.rebuild |= structural;
-            }
-            if f.keep_window(&limits) {
-                self.rebuild = true;
-            }
         }
     }
 
@@ -696,7 +720,16 @@ impl LiveSpace {
 
     /// The Log Space as it is now, if it changed since it was last built:
     /// new lines are added to the last build; anything else builds it again.
+    #[cfg(test)]
     pub fn build(&mut self, buckets: usize, labels: usize) -> Option<Arc<Space>> {
+        let p = self.prepare(buckets, labels)?;
+        self.commit(p)
+    }
+
+    /// [`Self::build`]'s new build, not taken in yet: the slow part, which
+    /// runs off the UI thread (the rows of the last build stay those shown
+    /// until [`Self::commit`]).
+    pub fn prepare(&self, buckets: usize, labels: usize) -> Option<Prepared> {
         let now: Vec<usize> = self.files.iter().map(|f| f.held()).collect();
         if !self.rebuild && self.built.is_some() && now == self.had {
             return None;
@@ -712,13 +745,23 @@ impl LiveSpace {
                 Space::of_read(self.name.clone(), files, self.reading.clone(), buckets, labels)
             }
         };
-        let space = Arc::new(space);
-        self.built = Some(space.clone());
-        self.had = now;
-        self.built_first = self.files.iter().map(|f| f.first).collect();
+        Some(Prepared { space: Arc::new(space), had: now, first: self.files.iter().map(|f| f.first).collect(), version: self.version })
+    }
+
+    /// Takes in a build [`Self::prepare`] made: it is the last build from
+    /// now on. None when the space changed since it was prepared (it is
+    /// built again next time).
+    pub fn commit(&mut self, p: Prepared) -> Option<Arc<Space>> {
+        if p.version != self.version {
+            return None;
+        }
+        self.built = Some(p.space.clone());
+        self.had = p.had;
+        self.built_first = p.first;
         self.removed.clear();
         self.rebuild = false;
-        Some(space)
+        self.version += 1;
+        Some(p.space)
     }
 
     /// The rows of the last build (or of file `part` shown alone) whose lines
@@ -756,11 +799,13 @@ impl LiveSpace {
     /// file `i`, while it is held.
     pub fn row_held(&self, i: usize, seq: i64, part: Option<usize>) -> Option<usize> {
         let space = self.built.as_ref()?;
-        let f = self.files.get(i)?;
-        if seq < f.first || seq >= f.next_seq() {
+        // As the last build holds it: a pump may have moved the file since
+        // (on the worker), and its build is not taken in yet.
+        let (first, had) = (*self.built_first.get(i)?, *self.had.get(i)?);
+        if seq < first || seq >= first + had as i64 {
             return None;
         }
-        let line = (seq - f.first) as usize;
+        let line = (seq - first) as usize;
         if part.is_some() { Some(line) } else { space.row_of(i, line) }
     }
 
@@ -925,6 +970,8 @@ mod tests {
         assert_eq!(s.waiting(), 4);
         assert!(s.build(8, 2).is_none(), "the view does not change while Paused");
         s.resume();
+        // What waited is applied by the next pump.
+        s.pump();
         assert_eq!(s.build(8, 2).unwrap().len(), 6);
         assert_eq!(s.clear(), 6);
         assert_eq!(s.build(8, 2).unwrap().len(), 0);
@@ -965,6 +1012,48 @@ mod tests {
         s.pump();
         assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["api line 6", "api line 7", "api line 8"]);
         assert_eq!(s.files[0].window, 3);
+    }
+
+    #[test]
+    fn a_build_prepared_before_a_change_is_not_taken_in() {
+        let (f, tx, _rx) = fake(100);
+        let mut s = LiveSpace::new("prod-2".into(), Limits::default());
+        s.add(f);
+        tx.try_send(SourceEvent::Tail { lines: lines(0, 3), generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+        s.pump();
+        let p = s.prepare(8, 2).unwrap();
+        // Renamed (on the UI thread) while the build was made.
+        s.version += 1;
+        assert!(s.rename(None, "other".into()));
+        assert!(s.commit(p).is_none());
+        let p = s.prepare(8, 2).unwrap();
+        assert_eq!(s.commit(p).unwrap().len(), 3);
+        assert!(s.prepare(8, 2).is_none(), "nothing new");
+    }
+
+    #[test]
+    fn a_trim_past_the_live_window_happens_in_the_pump() {
+        let (f, tx, _rx) = fake(10);
+        let mut s = LiveSpace::new("prod-2".into(), Limits { window: 10, step: 5, full: 100 });
+        s.add(f);
+        tx.try_send(SourceEvent::Tail { lines: lines(0, 10), generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+        s.pump();
+        s.build(8, 2);
+        tx.try_send(SourceEvent::Append { lines: lines(10, 25), bytes: vec![], streams: None }).unwrap();
+        assert!(s.pump());
+        // The pump left the Live Window's lines; the build shows them.
+        assert_eq!(s.files[0].held(), 10);
+        let p = s.prepare(8, 2).unwrap();
+        let sp = s.commit(p).unwrap();
+        assert_eq!(msgs(&sp).first().map(String::as_str), Some("api line 15"));
+        assert_eq!(sp.len(), 10);
+    }
+
+    #[test]
+    fn a_live_space_is_sent_to_a_worker_and_back() {
+        fn send<T: Send + 'static>() {}
+        send::<std::sync::Arc<std::sync::Mutex<LiveSpace>>>();
+        send::<Prepared>();
     }
 
     #[test]

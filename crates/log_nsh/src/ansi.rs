@@ -207,6 +207,14 @@ impl Sgr {
         }
         (readable(fg, bg.unwrap_or(page)), bg)
     }
+
+    /// How a stretch in this state is drawn: [`Sgr::resolve`] and its styles.
+    fn look(&self, base: u32, page: u32) -> Look {
+        #[cfg(test)]
+        LOOKS.with(|n| n.set(n.get() + 1));
+        let (fg, bg) = self.resolve(base, page);
+        Look { fg, bg, bold: self.bold, italic: self.italic, underline: self.underline }
+    }
 }
 
 /// How a stretch of a line is drawn, resolved.
@@ -291,14 +299,23 @@ pub fn parse_from(raw: &str, start: Sgr, base: u32, page: u32) -> (String, Vec<(
     parser.advance(&mut line, raw.as_bytes());
     let mut text = String::with_capacity(line.cells.len());
     let mut spans: Vec<(Range<usize>, Look)> = Vec::new();
+    // The colors are resolved once per run of chars in the same SGR state
+    // (the contrast math is far dearer than a char), not once per char.
+    let mut last: Option<(Sgr, Look)> = None;
     for (c, s) in &line.cells {
         let at = text.len();
         text.push(*c);
         if *s == Sgr::default() {
             continue;
         }
-        let (fg, bg) = s.resolve(base, page);
-        let look = Look { fg, bg, bold: s.bold, italic: s.italic, underline: s.underline };
+        let look = match last {
+            Some((was, look)) if was == *s => look,
+            _ => {
+                let look = s.look(base, page);
+                last = Some((*s, look));
+                look
+            }
+        };
         match spans.last_mut() {
             Some((r, l)) if r.end == at && *l == look => r.end = text.len(),
             _ => spans.push((at..text.len(), look)),
@@ -307,10 +324,55 @@ pub fn parse_from(raw: &str, start: Sgr, base: u32, page: u32) -> (String, Vec<(
     (text, spans, line.sgr)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times `Sgr::look` resolved colors on this thread (tests).
+    static LOOKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A line as it shows on the console (`base` its text color).
 pub fn parse(raw: &str, base: u32) -> (String, Vec<(Range<usize>, Look)>) {
     let (t, s, _) = parse_from(raw, Sgr::default(), base, pal::CONSOLE.get());
     (t, s)
+}
+
+/// A line parsed: its text with no escape and its stretches ([`parse`]).
+pub type Parsed = std::rc::Rc<(String, Vec<(Range<usize>, Look)>)>;
+
+/// How many lines [`parse_cached`] keeps parsed (then it starts again).
+const CACHE_MAX: usize = 4096;
+
+thread_local! {
+    /// Lines parsed, by the hash of (line, text color, the palette): each
+    /// with its line, to tell two lines of one hash apart.
+    static CACHE: std::cell::RefCell<std::collections::HashMap<u64, (Box<str>, Parsed)>> = Default::default();
+}
+
+/// [`parse`], kept: a row of the Terminal scrolled back into sight (its
+/// cell made again) does not parse its line again. Keyed by the palette
+/// too, so another Theme parses again.
+pub fn parse_cached(raw: &str, base: u32) -> Parsed {
+    use std::hash::{Hash, Hasher};
+    let page = pal::CONSOLE.get();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (raw, base, page, pal::FG.get(), pal::BG.get()).hash(&mut h);
+    for t in pal::ANSI.iter().chain(pal::ANSI_BG.iter()) {
+        t.get().hash(&mut h);
+    }
+    let key = h.finish();
+    if let Some(p) = CACHE.with(|c| c.borrow().get(&key).filter(|(l, _)| &**l == raw).map(|(_, p)| p.clone())) {
+        return p;
+    }
+    let (t, s, _) = parse_from(raw, Sgr::default(), base, page);
+    let p: Parsed = std::rc::Rc::new((t, s));
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() >= CACHE_MAX {
+            c.clear();
+        }
+        c.insert(key, (raw.into(), p.clone()));
+    });
+    p
 }
 
 /// `s` without its escapes, as it shows.
@@ -468,6 +530,41 @@ mod tests {
         assert_eq!(strip(" 10%\r 55%\r100%"), "100%");
         assert_eq!(strip("ab\x08c"), "ac");
         assert_eq!(strip("tail\x1b["), "tail");
+    }
+
+    fn looks() -> usize {
+        LOOKS.with(|n| n.replace(0))
+    }
+
+    #[test]
+    fn colors_are_resolved_once_per_sgr_run_not_per_char() {
+        looks();
+        // Three runs (red, plain, green+bold, red again): 3 resolves for 3 colored runs, however long.
+        let long = "x".repeat(500);
+        let (t, s) = parse(&format!("\x1b[31m{long}\x1b[0m {long} \x1b[1;32m{long}\x1b[31m{long}"), pal::FG.get());
+        assert_eq!(t.len(), 4 * 500 + 2);
+        assert_eq!(s.len(), 3, "{s:?}");
+        assert_eq!(looks(), 3);
+        // The same as resolving each char: the stretches match a per-char resolve.
+        assert_eq!(s[0], (0..500, look(pal::ANSI[1].get())));
+        assert_eq!(s[2].0, 1502..2002);
+        // A plain line resolves nothing.
+        parse(&long, pal::FG.get());
+        assert_eq!(looks(), 0);
+    }
+
+    #[test]
+    fn a_line_parsed_again_comes_from_the_cache() {
+        let raw = "\x1b[33mcached line\x1b[0m";
+        let a = parse_cached(raw, pal::FG.get());
+        looks();
+        let b = parse_cached(raw, pal::FG.get());
+        assert!(std::rc::Rc::ptr_eq(&a, &b));
+        assert_eq!(looks(), 0, "not parsed again");
+        assert_eq!(*a, parse(raw, pal::FG.get()));
+        // Another text color is another entry.
+        let c = parse_cached(raw, pal::MUTED.get());
+        assert!(!std::rc::Rc::ptr_eq(&a, &c));
     }
 
     #[test]

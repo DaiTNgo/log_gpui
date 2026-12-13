@@ -91,6 +91,17 @@ fn start_page_then_spaces_sidebar() {
     settle(&mut app, 300);
     assert!(has(&app, "3 lines") && has(&app, "SOURCE"), "merged again: {:?}", texts(&app));
 
+    // Nothing in a row moves on hover: the ⋯ comes into room kept for it (ticket 16, row 1).
+    let bounds = |a: &Headless, sel: &str| a.screen().layout(sel).unwrap().unwrap_or_else(|| panic!("{sel} not on screen")).bounds;
+    for (row, more) in [("id:space-1", "id:row-more-1-space"), ("id:space-1-file-0", "id:row-more-1-0")] {
+        let before = bounds(&app, row);
+        assert!(!on(&app, more), "no ⋯ before hover");
+        app.hover(row).unwrap();
+        settle(&mut app, 100);
+        assert!(on(&app, more), "⋯ on hover: {:?}", texts(&app));
+        assert_eq!(bounds(&app, row), before, "{row} keeps its box on hover");
+    }
+
     // Only the chevron collapses and expands.
     app.press("id:chevron-1").unwrap();
     settle(&mut app, 200);
@@ -236,6 +247,13 @@ fn start_page_then_spaces_sidebar() {
     settle(&mut app, 100);
     assert!(!menu(&app).iter().any(|x| x == "Add files…"), "{:?}", menu(&app));
     app.close_menu().unwrap();
+
+    // The status bar's line info keeps its box as a line is chosen (ticket 14, row 4).
+    let info = bounds(&app, "id:info-slot");
+    app.press("id:row-1").unwrap();
+    settle(&mut app, 200);
+    assert!(texts(&app).iter().any(|x| x.starts_with("2 of ")), "a line chosen: {:?}", texts(&app));
+    assert_eq!(bounds(&app, "id:info-slot"), info, "the line info keeps its box");
 
     let _ = std::fs::remove_dir_all(&root);
 }

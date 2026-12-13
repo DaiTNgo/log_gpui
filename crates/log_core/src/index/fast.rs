@@ -14,49 +14,6 @@
 use crate::filter_index::LineFacts;
 use crate::model::{FieldKey, LogLevel};
 use crate::parser::text::{LineConfig, is_access_line};
-use std::ops::Range;
-
-fn digits(b: &[u8], r: Range<usize>) -> Option<u32> {
-    let mut v = 0u32;
-    for &c in b.get(r)? {
-        if !c.is_ascii_digit() {
-            return None;
-        }
-        v = v * 10 + u32::from(c - b'0');
-    }
-    Some(v)
-}
-
-/// The time at the start of `b`: its end, and its value as `read_timestamp`
-/// reads it.
-fn read_time(b: &[u8]) -> Option<(usize, f64)> {
-    if b.len() < 19 {
-        return None;
-    }
-    let sep = b[4];
-    if !(sep == b'-' || sep == b'/') || b[7] != sep || !(b[10] == b' ' || b[10] == b'T') || b[13] != b':' || b[16] != b':' {
-        return None;
-    }
-    let (y, mo, d) = (digits(b, 0..4)?, digits(b, 5..7)?, digits(b, 8..10)?);
-    let (h, mi, s) = (digits(b, 11..13)?, digits(b, 14..16)?, digits(b, 17..19)?);
-    let mut end = 19;
-    let mut nanos = 0;
-    if matches!(b.get(end), Some(b'.' | b',')) {
-        let start = end + 1;
-        end = start;
-        while end < b.len() && b[end].is_ascii_digit() {
-            end += 1;
-        }
-        let n = end - start;
-        if n == 0 || n > 9 {
-            return None;
-        }
-        nanos = digits(b, start..end)? * 10u32.pow((9 - n) as u32);
-    }
-    let utc = chrono::NaiveDate::from_ymd_opt(y as i32, mo, d)?.and_hms_nano_opt(h, mi, s, nanos)?.and_utc();
-    let seconds = utc.timestamp() as f64 + f64::from(utc.timestamp_subsec_micros()) / 1_000_000.0;
-    Some((end, seconds))
-}
 
 /// Spaces from `at`: where they end, when there is at least one and text
 /// after them.
@@ -77,7 +34,7 @@ fn is_tag_char(c: u8) -> bool {
 pub(crate) fn read_line<'a>(line: &'a str, config: &LineConfig) -> Option<LineFacts<'a>> {
     let text = line.trim_end();
     let b = text.as_bytes();
-    let (time_end, seconds) = read_time(b)?;
+    let (time_end, seconds) = crate::parser::time::iso_at_start(b)?;
     // A time before 1970 is no time to the parser.
     if !(seconds.is_finite() && seconds > 0.0) {
         return None;

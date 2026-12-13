@@ -426,6 +426,7 @@ fn conn_event(w: Ws, name: &str, ev: ConnEvent, shell: bool, was_lost: bool) -> 
             true
         }
         ConnEvent::Failed(e) => {
+            log::warn!("device {name}: could not connect: {e}");
             if devs.rt_of(name).conn == Conn::Lost {
                 devs.update(name, |rt| {
                     rt.retries += 1;
@@ -450,6 +451,8 @@ fn conn_event(w: Ws, name: &str, ev: ConnEvent, shell: bool, was_lost: bool) -> 
 /// Connected: Files and the Shell, unless quiet (and the Device's tab not open).
 fn connected(w: Ws, name: &str, ms: Option<u64>, shell: bool, was_lost: bool) {
     let devs = w.dev;
+    let latency = ms.map_or(String::new(), |ms| format!(" ({ms} ms)"));
+    log::info!("device {name}: {}{latency}", if was_lost { "reconnected" } else { "connected" });
     if !was_lost {
         say(name, "\x1b[32mConnected.\x1b[0m");
     }
@@ -504,6 +507,9 @@ pub fn trust(w: Ws, name: &str, ok: bool) {
 /// empties, a question asked is answered Cancel. What else reads the Device
 /// keeps the connection (see [`release`]).
 pub fn disconnect(w: Ws, name: &str) {
+    if w.dev.rt.with_untracked(|m| m.get(name).is_some_and(|r| r.conn != Conn::Off)) {
+        log::info!("device {name}: disconnected");
+    }
     let (shell, ask, key) = side(name, |s| {
         s.leaving = true;
         s.pid = None;
@@ -602,6 +608,7 @@ fn lost(w: Ws, name: &str) {
     if side(name, |s| s.leaving) || w.dev.rt_of(name).conn != Conn::On {
         return;
     }
+    log::warn!("device {name}: connection lost (the shell ended and the device does not answer); retrying");
     side(name, |s| {
         s.shell = None;
         s.pid = None;
@@ -713,7 +720,8 @@ fn transfer(w: Ws, name: &str, up: bool, local: PathBuf, remote_path: String, th
         // The file as saved: a download may get another name than it has on the Device.
         format!("{name}:{remote_path} → {}", local.display())
     };
-    w.dev.update(name, |rt| rt.transfers.insert(0, Transfer { id, up, what, done: 0, total: 0, finished: false, error: None, saved: None, started_ms: now_ms() }));
+    // Appended: the rows already there do not move (ticket 23, row 11).
+    w.dev.update(name, |rt| rt.transfers.push(Transfer { id, up, what, done: 0, total: 0, finished: false, error: None, saved: None, started_ms: now_ms() }));
     let (ptx, mut prx) = mpsc::unbounded_channel::<(u64, u64)>();
     let name = name.to_string();
     w.root.run(|| {

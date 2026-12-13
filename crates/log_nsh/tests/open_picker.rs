@@ -102,6 +102,36 @@ fn the_pickers_choices() {
     settle(&mut app, 600);
     let folder = format!("{}/", dir.display());
 
+    // ---- Typing moves nothing (ticket 20): Back is there, off, on the start
+    // list; the field, the count after it and the foot keep their places.
+    app.press_key("mod+o").unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:pk-back-off") && !shows(&app, "id:pk-back"), "Back is off on the start list: {:?}", texts(&app));
+    let field = |a: &Headless| a.screen().layout("id:pk-input").unwrap().expect("the field").bounds;
+    let ticked = |a: &Headless| a.screen().layout("id:pk-ticked").unwrap().expect("the count's slot").bounds;
+    let (f0, t0) = (field(&app), ticked(&app));
+    app.type_text("id:pk-input", "/").unwrap();
+    settle(&mut app, 250);
+    assert!(shows(&app, "id:pk-back"), "Back is on once typed in");
+    assert_eq!((field(&app), ticked(&app)), (f0, t0), "the field keeps its place and width");
+    // A folder listed: its heading and `..` stay as a pattern is typed after it.
+    app.clear("id:pk-input").unwrap();
+    app.type_text("id:pk-input", &folder).unwrap();
+    settle(&mut app, 250);
+    let row_y = |a: &Headless| a.screen().layout("id:pk-file-a.log").unwrap().expect("a.log listed").bounds.origin.y;
+    let y0 = row_y(&app);
+    assert!(shows(&app, "id:pk-up"), "{:?}", texts(&app));
+    app.type_text("id:pk-input", "a").unwrap();
+    settle(&mut app, 250);
+    assert!(shows(&app, "id:pk-up"), ".. stays with a pattern typed: {:?}", texts(&app));
+    assert_eq!(row_y(&app), y0, "the rows keep their places as a pattern is typed");
+    // Ticking a file: the count fills its slot, the field stays.
+    press(&mut app, "pk-file-a.log");
+    assert!(has(&app, "1 ticked"), "{:?}", texts(&app));
+    assert_eq!((field(&app), ticked(&app)), (f0, t0), "the count has a fixed slot");
+    app.press_key("escape").unwrap();
+    settle(&mut app, 150);
+
     // ---- This Mac: Open or Follow is a choice of the sentence; Follow dims the archive.
     pick(&mut app, &folder);
     press(&mut app, "pk-file-a.log");

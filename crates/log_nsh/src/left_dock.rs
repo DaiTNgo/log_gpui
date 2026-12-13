@@ -38,7 +38,18 @@ impl Sidebar {
 }
 
 /// Every row of the sidebar is this tall.
-const ROW: f32 = 26.0;
+const ROW: f32 = size::ROW_H;
+/// How far a pressed row must move before it counts as a drag (a pointer
+/// distance, not a length drawn).
+const DRAG_SLOP: f32 = 6.0;
+/// The widest a row's name gets before the faint text after it takes the
+/// rest. One of a kind.
+const NAME_MAX_W: f32 = 150.0;
+/// How far a file's row is in: past the space row's lead and chevron, and a
+/// step more, so its icon sits under the space's name.
+const FILE_INDENT: f32 = sp::SM + size::ICON_LG + sp::SM;
+/// The line height of the note shown while there is no Log Space (it wraps). One of a kind.
+const NOTE_LINE_H: f32 = 18.0;
 
 /// How tall each space's rows are, its files' included, in sidebar order.
 fn heights(w: Ws) -> Vec<(u64, f32)> {
@@ -95,7 +106,7 @@ fn row_touch(w: Ws, id: u64, e: &TouchEvent) {
             }
         }
         TouchPhase::End => {
-            let moved = (y - sb.drag_from.get_untracked()).abs() >= 6.0;
+            let moved = (y - sb.drag_from.get_untracked()).abs() >= DRAG_SLOP;
             if moved && sb.drag.get_untracked().is_some_and(|d| d.0 == id) {
                 sb.drag.set(Some((id, y - sb.drag_from.get_untracked())));
                 if let Some((id, to)) = untracked(|| drop_target(w)) {
@@ -119,17 +130,22 @@ pub(crate) fn move_space(w: Ws, id: u64, to: usize) {
     });
 }
 
-/// The ⋯ of a hovered row: the same menu as a right-click.
+/// The ⋯ of a hovered row: the same menu as a right-click. Its room is kept
+/// while the pointer is elsewhere (an empty box of its size), so nothing in
+/// the row moves on hover (ticket 16, row 1), as Search History keeps its ×.
 fn more(w: Ws, key: (u64, Option<usize>), t: Target) -> impl IntoElement {
     let hover = w.sb.hover;
-    when(move || hover.get() == Some(key), move || {
-        box_btn(20.0, 18.0, 4.0)
+    dynamic(move || {
+        if hover.get() != Some(key) {
+            return view().w(px(size::BTN_XS)).h(px(size::BADGE_H)).flex_none().mr(px(sp::SM));
+        }
+        box_btn(size::BTN_XS, size::BADGE_H, radius::MD)
             .flex_none()
-            .mr(px(6.0))
+            .mr(px(sp::SM))
             .label("Log Space actions")
             .test_id(&format!("row-more-{}-{}", key.0, key.1.map_or("space".to_string(), |i| i.to_string())))
             .on_press(move || w.popup_actions(t))
-            .child(ui("⋯").text_size(px(13.0)).text_color(rgb(pal::MUTED.get())))
+            .child(ui("⋯").text_size(px(font::LG)).text_color(rgb(pal::MUTED.get())))
     })
 }
 
@@ -150,13 +166,13 @@ const THIS_MAC: &str = "This Mac";
 
 fn spaces_tree(w: Ws) -> View {
     let Ws { spaces, status, sb, .. } = w;
-    let mut v = view().py(px(4.0)).test_id("sidebar");
+    let mut v = view().py(px(sp::XS)).test_id("sidebar");
     let all = spaces.get();
     let shown = w.view_key_tracked();
     if all.is_empty() {
         let msg = status.get();
         let msg = if msg.is_empty() || msg == "No Log Space" { "No Log Spaces yet. Open files or drop them on the window; each open shows up here.".to_string() } else { msg };
-        return v.child(text(msg).font_family(SANS).text_size(px(12.0)).line_height(px(18.0)).text_color(rgb(pal::FAINT.get())).px(px(14.0)).pt(px(10.0)).test_id("spaces-empty"));
+        return v.child(text(msg).font_family(SANS).text_size(px(font::MONO)).line_height(px(NOTE_LINE_H)).text_color(rgb(pal::FAINT.get())).px(px(sp::XL2)).pt(px(sp::LG)).test_id("spaces-empty"));
     }
     let collapsed = sb.collapsed.get();
     let tabbed: Vec<u64> = w.tabs.with(|v| v.iter().map(|t| t.space).collect());
@@ -184,7 +200,7 @@ fn spaces_tree(w: Ws) -> View {
         };
         // The chevron is its own target: only it collapses or expands.
         let chevron = if many {
-            box_btn(16.0, 16.0, 3.0)
+            box_btn(size::ICON_LG, size::ICON_LG, radius::SM)
                 .flex_none()
                 .label(if open { "Collapse" } else { "Expand" })
                 .test_id(&format!("chevron-{id}"))
@@ -198,17 +214,21 @@ fn spaces_tree(w: Ws) -> View {
                     }
                     sb.collapsed.set(c);
                 })
-                .child(icon(if open { ic::CHEV_DOWN } else { ic::CHEV_RIGHT }, 10.0).text_color(rgb(pal::MUTED.get())))
+                .child(icon(if open { ic::CHEV_DOWN } else { ic::CHEV_RIGHT }, size::ICON_XS).text_color(rgb(pal::MUTED.get())))
         } else {
-            view().w(px(16.0)).flex_none()
+            view().w(px(size::ICON_LG)).flex_none()
         };
         let one_missing = !many && files.first().is_some_and(|f| f.2);
         let mut row = row_of(if many { ic::STATIC } else { ic::FILE }, e.name.clone(), live.as_ref().map(|l| l.state.clone()).unwrap_or_default(), on, one_missing.then_some(id_missing(id, None)));
         if !open_tab {
-            row = row.opacity(0.55);
+            row = row.opacity(alpha::DISABLED);
         }
+        // A Live one keeps the dot's room while it is not connected, so the
+        // faint text is cut at the same place either way (ticket 16, row 2).
         if connected {
-            row = row.child(view().test_id(&format!("space-{id}-connected")).child(dot(pal::OK_DOT.get(), 7.0)));
+            row = row.child(view().test_id(&format!("space-{id}-connected")).child(dot(pal::OK_DOT.get(), size::DOT)));
+        } else if e.kind == crate::saved::SpaceKind::Live {
+            row = row.child(view().w(px(size::DOT)).flex_none());
         }
         let row = row
             .flex_1()
@@ -228,12 +248,12 @@ fn spaces_tree(w: Ws) -> View {
             .on_context_menu(move |_: &ContextMenuEvent| w.popup_actions(Target::Space(id)));
         // While a row is dragged, the place it would go shows: a line above (or below) that space.
         let line_at = move |below: bool| {
-            view().absolute().left(px(6.0)).right(px(6.0)).h(px(2.0)).bg(rgb(pal::ACCENT.get())).top(px(if below { ROW - 2.0 } else { 0.0 })).test_id(&format!("space-drop-{id}"))
+            view().absolute().left(px(sp::SM)).right(px(sp::SM)).h(px(sp::XXS)).bg(rgb(pal::ACCENT.get())).top(px(if below { ROW - sp::XXS } else { 0.0 })).test_id(&format!("space-drop-{id}"))
         };
         // Some(true): the dragged space comes from above, so it goes below this one.
         let target = move || drop_target(w).filter(|t| t.1 == place).map(|t| heights(w).iter().position(|h| h.0 == t.0).is_some_and(|from| from < place));
         let bg = if on { pal::SELECTED.get() } else { pal::DOCK.get() };
-        let dragging = move || sb.drag.get().is_some_and(|d| d.0 == id && d.1.abs() >= 6.0);
+        let dragging = move || sb.drag.get().is_some_and(|d| d.0 == id && d.1.abs() >= DRAG_SLOP);
         v = v.child(hovered(
             w,
             view()
@@ -241,7 +261,7 @@ fn spaces_tree(w: Ws) -> View {
                 .relative()
                 .flex_row()
                 .items_center()
-                .pl(px(6.0))
+                .pl(px(sp::SM))
                 .bg(move || rgb(if dragging() { pal::HOVER.get() } else { bg }))
                 .child(chevron)
                 .child(row)
@@ -252,7 +272,7 @@ fn spaces_tree(w: Ws) -> View {
         if many && open {
             for (i, (name, path, missing, mismatch)) in files.iter().enumerate() {
                 let on = shown == Some((id, Some(i)));
-                let file_row = view().h(px(26.0)).flex_row().items_center().pl(px(28.0)).bg(rgb(if on { pal::SELECTED.get() } else { pal::DOCK.get() })).child(
+                let file_row = view().h(px(size::ROW_H)).flex_row().items_center().pl(px(FILE_INDENT)).bg(rgb(if on { pal::SELECTED.get() } else { pal::DOCK.get() })).child(
                         // A Live file is on its Device.
                         row_of(ic::FILE, name.clone(), live.as_ref().and_then(|l| l.devices.get(i).cloned()).unwrap_or_else(|| THIS_MAC.to_string()), on, missing.then(|| id_missing(id, Some(i))))
                             .flex_1()
@@ -271,11 +291,11 @@ fn spaces_tree(w: Ws) -> View {
                     file_row.child(
                         view()
                             .flex_none()
-                            .pr(px(4.0))
+                            .pr(px(sp::XS))
                             .label("Most lines of this file do not match the Log Space's Log Format")
                             .tooltip(tip("Most lines of this file do not match the Log Space's Log Format".to_string()))
                             .test_id(&format!("mismatch-{id}-{i}"))
-                            .child(ui("⚠").text_size(px(11.0)).text_color(rgb(pal::WARN_TEXT.get()))),
+                            .child(ui("⚠").text_size(px(font::CAP)).text_color(rgb(pal::WARN_TEXT.get()))),
                     )
                 } else {
                     file_row
@@ -295,24 +315,25 @@ fn id_missing(id: u64, file: Option<usize>) -> String {
     }
 }
 
-/// A row's icon, name and the faint text after it; blue while it shows.
+/// A row's icon, name and the faint text after it; blue while it shows, in
+/// one weight whether it shows or not (ticket 25).
 /// `missing` (its test id): the file was not found, "Missing" stands in
 /// place of the faint text.
 fn row_of(glyph: &'static str, name: String, sub: String, on: bool, missing: Option<String>) -> View {
     let sub = match missing {
-        Some(tid) => ui("Missing").flex_1().truncate().text_size(px(11.0)).text_color(rgb(pal::ERROR.get())).test_id(&tid),
-        None => ui(sub).flex_1().truncate().text_size(px(11.0)).text_color(rgb(pal::GHOST.get())),
+        Some(tid) => ui("Missing").flex_1().truncate().text_size(px(font::CAP)).text_color(rgb(pal::ERROR.get())).test_id(&tid),
+        None => ui(sub).flex_1().truncate().text_size(px(font::CAP)).text_color(rgb(pal::GHOST.get())),
     };
     view()
-        .h(px(26.0))
+        .h(px(size::ROW_H))
         .flex_row()
         .items_center()
-        .gap(px(6.0))
-        .pl(px(4.0))
-        .pr(px(8.0))
+        .gap(px(sp::SM))
+        .pl(px(sp::XS))
+        .pr(px(sp::MD))
         .hover_bg()
-        .child(icon(glyph, 14.0).text_color(rgb(if on { pal::ACCENT.get() } else { pal::MUTED.get() })))
-        .child(ui(name).max_w(px(150.0)).truncate().text_color(rgb(if on { pal::ACCENT.get() } else { pal::FG.get() })).font_weight(FontWeight(if on { 600 } else { 400 })))
+        .child(icon(glyph, size::ICON).text_color(rgb(if on { pal::ACCENT.get() } else { pal::MUTED.get() })))
+        .child(ui(name).max_w(px(NAME_MAX_W)).truncate().text_color(rgb(if on { pal::ACCENT.get() } else { pal::FG.get() })))
         .child(sub)
 }
 
@@ -329,11 +350,11 @@ pub fn left_dock(w: Ws) -> View {
     let head = move || {
         // The ▾: its menu floats under it, over the panel.
         let more = element_ref();
-        view().flex_none().px(px(8.0)).pt(px(8.0)).pb(px(6.0)).border_b(px(1.0)).border_color(rgb(pal::LINE_SOFT.get())).child(
+        view().flex_none().px(px(sp::MD)).pt(px(sp::MD)).pb(px(sp::SM)).border_b(px(1.0)).border_color(rgb(pal::LINE_SOFT.get())).child(
         view()
-            .h(px(28.0))
+            .h(px(size::SMALL_BAR_H))
             .flex_row()
-            .rounded(px(6.0))
+            .rounded(px(radius::MD))
             .border_1()
             .border_color(rgb(pal::ACCENT_BORDER.get()))
             .bg(rgb(pal::BG.get()))
@@ -341,8 +362,8 @@ pub fn left_dock(w: Ws) -> View {
             .child(
                 row_btn()
                     .flex_1()
-                    .gap(px(7.0))
-                    .px(px(10.0))
+                    .gap(px(sp::SM))
+                    .px(px(sp::LG))
                     .test_id("open-files")
                     .on_press(move || {
                         if devices() {
@@ -351,22 +372,22 @@ pub fn left_dock(w: Ws) -> View {
                             open_picker();
                         }
                     })
-                    .child(ui("+").text_size(px(15.0)).text_color(rgb(pal::ACCENT.get())))
-                    .child(ui(move || SharedString::from(if devices() { "Add Device" } else { "Open Files…" })).text_color(rgb(pal::ACCENT.get())).font_weight(FontWeight(500)))
+                    .child(ui("+").text_size(px(font::TITLE)).text_color(rgb(pal::ACCENT.get())))
+                    .child(ui(move || SharedString::from(if devices() { "Add Device" } else { "Open Files…" })).text_color(rgb(pal::ACCENT.get())).font_weight(font::weight::medium()))
                     .child(spacer())
-                    .child(mono(move || SharedString::from(if devices() { "" } else { "⌘O" })).text_size(px(11.0)).text_color(rgb(pal::FAINT.get()))),
+                    .child(mono(move || SharedString::from(if devices() { "" } else { "⌘O" })).text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get()))),
             )
             // ▾ only on the Devices dock (Add Device, Import, Quick Connect): Open
             // Files has every way to open in its own dialog.
             .child(when(devices, move || {
                 view()
-                    .w(px(26.0))
+                    .w(px(size::ROW_H))
                     .items_center()
                     .justify_center()
                     .border_l(px(1.0))
                     .border_color(rgb(pal::LINE.get()))
                     .cursor_pointer()
-                    .bg(move || if open_menu.get() { rgb(pal::ACCENT_SOFT.get()) } else { rgba(0) })
+                    .bg(move || if open_menu.get() { rgb(pal::ACCENT_SOFT.get()) } else { no_ground() })
                     .hover_bg()
                     .label("More ways to open logs")
                     .element_ref(&more)
@@ -376,7 +397,7 @@ pub fn left_dock(w: Ws) -> View {
                         w.dev.quick.set(None);
                         open_menu.set(!open_menu.get());
                     })
-                    .child(icon(ic::CHEV_DOWN, 10.0).text_color(rgb(pal::ACCENT.get())))
+                    .child(icon(ic::CHEV_DOWN, size::ICON_XS).text_color(rgb(pal::ACCENT.get())))
             })),
         )
         .child(when(devices, move || crate::devices::dock::add_menu(w, more)))

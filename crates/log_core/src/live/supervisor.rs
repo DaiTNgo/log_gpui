@@ -4,9 +4,9 @@
 //! `GIVE_UP_AFTER` of failing it stops and waits for the user's Reconnect; so
 //! does a failure the user must act on (a secret, a sign-in, an error).
 
-use super::source::{BreakKind, SourceCommand, SourceEvent, SourceStatus};
+use super::source::{BreakKind, Outbox, SourceCommand, SourceEvent, SourceStatus};
 use crate::remote::{ConnectError, RemoteHub, RemoteSession, ServerStore};
-use async_channel::{Receiver, Sender};
+use async_channel::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -50,14 +50,14 @@ pub(super) trait Supervised {
 pub(super) async fn supervise(
     hub: &RemoteHub,
     servers: &Mutex<ServerStore>,
-    events: &Sender<SourceEvent>,
+    events: &Outbox,
     live: &mut impl Supervised,
 ) {
     let mut backoff = BACKOFF_FIRST;
     let mut failing_since: Option<Instant> = None;
     // Only a press of Connect lets a Server ask Sign-in Prompts.
     let mut interactive = false;
-    let _ = events.try_send(SourceEvent::Status(SourceStatus::Connecting));
+    events.send(SourceEvent::Status(SourceStatus::Connecting)).await;
     loop {
         let store = servers.lock().unwrap().clone();
         match hub.session_with(&store, live.server_id(), interactive).await {
@@ -70,9 +70,9 @@ pub(super) async fn supervise(
                     Served::Replaced => continue,
                     Served::Lost => {
                         if live.shown() {
-                            let _ = events.try_send(SourceEvent::Break { kind: BreakKind::Disconnected });
+                            events.send(SourceEvent::Break { kind: BreakKind::Disconnected }).await;
                         }
-                        let _ = events.try_send(SourceEvent::Status(SourceStatus::Reconnecting));
+                        events.send(SourceEvent::Status(SourceStatus::Reconnecting)).await;
                         failing_since = Some(Instant::now());
                         hub.drop_session(live.server_id()).await;
                     }
@@ -95,7 +95,7 @@ pub(super) async fn supervise(
                 let since = *failing_since.get_or_insert_with(Instant::now);
                 live.retrying(&e);
                 if live.shown() {
-                    let _ = events.try_send(SourceEvent::Status(SourceStatus::Reconnecting));
+                    events.send(SourceEvent::Status(SourceStatus::Reconnecting)).await;
                 }
                 if since.elapsed() > GIVE_UP_AFTER {
                     failing_since = None;
@@ -130,12 +130,12 @@ fn needs_user(e: &ConnectError) -> Option<SourceStatus> {
 
 /// Show `status`, wait for Reconnect, then say Connecting. `false` when the
 /// source was closed.
-async fn wait_for_user(live: &mut impl Supervised, events: &Sender<SourceEvent>, status: SourceStatus) -> bool {
-    let _ = events.try_send(SourceEvent::Status(status));
+async fn wait_for_user(live: &mut impl Supervised, events: &Outbox, status: SourceStatus) -> bool {
+    events.send(SourceEvent::Status(status)).await;
     if !live.wait_for_reconnect().await {
         return false;
     }
-    let _ = events.try_send(SourceEvent::Status(SourceStatus::Connecting));
+    events.send(SourceEvent::Status(SourceStatus::Connecting)).await;
     true
 }
 

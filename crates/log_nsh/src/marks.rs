@@ -11,12 +11,14 @@
 //! say so with Undo".
 
 use crate::file::clock;
-use crate::state::{Undo, Ws};
+use crate::state::{SharedSpace, Undo, Ws};
 use log_core::marker::{TextMarker, add_marker};
 use log_core::palette::{HighlightColor, Hue, Shade};
 use log_core::text_highlight::{HighlightMatcher, TextHighlight, add_text_highlight};
 use nsh_core::element::desktop::{MenuItem, popup_menu, popup_menu_at};
 use nsh_core::prelude::*;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 /// The colors of "Mark here" and "Everywhere", in the order M cycles them.
 pub const SWATCHES: [Hue; 6] = [Hue::Orange, Hue::Amber, Hue::Green, Hue::Cyan, Hue::Purple, Hue::Pink];
@@ -230,12 +232,54 @@ pub struct Marks {
     pub card_drag: Signal<Option<u64>>,
     /// Text Highlights switched off in the Highlights panel (by key): kept, not painted.
     pub hl_off: Signal<Vec<String>>,
+    /// The Text Highlights switched on, compiled once: again only when they
+    /// or their switches change, not for each row drawn.
+    pub hl_on: Memo<OnHighlights>,
+    /// Each row's Markers by space and row: found at once, not looked for.
+    pub row_marks: Memo<RowMarkIndex>,
+}
+
+/// The Text Highlights switched on and their matcher, compiled from them.
+/// Two are the same when their Text Highlights are.
+#[derive(Clone, Default)]
+pub struct OnHighlights {
+    pub list: Vec<TextHighlight>,
+    pub matcher: Arc<HighlightMatcher>,
+}
+
+impl PartialEq for OnHighlights {
+    fn eq(&self, o: &Self) -> bool {
+        self.list == o.list
+    }
+}
+
+impl OnHighlights {
+    pub fn of(list: Vec<TextHighlight>) -> Self {
+        let matcher = Arc::new(HighlightMatcher::new(&list));
+        OnHighlights { list, matcher }
+    }
+}
+
+/// The Markers of [`Kept`] by (space, row).
+pub type RowMarkIndex = Arc<HashMap<(u64, usize), Vec<TextMarker>>>;
+
+/// [`RowMarkIndex`] of `markers`; a row listed twice keeps its first.
+pub fn row_mark_index(markers: &[RowMarks]) -> RowMarkIndex {
+    let mut m = HashMap::with_capacity(markers.len());
+    for r in markers {
+        m.entry((r.space, r.row)).or_insert_with(|| r.marks.clone());
+    }
+    Arc::new(m)
 }
 
 impl Marks {
     pub fn new() -> Self {
-        let kept = signal(Kept { next_id: 1, ..Kept::default() });
+        let kept = signal(if crate::probe::paint_seeded() { probe_kept() } else { Kept { next_id: 1, ..Kept::default() } });
         let text_sel: Signal<Option<TextSel>> = signal(None);
+        let hl_off: Signal<Vec<String>> = signal(Vec::new());
+        // The ones switched on, then compiled from them: a change of the
+        // Bookmarks or Markers (in `kept` too) compiles nothing.
+        let hl_list = computed(move || hl_off.with(|off| kept.with(|k| k.highlights.iter().filter(|h| !off.contains(&h.key())).cloned().collect::<Vec<_>>())));
         Marks {
             kept,
             lines: signal(Vec::new()),
@@ -247,9 +291,23 @@ impl Marks {
             menu: computed(move || text_sel.with(|s| s.as_ref().map(|s| kept.with(|k| text_menu_of(k, s)))).unwrap_or_default()),
             open_gaps: signal(Vec::new()),
             card_drag: signal(None),
-            hl_off: signal(Vec::new()),
+            hl_off,
+            hl_on: computed(move || OnHighlights::of(hl_list.get())),
+            row_marks: computed(move || kept.with(|k| row_mark_index(&k.markers))),
         }
     }
+}
+
+/// What the frame probe starts with (`probe::seed_paint`): Text Highlights
+/// found in most of its rows, and Markers on 5,000 rows of a space never
+/// shown (each row looks them up).
+fn probe_kept() -> Kept {
+    let mut k = Kept { next_id: 1, ..Kept::default() };
+    for (i, t) in ["took", "user=u1", "orders", "gateway", "id=4"].into_iter().enumerate() {
+        add_text_highlight(&mut k.highlights, t, swatch(i));
+    }
+    k.markers = (0..5000).map(|row| RowMarks { space: u64::MAX, row, marks: vec![TextMarker { range: 0..4, color: swatch(0) }] }).collect();
+    k
 }
 
 /// Splits sorted rows into runs of rows next to each other.
@@ -285,7 +343,7 @@ fn utf16_to_byte(s: &str, at: u32) -> usize {
 impl Ws {
     /// The view the rows count in: a space merged, or one of its files alone
     /// (its rows are numbered on their own, so it keeps its own marks).
-    fn space_id(self) -> Option<u64> {
+    pub(crate) fn space_id(self) -> Option<u64> {
         // Through `build`: a Live batch does not change it.
         self.build.with(|b| b.map(|b| b.key))
     }
@@ -504,7 +562,7 @@ impl Ws {
     /// The text of the selected lines (or of the line shown in the Inspector), one per line.
     pub fn lines_text(self, rows: &[usize]) -> String {
         let Some(sp) = self.file.get() else { return String::new() };
-        rows.iter().filter_map(|&r| sp.space.raw(r).map(|(t, _)| t)).collect::<Vec<_>>().join("\n")
+        lines_text_in(&sp, rows)
     }
 
     pub fn copy_lines(self) {
@@ -648,24 +706,15 @@ impl Ws {
     /// its Markers over the Text Highlights.
     pub fn paint_of(self, n: usize, raw: &str) -> Vec<(std::ops::Range<usize>, u32)> {
         let Some(space) = self.space_id() else { return Vec::new() };
-        self.marks.kept.with(|k| {
-            let mut out: Vec<(std::ops::Range<usize>, u32)> = Vec::new();
-            let off = self.marks.hl_off.get();
-            let on: Vec<TextHighlight> = k.highlights.iter().filter(|h| !off.contains(&h.key())).cloned().collect();
-            if !on.is_empty() {
-                for r in HighlightMatcher::new(&on).ranges(raw) {
-                    out.push((r.range, paint_rgb(&r.color)));
-                }
+        let mut out: Vec<(std::ops::Range<usize>, u32)> = self.marks.hl_on.with(|h| h.matcher.ranges(raw).into_iter().map(|r| (r.range, paint_rgb(&r.color))).collect());
+        self.marks.row_marks.with(|m| {
+            for t in m.get(&(space, n)).into_iter().flatten() {
+                out.retain(|(r, _)| r.end <= t.range.start || r.start >= t.range.end);
+                out.push((t.range.clone(), paint_rgb(&t.color)));
             }
-            if let Some(m) = k.markers.iter().find(|m| m.space == space && m.row == n) {
-                for t in &m.marks {
-                    out.retain(|(r, _)| r.end <= t.range.start || r.start >= t.range.end);
-                    out.push((t.range.clone(), paint_rgb(&t.color)));
-                }
-            }
-            out.sort_by_key(|(r, _)| r.start);
-            out
-        })
+        });
+        out.sort_by_key(|(r, _)| r.start);
+        out
     }
 
     /// Switches the Text Highlight `key` on or off (the Highlights panel).
@@ -686,8 +735,9 @@ impl Ws {
         self.change_kept("Removed the highlight everywhere", |k| k.highlights.retain(|h| h.key() != key));
     }
 
+    /// Whether any Text Highlight is on or any Marker kept: else rows paint nothing.
     pub fn has_paint(self) -> bool {
-        self.marks.kept.with(|k| !k.highlights.is_empty() || !k.markers.is_empty())
+        self.marks.hl_on.with(|h| !h.list.is_empty()) || self.marks.row_marks.with(|m| !m.is_empty())
     }
 
     /// The Selection Menu: what a right click on selected text adds to the
@@ -737,33 +787,14 @@ impl Ws {
     /// lines in a code block (lines no longer held are left out).
     pub fn bookmarks_markdown(self) -> String {
         let Some(sp) = self.file.get() else { return String::new() };
-        let mut out = String::new();
-        for (i, b) in self.bookmarks().iter().enumerate() {
-            let (file, lo, hi) = self.range_of(b);
-            let time = b.rows.first().and_then(|&r| sp.space.parsed(r, 1).first().map(|r| clock(&r.time))).unwrap_or_default();
-            let note = if b.note.is_empty() { String::new() } else { format!(" — {}", b.note) };
-            out.push_str(&format!("### {}. {file} : {}{}{} {time}\n\n", i + 1, lo, if hi != lo { format!("–{hi}") } else { String::new() }, note));
-            if !b.rows.is_empty() {
-                out.push_str("```\n");
-                out.push_str(&self.lines_text(&b.rows));
-                out.push_str("\n```\n\n");
-            }
-        }
-        out
+        bookmarks_markdown_in(&sp, &self.bookmarks())
     }
 
     /// A Bookmark's file and the file's line numbers (1-based) of its first
     /// and last line (lines no longer held count by the number they had).
     pub fn range_of(self, b: &Bookmark) -> (String, usize, usize) {
         let Some(sp) = self.file.get() else { return (String::new(), 0, 0) };
-        let line = |r: usize| sp.space.place(r).map_or(r + 1, |(_, l)| l + 1);
-        let mut nums: Vec<usize> = b.gone.iter().map(|g| g.line).chain(b.rows.iter().map(|&r| line(r))).collect();
-        nums.sort_unstable();
-        let file = match b.rows.first() {
-            Some(&r) => sp.space.place(r).map(|(f, _)| sp.space.files[f].name.clone()).unwrap_or_default(),
-            None => b.gone.first().map(|g| g.name.clone()).unwrap_or_default(),
-        };
-        (file, nums.first().copied().unwrap_or(0), nums.last().copied().unwrap_or(0))
+        range_in(&sp, b)
     }
 
     /// The card's Δt: from the earliest to the latest timestamp of its lines
@@ -785,20 +816,28 @@ impl Ws {
     }
 
     /// Export…: the bookmarked lines saved to a file the user picks (`.md` gives the Markdown).
+    /// The lines are read and written off the UI thread (`write_off_ui`).
     pub fn export_bookmarks(self) {
         let name = format!("{}-bookmarks.log", self.space_name());
         self.root.run(|| {
             spawn(async move {
                 let dialog = nsh_core::file_dialog::SaveDialog::new().file_name(name).title("Export the bookmarked lines");
                 if let Ok(Some(path)) = pick_save_path(dialog).await {
+                    let Some(sp) = self.file.get_untracked() else { return };
+                    let list = untracked(|| self.bookmarks());
                     let md = path.extension().is_some_and(|e| e == "md");
-                    let body = if md {
-                        self.bookmarks_markdown()
-                    } else {
-                        let rows: Vec<usize> = self.bookmarks().iter().flat_map(|b| b.rows.clone()).collect();
-                        self.lines_text(&rows) + "\n"
-                    };
-                    match std::fs::write(&path, body) {
+                    let to = path.clone();
+                    let r = write_off_ui(move || {
+                        let body = if md {
+                            bookmarks_markdown_in(&sp, &list)
+                        } else {
+                            let rows: Vec<usize> = list.iter().flat_map(|b| b.rows.iter().copied()).collect();
+                            lines_text_in(&sp, &rows) + "\n"
+                        };
+                        std::fs::write(&to, body)
+                    })
+                    .await;
+                    match r {
                         Ok(()) => self.say(format!("Saved the bookmarked lines to {}", path.display())),
                         Err(e) => self.say(format!("Could not save: {e}")),
                     }
@@ -814,6 +853,57 @@ impl Ws {
         ];
         let _ = popup_menu_at(items, at);
     }
+}
+
+// ----- exports, off the UI thread ----------------------------------------------
+
+/// Rows `rows` of `sp` as stored, one a line (blocking: they are read).
+pub fn lines_text_in(sp: &SharedSpace, rows: &[usize]) -> String {
+    rows.iter().filter_map(|&r| sp.space.raw(r).map(|(t, _)| t)).collect::<Vec<_>>().join("\n")
+}
+
+/// A Bookmark's file and its first and last line numbers ([`Ws::range_of`]).
+pub fn range_in(sp: &SharedSpace, b: &Bookmark) -> (String, usize, usize) {
+    let line = |r: usize| sp.space.place(r).map_or(r + 1, |(_, l)| l + 1);
+    let mut nums: Vec<usize> = b.gone.iter().map(|g| g.line).chain(b.rows.iter().map(|&r| line(r))).collect();
+    nums.sort_unstable();
+    let file = match b.rows.first() {
+        Some(&r) => sp.space.place(r).map(|(f, _)| sp.space.files[f].name.clone()).unwrap_or_default(),
+        None => b.gone.first().map(|g| g.name.clone()).unwrap_or_default(),
+    };
+    (file, nums.first().copied().unwrap_or(0), nums.last().copied().unwrap_or(0))
+}
+
+/// The Bookmarks `list` as Markdown ([`Ws::bookmarks_markdown`]; blocking).
+pub fn bookmarks_markdown_in(sp: &SharedSpace, list: &[Bookmark]) -> String {
+    let mut out = String::new();
+    for (i, b) in list.iter().enumerate() {
+        let (file, lo, hi) = range_in(sp, b);
+        let time = b.rows.first().and_then(|&r| sp.space.parsed(r, 1).first().map(|r| clock(&r.time))).unwrap_or_default();
+        let note = if b.note.is_empty() { String::new() } else { format!(" — {}", b.note) };
+        out.push_str(&format!("### {}. {file} : {}{}{} {time}\n\n", i + 1, lo, if hi != lo { format!("–{hi}") } else { String::new() }, note));
+        if !b.rows.is_empty() {
+            out.push_str("```\n");
+            out.push_str(&lines_text_in(sp, &b.rows));
+            out.push_str("\n```\n\n");
+        }
+    }
+    out
+}
+
+/// Runs `write` (reading lines and writing a file) on a thread of the
+/// blocking pool, not the UI thread: an export of many lines does not
+/// freeze the window. A write that could not run says so as an error.
+pub async fn write_off_ui(write: impl FnOnce() -> std::io::Result<()> + Send + 'static) -> std::io::Result<()> {
+    #[cfg(any(test, feature = "testing"))]
+    let write = {
+        let ui = std::thread::current().id();
+        move || {
+            crate::probe::export_on(std::thread::current().id() != ui);
+            write()
+        }
+    };
+    blocking(write).await.unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())))
 }
 
 /// The keys of line selection, Bookmarks and Markers (bound in the root component).
@@ -890,6 +980,57 @@ mod tests {
         assert_eq!(utf16_to_byte("aé b", 2), 3);
         assert_eq!(utf16_to_byte("abc", 9), 3);
     }
+
+    #[test]
+    fn the_highlight_matcher_is_compiled_again_only_when_highlights_change() {
+        let rt = nsh_core::element::Runtime::default();
+        let _in = rt.enter();
+        let (_owner, m) = nsh_core::element::reactive::create_root(Marks::new);
+        let matcher = || m.hl_on.with(|h| h.matcher.clone());
+        assert!(m.hl_on.with(|h| h.list.is_empty()));
+        m.kept.update(|k| {
+            add_text_highlight(&mut k.highlights, "timeout", swatch(0));
+            add_text_highlight(&mut k.highlights, "conn", swatch(1));
+        });
+        let first = matcher();
+        assert_eq!(first.ranges("conn timeout").len(), 2);
+        assert!(Arc::ptr_eq(&first, &matcher()), "read again: the same");
+        // Bookmarks and Markers are in `kept` too: nothing is compiled again.
+        m.kept.update(|k| {
+            k.bookmarks.push(Bookmark { id: 1, space: 1, rows: vec![3], note: String::new(), list: 1, gone: Vec::new() });
+            k.markers.push(RowMarks { space: 1, row: 3, marks: vec![TextMarker { range: 0..2, color: swatch(2) }] });
+        });
+        assert!(Arc::ptr_eq(&first, &matcher()), "a Bookmark or Marker compiles nothing");
+        // A switch or a color does.
+        m.hl_off.set(vec!["conn".into()]);
+        let off = matcher();
+        assert!(!Arc::ptr_eq(&first, &off));
+        assert_eq!(off.ranges("conn timeout").len(), 1);
+        m.hl_off.set(Vec::new());
+        m.kept.update(|k| {
+            add_text_highlight(&mut k.highlights, "conn", swatch(3));
+        });
+        let recolored = matcher();
+        assert!(!Arc::ptr_eq(&off, &recolored));
+        assert_eq!(recolored.ranges("conn").first().map(|r| r.color.clone()), Some(swatch(3)));
+    }
+
+    #[test]
+    fn markers_are_found_by_space_and_row() {
+        let mk = |space, row, c| RowMarks { space, row, marks: vec![TextMarker { range: 0..1, color: swatch(c) }] };
+        let ix = row_mark_index(&[mk(1, 3, 0), mk(2, 3, 1), mk(1, 4, 2), mk(1, 3, 4)]);
+        assert_eq!(ix.len(), 3);
+        assert_eq!(ix.get(&(1, 3)).map(|m| m[0].color.clone()), Some(swatch(0)), "the first, as the scan found it");
+        assert_eq!(ix.get(&(2, 3)).map(|m| m[0].color.clone()), Some(swatch(1)));
+        assert!(!ix.contains_key(&(2, 4)));
+        // Kept up to date with the Markers.
+        let rt = nsh_core::element::Runtime::default();
+        let _in = rt.enter();
+        let (_owner, m) = nsh_core::element::reactive::create_root(Marks::new);
+        assert!(m.row_marks.with(|i| i.is_empty()));
+        m.kept.update(|k| k.markers.push(mk(7, 9, 5)));
+        assert_eq!(m.row_marks.with(|i| i.get(&(7, 9)).cloned()), Some(mk(7, 9, 5).marks));
+    }
 }
 
 /// Text with Syntax Color, and `paint` (bytes of `line`, colors) behind it:
@@ -902,7 +1043,6 @@ pub(crate) fn painted(line: &str, size: f32, paint: &[(std::ops::Range<usize>, u
         return crate::kit::colored(line, size);
     }
     let syn: Vec<crate::layers::Span> = spans_of(line).into_iter().map(|sp| (sp.start..sp.end, sp.color)).collect();
-    let segs = crate::layers::layer(line, 0..line.len(), &[&syn, paint]);
     let out = mono("").text_size(px(size)).text_color(rgb(pal::SYN_TEXT.get()));
-    crate::layers::render(line, out, &segs, |on| crate::layers::Paint { fg: on[0], bg: on[1], id: None })
+    crate::layers::render_layers(line, out, 0..line.len(), &[&syn, paint], |on| crate::layers::Paint { fg: on[0], bg: on[1], id: None })
 }

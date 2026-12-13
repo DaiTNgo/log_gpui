@@ -5,13 +5,14 @@
 //! Range combine with AND. Hide Mode flips a column from "show only these" to
 //! "hide these". A row with no value in a column never matches it.
 
-use crate::filter_index::{RowTable, ViewIndexRead, with_value_of};
+use crate::filter_index::{ColumnRef, ParentCursor, RowTable, ViewIndexRead};
 use crate::row_set::RowSet;
 use crate::rows::Rows;
 use crate::unicode_text::{self, Needle};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 /// The rows that pass the Filter, ascending. With no Filter in effect every
 /// row passes, and no set of them is kept (lean-view-memory, decision 5).
@@ -101,7 +102,8 @@ impl ColumnCondition {
 /// A `ColumnCondition` folded once, to test values by their text.
 #[derive(Debug, Clone)]
 struct ValueTest {
-    column: String,
+    /// The column, its key read once for every row tested.
+    column: ColumnRef,
     values: Vec<Needle>,
     custom: Vec<Needle>,
 }
@@ -109,7 +111,7 @@ struct ValueTest {
 impl ValueTest {
     fn new(condition: &ColumnCondition) -> Self {
         Self {
-            column: condition.column.clone(),
+            column: ColumnRef::new(&condition.column),
             values: condition.values.iter().map(|v| Needle::new(v)).collect(),
             custom: condition.custom.iter().map(|c| Needle::new(c)).collect(),
         }
@@ -123,9 +125,9 @@ impl ValueTest {
     }
 
     /// Whether the row `row` of `rows` meets it. A Continuation Line is
-    /// judged by its Parent Line's value.
-    fn matches_row<R: Rows + ?Sized>(&self, rows: &R, row: usize) -> bool {
-        with_value_of(rows, row, &self.column, |v| self.matches(v))
+    /// judged by its Parent Line's value, found by `parents`.
+    fn matches_row<R: Rows + ?Sized>(&self, rows: &R, row: usize, parents: &mut ParentCursor) -> bool {
+        self.column.with_value(rows, row, parents, |v| self.matches(v))
     }
 }
 
@@ -160,9 +162,10 @@ impl<'a> CompiledCondition<'a> {
     }
 
     /// Whether `row` meets it: by its value id when the column keeps them,
-    /// else by its text.
-    pub(crate) fn matches_row<R: Rows + ?Sized>(&self, rows: &R, row: usize) -> bool {
-        self.by_id(row).unwrap_or_else(|| self.text.matches_row(rows, row))
+    /// else by its text (a Continuation Line's Parent Line found by
+    /// `parents`: rows tested in ascending order find it in one step).
+    pub(crate) fn matches_row<R: Rows + ?Sized>(&self, rows: &R, row: usize, parents: &mut ParentCursor) -> bool {
+        self.by_id(row).unwrap_or_else(|| self.text.matches_row(rows, row, parents))
     }
 }
 
@@ -349,30 +352,55 @@ impl FilterState {
 
     /// The indices of the rows that pass the Filter.
     pub fn evaluate<R: Rows + ?Sized>(&self, index: &ViewIndexRead, rows: &R) -> RowSet {
-        self.evaluate_from(index, rows, 0)
+        self.evaluate_from(index, rows, 0, &AtomicBool::new(false)).unwrap_or_else(RowSet::new)
+    }
+
+    /// [`evaluate`](Self::evaluate), giving up with `None` soon after
+    /// `cancel` is set: a Filter changed again since makes this one's rows
+    /// of no use.
+    pub fn evaluate_cancellable<R: Rows + ?Sized>(
+        &self,
+        index: &ViewIndexRead,
+        rows: &R,
+        cancel: &AtomicBool,
+    ) -> Option<RowSet> {
+        self.evaluate_from(index, rows, 0, cancel)
     }
 
     /// The indices of the rows from `start` on that pass the Filter. Values
     /// come from `index`; `rows` reads the text of a value the index does
     /// not keep (a column with too many values, rows it does not cover).
-    fn evaluate_from<R: Rows + ?Sized>(&self, index: &ViewIndexRead, rows: &R, start: usize) -> RowSet {
-        let (visible, text) = self.evaluate_split(index, rows.len(), start);
-        if text.is_empty() {
-            return visible;
+    /// The rows are tested in parts across the cores; each part walks its
+    /// rows in order, so a stack trace's lines find their Parent Line in one
+    /// step each.
+    fn evaluate_from<R: Rows + ?Sized>(
+        &self,
+        index: &ViewIndexRead,
+        rows: &R,
+        start: usize,
+        cancel: &AtomicBool,
+    ) -> Option<RowSet> {
+        let len = rows.len();
+        if self.paused {
+            return Some(RowSet::from_range(start..len.max(start)));
         }
-        visible.iter().filter(|&row| text.iter().all(|c| c.passes_row(rows, row))).collect()
+        let plan = self.plan(index, len);
+        let kept = crate::par::filter_parts(start..len.max(start), cancel, |part, out| {
+            let mut parents = ParentCursor::new();
+            out.extend(part.filter(|&row| {
+                plan.by_index(index, row) && plan.text.iter().all(|c| c.passes_row(rows, row, &mut parents))
+            }));
+        })?;
+        let mut visible = RowSet::from(kept);
+        visible.optimize();
+        Some(visible)
     }
 
-    /// The Filter in two steps (task 5.3). The rows from `start` on (of
-    /// `len`) that pass the conditions read from `index` alone (value ids,
-    /// the Time Range), and the conditions that need the text of a row's
-    /// value, for those rows to pass as well: a Scan reads it for lines
-    /// read from disk.
-    fn evaluate_split(&self, index: &ViewIndexRead, len: usize, start: usize) -> (RowSet, Vec<TextCondition>) {
-        if self.paused {
-            return (RowSet::from_range(start..len), Vec::new());
-        }
-        let mut visible = RowSet::new();
+    /// The Filter compiled for a view of `len` rows (task 5.3): the
+    /// conditions read from `index` alone (value ids, the Time Range), and
+    /// those that need the text of a row's value, tested only on the rows
+    /// that pass the first.
+    fn plan<'a>(&self, index: &'a ViewIndexRead<'a>, len: usize) -> Plan<'a> {
         let stale = index.rows() != len;
         // Value ids of rows other than these say nothing of them.
         let ids_index = (!stale).then_some(index);
@@ -388,20 +416,29 @@ impl FilterState {
         }
         let (from, to) = self.time_range.bounds(index.anchor_day());
         let time_active = (from.is_some() || to.is_some()) && !stale;
+        Plan { by_ids, text, time: time_active.then_some((from, to)) }
+    }
+}
 
-        for row in start..len {
-            let columns_ok = by_ids.iter().all(|(hide, compiled)| compiled.by_id(row).unwrap_or(false) != *hide);
-            let time_ok = !time_active
-                || match index.effective_timestamp(row) {
-                    None => true,
-                    Some(ts) => from.is_none_or(|f| ts >= f) && to.is_none_or(|t| ts <= t),
-                };
-            if columns_ok && time_ok {
-                visible.push(row);
-            }
-        }
-        visible.optimize();
-        (visible, text)
+/// A Filter compiled for one view.
+struct Plan<'a> {
+    /// Columns tested by value id, and whether each hides.
+    by_ids: Vec<(bool, CompiledCondition<'a>)>,
+    /// Columns tested by the text of the row's value.
+    text: Vec<TextCondition>,
+    /// The Time Range's bounds, when it applies.
+    time: Option<(Option<f64>, Option<f64>)>,
+}
+
+impl Plan<'_> {
+    /// Whether `row` passes the conditions read from the index alone.
+    fn by_index(&self, index: &ViewIndexRead, row: usize) -> bool {
+        let columns_ok = self.by_ids.iter().all(|(hide, compiled)| compiled.by_id(row).unwrap_or(false) != *hide);
+        columns_ok
+            && self.time.is_none_or(|(from, to)| match index.effective_timestamp(row) {
+                None => true,
+                Some(ts) => from.is_none_or(|f| ts >= f) && to.is_none_or(|t| ts <= t),
+            })
     }
 }
 
@@ -416,8 +453,8 @@ struct TextCondition {
 
 impl TextCondition {
     /// Whether the row `row` of `rows` passes.
-    fn passes_row<R: Rows + ?Sized>(&self, rows: &R, row: usize) -> bool {
-        self.test.matches_row(rows, row) != self.hide
+    fn passes_row<R: Rows + ?Sized>(&self, rows: &R, row: usize, parents: &mut ParentCursor) -> bool {
+        self.test.matches_row(rows, row, parents) != self.hide
     }
 }
 
@@ -504,5 +541,181 @@ mod column_condition_tests {
         filter.set_hide("module", true);
         let hidden: Vec<usize> = filter.evaluate(&index.read(), &entries).iter().collect();
         assert_eq!(hidden, vec![3, 5]);
+    }
+}
+
+#[cfg(test)]
+mod continuation_tests {
+    //! A Filter or Highlight Rule over long stack traces: every line of a
+    //! trace takes its Parent Line's value, found in linear time, across
+    //! parts run in parallel, and a cancelled run gives up.
+    use super::FilterState;
+    use crate::filter_index::{FilterIndex, ParentCursor};
+    use crate::highlight::{HighlightRule, paint_rows_cancellable, paint_rows_with};
+    use crate::marker::TextMarker;
+    use crate::model::{LogEntry, LogLevel};
+    use crate::palette::HighlightColor;
+    use crate::rows::{RowRef, Rows};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    /// Rows that count how often a row is looked at.
+    struct Counted {
+        entries: Vec<LogEntry>,
+        looks: AtomicUsize,
+    }
+
+    impl Counted {
+        fn new(entries: Vec<LogEntry>) -> Self {
+            Self { entries, looks: AtomicUsize::new(0) }
+        }
+
+        fn looks(&self) -> usize {
+            self.looks.swap(0, Ordering::Relaxed)
+        }
+    }
+
+    impl Rows for Counted {
+        fn len(&self) -> usize {
+            self.entries.len()
+        }
+
+        fn get(&self, row: usize) -> Option<RowRef<'_>> {
+            self.looks.fetch_add(1, Ordering::Relaxed);
+            <[LogEntry]>::get(&self.entries, row).map(RowRef::Borrowed)
+        }
+
+        fn file_id(&self, _: usize) -> Option<&str> {
+            None
+        }
+
+        fn source(&self, _: usize) -> Option<&str> {
+            None
+        }
+
+        fn markers(&self, _: usize) -> &[TextMarker] {
+            &[]
+        }
+    }
+
+    /// `parents` lines, each followed by `trace` Continuation Lines; every
+    /// third parent is in module `pay` and says `boom`, the others `db`.
+    /// A trace line's own module and text are another's (`trace`).
+    fn traced(parents: usize, trace: usize) -> Vec<LogEntry> {
+        let mut out = Vec::with_capacity(parents * (trace + 1));
+        for p in 0..parents {
+            let (module, text) = if p % 3 == 0 { ("pay", "boom") } else { ("db", "fine") };
+            let parent = out.len();
+            let line = format!("{module} {text} {p}");
+            out.push(LogEntry::new(parent + 1, p as f64, String::new(), module.into(), LogLevel::Error, line.clone(), line));
+            for t in 0..trace {
+                let line = format!("    at trace.Frame{t}");
+                let mut e = LogEntry::new(out.len() + 1, p as f64, String::new(), "trace".into(), LogLevel::Error, line.clone(), line);
+                e.parent = Some(parent + 1);
+                out.push(e);
+            }
+        }
+        out
+    }
+
+    /// The rows whose parent (or own line) is a `pay` line, walked naively.
+    fn expected(entries: &[LogEntry]) -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut pay = false;
+        for (i, e) in entries.iter().enumerate() {
+            if e.parent.is_none() {
+                pay = e.tag() == "pay";
+            }
+            if pay {
+                out.push(i);
+            }
+        }
+        out
+    }
+
+    /// An index of no rows: every condition is tested by the text of the
+    /// rows' values (the path that walks to a Parent Line).
+    fn text_only() -> FilterIndex {
+        FilterIndex::build(&Vec::<LogEntry>::new())
+    }
+
+    #[test]
+    fn the_cursor_finds_the_parent_a_walk_does() {
+        let entries = traced(7, 5);
+        let walk = |row: usize| {
+            let mut r = row;
+            while r > 0 && entries[r].parent.is_some() {
+                r -= 1;
+            }
+            r
+        };
+        // In order, every other row, and backwards: the same as a walk.
+        let mut c = ParentCursor::new();
+        assert!((0..entries.len()).all(|r| c.parent_of(&entries, r) == walk(r)));
+        let mut c = ParentCursor::new();
+        assert!((0..entries.len()).step_by(2).all(|r| c.parent_of(&entries, r) == walk(r)));
+        let mut c = ParentCursor::new();
+        assert!((0..entries.len()).rev().all(|r| c.parent_of(&entries, r) == walk(r)));
+    }
+
+    /// Regression: a 500-line stack trace made a text Filter walk back up
+    /// the trace for each of its lines (125,000 looks per trace).
+    #[test]
+    fn a_long_trace_is_filtered_in_linear_time() {
+        let rows = Counted::new(traced(4, 500));
+        let n = rows.len();
+        let index = text_only();
+        let mut f = FilterState::new();
+        f.toggle_value("module", "pay");
+        let got: Vec<usize> = f.evaluate(&index.read(), &rows).iter().collect();
+        assert_eq!(got, expected(&rows.entries));
+        // Each row: one look to know it continues, one at its parent's value.
+        let looks = rows.looks();
+        assert!(looks <= 3 * n, "{looks} looks at {n} rows");
+
+        let rule = HighlightRule::new(1, "module", &["pay".to_string()], &[], HighlightColor::Custom("#AABBCC".into())).unwrap();
+        let paints = paint_rows_with(&[rule], &rows, None, 0);
+        let painted: Vec<usize> = (0..n).filter(|&r| paints.get(r).is_some()).collect();
+        assert_eq!(painted, got);
+        let looks = rows.looks();
+        assert!(looks <= 3 * n, "{looks} looks at {n} rows");
+    }
+
+    /// Enough rows to be split across threads, traces crossing the parts'
+    /// edges: the same rows as one walk in order.
+    #[test]
+    fn parallel_parts_give_the_rows_in_order() {
+        let entries = traced(60, 499);
+        assert!(entries.len() > 20_000 && entries.len() % crate::par::PART_ROWS != 0);
+        let index = text_only();
+        let mut f = FilterState::new();
+        f.add_custom("message", "boom");
+        f.toggle_value("module", "pay");
+        let want = expected(&entries);
+        let got: Vec<usize> = f.evaluate(&index.read(), &entries).iter().collect();
+        assert_eq!(got, want);
+        f.set_hide("module", true);
+        let hidden: Vec<usize> = f.evaluate(&index.read(), &entries).iter().collect();
+        assert!(hidden.is_empty(), "no `pay` row also is not `pay`");
+
+        let rule = HighlightRule::new(1, "message", &[], &["boom".to_string()], HighlightColor::Custom("#AABBCC".into())).unwrap();
+        let paints = paint_rows_with(&[rule], &entries, None, 0);
+        let painted: Vec<usize> = (0..entries.len()).filter(|&r| paints.get(r).is_some()).collect();
+        assert_eq!(painted, want);
+    }
+
+    #[test]
+    fn a_cancelled_run_gives_up() {
+        let entries = traced(60, 499);
+        let index = text_only();
+        let mut f = FilterState::new();
+        f.toggle_value("module", "pay");
+        let cancel = AtomicBool::new(true);
+        assert!(f.evaluate_cancellable(&index.read(), &entries, &cancel).is_none());
+        let rule = HighlightRule::new(1, "module", &["pay".to_string()], &[], HighlightColor::Custom("#AABBCC".into())).unwrap();
+        assert!(paint_rows_cancellable(&[rule.clone()], &entries, None, 0, &cancel).is_none());
+        // Not cancelled: the rows.
+        let go = AtomicBool::new(false);
+        assert_eq!(f.evaluate_cancellable(&index.read(), &entries, &go).map(|s| s.len()), Some(expected(&entries).len()));
+        assert!(paint_rows_cancellable(&[rule], &entries, None, 0, &go).is_some());
     }
 }

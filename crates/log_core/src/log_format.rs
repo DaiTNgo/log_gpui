@@ -67,22 +67,45 @@ pub struct CompiledFormat {
     pub(crate) regex: Regex,
     /// Every field the template names, in order.
     pub fields: Vec<String>,
+    /// Each field's interned name and capture group, worked out once so a
+    /// line is read without looking groups up by name.
+    groups: Vec<(&'static str, usize)>,
 }
 
 impl CompiledFormat {
+    fn new(regex: Regex, fields: Vec<String>) -> Self {
+        let groups = fields
+            .iter()
+            .filter_map(|f| {
+                let group = regex.capture_names().position(|n| n == Some(f.as_str()))?;
+                Some((crate::model::intern(f), group))
+            })
+            .collect();
+        Self { regex, fields, groups }
+    }
+
     /// Where each field is in `line`, or `None` when the format does not
     /// match it. The template matches the line from its first character that
     /// is not whitespace to its end.
     pub fn read(&self, line: &str) -> Option<HashMap<String, Range<usize>>> {
+        let mut spans = HashMap::new();
+        self.read_each(line, |name, range| {
+            spans.insert(name.to_string(), range);
+        })?;
+        Some(spans)
+    }
+
+    /// The same, each field handed to `each` (in template order) with no map
+    /// built; `None` when the format does not match.
+    pub(crate) fn read_each(&self, line: &str, mut each: impl FnMut(&'static str, Range<usize>)) -> Option<()> {
         let lead = line.len() - line.trim_start().len();
         let caps = self.regex.captures(&line[lead..])?;
-        let mut spans = HashMap::new();
-        for name in &self.fields {
-            if let Some(m) = caps.name(name) {
-                spans.insert(name.clone(), m.start() + lead..m.end() + lead);
+        for &(name, group) in &self.groups {
+            if let Some(m) = caps.get(group) {
+                each(name, m.start() + lead..m.end() + lead);
             }
         }
-        Some(spans)
+        Some(())
     }
 }
 
@@ -209,7 +232,7 @@ pub fn compile_template(template: &str) -> Result<CompiledFormat, TemplateError>
         },
         span: 0..template.len(),
     })?;
-    Ok(CompiledFormat { regex, fields })
+    Ok(CompiledFormat::new(regex, fields))
 }
 
 // ─── Built-in templates ──────────────────────────────────────────────────────

@@ -6,17 +6,18 @@ use crate::time_delta::{SCAN_NOW, Span, selection_span, selection_span_quick};
 use nsh_core::prelude::*;
 
 /// The status bar of the tab shown: Settings and a Log Format have only the dock
-/// icons; the start page (no tab open) has them and says so, nothing more.
+/// icons and what the app says; the start page (no tab open) has them and says so, nothing more.
 pub fn status_bar(w: Ws) -> View {
     let only_docks = computed(move || w.page.with(|p| matches!(p, Some(Page::Settings | Page::LogFormat(_) | Page::Command(_)))));
     let start = computed(move || w.page.with(|p| p.is_none()) && w.tabs.with(|v| v.is_empty()));
     view().flex_none().child(dynamic(move || {
         if only_docks.get() {
-            docks_bar(w)
+            // What the app says shows here too (Copy connection config on Settings › Agents).
+            docks_bar(w).child(spacer()).child(toast_view(w))
         } else if start.get() {
             docks_bar(w)
                 .child(vsep())
-                .child(view().flex_row().items_center().gap(px(6.0)).ml(px(6.0)).child(dot(pal::GHOST.get(), 7.0)).child(ui("No Log Space").text_size(px(12.0)).text_color(rgb(pal::MUTED.get()))))
+                .child(view().flex_row().items_center().gap(px(sp::SM)).ml(px(sp::SM)).child(dot(pal::GHOST.get(), size::DOT)).child(ui("No Log Space").text_size(px(font::MONO)).text_color(rgb(pal::MUTED.get()))))
                 // What the app says shows here too (a Log Space removed, with Undo; a file that could not open).
                 .child(spacer())
                 .child(toast_view(w))
@@ -26,22 +27,17 @@ pub fn status_bar(w: Ws) -> View {
     }))
 }
 
+/// The status bar's own box: a `kit::small_bar` with a top line, on CHROME.
+fn bar() -> View {
+    small_bar(true).gap(px(sp::XS)).bg(rgb(pal::CHROME.get())).test_id("statusbar")
+}
+
 fn docks_bar(w: Ws) -> View {
     let Ws { left, .. } = w;
     let dock = |p: LeftPanel, path: &'static str, label: &'static str, id: &'static str| {
         bar_btn(path, label, id, move || left.get() == Some(p), move || left.set(if left.get() == Some(p) { None } else { Some(p) }))
     };
-    view()
-        .h(px(28.0))
-        .flex_none()
-        .flex_row()
-        .items_center()
-        .gap(px(4.0))
-        .px(px(8.0))
-        .bg(rgb(pal::CHROME.get()))
-        .border_t(px(1.0))
-        .border_color(rgb(pal::LINE.get()))
-        .test_id("statusbar")
+    bar()
         .child(dock(LeftPanel::Spaces, ic::SPACES, "Log Spaces", "dock-spaces"))
         .child(dock(LeftPanel::Devices, ic::DEVICES, "Devices", "dock-devices"))
         .child(dock(LeftPanel::Commands, ic::COMMANDS, "Commands", "dock-commands"))
@@ -56,31 +52,21 @@ fn log_status_bar(w: Ws) -> View {
     };
     let counts = move |error: bool| {
         row_btn()
-            .gap(px(5.0))
-            .px(px(6.0))
-            .py(px(2.0))
-            .rounded(px(4.0))
+            .gap(px(sp::SM))
+            .px(px(sp::SM))
+            .py(px(sp::XXS))
+            .rounded(px(radius::MD))
             .label(if error { "Errors — go to the next one" } else { "Warnings — go to the next one" })
             .on_press(move || crate::palette_ui::jump_marked(w, if error { crate::file::ERROR_MARK } else { crate::file::WARN_MARK }, true))
             .test_id(if error { "errors" } else { "warnings" })
-            .child(view().w(px(7.0)).h(px(7.0)).rounded(px(if error { 1.0 } else { 4.0 })).bg(rgb(if error { pal::ERROR.get() } else { pal::WARN_DOT.get() })))
+            .child(view().w(px(size::DOT)).h(px(size::DOT)).rounded(px(if error { 1.0 } else { radius::FULL })).bg(rgb(if error { pal::ERROR.get() } else { pal::WARN_DOT.get() })))
             .child(
                 ui(move || SharedString::from(stats.with(|s| s.as_ref().map_or("–".to_string(), |s| fmt_count(if error { s.errors } else { s.warns })))))
-                    .text_size(px(12.0))
+                    .text_size(px(font::MONO))
                     .text_color(rgb(pal::FG2.get())),
             )
     };
-    view()
-        .h(px(28.0))
-        .flex_none()
-        .flex_row()
-        .items_center()
-        .gap(px(4.0))
-        .px(px(8.0))
-        .bg(rgb(pal::CHROME.get()))
-        .border_t(px(1.0))
-        .border_color(rgb(pal::LINE.get()))
-        .test_id("statusbar")
+    bar()
         .child(dock(LeftPanel::Spaces, ic::SPACES, "Log Spaces", "dock-spaces"))
         .child(dock(LeftPanel::Devices, ic::DEVICES, "Devices", "dock-devices"))
         .child(dock(LeftPanel::Commands, ic::COMMANDS, "Commands", "dock-commands"))
@@ -88,25 +74,30 @@ fn log_status_bar(w: Ws) -> View {
         .child(counts(true))
         .child(counts(false))
         .child(vsep())
+        // The Filter chip before the state text: "Reconnecting … in 4 s" ticks
+        // and must not push it (ticket 14, row 3).
+        .child(crate::right_dock::filter_chip(w))
         // A Live Log Space says how it reads (Live · prod-2, Paused, Reconnecting).
-        .child(dynamic(move || if crate::live::shown(w).is_some() { crate::live::ui::status_chips(w) } else { view().flex_row().items_center().gap(px(6.0)).ml(px(6.0)).child(dot(pal::GHOST.get(), 7.0)).child(
+        .child(dynamic(move || if crate::live::shown(w).is_some() { crate::live::ui::status_chips(w) } else { view().flex_row().items_center().gap(px(sp::SM)).ml(px(sp::SM)).child(dot(pal::GHOST.get(), size::DOT)).child(
             ui(move || {
                 SharedString::from(file.with(|f| match f {
                     Some(f) => format!("Static · {}", plural(f.space.files.len(), "file")),
                     None => "No Log Space".to_string(),
                 }))
             })
-            .text_size(px(12.0))
+            .text_size(px(font::MONO))
             .text_color(rgb(pal::FG2.get())),
         ) }))
-        .child(crate::right_dock::filter_chip(w))
         .child(spacer())
         .child(toast_view(w))
         // Where the selection is among the Matches of Search.
         .child(when(move || crate::search::position(w).is_some(), move || {
-            mono(move || SharedString::from(crate::search::position(w).unwrap_or_default())).mr(px(12.0)).text_size(px(11.5)).text_color(rgb(pal::ACCENT.get())).test_id("match-pos")
+            mono(move || SharedString::from(crate::search::position(w).unwrap_or_default())).mr(px(sp::XL)).text_size(px(font::SM)).text_color(rgb(pal::ACCENT.get())).test_id("match-pos")
         }))
-        .child(
+        // The line info is right-aligned in a box of at least `INFO_MIN_W`, so
+        // what is left of it (the match position, the toast) stays put as the
+        // numbers grow or the mode changes (ticket 14, row 4).
+        .child(view().min_w(px(INFO_MIN_W)).flex_none().flex_row().justify_end().test_id("info-slot").child(
             mono(move || {
                 // A Line Selection of two lines or more: how many, and the Δt between them.
                 SharedString::from(match (sel.get(), selected.get()) {
@@ -116,24 +107,27 @@ fn log_status_bar(w: Ws) -> View {
                     (None, None) => format!("{} lines", spaced(line_count())),
                 })
             })
-            .text_size(px(11.5))
+            .text_size(px(font::SM))
             .text_color(rgb(pal::MUTED.get()))
             .test_id("info"),
-        )
+        ))
         // The Log Format of the shown space, like a language picker: opens its editor.
         .child(
             pressable()
-                .ml(px(12.0))
-                .px(px(8.0))
-                .py(px(2.0))
-                .rounded(px(4.0))
+                .ml(px(sp::XL))
+                .px(px(sp::MD))
+                .py(px(sp::XXS))
+                .rounded(px(radius::MD))
                 .label("The Log Format this Log Space reads with")
                 .test_id("log-format")
                 .on_press(move || crate::log_format_ui::open_space_format(w))
-                .child(ui(move || SharedString::from(crate::log_format_ui::space_format(w).unwrap_or_else(|| "Auto-detect".to_string()))).text_size(px(12.0)).text_color(rgb(pal::FG2.get()))),
+                .child(ui(move || SharedString::from(crate::log_format_ui::space_format(w).unwrap_or_else(|| "Auto-detect".to_string()))).text_size(px(font::MONO)).text_color(rgb(pal::FG2.get()))),
         )
-        // Follow on a Live Log Space, after the Log Format.
-        .child(crate::live::ui::follow_chip(w))
+        // Follow on a Live Log Space, after the Log Format, in a slot of its
+        // own that is there on every tab (empty on a Static one or while
+        // paused): "Following", "Follow ↓ 1,204 new" or nothing move nothing
+        // else (ticket 14, row 1).
+        .child(view().min_w(px(FOLLOW_SLOT_W)).flex_none().flex_row().items_center().test_id("follow-slot").child(crate::live::ui::follow_chip(w)))
         .child(vsep())
         // The Bottom View (⌘J), highlighted while it shows.
         .child(bar_btn(BOTTOM_VIEW, "Bottom View  ⌘J — Focus, Bookmarks, Terminal, Inspector", "bottom-view", move || focus_open.get(), move || crate::bottom::toggle(w)))
@@ -175,6 +169,16 @@ fn selection_delta(w: Ws) -> Signal<Option<(usize, Option<Span>)>> {
     sel
 }
 
+/// The advance of one cell of the line info's text (`font::SM` monospace),
+/// scaled from the 12 pt cell of `font::MONO_CHAR_W`.
+const INFO_CHAR_W: f32 = font::SM * (font::MONO_CHAR_W / font::MONO);
+/// The line info's least width: 24 cells, room for "999 999 of 9 999 999"
+/// and "12 345 lines · Δt 12.3 s". One of a kind.
+const INFO_MIN_W: f32 = 24.0 * INFO_CHAR_W;
+/// The Follow slot's least width: its separator and a chip that says
+/// "Follow ↓ 99,999 new". One of a kind.
+const FOLLOW_SLOT_W: f32 = 140.0;
+
 const BOTTOM_VIEW: &str = "M2 3h12v10H2z M2 9.5h12";
 
 /// The note the app says (with Undo, or another button), at the right of the status bar.
@@ -186,30 +190,36 @@ fn toast_view(w: Ws) -> impl IntoElement {
     view()
         .flex_row()
         .items_center()
-        .gap(px(8.0))
-        .mr(px(12.0))
+        .gap(px(sp::MD))
+        .mr(px(sp::XL))
+        // The note gives way first when the bar is tight, so the reserved
+        // slots after it (line info, Follow) never push the buttons at the
+        // right end under the right dock's footer.
+        .min_w(px(0.0))
+        .flex_shrink(1.0)
+        .overflow_hidden()
         .test_id("toast")
-        .child(ui(move || SharedString::from(toast.with(|t| t.as_ref().map(|t| t.text.clone()).unwrap_or_default()))).text_size(px(12.0)).text_color(rgb(pal::FG2.get())))
+        .child(ui(move || SharedString::from(toast.with(|t| t.as_ref().map(|t| t.text.clone()).unwrap_or_default()))).truncate().min_w(px(0.0)).flex_shrink(1.0).text_size(px(font::MONO)).text_color(rgb(pal::FG2.get())))
         .child(when(move || button() == Some(ToastButton::Undo), move || {
             pressable()
-                .px(px(6.0))
+                .px(px(sp::SM))
                 .py(px(1.0))
-                .rounded(px(4.0))
+                .rounded(px(radius::MD))
                 .test_id("undo")
                 .on_press(undo)
                 .flex_row()
-                .gap(px(5.0))
-                .child(ui("Undo").text_size(px(12.0)).text_color(rgb(pal::ACCENT.get())).font_weight(FontWeight(600)))
-                .child(ui("⌘Z").text_size(px(11.0)).text_color(rgb(pal::FAINT.get())))
+                .gap(px(sp::SM))
+                .child(ui("Undo").text_size(px(font::MONO)).text_color(rgb(pal::ACCENT.get())).font_weight(font::weight::semibold()))
+                .child(ui("⌘Z").text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())))
         }))
         .child(when(move || matches!(button(), Some(ToastButton::Act(_))), move || {
             pressable()
-                .px(px(6.0))
+                .px(px(sp::SM))
                 .py(px(1.0))
-                .rounded(px(4.0))
+                .rounded(px(radius::MD))
                 .test_id("toast-action")
                 .on_press(move || w.toast_act())
-                .child(ui(move || SharedString::from(match button() { Some(ToastButton::Act(a)) => a.label(), _ => "" })).text_size(px(12.0)).text_color(rgb(pal::ACCENT.get())).font_weight(FontWeight(600)))
+                .child(ui(move || SharedString::from(match button() { Some(ToastButton::Act(a)) => a.label(), _ => "" })).text_size(px(font::MONO)).text_color(rgb(pal::ACCENT.get())).font_weight(font::weight::semibold()))
         }))
 })
 }

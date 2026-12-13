@@ -62,7 +62,7 @@ pub fn text_rgb_for_hue(hue: f32, tone: Tone) -> u32 {
 
 /// The Value Color of `value`, with letter case ignored.
 pub fn value_rgb(value: &str, tone: Tone, avoid: &[f32]) -> u32 {
-    let hue = hue_for_key(&crate::unicode_text::fold(value));
+    let hue = hue_for_key(&crate::unicode_text::folded(value));
     text_rgb_for_hue(hue_avoiding(hue, avoid), tone)
 }
 
