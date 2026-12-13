@@ -198,7 +198,10 @@ pub fn search_field(w: Ws) -> View {
     // The text again, under the input: each Phrase on its color, the wrong part underlined.
     let backdrop = dynamic(move || {
         let q = query.get();
-        let segs = crate::search::field_segments(&q, regex.get(), search.error.get().as_ref());
+        // The Search `search::install` compiled from this text (it sets
+        // `found` in the same effect run): reused, never compiled again here.
+        let compiled = search.found.with(|m| m.compiled.clone());
+        let segs = crate::search::field_segments(&q, regex.get(), search.error.get().as_ref(), compiled.as_deref());
         let mut t = mono("").text_size(px(font::LG)).text_color(rgba(0));
         for (r, bg, ud) in segs {
             let mut s = text(SharedString::from(q[r].to_string()));
