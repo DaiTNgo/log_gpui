@@ -10,7 +10,7 @@
 //! in bytes of the stored lines.
 
 use crate::kit::*;
-use crate::layers::{Paint, layer, render};
+use crate::layers::{Paint, render_layers};
 use crate::marks::{CellAt, FpTab};
 use crate::state::*;
 use crate::time_delta::{LOOK_BACK, Looked, Origin, Since, band, look};
@@ -214,7 +214,7 @@ struct Look {
 /// Match paints over a Marker. Matches are named `inspector-hit-0`, … for tests.
 fn piece(line: &str, at: Range<usize>, look: &Look, k: &mut usize) -> Text {
     let out = mono("").text_size(px(12.5)).text_color(rgb(pal::SYN_TEXT.get()));
-    render(line, out, &layer(line, at, &[&look.syn, &look.hits, &look.paint]), |on| {
+    render_layers(line, out, at, &[&look.syn, &look.hits, &look.paint], |on| {
         let (fg, hit, mark) = (on[0], on[1], on[2]);
         let id = hit.map(|_| {
             *k += 1;

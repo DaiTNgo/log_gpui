@@ -37,6 +37,9 @@ pub struct ParsedRow {
     /// Where each cell's text starts in the stored line (bytes), when the
     /// line was split into it: what a Marker on a cell counts from.
     pub at: CellsAt,
+    /// The line as stored (shared, not copied): what Markers and Text
+    /// Highlights are found in, read with the row, not again for each draw.
+    pub raw: log_core::text::Text,
 }
 
 /// Where the cells of a [`ParsedRow`] start in the stored line, `None` for
@@ -78,6 +81,7 @@ impl ParsedRow {
                 fields: fields.iter().map(|(_, v)| offset_in(line, v)).collect(),
             },
             fields: fields.into_iter().map(|(k, v)| (k, v.to_string())).collect(),
+            raw: e.raw_line.clone(),
         }
     }
 }

@@ -362,11 +362,11 @@ pub(crate) fn at_or(known: Option<usize>, last: bool) -> CellAt {
 /// cell's text can be selected (`text_cell`), with its Markers painted.
 pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout: &[ViewCol], hl: Option<&Compiled>, look: Look) -> View {
     let selected = g.current;
-    // Markers and Text Highlights, in bytes of the stored line.
-    // Not tracked: the row reads `w.build` (a Live batch does not draw it again).
-    let raw = if w.has_paint() { w.file.with_untracked(|f| f.as_ref().and_then(|f| f.space.raw(n)).map(|(t, _)| t)) } else { None };
-    let paint = raw.as_deref().map(|raw| w.paint_of(n, raw)).unwrap_or_default();
-    let marks = |at: CellAt, shown: &str| cell_paint(&paint, raw.as_deref().and_then(|raw| at.resolve(raw, shown)), shown.len());
+    // Markers and Text Highlights, in bytes of the stored line (read with
+    // the row: nothing is read again to paint it).
+    let raw = w.has_paint().then_some(r.raw.as_str());
+    let paint = raw.map(|raw| w.paint_of(n, raw)).unwrap_or_default();
+    let marks = |at: CellAt, shown: &str| cell_paint(&paint, raw.and_then(|raw| at.resolve(raw, shown)), shown.len());
     let one = |v: View, name: &str, shown: &str, at: CellAt, color: u32| {
         let body = painted_marked(shown, color, hl, selected, &format!("hit-{n}-{name}"), &marks(at, shown));
         text_cell(v, w, n, name, shown, at).test_id(&format!("cell-{name}-{}", n + 1)).child(body)

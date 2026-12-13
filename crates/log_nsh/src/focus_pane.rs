@@ -34,7 +34,7 @@ use crate::file::{ParsedRow, spans_of};
 use crate::grid::{Gutter, GutterState, at_or, cell, cell_paint, gutter, text_cell};
 use crate::marks::CellAt;
 use crate::kit::*;
-use crate::layers::{Paint, Span, hit_spans, layer, render};
+use crate::layers::{Paint, Span, hit_spans, render_layers};
 use crate::marks::{Bookmark, FpTab};
 use crate::search::{Compiled, hit_bg};
 use crate::state::*;
@@ -851,7 +851,7 @@ pub(crate) struct LinesRead {
     /// The build read: a Live batch keeps it (its lines are the same at the same rows).
     build: Build,
     /// Each line kept and its rows, the one last used at the end.
-    lines: Vec<(usize, ParsedRow, String)>,
+    lines: Vec<(usize, ParsedRow)>,
 }
 
 impl LinesRead {
@@ -896,15 +896,15 @@ fn with_line<T>(cache: &Mutex<LinesRead>, sp: &SharedSpace, shown: &[usize], i: 
             }
             for m in want {
                 let r = read.iter().position(|(l, _)| *l == m).map(|p| read.swap_remove(p).1).unwrap_or_default();
-                let raw = sp.space.raw(m).map(|(t, _)| t).unwrap_or_default();
-                c.lines.push((m, r, raw));
+                // Its stored text came with it (`ParsedRow::raw`): not read again.
+                c.lines.push((m, r));
             }
             let over = c.lines.len().saturating_sub(KEPT);
             c.lines.drain(..over);
         }
     }
-    let (_, r, raw) = c.lines.last().expect("line just kept");
-    f(r, raw)
+    let (_, r) = c.lines.last().expect("line just kept");
+    f(r, &r.raw)
 }
 
 // ----- drawing -------------------------------------------------------------------
@@ -918,7 +918,7 @@ fn painted(s: &str, color: u32, syntax: bool, search: Option<&Compiled>, find: O
     let hits = search.map(|c| hit_spans(&c.ranges(s), |i| c.color(i))).unwrap_or_default();
     let finds = find.map(|c| hit_spans(&c.ranges(s), |_| 0)).unwrap_or_default();
     let (mut kh, mut kf) = (0usize, 0usize);
-    render(s, mono("").text_color(rgb(color)), &layer(s, 0..s.len(), &[&syn, &hits, &finds, marks]), |on| {
+    render_layers(s, mono("").text_color(rgb(color)), 0..s.len(), &[&syn, &hits, &finds, marks], |on| {
         let (fg, hit, found, mark) = (on[0], on[1], on[2], on[3]);
         let (bg, id) = if found.is_some() {
             kf += 1;
