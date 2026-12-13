@@ -13,6 +13,7 @@ pub mod remote;
 pub mod resume;
 pub mod source;
 pub mod splitter;
+mod supervisor;
 
 pub use backward::BackwardLines;
 pub use buffer::{BreakMark, ClearMark, HeldStart, PROVISIONAL_BASE, Trimmed, is_real_line_number, line_number_text};
