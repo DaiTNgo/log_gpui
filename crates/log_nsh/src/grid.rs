@@ -22,10 +22,9 @@ const BLOCKS: usize = 4;
 /// again (another line selected, a scroll back) reads nothing.
 #[derive(Default)]
 pub(crate) struct Cache {
-    space: u64,
-    /// The [`Space::lineage`](crate::space::Space::lineage) read: a Live
-    /// batch keeps it (rows added at the end), a build from scratch not.
-    lineage: u64,
+    /// The build read: a Live batch keeps it (rows added at the end), a
+    /// build from scratch not.
+    build: Build,
     /// How many rows the build read had.
     len: usize,
     /// Each block's first row and its rows, the one last used at the end.
@@ -36,9 +35,8 @@ pub(crate) struct Cache {
 pub(crate) fn with_row<T>(cache: &Mutex<Cache>, sp: &SharedSpace, n: usize, f: impl FnOnce(Option<&ParsedRow>) -> T) -> T {
     let mut c = cache.lock().unwrap();
     let start = n / BLOCK * BLOCK;
-    if c.space != sp.key() || c.lineage != sp.space.lineage() {
-        c.space = sp.key();
-        c.lineage = sp.space.lineage();
+    if c.build != sp.build() {
+        c.build = sp.build();
         c.blocks.clear();
     } else if c.len != sp.space.len() {
         // Rows added at the end (a Live batch): the rows kept stay; a block
@@ -543,7 +541,7 @@ pub fn grid(w: Ws) -> impl IntoElement {
             let current = computed(move || selected.get() == Some(at.index()));
             let kept = computed(move || marks.kept.with(|_| w.in_bookmark(at.index())));
             // A Highlight Rule that matches the row paints its background.
-            let paint = computed(move || fh.paints.with(|p| p.as_ref().and_then(|p| build.with(|b| b.and_then(|(key, _)| p.color(key, at.index()))))));
+            let paint = computed(move || fh.paints.with(|p| p.as_ref().and_then(|p| build.with(|b| b.and_then(|b| p.color(b.key, at.index()))))));
             // A Break above the row explains the quiet before it: no Time Gap then.
             let brk = computed(move || crate::live::ui::row_break_text(w, at.index()));
             dynamic(move || crate::probe::row(|| {

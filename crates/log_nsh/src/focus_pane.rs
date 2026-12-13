@@ -816,10 +816,8 @@ const BLOCK: usize = 64;
 /// around each would read 64 rows to show one.
 #[derive(Default)]
 pub(crate) struct LinesRead {
-    space: u64,
-    /// The [`Space::lineage`](crate::space::Space::lineage) read: a Live
-    /// batch keeps it (its lines are the same at the same rows).
-    lineage: u64,
+    /// The build read: a Live batch keeps it (its lines are the same at the same rows).
+    build: Build,
     /// Each line kept and its rows, the one last used at the end.
     lines: Vec<(usize, ParsedRow, String)>,
 }
@@ -835,9 +833,8 @@ impl LinesRead {
 /// run of lines side by side in one read.
 fn with_line<T>(cache: &Mutex<LinesRead>, sp: &SharedSpace, shown: &[usize], i: usize, n: usize, f: impl FnOnce(&ParsedRow, &str) -> T) -> T {
     let mut c = cache.lock().unwrap();
-    if c.space != sp.key() || c.lineage != sp.space.lineage() {
-        c.space = sp.key();
-        c.lineage = sp.space.lineage();
+    if c.build != sp.build() {
+        c.build = sp.build();
         c.lines.clear();
     }
     match c.find(n) {
@@ -1086,7 +1083,7 @@ pub(crate) fn focus_tab(w: Ws) -> View {
         let current = computed(move || line.get().is_some_and(|n| w.selected.get() == Some(n)));
         let find_here = computed(move || line.get().is_some_and(|n| fp.find_at.get() == Some(n)));
         let cont = computed(move || line.get().is_some_and(|n| fp.listed.with(|l| l.cont.binary_search(&n).is_ok())));
-        let paint = computed(move || line.get().and_then(|n| fh.paints.with(|p| p.as_ref().and_then(|p| build.with(|b| b.and_then(|(key, _)| p.color(key, n)))))));
+        let paint = computed(move || line.get().and_then(|n| fh.paints.with(|p| p.as_ref().and_then(|p| build.with(|b| b.and_then(|b| p.color(b.key, n)))))));
         view().h(px(row_h)).child(dynamic(move || {
             let i = at.index();
             let Some(n) = line.get() else { return view().h(px(row_h)) };
