@@ -16,7 +16,7 @@ pub fn quick_connect(w: Ws) {
 }
 
 pub fn commands() -> Vec<Command> {
-    let c = |id, group, title, key, log_only, on: Option<fn(Ws) -> bool>, run: fn(Ws)| Command { id, group, title, key, keymap: None, log_only, on, run };
+    let c = |id: &'static str, group: &'static str, title: &'static str, key: &'static str, log_only, on: Option<fn(Ws) -> bool>, run: fn(Ws)| Command { key: key.into(), log_only, on, ..Command::new(id, group, title, run) };
     vec![
         c("workspace.quick_connect", "Workspace", "Quick Connect…", "mod+shift+o", false, None, quick_connect),
         c("devices.add", "Devices", "Add Device…", "", false, None, crate::devices::add_device),

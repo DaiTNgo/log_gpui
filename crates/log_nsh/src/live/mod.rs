@@ -936,11 +936,11 @@ pub fn rows_held(id: u64, part: Option<usize>, lines: &[(usize, i64)]) -> Vec<us
 pub fn register(w: Ws) {
     use crate::palette_ui::Command;
     use log_core::keymap::Command as K;
-    w.palette.add(Command { id: "live.pause", group: "Live", title: "Pause / Resume", key: "", keymap: Some(K::TogglePause), log_only: true, on: Some(is_paused), run: toggle_pause });
-    w.palette.add(Command { id: "live.clear", group: "Live", title: "Clear", key: "", keymap: None, log_only: true, on: None, run: clear });
-    w.palette.add(Command { id: "live.load_more", group: "Live", title: "Load more", key: "", keymap: None, log_only: true, on: None, run: |w| load_more(w, None) });
-    w.palette.add(Command { id: "live.follow", group: "Live", title: "Follow newest lines", key: "", keymap: Some(K::ToggleFollow), log_only: true, on: None, run: follow_end });
-    w.palette.add(Command { id: "live.follow_other", group: "Live", title: "Follow other files…", key: "", keymap: None, log_only: true, on: None, run: follow_other });
+    w.palette.add(Command { keymap: Some(K::TogglePause), log_only: true, on: Some(is_paused), ..Command::new("live.pause", "Live", "Pause / Resume", toggle_pause) });
+    w.palette.add(Command { log_only: true, ..Command::new("live.clear", "Live", "Clear", clear) });
+    w.palette.add(Command { log_only: true, ..Command::new("live.load_more", "Live", "Load more", |w| load_more(w, None)) });
+    w.palette.add(Command { keymap: Some(K::ToggleFollow), log_only: true, ..Command::new("live.follow", "Live", "Follow newest lines", follow_end) });
+    w.palette.add(Command { log_only: true, ..Command::new("live.follow_other", "Live", "Follow other files…", follow_other) });
 }
 
 /// Follow other files… (the Command Palette): [`follow_other_in`] the space shown.
