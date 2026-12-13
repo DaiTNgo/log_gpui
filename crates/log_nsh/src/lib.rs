@@ -175,6 +175,7 @@ pub fn App() -> impl IntoElement {
     // read, unless a file from the command line is to show.
     saved::install(w, open_path().is_none());
     space_cleanup::install(w);
+    archives::install(w);
 
     // The file from the command line opens as a new Log Space, after the kept
     // ones; a Static Log Space of just that file opens instead, if there is one.
