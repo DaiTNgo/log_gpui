@@ -430,9 +430,11 @@ impl LiveFile {
         if self.loading.is_some() || self.window > limits.window || self.cleared.is_some() {
             return false;
         }
-        let held = self.held();
-        if held > self.window + self.window / 10 {
-            self.drop_oldest(held - self.window);
+        // A Load more that read fewer lines than the Live Window still
+        // keeps a whole Live Window.
+        let (held, window) = (self.held(), self.window.max(limits.window));
+        if held > window + window / 10 {
+            self.drop_oldest(held - window);
             return true;
         }
         false
@@ -644,7 +646,8 @@ impl LiveSpace {
         for f in &mut self.files {
             if f.loading.take().is_some() {
                 f.window = f.held().max(self.limits.window);
-                f.send(SourceCommand::SetWindow(f.window));
+                // The source reads no more older lines than it has now.
+                f.send(SourceCommand::SetWindow(f.held()));
             }
         }
     }
@@ -1015,6 +1018,30 @@ mod tests {
         s.pump();
         assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["api line 6", "api line 7", "api line 8"]);
         assert_eq!(s.files[0].window, 3);
+    }
+
+    #[test]
+    fn a_file_opened_at_its_end_loads_more_and_still_keeps_a_whole_live_window() {
+        let (f, tx, rx) = fake(10);
+        let mut s = LiveSpace::new("prod-2".into(), Limits { window: 10, step: 3, full: 100 });
+        s.add(f);
+        // Live starts at the end: no line, older ones on the Device.
+        tx.try_send(SourceEvent::Tail { lines: vec![], generation: 0, bytes: vec![], end_offset: 4096 }).unwrap();
+        tx.try_send(SourceEvent::Break { kind: BreakKind::LeftWindow }).unwrap();
+        tx.try_send(SourceEvent::Append { lines: lines(100, 102), bytes: vec![], streams: None }).unwrap();
+        s.pump();
+        s.build(8, 2);
+        assert_eq!(s.files[0].top(&s.limits), Top::Left);
+        assert!(s.can_load_more());
+        assert_eq!(s.load_more(None), (1, 0));
+        assert_eq!(rx.try_recv().unwrap(), SourceCommand::SetWindow(5));
+        tx.try_send(SourceEvent::Backfill { lines: lines(97, 100), generation: 0, bytes: vec![] }).unwrap();
+        s.pump();
+        assert_eq!(msgs(&s.build(8, 2).unwrap())[0], "api line 97");
+        // Lines that come next push the oldest out only past the Live Window.
+        tx.try_send(SourceEvent::Append { lines: lines(102, 112), bytes: vec![], streams: None }).unwrap();
+        s.pump();
+        assert_eq!(s.build(8, 2).unwrap().len(), 10);
     }
 
     #[test]

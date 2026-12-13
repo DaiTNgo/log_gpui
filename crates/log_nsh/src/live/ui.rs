@@ -123,6 +123,7 @@ fn top_strip(w: Ws, info: &Info, f: &FileInfo) -> Option<View> {
     };
     Some(match &f.top {
         Top::Start => return None,
+        Top::Left if f.held < info.limits.window => strip(format!("{label} · read from where the file ended when Live started; older lines are on {}", f.device), ic::UP, false, "live-top", vec![load_more_button(w, info)]),
         Top::Left => strip(format!("{label} · older lines left the window (Live Window {})", grouped(info.limits.window)), ic::UP, false, "live-top", vec![load_more_button(w, info)]),
         Top::Loading { want, got } => strip(
             format!("{label} · reading {} older lines from {}… {} so far", grouped(*want), f.device, grouped(*got)),

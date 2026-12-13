@@ -108,6 +108,9 @@ struct Ctl {
     paused: bool,
     /// The app dropped what it held: stop reading older lines for good.
     clear: bool,
+    /// Older lines may be read: since a Starting Time from the start, and
+    /// otherwise only once the app asked for them (Load more: `SetWindow`).
+    older: bool,
 }
 
 /// What a command means for the loop that handles it.
@@ -118,8 +121,8 @@ enum Flow {
 }
 
 impl Ctl {
-    fn new(window: usize) -> Self {
-        Self { window, paused: false, clear: false }
+    fn new(window: usize, older: bool) -> Self {
+        Self { window, paused: false, clear: false, older }
     }
 
     fn apply(&mut self, command: SourceCommand) -> Flow {
@@ -128,7 +131,10 @@ impl Ctl {
             SourceCommand::Reconnect => return Flow::Reconnect,
             SourceCommand::Pause => self.paused = true,
             SourceCommand::Resume => self.paused = false,
-            SourceCommand::SetWindow(n) => self.window = n,
+            SourceCommand::SetWindow(n) => {
+                self.window = n;
+                self.older = true;
+            }
             // For a Remote Command only.
             SourceCommand::Restart | SourceCommand::SetRestartOnExit(_) | SourceCommand::Replace { .. } => {}
             SourceCommand::Clear => self.clear = true,
@@ -293,7 +299,7 @@ impl RemoteFileSource {
         let mut live = FileLive {
             src: &self,
             mem: Memory { resume: self.resume.clone(), ..Memory::default() },
-            ctl: Ctl::new(self.window),
+            ctl: Ctl::new(self.window, self.start_time.is_some()),
             events: &events,
             commands: &commands,
         };
@@ -344,8 +350,11 @@ impl RemoteFileSource {
             }
         }
         if mem.exec_stat != Some(false) {
+            // `-L`: a path that is a symlink (`current.log -> app.2026-12-13.1.log`)
+            // is the file it points at, as SFTP's stat and open see it. Without
+            // it the size is the link's, a few bytes: a truncation every check.
             let command = format!(
-                "stat -c '%i %s' {q} 2>/dev/null || stat -f '%i %z' {q} 2>/dev/null",
+                "stat -L -c '%i %s' {q} 2>/dev/null || stat -L -f '%i %z' {q} 2>/dev/null",
                 q = shell_quote(&self.path)
             );
             if let Ok(out) = session.exec(&command).await {
@@ -608,7 +617,10 @@ impl RemoteFileSource {
         Ok(EarlierRead { lines: kept, reached_start: dropped == 0, stopped_at_time: stopped })
     }
 
-    /// Open the file and send its last lines; start counting its lines.
+    /// Open the file and start reading at its end: only lines written from
+    /// now on come, and older lines are read only when the app asks (Load
+    /// more). With a Starting Time, the lines since that time first, then
+    /// older ones in the background back to it. Start counting its lines.
     async fn open_tail(
         &self,
         sftp: &SftpSession,
@@ -620,7 +632,16 @@ impl RemoteFileSource {
     ) -> Result<File, Kind> {
         let mut file = sftp.open(self.path.clone()).await.map_err(|e| classify(&e))?;
         let mut backward = BackwardLines::new(stat.size, BLOCK);
-        let (mut first, mut bytes) = read_backward(&mut file, &mut backward, TAIL_LINES.min(window)).await?;
+        // Without a Starting Time one line is read back, and dropped, only to
+        // find where the last whole line ends: a line half written is read
+        // whole when the rest of it comes.
+        let from_end = self.start_time.is_none();
+        let want = if from_end { 1 } else { TAIL_LINES.min(window) };
+        let (mut first, mut bytes) = read_backward(&mut file, &mut backward, want).await?;
+        if from_end {
+            first.clear();
+            bytes.clear();
+        }
         if let Some(text) = &self.start_time {
             let newest = newest_timestamp(first.iter().map(String::as_str));
             match resolve_start(text, newest) {
@@ -647,6 +668,14 @@ impl RemoteFileSource {
             bytes,
             end_offset: mem.offset,
         }).await;
+        if from_end {
+            // Older lines read later start just above the first line that
+            // comes live, the one read back included.
+            backward = BackwardLines::new(mem.offset, BLOCK);
+            if mem.offset > 0 {
+                events.send(SourceEvent::Break { kind: BreakKind::LeftWindow }).await;
+            }
+        }
         // A cleared file never reads older lines on its own.
         mem.backward = if mem.no_refill { None } else { Some(backward) };
         // The real number of lines, in the background.
@@ -1042,7 +1071,7 @@ impl Serving<'_> {
     /// Older lines, a batch per turn, until the Live Window is full. `true`
     /// when a batch was sent.
     async fn backfill(&mut self) -> Step<bool> {
-        if !self.backfill_ready {
+        if !self.backfill_ready || !self.ctl.older {
             return Ok(false);
         }
         let mem = &mut *self.mem;
