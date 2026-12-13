@@ -79,16 +79,109 @@ pub fn target_strip(w: Ws, id: &'static str) -> impl IntoElement {
     })
 }
 
+// ----- the cards, a row of a virtual list per part --------------------------------
+// A card is drawn as consecutive rows of one virtual list (its head, each of
+// its lines, its "⋯" gaps, "↑ More above" / "↓ More below" and its bottom
+// edge), each with the card's sides: a Bookmark of thousands of lines
+// ("Bookmark All Lines") makes only the rows in sight. The rows are worked
+// out from the Bookmarks with no line read ([`items`]).
+
+/// The card a row belongs to: its Bookmark, its number (1-based) and
+/// whether "+ Add lines" is on for it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Card {
+    pub id: u64,
+    pub k: usize,
+    pub target: bool,
+}
+
+/// What a row of the Bookmarks tab shows of its card.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Part {
+    /// The head: number, note, file : lines, time, + Add lines, ×. `shape`
+    /// (lines held, first and last, lines gone) draws it again when they change.
+    Head { shape: (usize, Option<usize>, Option<usize>, usize) },
+    /// A line that left the Live Window.
+    Gone { file: usize, seq: i64, line: usize, can_x: bool },
+    Above,
+    /// A line held (`dim`: one of a gap opened, shown but not kept).
+    Line { row: usize, dim: bool, can_x: bool },
+    /// "⋯": lines of the same file left out before row `row` (the `i`th line).
+    Gap { i: usize, row: usize },
+    Below,
+    /// The card's bottom edge.
+    End,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Item {
+    pub card: Card,
+    pub part: Part,
+}
+
+/// Whether the rows between `prev` and `row` (both out) hold a line of the
+/// card's file (`in_file`): with one file, whether there is any row between
+/// them, in O(1); else the first such row ends the look. No row is collected.
+pub fn gap_has_lines(prev: usize, row: usize, one_file: bool, in_file: impl Fn(usize) -> bool) -> bool {
+    row > prev + 1 && (one_file || (prev + 1..row).any(in_file))
+}
+
+/// The rows of the Bookmarks tab for `list` (the shown space's Bookmarks,
+/// in order): `target` is the Bookmark + and B add to, `open` the gaps
+/// opened, `file_of` the file of a row (`one_file`: the view has one).
+pub fn items<'a>(list: impl IntoIterator<Item = &'a Bookmark>, target: Option<u64>, open: &[(u64, usize)], one_file: bool, file_of: impl Fn(usize) -> Option<usize>) -> Vec<Item> {
+    let mut out = Vec::new();
+    for (i, b) in list.into_iter().enumerate() {
+        let card = Card { id: b.id, k: i + 1, target: target == Some(b.id) };
+        let mut push = |part: Part| out.push(Item { card, part });
+        push(Part::Head { shape: (b.rows.len(), b.rows.first().copied(), b.rows.last().copied(), b.gone.len()) });
+        // Lines that left the Live Window were its oldest: first.
+        for g in &b.gone {
+            push(Part::Gone { file: g.file, seq: g.seq, line: g.line, can_x: b.len() > 1 });
+        }
+        if !b.rows.is_empty() {
+            push(Part::Above);
+        }
+        let first_file = b.rows.first().and_then(|&r| file_of(r));
+        let in_file = |r: usize| file_of(r) == first_file;
+        let can_x = b.len() > 1;
+        for (i, &row) in b.rows.iter().enumerate() {
+            if i > 0 {
+                let prev = b.rows[i - 1];
+                if gap_has_lines(prev, row, one_file, in_file) {
+                    if open.contains(&(b.id, row)) {
+                        for r in (prev + 1..row).filter(|&r| one_file || in_file(r)) {
+                            push(Part::Line { row: r, dim: true, can_x: false });
+                        }
+                    } else {
+                        push(Part::Gap { i, row });
+                    }
+                }
+            }
+            push(Part::Line { row, dim: false, can_x });
+        }
+        if !b.rows.is_empty() {
+            push(Part::Below);
+        }
+        push(Part::End);
+    }
+    out
+}
+
+/// The rows of Bookmark `id` now (read when a button is pressed).
+fn rows_of(w: Ws, id: u64) -> Vec<usize> {
+    w.marks.kept.with_untracked(|k| k.bookmarks.iter().find(|b| b.id == id).map(|b| b.rows.clone())).unwrap_or_default()
+}
+
 /// One line of a card: its number in the file and its stored text (whole,
 /// whatever columns show). A click on it goes to it in the view; × takes it
 /// out of the Bookmark. `dim` is a line in a gap, shown but not kept.
-fn card_line(w: Ws, b: &Bookmark, k: usize, row: usize, dim: bool) -> View {
+fn card_line(w: Ws, c: Card, row: usize, dim: bool, can_x: bool) -> View {
     let Some(sp) = w.file.get() else { return view() };
     let (line, _) = sp.space.raw(row).unwrap_or_default();
     let num = sp.space.place(row).map_or(row + 1, |(_, l)| l + 1);
     let paint = w.paint_of(row, &line);
-    let (id, rows) = (b.id, b.rows.clone());
-    let can_x = !dim && b.len() > 1;
+    let (id, k) = (c.id, c.k);
     view()
         .h(px(size::BTN_XS))
         .flex_row()
@@ -101,7 +194,6 @@ fn card_line(w: Ws, b: &Bookmark, k: usize, row: usize, dim: bool) -> View {
         .child(mono(spaced(num)).w(px(LINE_NO_W)).pr(px(sp::LG)).text_right().text_size(px(font::CAP)).text_color(rgb(pal::GHOST.get())))
         .child(view().flex_1().min_w(px(0.0)).overflow_hidden().child(crate::marks::painted(&line, font::MONO, &paint).truncate()))
         .child(when(move || can_x, move || {
-            let rows = rows.clone();
             view()
                 .w(px(size::BTN_XS))
                 .h(px(size::BTN_XS))
@@ -110,16 +202,15 @@ fn card_line(w: Ws, b: &Bookmark, k: usize, row: usize, dim: bool) -> View {
                 .cursor_pointer()
                 .label("Remove this line from the bookmark")
                 .test_id(&format!("bm-{k}-x-{num}"))
-                .on_press(move || w.set_bookmark_rows(id, rows.iter().copied().filter(|&r| r != row).collect()))
+                .on_press(move || w.set_bookmark_rows(id, rows_of(w, id).into_iter().filter(|&r| r != row).collect()))
                 .child(icon(ic::CLOSE, size::ICON_XS).text_color(rgb(pal::FAINT.get())))
         }))
 }
 
 /// A line of a card that left the Live Window: the number it had and "no
 /// longer held", dimmed; no click, no text to copy; × still takes it out.
-fn gone_line(w: Ws, b: &Bookmark, k: usize, g: &crate::marks::Gone) -> View {
-    let (id, file, seq, num) = (b.id, g.file, g.seq, g.line);
-    let can_x = b.len() > 1;
+fn gone_line(w: Ws, c: Card, file: usize, seq: i64, num: usize, can_x: bool) -> View {
+    let (id, k) = (c.id, c.k);
     view()
         .h(px(size::BTN_XS))
         .flex_row()
@@ -156,153 +247,27 @@ fn card_time(w: Ws, b: &Bookmark) -> String {
 /// The least width of a card whose head is one row.
 const CARD_ONE_ROW_W: f32 = 520.0;
 
-/// One Bookmark's card; `k` is its number (1-based).
-fn card(w: Ws, b: Bookmark, k: usize) -> View {
+/// A card's head. Its note is bound to the Bookmark's (a memo): typing in
+/// it, or ⌘Z, changes the field's text and draws nothing again.
+fn card_head(w: Ws, c: Card) -> View {
     let marks = w.marks;
-    let id = b.id;
-    let is_target = w.target() == Some(id);
-    let (file, lo, hi) = w.range_of(&b);
-    let time = card_time(w, &b);
+    let Card { id, k, target: is_target } = c;
+    let Some((file, lo, hi, time)) = marks.kept.with_untracked(|kept| {
+        let b = kept.bookmarks.iter().find(|b| b.id == id)?;
+        let (file, lo, hi) = w.range_of(b);
+        Some((file, lo, hi, card_time(w, b)))
+    }) else {
+        return view();
+    };
     let range = if hi != lo { format!(": {}–{}", spaced(lo), spaced(hi)) } else { format!(": {}", spaced(lo)) };
+    let note = computed(move || marks.kept.with(|kept| kept.bookmarks.iter().find(|b| b.id == id).map(|b| b.note.clone()).unwrap_or_default()));
 
-    // Its head: one row while the card is wide enough; narrower, the note
-    // goes to a row of its own and the file, range and time are cut with "…".
+    // One row while the card is wide enough; narrower, the note goes to a
+    // row of its own and the file, range and time are cut with "…".
     let wide = signal(true);
-    let note = b.note.clone();
-    let head = view().border_b(px(1.0)).border_color(rgb(pal::LINE_SOFT.get())).child(dynamic(move || {
-        let wide = wide.get();
-        let (file, range, time, note) = (file.clone(), range.clone(), time.clone(), note.clone());
-        untracked(|| {
-            let grip = view()
-                .cursor_pointer()
-                .flex_shrink_0()
-                .label("Drag to reorder")
-                .test_id(&format!("bm-{k}-grip"))
-                .on_press_down(move || marks.card_drag.set(Some(id)))
-                .child(icon(ic::GRIP, size::ICON_SM).text_color(rgb(pal::FAINT.get())));
-            let number = ui(k.to_string()).flex_shrink_0().text_size(px(font::MONO)).font_weight(font::weight::bold()).text_color(rgb(pal::ACCENT.get()));
-            let note = input()
-                .flex_1()
-                .min_w(px(0.0))
-                .text_size(px(font::MD))
-                .placeholder("Why these lines matter…")
-                .label("Note")
-                .value(note)
-                .on_change(move |s: &str| w.set_note(id, s.to_string()))
-                .test_id(&format!("bm-{k}-note"));
-            let place = view()
-                .flex_row()
-                .items_center()
-                .gap(px(sp::MD))
-                .min_w(px(0.0))
-                .flex_shrink(1.0)
-                .overflow_hidden()
-                .child(mono(file).truncate().flex_shrink(1.0).min_w(px(0.0)).text_size(px(font::SM)).text_color(rgb(pal::SYN_IDENT.get())))
-                .child(mono(range).flex_shrink_0().text_size(px(font::SM)).text_color(rgb(pal::MUTED.get())).test_id(&format!("bm-{k}-range")))
-                .child(mono(time).truncate().flex_shrink(1.0).min_w(px(0.0)).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())).test_id(&format!("bm-{k}-time")));
-            let target = view()
-                .px(px(sp::MD))
-                .min_w(px(if wide { TARGET_W } else { TARGET_W_NARROW }))
-                .h(px(size::BTN_SM))
-                .flex_shrink_0()
-                .justify_center()
-                .items_center()
-                .rounded(px(radius::MD))
-                .border_1()
-                .border_color(rgb(if is_target { pal::ACCENT.get() } else { pal::ACCENT_WASH_EDGE.get() }))
-                .bg(rgb(if is_target { pal::ACCENT.get() } else { pal::BG.get() }))
-                .cursor_pointer()
-                .label("Make this the bookmark that + and B add to")
-                .test_id(&format!("bm-{k}-target"))
-                .on_press(move || w.toggle_target(id))
-                .child(ui(match (is_target, wide) {
-                    (true, true) => "Adding here",
-                    (true, false) => "Adding",
-                    (false, true) => "+ Add lines",
-                    (false, false) => "+ Add",
-                }).text_size(px(font::SM)).text_color(rgb(if is_target { pal::BG.get() } else { pal::ACCENT.get() })));
-            let remove = box_btn(size::BTN, size::BTN, radius::MD)
-                .flex_shrink_0()
-                .label("Remove bookmark")
-                .test_id(&format!("bm-{k}-remove"))
-                .on_press(move || w.remove_bookmark(id))
-                .child(icon(ic::CLOSE, size::ICON_SM).text_color(rgb(pal::MUTED.get())));
-            let row = || view().h(px(size::FIELD_H)).flex_row().items_center().gap(px(sp::MD)).px(px(sp::MD));
-            if wide {
-                row().child(grip).child(number).child(note).child(place).child(target).child(remove)
-            } else {
-                view()
-                    .child(row().child(grip).child(number).child(place.flex_1()).child(target).child(remove))
-                    .child(view().h(px(size::ROW_H)).flex_row().items_center().pl(px(NOTE_INSET)).pr(px(sp::MD)).child(note))
-            }
-        })
-    }));
-
-    // The lines, with a "⋯" where lines of the same file are left out.
-    let open = marks.open_gaps.get();
-    let file_of = |r: usize| w.file.with(|f| f.as_ref().and_then(|f| f.space.place(r)).map(|(g, _)| g));
-    let mut body = view().py(px(sp::XXS));
-    // Lines that left the Live Window were its oldest: first.
-    for g in &b.gone {
-        body = body.child(gone_line(w, &b, k, g));
-    }
-    if !b.rows.is_empty() {
-        let rows = b.rows.clone();
-        body = body.child(view().flex_row().pl(px(LINE_NO_W)).child(text_btn("↑ More above", format!("bm-{k}-above"), move || {
-            if let Some(r) = w.neighbour(rows[0], false) {
-                let mut v = rows.clone();
-                v.insert(0, r);
-                w.set_bookmark_rows(id, v);
-            }
-        })));
-    }
-    let first_file = b.rows.first().and_then(|&r| file_of(r));
-    for (i, &row) in b.rows.iter().enumerate() {
-        if i > 0 {
-            let prev = b.rows[i - 1];
-            let between: Vec<usize> = (prev + 1..row).filter(|&r| file_of(r) == first_file).collect();
-            if !between.is_empty() {
-                if open.contains(&(id, row)) {
-                    for r in between {
-                        body = body.child(card_line(w, &b, k, r, true));
-                    }
-                } else {
-                    let gaps = marks.open_gaps;
-                    body = body.child(
-                        pressable()
-                            .h(px(GAP_ROW_H))
-                            .pl(px(LINE_NO_W))
-                            .justify_center()
-                            .label("Show the lines in between")
-                            .test_id(&format!("bm-{k}-gap-{i}"))
-                            .on_press(move || gaps.update(|v| v.push((id, row))))
-                            .child(mono("⋯").text_size(px(font::MONO)).text_color(rgb(pal::FAINT.get()))),
-                    );
-                }
-            }
-        }
-        body = body.child(card_line(w, &b, k, row, false));
-    }
-    if !b.rows.is_empty() {
-        let rows = b.rows.clone();
-        body = body.child(view().flex_row().pl(px(LINE_NO_W)).child(text_btn("↓ More below", format!("bm-{k}-below"), move || {
-            if let Some(r) = w.neighbour(*rows.last().unwrap(), true) {
-                let mut v = rows.clone();
-                v.push(r);
-                w.set_bookmark_rows(id, v);
-            }
-        })));
-    }
-
     view()
-        .flex_none()
-        .mx(px(sp::XL))
-        .mt(px(sp::MD))
-        .rounded(px(radius::MD))
-        .border_1()
-        .border_color(rgb(if is_target { pal::ACCENT.get() } else { pal::CELL_LINE.get() }))
-        .bg(rgb(pal::BG.get()))
-        .test_id(&format!("bm-card-{k}"))
+        .border_b(px(1.0))
+        .border_color(rgb(pal::LINE_SOFT.get()))
         // Narrower than its one-row head needs: the head takes two rows.
         .on_layout(move |b: &Bounds<Points>| {
             let now = b.size.width.0 >= CARD_ONE_ROW_W;
@@ -310,6 +275,124 @@ fn card(w: Ws, b: Bookmark, k: usize) -> View {
                 wide.set(now);
             }
         })
+        .child(dynamic(move || {
+            let wide = wide.get();
+            let (file, range, time) = (file.clone(), range.clone(), time.clone());
+            untracked(|| {
+                let grip = view()
+                    .cursor_pointer()
+                    .flex_shrink_0()
+                    .label("Drag to reorder")
+                    .test_id(&format!("bm-{k}-grip"))
+                    .on_press_down(move || marks.card_drag.set(Some(id)))
+                    .child(icon(ic::GRIP, size::ICON_SM).text_color(rgb(pal::FAINT.get())));
+                let number = ui(k.to_string()).flex_shrink_0().text_size(px(font::MONO)).font_weight(font::weight::bold()).text_color(rgb(pal::ACCENT.get()));
+                let note = input()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .text_size(px(font::MD))
+                    .placeholder("Why these lines matter…")
+                    .label("Note")
+                    .value(move || note.get())
+                    .on_change(move |s: &str| w.set_note(id, s.to_string()))
+                    .test_id(&format!("bm-{k}-note"));
+                let place = view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(sp::MD))
+                    .min_w(px(0.0))
+                    .flex_shrink(1.0)
+                    .overflow_hidden()
+                    .child(mono(file).truncate().flex_shrink(1.0).min_w(px(0.0)).text_size(px(font::SM)).text_color(rgb(pal::SYN_IDENT.get())))
+                    .child(mono(range).flex_shrink_0().text_size(px(font::SM)).text_color(rgb(pal::MUTED.get())).test_id(&format!("bm-{k}-range")))
+                    .child(mono(time).truncate().flex_shrink(1.0).min_w(px(0.0)).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())).test_id(&format!("bm-{k}-time")));
+                let target = view()
+                    .px(px(sp::MD))
+                    .min_w(px(if wide { TARGET_W } else { TARGET_W_NARROW }))
+                    .h(px(size::BTN_SM))
+                    .flex_shrink_0()
+                    .justify_center()
+                    .items_center()
+                    .rounded(px(radius::MD))
+                    .border_1()
+                    .border_color(rgb(if is_target { pal::ACCENT.get() } else { pal::ACCENT_WASH_EDGE.get() }))
+                    .bg(rgb(if is_target { pal::ACCENT.get() } else { pal::BG.get() }))
+                    .cursor_pointer()
+                    .label("Make this the bookmark that + and B add to")
+                    .test_id(&format!("bm-{k}-target"))
+                    .on_press(move || w.toggle_target(id))
+                    .child(ui(match (is_target, wide) {
+                        (true, true) => "Adding here",
+                        (true, false) => "Adding",
+                        (false, true) => "+ Add lines",
+                        (false, false) => "+ Add",
+                    }).text_size(px(font::SM)).text_color(rgb(if is_target { pal::BG.get() } else { pal::ACCENT.get() })));
+                let remove = box_btn(size::BTN, size::BTN, radius::MD)
+                    .flex_shrink_0()
+                    .label("Remove bookmark")
+                    .test_id(&format!("bm-{k}-remove"))
+                    .on_press(move || w.remove_bookmark(id))
+                    .child(icon(ic::CLOSE, size::ICON_SM).text_color(rgb(pal::MUTED.get())));
+                let row = || view().h(px(size::FIELD_H)).flex_row().items_center().gap(px(sp::MD)).px(px(sp::MD));
+                if wide {
+                    row().child(grip).child(number).child(note).child(place).child(target).child(remove)
+                } else {
+                    view()
+                        .child(row().child(grip).child(number).child(place.flex_1()).child(target).child(remove))
+                        .child(view().h(px(size::ROW_H)).flex_row().items_center().pl(px(NOTE_INSET)).pr(px(sp::MD)).child(note))
+                }
+            })
+        }))
+}
+
+/// One row of the list: its part of the card, between the card's sides
+/// (the head with its top edge, `End` with its bottom one). Every row of a
+/// card is `bm-card-{k}`, takes the card's right click and its drag.
+fn item_view(w: Ws, item: Item) -> View {
+    let marks = w.marks;
+    let Item { card, part } = item;
+    let Card { id, k, target } = card;
+    let inner = match &part {
+        Part::Head { .. } => card_head(w, card),
+        &Part::Gone { file, seq, line, can_x } => gone_line(w, card, file, seq, line, can_x),
+        Part::Above => view().flex_row().pl(px(LINE_NO_W)).child(text_btn("↑ More above", format!("bm-{k}-above"), move || {
+            let rows = rows_of(w, id);
+            if let Some(r) = rows.first().and_then(|&f| w.neighbour(f, false)) {
+                let mut v = rows;
+                v.insert(0, r);
+                w.set_bookmark_rows(id, v);
+            }
+        })),
+        &Part::Line { row, dim, can_x } => card_line(w, card, row, dim, can_x),
+        &Part::Gap { i, row } => {
+            let gaps = marks.open_gaps;
+            pressable()
+                .h(px(GAP_ROW_H))
+                .pl(px(LINE_NO_W))
+                .justify_center()
+                .label("Show the lines in between")
+                .test_id(&format!("bm-{k}-gap-{i}"))
+                .on_press(move || gaps.update(|v| v.push((id, row))))
+                .child(mono("⋯").text_size(px(font::MONO)).text_color(rgb(pal::FAINT.get())))
+        }
+        Part::Below => view().flex_row().pl(px(LINE_NO_W)).child(text_btn("↓ More below", format!("bm-{k}-below"), move || {
+            let rows = rows_of(w, id);
+            if let Some(r) = rows.last().and_then(|&l| w.neighbour(l, true)) {
+                let mut v = rows;
+                v.push(r);
+                w.set_bookmark_rows(id, v);
+            }
+        })),
+        Part::End => view().h(px(sp::XXS)),
+    };
+    let v = view()
+        .flex_none()
+        .mx(px(sp::XL))
+        .border_l(px(1.0))
+        .border_r(px(1.0))
+        .border_color(rgb(if target { pal::ACCENT.get() } else { pal::CELL_LINE.get() }))
+        .bg(rgb(pal::BG.get()))
+        .test_id(&format!("bm-card-{k}"))
         .on_context_menu(move |e: &ContextMenuEvent| w.card_menu(id, e.page_position))
         // Holding ⋮⋮ of another card and coming over this one moves that card here.
         .on_mouse_enter(move |e: &MouseEvent| {
@@ -322,35 +405,48 @@ fn card(w: Ws, b: Bookmark, k: usize) -> View {
             }
         })
         .on_mouse_up(move |_: &MouseEvent| marks.card_drag.set(None))
-        .child(head)
-        .child(body)
+        .child(inner);
+    match part {
+        Part::Head { .. } => v.mt(px(sp::MD)).border_t(px(1.0)).rounded_t(px(radius::MD)),
+        Part::End => v.border_b(px(1.0)).rounded_b(px(radius::MD)),
+        _ => v,
+    }
 }
 
-/// The tab's body: the cards, or how to make one.
+/// The tab's body: the cards, or how to make one; a virtual list of their
+/// rows ([`items`], a memo: a note typed changes none, so nothing is drawn
+/// again; a line added draws the rows that changed).
 pub fn bookmarks_tab(w: Ws) -> View {
-    view()
-        .flex_1()
-        .min_h(px(0.0))
-        .relative()
-        .test_id("bookmarks")
-        .child(target_strip(w, "fp-target-strip"))
-        .child(scroll().flex_1().min_h(px(0.0)).child(dynamic(move || {
-            w.marks.kept.with(|_| ());
-            let list = w.bookmarks();
-            if list.is_empty() {
-                return view().pt(px(sp::XL2)).pl(px(EMPTY_INSET)).child(
-                    ui("Hover a line and press + in its gutter. For several lines, select them in the gutter and press B.")
-                        .text_size(px(font::MD))
-                        .text_color(rgb(pal::FAINT.get()))
-                        .test_id("bm-empty"),
-                );
-            }
-            let mut v = view().pb(px(sp::LG));
-            for (i, b) in list.into_iter().enumerate() {
-                v = v.child(card(w, b, i + 1));
-            }
-            v
-        })))
+    let marks = w.marks;
+    let rows = computed(move || {
+        let Some(space) = w.space_id() else { return Vec::new() };
+        let list = w.bottom.list.get();
+        let open = marks.open_gaps.get();
+        let sp = w.file.get();
+        let one_file = sp.as_ref().is_some_and(|f| f.space.files.len() == 1);
+        let file_of = |r: usize| sp.as_ref().and_then(|f| f.space.place(r)).map(|(g, _)| g);
+        marks.kept.with(|k| items(k.bookmarks.iter().filter(|b| b.space == space && b.list == list), k.target, &open, one_file, file_of))
+    });
+    let list = virtual_list(move || rows.with(Vec::len), move |at| {
+        let item = computed(move || rows.with(|v| v.get(at.index()).cloned()));
+        view().child(dynamic(move || match item.get() {
+            Some(item) => item_view(w, item),
+            None => view(),
+        }))
+    })
+    .estimated_item_size(px(size::BTN_XS))
+    .content_padding_bottom(px(sp::LG))
+    .empty(
+        view().pt(px(sp::XL2)).pl(px(EMPTY_INSET)).child(
+            ui("Hover a line and press + in its gutter. For several lines, select them in the gutter and press B.")
+                .text_size(px(font::MD))
+                .text_color(rgb(pal::FAINT.get()))
+                .test_id("bm-empty"),
+        ),
+    )
+    .flex_1()
+    .min_h(px(0.0));
+    view().flex_1().min_h(px(0.0)).relative().test_id("bookmarks").child(target_strip(w, "fp-target-strip")).child(list)
 }
 
 // ----- the Bookmarks lists -------------------------------------------------------------
@@ -565,6 +661,58 @@ mod tests {
         // An older file's Focus Tabs are passed over; a list not there opens the first.
         let t = Tabs::from_text("tab\t2\t0001\tq\t\nactive\t9\nlists\t3 2\nlist\t7\n").unwrap();
         assert_eq!((t.lists, t.list), (vec![2, 3], 2));
+    }
+
+    fn bm(id: u64, rows: Vec<usize>) -> Bookmark {
+        Bookmark { id, space: 1, rows, note: String::new(), list: 1, gone: Vec::new() }
+    }
+
+    fn parts(v: &[Item]) -> Vec<Part> {
+        v.iter().map(|i| i.part.clone()).collect()
+    }
+
+    #[test]
+    fn a_card_is_a_row_per_part_and_a_gap_shows_only_with_lines_of_its_file() {
+        // One file: 2, 3, 6 — a gap before 6 (4–5), none between 2 and 3.
+        let b = bm(7, vec![2, 3, 6]);
+        let v = items([&b], Some(7), &[], true, |_| Some(0));
+        let line = |row| Part::Line { row, dim: false, can_x: true };
+        assert_eq!(parts(&v), vec![Part::Head { shape: (3, Some(2), Some(6), 0) }, Part::Above, line(2), line(3), Part::Gap { i: 2, row: 6 }, line(6), Part::Below, Part::End]);
+        assert!(v.iter().all(|i| i.card == Card { id: 7, k: 1, target: true }));
+        // Opened: the lines in between, dimmed, instead of "⋯".
+        let v = items([&b], None, &[(7, 6)], true, |_| Some(0));
+        let dim = |row| Part::Line { row, dim: true, can_x: false };
+        assert_eq!(parts(&v)[4..6], [dim(4), dim(5)]);
+        // Two files: the rows between that are of the other file make no gap.
+        let other = |r: usize| Some(if r == 4 || r == 5 { 1 } else { 0 });
+        assert!(!items([&b], None, &[], false, other).iter().any(|i| matches!(i.part, Part::Gap { .. })));
+        let mixed = |r: usize| Some(if r == 4 { 1 } else { 0 });
+        let v = items([&b], None, &[(7, 6)], false, mixed);
+        assert_eq!(parts(&v)[4], dim(5));
+    }
+
+    #[test]
+    fn a_bookmark_of_every_line_checks_its_gaps_in_constant_time() {
+        // 200 000 lines next to each other: no gap, and no row between is looked at.
+        let b = bm(1, (0..200_000).collect());
+        let looked = std::cell::Cell::new(0usize);
+        let v = items([&b], None, &[], false, |_| {
+            looked.set(looked.get() + 1);
+            Some(0)
+        });
+        assert_eq!(v.len(), 200_000 + 4);
+        // `file_of` is asked once, for the first line's file: never for a row between.
+        assert_eq!(looked.get(), 1);
+        // One file: a gap of a million rows is known to hold lines without looking at one.
+        assert!(gap_has_lines(0, 1_000_001, true, |_| unreachable!()));
+        assert!(!gap_has_lines(5, 6, false, |_| unreachable!()));
+        // Several files: the first row of the file ends the look.
+        let n = std::cell::Cell::new(0);
+        assert!(gap_has_lines(0, 1_000_000, false, |r| {
+            n.set(n.get() + 1);
+            r == 3
+        }));
+        assert_eq!(n.get(), 3);
     }
 
     #[test]

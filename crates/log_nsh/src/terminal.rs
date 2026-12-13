@@ -706,14 +706,17 @@ pub fn console_text(w: Ws) -> String {
 
 /// A line as a command printed it: its ANSI colors in the palette's
 /// (`crate::ansi`), the rest in `color`, no escape shown.
+/// Parsed once per line and color (`ansi::parse_cached`): a row scrolled
+/// back into sight does not parse it again.
 pub(crate) fn ansi_text(raw: &str, color: u32) -> Text {
-    let (plain, spans) = crate::ansi::parse(raw, color);
+    let parsed = crate::ansi::parse_cached(raw, color);
+    let (plain, spans) = (&parsed.0, &parsed.1);
     if spans.is_empty() {
-        return mono(plain).text_color(rgb(color));
+        return mono(plain.clone()).text_color(rgb(color));
     }
     let mut out = mono("").text_color(rgb(color));
     let mut at = 0;
-    for (r, look) in spans {
+    for &(ref r, look) in spans {
         if r.start > at {
             out = out.child(SharedString::from(plain[at..r.start].to_string()));
         }
@@ -921,27 +924,42 @@ fn pins_row(w: Ws) -> View {
     )
 }
 
+/// About the height of a line of the console (12.5 pt monospace), before it is measured.
+const LINE_H: f32 = 18.0;
+
 /// The Terminal's lines and its field. It sits where `panels` puts it (a tab
 /// of the Bottom View by default); as a tab it has no head of its own.
 pub fn body(w: Ws) -> View {
     let t = w.term;
-    let body = scroll()
+    // A virtual list, a row per line: only the lines in sight are made, and
+    // a line added draws its own row (each row's line is a memo: the rows
+    // whose line did not change are not drawn again).
+    let lines = virtual_list(move || t.lines.with(Vec::len), move |at| {
+        let line = computed(move || t.lines.with(|v| v.get(at.index()).cloned()));
+        view().child(dynamic(move || match line.get() {
+            Some(l) => line_with_save(w, at.index(), &l),
+            None => view(),
+        }))
+    })
+    .estimated_item_size(px(LINE_H))
+    // At its end, it stays there as lines come (`say` scrolls there too).
+    .follow_end(px(LINE_H))
+    .content_padding_x(px(sp::XL2))
+    .content_padding_top(px(sp::MD))
+    .content_padding_bottom(px(sp::XS))
+    .size_full()
+    .element_ref(&t.scroller)
+    .test_id("term-lines");
+    let body = view()
         .flex_1()
         .min_h(px(0.0))
         .bg(rgb(pal::CONSOLE.get()))
-        .element_ref(&t.scroller)
         .selectable(true)
         .on_text_selection_change(move |e: &TextSelectionEvent| t.selected.set(e.text.to_string()))
         .on_context_menu(move |e: &ContextMenuEvent| console_menu(w, e.page_position))
         .label("Terminal — right-click: Copy all, Clear")
         .test_id("term-console")
-        .child(dynamic(move || {
-            let mut v = view().px(px(sp::XL2)).pt(px(sp::MD)).pb(px(sp::XS)).test_id("term-lines");
-            for (i, l) in t.lines.get().iter().enumerate() {
-                v = v.child(line_with_save(w, i, l));
-            }
-            v
-        }));
+        .child(lines);
     let field = view()
         .flex_none()
         .relative()

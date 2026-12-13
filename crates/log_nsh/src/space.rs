@@ -501,6 +501,12 @@ impl Space {
         f(&rows, &index)
     }
 
+    /// The name of row `n`'s file, from the view's rows: nothing is read.
+    pub fn file_name(&self, n: usize) -> Option<&str> {
+        let (f, _) = self.at(n)?;
+        self.files.get(f).map(|f| f.name.as_str())
+    }
+
     /// Row `n`'s file (its place in `files`) and line in that file (0-based).
     pub fn place(&self, n: usize) -> Option<(usize, usize)> {
         self.at(n)
@@ -541,6 +547,8 @@ impl Space {
 
     /// Row `n`'s text as stored, and the name of its file.
     pub fn raw(&self, n: usize) -> Option<(String, String)> {
+        #[cfg(any(test, feature = "testing"))]
+        crate::probe::raw();
         let (f, line) = self.at(n)?;
         let file = &self.files[f];
         Some((file.parsed.line(line).map(|t| t.to_string()).unwrap_or_default(), file.name.clone()))

@@ -731,14 +731,19 @@ pub fn copy_lines(w: Ws) {
     w.say("Copied the lines of this Focus Tab".into());
 }
 
-/// Export lines…: the lines the tab shows, saved to a file the user picks.
+/// Export lines…: the lines the tab shows, saved to a file the user picks;
+/// read and written off the UI thread (`marks::write_off_ui`).
 pub fn export_lines(w: Ws) {
     let name = format!("{}-focus.log", w.space_name());
     w.root.run(|| {
         spawn(async move {
             let dialog = nsh_core::file_dialog::SaveDialog::new().file_name(name).title("Export the lines of this Focus Tab");
             if let Ok(Some(path)) = pick_save_path(dialog).await {
-                match std::fs::write(&path, lines_text(w) + "\n") {
+                let Some(sp) = w.file.get_untracked() else { return };
+                let rows = w.fp.shown.get_untracked();
+                let to = path.clone();
+                let r = crate::marks::write_off_ui(move || std::fs::write(&to, crate::marks::lines_text_in(&sp, &rows) + "\n")).await;
+                match r {
                     Ok(()) => w.say(format!("Saved the lines to {}", path.display())),
                     Err(e) => w.say(format!("Could not save: {e}")),
                 }
@@ -939,7 +944,9 @@ fn painted(s: &str, color: u32, syntax: bool, search: Option<&Compiled>, find: O
 /// (`grid::text_cell`), but not a "_".
 #[allow(clippy::too_many_arguments)]
 fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, current: bool, cont: bool, raw: &str, layout: &[ViewCol], search: Option<&Compiled>, find: Option<&Compiled>, find_here: bool, row_h: f32, syntax: bool) -> View {
-    let kept = w.marks.kept.with(|_| w.in_bookmark(n));
+    // Untracked: the row is drawn again when it changes (`line_list`'s
+    // memo), not whenever anything of the Bookmarks does (a note typed).
+    let kept = untracked(|| w.in_bookmark(n));
     let id = format!("fp-{}", n + 1);
     // The gutter shows the line's number in its file.
     let ln = w.file.with_untracked(|f| f.as_ref().and_then(|f| f.space.place(n)).map_or(n + 1, |(_, l)| l + 1));
@@ -1166,9 +1173,12 @@ fn line_list(w: Ws, row_h: f32, syntax: bool, hscroll_w: Signal<f32>) -> impl In
         let find_here = computed(move || line.get().is_some_and(|n| fp.find_at.get() == Some(n)));
         let cont = computed(move || line.get().is_some_and(|n| fp.listed.with(|l| l.cont.binary_search(&n).is_ok())));
         let paint = computed(move || line.get().and_then(|n| fh.paints.with(|p| p.as_ref().and_then(|p| build.with(|b| b.and_then(|b| p.color(b.key, n)))))));
+        let in_bookmark = computed(move || line.get().is_some_and(|n| w.in_bookmark(n)));
         view().h(px(row_h)).child(dynamic(move || {
             let i = at.index();
             let Some(n) = line.get() else { return view().h(px(row_h)) };
+            // Whether the line is in a Bookmark: `row` reads it untracked.
+            let _ = in_bookmark.get();
             #[cfg(any(test, feature = "testing"))]
             crate::probe::focus_row(n);
             // The build, tracked through `build` (see the Main View's rows).

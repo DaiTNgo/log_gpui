@@ -11,7 +11,7 @@
 //! say so with Undo".
 
 use crate::file::clock;
-use crate::state::{Undo, Ws};
+use crate::state::{SharedSpace, Undo, Ws};
 use log_core::marker::{TextMarker, add_marker};
 use log_core::palette::{HighlightColor, Hue, Shade};
 use log_core::text_highlight::{HighlightMatcher, TextHighlight, add_text_highlight};
@@ -343,7 +343,7 @@ fn utf16_to_byte(s: &str, at: u32) -> usize {
 impl Ws {
     /// The view the rows count in: a space merged, or one of its files alone
     /// (its rows are numbered on their own, so it keeps its own marks).
-    fn space_id(self) -> Option<u64> {
+    pub(crate) fn space_id(self) -> Option<u64> {
         // Through `build`: a Live batch does not change it.
         self.build.with(|b| b.map(|b| b.key))
     }
@@ -562,7 +562,7 @@ impl Ws {
     /// The text of the selected lines (or of the line shown in the Inspector), one per line.
     pub fn lines_text(self, rows: &[usize]) -> String {
         let Some(sp) = self.file.get() else { return String::new() };
-        rows.iter().filter_map(|&r| sp.space.raw(r).map(|(t, _)| t)).collect::<Vec<_>>().join("\n")
+        lines_text_in(&sp, rows)
     }
 
     pub fn copy_lines(self) {
@@ -787,33 +787,14 @@ impl Ws {
     /// lines in a code block (lines no longer held are left out).
     pub fn bookmarks_markdown(self) -> String {
         let Some(sp) = self.file.get() else { return String::new() };
-        let mut out = String::new();
-        for (i, b) in self.bookmarks().iter().enumerate() {
-            let (file, lo, hi) = self.range_of(b);
-            let time = b.rows.first().and_then(|&r| sp.space.parsed(r, 1).first().map(|r| clock(&r.time))).unwrap_or_default();
-            let note = if b.note.is_empty() { String::new() } else { format!(" — {}", b.note) };
-            out.push_str(&format!("### {}. {file} : {}{}{} {time}\n\n", i + 1, lo, if hi != lo { format!("–{hi}") } else { String::new() }, note));
-            if !b.rows.is_empty() {
-                out.push_str("```\n");
-                out.push_str(&self.lines_text(&b.rows));
-                out.push_str("\n```\n\n");
-            }
-        }
-        out
+        bookmarks_markdown_in(&sp, &self.bookmarks())
     }
 
     /// A Bookmark's file and the file's line numbers (1-based) of its first
     /// and last line (lines no longer held count by the number they had).
     pub fn range_of(self, b: &Bookmark) -> (String, usize, usize) {
         let Some(sp) = self.file.get() else { return (String::new(), 0, 0) };
-        let line = |r: usize| sp.space.place(r).map_or(r + 1, |(_, l)| l + 1);
-        let mut nums: Vec<usize> = b.gone.iter().map(|g| g.line).chain(b.rows.iter().map(|&r| line(r))).collect();
-        nums.sort_unstable();
-        let file = match b.rows.first() {
-            Some(&r) => sp.space.place(r).map(|(f, _)| sp.space.files[f].name.clone()).unwrap_or_default(),
-            None => b.gone.first().map(|g| g.name.clone()).unwrap_or_default(),
-        };
-        (file, nums.first().copied().unwrap_or(0), nums.last().copied().unwrap_or(0))
+        range_in(&sp, b)
     }
 
     /// The card's Δt: from the earliest to the latest timestamp of its lines
@@ -835,20 +816,28 @@ impl Ws {
     }
 
     /// Export…: the bookmarked lines saved to a file the user picks (`.md` gives the Markdown).
+    /// The lines are read and written off the UI thread (`write_off_ui`).
     pub fn export_bookmarks(self) {
         let name = format!("{}-bookmarks.log", self.space_name());
         self.root.run(|| {
             spawn(async move {
                 let dialog = nsh_core::file_dialog::SaveDialog::new().file_name(name).title("Export the bookmarked lines");
                 if let Ok(Some(path)) = pick_save_path(dialog).await {
+                    let Some(sp) = self.file.get_untracked() else { return };
+                    let list = untracked(|| self.bookmarks());
                     let md = path.extension().is_some_and(|e| e == "md");
-                    let body = if md {
-                        self.bookmarks_markdown()
-                    } else {
-                        let rows: Vec<usize> = self.bookmarks().iter().flat_map(|b| b.rows.clone()).collect();
-                        self.lines_text(&rows) + "\n"
-                    };
-                    match std::fs::write(&path, body) {
+                    let to = path.clone();
+                    let r = write_off_ui(move || {
+                        let body = if md {
+                            bookmarks_markdown_in(&sp, &list)
+                        } else {
+                            let rows: Vec<usize> = list.iter().flat_map(|b| b.rows.iter().copied()).collect();
+                            lines_text_in(&sp, &rows) + "\n"
+                        };
+                        std::fs::write(&to, body)
+                    })
+                    .await;
+                    match r {
                         Ok(()) => self.say(format!("Saved the bookmarked lines to {}", path.display())),
                         Err(e) => self.say(format!("Could not save: {e}")),
                     }
@@ -864,6 +853,57 @@ impl Ws {
         ];
         let _ = popup_menu_at(items, at);
     }
+}
+
+// ----- exports, off the UI thread ----------------------------------------------
+
+/// Rows `rows` of `sp` as stored, one a line (blocking: they are read).
+pub fn lines_text_in(sp: &SharedSpace, rows: &[usize]) -> String {
+    rows.iter().filter_map(|&r| sp.space.raw(r).map(|(t, _)| t)).collect::<Vec<_>>().join("\n")
+}
+
+/// A Bookmark's file and its first and last line numbers ([`Ws::range_of`]).
+pub fn range_in(sp: &SharedSpace, b: &Bookmark) -> (String, usize, usize) {
+    let line = |r: usize| sp.space.place(r).map_or(r + 1, |(_, l)| l + 1);
+    let mut nums: Vec<usize> = b.gone.iter().map(|g| g.line).chain(b.rows.iter().map(|&r| line(r))).collect();
+    nums.sort_unstable();
+    let file = match b.rows.first() {
+        Some(&r) => sp.space.place(r).map(|(f, _)| sp.space.files[f].name.clone()).unwrap_or_default(),
+        None => b.gone.first().map(|g| g.name.clone()).unwrap_or_default(),
+    };
+    (file, nums.first().copied().unwrap_or(0), nums.last().copied().unwrap_or(0))
+}
+
+/// The Bookmarks `list` as Markdown ([`Ws::bookmarks_markdown`]; blocking).
+pub fn bookmarks_markdown_in(sp: &SharedSpace, list: &[Bookmark]) -> String {
+    let mut out = String::new();
+    for (i, b) in list.iter().enumerate() {
+        let (file, lo, hi) = range_in(sp, b);
+        let time = b.rows.first().and_then(|&r| sp.space.parsed(r, 1).first().map(|r| clock(&r.time))).unwrap_or_default();
+        let note = if b.note.is_empty() { String::new() } else { format!(" — {}", b.note) };
+        out.push_str(&format!("### {}. {file} : {}{}{} {time}\n\n", i + 1, lo, if hi != lo { format!("–{hi}") } else { String::new() }, note));
+        if !b.rows.is_empty() {
+            out.push_str("```\n");
+            out.push_str(&lines_text_in(sp, &b.rows));
+            out.push_str("\n```\n\n");
+        }
+    }
+    out
+}
+
+/// Runs `write` (reading lines and writing a file) on a thread of the
+/// blocking pool, not the UI thread: an export of many lines does not
+/// freeze the window. A write that could not run says so as an error.
+pub async fn write_off_ui(write: impl FnOnce() -> std::io::Result<()> + Send + 'static) -> std::io::Result<()> {
+    #[cfg(any(test, feature = "testing"))]
+    let write = {
+        let ui = std::thread::current().id();
+        move || {
+            crate::probe::export_on(std::thread::current().id() != ui);
+            write()
+        }
+    };
+    blocking(write).await.unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())))
 }
 
 /// The keys of line selection, Bookmarks and Markers (bound in the root component).

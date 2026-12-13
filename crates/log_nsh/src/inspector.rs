@@ -27,17 +27,26 @@ const LOOK_AFTER: Duration = Duration::from_millis(120);
 pub fn where_text(w: Ws) -> Text {
     let Ws { file, selected, .. } = w;
     mono(move || {
-        let src = match w.selected_text() {
-            Some((_, _, src)) => src,
-            None => file.with(|f| f.as_ref().and_then(|f| (f.space.files.len() == 1).then(|| f.space.files[0].name.clone())).unwrap_or_default()),
-        };
-        let line = selected.get().map_or(String::new(), |n| format!("line {}", spaced(n + 1)));
-        SharedString::from(match (src.is_empty(), line.is_empty()) {
-            (false, false) => format!("{src} · {line}"),
-            (true, _) => line,
-            (false, true) => src,
-        })
+        let n = selected.get();
+        SharedString::from(file.with(|f| f.as_ref().map(|f| where_label(&f.space, n)).unwrap_or_else(|| where_label_of(None, n))))
     })
+}
+
+/// What [`where_text`] says for row `n` of `space`: the file's name comes
+/// from the view's rows (`Space::file_name`), the line is not read.
+pub fn where_label(space: &crate::space::Space, n: Option<usize>) -> String {
+    let src = n.and_then(|n| space.file_name(n)).map(str::to_string).or_else(|| (space.files.len() == 1).then(|| space.files[0].name.clone()));
+    where_label_of(src, n)
+}
+
+fn where_label_of(src: Option<String>, n: Option<usize>) -> String {
+    let src = src.unwrap_or_default();
+    let line = n.map_or(String::new(), |n| format!("line {}", spaced(n + 1)));
+    match (src.is_empty(), line.is_empty()) {
+        (false, false) => format!("{src} · {line}"),
+        (true, _) => line,
+        (false, true) => src,
+    }
 }
 
 /// "~/shop/logs/api.log": the whole path of the file the Inspector shows from
@@ -326,5 +335,31 @@ fn band_row(w: Ws, s: Since) -> View {
     match to {
         Some(to) => row.cursor_pointer().hover_bg().label("Go to the line it is measured from").on_press(move || w.show_line(to)),
         None => row,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::space::Space;
+
+    #[test]
+    fn the_location_label_names_the_file_without_reading_the_line() {
+        let dir = std::env::temp_dir().join(format!("log_nsh_where_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("api.log"), dir.join("db.log"));
+        std::fs::write(&a, "2026-12-08 10:00:00.000 INFO a one\n2026-12-08 10:00:02.000 INFO a two\n").unwrap();
+        std::fs::write(&b, "2026-12-08 10:00:01.000 INFO b one\n").unwrap();
+        let s = Space::open("x".into(), &[a, b], 4, 2).unwrap();
+        crate::probe::take();
+        let labels: Vec<String> = (0..3).map(|n| where_label(&s, Some(n))).collect();
+        assert_eq!(crate::probe::take().raw, 0, "no line read");
+        // Each matches the file `raw` would have read the line from.
+        for (n, l) in labels.iter().enumerate() {
+            let (_, src) = s.raw(n).unwrap();
+            assert_eq!(*l, format!("{src} · line {}", n + 1));
+        }
+        assert_eq!(where_label(&s, None), "");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
