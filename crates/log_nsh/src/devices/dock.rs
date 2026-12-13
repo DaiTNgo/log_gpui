@@ -74,16 +74,12 @@ pub fn panel(w: Ws) -> View {
         let mut v = view().py(px(4.0)).test_id("dev-list");
         if all.is_empty() {
             let btn = |label: &'static str, id: &'static str, go: Box<dyn Fn()>| {
-                view()
+                row_btn()
                     .mx(px(8.0))
                     .h(px(28.0))
-                    .flex_row()
-                    .items_center()
                     .gap(px(7.0))
                     .px(px(10.0))
                     .rounded(px(6.0))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(pal::HOVER.get())))
                     .test_id(id)
                     .on_press(move || go())
                     .child(icon(ic::PLUS, 10.0).text_color(rgb(pal::ACCENT.get())))
@@ -164,14 +160,10 @@ pub fn add_menu(w: Ws, anchor: ElementRef) -> View {
 
     view().child(quick).child(when(move || open_menu.get(), move || {
         let item = |label: &'static str, hint: &'static str, key: &'static str, id: &'static str, go: Box<dyn Fn()>| {
-            view()
+            row_btn()
                 .h(px(40.0))
-                .flex_row()
-                .items_center()
                 .gap(px(8.0))
                 .px(px(10.0))
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                 .test_id(id)
                 .on_press(move || {
                     open_menu.set(false);
@@ -232,7 +224,7 @@ fn row(w: Ws, d: Device) -> View {
             .bg(rgb(if on { pal::ACCENT_ROW.get() } else { pal::DOCK.get() }))
             .border_l(px(2.0))
             .border_color(rgb(if on { pal::ACCENT.get() } else { pal::DOCK.get() }))
-            .hover(|s| s.bg(rgb(pal::HOVER.get())))
+            .hover_bg()
             .label(format!("{tip}\nClick: Settings · Double-click: connect"))
             .child(
                 view()

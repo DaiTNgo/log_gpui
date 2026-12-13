@@ -53,17 +53,10 @@ fn head(w: Ws) -> View {
             }
         }))
         .child(
-            view()
-                .w(px(26.0))
-                .h(px(26.0))
-                .rounded(px(5.0))
+            box_btn(26.0, 26.0, 5.0)
                 .border_1()
                 .border_color(rgb(pal::LINE.get()))
                 .bg(rgb(pal::BG.get()))
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                 .label("New command")
                 .tooltip(tip("New command".to_string()))
                 .test_id("cmds-new")
@@ -210,7 +203,7 @@ fn group_head(w: Ws, s: Option<CmdSet>, name: String, sub: String) -> View {
         let file = s.file.clone();
         v = v
             .cursor_pointer()
-            .hover(|st| st.bg(rgb(pal::HOVER.get())))
+            .hover_bg()
             .tooltip(tip(format!("Where {} is used, and the Devices it runs on", s.label())))
             .on_press(move || c.set_menu.set(if c.set_menu.get_untracked().as_ref() == Some(&file) { None } else { Some(file.clone()) }))
             .child(icon(ic::DOTS, 12.0).text_color(rgb(pal::FAINT.get())));
@@ -265,15 +258,11 @@ fn set_menu(w: Ws, s: &CmdSet) -> View {
             let this = root.as_ref() == Some(&p);
             let (set, p2) = (s.clone(), p.clone());
             m = m.child(
-                view()
-                    .flex_row()
-                    .items_center()
+                row_btn()
                     .gap(px(8.0))
                     .px(px(8.0))
                     .py(px(5.0))
                     .rounded(px(5.0))
-                    .cursor_pointer()
-                    .hover(|st| st.bg(rgb(pal::HOVER.get())))
                     .tooltip(tip(p.display().to_string()))
                     .on_press(move || flip_project(w, &set, &p2))
                     .child(check(on))
@@ -284,14 +273,10 @@ fn set_menu(w: Ws, s: &CmdSet) -> View {
     }
     m = m.child(view().h(px(1.0)).mx(px(2.0)).my(px(4.0)).bg(rgb(pal::LINE_SOFT.get())));
     let act = |label: &'static str, hint: &'static str, color: u32, id: &'static str, f: Box<dyn Fn()>| {
-        view()
-            .flex_row()
-            .items_center()
+        row_btn()
             .px(px(8.0))
             .py(px(6.0))
             .rounded(px(5.0))
-            .cursor_pointer()
-            .hover(|st| st.bg(rgb(pal::HOVER.get())))
             .test_id(id)
             .on_press(move || f())
             .child(ui(label).flex_1().text_color(rgb(color)))
@@ -369,7 +354,7 @@ fn row(w: Ws, set: Option<CmdSet>, c: TermCmd) -> View {
         .pr(px(4.0))
         .cursor_pointer()
         .opacity(if usable { 1.0 } else { 0.55 })
-        .hover(|s| s.bg(rgb(pal::HOVER.get())))
+        .hover_bg()
         .tooltip(tip(tip_text))
         .test_id(&format!("cmds-row-{}", c.name))
         .on_press(move |e: &PressEvent| if e.clicks >= 2 { run_in_tab(w, &run_c) } else { edit(w, &run_c) })
@@ -387,15 +372,8 @@ fn row(w: Ws, set: Option<CmdSet>, c: TermCmd) -> View {
 }
 
 pub(crate) fn small_btn(path: &'static str, label: &'static str, id: &str, color: u32, press: impl Fn() + 'static) -> View {
-    view()
-        .w(px(20.0))
-        .h(px(20.0))
+    box_btn(20.0, 20.0, 4.0)
         .flex_none()
-        .rounded(px(4.0))
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .hover(|s| s.bg(rgb(pal::HOVER.get())))
         .label(label)
         .tooltip(tip(label.to_string()))
         .test_id(id)
@@ -432,19 +410,15 @@ pub fn row_menu(w: Ws, c: &TermCmd) {
 fn add_set(w: Ws) -> View {
     let c = w.cmds;
     if !c.add_open.get() {
-        return view()
+        return row_btn()
             .mx(px(8.0))
             .mt(px(10.0))
             .h(px(28.0))
-            .flex_row()
-            .items_center()
             .gap(px(6.0))
             .px(px(8.0))
             .rounded(px(6.0))
             .border_1()
             .border_color(rgb(pal::ACCENT_WASH_EDGE.get()))
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(pal::HOVER.get())))
             .tooltip(tip("Put a Set of commands in this Project".to_string()))
             .test_id("cmds-add-set")
             .on_press(move || c.add_open.set(true))

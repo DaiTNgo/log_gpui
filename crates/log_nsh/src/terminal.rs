@@ -774,16 +774,12 @@ fn slash_list(w: Ws, v: Vec<TermCmd>) -> View {
             let pin_name = c.name.clone();
             let pin_on = crate::commands::pinned(w, &c.name);
             list = list.child(
-                view()
-                    .flex_row()
-                    .items_center()
+                row_btn()
                     .gap(px(8.0))
                     .px(px(8.0))
                     .py(px(5.0))
                     .rounded(px(5.0))
-                    .cursor_pointer()
                     .bg(rgb(if on { pal::SELECTED.get() } else { pal::BG.get() }))
-                    .hover(|s| s.bg(rgb(pal::HOVER.get())))
                     .test_id(&format!("term-cmd-{}", c.name))
                     .on_press(move || {
                         w.term.q.set(format!("/{name}"));
@@ -795,14 +791,7 @@ fn slash_list(w: Ws, v: Vec<TermCmd>) -> View {
                     .child(mono(c.args.clone()).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())))
                     .child(ui(c.about.clone()).flex_1().min_w(px(0.0)).truncate().text_color(rgb(pal::MUTED.get())))
                     .child(
-                        view()
-                            .w(px(20.0))
-                            .h(px(20.0))
-                            .rounded(px(4.0))
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(pal::HOVER.get())))
+                        box_btn(20.0, 20.0, 4.0)
                             .label(if pin_on { "Unpin from above the prompt" } else { "Pin above the prompt" })
                             .tooltip(crate::start::tip(if pin_on { "Unpin from above the prompt" } else { "Pin above the prompt" }))
                             .test_id(&format!("term-pin-{}", c.name))
@@ -858,18 +847,14 @@ fn pins_row(w: Ws) -> View {
         let key = if c.key.is_empty() { String::new() } else { format!("  {}", key_label(&c.key)) };
         let tip_text = if c.args.starts_with('<') { format!("Fill /{} in the prompt: it needs {}{key} · right-click for more", c.name, c.args) } else { format!("Run /{} on {dn}{key} · right-click for more", c.name) };
         let (run_c, menu_c) = (c.clone(), c.clone());
-        let mut chip = view()
+        let mut chip = row_btn()
             .h(px(22.0))
-            .flex_row()
-            .items_center()
             .gap(px(5.0))
             .px(px(8.0))
             .rounded(px(11.0))
             .border_1()
             .border_color(rgb(pal::LINE.get()))
             .bg(rgb(pal::DOCK.get()))
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(pal::HOVER.get())))
             .tooltip(crate::start::tip(tip_text))
             .test_id(&format!("term-pinned-{}", c.name))
             .on_press(move || run_pinned(w, &run_c))
@@ -887,14 +872,7 @@ fn pins_row(w: Ws) -> View {
         row = row.child(ui("Type / and pin a command").text_size(px(11.0)).text_color(rgb(pal::FAINT.get())));
     }
     row.child(spacer()).child(
-        view()
-            .w(px(22.0))
-            .h(px(22.0))
-            .rounded(px(5.0))
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(pal::HOVER.get())))
+        box_btn(22.0, 22.0, 5.0)
             .label("Commands dock")
             .tooltip(crate::start::tip("Commands dock"))
             .test_id("term-cmds-dock")

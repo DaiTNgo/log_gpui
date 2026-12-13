@@ -492,14 +492,12 @@ pub(crate) fn column_header(w: Ws, layout: &[ViewCol], hidden: usize, id: &'stat
     let mut message = head("MESSAGE".into(), "", None);
     if hidden > 0 {
         message = message.child(spacer()).child(
-            view()
+            pressable()
                 .h(px(18.0))
                 .px(px(6.0))
                 .rounded(px(4.0))
                 .items_center()
                 .justify_center()
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                 .label("Columns switched off: show Columns")
                 .test_id(&format!("{id}-hidden"))
                 .on_press(move || crate::palette_ui::show_panel(w, Panel::Columns))

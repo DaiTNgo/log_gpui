@@ -437,15 +437,11 @@ fn run_on(w: Ws, page: &str, runs: bool) -> View {
         let on = w.dev.rt_of(&d.name).conn == Conn::On;
         let (p, n) = (page.to_string(), d.name.clone());
         m = m.child(
-            view()
-                .flex_row()
-                .items_center()
+            row_btn()
                 .gap(px(8.0))
                 .px(px(8.0))
                 .py(px(6.0))
                 .rounded(px(5.0))
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                 .test_id(&format!("cmd-pick-{}", d.name))
                 .on_press(move || run::picked(w, &p, &n, false))
                 .child(view().w(px(7.0)).h(px(7.0)).rounded(px(4.0)).bg(rgb(if on { pal::OK_TEXT.get() } else { pal::GHOST.get() })))
@@ -455,14 +451,10 @@ fn run_on(w: Ws, page: &str, runs: bool) -> View {
     }
     let p = page.to_string();
     m.child(view().h(px(1.0)).mx(px(2.0)).my(px(4.0)).bg(rgb(pal::LINE_SOFT.get()))).child(
-        view()
-            .flex_row()
-            .items_center()
+        row_btn()
             .px(px(8.0))
             .py(px(5.0))
             .rounded(px(5.0))
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(pal::HOVER.get())))
             .test_id("cmd-pick-cancel")
             .on_press(move || run::cancel(w, &p))
             .child(ui("Cancel").flex_1().text_color(rgb(pal::FG2.get())))
@@ -601,17 +593,13 @@ fn header(w: Ws, page: &str, d: &Draft, c: &TermCmd) -> View {
     let mc = c.clone();
     let (pr, ps) = (page.to_string(), page.to_string());
     let result = d.view == CmdView::Result;
-    let switch = view()
+    let switch = row_btn()
         .h(px(28.0))
         .px(px(10.0))
         .rounded(px(5.0))
         .border_1()
         .border_color(rgb(pal::LINE.get()))
-        .flex_row()
-        .items_center()
         .gap(px(6.0))
-        .cursor_pointer()
-        .hover(|s| s.bg(rgb(pal::HOVER.get())))
         .tooltip(tip(if result { "Edit the command".to_string() } else { "What it printed when it last ran from here".to_string() }))
         .test_id("cmd-view")
         .on_press(move || {
@@ -657,16 +645,9 @@ fn header(w: Ws, page: &str, d: &Draft, c: &TermCmd) -> View {
         .child(run_btn)
         .child(switch)
         .child(
-            view()
-                .w(px(28.0))
-                .h(px(28.0))
-                .rounded(px(5.0))
+            box_btn(28.0, 28.0, 5.0)
                 .border_1()
                 .border_color(rgb(pal::LINE.get()))
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                 .label("More")
                 .tooltip(tip("More".to_string()))
                 .test_id("cmd-more")
@@ -714,15 +695,13 @@ fn set_options(w: Ws, c: &TermCmd, now: Option<&CmdSet>) -> View {
 }
 
 fn option(mark: &'static str, label: String, sub: String, id: &str, press: impl Fn() + 'static) -> View {
-    view()
+    pressable()
         .flex_row()
         .items_start()
         .gap(px(8.0))
         .px(px(8.0))
         .py(px(6.0))
         .rounded(px(5.0))
-        .cursor_pointer()
-        .hover(|s| s.bg(rgb(pal::HOVER.get())))
         .test_id(id)
         .on_press(press)
         .child(ui(mark).w(px(12.0)).font_weight(FontWeight(600)).text_color(rgb(pal::ACCENT.get())))

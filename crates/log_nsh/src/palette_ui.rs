@@ -509,196 +509,6 @@ pub fn palette_overlay(w: Ws) -> impl IntoElement {
             }
         });
         on_key_with("up", always, move |_| p.sel.set(p.sel.get().saturating_sub(1)));
-
-        let list = dynamic(move || {
-            let (rows, nc, _) = rows(w);
-            let sel = p.sel.get();
-            let q = p.q.get();
-            let mut v = view().p(px(4.0));
-            let mut k = 0usize;
-            for r in rows {
-                match r {
-                    Row::Head(h) => {
-                        v = v.child(view().pt(px(8.0)).pb(px(3.0)).px(px(10.0)).child(ui(h.to_uppercase()).text_size(px(11.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FAINT.get()))));
-                    }
-                    Row::Cmd(c, mask) => {
-                        let on_row = k == sel;
-                        k += 1;
-                        let (stroke, changed) = p.key_of(&c);
-                        let name = c.name();
-                        let cut = c.group.chars().count() + 2;
-                        let mut row = view()
-                            .h(px(30.0))
-                            .flex_none()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(8.0))
-                            .pl(px(10.0))
-                            .pr(px(6.0))
-                            .rounded(px(5.0))
-                            .cursor_pointer()
-                            .bg(rgb(if on_row { pal::ACCENT_ROW.get() } else { pal::BG.get() }))
-                            .hover(|s| s.bg(rgb(if on_row { pal::ACCENT_ROW.get() } else { pal::HOVER.get() })))
-                            .label(name.clone())
-                            .test_id(&format!("pal-{}", c.id.replace('.', "-")))
-                            .on_press({
-                                let c = c.clone();
-                                move || run(w, &c)
-                            })
-                            .child(name_text(&name, cut, &mask).flex_1().min_w(px(0.0)).truncate());
-                        if let Some(on) = c.on {
-                            row = row.child(if on(w) { tag("On", pal::OK_TEXT.get(), pal::OK_SOFT.get()) } else { tag("Off", pal::HINT.get(), pal::CHROME.get()) });
-                        }
-                        if changed {
-                            row = row.child(tag("Changed", pal::HINT.get(), pal::CHROME.get()));
-                        }
-                        if !stroke.is_empty() {
-                            row = row.child(
-                                view().px(px(6.0)).py(px(1.0)).rounded(px(4.0)).border_1().border_color(rgb(pal::LINE.get())).bg(rgb(pal::RULER.get())).child(mono(key_label(&stroke)).text_size(px(11.5)).text_color(rgb(pal::MUTED.get()))),
-                            );
-                        }
-                        // The keyboard button: change the shortcut on Settings' Keymap page, without running the command.
-                        row = row.child(
-                            view()
-                                .w(px(22.0))
-                                .h(px(22.0))
-                                .rounded(px(4.0))
-                                .items_center()
-                                .justify_center()
-                                .opacity(if on_row { 1.0 } else { 0.35 })
-                                .hover(|s| s.bg(rgb(pal::HOVER.get())).opacity(1.0))
-                                .label("Change shortcut")
-                                .test_id(&format!("pal-rebind-{}", c.id.replace('.', "-")))
-                                .on_press(move || to_settings(w, SettingsJump::Rebind(c.id.clone())))
-                                .child(icon(KEYBOARD, 14.0).text_color(rgb(pal::HINT.get()))),
-                        );
-                        v = v.child(row);
-                    }
-                    Row::Set(s, mask) => {
-                        let on_row = k == sel;
-                        k += 1;
-                        let name = format!("Settings: {}", s.label);
-                        let mut m = vec![false; "Settings: ".len()];
-                        m.extend(mask);
-                        v = v.child(
-                            view()
-                                .h(px(30.0))
-                                .flex_none()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(8.0))
-                                .pl(px(10.0))
-                                .pr(px(10.0))
-                                .rounded(px(5.0))
-                                .cursor_pointer()
-                                .bg(rgb(if on_row { pal::ACCENT_ROW.get() } else { pal::BG.get() }))
-                                .hover(|st| st.bg(rgb(if on_row { pal::ACCENT_ROW.get() } else { pal::HOVER.get() })))
-                                .label(name.clone())
-                                .test_id(&format!("pal-setting-{}", s.key))
-                                .on_press(move || to_settings(w, SettingsJump::Setting(s.key)))
-                                .child(name_text(&name, "Settings: ".len(), &m).flex_1().min_w(px(0.0)).truncate())
-                                .child(ui(s.page).text_size(px(11.5)).text_color(rgb(pal::FAINT.get()))),
-                        );
-                    }
-                }
-            }
-            if nc == 0 && !q.trim().is_empty() {
-                let typed = q.trim().to_string();
-                let search = typed.clone();
-                v = v.child(
-                    view()
-                        .pt(px(14.0))
-                        .pb(px(12.0))
-                        .px(px(10.0))
-                        .gap(px(8.0))
-                        .child(ui(format!("No command matches “{typed}”.")).text_size(px(13.0)).text_color(rgb(pal::FG2.get())))
-                        .child(
-                            view()
-                                .cursor_pointer()
-                                .test_id("pal-search-settings")
-                                .on_press(move || to_settings(w, SettingsJump::Search(search.clone())))
-                                .child(ui(format!("Search settings for “{typed}” →")).text_size(px(13.0)).text_color(rgb(pal::ACCENT.get()))),
-                        ),
-                );
-            }
-            v
-        });
-        let scope = move || {
-            SharedString::from(match w.page.get() {
-                Some(pg) => format!("in {}", pg.label()),
-                None => format!("in {}", w.space_name()),
-            })
-        };
-        let count = move || {
-            let (_, nc, ns) = rows(w);
-            let mut t = format!("{}", plural(nc, "command"));
-            if ns > 0 {
-                t.push_str(&format!(" · {}", plural(ns, "setting")));
-            }
-            if w.page.with(|p| p.is_some()) {
-                t.push_str(" · log commands hidden here");
-            }
-            SharedString::from(t)
-        };
-        let hint = |k: &'static str, t: &'static str| view().flex_row().gap(px(4.0)).child(mono(k).text_size(px(11.5)).text_color(rgb(pal::FAINT.get()))).child(ui(t).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())));
-        let dialog = view()
-            .w(px(600.0))
-            .max_h(px(560.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(rgb(pal::SEP.get()))
-            .bg(rgb(pal::BG.get()))
-            .overflow_hidden()
-            .label("Command Palette")
-            .test_id("palette")
-            .on_press(|| {})
-            .child(
-                view()
-                    .h(px(42.0))
-                    .flex_none()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
-                    .pl(px(14.0))
-                    .pr(px(12.0))
-                    .border_b(px(1.0))
-                    .border_color(rgb(pal::LINE_SOFT.get()))
-                    .child(icon(PROMPT, 14.0).text_color(rgb(pal::FAINT.get())))
-                    .child(
-                        input()
-                            .flex_1()
-                            .font_family(SANS)
-                            .text_size(px(14.0))
-                            .placeholder("Run a command…")
-                            .label("Run a command")
-                            .value(p.q)
-                            .on_change(move |s: &str| {
-                                p.q.set(s.to_string());
-                                p.sel.set(0);
-                            })
-                            .on_submit(move |_: &str| run_selected(w))
-                            .element_ref(&p.field)
-                            .test_id("pal-input"),
-                    )
-                    .child(ui(scope).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())).test_id("pal-scope")),
-            )
-            .child(scroll().flex_1().min_h(px(0.0)).max_h(px(470.0)).child(list))
-            .child(
-                view()
-                    .flex_none()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(14.0))
-                    .px(px(12.0))
-                    .py(px(6.0))
-                    .border_t(px(1.0))
-                    .border_color(rgb(pal::LINE_SOFT.get()))
-                    .child(hint("↑↓", "choose"))
-                    .child(hint("↵", "run"))
-                    .child(hint("Esc", "close"))
-                    .child(spacer())
-                    .child(ui(count).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())).test_id("pal-count")),
-            );
         view()
             .absolute()
             .top(px(0.0))
@@ -709,8 +519,220 @@ pub fn palette_overlay(w: Ws) -> impl IntoElement {
             .pt(px(64.0))
             .test_id("palette-overlay")
             .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(rgba(pal::BACKDROP.get())).test_id("palette-backdrop").on_press(move || close(w)))
-            .child(dialog)
+            .child(dialog(w))
     })
+}
+
+/// The palette's box: the field, the list, the hints.
+fn dialog(w: Ws) -> View {
+    view()
+        .w(px(600.0))
+        .max_h(px(560.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(rgb(pal::SEP.get()))
+        .bg(rgb(pal::BG.get()))
+        .overflow_hidden()
+        .label("Command Palette")
+        .test_id("palette")
+        .on_press(|| {})
+        .child(field_bar(w))
+        .child(scroll().flex_1().min_h(px(0.0)).max_h(px(470.0)).child(list(w)))
+        .child(foot(w))
+}
+
+/// The field to type in, and where the commands come from.
+fn field_bar(w: Ws) -> View {
+    let p = w.palette;
+    let scope = move || {
+        SharedString::from(match w.page.get() {
+            Some(pg) => format!("in {}", pg.label()),
+            None => format!("in {}", w.space_name()),
+        })
+    };
+    view()
+        .h(px(42.0))
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .pl(px(14.0))
+        .pr(px(12.0))
+        .border_b(px(1.0))
+        .border_color(rgb(pal::LINE_SOFT.get()))
+        .child(icon(PROMPT, 14.0).text_color(rgb(pal::FAINT.get())))
+        .child(
+            input()
+                .flex_1()
+                .font_family(SANS)
+                .text_size(px(14.0))
+                .placeholder("Run a command…")
+                .label("Run a command")
+                .value(p.q)
+                .on_change(move |s: &str| {
+                    p.q.set(s.to_string());
+                    p.sel.set(0);
+                })
+                .on_submit(move |_: &str| run_selected(w))
+                .element_ref(&p.field)
+                .test_id("pal-input"),
+        )
+        .child(ui(scope).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())).test_id("pal-scope"))
+}
+
+/// The keys to use, and how many commands and settings are listed.
+fn foot(w: Ws) -> View {
+    let count = move || {
+        let (_, nc, ns) = rows(w);
+        let mut t = format!("{}", plural(nc, "command"));
+        if ns > 0 {
+            t.push_str(&format!(" · {}", plural(ns, "setting")));
+        }
+        if w.page.with(|p| p.is_some()) {
+            t.push_str(" · log commands hidden here");
+        }
+        SharedString::from(t)
+    };
+    let hint = |k: &'static str, t: &'static str| view().flex_row().gap(px(4.0)).child(mono(k).text_size(px(11.5)).text_color(rgb(pal::FAINT.get()))).child(ui(t).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())));
+    view()
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .gap(px(14.0))
+        .px(px(12.0))
+        .py(px(6.0))
+        .border_t(px(1.0))
+        .border_color(rgb(pal::LINE_SOFT.get()))
+        .child(hint("↑↓", "choose"))
+        .child(hint("↵", "run"))
+        .child(hint("Esc", "close"))
+        .child(spacer())
+        .child(ui(count).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())).test_id("pal-count"))
+}
+
+/// The list: headings, commands and settings for what is typed.
+fn list(w: Ws) -> impl IntoElement {
+    let p = w.palette;
+    dynamic(move || {
+        let (rows, nc, _) = rows(w);
+        let sel = p.sel.get();
+        let q = p.q.get();
+        let mut v = view().p(px(4.0));
+        let mut k = 0usize;
+        for r in rows {
+            match r {
+                Row::Head(h) => {
+                    v = v.child(view().pt(px(8.0)).pb(px(3.0)).px(px(10.0)).child(ui(h.to_uppercase()).text_size(px(11.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FAINT.get()))));
+                }
+                Row::Cmd(c, mask) => {
+                    v = v.child(cmd_row(w, c, &mask, k == sel));
+                    k += 1;
+                }
+                Row::Set(s, mask) => {
+                    v = v.child(set_row(w, s, mask, k == sel));
+                    k += 1;
+                }
+            }
+        }
+        if nc == 0 && !q.trim().is_empty() {
+            v = v.child(no_match(w, q.trim().to_string()));
+        }
+        v
+    })
+}
+
+/// A command: its name, On/Off, Changed, its shortcut and the keyboard button.
+fn cmd_row(w: Ws, c: Command, mask: &[bool], on_row: bool) -> View {
+    let (stroke, changed) = w.palette.key_of(&c);
+    let name = c.name();
+    let cut = c.group.chars().count() + 2;
+    let mut row = view()
+        .h(px(30.0))
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .pl(px(10.0))
+        .pr(px(6.0))
+        .rounded(px(5.0))
+        .cursor_pointer()
+        .bg(rgb(if on_row { pal::ACCENT_ROW.get() } else { pal::BG.get() }))
+        .hover(|s| s.bg(rgb(if on_row { pal::ACCENT_ROW.get() } else { pal::HOVER.get() })))
+        .label(name.clone())
+        .test_id(&format!("pal-{}", c.id.replace('.', "-")))
+        .on_press({
+            let c = c.clone();
+            move || run(w, &c)
+        })
+        .child(name_text(&name, cut, mask).flex_1().min_w(px(0.0)).truncate());
+    if let Some(on) = c.on {
+        row = row.child(if on(w) { tag("On", pal::OK_TEXT.get(), pal::OK_SOFT.get()) } else { tag("Off", pal::HINT.get(), pal::CHROME.get()) });
+    }
+    if changed {
+        row = row.child(tag("Changed", pal::HINT.get(), pal::CHROME.get()));
+    }
+    if !stroke.is_empty() {
+        row = row.child(
+            view().px(px(6.0)).py(px(1.0)).rounded(px(4.0)).border_1().border_color(rgb(pal::LINE.get())).bg(rgb(pal::RULER.get())).child(mono(key_label(&stroke)).text_size(px(11.5)).text_color(rgb(pal::MUTED.get()))),
+        );
+    }
+    // The keyboard button: change the shortcut on Settings' Keymap page, without running the command.
+    row.child(
+        view()
+            .w(px(22.0))
+            .h(px(22.0))
+            .rounded(px(4.0))
+            .items_center()
+            .justify_center()
+            .opacity(if on_row { 1.0 } else { 0.35 })
+            .hover(|s| s.bg(rgb(pal::HOVER.get())).opacity(1.0))
+            .label("Change shortcut")
+            .test_id(&format!("pal-rebind-{}", c.id.replace('.', "-")))
+            .on_press(move || to_settings(w, SettingsJump::Rebind(c.id.clone())))
+            .child(icon(KEYBOARD, 14.0).text_color(rgb(pal::HINT.get()))),
+    )
+}
+
+/// A setting: "Settings: <name>" and its page; a press shows it in Settings.
+fn set_row(w: Ws, s: Setting, mask: Vec<bool>, on_row: bool) -> View {
+    let name = format!("Settings: {}", s.label);
+    let mut m = vec![false; "Settings: ".len()];
+    m.extend(mask);
+    view()
+        .h(px(30.0))
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .pl(px(10.0))
+        .pr(px(10.0))
+        .rounded(px(5.0))
+        .cursor_pointer()
+        .bg(rgb(if on_row { pal::ACCENT_ROW.get() } else { pal::BG.get() }))
+        .hover(|st| st.bg(rgb(if on_row { pal::ACCENT_ROW.get() } else { pal::HOVER.get() })))
+        .label(name.clone())
+        .test_id(&format!("pal-setting-{}", s.key))
+        .on_press(move || to_settings(w, SettingsJump::Setting(s.key)))
+        .child(name_text(&name, "Settings: ".len(), &m).flex_1().min_w(px(0.0)).truncate())
+        .child(ui(s.page).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())))
+}
+
+/// No command has what is typed: offer to search the settings for it.
+fn no_match(w: Ws, typed: String) -> View {
+    let search = typed.clone();
+    view()
+        .pt(px(14.0))
+        .pb(px(12.0))
+        .px(px(10.0))
+        .gap(px(8.0))
+        .child(ui(format!("No command matches “{typed}”.")).text_size(px(13.0)).text_color(rgb(pal::FG2.get())))
+        .child(
+            view()
+                .cursor_pointer()
+                .test_id("pal-search-settings")
+                .on_press(move || to_settings(w, SettingsJump::Search(search.clone())))
+                .child(ui(format!("Search settings for “{typed}” →")).text_size(px(13.0)).text_color(rgb(pal::ACCENT.get()))),
+        )
 }
 
 #[cfg(test)]

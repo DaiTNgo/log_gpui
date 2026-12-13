@@ -937,7 +937,7 @@ fn preview_pick(w: Ws, d: &Draft, source: String) -> View {
     let page = d.page.clone();
     let mut v = view().flex_row().items_center().gap(px(4.0)).px(px(4.0)).rounded(px(4.0)).test_id("format-preview-pick").child(mono(source).text_size(px(11.5)).text_color(rgb(pal::FG2.get())));
     if files.len() > 1 {
-        v = v.cursor_pointer().hover(|s| s.bg(rgb(pal::HOVER.get()))).label("Pick another open file this Log Format reads").child(ui("▾").text_size(px(11.0)).text_color(rgb(pal::MUTED.get()))).on_press(move || {
+        v = v.cursor_pointer().hover_bg().label("Pick another open file this Log Format reads").child(ui("▾").text_size(px(11.0)).text_color(rgb(pal::MUTED.get()))).on_press(move || {
             let items: Vec<nsh_core::element::desktop::MenuItem> = files
                 .iter()
                 .map(|(label, path)| {
@@ -1030,12 +1030,10 @@ fn aside(w: Ws, page: String) -> View {
     for (i, (name, t, _)) in log_core::log_format::BUILT_IN.iter().enumerate() {
         let p = page.clone();
         starts = starts.child(
-            view()
+            pressable()
                 .px(px(8.0))
                 .py(px(5.0))
                 .rounded(px(5.0))
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                 .test_id(&format!("format-start-{i}"))
                 .on_press(move || edit(w, &p, |d| d.template = t.to_string()))
                 .child(ui(*name).text_color(rgb(pal::FG.get())))
@@ -1054,12 +1052,10 @@ fn aside(w: Ws, page: String) -> View {
         let p = page.clone();
         let (d, ex) = token_help(tok);
         toks = toks.child(
-            view()
+            pressable()
                 .px(px(8.0))
                 .py(px(6.0))
                 .rounded(px(5.0))
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                 .test_id(&format!("token-{tok}"))
                 .on_press(move || {
                     edit(w, &p, |d| {

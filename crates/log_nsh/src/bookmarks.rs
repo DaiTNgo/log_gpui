@@ -54,19 +54,6 @@ pub fn target_strip(w: Ws, id: &'static str) -> impl IntoElement {
     })
 }
 
-/// A small text button of a card ("↑ More above", "+ Add lines").
-fn text_btn(label: impl IntoReactive<SharedString>, id: String, press: impl Fn() + 'static) -> View {
-    view()
-        .px(px(6.0))
-        .py(px(1.0))
-        .rounded(px(4.0))
-        .cursor_pointer()
-        .hover(|s| s.bg(rgb(pal::HOVER.get())))
-        .test_id(&id)
-        .on_press(press)
-        .child(ui(label).text_size(px(11.5)).text_color(rgb(pal::ACCENT.get())))
-}
-
 /// One line of a card: its number in the file and its stored text (whole,
 /// whatever columns show). A click on it goes to it in the view; × takes it
 /// out of the Bookmark. `dim` is a line in a gap, shown but not kept.
@@ -207,15 +194,8 @@ fn card(w: Ws, b: Bookmark, k: usize) -> View {
                     (false, true) => "+ Add lines",
                     (false, false) => "+ Add",
                 }).text_size(px(11.5)).text_color(rgb(if is_target { pal::BG.get() } else { pal::ACCENT.get() })));
-            let remove = view()
-                .w(px(24.0))
-                .h(px(24.0))
+            let remove = box_btn(24.0, 24.0, 5.0)
                 .flex_shrink_0()
-                .rounded(px(5.0))
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                 .label("Remove bookmark")
                 .test_id(&format!("bm-{k}-remove"))
                 .on_press(move || w.remove_bookmark(id))
@@ -262,12 +242,10 @@ fn card(w: Ws, b: Bookmark, k: usize) -> View {
                 } else {
                     let gaps = marks.open_gaps;
                     body = body.child(
-                        view()
+                        pressable()
                             .h(px(16.0))
                             .pl(px(56.0))
                             .justify_center()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(pal::HOVER.get())))
                             .label("Show the lines in between")
                             .test_id(&format!("bm-{k}-gap-{i}"))
                             .on_press(move || gaps.update(|v| v.push((id, row))))

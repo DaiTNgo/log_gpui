@@ -1020,14 +1020,12 @@ impl Ws {
 
     #[allow(clippy::too_many_arguments)]
     fn read(self, id: Option<u64>, space_label: String, recent_paths: Vec<PathBuf>, part: Option<usize>, again: Option<ToastAction>, guard: Option<Guard>, format: Option<log_core::log_format::FormatChoice>, files: impl FnOnce() -> (Vec<PathBuf>, Vec<String>) + Send + 'static) {
-        let Ws { root, next_id, status, recent, .. } = self;
+        let Ws { root, status, .. } = self;
         // The Static Log Spaces to look for the same files in, in sidebar order.
         let existing: Vec<(u64, String, Vec<SourceSpec>)> = match (&again, id) {
             (Some(_), None) => self.spaces.with_untracked(|v| v.iter().filter(|e| e.kind == SpaceKind::Static && !e.sources.is_empty()).map(|e| (e.id, e.name.clone(), e.sources.clone())).collect()),
             _ => Vec::new(),
         };
-        let say = move |t: String| self.say(t);
-        let activate = move |sp: Option<SharedSpace>| self.activate(sp);
         // A new Log Space, or files opened into one: the Done line says what.
         let say_opened = id.is_none() || guard.as_ref().is_some_and(|g| g.opened);
         let all = recent_paths;
@@ -1056,76 +1054,85 @@ impl Ws {
                     }
                 }
                 Ok(Ok(Opened::Read(sp))) => {
-                    let id = match id {
-                        Some(id) => {
-                            let Some(now) = self.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).cloned()) else {
-                                // Removed while it was read: it stays removed.
-                                status.set(String::new());
-                                return;
-                            };
-                            if let Some(g) = guard {
-                                if (&now.name, &now.sources, &now.names, &now.format) != (&g.base.name, &g.base.sources, &g.base.names, &g.base.format) {
-                                    // It changed meanwhile: read it again from what it is now.
-                                    status.set(String::new());
-                                    self.load_planned(id, g.opened, g.plan);
-                                    return;
-                                }
-                                if g.tabbed && !self.tabs.with_untracked(|v| v.iter().any(|t| t.space == id)) {
-                                    // Its tab was closed while it was read: it keeps the
-                                    // change, and stays closed (its lines are let go).
-                                    let space = Arc::new(sp);
-                                    self.spaces.update(|v| {
-                                        if let Some(e) = v.iter_mut().find(|e| e.id == id) {
-                                            e.read_from(&space);
-                                            e.loaded = None;
-                                        }
-                                    });
-                                    schedule_save(self);
-                                    status.set(String::new());
-                                    return;
-                                }
-                            }
-                            id
-                        }
-                        None => {
-                            let id = next_id.get_untracked();
-                            next_id.set(id + 1);
-                            id
-                        }
-                    };
-                    // What the Done line names: the file's own name, as the space shows it.
-                    let what = match sp.files.as_slice() {
-                        [one] => one.name.clone(),
-                        fs => format!("{} files", fs.len()),
-                    };
-                    let space = Arc::new(sp);
-                    self.put_loaded(id, SpaceKind::Static, space.clone());
-                    match part {
-                        Some(i) => self.show_file(id, i),
-                        None => activate(Some(SharedSpace { id, space, part: None })),
-                    }
-                    status.set(String::new());
-                    if say_opened {
-                        say(format!("Opened {what} in {space_label}"));
-                    }
-                    // Copies of a Device's files: its own Recent entry opens them again.
-                    let copies = crate::devices::copies_root();
-                    if !all.iter().all(|p| p.starts_with(&copies)) {
-                        let mut r = recent.get();
-                        picker::remember(&mut r, Recent::local(space_label, all));
-                        recent.set(r);
-                    }
+                    let Some((id, sp)) = self.read_into(id, guard, sp) else { return };
+                    self.show_read(id, sp, part, space_label, all, say_opened);
                 }
                 Ok(Err(e)) => {
                     status.set(String::new());
-                    say(format!("Could not open: {e}"));
+                    self.say(format!("Could not open: {e}"));
                 }
                 Err(e) => {
                     status.set(String::new());
-                    say(format!("Could not open: {e}"));
+                    self.say(format!("Could not open: {e}"));
                 }
             }
         }));
+    }
+
+    /// The id the read `sp` goes in: Log Space `id` (if it is still as it
+    /// was), or a new one. None: it goes nowhere now (removed meanwhile, read
+    /// again, or kept without a tab).
+    fn read_into(self, id: Option<u64>, guard: Option<Guard>, sp: Space) -> Option<(u64, Space)> {
+        let status = self.status;
+        let Some(id) = id else {
+            let id = self.next_id.get_untracked();
+            self.next_id.set(id + 1);
+            return Some((id, sp));
+        };
+        let Some(now) = self.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).cloned()) else {
+            // Removed while it was read: it stays removed.
+            status.set(String::new());
+            return None;
+        };
+        let Some(g) = guard else { return Some((id, sp)) };
+        if (&now.name, &now.sources, &now.names, &now.format) != (&g.base.name, &g.base.sources, &g.base.names, &g.base.format) {
+            // It changed meanwhile: read it again from what it is now.
+            status.set(String::new());
+            self.load_planned(id, g.opened, g.plan);
+            return None;
+        }
+        if g.tabbed && !self.tabs.with_untracked(|v| v.iter().any(|t| t.space == id)) {
+            // Its tab was closed while it was read: it keeps the
+            // change, and stays closed (its lines are let go).
+            let space = Arc::new(sp);
+            self.spaces.update(|v| {
+                if let Some(e) = v.iter_mut().find(|e| e.id == id) {
+                    e.read_from(&space);
+                    e.loaded = None;
+                }
+            });
+            schedule_save(self);
+            status.set(String::new());
+            return None;
+        }
+        Some((id, sp))
+    }
+
+    /// Shows the read `sp` as Log Space `id` (or its file `part` alone), says
+    /// so, and keeps the files `all` in Recent.
+    fn show_read(self, id: u64, sp: Space, part: Option<usize>, space_label: String, all: Vec<PathBuf>, say_opened: bool) {
+        // What the Done line names: the file's own name, as the space shows it.
+        let what = match sp.files.as_slice() {
+            [one] => one.name.clone(),
+            fs => format!("{} files", fs.len()),
+        };
+        let space = Arc::new(sp);
+        self.put_loaded(id, SpaceKind::Static, space.clone());
+        match part {
+            Some(i) => self.show_file(id, i),
+            None => self.activate(Some(SharedSpace { id, space, part: None })),
+        }
+        self.status.set(String::new());
+        if say_opened {
+            self.say(format!("Opened {what} in {space_label}"));
+        }
+        // Copies of a Device's files: its own Recent entry opens them again.
+        let copies = crate::devices::copies_root();
+        if !all.iter().all(|p| p.starts_with(&copies)) {
+            let mut r = self.recent.get();
+            picker::remember(&mut r, Recent::local(space_label, all));
+            self.recent.set(r);
+        }
     }
 
     /// Closes tab `i`: its Log Space stays in the sidebar. When it was the

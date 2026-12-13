@@ -503,14 +503,10 @@ pub fn body(w: Ws) -> View {
         for d in like {
             let n = d.name.clone();
             v = v.child(
-                view()
+                row_btn()
                     .h(px(30.0))
-                    .flex_row()
-                    .items_center()
                     .gap(px(8.0))
                     .px(px(14.0))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(pal::HOVER.get())))
                     .test_id(&format!("pk-device-{n}"))
                     .on_press(move || crate::picker_ui::nav(w, n.clone()))
                     .child(icon(ic::DEVICES, 14.0).text_color(rgb(pal::HINT.get())))
@@ -558,14 +554,10 @@ pub fn body(w: Ws) -> View {
         if e.is_dir {
             let (n2, into) = (name.clone(), format!("{full}/"));
             v = v.child(
-                view()
+                row_btn()
                     .h(px(30.0))
-                    .flex_row()
-                    .items_center()
                     .gap(px(8.0))
                     .px(px(14.0))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(pal::HOVER.get())))
                     .test_id(&format!("pk-dir-{}", e.name))
                     .on_press(move || crate::picker_ui::nav(w, format!("{n2}:{into}")))
                     .child(icon(ic::FOLDER, 14.0).text_color(rgb(pal::HINT.get())))
@@ -595,7 +587,7 @@ pub fn body(w: Ws) -> View {
         v = v.child(if archive || glob {
             row
         } else {
-            row.cursor_pointer().hover(|s| s.bg(rgb(pal::HOVER.get()))).on_press(move || {
+            row.cursor_pointer().hover_bg().on_press(move || {
                 let mut t = pk.ticks.get();
                 match t.iter().position(|x| *x == f2) {
                     Some(i) => {
@@ -732,16 +724,6 @@ pub fn footer(w: Ws) -> View {
 /// its fields keep their caret while the typed path changes.
 pub fn options(w: Ws) -> View {
     let o = w.pk.opt;
-    let pk_q = w.pk.q;
-    let parts = move || {
-        let q = pk_q.get();
-        match parse(&q) {
-            Some(Typed::Path(d, p)) => (d, device::dir_of(if p.is_empty() { "/" } else { &p }), if p.ends_with('/') || p.is_empty() { String::new() } else { p.rsplit('/').next().unwrap_or("").to_string() }),
-            Some(Typed::Device(d)) => (d, String::new(), String::new()),
-            Some(Typed::Command(d, _)) => (d, String::new(), String::new()),
-            None => (String::new(), String::new(), String::new()),
-        }
-    };
     let read = dynamic(move || {
         let copy = o.copy.get();
         seg(vec![
@@ -749,12 +731,36 @@ pub fn options(w: Ws) -> View {
             ("Copy whole once".into(), copy, "pk-opt-copy".into(), Rc::new(move || o.copy.set(true))),
         ])
     });
-    let chips = dynamic(move || {
-        let (cur, _, _) = parts();
+    view()
+        .gap(px(6.0))
+        .child(orow("Read", read))
+        .child(orow("Devices", device_chips(w)))
+        .child(orow("Folder · files", folder_files(w)))
+        .child(start_row(w))
+        .child(into_row(w))
+        .child(name_row(w))
+        .child(orow("", command_row(w)))
+}
+
+/// The Device, the folder and the file name (or glob) typed in the picker's field.
+fn typed_parts(w: Ws) -> (String, String, String) {
+    let q = w.pk.q.get();
+    match parse(&q) {
+        Some(Typed::Path(d, p)) => (d, device::dir_of(if p.is_empty() { "/" } else { &p }), if p.ends_with('/') || p.is_empty() { String::new() } else { p.rsplit('/').next().unwrap_or("").to_string() }),
+        Some(Typed::Device(d)) => (d, String::new(), String::new()),
+        Some(Typed::Command(d, _)) => (d, String::new(), String::new()),
+        None => (String::new(), String::new(), String::new()),
+    }
+}
+
+/// A chip per Device whose files can be followed; the typed one is chosen.
+fn device_chips(w: Ws) -> impl IntoElement {
+    dynamic(move || {
+        let (cur, _, _) = typed_parts(w);
         let mut v = view().flex_row().items_center().gap(px(5.0));
         for d in followable(w) {
             let here = d.name == cur;
-            let nq = on_device(&pk_q.get_untracked(), &d.name);
+            let nq = on_device(&w.pk.q.get_untracked(), &d.name);
             v = v.child(
                 view()
                     .h(px(22.0))
@@ -773,55 +779,40 @@ pub fn options(w: Ws) -> View {
             );
         }
         v
-    });
-    let field = |w_px: f32, label: &'static str, id: &'static str, value: Rc<dyn Fn() -> String>, on: Rc<dyn Fn(String)>| {
-        input()
-            .w(px(w_px))
-            .h(px(24.0))
-            .px(px(7.0))
-            .rounded(px(5.0))
-            .border_1()
-            .border_color(rgb(pal::LINE.get()))
-            .font_family(MONO)
-            .text_size(px(12.0))
-            .label(label)
-            .value(move || value())
-            .on_change(move |s: &str| on(s.to_string()))
-            .test_id(id)
-    };
-    let p1 = parts.clone();
-    let p2 = parts.clone();
-    let p3 = parts.clone();
-    let p4 = parts.clone();
-    let folder = view()
+    })
+}
+
+/// A mono field of Options, `w_px` wide.
+fn opt_field(w_px: f32, label: &'static str, id: &'static str) -> nsh_core::element::Input {
+    input().w(px(w_px)).h(px(24.0)).px(px(7.0)).rounded(px(5.0)).border_1().border_color(rgb(pal::LINE.get())).font_family(MONO).text_size(px(12.0)).label(label).test_id(id)
+}
+
+/// The folder and the file name (or glob) apart: each edits the typed path.
+fn folder_files(w: Ws) -> View {
+    let pk_q = w.pk.q;
+    view()
         .flex_row()
         .items_center()
         .gap(px(6.0))
-        .child(field(
-            220.0,
-            "Folder",
-            "pk-opt-folder",
-            Rc::new(move || p1().1),
-            Rc::new(move |s| {
-                let (d, _, f) = p2();
-                let dir = if s.ends_with('/') || s.is_empty() { s } else { format!("{s}/") };
-                pk_q.set(format!("{d}:{dir}{f}"));
-            }),
-        ))
-        .child(field(
-            150.0,
-            "File name or glob",
-            "pk-opt-files",
-            Rc::new(move || p3().2),
-            Rc::new(move |s| {
-                let (d, dir, _) = p4();
-                pk_q.set(format!("{d}:{dir}{s}"));
-            }),
-        ));
-    let when_row = dynamic(move || {
+        .child(opt_field(220.0, "Folder", "pk-opt-folder").value(move || typed_parts(w).1).on_change(move |s: &str| {
+            let s = s.to_string();
+            let (d, _, f) = typed_parts(w);
+            let dir = if s.ends_with('/') || s.is_empty() { s } else { format!("{s}/") };
+            pk_q.set(format!("{d}:{dir}{f}"));
+        }))
+        .child(opt_field(150.0, "File name or glob", "pk-opt-files").value(move || typed_parts(w).2).on_change(move |s: &str| {
+            let (d, dir, _) = typed_parts(w);
+            pk_q.set(format!("{d}:{dir}{s}"));
+        }))
+}
+
+/// Start from (Follow), or Rotated (Copy).
+fn start_row(w: Ws) -> impl IntoElement {
+    let o = w.pk.opt;
+    dynamic(move || {
         if o.copy.get() {
             let rot = o.rot.get();
-            let (_, _, _) = parts();
+            let (_, _, _) = typed_parts(w);
             let found: Vec<String> = targets(w).map(|(_, what, _)| what.iter().filter_map(|f| if let Follow::File(p) = f { Some(p.clone()) } else { None }).collect()).unwrap_or_default();
             let extra: Vec<String> = rotated_of(w, &found).iter().map(|p| p.rsplit('/').next().unwrap_or(p).to_string()).collect();
             let hint = if extra.is_empty() { "none here".to_string() } else { extra.join(", ") };
@@ -843,57 +834,41 @@ pub fn options(w: Ws) -> View {
         let s = |label: &str, v: Since, id: &str| (label.to_string(), since == v, id.to_string(), Rc::new(move || o.since.set(v)) as Rc<dyn Fn()>);
         let mut row = view().flex_row().items_center().gap(px(8.0)).child(seg(vec![s("Newest lines", Since::Newest, "pk-opt-newest"), s("Last 1h", Since::Hour, "pk-opt-1h"), s("Last 24h", Since::Day, "pk-opt-24h"), s("A time…", Since::Time, "pk-opt-time")]));
         if since == Since::Time {
-            row = row.child(
-                input()
-                    .w(px(150.0))
-                    .h(px(24.0))
-                    .px(px(7.0))
-                    .rounded(px(5.0))
-                    .border_1()
-                    .border_color(rgb(pal::LINE.get()))
-                    .font_family(MONO)
-                    .text_size(px(12.0))
-                    .placeholder("10:00 or 2026-12-12 09:30")
-                    .label("Start from")
-                    .value(o.at)
-                    .on_change(move |t: &str| o.at.set(t.to_string()))
-                    .test_id("pk-opt-at"),
-            );
+            row = row.child(opt_field(150.0, "Start from", "pk-opt-at").placeholder("10:00 or 2026-12-12 09:30").value(o.at).on_change(move |t: &str| o.at.set(t.to_string())));
         }
         orow("Start from", row)
-    });
-    let into_row = dynamic(move || {
+    })
+}
+
+/// Into: a new Live Log Space or one following this Device (Copy: a new Static one).
+fn into_row(w: Ws) -> impl IntoElement {
+    let o = w.pk.opt;
+    dynamic(move || {
         if o.copy.get() {
             return orow("Into", view().child(ui("a new Static Log Space").text_size(px(12.0)).text_color(rgb(pal::FG2.get()))));
         }
-        let (d, _, _) = parts();
+        let (d, _, _) = typed_parts(w);
         let items = into_opts(w, &d, true).into_iter().filter(|x| x.ok).take(4).map(|x| (if x.id.ends_with("-new") { "New Log Space".to_string() } else { x.label.trim_end_matches(" (Live)").to_string() }, x.on, x.id, x.pick)).collect();
         orow("Into", seg(items))
-    });
-    let name_row = dynamic(move || {
+    })
+}
+
+/// The new Live Log Space's name (Follow into a new one only).
+fn name_row(w: Ws) -> impl IntoElement {
+    let o = w.pk.opt;
+    dynamic(move || {
         if o.copy.get() || w.live.pk.into.get().is_some() {
             return view();
         }
-        let (d, _, _) = untracked(parts);
-        orow(
-            "Name",
-            input()
-                .w(px(220.0))
-                .h(px(24.0))
-                .px(px(7.0))
-                .rounded(px(5.0))
-                .border_1()
-                .border_color(rgb(pal::LINE.get()))
-                .font_family(MONO)
-                .text_size(px(12.0))
-                .placeholder(d)
-                .label("Log Space name")
-                .value(move || o.live_name.get().unwrap_or_default())
-                .on_change(move |t: &str| o.live_name.set(Some(t.to_string())))
-                .test_id("pk-opt-name"),
-        )
-    });
-    let command = view()
+        let (d, _, _) = untracked(move || typed_parts(w));
+        orow("Name", opt_field(220.0, "Log Space name", "pk-opt-name").placeholder(d).value(move || o.live_name.get().unwrap_or_default()).on_change(move |t: &str| o.live_name.set(Some(t.to_string()))))
+    })
+}
+
+/// "Run a command instead…": the field turns to `device$ `.
+fn command_row(w: Ws) -> View {
+    let o = w.pk.opt;
+    view()
         .flex_row()
         .items_center()
         .gap(px(8.0))
@@ -901,12 +876,11 @@ pub fn options(w: Ws) -> View {
         .cursor_pointer()
         .test_id("pk-opt-command")
         .on_press(move || {
-            let (d, _, _) = untracked(parts);
+            let (d, _, _) = untracked(move || typed_parts(w));
             o.copy.set(false);
             crate::picker_ui::nav(w, format!("{d}$ "));
             w.pk.field.focus();
         })
         .child(ui("Run a command instead…").text_size(px(12.0)).text_color(rgb(pal::ACCENT.get())))
-        .child(mono("e.g. journalctl -f").text_size(px(11.0)).text_color(rgb(pal::FAINT.get())));
-    view().gap(px(6.0)).child(orow("Read", read)).child(orow("Devices", chips)).child(orow("Folder · files", folder)).child(when_row).child(into_row).child(name_row).child(orow("", command))
+        .child(mono("e.g. journalctl -f").text_size(px(11.0)).text_color(rgb(pal::FAINT.get())))
 }

@@ -408,3 +408,34 @@ pub(crate) fn plural<N: std::fmt::Display + PartialEq + From<u8>>(n: N, word: &s
     let s = if n == N::from(1) { "" } else { "s" };
     format!("{n} {word}{s}")
 }
+
+// ----- buttons --------------------------------------------------------------
+
+/// The HOVER ground under the pointer, on anything that can be pressed.
+pub(crate) trait HoverBg: Interactive {
+    fn hover_bg(self) -> Self {
+        self.hover(|s| s.bg(rgb(pal::HOVER.get())))
+    }
+}
+
+impl<T: Interactive> HoverBg for T {}
+
+/// Something to press: the pointer cursor, and the HOVER ground under it.
+pub(crate) fn pressable() -> View {
+    view().cursor_pointer().hover_bg()
+}
+
+/// A `w`×`h` button with its icon or glyph in the middle, corners of `radius`.
+pub(crate) fn box_btn(w: f32, h: f32, radius: f32) -> View {
+    pressable().w(px(w)).h(px(h)).rounded(px(radius)).items_center().justify_center()
+}
+
+/// A row to press (a menu item, a list row): its children side by side, centered across.
+pub(crate) fn row_btn() -> View {
+    pressable().flex_row().items_center()
+}
+
+/// A small accent text button ("↑ More above", "+ Add lines").
+pub(crate) fn text_btn(label: impl IntoReactive<SharedString>, id: String, press: impl Fn() + 'static) -> View {
+    pressable().px(px(6.0)).py(px(1.0)).rounded(px(4.0)).test_id(&id).on_press(press).child(ui(label).text_size(px(11.5)).text_color(rgb(pal::ACCENT.get())))
+}

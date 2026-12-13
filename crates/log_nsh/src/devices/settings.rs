@@ -96,121 +96,11 @@ pub fn form(w: Ws, name: String) -> View {
 
 fn body(w: Ws, name: &str, d: Device) -> View {
     let n = name.to_string();
-    let saved = w.dev.get(name);
-    let changed = saved.as_ref() != Some(&d);
-    let mut v = view().gap(px(4.0));
-
-    // Head: name and Save / Revert.
-    let (a, b) = (n.clone(), n.clone());
-    v = v.child(
-        view()
-            .flex_row()
-            .items_center()
-            .gap(px(8.0))
-            .child(icon(super::dock::kind_icon(d.kind), 16.0).text_color(rgb(pal::MUTED.get())))
-            .child(ui(format!("{} · Settings", name)).flex_1().text_size(px(15.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG.get())))
-            .child(if changed { super::tab::button("Revert", "set-revert", false, move || w.dev.drafts.update(|m| { m.remove(&a); })) } else { view() })
-            .child(super::tab::button("Save", "set-save", changed, move || save(w, &b))),
-    );
-
-    // Connect with.
-    let kinds = Kind::ALL
-        .iter()
-        .map(|&k| {
-            let n = n.clone();
-            (k.label().to_string(), d.kind == k, format!("set-kind-{}", k.word()), Box::new(move || edit(w, &n, |d| d.kind = k)) as Box<dyn Fn()>)
-        })
-        .collect();
-    v = v.child(section("Connect with", "How the app reaches this device. The rest of the page follows the choice.")).child(segments(kinds)).child(text(d.kind.help()).font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::HINT.get())).pt(px(4.0)));
-
-    // Address.
-    let name_f = field(w, &n, "Name", "set-name", false, |d| d.name.clone(), |d, s| d.name = s.to_string());
-    match d.kind {
-        Kind::Ssh | Kind::Telnet => {
-            v = v
-                .child(section("Address", if d.kind == Kind::Ssh { "Where the app reaches this machine." } else { "For devices with no SSH." }))
-                .child(view().flex_row().gap(px(10.0)).child(name_f).child(field(w, &n, "Host", "set-host", true, |d| d.host.clone(), |d, s| d.host = s.to_string())))
-                .child(
-                    view()
-                        .flex_row()
-                        .gap(px(10.0))
-                        .pt(px(8.0))
-                        .child(field(w, &n, "User", "set-user", true, |d| d.user.clone(), |d, s| d.user = s.to_string()))
-                        .child(field(w, &n, "Port", "set-port", true, |d| d.port.to_string(), |d, s| d.port = s.trim().parse().unwrap_or(0))),
-                );
-        }
-        Kind::Adb => {
-            v = v
-                .child(section("Device", "Over a USB cable (its serial), or over Wi-Fi with Wireless debugging (its address)."))
-                .child(view().flex_row().gap(px(10.0)).child(name_f).child(field(w, &n, "Serial (USB)", "set-adb-serial", true, |d| d.adb_serial.clone(), |d, s| d.adb_serial = s.to_string())))
-                .child(
-                    view()
-                        .flex_row()
-                        .gap(px(10.0))
-                        .pt(px(8.0))
-                        .child(field(w, &n, "Address (Wi-Fi)", "set-host", true, |d| d.host.clone(), |d, s| d.host = s.to_string()))
-                        .child(field(w, &n, "Port", "set-port", true, |d| d.port.to_string(), |d, s| d.port = s.trim().parse().unwrap_or(0))),
-                );
-        }
-        Kind::Serial => {
-            v = v
-                .child(section("Port", "A USB-serial adapter or a board’s own USB port. Only one app can open a port at a time."))
-                .child(view().flex_row().gap(px(10.0)).child(name_f).child(field(w, &n, "Port", "set-serial-port", true, |d| d.serial_port.clone(), |d, s| d.serial_port = s.to_string())))
-                .child(view().flex_row().gap(px(10.0)).pt(px(8.0)).child(field(w, &n, "Baud rate", "set-baud", true, |d| d.baud.to_string(), |d, s| d.baud = s.trim().parse().unwrap_or(0))).child(view().flex_1()));
-        }
-    }
-
-    // Sign in.
+    let v = head(view().gap(px(4.0)), w, &n, &d);
+    let v = connect_with(v, w, &n, &d);
+    let mut v = address(v, w, &n, &d);
     if d.kind == Kind::Ssh {
-        let ways = [SignIn::Agent, SignIn::Key, SignIn::Password]
-            .iter()
-            .map(|&s| {
-                let n = n.clone();
-                (s.label().to_string(), d.sign_in == s, format!("set-signin-{}", s.label().to_lowercase().replace(' ', "-")), Box::new(move || edit(w, &n, |d| d.sign_in = s)) as Box<dyn Fn()>)
-            })
-            .collect();
-        v = v.child(section("Sign in", "How the app proves it is you.")).child(segments(ways));
-        v = v.child(match d.sign_in {
-            SignIn::Agent => view().pt(px(6.0)).child(text("The private key stays in the agent; the app only asks it to sign.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::HINT.get()))),
-            SignIn::Key => view()
-                .pt(px(8.0))
-                .gap(px(4.0))
-                .child(field(w, &n, "Key file", "set-key", true, |d| d.key_path.clone(), |d, s| d.key_path = s.to_string()))
-                .child(text("If the key has a passphrase, the app asks for it when connecting.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::HINT.get()))),
-            SignIn::Password => view().pt(px(6.0)).child(text("Asked when connecting; kept in the Keychain only if you say so there.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::HINT.get()))),
-        });
-        let n2 = n.clone();
-        v = v.child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(10.0))
-                .pt(px(10.0))
-                .cursor_pointer()
-                .test_id("set-asks")
-                .on_press(move || edit(w, &n2, |d| d.asks = !d.asks))
-                .child(switch(d.asks))
-                .child(view().child(ui("Device asks more questions after sign-in").text_color(rgb(pal::FG.get()))).child(ui("Such as a one-time code. Answers are never stored.").text_size(px(11.5)).text_color(rgb(pal::HINT.get())))),
-        );
-        if d.asks {
-            v = v.child(text("This device will never reconnect by itself. After a lost connection it waits for you to press Retry.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::WARN_TEXT.get())).pt(px(6.0)));
-        }
-
-        // Route: a Jump Server.
-        let others: Vec<String> = w.dev.list.with(|l| l.iter().filter(|o| o.kind == Kind::Ssh && o.name != name).map(|o| o.name.clone()).collect());
-        let mut choices: Vec<(String, bool, String, Box<dyn Fn()>)> = Vec::new();
-        let n3 = n.clone();
-        choices.push(("None (direct)".to_string(), d.jump.is_none(), "set-jump-none".to_string(), Box::new(move || edit(w, &n3, |d| d.jump = None))));
-        for o in others {
-            let n = n.clone();
-            let o2 = o.clone();
-            choices.push((o.clone(), d.jump.as_deref() == Some(o.as_str()), format!("set-jump-{o}"), Box::new(move || edit(w, &n, |d| d.jump = Some(o2.clone())))));
-        }
-        let route = match &d.jump {
-            Some(j) => format!("This Mac → {j} → {}", d.name),
-            None => format!("This Mac → {}", d.name),
-        };
-        v = v.child(section("Route", "Go through a Jump Server when this machine is not reachable directly.")).child(segments(choices)).child(mono(route).text_size(px(11.5)).text_color(rgb(pal::MUTED.get())).pt(px(6.0)).test_id("set-route"));
+        v = route(sign_in(v, w, &n, &d), w, &n, &d);
     }
     if d.kind == Kind::Telnet {
         v = v
@@ -223,11 +113,145 @@ fn body(w: Ws, name: &str, d: Device) -> View {
     v = v
         .child(section("Default Logs", "Paths or globs of this Device’s logs, ticked when it is opened without a path. A glob that matches nothing still shows."))
         .child(field(w, &n, "Paths or globs, comma-separated", "set-default-logs", true, |d| d.default_logs.clone(), |d, s| d.default_logs = s.to_string()));
+    v = tags(v, w, &n, &d);
 
-    // Tags (no Device Group: the dock is flat).
+    // Where it came from.
+    if let Some(alias) = &d.imported {
+        let nr = n.clone();
+        v = v.child(section("Source", "The app does not read the config while connecting. Edits here are kept.")).child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(10.0))
+                .child(ui(format!("Imported from ~/.ssh/config · Host {alias}")).text_color(rgb(pal::FG2.get())))
+                .child(super::tab::button("Refresh from config", "set-refresh-config", false, move || refresh(w, &nr))),
+        );
+    }
+    remove(v, w, &n)
+}
+
+/// Head: name and Save / Revert.
+fn head(v: View, w: Ws, n: &str, d: &Device) -> View {
+    let changed = w.dev.get(n).as_ref() != Some(d);
+    let (a, b) = (n.to_string(), n.to_string());
+    v.child(
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .child(icon(super::dock::kind_icon(d.kind), 16.0).text_color(rgb(pal::MUTED.get())))
+            .child(ui(format!("{} · Settings", n)).flex_1().text_size(px(15.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG.get())))
+            .child(if changed { super::tab::button("Revert", "set-revert", false, move || w.dev.drafts.update(|m| { m.remove(&a); })) } else { view() })
+            .child(super::tab::button("Save", "set-save", changed, move || save(w, &b))),
+    )
+}
+
+/// Connect with: SSH, ADB, Serial, Telnet.
+fn connect_with(v: View, w: Ws, n: &str, d: &Device) -> View {
+    let kinds = Kind::ALL
+        .iter()
+        .map(|&k| {
+            let n = n.to_string();
+            (k.label().to_string(), d.kind == k, format!("set-kind-{}", k.word()), Box::new(move || edit(w, &n, |d| d.kind = k)) as Box<dyn Fn()>)
+        })
+        .collect();
+    v.child(section("Connect with", "How the app reaches this device. The rest of the page follows the choice.")).child(segments(kinds)).child(text(d.kind.help()).font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::HINT.get())).pt(px(4.0)))
+}
+
+/// Address (or the ADB device, or the serial port), with the Name.
+fn address(v: View, w: Ws, n: &str, d: &Device) -> View {
+    let name_f = field(w, n, "Name", "set-name", false, |d| d.name.clone(), |d, s| d.name = s.to_string());
+    match d.kind {
+        Kind::Ssh | Kind::Telnet => v
+            .child(section("Address", if d.kind == Kind::Ssh { "Where the app reaches this machine." } else { "For devices with no SSH." }))
+            .child(view().flex_row().gap(px(10.0)).child(name_f).child(field(w, n, "Host", "set-host", true, |d| d.host.clone(), |d, s| d.host = s.to_string())))
+            .child(
+                view()
+                    .flex_row()
+                    .gap(px(10.0))
+                    .pt(px(8.0))
+                    .child(field(w, n, "User", "set-user", true, |d| d.user.clone(), |d, s| d.user = s.to_string()))
+                    .child(field(w, n, "Port", "set-port", true, |d| d.port.to_string(), |d, s| d.port = s.trim().parse().unwrap_or(0))),
+            ),
+        Kind::Adb => v
+            .child(section("Device", "Over a USB cable (its serial), or over Wi-Fi with Wireless debugging (its address)."))
+            .child(view().flex_row().gap(px(10.0)).child(name_f).child(field(w, n, "Serial (USB)", "set-adb-serial", true, |d| d.adb_serial.clone(), |d, s| d.adb_serial = s.to_string())))
+            .child(
+                view()
+                    .flex_row()
+                    .gap(px(10.0))
+                    .pt(px(8.0))
+                    .child(field(w, n, "Address (Wi-Fi)", "set-host", true, |d| d.host.clone(), |d, s| d.host = s.to_string()))
+                    .child(field(w, n, "Port", "set-port", true, |d| d.port.to_string(), |d, s| d.port = s.trim().parse().unwrap_or(0))),
+            ),
+        Kind::Serial => v
+            .child(section("Port", "A USB-serial adapter or a board’s own USB port. Only one app can open a port at a time."))
+            .child(view().flex_row().gap(px(10.0)).child(name_f).child(field(w, n, "Port", "set-serial-port", true, |d| d.serial_port.clone(), |d, s| d.serial_port = s.to_string())))
+            .child(view().flex_row().gap(px(10.0)).pt(px(8.0)).child(field(w, n, "Baud rate", "set-baud", true, |d| d.baud.to_string(), |d, s| d.baud = s.trim().parse().unwrap_or(0))).child(view().flex_1())),
+    }
+}
+
+/// Sign in (SSH): the way, its note, and whether the device asks more.
+fn sign_in(v: View, w: Ws, n: &str, d: &Device) -> View {
+    let ways = [SignIn::Agent, SignIn::Key, SignIn::Password]
+        .iter()
+        .map(|&s| {
+            let n = n.to_string();
+            (s.label().to_string(), d.sign_in == s, format!("set-signin-{}", s.label().to_lowercase().replace(' ', "-")), Box::new(move || edit(w, &n, |d| d.sign_in = s)) as Box<dyn Fn()>)
+        })
+        .collect();
+    let mut v = v.child(section("Sign in", "How the app proves it is you.")).child(segments(ways));
+    v = v.child(match d.sign_in {
+        SignIn::Agent => view().pt(px(6.0)).child(text("The private key stays in the agent; the app only asks it to sign.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::HINT.get()))),
+        SignIn::Key => view()
+            .pt(px(8.0))
+            .gap(px(4.0))
+            .child(field(w, n, "Key file", "set-key", true, |d| d.key_path.clone(), |d, s| d.key_path = s.to_string()))
+            .child(text("If the key has a passphrase, the app asks for it when connecting.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::HINT.get()))),
+        SignIn::Password => view().pt(px(6.0)).child(text("Asked when connecting; kept in the Keychain only if you say so there.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::HINT.get()))),
+    });
+    let n2 = n.to_string();
+    v = v.child(
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(10.0))
+            .pt(px(10.0))
+            .cursor_pointer()
+            .test_id("set-asks")
+            .on_press(move || edit(w, &n2, |d| d.asks = !d.asks))
+            .child(switch(d.asks))
+            .child(view().child(ui("Device asks more questions after sign-in").text_color(rgb(pal::FG.get()))).child(ui("Such as a one-time code. Answers are never stored.").text_size(px(11.5)).text_color(rgb(pal::HINT.get())))),
+    );
+    if d.asks {
+        v = v.child(text("This device will never reconnect by itself. After a lost connection it waits for you to press Retry.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::WARN_TEXT.get())).pt(px(6.0)));
+    }
+    v
+}
+
+/// Route (SSH): a Jump Server, or none.
+fn route(v: View, w: Ws, n: &str, d: &Device) -> View {
+    let others: Vec<String> = w.dev.list.with(|l| l.iter().filter(|o| o.kind == Kind::Ssh && o.name != n).map(|o| o.name.clone()).collect());
+    let mut choices: Vec<(String, bool, String, Box<dyn Fn()>)> = Vec::new();
+    let n3 = n.to_string();
+    choices.push(("None (direct)".to_string(), d.jump.is_none(), "set-jump-none".to_string(), Box::new(move || edit(w, &n3, |d| d.jump = None))));
+    for o in others {
+        let n = n.to_string();
+        let o2 = o.clone();
+        choices.push((o.clone(), d.jump.as_deref() == Some(o.as_str()), format!("set-jump-{o}"), Box::new(move || edit(w, &n, |d| d.jump = Some(o2.clone())))));
+    }
+    let route = match &d.jump {
+        Some(j) => format!("This Mac → {j} → {}", d.name),
+        None => format!("This Mac → {}", d.name),
+    };
+    v.child(section("Route", "Go through a Jump Server when this machine is not reachable directly.")).child(segments(choices)).child(mono(route).text_size(px(11.5)).text_color(rgb(pal::MUTED.get())).pt(px(6.0)).test_id("set-route"))
+}
+
+/// Tags (no Device Group: the dock is flat): chips and a field to add one.
+fn tags(v: View, w: Ws, n: &str, d: &Device) -> View {
     let mut chips = view().flex_row().flex_wrap().gap(px(6.0)).items_center();
     for t in d.tags.clone() {
-        let n = n.clone();
+        let n = n.to_string();
         let t2 = t.clone();
         chips = chips.child(
             view()
@@ -243,7 +267,7 @@ fn body(w: Ws, name: &str, d: Device) -> View {
         );
     }
     let new_tag = signal(String::new());
-    let n4 = n.clone();
+    let n4 = n.to_string();
     chips = chips.child(
         input()
             .w(px(120.0))
@@ -269,25 +293,14 @@ fn body(w: Ws, name: &str, d: Device) -> View {
             })
             .test_id("set-tag-new"),
     );
-    v = v.child(section("Tags", "Devices are shared by every Project. The Devices dock’s filter finds them by tag.")).child(chips);
+    v.child(section("Tags", "Devices are shared by every Project. The Devices dock’s filter finds them by tag.")).child(chips)
+}
 
-    // Where it came from.
-    if let Some(alias) = &d.imported {
-        let nr = n.clone();
-        v = v.child(section("Source", "The app does not read the config while connecting. Edits here are kept.")).child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(10.0))
-                .child(ui(format!("Imported from ~/.ssh/config · Host {alias}")).text_color(rgb(pal::FG2.get())))
-                .child(super::tab::button("Refresh from config", "set-refresh-config", false, move || refresh(w, &nr))),
-        );
-    }
-
-    // Remove (asks first).
+/// Remove (asks first).
+fn remove(v: View, w: Ws, n: &str) -> View {
     let ask = signal(false);
-    let n5 = n.clone();
-    v = v.child(section("Remove", "Log Spaces that read from this device keep the lines they already have.")).child(dynamic(move || {
+    let n5 = n.to_string();
+    v.child(section("Remove", "Log Spaces that read from this device keep the lines they already have.")).child(dynamic(move || {
         let n = n5.clone();
         if ask.get() {
             view()
@@ -300,8 +313,7 @@ fn body(w: Ws, name: &str, d: Device) -> View {
         } else {
             view().flex_row().child(super::tab::button("Delete Device…", "set-delete", false, move || ask.set(true)))
         }
-    }));
-    v
+    }))
 }
 
 /// Refresh from config: the Device takes what its Host says now; the form shows it.
