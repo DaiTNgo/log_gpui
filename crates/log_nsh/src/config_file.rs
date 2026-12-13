@@ -12,7 +12,7 @@ pub fn path(name: &str) -> PathBuf {
 
 /// What the config file `name` holds (None: there is none, or it cannot be read).
 pub fn read(name: &str) -> Option<String> {
-    std::fs::read_to_string(path(name)).ok()
+    log_core::fail::read_text(&path(name), name)
 }
 
 /// Replaces the config file `name` with `text`, whole.
@@ -28,7 +28,10 @@ pub fn write_to(f: &Path, text: &str) {
         _ => Ok(()),
     };
     if let Err(e) = made.and_then(|()| log_core::fs_util::write_atomic(f, text.as_bytes())) {
-        log::warn!("could not write {}: {e}", f.display());
+        // A save on every change of a setting repeats while the disk is full.
+        if log_core::fail::limited(&format!("write {}", f.display())) {
+            log::warn!("write config file failed: {} ({}): {}", log_core::fail::file_name(f), f.display(), log_core::fail::describe(&e));
+        }
     }
 }
 

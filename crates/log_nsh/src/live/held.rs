@@ -399,7 +399,7 @@ impl LiveFile {
                 match &s {
                     SourceStatus::Reconnecting => {
                         if self.lost.is_none() {
-                            log::warn!("live file {} on {}: connection lost, reconnecting", self.name, self.device);
+                            log::warn!("live connection lost: {} (Device {}): reconnecting", self.name, self.device);
                         }
                         let tries = self.lost.as_ref().map_or(1, |l| l.tries + 1);
                         let at = self.lost.as_ref().map_or_else(now, |l| l.at.clone());

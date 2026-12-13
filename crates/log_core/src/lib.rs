@@ -12,6 +12,7 @@ pub mod columns;
 pub mod count;
 pub mod density;
 pub mod extract;
+pub mod fail;
 pub mod filter;
 pub mod filter_index;
 pub mod fs_util;

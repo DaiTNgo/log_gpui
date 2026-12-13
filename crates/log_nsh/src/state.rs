@@ -1061,12 +1061,12 @@ impl Ws {
                     self.show_read(id, sp, part, space_label, all, say_opened);
                 }
                 Ok(Err(e)) => {
-                    log::warn!("could not open Log Space \"{label_for_log}\": {e}");
+                    log::warn!("open Log Space failed: {} files ({label_for_log}): {}", count, log_core::fail::describe(&e));
                     status.set(String::new());
                     self.say(format!("Could not open: {e}"));
                 }
                 Err(e) => {
-                    log::warn!("could not open Log Space \"{label_for_log}\": {e}");
+                    log::warn!("open Log Space failed: the background task ended, {} files ({label_for_log}): {e}", count);
                     status.set(String::new());
                     self.say(format!("Could not open: {e}"));
                 }

@@ -23,15 +23,23 @@ fn extras_file() -> PathBuf {
 
 impl Store {
     pub fn load() -> Self {
-        let extras = std::fs::read_to_string(extras_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let extras = log_core::fail::read_json(&extras_file(), "devices");
         Store { servers: ServerStore::load(&servers_file()), extras }
     }
 
     pub fn save(&self) -> Result<(), String> {
-        let _ = std::fs::create_dir_all(config_dir());
-        self.servers.save_to(&servers_file()).map_err(|e| e.to_string())?;
+        if let Err(e) = std::fs::create_dir_all(config_dir()) {
+            log::warn!("save devices failed: config folder could not be made ({}): {}", config_dir().display(), log_core::fail::describe(&e));
+        }
+        self.servers.save_to(&servers_file()).map_err(|e| {
+            log::warn!("save devices failed: servers.json ({}): {}", servers_file().display(), log_core::fail::describe(&e));
+            e.to_string()
+        })?;
         let text = serde_json::to_string_pretty(&self.extras).map_err(|e| e.to_string())?;
-        log_core::fs_util::write_atomic(&extras_file(), text.as_bytes()).map_err(|e| e.to_string())
+        log_core::fs_util::write_atomic(&extras_file(), text.as_bytes()).map_err(|e| {
+            log::warn!("save devices failed: devices.json ({}): {}", extras_file().display(), log_core::fail::describe(&e));
+            e.to_string()
+        })
     }
 
     /// Every Device, sorted by name.

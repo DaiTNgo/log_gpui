@@ -303,11 +303,11 @@ impl Space {
                     parsed.push((path.clone(), p, false));
                 }
                 Err(e) if e.kind() == io::ErrorKind::NotFound || matches!(path.try_exists(), Ok(false)) => {
-                    log::warn!("could not read {}: not found", path.display());
+                    log::warn!("read file failed: not found ({}); kept as a missing file", path.display());
                     parsed.push((path.clone(), ParsedFile::failed(format!("{}: not found", path.display())), true));
                 }
                 Err(e) => {
-                    log::warn!("could not read {}: {e}", path.display());
+                    log::warn!("read file failed: {} ({}): {}", log_core::fail::file_name(path), path.display(), log_core::fail::describe(&e));
                     return Err(io::Error::new(e.kind(), format!("{}: {e}", path.display())));
                 }
             }

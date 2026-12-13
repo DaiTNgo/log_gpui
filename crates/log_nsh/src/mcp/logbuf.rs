@@ -9,9 +9,13 @@
 //!
 //! Lines logged anywhere in the app must never carry the content of the
 //! user's logs, passwords or tokens: names, paths and counts only.
+//!
+//! [`install`] also installs a panic hook ([`install_panic_hook`]): a panic
+//! on any thread becomes an `error` record with its message, source place,
+//! thread and a short backtrace of this app's own frames.
 
 use std::collections::VecDeque;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, Once, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
@@ -143,6 +147,114 @@ pub fn install() {
     if log::set_boxed_logger(Box::new(Logger { inner })).is_ok() {
         log::set_max_level(max);
     }
+    install_panic_hook();
+}
+
+/// The target of the record a panic leaves.
+const PANIC_TARGET: &str = "log_nsh::panic";
+/// The most characters of a panic message kept.
+const PANIC_MESSAGE_MAX: usize = 300;
+/// The most frames of the backtrace kept.
+const PANIC_FRAMES: usize = 8;
+
+/// Makes a panic an `error` record in the ring, then runs the hook that was
+/// set before (so stderr and the platform's own report are as they were).
+/// Once only: a second call does nothing.
+///
+/// The record reads `panic: <message> at <file>:<line> on thread <name>;
+/// frames: <a> < <b> ...`. The message is what the code panicked with, which
+/// can quote data (a slice of a log line in an index error), so it is cut to
+/// its first line, loses what sits between backticks, and is kept to
+/// [`PANIC_MESSAGE_MAX`] characters ([`panic_message`]).
+pub fn install_panic_hook() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let thread = std::thread::current();
+            let text = panic_text(
+                info.payload_as_str(),
+                info.location().map(|l| (l.file(), l.line())),
+                thread.name().unwrap_or("<unnamed>"),
+                &our_frames(&std::backtrace::Backtrace::force_capture().to_string()),
+            );
+            // Never panic in the hook: a poisoned or busy ring loses the record.
+            if let Ok(mut ring) = ring().try_lock() {
+                ring.push(now_ms(), Level::Error, PANIC_TARGET, text);
+            }
+            previous(info);
+        }));
+    });
+}
+
+/// The line a panic leaves in the ring.
+fn panic_text(payload: Option<&str>, at: Option<(&str, u32)>, thread: &str, frames: &[String]) -> String {
+    let mut out = format!("panic: {}", panic_message(payload.unwrap_or("(payload is not text)")));
+    if let Some((file, line)) = at {
+        out.push_str(&format!(" at {file}:{line}"));
+    }
+    out.push_str(&format!(" on thread {thread}"));
+    if !frames.is_empty() {
+        out.push_str("; frames: ");
+        out.push_str(&frames.join(" < "));
+    }
+    out
+}
+
+/// A panic message as the ring keeps it: the first line, with what is
+/// between backticks (where std quotes the text it sliced) replaced by `…`,
+/// and at most [`PANIC_MESSAGE_MAX`] characters.
+fn panic_message(raw: &str) -> String {
+    let first = raw.lines().next().unwrap_or("");
+    let mut out = String::new();
+    let mut quoted = false;
+    for c in first.chars() {
+        match (c, quoted) {
+            ('`', false) => {
+                quoted = true;
+                out.push_str("`…`");
+            }
+            ('`', true) => quoted = false,
+            (_, true) => {}
+            (c, false) => out.push(c),
+        }
+    }
+    if out.chars().count() > PANIC_MESSAGE_MAX {
+        out = out.chars().take(PANIC_MESSAGE_MAX).collect::<String>() + "…";
+    }
+    out
+}
+
+/// The frames of `log_nsh` and `log_core` in a printed backtrace, innermost
+/// first, as `name (file:line)` when the backtrace tells where; at most
+/// [`PANIC_FRAMES`]. Frames of std, the panic machinery and other crates
+/// are left out. (A build without symbols gives none.)
+fn our_frames(backtrace: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut lines = backtrace.lines().peekable();
+    while let Some(line) = lines.next() {
+        // "  12: log_nsh::space::Space::open" (a leading `<` for a trait impl).
+        let Some((_, name)) = line.trim_start().split_once(": ") else { continue };
+        let bare = name.trim_start_matches('<');
+        if !(bare.starts_with("log_nsh::") || bare.starts_with("log_core::")) || bare.contains("::logbuf::") {
+            continue;
+        }
+        // Drop the hash `::h0123456789abcdef` a symbol ends with.
+        let name = name.rsplit_once("::h").filter(|(_, h)| h.len() == 16).map_or(name, |(n, _)| n);
+        let place = lines.peek().and_then(|l| l.trim_start().strip_prefix("at "));
+        let frame = match place {
+            Some(p) => {
+                let p = p.rsplit_once(':').filter(|(_, c)| c.chars().all(|d| d.is_ascii_digit())).map_or(p, |(a, _)| a);
+                format!("{name} ({})", p.rsplit_once("/crates/").map_or(p, |(_, rest)| rest))
+            }
+            None => name.to_owned(),
+        };
+        out.push(frame);
+        if out.len() == PANIC_FRAMES {
+            break;
+        }
+    }
+    out
 }
 
 /// The kept records matching the filters; see [`Ring::query`].
@@ -218,6 +330,46 @@ mod tests {
         assert_eq!(got.first().unwrap().seq, 301);
         assert_eq!(got.last().unwrap().seq, 800);
         assert_eq!(r.query(Level::Trace, None, None, 0).len(), 1);
+    }
+
+    #[test]
+    fn panic_hook_writes_a_record_with_file_line_and_thread() {
+        install_panic_hook();
+        install_panic_hook();
+        let before = last_seq();
+        let r = std::panic::catch_unwind(|| {
+            panic!("hook-test boom");
+        });
+        assert!(r.is_err());
+        let got: Vec<Entry> = query(Level::Error, Some(PANIC_TARGET), Some(before), MAX_LIMIT)
+            .into_iter()
+            .filter(|e| e.message.contains("hook-test boom"))
+            .collect();
+        // Once only: one record, not two.
+        assert_eq!(got.len(), 1, "{got:?}");
+        let m = &got[0].message;
+        assert!(m.starts_with("panic: hook-test boom at "), "{m}");
+        assert!(m.contains("logbuf.rs:"), "{m}");
+        assert!(m.contains(" on thread "), "{m}");
+        assert_eq!(got[0].level, Level::Error);
+    }
+
+    #[test]
+    fn panic_message_is_one_short_line_without_quoted_text() {
+        let long = "x".repeat(1000);
+        let m = panic_message(&long);
+        assert_eq!(m.chars().count(), PANIC_MESSAGE_MAX + 1);
+        assert_eq!(panic_message("first\nsecond"), "first");
+        let sliced = "byte index 3 is not a char boundary; it is inside 'é' (bytes 2..4) of `secret line text`[3..]";
+        let m = panic_message(sliced);
+        assert!(!m.contains("secret"), "{m}");
+        assert!(m.ends_with("`…`[3..]"), "{m}");
+    }
+
+    #[test]
+    fn frames_keep_only_our_crates() {
+        let bt = "   0: std::backtrace::Backtrace::force_capture\n   1: log_nsh::mcp::logbuf::hook\n             at ./crates/log_nsh/src/mcp/logbuf.rs:10:5\n   2: core::panicking::panic\n   3: log_nsh::space::Space::open::h0123456789abcdef\n             at /Users/u/w/crates/log_nsh/src/space.rs:42:9\n   4: <log_core::index::Foo as core::ops::Drop>::drop\n   5: tokio::runtime::run\n";
+        assert_eq!(our_frames(bt), vec!["log_nsh::space::Space::open (log_nsh/src/space.rs:42)", "<log_core::index::Foo as core::ops::Drop>::drop"]);
     }
 
     #[test]

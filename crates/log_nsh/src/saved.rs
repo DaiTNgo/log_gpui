@@ -546,8 +546,13 @@ pub fn save_now(w: Ws) {
     // Not written (a full disk, a folder not writable): tried again at the next change.
     let path = spaces_file();
     let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| log_core::fs_util::write_atomic(&path, text.as_bytes()));
-    if written.is_ok() {
-        SAVER.with(|s| s.borrow_mut().written = text);
+    match written {
+        Ok(()) => SAVER.with(|s| s.borrow_mut().written = text),
+        // Tried again at every change: told once a minute.
+        Err(e) if log_core::fail::limited("save spaces.json") => {
+            log::warn!("save Log Spaces failed: spaces.json ({}): {}; tried again at the next change", path.display(), log_core::fail::describe(&e));
+        }
+        Err(_) => {}
     }
 }
 
@@ -555,7 +560,7 @@ pub fn save_now(w: Ws) {
 /// is renamed `spaces.json.bad` (Err with what was wrong).
 fn read_file() -> Result<Option<SpacesFile>, String> {
     let path = spaces_file();
-    let Ok(text) = std::fs::read_to_string(&path) else { return Ok(None) };
+    let Some(text) = log_core::fail::read_text(&path, "saved Log Spaces") else { return Ok(None) };
     match SpacesFile::from_json(&text) {
         Ok(mut f) => {
             // What moved to the cache folder is read from there.
@@ -563,7 +568,11 @@ fn read_file() -> Result<Option<SpacesFile>, String> {
             Ok(Some(f))
         }
         Err(e) => {
-            let _ = std::fs::rename(&path, path.with_extension("json.bad"));
+            let bad = path.with_extension("json.bad");
+            log::warn!("read saved Log Spaces failed: spaces.json ({}): {}; set aside as {}", path.display(), log_core::fail::json(&e), log_core::fail::file_name(&bad));
+            if let Err(re) = std::fs::rename(&path, &bad) {
+                log::warn!("set aside saved Log Spaces failed: spaces.json ({}): {}", path.display(), log_core::fail::describe(&re));
+            }
             Err(e.to_string())
         }
     }

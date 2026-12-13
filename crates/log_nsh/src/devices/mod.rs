@@ -427,7 +427,7 @@ fn conn_event(w: Ws, name: &str, ev: ConnEvent, shell: bool, was_lost: bool) -> 
             true
         }
         ConnEvent::Failed(e) => {
-            log::warn!("device {name}: could not connect: {e}");
+            log::warn!("connect failed: Device {name}: {e}");
             if devs.rt_of(name).conn == Conn::Lost {
                 devs.update(name, |rt| {
                     rt.retries += 1;
@@ -611,7 +611,7 @@ fn lost(w: Ws, name: &str) {
         return;
     }
     crate::activity::record("live-lost", "a device lost its connection".to_string());
-    log::warn!("device {name}: connection lost (the shell ended and the device does not answer); retrying");
+    log::warn!("device connection lost: shell ended and the Device does not answer (Device {name}): retrying");
     side(name, |s| {
         s.shell = None;
         s.pid = None;
@@ -741,6 +741,7 @@ fn transfer(w: Ws, name: &str, up: bool, local: PathBuf, remote_path: String, th
         });
         spawn(async move {
             let l2 = local.clone();
+            let remote_for_log = remote_path.clone();
             let r = blocking(move || {
                 let progress = move |a: u64, b: u64| {
                     let _ = ptx.send((a, b));
@@ -750,6 +751,10 @@ fn transfer(w: Ws, name: &str, up: bool, local: PathBuf, remote_path: String, th
             })
             .await
             .unwrap_or_else(|e| Err(e.to_string()));
+            if let Err(e) = &r {
+                let op = if up { "upload" } else { "download" };
+                log::warn!("{op} file failed: {remote_for_log} (Device {name}, local {}): {e}", local.display());
+            }
             w.dev.update(&name, |rt| {
                 if let Some(t) = rt.transfers.iter_mut().find(|t| t.id == id) {
                     t.finished = true;

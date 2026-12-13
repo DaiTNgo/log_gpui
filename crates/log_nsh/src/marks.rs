@@ -839,7 +839,10 @@ impl Ws {
                     .await;
                     match r {
                         Ok(()) => self.say(format!("Saved the bookmarked lines to {}", path.display())),
-                        Err(e) => self.say(format!("Could not save: {e}")),
+                        Err(e) => {
+                            log::warn!("export bookmarks failed: ({}): {}", path.display(), log_core::fail::describe(&e));
+                            self.say(format!("Could not save: {e}"));
+                        }
                     }
                 }
             })

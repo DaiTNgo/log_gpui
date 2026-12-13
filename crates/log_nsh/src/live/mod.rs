@@ -373,7 +373,7 @@ fn follow_open(
         }
     });
     if !failed.is_empty() {
-        log::warn!("device {device}: could not follow {}", failed.join(", "));
+        log::warn!("follow live files failed: {} (Device {device}): {}", failed.len(), failed.join(", "));
         w.say(format!("Could not follow {}", failed.join(", ")));
     }
     if added.is_empty() {
@@ -932,7 +932,9 @@ pub fn cancel_load(w: Ws) {
 pub fn back_to_window(w: Ws) {
     let window = limits(w).window;
     let devs = w.dev;
-    let follow = move |f: &LiveFile| devs.get(&f.device).and_then(|d| device::remote().follow(&d, &f.what, window).ok());
+    let follow = move |f: &LiveFile| devs.get(&f.device).and_then(|d| {
+        device::remote().follow(&d, &f.what, window).inspect_err(|e| log::warn!("follow live file failed: {} (Device {}): {e}", f.name, f.device)).ok()
+    });
     if on_shown(w, |ls| ls.back_to_window(follow)) {
         w.say(format!("Back to the Live Window: the newest {} lines are kept", held::grouped(window)));
     }
@@ -987,7 +989,10 @@ pub fn save_output(w: Ws, id: u64, file: usize) {
             let r = crate::marks::write_off_ui(move || std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, read()))).await;
             match r {
                 Ok(()) => w.say(format!("Saved the output of {name} to {}", crate::picker::tilde(&to))),
-                Err(e) => w.say(format!("Could not save {name}: {e}")),
+                Err(e) => {
+                    log::warn!("save live output failed: {name} ({}): {}", to.display(), log_core::fail::describe(&e));
+                    w.say(format!("Could not save {name}: {e}"));
+                }
             }
         })
     });

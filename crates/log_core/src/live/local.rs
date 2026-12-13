@@ -128,7 +128,10 @@ impl LocalFileSource {
                 open = Some(Open { file, ino, offset: self.start_offset.min(meta.len()) });
                 let _ = events.try_send(SourceEvent::Status(SourceStatus::Live));
             }
-            Err(_) => {
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    log::warn!("open live file failed: ({}): {}; waiting for it", self.path.display(), crate::fail::describe(&e));
+                }
                 waiting = true;
                 let _ = events.try_send(SourceEvent::Status(SourceStatus::WaitingForFile));
             }

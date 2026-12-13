@@ -359,7 +359,7 @@ pub struct LogFormatStore {
 impl LogFormatStore {
     /// The library at `path`; empty when there is none yet or it cannot be read.
     pub fn load(path: &Path) -> Self {
-        std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        crate::fail::read_json(path, "log formats")
     }
 
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {

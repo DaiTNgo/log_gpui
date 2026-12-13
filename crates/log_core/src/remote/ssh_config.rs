@@ -25,7 +25,7 @@ pub struct RealFs;
 
 impl ConfigFs for RealFs {
     fn read(&self, path: &str) -> Option<String> {
-        std::fs::read_to_string(path).ok()
+        crate::fail::read_text(std::path::Path::new(path), "ssh config")
     }
 
     fn list(&self, dir: &str) -> Vec<String> {

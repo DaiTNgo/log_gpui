@@ -527,7 +527,7 @@ fn tabs_now(w: Ws) -> Tabs {
 
 /// Puts back what `bottom_tabs.tsv` kept.
 fn load_tabs(w: Ws) {
-    let Some(t) = std::fs::read_to_string(tabs_file()).ok().and_then(|s| Tabs::from_text(&s)) else { return };
+    let Some(t) = log_core::fail::read_text(&tabs_file(), "bookmark tabs").and_then(|s| Tabs::from_text(&s)) else { return };
     w.bottom.lists.set(t.lists);
     w.bottom.list.set(t.list);
     w.bottom.names.set(t.names);

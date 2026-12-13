@@ -55,7 +55,10 @@ impl SshRemote {
                 let _ = tx.send(ConnEvent::HostKey { fingerprint: req.fingerprint.clone(), reply });
                 let ok = answer.blocking_recv().unwrap_or(false);
                 if ok {
-                    let _ = known.lock().unwrap().save_to(&config_dir().join("known_hosts.json"));
+                    let file = config_dir().join("known_hosts.json");
+                    if let Err(e) = known.lock().unwrap().save_to(&file) {
+                        log::warn!("save known hosts failed: known_hosts.json ({}): {}", file.display(), log_core::fail::describe(&e));
+                    }
                 }
                 let _ = req.reply.send(ok);
             }
