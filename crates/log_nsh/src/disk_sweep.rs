@@ -65,7 +65,12 @@ fn start_in(spaces: Vec<SpaceEntry>, copies: PathBuf, cache: PathBuf, index: Pat
     let before = SystemTime::now();
     std::thread::Builder::new()
         .name("disk-sweep".into())
-        .spawn(move || sweep(&spaces, &copies, &cache, before) + sweep_index_cache(&spaces, &cache, &index, before))
+        .spawn(move || {
+            let n = sweep(&spaces, &copies, &cache, before) + sweep_index_cache(&spaces, &cache, &index, before);
+            // The Index Cache within its limit: the saved Log Spaces' files keep theirs.
+            crate::index_cache::first_limit_pass_in(&index, &kept(&spaces, &cache).into_iter().collect::<Vec<_>>());
+            n
+        })
         .ok()
 }
 
