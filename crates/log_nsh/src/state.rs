@@ -1033,6 +1033,7 @@ impl Ws {
         status.set(format!("Opening {}…", crate::kit::plural(count, "file")));
         root.run(|| spawn(async move {
             let label = space_label.clone();
+            let label_for_log = space_label.clone();
             // An Archive opens as the files inside it.
             let open = move || {
                 let (opened, names) = files();
@@ -1058,10 +1059,12 @@ impl Ws {
                     self.show_read(id, sp, part, space_label, all, say_opened);
                 }
                 Ok(Err(e)) => {
+                    log::warn!("could not open Log Space \"{label_for_log}\": {e}");
                     status.set(String::new());
                     self.say(format!("Could not open: {e}"));
                 }
                 Err(e) => {
+                    log::warn!("could not open Log Space \"{label_for_log}\": {e}");
                     status.set(String::new());
                     self.say(format!("Could not open: {e}"));
                 }
@@ -1116,6 +1119,7 @@ impl Ws {
             [one] => one.name.clone(),
             fs => format!("{} files", fs.len()),
         };
+        log::info!("opened Log Space {id} \"{space_label}\": {} files, {} rows", sp.files.len(), sp.len());
         let space = Arc::new(sp);
         self.put_loaded(id, SpaceKind::Static, space.clone());
         match part {
@@ -1210,6 +1214,7 @@ impl Ws {
             self.spaces.update(|v| v[index].keep_view(part, kept));
         }
         let mut entry = self.spaces.with_untracked(|v| v[index].clone());
+        log::info!("removed Log Space {id} \"{}\"", entry.name);
         // A Live one stops reading with its last tab: Undo follows it again.
         if entry.kind == SpaceKind::Live {
             entry.loaded = None;

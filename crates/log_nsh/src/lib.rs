@@ -50,6 +50,7 @@
 pub mod device;
 pub mod file;
 pub mod formats;
+pub mod mcp;
 pub mod picker;
 pub mod prefs;
 #[doc(hidden)]
