@@ -7,7 +7,9 @@
 //! `RemoteFileSource` / `RemoteCommandSource` over SSH, a fake in tests).
 //! A pump takes what they sent every [`TICK`], and the space shown gets a new
 //! build with the new rows at its end (`held`), so Search, Filter and the
-//! rest see the lines as they come.
+//! rest see the lines as they come. The pump (taking the batches, indexing
+//! the new bytes, trimming the Live Window) and the build run on a worker
+//! thread; the UI thread only takes in the finished build and the status.
 //!
 //! The log tab's top bar has Pause and Clear while the tab is live, and the
 //! ⋯ menu Load more and Download (a Remote File) or Save output (a Remote
@@ -21,19 +23,29 @@ pub mod ui;
 use crate::device::{self, Follow};
 use crate::saved::{SourceSpec, SpaceEntry, SpaceKind, ViewState};
 use crate::state::*;
-use held::{Limits, LiveFile, LiveSpace, Top};
+use held::{Limits, LiveFile, LiveSpace, Prepared, Top};
 use nsh_core::prelude::*;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// How often the sources are read.
 pub const TICK: Duration = Duration::from_millis(150);
 
+/// A Live Log Space, shared with the worker that pumps and builds it.
+type Shared = Arc<Mutex<LiveSpace>>;
+
+fn lock(ls: &Shared) -> MutexGuard<'_, LiveSpace> {
+    ls.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 thread_local! {
-    /// The Live Log Spaces, by space id (the UI thread owns them).
-    static SPACES: RefCell<HashMap<u64, LiveSpace>> = RefCell::new(HashMap::new());
+    /// The Live Log Spaces, by space id (the UI thread keeps them; a worker
+    /// locks one while it pumps and builds it).
+    static SPACES: RefCell<HashMap<u64, Shared>> = RefCell::new(HashMap::new());
+    /// The spaces a worker pumps now: the next tick passes them over.
+    static BUSY: RefCell<HashSet<u64>> = RefCell::new(HashSet::new());
     /// Each Live Log Space's count of stops: a Live Glob watch started
     /// before the last stop ends (the space may be live again since).
     static STOPS: RefCell<HashMap<u64, u64>> = RefCell::new(HashMap::new());
@@ -44,8 +56,32 @@ pub(crate) fn stops(id: u64) -> u64 {
     STOPS.with(|s| s.borrow().get(&id).copied().unwrap_or(0))
 }
 
+fn shared(id: u64) -> Option<Shared> {
+    SPACES.with(|s| s.borrow().get(&id).cloned())
+}
+
+/// Changes the Live Log Space `id` on the UI thread: a build a worker
+/// prepared before is not taken in.
 fn with_space<T>(id: u64, f: impl FnOnce(&mut LiveSpace) -> T) -> Option<T> {
-    SPACES.with(|s| s.borrow_mut().get_mut(&id).map(f))
+    let ls = shared(id)?;
+    let mut ls = lock(&ls);
+    ls.version += 1;
+    Some(f(&mut ls))
+}
+
+/// Changes what the Live Log Space `id` shows of its files' sign-ins only:
+/// not what a build is made of.
+fn sign_ins<T>(id: u64, f: impl FnOnce(&mut LiveSpace) -> T) -> Option<T> {
+    let ls = shared(id)?;
+    let mut ls = lock(&ls);
+    Some(f(&mut ls))
+}
+
+/// Reads the Live Log Space `id`.
+fn read_space<T>(id: u64, f: impl FnOnce(&LiveSpace) -> T) -> Option<T> {
+    let ls = shared(id)?;
+    let ls = lock(&ls);
+    Some(f(&ls))
 }
 
 /// What one file of a Live Log Space shows.
@@ -292,11 +328,14 @@ fn follow_open(
         let mut s = s.borrow_mut();
         // Its own Log Format as kept, when it opens again (ADR-0022).
         let kept = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).and_then(|e| e.format.clone()));
-        let ls = s.entry(id).or_insert_with(|| {
+        let shared = s.entry(id).or_insert_with(|| {
             let mut ls = LiveSpace::new(space_name.clone(), lim);
             ls.format = kept;
-            ls
+            Arc::new(Mutex::new(ls))
         });
+        let mut guard = lock(shared);
+        let ls = &mut *guard;
+        ls.version += 1;
         // Files followed into a Live Log Space of one file: it takes that
         // file's Log Format, so its columns stay.
         if keep && ls.files.len() == 1 {
@@ -327,7 +366,9 @@ fn follow_open(
                 Err(e) => failed.push(format!("{base}: {e}")),
             }
         }
-        if ls.files.is_empty() {
+        let empty = ls.files.is_empty();
+        drop(guard);
+        if empty {
             s.remove(&id);
         }
     });
@@ -440,6 +481,7 @@ pub fn stop(w: Ws, id: u64) {
     STOPS.with(|s| *s.borrow_mut().entry(id).or_insert(0) += 1);
     let mut left: Vec<String> = Vec::new();
     if let Some(ls) = SPACES.with(|s| s.borrow_mut().remove(&id)) {
+        let ls = lock(&ls);
         ls.close();
         left.extend(ls.files.iter().map(|f| f.device.clone()));
         // The lines it held go: its Bookmarks keep them as no longer held.
@@ -502,20 +544,73 @@ fn tick(w: Ws) {
 }
 
 /// Reads what the sources of space `id` sent, builds the space again if it
-/// changed (adding the new rows), and tells the UI.
+/// changed (adding the new rows), and tells the UI. `first` (the space was
+/// just made, or the user changed it): builds it now, on this thread, from
+/// what it holds; else a worker pumps and builds it, and the UI thread takes
+/// in the build when it is ready (a space a worker has now is passed over).
 fn tick_space(w: Ws, id: u64, first: bool) {
-    let Some((changed, said, built, kept)) = with_space(id, |ls| {
-        let changed = ls.pump();
-        let said = std::mem::take(&mut ls.said);
-        let anchored = anchor_bookmarks(w, id, ls);
-        let built = ls.build(RULER_BUCKETS, CONTENTS_LABELS);
-        let kept = if built.is_some() { follow_bookmarks(w, id, ls, anchored, true) } else { None };
-        (changed, said, built, kept)
-    }) else {
+    let Some(ls) = shared(id) else { return };
+    if first {
+        let (said, prepared) = {
+            let mut g = lock(&ls);
+            (std::mem::take(&mut g.said), g.prepare(RULER_BUCKETS, CONTENTS_LABELS))
+        };
+        take_in(w, id, &ls, true, said, prepared);
         return;
+    }
+    if !BUSY.with(|b| b.borrow_mut().insert(id)) {
+        return;
+    }
+    // The File View shown, made on the worker too.
+    let part = w.file.with_untracked(|f| f.as_ref().filter(|f| f.id == id).and_then(|f| f.part));
+    w.root.run(|| {
+        spawn(async move {
+            // Not busy any more, whatever happens to the task.
+            struct Done(u64);
+            impl Drop for Done {
+                fn drop(&mut self) {
+                    let id = self.0;
+                    let _ = BUSY.try_with(|b| b.borrow_mut().remove(&id));
+                }
+            }
+            let _done = Done(id);
+            let worker = ls.clone();
+            let Ok((changed, said, prepared)) = blocking(move || {
+                let mut g = lock(&worker);
+                let changed = g.pump();
+                let said = std::mem::take(&mut g.said);
+                let prepared = g.prepare(RULER_BUCKETS, CONTENTS_LABELS);
+                drop(g);
+                if let (Some(p), Some(i)) = (&prepared, part) {
+                    let _ = p.space.alone(i);
+                }
+                (changed, said, prepared)
+            })
+            .await
+            else {
+                return;
+            };
+            // Stopped meanwhile (or stopped and followed again: another space).
+            if !shared(id).is_some_and(|now| Arc::ptr_eq(&now, &ls)) {
+                return;
+            }
+            take_in(w, id, &ls, changed, said, prepared);
+        })
+    });
+}
+
+/// On the UI thread: takes in a build of space `id` (Bookmarks follow their
+/// lines), shows it, and updates what the top bar and status bar show.
+fn take_in(w: Ws, id: u64, ls: &Shared, changed: bool, said: Vec<String>, prepared: Option<Prepared>) {
+    let (built, kept) = {
+        let mut g = lock(ls);
+        let anchored = anchor_bookmarks(w, id, &g);
+        let built = prepared.and_then(|p| g.commit(p));
+        let kept = if built.is_some() { follow_bookmarks(w, id, &g, anchored, true) } else { None };
+        (built, kept)
     };
     sign_in(w, id);
-    // Set out of the Live Log Space's borrow: what it wakes may read it.
+    // Set out of the Live Log Space's lock: what it wakes may read it.
     if let Some(kept) = kept {
         w.marks.kept.set(kept);
     }
@@ -548,10 +643,10 @@ fn tick_space(w: Ws, id: u64, first: bool) {
             }
         }
     }
-    let lost = with_space(id, |ls| ls.files.iter().any(|f| f.lost.is_some())).unwrap_or(false);
-    if changed || first || lost || w.live.info.with_untracked(|m| !m.contains_key(&id)) {
+    let lost = read_space(id, |ls| ls.files.iter().any(|f| f.lost.is_some())).unwrap_or(false);
+    if changed || lost || w.live.info.with_untracked(|m| !m.contains_key(&id)) {
         let space = w.loaded_space_untracked(id).map(|s| s.space);
-        let info = with_space(id, |ls| info_of(ls, space.as_deref())).unwrap_or_default();
+        let info = read_space(id, |ls| info_of(ls, space.as_deref())).unwrap_or_default();
         if w.live.info.with_untracked(|m| m.get(&id) != Some(&info)) {
             w.live.info.update(|m| {
                 m.insert(id, info);
@@ -564,7 +659,7 @@ fn tick_space(w: Ws, id: u64, first: bool) {
 /// a host key to trust, a one-time code) connects the Device, which asks in a
 /// dialog ([`ui::sign_in_overlay`]); when it is connected the files read again.
 fn sign_in(w: Ws, id: u64) {
-    let asks = with_space(id, |ls| ls.take_sign_ins()).unwrap_or_default();
+    let asks = sign_ins(id, |ls| ls.take_sign_ins()).unwrap_or_default();
     for device in asks {
         if w.dev.get(&device).is_none() || matches!(w.dev.rt_of(&device).conn, crate::devices::Conn::Connecting | crate::devices::Conn::On) {
             continue;
@@ -573,10 +668,10 @@ fn sign_in(w: Ws, id: u64) {
         crate::devices::connect_quiet(w, &device);
     }
     // Connected meanwhile (here or by the Device's tab): the files that waited read again.
-    let on: Vec<String> = with_space(id, |ls| ls.files.iter().filter(|f| f.asked).map(|f| f.device.clone()).collect()).unwrap_or_default();
+    let on: Vec<String> = read_space(id, |ls| ls.files.iter().filter(|f| f.asked).map(|f| f.device.clone()).collect()).unwrap_or_default();
     for device in on {
         if w.dev.rt_of(&device).conn == crate::devices::Conn::On {
-            with_space(id, |ls| ls.signed_in(&device));
+            sign_ins(id, |ls| ls.signed_in(&device));
         }
     }
     if let Some(n) = w.live.signin.get_untracked() {
@@ -877,7 +972,7 @@ pub fn download(w: Ws, device: String, path: String) {
 /// Save output as .log…: what file `file` (a Remote Command) of the Live
 /// Log Space `id` printed, held now, to a file.
 pub fn save_output(w: Ws, id: u64, file: usize) {
-    let Some((name, bytes)) = with_space(id, |ls| ls.files.get(file).map(|f| (f.name.clone(), f.bytes()))).flatten() else { return };
+    let Some((name, bytes)) = read_space(id, |ls| ls.files.get(file).map(|f| (f.name.clone(), f.bytes()))).flatten() else { return };
     let to = downloads_dir().join(format!("{name}.log"));
     let r = std::fs::create_dir_all(downloads_dir()).and_then(|_| std::fs::write(&to, bytes));
     match r {
@@ -920,18 +1015,18 @@ pub fn install(w: Ws) {
 /// What the Terminal takes before a command runs on the Live Log Space
 /// `id`: each file's [`held::LiveFile::next_seq`].
 pub fn mark(id: u64) -> Option<Vec<i64>> {
-    with_space(id, |s| s.files.iter().map(|f| f.next_seq()).collect())
+    read_space(id, |s| s.files.iter().map(|f| f.next_seq()).collect())
 }
 
 /// The lines of the Live Log Space `id` (or of its file `part`) that came
 /// after `marks`: each one's file and place among every line it held.
 pub fn lines_since(id: u64, part: Option<usize>, marks: &[i64]) -> Vec<(usize, i64)> {
-    with_space(id, |s| s.lines_since(marks, part)).unwrap_or_default()
+    read_space(id, |s| s.lines_since(marks, part)).unwrap_or_default()
 }
 
 /// The rows of those of `lines` still held, sorted (none once they left the Live Window).
 pub fn rows_held(id: u64, part: Option<usize>, lines: &[(usize, i64)]) -> Vec<usize> {
-    with_space(id, |s| s.rows_held(lines, part)).unwrap_or_default()
+    read_space(id, |s| s.rows_held(lines, part)).unwrap_or_default()
 }
 
 /// The Live commands of the Command Palette (Pause/Resume, Clear, Load more, Follow).

@@ -10,6 +10,7 @@ use crate::model::{FieldKey, LogEntry};
 use crate::rows::Rows;
 use crate::unicode_text;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 mod chunk;
 mod merge;
@@ -482,6 +483,22 @@ impl ColumnIndex {
         }
     }
 
+    /// The column with no spellings, for them to be added up again.
+    fn without_spellings(&self) -> Self {
+        Self {
+            key: self.key.clone(),
+            label: self.label.clone(),
+            values: self.values.clone(),
+            overflow: self.overflow,
+            source: self.source.clone(),
+            row_ids: self.row_ids.clone(),
+            folded_ids: self.folded_ids.clone(),
+            spellings: HashMap::new(),
+            rows: self.rows,
+            covered: self.covered,
+        }
+    }
+
     fn mark_overflow(&mut self) {
         self.overflow = true;
         self.values = Vec::new();
@@ -494,7 +511,9 @@ impl ColumnIndex {
 /// Detected columns plus the timeline needed by the Time Range filter.
 #[derive(Debug, Clone, Default)]
 pub struct FilterIndex {
-    pub columns: Vec<ColumnIndex>,
+    /// Shared: a Log Space's columns that its files' new lines left as they
+    /// were are the same column in the next build (no copy).
+    pub columns: Vec<Arc<ColumnIndex>>,
     rows: usize,
     /// Timestamp of each row, inherited from the nearest row above that has
     /// one; `NAN` before the first timestamp. Shared, so a count on a
@@ -550,7 +569,7 @@ impl FilterIndex {
         stream_of: impl Fn(usize) -> Option<crate::model::Stream>,
         is_parent: impl Fn(usize) -> bool,
     ) {
-        let Some(col) = self.columns.iter_mut().find(|c| matches!(c.source, Source::Key(ColumnKey::Stream))) else { return };
+        let Some(col) = self.columns.iter_mut().find(|c| matches!(c.source, Source::Key(ColumnKey::Stream))).map(Arc::make_mut) else { return };
         if col.overflow {
             return;
         }
@@ -597,7 +616,7 @@ impl FilterIndex {
             for name in field_order {
                 let key = FieldKey::new(name);
                 index.field_cols.insert(key);
-                index.columns.push(ColumnIndex::new(Source::Field(key), 0));
+                index.columns.push(Arc::new(ColumnIndex::new(Source::Field(key), 0)));
             }
         }
         index.append(entries);
@@ -615,12 +634,12 @@ impl FilterIndex {
         // Fixed columns come first, in a stable order; empty ones are dropped
         // at the end of `columns_in_use`.
         for source in FIXED {
-            self.columns.push(ColumnIndex::new(source, 0));
+            self.columns.push(Arc::new(ColumnIndex::new(source, 0)));
         }
     }
 
     pub fn column(&self, key: &str) -> Option<&ColumnIndex> {
-        self.columns.iter().find(|c| c.key == key)
+        self.columns.iter().find(|c| c.key == key).map(|c| &**c)
     }
 
     /// Number of rows that are not Continuation Lines.
@@ -685,12 +704,12 @@ impl FilterIndex {
         for col in &mut fields {
             col.finalize_display();
         }
-        self.columns.extend(fields);
+        self.columns.extend(fields.into_iter().map(Arc::new));
     }
 
     /// The fields read from the rows, as columns.
     pub fn field_columns(&self) -> impl Iterator<Item = &ColumnIndex> {
-        self.columns.iter().filter(|c| c.field().is_some())
+        self.columns.iter().map(|c| &**c).filter(|c| c.field().is_some())
     }
 
     /// Account for rows added at the end of the file (tail): new values are
@@ -702,7 +721,7 @@ impl FilterIndex {
                 self.push_row(&entry, new_rows.source(row));
             }
         }
-        for col in &mut self.columns {
+        for col in self.columns.iter_mut().map(Arc::make_mut) {
             col.finalize_display();
         }
     }
@@ -720,7 +739,7 @@ impl FilterIndex {
     /// Continuation Line is `parent_row`.
     pub fn truncate_to<R: Rows + ?Sized>(&mut self, keep: usize, parent_row: usize, removed: &R) {
         debug_assert_eq!(self.rows, keep + removed.len());
-        for col in &mut self.columns {
+        for col in self.columns.iter_mut().map(Arc::make_mut) {
             col.truncate(keep, removed);
         }
         self.rows = keep;
@@ -754,7 +773,7 @@ impl FilterIndex {
     /// file.
     pub fn drop_rows<R: Rows + ?Sized, K: Rows + ?Sized>(&mut self, dropped: &[usize], removed: &R, kept: &K) {
         debug_assert_eq!(self.rows, kept.len() + removed.len());
-        for col in &mut self.columns {
+        for col in self.columns.iter_mut().map(Arc::make_mut) {
             col.drop_rows(dropped, removed);
             col.finalize_display();
         }
@@ -793,10 +812,10 @@ impl FilterIndex {
         let parent_row = self.parent_row;
         for (name, _) in entry.fields() {
             if self.field_cols.insert(name) {
-                self.columns.push(ColumnIndex::new(Source::Field(name), row));
+                self.columns.push(Arc::new(ColumnIndex::new(Source::Field(name), row)));
             }
         }
-        for col in &mut self.columns {
+        for col in self.columns.iter_mut().map(Arc::make_mut) {
             col.push_row(entry, source, parent_row);
         }
 
@@ -827,6 +846,7 @@ impl FilterIndex {
     pub fn columns_in_use(&self) -> impl Iterator<Item = &ColumnIndex> {
         self.columns
             .iter()
+            .map(|c| &**c)
             .filter(|c| c.overflow || c.values.iter().any(|v| v.count > 0))
     }
 
@@ -1025,7 +1045,7 @@ impl FilterIndex {
     }
 
     pub(crate) fn load(r: &mut Reader) -> Read<Self> {
-        let columns = r.seq(ColumnIndex::load)?;
+        let columns = r.seq(|r| ColumnIndex::load(r).map(Arc::new))?;
         let rows = r.usize()?;
         let effective_ts = std::sync::Arc::new(r.f64s()?);
         let first_ts = r.opt(|r| r.f64())?;
