@@ -420,11 +420,17 @@ fn live_log_spaces() {
     // Listed while the (empty) tab was at its end: it shows the newest lines.
     until(&mut app, "the tab lists them", |a| has(a, "15 lines") && in_sight(a, "fp-row-16"));
     assert!(!in_sight(&app, "fp-row-2"), "more lines than the tab shows");
+    // Following ↔ "Follow ↓ 1 new" moves nothing else in the status bar (ticket 14, row 1).
+    let bounds = |a: &Headless, sel: &str| a.screen().layout(sel).unwrap().unwrap_or_else(|| panic!("{sel} not on screen")).bounds;
+    assert!(shows(&app, "id:live-following"), "Following before the scroll");
+    let (slot, format) = (bounds(&app, "id:follow-slot"), bounds(&app, "id:log-format"));
     // The Main View scrolled up (no Follow).
     app.wheel("id:grid", point(Points(0.0), Points(-5000.0))).unwrap();
     until(&mut app, "Main View scrolled up", |a| shows(a, "id:live-follow"));
     add(16, 17);
     until(&mut app, "the newest line in sight in the tab", |a| has(a, "17 lines") && has(a, "16 lines") && in_sight(a, "fp-row-17"));
+    assert!(has(&app, "Follow ↓ 1 new"), "{:?}", texts(&app));
+    assert_eq!((bounds(&app, "id:follow-slot"), bounds(&app, "id:log-format")), (slot, format), "the Follow slot and the Log Format keep their boxes");
     assert!(shows(&app, "id:live-follow") && in_sight(&app, "row-0"), "the Main View stays where it was");
     // Scrolled up, the tab stays; only its count grows.
     app.wheel("id:fp-list", point(Points(0.0), Points(-5000.0))).unwrap();
