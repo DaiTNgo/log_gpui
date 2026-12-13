@@ -83,6 +83,12 @@ nsh-engine = "=0.9.0"
 # lightly optimized, so it still builds fast. As the root workspace does.
 [profile.dev.package."*"]
 opt-level = 3
+# Without the dependencies' debug checks: with them `objc2` checks the
+# types of every Objective-C message at run time, and the main thread
+# takes 2-3x as long to make the views of a frame (dragging the scroll
+# bar: ~12-16 ms a frame instead of ~5). The app's own code keeps them.
+debug-assertions = false
+overflow-checks = false
 
 # Smaller target/ (full DWARF is most of its size); backtraces still work.
 [profile.dev]
