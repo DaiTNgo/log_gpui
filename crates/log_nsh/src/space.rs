@@ -797,6 +797,21 @@ mod tests {
     }
 
     #[test]
+    fn rows_carry_their_stored_text_to_paint() {
+        // What Markers and Text Highlights are found in comes with the row
+        // (ticket 05): drawing it reads nothing again.
+        let d = Dir::new("raw");
+        let a = d.file("app.log", "2026-12-08 10:00:01.000 INFO api one\n  at Foo.bar(Foo.java:3)\n2026-12-08 10:00:05.000 ERROR api é three\n");
+        let s = Space::open(space_name(&[a.clone()]), &[a], 4, 2).unwrap();
+        let rows = s.parsed(0, 10);
+        assert_eq!(rows.len(), 3);
+        for (n, r) in rows.iter().enumerate() {
+            assert_eq!(Some(r.raw.to_string()), s.raw(n).map(|(t, _)| t), "row {n}");
+        }
+        assert_eq!(rows[1].raw.as_str(), "  at Foo.bar(Foo.java:3)");
+    }
+
+    #[test]
     fn goes_to_time_with_an_untimed_file_merged_in() {
         let d = Dir::new("gototime_untimed");
         // 100 rows 10:00..11:39, one a minute; the untimed file's rows come after them all.

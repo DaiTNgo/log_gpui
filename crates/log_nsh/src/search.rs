@@ -16,7 +16,7 @@
 
 use crate::file::{spans_of};
 use crate::kit::*;
-use crate::layers::{Paint, Span, hit_spans, layer, render};
+use crate::layers::{Paint, Span, hit_spans, layer, render_layers};
 use crate::space::Space;
 use crate::state::*;
 use log_core::row_set::RowSet;
@@ -362,7 +362,7 @@ pub fn painted_message(s: &str, size: f32, syntax: bool, hl: Option<&Compiled>, 
 fn painted_spans(s: &str, syn: &[Span], marks: &[Span], color: u32, hl: Option<&Compiled>, current: bool, id: &str) -> Text {
     let hits = hl.map(|c| hit_spans(&c.ranges(s), |i| c.color(i))).unwrap_or_default();
     let mut k = 0usize;
-    render(s, mono("").text_color(rgb(color)), &layer(s, 0..s.len(), &[syn, &hits, marks]), |on| {
+    render_layers(s, mono("").text_color(rgb(color)), 0..s.len(), &[syn, &hits, marks], |on| {
         let (fg, hit, mark) = (on[0], on[1], on[2]);
         let id = hit.map(|_| {
             k += 1;

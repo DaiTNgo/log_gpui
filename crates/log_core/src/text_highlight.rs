@@ -6,6 +6,7 @@
 use crate::palette::HighlightColor;
 use crate::unicode_text::{Needle, fold};
 use serde::{Deserialize, Serialize};
+use std::collections::BinaryHeap;
 use std::ops::Range;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,15 +129,27 @@ impl HighlightMatcher {
         let mut points: Vec<usize> = found.iter().flat_map(|&(s, e, _)| [s, e]).collect();
         points.sort_unstable();
         points.dedup();
+        // Swept left to right: places join when the sweep reaches their
+        // start and leave once it is past their end; the newest Text
+        // Highlight among those holding a piece owns it.
+        found.sort_unstable_by_key(|&(s, _, _)| s);
+        let mut next = 0;
+        let mut begun: BinaryHeap<(usize, usize)> = BinaryHeap::new();
         let mut out: Vec<HighlightRange> = Vec::new();
         for w in points.windows(2) {
             let (start, end) = (w[0], w[1]);
-            let owner = found
-                .iter()
-                .filter(|&&(s, e, _)| s <= start && end <= e)
-                .map(|&(_, _, o)| o)
-                .max();
-            let Some(owner) = owner else { continue };
+            while let Some(&(s, e, o)) = found.get(next) {
+                if s > start {
+                    break;
+                }
+                begun.push((o, e));
+                next += 1;
+            }
+            // A place ending before `end` holds no later piece either.
+            while begun.peek().is_some_and(|&(_, e)| e < end) {
+                begun.pop();
+            }
+            let Some(&(owner, _)) = begun.peek() else { continue };
             match out.last_mut() {
                 Some(last) if last.owner == owner && last.range.end == start => last.range.end = end,
                 _ => out.push(HighlightRange { range: start..end, color: self.entries[owner].2.clone(), owner }),
@@ -266,5 +279,40 @@ mod tests {
     fn counts_lines_holding_the_text() {
         let lines = ["open conn-7f3a", "GET conn-91bc", "CONN-7F3A slow"];
         assert_eq!(count_lines("conn-7f3a", lines.iter().copied()), 2);
+    }
+
+    /// The scan `ranges` did before its sweep (ticket 05 of nsh-core-performance).
+    fn scanned(m: &HighlightMatcher, line: &str) -> Vec<(Range<usize>, usize)> {
+        let mut found: Vec<(usize, usize, usize)> = Vec::new();
+        for (owner, (needle, _, _)) in m.entries.iter().enumerate() {
+            found.extend(needle.find_all(line).into_iter().map(|(s, e)| (s, e, owner)));
+        }
+        let mut points: Vec<usize> = found.iter().flat_map(|&(s, e, _)| [s, e]).collect();
+        points.sort_unstable();
+        points.dedup();
+        let mut out: Vec<(Range<usize>, usize)> = Vec::new();
+        for w in points.windows(2) {
+            let Some(owner) = found.iter().filter(|&&(s, e, _)| s <= w[0] && w[1] <= e).map(|&(_, _, o)| o).max() else { continue };
+            match out.last_mut() {
+                Some(last) if last.1 == owner && last.0.end == w[0] => last.0.end = w[1],
+                _ => out.push((w[0]..w[1], owner)),
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn overlaps_are_owned_as_before_the_sweep() {
+        let mut list = Vec::new();
+        for (t, h) in [("conn", Hue::Blue), ("conn-7f", Hue::Red), ("7f3a", Hue::Green), ("a c", Hue::Orange), ("n", Hue::Purple), ("conn-7f3a conn", Hue::Pink)] {
+            add_text_highlight(&mut list, t, c(h));
+        }
+        // Recolored: older ones on top too.
+        assert!(recolor_text_highlight(&mut list, "conn", c(Hue::Cyan)));
+        let m = HighlightMatcher::new(&list);
+        for line in ["conn-7f3a conn", "xconn-7f3a conn-7f3a conn nn", "7f3a c", "", "no match here", "CONN-7F3A CONN-7f3a CoNn"] {
+            let got: Vec<(Range<usize>, usize)> = m.ranges(line).into_iter().map(|r| (r.range, r.owner)).collect();
+            assert_eq!(got, scanned(&m, line), "{line}");
+        }
     }
 }
