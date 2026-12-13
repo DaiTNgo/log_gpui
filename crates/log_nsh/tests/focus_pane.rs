@@ -254,8 +254,8 @@ fn lists_search_and_filter_finds_and_bookmarks() {
     app.press("id:focus-tab-1").unwrap();
     wait_until(&mut app, "Focus again", |a| shows(a, "fp-find"));
 
-    // One Focus Tab: its name has no number.
-    assert!(has(&app, "Focus Tab") && !has(&app, "Focus Tab 1"), "{:?}", texts(&app));
+    // One Focus Tab: numbered too, so a second one never widens it.
+    assert!(has(&app, "Focus Tab 1") && !has(&app, "Focus Tab 2"), "{:?}", texts(&app));
 
     // ⌘⇧F: a new Focus Tab, numbered with the first; its Find is empty and its
     // Find Filter off, so it lists what Search and Filter let through. Search
@@ -308,7 +308,7 @@ fn lists_search_and_filter_finds_and_bookmarks() {
         app.choose_menu_item("Close tab").unwrap();
         wait_until(&mut app, "closed", |a| !shows(a, &format!("focus-tab-{n}")));
     }
-    assert!(has(&app, "Focus Tab") && !has(&app, "Focus Tab 1"), "{:?}", texts(&app));
+    assert!(has(&app, "Focus Tab 1") && !has(&app, "Focus Tab 2"), "{:?}", texts(&app));
     app.press("id:focus-tab-1").unwrap();
     wait_until(&mut app, "tab 1", |a| listed(a) == vec![2, 8]);
     app.press("id:fp-find-filter").unwrap();

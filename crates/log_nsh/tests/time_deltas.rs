@@ -1,7 +1,7 @@
 //! Time deltas on a Static Log Space (headless, `nsh-testing`): the status
 //! bar's "N lines · Δt …" for a Line Selection (a run, lines apart, one line,
 //! Esc), and the Inspector's Time band (its rows, a row pressed goes to its
-//! line, the first line has none, the band is not selectable text). Its own
+//! line, the first line has the same rows with "—", the band is not selectable text). Its own
 //! test binary (the open path is one per process). Needs the `[patch]` of
 //! `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
 
@@ -115,13 +115,17 @@ fn selection_delta_and_the_time_band() {
     app.choose_menu_item("Right").unwrap();
     settle(&mut app, 200);
     assert!(shows(&app, "split-insp") && says(&app, "time-module", "+2.4 s"), "{:?}", texts(&app));
+    let band_h = |a: &Headless| a.screen().layout("id:time-band").unwrap().expect("the band").bounds.size.height.0;
+    let full = band_h(&app);
 
     // ---- A row pressed: its line is the current line, and the band is its.
     app.press("id:time-module").unwrap();
     settle(&mut app, 200);
     assert!(has(&app, "1 of 4"), "{:?}", texts(&app));
-    // The first line has nothing to measure from: no band.
-    assert!(!shows(&app, "time-band"), "{:?}", texts(&app));
+    // The first line has nothing to measure from: the same rows, "—" in each,
+    // so the text under the band does not move.
+    assert!(says(&app, "time-prev", "—") && says(&app, "time-module", "—") && says(&app, "time-first", "—"), "{:?}", texts(&app));
+    assert_eq!(band_h(&app), full, "the band keeps its height");
     // Line 4 (API): since the API line above (line 2), and since the first line.
     app.press("id:msg-4").unwrap();
     until(&mut app, "line 4's band", |a| says(a, "time-module", "+3 m 17 s"));

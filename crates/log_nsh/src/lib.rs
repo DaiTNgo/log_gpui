@@ -202,12 +202,14 @@ pub fn App() -> impl IntoElement {
                     .flex_1()
                     .min_h(px(0.0))
                     .child(view_bar::view_bar(w))
-                    .child(bookmarks::target_strip(w, "target-strip"))
                     .child(
                         view()
                             .flex_1()
                             .min_h(px(0.0))
                             .flex_row()
+                            .relative()
+                            // Over the top of the rows (and the ruler's band): out of the flow.
+                            .child(bookmarks::target_strip(w, "target-strip"))
                             .child(
                                 // The header and the rows scroll sideways together (MESSAGE
                                 // as wide as the widest one); the bars show while scrolling,

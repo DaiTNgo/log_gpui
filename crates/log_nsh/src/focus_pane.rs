@@ -540,10 +540,10 @@ pub fn narrows(w: Ws, i: usize) -> bool {
     }
 }
 
-/// The name of a Focus Tab in a row of `count` tabs: "Focus Tab" alone,
-/// "Focus Tab 2" among two or more.
-pub fn tab_name(number: u32, count: usize) -> String {
-    if count <= 1 { "Focus Tab".to_string() } else { format!("Focus Tab {number}") }
+/// The name of a Focus Tab: always numbered ("Focus Tab 1" alone too), so a
+/// second tab made or closed never changes the first tab's width.
+pub fn tab_name(number: u32) -> String {
+    format!("Focus Tab {number}")
 }
 
 /// The title of the window a Focus Tab has of its own: the Search, with
@@ -956,8 +956,8 @@ fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, current: bool, cont: bool, raw
     {
         // A stack trace line shows its whole text.
         let (msg, place) = if cont { (raw, CellAt::At(0)) } else { (r.message.as_str(), at_or(r.at.message, true)) };
-        let body = painted(msg, pal::SYN_TEXT.get(), syntax, search, find, find_here, &marks(place, msg), &id).text_size(px(12.0));
-        v = v.child(text_cell(view().flex_1().px(px(8.0)).overflow_hidden(), w, n, "fp-msg", msg, place).test_id(&format!("fp-msg-{}", n + 1)).child(body));
+        let body = painted(msg, pal::SYN_TEXT.get(), syntax, search, find, find_here, &marks(place, msg), &id).text_size(px(font::MONO));
+        v = v.child(text_cell(view().flex_1().px(px(sp::MD)).overflow_hidden(), w, n, "fp-msg", msg, place).test_id(&format!("fp-msg-{}", n + 1)).child(body));
     }
     v
 }
@@ -1005,30 +1005,41 @@ pub(crate) fn focus_tab(w: Ws) -> View {
         .child(when(move || empty_text(w).is_some(), move || empty_notice(w)))
 }
 
-/// The Find bar: the field, Find Filter, the count and the arrows.
+/// The Find bar's height: one of a kind (the field, `size::ROW_H`, and its
+/// inset above and below).
+const FIND_BAR_H: f32 = 36.0;
+/// The Find field's widest (when there is room) and narrowest: one of a kind.
+const FIND_FIELD_MAX_W: f32 = 360.0;
+const FIND_FIELD_MIN_W: f32 = 120.0;
+/// Where the empty tab's notice sits below the Find bar: one of a kind.
+const NOTICE_TOP: f32 = 70.0;
+
+/// The Find bar: the field, Find Filter, the arrows, then the count. The
+/// count is last: it changes width as it ticks ("41 finds", "1 of 41",
+/// "10 of 41"), so before the arrows it would move them under the pointer.
 fn find_bar(w: Ws) -> View {
     let fp = w.fp;
     let arrow = move |label: &'static str, tip: &'static str, id: &'static str, forward: bool| {
-        box_btn(22.0, 22.0, 5.0)
+        box_btn(size::BTN_SM, size::BTN_SM, radius::MD)
             .label(tip)
             .test_id(id)
             .on_press(move || find_step(w, forward))
-            .child(ui(label).text_size(px(12.0)).text_color(rgb(pal::MUTED.get())))
+            .child(ui(label).text_size(px(font::MONO)).text_color(rgb(pal::MUTED.get())))
     };
     view()
-        .h(px(36.0))
+        .h(px(FIND_BAR_H))
         .flex_none()
         .flex_row()
         .items_center()
-        .gap(px(4.0))
-        .px(px(10.0))
+        .gap(px(sp::XS))
+        .px(px(sp::LG))
         .border_b(px(1.0))
         .border_color(rgb(pal::LINE_SOFT.get()))
         .child(find_field(w))
         .child(icon_btn(ic::FILTER, "Show only lines with a find (Find Filter)", "fp-find-filter", move || fp.find_filter.get(), move || fp.find_filter.set(!fp.find_filter.get())).flex_shrink_0())
-        .child(mono(move || SharedString::from(count_now(w))).ml(px(6.0)).flex_shrink(1.0).min_w(px(0.0)).truncate().text_size(px(11.5)).text_color(rgb(pal::MUTED.get())).test_id("fp-count"))
         .child(arrow("↑", "Previous find  ↑", "fp-find-prev", false).flex_shrink_0())
         .child(arrow("↓", "Next find  ↓", "fp-find-next", true).flex_shrink_0())
+        .child(mono(move || SharedString::from(count_now(w))).ml(px(sp::SM)).flex_shrink(1.0).min_w(px(0.0)).truncate().text_size(px(font::SM)).text_color(rgb(pal::MUTED.get())).test_id("fp-count"))
 }
 
 /// The Find field: as wide as 360 when there is room; narrower, the field gives way, not the buttons after it.
@@ -1038,25 +1049,25 @@ fn find_field(w: Ws) -> View {
     let find_box = element_ref();
     view()
         .flex_1()
-        .max_w(px(360.0))
-        .min_w(px(120.0))
-        .h(px(26.0))
+        .max_w(px(FIND_FIELD_MAX_W))
+        .min_w(px(FIND_FIELD_MIN_W))
+        .h(px(size::ROW_H))
         .flex_row()
         .items_center()
-        .gap(px(4.0))
-        .pl(px(8.0))
-        .pr(px(2.0))
-        .rounded(px(5.0))
+        .gap(px(sp::XS))
+        .pl(px(sp::MD))
+        .pr(px(sp::XXS))
+        .rounded(px(radius::MD))
         .border(px(1.0))
         .border_color(move || rgb(if fp.find_bad.get() { pal::ERROR.get() } else { pal::LINE.get() }))
         .element_ref(&find_box)
-        .child(icon(ic::SEARCH, 12.0).text_color(rgb(pal::FAINT.get())))
+        .child(icon(ic::SEARCH, size::ICON_SM).text_color(rgb(pal::FAINT.get())))
         .child(
             input()
                 .flex_1()
                 .min_w(px(0.0))
                 .font_family(MONO)
-                .text_size(px(12.0))
+                .text_size(px(font::MONO))
                 .placeholder(move || if fp.find_regex.get() { "Find (regex) in these lines".to_string() } else { "Find in these lines — && || \" \"".to_string() })
                 .label("Find in Focus Tab")
                 .value(fp.find)
@@ -1095,9 +1106,9 @@ fn find_field(w: Ws) -> View {
         .child(history::button(w, Which::Find))
         .child(
             view()
-                .w(px(24.0))
-                .h(px(22.0))
-                .rounded(px(4.0))
+                .w(px(size::BTN))
+                .h(px(size::BTN_SM))
+                .rounded(px(radius::MD))
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
@@ -1105,9 +1116,9 @@ fn find_field(w: Ws) -> View {
                 .label("Regex: the whole find is one regex")
                 .test_id("fp-find-regex")
                 .on_press(move || fp.find_regex.set(!fp.find_regex.get()))
-                .child(mono(".*").text_size(px(11.5)).text_color(move || rgb(if fp.find_regex.get() { pal::ACCENT.get() } else { pal::MUTED.get() }))),
+                .child(mono(".*").text_size(px(font::SM)).text_color(move || rgb(if fp.find_regex.get() { pal::ACCENT.get() } else { pal::MUTED.get() }))),
         )
-        .child(history::list(w, Which::Find, find_box, 360.0))
+        .child(history::list(w, Which::Find, find_box, FIND_FIELD_MAX_W))
 }
 
 /// The lines of the tab: a virtual list, a row per line shown.
@@ -1188,23 +1199,23 @@ fn empty_notice(w: Ws) -> View {
     let fp = w.fp;
     view()
         .absolute()
-        .top(px(70.0))
+        .top(px(NOTICE_TOP))
         .left(px(0.0))
         .right(px(0.0))
         .items_center()
-        .gap(px(8.0))
-        .child(text(move || SharedString::from(empty_text(w).unwrap_or_default())).font_family(SANS).text_size(px(12.5)).text_color(rgb(pal::FAINT.get())).test_id("fp-notice"))
+        .gap(px(sp::MD))
+        .child(text(move || SharedString::from(empty_text(w).unwrap_or_default())).font_family(SANS).text_size(px(font::MD)).text_color(rgb(pal::FAINT.get())).test_id("fp-notice"))
         // Only the Find Filter emptied the tab: turning it off lists them again.
         .child(when(move || fp.listed.with(|l| l.notice.is_none()), move || {
             pressable()
-                .px(px(10.0))
-                .py(px(4.0))
-                .rounded(px(5.0))
+                .px(px(sp::LG))
+                .py(px(sp::XS))
+                .rounded(px(radius::MD))
                 .border(px(1.0))
                 .border_color(rgb(pal::LINE.get()))
                 .test_id("fp-find-filter-off")
                 .on_press(move || fp.find_filter.set(false))
-                .child(ui("Turn off Find Filter").text_size(px(12.0)).text_color(rgb(pal::FG2.get())))
+                .child(ui("Turn off Find Filter").text_size(px(font::MONO)).text_color(rgb(pal::FG2.get())))
         }))
 }
 
@@ -1254,10 +1265,10 @@ mod tests {
     }
 
     #[test]
-    fn a_lone_tab_has_no_number_and_is_1_again() {
-        let names = |v: &[FTab]| v.iter().map(|t| tab_name(t.number, v.len())).collect::<Vec<_>>();
+    fn a_lone_tab_is_numbered_and_is_1_again() {
+        let names = |v: &[FTab]| v.iter().map(|t| tab_name(t.number)).collect::<Vec<_>>();
         let mut v = vec![FTab::new(1)];
-        assert_eq!(names(&v), ["Focus Tab"]);
+        assert_eq!(names(&v), ["Focus Tab 1"]);
         // A second tab: both numbered.
         v.push(FTab::new(next_number(&[1])));
         assert_eq!(names(&v), ["Focus Tab 1", "Focus Tab 2"]);
@@ -1268,11 +1279,11 @@ mod tests {
         let n: Vec<u32> = v.iter().map(|t| t.number).collect();
         v.push(FTab::new(next_number(&n)));
         assert_eq!(names(&v), ["Focus Tab 1", "Focus Tab 3", "Focus Tab 4"]);
-        // 1 and 3; 1 closed: the one left has no number, and is 1 for the next.
+        // 1 and 3; 1 closed: the one left is 1 again.
         let mut v = vec![FTab::new(1), FTab::new(3)];
         v.remove(0);
         renumber_lone(&mut v);
-        assert_eq!(names(&v), ["Focus Tab"]);
+        assert_eq!(names(&v), ["Focus Tab 1"]);
         v.push(FTab::new(next_number(&[v[0].number])));
         assert_eq!(names(&v), ["Focus Tab 1", "Focus Tab 2"]);
     }
