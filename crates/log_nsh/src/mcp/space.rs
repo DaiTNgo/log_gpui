@@ -9,7 +9,6 @@ use crate::state::{SharedSpace, Ws};
 /// Errors: the id is no Log Space; the Log Space is not read by any tab
 /// (it must be opened first); no id and no log tab shows (a page such as
 /// Settings does, or no tab is open).
-#[allow(dead_code)] // Used by `rows` and `cmds`.
 pub(crate) fn find_space(w: Ws, space: Option<u64>) -> Result<SharedSpace, String> {
     match space {
         Some(id) => {
