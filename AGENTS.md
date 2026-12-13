@@ -11,3 +11,7 @@ Standard canonical triage labels (`needs-triage`, `needs-info`, `ready-for-agent
 ### Domain docs
 
 Single-context layout using root `CONTEXT.md` and `docs/adr/`. See `docs/agents/domain.md`.
+
+## Build
+
+Never run `cargo build` (nor `cargo check`/`cargo run` just to see if it compiles): it can block the machine and take very long. To check a change, run only the tests related to it (`cargo test --test <name>`), which compile what they need.
