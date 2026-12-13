@@ -64,7 +64,7 @@ async fn logged(name: &str, f: impl Future<Output = Result<Value, String>>) -> R
         Err(e) => {
             // The first line only, kept short: a regex error quotes the query.
             let short: String = e.lines().next().unwrap_or("").chars().take(160).collect();
-            log::warn!("MCP {name} failed after {ms:.1} ms: {short}");
+            log::warn!("MCP tool failed: {name} (after {ms:.1} ms): {short}");
             CallToolResult::error(vec![ContentBlock::text(e)])
         }
     })

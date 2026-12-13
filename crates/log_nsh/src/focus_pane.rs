@@ -745,7 +745,10 @@ pub fn export_lines(w: Ws) {
                 let r = crate::marks::write_off_ui(move || std::fs::write(&to, crate::marks::lines_text_in(&sp, &rows) + "\n")).await;
                 match r {
                     Ok(()) => w.say(format!("Saved the lines to {}", path.display())),
-                    Err(e) => w.say(format!("Could not save: {e}")),
+                    Err(e) => {
+                        log::warn!("export lines failed: Focus Tab ({}): {}", path.display(), log_core::fail::describe(&e));
+                        w.say(format!("Could not save: {e}"));
+                    }
                 }
             }
         })

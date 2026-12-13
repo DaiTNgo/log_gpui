@@ -12,6 +12,8 @@ edition = "2024"
 chrono = { version = "*", features = ["serde"] }
 regex = "*"
 anyhow = "*"
+# Warnings for failures worth a bug report (`fail`); the app sets the logger.
+log = "0.4"
 serde = { version = "*", features = ["derive"] }
 serde_json = "*"
 unicode-normalization = "0.1.26"

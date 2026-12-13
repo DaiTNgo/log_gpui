@@ -167,7 +167,11 @@ pub fn restore(w: Ws, files: Vec<(PathBuf, Option<String>)>) {
         match text {
             Some(t) => crate::config_file::write_to(&f, &t),
             None => {
-                let _ = std::fs::remove_file(&f);
+                if let Err(e) = std::fs::remove_file(&f) {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        log::warn!("undo commands change failed: remove ({}): {}", f.display(), log_core::fail::describe(&e));
+                    }
+                }
             }
         }
     }
@@ -184,6 +188,8 @@ fn change(w: Ws, fs: &[&Path], done: String, change: impl FnOnce() -> Result<(),
             true
         }
         Err(e) => {
+            // The first line only: the message may quote a part of the file.
+            log::warn!("change commands failed: {}", e.lines().next().unwrap_or("").chars().take(200).collect::<String>());
             restore(w, before);
             w.say(e);
             false
@@ -418,7 +424,10 @@ pub fn export_set(w: Ws, set: &CmdSet) {
     w.cmds.set_menu.set(None);
     match std::fs::read_to_string(&set.file).and_then(|t| std::fs::write(&to, t)) {
         Ok(()) => w.say(format!("Saved {}.toml to Downloads: a teammate drops it on their Commands dock", set.name)),
-        Err(e) => w.say(format!("Could not save {}: {e}", to.display())),
+        Err(e) => {
+            log::warn!("export commands failed: {} ({}): {}", set.name, to.display(), log_core::fail::describe(&e));
+            w.say(format!("Could not save {}: {e}", to.display()));
+        }
     }
 }
 

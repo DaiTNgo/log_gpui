@@ -35,10 +35,7 @@ impl KnownHosts {
     }
 
     pub fn load(path: &Path) -> Self {
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
+        crate::fail::read_json(path, "known hosts")
     }
 
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {

@@ -445,10 +445,7 @@ impl ServerStore {
     }
 
     pub fn load(path: &Path) -> Self {
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+        crate::fail::read_json(path, "servers")
     }
 
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {

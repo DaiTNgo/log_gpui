@@ -32,7 +32,9 @@ pub fn move_old(config: &Path, cache: &Path) {
     for name in FOLDERS {
         let from = config.join(name);
         if is_dir(&from) {
-            let _ = std::fs::create_dir_all(cache);
+            if let Err(e) = std::fs::create_dir_all(cache) {
+                log::warn!("move cache folder failed: cache folder could not be made ({}): {}", cache.display(), log_core::fail::describe(&e));
+            }
             merge(&from, &cache.join(name));
         }
     }
@@ -46,7 +48,12 @@ fn is_dir(p: &Path) -> bool {
 /// entry. A rename that fails leaves the entry where it is.
 fn merge(from: &Path, to: &Path) {
     if std::fs::symlink_metadata(to).is_err() {
-        let _ = std::fs::rename(from, to);
+        if let Err(e) = std::fs::rename(from, to) {
+            // A cache folder with many entries can fail on each of them.
+            if log_core::fail::limited("move cache folder") {
+                log::warn!("move cache folder failed: {} -> {}: {}; it stays where it is", from.display(), to.display(), log_core::fail::describe(&e));
+            }
+        }
         return;
     }
     if !(is_dir(from) && is_dir(to)) {

@@ -246,11 +246,17 @@ impl IndexCache {
                 let _ = write_atomic(&dir.join("meta.json"), &serde_json::to_vec(&Meta { opened: now_secs(), ..meta }).unwrap_or_default());
                 Found::Same(saved)
             }
-            _ => {
-                if std::env::var_os("LOG_GPUI_LIVE_TRACE").is_some() {
-                    eprintln!("index cache of {path} not used: it cannot be read");
+            other => {
+                // A cache that does not decode (or does not match its meta) is
+                // dropped and the file is indexed again: say why.
+                let why = match other {
+                    Err(bad) => bad.to_string(),
+                    Ok(_) => "its line count does not match its meta".to_owned(),
+                };
+                log::warn!("read index cache failed: not used ({path}): {why}; the file is indexed again");
+                if let Err(e) = std::fs::remove_dir_all(&dir) {
+                    log::warn!("remove index cache failed: {} ({}): {}", crate::fail::file_name(&dir), dir.display(), crate::fail::describe(&e));
                 }
-                let _ = std::fs::remove_dir_all(&dir);
                 Found::None
             }
         }

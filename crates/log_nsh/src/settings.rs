@@ -555,7 +555,10 @@ fn record(w: Ws, e: &KeyEvent) {
     let mut km = s.keymap.get_untracked();
     match km.add(cmd, sc.clone()) {
         Ok(moved) => {
-            let _ = km.save_to(&keymap_file());
+            let file = keymap_file();
+            if let Err(e) = km.save_to(&file) {
+                log::warn!("save keymap failed: {} ({}): {}", log_core::fail::file_name(&file), file.display(), log_core::fail::describe(&e));
+            }
             s.keymap.set(km);
             s.recording.set(None);
             s.key_note.set(match moved {

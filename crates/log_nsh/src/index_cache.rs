@@ -217,7 +217,7 @@ fn write(c: &IndexCache, name: String, key: String, source: Arc<dyn ByteSource>,
     let c = c.clone();
     let run = move || {
         if let Err(e) = c.write_indexed(&name, &key, &*source, &indexed, &keep) {
-            eprintln!("log_nsh: the index cache of {name} was not written: {e}");
+            log::warn!("write index cache failed: not written ({name}): {e}");
         }
     };
     if background {

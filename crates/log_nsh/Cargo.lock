@@ -3116,6 +3116,7 @@ dependencies = [
  "globset",
  "keyring",
  "libc",
+ "log",
  "lzma-rs",
  "memchr",
  "parking_lot",

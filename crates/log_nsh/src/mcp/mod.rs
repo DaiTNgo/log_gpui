@@ -131,7 +131,7 @@ fn apply(w: Ws, running: &RefCell<Option<Running>>, on: bool, port: u16, at_star
             status::set(w, Status::Running { port }, Some(token));
         }
         Err(reason) => {
-            log::warn!("MCP Server not started: {reason}");
+            log::warn!("start MCP Server failed: port {port}: {reason}");
             let note = format!("MCP Server: {reason}");
             if at_start {
                 w.root.run(|| set_timeout(SAY_AT_START, move || w.say(note)));
@@ -166,7 +166,7 @@ fn start(w: Ws, port: u16) -> Result<(Running, String), String> {
             let _ = stopped.await;
         });
         if let Err(e) = serve.await {
-            log::warn!("MCP Server stopped: {e}");
+            log::warn!("serve MCP Server failed: it stopped on its own: {}", log_core::fail::describe(&e));
         }
         let _ = done_tx.send(());
     });

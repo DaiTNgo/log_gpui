@@ -86,7 +86,9 @@ pub fn save(f: LogFormat) -> std::io::Result<String> {
         store.formats.push(LogFormat { name: f.name.trim().to_string(), ..f.clone() });
         f.id.clone()
     };
-    store.save_to(&path)?;
+    store.save_to(&path).inspect_err(|e| {
+        log::warn!("save log formats failed: {} ({}): {}", log_core::fail::file_name(&path), path.display(), log_core::fail::describe(e));
+    })?;
     *LIB.lock().unwrap() = Some((path, merge(&store)));
     Ok(id)
 }
@@ -122,7 +124,7 @@ fn file_choices() -> FormatChoices {
             return v.clone();
         }
     }
-    let v: FormatChoices = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let v: FormatChoices = log_core::fail::read_json(&path, "log format choices");
     *c = Some((path, v.clone()));
     v
 }
@@ -141,7 +143,9 @@ pub fn choose_for(path: &Path, choice: FormatChoice) -> std::io::Result<()> {
     if let Some(dir) = at.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(&at, serde_json::to_string_pretty(&v).map_err(std::io::Error::other)?)?;
+    std::fs::write(&at, serde_json::to_string_pretty(&v).map_err(std::io::Error::other)?).inspect_err(|e| {
+        log::warn!("save log format choices failed: {} ({}): {}", log_core::fail::file_name(&at), at.display(), log_core::fail::describe(e));
+    })?;
     *CHOICES.lock().unwrap() = Some((at, v));
     Ok(())
 }

@@ -183,8 +183,8 @@ async fn shell(sink: Rc<dyn Sink>, d: Device, cmd: String) -> bool {
                 // The command's text is not logged: it may hold a secret.
                 match &end {
                     Ok(Some(code)) => log::info!("shell step on {device}: exit {code} in {:.2?}", t.elapsed()),
-                    Ok(None) => log::warn!("shell step on {device}: ended without an exit status after {:.2?}", t.elapsed()),
-                    Err(e) => log::warn!("shell step on {device}: could not run: {e}"),
+                    Ok(None) => log::warn!("run shell step failed: ended without an exit status (Device {device}) after {:.2?}", t.elapsed()),
+                    Err(e) => log::warn!("run shell step failed: could not run (Device {device}): {e}"),
                 }
                 return match end {
                     Ok(Some(0)) => true,

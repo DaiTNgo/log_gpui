@@ -169,7 +169,9 @@ impl RemoteHub {
     pub fn provide_secret(&self, server: &Server, secret: &str) {
         self.typed_secrets.lock().unwrap().insert(server.id.clone(), secret.to_string());
         if server.remember_secret {
-            let _ = self.secrets.set(&server.secret_account(), secret);
+            if let Err(e) = self.secrets.set(&server.secret_account(), secret) {
+                log::warn!("save secret failed: keychain (Device {}): {e}", server.name);
+            }
         }
     }
 

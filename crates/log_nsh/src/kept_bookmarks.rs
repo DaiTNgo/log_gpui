@@ -181,7 +181,9 @@ fn place_waiting(spaces: &mut [SpaceEntry]) -> HashSet<u64> {
 pub fn finish_migration() {
     let go = ST.with(|st| std::mem::replace(&mut st.borrow_mut().migrating, false));
     if go {
-        let _ = std::fs::rename(file(), migrated_file());
+        if let Err(e) = std::fs::rename(file(), migrated_file()) {
+            log::warn!("migrate bookmarks failed: bookmarks.tsv ({}): {}", file().display(), log_core::fail::describe(&e));
+        }
     }
 }
 
