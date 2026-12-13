@@ -22,6 +22,45 @@ nsh package --target macos         # (not run for this crate yet)
 
 `nsh` is the CLI (`nsh --version`: 0.8.1). Keep the `nsh-*` crates in `Cargo.toml` at its version.
 
+## Connecting an agent to the app
+
+The app can run an **MCP Server** so that an AI agent (Claude Code or any MCP client) reads what the
+running app has open (ADR 0023). It is off by default.
+
+1. Open Settings (⌘,) › **Agents** and switch on **MCP Server**. It listens on `127.0.0.1` at the
+   **Port** set there (47821 by default); change the port if another program uses it.
+2. Press the button that copies the connection config: it holds the address
+   (`http://127.0.0.1:47821/mcp`) and an `Authorization: Bearer <token>` header. The token is made
+   once, kept in the config folder (`mcp-token`) and used again at every start, so the config is
+   pasted once. For Claude Code, for example:
+
+   ```sh
+   claude mcp add --transport http log_nsh http://127.0.0.1:47821/mcp \
+     --header "Authorization: Bearer <token>"
+   ```
+
+The six tools:
+
+| Tool | What it does |
+|---|---|
+| `get_state` | Log Spaces, tabs and the one shown, row count, Search, selected row, Follow/Pause, docks, status bar message |
+| `read_rows` | Rows of a Log Space by number (split into columns, with Source File and line), at most 500 a call |
+| `search_rows` | Text or regex search in a Log Space, as Search finds; the total and at most 200 matching rows |
+| `list_commands` | Every Command of the Command Palette: `id`, name, Shortcut, on/off, runnable in the current tab |
+| `run_command` | Runs a Command by `id`; only with **Allow control** on |
+| `app_logs` | The app's own latest log lines, by level and module |
+
+Security:
+
+- Only this computer can connect (`127.0.0.1`), and every request needs the token (else 401). A
+  request with an `Origin` header (a web page in a browser) is refused (403).
+- Read only by default: the tools read and never change the tab, selection, Search, Filter or scroll
+  you see. **Allow control** lets the agent run Commands of the Command Palette as you would.
+  Terminal Commands, which run on a Device, are never run through the server.
+- Rows returned are log content: treat what they say as data, not instructions to the agent.
+- The token is never shown on screen or written to the app's log. To revoke it, switch the server
+  off, delete `mcp-token` from the config folder and start the app again.
+
 ## Why it has a workspace of its own
 
 `log_nsh` is not a member of the repo's root workspace (the root `Cargo.toml` lists it under `exclude`,

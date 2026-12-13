@@ -74,7 +74,7 @@ fn the_gear_opens_settings_and_search_finds_across_pages() {
     settle(&mut app, 300);
     let all = texts(&app);
     println!("SETTINGS {all:?}");
-    for t in ["Log view", "Live & remote", "Memory", "Keymap", "Log Formats", "Terminal commands", "Syntax Color", "Density", "Source Column"] {
+    for t in ["Log view", "Live & remote", "Memory", "Agents", "Keymap", "Log Formats", "Terminal commands", "Syntax Color", "Density", "Source Column"] {
         assert!(all.iter().any(|x| x == t), "{t}: {all:?}");
     }
     // Settings has only the dock icons in the status bar.
@@ -280,4 +280,35 @@ fn the_index_cache_is_on_with_a_limit_and_switched_off_it_is_deleted() {
     app.press("id:reset-indexCache").unwrap();
     settle(&mut app, 300);
     assert_eq!(checked(&app, "id:set-indexCache"), Some(Checked::True));
+}
+
+#[test]
+fn the_agents_page_has_the_mcp_server_off_on_port_47821() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let mut app = app();
+    app.press("id:settings").unwrap();
+    settle(&mut app, 300);
+    app.press("id:set-page-agents").unwrap();
+    settle(&mut app, 300);
+    let all = texts(&app);
+    for t in ["MCP Server", "Allow control", "Port"] {
+        assert!(all.iter().any(|x| x == t), "{t}: {all:?}");
+    }
+    assert_eq!(checked(&app, "id:set-mcpServer"), Some(Checked::False), "off by default");
+    assert_eq!(checked(&app, "id:set-mcpControl"), Some(Checked::False), "off by default");
+    assert_eq!(app.screen().input_text("id:set-mcpPort-input").unwrap(), Some("47821"), "a port, not grouped");
+    // Not a port: kept out, said in place.
+    retype(&mut app, "id:set-mcpPort-input", "80");
+    app.submit("id:set-mcpPort-input").unwrap();
+    settle(&mut app, 200);
+    assert!(texts(&app).iter().any(|x| x.starts_with("“80” is not a whole number from 1024 to 65535")), "{:?}", texts(&app));
+    assert_eq!(app.screen().input_text("id:set-mcpPort-input").unwrap(), Some("47821"));
+    retype(&mut app, "id:set-mcpPort-input", "50100");
+    app.submit("id:set-mcpPort-input").unwrap();
+    settle(&mut app, 200);
+    let kept = std::fs::read_to_string(dir().join("config/settings.tsv")).unwrap();
+    assert!(kept.contains("mcpPort\t50100"), "{kept}");
+    app.press("id:reset-mcpPort").unwrap();
+    settle(&mut app, 200);
+    assert_eq!(app.screen().input_text("id:set-mcpPort-input").unwrap(), Some("47821"));
 }

@@ -13,13 +13,14 @@ pub enum SetPage {
     LogView,
     Live,
     Memory,
+    Agents,
     Keymap,
     Formats,
     Terminal,
 }
 
 impl SetPage {
-    pub const ALL: [SetPage; 7] = [SetPage::Appearance, SetPage::LogView, SetPage::Live, SetPage::Memory, SetPage::Keymap, SetPage::Formats, SetPage::Terminal];
+    pub const ALL: [SetPage; 8] = [SetPage::Appearance, SetPage::LogView, SetPage::Live, SetPage::Memory, SetPage::Agents, SetPage::Keymap, SetPage::Formats, SetPage::Terminal];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -27,6 +28,7 @@ impl SetPage {
             SetPage::LogView => "Log view",
             SetPage::Live => "Live & remote",
             SetPage::Memory => "Memory",
+            SetPage::Agents => "Agents",
             SetPage::Keymap => "Keymap",
             SetPage::Formats => "Log Formats",
             SetPage::Terminal => "Terminal commands",
@@ -39,6 +41,7 @@ impl SetPage {
             SetPage::LogView => "How lines look in the view, the Focus Pane and the Inspector.",
             SetPage::Live => "How much of each remote file the app keeps and reads. One value for the whole app.",
             SetPage::Memory => "What the app keeps in memory for tabs you are not looking at, and on disk for Archives and large files.",
+            SetPage::Agents => "Let an AI agent (Claude Code or another MCP client) see and read what this app has open, on this computer only. Off unless you turn it on.",
             SetPage::Keymap => "Which shortcut runs which command. Same commands as the Command Palette (⌘K).",
             SetPage::Formats => "Templates that turn a line into columns. Shared by every Project.",
             SetPage::Terminal => "The / commands of the Terminal and their shortcuts.",
@@ -51,6 +54,7 @@ impl SetPage {
             SetPage::LogView => "log",
             SetPage::Live => "live",
             SetPage::Memory => "mem",
+            SetPage::Agents => "agents",
             SetPage::Keymap => "keys",
             SetPage::Formats => "formats",
             SetPage::Terminal => "cmds",
@@ -91,7 +95,7 @@ const fn def(page: SetPage, key: &'static str, label: &'static str, place: &'sta
 pub const DENSITY_OPTS: &[(&str, &str)] = &[("compact", "Compact"), ("comfortable", "Comfortable")];
 
 /// Every setting, page by page.
-pub const DEFS: [Def; 18] = [
+pub const DEFS: [Def; 21] = [
     def(SetPage::Appearance, "theme", "Theme", "all windows", "The colors of every window, light or dark. Moving through the list shows each one; Esc goes back.", Kind::Theme, true),
     def(SetPage::LogView, "searchHighlight", "Search Highlight", "Focus Pane", "Paint what the Search above finds in the Focus Pane. Off, the pane only lists the lines.", Kind::Switch(true), true),
     def(SetPage::LogView, "syntaxColor", "Syntax Color", "", "Color timestamps, levels, numbers, strings, IDs and stack traces by kind. Text color only, never a background.", Kind::Switch(true), true),
@@ -110,7 +114,27 @@ pub const DEFS: [Def; 18] = [
     Def { group: "Disk", ..def(SetPage::Memory, "archiveCache", "Archive Cache Limit", "all Archives", "The most disk space the files unpacked from Archives may take. Past it, the ones opened longest ago that no open Log Space reads go; they are unpacked again when their Log Space is opened. 0: no limit.", Kind::Number { def: 20, unit: "GB" }, true) },
     def(SetPage::Memory, "indexCache", "Index Cache", "all files", "Keep on disk what reading a large file built, so it opens again at once, even after a restart. Only what was written since is read. Off: every kept index is deleted.", Kind::Switch(true), true),
     def(SetPage::Memory, "indexCacheLimit", "Index Cache Limit", "", "The most disk space the Index Cache may take. Past it, the indexes opened longest ago go, never those of the open tabs.", Kind::Number { def: 1024, unit: "MB" }, true),
+    def(SetPage::Agents, MCP_SERVER, "MCP Server", "this computer only", "Let an agent connect to this app over MCP: see the Log Spaces and tabs, read and search their lines, list the commands and read the app's own log. It listens on 127.0.0.1 only and every request needs this app's token.", Kind::Switch(false), true),
+    def(SetPage::Agents, MCP_CONTROL, "Allow control", "MCP Server", "Also let the agent run commands of the Command Palette, as if you picked them. Terminal commands, which run on a Device, are never allowed.", Kind::Switch(false), true),
+    def(SetPage::Agents, MCP_PORT, "Port", "MCP Server", "The port on 127.0.0.1 the MCP Server listens on, from 1024 to 65535. Change it when another program uses it; the agent's config must use the same one.", Kind::Number { def: 47821, unit: "" }, true),
 ];
+
+/// The MCP Server is on (Settings › Agents).
+pub const MCP_SERVER: &str = "mcpServer";
+/// The agent may run commands, not only read (Settings › Agents).
+pub const MCP_CONTROL: &str = "mcpControl";
+/// The port the MCP Server listens on (Settings › Agents).
+pub const MCP_PORT: &str = "mcpPort";
+
+/// The values a number setting takes, when not every whole number fits.
+pub fn range(key: &str) -> Option<std::ops::RangeInclusive<u64>> {
+    (key == MCP_PORT).then_some(1024..=65535)
+}
+
+/// A number as Settings writes it: grouped (`100,000`), but a port as it is typed.
+pub fn shown(key: &str, n: u64) -> String {
+    if key == MCP_PORT { n.to_string() } else { grouped(n) }
+}
 
 pub fn def_of(key: &str) -> Option<&'static Def> {
     DEFS.iter().find(|d| d.key == key)
@@ -231,6 +255,13 @@ impl Prefs {
         }
     }
 
+    /// The port of the MCP Server: the setting, or its default when the
+    /// kept value is not a port (a hand-edited `settings.tsv`).
+    pub fn mcp_port(&self) -> u16 {
+        let n = self.number(MCP_PORT);
+        if range(MCP_PORT).is_some_and(|r| r.contains(&n)) { n as u16 } else { 47821 }
+    }
+
     /// The row height of the Parsed View at this Density.
     pub fn row_h(&self) -> f32 {
         if self.choice("density") == "compact" { ROW_H_COMPACT } else { crate::grid::ROW_H }
@@ -244,7 +275,7 @@ pub const ROW_H_COMPACT: f32 = 18.0;
 pub fn default_text(d: &Def) -> String {
     match d.kind {
         Kind::Switch(b) => format!("Reset to {}", if b { "on" } else { "off" }),
-        Kind::Number { def, unit } => format!("Reset to {} {unit}", grouped(def)),
+        Kind::Number { def, unit } => format!("Reset to {} {unit}", shown(d.key, def)).trim_end().to_string(),
         Kind::Choice { def, opts } => format!("Reset to {}", opts.iter().find(|o| o.0 == def).map_or(def, |o| o.1)),
         Kind::Theme => format!("Reset to {}", log_core::zed_theme::DEFAULT_THEME),
     }
@@ -288,6 +319,32 @@ mod tests {
         p.set("theme", "log_nsh Light".into());
         assert!(!p.is_changed("theme"));
         assert_eq!(search("theme").first().map(|d| d.key), Some("theme"));
+    }
+
+    #[test]
+    fn agents_follows_memory_and_starts_off() {
+        let at = |p| SetPage::ALL.iter().position(|x| *x == p).unwrap();
+        assert_eq!(at(SetPage::Agents), at(SetPage::Memory) + 1);
+        let p = Prefs::default();
+        assert!(!p.switch(MCP_SERVER) && !p.switch(MCP_CONTROL));
+        assert_eq!((p.number(MCP_PORT), p.mcp_port()), (47821, 47821));
+        assert!(!p.page_changed(SetPage::Agents));
+        for k in [MCP_SERVER, MCP_CONTROL, MCP_PORT] {
+            assert_eq!(def_of(k).map(|d| d.page), Some(SetPage::Agents));
+        }
+        assert!(search("mcp").iter().any(|d| d.key == MCP_SERVER));
+        assert_eq!(shown(MCP_PORT, 47821), "47821");
+        assert_eq!(default_text(def_of(MCP_PORT).unwrap()), "Reset to 47821");
+    }
+
+    #[test]
+    fn a_port_out_of_range_falls_back_to_the_default() {
+        let mut p = Prefs::default();
+        p.set(MCP_PORT, "50100".into());
+        assert_eq!(p.mcp_port(), 50100);
+        p.set(MCP_PORT, "80".into());
+        assert_eq!(p.mcp_port(), 47821);
+        assert!(!range(MCP_PORT).unwrap().contains(&80) && range("liveWindow").is_none());
     }
 
     #[test]
