@@ -233,6 +233,13 @@ impl LiveFile {
         self.source.read_range(0, n).unwrap_or_default()
     }
 
+    /// [`Self::bytes`], to read later on another thread: the lines held now
+    /// (the length is taken here), read when it is called.
+    pub fn bytes_later(&self) -> impl FnOnce() -> Vec<u8> + Send + use<> {
+        let (source, n) = (self.source.clone(), self.source.len().unwrap_or(0) as usize);
+        move || source.read_range(0, n).unwrap_or_default()
+    }
+
     pub fn send(&self, c: SourceCommand) {
         self.handle.send(c);
     }

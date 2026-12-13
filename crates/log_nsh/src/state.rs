@@ -1447,13 +1447,6 @@ impl Ws {
         let n = shown_name.get();
         if n.is_empty() { "No Log Space".to_string() } else { n }
     }
-
-    pub fn selected_text(self) -> Option<(usize, String, String)> {
-        let Ws { file, selected, .. } = self;
-        let (Some(sp), Some(n)) = (file.get(), selected.get()) else { return None };
-        let (line, src) = sp.space.raw(n)?;
-        Some((n, line, src))
-    }
 }
 
 #[cfg(test)]

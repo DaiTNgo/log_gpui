@@ -59,6 +59,8 @@ mod counts {
         pub focus_rows: Vec<usize>,
         /// Calls of `Space::parsed`.
         pub parsed: usize,
+        /// Calls of `Space::raw` (a line read from its file).
+        pub raw: usize,
     }
 
     struct Thread {
@@ -91,6 +93,7 @@ mod counts {
             all.main_rows.extend(c.main_rows);
             all.focus_rows.extend(c.focus_rows);
             all.parsed += c.parsed;
+            all.raw += c.raw;
         }
         all
     }
@@ -111,5 +114,23 @@ mod counts {
 
     pub(crate) fn parsed() {
         here(|t| t.counts.parsed += 1);
+    }
+
+    /// Calls of `Space::raw` (a line read) on the threads that draw rows.
+    pub(crate) fn raw() {
+        here(|t| t.counts.raw += 1);
+    }
+
+    /// Exports written, each whether it was off the UI thread (any thread).
+    static EXPORTS: Mutex<Vec<bool>> = Mutex::new(Vec::new());
+
+    pub(crate) fn export_on(off_ui: bool) {
+        EXPORTS.lock().unwrap_or_else(|e| e.into_inner()).push(off_ui);
+    }
+
+    /// The exports written since the last call: for each, whether it was
+    /// written off the UI thread.
+    pub fn take_exports() -> Vec<bool> {
+        std::mem::take(&mut *EXPORTS.lock().unwrap_or_else(|e| e.into_inner()))
     }
 }

@@ -98,5 +98,22 @@ fn another_line_chosen_draws_two_rows_and_reads_nothing() {
     assert!(c.main_rows.len() >= 20, "Main View drawn again: {:?}", c.main_rows);
     assert!(c.focus_rows.len() >= 5, "Focus Pane drawn again: {:?}", c.focus_rows);
     assert_eq!(c.parsed, 0, "rows read for a redraw");
+
+    // A Bookmark's note typed: no row of the Main View or the Focus Pane is
+    // built again (the rows read the Bookmarks through memos the note is not in).
+    app.press("id:gutter-5").unwrap();
+    app.press_key("b").unwrap();
+    settle(&mut app, 200);
+    app.press_key("mod+shift+b").unwrap();
+    wait_until(&mut app, "the card", |a| shows(a, "bm-1-note"));
+    settle(&mut app, 300);
+    log_nsh::probe::take();
+    app.type_text("id:bm-1-note", "why").unwrap();
+    settle(&mut app, 300);
+    let c = log_nsh::probe::take();
+    assert!(c.main_rows.is_empty(), "Main View rows built for a note: {:?}", c.main_rows);
+    assert!(c.focus_rows.is_empty(), "Focus Pane rows built for a note: {:?}", c.focus_rows);
+    // The note is kept, and ⌘Z… is not needed: the card still shows it after a redraw.
+    assert!(shows(&app, "bm-card-1"));
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -876,14 +876,21 @@ pub fn download(w: Ws, device: String, path: String) {
 
 /// Save output as .log…: what file `file` (a Remote Command) of the Live
 /// Log Space `id` printed, held now, to a file.
+/// Read and written off the UI thread (`marks::write_off_ui`).
 pub fn save_output(w: Ws, id: u64, file: usize) {
-    let Some((name, bytes)) = with_space(id, |ls| ls.files.get(file).map(|f| (f.name.clone(), f.bytes()))).flatten() else { return };
-    let to = downloads_dir().join(format!("{name}.log"));
-    let r = std::fs::create_dir_all(downloads_dir()).and_then(|_| std::fs::write(&to, bytes));
-    match r {
-        Ok(()) => w.say(format!("Saved the output of {name} to {}", crate::picker::tilde(&to))),
-        Err(e) => w.say(format!("Could not save {name}: {e}")),
-    }
+    let Some((name, read)) = with_space(id, |ls| ls.files.get(file).map(|f| (f.name.clone(), f.bytes_later()))).flatten() else { return };
+    let dir = downloads_dir();
+    let to = dir.join(format!("{name}.log"));
+    w.root.run(|| {
+        spawn(async move {
+            let path = to.clone();
+            let r = crate::marks::write_off_ui(move || std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, read()))).await;
+            match r {
+                Ok(()) => w.say(format!("Saved the output of {name} to {}", crate::picker::tilde(&to))),
+                Err(e) => w.say(format!("Could not save {name}: {e}")),
+            }
+        })
+    });
 }
 
 /// Where downloads go: `$LOG_NSH_DOWNLOAD_DIR`, else `~/Downloads`.

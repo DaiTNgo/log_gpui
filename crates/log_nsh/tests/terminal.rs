@@ -314,6 +314,27 @@ fn terminal_commands_shell_and_shortcuts() {
     settle(&mut app, 150);
     assert!(!has_start(&app, "ran: curl") && !has_start(&app, "ran on prod-2"), "cleared: {:?}", texts(&app));
 
+    // The console is a virtual list: after many commands only the lines near
+    // the end are made (the first is out of sight, not built), and Copy all
+    // still takes every line.
+    for i in 0..30 {
+        run(&mut app, &format!("!echo many {i}"));
+        // Ran, and counted (the next waits while one runs).
+        until(&mut app, "echo many", |a| has(a, &format!("many {i}")) && !has(a, "running…"));
+    }
+    settle(&mut app, 300);
+    assert!(has(&app, "many 29") && !has(&app, "many 0"), "the first lines are not built: {:?}", texts(&app));
+    app.right_click("id:term-console").unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Copy all").unwrap();
+    settle(&mut app, 100);
+    let clip = app.screen().clipboard().unwrap_or_default().to_string();
+    assert!(clip.lines().any(|l| l == "many 0") && clip.lines().any(|l| l == "many 29"), "{clip}");
+    app.right_click("id:term-console").unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Clear").unwrap();
+    settle(&mut app, 150);
+
     // "2 new lines in prod-2": a press shows the first of them as the current line.
     settle(&mut app, 700);
     run(&mut app, "!echo go");

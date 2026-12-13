@@ -129,7 +129,7 @@ fn bookmark_lists_and_cards() {
     app.close_menu().unwrap();
 
     // One list: a card's right click has no Move to; Close list is dimmed.
-    app.right_click("id:bm-card-1").unwrap();
+    app.right_click("id:bm-card-1 >> nth=0").unwrap();
     settle(&mut app, 100);
     assert_eq!(menu(&app), vec!["Remove bookmark"]);
     app.close_menu().unwrap();
@@ -171,7 +171,7 @@ fn bookmark_lists_and_cards() {
     // Move to ▸ db timeout: the card goes to the end of that list; ⌘Z puts it back.
     app.press("id:fp-bookmarks").unwrap();
     settle(&mut app, 150);
-    app.right_click("id:bm-card-1").unwrap();
+    app.right_click("id:bm-card-1 >> nth=0").unwrap();
     settle(&mut app, 100);
     assert_eq!(menu(&app), vec!["Move to > db timeout", "Remove bookmark"]);
     app.choose_menu_item("Move to > db timeout").unwrap();
@@ -183,7 +183,7 @@ fn bookmark_lists_and_cards() {
     assert!(has(&app, "10:00:12 · 2.4 s"), "card 1 again: {:?}", texts(&app));
     // Both to db timeout, in order.
     for _ in 0..2 {
-        app.right_click("id:bm-card-1").unwrap();
+        app.right_click("id:bm-card-1 >> nth=0").unwrap();
         settle(&mut app, 100);
         app.choose_menu_item("Move to > db timeout").unwrap();
         settle(&mut app, 200);
