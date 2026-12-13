@@ -1,7 +1,7 @@
 //! The values of a Filter column (headless, `nsh-testing`): a checkbox and
 //! text each, no count, the most frequent first, the same list and order
 //! whatever another column's condition; a column with more than 1000 values
-//! is listed dimmed with "too many values" and cannot be added. Its own test
+//! is listed dimmed and cannot be added. Its own test
 //! binary (the open path is one per process). Needs the `[patch]` of
 //! `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
 
@@ -112,12 +112,11 @@ fn values_have_no_count_keep_their_order_and_a_big_column_cannot_be_added() {
         assert!(!has(&app, n), "no count {n:?}: {:?}", texts(&app));
     }
 
-    // + Filter by column: names only; REQ has more than 1000 values: dimmed, "too many values", not added.
+    // + Filter by column: names only; REQ has more than 1000 values: dimmed (why in its tooltip), not added.
     app.press("id:filter-by-column").unwrap();
     wait_until(&mut app, "column picker", |a| shows(a, "fpick-req"));
     println!("PICK {:?}", texts(&app));
-    assert!(has(&app, "too many values"), "{:?}", texts(&app));
-    assert!(!texts(&app).iter().any(|t| t.ends_with(" values") && t != "too many values" || t.ends_with(" value")), "{:?}", texts(&app));
+    assert!(!texts(&app).iter().any(|t| t.ends_with(" values") || t.ends_with(" value")), "{:?}", texts(&app));
     app.press("id:fpick-req").unwrap();
     wait_until(&mut app, "says why", |a| has(a, "Too many values to filter (at most 1000). Search for it instead."));
     assert!(!shows(&app, "fcol-req"), "not added: {:?}", texts(&app));

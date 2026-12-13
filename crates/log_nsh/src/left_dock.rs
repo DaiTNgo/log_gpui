@@ -130,23 +130,39 @@ pub(crate) fn move_space(w: Ws, id: u64, to: usize) {
     });
 }
 
-/// The ⋯ of a hovered row: the same menu as a right-click. Its room is kept
-/// while the pointer is elsewhere (an empty box of its size), so nothing in
-/// the row moves on hover (ticket 16, row 1), as Search History keeps its ×.
-fn more(w: Ws, key: (u64, Option<usize>), t: Target) -> impl IntoElement {
+/// The end of a row: the green dot of a connected Live Log Space (`dot`, its
+/// test id), and on hover ⋯ in its place, the same menu as a right-click.
+/// One slot of one size either way, so nothing in the row moves on hover
+/// (ticket 16, row 1).
+fn more(w: Ws, key: (u64, Option<usize>), t: Target, dot_id: Option<String>) -> impl IntoElement {
     let hover = w.sb.hover;
     dynamic(move || {
+        let slot = || box_btn(size::BTN_XS, size::BTN_XS, radius::MD).flex_none().mr(px(sp::XS));
         if hover.get() != Some(key) {
-            return view().w(px(size::BTN_XS)).h(px(size::BADGE_H)).flex_none().mr(px(sp::SM));
+            let mut v = view().w(px(size::BTN_XS)).h(px(size::BTN_XS)).flex_none().mr(px(sp::XS)).items_center().justify_center();
+            if let Some(id) = &dot_id {
+                v = v.child(view().test_id(id).child(dot(pal::OK_DOT.get(), size::DOT)));
+            }
+            return v;
         }
-        box_btn(size::BTN_XS, size::BADGE_H, radius::MD)
-            .flex_none()
-            .mr(px(sp::SM))
+        slot()
             .label("Log Space actions")
             .test_id(&format!("row-more-{}-{}", key.0, key.1.map_or("space".to_string(), |i| i.to_string())))
             .on_press(move || w.popup_actions(t))
-            .child(ui("⋯").text_size(px(font::LG)).text_color(rgb(pal::MUTED.get())))
+            .child(icon(ic::DOTS, size::ICON_SM).text_color(rgb(pal::MUTED.get())))
     })
+}
+
+/// A sidebar row's ground: soft accent while it shows (hover keeps it), the
+/// HOVER ground under the pointer otherwise. The whole row, its chevron and
+/// ⋯ included, inset and rounded.
+fn row_ground(row: View, on: bool) -> View {
+    let row = row.mx(px(sp::XS)).rounded(px(radius::MD));
+    if on {
+        row.bg(rgb(pal::ACCENT_SOFT.get()))
+    } else {
+        row.hover_bg()
+    }
 }
 
 /// A row that shows ⋯ while the pointer is on it.
@@ -223,13 +239,8 @@ fn spaces_tree(w: Ws) -> View {
         if !open_tab {
             row = row.opacity(alpha::DISABLED);
         }
-        // A Live one keeps the dot's room while it is not connected, so the
-        // faint text is cut at the same place either way (ticket 16, row 2).
-        if connected {
-            row = row.child(view().test_id(&format!("space-{id}-connected")).child(dot(pal::OK_DOT.get(), size::DOT)));
-        } else if e.kind == crate::saved::SpaceKind::Live {
-            row = row.child(view().w(px(size::DOT)).flex_none());
-        }
+        // A Live one connected: its green dot, at the row's end (in the ⋯'s slot).
+        let dot_id = connected.then(|| format!("space-{id}-connected"));
         let row = row
             .flex_1()
             .min_w(px(0.0))
@@ -248,31 +259,26 @@ fn spaces_tree(w: Ws) -> View {
             .on_context_menu(move |_: &ContextMenuEvent| w.popup_actions(Target::Space(id)));
         // While a row is dragged, the place it would go shows: a line above (or below) that space.
         let line_at = move |below: bool| {
-            view().absolute().left(px(sp::SM)).right(px(sp::SM)).h(px(sp::XXS)).bg(rgb(pal::ACCENT.get())).top(px(if below { ROW - sp::XXS } else { 0.0 })).test_id(&format!("space-drop-{id}"))
+            view().absolute().left(px(sp::XS)).right(px(sp::XS)).h(px(sp::XXS)).bg(rgb(pal::ACCENT.get())).top(px(if below { ROW - sp::XXS } else { 0.0 })).test_id(&format!("space-drop-{id}"))
         };
         // Some(true): the dragged space comes from above, so it goes below this one.
         let target = move || drop_target(w).filter(|t| t.1 == place).map(|t| heights(w).iter().position(|h| h.0 == t.0).is_some_and(|from| from < place));
-        let bg = if on { pal::SELECTED.get() } else { pal::DOCK.get() };
         let dragging = move || sb.drag.get().is_some_and(|d| d.0 == id && d.1.abs() >= DRAG_SLOP);
+        let mut outer = view().h(px(ROW)).relative().flex_row().items_center().pl(px(sp::SM - sp::XS));
+        outer = if on { row_ground(outer, true) } else { row_ground(outer, false).bg(move || if dragging() { rgb(pal::HOVER.get()) } else { no_ground() }) };
         v = v.child(hovered(
             w,
-            view()
-                .h(px(ROW))
-                .relative()
-                .flex_row()
-                .items_center()
-                .pl(px(sp::SM))
-                .bg(move || rgb(if dragging() { pal::HOVER.get() } else { bg }))
+            outer
                 .child(chevron)
                 .child(row)
-                .child(more(w, (id, None), Target::Space(id)))
+                .child(more(w, (id, None), Target::Space(id), dot_id))
                 .child(when(move || target().is_some(), move || line_at(target().unwrap_or(false)))),
             (id, None),
         ));
         if many && open {
             for (i, (name, path, missing, mismatch)) in files.iter().enumerate() {
                 let on = shown == Some((id, Some(i)));
-                let file_row = view().h(px(size::ROW_H)).flex_row().items_center().pl(px(FILE_INDENT)).bg(rgb(if on { pal::SELECTED.get() } else { pal::DOCK.get() })).child(
+                let file_row = row_ground(view().h(px(size::ROW_H)).flex_row().items_center().pl(px(FILE_INDENT - sp::XS)), on).child(
                         // A Live file is on its Device.
                         row_of(ic::FILE, name.clone(), live.as_ref().and_then(|l| l.devices.get(i).cloned()).unwrap_or_else(|| THIS_MAC.to_string()), on, missing.then(|| id_missing(id, Some(i))))
                             .flex_1()
@@ -300,7 +306,7 @@ fn spaces_tree(w: Ws) -> View {
                 } else {
                     file_row
                 };
-                v = v.child(hovered(w, file_row.child(more(w, (id, Some(i)), Target::File(id, i))), (id, Some(i))));
+                v = v.child(hovered(w, file_row.child(more(w, (id, Some(i)), Target::File(id, i), None)), (id, Some(i))));
             }
         }
     }
@@ -331,7 +337,6 @@ fn row_of(glyph: &'static str, name: String, sub: String, on: bool, missing: Opt
         .gap(px(sp::SM))
         .pl(px(sp::XS))
         .pr(px(sp::MD))
-        .hover_bg()
         .child(icon(glyph, size::ICON).text_color(rgb(if on { pal::ACCENT.get() } else { pal::MUTED.get() })))
         .child(ui(name).max_w(px(NAME_MAX_W)).truncate().text_color(rgb(if on { pal::ACCENT.get() } else { pal::FG.get() })))
         .child(sub)

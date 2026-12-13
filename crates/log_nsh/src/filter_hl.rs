@@ -609,9 +609,15 @@ impl FilterHl {
                 .map(|c| {
                     let info = cols.iter().find(|i| i.key == c.condition.column);
                     let name = info.map_or_else(|| c.condition.column.to_uppercase(), |i| i.name.clone());
-                    let mut items: Vec<String> = c.condition.values.iter().map(|v| info.map_or_else(|| v.clone(), |i| i.display(v))).collect();
-                    items.extend(c.condition.custom.iter().map(|t| format!("“{t}”")));
-                    if c.hide { format!("{name} not {}", items.join(", ")) } else { format!("{name} is {}", items.join(" or ")) }
+                    let (shown, hidden) = c.items(|v| info.map_or_else(|| v.to_string(), |i| i.display(v)));
+                    let mut said = Vec::new();
+                    if !shown.is_empty() {
+                        said.push(format!("is {}", shown.join(" or ")));
+                    }
+                    if !hidden.is_empty() {
+                        said.push(format!("not {}", hidden.join(", ")));
+                    }
+                    format!("{name} {}", said.join(", "))
                 })
                 .collect()
         });

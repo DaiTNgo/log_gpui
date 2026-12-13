@@ -54,7 +54,7 @@ fn opens_a_file_in_the_workspace_and_toggles_the_docks() {
     assert!(joined.contains("card declined"), "{all:?}");
     assert!(joined.contains("starting up"), "{all:?}");
     // The Filter panel is open by default; the Bottom View (Focus Tabs, Bookmarks, Inspector) is hidden.
-    assert!(all.iter().any(|t| t == "No conditions — every line shows"), "{all:?}");
+    assert!(all.iter().any(|t| t == "Filter by column"), "{all:?}");
     assert!(!all.iter().any(|t| t == "Inspector"), "{all:?}");
     assert_eq!(app.screen().count("id:focus-tab-1").unwrap(), 0, "no Focus Tab yet: {all:?}");
 

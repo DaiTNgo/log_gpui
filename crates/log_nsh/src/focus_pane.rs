@@ -718,10 +718,7 @@ pub fn note(w: Ws) -> String {
     w.fh.filter.with_untracked(|f| {
         for c in f.columns.iter().filter(|c| c.is_active()) {
             let info = cols.iter().find(|i| i.key == c.condition.column);
-            let mut items: Vec<String> = c.condition.values.iter().map(|v| info.map_or_else(|| v.clone(), |i| i.display(v))).collect();
-            items.extend(c.condition.custom.iter().map(|t| format!("“{t}”")));
-            let items = items.join(", ");
-            parts.push(if c.hide { format!("not {items}") } else { items });
+            parts.push(c.summary(|v| info.map_or_else(|| v.to_string(), |i| i.display(v))));
         }
     });
     let (from, to) = (w.time_from.get_untracked(), w.time_to.get_untracked());

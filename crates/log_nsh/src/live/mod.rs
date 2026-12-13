@@ -177,7 +177,7 @@ pub fn is_live(w: Ws, id: u64) -> bool {
 
 /// What the Log Spaces sidebar shows of a Live Log Space.
 pub struct SidebarInfo {
-    /// `live`, or `3/4` files live.
+    /// `paused`, `3/4` files live, or nothing while every file is live.
     pub state: String,
     pub tooltip: String,
     /// Each file's Device.
@@ -189,9 +189,10 @@ pub fn sidebar(w: Ws, id: u64) -> Option<SidebarInfo> {
     let total = info.files.len();
     let live = info.files.iter().filter(|f| f.live).count();
     let mut devices: Vec<String> = info.files.iter().map(|f| f.device.clone()).collect();
-    let state = if info.paused.is_some() { "paused".to_string() } else if total > 1 { format!("{live}/{total}") } else { "live".to_string() };
+    // Nothing while every file is live: the green dot says it.
+    let state = if info.paused.is_some() { "paused".to_string() } else if live < total { format!("{live}/{total}") } else { String::new() };
     let tooltip = match info.files.as_slice() {
-        [one] => format!("{} · Live", one.label),
+        [one] => one.label.clone(),
         fs => {
             let mut on = devices.clone();
             on.dedup();

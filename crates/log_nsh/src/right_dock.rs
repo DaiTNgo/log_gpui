@@ -4,6 +4,7 @@ use crate::kit::*;
 use crate::state::*;
 use nsh_core::prelude::*;
 use crate::filter_hl::{Rule, RuleKind, rule_colors, time_ok};
+use log_core::filter::ValueState;
 use nsh_core::element::input;
 use nsh_core::keymap::When;
 use nsh_core::{TouchEvent, TouchPhase};
@@ -236,10 +237,20 @@ fn link(label: impl IntoReactive<SharedString>, id: String, press: impl Fn() + '
         .child(ui(label).text_size(px(font::SM)).text_color(rgb(pal::ACCENT.get())))
 }
 
-/// A checkbox of a Filter Value: ticked shows the value; in Hide mode it is crossed out in grey.
-fn value_checkbox(ticked: bool, hide: bool) -> View {
-    let (color, mark) = if hide { (pal::FAINT.get(), ic::CLOSE) } else { (pal::ACCENT.get(), ic::CHECK) };
-    checkbox(ticked, CHECK_BOX, color, mark)
+/// The checkbox of a Filter Value or Custom Value: empty (off), ticked in
+/// accent (shows its rows), or crossed in grey (hides them). A press steps
+/// through the three.
+fn value_checkbox(state: ValueState) -> View {
+    match state {
+        ValueState::Off => checkbox(false, CHECK_BOX, pal::ACCENT.get(), ic::CHECK),
+        ValueState::Show => checkbox(true, CHECK_BOX, pal::ACCENT.get(), ic::CHECK),
+        ValueState::Hide => checkbox(true, CHECK_BOX, pal::MUTED.get(), ic::CLOSE),
+    }
+}
+
+/// A value's text: muted while it hides its rows.
+fn value_color(state: ValueState) -> u32 {
+    if state == ValueState::Hide { pal::MUTED.get() } else { pal::FG.get() }
 }
 
 /// The Filter panel: the Time Range, a row per column, "+ Filter by column".
@@ -265,14 +276,10 @@ fn filter(w: Ws) -> View {
             .on_change(move |s: &str| sig.set(s.to_string()))
             .test_id(&id)
     };
-    // The empty state while no column has a condition and no Time Range, "paused"
-    // while the Filter is paused, nothing while it runs. Said in the head, not
-    // in a line of its own, so the rows below do not move when the first
-    // condition comes or the last goes (ticket 18).
+    // "paused" while the Filter is paused and has a condition, nothing otherwise:
+    // the panel shows actions, not hints.
     let summary = move || {
-        SharedString::from(if fh.active(w) == 0 {
-            "No conditions — every line shows"
-        } else if fh.paused() {
+        SharedString::from(if fh.active(w) > 0 && fh.paused() {
             "paused"
         } else {
             ""
@@ -310,7 +317,7 @@ fn filter(w: Ws) -> View {
                 .items_center()
                 .gap(px(sp::SM))
                 .pl(px(NAME_X))
-                .pr(px(sp::XL2))
+                .pr(px(sp::XL - sp::XS))
                 .child(ui("Time").w(px(TIME_LABEL_W)).text_size(px(font::MONO)).text_color(rgb(pal::FG.get())))
                 .child(time_field("from", time_from, "time-from"))
                 .child(ui("–").text_color(rgb(pal::GHOST.get())))
@@ -358,12 +365,11 @@ fn filter(w: Ws) -> View {
                 let mut menu = view().mx(px(sp::LG)).py(px(sp::XS)).rounded(px(radius::MD)).border_1().border_color(rgb(pal::LINE.get())).bg(rgb(pal::BG.get())).test_id("filter-pick");
                 let cols: Vec<_> = fh.columns.get().into_iter().filter(|c| !shown.contains(&c.key)).collect();
                 if cols.is_empty() {
-                    menu = menu.child(ui("Every column has a row").px(px(sp::LG)).py(px(sp::XS)).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())));
+                    return view();
                 }
                 for c in cols {
                     let key = c.key.clone();
-                    // The column's name only; "too many values" (no number) on one that cannot be filtered.
-                    let n = if c.overflow { "too many values" } else { "" };
+                    // The column's name only; dimmed on one that cannot be filtered (why: in its tooltip).
                     let mut item = view()
                         .h(px(size::BTN))
                         .flex_row()
@@ -371,9 +377,7 @@ fn filter(w: Ws) -> View {
                         .gap(px(sp::MD))
                         .px(px(sp::LG))
                         .test_id(&format!("fpick-{key}"))
-                        .child(mono(c.name.clone()).flex_1().text_color(rgb(if c.overflow { pal::GHOST.get() } else { pal::FG.get() })))
-                        .child(ui(if is_detected(&c.key) { "detected" } else { "" }).text_size(px(font::XS)).text_color(rgb(pal::FAINT.get())))
-                        .child(ui(n).text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())));
+                        .child(mono(c.name.clone()).flex_1().text_color(rgb(if c.overflow { pal::GHOST.get() } else { pal::FG.get() })));
                     if c.overflow {
                         const WHY: &str = "Too many values to filter (at most 1000). Search for it instead.";
                         // Not added: says why, in the tooltip and when picked.
@@ -396,8 +400,9 @@ fn filter(w: Ws) -> View {
         }))
 }
 
-/// One column of the Filter: its name and a summary of its condition; expanded,
-/// Show only | Hide, "Find or add value", and its values, most frequent first (no counts).
+/// One column of the Filter: its name, a summary while it has a condition,
+/// and × to remove it; expanded, "Find or add value" and its values, most
+/// frequent first (no counts), each off, shown or hidden.
 fn column_row(w: Ws, key: String) -> View {
     let fh = w.fh;
     let k1 = key.clone();
@@ -408,23 +413,23 @@ fn column_row(w: Ws, key: String) -> View {
         let open = fh.open.with(|o| o.contains(&key));
         let info = fh.columns.with(|c| c.iter().find(|c| c.key == key).cloned());
         let name = info.as_ref().map_or_else(|| key.to_uppercase(), |i| i.name.clone());
-        let (sum, on, hide) = fh.filter.with(|f| match f.column(&key) {
-            Some(c) if c.is_active() => {
-                let mut items: Vec<String> = c.condition.values.iter().map(|v| info.as_ref().map_or_else(|| v.clone(), |i| i.display(v))).collect();
-                items.extend(c.condition.custom.iter().map(|t| format!("“{t}”")));
-                (format!("{}{}", if c.hide { "not " } else { "" }, items.join(", ")), true, c.hide)
-            }
-            _ => ("any".to_string(), false, false),
+        // Accent while it shows values, muted while it only hides some.
+        let (sum, hide) = fh.filter.with(|f| match f.column(&key) {
+            Some(c) if c.is_active() => (c.summary(|v| info.as_ref().map_or_else(|| v.to_string(), |i| i.display(v))), !c.condition.is_active()),
+            _ => (String::new(), false),
         });
         let k = key.clone();
-        row_btn()
+        let k_rm = key.clone();
+        let toggle = view()
+            .flex_1()
+            .min_w(px(0.0))
             .h(px(size::ROW_H))
+            .flex_row()
+            .items_center()
             .gap(px(sp::SM))
             .pl(px(NAME_X - size::ICON_XS - sp::SM))
-            .pr(px(sp::XL))
+            .cursor_pointer()
             .test_id(&format!("fcol-{key}"))
-            // Its column is not in the Log Format any more: kept, matching nothing.
-            .opacity(if w.column_gone(&key) { alpha::DIM } else { 1.0 })
             .on_press(move || {
                 let mut o = fh.open.get_untracked();
                 if let Some(i) = o.iter().position(|x| *x == k) {
@@ -441,10 +446,33 @@ fn column_row(w: Ws, key: String) -> View {
                     .flex_1()
                     .truncate()
                     .text_size(px(font::SM))
-                    .font_weight(if on { weight::medium() } else { weight::normal() })
-                    .text_color(rgb(if !on { pal::GHOST.get() } else if hide { pal::MUTED.get() } else { pal::ACCENT.get() }))
+                    .font_weight(weight::medium())
+                    .text_color(rgb(if hide { pal::MUTED.get() } else { pal::ACCENT.get() }))
                     .test_id(&format!("fsum-{key}")),
-            )
+            );
+        let row = view()
+            .h(px(size::ROW_H))
+            .flex_row()
+            .items_center()
+            .gap(px(sp::SM))
+            .pr(px(sp::XL - sp::XS))
+            .hover_bg()
+            // Its column is not in the Log Format any more: kept, matching nothing.
+            .opacity(if w.column_gone(&key) { alpha::DIM } else { 1.0 })
+            .child(toggle);
+        row.child(
+            box_btn(size::BTN_XS, size::BTN_XS, radius::MD)
+                .flex_none()
+                .label("Remove the column from the Filter")
+                .test_id(&format!("fremove-{key}"))
+                .on_press(move || {
+                    let k = k_rm.clone();
+                    fh.edit(|f| f.clear_column(&k));
+                    fh.shown.set(fh.shown.get_untracked().into_iter().filter(|x| *x != k).collect());
+                    fh.open.set(fh.open.get_untracked().into_iter().filter(|x| *x != k).collect());
+                })
+                .child(icon(ic::CLOSE, size::ICON_XS).text_color(rgb(pal::MUTED.get()))),
+        )
     });
     let k3 = key.clone();
     view().child(header).child(when(is_open, move || untracked(|| expanded(w, k3.clone()))))
@@ -453,34 +481,9 @@ fn column_row(w: Ws, key: String) -> View {
 fn expanded(w: Ws, key: String) -> View {
     let fh = w.fh;
     let q = signal(fh.find_of(&key));
-    let hide = {
-        let key = key.clone();
-        move || fh.filter.with(|f| f.column(&key).is_some_and(|c| c.hide))
-    };
-    let seg = |label: &'static str, to_hide: bool| {
-        let key = key.clone();
-        let hide = hide.clone();
-        let on = move || hide() == to_hide;
-        let on2 = on.clone();
-        view()
-            .h(px(size::BTN_XS))
-            .px(px(sp::MD))
-            .rounded(px(radius::MD))
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .bg(move || if on() { rgb(pal::BG.get()) } else { no_ground() })
-            .test_id(&format!("fmode-{key}-{}", if to_hide { "hide" } else { "show" }))
-            .on_press({
-                let key = key.clone();
-                move || fh.edit(|f| f.set_hide(&key, to_hide))
-            })
-            .child(ui(label).text_size(px(font::SM)).text_color(move || rgb(if on2() { pal::FG.get() } else { pal::MUTED.get() })))
-    };
     let k_find = key.clone();
     let k_add = key.clone();
     let k_list = key.clone();
-    let k_rm = key.clone();
     let add = move || {
         let t = q.get_untracked();
         if !t.trim().is_empty() {
@@ -492,25 +495,21 @@ fn expanded(w: Ws, key: String) -> View {
         }
     };
     let add2 = add.clone();
+    let focused = signal(false);
     view()
         .pl(px(NAME_X))
         .pr(px(sp::XL))
         .pb(px(sp::SM))
         .gap(px(sp::XS))
         .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(sp::MD))
-                .child(view().flex_row().p(px(sp::XXS)).rounded(px(radius::MD)).bg(rgb(pal::HOVER.get())).label("Hide Mode").child(seg("Show only", false)).child(seg("Hide", true))),
-        )
-        .child(
             input()
                 .h(px(size::BTN_SM))
                 .px(px(sp::SM))
                 .rounded(px(radius::MD))
                 .border_1()
-                .border_color(rgb(pal::LINE.get()))
+                .border_color(move || rgb(if focused.get() { pal::ACCENT_RING.get() } else { pal::LINE.get() }))
+                .on_focus(move || focused.set(true))
+                .on_blur(move || focused.set(false))
                 .bg(rgb(pal::BG.get()))
                 .font_family(MONO)
                 .text_size(px(font::SM))
@@ -528,11 +527,11 @@ fn expanded(w: Ws, key: String) -> View {
             let key = k_list.clone();
             let ql = q.get().trim().to_lowercase();
             let info = fh.columns.with(|c| c.iter().find(|c| c.key == key).cloned());
-            let (ticked, custom, hide) = fh.filter.with(|f| f.column(&key).map_or((vec![], vec![], false), |c| (c.condition.values.clone(), c.condition.custom.clone(), c.hide)));
+            let (col, custom) = fh.filter.with(|f| f.column(&key).map_or((None, vec![]), |c| (Some(c.clone()), c.customs())));
             let mut list = view();
             let values = info.as_ref().map_or(vec![], |i| i.values.clone());
             for (display, folded, _) in values.iter().filter(|v| ql.is_empty() || v.0.to_lowercase().contains(&ql)).take(6).cloned() {
-                let on = ticked.contains(&folded);
+                let state = col.as_ref().map_or(ValueState::Off, |c| c.value_state(&folded));
                 let k = key.clone();
                 let d = display.clone();
                 list = list.child(
@@ -542,12 +541,12 @@ fn expanded(w: Ws, key: String) -> View {
                         .px(px(sp::XS))
                         .rounded(px(radius::MD))
                         .test_id(&format!("fval-{key}-{folded}"))
-                        .on_press(move || fh.edit(|f| f.toggle_value(&k, &d)))
-                        .child(value_checkbox(on, hide))
-                        .child(mono(display).flex_1().truncate().text_color(rgb(pal::FG.get()))),
+                        .on_press(move || fh.edit(|f| f.cycle_value(&k, &d)))
+                        .child(value_checkbox(state))
+                        .child(mono(display).flex_1().truncate().text_color(rgb(value_color(state)))),
                 );
             }
-            for t in custom {
+            for (t, state) in custom {
                 let k = key.clone();
                 let t2 = t.clone();
                 list = list.child(
@@ -557,26 +556,19 @@ fn expanded(w: Ws, key: String) -> View {
                         .px(px(sp::XS))
                         .rounded(px(radius::MD))
                         .test_id(&format!("fcustom-{key}-{t}"))
-                        .on_press(move || fh.edit(|f| f.remove_custom(&k, &t2)))
-                        .child(value_checkbox(true, hide))
-                        .child(mono(format!("“{t}”")).truncate().text_color(rgb(pal::FG.get())))
-                        .child(ui("contains").text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get()))),
+                        .on_press(move || fh.edit(|f| f.cycle_custom(&k, &t2)))
+                        .child(value_checkbox(state))
+                        .child(mono(format!("“{t}”")).truncate().text_color(rgb(value_color(state)))),
                 );
             }
             let exact = values.iter().any(|v| v.0.to_lowercase() == ql);
             if !ql.is_empty() && !exact {
                 let add = add2.clone();
                 let typed = q.get_untracked().trim().to_string();
-                list = list.child(link(format!("+ Add “{typed}” — contains"), format!("fadd-{key}"), move || add()));
+                list = list.child(link(format!("+ Add “{typed}”"), format!("fadd-{key}"), move || add()));
             }
             list
         }))
-        .child(view().flex_row().child(link("Remove", format!("fremove-{key}"), move || {
-            let k = k_rm.clone();
-            fh.edit(|f| f.clear_column(&k));
-            fh.shown.set(fh.shown.get_untracked().into_iter().filter(|x| *x != k).collect());
-            fh.open.set(fh.open.get_untracked().into_iter().filter(|x| *x != k).collect());
-        })))
 }
 
 /// The Highlights panel: New rule, then the rules with their switch and remove button.

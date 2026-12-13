@@ -143,7 +143,12 @@ fn read_rows_and_search_rows() {
 
     // A Filter on (ERROR only): read_rows still gives every row.
     app.press("id:fcol-level").unwrap();
-    wait_for_text(&mut app, "Show only");
+    for _ in 0..60 {
+        if app.screen().count("id:fval-level-error").unwrap_or(0) > 0 {
+            break;
+        }
+        app.wait(Duration::from_millis(50)).unwrap();
+    }
     app.press("id:fval-level-error").unwrap();
     app.wait(Duration::from_millis(500)).unwrap();
     let v = read(&mut app, None, 0, 10).unwrap();

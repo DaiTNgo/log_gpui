@@ -140,8 +140,6 @@ pub struct Line {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
-    /// The first line: where `!` runs.
-    Head,
     /// What was typed.
     You,
     Out,
@@ -335,23 +333,14 @@ pub fn install(w: Ws) {
     tick(w);
 }
 
-/// Shows the Terminal (with its first line, the first time).
+/// Shows the Terminal. No first line: the prompt says where `!` runs.
 pub fn show(w: Ws) {
     w.term.open.set(true);
-    if w.term.lines.with(Vec::is_empty) {
-        head(w);
-    }
 }
 
 pub(crate) fn focus(w: Ws) {
     let f = w.term.field;
     set_timeout(Duration::from_millis(30), move || f.focus());
-}
-
-fn head(w: Ws) {
-    let on = server(w).map_or("no Device yet".to_string(), |d| format!("! runs on {}", d.name));
-    let text = format!("{} · {on} · / for commands", w.space_name());
-    w.term.lines.set(vec![Line { kind: Kind::Head, text, link: None }]);
 }
 
 // ----- the / list ----------------------------------------------------------------
@@ -663,7 +652,6 @@ fn line_with_save(w: Ws, i: usize, l: &Line) -> View {
 fn line_view(w: Ws, i: usize, l: &Line) -> View {
     // What the command printed reads darkest; what the app says about it is quieter.
     let (pre, color, weight) = match l.kind {
-        Kind::Head => ("", pal::HINT.get(), 400),
         Kind::You => ("› ", pal::FG.get(), 600),
         Kind::Out => ("  ", pal::FG.get(), 400),
         Kind::Err => ("  ", pal::ERROR.get(), 400),
@@ -911,9 +899,6 @@ fn pins_row(w: Ws) -> View {
         }
         row = row.child(chip);
     }
-    if pins.len() < 3 {
-        row = row.child(ui("Type / and pin a command").text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())));
-    }
     row.child(spacer()).child(
         box_btn(size::BTN_SM, size::BTN_SM, radius::MD)
             .label("Commands dock")
@@ -988,7 +973,7 @@ pub fn body(w: Ws) -> View {
                         .flex_1()
                         .font_family(MONO)
                         .text_size(px(font::MD))
-                        .placeholder("Type / for a command, or ! to run a shell command")
+                        .placeholder("/ command · ! shell")
                         .label("Terminal")
                         .value(t.q)
                         .on_change(move |s: &str| {
@@ -1004,18 +989,13 @@ pub fn body(w: Ws) -> View {
                 )
                 .child(
                     ui(move || {
-                        let q = t.q.get();
                         let (_, off) = prompt_text(w);
                         SharedString::from(if t.busy.get() {
                             "running…".to_string()
                         } else if off {
                             format!("{} is offline", device_name(w).map_or(String::new(), |n| prompt_name(&n)))
-                        } else if q.starts_with('!') {
-                            format!("shell on {} · Enter", server(w).map_or("no Device".to_string(), |d| d.name))
-                        } else if q.starts_with('/') {
-                            "Tab to complete".to_string()
                         } else {
-                            "/ commands  ·  ! shell  ·  ↑ history".to_string()
+                            String::new()
                         })
                     })
                     .text_size(px(font::CAP))

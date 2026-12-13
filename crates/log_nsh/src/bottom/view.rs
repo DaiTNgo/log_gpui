@@ -495,12 +495,13 @@ fn terminal_note(w: Ws, short: bool) -> View {
         .flex_row()
         .min_w(px(0.0))
         .overflow_hidden()
+        .gap(px(sp::XS))
         .ml(px(sp::SM))
         .label("Lines a command causes show in this Log Space, in the view above")
         .test_id("term-note")
-        .child(ui(if short { "Lines show in " } else { "Lines it causes in " }).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())))
+        .child(ui(if short { "Lines show in" } else { "Lines it causes in" }).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())))
         .child(ui(move || SharedString::from(w.space_name())).truncate().text_size(px(font::SM)).font_weight(font::weight::semibold()).text_color(rgb(pal::FG2.get())))
-        .child(when(move || !short, || ui(" show in the view above").truncate().text_size(px(font::SM)).text_color(rgb(pal::FAINT.get()))))
+        .child(when(move || !short, || ui("show in the view above").truncate().text_size(px(font::SM)).text_color(rgb(pal::FAINT.get()))))
 }
 
 /// The first size of a part's own window: one of a kind, room for a

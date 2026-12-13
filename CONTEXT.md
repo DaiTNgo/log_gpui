@@ -432,9 +432,9 @@ _Avoid_: Option, facet value.
 A text the user types under a Filterable Column with "Add value". It matches rows whose value in that column contains the text, Unicode case-insensitively, without regex.
 _Avoid_: Manual value, free text.
 
-**Hide Mode**:
-A per-column switch that turns a column's Filter Values and Custom Values from "show only these" into "hide these".
-_Avoid_: Exclude, negate.
+**Value State**:
+What one Filter Value or Custom Value does in its column: off, Show (rows that meet it may pass) or Hide (rows that meet it never pass). Its checkbox steps Off → Show → Hide → Off; a Custom Value is added as Show and goes away after Hide. One column may show some values and hide others (ADR-0024).
+_Avoid_: Hide Mode, exclude, negate.
 
 **Time Range**:
 A From/To bound on the `timestamp` column, typed in any time form the app can read from log lines. An empty bound means no limit on that side. It is the only way to filter on `timestamp`.
@@ -523,12 +523,12 @@ L29. **Closing The Device Tab Disconnects**: The Devices list says only what eac
 11. **Bare Adjacency Is A Phrase**: Words next to each other without an operator form one Phrase. A Phrase directly followed by a parenthesised group, or the reverse, is a syntax error.
 11a. **Switching Focus Tab Moves The View**: Each Focus Tab remembers its current line, which is its current Focus Find when there is one. Opening a Focus Tab jumps the view to that line.
 12. **Invalid Expression Keeps Last Matches**: While the typed Search Expression is incomplete or invalid, the Matches from the last valid expression stay shown and an error indicator appears beside the field.
-13. **Filter Combination**: Within one column, Filter Values and Custom Values combine with OR; across columns, and with the Time Range, they combine with AND.
+13. **Filter Combination**: Within one column a row passes when it meets one of the shown values (or the column shows none) and none of the hidden ones; shown values combine with OR. Across columns, and with the Time Range, they combine with AND.
 14. **Filter Has No Regex**: Filter matches by equality (Filter Value) or contains (Custom Value) only.
 15. **Filter Counts Ignore Other Filters**: A column's Filter Values and their row counts never change because other filters are applied. They count the lines the view holds: counted as the file is read (the values read so far show while Indexing goes on), new values appended unticked and counts grown as lines arrive, and counts shrunk as lines leave a Live Window. A column that grows past 1000 distinct values keeps the conditions already set but accepts no new ones.
 16. **Search Counts Only Filtered Lines**: In the Parsed View, only lines that pass Filter count as Matches. The Match count, next/previous, the overview ruler, the highlights in the view and the Bottom View all use this one set.
 17. **No View Panel, No Quick Settings**: There is no View panel and no Quick Settings next to Search. Column pinning stays on the Column Header and column width stays adjustable by drag and Auto-fit. Density lives in Settings › Log view (and the Command Palette). Showing and hiding columns lives in the Columns panel, one switch for the Main View and the Bottom View both, Source included (the Column Header's "Hide column" and "+N hidden" lead there; ADR-0021), and Log Formats are edited from "Log Format…".
-18. **Missing Value Never Matches**: A row with no value in a column never matches any Filter Value or Custom Value of that column. It is hidden when the column shows only the chosen values, and stays visible in Hide Mode. There is no "(empty)" value.
+18. **Missing Value Never Matches**: A row with no value in a column never matches any Filter Value or Custom Value of that column. It is hidden while the column shows values, and stays visible while the column only hides values. There is no "(empty)" value.
 19. **Continuation Lines Inherit**: A Continuation Line takes the timestamp, level, module and every other value of its Parent Line, so Filter, Time Range and Highlight Rules treat it like its Parent Line; it passes Filter when its Parent Line does. Its own text stays its message. Filter counts and Level Markers count only the Parent Line. Lines before the first timestamp have no Parent Line and are always shown. Times are compared in the file's own clock, with no timezone conversion.
 20. **Filter Per View, Marker Per Line**: A Log Space's Filter is shared by all its files, and each File View has its own separate Filter; both are remembered automatically and restored when reopened. A Marker belongs to one line of one file and shows wherever that line is shown; removing the file from the Log Space removes its Markers. Bookmarks are remembered per view in the same way. Search and the Focus Tabs, with their Focus Finds, are per view too but kept only while the app runs and the view's tab stays open. There are no project-level saved presets.
 21. **No Quick Filter Menu**: There is no quick menu for filtering by a cell value; filtering is done from the Filter section only. A cell's context menu may offer "Highlight rows where…", which creates an ordinary Highlight Rule managed with all the others, and "Log Format…", which opens the Log Format editor on the cell's file with one of its lines as the sample.

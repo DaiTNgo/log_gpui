@@ -111,7 +111,7 @@ fn the_bottom_view_shows_when_it_is_needed() {
     open(&mut app, &auth);
     until(&mut app, "auth read", |a| has(a, "3 lines"));
     assert!(!bottom(&app), "{:?}", texts(&app));
-    assert!(has(&app, "No conditions — every line shows") && app.screen().input_text("id:search") == Ok(Some("")), "{:?}", texts(&app));
+    assert!(!shows(&app, "id:filter-clear-all") && app.screen().input_text("id:search") == Ok(Some("")), "{:?}", texts(&app));
     app.press_key("mod+j").unwrap();
     settle(&mut app, 150);
     assert!(bottom(&app), "⌘J with nothing set: {:?}", texts(&app));

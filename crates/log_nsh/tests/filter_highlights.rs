@@ -164,8 +164,8 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     let mut app = start();
     println!("START {:?}", texts(&app));
     assert!(has(&app, "5 lines"), "{:?}", texts(&app));
-    // No Filter: the empty state, no "Clear all", no ×, nothing in the head, no count at the end.
-    assert!(has(&app, "No conditions — every line shows"), "{:?}", texts(&app));
+    // No Filter: no hint, no "Clear all", no ×, nothing in the head, no count at the end.
+    assert!(!has(&app, "No conditions") && !has(&app, "any"), "{:?}", texts(&app));
     assert!(!shows(&app, "filter-clear-all") && !shows(&app, "time-clear") && !shows(&app, "filter-pass"), "{:?}", texts(&app));
     assert!(!says_paused(&app), "{:?}", texts(&app));
     // The lines that pass are read in the Bottom View (it lists none while no Filter and no Search is on).
@@ -179,8 +179,8 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     type_in(&mut app, "id:time-from", "10:00:04");
     wait_listed(&mut app, &[3, 4, 5]);
     no_counts(&app);
-    assert!(shows(&app, "filter-clear-all") && shows(&app, "time-clear") && !has(&app, "No conditions — every line shows"), "{:?}", texts(&app));
-    assert_eq!(y(&app, "id:filter-by-column"), by_column, "the empty state leaves no room behind");
+    assert!(shows(&app, "filter-clear-all") && shows(&app, "time-clear"), "{:?}", texts(&app));
+    assert_eq!(y(&app, "id:filter-by-column"), by_column, "nothing below moves");
     assert_eq!(bounds(&app, "id:time-to"), time_to, "the × of the Time Range does not narrow the fields");
     type_in(&mut app, "id:time-from", "-15m");
     wait_listed(&mut app, &[5]);
@@ -194,7 +194,7 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     assert_eq!(app.screen().input_text("id:time-from"), Ok(Some("")));
     assert_eq!(app.screen().input_text("id:time-to"), Ok(Some("")));
     assert!(!shows(&app, "time-clear") && !shows(&app, "filter-clear-all"), "{:?}", texts(&app));
-    wait_for_text(&mut app, "No conditions — every line shows");
+    wait_until(&mut app, "no condition", |a| !shows(a, "filter-clear-all"));
     app.press_key("mod+z").unwrap();
     wait_listed(&mut app, &[2, 3]);
     assert_eq!(app.screen().input_text("id:time-from"), Ok(Some("2026-12-08 10:00:02")));
@@ -209,10 +209,10 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     // LEVEL: its row summarizes the condition; its values are a checkbox and text, no count.
     wait_for_text(&mut app, "LEVEL");
     assert_eq!(app.screen().count("id:fsum-level").unwrap(), 1);
-    assert!(has(&app, "any"), "{:?}", texts(&app));
+    assert!(!has(&app, "any"), "no hint while nothing is ticked: {:?}", texts(&app));
     let before = numbers(&app);
     app.press("id:fcol-level").unwrap();
-    wait_for_text(&mut app, "Show only");
+    wait_until(&mut app, "LEVEL open", |a| shows(a, "fval-level-error"));
     println!("LEVEL OPEN {:?}", texts(&app));
     assert_eq!(numbers(&app), before, "no count by a value: {:?}", texts(&app));
     assert!(!texts(&app).iter().any(|t| t.ends_with(" values")), "{:?}", texts(&app));
@@ -222,7 +222,8 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     wait_listed(&mut app, &[4, 5]);
     assert!(has(&app, "ERROR"), "{:?}", texts(&app));
     no_counts(&app);
-    app.press("id:fmode-level-hide").unwrap();
+    // A second press hides the value instead: the other lines.
+    app.press("id:fval-level-error").unwrap();
     wait_for_text(&mut app, "not ERROR");
     wait_listed(&mut app, &[1, 2, 3]);
     // The Filter never hides a row of the Parsed View.
@@ -243,8 +244,8 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     assert_eq!(app.screen().input_text("id:time-from"), Ok(Some("")));
     assert!(shows(&app, "fcol-level"), "the column stays: {:?}", texts(&app));
     assert!(!shows(&app, "fval-level-error"), "folded: {:?}", texts(&app));
-    assert!(has(&app, "any") && !has(&app, "not ERROR"), "nothing ticked: {:?}", texts(&app));
-    assert!(!shows(&app, "filter-clear-all") && has(&app, "No conditions — every line shows"), "{:?}", texts(&app));
+    assert!(!has(&app, "any") && !has(&app, "not ERROR"), "nothing ticked: {:?}", texts(&app));
+    assert!(!shows(&app, "filter-clear-all"), "{:?}", texts(&app));
     app.press_key("mod+z").unwrap();
     wait_listed(&mut app, &[2, 3]);
     wait_for_text(&mut app, "not ERROR");

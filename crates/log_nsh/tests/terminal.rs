@@ -182,12 +182,12 @@ fn terminal_commands_shell_and_shortcuts() {
     app.press("id:pk-follow").unwrap();
     until(&mut app, "live", |a| has(a, "2 lines") && has(a, "Live · prod-2"));
 
-    // ⌃` opens it as a tab of the Bottom View, saying where ! runs.
+    // ⌃` opens it as a tab of the Bottom View; no first line of hints.
     assert!(!shows(&app, "id:terminal"));
     app.press_key("ctrl+`").unwrap();
     settle(&mut app, 200);
     assert!(shows(&app, "id:terminal"), "⌃`: {:?}", texts(&app));
-    assert!(has(&app, "prod-2 · ! runs on prod-2 · / for commands"), "{:?}", texts(&app));
+    assert!(!texts(&app).iter().any(|t| t.contains("for commands")), "{:?}", texts(&app));
     // The prompt says where `!` runs.
     assert!(has(&app, "prod-2 ›"), "{:?}", texts(&app));
     // No head and no grip as a tab, and no ×: the group's place icon moves it.

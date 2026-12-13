@@ -1,9 +1,10 @@
 //! Filter: narrowing the shown lines by the values of the file's columns.
 //!
-//! Per column the user ticks Filter Values (equality) or adds Custom Values
-//! (contains); both combine with OR inside a column, columns and the Time
-//! Range combine with AND. Hide Mode flips a column from "show only these" to
-//! "hide these". A row with no value in a column never matches it.
+//! Per column each Filter Value (equality) and Custom Value (contains) is
+//! off, shown or hidden. A row passes a column when it meets one of its shown
+//! values (or the column shows none) and none of its hidden ones; columns and
+//! the Time Range combine with AND. A row with no value in a column never
+//! meets any of its values.
 
 use crate::filter_index::{ColumnRef, ParentCursor, RowTable, ViewIndexRead};
 use crate::row_set::RowSet;
@@ -94,7 +95,7 @@ pub struct ColumnCondition {
 
 impl ColumnCondition {
     /// Whether it has any value or Custom Value.
-    fn is_active(&self) -> bool {
+    pub fn is_active(&self) -> bool {
         !self.values.is_empty() || !self.custom.is_empty()
     }
 }
@@ -169,25 +170,109 @@ impl<'a> CompiledCondition<'a> {
     }
 }
 
-/// A Filter column: its condition, and whether it hides the rows that meet
-/// it instead of showing only them.
+/// What a Filter Value or Custom Value of a column does: nothing, shows the
+/// rows that meet it, or hides them. A press steps Off → Show → Hide → Off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueState {
+    Off,
+    Show,
+    Hide,
+}
+
+/// A Filter column: the values it shows (`condition`) and those it hides.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "SavedColumnFilter")]
 pub struct ColumnFilter {
+    /// The shown values: a row must meet one of them, while there are any.
     #[serde(flatten)]
     pub condition: ColumnCondition,
-    /// Hide the matching rows instead of showing only them.
+    /// Hidden Filter Values, in folded form: a row that equals one is hidden.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<String>,
+    /// Hidden Custom Values: a row whose value contains one is hidden.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_custom: Vec<String>,
+}
+
+/// A Filter column as saved, also the form before values were hidden one by
+/// one: `hide` hid every value of the column.
+#[derive(Deserialize)]
+struct SavedColumnFilter {
+    #[serde(flatten)]
+    condition: ColumnCondition,
     #[serde(default)]
-    pub hide: bool,
+    hidden: Vec<String>,
+    #[serde(default)]
+    hidden_custom: Vec<String>,
+    #[serde(default)]
+    hide: bool,
+}
+
+impl From<SavedColumnFilter> for ColumnFilter {
+    fn from(s: SavedColumnFilter) -> Self {
+        let mut c = ColumnFilter { condition: s.condition, hidden: s.hidden, hidden_custom: s.hidden_custom };
+        if s.hide {
+            c.hidden.append(&mut c.condition.values);
+            c.hidden_custom.append(&mut c.condition.custom);
+        }
+        c
+    }
 }
 
 impl ColumnFilter {
     fn new(column: &str) -> Self {
-        Self { condition: ColumnCondition { column: column.to_string(), ..ColumnCondition::default() }, hide: false }
+        Self { condition: ColumnCondition { column: column.to_string(), ..ColumnCondition::default() }, ..Self::default() }
     }
 
-    /// Whether this column has any condition to apply.
+    /// Whether this column has any value shown or hidden.
     pub fn is_active(&self) -> bool {
-        self.condition.is_active()
+        self.condition.is_active() || !self.hidden.is_empty() || !self.hidden_custom.is_empty()
+    }
+
+    /// The hidden values as a condition: the rows that meet it are hidden.
+    fn hidden_condition(&self) -> ColumnCondition {
+        ColumnCondition { column: self.condition.column.clone(), values: self.hidden.clone(), custom: self.hidden_custom.clone() }
+    }
+
+    /// What Filter Value `folded` does in this column.
+    pub fn value_state(&self, folded: &str) -> ValueState {
+        if self.condition.values.iter().any(|v| v == folded) {
+            ValueState::Show
+        } else if self.hidden.iter().any(|v| v == folded) {
+            ValueState::Hide
+        } else {
+            ValueState::Off
+        }
+    }
+
+    /// The Custom Values, shown ones first, each with what it does.
+    pub fn customs(&self) -> Vec<(String, ValueState)> {
+        let shown = self.condition.custom.iter().map(|t| (t.clone(), ValueState::Show));
+        shown.chain(self.hidden_custom.iter().map(|t| (t.clone(), ValueState::Hide))).collect()
+    }
+
+    /// The shown and the hidden values as they read (Filter Values through
+    /// `display`, Custom Values quoted).
+    pub fn items(&self, display: impl Fn(&str) -> String) -> (Vec<String>, Vec<String>) {
+        let quote = |t: &String| format!("“{t}”");
+        let mut shown: Vec<String> = self.condition.values.iter().map(|v| display(v)).collect();
+        shown.extend(self.condition.custom.iter().map(quote));
+        let mut hidden: Vec<String> = self.hidden.iter().map(|v| display(v)).collect();
+        hidden.extend(self.hidden_custom.iter().map(quote));
+        (shown, hidden)
+    }
+
+    /// The column in a few words: `a, b · not c`.
+    pub fn summary(&self, display: impl Fn(&str) -> String) -> String {
+        let (shown, hidden) = self.items(display);
+        let mut parts = Vec::new();
+        if !shown.is_empty() {
+            parts.push(shown.join(", "));
+        }
+        if !hidden.is_empty() {
+            parts.push(format!("not {}", hidden.join(", ")));
+        }
+        parts.join(" · ")
     }
 }
 
@@ -296,17 +381,41 @@ impl FilterState {
     }
 
     fn prune(&mut self) {
-        self.columns.retain(|c| c.is_active() || c.hide);
+        self.columns.retain(ColumnFilter::is_active);
     }
 
-    /// Tick or untick a Filter Value (given in any case; stored folded).
+    /// Show a Filter Value, or turn it off if it shows or hides (given in
+    /// any case; stored folded).
     pub fn toggle_value(&mut self, key: &str, value: &str) {
+        let to = if self.value_state(key, value) == ValueState::Off { ValueState::Show } else { ValueState::Off };
+        self.set_value(key, value, to);
+    }
+
+    /// What Filter Value `value` (any case) of column `key` does.
+    pub fn value_state(&self, key: &str, value: &str) -> ValueState {
+        self.column(key).map_or(ValueState::Off, |c| c.value_state(&unicode_text::fold(value)))
+    }
+
+    /// The press on a Filter Value: Off → Show → Hide → Off.
+    pub fn cycle_value(&mut self, key: &str, value: &str) {
+        let to = match self.value_state(key, value) {
+            ValueState::Off => ValueState::Show,
+            ValueState::Show => ValueState::Hide,
+            ValueState::Hide => ValueState::Off,
+        };
+        self.set_value(key, value, to);
+    }
+
+    /// Make Filter Value `value` (any case) of column `key` do `to`.
+    pub fn set_value(&mut self, key: &str, value: &str, to: ValueState) {
         let folded = unicode_text::fold(value);
         let col = self.column_mut(key);
-        if let Some(pos) = col.condition.values.iter().position(|v| *v == folded) {
-            col.condition.values.remove(pos);
-        } else {
-            col.condition.values.push(folded);
+        col.condition.values.retain(|v| *v != folded);
+        col.hidden.retain(|v| *v != folded);
+        match to {
+            ValueState::Show => col.condition.values.push(folded),
+            ValueState::Hide => col.hidden.push(folded),
+            ValueState::Off => {}
         }
         self.prune();
     }
@@ -319,7 +428,7 @@ impl FilterState {
         }
         let folded = unicode_text::fold(text);
         let col = self.column_mut(key);
-        if col.condition.custom.iter().any(|c| unicode_text::fold(c) == folded) {
+        if col.condition.custom.iter().chain(&col.hidden_custom).any(|c| unicode_text::fold(c) == folded) {
             return false;
         }
         col.condition.custom.push(text.to_string());
@@ -330,12 +439,21 @@ impl FilterState {
         self.paused = false;
         if let Some(col) = self.columns.iter_mut().find(|c| c.condition.column == key) {
             col.condition.custom.retain(|c| c != text);
+            col.hidden_custom.retain(|c| c != text);
         }
         self.prune();
     }
 
-    pub fn set_hide(&mut self, key: &str, hide: bool) {
-        self.column_mut(key).hide = hide;
+    /// The press on a Custom Value: Show → Hide → gone.
+    pub fn cycle_custom(&mut self, key: &str, text: &str) {
+        self.paused = false;
+        let Some(col) = self.columns.iter_mut().find(|c| c.condition.column == key) else { return };
+        if let Some(pos) = col.condition.custom.iter().position(|c| c == text) {
+            let t = col.condition.custom.remove(pos);
+            col.hidden_custom.push(t);
+        } else {
+            col.hidden_custom.retain(|c| c != text);
+        }
         self.prune();
     }
 
@@ -406,12 +524,17 @@ impl FilterState {
         let ids_index = (!stale).then_some(index);
         let mut by_ids: Vec<(bool, CompiledCondition)> = Vec::new();
         let mut text = Vec::new();
-        for cf in self.columns.iter().filter(|c| c.is_active()) {
-            let compiled = CompiledCondition::new(&cf.condition, ids_index);
-            if compiled.ids.is_some() {
-                by_ids.push((cf.hide, compiled));
-            } else {
-                text.push(TextCondition { test: compiled.text, hide: cf.hide });
+        // A column is two conditions: one of its shown values, none of its hidden ones.
+        for cf in self.columns.iter() {
+            let hidden = cf.hidden_condition();
+            let parts = [(false, &cf.condition), (true, &hidden)];
+            for (hide, condition) in parts.into_iter().filter(|(_, c)| c.is_active()) {
+                let compiled = CompiledCondition::new(condition, ids_index);
+                if compiled.ids.is_some() {
+                    by_ids.push((hide, compiled));
+                } else {
+                    text.push(TextCondition { test: compiled.text, hide });
+                }
             }
         }
         let (from, to) = self.time_range.bounds(index.anchor_day());
@@ -476,24 +599,34 @@ mod time_bound_tests {
 
 #[cfg(test)]
 mod column_condition_tests {
-    use super::{ColumnFilter, FilterState};
+    use super::{ColumnFilter, FilterState, ValueState};
     use crate::filter_index::FilterIndex;
     use crate::highlight::{HighlightRule, paint_rows, paint_rows_with};
     use crate::model::{LogEntry, LogLevel};
     use crate::palette::HighlightColor;
 
-    /// Saved Filters and Highlight Rules written before the shared
-    /// condition load and save byte for byte as before.
+    /// A Filter saved with Hide Mode (every value of the column hidden)
+    /// loads with each of its values hidden; Highlight Rules load and save
+    /// byte for byte as before.
     #[test]
     fn old_json_round_trips() {
         let filter = r#"{"columns":[{"column":"module","values":["db"],"custom":["time out"],"hide":true}],"time_range":{"from":"","to":"10:00"}}"#;
         let state: FilterState = serde_json::from_str(filter).unwrap();
-        assert_eq!(state.columns[0].condition.column, "module");
-        assert!(state.columns[0].hide);
-        assert_eq!(serde_json::to_string(&state).unwrap(), filter);
+        let c = &state.columns[0];
+        assert_eq!(c.condition.column, "module");
+        assert!(c.condition.values.is_empty() && c.condition.custom.is_empty());
+        assert_eq!((c.hidden.clone(), c.hidden_custom.clone()), (vec!["db".to_string()], vec!["time out".to_string()]));
+        let saved = r#"{"columns":[{"column":"module","values":[],"custom":[],"hidden":["db"],"hidden_custom":["time out"]}],"time_range":{"from":"","to":"10:00"}}"#;
+        assert_eq!(serde_json::to_string(&state).unwrap(), saved);
+        assert_eq!(serde_json::from_str::<FilterState>(saved).unwrap(), state);
+
+        let shown = r#"{"columns":[{"column":"module","values":["db"],"custom":[],"hide":false}]}"#;
+        let state: FilterState = serde_json::from_str(shown).unwrap();
+        assert_eq!(state.columns[0].condition.values, vec!["db".to_string()]);
+        assert!(state.columns[0].hidden.is_empty());
 
         let bare: ColumnFilter = serde_json::from_str(r#"{"column":"level"}"#).unwrap();
-        assert_eq!(serde_json::to_string(&bare).unwrap(), r#"{"column":"level","values":[],"custom":[],"hide":false}"#);
+        assert_eq!(serde_json::to_string(&bare).unwrap(), r#"{"column":"level","values":[],"custom":[]}"#);
 
         let rule = r##"{"id":3,"column":"module","values":["db"],"custom":["cach"],"color":{"Custom":"#AABBCC"},"enabled":false}"##;
         let parsed: HighlightRule = serde_json::from_str(rule).unwrap();
@@ -537,10 +670,45 @@ mod column_condition_tests {
         assert_eq!(by_text, passing);
         assert_eq!(by_ids, passing);
 
-        // Hide shows the others.
-        filter.set_hide("module", true);
+        // Hidden instead of shown: the others.
+        filter.cycle_value("module", "DB");
+        filter.cycle_custom("module", "cach");
         let hidden: Vec<usize> = filter.evaluate(&index.read(), &entries).iter().collect();
         assert_eq!(hidden, vec![3, 5]);
+    }
+
+    /// One column showing some values and hiding others: a row must meet
+    /// a shown one and none of the hidden; a row with no value in it is
+    /// hidden while the column shows values, kept while it only hides.
+    #[test]
+    fn a_column_shows_some_values_and_hides_others() {
+        let paths = ["/api/orders", "/api/health", "/web/home", "/api/users"];
+        let entries: Vec<LogEntry> = paths
+            .iter()
+            .enumerate()
+            .map(|(i, m)| LogEntry::new(i + 1, i as f64, String::new(), m.to_string(), LogLevel::Info, m.to_string(), m.to_string()))
+            .collect();
+        let index = FilterIndex::build(&entries);
+        let mut f = FilterState::new();
+        f.add_custom("module", "/api/");
+        f.cycle_value("module", "/api/health");
+        f.cycle_value("module", "/api/health");
+        assert_eq!(f.value_state("module", "/API/HEALTH"), ValueState::Hide);
+        let by_ids: Vec<usize> = f.evaluate(&index.read(), &entries).iter().collect();
+        assert_eq!(by_ids, vec![0, 3]);
+        let by_text: Vec<usize> = f.evaluate(&FilterIndex::build(&Vec::<LogEntry>::new()).read(), &entries).iter().collect();
+        assert_eq!(by_text, vec![0, 3]);
+        assert_eq!(f.columns[0].summary(|v| v.to_string()), "“/api/” · not /api/health");
+
+        // Only hidden: every other row.
+        f.cycle_custom("module", "/api/");
+        f.cycle_custom("module", "/api/");
+        assert!(f.columns[0].condition.custom.is_empty() && f.columns[0].hidden_custom.is_empty());
+        let rows: Vec<usize> = f.evaluate(&index.read(), &entries).iter().collect();
+        assert_eq!(rows, vec![0, 2, 3]);
+        // The third press turns it off: no condition left, the column goes.
+        f.cycle_value("module", "/api/health");
+        assert!(f.columns.is_empty());
     }
 }
 
@@ -693,7 +861,7 @@ mod continuation_tests {
         let want = expected(&entries);
         let got: Vec<usize> = f.evaluate(&index.read(), &entries).iter().collect();
         assert_eq!(got, want);
-        f.set_hide("module", true);
+        f.cycle_value("module", "pay");
         let hidden: Vec<usize> = f.evaluate(&index.read(), &entries).iter().collect();
         assert!(hidden.is_empty(), "no `pay` row also is not `pay`");
 

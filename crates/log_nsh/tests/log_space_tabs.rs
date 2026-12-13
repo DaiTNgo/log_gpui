@@ -35,10 +35,21 @@ fn wait_for_text(app: &mut Headless, t: &str) {
     panic!("{t:?} never showed: {:?}", texts(app));
 }
 
+/// Waits until the Filter panel shows no condition: no "Clear all".
+fn wait_no_filter(app: &mut Headless) {
+    for _ in 0..60 {
+        if !shows(app, "id:filter-clear-all") {
+            return;
+        }
+        app.wait(Duration::from_millis(50)).unwrap();
+    }
+    panic!("a condition is still on: {:?}", texts(app));
+}
+
 /// Waits until the Filter panel shows a condition on: its "Clear all".
 fn wait_for_filter(app: &mut Headless) {
     for _ in 0..40 {
-        if shows(app, "id:filter-clear-all") && !has(app, "No conditions — every line shows") {
+        if shows(app, "id:filter-clear-all") {
             return;
         }
         app.wait(Duration::from_millis(50)).unwrap();
@@ -88,7 +99,12 @@ fn each_log_space_keeps_its_view_and_closing_tabs_keeps_the_spaces() {
     wait_for_text(&mut app, "5 lines");
     wait_for_text(&mut app, "LEVEL");
     app.press("id:fcol-level").unwrap();
-    wait_for_text(&mut app, "Show only");
+    for _ in 0..60 {
+        if app.screen().count("id:fval-level-error").unwrap_or(0) > 0 {
+            break;
+        }
+        app.wait(Duration::from_millis(50)).unwrap();
+    }
     app.press("id:fval-level-error").unwrap();
     wait_for_filter(&mut app);
     app.type_text("id:search", "billing").unwrap();
@@ -97,7 +113,7 @@ fn each_log_space_keeps_its_view_and_closing_tabs_keeps_the_spaces() {
     // "auth.log": a new Log Space shows every line, no Search.
     open(&mut app, &auth);
     wait_for_text(&mut app, "3 lines");
-    wait_for_text(&mut app, "No conditions — every line shows");
+    wait_no_filter(&mut app);
     assert_eq!(app.screen().input_text("id:search"), Ok(Some("")), "{:?}", texts(&app));
     assert!(shows(&app, "id:tab-1") && shows(&app, "id:tab-2"));
 
@@ -109,7 +125,7 @@ fn each_log_space_keeps_its_view_and_closing_tabs_keeps_the_spaces() {
     // And on "auth.log" again: still none.
     app.press("id:tab-2").unwrap();
     wait_for_text(&mut app, "3 lines");
-    wait_for_text(&mut app, "No conditions — every line shows");
+    wait_no_filter(&mut app);
 
     // Closing both tabs keeps both Log Spaces in the sidebar.
     app.press("id:close-tab-2").unwrap();
