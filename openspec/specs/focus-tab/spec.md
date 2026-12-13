@@ -101,7 +101,7 @@ Khi Focus Tab không liệt kê dòng nào, nó SHALL ghi đúng một trong ba 
 - **THEN** Find Filter của tab tắt và tab liệt kê lại 1 204 dòng
 
 ### Requirement: Hành động trên cả Focus Tab
-Header của Focus Tab SHALL có nút Copy chép mọi dòng tab đang liệt kê. Menu chuột phải của tab SHALL có "Duplicate tab", "Close tab", "Bookmark all lines", "Export lines…" và các mục chỗ đặt. Focus Tab SHALL NOT có nút ⋯ và SHALL NOT có "Open in new tab".
+Khung của nhóm Focus trong hàng tab SHALL có nút + tạo Focus Tab mới và nút Copy chép mọi dòng Focus Tab đang mở liệt kê, sau tab cuối của nhóm. Menu chuột phải của tab SHALL có "Duplicate tab", "Close tab", "Bookmark all lines", "Export lines…" và các mục chỗ đặt. Focus Tab SHALL NOT có nút ⋯ và SHALL NOT có "Open in new tab".
 
 #### Scenario: Export từ menu của tab
 - **WHEN** người dùng chuột phải tên một Focus Tab và chọn "Export lines…"
@@ -109,5 +109,5 @@ Header của Focus Tab SHALL có nút Copy chép mọi dòng tab đang liệt k�
 
 #### Scenario: Không còn Open in new tab
 - **WHEN** người dùng mở mọi menu của một Focus Tab
-- **THEN** không menu nào có "Open in new tab", và header không có nút ⋯
+- **THEN** không menu nào có "Open in new tab", và khung nhóm Focus không có nút ⋯
 

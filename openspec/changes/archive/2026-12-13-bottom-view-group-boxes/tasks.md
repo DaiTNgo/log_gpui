@@ -36,4 +36,4 @@
 - [x] 6.2 Chạy `tests/bottom_view.rs` và test của các phần đã đổi
 - [x] 6.4 Bỏ island khi chưa tách; hành động chỉ ở nhóm đang mở, vạch dọc cao hết khung; × giữ chỗ (góp ý sau lần xem đầu)
 - [x] 6.5 Góc vuông, vạch cao hết khung, hover nhẹ; × có nền riêng khi rê; mọi tab cùng độ đậm (không xô khi chuyển tab)
-- [ ] 6.3 Xem trên app thật (light và một theme Zed tối), chốt khe 6 px hay 4 px
+- [x] 6.3 Xem trên app thật (light), chốt khe 6 px (user, 2026-12-13); theme Zed tối chưa xem
