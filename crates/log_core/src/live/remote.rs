@@ -11,8 +11,8 @@
 use super::backward::{BackwardLines, cut_before_start};
 use super::line_time::newest_timestamp;
 use super::source::{
-    BreakKind, EarlierFile, EarlierStart, LineSource, Outbox, ReadProgress, SourceCommand, SourceEvent, SourceHandle,
-    SourceStatus,
+    BreakKind, EarlierFile, EarlierStart, Inbox, LineSource, Outbox, ReadProgress, SourceCommand, SourceEvent,
+    SourceHandle, SourceStatus, remote_channels,
 };
 use super::splitter::LineSplitter;
 use super::supervisor::{Served, Supervised, supervise, wait_for_command};
@@ -21,7 +21,6 @@ use crate::remote::compress::{AsyncBridge, decoder};
 use crate::remote::rotated::{RotatedFile, list_rotated};
 use crate::remote::starting_time::resolve_start;
 use crate::remote::{RemoteHub, RemoteSession, ServerStore, shell_quote};
-use async_channel::Receiver;
 use russh_sftp::client::SftpSession;
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::client::fs::File;
@@ -86,11 +85,10 @@ type GlobInodes = Arc<Mutex<HashMap<u64, String>>>;
 
 impl LineSource for RemoteFileSource {
     fn spawn(self) -> SourceHandle {
-        let (event_tx, events) = Outbox::channel();
-        let (commands, command_rx) = async_channel::unbounded();
+        let (event_tx, command_rx, handle) = remote_channels();
         let hub = self.hub.clone();
         hub.spawn(async move { self.run(event_tx, command_rx).await });
-        SourceHandle { events, commands }
+        handle
     }
 }
 
@@ -289,7 +287,7 @@ enum Kind {
 }
 
 impl RemoteFileSource {
-    async fn run(self, events: Outbox, commands: Receiver<SourceCommand>) {
+    async fn run(self, events: Outbox, commands: Inbox) {
         let mut live = FileLive {
             src: &self,
             mem: Memory { resume: self.resume.clone(), ..Memory::default() },
@@ -702,7 +700,7 @@ struct FileLive<'a> {
     mem: Memory,
     ctl: Ctl,
     events: &'a Outbox,
-    commands: &'a Receiver<SourceCommand>,
+    commands: &'a Inbox,
 }
 
 impl Supervised for FileLive<'_> {
@@ -758,7 +756,7 @@ impl Supervised for FileLive<'_> {
 
 /// Sleep, handling commands as they come. `false` when closed; a Reconnect
 /// ends the sleep early.
-async fn sleep_with_commands(duration: Duration, commands: &Receiver<SourceCommand>, ctl: &mut Ctl) -> bool {
+async fn sleep_with_commands(duration: Duration, commands: &Inbox, ctl: &mut Ctl) -> bool {
     let deadline = tokio::time::Instant::now() + duration;
     let flow = wait_for_command(Some(deadline), commands, |command| ctl.apply(command).ends()).await;
     !matches!(flow, Some(Flow::Close))
@@ -775,7 +773,7 @@ struct Serving<'a> {
     mem: &'a mut Memory,
     ctl: &'a mut Ctl,
     events: &'a Outbox,
-    commands: &'a Receiver<SourceCommand>,
+    commands: &'a Inbox,
     file: Option<File>,
     announced_reconnect: bool,
     announced_live: bool,

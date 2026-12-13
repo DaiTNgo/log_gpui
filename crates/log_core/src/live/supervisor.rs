@@ -4,9 +4,8 @@
 //! `GIVE_UP_AFTER` of failing it stops and waits for the user's Reconnect; so
 //! does a failure the user must act on (a secret, a sign-in, an error).
 
-use super::source::{BreakKind, Outbox, SourceCommand, SourceEvent, SourceStatus};
+use super::source::{BreakKind, Inbox, Outbox, SourceCommand, SourceEvent, SourceStatus};
 use crate::remote::{ConnectError, RemoteHub, RemoteSession, ServerStore};
-use async_channel::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -144,7 +143,7 @@ async fn wait_for_user(live: &mut impl Supervised, events: &Outbox, status: Sour
 /// is up. A closed channel is a `Close`.
 pub(super) async fn wait_for_command<T>(
     deadline: Option<tokio::time::Instant>,
-    commands: &Receiver<SourceCommand>,
+    commands: &Inbox,
     mut handle: impl FnMut(SourceCommand) -> Option<T>,
 ) -> Option<T> {
     loop {

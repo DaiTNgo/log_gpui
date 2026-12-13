@@ -10,14 +10,14 @@
 
 use super::resume::{ResumePoint, Verdict, parse_timestamp};
 use super::source::{
-    BreakKind, LineSource, Outbox, RestartKind, SourceCommand, SourceEvent, SourceHandle, SourceStatus, StreamMask,
+    BreakKind, Inbox, LineSource, Outbox, RestartKind, SourceCommand, SourceEvent, SourceHandle, SourceStatus,
+    StreamMask, remote_channels,
 };
 use super::splitter::LineSplitter;
 use super::supervisor::{Served, Supervised, supervise, wait_for_command};
 use crate::model::Stream;
 use crate::remote::{ConnectError, ExecEvent, ExecStream, PresetFields, RemoteHub, RemoteSession, ServerStore};
 use crate::workspace::log_space::RemoteTarget;
-use async_channel::Receiver;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -58,11 +58,10 @@ pub struct RemoteCommandSource {
 
 impl LineSource for RemoteCommandSource {
     fn spawn(self) -> SourceHandle {
-        let (event_tx, events) = Outbox::channel();
-        let (commands, command_rx) = async_channel::unbounded();
+        let (event_tx, command_rx, handle) = remote_channels();
         let hub = self.hub.clone();
         hub.spawn(async move { self.run(event_tx, command_rx).await });
-        SourceHandle { events, commands }
+        handle
     }
 }
 
@@ -265,7 +264,7 @@ struct CommandLive<'a> {
     src: &'a RemoteCommandSource,
     st: State,
     events: &'a Outbox,
-    commands: &'a Receiver<SourceCommand>,
+    commands: &'a Inbox,
 }
 
 impl Supervised for CommandLive<'_> {
@@ -323,7 +322,7 @@ impl Supervised for CommandLive<'_> {
 /// that does not end the wait.
 async fn wait(
     duration: Option<Duration>,
-    commands: &Receiver<SourceCommand>,
+    commands: &Inbox,
     st: &mut State,
     events: &Outbox,
 ) -> Wake {
@@ -343,7 +342,7 @@ async fn wait(
 }
 
 impl RemoteCommandSource {
-    async fn run(self, events: Outbox, commands: Receiver<SourceCommand>) {
+    async fn run(self, events: Outbox, commands: Inbox) {
         let st = State {
             server_id: self.server_id.clone(),
             command: self.command.clone(),
@@ -378,7 +377,7 @@ impl RemoteCommandSource {
         session: &Arc<RemoteSession>,
         st: &mut State,
         events: &Outbox,
-        commands: &Receiver<SourceCommand>,
+        commands: &Inbox,
     ) -> Served {
         let mut plan = st.take_plan();
         if plan == Plan::Manual {
@@ -562,7 +561,7 @@ impl RemoteCommandSource {
         stream: &mut ExecStream,
         st: &mut State,
         events: &Outbox,
-        commands: &Receiver<SourceCommand>,
+        commands: &Inbox,
         start: RunStart,
     ) -> RunEnd {
         let mut proof = Proof {

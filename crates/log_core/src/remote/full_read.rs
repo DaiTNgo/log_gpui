@@ -112,6 +112,14 @@ impl ReadControl {
         !self.is_cancelled()
     }
 
+    /// Resolves once the read is cancelled (looked at every
+    /// `CANCEL_POLL`): ends a wait for room in a full channel.
+    async fn cancelled(&self) {
+        while !self.is_cancelled() {
+            tokio::time::sleep(CANCEL_POLL).await;
+        }
+    }
+
     fn checkpoint_blocking(&self) -> bool {
         while self.paused.load(Ordering::Relaxed) {
             if self.is_cancelled() {
@@ -129,6 +137,8 @@ const COUNT_TIMEOUT: Duration = Duration::from_secs(30);
 const BLOCK: usize = 1024 * 1024;
 /// Lines decoded between two looks at the clock for progress.
 const CLOCK_EVERY: usize = 1024;
+/// How often a read waiting for room in a full channel looks for Cancel.
+const CANCEL_POLL: Duration = Duration::from_millis(50);
 
 /// Events of a read that may be in flight to the app: the read waits for the
 /// app beyond that, so a fast read never piles lines up in memory.
@@ -137,6 +147,53 @@ pub const READ_EVENT_CAPACITY: usize = 32;
 /// A bounded channel for `run`'s events.
 pub fn read_channel() -> (Sender<ReadEvent>, async_channel::Receiver<ReadEvent>) {
     async_channel::bounded(READ_EVENT_CAPACITY)
+}
+
+/// Send `event`, waiting while the channel is full, unless the read is
+/// cancelled or the app is gone meanwhile. `false`: not sent, stop reading.
+async fn send_or_stop(tx: &Sender<ReadEvent>, ctl: &ReadControl, event: ReadEvent) -> bool {
+    let event = match tx.try_send(event) {
+        Ok(()) => return true,
+        Err(async_channel::TrySendError::Closed(_)) => return false,
+        Err(async_channel::TrySendError::Full(event)) => event,
+    };
+    tokio::select! {
+        sent = tx.send(event) => sent.is_ok(),
+        () = ctl.cancelled() => false,
+    }
+}
+
+/// `send_or_stop` for the blocking decode thread.
+fn send_or_stop_blocking(handle: &tokio::runtime::Handle, tx: &Sender<ReadEvent>, ctl: &ReadControl, event: ReadEvent) -> bool {
+    match tx.try_send(event) {
+        Ok(()) => true,
+        Err(async_channel::TrySendError::Closed(_)) => false,
+        Err(async_channel::TrySendError::Full(event)) => handle.block_on(send_or_stop(tx, ctl, event)),
+    }
+}
+
+/// Counts decoded lines so the clock is looked at once per `every` lines
+/// only, however fast lines come.
+struct ClockThrottle {
+    every: usize,
+    since: usize,
+}
+
+impl ClockThrottle {
+    fn new(every: usize) -> Self {
+        Self { every, since: 0 }
+    }
+
+    /// `true` once per `every` lines: time to look at the clock. The count
+    /// starts again each time, whatever the clock then says.
+    fn tick(&mut self) -> bool {
+        self.since += 1;
+        if self.since < self.every {
+            return false;
+        }
+        self.since = 0;
+        true
+    }
 }
 
 /// How one Generation ended.
@@ -228,8 +285,21 @@ pub async fn run(
 
 impl Reader {
     /// Tell the app, waiting while it is behind (the channel is bounded).
+    /// For the last events of a read: the app takes them until it has `Done`
+    /// or `Failed`, even after a Cancel.
     async fn send(&self, event: ReadEvent) {
         let _ = self.tx.send(event).await;
+    }
+
+    /// Tell the app while reading. `false` when the read was cancelled or
+    /// the app is gone while waiting for room: stop reading.
+    async fn send_or_stop(&self, event: ReadEvent) -> bool {
+        send_or_stop(&self.tx, &self.ctl, event).await
+    }
+
+    /// Cancelled, or the app is gone.
+    fn should_stop(&self) -> bool {
+        self.ctl.is_cancelled() || self.tx.is_closed()
     }
 
     /// A session to the Server, trying again for a while when it is down.
@@ -237,7 +307,7 @@ impl Reader {
         let started = Instant::now();
         let mut backoff = Duration::from_secs(1);
         loop {
-            if self.ctl.is_cancelled() {
+            if self.should_stop() {
                 return Err("cancelled".into());
             }
             let store = self.servers.lock().unwrap().clone();
@@ -310,16 +380,18 @@ impl Reader {
         meta.end_offset = Some(end);
         let known = (start == 0).then_some(1);
         meta.first_line_no = known;
-        self.send(ReadEvent::GenerationStart {
+        if !self.send_or_stop(ReadEvent::GenerationStart {
             index,
             distance: gp.distance,
             name: gp.name.clone(),
             first_line_no: known,
-        }).await;
+        }).await {
+            return Ok(Outcome::Stopped(StopReason::Cancelled));
+        }
         if start > 0 {
             // The real number of the first line, counted on the Server while
             // the lines are read.
-            let (tx, path, session2) = (self.tx.clone(), gp.path.clone(), session.clone());
+            let (tx, ctl, path, session2) = (self.tx.clone(), self.ctl.clone(), gp.path.clone(), session.clone());
             self.pending_count = Some(tokio::spawn(async move {
                 let command = format!("head -c {start} -- {} | wc -l", shell_quote(&path));
                 let counted = tokio::time::timeout(COUNT_TIMEOUT, session2.exec(&command)).await;
@@ -328,7 +400,7 @@ impl Reader {
                     .and_then(|r| r.ok())
                     .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<usize>().ok())
                     .map(|n| n + 1);
-                let _ = tx.send(ReadEvent::FirstLineNo { index, first_line_no: n }).await;
+                send_or_stop(&tx, &ctl, ReadEvent::FirstLineNo { index, first_line_no: n }).await;
                 n
             }));
         }
@@ -342,7 +414,7 @@ impl Reader {
         let mut at = 0u64;
         let mut last_progress = Instant::now() - Duration::from_secs(1);
         while offset < end {
-            if !self.ctl.checkpoint().await {
+            if !self.ctl.checkpoint().await || self.tx.is_closed() {
                 return Ok(Outcome::Stopped(StopReason::Cancelled));
             }
             let want = BLOCK.min((end - offset) as usize);
@@ -391,11 +463,16 @@ impl Reader {
                 out.flush().await.map_err(|e| e.to_string())?;
                 self.lines += lines.len();
                 meta.lines += lines.len();
-                self.send(ReadEvent::Lines { lines, bytes }).await;
+                if !self.send_or_stop(ReadEvent::Lines { lines, bytes }).await {
+                    return Ok(Outcome::Stopped(StopReason::Cancelled));
+                }
             }
             if last_progress.elapsed() > Duration::from_millis(250) || offset >= end {
                 last_progress = Instant::now();
-                self.send(ReadEvent::Progress { what: gp.name.clone(), done: offset - start, total: end - start }).await;
+                let progress = ReadEvent::Progress { what: gp.name.clone(), done: offset - start, total: end - start };
+                if !self.send_or_stop(progress).await {
+                    return Ok(Outcome::Stopped(StopReason::Cancelled));
+                }
             }
             if hit_limit || self.lines >= self.plan.limit_lines && offset < end {
                 out.flush().await.map_err(|e| e.to_string())?;
@@ -414,12 +491,14 @@ impl Reader {
         meta: &mut GenerationMeta,
         out_path: &Path,
     ) -> Result<Outcome, String> {
-        self.send(ReadEvent::GenerationStart {
+        if !self.send_or_stop(ReadEvent::GenerationStart {
             index,
             distance: gp.distance,
             name: gp.name.clone(),
             first_line_no: None,
-        }).await;
+        }).await {
+            return Ok(Outcome::Stopped(StopReason::Cancelled));
+        }
         let (start, to) = (self.plan.start.map(|t| t - START_SLACK_SECS), self.plan.to);
         let room = self.plan.limit_lines.saturating_sub(self.lines);
         // Lines already written to the copy when a decode has to start over.
@@ -431,7 +510,6 @@ impl Reader {
             let sftp = session.open_sftp().await?;
             let file = sftp.open(gp.path.clone()).await.map_err(|e| format!("{}: {e}", gp.name))?;
             let job = DecodeJob {
-                file,
                 kind: gp.compression,
                 size: gp.size,
                 name: gp.name.clone(),
@@ -446,7 +524,7 @@ impl Reader {
                 index,
             };
             let handle = tokio::runtime::Handle::current();
-            let result = tokio::task::spawn_blocking(move || job.run(handle)).await.map_err(|e| e.to_string())?;
+            let result = tokio::task::spawn_blocking(move || job.run(handle, file)).await.map_err(|e| e.to_string())?;
             written = result.written;
             if first_line_no.is_none() {
                 first_line_no = result.first_line_no;
@@ -498,7 +576,6 @@ struct DecodeResult {
 
 /// The decoding of one compressed Rotated File, on a blocking thread.
 struct DecodeJob {
-    file: russh_sftp::client::fs::File,
     kind: Compression,
     size: u64,
     name: String,
@@ -516,11 +593,18 @@ struct DecodeJob {
 }
 
 impl DecodeJob {
-    fn run(self, handle: tokio::runtime::Handle) -> DecodeResult {
+    fn run(self, handle: tokio::runtime::Handle, file: russh_sftp::client::fs::File) -> DecodeResult {
+        let bridge = AsyncBridge::buffered(handle.clone(), file);
+        self.decode(handle, bridge)
+    }
+
+    /// Decode `file` (the bytes as on the Server) into the copy. On a
+    /// blocking thread of `handle`'s runtime.
+    fn decode(self, handle: tokio::runtime::Handle, file: impl io::Read + Send + 'static) -> DecodeResult {
         use std::io::{BufRead, Write};
         let counter = Arc::new(AtomicU64::new(0));
         let mut result = DecodeResult { end: DecodeEnd::Complete, written: self.skip_written, first_line_no: None };
-        let bridge = CountingRead { inner: AsyncBridge::buffered(handle, self.file), count: counter.clone() };
+        let bridge = CountingRead { inner: file, count: counter.clone() };
         let reader = match decoder(self.kind, bridge) {
             Ok(r) => r,
             Err(e) => {
@@ -549,16 +633,16 @@ impl DecodeJob {
         let mut buf = Vec::new();
         let mut last_progress = Instant::now() - Duration::from_secs(1);
         // Lines wait for room in the channel: the decode goes no faster
-        // than the app takes them.
-        let flush = |lines: &mut Vec<String>, bytes: &mut Vec<u32>, tx: &Sender<ReadEvent>| {
-            if !lines.is_empty() {
-                let _ = tx.send_blocking(ReadEvent::Lines { lines: std::mem::take(lines), bytes: std::mem::take(bytes) });
-            }
+        // than the app takes them. `false`: cancelled or the app is gone
+        // while waiting, stop decoding.
+        let send = |event: ReadEvent| send_or_stop_blocking(&handle, &self.tx, &self.ctl, event);
+        let flush = |lines: &mut Vec<String>, bytes: &mut Vec<u32>| {
+            lines.is_empty() || send(ReadEvent::Lines { lines: std::mem::take(lines), bytes: std::mem::take(bytes) })
         };
         // A time is read from a line only when a range is set: to find the
         // start, then to find the end.
         let needs_time = |started: bool| !started || self.to.is_some();
-        let mut lines_since_clock = 0usize;
+        let mut clock = ClockThrottle::new(CLOCK_EVERY);
         loop {
             buf.clear();
             let n = match reader.read_until(b'\n', &mut buf) {
@@ -566,7 +650,7 @@ impl DecodeJob {
                 Ok(n) => n,
                 Err(e) => {
                     let _ = out.flush();
-                    flush(&mut batch_lines, &mut batch_bytes, &self.tx);
+                    flush(&mut batch_lines, &mut batch_bytes);
                     // A decoder cannot tell a cut connection from a damaged
                     // file; the file is tried again once.
                     result.end = if e.kind() == io::ErrorKind::InvalidData { DecodeEnd::Failed(e.to_string()) } else { DecodeEnd::Lost };
@@ -592,7 +676,10 @@ impl DecodeJob {
             }
             if result.first_line_no.is_none() {
                 result.first_line_no = Some(line_no);
-                let _ = self.tx.send_blocking(ReadEvent::FirstLineNo { index: self.index, first_line_no: Some(line_no) });
+                if !send(ReadEvent::FirstLineNo { index: self.index, first_line_no: Some(line_no) }) {
+                    result.end = DecodeEnd::Cancelled;
+                    break;
+                }
             }
             seen_kept += 1;
             if seen_kept <= self.skip_written {
@@ -612,16 +699,13 @@ impl DecodeJob {
             if batch_lines.len() >= 5_000 {
                 // The app reads the lines from the file: they are on it first.
                 let _ = out.flush();
-                flush(&mut batch_lines, &mut batch_bytes, &self.tx);
-                if !self.ctl.checkpoint_blocking() {
+                if !flush(&mut batch_lines, &mut batch_bytes) || !self.ctl.checkpoint_blocking() || self.tx.is_closed() {
                     result.end = DecodeEnd::Cancelled;
                     break;
                 }
             }
             // The clock is looked at once per `CLOCK_EVERY` lines, not per line.
-            lines_since_clock += 1;
-            if lines_since_clock >= CLOCK_EVERY && last_progress.elapsed() > Duration::from_millis(250) {
-                lines_since_clock = 0;
+            if clock.tick() && last_progress.elapsed() > Duration::from_millis(250) {
                 last_progress = Instant::now();
                 // Progress may be dropped when the app is behind: the next one
                 // says more.
@@ -633,8 +717,15 @@ impl DecodeJob {
             }
         }
         let _ = out.flush();
-        flush(&mut batch_lines, &mut batch_bytes, &self.tx);
-        let _ = self.tx.send_blocking(ReadEvent::Progress { what: self.name.clone(), done: self.size, total: self.size });
+        if matches!(result.end, DecodeEnd::Cancelled) {
+            // What was decoded is in the copy; the app is not waited for.
+            return result;
+        }
+        if !flush(&mut batch_lines, &mut batch_bytes)
+            || !send(ReadEvent::Progress { what: self.name.clone(), done: self.size, total: self.size })
+        {
+            result.end = DecodeEnd::Cancelled;
+        }
         result
     }
 }
@@ -652,3 +743,175 @@ impl<R: io::Read> io::Read for CountingRead<R> {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `lines` numbered lines, made as they are read; counts what was read.
+    struct Lines {
+        next: usize,
+        lines: usize,
+        pending: Vec<u8>,
+        read: Arc<AtomicU64>,
+    }
+
+    impl Lines {
+        fn new(lines: usize) -> (Self, Arc<AtomicU64>) {
+            let read = Arc::new(AtomicU64::new(0));
+            (Self { next: 0, lines, pending: Vec::new(), read: read.clone() }, read)
+        }
+    }
+
+    impl io::Read for Lines {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            while self.pending.len() < out.len() && self.next < self.lines {
+                self.pending.extend_from_slice(format!("line {:08}\n", self.next).as_bytes());
+                self.next += 1;
+            }
+            let n = out.len().min(self.pending.len());
+            out[..n].copy_from_slice(&self.pending[..n]);
+            self.pending.drain(..n);
+            self.read.fetch_add(n as u64, Ordering::Relaxed);
+            Ok(n)
+        }
+    }
+
+    const LINE_BYTES: u64 = 14;
+
+    fn job(dir: &Path, tx: Sender<ReadEvent>, ctl: Arc<ReadControl>, size: u64) -> DecodeJob {
+        DecodeJob {
+            kind: Compression::None,
+            size,
+            name: "app.log.1".into(),
+            out_path: dir.join("copy.log"),
+            start: None,
+            to: None,
+            room: usize::MAX,
+            skip_written: 0,
+            skip_lines: 0,
+            tx,
+            ctl,
+            index: 0,
+        }
+    }
+
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap()
+    }
+
+    async fn within<T>(future: impl std::future::Future<Output = T>) -> T {
+        tokio::time::timeout(Duration::from_secs(10), future).await.expect("the read did not stop")
+    }
+
+    #[test]
+    fn the_read_channel_is_bounded() {
+        let (tx, rx) = read_channel();
+        assert_eq!(tx.capacity(), Some(READ_EVENT_CAPACITY));
+        assert_eq!(rx.capacity(), Some(READ_EVENT_CAPACITY));
+    }
+
+    #[test]
+    fn a_send_waiting_on_a_full_channel_ends_on_cancel_and_on_a_dropped_app() {
+        runtime().block_on(async {
+            let event = || ReadEvent::Progress { what: "f".into(), done: 0, total: 1 };
+            let (tx, rx) = read_channel();
+            let ctl = Arc::new(ReadControl::default());
+            while tx.try_send(event()).is_ok() {}
+            let cancel = ctl.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                cancel.cancel();
+            });
+            assert!(!within(send_or_stop(&tx, &ctl, event())).await);
+
+            let ctl = Arc::new(ReadControl::default());
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                drop(rx);
+            });
+            assert!(!within(send_or_stop(&tx, &ctl, event())).await);
+        });
+    }
+
+    #[test]
+    fn decoding_waits_for_the_app_and_keeps_every_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = runtime();
+        rt.block_on(async {
+            let n = 100_000;
+            let (tx, rx) = read_channel();
+            let (src, _) = Lines::new(n);
+            let job = job(dir.path(), tx, Arc::new(ReadControl::default()), n as u64 * LINE_BYTES);
+            let handle = tokio::runtime::Handle::current();
+            let decode = tokio::task::spawn_blocking(move || job.decode(handle, src));
+            let mut lines = 0;
+            while let Ok(event) = within(rx.recv()).await {
+                assert!(rx.len() <= READ_EVENT_CAPACITY);
+                if let ReadEvent::Lines { lines: got, .. } = event {
+                    lines += got.len();
+                }
+            }
+            let result = decode.await.unwrap();
+            assert!(matches!(result.end, DecodeEnd::Complete));
+            assert_eq!((lines, result.written), (n, n));
+        });
+    }
+
+    #[test]
+    fn decoding_stops_on_cancel_while_the_app_takes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = runtime();
+        rt.block_on(async {
+            let n = 2_000_000;
+            let (tx, rx) = read_channel();
+            let ctl = Arc::new(ReadControl::default());
+            let (src, read) = Lines::new(n);
+            let job = job(dir.path(), tx, ctl.clone(), n as u64 * LINE_BYTES);
+            let handle = tokio::runtime::Handle::current();
+            let decode = tokio::task::spawn_blocking(move || job.decode(handle, src));
+            // The channel fills up and the decode waits.
+            while rx.len() < READ_EVENT_CAPACITY {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            ctl.cancel();
+            let result = within(decode).await.unwrap();
+            assert!(matches!(result.end, DecodeEnd::Cancelled));
+            assert!(read.load(Ordering::Relaxed) < n as u64 * LINE_BYTES / 2);
+            drop(rx);
+        });
+    }
+
+    #[test]
+    fn decoding_stops_early_when_the_app_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = runtime();
+        rt.block_on(async {
+            let n = 2_000_000;
+            let (tx, rx) = read_channel();
+            let (src, read) = Lines::new(n);
+            let job = job(dir.path(), tx, Arc::new(ReadControl::default()), n as u64 * LINE_BYTES);
+            let handle = tokio::runtime::Handle::current();
+            let decode = tokio::task::spawn_blocking(move || job.decode(handle, src));
+            while rx.len() < READ_EVENT_CAPACITY {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            drop(rx);
+            let result = within(decode).await.unwrap();
+            assert!(matches!(result.end, DecodeEnd::Cancelled));
+            assert!(read.load(Ordering::Relaxed) < n as u64 * LINE_BYTES / 2);
+        });
+    }
+
+    #[test]
+    fn the_clock_is_looked_at_once_per_interval_however_fast_lines_come() {
+        let mut clock = ClockThrottle::new(4);
+        let looks: Vec<bool> = (0..12).map(|_| clock.tick()).collect();
+        let want = [false, false, false, true];
+        assert_eq!(looks, [want, want, want].concat());
+        // A look that finds too little time passed still starts the count
+        // again: the next look is a whole interval later.
+        let mut clock = ClockThrottle::new(CLOCK_EVERY);
+        let looks = (0..CLOCK_EVERY * 10).filter(|_| clock.tick()).count();
+        assert_eq!(looks, 10);
+    }
+}
