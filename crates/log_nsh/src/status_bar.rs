@@ -185,17 +185,18 @@ const BOTTOM_VIEW: &str = "M2 3h12v10H2z M2 9.5h12";
 
 /// The note the app says (with Undo, or another button), at the right of the status bar.
 fn toast_view(w: Ws) -> impl IntoElement {
-    let Ws { toast_undo, toast_action, toast, .. } = w;
+    let Ws { toast, .. } = w;
     let undo = move || w.undo();
-    when(move || !toast.get().is_empty(), move || {
+    let button = move || toast.with(|t| t.as_ref().and_then(|t| t.button.clone()));
+    when(move || toast.with(|t| t.is_some()), move || {
     view()
         .flex_row()
         .items_center()
         .gap(px(8.0))
         .mr(px(12.0))
         .test_id("toast")
-        .child(ui(move || SharedString::from(toast.get())).text_size(px(12.0)).text_color(rgb(pal::FG2)))
-        .child(when(move || toast_undo.get(), move || {
+        .child(ui(move || SharedString::from(toast.with(|t| t.as_ref().map(|t| t.text.clone()).unwrap_or_default()))).text_size(px(12.0)).text_color(rgb(pal::FG2)))
+        .child(when(move || button() == Some(ToastButton::Undo), move || {
             view()
                 .px(px(6.0))
                 .py(px(1.0))
@@ -209,7 +210,7 @@ fn toast_view(w: Ws) -> impl IntoElement {
                 .child(ui("Undo").text_size(px(12.0)).text_color(rgb(pal::ACCENT)).font_weight(FontWeight(600)))
                 .child(ui("⌘Z").text_size(px(11.0)).text_color(rgb(pal::FAINT)))
         }))
-        .child(when(move || toast_action.with(|a| a.is_some()), move || {
+        .child(when(move || matches!(button(), Some(ToastButton::Act(_))), move || {
             view()
                 .px(px(6.0))
                 .py(px(1.0))
@@ -218,7 +219,7 @@ fn toast_view(w: Ws) -> impl IntoElement {
                 .hover(|s| s.bg(rgb(pal::HOVER)))
                 .test_id("toast-action")
                 .on_press(move || w.toast_act())
-                .child(ui(move || SharedString::from(toast_action.with(|a| a.as_ref().map_or("", |a| a.label())))).text_size(px(12.0)).text_color(rgb(pal::ACCENT)).font_weight(FontWeight(600)))
+                .child(ui(move || SharedString::from(match button() { Some(ToastButton::Act(a)) => a.label(), _ => "" })).text_size(px(12.0)).text_color(rgb(pal::ACCENT)).font_weight(FontWeight(600)))
         }))
 })
 }

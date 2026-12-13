@@ -445,6 +445,6 @@ pub fn status_bar(w: Ws, name: String) -> View {
         .child(dock(LeftPanel::Commands, ic::COMMANDS, "Commands", "dock-commands"))
         .child(vsep())
         .child(view().flex_1().min_w(px(0.0)).flex_row().items_center().child(state))
-        .child(when(move || !toast.get().is_empty(), move || ui(move || SharedString::from(toast.get())).text_size(px(12.0)).text_color(rgb(pal::FG2)).mr(px(10.0)).test_id("toast")))
+        .child(when(move || toast.with(|t| t.is_some()), move || ui(move || SharedString::from(toast.with(|t| t.as_ref().map(|t| t.text.clone()).unwrap_or_default()))).text_size(px(12.0)).text_color(rgb(pal::FG2)).mr(px(10.0)).test_id("toast")))
         .child(right)
 }

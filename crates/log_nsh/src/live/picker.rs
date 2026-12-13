@@ -107,10 +107,10 @@ fn rotated_or_archive(name: &str) -> bool {
 pub fn install(w: Ws) {
     let pk = w.live.pk;
     effect(move || {
-        if !w.pk_open.get() {
+        if !w.pk.open.get() {
             return;
         }
-        let q = w.pk_q.get();
+        let q = w.pk.q.get();
         if crate::picker::is_local(q.trim()) {
             return;
         }
@@ -176,8 +176,8 @@ pub fn install(w: Ws) {
 pub fn install_leave(w: Ws) {
     let pk = w.live.pk;
     effect(move || {
-        let open = w.pk_open.get();
-        let q = w.pk_q.get();
+        let open = w.pk.open.get();
+        let q = w.pk.q.get();
         let tried = pk.tried.get();
         if tried.is_empty() {
             return;
@@ -212,7 +212,7 @@ pub fn up_of(w: Ws, q: &str) -> Option<String> {
 
 /// What Follow reads now: the files ticked, or the file or glob typed, or the command.
 pub fn targets(w: Ws) -> Option<(String, Vec<Follow>, bool)> {
-    let t = parse(&w.pk_q.get())?;
+    let t = parse(&w.pk.q.get())?;
     let d = w.dev.get(device_of(&t))?;
     match &t {
         Typed::Command(_, c) if !c.is_empty() => return Some((d.name, vec![Follow::Command(c.clone())], false)),
@@ -272,8 +272,8 @@ pub fn go(w: Ws) {
     if what.is_empty() {
         return;
     }
-    let o = w.pk_opt;
-    let typed = match parse(&w.pk_q.get()) {
+    let o = w.pk.opt;
+    let typed = match parse(&w.pk.q.get()) {
         Some(Typed::Path(_, p)) if glob => Some(p),
         _ => None,
     };
@@ -489,7 +489,7 @@ fn connecting(w: Ws, name: &str) -> Option<View> {
 /// The list of the picker when a Device is typed.
 pub fn body(w: Ws) -> View {
     let pk = w.live.pk;
-    let q = w.pk_q.get();
+    let q = w.pk.q.get();
     let Some(t) = parse(&q) else { return view() };
     let name = device_of(&t).to_string();
     let Some(_) = w.dev.get(&name) else {
@@ -549,7 +549,7 @@ pub fn body(w: Ws) -> View {
     };
     let picks = if glob { device::glob_picks(&typed_path, &entries) } else { Vec::new() };
     let ticks = pk.ticks.get();
-    let copy = w.pk_opt.copy.get();
+    let copy = w.pk.opt.copy.get();
     for e in entries {
         let full = format!("{dir}{}", e.name);
         if e.is_dir {
@@ -626,7 +626,7 @@ fn into_text(w: Ws, device: &str) -> String {
         Some(n) => n,
         None => {
             let taken = w.spaces.with(|v| v.iter().map(|e| e.name.clone()).collect::<Vec<_>>());
-            let base = w.pk_opt.live_name.get().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| device.to_string());
+            let base = w.pk.opt.live_name.get().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| device.to_string());
             format!("a new Live Log Space “{}”", crate::space::numbered(&base, &taken))
         }
     }
@@ -652,13 +652,13 @@ fn into_opts(w: Ws, device: &str, seg_ids: bool) -> Vec<crate::picker_ui::Opt> {
 /// The picker's foot on a Device: what Enter reads, on which Device, from
 /// when and into where, each a choice; then Options and Follow (or Copy).
 pub fn footer(w: Ws) -> View {
-    let o = w.pk_opt;
+    let o = w.pk.opt;
     let found = targets(w);
     let (device, what, glob) = found.clone().unwrap_or_default();
     let n = what.len();
     let cmd = matches!(what.first(), Some(Follow::Command(_)));
     let copy = o.copy.get() && !cmd;
-    let q = w.pk_q.get();
+    let q = w.pk.q.get();
     if device.is_empty() {
         return foot(sentence(vec![view().child(ui("Type a Device's name, then a path: prod-2:/var/log/api/").text_size(px(12.5)).text_color(rgb(pal::FAINT)))]), vec![], vec![]);
     }
@@ -728,8 +728,8 @@ pub fn footer(w: Ws) -> View {
 /// new space's name, and a command instead. Built once per Device and mode:
 /// its fields keep their caret while the typed path changes.
 pub fn options(w: Ws) -> View {
-    let o = w.pk_opt;
-    let pk_q = w.pk_q;
+    let o = w.pk.opt;
+    let pk_q = w.pk.q;
     let parts = move || {
         let q = pk_q.get();
         match parse(&q) {
@@ -901,7 +901,7 @@ pub fn options(w: Ws) -> View {
             let (d, _, _) = untracked(parts);
             o.copy.set(false);
             crate::picker_ui::nav(w, format!("{d}$ "));
-            w.pk_field.focus();
+            w.pk.field.focus();
         })
         .child(ui("Run a command instead…").text_size(px(12.0)).text_color(rgb(pal::ACCENT)))
         .child(mono("e.g. journalctl -f").text_size(px(11.0)).text_color(rgb(pal::FAINT)));

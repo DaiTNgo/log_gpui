@@ -204,15 +204,8 @@ pub struct TextSel {
     pub text: String,
 }
 
-/// Which tab the Focus Pane (the Bottom View) shows: the Terminal and the
-/// Inspector are tabs there too while `panels` puts them in a tab.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum FpTab {
-    Focus,
-    Bookmarks,
-    Terminal,
-    Inspector,
-}
+/// The Bottom View's parts live with the Bottom View (`bottom`).
+pub use crate::bottom::FpTab;
 
 #[derive(Clone, Copy)]
 pub struct Marks {
@@ -231,7 +224,6 @@ pub struct Marks {
     pub sel_text: Signal<Option<(String, String)>>,
     /// What the Selection Menu offers for `text_sel`.
     pub menu: Memo<TextMenu>,
-    pub tab: Signal<FpTab>,
     /// The gaps opened in Bookmark cards: (Bookmark, the row after the gap).
     pub open_gaps: Signal<Vec<(u64, usize)>>,
     /// The Bookmark whose ⋮⋮ is held, to reorder.
@@ -253,7 +245,6 @@ impl Marks {
             text_sel,
             sel_text: signal(None),
             menu: computed(move || text_sel.with(|s| s.as_ref().map(|s| kept.with(|k| text_menu_of(k, s)))).unwrap_or_default()),
-            tab: signal(FpTab::Focus),
             open_gaps: signal(Vec::new()),
             card_drag: signal(None),
             hl_off: signal(Vec::new()),

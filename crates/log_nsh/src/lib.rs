@@ -153,7 +153,7 @@ pub fn App() -> impl IntoElement {
     // The commands' shortcuts (⌘K, ⌘O, ⌃G, ⌘I, ...) are bound by the
     // Command Palette's registry: `palette_ui::palette_keys` below.
     on_key("escape", move |_| {
-        if w.pk_open.get() {
+        if w.pk.open.get() {
             w.close_picker();
         } else if w.target().is_some() {
             w.end_target();
