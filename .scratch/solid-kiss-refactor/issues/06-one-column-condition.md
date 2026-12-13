@@ -4,7 +4,7 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] One column-condition type and one compiled form used by both Filter and Highlight
 - [ ] Saved filter and highlight JSON is byte-for-byte compatible (flattened fields)

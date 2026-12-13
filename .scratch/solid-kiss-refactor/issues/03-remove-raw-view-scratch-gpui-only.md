@@ -4,7 +4,7 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] No Raw View or Scratch code in log_core; the View Mode collapses to Parsed (the saved field still reads)
 - [ ] Each listed module is gone or proven used by log_nsh (then kept, with a note why)

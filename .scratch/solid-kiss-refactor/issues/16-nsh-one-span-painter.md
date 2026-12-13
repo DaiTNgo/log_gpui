@@ -4,7 +4,7 @@
 
 **Blocked by:** 15
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] One pure layering function (unit-tested on overlaps and empty spans) and one renderer
 - [ ] Grid, Focus Pane, Marks and Inspector use it with their own test-id prefixes
