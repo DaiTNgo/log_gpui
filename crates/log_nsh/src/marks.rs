@@ -426,7 +426,7 @@ impl Ws {
     /// "Move to ▸": Bookmark `id` goes to the end of list `to`, with its
     /// lines and note; Target and the Bookmark used last stay.
     pub fn move_to_list(self, id: u64, to: u32) {
-        let name = crate::bottom::list_name(self, to);
+        let name = crate::bookmarks::list_name(self, to);
         self.change_kept(format!("Moved to {name}"), |k| {
             let Some(at) = k.bookmarks.iter().position(|b| b.id == id && b.list != to) else { return };
             let mut b = k.bookmarks.remove(at);
@@ -441,7 +441,7 @@ impl Ws {
         let mut items = Vec::new();
         let moves: Vec<MenuItem> = move_to_items(&self.bottom.lists.get_untracked(), self.marks.kept.with_untracked(|k| k.bookmarks.iter().find(|b| b.id == id).map(|b| b.list)).unwrap_or(1))
             .into_iter()
-            .map(|n| MenuItem::new(crate::bottom::list_name(self, n)).on_select(move || self.move_to_list(id, n)))
+            .map(|n| MenuItem::new(crate::bookmarks::list_name(self, n)).on_select(move || self.move_to_list(id, n)))
             .collect();
         if !moves.is_empty() {
             items.push(MenuItem::submenu("Move to", moves));
@@ -901,26 +901,8 @@ pub(crate) fn painted(line: &str, size: f32, paint: &[(std::ops::Range<usize>, u
     if paint.is_empty() {
         return crate::kit::colored(line, size);
     }
-    let spans = spans_of(line);
-    let mut cuts: Vec<usize> = vec![0, line.len()];
-    for s in &spans {
-        cuts.extend([s.start, s.end]);
-    }
-    for (r, _) in paint {
-        cuts.extend([r.start.min(line.len()), r.end.min(line.len())]);
-    }
-    cuts.retain(|&c| line.is_char_boundary(c));
-    cuts.sort_unstable();
-    cuts.dedup();
-    let mut out = mono("").text_size(px(size)).text_color(rgb(pal::SYN_TEXT.get()));
-    for w in cuts.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        let color = spans.iter().find(|s| s.start <= a && b <= s.end).map_or(pal::SYN_TEXT.get(), |s| s.color);
-        let mut piece = text(SharedString::from(line[a..b].to_string())).text_color(rgb(color));
-        if let Some((_, bg)) = paint.iter().find(|(r, _)| r.start <= a && b <= r.end) {
-            piece = piece.bg(rgb(*bg));
-        }
-        out = out.child(piece);
-    }
-    out
+    let syn: Vec<crate::layers::Span> = spans_of(line).into_iter().map(|sp| (sp.start..sp.end, sp.color)).collect();
+    let segs = crate::layers::layer(line, 0..line.len(), &[&syn, paint]);
+    let out = mono("").text_size(px(size)).text_color(rgb(pal::SYN_TEXT.get()));
+    crate::layers::render(line, out, &segs, |on| crate::layers::Paint { fg: on[0], bg: on[1], id: None })
 }

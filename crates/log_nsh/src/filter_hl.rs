@@ -510,10 +510,10 @@ impl FilterHl {
                 .iter()
                 .filter(|c| c.is_active())
                 .map(|c| {
-                    let info = cols.iter().find(|i| i.key == c.column);
-                    let name = info.map_or_else(|| c.column.to_uppercase(), |i| i.name.clone());
-                    let mut items: Vec<String> = c.values.iter().map(|v| info.map_or_else(|| v.clone(), |i| i.display(v))).collect();
-                    items.extend(c.custom.iter().map(|t| format!("“{t}”")));
+                    let info = cols.iter().find(|i| i.key == c.condition.column);
+                    let name = info.map_or_else(|| c.condition.column.to_uppercase(), |i| i.name.clone());
+                    let mut items: Vec<String> = c.condition.values.iter().map(|v| info.map_or_else(|| v.clone(), |i| i.display(v))).collect();
+                    items.extend(c.condition.custom.iter().map(|t| format!("“{t}”")));
                     if c.hide { format!("{name} not {}", items.join(", ")) } else { format!("{name} is {}", items.join(" or ")) }
                 })
                 .collect()
@@ -619,7 +619,7 @@ mod tests {
     #[test]
     fn reads_a_column_rule_or_an_expression() {
         let r = parse_rule(1, "LEVEL = ERROR", RULE_COLORS[0], &cols()).unwrap();
-        assert!(matches!(r.kind, RuleKind::Column(ref h) if h.column == "level" && h.values == vec!["error".to_string()]));
+        assert!(matches!(r.kind, RuleKind::Column(ref h) if h.condition.column == "level" && h.condition.values == vec!["error".to_string()]));
         assert_eq!(r.text, "LEVEL = ERROR");
         let r = parse_rule(2, "timeout && payment", RULE_COLORS[1], &cols()).unwrap();
         assert_eq!(r.kind, RuleKind::Expr("timeout && payment".into()));

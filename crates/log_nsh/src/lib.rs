@@ -74,6 +74,7 @@ mod index_cache;
 mod inspector;
 mod kept_bookmarks;
 mod kit;
+mod layers;
 mod left_dock;
 mod live;
 mod marks;

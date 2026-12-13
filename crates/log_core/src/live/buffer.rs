@@ -62,7 +62,7 @@ pub struct Trimmed {
     pub generation: u32,
     /// Number of the oldest line still kept, in the Generation of that line.
     pub first_kept: usize,
-    /// Bytes the removed lines took in the Raw View's text: each line and
+    /// Bytes the removed lines took in the file's text: each line and
     /// its newline.
     pub text_bytes: usize,
 }

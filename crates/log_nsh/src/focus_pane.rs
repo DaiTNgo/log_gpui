@@ -34,6 +34,7 @@ use crate::file::{ParsedRow, spans_of};
 use crate::grid::{Gutter, GutterState, at_or, cell, cell_paint, gutter, text_cell};
 use crate::marks::CellAt;
 use crate::kit::*;
+use crate::layers::{Paint, Span, hit_spans, layer, render};
 use crate::marks::{Bookmark, FpTab};
 use crate::search::{Compiled, hit_bg};
 use crate::state::*;
@@ -648,9 +649,9 @@ pub fn note(w: Ws) -> String {
     let cols = w.fh.columns.get_untracked();
     w.fh.filter.with_untracked(|f| {
         for c in f.columns.iter().filter(|c| c.is_active()) {
-            let info = cols.iter().find(|i| i.key == c.column);
-            let mut items: Vec<String> = c.values.iter().map(|v| info.map_or_else(|| v.clone(), |i| i.display(v))).collect();
-            items.extend(c.custom.iter().map(|t| format!("“{t}”")));
+            let info = cols.iter().find(|i| i.key == c.condition.column);
+            let mut items: Vec<String> = c.condition.values.iter().map(|v| info.map_or_else(|| v.clone(), |i| i.display(v))).collect();
+            items.extend(c.condition.custom.iter().map(|t| format!("“{t}”")));
             let items = items.join(", ");
             parts.push(if c.hide { format!("not {items}") } else { items });
         }
@@ -884,48 +885,23 @@ fn with_line<T>(cache: &Mutex<LinesRead>, sp: &SharedSpace, shown: &[usize], i: 
 /// The painted stretches are `<id>-hit-k` and `<id>-find-k`, for tests.
 #[allow(clippy::too_many_arguments)]
 fn painted(s: &str, color: u32, syntax: bool, search: Option<&Compiled>, find: Option<&Compiled>, find_here: bool, marks: &[(Range<usize>, u32)], id: &str) -> Text {
-    let syn: Vec<(usize, usize, u32)> = if syntax { spans_of(s).into_iter().map(|sp| (sp.start, sp.end, sp.color)).collect() } else { Vec::new() };
-    let hits = search.map(|c| c.ranges(s)).unwrap_or_default();
-    let finds = find.map(|c| c.ranges(s)).unwrap_or_default();
-    let mut cuts: Vec<usize> = vec![0, s.len()];
-    cuts.extend(syn.iter().flat_map(|&(a, b, _)| [a, b]));
-    cuts.extend(hits.iter().chain(finds.iter()).flat_map(|&(a, b, _)| [a, b]));
-    cuts.extend(marks.iter().flat_map(|(r, _)| [r.start.min(s.len()), r.end.min(s.len())]));
-    cuts.sort_unstable();
-    cuts.dedup();
-    let mut out = mono("").text_color(rgb(color));
+    let syn: Vec<Span> = if syntax { spans_of(s).into_iter().map(|sp| (sp.start..sp.end, sp.color)).collect() } else { Vec::new() };
+    let hits = search.map(|c| hit_spans(&c.ranges(s), |i| c.color(i))).unwrap_or_default();
+    let finds = find.map(|c| hit_spans(&c.ranges(s), |_| 0)).unwrap_or_default();
     let (mut kh, mut kf) = (0usize, 0usize);
-    for win in cuts.windows(2) {
-        let (a, b) = (win[0], win[1]);
-        if a >= b || !s.is_char_boundary(a) || !s.is_char_boundary(b) {
-            continue;
-        }
-        let inside = |v: &[(usize, usize, usize)]| v.iter().find(|&&(x, y, _)| x <= a && b <= y).map(|t| t.2);
-        let fg = syn.iter().find(|&&(x, y, _)| x <= a && b <= y).map(|t| t.2);
-        let mark = marks.iter().find(|(r, _)| r.start <= a && b <= r.end).map(|t| t.1);
-        let (hit, found) = (inside(&hits), inside(&finds));
-        let piece = SharedString::from(s[a..b].to_string());
-        if fg.is_none() && hit.is_none() && found.is_none() && mark.is_none() {
-            out = out.child(piece);
-            continue;
-        }
-        let mut t = text(piece);
-        if let Some(c) = fg {
-            t = t.text_color(rgb(c));
-        }
-        if found.is_some() {
-            t = t.bg(rgb(if find_here { pal::FIND_CURRENT.get() } else { pal::FIND.get() })).rounded(px(2.0)).test_id(&format!("{id}-find-{kf}"));
+    render(s, mono("").text_color(rgb(color)), &layer(s, 0..s.len(), &[&syn, &hits, &finds, marks]), |on| {
+        let (fg, hit, found, mark) = (on[0], on[1], on[2], on[3]);
+        let (bg, id) = if found.is_some() {
             kf += 1;
-        } else if let Some(h) = hit {
-            let c = search.and_then(|c| c.colors.get(h).or(c.colors.first()).copied()).unwrap_or(pal::FIND.get());
-            t = t.bg(rgb(hit_bg(c, false))).rounded(px(2.0)).test_id(&format!("{id}-hit-{kh}"));
+            (Some(if find_here { pal::FIND_CURRENT.get() } else { pal::FIND.get() }), Some(format!("{id}-find-{}", kf - 1)))
+        } else if let Some(c) = hit {
             kh += 1;
-        } else if let Some(m) = mark {
-            t = t.bg(rgb(m));
-        }
-        out = out.child(t);
-    }
-    out
+            (Some(hit_bg(c, false)), Some(format!("{id}-hit-{}", kh - 1)))
+        } else {
+            (mark, None)
+        };
+        Paint { fg, bg, id }
+    })
 }
 
 /// A line of the tab: the Main View's columns, in its order (Detected Fields

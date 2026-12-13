@@ -1,9 +1,8 @@
 //! Log Space: a named group of log files inside a Project.
 //!
 //! A Log Space is *Static* (a fixed import of files on disk, Archive
-//! Entries or Remote Copies), *Live* (local files and Remote Files followed
-//! as they are written) or *Scratch* (files the app creates in its own data
-//! folder, editable in the Raw View). The kind is a property of the space,
+//! Entries or Remote Copies) or *Live* (local files and Remote Files followed
+//! as they are written). The kind is a property of the space,
 //! so which files a kind holds is enforced by the operations below rather
 //! than by convention.
 
@@ -16,7 +15,7 @@ use crate::remote::command::{Elevation, PresetFields, check_elevation, unedited_
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// A color the user painted on a stretch of one line of a file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,7 +26,7 @@ pub struct StoredMarker {
     pub range: Range<usize>,
     pub color: HighlightColor,
     /// Hash of the line's content when the marker was set. A marker whose
-    /// hash no longer matches the saved line is dropped (Raw View edits).
+    /// hash no longer matches the saved line is dropped (the file changed).
     #[serde(default)]
     pub line_hash: Option<u64>,
     /// How many Generations before the file's current one the line was read
@@ -144,9 +143,8 @@ impl RemoteRef {
     }
 }
 
-/// A log file belonging to a Log Space. For a Static or Live space the file
-/// on disk is never modified or deleted; for a Scratch space it lives in the
-/// app's data folder.
+/// A log file belonging to a Log Space. The file on disk is never modified
+/// or deleted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogFile {
     /// Stable identifier, unique within the Project.
@@ -487,7 +485,7 @@ impl LogFile {
     pub fn prune_markers(&mut self, lines: &[&str]) -> usize {
         let before = self.markers.len();
         self.markers.retain(|m| match (m.line_hash, lines.get(m.line.wrapping_sub(1))) {
-            // Raw View edits only reach the current file.
+            // Only the current file's lines are given.
             _ if m.generations_ago > 0 => true,
             (Some(hash), Some(line)) => hash == line_hash(line),
             (Some(_), None) => false,
@@ -504,7 +502,6 @@ pub enum LogSpaceKind {
     /// shown as they are on disk; read-only. Saved as `Imported` before.
     #[serde(alias = "Imported")]
     Static,
-    Scratch,
     /// Local files and Remote Files, followed as they are written;
     /// read-only. Saved as `Remote` before.
     #[serde(alias = "Remote")]
@@ -518,6 +515,16 @@ pub enum FileOrder {
     #[default]
     Added,
     Name,
+}
+
+/// The view a Log Space is shown in: the Parsed View only (ADR-0018). Kept
+/// so a saved view that names it still reads; `Raw`, from before the Raw
+/// View was dropped, reads as `Parsed`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum ViewMode {
+    #[default]
+    #[serde(alias = "Raw")]
+    Parsed,
 }
 
 /// Why a Log Space name was refused.
@@ -543,8 +550,6 @@ pub struct WrongKind;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemoveFileError {
     NotFound,
-    /// A Scratch Log Space always keeps at least one file.
-    LastScratchFile,
 }
 
 /// What to import into a Static Log Space.
@@ -701,15 +706,6 @@ pub struct LogSpace {
     /// The separate Filter of each File View.
     #[serde(default)]
     pub file_filters: HashMap<String, FilterState>,
-    /// The Focus Tabs shared by every file in the Log Space's views.
-    #[serde(default)]
-    pub focus: crate::focus::FocusTabs,
-    /// The separate Focus Tabs of each File View.
-    #[serde(default)]
-    pub file_focus: HashMap<String, crate::focus::FocusTabs>,
-    /// The view last used on this space, reopened as it was.
-    #[serde(default)]
-    pub last_mode: crate::workspace::working_set::ViewMode,
     /// The user closed the hint that Detected Fields are there to turn on.
     #[serde(default)]
     pub detected_hint_dismissed: bool,
@@ -732,9 +728,6 @@ impl LogSpace {
             globs: Vec::new(),
             filter: FilterState::default(),
             file_filters: HashMap::new(),
-            focus: Default::default(),
-            file_focus: HashMap::new(),
-            last_mode: Default::default(),
             detected_hint_dismissed: false,
             log_name_column: false,
             next_seq: 1,
@@ -839,9 +832,6 @@ impl LogSpace {
     /// space already holds (same path, or same Archive and entry) is skipped
     /// and reported by name.
     pub fn add_imported_sources(&mut self, sources: &[ImportSource]) -> Result<ImportOutcome, WrongKind> {
-        if self.kind == LogSpaceKind::Scratch {
-            return Err(WrongKind);
-        }
         let mut outcome = ImportOutcome::default();
         for source in sources {
             let mut file = source.to_file();
@@ -1169,43 +1159,13 @@ impl LogSpace {
         Ok(outcome)
     }
 
-    /// The name of the next scratch file: `untitled.log`, then
-    /// `untitled-2.log`, `untitled-3.log`, … using the smallest unused number.
-    pub fn next_scratch_name(&self) -> String {
-        let name_for = |n: usize| {
-            if n == 1 { "untitled.log".to_string() } else { format!("untitled-{n}.log") }
-        };
-        (1..)
-            .map(name_for)
-            .find(|name| !self.files.iter().any(|f| &f.display_name == name))
-            .expect("unbounded range")
-    }
-
-    /// Add a new empty scratch file stored under `dir`.
-    pub fn new_scratch_file(&mut self, dir: &Path) -> Result<&LogFile, WrongKind> {
-        if self.kind != LogSpaceKind::Scratch {
-            return Err(WrongKind);
-        }
-        let name = self.next_scratch_name();
-        let seq = self.take_seq();
-        let mut file = LogFile::new(format!("{}#{}", self.id, seq), name.clone());
-        file.path = Some(dir.join(&name).to_string_lossy().to_string());
-        file.added_seq = seq;
-        self.files.push(file);
-        Ok(self.files.last().expect("just pushed"))
-    }
-
-    /// Remove a file from the space. For an Imported space this only drops it
-    /// from the list; the caller deletes scratch files from disk.
+    /// Remove a file from the space: it only drops it from the list.
     pub fn remove_file(&mut self, file_id: &str) -> Result<LogFile, RemoveFileError> {
         let pos = self
             .files
             .iter()
             .position(|f| f.file_id == file_id)
             .ok_or(RemoveFileError::NotFound)?;
-        if self.kind == LogSpaceKind::Scratch && self.files.len() == 1 {
-            return Err(RemoveFileError::LastScratchFile);
-        }
         self.forget_file_view(file_id);
         let file = self.files.remove(pos);
         // A file the user takes out of a Live Glob is not added again by it.
@@ -1239,11 +1199,9 @@ impl LogSpace {
         }
     }
 
-    /// Forget what the File View of `file_id` kept: its Filter and Focus
-    /// Tabs.
+    /// Forget what the File View of `file_id` kept: its Filter.
     fn forget_file_view(&mut self, file_id: &str) {
         self.file_filters.remove(file_id);
-        self.file_focus.remove(file_id);
     }
 
     //// The Filter of a File View, empty until one is set.
@@ -1255,29 +1213,6 @@ impl LogSpace {
         self.file_filters.insert(file_id.to_string(), filter);
     }
 
-    /// The Focus Tabs of a File View, one empty tab until some are stored.
-    pub fn file_focus(&self, file_id: &str) -> crate::focus::FocusTabs {
-        self.file_focus.get(file_id).cloned().unwrap_or_default()
-    }
-
-    pub fn set_file_focus(&mut self, file_id: &str, focus: crate::focus::FocusTabs) {
-        self.file_focus.insert(file_id.to_string(), focus);
-    }
-
-    /// Directory holding this space's scratch files.
-    pub fn scratch_dir(&self) -> PathBuf {
-        scratch_dir_for(&self.id)
-    }
-}
-
-/// `<config>/log_gpui/spaces/<space_id>/`, next to `session.json`.
-pub fn scratch_dir_for(space_id: &str) -> PathBuf {
-    spaces_root().join(space_id)
-}
-
-/// `<config>/log_gpui/spaces/`.
-pub fn spaces_root() -> PathBuf {
-    crate::workspace::session::app_data_dir().join("spaces")
 }
 
 /// Validate a Log Space name against the other names in the Project.
@@ -1293,4 +1228,25 @@ pub fn validate_space_name<'a>(
         return Err(SpaceNameError::Duplicate);
     }
     Ok(trimmed.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_view_mode_reads_parsed_and_raw_as_parsed() {
+        assert_eq!(serde_json::from_str::<ViewMode>(r#""Parsed""#).unwrap(), ViewMode::Parsed);
+        assert_eq!(serde_json::from_str::<ViewMode>(r#""Raw""#).unwrap(), ViewMode::Parsed);
+        assert_eq!(serde_json::to_string(&ViewMode::Parsed).unwrap(), r#""Parsed""#);
+    }
+
+    #[test]
+    fn a_saved_log_space_with_dropped_fields_still_loads() {
+        // Written when a Log Space kept Focus Tabs and its last View Mode.
+        let old = r#"{"id":"p--a","name":"a","kind":"Imported","files":[],"focus":{"tabs":[]},"file_focus":{},"last_mode":"Raw"}"#;
+        let space: LogSpace = serde_json::from_str(old).unwrap();
+        assert_eq!(space.kind, LogSpaceKind::Static);
+        assert_eq!(space.name, "a");
+    }
 }

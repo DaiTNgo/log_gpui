@@ -4,7 +4,7 @@
 
 **Blocked by:** 13. Commit the pending Bottom View work first.
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Layout, drag-and-drop and view are separate modules
 - [ ] Bookmark list operations are in the bookmarks feature

@@ -54,8 +54,6 @@ pub struct SessionManifest {
     #[serde(default)]
     pub phrase_rgbs: std::collections::BTreeMap<String, u32>,
     #[serde(default = "crate::workspace::state::default_true")]
-    pub raw_soft_wrap: bool,
-    #[serde(default = "crate::workspace::state::default_true")]
     pub show_search_highlight: bool,
     #[serde(default = "crate::workspace::state::default_true")]
     pub show_value_colors: bool,
@@ -70,7 +68,6 @@ pub struct ProjectSnapshot {
     pub name: String,
     pub color: crate::workspace::project::ProjectColorAccent,
     pub log_spaces: Vec<crate::workspace::log_space::LogSpace>,
-    pub working_set: crate::workspace::working_set::WorkingSet,
     pub investigation_cases: Vec<crate::workspace::investigation::InvestigationCase>,
     #[serde(default)]
     pub highlight_rules: Vec<crate::highlight::HighlightRule>,
@@ -137,7 +134,6 @@ impl SessionManifest {
                 name: p.name.clone(),
                 color: p.color,
                 log_spaces: p.log_spaces.clone(),
-                working_set: p.working_set.clone(),
                 investigation_cases: p.investigation_cases.clone(),
                 highlight_rules: p.highlight_rules.clone(),
                 text_highlights: p.text_highlights.clone(),
@@ -171,7 +167,6 @@ impl SessionManifest {
             phrase_colors: ws.phrase_colors,
             phrase_hues: ws.phrase_hues.clone(),
             phrase_rgbs: ws.phrase_rgbs.clone(),
-            raw_soft_wrap: ws.raw_soft_wrap,
             show_search_highlight: ws.show_search_highlight,
             show_value_colors: ws.show_value_colors,
             show_syntax_color: ws.show_syntax_color,
@@ -187,7 +182,6 @@ impl SessionManifest {
                 name: p.name,
                 color: p.color,
                 log_spaces: p.log_spaces,
-                working_set: p.working_set,
                 investigation_cases: p.investigation_cases,
                 highlight_rules: p.highlight_rules,
                 text_highlights: p.text_highlights,
@@ -222,7 +216,6 @@ impl SessionManifest {
         ws.phrase_colors = self.phrase_colors;
         ws.phrase_hues = self.phrase_hues;
         ws.phrase_rgbs = self.phrase_rgbs;
-        ws.raw_soft_wrap = self.raw_soft_wrap;
         ws.show_search_highlight = self.show_search_highlight;
         ws.show_value_colors = self.show_value_colors;
         ws.show_syntax_color = self.show_syntax_color;
