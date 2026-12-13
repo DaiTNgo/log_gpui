@@ -1089,7 +1089,7 @@ impl Ws {
                         say(format!("Opened {what} in {space_label}"));
                     }
                     // Copies of a Device's files: its own Recent entry opens them again.
-                    let copies = picker::config_dir().join("device-copies");
+                    let copies = crate::devices::copies_root();
                     if !all.iter().all(|p| p.starts_with(&copies)) {
                         let mut r = recent.get();
                         picker::remember(&mut r, Recent::local(space_label, all));

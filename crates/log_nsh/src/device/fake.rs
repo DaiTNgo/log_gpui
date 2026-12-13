@@ -36,6 +36,10 @@ pub struct FakeRemote {
     pub starts: Mutex<Vec<(String, Option<String>)>>,
     /// The Devices signed in to (a host with `pw` in it asks a password the first time).
     signed: Arc<Mutex<std::collections::HashSet<String>>>,
+    /// The connection drops halfway through every file read.
+    cut: std::sync::atomic::AtomicBool,
+    /// Called when half of a file has been read.
+    halfway: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 /// One file or command a [`FakeRemote`] follows: what it sends and what the app told it.
@@ -86,6 +90,17 @@ impl FakeRemote {
     /// Takes the network down (or brings it back).
     pub fn set_down(&self, down: bool) {
         self.down.store(down, Ordering::SeqCst);
+    }
+
+    /// From now on the connection drops halfway through every file read
+    /// (Download, Open in full, Open a copy), or no more.
+    pub fn cut_reads(&self, cut: bool) {
+        self.cut.store(cut, Ordering::SeqCst);
+    }
+
+    /// Calls `f` each time half of a file has been read (None: no more).
+    pub fn at_half_read(&self, f: Option<Arc<dyn Fn() + Send + Sync>>) {
+        *self.halfway.lock().unwrap() = f;
     }
 
     pub fn set_upload_ms(&self, ms: u64) {
@@ -246,13 +261,22 @@ impl Remote for FakeRemote {
         Ok(())
     }
 
-    fn download(&self, _d: &Device, remote: &str, local: &Path, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
+    /// Half of the file, then (unless [`FakeRemote::cut_reads`] drops the
+    /// connection there) the rest.
+    fn read_file(&self, _d: &Device, remote: &str, out: &mut dyn std::io::Write, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
         let bytes = self.files.lock().unwrap().get(remote).cloned().ok_or_else(|| format!("No such file: {remote}"))?;
-        if let Some(p) = local.parent() {
-            let _ = std::fs::create_dir_all(p);
+        let (half, n) = (bytes.len() / 2, bytes.len() as u64);
+        out.write_all(&bytes[..half]).and_then(|()| out.flush()).map_err(|e| e.to_string())?;
+        progress(half as u64, n);
+        let halfway = self.halfway.lock().unwrap().clone();
+        if let Some(f) = halfway {
+            f();
         }
-        std::fs::write(local, &bytes).map_err(|e| e.to_string())?;
-        progress(bytes.len() as u64, bytes.len() as u64);
+        if self.cut.load(Ordering::SeqCst) {
+            return Err("Connection lost".into());
+        }
+        out.write_all(&bytes[half..]).map_err(|e| e.to_string())?;
+        progress(n, n);
         self.downloads.lock().unwrap().push(remote.to_string());
         Ok(())
     }

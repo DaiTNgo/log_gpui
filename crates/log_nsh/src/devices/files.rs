@@ -440,7 +440,7 @@ fn files_panel(w: Ws, name: String) -> View {
             .test_id("dev-done")
             .child(dot(pal::OK_DOT.get(), 7.0).mt(px(4.0)))
             .child(text(rt.done).flex_1().font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::OK_TEXT.get())))
-            .child(match w.loaded().into_iter().find(|s| s.id >= rt.done_from) {
+            .child(match w.loaded().into_iter().find(|s| rt.done_space.map_or(s.id >= rt.done_from, |id| s.id == id)) {
                 Some(sp) => view()
                     .px(px(8.0))
                     .rounded(px(4.0))

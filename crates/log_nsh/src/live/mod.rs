@@ -858,12 +858,14 @@ pub fn retry_space(w: Ws, id: u64) {
 pub fn download(w: Ws, device: String, path: String) {
     let Some(d) = w.dev.get(&device) else { return };
     let base = path.rsplit('/').next().unwrap_or(&path).to_string();
-    let local = downloads_dir().join(&base);
+    // Under a name no file of the downloads folder has: the file opened is the one just saved.
+    let Some(local) = crate::devices::download_targets(&device, std::slice::from_ref(&path)).pop() else { return };
     w.say(format!("Reading all of {device}:{path} into a copy…"));
     w.root.run(|| {
         spawn(async move {
             let l2 = local.clone();
             let r = blocking(move || device::remote().download(&d, &path, &l2, &|_, _| {})).await.unwrap_or_else(|e| Err(e.to_string()));
+            crate::devices::download_ended(&local);
             match r {
                 Ok(()) => w.open_space(vec![local], None),
                 Err(e) => w.say(format!("Could not read {base}: {e}")),

@@ -58,7 +58,22 @@ pub trait Remote: Send + Sync {
     fn mkdir(&self, d: &Device, path: &str) -> Result<(), String>;
     fn delete(&self, d: &Device, path: &str, is_dir: bool) -> Result<(), String>;
     fn upload(&self, d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String>;
-    fn download(&self, d: &Device, remote: &str, local: &Path, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String>;
+    /// Reads the file `remote` of the Device into `out`, from its first
+    /// byte to its last. An error (the file is not there, the connection
+    /// dropped halfway) may leave a part of it written.
+    fn read_file(&self, d: &Device, remote: &str, out: &mut dyn std::io::Write, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String>;
+    /// Saves the file `remote` of the Device at `local`, whole or not at
+    /// all: Download, Open in full and Open a copy. The bytes go to a
+    /// temporary `.part` file next to `local`, renamed once every byte is
+    /// there; a read that fails leaves `local` as it was (not there, or the
+    /// old file) and no `.part` file. The same for every Remote.
+    fn download(&self, d: &Device, remote: &str, local: &Path, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
+        if let Some(dir) = local.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        // No flush to disk: a copy that can be read again.
+        log_core::fs_util::write_whole_with(local, |out| self.read_file(d, remote, out, progress).map_err(std::io::Error::other)).map_err(|e: std::io::Error| e.to_string())
+    }
     fn shell(&self, d: &Device, cols: u32, rows: u32) -> Result<Shell, String>;
     /// The folder the shell `pid` is in.
     fn shell_cwd(&self, d: &Device, pid: u32) -> Option<String>;
