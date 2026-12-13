@@ -196,7 +196,7 @@ mod bench {
         println!("Filter, Scan (scan_blocks, {ROWS} rows):             {t:>10.2?}  [{}]", f.count());
 
         let content: String = texts.0.iter().flat_map(|l| [l.as_str(), "\n"]).collect();
-        let (t, n) = best(3, || crate::parser::text::parse_entries_parallel(&content, 4 << 20, |_| true).unwrap().len());
-        println!("parse_entries_parallel ({} MB):                        {t:>10.2?}  [{n}]", content.len() >> 20);
+        let (t, n) = best(3, || crate::parser::text::parse_entries(&content, None, 4 << 20, |_| true).unwrap().len());
+        println!("parse_entries ({} MB):                                 {t:>10.2?}  [{n}]", content.len() >> 20);
     }
 }
