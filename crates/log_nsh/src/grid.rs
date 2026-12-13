@@ -60,6 +60,25 @@ pub(crate) fn with_row<T>(cache: &Mutex<Cache>, sp: &SharedSpace, n: usize, f: i
     f(c.blocks.last().and_then(|(_, rows)| rows.get(n - start)))
 }
 
+/// The test ids of a row's parts (`row-N`, `gutter-N`, `cell-time-N`,
+/// `msg-N`): only in builds for tests (`testing`). They change with the row
+/// a recycled cell shows, so each is a mount item every bind sends to the
+/// platform (6 of a Main View row's 12); the app as shipped has none. The
+/// frame probe switches them off ([`crate::probe::without_row_ids`]) to
+/// measure the app as shipped.
+pub(crate) trait RowId: Interactive {
+    fn row_id(self, id: impl FnOnce() -> String) -> Self {
+        #[cfg(any(test, feature = "testing"))]
+        if crate::probe::row_ids() {
+            return self.test_id(&id());
+        }
+        let _ = id;
+        self
+    }
+}
+
+impl<T: Interactive> RowId for T {}
+
 // ----- the Parsed View grid -------------------------------------------------
 
 pub(crate) const COL_GUTTER: f32 = 80.0;
@@ -261,13 +280,14 @@ pub(crate) fn gutter(w: Ws, g: Gutter, at: usize, n: usize, number: usize, marke
     let lines = w.marks.lines;
     let hover = g.hover;
     let picked = move || lines.with(|v| v.binary_search(&n).is_ok());
+    // The triangle's room, 8 wide; empty (no text to lay out) on most rows.
     let tri = match marker {
-        Some(c) => text("▲").text_size(px(7.0)).text_color(rgb(crate::file::mark_color(c))),
-        None => text("").text_size(px(7.0)),
+        Some(c) => view().w(px(8.0)).items_center().child(text("▲").text_size(px(7.0)).text_color(rgb(crate::file::mark_color(c)))),
+        None => view().w(px(8.0)),
     };
     let pre = if g.pane { "fp-" } else { "" };
     let add_id = format!("{}-{}", if g.pane { "fp-add" } else { "bm-add" }, n + 1);
-    view()
+    let g_view = view()
         .w(px(COL_GUTTER))
         .h_full()
         .flex_none()
@@ -284,7 +304,7 @@ pub(crate) fn gutter(w: Ws, g: Gutter, at: usize, n: usize, number: usize, marke
         .border_color(rgb(if s.current { pal::ACCENT.get() } else { pal::LINE_FAINT.get() }))
         .cursor_pointer()
         .label("Click, drag or Shift-click to select lines")
-        .test_id(&format!("{pre}gutter-{}", n + 1))
+        .row_id(|| format!("{pre}gutter-{}", n + 1))
         .on_press(move |e: &PressEvent| g.press(w, at, n, e.modifiers.shift, e.modifiers.cmd || e.modifiers.ctrl))
         // A drag: the moves come to the gutter it started on; the rows passed are the distance over the row height.
         .on_touch(move |e: &TouchEvent| {
@@ -302,9 +322,11 @@ pub(crate) fn gutter(w: Ws, g: Gutter, at: usize, n: usize, number: usize, marke
             if hover.get() == Some(n) {
                 hover.set(None);
             }
-        })
-        .child(when(move || s.kept, || view().absolute().left(px(0.0)).top(px(0.0)).bottom(px(0.0)).w(px(3.0)).bg(rgb(pal::KEPT.get()))))
-        .child(view().w(px(8.0)).items_center().child(tri))
+        });
+    // In a Bookmark: a blue bar at its left edge (`s` is the row's, made again when it changes).
+    let g_view = if s.kept { g_view.child(view().absolute().left(px(0.0)).top(px(0.0)).bottom(px(0.0)).w(px(3.0)).bg(rgb(pal::KEPT.get()))) } else { g_view };
+    g_view
+        .child(tri)
         .child(when(move || hover.get() == Some(n) && (!s.kept || w.target().is_some()), move || {
             let tip = if g.pane { "Bookmark this line  B".to_string() } else { match w.target().and_then(|t| w.bookmark_number(t)) {
                 Some(k) => format!("Add to bookmark {k}  B"),
@@ -369,7 +391,7 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
     let marks = |at: CellAt, shown: &str| cell_paint(&paint, raw.as_deref().and_then(|raw| at.resolve(raw, shown)), shown.len());
     let one = |v: View, name: &str, shown: &str, at: CellAt, color: u32| {
         let body = painted_marked(shown, color, hl, selected, &format!("hit-{n}-{name}"), &marks(at, shown));
-        text_cell(v, w, n, name, shown, at).test_id(&format!("cell-{name}-{}", n + 1)).child(body)
+        text_cell(v, w, n, name, shown, at).row_id(|| format!("cell-{name}-{}", n + 1)).child(body)
     };
     let wd = w.widths.get();
     let mut row = view()
@@ -389,7 +411,7 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
             ViewCol::Level => {
                 let at = at_or(r.at.level, false);
                 let body = painted_marked(&r.level, r.level_color, hl, selected, &format!("hit-{n}-level"), &marks(at, &r.level)).font_weight(FontWeight(if r.marker.is_some() { 600 } else { 400 }));
-                text_cell(cell(wd.level), w, n, "level", &r.level, at).test_id(&format!("cell-level-{}", n + 1)).child(body)
+                text_cell(cell(wd.level), w, n, "level", &r.level, at).row_id(|| format!("cell-level-{}", n + 1)).child(body)
             }
             ViewCol::Module => {
                 let c = if look.value_colors { value_color(&r.tag) } else { pal::SYN_MODULE.get() };
@@ -407,7 +429,7 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
     {
         let at = at_or(r.at.message, true);
         let body = painted_message(&r.message, 12.0, look.syntax, hl, selected, &format!("hit-{n}"), &marks(at, &r.message));
-        row = row.child(text_cell(view().flex_1().px(px(8.0)).overflow_hidden(), w, n, "msg", &r.message, at).test_id(&format!("msg-{}", n + 1)).child(body));
+        row = row.child(text_cell(view().flex_1().px(px(8.0)).overflow_hidden(), w, n, "msg", &r.message, at).row_id(|| format!("msg-{}", n + 1)).child(body));
     }
     row
 }
@@ -568,9 +590,9 @@ pub fn grid(w: Ws) -> impl IntoElement {
             let row = match paint {
                 Some(c) if !g.current => {
                     let c = crate::filter_hl::row_ground(c);
-                    row.bg(rgb(c)).hover(move |s| s.bg(rgb(pal::hovered(c)))).test_id(&format!("row-{n}"))
+                    row.bg(rgb(c)).hover(move |s| s.bg(rgb(pal::hovered(c)))).row_id(|| format!("row-{n}"))
                 }
-                _ => row.test_id(&format!("row-{n}")),
+                _ => row.row_id(|| format!("row-{n}")),
             };
             // The Time Gap: over the row's top edge, not a row of its own.
             let row = match gap {

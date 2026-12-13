@@ -227,6 +227,42 @@ impl IndexedFile {
         found
     }
 
+    /// The entries of lines `lines` (0-based), from the cache or read from
+    /// the file: the lines the cache lacks in one read, from the first of
+    /// them to the last, not rounded out to `READ_AROUND` as [`Self::entry`]
+    /// does (the rows a jump of the scroll bar lands on read what they
+    /// show, not the 256 lines around them). `None` past the file's end.
+    pub fn entries_in(&self, lines: std::ops::Range<usize>) -> Vec<Option<Arc<LogEntry>>> {
+        let mut out: Vec<Option<Arc<LogEntry>>> = {
+            let mut cache = rows().shard(self.file_key);
+            lines.clone().map(|n| cache.get((self.file_key, 0, n))).collect()
+        };
+        let (Some(first), Some(last)) = (out.iter().position(Option::is_none), out.iter().rposition(Option::is_none)) else {
+            return out;
+        };
+        let data = self.indexed.data.read_recursive();
+        let (start, end) = (lines.start + first, (lines.start + last + 1).min(data.file.len()));
+        if start >= end {
+            return out;
+        }
+        let mut parser = LineParser::new();
+        parser.set_config(self.options.config.clone());
+        parser.set_format(self.options.format.clone());
+        let Ok(entries) = read_entries(&*self.source, &data.file, start..end, &mut parser) else { return out };
+        let lens: Vec<usize> = (start..end).map(|i| data.file.lines.span(i).map_or(0, |(_, len)| len as usize)).collect();
+        drop(data);
+        let generations = self.generations.lock().unwrap().clone();
+        let mut cache = rows().shard(self.file_key);
+        for (i, mut entry) in entries.into_iter().enumerate() {
+            let n = start + i;
+            self.place(&generations, n, &mut entry);
+            let entry = Arc::new(entry);
+            cache.insert_weighed((self.file_key, 0, n), entry.clone(), row_weight(lens[i]));
+            out[n - lines.start] = Some(entry);
+        }
+        out
+    }
+
     /// The text of line `n`, through the cache of the rows last read.
     pub(crate) fn line(&self, n: usize) -> Option<crate::text::Text> {
         self.entry(n).map(|e| e.raw_line.clone())
@@ -335,4 +371,30 @@ pub(crate) fn fingerprint_of(source: &dyn ByteSource, end: u64) -> Fingerprint {
     let n = len.min(FINGERPRINT_BYTES);
     let hash = |at: u64| source.read_range(at, n as usize).map(|b| crate::hash::fnv1a(&b)).unwrap_or(0);
     Fingerprint { identity: source.identity(), len, head: hash(0), tail: hash(len - n), seen: None }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::space_view::ParsedFile;
+
+    #[test]
+    fn entries_in_reads_what_entry_reads() {
+        // Continuation Lines among them: one at the top of a read keeps its Parent Line.
+        let text: String = (0..600)
+            .map(|i| if i % 7 == 3 { format!("  at continuation {i}\n") } else { format!("2026-12-08 10:00:{:02}.000 INFO api line {i}\n", i % 60) })
+            .collect();
+        let one_by_one = ParsedFile::from_text(&text);
+        let ranged = ParsedFile::from_text(&text);
+        // Some lines kept already: the read covers the gaps around them.
+        assert_eq!(ranged.entries_in(300..310).len(), 10);
+        let got = ranged.entries_in(250..420);
+        assert_eq!(got.len(), 170);
+        for (k, e) in got.iter().enumerate() {
+            let (e, want) = (e.as_ref().unwrap(), one_by_one.entry(250 + k).unwrap());
+            assert_eq!((&e.raw_line, e.index, e.parent, e.payload(), e.level), (&want.raw_line, want.index, want.parent, want.payload(), want.level), "line {}", 250 + k);
+        }
+        // Past the end: none.
+        let tail = ranged.entries_in(595..605);
+        assert!(tail[..5].iter().all(Option::is_some) && tail[5..].iter().all(Option::is_none));
+    }
 }
