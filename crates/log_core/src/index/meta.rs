@@ -7,7 +7,7 @@ use crate::model::{LogEntry, LogLevel};
 
 /// The effective timestamp of a file's lines before its first timestamp,
 /// while the file has none yet.
-pub(crate) const NO_TIME: i64 = i64::MIN;
+pub const NO_TIME: i64 = i64::MIN;
 
 pub mod flags {
     /// The line has a time of its own.
@@ -31,9 +31,23 @@ pub struct LineMeta {
     pub flags: u8,
 }
 
+const LEVELS: [LogLevel; 7] = [
+    LogLevel::Verbose,
+    LogLevel::Debug,
+    LogLevel::Info,
+    LogLevel::Warn,
+    LogLevel::Error,
+    LogLevel::Fatal,
+    LogLevel::Unknown,
+];
+
 impl LineMeta {
     pub fn has_time(&self) -> bool {
         self.flags & flags::HAS_TIME != 0
+    }
+
+    pub fn level(&self) -> LogLevel {
+        LEVELS.get(self.level as usize).copied().unwrap_or(LogLevel::Unknown)
     }
 
     /// Line `n`'s Parent Line (0-based), when it is a Continuation Line.
@@ -111,7 +125,7 @@ impl<T: Copy + PartialEq> Runs<T> {
 
 /// The metadata of a file's lines, stitched as lines arrive in order.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct MetaTable {
+pub struct MetaTable {
     meta: Vec<LineMeta>,
     /// The latest line with a time of its own.
     last_timed: Option<usize>,
@@ -128,7 +142,7 @@ impl MetaTable {
         self.meta.len()
     }
 
-    pub(crate) fn get(&self, n: usize) -> Option<&LineMeta> {
+    pub fn get(&self, n: usize) -> Option<&LineMeta> {
         self.meta.get(n)
     }
 

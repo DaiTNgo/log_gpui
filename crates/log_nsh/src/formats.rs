@@ -6,10 +6,8 @@
 //! nsh in here.
 
 use crate::picker::config_dir;
-use log_core::index::file::IndexedFile;
 use log_core::index::indexing::IndexOptions;
-use log_core::index::{DiskSource, HandleBudget};
-use log_core::log_format::{CompiledFormat, FormatChoice, FormatChoices, LogFormat, LogFormatStore, compile_template, resolve};
+use log_core::log_format::{FormatChoice, FormatChoices, LogFormat, LogFormatStore, compile_template, resolve};
 use log_core::space_view::ParsedFile;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -160,13 +158,13 @@ fn parsed_with(lib: &[LogFormat], path: &Path) -> std::io::Result<ParsedFile> {
 /// `path` indexed with `format` (None: Auto-detect), whatever its own is:
 /// a file of a Log Space of several files is read with the Log Space's (blocking).
 pub fn parsed_as(path: &Path, format: Option<&LogFormat>) -> std::io::Result<ParsedFile> {
-    let format: Option<Arc<CompiledFormat>> = format.and_then(|f| compile_template(&f.template).ok()).map(Arc::new);
-    if format.is_none() {
-        return ParsedFile::from_path(path);
-    }
-    let source = Arc::new(DiskSource::on_demand(path, HandleBudget::shared()));
-    let options = IndexOptions { format, ..IndexOptions::default() };
-    let file = IndexedFile::index_now(source, options).map_err(std::io::Error::other)?;
+    parsed_along(path, format, &[])
+}
+
+/// `parsed_as`, through the Index Cache (`index_cache`); `along` are the
+/// other files of the Log Space it is read for, whose caches stay.
+pub fn parsed_along(path: &Path, format: Option<&LogFormat>, along: &[PathBuf]) -> std::io::Result<ParsedFile> {
+    let file = crate::index_cache::indexed(path, options_of(format), along)?;
     Ok(ParsedFile::from_indexed(file))
 }
 

@@ -286,7 +286,8 @@ impl Ws {
     /// The view the rows count in: a space merged, or one of its files alone
     /// (its rows are numbered on their own, so it keeps its own marks).
     fn space_id(self) -> Option<u64> {
-        self.file.with(|f| f.as_ref().map(|f| f.key()))
+        // Through `build`: a Live batch does not change it.
+        self.build.with(|b| b.map(|b| b.key))
     }
 
     /// The Bookmarks of the shown space, in their order.

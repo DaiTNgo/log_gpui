@@ -161,6 +161,20 @@ impl SharedSpace {
     pub fn key(&self) -> u64 {
         self.id << 16 | self.part.map_or(0, |p| p as u64 + 1)
     }
+
+    /// What it shows, as rows: see [`Build`].
+    pub fn build(&self) -> Build {
+        Build { key: self.key(), lineage: self.space.lineage() }
+    }
+}
+
+/// What a view shows, as rows: its [`SharedSpace::key`] and
+/// [`Space::lineage`](crate::space::Space::lineage). The same while a Live
+/// batch only adds rows at the end: the rows read stay as they were.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Build {
+    pub key: u64,
+    pub lineage: u64,
 }
 
 /// `all` (called `all_names`) with each of `paths` not in it yet, called by
@@ -463,6 +477,10 @@ pub struct Ws {
     pub spaces: Signal<Vec<SpaceEntry>>,
     pub tabs: Signal<Vec<TabRef>>,
     pub file: Signal<Option<SharedSpace>>,
+    /// What `file` shows, as rows ([`Build`]). The same while a Live batch
+    /// only adds rows at the end, so what reads it (a row on screen) is not
+    /// drawn again for one; it reads `file` untracked.
+    pub build: Memo<Option<Build>>,
     pub next_id: Signal<u64>,
     pub stats: Signal<Option<Stats>>,
     pub shown_name: Signal<String>,
@@ -540,11 +558,13 @@ pub struct Ws {
 impl Ws {
     /// Made once, in the root component (its signals live as long as the window).
     pub fn new() -> Self {
+        let file: Signal<Option<SharedSpace>> = signal(None);
         Ws {
             root: Owner::current(),
             spaces: signal(Vec::new()),
             tabs: signal(Vec::new()),
-            file: signal(None),
+            file,
+            build: computed(move || file.with(|f| f.as_ref().map(SharedSpace::build))),
             next_id: signal(1),
             stats: signal(None),
             shown_name: signal(String::new()),

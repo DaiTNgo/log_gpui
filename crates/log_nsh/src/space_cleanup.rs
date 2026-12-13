@@ -73,9 +73,32 @@ fn expire(w: Ws, gone: impl Fn(&Pending) -> bool) {
     PENDING.with(|p| keep.extend(p.borrow().iter().map(|x| x.entry.clone())));
     let copies = crate::devices::copies_root();
     let cache = crate::archives::cache_root();
+    let index = crate::index_cache::root();
     for e in &ended {
+        // Found before the Archive Entries go: where they were unpacked is forgotten with them.
+        let indexed = indexed_files(e, &keep, &cache);
         clear(e, &keep, &copies, &cache);
+        for p in &indexed {
+            crate::index_cache::remove_in(&index, p);
+        }
     }
+}
+
+/// The files of the removed Log Space `gone` that none of `keep` reads,
+/// whose Index Caches go with it: its local files (they stay; only what
+/// the app kept of them goes), Remote Copies and Archive Entries (the
+/// archive cache `cache` has them).
+pub fn indexed_files(gone: &SpaceEntry, keep: &[SpaceEntry], cache: &Path) -> Vec<PathBuf> {
+    let used = |s: &SourceSpec| keep.iter().any(|e| e.sources.iter().any(|k| same_data(k, s)));
+    gone.sources
+        .iter()
+        .filter(|s| !used(s))
+        .filter_map(|s| match s {
+            SourceSpec::ArchiveEntry { archive, inner } => crate::archives::unpacked(archive, inner)
+                .or_else(|| log_core::archive_cache::dir_of(cache, archive).ok().map(|d| log_core::archive_cache::entry_path(&d, inner))),
+            other => data_of(other),
+        })
+        .collect()
 }
 
 /// Deletes the Remote Copies (under `copies`) and Archive Entries (under
@@ -206,6 +229,28 @@ mod tests {
         let keep = vec![entry(2, vec![ae("a.log")])];
         assert_eq!(clear(&gone, &keep, &root.join("device-copies"), &cache), 1);
         assert!(a.exists() && !b.exists() && archive.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_index_caches_of_the_files_no_one_else_reads_go_with_it() {
+        use log_core::index::cache::IndexCache;
+        let root = tmp("index");
+        let store = IndexCache::new(root.join("index-cache"), 64);
+        let (alone, shared) = (root.join("alone.log"), root.join("shared.log"));
+        for p in [&alone, &shared] {
+            std::fs::write(p, "x").unwrap();
+            store.write_encoded(&p.to_string_lossy(), "k", &Default::default(), b"x", 1, &[]).unwrap();
+        }
+        let gone = entry(1, vec![SourceSpec::Local(alone.clone()), SourceSpec::Local(shared.clone())]);
+        let keep = vec![entry(2, vec![SourceSpec::Local(shared.clone())])];
+        let files = indexed_files(&gone, &keep, &root.join("archive-cache"));
+        assert_eq!(files, vec![alone.clone()]);
+        for p in &files {
+            crate::index_cache::remove_in(&store.root, p);
+        }
+        assert!(store.lines_of(&alone.to_string_lossy()).is_none() && store.lines_of(&shared.to_string_lossy()).is_some());
+        assert!(alone.exists() && shared.exists(), "the files themselves stay");
         let _ = std::fs::remove_dir_all(&root);
     }
 

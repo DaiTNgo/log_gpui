@@ -208,6 +208,10 @@ _Avoid_: Cache, buffer, preload.
 Reading a file for the first time to build its Line Index, in the background with progress and able to be stopped; the lines indexed so far can already be used.
 _Avoid_: Loading, parsing, import.
 
+**Index Cache**:
+A file's Line Index kept on the user's disk after Indexing, when Indexing took a second or more or the file is 64 MB or more, so the next open of the same file, read with the same Log Format and Detected Fields, takes it instead of Indexing the file again and indexes only what was written since. It is taken only while the file is still the one indexed (same identity, size, first and last bytes); a file replaced, cut shorter or rewritten is indexed from the start. It has a limit (1 GB by default, the files of the open tabs always kept) and a switch in Settings; it goes with its Log Space and, at start, when no saved Log Space reads the file or it was not opened for 14 days. Deleting it is always safe. A view never reads it: the Line Index in memory is built from it, then kept up to date as Indexing would.
+_Avoid_: Index file, persisted index, saved index.
+
 **Scan**:
 Reading the text of every line again in the background for something that needs it (Search, a Custom Value, a new Detected Field, another Log Format), with progress and results that show as they are found.
 _Avoid_: Search job, background search.

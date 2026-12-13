@@ -45,7 +45,7 @@ use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use nsh_core::element::input;
 use nsh_core::prelude::*;
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// The most lines of a stack trace that follow their parent line.
 const MAX_TRACE: usize = 500;
@@ -798,6 +798,83 @@ fn pane_gutter(w: Ws, row_h: f32) -> Gutter {
     Gutter { shown: Some(fp.shown), anchor: fp.anchor, drag: fp.drag, hover: fp.hover, row_h, pane: true }
 }
 
+// ----- the rows read ------------------------------------------------------------
+
+/// How many lines of the pane are kept read: as many as the Main View's
+/// blocks (4 of 64).
+const KEPT: usize = 4 * 64;
+/// The lines read together, by their place in the list: a screen of rows is
+/// a read or two, not two reads per row.
+const BLOCK: usize = 64;
+
+/// The lines of one space the pane read last, parsed and as stored, so
+/// drawing the rows on screen again (another line chosen, the next Find
+/// hit, a Search typed that keeps them) reads nothing. By line, not by
+/// place in the list: the list changes with Search, Filter and Find, its
+/// lines do not. The lines listed are seldom side by side (they pass a
+/// Search), so it keeps lines, not blocks of the space's rows: a block
+/// around each would read 64 rows to show one.
+#[derive(Default)]
+pub(crate) struct LinesRead {
+    /// The build read: a Live batch keeps it (its lines are the same at the same rows).
+    build: Build,
+    /// Each line kept and its rows, the one last used at the end.
+    lines: Vec<(usize, ParsedRow, String)>,
+}
+
+impl LinesRead {
+    fn find(&self, n: usize) -> Option<usize> {
+        self.lines.iter().rposition(|(m, ..)| *m == n)
+    }
+}
+
+/// Line `n` of `sp` (at place `i` of `shown`), parsed and as stored. Not
+/// kept: read with the lines of its block of the list not kept either, a
+/// run of lines side by side in one read.
+fn with_line<T>(cache: &Mutex<LinesRead>, sp: &SharedSpace, shown: &[usize], i: usize, n: usize, f: impl FnOnce(&ParsedRow, &str) -> T) -> T {
+    let mut c = cache.lock().unwrap();
+    if c.build != sp.build() {
+        c.build = sp.build();
+        c.lines.clear();
+    }
+    match c.find(n) {
+        Some(k) => {
+            let e = c.lines.remove(k);
+            c.lines.push(e);
+        }
+        None => {
+            let start = i / BLOCK * BLOCK;
+            let mut want: Vec<usize> = shown.get(start..(start + BLOCK).min(shown.len())).unwrap_or_default().iter().copied().filter(|&m| m != n && c.find(m).is_none()).collect();
+            // `n` last, so it is the one last used.
+            want.push(n);
+            let mut read = Vec::with_capacity(want.len());
+            let mut sorted = want.clone();
+            sorted.sort_unstable();
+            let mut k = 0;
+            while k < sorted.len() {
+                let mut e = k + 1;
+                while e < sorted.len() && sorted[e] == sorted[e - 1] + 1 {
+                    e += 1;
+                }
+                let rows = sp.space.parsed(sorted[k], e - k);
+                for (j, r) in rows.into_iter().enumerate() {
+                    read.push((sorted[k] + j, r));
+                }
+                k = e;
+            }
+            for m in want {
+                let r = read.iter().position(|(l, _)| *l == m).map(|p| read.swap_remove(p).1).unwrap_or_default();
+                let raw = sp.space.raw(m).map(|(t, _)| t).unwrap_or_default();
+                c.lines.push((m, r, raw));
+            }
+            let over = c.lines.len().saturating_sub(KEPT);
+            c.lines.drain(..over);
+        }
+    }
+    let (_, r, raw) = c.lines.last().expect("line just kept");
+    f(r, raw)
+}
+
 // ----- drawing -------------------------------------------------------------------
 
 /// `s` with Syntax Color (`syntax`), what Search finds (`search`, its own
@@ -829,8 +906,7 @@ fn painted(s: &str, color: u32, syntax: bool, search: Option<&Compiled>, find: O
 /// but MESSAGE. Each cell's text can be selected as in the Parsed View
 /// (`grid::text_cell`), but not a "_".
 #[allow(clippy::too_many_arguments)]
-fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, cont: bool, raw: &str, layout: &[ViewCol], search: Option<&Compiled>, find: Option<&Compiled>, find_here: bool, row_h: f32, syntax: bool) -> View {
-    let current = w.selected.get() == Some(n);
+fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, current: bool, cont: bool, raw: &str, layout: &[ViewCol], search: Option<&Compiled>, find: Option<&Compiled>, find_here: bool, row_h: f32, syntax: bool) -> View {
     let kept = w.marks.kept.with(|_| w.in_bookmark(n));
     let id = format!("fp-{}", n + 1);
     // The gutter shows the line's number in its file.
@@ -990,20 +1066,43 @@ pub(crate) fn focus_tab(w: Ws) -> View {
 
     let hscroll = element_ref();
     let hscroll_w = signal(0.0_f32);
+    let cache = Arc::new(Mutex::new(LinesRead::default()));
+    // What every row reads that a Live batch sets again (a new build, the
+    // lines listed again, Search and Find compiled again) but does not
+    // change: memos, so the batch draws only the rows it changes.
+    let build = w.build;
+    let layout = computed(move || w.view_cols());
+    let hl = computed(move || crate::search::SameSearch(if search_highlight(w) { search.found.with(|f| f.compiled.clone()) } else { None }));
+    let find = computed(move || crate::search::SameSearch(fp.hits.with(|h| h.compiled.clone())));
     let list = virtual_list(move || fp.shown.with(|v| v.len()), move |at| {
+        let cache = cache.clone();
+        // The row's line, and whether it is the current line or the Find
+        // hit stood on: memos, so another line chosen (or the next hit)
+        // draws again the two rows it changes, not every row of the pane.
+        let line = computed(move || fp.shown.with(|v| v.get(at.index()).copied()));
+        let current = computed(move || line.get().is_some_and(|n| w.selected.get() == Some(n)));
+        let find_here = computed(move || line.get().is_some_and(|n| fp.find_at.get() == Some(n)));
+        let cont = computed(move || line.get().is_some_and(|n| fp.listed.with(|l| l.cont.binary_search(&n).is_ok())));
+        let paint = computed(move || line.get().and_then(|n| fh.paints.with(|p| p.as_ref().and_then(|p| build.with(|b| b.and_then(|b| p.color(b.key, n)))))));
         view().h(px(row_h)).child(dynamic(move || {
             let i = at.index();
-            let Some(n) = fp.shown.with(|v| v.get(i).copied()) else { return view().h(px(row_h)) };
-            let Some(sp) = file.get() else { return view().h(px(row_h)) };
-            let cont = fp.listed.with(|l| l.cont.binary_search(&n).is_ok());
-            let r = sp.space.parsed(n, 1).pop().unwrap_or_default();
-            let raw = sp.space.raw(n).map(|(t, _)| t).unwrap_or_default();
-            let hl = if search_highlight(w) { search.found.with(|f| f.compiled.clone()) } else { None };
-            let find = fp.hits.with(|h| h.compiled.clone());
-            let find_here = fp.find_at.get() == Some(n);
-            let paint = fh.paints.with(|p| p.as_ref().and_then(|p| p.color(sp.key(), n)));
-            let layout = w.view_cols();
-            let v = row(w, i, n, &r, cont, &raw, &layout, hl.as_deref(), find.as_deref(), find_here, row_h, syntax)
+            let Some(n) = line.get() else { return view().h(px(row_h)) };
+            #[cfg(any(test, feature = "testing"))]
+            crate::probe::focus_row(n);
+            // The build, tracked through `build` (see the Main View's rows).
+            if build.get().is_none() {
+                return view().h(px(row_h));
+            }
+            let Some(sp) = file.get_untracked() else { return view().h(px(row_h)) };
+            let cont = cont.get();
+            let hl = hl.get().0;
+            let find = find.get().0;
+            let (current, find_here) = (current.get(), find_here.get());
+            let paint = paint.get();
+            let layout = layout.get();
+            // The rows near it in the list, read with it (not tracked: the row
+            // is drawn again when its own line changes, `line`).
+            let v = fp.shown.with_untracked(|shown| with_line(&cache, &sp, shown, i, n, |r, raw| row(w, i, n, r, current, cont, raw, &layout, hl.as_deref(), find.as_deref(), find_here, row_h, syntax)))
                 .on_press(move || {
                     fp.from_pane.set(true);
                     fp.keys_here.set(true);
@@ -1017,7 +1116,7 @@ pub(crate) fn focus_tab(w: Ws) -> View {
                 })
                 .test_id(&format!("fp-row-{}", n + 1));
             match paint {
-                Some(c) if w.selected.get() != Some(n) => {
+                Some(c) if !current => {
                     let c = crate::filter_hl::row_ground(c);
                     v.bg(rgb(c)).hover(move |s| s.bg(rgb(pal::hovered(c))))
                 }
@@ -1097,6 +1196,47 @@ pub(crate) fn focus_tab(w: Ws) -> View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Draws the rows at places `places` of the list `shown`; how many
+    /// times the space was read.
+    fn screen(cache: &Mutex<LinesRead>, sp: &SharedSpace, shown: &[usize], places: std::ops::Range<usize>) -> usize {
+        crate::probe::take();
+        for i in places {
+            let n = shown[i];
+            let (msg, raw) = with_line(cache, sp, shown, i, n, |r, raw| (r.message.clone(), raw.to_string()));
+            assert_eq!(msg, format!("api line {n}"));
+            assert!(raw.ends_with(&msg), "{raw}");
+        }
+        crate::probe::take().parsed
+    }
+
+    #[test]
+    fn a_redraw_of_the_pane_reads_nothing() {
+        let sp = crate::grid::tests::space_of("fp", 3000);
+        let cache = Mutex::new(LinesRead::default());
+        // A Search keeps every third line, and a run of lines side by side.
+        let mut shown: Vec<usize> = (0..600).map(|k| k * 3).collect();
+        shown.extend(2000..2300);
+        // A screen of 40 rows: its block of the list read, a line at a time
+        // (none side by side).
+        assert_eq!(screen(&cache, &sp, &shown, 10..50), 64);
+        // Drawn again (another line chosen, the next Find hit): no read.
+        assert_eq!(screen(&cache, &sp, &shown, 10..50), 0);
+        // Scrolled a little and back: only the block below, then nothing.
+        assert_eq!(screen(&cache, &sp, &shown, 40..80), 64);
+        assert_eq!(screen(&cache, &sp, &shown, 10..50), 0);
+        // A Search typed that keeps the lines on screen: none read again.
+        let narrower: Vec<usize> = shown.iter().copied().filter(|n| n % 2 == 0).collect();
+        assert_eq!(screen(&cache, &sp, &narrower, 5..25), 0);
+        // Lines side by side: a block of the list is one read.
+        let at = shown.iter().position(|&n| n == 2000).unwrap();
+        assert_eq!(screen(&cache, &sp, &shown, at + 64 - at % 64..at + 64 - at % 64 + 40), 1);
+        // The whole list: never more lines kept than 4 blocks of 64.
+        for start in (0..shown.len()).step_by(40) {
+            screen(&cache, &sp, &shown, start..(start + 40).min(shown.len()));
+            assert!(cache.lock().unwrap().lines.len() <= KEPT);
+        }
+    }
 
     #[test]
     fn a_lone_tab_has_no_number_and_is_1_again() {

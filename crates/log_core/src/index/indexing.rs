@@ -56,7 +56,7 @@ pub struct IndexOptions {
 /// What Indexing has built so far.
 #[derive(Debug, Default)]
 pub struct IndexedData {
-    pub(crate) file: FileIndex,
+    pub file: FileIndex,
     pub(crate) filter: FilterIndex,
     pub(crate) max_chars: FieldMaxChars,
 }
@@ -87,7 +87,7 @@ pub struct Indexed {
     /// Readers take it with `read_recursive`: a view holds it while the rows
     /// it reads lock it again, and a plain read would wait behind a writer
     /// waiting for the view.
-    pub(crate) data: parking_lot::RwLock<IndexedData>,
+    pub data: parking_lot::RwLock<IndexedData>,
     /// Bytes of the source when Indexing started.
     total: std::sync::atomic::AtomicU64,
     /// Whether the file locked on the fast reader.
@@ -103,6 +103,14 @@ impl Indexed {
             total: std::sync::atomic::AtomicU64::new(total),
             ..Self::default()
         }
+    }
+
+    /// Take what an Index Cache kept of the file (`persist-line-index`):
+    /// Indexing is done, of a source of `total` bytes.
+    pub fn take_saved(&self, saved: super::cache::Saved, total: u64) {
+        *self.data.write() = saved.data;
+        self.locked.store(saved.locked, Ordering::Release);
+        self.total.store(total, Ordering::Release);
     }
 }
 

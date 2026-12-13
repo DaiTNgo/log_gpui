@@ -57,13 +57,31 @@ pub fn spaces_of<E>(read: &Result<Option<crate::saved::SpacesFile>, E>) -> Optio
 /// Starts the sweep of the app's two folders for the saved Log Spaces
 /// `spaces`, on a thread of its own: the caller does not wait for it.
 pub fn start(spaces: Vec<SpaceEntry>) {
-    start_in(spaces, crate::devices::copies_root(), crate::archives::cache_root());
+    start_in(spaces, crate::devices::copies_root(), crate::archives::cache_root(), crate::index_cache::root());
 }
 
-fn start_in(spaces: Vec<SpaceEntry>, copies: PathBuf, cache: PathBuf) -> Option<std::thread::JoinHandle<usize>> {
+fn start_in(spaces: Vec<SpaceEntry>, copies: PathBuf, archive_cache: PathBuf, index_cache: PathBuf) -> Option<std::thread::JoinHandle<usize>> {
     // Asked for now: what is written from here on is not the sweep's to take.
     let before = SystemTime::now();
-    std::thread::Builder::new().name("disk-sweep".into()).spawn(move || sweep(&spaces, &copies, &cache, before)).ok()
+    std::thread::Builder::new()
+        .name("disk-sweep".into())
+        .spawn(move || {
+            let n = sweep(&spaces, &copies, &archive_cache, before) + sweep_index_cache(&spaces, &archive_cache, &index_cache, before);
+            // The Index Cache within its limit: the saved Log Spaces' files keep theirs.
+            crate::index_cache::first_limit_pass_in(&index_cache, &kept(&spaces, &archive_cache).into_iter().collect::<Vec<_>>());
+            n
+        })
+        .ok()
+}
+
+/// Drops from the Index Cache at `index_cache` the caches of files none of
+/// `spaces` reads (nor an open tab), those not opened for long, and broken
+/// ones; what was written or opened from `before` on stays. How many went.
+/// `archive_cache` is where the Archive Entries `spaces` read are.
+pub fn sweep_index_cache(spaces: &[SpaceEntry], archive_cache: &Path, index_cache: &Path, before: SystemTime) -> usize {
+    use crate::index_cache::absolute;
+    let keep: HashSet<PathBuf> = kept(spaces, archive_cache).iter().map(|p| absolute(p)).collect();
+    crate::index_cache::sweep_in(index_cache, |p| keep.contains(&absolute(p)), before)
 }
 
 #[cfg(test)]
@@ -204,6 +222,46 @@ mod tests {
     }
 
     #[test]
+    fn the_index_caches_of_files_no_saved_log_space_reads_go() {
+        use log_core::index::cache::IndexCache;
+        let (root, copies, cache) = config("index");
+        let index = root.join("index-cache");
+        let store = IndexCache::new(index.clone(), 64);
+        let (read, copy, unread) = (root.join("app.log"), copies.join("web1/app/app.log"), root.join("old.log"));
+        for f in [&read, &copy, &unread] {
+            put(f);
+            store.write_encoded(&f.to_string_lossy(), "k", &Default::default(), b"x", 1, &[]).unwrap();
+        }
+        let spaces = vec![entry(1, vec![SourceSpec::Local(read.clone()), copy_of(&copy)])];
+        assert_eq!(sweep_index_cache(&spaces, &cache, &index, now()), 1);
+        let has = |p: &Path| store.lines_of(&p.to_string_lossy()).is_some();
+        assert!(has(&read) && has(&copy) && !has(&unread));
+        assert!(read.exists() && copy.exists() && unread.exists(), "the files themselves stay");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_index_cache_written_while_the_sweep_runs_stays() {
+        use log_core::index::cache::IndexCache;
+        let (root, _copies, cache) = config("index_meanwhile");
+        let index = root.join("index-cache");
+        let store = IndexCache::new(index.clone(), 64);
+        let asked = SystemTime::now() - std::time::Duration::from_secs(60);
+        // Opened after the sweep was asked for, read by no saved Log Space.
+        let new = root.join("new.log");
+        put(&new);
+        store.write_encoded(&new.to_string_lossy(), "k", &Default::default(), b"x", 1, &[]).unwrap();
+        // Being written: its folder has no meta.json yet.
+        let writing = index.join("00000000000000ff");
+        put(&writing.join("index.bin.tmp"));
+        assert_eq!(sweep_index_cache(&[], &cache, &index, asked), 0);
+        assert!(store.lines_of(&new.to_string_lossy()).is_some() && writing.exists());
+        // Asked for after: both go.
+        assert_eq!(sweep_index_cache(&[], &cache, &index, now()), 2);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn what_is_written_while_the_sweep_runs_stays() {
         let (root, copies, cache) = config("meanwhile");
         let asked = SystemTime::now() - std::time::Duration::from_secs(60);
@@ -222,7 +280,7 @@ mod tests {
         put(&part);
         // The file is older than the asking, whatever the clock's step.
         std::thread::sleep(std::time::Duration::from_millis(50));
-        let sweeping = start_in(Vec::new(), copies, cache).expect("a thread");
+        let sweeping = start_in(Vec::new(), copies, cache, root.join("index-cache")).expect("a thread");
         assert_ne!(sweeping.thread().id(), std::thread::current().id());
         assert_eq!(sweeping.join().unwrap(), 1);
         assert!(!part.exists());

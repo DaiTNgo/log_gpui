@@ -54,7 +54,7 @@ impl LineIndex {
     }
 
     /// Bytes of the file the lines cover.
-    pub(crate) fn end(&self) -> u64 {
+    pub fn end(&self) -> u64 {
         self.end
     }
 

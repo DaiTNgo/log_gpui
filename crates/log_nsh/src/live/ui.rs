@@ -190,13 +190,19 @@ pub fn bottom_break(w: Ws) -> View {
     }))
 }
 
-/// The Break drawn above row `n` of the merged view (a rotated file, a connection back).
-pub fn row_break(w: Ws, n: usize) -> Option<View> {
-    let t = w.live.info.with(|m| {
+/// What the Break above row `n` of the merged view says (a rotated file, a
+/// connection back), if there is one. A row keeps a memo of it: a Live batch
+/// that does not change it does not draw the row again.
+pub fn row_break_text(w: Ws, n: usize) -> Option<String> {
+    w.live.info.with(|m| {
         let id = w.file.with(|f| f.as_ref().filter(|f| f.part.is_none()).map(|f| f.id))?;
         m.get(&id)?.breaks.get(&n).cloned()
-    })?;
-    Some(strip(t, ic::CHEV_DOWN, false, &format!("live-break-{n}"), vec![]))
+    })
+}
+
+/// The Break above row `n` that says `t`.
+pub fn break_of(n: usize, t: Option<String>) -> Option<View> {
+    Some(strip(t?, ic::CHEV_DOWN, false, &format!("live-break-{n}"), vec![]))
 }
 
 /// The Live state in the status bar: the connection (Follow is [`follow_chip`]).

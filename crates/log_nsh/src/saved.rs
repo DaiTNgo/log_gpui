@@ -597,8 +597,11 @@ pub fn install(w: Ws, show_active: bool) {
     let read = read_file();
     // What no saved Log Space reads goes from the app's folders, on a thread
     // of its own; with no list that read, nothing goes.
-    if let Some(spaces) = crate::disk_sweep::spaces_of(&read) {
-        crate::disk_sweep::start(spaces);
+    // The sweep then brings the Index Cache within its limit; with nothing
+    // swept, that is done on its own.
+    match crate::disk_sweep::spaces_of(&read) {
+        Some(spaces) => crate::disk_sweep::start(spaces),
+        None => crate::index_cache::first_limit_pass(Vec::new()),
     }
     let written = match read {
         Ok(Some(f)) => {

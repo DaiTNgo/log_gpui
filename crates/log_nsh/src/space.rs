@@ -73,9 +73,100 @@ pub struct Space {
     alone: Vec<OnceLock<Arc<Space>>>,
     /// Each row's level as the ruler counts it (0 other, 1 warn, 2 error), so
     /// rows added at the end are counted without reading the others again.
-    levels: Arc<Vec<u8>>,
+    /// Shared with the build it was appended to (`appended`).
+    levels: Levels,
+    /// The same for every build made by `appended` from this one: they hold
+    /// the same rows at the same places, the later ones more at the end.
+    lineage: u64,
+    /// The widest MESSAGE, in monospace columns (`widest_message`): found
+    /// once when the space is made, off the UI thread.
+    widest: usize,
     /// The Log Format its lines are read with.
     pub reading: Reading,
+}
+
+/// How many rows that have a time are read, from either end of the rows
+/// counted, to find the first and the last clock.
+const CLOCK_TRIES: usize = 64;
+
+/// The next [`Space::lineage`].
+static LINEAGE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// How many rows a mark of [`Levels`] stands for.
+const LEVEL_MARK: usize = 64;
+
+/// The level of each row as the ruler counts it (0 other, 1 warn, 2 error),
+/// shared in chunks with the copies it was made from, and the errors and
+/// warns before every `LEVEL_MARK`-th row: the ruler's stretches are
+/// counted from those, not over every row.
+#[derive(Clone, Default)]
+pub(crate) struct Levels {
+    levels: log_core::chunked::Chunked<u8>,
+    /// (errors, warns) before row `k * LEVEL_MARK`.
+    marks: log_core::chunked::Chunked<[u32; 2]>,
+    /// (errors, warns) of every row.
+    total: [u32; 2],
+}
+
+impl Levels {
+    pub fn len(&self) -> usize {
+        self.levels.len()
+    }
+
+    pub fn push(&mut self, level: u8) {
+        if self.levels.len() % LEVEL_MARK == 0 {
+            self.marks.push(self.total);
+        }
+        self.levels.push(level);
+        match level {
+            2 => self.total[0] += 1,
+            1 => self.total[1] += 1,
+            _ => {}
+        }
+    }
+
+    /// (errors, warns) of the rows before row `n`.
+    fn before(&self, n: usize) -> [u32; 2] {
+        if n >= self.len() {
+            return self.total;
+        }
+        let k = n / LEVEL_MARK;
+        let mut c = self.marks.get(k).copied().unwrap_or_default();
+        for row in k * LEVEL_MARK..n {
+            match self.levels.get(row) {
+                Some(2) => c[0] += 1,
+                Some(1) => c[1] += 1,
+                _ => {}
+            }
+        }
+        c
+    }
+
+    /// Keeps the first `n` rows.
+    pub fn truncate(&mut self, n: usize) {
+        if n >= self.len() {
+            return;
+        }
+        self.total = self.before(n);
+        self.levels.truncate(n);
+        self.marks.truncate(n.div_ceil(LEVEL_MARK));
+    }
+
+    /// The rows in `buckets` equal stretches: row `r` of `n` is in stretch
+    /// `r * buckets / n`.
+    fn buckets(&self, buckets: usize) -> Vec<crate::file::Bucket> {
+        let n = self.len();
+        // The first row of stretch `b`: the least `r` with `r * buckets >= b * n`.
+        let start = |b: usize| (b * n).div_ceil(buckets);
+        (0..buckets)
+            .map(|b| {
+                let (lo, hi) = (start(b), start(b + 1).min(n));
+                let (a, z) = (self.before(lo), self.before(hi));
+                let (errors, warns) = ((z[0] - a[0]) as usize, (z[1] - a[1]) as usize);
+                crate::file::Bucket { errors, warns, others: hi.saturating_sub(lo) - errors - warns }
+            })
+            .collect()
+    }
 }
 
 impl SpaceFile {
@@ -158,16 +249,22 @@ impl Space {
     }
 
     /// How many monospace columns the widest MESSAGE takes, among the few
-    /// longest lines of each file (found from the Line Index; only those
-    /// lines are read): how wide the Main View scrolls sideways.
+    /// longest lines of each file: how wide the Main View scrolls sideways.
+    /// Kept from when the space was made: the views ask on every layout.
     pub fn widest_message(&self) -> usize {
+        self.widest
+    }
+
+    /// The widest MESSAGE among the few longest lines of each file from
+    /// line `from[i]` on (0 without one), found from the Line Index; only
+    /// those lines are read (blocking).
+    fn widest_from(&self, from: &[usize]) -> usize {
         let mut widest = 0;
-        for (f, file) in self.files.iter().enumerate() {
+        for (i, file) in self.files.iter().enumerate() {
             let Some(indexed) = file.parsed.indexed.as_ref() else { continue };
-            for (line, _) in indexed.longest_lines_from(0, 8) {
-                let Some(n) = self.row_of(f, line) else { continue };
-                if let Some(r) = self.parsed(n, 1).first() {
-                    widest = widest.max(text_cells(&r.message));
+            for (line, _) in indexed.longest_lines_from(from.get(i).copied().unwrap_or(0), 8) {
+                if let Some(e) = file.parsed.entry(line) {
+                    widest = widest.max(text_cells(e.payload()));
                 }
             }
         }
@@ -199,7 +296,7 @@ impl Space {
         let reading = Reading::of(applied.cloned(), kept);
         let mut parsed = Vec::new();
         for path in paths {
-            match crate::formats::parsed_as(path, reading.format.as_ref()) {
+            match crate::formats::parsed_along(path, reading.format.as_ref(), paths) {
                 Ok(p) => parsed.push((path.clone(), p, false)),
                 Err(e) if e.kind() == io::ErrorKind::NotFound || matches!(path.try_exists(), Ok(false)) => {
                     parsed.push((path.clone(), ParsedFile::failed(format!("{}: not found", path.display())), true));
@@ -239,10 +336,12 @@ impl Space {
         let built = build_space_view(&logs.iter().zip(&ordered).map(|(l, sf)| (l, &sf.parsed)).collect::<Vec<_>>());
         let parsed = logs.into_iter().zip(&ordered).map(|(l, sf)| (l.file_id, sf.parsed.clone())).collect();
         let alone = ordered.iter().map(|_| OnceLock::new()).collect();
-        let mut out = Self { name, files: ordered, view: built.view, parsed, index: built.index, stats: Stats::default(), buckets, labels, alone, levels: Arc::default(), reading };
-        let mut levels = Vec::new();
+        let lineage = LINEAGE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut out = Self { name, files: ordered, view: built.view, parsed, index: built.index, stats: Stats::default(), buckets, labels, alone, levels: Levels::default(), lineage, widest: 0, reading };
+        let mut levels = Levels::default();
         out.stats = out.count(0, Stats::default(), &mut levels);
-        out.levels = Arc::new(levels);
+        out.levels = levels;
+        out.widest = out.widest_from(&[]);
         out
     }
 
@@ -306,7 +405,23 @@ impl Space {
             _ => return None,
         };
         let files = self.files.iter().map(SpaceFile::again).collect::<Vec<_>>();
-        let alone = files.iter().map(|_| OnceLock::new()).collect();
+        // A file shown alone that was made: its new lines added too (the
+        // same when it has none), so it is not made and counted again.
+        let alone = self
+            .alone
+            .iter()
+            .enumerate()
+            .map(|(i, cell)| {
+                let next = OnceLock::new();
+                if let Some(one) = cell.get() {
+                    let grown = if had.get(i) == Some(&self.files[i].line_count()) { Some(one.clone()) } else { one.appended(&had[i..=i]).map(Arc::new) };
+                    if let Some(s) = grown {
+                        let _ = next.set(s);
+                    }
+                }
+                next
+            })
+            .collect();
         let mut out = Self {
             name: self.name.clone(),
             files,
@@ -317,12 +432,16 @@ impl Space {
             buckets: self.buckets,
             labels: self.labels,
             alone,
-            levels: Arc::default(),
+            levels: Levels::default(),
+            lineage: self.lineage,
+            widest: 0,
             reading: self.reading.clone(),
         };
-        let mut levels = (*self.levels).clone();
+        let mut levels = self.levels.clone();
         out.stats = out.count(before, self.stats.clone(), &mut levels);
-        out.levels = Arc::new(levels);
+        out.levels = levels;
+        // Only the new lines are looked at.
+        out.widest = self.widest.max(out.widest_from(had));
         Some(out)
     }
 
@@ -348,6 +467,13 @@ impl Space {
 
     pub fn len(&self) -> usize {
         self.view.len()
+    }
+
+    /// The same for this build and every build `appended` made from it:
+    /// their rows are the same at the same places, a later one has more at
+    /// the end. Another build (from scratch, another space) has another.
+    pub fn lineage(&self) -> u64 {
+        self.lineage
     }
 
     pub fn is_empty(&self) -> bool {
@@ -379,6 +505,8 @@ impl Space {
 
     /// Rows `from..from + count`, parsed (time, level, tag, message, source).
     pub fn parsed(&self, from: usize, count: usize) -> Vec<ParsedRow> {
+        #[cfg(any(test, feature = "testing"))]
+        crate::probe::parsed();
         let to = (from + count).min(self.len());
         (from..to)
             .map(|n| {
@@ -417,7 +545,83 @@ impl Space {
 
     /// The first row whose clock is at or after `target` (ms since midnight),
     /// and its time cell; rows without a time are passed over (blocking).
+    /// A clock has no date: in a file of several days it is the first row at
+    /// or after it from the top, so in the first day that reaches it.
+    ///
+    /// Found by halves over the Line Index's timestamps (rows are in time
+    /// order), day by day; the row found is then read and its clock checked
+    /// against its timestamp. When they differ (a time with a zone, no Line
+    /// Index), the rows are read from the top instead.
     pub fn first_at_or_after(&self, target: u64) -> Option<(usize, String)> {
+        match self.first_at_or_after_by_index(target) {
+            Some(Some(found)) => Some(found),
+            Some(None) => None,
+            None => self.first_at_or_after_by_reading(target),
+        }
+    }
+
+    /// [`Self::first_at_or_after`] from the Line Index: `None` when it cannot
+    /// say (a row without a Line Index, a clock that is not its timestamp's).
+    fn first_at_or_after_by_index(&self, target: u64) -> Option<Option<(usize, String)>> {
+        use log_core::index::meta::{NO_TIME, flags::OWN_TS};
+        const DAY_US: i64 = 86_400_000_000;
+        let len = self.len();
+        // Row `n`'s timestamp, own or taken (None: no Line Index).
+        let ts = |n: usize| -> Option<i64> {
+            let (f, line) = self.at(n)?;
+            Some(self.files.get(f)?.parsed.indexed.as_ref()?.meta(line)?.ts_us)
+        };
+        let own = |n: usize| -> Option<bool> {
+            let (f, line) = self.at(n)?;
+            let m = self.files.get(f)?.parsed.indexed.as_ref()?.meta(line)?;
+            Some(m.has_time() && m.flags & OWN_TS != 0)
+        };
+        // The first row at or after `at` (µs) that has a time of its own.
+        // A row with no time (NO_TIME) is of a file with no timestamp at all
+        // (a file's lines before its first time take that time): the merge
+        // puts those rows after every timed row, so they count as after
+        // any time and nothing past the first of them is looked at.
+        let first_from = |at: i64| -> Option<Option<usize>> {
+            let (mut lo, mut hi) = (0, len);
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                let t = ts(mid)?;
+                if t != NO_TIME && t < at { lo = mid + 1 } else { hi = mid }
+            }
+            for n in lo..len {
+                if ts(n)? == NO_TIME {
+                    return Some(None);
+                }
+                if own(n)? {
+                    return Some(Some(n));
+                }
+            }
+            Some(None)
+        };
+        let target_us = target as i64 * 1000;
+        let mut at = i64::MIN + 1;
+        loop {
+            let Some(n) = first_from(at)? else { return Some(None) };
+            let t = ts(n)?;
+            let day = t.div_euclid(DAY_US);
+            let wanted = day * DAY_US + target_us;
+            if t < wanted {
+                // Not yet in this row's day: look later in it (or the next day).
+                at = wanted;
+                continue;
+            }
+            // Check the row found: its clock is its timestamp's.
+            let time = self.parsed(n, 1).pop()?.time;
+            let clock = clock_ms(&time)?;
+            if clock as i64 != t.div_euclid(1000).rem_euclid(DAY_US / 1000) {
+                return None;
+            }
+            return Some(Some((n, time)));
+        }
+    }
+
+    /// [`Self::first_at_or_after`] by reading the rows from the top.
+    fn first_at_or_after_by_reading(&self, target: u64) -> Option<(usize, String)> {
         const CHUNK: usize = 4096;
         let mut from = 0;
         while from < self.len() {
@@ -488,18 +692,25 @@ impl Space {
     }
 
     /// Error / Warn counts in `buckets` stretches, `labels` clock labels, the
-    /// first and last clock. The rows from `from` on are read (and their
+    /// first and last clock. The rows from `from` on are counted (and their
     /// levels added to `levels`); `st` holds the counts of the rows before.
-    fn count(&self, from: usize, mut st: Stats, levels: &mut Vec<u8>) -> Stats {
-        const CHUNK: usize = 4096;
+    /// The levels come from the Line Index: no line is read for them. The
+    /// clocks are those of the first and the last row that has one, looked
+    /// for among the `CLOCK_TRIES` rows with a time at either end.
+    fn count(&self, from: usize, mut st: Stats, levels: &mut Levels) -> Stats {
+        use std::collections::VecDeque;
         let (buckets, labels) = (self.buckets, self.labels);
         let n = self.len();
         levels.truncate(from);
-        let mut at = from;
-        while at < n {
-            let rows = self.parsed(at, CHUNK);
-            for r in &rows {
-                levels.push(match r.marker {
+        // Rows with a time of their own: the first ones and the last ones.
+        let mut head: Vec<usize> = Vec::new();
+        let mut tail: VecDeque<usize> = VecDeque::with_capacity(CLOCK_TRIES);
+        {
+            // Each file's index is locked once, not once a row.
+            let data: Vec<_> = self.files.iter().map(|f| f.parsed.indexed.as_ref().map(|ix| ix.indexed.data.read_recursive())).collect();
+            for row in from..n {
+                let meta = self.at(row).and_then(|(f, line)| data.get(f)?.as_ref()?.file.meta.get(line).copied());
+                levels.push(match meta.and_then(|m| crate::file::level_marker(m.level())) {
                     Some(crate::file::ERROR_MARK) => {
                         st.errors += 1;
                         2
@@ -510,23 +721,26 @@ impl Space {
                     }
                     None => 0,
                 });
-                if let Some(t) = clock_ms(&r.time) {
-                    st.first_ms.get_or_insert(t);
-                    st.last_ms = Some(t);
+                if meta.is_some_and(|m| m.has_time()) {
+                    if head.len() < CLOCK_TRIES {
+                        head.push(row);
+                    }
+                    if tail.len() == CLOCK_TRIES {
+                        tail.pop_front();
+                    }
+                    tail.push_back(row);
                 }
             }
-            at += rows.len().max(1);
         }
-        // The stretches and the clock labels are over every row, read from the levels kept.
-        st.buckets = vec![Default::default(); buckets.max(1)];
-        for (line, level) in levels.iter().enumerate() {
-            let b = &mut st.buckets[line * buckets.max(1) / n.max(1)];
-            match level {
-                2 => b.errors += 1,
-                1 => b.warns += 1,
-                _ => b.others += 1,
-            }
+        let clock_of = |row: &usize| self.parsed(*row, 1).first().and_then(|r| clock_ms(&r.time));
+        if st.first_ms.is_none() {
+            st.first_ms = head.iter().find_map(clock_of);
         }
+        if let Some(t) = tail.iter().rev().find_map(clock_of) {
+            st.last_ms = Some(t);
+        }
+        // The stretches and the clock labels are over every row, counted from the levels kept.
+        st.buckets = levels.buckets(buckets.max(1));
         st.labels = (0..labels)
             .map(|i| {
                 let row = if labels > 1 { i * n.saturating_sub(1) / (labels - 1) } else { 0 };
@@ -543,6 +757,7 @@ impl Space {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use log_core::index::view_rows::ViewRows;
     use std::io::Write;
 
     struct Dir(PathBuf);
@@ -579,6 +794,226 @@ mod tests {
         assert_eq!((s.stats.errors, s.stats.warns), (1, 1));
         assert_eq!(s.first_at_or_after(clock_ms("10:00:04").unwrap()).map(|(n, _)| n), Some(2));
         assert_eq!(s.raw(1).map(|(_, f)| f), Some("gateway.log".to_string()));
+    }
+
+    #[test]
+    fn goes_to_time_with_an_untimed_file_merged_in() {
+        let d = Dir::new("gototime_untimed");
+        // 100 rows 10:00..11:39, one a minute; the untimed file's rows come after them all.
+        let a = d.file("app.log", &(0..100).map(|i| format!("2026-12-08 {}:{:02}:00.000 INFO api line {i}\n", 10 + i / 60, i % 60)).collect::<String>());
+        let b = d.file("notes.txt", &(0..1000).map(|i| format!("note {i}\n")).collect::<String>());
+        let s = Space::open("x".into(), &[a, b], 4, 2).unwrap();
+        assert_eq!(s.len(), 1100);
+        let at = |t: &str| s.first_at_or_after_by_index(clock_ms(t).unwrap()).expect("the index answers").map(|(n, _)| n);
+        assert_eq!((at("09:00"), at("10:30"), at("11:39"), at("11:40")), (Some(0), Some(30), Some(99), None));
+        for t in ["09:00", "10:30", "10:30:00.001", "11:39", "11:40"] {
+            let t = clock_ms(t).unwrap();
+            assert_eq!(s.first_at_or_after(t), s.first_at_or_after_by_reading(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn goes_to_time_from_the_index_as_reading_does() {
+        let d = Dir::new("gototime");
+        // Lines before the first time, Continuation Lines, three days, a day skipped.
+        let a = d.file(
+            "app.log",
+            "banner\n2026-12-08 22:00:00.000 INFO a one\n  at x\n2026-12-08 23:30:00.500 WARN a two\n2026-12-09 01:00:00.000 INFO a three\n  at y\n  at z\n2026-12-09 12:00:00.000 INFO a four\n2026-12-11 05:00:00.000 INFO a five\n",
+        );
+        let b = d.file("gw.log", "2026-12-08 23:00:00.000 INFO g one\n2026-12-09 23:59:59.999 INFO g two\n");
+        let z = d.file("zoned.log", "2026-12-08T10:00:01.000+02:00 INFO z one\n2026-12-08T10:00:05.000+02:00 INFO z two\n");
+        let targets = ["00:00", "01:00", "05:00", "11:59:59.999", "12:00", "21:00", "22:00:00.001", "23:15", "23:30:00.500", "23:30:00.501", "23:59:59.999", "10:00:03", "10:00:06"];
+        for paths in [vec![a.clone()], vec![a.clone(), b.clone()], vec![z.clone()]] {
+            let s = Space::open("x".into(), &paths, 4, 2).unwrap();
+            for t in targets {
+                let t = clock_ms(t).unwrap();
+                assert_eq!(s.first_at_or_after(t), s.first_at_or_after_by_reading(t), "{t} in {} files", paths.len());
+            }
+        }
+        // Found from the index, not by reading: 23:59 is first reached on the
+        // second day; 05:00 on the first (its 22:00); 23:31 never.
+        let s = Space::open("x".into(), &[a.clone(), b], 4, 2).unwrap();
+        let at = |t: &str| s.first_at_or_after_by_index(clock_ms(t).unwrap()).expect("the index answers");
+        assert!(at("23:59").is_some_and(|(_, time)| time.starts_with("2026-12-09 23:59:59.999")), "{:?}", at("23:59"));
+        let s = Space::open("x".into(), &[a], 4, 2).unwrap();
+        let at = |t: &str| s.first_at_or_after_by_index(clock_ms(t).unwrap()).expect("the index answers").map(|(n, _)| n);
+        assert_eq!((at("05:00"), at("23:30:00.500"), at("23:31")), (Some(1), Some(3), None));
+    }
+
+    /// What the status bar and the ruler count, the slow way: every row read.
+    fn counted_by_reading(s: &Space) -> (usize, usize, Option<u64>, Option<u64>) {
+        let rows = s.parsed(0, s.len());
+        let errors = rows.iter().filter(|r| r.marker == Some(crate::file::ERROR_MARK)).count();
+        let warns = rows.iter().filter(|r| r.marker.is_some()).count() - errors;
+        let clocks: Vec<u64> = rows.iter().filter_map(|r| clock_ms(&r.time)).collect();
+        (errors, warns, clocks.first().copied(), clocks.last().copied())
+    }
+
+    #[test]
+    fn counts_from_the_index_as_the_rows_read_show() {
+        let d = Dir::new("count");
+        // A stack trace that names a level, lines before the first time, a blank line.
+        let a = d.file(
+            "app.log",
+            "starting ERROR before any time\n\n2026-12-08 10:00:01.000 INFO api one\n2026-12-08 10:00:02.000 ERROR api two\n  at ERROR.in(Trace.java:1)\nCaused by: WARN not a level\n2026-12-08 10:00:03.500 WARN api three\n2026-12-08 10:00:04.000 FATAL api four\ntrailing WARN text\n",
+        );
+        let b = d.file("gw.log", "2026-12-08 10:00:02.500 WARN gw one\n2026-12-08 10:00:09.000 DEBUG gw two\n");
+        for paths in [vec![a.clone()], vec![a.clone(), b.clone()]] {
+            let s = Space::open("x".into(), &paths, 4, 2).unwrap();
+            let st = &s.stats;
+            assert_eq!((st.errors, st.warns, st.first_ms, st.last_ms), counted_by_reading(&s), "{} files", paths.len());
+            assert_eq!(st.buckets.iter().map(|b| b.errors).sum::<usize>(), st.errors);
+            assert_eq!(st.buckets.iter().map(|b| b.errors + b.warns + b.others).sum::<usize>(), s.len());
+        }
+        let s = Space::open("x".into(), &[a], 4, 2).unwrap();
+        assert_eq!((s.stats.first_ms, s.stats.last_ms), (clock_ms("10:00:01"), clock_ms("10:00:04")));
+    }
+
+    #[test]
+    fn a_static_space_scrolls_as_wide_as_its_widest_message_read() {
+        let d = Dir::new("widest");
+        let a = d.file("app.log", "2026-12-08 10:00:01.000 INFO api one\n2026-12-08 10:00:02.000 ERROR api a much longer message here, wide\n  at a.stack.Trace(Trace.java:1) with an even longer continuation line than that\n");
+        let b = d.file("gw.log", "2026-12-08 10:00:02.500 WARN gw one ✓ wide ｗｉｄｅ cells\n2026-12-08 10:00:09.000 DEBUG gw two\n");
+        for paths in [vec![a.clone()], vec![a.clone(), b.clone()], vec![b.clone()]] {
+            let s = Space::open("x".into(), &paths, 4, 2).unwrap();
+            let read = s.parsed(0, s.len()).iter().map(|r| text_cells(&r.message)).max().unwrap_or(0);
+            assert_eq!(s.widest_message(), read, "{} files", paths.len());
+        }
+    }
+
+    /// Bytes that grow, as a Live file does, and say how many bytes were read.
+    struct Counted {
+        bytes: log_core::index::BytesSource,
+        read: std::sync::atomic::AtomicUsize,
+    }
+    impl Counted {
+        fn new(text: &str) -> Arc<Self> {
+            Arc::new(Self { bytes: log_core::index::BytesSource::new(text.as_bytes().to_vec()), read: Default::default() })
+        }
+        /// The bytes read since the last call.
+        fn taken(&self) -> usize {
+            self.read.swap(0, std::sync::atomic::Ordering::Relaxed)
+        }
+    }
+    impl log_core::index::ByteSource for Counted {
+        fn len(&self) -> std::io::Result<u64> {
+            self.bytes.len()
+        }
+        fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.bytes.read_at(offset, buf)?;
+            self.read.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+            Ok(n)
+        }
+    }
+
+    /// A Live Log Space of one file read from `src`, and that file.
+    fn live_of(src: &Arc<Counted>) -> (Space, ParsedFile) {
+        let file = ParsedFile::from_indexed(log_core::index::file::IndexedFile::index_now(src.clone(), Default::default()).unwrap());
+        let s = Space::of_read("live".into(), vec![SpaceFile::read("app.log".into(), "h:/a".into(), file.clone())], Reading::default(), 4, 2);
+        (s, file)
+    }
+
+    #[test]
+    fn rows_appended_to_a_live_space_are_counted_without_the_rows_before() {
+        let mut text = String::new();
+        for i in 0..20_000 {
+            let level = if i % 10 == 0 { "ERROR" } else { "INFO" };
+            text.push_str(&format!("2026-12-08 10:{:02}:{:02}.000 {level} api row {i} with some words to read\n", i / 60 % 60, i % 60));
+        }
+        let src = Counted::new(&text);
+        let (s, file) = live_of(&src);
+        assert_eq!((s.stats.errors, s.stats.warns), (2_000, 0));
+        let had = file.len();
+        // New rows: a warn, an error with a stack trace that names a level, a line with no level.
+        src.bytes.append(b"2026-12-08 11:00:00.000 WARN api new one\n2026-12-08 11:00:01.000 ERROR api new two\n  at WARN.in(Trace.java:1)\n2026-12-08 11:00:02.000 DEBUG api new three\n");
+        file.indexed.as_ref().unwrap().extend().unwrap();
+        src.taken();
+        let t = s.appended(&[had]).expect("appended");
+        let read = src.taken();
+        // The rows before are not read again: only the new ones and the few
+        // rows the ruler's clock labels are read from.
+        assert!(read < text.len() / 20, "{read} bytes read of {}", text.len());
+        let st = &t.stats;
+        assert_eq!((st.errors, st.warns, st.first_ms, st.last_ms), counted_by_reading(&t));
+        assert_eq!((st.errors, st.warns), (2_001, 1));
+        assert_eq!(st.last_ms, clock_ms("11:00:02"));
+        assert_eq!(t.levels.len(), t.len());
+        assert_eq!(st.buckets.iter().map(|b| b.errors + b.warns + b.others).sum::<usize>(), t.len());
+    }
+
+    #[test]
+    fn the_widest_message_is_kept_and_grows_with_new_lines() {
+        let src = Counted::new("2026-12-08 10:00:01.000 INFO api short\n");
+        let (s, file) = live_of(&src);
+        let short = s.parsed(0, 1)[0].message.chars().count();
+        src.taken();
+        assert_eq!(s.widest_message(), short);
+        assert_eq!(src.taken(), 0, "widest_message reads nothing");
+        let long = "x".repeat(300);
+        src.bytes.append(format!("2026-12-08 10:00:02.000 INFO api {long}\n2026-12-08 10:00:03.000 INFO api y\n").as_bytes());
+        file.indexed.as_ref().unwrap().extend().unwrap();
+        let t = s.appended(&[1]).expect("appended");
+        // A longer line appended widens the view.
+        assert_eq!(t.widest_message(), t.parsed(1, 1)[0].message.chars().count());
+        assert!(t.widest_message() > s.widest_message());
+        src.taken();
+        assert!(t.widest_message() >= 300);
+        assert_eq!(src.taken(), 0, "widest_message reads nothing");
+    }
+
+    /// How long a large file takes to open, and a screen of rows to read:
+    /// `LOG_PROBE_LINES=3000000 cargo test --lib space::tests::probe -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn probe_open_of_a_large_file() {
+        use std::time::Instant;
+        let lines: usize = std::env::var("LOG_PROBE_LINES").ok().and_then(|v| v.parse().ok()).unwrap_or(1_000_000);
+        let d = Dir::new("probe");
+        let p = d.0.join("big.log");
+        {
+            let mut w = std::io::BufWriter::new(std::fs::File::create(&p).unwrap());
+            for i in 0..lines {
+                let (s, ms) = (i / 1000, i % 1000);
+                let level = match i % 97 {
+                    0 => "ERROR",
+                    1..=3 => "WARN",
+                    _ => "INFO",
+                };
+                writeln!(w, "2026-12-08 {:02}:{:02}:{:02}.{ms:03} {level} billing.gateway request id={i} took {}ms user=u{} path=/api/v1/orders/{}", s / 3600 % 24, s / 60 % 60, s % 60, i % 250, i % 5000, i * 7).unwrap();
+                if i % 97 == 0 {
+                    writeln!(w, "  at com.example.Gateway.call(Gateway.java:{})", i % 400).unwrap();
+                }
+            }
+        }
+        let size = std::fs::metadata(&p).unwrap().len() >> 20;
+        let t = Instant::now();
+        let file = crate::formats::parsed_as(&p, None).unwrap();
+        let indexed = t.elapsed();
+        drop(file);
+        let t = Instant::now();
+        let s = Space::open("big".into(), std::slice::from_ref(&p), 600, 6).unwrap();
+        let opened = t.elapsed();
+        let t = Instant::now();
+        let mut read = 0;
+        for k in 0..200 {
+            read += s.parsed(k * (s.len() / 200) / 64 * 64, 64).len();
+        }
+        let screens = t.elapsed();
+        println!("{size} MB, {} rows: index {indexed:.2?}, open (index + count + widest) {opened:.2?}, {} errors, {} warns, widest {}", s.len(), s.stats.errors, s.stats.warns, s.widest_message());
+        println!("a block of 64 rows read cold: {:.2?} ({read} rows)", screens / 200);
+        // Go to a time near the end: from the index, then by reading (as before).
+        let last = s.parsed(s.len() - 1, 1)[0].time.clone();
+        let target = clock_ms(&last).unwrap().saturating_sub(1000);
+        let t = Instant::now();
+        let fast = s.first_at_or_after(target);
+        let by_index = t.elapsed();
+        let t = Instant::now();
+        let slow = s.first_at_or_after_by_reading(target);
+        println!("go to {} near the end: from the index {by_index:.2?}, by reading {:.2?} (row {:?})", crate::file::fmt_clock(target), t.elapsed(), fast.as_ref().map(|f| f.0));
+        assert_eq!(fast, slow);
+        let t = Instant::now();
+        let slow = counted_by_reading(&s);
+        println!("the count by reading every row (as before): {:.2?} {slow:?}", t.elapsed());
     }
 
     #[test]
@@ -685,6 +1120,11 @@ mod tests {
         // Auto-detect for the Log Space: every file by Auto-detect.
         let auto = Space::open_in(&lib, "pay".into(), &[api, worker], &[], Some(FormatChoice::AutoDetect), 4, 2).unwrap();
         assert_eq!((names(&auto), auto.reading.fields.len()), (None, 4));
+        // The width kept is that of the MESSAGE as the space's format reads it.
+        for s in [&one, &both, &other, &left, &auto] {
+            let read = s.parsed(0, s.len()).iter().map(|r| text_cells(&r.message)).max().unwrap_or(0);
+            assert_eq!(s.widest_message(), read, "{:?}", names(s));
+        }
     }
 
     #[test]
@@ -712,5 +1152,109 @@ mod tests {
         assert_eq!((gw.len(), gw.name.as_str(), gw.stats.warns, gw.stats.errors), (1, "gateway.log", 1, 0));
         assert!(Arc::ptr_eq(&gw, &s.alone(1).unwrap()), "made once");
         assert_eq!(s.alone(0).unwrap().parsed(0, 5).iter().map(|r| r.message.as_str()).collect::<Vec<_>>(), vec!["api one", "api three"]);
+    }
+
+    /// A Live Log Space of `files` files of `lines` lines each, read from
+    /// bytes that grow, and the bytes.
+    fn live(files: usize, lines: usize) -> (Space, Vec<(Arc<log_core::index::BytesSource>, ParsedFile)>) {
+        use log_core::index::BytesSource;
+        use log_core::index::file::IndexedFile;
+        let mut held = Vec::new();
+        let mut read = Vec::new();
+        for f in 0..files {
+            let text: String = (0..lines).map(|i| format!("2026-12-08 10:{:02}:{:02}.{f:03} {} api {f} row {i}\n", i / 60 % 60, i % 60, if i % 7 == 0 { "ERROR" } else if i % 5 == 0 { "WARN" } else { "INFO" })).collect();
+            let src = Arc::new(BytesSource::new(text.into_bytes()));
+            let parsed = ParsedFile::from_indexed(IndexedFile::index_now(src.clone(), Default::default()).unwrap());
+            read.push(SpaceFile::read(format!("f{f}.log"), format!("h:/f{f}").into(), parsed.clone()));
+            held.push((src, parsed));
+        }
+        (Space::of_read("live".into(), read, Reading::default(), 72, 6), held)
+    }
+
+    #[test]
+    fn a_live_batch_shares_the_rows_before_it() {
+        let (s, held) = live(2, 6000);
+        let had: Vec<usize> = held.iter().map(|(_, p)| p.len()).collect();
+        // A File View made before the batch.
+        let alone = s.alone(1).unwrap();
+        held[0].0.append(b"2026-12-08 11:00:00.000 ERROR api 0 new\n2026-12-08 11:00:01.000 WARN api 0 newer\n");
+        held[0].1.indexed.as_ref().unwrap().extend().unwrap();
+        let t = s.appended(&had).expect("appended");
+        assert_eq!(t.len(), s.len() + 2);
+        assert_eq!(t.lineage(), s.lineage(), "the same rows at the same places");
+        // The merged rows and the levels are the build's before, not copies.
+        let (ViewRows::Merged(a), ViewRows::Merged(b)) = (&s.view.rows, &t.view.rows) else { panic!("merged rows") };
+        assert!(b.shares_with(a));
+        assert!(t.levels.levels.shares_with(&s.levels.levels));
+        // Counted as a build from scratch counts.
+        let files: Vec<SpaceFile> = s.files.iter().map(SpaceFile::again).collect();
+        let fresh = Space::of_read("live".into(), files, Reading::default(), 72, 6);
+        assert_eq!(t.stats, fresh.stats);
+        assert_ne!(fresh.lineage(), t.lineage());
+        // The File View of the file that took no line is the same; the other's is made when asked.
+        assert!(Arc::ptr_eq(&t.alone(1).unwrap(), &alone));
+        assert_eq!(t.alone(0).unwrap().len(), 6002);
+        // Shown alone, then a batch: its new rows are added to it too.
+        let one = t.alone(0).unwrap();
+        let had: Vec<usize> = held.iter().map(|(_, p)| p.len()).collect();
+        held[0].0.append(b"2026-12-08 11:00:02.000 INFO api 0 newest\n");
+        held[0].1.indexed.as_ref().unwrap().extend().unwrap();
+        let u = t.appended(&had).expect("appended");
+        let grown = u.alone(0).unwrap();
+        assert_eq!((grown.len(), grown.lineage()), (6003, one.lineage()));
+        assert_eq!(grown.parsed(6002, 1)[0].message, "api 0 newest");
+    }
+
+    #[test]
+    fn the_ruler_counts_its_stretches_as_every_row_counted() {
+        for n in [0, 1, 5, 63, 64, 65, 71, 72, 73, 1000, 4096 + 17] {
+            let level = |r: usize| [0u8, 1, 2, 0, 0, 2, 1][r * 31 % 7];
+            let mut levels = Levels::default();
+            for r in 0..n {
+                levels.push(level(r));
+            }
+            for buckets in [1, 4, 72] {
+                let mut want = vec![crate::file::Bucket::default(); buckets];
+                for r in 0..n {
+                    let b = &mut want[r * buckets / n];
+                    match level(r) {
+                        2 => b.errors += 1,
+                        1 => b.warns += 1,
+                        _ => b.others += 1,
+                    }
+                }
+                let got = levels.buckets(buckets);
+                let same = got.iter().zip(&want).all(|(a, b)| (a.errors, a.warns, a.others) == (b.errors, b.warns, b.others));
+                assert!(same, "{n} rows, {buckets} stretches");
+            }
+            // Cut and counted again.
+            let mut cut = levels.clone();
+            cut.truncate(n / 2);
+            let mut again = Levels::default();
+            for r in 0..n / 2 {
+                again.push(level(r));
+            }
+            assert_eq!(cut.len(), n / 2);
+            assert_eq!((cut.total, cut.before(n / 3)), (again.total, again.before(n / 3)));
+        }
+    }
+
+    /// How long a Live batch takes to add to a large Live Log Space:
+    /// `cargo test --lib space::tests::probe_a_live_batch -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn probe_a_live_batch() {
+        use std::time::Instant;
+        let (mut s, held) = live(2, 250_000);
+        let t = Instant::now();
+        let batches = 20;
+        for b in 0..batches {
+            let had: Vec<usize> = held.iter().map(|(_, p)| p.len()).collect();
+            let text: String = (0..50).map(|i| format!("2026-12-08 11:{:02}:{:02}.000 INFO api 0 batch {b} line {i}\n", b, i)).collect();
+            held[0].0.append(text.as_bytes());
+            held[0].1.indexed.as_ref().unwrap().extend().unwrap();
+            s = s.appended(&had).expect("appended");
+        }
+        println!("{} rows: a batch of 50 lines added in {:.2?}", s.len(), t.elapsed() / batches);
     }
 }

@@ -49,6 +49,23 @@ enum Engine {
 pub struct Compiled {
     engine: Engine,
     pub colors: Vec<u32>,
+    /// The text and whether it is a regex, it was compiled from.
+    source: (String, bool),
+}
+
+/// A Search that paints, compared by what it was compiled from: Search
+/// compiles it again for every Live batch, the rows it paints stay the same.
+#[derive(Clone, Default)]
+pub struct SameSearch(pub Option<Arc<Compiled>>);
+
+impl PartialEq for SameSearch {
+    fn eq(&self, o: &Self) -> bool {
+        match (&self.0, &o.0) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || (a.source == b.source && a.colors == b.colors),
+            (None, None) => true,
+            _ => false,
+        }
+    }
 }
 
 /// Why the field holds no valid Search, and where in it.
@@ -72,14 +89,14 @@ impl Compiled {
                 .build()
                 .map_err(|e| Bad { message: format!("Not a valid regex: {}", regex_reason(&e)), span: 0..text.len() })?;
             let colors = vec![phrase_rgb(phrase_hues(&[text])[0], crate::kit::pal::tone())];
-            return Ok(Some(Compiled { engine: Engine::Regex(re), colors }));
+            return Ok(Some(Compiled { engine: Engine::Regex(re), colors, source: (text.to_string(), true) }));
         }
         match search_expr::parse(text) {
             Ok(None) => Ok(None),
             Ok(Some(expr)) => {
                 let m = Matcher::compile(&expr);
                 let colors = phrase_hues(&m.phrase_keys()).into_iter().map(|h| phrase_rgb(h, crate::kit::pal::tone())).collect();
-                Ok(Some(Compiled { engine: Engine::Expr(m), colors }))
+                Ok(Some(Compiled { engine: Engine::Expr(m), colors, source: (text.to_string(), false) }))
             }
             Err(e) => {
                 let msg = e.message();

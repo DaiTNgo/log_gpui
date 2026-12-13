@@ -22,8 +22,8 @@ const FINGERPRINT_BYTES: u64 = 4096;
 
 /// A file and what Indexing built of it.
 pub struct IndexedFile {
-    pub(crate) source: Arc<dyn ByteSource>,
-    pub(crate) indexed: Arc<Indexed>,
+    pub source: Arc<dyn ByteSource>,
+    pub indexed: Arc<Indexed>,
     options: IndexOptions,
     /// The file's key in the app's Row Cache (`view_rows::rows`).
     file_key: usize,
@@ -58,7 +58,7 @@ pub(crate) struct GenerationStart {
 /// What the indexed part of a file was: which file, how long, and a hash of
 /// its first and last `FINGERPRINT_BYTES`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Fingerprint {
+pub struct Fingerprint {
     pub(crate) identity: Option<crate::live::local::FileId>,
     pub(crate) len: u64,
     pub(crate) head: u64,
@@ -107,7 +107,7 @@ impl Drop for IndexedFile {
 
 impl IndexedFile {
     /// The file `source` as Indexing (with `options`) read it into `indexed`.
-    fn new(source: Arc<dyn ByteSource>, indexed: Arc<Indexed>, options: IndexOptions) -> Self {
+    pub fn new(source: Arc<dyn ByteSource>, indexed: Arc<Indexed>, options: IndexOptions) -> Self {
         let fingerprint = {
             let end = indexed.data.read_recursive().file.lines.end();
             Mutex::new(fingerprint_of(&*source, end))
@@ -167,7 +167,7 @@ impl IndexedFile {
     }
 
     /// Lines indexed.
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.indexed.data.read_recursive().file.len()
     }
 
@@ -196,7 +196,7 @@ impl IndexedFile {
 
     /// The entry of line `n` (0-based), from the cache or read from the
     /// file with the lines around it. `None` when the file no longer has it.
-    pub(crate) fn entry(&self, n: usize) -> Option<Arc<LogEntry>> {
+    pub fn entry(&self, n: usize) -> Option<Arc<LogEntry>> {
         if let Some(entry) = rows().shard(self.file_key).get((self.file_key, 0, n)) {
             return Some(entry);
         }

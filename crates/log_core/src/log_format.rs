@@ -64,7 +64,7 @@ pub struct TemplateError {
 /// A template compiled to a regex, with its fields in template order.
 #[derive(Debug, Clone)]
 pub struct CompiledFormat {
-    regex: Regex,
+    pub(crate) regex: Regex,
     /// Every field the template names, in order.
     pub fields: Vec<String>,
 }

@@ -34,7 +34,7 @@ const READ_BLOCK: usize = 4 << 20;
 #[derive(Debug, Clone, Default)]
 pub struct FileIndex {
     pub lines: LineIndex,
-    pub(crate) meta: MetaTable,
+    pub meta: MetaTable,
 }
 
 impl FileIndex {

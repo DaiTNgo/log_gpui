@@ -13,29 +13,51 @@ use std::sync::{Arc, Mutex};
 pub const ROW_H: f32 = 22.0;
 const BLOCK: usize = 64;
 
-/// One aligned block of parsed rows of one space, so a screen of rows is one read, not one per row.
+/// How many blocks are kept: a screen of rows lies over two of them, and
+/// the rows drawn ahead of a scroll over one more at either end.
+const BLOCKS: usize = 4;
+
+/// The aligned blocks of parsed rows of one space last read, so a screen of
+/// rows is a read or two, not one per row, and drawing the rows on screen
+/// again (another line selected, a scroll back) reads nothing.
 #[derive(Default)]
 pub(crate) struct Cache {
-    space: u64,
-    /// The build of the space read (a Live Log Space is built again as lines
-    /// come). Held weakly, so a later build is never at its address.
-    build: std::sync::Weak<crate::space::Space>,
-    start: usize,
-    rows: Vec<ParsedRow>,
-    valid: bool,
+    /// The build read: a Live batch keeps it (rows added at the end), a
+    /// build from scratch not.
+    build: Build,
+    /// How many rows the build read had.
+    len: usize,
+    /// Each block's first row and its rows, the one last used at the end.
+    blocks: Vec<(usize, Vec<ParsedRow>)>,
 }
 
-pub(crate) fn with_row<T>(cache: &Mutex<Cache>, sp: &SharedSpace, n: usize, f: impl FnOnce(&Cache, usize) -> T) -> T {
+/// Row `n` of `sp` (None past its end), read with its block if it is not kept.
+pub(crate) fn with_row<T>(cache: &Mutex<Cache>, sp: &SharedSpace, n: usize, f: impl FnOnce(Option<&ParsedRow>) -> T) -> T {
     let mut c = cache.lock().unwrap();
     let start = n / BLOCK * BLOCK;
-    if !c.valid || c.start != start || c.space != sp.key() || !std::ptr::eq(c.build.as_ptr(), Arc::as_ptr(&sp.space)) {
-        c.space = sp.key();
-        c.build = Arc::downgrade(&sp.space);
-        c.start = start;
-        c.valid = true;
-        c.rows = sp.space.parsed(start, BLOCK);
+    if c.build != sp.build() {
+        c.build = sp.build();
+        c.blocks.clear();
+    } else if c.len != sp.space.len() {
+        // Rows added at the end (a Live batch): the rows kept stay; a block
+        // cut at the old end is read again.
+        c.blocks.retain(|(_, rows)| rows.len() == BLOCK);
     }
-    f(&c, n - start)
+    c.len = sp.space.len();
+    match c.blocks.iter().position(|(at, _)| *at == start) {
+        Some(i) => {
+            // To the end, the others keeping their order: the first is the one used longest ago.
+            let b = c.blocks.remove(i);
+            c.blocks.push(b);
+        }
+        None => {
+            if c.blocks.len() == BLOCKS {
+                c.blocks.remove(0);
+            }
+            c.blocks.push((start, sp.space.parsed(start, BLOCK)));
+        }
+    }
+    f(c.blocks.last().and_then(|(_, rows)| rows.get(n - start)))
 }
 
 // ----- the Parsed View grid -------------------------------------------------
@@ -341,7 +363,8 @@ pub(crate) fn at_or(known: Option<usize>, last: bool) -> CellAt {
 pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout: &[ViewCol], hl: Option<&Compiled>, look: Look) -> View {
     let selected = g.current;
     // Markers and Text Highlights, in bytes of the stored line.
-    let raw = if w.has_paint() { w.file.with(|f| f.as_ref().and_then(|f| f.space.raw(n)).map(|(t, _)| t)) } else { None };
+    // Not tracked: the row reads `w.build` (a Live batch does not draw it again).
+    let raw = if w.has_paint() { w.file.with_untracked(|f| f.as_ref().and_then(|f| f.space.raw(n)).map(|(t, _)| t)) } else { None };
     let paint = raw.as_deref().map(|raw| w.paint_of(n, raw)).unwrap_or_default();
     let marks = |at: CellAt, shown: &str| cell_paint(&paint, raw.as_deref().and_then(|raw| at.resolve(raw, shown)), shown.len());
     let one = |v: View, name: &str, shown: &str, at: CellAt, color: u32| {
@@ -488,9 +511,15 @@ pub(crate) fn column_header(w: Ws, layout: &[ViewCol], hidden: usize, id: &'stat
 
 /// The Parsed View: every row of the space shown, read a block at a time.
 pub fn grid(w: Ws) -> impl IntoElement {
-    let Ws { file, selected, list, search, fh, marks, .. } = w;
+    let Ws { file, build, selected, list, search, fh, marks, .. } = w;
     let line_count = move || w.line_count();
     let cache = Arc::new(Mutex::new(Cache::default()));
+    // What every row reads that a Live batch sets again (a new build, the
+    // Search compiled again) but does not change: memos, so the batch draws
+    // only its new rows.
+    let layout = computed(move || w.view_cols());
+    let hl = computed(move || crate::search::SameSearch(search.found.with(|f| f.compiled.clone())));
+    let gap_s = computed(move || w.set.prefs.with(|p| p.number("timeGap")));
     let look = w.set.prefs.with_untracked(|p| Look { row_h: p.row_h(), syntax: p.switch("syntaxColor"), value_colors: p.switch("valueColors") });
     let row_h = look.row_h;
     virtual_list(line_count, move |at| {
@@ -505,18 +534,33 @@ pub fn grid(w: Ws) -> impl IntoElement {
                 selected.set(Some(at.index()))
             })
             .on_context_menu(move |e: &ContextMenuEvent| w.lines_menu(at.index(), e.page_position))
-            .child(dynamic(move || {
-            let n = at.index();
-            let Some(sp) = file.get() else { return view().h(px(row_h)) };
-            let g = GutterState { current: selected.get() == Some(n), kept: marks.kept.with(|_| w.in_bookmark(n)) };
-            let layout = w.view_cols();
-            let hl = search.found.with(|f| f.compiled.clone());
+            .child({
+            // Whether the row is the current line, and in a Bookmark: memos, so
+            // another line chosen (a click, ↑↓ held down) draws again the two
+            // rows it changes, not every row on screen.
+            let current = computed(move || selected.get() == Some(at.index()));
+            let kept = computed(move || marks.kept.with(|_| w.in_bookmark(at.index())));
             // A Highlight Rule that matches the row paints its background.
-            let paint = fh.paints.with(|p| p.as_ref().and_then(|p| p.color(sp.key(), n)));
+            let paint = computed(move || fh.paints.with(|p| p.as_ref().and_then(|p| build.with(|b| b.and_then(|b| p.color(b.key, at.index()))))));
             // A Break above the row explains the quiet before it: no Time Gap then.
-            let brk = crate::live::ui::row_break(w, n);
-            let gap_s = w.set.prefs.with(|p| p.number("timeGap"));
-            let (row, gap) = with_row(&cache, &sp, n, |cache, i| match cache.rows.get(i) {
+            let brk = computed(move || crate::live::ui::row_break_text(w, at.index()));
+            dynamic(move || crate::probe::row(|| {
+            let n = at.index();
+            #[cfg(any(test, feature = "testing"))]
+            crate::probe::main_row(n);
+            // The build, tracked through `build`: a Live batch that only adds
+            // rows does not draw this one again.
+            if build.get().is_none() {
+                return view().h(px(row_h));
+            }
+            let Some(sp) = file.get_untracked() else { return view().h(px(row_h)) };
+            let g = GutterState { current: current.get(), kept: kept.get() };
+            let layout = layout.get();
+            let hl = hl.get().0;
+            let paint = paint.get();
+            let brk = crate::live::ui::break_of(n, brk.get());
+            let gap_s = gap_s.get();
+            let (row, gap) = with_row(&cache, &sp, n, |r| match r {
                 Some(r) => {
                     let gap = if brk.is_none() { crate::view_nav::row_gap(&sp, n, &r.time, gap_s) } else { None };
                     (parsed_row(w, n, r, g, &layout, hl.as_deref(), look), gap)
@@ -539,7 +583,7 @@ pub fn grid(w: Ws) -> impl IntoElement {
                 Some(b) => view().child(b).child(row),
                 None => row,
             }
-        }))
+        }))})
     })
     .estimated_item_size(px(row_h))
     // The bar beside the view (`bar`) shows instead of the platform's indicator.
@@ -642,4 +686,92 @@ pub fn ruler(w: Ws) -> impl IntoElement {
         }
         r
     })
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::space::Space;
+
+    /// A space of `lines` rows, in a file of its own.
+    pub(crate) fn space_of(tag: &str, lines: usize) -> SharedSpace {
+        let p = std::env::temp_dir().join(format!("log_nsh_rows_{tag}_{}.log", std::process::id()));
+        let text: String = (0..lines).map(|i| format!("2026-12-08 10:{:02}:{:02}.000 INFO api line {i}\n", i / 60 % 60, i % 60)).collect();
+        std::fs::write(&p, text).unwrap();
+        let space = Space::open("rows".into(), std::slice::from_ref(&p), 4, 2).unwrap();
+        let _ = std::fs::remove_file(&p);
+        SharedSpace { id: 1, space: Arc::new(space), part: None }
+    }
+
+    fn screen(cache: &Mutex<Cache>, sp: &SharedSpace, rows: std::ops::Range<usize>) -> usize {
+        crate::probe::take();
+        for n in rows {
+            let msg = with_row(cache, sp, n, |r| r.map(|r| r.message.clone()));
+            assert_eq!(msg.as_deref(), Some(format!("api line {n}").as_str()));
+        }
+        crate::probe::take().parsed
+    }
+
+    #[test]
+    fn a_redraw_of_the_rows_on_screen_reads_nothing() {
+        let sp = space_of("grid", 1000);
+        let cache = Mutex::new(Cache::default());
+        // A screen of 40 rows over a block edge (rows 100..140: blocks 64 and 128).
+        assert_eq!(screen(&cache, &sp, 100..140), 2);
+        // Drawn again (another line chosen, a Search typed): no read.
+        assert_eq!(screen(&cache, &sp, 100..140), 0);
+        // Scrolled down and back: the block below (192) is read, then nothing.
+        assert_eq!(screen(&cache, &sp, 160..200), 1);
+        assert_eq!(screen(&cache, &sp, 100..140), 0);
+        assert_eq!(screen(&cache, &sp, 120..160), 0);
+        // Down the whole space: never more than 4 blocks of 64 kept.
+        for start in (0..1000).step_by(40) {
+            screen(&cache, &sp, start..(start + 40).min(1000));
+            let c = cache.lock().unwrap();
+            assert!(c.blocks.len() <= BLOCKS, "{} blocks", c.blocks.len());
+            assert!(c.blocks.iter().all(|(_, r)| r.len() <= BLOCK));
+        }
+        // Another build of the space: read again.
+        let other = space_of("grid2", 1000);
+        assert_eq!(screen(&cache, &other, 960..1000), 1);
+    }
+
+    #[test]
+    fn a_hit_keeps_the_others_in_the_order_last_used() {
+        let sp = space_of("grid_lru", 1000);
+        let cache = Mutex::new(Cache::default());
+        // Blocks A, B, C, D read in that order, then A used again.
+        for n in [0, 64, 128, 192, 0] {
+            with_row(&cache, &sp, n, |_| ());
+        }
+        let order = |c: &Mutex<Cache>| c.lock().unwrap().blocks.iter().map(|(at, _)| *at).collect::<Vec<_>>();
+        assert_eq!(order(&cache), vec![64, 128, 192, 0]);
+        // A miss drops B, the one used longest ago, not D.
+        with_row(&cache, &sp, 256, |_| ());
+        assert_eq!(order(&cache), vec![128, 192, 0, 256]);
+        assert_eq!(screen(&cache, &sp, 192..256), 0);
+    }
+
+    #[test]
+    fn a_live_batch_reads_only_the_block_it_ends() {
+        use crate::space::{Reading, SpaceFile};
+        use log_core::index::BytesSource;
+        use log_core::index::file::IndexedFile;
+        use log_core::space_view::ParsedFile;
+        let line = |i: usize| format!("2026-12-08 10:{:02}:{:02}.000 INFO api line {i}\n", i / 60 % 60, i % 60);
+        let src = Arc::new(BytesSource::new((0..1000).map(line).collect::<String>().into_bytes()));
+        let file = ParsedFile::from_indexed(IndexedFile::index_now(src.clone(), Default::default()).unwrap());
+        let s = crate::space::Space::of_read("live".into(), vec![SpaceFile::read("app.log".into(), "h:/a".into(), file.clone())], Reading::default(), 4, 2);
+        let sp = SharedSpace { id: 1, space: Arc::new(s), part: None };
+        let cache = Mutex::new(Cache::default());
+        // The newest rows on screen (blocks 896 and 960, cut at 1000).
+        assert_eq!(screen(&cache, &sp, 950..1000), 2);
+        src.append((1000..1010).map(line).collect::<String>().as_bytes());
+        file.indexed.as_ref().unwrap().extend().unwrap();
+        let next = SharedSpace { id: 1, space: Arc::new(sp.space.appended(&[1000]).expect("appended")), part: None };
+        // The rows kept are not read again; the block cut at the old end is.
+        assert_eq!(screen(&cache, &next, 950..960), 0);
+        assert_eq!(screen(&cache, &next, 960..1010), 1);
+        assert_eq!(screen(&cache, &next, 950..1010), 0);
+    }
 }

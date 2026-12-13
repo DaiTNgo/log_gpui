@@ -13,6 +13,7 @@ screens are not wired yet.
 cd crates/log_nsh
 ./bench/make-qjs-patch.sh          # FIRST, before any cargo or nsh command (see below)
 cargo run -- path/to/file.log      # the native window (macOS / Linux / Windows backend)
+cargo run --release -- file.log    # as shipped: thin LTO (dev builds optimize the dependencies too, see Cargo.toml)
 nsh check                          # cargo check of the crate and its tests
 nsh test                           # unit tests and tests/*.rs (nsh-testing, headless)
 cargo test --test smoke            # only the smoke test
