@@ -15,7 +15,6 @@ pub mod tab;
 
 use crate::device::{self, ConnEvent, Device, FileEntry, Kind, ShellIn, Store};
 use crate::file::fmt_clock;
-use crate::picker::config_dir;
 use crate::state::{Page, Ws};
 use nsh_base::{Terminal, TerminalApi};
 use nsh_core::element::desktop::{MenuItem, popup_menu_at};
@@ -656,9 +655,17 @@ fn downloads_dir() -> PathBuf {
     crate::picker::downloads_dir()
 }
 
+/// The name of the Device copies folder.
+pub const COPIES_FOLDER: &str = "device-copies";
+
 /// Where copies of a Device's files are kept to open as Log Spaces.
 pub fn copies_dir(name: &str) -> PathBuf {
-    config_dir().join("device-copies").join(name)
+    copies_root().join(name)
+}
+
+/// The Device copies folder, in the app's cache folder: one folder a Device.
+pub fn copies_root() -> PathBuf {
+    crate::picker::cache_dir().join(COPIES_FOLDER)
 }
 
 /// Runs one transfer in the background, its progress in Transfers.

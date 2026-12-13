@@ -195,20 +195,88 @@ pub fn ago(at: u64, now: u64) -> String {
 /// The most Recent entries kept.
 pub const RECENT_MAX: usize = 8;
 
-/// Where the app keeps its own files: `$LOG_NSH_CONFIG_DIR`, else the
-/// platform's config folder. This is log_nsh's own folder, apart from the
-/// `log_gpui` one log_core's `app_data_dir` gives (used by log_gpui only).
+/// The platform the app's folders are chosen for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Platform {
+    MacOs,
+    Windows,
+    Linux,
+}
+
+impl Platform {
+    pub fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Platform::MacOs
+        } else if cfg!(windows) {
+            Platform::Windows
+        } else {
+            Platform::Linux
+        }
+    }
+}
+
+/// What the choice of the app's folders reads from the environment.
+#[derive(Clone, Debug, Default)]
+pub struct DirEnv {
+    /// `$LOG_NSH_CONFIG_DIR`
+    pub config: Option<PathBuf>,
+    /// `$LOG_NSH_CACHE_DIR`
+    pub cache: Option<PathBuf>,
+    pub home: PathBuf,
+    /// `%APPDATA%` (the roaming profile)
+    pub appdata: Option<PathBuf>,
+    /// `%LOCALAPPDATA%`
+    pub local_appdata: Option<PathBuf>,
+    /// `$XDG_CONFIG_HOME`
+    pub xdg_config_home: Option<PathBuf>,
+}
+
+impl DirEnv {
+    pub fn read() -> Self {
+        let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+        DirEnv { config: var("LOG_NSH_CONFIG_DIR"), cache: var("LOG_NSH_CACHE_DIR"), home: home(), appdata: var("APPDATA"), local_appdata: var("LOCALAPPDATA"), xdg_config_home: var("XDG_CONFIG_HOME") }
+    }
+}
+
+/// The config folder on `platform` with the environment `env`.
+pub fn config_dir_for(platform: Platform, env: &DirEnv) -> PathBuf {
+    if let Some(d) = &env.config {
+        return d.clone();
+    }
+    match platform {
+        Platform::MacOs => env.home.join("Library/Application Support/log_nsh"),
+        Platform::Windows => env.appdata.clone().unwrap_or_else(|| env.home.clone()).join("log_nsh"),
+        Platform::Linux => env.xdg_config_home.clone().unwrap_or_else(|| env.home.join(".config")).join("log_nsh"),
+    }
+}
+
+/// The cache folder on `platform` with the environment `env`:
+/// `$LOG_NSH_CACHE_DIR`, else `$LOG_NSH_CONFIG_DIR` (one variable moves
+/// both), else `%LOCALAPPDATA%\log_nsh` on Windows, so it does not travel
+/// with a roaming profile. Everywhere else, and on Windows without
+/// `%LOCALAPPDATA%`, it is the config folder.
+pub fn cache_dir_for(platform: Platform, env: &DirEnv) -> PathBuf {
+    if let Some(d) = &env.cache {
+        return d.clone();
+    }
+    match (platform, &env.config, &env.local_appdata) {
+        (Platform::Windows, None, Some(local)) => local.join("log_nsh"),
+        _ => config_dir_for(platform, env),
+    }
+}
+
+/// Where the app keeps its settings and saved Log Spaces:
+/// `$LOG_NSH_CONFIG_DIR`, else the platform's config folder. This is
+/// log_nsh's own folder, apart from the `log_gpui` one log_core's
+/// `app_data_dir` gives (used by log_gpui only).
 pub fn config_dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("LOG_NSH_CONFIG_DIR") {
-        return PathBuf::from(d);
-    }
-    if cfg!(target_os = "macos") {
-        home().join("Library/Application Support/log_nsh")
-    } else if cfg!(windows) {
-        std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(home).join("log_nsh")
-    } else {
-        std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".config")).join("log_nsh")
-    }
+    config_dir_for(Platform::current(), &DirEnv::read())
+}
+
+/// Where the app keeps what can be large and made again (the archive cache,
+/// the Device copies): see [`cache_dir_for`].
+pub fn cache_dir() -> PathBuf {
+    cache_dir_for(Platform::current(), &DirEnv::read())
 }
 
 fn recent_file() -> PathBuf {
@@ -272,6 +340,50 @@ pub fn remember(list: &mut Vec<Recent>, r: Recent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn env() -> DirEnv {
+        DirEnv { home: "/home/u".into(), appdata: Some("/u/AppData/Roaming".into()), local_appdata: Some("/u/AppData/Local".into()), xdg_config_home: Some("/xdg".into()), ..Default::default() }
+    }
+
+    #[test]
+    fn on_windows_the_cache_folder_is_local_and_the_config_folder_roams() {
+        let e = env();
+        assert_eq!(config_dir_for(Platform::Windows, &e), PathBuf::from("/u/AppData/Roaming/log_nsh"));
+        assert_eq!(cache_dir_for(Platform::Windows, &e), PathBuf::from("/u/AppData/Local/log_nsh"));
+        // No %LOCALAPPDATA%: the cache stays with the config.
+        let e = DirEnv { local_appdata: None, ..env() };
+        assert_eq!(cache_dir_for(Platform::Windows, &e), PathBuf::from("/u/AppData/Roaming/log_nsh"));
+        // Neither: the home folder, as before.
+        let e = DirEnv { appdata: None, local_appdata: None, ..env() };
+        assert_eq!(config_dir_for(Platform::Windows, &e), PathBuf::from("/home/u/log_nsh"));
+        assert_eq!(cache_dir_for(Platform::Windows, &e), PathBuf::from("/home/u/log_nsh"));
+    }
+
+    #[test]
+    fn on_macos_and_linux_the_cache_folder_is_the_config_folder() {
+        let e = env();
+        assert_eq!(config_dir_for(Platform::MacOs, &e), PathBuf::from("/home/u/Library/Application Support/log_nsh"));
+        assert_eq!(cache_dir_for(Platform::MacOs, &e), config_dir_for(Platform::MacOs, &e));
+        assert_eq!(config_dir_for(Platform::Linux, &e), PathBuf::from("/xdg/log_nsh"));
+        assert_eq!(cache_dir_for(Platform::Linux, &e), PathBuf::from("/xdg/log_nsh"));
+        let e = DirEnv { xdg_config_home: None, ..env() };
+        assert_eq!(cache_dir_for(Platform::Linux, &e), PathBuf::from("/home/u/.config/log_nsh"));
+    }
+
+    #[test]
+    fn the_config_variable_alone_moves_both_folders_and_the_cache_one_only_the_cache() {
+        for p in [Platform::MacOs, Platform::Windows, Platform::Linux] {
+            let e = DirEnv { config: Some("/t/cfg".into()), ..env() };
+            assert_eq!(config_dir_for(p, &e), PathBuf::from("/t/cfg"), "{p:?}");
+            assert_eq!(cache_dir_for(p, &e), PathBuf::from("/t/cfg"), "{p:?}");
+            let e = DirEnv { config: Some("/t/cfg".into()), cache: Some("/t/cache".into()), ..env() };
+            assert_eq!(config_dir_for(p, &e), PathBuf::from("/t/cfg"), "{p:?}");
+            assert_eq!(cache_dir_for(p, &e), PathBuf::from("/t/cache"), "{p:?}");
+            let e = DirEnv { cache: Some("/t/cache".into()), ..env() };
+            assert_eq!(cache_dir_for(p, &e), PathBuf::from("/t/cache"), "{p:?}");
+            assert_ne!(config_dir_for(p, &e), PathBuf::from("/t/cache"), "{p:?}");
+        }
+    }
 
     #[test]
     fn splits_a_typed_path() {
