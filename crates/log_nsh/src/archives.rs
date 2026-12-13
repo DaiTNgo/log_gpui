@@ -91,18 +91,17 @@ fn expand_in(root: &Path, paths: &[PathBuf], names: &[String]) -> Result<(Vec<Pa
             }
             continue;
         };
-        let entries = archive::list(p, k).map_err(|e| format!("{}: {e}", p.display()))?;
+        // Listed and unpacked in the same pass: the Archive is decoded once.
+        let entries = archive_cache::unpack_all(root, p, k, ENTRY_LIMIT).map_err(|e| format!("{}: {e}", p.display()))?;
         if entries.is_empty() {
             return Err(format!("{}: no files inside", p.display()));
         }
-        let wanted: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
-        let got = archive_cache::unpack(root, p, k, &wanted, ENTRY_LIMIT).map_err(|e| format!("{}: {e}", p.display()))?;
         let arch_name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        for e in &entries {
-            let Some(Ok(path)) = got.get(&e.name) else { continue };
-            let short = e.name.rsplit('/').next().unwrap_or(&e.name).to_string();
+        for (entry, unpacked) in &entries {
+            let Ok(path) = unpacked else { continue };
+            let short = entry.rsplit('/').next().unwrap_or(entry).to_string();
             let name = if entries.len() > 1 { format!("{arch_name}/{short}") } else { names.get(i).cloned().unwrap_or(short) };
-            ORIGINS.lock().unwrap().get_or_insert_with(HashMap::new).insert(path.clone(), Origin { archive: p.clone(), entry: e.name.clone() });
+            ORIGINS.lock().unwrap().get_or_insert_with(HashMap::new).insert(path.clone(), Origin { archive: p.clone(), entry: entry.clone() });
             out.push(path.clone());
             out_names.push(name);
         }
@@ -186,6 +185,102 @@ mod tests {
         std::fs::remove_dir_all(&cache).unwrap();
         std::fs::remove_file(&gz).unwrap();
         assert_eq!(reopen_in(&cache, &gz, &entry), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn temp(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("log_nsh_arch_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A tar entry by hand: its header block, then its content padded to a block.
+    fn tar_entry(name: &str, kind: u8, content: &[u8]) -> Vec<u8> {
+        let mut h = [0u8; 512];
+        h[..name.len()].copy_from_slice(name.as_bytes());
+        h[100..108].copy_from_slice(b"0000644\0");
+        h[108..116].copy_from_slice(b"0000000\0");
+        h[116..124].copy_from_slice(b"0000000\0");
+        h[124..136].copy_from_slice(format!("{:011o}\0", content.len()).as_bytes());
+        h[136..148].copy_from_slice(b"00000000000\0");
+        h[148..156].copy_from_slice(b"        ");
+        h[156] = kind;
+        h[257..265].copy_from_slice(b"ustar\x0000");
+        let sum: u32 = h.iter().map(|&b| b as u32).sum();
+        h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+        let mut out = h.to_vec();
+        out.extend_from_slice(content);
+        out.resize(out.len().next_multiple_of(512), 0);
+        out
+    }
+
+    fn tar_gz(path: &Path, entries: &[Vec<u8>]) {
+        let mut enc = flate2_like(path);
+        enc.write_all(&entries.concat()).unwrap();
+        enc.write_all(&[0u8; 1024]).unwrap();
+    }
+
+    // disk-writes 06: one pass lists and unpacks; what the Log Space gets is as before.
+
+    #[test]
+    fn a_tar_gz_opens_as_its_entries_named_after_it() {
+        let dir = temp("targz");
+        let tgz = dir.join("logs.tar.gz");
+        tar_gz(&tgz, &[tar_entry("var/", b'5', b""), tar_entry("var/a.log", b'0', b"one\n"), tar_entry("__MACOSX/._a.log", b'0', b"fork"), tar_entry("var/b.log", b'0', b"two\n")]);
+        assert_eq!(kind(&tgz), Some(ArchiveKind::TarGz));
+        let plain = dir.join("plain.log");
+        std::fs::write(&plain, "x\n").unwrap();
+        let (paths, names) = expand_in(&dir.join("cache"), &[plain.clone(), tgz.clone()], &["given".to_string()]).unwrap();
+        assert_eq!(names, ["given", "logs.tar.gz/a.log", "logs.tar.gz/b.log"]);
+        assert_eq!(paths[0], plain);
+        assert_eq!(std::fs::read_to_string(&paths[1]).unwrap(), "one\n");
+        assert_eq!(std::fs::read_to_string(&paths[2]).unwrap(), "two\n");
+        assert_eq!(origin(&paths[2]), Some(Origin { archive: tgz.clone(), entry: "var/b.log".to_string() }));
+        // The names and sizes the Open picker lists are the same entries.
+        assert_eq!(entries(&tgz).unwrap(), [("var/a.log".to_string(), 4), ("var/b.log".to_string(), 4)]);
+        // A lone entry takes the name given, or its own.
+        let one = dir.join("one.tgz");
+        tar_gz(&one, &[tar_entry("var/a.log", b'0', b"one\n")]);
+        assert_eq!(expand_in(&dir.join("cache"), &[one.clone()], &[]).unwrap().1, ["a.log"]);
+        assert_eq!(expand_in(&dir.join("cache"), &[one], &["mine".to_string()]).unwrap().1, ["mine"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_archive_fails_and_leaves_nothing_unpacked() {
+        let dir = temp("damaged");
+        let cache = dir.join("cache");
+        let gz = dir.join("app.log.gz");
+        let mut enc = flate2_like(&gz);
+        enc.write_all(b"2026-12-08 10:00:00 INFO a\n").unwrap();
+        drop(enc);
+        let whole = std::fs::read(&gz).unwrap();
+        std::fs::write(&gz, &whole[..whole.len() - 12]).unwrap();
+        let err = expand_in(&cache, &[gz.clone()], &[]).unwrap_err();
+        assert!(err.contains("app.log.gz") && err.contains("damaged archive"), "{err}");
+
+        // Cut in its second entry: the first, whole, is not left either.
+        let tgz = dir.join("logs.tar.gz");
+        tar_gz(&tgz, &[tar_entry("a.log", b'0', b"one\n"), tar_entry("b.log", b'0', &[b'x'; 2000])]);
+        let whole = std::fs::read(&tgz).unwrap();
+        std::fs::write(&tgz, &whole[..1600]).unwrap();
+        let err = expand_in(&cache, &[tgz.clone()], &[]).unwrap_err();
+        assert!(err.contains("logs.tar.gz") && err.contains("damaged archive"), "{err}");
+
+        let left: Vec<_> = std::fs::read_dir(&cache).into_iter().flatten().flatten().flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten()).collect();
+        assert!(left.is_empty(), "{left:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_archive_with_no_files_inside_says_so() {
+        let dir = temp("empty");
+        let tgz = dir.join("empty.tar.gz");
+        tar_gz(&tgz, &[tar_entry("logs/", b'5', b"")]);
+        assert_eq!(kind(&tgz), Some(ArchiveKind::TarGz));
+        let err = expand_in(&dir.join("cache"), &[tgz], &[]).unwrap_err();
+        assert!(err.ends_with("empty.tar.gz: no files inside"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
