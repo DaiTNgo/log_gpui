@@ -1,6 +1,7 @@
 //! The Parsed View: its grid of rows, the column headers above it and the overview ruler beside it.
 
-use crate::file::ParsedRow;
+use crate::file::{Cell, ParsedRow};
+use std::borrow::Cow;
 use crate::kit::*;
 use crate::search::{Compiled, painted_marked, painted_message};
 use crate::marks::CellAt;
@@ -380,9 +381,39 @@ pub(crate) fn cell_paint(paint: &[(std::ops::Range<usize>, u32)], at: Option<usi
 /// A cell whose text can be selected, inside it only: to copy it (⌘C), or
 /// paint it (M, H, the Selection Menu a right click on it opens). `shown`
 /// is at `at` of row `n`'s stored line; `name` tells the row's cells apart.
-pub(crate) fn text_cell(v: View, w: Ws, n: usize, name: &str, shown: &str, at: CellAt) -> View {
-    let (name, shown) = (name.to_string(), shown.to_string());
-    v.selectable(true).selection_menu(move || w.text_menu()).on_text_selection_change(move |e: &TextSelectionEvent| w.text_selected(n, &name, &shown, at, &e.text, e.start))
+/// The handler keeps where the text is, not a copy of it: it is read when a
+/// selection comes, not each time the row is bound.
+pub(crate) fn text_cell(v: View, w: Ws, n: usize, name: Cow<'static, str>, shown: CellText, at: CellAt) -> View {
+    v.selectable(true).selection_menu(move || w.text_menu()).on_text_selection_change(move |e: &TextSelectionEvent| w.text_selected(n, &name, shown.text(), at, &e.text, e.start))
+}
+
+/// What a selectable cell shows, as its selection handler finds it again:
+/// shared with the row (its stored line, its file's name), not copied.
+#[derive(Clone, Debug)]
+pub(crate) enum CellText {
+    /// A cell of the row whose stored line is the `Text`.
+    Of(log_core::text::Text, Cell),
+    /// Not text of the line: the file's name (SOURCE).
+    Name(Arc<str>),
+}
+
+impl CellText {
+    /// `c`, a cell of `r`.
+    pub(crate) fn of(r: &ParsedRow, c: &Cell) -> Self {
+        CellText::Of(r.raw.clone(), c.clone())
+    }
+
+    /// The whole stored line of `r` (a stack trace line's MESSAGE).
+    pub(crate) fn line(r: &ParsedRow) -> Self {
+        CellText::Of(r.raw.clone(), Cell::Line { at: 0, len: r.raw.len() as u32 })
+    }
+
+    pub(crate) fn text(&self) -> &str {
+        match self {
+            CellText::Of(raw, c) => c.text(raw),
+            CellText::Name(s) => s,
+        }
+    }
 }
 
 /// Where a cell is in the stored line: known from the split, else found.
@@ -403,9 +434,11 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
     let raw = w.has_paint().then_some(r.raw.as_str());
     let paint = raw.map(|raw| w.paint_of(n, raw)).unwrap_or_default();
     let marks = |at: CellAt, shown: &str| cell_paint(&paint, raw.and_then(|raw| at.resolve(raw, shown)), shown.len());
-    let one = |v: View, name: &str, shown: &str, at: CellAt, color: u32| {
+    let one = |v: View, name: Cow<'static, str>, text: CellText, at: CellAt, color: u32| {
+        let shown = text.text();
         let body = painted_marked(shown, color, hl, selected, &format!("hit-{n}-{name}"), &marks(at, shown));
-        text_cell(v, w, n, name, shown, at).row_id(|| format!("cell-{name}-{}", n + 1)).child(body)
+        let v = v.row_id(|| format!("cell-{name}-{}", n + 1));
+        text_cell(v, w, n, name, text, at).child(body)
     };
     let wd = w.widths.get();
     let mut row = view()
@@ -417,32 +450,36 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
         .child(gutter(w, Gutter::grid(w), n, n, n + 1, r.marker, g));
     for c in layout {
         row = row.child(match c {
-            ViewCol::Time => one(cell(wd.time).border_r(px(1.0)).border_color(rgb(pal::LINE.get())), "time", r.time(), at_or(r.time.at(), false), pal::MUTED.get()),
+            ViewCol::Time => one(cell(wd.time).border_r(px(1.0)).border_color(rgb(pal::LINE.get())), "time".into(), CellText::of(r, &r.time), at_or(r.time.at(), false), pal::MUTED.get()),
             ViewCol::Source => {
                 let c = if look.value_colors { value_color(&r.source) } else { pal::SOURCE.get() };
-                one(cell(wd.source), "source", &r.source, CellAt::Outside, c)
+                one(cell(wd.source), "source".into(), CellText::Name(r.source.clone()), CellAt::Outside, c)
             }
             ViewCol::Level => {
                 let at = at_or(r.level.at(), false);
                 let body = painted_marked(r.level(), r.level_color, hl, selected, &format!("hit-{n}-level"), &marks(at, r.level())).font_weight(if r.marker.is_some() { weight::semibold() } else { weight::normal() });
-                text_cell(cell(wd.level), w, n, "level", r.level(), at).row_id(|| format!("cell-level-{}", n + 1)).child(body)
+                text_cell(cell(wd.level).row_id(|| format!("cell-level-{}", n + 1)), w, n, "level".into(), CellText::of(r, &r.level), at).child(body)
             }
             ViewCol::Module => {
                 let c = if look.value_colors { value_color(r.tag()) } else { pal::SYN_MODULE.get() };
-                one(cell(wd.module), "module", r.tag(), at_or(r.tag.at(), false), c)
+                one(cell(wd.module), "module".into(), CellText::of(r, &r.tag), at_or(r.tag.at(), false), c)
             }
             ViewCol::Field(key) | ViewCol::Detected(key) => {
-                let (v, at) = r.field(key);
-                let at = at_or(at, false);
-                let c = if look.value_colors { value_color(v) } else { pal::FG2.get() };
-                one(cell(wd.det(key)), key, v, at, c)
+                // The row's own key (`&'static`) names it: nothing copied.
+                let (name, text) = match r.fields.iter().find(|(k, _)| k == key) {
+                    Some((k, c)) => (Cow::Borrowed(*k), CellText::of(r, c)),
+                    None => (Cow::Owned(key.clone()), CellText::Of(r.raw.clone(), Cell::default())),
+                };
+                let at = at_or(r.field(key).1, false);
+                let c = if look.value_colors { value_color(text.text()) } else { pal::FG2.get() };
+                one(cell(wd.det(key)), name, text, at, c)
             }
         });
     }
     {
         let at = at_or(r.message.at(), true);
         let body = painted_message(r.message(), font::MONO, look.syntax, hl, selected, &format!("hit-{n}"), &marks(at, r.message()));
-        row = row.child(text_cell(view().flex_1().px(px(sp::MD)).overflow_hidden(), w, n, "msg", r.message(), at).row_id(|| format!("msg-{}", n + 1)).child(body));
+        row = row.child(text_cell(view().flex_1().px(px(sp::MD)).overflow_hidden().row_id(|| format!("msg-{}", n + 1)), w, n, "msg".into(), CellText::of(r, &r.message), at).child(body));
     }
     row
 }

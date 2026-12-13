@@ -30,8 +30,8 @@
 //! The group lives in the Log Space's view for the session only
 //! (`saved::ViewState`): nothing of it is kept over a restart or a closed tab.
 
-use crate::file::{ParsedRow, spans_of};
-use crate::grid::{Gutter, GutterState, at_or, cell, cell_paint, gutter, text_cell};
+use crate::file::{Cell, ParsedRow, spans_of};
+use crate::grid::{CellText, Gutter, GutterState, at_or, cell, cell_paint, gutter, text_cell};
 use crate::marks::CellAt;
 use crate::kit::*;
 use crate::layers::{Paint, Span, hit_spans, render_layers};
@@ -941,6 +941,18 @@ fn painted(s: &str, color: u32, syntax: bool, search: Option<&Compiled>, find: O
     })
 }
 
+/// What a cell of the pane is called in a selection (`grid::text_cell`):
+/// made only for a field, the fixed cells' names are not copied.
+fn fp_name(part: &str) -> std::borrow::Cow<'static, str> {
+    match part {
+        "time" => "fp-time".into(),
+        "source" => "fp-source".into(),
+        "level" => "fp-level".into(),
+        "module" => "fp-module".into(),
+        key => format!("fp-{key}").into(),
+    }
+}
+
 /// A line of the tab: the Main View's columns, in its order (Detected Fields
 /// switched on included); a stack trace line has "_" in all
 /// but MESSAGE. Each cell's text can be selected as in the Parsed View
@@ -956,12 +968,14 @@ fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, current: bool, cont: bool, raw
     // Markers and Text Highlights, in bytes of the stored line.
     let paint = if w.has_paint() { w.paint_of(n, raw) } else { Vec::new() };
     let marks = |place: CellAt, s: &str| cell_paint(&paint, place.resolve(raw, s), s.len());
-    let under = |v: View, s: &str, place: CellAt, color: u32, part: &str| {
+    let under = |v: View, text: CellText, place: CellAt, color: u32, part: &str| {
         if cont {
             return v.child(mono("_").text_color(rgb(pal::GHOST.get())));
         }
+        let s = text.text();
         let body = painted(s, color, false, search, find, find_here, &marks(place, s), &format!("{id}-{part}"));
-        text_cell(v, w, n, &format!("fp-{part}"), s, place).test_id(&format!("fp-{part}-{}", n + 1)).child(body)
+        let v = v.test_id(&format!("fp-{part}-{}", n + 1));
+        text_cell(v, w, n, fp_name(part), text, place).child(body)
     };
     let wd = w.widths.get();
     let mut v = view()
@@ -975,22 +989,24 @@ fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, current: bool, cont: bool, raw
     // The Main View's columns, in its order (ADR-0022).
     for c in layout {
         v = v.child(match c {
-            ViewCol::Time => under(cell(wd.time).border_r(px(1.0)).border_color(rgb(pal::LINE.get())), r.time(), at_or(r.time.at(), false), pal::MUTED.get(), "time"),
-            ViewCol::Source => under(cell(wd.source), &r.source, CellAt::Outside, if vc { crate::grid::value_color(&r.source) } else { pal::SOURCE.get() }, "source"),
-            ViewCol::Level => under(cell(wd.level), r.level(), at_or(r.level.at(), false), r.level_color, "level"),
-            ViewCol::Module => under(cell(wd.module), r.tag(), at_or(r.tag.at(), false), if vc { crate::grid::value_color(r.tag()) } else { pal::SYN_MODULE.get() }, "module"),
+            ViewCol::Time => under(cell(wd.time).border_r(px(1.0)).border_color(rgb(pal::LINE.get())), CellText::of(r, &r.time), at_or(r.time.at(), false), pal::MUTED.get(), "time"),
+            ViewCol::Source => under(cell(wd.source), CellText::Name(r.source.clone()), CellAt::Outside, if vc { crate::grid::value_color(&r.source) } else { pal::SOURCE.get() }, "source"),
+            ViewCol::Level => under(cell(wd.level), CellText::of(r, &r.level), at_or(r.level.at(), false), r.level_color, "level"),
+            ViewCol::Module => under(cell(wd.module), CellText::of(r, &r.tag), at_or(r.tag.at(), false), if vc { crate::grid::value_color(r.tag()) } else { pal::SYN_MODULE.get() }, "module"),
             ViewCol::Field(key) | ViewCol::Detected(key) => {
                 let (val, at) = r.field(key);
-                let at = at_or(at, false);
-                under(cell(wd.det(key)), val, at, if vc { crate::grid::value_color(val) } else { pal::FG2.get() }, key)
+                let color = if vc { crate::grid::value_color(val) } else { pal::FG2.get() };
+                let text = r.fields.iter().find(|(k, _)| k == key).map_or_else(|| CellText::Of(r.raw.clone(), Cell::default()), |(_, c)| CellText::of(r, c));
+                under(cell(wd.det(key)), text, at_or(at, false), color, key)
             }
         });
     }
     {
         // A stack trace line shows its whole text.
-        let (msg, place) = if cont { (raw, CellAt::At(0)) } else { (r.message(), at_or(r.message.at(), true)) };
+        let (text, place) = if cont { (CellText::line(r), CellAt::At(0)) } else { (CellText::of(r, &r.message), at_or(r.message.at(), true)) };
+        let msg = text.text();
         let body = painted(msg, pal::SYN_TEXT.get(), syntax, search, find, find_here, &marks(place, msg), &id).text_size(px(font::MONO));
-        v = v.child(text_cell(view().flex_1().px(px(sp::MD)).overflow_hidden(), w, n, "fp-msg", msg, place).test_id(&format!("fp-msg-{}", n + 1)).child(body));
+        v = v.child(text_cell(view().flex_1().px(px(sp::MD)).overflow_hidden().test_id(&format!("fp-msg-{}", n + 1)), w, n, "fp-msg".into(), text, place).child(body));
     }
     v
 }
