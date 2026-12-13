@@ -136,6 +136,9 @@ fn native(registry: &mut Registry) {
 #[component]
 pub fn App() -> impl IntoElement {
     let w = Ws::new();
+    // Unit tests of the MCP tools reach the window through a bridge.
+    #[cfg(test)]
+    mcp::cmds::testing::hook(w);
     kit::bars::install();
     // Every Shell's emulator: nsh's own, in the palette's colors (the page is light in any appearance).
     provide_context(nsh_base::TerminalEmulatorFactory::new(|size, scrollback| Box::new(ansi::Lit::new(size, scrollback))));
