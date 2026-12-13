@@ -31,10 +31,7 @@ const CEILINGS: &[(&str, usize)] = &[
     ("devices/settings.rs", 65),
     ("devices/tab.rs", 61),
     ("focus_pane.rs", 30),
-    ("grid.rs", 33),
-    ("history.rs", 21),
     ("inspector.rs", 22),
-    ("layers.rs", 1),
     ("left_dock.rs", 34),
     ("lib.rs", 2),
     ("live/picker.rs", 69),
@@ -42,7 +39,6 @@ const CEILINGS: &[(&str, usize)] = &[
     ("log_format_ui.rs", 154),
     ("palette_ui.rs", 51),
     ("picker_ui.rs", 114),
-    ("right_dock.rs", 191),
     ("settings.rs", 114),
     ("space_ask.rs", 18),
     ("start.rs", 39),
@@ -51,8 +47,6 @@ const CEILINGS: &[(&str, usize)] = &[
     ("terminal.rs", 86),
     ("theme_ui.rs", 41),
     ("title.rs", 18),
-    ("view_bar.rs", 1),
-    ("view_nav.rs", 4),
 ];
 
 const INT_SUFFIXES: &[&str] = &[

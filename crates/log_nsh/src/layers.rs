@@ -4,6 +4,7 @@
 //! it; [`render`] draws the pieces as one text, each painted as its caller
 //! decides (which layer wins, and the test ids of its painted stretches).
 
+use crate::kit::radius;
 use nsh_core::prelude::*;
 use std::ops::Range;
 
@@ -72,7 +73,7 @@ pub fn render(s: &str, out: Text, segs: &[Segment], mut paint: impl FnMut(&[Opti
             t = t.bg(rgb(c));
         }
         if let Some(id) = p.id {
-            t = t.rounded(px(2.0)).test_id(&id);
+            t = t.rounded(px(radius::XS)).test_id(&id);
         }
         out.child(t)
     })

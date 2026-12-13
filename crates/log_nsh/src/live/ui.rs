@@ -19,16 +19,16 @@ const MORE: &str = "M8 13.5v-8 M4.5 9L8 5.5l3.5 3.5 M3 2.5h10";
 const LOST: &str = "M2 8h4 M10 8h4 M6.5 4.5l3 7";
 const BIN: &str = "M3 4.5h10 M6 4.5V3h4v1.5 M4.5 4.5l.7 8.5h5.6l.7-8.5";
 
-/// Pause (Resume) and Clear, at the right of the log tab's top bar: only while the tab is live.
+/// Pause (Resume) and Clear, at the right of the log tab's top bar: only while
+/// the tab is live. Their room is kept on every log tab, so Search and Go to
+/// time stay where they are between a Static and a Live tab (ticket 15).
 pub fn top_buttons(w: Ws) -> View {
-    view().flex_none().child(dynamic(move || {
+    view().flex_none().ml(px(sp::LG)).w(px(2.0 * size::BTN + sp::XXS)).h(px(size::BTN)).child(dynamic(move || {
         let Some((_, _, info)) = super::shown(w) else { return view() };
         let paused = info.paused.is_some();
-        // Its own room on the left, only while it shows (the view bar has no gap).
         view()
             .flex_row()
             .items_center()
-            .ml(px(sp::LG))
             .gap(px(sp::XXS))
             .child(icon_btn(
                 if paused { PLAY } else { PAUSE },
@@ -81,7 +81,9 @@ fn act(label: impl Into<SharedString>, id: &str, primary: bool, go: impl Fn() + 
         .child(ui(label.into()).text_size(px(12.0)).text_color(rgb(if primary { pal::BG.get() } else { pal::FG.get() })))
 }
 
-/// Load more, with ▾ for another count than the Load More Step.
+/// Load more, with ▾ for another count than the Load More Step. Always the
+/// last of a Break's buttons, so it stays at the strip's right end whatever
+/// comes before it (ticket 17); while older lines are read it shows off.
 fn load_more_button(w: Ws, info: &Info) -> View {
     let step = info.limits.step;
     let full = info.limits.full;
@@ -123,14 +125,14 @@ fn top_strip(w: Ws, info: &Info, f: &FileInfo) -> Option<View> {
             MORE,
             false,
             "live-top",
-            vec![act("Cancel", "live-load-cancel", false, move || super::cancel_load(w))],
+            vec![act("Cancel", "live-load-cancel", false, move || super::cancel_load(w)), load_more_button(w, info).opacity(alpha::DISABLED).pointer_events(PointerEvents::None)],
         ),
         Top::Extended => strip(
             format!("{label} · {} lines held, Extended — new lines no longer push these out", grouped(f.held)),
             ic::UP,
             false,
             "live-top",
-            vec![load_more_button(w, info), act("Back to Live Window", "live-back-window", false, move || super::back_to_window(w))],
+            vec![act("Back to Live Window", "live-back-window", false, move || super::back_to_window(w)), load_more_button(w, info)],
         ),
         Top::Generation(e) => strip(
             format!("{label} · this is line 1 of {} — {} ({}) is on {}", f.name, e.name, log_core::units::format_bytes(e.size), f.device),

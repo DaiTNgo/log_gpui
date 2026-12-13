@@ -80,6 +80,21 @@ fn seed(root: &PathBuf) {
     std::fs::write(root.join("cfg/settings.tsv"), "liveWindow\t20\nloadMore\t10\nfullRead\t35\n").unwrap();
 }
 
+/// The room between `sel`'s right edge and the view bar's: the same on every log tab.
+fn to_bar_end(app: &Headless, sel: &str) -> f32 {
+    let right = |s: &str| {
+        let b = app.screen().layout(s).unwrap().unwrap_or_else(|| panic!("{s} not shown")).bounds;
+        b.origin.x.0 + b.size.width.0
+    };
+    right("id:viewbar") - right(sel)
+}
+
+/// Where `sel`'s right edge is.
+fn right_edge(app: &Headless, sel: &str) -> f32 {
+    let b = app.screen().layout(sel).unwrap().unwrap_or_else(|| panic!("{sel} not shown")).bounds;
+    b.origin.x.0 + b.size.width.0
+}
+
 fn open_on(app: &mut Headless, q: &str) {
     app.press_key("mod+o").unwrap();
     settle(app, 150);
@@ -124,6 +139,7 @@ fn live_log_spaces() {
     until(&mut app, "following", |a| has(a, "4 lines") && has(a, "Live · prod-2"));
     assert!(shows(&app, "id:live-following"), "Follow is on");
     assert!(shows(&app, "id:live-pause") && shows(&app, "id:live-clear"), "Pause and Clear in the top bar while live");
+    let go_to_live = to_bar_end(&app, "id:go-to-time");
     assert!(has(&app, "api line 2") && has(&app, "api line 3"), "both files merged: {:?}", texts(&app));
     // A Live Log Space on a Device has the Terminal: ⌃` opens it, a tab of the Bottom View.
     app.press_key("ctrl+`").unwrap();
@@ -262,8 +278,10 @@ fn live_log_spaces() {
     settle(&mut app, 100);
     assert_eq!(menu(&app), vec!["Follow other files…", "Open Device", "Download", "Copy path", "Rename…", "Remove Log Space"]);
     app.close_menu().unwrap();
+    let load_more = right_edge(&app, "id:live-load-more");
     app.press("id:live-load-more").unwrap();
     until(&mut app, "loaded 10 more", |a| has(a, "30 lines"));
+    assert_eq!(right_edge(&app, "id:live-load-more"), load_more, "Load more stays where it was pressed (ticket 17)");
     assert!(fake.told("/var/log/big/big.log").contains(&SourceCommand::SetWindow(30)));
     assert!(has(&app, "prod-2:/var/log/big/big.log · 30 lines held, Extended — new lines no longer push these out"), "{:?}", texts(&app));
     assert!(has(&app, "api line 20"), "the oldest line read shows");
@@ -277,6 +295,8 @@ fn live_log_spaces() {
     app.press("id:live-open-full").unwrap();
     until(&mut app, "opened in full", |_| root.join("downloads/big.log").exists());
     until(&mut app, "the copy opens as a Static Log Space", |a| has(a, "50 lines") && has(a, "Static · 1 file"));
+    assert!(!shows(&app, "id:live-pause"), "no Pause on a Static tab");
+    assert_eq!(to_bar_end(&app, "id:go-to-time"), go_to_live, "Go to time stays put between a Live and a Static tab (ticket 15)");
 
     // ---- A Remote Command: its output is the log.
     open_on(&mut app, "prod-2$ kubectl logs -f worker");

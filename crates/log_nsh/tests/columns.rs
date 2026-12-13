@@ -223,7 +223,8 @@ fn one_switch_per_column_for_both_views_kept_per_log_space() {
     // As wide in both views: its values ("eu", "us") are shorter than its
     // header ("region" and "detected"), so the header sets the width.
     let width = |id: &str| app.screen().layout(&format!("id:{id}")).unwrap().unwrap().bounds.size.width.0;
-    let header = (16.0 + 6.0 * 7.2 + 49.0_f32).ceil();
+    // Padding 2 × 8, six 11 pt caps of 7.2, the 4 pt gap, "detected" (8 × 0.55 em at 10.5 pt).
+    let header = (16.0 + 6.0 * 7.2 + 4.0 + 8.0 * 0.55 * 10.5_f32).ceil();
     assert!((width("columns-head-region") - header).abs() < 1.0 && (width("fp-columns-head-region") - header).abs() < 1.0, "region {} / {}", width("columns-head-region"), width("fp-columns-head-region"));
 
     // Back to the first Log Space: LEVEL still hidden there.
