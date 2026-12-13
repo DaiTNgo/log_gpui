@@ -280,13 +280,9 @@ fn shell(w: Ws, name: String) -> View {
         move || {
             let (x, y) = menu_at.get();
             let item = |label: &'static str, id: &'static str, go: Box<dyn Fn()>| {
-                view()
+                row_btn()
                     .h(px(28.0))
                     .px(px(12.0))
-                    .flex_row()
-                    .items_center()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(pal::HOVER.get())))
                     .test_id(id)
                     .on_press(move || go())
                     .child(ui(label).text_color(rgb(pal::FG.get())))
@@ -394,15 +390,11 @@ pub fn status_bar(w: Ws, name: String) -> View {
         if running > 0 && !transfers_shown {
             let n2 = n.clone();
             v = v.child(
-                view()
-                    .flex_row()
-                    .items_center()
+                row_btn()
                     .gap(px(5.0))
                     .px(px(7.0))
                     .py(px(2.0))
                     .rounded(px(4.0))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(pal::HOVER.get())))
                     .label("Show Transfers")
                     .test_id("dev-xchip")
                     .on_press(move || {

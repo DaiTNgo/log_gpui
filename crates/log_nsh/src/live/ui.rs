@@ -227,14 +227,10 @@ pub fn follow_chip(w: Ws) -> View {
         let chip = if w.live.at_end.get() {
             view().flex_row().items_center().gap(px(6.0)).px(px(6.0)).py(px(1.0)).rounded(px(4.0)).bg(rgb(pal::OK_SOFT.get())).test_id("live-following").child(ui("Following").text_size(px(12.0)).text_color(rgb(pal::OK_TEXT.get())))
         } else {
-            view()
-                .flex_row()
-                .items_center()
+            row_btn()
                 .px(px(6.0))
                 .py(px(1.0))
                 .rounded(px(4.0))
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                 .test_id("live-follow")
                 .label("Follow: back to the newest line")
                 .on_press(move || super::follow_end(w))

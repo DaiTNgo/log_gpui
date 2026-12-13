@@ -139,7 +139,7 @@ pub fn go_to_field(w: Ws) -> View {
             if has() {
                 let ok = gt_target().is_some();
                 field_btn()
-                    .hover(|s| s.bg(rgb(pal::HOVER.get())))
+                    .hover_bg()
                     .opacity(if ok { 1.0 } else { 0.6 })
                     .label("Go to time")
                     .test_id("go-to-time-go")
@@ -226,7 +226,7 @@ pub fn search_field(w: Ws) -> View {
     });
     let arrow = move |glyph: &'static str, label: &'static str, id: &'static str, forward: bool| {
         field_btn()
-            .hover(|s| s.bg(rgb(pal::HOVER.get())))
+            .hover_bg()
             .label(label)
             .test_id(id)
             .on_press(move || step(forward))

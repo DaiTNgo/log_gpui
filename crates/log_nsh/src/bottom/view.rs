@@ -86,14 +86,7 @@ fn body(w: Ws, k: FpTab) -> View {
 }
 
 fn btn(w: Ws, path: &'static str, label: &'static str, id: String, press: impl Fn(Ws, Point<Points>) + 'static) -> View {
-    view()
-        .w(px(22.0))
-        .h(px(22.0))
-        .rounded(px(4.0))
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .hover(|s| s.bg(rgb(pal::HOVER.get())))
+    box_btn(22.0, 22.0, 4.0)
         .label(label)
         .test_id(&id)
         .on_press(move |e: &PressEvent| press(w, e.page_position))
@@ -346,9 +339,7 @@ fn tab_row(w: Ws) -> View {
             for k in KINDS {
                 if l.place(k) == Place::Window && (k != FpTab::Terminal || live) {
                     v = v.child(
-                        view()
-                            .flex_row()
-                            .items_center()
+                        row_btn()
                             .flex_shrink_0()
                             .self_center()
                             .mt(px(-4.0))
@@ -358,8 +349,6 @@ fn tab_row(w: Ws) -> View {
                             .rounded(px(4.0))
                             .border(px(1.0))
                             .border_color(rgb(pal::LINE.get()))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(pal::HOVER.get())))
                             .label("In a window of its own — click to bring it back as a tab")
                             .test_id(&format!("bv-chip-{}", id_of(k)))
                             .on_press(move || move_to(w, k, Place::Tab))

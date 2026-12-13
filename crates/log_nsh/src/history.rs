@@ -292,16 +292,9 @@ pub fn button(w: Ws, which: Which) -> View {
     let h = w.hist.of(which);
     let empty = move || h.with(|h| h.items.is_empty());
     let open = move || w.hist.open.get() == Some(which);
-    view()
-        .w(px(size::BTN_SM))
-        .h(px(size::BTN_SM))
+    box_btn(size::BTN_SM, size::BTN_SM, radius::MD)
         .flex_none()
-        .rounded(px(radius::MD))
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
         .bg(move || if open() { rgb(pal::ACCENT_SOFT.get()) } else { rgba(0) })
-        .hover(|s| s.bg(rgb(pal::HOVER.get())))
         .opacity(move || if empty() && !open() { 0.45_f32 } else { 1.0 })
         // Pressed, it leaves the keyboard in the field: no blur, so what is
         // being typed is not written (the field was not left).
@@ -381,7 +374,7 @@ pub fn list(w: Ws, which: Which, anchor: ElementRef, width: f32) -> View {
                         .rounded(px(4.0))
                         .items_center()
                         .justify_center()
-                        .hover(|s| s.bg(rgb(pal::HOVER.get())))
+                        .hover_bg()
                         .focusable(false)
                         .label("Remove from history")
                         .test_id(&format!("{id}-remove-{}", i + 1))

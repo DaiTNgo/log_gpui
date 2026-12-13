@@ -68,15 +68,8 @@ fn footer(w: Ws, name: String) -> View {
         let (n, n2, n3) = (name.clone(), name.clone(), name.clone());
         let on = move || devs.rt_of(&n).panel == p;
         let on2 = on.clone();
-        view()
+        box_btn(26.0, 22.0, 4.0)
             .relative()
-            .w(px(26.0))
-            .h(px(22.0))
-            .rounded(px(4.0))
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(pal::HOVER.get())))
             .label(tip)
             .test_id(id)
             .on_press(move || devs.update(&n2, |rt| rt.panel = p))
@@ -122,16 +115,9 @@ fn path_of_uri(uri: &str) -> PathBuf {
 }
 
 fn tool(path: &'static str, tip: String, id: &'static str, enabled: bool, on: bool, go: impl Fn() + 'static) -> View {
-    view()
-        .w(px(26.0))
-        .h(px(24.0))
-        .rounded(px(5.0))
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
+    box_btn(26.0, 24.0, 5.0)
         .opacity(if enabled { 1.0 } else { 0.4 })
         .bg(rgb(if on { pal::ACCENT_SOFT.get() } else { pal::DOCK.get() }))
-        .hover(|s| s.bg(rgb(pal::HOVER.get())))
         .label(tip)
         .test_id(id)
         .on_press(move || {
@@ -143,12 +129,27 @@ fn tool(path: &'static str, tip: String, id: &'static str, enabled: bool, on: bo
 }
 
 fn files_panel(w: Ws, name: String) -> View {
-    let devs = w.dev;
     // Asking before a Delete, and the name of a new folder: only while this panel shows.
     let confirm: Signal<Option<Vec<(String, bool)>>> = signal(None);
     let new_folder: Signal<Option<String>> = signal(None);
-    let n = name.clone();
-    let toolbar = dynamic(move || {
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .test_id("dev-files-panel")
+        .child(toolbar(w, &name, confirm, new_folder))
+        .child(path_row(w, &name))
+        .child(new_folder_row(w, &name, new_folder))
+        .child(ask_delete(w, &name, confirm))
+        .child(list_box(w, &name))
+        .child(done_note(w, &name))
+        .child(selection(w, &name))
+}
+
+/// The icon-only toolbar: Upload, Download, New folder, Delete, Follow the Shell's folder, Refresh.
+fn toolbar(w: Ws, name: &str, confirm: Signal<Option<Vec<(String, bool)>>>, new_folder: Signal<Option<String>>) -> impl IntoElement {
+    let devs = w.dev;
+    let n = name.to_string();
+    dynamic(move || {
         let rt = devs.rt_of(&n);
         let picks = picked(&rt);
         let names: Vec<String> = picks.iter().map(|p| p.rsplit('/').next().unwrap_or(p).to_string()).collect();
@@ -205,10 +206,13 @@ fn files_panel(w: Ws, name: String) -> View {
                 },
             ))
             .child(tool(tic::REFRESH, "Refresh".to_string(), "dev-refresh", true, false, move || super::list(w, &d, &devs.rt_of(&d).path)))
-    });
+    })
+}
 
-    // The path: a folder lists it, a file ticks it, a glob picks what it matches.
-    let n = name.clone();
+/// The path: a folder lists it, a file ticks it, a glob picks what it matches.
+fn path_row(w: Ws, name: &str) -> View {
+    let devs = w.dev;
+    let n = name.to_string();
     let path_sig = signal(devs.rt_of(&n).path);
     let n2 = n.clone();
     // Files moves by itself (a folder clicked, the Shell's folder): the field follows.
@@ -221,7 +225,7 @@ fn files_panel(w: Ws, name: String) -> View {
     });
     let (n3, n4, n5) = (n.clone(), n.clone(), n.clone());
     let up_dir = computed(move || devs.rt_of(&n5).dir);
-    let path_row = view()
+    view()
         .flex_none()
         .px(px(8.0))
         .pt(px(6.0))
@@ -286,11 +290,13 @@ fn files_panel(w: Ws, name: String) -> View {
         )
         .child(when(move || device::is_glob(&path_sig.get()), || {
             text("A glob: every file of the folder it matches is picked.").font_family(SANS).text_size(px(11.0)).text_color(rgb(pal::HINT.get())).test_id("dev-glob-hint")
-        }));
+        }))
+}
 
-    // A new folder's name; Enter makes it.
-    let n = name.clone();
-    let mk = when(move || new_folder.get().is_some(), move || {
+/// A new folder's name; Enter makes it.
+fn new_folder_row(w: Ws, name: &str, new_folder: Signal<Option<String>>) -> impl IntoElement {
+    let n = name.to_string();
+    when(move || new_folder.get().is_some(), move || {
         let text_sig = signal(String::new());
         let n = n.clone();
         view().flex_none().flex_row().gap(px(6.0)).px(px(8.0)).pb(px(6.0)).child(
@@ -315,11 +321,13 @@ fn files_panel(w: Ws, name: String) -> View {
                 .test_id("dev-mkdir-name"),
         )
         .child(super::tab::button("Cancel", "dev-mkdir-cancel", false, move || new_folder.set(None)))
-    });
+    })
+}
 
-    // Delete asks first.
-    let n = name.clone();
-    let ask_delete = when(move || confirm.get().is_some(), move || {
+/// Delete asks first.
+fn ask_delete(w: Ws, name: &str, confirm: Signal<Option<Vec<(String, bool)>>>) -> impl IntoElement {
+    let n = name.to_string();
+    when(move || confirm.get().is_some(), move || {
         let items = confirm.get().unwrap_or_default();
         let what: Vec<String> = items.iter().map(|(p, _)| p.rsplit('/').next().unwrap_or(p).to_string()).collect();
         let n = n.clone();
@@ -345,83 +353,14 @@ fn files_panel(w: Ws, name: String) -> View {
                     }))
                     .child(super::tab::button("Cancel", "dev-delete-cancel", false, move || confirm.set(None))),
             )
-    });
+    })
+}
 
-    let n = name.clone();
-    let listing = dynamic(move || {
-        let rt = devs.rt_of(&n);
-        let mut v = view().pb(px(6.0)).test_id("dev-files");
-        v = v.child(
-            view()
-                .h(px(24.0))
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .pl(px(32.0))
-                .pr(px(34.0))
-                .child(cap("Name").flex_1())
-                .child(cap("Size").w(px(56.0)).flex_none().text_right())
-                .child(cap("Modified").w(px(56.0)).flex_none().text_right()),
-        );
-        match &rt.entries {
-            None => v = v.child(text("Listing…").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::FAINT.get())).px(px(12.0)).py(px(6.0))),
-            Some(Err(e)) => v = v.child(text(format!("Could not list {}: {e}", rt.dir)).font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::ERROR.get())).px(px(12.0)).py(px(6.0)).test_id("dev-list-error")),
-            Some(Ok(entries)) => {
-                if entries.is_empty() {
-                    v = v.child(text("This folder is empty.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::FAINT.get())).px(px(12.0)).py(px(6.0)));
-                }
-                let picks = picked(&rt);
-                let glob = device::is_glob(&rt.path);
-                for e in entries {
-                    v = v.child(file_row(w, &n, &rt, e, &picks, glob));
-                }
-            }
-        }
-        v
-    });
-
-    // Files dragged over the list: drop them to upload here.
-    let (n, nd) = (name.clone(), name.clone());
-    let drop_note = when(move || devs.rt_of(&nd).dropping, {
-        let n = name.clone();
-        move || {
-            let dir = devs.rt_of(&n).dir;
-            view()
-                .absolute()
-                .top(px(0.0))
-                .left(px(0.0))
-                .right(px(0.0))
-                .bottom(px(0.0))
-                .m(px(6.0))
-                .rounded(px(8.0))
-                .border_2()
-                .border_color(rgb(pal::ACCENT.get()))
-                .bg(rgba((pal::ACCENT_SOFT.get() << 8) | 0xE6))
-                .items_center()
-                .justify_center()
-                .test_id("dev-drop")
-                .child(ui("Drop to upload").font_weight(FontWeight(600)).text_color(rgb(pal::ACCENT.get())))
-                .child(mono(format!("→ {n}:{dir}")).text_size(px(11.5)).text_color(rgb(pal::ACCENT.get())))
-        }
-    });
-    let (na, nb, nc) = (n.clone(), n.clone(), n.clone());
-    let list_box = view()
-        .flex_1()
-        .min_h(px(0.0))
-        .relative()
-        .on_file_drag_enter(move |_: &FileDragEvent| devs.update(&na, |rt| rt.dropping = true))
-        .on_file_drag_leave(move |_: &()| devs.update(&nb, |rt| rt.dropping = false))
-        .on_file_drop(move |e: &FileDropEvent| {
-            let paths: Vec<PathBuf> = e.uris.iter().map(|u| path_of_uri(u)).collect();
-            super::upload(w, &nc, paths);
-        })
-        .test_id("dev-drop-target")
-        .child(scroll().flex_1().min_h(px(0.0)).child(listing))
-        .child(drop_note);
-
-    // What Follow / Open a copy did.
-    let n = name.clone();
-    let done = dynamic(move || {
+/// What Follow / Open a copy did.
+fn done_note(w: Ws, name: &str) -> impl IntoElement {
+    let devs = w.dev;
+    let n = name.to_string();
+    dynamic(move || {
         let rt = devs.rt_of(&n);
         if rt.done.is_empty() {
             return view();
@@ -450,11 +389,14 @@ fn files_panel(w: Ws, name: String) -> View {
                     .child(ui("Open Log Space").text_size(px(12.0)).font_weight(FontWeight(600)).text_color(rgb(pal::OK_TEXT.get()))),
                 None => view(),
             })
-    });
+    })
+}
 
-    // Only once something is ticked (or a glob matches): what will be read, Open a copy, Follow.
-    let n = name.clone();
-    let selection = dynamic(move || {
+/// Only once something is ticked (or a glob matches): what will be read, Open a copy, Follow.
+fn selection(w: Ws, name: &str) -> impl IntoElement {
+    let devs = w.dev;
+    let n = name.to_string();
+    dynamic(move || {
         let rt = devs.rt_of(&n);
         let picks = picked(&rt);
         if picks.is_empty() {
@@ -496,19 +438,87 @@ fn files_panel(w: Ws, name: String) -> View {
                         }
                     })),
             )
-    });
+    })
+}
 
+/// The list: a header, then a row per file (or why there is none).
+fn listing(w: Ws, name: &str) -> impl IntoElement {
+    let devs = w.dev;
+    let n = name.to_string();
+    dynamic(move || {
+        let rt = devs.rt_of(&n);
+        let mut v = view().pb(px(6.0)).test_id("dev-files");
+        v = v.child(
+            view()
+                .h(px(24.0))
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .pl(px(32.0))
+                .pr(px(34.0))
+                .child(cap("Name").flex_1())
+                .child(cap("Size").w(px(56.0)).flex_none().text_right())
+                .child(cap("Modified").w(px(56.0)).flex_none().text_right()),
+        );
+        match &rt.entries {
+            None => v = v.child(text("Listing…").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::FAINT.get())).px(px(12.0)).py(px(6.0))),
+            Some(Err(e)) => v = v.child(text(format!("Could not list {}: {e}", rt.dir)).font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::ERROR.get())).px(px(12.0)).py(px(6.0)).test_id("dev-list-error")),
+            Some(Ok(entries)) => {
+                if entries.is_empty() {
+                    v = v.child(text("This folder is empty.").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::FAINT.get())).px(px(12.0)).py(px(6.0)));
+                }
+                let picks = picked(&rt);
+                let glob = device::is_glob(&rt.path);
+                for e in entries {
+                    v = v.child(file_row(w, &n, &rt, e, &picks, glob));
+                }
+            }
+        }
+        v
+    })
+}
+
+/// The list in its scroll; files dragged over it: drop them to upload here.
+fn list_box(w: Ws, name: &str) -> View {
+    let devs = w.dev;
+    let list = listing(w, name);
+    let (n, nd) = (name.to_string(), name.to_string());
+    let drop_note = when(move || devs.rt_of(&nd).dropping, {
+        let n = name.to_string();
+        move || {
+            let dir = devs.rt_of(&n).dir;
+            view()
+                .absolute()
+                .top(px(0.0))
+                .left(px(0.0))
+                .right(px(0.0))
+                .bottom(px(0.0))
+                .m(px(6.0))
+                .rounded(px(8.0))
+                .border_2()
+                .border_color(rgb(pal::ACCENT.get()))
+                .bg(rgba((pal::ACCENT_SOFT.get() << 8) | 0xE6))
+                .items_center()
+                .justify_center()
+                .test_id("dev-drop")
+                .child(ui("Drop to upload").font_weight(FontWeight(600)).text_color(rgb(pal::ACCENT.get())))
+                .child(mono(format!("→ {n}:{dir}")).text_size(px(11.5)).text_color(rgb(pal::ACCENT.get())))
+        }
+    });
+    let (na, nb, nc) = (n.clone(), n.clone(), n.clone());
     view()
         .flex_1()
         .min_h(px(0.0))
-        .test_id("dev-files-panel")
-        .child(toolbar)
-        .child(path_row)
-        .child(mk)
-        .child(ask_delete)
-        .child(list_box)
-        .child(done)
-        .child(selection)
+        .relative()
+        .on_file_drag_enter(move |_: &FileDragEvent| devs.update(&na, |rt| rt.dropping = true))
+        .on_file_drag_leave(move |_: &()| devs.update(&nb, |rt| rt.dropping = false))
+        .on_file_drop(move |e: &FileDropEvent| {
+            let paths: Vec<PathBuf> = e.uris.iter().map(|u| path_of_uri(u)).collect();
+            super::upload(w, &nc, paths);
+        })
+        .test_id("dev-drop-target")
+        .child(scroll().flex_1().min_h(px(0.0)).child(list))
+        .child(drop_note)
 }
 
 fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: bool) -> View {
@@ -526,17 +536,13 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
     let (n1, n2) = (name.to_string(), name.to_string());
     let (f1, f2) = (full.clone(), full.clone());
     let is_dir = e.is_dir;
-    let mut row = view()
+    let mut row = row_btn()
         .h(px(26.0))
-        .flex_row()
-        .items_center()
         .gap(px(6.0))
         .pl(px(10.0))
         .pr(px(6.0))
         .bg(rgb(if on { pal::ACCENT_WASH.get() } else { pal::DOCK.get() }))
         .opacity(if dimmed { 0.45 } else { 1.0 })
-        .cursor_pointer()
-        .hover(|s| s.bg(rgb(pal::HOVER.get())))
         .label(if e.is_dir { format!("Open {full}") } else if archive { "Archive: opens as a copy".to_string() } else { "Tick to read it".to_string() })
         .test_id(&format!("dev-file-{}", e.name))
         .on_press(move || {
@@ -576,7 +582,7 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
                 .justify_center()
                 .element_ref(&more)
                 .bg(rgb(if menu_open { pal::ACCENT_SOFT.get() } else { pal::DOCK.get() }))
-                .hover(|s| s.bg(rgb(pal::HOVER.get())))
+                .hover_bg()
                 .label(format!("More for {}", e.name))
                 .test_id(&format!("dev-more-{}", e.name))
                 .on_press(move || devs.update(&n2, |rt| rt.menu = if rt.menu.as_deref() == Some(f2.as_str()) { None } else { Some(f2.clone()) }))
@@ -621,15 +627,11 @@ fn row_menu(w: Ws, name: &str, full: &str, is_dir: bool, archive: bool) -> View 
     let devs = w.dev;
     let item = |label: &str, key: &str, danger: bool, enabled: bool, id: &str, go: Box<dyn Fn()>| {
         let n = name.to_string();
-        view()
+        row_btn()
             .h(px(26.0))
-            .flex_row()
-            .items_center()
             .gap(px(8.0))
             .px(px(10.0))
             .opacity(if enabled { 1.0 } else { 0.4 })
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(pal::HOVER.get())))
             .test_id(id)
             .on_press(move || {
                 devs.update(&n, |rt| rt.menu = None);
@@ -708,12 +710,10 @@ fn transfers_panel(w: Ws, name: String) -> View {
                     .child(ui("Transfers").text_size(px(12.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG.get())))
                     .child(ui(format!("{running} running · {done} done")).flex_1().text_size(px(11.5)).text_color(rgb(pal::FAINT.get())).test_id("dev-xsum"))
                     .child(if done > 0 {
-                        view()
+                        pressable()
                             .px(px(6.0))
                             .py(px(2.0))
                             .rounded(px(4.0))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(pal::HOVER.get())))
                             .test_id("dev-xclear")
                             .on_press(move || devs.update(&n2, |rt| rt.transfers.retain(|t| !t.finished)))
                             .child(ui("Clear finished").text_size(px(11.5)).text_color(rgb(pal::ACCENT.get())))
@@ -738,11 +738,9 @@ fn transfers_panel(w: Ws, name: String) -> View {
             };
             // A finished download: Show in Finder.
             let reveal = t.saved.clone().map(|p| {
-                view()
+                pressable()
                     .px(px(6.0))
                     .rounded(px(4.0))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(pal::HOVER.get())))
                     .test_id(&format!("dev-x-reveal-{}", t.id))
                     .on_press(move || {
                         let p = p.clone();

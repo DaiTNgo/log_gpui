@@ -80,16 +80,14 @@ pub fn toggle_pretty(w: Ws) {
 /// always there, so the header does not move; on a line with no JSON it
 /// changes nothing.
 pub fn pretty_switch(w: Ws) -> View {
-    view()
+    pressable()
         .flex_none()
         .h(px(20.0))
         .px(px(7.0))
         .mr(px(4.0))
         .rounded(px(4.0))
         .justify_center()
-        .cursor_pointer()
         .bg(move || if pretty_on(w) { rgb(pal::ACCENT_SOFT.get()) } else { rgba(0) })
-        .hover(|s| s.bg(rgb(pal::HOVER.get())))
         .label("Pretty: show the JSON of a line indented")
         .test_id("inspector-pretty")
         .on_press(move || toggle_pretty(w))
@@ -319,7 +317,7 @@ fn band_row(w: Ws, s: Since) -> View {
         .child(ui(s.label).flex_1().min_w(px(0.0)).truncate().font_family(SANS).text_size(px(11.5)).text_color(rgb(pal::MUTED.get())))
         .child(mono(s.mark.text()).text_size(px(11.5)).text_color(rgb(if to.is_some() { pal::FG2.get() } else { pal::FAINT.get() })).test_id(&format!("{id}-value")));
     match to {
-        Some(to) => row.cursor_pointer().hover(|st| st.bg(rgb(pal::HOVER.get()))).label("Go to the line it is measured from").on_press(move || w.show_line(to)),
+        Some(to) => row.cursor_pointer().hover_bg().label("Go to the line it is measured from").on_press(move || w.show_line(to)),
         None => row,
     }
 }
