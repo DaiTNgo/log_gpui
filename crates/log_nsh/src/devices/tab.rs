@@ -411,7 +411,7 @@ pub fn status_bar(w: Ws, name: String) -> View {
                             rt.view = DView::Shell;
                         })
                     })
-                    .child(ui(format!("↑↓ {running} transfer{}", if running == 1 { "" } else { "s" })).text_size(px(12.0)).text_color(rgb(pal::ACCENT))),
+                    .child(ui(format!("↑↓ {}", plural(running, "transfer"))).text_size(px(12.0)).text_color(rgb(pal::ACCENT))),
             );
         }
         let n3 = n.clone();

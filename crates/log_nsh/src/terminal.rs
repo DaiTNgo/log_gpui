@@ -941,7 +941,7 @@ fn caused(w: Ws, c: Option<Caused>, on: Option<String>) {
     };
     text.push_str(" · ");
     let from = text.len();
-    text.push_str(&format!("{n} new line{} in {}", if n == 1 { "" } else { "s" }, w.space_name()));
+    text.push_str(&format!("{} in {}", plural(n, "new line"), w.space_name()));
     let link = c.clone().filter(|_| n > 0).map(|c| (from..text.len(), c));
     if n > 0 {
         text.push_str(" · /bookmark keeps them");
@@ -1073,7 +1073,7 @@ fn bookmark(w: Ws, note: &str) {
         k.bookmarks.push(crate::marks::Bookmark { id, space: c.space, rows: rows.clone(), note, list, gone: Vec::new() });
         k.last = Some(id);
     });
-    say(w, Kind::Note, format!("▸ Bookmarked {n} line{}", if n == 1 { "" } else { "s" }));
+    say(w, Kind::Note, format!("▸ Bookmarked {}", plural(n, "line")));
 }
 
 // ----- the panel -----------------------------------------------------------------

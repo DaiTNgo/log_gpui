@@ -463,7 +463,7 @@ fn files_panel(w: Ws, name: String) -> View {
         }
         let names: Vec<String> = picks.iter().map(|p| p.rsplit('/').next().unwrap_or(p).to_string()).collect();
         let what = if device::is_glob(&rt.path) {
-            format!("{} in {} — {} file{} now", &rt.path[rt.dir.len()..], rt.dir, picks.len(), if picks.len() == 1 { "" } else { "s" })
+            format!("{} in {} — {} now", &rt.path[rt.dir.len()..], rt.dir, plural(picks.len(), "file"))
         } else {
             format!("{} to read: {}", names.len(), names.join(", "))
         };

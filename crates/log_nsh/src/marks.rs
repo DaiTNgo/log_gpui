@@ -570,7 +570,7 @@ impl Ws {
             return;
         }
         let _ = set_clipboard(self.lines_text(&rows));
-        self.say(format!("Copied {} line{}", rows.len(), if rows.len() == 1 { "" } else { "s" }));
+        self.say(format!("Copied {}", crate::kit::plural(rows.len(), "line")));
     }
 
     /// ⌘C: the text selected in a cell or the Inspector; else the lines
@@ -838,7 +838,7 @@ impl Ws {
     pub fn copy_markdown(self) {
         let n = self.bookmarks().len();
         let _ = set_clipboard(self.bookmarks_markdown());
-        self.say(format!("Copied {n} bookmark{} with notes as Markdown", if n == 1 { "" } else { "s" }));
+        self.say(format!("Copied {} with notes as Markdown", crate::kit::plural(n, "bookmark")));
     }
 
     /// Export…: the bookmarked lines saved to a file the user picks (`.md` gives the Markdown).

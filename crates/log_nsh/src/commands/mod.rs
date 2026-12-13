@@ -121,7 +121,7 @@ impl Default for Cmds {
 // ----- pins ------------------------------------------------------------------
 
 fn pins_file() -> PathBuf {
-    crate::picker::config_dir().join("pinned-commands.txt")
+    crate::config_file::path("pinned-commands.txt")
 }
 
 fn load_pins() -> Vec<String> {
@@ -142,11 +142,7 @@ pub fn toggle_pin(w: Ws, name: &str) {
         }
     });
     let text: String = w.cmds.pins.get_untracked().iter().map(|n| format!("{n}\n")).collect();
-    let f = pins_file();
-    if let Some(d) = f.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let _ = log_core::fs_util::write_atomic(&f, text.as_bytes());
+    crate::config_file::write_to(&pins_file(), &text);
 }
 
 /// The pinned commands usable here, in the order pinned.
@@ -166,12 +162,7 @@ fn snapshot(fs: &[&Path]) -> Vec<(PathBuf, Option<String>)> {
 pub fn restore(w: Ws, files: Vec<(PathBuf, Option<String>)>) {
     for (f, text) in files {
         match text {
-            Some(t) => {
-                if let Some(d) = f.parent() {
-                    let _ = std::fs::create_dir_all(d);
-                }
-                let _ = log_core::fs_util::write_atomic(&f, t.as_bytes());
-            }
+            Some(t) => crate::config_file::write_to(&f, &t),
             None => {
                 let _ = std::fs::remove_file(&f);
             }
@@ -393,7 +384,7 @@ pub fn flip_project(w: Ws, set: &CmdSet, p: &Path) {
         None => v.push(p.to_path_buf()),
     }
     let f = set.file.clone();
-    change(w, &[&set.file], format!("{} is in {} Project{}", set.name, v.len(), if v.len() == 1 { "" } else { "s" }), || store::set_meta(&f, Some(&v), None));
+    change(w, &[&set.file], format!("{} is in {}", set.name, crate::kit::plural(v.len(), "Project")), || store::set_meta(&f, Some(&v), None));
 }
 
 /// Ticks or unticks a Device a Set runs on (none ticked: every Device).
@@ -461,7 +452,7 @@ pub fn import(w: Ws, path: &Path) {
     let n = cmds.len();
     let warn: Vec<String> = w.term.loaded.with(|l| cmds.iter().filter_map(|c| l.cmds.iter().find(|x| x.name == c.name).filter(|x| x.from.file() != Some(&f)).map(|x| format!("/{} is hidden by the {}'s", c.name, l.set_of(&x.from).map(|s| s.label()).unwrap_or_default()))).collect());
     w.cmds.banner.set(Some(Banner {
-        text: format!("Added {name}: {n} command{}, used in {}.", if n == 1 { "" } else { "s" }, terminal::project_name(w)),
+        text: format!("Added {name}: {}, used in {}.", crate::kit::plural(n, "command"), terminal::project_name(w)),
         warn: warn.join(" · "),
         undo: before,
         undo_note: format!("Removed {name}"),

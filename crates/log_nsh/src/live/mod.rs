@@ -117,7 +117,7 @@ pub fn limits(w: Ws) -> Limits {
 
 /// The Live Log Space shown (its id and what it shows), if the tab shows one.
 pub fn shown(w: Ws) -> Option<(u64, Option<usize>, Info)> {
-    let (id, part) = w.file.with(|f| f.as_ref().map(|f| (f.id, f.part)))?;
+    let (id, part) = w.view_key_tracked()?;
     w.live.info.with(|m| m.get(&id).cloned()).map(|i| (id, part, i))
 }
 

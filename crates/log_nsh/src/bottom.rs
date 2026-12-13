@@ -39,6 +39,7 @@
 //! a restart (`focus_pane`): the `tab` lines an older version wrote there are
 //! passed over.
 
+use crate::config_file::{esc, unesc};
 use crate::kit::*;
 use crate::marks::FpTab;
 use crate::palette_ui::Command;
@@ -291,7 +292,7 @@ impl Layout {
 }
 
 pub fn layout_file() -> PathBuf {
-    crate::picker::config_dir().join("bottom_view.tsv")
+    crate::config_file::path("bottom_view.tsv")
 }
 
 fn load() -> Layout {
@@ -309,29 +310,6 @@ pub struct Tabs {
 
 /// The longest name of a Bookmarks list.
 pub const LIST_NAME_MAX: usize = 40;
-
-/// A text with no tab or line break in it (`\\`, `\t`, `\n`).
-pub(crate) fn esc(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('\t', "\\t").replace('\n', "\\n")
-}
-
-pub(crate) fn unesc(s: &str) -> String {
-    let mut out = String::new();
-    let mut it = s.chars();
-    while let Some(c) = it.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match it.next() {
-            Some('t') => out.push('\t'),
-            Some('n') => out.push('\n'),
-            Some(o) => out.push(o),
-            None => out.push('\\'),
-        }
-    }
-    out
-}
 
 impl Tabs {
     pub fn to_text(&self) -> String {
@@ -385,7 +363,7 @@ impl Tabs {
 }
 
 pub fn tabs_file() -> PathBuf {
-    crate::picker::config_dir().join("bottom_tabs.tsv")
+    crate::config_file::path("bottom_tabs.tsv")
 }
 
 /// The Bookmarks lists as they are now.
@@ -763,14 +741,12 @@ pub fn install(w: Ws) {
         if w.bottom.grab.with(|g| g.is_some()) {
             return;
         }
-        let _ = std::fs::create_dir_all(crate::picker::config_dir());
-        let _ = log_core::fs_util::write_atomic(&layout_file(), l.to_text().as_bytes());
+        crate::config_file::write_to(&layout_file(), &l.to_text());
     });
     load_tabs(w);
     effect(move || {
         let text = tabs_now(w).to_text();
-        let _ = std::fs::create_dir_all(crate::picker::config_dir());
-        let _ = log_core::fs_util::write_atomic(&tabs_file(), text.as_bytes());
+        crate::config_file::write_to(&tabs_file(), &text);
     });
     effect(move || fix_open(w));
     auto_show(w);

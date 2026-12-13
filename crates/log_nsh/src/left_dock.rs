@@ -157,10 +157,10 @@ const THIS_MAC: &str = "This Mac";
 const LIVE_DOT: u32 = pal::OK_DOT;
 
 fn spaces_tree(w: Ws) -> View {
-    let Ws { spaces, file, status, sb, .. } = w;
+    let Ws { spaces, status, sb, .. } = w;
     let mut v = view().py(px(4.0)).test_id("sidebar");
     let all = spaces.get();
-    let shown = file.with(|f| f.as_ref().map(|f| (f.id, f.part)));
+    let shown = w.view_key_tracked();
     if all.is_empty() {
         let msg = status.get();
         let msg = if msg.is_empty() || msg == "No Log Space" { "No Log Spaces yet. Open files or drop them on the window; each open shows up here.".to_string() } else { msg };
@@ -186,7 +186,7 @@ fn spaces_tree(w: Ws) -> View {
         let live = crate::live::sidebar(w, id);
         let tooltip = match (files.as_slice(), &live) {
             (_, Some(l)) => l.tooltip.clone(),
-            (fs, None) if e.kind == crate::saved::SpaceKind::Live => format!("Live Log Space · {} file{}", fs.len(), if fs.len() == 1 { "" } else { "s" }),
+            (fs, None) if e.kind == crate::saved::SpaceKind::Live => format!("Live Log Space · {}", plural(fs.len(), "file")),
             ([one], None) => format!("{} · Static", one.1),
             (fs, None) => format!("Static Log Space · {} files · {}", fs.len(), common_dir(fs.iter().map(|f| std::path::Path::new(&f.1)))),
         };

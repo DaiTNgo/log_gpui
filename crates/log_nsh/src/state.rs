@@ -704,7 +704,7 @@ impl Ws {
             },
         };
         self.cols.set(c);
-        let at = self.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part)));
+        let at = self.view_key();
         self.did(format!("Hid {name}"), Undo::Cols { at, cols: before, det });
     }
 
@@ -719,8 +719,8 @@ impl Ws {
         let mut c = before.clone();
         c.show_all(untracked(|| self.merged()));
         self.cols.set(c);
-        let at = self.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part)));
-        self.did(format!("Showed {n} column{}", if n == 1 { "" } else { "s" }), Undo::Cols { at, cols: before, det });
+        let at = self.view_key();
+        self.did(format!("Showed {}", crate::kit::plural(n, "column")), Undo::Cols { at, cols: before, det });
     }
 
     /// ⌘Z, or the toast's Undo: takes back the newest change.
@@ -738,13 +738,13 @@ impl Ws {
             Undo::RemoveSpace(r) => self.put_back(*r),
             // Only in the view it was hidden in (another tab shows: nothing).
             Undo::Cols { at, cols, det } => {
-                if self.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part))) == at {
+                if self.view_key() == at {
                     self.cols.set(cols);
                     self.det_cols.set(det);
                 }
             }
             Undo::Filter { at, filter, from, to } => {
-                if self.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part))) == at {
+                if self.view_key() == at {
                     self.fh.filter.set(filter);
                     self.time_from.set(from);
                     self.time_to.set(to);
@@ -766,7 +766,7 @@ impl Ws {
     /// Space now shows it.
     pub fn activate(self, sp: Option<SharedSpace>) {
         let Ws { file, stats, shown_name, selected, list, .. } = self;
-        let leaving = file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part)));
+        let leaving = self.view_key();
         let arriving = sp.as_ref().map(|s| (s.id, s.part));
         if leaving != arriving {
             if let Some((id, part)) = leaving {
@@ -843,9 +843,20 @@ impl Ws {
         self.spaces.set(v);
     }
 
+    /// The key of the view the log tab shows: its Log Space's id and the
+    /// file of a File View (None: nothing shows). Not tracked.
+    pub fn view_key(self) -> Option<(u64, Option<usize>)> {
+        self.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part)))
+    }
+
+    /// `view_key`, tracked: an effect or a view using it runs again when it changes.
+    pub fn view_key_tracked(self) -> Option<(u64, Option<usize>)> {
+        self.file.with(|f| f.as_ref().map(|f| (f.id, f.part)))
+    }
+
     /// The tab the log tab shows (whether or not a page covers it).
     pub fn shown_tab(self) -> Option<usize> {
-        let (id, part) = self.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part)))?;
+        let (id, part) = self.view_key()?;
         self.tabs.with_untracked(|v| v.iter().position(|t| t.space == id && t.part == part))
     }
 
@@ -996,7 +1007,7 @@ impl Ws {
         let say_opened = id.is_none() || guard.as_ref().is_some_and(|g| g.opened);
         let all = recent_paths;
         let count = all.len();
-        status.set(format!("Opening {count} file{}…", if count == 1 { "" } else { "s" }));
+        status.set(format!("Opening {}…", crate::kit::plural(count, "file")));
         root.run(|| spawn(async move {
             let label = space_label.clone();
             // An Archive opens as the files inside it.

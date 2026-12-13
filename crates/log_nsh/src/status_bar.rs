@@ -96,7 +96,7 @@ fn log_status_bar(w: Ws) -> View {
         .child(dynamic(move || if crate::live::shown(w).is_some() { crate::live::ui::status_chips(w) } else { view().flex_row().items_center().gap(px(6.0)).ml(px(6.0)).child(dot(pal::GHOST, 7.0)).child(
             ui(move || {
                 SharedString::from(file.with(|f| match f {
-                    Some(f) => format!("Static · {} file{}", f.space.files.len(), if f.space.files.len() == 1 { "" } else { "s" }),
+                    Some(f) => format!("Static · {}", plural(f.space.files.len(), "file")),
                     None => "No Log Space".to_string(),
                 }))
             })

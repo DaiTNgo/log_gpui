@@ -7,7 +7,7 @@ use crate::state::*;
 use nsh_core::prelude::*;
 
 pub fn tab_bar(w: Ws) -> View {
-    let Ws { spaces, tabs, file, status, .. } = w;
+    let Ws { spaces, tabs, status, .. } = w;
     view()
         .h(px(32.0))
         .flex_none()
@@ -20,7 +20,7 @@ pub fn tab_bar(w: Ws) -> View {
         // The tabs of Log Spaces and File Views; × closes one (its Log Space stays).
         .child(dynamic(move || {
             // A tab is current only while no page shows over it.
-            let shown = if w.page.with(|p| p.is_some()) { None } else { file.with(|f| f.as_ref().map(|f| (f.id, f.part))) };
+            let shown = if w.page.with(|p| p.is_some()) { None } else { w.view_key_tracked() };
             let mut row = view().flex_row().items_stretch().overflow_hidden();
             for (i, t) in tabs.get().into_iter().enumerate() {
                 let (id, part) = (t.space, t.part);
@@ -52,7 +52,7 @@ pub fn tab_bar(w: Ws) -> View {
                         .test_id(&format!("tab-{key}"))
                         .on_press(move || {
                             // Back from a page to the tab it covered: keep its line and scroll.
-                            if w.file.with(|f| f.as_ref().map(|f| (f.id, f.part))) == Some((id, part)) {
+                            if w.view_key_tracked() == Some((id, part)) {
                                 w.page.set(None);
                             } else {
                                 w.activate_tab(i);

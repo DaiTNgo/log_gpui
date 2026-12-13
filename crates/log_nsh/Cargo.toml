@@ -30,6 +30,8 @@ log_core = { path = "../log_core" }
 nsh-core = "=0.8.1"
 nsh-base = "=0.8.1"
 env_logger = "0.11"
+# Warnings (a config file not written), shown by env_logger.
+log = "0.4"
 # Search's Regex switch (ADR-0019): linear time, with a size limit.
 regex = "1"
 tokio = { version = "=1.54.1", features = ["rt-multi-thread", "sync", "macros", "io-util"] }

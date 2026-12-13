@@ -344,7 +344,7 @@ pub fn reopen_glob(w: Ws, id: u64, device: String, dir: String, pattern: String,
                     }
                     super::follow_with(w, &device, new, Some(id), None, false);
                     if more > 0 {
-                        w.say(format!("{more} more file{} of {pat} wait — Files per Live Glob is {cap}", if more == 1 { "" } else { "s" }));
+                        w.say(format!("{} of {pat} wait — Files per Live Glob is {cap}", plural(more, "more file")));
                     }
                     if !stopped && super::is_live(w, id) {
                         watch_glob(w, id, device, pat);
@@ -416,9 +416,9 @@ pub fn watch_glob(w: Ws, id: u64, device: String, pat: String) {
                             if !new.is_empty() {
                                 let n = new.len();
                                 super::follow_with(w, &d.name, new.into_iter().map(|f| (f, None)).collect(), Some(id), None, false);
-                                w.say(format!("{n} new file{} of {pat} joined", if n == 1 { "" } else { "s" }));
+                                w.say(format!("{} of {pat} joined", plural(n, "new file")));
                             } else if more > 0 {
-                                w.say(format!("{more} more file{} of {pat} wait — Files per Live Glob is {cap}", if more == 1 { "" } else { "s" }));
+                                w.say(format!("{} of {pat} wait — Files per Live Glob is {cap}", plural(more, "more file")));
                             }
                         }
                     }
@@ -668,7 +668,7 @@ pub fn footer(w: Ws) -> View {
             Some(Typed::Path(_, p)) => p.rsplit('/').next().unwrap_or(&p).to_string(),
             _ => String::new(),
         };
-        format!("{pat} — {n} file{} now", if n == 1 { "" } else { "s" })
+        format!("{pat} — {} now", plural(n, "file"))
     } else if names.len() > 3 {
         format!("{} +{}", names[..3].join(", "), names.len() - 3)
     } else {
