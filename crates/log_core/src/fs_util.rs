@@ -28,6 +28,26 @@ pub fn write_atomic_with<E: From<io::Error>>(
     path: &Path,
     write: impl FnOnce(&mut dyn Write) -> Result<(), E>,
 ) -> Result<(), E> {
+    write_whole(path, true, write)
+}
+
+/// Like [`write_atomic_with`], without flushing the bytes to disk before
+/// the rename: for a copy that can be read again (a file read from a
+/// Device). `path` still holds the old file or the whole new one, never a
+/// part, and a failed write leaves nothing behind; only a power cut right
+/// after the rename can leave the new file short.
+pub fn write_whole_with<E: From<io::Error>>(
+    path: &Path,
+    write: impl FnOnce(&mut dyn Write) -> Result<(), E>,
+) -> Result<(), E> {
+    write_whole(path, false, write)
+}
+
+fn write_whole<E: From<io::Error>>(
+    path: &Path,
+    sync: bool,
+    write: impl FnOnce(&mut dyn Write) -> Result<(), E>,
+) -> Result<(), E> {
     let dir = match path.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir,
         _ => Path::new("."),
@@ -43,7 +63,9 @@ pub fn write_atomic_with<E: From<io::Error>>(
         write(&mut out)?;
         out.flush()?;
     }
-    temp.as_file().sync_all()?;
+    if sync {
+        temp.as_file().sync_all()?;
+    }
     temp.persist(path).map_err(|e| E::from(e.error))?;
     Ok(())
 }
@@ -82,6 +104,34 @@ mod tests {
         assert!(failed.is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"old and whole");
         assert!(temps(dir.path()).is_empty(), "the temporary file is removed");
+    }
+
+    #[test]
+    fn without_a_sync_the_path_never_holds_a_part_either() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.log");
+        // No file yet: none while it is written, none when the write fails.
+        let failed = write_whole_with(&path, |out| {
+            out.write_all(b"half")?;
+            out.flush()?;
+            assert!(!path.exists(), "nothing at the path while it is written");
+            Err(io::Error::other("connection lost"))
+        });
+        assert!(failed.is_err() && !path.exists());
+        assert!(temps(dir.path()).is_empty(), "the temporary file is removed");
+        // Whole: there. Over it, a write that fails leaves it as it was.
+        write_whole_with(&path, |out| out.write_all(b"old and whole")).unwrap();
+        let failed = write_whole_with(&path, |out| {
+            out.write_all(b"half of the new")?;
+            out.flush()?;
+            assert_eq!(std::fs::read(&path).unwrap(), b"old and whole");
+            Err(io::Error::other("connection lost"))
+        });
+        assert!(failed.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"old and whole");
+        write_whole_with(&path, |out| out.write_all(b"new")).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        assert!(temps(dir.path()).is_empty());
     }
 
     #[test]

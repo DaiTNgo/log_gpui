@@ -32,6 +32,12 @@ pub fn removed(w: Ws, entry: SpaceEntry) {
     PENDING.with(|p| p.borrow_mut().push(Pending { entry, seq }));
 }
 
+/// The Log Spaces removed whose Undo is still there: Undo shows them again,
+/// read from the same files.
+pub fn undoable() -> Vec<SpaceEntry> {
+    PENDING.with(|p| p.borrow().iter().map(|x| x.entry.clone()).collect())
+}
+
 /// The removal of the Log Space `id` was undone: nothing of it is cleared.
 pub fn undone(id: u64) {
     PENDING.with(|p| p.borrow_mut().retain(|x| x.entry.id != id));

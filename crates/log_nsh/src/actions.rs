@@ -361,13 +361,14 @@ impl Ws {
     }
 }
 
-/// The regular files of `dir` (not its folders, not hidden ones), by name.
+/// The regular files of `dir` (not its folders, not hidden ones, not a
+/// temporary `.part` file a killed app left while saving one), by name.
 pub fn folder_files(dir: &std::path::Path) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
         .map(|rd| {
             rd.filter_map(|e| e.ok())
                 .map(|e| e.path())
-                .filter(|p| p.is_file() && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')))
+                .filter(|p| p.is_file() && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.') || log_core::fs_util::is_temp_name(&n.to_string_lossy())))
                 .collect()
         })
         .unwrap_or_default();
@@ -406,5 +407,17 @@ mod tests {
         assert_eq!(file_path("file://localhost/tmp/x.log"), Some(PathBuf::from("/tmp/x.log")));
         assert_eq!(file_path("/tmp/y.log"), Some(PathBuf::from("/tmp/y.log")));
         assert_eq!(file_path("https://x"), None);
+    }
+
+    #[test]
+    fn a_folder_opens_without_the_part_files_a_killed_app_left() {
+        let dir = std::env::temp_dir().join(format!("log_nsh_folder_files_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in ["app.log", "app.log.x7Gq2k.part", ".hidden", "worker.log"] {
+            std::fs::write(dir.join(n), "x\n").unwrap();
+        }
+        assert_eq!(folder_files(&dir), vec![dir.join("app.log"), dir.join("worker.log")]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
