@@ -187,6 +187,8 @@ pub fn App() -> impl IntoElement {
     saved::install(w, open_path().is_none());
     space_cleanup::install(w);
     archives::install(w);
+    // The MCP Server follows its settings (off by default).
+    mcp::install(w);
 
     // The file from the command line opens as a new Log Space, after the kept
     // ones; a Static Log Space of just that file opens instead, if there is one.
