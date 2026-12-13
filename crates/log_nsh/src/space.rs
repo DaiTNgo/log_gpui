@@ -9,7 +9,7 @@ use log_core::log_format::{FormatChoice, LogFormat};
 use log_core::space_view::{ParsedFile, build_space_view};
 use log_core::text_metrics::text_cells;
 use log_core::view_data::{BoundRows, ViewData};
-use log_core::workspace::log_space::{LogSpace, LogSpaceKind};
+use log_core::workspace::log_space::LogFile;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -226,21 +226,18 @@ impl Space {
                 }
             }
         }
-        let mut space = LogSpace::new(name.clone(), name.clone(), LogSpaceKind::Static);
-        let as_text: Vec<String> = files.iter().map(|f| f.path.to_string_lossy().into_owned()).collect();
-        let _ = space.add_imported_files(&as_text);
-        // The space view goes by the order of `ordered_files`: keep `files` in it.
-        let mut files: Vec<Option<SpaceFile>> = files.into_iter().map(Some).collect();
-        let mut parsed = HashMap::new();
+        // A file opened twice (same path) is there once, the first time.
+        let mut logs: Vec<LogFile> = Vec::new();
         let mut ordered = Vec::new();
-        for f in space.ordered_files() {
-            let path = PathBuf::from(f.path.clone().unwrap_or_default());
-            if let Some(sf) = files.iter_mut().find(|s| s.as_ref().is_some_and(|s| s.path == path)).and_then(Option::take) {
-                parsed.insert(f.file_id.clone(), sf.parsed.clone());
+        for sf in files {
+            let log = LogFile::from_path(&sf.path.to_string_lossy());
+            if !logs.iter().any(|l| l.file_id == log.file_id) {
+                logs.push(log);
                 ordered.push(sf);
             }
         }
-        let built = build_space_view(&space, &parsed);
+        let built = build_space_view(&logs.iter().zip(&ordered).map(|(l, sf)| (l, &sf.parsed)).collect::<Vec<_>>());
+        let parsed = logs.into_iter().zip(&ordered).map(|(l, sf)| (l.file_id, sf.parsed.clone())).collect();
         let alone = ordered.iter().map(|_| OnceLock::new()).collect();
         let mut out = Self { name, files: ordered, view: built.view, parsed, index: built.index, stats: Stats::default(), buckets, labels, alone, levels: Arc::default(), reading };
         let mut levels = Vec::new();
