@@ -425,7 +425,7 @@ impl Ws {
     /// "Move to ▸": Bookmark `id` goes to the end of list `to`, with its
     /// lines and note; Target and the Bookmark used last stay.
     pub fn move_to_list(self, id: u64, to: u32) {
-        let name = crate::bottom::list_name(self, to);
+        let name = crate::bookmarks::list_name(self, to);
         self.change_kept(format!("Moved to {name}"), |k| {
             let Some(at) = k.bookmarks.iter().position(|b| b.id == id && b.list != to) else { return };
             let mut b = k.bookmarks.remove(at);
@@ -440,7 +440,7 @@ impl Ws {
         let mut items = Vec::new();
         let moves: Vec<MenuItem> = move_to_items(&self.bottom.lists.get_untracked(), self.marks.kept.with_untracked(|k| k.bookmarks.iter().find(|b| b.id == id).map(|b| b.list)).unwrap_or(1))
             .into_iter()
-            .map(|n| MenuItem::new(crate::bottom::list_name(self, n)).on_select(move || self.move_to_list(id, n)))
+            .map(|n| MenuItem::new(crate::bookmarks::list_name(self, n)).on_select(move || self.move_to_list(id, n)))
             .collect();
         if !moves.is_empty() {
             items.push(MenuItem::submenu("Move to", moves));
