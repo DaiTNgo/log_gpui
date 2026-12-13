@@ -9,7 +9,7 @@
 //! app closed is never read; `sweep` clears such files and the folders no
 //! Log Space uses.
 
-use crate::archive::{ArchiveError, ArchiveKind, io_err, visit_entries_counting};
+use crate::archive::{ArchiveError, ArchiveKind, io_err, visit_all_entries_counting, visit_entries_counting};
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -130,6 +130,66 @@ pub fn unpack_with(
     }
     out.extend(unpacked);
     Ok(out)
+}
+
+/// Unpack every entry of the Archive at `archive` into its folder under
+/// `root`, listing and unpacking in the same pass: the Archive is decoded
+/// once, where `list` then `unpack` decode it twice. Gives the entries in
+/// the Archive's order (those `list` gives) and where each one is. An
+/// entry unpacked before is not unpacked again, and a lone packed file
+/// unpacked before is not read at all. An entry larger than `limit` is
+/// `TooLarge`, and nothing of it is kept.
+pub fn unpack_all(
+    root: &Path,
+    archive: &Path,
+    kind: ArchiveKind,
+    limit: u64,
+) -> Result<Vec<(String, Result<PathBuf, ArchiveError>)>, ArchiveError> {
+    unpack_all_with(root, archive, kind, limit, &Unpacking::default())
+}
+
+/// `unpack_all`, counting the bytes read of the Archive into `how.read` and
+/// stopping once `how.cancel` is set. A damaged Archive, a failed write or
+/// a cancel fails the whole unpacking, and no entry it unpacked is left.
+pub fn unpack_all_with(
+    root: &Path,
+    archive: &Path,
+    kind: ArchiveKind,
+    limit: u64,
+    how: &Unpacking,
+) -> Result<Vec<(String, Result<PathBuf, ArchiveError>)>, ArchiveError> {
+    let dir = dir_of(root, archive).map_err(io_err)?;
+    // The entries this pass wrote: they go if it fails.
+    let mut written: Vec<PathBuf> = Vec::new();
+    let unpacked = visit_all_entries_counting(
+        archive,
+        kind,
+        limit,
+        Some(how.read.clone()),
+        |name| Some(entry_path(&dir, name)).filter(|p| p.is_file()),
+        |name, reader, declared| {
+            if how.cancel.load(Ordering::Acquire) {
+                return Err(ArchiveError::Cancelled);
+            }
+            std::fs::create_dir_all(&dir).map_err(io_err)?;
+            let path = entry_path(&dir, name);
+            crate::fs_util::write_atomic_with(&path, |out| copy_bounded(reader, out, declared, limit, &how.cancel))?;
+            written.push(path.clone());
+            Ok(path)
+        },
+    );
+    let unpacked = match unpacked {
+        Ok(_) if how.cancel.load(Ordering::Acquire) => Err(ArchiveError::Cancelled),
+        other => other,
+    };
+    if unpacked.is_err() {
+        for path in &written {
+            let _ = std::fs::remove_file(path);
+        }
+        // Only an empty folder goes.
+        let _ = std::fs::remove_dir(&dir);
+    }
+    unpacked
 }
 
 /// Remove the unpacked file of `entry` of `archive`, and the Archive's

@@ -428,6 +428,107 @@ fn visit_tar_entries<T>(
     Ok(())
 }
 
+/// An error that ends the pass over a stream: what comes after it in the
+/// Archive cannot be trusted or is not wanted.
+fn ends_the_pass(e: &ArchiveError) -> bool {
+    matches!(e, ArchiveError::Damaged(_) | ArchiveError::Io(_) | ArchiveError::Cancelled)
+}
+
+/// Hand every regular file of the Archive to `each`, in the Archive's
+/// order and in one pass over it: the entries `list` gives (no folders,
+/// links, `__MACOSX/` or `.DS_Store`), without listing them first. An
+/// entry `have` already answers for is not read; a lone packed file that
+/// `have` answers for is not opened at all. `each` gets the declared size
+/// (`limit` for a lone packed file). A damaged stream, a failed write or a
+/// cancel ends the pass with that error; a second entry of the same name
+/// in a tar is left out, as `visit_entries` reads only the first.
+pub fn visit_all_entries_counting<T>(
+    path: &Path,
+    kind: ArchiveKind,
+    limit: u64,
+    read: Option<Arc<AtomicU64>>,
+    mut have: impl FnMut(&str) -> Option<T>,
+    mut each: impl FnMut(&str, &mut dyn Read, u64) -> Result<T, ArchiveError>,
+) -> Result<Vec<(String, Result<T, ArchiveError>)>, ArchiveError> {
+    let mut out = Vec::new();
+    match kind {
+        ArchiveKind::Zip => {
+            let mut archive = zip::ZipArchive::new(open_counted(path, read)?).map_err(zip_err)?;
+            for i in 0..archive.len() {
+                let name = {
+                    let raw = archive.by_index_raw(i).map_err(zip_err)?;
+                    if raw.encrypted() {
+                        return Err(ArchiveError::Encrypted);
+                    }
+                    let is_link = raw.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000);
+                    let name = raw.name().map_err(zip_err)?.to_string();
+                    if !raw.is_file() || is_link || skipped_name(&name) {
+                        continue;
+                    }
+                    name
+                };
+                let result = match have(&name) {
+                    Some(done) => Ok(done),
+                    None => {
+                        let mut file = archive.by_index(i).map_err(zip_err)?;
+                        let declared = file.size();
+                        each(&name, &mut file, declared)
+                    }
+                };
+                if matches!(result, Err(ArchiveError::Cancelled)) {
+                    return Err(ArchiveError::Cancelled);
+                }
+                out.push((name, result));
+            }
+        }
+        ArchiveKind::Tar => visit_all_tar_entries(open_counted(path, read)?, &mut have, &mut each, &mut out)?,
+        ArchiveKind::TarGz => visit_all_tar_entries(GzDecoder::new(open_counted(path, read)?), &mut have, &mut each, &mut out)?,
+        ArchiveKind::Gz | ArchiveKind::Zstd | ArchiveKind::Xz | ArchiveKind::Bzip2 => {
+            let name = gz_entry_name(path);
+            let result = match have(&name) {
+                Some(done) => Ok(done),
+                None => each(&name, &mut single_decoder(path, kind, read)?, limit),
+            };
+            match result {
+                Err(e) if ends_the_pass(&e) => return Err(e),
+                result => out.push((name, result)),
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn visit_all_tar_entries<T>(
+    reader: impl Read,
+    have: &mut impl FnMut(&str) -> Option<T>,
+    each: &mut impl FnMut(&str, &mut dyn Read, u64) -> Result<T, ArchiveError>,
+    out: &mut Vec<(String, Result<T, ArchiveError>)>,
+) -> Result<(), ArchiveError> {
+    let mut archive = tar::Archive::new(reader);
+    for entry in archive.entries().map_err(io_err)? {
+        let mut entry = entry.map_err(io_err)?;
+        if !entry.header().entry_type().is_file() {
+            continue;
+        }
+        let name = entry.path().map_err(io_err)?.to_string_lossy().to_string();
+        if skipped_name(&name) || out.iter().any(|(n, _)| *n == name) {
+            continue;
+        }
+        let result = match have(&name) {
+            Some(done) => Ok(done),
+            None => {
+                let declared = entry.size();
+                each(&name, &mut entry, declared)
+            }
+        };
+        match result {
+            Err(e) if ends_the_pass(&e) => return Err(e),
+            result => out.push((name, result)),
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
