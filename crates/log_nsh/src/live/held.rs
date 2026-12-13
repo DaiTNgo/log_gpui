@@ -479,6 +479,33 @@ pub struct Prepared {
     version: u64,
 }
 
+/// What a build of a Live Log Space is made from ([`LiveSpace::plan`]): cheap
+/// to take while the space is locked; [`Plan::build`] makes the build with
+/// the lock let go, so the UI thread does not wait on it.
+pub struct Plan {
+    /// The last build, to add the new lines to (None: built from scratch).
+    base: Option<(Arc<Space>, Vec<usize>)>,
+    name: String,
+    files: Vec<SpaceFile>,
+    reading: crate::space::Reading,
+    had: Vec<usize>,
+    first: Vec<i64>,
+    version: u64,
+}
+
+impl Plan {
+    /// The slow part of a build: new lines added to the last build, else the
+    /// space built again from its files.
+    pub fn build(self, buckets: usize, labels: usize) -> Prepared {
+        let appended = self.base.as_ref().and_then(|(b, had)| b.appended(had));
+        let space = match appended {
+            Some(s) => s,
+            None => Space::of_read(self.name, self.files, self.reading, buckets, labels),
+        };
+        Prepared { space: Arc::new(space), had: self.had, first: self.first, version: self.version }
+    }
+}
+
 /// The most lines one pump takes from one file.
 pub const LINES_PER_PUMP: usize = 20_000;
 
@@ -523,6 +550,29 @@ impl LiveSpace {
         self.files.push(f);
         self.rebuild = true;
         self.apply_format();
+    }
+
+    /// Whether `what` on `device` is followed here already.
+    pub fn follows(&self, device: &str, what: &Follow) -> bool {
+        self.files.iter().any(|x| x.device == device && x.what == *what)
+    }
+
+    /// Files followed into this space (none followed here already, see
+    /// [`Self::follows`]). Only when at least one joins does the space
+    /// change: a build under way is not taken in, and a space of one file
+    /// followed with `keep` takes that file's Log Format (ADR-0022), so its
+    /// columns stay. Nothing joining (a file followed again) changes nothing.
+    pub fn join(&mut self, files: Vec<LiveFile>, keep: bool) {
+        if files.is_empty() {
+            return;
+        }
+        self.version += 1;
+        if keep && self.files.len() == 1 {
+            self.format = None;
+        }
+        for f in files {
+            self.add(f);
+        }
     }
 
     /// Takes what the sources sent. Returns whether anything shown changed.
@@ -733,22 +783,31 @@ impl LiveSpace {
     /// runs off the UI thread (the rows of the last build stay those shown
     /// until [`Self::commit`]).
     pub fn prepare(&self, buckets: usize, labels: usize) -> Option<Prepared> {
+        Some(self.plan()?.build(buckets, labels))
+    }
+
+    /// What the next build is made from, if the space changed since it was
+    /// last built ([`Plan::build`] makes it, out of the lock). While Paused
+    /// only a change made by the user (Clear, Rename, a file removed or
+    /// added, a Log Format) builds it again: new lines a pump took in before
+    /// Pause wait for Resume like those that came after.
+    pub fn plan(&self) -> Option<Plan> {
         let now: Vec<usize> = self.files.iter().map(|f| f.held()).collect();
-        if !self.rebuild && self.built.is_some() && now == self.had {
+        if !self.rebuild && self.built.is_some() && (now == self.had || self.paused.is_some()) {
             return None;
         }
-        let appended = match (&self.built, self.rebuild) {
-            (Some(b), false) => b.appended(&self.had),
+        let base = match (&self.built, self.rebuild) {
+            (Some(b), false) => Some((b.clone(), self.had.clone())),
             _ => None,
         };
-        let space = match appended {
-            Some(s) => s,
-            None => {
-                let files = self.files.iter().map(|f| SpaceFile::read(f.name.clone(), PathBuf::from(f.label()), f.parsed.clone())).collect();
-                Space::of_read(self.name.clone(), files, self.reading.clone(), buckets, labels)
-            }
-        };
-        Some(Prepared { space: Arc::new(space), had: now, first: self.files.iter().map(|f| f.first).collect(), version: self.version })
+        let files = self.files.iter().map(|f| SpaceFile::read(f.name.clone(), PathBuf::from(f.label()), f.parsed.clone())).collect();
+        Some(Plan { base, name: self.name.clone(), files, reading: self.reading.clone(), had: now, first: self.files.iter().map(|f| f.first).collect(), version: self.version })
+    }
+
+    /// A file waits on a lost connection or on a sign-in: the UI keeps
+    /// showing it (the next try's countdown, the sign-in dialog) on every tick.
+    pub fn needs_ui(&self) -> bool {
+        self.files.iter().any(|f| f.lost.is_some() || f.asked || f.needs_sign_in())
     }
 
     /// Takes in a build [`Self::prepare`] made: it is the last build from
@@ -1035,6 +1094,61 @@ mod tests {
     }
 
     #[test]
+    fn pause_drops_the_build_a_worker_made_and_holds_the_lines_it_pumped() {
+        let (f, tx, _rx) = fake(100);
+        let mut s = LiveSpace::new("prod-2".into(), Limits::default());
+        s.add(f);
+        tx.try_send(SourceEvent::Tail { lines: lines(0, 2), generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+        s.pump();
+        s.build(8, 2);
+        // A worker pumps two lines and takes what to build from them...
+        tx.try_send(SourceEvent::Append { lines: lines(2, 4), bytes: vec![], streams: None }).unwrap();
+        assert!(s.pump());
+        let plan = s.plan().unwrap();
+        // ...and Pause comes (on the UI thread) while it builds, out of the lock.
+        s.version += 1;
+        s.pause();
+        let p = plan.build(8, 2);
+        assert_eq!(p.space.len(), 4, "the worker built the lines it pumped");
+        assert!(s.commit(p).is_none(), "Pause does not take in the lines pumped before it");
+        // While Paused nothing builds them, more lines or not.
+        tx.try_send(SourceEvent::Append { lines: lines(4, 5), bytes: vec![], streams: None }).unwrap();
+        s.pump();
+        assert!(s.plan().is_none());
+        assert_eq!(s.waiting(), 1);
+        // Resume: the next pump and build show them all.
+        s.resume();
+        s.pump();
+        assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["api line 0", "api line 1", "api line 2", "api line 3", "api line 4"]);
+    }
+
+    #[test]
+    fn following_a_file_again_changes_nothing() {
+        let (f, _tx, _rx) = fake(100);
+        let mut s = LiveSpace::new("prod-2".into(), Limits::default());
+        s.add(f);
+        s.format = Some(log_core::log_format::FormatChoice::AutoDetect);
+        let p = s.prepare(8, 2).unwrap();
+        let version = s.version;
+        // The same file again: it is followed here already, and nothing joins.
+        assert!(s.follows("prod-2", &Follow::File("/var/log/app.log".into())));
+        assert!(!s.follows("prod-3", &Follow::File("/var/log/app.log".into())));
+        s.join(Vec::new(), true);
+        assert_eq!(s.version, version, "the space is not changed");
+        assert_eq!(s.format, Some(log_core::log_format::FormatChoice::AutoDetect), "its Log Format stays");
+        assert!(s.commit(p).is_some(), "a build under way is still taken in");
+        // Another file joins: the space changes.
+        let (mut g, _tx2, _rx2) = fake(100);
+        g.what = Follow::File("/var/log/worker.log".into());
+        let version = s.version;
+        let p = s.prepare(8, 2);
+        s.join(vec![g], true);
+        assert_eq!(s.version, version + 1);
+        assert_eq!(s.files.len(), 2);
+        assert!(p.is_none_or(|p| s.commit(p).is_none()));
+    }
+
+    #[test]
     fn a_trim_past_the_live_window_happens_in_the_pump() {
         let (f, tx, _rx) = fake(10);
         let mut s = LiveSpace::new("prod-2".into(), Limits { window: 10, step: 5, full: 100 });
@@ -1057,6 +1171,7 @@ mod tests {
         fn send<T: Send + 'static>() {}
         send::<std::sync::Arc<std::sync::Mutex<LiveSpace>>>();
         send::<Prepared>();
+        send::<Plan>();
     }
 
     #[test]
