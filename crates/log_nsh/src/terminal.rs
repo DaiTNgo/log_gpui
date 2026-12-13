@@ -73,6 +73,16 @@ pub fn needs_terminal(id: &str) -> bool {
     id.starts_with("terminal.") || id.starts_with("bottom_view.terminal_")
 }
 
+/// A Terminal Command: one of the `commands.toml` entries `register` puts in
+/// the Command Palette's registry, at runtime, as `terminal./<name>`. Each
+/// runs a shell command on the Device (in the Terminal, or in its Commands
+/// tab), so MCP's `run_command` never runs one. The Terminal's own commands
+/// (`terminal.toggle`, "Move Terminal to…") run nothing on the Device and
+/// are not Terminal Commands.
+pub fn is_terminal_command(id: &str) -> bool {
+    id.starts_with(PREFIX)
+}
+
 /// The Device's name as the prompt says it: cut in the middle past 24 characters.
 pub fn prompt_name(name: &str) -> String {
     const MAX: usize = 24;
@@ -1055,5 +1065,7 @@ mod tests {
         assert_eq!(cut, "payments-eu…y-replica-07");
         assert!(needs_terminal("terminal.toggle") && needs_terminal("terminal./smoke") && needs_terminal("bottom_view.terminal_split"));
         assert!(!needs_terminal("bottom_view.inspector_split") && !needs_terminal("inspector.toggle"));
+        assert!(is_terminal_command("terminal./smoke") && is_terminal_command("terminal./tail-errors"));
+        assert!(!is_terminal_command("terminal.toggle") && !is_terminal_command("bottom_view.terminal_split") && !is_terminal_command("commands.new"));
     }
 }

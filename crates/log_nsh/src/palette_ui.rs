@@ -340,16 +340,56 @@ enum Row {
     Set(Setting, Vec<bool>),
 }
 
+/// What the tab shown offers a Command: see [`available`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Here {
+    /// A log tab (not Settings or another page).
+    pub in_log: bool,
+    /// A Live Log Space's tab.
+    pub live: bool,
+    /// The tab has a Terminal (a Live Log Space that follows a Device).
+    pub term: bool,
+}
+
+impl Here {
+    pub fn of(w: Ws) -> Self {
+        let in_log = w.page.with(|p| p.is_none());
+        let live = in_log && crate::view_nav::shows_live(w);
+        // The Terminal's commands only where there is a Terminal.
+        let term = in_log && crate::terminal::has_terminal(w);
+        Here { in_log, live, term }
+    }
+
+    /// Whether `c` can run here; `Err` says why not, in a few English words.
+    pub fn allows(self, c: &Command) -> Result<(), &'static str> {
+        if c.id == "command_palette.toggle" {
+            return Err("opens the Command Palette itself");
+        }
+        if c.log_only && !self.in_log {
+            return Err("only in a log tab");
+        }
+        if !self.live && LIVE_ONLY.contains(&c.id.as_str()) {
+            return Err("only in a Live Log Space");
+        }
+        if !self.term && crate::terminal::needs_terminal(&c.id) {
+            return Err("needs a Terminal (a Live Log Space that follows a Device)");
+        }
+        Ok(())
+    }
+}
+
+/// Whether Command `c` can run on the tab shown: the Command Palette lists
+/// only these, and MCP's `run_command` refuses the others with the reason.
+pub fn available(w: Ws, c: &Command) -> Result<(), &'static str> {
+    Here::of(w).allows(c)
+}
+
 /// What the list shows for what is typed, in the tab shown; and how many commands.
 fn rows(w: Ws) -> (Vec<Row>, usize, usize) {
     let p = w.palette;
-    let in_log = w.page.with(|p| p.is_none());
-    let live = in_log && crate::view_nav::shows_live(w);
-    // The Terminal's commands only where there is a Terminal.
-    let term = in_log && crate::terminal::has_terminal(w);
-    let avail: Vec<Command> = p.commands.with(|v| {
-        v.iter().filter(|c| in_log || !c.log_only).filter(|c| live || !LIVE_ONLY.contains(&c.id.as_str())).filter(|c| term || !crate::terminal::needs_terminal(&c.id)).filter(|c| c.id != "command_palette.toggle").cloned().collect()
-    });
+    let here = Here::of(w);
+    let in_log = here.in_log;
+    let avail: Vec<Command> = p.commands.with(|v| v.iter().filter(|c| here.allows(c).is_ok()).cloned().collect());
     let words = words_of(&p.q.get());
     if words.is_empty() {
         let recent: Vec<Command> = p.recent.with(|r| r.iter().filter_map(|id| avail.iter().find(|c| *c.id == **id).cloned()).collect());
@@ -747,6 +787,26 @@ mod tests {
         assert!(mask[10] && mask[11] && mask[16] && !mask[12]);
         assert!(hits("Workspace: Open Files…", &words_of("wrap")).is_none());
         assert!(hits("Navigate: Next Error", &words_of("err")).is_some());
+    }
+
+    #[test]
+    fn a_command_is_available_only_where_the_tab_offers_it() {
+        let cmd = |id: &'static str, log_only| Command { log_only, ..Command::new(id, "G", "T", |_| {}) };
+        let settings = Here::default();
+        let log = Here { in_log: true, ..Here::default() };
+        let live = Here { in_log: true, live: true, term: false };
+        let device = Here { in_log: true, live: true, term: true };
+        assert_eq!(settings.allows(&cmd("workspace.open", false)), Ok(()));
+        assert_eq!(settings.allows(&cmd("marker.add", true)), Err("only in a log tab"));
+        assert_eq!(log.allows(&cmd("marker.add", true)), Ok(()));
+        assert_eq!(log.allows(&cmd("navigate.next_break", true)), Err("only in a Live Log Space"));
+        assert_eq!(live.allows(&cmd("navigate.next_break", true)), Ok(()));
+        let term = cmd("terminal./smoke", true);
+        assert_eq!(live.allows(&term), Err("needs a Terminal (a Live Log Space that follows a Device)"));
+        assert_eq!(device.allows(&term), Ok(()));
+        assert!(device.allows(&cmd("command_palette.toggle", false)).is_err());
+        // The builtins: the palette's own toggle is never listed.
+        assert!(builtin().iter().filter(|c| device.allows(c).is_err()).all(|c| c.id == "command_palette.toggle"));
     }
 
     #[test]
