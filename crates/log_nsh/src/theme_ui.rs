@@ -271,7 +271,7 @@ pub fn theme_overlay(w: Ws) -> impl IntoElement {
                         .test_id("theme-input"),
                 ),
             )
-            .child(scroll().flex_1().min_h(px(0.0)).max_h(px(470.0)).child(list))
+            .child(scroll().flex_none().max_h(px(470.0)).child(list))
             .child(
                 view()
                     .flex_none()

@@ -75,6 +75,10 @@ fn preview_esc_choose_and_keep_across_restart() {
     app.press("id:set-theme").unwrap();
     settle(&mut app, 300);
     assert!(app.screen().count("id:theme-picker").unwrap() == 1);
+    // The list has room on screen: a row of it is seen whole.
+    let picker = app.screen().layout("id:theme-picker").unwrap().unwrap();
+    let row = app.screen().layout("id:theme-one-dark").unwrap().expect("One Dark is listed");
+    assert!(!row.clipped && row.bounds.size.height.0 > 20.0, "the One Dark row shows: {row:?} in {picker:?}");
     app.press_key("down").unwrap();
     settle(&mut app, 300);
     assert_ne!(page_bg(&app), LOG_NSH_LIGHT.BG, "a preview shows");
