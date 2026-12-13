@@ -186,6 +186,7 @@ fn a_bad_template_says_why_and_closing_with_changes_asks() {
     assert!(all.iter().any(|x| x.starts_with("Showing last valid pattern")), "{all:?}");
 
     // A good change not saved; closing the tab asks. Cancel keeps it open.
+    // A change adds a field (a row of Fields: the Preview moves for its content, not its state).
     let changed = good.replace(" : %{GREEDY:message}", " : %{WORD:verb} %{GREEDY:message}");
     retype(&mut app, "id:format-template", &changed);
     assert!(has(&app, "Save · re-reads 1 file"), "{:?}", texts(&app));
@@ -280,4 +281,76 @@ fn the_index_cache_is_on_with_a_limit_and_switched_off_it_is_deleted() {
     app.press("id:reset-indexCache").unwrap();
     settle(&mut app, 300);
     assert_eq!(checked(&app, "id:set-indexCache"), Some(Checked::True));
+}
+
+fn bounds(app: &Headless, id: &str) -> nsh_core::geometry::Bounds<Points> {
+    app.screen().layout(&format!("id:{id}")).unwrap().unwrap_or_else(|| panic!("{id} is not shown")).bounds
+}
+
+fn top(app: &Headless, id: &str) -> f32 {
+    bounds(app, id).origin.y.0
+}
+
+#[test]
+fn settings_and_the_log_format_editor_keep_their_layout_as_state_changes() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let mut app = app();
+    // The Log Format editor: a bad template, a change, the question on closing, the custom token form.
+    app.press("id:log-format").unwrap();
+    settle(&mut app, 400);
+    let good = app.screen().input_text("id:format-template").unwrap().unwrap().to_string();
+    let (fields, preview, revert, name) = (top(&app, "format-fields-cap"), top(&app, "format-preview"), bounds(&app, "format-revert"), bounds(&app, "format-name"));
+    // Typed at the end, so the last good template (the Preview's) stays the saved one.
+    app.type_text("id:format-template", " %{").unwrap();
+    settle(&mut app, 200);
+    assert!(app.screen().count("id:format-error").unwrap() > 0 && app.screen().count("id:format-stale").unwrap() > 0, "{:?}", texts(&app));
+    assert_eq!(top(&app, "format-fields-cap"), fields, "Fields stay under a bad template");
+    assert_eq!(top(&app, "format-preview"), preview, "the Preview stays under a bad template");
+    // A good change (another test of this binary may have saved the template already).
+    let changed = good.replacen("%{TIMESTAMP:timestamp}", "%{TIMESTAMP:timestamp} ", 1);
+    retype(&mut app, "id:format-template", &changed);
+    assert!(has(&app, "Save · re-reads 1 file"), "{:?}", texts(&app));
+    assert_eq!(bounds(&app, "format-revert"), revert, "Revert stays as Saved becomes Save · re-reads 1 file");
+
+    app.press("id:close-tab-page-format-Spring Boot").unwrap();
+    settle(&mut app, 300);
+    assert!(app.screen().count("id:format-ask").unwrap() > 0, "{:?}", texts(&app));
+    assert_eq!(bounds(&app, "format-name"), name, "the question lies over the editor");
+    app.press("id:ask-cancel").unwrap();
+    settle(&mut app, 200);
+
+    let link = top(&app, "custom-token");
+    app.press("id:custom-token").unwrap();
+    settle(&mut app, 200);
+    assert!(app.screen().count("id:custom-token-name").unwrap() > 0);
+    assert_eq!(top(&app, "custom-token"), link, "the form opens above the link");
+
+    app.press("id:settings").unwrap();
+    settle(&mut app, 300);
+
+    // A number that is not one is said in place of the help: its row and the next do not move.
+    app.press("id:set-page-live").unwrap();
+    settle(&mut app, 300);
+    let (field, next) = (bounds(&app, "set-loadMore-input"), top(&app, "row-fullRead"));
+    retype(&mut app, "id:set-loadMore-input", "abc");
+    app.submit("id:set-loadMore-input").unwrap();
+    settle(&mut app, 200);
+    assert!(app.screen().count("id:set-loadMore-error").unwrap() > 0, "{:?}", texts(&app));
+    assert_eq!(bounds(&app, "set-loadMore-input"), field, "the field stays");
+    assert_eq!(top(&app, "row-fullRead"), next, "the row below stays");
+
+    // Keymap: the note of a recorded key keeps its line, so the table does not move.
+    app.press("id:set-page-keys").unwrap();
+    settle(&mut app, 300);
+    let head = top(&app, "keys-head");
+    app.press("id:key-app.settings").unwrap();
+    settle(&mut app, 300);
+    assert_eq!(top(&app, "keys-head"), head, "recording");
+    // The headless agent's key presses go to the app's shortcuts, not the
+    // recorder, so the note itself is not shown here: its line keeps a
+    // text line's room while empty.
+    let line = bounds(&app, "keys-note-line").size.height.0;
+    assert!(line > 12.0, "the empty note line keeps its room: {line}");
+    app.press("id:key-app.settings").unwrap();
+    settle(&mut app, 200);
 }
