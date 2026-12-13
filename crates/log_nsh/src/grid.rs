@@ -547,7 +547,7 @@ pub fn grid(w: Ws) -> impl IntoElement {
     // A Live Log Space: Breaks above and below the rows; the view stays at
     // the newest row as lines come, until the user scrolls up.
     .header(crate::live::ui::top_break(w))
-    .footer(crate::live::ui::bottom_break(w))
+    .footer(view().flex_none().child(crate::live::ui::bottom_break(w)).child(hbar_room(w, w.hscroll_w)))
     .follow_end(px(row_h))
     .on_viewable_items_change(move |e: &nsh_core::element::ViewableItems| crate::live::viewed(w, e.viewable.map(|(_, last)| last)))
     .size_full()
@@ -601,9 +601,21 @@ pub(crate) fn bar(target: ElementRef, axis: nsh_core::geometry::Axis, id: &str, 
     let v = if vertical {
         v.top(px(0.0)).bottom(px(0.0)).left(px(1.0)).right(px(0.0)).py(px(1.0)).px(px(1.0))
     } else {
-        v.left(px(0.0)).right(px(0.0)).bottom(px(0.0)).h(px(12.0)).p(px(3.0))
+        v.left(px(0.0)).right(px(0.0)).bottom(px(0.0)).h(px(HBAR_H)).p(px(3.0))
     };
     v.child(bar)
+}
+
+/// How tall the horizontal bar is (`bar`): the room `hbar_room` leaves.
+const HBAR_H: f32 = 12.0;
+
+/// Room under the last row for the horizontal bar, while the rows are wider
+/// than `view_w` (the sideways scroll view's width): scrolled to the end, the
+/// last row lies above the bar, not under it, as Zed's editor leaves room
+/// under its last line. None while nothing scrolls sideways.
+pub(crate) fn hbar_room(w: Ws, view_w: Signal<f32>) -> View {
+    let wide = computed(move || content_width(w) > view_w.get() + 0.5);
+    view().flex_none().h(move || Length::from(px(if wide.get() { HBAR_H } else { 0.0 }))).test_id("hbar-room")
 }
 
 /// The overview ruler: where the errors and warnings are in the whole file, and the Matches of Search.

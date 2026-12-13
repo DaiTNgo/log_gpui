@@ -498,6 +498,8 @@ pub struct Ws {
     pub list: ElementRef,
     /// The Main View's horizontal scroll view (the header and the rows).
     pub hscroll: ElementRef,
+    /// How wide the Main View's sideways scroll view is (its viewport).
+    pub hscroll_w: Signal<f32>,
     /// The open pages (tabs that are not Log Spaces), and the one shown: while
     /// one shows, the center is that page instead of the Log Space in `file`.
     pub pages: Signal<Vec<Page>>,
@@ -568,6 +570,7 @@ impl Ws {
             time_to: signal(String::new()),
             list: element_ref(),
             hscroll: element_ref(),
+            hscroll_w: signal(0.0),
             pages: signal(Vec::new()),
             page: signal(None),
             sb: crate::left_dock::Sidebar::new(),
