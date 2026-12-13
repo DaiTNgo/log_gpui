@@ -416,8 +416,8 @@ fn column_row(w: Ws, key: String) -> View {
         let name = info.as_ref().map_or_else(|| key.to_uppercase(), |i| i.name.clone());
         let (sum, on, hide) = fh.filter.with(|f| match f.column(&key) {
             Some(c) if c.is_active() => {
-                let mut items: Vec<String> = c.values.iter().map(|v| info.as_ref().map_or_else(|| v.clone(), |i| i.display(v))).collect();
-                items.extend(c.custom.iter().map(|t| format!("“{t}”")));
+                let mut items: Vec<String> = c.condition.values.iter().map(|v| info.as_ref().map_or_else(|| v.clone(), |i| i.display(v))).collect();
+                items.extend(c.condition.custom.iter().map(|t| format!("“{t}”")));
                 (format!("{}{}", if c.hide { "not " } else { "" }, items.join(", ")), true, c.hide)
             }
             _ => ("any".to_string(), false, false),
@@ -538,7 +538,7 @@ fn expanded(w: Ws, key: String) -> View {
             let key = k_list.clone();
             let ql = q.get().trim().to_lowercase();
             let info = fh.columns.with(|c| c.iter().find(|c| c.key == key).cloned());
-            let (ticked, custom, hide) = fh.filter.with(|f| f.column(&key).map_or((vec![], vec![], false), |c| (c.values.clone(), c.custom.clone(), c.hide)));
+            let (ticked, custom, hide) = fh.filter.with(|f| f.column(&key).map_or((vec![], vec![], false), |c| (c.condition.values.clone(), c.condition.custom.clone(), c.hide)));
             let mut list = view();
             let values = info.as_ref().map_or(vec![], |i| i.values.clone());
             for (display, folded, _) in values.iter().filter(|v| ql.is_empty() || v.0.to_lowercase().contains(&ql)).take(6).cloned() {
@@ -800,7 +800,7 @@ fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
     let fh = w.fh;
     let id = r.id;
     let gone = match &r.kind {
-        RuleKind::Column(h) if w.column_gone(&h.column) => Some(r.text.split(" = ").next().unwrap_or(&h.column).to_string()),
+        RuleKind::Column(h) if w.column_gone(&h.condition.column) => Some(r.text.split(" = ").next().unwrap_or(&h.condition.column).to_string()),
         _ => None,
     };
     let grip = view()

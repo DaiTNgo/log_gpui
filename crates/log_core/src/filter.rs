@@ -5,7 +5,7 @@
 //! Range combine with AND. Hide Mode flips a column from "show only these" to
 //! "hide these". A row with no value in a column never matches it.
 
-use crate::filter_index::{ColumnIndex, RowIds, RowTable, ViewIndexRead, with_value_of};
+use crate::filter_index::{RowTable, ViewIndexRead, with_value_of};
 use crate::row_set::RowSet;
 use crate::rows::Rows;
 use crate::unicode_text::{self, Needle};
@@ -140,9 +140,12 @@ impl PartialEq<RowSet> for FilterPass {
     }
 }
 
+/// A condition on one column's value: ticked Filter Values (equality) or
+/// Custom Values (contains), joined by OR. A Filter column and a Highlight
+/// Rule on a column are each one of these, plus Hide or a color.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ColumnFilter {
-    /// Column key (`level`, `module`, `request_id`, `trace_id` or a JSON field).
+pub struct ColumnCondition {
+    /// Column key (`level`, `module`, `request_id`, `message`, a JSON field …).
     pub column: String,
     /// Ticked Filter Values, in folded form.
     #[serde(default)]
@@ -150,6 +153,93 @@ pub struct ColumnFilter {
     /// Custom Values: rows whose value contains the text.
     #[serde(default)]
     pub custom: Vec<String>,
+}
+
+impl ColumnCondition {
+    /// Whether it has any value or Custom Value.
+    pub fn is_active(&self) -> bool {
+        !self.values.is_empty() || !self.custom.is_empty()
+    }
+
+    pub fn has_value(&self, folded: &str) -> bool {
+        self.values.iter().any(|v| v == folded)
+    }
+}
+
+/// A `ColumnCondition` folded once, to test values by their text.
+#[derive(Debug, Clone)]
+pub struct ValueTest {
+    pub column: String,
+    values: Vec<Needle>,
+    custom: Vec<Needle>,
+}
+
+impl ValueTest {
+    pub fn new(condition: &ColumnCondition) -> Self {
+        Self {
+            column: condition.column.clone(),
+            values: condition.values.iter().map(|v| Needle::new(v)).collect(),
+            custom: condition.custom.iter().map(|c| Needle::new(c)).collect(),
+        }
+    }
+
+    /// Whether a row holding `value` in the column meets the condition. A
+    /// row with no value never does.
+    pub fn matches(&self, value: Option<&str>) -> bool {
+        let Some(v) = value else { return false };
+        self.values.iter().any(|n| n.equals(v)) || self.custom.iter().any(|n| n.is_in(v))
+    }
+
+    /// Whether the row `row` of `rows` meets it. A Continuation Line is
+    /// judged by its Parent Line's value.
+    pub fn matches_row<R: Rows + ?Sized>(&self, rows: &R, row: usize) -> bool {
+        with_value_of(rows, row, &self.column, |v| self.matches(v))
+    }
+}
+
+/// A `ColumnCondition` compiled against a view's index: with the column's
+/// value ids, a lookup table over its values (whether each meets the
+/// condition), so a row is tested by its id instead of its text.
+pub(crate) struct CompiledCondition<'a> {
+    pub text: ValueTest,
+    /// `None` when the column keeps no value ids for the rows.
+    pub ids: Option<RowTable<'a>>,
+}
+
+impl<'a> CompiledCondition<'a> {
+    pub fn new(condition: &ColumnCondition, index: Option<&'a ViewIndexRead<'_>>) -> Self {
+        let text = ValueTest::new(condition);
+        let col = index.and_then(|i| i.column(&condition.column).zip(i.ids(&condition.column)));
+        let ids = col.map(|(col, ids)| {
+            let ticked: HashSet<&str> = condition.values.iter().map(String::as_str).collect();
+            let table = col
+                .values
+                .iter()
+                .map(|v| ticked.contains(v.folded.as_str()) || text.custom.iter().any(|n| n.is_in(&v.display)))
+                .collect();
+            ids.with_table(table)
+        });
+        Self { text, ids }
+    }
+
+    /// Whether `row` meets it by its value id; `None` when no id is kept.
+    pub fn by_id(&self, row: usize) -> Option<bool> {
+        self.ids.as_ref().and_then(|t| t.get(row))
+    }
+
+    /// Whether `row` meets it: by its value id when the column keeps them,
+    /// else by its text.
+    pub fn matches_row<R: Rows + ?Sized>(&self, rows: &R, row: usize) -> bool {
+        self.by_id(row).unwrap_or_else(|| self.text.matches_row(rows, row))
+    }
+}
+
+/// A Filter column: its condition, and whether it hides the rows that meet
+/// it instead of showing only them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ColumnFilter {
+    #[serde(flatten)]
+    pub condition: ColumnCondition,
     /// Hide the matching rows instead of showing only them.
     #[serde(default)]
     pub hide: bool,
@@ -157,16 +247,16 @@ pub struct ColumnFilter {
 
 impl ColumnFilter {
     fn new(column: &str) -> Self {
-        Self { column: column.to_string(), ..Self::default() }
+        Self { condition: ColumnCondition { column: column.to_string(), ..ColumnCondition::default() }, hide: false }
     }
 
     /// Whether this column has any condition to apply.
     pub fn is_active(&self) -> bool {
-        !self.values.is_empty() || !self.custom.is_empty()
+        self.condition.is_active()
     }
 
     pub fn has_value(&self, folded: &str) -> bool {
-        self.values.iter().any(|v| v == folded)
+        self.condition.has_value(folded)
     }
 
     /// A one-line summary of the column's condition, as its Filter card
@@ -175,8 +265,8 @@ impl ColumnFilter {
     /// `display` gives a Filter Value as the column shows it.
     pub fn chip_text(&self, label: &str, display: impl Fn(&str) -> String) -> String {
         const SHOWN: usize = 2;
-        let mut values: Vec<String> = self.values.iter().map(|v| display(v)).collect();
-        values.extend(self.custom.iter().map(|c| format!("contains “{c}”")));
+        let mut values: Vec<String> = self.condition.values.iter().map(|v| display(v)).collect();
+        values.extend(self.condition.custom.iter().map(|c| format!("contains “{c}”")));
         let extra = values.len().saturating_sub(SHOWN);
         values.truncate(SHOWN);
         let mut text = format!("{}{label}: {}", if self.hide { "not " } else { "" }, values.join(", "));
@@ -277,13 +367,13 @@ impl FilterState {
     }
 
     pub fn column(&self, key: &str) -> Option<&ColumnFilter> {
-        self.columns.iter().find(|c| c.column == key)
+        self.columns.iter().find(|c| c.condition.column == key)
     }
 
     fn column_mut(&mut self, key: &str) -> &mut ColumnFilter {
         // Changing a condition applies the Filter again.
         self.paused = false;
-        if let Some(pos) = self.columns.iter().position(|c| c.column == key) {
+        if let Some(pos) = self.columns.iter().position(|c| c.condition.column == key) {
             return &mut self.columns[pos];
         }
         self.columns.push(ColumnFilter::new(key));
@@ -303,10 +393,10 @@ impl FilterState {
     pub fn toggle_value(&mut self, key: &str, value: &str) {
         let folded = unicode_text::fold(value);
         let col = self.column_mut(key);
-        if let Some(pos) = col.values.iter().position(|v| *v == folded) {
-            col.values.remove(pos);
+        if let Some(pos) = col.condition.values.iter().position(|v| *v == folded) {
+            col.condition.values.remove(pos);
         } else {
-            col.values.push(folded);
+            col.condition.values.push(folded);
         }
         self.prune();
     }
@@ -319,17 +409,17 @@ impl FilterState {
         }
         let folded = unicode_text::fold(text);
         let col = self.column_mut(key);
-        if col.custom.iter().any(|c| unicode_text::fold(c) == folded) {
+        if col.condition.custom.iter().any(|c| unicode_text::fold(c) == folded) {
             return false;
         }
-        col.custom.push(text.to_string());
+        col.condition.custom.push(text.to_string());
         true
     }
 
     pub fn remove_custom(&mut self, key: &str, text: &str) {
         self.paused = false;
-        if let Some(col) = self.columns.iter_mut().find(|c| c.column == key) {
-            col.custom.retain(|c| c != text);
+        if let Some(col) = self.columns.iter_mut().find(|c| c.condition.column == key) {
+            col.condition.custom.retain(|c| c != text);
         }
         self.prune();
     }
@@ -342,7 +432,7 @@ impl FilterState {
     /// Remove every condition of one column.
     pub fn clear_column(&mut self, key: &str) {
         self.paused = false;
-        self.columns.retain(|c| c.column != key);
+        self.columns.retain(|c| c.condition.column != key);
     }
 
     pub fn set_time_range(&mut self, from: &str, to: &str) {
@@ -361,8 +451,8 @@ impl FilterState {
     pub fn apply_from_selection(&mut self, key: &str, value: &str, custom: bool, hide: bool) {
         let col = self.column_mut(key);
         if col.hide != hide {
-            col.values.clear();
-            col.custom.clear();
+            col.condition.values.clear();
+            col.condition.custom.clear();
             col.hide = hide;
         }
         if custom {
@@ -402,19 +492,23 @@ impl FilterState {
         }
         let mut visible = RowSet::new();
         let stale = index.rows() != len;
-        let mut by_ids: Vec<(&ColumnFilter, CompiledColumn)> = Vec::new();
+        // Value ids of rows other than these say nothing of them.
+        let ids_index = (!stale).then_some(index);
+        let mut by_ids: Vec<(bool, CompiledCondition)> = Vec::new();
         let mut text = Vec::new();
         for cf in self.columns.iter().filter(|c| c.is_active()) {
-            match CompiledColumn::compile(cf, index.column(&cf.column), index.ids(&cf.column), stale) {
-                Some(compiled) => by_ids.push((cf, compiled)),
-                None => text.push(TextCondition::new(cf)),
+            let compiled = CompiledCondition::new(&cf.condition, ids_index);
+            if compiled.ids.is_some() {
+                by_ids.push((cf.hide, compiled));
+            } else {
+                text.push(TextCondition { test: compiled.text, hide: cf.hide });
             }
         }
         let (from, to) = self.time_range.bounds(index.anchor_day());
         let time_active = (from.is_some() || to.is_some()) && !stale;
 
         for row in start..len {
-            let columns_ok = by_ids.iter().all(|(cf, compiled)| compiled.matches(row) != cf.hide);
+            let columns_ok = by_ids.iter().all(|(hide, compiled)| compiled.by_id(row).unwrap_or(false) != *hide);
             let time_ok = !time_active
                 || match index.effective_timestamp(row) {
                     None => true,
@@ -434,58 +528,19 @@ impl FilterState {
 /// cover).
 #[derive(Debug, Clone)]
 pub struct TextCondition {
-    pub column: String,
-    values: Vec<Needle>,
-    custom: Vec<Needle>,
+    pub test: ValueTest,
     hide: bool,
 }
 
 impl TextCondition {
-    fn new(cf: &ColumnFilter) -> Self {
-        Self {
-            column: cf.column.clone(),
-            values: cf.values.iter().map(|v| Needle::new(v)).collect(),
-            custom: cf.custom.iter().map(|c| Needle::new(c)).collect(),
-            hide: cf.hide,
-        }
-    }
-
     /// Whether a row whose value in the column is `value` passes.
     pub fn passes(&self, value: Option<&str>) -> bool {
-        let matched =
-            value.is_some_and(|v| self.values.iter().any(|n| n.equals(v)) || self.custom.iter().any(|n| n.is_in(v)));
-        matched != self.hide
+        self.test.matches(value) != self.hide
     }
 
     /// Whether the row `row` of `rows` passes.
     pub fn passes_row<R: Rows + ?Sized>(&self, rows: &R, row: usize) -> bool {
-        with_value_of(rows, row, &self.column, |v| self.passes(v))
-    }
-}
-
-/// A column's condition read from the column's value ids: a lookup table
-/// over its (at most 500) values.
-struct CompiledColumn<'a> {
-    table: RowTable<'a>,
-}
-
-impl<'a> CompiledColumn<'a> {
-    /// `None` when the column has no value ids for the rows: the condition
-    /// then needs their text.
-    fn compile(cf: &ColumnFilter, col: Option<&ColumnIndex>, ids: Option<RowIds<'a>>, stale: bool) -> Option<Self> {
-        let (col, ids) = col.zip(ids).filter(|_| !stale)?;
-        let custom: Vec<Needle> = cf.custom.iter().map(|c| Needle::new(c)).collect();
-        let ticked: HashSet<&str> = cf.values.iter().map(String::as_str).collect();
-        let table = col
-            .values
-            .iter()
-            .map(|v| ticked.contains(v.folded.as_str()) || custom.iter().any(|n| n.is_in(&v.display)))
-            .collect();
-        Some(Self { table: ids.with_table(table) })
-    }
-
-    fn matches(&self, row: usize) -> bool {
-        self.table.get(row).unwrap_or(false)
+        self.test.matches_row(rows, row) != self.hide
     }
 }
 
@@ -503,5 +558,75 @@ mod time_bound_tests {
             assert_eq!(parse_time_bound(text, DAY), Err(InvalidTime), "{text}");
             assert_eq!(crate::go_to::parse_time(text, Some(DAY)), None, "{text}");
         }
+    }
+}
+
+#[cfg(test)]
+mod column_condition_tests {
+    use super::{ColumnFilter, FilterState};
+    use crate::filter_index::FilterIndex;
+    use crate::highlight::{HighlightRule, paint_rows, paint_rows_with};
+    use crate::model::{LogEntry, LogLevel};
+    use crate::palette::HighlightColor;
+
+    /// Saved Filters and Highlight Rules written before the shared
+    /// condition load and save byte for byte as before.
+    #[test]
+    fn old_json_round_trips() {
+        let filter = r#"{"columns":[{"column":"module","values":["db"],"custom":["time out"],"hide":true}],"time_range":{"from":"","to":"10:00"}}"#;
+        let state: FilterState = serde_json::from_str(filter).unwrap();
+        assert_eq!(state.columns[0].condition.column, "module");
+        assert!(state.columns[0].hide);
+        assert_eq!(serde_json::to_string(&state).unwrap(), filter);
+
+        let bare: ColumnFilter = serde_json::from_str(r#"{"column":"level"}"#).unwrap();
+        assert_eq!(serde_json::to_string(&bare).unwrap(), r#"{"column":"level","values":[],"custom":[],"hide":false}"#);
+
+        let rule = r##"{"id":3,"column":"module","values":["db"],"custom":["cach"],"color":{"Custom":"#AABBCC"},"enabled":false}"##;
+        let parsed: HighlightRule = serde_json::from_str(rule).unwrap();
+        assert_eq!(parsed.condition.values, vec!["db".to_string()]);
+        assert!(!parsed.enabled);
+        assert_eq!(serde_json::to_string(&parsed).unwrap(), rule);
+
+        let defaulted: HighlightRule =
+            serde_json::from_str(r##"{"id":1,"column":"message","custom":["x"],"color":{"Custom":"#AABBCC"}}"##).unwrap();
+        assert!(defaulted.enabled && defaulted.condition.values.is_empty());
+    }
+
+    /// A Filter column and a Highlight Rule with the same condition meet
+    /// the same rows, by value ids and by text.
+    #[test]
+    fn filter_and_highlight_meet_the_same_rows() {
+        let modules = ["DB", "cache", "db", "NET", "Cacher", "dbx"];
+        let entries: Vec<LogEntry> = modules
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let line = format!("{m} line {i}");
+                LogEntry::new(i + 1, i as f64, String::new(), m.to_string(), LogLevel::Info, line.clone(), line)
+            })
+            .collect();
+        let index = FilterIndex::build(&entries);
+
+        let mut filter = FilterState::new();
+        filter.toggle_value("module", "DB");
+        filter.add_custom("module", "cach");
+        let passing: Vec<usize> = filter.evaluate(&index.read(), &entries).iter().collect();
+        assert_eq!(passing, vec![0, 1, 2, 4]);
+
+        let rule = HighlightRule::new(1, "module", &["DB".to_string()], &["cach".to_string()], HighlightColor::Custom("#AABBCC".into())).unwrap();
+        assert_eq!(rule.condition, filter.columns[0].condition);
+        let rules = [rule];
+        let by_text: Vec<usize> = paint_rows(&rules, &entries).iter().enumerate().filter(|(_, p)| p.is_some()).map(|(i, _)| i).collect();
+        let read = index.read();
+        let by_ids: Vec<usize> =
+            paint_rows_with(&rules, &entries, Some(&read), 0).iter().enumerate().filter(|(_, p)| p.is_some()).map(|(i, _)| i).collect();
+        assert_eq!(by_text, passing);
+        assert_eq!(by_ids, passing);
+
+        // Hide shows the others.
+        filter.set_hide("module", true);
+        let hidden: Vec<usize> = filter.evaluate(&index.read(), &entries).iter().collect();
+        assert_eq!(hidden, vec![3, 5]);
     }
 }
