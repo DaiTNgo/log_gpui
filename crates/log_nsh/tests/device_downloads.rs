@@ -1,7 +1,8 @@
 //! Download (Devices) and Open in full (a Remote File of a Live Log Space)
 //! never write over a file of the downloads folder (headless, `nsh-testing`,
 //! over a `FakeRemote`: no network): the file gets a name no file has yet,
-//! which the Transfers row and the Done line say. Its own test binary: the
+//! which the Transfers row and the Done line say; one that fails halfway
+//! leaves nothing. Its own test binary: the
 //! config folder, the downloads folder and the fake are per process. Needs
 //! the `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
 
@@ -141,6 +142,16 @@ fn a_download_keeps_the_files_that_are_there() {
     download(&mut app, "prod-3", "app.log");
     until(&mut app, "app.log of prod-3", |_| downloads.join("prod-3-app.log").exists());
     assert_eq!(std::fs::read_to_string(&saved).unwrap(), on_device, "prod-2's stays");
+
+    // ---- A download whose connection drops halfway: no file, no `.part` file; its name is free for the next one.
+    fake.cut_reads(true);
+    download(&mut app, "prod-2", "worker.log");
+    until(&mut app, "the failure is said", |a| has(a, "Could not download worker.log: Connection lost"));
+    let left = |d: &PathBuf| std::fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.contains("prod-2-worker") || n.ends_with(".part")).collect::<Vec<_>>();
+    assert_eq!(left(&downloads), Vec::<String>::new(), "nothing of the failed download");
+    fake.cut_reads(false);
+    download(&mut app, "prod-2", "worker.log");
+    until(&mut app, "read again, whole", |_| std::fs::read_to_string(downloads.join("prod-2-worker.log")).is_ok_and(|t| t == line(3)));
 
     // ---- Open in full (Download on a Remote File of a Live Log Space) opens the file it just saved, not the older `big.log`.
     app.press_key("mod+o").unwrap();

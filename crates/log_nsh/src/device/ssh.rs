@@ -196,14 +196,9 @@ impl Remote for SshRemote {
         })
     }
 
-    fn download(&self, d: &Device, remote: &str, local: &Path, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
-        use std::io::Write;
+    fn read_file(&self, d: &Device, remote: &str, out: &mut dyn std::io::Write, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
         use tokio::io::AsyncReadExt;
         let s = self.session(d)?;
-        if let Some(p) = local.parent() {
-            let _ = std::fs::create_dir_all(p);
-        }
-        let mut out = std::fs::File::create(local).map_err(|e| e.to_string())?;
         self.hub.handle().block_on(async {
             let sftp = s.open_sftp().await?;
             let total = sftp.metadata(remote.to_string()).await.ok().and_then(|m| m.size).unwrap_or(0);
