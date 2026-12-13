@@ -21,10 +21,6 @@ use std::path::{Path, PathBuf};
 /// Per-file literal ceilings (relative to `crates/log_nsh/src/`, using `/`).
 /// Any file omitted here has ceiling `0`.
 const CEILINGS: &[(&str, usize)] = &[
-    ("commands/tab.rs", 122),
-    ("devices/files.rs", 126),
-    ("devices/settings.rs", 65),
-    ("devices/tab.rs", 61),
     ("log_format_ui.rs", 154),
     ("settings.rs", 114),
     ("start.rs", 39),

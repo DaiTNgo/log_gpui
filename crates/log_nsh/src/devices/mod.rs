@@ -720,7 +720,8 @@ fn transfer(w: Ws, name: &str, up: bool, local: PathBuf, remote_path: String, th
         // The file as saved: a download may get another name than it has on the Device.
         format!("{name}:{remote_path} → {}", local.display())
     };
-    w.dev.update(name, |rt| rt.transfers.insert(0, Transfer { id, up, what, done: 0, total: 0, finished: false, error: None, saved: None, started_ms: now_ms() }));
+    // Appended: the rows already there do not move (ticket 23, row 11).
+    w.dev.update(name, |rt| rt.transfers.push(Transfer { id, up, what, done: 0, total: 0, finished: false, error: None, saved: None, started_ms: now_ms() }));
     let (ptx, mut prx) = mpsc::unbounded_channel::<(u64, u64)>();
     let name = name.to_string();
     w.root.run(|| {
