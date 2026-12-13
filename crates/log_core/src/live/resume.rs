@@ -7,7 +7,7 @@
 
 use crate::model::Stream;
 use crate::remote::command::{PresetFields, Start};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 /// The boundary keeps at most this many lines; more and resuming is given up.
 const MAX_BOUNDARY_LINES: usize = 10_000;
@@ -91,8 +91,10 @@ pub(crate) enum Verdict {
 /// What the filter of a resumed Run knows.
 #[derive(Debug, Clone)]
 struct Filtering {
-    /// Lines already received, per stream, still to be matched.
-    boundary: [Vec<String>; 2],
+    /// Lines already received, per stream, still to be matched: each text
+    /// with how many times it is still expected. A line is looked up in O(1),
+    /// so a boundary of many lines is not compared line by line.
+    boundary: [HashMap<String, usize>; 2],
     floor: i128,
     last: i128,
     /// Lines dropped for being older than `floor`.
@@ -156,8 +158,7 @@ impl ResumePoint {
             None => self.carry[i],
         };
         self.kept[i].push_back(Kept { key, text: line.to_string() });
-        if let Some(last) = self.last.clone() {
-            let floor = self.floor_of(&last);
+        if let Some(floor) = self.last.as_ref().map(|last| self.floor_of(last)) {
             for queue in &mut self.kept {
                 while queue.front().is_some_and(|k| k.key < floor) {
                     queue.pop_front();
@@ -199,7 +200,13 @@ impl ResumePoint {
     pub(crate) fn begin_resume(&mut self) {
         let Some(last) = self.last.clone() else { return };
         let floor = self.floor_of(&last);
-        let boundary = [0, 1].map(|i| self.kept[i].iter().map(|k| k.text.clone()).collect());
+        let boundary = [0, 1].map(|i| {
+            let mut expected: HashMap<String, usize> = HashMap::with_capacity(self.kept[i].len());
+            for k in &self.kept[i] {
+                *expected.entry(k.text.clone()).or_default() += 1;
+            }
+            expected
+        });
         self.filtering = Some(Filtering { boundary, floor, last: last.nanos, older_dropped: 0 });
     }
 
@@ -224,9 +231,12 @@ impl ResumePoint {
             }
         }
         let boundary = &mut state.boundary[slot(stream)];
-        match boundary.iter().position(|b| b == line) {
-            Some(at) => {
-                boundary.remove(at);
+        match boundary.get_mut(line) {
+            Some(left) => {
+                *left -= 1;
+                if *left == 0 {
+                    boundary.remove(line);
+                }
                 Verdict::Drop
             }
             None => {
@@ -244,7 +254,7 @@ impl ResumePoint {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_rfc3339;
+    use super::*;
 
     #[test]
     fn reads_z_and_journalctl_offsets_with_nanoseconds() {
@@ -279,5 +289,56 @@ mod tests {
             assert_eq!(parse_rfc3339(token), None, "{token}");
         }
         assert!(parse_rfc3339("2024-02-29T10:00:00Z").is_some(), "a leap day");
+    }
+
+    fn journal() -> PresetFields {
+        PresetFields::Journal { unit: "app".into(), lines: 100 }
+    }
+
+    /// Lines of one second, as journalctl writes them.
+    fn second_of_lines(n: usize) -> Vec<String> {
+        (0..n).map(|i| format!("2026-10-19T10:02:03.{:06}+0700 host app[1]: line {i}", i % 1_000_000)).collect()
+    }
+
+    #[test]
+    fn a_large_boundary_is_dropped_whole_in_any_order() {
+        const N: usize = 9_000;
+        let lines = second_of_lines(N);
+        let mut rp = ResumePoint::new(journal());
+        for l in &lines {
+            rp.record(Stream::Stdout, l);
+        }
+        assert!(rp.command().is_some(), "{N} lines fit the boundary");
+        // The tool resends the whole second: every line was received.
+        rp.begin_resume();
+        for l in lines.iter().rev() {
+            assert_eq!(rp.filter(Stream::Stdout, l), Verdict::Drop, "{l}");
+        }
+        let newer = "2026-10-19T10:02:04.000000+0700 host app[1]: new";
+        assert_eq!(rp.filter(Stream::Stdout, newer), Verdict::Keep);
+        // Filtering is over: a line already seen is kept now.
+        assert_eq!(rp.filter(Stream::Stdout, &lines[0]), Verdict::Keep);
+    }
+
+    #[test]
+    fn a_repeated_line_is_dropped_as_often_as_it_was_received() {
+        let same = "2026-10-19T10:02:03.000001+0700 host app[1]: same";
+        let mut rp = ResumePoint::new(journal());
+        rp.record(Stream::Stdout, same);
+        rp.record(Stream::Stdout, same);
+        rp.begin_resume();
+        assert_eq!(rp.filter(Stream::Stdout, same), Verdict::Drop);
+        assert_eq!(rp.filter(Stream::Stdout, same), Verdict::Drop);
+        // A third copy is new output.
+        assert_eq!(rp.filter(Stream::Stdout, same), Verdict::Keep);
+    }
+
+    #[test]
+    fn the_boundary_is_per_stream() {
+        let line = "2026-10-19T10:02:03.000001+0700 host app[1]: x";
+        let mut rp = ResumePoint::new(journal());
+        rp.record(Stream::Stderr, line);
+        rp.begin_resume();
+        assert_eq!(rp.filter(Stream::Stdout, line), Verdict::Keep, "received on the other stream");
     }
 }

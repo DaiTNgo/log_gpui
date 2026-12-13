@@ -4,7 +4,7 @@
 
 use crate::remote::compress::{Compression, decoder};
 use flate2::read::GzDecoder;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek};
@@ -398,6 +398,9 @@ fn visit_tar_entries<T>(
     out: &mut HashMap<String, Result<T, ArchiveError>>,
 ) -> Result<(), ArchiveError> {
     let mut archive = tar::Archive::new(reader);
+    // Looked up per entry: a set, so a tar of many entries is one pass, not
+    // one pass per wanted name.
+    let wanted: HashSet<&str> = wanted.iter().copied().collect();
     let mut remaining = wanted.len();
     for entry in archive.entries().map_err(io_err)? {
         let mut entry = entry.map_err(io_err)?;
@@ -405,7 +408,7 @@ fn visit_tar_entries<T>(
             continue;
         }
         let name = entry.path().map_err(io_err)?.to_string_lossy().to_string();
-        if wanted.contains(&name.as_str()) && !out.contains_key(&name) {
+        if wanted.contains(name.as_str()) && !out.contains_key(&name) {
             let declared = entry.size();
             let result = each(&name, &mut entry, declared);
             if matches!(result, Err(ArchiveError::Cancelled)) {
@@ -498,13 +501,15 @@ fn visit_all_tar_entries<T>(
     out: &mut Vec<(String, Result<T, ArchiveError>)>,
 ) -> Result<(), ArchiveError> {
     let mut archive = tar::Archive::new(reader);
+    // The names met so far, so a second entry of a name is told in O(1).
+    let mut seen: HashSet<String> = out.iter().map(|(n, _)| n.clone()).collect();
     for entry in archive.entries().map_err(io_err)? {
         let mut entry = entry.map_err(io_err)?;
         if !entry.header().entry_type().is_file() {
             continue;
         }
         let name = entry.path().map_err(io_err)?.to_string_lossy().to_string();
-        if skipped_name(&name) || out.iter().any(|(n, _)| *n == name) {
+        if skipped_name(&name) || !seen.insert(name.clone()) {
             continue;
         }
         let result = match have(&name) {
