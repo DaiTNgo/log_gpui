@@ -727,7 +727,7 @@ fn lines_text(w: Ws) -> String {
 }
 
 pub fn copy_lines(w: Ws) {
-    let _ = set_clipboard(lines_text(w));
+    let _ = set_clipboard_text(lines_text(w));
     w.say("Copied the lines of this Focus Tab".into());
 }
 
@@ -1166,7 +1166,7 @@ fn line_list(w: Ws, row_h: f32, syntax: bool, hscroll_w: Signal<f32>) -> impl In
     let layout = computed(move || w.view_cols());
     let hl = computed(move || crate::search::SameSearch(if search_highlight(w) { search.found.with(|f| f.compiled.clone()) } else { None }));
     let find = computed(move || crate::search::SameSearch(fp.hits.with(|h| h.compiled.clone())));
-    virtual_list(move || fp.shown.with(|v| v.len()), move |at| {
+    nsh_core::element::list(move || fp.shown.with(|v| v.len()), move |at| {
         let cache = cache.clone();
         // The row's line, and whether it is the current line or the Find
         // hit stood on: memos, so another line chosen (or the next hit)

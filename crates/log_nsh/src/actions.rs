@@ -200,7 +200,7 @@ impl Ws {
                 sep: false,
                 run: Box::new(move || {
                     let text = path.display().to_string();
-                    let _ = set_clipboard(text.clone());
+                    let _ = set_clipboard_text(text.clone());
                     self.say(format!("Copied {text}"));
                 }),
             });

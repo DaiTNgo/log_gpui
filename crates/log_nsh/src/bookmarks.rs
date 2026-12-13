@@ -427,7 +427,7 @@ pub fn bookmarks_tab(w: Ws) -> View {
         let file_of = |r: usize| sp.as_ref().and_then(|f| f.space.place(r)).map(|(g, _)| g);
         marks.kept.with(|k| items(k.bookmarks.iter().filter(|b| b.space == space && b.list == list), k.target, &open, one_file, file_of))
     });
-    let list = virtual_list(move || rows.with(Vec::len), move |at| {
+    let list = nsh_core::element::list(move || rows.with(Vec::len), move |at| {
         let item = computed(move || rows.with(|v| v.get(at.index()).cloned()));
         view().child(dynamic(move || match item.get() {
             Some(item) => item_view(w, item),

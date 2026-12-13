@@ -25,9 +25,9 @@ unicode-width = "0.2"
 # newtype over it.
 smol_str = { version = "0.3", features = ["serde"] }
 
-russh = "=0.65.1"
-russh-sftp = "=3.0.1"
-tokio = { version = "=1.54.1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros", "fs"] }
+russh = "=0.66.1"
+russh-sftp = "=4.0.0"
+tokio = { version = "=1.54.2", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros", "fs"] }
 async-channel = "=2.5.0"
 keyring = "=4.2.0"
 # Wiping a password or passphrase so the compiler cannot drop the write

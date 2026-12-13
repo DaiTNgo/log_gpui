@@ -322,7 +322,7 @@ fn shell(w: Ws, name: String) -> View {
                         .bg(rgb(pal::BG.get()))
                         .test_id("dev-shell-menu")
                         .child(item("Copy all", "dev-shell-copy", Box::new(move || {
-                            let _ = set_clipboard(super::shell_text(&a));
+                            let _ = set_clipboard_text(super::shell_text(&a));
                             devs.update(&a, |rt| rt.shell_menu = false);
                         })))
                         .child(item("Clear", "dev-shell-clear", Box::new(move || {

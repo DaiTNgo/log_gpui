@@ -748,11 +748,11 @@ fn console_menu(w: Ws, at: Point<Points>) {
     let mut items = Vec::new();
     if !sel.is_empty() {
         items.push(MenuItem::new("Copy").on_select(move || {
-            let _ = set_clipboard(sel.clone());
+            let _ = set_clipboard_text(sel.clone());
         }));
     }
     items.push(MenuItem::new("Copy all").on_select(move || {
-        let _ = set_clipboard(console_text(w));
+        let _ = set_clipboard_text(console_text(w));
     }));
     items.push(MenuItem::new("Clear").on_select(move || builtin(w, "clear", "")));
     let _ = popup_menu_at(items, at);
@@ -934,7 +934,7 @@ pub fn body(w: Ws) -> View {
     // A virtual list, a row per line: only the lines in sight are made, and
     // a line added draws its own row (each row's line is a memo: the rows
     // whose line did not change are not drawn again).
-    let lines = virtual_list(move || t.lines.with(Vec::len), move |at| {
+    let lines = nsh_core::element::list(move || t.lines.with(Vec::len), move |at| {
         let line = computed(move || t.lines.with(|v| v.get(at.index()).cloned()));
         view().child(dynamic(move || match line.get() {
             Some(l) => line_with_save(w, at.index(), &l),

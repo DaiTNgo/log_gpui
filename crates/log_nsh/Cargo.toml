@@ -34,21 +34,21 @@ testing = []
 [dependencies]
 log_core = { path = "../log_core" }
 # Keep every nsh-* crate at the version of the `nsh` CLI you run (`nsh --version`).
-nsh-core = "=0.8.1"
-nsh-base = "=0.8.1"
+nsh-core = "=0.9.0"
+nsh-base = "=0.9.0"
 env_logger = "0.11"
 # Warnings (a config file not written), shown by env_logger.
 log = "0.4"
 # Search's Regex switch (ADR-0019): linear time, with a size limit.
 regex = "1"
-tokio = { version = "=1.54.1", features = ["rt-multi-thread", "sync", "macros", "io-util", "time"] }
+tokio = { version = "=1.54.2", features = ["rt-multi-thread", "sync", "macros", "io-util", "time"] }
 # Devices: `devices.json`, and files over SFTP (the versions log_core uses).
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The Terminal's `.logviewer/commands.toml` (the version already in the lock file).
-toml = "0.8"
+toml = "1"
 # Writing commands.toml back with its comments kept (the Commands dock and tab).
-toml_edit = "0.22"
+toml_edit = "0.25"
 # Live Log Spaces: the channels of log_core's live sources.
 async-channel = "=2.5.0"
 # The clock of the Terminal ("ran on prod-2 · 10:07:10") and of Live's Breaks.
@@ -63,19 +63,19 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 getrandom = "0.4"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-nsh-platform-linux = { version = "=0.8.1", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "updater", "svg", "net", "sound"] }
+nsh-platform-linux = { version = "=0.9.0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "updater", "svg", "net", "sound"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-nsh-platform-macos = { version = "=0.8.1", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "updater", "svg"] }
+nsh-platform-macos = { version = "=0.9.0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "updater", "svg"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-nsh-platform-windows = { version = "=0.8.1", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "updater", "svg", "net"] }
+nsh-platform-windows = { version = "=0.9.0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "updater", "svg", "net"] }
 
 [dev-dependencies]
 # This crate with `testing` on, so `tests/` see `device::FakeRemote`.
 log_nsh = { path = ".", features = ["testing"] }
-nsh-testing = "=0.8.1"
-nsh-engine = "=0.8.1"
+nsh-testing = "=0.9.0"
+nsh-engine = "=0.9.0"
 
 # A build without optimization cannot hold a frame: reading, parsing and
 # laying out a screen of rows is many times slower. So the dependencies

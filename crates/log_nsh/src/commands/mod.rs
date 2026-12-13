@@ -434,7 +434,7 @@ pub fn export_set(w: Ws, set: &CmdSet) {
 /// Copy as text: the Set's file on the clipboard.
 pub fn copy_set(w: Ws, set: &CmdSet) {
     w.cmds.set_menu.set(None);
-    let _ = set_clipboard(std::fs::read_to_string(&set.file).unwrap_or_default());
+    let _ = set_clipboard_text(std::fs::read_to_string(&set.file).unwrap_or_default());
     w.say(format!("Copied {}", set.name));
 }
 

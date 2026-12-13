@@ -469,7 +469,7 @@ fn mcp_server(w: Ws) -> View {
                 )
                 .child(action_btn("Copy connection config", "mcp-copy-config", false, move || {
                     if let Some(config) = status::connect_config(w) {
-                        let _ = set_clipboard(config);
+                        let _ = set_clipboard_text(config);
                         w.say("Copied the MCP connection config (with its token)".to_string());
                     }
                 })),

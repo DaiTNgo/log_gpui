@@ -1271,7 +1271,7 @@ pub fn duplicate(w: Ws, name: &str) {
 pub fn copy_address(w: Ws, name: &str) {
     let Some(d) = w.dev.get(name) else { return };
     let addr = d.copy_address();
-    let _ = set_clipboard(addr.clone());
+    let _ = set_clipboard_text(addr.clone());
     w.say(format!("Copied {addr}"));
 }
 

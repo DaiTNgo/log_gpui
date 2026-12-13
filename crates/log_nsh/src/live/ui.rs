@@ -347,7 +347,7 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
                     Follow::Command(c) => c.clone(),
                     Follow::File(_) => label.clone(),
                 };
-                let _ = set_clipboard(text_.clone());
+                let _ = set_clipboard_text(text_.clone());
                 w.say(format!("Copied {text_}"));
             }),
         });

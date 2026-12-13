@@ -704,7 +704,7 @@ fn row_menu(w: Ws, name: &str, full: &str, is_dir: bool, archive: bool) -> View 
             .child(item("Pick every log in it", "*.log", false, true, "dev-m-glob", Box::new(move || super::list(w, &c, &format!("{fc}/*.log")))))
             .child(sep())
             .child(item("Copy path", "", false, true, "dev-m-copy-path", Box::new(move || {
-                let _ = set_clipboard(fd.clone());
+                let _ = set_clipboard_text(fd.clone());
             })))
             .child(item("Delete…", "", true, true, "dev-m-delete", Box::new(move || super::delete(w, &d, vec![(f.clone(), true)]))));
     } else {
@@ -716,7 +716,7 @@ fn row_menu(w: Ws, name: &str, full: &str, is_dir: bool, archive: bool) -> View 
             .child(sep())
             .child(item("Download", "~/Downloads", false, true, "dev-m-download", Box::new(move || super::download(w, &c, vec![fc.clone()]))))
             .child(item("Copy path", "", false, true, "dev-m-copy-path", Box::new(move || {
-                let _ = set_clipboard(fd.clone());
+                let _ = set_clipboard_text(fd.clone());
             })))
             .child(sep())
             .child(item("Delete…", "", true, true, "dev-m-delete", Box::new(move || super::delete(w, &d, vec![(f.clone(), false)]))));

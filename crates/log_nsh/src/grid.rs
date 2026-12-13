@@ -556,7 +556,7 @@ pub fn grid(w: Ws) -> impl IntoElement {
     let gap_s = computed(move || w.set.prefs.with(|p| p.number("timeGap")));
     let look = w.set.prefs.with_untracked(|p| Look { row_h: p.row_h(), syntax: p.switch("syntaxColor"), value_colors: p.switch("valueColors") });
     let row_h = look.row_h;
-    virtual_list(line_count, move |at| {
+    nsh_core::element::list(line_count, move |at| {
         let cache = cache.clone();
         // A click on a line's text only changes the line the Inspector shows: the lines selected in the gutter stay.
         // A row under a Break (a rotated file, a connection back) is as tall as both.

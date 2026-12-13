@@ -570,7 +570,7 @@ impl Ws {
         if rows.is_empty() {
             return;
         }
-        let _ = set_clipboard(self.lines_text(&rows));
+        let _ = set_clipboard_text(self.lines_text(&rows));
         self.say(format!("Copied {}", crate::kit::plural(rows.len(), "line")));
     }
 
@@ -579,7 +579,7 @@ impl Ws {
     pub fn copy(self) {
         match self.marks.sel_text.get_untracked() {
             Some((_, text)) => {
-                let _ = set_clipboard(text);
+                let _ = set_clipboard_text(text);
             }
             None => self.copy_lines(),
         }
@@ -805,13 +805,13 @@ impl Ws {
 
     pub fn copy_bookmarked(self) {
         let rows: Vec<usize> = self.bookmarks().iter().flat_map(|b| b.rows.clone()).collect();
-        let _ = set_clipboard(self.lines_text(&rows));
+        let _ = set_clipboard_text(self.lines_text(&rows));
         self.say("Copied the bookmarked lines".into());
     }
 
     pub fn copy_markdown(self) {
         let n = self.bookmarks().len();
-        let _ = set_clipboard(self.bookmarks_markdown());
+        let _ = set_clipboard_text(self.bookmarks_markdown());
         self.say(format!("Copied {} with notes as Markdown", crate::kit::plural(n, "bookmark")));
     }
 

@@ -5,13 +5,13 @@
 #
 # quickjs-jit-stdlib 0.14.2 (pulled in by nsh-engine, which nsh-testing and the workspace the
 # nsh CLI generates always include) asks for `rsa ^0.10.0-rc.19` with the feature `rsa/sha2`.
-# log_core pins russh =0.65.1, which asks for `rsa =0.10.0-rc.18`, so Cargo cannot unify them.
+# log_core pins russh =0.66.1, which asks for `rsa ^0.10` (final, no `sha2` feature), so Cargo cannot unify them.
 # The patch asks QuickJS's crate for the `rsa` russh has (RSA_REQ), without the feature. Its RSA
 # code (WebCrypto, unused by a pure Rust app) has to compile against that `rsa`.
 set -eu
 cd "$(dirname "$0")/.."
 VERSION=0.14.2
-RSA_REQ="${RSA_REQ:-=0.10.0-rc.18}"
+RSA_REQ="${RSA_REQ:-^0.10.0}"
 SRC=$(ls -d "$HOME"/.cargo/registry/src/*/quickjs-jit-stdlib-$VERSION 2>/dev/null | head -1 || true)
 if [ -z "$SRC" ]; then
   # fetch it into the registry cache first, in a scratch crate

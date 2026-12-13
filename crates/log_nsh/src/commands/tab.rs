@@ -551,11 +551,11 @@ fn result_menu(w: Ws, page: &str, sel: String, at: Point<Points>) {
     let mut items = Vec::new();
     if !sel.is_empty() {
         items.push(MenuItem::new("Copy").on_select(move || {
-            let _ = set_clipboard(sel.clone());
+            let _ = set_clipboard_text(sel.clone());
         }));
     }
     items.push(MenuItem::new("Copy all").on_select(move || {
-        let _ = set_clipboard(text.clone());
+        let _ = set_clipboard_text(text.clone());
     }));
     let _ = popup_menu_at(items, at);
 }
