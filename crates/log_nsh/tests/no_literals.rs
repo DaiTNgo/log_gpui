@@ -30,8 +30,6 @@ const CEILINGS: &[(&str, usize)] = &[
     ("devices/files.rs", 126),
     ("devices/settings.rs", 65),
     ("devices/tab.rs", 61),
-    ("file.rs", 2),
-    ("filter_hl.rs", 6),
     ("focus_pane.rs", 30),
     ("grid.rs", 33),
     ("history.rs", 21),

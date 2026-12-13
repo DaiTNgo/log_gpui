@@ -33,8 +33,8 @@ pub fn rule_colors() -> [u32; 6] {
 /// How much of a rule's color a painted row shows: light enough that every
 /// Syntax Color and level color on it still reads (4.5:1). A dark Theme's
 /// light text needs a darker ground: less of the (pale) rule color.
-pub const ROW_ALPHA: f32 = 0.45;
-pub const ROW_ALPHA_DARK: f32 = 0.2;
+pub const ROW_ALPHA: f32 = crate::kit::alpha::ROW_PAINT;
+pub const ROW_ALPHA_DARK: f32 = crate::kit::alpha::ROW_PAINT_DARK;
 
 /// The ground of a row a rule paints: its color, lighter. The swatches keep the full color.
 pub fn row_ground(color: u32) -> u32 {

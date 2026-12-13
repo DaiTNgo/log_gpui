@@ -203,7 +203,7 @@ impl Sgr {
             fg = under;
         }
         if self.dim {
-            fg = pal::blend(fg, bg.unwrap_or(page), 0.35);
+            fg = pal::blend(fg, bg.unwrap_or(page), crate::kit::alpha::FAINT);
         }
         (readable(fg, bg.unwrap_or(page)), bg)
     }
