@@ -26,18 +26,17 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock, mpsc};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// The first block, small so the first screen comes early.
-pub const FIRST_READ: usize = 256 << 10;
+const FIRST_READ: usize = 256 << 10;
 /// Every later block.
-pub const READ_BLOCK: usize = super::READ_BLOCK;
+const READ_BLOCK: usize = super::READ_BLOCK;
 /// Blocks read ahead of the workers.
 const READ_AHEAD: usize = 4;
 /// Lines that must read alike both ways before a file locks on the fast
 /// reader.
-pub const LOCK_LINES: usize = 64;
+const LOCK_LINES: usize = 64;
 /// How often `Progress` is sent at most.
 const PUBLISH_EVERY: Duration = Duration::from_millis(50);
 
@@ -57,15 +56,15 @@ pub struct IndexOptions {
 /// What Indexing has built so far.
 #[derive(Debug, Default)]
 pub struct IndexedData {
-    pub file: FileIndex,
-    pub filter: FilterIndex,
-    pub max_chars: FieldMaxChars,
+    pub(crate) file: FileIndex,
+    pub(crate) filter: FilterIndex,
+    pub(crate) max_chars: FieldMaxChars,
 }
 
 impl IndexedData {
     /// Timestamp of line `row` as the Time Range sees it: its own, else the
     /// one of the line above that has one; none before the first.
-    pub fn effective_timestamp(&self, row: usize) -> Option<f64> {
+    pub(crate) fn effective_timestamp(&self, row: usize) -> Option<f64> {
         let first = self.filter.first_timed_row()?;
         let meta = self.file.meta.get(row).filter(|_| row >= first)?;
         (meta.ts_us != crate::index::meta::NO_TIME).then(|| crate::index::meta::seconds(meta.ts_us))
@@ -74,7 +73,7 @@ impl IndexedData {
 
 /// How an Indexing ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Outcome {
+pub(crate) enum Outcome {
     Done,
     /// Cancelled: the lines read before stay.
     Cancelled,
@@ -88,130 +87,37 @@ pub struct Indexed {
     /// Readers take it with `read_recursive`: a view holds it while the rows
     /// it reads lock it again, and a plain read would wait behind a writer
     /// waiting for the view.
-    pub data: parking_lot::RwLock<IndexedData>,
+    pub(crate) data: parking_lot::RwLock<IndexedData>,
     /// Bytes of the source when Indexing started.
-    pub total: std::sync::atomic::AtomicU64,
+    total: std::sync::atomic::AtomicU64,
     /// Whether the file locked on the fast reader.
-    pub locked: AtomicBool,
-    outcome: Mutex<Option<Outcome>>,
+    pub(crate) locked: AtomicBool,
 }
 
 impl Indexed {
     /// What an Indexing that ended built.
-    pub fn from_data(data: IndexedData) -> Self {
+    pub(crate) fn from_data(data: IndexedData) -> Self {
         let total = data.file.lines.end();
         Self {
             data: parking_lot::RwLock::new(data),
             total: std::sync::atomic::AtomicU64::new(total),
-            outcome: Mutex::new(Some(Outcome::Done)),
             ..Self::default()
         }
-    }
-
-    /// Take what an Index Cache kept of the file (`persist-line-index`):
-    /// Indexing is done, of a source of `total` bytes.
-    pub fn take_saved(&self, saved: super::cache::Saved, total: u64) {
-        *self.data.write() = saved.data;
-        self.locked.store(saved.locked, Ordering::Release);
-        self.total.store(total, Ordering::Release);
-        *self.outcome.lock().unwrap() = Some(Outcome::Done);
-    }
-
-    /// Forget what it holds: the file is indexed again from its start.
-    pub fn reset(&self) {
-        *self.data.write() = IndexedData::default();
-        self.locked.store(false, Ordering::Release);
-        *self.outcome.lock().unwrap() = None;
-    }
-
-    /// `None` while Indexing runs.
-    pub fn outcome(&self) -> Option<Outcome> {
-        self.outcome.lock().unwrap().clone()
-    }
-
-    /// Bytes indexed, and of the source.
-    pub fn progress(&self) -> (u64, u64) {
-        let done = self.data.read_recursive().file.lines.end();
-        (done, self.total.load(Ordering::Acquire))
     }
 }
 
 /// What a listener hears: the lines indexed so far, and how far through the
 /// source; `outcome` once it ended.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Progress {
-    pub lines: usize,
-    pub bytes: u64,
-    pub total: u64,
-    pub outcome: Option<Outcome>,
-}
-
-/// A running Indexing.
-pub struct Indexing {
-    pub indexed: Arc<Indexed>,
-    cancel: Arc<AtomicBool>,
-    pub updates: async_channel::Receiver<Progress>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl Indexing {
-    /// Index `source` in the background.
-    pub fn start(source: Arc<dyn ByteSource>, options: IndexOptions) -> Self {
-        let indexed = Arc::new(Indexed::default());
-        let cancel = Arc::new(AtomicBool::new(false));
-        let (tx, updates) = async_channel::unbounded();
-        let thread = {
-            let indexed = indexed.clone();
-            let cancel = cancel.clone();
-            std::thread::Builder::new()
-                .name("indexing".into())
-                .spawn(move || {
-                    let outcome = run(&*source, &options, &indexed, &cancel, &tx);
-                    source.release();
-                    *indexed.outcome.lock().unwrap() = Some(outcome.clone());
-                    let (bytes, total) = indexed.progress();
-                    let lines = indexed.data.read_recursive().file.len();
-                    let _ = tx.try_send(Progress { lines, bytes, total, outcome: Some(outcome) });
-                })
-                .expect("spawn the indexing thread")
-        };
-        Self { indexed, cancel, updates, thread: Some(thread) }
-    }
-
-    /// Stop soon; the lines indexed so far stay.
-    pub fn cancel(&self) {
-        self.cancel.store(true, Ordering::Release);
-    }
-
-    /// Wait for the end; what was built.
-    pub fn wait(mut self) -> Arc<Indexed> {
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-        self.indexed.clone()
-    }
-}
-
-impl Drop for Indexing {
-    fn drop(&mut self) {
-        // Nobody listens any more: stop reading.
-        if self.thread.is_some() {
-            self.cancel();
-        }
-    }
-}
-
-/// Index all of `source` into `indexed` on the calling thread (the work
-/// still runs on every core), stopping soon after `cancel` is set.
-pub fn index_into(source: &dyn ByteSource, options: &IndexOptions, indexed: &Indexed, cancel: &AtomicBool) -> Outcome {
-    let (tx, _rx) = async_channel::unbounded();
-    let outcome = run(source, options, indexed, cancel, &tx);
-    *indexed.outcome.lock().unwrap() = Some(outcome.clone());
-    outcome
+struct Progress {
+    lines: usize,
+    bytes: u64,
+    total: u64,
+    outcome: Option<Outcome>,
 }
 
 /// Index all of `source` on the calling thread, the same way.
-pub fn index_all(source: &dyn ByteSource, options: &IndexOptions) -> (IndexedData, Outcome) {
+pub(crate) fn index_all(source: &dyn ByteSource, options: &IndexOptions) -> (IndexedData, Outcome) {
     let indexed = Indexed::default();
     let (tx, _rx) = async_channel::unbounded();
     let outcome = run(source, options, &indexed, &AtomicBool::new(false), &tx);
@@ -251,7 +157,7 @@ fn read_line(
 /// parser: `LOCK_LINES` of them do, and none differs. Lines the fast reader
 /// leaves (a stack trace, a blank line) do not count either way. The file
 /// then locks on the fast reader.
-pub fn decide_lock(head: &[u8], options: &IndexOptions) -> bool {
+fn decide_lock(head: &[u8], options: &IndexOptions) -> bool {
     if options.no_lock || options.format.is_some() {
         return false;
     }
@@ -304,25 +210,18 @@ fn index_block(block: Block, options: &IndexOptions, locked: bool, overflowed: O
     out
 }
 
-/// Index `bytes`, the lines of the source right after those `data` holds,
-/// into `data`, as Indexing would have.
-pub fn index_more(data: &mut IndexedData, bytes: Vec<u8>, options: &IndexOptions, locked: bool) {
-    let more = read_more(bytes, options, locked, data.filter.overflowed());
-    add_more(data, more);
-}
-
 /// Lines read and parsed, to be added to a file's index (`add_more`): the
 /// reading needs no lock on the index, the adding a short one.
-pub struct MoreLines(BlockOut);
+pub(crate) struct MoreLines(BlockOut);
 
 /// Read the lines of `bytes` as Indexing would, for an index whose columns
 /// overflowed as `overflowed` says.
-pub fn read_more(bytes: Vec<u8>, options: &IndexOptions, locked: bool, overflowed: Overflowed) -> MoreLines {
+pub(crate) fn read_more(bytes: Vec<u8>, options: &IndexOptions, locked: bool, overflowed: Overflowed) -> MoreLines {
     MoreLines(index_block(Block { seq: 0, data: bytes }, options, locked, overflowed))
 }
 
 /// Add lines read by `read_more` after those `data` holds.
-pub fn add_more(data: &mut IndexedData, more: MoreLines) {
+pub(crate) fn add_more(data: &mut IndexedData, more: MoreLines) {
     add_block(data, more.0);
 }
 

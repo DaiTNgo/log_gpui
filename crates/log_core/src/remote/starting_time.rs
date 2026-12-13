@@ -8,7 +8,7 @@ use crate::filter::parse_time_bound;
 const DAY: f64 = 86_400.0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StartError {
+pub(crate) enum StartError {
     /// The text is neither a span nor a time.
     Invalid,
     /// A span or a time of day needs a time in the file, and it has none.
@@ -25,7 +25,7 @@ impl std::fmt::Display for StartError {
 }
 
 /// A span written as `30m`, `1h`, `2h30m`, `2d`, `1d12h`, `90s`: seconds.
-pub fn parse_span(text: &str) -> Option<f64> {
+fn parse_span(text: &str) -> Option<f64> {
     let t = text.trim().to_ascii_lowercase();
     if t.is_empty() {
         return None;
@@ -59,7 +59,7 @@ pub fn parse_span(text: &str) -> Option<f64> {
 /// The Starting Time `text` means, given `newest`: the time of the newest
 /// line in the end of the file (`None` when it has no times). Empty text is
 /// `Ok(None)`: read as usual.
-pub fn resolve_start(text: &str, newest: Option<f64>) -> Result<Option<f64>, StartError> {
+pub(crate) fn resolve_start(text: &str, newest: Option<f64>) -> Result<Option<f64>, StartError> {
     let t = text.trim();
     if t.is_empty() {
         return Ok(None);
@@ -82,7 +82,8 @@ pub fn resolve_start(text: &str, newest: Option<f64>) -> Result<Option<f64>, Sta
 
 /// Whether `text` is readable as a Starting Time at all, for the field to
 /// show an error while typing (a time of day is read as if a time existed).
-pub fn is_readable(text: &str) -> bool {
+#[cfg(test)]
+fn is_readable(text: &str) -> bool {
     resolve_start(text, Some(DAY * 20_000.0)).is_ok()
 }
 

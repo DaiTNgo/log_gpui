@@ -53,18 +53,18 @@ pub fn fold(text: &str) -> String {
 
 /// A search needle folded once and matched many times.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Needle {
+pub(crate) struct Needle {
     folded: Vec<char>,
 }
 
 impl Needle {
-    pub fn new(text: &str) -> Self {
+    pub(crate) fn new(text: &str) -> Self {
         Self {
             folded: fold(text).chars().collect(),
         }
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.folded.is_empty()
     }
 
@@ -72,7 +72,7 @@ impl Needle {
     /// end byte offset of the match. The match must start and end on
     /// character boundaries (a base character is never matched apart from its
     /// combining marks).
-    pub fn match_at(&self, hay: &str, pos: usize) -> Option<usize> {
+    pub(crate) fn match_at(&self, hay: &str, pos: usize) -> Option<usize> {
         if self.folded.is_empty() || pos >= hay.len() || !hay.is_char_boundary(pos) {
             return None;
         }
@@ -108,7 +108,7 @@ impl Needle {
     }
 
     /// First match at or after byte `from`.
-    pub fn find_from(&self, hay: &str, from: usize) -> Option<(usize, usize)> {
+    pub(crate) fn find_from(&self, hay: &str, from: usize) -> Option<(usize, usize)> {
         if self.folded.is_empty() {
             return None;
         }
@@ -130,12 +130,12 @@ impl Needle {
     }
 
     /// Whether the needle occurs anywhere in `hay`.
-    pub fn is_in(&self, hay: &str) -> bool {
+    pub(crate) fn is_in(&self, hay: &str) -> bool {
         self.find_from(hay, 0).is_some()
     }
 
     /// All non-overlapping matches as byte ranges in `hay`.
-    pub fn find_all(&self, hay: &str) -> Vec<(usize, usize)> {
+    pub(crate) fn find_all(&self, hay: &str) -> Vec<(usize, usize)> {
         let mut out = Vec::new();
         let mut from = 0;
         while let Some((s, e)) = self.find_from(hay, from) {
@@ -146,33 +146,7 @@ impl Needle {
     }
 
     /// Whether `hay` equals the needle as a whole.
-    pub fn equals(&self, hay: &str) -> bool {
+    pub(crate) fn equals(&self, hay: &str) -> bool {
         self.match_at(hay, 0) == Some(hay.len())
     }
-}
-
-/// Case-insensitive, NFC-aware equality.
-pub fn eq(a: &str, b: &str) -> bool {
-    if a.is_ascii() && b.is_ascii() {
-        return a.eq_ignore_ascii_case(b);
-    }
-    fold(a) == fold(b)
-}
-
-/// Case-insensitive, NFC-aware substring test. An empty needle never matches.
-pub fn contains(hay: &str, needle: &str) -> bool {
-    Needle::new(needle).is_in(hay)
-}
-
-/// `text` cut in the middle with `…` when it is longer than `max_chars`
-/// characters, so both ends stay readable.
-pub fn short_text(text: &str, max_chars: usize) -> String {
-    let n = text.chars().count();
-    if n <= max_chars {
-        return text.to_string();
-    }
-    let keep = max_chars.saturating_sub(1);
-    let head: String = text.chars().take(keep.div_ceil(2)).collect();
-    let tail: String = text.chars().skip(n - keep / 2).collect();
-    format!("{head}…{tail}")
 }

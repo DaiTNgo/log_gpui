@@ -27,7 +27,7 @@ impl RowSet {
     }
 
     /// The rows `range`, all of them.
-    pub fn from_range(range: std::ops::Range<usize>) -> Self {
+    pub(crate) fn from_range(range: std::ops::Range<usize>) -> Self {
         let mut bits = RoaringBitmap::new();
         if !range.is_empty() {
             bits.insert_range(key(range.start)..=key(range.end - 1));
@@ -43,7 +43,7 @@ impl RowSet {
         self.len == 0
     }
 
-    pub fn contains(&self, row: usize) -> bool {
+    pub(crate) fn contains(&self, row: usize) -> bool {
         u32::try_from(row).is_ok_and(|r| self.bits.contains(r))
     }
 
@@ -55,11 +55,11 @@ impl RowSet {
         self.bits.select(pos as u32).map(|r| r as usize)
     }
 
-    pub fn first(&self) -> Option<usize> {
+    pub(crate) fn first(&self) -> Option<usize> {
         self.bits.min().map(|r| r as usize)
     }
 
-    pub fn last(&self) -> Option<usize> {
+    pub(crate) fn last(&self) -> Option<usize> {
         self.bits.max().map(|r| r as usize)
     }
 
@@ -80,12 +80,12 @@ impl RowSet {
     }
 
     /// The rows, ascending.
-    pub fn iter(&self) -> Iter<'_> {
+    pub(crate) fn iter(&self) -> Iter<'_> {
         Iter(self.bits.iter())
     }
 
     /// The rows from row `row` on.
-    pub fn iter_from_row(&self, row: usize) -> Iter<'_> {
+    fn iter_from_row(&self, row: usize) -> Iter<'_> {
         match u32::try_from(row) {
             Ok(r) => Iter(self.bits.range(r..)),
             Err(_) => Iter(self.bits.range(1..1)),
@@ -93,7 +93,7 @@ impl RowSet {
     }
 
     /// The rows from the `pos`-th on.
-    pub fn iter_from_pos(&self, pos: usize) -> Iter<'_> {
+    pub(crate) fn iter_from_pos(&self, pos: usize) -> Iter<'_> {
         match self.get(pos) {
             Some(row) => self.iter_from_row(row),
             None => Iter(self.bits.range(1..1)),
@@ -102,7 +102,7 @@ impl RowSet {
 
     /// Add `row`: cheap when it is after the last, as rows of a live file
     /// are.
-    pub fn push(&mut self, row: usize) {
+    pub(crate) fn push(&mut self, row: usize) {
         let r = key(row);
         if self.bits.try_push(r).is_ok() || self.bits.insert(r) {
             self.len += 1;
@@ -117,7 +117,7 @@ impl RowSet {
     }
 
     /// Every row of `self` or `other`.
-    pub fn union_with(&mut self, other: &RowSet) {
+    pub(crate) fn union_with(&mut self, other: &RowSet) {
         self.bits |= &other.bits;
         self.len = self.bits.len() as usize;
     }
@@ -129,7 +129,8 @@ impl RowSet {
     }
 
     /// Drop rows from `row` on.
-    pub fn truncate_from_row(&mut self, row: usize) {
+    #[cfg(test)]
+    fn truncate_from_row(&mut self, row: usize) {
         if let Ok(r) = u32::try_from(row) {
             self.bits.remove_range(r..);
             self.len = self.bits.len() as usize;
@@ -148,7 +149,8 @@ impl RowSet {
 
     /// Bytes the set holds on the heap, roughly: the containers' stores plus
     /// their headers.
-    pub fn memory_bytes(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn memory_bytes(&self) -> usize {
         let s = self.bits.statistics();
         let stores = s.n_bytes_array_containers + s.n_bytes_bitset_containers + s.n_bytes_run_containers;
         // Each container: its key, its length and the store's own header.

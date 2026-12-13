@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 /// Service name of the app's Keychain items.
-pub const SERVICE: &str = "log_gpui";
+const SERVICE: &str = "log_gpui";
 
 pub trait SecretStore: Send + Sync {
     fn get(&self, account: &str) -> Option<String>;

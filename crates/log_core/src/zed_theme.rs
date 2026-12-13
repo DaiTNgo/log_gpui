@@ -90,9 +90,6 @@ macro_rules! def_tokens {
             FIELD_FG: [0x1D4FB0, 0x0E7490, 0x1F7A4D, 0x7A3EB1, 0x9C2F8F, 0x2F6F7A, 0x3F6212],
             dark: false,
         };
-
-        /// The names of the single tokens, in declaration order.
-        pub const TOKEN_NAMES: &[&str] = &[$(stringify!($name)),*];
     };
 }
 for_each_color_token!(def_tokens);
@@ -101,14 +98,14 @@ for_each_color_token!(def_tokens);
 
 /// One theme of a Zed theme file, as written (keys not yet mapped).
 #[derive(Debug, Clone)]
-pub struct ZedTheme {
-    pub name: String,
-    pub dark: bool,
+struct ZedTheme {
+    pub(crate) name: String,
+    dark: bool,
     style: Map<String, Value>,
 }
 
 /// The themes of one Zed theme file (`{ name, author, themes: [...] }`).
-pub fn parse_file(json: &str) -> Result<Vec<ZedTheme>, String> {
+fn parse_file(json: &str) -> Result<Vec<ZedTheme>, String> {
     let v: Value = serde_json::from_str(json).map_err(|e| format!("not valid JSON: {e}"))?;
     let themes = v.get("themes").and_then(Value::as_array).ok_or("no \"themes\" list")?;
     let mut out = Vec::new();
@@ -129,7 +126,7 @@ pub fn parse_file(json: &str) -> Result<Vec<ZedTheme>, String> {
 }
 
 /// `#RRGGBB` or `#RRGGBBAA` (also `#RGB`): the color and its alpha (0..=255).
-pub fn parse_color(s: &str) -> Option<(u32, u8)> {
+fn parse_color(s: &str) -> Option<(u32, u8)> {
     let h = s.trim().strip_prefix('#')?;
     if !h.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
@@ -176,7 +173,7 @@ impl ZedTheme {
 
 /// The theme a theme missing keys takes them from: "log_nsh Light" for a
 /// light theme, One Dark for a dark one.
-pub fn base_for(dark: bool) -> &'static Tokens {
+fn base_for(dark: bool) -> &'static Tokens {
     static ONE_DARK: OnceLock<Tokens> = OnceLock::new();
     if !dark {
         return &LOG_NSH_LIGHT;
@@ -204,7 +201,7 @@ fn hue_near(a: u32, b: u32, within: f32) -> bool {
 
 /// The first candidate that reads on `bg` (3:1) and whose hue is not near
 /// any of `avoid`; `fallback` when none is.
-pub fn pick_hue(candidates: &[Option<u32>], avoid: &[u32], bg: u32, fallback: u32) -> u32 {
+fn pick_hue(candidates: &[Option<u32>], avoid: &[u32], bg: u32, fallback: u32) -> u32 {
     candidates
         .iter()
         .flatten()
@@ -217,7 +214,7 @@ const ANSI_KEYS: [&str; 8] = ["black", "red", "green", "yellow", "blue", "magent
 
 /// `t` as the app's tokens; keys it does not set come from `base`. Text a
 /// theme draws too faint on its grounds is made to read (see [`readable`]).
-pub fn map(t: &ZedTheme, base: &Tokens) -> Tokens {
+fn map(t: &ZedTheme, base: &Tokens) -> Tokens {
     let mut k = map_raw(t, base);
     readable(&mut k);
     k
@@ -410,7 +407,8 @@ const BUNDLED: [(&str, &str); 3] = [
 ];
 
 /// The license notices of the bundled Zed themes.
-pub const BUNDLED_LICENSES: &str = include_str!("../assets/themes/LICENSES");
+#[cfg(test)]
+const BUNDLED_LICENSES: &str = include_str!("../assets/themes/LICENSES");
 
 fn bundled_zed() -> Vec<ZedTheme> {
     BUNDLED.iter().flat_map(|(_, json)| parse_file(json).expect("bundled theme parses")).collect()

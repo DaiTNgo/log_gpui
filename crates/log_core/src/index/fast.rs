@@ -74,7 +74,7 @@ fn is_tag_char(c: u8) -> bool {
 
 /// The facts of `line` read the fast way, or `None` to read it with
 /// Auto-detect. `config` gives the Detected Fields to read.
-pub fn read_line<'a>(line: &'a str, config: &LineConfig) -> Option<LineFacts<'a>> {
+pub(crate) fn read_line<'a>(line: &'a str, config: &LineConfig) -> Option<LineFacts<'a>> {
     let text = line.trim_end();
     let b = text.as_bytes();
     let (time_end, seconds) = read_time(b)?;

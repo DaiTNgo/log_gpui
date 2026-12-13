@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 /// How many Jump Servers a chain may hold.
-pub const MAX_JUMPS: usize = 4;
+pub(crate) const MAX_JUMPS: usize = 4;
 
 /// How a Server is logged in to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,13 +46,13 @@ pub enum AgentSocket {
 /// The platform an agent socket is resolved for (a parameter so both
 /// platforms' rules can be tested from either).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Os {
+enum Os {
     Unix,
     Windows,
 }
 
 impl Os {
-    pub const fn current() -> Os {
+    const fn current() -> Os {
         if cfg!(windows) { Os::Windows } else { Os::Unix }
     }
 }
@@ -60,14 +60,14 @@ impl Os {
 /// Where an ssh-agent is reached. A distinct case for Pageant, so a user's
 /// socket path can never be mistaken for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AgentTarget {
+pub(crate) enum AgentTarget {
     Pageant,
     /// A Unix socket path or a Windows named pipe.
     Socket(String),
 }
 
 /// What `resolve` returns for Pageant: a name, not a path.
-pub const PAGEANT: &str = "pageant";
+pub(crate) const PAGEANT: &str = "pageant";
 
 impl AgentSocket {
     const ONE_PASSWORD: &'static str = "~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock";
@@ -78,11 +78,11 @@ impl AgentSocket {
     /// The socket path, `~` expanded; `None` when `System` and
     /// `SSH_AUTH_SOCK` is not set (on Windows `System` falls back to the
     /// OpenSSH pipe). Pageant gives `PAGEANT`.
-    pub fn resolve(&self) -> Option<String> {
+    pub(crate) fn resolve(&self) -> Option<String> {
         self.resolve_on(Os::current(), std::env::var("SSH_AUTH_SOCK").ok())
     }
 
-    pub fn resolve_on(&self, os: Os, ssh_auth_sock: Option<String>) -> Option<String> {
+    fn resolve_on(&self, os: Os, ssh_auth_sock: Option<String>) -> Option<String> {
         match self {
             AgentSocket::System => ssh_auth_sock
                 .filter(|s| !s.is_empty())
@@ -98,11 +98,11 @@ impl AgentSocket {
     }
 
     /// What to connect to: Pageant, or a socket path / pipe name.
-    pub fn target(&self) -> Option<AgentTarget> {
+    pub(crate) fn target(&self) -> Option<AgentTarget> {
         self.target_on(Os::current(), std::env::var("SSH_AUTH_SOCK").ok())
     }
 
-    pub fn target_on(&self, os: Os, ssh_auth_sock: Option<String>) -> Option<AgentTarget> {
+    fn target_on(&self, os: Os, ssh_auth_sock: Option<String>) -> Option<AgentTarget> {
         match self {
             AgentSocket::Pageant => Some(AgentTarget::Pageant),
             other => other.resolve_on(os, ssh_auth_sock).map(AgentTarget::Socket),
@@ -110,7 +110,7 @@ impl AgentSocket {
     }
 
     /// Text for messages: the path, or `SSH_AUTH_SOCK` when it is unset.
-    pub fn describe(&self) -> String {
+    pub(crate) fn describe(&self) -> String {
         match self {
             AgentSocket::Pageant => "Pageant".into(),
             _ => self.resolve().unwrap_or_else(|| "$SSH_AUTH_SOCK".into()),
@@ -119,23 +119,20 @@ impl AgentSocket {
 
     /// The presets that make sense on a platform (whether they exist on this
     /// machine is a separate question).
-    pub fn candidate_presets(os: Os) -> Vec<AgentSocket> {
+    #[cfg(test)]
+    fn candidate_presets(os: Os) -> Vec<AgentSocket> {
         match os {
             Os::Unix => vec![AgentSocket::System, AgentSocket::OnePassword, AgentSocket::Secretive],
             Os::Windows => vec![AgentSocket::System, AgentSocket::OnePassword, AgentSocket::Pageant],
         }
     }
 
-    /// The presets usable on this machine.
-    pub fn available_presets() -> Vec<AgentSocket> {
-        Self::available_presets_on(Os::current(), std::env::var("SSH_AUTH_SOCK").ok(), |p| Path::new(p).exists())
-    }
-
     /// On Unix a preset is usable when its socket exists. On Windows the
     /// agents are named pipes (which `exists()` can report absent while the
     /// pipe is busy) or Pageant (a window, not probeable cheaply), so every
     /// candidate is offered and a failed connection says so.
-    pub fn available_presets_on(os: Os, ssh_auth_sock: Option<String>, exists: impl Fn(&str) -> bool) -> Vec<AgentSocket> {
+    #[cfg(test)]
+    fn available_presets_on(os: Os, ssh_auth_sock: Option<String>, exists: impl Fn(&str) -> bool) -> Vec<AgentSocket> {
         Self::candidate_presets(os)
             .into_iter()
             .filter(|preset| {
@@ -146,8 +143,8 @@ impl AgentSocket {
 }
 
 /// `~` or `~/…` as the home directory.
-pub fn expand_home(path: &str) -> String {
-    let home = crate::workspace::session::home_dir().map(|h| h.display().to_string()).unwrap_or_default();
+pub(crate) fn expand_home(path: &str) -> String {
+    let home = crate::fs_util::home_dir().map(|h| h.display().to_string()).unwrap_or_default();
     crate::local_path::expand_tilde(path, &home)
 }
 
@@ -182,10 +179,10 @@ pub struct Server {
     /// Unanswered keepalives before the connection counts as lost
     /// (`KEEPALIVE_MISSED_RANGE`).
     #[serde(default = "default_keepalive_missed")]
-    pub keepalive_max_missed: u32,
+    pub(crate) keepalive_max_missed: u32,
     /// The Server Group it is listed under.
     #[serde(default)]
-    pub group: Option<String>,
+    pub(crate) group: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
@@ -197,9 +194,9 @@ pub struct Server {
 }
 
 /// Allowed keepalive intervals, in seconds.
-pub const KEEPALIVE_SECS_RANGE: std::ops::RangeInclusive<u32> = 5..=300;
+pub(crate) const KEEPALIVE_SECS_RANGE: std::ops::RangeInclusive<u32> = 5..=300;
 /// Allowed numbers of missed keepalives.
-pub const KEEPALIVE_MISSED_RANGE: std::ops::RangeInclusive<u32> = 1..=10;
+pub(crate) const KEEPALIVE_MISSED_RANGE: std::ops::RangeInclusive<u32> = 1..=10;
 
 fn default_port() -> u16 {
     22
@@ -234,12 +231,12 @@ impl Server {
     }
 
     /// Whether this sign-in uses a password or passphrase from the Keychain.
-    pub fn has_secret(&self) -> bool {
+    pub(crate) fn has_secret(&self) -> bool {
         matches!(self.auth, AuthMethod::Password | AuthMethod::Key { .. })
     }
 
     /// `host:port`, the identity of a host key.
-    pub fn address(&self) -> String {
+    pub(crate) fn address(&self) -> String {
         format!("{}:{}", self.host, self.port)
     }
 
@@ -294,47 +291,6 @@ impl ServerError {
             ServerError::InvalidPort => "Port must be 1\u{2013}65535".into(),
         }
     }
-
-    /// The field of the Server form the error is about; `None` for errors
-    /// about the Server as a whole (in use, not found).
-    pub fn field(&self) -> Option<ServerField> {
-        match self {
-            ServerError::BlankName | ServerError::DuplicateName => Some(ServerField::Name),
-            ServerError::BlankHost => Some(ServerField::Host),
-            ServerError::InvalidPort => Some(ServerField::Port),
-            ServerError::BlankUser => Some(ServerField::User),
-            ServerError::KeepaliveInterval => Some(ServerField::KeepaliveInterval),
-            ServerError::KeepaliveMissed => Some(ServerField::KeepaliveMissed),
-            ServerError::UnknownJumpServer | ServerError::JumpLoop | ServerError::TooManyJumps => {
-                Some(ServerField::JumpServer)
-            }
-            ServerError::InUse(_) | ServerError::NotFound => None,
-        }
-    }
-}
-
-/// A field of the Server form, for showing an error next to it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ServerField {
-    Name,
-    Host,
-    Port,
-    User,
-    KeepaliveInterval,
-    KeepaliveMissed,
-    JumpServer,
-}
-
-/// The port typed in the Server form: empty means 22.
-pub fn parse_port(text: &str) -> Result<u16, ServerError> {
-    let text = text.trim();
-    if text.is_empty() {
-        return Ok(22);
-    }
-    match text.parse::<u16>() {
-        Ok(port) if port > 0 => Ok(port),
-        _ => Err(ServerError::InvalidPort),
-    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -355,7 +311,7 @@ impl ServerStore {
 
     /// The Jump Servers of `id`, outermost first, then `id` itself last.
     /// `Err(JumpLoop)` when the chain loops.
-    pub fn chain(&self, id: &str) -> Result<Vec<&Server>, ServerError> {
+    pub(crate) fn chain(&self, id: &str) -> Result<Vec<&Server>, ServerError> {
         let mut chain = Vec::new();
         let mut current = self.get(id).ok_or(ServerError::NotFound)?;
         loop {
@@ -373,7 +329,7 @@ impl ServerStore {
     }
 
     /// Check `server` as it would be saved, replacing `server.id` if it exists.
-    pub fn validate(&self, server: &Server) -> Result<(), ServerError> {
+    fn validate(&self, server: &Server) -> Result<(), ServerError> {
         match self.validate_all(server).into_iter().next() {
             Some(e) => Err(e),
             None => Ok(()),
@@ -382,7 +338,7 @@ impl ServerStore {
 
     /// Every reason `server` cannot be saved, at most one per field, in
     /// form order.
-    pub fn validate_all(&self, server: &Server) -> Vec<ServerError> {
+    fn validate_all(&self, server: &Server) -> Vec<ServerError> {
         let mut errors = Vec::new();
         if server.name.trim().is_empty() {
             errors.push(ServerError::BlankName);

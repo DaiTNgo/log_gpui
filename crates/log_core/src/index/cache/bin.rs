@@ -82,7 +82,7 @@ impl Writer {
         }
     }
 
-    pub fn u16s(&mut self, v: &[u16]) {
+    pub(crate) fn u16s(&mut self, v: &[u16]) {
         self.usize(v.len());
         self.buf.reserve(v.len() * 2);
         for x in v {
@@ -106,7 +106,7 @@ impl Writer {
         }
     }
 
-    pub fn f64s(&mut self, v: &[f64]) {
+    pub(crate) fn f64s(&mut self, v: &[f64]) {
         self.usize(v.len());
         self.buf.reserve(v.len() * 8);
         for x in v {
@@ -212,7 +212,7 @@ impl<'a> Reader<'a> {
         Ok(out)
     }
 
-    pub fn u16s(&mut self) -> Read<Vec<u16>> {
+    pub(crate) fn u16s(&mut self) -> Read<Vec<u16>> {
         let n = self.len_of(2)?;
         Ok(self.take(n * 2)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect())
     }
@@ -227,7 +227,7 @@ impl<'a> Reader<'a> {
         Ok(self.take(n * 8)?.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())).collect())
     }
 
-    pub fn f64s(&mut self) -> Read<Vec<f64>> {
+    pub(crate) fn f64s(&mut self) -> Read<Vec<f64>> {
         let n = self.len_of(8)?;
         Ok(self.take(n * 8)?.chunks_exact(8).map(|c| f64::from_bits(u64::from_le_bytes(c.try_into().unwrap()))).collect())
     }

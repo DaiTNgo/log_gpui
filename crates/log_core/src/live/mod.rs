@@ -13,15 +13,11 @@ pub mod source;
 pub mod splitter;
 mod supervisor;
 
-pub use backward::BackwardLines;
-pub use buffer::{BreakMark, ClearMark, HeldStart, PROVISIONAL_BASE, Trimmed, is_real_line_number, line_number_text};
+pub(crate) use buffer::BreakMark;
 pub use command::RemoteCommandSource;
-pub use health::{SourceHealth, connection_label};
 pub use local::LocalFileSource;
 pub use remote::RemoteFileSource;
 pub use source::{
     BreakKind, LineSource, LOCAL_POLL_INTERVAL, RestartKind, SourceCommand, SourceEvent, SourceHandle,
     SourceStatus, StatusTone, StreamMask, clock_text,
 };
-pub use resume::{ResumePoint, Timestamp, Verdict, parse_timestamp};
-pub use splitter::LineSplitter;

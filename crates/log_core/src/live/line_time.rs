@@ -4,13 +4,13 @@
 use crate::parser::text::LineParser;
 
 /// The time written in `line`, as seconds on the file's clock.
-pub fn line_timestamp(line: &str) -> Option<f64> {
+pub(crate) fn line_timestamp(line: &str) -> Option<f64> {
     let entry = LineParser::new().parse(0, line);
     entry.has_time.then_some(entry.timestamp)
 }
 
 /// The newest time among `lines`, which is the clock of the file at its end.
-pub fn newest_timestamp<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<f64> {
+pub(crate) fn newest_timestamp<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<f64> {
     lines.into_iter().filter_map(line_timestamp).fold(None, |best, t| Some(best.map_or(t, |b: f64| b.max(t))))
 }
 

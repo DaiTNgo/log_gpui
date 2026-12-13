@@ -24,14 +24,9 @@ pub mod session;
 pub mod ssh_config;
 pub mod ssh_import;
 
-pub use command::{Elevation, PresetFields, Start, check_elevation, render, shell_quote};
-pub use health::{HealthBoard, ServerHealth, ServerState, latency_text};
-pub use auth::{HostKeyRequest, SignInRequest};
+pub(crate) use command::{PresetFields, shell_quote};
 pub use hub::{ConnectError, RemoteHub, TestStep, TestStepKind};
 pub use session::{ExecEvent, ExecOutput, ExecStream, RemoteSession, ShellInput, ShellOutput};
 pub use known_hosts::{HostKeyStatus, KnownHosts};
 pub use secrets::{Keychain, MemorySecrets, SecretStore};
-pub use server::{
-    AgentSocket, AuthMethod, KEEPALIVE_MISSED_RANGE, KEEPALIVE_SECS_RANGE, MAX_JUMPS, Origin, Server, ServerError, ServerField, ServerStore,
-    expand_home, parse_port,
-};
+pub(crate) use server::ServerStore;

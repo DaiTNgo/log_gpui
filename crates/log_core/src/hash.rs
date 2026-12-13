@@ -11,13 +11,13 @@ fn feed(hash: u64, bytes: &[u8]) -> u64 {
 }
 
 /// FNV-1a of `bytes`.
-pub fn fnv1a(bytes: &[u8]) -> u64 {
+pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
     feed(OFFSET, bytes)
 }
 
 /// FNV-1a of `parts`, each followed by a `0xff` byte so that moving bytes
 /// from one part to the next changes the hash.
-pub fn fnv1a_parts(parts: &[&[u8]]) -> u64 {
+pub(crate) fn fnv1a_parts(parts: &[&[u8]]) -> u64 {
     parts.iter().fold(OFFSET, |hash, part| feed(feed(hash, part), &[0xff]))
 }
 

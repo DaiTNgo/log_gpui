@@ -15,9 +15,9 @@ pub mod tail;
 pub mod view_rows;
 
 pub use handles::HandleBudget;
-pub use line_index::LineIndex;
-pub use meta::{LineMeta, MetaTable, RawMeta};
-pub use indexing::Indexed;
+pub(crate) use line_index::LineIndex;
+pub(crate) use meta::{MetaTable, RawMeta};
+pub(crate) use indexing::Indexed;
 pub use source::{BytesSource, ChainSource, DiskSource, ByteSource};
 
 use crate::log_format::CompiledFormat;
@@ -28,13 +28,13 @@ use std::io;
 use std::ops::Range;
 
 /// Bytes read from a source at a time while indexing it.
-pub const READ_BLOCK: usize = 4 << 20;
+const READ_BLOCK: usize = 4 << 20;
 
 /// A file's Line Index and the metadata of its lines.
 #[derive(Debug, Clone, Default)]
 pub struct FileIndex {
     pub lines: LineIndex,
-    pub meta: MetaTable,
+    pub(crate) meta: MetaTable,
 }
 
 impl FileIndex {
@@ -47,13 +47,13 @@ impl FileIndex {
     }
 
     /// Add the next line, its bytes with its line break.
-    pub fn push_line(&mut self, bytes: &[u8], format: Option<&CompiledFormat>) {
+    fn push_line(&mut self, bytes: &[u8], format: Option<&CompiledFormat>) {
         let text = line_index::line_text(bytes);
         self.lines.push(bytes.len() as u64);
         self.meta.push(raw_meta(text, format));
     }
 
-    pub fn shrink_to_fit(&mut self) {
+    fn shrink_to_fit(&mut self) {
         self.lines.shrink_to_fit();
         self.meta.shrink_to_fit();
     }
@@ -64,7 +64,7 @@ impl FileIndex {
 }
 
 /// What a line's text says of itself, read as the app's parser reads it.
-pub fn raw_meta(text: &[u8], format: Option<&CompiledFormat>) -> RawMeta {
+fn raw_meta(text: &[u8], format: Option<&CompiledFormat>) -> RawMeta {
     let line = String::from_utf8_lossy(text);
     let event = parse_line_with(0, &line, format);
     let entry = LogEntry::from_event(&event);

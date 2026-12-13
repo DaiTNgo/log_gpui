@@ -3,7 +3,9 @@
 //! Kept in `picker_state.json` next to `servers.json`.
 
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use std::collections::HashMap;
+#[cfg(test)]
 use std::path::Path;
 
 /// How many Recent Paths a Server keeps.
@@ -36,48 +38,40 @@ impl SortOrder {
 }
 
 /// A path or Live Glob added from a Server.
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RecentPath {
+struct RecentPath {
     pub path: String,
     #[serde(default)]
     pub is_glob: bool,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ServerPicker {
+struct ServerPicker {
     #[serde(default)]
-    pub last_dir: Option<String>,
+    last_dir: Option<String>,
     #[serde(default)]
     pub recent: Vec<RecentPath>,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PickerState {
+struct PickerState {
     #[serde(default)]
     pub sort: SortOrder,
     #[serde(default)]
     pub servers: HashMap<String, ServerPicker>,
     /// Server Groups folded in the Server lists (`""` is "Ungrouped").
     #[serde(default)]
-    pub collapsed_groups: Vec<String>,
+    collapsed_groups: Vec<String>,
 }
 
+#[cfg(test)]
 impl PickerState {
-    pub fn is_group_collapsed(&self, group: &str) -> bool {
-        self.collapsed_groups.iter().any(|g| g == group)
-    }
-
-    /// Fold or unfold a Server Group in the Server lists.
-    pub fn toggle_group(&mut self, group: &str) {
-        if let Some(pos) = self.collapsed_groups.iter().position(|g| g == group) {
-            self.collapsed_groups.remove(pos);
-        } else {
-            self.collapsed_groups.push(group.to_string());
-        }
-    }
-
     /// A missing or unreadable file is an empty state.
-    pub fn load(path: &Path) -> Self {
+    #[cfg(test)]
+    fn load(path: &Path) -> Self {
         std::fs::read_to_string(path)
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
@@ -85,7 +79,8 @@ impl PickerState {
     }
 
     /// Written whole: to a temporary file first, then renamed over the real one.
-    pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    fn save_to(&self, path: &Path) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -94,28 +89,33 @@ impl PickerState {
         crate::fs_util::write_atomic(path, json.as_bytes())
     }
 
-    pub fn last_dir(&self, server_id: &str) -> Option<&str> {
+    #[cfg(test)]
+    fn last_dir(&self, server_id: &str) -> Option<&str> {
         self.servers.get(server_id).and_then(|s| s.last_dir.as_deref())
     }
 
-    pub fn set_last_dir(&mut self, server_id: &str, dir: &str) {
+    #[cfg(test)]
+    fn set_last_dir(&mut self, server_id: &str, dir: &str) {
         self.servers.entry(server_id.to_string()).or_default().last_dir = Some(dir.to_string());
     }
 
-    pub fn recent(&self, server_id: &str) -> &[RecentPath] {
+    #[cfg(test)]
+    fn recent(&self, server_id: &str) -> &[RecentPath] {
         self.servers.get(server_id).map(|s| s.recent.as_slice()).unwrap_or(&[])
     }
 
     /// Put a path first; a repeat moves up instead of doubling, and only the
     /// newest `MAX_RECENT` stay.
-    pub fn add_recent(&mut self, server_id: &str, path: &str, is_glob: bool) {
+    #[cfg(test)]
+    fn add_recent(&mut self, server_id: &str, path: &str, is_glob: bool) {
         let recent = &mut self.servers.entry(server_id.to_string()).or_default().recent;
         recent.retain(|r| !(r.path == path && r.is_glob == is_glob));
         recent.insert(0, RecentPath { path: path.to_string(), is_glob });
         recent.truncate(MAX_RECENT);
     }
 
-    pub fn remove_recent(&mut self, server_id: &str, index: usize) {
+    #[cfg(test)]
+    fn remove_recent(&mut self, server_id: &str, index: usize) {
         if let Some(server) = self.servers.get_mut(server_id) {
             if index < server.recent.len() {
                 server.recent.remove(index);
@@ -123,14 +123,16 @@ impl PickerState {
         }
     }
 
-    pub fn clear_recent(&mut self, server_id: &str) {
+    #[cfg(test)]
+    fn clear_recent(&mut self, server_id: &str) {
         if let Some(server) = self.servers.get_mut(server_id) {
             server.recent.clear();
         }
     }
 
     /// A deleted Server takes its folder and Recent Paths with it.
-    pub fn forget_server(&mut self, server_id: &str) {
+    #[cfg(test)]
+    fn forget_server(&mut self, server_id: &str) {
         self.servers.remove(server_id);
     }
 }

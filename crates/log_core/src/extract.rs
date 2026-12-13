@@ -2,7 +2,9 @@
 //! Columns while their switch in the Columns section is on. What a field
 //! reads is always a span of the line, never new text.
 
-use crate::model::{FieldKey, LogEntry, Spans, intern};
+use crate::model::{FieldKey, LogEntry, Spans};
+#[cfg(test)]
+use crate::model::intern;
 use std::ops::Range;
 
 /// How lines are read beyond Auto-detect: the `key=value` Detected Fields
@@ -21,18 +23,19 @@ impl std::fmt::Debug for LineConfig {
 
 impl LineConfig {
     /// Read the `key=value` Detected Fields `kv`.
-    pub fn new(kv: &[String]) -> Self {
+    #[cfg(test)]
+    pub(crate) fn new(kv: &[String]) -> Self {
         Self { kv: kv.iter().map(|k| intern(k)).collect() }
     }
 
-    pub fn is_empty(&self) -> bool {
+    fn is_empty(&self) -> bool {
         self.kv.is_empty()
     }
 
     /// The fields read from `entry`. A field the line already has (a fixed
     /// cell, a JSON key, a Log Format's) is not read again. A Continuation
     /// Line has none: it takes its Parent Line's.
-    pub fn extra_spans(&self, entry: &LogEntry) -> Spans {
+    pub(crate) fn extra_spans(&self, entry: &LogEntry) -> Spans {
         self.extra_spans_of(&entry.raw_line, &entry.spans, entry.is_continuation())
     }
 
@@ -52,7 +55,7 @@ impl LineConfig {
     /// The Detected Fields turned on among `pairs` (`scan_kv` of a message),
     /// the first of each, as ranges of the message. `taken` tells the fields
     /// the line already has, which are not read again.
-    pub fn wanted_kv(
+    pub(crate) fn wanted_kv(
         &self,
         text: &str,
         pairs: &[(Range<usize>, Range<usize>)],
@@ -71,46 +74,6 @@ impl LineConfig {
         }
         found
     }
-
-    /// Read the fields of lines copied out of the view, across the cores (off
-    /// the UI thread).
-    pub fn read_snapshot(&self, lines: &[LineSnapshot]) -> Vec<Spans> {
-        crate::par::map_rows(lines.len(), |i| {
-            let l = &lines[i];
-            self.extra_spans_of(&l.raw, &l.spans, l.continuation)
-        })
-    }
-
-    /// Read the fields of every entry, across the cores.
-    pub fn read_all(&self, entries: &[LogEntry]) -> Vec<Spans> {
-        crate::par::map_rows(entries.len(), |i| self.extra_spans(&entries[i]))
-    }
-
-    /// Read the fields of `entries` in place.
-    pub fn apply(&self, entries: &mut [LogEntry]) {
-        if self.is_empty() && entries.iter().all(|e| e.extra.is_empty()) {
-            return;
-        }
-        let spans = self.read_all(entries);
-        for (entry, extra) in entries.iter_mut().zip(spans) {
-            entry.extra = extra;
-        }
-    }
-}
-
-/// What reading the fields of a line needs, copied cheaply out of the view so
-/// it can be read in the background.
-#[derive(Clone)]
-pub struct LineSnapshot {
-    raw: crate::text::Text,
-    spans: Spans,
-    continuation: bool,
-}
-
-pub fn snapshot<R: crate::rows::Rows + ?Sized>(rows: &R) -> Vec<LineSnapshot> {
-    crate::rows::entries(rows)
-        .map(|e| LineSnapshot { raw: e.raw_line.clone(), spans: e.spans.clone(), continuation: e.is_continuation() })
-        .collect()
 }
 
 // ─── Detected Fields: key=value ──────────────────────────────────────────────
@@ -125,7 +88,7 @@ fn key_may_start(prev: Option<u8>) -> bool {
 /// ranges, the first of each key only. A key is a letter or `_` followed by
 /// letters, digits, `_`, `.` or `-`; a value is a quoted string (escapes
 /// kept, quotes included) or a run of characters that are not whitespace.
-pub fn scan_kv(text: &str) -> Vec<(Range<usize>, Range<usize>)> {
+pub(crate) fn scan_kv(text: &str) -> Vec<(Range<usize>, Range<usize>)> {
     let b = text.as_bytes();
     let mut out: Vec<(Range<usize>, Range<usize>)> = Vec::new();
     let mut i = 0;
@@ -167,7 +130,7 @@ pub fn scan_kv(text: &str) -> Vec<(Range<usize>, Range<usize>)> {
 }
 
 /// The `key=value` keys of an entry's message, each once.
-pub fn kv_keys(entry: &LogEntry) -> Vec<FieldKey> {
+pub(crate) fn kv_keys(entry: &LogEntry) -> Vec<FieldKey> {
     let Some(m) = entry.spans.get("message") else { return Vec::new() };
     let Some(text) = entry.raw_line.get(m.clone()) else { return Vec::new() };
     scan_kv(text).into_iter().map(|(k, _)| FieldKey::new(&text[k])).collect()

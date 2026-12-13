@@ -161,44 +161,6 @@ pub enum StatusTone {
 }
 
 impl SourceStatus {
-    /// Higher is worse; the status bar shows the worst status of the files.
-    pub fn severity(&self) -> u8 {
-        match self {
-            SourceStatus::Live => 0,
-            SourceStatus::Gone => 0,
-            SourceStatus::Connecting => 1,
-            SourceStatus::WaitingForFile => 2,
-            SourceStatus::Exited(_) => 3,
-            SourceStatus::NeedsSecret => 4,
-            SourceStatus::SignInRequired(_) => 4,
-            SourceStatus::Reconnecting => 4,
-            SourceStatus::AuthFailed => 5,
-            SourceStatus::Disconnected => 5,
-            SourceStatus::Error(_) => 6,
-        }
-    }
-
-    /// How the status bar colours this state.
-    pub fn tone(&self) -> StatusTone {
-        match self {
-            SourceStatus::Live | SourceStatus::Gone | SourceStatus::Exited(_) => StatusTone::Good,
-            SourceStatus::Connecting | SourceStatus::WaitingForFile => StatusTone::Busy,
-            SourceStatus::Reconnecting | SourceStatus::NeedsSecret | SourceStatus::SignInRequired(_) => {
-                StatusTone::Warning
-            }
-            SourceStatus::Disconnected | SourceStatus::AuthFailed | SourceStatus::Error(_) => StatusTone::Bad,
-        }
-    }
-
-    /// The word the status bar shows (no exit code: "Exited (1 of 3)" counts
-    /// the members, so the code stays in the lists).
-    pub fn bar_label(&self) -> String {
-        match self {
-            SourceStatus::Exited(_) => "Exited".into(),
-            other => other.label(),
-        }
-    }
-
     pub fn label(&self) -> String {
         match self {
             SourceStatus::Connecting => "Connecting".into(),
@@ -226,11 +188,11 @@ pub struct StreamMask {
 }
 
 impl StreamMask {
-    pub fn new() -> Self {
+    fn new() -> Self {
         Self::default()
     }
 
-    pub fn push(&mut self, stream: Stream) {
+    fn push(&mut self, stream: Stream) {
         if self.len % 64 == 0 {
             self.bits.push(0);
         }
@@ -238,30 +200,6 @@ impl StreamMask {
             self.bits[self.len / 64] |= 1 << (self.len % 64);
         }
         self.len += 1;
-    }
-
-    pub fn get(&self, index: usize) -> Option<Stream> {
-        (index < self.len).then(|| {
-            if self.bits[index / 64] >> (index % 64) & 1 == 1 { Stream::Stderr } else { Stream::Stdout }
-        })
-    }
-
-    pub fn len(&self) -> usize {
-        self.len
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len == 0
-    }
-
-    /// Cut the mask at `at`: it keeps the first `at` streams and the rest
-    /// are returned.
-    pub fn split_off(&mut self, at: usize) -> StreamMask {
-        let at = at.min(self.len);
-        let rest: StreamMask = (at..self.len).filter_map(|i| self.get(i)).collect();
-        let keep: StreamMask = (0..at).filter_map(|i| self.get(i)).collect();
-        *self = keep;
-        rest
     }
 }
 
@@ -280,7 +218,7 @@ impl FromIterator<Stream> for StreamMask {
 pub struct EarlierFile {
     pub name: String,
     pub size: u64,
-    pub compressed: bool,
+    pub(crate) compressed: bool,
 }
 
 /// A Rotated File whose lines arrive as an earlier Generation.
@@ -289,16 +227,16 @@ pub struct EarlierStart {
     pub name: String,
     /// When the file was last written, as `YYYY-MM-DD HH:MM:SS` (on the Server's
     /// clock as it reports it), for the Break label.
-    pub modified: Option<String>,
+    pub(crate) modified: Option<String>,
 }
 
 /// How far a long read has come.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadProgress {
     /// What is read, e.g. `web1:/app/app.log.2.gz`.
-    pub what: String,
-    pub done: u64,
-    pub total: Option<u64>,
+    pub(crate) what: String,
+    pub(crate) done: u64,
+    pub(crate) total: Option<u64>,
 }
 
 /// What a source sends to the app.
@@ -392,10 +330,6 @@ pub struct SourceHandle {
 impl SourceHandle {
     pub fn send(&self, command: SourceCommand) {
         let _ = self.commands.try_send(command);
-    }
-
-    pub fn close(&self) {
-        self.send(SourceCommand::Close);
     }
 }
 

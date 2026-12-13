@@ -19,7 +19,7 @@ clone needs no Cargo config.
   macOS-only and not offered on Windows. A missing agent reports "ssh-agent
   not available at <path tried>". The pipe and Pageant connections are
   type-checked from a Mac but have only been exercised on real Windows.
-- Home folder and local user: `workspace::session::home_dir()` / `user_name()`
+- Home folder and local user: `fs_util::home_dir()` / `user_name()`
   read `HOME`/`USER`, falling back to `USERPROFILE`/`USERNAME` on Windows. Use
   them instead of reading the variables directly (ssh config, `~` expansion,
   Quick Connect default user).

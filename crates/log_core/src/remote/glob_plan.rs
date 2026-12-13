@@ -9,7 +9,7 @@ use crate::workspace::log_space::LiveGlob;
 use std::collections::{HashMap, HashSet};
 
 /// The inodes a Live Glob has read, with the path each was read at.
-pub type ReadInodes = HashMap<u64, String>;
+type ReadInodes = HashMap<u64, String>;
 
 /// A Remote File of the space on the Live Glob's Server.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,7 +22,7 @@ pub struct SpaceFile {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct GlobPlan {
+struct GlobPlan {
     /// Paths to add as Remote Files, newest modified first.
     pub add: Vec<String>,
     /// Paths of its files that are no longer in the folder.
@@ -81,7 +81,7 @@ pub fn candidates<'a>(
 }
 
 /// The plan for one Live Glob.
-pub fn plan_glob(
+fn plan_glob(
     glob: &LiveGlob,
     files: &[SpaceFile],
     listing: &Listing<'_>,

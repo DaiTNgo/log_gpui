@@ -25,11 +25,6 @@ impl LocalFileSource {
     pub fn new(path: impl Into<PathBuf>, start_offset: u64) -> Self {
         Self { path: path.into(), start_offset, poll: LOCAL_POLL_INTERVAL }
     }
-
-    pub fn with_poll_interval(mut self, poll: Duration) -> Self {
-        self.poll = poll;
-        self
-    }
 }
 
 impl LineSource for LocalFileSource {
@@ -55,7 +50,7 @@ struct Open {
 /// Identity of a file: its inode on Unix; on Windows its volume serial number
 /// and file index (the creation time is no identity there: a file created
 /// within ~15 s of another's rename inherits its creation time).
-pub type FileId = u128;
+pub(crate) type FileId = u128;
 
 #[cfg(unix)]
 pub(crate) fn id_of_open(_file: &File, meta: &std::fs::Metadata) -> Option<FileId> {
@@ -238,7 +233,7 @@ impl LocalFileSource {
 }
 
 /// Most bytes one `Append` is read from.
-pub const CHUNK_BYTES: usize = 4 << 20;
+const CHUNK_BYTES: usize = 4 << 20;
 
 /// Read everything after `current.offset`, a chunk at a time, and send the
 /// completed lines of each chunk: a burst or a rewritten large file never

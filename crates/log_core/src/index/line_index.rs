@@ -4,7 +4,7 @@
 //! the spike measured ~2.3 bytes per line on a 376MB log.
 
 /// Lines per block.
-pub const BLOCK_LINES: usize = 128;
+const BLOCK_LINES: usize = 128;
 
 /// The lines of a file, as positions in its bytes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -44,26 +44,22 @@ fn read_varint(bytes: &[u8], at: &mut usize) -> u64 {
 }
 
 impl LineIndex {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// Lines indexed.
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.lines
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.lines == 0
     }
 
     /// Bytes of the file the lines cover.
-    pub fn end(&self) -> u64 {
+    pub(crate) fn end(&self) -> u64 {
         self.end
     }
 
     /// Add the next line, `len` bytes with its line break.
-    pub fn push(&mut self, len: u64) {
+    pub(crate) fn push(&mut self, len: u64) {
         if self.lines % BLOCK_LINES == 0 {
             self.bases.push(self.end);
             self.starts.push(u32::try_from(self.lens.len()).expect("Line Index over 4GB"));
@@ -74,7 +70,7 @@ impl LineIndex {
     }
 
     /// Start and length (with its line break) of line `n`, 0-based.
-    pub fn span(&self, n: usize) -> Option<(u64, u64)> {
+    pub(crate) fn span(&self, n: usize) -> Option<(u64, u64)> {
         if n >= self.lines {
             return None;
         }
@@ -89,7 +85,7 @@ impl LineIndex {
 
     /// Where lines `from..to` start and end in the file: one read for all
     /// of them.
-    pub fn byte_range(&self, from: usize, to: usize) -> Option<std::ops::Range<u64>> {
+    pub(crate) fn byte_range(&self, from: usize, to: usize) -> Option<std::ops::Range<u64>> {
         if from >= to {
             return None;
         }
@@ -99,7 +95,7 @@ impl LineIndex {
     }
 
     /// The lengths of lines `from..to`, with their line breaks.
-    pub fn lens(&self, from: usize, to: usize) -> Vec<u64> {
+    pub(crate) fn lens(&self, from: usize, to: usize) -> Vec<u64> {
         let to = to.min(self.lines);
         if from >= to {
             return Vec::new();
@@ -116,29 +112,9 @@ impl LineIndex {
         out
     }
 
-    /// The longest line, first of the longest ones: its number and length
-    /// with its line break. Read from the lengths, no line is read.
-    pub fn longest(&self) -> Option<(usize, u64)> {
-        let mut at = 0;
-        let mut best: Option<(usize, u64)> = None;
-        for n in 0..self.lines {
-            let len = read_varint(&self.lens, &mut at);
-            if best.is_none_or(|(_, b)| len > b) {
-                best = Some((n, len));
-            }
-        }
-        best
-    }
-
-    /// The `k` longest lines, longest first (ties by line number): each
-    /// line's number and length. Read from the lengths, no line is read.
-    pub fn longest_n(&self, k: usize) -> Vec<(usize, u64)> {
-        self.longest_n_from(0, k)
-    }
-
     /// The `k` longest lines from line `from` on, longest first (ties by
     /// line number). Read from the lengths, no line is read.
-    pub fn longest_n_from(&self, from: usize, k: usize) -> Vec<(usize, u64)> {
+    pub(crate) fn longest_n_from(&self, from: usize, k: usize) -> Vec<(usize, u64)> {
         if from >= self.lines || k == 0 {
             return Vec::new();
         }
@@ -160,7 +136,7 @@ impl LineIndex {
 
     /// Drop the last line (a live file's last line was cut off before its
     /// line break and grew since); its length.
-    pub fn pop(&mut self) -> Option<u64> {
+    pub(crate) fn pop(&mut self) -> Option<u64> {
         let n = self.lines.checked_sub(1)?;
         let block = n / BLOCK_LINES;
         let mut at = self.starts[block] as usize;
@@ -179,29 +155,22 @@ impl LineIndex {
         Some(len)
     }
 
-    /// Drop the lines from line `n` on.
-    pub fn truncate(&mut self, n: usize) {
-        while self.lines > n {
-            self.pop();
-        }
-    }
-
     /// Free what the vectors hold beyond their lines.
-    pub fn shrink_to_fit(&mut self) {
+    pub(crate) fn shrink_to_fit(&mut self) {
         self.bases.shrink_to_fit();
         self.starts.shrink_to_fit();
         self.lens.shrink_to_fit();
     }
 
     /// Memory the index holds.
-    pub fn heap_bytes(&self) -> usize {
+    pub(crate) fn heap_bytes(&self) -> usize {
         self.bases.capacity() * 8 + self.starts.capacity() * 4 + self.lens.capacity()
     }
 }
 
 /// The text of a line read with its line break: without `\n`, and without
 /// the `\r` of a `\r\n` (as `str::lines` reads it).
-pub fn line_text(bytes: &[u8]) -> &[u8] {
+pub(crate) fn line_text(bytes: &[u8]) -> &[u8] {
     match bytes.strip_suffix(b"\n") {
         Some(text) => text.strip_suffix(b"\r").unwrap_or(text),
         None => bytes,
@@ -210,7 +179,7 @@ pub fn line_text(bytes: &[u8]) -> &[u8] {
 
 /// The lines of `data`, each with its line break; the last one without
 /// when `data` does not end in one.
-pub fn split_lines(data: &[u8]) -> impl Iterator<Item = &[u8]> {
+pub(crate) fn split_lines(data: &[u8]) -> impl Iterator<Item = &[u8]> {
     let mut start = 0;
     let mut ends = memchr::memchr_iter(b'\n', data);
     std::iter::from_fn(move || {

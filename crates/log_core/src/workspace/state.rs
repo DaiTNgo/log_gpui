@@ -1,4 +1,6 @@
-use crate::workspace::project::{Project, ProjectColorAccent, slug_project_id};
+use crate::workspace::project::Project;
+#[cfg(test)]
+use crate::workspace::project::{ProjectColorAccent, slug_project_id};
 use serde::{Deserialize, Serialize};
 
 /// Top-level `WorkspaceState`: the root unit of persistence and isolation
@@ -6,7 +8,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// This is the primary headless test seam for the entire log editor
 /// workspace domain. All project lifecycle, working set operations, tab
-/// switching, investigation anchoring, and session persistence flow through
+/// switching and session persistence flow through
 /// this type.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkspaceState {
@@ -102,6 +104,7 @@ pub fn default_full_read_limit() -> usize {
     2_000_000
 }
 
+#[cfg(test)]
 impl Default for WorkspaceState {
     fn default() -> Self {
         Self {
@@ -131,6 +134,7 @@ impl Default for WorkspaceState {
     }
 }
 
+#[cfg(test)]
 impl WorkspaceState {
     pub fn new() -> Self {
         Self::default()
@@ -138,7 +142,8 @@ impl WorkspaceState {
 
     /// Create a new named project with the given color accent and register it
     /// in the workspace. The new project becomes active.
-    pub fn create_project(&mut self, name: &str, color: ProjectColorAccent) -> &Project {
+    #[cfg(test)]
+    pub(crate) fn create_project(&mut self, name: &str, color: ProjectColorAccent) -> &Project {
         let id = slug_project_id(name);
         let project = Project::new(id.clone(), name.to_string(), color);
         self.projects.push(project);
@@ -147,52 +152,17 @@ impl WorkspaceState {
         self.projects.last().unwrap_or_else(|| unreachable!())
     }
 
-    /// Create a project with an explicit id (used by session recovery).
-    pub fn restore_project(
-        &mut self,
-        id: String,
-        name: String,
-        color: ProjectColorAccent,
-    ) -> &mut Project {
-        let project = Project {
-            id: id.clone(),
-            name,
-            color,
-            log_spaces: Vec::new(),
-            investigation_cases: Vec::new(),
-            highlight_rules: Vec::new(),
-            text_highlights: Vec::new(),
-            recent_colors: Default::default(),
-            columns: Default::default(),
-            format_choices: Default::default(),
-            search_history: Default::default(),
-            find_history: Default::default(),
-        };
-        self.projects.push(project);
-        let idx = self.projects.len() - 1;
-        &mut self.projects[idx]
-    }
-
     pub fn project(&self, id: &str) -> Option<&Project> {
         self.projects.iter().find(|p| p.id == id)
     }
 
-    pub fn project_mut(&mut self, id: &str) -> Option<&mut Project> {
+    #[cfg(test)]
+    pub(crate) fn project_mut(&mut self, id: &str) -> Option<&mut Project> {
         self.projects.iter_mut().find(|p| p.id == id)
     }
 
-    pub fn project_index(&self, id: &str) -> Option<usize> {
-        self.projects.iter().position(|p| p.id == id)
-    }
-
-    /// The currently active project, if any.
-    pub fn active_project(&self) -> Option<&Project> {
-        self.active_project_id
-            .as_deref()
-            .and_then(|id| self.project(id))
-    }
-
-    pub fn active_project_mut(&mut self) -> Option<&mut Project> {
+    #[cfg(test)]
+    pub(crate) fn active_project_mut(&mut self) -> Option<&mut Project> {
         self.active_project_id
             .as_deref()
             .map(|id| id.to_string())
@@ -204,7 +174,8 @@ impl WorkspaceState {
     }
 
     /// Switch to a different project, isolating working set/files/canvas.
-    pub fn switch_project(&mut self, project_id: &str) -> Option<()> {
+    #[cfg(test)]
+    pub(crate) fn switch_project(&mut self, project_id: &str) -> Option<()> {
         if self.project(project_id).is_none() {
             return None;
         }
@@ -212,71 +183,25 @@ impl WorkspaceState {
         Some(())
     }
 
-    /// Rename an existing project. Returns false if the project is unknown.
-    pub fn rename_project(&mut self, project_id: &str, new_name: &str) -> bool {
-        match self.project_mut(project_id) {
-            Some(project) => {
-                project.name = new_name.to_string();
-                true
-            }
-            None => false,
-        }
-    }
-
-    /// Remove a project from the workspace. Does NOT delete files on disk.
-    /// If the active project is removed, the most recently registered
-    /// remaining project (if any) becomes active.
-    pub fn remove_project(&mut self, project_id: &str) -> Option<Project> {
-        let idx = self.project_index(project_id)?;
-        let removed = self.projects.remove(idx);
-
-        if self.active_project_id.as_deref() == Some(project_id) {
-            self.active_project_id = self.projects.last().map(|p| p.id.clone());
-        }
-
-        Some(removed)
-    }
-
     /// Number of registered projects.
-    pub fn project_count(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn project_count(&self) -> usize {
         self.projects.len()
-    }
-
-    /// Whether any registered project already uses this display name.
-    pub fn project_named(&self, name: &str) -> bool {
-        self.projects.iter().any(|p| p.name == name)
-    }
-
-    /// Whether the switch from `from` to `to` would leak state.
-    /// Projects are strictly isolated: no two projects share Log Spaces or tabs.
-    pub fn projects_are_isolated(&self, a: &str, b: &str) -> bool {
-        match (self.project(a), self.project(b)) {
-            (Some(pa), Some(pb)) => {
-                let a_spaces: std::collections::HashSet<_> =
-                    pa.log_spaces.iter().map(|s| s.id.clone()).collect();
-                let b_spaces: std::collections::HashSet<_> =
-                    pb.log_spaces.iter().map(|s| s.id.clone()).collect();
-                a_spaces.is_disjoint(&b_spaces)
-            }
-            _ => true,
-        }
     }
 }
 
-pub const DEFAULT_DRAWER_WIDTH: f32 = 240.0;
-pub const MIN_DRAWER_WIDTH: f32 = 180.0;
-pub const MAX_DRAWER_WIDTH: f32 = 500.0;
-pub const CONTEXT_SIDEBAR_WIDTH: f32 = 320.0;
-pub const MIN_CONTEXT_SIDEBAR_WIDTH: f32 = 280.0;
-pub const MAX_CONTEXT_SIDEBAR_WIDTH: f32 = 560.0;
+const DEFAULT_DRAWER_WIDTH: f32 = 240.0;
+const MIN_DRAWER_WIDTH: f32 = 180.0;
+const MAX_DRAWER_WIDTH: f32 = 500.0;
+const CONTEXT_SIDEBAR_WIDTH: f32 = 320.0;
+const MIN_CONTEXT_SIDEBAR_WIDTH: f32 = 280.0;
+const MAX_CONTEXT_SIDEBAR_WIDTH: f32 = 560.0;
 /// The Inspector's share of the context sidebar's height at first.
-pub const DEFAULT_INSPECTOR_SHARE: f32 = 0.45;
-/// Neither the sections above the splitter nor the Inspector get shorter.
-pub const MIN_CONTEXT_PART_HEIGHT: f32 = 120.0;
+const DEFAULT_INSPECTOR_SHARE: f32 = 0.45;
 
 /// What the Inspector shows of the selected line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum InspectorMode {
+enum InspectorMode {
     /// The columns of the line, one per row.
     #[default]
     Fields,
@@ -300,9 +225,9 @@ pub struct ContextSidebarLayout {
     pub width: f32,
     /// The Inspector's share of the sidebar's height, under the splitter.
     #[serde(default = "default_inspector_share")]
-    pub inspector_share: f32,
+    inspector_share: f32,
     #[serde(default)]
-    pub inspector_mode: InspectorMode,
+    inspector_mode: InspectorMode,
 }
 
 impl Default for ContextSidebarLayout {
@@ -315,31 +240,9 @@ impl ContextSidebarLayout {
     pub fn set_width(&mut self, width: f32) {
         self.width = width.clamp(MIN_CONTEXT_SIDEBAR_WIDTH, MAX_CONTEXT_SIDEBAR_WIDTH);
     }
-
-    /// Put the splitter so the Inspector is `inspector` pixels of a sidebar
-    /// `total` pixels high, leaving each part at least `MIN_CONTEXT_PART_HEIGHT`.
-    pub fn set_inspector_height(&mut self, inspector: f32, total: f32) {
-        if total <= 2.0 * MIN_CONTEXT_PART_HEIGHT {
-            return;
-        }
-        let h = inspector.clamp(MIN_CONTEXT_PART_HEIGHT, total - MIN_CONTEXT_PART_HEIGHT);
-        self.inspector_share = h / total;
-    }
-
-    /// The Inspector's height in a sidebar `total` pixels high.
-    pub fn inspector_height(&self, total: f32) -> f32 {
-        let h = self.inspector_share.clamp(0.0, 1.0) * total;
-        if total <= 2.0 * MIN_CONTEXT_PART_HEIGHT {
-            return h;
-        }
-        h.clamp(MIN_CONTEXT_PART_HEIGHT, total - MIN_CONTEXT_PART_HEIGHT)
-    }
 }
 
-pub const DEFAULT_FOCUS_PANE_HEIGHT: f32 = 240.0;
-pub const MIN_FOCUS_PANE_HEIGHT: f32 = 80.0;
-/// The view above the Focus Pane never gets shorter than this.
-pub const MIN_VIEW_HEIGHT: f32 = 120.0;
+const DEFAULT_FOCUS_PANE_HEIGHT: f32 = 240.0;
 
 fn default_focus_pane_height() -> f32 {
     DEFAULT_FOCUS_PANE_HEIGHT
@@ -368,18 +271,6 @@ impl Default for FocusPaneState {
 impl FocusPaneState {
     pub fn toggle(&mut self) {
         self.visible = !self.visible;
-    }
-
-    /// Set the height, keeping at least `MIN_FOCUS_PANE_HEIGHT` for the pane
-    /// and `MIN_VIEW_HEIGHT` for what is above it within `available` pixels
-    /// (the height between the window chrome and the status bar).
-    pub fn set_height(&mut self, height: f32, available: f32) {
-        self.height = Self::clamp_height(height, available);
-    }
-
-    pub fn clamp_height(height: f32, available: f32) -> f32 {
-        let max = (available - MIN_VIEW_HEIGHT).max(MIN_FOCUS_PANE_HEIGHT);
-        height.clamp(MIN_FOCUS_PANE_HEIGHT, max)
     }
 }
 
@@ -436,10 +327,6 @@ impl LeftSidebarState {
 
     pub fn set_width(&mut self, width: f32) {
         self.width = width.clamp(MIN_DRAWER_WIDTH, MAX_DRAWER_WIDTH);
-    }
-
-    pub fn reset_width(&mut self) {
-        self.width = DEFAULT_DRAWER_WIDTH;
     }
 }
 
@@ -515,13 +402,6 @@ impl ContextSidebarState {
         self.visible = !self.visible;
     }
 
-    pub fn is_collapsed(&self, section: ContextSection) -> bool {
-        match section.index() {
-            Some(i) => self.collapsed[i],
-            None => self.columns_collapsed,
-        }
-    }
-
     fn collapsed_mut(&mut self, section: ContextSection) -> &mut bool {
         match section.index() {
             Some(i) => &mut self.collapsed[i],
@@ -529,20 +409,9 @@ impl ContextSidebarState {
         }
     }
 
-    pub fn toggle_section(&mut self, section: ContextSection) {
-        let c = self.collapsed_mut(section);
-        *c = !*c;
-    }
-
     /// Show the sidebar with a specific section expanded.
     pub fn reveal(&mut self, section: ContextSection) {
         *self.collapsed_mut(section) = false;
         self.visible = true;
-    }
-
-    /// Whether the sidebar is actually rendered: it needs both the visible
-    /// flag and a focused log file tab.
-    pub fn is_shown(&self, has_log_file_tab: bool) -> bool {
-        self.visible && has_log_file_tab
     }
 }

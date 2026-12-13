@@ -4,33 +4,32 @@
 //! user cannot change it per column or value, only turn it off app-wide.
 
 pub use crate::color_math::hue_of;
+#[cfg(test)]
 use crate::model::{FieldKey, LogEntry};
-use crate::palette::{HighlightColor, Tone, contrast_ratio};
+use crate::palette::{Tone, contrast_ratio};
 use crate::search_color::{MIN_HUE_GAP, hsl_to_rgb, hue_distance, hue_for_key};
+#[cfg(test)]
 use std::collections::{HashMap, HashSet};
 
 /// Pages Value Colors are read on, as the Canvas paints them.
 const LIGHT_PAGE: u32 = 0xFFFFFF;
 const DARK_PAGE: u32 = 0x1E1E1E;
 /// Contrast a Value Color keeps with the page.
-pub const MIN_CONTRAST: f32 = 4.5;
+const MIN_CONTRAST: f32 = 4.5;
 /// Step of the search for a hue away from the Text Highlights.
 const HUE_STEP: f32 = 5.0;
 /// Values sampled per column to tell its kind.
-pub const SAMPLE_VALUES: usize = 64;
+#[cfg(test)]
+const SAMPLE_VALUES: usize = 64;
 
 /// Names of fields that hold a time, a level or the message: never colored.
+#[cfg(test)]
 const FIXED_NAMES: [&str; 11] =
     ["time", "timestamp", "@timestamp", "datetime", "date", "ts", "level", "lvl", "severity", "msg", "message"];
 
-/// The hues a Value Color keeps away from: those of the Text Highlights.
-pub fn hues_to_avoid<'a>(colors: impl Iterator<Item = &'a HighlightColor>, tone: Tone) -> Vec<f32> {
-    colors.map(|c| hue_of(c.rgb(tone))).collect()
-}
-
 /// `hue`, or the nearest hue at least `MIN_HUE_GAP` from every hue of
 /// `avoid`. When none is free, `hue` as it is.
-pub fn hue_avoiding(hue: f32, avoid: &[f32]) -> f32 {
+fn hue_avoiding(hue: f32, avoid: &[f32]) -> f32 {
     let free = |h: f32| avoid.iter().all(|&a| hue_distance(h, a) >= MIN_HUE_GAP);
     let steps = (180.0 / HUE_STEP) as i32;
     for i in 0..=steps {
@@ -80,15 +79,18 @@ pub fn is_plain_value(value: &str) -> bool {
 /// Tells which Field Columns get a Value Color from a sample of their
 /// values: a column whose values are all numbers, booleans or JSON gets none,
 /// and neither does a field named for a time, a level or the message.
+#[cfg(test)]
 #[derive(Debug, Clone, Default)]
-pub struct FieldSampler {
+struct FieldSampler {
     /// Values seen and whether one of them was text.
     seen: HashMap<FieldKey, (usize, bool)>,
 }
 
+#[cfg(test)]
 impl FieldSampler {
     /// Look at the values of `fields` in one line.
-    pub fn add(&mut self, entry: &LogEntry, fields: &[FieldKey]) {
+    #[cfg(test)]
+    fn add(&mut self, entry: &LogEntry, fields: &[FieldKey]) {
         for &key in fields {
             let Some(range) = entry.span(key.as_str()) else { continue };
             let Some(value) = entry.raw_line.get(range) else { continue };
@@ -104,13 +106,9 @@ impl FieldSampler {
         }
     }
 
-    /// Whether every one of `fields` has its full sample.
-    pub fn is_full(&self, fields: &[FieldKey]) -> bool {
-        fields.iter().all(|k| self.seen.get(k).is_some_and(|(n, _)| *n >= SAMPLE_VALUES))
-    }
-
     /// The fields that get a Value Color.
-    pub fn colored(&self) -> HashSet<FieldKey> {
+    #[cfg(test)]
+    fn colored(&self) -> HashSet<FieldKey> {
         self.seen
             .iter()
             .filter(|(k, (_, text))| *text && !FIXED_NAMES.iter().any(|n| n.eq_ignore_ascii_case(k.as_str())))
@@ -120,19 +118,22 @@ impl FieldSampler {
 }
 
 /// What painting needs to give a cell its Value Color.
+#[cfg(test)]
 #[derive(Debug, Clone)]
-pub struct ValueColors {
+struct ValueColors {
     /// Field Columns that get a Value Color. The Module column always does.
-    pub fields: HashSet<FieldKey>,
+    fields: HashSet<FieldKey>,
     /// Hues to keep away from (the Text Highlights').
-    pub avoid: Vec<f32>,
-    pub tone: Tone,
+    avoid: Vec<f32>,
+    tone: Tone,
 }
 
+#[cfg(test)]
 impl ValueColors {
     /// The Value Color of `value` shown in the Field Column `field`, or in
     /// the Module column for `None`.
-    pub fn rgb(&self, field: Option<FieldKey>, value: &str) -> Option<u32> {
+    #[cfg(test)]
+    fn rgb(&self, field: Option<FieldKey>, value: &str) -> Option<u32> {
         if value.trim().is_empty() || field.is_some_and(|k| !self.fields.contains(&k)) {
             return None;
         }

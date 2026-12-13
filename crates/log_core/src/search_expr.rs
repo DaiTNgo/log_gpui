@@ -344,17 +344,6 @@ impl Matcher {
         eval(&self.root, line)
     }
 
-    /// Indices (into `phrase_keys`) of the Phrases that occur in `line`, in
-    /// expression order, whether or not a longer Phrase covers them.
-    pub fn phrases_in(&self, line: &str) -> Vec<usize> {
-        let mut found = Vec::new();
-        collect(&self.root, line, &mut found);
-        let mut phrases: Vec<usize> = found.into_iter().map(|(_, _, p)| p).collect();
-        phrases.sort_unstable();
-        phrases.dedup();
-        phrases
-    }
-
     /// Byte ranges of every Phrase occurrence in `line`, each tagged with its
     /// Phrase: sorted and not overlapping. Where occurrences of different
     /// Phrases overlap the longer Phrase owns the shared bytes (a tie goes to
@@ -380,23 +369,6 @@ impl Matcher {
             }
         }
         out
-    }
-
-    /// Byte ranges of every occurrence of every phrase in `line`, sorted and
-    /// with overlaps merged.
-    pub fn find_ranges(&self, line: &str) -> Vec<(usize, usize)> {
-        let mut found = Vec::new();
-        collect(&self.root, line, &mut found);
-        let mut out: Vec<(usize, usize)> = found.into_iter().map(|(s, e, _)| (s, e)).collect();
-        out.sort();
-        let mut merged: Vec<(usize, usize)> = Vec::with_capacity(out.len());
-        for (s, e) in out {
-            match merged.last_mut() {
-                Some(last) if s <= last.1 => last.1 = last.1.max(e),
-                _ => merged.push((s, e)),
-            }
-        }
-        merged
     }
 }
 
