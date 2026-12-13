@@ -10,7 +10,8 @@
 //! start the file (Parent Lines): it reads them both ways, and the block is
 //! settled when it is added.
 
-use super::{ColumnIndex, FilterIndex, MISSING, Source, has_timestamp};
+use super::{ColumnIndex, FIXED, FilterIndex, MISSING, Source, has_timestamp};
+use crate::column_key::ColumnKey;
 use crate::column::FieldMaxChars;
 use crate::model::{FieldKey, LogEntry, Stream};
 use crate::text_metrics::text_cells;
@@ -77,13 +78,14 @@ impl<'a> LineFacts<'a> {
 
     fn value(&self, source: &Source, as_parent: bool) -> Option<&'a str> {
         let v = match source {
-            Source::SourceFile => self.source.unwrap_or(""),
-            Source::LogName => self.source.map_or("", crate::rotation_name::log_name),
-            Source::Stream => self.stream.map_or("", |s| s.as_str()),
-            Source::Level => self.level_text,
-            Source::Module => self.tag,
-            Source::RequestId => self.request_id,
-            Source::TraceId => self.trace_id,
+            Source::Key(k) if k.of_file() => return k.file_value(self.source),
+            Source::Key(ColumnKey::Stream) => self.stream.map_or("", |s| s.as_str()),
+            Source::Key(ColumnKey::Level) => self.level_text,
+            Source::Key(ColumnKey::Module) => self.tag,
+            Source::Key(ColumnKey::RequestId) => self.request_id,
+            Source::Key(ColumnKey::TraceId) => self.trace_id,
+            // Not kept by the index.
+            Source::Key(_) => "",
             Source::Field(k) => self.field(*k, as_parent).unwrap_or(""),
         };
         if v.is_empty() { None } else { Some(v) }
@@ -180,16 +182,6 @@ pub struct ChunkColumns {
     min_entry: Option<(f64, String)>,
     max_entry: Option<(f64, String)>,
 }
-
-const FIXED: [Source; 7] = [
-    Source::SourceFile,
-    Source::LogName,
-    Source::Stream,
-    Source::Level,
-    Source::Module,
-    Source::RequestId,
-    Source::TraceId,
-];
 
 fn add_lengths(max: &mut FieldMaxChars, fields: &[(FieldKey, &str)]) {
     for (key, text) in fields {

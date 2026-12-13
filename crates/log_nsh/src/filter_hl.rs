@@ -7,6 +7,7 @@
 //! background of every row it matches.
 
 use crate::state::Ws;
+use log_core::column_key::ColumnKey;
 use log_core::filter::{FilterPass, FilterState, parse_time_bound};
 use log_core::filter_index::{ColumnIndex, ViewIndexRead};
 use log_core::highlight::{HighlightRule, MESSAGE_COLUMN, paint_rows_with};
@@ -51,10 +52,9 @@ pub struct ColInfo {
 
 impl ColInfo {
     fn of(c: &ColumnIndex) -> Self {
-        let name = match c.key.as_str() {
-            "source" | "level" | "module" | "stream" => c.key.to_uppercase(),
-            "request_id" => "REQUEST ID".to_string(),
-            "trace_id" => "TRACE ID".to_string(),
+        // log_nsh has no Log Name Column: that one keeps the index's label.
+        let name = match ColumnKey::parse(&c.key) {
+            Some(k) if k != ColumnKey::LogName => k.header().to_string(),
             _ => c.label.clone(),
         };
         let mut values: Vec<_> = c.values.iter().filter(|v| v.count > 0).map(|v| (v.display.clone(), v.folded.clone(), v.count)).collect();

@@ -8,26 +8,33 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+use crate::column_key::ColumnKey;
+
 /// Column key of MESSAGE, which is always shown.
-pub const MESSAGE_KEY: &str = "message";
+pub const MESSAGE_KEY: &str = ColumnKey::Message.key();
 
 /// Column key of the Source Column.
-pub const SOURCE_KEY: &str = "source";
+pub const SOURCE_KEY: &str = ColumnKey::Source.key();
 
 /// Column key of the Log Name Column.
-pub const LOG_NAME_KEY: &str = "log_name";
+pub const LOG_NAME_KEY: &str = ColumnKey::LogName.key();
 
 /// The fixed columns the Columns section lists in its *Built-in* group, by
 /// key, with the name their Column Header shows.
-pub const BUILT_IN: [(&str, &str); 7] = [
-    ("timestamp", "TIMESTAMP"),
-    ("level", "LEVEL"),
-    ("module", "MODULE"),
-    ("source", "SOURCE"),
-    (LOG_NAME_KEY, "LOG NAME"),
-    ("stream", "STREAM"),
-    (MESSAGE_KEY, "MESSAGE"),
-];
+pub const BUILT_IN: [(&str, &str); 7] = {
+    const fn pair(k: ColumnKey) -> (&'static str, &'static str) {
+        (k.key(), k.header())
+    }
+    [
+        pair(ColumnKey::Timestamp),
+        pair(ColumnKey::Level),
+        pair(ColumnKey::Module),
+        pair(ColumnKey::Source),
+        pair(ColumnKey::LogName),
+        pair(ColumnKey::Stream),
+        pair(ColumnKey::Message),
+    ]
+};
 
 /// The keys that can be Field Columns of the Focus Pane, from `keys`: the
 /// fields of the lines, not the fixed columns, each once, in first-seen order.

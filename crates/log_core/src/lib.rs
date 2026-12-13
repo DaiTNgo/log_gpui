@@ -4,6 +4,7 @@ pub mod archive;
 pub mod archive_cache;
 pub mod color_math;
 pub mod column;
+pub mod column_key;
 pub mod columns;
 pub mod count;
 pub mod density;
