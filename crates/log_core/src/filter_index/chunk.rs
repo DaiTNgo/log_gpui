@@ -509,12 +509,12 @@ impl FilterIndex {
             if let Source::Field(key) = source {
                 self.field_cols.insert(key);
             }
-            self.columns.push(ColumnIndex::new(source, start));
+            self.columns.push(std::sync::Arc::new(ColumnIndex::new(source, start)));
         }
 
         let local_of: HashMap<&Source, usize> =
             chunk.columns.iter().enumerate().map(|(at, c)| (&c.source, at)).collect();
-        for col in &mut self.columns {
+        for col in self.columns.iter_mut().map(std::sync::Arc::make_mut) {
             let local = local_of.get(&col.source).map(|&at| &chunk.columns[at]);
             col.push_chunk(local, &cont, &parent_rows);
         }
@@ -541,7 +541,7 @@ impl FilterIndex {
             }
         }
         self.rows += n;
-        for col in &mut self.columns {
+        for col in self.columns.iter_mut().map(std::sync::Arc::make_mut) {
             col.finalize_display();
         }
     }

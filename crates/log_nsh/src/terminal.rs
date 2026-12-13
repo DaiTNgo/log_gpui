@@ -302,8 +302,16 @@ fn run_bound(w: Ws, name: &str) {
 pub fn install(w: Ws) {
     // ⌃` (terminal.toggle) is registered by `bottom::install`, which also hides it.
     reload(w);
+    // Only when another space (or another first file) shows: a Live Log
+    // Space's new build, every tick, is the same space, so its files are not
+    // looked at again on the UI thread then.
+    let shown = std::cell::RefCell::new(None::<Option<(u64, Option<PathBuf>)>>);
     effect(move || {
-        w.file.with(|_| ());
+        let now = w.file.with(|f| f.as_ref().map(|f| (f.id, f.space.files.first().map(|x| x.path.clone()))));
+        if shown.borrow().as_ref() == Some(&now) {
+            return;
+        }
+        *shown.borrow_mut() = Some(now);
         untracked(|| reload(w));
     });
     fn tick(w: Ws) {

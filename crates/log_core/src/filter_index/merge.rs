@@ -67,7 +67,7 @@ impl FilterIndex {
                 Source::Key(ColumnKey::LogName) => log_name_column(files, rows, &first.files),
                 _ => merge_column(source, files, rows, values),
             };
-            index.columns.push(column);
+            index.columns.push(std::sync::Arc::new(column));
             maps.push(map);
         }
 
@@ -128,7 +128,7 @@ fn first_rows(files: &[MergeFile], rows: &ViewRows, sources: &[Source]) -> First
     let cols: Vec<Vec<Option<&ColumnIndex>>> = sources
         .iter()
         .map(|source| {
-            let own: Vec<Option<&ColumnIndex>> = files.iter().map(|f| f.index.columns.iter().find(|c| &c.source == source)).collect();
+            let own: Vec<Option<&ColumnIndex>> = files.iter().map(|f| f.index.columns.iter().find(|c| &c.source == source).map(|c| &**c)).collect();
             let by_ids = own.iter().flatten().all(|c| !c.overflow && c.has_row_ids());
             if by_ids { own } else { vec![None; files.len()] }
         })
@@ -234,7 +234,7 @@ fn merge_column(source: Source, files: &[MergeFile], rows: &ViewRows, first_rows
     let mut col = ColumnIndex::new(source.clone(), 0);
     col.rows = rows.len();
     let at: Vec<Option<usize>> = files.iter().map(|f| f.index.columns.iter().position(|c| c.source == source)).collect();
-    let own: Vec<Option<&ColumnIndex>> = files.iter().zip(&at).map(|(f, at)| at.map(|at| &f.index.columns[at])).collect();
+    let own: Vec<Option<&ColumnIndex>> = files.iter().zip(&at).map(|(f, at)| at.map(|at| &*f.index.columns[at])).collect();
     col.covered = own.iter().flatten().map(|c| c.covered).sum();
     if own.iter().flatten().any(|c| c.overflow || !c.has_row_ids()) {
         col.mark_overflow();
@@ -298,7 +298,7 @@ impl FilterIndex {
                 Source::Key(ColumnKey::LogName) => names_so_far(Source::Key(ColumnKey::LogName), files, crate::rotation_name::log_name),
                 _ => column_so_far(source, files),
             };
-            index.columns.push(column);
+            index.columns.push(std::sync::Arc::new(column));
         }
         index
     }

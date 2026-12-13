@@ -55,12 +55,15 @@ pub struct SpaceIndex {
     maps: Vec<ColumnMap>,
     /// The files with no timestamp at all: their rows have no time.
     untimed: Vec<bool>,
+    /// Per column, per file, what the file's column held when the column
+    /// was last added up ([`fingerprint`]): empty until the first append.
+    seen: Vec<Vec<u64>>,
 }
 
 impl SpaceIndex {
     pub fn new(meta: FilterIndex, files: Vec<Option<Arc<Indexed>>>, maps: Vec<ColumnMap>, untimed: Vec<bool>) -> Self {
         debug_assert_eq!(meta.columns.len(), maps.len());
-        Self { meta, files, maps, untimed }
+        Self { meta, files, maps, untimed, seen: Vec::new() }
     }
 
     /// Whether these are the files it reads (the same index of each).
@@ -90,20 +93,36 @@ impl SpaceIndex {
 
 impl SpaceIndex {
     /// Take in the files' new lines: the rows from `from` on of `rows` are
-    /// new (appended, or merged in again with the new ones). Values first
-    /// shown by them join the columns' values in the order they show;
-    /// counts, spellings, Coverage and the counts of lines are the files'
-    /// added up again. No line is read: the files' Indexing read them.
-    /// False when only a build from scratch gives the columns (a column
-    /// came or overflowed, too many values): nothing is changed then.
+    /// new (appended, or merged in again with the new ones). False when only
+    /// a build from scratch gives the columns: nothing is changed then. See
+    /// [`appended`](Self::appended).
     pub fn append(&mut self, rows: &ViewRows, from: usize, untimed: Vec<bool>) -> bool {
+        match self.appended(rows, from, untimed) {
+            Some(next) => {
+                *self = next;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The index with the files' new lines taken in: the rows from `from`
+    /// on of `rows` are new (appended, or merged in again with the new
+    /// ones). Values first shown by them join the columns' values in the
+    /// order they show; counts, spellings, Coverage and the counts of lines
+    /// are the files' added up again — only for the columns whose files'
+    /// column changed since: the others are the same column, shared with
+    /// `self` (no copy of their values and spellings). No line is read: the
+    /// files' Indexing read them. None when only a build from scratch gives
+    /// the columns (a column came or overflowed, too many values).
+    pub fn appended(&self, rows: &ViewRows, from: usize, untimed: Vec<bool>) -> Option<SpaceIndex> {
         let guards: Vec<Option<RwLockReadGuard<IndexedData>>> =
             self.files.iter().map(|f| f.as_ref().map(|f| f.data.read_recursive())).collect();
         let own: Vec<Option<&FilterIndex>> = guards.iter().map(|g| g.as_ref().map(|d| &d.filter)).collect();
         // A column a file has and the space does not: built again.
         let known = |source: &Source| self.meta.columns.iter().any(|c| &c.source == source);
         if own.iter().flatten().any(|f| f.columns.iter().any(|c| !known(&c.source))) {
-            return false;
+            return None;
         }
         // Per column, per file, the ids new since the last time.
         let mut maps = self.maps.clone();
@@ -117,18 +136,20 @@ impl SpaceIndex {
                 let Some(pos) = file.columns.iter().position(|c| &c.source == source) else { continue };
                 let col = &file.columns[pos];
                 if col.overflow || !col.has_row_ids() {
-                    return false;
+                    return None;
                 }
                 let entry = files[f].get_or_insert_with(|| (pos, Vec::new()));
                 if entry.0 != pos {
-                    return false;
+                    return None;
                 }
                 let have = entry.1.len();
                 entry.1.resize(col.values.len(), MISSING);
                 pending[at][f] = (0..col.values.len()).map(|id| id >= have).collect();
             }
         }
+        // The columns are shared with `self` until one changes.
         let mut meta = self.meta.clone();
+        let mut touched = vec![false; maps.len()];
         // New values, in the order the new rows show them; a value no new
         // row shows comes after them.
         let has_pending = pending.iter().any(|files| files.iter().any(|ids| ids.contains(&true)));
@@ -155,13 +176,39 @@ impl SpaceIndex {
                 let ColumnMap::Ids(files) = &mut maps[at] else { continue };
                 let Some((pos, remap)) = files[f].as_mut() else { continue };
                 let local = &own[f].expect("a file with a map").columns[*pos].values[id as usize];
-                let Some(merged) = value_id(&mut meta.columns[at], local) else { return false };
+                let merged = value_id(Arc::make_mut(&mut meta.columns[at]), local)?;
                 remap[id as usize] = merged;
+                touched[at] = true;
             }
         }
-        // Counts, spellings and Coverage: the files' added up again.
+        // Counts, spellings and Coverage: the files' added up again, for
+        // each column one of whose files' column changed since.
+        let mut seen = Vec::with_capacity(maps.len());
         for (at, map) in maps.iter().enumerate() {
-            let col = &mut meta.columns[at];
+            let source = &meta.columns[at].source;
+            let file_col = |f: usize| own[f].and_then(|o| o.columns.iter().find(|c| &c.source == source));
+            let now: Vec<u64> = match map {
+                ColumnMap::None => (0..own.len()).map(|f| file_col(f).map_or(0, |c| c.covered as u64)).collect(),
+                ColumnMap::Source(_) => own.iter().map(|o| o.map_or(0, |o| o.parent_lines as u64)).collect(),
+                ColumnMap::Ids(files) => files
+                    .iter()
+                    .enumerate()
+                    .map(|(f, m)| match (own[f], m) {
+                        (Some(o), Some((pos, _))) => fingerprint(&o.columns[*pos]),
+                        _ => 0,
+                    })
+                    .collect(),
+            };
+            let changed = touched[at] || self.seen.get(at) != Some(&now);
+            seen.push(now);
+            if !changed {
+                continue;
+            }
+            // Its spellings are made again: not copied first.
+            if Arc::get_mut(&mut meta.columns[at]).is_none() {
+                meta.columns[at] = Arc::new(meta.columns[at].without_spellings());
+            }
+            let col = Arc::get_mut(&mut meta.columns[at]).expect("a column of its own");
             col.rows = rows.len();
             let file_col = |f: usize| own[f].and_then(|o| o.columns.iter().find(|c| c.source == col.source));
             match map {
@@ -227,11 +274,35 @@ impl SpaceIndex {
             .unwrap_or(0);
         meta.rows = rows.len();
         drop(guards);
-        self.meta = meta;
-        self.maps = maps;
-        self.untimed = untimed;
-        true
+        Some(SpaceIndex { meta, files: self.files.clone(), maps, untimed, seen })
     }
+
+    /// Whether the space's column `at` is the same column (not a copy) in `other`.
+    pub fn shares_column(&self, other: &SpaceIndex, at: usize) -> bool {
+        match (self.meta.columns.get(at), other.meta.columns.get(at)) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+/// What a file's column holds now, in one number: its Coverage, values,
+/// counts and spellings. The same while no line changed it.
+fn fingerprint(col: &ColumnIndex) -> u64 {
+    fn mix(a: u64, b: u64) -> u64 {
+        let x = (a ^ b.rotate_left(29)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        x ^ (x >> 31)
+    }
+    let mut fp = mix(col.covered as u64, col.values.len() as u64 | (col.overflow as u64) << 63);
+    for (id, v) in col.values.iter().enumerate() {
+        fp = fp.wrapping_add(mix(id as u64 + 1, v.count as u64));
+    }
+    // Spellings: added up in no order (a map's order is not kept).
+    let mut sp = 0u64;
+    for (id, n) in col.spellings.values() {
+        sp = sp.wrapping_add(mix(*id as u64 + 0x1_0000, *n as u64));
+    }
+    mix(fp, sp ^ col.spellings.len() as u64)
 }
 
 impl ViewIndex {
@@ -306,7 +377,7 @@ impl<'a> ViewIndexRead<'a> {
                             .zip(files)
                             .map(|(map, data)| {
                                 let (at, remap) = map.as_ref()?;
-                                Some((&data.as_ref()?.filter.columns[*at], remap.as_slice()))
+                                Some((&*data.as_ref()?.filter.columns[*at], remap.as_slice()))
                             })
                             .collect();
                         Some(RowIds::Space { rows, files: cols })

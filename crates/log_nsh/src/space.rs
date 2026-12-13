@@ -402,14 +402,9 @@ impl Space {
         let mut view = self.view.clone();
         view.rows.extend(new.iter().map(|&(_, f, line)| log_core::index::view_rows::pack(f, line)).collect());
         let index = match &self.index {
-            ViewIndex::Space(sp) => {
-                let mut sp = (**sp).clone();
-                let untimed = vec![false; self.files.len()];
-                if !sp.append(&view.rows, before, untimed) {
-                    return None;
-                }
-                ViewIndex::Space(Arc::new(sp))
-            }
+            // Only the columns the new lines changed are added up again;
+            // the others are shared with this build's.
+            ViewIndex::Space(sp) => ViewIndex::Space(Arc::new(sp.appended(&view.rows, before, vec![false; self.files.len()])?)),
             _ => return None,
         };
         let files = self.files.iter().map(SpaceFile::again).collect::<Vec<_>>();
@@ -962,6 +957,59 @@ mod tests {
         assert_eq!(st.last_ms, clock_ms("11:00:02"));
         assert_eq!(t.levels.len(), t.len());
         assert_eq!(st.buckets.iter().map(|b| b.errors + b.warns + b.others).sum::<usize>(), t.len());
+    }
+
+    /// Each column of `s`: its key, Coverage and each value's count (by its
+    /// display), in key order.
+    fn column_counts(s: &Space) -> Vec<(String, usize, Vec<(String, usize)>)> {
+        use log_core::filter_index::ViewIndex;
+        let ViewIndex::Space(sp) = &s.index else { panic!("a Log Space's index") };
+        let mut out: Vec<_> = sp
+            .meta
+            .columns
+            .iter()
+            .map(|c| {
+                let mut v: Vec<(String, usize)> = c.values.iter().map(|v| (v.display.clone(), v.count)).collect();
+                v.sort();
+                (c.key.clone(), c.covered(), v)
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn a_live_append_adds_up_again_only_the_columns_whose_file_column_changed() {
+        use log_core::filter_index::ViewIndex;
+        let a = Counted::new("2026-12-08 10:00:01.000 INFO api one\n2026-12-08 10:00:03.000 ERROR api two\n");
+        let b = Counted::new("2026-12-08 10:00:02.000 WARN gw three\n2026-12-08 10:00:04.000 DEBUG gw four\n");
+        let index = |src: &Arc<Counted>| ParsedFile::from_indexed(log_core::index::file::IndexedFile::index_now(src.clone(), Default::default()).unwrap());
+        let (fa, fb) = (index(&a), index(&b));
+        let files = || vec![SpaceFile::read("a.log".into(), "h:/a".into(), fa.clone()), SpaceFile::read("b.log".into(), "h:/b".into(), fb.clone())];
+        let s = Space::of_read("live".into(), files(), Reading::default(), 4, 2);
+        // Only file a takes new lines, with values its columns have.
+        a.bytes.append(b"2026-12-08 10:00:05.000 INFO api five\n2026-12-08 10:00:06.000 INFO api six\n");
+        fa.indexed.as_ref().unwrap().extend().unwrap();
+        let t = s.appended(&[2, 2]).expect("appended");
+        assert_eq!(t.len(), 6);
+        let (ViewIndex::Space(before), ViewIndex::Space(after)) = (&s.index, &t.index) else { panic!("a Log Space's index") };
+        let at = |key: &str| after.meta.columns.iter().position(|c| c.key == key).unwrap();
+        assert!(!before.shares_column(after, at("level")), "the level column took the new lines");
+        // A column no file has a value in is the same column, not a copy.
+        let empty: Vec<usize> = (0..after.meta.columns.len()).filter(|&i| after.meta.columns[i].covered() == 0 && after.meta.columns[i].values.is_empty()).collect();
+        assert!(!empty.is_empty());
+        // The first append adds every column up once; the next shares those its lines left alone.
+        a.bytes.append(b"2026-12-08 10:00:07.000 INFO api seven\n");
+        fa.indexed.as_ref().unwrap().extend().unwrap();
+        let u = t.appended(&[4, 2]).expect("appended");
+        let ViewIndex::Space(next) = &u.index else { panic!() };
+        for &i in &empty {
+            assert!(after.shares_column(next, i), "column {} copied", next.meta.columns[i].key);
+        }
+        assert!(!after.shares_column(next, at("level")));
+        // The counts are those of a build from scratch.
+        let fresh = Space::of_read("live".into(), files(), Reading::default(), 4, 2);
+        assert_eq!(column_counts(&u), column_counts(&fresh));
     }
 
     #[test]
