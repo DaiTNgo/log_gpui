@@ -31,7 +31,7 @@
 //! (`saved::ViewState`): nothing of it is kept over a restart or a closed tab.
 
 use crate::file::{DEFAULT_COLOR, ParsedRow, spans_of};
-use crate::grid::{COL_GUTTER, at_or, cell, cell_paint, text_cell};
+use crate::grid::{Gutter, GutterState, at_or, cell, cell_paint, gutter, text_cell};
 use crate::marks::CellAt;
 use crate::kit::*;
 use crate::marks::{Bookmark, FpTab};
@@ -43,7 +43,6 @@ use nsh_core::element::ElementRef;
 use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use nsh_core::element::input;
 use nsh_core::prelude::*;
-use nsh_core::{TouchEvent, TouchPhase};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -135,11 +134,11 @@ pub struct Fp {
     /// Lines selected in this pane's gutter: B gives their Bookmark the tab's note.
     pub sel: Signal<Vec<usize>>,
     /// Where a Shift-click range starts, and a gutter drag (place in the list, y), in the pane.
-    anchor: Signal<Option<usize>>,
-    drag: Signal<Option<(usize, f32)>>,
+    pub(crate) anchor: Signal<Option<usize>>,
+    pub(crate) drag: Signal<Option<(usize, f32)>>,
     pub hover: Signal<Option<usize>>,
     /// A click in the pane selected the line: the pane does not scroll to it.
-    from_pane: Signal<bool>,
+    pub(crate) from_pane: Signal<bool>,
     /// Counts the works started (the lines, Find's hits), so an older result never replaces a newer one.
     seq: Signal<u64>,
     find_seq: Signal<u64>,
@@ -795,63 +794,10 @@ fn go(w: Ws, n: usize) {
     w.show_line(n);
 }
 
-// ----- the gutter's selection, in the pane's order -----------------------------
-
-/// A click on the gutter of the line at `at` in the list (row `n`): with
-/// Shift the lines of the list from the last click, with ⌘ one more.
-fn gutter_press(w: Ws, at: usize, n: usize, shift: bool, add: bool) {
+/// The pane's gutter: its list is `fp.shown`, with its own anchor, drag and hover.
+fn pane_gutter(w: Ws, row_h: f32) -> Gutter {
     let fp = w.fp;
-    let lines = w.marks.lines;
-    if shift {
-        let from = fp.anchor.get_untracked().unwrap_or(at);
-        let rows = fp.shown.with_untracked(|v| v[from.min(at).min(v.len())..=from.max(at).min(v.len().saturating_sub(1))].to_vec());
-        lines.set(rows);
-    } else if add {
-        let mut v = lines.get_untracked();
-        match v.binary_search(&n) {
-            Ok(i) => {
-                v.remove(i);
-            }
-            Err(i) => v.insert(i, n),
-        }
-        lines.set(v);
-        fp.anchor.set(Some(at));
-    } else {
-        lines.set(vec![n]);
-        fp.anchor.set(Some(at));
-    }
-    fp.sel.set(lines.get_untracked());
-    fp.from_pane.set(true);
-    fp.keys_here.set(true);
-    w.selected.set(Some(n));
-    w.list.scroll_to_index(n as u32, percentage(0.3), px(0.0), false);
-}
-
-/// The mouse, held down since the gutter of line `from` (at `y0`), is at `y`.
-fn gutter_drag_to(w: Ws, y: f32, row_h: f32) {
-    let fp = w.fp;
-    let Some((from, y0)) = fp.drag.get_untracked() else { return };
-    let len = fp.shown.with_untracked(|v| v.len());
-    if len == 0 {
-        return;
-    }
-    let to = (from as i64 + ((y - y0) / row_h).round() as i64).clamp(0, len as i64 - 1) as usize;
-    if to == from && w.marks.lines.with_untracked(|v| v.len() <= 1) {
-        return;
-    }
-    let rows = fp.shown.with_untracked(|v| v[from.min(to)..=from.max(to)].to_vec());
-    w.marks.lines.set(rows.clone());
-    fp.sel.set(rows);
-    fp.anchor.set(Some(from));
-}
-
-/// The gutter's +: bookmarks the line (or the lines selected, when it is one of them).
-fn bookmark_here(w: Ws, n: usize) {
-    let lines = w.marks.lines.get_untracked();
-    let rows = if lines.contains(&n) { lines } else { vec![n] };
-    w.marks.lines.set(rows.clone());
-    w.fp.sel.set(rows);
-    w.bookmark_lines(None);
+    Gutter { shown: Some(fp.shown), anchor: fp.anchor, drag: fp.drag, hover: fp.hover, row_h, pane: true }
 }
 
 // ----- drawing -------------------------------------------------------------------
@@ -905,71 +851,6 @@ fn painted(s: &str, color: u32, syntax: bool, search: Option<&Compiled>, find: O
     out
 }
 
-/// The gutter of the line at `at` in the list (row `n`): the view's, in the pane's order.
-fn gutter(w: Ws, at: usize, n: usize, marker: Option<u32>, current: bool, kept: bool, row_h: f32) -> View {
-    let fp = w.fp;
-    let lines = w.marks.lines;
-    let picked = move || lines.with(|v| v.binary_search(&n).is_ok());
-    let tri = match marker {
-        Some(c) => text("▲").text_size(px(7.0)).text_color(rgb(c)),
-        None => text("").text_size(px(7.0)),
-    };
-    let ln = w.file.with_untracked(|f| f.as_ref().and_then(|f| f.space.place(n)).map_or(n + 1, |(_, l)| l + 1));
-    view()
-        .w(px(COL_GUTTER))
-        .h_full()
-        .flex_none()
-        .flex_row()
-        .items_center()
-        .gap(px(4.0))
-        .pl(px(6.0))
-        .pr(px(8.0))
-        .relative()
-        .bg(move || if picked() { rgb(pal::ACCENT_SOFT) } else { rgba(0) })
-        .border_r(px(if current { 2.0 } else { 1.0 }))
-        .border_color(rgb(if current { pal::ACCENT } else { pal::LINE_FAINT }))
-        .cursor_pointer()
-        .label("Click, drag or Shift-click to select lines")
-        .test_id(&format!("fp-gutter-{}", n + 1))
-        .on_press(move |e: &PressEvent| gutter_press(w, at, n, e.modifiers.shift, e.modifiers.cmd || e.modifiers.ctrl))
-        .on_touch(move |e: &TouchEvent| {
-            let Some(p) = e.points.iter().find(|p| p.changed).or(e.points.first()) else { return };
-            let plain = !(e.modifiers.shift || e.modifiers.cmd || e.modifiers.ctrl);
-            match e.phase {
-                TouchPhase::Start if plain => fp.drag.set(Some((at, p.page.y.0))),
-                TouchPhase::Move => gutter_drag_to(w, p.page.y.0, row_h),
-                TouchPhase::End | TouchPhase::Cancel => fp.drag.set(None),
-                _ => {}
-            }
-        })
-        .on_mouse_enter(move |_: &MouseEvent| fp.hover.set(Some(n)))
-        .on_mouse_leave(move |_: &MouseEvent| {
-            if fp.hover.get() == Some(n) {
-                fp.hover.set(None);
-            }
-        })
-        .child(when(move || kept, || view().absolute().left(px(0.0)).top(px(0.0)).bottom(px(0.0)).w(px(3.0)).bg(rgb(pal::KEPT))))
-        .child(view().w(px(8.0)).items_center().child(tri))
-        .child(when(move || fp.hover.get() == Some(n) && (!kept || w.target().is_some()), move || {
-            view()
-                .absolute()
-                .left(px(3.0))
-                .top(px(3.0))
-                .w(px(16.0))
-                .h(px(16.0))
-                .rounded(px(4.0))
-                .items_center()
-                .justify_center()
-                .bg(rgb(pal::ACCENT))
-                .cursor_pointer()
-                .label("Bookmark this line  B")
-                .test_id(&format!("fp-add-{}", n + 1))
-                .on_press(move || bookmark_here(w, n))
-                .child(icon(ic::PLUS, 11.0).text_color(rgb(pal::BG)))
-        }))
-        .child(mono(format!("{ln}")).flex_1().text_right().text_size(px(11.0)).text_color(move || rgb(if current || picked() { pal::ACCENT } else { pal::FAINT })))
-}
-
 /// A line of the tab: the Main View's columns, in its order (Detected Fields
 /// switched on included); a stack trace line has "_" in all
 /// but MESSAGE. Each cell's text can be selected as in the Parsed View
@@ -979,6 +860,8 @@ fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, cont: bool, raw: &str, layout:
     let current = w.selected.get() == Some(n);
     let kept = w.marks.kept.with(|_| w.in_bookmark(n));
     let id = format!("fp-{}", n + 1);
+    // The gutter shows the line's number in its file.
+    let ln = w.file.with_untracked(|f| f.as_ref().and_then(|f| f.space.place(n)).map_or(n + 1, |(_, l)| l + 1));
     // Markers and Text Highlights, in bytes of the stored line.
     let paint = if w.has_paint() { w.paint_of(n, raw) } else { Vec::new() };
     let marks = |place: CellAt, s: &str| cell_paint(&paint, place.resolve(raw, s), s.len());
@@ -996,7 +879,7 @@ fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, cont: bool, raw: &str, layout:
         .items_center()
         .bg(rgb(if current { pal::SELECTED } else { pal::BG }))
         .hover(move |s| s.bg(rgb(pal::hovered(if current { pal::SELECTED } else { pal::BG }))))
-        .child(gutter(w, at, n, if cont { None } else { r.marker }, current, kept, row_h));
+        .child(gutter(w, pane_gutter(w, row_h), at, n, ln, if cont { None } else { r.marker }, GutterState { current, kept }));
     let vc = w.set.prefs.with_untracked(|p| p.switch("valueColors"));
     // The Main View's columns, in its order (ADR-0022).
     for c in layout {

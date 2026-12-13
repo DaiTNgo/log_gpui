@@ -3,7 +3,7 @@
 use crate::file::ParsedRow;
 use crate::kit::*;
 use crate::search::{Compiled, painted_marked, painted_message};
-use crate::marks::{CellAt, Marks};
+use crate::marks::CellAt;
 use nsh_core::{TouchEvent, TouchPhase};
 use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use crate::state::*;
@@ -122,16 +122,129 @@ pub(crate) struct GutterState {
     pub kept: bool,
 }
 
-/// The gutter: the Error / Warn triangle, then the row number, right-aligned.
-/// A click or a drag selects whole lines (Shift-click a range, ⌘-click one
-/// more); hovering shows a + that bookmarks the line.
-pub(crate) fn gutter(w: Ws, n: usize, marker: Option<u32>, g: GutterState) -> View {
-    let Marks { hover, lines, .. } = w.marks;
+/// A view's gutter: how a place in its list maps to a row, and its own
+/// signals. The grid's list is the rows; the Focus Pane's is `fp.shown`.
+#[derive(Clone, Copy)]
+pub(crate) struct Gutter {
+    /// The rows of the list, in its order (none: place `i` is row `i`).
+    pub shown: Option<Signal<Arc<Vec<usize>>>>,
+    /// Where a Shift-click range starts, and a drag (place in the list, y in the window).
+    pub anchor: Signal<Option<usize>>,
+    pub drag: Signal<Option<(usize, f32)>>,
+    /// The row whose gutter the mouse is over (it shows +).
+    pub hover: Signal<Option<usize>>,
+    pub row_h: f32,
+    /// The Focus Pane's: ids `fp-gutter-N` / `fp-add-N`, the keyboard goes
+    /// there, the pane keeps its own selection and the Main View follows.
+    pub pane: bool,
+}
+
+impl Gutter {
+    pub fn grid(w: Ws) -> Self {
+        let m = w.marks;
+        Gutter { shown: None, anchor: m.anchor, drag: m.drag, hover: m.hover, row_h: ROW_H, pane: false }
+    }
+
+    fn len(self, w: Ws) -> usize {
+        match self.shown {
+            Some(s) => s.with_untracked(|v| v.len()),
+            None => w.line_count(),
+        }
+    }
+
+    /// The rows at places `lo..=hi` of the list.
+    fn rows(self, lo: usize, hi: usize) -> Vec<usize> {
+        match self.shown {
+            Some(s) => s.with_untracked(|v| v[lo.min(v.len())..=hi.min(v.len().saturating_sub(1))].to_vec()),
+            None => (lo..=hi).collect(),
+        }
+    }
+
+    /// A click on the gutter of the line at `at` in the list (row `n`): one
+    /// line; with Shift the lines of the list from the last click; with ⌘
+    /// (Ctrl elsewhere) that line added or taken out.
+    fn press(self, w: Ws, at: usize, n: usize, shift: bool, add: bool) {
+        let lines = w.marks.lines;
+        if !self.pane {
+            // The keyboard is in the Main View: ⌘F goes to Search.
+            w.fp.keys_here.set(false);
+        }
+        if shift {
+            let from = self.anchor.get_untracked().unwrap_or(at);
+            lines.set(self.rows(from.min(at), from.max(at)));
+        } else if add {
+            let mut v = lines.get_untracked();
+            match v.binary_search(&n) {
+                Ok(i) => {
+                    v.remove(i);
+                }
+                Err(i) => v.insert(i, n),
+            }
+            lines.set(v);
+            self.anchor.set(Some(at));
+        } else {
+            lines.set(vec![n]);
+            self.anchor.set(Some(at));
+        }
+        if self.pane {
+            w.fp.sel.set(lines.get_untracked());
+            w.fp.from_pane.set(true);
+            w.fp.keys_here.set(true);
+        }
+        w.selected.set(Some(n));
+        if self.pane {
+            w.list.scroll_to_index(n as u32, percentage(0.3), px(0.0), false);
+        }
+    }
+
+    /// The mouse, held down since the gutter at `from` in the list (at `y0`),
+    /// is at `y`: the lines from there to the row it is over are selected.
+    fn drag_to(self, w: Ws, y: f32) {
+        let Some((from, y0)) = self.drag.get_untracked() else { return };
+        let len = self.len(w);
+        if len == 0 {
+            return;
+        }
+        let to = (from as i64 + ((y - y0) / self.row_h).round() as i64).clamp(0, len as i64 - 1) as usize;
+        if to == from && w.marks.lines.with_untracked(|v| v.len() <= 1) {
+            return;
+        }
+        let rows = self.rows(from.min(to), from.max(to));
+        if self.pane {
+            w.fp.sel.set(rows.clone());
+        }
+        w.marks.lines.set(rows);
+        self.anchor.set(Some(from));
+    }
+
+    /// The +: bookmarks the line, or the lines selected when it is one of them.
+    fn bookmark(self, w: Ws, n: usize) {
+        if !self.pane {
+            return w.bookmark_lines(Some(n));
+        }
+        let lines = w.marks.lines.get_untracked();
+        let rows = if lines.contains(&n) { lines } else { vec![n] };
+        w.marks.lines.set(rows.clone());
+        w.fp.sel.set(rows);
+        w.bookmark_lines(None);
+    }
+}
+
+/// The gutter of the line at `at` in the list (row `n`, shown as `number`):
+/// the Error / Warn triangle, then the number, right-aligned. A click or a
+/// drag selects whole lines (Shift-click a range, ⌘-click one more);
+/// hovering shows a + that bookmarks the line.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn gutter(w: Ws, g: Gutter, at: usize, n: usize, number: usize, marker: Option<u32>, s: GutterState) -> View {
+    let lines = w.marks.lines;
+    let hover = g.hover;
     let picked = move || lines.with(|v| v.binary_search(&n).is_ok());
     let tri = match marker {
         Some(c) => text("▲").text_size(px(7.0)).text_color(rgb(c)),
         None => text("").text_size(px(7.0)),
     };
+    let pre = if g.pane { "fp-" } else { "" };
+    let add_id = format!("{}-{}", if g.pane { "fp-add" } else { "bm-add" }, n + 1);
     view()
         .w(px(COL_GUTTER))
         .h_full()
@@ -145,24 +258,20 @@ pub(crate) fn gutter(w: Ws, n: usize, marker: Option<u32>, g: GutterState) -> Vi
         // Clear unless the line is picked: the row's ground (hover, current, a Highlight Rule) shows through.
         .bg(move || if picked() { rgb(pal::ACCENT_SOFT) } else { rgba(0) })
         // The current line: an accent edge on the gutter, which hovering does not take away.
-        .border_r(px(if g.current { 2.0 } else { 1.0 }))
-        .border_color(rgb(if g.current { pal::ACCENT } else { pal::LINE_FAINT }))
+        .border_r(px(if s.current { 2.0 } else { 1.0 }))
+        .border_color(rgb(if s.current { pal::ACCENT } else { pal::LINE_FAINT }))
         .cursor_pointer()
         .label("Click, drag or Shift-click to select lines")
-        .test_id(&format!("gutter-{}", n + 1))
-        .on_press(move |e: &PressEvent| {
-            // The keyboard is in the Main View: ⌘F goes to Search.
-            w.fp.keys_here.set(false);
-            w.gutter_press(n, e.modifiers.shift, e.modifiers.cmd || e.modifiers.ctrl)
-        })
+        .test_id(&format!("{pre}gutter-{}", n + 1))
+        .on_press(move |e: &PressEvent| g.press(w, at, n, e.modifiers.shift, e.modifiers.cmd || e.modifiers.ctrl))
         // A drag: the moves come to the gutter it started on; the rows passed are the distance over the row height.
         .on_touch(move |e: &TouchEvent| {
             let Some(p) = e.points.iter().find(|p| p.changed).or(e.points.first()) else { return };
             let plain = !(e.modifiers.shift || e.modifiers.cmd || e.modifiers.ctrl);
             match e.phase {
-                TouchPhase::Start if plain => w.gutter_down(n, p.page.y.0),
-                TouchPhase::Move => w.gutter_drag_to(p.page.y.0, ROW_H),
-                TouchPhase::End | TouchPhase::Cancel => w.gutter_up(),
+                TouchPhase::Start if plain => g.drag.set(Some((at, p.page.y.0))),
+                TouchPhase::Move => g.drag_to(w, p.page.y.0),
+                TouchPhase::End | TouchPhase::Cancel => g.drag.set(None),
                 _ => {}
             }
         })
@@ -172,14 +281,14 @@ pub(crate) fn gutter(w: Ws, n: usize, marker: Option<u32>, g: GutterState) -> Vi
                 hover.set(None);
             }
         })
-        .child(when(move || g.kept, || view().absolute().left(px(0.0)).top(px(0.0)).bottom(px(0.0)).w(px(3.0)).bg(rgb(pal::KEPT))))
+        .child(when(move || s.kept, || view().absolute().left(px(0.0)).top(px(0.0)).bottom(px(0.0)).w(px(3.0)).bg(rgb(pal::KEPT))))
         .child(view().w(px(8.0)).items_center().child(tri))
-        .child(when(move || hover.get() == Some(n) && (!g.kept || w.target().is_some()), move || {
-            let tip = match w.target().and_then(|t| w.bookmark_number(t)) {
+        .child(when(move || hover.get() == Some(n) && (!s.kept || w.target().is_some()), move || {
+            let tip = if g.pane { "Bookmark this line  B".to_string() } else { match w.target().and_then(|t| w.bookmark_number(t)) {
                 Some(k) => format!("Add to bookmark {k}  B"),
                 None if picked() && lines.with(|v| v.len() > 1) => "Bookmark the selected lines  B".to_string(),
                 None => "Bookmark this line  B".to_string(),
-            };
+            } };
             view()
                 .absolute()
                 .left(px(3.0))
@@ -192,11 +301,11 @@ pub(crate) fn gutter(w: Ws, n: usize, marker: Option<u32>, g: GutterState) -> Vi
                 .bg(rgb(pal::ACCENT))
                 .cursor_pointer()
                 .label(tip)
-                .test_id(&format!("bm-add-{}", n + 1))
-                .on_press(move || w.bookmark_lines(Some(n)))
+                .test_id(&add_id)
+                .on_press(move || g.bookmark(w, n))
                 .child(icon(ic::PLUS, 11.0).text_color(rgb(pal::BG)))
         }))
-        .child(mono(format!("{}", n + 1)).flex_1().text_right().text_size(px(11.0)).text_color(move || rgb(if g.current || picked() { pal::ACCENT } else { pal::FAINT })))
+        .child(mono(format!("{number}")).flex_1().text_right().text_size(px(11.0)).text_color(move || rgb(if s.current || picked() { pal::ACCENT } else { pal::FAINT })))
 }
 
 pub(crate) fn cell(w: f32) -> View {
@@ -246,7 +355,7 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
         .items_center()
         .bg(rgb(if selected { pal::SELECTED } else { pal::BG }))
         .hover(move |s| s.bg(rgb(pal::hovered(if selected { pal::SELECTED } else { pal::BG }))))
-        .child(gutter(w, n, r.marker, g));
+        .child(gutter(w, Gutter::grid(w), n, n, n + 1, r.marker, g));
     for c in layout {
         row = row.child(match c {
             ViewCol::Time => one(cell(wd.time).border_r(px(1.0)).border_color(rgb(pal::LINE)), "time", &r.time, at_or(r.at.time, false), pal::MUTED),
