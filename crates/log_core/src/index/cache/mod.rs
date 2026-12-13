@@ -30,7 +30,7 @@ use std::time::{Duration, SystemTime};
 
 /// Raise whenever the parser, the fast reader or what `IndexedData` holds
 /// changes what Indexing builds: a cache of another version is not used.
-pub const INDEX_CACHE_VERSION: u32 = 1;
+const INDEX_CACHE_VERSION: u32 = 1;
 const MAGIC: &[u8; 8] = b"LGIDXC\0\x01";
 
 /// A file is worth a cache when Indexing took at least this long...
@@ -38,7 +38,7 @@ pub const WORTH_TIME: Duration = Duration::from_secs(1);
 /// ...or it is at least this large.
 pub const WORTH_BYTES: u64 = 64 << 20;
 /// A cache not opened for this long is dropped at start.
-pub const MAX_AGE: Duration = Duration::from_secs(14 * 24 * 3600);
+const MAX_AGE: Duration = Duration::from_secs(14 * 24 * 3600);
 /// Default limit of the whole folder.
 pub const DEFAULT_LIMIT_MB: u32 = 1024;
 /// A file indexed on by this share since its cache was written is written

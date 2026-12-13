@@ -1,6 +1,5 @@
 use crate::highlight::HighlightRule;
 use crate::palette::RecentColors;
-use crate::workspace::investigation::InvestigationCase;
 pub use crate::workspace::log_space::{
     ImportOutcome, LogFile, LogSpace, LogSpaceKind, RemoveFileError, SpaceNameError, StoredMarker,
     WrongKind, validate_space_name,
@@ -53,9 +52,8 @@ impl ProjectColorAccent {
     }
 }
 
-/// A Project is the root unit of persistence and isolation: an investigation
-/// space owning Log Spaces, a working set of open tabs, and investigation
-/// cases. Projects never share state with each other.
+/// A Project is the root unit of persistence and isolation: it owns Log
+/// Spaces. Projects never share state with each other.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Project {
     /// Stable unique project identifier.
@@ -66,8 +64,6 @@ pub struct Project {
     pub color: ProjectColorAccent,
     /// Log Spaces owned by this project.
     pub log_spaces: Vec<LogSpace>,
-    /// Investigation cases (incidents) gathered within this project.
-    pub investigation_cases: Vec<InvestigationCase>,
     /// Highlight Rules shared by every Log Space of the project, in priority
     /// order (the first rule that matches a row paints it).
     #[serde(default)]
@@ -100,7 +96,6 @@ impl Project {
             name,
             color,
             log_spaces: Vec::new(),
-            investigation_cases: Vec::new(),
             highlight_rules: Vec::new(),
             text_highlights: Vec::new(),
             recent_colors: RecentColors::new(),
@@ -111,18 +106,11 @@ impl Project {
         }
     }
 
-    /// Whether a Log Space of this project already uses `name` (compared
-    /// after trimming).
-    pub fn has_space_named(&self, name: &str) -> bool {
-        let name = name.trim();
-        self.log_spaces.iter().any(|s| s.name == name)
-    }
-
     pub fn log_space(&self, space_id: &str) -> Option<&LogSpace> {
         self.log_spaces.iter().find(|s| s.id == space_id)
     }
 
-    pub fn log_space_mut(&mut self, space_id: &str) -> Option<&mut LogSpace> {
+    fn log_space_mut(&mut self, space_id: &str) -> Option<&mut LogSpace> {
         self.log_spaces.iter_mut().find(|s| s.id == space_id)
     }
 
@@ -133,7 +121,8 @@ impl Project {
 
     /// Create a Log Space. The name is trimmed; it must be non-blank and not
     /// used by another Log Space of this project.
-    pub fn create_log_space(
+    #[cfg(test)]
+    pub(crate) fn create_log_space(
         &mut self,
         name: &str,
         kind: LogSpaceKind,
@@ -150,21 +139,6 @@ impl Project {
         Ok(self.log_spaces.last_mut().expect("just pushed"))
     }
 
-    /// Rename a Log Space. Keeping its current name is allowed.
-    pub fn rename_log_space(&mut self, space_id: &str, name: &str) -> Result<(), SpaceNameError> {
-        let name = validate_space_name(
-            name,
-            self.log_spaces
-                .iter()
-                .filter(|s| s.id != space_id)
-                .map(|s| s.name.as_str()),
-        )?;
-        if let Some(space) = self.log_space_mut(space_id) {
-            space.name = name;
-        }
-        Ok(())
-    }
-
     /// Remove a Log Space. Its files on disk are untouched.
     pub fn remove_log_space(&mut self, space_id: &str) -> Option<LogSpace> {
         let pos = self.log_spaces.iter().position(|s| s.id == space_id)?;
@@ -178,11 +152,6 @@ impl Project {
         file_id: &str,
     ) -> Result<LogFile, RemoveFileError> {
         self.log_space_mut(space_id).ok_or(RemoveFileError::NotFound)?.remove_file(file_id)
-    }
-
-    /// Textual identity used by the fuzzy switcher palette.
-    pub fn display_label(&self) -> String {
-        format!("{} {}", self.color.as_str(), self.name)
     }
 }
 

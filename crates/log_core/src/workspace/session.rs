@@ -68,7 +68,6 @@ pub struct ProjectSnapshot {
     pub name: String,
     pub color: crate::workspace::project::ProjectColorAccent,
     pub log_spaces: Vec<crate::workspace::log_space::LogSpace>,
-    pub investigation_cases: Vec<crate::workspace::investigation::InvestigationCase>,
     #[serde(default)]
     pub highlight_rules: Vec<crate::highlight::HighlightRule>,
     #[serde(default)]
@@ -85,17 +84,14 @@ pub struct ProjectSnapshot {
     pub find_history: crate::search_history::SearchHistory,
 }
 
-/// Shown once when a session saved before Static and Live had local files in
-/// an Imported Log Space.
-pub const IMPORTED_NOW_STATIC: &str = "Imported Log Spaces are now Static. Create a Live Log Space to follow files.";
-
 /// The Live Window's default before session version 5.
+#[cfg(test)]
 const OLD_DEFAULT_LIVE_WINDOW: usize = 100_000;
 
 impl SessionManifest {
     /// Version 5: the Live Window's default went from 100,000 to 1,000,000
     /// lines (the lines are kept on disk, `remote-local-cache`).
-    pub const CURRENT_VERSION: u32 = 5;
+    const CURRENT_VERSION: u32 = 5;
     /// The last format still opened. Version 3 Markers (a whole line with a
     /// type and a note) are dropped when it is read.
     const OLDEST_READABLE_VERSION: u32 = 3;
@@ -125,7 +121,7 @@ impl SessionManifest {
     }
 
     /// Capture the current workspace state into a serializable manifest.
-    pub fn from_workspace(ws: &WorkspaceState) -> Self {
+    fn from_workspace(ws: &WorkspaceState) -> Self {
         let projects = ws
             .projects
             .iter()
@@ -134,7 +130,6 @@ impl SessionManifest {
                 name: p.name.clone(),
                 color: p.color,
                 log_spaces: p.log_spaces.clone(),
-                investigation_cases: p.investigation_cases.clone(),
                 highlight_rules: p.highlight_rules.clone(),
                 text_highlights: p.text_highlights.clone(),
                 recent_colors: p.recent_colors.clone(),
@@ -174,7 +169,8 @@ impl SessionManifest {
     }
 
     /// Reconstitute a workspace state from this manifest.
-    pub fn into_workspace(self) -> WorkspaceState {
+    #[cfg(test)]
+    fn into_workspace(self) -> WorkspaceState {
         let mut ws = WorkspaceState::new();
         for p in self.projects {
             ws.projects.push(crate::workspace::project::Project {
@@ -182,7 +178,6 @@ impl SessionManifest {
                 name: p.name,
                 color: p.color,
                 log_spaces: p.log_spaces,
-                investigation_cases: p.investigation_cases,
                 highlight_rules: p.highlight_rules,
                 text_highlights: p.text_highlights,
                 recent_colors: p.recent_colors,
@@ -227,65 +222,10 @@ impl SessionManifest {
         serde_json::to_string_pretty(self)
     }
 
-    /// Parse a session file, ignoring one written by an older format: those
-    /// sessions are not converted. Returns `None` for an old or unreadable file.
-    pub fn from_json_current(json: &str) -> Option<Self> {
-        let value: serde_json::Value = serde_json::from_str(json).ok()?;
-        if !Self::is_readable_version(value.get("version")?.as_u64()) {
-            return None;
-        }
-        serde_json::from_value(value).ok()
-    }
-
     /// Deserialize from a JSON string.
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
         serde_json::from_str(json)
     }
-}
-
-/// The user's home directory: `$HOME`, or `%USERPROFILE%` on Windows.
-pub fn home_dir() -> Option<std::path::PathBuf> {
-    home_dir_from(&|key| std::env::var_os(key), cfg!(windows))
-}
-
-/// The local user name: `$USER`, or `%USERNAME%` on Windows.
-pub fn user_name() -> Option<String> {
-    user_name_from(&|key| std::env::var_os(key), cfg!(windows))
-}
-
-fn home_dir_from(get: &dyn Fn(&str) -> Option<std::ffi::OsString>, windows: bool) -> Option<std::path::PathBuf> {
-    get("HOME")
-        .or_else(|| if windows { get("USERPROFILE") } else { None })
-        .map(std::path::PathBuf::from)
-}
-
-fn user_name_from(get: &dyn Fn(&str) -> Option<std::ffi::OsString>, windows: bool) -> Option<String> {
-    get("USER")
-        .or_else(|| if windows { get("USERNAME") } else { None })
-        .map(|name| name.to_string_lossy().into_owned())
-}
-
-/// Directory (in the user config directory) holding the app's own data:
-/// `$XDG_CONFIG_HOME/log_gpui`, `%APPDATA%\log_gpui` on Windows, or
-/// `~/.config/log_gpui`.
-pub fn app_data_dir() -> std::path::PathBuf {
-    let appdata = if cfg!(windows) { std::env::var_os("APPDATA") } else { None };
-    let mut path = if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
-        std::path::PathBuf::from(xdg)
-    } else if let Some(appdata) = appdata {
-        std::path::PathBuf::from(appdata)
-    } else if let Some(home) = home_dir() {
-        std::path::PathBuf::from(home).join(".config")
-    } else {
-        std::path::PathBuf::from(".")
-    };
-    path.push("log_gpui");
-    path
-}
-
-/// Path where the session file is written: `<app data dir>/session.json`.
-pub fn default_session_path() -> std::path::PathBuf {
-    app_data_dir().join("session.json")
 }
 
 /// Non-blocking, debounced persistence wrapper. Writes are coalesced: a write
@@ -344,27 +284,6 @@ mod tests {
     use super::*;
     use crate::workspace::project::ProjectColorAccent;
     use crate::workspace::state::WorkspaceState;
-
-    fn lookup<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<std::ffi::OsString> + 'a {
-        move |key| pairs.iter().find(|(k, _)| *k == key).map(|(_, v)| std::ffi::OsString::from(v))
-    }
-
-    #[test]
-    fn windows_home_and_user_come_from_userprofile_and_username() {
-        let env = lookup(&[("USERPROFILE", r"C:\Users\me"), ("USERNAME", "me")]);
-        assert_eq!(home_dir_from(&env, true), Some(std::path::PathBuf::from(r"C:\Users\me")));
-        assert_eq!(user_name_from(&env, true), Some("me".to_string()));
-    }
-
-    #[test]
-    fn unix_home_and_user_ignore_windows_variables_and_prefer_home_user() {
-        let windows_only = lookup(&[("USERPROFILE", r"C:\Users\me"), ("USERNAME", "me")]);
-        assert_eq!(home_dir_from(&windows_only, false), None);
-        assert_eq!(user_name_from(&windows_only, false), None);
-        let both = lookup(&[("HOME", "/home/me"), ("USER", "me"), ("USERPROFILE", "x"), ("USERNAME", "y")]);
-        assert_eq!(home_dir_from(&both, true), Some(std::path::PathBuf::from("/home/me")));
-        assert_eq!(user_name_from(&both, true), Some("me".to_string()));
-    }
 
     #[test]
     fn session_round_trip_preserves_projects_and_active_id() {
@@ -427,6 +346,28 @@ mod tests {
         for key in ["show_lanes", "lane_by", "file_lane_by"] {
             assert!(!saved.contains(key), "{key} is saved again");
         }
+    }
+
+    #[test]
+    fn a_session_saved_with_investigation_cases_still_opens_and_forgets_them() {
+        let mut ws = WorkspaceState::new();
+        ws.create_project("Payment Service", ProjectColorAccent::Blue);
+        let json = SessionManifest::from_workspace(&ws).to_json().unwrap();
+
+        // What the Investigation cases (gone, nothing showed them) kept.
+        let mut old: serde_json::Value = serde_json::from_str(&json).unwrap();
+        old["projects"][0]["investigation_cases"] = serde_json::json!([{
+            "id": "case-1",
+            "title": "Checkout 502s",
+            "status": "Open",
+            "anchors": [{ "file_id": "f1", "line": 42, "note": "first 502" }],
+            "notes": ["started 10:42"],
+        }]);
+
+        let ws2 = SessionManifest::from_json(&old.to_string()).unwrap().into_workspace();
+        assert_eq!(ws2.project("payment-service").unwrap().name, "Payment Service");
+        let saved = SessionManifest::from_workspace(&ws2).to_json().unwrap();
+        assert!(!saved.contains("investigation_cases"));
     }
 
     #[test]

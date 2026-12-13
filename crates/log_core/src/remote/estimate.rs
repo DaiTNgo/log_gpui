@@ -11,21 +11,22 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 /// An unpacked size is taken to be at least this many times the packed one
 /// when the file does not say, or says less than it weighs packed.
-pub const GUESS_RATIO: u64 = 8;
+const GUESS_RATIO: u64 = 8;
 /// Disk space needed beyond the estimate, as a fraction (1.2 times it).
-pub const DISK_MARGIN_PERCENT: u64 = 120;
+#[cfg(test)]
+const DISK_MARGIN_PERCENT: u64 = 120;
 
 /// What a compressed file says of its unpacked size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unpacked {
     pub bytes: u64,
     /// A guess (the file did not say), not a size read from it.
-    pub guessed: bool,
+    guessed: bool,
 }
 
 /// Size after unpacking by the kind and the pieces of the file that carry it:
 /// `head` the first bytes, `tail` the last ones (a few KB).
-pub fn unpacked_size(kind: Compression, packed: u64, head: &[u8], tail: &[u8]) -> Unpacked {
+fn unpacked_size(kind: Compression, packed: u64, head: &[u8], tail: &[u8]) -> Unpacked {
     let guess = Unpacked { bytes: packed.saturating_mul(GUESS_RATIO), guessed: true };
     let read = match kind {
         Compression::None => return Unpacked { bytes: packed, guessed: false },
@@ -42,13 +43,13 @@ pub fn unpacked_size(kind: Compression, packed: u64, head: &[u8], tail: &[u8]) -
 }
 
 /// gzip: the last 4 bytes are the size modulo 4 GB.
-pub fn gzip_isize(tail: &[u8]) -> Option<u64> {
+fn gzip_isize(tail: &[u8]) -> Option<u64> {
     let last = tail.len().checked_sub(4).map(|i| &tail[i..])?;
     Some(u64::from(u32::from_le_bytes(last.try_into().ok()?)))
 }
 
 /// zstd: the Frame Content Size of the first frame, when it is written.
-pub fn zstd_content_size(head: &[u8]) -> Option<u64> {
+fn zstd_content_size(head: &[u8]) -> Option<u64> {
     if head.len() < 6 || head[..4] != [0x28, 0xb5, 0x2f, 0xfd] {
         return None;
     }
@@ -84,7 +85,7 @@ pub fn zstd_content_size(head: &[u8]) -> Option<u64> {
 
 /// xz: the Stream Footer and the Index before it, which list the unpacked
 /// size of every block. `tail` has to hold them (a few KB is plenty).
-pub fn xz_uncompressed_size(tail: &[u8]) -> Option<u64> {
+fn xz_uncompressed_size(tail: &[u8]) -> Option<u64> {
     let footer = tail.len().checked_sub(12).map(|i| &tail[i..])?;
     if &footer[10..12] != b"YZ" {
         return None;
@@ -122,7 +123,7 @@ fn varint(bytes: &[u8], pos: &mut usize) -> Option<u64> {
 /// Lines in `bytes` bytes of text, by the length of the lines of a sample
 /// (`sample` is text from the end of the file). A sample with no complete
 /// line counts as a line of 100 bytes.
-pub fn estimate_lines(bytes: u64, sample: &[u8]) -> u64 {
+fn estimate_lines(bytes: u64, sample: &[u8]) -> u64 {
     let newlines = memchr::memchr_iter(b'\n', sample).count() as u64;
     let average = (sample.len() as u64).checked_div(newlines).map_or(100, |a| a.max(1));
     bytes / average
@@ -134,7 +135,7 @@ pub struct Estimate {
     pub lines: u64,
     pub bytes: u64,
     /// Some part is a guess.
-    pub approximate: bool,
+    approximate: bool,
 }
 
 impl Estimate {
@@ -156,7 +157,7 @@ impl Estimate {
 }
 
 /// `812`, `12.4K`, `3.4M`.
-pub fn short_count(n: u64) -> String {
+fn short_count(n: u64) -> String {
     match n {
         0..=9_999 => n.to_string(),
         10_000..=999_999 => format!("{:.1}K", n as f64 / 1_000.0),
@@ -165,7 +166,8 @@ pub fn short_count(n: u64) -> String {
 }
 
 /// Whether `free` bytes are enough for `needed` plus the margin.
-pub fn disk_has_room(needed: u64, free: u64) -> bool {
+#[cfg(test)]
+fn disk_has_room(needed: u64, free: u64) -> bool {
     needed.saturating_mul(DISK_MARGIN_PERCENT) / 100 <= free
 }
 
@@ -215,9 +217,9 @@ pub struct GenerationEstimate {
     pub distance: u32,
     pub lines: u64,
     pub bytes: u64,
-    pub approximate: bool,
+    approximate: bool,
     /// Average bytes of a line, for fitting.
-    pub average_line: u64,
+    average_line: u64,
 }
 
 /// Estimate each Generation of `generations` for the time range, reading a

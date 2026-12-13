@@ -16,7 +16,7 @@ pub enum LogLevel {
 }
 
 impl LogLevel {
-    pub fn as_str(&self) -> &'static str {
+    fn as_str(&self) -> &'static str {
         match self {
             LogLevel::Verbose => "VERBOSE",
             LogLevel::Debug => "DEBUG",
@@ -28,21 +28,9 @@ impl LogLevel {
         }
     }
 
-    pub fn short_code(&self) -> &'static str {
-        match self {
-            LogLevel::Verbose => "V",
-            LogLevel::Debug => "D",
-            LogLevel::Info => "I",
-            LogLevel::Warn => "W",
-            LogLevel::Error => "E",
-            LogLevel::Fatal => "F",
-            LogLevel::Unknown => "?",
-        }
-    }
-
     /// The level a word stands for when the whole word is a level name or
     /// abbreviation (`E`, `err`, `WARNING`), else `Unknown`.
-    pub fn from_token(token: &str) -> Self {
+    pub(crate) fn from_token(token: &str) -> Self {
         match token.trim().to_ascii_lowercase().as_str() {
             "f" | "fatal" | "crit" | "critical" => LogLevel::Fatal,
             "e" | "err" | "error" => LogLevel::Error,
@@ -54,7 +42,7 @@ impl LogLevel {
         }
     }
 
-    pub fn from_str(s: &str) -> Self {
+    fn from_str(s: &str) -> Self {
         let upper = s.to_uppercase();
         if upper.contains("FATAL") || upper.contains("CRIT") {
             LogLevel::Fatal
@@ -82,7 +70,7 @@ impl LogLevel {
 /// no allocation at all.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "HashMap<String, Range<usize>>", into = "HashMap<String, Range<usize>>")]
-pub struct Spans(Option<std::sync::Arc<[PackedSpan]>>);
+pub(crate) struct Spans(Option<std::sync::Arc<[PackedSpan]>>);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct PackedSpan {
@@ -170,7 +158,7 @@ fn name_of(id: u32) -> &'static str {
 
 /// The one copy of a field name, kept for the rest of the run: names come
 /// from the fields of the logs read, so there are few of them.
-pub fn intern(name: &str) -> &'static str {
+pub(crate) fn intern(name: &str) -> &'static str {
     name_of(name_id(name))
 }
 
@@ -179,7 +167,7 @@ pub fn intern(name: &str) -> &'static str {
 const NOT_FIELDS: [&str; 6] = ["timestamp", "level", "module", "message", "time", "requestId"];
 
 /// Whether `name` is a field a Field Column can show, not a fixed cell.
-pub fn is_field_name(name: &str) -> bool {
+pub(crate) fn is_field_name(name: &str) -> bool {
     !NOT_FIELDS.contains(&name)
 }
 
@@ -226,14 +214,14 @@ impl<'de> Deserialize<'de> for FieldKey {
 
 impl Spans {
     /// Spans by name, in the order of their names.
-    pub fn from_map(map: &HashMap<String, Range<usize>>) -> Self {
+    pub(crate) fn from_map(map: &HashMap<String, Range<usize>>) -> Self {
         let mut pairs: Vec<(&str, &Range<usize>)> = map.iter().map(|(name, range)| (name.as_str(), range)).collect();
         pairs.sort_by(|a, b| a.0.cmp(b.0));
         Self::pack(pairs.into_iter().map(|(name, range)| PackedSpan::new(name, range)))
     }
 
     /// Spans from `(name, range)` pairs, kept in the given order.
-    pub fn from_pairs(pairs: Vec<(&'static str, Range<usize>)>) -> Self {
+    pub(crate) fn from_pairs(pairs: Vec<(&'static str, Range<usize>)>) -> Self {
         Self::pack(pairs.iter().map(|(name, range)| PackedSpan::new(name, range)))
     }
 
@@ -247,30 +235,17 @@ impl Spans {
     }
 
     /// The fields among the spans (not the fixed cells), by name.
-    pub fn fields(&self) -> impl Iterator<Item = (FieldKey, Range<usize>)> + '_ {
+    pub(crate) fn fields(&self) -> impl Iterator<Item = (FieldKey, Range<usize>)> + '_ {
         self.iter().filter(|(name, _)| is_field_name(name)).map(|(name, range)| (FieldKey(name), range))
     }
 
-    pub fn get(&self, name: &str) -> Option<Range<usize>> {
+    pub(crate) fn get(&self, name: &str) -> Option<Range<usize>> {
         let id = find_id(name, false)?;
         self.packed().iter().find(|s| s.name == id).map(|s| s.range())
     }
 
-    pub fn len(&self) -> usize {
-        self.packed().len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_none()
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = (&'static str, Range<usize>)> + '_ {
+    fn iter(&self) -> impl Iterator<Item = (&'static str, Range<usize>)> + '_ {
         self.packed().iter().map(|s| (name_of(s.name), s.range()))
-    }
-
-    /// Bytes this list takes on the heap (not counting a copy that shares it).
-    pub fn heap_bytes(&self) -> usize {
-        self.0.as_ref().map_or(0, |list| 2 * std::mem::size_of::<usize>() + list.len() * std::mem::size_of::<PackedSpan>())
     }
 }
 
@@ -305,7 +280,7 @@ pub enum Stream {
 
 impl Stream {
     /// The Filter Value and Stream Column text.
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Stream::Stdout => "stdout",
             Stream::Stderr => "stderr",
@@ -325,30 +300,30 @@ pub(crate) struct OwnTexts {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LogEntry {
     /// 1-based sequential line index in the log file
-    pub index: usize,
+    pub(crate) index: usize,
     /// Unix timestamp in seconds (with subsecond precision)
-    pub timestamp: f64,
+    pub(crate) timestamp: f64,
     /// Whether `timestamp` was read from the line (a continuation line or a
     /// line without a time has only a pseudo timestamp).
     #[serde(default = "default_true")]
-    pub has_time: bool,
+    pub(crate) has_time: bool,
     /// The output of a Remote Command the line came from (`None` for the
     /// lines of files). A line's own: a Continuation Line never inherits it.
     #[serde(default)]
-    pub stream: Option<Stream>,
+    pub(crate) stream: Option<Stream>,
     /// Log severity level, as understood from the level text of the line
     pub level: LogLevel,
     /// Byte range in `raw_line` of each field read from the line.
     #[serde(default)]
-    pub spans: Spans,
+    pub(crate) spans: Spans,
     /// Fields read from the line beyond those `spans` has (`key=value`
     /// Detected Fields). A field `spans` already has keeps its value there.
     /// Worked out again when the Detected Fields turned on change.
     #[serde(skip)]
-    pub extra: Spans,
+    pub(crate) extra: Spans,
     /// Line number of the Parent Line when this is a Continuation Line.
     #[serde(default)]
-    pub parent: Option<usize>,
+    pub(crate) parent: Option<usize>,
     /// Raw unparsed line content: the one copy of the line's text. The time,
     /// level text, tag and payload are read from it by `spans`.
     pub raw_line: Text,
@@ -359,30 +334,30 @@ pub struct LogEntry {
     pub(crate) own: Option<std::sync::Arc<OwnTexts>>,
     /// Colors the user painted on stretches of this line's text.
     #[serde(default)]
-    pub markers: Vec<TextMarker>,
+    pub(crate) markers: Vec<TextMarker>,
     /// Request ID for distributed tracing investigation
-    pub request_id: Option<String>,
+    pub(crate) request_id: Option<String>,
     /// Trace ID
-    pub trace_id: Option<String>,
+    pub(crate) trace_id: Option<String>,
     /// Generation of the file the line was read in; line numbers start again
     /// from 1 in each Generation.
     #[serde(default)]
-    pub generation: u32,
+    pub(crate) generation: u32,
     /// A Break drawn just above this row: the file was not continuous here.
     /// Not part of the line; it has no line number and is never copied.
     #[serde(skip)]
-    pub break_before: Option<std::sync::Arc<crate::live::BreakMark>>,
+    pub(crate) break_before: Option<std::sync::Arc<crate::live::BreakMark>>,
     /// A Break drawn just below this row: the lines of a Remote Copy end here
     /// before the end of the file (the read was cancelled or hit a limit).
     #[serde(skip)]
-    pub break_after: Option<std::sync::Arc<crate::live::BreakMark>>,
+    pub(crate) break_after: Option<std::sync::Arc<crate::live::BreakMark>>,
     /// `file_id` of the Source File when the entry belongs to a Log Space.
     #[serde(skip)]
-    pub file_id: Option<std::sync::Arc<str>>,
+    pub(crate) file_id: Option<std::sync::Arc<str>>,
     /// Display name of the Source File, shown in the Source Column. Only set
     /// on the rows of a Log Space's merged timeline.
     #[serde(skip)]
-    pub source: Option<std::sync::Arc<str>>,
+    pub(crate) source: Option<std::sync::Arc<str>>,
 }
 
 impl LogEntry {
@@ -468,41 +443,19 @@ impl LogEntry {
         }
     }
 
-    /// The four texts as owned ones, to change one of them.
-    fn own_mut(&mut self) -> &mut OwnTexts {
-        if self.own.is_none() {
-            let own = OwnTexts {
-                time_str: self.time_str().to_string().into(),
-                tag: self.tag().to_string().into(),
-                level_text: self.level_text().to_string().into(),
-                payload: self.payload().to_string().into(),
-            };
-            self.own = Some(std::sync::Arc::new(own));
-        }
-        std::sync::Arc::make_mut(self.own.as_mut().expect("just set"))
-    }
-
-    pub fn set_time_str(&mut self, text: &str) {
-        self.own_mut().time_str = text.to_string().into();
-    }
-
-    pub fn set_tag(&mut self, text: &str) {
-        self.own_mut().tag = text.to_string().into();
-    }
-
     /// Whether this line continues the line above it (a stack trace line).
-    pub fn is_continuation(&self) -> bool {
+    pub(crate) fn is_continuation(&self) -> bool {
         self.parent.is_some()
     }
 
     /// Where the field `name` is in the line: read with the line, or else
     /// as a Detected Field.
-    pub fn span(&self, name: &str) -> Option<Range<usize>> {
+    pub(crate) fn span(&self, name: &str) -> Option<Range<usize>> {
         self.spans.get(name).or_else(|| self.extra.get(name))
     }
 
     /// The text of the field `name` exactly as stored in the line.
-    pub fn span_text(&self, name: &str) -> Option<&str> {
+    pub(crate) fn span_text(&self, name: &str) -> Option<&str> {
         self.span(name).and_then(|r| self.raw_line.get(r.clone()))
     }
 
@@ -515,12 +468,12 @@ impl LogEntry {
 
     /// Convert a schema-typed `LogEvent` back into the rendering model. Every
     /// text the entry shows is read from the line itself.
-    pub fn from_event(event: &crate::parser::event::LogEvent) -> Self {
+    pub(crate) fn from_event(event: &crate::parser::event::LogEvent) -> Self {
         Self::from_event_text(event, event.raw_line.as_str().into())
     }
 
     /// The same, with the line's text already in the shared form.
-    pub fn from_event_text(event: &crate::parser::event::LogEvent, raw_line: Text) -> Self {
+    fn from_event_text(event: &crate::parser::event::LogEvent, raw_line: Text) -> Self {
         let field = |name: &str| event.get_field(name).and_then(|v| v.as_str());
         let level_text = event.span_text("level").or_else(|| field("level")).unwrap_or("");
         let level = match LogLevel::from_token(level_text) {

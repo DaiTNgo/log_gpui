@@ -27,7 +27,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::SystemTime;
 
 /// The free space unpacking leaves on the disk of the archive cache.
-pub const FREE_FLOOR: u64 = 512 << 20;
+const FREE_FLOOR: u64 = 512 << 20;
 
 /// The disk an unpacking must keep within.
 pub struct Room<'a> {
@@ -49,7 +49,7 @@ static NOTHING_DECLARED: std::sync::LazyLock<HashMap<String, u64>> = std::sync::
 
 impl Room<'static> {
     /// The disk as it is, with no size known before.
-    pub fn of_disk() -> Self {
+    fn of_disk() -> Self {
         Room { declared: &NOTHING_DECLARED, free: &crate::remote::estimate::free_bytes, floor: FREE_FLOOR, check_every: 8 << 20 }
     }
 }

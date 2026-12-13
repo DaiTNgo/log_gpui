@@ -4,7 +4,7 @@
 
 **Blocked by:** 03, 08
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] One origin enum replaces the optional path/remote/entry/glob/copy fields
 - [ ] Session files written before load into the right origin (test with a saved fixture of each kind)

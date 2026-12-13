@@ -4,7 +4,7 @@
 
 **Blocked by:** 06
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] One public column-key type in log_core with parse, key, label and value
 - [ ] No other string table of these column names remains in log_core or log_nsh

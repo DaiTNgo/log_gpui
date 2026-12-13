@@ -7,7 +7,7 @@ use std::ops::Range;
 
 /// Longest prefix of a line that is tokenized; the rest keeps the default
 /// color.
-pub const MAX_TOKENIZE_BYTES: usize = 4096;
+const MAX_TOKENIZE_BYTES: usize = 4096;
 
 /// How far into the line (after the timestamp) a level keyword is looked for.
 const LEVEL_WINDOW: usize = 64;

@@ -6,7 +6,7 @@
 use super::handles::{HandleBudget, HandleLease};
 use std::fs::File;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -97,24 +97,6 @@ impl DiskSource {
         Self { path: path.into(), budget, stay_open: false.into(), parked: false.into(), open: Mutex::new(None) }
     }
 
-    /// A file kept open until dropped: a live file, or an older Generation
-    /// that still has lines in a view. It keeps reading the file it opened
-    /// even after the path names another file.
-    pub fn stay_open(path: impl Into<PathBuf>, budget: Arc<HandleBudget>) -> io::Result<Self> {
-        let source = Self { path: path.into(), budget, stay_open: true.into(), parked: false.into(), open: Mutex::new(None) };
-        source.with_file(|_| Ok(()))?;
-        Ok(source)
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    /// Whether a handle is open now.
-    pub fn is_open(&self) -> bool {
-        self.open.lock().unwrap().is_some()
-    }
-
     fn with_file<T>(&self, f: impl FnOnce(&File) -> io::Result<T>) -> io::Result<T> {
         let mut open = self.open.lock().unwrap();
         if open.is_none() {
@@ -159,41 +141,6 @@ impl ByteSource for DiskSource {
     }
 }
 
-/// A source read from `start` on: the lines of a Remote Cache segment
-/// after those that left the Live Window.
-pub struct OffsetSource {
-    inner: Arc<dyn ByteSource>,
-    start: u64,
-}
-
-impl OffsetSource {
-    pub fn new(inner: Arc<dyn ByteSource>, start: u64) -> Self {
-        Self { inner, start }
-    }
-}
-
-impl ByteSource for OffsetSource {
-    fn len(&self) -> io::Result<u64> {
-        Ok(self.inner.len()?.saturating_sub(self.start))
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
-        self.inner.read_at(self.start + offset, buf)
-    }
-
-    fn release(&self) {
-        self.inner.release();
-    }
-
-    fn park(&self) -> bool {
-        self.inner.park()
-    }
-
-    fn unpark(&self) {
-        self.inner.unpark();
-    }
-}
-
 /// The Generations of a local file read live, end to end: each one read
 /// through its own handle, so the lines of a file rotated or replaced away
 /// stay readable. An older Generation keeps the length it had when the next
@@ -210,42 +157,6 @@ struct Part {
     /// An older Generation: the bytes of the source it keeps, and whether a
     /// line break is added after them.
     frozen: Option<(u64, bool)>,
-}
-
-impl ChainSource {
-    pub fn new(source: Arc<dyn ByteSource>) -> Self {
-        Self { parts: RwLock::new(vec![Part { source, base: 0, frozen: None }]) }
-    }
-
-    /// The newest Generation stops growing: it keeps the bytes it has now,
-    /// ending with a line break.
-    pub fn freeze(&self) -> io::Result<()> {
-        let mut parts = self.parts.write().unwrap();
-        let last = parts.last_mut().expect("a chain has a part");
-        if last.frozen.is_some() {
-            return Ok(());
-        }
-        let len = last.source.len()?;
-        let ends_in_break = len == 0 || last.source.read_range(len - 1, 1)? == b"\n";
-        last.frozen = Some((len, !ends_in_break));
-        Ok(())
-    }
-
-    /// A new Generation after the frozen ones, read through `source`; where
-    /// it starts in the chain.
-    pub fn push(&self, source: Arc<dyn ByteSource>) -> io::Result<u64> {
-        self.freeze()?;
-        let mut parts = self.parts.write().unwrap();
-        let last = parts.last().expect("a chain has a part");
-        let base = last.base + last.len()?;
-        parts.push(Part { source, base, frozen: None });
-        Ok(base)
-    }
-
-    /// How many Generations it reads.
-    pub fn generations(&self) -> usize {
-        self.parts.read().unwrap().len()
-    }
 }
 
 impl Part {
@@ -343,11 +254,6 @@ impl BytesSource {
     /// Add `more` at the end.
     pub fn append(&self, more: &[u8]) {
         self.bytes.write().unwrap().extend_from_slice(more);
-    }
-
-    /// Hold `bytes` instead of what it held.
-    pub fn replace(&self, bytes: Vec<u8>) {
-        *self.bytes.write().unwrap() = bytes;
     }
 }
 

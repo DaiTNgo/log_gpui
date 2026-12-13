@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, LazyLock};
 
-pub use crate::extract::LineConfig;
+pub(crate) use crate::extract::LineConfig;
 use crate::log_format::CompiledFormat;
 
 static RE_STANDARD: LazyLock<Regex> = LazyLock::new(|| {
@@ -55,7 +55,7 @@ static RE_SYSLOG: LazyLock<Regex> = LazyLock::new(|| {
 
 /// Whether Auto-detect reads `trimmed` (a line without its surrounding
 /// whitespace) as an access log line.
-pub fn is_access_line(trimmed: &str) -> bool {
+pub(crate) fn is_access_line(trimmed: &str) -> bool {
     RE_ACCESS.is_match(trimmed)
 }
 
@@ -83,7 +83,7 @@ pub fn parse_text_bytes(bytes: &[u8]) -> anyhow::Result<ParseResult> {
 /// when it does. The entries are those one `LineParser` gives reading every
 /// line in order. `progress` hears the bytes parsed after each block (on the
 /// calling thread); `None` when it answers false (stop).
-pub fn parse_entries(
+pub(crate) fn parse_entries(
     content: &str,
     format: Option<Arc<CompiledFormat>>,
     block_bytes: usize,
@@ -169,48 +169,22 @@ impl LineParser {
     }
 
     /// Read lines with `config` from now on.
-    pub fn set_config(&mut self, config: Arc<LineConfig>) {
+    pub(crate) fn set_config(&mut self, config: Arc<LineConfig>) {
         self.config = config;
     }
 
     /// Read lines with the Log Format `format` from now on (`None`:
     /// Auto-detect).
-    pub fn set_format(&mut self, format: Option<Arc<CompiledFormat>>) {
+    pub(crate) fn set_format(&mut self, format: Option<Arc<CompiledFormat>>) {
         self.format = format;
     }
 
-    pub fn format(&self) -> Option<Arc<CompiledFormat>> {
-        self.format.clone()
-    }
-
-    /// Forget the Parent Line: what comes next starts a new file.
-    pub fn reset(&mut self) {
-        self.parent = None;
-    }
-
-    /// The line number of the Parent Line the next Continuation Line goes
-    /// under.
-    pub fn parent(&self) -> Option<usize> {
-        self.parent
-    }
-
-    pub fn set_parent(&mut self, parent: Option<usize>) {
+    pub(crate) fn set_parent(&mut self, parent: Option<usize>) {
         self.parent = parent;
     }
 
-    /// Whether `other` reads lines the same way: the same Detected Fields
-    /// and the same Log Format (the same ones, not equal ones).
-    pub fn reads_like(&self, other: &LineParser) -> bool {
-        Arc::ptr_eq(&self.config, &other.config)
-            && match (&self.format, &other.format) {
-                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-                (None, None) => true,
-                _ => false,
-            }
-    }
-
     /// The entry for line number `index`.
-    pub fn parse(&mut self, index: usize, line: &str) -> LogEntry {
+    pub(crate) fn parse(&mut self, index: usize, line: &str) -> LogEntry {
         let mut event = parse_line(index, line, self.format.as_deref());
         if event.has_time {
             self.parent = Some(index);
@@ -255,7 +229,7 @@ fn parse_with_format(index: usize, raw_line: &str, format: &CompiledFormat) -> O
 
 /// Read one line: with its Log Format when the format matches it, else by
 /// Auto-detect.
-pub fn parse_line_with(index: usize, raw_line: &str, format: Option<&CompiledFormat>) -> LogEvent {
+pub(crate) fn parse_line_with(index: usize, raw_line: &str, format: Option<&CompiledFormat>) -> LogEvent {
     parse_line(index, raw_line, format)
 }
 
@@ -423,7 +397,7 @@ fn clock_seconds(ndt: NaiveDateTime) -> f64 {
 /// Read a time as written in a log line, on the file's own clock: a zone
 /// suffix is dropped, never converted, so files compare as written. Knows
 /// every layout the parser reads (ISO-like, logcat, syslog).
-pub fn read_timestamp(text: &str) -> Option<f64> {
+pub(crate) fn read_timestamp(text: &str) -> Option<f64> {
     let t = text.trim();
     if let Ok(dt) = DateTime::parse_from_rfc3339(t) {
         return Some(clock_seconds(dt.naive_local()));
@@ -519,7 +493,7 @@ fn container_end(b: &[u8], i: usize) -> usize {
 /// Byte range of each top-level value of a JSON object line. A string value
 /// is the text between its quotes, escapes kept as written; every other
 /// value is its whole token.
-pub fn json_value_spans(line: &str) -> HashMap<String, Range<usize>> {
+fn json_value_spans(line: &str) -> HashMap<String, Range<usize>> {
     let b = line.as_bytes();
     let mut spans = HashMap::new();
     let mut i = skip_ws(b, 0);

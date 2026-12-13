@@ -300,10 +300,10 @@ mod tests {
     }
 
     /// The text of every line, and each line's time and level, as `file` reads them.
-    fn lines(file: &IndexedFile) -> Vec<(String, i64, u8)> {
+    fn lines(file: &IndexedFile) -> Vec<(String, i64, log_core::model::LogLevel)> {
         (0..file.len()).map(|n| {
             let m = file.meta(n).unwrap();
-            (file.entry(n).map(|e| e.payload().to_string()).unwrap_or_default(), m.ts_us, m.level)
+            (file.entry(n).map(|e| e.payload().to_string()).unwrap_or_default(), m.ts_us, m.level())
         }).collect()
     }
 

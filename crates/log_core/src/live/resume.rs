@@ -10,20 +10,20 @@ use crate::remote::command::{PresetFields, Start};
 use std::collections::VecDeque;
 
 /// The boundary keeps at most this many lines; more and resuming is given up.
-pub const MAX_BOUNDARY_LINES: usize = 10_000;
+const MAX_BOUNDARY_LINES: usize = 10_000;
 /// Lines older than the mark dropped, without a newer line yet, before the
 /// Server's clock is taken to have gone back.
-pub const CLOCK_BACK_LINES: usize = 1_000;
+const CLOCK_BACK_LINES: usize = 1_000;
 
 /// A time read from the first token of a line.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Timestamp {
+pub(crate) struct Timestamp {
     /// Nanoseconds since the epoch.
-    pub nanos: i128,
+    nanos: i128,
     /// The token exactly as the Server wrote it.
-    pub text: String,
+    text: String,
     /// Seconds into the day in the Server's own offset.
-    pub seconds_of_day: u32,
+    seconds_of_day: u32,
 }
 
 impl Timestamp {
@@ -49,7 +49,7 @@ fn precision(preset: &PresetFields) -> Precision {
 /// The time at the start of a line of this preset's output, if it has one:
 /// `2026-10-19T10:02:03.123456+0700` (journalctl `short-iso-precise`) or
 /// `2026-10-19T03:02:03.123456789Z` (Docker and kubectl `--timestamps`).
-pub fn parse_timestamp(_preset: &PresetFields, line: &str) -> Option<Timestamp> {
+pub(crate) fn parse_timestamp(_preset: &PresetFields, line: &str) -> Option<Timestamp> {
     let token = line.split_whitespace().next()?;
     parse_rfc3339(token)
 }
@@ -80,7 +80,7 @@ struct Kept {
 
 /// What a resumed Run does with a line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Verdict {
+pub(crate) enum Verdict {
     Keep,
     /// Already received.
     Drop,
@@ -103,7 +103,7 @@ struct Filtering {
 /// boundary, kept while a Remote Command from an unedited Command Preset
 /// runs.
 #[derive(Debug, Clone)]
-pub struct ResumePoint {
+pub(crate) struct ResumePoint {
     preset: PresetFields,
     last: Option<Timestamp>,
     /// Lines received from the second (or nanosecond) of `last` on, per stream.
@@ -122,7 +122,7 @@ fn slot(stream: Stream) -> usize {
 }
 
 impl ResumePoint {
-    pub fn new(preset: PresetFields) -> Self {
+    pub(crate) fn new(preset: PresetFields) -> Self {
         Self {
             preset,
             last: None,
@@ -133,10 +133,6 @@ impl ResumePoint {
         }
     }
 
-    pub fn preset(&self) -> &PresetFields {
-        &self.preset
-    }
-
     fn floor_of(&self, ts: &Timestamp) -> i128 {
         match precision(&self.preset) {
             Precision::Second => ts.epoch_seconds() * 1_000_000_000,
@@ -145,7 +141,7 @@ impl ResumePoint {
     }
 
     /// A line that was kept and shown.
-    pub fn record(&mut self, stream: Stream, line: &str) {
+    pub(crate) fn record(&mut self, stream: Stream, line: &str) {
         if self.overflowed {
             return;
         }
@@ -176,17 +172,17 @@ impl ResumePoint {
 
     /// Whether the command can be run again from the last line: it has had a
     /// line with a time and the boundary did not overflow.
-    pub fn can_resume(&self) -> bool {
+    fn can_resume(&self) -> bool {
         self.last.is_some() && !self.overflowed
     }
 
     /// The time of the last line, as shown in a Break (`HH:MM:SS` seconds).
-    pub fn last_seconds_of_day(&self) -> Option<u32> {
+    pub(crate) fn last_seconds_of_day(&self) -> Option<u32> {
         self.last.as_ref().map(|t| t.seconds_of_day)
     }
 
     /// The command to run again from the last line.
-    pub fn command(&self) -> Option<String> {
+    pub(crate) fn command(&self) -> Option<String> {
         if !self.can_resume() {
             return None;
         }
@@ -200,22 +196,16 @@ impl ResumePoint {
 
     /// Start filtering the lines of the Run about to begin; call just before
     /// running `command()`.
-    pub fn begin_resume(&mut self) {
+    pub(crate) fn begin_resume(&mut self) {
         let Some(last) = self.last.clone() else { return };
         let floor = self.floor_of(&last);
         let boundary = [0, 1].map(|i| self.kept[i].iter().map(|k| k.text.clone()).collect());
         self.filtering = Some(Filtering { boundary, floor, last: last.nanos, older_dropped: 0 });
     }
 
-    /// Whether the lines of the Run in progress are still being compared with
-    /// the boundary.
-    pub fn is_filtering(&self) -> bool {
-        self.filtering.is_some()
-    }
-
     /// What to do with a line of a resumed Run. Lines that are kept must also
     /// be given to `record`.
-    pub fn filter(&mut self, stream: Stream, line: &str) -> Verdict {
+    pub(crate) fn filter(&mut self, stream: Stream, line: &str) -> Verdict {
         let Some(state) = self.filtering.as_mut() else { return Verdict::Keep };
         let ts = parse_timestamp(&self.preset, line);
         // A line newer than the mark ends the comparison.
@@ -247,7 +237,7 @@ impl ResumePoint {
     }
 
     /// The Run ended: no more comparing for the next one unless asked.
-    pub fn end_filtering(&mut self) {
+    pub(crate) fn end_filtering(&mut self) {
         self.filtering = None;
     }
 }

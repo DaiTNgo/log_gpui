@@ -5,7 +5,8 @@ use russh_sftp::client::SftpSession;
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::StatusCode;
 
-pub use super::picker_state::{SortKey, SortOrder};
+#[cfg(test)]
+use super::picker_state::{SortKey, SortOrder};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirEntry {
@@ -16,15 +17,11 @@ pub struct DirEntry {
     pub modified: Option<u64>,
 }
 
-pub use crate::glob::is_glob;
-
-/// Match a file name against a pattern (see `crate::glob`).
-pub fn glob_match(pattern: &str, name: &str) -> bool {
-    crate::glob::matches(pattern, name)
-}
+#[cfg(test)]
+use crate::glob::is_glob;
 
 /// The folder part of an absolute path (`/` for a file at the root).
-pub fn dirname(path: &str) -> String {
+pub(crate) fn dirname(path: &str) -> String {
     match path.trim_end_matches('/').rfind('/') {
         Some(0) | None => "/".to_string(),
         Some(i) => path[..i].to_string(),
@@ -32,7 +29,7 @@ pub fn dirname(path: &str) -> String {
 }
 
 /// The path `name` inside `dir`.
-pub fn join(dir: &str, name: &str) -> String {
+pub(crate) fn join(dir: &str, name: &str) -> String {
     if dir.ends_with('/') { format!("{dir}{name}") } else { format!("{dir}/{name}") }
 }
 
@@ -83,7 +80,8 @@ pub async fn list_dir(sftp: &SftpSession, dir: &str) -> Result<Vec<DirEntry>, St
 /// Narrow a listing to what the filter field holds: names containing the
 /// text (case-insensitive), or matching it when it has glob characters. An
 /// empty filter keeps everything.
-pub fn filter_entries<'a>(entries: &'a [DirEntry], filter: &str) -> Vec<&'a DirEntry> {
+#[cfg(test)]
+fn filter_entries<'a>(entries: &'a [DirEntry], filter: &str) -> Vec<&'a DirEntry> {
     let filter = filter.trim();
     if filter.is_empty() {
         return entries.iter().collect();
@@ -98,7 +96,8 @@ pub fn filter_entries<'a>(entries: &'a [DirEntry], filter: &str) -> Vec<&'a DirE
 
 /// Sort a listing: folders first, then by `order`. Folders are sorted by name
 /// when sorting by size (the size SFTP gives for a folder means nothing).
-pub fn sort_entries(entries: &mut [&DirEntry], order: SortOrder) {
+#[cfg(test)]
+fn sort_entries(entries: &mut [&DirEntry], order: SortOrder) {
     let by_name = |a: &DirEntry, b: &DirEntry| {
         a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.name.cmp(&b.name))
     };
@@ -115,59 +114,6 @@ pub fn sort_entries(entries: &mut [&DirEntry], order: SortOrder) {
             if flip { ord.reverse() } else { ord }
         })
     });
-}
-
-/// What the path field holds.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Resolved {
-    /// A folder: the picker opens it.
-    Dir(String),
-    /// One file path (which may not exist yet).
-    Files(Vec<String>),
-    /// A glob in the file name of an existing folder: a Live Glob.
-    Glob { dir: String, pattern: String },
-}
-
-/// What the user typed stands for. A glob only needs its folder to exist; a
-/// path that does not exist yet is accepted when its folder exists.
-pub async fn resolve_input(sftp: &SftpSession, input: &str) -> Result<Resolved, String> {
-    let input = input.trim();
-    if !input.starts_with('/') {
-        return Err("Enter an absolute path, starting with /".into());
-    }
-    if is_glob(input) {
-        let dir = dirname(input);
-        if is_glob(&dir) {
-            return Err("A glob can only be in the file name".into());
-        }
-        if input.ends_with('/') {
-            return Err("A glob can only be in the file name".into());
-        }
-        let pattern = input.rsplit('/').next().unwrap_or("").to_string();
-        return match sftp.metadata(dir.clone()).await {
-            Ok(meta) if meta.is_dir() => Ok(Resolved::Glob { dir, pattern }),
-            Ok(_) => Err(format!("{dir} is not a folder")),
-            Err(SftpError::Status(s)) if s.status_code == StatusCode::NoSuchFile => {
-                Err(format!("The folder {dir} does not exist"))
-            }
-            Err(e) => Err(format!("{dir}: {}", describe(&e))),
-        };
-    }
-    match sftp.metadata(input.to_string()).await {
-        Ok(meta) if meta.is_dir() => {
-            let trimmed = input.trim_end_matches('/');
-            Ok(Resolved::Dir(if trimmed.is_empty() { "/".into() } else { trimmed.to_string() }))
-        },
-        Ok(_) => Ok(Resolved::Files(vec![input.to_string()])),
-        Err(SftpError::Status(s)) if s.status_code == StatusCode::NoSuchFile => {
-            let parent = dirname(input);
-            match sftp.metadata(parent.clone()).await {
-                Ok(meta) if meta.is_dir() => Ok(Resolved::Files(vec![input.to_string()])),
-                _ => Err(format!("The folder {parent} does not exist")),
-            }
-        }
-        Err(e) => Err(format!("{input}: {}", describe(&e))),
-    }
 }
 
 #[cfg(test)]

@@ -24,26 +24,20 @@ impl Density {
             Density::UltraCompact => 11.0,
         }
     }
-
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Density::Comfortable => "Comfortable",
-            Density::Compact => "Compact",
-            Density::UltraCompact => "Ultra Compact",
-        }
-    }
 }
 
 /// Steps the text can be made smaller or larger by, from the Density's size.
-pub const ZOOM_MIN: i8 = -3;
-pub const ZOOM_MAX: i8 = 8;
+#[cfg(test)]
+const ZOOM_MIN: i8 = -3;
+#[cfg(test)]
+const ZOOM_MAX: i8 = 8;
 
 /// The size the log text is drawn at: the Density's, made larger or smaller
 /// by the zoom steps (`⌘+` / `⌘−`), one point per step.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct TextScale {
-    pub density: Density,
-    pub zoom: i8,
+    density: Density,
+    zoom: i8,
 }
 
 impl From<Density> for TextScale {
@@ -53,21 +47,24 @@ impl From<Density> for TextScale {
 }
 
 impl TextScale {
-    pub fn new(density: Density, zoom: i8) -> Self {
+    #[cfg(test)]
+    fn new(density: Density, zoom: i8) -> Self {
         Self { density, zoom: zoom.clamp(ZOOM_MIN, ZOOM_MAX) }
     }
 
-    pub fn font_size(&self) -> f32 {
+    pub(crate) fn font_size(&self) -> f32 {
         self.density.font_size() + f32::from(self.zoom)
     }
 
     /// The row grows with the text, keeping the Density's spacing.
-    pub fn row_height(&self) -> f32 {
+    #[cfg(test)]
+    fn row_height(&self) -> f32 {
         (self.density.row_height() * self.ratio()).round()
     }
 
     /// How much larger than the Density's own size the text is.
-    pub fn ratio(&self) -> f32 {
+    #[cfg(test)]
+    fn ratio(&self) -> f32 {
         self.font_size() / self.density.font_size()
     }
 }

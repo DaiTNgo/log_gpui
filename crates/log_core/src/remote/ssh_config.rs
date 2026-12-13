@@ -44,15 +44,15 @@ impl ConfigFs for RealFs {
 /// The user and home folder `%u`, `%d` and `~` stand for.
 #[derive(Debug, Clone)]
 pub struct Env {
-    pub home: String,
-    pub local_user: String,
+    home: String,
+    local_user: String,
 }
 
 impl Env {
     pub fn current() -> Self {
         Self {
-            home: crate::workspace::session::home_dir().map(|h| h.display().to_string()).unwrap_or_default(),
-            local_user: crate::workspace::session::user_name().unwrap_or_default(),
+            home: crate::fs_util::home_dir().map(|h| h.display().to_string()).unwrap_or_default(),
+            local_user: crate::fs_util::user_name().unwrap_or_default(),
         }
     }
 
@@ -68,30 +68,30 @@ impl Env {
 /// What the config says about one `Host` alias, after applying every block
 /// that matches it ("first value wins").
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ConfigHost {
-    pub alias: String,
-    pub host_name: Option<String>,
-    pub user: Option<String>,
-    pub port: Option<u16>,
-    pub identity_files: Vec<String>,
-    pub identity_agent: Option<String>,
-    pub proxy_jump: Option<String>,
+struct ConfigHost {
+    alias: String,
+    host_name: Option<String>,
+    user: Option<String>,
+    port: Option<u16>,
+    identity_files: Vec<String>,
+    identity_agent: Option<String>,
+    proxy_jump: Option<String>,
     /// Options that matter for connecting and are not supported.
-    pub unsupported: Vec<String>,
+    unsupported: Vec<String>,
 }
 
 /// Something in the file that is left out, for the "Skipped" list.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Skipped {
-    pub what: String,
-    pub why: String,
+struct Skipped {
+    what: String,
+    why: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParsedConfig {
     /// Hosts with a concrete name, in file order.
-    pub hosts: Vec<ConfigHost>,
-    pub skipped: Vec<Skipped>,
+    hosts: Vec<ConfigHost>,
+    skipped: Vec<Skipped>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,7 +105,7 @@ enum Item {
 /// Split one line into its keyword and its arguments: `Key value`,
 /// `Key=value`, `Key = value`, double quotes around an argument with
 /// spaces, `#` starting a comment where an argument could start.
-pub fn tokenize_line(line: &str) -> Option<(String, Vec<String>)> {
+fn tokenize_line(line: &str) -> Option<(String, Vec<String>)> {
     let line = line.trim();
     if line.is_empty() || line.starts_with('#') {
         return None;
@@ -225,7 +225,7 @@ pub fn read_config(fs: &dyn ConfigFs, env: &Env) -> Option<ParsedConfig> {
     Some(parse_config(fs, env, &text))
 }
 
-pub fn parse_config(fs: &dyn ConfigFs, env: &Env, text: &str) -> ParsedConfig {
+fn parse_config(fs: &dyn ConfigFs, env: &Env, text: &str) -> ParsedConfig {
     let mut items = Vec::new();
     read_items(fs, env, text, 0, &mut items);
 
@@ -347,21 +347,21 @@ pub struct Candidate {
     pub alias: String,
     /// The Server's name, which the user may change on the row.
     pub name: String,
-    pub server: Server,
-    pub warnings: Vec<String>,
+    pub(crate) server: Server,
+    warnings: Vec<String>,
     /// Why it cannot be imported (a loop or too many Jump Servers).
     pub error: Option<String>,
     /// Another Server already has this name and it is not this alias.
     pub name_taken: bool,
     /// The Jump Servers it goes through, outermost first.
-    pub hops: Vec<Hop>,
+    pub(crate) hops: Vec<Hop>,
     /// Ticked when the dialog opens.
-    pub checked: bool,
+    checked: bool,
 }
 
 /// One Jump Server in a chain to import.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Hop {
+pub(crate) enum Hop {
     /// A Server the app already has.
     Existing { id: String, name: String },
     /// Another `Host` of the config, imported with it.
@@ -371,7 +371,7 @@ pub enum Hop {
 }
 
 impl Hop {
-    pub fn describe(&self) -> String {
+    pub(crate) fn describe(&self) -> String {
         match self {
             Hop::Existing { name, .. } => name.clone(),
             Hop::Config { alias } => alias.clone(),
@@ -381,7 +381,7 @@ impl Hop {
 }
 
 /// `user@host`, with `:port` when it is not 22.
-pub fn spec_name(user: &str, host: &str, port: u16) -> String {
+pub(crate) fn spec_name(user: &str, host: &str, port: u16) -> String {
     if port == 22 { format!("{user}@{host}") } else { format!("{user}@{host}:{port}") }
 }
 

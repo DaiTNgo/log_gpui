@@ -4,12 +4,12 @@
 //! `direct-tcpip` channels, each hop checked and logged in on its own.
 
 use super::auth::ClientHandler;
-pub use super::auth::{HostKeyRequest, SignInRequest};
+pub(crate) use super::auth::{HostKeyRequest, SignInRequest};
 use super::health::{HealthBoard, ServerState};
 use super::known_hosts::KnownHosts;
 use super::secrets::SecretStore;
 use super::server::{Server, ServerStore};
-pub use super::session::{ExecEvent, ExecOutput, ExecStream, RemoteSession, ShellInput, ShellOutput, TERMINATE_GRACE};
+pub(crate) use super::session::RemoteSession;
 use russh::client::{self, Handle};
 use std::collections::HashMap;
 use std::future::Future;
@@ -66,11 +66,11 @@ pub enum TestStepKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TestStep {
     /// Index in the chain, outermost Jump Server first.
-    pub hop: usize,
-    pub server_name: String,
-    pub kind: TestStepKind,
-    pub result: Result<String, String>,
-    pub elapsed: Duration,
+    hop: usize,
+    server_name: String,
+    kind: TestStepKind,
+    result: Result<String, String>,
+    elapsed: Duration,
 }
 
 type Reporter<'a> = Option<&'a (dyn Fn(TestStep) + Send + Sync)>;
@@ -138,19 +138,8 @@ impl RemoteHub {
 
     /// Whether the Server needed Sign-in Prompts last time (the app saves
     /// this in the Server).
-    pub fn needs_sign_in_prompt(&self, server: &Server) -> bool {
+    fn needs_sign_in_prompt(&self, server: &Server) -> bool {
         self.prompted.lock().unwrap().get(&server.id).copied().unwrap_or(server.needs_sign_in_prompt)
-    }
-
-    /// Bytes received on the SFTP channels of this hub so far.
-    pub fn sftp_bytes(&self) -> u64 {
-        self.sftp_bytes.load(Ordering::Relaxed)
-    }
-
-    /// How many commands are still running through the hub's sessions: a
-    /// Run counts until `terminate` has finished with it.
-    pub fn running_commands(&self) -> usize {
-        self.runs.load(Ordering::SeqCst)
     }
 
     /// The health of every Server (`changes()` says when it changed).
@@ -173,10 +162,6 @@ impl RemoteHub {
 
     pub fn handle(&self) -> tokio::runtime::Handle {
         self.rt().handle().clone()
-    }
-
-    pub fn known_hosts(&self) -> Arc<Mutex<KnownHosts>> {
-        self.known_hosts.clone()
     }
 
     /// A password or passphrase typed by the user for this run; kept in the
@@ -221,7 +206,7 @@ impl RemoteHub {
     }
 
     /// The shared session to a Server, connecting if needed.
-    pub async fn session(&self, store: &ServerStore, server_id: &str) -> Result<Arc<RemoteSession>, ConnectError> {
+    pub(crate) async fn session(&self, store: &ServerStore, server_id: &str) -> Result<Arc<RemoteSession>, ConnectError> {
         self.session_with(store, server_id, true).await
     }
 
@@ -434,55 +419,6 @@ impl RemoteHub {
             hops.push(handle);
         }
         Err(ConnectError::Other("empty chain".into()))
-    }
-
-    /// Connect through the chain with the values given (not the shared
-    /// sessions) and report each step of each Server; the connection is
-    /// closed at the end. `secrets` are typed secrets by Server id, kept for
-    /// this test only. Host key and Sign-in Prompts are asked as for a real
-    /// connection.
-    pub async fn test_chain(
-        &self,
-        chain: Vec<Server>,
-        secrets: HashMap<String, String>,
-        report: &(dyn Fn(TestStep) + Send + Sync),
-    ) -> Result<(), ConnectError> {
-        // The typed secrets live only as long as this test, even when it is
-        // dropped half way (cancelled).
-        struct Typed {
-            map: Arc<Mutex<HashMap<String, String>>>,
-            ids: Vec<String>,
-        }
-        impl Drop for Typed {
-            fn drop(&mut self) {
-                let mut map = self.map.lock().unwrap();
-                for id in &self.ids {
-                    map.remove(id);
-                }
-            }
-        }
-        let _typed = Typed { map: self.typed_secrets.clone(), ids: secrets.keys().cloned().collect() };
-        self.typed_secrets.lock().unwrap().extend(secrets);
-        let target = chain.last().map(|s| s.id.clone()).unwrap_or_default();
-        let outcome = self.connect_chain(&chain, &target, true, Some(report)).await;
-        // Keep what the real connection of an existing Server knows apart.
-        for server in &chain {
-            self.prompted.lock().unwrap().remove(&server.id);
-        }
-        let session = outcome?;
-        let last = chain.len().saturating_sub(1);
-        let name = chain[last].name.clone();
-        let started = Instant::now();
-        let sftp = match session.open_sftp().await {
-            Ok(sftp) => {
-                let _ = sftp.close().await;
-                Ok("SFTP available".to_string())
-            }
-            Err(_) => Err("SFTP not available".to_string()),
-        };
-        report(TestStep { hop: last, server_name: name, kind: TestStepKind::Sftp, result: sftp, elapsed: started.elapsed() });
-        let _ = session.handle.disconnect(russh::Disconnect::ByApplication, "", "en").await;
-        Ok(())
     }
 }
 

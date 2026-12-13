@@ -17,7 +17,7 @@ pub struct Entry {
 /// The user's home folder: log_core's `home_dir` (`$HOME`, or
 /// `%USERPROFILE%` on Windows), else `/`.
 pub fn home() -> PathBuf {
-    log_core::workspace::session::home_dir().unwrap_or_else(|| PathBuf::from("/"))
+    log_core::fs_util::home_dir().unwrap_or_else(|| PathBuf::from("/"))
 }
 
 /// Where files the user downloads or exports go: `$LOG_NSH_DOWNLOAD_DIR`,

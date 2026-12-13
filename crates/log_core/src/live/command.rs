@@ -24,18 +24,18 @@ use std::time::{Duration, Instant};
 
 /// First and longest wait before a Run is started again after the command
 /// exited, with Restart on exit on.
-pub const RESTART_BACKOFF_FIRST: Duration = Duration::from_secs(1);
-pub const RESTART_BACKOFF_MAX: Duration = Duration::from_secs(30);
+const RESTART_BACKOFF_FIRST: Duration = Duration::from_secs(1);
+const RESTART_BACKOFF_MAX: Duration = Duration::from_secs(30);
 /// A Run that lived this long starts the backoff over.
-pub const RUN_LONG_ENOUGH: Duration = Duration::from_secs(60);
+const RUN_LONG_ENOUGH: Duration = Duration::from_secs(60);
 /// Runs in a row that exit with a code other than 0 within `QUICK_EXIT`
 /// before Restart on exit gives up.
-pub const QUICK_FAILURES_BEFORE_STOP: u32 = 5;
-pub const QUICK_EXIT: Duration = Duration::from_secs(10);
+const QUICK_FAILURES_BEFORE_STOP: u32 = 5;
+const QUICK_EXIT: Duration = Duration::from_secs(10);
 /// How long a resumed Run may go without a line that has a time before it is
 /// taken to have worked; until then its output is held back, so that a tool
 /// that does not know the since flag shows its usage text nowhere.
-pub const RESUME_PROOF_WITHIN: Duration = Duration::from_secs(3);
+const RESUME_PROOF_WITHIN: Duration = Duration::from_secs(3);
 
 pub struct RemoteCommandSource {
     pub hub: Arc<RemoteHub>,

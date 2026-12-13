@@ -4,7 +4,7 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] `unreachable_pub` and `dead_code` warnings are clean in log_core
 - [ ] Investigation and Correlation are either removed or have a written reason to stay

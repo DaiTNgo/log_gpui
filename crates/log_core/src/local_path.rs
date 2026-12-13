@@ -7,14 +7,14 @@
 
 /// Which platform's rules a local path follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PathStyle {
+pub(crate) enum PathStyle {
     Unix,
     Windows,
 }
 
 impl PathStyle {
     /// The style of the running platform.
-    pub const fn native() -> Self {
+    pub(crate) const fn native() -> Self {
         if cfg!(windows) { Self::Windows } else { Self::Unix }
     }
 
@@ -25,7 +25,7 @@ impl PathStyle {
 
 /// `path` cut at its last separator: (folder part, name, separator used).
 /// The folder part keeps a root whole (`C:\`, `/`). `None` without separator.
-pub fn split_last(path: &str, style: PathStyle) -> Option<(&str, &str, char)> {
+pub(crate) fn split_last(path: &str, style: PathStyle) -> Option<(&str, &str, char)> {
     let (at, sep) = path.char_indices().rfind(|&(_, c)| style.is_sep(c))?;
     let (dir, name) = (&path[..at], &path[at + 1..]);
     let is_root = dir.is_empty() || (style == PathStyle::Windows && dir.len() == 2 && dir.ends_with(':'));
@@ -35,7 +35,7 @@ pub fn split_last(path: &str, style: PathStyle) -> Option<(&str, &str, char)> {
 /// `rest` (written with `/`) appended to `base`, using `base`'s own
 /// separator: a Windows base (`C:\Users\me`) gets `\` throughout, so the
 /// result never mixes the two. Any other base is joined with `/`.
-pub fn join_like(base: &str, rest: &str) -> String {
+pub(crate) fn join_like(base: &str, rest: &str) -> String {
     if base.contains('\\') {
         format!("{}\\{}", base.trim_end_matches('\\'), rest.replace('/', "\\"))
     } else {
@@ -45,7 +45,7 @@ pub fn join_like(base: &str, rest: &str) -> String {
 
 /// `~` and `~/…` as `home` (joined with `home`'s own separator); any other
 /// path, including `~user/…`, as it is.
-pub fn expand_tilde(path: &str, home: &str) -> String {
+pub(crate) fn expand_tilde(path: &str, home: &str) -> String {
     if path == "~" {
         home.to_string()
     } else if let Some(rest) = path.strip_prefix("~/") {
@@ -56,19 +56,14 @@ pub fn expand_tilde(path: &str, home: &str) -> String {
 }
 
 /// The last component of `path` (`None` when it ends in a separator).
-pub fn file_name(path: &str, style: PathStyle) -> Option<&str> {
+pub(crate) fn file_name(path: &str, style: PathStyle) -> Option<&str> {
     let name = split_last(path, style).map_or(path, |(_, name, _)| name);
     (!name.is_empty()).then_some(name)
 }
 
-/// The folder holding `path`, if it names one.
-pub fn folder(path: &str, style: PathStyle) -> Option<String> {
-    split_last(path, style).map(|(dir, _, _)| dir.to_string()).filter(|d| !d.is_empty())
-}
-
 /// Whether `path` is absolute (`C:\x`, `C:/x`, `\\srv\share` and `/x` on
 /// Windows; `/x` elsewhere).
-pub fn is_absolute(path: &str, style: PathStyle) -> bool {
+pub(crate) fn is_absolute(path: &str, style: PathStyle) -> bool {
     match style {
         PathStyle::Unix => path.starts_with('/'),
         PathStyle::Windows => {

@@ -1,7 +1,7 @@
 //! Counts as the app shows them.
 
 /// `1234567` as "1,234,567": every count the app shows reads this way.
-pub fn format_count(n: usize) -> String {
+pub(crate) fn format_count(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (i, c) in digits.chars().enumerate() {

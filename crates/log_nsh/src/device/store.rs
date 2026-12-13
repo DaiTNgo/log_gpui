@@ -232,7 +232,7 @@ impl Store {
         if let Some(d) = self.devices().into_iter().find(|d| d.host == target.host && (target.user.is_none() || target.user.as_deref() == Some(d.user.as_str()))) {
             return Ok((d.name, path));
         }
-        let user = target.user.clone().or_else(log_core::workspace::session::user_name).unwrap_or_default();
+        let user = target.user.clone().or_else(log_core::fs_util::user_name).unwrap_or_default();
         let name = self.free_name(&target.host);
         let mut s = Server::new(&name, &target.host, &user, AuthMethod::Agent { socket: Default::default(), preferred_key: None });
         s.port = target.port.unwrap_or(22);

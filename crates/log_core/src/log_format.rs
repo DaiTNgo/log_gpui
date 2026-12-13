@@ -9,7 +9,7 @@ use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The fields that fill fixed columns rather than Field Columns.
 pub const FIXED_FIELDS: [&str; 4] = ["timestamp", "level", "module", "message"];
@@ -64,17 +64,12 @@ pub struct TemplateError {
 /// A template compiled to a regex, with its fields in template order.
 #[derive(Debug, Clone)]
 pub struct CompiledFormat {
-    pub regex: Regex,
+    pub(crate) regex: Regex,
     /// Every field the template names, in order.
     pub fields: Vec<String>,
 }
 
 impl CompiledFormat {
-    /// The fields that become Field Columns (not the fixed ones), in order.
-    pub fn column_fields(&self) -> impl Iterator<Item = &str> {
-        self.fields.iter().map(String::as_str).filter(|f| !FIXED_FIELDS.contains(f))
-    }
-
     /// Where each field is in `line`, or `None` when the format does not
     /// match it. The template matches the line from its first character that
     /// is not whitespace to its end.
@@ -254,18 +249,9 @@ pub enum FormatChoice {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FormatChoices {
     #[serde(default)]
-    pub spaces: HashMap<String, FormatChoice>,
+    spaces: HashMap<String, FormatChoice>,
     #[serde(default)]
     pub files: HashMap<String, FormatChoice>,
-}
-
-impl FormatChoices {
-    /// Forget the choices of a Log Format that no longer exists.
-    pub fn forget(&mut self, format_id: &str) {
-        let gone = FormatChoice::Format(format_id.to_string());
-        self.spaces.retain(|_, c| *c != gone);
-        self.files.retain(|_, c| *c != gone);
-    }
 }
 
 /// The file name globs of a Log Format typed separated by commas:
@@ -348,11 +334,6 @@ pub struct LogFormatStore {
 }
 
 impl LogFormatStore {
-    /// The file the library is kept in.
-    pub fn default_path() -> PathBuf {
-        crate::workspace::session::app_data_dir().join("log_formats.json")
-    }
-
     /// The library at `path`; empty when there is none yet or it cannot be read.
     pub fn load(path: &Path) -> Self {
         std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
@@ -388,21 +369,6 @@ impl LogFormatStore {
             f.globs = globs;
         }
     }
-
-    /// A copy named "<name> copy", right after the original; returns its id.
-    pub fn duplicate(&mut self, id: &str) -> Option<String> {
-        let at = self.formats.iter().position(|f| f.id == id)?;
-        let mut copy = self.formats[at].clone();
-        copy.id = self.fresh_id();
-        copy.name = format!("{} copy", copy.name);
-        let new_id = copy.id.clone();
-        self.formats.insert(at + 1, copy);
-        Some(new_id)
-    }
-
-    pub fn remove(&mut self, id: &str) {
-        self.formats.retain(|f| f.id != id);
-    }
 }
 
 // ─── Preview ─────────────────────────────────────────────────────────────────
@@ -411,8 +377,8 @@ impl LogFormatStore {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FormatPreviewLine {
     /// Position of the line among the view's entries.
-    pub entry: usize,
-    pub text: String,
+    entry: usize,
+    text: String,
     /// Each field read, with the position of its name among the template's
     /// fields (which picks its color).
     pub fields: Vec<(Range<usize>, usize)>,
@@ -423,9 +389,9 @@ pub struct FormatPreviewLine {
 pub struct FormatPreview {
     pub lines: Vec<FormatPreviewLine>,
     /// Field names, in template order (their colors follow it).
-    pub field_names: Vec<String>,
+    field_names: Vec<String>,
     /// The first line of the view the template does not match.
-    pub first_unmatched: Option<usize>,
+    first_unmatched: Option<usize>,
 }
 
 impl FormatPreview {
@@ -440,9 +406,6 @@ impl FormatPreview {
         format!("{m} of {t} lines match ({pct}%)")
     }
 }
-
-/// Lines a preview shows.
-pub const PREVIEW_LINES: usize = 20;
 
 /// The preview of `format` on `shown` (entry position, line), and the first
 /// of `all` (entry position, line) it does not match.

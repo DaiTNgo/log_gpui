@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Lines a Scan reads at a time.
-pub const SCAN_LINES: usize = 10_000;
+const SCAN_LINES: usize = 10_000;
 /// How often a Scan tells its listener at most.
 const PUBLISH_EVERY: Duration = Duration::from_millis(50);
 
@@ -121,7 +121,7 @@ impl Found {
 }
 
 /// The blocks of `lines`, those nearest the block of `around` first.
-pub fn block_order(lines: Range<usize>, around: usize) -> Vec<Range<usize>> {
+fn block_order(lines: Range<usize>, around: usize) -> Vec<Range<usize>> {
     let blocks: Vec<Range<usize>> = lines
         .clone()
         .step_by(SCAN_LINES)
@@ -158,7 +158,7 @@ impl Scan {
     }
 
     /// `start` with `workers` blocks read at a time.
-    pub fn start_with(
+    fn start_with(
         texts: Arc<dyn ScanTexts>,
         lines: Range<usize>,
         around: usize,
@@ -205,16 +205,6 @@ impl Drop for Scan {
     }
 }
 
-/// The same Scan on the calling thread, to the end.
-pub fn scan_all(texts: &dyn ScanTexts, lines: Range<usize>, matcher: &Matcher) -> Found {
-    let found = Mutex::new(Found { total: lines.len(), ..Found::default() });
-    let (tx, _rx) = async_channel::unbounded();
-    let workers = rayon::current_num_threads();
-    run(texts, lines.clone(), lines.start, matcher, workers, &found, &AtomicBool::new(false), &tx);
-    texts.release();
-    found.into_inner().unwrap()
-}
-
 fn read_block(texts: &dyn ScanTexts, block: &Range<usize>, matcher: &Matcher) -> Result<Vec<u32>, String> {
     let mut hits = Vec::new();
     texts.read(block.clone(), &mut |lines| hits = matcher(block.start, lines))?;
@@ -246,7 +236,7 @@ fn run(
 /// runs on the calling thread. Stops after the round in which `cancel` is
 /// set. What was found in the end.
 #[allow(clippy::too_many_arguments)]
-pub fn scan_in_steps(
+pub(crate) fn scan_in_steps(
     texts: &dyn ScanTexts,
     lines: Range<usize>,
     around: usize,
@@ -260,7 +250,7 @@ pub fn scan_in_steps(
 
 /// `scan_in_steps` with `look` finding what matches in a block of `lines`
 /// (positions in `lines`, ascending), however it reads them.
-pub fn scan_blocks(
+pub(crate) fn scan_blocks(
     lines: Range<usize>,
     around: usize,
     workers: usize,

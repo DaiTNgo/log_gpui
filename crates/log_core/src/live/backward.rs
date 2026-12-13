@@ -3,7 +3,7 @@ use super::splitter::decode_line;
 
 /// Lines this much older than the Starting Time are still kept: writers of a
 /// log do not agree on the second.
-pub const START_SLACK_SECS: f64 = 1.0;
+pub(crate) const START_SLACK_SECS: f64 = 1.0;
 
 /// Bytes of a file at an offset. A local file and an SFTP handle both fit.
 pub trait ReadAt {
@@ -39,7 +39,7 @@ impl ReadAt for Vec<u8> {
 /// Cut `lines` (in file order) at the Starting Time `time`: the last Parent
 /// Line older than it, and the Continuation Lines that belong to that line,
 /// are dropped with everything above. `true` when such a line was found.
-pub fn cut_before_start(mut lines: Vec<String>, mut lens: Vec<u32>, time: f64) -> (Vec<String>, Vec<u32>, bool) {
+pub(crate) fn cut_before_start(mut lines: Vec<String>, mut lens: Vec<u32>, time: f64) -> (Vec<String>, Vec<u32>, bool) {
     let limit = time - START_SLACK_SECS;
     let Some(old) = lines.iter().rposition(|l| line_timestamp(l).is_some_and(|t| t < limit)) else {
         return (lines, lens, false);
@@ -61,7 +61,7 @@ pub fn cut_before_start(mut lines: Vec<String>, mut lens: Vec<u32>, time: f64) -
 /// (`absorb_block`), so a synchronous file and an SFTP handle driven with
 /// `await` share the same logic.
 #[derive(Debug, Clone)]
-pub struct BackwardLines {
+pub(crate) struct BackwardLines {
     /// Start of the bytes held in `data`.
     pos: u64,
     /// Bytes from `pos` on. Its first segment (up to the first newline) is
@@ -78,35 +78,35 @@ pub struct BackwardLines {
 
 impl BackwardLines {
     /// `end` is the size of the file when reading starts.
-    pub fn new(end: u64, block: usize) -> Self {
+    pub(crate) fn new(end: u64, block: usize) -> Self {
         Self { pos: end, data: Vec::new(), newlines: 0, block: block.max(1), first: true, follow_offset: end, stop_before: None, stopped: false }
     }
 
     /// Stop at the first Parent Line older than `time` (less a second of
     /// slack): that line and the Continuation Lines of it are not given, and
     /// nothing older is read.
-    pub fn with_stop_before(mut self, time: Option<f64>) -> Self {
+    pub(crate) fn with_stop_before(mut self, time: Option<f64>) -> Self {
         self.stop_before = time;
         self
     }
 
     /// Whether a line older than the Starting Time was found.
-    pub fn reached_start_time(&self) -> bool {
+    pub(crate) fn reached_start_time(&self) -> bool {
         self.stopped
     }
 
     /// Where forward reading continues: just after the last newline.
-    pub fn follow_offset(&self) -> u64 {
+    pub(crate) fn follow_offset(&self) -> u64 {
         self.follow_offset
     }
 
-    pub fn is_done(&self) -> bool {
+    pub(crate) fn is_done(&self) -> bool {
         self.pos == 0 && self.data.is_empty()
     }
 
     /// The next block to read as `(offset, length)`, or `None` when enough is
     /// held to give `max_lines` lines.
-    pub fn want_block(&self, max_lines: usize) -> Option<(u64, usize)> {
+    pub(crate) fn want_block(&self, max_lines: usize) -> Option<(u64, usize)> {
         if self.pos == 0 {
             return None;
         }
@@ -119,7 +119,7 @@ impl BackwardLines {
     }
 
     /// Add the block read at the offset `want_block` gave.
-    pub fn absorb_block(&mut self, mut block: Vec<u8>) {
+    pub(crate) fn absorb_block(&mut self, mut block: Vec<u8>) {
         self.pos -= block.len().min(self.pos as usize) as u64;
         block.extend_from_slice(&self.data);
         self.data = block;
@@ -139,16 +139,9 @@ impl BackwardLines {
         self.newlines = memchr::memchr_iter(b'\n', &self.data).count();
     }
 
-    /// The next `max_lines` complete lines above what was returned before, in
-    /// file order. Empty when there is nothing more. Call once `want_block`
-    /// says nothing more is needed.
-    pub fn take_batch(&mut self, max_lines: usize) -> Vec<String> {
-        self.take_batch_with_lens(max_lines).0
-    }
-
     /// `take_batch`, and the length of each line in the file, line end
     /// included.
-    pub fn take_batch_with_lens(&mut self, max_lines: usize) -> (Vec<String>, Vec<u32>) {
+    pub(crate) fn take_batch_with_lens(&mut self, max_lines: usize) -> (Vec<String>, Vec<u32>) {
         let max_lines = max_lines.max(1);
         if self.first {
             // Only an empty file gets here.
@@ -194,7 +187,7 @@ impl BackwardLines {
 
     /// Set the Starting Time after the first batch was read (it is what tells
     /// the time of the end of the file) and apply it to that batch.
-    pub fn cut_batch_at(&mut self, time: f64, lines: Vec<String>, lens: Vec<u32>) -> (Vec<String>, Vec<u32>) {
+    pub(crate) fn cut_batch_at(&mut self, time: f64, lines: Vec<String>, lens: Vec<u32>) -> (Vec<String>, Vec<u32>) {
         self.stop_before = Some(time);
         self.cut_at_start_time(lines, lens)
     }
@@ -213,12 +206,14 @@ impl BackwardLines {
     }
 
     /// Synchronous convenience over a `ReadAt`.
-    pub fn next_batch<R: ReadAt>(&mut self, src: &mut R, max_lines: usize) -> std::io::Result<Vec<String>> {
+    #[cfg(test)]
+    fn next_batch<R: ReadAt>(&mut self, src: &mut R, max_lines: usize) -> std::io::Result<Vec<String>> {
         Ok(self.next_batch_with_lens(src, max_lines)?.0)
     }
 
     /// `next_batch`, and the length of each line in the file.
-    pub fn next_batch_with_lens<R: ReadAt>(
+    #[cfg(test)]
+    fn next_batch_with_lens<R: ReadAt>(
         &mut self,
         src: &mut R,
         max_lines: usize,

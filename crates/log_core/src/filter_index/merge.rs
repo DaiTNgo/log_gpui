@@ -7,7 +7,8 @@
 //! through its file's column and the map of that file (lean-view-memory,
 //! decision 3).
 
-use super::{ColumnIndex, ColumnValue, FilterIndex, MAX_DISTINCT, MISSING, Source};
+use super::{ColumnIndex, ColumnValue, FIXED, FilterIndex, MAX_DISTINCT, MISSING, Source};
+use crate::column_key::ColumnKey;
 use crate::index::view_rows::{ViewRows, unpack};
 use crate::model::FieldKey;
 use crate::unicode_text;
@@ -53,15 +54,7 @@ impl FilterIndex {
             return (index, maps);
         }
         index.rows = rows.len();
-        let mut sources = vec![
-            Source::SourceFile,
-            Source::LogName,
-            Source::Stream,
-            Source::Level,
-            Source::Module,
-            Source::RequestId,
-            Source::TraceId,
-        ];
+        let mut sources = FIXED.to_vec();
         for name in field_order {
             let key = FieldKey::new(name);
             index.field_cols.insert(key);
@@ -70,8 +63,8 @@ impl FilterIndex {
         let first = first_rows(files, rows, &sources);
         for (source, values) in sources.into_iter().zip(&first.values) {
             let (column, map) = match source {
-                Source::SourceFile => source_column(files, rows, &first.files),
-                Source::LogName => log_name_column(files, rows, &first.files),
+                Source::Key(ColumnKey::Source) => source_column(files, rows, &first.files),
+                Source::Key(ColumnKey::LogName) => log_name_column(files, rows, &first.files),
                 _ => merge_column(source, files, rows, values),
             };
             index.columns.push(column);
@@ -184,13 +177,13 @@ pub(super) fn value_id(col: &mut ColumnIndex, local: &ColumnValue) -> Option<u16
 
 /// The Source column: each row holds its file's name.
 fn source_column(files: &[MergeFile], rows: &ViewRows, first_of_file: &[u32]) -> (ColumnIndex, ColumnMap) {
-    name_column(Source::SourceFile, files, rows, first_of_file, |name| name)
+    name_column(Source::Key(ColumnKey::Source), files, rows, first_of_file, |name| name)
 }
 
 /// The Log Name column: each row holds its file's Log Name, so the files
 /// of one log (`app.log`, `app.log.1`) share a value.
 fn log_name_column(files: &[MergeFile], rows: &ViewRows, first_of_file: &[u32]) -> (ColumnIndex, ColumnMap) {
-    name_column(Source::LogName, files, rows, first_of_file, crate::rotation_name::log_name)
+    name_column(Source::Key(ColumnKey::LogName), files, rows, first_of_file, crate::rotation_name::log_name)
 }
 
 /// A column whose value is a file's: `name_of` its name, for every line of
@@ -301,8 +294,8 @@ impl FilterIndex {
                 index.field_cols.insert(key);
             }
             let column = match source {
-                Source::SourceFile => names_so_far(Source::SourceFile, files, |name| name),
-                Source::LogName => names_so_far(Source::LogName, files, crate::rotation_name::log_name),
+                Source::Key(ColumnKey::Source) => names_so_far(Source::Key(ColumnKey::Source), files, |name| name),
+                Source::Key(ColumnKey::LogName) => names_so_far(Source::Key(ColumnKey::LogName), files, crate::rotation_name::log_name),
                 _ => column_so_far(source, files),
             };
             index.columns.push(column);

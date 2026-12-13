@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 /// How often the file is checked for new bytes.
-pub const REMOTE_POLL_INTERVAL: Duration = Duration::from_millis(500);
+const REMOTE_POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// How often the inode is read through exec while the size only grows.
 const INODE_CHECK_INTERVAL: Duration = Duration::from_secs(3);
 /// How long the size request may take before the connection counts as lost.
@@ -40,14 +40,14 @@ const SFTP_STAT_TIMEOUT: Duration = Duration::from_secs(5);
 /// How often a Gone file's path is looked at again.
 const GONE_POLL_INTERVAL: Duration = Duration::from_secs(5);
 /// Lines shown at once when a file opens.
-pub const TAIL_LINES: usize = 1_000;
+const TAIL_LINES: usize = 1_000;
 /// Lines of one batch of older lines.
 pub const BACKFILL_BATCH: usize = 5_000;
 const BLOCK: usize = 64 * 1024;
 /// A batch of new bytes read at once.
 const READ_CHUNK: usize = 1024 * 1024;
 /// The real number of lines is given up on after this long.
-pub const WC_TIMEOUT: Duration = Duration::from_secs(30);
+const WC_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct RemoteFileSource {
     pub hub: Arc<RemoteHub>,
@@ -74,15 +74,15 @@ pub struct RemoteFileSource {
 /// The last Checkpoint of the lines the app keeps of a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResumeFrom {
-    pub generation: u32,
-    pub inode: Option<u64>,
-    pub server_end: u64,
-    pub head_hash: u64,
-    pub tail_hash: u64,
+    generation: u32,
+    inode: Option<u64>,
+    server_end: u64,
+    head_hash: u64,
+    tail_hash: u64,
 }
 
 /// The inodes a Live Glob has read, each with the path it was read at.
-pub type GlobInodes = Arc<Mutex<HashMap<u64, String>>>;
+type GlobInodes = Arc<Mutex<HashMap<u64, String>>>;
 
 impl LineSource for RemoteFileSource {
     fn spawn(self) -> SourceHandle {
@@ -222,7 +222,7 @@ impl RemoteFileSource {
 const CHECKPOINT_EVERY: Duration = Duration::from_secs(2);
 
 /// Bytes hashed at the start and before the end of what was read.
-pub const CHECKPOINT_BYTES: u64 = 4096;
+const CHECKPOINT_BYTES: u64 = 4096;
 
 /// Tell the app where the file stands, when it moved on since the last
 /// Checkpoint and none was sent for `CHECKPOINT_EVERY`: two reads of 4 KiB.
@@ -692,7 +692,6 @@ impl RemoteFileSource {
         }
         Ok(())
     }
-
 }
 
 /// A Remote File kept connected by the supervisor.

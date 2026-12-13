@@ -6,17 +6,17 @@ use super::compress::{Compression, MAGIC_BYTES};
 use russh_sftp::client::SftpSession;
 use tokio::io::AsyncReadExt;
 
-pub use crate::rotation_name::{RotationKey, rotated_base, rotation, strip_rotation_suffix};
+pub(crate) use crate::rotation_name::{RotationKey, rotated_base, rotation};
 
 /// A Rotated File on a Server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RotatedFile {
     pub name: String,
-    pub size: u64,
+    pub(crate) size: u64,
     /// Seconds since the epoch.
-    pub modified: Option<u64>,
-    pub key: RotationKey,
-    pub compression: Compression,
+    pub(crate) modified: Option<u64>,
+    key: RotationKey,
+    pub(crate) compression: Compression,
 }
 
 /// The Rotated Files of the file called `base` among `listing` (name, size,
@@ -42,7 +42,7 @@ pub fn order_rotated(base: &str, listing: impl IntoIterator<Item = (String, u64,
 
 /// The Rotated Files of the Remote File `path`, newest first, with the
 /// compression of each told by its first bytes.
-pub async fn list_rotated(sftp: &SftpSession, path: &str) -> Result<Vec<RotatedFile>, String> {
+pub(crate) async fn list_rotated(sftp: &SftpSession, path: &str) -> Result<Vec<RotatedFile>, String> {
     let dir = dirname(path);
     let base = path.rsplit('/').next().unwrap_or(path);
     let entries = list_dir(sftp, &dir).await?;
@@ -55,7 +55,7 @@ pub async fn list_rotated(sftp: &SftpSession, path: &str) -> Result<Vec<RotatedF
 }
 
 /// The compression of a file on a Server, by its first bytes.
-pub async fn sniff(sftp: &SftpSession, path: &str) -> Result<Compression, String> {
+async fn sniff(sftp: &SftpSession, path: &str) -> Result<Compression, String> {
     let mut file = sftp.open(path.to_string()).await.map_err(|e| format!("{path}: {e}"))?;
     let mut head = [0u8; MAGIC_BYTES];
     let mut got = 0;
@@ -70,7 +70,7 @@ pub async fn sniff(sftp: &SftpSession, path: &str) -> Result<Compression, String
 }
 
 /// Whether `name` is a Rotated File of a file for which `has_base` says yes.
-pub fn is_rotated_file(name: &str, has_base: impl Fn(&str) -> bool) -> bool {
+pub(crate) fn is_rotated_file(name: &str, has_base: impl Fn(&str) -> bool) -> bool {
     rotated_base(name).is_some_and(has_base)
 }
 

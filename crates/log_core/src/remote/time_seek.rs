@@ -14,8 +14,8 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 /// `ReadAt` over an SFTP file, for use on a blocking thread (it waits for each
 /// read on the runtime).
 pub struct SftpReadAt {
-    pub handle: tokio::runtime::Handle,
-    pub file: russh_sftp::client::fs::File,
+    pub(crate) handle: tokio::runtime::Handle,
+    pub(crate) file: russh_sftp::client::fs::File,
 }
 
 impl ReadAt for SftpReadAt {
@@ -166,7 +166,6 @@ pub fn find_end_offset<R: ReadAt>(src: &mut R, size: u64, to: f64) -> io::Result
 #[cfg(test)]
 mod tests {
     use super::*;
-
 
     struct Counting<R> {
         inner: R,
