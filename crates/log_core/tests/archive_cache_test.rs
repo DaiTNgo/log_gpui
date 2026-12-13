@@ -533,3 +533,41 @@ fn every_entry_in_one_pass_is_refused_when_the_disk_has_no_room_and_nothing_stay
     assert!(is_no_space(&e), "{e}");
     assert!(files_below(&root).is_empty(), "{:?}", files_below(&root));
 }
+
+/// A tar of many entries, some names twice: each name is unpacked once, from
+/// its first entry, and the wanted names are looked up per entry in O(1) (a
+/// quadratic scan of this many entries would be slow, not wrong: the test
+/// pins what comes out).
+#[test]
+fn a_tar_with_many_entries_and_repeated_names_unpacks_each_name_once() {
+    let d = tempfile::tempdir().unwrap();
+    let (root, archive) = (d.path().join("cache"), d.path().join("many.tar.gz"));
+    const N: usize = 3_000;
+    let names: Vec<String> = (0..N).map(|i| format!("d/{i}.log")).collect();
+    let firsts: Vec<Vec<u8>> = (0..N).map(|i| format!("first {i}\n").into_bytes()).collect();
+    let mut files: Vec<(&str, &[u8])> = names.iter().map(String::as_str).zip(firsts.iter().map(Vec::as_slice)).collect();
+    // Every tenth name again, later in the tar, with other bytes.
+    for i in (0..N).step_by(10) {
+        files.push((names[i].as_str(), b"second copy\n"));
+    }
+    tar_gz(&archive, &files);
+    let kind = detect(&archive).unwrap();
+
+    let all = log_core::archive_cache::unpack_all(&root, &archive, kind, 1 << 20).unwrap();
+    assert_eq!(all.len(), N, "one result per name");
+    let distinct: HashSet<&str> = all.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(distinct.len(), N);
+    for (i, (name, path)) in all.iter().enumerate() {
+        assert_eq!(name, &names[i], "in the tar's order");
+        assert_eq!(std::fs::read(path.as_ref().unwrap()).unwrap(), firsts[i], "the first entry of {name}");
+    }
+
+    // Asked for by name (a name asked twice too), in a fresh cache.
+    let root2 = d.path().join("cache2");
+    let wanted: Vec<&str> = [names[0].as_str(), names[N - 1].as_str(), names[10].as_str(), names[0].as_str()].to_vec();
+    let some = unpack(&root2, &archive, kind, &wanted, 1 << 20).unwrap();
+    assert_eq!(some.len(), 3);
+    assert_eq!(std::fs::read(some[&names[10]].as_ref().unwrap()).unwrap(), firsts[10]);
+    assert_eq!(std::fs::read(some[&names[N - 1]].as_ref().unwrap()).unwrap(), firsts[N - 1]);
+    assert_eq!(parts_in(&dir_of(&root2, &archive).unwrap()), 0, "no temporary file left");
+}

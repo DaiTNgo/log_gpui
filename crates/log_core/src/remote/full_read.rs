@@ -127,6 +127,17 @@ impl ReadControl {
 const GIVE_UP_AFTER: Duration = Duration::from_secs(300);
 const COUNT_TIMEOUT: Duration = Duration::from_secs(30);
 const BLOCK: usize = 1024 * 1024;
+/// Lines decoded between two looks at the clock for progress.
+const CLOCK_EVERY: usize = 1024;
+
+/// Events of a read that may be in flight to the app: the read waits for the
+/// app beyond that, so a fast read never piles lines up in memory.
+pub const READ_EVENT_CAPACITY: usize = 32;
+
+/// A bounded channel for `run`'s events.
+pub fn read_channel() -> (Sender<ReadEvent>, async_channel::Receiver<ReadEvent>) {
+    async_channel::bounded(READ_EVENT_CAPACITY)
+}
 
 /// How one Generation ended.
 enum Outcome {
@@ -205,19 +216,20 @@ pub async fn run(
     };
     let written = copy::write_meta(&reader.plan.dir, &meta);
     if let Some(reason) = stopped {
-        let _ = reader.tx.try_send(ReadEvent::Stopped(reason));
+        reader.send(ReadEvent::Stopped(reason)).await;
     }
     let event = match (failure, written) {
         (Some(message), _) => ReadEvent::Failed { message, meta: Some(meta) },
         (None, Err(e)) => ReadEvent::Failed { message: format!("could not save the copy: {e}"), meta: None },
         (None, Ok(())) => ReadEvent::Done(meta),
     };
-    let _ = reader.tx.try_send(event);
+    reader.send(event).await;
 }
 
 impl Reader {
-    fn send(&self, event: ReadEvent) {
-        let _ = self.tx.try_send(event);
+    /// Tell the app, waiting while it is behind (the channel is bounded).
+    async fn send(&self, event: ReadEvent) {
+        let _ = self.tx.send(event).await;
     }
 
     /// A session to the Server, trying again for a while when it is down.
@@ -303,7 +315,7 @@ impl Reader {
             distance: gp.distance,
             name: gp.name.clone(),
             first_line_no: known,
-        });
+        }).await;
         if start > 0 {
             // The real number of the first line, counted on the Server while
             // the lines are read.
@@ -316,7 +328,7 @@ impl Reader {
                     .and_then(|r| r.ok())
                     .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<usize>().ok())
                     .map(|n| n + 1);
-                let _ = tx.try_send(ReadEvent::FirstLineNo { index, first_line_no: n });
+                let _ = tx.send(ReadEvent::FirstLineNo { index, first_line_no: n }).await;
                 n
             }));
         }
@@ -379,11 +391,11 @@ impl Reader {
                 out.flush().await.map_err(|e| e.to_string())?;
                 self.lines += lines.len();
                 meta.lines += lines.len();
-                self.send(ReadEvent::Lines { lines, bytes });
+                self.send(ReadEvent::Lines { lines, bytes }).await;
             }
             if last_progress.elapsed() > Duration::from_millis(250) || offset >= end {
                 last_progress = Instant::now();
-                self.send(ReadEvent::Progress { what: gp.name.clone(), done: offset - start, total: end - start });
+                self.send(ReadEvent::Progress { what: gp.name.clone(), done: offset - start, total: end - start }).await;
             }
             if hit_limit || self.lines >= self.plan.limit_lines && offset < end {
                 out.flush().await.map_err(|e| e.to_string())?;
@@ -407,7 +419,7 @@ impl Reader {
             distance: gp.distance,
             name: gp.name.clone(),
             first_line_no: None,
-        });
+        }).await;
         let (start, to) = (self.plan.start.map(|t| t - START_SLACK_SECS), self.plan.to);
         let room = self.plan.limit_lines.saturating_sub(self.lines);
         // Lines already written to the copy when a decode has to start over.
@@ -536,11 +548,17 @@ impl DecodeJob {
         let mut batch_bytes: Vec<u32> = Vec::new();
         let mut buf = Vec::new();
         let mut last_progress = Instant::now() - Duration::from_secs(1);
+        // Lines wait for room in the channel: the decode goes no faster
+        // than the app takes them.
         let flush = |lines: &mut Vec<String>, bytes: &mut Vec<u32>, tx: &Sender<ReadEvent>| {
             if !lines.is_empty() {
-                let _ = tx.try_send(ReadEvent::Lines { lines: std::mem::take(lines), bytes: std::mem::take(bytes) });
+                let _ = tx.send_blocking(ReadEvent::Lines { lines: std::mem::take(lines), bytes: std::mem::take(bytes) });
             }
         };
+        // A time is read from a line only when a range is set: to find the
+        // start, then to find the end.
+        let needs_time = |started: bool| !started || self.to.is_some();
+        let mut lines_since_clock = 0usize;
         loop {
             buf.clear();
             let n = match reader.read_until(b'\n', &mut buf) {
@@ -560,7 +578,7 @@ impl DecodeJob {
                 continue;
             }
             let text = decode_line(buf.strip_suffix(b"\n").unwrap_or(&buf));
-            let time = line_timestamp(&text);
+            let time = if needs_time(started) { line_timestamp(&text) } else { None };
             if !started {
                 match time {
                     Some(t) if t >= self.start.unwrap_or(f64::MIN) => started = true,
@@ -574,7 +592,7 @@ impl DecodeJob {
             }
             if result.first_line_no.is_none() {
                 result.first_line_no = Some(line_no);
-                let _ = self.tx.try_send(ReadEvent::FirstLineNo { index: self.index, first_line_no: Some(line_no) });
+                let _ = self.tx.send_blocking(ReadEvent::FirstLineNo { index: self.index, first_line_no: Some(line_no) });
             }
             seen_kept += 1;
             if seen_kept <= self.skip_written {
@@ -600,8 +618,13 @@ impl DecodeJob {
                     break;
                 }
             }
-            if last_progress.elapsed() > Duration::from_millis(250) {
+            // The clock is looked at once per `CLOCK_EVERY` lines, not per line.
+            lines_since_clock += 1;
+            if lines_since_clock >= CLOCK_EVERY && last_progress.elapsed() > Duration::from_millis(250) {
+                lines_since_clock = 0;
                 last_progress = Instant::now();
+                // Progress may be dropped when the app is behind: the next one
+                // says more.
                 let _ = self.tx.try_send(ReadEvent::Progress {
                     what: self.name.clone(),
                     done: counter.load(Ordering::Relaxed).min(self.size),
@@ -611,7 +634,7 @@ impl DecodeJob {
         }
         let _ = out.flush();
         flush(&mut batch_lines, &mut batch_bytes, &self.tx);
-        let _ = self.tx.try_send(ReadEvent::Progress { what: self.name.clone(), done: self.size, total: self.size });
+        let _ = self.tx.send_blocking(ReadEvent::Progress { what: self.name.clone(), done: self.size, total: self.size });
         result
     }
 }

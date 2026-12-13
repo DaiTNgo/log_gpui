@@ -11,7 +11,7 @@
 use super::backward::{BackwardLines, cut_before_start};
 use super::line_time::newest_timestamp;
 use super::source::{
-    BreakKind, EarlierFile, EarlierStart, LineSource, ReadProgress, SourceCommand, SourceEvent, SourceHandle,
+    BreakKind, EarlierFile, EarlierStart, LineSource, Outbox, ReadProgress, SourceCommand, SourceEvent, SourceHandle,
     SourceStatus,
 };
 use super::splitter::LineSplitter;
@@ -21,7 +21,7 @@ use crate::remote::compress::{AsyncBridge, decoder};
 use crate::remote::rotated::{RotatedFile, list_rotated};
 use crate::remote::starting_time::resolve_start;
 use crate::remote::{RemoteHub, RemoteSession, ServerStore, shell_quote};
-use async_channel::{Receiver, Sender};
+use async_channel::Receiver;
 use russh_sftp::client::SftpSession;
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::client::fs::File;
@@ -86,7 +86,7 @@ type GlobInodes = Arc<Mutex<HashMap<u64, String>>>;
 
 impl LineSource for RemoteFileSource {
     fn spawn(self) -> SourceHandle {
-        let (event_tx, events) = async_channel::unbounded();
+        let (event_tx, events) = Outbox::channel();
         let (commands, command_rx) = async_channel::unbounded();
         let hub = self.hub.clone();
         hub.spawn(async move { self.run(event_tx, command_rx).await });
@@ -229,7 +229,7 @@ const CHECKPOINT_BYTES: u64 = 4096;
 async fn checkpoint(
     file: &mut File,
     mem: &mut Memory,
-    events: &Sender<SourceEvent>,
+    events: &Outbox,
 ) -> Result<(), Kind> {
     let server_end = mem.offset - mem.splitter.pending_len() as u64;
     let due = match mem.checkpointed {
@@ -243,13 +243,13 @@ async fn checkpoint(
     let head = read_exactly(file, 0, len).await?;
     let tail = read_exactly(file, server_end - len, len).await?;
     mem.checkpointed = Some((server_end, Instant::now()));
-    let _ = events.try_send(SourceEvent::Checkpoint {
+    events.send(SourceEvent::Checkpoint {
         generation: mem.generation,
         inode: mem.ino,
         server_end,
         head_hash: crate::remote::cache::fnv64(&head),
         tail_hash: crate::remote::cache::fnv64(&tail),
-    });
+    }).await;
     Ok(())
 }
 
@@ -289,7 +289,7 @@ enum Kind {
 }
 
 impl RemoteFileSource {
-    async fn run(self, events: Sender<SourceEvent>, commands: Receiver<SourceCommand>) {
+    async fn run(self, events: Outbox, commands: Receiver<SourceCommand>) {
         let mut live = FileLive {
             src: &self,
             mem: Memory { resume: self.resume.clone(), ..Memory::default() },
@@ -400,7 +400,7 @@ impl RemoteFileSource {
         &self,
         sftp: &SftpSession,
         mem: &Memory,
-        events: &Sender<SourceEvent>,
+        events: &Outbox,
     ) -> Result<(), Kind> {
         let list = list_rotated(sftp, &self.path).await.map_err(|_| Kind::Lost)?;
         let next = list.get(mem.earlier_next).map(|f| EarlierFile {
@@ -408,7 +408,7 @@ impl RemoteFileSource {
             size: f.size,
             compressed: f.compression.is_compressed(),
         });
-        let _ = events.try_send(SourceEvent::EarlierAvailable(next));
+        events.send(SourceEvent::EarlierAvailable(next)).await;
         Ok(())
     }
 
@@ -419,7 +419,7 @@ impl RemoteFileSource {
         sftp: &SftpSession,
         session: &Arc<RemoteSession>,
         mem: &mut Memory,
-        events: &Sender<SourceEvent>,
+        events: &Outbox,
         room: usize,
         auto: bool,
     ) -> Result<(), Kind> {
@@ -428,20 +428,20 @@ impl RemoteFileSource {
             Err(_) => return Err(Kind::Lost),
         };
         let Some(target) = list.get(mem.earlier_next).cloned() else {
-            let _ = events.try_send(SourceEvent::EarlierAvailable(None));
+            events.send(SourceEvent::EarlierAvailable(None)).await;
             return Ok(());
         };
         if !target.compression.is_supported() {
-            let _ = events.try_send(SourceEvent::Problem(format!("{}: compression not supported", target.name)));
-            let _ = events.try_send(SourceEvent::EarlierAvailable(None));
+            events.send(SourceEvent::Problem(format!("{}: compression not supported", target.name))).await;
+            events.send(SourceEvent::EarlierAvailable(None)).await;
             return Ok(());
         }
         if auto && target.compression.is_compressed() {
-            let _ = events.try_send(SourceEvent::EarlierAvailable(Some(EarlierFile {
+            events.send(SourceEvent::EarlierAvailable(Some(EarlierFile {
                 name: target.name.clone(),
                 size: target.size,
                 compressed: true,
-            })));
+            }))).await;
             return Ok(());
         }
         let path = join(&dirname(&self.path), &target.name);
@@ -453,7 +453,7 @@ impl RemoteFileSource {
         };
         mem.stop_reached |= read.stopped_at_time;
         if read.lines == 0 {
-            let _ = events.try_send(SourceEvent::EarlierAvailable(None));
+            events.send(SourceEvent::EarlierAvailable(None)).await;
             return Ok(());
         }
         mem.earlier_next += 1;
@@ -463,7 +463,7 @@ impl RemoteFileSource {
             // Held up to the first line of this file: the next one is offered.
             self.announce_earlier(sftp, mem, events).await?;
         } else {
-            let _ = events.try_send(SourceEvent::EarlierAvailable(None));
+            events.send(SourceEvent::EarlierAvailable(None)).await;
         }
         Ok(())
     }
@@ -478,7 +478,7 @@ impl RemoteFileSource {
         target: &RotatedFile,
         room: usize,
         stop_before: Option<f64>,
-        events: &Sender<SourceEvent>,
+        events: &Outbox,
     ) -> Result<EarlierRead, Kind> {
         let mut file = sftp.open(path.to_string()).await.map_err(|e| classify(&e))?;
         // Its real number of lines first, so the numbers are right at once.
@@ -505,13 +505,13 @@ impl RemoteFileSource {
             left -= lines.len();
             sent += lines.len();
             let last_line_no = start.as_ref().and(total);
-            let _ = events.try_send(SourceEvent::Earlier {
+            events.send(SourceEvent::Earlier {
                 start: start.take(),
                 lines,
                 bytes,
                 last_line_no,
                 reached_start: done,
-            });
+            }).await;
             if left == 0 || done {
                 break;
             }
@@ -533,14 +533,14 @@ impl RemoteFileSource {
         target: &RotatedFile,
         room: usize,
         stop_before: Option<f64>,
-        events: &Sender<SourceEvent>,
+        events: &Outbox,
     ) -> Result<EarlierRead, Kind> {
         // Decoded from its start: a session that pipelines its reads.
         let sequential = session.open_sftp().await.map_err(|_| Kind::Lost)?;
         let file = sequential.open(path.to_string()).await.map_err(|e| classify(&e))?;
         let handle = tokio::runtime::Handle::current();
         let (kind, size, what, progress_events) =
-            (target.compression, target.size, target.name.clone(), events.clone());
+            (target.compression, target.size, target.name.clone(), events.sender());
         let done = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let counter = done.clone();
         let job = tokio::task::spawn_blocking(move || -> std::io::Result<(VecDeque<(String, u32)>, usize)> {
@@ -577,13 +577,13 @@ impl RemoteFileSource {
             }
             Ok((ring, total))
         });
-        let _ = events.try_send(SourceEvent::Progress(Some(ReadProgress {
+        events.send(SourceEvent::Progress(Some(ReadProgress {
             what: target.name.clone(),
             done: 0,
             total: Some(target.size),
-        })));
+        }))).await;
         let outcome = job.await;
-        let _ = events.try_send(SourceEvent::Progress(None));
+        events.send(SourceEvent::Progress(None)).await;
         let (ring, total) = match outcome {
             Ok(Ok(read)) => read,
             Ok(Err(e)) => return Err(Kind::Other(e.to_string())),
@@ -597,13 +597,13 @@ impl RemoteFileSource {
         };
         let kept = lines.len();
         if kept > 0 {
-            let _ = events.try_send(SourceEvent::Earlier {
+            events.send(SourceEvent::Earlier {
                 start: Some(EarlierStart { name: target.name.clone(), modified: modified_text(target.modified) }),
                 lines,
                 bytes,
                 last_line_no: Some(total),
                 reached_start: dropped == 0,
-            });
+            }).await;
         }
         Ok(EarlierRead { lines: kept, reached_start: dropped == 0, stopped_at_time: stopped })
     }
@@ -615,7 +615,7 @@ impl RemoteFileSource {
         session: &Arc<RemoteSession>,
         stat: FileStat,
         mem: &mut Memory,
-        events: &Sender<SourceEvent>,
+        events: &Outbox,
         window: usize,
     ) -> Result<File, Kind> {
         let mut file = sftp.open(self.path.clone()).await.map_err(|e| classify(&e))?;
@@ -629,28 +629,28 @@ impl RemoteFileSource {
                     (first, bytes) = backward.cut_batch_at(time, first, bytes);
                     mem.stop_reached |= backward.reached_start_time();
                     if first.is_empty() {
-                        let _ = events.try_send(SourceEvent::Problem(format!("no lines since {}", text.trim())));
+                        events.send(SourceEvent::Problem(format!("no lines since {}", text.trim()))).await;
                     }
                 }
                 Ok(None) => {}
                 Err(e) => {
-                    let _ = events.try_send(SourceEvent::Problem(format!("Starting Time: {e}")));
+                    events.send(SourceEvent::Problem(format!("Starting Time: {e}"))).await;
                 }
             }
         }
         mem.offset = backward.follow_offset();
         mem.loaded = first.len();
         mem.splitter.clear();
-        let _ = events.try_send(SourceEvent::Tail {
+        events.send(SourceEvent::Tail {
             lines: first,
             generation: 0,
             bytes,
             end_offset: mem.offset,
-        });
+        }).await;
         // A cleared file never reads older lines on its own.
         mem.backward = if mem.no_refill { None } else { Some(backward) };
         // The real number of lines, in the background.
-        let (session, path, follow, events) = (session.clone(), self.path.clone(), mem.offset, events.clone());
+        let (session, path, follow, events) = (session.clone(), self.path.clone(), mem.offset, events.sender());
         tokio::spawn(async move {
             let command = format!("head -c {follow} -- {} | wc -l", shell_quote(&path));
             let counted = tokio::time::timeout(WC_TIMEOUT, session.exec(&command)).await;
@@ -658,22 +658,23 @@ impl RemoteFileSource {
                 .ok()
                 .and_then(|r| r.ok())
                 .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<usize>().ok());
-            let _ = events.try_send(SourceEvent::TotalLines(total));
+            let _ = events.send(SourceEvent::TotalLines(total)).await;
         });
         Ok(file)
     }
 
-    /// Read from `mem.offset` up to `limit` and send the finished lines.
+    /// Read from `mem.offset` up to `limit` and send the finished lines: a
+    /// batch per chunk read, each sent (waiting for the app to take it when
+    /// it is behind) before the next chunk is read, so a file that grew by
+    /// gigabytes is never held whole.
     async fn read_new(
         &self,
         file: &mut File,
         limit: u64,
         mem: &mut Memory,
-        events: &Sender<SourceEvent>,
+        events: &Outbox,
     ) -> Result<(), Kind> {
         file.seek(std::io::SeekFrom::Start(mem.offset)).await.map_err(|_| Kind::Lost)?;
-        let mut lines = Vec::new();
-        let mut bytes = Vec::new();
         let mut buf = vec![0u8; READ_CHUNK];
         while mem.offset < limit {
             let want = READ_CHUNK.min((limit - mem.offset).min(READ_CHUNK as u64) as usize);
@@ -682,13 +683,14 @@ impl RemoteFileSource {
                 break;
             }
             mem.offset += n as u64;
-            let (new_lines, new_bytes) = mem.splitter.push_with_lens(&buf[..n]);
-            lines.extend(new_lines);
-            bytes.extend(new_bytes);
-        }
-        mem.loaded += lines.len();
-        if !lines.is_empty() {
-            let _ = events.try_send(SourceEvent::Append { lines, bytes, streams: None });
+            let (lines, bytes) = mem.splitter.push_with_lens(&buf[..n]);
+            mem.loaded += lines.len();
+            if !lines.is_empty() {
+                events.send(SourceEvent::Append { lines, bytes, streams: None }).await;
+            }
+            if events.is_closed() {
+                break;
+            }
         }
         Ok(())
     }
@@ -699,7 +701,7 @@ struct FileLive<'a> {
     src: &'a RemoteFileSource,
     mem: Memory,
     ctl: Ctl,
-    events: &'a Sender<SourceEvent>,
+    events: &'a Outbox,
     commands: &'a Receiver<SourceCommand>,
 }
 
@@ -772,7 +774,7 @@ struct Serving<'a> {
     sftp: SftpSession,
     mem: &'a mut Memory,
     ctl: &'a mut Ctl,
-    events: &'a Sender<SourceEvent>,
+    events: &'a Outbox,
     commands: &'a Receiver<SourceCommand>,
     file: Option<File>,
     announced_reconnect: bool,
@@ -793,6 +795,8 @@ impl Serving<'_> {
 
     /// One poll of the file.
     async fn turn(&mut self) -> Step {
+        // What was pushed last turn reaches the app before more is read.
+        self.events.flush().await;
         self.intake()?;
         if self.ctl.paused {
             return self.sleep(REMOTE_POLL_INTERVAL).await;
@@ -864,7 +868,7 @@ impl Serving<'_> {
     /// Not there: gone, or not created yet.
     async fn missing(&mut self) -> Step {
         if self.file.take().is_some() || (self.mem.opened && self.mem.ino.is_some()) {
-            let _ = self.events.try_send(SourceEvent::Break { kind: BreakKind::Deleted });
+            self.events.send(SourceEvent::Break { kind: BreakKind::Deleted }).await;
             self.mem.deleted();
         }
         self.announced_live = false;
@@ -873,7 +877,7 @@ impl Serving<'_> {
         } else {
             (SourceStatus::WaitingForFile, REMOTE_POLL_INTERVAL)
         };
-        let _ = self.events.try_send(SourceEvent::Status(status));
+        self.events.send(SourceEvent::Status(status)).await;
         self.sleep(wait).await
     }
 
@@ -893,12 +897,12 @@ impl Serving<'_> {
                         }
                     }
                     self.file = None;
-                    let _ = self.events.try_send(SourceEvent::Break { kind: BreakKind::Deleted });
+                    self.events.send(SourceEvent::Break { kind: BreakKind::Deleted }).await;
                     self.mem.deleted();
                 }
                 self.mem.gone_ino = Some(ino);
                 self.announced_live = false;
-                let _ = self.events.try_send(SourceEvent::Status(SourceStatus::Gone));
+                self.events.send(SourceEvent::Status(SourceStatus::Gone)).await;
                 self.sleep(GONE_POLL_INTERVAL).await?;
                 return Ok(true);
             }
@@ -923,7 +927,7 @@ impl Serving<'_> {
                 self.mem.loaded = usize::MAX / 2;
                 self.mem.checkpointed = Some((from.server_end, Instant::now()));
                 self.src.remember_inode(stat.ino);
-                let _ = self.events.try_send(SourceEvent::Inode(stat.ino));
+                self.events.send(SourceEvent::Inode(stat.ino)).await;
                 self.file = Some(handle);
             }
             Ok(None) => {
@@ -931,7 +935,7 @@ impl Serving<'_> {
                 // the new one.
                 let rotated = matches!((from.inode, stat.ino), (Some(a), Some(b)) if a != b);
                 let kind = if rotated { BreakKind::Rotated } else { BreakKind::Truncated };
-                let _ = self.events.try_send(SourceEvent::Break { kind });
+                self.events.send(SourceEvent::Break { kind }).await;
                 self.mem.generation = from.generation + 1;
                 self.mem.earlier_next += 1;
             }
@@ -992,13 +996,13 @@ impl Serving<'_> {
     fn opened(&mut self, stat: FileStat) {
         self.mem.ino = stat.ino;
         self.src.remember_inode(stat.ino);
-        let _ = self.events.try_send(SourceEvent::Inode(stat.ino));
+        self.events.push(SourceEvent::Inode(stat.ino));
     }
 
     /// The file was rotated or truncated: a Break, and reading starts over.
     fn new_generation(&mut self, kind: BreakKind) {
         self.mem.splitter.clear();
-        let _ = self.events.try_send(SourceEvent::Break { kind });
+        self.events.push(SourceEvent::Break { kind });
         self.mem.generation += 1;
         self.mem.earlier_next += 1;
         self.reannounce = true;
@@ -1010,11 +1014,11 @@ impl Serving<'_> {
     fn announce(&mut self) {
         if !self.announced_reconnect {
             self.announced_reconnect = true;
-            let _ = self.events.try_send(SourceEvent::Break { kind: BreakKind::Reconnected });
+            self.events.push(SourceEvent::Break { kind: BreakKind::Reconnected });
         }
         if !self.announced_live {
             self.announced_live = true;
-            let _ = self.events.try_send(SourceEvent::Status(SourceStatus::Live));
+            self.events.push(SourceEvent::Status(SourceStatus::Live));
         }
     }
 
@@ -1052,7 +1056,7 @@ impl Serving<'_> {
                     mem.loaded += lines.len();
                     mem.stop_reached |= backward.reached_start_time();
                     mem.current_exhausted |= backward.is_done() && !backward.reached_start_time();
-                    let _ = self.events.try_send(SourceEvent::Backfill { lines, generation: 0, bytes });
+                    self.events.send(SourceEvent::Backfill { lines, generation: 0, bytes }).await;
                     return Ok(true);
                 }
                 Ok(_) => {
@@ -1083,7 +1087,7 @@ impl Serving<'_> {
         self.mem.overflow_told = true;
         let lines = self.src.count_since(&self.sftp, self.session, stat.size, time).await;
         let since = self.src.start_time.clone().unwrap_or_default();
-        let _ = self.events.try_send(SourceEvent::StartTimeOverflow { lines, since: since.trim().to_string() });
+        self.events.send(SourceEvent::StartTimeOverflow { lines, since: since.trim().to_string() }).await;
     }
 
     /// The file is held up to its first byte: offer the Rotated Files, and
@@ -1102,7 +1106,7 @@ impl Serving<'_> {
                 Ok(()) => {}
                 Err(Kind::Lost) => return Err(Served::Lost),
                 Err(_) => {
-                    let _ = self.events.try_send(SourceEvent::Progress(None));
+                    self.events.send(SourceEvent::Progress(None)).await;
                 }
             }
         } else if self.reannounce && mem.auto_checked {
