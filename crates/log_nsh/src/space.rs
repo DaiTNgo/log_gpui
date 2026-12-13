@@ -437,7 +437,76 @@ impl Space {
 
     /// The first row whose clock is at or after `target` (ms since midnight),
     /// and its time cell; rows without a time are passed over (blocking).
+    /// A clock has no date: in a file of several days it is the first row at
+    /// or after it from the top, so in the first day that reaches it.
+    ///
+    /// Found by halves over the Line Index's timestamps (rows are in time
+    /// order), day by day; the row found is then read and its clock checked
+    /// against its timestamp. When they differ (a time with a zone, no Line
+    /// Index), the rows are read from the top instead.
     pub fn first_at_or_after(&self, target: u64) -> Option<(usize, String)> {
+        match self.first_at_or_after_by_index(target) {
+            Some(Some(found)) => Some(found),
+            Some(None) => None,
+            None => self.first_at_or_after_by_reading(target),
+        }
+    }
+
+    /// [`Self::first_at_or_after`] from the Line Index: `None` when it cannot
+    /// say (a row without a Line Index, a clock that is not its timestamp's).
+    fn first_at_or_after_by_index(&self, target: u64) -> Option<Option<(usize, String)>> {
+        use log_core::index::meta::{NO_TIME, flags::OWN_TS};
+        const DAY_US: i64 = 86_400_000_000;
+        let len = self.len();
+        // Row `n`'s timestamp, own or taken (None: no Line Index).
+        let ts = |n: usize| -> Option<i64> {
+            let (f, line) = self.at(n)?;
+            Some(self.files.get(f)?.parsed.indexed.as_ref()?.meta(line)?.ts_us)
+        };
+        let own = |n: usize| -> Option<bool> {
+            let (f, line) = self.at(n)?;
+            let m = self.files.get(f)?.parsed.indexed.as_ref()?.meta(line)?;
+            Some(m.has_time() && m.flags & OWN_TS != 0)
+        };
+        // The first row at or after `at` (µs) that has a time of its own.
+        let first_from = |at: i64| -> Option<Option<usize>> {
+            let (mut lo, mut hi) = (0, len);
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                let t = ts(mid)?;
+                if t == NO_TIME || t < at { lo = mid + 1 } else { hi = mid }
+            }
+            for n in lo..len {
+                if own(n)? {
+                    return Some(Some(n));
+                }
+            }
+            Some(None)
+        };
+        let target_us = target as i64 * 1000;
+        let mut at = i64::MIN + 1;
+        loop {
+            let Some(n) = first_from(at)? else { return Some(None) };
+            let t = ts(n)?;
+            let day = t.div_euclid(DAY_US);
+            let wanted = day * DAY_US + target_us;
+            if t < wanted {
+                // Not yet in this row's day: look later in it (or the next day).
+                at = wanted;
+                continue;
+            }
+            // Check the row found: its clock is its timestamp's.
+            let time = self.parsed(n, 1).pop()?.time;
+            let clock = clock_ms(&time)?;
+            if clock as i64 != t.div_euclid(1000).rem_euclid(DAY_US / 1000) {
+                return None;
+            }
+            return Some(Some((n, time)));
+        }
+    }
+
+    /// [`Self::first_at_or_after`] by reading the rows from the top.
+    fn first_at_or_after_by_reading(&self, target: u64) -> Option<(usize, String)> {
         const CHUNK: usize = 4096;
         let mut from = 0;
         while from < self.len() {
@@ -620,6 +689,34 @@ mod tests {
         assert_eq!(s.raw(1).map(|(_, f)| f), Some("gateway.log".to_string()));
     }
 
+    #[test]
+    fn goes_to_time_from_the_index_as_reading_does() {
+        let d = Dir::new("gototime");
+        // Lines before the first time, Continuation Lines, three days, a day skipped.
+        let a = d.file(
+            "app.log",
+            "banner\n2026-12-08 22:00:00.000 INFO a one\n  at x\n2026-12-08 23:30:00.500 WARN a two\n2026-12-09 01:00:00.000 INFO a three\n  at y\n  at z\n2026-12-09 12:00:00.000 INFO a four\n2026-12-11 05:00:00.000 INFO a five\n",
+        );
+        let b = d.file("gw.log", "2026-12-08 23:00:00.000 INFO g one\n2026-12-09 23:59:59.999 INFO g two\n");
+        let z = d.file("zoned.log", "2026-12-08T10:00:01.000+02:00 INFO z one\n2026-12-08T10:00:05.000+02:00 INFO z two\n");
+        let targets = ["00:00", "01:00", "05:00", "11:59:59.999", "12:00", "21:00", "22:00:00.001", "23:15", "23:30:00.500", "23:30:00.501", "23:59:59.999", "10:00:03", "10:00:06"];
+        for paths in [vec![a.clone()], vec![a.clone(), b.clone()], vec![z.clone()]] {
+            let s = Space::open("x".into(), &paths, 4, 2).unwrap();
+            for t in targets {
+                let t = clock_ms(t).unwrap();
+                assert_eq!(s.first_at_or_after(t), s.first_at_or_after_by_reading(t), "{t} in {} files", paths.len());
+            }
+        }
+        // Found from the index, not by reading: 23:59 is first reached on the
+        // second day; 05:00 on the first (its 22:00); 23:31 never.
+        let s = Space::open("x".into(), &[a.clone(), b], 4, 2).unwrap();
+        let at = |t: &str| s.first_at_or_after_by_index(clock_ms(t).unwrap()).expect("the index answers");
+        assert!(at("23:59").is_some_and(|(_, time)| time.starts_with("2026-12-09 23:59:59.999")), "{:?}", at("23:59"));
+        let s = Space::open("x".into(), &[a], 4, 2).unwrap();
+        let at = |t: &str| s.first_at_or_after_by_index(clock_ms(t).unwrap()).expect("the index answers").map(|(n, _)| n);
+        assert_eq!((at("05:00"), at("23:30:00.500"), at("23:31")), (Some(1), Some(3), None));
+    }
+
     /// What the status bar and the ruler count, the slow way: every row read.
     fn counted_by_reading(s: &Space) -> (usize, usize, Option<u64>, Option<u64>) {
         let rows = s.parsed(0, s.len());
@@ -706,6 +803,16 @@ mod tests {
         let screens = t.elapsed();
         println!("{size} MB, {} rows: index {indexed:.2?}, open (index + count + widest) {opened:.2?}, {} errors, {} warns, widest {}", s.len(), s.stats.errors, s.stats.warns, s.widest_message());
         println!("a block of 64 rows read cold: {:.2?} ({read} rows)", screens / 200);
+        // Go to a time near the end: from the index, then by reading (as before).
+        let last = s.parsed(s.len() - 1, 1)[0].time.clone();
+        let target = clock_ms(&last).unwrap().saturating_sub(1000);
+        let t = Instant::now();
+        let fast = s.first_at_or_after(target);
+        let by_index = t.elapsed();
+        let t = Instant::now();
+        let slow = s.first_at_or_after_by_reading(target);
+        println!("go to {} near the end: from the index {by_index:.2?}, by reading {:.2?} (row {:?})", crate::file::fmt_clock(target), t.elapsed(), fast.as_ref().map(|f| f.0));
+        assert_eq!(fast, slow);
         let t = Instant::now();
         let slow = counted_by_reading(&s);
         println!("the count by reading every row (as before): {:.2?} {slow:?}", t.elapsed());
