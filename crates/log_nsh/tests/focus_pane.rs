@@ -179,6 +179,18 @@ fn lists_search_and_filter_finds_and_bookmarks() {
     type_in(&mut app, "id:fp-find", "10.20.8.4");
     app.press("id:fp-find-filter").unwrap();
     wait_until(&mut app, "Find Filter again", |a| listed(a) == vec![2, 8]);
+    // Typed fast, with no pause between: only the last Find scans and
+    // counts; the one before ("zzzz", which keeps none) never replaces it.
+    app.clear("id:fp-find").unwrap();
+    app.type_text("id:fp-find", "zzzz").unwrap();
+    app.clear("id:fp-find").unwrap();
+    app.type_text("id:fp-find", "timeout").unwrap();
+    wait_until(&mut app, "last Find wins", |a| listed(a) == vec![2]);
+    settle(&mut app, 400);
+    assert_eq!(listed(&app), vec![2], "a stale Find replaced the last one");
+    assert!(!shows(&app, "fp-notice"), "{:?}", texts(&app));
+    type_in(&mut app, "id:fp-find", "10.20.8.4");
+    wait_until(&mut app, "Find Filter again", |a| listed(a) == vec![2, 8]);
 
     // Search Highlight off in Settings › Log view: Search's matches are not
     // painted in the pane, Find's still are.

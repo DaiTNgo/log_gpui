@@ -45,10 +45,15 @@ use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use nsh_core::element::input;
 use nsh_core::prelude::*;
 use std::ops::Range;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// The most lines of a stack trace that follow their parent line.
 const MAX_TRACE: usize = 500;
+/// How long Find waits after the last key before it scans: typing a word
+/// scans once, not once per letter.
+const FIND_PAUSE: Duration = Duration::from_millis(100);
 
 /// A Focus Tab: its number and its Find (Search is the Log Space's,
 /// `Ws::query`). The open tab's Find is the signals of [`Fp`]; what is kept
@@ -140,6 +145,8 @@ pub struct Fp {
     /// Counts the works started (the lines, Find's hits), so an older result never replaces a newer one.
     seq: Signal<u64>,
     find_seq: Signal<u64>,
+    /// Find's scan under way: a newer Find stops it.
+    find_run: crate::filter_hl::Latest,
     pub list: ElementRef,
     pub find_field: ElementRef,
 }
@@ -166,6 +173,7 @@ impl Fp {
             from_pane: signal(false),
             seq: signal(0),
             find_seq: signal(0),
+            find_run: crate::filter_hl::Latest::new(),
             list: element_ref(),
             find_field: element_ref(),
         }
@@ -304,7 +312,16 @@ fn list_lines(w: Ws) {
     });
 }
 
-/// Find's hits among the listed lines.
+/// The rows of `rows` (the listed ones) that `hit` holds for, in order;
+/// `None` once `cancel` is set (a newer Find). Scanned in parts across the
+/// cores, `cancel` looked at before each part.
+pub(crate) fn find_in(rows: &[usize], cancel: &AtomicBool, hit: impl Fn(usize) -> bool + Sync) -> Option<Vec<usize>> {
+    log_core::par::filter_parts(0..rows.len(), cancel, |part, out| out.extend(part.map(|i| rows[i]).filter(|&r| hit(r))))
+}
+
+/// Find's hits among the listed lines. Typing waits for a pause
+/// ([`FIND_PAUSE`]) before it scans, and a new Find stops the scan of the
+/// one before: keys typed fast never queue full scans behind each other.
 fn find_hits(w: Ws) {
     let Ws { file, fp, root, .. } = w;
     effect(move || {
@@ -315,30 +332,37 @@ fn find_hits(w: Ws) {
         let seq = fp.find_seq.get_untracked() + 1;
         fp.find_seq.set(seq);
         match Compiled::compile(&text, rx) {
-            // Wrong text leaves the hits of the last valid Find.
+            // Wrong text leaves the hits of the last valid Find (and its scan).
             Err(_) => fp.find_bad.set(true),
             Ok(None) => {
+                fp.find_run.stop();
                 fp.find_bad.set(false);
                 fp.hits.set(Hits { seq, ..Hits::default() });
             }
             Ok(Some(c)) => {
+                let cancel = fp.find_run.start();
                 fp.find_bad.set(false);
                 let Some(sp) = sp else { return };
                 let c = Arc::new(c);
                 root.run(|| {
-                    spawn(async move {
-                        let (space, c2, rows) = (sp.space.clone(), c.clone(), l.rows.clone());
-                        let Ok(hits) = blocking(move || {
-                            let at = log_core::par::filter_range(0..rows.len(), |i| space.line_text(rows[i]).is_some_and(|t| c2.is_match(&t)));
-                            at.into_iter().map(|i| rows[i]).collect::<Vec<_>>()
-                        })
-                        .await
-                        else {
+                    set_timeout(FIND_PAUSE, move || {
+                        // Typed again since: that Find scans instead.
+                        if fp.find_seq.get_untracked() != seq {
                             return;
-                        };
-                        if fp.hits.with_untracked(|h| h.seq < seq) {
-                            fp.hits.set(Hits { seq, compiled: Some(c), rows: Arc::new(hits) });
                         }
+                        spawn(async move {
+                            let (space, c2, rows) = (sp.space.clone(), c.clone(), l.rows.clone());
+                            let Ok(Some(hits)) = blocking(move || {
+                                find_in(&rows, &cancel, |r| space.line_text(r).is_some_and(|t| c2.is_match(&t)))
+                            })
+                            .await
+                            else {
+                                return;
+                            };
+                            if fp.hits.with_untracked(|h| h.seq < seq) {
+                                fp.hits.set(Hits { seq, compiled: Some(c), rows: Arc::new(hits) });
+                            }
+                        });
                     });
                 });
             }
@@ -1319,5 +1343,28 @@ mod tests {
         assert!(t.narrows());
         t.find_filter = false;
         assert!(!t.narrows());
+    }
+}
+
+#[cfg(test)]
+mod find_tests {
+    use super::find_in;
+    use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn finds_the_listed_rows_in_order_across_parts() {
+        let rows: Vec<usize> = (0..50_000).map(|i| i * 3).collect();
+        let go = AtomicBool::new(false);
+        let hits = find_in(&rows, &go, |r| r % 7 == 0).unwrap();
+        let want: Vec<usize> = rows.iter().copied().filter(|r| r % 7 == 0).collect();
+        assert_eq!(hits, want);
+    }
+
+    #[test]
+    fn a_stopped_find_gives_nothing() {
+        let rows: Vec<usize> = (0..50_000).collect();
+        let stop = AtomicBool::new(true);
+        assert!(find_in(&rows, &stop, |_| true).is_none());
+        assert!(find_in(&rows[..10], &stop, |_| true).is_none());
     }
 }

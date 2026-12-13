@@ -10,12 +10,13 @@ use crate::state::Ws;
 use log_core::column_key::ColumnKey;
 use log_core::filter::{FilterPass, FilterState, parse_time_bound};
 use log_core::filter_index::{ColumnIndex, ViewIndexRead};
-use log_core::highlight::{HighlightRule, MESSAGE_COLUMN, paint_rows_with};
+use log_core::highlight::{HighlightRule, MESSAGE_COLUMN, paint_rows_cancellable};
 use log_core::palette::{HighlightColor, Hue, Shade, Tone};
 use log_core::rows::Rows;
 use log_core::search_expr::{Matcher, parse};
 use nsh_core::prelude::*;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The six hues of a new Highlight Rule's swatches, from the Highlight Palette.
 pub const RULE_HUES: [Hue; 6] = [Hue::Orange, Hue::Amber, Hue::Green, Hue::Blue, Hue::Purple, Hue::Pink];
@@ -166,6 +167,48 @@ impl Paints {
     }
 }
 
+/// The flag of one run of a work off the UI thread: set, the run stops.
+#[derive(Clone, Default)]
+struct Flag(Arc<AtomicBool>);
+
+impl PartialEq for Flag {
+    fn eq(&self, o: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &o.0)
+    }
+}
+
+/// The latest run of a work (the Filter's rows, the paints, Focus Find):
+/// starting one stops the one before, so a change made again while a run
+/// is under way never leaves full scans queued behind each other.
+#[derive(Clone, Copy)]
+pub struct Latest(Signal<Flag>);
+
+impl Latest {
+    pub fn new() -> Self {
+        Latest(signal(Flag::default()))
+    }
+
+    /// Stops the run under way, if any, and gives the new run's flag.
+    pub fn start(self) -> Arc<AtomicBool> {
+        self.0.with_untracked(|f| f.0.store(true, Ordering::Relaxed));
+        let flag = Flag::default();
+        let out = flag.0.clone();
+        self.0.set(flag);
+        out
+    }
+
+    /// Stops the run under way, if any.
+    pub fn stop(self) {
+        self.0.with_untracked(|f| f.0.store(true, Ordering::Relaxed));
+    }
+}
+
+impl Default for Latest {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Every signal of the Filter and Highlights panels; one field of [`Ws`].
 #[derive(Clone, Copy)]
 pub struct FilterHl {
@@ -207,6 +250,9 @@ pub struct FilterHl {
     /// Counts the works started, so an older result never replaces a newer one.
     seq: Signal<u64>,
     pass_seq: Signal<u64>,
+    /// The runs under way of the passing rows and of the paints.
+    pass_run: Latest,
+    paint_run: Latest,
 }
 
 impl FilterHl {
@@ -235,6 +281,8 @@ impl FilterHl {
             next_id: signal(1),
             seq: signal(0),
             pass_seq: signal(0),
+            pass_run: Latest::new(),
+            paint_run: Latest::new(),
         }
     }
 
@@ -293,6 +341,8 @@ impl FilterHl {
         });
         // The rows that pass.
         effect(move || {
+            // A Filter changed again stops the run of the one before.
+            let cancel = fh.pass_run.start();
             let Some(sp) = file.get() else {
                 fh.passing.set(None);
                 return;
@@ -303,16 +353,16 @@ impl FilterHl {
             fh.pass_seq.set(seq);
             let (id, space) = (sp.key(), sp.space);
             spawn(async move {
-                let Ok(rows) = blocking(move || {
+                let Ok(Some(rows)) = blocking(move || {
                     let n = space.len();
                     if !f.is_applied() {
-                        return FilterPass::All { rows: n };
+                        return Some(FilterPass::All { rows: n });
                     }
                     space.with_rows(|rows, idx| {
                         let newest = idx.time_span().map(|(_, last)| last);
                         let range = (resolve(&f.time_range.from, newest), resolve(&f.time_range.to, newest));
                         f.set_time_range(&range.0, &range.1);
-                        FilterPass::from(f.evaluate(idx, rows))
+                        f.evaluate_cancellable(idx, rows, &cancel).map(FilterPass::from)
                     })
                 })
                 .await
@@ -326,6 +376,8 @@ impl FilterHl {
         });
         // The paint of each row.
         effect(move || {
+            // Rules changed again stop the run of the ones before.
+            let cancel = fh.paint_run.start();
             let Some(sp) = file.get() else {
                 fh.paints.set(None);
                 return;
@@ -339,7 +391,7 @@ impl FilterHl {
             }
             spawn(async move {
                 let colors: Vec<u32> = rules.iter().map(|r| r.color).collect();
-                let Ok(rows) = blocking(move || space.with_rows(|rows, idx| paint(&rules, rows, idx))).await else { return };
+                let Ok(Some(rows)) = blocking(move || space.with_rows(|rows, idx| paint(&rules, rows, idx, &cancel))).await else { return };
                 if fh.paints.with_untracked(|p| p.as_ref().is_none_or(|p| p.seq < seq || p.space != id)) {
                     fh.paints.set(Some(Paints { space: id, seq, rows: Arc::new(rows), colors }));
                 }
@@ -598,7 +650,9 @@ pub fn time_ok(typed: &str) -> bool {
 }
 
 /// The byte of each row: the first rule in the list that matches it, from 1.
-fn paint<R: Rows + ?Sized>(rules: &[Rule], rows: &R, idx: &ViewIndexRead) -> Vec<u8> {
+/// The rows are painted in parts across the cores; `None` once `cancel` is
+/// set (the rules changed again).
+fn paint<R: Rows + ?Sized>(rules: &[Rule], rows: &R, idx: &ViewIndexRead, cancel: &AtomicBool) -> Option<Vec<u8>> {
     let n = rows.len();
     // Column rules go through log_core's paint (by value ids where the index keeps them).
     let col: Vec<(usize, HighlightRule)> = rules
@@ -610,7 +664,7 @@ fn paint<R: Rows + ?Sized>(rules: &[Rule], rows: &R, idx: &ViewIndexRead) -> Vec
         })
         .collect();
     let col_rules: Vec<HighlightRule> = col.iter().map(|(_, h)| h.clone()).collect();
-    let by_col = paint_rows_with(&col_rules, rows, Some(idx), 0);
+    let by_col = paint_rows_cancellable(&col_rules, rows, Some(idx), 0, cancel)?;
     let exprs: Vec<(usize, Matcher)> = rules
         .iter()
         .enumerate()
@@ -619,18 +673,18 @@ fn paint<R: Rows + ?Sized>(rules: &[Rule], rows: &R, idx: &ViewIndexRead) -> Vec
             _ => None,
         })
         .collect();
-    (0..n)
-        .map(|row| {
-            let c = by_col.get(row).map(|p| col[p.rule].0);
-            let first_expr = c.unwrap_or(usize::MAX);
-            let e = if exprs.iter().any(|(i, _)| *i < first_expr) {
-                rows.get(row).and_then(|entry| exprs.iter().take_while(|(i, _)| *i < first_expr).find(|(_, m)| m.is_match(&entry.raw_line)).map(|(i, _)| *i))
-            } else {
-                None
-            };
-            e.or(c).map_or(0, |i| (i + 1).min(255) as u8)
-        })
-        .collect()
+    let byte = |row: usize| {
+        let c = by_col.get(row).map(|p| col[p.rule].0);
+        let first_expr = c.unwrap_or(usize::MAX);
+        let e = if exprs.iter().any(|(i, _)| *i < first_expr) {
+            rows.get(row).and_then(|entry| exprs.iter().take_while(|(i, _)| *i < first_expr).find(|(_, m)| m.is_match(&entry.raw_line)).map(|(i, _)| *i))
+        } else {
+            None
+        };
+        e.or(c).map_or(0, |i| (i + 1).min(255) as u8)
+    };
+    let parts = log_core::par::map_parts(0..n, cancel, |part| part.map(byte).collect::<Vec<u8>>())?;
+    Some(parts.concat())
 }
 
 #[cfg(test)]
