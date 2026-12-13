@@ -189,10 +189,11 @@ pub fn remove_in(root: &Path, path: &Path) {
 }
 
 /// Drops from the Index Cache at `root` the caches of files `wanted` does
-/// not keep, those not opened for long, and broken ones. How many went.
-pub fn sweep_in(root: &Path, wanted: impl Fn(&Path) -> bool) -> usize {
+/// not keep, those not opened for long, and broken ones; what was written
+/// or opened from `before` on stays. How many went.
+pub fn sweep_in(root: &Path, wanted: impl Fn(&Path) -> bool, before: std::time::SystemTime) -> usize {
     let open = open_files();
-    IndexCache::new(root.to_path_buf(), 0).sweep(|p| wanted(Path::new(p)) || open.iter().any(|o| same_file(o, p)))
+    IndexCache::new(root.to_path_buf(), 0).sweep(|p| wanted(Path::new(p)) || open.iter().any(|o| same_file(o, p)), before)
 }
 
 /// Whether the paths `a` and `b` name the same file, as the cache compares
@@ -361,7 +362,7 @@ mod tests {
             let f = indexed_through(&c, p, format(), Vec::new(), false).unwrap();
             write_now(&c, p, &f, &format());
         }
-        assert_eq!(sweep_in(&c.root, |p| p == a), 1);
+        assert_eq!(sweep_in(&c.root, |p| p == a, std::time::SystemTime::now() + std::time::Duration::from_secs(60)), 1);
         assert!(c.lines_of(&name_of(&a)).is_some() && c.lines_of(&name_of(&b)).is_none());
         remove_in(&c.root, &a);
         assert!(c.lines_of(&name_of(&a)).is_none());

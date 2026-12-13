@@ -65,17 +65,17 @@ fn start_in(spaces: Vec<SpaceEntry>, copies: PathBuf, cache: PathBuf, index: Pat
     let before = SystemTime::now();
     std::thread::Builder::new()
         .name("disk-sweep".into())
-        .spawn(move || sweep(&spaces, &copies, &cache, before) + sweep_index_cache(&spaces, &cache, &index))
+        .spawn(move || sweep(&spaces, &copies, &cache, before) + sweep_index_cache(&spaces, &cache, &index, before))
         .ok()
 }
 
 /// Drops from the Index Cache at `index` the caches of files none of
 /// `spaces` reads (nor an open tab), those not opened for long, and broken
-/// ones. How many went.
-pub fn sweep_index_cache(spaces: &[SpaceEntry], cache: &Path, index: &Path) -> usize {
+/// ones; what was written or opened from `before` on stays. How many went.
+pub fn sweep_index_cache(spaces: &[SpaceEntry], cache: &Path, index: &Path, before: SystemTime) -> usize {
     let abs = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
     let keep: HashSet<PathBuf> = kept(spaces, cache).iter().map(|p| abs(p)).collect();
-    crate::index_cache::sweep_in(index, |p| keep.contains(&abs(p)))
+    crate::index_cache::sweep_in(index, |p| keep.contains(&abs(p)), before)
 }
 
 #[cfg(test)]
@@ -227,10 +227,31 @@ mod tests {
             store.write_encoded(&f.to_string_lossy(), "k", &Default::default(), b"x", 1, &[]).unwrap();
         }
         let spaces = vec![entry(1, vec![SourceSpec::Local(read.clone()), copy_of(&copy)])];
-        assert_eq!(sweep_index_cache(&spaces, &cache, &index), 1);
+        assert_eq!(sweep_index_cache(&spaces, &cache, &index, now()), 1);
         let has = |p: &Path| store.lines_of(&p.to_string_lossy()).is_some();
         assert!(has(&read) && has(&copy) && !has(&unread));
         assert!(read.exists() && copy.exists() && unread.exists(), "the files themselves stay");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_index_cache_written_while_the_sweep_runs_stays() {
+        use log_core::index::cache::IndexCache;
+        let (root, _copies, cache) = config("index_meanwhile");
+        let index = root.join("index-cache");
+        let store = IndexCache::new(index.clone(), 64);
+        let asked = SystemTime::now() - std::time::Duration::from_secs(60);
+        // Opened after the sweep was asked for, read by no saved Log Space.
+        let new = root.join("new.log");
+        put(&new);
+        store.write_encoded(&new.to_string_lossy(), "k", &Default::default(), b"x", 1, &[]).unwrap();
+        // Being written: its folder has no meta.json yet.
+        let writing = index.join("00000000000000ff");
+        put(&writing.join("index.bin.tmp"));
+        assert_eq!(sweep_index_cache(&[], &cache, &index, asked), 0);
+        assert!(store.lines_of(&new.to_string_lossy()).is_some() && writing.exists());
+        // Asked for after: both go.
+        assert_eq!(sweep_index_cache(&[], &cache, &index, now()), 2);
         let _ = std::fs::remove_dir_all(&root);
     }
 
