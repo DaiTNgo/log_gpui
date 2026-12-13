@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] log_gpui is no longer a workspace member; its folder is untouched
 - [ ] The glob-list helper lives with the Log Format in log_core; log_nsh calls it there

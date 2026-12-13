@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Palette commands use owned strings and a closure for run
 - [ ] The running-command thread-local, the leak table and the prefix parser are gone

@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] The index trait has a distinct name (e.g. ByteSource)
 - [ ] log_core and log_nsh build; index tests pass

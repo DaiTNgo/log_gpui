@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Five modules, same public names re-exported
 - [ ] Release build does not contain the fake remote

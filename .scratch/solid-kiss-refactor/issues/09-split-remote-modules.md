@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Hub, auth and session are separate modules
 - [ ] ssh-config parsing and app import are separate modules
