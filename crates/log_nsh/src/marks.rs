@@ -1047,5 +1047,5 @@ pub(crate) fn painted(line: &str, size: f32, paint: &[(std::ops::Range<usize>, u
     }
     let syn: Vec<crate::layers::Span> = spans_of(line).into_iter().map(|sp| (sp.start..sp.end, sp.color)).collect();
     let out = mono("").text_size(px(size)).text_color(rgb(pal::SYN_TEXT.get()));
-    crate::layers::render_layers(line, out, 0..line.len(), &[&syn, paint], |on| crate::layers::Paint { fg: on[0], bg: on[1], id: None })
+    crate::layers::render_layers(line, out, 0..line.len(), &[&syn, paint], |on| crate::layers::Paint { fg: on[0], bg: on[1], hit: false, id: None })
 }

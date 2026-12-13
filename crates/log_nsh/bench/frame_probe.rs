@@ -7,6 +7,7 @@
 //! cargo bench --bench frame_probe
 //! LOG_PROBE_LINES=200000 cargo bench --bench frame_probe   # a smaller file
 //! LOG_PROBE_PAINT=1 cargo bench --bench frame_probe   # Text Highlights and Markers on
+//! LOG_PROBE_SEARCH='gateway || orders' cargo bench --bench frame_probe   # a Search on
 //! ```
 //!
 //! It writes a file of `LOG_PROBE_LINES` rows (1,000,000 by default, kept in
@@ -289,6 +290,8 @@ fn main() {
     if paint {
         log_nsh::probe::seed_paint();
     }
+    // A Search typed once the file is open: its Matches painted in the rows.
+    let search = std::env::var("LOG_PROBE_SEARCH").ok().filter(|q| !q.is_empty());
 
     let t = Instant::now();
     let path = big_file(lines);
@@ -329,6 +332,21 @@ fn main() {
         if paint { ", Text Highlights and Markers on" } else { "" }
     );
     wait(&mut app, 300);
+    if let Some(q) = &search {
+        let t = Instant::now();
+        app.type_text("id:search", q).unwrap();
+        let mut found = false;
+        for _ in 0..1200 {
+            if texts(&app).iter().any(|t| t.ends_with(" matches")) {
+                found = true;
+                break;
+            }
+            wait(&mut app, 50);
+        }
+        assert!(found, "the Search found nothing: {:?}", texts(&app));
+        println!("Search {q:?} on in {:.2?}", t.elapsed());
+        wait(&mut app, 300);
+    }
 
     PHASE.store(1, Relaxed);
     for _ in 0..20 {

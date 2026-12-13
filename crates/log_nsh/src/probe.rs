@@ -32,8 +32,9 @@ pub fn switch_on() {
     ON.store(true, Relaxed);
 }
 
-/// Rows of the Main View carry no test ids (`grid::RowId`), as in the app
-/// shipped, in a build for tests: for the frame probe, which is one.
+/// Rows of the Main View and the Focus Pane carry no test ids
+/// (`grid::RowId`, and their painted Matches), as in the app shipped, in a
+/// build for tests: for the frame probe and a test, which are ones.
 #[cfg(any(test, feature = "testing"))]
 pub fn without_row_ids() {
     NO_ROW_IDS.store(true, Relaxed);
@@ -46,6 +47,13 @@ static NO_ROW_IDS: AtomicBool = AtomicBool::new(false);
 #[cfg(any(test, feature = "testing"))]
 pub(crate) fn row_ids() -> bool {
     !NO_ROW_IDS.load(Relaxed)
+}
+
+/// Rows carry no test ids in the app as shipped.
+#[cfg(not(any(test, feature = "testing")))]
+#[inline(always)]
+pub(crate) fn row_ids() -> bool {
+    false
 }
 
 /// Starts the app with Text Highlights on, and Markers on many rows of no

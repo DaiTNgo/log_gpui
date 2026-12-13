@@ -31,7 +31,7 @@
 //! (`saved::ViewState`): nothing of it is kept over a restart or a closed tab.
 
 use crate::file::{ParsedRow, spans_of};
-use crate::grid::{Gutter, GutterState, at_or, cell, cell_paint, gutter, text_cell};
+use crate::grid::{Gutter, GutterState, RowId, at_or, cell, cell_paint, gutter, text_cell};
 use crate::marks::CellAt;
 use crate::kit::*;
 use crate::layers::{Paint, Span, hit_spans, render_layers};
@@ -919,25 +919,28 @@ fn with_line<T>(cache: &Mutex<LinesRead>, sp: &SharedSpace, shown: &[usize], i: 
 
 /// `s` with Syntax Color (`syntax`), what Search finds (`search`, its own
 /// colors), Find's hits (`find`, yellow, over Search's) and Markers behind.
-/// The painted stretches are `<id>-hit-k` and `<id>-find-k`, for tests.
+/// The painted stretches are `<id>-hit-k` and `<id>-find-k`, for tests:
+/// named only in a build for tests, and only when there is a hit.
 #[allow(clippy::too_many_arguments)]
-fn painted(s: &str, color: u32, syntax: bool, search: Option<&Compiled>, find: Option<&Compiled>, find_here: bool, marks: &[(Range<usize>, u32)], id: &str) -> Text {
+fn painted(s: &str, color: u32, syntax: bool, search: Option<&Compiled>, find: Option<&Compiled>, find_here: bool, marks: &[(Range<usize>, u32)], id: impl FnOnce() -> String) -> Text {
     let syn: Vec<Span> = if syntax { spans_of(s).into_iter().map(|sp| (sp.start..sp.end, sp.color)).collect() } else { Vec::new() };
     let hits = search.map(|c| hit_spans(&c.ranges(s), |i| c.color(i))).unwrap_or_default();
     let finds = find.map(|c| hit_spans(&c.ranges(s), |_| 0)).unwrap_or_default();
+    let id = (!(hits.is_empty() && finds.is_empty()) && crate::probe::row_ids()).then(id);
     let (mut kh, mut kf) = (0usize, 0usize);
     render_layers(s, mono("").text_color(rgb(color)), 0..s.len(), &[&syn, &hits, &finds, marks], |on| {
         let (fg, hit, found, mark) = (on[0], on[1], on[2], on[3]);
-        let (bg, id) = if found.is_some() {
+        let (bg, name) = if found.is_some() {
             kf += 1;
-            (Some(if find_here { pal::FIND_CURRENT.get() } else { pal::FIND.get() }), Some(format!("{id}-find-{}", kf - 1)))
+            (Some(if find_here { pal::FIND_CURRENT.get() } else { pal::FIND.get() }), Some(("find", kf - 1)))
         } else if let Some(c) = hit {
             kh += 1;
-            (Some(hit_bg(c, false)), Some(format!("{id}-hit-{}", kh - 1)))
+            (Some(hit_bg(c, false)), Some(("hit", kh - 1)))
         } else {
             (mark, None)
         };
-        Paint { fg, bg, id }
+        let id = name.and_then(|(what, k)| id.as_ref().map(|id| format!("{id}-{what}-{k}")));
+        Paint { fg, bg, hit: name.is_some(), id }
     })
 }
 
@@ -950,7 +953,6 @@ fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, current: bool, cont: bool, raw
     // Untracked: the row is drawn again when it changes (`line_list`'s
     // memo), not whenever anything of the Bookmarks does (a note typed).
     let kept = untracked(|| w.in_bookmark(n));
-    let id = format!("fp-{}", n + 1);
     // The gutter shows the line's number in its file.
     let ln = w.file.with_untracked(|f| f.as_ref().and_then(|f| f.space.place(n)).map_or(n + 1, |(_, l)| l + 1));
     // Markers and Text Highlights, in bytes of the stored line.
@@ -960,8 +962,8 @@ fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, current: bool, cont: bool, raw
         if cont {
             return v.child(mono("_").text_color(rgb(pal::GHOST.get())));
         }
-        let body = painted(s, color, false, search, find, find_here, &marks(place, s), &format!("{id}-{part}"));
-        text_cell(v, w, n, &format!("fp-{part}"), s, place).test_id(&format!("fp-{part}-{}", n + 1)).child(body)
+        let body = painted(s, color, false, search, find, find_here, &marks(place, s), || format!("fp-{}-{part}", n + 1));
+        text_cell(v, w, n, &format!("fp-{part}"), s, place).row_id(|| format!("fp-{part}-{}", n + 1)).child(body)
     };
     let wd = w.widths.get();
     let mut v = view()
@@ -990,8 +992,8 @@ fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, current: bool, cont: bool, raw
     {
         // A stack trace line shows its whole text.
         let (msg, place) = if cont { (raw, CellAt::At(0)) } else { (r.message.as_str(), at_or(r.at.message, true)) };
-        let body = painted(msg, pal::SYN_TEXT.get(), syntax, search, find, find_here, &marks(place, msg), &id).text_size(px(font::MONO));
-        v = v.child(text_cell(view().flex_1().px(px(sp::MD)).overflow_hidden(), w, n, "fp-msg", msg, place).test_id(&format!("fp-msg-{}", n + 1)).child(body));
+        let body = painted(msg, pal::SYN_TEXT.get(), syntax, search, find, find_here, &marks(place, msg), || format!("fp-{}", n + 1)).text_size(px(font::MONO));
+        v = v.child(text_cell(view().flex_1().px(px(sp::MD)).overflow_hidden(), w, n, "fp-msg", msg, place).row_id(|| format!("fp-msg-{}", n + 1)).child(body));
     }
     v
 }
@@ -1209,7 +1211,7 @@ fn line_list(w: Ws, row_h: f32, syntax: bool, hscroll_w: Signal<f32>) -> impl In
                     }
                     w.lines_menu(n, e.page_position)
                 })
-                .test_id(&format!("fp-row-{}", n + 1));
+                .row_id(|| format!("fp-row-{}", n + 1));
             match paint {
                 Some(c) if !current => {
                     let c = crate::filter_hl::row_ground(c);
