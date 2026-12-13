@@ -41,6 +41,24 @@ fn push_folded(segment: &str, out: &mut Vec<char>) {
 
 /// Fold `text` for comparison: NFC, then Unicode lowercase.
 pub fn fold(text: &str) -> String {
+    folded(text).into_owned()
+}
+
+/// `fold` without a copy when there is nothing to fold: ASCII text is
+/// folded byte by byte (it is already NFC), and borrowed when it has no
+/// capital letter.
+pub fn folded(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.is_ascii() {
+        return if text.bytes().any(|b| b.is_ascii_uppercase()) {
+            text.to_ascii_lowercase().into()
+        } else {
+            text.into()
+        };
+    }
+    fold_unicode(text).into()
+}
+
+fn fold_unicode(text: &str) -> String {
     let mut out = Vec::with_capacity(text.len());
     let mut pos = 0;
     while pos < text.len() {
@@ -148,5 +166,19 @@ impl Needle {
     /// Whether `hay` equals the needle as a whole.
     pub(crate) fn equals(&self, hay: &str) -> bool {
         self.match_at(hay, 0) == Some(hay.len())
+    }
+}
+
+#[cfg(test)]
+mod fold_tests {
+    use super::*;
+
+    #[test]
+    fn ascii_folds_like_unicode() {
+        for text in ["", "abc", "Hello World", "ERROR [Main] x=1", "\t\0~MiXeD-123"] {
+            assert_eq!(fold(text), fold_unicode(text), "{text:?}");
+        }
+        assert!(matches!(folded("already lower"), std::borrow::Cow::Borrowed(_)));
+        assert_eq!(fold("ÉCOLE e\u{301}"), "école é");
     }
 }

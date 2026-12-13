@@ -67,7 +67,7 @@ impl FileIndex {
 fn raw_meta(text: &[u8], format: Option<&CompiledFormat>) -> RawMeta {
     let line = String::from_utf8_lossy(text);
     let event = parse_line_with(0, &line, format);
-    let entry = LogEntry::from_event(&event);
+    let entry = LogEntry::from_event(event);
     RawMeta { not_utf8: matches!(line, Cow::Owned(_)), ..RawMeta::of_entry(&entry) }
 }
 
