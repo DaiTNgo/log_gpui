@@ -14,8 +14,9 @@
 //! Settings: the Index Cache switch (off: every cache goes) and its limit.
 //! Past the limit the caches opened longest ago go, never those of the
 //! files the open tabs read. At start, the caches of files no saved Log
-//! Space reads go (`disk_sweep`); a removed Log Space's go with its data
-//! (`space_cleanup`).
+//! Space reads go (`disk_sweep`), then the first pass of the limit runs,
+//! keeping the saved Log Spaces' files too (their tabs are opening); a
+//! removed Log Space's go with its data (`space_cleanup`).
 
 use log_core::index::cache::{self, Found, IndexCache, REWRITE_GROWTH, WORTH_BYTES, WORTH_TIME};
 use log_core::index::file::{Extended, IndexedFile};
@@ -39,6 +40,10 @@ static ENABLED: AtomicBool = AtomicBool::new(false);
 static LIMIT_MB: AtomicU64 = AtomicU64::new(DEFAULT_LIMIT_MB);
 /// The files the open tabs read: their caches stay whatever the limit.
 static OPEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Whether the first pass of the limit ran (`first_limit_pass`). Until it
+/// has, the files of the saved Log Spaces opening are not known, so
+/// turning the cache on does not run one.
+static STARTED: AtomicBool = AtomicBool::new(false);
 
 /// The folder of the Index Caches.
 pub fn root() -> PathBuf {
@@ -65,16 +70,55 @@ fn open_files() -> Vec<String> {
 pub fn set(enabled: bool, mb: u64) {
     let was = ENABLED.swap(enabled, Ordering::AcqRel);
     let old_mb = LIMIT_MB.swap(mb.max(1), Ordering::AcqRel);
-    let work: Box<dyn FnOnce(PathBuf) + Send> = match (was, enabled) {
-        (true, false) => Box::new(|root| IndexCache::new(root, 0).clear()),
-        (_, true) if !was || old_mb != mb.max(1) => {
+    let work: Box<dyn FnOnce(PathBuf) + Send> = match work_of(was, enabled, old_mb != mb.max(1), STARTED.load(Ordering::Acquire)) {
+        Some(Work::Clear) => Box::new(|root| IndexCache::new(root, 0).clear()),
+        Some(Work::Limit) => {
             let (limit, keep) = (limit_mb(), open_files());
             Box::new(move |root| IndexCache::new(root, limit).keep_within_limit(&keep))
         }
-        _ => return,
+        None => return,
     };
     let root = root();
     let _ = std::thread::Builder::new().name("index-cache".into()).spawn(move || work(root));
+}
+
+#[derive(Debug, PartialEq)]
+enum Work {
+    Clear,
+    Limit,
+}
+
+/// What a change of the setting asks for: the cache was on (`was`) and is
+/// now (`enabled`), its limit changed or not. Before the first pass of the
+/// limit (`started`), none is run: `first_limit_pass` runs it.
+fn work_of(was: bool, enabled: bool, limit_changed: bool, started: bool) -> Option<Work> {
+    match (was, enabled) {
+        (true, false) => Some(Work::Clear),
+        (_, true) if (!was || limit_changed) && started => Some(Work::Limit),
+        _ => None,
+    }
+}
+
+/// The first pass of the limit, on a thread of its own, once the files the
+/// saved Log Spaces read are known (`saved`): their caches stay as the open
+/// tabs' do, since their tabs are being opened.
+pub fn first_limit_pass(saved: Vec<PathBuf>) {
+    let root = root();
+    let _ = std::thread::Builder::new().name("index-cache".into()).spawn(move || first_limit_pass_in(&root, &saved));
+}
+
+/// [`first_limit_pass`] where it is called, on the Index Cache at `root`.
+pub fn first_limit_pass_in(root: &Path, saved: &[PathBuf]) {
+    STARTED.store(true, Ordering::Release);
+    if ENABLED.load(Ordering::Acquire) {
+        limit_pass(&IndexCache::new(root.to_path_buf(), limit_mb()), open_files(), saved);
+    }
+}
+
+/// `c` brought within its limit, the caches of `open` and `saved` kept.
+fn limit_pass(c: &IndexCache, mut open: Vec<String>, saved: &[PathBuf]) {
+    open.extend(saved.iter().map(|p| name_of(p)));
+    c.keep_within_limit(&open);
 }
 
 /// Keeps what the reading threads know in step with the window: the
@@ -189,17 +233,22 @@ pub fn remove_in(root: &Path, path: &Path) {
 }
 
 /// Drops from the Index Cache at `root` the caches of files `wanted` does
-/// not keep, those not opened for long, and broken ones. How many went.
-pub fn sweep_in(root: &Path, wanted: impl Fn(&Path) -> bool) -> usize {
+/// not keep, those not opened for long, and broken ones; what was written
+/// or opened from `before` on stays. How many went.
+pub fn sweep_in(root: &Path, wanted: impl Fn(&Path) -> bool, before: std::time::SystemTime) -> usize {
     let open = open_files();
-    IndexCache::new(root.to_path_buf(), 0).sweep(|p| wanted(Path::new(p)) || open.iter().any(|o| same_file(o, p)))
+    IndexCache::new(root.to_path_buf(), 0).sweep(|p| wanted(Path::new(p)) || open.iter().any(|o| same_file(o, p)), before)
 }
 
 /// Whether the paths `a` and `b` name the same file, as the cache compares
 /// them (made absolute).
 pub fn same_file(a: &str, b: &str) -> bool {
-    let abs = |p: &str| std::path::absolute(p).unwrap_or_else(|_| PathBuf::from(p));
-    abs(a) == abs(b)
+    absolute(Path::new(a)) == absolute(Path::new(b))
+}
+
+/// `p` as the cache names its file: made absolute (as given when it cannot be).
+pub fn absolute(p: &Path) -> PathBuf {
+    std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
 #[cfg(test)]
@@ -351,6 +400,29 @@ mod tests {
     }
 
     #[test]
+    fn the_first_limit_pass_waits_for_the_saved_log_spaces_and_keeps_their_files() {
+        // Turned on at start, before the saved Log Spaces' files are known: no pass.
+        assert_eq!(work_of(false, true, false, false), None);
+        assert_eq!(work_of(true, true, true, false), None);
+        assert_eq!(work_of(true, false, false, false), Some(Work::Clear));
+        // Once it ran, a change of the setting runs one.
+        assert_eq!(work_of(false, true, false, true), Some(Work::Limit));
+        assert_eq!(work_of(true, true, true, true), Some(Work::Limit));
+        assert_eq!(work_of(true, true, false, true), None);
+        // The first pass: over the limit, the saved Log Space's file keeps its cache.
+        let d = Dir::new("first_pass");
+        let c = store_in(&d);
+        let (saved, other) = (d.0.join("saved.log"), d.0.join("other.log"));
+        for p in [&saved, &other] {
+            write_lines(p, 0, 500, false);
+            let f = indexed_through(&c, p, format(), Vec::new(), false).unwrap();
+            write_now(&c, p, &f, &format());
+        }
+        limit_pass(&IndexCache { root: c.root.clone(), limit_bytes: 1 }, Vec::new(), std::slice::from_ref(&saved));
+        assert!(c.lines_of(&name_of(&saved)).is_some() && c.lines_of(&name_of(&other)).is_none());
+    }
+
+    #[test]
     fn the_sweep_and_a_removal_clear_only_what_they_name() {
         let d = Dir::new("sweep");
         let c = store_in(&d);
@@ -361,7 +433,7 @@ mod tests {
             let f = indexed_through(&c, p, format(), Vec::new(), false).unwrap();
             write_now(&c, p, &f, &format());
         }
-        assert_eq!(sweep_in(&c.root, |p| p == a), 1);
+        assert_eq!(sweep_in(&c.root, |p| p == a, std::time::SystemTime::now() + std::time::Duration::from_secs(60)), 1);
         assert!(c.lines_of(&name_of(&a)).is_some() && c.lines_of(&name_of(&b)).is_none());
         remove_in(&c.root, &a);
         assert!(c.lines_of(&name_of(&a)).is_none());

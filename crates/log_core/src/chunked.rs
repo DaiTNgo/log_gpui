@@ -89,7 +89,8 @@ impl<T: Clone> Chunked<T> {
     }
 
     /// Whether `o` holds its chunks: one is the other with items added, or
-    /// they are copies.
+    /// they are copies. For tests (this crate's and `log_nsh`'s) only.
+    #[doc(hidden)]
     pub fn shares_with(&self, o: &Self) -> bool {
         self.chunks.first().zip(o.chunks.first()).is_some_and(|(a, b)| Arc::ptr_eq(a, b))
     }

@@ -367,12 +367,15 @@ impl IndexCache {
 
     /// Drop the caches of files no Log Space reads any more (`wanted` says
     /// of a file's path), those not opened for `MAX_AGE`, and folders that
-    /// are not a whole cache. How many were dropped.
-    pub fn sweep(&self, wanted: impl Fn(&str) -> bool) -> usize {
+    /// are not a whole cache. A folder changed at or after `before` (a
+    /// cache written or opened since the sweep was asked for, or one being
+    /// written, with no `meta.json` yet) stays. How many were dropped.
+    pub fn sweep(&self, wanted: impl Fn(&str) -> bool, before: SystemTime) -> usize {
         let oldest = now_secs().saturating_sub(MAX_AGE.as_secs());
         let mut dropped = 0;
         for (dir, meta) in self.entries() {
-            let keep = meta.is_some_and(|m| m.opened >= oldest && wanted(&m.path));
+            let new = std::fs::metadata(&dir).and_then(|m| m.modified()).is_ok_and(|at| at >= before);
+            let keep = new || meta.is_some_and(|m| m.opened >= oldest && wanted(&m.path));
             if !keep {
                 let _ = std::fs::remove_dir_all(&dir);
                 dropped += 1;
@@ -603,7 +606,11 @@ mod tests {
         cached(&cache, &paths[1], "k");
         let wanted: Vec<String> =
             [&paths[0], &paths[1]].iter().map(|p| std::path::absolute(p).unwrap().to_string_lossy().into_owned()).collect();
-        let dropped = cache.sweep(|p| wanted.iter().any(|w| w == p));
+        // Asked for before `1` was written again: it is new, so it stays
+        // whatever `wanted` says; asked for after, the sweep runs.
+        let asked = SystemTime::now() - Duration::from_secs(60);
+        assert_eq!(cache.sweep(|_| false, asked), 0);
+        let dropped = cache.sweep(|p| wanted.iter().any(|w| w == p), SystemTime::now() + Duration::from_secs(60));
         assert_eq!(dropped, 2);
         let left: Vec<bool> = paths.iter().map(|p| dir_for(&cache.root, p).exists()).collect();
         assert_eq!(left, [false, true, false, false]);

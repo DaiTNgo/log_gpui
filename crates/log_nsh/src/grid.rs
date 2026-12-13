@@ -22,10 +22,9 @@ const BLOCKS: usize = 4;
 /// again (another line selected, a scroll back) reads nothing.
 #[derive(Default)]
 pub(crate) struct Cache {
-    space: u64,
-    /// The [`Space::lineage`](crate::space::Space::lineage) read: a Live
-    /// batch keeps it (rows added at the end), a build from scratch not.
-    lineage: u64,
+    /// The build read: a Live batch keeps it (rows added at the end), a
+    /// build from scratch not.
+    build: Build,
     /// How many rows the build read had.
     len: usize,
     /// Each block's first row and its rows, the one last used at the end.
@@ -36,9 +35,8 @@ pub(crate) struct Cache {
 pub(crate) fn with_row<T>(cache: &Mutex<Cache>, sp: &SharedSpace, n: usize, f: impl FnOnce(Option<&ParsedRow>) -> T) -> T {
     let mut c = cache.lock().unwrap();
     let start = n / BLOCK * BLOCK;
-    if c.space != sp.key() || c.lineage != sp.space.lineage() {
-        c.space = sp.key();
-        c.lineage = sp.space.lineage();
+    if c.build != sp.build() {
+        c.build = sp.build();
         c.blocks.clear();
     } else if c.len != sp.space.len() {
         // Rows added at the end (a Live batch): the rows kept stay; a block
@@ -48,8 +46,9 @@ pub(crate) fn with_row<T>(cache: &Mutex<Cache>, sp: &SharedSpace, n: usize, f: i
     c.len = sp.space.len();
     match c.blocks.iter().position(|(at, _)| *at == start) {
         Some(i) => {
-            let last = c.blocks.len() - 1;
-            c.blocks.swap(i, last);
+            // To the end, the others keeping their order: the first is the one used longest ago.
+            let b = c.blocks.remove(i);
+            c.blocks.push(b);
         }
         None => {
             if c.blocks.len() == BLOCKS {
@@ -542,7 +541,7 @@ pub fn grid(w: Ws) -> impl IntoElement {
             let current = computed(move || selected.get() == Some(at.index()));
             let kept = computed(move || marks.kept.with(|_| w.in_bookmark(at.index())));
             // A Highlight Rule that matches the row paints its background.
-            let paint = computed(move || fh.paints.with(|p| p.as_ref().and_then(|p| build.with(|b| b.and_then(|(key, _)| p.color(key, at.index()))))));
+            let paint = computed(move || fh.paints.with(|p| p.as_ref().and_then(|p| build.with(|b| b.and_then(|b| p.color(b.key, at.index()))))));
             // A Break above the row explains the quiet before it: no Time Gap then.
             let brk = computed(move || crate::live::ui::row_break_text(w, at.index()));
             dynamic(move || crate::probe::row(|| {
@@ -735,6 +734,22 @@ pub(crate) mod tests {
         // Another build of the space: read again.
         let other = space_of("grid2", 1000);
         assert_eq!(screen(&cache, &other, 960..1000), 1);
+    }
+
+    #[test]
+    fn a_hit_keeps_the_others_in_the_order_last_used() {
+        let sp = space_of("grid_lru", 1000);
+        let cache = Mutex::new(Cache::default());
+        // Blocks A, B, C, D read in that order, then A used again.
+        for n in [0, 64, 128, 192, 0] {
+            with_row(&cache, &sp, n, |_| ());
+        }
+        let order = |c: &Mutex<Cache>| c.lock().unwrap().blocks.iter().map(|(at, _)| *at).collect::<Vec<_>>();
+        assert_eq!(order(&cache), vec![64, 128, 192, 0]);
+        // A miss drops B, the one used longest ago, not D.
+        with_row(&cache, &sp, 256, |_| ());
+        assert_eq!(order(&cache), vec![128, 192, 0, 256]);
+        assert_eq!(screen(&cache, &sp, 192..256), 0);
     }
 
     #[test]
