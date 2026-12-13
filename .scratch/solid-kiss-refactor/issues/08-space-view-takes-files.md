@@ -4,7 +4,7 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] The space-view builder takes the ordered files it needs
 - [ ] log_nsh's merged-timeline code calls it directly
