@@ -32,11 +32,6 @@ pub struct ParsedFile {
     pub indexed: Option<Arc<crate::index::file::IndexedFile>>,
 }
 
-/// The lines of `text` as shown in the Raw View.
-pub fn split_lines(text: &str) -> Vec<crate::text::Text> {
-    text.lines().map(crate::text::Text::from).collect()
-}
-
 impl ParsedFile {
     /// The lines of `bytes`, kept in memory, read through a Line Index.
     pub fn from_bytes(bytes: &[u8]) -> Self {

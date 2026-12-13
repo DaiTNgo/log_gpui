@@ -56,8 +56,6 @@ pub enum Command {
     ToggleInspector,
     ToggleInspectorPretty,
     NewLogSpace,
-    ToggleRawParsed,
-    SaveScratch,
     ToggleProjectSwitcher,
     ToggleSidebar,
     ToggleContextSidebar,
@@ -72,7 +70,7 @@ pub enum Command {
 
 impl Command {
     /// In the order the Command Palette and the Keymap settings list them.
-    pub const ALL: [Command; 54] = [
+    pub const ALL: [Command; 52] = [
         Command::ToggleSearch,
         Command::NextMatch,
         Command::PrevMatch,
@@ -115,8 +113,6 @@ impl Command {
         Command::ToggleInspector,
         Command::ToggleInspectorPretty,
         Command::NewLogSpace,
-        Command::ToggleRawParsed,
-        Command::SaveScratch,
         Command::ToggleProjectSwitcher,
         Command::ToggleSidebar,
         Command::ToggleContextSidebar,
@@ -194,8 +190,6 @@ impl Command {
             Command::ToggleInspector => ("inspector.toggle", "Inspector: Toggle Slide-out Inspector", &["cmd-i"]),
             Command::ToggleInspectorPretty => ("inspector.toggle_pretty", "Inspector: Toggle Pretty", &[]),
             Command::NewLogSpace => ("log_space.new", "Log Space: New Log Space…", &["cmd-o"]),
-            Command::ToggleRawParsed => ("view.raw_parsed", "View: Toggle Raw / Parsed", &["cmd-shift-r"]),
-            Command::SaveScratch => ("log_space.save", "Log Space: Save Scratch Files", &["cmd-s"]),
             Command::ToggleProjectSwitcher => ("project.switch", "Project: Switch Project", &["cmd-p"]),
             Command::ToggleSidebar => ("view.sidebar", "View: Show or Hide Projects Sidebar", &["cmd-b"]),
             Command::ToggleContextSidebar => ("view.context_sidebar", "View: Show or Hide Context Sidebar", &["cmd-alt-b"]),

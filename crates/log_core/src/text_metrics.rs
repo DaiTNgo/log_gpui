@@ -83,10 +83,7 @@ pub fn text_cells(text: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::raw_view::{RawLines, WidestLines};
-    use crate::text::Text;
     use crate::text_selection::byte_at_x;
-    use std::sync::Arc;
 
     const CJK: &str = "日本語のログ";
     const EMOJI: &str = "ok 🚀🔥 done";
@@ -104,19 +101,13 @@ mod tests {
     }
 
     #[test]
-    fn hit_testing_and_the_widest_line_agree() {
+    fn hit_testing_finds_the_last_cell_of_wide_text() {
         let w = 8.0;
         for text in [CJK, EMOJI, COMBINING, "plain ascii"] {
             let end = text_cells(text) as f32 * w;
             assert_eq!(byte_at_x(text, end - 0.1, w), text.len(), "{text:?}: the last cell ends the text");
             assert!(byte_at_x(text, end - w - 0.1, w) < text.len(), "{text:?}: a cell earlier is inside it");
         }
-        // The CJK line is widest in cells though shortest in characters.
-        let lines = RawLines::Held(Arc::new(vec![Text::from("a".repeat(10)), Text::from(CJK), Text::from(COMBINING)]));
-        let mut widest = WidestLines::default();
-        widest.update(&lines);
-        assert_eq!(widest.top()[0].line, 1);
-        assert_eq!(widest.top()[0].cells, text_cells(CJK));
     }
 
     #[test]
