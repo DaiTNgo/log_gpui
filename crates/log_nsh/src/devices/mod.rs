@@ -312,6 +312,7 @@ fn connect_with(w: Ws, name: &str, shell: bool) {
         return;
     }
     let was_lost = w.dev.rt_of(name).conn == Conn::Lost;
+    crate::activity::record("live-connect", format!("a device (shell: {shell}, after a lost connection: {was_lost})"));
     let generation = begin_connecting(w, name, shell, was_lost);
     let (tx, mut rx) = mpsc::unbounded_channel();
     device::remote().connect(&d, tx);
@@ -576,6 +577,7 @@ pub fn release(w: Ws, name: &str) {
     if tab_on || followed(w, name) {
         return;
     }
+    crate::activity::record("live-disconnect", "a device".to_string());
     let Some(d) = w.dev.get(name) else { return };
     let _ = blocking(move || device::remote().disconnect(&d));
 }
@@ -608,6 +610,7 @@ fn lost(w: Ws, name: &str) {
     if side(name, |s| s.leaving) || w.dev.rt_of(name).conn != Conn::On {
         return;
     }
+    crate::activity::record("live-lost", "a device lost its connection".to_string());
     log::warn!("device {name}: connection lost (the shell ended and the device does not answer); retrying");
     side(name, |s| {
         s.shell = None;

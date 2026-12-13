@@ -47,6 +47,7 @@
 //! `picker_ui`, `palette_ui`); `kit` has the palette, icons and small builders. `file`,
 //! `space` and `picker` are the non-UI parts (reading, merging, listing).
 
+pub mod activity;
 pub mod device;
 pub mod file;
 pub mod formats;

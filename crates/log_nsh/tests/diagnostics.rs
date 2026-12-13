@@ -51,6 +51,9 @@ fn saved_diagnostics_hold_the_facts_and_none_of_the_secrets() {
     // warning that names the Device's host and a path (as a failing connection would).
     log_nsh::mcp::logbuf::install();
     log::info!(target: "nsh::fps", "fps 118/120 frame 1.21/1.10/2.40/3.90 over 2% cpu 24% mem 92.4 MB");
+    log::info!(target: "nsh::fps", "fps 30/120 frame 20.00/1.10/2.40/602.23 gap 8.33/8.33/8.40/16.70 over 2% tick 0.4/0.4/0.5/0.9 drain 20.0/0.3/0.4/602.22 commits 12");
+    // A breadcrumb a call site would never write, to see the report scrub it all the same.
+    log_nsh::activity::record("live-connect", format!("to {} as deploy-user", SECRETS[4]));
     log::warn!("Device prod-2 ({}) could not connect; key {}", SECRETS[4], root.join("keys/id_secret").display());
 
     log_nsh::set_open_path(Some(path.clone()));
@@ -91,6 +94,10 @@ fn saved_diagnostics_hold_the_facts_and_none_of_the_secrets() {
     assert!(text.contains("Devices: 1"), "{text}");
     assert!(text.contains("fps 118/120") && text.contains("118") && text.contains("120 Hz"), "monitor lines and refresh rate: {text}");
     assert!(!text.contains("was off"), "{text}");
+    // Traceable: timestamped fps lines, a legend, the active tab, slow frames, breadcrumbs.
+    assert!(text.contains(" UTC fps 118/120") && text.contains("Legend") && text.contains("cumulative maxima"), "{text}");
+    assert!(text.contains("ACTIVE") && text.contains("== Slow frames") && text.contains("frame max 602.2"), "{text}");
+    assert!(text.contains("== Recent activity") && text.contains("open-file") && text.contains("search-run") && text.contains("save-diagnostics"), "{text}");
     assert!(text.contains("Device <redacted>") || text.contains("could not connect"), "the warning: {text}");
     // Paths as file names: the temp folder is not in it.
     assert!(!text.contains(root.to_string_lossy().as_ref()), "no full path: {text}");

@@ -18,6 +18,7 @@
 //! the Search, Highlight Rule patterns) become `<redacted>`, and, without
 //! full paths, every path becomes its file name.
 
+use crate::activity::Crumb;
 use crate::kit::*;
 use crate::mcp::logbuf;
 use crate::saved::SpaceKind;
@@ -30,6 +31,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub const LOG_LINES: usize = 50;
 /// How many `nsh::fps` lines (one a second) the file holds.
 pub const FPS_LINES: usize = 30;
+
+/// A frame (or gap) of at least this many milliseconds is slow.
+pub const SLOW_MS: f64 = 100.0;
+/// How far before a slow frame's line the breadcrumbs listed go.
+pub const SLOW_LOOKBACK_MS: u64 = 3000;
+
+/// The legend of an `nsh::fps` line, from nsh's own documentation
+/// (nsh-platform-macos, `fps.rs`).
+pub const FPS_LEGEND: [&str; 5] = [
+    "Legend, one line a second: `fps A/B` = frames shown in that second / the display's refresh rate. Idle (nothing changes) reads low: not slowness.",
+    "`frame`, `gap`, `tick`, `drain`, `canvas`, `js`, `core` are each four numbers in ms: mean/p50/p95/max. `frame` = main-thread time per shown frame; `gap` = time between shown frames;",
+    "`tick` = display-link work (animations, batches that waited for the frame); `drain` = batches applied as they arrived; `canvas` = canvas drawing; `js`/`core` = per commit, the app's code / the core's work.",
+    "`over N%` = share of frames over one refresh; `commits` = commits that second; `items` = mount items per commit; `engine` = engine-thread busy share; `cpu`/`gpu` = share of one core / GPU; `mem` = footprint; `gc n/ms` = idle collections in 10 s / the longest.",
+    "`gap` and `over` are cumulative maxima, not that second's alone: an old spike can repeat on later lines. Lines with `fps 0` or `commits 0` are an idle app, not a stall. (Other platforms' lines differ: `fps N active a/b gap ... tick ... paint ...`.)",
+];
 
 /// What the file says when the monitor left no line in the app's log.
 pub const MONITOR_OFF: &str = "The performance monitor was off, so there are no frame numbers. Turn it on in Settings › Appearance › Performance Monitor, use the app for a while, then save diagnostics again.";
@@ -60,6 +76,10 @@ pub struct TabInfo {
     pub files: Vec<FileRef>,
     pub rows: Option<usize>,
     pub bytes: Option<u64>,
+    /// Its lines are read (a tab not shown yet this run has none: unknown rows).
+    pub loaded: bool,
+    /// The tab showing now.
+    pub active: bool,
     /// The Log Format's name ("Auto-detect" when none applies).
     pub format: String,
     pub live: bool,
@@ -71,6 +91,13 @@ pub struct LogLine {
     pub time_ms: u64,
     pub level: String,
     pub module: String,
+    pub message: String,
+}
+
+/// A record of the app's log with the time it was logged (ms since the epoch, UTC).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Timed {
+    pub time_ms: u64,
     pub message: String,
 }
 
@@ -89,8 +116,10 @@ pub struct Facts {
     pub devices: usize,
     /// `(key, value)` of each setting that is not at its default.
     pub changed: Vec<(String, String)>,
-    /// The latest `nsh::fps` messages, oldest first.
-    pub fps: Vec<String>,
+    /// The latest `nsh::fps` records, oldest first.
+    pub fps: Vec<Timed>,
+    /// What the user did lately, oldest first.
+    pub activity: Vec<Crumb>,
     /// The latest warnings and errors, oldest first.
     pub log: Vec<LogLine>,
     /// Words that must not appear in free text: Device hosts, users and
@@ -205,12 +234,73 @@ fn clock_of(ms: u64) -> String {
     chrono::DateTime::<chrono::Utc>::from_timestamp_millis(ms as i64).map(|t| t.format("%H:%M:%S%.3f UTC").to_string()).unwrap_or_default()
 }
 
+/// The number after `key` in an `nsh::fps` message.
+fn num_after(msg: &str, key: &str) -> Option<f64> {
+    let mut it = msg.split_whitespace();
+    it.find(|t| *t == key)?;
+    it.next()?.trim_end_matches('%').split('/').next()?.parse().ok()
+}
+
+/// The max (fourth number) of the `a/b/c/d` after `key`.
+fn max_after(msg: &str, key: &str) -> Option<f64> {
+    let mut it = msg.split_whitespace();
+    it.find(|t| *t == key)?;
+    it.next()?.split('/').nth(3)?.parse().ok()
+}
+
+/// One slow stretch found in the monitor's lines.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SlowFrame {
+    pub time_ms: u64,
+    /// What was slow, as text: `frame max 602.2 ms, drain max 602.2 ms`.
+    pub what: String,
+    /// The breadcrumbs from `SLOW_LOOKBACK_MS` before the line up to it.
+    pub before: Vec<Crumb>,
+}
+
+/// The lines of `fps` (oldest first) whose frame max or drain max is over
+/// `threshold_ms`, or whose gap max is over it and has grown since the line
+/// before (it is a cumulative maximum, so a repeat is not new). A line with
+/// no frames or no commits is an idle app and is not flagged. Each comes with
+/// the `crumbs` within `SLOW_LOOKBACK_MS` before its time.
+pub fn slow_frames(fps: &[Timed], crumbs: &[Crumb], threshold_ms: f64) -> Vec<SlowFrame> {
+    let mut out = Vec::new();
+    let mut prev_gap = 0.0_f64;
+    for l in fps {
+        let m = &l.message;
+        let gap = max_after(m, "gap").unwrap_or(0.0);
+        let grew = gap > prev_gap;
+        prev_gap = prev_gap.max(gap);
+        let active = num_after(m, "fps").is_some_and(|n| n > 0.0) && num_after(m, "commits").is_none_or(|n| n > 0.0);
+        if !active {
+            continue;
+        }
+        let mut what = Vec::new();
+        for (key, name) in [("frame", "frame max"), ("drain", "drain max"), ("tick", "tick max")] {
+            if let Some(v) = max_after(m, key).filter(|v| *v > threshold_ms) {
+                what.push(format!("{name} {v:.1} ms"));
+            }
+        }
+        if grew && gap > threshold_ms {
+            what.push(format!("gap max {gap:.1} ms (new)"));
+        }
+        if what.is_empty() {
+            continue;
+        }
+        let from = l.time_ms.saturating_sub(SLOW_LOOKBACK_MS);
+        let before = crumbs.iter().filter(|c| c.time_ms >= from && c.time_ms <= l.time_ms).cloned().collect();
+        out.push(SlowFrame { time_ms: l.time_ms, what: what.join(", "), before });
+    }
+    out
+}
+
 /// The text of the file. Pure: what goes in is `f`, with paths as file
 /// names unless `full_paths`.
 pub fn report(f: &Facts, full_paths: bool) -> String {
     let mut o = String::new();
     let _ = writeln!(o, "log_nsh diagnostics");
     let _ = writeln!(o, "Saved: {}", f.saved);
+    let _ = writeln!(o, "Times in this file are UTC (the Saved line shows this computer's offset).");
     let _ = writeln!(o, "This file holds no line of any log you opened, no Search text, no Highlight Rule patterns,");
     let _ = writeln!(o, "no passwords or tokens, and no Device host names. Read it before you send it anywhere.");
     let _ = writeln!(o);
@@ -232,9 +322,23 @@ pub fn report(f: &Facts, full_paths: bool) -> String {
     let _ = writeln!(o, "== Tabs ({}) ==", f.tabs.len());
     for (i, t) in f.tabs.iter().enumerate() {
         let names: Vec<String> = t.files.iter().map(|x| if full_paths && !t.live { x.path.clone() } else { x.name.clone() }).map(|n| scrub(&n, f, full_paths)).collect();
-        let rows = t.rows.map_or("rows unknown".to_string(), |n| format!("{n} rows"));
-        let bytes = t.bytes.map_or("size unknown".to_string(), size_text);
-        let _ = writeln!(o, "{}. {} · {} · {rows} · {bytes} · Log Format: {} · Live: {}", i + 1, t.kind, names.join(", "), scrub(&t.format, f, full_paths), if t.live { "yes" } else { "no" });
+        let rows = match (t.rows, t.live, t.loaded) {
+            (Some(n), _, _) => format!("{n} rows"),
+            (None, true, false) => "rows unknown (Live tab not connected yet: it reads when shown)".to_string(),
+            (None, true, true) => "rows unknown (Live tab: nothing read yet)".to_string(),
+            (None, false, false) => "rows unknown (not loaded yet: a tab is read when first shown)".to_string(),
+            (None, false, true) => "rows unknown".to_string(),
+        };
+        let bytes = match (t.bytes, t.live) {
+            (Some(n), _) => size_text(n),
+            (None, true) => "size unknown (Live: lines come from a Device, there is no file size)".to_string(),
+            (None, false) => "size unknown (a file could not be read on disk: moved, or inside an Archive)".to_string(),
+        };
+        let mark = if t.active { "* " } else { "" };
+        let _ = writeln!(o, "{mark}{}. {} · {} · {rows} · {bytes} · Log Format: {} · Live: {}{}", i + 1, t.kind, names.join(", "), scrub(&t.format, f, full_paths), if t.live { "yes" } else { "no" }, if t.active { " · ACTIVE" } else { "" });
+    }
+    if !f.tabs.iter().any(|t| t.active) {
+        let _ = writeln!(o, "Active tab: none (no tab showing)");
     }
     let _ = writeln!(o, "Devices: {} (names and hosts left out)", f.devices);
     let _ = writeln!(o);
@@ -250,13 +354,41 @@ pub fn report(f: &Facts, full_paths: bool) -> String {
     if f.fps.is_empty() {
         let _ = writeln!(o, "{MONITOR_OFF}");
     }
+    if !f.fps.is_empty() {
+        for l in FPS_LEGEND {
+            let _ = writeln!(o, "{l}");
+        }
+    }
     for l in &f.fps {
-        let _ = writeln!(o, "{l}");
+        let _ = writeln!(o, "{} {}", clock_of(l.time_ms), l.message);
+    }
+    let _ = writeln!(o);
+    let slow = slow_frames(&f.fps, &f.activity, SLOW_MS);
+    let _ = writeln!(o, "== Slow frames (frame, drain or tick max over {SLOW_MS:.0} ms; idle lines left out) ==");
+    if slow.is_empty() {
+        let _ = writeln!(o, "{}", if f.fps.is_empty() { "no monitor lines to judge" } else { "none in the lines above" });
+    }
+    for s in &slow {
+        let _ = writeln!(o, "{} {}", clock_of(s.time_ms), s.what);
+        if s.before.is_empty() {
+            let _ = writeln!(o, "    no activity noted in the {} s before", SLOW_LOOKBACK_MS / 1000);
+        }
+        for c in &s.before {
+            let _ = writeln!(o, "    {} {} {}", clock_of(c.time_ms), c.kind, scrub(&c.detail, f, full_paths));
+        }
+    }
+    let _ = writeln!(o);
+    let _ = writeln!(o, "== Recent activity (last {} breadcrumbs: names and counts only) ==", crate::activity::CAPACITY);
+    if f.activity.is_empty() {
+        let _ = writeln!(o, "none noted since launch");
+    }
+    for c in &f.activity {
+        let _ = writeln!(o, "{} {} {}", clock_of(c.time_ms), c.kind, scrub(&c.detail, f, full_paths));
     }
     let _ = writeln!(o);
     let _ = writeln!(o, "== App log: warnings and errors since launch (last {LOG_LINES}) ==");
     if f.log.is_empty() {
-        let _ = writeln!(o, "none");
+        let _ = writeln!(o, "none{}", if slow.is_empty() { "" } else { " (a slow frame is not logged as a warning: see Slow frames above)" });
     }
     for l in &f.log {
         let _ = writeln!(o, "{} {} {}: {}", clock_of(l.time_ms), l.level, l.module, scrub(&l.message, f, full_paths));
@@ -282,13 +414,14 @@ pub fn gather(w: Ws) -> Facts {
     let info_log = logbuf::query(log::Level::Info, None, None, logbuf::MAX_LIMIT);
     let messages: Vec<String> = info_log.iter().map(|e| e.message.clone()).collect();
     let renderer = renderer_of(os.split(' ').next().unwrap_or(""), &messages);
-    let fps: Vec<String> = logbuf::query(log::Level::Info, Some("nsh::fps"), None, FPS_LINES).into_iter().map(|e| e.message).collect();
-    let refresh_hz = fps.iter().rev().find_map(|l| refresh_of(l));
+    let fps: Vec<Timed> = logbuf::query(log::Level::Info, Some("nsh::fps"), None, FPS_LINES).into_iter().map(|e| Timed { time_ms: e.time_ms, message: e.message }).collect();
+    let refresh_hz = fps.iter().rev().find_map(|l| refresh_of(&l.message));
     let log: Vec<LogLine> = logbuf::query(log::Level::Warn, None, None, LOG_LINES)
         .into_iter()
         .map(|e| LogLine { time_ms: e.time_ms, level: e.level.as_str().to_string(), module: e.module, message: e.message })
         .collect();
 
+    let shown = w.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part)));
     let mut tabs = Vec::new();
     for t in w.tabs.get_untracked() {
         let Some(e) = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == t.space).cloned()) else { continue };
@@ -316,7 +449,8 @@ pub fn gather(w: Ws) -> Facts {
         let bytes = if live { None } else { files.iter().map(|f| std::fs::metadata(&f.path).ok().map(|m| m.len())).sum::<Option<u64>>() };
         let format = space.as_ref().and_then(|sp| sp.reading.format.as_ref().map(|f| f.name.clone())).unwrap_or_else(|| "Auto-detect".to_string());
         let kind = if live { "Live" } else if files.len() > 1 { "Log Space" } else { "file" };
-        tabs.push(TabInfo { kind, files, rows: space.map(|sp| sp.len()), bytes, format, live });
+        let active = shown == Some((t.space, t.part));
+        tabs.push(TabInfo { kind, files, rows: space.as_ref().map(|sp| sp.len()), bytes, loaded: space.is_some(), active, format, live });
     }
 
     let devices = crate::device::Store::load().devices();
@@ -338,6 +472,7 @@ pub fn gather(w: Ws) -> Facts {
         devices: devices.len(),
         changed: w.set.prefs.with_untracked(|p| p.changed()),
         fps,
+        activity: crate::activity::snapshot(),
         log,
         redact,
     }
@@ -346,6 +481,7 @@ pub fn gather(w: Ws) -> Facts {
 /// Save Diagnostics…: asks where (a dated name), writes the file off the UI
 /// thread and shows it in Finder / Explorer.
 pub fn save(w: Ws) {
+    crate::activity::record("save-diagnostics", "asked".to_string());
     w.root.run(|| {
         spawn(async move {
             let dialog = nsh_core::file_dialog::SaveDialog::new().file_name(default_file_name(chrono::Local::now().date_naive())).title("Save Diagnostics");
@@ -421,7 +557,7 @@ mod tests {
             os: "macos 26.2".into(),
             renderer: "GPU".into(),
             window: "1440 x 900 pt, pixel ratio 2".into(),
-            tabs: vec![TabInfo { kind: "file", files: vec![FileRef { name: "api.log".into(), path: "/Users/ann/work/api.log".into() }], rows: Some(7), bytes: Some(512), format: "Auto-detect".into(), live: false }],
+            tabs: vec![TabInfo { kind: "file", files: vec![FileRef { name: "api.log".into(), path: "/Users/ann/work/api.log".into() }], rows: Some(7), bytes: Some(512), loaded: true, active: true, format: "Auto-detect".into(), live: false }],
             devices: 2,
             ..Facts::default()
         }
@@ -441,8 +577,8 @@ mod tests {
         let r = report(&facts(), false);
         assert!(r.contains("Settings › Appearance › Performance Monitor") && r.contains("was off"), "{r}");
         let mut f = facts();
-        f.fps = vec!["fps 120/120 frame 1.21/1.10/2.40/3.90".into()];
-        f.refresh_hz = refresh_of(&f.fps[0]);
+        f.fps = vec![Timed { time_ms: 0, message: "fps 120/120 frame 1.21/1.10/2.40/3.90".into() }];
+        f.refresh_hz = refresh_of(&f.fps[0].message);
         let r = report(&f, false);
         assert!(r.contains("fps 120/120") && !r.contains("was off") && r.contains("120 Hz"), "{r}");
     }
@@ -474,6 +610,64 @@ mod tests {
     fn the_renderer_says_warp_when_the_app_log_does() {
         assert!(renderer_of("windows", &["no hardware Direct3D device (x); drawing with WARP".into()]).starts_with("software (WARP)"));
         assert!(renderer_of("macos", &[]).starts_with("GPU (Metal"));
+    }
+
+    fn fps_at(time_ms: u64, message: &str) -> Timed {
+        Timed { time_ms, message: message.into() }
+    }
+
+    fn crumb(time_ms: u64, kind: &str, detail: &str) -> Crumb {
+        Crumb { time_ms, kind: kind.into(), detail: detail.into() }
+    }
+
+    const CALM: &str = "fps 118/120 frame 1.21/1.10/2.40/3.90 gap 8.33/8.33/8.40/9.00 over 2% tick 0.4/0.4/0.5/0.9 drain 0.3/0.3/0.4/0.8 canvas 0.2/0.2/0.3/0.4 commits 20";
+    const STALL: &str = "fps 30/120 frame 20.0/1.10/2.40/602.23 gap 8.33/8.33/8.40/9.00 over 2% tick 0.4/0.4/0.5/0.9 drain 20.0/0.3/0.4/602.22 canvas 0.2/0.2/0.3/0.4 commits 12";
+
+    #[test]
+    fn a_stall_is_found_with_what_came_before_it() {
+        let fps = [fps_at(10_000, CALM), fps_at(11_000, STALL), fps_at(12_000, CALM)];
+        let crumbs = [crumb(7_000, "open-file", "old"), crumb(8_500, "switch-tab", "tab 2 of 3"), crumb(10_900, "search-run", "5 matches"), crumb(11_500, "close-tab", "later")];
+        let slow = slow_frames(&fps, &crumbs, SLOW_MS);
+        assert_eq!(slow.len(), 1, "{slow:?}");
+        assert_eq!(slow[0].time_ms, 11_000);
+        assert!(slow[0].what.contains("frame max 602.2") && slow[0].what.contains("drain max 602.2"), "{}", slow[0].what);
+        let kinds: Vec<&str> = slow[0].before.iter().map(|c| c.kind.as_str()).collect();
+        assert_eq!(kinds, ["switch-tab", "search-run"]);
+    }
+
+    #[test]
+    fn idle_lines_and_repeated_gap_maxima_are_not_stalls() {
+        let idle = "fps 0/120 frame 0.00/0.00/0.00/0.00 gap 0.0/0.0/0.0/450.0 over 0% commits 0";
+        let a = "fps 60/120 frame 1.0/1.0/1.0/2.0 gap 8.0/8.0/8.0/300.0 over 1% commits 5";
+        let b = "fps 60/120 frame 1.0/1.0/1.0/2.0 gap 8.0/8.0/8.0/300.0 over 1% commits 5";
+        let slow = slow_frames(&[fps_at(1, idle), fps_at(2, a), fps_at(3, b)], &[], SLOW_MS);
+        // The idle line is skipped; its gap max of 450 is not new for the lines after it.
+        assert!(slow.is_empty(), "{slow:?}");
+        let grew = slow_frames(&[fps_at(1, CALM), fps_at(2, a), fps_at(3, b)], &[], SLOW_MS);
+        assert_eq!(grew.len(), 1, "a gap max seen once: {grew:?}");
+        assert_eq!(grew[0].time_ms, 2);
+    }
+
+    #[test]
+    fn the_report_ties_the_stall_to_the_active_tab_and_breadcrumbs() {
+        let mut f = facts();
+        f.tabs.push(TabInfo { kind: "Live", files: vec![FileRef { name: "svc".into(), path: "svc".into() }], rows: None, bytes: None, loaded: false, active: false, format: "Auto-detect".into(), live: true });
+        f.fps = vec![fps_at(11_000, STALL)];
+        f.activity = vec![crumb(10_000, "open-file", "1 file(s)")];
+        let r = report(&f, false);
+        assert!(r.contains("* 1.") && r.contains("ACTIVE") && r.contains("rows unknown (Live tab not connected") && r.contains("size unknown (Live"), "{r}");
+        assert!(r.contains("Legend") && r.contains("cumulative maxima") && r.contains("== Slow frames") && r.contains("== Recent activity"), "{r}");
+        assert!(r.contains("00:00:11.000 UTC fps 30/120") && r.contains("open-file"), "{r}");
+        assert!(r.contains("not logged as a warning"), "{r}");
+    }
+
+    #[test]
+    fn breadcrumbs_are_scrubbed_like_other_free_text() {
+        let mut f = facts();
+        f.redact = vec!["prod-db.corp.example".into()];
+        f.activity = vec![crumb(1, "live-connect", "to prod-db.corp.example from /Users/ann/x.log")];
+        let r = report(&f, false);
+        assert!(!r.contains("prod-db.corp.example") && !r.contains("/Users/ann") && r.contains("<redacted>"), "{r}");
     }
 
     #[test]

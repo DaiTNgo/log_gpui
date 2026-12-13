@@ -888,6 +888,7 @@ impl Ws {
     /// Shows tab `i`: its Log Space or File View, read first if it is not.
     pub fn activate_tab(self, i: usize) {
         let Some(t) = self.tabs.with_untracked(|v| v.get(i).copied()) else { return };
+        crate::activity::record("switch-tab", format!("tab {} of {}", i + 1, self.tabs.with_untracked(|v| v.len())));
         self.open_entry(t.space, t.part);
     }
 
@@ -1031,6 +1032,7 @@ impl Ws {
         let all = recent_paths;
         let count = all.len();
         status.set(format!("Opening {}…", crate::kit::plural(count, "file")));
+        crate::activity::record("open-file", format!("{count} file(s) into {}", if id.is_some() { "a Log Space" } else { "a new Log Space" }));
         root.run(|| spawn(async move {
             let label = space_label.clone();
             let label_for_log = space_label.clone();
@@ -1145,6 +1147,7 @@ impl Ws {
     /// shows (or the one before).
     pub fn close_tab(self, i: usize) {
         let Some(t) = self.tabs.with_untracked(|v| v.get(i).copied()) else { return };
+        crate::activity::record("close-tab", format!("tab {} of {}", i + 1, self.tabs.with_untracked(|v| v.len())));
         let was_shown = self.file.with_untracked(|f| f.as_ref().is_some_and(|f| f.id == t.space && f.part == t.part));
         self.tabs.update(|v| {
             v.remove(i);

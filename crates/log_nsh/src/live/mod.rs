@@ -480,6 +480,7 @@ pub fn reopen(w: Ws, id: u64) {
 /// unless something else still uses it. Opened again, it follows again
 /// from its sources ([`reopen`]).
 pub fn stop(w: Ws, id: u64) {
+    crate::activity::record("live-stop", "a Live Log Space stopped reading".to_string());
     STOPS.with(|s| *s.borrow_mut().entry(id).or_insert(0) += 1);
     let mut left: Vec<String> = Vec::new();
     if let Some(ls) = SPACES.with(|s| s.borrow_mut().remove(&id)) {
@@ -806,6 +807,7 @@ fn on_shown(w: Ws, f: impl FnOnce(&mut LiveSpace)) -> bool {
 
 /// Pause: new lines wait, nothing is lost; the view, Filter and Bottom View do not change.
 pub fn pause(w: Ws) {
+    crate::activity::record("live-pause", "paused".to_string());
     let name = w.space_name();
     if on_shown(w, |ls| ls.pause()) {
         w.say(format!("Paused {name} — new lines wait, nothing is lost"));
@@ -813,6 +815,7 @@ pub fn pause(w: Ws) {
 }
 
 pub fn resume(w: Ws) {
+    crate::activity::record("live-pause", "resumed".to_string());
     let name = w.space_name();
     if on_shown(w, |ls| ls.resume()) {
         w.say(format!("Resumed {name}"));

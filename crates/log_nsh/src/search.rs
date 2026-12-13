@@ -289,6 +289,7 @@ pub fn install(w: Ws) {
                             if GENERATION.load(Ordering::Relaxed) != generation {
                                 return;
                             }
+                            crate::activity::record("search-run", format!("{} matches in {} rows", rows.len(), sp.space.len()));
                             found.set(Matches { space: sp.key(), compiled: Some(c), rows: Arc::new(rows), marks: Arc::new(marks) });
                             pending.set(false);
                         });

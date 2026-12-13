@@ -101,6 +101,7 @@ pub fn apply_at_start(w: Ws) {
 
 /// Sets `key`, keeps it, and does what it does now.
 pub fn set_value(w: Ws, key: &str, value: String) {
+    crate::activity::record_setting(key, &value);
     let mut p = w.set.prefs.get_untracked();
     p.set(key, value);
     apply(w, key, &p);
@@ -109,6 +110,7 @@ pub fn set_value(w: Ws, key: &str, value: String) {
 }
 
 fn reset(w: Ws, key: &str) {
+    crate::activity::record("setting-changed", format!("{key} reset to default"));
     let mut p = w.set.prefs.get_untracked();
     p.reset(key);
     apply(w, key, &p);
