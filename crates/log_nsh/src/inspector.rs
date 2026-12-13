@@ -10,6 +10,7 @@
 //! in bytes of the stored lines.
 
 use crate::kit::*;
+use crate::layers::{Paint, layer, render};
 use crate::marks::{CellAt, FpTab};
 use crate::state::*;
 use crate::time_delta::{LOOK_BACK, Looked, Origin, Since, band, look};
@@ -215,32 +216,15 @@ struct Look {
 /// The bytes `at` of `line` as one text, painted as the whole line is: a
 /// Match paints over a Marker. Matches are named `inspector-hit-0`, … for tests.
 fn piece(line: &str, at: Range<usize>, look: &Look, k: &mut usize) -> Text {
-    let mut cuts: Vec<usize> = vec![at.start, at.end];
-    for (r, _) in look.syn.iter().chain(&look.paint).chain(&look.hits) {
-        cuts.extend([r.start.clamp(at.start, at.end), r.end.clamp(at.start, at.end)]);
-    }
-    cuts.retain(|&c| line.is_char_boundary(c));
-    cuts.sort_unstable();
-    cuts.dedup();
-    let within = |rs: &[(Range<usize>, u32)], a: usize, b: usize| rs.iter().find(|(r, _)| r.start <= a && b <= r.end).map(|t| t.1);
-    let mut out = mono("").text_size(px(12.5)).text_color(rgb(pal::SYN_TEXT.get()));
-    for c in cuts.windows(2) {
-        let (a, b) = (c[0], c[1]);
-        if a >= b {
-            continue;
-        }
-        let mut t = text(SharedString::from(line[a..b].to_string())).text_color(rgb(within(&look.syn, a, b).unwrap_or(pal::SYN_TEXT.get())));
-        match (within(&look.hits, a, b), within(&look.paint, a, b)) {
-            (Some(h), _) => {
-                t = t.bg(rgb(h)).rounded(px(2.0)).test_id(&format!("inspector-hit-{k}"));
-                *k += 1;
-            }
-            (None, Some(m)) => t = t.bg(rgb(m)),
-            (None, None) => {}
-        }
-        out = out.child(t);
-    }
-    out
+    let out = mono("").text_size(px(12.5)).text_color(rgb(pal::SYN_TEXT.get()));
+    render(line, out, &layer(line, at, &[&look.syn, &look.hits, &look.paint]), |on| {
+        let (fg, hit, mark) = (on[0], on[1], on[2]);
+        let id = hit.map(|_| {
+            *k += 1;
+            format!("inspector-hit-{}", *k - 1)
+        });
+        Paint { fg, bg: hit.or(mark), id }
+    })
 }
 
 /// What the Inspector's selection reports, as text of its stored lines:

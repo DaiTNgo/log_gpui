@@ -16,6 +16,7 @@
 
 use crate::file::{spans_of};
 use crate::kit::*;
+use crate::layers::{Paint, Span, hit_spans, layer, render};
 use crate::space::Space;
 use crate::state::*;
 use log_core::row_set::RowSet;
@@ -337,56 +338,28 @@ pub fn painted_marked(s: &str, color: u32, hl: Option<&Compiled>, current: bool,
 /// its Matches, and Markers and Text Highlights (`marks`: bytes of `s`,
 /// colors) behind the text; a Match paints over a Marker.
 pub fn painted_message(s: &str, size: f32, syntax: bool, hl: Option<&Compiled>, current: bool, id: &str, marks: &[(Range<usize>, u32)]) -> Text {
-    let syn: Vec<(usize, usize, u32)> = if syntax { spans_of(s).into_iter().map(|sp| (sp.start, sp.end, sp.color)).collect() } else { Vec::new() };
+    let syn: Vec<Span> = if syntax { spans_of(s).into_iter().map(|sp| (sp.start..sp.end, sp.color)).collect() } else { Vec::new() };
     painted_spans(s, &syn, marks, pal::SYN_TEXT.get(), hl, current, id).text_size(px(size))
 }
 
-fn painted_spans(s: &str, syn: &[(usize, usize, u32)], marks: &[(Range<usize>, u32)], color: u32, hl: Option<&Compiled>, current: bool, id: &str) -> Text {
-    let hits = hl.map(|c| c.ranges(s)).unwrap_or_default();
-    let mut cuts: Vec<usize> = vec![0, s.len()];
-    cuts.extend(syn.iter().flat_map(|&(a, b, _)| [a, b]));
-    cuts.extend(hits.iter().flat_map(|&(a, b, _)| [a, b]));
-    cuts.extend(marks.iter().flat_map(|(r, _)| [r.start.min(s.len()), r.end.min(s.len())]));
-    cuts.sort_unstable();
-    cuts.dedup();
-    let mut out = mono("").text_color(rgb(color));
+fn painted_spans(s: &str, syn: &[Span], marks: &[Span], color: u32, hl: Option<&Compiled>, current: bool, id: &str) -> Text {
+    let hits = hl.map(|c| hit_spans(&c.ranges(s), |i| c.color(i))).unwrap_or_default();
     let mut k = 0usize;
-    for w in cuts.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        if a >= b || !s.is_char_boundary(a) || !s.is_char_boundary(b) {
-            continue;
-        }
-        let fg = syn.iter().find(|&&(x, y, _)| x <= a && b <= y).map(|t| t.2);
-        let hit = hits.iter().find(|&&(x, y, _)| x <= a && b <= y).map(|t| t.2);
-        let mark = marks.iter().find(|(r, _)| r.start <= a && b <= r.end).map(|t| t.1);
-        let piece = SharedString::from(s[a..b].to_string());
-        out = match (fg, hit, mark) {
-            (None, None, None) => out.child(piece),
-            (fg, hit, mark) => {
-                let mut t = text(piece);
-                if let Some(c) = fg {
-                    t = t.text_color(rgb(c));
-                }
-                if let (Some(m), None) = (mark, hit) {
-                    t = t.bg(rgb(m));
-                }
-                if let Some(h) = hit.and_then(|h| hl.map(|c| c.color(h))) {
-                    t = t.bg(rgb(hit_bg(h, current))).rounded(px(2.0)).test_id(&format!("{id}-{k}"));
-                    k += 1;
-                }
-                out.child(t)
-            }
-        };
-    }
-    out
+    render(s, mono("").text_color(rgb(color)), &layer(s, 0..s.len(), &[syn, &hits, marks]), |on| {
+        let (fg, hit, mark) = (on[0], on[1], on[2]);
+        let id = hit.map(|_| {
+            k += 1;
+            format!("{id}-{}", k - 1)
+        });
+        Paint { fg, bg: hit.map(|h| hit_bg(h, current)).or(mark), id }
+    })
 }
 
 /// The field's text as stretches: each Phrase on its color, the operators
 /// grey, and the wrong part with a red wavy underline. The text itself is
 /// transparent: the input draws it on top.
 pub fn field_segments(text: &str, regex: bool, bad: Option<&Bad>) -> Vec<(Range<usize>, Option<u32>, bool)> {
-    let mut cuts = vec![0, text.len()];
-    let mut colored: Vec<(Range<usize>, u32)> = Vec::new();
+    let mut colored: Vec<Span> = Vec::new();
     if bad.is_none() {
         if let Ok(Some(c)) = Compiled::compile(text, regex) {
             if regex {
@@ -406,21 +379,10 @@ pub fn field_segments(text: &str, regex: bool, bad: Option<&Bad>) -> Vec<(Range<
             }
         }
     }
-    let wrong = bad.map(|b| if b.span.is_empty() || b.span.end > text.len() { 0..text.len() } else { b.span.clone() });
-    cuts.extend(colored.iter().flat_map(|(r, _)| [r.start, r.end]));
-    if let Some(r) = &wrong {
-        cuts.extend([r.start, r.end]);
-    }
-    cuts.sort_unstable();
-    cuts.dedup();
-    cuts.windows(2)
-        .filter(|w| w[0] < w[1])
-        .map(|w| {
-            let r = w[0]..w[1];
-            let bg = colored.iter().find(|(c, _)| c.start <= r.start && r.end <= c.end).map(|(_, col)| pal::tint(*col, MATCH_OPACITY));
-            let ud = wrong.as_ref().is_some_and(|x| x.start <= r.start && r.end <= x.end);
-            (r, bg, ud)
-        })
+    let wrong: Vec<Span> = bad.map(|b| if b.span.is_empty() || b.span.end > text.len() { 0..text.len() } else { b.span.clone() }).map(|r| (r, 0)).into_iter().collect();
+    layer(text, 0..text.len(), &[&colored, &wrong])
+        .into_iter()
+        .map(|g| (g.range, g.on[0].map(|c| pal::tint(c, MATCH_OPACITY)), g.on[1].is_some()))
         .collect()
 }
 
