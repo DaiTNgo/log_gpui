@@ -12,7 +12,7 @@ Parent: `.scratch/full-message/PRD.md`
 
 **Blocked by:** None (can start immediately).
 
-**Status:** needs-triage
+**Status:** ready-for-human (code done on main, not compiled, not tested, not measured)
 
 - [ ] A row whose MESSAGE is longer than 4000 characters can be scrolled sideways to its last character, in the Main View and in the Focus Pane.
 - [ ] A Search whose only Match in a row lies past the 4000th character: after Next Match, the Match can be scrolled into view and is painted.
@@ -25,3 +25,10 @@ Open question for triage: should Next Match / Previous Match also scroll sideway
 ## Comments
 
 - 2026-12-13: Written after the user ruled out cutting MESSAGE to save render cost: a row must show its line exactly and in full, and a Search Match past a cut would not be seen. The 4000-character cap on the width is that kind of cut.
+- 2026-12-13: Done on `main`, at the user's word, with no build, test or measurement run (AGENTS.md; the user: no tests). What changed:
+  - `grid.rs`: `MAX_CHARS` gone; `content_width` makes room for the widest MESSAGE whole. Both views use it, so the Focus Pane too.
+  - `space.rs` `widest_from`: a character never takes more cells than its bytes (`text_cells`), so a line of `b` bytes holds a MESSAGE of at most `b` cells. It now reads the longest lines longest first (always 8, `WIDEST_SURE`) and goes on while the next line could still be wider than the widest found, at most 256 a file (`WIDEST_READS`). A line of wide characters (CJK, emoji) shorter in bytes than the 8 longest is found that way; past 256 lines it could still be missed (a file of many long lines of about the same length). Exact in every case would mean counting MESSAGE cells while Indexing (`LineFacts`, `FieldMaxChars`, and a new `INDEX_CACHE_VERSION` with its fixture): not done, it needs a test run.
+  - Cost: up to 256 lines read per file when a space is made (off the UI thread), where it was 8; ASCII files with many lines near the longest length read them all up to 256. `longest_lines_from(_, 256)` keeps a sorted top 256 while scanning the Line Index.
+  - Tabs: counted as one cell, as `text_cells` and hit-testing do; not checked how nsh draws a tab.
+  - Not touched: Syntax Color colors only the first 4096 bytes of a line (`log_core::syntax_color`, `MAX_TOKENIZE_BYTES`); the text past it shows, uncolored.
+  - Open boxes: every box needs the app run or measured (sideways scroll to the last character, a Match past 4000 characters, header and `hbar_room`, frame times with lines of 10 KB / 100 KB / 1 MB on macOS and WARP). The open question on Next Match scrolling sideways stands.

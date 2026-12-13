@@ -87,6 +87,12 @@ pub struct Space {
     pub reading: Reading,
 }
 
+/// How many of a file's longest lines are always read to find its widest
+/// MESSAGE (`Space::widest_from`), and the most read when lines of wide
+/// characters keep the next one in the running.
+const WIDEST_SURE: usize = 8;
+const WIDEST_READS: usize = 256;
+
 /// How many rows that have a time are read, from either end of the rows
 /// counted, to find the first and the last clock.
 const CLOCK_TRIES: usize = 64;
@@ -250,21 +256,29 @@ impl Space {
         max
     }
 
-    /// How many monospace columns the widest MESSAGE takes, among the few
-    /// longest lines of each file: how wide the Main View scrolls sideways.
-    /// Kept from when the space was made: the views ask on every layout.
+    /// How many monospace columns the widest MESSAGE takes: how wide the
+    /// Main View scrolls sideways. Kept from when the space was made: the
+    /// views ask on every layout.
     pub fn widest_message(&self) -> usize {
         self.widest
     }
 
-    /// The widest MESSAGE among the few longest lines of each file from
-    /// line `from[i]` on (0 without one), found from the Line Index; only
-    /// those lines are read (blocking).
+    /// The widest MESSAGE of each file from line `from[i]` on (0 without
+    /// one), found from the Line Index; only the longest lines are read
+    /// (blocking). A character never takes more cells than its bytes
+    /// (`text_cells`: ASCII one, a wide one 2 of its 3 or 4), so a line of
+    /// `b` bytes holds a MESSAGE of at most `b` cells: the lines are read
+    /// longest first until the next one could not be wider than the widest
+    /// found. A line of wide characters that is not among the longest in
+    /// bytes is found that way too, at most `WIDEST_READS` lines a file.
     fn widest_from(&self, from: &[usize]) -> usize {
         let mut widest = 0;
         for (i, file) in self.files.iter().enumerate() {
             let Some(indexed) = file.parsed.indexed.as_ref() else { continue };
-            for (line, _) in indexed.longest_lines_from(from.get(i).copied().unwrap_or(0), 8) {
+            for (k, (line, bytes)) in indexed.longest_lines_from(from.get(i).copied().unwrap_or(0), WIDEST_READS).into_iter().enumerate() {
+                if k >= WIDEST_SURE && bytes as usize <= widest {
+                    break;
+                }
                 if let Some(e) = file.parsed.entry(line) {
                     widest = widest.max(text_cells(e.payload()));
                 }

@@ -668,19 +668,17 @@ pub fn grid(w: Ws) -> impl IntoElement {
 
 /// About the width of a character of the rows' monospace text (12 pt).
 const CHAR_W: f32 = font::MONO_CHAR_W;
-/// How many characters of the widest MESSAGE the Main View makes room
-/// for: longer ones are read whole in the Inspector.
-const MAX_CHARS: f32 = 4000.0;
 
 /// How wide the Main View's header and rows are, to scroll sideways: the
-/// columns shown, and MESSAGE as wide as the widest one of the longest
-/// lines. Never less than the view: MESSAGE then fills it.
+/// columns shown, and MESSAGE as wide as the widest one, all of it (no
+/// cap: every character of every row can be scrolled into view, and a
+/// Match in it seen). Never less than the view: MESSAGE then fills it.
 pub(crate) fn content_width(w: Ws) -> f32 {
     let wd = w.widths.get();
     let fixed = COL_GUTTER + w.view_cols().iter().map(|c| wd.of(c)).sum::<f32>();
     let widest = w.file.with(|f| f.as_ref().map_or(0, |f| f.space.widest_message())) as f32;
     // MESSAGE's padding (8 on each side), and a character to spare.
-    fixed + 2.0 * sp::MD + (widest.min(MAX_CHARS) + 1.0) * CHAR_W
+    fixed + 2.0 * sp::MD + (widest + 1.0) * CHAR_W
 }
 
 /// A scroll bar of the Main View, over what it scrolls, in the app's look
