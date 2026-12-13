@@ -17,7 +17,6 @@ use std::time::Duration;
 /// A host key never seen before; the app asks the user and answers.
 pub struct HostKeyRequest {
     pub server_name: String,
-    pub address: String,
     /// `SHA256:...`
     pub fingerprint: String,
     pub reply: tokio::sync::oneshot::Sender<bool>,
@@ -26,7 +25,6 @@ pub struct HostKeyRequest {
 /// A question the Server asks while signing in (keyboard-interactive); the
 /// app shows it and answers. `reply` gets `None` when the user cancels.
 pub struct SignInRequest {
-    pub server_id: String,
     pub server_name: String,
     /// The name and instructions the server sent (either may be empty).
     pub name: String,
@@ -79,7 +77,6 @@ impl client::Handler for ClientHandler {
                 let (reply, answer) = tokio::sync::oneshot::channel();
                 let request = HostKeyRequest {
                     server_name: self.server_name.clone(),
-                    address: self.address.clone(),
                     fingerprint: fingerprint.clone(),
                     reply,
                 };
@@ -282,7 +279,6 @@ impl RemoteHub {
                     }
                     let (reply, answer) = tokio::sync::oneshot::channel();
                     let request = SignInRequest {
-                        server_id: server.id.clone(),
                         server_name: server.name.clone(),
                         name,
                         instructions,

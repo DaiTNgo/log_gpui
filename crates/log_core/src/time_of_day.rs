@@ -6,7 +6,7 @@ use chrono::{NaiveTime, Timelike};
 /// `H:MM:SS`, `HH:MM:SS`, with an optional fraction of a second written with
 /// `.` or `,` (`10:05:30.25`, `10:05:30,25`). The hour may have one digit;
 /// minutes and seconds have two. A leap second (`:60`) is not a time of day.
-pub fn parse_time_of_day(text: &str) -> Option<f64> {
+pub(crate) fn parse_time_of_day(text: &str) -> Option<f64> {
     let text = text.trim().replacen(',', ".", 1);
     let (whole, fraction) = text.split_once('.').map_or((text.as_str(), None), |(w, f)| (w, Some(f)));
     let mut parts = whole.split(':');

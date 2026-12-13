@@ -16,24 +16,19 @@ use unicode_width::UnicodeWidthChar;
 use crate::column::PinnableColumn;
 
 /// Used until measured (and in tests): the advance of Menlo / SF Mono.
-pub const DEFAULT_RATIO: f32 = 0.6;
+const DEFAULT_RATIO: f32 = 0.6;
 
 /// Advance of one character as a fraction of the font size, as `f32` bits.
 static CHAR_RATIO: AtomicU32 = AtomicU32::new(DEFAULT_RATIO.to_bits());
 
 /// Width in pixels of one character at `font_size`, for fitting a column to a
 /// number of characters.
-pub fn char_width(font_size: f32) -> f32 {
+pub(crate) fn char_width(font_size: f32) -> f32 {
     f32::from_bits(CHAR_RATIO.load(Ordering::Relaxed)) * font_size
 }
 
-/// Set the advance of one character, as a fraction of the font size.
-pub fn set_char_ratio(ratio: f32) {
-    CHAR_RATIO.store(ratio.to_bits(), Ordering::Relaxed);
-}
-
 /// Font size of the Column Header labels (`text_xs`: 0.75rem at 16px).
-pub const HEADER_FONT_SIZE: f32 = 12.0;
+const HEADER_FONT_SIZE: f32 = 12.0;
 
 /// Used until measured (and in tests): uppercase semibold UI text runs wider
 /// than a monospace character.
@@ -43,12 +38,6 @@ const DEFAULT_HEADER_RATIO: f32 = 0.72;
 /// `f32` bits, indexed like `PinnableColumn::ALL`. Zero until measured.
 static HEADER_RATIOS: [AtomicU32; PinnableColumn::ALL.len()] =
     [const { AtomicU32::new(0) }; PinnableColumn::ALL.len()];
-
-/// Set the width of the label of the fixed column at `index` (as
-/// `PinnableColumn::fixed_index` gives it), as a fraction of the font size.
-pub fn set_header_ratio(index: usize, ratio: f32) {
-    HEADER_RATIOS[index].store(ratio.to_bits(), Ordering::Relaxed);
-}
 
 /// Width in pixels of the label of `col`'s Column Header.
 pub fn header_label_width(col: PinnableColumn) -> f32 {
@@ -61,7 +50,7 @@ pub fn header_label_width(col: PinnableColumn) -> f32 {
 
 /// Width in pixels of any Column Header text (a column name),
 /// estimated from the cells it takes.
-pub fn header_text_width(text: &str) -> f32 {
+pub(crate) fn header_text_width(text: &str) -> f32 {
     text_cells(text) as f32 * DEFAULT_HEADER_RATIO * HEADER_FONT_SIZE
 }
 
@@ -69,7 +58,7 @@ pub fn header_text_width(text: &str) -> f32 {
 /// fullwidth forms, emoji) two, combining marks and other zero-width
 /// characters none, the rest one. A control character (a tab among them)
 /// counts as one, as a single glyph or space is drawn for it.
-pub fn char_cells(ch: char) -> usize {
+pub(crate) fn char_cells(ch: char) -> usize {
     ch.width().unwrap_or(1)
 }
 

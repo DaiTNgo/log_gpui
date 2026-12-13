@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Handles kept free for everything that is not a file source.
-pub const RESERVED: usize = 64;
+const RESERVED: usize = 64;
 
 /// The handles file sources may hold open, and how many they hold.
 #[derive(Debug)]
@@ -19,7 +19,7 @@ pub struct HandleBudget {
 
 /// One open handle; given back when dropped.
 #[derive(Debug)]
-pub struct HandleLease {
+pub(crate) struct HandleLease {
     budget: Arc<HandleBudget>,
 }
 
@@ -30,7 +30,7 @@ impl Drop for HandleLease {
 }
 
 /// The error a source gets when the budget has no handle left.
-pub fn too_many_open(limit: usize) -> io::Error {
+fn too_many_open(limit: usize) -> io::Error {
     io::Error::other(format!(
         "too many files open: the app keeps at most {limit} open; close some tabs or files"
     ))
@@ -38,7 +38,7 @@ pub fn too_many_open(limit: usize) -> io::Error {
 
 impl HandleBudget {
     /// A budget of `limit` handles for file sources.
-    pub fn new(limit: usize) -> Arc<Self> {
+    fn new(limit: usize) -> Arc<Self> {
         Arc::new(Self { limit: limit.max(1), open: AtomicUsize::new(0) })
     }
 
@@ -49,12 +49,8 @@ impl HandleBudget {
     }
 
     /// A budget of what the process may open, less `RESERVED`.
-    pub fn for_process() -> Arc<Self> {
+    fn for_process() -> Arc<Self> {
         Self::new(process_limit().saturating_sub(RESERVED))
-    }
-
-    pub fn limit(&self) -> usize {
-        self.limit
     }
 
     /// Handles open now.
@@ -62,14 +58,8 @@ impl HandleBudget {
         self.open.load(Ordering::Acquire)
     }
 
-    /// Whether at least nine in ten handles are open: time to tell the user
-    /// before an open fails.
-    pub fn near_limit(&self) -> bool {
-        self.open() * 10 >= self.limit * 9
-    }
-
     /// A handle, or the "too many files open" error when none is left.
-    pub fn acquire(self: &Arc<Self>) -> io::Result<HandleLease> {
+    pub(crate) fn acquire(self: &Arc<Self>) -> io::Result<HandleLease> {
         let mut open = self.open.load(Ordering::Acquire);
         loop {
             if open >= self.limit {

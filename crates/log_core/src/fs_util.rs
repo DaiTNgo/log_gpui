@@ -3,6 +3,9 @@
 //! renamed over the real one: a crash, a failed write or a second process
 //! writing at the same time never leaves a half-written file behind, only
 //! the old one or the new one.
+//!
+//! Also where the OS keeps the user's things: the home folder, the user's
+//! name and the app's data folder.
 
 use std::collections::HashSet;
 use std::io::{self, Write};
@@ -11,7 +14,7 @@ use std::time::SystemTime;
 
 /// What a temporary file's name ends with, so a folder's owner can tell one
 /// left behind by a crash (`<name>.<random>.part`) from its own files.
-pub const TEMP_SUFFIX: &str = ".part";
+const TEMP_SUFFIX: &str = ".part";
 
 /// Whether `name` is a temporary file [`write_atomic`] left behind.
 pub fn is_temp_name(name: &str) -> bool {
@@ -26,7 +29,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// Replace the file at `path` with what `write` writes, whole. When `write`
 /// or the save fails, the old file is left as it was and the temporary file
 /// is removed. The folder must exist.
-pub fn write_atomic_with<E: From<io::Error>>(
+pub(crate) fn write_atomic_with<E: From<io::Error>>(
     path: &Path,
     write: impl FnOnce(&mut dyn Write) -> Result<(), E>,
 ) -> Result<(), E> {
@@ -99,9 +102,52 @@ pub fn remove_unkept(root: &Path, keep: &HashSet<PathBuf>, before: SystemTime) -
     removed
 }
 
+/// The user's home directory: `$HOME`, or `%USERPROFILE%` on Windows.
+pub fn home_dir() -> Option<std::path::PathBuf> {
+    home_dir_from(&|key| std::env::var_os(key), cfg!(windows))
+}
+
+/// The local user name: `$USER`, or `%USERNAME%` on Windows.
+pub fn user_name() -> Option<String> {
+    user_name_from(&|key| std::env::var_os(key), cfg!(windows))
+}
+
+fn home_dir_from(get: &dyn Fn(&str) -> Option<std::ffi::OsString>, windows: bool) -> Option<std::path::PathBuf> {
+    get("HOME")
+        .or_else(|| if windows { get("USERPROFILE") } else { None })
+        .map(std::path::PathBuf::from)
+}
+
+fn user_name_from(get: &dyn Fn(&str) -> Option<std::ffi::OsString>, windows: bool) -> Option<String> {
+    get("USER")
+        .or_else(|| if windows { get("USERNAME") } else { None })
+        .map(|name| name.to_string_lossy().into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn lookup<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<std::ffi::OsString> + 'a {
+        move |key| pairs.iter().find(|(k, _)| *k == key).map(|(_, v)| std::ffi::OsString::from(v))
+    }
+
+    #[test]
+    fn windows_home_and_user_come_from_userprofile_and_username() {
+        let env = lookup(&[("USERPROFILE", r"C:\Users\me"), ("USERNAME", "me")]);
+        assert_eq!(home_dir_from(&env, true), Some(std::path::PathBuf::from(r"C:\Users\me")));
+        assert_eq!(user_name_from(&env, true), Some("me".to_string()));
+    }
+
+    #[test]
+    fn unix_home_and_user_ignore_windows_variables_and_prefer_home_user() {
+        let windows_only = lookup(&[("USERPROFILE", r"C:\Users\me"), ("USERNAME", "me")]);
+        assert_eq!(home_dir_from(&windows_only, false), None);
+        assert_eq!(user_name_from(&windows_only, false), None);
+        let both = lookup(&[("HOME", "/home/me"), ("USER", "me"), ("USERPROFILE", "x"), ("USERNAME", "y")]);
+        assert_eq!(home_dir_from(&both, true), Some(std::path::PathBuf::from("/home/me")));
+        assert_eq!(user_name_from(&both, true), Some("me".to_string()));
+    }
 
     fn later() -> SystemTime {
         SystemTime::now() + std::time::Duration::from_secs(60)

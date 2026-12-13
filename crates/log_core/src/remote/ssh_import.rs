@@ -106,8 +106,8 @@ pub fn apply_import(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldChange {
     pub field: &'static str,
-    pub from: String,
-    pub to: String,
+    from: String,
+    to: String,
 }
 
 impl FieldChange {

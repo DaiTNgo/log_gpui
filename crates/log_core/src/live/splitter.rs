@@ -2,22 +2,22 @@
 /// its newline arrives, however the stream is cut (a UTF-8 character
 /// included).
 #[derive(Debug, Default, Clone)]
-pub struct LineSplitter {
+pub(crate) struct LineSplitter {
     pending: Vec<u8>,
 }
 
 impl LineSplitter {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
     /// The lines completed by `bytes`, without their line ends.
-    pub fn push(&mut self, bytes: &[u8]) -> Vec<String> {
+    pub(crate) fn push(&mut self, bytes: &[u8]) -> Vec<String> {
         self.push_with_lens(bytes).0
     }
 
     /// `push`, and the length of each line in the stream, line end included.
-    pub fn push_with_lens(&mut self, bytes: &[u8]) -> (Vec<String>, Vec<u32>) {
+    pub(crate) fn push_with_lens(&mut self, bytes: &[u8]) -> (Vec<String>, Vec<u32>) {
         let mut lines = Vec::new();
         let mut lens = Vec::new();
         let mut rest = bytes;
@@ -39,7 +39,7 @@ impl LineSplitter {
 
     /// The unfinished last line, when no more bytes will come (a command
     /// that ended without a newline).
-    pub fn finish(&mut self) -> Option<String> {
+    pub(crate) fn finish(&mut self) -> Option<String> {
         if self.pending.is_empty() {
             return None;
         }
@@ -47,11 +47,11 @@ impl LineSplitter {
     }
 
     /// Bytes of the unfinished line.
-    pub fn pending_len(&self) -> usize {
+    pub(crate) fn pending_len(&self) -> usize {
         self.pending.len()
     }
 
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.pending.clear();
     }
 }

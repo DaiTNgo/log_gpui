@@ -12,12 +12,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::path::Path;
 
-/// An entry above this size gets a "Large file" warning but can still be added.
-pub const LARGE_ENTRY_BYTES: u64 = 200 * 1024 * 1024;
 /// The most one import may unpack, and the most one entry may ever grow to.
-pub const MAX_UNCOMPRESSED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_UNCOMPRESSED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// How many leading bytes of an entry are kept to tell text from binary.
-pub const HEAD_BYTES: usize = 8 * 1024;
+const HEAD_BYTES: usize = 8 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArchiveKind {
@@ -33,12 +31,6 @@ pub enum ArchiveKind {
 }
 
 impl ArchiveKind {
-    /// A lone packed file (`.gz`, `.zst`, `.xz`, `.bz2`): one entry, named
-    /// after the file without the suffix.
-    pub fn is_single_file(self) -> bool {
-        self.single().is_some()
-    }
-
     /// The compression of a lone packed file, `None` for the others.
     fn single(self) -> Option<Compression> {
         match self {
@@ -58,7 +50,7 @@ pub struct EntryInfo {
     /// Size after unpacking, as the Archive declares it.
     pub size: u64,
     /// Up to `HEAD_BYTES` of the content.
-    pub head: Vec<u8>,
+    head: Vec<u8>,
 }
 
 #[derive(Debug)]
@@ -137,7 +129,7 @@ pub enum FileSource<'a> {
 }
 
 /// Read a whole file or Archive Entry into memory.
-pub fn read_source(source: FileSource) -> io::Result<Vec<u8>> {
+pub(crate) fn read_source(source: FileSource) -> io::Result<Vec<u8>> {
     match source {
         FileSource::Disk(path) => std::fs::read(path),
         FileSource::ArchiveEntry { archive, entry } => {
@@ -168,7 +160,8 @@ fn read_up_to(reader: &mut impl Read, n: usize) -> io::Result<Vec<u8>> {
 
 /// Whether the first bytes of a file say it is an Archive or a compressed
 /// file (zip, gzip, bzip2, xz, zstd or tar), not a log to read.
-pub fn looks_like_archive(head: &[u8]) -> bool {
+#[cfg(test)]
+fn looks_like_archive(head: &[u8]) -> bool {
     ZIP_MAGIC.iter().any(|m| head.starts_with(m))
         || matches!(Compression::detect(head), Compression::Gzip | Compression::Bzip2 | Compression::Xz | Compression::Zstd)
         || has_ustar(head)
@@ -198,11 +191,11 @@ pub fn detect(path: &Path) -> Option<ArchiveKind> {
 }
 
 /// The suffixes of a lone packed file.
-pub const SINGLE_SUFFIXES: [&str; 4] = [".gz", ".zst", ".xz", ".bz2"];
+pub(crate) const SINGLE_SUFFIXES: [&str; 4] = [".gz", ".zst", ".xz", ".bz2"];
 
 /// The name a lone packed file (`.gz`, `.zst`, `.xz`, `.bz2`) shows: the
 /// Archive's file name without the suffix.
-pub fn gz_entry_name(path: &Path) -> String {
+pub(crate) fn gz_entry_name(path: &Path) -> String {
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     SINGLE_SUFFIXES
         .iter()
@@ -229,7 +222,7 @@ fn open_counted(path: &Path, read: Option<Arc<AtomicU64>>) -> Result<BufReader<C
 
 /// A reader that adds the bytes read from it to a count: how far through
 /// an Archive an unpacking is.
-pub struct Counted<R> {
+struct Counted<R> {
     inner: R,
     read: Option<Arc<AtomicU64>>,
 }
@@ -332,7 +325,7 @@ fn list_tar(reader: impl Read) -> Result<Vec<EntryInfo>, ArchiveError> {
 /// Read several entries in one pass over the Archive. An entry missing from
 /// the Archive is `NotFound` in the map; one that outgrows its declared size
 /// or `limit` is `TooLarge`.
-pub fn read_entries(
+fn read_entries(
     path: &Path,
     kind: ArchiveKind,
     entries: &[&str],
@@ -344,7 +337,7 @@ pub fn read_entries(
 /// Hand each of `entries` to `each` in one pass over the Archive, with its
 /// declared size (`limit` for a lone packed file, which declares none). An
 /// entry missing from the Archive is `NotFound` in the map.
-pub fn visit_entries<T>(
+fn visit_entries<T>(
     path: &Path,
     kind: ArchiveKind,
     entries: &[&str],
@@ -356,7 +349,7 @@ pub fn visit_entries<T>(
 
 /// `visit_entries`, adding to `read` the bytes read from the Archive as it
 /// goes: how far through it the visit is.
-pub fn visit_entries_counting<T>(
+pub(crate) fn visit_entries_counting<T>(
     path: &Path,
     kind: ArchiveKind,
     entries: &[&str],
@@ -442,7 +435,7 @@ fn ends_the_pass(e: &ArchiveError) -> bool {
 /// (`limit` for a lone packed file). A damaged stream, a failed write or a
 /// cancel ends the pass with that error; a second entry of the same name
 /// in a tar is left out, as `visit_entries` reads only the first.
-pub fn visit_all_entries_counting<T>(
+pub(crate) fn visit_all_entries_counting<T>(
     path: &Path,
     kind: ArchiveKind,
     limit: u64,

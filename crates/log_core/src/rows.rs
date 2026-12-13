@@ -109,15 +109,12 @@ impl Rows for Vec<LogEntry> {
     }
 }
 
-/// A view with no rows.
-pub const NO_ROWS: &Vec<LogEntry> = &Vec::new();
-
 /// The entries of `rows` from row `from` on, in order.
-pub fn entries_from<R: Rows + ?Sized>(rows: &R, from: usize) -> impl Iterator<Item = RowRef<'_>> {
+fn entries_from<R: Rows + ?Sized>(rows: &R, from: usize) -> impl Iterator<Item = RowRef<'_>> {
     (from..rows.len()).filter_map(move |r| rows.get(r))
 }
 
 /// The entries of every row of `rows`, in order.
-pub fn entries<R: Rows + ?Sized>(rows: &R) -> impl Iterator<Item = RowRef<'_>> {
+pub(crate) fn entries<R: Rows + ?Sized>(rows: &R) -> impl Iterator<Item = RowRef<'_>> {
     entries_from(rows, 0)
 }

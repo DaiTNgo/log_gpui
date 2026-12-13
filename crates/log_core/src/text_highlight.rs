@@ -16,7 +16,7 @@ pub struct TextHighlight {
     /// Grows each time a Text Highlight is made or recolored: where two
     /// overlap, the higher one paints on top.
     #[serde(default)]
-    pub seq: u64,
+    seq: u64,
 }
 
 impl TextHighlight {
@@ -28,7 +28,7 @@ impl TextHighlight {
 
 /// Whether `text` can become a Text Highlight: one line, with something
 /// other than whitespace in it.
-pub fn can_highlight(text: &str) -> bool {
+fn can_highlight(text: &str) -> bool {
     !text.contains('\n') && !text.trim().is_empty()
 }
 
@@ -56,7 +56,8 @@ pub fn add_text_highlight(list: &mut Vec<TextHighlight>, text: &str, color: High
 }
 
 /// Give the Text Highlight with `key` another color; it then paints on top.
-pub fn recolor_text_highlight(list: &mut [TextHighlight], key: &str, color: HighlightColor) -> bool {
+#[cfg(test)]
+fn recolor_text_highlight(list: &mut [TextHighlight], key: &str, color: HighlightColor) -> bool {
     let seq = next_seq(list);
     match list.iter_mut().find(|h| h.key() == key) {
         Some(h) => {
@@ -69,7 +70,8 @@ pub fn recolor_text_highlight(list: &mut [TextHighlight], key: &str, color: High
 }
 
 /// Remove the Text Highlight with `key`, and with it every place it paints.
-pub fn remove_text_highlight(list: &mut Vec<TextHighlight>, key: &str) -> bool {
+#[cfg(test)]
+fn remove_text_highlight(list: &mut Vec<TextHighlight>, key: &str) -> bool {
     let before = list.len();
     list.retain(|h| h.key() != key);
     list.len() != before
@@ -82,7 +84,7 @@ pub struct HighlightRange {
     pub range: Range<usize>,
     pub color: HighlightColor,
     /// Index of the Text Highlight in [`HighlightMatcher`] order.
-    pub owner: usize,
+    owner: usize,
 }
 
 /// The Text Highlights of a Project ready to be found in lines.
@@ -104,38 +106,9 @@ impl HighlightMatcher {
         Self { entries }
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    /// The colors of every Text Highlight.
-    pub fn colors(&self) -> impl Iterator<Item = &HighlightColor> {
-        self.entries.iter().map(|(_, _, c)| c)
-    }
-
-    /// This matcher with the Text Highlight `key` in `color`: a preview.
-    pub fn with_color(&self, key: &str, color: &HighlightColor) -> Self {
-        let mut out = self.clone();
-        for (_, k, c) in &mut out.entries {
-            if k == key {
-                *c = color.clone();
-            }
-        }
-        out
-    }
-
-    /// This matcher with `text` also highlighted in `color`, above the others: a preview.
-    pub fn with_extra(&self, text: &str, color: &HighlightColor) -> Self {
-        let mut out = self.clone();
-        let needle = Needle::new(text);
-        if !needle.is_empty() {
-            out.entries.push((needle, fold(text), color.clone()));
-        }
-        out
-    }
-
     /// The key of Text Highlight `owner`.
-    pub fn key(&self, owner: usize) -> Option<&str> {
+    #[cfg(test)]
+    fn key(&self, owner: usize) -> Option<&str> {
         self.entries.get(owner).map(|(_, k, _)| k.as_str())
     }
 
@@ -173,21 +146,18 @@ impl HighlightMatcher {
     }
 
     /// The key of the Text Highlight painting byte `byte` of `line`.
-    pub fn key_at(&self, line: &str, byte: usize) -> Option<&str> {
+    #[cfg(test)]
+    fn key_at(&self, line: &str, byte: usize) -> Option<&str> {
         self.ranges(line)
             .into_iter()
             .find(|r| r.range.start <= byte && byte < r.range.end)
             .and_then(|r| self.key(r.owner))
     }
-
-    /// Whether `line` has a place any Text Highlight paints.
-    pub fn is_in(&self, line: &str) -> bool {
-        self.entries.iter().any(|(n, _, _)| n.is_in(line))
-    }
 }
 
 /// How many of `lines` hold `text`, ignoring case.
-pub fn count_lines<'a>(text: &str, lines: impl Iterator<Item = &'a str>) -> usize {
+#[cfg(test)]
+fn count_lines<'a>(text: &str, lines: impl Iterator<Item = &'a str>) -> usize {
     let needle = Needle::new(text);
     if needle.is_empty() {
         return 0;

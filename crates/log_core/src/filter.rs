@@ -23,13 +23,6 @@ pub enum FilterPass {
     Rows(Arc<RowSet>),
 }
 
-/// The passing rows from some row on, to walk alongside the rows.
-#[derive(Debug, Clone)]
-pub enum PassFrom<'a> {
-    All,
-    Rows(crate::row_set::Iter<'a>),
-}
-
 impl Default for FilterPass {
     fn default() -> Self {
         Self::All { rows: 0 }
@@ -37,82 +30,25 @@ impl Default for FilterPass {
 }
 
 impl FilterPass {
-    pub fn len(&self) -> usize {
+    fn len(&self) -> usize {
         match self {
             Self::All { rows } => *rows,
             Self::Rows(rows) => rows.len(),
         }
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    pub fn contains(&self, row: usize) -> bool {
-        match self {
-            Self::All { rows } => row < *rows,
-            Self::Rows(rows) => rows.contains(row),
-        }
-    }
-
     /// The passing rows, ascending.
-    pub fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+    fn iter(&self) -> impl Iterator<Item = usize> + '_ {
         self.iter_from_pos(0)
     }
 
     /// The passing rows from the `pos`-th on.
-    pub fn iter_from_pos(&self, pos: usize) -> impl Iterator<Item = usize> + '_ {
+    fn iter_from_pos(&self, pos: usize) -> impl Iterator<Item = usize> + '_ {
         let (range, list) = match self {
             Self::All { rows } => (pos.min(*rows)..*rows, None),
             Self::Rows(rows) => (0..0, Some(rows.iter_from_pos(pos))),
         };
         range.chain(list.into_iter().flatten())
-    }
-
-    /// How many rows before `row` pass: the position `row` has, or would
-    /// have, among the passing rows.
-    pub fn position_of(&self, row: usize) -> usize {
-        match self {
-            Self::All { rows } => row.min(*rows),
-            Self::Rows(rows) => rows.partition_point(row),
-        }
-    }
-
-    /// The passing rows from row `row` on.
-    pub fn from_row(&self, row: usize) -> PassFrom<'_> {
-        match self {
-            Self::All { .. } => PassFrom::All,
-            Self::Rows(rows) => PassFrom::Rows(rows.iter_from_row(row)),
-        }
-    }
-
-    /// Rows appended after the last: with every row passing they all pass,
-    /// else `passing` (ascending, after the rows before) join the set.
-    pub fn append(&mut self, rows_now: usize, passing: impl IntoIterator<Item = usize>) {
-        match self {
-            Self::All { rows } => *rows = rows_now,
-            Self::Rows(rows) => Arc::make_mut(rows).extend(passing),
-        }
-    }
-
-    /// What tells two results apart cheaply: the set and its length.
-    pub fn key(&self) -> (usize, usize) {
-        match self {
-            Self::All { rows } => (0, *rows),
-            Self::Rows(rows) => (Arc::as_ptr(rows) as usize, rows.len()),
-        }
-    }
-
-    pub fn to_vec(&self) -> Vec<usize> {
-        self.iter().collect()
-    }
-
-    /// Bytes it holds for the passing rows.
-    pub fn memory_bytes(&self) -> usize {
-        match self {
-            Self::All { .. } => 0,
-            Self::Rows(rows) => rows.memory_bytes(),
-        }
     }
 }
 
@@ -157,25 +93,21 @@ pub struct ColumnCondition {
 
 impl ColumnCondition {
     /// Whether it has any value or Custom Value.
-    pub fn is_active(&self) -> bool {
+    fn is_active(&self) -> bool {
         !self.values.is_empty() || !self.custom.is_empty()
-    }
-
-    pub fn has_value(&self, folded: &str) -> bool {
-        self.values.iter().any(|v| v == folded)
     }
 }
 
 /// A `ColumnCondition` folded once, to test values by their text.
 #[derive(Debug, Clone)]
-pub struct ValueTest {
-    pub column: String,
+struct ValueTest {
+    column: String,
     values: Vec<Needle>,
     custom: Vec<Needle>,
 }
 
 impl ValueTest {
-    pub fn new(condition: &ColumnCondition) -> Self {
+    fn new(condition: &ColumnCondition) -> Self {
         Self {
             column: condition.column.clone(),
             values: condition.values.iter().map(|v| Needle::new(v)).collect(),
@@ -185,14 +117,14 @@ impl ValueTest {
 
     /// Whether a row holding `value` in the column meets the condition. A
     /// row with no value never does.
-    pub fn matches(&self, value: Option<&str>) -> bool {
+    fn matches(&self, value: Option<&str>) -> bool {
         let Some(v) = value else { return false };
         self.values.iter().any(|n| n.equals(v)) || self.custom.iter().any(|n| n.is_in(v))
     }
 
     /// Whether the row `row` of `rows` meets it. A Continuation Line is
     /// judged by its Parent Line's value.
-    pub fn matches_row<R: Rows + ?Sized>(&self, rows: &R, row: usize) -> bool {
+    fn matches_row<R: Rows + ?Sized>(&self, rows: &R, row: usize) -> bool {
         with_value_of(rows, row, &self.column, |v| self.matches(v))
     }
 }
@@ -201,13 +133,13 @@ impl ValueTest {
 /// value ids, a lookup table over its values (whether each meets the
 /// condition), so a row is tested by its id instead of its text.
 pub(crate) struct CompiledCondition<'a> {
-    pub text: ValueTest,
+    text: ValueTest,
     /// `None` when the column keeps no value ids for the rows.
-    pub ids: Option<RowTable<'a>>,
+    ids: Option<RowTable<'a>>,
 }
 
 impl<'a> CompiledCondition<'a> {
-    pub fn new(condition: &ColumnCondition, index: Option<&'a ViewIndexRead<'_>>) -> Self {
+    pub(crate) fn new(condition: &ColumnCondition, index: Option<&'a ViewIndexRead<'_>>) -> Self {
         let text = ValueTest::new(condition);
         let col = index.and_then(|i| i.column(&condition.column).zip(i.ids(&condition.column)));
         let ids = col.map(|(col, ids)| {
@@ -223,13 +155,13 @@ impl<'a> CompiledCondition<'a> {
     }
 
     /// Whether `row` meets it by its value id; `None` when no id is kept.
-    pub fn by_id(&self, row: usize) -> Option<bool> {
+    fn by_id(&self, row: usize) -> Option<bool> {
         self.ids.as_ref().and_then(|t| t.get(row))
     }
 
     /// Whether `row` meets it: by its value id when the column keeps them,
     /// else by its text.
-    pub fn matches_row<R: Rows + ?Sized>(&self, rows: &R, row: usize) -> bool {
+    pub(crate) fn matches_row<R: Rows + ?Sized>(&self, rows: &R, row: usize) -> bool {
         self.by_id(row).unwrap_or_else(|| self.text.matches_row(rows, row))
     }
 }
@@ -254,27 +186,6 @@ impl ColumnFilter {
     pub fn is_active(&self) -> bool {
         self.condition.is_active()
     }
-
-    pub fn has_value(&self, folded: &str) -> bool {
-        self.condition.has_value(folded)
-    }
-
-    /// A one-line summary of the column's condition, as its Filter card
-    /// shows it: `level: error, warn`, `not module: DB`, `message: contains “timeout”`;
-    /// past two values, `+N`.
-    /// `display` gives a Filter Value as the column shows it.
-    pub fn chip_text(&self, label: &str, display: impl Fn(&str) -> String) -> String {
-        const SHOWN: usize = 2;
-        let mut values: Vec<String> = self.condition.values.iter().map(|v| display(v)).collect();
-        values.extend(self.condition.custom.iter().map(|c| format!("contains “{c}”")));
-        let extra = values.len().saturating_sub(SHOWN);
-        values.truncate(SHOWN);
-        let mut text = format!("{}{label}: {}", if self.hide { "not " } else { "" }, values.join(", "));
-        if extra > 0 {
-            text.push_str(&format!(" +{extra}"));
-        }
-        text
-    }
 }
 
 /// From/To bounds on `timestamp`, as typed. An empty bound is unbounded.
@@ -287,12 +198,12 @@ pub struct TimeRange {
 }
 
 impl TimeRange {
-    pub fn is_active(&self) -> bool {
+    fn is_active(&self) -> bool {
         !self.from.trim().is_empty() || !self.to.trim().is_empty()
     }
 
     /// Resolve both bounds; a bound that does not parse is treated as unbounded.
-    pub fn bounds(&self, anchor_day: f64) -> (Option<f64>, Option<f64>) {
+    fn bounds(&self, anchor_day: f64) -> (Option<f64>, Option<f64>) {
         (
             parse_time_bound(&self.from, anchor_day).ok().flatten(),
             parse_time_bound(&self.to, anchor_day).ok().flatten(),
@@ -347,11 +258,12 @@ pub struct FilterState {
 }
 
 impl FilterState {
-    pub fn new() -> Self {
+    #[cfg(test)]
+    fn new() -> Self {
         Self::default()
     }
 
-    pub fn is_empty(&self) -> bool {
+    fn is_empty(&self) -> bool {
         !self.time_range.is_active() && self.columns.iter().all(|c| !c.is_active())
     }
 
@@ -382,11 +294,6 @@ impl FilterState {
 
     fn prune(&mut self) {
         self.columns.retain(|c| c.is_active() || c.hide);
-    }
-
-    /// Whether the Filter Value `folded` of `key` is ticked.
-    pub fn is_value_ticked(&self, key: &str, folded: &str) -> bool {
-        self.column(key).is_some_and(|c| c.has_value(folded))
     }
 
     /// Tick or untick a Filter Value (given in any case; stored folded).
@@ -440,31 +347,6 @@ impl FilterState {
         self.time_range = TimeRange { from: from.trim().to_string(), to: to.trim().to_string() };
     }
 
-    pub fn clear(&mut self) {
-        *self = Self::default();
-    }
-
-    /// Show only (or with `hide`, hide) the rows whose `key` is `value`, from
-    /// a selection: a Custom Value (contains) when `custom`, else a Filter
-    /// Value. A condition of the same mode gets the value added; one of the
-    /// other mode is replaced.
-    pub fn apply_from_selection(&mut self, key: &str, value: &str, custom: bool, hide: bool) {
-        let col = self.column_mut(key);
-        if col.hide != hide {
-            col.condition.values.clear();
-            col.condition.custom.clear();
-            col.hide = hide;
-        }
-        if custom {
-            self.add_custom(key, value);
-        } else {
-            let folded = unicode_text::fold(value);
-            if !self.is_value_ticked(key, &folded) {
-                self.toggle_value(key, value);
-            }
-        }
-    }
-
     /// The indices of the rows that pass the Filter.
     pub fn evaluate<R: Rows + ?Sized>(&self, index: &ViewIndexRead, rows: &R) -> RowSet {
         self.evaluate_from(index, rows, 0)
@@ -473,7 +355,7 @@ impl FilterState {
     /// The indices of the rows from `start` on that pass the Filter. Values
     /// come from `index`; `rows` reads the text of a value the index does
     /// not keep (a column with too many values, rows it does not cover).
-    pub fn evaluate_from<R: Rows + ?Sized>(&self, index: &ViewIndexRead, rows: &R, start: usize) -> RowSet {
+    fn evaluate_from<R: Rows + ?Sized>(&self, index: &ViewIndexRead, rows: &R, start: usize) -> RowSet {
         let (visible, text) = self.evaluate_split(index, rows.len(), start);
         if text.is_empty() {
             return visible;
@@ -486,7 +368,7 @@ impl FilterState {
     /// the Time Range), and the conditions that need the text of a row's
     /// value, for those rows to pass as well: a Scan reads it for lines
     /// read from disk.
-    pub fn evaluate_split(&self, index: &ViewIndexRead, len: usize, start: usize) -> (RowSet, Vec<TextCondition>) {
+    fn evaluate_split(&self, index: &ViewIndexRead, len: usize, start: usize) -> (RowSet, Vec<TextCondition>) {
         if self.paused {
             return (RowSet::from_range(start..len), Vec::new());
         }
@@ -527,19 +409,14 @@ impl FilterState {
 /// has no value ids for the column (too many values, or rows it does not
 /// cover).
 #[derive(Debug, Clone)]
-pub struct TextCondition {
-    pub test: ValueTest,
+struct TextCondition {
+    test: ValueTest,
     hide: bool,
 }
 
 impl TextCondition {
-    /// Whether a row whose value in the column is `value` passes.
-    pub fn passes(&self, value: Option<&str>) -> bool {
-        self.test.matches(value) != self.hide
-    }
-
     /// Whether the row `row` of `rows` passes.
-    pub fn passes_row<R: Rows + ?Sized>(&self, rows: &R, row: usize) -> bool {
+    fn passes_row<R: Rows + ?Sized>(&self, rows: &R, row: usize) -> bool {
         self.test.matches_row(rows, row) != self.hide
     }
 }
@@ -549,14 +426,13 @@ mod time_bound_tests {
     use super::{InvalidTime, parse_time_bound};
 
     #[test]
-    fn reads_times_of_day_as_go_to_does() {
+    fn reads_times_of_day() {
         const DAY: f64 = 86_400.0 * 20_000.0;
         assert_eq!(parse_time_bound("9:42", DAY), Ok(Some(DAY + 34_920.0)));
         assert_eq!(parse_time_bound("10:42:03.25", DAY), Ok(Some(DAY + 38_523.25)));
         assert_eq!(parse_time_bound("10:42:03,25", DAY), Ok(Some(DAY + 38_523.25)));
         for text in ["10:4", "25:00", "10:42:03,"] {
             assert_eq!(parse_time_bound(text, DAY), Err(InvalidTime), "{text}");
-            assert_eq!(crate::go_to::parse_time(text, Some(DAY)), None, "{text}");
         }
     }
 }

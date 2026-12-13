@@ -3,19 +3,21 @@
 use serde::{Deserialize, Serialize};
 
 /// How many Search Expressions a Project remembers.
-pub const LIMIT: usize = 20;
+#[cfg(test)]
+const LIMIT: usize = 20;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchHistory {
     /// Newest first, no two the same.
-    pub items: Vec<String>,
+    items: Vec<String>,
 }
 
 impl SearchHistory {
     /// Remember `expression` as the newest. With `replace_newest` (the user
     /// is still typing the expression recorded last) it takes the place of
     /// the newest instead, so one typing does not leave every pause behind.
-    pub fn record(&mut self, expression: &str, replace_newest: bool) {
+    #[cfg(test)]
+    fn record(&mut self, expression: &str, replace_newest: bool) {
         let expression = expression.trim();
         if expression.is_empty() {
             return;
@@ -28,13 +30,10 @@ impl SearchHistory {
         self.items.truncate(LIMIT);
     }
 
-    pub fn remove(&mut self, expression: &str) {
-        self.items.retain(|e| e != expression);
-    }
-
     /// The expression ↑ (`older`) or ↓ shows after `at` (None: the text the
     /// user typed). Returns the new place, None when back at the typed text.
-    pub fn step(&self, at: Option<usize>, older: bool) -> Option<usize> {
+    #[cfg(test)]
+    fn step(&self, at: Option<usize>, older: bool) -> Option<usize> {
         if self.items.is_empty() {
             return None;
         }

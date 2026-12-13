@@ -5,15 +5,17 @@
 
 use flate2::read::MultiGzDecoder;
 use std::io::{self, BufReader, Read, Write};
+#[cfg(test)]
 use std::sync::Arc;
+#[cfg(test)]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 /// How many compressed bytes the bridge to SFTP reads ahead.
-pub const READ_AHEAD: usize = 1024 * 1024;
+const READ_AHEAD: usize = 1024 * 1024;
 /// How many leading bytes tell the kind apart.
-pub const MAGIC_BYTES: usize = 6;
+pub(crate) const MAGIC_BYTES: usize = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Compression {
@@ -29,7 +31,7 @@ pub enum Compression {
 impl Compression {
     /// The kind by the first bytes of a file (at least `MAGIC_BYTES` when the
     /// file has that many).
-    pub fn detect(head: &[u8]) -> Self {
+    pub(crate) fn detect(head: &[u8]) -> Self {
         if head.starts_with(&[0x1f, 0x8b]) {
             Compression::Gzip
         } else if head.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]) {
@@ -51,30 +53,19 @@ impl Compression {
         }
     }
 
-    pub fn is_compressed(self) -> bool {
+    pub(crate) fn is_compressed(self) -> bool {
         self != Compression::None
     }
 
     /// Whether `decoder` can read it (a plain file always can).
-    pub fn is_supported(self) -> bool {
+    pub(crate) fn is_supported(self) -> bool {
         !matches!(self, Compression::Unsupported(_))
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Compression::None => "plain",
-            Compression::Gzip => "gzip",
-            Compression::Zstd => "zstd",
-            Compression::Xz => "xz",
-            Compression::Bzip2 => "bzip2",
-            Compression::Unsupported(_) => "compression not supported",
-        }
     }
 }
 
 /// A reader of the text inside `reader`, by `kind`. A plain file is passed
 /// through. Gzip reads files of several members as one.
-pub fn decoder<R: Read + Send + 'static>(kind: Compression, reader: R) -> io::Result<Box<dyn Read + Send>> {
+pub(crate) fn decoder<R: Read + Send + 'static>(kind: Compression, reader: R) -> io::Result<Box<dyn Read + Send>> {
     Ok(match kind {
         Compression::None => Box::new(reader),
         Compression::Gzip => Box::new(MultiGzDecoder::new(reader)),
@@ -162,14 +153,14 @@ impl Read for ChannelReader {
 
 /// A blocking `Read` over an async reader (an SFTP file), with read-ahead.
 /// It must be used on a thread of `spawn_blocking`, never on the runtime.
-pub struct AsyncBridge<R> {
+pub(crate) struct AsyncBridge<R> {
     handle: tokio::runtime::Handle,
     inner: R,
 }
 
 impl<R: AsyncRead + Unpin> AsyncBridge<R> {
     /// The buffered reader to give to `decoder`.
-    pub fn buffered(handle: tokio::runtime::Handle, inner: R) -> BufReader<Self> {
+    pub(crate) fn buffered(handle: tokio::runtime::Handle, inner: R) -> BufReader<Self> {
         BufReader::with_capacity(READ_AHEAD, Self { handle, inner })
     }
 }
@@ -182,25 +173,30 @@ impl<R: AsyncRead + Unpin> Read for AsyncBridge<R> {
 
 /// Counts the newlines that pass through while reading, so a compressed file
 /// gets its real line count as it is decoded.
-pub struct LineCounter<R> {
+#[cfg(test)]
+struct LineCounter<R> {
     inner: R,
     lines: Arc<AtomicU64>,
     last: u8,
     any: bool,
 }
 
+#[cfg(test)]
 impl<R: Read> LineCounter<R> {
-    pub fn new(inner: R) -> (Self, Arc<AtomicU64>) {
+    #[cfg(test)]
+    fn new(inner: R) -> (Self, Arc<AtomicU64>) {
         let lines = Arc::new(AtomicU64::new(0));
         (Self { inner, lines: lines.clone(), last: b'\n', any: false }, lines)
     }
 
     /// Lines so far: every newline, plus the unfinished last line if any.
-    pub fn count_so_far(&self) -> u64 {
+    #[cfg(test)]
+    fn count_so_far(&self) -> u64 {
         self.lines.load(Ordering::Relaxed) + u64::from(self.any && self.last != b'\n')
     }
 }
 
+#[cfg(test)]
 impl<R: Read> Read for LineCounter<R> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         let n = self.inner.read(out)?;
@@ -215,7 +211,8 @@ impl<R: Read> Read for LineCounter<R> {
 }
 
 /// The number of lines in everything `reader` gives.
-pub fn count_lines(reader: impl Read) -> io::Result<u64> {
+#[cfg(test)]
+fn count_lines(reader: impl Read) -> io::Result<u64> {
     let (mut counter, _) = LineCounter::new(reader);
     let mut buf = vec![0u8; 256 * 1024];
     while counter.read(&mut buf)? > 0 {}

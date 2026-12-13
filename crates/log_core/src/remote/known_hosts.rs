@@ -21,7 +21,7 @@ pub struct KnownHosts {
 }
 
 impl KnownHosts {
-    pub fn check(&self, address: &str, fingerprint: &str) -> HostKeyStatus {
+    pub(crate) fn check(&self, address: &str, fingerprint: &str) -> HostKeyStatus {
         match self.hosts.get(address) {
             None => HostKeyStatus::Unknown,
             Some(known) if known == fingerprint => HostKeyStatus::Trusted,
@@ -30,12 +30,8 @@ impl KnownHosts {
     }
 
     /// Trust `fingerprint` for `address`; replaces a key that changed.
-    pub fn trust(&mut self, address: &str, fingerprint: &str) {
+    pub(crate) fn trust(&mut self, address: &str, fingerprint: &str) {
         self.hosts.insert(address.to_string(), fingerprint.to_string());
-    }
-
-    pub fn forget(&mut self, address: &str) {
-        self.hosts.remove(address);
     }
 
     pub fn load(path: &Path) -> Self {

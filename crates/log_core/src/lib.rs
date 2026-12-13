@@ -1,5 +1,7 @@
 //! The log viewer's core, with no UI framework in it.
 
+#![warn(unreachable_pub)]
+
 pub mod archive;
 pub mod archive_cache;
 pub mod color_math;
@@ -12,7 +14,6 @@ pub mod filter;
 pub mod filter_index;
 pub mod fs_util;
 pub mod glob;
-pub mod go_to;
 pub mod hash;
 pub mod highlight;
 pub mod index;
@@ -25,7 +26,6 @@ pub mod model;
 pub mod palette;
 pub mod par;
 pub mod parser;
-pub mod pattern_field;
 pub mod remote;
 pub mod row_set;
 pub mod rotation_name;

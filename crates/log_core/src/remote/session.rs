@@ -12,7 +12,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 /// A live connection to one Server (and the hops in front of it).
 pub struct RemoteSession {
-    pub server: Server,
+    pub(crate) server: Server,
     /// When this session was made.
     pub(super) connected_at: Instant,
     /// Commands running through the hub's sessions, counted until their
@@ -67,17 +67,12 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for CountingStream<S> {
 #[derive(Debug, Clone, Default)]
 pub struct ExecOutput {
     pub stdout: Vec<u8>,
-    pub stderr: Vec<u8>,
-    pub exit_status: Option<u32>,
+    stderr: Vec<u8>,
+    pub(crate) exit_status: Option<u32>,
 }
 
 impl RemoteSession {
-    /// How many processes this session started on the Server.
-    pub fn exec_count(&self) -> usize {
-        self.execs.load(Ordering::SeqCst)
-    }
-
-    pub fn is_closed(&self) -> bool {
+    pub(crate) fn is_closed(&self) -> bool {
         self.handle.is_closed()
     }
 
@@ -91,7 +86,7 @@ impl RemoteSession {
     /// An SFTP session for reading blocks here and there (backward blocks,
     /// timestamp probes): one request at a time and of one block at most,
     /// so a read transfers about what it asks for.
-    pub async fn open_sftp_random(&self) -> Result<SftpSession, String> {
+    pub(crate) async fn open_sftp_random(&self) -> Result<SftpSession, String> {
         self.open_sftp_with(russh_sftp::client::Config {
             max_packet_len: RANDOM_READ_LEN + 13,
             max_concurrent_reads: 1,
@@ -107,7 +102,7 @@ impl RemoteSession {
 
     /// The byte stream of a new `sftp` subsystem channel (for a raw SFTP
     /// session that wants to choose its own read sizes).
-    pub async fn open_sftp_stream(&self) -> Result<russh::ChannelStream<client::Msg>, String> {
+    async fn open_sftp_stream(&self) -> Result<russh::ChannelStream<client::Msg>, String> {
         let channel = self.handle.channel_open_session().await.map_err(|e| e.to_string())?;
         channel.request_subsystem(true, "sftp").await.map_err(|e| e.to_string())?;
         Ok(channel.into_stream())
@@ -200,7 +195,7 @@ impl ShellInput {
 
 /// How long a command gets to end after `signal TERM` before its channel is
 /// closed anyway.
-pub const TERMINATE_GRACE: Duration = Duration::from_secs(2);
+pub(crate) const TERMINATE_GRACE: Duration = Duration::from_secs(2);
 
 /// What a running command produced.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -252,7 +247,7 @@ impl ExecStream {
     /// Ask the command to stop (`signal TERM`), give it `TERMINATE_GRACE` to
     /// end, then close the channel. `true` when the command was seen to end;
     /// `false` when it may still be running on the Server.
-    pub async fn terminate(mut self) -> bool {
+    pub(crate) async fn terminate(mut self) -> bool {
         if self.ended {
             return true;
         }

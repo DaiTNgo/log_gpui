@@ -5,6 +5,7 @@
 
 use rayon::prelude::*;
 use std::ops::Range;
+#[cfg(test)]
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Below this many rows a scan is not worth the threads.
@@ -24,7 +25,7 @@ fn parts(rows: Range<usize>) -> impl IndexedParallelIterator<Item = Range<usize>
 }
 
 /// `f(row)` for every row in `0..len`, in order.
-pub fn map_rows<T: Send>(len: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+pub(crate) fn map_rows<T: Send>(len: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     if len < MIN_PARALLEL {
         return (0..len).map(f).collect();
     }
@@ -32,7 +33,8 @@ pub fn map_rows<T: Send>(len: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
 }
 
 /// The items of `items` for which `keep` holds, in order.
-pub fn filter<T: Copy + Send + Sync>(items: &[T], keep: impl Fn(T) -> bool + Sync) -> Vec<T> {
+#[cfg(test)]
+fn filter<T: Copy + Send + Sync>(items: &[T], keep: impl Fn(T) -> bool + Sync) -> Vec<T> {
     if items.len() < MIN_PARALLEL {
         return items.iter().copied().filter(|&i| keep(i)).collect();
     }
@@ -44,20 +46,12 @@ pub fn filter<T: Copy + Send + Sync>(items: &[T], keep: impl Fn(T) -> bool + Syn
 }
 
 /// How many of `items` `keep` holds for.
-pub fn count<T: Copy + Send + Sync>(items: &[T], keep: impl Fn(T) -> bool + Sync) -> usize {
+#[cfg(test)]
+fn count<T: Copy + Send + Sync>(items: &[T], keep: impl Fn(T) -> bool + Sync) -> usize {
     if items.len() < MIN_PARALLEL {
         return items.iter().filter(|&&i| keep(i)).count();
     }
     items.par_chunks(chunk_len(items.len())).map(|part| part.iter().filter(|&&i| keep(i)).count()).sum()
-}
-
-/// How many rows of `rows` satisfy `keep`, as `count` over a range with no
-/// list of the rows.
-pub fn count_range(rows: Range<usize>, keep: impl Fn(usize) -> bool + Sync) -> usize {
-    if rows.len() < MIN_PARALLEL {
-        return rows.filter(|&i| keep(i)).count();
-    }
-    parts(rows).map(|part| part.filter(|&i| keep(i)).count()).sum()
 }
 
 /// The rows of `rows` satisfying `keep`, ascending, with no list of the rows
@@ -71,8 +65,10 @@ pub fn filter_range(rows: Range<usize>, keep: impl Fn(usize) -> bool + Sync) -> 
 }
 
 /// How many rows a cancellable scan looks at between two looks at its flag.
+#[cfg(test)]
 const CANCEL_CHECK_ROWS: usize = 4096;
 
+#[cfg(test)]
 fn filter_part<T: Copy>(part: &[T], keep: &(impl Fn(T) -> bool + Sync), cancel: &AtomicBool) -> Option<Vec<T>> {
     let mut out = Vec::new();
     for block in part.chunks(CANCEL_CHECK_ROWS) {
@@ -86,7 +82,8 @@ fn filter_part<T: Copy>(part: &[T], keep: &(impl Fn(T) -> bool + Sync), cancel: 
 
 /// Like `filter`, but gives up with `None` soon after `cancel` is set (it is
 /// looked at between blocks of rows) instead of running to the end.
-pub fn filter_cancellable<T: Copy + Send + Sync>(
+#[cfg(test)]
+fn filter_cancellable<T: Copy + Send + Sync>(
     items: &[T],
     keep: impl Fn(T) -> bool + Sync,
     cancel: &AtomicBool,

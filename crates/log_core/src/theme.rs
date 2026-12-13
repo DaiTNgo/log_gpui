@@ -12,14 +12,3 @@ pub enum AppTheme {
     Light,
 }
 
-impl AppTheme {
-    pub const ALL: [AppTheme; 3] = [AppTheme::Dark, AppTheme::DarkBright, AppTheme::Light];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            AppTheme::Dark => "Dark",
-            AppTheme::DarkBright => "Dark Bright",
-            AppTheme::Light => "Light",
-        }
-    }
-}

@@ -22,7 +22,7 @@ pub fn hsl_to_rgb(hue: f32, s: f32, l: f32) -> u32 {
 }
 
 /// WCAG relative luminance, `0` black to `1` white.
-pub fn relative_luminance(rgb: u32) -> f32 {
+pub(crate) fn relative_luminance(rgb: u32) -> f32 {
     let channel = |shift: u32| {
         let c = ((rgb >> shift) & 0xFF) as f32 / 255.0;
         if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
@@ -38,7 +38,7 @@ pub fn contrast_ratio(a: u32, b: u32) -> f32 {
 }
 
 /// `base` laid over `page`, keeping `keep` (`0..=1`) of `base`.
-pub fn mix(base: u32, page: u32, keep: f32) -> u32 {
+pub(crate) fn mix(base: u32, page: u32, keep: f32) -> u32 {
     let ch = |shift: u32| {
         let b = ((base >> shift) & 0xFF) as f32;
         let p = ((page >> shift) & 0xFF) as f32;

@@ -17,49 +17,38 @@
 
 pub mod bin;
 
+#[cfg(test)]
 use super::file::Fingerprint;
-use super::indexing::{IndexOptions, IndexedData};
-use super::{FileIndex, LineIndex, ByteSource};
+#[cfg(test)]
+use super::indexing::IndexOptions;
+use super::indexing::IndexedData;
+#[cfg(test)]
+use super::ByteSource;
+use super::{FileIndex, LineIndex};
 use crate::column::FieldMaxChars;
 use crate::filter_index::FilterIndex;
+#[cfg(test)]
 use crate::fs_util::write_atomic;
 use bin::{Bad, Read, Reader, Writer};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::time::{Duration, SystemTime};
 
 /// Raise whenever the parser, the fast reader or what `IndexedData` holds
 /// changes what Indexing builds: a cache of another version is not used.
-pub const INDEX_CACHE_VERSION: u32 = 1;
+const INDEX_CACHE_VERSION: u32 = 1;
 const MAGIC: &[u8; 8] = b"LGIDXC\0\x01";
 
-/// A file is worth a cache when Indexing took at least this long...
-pub const WORTH_TIME: Duration = Duration::from_secs(1);
-/// ...or it is at least this large.
-pub const WORTH_BYTES: u64 = 64 << 20;
 /// A cache not opened for this long is dropped at start.
-pub const MAX_AGE: Duration = Duration::from_secs(14 * 24 * 3600);
+#[cfg(test)]
+const MAX_AGE: Duration = Duration::from_secs(14 * 24 * 3600);
 /// Default limit of the whole folder.
 pub const DEFAULT_LIMIT_MB: u32 = 1024;
-/// A file indexed on by this share since its cache was written is written
-/// again when it is let go.
-pub const REWRITE_GROWTH: f64 = 0.10;
 
 /// The folder of Index Caches under the app's data folder.
 pub fn root_in(base: &Path) -> PathBuf {
     base.join("index-cache")
-}
-
-/// What reading a file the same way means: its Log Format, its Detected
-/// Fields, and how Indexing reads (`INDEX_CACHE_VERSION`, the crate's
-/// version).
-pub fn content_key(options: &IndexOptions) -> String {
-    let format = match &options.format {
-        Some(f) => format!("{}|{:?}", f.regex.as_str(), f.fields),
-        None => "auto".to_string(),
-    };
-    let text = format!("v{INDEX_CACHE_VERSION}|{}|{format}|{:?}", env!("CARGO_PKG_VERSION"), options.config);
-    format!("{:016x}", crate::hash::fnv1a(text.as_bytes()))
 }
 
 /// Where the cache of the file at `path` is.
@@ -170,14 +159,17 @@ pub struct Meta {
     pub opened: u64,
 }
 
+#[cfg(test)]
 fn now_secs() -> u64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+#[cfg(test)]
 fn read_meta(dir: &Path) -> Option<Meta> {
     serde_json::from_slice(&std::fs::read(dir.join("meta.json")).ok()?).ok()
 }
 
+#[cfg(test)]
 fn make_private_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     #[cfg(unix)]
@@ -195,10 +187,11 @@ fn make_private_dir(dir: &Path) -> std::io::Result<()> {
 
 /// Where Index Caches go and how much they may take; `None` in the app when
 /// the Index Cache is off.
+#[cfg(test)]
 #[derive(Debug, Clone)]
-pub struct IndexCache {
+struct IndexCache {
     pub root: PathBuf,
-    pub limit_bytes: u64,
+    limit_bytes: u64,
 }
 
 /// A cache found for a file, as `IndexCache::open` tells it.
@@ -210,8 +203,10 @@ pub enum Found {
     None,
 }
 
+#[cfg(test)]
 impl IndexCache {
-    pub fn new(root: PathBuf, limit_mb: u32) -> Self {
+    #[cfg(test)]
+    fn new(root: PathBuf, limit_mb: u32) -> Self {
         Self { root, limit_bytes: u64::from(limit_mb) << 20 }
     }
 
@@ -219,7 +214,8 @@ impl IndexCache {
     /// file `source` is now (it may have been written on since). A cache of
     /// another file, another way of reading, or that cannot be read is
     /// removed.
-    pub fn open(&self, path: &str, key: &str, source: &dyn ByteSource) -> Found {
+    #[cfg(test)]
+    fn open(&self, path: &str, key: &str, source: &dyn ByteSource) -> Found {
         let dir = dir_for(&self.root, path);
         let Some(meta) = read_meta(&dir) else {
             if dir.exists() {
@@ -257,7 +253,8 @@ impl IndexCache {
     }
 
     /// Lines of the file at `path` its cache holds, if it has one.
-    pub fn lines_of(&self, path: &str) -> Option<usize> {
+    #[cfg(test)]
+    fn lines_of(&self, path: &str) -> Option<usize> {
         read_meta(&dir_for(&self.root, path)).map(|m| m.lines)
     }
 
@@ -265,7 +262,8 @@ impl IndexCache {
     /// of the bytes `fingerprint` describes. Then keep the folder within
     /// its limit, never dropping the caches of `keep` (the open tab's
     /// files). A failure leaves no part written.
-    pub fn write(
+    #[cfg(test)]
+    fn write(
         &self,
         path: &str,
         key: &str,
@@ -277,27 +275,9 @@ impl IndexCache {
         self.write_encoded(path, key, fingerprint, &encode(data, locked), data.file.len(), keep)
     }
 
-    /// `write` of what `indexed` holds of the file `source` reads at
-    /// `path`; the index is locked only while it is encoded.
-    pub fn write_indexed(
-        &self,
-        path: &str,
-        key: &str,
-        source: &dyn ByteSource,
-        indexed: &super::indexing::Indexed,
-        keep: &[String],
-    ) -> std::io::Result<()> {
-        let (bytes, fingerprint, lines) = {
-            let data = indexed.data.read_recursive();
-            let fingerprint = super::file::fingerprint_of(source, data.file.lines.end());
-            let locked = indexed.locked.load(std::sync::atomic::Ordering::Acquire);
-            (encode(&data, locked), fingerprint, data.file.len())
-        };
-        self.write_encoded(path, key, &fingerprint, &bytes, lines, keep)
-    }
-
     /// `write` of `bytes`, what `encode` made of `lines` lines.
-    pub fn write_encoded(
+    #[cfg(test)]
+    fn write_encoded(
         &self,
         path: &str,
         key: &str,
@@ -333,13 +313,9 @@ impl IndexCache {
         Ok(())
     }
 
-    /// Remove the cache of the file at `path`.
-    pub fn remove(&self, path: &str) {
-        let _ = std::fs::remove_dir_all(dir_for(&self.root, path));
-    }
-
     /// Every cache: its folder and what its meta says (a folder without a
     /// readable meta has `None`).
+    #[cfg(test)]
     fn entries(&self) -> Vec<(PathBuf, Option<Meta>)> {
         let Ok(dirs) = std::fs::read_dir(&self.root) else { return Vec::new() };
         dirs.flatten().filter(|d| d.path().is_dir()).map(|d| (d.path(), read_meta(&d.path()))).collect()
@@ -347,7 +323,8 @@ impl IndexCache {
 
     /// Drop the caches opened longest ago until the folder is within its
     /// limit; those of `keep` stay.
-    pub fn keep_within_limit(&self, keep: &[String]) {
+    #[cfg(test)]
+    fn keep_within_limit(&self, keep: &[String]) {
         let kept: Vec<PathBuf> = keep.iter().map(|p| dir_for(&self.root, p)).collect();
         let mut caches: Vec<(PathBuf, u64, u64)> =
             self.entries().into_iter().filter_map(|(dir, meta)| meta.map(|m| (dir, m.size, m.opened))).collect();
@@ -368,7 +345,8 @@ impl IndexCache {
     /// Drop the caches of files no Log Space reads any more (`wanted` says
     /// of a file's path), those not opened for `MAX_AGE`, and folders that
     /// are not a whole cache. How many were dropped.
-    pub fn sweep(&self, wanted: impl Fn(&str) -> bool) -> usize {
+    #[cfg(test)]
+    fn sweep(&self, wanted: impl Fn(&str) -> bool) -> usize {
         let oldest = now_secs().saturating_sub(MAX_AGE.as_secs());
         let mut dropped = 0;
         for (dir, meta) in self.entries() {
@@ -382,7 +360,8 @@ impl IndexCache {
     }
 
     /// Remove every cache (the Index Cache was switched off).
-    pub fn clear(&self) {
+    #[cfg(test)]
+    fn clear(&self) {
         let _ = std::fs::remove_dir_all(&self.root);
     }
 }

@@ -38,7 +38,7 @@ impl Glob {
 
     /// An ssh `Host` pattern: only `*` and `?` are special (no `[..]`), as
     /// in ssh. Case is matched as given; the caller lowercases both sides.
-    pub fn ssh_host(pattern: &str) -> Self {
+    pub(crate) fn ssh_host(pattern: &str) -> Self {
         Self::build(pattern, false, true)
     }
 
@@ -66,7 +66,7 @@ impl Glob {
 }
 
 /// Whether `name` matches `pattern` (with case).
-pub fn matches(pattern: &str, name: &str) -> bool {
+pub(crate) fn matches(pattern: &str, name: &str) -> bool {
     Glob::new(pattern).is_match(name)
 }
 

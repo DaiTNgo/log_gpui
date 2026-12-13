@@ -7,7 +7,7 @@ const COMPRESSION: [&str; 5] = ["gz", "bz2", "xz", "zst", "Z"];
 
 /// Where a rotation sits in the sequence of its file, by its name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RotationKey {
+pub(crate) enum RotationKey {
     /// `<name>.<N>`: a bigger number is older.
     Number(u64),
     /// A date as `YYYYMMDDhhmmss` (a date alone has zeros for the time): a
@@ -27,13 +27,13 @@ impl RotationKey {
 
 /// The name a Rotated File was rotated from, by its name alone. `None` when
 /// the name does not look like a rotation of anything.
-pub fn rotated_base(name: &str) -> Option<&str> {
+pub(crate) fn rotated_base(name: &str) -> Option<&str> {
     rotation(name).map(|(base, _)| base)
 }
 
 /// The name a Rotated File was rotated from, and where it sits in the
 /// sequence.
-pub fn rotation(name: &str) -> Option<(&str, RotationKey)> {
+pub(crate) fn rotation(name: &str) -> Option<(&str, RotationKey)> {
     let mut stem = name;
     if let Some((rest, ext)) = stem.rsplit_once('.') {
         if COMPRESSION.contains(&ext) {
@@ -50,7 +50,7 @@ fn all_digits(s: &str) -> bool {
 
 /// `stem` without its `.<N>` or date suffix, and where that puts it in the
 /// sequence; `None` when it has none.
-pub fn strip_rotation_suffix(stem: &str) -> Option<(&str, RotationKey)> {
+pub(crate) fn strip_rotation_suffix(stem: &str) -> Option<(&str, RotationKey)> {
     // `<name>.<N>`
     if let Some((base, n)) = stem.rsplit_once('.') {
         if all_digits(n) {
@@ -92,13 +92,12 @@ pub fn strip_rotation_suffix(stem: &str) -> Option<(&str, RotationKey)> {
     None
 }
 
-
 /// The Log Name of a Source File called `source`: its file name without a
 /// compression suffix and then a rotation suffix, by the rule above. What
 /// stands before the file name (a folder, `<server>:`, `<archive> › `) is
 /// kept. A name that is not a rotation stays whole, compression suffix and
 /// all.
-pub fn log_name(source: &str) -> &str {
+pub(crate) fn log_name(source: &str) -> &str {
     let name_at = [
         source.rfind('/').map(|i| i + 1),
         source.rfind(':').map(|i| i + 1),

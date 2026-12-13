@@ -3,11 +3,13 @@
 //! `<Server name>:<path>`; a host in `[]` may be IPv6; the path is absolute,
 //! starts with `~/`, or is a glob.
 
+#[cfg(test)]
 use super::server::{AgentSocket, AuthMethod, Origin, Server, ServerStore};
+#[cfg(test)]
 use super::ssh_config::spec_name;
 
 /// What the user typed does not have the shape of a Quick Connect string.
-pub const EXPECTED: &str = "Expected user@host[:port]:/path";
+const EXPECTED: &str = "Expected user@host[:port]:/path";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuickTarget {
@@ -91,9 +93,10 @@ fn split_host_port(text: &str) -> Option<(String, Option<u16>)> {
 }
 
 /// The Server a Quick Connect string stands for.
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(clippy::large_enum_variant)]
-pub enum Resolution {
+enum Resolution {
     /// A Server the app has (its id).
     Existing(String),
     /// None matches: a Server to make, with a temporary id, signing in with
@@ -102,12 +105,14 @@ pub enum Resolution {
 }
 
 /// Prefix of the temporary id of a Server made by Quick Connect.
-pub const TEMP_ID_PREFIX: &str = "quick-";
+#[cfg(test)]
+const TEMP_ID_PREFIX: &str = "quick-";
 
 /// Pick the Server for `target`: a Server named like the host part (when no
 /// user and no port were typed), else one with the same address, port and
 /// user, else a new one.
-pub fn resolve(store: &ServerStore, target: &QuickTarget, local_user: &str) -> Resolution {
+#[cfg(test)]
+fn resolve(store: &ServerStore, target: &QuickTarget, local_user: &str) -> Resolution {
     if let (None, None, Some(server)) = (&target.user, &target.port, store.by_name(&target.host)) {
         return Resolution::Existing(server.id.clone());
     }
@@ -131,7 +136,8 @@ pub fn resolve(store: &ServerStore, target: &QuickTarget, local_user: &str) -> R
 }
 
 /// Whether a Server id is the temporary one of a Quick Connect.
-pub fn is_temporary(id: &str) -> bool {
+#[cfg(test)]
+fn is_temporary(id: &str) -> bool {
     id.starts_with(TEMP_ID_PREFIX)
 }
 

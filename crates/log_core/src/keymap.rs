@@ -9,7 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Something the user can run from the Command Palette or a Shortcut.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -136,7 +136,7 @@ impl Command {
     }
 
     /// The Shortcuts it has until the user changes them.
-    pub fn default_shortcuts(self) -> &'static [&'static str] {
+    fn default_shortcuts(self) -> &'static [&'static str] {
         self.meta().2
     }
 
@@ -203,7 +203,7 @@ impl Command {
         }
     }
 
-    pub fn from_id(id: &str) -> Option<Command> {
+    fn from_id(id: &str) -> Option<Command> {
         Command::ALL.into_iter().find(|c| c.id() == id)
     }
 }
@@ -245,7 +245,7 @@ impl Shortcut {
     }
 
     /// As `keymap.json` writes it: `cmd-shift-f`.
-    pub fn text(&self) -> String {
+    fn text(&self) -> String {
         let mut out = String::new();
         if self.cmd {
             out.push_str("cmd-");
@@ -260,13 +260,8 @@ impl Shortcut {
         out
     }
 
-    /// No ⌘ or ⌥: it runs only while no text field has the cursor.
-    pub fn is_plain(&self) -> bool {
-        !self.cmd && !self.alt
-    }
-
     /// Escape, arrows, copy, tab numbers and tab cycling keep their meaning.
-    pub fn is_fixed(&self) -> bool {
+    fn is_fixed(&self) -> bool {
         let key = self.key.as_str();
         match (self.cmd, self.alt) {
             (false, false) => matches!(key, "escape" | "up" | "down" | "left" | "right" | "tab" | "backspace"),
@@ -324,11 +319,6 @@ struct KeymapFile {
 }
 
 impl Keymap {
-    /// The file the Keymap is kept in when there is no session beside it.
-    pub fn default_path() -> PathBuf {
-        crate::workspace::session::app_data_dir().join("keymap.json")
-    }
-
     /// The Keymap at `path`: the defaults when there is no file yet. Unknown
     /// Commands and unreadable Shortcuts in it are skipped; a file that is not
     /// a keymap at all is an error, and the defaults are used.
@@ -374,16 +364,12 @@ impl Keymap {
     }
 
     /// The Command a key press runs, if any.
-    pub fn command_for(&self, shortcut: &Shortcut) -> Option<Command> {
+    fn command_for(&self, shortcut: &Shortcut) -> Option<Command> {
         Command::ALL.into_iter().find(|&c| self.shortcuts(c).contains(shortcut))
     }
 
     pub fn is_default(&self, command: Command) -> bool {
         !self.changed.contains_key(command.id())
-    }
-
-    pub fn has_changes(&self) -> bool {
-        !self.changed.is_empty()
     }
 
     /// Give `command` exactly `shortcuts`.
@@ -418,27 +404,5 @@ impl Keymap {
         list.push(shortcut);
         self.set(command, list);
         Ok(previous)
-    }
-
-    pub fn remove(&mut self, command: Command, shortcut: &Shortcut) {
-        let rest = self.shortcuts(command).into_iter().filter(|s| s != shortcut).collect();
-        self.set(command, rest);
-    }
-
-    /// Back to its default Shortcuts. A Command that took one of them since
-    /// gives it back.
-    pub fn reset(&mut self, command: Command) {
-        self.changed.remove(command.id());
-        for shortcut in self.shortcuts(command) {
-            for other in Command::ALL.into_iter().filter(|&c| c != command) {
-                if self.shortcuts(other).contains(&shortcut) {
-                    self.remove(other, &shortcut);
-                }
-            }
-        }
-    }
-
-    pub fn reset_all(&mut self) {
-        self.changed.clear();
     }
 }
