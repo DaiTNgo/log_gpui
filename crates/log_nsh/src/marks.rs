@@ -328,55 +328,6 @@ impl Ws {
         self.did(toast.into(), Undo::Marks(before));
     }
 
-    // ----- lines selected in the gutter --------------------------------------
-
-    /// A click in the gutter: one line; with Shift the lines from the last
-    /// click; with ⌘ (Ctrl elsewhere) that line added or taken out.
-    pub fn gutter_press(self, n: usize, shift: bool, add: bool) {
-        let Marks { lines, anchor, .. } = self.marks;
-        if shift {
-            let from = anchor.get().unwrap_or(n);
-            lines.set((from.min(n)..=from.max(n)).collect());
-        } else if add {
-            let mut v = lines.get();
-            match v.binary_search(&n) {
-                Ok(i) => {
-                    v.remove(i);
-                }
-                Err(i) => v.insert(i, n),
-            }
-            lines.set(v);
-            anchor.set(Some(n));
-        } else {
-            lines.set(vec![n]);
-            anchor.set(Some(n));
-        }
-        self.selected.set(Some(n));
-    }
-
-    /// The mouse went down on a gutter, at `y` in the window: a drag from there selects lines.
-    pub fn gutter_down(self, n: usize, y: f32) {
-        self.marks.drag.set(Some((n, y)));
-    }
-
-    /// The mouse, held down, is at `y` in the window: the lines from where
-    /// it went down to the row it is over are selected.
-    pub fn gutter_drag_to(self, y: f32, row_h: f32) {
-        let Marks { lines, drag, anchor, .. } = self.marks;
-        let Some((from, y0)) = drag.get() else { return };
-        let last = self.line_count().saturating_sub(1) as i64;
-        let to = (from as i64 + ((y - y0) / row_h).round() as i64).clamp(0, last.max(0)) as usize;
-        if to == from && lines.with(|v| v.len() <= 1) {
-            return;
-        }
-        lines.set((from.min(to)..=from.max(to)).collect());
-        anchor.set(Some(from));
-    }
-
-    pub fn gutter_up(self) {
-        self.marks.drag.set(None);
-    }
-
     /// What B and the gutter's + act on: the selected lines when `n` is one
     /// of them (or none is given), else `n` alone.
     fn lines_for(self, n: Option<usize>) -> Vec<usize> {
