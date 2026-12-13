@@ -15,14 +15,16 @@ use super::source::{
     SourceStatus,
 };
 use super::splitter::LineSplitter;
+use super::supervisor::{Served, Supervised, supervise, wait_for_command};
 use crate::remote::browse::{dirname, join};
 use crate::remote::compress::{AsyncBridge, decoder};
 use crate::remote::rotated::{RotatedFile, list_rotated};
 use crate::remote::starting_time::resolve_start;
-use crate::remote::{ConnectError, RemoteHub, RemoteSession, ServerStore, shell_quote};
+use crate::remote::{RemoteHub, RemoteSession, ServerStore, shell_quote};
 use async_channel::{Receiver, Sender};
 use russh_sftp::client::SftpSession;
 use russh_sftp::client::error::Error as SftpError;
+use russh_sftp::client::fs::File;
 use russh_sftp::protocol::StatusCode;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -46,8 +48,6 @@ const BLOCK: usize = 64 * 1024;
 const READ_CHUNK: usize = 1024 * 1024;
 /// The real number of lines is given up on after this long.
 pub const WC_TIMEOUT: Duration = Duration::from_secs(30);
-/// Reconnecting stops after this long and waits for the user.
-pub const GIVE_UP_AFTER: Duration = Duration::from_secs(300);
 
 pub struct RemoteFileSource {
     pub hub: Arc<RemoteHub>,
@@ -101,15 +101,6 @@ struct FileStat {
     size: u64,
 }
 
-/// Why serving a session ended.
-enum Served {
-    Closed,
-    /// The connection dropped.
-    Lost,
-    /// Cannot go on; the user must act.
-    Stopped(SourceStatus),
-}
-
 /// What the app asked for, kept until the source can act on it (it may be
 /// disconnected or sleeping).
 struct Ctl {
@@ -143,6 +134,16 @@ impl Ctl {
             SourceCommand::Clear => self.clear = true,
         }
         Flow::Go
+    }
+}
+
+impl Flow {
+    /// `Some` when the command ends a wait.
+    fn ends(self) -> Option<Flow> {
+        match self {
+            Flow::Go => None,
+            flow => Some(flow),
+        }
     }
 }
 
@@ -188,11 +189,23 @@ struct Memory {
     resume: Option<ResumeFrom>,
 }
 
+impl Memory {
+    /// The file was deleted: a new Generation starts when one is there again.
+    fn deleted(&mut self) {
+        self.generation += 1;
+        self.ino = None;
+        self.offset = 0;
+        self.splitter.clear();
+        self.backward = None;
+        self.loaded = 0;
+    }
+}
+
 impl RemoteFileSource {
     /// The file at the path, open, if it is still the one `from` was taken
     /// of: as long at least, the same inode when both are known, and the
     /// same bytes at its start and before `from.server_end`.
-    async fn check_resume(&self, sftp: &SftpSession, stat: FileStat, from: &ResumeFrom) -> Result<Option<russh_sftp::client::fs::File>, Kind> {
+    async fn check_resume(&self, sftp: &SftpSession, stat: FileStat, from: &ResumeFrom) -> Result<Option<File>, Kind> {
         if stat.size < from.server_end || matches!((from.inode, stat.ino), (Some(a), Some(b)) if a != b) {
             return Ok(None);
         }
@@ -214,7 +227,7 @@ pub const CHECKPOINT_BYTES: u64 = 4096;
 /// Tell the app where the file stands, when it moved on since the last
 /// Checkpoint and none was sent for `CHECKPOINT_EVERY`: two reads of 4 KiB.
 async fn checkpoint(
-    file: &mut russh_sftp::client::fs::File,
+    file: &mut File,
     mem: &mut Memory,
     events: &Sender<SourceEvent>,
 ) -> Result<(), Kind> {
@@ -241,7 +254,7 @@ async fn checkpoint(
 }
 
 /// `len` bytes of `file` from `offset` (fewer only at its end).
-async fn read_exactly(file: &mut russh_sftp::client::fs::File, offset: u64, len: u64) -> Result<Vec<u8>, Kind> {
+async fn read_exactly(file: &mut File, offset: u64, len: u64) -> Result<Vec<u8>, Kind> {
     file.seek(std::io::SeekFrom::Start(offset)).await.map_err(|_| Kind::Lost)?;
     let mut out = vec![0u8; len as usize];
     let mut got = 0;
@@ -277,122 +290,24 @@ enum Kind {
 
 impl RemoteFileSource {
     async fn run(self, events: Sender<SourceEvent>, commands: Receiver<SourceCommand>) {
-        let mut mem = Memory { resume: self.resume.clone(), ..Memory::default() };
-        let mut ctl = Ctl::new(self.window);
-        let mut backoff = Duration::from_secs(1);
-        let mut failing_since: Option<Instant> = None;
-        // Only a press of Connect lets a Server ask Sign-in Prompts.
-        let mut interactive = false;
-        let _ = events.try_send(SourceEvent::Status(SourceStatus::Connecting));
-        loop {
-            let store = self.servers.lock().unwrap().clone();
-            match self.hub.session_with(&store, &self.server_id, interactive).await {
-                Ok(session) => {
-                    interactive = false;
-                    backoff = Duration::from_secs(1);
-                    let was_down = failing_since.take().is_some();
-                    match self
-                        .serve(&session, &mut mem, &events, &commands, &mut ctl, was_down)
-                        .await
-                    {
-                        Served::Closed => return,
-                        Served::Lost => {
-                            if mem.opened {
-                                let _ = events.try_send(SourceEvent::Break { kind: BreakKind::Disconnected });
-                            }
-                            let _ = events.try_send(SourceEvent::Status(SourceStatus::Reconnecting));
-                            failing_since = Some(Instant::now());
-                            self.hub.drop_session(&self.server_id).await;
-                        }
-                        Served::Stopped(status) => {
-                            let _ = events.try_send(SourceEvent::Status(status));
-                            if !self.wait_for_reconnect(&commands, &mut ctl).await {
-                                return;
-                            }
-                        interactive = true;
-                            let _ = events.try_send(SourceEvent::Status(SourceStatus::Connecting));
-                        }
-                    }
-                }
-                Err(e) => {
-                    let status = match &e {
-                        ConnectError::NeedsSecret { .. } => Some(SourceStatus::NeedsSecret),
-                        ConnectError::AuthFailed { .. } => Some(SourceStatus::AuthFailed),
-                        ConnectError::SignInRequired { server_name, .. } => {
-                            Some(SourceStatus::SignInRequired(server_name.clone()))
-                        }
-                        ConnectError::Network(_) | ConnectError::Other(_) => None,
-                        other => Some(SourceStatus::Error(other.message())),
-                    };
-                    if let Some(status) = status {
-                        let _ = events.try_send(SourceEvent::Status(status));
-                        if !self.wait_for_reconnect(&commands, &mut ctl).await {
-                            return;
-                        }
-                        interactive = true;
-                        let _ = events.try_send(SourceEvent::Status(SourceStatus::Connecting));
-                        continue;
-                    }
-                    let since = *failing_since.get_or_insert_with(Instant::now);
-                    if mem.opened {
-                        let _ = events.try_send(SourceEvent::Status(SourceStatus::Reconnecting));
-                    }
-                    if since.elapsed() > GIVE_UP_AFTER {
-                        let _ = events.try_send(SourceEvent::Status(SourceStatus::Disconnected));
-                        failing_since = None;
-                        backoff = Duration::from_secs(1);
-                        if !self.wait_for_reconnect(&commands, &mut ctl).await {
-                            return;
-                        }
-                        interactive = true;
-                        let _ = events.try_send(SourceEvent::Status(SourceStatus::Connecting));
-                        continue;
-                    }
-                }
-            }
-            // Wait before the next try, still hearing the app.
-            if !self.sleep_with_commands(backoff, &commands, &mut ctl).await {
-                return;
-            }
-            backoff = (backoff * 2).min(Duration::from_secs(30));
-        }
+        let mut live = FileLive {
+            src: &self,
+            mem: Memory { resume: self.resume.clone(), ..Memory::default() },
+            ctl: Ctl::new(self.window),
+            events: &events,
+            commands: &commands,
+        };
+        supervise(&self.hub, &self.servers, &events, &mut live).await;
     }
 
-    /// Wait until the app says Reconnect. `false` when it closed the source.
-    async fn wait_for_reconnect(&self, commands: &Receiver<SourceCommand>, ctl: &mut Ctl) -> bool {
-        loop {
-            match commands.recv().await {
-                Ok(command) => match ctl.apply(command) {
-                    Flow::Reconnect => return true,
-                    Flow::Close => return false,
-                    Flow::Go => {}
-                },
-                Err(_) => return false,
-            }
-        }
-    }
-
-    /// Sleep, handling commands as they come. `false` when closed; a
-    /// Reconnect ends the sleep early.
-    async fn sleep_with_commands(
-        &self,
-        duration: Duration,
-        commands: &Receiver<SourceCommand>,
-        ctl: &mut Ctl,
-    ) -> bool {
-        let deadline = tokio::time::Instant::now() + duration;
-        loop {
-            tokio::select! {
-                _ = tokio::time::sleep_until(deadline) => return true,
-                cmd = commands.recv() => match cmd {
-                    Ok(command) => match ctl.apply(command) {
-                        Flow::Reconnect => return true,
-                        Flow::Close => return false,
-                        Flow::Go => {}
-                    },
-                    Err(_) => return false,
-                },
-            }
+    /// What an error that ends serving means. Callers look at `Missing`
+    /// first where it means something else.
+    fn ended(&self, kind: Kind) -> Served {
+        match kind {
+            Kind::Lost => Served::Lost,
+            Kind::Denied => Served::Stopped(SourceStatus::Error(format!("Permission denied: {}", self.name))),
+            Kind::Missing => Served::Stopped(SourceStatus::Error(format!("{}: no such file", self.name))),
+            Kind::Other(e) => Served::Stopped(SourceStatus::Error(format!("{}: {e}", self.name))),
         }
     }
 
@@ -453,331 +368,6 @@ impl RemoteFileSource {
         match sftp.metadata(self.path.clone()).await {
             Ok(meta) => Ok(FileStat { ino: None, size: meta.size.unwrap_or(0) }),
             Err(e) => Err(classify(&e)),
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    async fn serve(
-        &self,
-        session: &Arc<RemoteSession>,
-        mem: &mut Memory,
-        events: &Sender<SourceEvent>,
-        commands: &Receiver<SourceCommand>,
-        ctl: &mut Ctl,
-        was_down: bool,
-    ) -> Served {
-        // Tail and backfill read blocks here and there: a session
-        // that sends only the blocks asked for.
-        let sftp = match session.open_sftp_random().await {
-            Ok(sftp) => sftp,
-            Err(_) if session.is_closed() => return Served::Lost,
-            Err(_) => {
-                return Served::Stopped(SourceStatus::Error(format!(
-                    "SFTP not available on {}",
-                    session.server.name
-                )));
-            }
-        };
-        let mut file = None;
-        let mut announced_reconnect = !was_down || !mem.opened;
-        let mut announced_live = false;
-        let mut backfill_ready = mem.backward.is_some();
-        // A rotation moved the Rotated Files: the button names another file.
-        let mut reannounce = false;
-        loop {
-            // Commands first.
-            loop {
-                match commands.try_recv() {
-                    Ok(command) => {
-                        if let Flow::Close = ctl.apply(command) {
-                            return Served::Closed;
-                        }
-                    }
-                    Err(async_channel::TryRecvError::Empty) => break,
-                    Err(async_channel::TryRecvError::Closed) => return Served::Closed,
-                }
-            }
-            if events.is_closed() {
-                return Served::Closed;
-            }
-            if ctl.clear {
-                // What the app held is gone: no older line is read again.
-                ctl.clear = false;
-                mem.backward = None;
-                mem.no_refill = true;
-                mem.loaded = 0;
-                backfill_ready = false;
-            }
-            if ctl.paused {
-                if !self.sleep_with_commands(REMOTE_POLL_INTERVAL, commands, ctl).await {
-                    return Served::Closed;
-                }
-                continue;
-            }
-
-            // The file now.
-            let stat = match self.stat(session, &sftp, mem).await {
-                Ok(stat) => Some(stat),
-                Err(Kind::Missing) => None,
-                Err(Kind::Denied) => {
-                    return Served::Stopped(SourceStatus::Error(format!("Permission denied: {}", self.name)));
-                }
-                Err(Kind::Lost) => return Served::Lost,
-                Err(Kind::Other(e)) => return Served::Stopped(SourceStatus::Error(format!("{}: {e}", self.name))),
-            };
-            let Some(stat) = stat else {
-                // Not there: gone, or not created yet.
-                if file.take().is_some() || (mem.opened && mem.ino.is_some()) {
-                    let _ = events.try_send(SourceEvent::Break { kind: BreakKind::Deleted });
-                    mem.generation += 1;
-                    mem.ino = None;
-                    mem.offset = 0;
-                    mem.splitter.clear();
-                    mem.backward = None;
-                    mem.loaded = 0;
-                }
-                announced_live = false;
-                let (status, wait) = if self.glob_inodes.is_some() {
-                    (SourceStatus::Gone, GONE_POLL_INTERVAL)
-                } else {
-                    (SourceStatus::WaitingForFile, REMOTE_POLL_INTERVAL)
-                };
-                let _ = events.try_send(SourceEvent::Status(status));
-                if !self.sleep_with_commands(wait, commands, ctl).await {
-                    return Served::Closed;
-                }
-                continue;
-            };
-
-            // A file of a Live Glob whose path holds a file the glob read
-            // under another name is Gone: it is not read again.
-            if let (Some(known), Some(ino)) = (&self.glob_inodes, stat.ino) {
-                let others = known.lock().unwrap().get(&ino).is_some_and(|path| *path != self.path);
-                if others || mem.gone_ino == Some(ino) {
-                    if mem.opened && mem.gone_ino != Some(ino) {
-                        // The rest of the old file, then the cut.
-                        if let Some(old) = file.as_mut() {
-                            if let Err(Kind::Lost) = self.read_new(old, u64::MAX, mem, events).await {
-                                return Served::Lost;
-                            }
-                        }
-                        file = None;
-                        let _ = events.try_send(SourceEvent::Break { kind: BreakKind::Deleted });
-                        mem.generation += 1;
-                        mem.ino = None;
-                        mem.offset = 0;
-                        mem.splitter.clear();
-                        mem.backward = None;
-                        mem.loaded = 0;
-                    }
-                    mem.gone_ino = Some(ino);
-                    announced_live = false;
-                    let _ = events.try_send(SourceEvent::Status(SourceStatus::Gone));
-                    if !self.sleep_with_commands(GONE_POLL_INTERVAL, commands, ctl).await {
-                        return Served::Closed;
-                    }
-                    continue;
-                }
-            }
-            mem.gone_ino = None;
-
-            // Kept by the app: read on from there when it is the same file.
-            if !mem.opened && let Some(from) = mem.resume.take() {
-                match self.check_resume(&sftp, stat, &from).await {
-                    Ok(Some(handle)) => {
-                        mem.offset = from.server_end;
-                        mem.generation = from.generation;
-                        mem.ino = stat.ino;
-                        mem.opened = true;
-                        // What the app keeps is what it had: no backfill.
-                        mem.loaded = usize::MAX / 2;
-                        mem.checkpointed = Some((from.server_end, Instant::now()));
-                        self.remember_inode(stat.ino);
-                        let _ = events.try_send(SourceEvent::Inode(stat.ino));
-                        file = Some(handle);
-                    }
-                    Ok(None) => {
-                        // Another file now: the kept lines are a Generation
-                        // above the new one.
-                        let rotated = matches!((from.inode, stat.ino), (Some(a), Some(b)) if a != b);
-                        let kind = if rotated { BreakKind::Rotated } else { BreakKind::Truncated };
-                        let _ = events.try_send(SourceEvent::Break { kind });
-                        mem.generation = from.generation + 1;
-                        mem.earlier_next += 1;
-                    }
-                    Err(Kind::Lost) => return Served::Lost,
-                    Err(_) => {}
-                }
-            }
-
-            // First sight of the file in this run: show its end at once.
-            if !mem.opened {
-                match self.open_tail(&sftp, session, stat, mem, events, ctl.window).await {
-                    Ok(handle) => file = Some(handle),
-                    Err(Kind::Denied) => {
-                        return Served::Stopped(SourceStatus::Error(format!("Permission denied: {}", self.name)));
-                    }
-                    Err(Kind::Lost) => return Served::Lost,
-                    Err(Kind::Missing) => continue,
-                    Err(Kind::Other(e)) => {
-                        return Served::Stopped(SourceStatus::Error(format!("{}: {e}", self.name)));
-                    }
-                }
-                mem.ino = stat.ino;
-                self.remember_inode(stat.ino);
-                let _ = events.try_send(SourceEvent::Inode(stat.ino));
-                mem.opened = true;
-                backfill_ready = true;
-            } else {
-                // Same file, or a new one?
-                let rotated = matches!((mem.ino, stat.ino), (Some(a), Some(b)) if a != b);
-                let truncated = !rotated && stat.size < mem.offset;
-                if rotated || truncated || file.is_none() {
-                    if rotated {
-                        // The rest of the old file, from the handle still open.
-                        if let Some(old) = file.as_mut() {
-                            if let Err(Kind::Lost) = self.read_new(old, u64::MAX, mem, events).await {
-                                return Served::Lost;
-                            }
-                        }
-                        mem.splitter.clear();
-                        let _ = events.try_send(SourceEvent::Break { kind: BreakKind::Rotated });
-                        mem.generation += 1;
-                        mem.earlier_next += 1;
-                        reannounce = true;
-                        mem.offset = 0;
-                        mem.backward = None;
-                        mem.loaded = 0;
-                    } else if truncated {
-                        mem.splitter.clear();
-                        let _ = events.try_send(SourceEvent::Break { kind: BreakKind::Truncated });
-                        mem.generation += 1;
-                        mem.earlier_next += 1;
-                        reannounce = true;
-                        mem.offset = 0;
-                        mem.backward = None;
-                        mem.loaded = 0;
-                    } else if mem.ino.is_none() && mem.offset == 0 && mem.loaded == 0 {
-                        // The file appeared after waiting: a new Generation.
-                        mem.splitter.clear();
-                    }
-                    match sftp.open(self.path.clone()).await {
-                        Ok(handle) => file = Some(handle),
-                        Err(e) => match classify(&e) {
-                            Kind::Missing => continue,
-                            Kind::Denied => {
-                                return Served::Stopped(SourceStatus::Error(format!(
-                                    "Permission denied: {}",
-                                    self.name
-                                )));
-                            }
-                            Kind::Lost => return Served::Lost,
-                            Kind::Other(e) => {
-                                return Served::Stopped(SourceStatus::Error(format!("{}: {e}", self.name)));
-                            }
-                        },
-                    }
-                    mem.ino = stat.ino;
-                    self.remember_inode(stat.ino);
-                    let _ = events.try_send(SourceEvent::Inode(stat.ino));
-                }
-            }
-            if !announced_reconnect {
-                announced_reconnect = true;
-                let _ = events.try_send(SourceEvent::Break { kind: BreakKind::Reconnected });
-            }
-            if !announced_live {
-                announced_live = true;
-                let _ = events.try_send(SourceEvent::Status(SourceStatus::Live));
-            }
-
-            // New bytes.
-            if let Some(handle) = file.as_mut() {
-                if stat.size > mem.offset {
-                    match self.read_new(handle, stat.size, mem, events).await {
-                        Ok(()) => {}
-                        Err(Kind::Lost) => return Served::Lost,
-                        Err(Kind::Denied) => {
-                            return Served::Stopped(SourceStatus::Error(format!("Permission denied: {}", self.name)));
-                        }
-                        Err(_) => {}
-                    }
-                }
-                if let Err(Kind::Lost) = checkpoint(handle, mem, events).await {
-                    return Served::Lost;
-                }
-            }
-
-            // Older lines, a batch per turn, until the Live Window is full.
-            if backfill_ready {
-                if let (Some(handle), Some(backward)) = (file.as_mut(), mem.backward.as_mut()) {
-                    if mem.loaded < ctl.window && !backward.is_done() {
-                        let want = (ctl.window - mem.loaded).min(BACKFILL_BATCH);
-                        match read_backward(handle, backward, want).await {
-                            Ok((lines, bytes)) if !lines.is_empty() => {
-                                mem.loaded += lines.len();
-                                mem.stop_reached |= backward.reached_start_time();
-                                mem.current_exhausted |= backward.is_done() && !backward.reached_start_time();
-                                let _ = events.try_send(SourceEvent::Backfill { lines, generation: 0, bytes });
-                                // Keep going without waiting for the next poll.
-                                tokio::task::yield_now().await;
-                                continue;
-                            }
-                            Ok(_) => {
-                                mem.stop_reached |= backward.reached_start_time();
-                                mem.current_exhausted |= backward.is_done() && !backward.reached_start_time();
-                                mem.backward = None;
-                            }
-                            Err(Kind::Lost) => return Served::Lost,
-                            Err(_) => mem.backward = None,
-                        }
-                    } else if backward.is_done() {
-                        // A full Live Window keeps its place in the file: a
-                        // bigger window (Load more) reads on from there.
-                        mem.stop_reached |= backward.reached_start_time();
-                        mem.current_exhausted |= backward.is_done() && !backward.reached_start_time();
-                        mem.backward = None;
-                    }
-                }
-            }
-
-            // The Live Window filled before the Starting Time was reached.
-            if let (Some(time), true) = (mem.stop_before, mem.opened) {
-                if !mem.overflow_told && mem.loaded >= ctl.window && !mem.stop_reached {
-                    mem.overflow_told = true;
-                    let lines = self.count_since(&sftp, session, stat.size, time).await;
-                    let since = self.start_time.clone().unwrap_or_default();
-                    let _ = events.try_send(SourceEvent::StartTimeOverflow { lines, since: since.trim().to_string() });
-                }
-            }
-
-            // The file is held up to its first byte: offer the Rotated Files,
-            // and read into the newest one when it is plain and there is room.
-            if mem.opened && mem.current_exhausted && !mem.auto_checked && !mem.no_refill && !mem.stop_reached {
-                mem.auto_checked = true;
-                let room = ctl.window.saturating_sub(mem.loaded);
-                let result = if room > 0 {
-                    self.load_earlier(&sftp, session, mem, events, room, true).await
-                } else {
-                    self.announce_earlier(&sftp, mem, events).await
-                };
-                match result {
-                    Ok(()) => {}
-                    Err(Kind::Lost) => return Served::Lost,
-                    Err(_) => {
-                        let _ = events.try_send(SourceEvent::Progress(None));
-                    }
-                }
-            } else if reannounce && mem.auto_checked {
-                reannounce = false;
-                if let Err(Kind::Lost) = self.announce_earlier(&sftp, mem, events).await {
-                    return Served::Lost;
-                }
-            }
-
-            if !self.sleep_with_commands(REMOTE_POLL_INTERVAL, commands, ctl).await {
-                return Served::Closed;
-            }
         }
     }
 
@@ -1027,7 +617,7 @@ impl RemoteFileSource {
         mem: &mut Memory,
         events: &Sender<SourceEvent>,
         window: usize,
-    ) -> Result<russh_sftp::client::fs::File, Kind> {
+    ) -> Result<File, Kind> {
         let mut file = sftp.open(self.path.clone()).await.map_err(|e| classify(&e))?;
         let mut backward = BackwardLines::new(stat.size, BLOCK);
         let (mut first, mut bytes) = read_backward(&mut file, &mut backward, TAIL_LINES.min(window)).await?;
@@ -1076,7 +666,7 @@ impl RemoteFileSource {
     /// Read from `mem.offset` up to `limit` and send the finished lines.
     async fn read_new(
         &self,
-        file: &mut russh_sftp::client::fs::File,
+        file: &mut File,
         limit: u64,
         mem: &mut Memory,
         events: &Sender<SourceEvent>,
@@ -1103,6 +693,427 @@ impl RemoteFileSource {
         Ok(())
     }
 
+}
+
+/// A Remote File kept connected by the supervisor.
+struct FileLive<'a> {
+    src: &'a RemoteFileSource,
+    mem: Memory,
+    ctl: Ctl,
+    events: &'a Sender<SourceEvent>,
+    commands: &'a Receiver<SourceCommand>,
+}
+
+impl Supervised for FileLive<'_> {
+    fn server_id(&self) -> &str {
+        &self.src.server_id
+    }
+
+    fn shown(&self) -> bool {
+        self.mem.opened
+    }
+
+    async fn serve(&mut self, session: &Arc<RemoteSession>, was_down: bool) -> Served {
+        // Tail and backfill read blocks here and there: a session
+        // that sends only the blocks asked for.
+        let sftp = match session.open_sftp_random().await {
+            Ok(sftp) => sftp,
+            Err(_) if session.is_closed() => return Served::Lost,
+            Err(_) => {
+                return Served::Stopped(SourceStatus::Error(format!(
+                    "SFTP not available on {}",
+                    session.server.name
+                )));
+            }
+        };
+        let announced_reconnect = !was_down || !self.mem.opened;
+        let backfill_ready = self.mem.backward.is_some();
+        let mut serving = Serving {
+            src: self.src,
+            session,
+            sftp,
+            mem: &mut self.mem,
+            ctl: &mut self.ctl,
+            events: self.events,
+            commands: self.commands,
+            file: None,
+            announced_reconnect,
+            announced_live: false,
+            backfill_ready,
+            reannounce: false,
+        };
+        serving.run().await
+    }
+
+    async fn wait_for_reconnect(&mut self) -> bool {
+        let flow = wait_for_command(None, self.commands, |command| self.ctl.apply(command).ends()).await;
+        matches!(flow, Some(Flow::Reconnect))
+    }
+
+    async fn sleep(&mut self, duration: Duration) -> bool {
+        sleep_with_commands(duration, self.commands, &mut self.ctl).await
+    }
+}
+
+/// Sleep, handling commands as they come. `false` when closed; a Reconnect
+/// ends the sleep early.
+async fn sleep_with_commands(duration: Duration, commands: &Receiver<SourceCommand>, ctl: &mut Ctl) -> bool {
+    let deadline = tokio::time::Instant::now() + duration;
+    let flow = wait_for_command(Some(deadline), commands, |command| ctl.apply(command).ends()).await;
+    !matches!(flow, Some(Flow::Close))
+}
+
+/// A step of serving: `Err` ends the session.
+type Step<T = ()> = Result<T, Served>;
+
+/// One connected session of a Remote File: each turn is one poll of it.
+struct Serving<'a> {
+    src: &'a RemoteFileSource,
+    session: &'a Arc<RemoteSession>,
+    sftp: SftpSession,
+    mem: &'a mut Memory,
+    ctl: &'a mut Ctl,
+    events: &'a Sender<SourceEvent>,
+    commands: &'a Receiver<SourceCommand>,
+    file: Option<File>,
+    announced_reconnect: bool,
+    announced_live: bool,
+    backfill_ready: bool,
+    /// A rotation moved the Rotated Files: the button names another file.
+    reannounce: bool,
+}
+
+impl Serving<'_> {
+    async fn run(&mut self) -> Served {
+        loop {
+            if let Err(served) = self.turn().await {
+                return served;
+            }
+        }
+    }
+
+    /// One poll of the file.
+    async fn turn(&mut self) -> Step {
+        self.intake()?;
+        if self.ctl.paused {
+            return self.sleep(REMOTE_POLL_INTERVAL).await;
+        }
+        let Some(stat) = self.stat().await? else {
+            return self.missing().await;
+        };
+        if self.glob_gone(stat).await? {
+            return Ok(());
+        }
+        self.resume(stat).await?;
+        let opened = if self.mem.opened { self.follow(stat).await? } else { self.first_open(stat).await? };
+        if !opened {
+            // Gone between the stat and the open: look again at once.
+            return Ok(());
+        }
+        self.announce();
+        self.new_bytes(stat).await?;
+        if self.backfill().await? {
+            // Keep going without waiting for the next poll.
+            tokio::task::yield_now().await;
+            return Ok(());
+        }
+        self.overflow(stat).await;
+        self.earlier().await?;
+        self.sleep(REMOTE_POLL_INTERVAL).await
+    }
+
+    async fn sleep(&mut self, duration: Duration) -> Step {
+        if sleep_with_commands(duration, self.commands, self.ctl).await { Ok(()) } else { Err(Served::Closed) }
+    }
+
+    /// Commands first.
+    fn intake(&mut self) -> Step {
+        loop {
+            match self.commands.try_recv() {
+                Ok(command) => {
+                    if let Flow::Close = self.ctl.apply(command) {
+                        return Err(Served::Closed);
+                    }
+                }
+                Err(async_channel::TryRecvError::Empty) => break,
+                Err(async_channel::TryRecvError::Closed) => return Err(Served::Closed),
+            }
+        }
+        if self.events.is_closed() {
+            return Err(Served::Closed);
+        }
+        if self.ctl.clear {
+            // What the app held is gone: no older line is read again.
+            self.ctl.clear = false;
+            self.mem.backward = None;
+            self.mem.no_refill = true;
+            self.mem.loaded = 0;
+            self.backfill_ready = false;
+        }
+        Ok(())
+    }
+
+    /// The file now; `None` when it is not there.
+    async fn stat(&mut self) -> Step<Option<FileStat>> {
+        match self.src.stat(self.session, &self.sftp, self.mem).await {
+            Ok(stat) => Ok(Some(stat)),
+            Err(Kind::Missing) => Ok(None),
+            Err(kind) => Err(self.src.ended(kind)),
+        }
+    }
+
+    /// Not there: gone, or not created yet.
+    async fn missing(&mut self) -> Step {
+        if self.file.take().is_some() || (self.mem.opened && self.mem.ino.is_some()) {
+            let _ = self.events.try_send(SourceEvent::Break { kind: BreakKind::Deleted });
+            self.mem.deleted();
+        }
+        self.announced_live = false;
+        let (status, wait) = if self.src.glob_inodes.is_some() {
+            (SourceStatus::Gone, GONE_POLL_INTERVAL)
+        } else {
+            (SourceStatus::WaitingForFile, REMOTE_POLL_INTERVAL)
+        };
+        let _ = self.events.try_send(SourceEvent::Status(status));
+        self.sleep(wait).await
+    }
+
+    /// A file of a Live Glob whose path holds a file the glob read under
+    /// another name is Gone: it is not read again. `true` when it is (and
+    /// the wait before the next look is over).
+    async fn glob_gone(&mut self, stat: FileStat) -> Step<bool> {
+        let src = self.src;
+        if let (Some(known), Some(ino)) = (&src.glob_inodes, stat.ino) {
+            let others = known.lock().unwrap().get(&ino).is_some_and(|path| *path != src.path);
+            if others || self.mem.gone_ino == Some(ino) {
+                if self.mem.opened && self.mem.gone_ino != Some(ino) {
+                    // The rest of the old file, then the cut.
+                    if let Some(old) = self.file.as_mut() {
+                        if let Err(Kind::Lost) = src.read_new(old, u64::MAX, self.mem, self.events).await {
+                            return Err(Served::Lost);
+                        }
+                    }
+                    self.file = None;
+                    let _ = self.events.try_send(SourceEvent::Break { kind: BreakKind::Deleted });
+                    self.mem.deleted();
+                }
+                self.mem.gone_ino = Some(ino);
+                self.announced_live = false;
+                let _ = self.events.try_send(SourceEvent::Status(SourceStatus::Gone));
+                self.sleep(GONE_POLL_INTERVAL).await?;
+                return Ok(true);
+            }
+        }
+        self.mem.gone_ino = None;
+        Ok(false)
+    }
+
+    /// Kept by the app: read on from there when it is the same file.
+    async fn resume(&mut self, stat: FileStat) -> Step {
+        if self.mem.opened {
+            return Ok(());
+        }
+        let Some(from) = self.mem.resume.take() else { return Ok(()) };
+        match self.src.check_resume(&self.sftp, stat, &from).await {
+            Ok(Some(handle)) => {
+                self.mem.offset = from.server_end;
+                self.mem.generation = from.generation;
+                self.mem.ino = stat.ino;
+                self.mem.opened = true;
+                // What the app keeps is what it had: no backfill.
+                self.mem.loaded = usize::MAX / 2;
+                self.mem.checkpointed = Some((from.server_end, Instant::now()));
+                self.src.remember_inode(stat.ino);
+                let _ = self.events.try_send(SourceEvent::Inode(stat.ino));
+                self.file = Some(handle);
+            }
+            Ok(None) => {
+                // Another file now: the kept lines are a Generation above
+                // the new one.
+                let rotated = matches!((from.inode, stat.ino), (Some(a), Some(b)) if a != b);
+                let kind = if rotated { BreakKind::Rotated } else { BreakKind::Truncated };
+                let _ = self.events.try_send(SourceEvent::Break { kind });
+                self.mem.generation = from.generation + 1;
+                self.mem.earlier_next += 1;
+            }
+            Err(Kind::Lost) => return Err(Served::Lost),
+            Err(_) => {}
+        }
+        Ok(())
+    }
+
+    /// First sight of the file in this run: show its end at once. `false`
+    /// when it went missing.
+    async fn first_open(&mut self, stat: FileStat) -> Step<bool> {
+        match self.src.open_tail(&self.sftp, self.session, stat, self.mem, self.events, self.ctl.window).await {
+            Ok(handle) => self.file = Some(handle),
+            Err(Kind::Missing) => return Ok(false),
+            Err(kind) => return Err(self.src.ended(kind)),
+        }
+        self.opened(stat);
+        self.mem.opened = true;
+        self.backfill_ready = true;
+        Ok(true)
+    }
+
+    /// Same file, or a new one? A rotated or truncated file is a new
+    /// Generation, opened again. `false` when it went missing.
+    async fn follow(&mut self, stat: FileStat) -> Step<bool> {
+        let rotated = matches!((self.mem.ino, stat.ino), (Some(a), Some(b)) if a != b);
+        let truncated = !rotated && stat.size < self.mem.offset;
+        if !(rotated || truncated || self.file.is_none()) {
+            return Ok(true);
+        }
+        if rotated {
+            // The rest of the old file, from the handle still open.
+            if let Some(old) = self.file.as_mut() {
+                if let Err(Kind::Lost) = self.src.read_new(old, u64::MAX, self.mem, self.events).await {
+                    return Err(Served::Lost);
+                }
+            }
+            self.new_generation(BreakKind::Rotated);
+        } else if truncated {
+            self.new_generation(BreakKind::Truncated);
+        } else if self.mem.ino.is_none() && self.mem.offset == 0 && self.mem.loaded == 0 {
+            // The file appeared after waiting: a new Generation.
+            self.mem.splitter.clear();
+        }
+        match self.sftp.open(self.src.path.clone()).await {
+            Ok(handle) => self.file = Some(handle),
+            Err(e) => match classify(&e) {
+                Kind::Missing => return Ok(false),
+                kind => return Err(self.src.ended(kind)),
+            },
+        }
+        self.opened(stat);
+        Ok(true)
+    }
+
+    /// The file at `stat` is open: tell the app and the Live Glob its inode.
+    fn opened(&mut self, stat: FileStat) {
+        self.mem.ino = stat.ino;
+        self.src.remember_inode(stat.ino);
+        let _ = self.events.try_send(SourceEvent::Inode(stat.ino));
+    }
+
+    /// The file was rotated or truncated: a Break, and reading starts over.
+    fn new_generation(&mut self, kind: BreakKind) {
+        self.mem.splitter.clear();
+        let _ = self.events.try_send(SourceEvent::Break { kind });
+        self.mem.generation += 1;
+        self.mem.earlier_next += 1;
+        self.reannounce = true;
+        self.mem.offset = 0;
+        self.mem.backward = None;
+        self.mem.loaded = 0;
+    }
+
+    fn announce(&mut self) {
+        if !self.announced_reconnect {
+            self.announced_reconnect = true;
+            let _ = self.events.try_send(SourceEvent::Break { kind: BreakKind::Reconnected });
+        }
+        if !self.announced_live {
+            self.announced_live = true;
+            let _ = self.events.try_send(SourceEvent::Status(SourceStatus::Live));
+        }
+    }
+
+    /// New bytes, and a Checkpoint when due.
+    async fn new_bytes(&mut self, stat: FileStat) -> Step {
+        let Some(handle) = self.file.as_mut() else { return Ok(()) };
+        if stat.size > self.mem.offset {
+            match self.src.read_new(handle, stat.size, self.mem, self.events).await {
+                Ok(()) => {}
+                Err(Kind::Lost) => return Err(Served::Lost),
+                Err(Kind::Denied) => return Err(self.src.ended(Kind::Denied)),
+                Err(_) => {}
+            }
+        }
+        if let Err(Kind::Lost) = checkpoint(handle, self.mem, self.events).await {
+            return Err(Served::Lost);
+        }
+        Ok(())
+    }
+
+    /// Older lines, a batch per turn, until the Live Window is full. `true`
+    /// when a batch was sent.
+    async fn backfill(&mut self) -> Step<bool> {
+        if !self.backfill_ready {
+            return Ok(false);
+        }
+        let mem = &mut *self.mem;
+        let (Some(handle), Some(backward)) = (self.file.as_mut(), mem.backward.as_mut()) else {
+            return Ok(false);
+        };
+        if mem.loaded < self.ctl.window && !backward.is_done() {
+            let want = (self.ctl.window - mem.loaded).min(BACKFILL_BATCH);
+            match read_backward(handle, backward, want).await {
+                Ok((lines, bytes)) if !lines.is_empty() => {
+                    mem.loaded += lines.len();
+                    mem.stop_reached |= backward.reached_start_time();
+                    mem.current_exhausted |= backward.is_done() && !backward.reached_start_time();
+                    let _ = self.events.try_send(SourceEvent::Backfill { lines, generation: 0, bytes });
+                    return Ok(true);
+                }
+                Ok(_) => {
+                    mem.stop_reached |= backward.reached_start_time();
+                    mem.current_exhausted |= backward.is_done() && !backward.reached_start_time();
+                    mem.backward = None;
+                }
+                Err(Kind::Lost) => return Err(Served::Lost),
+                Err(_) => mem.backward = None,
+            }
+        } else if backward.is_done() {
+            // A full Live Window keeps its place in the file: a bigger
+            // window (Load more) reads on from there.
+            mem.stop_reached |= backward.reached_start_time();
+            mem.current_exhausted |= backward.is_done() && !backward.reached_start_time();
+            mem.backward = None;
+        }
+        Ok(false)
+    }
+
+    /// The Live Window filled before the Starting Time was reached: tell how
+    /// many lines there are since.
+    async fn overflow(&mut self, stat: FileStat) {
+        let (Some(time), true) = (self.mem.stop_before, self.mem.opened) else { return };
+        if self.mem.overflow_told || self.mem.loaded < self.ctl.window || self.mem.stop_reached {
+            return;
+        }
+        self.mem.overflow_told = true;
+        let lines = self.src.count_since(&self.sftp, self.session, stat.size, time).await;
+        let since = self.src.start_time.clone().unwrap_or_default();
+        let _ = self.events.try_send(SourceEvent::StartTimeOverflow { lines, since: since.trim().to_string() });
+    }
+
+    /// The file is held up to its first byte: offer the Rotated Files, and
+    /// read into the newest one when it is plain and there is room.
+    async fn earlier(&mut self) -> Step {
+        let mem = &mut *self.mem;
+        if mem.opened && mem.current_exhausted && !mem.auto_checked && !mem.no_refill && !mem.stop_reached {
+            mem.auto_checked = true;
+            let room = self.ctl.window.saturating_sub(mem.loaded);
+            let result = if room > 0 {
+                self.src.load_earlier(&self.sftp, self.session, mem, self.events, room, true).await
+            } else {
+                self.src.announce_earlier(&self.sftp, mem, self.events).await
+            };
+            match result {
+                Ok(()) => {}
+                Err(Kind::Lost) => return Err(Served::Lost),
+                Err(_) => {
+                    let _ = self.events.try_send(SourceEvent::Progress(None));
+                }
+            }
+        } else if self.reannounce && mem.auto_checked {
+            self.reannounce = false;
+            if let Err(Kind::Lost) = self.src.announce_earlier(&self.sftp, mem, self.events).await {
+                return Err(Served::Lost);
+            }
+        }
+        Ok(())
+    }
 }
 
 /// What loading a Rotated File gave.
@@ -1135,7 +1146,7 @@ impl<R: std::io::Read> std::io::Read for CountRead<R> {
 
 /// `max_lines` lines older than what `backward` gave before.
 async fn read_backward(
-    file: &mut russh_sftp::client::fs::File,
+    file: &mut File,
     backward: &mut BackwardLines,
     max_lines: usize,
 ) -> Result<(Vec<String>, Vec<u32>), Kind> {
