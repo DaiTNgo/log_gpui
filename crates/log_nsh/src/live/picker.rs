@@ -450,17 +450,17 @@ fn connecting(w: Ws, name: &str) -> Option<View> {
         .flex_row()
         .items_center()
         .gap(px(8.0))
-        .child(icon(ic::DEVICES, 14.0).text_color(rgb(pal::HINT)))
-        .child(ui(format!("Connecting to {name}")).text_size(px(13.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG)))
-        .child(mono(d.full()).flex_1().truncate().text_size(px(11.5)).text_color(rgb(pal::FAINT)));
-    let mut card = view().mx(px(14.0)).my(px(10.0)).p(px(16.0)).gap(px(12.0)).rounded(px(8.0)).border_1().border_color(rgb(pal::LINE)).bg(rgb(pal::BG)).test_id("pk-connecting").child(title);
+        .child(icon(ic::DEVICES, 14.0).text_color(rgb(pal::HINT.get())))
+        .child(ui(format!("Connecting to {name}")).text_size(px(13.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG.get())))
+        .child(mono(d.full()).flex_1().truncate().text_size(px(11.5)).text_color(rgb(pal::FAINT.get())));
+    let mut card = view().mx(px(14.0)).my(px(10.0)).p(px(16.0)).gap(px(12.0)).rounded(px(8.0)).border_1().border_color(rgb(pal::LINE.get())).bg(rgb(pal::BG.get())).test_id("pk-connecting").child(title);
     let failed = rt.conn == Conn::Off && w.live.pk.tried.get() == n && !rt.error.is_empty();
     if failed || (rt.conn == Conn::Lost && d.asks) {
         let why = if failed { format!("Could not connect: {}", rt.error) } else { format!("Connection lost at {}.", rt.lost_at) };
         let again = n.clone();
         let settings = n.clone();
         return Some(
-            card.child(text(why).font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::ERROR)).test_id("pk-connect-error")).child(
+            card.child(text(why).font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::ERROR.get())).test_id("pk-connect-error")).child(
                 view()
                     .flex_row()
                     .gap(px(8.0))
@@ -497,9 +497,9 @@ pub fn body(w: Ws) -> View {
         let all = w.dev.list.get();
         let like: Vec<Device> = all.into_iter().filter(|d| d.name.starts_with(&name)).collect();
         if like.is_empty() || name.contains('@') {
-            return note(format!("No Device called {name}. Add it in the Devices dock (Add Device… or Quick Connect), then type its name here."), pal::MUTED);
+            return note(format!("No Device called {name}. Add it in the Devices dock (Add Device… or Quick Connect), then type its name here."), pal::MUTED.get());
         }
-        let mut v = view().py(px(4.0)).child(view().h(px(26.0)).justify_end().pb(px(3.0)).px(px(14.0)).child(ui("Devices").text_size(px(11.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FAINT))));
+        let mut v = view().py(px(4.0)).child(view().h(px(26.0)).justify_end().pb(px(3.0)).px(px(14.0)).child(ui("Devices").text_size(px(11.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FAINT.get()))));
         for d in like {
             let n = d.name.clone();
             v = v.child(
@@ -510,12 +510,12 @@ pub fn body(w: Ws) -> View {
                     .gap(px(8.0))
                     .px(px(14.0))
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgb(pal::HOVER)))
+                    .hover(|s| s.bg(rgb(pal::HOVER.get())))
                     .test_id(&format!("pk-device-{n}"))
                     .on_press(move || crate::picker_ui::nav(w, n.clone()))
-                    .child(icon(ic::DEVICES, 14.0).text_color(rgb(pal::HINT)))
-                    .child(mono(d.name.clone()).text_size(px(12.5)).text_color(rgb(pal::FG)))
-                    .child(mono(d.full()).flex_1().truncate().text_size(px(11.5)).text_color(rgb(pal::FAINT))),
+                    .child(icon(ic::DEVICES, 14.0).text_color(rgb(pal::HINT.get())))
+                    .child(mono(d.name.clone()).text_size(px(12.5)).text_color(rgb(pal::FG.get())))
+                    .child(mono(d.full()).flex_1().truncate().text_size(px(11.5)).text_color(rgb(pal::FAINT.get()))),
             );
         }
         return v;
@@ -526,21 +526,21 @@ pub fn body(w: Ws) -> View {
     if let Typed::Command(_, c) = &t {
         return note(
             if c.is_empty() { format!("Type the command to run on {name}; its output is the log: {name}$ kubectl logs -f worker") } else { format!("Runs {c} on {name}; what it prints is the log, read as it comes.") },
-            pal::MUTED,
+            pal::MUTED.get(),
         );
     }
     let glob = matches!(&t, Typed::Path(_, p) if device::is_glob(p));
     let listing = pk.listing.get();
-    let Some((n, dir, r)) = listing.filter(|(n, _, _)| *n == name) else { return note(format!("Reading {name}…"), pal::FAINT) };
+    let Some((n, dir, r)) = listing.filter(|(n, _, _)| *n == name) else { return note(format!("Reading {name}…"), pal::FAINT.get()) };
     let _ = n;
     let mut v = view().py(px(4.0));
     // The folder is in the field, unless only the Device (or a glob) is typed.
     if matches!(t, Typed::Device(_)) || glob || matches!(&t, Typed::Path(_, p) if p.is_empty()) {
-        v = v.child(view().h(px(26.0)).justify_end().pb(px(3.0)).px(px(14.0)).child(ui(format!("{name}:{dir}")).text_size(px(11.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FAINT))));
+        v = v.child(view().h(px(26.0)).justify_end().pb(px(3.0)).px(px(14.0)).child(ui(format!("{name}:{dir}")).text_size(px(11.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FAINT.get()))));
     }
     let entries = match r {
-        None => return v.child(note(format!("Listing {dir} on {name}…"), pal::FAINT)),
-        Some(Err(e)) => return v.child(note(format!("Can't list {dir} on {name}: {e}"), pal::ERROR)),
+        None => return v.child(note(format!("Listing {dir} on {name}…"), pal::FAINT.get())),
+        Some(Err(e)) => return v.child(note(format!("Can't list {dir} on {name}: {e}"), pal::ERROR.get())),
         Some(Ok(e)) => e,
     };
     let typed_path = match &t {
@@ -562,11 +562,11 @@ pub fn body(w: Ws) -> View {
                     .gap(px(8.0))
                     .px(px(14.0))
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgb(pal::HOVER)))
+                    .hover(|s| s.bg(rgb(pal::HOVER.get())))
                     .test_id(&format!("pk-dir-{}", e.name))
                     .on_press(move || crate::picker_ui::nav(w, format!("{n2}:{into}")))
-                    .child(icon(ic::FOLDER, 14.0).text_color(rgb(pal::HINT)))
-                    .child(mono(format!("{}/", e.name)).text_size(px(12.5)).text_color(rgb(pal::FG))),
+                    .child(icon(ic::FOLDER, 14.0).text_color(rgb(pal::HINT.get())))
+                    .child(mono(format!("{}/", e.name)).text_size(px(12.5)).text_color(rgb(pal::FG.get()))),
             );
             continue;
         }
@@ -581,18 +581,18 @@ pub fn body(w: Ws) -> View {
             .gap(px(8.0))
             .px(px(14.0))
             .opacity(if archive || (glob && !on) { 0.45 } else { 1.0 })
-            .bg(rgb(if on { pal::SELECTED } else { pal::BG }))
+            .bg(rgb(if on { pal::SELECTED.get() } else { pal::BG.get() }))
             .test_id(&format!("pk-rfile-{}", e.name))
-            .child(checkbox(on, 14.0, pal::ACCENT, ic::CHECK))
-            .child(icon(ic::FILE, 14.0).text_color(rgb(pal::HINT)))
-            .child(mono(e.name.clone()).flex_1().min_w(px(0.0)).truncate().text_size(px(12.5)).text_color(rgb(pal::FG)))
-            .child(mono(log_core::units::format_bytes(e.size)).flex_none().text_size(px(11.0)).text_color(rgb(pal::FAINT)));
+            .child(checkbox(on, 14.0, pal::ACCENT.get(), ic::CHECK))
+            .child(icon(ic::FILE, 14.0).text_color(rgb(pal::HINT.get())))
+            .child(mono(e.name.clone()).flex_1().min_w(px(0.0)).truncate().text_size(px(12.5)).text_color(rgb(pal::FG.get())))
+            .child(mono(log_core::units::format_bytes(e.size)).flex_none().text_size(px(11.0)).text_color(rgb(pal::FAINT.get())));
         // No tag on the row: a dimmed archive says why when the pointer is on it.
         let row = if archive { row.tooltip(crate::start::tip("An archive: Copy whole reads it, Follow cannot")) } else { row };
         v = v.child(if archive || glob {
             row
         } else {
-            row.cursor_pointer().hover(|s| s.bg(rgb(pal::HOVER))).on_press(move || {
+            row.cursor_pointer().hover(|s| s.bg(rgb(pal::HOVER.get()))).on_press(move || {
                 let mut t = pk.ticks.get();
                 match t.iter().position(|x| *x == f2) {
                     Some(i) => {
@@ -660,7 +660,7 @@ pub fn footer(w: Ws) -> View {
     let copy = o.copy.get() && !cmd;
     let q = w.pk_q.get();
     if device.is_empty() {
-        return foot(sentence(vec![view().child(ui("Type a Device's name, then a path: prod-2:/var/log/api/").text_size(px(12.5)).text_color(rgb(pal::FAINT)))]), vec![], vec![]);
+        return foot(sentence(vec![view().child(ui("Type a Device's name, then a path: prod-2:/var/log/api/").text_size(px(12.5)).text_color(rgb(pal::FAINT.get())))]), vec![], vec![]);
     }
     let names = names_of(&what);
     let what_text = if glob {
@@ -679,14 +679,14 @@ pub fn footer(w: Ws) -> View {
     let parts = if n == 0 {
         Vec::new()
     } else if copy {
-        vec![tok(w, "Copy whole", "how", "pk-how"), view().child(ui(what_text).truncate().text_size(px(12.5)).text_color(rgb(pal::FG))), view().child(ui("from").text_size(px(12.5)).text_color(rgb(pal::FG2))), tok(w, device.clone(), "on", "pk-on"), view().child(ui("into a new Static Log Space").text_size(px(12.5)).text_color(rgb(pal::FG2)))]
+        vec![tok(w, "Copy whole", "how", "pk-how"), view().child(ui(what_text).truncate().text_size(px(12.5)).text_color(rgb(pal::FG.get()))), view().child(ui("from").text_size(px(12.5)).text_color(rgb(pal::FG2.get()))), tok(w, device.clone(), "on", "pk-on"), view().child(ui("into a new Static Log Space").text_size(px(12.5)).text_color(rgb(pal::FG2.get())))]
     } else {
-        let mut v = vec![tok(w, "Follow", "how", "pk-how"), view().child(ui(what_text).truncate().text_size(px(12.5)).text_color(rgb(pal::FG))), view().child(ui("on").text_size(px(12.5)).text_color(rgb(pal::FG2))), tok(w, device.clone(), "on", "pk-on")];
+        let mut v = vec![tok(w, "Follow", "how", "pk-how"), view().child(ui(what_text).truncate().text_size(px(12.5)).text_color(rgb(pal::FG.get()))), view().child(ui("on").text_size(px(12.5)).text_color(rgb(pal::FG2.get()))), tok(w, device.clone(), "on", "pk-on")];
         if !cmd {
-            v.push(view().child(ui("from").text_size(px(12.5)).text_color(rgb(pal::FG2))));
+            v.push(view().child(ui("from").text_size(px(12.5)).text_color(rgb(pal::FG2.get()))));
             v.push(tok(w, since.label(&at), "from", "pk-from"));
         }
-        v.push(view().child(ui("in").text_size(px(12.5)).text_color(rgb(pal::FG2))));
+        v.push(view().child(ui("in").text_size(px(12.5)).text_color(rgb(pal::FG2.get()))));
         v.push(tok(w, into_text(w, &device), "into", "pk-live-into"));
         v
     };
@@ -761,12 +761,12 @@ pub fn options(w: Ws) -> View {
                     .gap(px(5.0))
                     .rounded(px(11.0))
                     .border_1()
-                    .border_color(rgb(if here { pal::ACCENT_BORDER } else { pal::LINE }))
-                    .bg(rgb(if here { pal::SELECTED } else { pal::BG }))
+                    .border_color(rgb(if here { pal::ACCENT_BORDER.get() } else { pal::LINE.get() }))
+                    .bg(rgb(if here { pal::SELECTED.get() } else { pal::BG.get() }))
                     .cursor_pointer()
                     .test_id(&format!("pk-chip-{}", d.name))
                     .on_press(move || crate::picker_ui::nav(w, nq.clone()))
-                    .child(ui(d.name.clone()).text_size(px(11.5)).text_color(rgb(if here { pal::ACCENT } else { pal::MUTED }))),
+                    .child(ui(d.name.clone()).text_size(px(11.5)).text_color(rgb(if here { pal::ACCENT.get() } else { pal::MUTED.get() }))),
             );
         }
         v
@@ -778,7 +778,7 @@ pub fn options(w: Ws) -> View {
             .px(px(7.0))
             .rounded(px(5.0))
             .border_1()
-            .border_color(rgb(pal::LINE))
+            .border_color(rgb(pal::LINE.get()))
             .font_family(MONO)
             .text_size(px(12.0))
             .label(label)
@@ -831,9 +831,9 @@ pub fn options(w: Ws) -> View {
                     .cursor_pointer()
                     .test_id("pk-opt-rot")
                     .on_press(move || o.rot.set(!o.rot.get_untracked()))
-                    .child(checkbox(rot, 14.0, pal::ACCENT, ic::CHECK))
-                    .child(ui("Also copy rotated files").text_size(px(12.0)).text_color(rgb(pal::FG)))
-                    .child(mono(hint).truncate().text_size(px(11.0)).text_color(rgb(pal::FAINT))),
+                    .child(checkbox(rot, 14.0, pal::ACCENT.get(), ic::CHECK))
+                    .child(ui("Also copy rotated files").text_size(px(12.0)).text_color(rgb(pal::FG.get())))
+                    .child(mono(hint).truncate().text_size(px(11.0)).text_color(rgb(pal::FAINT.get()))),
             );
         }
         let since = o.since.get();
@@ -847,7 +847,7 @@ pub fn options(w: Ws) -> View {
                     .px(px(7.0))
                     .rounded(px(5.0))
                     .border_1()
-                    .border_color(rgb(pal::LINE))
+                    .border_color(rgb(pal::LINE.get()))
                     .font_family(MONO)
                     .text_size(px(12.0))
                     .placeholder("10:00 or 2026-12-12 09:30")
@@ -861,7 +861,7 @@ pub fn options(w: Ws) -> View {
     });
     let into_row = dynamic(move || {
         if o.copy.get() {
-            return orow("Into", view().child(ui("a new Static Log Space").text_size(px(12.0)).text_color(rgb(pal::FG2))));
+            return orow("Into", view().child(ui("a new Static Log Space").text_size(px(12.0)).text_color(rgb(pal::FG2.get()))));
         }
         let (d, _, _) = parts();
         let items = into_opts(w, &d, true).into_iter().filter(|x| x.ok).take(4).map(|x| (if x.id.ends_with("-new") { "New Log Space".to_string() } else { x.label.trim_end_matches(" (Live)").to_string() }, x.on, x.id, x.pick)).collect();
@@ -880,7 +880,7 @@ pub fn options(w: Ws) -> View {
                 .px(px(7.0))
                 .rounded(px(5.0))
                 .border_1()
-                .border_color(rgb(pal::LINE))
+                .border_color(rgb(pal::LINE.get()))
                 .font_family(MONO)
                 .text_size(px(12.0))
                 .placeholder(d)
@@ -903,7 +903,7 @@ pub fn options(w: Ws) -> View {
             crate::picker_ui::nav(w, format!("{d}$ "));
             w.pk_field.focus();
         })
-        .child(ui("Run a command instead…").text_size(px(12.0)).text_color(rgb(pal::ACCENT)))
-        .child(mono("e.g. journalctl -f").text_size(px(11.0)).text_color(rgb(pal::FAINT)));
+        .child(ui("Run a command instead…").text_size(px(12.0)).text_color(rgb(pal::ACCENT.get())))
+        .child(mono("e.g. journalctl -f").text_size(px(11.0)).text_color(rgb(pal::FAINT.get())));
     view().gap(px(6.0)).child(orow("Read", read)).child(orow("Devices", chips)).child(orow("Folder · files", folder)).child(when_row).child(into_row).child(name_row).child(orow("", command))
 }

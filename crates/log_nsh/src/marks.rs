@@ -13,7 +13,7 @@
 use crate::file::clock;
 use crate::state::{Undo, Ws};
 use log_core::marker::{TextMarker, add_marker};
-use log_core::palette::{HighlightColor, Hue, Shade, Tone};
+use log_core::palette::{HighlightColor, Hue, Shade};
 use log_core::text_highlight::{HighlightMatcher, TextHighlight, add_text_highlight};
 use nsh_core::element::desktop::{MenuItem, popup_menu, popup_menu_at};
 use nsh_core::prelude::*;
@@ -131,7 +131,7 @@ pub fn swatch(i: usize) -> HighlightColor {
 }
 
 pub fn paint_rgb(c: &HighlightColor) -> u32 {
-    c.rgb(Tone::Light)
+    c.rgb(crate::kit::pal::tone())
 }
 
 /// Lines kept by hand in one Log Space, with a note.
@@ -952,7 +952,8 @@ mod tests {
 /// Text with Syntax Color, and `paint` (bytes of `line`, colors) behind it:
 /// Markers and Text Highlights.
 pub(crate) fn painted(line: &str, size: f32, paint: &[(std::ops::Range<usize>, u32)]) -> nsh_core::element::Text {
-    use crate::file::{DEFAULT_COLOR, spans_of};
+    use crate::file::spans_of;
+    use crate::kit::pal;
     use crate::kit::mono;
     if paint.is_empty() {
         return crate::kit::colored(line, size);
@@ -968,10 +969,10 @@ pub(crate) fn painted(line: &str, size: f32, paint: &[(std::ops::Range<usize>, u
     cuts.retain(|&c| line.is_char_boundary(c));
     cuts.sort_unstable();
     cuts.dedup();
-    let mut out = mono("").text_size(px(size)).text_color(rgb(DEFAULT_COLOR));
+    let mut out = mono("").text_size(px(size)).text_color(rgb(pal::SYN_TEXT.get()));
     for w in cuts.windows(2) {
         let (a, b) = (w[0], w[1]);
-        let color = spans.iter().find(|s| s.start <= a && b <= s.end).map_or(DEFAULT_COLOR, |s| s.color);
+        let color = spans.iter().find(|s| s.start <= a && b <= s.end).map_or(pal::SYN_TEXT.get(), |s| s.color);
         let mut piece = text(SharedString::from(line[a..b].to_string())).text_color(rgb(color));
         if let Some((_, bg)) = paint.iter().find(|(r, _)| r.start <= a && b <= r.end) {
             piece = piece.bg(rgb(*bg));

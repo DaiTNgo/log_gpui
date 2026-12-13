@@ -30,11 +30,11 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                         .mx(px(6.0))
                         .rounded(px(5.0))
                         .cursor_pointer()
-                        .hover(|s| s.bg(rgb(pal::HOVER)))
+                        .hover(|s| s.bg(rgb(pal::HOVER.get())))
                         .test_id(&format!("col-{key}"))
                         // Switched here, SOURCE no longer follows Settings' Source Column.
                         .on_press(move || cols.update(|c| c.flip(&k)))
-                        .child(mono(label).flex_1().text_color(rgb(pal::FG)))
+                        .child(mono(label).flex_1().text_color(rgb(pal::FG.get())))
                         .child(switch(on))
                 };
                 let m = merged();
@@ -51,8 +51,8 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                         .pr(px(8.0))
                         .mx(px(6.0))
                         .test_id(id)
-                        .child(mono(label).flex_1().text_color(rgb(pal::FG)))
-                        .child(ui(note).text_size(px(11.0)).text_color(rgb(pal::FAINT)))
+                        .child(mono(label).flex_1().text_color(rgb(pal::FG.get())))
+                        .child(ui(note).text_size(px(11.0)).text_color(rgb(pal::FAINT.get())))
                 };
                 // "Show all" while a column of the format, or SOURCE, is off.
                 let show_all = (c.hidden(&fields, m) > 0).then(|| {
@@ -63,11 +63,11 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .hover(|s| s.bg(rgb(pal::HOVER)))
+                        .hover(|s| s.bg(rgb(pal::HOVER.get())))
                         .label("Show every column of the Log Format")
                         .test_id("cols-show-all")
                         .on_press(move || w.show_all_columns())
-                        .child(ui("Show all").text_size(px(11.5)).text_color(rgb(pal::ACCENT)))
+                        .child(ui("Show all").text_size(px(11.5)).text_color(rgb(pal::ACCENT.get())))
                 });
                 let mut list = view().child(head(Panel::Columns.label(), "", show_all));
                 for (i, x) in listed.into_iter().enumerate() {
@@ -92,9 +92,9 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
             .items_center()
             .gap(px(2.0))
             .px(px(6.0))
-            .bg(rgb(pal::CHROME))
+            .bg(rgb(pal::CHROME.get()))
             .border_t(px(1.0))
-            .border_color(rgb(pal::LINE))
+            .border_color(rgb(pal::LINE.get()))
             .test_id("right-dock-footer");
         for p in Panel::FOOTER {
             let on = move || panel.get() == p;
@@ -106,15 +106,15 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .bg(move || if on() { rgb(pal::ACCENT_SOFT) } else { rgba(0) })
-                    .hover(|s| s.bg(rgb(pal::HOVER)))
+                    .bg(move || if on() { rgb(pal::ACCENT_SOFT.get()) } else { rgba(0) })
+                    .hover(|s| s.bg(rgb(pal::HOVER.get())))
                     .label(p.tip())
                     .test_id(p.button_id())
                     .on_press(move || panel.set(p))
                     .relative()
-                    .child(icon(p.icon(), 14.0).text_color(move || rgb(if on() { pal::ACCENT } else { pal::MUTED })))
+                    .child(icon(p.icon(), 14.0).text_color(move || rgb(if on() { pal::ACCENT.get() } else { pal::MUTED.get() })))
                     // A dot while the Filter has conditions on.
-                    .child(when(move || p == Panel::Filter && fh.active(w) > 0, move || view().absolute().top(px(3.0)).right(px(4.0)).child(dynamic(move || dot(if fh.paused() { pal::GHOST } else { pal::ACCENT }, 5.0))))),
+                    .child(when(move || p == Panel::Filter && fh.active(w) > 0, move || view().absolute().top(px(3.0)).right(px(4.0)).child(dynamic(move || dot(if fh.paused() { pal::GHOST.get() } else { pal::ACCENT.get() }, 5.0))))),
             );
         }
         let footer = footer.child(spacer()).child(
@@ -125,18 +125,18 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                 .label("Hide the right dock  ⌘⌥B")
                 .test_id("hide-right-dock")
                 .on_press(move || side.set(false))
-                .child(icon(ic::RIGHT_DOCK, 14.0).text_color(rgb(pal::ACCENT))),
+                .child(icon(ic::RIGHT_DOCK, 14.0).text_color(rgb(pal::ACCENT.get()))),
         );
         view()
             .w(px(320.0))
             .flex_none()
-            .bg(rgb(pal::DOCK))
+            .bg(rgb(pal::DOCK.get()))
             .border_l(px(1.0))
-            .border_color(rgb(pal::LINE))
+            .border_color(rgb(pal::LINE.get()))
             .test_id("right-dock")
             .child(view().flex_1().min_h(px(0.0)).child(body))
             .child(footer)
@@ -161,7 +161,7 @@ fn detected_columns(w: Ws) -> impl IntoElement {
         if keys.is_empty() {
             return v;
         }
-        v = v.child(ui("Detected").pl(px(23.0)).pt(px(8.0)).pb(px(2.0)).text_size(px(11.0)).text_color(rgb(pal::FAINT)).test_id("cols-detected"));
+        v = v.child(ui("Detected").pl(px(23.0)).pt(px(8.0)).pb(px(2.0)).text_size(px(11.0)).text_color(rgb(pal::FAINT.get())).test_id("cols-detected"));
         for (key, _) in keys {
             let k2 = key.clone();
             let on = move || w.det_cols.with(|v| v.contains(&k2));
@@ -177,7 +177,7 @@ fn detected_columns(w: Ws) -> impl IntoElement {
                     .mx(px(6.0))
                     .rounded(px(5.0))
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgb(pal::HOVER)))
+                    .hover(|s| s.bg(rgb(pal::HOVER.get())))
                     .test_id(&format!("col-det-{key}"))
                     .on_press(move || {
                         let mut v = w.det_cols.get_untracked();
@@ -189,7 +189,7 @@ fn detected_columns(w: Ws) -> impl IntoElement {
                         }
                         w.det_cols.set(v);
                     })
-                    .child(mono(key.clone()).flex_1().text_color(rgb(pal::FG)))
+                    .child(mono(key.clone()).flex_1().text_color(rgb(pal::FG.get())))
                     .child(dynamic(move || switch(on()))),
             );
         }
@@ -208,10 +208,10 @@ fn head(name: &'static str, sum: impl IntoReactive<SharedString>, action: Option
         .pl(px(12.0))
         .pr(px(8.0))
         .border_b(px(1.0))
-        .border_color(rgb(pal::CELL_LINE))
+        .border_color(rgb(pal::CELL_LINE.get()))
         .test_id("panel-head")
-        .child(ui(name).text_size(px(12.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG)))
-        .child(ui(sum).flex_1().truncate().text_size(px(11.5)).text_color(rgb(pal::FAINT)).test_id("panel-sum"));
+        .child(ui(name).text_size(px(12.0)).font_weight(FontWeight(600)).text_color(rgb(pal::FG.get())))
+        .child(ui(sum).flex_1().truncate().text_size(px(11.5)).text_color(rgb(pal::FAINT.get())).test_id("panel-sum"));
     if let Some(a) = action {
         h = h.child(a);
     }
@@ -228,19 +228,17 @@ fn link(label: impl IntoReactive<SharedString>, id: String, press: impl Fn() + '
         .px(px(6.0))
         .rounded(px(4.0))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(pal::HOVER)))
+        .hover(|s| s.bg(rgb(pal::HOVER.get())))
         .test_id(&id)
         .on_press(press)
-        .child(ui(label).text_size(px(11.5)).text_color(rgb(pal::ACCENT)))
+        .child(ui(label).text_size(px(11.5)).text_color(rgb(pal::ACCENT.get())))
 }
 
 /// A checkbox of a Filter Value: ticked shows the value; in Hide mode it is crossed out in grey.
 fn value_checkbox(ticked: bool, hide: bool) -> View {
-    let (color, mark) = if hide { (pal::FAINT, ic::CLOSE) } else { (pal::ACCENT, ic::CHECK) };
+    let (color, mark) = if hide { (pal::FAINT.get(), ic::CLOSE) } else { (pal::ACCENT.get(), ic::CHECK) };
     checkbox(ticked, 13.0, color, mark)
 }
-
-const BAD: u32 = pal::ERROR;
 
 /// The Filter panel: the Time Range, a row per column, "+ Filter by column".
 /// No counts: how many lines pass is read in the Focus Tab's Find bar.
@@ -255,9 +253,9 @@ fn filter(w: Ws) -> View {
             .border_1()
             .border_color(move || {
                 let t = sig.get();
-                rgb(if !time_ok(&t) { BAD } else if t.trim().is_empty() { pal::LINE } else { pal::ACCENT_RING })
+                rgb(if !time_ok(&t) { pal::ERROR.get() } else if t.trim().is_empty() { pal::LINE.get() } else { pal::ACCENT_RING.get() })
             })
-            .bg(rgb(pal::BG))
+            .bg(rgb(pal::BG.get()))
             .font_family(MONO)
             .text_size(px(11.5))
             .placeholder(placeholder)
@@ -288,12 +286,12 @@ fn filter(w: Ws) -> View {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .bg(if paused { rgb(pal::ACCENT_SOFT) } else { rgba(0) })
-            .hover(|s| s.bg(rgb(pal::HOVER)))
+            .bg(if paused { rgb(pal::ACCENT_SOFT.get()) } else { rgba(0) })
+            .hover(|s| s.bg(rgb(pal::HOVER.get())))
             .label(if paused { "Resume Filter" } else { "Pause Filter — every line goes to the Bottom View, conditions are kept" })
             .test_id("filter-pause")
             .on_press(move || fh.set_paused(!fh.paused()))
-            .child(icon(if paused { "M5 3.5l7 4.5-7 4.5z" } else { "M5.5 3.5v9 M10.5 3.5v9" }, 12.0).text_color(rgb(if paused { pal::ACCENT } else { pal::MUTED })))
+            .child(icon(if paused { "M5 3.5l7 4.5-7 4.5z" } else { "M5.5 3.5v9 M10.5 3.5v9" }, 12.0).text_color(rgb(if paused { pal::ACCENT.get() } else { pal::MUTED.get() })))
     });
     view()
         .child(head(Panel::Filter.label(), summary, Some(view().flex_row().items_center().child(clear_all).child(pause))))
@@ -307,9 +305,9 @@ fn filter(w: Ws) -> View {
                 .gap(px(6.0))
                 .pl(px(29.0))
                 .pr(px(14.0))
-                .child(ui("Time").w(px(42.0)).text_size(px(12.0)).text_color(rgb(pal::FG)))
+                .child(ui("Time").w(px(42.0)).text_size(px(12.0)).text_color(rgb(pal::FG.get())))
                 .child(time_field("from", time_from, "time-from"))
-                .child(ui("–").text_color(rgb(pal::GHOST)))
+                .child(ui("–").text_color(rgb(pal::GHOST.get())))
                 .child(time_field("to", time_to, "time-to"))
                 // × while From or To has something: empties both, with an Undo.
                 .child(dynamic(move || {
@@ -324,16 +322,16 @@ fn filter(w: Ws) -> View {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .hover(|s| s.bg(rgb(pal::HOVER)))
+                        .hover(|s| s.bg(rgb(pal::HOVER.get())))
                         .label("Clear the Time Range")
                         .test_id("time-clear")
                         .on_press(move || fh.clear_time(w))
-                        .child(icon(ic::CLOSE, 10.0).text_color(rgb(pal::MUTED)))
+                        .child(icon(ic::CLOSE, 10.0).text_color(rgb(pal::MUTED.get())))
                 })),
         )
         // No column has a condition and no Time Range: the empty state.
         .child(when(move || fh.active(w) == 0, move || {
-            ui("No conditions — every line shows").pl(px(15.0)).pt(px(4.0)).pb(px(2.0)).text_size(px(11.5)).text_color(rgb(pal::HINT)).test_id("filter-empty")
+            ui("No conditions — every line shows").pl(px(15.0)).pt(px(4.0)).pb(px(2.0)).text_size(px(11.5)).text_color(rgb(pal::HINT.get())).test_id("filter-empty")
         }))
         .child(dynamic(move || {
             let shown = fh.shown.get();
@@ -355,16 +353,16 @@ fn filter(w: Ws) -> View {
                 .cursor_pointer()
                 .test_id("filter-by-column")
                 .on_press(move || fh.adding.set(!fh.adding.get_untracked()))
-                .child(icon(ic::PLUS, 10.0).text_color(rgb(pal::ACCENT)))
-                .child(ui("Filter by column").text_size(px(12.0)).text_color(rgb(pal::ACCENT))),
+                .child(icon(ic::PLUS, 10.0).text_color(rgb(pal::ACCENT.get())))
+                .child(ui("Filter by column").text_size(px(12.0)).text_color(rgb(pal::ACCENT.get()))),
         )
         .child(when(move || fh.adding.get(), move || {
             dynamic(move || {
                 let shown = fh.shown.get();
-                let mut menu = view().mx(px(10.0)).py(px(4.0)).rounded(px(6.0)).border_1().border_color(rgb(pal::LINE)).bg(rgb(pal::BG)).test_id("filter-pick");
+                let mut menu = view().mx(px(10.0)).py(px(4.0)).rounded(px(6.0)).border_1().border_color(rgb(pal::LINE.get())).bg(rgb(pal::BG.get())).test_id("filter-pick");
                 let cols: Vec<_> = fh.columns.get().into_iter().filter(|c| !shown.contains(&c.key)).collect();
                 if cols.is_empty() {
-                    menu = menu.child(ui("Every column has a row").px(px(10.0)).py(px(4.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT)));
+                    menu = menu.child(ui("Every column has a row").px(px(10.0)).py(px(4.0)).text_size(px(11.5)).text_color(rgb(pal::FAINT.get())));
                 }
                 for c in cols {
                     let key = c.key.clone();
@@ -377,15 +375,15 @@ fn filter(w: Ws) -> View {
                         .gap(px(8.0))
                         .px(px(10.0))
                         .test_id(&format!("fpick-{key}"))
-                        .child(mono(c.name.clone()).flex_1().text_color(rgb(if c.overflow { pal::GHOST } else { pal::FG })))
-                        .child(ui(if is_detected(&c.key) { "detected" } else { "" }).text_size(px(10.5)).text_color(rgb(pal::FAINT)))
-                        .child(ui(n).text_size(px(11.0)).text_color(rgb(pal::FAINT)));
+                        .child(mono(c.name.clone()).flex_1().text_color(rgb(if c.overflow { pal::GHOST.get() } else { pal::FG.get() })))
+                        .child(ui(if is_detected(&c.key) { "detected" } else { "" }).text_size(px(10.5)).text_color(rgb(pal::FAINT.get())))
+                        .child(ui(n).text_size(px(11.0)).text_color(rgb(pal::FAINT.get())));
                     if c.overflow {
                         const WHY: &str = "Too many values to filter (at most 1000). Search for it instead.";
                         // Not added: says why, in the tooltip and when picked.
                         item = item.label(WHY).on_press(move || w.say(WHY.to_string()));
                     } else {
-                        item = item.cursor_pointer().hover(|s| s.bg(rgb(pal::HOVER))).on_press(move || {
+                        item = item.cursor_pointer().hover(|s| s.bg(rgb(pal::HOVER.get()))).on_press(move || {
                             let mut v = fh.shown.get_untracked();
                             v.push(key.clone());
                             fh.shown.set(v);
@@ -431,7 +429,7 @@ fn column_row(w: Ws, key: String) -> View {
             .pl(px(13.0))
             .pr(px(12.0))
             .cursor_pointer()
-            .hover(|s| s.bg(rgb(pal::HOVER)))
+            .hover(|s| s.bg(rgb(pal::HOVER.get())))
             .test_id(&format!("fcol-{key}"))
             // Its column is not in the Log Format any more: kept, matching nothing.
             .opacity(if w.column_gone(&key) { 0.45 } else { 1.0 })
@@ -444,15 +442,15 @@ fn column_row(w: Ws, key: String) -> View {
                 }
                 fh.open.set(o);
             })
-            .child(icon(if open { ic::CHEV_DOWN } else { ic::CHEV_RIGHT }, 10.0).text_color(rgb(pal::MUTED)))
-            .child(mono(name).w(px(80.0)).truncate().text_color(rgb(pal::FG)))
+            .child(icon(if open { ic::CHEV_DOWN } else { ic::CHEV_RIGHT }, 10.0).text_color(rgb(pal::MUTED.get())))
+            .child(mono(name).w(px(80.0)).truncate().text_color(rgb(pal::FG.get())))
             .child(
                 ui(sum)
                     .flex_1()
                     .truncate()
                     .text_size(px(11.5))
                     .font_weight(FontWeight(if on { 500 } else { 400 }))
-                    .text_color(rgb(if !on { pal::GHOST } else if hide { pal::MUTED } else { pal::ACCENT }))
+                    .text_color(rgb(if !on { pal::GHOST.get() } else if hide { pal::MUTED.get() } else { pal::ACCENT.get() }))
                     .test_id(&format!("fsum-{key}")),
             )
     });
@@ -479,13 +477,13 @@ fn expanded(w: Ws, key: String) -> View {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .bg(move || if on() { rgb(pal::BG) } else { rgba(0) })
+            .bg(move || if on() { rgb(pal::BG.get()) } else { rgba(0) })
             .test_id(&format!("fmode-{key}-{}", if to_hide { "hide" } else { "show" }))
             .on_press({
                 let key = key.clone();
                 move || fh.edit(|f| f.set_hide(&key, to_hide))
             })
-            .child(ui(label).text_size(px(11.5)).text_color(move || rgb(if on2() { pal::FG } else { pal::MUTED })))
+            .child(ui(label).text_size(px(11.5)).text_color(move || rgb(if on2() { pal::FG.get() } else { pal::MUTED.get() })))
     };
     let k_find = key.clone();
     let k_add = key.clone();
@@ -512,7 +510,7 @@ fn expanded(w: Ws, key: String) -> View {
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
-                .child(view().flex_row().p(px(2.0)).rounded(px(5.0)).bg(rgb(pal::HOVER)).label("Hide Mode").child(seg("Show only", false)).child(seg("Hide", true))),
+                .child(view().flex_row().p(px(2.0)).rounded(px(5.0)).bg(rgb(pal::HOVER.get())).label("Hide Mode").child(seg("Show only", false)).child(seg("Hide", true))),
         )
         .child(
             input()
@@ -520,8 +518,8 @@ fn expanded(w: Ws, key: String) -> View {
                 .px(px(6.0))
                 .rounded(px(4.0))
                 .border_1()
-                .border_color(rgb(pal::LINE))
-                .bg(rgb(pal::BG))
+                .border_color(rgb(pal::LINE.get()))
+                .bg(rgb(pal::BG.get()))
                 .font_family(MONO)
                 .text_size(px(11.5))
                 .placeholder("Find or add value…")
@@ -554,11 +552,11 @@ fn expanded(w: Ws, key: String) -> View {
                         .px(px(4.0))
                         .rounded(px(4.0))
                         .cursor_pointer()
-                        .hover(|s| s.bg(rgb(pal::HOVER)))
+                        .hover(|s| s.bg(rgb(pal::HOVER.get())))
                         .test_id(&format!("fval-{key}-{folded}"))
                         .on_press(move || fh.edit(|f| f.toggle_value(&k, &d)))
                         .child(value_checkbox(on, hide))
-                        .child(mono(display).flex_1().truncate().text_color(rgb(pal::FG))),
+                        .child(mono(display).flex_1().truncate().text_color(rgb(pal::FG.get()))),
                 );
             }
             for t in custom {
@@ -573,12 +571,12 @@ fn expanded(w: Ws, key: String) -> View {
                         .px(px(4.0))
                         .rounded(px(4.0))
                         .cursor_pointer()
-                        .hover(|s| s.bg(rgb(pal::HOVER)))
+                        .hover(|s| s.bg(rgb(pal::HOVER.get())))
                         .test_id(&format!("fcustom-{key}-{t}"))
                         .on_press(move || fh.edit(|f| f.remove_custom(&k, &t2)))
                         .child(value_checkbox(true, hide))
-                        .child(mono(format!("“{t}”")).truncate().text_color(rgb(pal::FG)))
-                        .child(ui("contains").text_size(px(11.0)).text_color(rgb(pal::FAINT))),
+                        .child(mono(format!("“{t}”")).truncate().text_color(rgb(pal::FG.get())))
+                        .child(ui("contains").text_size(px(11.0)).text_color(rgb(pal::FAINT.get()))),
                 );
             }
             let exact = values.iter().any(|v| v.0.to_lowercase() == ql);
@@ -613,22 +611,22 @@ fn highlights(w: Ws) -> View {
         .px(px(6.0))
         .rounded(px(4.0))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(pal::HOVER)))
+        .hover(|s| s.bg(rgb(pal::HOVER.get())))
         .label("New Highlight Rule")
         .test_id("hl-new")
         .on_press(move || {
             fh.new_open.set(!fh.new_open.get_untracked());
             fh.new_err.set(String::new());
         })
-        .child(icon(ic::PLUS, 10.0).text_color(rgb(pal::ACCENT)))
-        .child(ui("New rule").text_size(px(11.5)).text_color(rgb(pal::ACCENT)));
+        .child(icon(ic::PLUS, 10.0).text_color(rgb(pal::ACCENT.get())))
+        .child(ui("New rule").text_size(px(11.5)).text_color(rgb(pal::ACCENT.get())));
     view()
         .child(head(Panel::Highlights.label(), sum, Some(new_btn)))
         .child(when(move || fh.new_open.get(), move || untracked(|| new_rule(w))))
         .child(dynamic(move || {
             let rules = fh.rules.get();
             if rules.is_empty() {
-                return view().pt(px(10.0)).px(px(18.0)).child(text("A Highlight Rule paints every row that matches it.").font_family(SANS).text_size(px(11.5)).text_color(rgb(pal::HINT)));
+                return view().pt(px(10.0)).px(px(18.0)).child(text("A Highlight Rule paints every row that matches it.").font_family(SANS).text_size(px(11.5)).text_color(rgb(pal::HINT.get())));
             }
             // Built again when a rule starts or ends being edited or recolored,
             // not while its field is typed in.
@@ -659,7 +657,7 @@ fn highlights(w: Ws) -> View {
             if hs.is_empty() {
                 return list;
             }
-            list = list.child(ui("Text Highlights  H").pl(px(14.0)).pt(px(10.0)).pb(px(2.0)).text_size(px(11.0)).text_color(rgb(pal::FAINT)).test_id("hl-texts"));
+            list = list.child(ui("Text Highlights  H").pl(px(14.0)).pt(px(10.0)).pb(px(2.0)).text_size(px(11.0)).text_color(rgb(pal::FAINT.get())).test_id("hl-texts"));
             let off = w.marks.hl_off.get();
             for h in hs {
                 let key = h.key();
@@ -675,11 +673,11 @@ fn highlights(w: Ws) -> View {
                         .pr(px(6.0))
                         .mx(px(6.0))
                         .rounded(px(5.0))
-                        .hover(|s| s.bg(rgb(pal::HOVER)))
+                        .hover(|s| s.bg(rgb(pal::HOVER.get())))
                         .opacity(if on { 1.0 } else { 0.6 })
                         .label("Text Highlight — paints the text everywhere")
                         .child(view().w(px(12.0)).h(px(12.0)).rounded(px(3.0)).flex_none().bg(rgb(crate::marks::paint_rgb(&h.color))))
-                        .child(mono(h.text.clone()).flex_1().truncate().text_color(rgb(pal::FG)))
+                        .child(mono(h.text.clone()).flex_1().truncate().text_color(rgb(pal::FG.get())))
                         .child(view().cursor_pointer().test_id(&format!("hl-text-{key}")).on_press(move || w.flip_text_highlight(&k1)).child(switch(on)))
                         .child(
                             view()
@@ -689,11 +687,11 @@ fn highlights(w: Ws) -> View {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .hover(|s| s.bg(rgb(pal::HOVER)))
+                                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                                 .label("Remove the highlight everywhere")
                                 .test_id(&format!("hl-text-remove-{key}"))
                                 .on_press(move || w.remove_text_highlight(&k2))
-                                .child(icon(ic::CLOSE, 10.0).text_color(rgb(pal::MUTED))),
+                                .child(icon(ic::CLOSE, 10.0).text_color(rgb(pal::MUTED.get()))),
                         ),
                 );
             }
@@ -714,7 +712,7 @@ fn new_rule(w: Ws) -> View {
                 .cursor_pointer()
                 .bg(rgb(c))
                 .border_2()
-                .border_color(move || if fh.new_color.get() == c { rgb(pal::FG2) } else { rgb(pal::BG) })
+                .border_color(move || if fh.new_color.get() == c { rgb(pal::FG2.get()) } else { rgb(pal::BG.get()) })
                 .test_id(&format!("hl-color-{i}"))
                 .on_press(move || fh.new_color.set(c)),
         );
@@ -726,15 +724,15 @@ fn new_rule(w: Ws) -> View {
         .gap(px(8.0))
         .rounded(px(6.0))
         .border_1()
-        .border_color(rgb(pal::LINE))
-        .bg(rgb(pal::BG))
+        .border_color(rgb(pal::LINE.get()))
+        .bg(rgb(pal::BG.get()))
         .child(
             input()
                 .h(px(24.0))
                 .px(px(6.0))
                 .rounded(px(4.0))
                 .border_1()
-                .border_color(move || rgb(if fh.new_err.get().is_empty() { pal::LINE } else { BAD }))
+                .border_color(move || rgb(if fh.new_err.get().is_empty() { pal::LINE.get() } else { pal::ERROR.get() }))
                 .font_family(MONO)
                 .text_size(px(11.5))
                 .placeholder("LEVEL = ERROR, or timeout && payment")
@@ -748,7 +746,7 @@ fn new_rule(w: Ws) -> View {
                 .test_id("hl-new-input"),
         )
         .child(swatches.child(spacer()).child(link("Add", "hl-add".to_string(), add)))
-        .child(when(move || !fh.new_err.get().is_empty(), move || ui(move || SharedString::from(fh.new_err.get())).text_size(px(11.0)).text_color(rgb(BAD)).test_id("hl-error")))
+        .child(when(move || !fh.new_err.get().is_empty(), move || ui(move || SharedString::from(fh.new_err.get())).text_size(px(11.0)).text_color(rgb(pal::ERROR.get())).test_id("hl-error")))
 }
 
 /// How tall a rule's row is: a drag moves it by as many places as rows it went.
@@ -813,7 +811,7 @@ fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
         .label("Drag to reorder: the rule on top wins")
         .test_id(&format!("hl-grip-{id}"))
         .on_touch(move |e: &TouchEvent| rule_touch(w, id, e))
-        .child(icon(ic::GRIP, 10.0).text_color(move || rgba(if fh.hover.get() == Some(id) || fh.drag.get().is_some_and(|d| d.0 == id) { (pal::FAINT << 8) | 0xFF } else { 0 })));
+        .child(icon(ic::GRIP, 10.0).text_color(move || rgba(if fh.hover.get() == Some(id) || fh.drag.get().is_some_and(|d| d.0 == id) { (pal::FAINT.get() << 8) | 0xFF } else { 0 })));
     let swatch = view()
         .w(px(12.0))
         .h(px(12.0))
@@ -837,8 +835,8 @@ fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
                     .px(px(6.0))
                     .rounded(px(4.0))
                     .border_1()
-                    .border_color(move || rgb(if fh.edit_err.get().is_empty() { pal::ACCENT_RING } else { BAD }))
-                    .bg(rgb(pal::BG))
+                    .border_color(move || rgb(if fh.edit_err.get().is_empty() { pal::ACCENT_RING.get() } else { pal::ERROR.get() }))
+                    .bg(rgb(pal::BG.get()))
                     .font_family(MONO)
                     .text_size(px(11.5))
                     .label("The rule's condition: Enter keeps it, Esc leaves it as it was")
@@ -879,7 +877,7 @@ fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
                 }
             })
             .on_touch(move |e: &TouchEvent| rule_touch(w, id, e))
-            .child(mono(r.text.clone()).truncate().text_color(rgb(pal::FG)))
+            .child(mono(r.text.clone()).truncate().text_color(rgb(pal::FG.get())))
     };
     let row = view()
         .h(px(RULE_ROW))
@@ -890,7 +888,7 @@ fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
         .pr(px(6.0))
         .mx(px(6.0))
         .rounded(px(5.0))
-        .hover(|s| s.bg(rgb(pal::HOVER)))
+        .hover(|s| s.bg(rgb(pal::HOVER.get())))
         // Off, or on a column the Log Space shown has not (it paints nothing there): dimmed.
         .opacity(if gone.is_some() { 0.45 } else if !r.on { 0.6 } else { 1.0 })
         .label(match &gone {
@@ -916,18 +914,18 @@ fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                 .label("Remove the rule")
                 .test_id(&format!("hl-remove-{id}"))
                 .on_press(move || fh.remove_rule(w, id))
-                .child(icon(ic::CLOSE, 10.0).text_color(rgb(pal::MUTED))),
+                .child(icon(ic::CLOSE, 10.0).text_color(rgb(pal::MUTED.get()))),
         );
     if !editing {
         return row;
     }
     // Why Enter could not take what is typed, under the field.
     view().child(row).child(when(move || !fh.edit_err.get().is_empty(), move || {
-        ui(move || SharedString::from(fh.edit_err.get())).pl(px(42.0)).pr(px(12.0)).pb(px(4.0)).text_size(px(11.0)).text_color(rgb(BAD)).test_id("hl-edit-error")
+        ui(move || SharedString::from(fh.edit_err.get())).pl(px(42.0)).pr(px(12.0)).pb(px(4.0)).text_size(px(11.0)).text_color(rgb(pal::ERROR.get())).test_id("hl-edit-error")
     }))
 }
 
@@ -946,7 +944,7 @@ fn recolor_row(w: Ws, id: u64) -> View {
                 .cursor_pointer()
                 .bg(rgb(c))
                 .border_2()
-                .border_color(rgb(if now == Some(c) { pal::FG2 } else { pal::BG }))
+                .border_color(rgb(if now == Some(c) { pal::FG2.get() } else { pal::BG.get() }))
                 .test_id(&format!("hl-recolor-{id}-{i}"))
                 .on_press(move || fh.set_rule_color(w, id, c)),
         );
@@ -965,7 +963,7 @@ pub fn filter_chip(w: Ws) -> AnyElement {
         }
         let desc = fh.describe(w);
         let paused = fh.paused();
-        let c = if paused { pal::FAINT } else { pal::ACCENT };
+        let c = if paused { pal::FAINT.get() } else { pal::ACCENT.get() };
         view()
             .flex_row()
             .items_center()
@@ -975,7 +973,7 @@ pub fn filter_chip(w: Ws) -> AnyElement {
             .py(px(2.0))
             .rounded(px(4.0))
             .cursor_pointer()
-            .hover(|s| s.bg(rgb(pal::HOVER)))
+            .hover(|s| s.bg(rgb(pal::HOVER.get())))
             .label(if paused { "Filter is paused — open the Filter panel  ⌘⌥1".to_string() } else { format!("Filter: {desc} — open the Filter panel  ⌘⌥1") })
             .test_id("filter-chip")
             .on_press(move || {

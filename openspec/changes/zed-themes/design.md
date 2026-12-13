@@ -31,7 +31,7 @@ Mỗi token thành `pub static X: Token`, với `Token` bọc một `AtomicU32` 
 - `Relaxed` là đủ: mọi token được ghi trước khi yêu cầu vẽ lại; một khung hình lẫn màu cũ và mới trong lúc đổi là chấp nhận được.
 
 ### 2. Phần đọc và map nằm ở log_core, thuần logic
-Module `log_core::theme`:
+Module `log_core::zed_theme` (tên `log_core::theme` đã có, là `AppTheme` của log_gpui):
 - `ZedThemeFile` / `ZedTheme`: serde, mọi key trong `style` là `Option<String>` (map phẳng `HashMap<String, Option<String>>`, cộng `syntax` và `players`), để key lạ hay `null` không làm hỏng việc đọc.
 - `parse_color("#RRGGBB" | "#RRGGBBAA") -> Option<u32 + alpha>`.
 - `Tokens` (struct thường, một field mỗi token của app) và `map(theme, base) -> Tokens`.
@@ -62,8 +62,15 @@ Một bảng duy nhất (token của app → danh sách key Zed thử theo thứ
 | `ANSI[16]` / `ANSI_BG` | `terminal.ansi.{black..white}`, `bright_*` |
 | `SCROLL_THUMB` | `scrollbar.thumb.background` |
 | `LV_INFO` | `text` (không dùng `info`) |
-| `SYN_KEY` | `syntax.type`, rồi `syntax.comment.doc`; không dùng `property` |
-| `SYN_NUMBER` / `SYN_STRING` / `SYN_IDENT` / `SYN_TIME` | `syntax.number` / `syntax.string` / `syntax.function` / `text.muted` |
+| `SYN_KEY` | `syntax.comment.doc`, rồi `syntax.comment`, rồi `text.muted`; không dùng `property` |
+| `SYN_NUMBER` | `syntax.number`, rồi `syntax.type`, `syntax.constant`, ANSI cyan |
+| `SYN_STRING` | `syntax.string`, rồi ANSI green |
+| `SYN_IDENT`, `SOURCE` | `syntax.function`, rồi `syntax.keyword`, `syntax.constructor`, ANSI magenta |
+| `SYN_TIME` | `text.muted` |
+
+Màu cú pháp lấy ứng viên đầu tiên đọc được trên nền (3:1) và có hue cách hue của `error` và `warning` ít nhất 25° (Key và Ident cách cả accent). Lý do: nhiều theme dùng cam/đỏ cho `number` hay `function` (One Light: `number` là `#ad6e25`; Ayu: `function` là `#ffb353`), sẽ phá luật "hổ phách chỉ cho cảnh báo".
+
+`ROW_HOVER` và `SELECTED` không lấy `ghost_element.hover`/`element.selected` (trong One đó là xám đậm, mạnh quá cho một dòng log) mà tính từ `FG`/`ACCENT` trên nền.
 
 Token không có key trong Zed (`ACCENT_HOVER`, `ACCENT_LIFT*`, `ACCENT_WASH*`, `ACCENT_OFF`, `WARN_INK`, `WARN_DOT`, `OK_DOT`, `BACKDROP*`, `CELL_LINE`, `SEP`, `CONTROL_EDGE`, `TRACK_OFF`, `KEPT`, `PLACEHOLDER`) được tính từ token gốc bằng pha màu với `BG`/`FG` hay thêm alpha, theo tỉ lệ đo được từ "log_nsh Light" hiện nay, để theme mặc định ra đúng giá trị cũ.
 - Màu có alpha (`#5c79e266`) được trộn sẵn với nền nó nằm trên khi token cần màu đặc; token vốn có alpha (`BACKDROP`) giữ alpha.
@@ -82,7 +89,11 @@ Quét `config_dir()/themes/*.json` lúc khởi động và mỗi lần mở danh
 Key `theme`, giá trị là tên theme; mặc định "log_nsh Light". Thêm `Kind` mới cho cài đặt có danh sách lựa chọn động (danh sách lấy lúc vẽ), hiện bằng một nút mở danh sách lọc được, dùng chung thành phần danh sách với "Theme: Select".
 
 ### 8. Áp theme và vẽ lại
-`apply(tokens)`: ghi mọi token vào `pal`, tăng `pal::GENERATION`, rồi yêu cầu mọi cửa sổ vẽ lại. Bộ nhớ đệm nào giữ màu đã tính (dòng đã tô cú pháp, Value Colors, ANSI đã map, Highlight Rule mặc định) so `GENERATION` để biết phải tính lại. Xem trước dùng cùng `apply`; Esc gọi `apply` với theme cũ.
+nsh đọc màu lúc dựng phần tử, nên không có "vẽ lại" đơn thuần. `pal::apply(tokens)` ghi mọi token; `theme_ui` rồi tăng signal `ThemeState::generation`. Nội dung cửa sổ chính và các cửa sổ tách của Bottom View nằm trong `dynamic(...)` đọc signal đó, nên được dựng lại toàn bộ (bộ đệm dòng của grid nằm trong phần dựng lại nên cũng làm mới). Command Palette và danh sách theme đứng ngoài phần dựng lại, để ô nhập giữ được phím khi xem trước.
+
+Mốc tick của gutter (`ERROR_MARK`/`WARN_MARK`) trước là màu, cũng là id để "next error" so sánh; giờ chúng là id cố định, còn màu vẽ lấy qua `file::mark_color` theo theme.
+
+`RULE_COLORS` (màu mặc định của Highlight Rule mới) giữ nguyên: màu đó được lưu vào rule, thành màu người dùng chọn.
 
 ### 9. Highlight Palette theo `appearance`
 `pal` giữ thêm `APPEARANCE` (sáng/tối); nơi gọi `palette_rgb(hue, shade, tone)` lấy `tone` từ đó thay vì `Tone::Light` cố định.
@@ -100,6 +111,12 @@ Key `theme`, giá trị là tên theme; mặc định "log_nsh Light". Thêm `Ki
 ## Migration Plan
 
 Người dùng cũ không có key `theme` trong `settings.tsv` nên dùng "log_nsh Light", trông như cũ. Quay lại bản trước change này thì key `theme` thừa bị bỏ qua.
+
+## Known gaps
+
+- Màu Search Highlight đã tính lúc gõ Search (`Compiled::colors`) giữ tông cũ tới lần Search sau.
+- Dựng lại cả cửa sổ làm mất trạng thái chỉ nằm trong phần tử (vị trí cuộn, focus) lúc đổi theme.
+- Chỉ xem tận mắt One Dark trong app thật; các theme khác được kiểm qua test (map, luật hue) và test headless.
 
 ## Open Questions
 

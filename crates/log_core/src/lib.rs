@@ -54,3 +54,4 @@ pub mod value_color;
 pub mod view_data;
 pub mod warm;
 pub mod workspace;
+pub mod zed_theme;

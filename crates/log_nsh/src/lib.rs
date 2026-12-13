@@ -88,6 +88,7 @@ mod settings;
 mod state;
 mod status_bar;
 mod tab_bar;
+mod theme_ui;
 mod terminal;
 mod time_delta;
 mod title;
@@ -131,6 +132,7 @@ pub fn App() -> impl IntoElement {
     // Every Shell's emulator: nsh's own, in the palette's colors (the page is light in any appearance).
     provide_context(nsh_base::TerminalEmulatorFactory::new(|size, scrollback| Box::new(ansi::Lit::new(size, scrollback))));
     settings::apply_at_start(w);
+    theme_ui::apply_at_start(w);
     let look = computed(move || w.set.prefs.with(|p| (p.row_h().to_bits(), p.switch("syntaxColor"), p.switch("valueColors"))));
 
     search::install(w);
@@ -183,7 +185,7 @@ pub fn App() -> impl IntoElement {
 
     // Title bar on top; under it the left dock and the center, with the status bar
     // under both, and the right dock beside them all, down to the bottom.
-    let content = move || {
+    let main = move || {
         // The Log Space's view, or the page (Settings, a Log Format, a Device) shown over it.
         let log_view = move || {
             view()
@@ -233,7 +235,7 @@ pub fn App() -> impl IntoElement {
                                 view()
                                     .h_full()
                                     .flex_none()
-                                    .child(view().h(px(26.0)).flex_none().bg(rgb(pal::DOCK)).border_b(px(1.0)).border_color(rgb(pal::LINE)))
+                                    .child(view().h(px(26.0)).flex_none().bg(rgb(pal::DOCK.get())).border_b(px(1.0)).border_color(rgb(pal::LINE.get())))
                                     .child(view().flex_1().min_h(px(0.0)).relative().child(grid::ruler(w)).child(grid::bar(w.list, nsh_core::geometry::Axis::Vertical, "vbar", "Scroll lines"))),
                             ),
                     )
@@ -252,8 +254,8 @@ pub fn App() -> impl IntoElement {
         view()
             .flex_1()
             .relative()
-            .bg(rgb(pal::BG))
-            .text_color(rgb(pal::FG))
+            .bg(rgb(pal::BG.get()))
+            .text_color(rgb(pal::FG.get()))
             .child(title::title(w))
             .child(
                 view()
@@ -281,12 +283,25 @@ pub fn App() -> impl IntoElement {
             .child(bottom::drop_hint(w))
             .child(bottom::windows(w))
             .child(picker_ui::picker_overlay(w))
-            .child(palette_ui::palette_overlay(w))
             .child(space_ask::overlay(w))
             .child(live::ui::sign_in_overlay(w))
-            .child(palette_ui::palette_keys(w))
             // Files or folders dropped anywhere on the window open as a new Log Space.
             .on_file_drop(move |e: &nsh_core::element::FileDropEvent| w.drop_files(e))
+    };
+    // A new Theme builds the window again (nsh reads a color when it builds an
+    // element); the Command Palette and the theme list stay, so their field
+    // keeps the keys while a theme is previewed.
+    let content = move || {
+        view()
+            .flex_1()
+            .relative()
+            .child(dynamic(move || {
+                w.theme.generation.get();
+                untracked(main)
+            }))
+            .child(palette_ui::palette_overlay(w))
+            .child(theme_ui::theme_overlay(w))
+            .child(palette_ui::palette_keys(w))
     };
     let mut bar = TitleBarOptions::default();
     bar.style = TitleBarStyle::Hidden;

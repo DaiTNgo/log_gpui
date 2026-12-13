@@ -507,6 +507,8 @@ pub struct Ws {
     pub palette: crate::palette_ui::Palette,
     /// Settings and the Log Format editors.
     pub set: crate::settings::SettingsState,
+    /// The Theme in use and its picker.
+    pub theme: crate::theme_ui::ThemeState,
     pub fmt: crate::log_format_ui::FormatState,
     /// The Devices dock and the Device tabs.
     pub dev: crate::devices::Devs,
@@ -577,6 +579,7 @@ impl Ws {
             marks: crate::marks::Marks::new(),
             palette: crate::palette_ui::Palette::new(),
             set: crate::settings::SettingsState::new(),
+            theme: crate::theme_ui::ThemeState::new(),
             fmt: crate::log_format_ui::FormatState::new(),
             dev: crate::devices::Devs::new(),
             fp: crate::focus_pane::Fp::new(),

@@ -18,18 +18,6 @@ use nsh_core::overlay::{Align, Placement};
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
-/// Connection colors: the dot, and the Device status bar's text.
-pub(crate) mod col {
-    use crate::kit::pal;
-    pub const ON: u32 = pal::OK_DOT;
-    pub const ON_TEXT: u32 = pal::OK_TEXT;
-    pub const LOST: u32 = pal::WARN_DOT;
-    pub const LOST_TEXT: u32 = pal::WARN_TEXT;
-    pub const CONNECTING: u32 = pal::ACCENT_RING;
-    pub const OFF: u32 = pal::CONTROL_EDGE;
-    pub const OFF_TEXT: u32 = pal::HINT;
-}
-
 /// Icons of the connection kinds (16×16, stroked); SSH is the dock's own.
 pub(crate) mod kic {
     pub const ADB: &str = "M4.5 1.5h7v13h-7z M7 12.5h2";
@@ -48,10 +36,10 @@ pub fn kind_icon(k: Kind) -> &'static str {
 
 pub fn dot_color(c: Conn) -> u32 {
     match c {
-        Conn::On => col::ON,
-        Conn::Lost => col::LOST,
-        Conn::Connecting => col::CONNECTING,
-        Conn::Off => col::OFF,
+        Conn::On => pal::OK_DOT.get(),
+        Conn::Lost => pal::WARN_DOT.get(),
+        Conn::Connecting => pal::ACCENT_RING.get(),
+        Conn::Off => pal::CONTROL_EDGE.get(),
     }
 }
 
@@ -65,8 +53,8 @@ pub fn panel(w: Ws) -> View {
             .px(px(8.0))
             .rounded(px(5.0))
             .border_1()
-            .border_color(rgb(pal::LINE))
-            .bg(rgb(pal::BG))
+            .border_color(rgb(pal::LINE.get()))
+            .bg(rgb(pal::BG.get()))
             .font_family(SANS)
             .text_size(px(12.0))
             .placeholder(placeholder)
@@ -75,7 +63,7 @@ pub fn panel(w: Ws) -> View {
             .test_id(id)
     };
     let q = dev.q;
-    let filter = view().flex_none().flex_row().items_center().gap(px(6.0)).px(px(8.0)).pt(px(8.0)).pb(px(4.0)).child(icon(ic::SEARCH, 12.0).text_color(rgb(pal::FAINT))).child(field("dev-filter", "Filter: name, address, kind or tag", q));
+    let filter = view().flex_none().flex_row().items_center().gap(px(6.0)).px(px(8.0)).pt(px(8.0)).pb(px(4.0)).child(icon(ic::SEARCH, 12.0).text_color(rgb(pal::FAINT.get()))).child(field("dev-filter", "Filter: name, address, kind or tag", q));
 
     // Built again only when the Devices or the filter change: a row stays
     // the same view while its tab opens or connects, so a double click on it
@@ -95,20 +83,20 @@ pub fn panel(w: Ws) -> View {
                     .px(px(10.0))
                     .rounded(px(6.0))
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgb(pal::HOVER)))
+                    .hover(|s| s.bg(rgb(pal::HOVER.get())))
                     .test_id(id)
                     .on_press(move || go())
-                    .child(icon(ic::PLUS, 10.0).text_color(rgb(pal::ACCENT)))
-                    .child(ui(label).text_color(rgb(pal::ACCENT)))
+                    .child(icon(ic::PLUS, 10.0).text_color(rgb(pal::ACCENT.get())))
+                    .child(ui(label).text_color(rgb(pal::ACCENT.get())))
             };
             return v
-                .child(text("No Devices yet").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::FAINT)).px(px(14.0)).pt(px(10.0)).pb(px(6.0)))
+                .child(text("No Devices yet").font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::FAINT.get())).px(px(14.0)).pt(px(10.0)).pb(px(6.0)))
                 .child(btn("Import from ~/.ssh/config…", "dev-import", Box::new(move || super::import_ssh_config(w))))
                 .child(btn("Add Device…", "dev-add", Box::new(move || super::add_device(w))));
         }
         let found: Vec<Device> = all.into_iter().filter(|d| d.matches(&q)).collect();
         if found.is_empty() {
-            return v.child(text(format!("No Device matches “{}”", q.trim())).font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::MUTED)).p(px(12.0)).test_id("dev-none"));
+            return v.child(text(format!("No Device matches “{}”", q.trim())).font_family(SANS).text_size(px(12.0)).text_color(rgb(pal::MUTED.get())).p(px(12.0)).test_id("dev-none"));
         }
         for d in found {
             v = v.child(row(w, d));
@@ -134,10 +122,10 @@ pub fn add_menu(w: Ws, anchor: ElementRef) -> View {
             .gap(px(4.0))
             .rounded(px(7.0))
             .border_1()
-            .border_color(rgb(pal::LINE))
-            .bg(rgb(pal::BG))
+            .border_color(rgb(pal::LINE.get()))
+            .bg(rgb(pal::BG.get()))
             .test_id("dev-quick-card")
-            .child(ui("Quick Connect").text_size(px(11.0)).font_weight(FontWeight(600)).text_color(rgb(pal::MUTED)))
+            .child(ui("Quick Connect").text_size(px(11.0)).font_weight(FontWeight(600)).text_color(rgb(pal::MUTED.get())))
             .child(
                 view().flex_row().gap(px(6.0)).child(
                     input()
@@ -146,8 +134,8 @@ pub fn add_menu(w: Ws, anchor: ElementRef) -> View {
                         .px(px(8.0))
                         .rounded(px(5.0))
                         .border_1()
-                        .border_color(rgb(pal::ACCENT_BORDER))
-                        .bg(rgb(pal::BG))
+                        .border_color(rgb(pal::ACCENT_BORDER.get()))
+                        .bg(rgb(pal::BG.get()))
                         .font_family(MONO)
                         .text_size(px(11.5))
                         .placeholder("user@host[:port][:/path]")
@@ -162,7 +150,7 @@ pub fn add_menu(w: Ws, anchor: ElementRef) -> View {
                 text("Opens the Device with that address, saving it when it is new.")
                     .font_family(SANS)
                     .text_size(px(11.0))
-                    .text_color(rgb(pal::HINT)),
+                    .text_color(rgb(pal::HINT.get())),
             );
         overlay()
             .anchor(&anchor)
@@ -183,22 +171,22 @@ pub fn add_menu(w: Ws, anchor: ElementRef) -> View {
                 .gap(px(8.0))
                 .px(px(10.0))
                 .cursor_pointer()
-                .hover(|s| s.bg(rgb(pal::HOVER)))
+                .hover(|s| s.bg(rgb(pal::HOVER.get())))
                 .test_id(id)
                 .on_press(move || {
                     open_menu.set(false);
                     go();
                 })
-                .child(view().flex_1().child(ui(label).text_color(rgb(pal::FG))).child(ui(hint).text_size(px(11.0)).text_color(rgb(pal::FAINT))))
-                .child(mono(key).text_size(px(11.0)).text_color(rgb(pal::FAINT)))
+                .child(view().flex_1().child(ui(label).text_color(rgb(pal::FG.get()))).child(ui(hint).text_size(px(11.0)).text_color(rgb(pal::FAINT.get()))))
+                .child(mono(key).text_size(px(11.0)).text_color(rgb(pal::FAINT.get())))
         };
         let card = view()
             .w(px(234.0))
             .py(px(4.0))
             .rounded(px(7.0))
             .border_1()
-            .border_color(rgb(pal::LINE))
-            .bg(rgb(pal::BG))
+            .border_color(rgb(pal::LINE.get()))
+            .bg(rgb(pal::BG.get()))
             .test_id("dev-menu")
             .child(item("Quick Connect…", "user@host, opened at once", "⌘⇧O", "dev-menu-quick", Box::new(move || dev.quick.set(Some(String::new())))))
             .child(item("Import from ~/.ssh/config…", "every Host that is not a Device yet", "", "dev-menu-import", Box::new(move || super::import_ssh_config(w))))
@@ -241,10 +229,10 @@ fn row(w: Ws, d: Device) -> View {
             .gap(px(7.0))
             .pl(px(10.0))
             .pr(px(10.0))
-            .bg(rgb(if on { pal::ACCENT_ROW } else { pal::DOCK }))
+            .bg(rgb(if on { pal::ACCENT_ROW.get() } else { pal::DOCK.get() }))
             .border_l(px(2.0))
-            .border_color(rgb(if on { pal::ACCENT } else { pal::DOCK }))
-            .hover(|s| s.bg(rgb(pal::HOVER)))
+            .border_color(rgb(if on { pal::ACCENT.get() } else { pal::DOCK.get() }))
+            .hover(|s| s.bg(rgb(pal::HOVER.get())))
             .label(format!("{tip}\nClick: Settings · Double-click: connect"))
             .child(
                 view()
@@ -252,11 +240,11 @@ fn row(w: Ws, d: Device) -> View {
                     .flex_none()
                     .w(px(16.0))
                     .h(px(16.0))
-                    .child(icon(kind_icon(d.kind), 14.0).text_color(rgb(if on { pal::ACCENT } else { pal::MUTED })))
-                    .child(view().absolute().right(px(-2.0)).bottom(px(-1.0)).w(px(7.0)).h(px(7.0)).rounded(px(4.0)).border_1().border_color(rgb(pal::DOCK)).bg(rgb(dot_color(conn))).test_id(&format!("dev-dot-{}", d.name))),
+                    .child(icon(kind_icon(d.kind), 14.0).text_color(rgb(if on { pal::ACCENT.get() } else { pal::MUTED.get() })))
+                    .child(view().absolute().right(px(-2.0)).bottom(px(-1.0)).w(px(7.0)).h(px(7.0)).rounded(px(4.0)).border_1().border_color(rgb(pal::DOCK.get())).bg(rgb(dot_color(conn))).test_id(&format!("dev-dot-{}", d.name))),
             )
-            .child(ui(d.name.clone()).flex_1().min_w(px(0.0)).truncate().text_color(rgb(if on { pal::ACCENT } else { pal::FG })).font_weight(FontWeight(if on { 500 } else { 400 })))
-            .child(text(d.short()).max_w(percentage(0.5)).truncate().font_family(SANS).text_size(px(11.0)).whitespace_nowrap().text_color(rgb(pal::FAINT)))
+            .child(ui(d.name.clone()).flex_1().min_w(px(0.0)).truncate().text_color(rgb(if on { pal::ACCENT.get() } else { pal::FG.get() })).font_weight(FontWeight(if on { 500 } else { 400 })))
+            .child(text(d.short()).max_w(percentage(0.5)).truncate().font_family(SANS).text_size(px(11.0)).whitespace_nowrap().text_color(rgb(pal::FAINT.get())))
     });
     let (m, asking) = (name.clone(), name.clone());
     view()
@@ -285,20 +273,20 @@ fn ask_delete(w: Ws, name: String) -> View {
         .px(px(10.0))
         .py(px(6.0))
         .gap(px(6.0))
-        .bg(rgb(pal::BG))
+        .bg(rgb(pal::BG.get()))
         .border_l(px(2.0))
-        .border_color(rgb(pal::ERROR))
+        .border_color(rgb(pal::ERROR.get()))
         .element_ref(&me)
         .test_id(&format!("dev-ask-delete-{name}"))
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .child(ui("Delete ").flex_none().text_color(rgb(pal::ERROR)))
-                .child(ui(name.clone()).flex_shrink(1.0).min_w(px(0.0)).number_of_lines(1u32).text_overflow(nsh_core::EllipsizeMode::Middle).text_color(rgb(pal::ERROR)).font_weight(FontWeight(500)))
-                .child(ui("?").flex_none().text_color(rgb(pal::ERROR))),
+                .child(ui("Delete ").flex_none().text_color(rgb(pal::ERROR.get())))
+                .child(ui(name.clone()).flex_shrink(1.0).min_w(px(0.0)).number_of_lines(1u32).text_overflow(nsh_core::EllipsizeMode::Middle).text_color(rgb(pal::ERROR.get())).font_weight(FontWeight(500)))
+                .child(ui("?").flex_none().text_color(rgb(pal::ERROR.get()))),
         )
-        .child(ui("This cannot be undone.").text_size(px(11.5)).text_color(rgb(pal::MUTED)))
+        .child(ui("This cannot be undone.").text_size(px(11.5)).text_color(rgb(pal::MUTED.get())))
         .child(
             view()
                 .flex_row()
