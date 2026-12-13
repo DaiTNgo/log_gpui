@@ -62,7 +62,6 @@ pub(super) fn set(w: Ws, s: Status, token: Option<String>) {
 
 /// The window's MCP Server status; tracked (a view or effect reading it runs
 /// again when it changes). Off before the server's `install`.
-#[allow(dead_code)] // Used by the Settings page (Agents).
 pub(crate) fn status(w: Ws) -> Status {
     match WINDOWS.with(|m| m.borrow().get(&w.root).map(|e| e.status)) {
         Some(sig) => sig.get(),
@@ -72,7 +71,6 @@ pub(crate) fn status(w: Ws) -> Status {
 
 /// What an MCP client's config takes to connect (address and header with
 /// the token), as JSON; None unless the server runs. Tracked as [`status`].
-#[allow(dead_code)] // Used by the Settings page (Agents).
 pub(crate) fn connect_config(w: Ws) -> Option<String> {
     let Status::Running { port } = status(w) else { return None };
     let token = WINDOWS.with(|m| m.borrow().get(&w.root).and_then(|e| e.token.clone()))?;
@@ -91,4 +89,31 @@ pub fn config_json(port: u16, token: &str) -> String {
         }
     });
     serde_json::to_string_pretty(&v).unwrap_or_default()
+}
+
+/// For tests: a pretend server. With a fake set, `install` binds no port:
+/// the status follows the MCP Server switch (Off when off) and the Port,
+/// `Run` as `Running { port }` (token "test-token") and `Fail(why)` as
+/// `Failed(why)`. Set it before flipping the switch. A process-wide `Mutex`,
+/// so it works whichever thread the headless engine runs on.
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
+    use std::sync::Mutex;
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum Fake {
+        Run,
+        Fail(String),
+    }
+
+    static FAKE: Mutex<Option<Fake>> = Mutex::new(None);
+
+    /// Sets (or with `None` clears) the pretend server.
+    pub fn set_fake(f: Option<Fake>) {
+        *FAKE.lock().unwrap_or_else(|e| e.into_inner()) = f;
+    }
+
+    pub(crate) fn fake() -> Option<Fake> {
+        FAKE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
 }

@@ -90,6 +90,19 @@ pub(crate) fn install(w: Ws) {
         if before == Some(now) {
             return;
         }
+        // Tests of the Settings page set a pretend server: no port is bound.
+        #[cfg(any(test, feature = "testing"))]
+        if let Some(f) = status::testing::fake() {
+            r.borrow_mut().take();
+            let s = match (now.0, f) {
+                (false, _) => Status::Off,
+                (true, status::testing::Fake::Run) => Status::Running { port: now.1 },
+                (true, status::testing::Fake::Fail(why)) => Status::Failed(why),
+            };
+            let token = matches!(s, Status::Running { .. }).then(|| "test-token".to_string());
+            untracked(|| status::set(w, s, token));
+            return;
+        }
         untracked(|| apply(w, &r, now.0, now.1, before.is_none()));
     });
     // The window goes: so does its server.
