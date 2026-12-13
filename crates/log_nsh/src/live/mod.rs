@@ -774,8 +774,8 @@ fn follow_bookmarks(w: Ws, id: u64, ls: &LiveSpace, anchored: Vec<Anchored>, hel
         gone.dedup_by_key(|g| (g.file, g.seq));
         let b = &mut kept.bookmarks[at];
         b.space = id << 16 | part.map_or(0, |p| p as u64 + 1);
-        b.rows = rows;
-        b.gone = gone;
+        b.rows = rows.into();
+        b.gone = gone.into();
         if b.is_empty() {
             kept.bookmarks.remove(at);
         }

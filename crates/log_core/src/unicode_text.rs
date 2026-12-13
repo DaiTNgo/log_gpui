@@ -15,13 +15,13 @@ fn is_mark(c: char) -> bool {
     c >= FIRST_COMBINING && canonical_combining_class(c) != 0
 }
 
-/// End byte offset of the segment (a character plus its combining marks)
-/// that starts at `pos`.
 /// Whether the character at byte `pos` of `text` is a combining mark.
 fn starts_with_mark(text: &str, pos: usize) -> bool {
     text[pos..].chars().next().is_some_and(is_mark)
 }
 
+/// End byte offset of the segment (a character plus its combining marks)
+/// that starts at `pos`.
 fn segment_end(text: &str, pos: usize) -> usize {
     let mut chars = text[pos..].char_indices();
     let Some((_, first)) = chars.next() else {

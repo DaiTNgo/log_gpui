@@ -576,20 +576,19 @@ fn parse_json_log_event<'a>(index: usize, json_text: &'a str, raw_line: &'a str)
     event.module = str_of("module").cloned();
     event.request_id = str_of("requestId").cloned();
 
+    // Canonical fields, in the text the line has for them.
+    let canonical = [("timestamp", time_key), ("level", level_key), ("module", tag_key), ("message", msg_key)]
+        .map(|(name, key)| (name, key.and_then(|k| key_spans.get(k)).cloned()));
+
     // Every raw JSON key is a span. A `null` value is no value: its key has
     // no span.
-    event.spans = key_spans.clone();
-    for (key, value) in object.entries() {
-        if matches!(value, json::Value::Null) {
-            event.spans.remove(key);
-        }
+    event.spans = key_spans;
+    for key in object.null_keys() {
+        event.spans.remove(key);
     }
-
-    // Canonical fields, in the text the line has for them.
-    let canonical = [("timestamp", time_key), ("level", level_key), ("module", tag_key), ("message", msg_key)];
-    for (name, key) in canonical {
-        if let Some(range) = key.and_then(|k| key_spans.get(k)) {
-            event.spans.insert(name, range.clone());
+    for (name, range) in canonical {
+        if let Some(range) = range {
+            event.spans.insert(name, range);
         }
     }
     if msg_key.is_none() {
@@ -625,9 +624,15 @@ mod json {
             self.0.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v)
         }
 
-        /// Each key with the value it keeps (the last of its name).
-        pub(super) fn entries(&self) -> impl Iterator<Item = (&str, &Value<'a>)> {
-            self.0.iter().enumerate().filter(|(i, (k, _))| !self.0[i + 1..].iter().any(|(later, _)| later == k)).map(|(_, (k, v))| (k.as_ref(), v))
+        /// Each key whose value (the last of its name) is `null`. Only the
+        /// `null` entries look for a later key of their name.
+        pub(super) fn null_keys(&self) -> impl Iterator<Item = &str> {
+            self.0
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, v))| matches!(v, Value::Null))
+                .filter(|(i, (k, _))| !self.0[i + 1..].iter().any(|(later, _)| later == k))
+                .map(|(_, (k, _))| k.as_ref())
         }
     }
 
@@ -750,7 +755,8 @@ mod json {
                     Ok(Value::Other)
                 }
                 fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value<'de>, A::Error> {
-                    while map.next_entry::<Key, Checked>()?.is_some() {}
+                    // A nested object's keys are checked, not kept.
+                    while map.next_entry::<IgnoredKey, Checked>()?.is_some() {}
                     Ok(Value::Other)
                 }
             }
@@ -917,5 +923,27 @@ mod tests {
         assert_eq!(entry.level_text(), "in\\u0066o", "the level as written");
         assert_eq!(entry.request_id.as_deref(), Some("r-1"));
         assert!(entry.spans.get("msg2").is_some(), "an escaped key is decoded");
+        assert!(entry.spans.get("level").is_some(), "a null replaced by a value is a value");
+    }
+
+    /// A key whose last value is `null` has no span; one whose `null` is
+    /// replaced keeps its span; a nested object's keys are not spans.
+    #[test]
+    fn json_null_values_have_no_span() {
+        let line = r#"{"ts":"2026-09-05T10:00:09Z","a":null,"b":null,"b":"x","c":"y","c":null,"n":{"key":1,"z":null},"msg":"m"}"#;
+        let entry = LineParser::new().parse(1, line);
+        assert!(entry.spans.get("a").is_none());
+        assert_eq!(entry.spans.get("b").map(|r| &line[r]), Some("x"));
+        assert!(entry.spans.get("c").is_none());
+        assert_eq!(entry.spans.get("n").map(|r| &line[r]), Some(r#"{"key":1,"z":null}"#));
+        assert!(entry.spans.get("key").is_none() && entry.spans.get("z").is_none());
+        assert_eq!(entry.spans.get("timestamp").map(|r| &line[r]), Some("2026-09-05T10:00:09Z"));
+        assert_eq!(entry.payload(), "m");
+
+        // No null: every key is a span.
+        let line = r#"{"a":"1","b":2,"msg":"m"}"#;
+        let entry = LineParser::new().parse(1, line);
+        assert_eq!(entry.spans.get("a").map(|r| &line[r]), Some("1"));
+        assert_eq!(entry.spans.get("b").map(|r| &line[r]), Some("2"));
     }
 }

@@ -220,7 +220,7 @@ fn sync(w: Ws) {
                 let id = kept.next_id;
                 kept.next_id += 1;
                 lists.push(saved.list);
-                kept.bookmarks.push(Bookmark { id, space: key, rows, note: saved.note.clone(), list: saved.list, gone: Vec::new() });
+                kept.bookmarks.push(Bookmark { id, space: key, rows: rows.into(), note: saved.note.clone(), list: saved.list, gone: Default::default() });
             }
         }
     }
