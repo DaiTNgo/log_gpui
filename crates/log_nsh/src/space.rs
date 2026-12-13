@@ -580,14 +580,21 @@ impl Space {
             Some(m.has_time() && m.flags & OWN_TS != 0)
         };
         // The first row at or after `at` (µs) that has a time of its own.
+        // A row with no time (NO_TIME) is of a file with no timestamp at all
+        // (a file's lines before its first time take that time): the merge
+        // puts those rows after every timed row, so they count as after
+        // any time and nothing past the first of them is looked at.
         let first_from = |at: i64| -> Option<Option<usize>> {
             let (mut lo, mut hi) = (0, len);
             while lo < hi {
                 let mid = lo + (hi - lo) / 2;
                 let t = ts(mid)?;
-                if t == NO_TIME || t < at { lo = mid + 1 } else { hi = mid }
+                if t != NO_TIME && t < at { lo = mid + 1 } else { hi = mid }
             }
             for n in lo..len {
+                if ts(n)? == NO_TIME {
+                    return Some(None);
+                }
                 if own(n)? {
                     return Some(Some(n));
                 }
@@ -790,6 +797,22 @@ mod tests {
         assert_eq!((s.stats.errors, s.stats.warns), (1, 1));
         assert_eq!(s.first_at_or_after(clock_ms("10:00:04").unwrap()).map(|(n, _)| n), Some(2));
         assert_eq!(s.raw(1).map(|(_, f)| f), Some("gateway.log".to_string()));
+    }
+
+    #[test]
+    fn goes_to_time_with_an_untimed_file_merged_in() {
+        let d = Dir::new("gototime_untimed");
+        // 100 rows 10:00..11:39, one a minute; the untimed file's rows come after them all.
+        let a = d.file("app.log", &(0..100).map(|i| format!("2026-12-08 {}:{:02}:00.000 INFO api line {i}\n", 10 + i / 60, i % 60)).collect::<String>());
+        let b = d.file("notes.txt", &(0..1000).map(|i| format!("note {i}\n")).collect::<String>());
+        let s = Space::open("x".into(), &[a, b], 4, 2).unwrap();
+        assert_eq!(s.len(), 1100);
+        let at = |t: &str| s.first_at_or_after_by_index(clock_ms(t).unwrap()).expect("the index answers").map(|(n, _)| n);
+        assert_eq!((at("09:00"), at("10:30"), at("11:39"), at("11:40")), (Some(0), Some(30), Some(99), None));
+        for t in ["09:00", "10:30", "10:30:00.001", "11:39", "11:40"] {
+            let t = clock_ms(t).unwrap();
+            assert_eq!(s.first_at_or_after(t), s.first_at_or_after_by_reading(t), "{t}");
+        }
     }
 
     #[test]
