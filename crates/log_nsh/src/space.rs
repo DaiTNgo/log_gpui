@@ -749,20 +749,95 @@ mod tests {
     }
 
     #[test]
-    fn the_widest_message_is_kept_and_grows_with_new_lines() {
-        use log_core::index::BytesSource;
-        use log_core::index::file::IndexedFile;
-        let src = Arc::new(BytesSource::new(b"2026-12-08 10:00:01.000 INFO api short\n".to_vec()));
-        let file = ParsedFile::from_indexed(IndexedFile::index_now(src.clone(), Default::default()).unwrap());
+    fn a_static_space_scrolls_as_wide_as_its_widest_message_read() {
+        let d = Dir::new("widest");
+        let a = d.file("app.log", "2026-12-08 10:00:01.000 INFO api one\n2026-12-08 10:00:02.000 ERROR api a much longer message here, wide\n  at a.stack.Trace(Trace.java:1) with an even longer continuation line than that\n");
+        let b = d.file("gw.log", "2026-12-08 10:00:02.500 WARN gw one ✓ wide ｗｉｄｅ cells\n2026-12-08 10:00:09.000 DEBUG gw two\n");
+        for paths in [vec![a.clone()], vec![a.clone(), b.clone()], vec![b.clone()]] {
+            let s = Space::open("x".into(), &paths, 4, 2).unwrap();
+            let read = s.parsed(0, s.len()).iter().map(|r| text_cells(&r.message)).max().unwrap_or(0);
+            assert_eq!(s.widest_message(), read, "{} files", paths.len());
+        }
+    }
+
+    /// Bytes that grow, as a Live file does, and say how many bytes were read.
+    struct Counted {
+        bytes: log_core::index::BytesSource,
+        read: std::sync::atomic::AtomicUsize,
+    }
+    impl Counted {
+        fn new(text: &str) -> Arc<Self> {
+            Arc::new(Self { bytes: log_core::index::BytesSource::new(text.as_bytes().to_vec()), read: Default::default() })
+        }
+        /// The bytes read since the last call.
+        fn taken(&self) -> usize {
+            self.read.swap(0, std::sync::atomic::Ordering::Relaxed)
+        }
+    }
+    impl log_core::index::ByteSource for Counted {
+        fn len(&self) -> std::io::Result<u64> {
+            self.bytes.len()
+        }
+        fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.bytes.read_at(offset, buf)?;
+            self.read.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+            Ok(n)
+        }
+    }
+
+    /// A Live Log Space of one file read from `src`, and that file.
+    fn live_of(src: &Arc<Counted>) -> (Space, ParsedFile) {
+        let file = ParsedFile::from_indexed(log_core::index::file::IndexedFile::index_now(src.clone(), Default::default()).unwrap());
         let s = Space::of_read("live".into(), vec![SpaceFile::read("app.log".into(), "h:/a".into(), file.clone())], Reading::default(), 4, 2);
+        (s, file)
+    }
+
+    #[test]
+    fn rows_appended_to_a_live_space_are_counted_without_the_rows_before() {
+        let mut text = String::new();
+        for i in 0..20_000 {
+            let level = if i % 10 == 0 { "ERROR" } else { "INFO" };
+            text.push_str(&format!("2026-12-08 10:{:02}:{:02}.000 {level} api row {i} with some words to read\n", i / 60 % 60, i % 60));
+        }
+        let src = Counted::new(&text);
+        let (s, file) = live_of(&src);
+        assert_eq!((s.stats.errors, s.stats.warns), (2_000, 0));
+        let had = file.len();
+        // New rows: a warn, an error with a stack trace that names a level, a line with no level.
+        src.bytes.append(b"2026-12-08 11:00:00.000 WARN api new one\n2026-12-08 11:00:01.000 ERROR api new two\n  at WARN.in(Trace.java:1)\n2026-12-08 11:00:02.000 DEBUG api new three\n");
+        file.indexed.as_ref().unwrap().extend().unwrap();
+        src.taken();
+        let t = s.appended(&[had]).expect("appended");
+        let read = src.taken();
+        // The rows before are not read again: only the new ones and the few
+        // rows the ruler's clock labels are read from.
+        assert!(read < text.len() / 20, "{read} bytes read of {}", text.len());
+        let st = &t.stats;
+        assert_eq!((st.errors, st.warns, st.first_ms, st.last_ms), counted_by_reading(&t));
+        assert_eq!((st.errors, st.warns), (2_001, 1));
+        assert_eq!(st.last_ms, clock_ms("11:00:02"));
+        assert_eq!(t.levels.len(), t.len());
+        assert_eq!(st.buckets.iter().map(|b| b.errors + b.warns + b.others).sum::<usize>(), t.len());
+    }
+
+    #[test]
+    fn the_widest_message_is_kept_and_grows_with_new_lines() {
+        let src = Counted::new("2026-12-08 10:00:01.000 INFO api short\n");
+        let (s, file) = live_of(&src);
         let short = s.parsed(0, 1)[0].message.chars().count();
+        src.taken();
         assert_eq!(s.widest_message(), short);
+        assert_eq!(src.taken(), 0, "widest_message reads nothing");
         let long = "x".repeat(300);
-        src.append(format!("2026-12-08 10:00:02.000 INFO api {long}\n2026-12-08 10:00:03.000 INFO api y\n").as_bytes());
+        src.bytes.append(format!("2026-12-08 10:00:02.000 INFO api {long}\n2026-12-08 10:00:03.000 INFO api y\n").as_bytes());
         file.indexed.as_ref().unwrap().extend().unwrap();
         let t = s.appended(&[1]).expect("appended");
+        // A longer line appended widens the view.
         assert_eq!(t.widest_message(), t.parsed(1, 1)[0].message.chars().count());
+        assert!(t.widest_message() > s.widest_message());
+        src.taken();
         assert!(t.widest_message() >= 300);
+        assert_eq!(src.taken(), 0, "widest_message reads nothing");
     }
 
     /// How long a large file takes to open, and a screen of rows to read:
@@ -924,6 +999,11 @@ mod tests {
         // Auto-detect for the Log Space: every file by Auto-detect.
         let auto = Space::open_in(&lib, "pay".into(), &[api, worker], &[], Some(FormatChoice::AutoDetect), 4, 2).unwrap();
         assert_eq!((names(&auto), auto.reading.fields.len()), (None, 4));
+        // The width kept is that of the MESSAGE as the space's format reads it.
+        for s in [&one, &both, &other, &left, &auto] {
+            let read = s.parsed(0, s.len()).iter().map(|r| text_cells(&r.message)).max().unwrap_or(0);
+            assert_eq!(s.widest_message(), read, "{:?}", names(s));
+        }
     }
 
     #[test]
