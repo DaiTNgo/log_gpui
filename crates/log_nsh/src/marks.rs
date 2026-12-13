@@ -882,7 +882,7 @@ pub fn bookmarks_markdown_in(sp: &SharedSpace, list: &[Bookmark]) -> String {
     let mut out = String::new();
     for (i, b) in list.iter().enumerate() {
         let (file, lo, hi) = range_in(sp, b);
-        let time = b.rows.first().and_then(|&r| sp.space.parsed(r, 1).first().map(|r| clock(&r.time))).unwrap_or_default();
+        let time = b.rows.first().and_then(|&r| sp.space.parsed(r, 1).first().map(|r| clock(r.time()))).unwrap_or_default();
         let note = if b.note.is_empty() { String::new() } else { format!(" — {}", b.note) };
         out.push_str(&format!("### {}. {file} : {}{}{} {time}\n\n", i + 1, lo, if hi != lo { format!("–{hi}") } else { String::new() }, note));
         if !b.rows.is_empty() {

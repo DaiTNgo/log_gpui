@@ -877,7 +877,7 @@ mod tests {
     }
 
     fn msgs(sp: &Space) -> Vec<String> {
-        sp.parsed(0, sp.len()).into_iter().map(|r| r.message).collect()
+        sp.parsed(0, sp.len()).iter().map(|r| r.message().to_string()).collect()
     }
 
     #[test]

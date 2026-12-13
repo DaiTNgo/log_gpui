@@ -19,6 +19,8 @@ use std::sync::{Arc, OnceLock};
 pub struct SpaceFile {
     /// Its name in the sidebar and the SOURCE column.
     pub name: String,
+    /// `name`, shared by every row read from the file (their SOURCE).
+    source: Arc<str>,
     pub path: PathBuf,
     parsed: ParsedFile,
     /// It was not found when the Log Space was read: it is there with no
@@ -173,12 +175,12 @@ impl SpaceFile {
     /// A file already read (the lines a Live file holds), called `name`;
     /// `path` is what it is known by (`prod-2:/var/log/api/app.log`).
     pub fn read(name: String, path: PathBuf, parsed: ParsedFile) -> Self {
-        Self { name, path, parsed, missing: false, mismatch: false }
+        Self { source: Arc::from(name.as_str()), name, path, parsed, missing: false, mismatch: false }
     }
 
     /// The same file, for another Log Space made from it.
     fn again(&self) -> Self {
-        Self { name: self.name.clone(), path: self.path.clone(), parsed: self.parsed.clone(), missing: self.missing, mismatch: self.mismatch }
+        Self { name: self.name.clone(), source: self.source.clone(), path: self.path.clone(), parsed: self.parsed.clone(), missing: self.missing, mismatch: self.mismatch }
     }
 
     pub fn line_count(&self) -> usize {
@@ -315,7 +317,7 @@ impl Space {
         let mut given: Vec<String> = names.iter().take(paths.len()).cloned().collect();
         let rest = file_names(&paths[given.len()..], &given);
         given.extend(rest);
-        let files = parsed.into_iter().zip(given).map(|((path, parsed, missing), name)| SpaceFile { name, path, parsed, missing, mismatch: false }).collect();
+        let files = parsed.into_iter().zip(given).map(|((path, parsed, missing), name)| SpaceFile { source: Arc::from(name.as_str()), name, path, parsed, missing, mismatch: false }).collect();
         Ok(Self::of(name, files, reading, buckets, labels))
     }
 
@@ -532,8 +534,8 @@ impl Space {
             let file = &self.files[f];
             for e in file.parsed.entries_in(line..line + run) {
                 out.push(match e {
-                    Some(e) => ParsedRow::of(&e, file.name.clone()),
-                    None => ParsedRow { source: file.name.clone(), ..ParsedRow::default() },
+                    Some(e) => ParsedRow::of(&e, file.source.clone()),
+                    None => ParsedRow { source: file.source.clone(), ..ParsedRow::default() },
                 });
             }
             i += run;
@@ -634,12 +636,12 @@ impl Space {
                 continue;
             }
             // Check the row found: its clock is its timestamp's.
-            let time = self.parsed(n, 1).pop()?.time;
-            let clock = clock_ms(&time)?;
+            let row = self.parsed(n, 1).pop()?;
+            let clock = clock_ms(row.time())?;
             if clock as i64 != t.div_euclid(1000).rem_euclid(DAY_US / 1000) {
                 return None;
             }
-            return Some(Some((n, time)));
+            return Some(Some((n, row.time().to_string())));
         }
     }
 
@@ -649,8 +651,8 @@ impl Space {
         let mut from = 0;
         while from < self.len() {
             let rows = self.parsed(from, CHUNK);
-            if let Some(i) = rows.iter().position(|r| clock_ms(&r.time).is_some_and(|t| t >= target)) {
-                return Some((from + i, rows[i].time.clone()));
+            if let Some(i) = rows.iter().position(|r| clock_ms(r.time()).is_some_and(|t| t >= target)) {
+                return Some((from + i, rows[i].time().to_string()));
             }
             from += rows.len().max(1);
         }
@@ -755,7 +757,7 @@ impl Space {
                 }
             }
         }
-        let clock_of = |row: &usize| self.parsed(*row, 1).first().and_then(|r| clock_ms(&r.time));
+        let clock_of = |row: &usize| self.parsed(*row, 1).first().and_then(|r| clock_ms(r.time()));
         if st.first_ms.is_none() {
             st.first_ms = head.iter().find_map(clock_of);
         }
@@ -767,7 +769,7 @@ impl Space {
         st.labels = (0..labels)
             .map(|i| {
                 let row = if labels > 1 { i * n.saturating_sub(1) / (labels - 1) } else { 0 };
-                self.parsed(row, 1).first().map(|r| clock(&r.time)).unwrap_or_default()
+                self.parsed(row, 1).first().map(|r| clock(r.time())).unwrap_or_default()
             })
             .collect();
         if n == 0 {
@@ -812,7 +814,7 @@ mod tests {
         assert!(s.name.starts_with("log_nsh_space_merge"), "{}", s.name);
         assert!(s.is_merged());
         let rows = s.parsed(0, 10);
-        let msgs: Vec<_> = rows.iter().map(|r| (r.source.as_str(), r.message.as_str())).collect();
+        let msgs: Vec<_> = rows.iter().map(|r| (&*r.source, r.message())).collect();
         assert_eq!(msgs, vec![("app.log", "api one"), ("gateway.log", "gw two"), ("app.log", "api three"), ("gateway.log", "gw four")]);
         assert_eq!((s.stats.errors, s.stats.warns), (1, 1));
         assert_eq!(s.first_at_or_after(clock_ms("10:00:04").unwrap()).map(|(n, _)| n), Some(2));
@@ -883,7 +885,7 @@ mod tests {
         let rows = s.parsed(0, s.len());
         let errors = rows.iter().filter(|r| r.marker == Some(crate::file::ERROR_MARK)).count();
         let warns = rows.iter().filter(|r| r.marker.is_some()).count() - errors;
-        let clocks: Vec<u64> = rows.iter().filter_map(|r| clock_ms(&r.time)).collect();
+        let clocks: Vec<u64> = rows.iter().filter_map(|r| clock_ms(r.time())).collect();
         (errors, warns, clocks.first().copied(), clocks.last().copied())
     }
 
@@ -914,7 +916,7 @@ mod tests {
         let b = d.file("gw.log", "2026-12-08 10:00:02.500 WARN gw one ✓ wide ｗｉｄｅ cells\n2026-12-08 10:00:09.000 DEBUG gw two\n");
         for paths in [vec![a.clone()], vec![a.clone(), b.clone()], vec![b.clone()]] {
             let s = Space::open("x".into(), &paths, 4, 2).unwrap();
-            let read = s.parsed(0, s.len()).iter().map(|r| text_cells(&r.message)).max().unwrap_or(0);
+            let read = s.parsed(0, s.len()).iter().map(|r| text_cells(r.message())).max().unwrap_or(0);
             assert_eq!(s.widest_message(), read, "{} files", paths.len());
         }
     }
@@ -1036,7 +1038,7 @@ mod tests {
     fn the_widest_message_is_kept_and_grows_with_new_lines() {
         let src = Counted::new("2026-12-08 10:00:01.000 INFO api short\n");
         let (s, file) = live_of(&src);
-        let short = s.parsed(0, 1)[0].message.chars().count();
+        let short = s.parsed(0, 1)[0].message().chars().count();
         src.taken();
         assert_eq!(s.widest_message(), short);
         assert_eq!(src.taken(), 0, "widest_message reads nothing");
@@ -1045,7 +1047,7 @@ mod tests {
         file.indexed.as_ref().unwrap().extend().unwrap();
         let t = s.appended(&[1]).expect("appended");
         // A longer line appended widens the view.
-        assert_eq!(t.widest_message(), t.parsed(1, 1)[0].message.chars().count());
+        assert_eq!(t.widest_message(), t.parsed(1, 1)[0].message().chars().count());
         assert!(t.widest_message() > s.widest_message());
         src.taken();
         assert!(t.widest_message() >= 300);
@@ -1093,7 +1095,7 @@ mod tests {
         println!("{size} MB, {} rows: index {indexed:.2?}, open (index + count + widest) {opened:.2?}, {} errors, {} warns, widest {}", s.len(), s.stats.errors, s.stats.warns, s.widest_message());
         println!("a block of 64 rows read cold: {:.2?} ({read} rows)", screens / 200);
         // Go to a time near the end: from the index, then by reading (as before).
-        let last = s.parsed(s.len() - 1, 1)[0].time.clone();
+        let last = s.parsed(s.len() - 1, 1)[0].time().to_string();
         let target = clock_ms(&last).unwrap().saturating_sub(1000);
         let t = Instant::now();
         let fast = s.first_at_or_after(target);
@@ -1146,7 +1148,7 @@ mod tests {
         a.indexed.as_ref().unwrap().extend().unwrap();
         b.indexed.as_ref().unwrap().extend().unwrap();
         let t = s.appended(&[1, 1]).expect("appended");
-        let msgs: Vec<_> = t.parsed(0, 9).into_iter().map(|r| r.message).collect();
+        let msgs: Vec<_> = t.parsed(0, 9).iter().map(|r| r.message().to_string()).collect();
         assert_eq!(msgs, vec!["api one", "gw two", "gw three", "api four"]);
         assert_eq!((t.stats.errors, t.stats.warns), (1, 1));
         assert_eq!(t.row_of(0, 1), Some(3));
@@ -1197,9 +1199,9 @@ mod tests {
         // The worker's line, not matched by "api": still one row, its text in MESSAGE (rule 39).
         let rows = both.parsed(0, 9);
         assert_eq!(rows.len(), 3);
-        assert!(rows.iter().any(|r| r.source == "worker.log" && r.message.contains("worker two")), "{rows:?}");
-        let api_row = rows.iter().find(|r| r.source == "api.log").unwrap();
-        assert_eq!((api_row.tag.as_str(), api_row.fields.iter().find(|f| f.0 == "pid").map(|f| f.1.as_str())), ("checkout", Some("42")));
+        assert!(rows.iter().any(|r| &*r.source == "worker.log" && r.message().contains("worker two")), "{rows:?}");
+        let api_row = rows.iter().find(|r| &*r.source == "api.log").unwrap();
+        assert_eq!((api_row.tag(), Some(api_row.field("pid").0)), ("checkout", Some("42")));
         // Its own format, kept: "worker" reads both; a File View reads as its Log Space.
         let other = Space::open_in(&lib, "pay".into(), &[api.clone(), worker.clone()], &[], Some(FormatChoice::Format("worker".into())), 4, 2).unwrap();
         assert_eq!(names(&other), Some("worker".into()));
@@ -1213,7 +1215,7 @@ mod tests {
         assert_eq!((names(&auto), auto.reading.fields.len()), (None, 4));
         // The width kept is that of the MESSAGE as the space's format reads it.
         for s in [&one, &both, &other, &left, &auto] {
-            let read = s.parsed(0, s.len()).iter().map(|r| text_cells(&r.message)).max().unwrap_or(0);
+            let read = s.parsed(0, s.len()).iter().map(|r| text_cells(r.message())).max().unwrap_or(0);
             assert_eq!(s.widest_message(), read, "{:?}", names(s));
         }
     }
@@ -1224,7 +1226,7 @@ mod tests {
         let api = d.file("api.log", "2026-12-08 10:00:01.000 INFO 42 checkout api one\n2026-12-08 10:00:05.000 ERROR 42 checkout api three\n");
         let jobs = d.file("worker.log", "job 1 started\njob 1 done\njob 2 started\n");
         let s = Space::open_in(&lib(), "pay".into(), &[jobs, api], &["worker.log".into(), "api.log".into()], Some(FormatChoice::Format("api".into())), 4, 2).unwrap();
-        let rows: Vec<_> = s.parsed(0, 9).into_iter().map(|r| (r.source, r.message, r.level, r.tag)).collect();
+        let rows: Vec<_> = s.parsed(0, 9).iter().map(|r| (r.source.to_string(), r.message().to_string(), r.level().to_string(), r.tag().to_string())).collect();
         assert_eq!(rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), vec!["api.log", "api.log", "worker.log", "worker.log", "worker.log"], "{rows:?}");
         assert_eq!((rows[2].1.as_str(), rows[2].2.as_str(), rows[2].3.as_str()), ("job 1 started", "", ""));
         let marked: Vec<_> = s.files.iter().map(|f| (f.name.as_str(), f.mismatch)).collect();
@@ -1242,7 +1244,7 @@ mod tests {
         assert!(!gw.is_merged());
         assert_eq!((gw.len(), gw.name.as_str(), gw.stats.warns, gw.stats.errors), (1, "gateway.log", 1, 0));
         assert!(Arc::ptr_eq(&gw, &s.alone(1).unwrap()), "made once");
-        assert_eq!(s.alone(0).unwrap().parsed(0, 5).iter().map(|r| r.message.as_str()).collect::<Vec<_>>(), vec!["api one", "api three"]);
+        assert_eq!(s.alone(0).unwrap().parsed(0, 5).iter().map(|r| r.message()).collect::<Vec<_>>(), vec!["api one", "api three"]);
     }
 
     /// A Live Log Space of `files` files of `lines` lines each, read from
@@ -1293,7 +1295,7 @@ mod tests {
         let u = t.appended(&had).expect("appended");
         let grown = u.alone(0).unwrap();
         assert_eq!((grown.len(), grown.lineage()), (6003, one.lineage()));
-        assert_eq!(grown.parsed(6002, 1)[0].message, "api 0 newest");
+        assert_eq!(grown.parsed(6002, 1)[0].message(), "api 0 newest");
     }
 
     #[test]

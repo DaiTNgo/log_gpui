@@ -417,33 +417,32 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
         .child(gutter(w, Gutter::grid(w), n, n, n + 1, r.marker, g));
     for c in layout {
         row = row.child(match c {
-            ViewCol::Time => one(cell(wd.time).border_r(px(1.0)).border_color(rgb(pal::LINE.get())), "time", &r.time, at_or(r.at.time, false), pal::MUTED.get()),
+            ViewCol::Time => one(cell(wd.time).border_r(px(1.0)).border_color(rgb(pal::LINE.get())), "time", r.time(), at_or(r.time.at(), false), pal::MUTED.get()),
             ViewCol::Source => {
                 let c = if look.value_colors { value_color(&r.source) } else { pal::SOURCE.get() };
                 one(cell(wd.source), "source", &r.source, CellAt::Outside, c)
             }
             ViewCol::Level => {
-                let at = at_or(r.at.level, false);
-                let body = painted_marked(&r.level, r.level_color, hl, selected, &format!("hit-{n}-level"), &marks(at, &r.level)).font_weight(if r.marker.is_some() { weight::semibold() } else { weight::normal() });
-                text_cell(cell(wd.level), w, n, "level", &r.level, at).row_id(|| format!("cell-level-{}", n + 1)).child(body)
+                let at = at_or(r.level.at(), false);
+                let body = painted_marked(r.level(), r.level_color, hl, selected, &format!("hit-{n}-level"), &marks(at, r.level())).font_weight(if r.marker.is_some() { weight::semibold() } else { weight::normal() });
+                text_cell(cell(wd.level), w, n, "level", r.level(), at).row_id(|| format!("cell-level-{}", n + 1)).child(body)
             }
             ViewCol::Module => {
-                let c = if look.value_colors { value_color(&r.tag) } else { pal::SYN_MODULE.get() };
-                one(cell(wd.module), "module", &r.tag, at_or(r.at.tag, false), c)
+                let c = if look.value_colors { value_color(r.tag()) } else { pal::SYN_MODULE.get() };
+                one(cell(wd.module), "module", r.tag(), at_or(r.tag.at(), false), c)
             }
             ViewCol::Field(key) | ViewCol::Detected(key) => {
-                let i = r.fields.iter().position(|(k, _)| k == key);
-                let v = i.map_or("", |i| r.fields[i].1.as_str());
-                let at = at_or(i.and_then(|i| r.at.fields.get(i).copied().flatten()), false);
+                let (v, at) = r.field(key);
+                let at = at_or(at, false);
                 let c = if look.value_colors { value_color(v) } else { pal::FG2.get() };
                 one(cell(wd.det(key)), key, v, at, c)
             }
         });
     }
     {
-        let at = at_or(r.at.message, true);
-        let body = painted_message(&r.message, font::MONO, look.syntax, hl, selected, &format!("hit-{n}"), &marks(at, &r.message));
-        row = row.child(text_cell(view().flex_1().px(px(sp::MD)).overflow_hidden(), w, n, "msg", &r.message, at).row_id(|| format!("msg-{}", n + 1)).child(body));
+        let at = at_or(r.message.at(), true);
+        let body = painted_message(r.message(), font::MONO, look.syntax, hl, selected, &format!("hit-{n}"), &marks(at, r.message()));
+        row = row.child(text_cell(view().flex_1().px(px(sp::MD)).overflow_hidden(), w, n, "msg", r.message(), at).row_id(|| format!("msg-{}", n + 1)).child(body));
     }
     row
 }
@@ -596,7 +595,7 @@ pub fn grid(w: Ws) -> impl IntoElement {
             let gap_s = gap_s.get();
             let (row, gap) = with_row(&cache, &sp, n, |r| match r {
                 Some(r) => {
-                    let gap = if brk.is_none() { crate::view_nav::row_gap(&sp, n, &r.time, gap_s) } else { None };
+                    let gap = if brk.is_none() { crate::view_nav::row_gap(&sp, n, r.time(), gap_s) } else { None };
                     (parsed_row(w, n, r, g, &layout, hl.as_deref(), look), gap)
                 }
                 None => (view().h(px(row_h)), None),
@@ -749,7 +748,7 @@ pub(crate) mod tests {
     fn screen(cache: &Mutex<Cache>, sp: &SharedSpace, rows: std::ops::Range<usize>) -> usize {
         crate::probe::take();
         for n in rows {
-            let msg = with_row(cache, sp, n, |r| r.map(|r| r.message.clone()));
+            let msg = with_row(cache, sp, n, |r| r.map(|r| r.message().to_string()));
             assert_eq!(msg.as_deref(), Some(format!("api line {n}").as_str()));
         }
         crate::probe::take().parsed

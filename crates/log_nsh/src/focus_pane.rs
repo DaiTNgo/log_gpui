@@ -975,21 +975,20 @@ fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, current: bool, cont: bool, raw
     // The Main View's columns, in its order (ADR-0022).
     for c in layout {
         v = v.child(match c {
-            ViewCol::Time => under(cell(wd.time).border_r(px(1.0)).border_color(rgb(pal::LINE.get())), &r.time, at_or(r.at.time, false), pal::MUTED.get(), "time"),
+            ViewCol::Time => under(cell(wd.time).border_r(px(1.0)).border_color(rgb(pal::LINE.get())), r.time(), at_or(r.time.at(), false), pal::MUTED.get(), "time"),
             ViewCol::Source => under(cell(wd.source), &r.source, CellAt::Outside, if vc { crate::grid::value_color(&r.source) } else { pal::SOURCE.get() }, "source"),
-            ViewCol::Level => under(cell(wd.level), &r.level, at_or(r.at.level, false), r.level_color, "level"),
-            ViewCol::Module => under(cell(wd.module), &r.tag, at_or(r.at.tag, false), if vc { crate::grid::value_color(&r.tag) } else { pal::SYN_MODULE.get() }, "module"),
+            ViewCol::Level => under(cell(wd.level), r.level(), at_or(r.level.at(), false), r.level_color, "level"),
+            ViewCol::Module => under(cell(wd.module), r.tag(), at_or(r.tag.at(), false), if vc { crate::grid::value_color(r.tag()) } else { pal::SYN_MODULE.get() }, "module"),
             ViewCol::Field(key) | ViewCol::Detected(key) => {
-                let i = r.fields.iter().position(|(k, _)| k == key);
-                let val = i.map_or("", |i| r.fields[i].1.as_str());
-                let at = at_or(i.and_then(|i| r.at.fields.get(i).copied().flatten()), false);
+                let (val, at) = r.field(key);
+                let at = at_or(at, false);
                 under(cell(wd.det(key)), val, at, if vc { crate::grid::value_color(val) } else { pal::FG2.get() }, key)
             }
         });
     }
     {
         // A stack trace line shows its whole text.
-        let (msg, place) = if cont { (raw, CellAt::At(0)) } else { (r.message.as_str(), at_or(r.at.message, true)) };
+        let (msg, place) = if cont { (raw, CellAt::At(0)) } else { (r.message(), at_or(r.message.at(), true)) };
         let body = painted(msg, pal::SYN_TEXT.get(), syntax, search, find, find_here, &marks(place, msg), &id).text_size(px(font::MONO));
         v = v.child(text_cell(view().flex_1().px(px(sp::MD)).overflow_hidden(), w, n, "fp-msg", msg, place).test_id(&format!("fp-msg-{}", n + 1)).child(body));
     }
@@ -1266,7 +1265,7 @@ mod tests {
         crate::probe::take();
         for i in places {
             let n = shown[i];
-            let (msg, raw) = with_line(cache, sp, shown, i, n, |r, raw| (r.message.clone(), raw.to_string()));
+            let (msg, raw) = with_line(cache, sp, shown, i, n, |r, raw| (r.message().to_string(), raw.to_string()));
             assert_eq!(msg, format!("api line {n}"));
             assert!(raw.ends_with(&msg), "{raw}");
         }
