@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately). Commit the pending Bottom View work first; this touches it.
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Plural, view-key, config-file and escape helpers exist once and every copy uses them
 - [ ] Existing config, history and kept-bookmark files load unchanged

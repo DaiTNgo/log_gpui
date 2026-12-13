@@ -214,6 +214,7 @@ pub fn App() -> impl IntoElement {
                                             .element_ref(&w.hscroll)
                                             .flex_1()
                                             .min_h(px(0.0))
+                                            .on_layout(move |b: &Bounds<Points>| w.hscroll_w.set(b.size.width.0))
                                             .test_id("hscroll")
                                             .child(
                                                 view()

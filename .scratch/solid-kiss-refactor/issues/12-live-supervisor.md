@@ -4,7 +4,7 @@
 
 **Blocked by:** 09
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] One supervisor and one give-up constant serve both live sources
 - [ ] The file source's serve loop is split into step methods, none over ~80 lines

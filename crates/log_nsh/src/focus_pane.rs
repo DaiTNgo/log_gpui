@@ -1013,6 +1013,7 @@ pub(crate) fn focus_tab(w: Ws) -> View {
         .child(arrow("↓", "Next find  ↓", "fp-find-next", true).flex_shrink_0());
 
     let hscroll = element_ref();
+    let hscroll_w = signal(0.0_f32);
     let list = virtual_list(move || fp.shown.with(|v| v.len()), move |at| {
         view().h(px(row_h)).child(dynamic(move || {
             let i = at.index();
@@ -1053,6 +1054,8 @@ pub(crate) fn focus_tab(w: Ws) -> View {
     // (the newest line in sight); scrolled up, what shows stays where it is.
     // Its own, whatever the Main View's Follow; the current line stays.
     .follow_end(px(row_h))
+    // Room for the horizontal bar under the last row (`grid::hbar_room`).
+    .footer(crate::grid::hbar_room(w, hscroll_w))
     .size_full()
     .element_ref(&fp.list)
     .test_id("fp-list");
@@ -1076,6 +1079,7 @@ pub(crate) fn focus_tab(w: Ws) -> View {
                         .scrollbar(false)
                         .element_ref(&hscroll)
                         .size_full()
+                        .on_layout(move |b: &Bounds<Points>| hscroll_w.set(b.size.width.0))
                         .test_id("fp-hscroll")
                         .child(
                             view()
