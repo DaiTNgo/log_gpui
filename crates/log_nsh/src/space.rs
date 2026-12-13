@@ -399,6 +399,8 @@ impl Space {
 
     /// Rows `from..from + count`, parsed (time, level, tag, message, source).
     pub fn parsed(&self, from: usize, count: usize) -> Vec<ParsedRow> {
+        #[cfg(any(test, feature = "testing"))]
+        crate::probe::parsed();
         let to = (from + count).min(self.len());
         (from..to)
             .map(|n| {
