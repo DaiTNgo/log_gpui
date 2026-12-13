@@ -86,8 +86,8 @@ impl SpanList {
     }
 }
 
-/// A schema-typed log line. `fields` holds dynamically-discovered values drawn
-/// from the per-file `LogSchema` — never hard-coded onto the event.
+/// A parsed log line. `fields` holds the values discovered in the line (JSON
+/// keys, a Log Format's fields) — never hard-coded onto the event.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LogEvent {
     /// 1-based sequential line index in the log file
@@ -96,7 +96,7 @@ pub struct LogEvent {
     pub timestamp: f64,
     /// Formatted time string (e.g. 10:32:02.441)
     pub time_str: String,
-    /// Dynamic structured fields keyed by schema field name
+    /// Dynamic structured fields keyed by field name
     pub fields: HashMap<String, LogValue>,
     /// Human-readable primary payload line
     pub message: String,
