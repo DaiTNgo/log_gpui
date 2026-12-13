@@ -301,6 +301,11 @@ pub fn App() -> impl IntoElement {
         view()
             .flex_1()
             .relative()
+            // The text of the overlays outside `main` (the Command Palette, the theme list).
+            .text_color(move || {
+                w.theme.generation.get();
+                rgb(pal::FG.get())
+            })
             .child(dynamic(move || {
                 w.theme.generation.get();
                 untracked(main)

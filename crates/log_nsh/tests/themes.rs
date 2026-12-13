@@ -98,6 +98,14 @@ fn preview_esc_choose_and_keep_across_restart() {
     assert!(texts(&app).iter().any(|t| t == "One Dark"), "{:?}", texts(&app));
     let kept = std::fs::read_to_string(dir().join("config/settings.tsv")).unwrap();
     assert!(kept.contains("theme\tOne Dark"), "{kept}");
+    // On a dark theme the list's names are in its light text, not black.
+    app.press("id:set-theme").unwrap();
+    settle(&mut app, 300);
+    let fg = Catalog::load(None).find("One Dark").unwrap().tokens.FG;
+    let name = app.screen().span_style("id:theme-ayu-dark >> text:Ayu Dark").unwrap();
+    assert_eq!(name.color, nsh_core::Color::from(nsh_core::color::rgb(fg)), "the name of a theme reads on a dark theme");
+    app.press_key("escape").unwrap();
+    settle(&mut app, 300);
     drop(app);
 
     // A restart opens with One Dark.

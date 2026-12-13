@@ -75,6 +75,10 @@ Màu cú pháp lấy ứng viên đầu tiên đọc được trên nền (3:1) 
 Token không có key trong Zed (`ACCENT_HOVER`, `ACCENT_LIFT*`, `ACCENT_WASH*`, `ACCENT_OFF`, `WARN_INK`, `WARN_DOT`, `OK_DOT`, `BACKDROP*`, `CELL_LINE`, `SEP`, `CONTROL_EDGE`, `TRACK_OFF`, `KEPT`, `PLACEHOLDER`) được tính từ token gốc bằng pha màu với `BG`/`FG` hay thêm alpha, theo tỉ lệ đo được từ "log_nsh Light" hiện nay, để theme mặc định ra đúng giá trị cũ.
 - Màu có alpha (`#5c79e266`) được trộn sẵn với nền nó nằm trên khi token cần màu đặc; token vốn có alpha (`BACKDROP`) giữ alpha.
 
+Sau bảng map có một bước `readable`: nhiều theme dùng màu đỏ, vàng, xanh lá và accent cho chấm hay gạch chân chứ không cho chữ (Ayu Light: cảnh báo 1.9:1, accent 2.8:1). Mỗi màu chữ được trộn dần về `FG` (bước 5%) đến khi đạt ngưỡng trên mọi nền nó nằm lên: 7:1 cho `FG`, 4.5:1 cho chữ, 3:1 cho gợi ý. Hue giữ gần nguyên. `ACCENT` đạt 4.5:1 với `BG` thì chữ `BG` trên nút accent cũng đạt (cùng một cặp). Nền có chữ (`FIND*`, `ACCENT_ROW`, `SELECTED`, `HOVER`) thì kéo về `BG`. Test `text_reads_on_its_grounds_in_every_theme` đo 38 cặp trên cả 12 theme. "log_nsh Light" không qua bước này.
+
+Nền dòng của quy tắc Highlight (`RULE_COLORS`, màu pastel người dùng chọn) trộn với `BG` ở 45% trên theme sáng và 20% trên theme tối, để chữ sáng vẫn đạt 4.5:1.
+
 ### 4. "log_nsh Light" là `Tokens` viết trong code, không phải JSON
 Theme mặc định là hằng `Tokens` bằng đúng giá trị `pal` hiện nay. Nhờ vậy theme mặc định không qua bảng map và giống hệt từng màu (có test so sánh). Nó cũng là theme nền cho theme sáng thiếu key: key thiếu lấy luôn token của "log_nsh Light", không qua Zed.
 - Theme nền cho theme tối là One Dark (map từ JSON đi kèm).

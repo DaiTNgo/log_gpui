@@ -20,12 +20,19 @@ use std::sync::Arc;
 pub const RULE_COLORS: [u32; 6] = [0xFFC98A, 0xFFE27A, 0xBDE5C8, 0xB9D5F5, 0xE2CCF5, 0xF7C0C7];
 
 /// How much of a rule's color a painted row shows: light enough that every
-/// Syntax Color and level color on it still reads (4.5:1).
+/// Syntax Color and level color on it still reads (4.5:1). A dark Theme's
+/// light text needs a darker ground: less of the (pale) rule color.
 pub const ROW_ALPHA: f32 = 0.45;
+pub const ROW_ALPHA_DARK: f32 = 0.2;
 
 /// The ground of a row a rule paints: its color, lighter. The swatches keep the full color.
 pub fn row_ground(color: u32) -> u32 {
-    crate::kit::pal::tint(color, ROW_ALPHA)
+    row_ground_on(crate::kit::pal::BG.get(), color, crate::kit::pal::is_dark())
+}
+
+/// [`row_ground`] on a page of color `bg`.
+pub fn row_ground_on(bg: u32, color: u32, dark: bool) -> u32 {
+    crate::kit::pal::blend(bg, color, if dark { ROW_ALPHA_DARK } else { ROW_ALPHA })
 }
 
 /// A column the Filter can use, with its values and how many rows hold each.
@@ -627,4 +634,20 @@ mod tests {
         assert!(time_ok("10:30") && time_ok("2026-12-08 10:30:00") && time_ok("-15m") && time_ok(""));
         assert!(!time_ok("soon"));
     }
+    #[test]
+    fn a_painted_row_reads_in_every_theme() {
+        use log_core::color_math::contrast_ratio;
+        for e in log_core::zed_theme::Catalog::load(None).themes {
+            let t = &e.tokens;
+            for c in RULE_COLORS {
+                let g = row_ground_on(t.BG, c, t.dark);
+                for (name, ink) in [("FG", t.FG), ("ERROR", t.LV_ERROR), ("WARN", t.LV_WARN), ("STRING", t.SYN_STRING), ("KEY", t.SYN_KEY)] {
+                    let r = contrast_ratio(ink, g);
+                    assert!(r >= 3.0, "{}: {name} #{ink:06X} on rule ground #{g:06X} = {r:.2}", e.name);
+                }
+                assert!(contrast_ratio(t.FG, g) >= 4.5, "{}: text on #{g:06X}", e.name);
+            }
+        }
+    }
+
 }
