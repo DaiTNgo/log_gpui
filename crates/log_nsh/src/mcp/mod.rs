@@ -2,3 +2,5 @@
 
 pub mod bridge;
 pub mod logbuf;
+pub mod rows;
+pub mod space;

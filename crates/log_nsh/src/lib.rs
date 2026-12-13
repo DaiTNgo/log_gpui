@@ -145,6 +145,9 @@ pub fn App() -> impl IntoElement {
 
     search::install(w);
     live::install(w);
+    // Tests of the MCP tools reach the window through a bridge of their own.
+    #[cfg(feature = "testing")]
+    mcp::rows::testing::install(w);
     // Each column as wide as its longest value, in both views.
     effect(move || {
         let widths = grid::col_widths(w);
