@@ -23,9 +23,11 @@ const BLOCKS: usize = 4;
 #[derive(Default)]
 pub(crate) struct Cache {
     space: u64,
-    /// The build of the space read (a Live Log Space is built again as lines
-    /// come). Held weakly, so a later build is never at its address.
-    build: std::sync::Weak<crate::space::Space>,
+    /// The [`Space::lineage`](crate::space::Space::lineage) read: a Live
+    /// batch keeps it (rows added at the end), a build from scratch not.
+    lineage: u64,
+    /// How many rows the build read had.
+    len: usize,
     /// Each block's first row and its rows, the one last used at the end.
     blocks: Vec<(usize, Vec<ParsedRow>)>,
 }
@@ -34,11 +36,16 @@ pub(crate) struct Cache {
 pub(crate) fn with_row<T>(cache: &Mutex<Cache>, sp: &SharedSpace, n: usize, f: impl FnOnce(Option<&ParsedRow>) -> T) -> T {
     let mut c = cache.lock().unwrap();
     let start = n / BLOCK * BLOCK;
-    if c.space != sp.key() || !std::ptr::eq(c.build.as_ptr(), Arc::as_ptr(&sp.space)) {
+    if c.space != sp.key() || c.lineage != sp.space.lineage() {
         c.space = sp.key();
-        c.build = Arc::downgrade(&sp.space);
+        c.lineage = sp.space.lineage();
         c.blocks.clear();
+    } else if c.len != sp.space.len() {
+        // Rows added at the end (a Live batch): the rows kept stay; a block
+        // cut at the old end is read again.
+        c.blocks.retain(|(_, rows)| rows.len() == BLOCK);
     }
+    c.len = sp.space.len();
     match c.blocks.iter().position(|(at, _)| *at == start) {
         Some(i) => {
             let last = c.blocks.len() - 1;
@@ -357,7 +364,8 @@ pub(crate) fn at_or(known: Option<usize>, last: bool) -> CellAt {
 pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout: &[ViewCol], hl: Option<&Compiled>, look: Look) -> View {
     let selected = g.current;
     // Markers and Text Highlights, in bytes of the stored line.
-    let raw = if w.has_paint() { w.file.with(|f| f.as_ref().and_then(|f| f.space.raw(n)).map(|(t, _)| t)) } else { None };
+    // Not tracked: the row reads `w.build` (a Live batch does not draw it again).
+    let raw = if w.has_paint() { w.file.with_untracked(|f| f.as_ref().and_then(|f| f.space.raw(n)).map(|(t, _)| t)) } else { None };
     let paint = raw.as_deref().map(|raw| w.paint_of(n, raw)).unwrap_or_default();
     let marks = |at: CellAt, shown: &str| cell_paint(&paint, raw.as_deref().and_then(|raw| at.resolve(raw, shown)), shown.len());
     let one = |v: View, name: &str, shown: &str, at: CellAt, color: u32| {
@@ -504,9 +512,15 @@ pub(crate) fn column_header(w: Ws, layout: &[ViewCol], hidden: usize, id: &'stat
 
 /// The Parsed View: every row of the space shown, read a block at a time.
 pub fn grid(w: Ws) -> impl IntoElement {
-    let Ws { file, selected, list, search, fh, marks, .. } = w;
+    let Ws { file, build, selected, list, search, fh, marks, .. } = w;
     let line_count = move || w.line_count();
     let cache = Arc::new(Mutex::new(Cache::default()));
+    // What every row reads that a Live batch sets again (a new build, the
+    // Search compiled again) but does not change: memos, so the batch draws
+    // only its new rows.
+    let layout = computed(move || w.view_cols());
+    let hl = computed(move || crate::search::SameSearch(search.found.with(|f| f.compiled.clone())));
+    let gap_s = computed(move || w.set.prefs.with(|p| p.number("timeGap")));
     let look = w.set.prefs.with_untracked(|p| Look { row_h: p.row_h(), syntax: p.switch("syntaxColor"), value_colors: p.switch("valueColors") });
     let row_h = look.row_h;
     virtual_list(line_count, move |at| {
@@ -527,19 +541,26 @@ pub fn grid(w: Ws) -> impl IntoElement {
             // rows it changes, not every row on screen.
             let current = computed(move || selected.get() == Some(at.index()));
             let kept = computed(move || marks.kept.with(|_| w.in_bookmark(at.index())));
+            // A Highlight Rule that matches the row paints its background.
+            let paint = computed(move || fh.paints.with(|p| p.as_ref().and_then(|p| build.with(|b| b.and_then(|(key, _)| p.color(key, at.index()))))));
+            // A Break above the row explains the quiet before it: no Time Gap then.
+            let brk = computed(move || crate::live::ui::row_break_text(w, at.index()));
             dynamic(move || crate::probe::row(|| {
             let n = at.index();
             #[cfg(any(test, feature = "testing"))]
             crate::probe::main_row(n);
-            let Some(sp) = file.get() else { return view().h(px(row_h)) };
+            // The build, tracked through `build`: a Live batch that only adds
+            // rows does not draw this one again.
+            if build.get().is_none() {
+                return view().h(px(row_h));
+            }
+            let Some(sp) = file.get_untracked() else { return view().h(px(row_h)) };
             let g = GutterState { current: current.get(), kept: kept.get() };
-            let layout = w.view_cols();
-            let hl = search.found.with(|f| f.compiled.clone());
-            // A Highlight Rule that matches the row paints its background.
-            let paint = fh.paints.with(|p| p.as_ref().and_then(|p| p.color(sp.key(), n)));
-            // A Break above the row explains the quiet before it: no Time Gap then.
-            let brk = crate::live::ui::row_break(w, n);
-            let gap_s = w.set.prefs.with(|p| p.number("timeGap"));
+            let layout = layout.get();
+            let hl = hl.get().0;
+            let paint = paint.get();
+            let brk = crate::live::ui::break_of(n, brk.get());
+            let gap_s = gap_s.get();
             let (row, gap) = with_row(&cache, &sp, n, |r| match r {
                 Some(r) => {
                     let gap = if brk.is_none() { crate::view_nav::row_gap(&sp, n, &r.time, gap_s) } else { None };
@@ -714,5 +735,28 @@ pub(crate) mod tests {
         // Another build of the space: read again.
         let other = space_of("grid2", 1000);
         assert_eq!(screen(&cache, &other, 960..1000), 1);
+    }
+
+    #[test]
+    fn a_live_batch_reads_only_the_block_it_ends() {
+        use crate::space::{Reading, SpaceFile};
+        use log_core::index::BytesSource;
+        use log_core::index::file::IndexedFile;
+        use log_core::space_view::ParsedFile;
+        let line = |i: usize| format!("2026-12-08 10:{:02}:{:02}.000 INFO api line {i}\n", i / 60 % 60, i % 60);
+        let src = Arc::new(BytesSource::new((0..1000).map(line).collect::<String>().into_bytes()));
+        let file = ParsedFile::from_indexed(IndexedFile::index_now(src.clone(), Default::default()).unwrap());
+        let s = crate::space::Space::of_read("live".into(), vec![SpaceFile::read("app.log".into(), "h:/a".into(), file.clone())], Reading::default(), 4, 2);
+        let sp = SharedSpace { id: 1, space: Arc::new(s), part: None };
+        let cache = Mutex::new(Cache::default());
+        // The newest rows on screen (blocks 896 and 960, cut at 1000).
+        assert_eq!(screen(&cache, &sp, 950..1000), 2);
+        src.append((1000..1010).map(line).collect::<String>().as_bytes());
+        file.indexed.as_ref().unwrap().extend().unwrap();
+        let next = SharedSpace { id: 1, space: Arc::new(sp.space.appended(&[1000]).expect("appended")), part: None };
+        // The rows kept are not read again; the block cut at the old end is.
+        assert_eq!(screen(&cache, &next, 950..960), 0);
+        assert_eq!(screen(&cache, &next, 960..1010), 1);
+        assert_eq!(screen(&cache, &next, 950..1010), 0);
     }
 }

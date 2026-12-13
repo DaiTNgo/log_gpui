@@ -9,6 +9,7 @@
 //!   their source when needed.
 
 use super::meta::{LineMeta, NO_TIME};
+use crate::chunked::Chunked;
 use crate::model::LogEntry;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
@@ -33,9 +34,10 @@ pub fn unpack(row: u64) -> (usize, usize) {
 pub enum ViewRows {
     /// A File View: line `n` is row `n`.
     File { lines: usize },
-    /// A Log Space: the merged rows, packed. Shared, so a Scan or a count
-    /// of the rows takes them without a copy.
-    Merged(Arc<Vec<u64>>),
+    /// A Log Space: the merged rows, packed. Shared in chunks, so a Scan or
+    /// a count of the rows takes them without a copy, and rows added to a
+    /// copy (a Live Log Space's new rows) copy at most one chunk.
+    Merged(Chunked<u64>),
 }
 
 impl Default for ViewRows {
@@ -75,15 +77,15 @@ impl ViewRows {
     /// Every row, packed, in order.
     pub fn iter(&self) -> impl Iterator<Item = u64> + '_ {
         let (lines, merged) = match self {
-            Self::File { lines } => (*lines, &[][..]),
-            Self::Merged(rows) => (0, rows.as_slice()),
+            Self::File { lines } => (*lines, None),
+            Self::Merged(rows) => (0, Some(rows)),
         };
-        (0..lines).map(|n| pack(0, n)).chain(merged.iter().copied())
+        (0..lines).map(|n| pack(0, n)).chain(merged.into_iter().flat_map(|m| m.iter().copied()))
     }
 
     /// The merged rows `rows`.
     pub fn merged(rows: Vec<u64>) -> Self {
-        Self::Merged(Arc::new(rows))
+        Self::Merged(rows.into())
     }
 
     /// Take the rows from `at` on out (live rows merged in again after).
@@ -95,7 +97,7 @@ impl ViewRows {
                 *lines = at;
                 tail
             }
-            Self::Merged(rows) => Arc::make_mut(rows).split_off(at),
+            Self::Merged(rows) => rows.split_off(at),
         }
     }
 
@@ -111,7 +113,7 @@ impl ViewRows {
             *self = Self::merged((0..next).map(|n| pack(0, n)).collect());
         }
         if let Self::Merged(rows) = self {
-            Arc::make_mut(rows).extend(more);
+            rows.extend(more);
         }
     }
 

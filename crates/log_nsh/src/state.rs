@@ -463,6 +463,10 @@ pub struct Ws {
     pub spaces: Signal<Vec<SpaceEntry>>,
     pub tabs: Signal<Vec<TabRef>>,
     pub file: Signal<Option<SharedSpace>>,
+    /// What `file` shows, as rows: its key and [`Space::lineage`]. The same
+    /// while a Live batch only adds rows at the end, so what reads it (a row
+    /// on screen) is not drawn again for one; it reads `file` untracked.
+    pub build: Memo<Option<(u64, u64)>>,
     pub next_id: Signal<u64>,
     pub stats: Signal<Option<Stats>>,
     pub shown_name: Signal<String>,
@@ -540,11 +544,13 @@ pub struct Ws {
 impl Ws {
     /// Made once, in the root component (its signals live as long as the window).
     pub fn new() -> Self {
+        let file: Signal<Option<SharedSpace>> = signal(None);
         Ws {
             root: Owner::current(),
             spaces: signal(Vec::new()),
             tabs: signal(Vec::new()),
-            file: signal(None),
+            file,
+            build: computed(move || file.with(|f| f.as_ref().map(|f| (f.key(), f.space.lineage())))),
             next_id: signal(1),
             stats: signal(None),
             shown_name: signal(String::new()),
