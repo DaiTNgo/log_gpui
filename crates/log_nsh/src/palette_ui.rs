@@ -100,6 +100,9 @@ pub const SETTINGS: &[Setting] = &[
     Setting { key: "archiveCache", label: "Archive Cache Limit", page: "Memory" },
     Setting { key: "indexCache", label: "Index Cache", page: "Memory" },
     Setting { key: "indexCacheLimit", label: "Index Cache Limit", page: "Memory" },
+    Setting { key: "mcpServer", label: "MCP Server", page: "Agents" },
+    Setting { key: "mcpControl", label: "Allow control", page: "Agents" },
+    Setting { key: "mcpPort", label: "Port", page: "Agents" },
 ];
 
 /// Where the Settings tab should go when the palette opens it. The Settings
