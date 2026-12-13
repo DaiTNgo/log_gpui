@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/log_core", "crates/log_gpui"]
+members = ["crates/log_core"]
+# log_gpui is no longer built: its folder stays on disk, out of the workspace.
 # log_nsh has a workspace of its own (see crates/log_nsh/README.md).
 exclude = ["crates/log_nsh"]
 
