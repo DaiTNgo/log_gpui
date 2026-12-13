@@ -25,7 +25,7 @@ pub struct ParsedRow {
     pub time: String,
     pub level: String,
     pub level_color: u32,
-    /// The gutter tick of an Error / Warn row (`0xRRGGBB`), none for the others.
+    /// The gutter tick id of an Error / Warn row ([`ERROR_MARK`] / [`WARN_MARK`]), none for the others.
     pub marker: Option<u32>,
     pub tag: String,
     pub message: String,
@@ -210,8 +210,8 @@ pub fn level_color(level: LogLevel) -> u32 {
 /// The gutter tick of a row and what "next error / warning" looks for: an
 /// id, not a color (a row keeps it while the Theme changes); [`mark_color`]
 /// gives the color to draw.
-pub const ERROR_MARK: u32 = 0xC2362F;
-pub const WARN_MARK: u32 = 0xD98A1E;
+pub const ERROR_MARK: u32 = u32::MAX;
+pub const WARN_MARK: u32 = u32::MAX - 1;
 
 /// The color of a gutter tick in the Theme in use.
 pub fn mark_color(mark: u32) -> u32 {
@@ -465,5 +465,14 @@ mod tests {
         println!("{rows:?}");
         assert_eq!(rows[0].level, "ERROR");
         assert!(rows[0].message.contains("timeout"));
+    }
+
+    #[test]
+    fn error_and_warn_marks_are_non_rgb_ids_mapped_to_theme_tokens() {
+        assert!(ERROR_MARK > 0xFF_FFFF);
+        assert!(WARN_MARK > 0xFF_FFFF);
+        assert_ne!(ERROR_MARK, WARN_MARK);
+        assert_eq!(mark_color(ERROR_MARK), pal::ERROR.get());
+        assert_eq!(mark_color(WARN_MARK), pal::WARN_DOT.get());
     }
 }
