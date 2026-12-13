@@ -22,7 +22,7 @@ use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use nsh_core::prelude::*;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -669,7 +669,8 @@ fn transfer(w: Ws, name: &str, up: bool, local: PathBuf, remote_path: String, th
     let what = if up {
         format!("{} → {name}:{}", base(&local.display().to_string()), device::dir_of(&remote_path))
     } else {
-        format!("{name}:{remote_path} → {}", local.parent().map(|p| p.display().to_string()).unwrap_or_default())
+        // The file as saved: a download may get another name than it has on the Device.
+        format!("{name}:{remote_path} → {}", local.display())
     };
     w.dev.update(name, |rt| rt.transfers.insert(0, Transfer { id, up, what, done: 0, total: 0, finished: false, error: None, saved: None, started_ms: now_ms() }));
     let (ptx, mut prx) = mpsc::unbounded_channel::<(u64, u64)>();
@@ -729,12 +730,50 @@ pub fn upload(w: Ws, name: &str, paths: Vec<PathBuf>) {
     }
 }
 
-/// Downloads to ~/Downloads.
+/// The paths in the downloads folder that a download still running saves to:
+/// no other download takes them.
+static SAVING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// Where Download and Open in full save `files` of the Device `name`, in
+/// the downloads folder: under names no file there has, nor a download
+/// still running (log_core's rule: the name on the Device, then the
+/// Device's name in front, then a number). The names are kept for these
+/// downloads until [`download_ended`].
+pub fn download_targets(name: &str, files: &[String]) -> Vec<PathBuf> {
+    targets_in(&downloads_dir(), name, files)
+}
+
+/// [`download_targets`] in the folder `to`.
+fn targets_in(to: &Path, name: &str, files: &[String]) -> Vec<PathBuf> {
+    let mut saving = SAVING.lock().unwrap();
+    let mut existing: std::collections::HashSet<String> = std::fs::read_dir(to).map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+    existing.extend(saving.iter().filter(|p| p.parent() == Some(to)).filter_map(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()));
+    // A Device's name is put in a file name as it is, but for what a path cannot hold.
+    let device = name.replace(['/', '\\', ':'], "_");
+    let pairs: Vec<(String, String)> = files.iter().map(|f| (device.clone(), f.trim_end_matches('/').to_string())).collect();
+    let targets: Vec<PathBuf> = log_core::remote::download::download_names(&pairs, &existing).into_iter().map(|n| to.join(n)).collect();
+    saving.extend(targets.iter().cloned());
+    targets
+}
+
+/// The download saving to `path` ended (saved or not): its name is kept no more.
+pub fn download_ended(path: &Path) {
+    SAVING.lock().unwrap().retain(|p| p != path);
+}
+
+/// Downloads to ~/Downloads, never over a file that is there: each file is
+/// saved under a name no file has yet, which the note says.
 pub fn download(w: Ws, name: &str, files: Vec<String>) {
-    let to = downloads_dir();
-    for f in files {
-        let local = to.join(base(&f));
-        transfer(w, name, false, local, f, |_| {});
+    let targets = download_targets(name, &files);
+    for (f, local) in files.into_iter().zip(targets) {
+        let (n, from) = (name.to_string(), f.clone());
+        transfer(w, name, false, local.clone(), f, move |r| {
+            download_ended(&local);
+            match r {
+                Ok(saved) => w.say(format!("Saved {n}:{from} as {}", crate::picker::tilde(&saved))),
+                Err(e) => w.say(format!("Could not download {}: {e}", base(&from))),
+            }
+        });
     }
 }
 
@@ -1190,5 +1229,50 @@ pub fn quick_connect(w: Ws, typed: &str) {
             open(w, &name);
         }
         Err(e) => w.say(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(v: &[PathBuf]) -> Vec<String> {
+        v.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect()
+    }
+
+    #[test]
+    fn a_download_takes_a_name_no_file_and_no_running_download_has() {
+        let to = std::env::temp_dir().join(format!("log_nsh_targets_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&to);
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(to.join("app.log"), "mine").unwrap();
+        let f = |p: &str| vec![p.to_string()];
+
+        // The folder has the name: the Device's name goes in front.
+        let a = targets_in(&to, "prod-2", &f("/var/log/app.log"));
+        assert_eq!(names(&a), ["prod-2-app.log"]);
+        // The same file again while the first still runs: then a number.
+        let b = targets_in(&to, "prod-2", &f("/var/log/app.log"));
+        assert_eq!(names(&b), ["prod-2-app.log-2"]);
+        // Another Device's `app.log`, started together with those: its own file.
+        let c = targets_in(&to, "prod-3", &f("/var/log/app.log"));
+        assert_eq!(names(&c), ["prod-3-app.log"]);
+
+        // A name the folder does not have is kept; a second Device asking
+        // while that download runs gets another.
+        let d = targets_in(&to, "prod-2", &f("/var/log/db.log"));
+        let e = targets_in(&to, "prod-3", &f("/var/log/db.log"));
+        assert_eq!((names(&d), names(&e)), (vec!["db.log".to_string()], vec!["prod-3-db.log".to_string()]));
+        // Two files of one download with the same name are two files.
+        let g = targets_in(&to, "prod-2", &["/a/x.log".to_string(), "/b/x.log".to_string()]);
+        assert_eq!(names(&g), ["prod-2-x.log", "prod-2-x.log-2"]);
+
+        // Ended without a file (it failed): the name is free again.
+        for p in a.iter().chain(&b).chain(&c).chain(&d).chain(&e).chain(&g) {
+            download_ended(p);
+        }
+        assert_eq!(names(&targets_in(&to, "prod-3", &f("/var/log/db.log"))), ["db.log"]);
+        download_ended(&to.join("db.log"));
+        let _ = std::fs::remove_dir_all(&to);
     }
 }
