@@ -1,0 +1,388 @@
+//! Terminal Commands: their files, read and parsed. A Command Set is one
+//! `commands.toml`; the Terminal and the Commands dock both read [`Loaded`].
+//!
+//! # `commands.toml`
+//!
+//! The project's commands are in `.logviewer/commands.toml`, in the folder of
+//! the shown Log Space's first file or the nearest folder above it that has
+//! one; the user's own are in `commands.toml` of the app's config folder. A
+//! Live Log Space's files are on its Device, so it looks from the first Log
+//! Space open from this Mac instead, else from the folder the app started in.
+//! Named Command Sets are in `command-sets/<name>.toml` of the config folder,
+//! each used in the Projects (folders) its `projects = [...]` lists and run
+//! on the Devices its `devices = [...]` lists (none: every Device); the
+//! Commands dock (`commands`) makes and edits them. A name taken twice is the
+//! Project's first, then a Set's, then the user's (the others are hidden).
+//! All are read again when they change. The format:
+//!
+//! ```toml
+//! # What /launch <screen> runs on the Device; {screen} is the screen typed.
+//! launch = "adb shell am start -W -d 'myapp://{screen}'"
+//!
+//! [[command]]
+//! name = "checkout"                     # typed as /checkout
+//! args = "<order>"                      # what it takes (shown in the list)
+//! about = "Place a test order on staging"
+//! run = "curl -s -X POST https://stg-api.internal/checkout -d order={1}"
+//! key = "ctrl+1"                        # its shortcut, as nsh writes keys
+//!
+//! [[command]]
+//! name = "smoke"
+//! about = "Open home, then check the api"
+//! run = ["/launch home", "!systemctl is-active api"]
+//! ```
+//!
+//! `run` is one step or a list of steps run in order: a step starting with
+//! `/` is another Terminal Command, any other is a shell command on the
+//! Device (a leading `!` is allowed). `{args}` is all that was typed after
+//! the name, `{1}` … `{9}` its words. A shortcut is bound through the Command
+//! Palette's registry (id `terminal./<name>`), so the Keymap lists it; a
+//! command that takes args opens the Terminal with its name typed instead of
+//! running.
+
+use crate::device::Device;
+use crate::picker::config_dir;
+use serde::Deserialize;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+/// Where a Terminal Command comes from.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Source {
+    Built,
+    Project(PathBuf),
+    /// "My commands": the user's own file, in every Project.
+    User(PathBuf),
+    /// A named Command Set (`command-sets/<name>.toml` in the config folder).
+    Set(PathBuf),
+}
+
+impl Source {
+    /// The file it comes from (none for a built-in).
+    pub fn file(&self) -> Option<&Path> {
+        match self {
+            Source::Built => None,
+            Source::Project(f) | Source::User(f) | Source::Set(f) => Some(f),
+        }
+    }
+}
+
+/// What a Command Set is: one `commands.toml`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SetKind {
+    /// `.logviewer/commands.toml` of the Project: in this Project only.
+    Project,
+    /// The user's `commands.toml`: in every Project.
+    Mine,
+    /// A named Set: in the Projects it lists.
+    Named,
+}
+
+/// A Command Set: a named file of commands, used in the Projects chosen for
+/// it, run on the Devices chosen for it (none: every Device).
+#[derive(Clone, PartialEq, Debug)]
+pub struct CmdSet {
+    pub name: String,
+    pub file: PathBuf,
+    pub kind: SetKind,
+    /// The Projects (their folders) it is used in; Mine and the Project's own say nothing.
+    pub projects: Vec<PathBuf>,
+    /// Device names, or `#tag`s; empty: every Device.
+    pub devices: Vec<String>,
+    /// Used in this Project.
+    pub here: bool,
+    pub cmds: Vec<TermCmd>,
+}
+
+impl CmdSet {
+    /// "My commands", or the Set's name.
+    pub fn label(&self) -> String {
+        match self.kind {
+            SetKind::Mine => "My commands".to_string(),
+            SetKind::Project => "Project".to_string(),
+            SetKind::Named => self.name.clone(),
+        }
+    }
+    /// Whether it runs on `d` (a Device, or none yet).
+    pub fn runs_on(&self, d: Option<&Device>) -> bool {
+        self.devices.is_empty() || d.is_some_and(|d| self.devices.iter().any(|x| match x.strip_prefix('#') {
+            Some(tag) => d.tags.iter().any(|t| t.trim_start_matches('#') == tag),
+            None => *x == d.name,
+        }))
+    }
+    /// `every Device`, or the names and tags ticked.
+    pub fn scope(&self) -> String {
+        if self.devices.is_empty() { "every Device".to_string() } else { self.devices.join(", ") }
+    }
+}
+
+/// A Terminal Command: `/name args`.
+#[derive(Clone, PartialEq, Debug)]
+pub struct TermCmd {
+    /// Without the `/`.
+    pub name: String,
+    pub args: String,
+    pub about: String,
+    /// The steps it runs (empty for a built-in).
+    pub run: Vec<String>,
+    /// Its shortcut as nsh writes keys, or "".
+    pub key: String,
+    pub from: Source,
+}
+
+/// The built-in commands: their name, args, what they do, what the Settings page shows them running, shortcut.
+pub(crate) const BUILT: [(&str, &str, &str, &str, &str); 4] = [
+    ("launch", "<screen>", "Open a screen of the app on the test device", "/launch home", "ctrl+shift+l"),
+    ("bookmark", "[note]", "Bookmark the lines the last command caused", "/bookmark payment timeout", ""),
+    ("clear", "", "Clear the Terminal", "", "ctrl+l"),
+    ("help", "", "List every command and key", "", ""),
+];
+
+pub fn builtins() -> Vec<TermCmd> {
+    BUILT.iter().map(|(n, a, about, runs, k)| TermCmd { name: n.to_string(), args: a.to_string(), about: about.to_string(), run: vec![runs.to_string()], key: k.to_string(), from: Source::Built }).collect()
+}
+
+/// One `commands.toml`.
+#[derive(Deserialize, Default, Debug)]
+#[serde(deny_unknown_fields)]
+struct FileDef {
+    launch: Option<String>,
+    /// A named Set's Projects (their folders) and Devices.
+    #[serde(default)]
+    projects: Vec<String>,
+    #[serde(default)]
+    devices: Vec<String>,
+    #[serde(default)]
+    command: Vec<CmdDef>,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct CmdDef {
+    name: String,
+    #[serde(default)]
+    args: String,
+    #[serde(default, alias = "description")]
+    about: String,
+    run: Steps,
+    #[serde(default)]
+    key: String,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(untagged)]
+enum Steps {
+    One(String),
+    Many(Vec<String>),
+}
+
+/// What the `commands.toml` files hold now.
+#[derive(Clone, PartialEq, Default, Debug)]
+pub struct Loaded {
+    /// The project's file, when there is one.
+    pub project: Option<PathBuf>,
+    /// This Project's folder (where `.logviewer/` is, or would be).
+    pub root: Option<PathBuf>,
+    pub user: PathBuf,
+    /// The commands usable here: the Project's, then the Sets' used here, then
+    /// Mine's; a name already taken is hidden by the first one.
+    pub cmds: Vec<TermCmd>,
+    /// Every Command Set: the Project's, Mine, then the named ones (by name).
+    pub sets: Vec<CmdSet>,
+    /// The project's (else the user's) `launch`.
+    pub launch: Option<String>,
+    /// Why a file could not be read.
+    pub errors: Vec<String>,
+    /// When each file was last changed (to read again only on a change).
+    pub(crate) stamp: Vec<Option<SystemTime>>,
+}
+
+/// Parses one `commands.toml`.
+pub fn parse(text: &str, from: Source) -> Result<(Vec<TermCmd>, Option<String>), String> {
+    parse_set(text, from).map(|(c, l, _, _)| (c, l))
+}
+
+/// Parses one `commands.toml`, with a named Set's Projects and Devices.
+fn parse_set(text: &str, from: Source) -> Result<(Vec<TermCmd>, Option<String>, Vec<String>, Vec<String>), String> {
+    let def: FileDef = toml::from_str(text).map_err(|e| e.message().to_string())?;
+    let (projects, devices) = (def.projects.clone(), def.devices.clone());
+    let mut out = Vec::new();
+    for c in def.command {
+        let name = c.name.trim().trim_start_matches('/').to_string();
+        if name.is_empty() || !name.chars().all(|ch| ch.is_alphanumeric() || ch == '-' || ch == '_') {
+            return Err(format!("“{}” is not a command name: letters, digits, - and _", c.name));
+        }
+        let run = match c.run {
+            Steps::One(s) => vec![s],
+            Steps::Many(v) => v,
+        };
+        out.push(TermCmd { name, args: c.args, about: c.about, run, key: to_stroke(&c.key), from: from.clone() });
+    }
+    Ok((out, def.launch, projects, devices))
+}
+
+/// `⌃⇧1` or `ctrl+shift+1` -> `ctrl+shift+1`.
+fn to_stroke(k: &str) -> String {
+    let k = k.trim();
+    if k.is_empty() || k.contains('+') {
+        return k.to_lowercase();
+    }
+    let mut parts = Vec::new();
+    let mut key = String::new();
+    for ch in k.chars() {
+        match ch {
+            '⌃' => parts.push("ctrl".to_string()),
+            '⇧' => parts.push("shift".to_string()),
+            '⌥' => parts.push("alt".to_string()),
+            '⌘' => parts.push("cmd".to_string()),
+            c => key.push(c),
+        }
+    }
+    parts.push(key.to_lowercase());
+    parts.join("+")
+}
+
+/// The project's `commands.toml` for files in `dir`: in it or the nearest folder above.
+pub fn project_file(dir: &Path) -> Option<PathBuf> {
+    dir.ancestors().map(|d| d.join(".logviewer").join("commands.toml")).find(|f| f.is_file())
+}
+
+pub fn user_file() -> PathBuf {
+    config_dir().join("commands.toml")
+}
+
+/// The folder of the named Command Sets.
+pub fn sets_dir() -> PathBuf {
+    config_dir().join("command-sets")
+}
+
+/// The named Sets' files, by name.
+pub(crate) fn set_files() -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(sets_dir()).map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "toml")).collect()).unwrap_or_default();
+    v.sort();
+    v
+}
+
+/// A Set's name: its file's.
+pub fn set_name(f: &Path) -> String {
+    f.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()
+}
+
+/// Whether `projects` (as a Set lists them) has the Project at `root`.
+fn lists(projects: &[PathBuf], root: Option<&Path>) -> bool {
+    root.is_some_and(|r| projects.iter().any(|p| p == r))
+}
+
+pub(crate) fn stamp(f: &Path) -> Option<SystemTime> {
+    std::fs::metadata(f).and_then(|m| m.modified()).ok()
+}
+
+/// Reads the project's file, the named Sets and the user's file (blocking, small files).
+pub fn load(root: Option<PathBuf>, project: Option<PathBuf>) -> Loaded {
+    let user = user_file();
+    let named = set_files();
+    let mut stamps = vec![project.as_deref().and_then(stamp), stamp(&user)];
+    stamps.extend(named.iter().map(|f| stamp(f)));
+    let mut out = Loaded { project: project.clone(), root: root.clone(), user: user.clone(), stamp: stamps, ..Loaded::default() };
+    let mut user_launch = None;
+    let mut files: Vec<(PathBuf, Source, SetKind)> = Vec::new();
+    // The Project's own Set shows even before its file is made.
+    let pf = project.clone().or_else(|| root.as_ref().map(|r| r.join(".logviewer").join("commands.toml")));
+    if let Some(f) = pf {
+        files.push((f.clone(), Source::Project(f), SetKind::Project));
+    }
+    for f in named {
+        files.push((f.clone(), Source::Set(f), SetKind::Named));
+    }
+    files.push((user.clone(), Source::User(user.clone()), SetKind::Mine));
+    for (f, from, kind) in files {
+        let text = std::fs::read_to_string(&f).unwrap_or_default();
+        let name = match kind {
+            SetKind::Project => root.as_ref().and_then(|r| r.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Project".into()),
+            SetKind::Mine => "Mine".to_string(),
+            SetKind::Named => set_name(&f),
+        };
+        let mut set = CmdSet { name, file: f.clone(), kind, projects: Vec::new(), devices: Vec::new(), here: kind != SetKind::Named, cmds: Vec::new() };
+        match parse_set(&text, from.clone()) {
+            Ok((cmds, launch, projects, devices)) => {
+                set.projects = projects.into_iter().map(PathBuf::from).collect();
+                set.devices = devices;
+                if kind == SetKind::Named {
+                    set.here = lists(&set.projects, root.as_deref());
+                }
+                for c in &cmds {
+                    if BUILT.iter().any(|b| b.0 == c.name) {
+                        out.errors.push(format!("{}: /{} is already a command", f.display(), c.name));
+                        continue;
+                    }
+                    // A name already taken here stays the first one's (the other is hidden).
+                    if set.here && !out.cmds.iter().any(|x| x.name == c.name) {
+                        out.cmds.push(c.clone());
+                    }
+                }
+                set.cmds = cmds.into_iter().filter(|c| !BUILT.iter().any(|b| b.0 == c.name)).collect();
+                match kind {
+                    SetKind::Mine => user_launch = launch,
+                    SetKind::Project => out.launch = launch,
+                    SetKind::Named => {}
+                }
+            }
+            Err(e) => out.errors.push(format!("{}: {e}", f.display())),
+        }
+        out.sets.push(set);
+    }
+    out.launch = out.launch.or(user_launch);
+    out
+}
+
+impl Loaded {
+    /// The Set a command comes from.
+    pub fn set_of(&self, from: &Source) -> Option<&CmdSet> {
+        let f = from.file()?;
+        self.sets.iter().find(|s| s.file == f)
+    }
+    /// The command `c` of a Set used here is hidden by: the label of the Set whose `/name` is used instead.
+    pub fn hidden_by(&self, c: &TermCmd) -> Option<String> {
+        let first = self.cmds.iter().find(|x| x.name == c.name)?;
+        (first.from != c.from).then(|| self.set_of(&first.from).map(|s| s.label()).unwrap_or_default())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_commands_and_launch() {
+        let text = r#"
+launch = "am start {screen}"
+[[command]]
+name = "checkout"
+args = "<order>"
+about = "Place a test order"
+run = "curl -d order={1}"
+key = "⌃1"
+[[command]]
+name = "smoke"
+run = ["/launch home", "!systemctl is-active api"]
+"#;
+        let (cmds, launch) = parse(text, Source::User(PathBuf::from("x"))).unwrap();
+        assert_eq!(launch.as_deref(), Some("am start {screen}"));
+        assert_eq!(cmds.len(), 2);
+        assert_eq!(cmds[0].key, "ctrl+1");
+        assert_eq!(cmds[1].run, vec!["/launch home", "!systemctl is-active api"]);
+        assert!(parse("[[command]]\nname = \"a b\"\nrun = \"x\"", Source::Built).is_err());
+        assert!(parse("[[command]]\nname = \"a\"\nrun = \"x\"\nwat = 1", Source::Built).is_err());
+    }
+
+    #[test]
+    fn finds_the_project_file_up_the_tree() {
+        let root = std::env::temp_dir().join(format!("log_nsh_term_up_{}", std::process::id()));
+        let deep = root.join("a/b/c");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::create_dir_all(root.join(".logviewer")).unwrap();
+        std::fs::write(root.join(".logviewer/commands.toml"), "").unwrap();
+        assert_eq!(project_file(&deep), Some(root.join(".logviewer/commands.toml")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
