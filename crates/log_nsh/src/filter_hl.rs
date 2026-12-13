@@ -203,6 +203,22 @@ impl Latest {
     }
 }
 
+/// Whether a run's result may be written: its flag is not set (no newer run
+/// started since) and it is the run counted last.
+pub(crate) fn run_commits(cancel: &AtomicBool, current: u64, seq: u64) -> bool {
+    !cancel.load(Ordering::Relaxed) && current == seq
+}
+
+/// The passing rows of run `seq` replace the ones shown: not stopped, and the last started.
+fn pass_commits(cancel: &AtomicBool, pass_seq: u64, seq: u64) -> bool {
+    run_commits(cancel, pass_seq, seq)
+}
+
+/// The paints of run `seq` replace `now`: not stopped, and newer than those shown.
+fn paint_commits(cancel: &AtomicBool, now: Option<&Paints>, seq: u64) -> bool {
+    !cancel.load(Ordering::Relaxed) && now.is_none_or(|p| p.seq < seq)
+}
+
 impl Default for Latest {
     fn default() -> Self {
         Self::new()
@@ -353,6 +369,7 @@ impl FilterHl {
             fh.pass_seq.set(seq);
             let (id, space) = (sp.key(), sp.space);
             spawn(async move {
+                let stop = cancel.clone();
                 let Ok(Some(rows)) = blocking(move || {
                     let n = space.len();
                     if !f.is_applied() {
@@ -362,14 +379,15 @@ impl FilterHl {
                         let newest = idx.time_span().map(|(_, last)| last);
                         let range = (resolve(&f.time_range.from, newest), resolve(&f.time_range.to, newest));
                         f.set_time_range(&range.0, &range.1);
-                        f.evaluate_cancellable(idx, rows, &cancel).map(FilterPass::from)
+                        f.evaluate_cancellable(idx, rows, &stop).map(FilterPass::from)
                     })
                 })
                 .await
                 else {
                     return;
                 };
-                if fh.pass_seq.get_untracked() == seq || fh.passing.with_untracked(|p| p.as_ref().is_none_or(|p| p.space != id)) {
+                // A run stopped since (a newer Filter, another Log Space) never writes.
+                if pass_commits(&cancel, fh.pass_seq.get_untracked(), seq) {
                     fh.passing.set(Some(Passing { space: id, seq, rows }));
                 }
             });
@@ -391,8 +409,10 @@ impl FilterHl {
             }
             spawn(async move {
                 let colors: Vec<u32> = rules.iter().map(|r| r.color).collect();
-                let Ok(Some(rows)) = blocking(move || space.with_rows(|rows, idx| paint(&rules, rows, idx, &cancel))).await else { return };
-                if fh.paints.with_untracked(|p| p.as_ref().is_none_or(|p| p.seq < seq || p.space != id)) {
+                let stop = cancel.clone();
+                let Ok(Some(rows)) = blocking(move || space.with_rows(|rows, idx| paint(&rules, rows, idx, &stop))).await else { return };
+                // A run stopped since (rules changed, another Log Space) never writes.
+                if fh.paints.with_untracked(|p| paint_commits(&cancel, p.as_ref(), seq)) {
                     fh.paints.set(Some(Paints { space: id, seq, rows: Arc::new(rows), colors }));
                 }
             });
@@ -693,6 +713,30 @@ mod tests {
 
     fn cols() -> Vec<ColInfo> {
         vec![ColInfo { key: "level".into(), name: "LEVEL".into(), values: vec![("ERROR".into(), "error".into(), 1)], overflow: false, lines: 1 }]
+    }
+
+    #[test]
+    fn a_stopped_filter_run_never_writes_its_rows() {
+        let run = AtomicBool::new(false);
+        assert!(pass_commits(&run, 3, 3));
+        assert!(!pass_commits(&run, 4, 3), "a newer Filter was started");
+        // Stopped by another Log Space (or no Log Space), with no newer count.
+        run.store(true, Ordering::Relaxed);
+        assert!(!pass_commits(&run, 3, 3));
+    }
+
+    #[test]
+    fn a_stopped_paint_run_never_writes_its_paints() {
+        let now = |space, seq| Paints { space, seq, rows: Arc::new(vec![1]), colors: vec![0xff0000] };
+        let run = AtomicBool::new(false);
+        assert!(paint_commits(&run, None, 2));
+        assert!(paint_commits(&run, Some(&now(1, 1)), 2));
+        assert!(!paint_commits(&run, Some(&now(2, 3)), 2), "newer paints shown");
+        // The slow run of Log Space 1, stopped when Log Space 2 opened and
+        // painted first: it never replaces Log Space 2's paints.
+        run.store(true, Ordering::Relaxed);
+        assert!(!paint_commits(&run, Some(&now(2, 1)), 2));
+        assert!(!paint_commits(&run, None, 2));
     }
 
     #[test]
