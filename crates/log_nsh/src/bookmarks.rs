@@ -236,7 +236,7 @@ fn gone_line(w: Ws, c: Card, file: usize, seq: i64, num: usize, can_x: bool) -> 
 /// "10:00:12 · 2.4 s": the time of the card's first line held, then the Δt
 /// of its lines when two of them or more have a timestamp.
 fn card_time(w: Ws, b: &Bookmark) -> String {
-    let time = w.file.with(|f| f.as_ref().and_then(|f| b.rows.first().and_then(|&r| f.space.parsed(r, 1).first().map(|r| clock(&r.time))))).unwrap_or_default();
+    let time = w.file.with(|f| f.as_ref().and_then(|f| b.rows.first().and_then(|&r| f.space.parsed(r, 1).first().map(|r| clock(r.time()))))).unwrap_or_default();
     match w.bookmark_span(b) {
         Some(span) if time.is_empty() => span.text(),
         Some(span) => format!("{time} · {}", span.text()),

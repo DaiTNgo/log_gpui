@@ -90,14 +90,14 @@ async fn take_space(ui: &WsHandle, space: Option<u64>) -> Result<Arc<Space>, Str
 fn row_json(space: &Space, n: usize) -> Option<Value> {
     let (_, line) = space.at(n)?;
     let r = space.parsed(n, 1).pop()?;
-    let fields: Map<String, Value> = r.fields.into_iter().map(|(k, v)| (k.to_string(), Value::String(v))).collect();
+    let fields: Map<String, Value> = r.fields.iter().map(|(k, v)| (k.to_string(), Value::String(v.text(&r.raw).to_string()))).collect();
     Some(json!({
         "row": n,
-        "time": r.time,
-        "level": r.level,
-        "tag": r.tag,
-        "message": r.message,
-        "source": r.source,
+        "time": r.time(),
+        "level": r.level(),
+        "tag": r.tag(),
+        "message": r.message(),
+        "source": &*r.source,
         "line": line + 1,
         "fields": fields,
     }))
