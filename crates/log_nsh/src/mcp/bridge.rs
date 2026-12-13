@@ -69,17 +69,13 @@ impl<C: Copy + 'static> Clone for UiHandle<C> {
     }
 }
 
-// Used by the server (task 2.3), not yet.
-#[allow(dead_code)]
 /// The app's bridge: jobs get the window's [`Ws`].
 pub(crate) type WsBridge = Bridge<Ws>;
-#[allow(dead_code)]
 /// The app's sender of jobs, for the server's handlers.
 pub(crate) type WsHandle = UiHandle<Ws>;
 
 /// Starts the bridge for the window: its task runs under the window's owner.
 /// Call on the UI thread. (Crate-only: `Ws` is not public.)
-#[allow(dead_code)]
 pub(crate) fn start(w: Ws) -> WsBridge {
     w.root.run(|| start_with(w))
 }
