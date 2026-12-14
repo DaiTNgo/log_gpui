@@ -6,7 +6,7 @@
 //! Needs the `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
 
 use nsh_core::element::Root;
-use nsh_core::geometry::{Points, Size};
+use nsh_core::geometry::{Points, Size, point};
 use nsh_core::platform::{Environment, Idiom, Os};
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
@@ -119,7 +119,7 @@ fn opens_ticked_files_as_one_space_then_a_glob_then_recent() {
     app.press("id:open-files").unwrap();
     settle(&mut app, 200);
     assert!(has(&app, "Recent — one click opens it again"), "{:?}", texts(&app));
-    app.press("id:picker-backdrop").unwrap();
+    app.press_at("id:picker-backdrop", point(Points(10.0), Points(10.0))).unwrap(); // a corner: the dialog covers the middle
     settle(&mut app, 200);
     assert!(!has(&app, "Browse this Mac…"), "backdrop closes: {:?}", texts(&app));
 
