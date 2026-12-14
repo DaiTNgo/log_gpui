@@ -21,7 +21,7 @@
 use crate::file::ERROR_MARK;
 use crate::kit::*;
 use crate::marks::FpTab;
-use crate::picker::config_dir;
+use crate::picker::{Platform, config_dir};
 use crate::state::*;
 use log_core::keymap::{self, Keymap};
 use nsh_core::element::input;
@@ -470,22 +470,100 @@ fn stroke_of(s: &keymap::Shortcut) -> String {
     out
 }
 
-/// `mod+alt+b` -> `⌘⌥B`, as the tooltips write shortcuts.
-pub fn key_label(stroke: &str) -> String {
+/// A modifier of a shortcut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mod {
+    /// `mod`: ⌘ on macOS, Ctrl elsewhere.
+    Cmd,
+    Ctrl,
+    Alt,
+    Shift,
+}
+
+/// The modifiers as `platform` writes them before the key: on macOS their
+/// glyphs in the order given (`⌘⌥`), elsewhere `Ctrl+Alt+Shift+` in that
+/// order whatever the order given (⌘ and ⌃ both are Ctrl there).
+pub fn mods_label(mods: &[Mod], platform: Platform) -> String {
+    if platform == Platform::MacOs {
+        return mods
+            .iter()
+            .map(|m| match m {
+                Mod::Cmd => '⌘',
+                Mod::Ctrl => '⌃',
+                Mod::Alt => '⌥',
+                Mod::Shift => '⇧',
+            })
+            .collect();
+    }
     let mut out = String::new();
-    for part in stroke.split('+') {
-        out.push_str(&match part {
-            "mod" | "cmd" => "⌘".to_string(),
-            "ctrl" => "⌃".to_string(),
-            "alt" => "⌥".to_string(),
-            "shift" => "⇧".to_string(),
-            "enter" => "↵".to_string(),
-            "up" => "↑".to_string(),
-            "down" => "↓".to_string(),
-            k => k.to_uppercase(),
-        });
+    if mods.iter().any(|m| matches!(m, Mod::Cmd | Mod::Ctrl)) {
+        out.push_str("Ctrl+");
+    }
+    if mods.contains(&Mod::Alt) {
+        out.push_str("Alt+");
+    }
+    if mods.contains(&Mod::Shift) {
+        out.push_str("Shift+");
     }
     out
+}
+
+/// A key (gpui's lowercase name: `b`, `enter`, `space`, `f5`) as `platform`
+/// writes it. Enter and the arrows are glyphs everywhere.
+fn key_name(key: &str, platform: Platform) -> String {
+    let mac = platform == Platform::MacOs;
+    match key {
+        "enter" => "↵".to_string(),
+        "escape" => "Esc".to_string(),
+        "up" => "↑".to_string(),
+        "down" => "↓".to_string(),
+        "left" => "←".to_string(),
+        "right" => "→".to_string(),
+        "space" => "Space".to_string(),
+        "backspace" if mac => "⌫".to_string(),
+        "backspace" => "Backspace".to_string(),
+        "tab" if mac => "⇥".to_string(),
+        "tab" => "Tab".to_string(),
+        k if k.chars().count() == 1 => k.to_uppercase(),
+        k => {
+            let mut c = k.chars();
+            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+        }
+    }
+}
+
+/// A shortcut as `platform` writes it: `⌘⌥B` on macOS (the modifiers in the
+/// order given), `Ctrl+Alt+B` on Windows and Linux.
+pub fn shortcut_label(mods: &[Mod], key: &str, platform: Platform) -> String {
+    mods_label(mods, platform) + &key_name(key, platform)
+}
+
+/// A stroke as nsh writes it (`mod+alt+b`, `mod++` for the `+` key) as
+/// `platform` writes it: `⌘⌥B` on macOS, `Ctrl+Alt+B` elsewhere.
+pub fn stroke_label(stroke: &str, platform: Platform) -> String {
+    let (mods, key) = match stroke.rsplit_once('+') {
+        // `+` itself, alone or after modifiers.
+        Some(("", "")) => ("", "+"),
+        Some((m, "")) if m.ends_with('+') => (&m[..m.len() - 1], "+"),
+        Some((m, k)) => (m, k),
+        None => ("", stroke),
+    };
+    let mods: Vec<Mod> = mods
+        .split('+')
+        .filter_map(|p| match p {
+            "mod" | "cmd" => Some(Mod::Cmd),
+            "ctrl" => Some(Mod::Ctrl),
+            "alt" => Some(Mod::Alt),
+            "shift" => Some(Mod::Shift),
+            _ => None,
+        })
+        .collect();
+    shortcut_label(&mods, &key.to_lowercase(), platform)
+}
+
+/// `mod+alt+b` -> `⌘⌥B` on macOS, `Ctrl+Alt+B` on Windows and Linux.
+pub fn key_label(stroke: &str) -> String {
+    stroke_label(stroke, Platform::current())
 }
 
 /// Binds the shortcut of every command of the registry (again whenever it changes).
@@ -834,9 +912,38 @@ mod tests {
 
     #[test]
     fn shortcuts_read_as_the_tooltips_write_them() {
-        assert_eq!(key_label("mod+alt+1"), "⌘⌥1");
-        assert_eq!(key_label("ctrl+g"), "⌃G");
+        let mac = Platform::MacOs;
+        assert_eq!(stroke_label("mod+alt+1", mac), "⌘⌥1");
+        assert_eq!(stroke_label("ctrl+g", mac), "⌃G");
+        assert_eq!(stroke_label("mod+shift+o", mac), "⌘⇧O");
+        assert_eq!(stroke_label("mod+,", mac), "⌘,");
+        assert_eq!(stroke_label("shift+enter", mac), "⇧↵");
+        assert_eq!(stroke_label("mod+up", mac), "⌘↑");
+        // The order of the stroke stays on macOS.
+        assert_eq!(stroke_label("shift+mod+c", mac), "⇧⌘C");
         let s = keymap::Shortcut::parse("cmd-alt-b").unwrap();
         assert_eq!(stroke_of(&s), "mod+alt+b");
+    }
+
+    #[test]
+    fn shortcuts_read_as_windows_and_linux_write_them() {
+        for p in [Platform::Windows, Platform::Linux] {
+            assert_eq!(stroke_label("mod+alt+1", p), "Ctrl+Alt+1");
+            assert_eq!(stroke_label("ctrl+g", p), "Ctrl+G");
+            assert_eq!(stroke_label("mod+shift+o", p), "Ctrl+Shift+O");
+            assert_eq!(stroke_label("mod+,", p), "Ctrl+,");
+            assert_eq!(stroke_label("mod+.", p), "Ctrl+.");
+            assert_eq!(stroke_label("shift+enter", p), "Shift+↵");
+            assert_eq!(stroke_label("mod+++", p), "Ctrl++");
+            assert_eq!(stroke_label("mod++", p), "Ctrl++");
+            // Ctrl, Alt, Shift whatever the order of the stroke.
+            assert_eq!(stroke_label("shift+alt+mod+b", p), "Ctrl+Alt+Shift+B");
+            assert_eq!(stroke_label("ctrl+`", p), "Ctrl+`");
+            assert_eq!(mods_label(&[Mod::Shift], p), "Shift+");
+            let label = stroke_label("mod+ctrl+alt+shift+tab", p);
+            assert_eq!(label, "Ctrl+Alt+Shift+Tab");
+            assert!(!label.contains(['⌘', '⌥', '⇧', '⌃']));
+        }
+        assert_eq!(mods_label(&[Mod::Shift], Platform::MacOs), "⇧");
     }
 }

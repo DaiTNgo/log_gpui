@@ -256,12 +256,13 @@ impl Panel {
         }
     }
     /// The footer button's tooltip (the Command Palette's registry binds the shortcuts).
-    pub fn tip(self) -> &'static str {
-        match self {
-            Panel::Filter => "Filter  ⌘⌥1",
-            Panel::Columns => "Columns  ⌘⌥2",
-            Panel::Highlights => "Highlights  ⌘⌥3",
-        }
+    pub fn tip(self) -> String {
+        let (name, stroke) = match self {
+            Panel::Filter => ("Filter", "mod+alt+1"),
+            Panel::Columns => ("Columns", "mod+alt+2"),
+            Panel::Highlights => ("Highlights", "mod+alt+3"),
+        };
+        format!("{name}  {}", crate::palette_ui::key_label(stroke))
     }
     pub fn button_id(self) -> &'static str {
         match self {

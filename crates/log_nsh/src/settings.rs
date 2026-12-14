@@ -505,35 +505,21 @@ fn commit_number(w: Ws, key: &'static str, typed: &str, field: Signal<String>) {
 
 // ----- Keymap ---------------------------------------------------------------
 
-/// `cmd-shift-f` as the design writes it: ⌘⇧F.
+/// `cmd-shift-f` as the design writes it: ⌘⇧F on macOS (the modifiers as
+/// ⌥⇧⌘), Ctrl+Shift+F on Windows and Linux.
 pub fn glyphs(sc: &Shortcut) -> String {
-    let mut out = String::new();
+    use crate::palette_ui::Mod;
+    let mut mods = Vec::new();
     if sc.alt {
-        out.push('⌥');
+        mods.push(Mod::Alt);
     }
     if sc.shift {
-        out.push('⇧');
+        mods.push(Mod::Shift);
     }
     if sc.cmd {
-        out.push('⌘');
+        mods.push(Mod::Cmd);
     }
-    let key = match sc.key.as_str() {
-        "enter" => "↵".to_string(),
-        "escape" => "Esc".to_string(),
-        "up" => "↑".to_string(),
-        "down" => "↓".to_string(),
-        "left" => "←".to_string(),
-        "right" => "→".to_string(),
-        "space" => "Space".to_string(),
-        "backspace" => "⌫".to_string(),
-        "tab" => "⇥".to_string(),
-        k if k.len() == 1 => k.to_uppercase(),
-        k => {
-            let mut c = k.chars();
-            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
-        }
-    };
-    out + &key
+    crate::palette_ui::shortcut_label(&mods, &sc.key, crate::picker::Platform::current())
 }
 
 /// A key press as a Shortcut (Control counts as ⌘, as the Keymap reads it).

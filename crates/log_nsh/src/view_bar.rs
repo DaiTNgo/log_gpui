@@ -43,6 +43,12 @@ fn lead_slot(icon: nsh_core::element::Svg) -> View {
 }
 
 /// A button inside a field.
+/// Shift+Enter as the running platform writes it: `⇧Enter` on macOS,
+/// `Shift+Enter` on Windows and Linux.
+fn shift_enter() -> String {
+    crate::palette_ui::mods_label(&[crate::palette_ui::Mod::Shift], crate::picker::Platform::current()) + "Enter"
+}
+
 fn field_btn() -> View {
     view()
         .w(px(size::BTN_SM))
@@ -189,10 +195,11 @@ pub fn search_field(w: Ws) -> View {
     let bad = move || search.error.with(|e| e.is_some());
     let step = move |forward: bool| crate::search::step(w, forward);
     let tip = move || {
+        let shift_enter = shift_enter();
         SharedString::from(match search.error.get() {
             Some(b) => b.message,
-            None if regex.get() => "Search — one regex over the whole line. ↑↓ or Enter / ⇧Enter for the next / previous match".to_string(),
-            None => "Search — && and || combine, ( ) group, \"quotes\" keep a phrase. ↑↓ or Enter / ⇧Enter for the next / previous match".to_string(),
+            None if regex.get() => format!("Search — one regex over the whole line. ↑↓ or Enter / {shift_enter} for the next / previous match"),
+            None => format!("Search — && and || combine, ( ) group, \"quotes\" keep a phrase. ↑↓ or Enter / {shift_enter} for the next / previous match"),
         })
     };
     // The text again, under the input: each Phrase on its color, the wrong part underlined.
@@ -227,7 +234,7 @@ pub fn search_field(w: Ws) -> View {
             .pointer_events(PointerEvents::None)
             .child(t)
     });
-    let arrow = move |glyph: &'static str, label: &'static str, id: &'static str, forward: bool| {
+    let arrow = move |glyph: &'static str, label: String, id: &'static str, forward: bool| {
         field_btn()
             .hover_bg()
             .label(label)
@@ -334,8 +341,8 @@ pub fn search_field(w: Ws) -> View {
                 .flex_row()
                 .items_center()
                 .gap(px(sp::XXS))
-                .child(arrow("↑", "Previous match  ⇧Enter", "search-prev", false))
-                .child(arrow("↓", "Next match  Enter", "search-next", true))
+                .child(arrow("↑", format!("Previous match  {}", shift_enter()), "search-prev", false))
+                .child(arrow("↓", "Next match  Enter".to_string(), "search-next", true))
                 .child(history::button(w, Which::Search))
                 .child(regex_btn),
         )

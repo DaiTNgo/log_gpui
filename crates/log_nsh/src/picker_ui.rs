@@ -589,7 +589,7 @@ pub fn options_button(w: Ws) -> View {
         .border_color(rgb(if on { pal::ACCENT_BORDER.get() } else { pal::LINE.get() }))
         .bg(rgb(if on { pal::SELECTED.get() } else { pal::BG.get() }))
         .cursor_pointer()
-        .label("Options (⌘.)")
+        .label(format!("Options ({})", crate::palette_ui::key_label("mod+.")))
         .test_id("pk-options")
         .on_press(move || {
             adv.set(!adv.get_untracked());
@@ -1038,7 +1038,7 @@ fn start_list(w: Ws) -> View {
     if !all && n > 4 {
         v = v.child(row(ic::DEVICES, pal::GHOST.get(), format!("+{} more", n - 4), String::new(), String::new()).test_id("pk-dev-more").on_press(move || o.more_devs.set(true)));
     }
-    v = v.child(row(ic::PLUS, pal::HINT.get(), "Quick Connect…".into(), "a server that is no Device yet".into(), "⌘⇧O".into()).test_id("pk-quick").on_press(move || {
+    v = v.child(row(ic::PLUS, pal::HINT.get(), "Quick Connect…".into(), "a server that is no Device yet".into(), crate::palette_ui::key_label("mod+shift+o")).test_id("pk-quick").on_press(move || {
         o.quick.set(true);
         pk_field.focus();
     }));

@@ -4,6 +4,7 @@
 //! drop zone here only says so.
 
 use crate::kit::*;
+use crate::palette_ui::key_label;
 use crate::state::*;
 use nsh_core::prelude::*;
 
@@ -27,7 +28,7 @@ const BUTTON_H: f32 = size::SMALL_BAR_H;
 const TERMINAL: &str = "M3 4.5l3 3.5-3 3.5 M8 11.5h5";
 
 /// A key hint (`⌘O`) in a small box.
-fn kbd(k: &'static str, on_accent: bool) -> View {
+fn kbd(k: String, on_accent: bool) -> View {
     view()
         .px(px(sp::XS))
         .rounded(px(radius::SM))
@@ -38,7 +39,7 @@ fn kbd(k: &'static str, on_accent: bool) -> View {
 }
 
 /// A row of "On a server": icon, name, what it does, a key; a press does it.
-fn server_row(glyph: &'static str, name: &'static str, hint: &'static str, key: Option<&'static str>, id: &'static str, press: impl Fn() + 'static) -> View {
+fn server_row(glyph: &'static str, name: &'static str, hint: &'static str, key: Option<String>, id: &'static str, press: impl Fn() + 'static) -> View {
     let mut row = row_btn()
         .w_full()
         .gap(px(sp::XL))
@@ -102,27 +103,27 @@ pub fn start_page(w: Ws) -> View {
             view()
                 .flex_row()
                 .gap(px(sp::MD))
-                .child(button("Open Files…", true, "start-open-files").child(kbd("⌘O", true)).on_press(open_files))
+                .child(button("Open Files…", true, "start-open-files").child(kbd(key_label("mod+o"), true)).on_press(open_files))
                 .child(button("Open Folder…", false, "start-open-folder").hover_bg().on_press(open_folder)),
         )
         .child(ui(".log, .txt, .gz and .zip · files are read where they are, never changed").text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())));
     let servers = view()
         .child(ui("ON A SERVER").text_size(px(font::CAP)).font_weight(weight::semibold()).text_color(rgb(pal::FAINT.get())).px(px(sp::XL)).pb(px(sp::XS)))
-        .child(server_row(TERMINAL, "Quick Connect…", "user@host:/var/log/app.log — in the Open picker", Some("⌘⇧O"), "start-quick-connect", move || crate::more_cmds::quick_connect(w)))
+        .child(server_row(TERMINAL, "Quick Connect…", "user@host:/var/log/app.log — in the Open picker", Some(key_label("mod+shift+o")), "start-quick-connect", move || crate::more_cmds::quick_connect(w)))
         .child(server_row(ic::DEVICES, "Import hosts from ~/.ssh/config", "every Host that is not a Device yet", None, "start-import-ssh", move || {
             w.left.set(Some(LeftPanel::Devices));
             crate::devices::import_ssh_config(w)
         }))
         .child(server_row(ic::PLUS, "Add Device…", "SSH, ADB, Serial or Telnet", None, "start-add-device", move || crate::devices::add_device(w)));
-    let link = |label: &'static str, key: &'static str, id: &'static str| {
+    let link = |label: &'static str, key: String, id: &'static str| {
         view().flex_row().items_center().gap(px(sp::SM)).label(label).test_id(id).child(ui(label).text_size(px(font::MONO)).text_color(rgb(pal::MUTED.get()))).child(kbd(key, false))
     };
     let foot = view()
         .flex_row()
         .gap(px(sp::XXL))
         .px(px(sp::XL))
-        .child(link("Command Palette", "⌘K", "start-palette").cursor_pointer().on_press(move || crate::palette_ui::open(w)))
-        .child(link("Settings", "⌘,", "start-settings").cursor_pointer().on_press(move || w.show_page(Page::Settings)));
+        .child(link("Command Palette", key_label("mod+k"), "start-palette").cursor_pointer().on_press(move || crate::palette_ui::open(w)))
+        .child(link("Settings", key_label("mod+,"), "start-settings").cursor_pointer().on_press(move || w.show_page(Page::Settings)));
     view()
         .flex_1()
         .min_h(px(0.0))

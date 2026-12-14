@@ -450,7 +450,7 @@ pub(crate) fn icon_btn(path: &'static str, label: &'static str, id: &'static str
 
 /// A toggle of the status bar and the dock footers: no ground while on, only
 /// the icon turns accent (off it is muted); a ground shows on hover only.
-pub(crate) fn bar_btn(path: &'static str, label: &'static str, id: &'static str, on: impl Fn() -> bool + 'static, press: impl Fn() + 'static) -> View {
+pub(crate) fn bar_btn(path: &'static str, label: impl IntoReactive<SharedString>, id: &'static str, on: impl Fn() -> bool + 'static, press: impl Fn() + 'static) -> View {
     view()
         .w(px(size::BTN))
         .h(px(size::BTN))
