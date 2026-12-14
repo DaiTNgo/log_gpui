@@ -679,8 +679,9 @@ pub fn grid(w: Ws) -> impl IntoElement {
 /// scrolls sideways, so it goes with them, and takes no mouse; it follows its
 /// column's place and width as they change, and shows only while the column does.
 /// (The Gutter's edge is the Gutter's own border: an overlay would cover the
-/// current line's accent edge.)
-pub(crate) fn col_rules(w: Ws) -> View {
+/// current line's accent edge.) It is `rows_h` tall (the rows it lies over), no
+/// taller than its parent, so it ends with the last row of a short file.
+pub(crate) fn col_rules(w: Ws, rows_h: impl Fn() -> f32 + 'static) -> View {
     // Where TIMESTAMP's right edge is: past the Gutter and the columns before it.
     let time_x = computed(move || {
         let cols = w.view_cols();
@@ -692,7 +693,8 @@ pub(crate) fn col_rules(w: Ws) -> View {
         .left(px(0.0))
         .right(px(0.0))
         .top(px(0.0))
-        .bottom(px(0.0))
+        .h(move || Length::from(px(rows_h())))
+        .max_h(relative(1.0))
         .pointer_events(PointerEvents::None)
         .test_id("col-rules")
         .child(when(move || time_x.get().is_some(), move || {

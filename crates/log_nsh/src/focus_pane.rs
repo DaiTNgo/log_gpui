@@ -1231,7 +1231,7 @@ pub(crate) fn focus_tab(w: Ws) -> View {
                                 })
                                 // The Gutter's and TIMESTAMP's rules: drawn once over
                                 // the rows (after them), sideways with them.
-                                .child(view().flex_1().min_h(px(0.0)).relative().child(list).child(crate::grid::col_rules(w))),
+                                .child(view().flex_1().min_h(px(0.0)).relative().child(list).child(crate::grid::col_rules(w, move || w.fp.shown.with(|v| v.len()) as f32 * w.set.prefs.with(|p| p.row_h())))),
                         ),
                 )
                 .child(crate::grid::bar(hscroll, nsh_core::geometry::Axis::Horizontal, "fp-hbar", "Scroll the pane sideways")),

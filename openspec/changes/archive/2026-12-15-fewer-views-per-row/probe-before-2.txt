@@ -1,0 +1,86 @@
+warning: use of deprecated type alias `rsa::RsaPrivateKey`: use `rsa::PrivateKey` instead
+  --> .patch/quickjs-jit-stdlib/src/llrt/llrt_crypto/provider/rust/mod.rs:57:36
+   |
+57 |     BoxedUint, Oaep, Pkcs1v15Sign, RsaPrivateKey, RsaPublicKey,
+   |                                    ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(deprecated)]` on by default
+
+warning: use of deprecated type alias `rsa::RsaPublicKey`: use `rsa::PublicKey` instead
+  --> .patch/quickjs-jit-stdlib/src/llrt/llrt_crypto/provider/rust/mod.rs:57:51
+   |
+57 |     BoxedUint, Oaep, Pkcs1v15Sign, RsaPrivateKey, RsaPublicKey,
+   |                                                   ^^^^^^^^^^^^
+
+warning: use of deprecated type alias `rsa::RsaPrivateKey`: use `rsa::PrivateKey` instead
+   --> .patch/quickjs-jit-stdlib/src/llrt/llrt_crypto/provider/rust/mod.rs:283:27
+    |
+283 |         let private_key = RsaPrivateKey::from_pkcs1_der(private_key_der)
+    |                           ^^^^^^^^^^^^^
+
+warning: use of deprecated type alias `rsa::RsaPublicKey`: use `rsa::PublicKey` instead
+   --> .patch/quickjs-jit-stdlib/src/llrt/llrt_crypto/provider/rust/mod.rs:311:26
+    |
+311 |         let public_key = RsaPublicKey::from_pkcs1_der(public_key_der)
+    |                          ^^^^^^^^^^^^
+
+warning: use of deprecated type alias `rsa::RsaPrivateKey`: use `rsa::PrivateKey` instead
+   --> .patch/quickjs-jit-stdlib/src/llrt/llrt_crypto/provider/rust/mod.rs:338:27
+    |
+338 |         let private_key = RsaPrivateKey::from_pkcs1_der(private_key_der)
+    |                           ^^^^^^^^^^^^^
+
+warning: use of deprecated type alias `rsa::RsaPublicKey`: use `rsa::PublicKey` instead
+   --> .patch/quickjs-jit-stdlib/src/llrt/llrt_crypto/provider/rust/mod.rs:365:26
+    |
+365 |         let public_key = RsaPublicKey::from_pkcs1_der(public_key_der)
+    |                          ^^^^^^^^^^^^
+
+warning: use of deprecated type alias `rsa::RsaPublicKey`: use `rsa::PublicKey` instead
+   --> .patch/quickjs-jit-stdlib/src/llrt/llrt_crypto/provider/rust/mod.rs:393:26
+    |
+393 |         let public_key = RsaPublicKey::from_pkcs1_der(public_key_der)
+    |                          ^^^^^^^^^^^^
+
+warning: use of deprecated type alias `rsa::RsaPrivateKey`: use `rsa::PrivateKey` instead
+   --> .patch/quickjs-jit-stdlib/src/llrt/llrt_crypto/provider/rust/mod.rs:452:27
+    |
+452 |         let private_key = RsaPrivateKey::from_pkcs1_der(private_key_der)
+    |                           ^^^^^^^^^^^^^
+
+warning: use of deprecated type alias `rsa::RsaPrivateKey`: use `rsa::PrivateKey` instead
+   --> .patch/quickjs-jit-stdlib/src/llrt/llrt_crypto/provider/rust/mod.rs:970:31
+    |
+970 |         let rsa_private_key = RsaPrivateKey::new_with_exp(&mut rng, modulus_length as usize, exp)
+    |                               ^^^^^^^^^^^^^
+
+warning: use of deprecated type alias `rsa::RsaPrivateKey`: use `rsa::PrivateKey` instead
+    --> .patch/quickjs-jit-stdlib/src/llrt/llrt_crypto/provider/rust/mod.rs:1099:13
+     |
+1099 |             RsaPrivateKey::from_pkcs1_der(key_data).map_err(|_| CryptoError::InvalidKey(None))?;
+     |             ^^^^^^^^^^^^^
+
+warning: `quickjs-jit-stdlib` (lib) generated 10 warnings
+warning: variable does not need to be mutable
+   --> src/live/mod.rs:556:17
+    |
+556 |             let mut g = lock(&ls);
+    |                 ----^
+    |                 |
+    |                 help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `log_nsh` (lib) generated 1 warning (run `cargo fix --lib -p log_nsh` to apply 1 suggestion)
+    Finished `bench` profile [optimized] target(s) in 0.75s
+     Running bench/frame_probe.rs (/Users/dnt/.cargo-targets.noindex/log_gpui_base/release/deps/frame_probe-698fb9a832cbeedf)
+file: /var/folders/ds/pbm5c6195pz_n8s9t6q4k6tm0000gn/T/log_nsh_frame_probe/big-1000000.log (113 MB, 1000000 rows) in 588.92µs
+opened in 274.20ms (headless, CoreText, 1600x1000, row test ids off)
+
+phase          frames   median      p99      max  >8.3ms        rows med/p99      text med/p99    layout med/p99 rows/f  items  µs/row
+wheel 3 rows      401     0.63     1.79     2.85       0           0.09/0.57         0.17/0.47         0.41/1.14    3.0     20    34.8
+wheel 20 rows     302     2.75     6.16     6.97       0           0.43/1.12         0.78/1.36         1.48/3.70   20.2    131    23.6
+drag the bar      171     0.02     9.51    12.12       5           0.00/2.09         0.00/3.15         0.02/4.59   56.5    365    10.5
+  drag, new rows     85     5.35    11.82    12.12       5           1.09/2.45         1.86/3.54         2.41/5.71  113.7    733    10.5
+wheel back        400     0.92     1.79     2.09       0           0.10/0.23         0.21/0.38         0.62/1.26    3.0     32    33.5
+(ms of the engine thread per frame; layout = the frame less rows and text: nsh's render, Taffy, diff)

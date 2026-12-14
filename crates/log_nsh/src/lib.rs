@@ -289,7 +289,7 @@ pub fn App() -> impl IntoElement {
                                                                 grid::grid(w)
                                                             }))
                                                             // The columns' rules, once for all rows, over them.
-                                                            .child(grid::col_rules(w)),
+                                                            .child(grid::col_rules(w, move || w.line_count() as f32 * w.set.prefs.with(|p| p.row_h()))),
                                                     ),
                                             ),
                                     )

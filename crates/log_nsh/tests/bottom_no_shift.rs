@@ -31,6 +31,19 @@ fn settle(app: &mut Headless, ms: u64) {
     app.wait(Duration::from_millis(ms)).unwrap();
 }
 
+/// The bounds of the first view with test id `id` in the window (a Bookmark card is one view per row
+/// of its list, each `bm-card-{k}`; its first is the card's head): x, y, width, height.
+fn first_bx(app: &Headless, id: &str) -> (f32, f32, f32, f32) {
+    let nodes = app.screen().layout_nodes();
+    let b = nodes
+        .iter()
+        .filter(|n| n.test_id.as_deref() == Some(id))
+        .map(|n| n.bounds)
+        .min_by(|a, b| a.origin.y.0.total_cmp(&b.origin.y.0))
+        .unwrap_or_else(|| panic!("{id} not on screen: {:?}", texts(app)));
+    (b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0)
+}
+
 /// The bounds of view `id` in the window: x, y, width, height.
 fn bx(app: &Headless, id: &str) -> (f32, f32, f32, f32) {
     let b = app.screen().layout(&format!("id:{id}")).unwrap().unwrap_or_else(|| panic!("{id} not on screen: {:?}", texts(app))).bounds;
@@ -73,17 +86,17 @@ fn the_bottom_view_holds_still() {
 
     // ---- 13 rows 1 and 3: "+ Add lines" on and off. The strip lies over the
     // rows: the card, its button and the Column Header stay where they are.
-    let (card, target, header) = (bx(&app, "bm-card-1"), bx(&app, "bm-1-target"), bx(&app, "columns"));
+    let (card, target, header) = (first_bx(&app, "bm-card-1"), bx(&app, "bm-1-target"), bx(&app, "columns"));
     app.press("id:bm-1-target").unwrap();
     settle(&mut app, 200);
     assert!(shows(&app, "target-strip") && shows(&app, "fp-target-strip") && has(&app, "Adding here"), "{:?}", texts(&app));
-    assert_eq!(bx(&app, "bm-card-1"), card, "the card holds still");
+    assert_eq!(first_bx(&app, "bm-card-1"), card, "the card holds still");
     assert_eq!(bx(&app, "bm-1-target"), target, "\"Adding here\" is as wide as \"+ Add lines\"");
     assert_eq!(bx(&app, "columns"), header, "the Main View's rows hold still");
     app.press_key("escape").unwrap();
     settle(&mut app, 200);
     assert!(!shows(&app, "target-strip"), "Esc ends it: {:?}", texts(&app));
-    assert_eq!(bx(&app, "bm-card-1"), card);
+    assert_eq!(first_bx(&app, "bm-card-1"), card);
 
     // ---- 12 row 7: a list renamed: the field lies over its name.
     app.press("id:new-bookmarks").unwrap();
