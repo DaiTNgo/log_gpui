@@ -440,11 +440,18 @@ fn note(t: impl Into<SharedString>, color: u32) -> View {
 /// again. None once it is connected.
 fn connecting(w: Ws, name: &str) -> Option<View> {
     let d = w.dev.get(name)?;
-    let rt = w.dev.rt_of(name);
-    if !d.supported() || rt.conn == Conn::On {
+    let n = name.to_string();
+    // The card is part of the list's `dynamic`: it reads the Device's state through a memo of
+    // just what it decides on, so a write to another part of `w.dev.rt` (a transfer chunk, a
+    // cwd tick, another Device) does not make the whole card again under the sign-in field.
+    let state = computed({
+        let (devs, n) = (w.dev, n.clone());
+        move || devs.rt.with(|m| m.get(&n).map(|r| (r.conn, r.error.clone(), r.lost_at.clone()))).unwrap_or_default()
+    });
+    let (conn, error, lost_at) = state.get();
+    if !d.supported() || conn == Conn::On {
         return None;
     }
-    let n = name.to_string();
     let title = view()
         .flex_row()
         .items_center()
@@ -453,9 +460,9 @@ fn connecting(w: Ws, name: &str) -> Option<View> {
         .child(ui(format!("Connecting to {name}")).text_size(px(font::LG)).font_weight(weight::semibold()).text_color(rgb(pal::FG.get())))
         .child(mono(d.full()).flex_1().truncate().text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())));
     let mut card = view().mx(px(sp::XL2)).my(px(sp::LG)).p(px(sp::XXL)).gap(px(sp::XL)).rounded(px(radius::XL)).border_1().border_color(rgb(pal::LINE.get())).bg(rgb(pal::BG.get())).test_id("pk-connecting").child(title);
-    let failed = rt.conn == Conn::Off && w.live.pk.tried.get() == n && !rt.error.is_empty();
-    if failed || (rt.conn == Conn::Lost && d.asks) {
-        let why = if failed { format!("Could not connect: {}", rt.error) } else { format!("Connection lost at {}.", rt.lost_at) };
+    let failed = conn == Conn::Off && w.live.pk.tried.get() == n && !error.is_empty();
+    if failed || (conn == Conn::Lost && d.asks) {
+        let why = if failed { format!("Could not connect: {error}") } else { format!("Connection lost at {lost_at}.") };
         let again = n.clone();
         let settings = n.clone();
         return Some(

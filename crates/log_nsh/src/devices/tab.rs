@@ -139,13 +139,17 @@ fn off(w: Ws, name: String) -> View {
 /// run on. (The Device's own tab asks in its Shell: `super::term_input`.)
 pub(crate) fn sign_in(w: Ws, name: String) -> View {
     let devs = w.dev;
+    // Both read the Device's runtime state through a memo of just what they show: a write of
+    // `w.dev.rt` that changes neither (a transfer chunk, a cwd tick, another Device) runs
+    // neither of them, so what is typed into the question's field stays.
     let n = name.clone();
+    let steps_of = computed(move || devs.rt.with(|m| m.get(&n).map(|r| (r.steps.clone(), r.ask.is_none() && r.host_key.is_none()))).unwrap_or_default());
     let steps = dynamic(move || {
-        let rt = devs.rt_of(&n);
+        let (list, idle) = steps_of.get();
         let mut v = view().gap(px(sp::SM)).test_id("dev-steps");
-        let count = rt.steps.len();
-        for (i, s) in rt.steps.into_iter().enumerate() {
-            let last = i + 1 == count && rt.ask.is_none() && rt.host_key.is_none();
+        let count = list.len();
+        for (i, s) in list.into_iter().enumerate() {
+            let last = i + 1 == count && idle;
             v = v.child(
                 view()
                     .flex_row()
@@ -157,10 +161,12 @@ pub(crate) fn sign_in(w: Ws, name: String) -> View {
         v
     });
     let n = name.clone();
+    let asked = computed(move || devs.rt.with(|m| m.get(&n).map(|r| (r.host_key.clone(), r.ask.clone()))).unwrap_or_default());
+    let n = name.clone();
     let ask = dynamic(move || {
-        let rt = devs.rt_of(&n);
+        let (host_key, ask) = asked.get();
         let n2 = n.clone();
-        if let Some(fp) = rt.host_key {
+        if let Some(fp) = host_key {
             let (a, b) = (n.clone(), n.clone());
             return view()
                 .gap(px(sp::SM))
@@ -169,7 +175,7 @@ pub(crate) fn sign_in(w: Ws, name: String) -> View {
                 .child(mono(fp).text_size(px(font::SM)).text_color(rgb(pal::MUTED.get())))
                 .child(view().flex_row().gap(px(sp::MD)).child(button("Trust", "dev-trust", true, move || super::trust(w, &a, true))).child(button("Don’t trust", "dev-distrust", false, move || super::trust(w, &b, false))));
         }
-        let Some(q) = rt.ask else { return view() };
+        let Some(q) = ask else { return view() };
         let answer = devs.rt.with_untracked(|m| m.get(&n).map(|r| r.answer.clone()).unwrap_or_default());
         let answer = signal(answer);
         let (p0, shown) = q.prompts.first().cloned().unwrap_or_else(|| ("Answer".into(), true));
