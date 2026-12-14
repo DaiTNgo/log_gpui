@@ -17,6 +17,7 @@
 //! (with Load more), a cleared file, a rotated file, a lost connection.
 
 pub mod held;
+pub mod new_lines;
 pub mod picker;
 pub mod ui;
 pub mod watch;
@@ -24,6 +25,7 @@ pub mod watch;
 // What live-tab-watch groups 2, 4 and 5 build on (the tab's sign, Agent Tabs).
 #[allow(unused_imports)]
 pub use watch::{Reason, WATCH_MAX, can_watch, has_command, is_watched, new_errors, reads_hidden, reads_now, set_watch, toggle_watch, watch_of};
+pub use new_lines::has_new_lines;
 
 use crate::cmd_ctx::Ctx;
 use crate::device::{self, Follow};
@@ -144,6 +146,9 @@ pub struct Live {
     /// For each tab (its Log Space, file and View), the ERROR lines its Log
     /// Space had when it last showed or was left (`watch::new_errors`).
     pub(crate) seen: Signal<HashMap<(u64, Option<usize>, ViewId), u64>>,
+    /// The Live Log Spaces whose tabs show the New Lines Sign: their files
+    /// changed since they were left (`new_lines`).
+    pub(crate) new_lines: Signal<HashSet<u64>>,
 }
 
 impl Default for Live {
@@ -154,7 +159,7 @@ impl Default for Live {
 
 impl Live {
     pub fn new() -> Self {
-        Live { info: signal(HashMap::new()), at_end: signal(true), unseen: signal(0), pk: picker::PkState::new(), running: signal(false), signin: signal(None), seen: signal(HashMap::new()) }
+        Live { info: signal(HashMap::new()), at_end: signal(true), unseen: signal(0), pk: picker::PkState::new(), running: signal(false), signin: signal(None), seen: signal(HashMap::new()), new_lines: signal(HashSet::new()) }
     }
 }
 
@@ -497,6 +502,7 @@ pub fn stop(w: Ws, id: u64) {
     // A Dormant one held nothing: its Devices are those it follows on.
     left.extend(sources_devices(w, id));
     watch::forget(w, id);
+    new_lines::seen(w, id);
     // The connection to a Device nothing reads any more ends.
     left.sort();
     left.dedup();
@@ -626,6 +632,8 @@ pub(crate) fn settle_reads(w: Ws) -> Vec<u64> {
     for id in ids.into_iter().filter(|id| open.contains(id)) {
         if reads_now(w, id).is_some() {
             wake(w, id);
+            // It reads again: its New Lines Sign goes.
+            new_lines::seen(w, id);
             reading.push(id);
         } else {
             hide(w, id);
@@ -643,6 +651,8 @@ fn hide(w: Ws, id: u64) {
         return;
     }
     log::info!("Live Log Space {id} stopped reading: no tab reads it (rule 44)");
+    // What its files are now: from here, one that changes gives its tab the New Lines Sign.
+    new_lines::left(w, id);
     crate::warm::check_soon(w);
 }
 
@@ -1199,6 +1209,7 @@ pub fn install(w: Ws) {
     picker::install(w);
     picker::install_leave(w);
     watch::install(w);
+    new_lines::install(w);
 }
 
 /// What the Terminal takes before a command runs on the Live Log Space
