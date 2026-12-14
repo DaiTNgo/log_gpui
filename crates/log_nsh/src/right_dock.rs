@@ -135,7 +135,7 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
         }
         let footer = footer.child(spacer()).child(
             box_btn(FOOT_BTN_W, size::BTN_SM, radius::MD)
-                .label("Hide the right dock  ⌘⌥B")
+                .label(format!("Hide the right dock  {}", crate::palette_ui::key_label("mod+alt+b")))
                 .test_id("hide-right-dock")
                 .on_press(move || side.set(false))
                 .child(icon(ic::RIGHT_DOCK, size::ICON).text_color(rgb(pal::ACCENT.get()))),
@@ -940,7 +940,7 @@ pub fn filter_chip(w: Ws) -> AnyElement {
             .px(px(sp::MD))
             .py(px(sp::XXS))
             .rounded(px(radius::MD))
-            .label(if paused { "Filter is paused — open the Filter panel  ⌘⌥1".to_string() } else { format!("Filter: {desc} — open the Filter panel  ⌘⌥1") })
+            .label(if paused { format!("Filter is paused — open the Filter panel  {}", crate::palette_ui::key_label("mod+alt+1")) } else { format!("Filter: {desc} — open the Filter panel  {}", crate::palette_ui::key_label("mod+alt+1")) })
             .test_id("filter-chip")
             .on_press(move || {
                 side.set(true);

@@ -67,7 +67,7 @@ pub fn title(w: Ws) -> View {
                 .label("Command Palette")
                 .test_id("palette-button")
                 .on_press(move || crate::palette_ui::open(w))
-                .child(mono("⌘K").text_color(rgb(pal::MUTED.get()))),
+                .child(mono(crate::palette_ui::key_label("mod+k")).text_color(rgb(pal::MUTED.get()))),
         )
         .child(icon_btn(ic::GEAR, "Settings", "settings", move || w.page.with(|p| p == &Some(Page::Settings)), move || w.show_page(Page::Settings)))
 }

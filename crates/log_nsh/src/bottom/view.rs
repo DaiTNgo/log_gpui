@@ -91,9 +91,9 @@ fn body(w: Ws, k: FpTab) -> View {
     }
 }
 
-fn btn(w: Ws, path: &'static str, label: &'static str, id: String, press: impl Fn(Ws, Point<Points>) + 'static) -> View {
+fn btn(w: Ws, path: &'static str, label: impl Into<SharedString>, id: String, press: impl Fn(Ws, Point<Points>) + 'static) -> View {
     box_btn(size::BTN_SM, size::BTN_SM, radius::MD)
-        .label(label)
+        .label(label.into())
         .test_id(&id)
         .on_press(move |e: &PressEvent| press(w, e.page_position))
         .child(icon(path, size::ICON_SM).text_color(rgb(pal::MUTED.get())))
@@ -116,9 +116,9 @@ fn actions(w: Ws, k: FpTab) -> View {
     match k {
         FpTab::Focus => {
             v = v
-                .child(btn(w, ic::PLUS, "New Focus Tab  ⌘⇧F", "new-focus-tab".into(), |w, _| crate::focus_pane::new_tab(w)))
+                .child(btn(w, ic::PLUS, format!("New Focus Tab  {}", crate::palette_ui::key_label("mod+shift+f")), "new-focus-tab".into(), |w, _| crate::focus_pane::new_tab(w)))
                 // Its other actions are in the tab's right-click menu.
-                .child(btn(w, ic::COPY, "Copy the lines of this Focus Tab  ⇧⌘C", "fp-copy".into(), |w, _| crate::focus_pane::copy_lines(w)));
+                .child(btn(w, ic::COPY, format!("Copy the lines of this Focus Tab  {}", crate::palette_ui::key_label("shift+mod+c")), "fp-copy".into(), |w, _| crate::focus_pane::copy_lines(w)));
         }
         FpTab::Bookmarks => {
             // Copy and ⋯ are always there (dimmed and inert while the list is
@@ -130,7 +130,7 @@ fn actions(w: Ws, k: FpTab) -> View {
                     .gap(px(sp::XXS))
                     .opacity(move || if some() { 1.0 } else { alpha::DISABLED })
                     .test_id("bm-actions")
-                    .child(btn(w, ic::COPY, "Copy the bookmarked lines  ⇧⌘C", "bm-copy".into(), move |w, _| if some() { w.copy_bookmarked() }))
+                    .child(btn(w, ic::COPY, format!("Copy the bookmarked lines  {}", crate::palette_ui::key_label("shift+mod+c")), "bm-copy".into(), move |w, _| if some() { w.copy_bookmarked() }))
                     .child(btn(w, MORE_ICON, "More actions on these lines", "bm-more".into(), move |w, at| if some() { w.bookmarks_menu(at) })),
             );
         }
@@ -358,7 +358,7 @@ fn tab_row(w: Ws) -> View {
                     }
                     FpTab::Terminal | FpTab::Inspector => {
                         if tab_place {
-                            let tip = if k == FpTab::Terminal { "Terminal  ⌃` — / commands and ! on the Device" } else { "Inspector  ⌘I — the current line exactly as stored" };
+                            let tip = if k == FpTab::Terminal { format!("Terminal  {} — / commands and ! on the Device", crate::palette_ui::key_label("ctrl+`")) } else { format!("Inspector  {} — the current line exactly as stored", crate::palette_ui::key_label("mod+i")) };
                             group.push(
                                 tab(ui(name_of(k)), format!("bv-tab-{}", id_of(k)), in_group, lit, None)
                                     .label(tip)
@@ -413,7 +413,7 @@ fn group_tabs(w: Ws, k: FpTab, side: bool) -> View {
         Some(Rc::new(move || actions(w, k)))
     } else {
         match k {
-            FpTab::Focus => Some(Rc::new(move || view().flex_row().items_center().px(px(sp::XS)).child(btn(w, ic::PLUS, "New Focus Tab  ⌘⇧F", "new-focus-tab".into(), |w, _| crate::focus_pane::new_tab(w))))),
+            FpTab::Focus => Some(Rc::new(move || view().flex_row().items_center().px(px(sp::XS)).child(btn(w, ic::PLUS, format!("New Focus Tab  {}", crate::palette_ui::key_label("mod+shift+f")), "new-focus-tab".into(), |w, _| crate::focus_pane::new_tab(w))))),
             FpTab::Bookmarks => Some(Rc::new(move || view().flex_row().items_center().px(px(sp::XS)).child(btn(w, ic::PLUS, "New Bookmarks", "new-bookmarks".into(), |w, _| new_list(w))))),
             _ => None,
         }

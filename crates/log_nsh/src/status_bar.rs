@@ -1,6 +1,7 @@
 //! The status bar under the left dock and the center.
 
 use crate::kit::*;
+use crate::palette_ui::key_label;
 use crate::state::*;
 use crate::time_delta::{SCAN_NOW, Span, selection_span, selection_span_quick};
 use nsh_core::prelude::*;
@@ -145,9 +146,9 @@ fn log_status_bar(w: Ws) -> View {
         .child(view().min_w(px(FOLLOW_SLOT_W)).flex_none().flex_row().items_center().test_id("follow-slot").child(crate::live::ui::follow_chip(w)))
         .child(vsep())
         // The Bottom View (⌘J), highlighted while it shows.
-        .child(bar_btn(BOTTOM_VIEW, "Bottom View  ⌘J — Focus, Bookmarks, Terminal, Inspector", "bottom-view", move || focus_open.get(), move || crate::bottom::toggle(w)))
+        .child(bar_btn(BOTTOM_VIEW, format!("Bottom View  {} — Focus, Bookmarks, Terminal, Inspector", key_label("mod+j")), "bottom-view", move || focus_open.get(), move || crate::bottom::toggle(w)))
         // Only while the right dock is hidden: when it shows, its footer's hide button sits in this corner.
-        .child(when(move || !side.get(), move || bar_btn(ic::RIGHT_DOCK, "Show the right dock: Filter, Highlights, Columns  ⌘⌥B", "dock-right", || false, move || side.set(true))))
+        .child(when(move || !side.get(), move || bar_btn(ic::RIGHT_DOCK, format!("Show the right dock: Filter, Highlights, Columns  {}", key_label("mod+alt+b")), "dock-right", || false, move || side.set(true))))
 }
 
 /// The Line Selection while it has two lines or more: how many, and the
@@ -225,7 +226,7 @@ fn toast_view(w: Ws) -> impl IntoElement {
                 .flex_row()
                 .gap(px(sp::SM))
                 .child(ui("Undo").text_size(px(font::MONO)).text_color(rgb(pal::ACCENT.get())).font_weight(font::weight::semibold()))
-                .child(ui("⌘Z").text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())))
+                .child(ui(key_label("mod+z")).text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())))
         }))
         .child(when(move || matches!(button(), Some(ToastButton::Act(_))), move || {
             pressable()

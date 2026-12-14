@@ -88,7 +88,7 @@ fn not_connected(name: &str) -> View {
 
 fn footer(w: Ws, name: String) -> View {
     let devs = w.dev;
-    let btn = |p: DPanel, path: &'static str, tip: &'static str, id: &'static str| {
+    let btn = |p: DPanel, path: &'static str, tip: String, id: &'static str| {
         let (n, n2, n3) = (name.clone(), name.clone(), name.clone());
         let on = move || devs.rt_of(&n).panel == p;
         let on2 = on.clone();
@@ -112,10 +112,10 @@ fn footer(w: Ws, name: String) -> View {
         .border_t(px(1.0))
         .border_color(rgb(pal::LINE.get()))
         .test_id("device-dock-footer")
-        .child(btn(DPanel::Files, ic::FOLDER, "Files  ⌘⌥1", "dev-panel-files"))
-        .child(btn(DPanel::Transfers, tic::TRANSFERS, "Transfers  ⌘⌥2", "dev-panel-transfers"))
+        .child(btn(DPanel::Files, ic::FOLDER, format!("Files  {}", crate::palette_ui::key_label("mod+alt+1")), "dev-panel-files"))
+        .child(btn(DPanel::Transfers, tic::TRANSFERS, format!("Transfers  {}", crate::palette_ui::key_label("mod+alt+2")), "dev-panel-transfers"))
         .child(spacer())
-        .child(bar_btn(ic::RIGHT_DOCK, "Hide the right dock  ⌘⌥B", "dev-hide-dock", || true, move || devs.update(&n, |rt| rt.dock = false)))
+        .child(bar_btn(ic::RIGHT_DOCK, format!("Hide the right dock  {}", crate::palette_ui::key_label("mod+alt+b")), "dev-hide-dock", || true, move || devs.update(&n, |rt| rt.dock = false)))
 }
 
 /// A `file:` URL of a drop, as a path.

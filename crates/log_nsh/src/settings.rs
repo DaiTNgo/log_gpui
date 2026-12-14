@@ -159,7 +159,7 @@ pub fn settings_page(w: Ws) -> View {
             // Typing a search shows every match; else the page picked on the left.
             let searching = s.q.with(|q| !q.trim().is_empty());
             let page = s.page.get();
-            let (title, about) = if searching { ("Search".to_string(), "Settings of every page that match.".to_string()) } else { (page.label().to_string(), page.about().to_string()) };
+            let (title, about) = if searching { ("Search".to_string(), "Settings of every page that match.".to_string()) } else { (page.label().to_string(), page.about()) };
             let body = if searching {
                 rows(w, None)
             } else {
@@ -505,35 +505,21 @@ fn commit_number(w: Ws, key: &'static str, typed: &str, field: Signal<String>) {
 
 // ----- Keymap ---------------------------------------------------------------
 
-/// `cmd-shift-f` as the design writes it: ⌘⇧F.
+/// `cmd-shift-f` as the design writes it: ⌘⇧F on macOS (the modifiers as
+/// ⌥⇧⌘), Ctrl+Shift+F on Windows and Linux.
 pub fn glyphs(sc: &Shortcut) -> String {
-    let mut out = String::new();
+    use crate::palette_ui::Mod;
+    let mut mods = Vec::new();
     if sc.alt {
-        out.push('⌥');
+        mods.push(Mod::Alt);
     }
     if sc.shift {
-        out.push('⇧');
+        mods.push(Mod::Shift);
     }
     if sc.cmd {
-        out.push('⌘');
+        mods.push(Mod::Cmd);
     }
-    let key = match sc.key.as_str() {
-        "enter" => "↵".to_string(),
-        "escape" => "Esc".to_string(),
-        "up" => "↑".to_string(),
-        "down" => "↓".to_string(),
-        "left" => "←".to_string(),
-        "right" => "→".to_string(),
-        "space" => "Space".to_string(),
-        "backspace" => "⌫".to_string(),
-        "tab" => "⇥".to_string(),
-        k if k.len() == 1 => k.to_uppercase(),
-        k => {
-            let mut c = k.chars();
-            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
-        }
-    };
-    out + &key
+    crate::palette_ui::shortcut_label(&mods, &sc.key, crate::picker::Platform::current())
 }
 
 /// A key press as a Shortcut (Control counts as ⌘, as the Keymap reads it).
@@ -592,7 +578,7 @@ fn keymap_page(w: Ws) -> View {
                         .border_color(rgb(pal::LINE.get()))
                         .font_family(SANS)
                         .text_size(px(font::MD))
-                        .placeholder("Search commands, or a shortcut like ⌘O")
+                        .placeholder(format!("Search commands, or a shortcut like {}", crate::palette_ui::key_label("mod+o")))
                         .label("Search commands")
                         .value(s.keys_q)
                         .on_change(move |t: &str| s.keys_q.set(t.to_string()))
@@ -712,7 +698,7 @@ fn keymap_page(w: Ws) -> View {
             list
         }))
         .child(
-            ui("Click a row, then press the new shortcut. Giving a shortcut another command has moves it, and that command shows the change. Only changed commands are kept, in keymap.json. This build still runs its own fixed keys (⌘O, ⌃G, ⌘,).")
+            ui(format!("Click a row, then press the new shortcut. Giving a shortcut another command has moves it, and that command shows the change. Only changed commands are kept, in keymap.json. This build still runs its own fixed keys ({}, {}, {}).", crate::palette_ui::key_label("mod+o"), crate::palette_ui::key_label("ctrl+g"), crate::palette_ui::key_label("mod+,")))
                 .whitespace_normal()
                 .mt(px(sp::LG))
                 .text_size(px(font::SM))
