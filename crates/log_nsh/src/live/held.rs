@@ -73,6 +73,8 @@ pub struct Lost {
     pub at: String,
     pub tries: u32,
     pub next: Instant,
+    /// Why the last try failed (the source's Problem), when it said.
+    pub why: Option<String>,
 }
 
 /// The wait before the source's next try after `tries` failed ones: the
@@ -347,13 +349,14 @@ impl LiveFile {
     }
 
     /// Applies one event. Returns whether rows other than new ones at the
-    /// end changed (the space is built again), and what to say about it.
-    fn apply(&mut self, ev: SourceEvent, _limits: &Limits) -> (bool, Option<String>) {
+    /// end changed (the space is built again). Nothing it says goes to the
+    /// toast (reactive-overlay-close 04): a Problem shows in the view.
+    fn apply(&mut self, ev: SourceEvent, _limits: &Limits) -> bool {
         match ev {
-            SourceEvent::Tail { lines, .. } | SourceEvent::Append { lines, .. } => (self.push(&lines), None),
+            SourceEvent::Tail { lines, .. } | SourceEvent::Append { lines, .. } => self.push(&lines),
             SourceEvent::Backfill { lines, .. } => {
                 if self.cleared.is_some() {
-                    return (false, None);
+                    return false;
                 }
                 let n = lines.len();
                 self.prepend(&lines);
@@ -370,7 +373,7 @@ impl LiveFile {
                         self.loading = None;
                     }
                 }
-                (true, None)
+                true
             }
             SourceEvent::Earlier { start, lines, .. } => {
                 let n = lines.len();
@@ -378,18 +381,18 @@ impl LiveFile {
                 if let Some(s) = start {
                     self.breaks.insert(n, format!("{} · {} ends here; the lines below are {}", self.shown_label(), s.name, self.name));
                 }
-                (true, None)
+                true
             }
             SourceEvent::EarlierAvailable(f) => {
                 self.earlier = f;
-                (false, None)
+                false
             }
             SourceEvent::Break { kind } => match kind {
                 BreakKind::LeftWindow | BreakKind::Skipped(_) => {
                     self.older_left = true;
-                    (false, None)
+                    false
                 }
-                BreakKind::Disconnected | BreakKind::Reconnected | BreakKind::Resumed(_) | BreakKind::Cleared => (false, None),
+                BreakKind::Disconnected | BreakKind::Reconnected | BreakKind::Resumed(_) | BreakKind::Cleared => false,
                 kind => {
                     let text = match kind {
                         BreakKind::Exited(Some(code)) => format!("{} · exited with code {code} at {}", self.shown_label(), now()),
@@ -397,7 +400,7 @@ impl LiveFile {
                         k => format!("{} · {} {}", self.shown_label(), k.label(), now()),
                     };
                     self.breaks.insert(self.held(), text);
-                    (false, None)
+                    false
                 }
             },
             SourceEvent::Status(s) => {
@@ -408,7 +411,8 @@ impl LiveFile {
                         }
                         let tries = self.lost.as_ref().map_or(1, |l| l.tries + 1);
                         let at = self.lost.as_ref().map_or_else(now, |l| l.at.clone());
-                        self.lost = Some(Lost { at, tries, next: Instant::now() + backoff(tries) });
+                        let why = self.lost.as_ref().and_then(|l| l.why.clone());
+                        self.lost = Some(Lost { at, tries, next: Instant::now() + backoff(tries), why });
                     }
                     SourceStatus::Live => {
                         self.asks = 0;
@@ -423,11 +427,36 @@ impl LiveFile {
                     _ => {}
                 }
                 self.status = s;
-                (false, None)
+                false
             }
-            SourceEvent::Problem(p) => (false, Some(format!("{}: {p}", self.shown_label()))),
-            _ => (false, None),
+            SourceEvent::Problem(p) => {
+                self.problem(p);
+                false
+            }
+            _ => false,
         }
+    }
+
+    /// What went wrong that the status does not say. While the connection is
+    /// lost it is why the last try failed, said in the lost strip; else a
+    /// Break where it happened, kept with the lines.
+    fn problem(&mut self, p: String) {
+        if let Some(l) = &mut self.lost {
+            if l.why.as_deref() != Some(p.as_str()) {
+                log::warn!("live file {} on {}: {p}", self.name, self.device);
+            }
+            l.why = Some(p);
+            return;
+        }
+        log::warn!("live file {} on {}: {p}", self.name, self.device);
+        let text = format!("{} · {p} {}", self.shown_label(), now());
+        self.breaks
+            .entry(self.held())
+            .and_modify(|t| {
+                t.push_str(" · ");
+                t.push_str(&p);
+            })
+            .or_insert(text);
     }
 
     /// The Live Window holds: the oldest lines past it go (not after Load more).
@@ -466,8 +495,6 @@ pub struct LiveSpace {
     removed: Vec<usize>,
     /// The rows must be built from scratch next time.
     rebuild: bool,
-    /// What the sources said that the status does not, for the status bar.
-    pub said: Vec<String>,
     /// Its own Log Format, kept (None: not set yet), and what it reads with
     /// now (ADR-0022): the file's own with one file, its own with several.
     pub format: Option<log_core::log_format::FormatChoice>,
@@ -518,7 +545,7 @@ pub const LINES_PER_PUMP: usize = 20_000;
 
 impl LiveSpace {
     pub fn new(name: String, limits: Limits) -> Self {
-        LiveSpace { name, files: Vec::new(), paused: None, limits, built: None, had: Vec::new(), built_first: Vec::new(), removed: Vec::new(), rebuild: true, said: Vec::new(), format: None, reading: Default::default(), version: 0 }
+        LiveSpace { name, files: Vec::new(), paused: None, limits, built: None, had: Vec::new(), built_first: Vec::new(), removed: Vec::new(), rebuild: true, format: None, reading: Default::default(), version: 0 }
     }
 
     /// Works out the Log Format its files are read with, from how many it
@@ -592,7 +619,7 @@ impl LiveSpace {
             // leaves it to the pump, off the UI thread).
             if self.paused.is_none() {
                 while let Some(ev) = f.pending.pop_front() {
-                    let (structural, _) = f.apply(ev, &limits);
+                    let structural = f.apply(ev, &limits);
                     self.rebuild |= structural;
                     changed = true;
                 }
@@ -613,10 +640,7 @@ impl LiveSpace {
                     changed = true;
                     continue;
                 }
-                let (structural, say) = f.apply(ev, &limits);
-                if let Some(s) = say {
-                    self.said.push(s);
-                }
+                let structural = f.apply(ev, &limits);
                 self.rebuild |= structural;
                 changed = true;
             }
@@ -1226,5 +1250,26 @@ mod tests {
         let sp = s.build(8, 2).unwrap();
         let rows = s.break_rows(&sp);
         assert!(rows.get(&2).is_some_and(|t| t.starts_with("prod-2 · connection lost")), "{rows:?}");
+    }
+
+    #[test]
+    fn a_problem_shows_in_the_view_not_the_toast() {
+        let (f, tx, _rx) = fake(100);
+        let mut s = LiveSpace::new("prod-2".into(), Limits::default());
+        s.add(f);
+        tx.try_send(SourceEvent::Tail { lines: lines(0, 2), generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+        tx.try_send(SourceEvent::Status(SourceStatus::Live)).unwrap();
+        // Connected: a Break after the lines held.
+        tx.try_send(SourceEvent::Problem("resume not supported".into())).unwrap();
+        s.pump();
+        assert!(s.files[0].breaks.get(&2).is_some_and(|t| t.contains("resume not supported")), "{:?}", s.files[0].breaks);
+        // Lost: why the last try failed, in the lost strip; no Break more,
+        // and the next try keeps it.
+        tx.try_send(SourceEvent::Status(SourceStatus::Reconnecting)).unwrap();
+        tx.try_send(SourceEvent::Problem("auth failed".into())).unwrap();
+        tx.try_send(SourceEvent::Status(SourceStatus::Reconnecting)).unwrap();
+        s.pump();
+        assert_eq!(s.files[0].lost.as_ref().and_then(|l| l.why.as_deref()), Some("auth failed"));
+        assert_eq!(s.files[0].breaks.len(), 1, "{:?}", s.files[0].breaks);
     }
 }

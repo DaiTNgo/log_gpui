@@ -176,8 +176,10 @@ pub fn bottom_break(w: Ws) -> View {
         }
         for f in &info.files {
             if let Some((at, tries, secs)) = &f.lost {
+                // Why the last try failed, when the source said (reactive-overlay-close 04).
+                let why = f.why.as_ref().map_or(String::new(), |y| format!(" ({y})"));
                 v = v.child(strip(
-                    format!("{} · connection lost {at} — trying again in {secs} s (try {tries}); lines received so far are kept", shown_device_here(&f.device)),
+                    format!("{} · connection lost {at} — trying again in {secs} s (try {tries}{why}); lines received so far are kept", shown_device_here(&f.device)),
                     LOST,
                     true,
                     "live-lost",
