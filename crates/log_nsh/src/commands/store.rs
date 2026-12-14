@@ -3,6 +3,7 @@
 //! with `toml_edit`, so what the user wrote by hand (comments, order, other
 //! keys) stays.
 
+use crate::device::Kind;
 use std::path::{Path, PathBuf};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, value};
 
@@ -15,6 +16,10 @@ pub struct CmdText {
     /// Its steps, one per line.
     pub run: Vec<String>,
     pub key: String,
+    /// The Connection Types it runs on (none: every type), written as `types = ["ssh"]`.
+    pub types: Vec<Kind>,
+    /// Ask before running, written as `ask = true`.
+    pub ask: bool,
 }
 
 fn read_doc(f: &Path) -> Result<DocumentMut, String> {
@@ -48,6 +53,21 @@ fn fill(t: &mut Table, c: &CmdText) {
         } else {
             t[k] = value(v.clone());
         }
+    }
+    // Written only when set, as `key`.
+    if c.types.is_empty() {
+        t.remove("types");
+    } else {
+        let mut a = Array::new();
+        for k in &c.types {
+            a.push(k.word());
+        }
+        t["types"] = value(a);
+    }
+    if c.ask {
+        t["ask"] = value(true);
+    } else {
+        t.remove("ask");
     }
     // `description` is the old name of `about`.
     if t.contains_key("description") {
@@ -99,6 +119,8 @@ pub fn remove(f: &Path, name: &str) -> Result<Option<(usize, CmdText)>, String> 
             None => Vec::new(),
         },
         key: t.get("key").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        types: t.get("types").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().and_then(super::model::kind_of_word)).collect()).unwrap_or_default(),
+        ask: t.get("ask").and_then(|v| v.as_bool()).unwrap_or(false),
     };
     list.remove(i);
     write_doc(f, &doc)?;
@@ -160,6 +182,27 @@ mod tests {
         assert_eq!(i, 0);
         assert_eq!(was.run, vec!["echo 1", "echo 2"]);
         assert!(!std::fs::read_to_string(&f).unwrap().contains("a2"));
+        let _ = std::fs::remove_dir_all(f.parent().unwrap());
+    }
+
+    #[test]
+    fn types_and_ask_are_written_only_when_set() {
+        let f = tmp("types");
+        let c = CmdText { name: "restart".into(), run: vec!["sudo systemctl restart api".into()], types: vec![Kind::Ssh, Kind::Adb], ask: true, ..Default::default() };
+        put(&f, None, &c).unwrap();
+        let text = std::fs::read_to_string(&f).unwrap();
+        assert!(text.contains("types = [\"ssh\", \"adb\"]") && text.contains("ask = true"), "{text}");
+        // It reads back as it was written.
+        let (cmds, _) = super::super::model::parse(&text, super::super::model::Source::Built).unwrap();
+        assert_eq!(cmds[0].types, vec![Kind::Ssh, Kind::Adb]);
+        assert!(cmds[0].ask);
+        // Taken out: what it was, to put back.
+        let (_, was) = remove(&f, "restart").unwrap().unwrap();
+        assert_eq!(was, c);
+        // Unset: the keys go.
+        put(&f, None, &CmdText { ask: false, types: Vec::new(), ..c }).unwrap();
+        let text = std::fs::read_to_string(&f).unwrap();
+        assert!(!text.contains("types") && !text.contains("ask"), "{text}");
         let _ = std::fs::remove_dir_all(f.parent().unwrap());
     }
 

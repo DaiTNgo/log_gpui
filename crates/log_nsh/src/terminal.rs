@@ -26,6 +26,11 @@
 //! this run of the app only, never in a file: a shell command can hold a
 //! password or a token.
 //!
+//! A command that asks before running ("Ask before running", `ask = true`)
+//! puts "Run /restart on prod-2?" in place of the prompt: Enter (or Run)
+//! runs it, Esc (or Cancel) runs nothing. The `/` list and the pins offer
+//! only the commands whose Connection Types include the Device's.
+//!
 //! The commands it runs are the Commands': their files are read by
 //! [`crate::commands::model`], their steps run by [`crate::commands::engine`].
 
@@ -201,6 +206,8 @@ pub struct Term {
     pub scroller: ElementRef,
     /// The Device the Log Space shown follows (see [`device_name`]).
     device: Memo<Option<String>>,
+    /// A line waiting for "Run /restart on prod-2?" to be answered.
+    pub confirm: Signal<Option<String>>,
 }
 
 impl Term {
@@ -221,6 +228,7 @@ impl Term {
             selected: signal(String::new()),
             field: element_ref(),
             scroller: element_ref(),
+            confirm: signal(None),
         }
     }
 }
@@ -382,7 +390,8 @@ pub fn listed(w: Ws) -> Option<Vec<TermCmd>> {
     let word = word.to_lowercase();
     let mut first = Vec::new();
     let mut rest = Vec::new();
-    for c in all(w) {
+    let k = kind_here(w);
+    for c in all(w).into_iter().filter(|c| offered(c, k)) {
         if c.name.starts_with(&word) {
             first.push(c);
         } else if in_order(&word, &c.name) {
@@ -391,6 +400,16 @@ pub fn listed(w: Ws) -> Option<Vec<TermCmd>> {
     }
     first.extend(rest);
     Some(first)
+}
+
+/// The Connection Type of the Device the Terminal runs on (none: no Device).
+fn kind_here(w: Ws) -> Option<crate::device::Kind> {
+    device_name(w).and_then(|n| untracked(|| w.dev.get(&n)).map(|d| d.kind))
+}
+
+/// Whether `c` is offered in this Terminal: its Connection Types include its Device's.
+fn offered(c: &TermCmd, k: Option<crate::device::Kind>) -> bool {
+    k.is_none_or(|k| c.runs_on_kind(k))
 }
 
 fn in_order(word: &str, name: &str) -> bool {
@@ -467,8 +486,44 @@ fn steps_of(w: Ws, line: &str, depth: usize) -> Result<Vec<Step>, String> {
     steps_on(w, line, server(w).as_ref(), depth)
 }
 
-/// Runs a line typed in the Terminal (or a command's shortcut).
+/// Runs a line typed in the Terminal (or a command's shortcut, or a pin): a
+/// command that asks before running (or runs one that does) asks first.
 pub fn run_line(w: Ws, line: String) {
+    if let Some(name) = line.strip_prefix('/').and_then(|r| r.split_whitespace().next()) {
+        // One that cannot run here (another Connection Type…) says why at once instead.
+        if w.term.loaded.with_untracked(|l| l.asks(name)) && untracked(|| steps_of(w, &line, 0)).is_ok() {
+            return ask(w, line);
+        }
+    }
+    run_now(w, line);
+}
+
+/// "Run /restart on prod-2?" in place of the prompt.
+fn ask(w: Ws, line: String) {
+    show(w);
+    // The field goes while it is asked: its keys (↑↓ Tab) with it.
+    w.term.focused.set(false);
+    w.term.confirm.set(Some(line));
+}
+
+/// Enter (or Run) on "Run /restart on prod-2?": it runs.
+fn confirmed(w: Ws) {
+    let Some(line) = w.term.confirm.get_untracked() else { return };
+    w.term.confirm.set(None);
+    focus(w);
+    run_now(w, line);
+}
+
+/// Esc (or Cancel) on "Run /restart on prod-2?": nothing runs.
+fn cancelled(w: Ws) {
+    let Some(line) = w.term.confirm.get_untracked() else { return };
+    w.term.confirm.set(None);
+    say(w, Kind::Note, format!("Did not run {}", command_label(&line)));
+    focus(w);
+}
+
+/// Runs `line` now.
+fn run_now(w: Ws, line: String) {
     say(w, Kind::You, line.clone());
     let steps = match steps_of(w, &line, 0) {
         Ok(s) => s,
@@ -566,7 +621,8 @@ fn builtin(w: Ws, name: &str, args: &str) {
     match name {
         "clear" => t.lines.set(Vec::new()),
         "help" => {
-            for c in all(w) {
+            let k = kind_here(w);
+            for c in all(w).into_iter().filter(|c| offered(c, k)) {
                 let key = if c.key.is_empty() { String::new() } else { format!("  {}", key_label(&c.key)) };
                 let args = if c.args.is_empty() { String::new() } else { format!(" {}", c.args) };
                 say(w, Kind::Out, format!("/{}{args} — {}{key}", c.name, c.about));
@@ -897,7 +953,8 @@ fn slash_list(w: Ws, v: Vec<TermCmd>) -> View {
 /// The pinned commands, above the prompt: a click runs one (one that takes
 /// `<args>` is typed in the prompt instead); a right click opens Run, Edit…, Unpin.
 fn pins_row(w: Ws) -> View {
-    let pins = crate::commands::pins(w);
+    let k = kind_here(w);
+    let pins: Vec<TermCmd> = crate::commands::pins(w).into_iter().filter(|c| offered(c, k)).collect();
     // Only the pins, the commands and the Device's name are tracked: a Live
     // batch does not make the chips (and their tooltips) again.
     let dn = device_name(w).filter(|n| untracked(|| w.dev.get(n).is_some())).unwrap_or_else(|| "this Device".to_string());
@@ -937,6 +994,103 @@ fn pins_row(w: Ws) -> View {
     )
 }
 
+/// The prompt row: the Device `!` runs on, the field, what it is doing.
+fn prompt_row(w: Ws) -> View {
+    let t = w.term;
+    view()
+        .h(px(PROMPT_H))
+        .flex_row()
+        .items_center()
+        .gap(px(sp::MD))
+        .pl(px(sp::XL2))
+        .pr(px(sp::LG))
+        // The Device `!` runs on, then the prompt: "prod-2 ›" (faint while lost; the hint says so).
+        .child(
+            mono(move || SharedString::from(prompt_text(w).0))
+                .flex_none()
+                .font_weight(font::weight::bold())
+                .text_color(move || rgb(if prompt_text(w).1 { pal::FAINT.get() } else if t.q.with(|q| q.starts_with('!')) { pal::OK_TEXT.get() } else { pal::ACCENT_TEXT.get() }))
+                .test_id("term-prompt"),
+        )
+        .child(
+            input()
+                .flex_1()
+                .font_family(MONO)
+                .text_size(px(font::MD))
+                .placeholder("/ command · ! shell")
+                .label("Terminal")
+                .value(t.q)
+                .on_change(move |s: &str| {
+                    t.q.set(s.to_string());
+                    t.sel.set(0);
+                })
+                .submit_behavior(nsh_core::SubmitBehavior::Submit)
+                .on_submit(move |_: &str| submit(w))
+                .on_focus(move || t.focused.set(true))
+                .on_blur(move || t.focused.set(false))
+                .element_ref(&t.field)
+                .test_id("term-input"),
+        )
+        .child(
+            ui(move || {
+                let (_, off) = prompt_text(w);
+                SharedString::from(if t.busy.get() {
+                    "running…".to_string()
+                } else if off {
+                    format!("{} is offline", device_name(w).map_or(String::new(), |n| prompt_name(&n)))
+                } else {
+                    String::new()
+                })
+            })
+            .text_size(px(font::CAP))
+            .text_color(rgb(pal::FAINT.get())),
+        )
+}
+
+/// "Run /restart on prod-2?" in place of the prompt, before a command that
+/// asks runs: Enter (or Run) runs it, Esc (or Cancel) runs nothing.
+fn confirm_row(w: Ws, line: String) -> View {
+    let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
+    on_key_with("enter", always, move |_| confirmed(w));
+    on_key_with("escape", always, move |_| cancelled(w));
+    let on = match device_name(w) {
+        Some(n) => format!("on {}?", prompt_name(&n)),
+        None => "?".to_string(),
+    };
+    let button = |label: &'static str, id: &'static str, primary: bool, press: fn(Ws)| {
+        view()
+            .h(px(size::BTN))
+            .px(px(sp::LG))
+            .rounded(px(radius::MD))
+            .border_1()
+            .border_color(rgb(if primary { pal::ACCENT.get() } else { pal::LINE.get() }))
+            .bg(rgb(if primary { pal::ACCENT.get() } else { pal::BG.get() }))
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .test_id(id)
+            .on_press(move || press(w))
+            .child(ui(label).text_size(px(font::MONO)).font_weight(font::weight::medium()).text_color(rgb(if primary { pal::BG.get() } else { pal::FG2.get() })))
+    };
+    view()
+        .h(px(PROMPT_H))
+        .flex_row()
+        .items_center()
+        .gap(px(sp::MD))
+        .pl(px(sp::XL2))
+        .pr(px(sp::LG))
+        .bg(rgb(pal::ACCENT_WASH.get()))
+        .label("Run this command?")
+        .test_id("term-confirm")
+        .child(ui("Run").font_weight(font::weight::medium()))
+        .child(mono(line).min_w(px(0.0)).truncate().font_weight(font::weight::semibold()).text_color(rgb(pal::ACCENT_TEXT.get())))
+        .child(ui(on).flex_none().font_weight(font::weight::medium()))
+        .child(spacer())
+        .child(button("Run", "term-confirm-run", true, confirmed))
+        .child(button("Cancel", "term-confirm-cancel", false, cancelled))
+        .child(ui("Enter runs · Esc cancels").flex_none().text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())))
+}
+
 /// About the height of a line of the console (12.5 pt monospace), before it is measured.
 const LINE_H: f32 = 18.0;
 
@@ -973,6 +1127,7 @@ pub fn body(w: Ws) -> View {
         .label("Terminal — right-click: Copy all, Clear")
         .test_id("term-console")
         .child(lines);
+    let asking = computed(move || t.confirm.get());
     let field = view()
         .flex_none()
         .relative()
@@ -980,57 +1135,12 @@ pub fn body(w: Ws) -> View {
         .border_color(rgb(pal::CELL_LINE.get()))
         .bg(rgb(pal::BG.get()))
         .child(dynamic(move || pins_row(w)))
-        .child(
-            view()
-                .h(px(PROMPT_H))
-                .flex_row()
-                .items_center()
-                .gap(px(sp::MD))
-                .pl(px(sp::XL2))
-                .pr(px(sp::LG))
-                // The Device `!` runs on, then the prompt: "prod-2 ›" (faint while lost; the hint says so).
-                .child(
-                    mono(move || SharedString::from(prompt_text(w).0))
-                        .flex_none()
-                        .font_weight(font::weight::bold())
-                        .text_color(move || rgb(if prompt_text(w).1 { pal::FAINT.get() } else if t.q.with(|q| q.starts_with('!')) { pal::OK_TEXT.get() } else { pal::ACCENT_TEXT.get() }))
-                        .test_id("term-prompt"),
-                )
-                .child(
-                    input()
-                        .flex_1()
-                        .font_family(MONO)
-                        .text_size(px(font::MD))
-                        .placeholder("/ command · ! shell")
-                        .label("Terminal")
-                        .value(t.q)
-                        .on_change(move |s: &str| {
-                            t.q.set(s.to_string());
-                            t.sel.set(0);
-                        })
-                        .submit_behavior(nsh_core::SubmitBehavior::Submit)
-                        .on_submit(move |_: &str| submit(w))
-                        .on_focus(move || t.focused.set(true))
-                        .on_blur(move || t.focused.set(false))
-                        .element_ref(&t.field)
-                        .test_id("term-input"),
-                )
-                .child(
-                    ui(move || {
-                        let (_, off) = prompt_text(w);
-                        SharedString::from(if t.busy.get() {
-                            "running…".to_string()
-                        } else if off {
-                            format!("{} is offline", device_name(w).map_or(String::new(), |n| prompt_name(&n)))
-                        } else {
-                            String::new()
-                        })
-                    })
-                    .text_size(px(font::CAP))
-                    .text_color(rgb(pal::FAINT.get())),
-                ),
-        )
-        .child(dynamic(move || match listed(w) {
+        // The prompt, or in its place "Run /restart on prod-2?" (the same height: nothing moves).
+        .child(dynamic(move || match asking.get() {
+            Some(line) => confirm_row(w, line),
+            None => untracked(|| prompt_row(w)),
+        }))
+        .child(dynamic(move || match listed(w).filter(|_| t.confirm.with(Option::is_none)) {
             Some(v) => slash_list(w, v),
             None => view(),
         }));

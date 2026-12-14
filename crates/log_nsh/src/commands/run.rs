@@ -8,6 +8,9 @@
 //! the result view of its Commands tab, the Terminal's steps run the same
 //! way ([`engine::run_steps`]); a step that only has a meaning in a Log
 //! Space's Terminal (`/bookmark`, `/clear`, `/help`) is skipped with a note.
+//! Only Devices of the Connection Types the command names are offered; one
+//! that asks before running asks "Run /name on prod-2?" in the result view
+//! (Enter or Run runs, Esc or Cancel runs nothing), every time it runs.
 
 use super::*;
 use crate::device::Device;
@@ -81,7 +84,8 @@ fn terminal_only(name: &str) -> bool {
 }
 
 /// The Devices `c` can run on: those saved whose Connection Type can run
-/// commands, within its Command Set's "Runs on"; connected ones first.
+/// commands and is one of the command's types, within its Command Set's
+/// "Runs on"; connected ones first.
 /// `Err` says why there is none.
 pub fn devices_for(w: Ws, c: &TermCmd) -> Result<Vec<Device>, String> {
     let set = w.term.loaded.with_untracked(|l| l.set_of(&c.from).cloned());
@@ -89,10 +93,14 @@ pub fn devices_for(w: Ws, c: &TermCmd) -> Result<Vec<Device>, String> {
     if all.is_empty() {
         return Err("No Device to run on: add one in the Devices dock".to_string());
     }
-    let mut v: Vec<Device> = all.into_iter().filter(|d| d.supported() && set.as_ref().is_none_or(|s| s.runs_on(Some(d)))).collect();
+    let mut v: Vec<Device> = all.iter().filter(|&d| d.supported() && c.runs_on_kind(d.kind) && set.as_ref().is_none_or(|s| s.runs_on(Some(d)))).cloned().collect();
     if v.is_empty() {
+        // The command's types say why when its Set alone would have found one.
+        let by_set = all.iter().any(|d| d.supported() && set.as_ref().is_none_or(|s| s.runs_on(Some(d))));
         return Err(match set.filter(|s| !s.devices.is_empty()) {
+            _ if by_set && !c.types.is_empty() => format!("/{} runs only on {} Devices: no such Device to run on", c.name, c.types_text()),
             Some(s) => format!("{} runs only on {}: no such Device to run on", s.label(), s.scope()),
+            None if !c.types.is_empty() => format!("/{} runs only on {} Devices: no such Device to run on", c.name, c.types_text()),
             None => "No Device to run on: none of them can run commands".to_string(),
         });
     }
@@ -160,6 +168,7 @@ fn choose(w: Ws, page: &str, ask: bool, again: bool) {
             set_draft(w, page, |d| {
                 d.picking = None;
                 d.asking = None;
+                d.confirm = None;
             });
             let id = next_id();
             w.cmds.runs.update(|m| {
@@ -174,6 +183,7 @@ fn choose(w: Ws, page: &str, ask: bool, again: bool) {
                 None => set_draft(w, page, |d| {
                     d.picking = Some(true);
                     d.asking = None;
+                    d.confirm = None;
                 }),
             }
         }
@@ -186,6 +196,7 @@ pub fn change_device(w: Ws, page: &str) {
     set_draft(w, page, |d| {
         d.picking = Some(false);
         d.asking = None;
+        d.confirm = None;
     });
 }
 
@@ -204,11 +215,11 @@ pub fn picked(w: Ws, page: &str, dev: &str, again: bool) {
     let last = draft(w, page).map(|d| d.last_args).unwrap_or_default();
     if c.args.starts_with('<') {
         if again && !last.is_empty() {
-            return launch(w, page, last);
+            return go(w, page, last);
         }
         return set_draft(w, page, |d| d.asking = Some(last));
     }
-    launch(w, page, String::new());
+    go(w, page, String::new());
 }
 
 /// Enter in the field that asks the values: it runs with them.
@@ -218,14 +229,33 @@ pub fn submit_args(w: Ws, page: &str, typed: &str) {
         d.asking = None;
         d.last_args = typed.clone();
     });
-    launch(w, page, typed);
+    go(w, page, typed);
 }
 
-/// Esc (or Cancel) on "Run on" or on the values asked: nothing runs.
+/// Runs with `args`, or first asks "Run /name on prod-2?" when the command
+/// (or one its steps run) asks before running.
+fn go(w: Ws, page: &str, args: String) {
+    let asks = command(w, page).is_some_and(|c| c.ask || w.term.loaded.with_untracked(|l| l.asks(&c.name)));
+    if asks {
+        return set_draft(w, page, |d| d.confirm = Some(args));
+    }
+    launch(w, page, args);
+}
+
+/// Enter (or Run) on "Run /name on prod-2?": it runs.
+pub fn confirmed(w: Ws, page: &str) {
+    let Some(args) = draft(w, page).and_then(|d| d.confirm) else { return };
+    set_draft(w, page, |d| d.confirm = None);
+    launch(w, page, args);
+}
+
+/// Esc (or Cancel) on "Run on", on the values asked or on "Run /name on
+/// prod-2?": nothing runs.
 pub fn cancel(w: Ws, page: &str) {
     set_draft(w, page, |d| {
         d.picking = None;
         d.asking = None;
+        d.confirm = None;
     });
 }
 

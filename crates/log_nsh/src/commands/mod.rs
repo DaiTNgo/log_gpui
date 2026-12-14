@@ -61,6 +61,10 @@ pub struct Draft {
     pub script: String,
     pub args: String,
     pub key: String,
+    /// The Connection Types it runs on (none ticked: every type).
+    pub types: Vec<crate::device::Kind>,
+    /// "Ask before running" is ticked.
+    pub ask: bool,
     /// The Set menu shows.
     pub set_open: bool,
     /// Why the typed name is not saved.
@@ -72,6 +76,8 @@ pub struct Draft {
     pub picking: Option<bool>,
     /// The values it takes are asked: what is typed so far.
     pub asking: Option<String>,
+    /// "Run /name on <device>?" is asked: the values it runs with when the answer is Run.
+    pub confirm: Option<String>,
     /// The values typed last: Run again uses them.
     pub last_args: String,
     /// The Devices this tab connected to run it: let go when it closes.
@@ -247,6 +253,8 @@ pub fn edit(w: Ws, c: &TermCmd) {
         script: c.run.join("\n"),
         args: c.args.clone(),
         key: c.key.clone(),
+        types: c.types.clone(),
+        ask: c.ask,
         ..Draft::default()
     };
     w.cmds.drafts.update(|m| {
@@ -274,7 +282,7 @@ pub fn new_command(w: Ws) {
         Ok(()) => {
             terminal::reload_now(w);
             w.cmds.banner.set(Some(Banner { text: format!("Added /{name} to My commands, in every Project. Name it and type its script in its tab."), warn: String::new(), undo: before, undo_note: format!("Removed /{name}"), close: Some(name.clone()) }));
-            let made = TermCmd { name, args: String::new(), about: String::new(), run: Vec::new(), key: String::new(), from: Source::User(f) };
+            let made = TermCmd { name, args: String::new(), about: String::new(), run: Vec::new(), key: String::new(), types: Vec::new(), ask: false, from: Source::User(f) };
             edit(w, &made);
         }
         Err(e) => w.say(e),
@@ -303,7 +311,7 @@ pub fn move_into(w: Ws, c: &TermCmd, to: &Path) {
         return;
     }
     let label = sets(w).into_iter().find(|s| s.file == to).map(|s| s.label()).unwrap_or_default();
-    let text = CmdText { name: c.name.clone(), args: c.args.clone(), about: c.about.clone(), run: c.run.clone(), key: c.key.clone() };
+    let text = CmdText { name: c.name.clone(), args: c.args.clone(), about: c.about.clone(), run: c.run.clone(), key: c.key.clone(), types: c.types.clone(), ask: c.ask };
     let name = c.name.clone();
     let to2 = to.to_path_buf();
     if change(w, &[&from, to], format!("/{name} moved to {label}"), || {
@@ -323,10 +331,10 @@ pub fn move_into(w: Ws, c: &TermCmd, to: &Path) {
 pub fn copy(w: Ws, c: &TermCmd) {
     let f = mine(w);
     let name = free_name(w, &format!("{}-copy", c.name));
-    let text = CmdText { name: name.clone(), args: c.args.clone(), about: c.about.clone(), run: c.run.clone(), key: String::new() };
+    let text = CmdText { name: name.clone(), args: c.args.clone(), about: c.about.clone(), run: c.run.clone(), key: String::new(), types: c.types.clone(), ask: c.ask };
     let f2 = f.clone();
     if change(w, &[&f], format!("Made /{name} in My commands: change it there"), || store::put(&f2, None, &text)) {
-        edit(w, &TermCmd { name, args: c.args.clone(), about: c.about.clone(), run: c.run.clone(), key: String::new(), from: Source::User(f) });
+        edit(w, &TermCmd { name, args: c.args.clone(), about: c.about.clone(), run: c.run.clone(), key: String::new(), types: c.types.clone(), ask: c.ask, from: Source::User(f) });
     }
 }
 

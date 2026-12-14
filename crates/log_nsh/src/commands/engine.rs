@@ -81,6 +81,10 @@ pub(crate) fn steps_on(w: Ws, line: &str, dev: Option<&Device>, depth: usize) ->
             return Err(format!("{} runs only on {}: not on {}", set.label(), set.scope(), dev.map_or("this Device".to_string(), |d| d.name.clone())));
         }
     }
+    // A command runs only on the Connection Types it names (commands-review 03).
+    if let Some(d) = dev.filter(|d| !c.runs_on_kind(d.kind)) {
+        return Err(format!("/{name} runs only on {} Devices: {} is {}", c.types_text(), d.name, d.kind.label()));
+    }
     let mut out = Vec::new();
     for step in &c.run {
         let s = fill_device(&fill(step, &c.args, args), dev);
