@@ -124,6 +124,12 @@ pub struct LiveFile {
     pub asked: bool,
     /// Sign-ins asked since it last read: it stops asking after a few.
     asks: u8,
+    /// The new lines (each `Append`, not the last lines read when it
+    /// opened, nor older ones read back) whose LEVEL is ERROR or above
+    /// (ERROR, FATAL and what reads as them: CRITICAL, syslog `crit`), since
+    /// it was followed. Only grows: a tab counts from where it was last
+    /// shown (`live::new_errors`).
+    pub errors: u64,
 }
 
 fn joined(lines: &[String]) -> Vec<u8> {
@@ -162,6 +168,7 @@ impl LiveFile {
             first: 0,
             asked: false,
             asks: 0,
+            errors: 0,
         }
     }
 
@@ -227,6 +234,18 @@ impl LiveFile {
 
     pub fn held(&self) -> usize {
         self.parsed.len()
+    }
+
+    /// The bytes of the lines held, in memory (a Live file keeps its text:
+    /// no Remote Cache on disk yet).
+    pub fn held_bytes(&self) -> u64 {
+        self.source.len().unwrap_or(0)
+    }
+
+    /// How many of the lines `from..` held have a LEVEL of ERROR or above.
+    fn errors_from(&self, from: usize) -> u64 {
+        let Some(indexed) = self.parsed.indexed.as_ref() else { return 0 };
+        (from..indexed.len()).filter(|&n| indexed.meta(n).is_some_and(|m| matches!(m.level(), log_core::model::LogLevel::Error | log_core::model::LogLevel::Fatal))).count() as u64
     }
 
     /// The place the next line will have among every line this file held.
@@ -353,7 +372,13 @@ impl LiveFile {
     /// toast (reactive-overlay-close 04): a Problem shows in the view.
     fn apply(&mut self, ev: SourceEvent, _limits: &Limits) -> bool {
         match ev {
-            SourceEvent::Tail { lines, .. } | SourceEvent::Append { lines, .. } => self.push(&lines),
+            SourceEvent::Tail { lines, .. } => self.push(&lines),
+            SourceEvent::Append { lines, .. } => {
+                let from = self.held();
+                let structural = self.push(&lines);
+                self.errors += self.errors_from(from);
+                structural
+            }
             SourceEvent::Backfill { lines, .. } => {
                 if self.cleared.is_some() {
                     return false;
@@ -502,6 +527,10 @@ pub struct LiveSpace {
     /// Counts the changes made to it from outside a pump (and each build
     /// taken in): a build prepared before one of them is not taken in.
     pub version: u64,
+    /// No tab reads it now (rule 44): its sources are Paused, so they read
+    /// nothing, and read on from where they stopped when it reads again
+    /// ([`Self::set_hidden`]). Not the user's Pause (`paused`).
+    pub hidden: bool,
 }
 
 /// A build of a Live Log Space made off the UI thread ([`LiveSpace::prepare`]),
@@ -545,7 +574,7 @@ pub const LINES_PER_PUMP: usize = 20_000;
 
 impl LiveSpace {
     pub fn new(name: String, limits: Limits) -> Self {
-        LiveSpace { name, files: Vec::new(), paused: None, limits, built: None, had: Vec::new(), built_first: Vec::new(), removed: Vec::new(), rebuild: true, format: None, reading: Default::default(), version: 0 }
+        LiveSpace { name, files: Vec::new(), paused: None, limits, built: None, had: Vec::new(), built_first: Vec::new(), removed: Vec::new(), rebuild: true, format: None, reading: Default::default(), version: 0, hidden: false }
     }
 
     /// Works out the Log Format its files are read with, from how many it
@@ -581,9 +610,36 @@ impl LiveSpace {
     }
 
     pub fn add(&mut self, f: LiveFile) {
+        // A file joining a space no tab reads reads nothing either.
+        if self.hidden {
+            f.send(SourceCommand::Pause);
+        }
         self.files.push(f);
         self.rebuild = true;
         self.apply_format();
+    }
+
+    /// No tab reads it any more (`hidden`), or one reads it again: its
+    /// sources are Paused, or Resumed to read on from where they stopped
+    /// (a Remote File from its offset on the Device, a Local Live File from
+    /// the byte reached; a file rotated or cut meanwhile gives its Break).
+    /// What they sent before is left in their channels for the next pump.
+    /// Returns whether it changed.
+    pub fn set_hidden(&mut self, hidden: bool) -> bool {
+        if self.hidden == hidden {
+            return false;
+        }
+        self.hidden = hidden;
+        let c = if hidden { SourceCommand::Pause } else { SourceCommand::Resume };
+        for f in &self.files {
+            f.send(c.clone());
+        }
+        true
+    }
+
+    /// The bytes of the lines its files hold in memory.
+    pub fn held_bytes(&self) -> u64 {
+        self.files.iter().map(LiveFile::held_bytes).sum()
     }
 
     /// Whether `what` on `device` is followed here already.

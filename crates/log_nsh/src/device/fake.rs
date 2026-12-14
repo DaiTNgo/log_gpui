@@ -50,7 +50,14 @@ struct FakeFollow {
     what: Follow,
     events: async_channel::Sender<SourceEvent>,
     told: Arc<Mutex<Vec<SourceCommand>>>,
+    /// While the app has it Paused (`SourceCommand::Pause`), what it would
+    /// have read waits here, as a real source leaves it in the file and
+    /// reads it on Resume; None: it reads.
+    held: Held,
 }
+
+/// What a paused [`FakeFollow`] has not read yet.
+type Held = Arc<Mutex<Option<Vec<SourceEvent>>>>;
 
 impl FakeRemote {
     pub fn new() -> Arc<Self> {
@@ -117,9 +124,25 @@ impl FakeRemote {
                 Follow::File(p) | Follow::Command(p) => p == path,
             };
             if on {
-                let _ = f.events.try_send(event.clone());
+                match f.held.lock().unwrap().as_mut() {
+                    Some(waiting) => waiting.push(event.clone()),
+                    None => {
+                        let _ = f.events.try_send(event.clone());
+                    }
+                }
             }
         }
+    }
+
+    /// Whether a source follows `path` (or the command `path`) and reads
+    /// now: not closed, and not Paused by the app.
+    pub fn reading(&self, path: &str) -> bool {
+        self.follows.lock().unwrap().iter().any(|f| {
+            matches!(&f.what, Follow::File(p) | Follow::Command(p) if p == path)
+                && !f.events.is_closed()
+                && !f.told.lock().unwrap().contains(&SourceCommand::Close)
+                && f.held.lock().unwrap().is_none()
+        })
     }
 
     /// `text` is written at the end of the file `path` (or printed by the
@@ -347,7 +370,8 @@ impl Remote for FakeRemote {
             let _ = events.try_send(SourceEvent::Break { kind: BreakKind::LeftWindow });
         }
         let told: Arc<Mutex<Vec<SourceCommand>>> = Arc::default();
-        let (t2, tx) = (told.clone(), events.clone());
+        let held: Held = Arc::default();
+        let (t2, tx, h2) = (told.clone(), events.clone(), held.clone());
         std::thread::spawn(move || {
             let mut cleared = false;
             let mut locked = locked;
@@ -355,6 +379,17 @@ impl Remote for FakeRemote {
                 t2.lock().unwrap().push(c.clone());
                 match c {
                     SourceCommand::Close => return,
+                    // Paused, it reads nothing; resumed, it reads what was written meanwhile.
+                    SourceCommand::Pause => {
+                        h2.lock().unwrap().get_or_insert_with(Vec::new);
+                    }
+                    SourceCommand::Resume => {
+                        // Sent under the lock: a line written now comes after them.
+                        let mut held = h2.lock().unwrap();
+                        for ev in held.take().unwrap_or_default() {
+                            let _ = tx.try_send(ev);
+                        }
+                    }
                     SourceCommand::Reconnect if locked => {
                         if signed.lock().unwrap().contains(&device) {
                             locked = false;
@@ -380,7 +415,7 @@ impl Remote for FakeRemote {
                 }
             }
         });
-        self.follows.lock().unwrap().push(FakeFollow { what: what.clone(), events, told });
+        self.follows.lock().unwrap().push(FakeFollow { what: what.clone(), events, told, held });
         Ok(SourceHandle { events: event_rx, commands })
     }
 

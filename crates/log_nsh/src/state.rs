@@ -1927,17 +1927,35 @@ impl Ws {
         if self.tabs.with_untracked(|v| v.iter().any(|t| t.space == id)) {
             return;
         }
+        if self.let_go_lines(id) {
+            crate::live::stop(self, id);
+        }
+    }
+
+    /// Lets the lines of the Log Space `id` go (its Bookmarks stay in its
+    /// entry once nothing reads it). Whether it is a Live one.
+    fn let_go_lines(self, id: u64) -> bool {
         let mut live = false;
         self.spaces.update(|v| {
             if let Some(e) = v.iter_mut().find(|e| e.id == id) {
-                // Its Bookmarks stay in the entry once nothing reads it.
                 crate::kept_bookmarks::fold_entry(e, true);
                 e.loaded = None;
                 live = e.kind == SpaceKind::Live;
             }
         });
-        if live {
-            crate::live::stop(self, id);
+        live
+    }
+
+    /// The Log Space `id`, left and past the Warm Tab Budget (`warm`),
+    /// becomes a Dormant Tab: its lines go and it reads nothing, its tabs
+    /// stay with their view; a Live one keeps the connection to its Device
+    /// (`live::let_go`). Chosen again, it is read again (`open_entry`).
+    pub fn go_dormant(self, id: u64) {
+        if self.view_key().is_some_and(|(s, _)| s == id) {
+            return;
+        }
+        if self.let_go_lines(id) {
+            crate::live::let_go(self, id);
         }
     }
 
@@ -1979,7 +1997,14 @@ impl Ws {
             self.marks.kept.set(kept);
         }
         let first = tabs.first().map(|(i, _)| *i);
+        // Watch goes with its tab (Undo puts the tabs back without it).
+        let tabs: Vec<(usize, TabRef)> = tabs.into_iter().map(|(i, t)| (i, TabRef { watch: false, ..t })).collect();
         self.tabs.update(|v| v.retain(|t| t.space != id));
+        // A Live one stops reading now, and lets go of its Device unless
+        // something else uses it (one gone Dormant read nothing to stop).
+        if entry.kind == SpaceKind::Live {
+            crate::live::stop(self, id);
+        }
         self.spaces.update(|v| v.retain(|e| e.id != id));
         self.sb.collapsed.update(|c| c.retain(|x| *x != id));
         if shown.is_some() {

@@ -326,6 +326,9 @@ pub fn reopen_glob(w: Ws, id: u64, device: String, dir: String, pattern: String,
         return;
     };
     let pat = format!("{dir}{pattern}");
+    // Opened again without showing (an Agent Tab, a tab on Watch at start):
+    // its files do not show it when they come either.
+    let quiet = crate::state::is_quiet();
     w.root.run(|| {
         spawn(async move {
             let (d2, dir2) = (d.clone(), dir.clone());
@@ -341,7 +344,11 @@ pub fn reopen_glob(w: Ws, id: u64, device: String, dir: String, pattern: String,
                     if new.is_empty() && !super::is_live(w, id) {
                         w.say(format!("No file of {pat} on {device} now"));
                     }
-                    super::follow_with(w, &device, new, Some(id), None, false);
+                    if quiet {
+                        crate::state::quietly(|| super::follow_with(w, &device, new, Some(id), None, false));
+                    } else {
+                        super::follow_with(w, &device, new, Some(id), None, false);
+                    }
                     if more > 0 {
                         w.say(format!("{} of {pat} wait — Files per Live Glob is {cap}", plural(more, "more file")));
                     }
@@ -388,7 +395,9 @@ fn names_of(what: &[Follow]) -> Vec<String> {
 
 /// Every "Look for new files every" seconds, while the Live Log Space `id`
 /// is open: files of the glob `pat` that are not followed yet join it, up to
-/// Files per Live Glob; the status bar says how many more wait.
+/// Files per Live Glob; the status bar says how many more wait. While no tab
+/// reads it (rule 44) it looks for nothing; read again, it looks at once
+/// ([`rescan`]).
 pub fn watch_glob(w: Ws, id: u64, device: String, pat: String) {
     let secs = w.set.prefs.with_untracked(|p| p.number("globScan")).max(1);
     // Stopped since (its tab closed): this watch ends, even if it reads again.
@@ -398,36 +407,76 @@ pub fn watch_glob(w: Ws, id: u64, device: String, pat: String) {
             if !super::is_live(w, id) || super::stops(id) != stops {
                 return;
             }
-            let Some(d) = w.dev.get(&device) else { return };
-            let dir = device::dir_of(&pat);
-            w.root.run(|| {
-                spawn(async move {
-                    let (d2, dir2) = (d.clone(), dir.clone());
-                    if let Ok(Ok(v)) = blocking(move || device::remote().list(&d2, &dir2)).await {
-                        let cap = w.set.prefs.with_untracked(|p| p.number("globFiles")).max(1) as usize;
-                        let (picks, waiting) = device::glob_newest(&pat, &v, cap);
-                        let followed = super::followed_files(w, id);
-                        let new: Vec<Follow> = picks.into_iter().map(|n| format!("{dir}{n}")).filter(|p| !followed.contains(p)).map(Follow::File).collect();
-                        let room = cap.saturating_sub(followed.len());
-                        let more = new.len().saturating_sub(room) + waiting;
-                        let new: Vec<Follow> = new.into_iter().take(room).collect();
-                        if super::is_live(w, id) && super::stops(id) == stops {
-                            if !new.is_empty() {
-                                let n = new.len();
-                                super::follow_with(w, &d.name, new.into_iter().map(|f| (f, None)).collect(), Some(id), None, false);
-                                w.say(format!("{} of {pat} joined", plural(n, "new file")));
-                            } else if more > 0 {
-                                w.say(format!("{} of {pat} wait — Files per Live Glob is {cap}", plural(more, "more file")));
-                            }
-                        }
-                    }
-                    if super::stops(id) == stops {
-                        watch_glob(w, id, device, pat);
-                    }
-                })
-            });
+            if super::is_hidden(id) {
+                watch_glob(w, id, device, pat);
+                return;
+            }
+            scan_glob(w, id, device, pat, Some(stops));
         })
     });
+}
+
+/// Looks once for files of the glob `pat` on `device` that are not followed
+/// yet by the Live Log Space `id`: they join it (without showing it when
+/// another tab shows). `again`: the watch's count of stops, to look again
+/// later ([`watch_glob`]) unless it stopped since.
+fn scan_glob(w: Ws, id: u64, device: String, pat: String, again: Option<u64>) {
+    let Some(d) = w.dev.get(&device) else { return };
+    let dir = device::dir_of(&pat);
+    let stops = super::stops(id);
+    w.root.run(|| {
+        spawn(async move {
+            let (d2, dir2) = (d.clone(), dir.clone());
+            if let Ok(Ok(v)) = blocking(move || device::remote().list(&d2, &dir2)).await {
+                let cap = w.set.prefs.with_untracked(|p| p.number("globFiles")).max(1) as usize;
+                let (picks, waiting) = device::glob_newest(&pat, &v, cap);
+                let followed = super::followed_files(w, id);
+                let new: Vec<Follow> = picks.into_iter().map(|n| format!("{dir}{n}")).filter(|p| !followed.contains(p)).map(Follow::File).collect();
+                let room = cap.saturating_sub(followed.len());
+                let more = new.len().saturating_sub(room) + waiting;
+                let new: Vec<Follow> = new.into_iter().take(room).collect();
+                if super::is_live(w, id) && super::stops(id) == stops {
+                    if !new.is_empty() {
+                        let n = new.len();
+                        let what: Vec<(Follow, Option<String>)> = new.into_iter().map(|f| (f, None)).collect();
+                        if super::reads_now(w, id) == Some(super::Reason::Shown) {
+                            super::follow_with(w, &d.name, what, Some(id), None, false);
+                        } else {
+                            crate::state::quietly(|| super::follow_with(w, &d.name, what, Some(id), None, false));
+                        }
+                        w.say(format!("{} of {pat} joined", plural(n, "new file")));
+                    } else if more > 0 {
+                        w.say(format!("{} of {pat} wait — Files per Live Glob is {cap}", plural(more, "more file")));
+                    }
+                }
+            }
+            if again.is_some_and(|s| super::stops(id) == s) {
+                watch_glob(w, id, device, pat);
+            }
+        })
+    });
+}
+
+/// The Live Log Space `id` reads again after its tab was left: each of its
+/// Live Globs that is not stopped looks for new files once, now.
+pub(crate) fn rescan(w: Ws, id: u64) {
+    let globs: Vec<(String, String)> = w.spaces.with_untracked(|v| {
+        v.iter()
+            .find(|e| e.id == id)
+            .map(|e| {
+                e.sources
+                    .iter()
+                    .filter_map(|s| match s {
+                        crate::saved::SourceSpec::LiveGlob { device, dir, pattern, stopped: false } => Some((device.clone(), format!("{dir}{pattern}"))),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+    for (device, pat) in globs {
+        scan_glob(w, id, device, pat, None);
+    }
 }
 
 fn note(t: impl Into<SharedString>, color: u32) -> View {

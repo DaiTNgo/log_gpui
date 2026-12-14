@@ -19,6 +19,11 @@
 pub mod held;
 pub mod picker;
 pub mod ui;
+pub mod watch;
+
+// What live-tab-watch groups 2, 4 and 5 build on (the tab's sign, Agent Tabs).
+#[allow(unused_imports)]
+pub use watch::{Reason, WATCH_MAX, can_watch, has_command, is_watched, new_errors, reads_hidden, reads_now, set_watch, toggle_watch, watch_of};
 
 use crate::cmd_ctx::Ctx;
 use crate::device::{self, Follow};
@@ -103,6 +108,9 @@ pub struct FileInfo {
     /// Why the last try to connect failed, while it is lost.
     pub why: Option<String>,
     pub held: usize,
+    /// New lines with a LEVEL of ERROR or above since it was followed
+    /// (`held::LiveFile::errors`).
+    pub errors: u64,
 }
 
 /// What a Live Log Space shows, for the top bar, the Breaks and the status bar.
@@ -133,6 +141,9 @@ pub struct Live {
     /// The Device a Live Log Space is signing in to: its questions (password,
     /// host key) show as a dialog over the window while it asks.
     pub signin: Signal<Option<String>>,
+    /// For each tab (its Log Space, file and View), the ERROR lines its Log
+    /// Space had when it last showed or was left (`watch::new_errors`).
+    pub(crate) seen: Signal<HashMap<(u64, Option<usize>, ViewId), u64>>,
 }
 
 impl Default for Live {
@@ -143,7 +154,7 @@ impl Default for Live {
 
 impl Live {
     pub fn new() -> Self {
-        Live { info: signal(HashMap::new()), at_end: signal(true), unseen: signal(0), pk: picker::PkState::new(), running: signal(false), signin: signal(None) }
+        Live { info: signal(HashMap::new()), at_end: signal(true), unseen: signal(0), pk: picker::PkState::new(), running: signal(false), signin: signal(None), seen: signal(HashMap::new()) }
     }
 }
 
@@ -482,6 +493,32 @@ pub fn reopen(w: Ws, id: u64) {
 /// from its sources ([`reopen`]).
 pub fn stop(w: Ws, id: u64) {
     crate::activity::record("live-stop", "a Live Log Space stopped reading".to_string());
+    let mut left = let_go_lines(w, id);
+    // A Dormant one held nothing: its Devices are those it follows on.
+    left.extend(sources_devices(w, id));
+    watch::forget(w, id);
+    // The connection to a Device nothing reads any more ends.
+    left.sort();
+    left.dedup();
+    for d in left {
+        crate::devices::release(w, &d);
+    }
+}
+
+/// The Live Log Space `id` becomes a Dormant Tab (past the Warm Tab Budget,
+/// `crate::warm`): its sources close, the lines it held go (its Bookmarks
+/// keep them as no longer held) and its Live Globs stop watching, but the
+/// connection to its Device stays while a tab of it is open. Chosen again,
+/// it follows again from its sources ([`reopen`]).
+pub fn let_go(w: Ws, id: u64) {
+    crate::activity::record("live-dormant", "a Live Log Space went Dormant".to_string());
+    let _ = let_go_lines(w, id);
+    watch::forget(w, id);
+}
+
+/// What [`stop`] and [`let_go`] share: the sources close, the lines go.
+/// The Devices it read from.
+fn let_go_lines(w: Ws, id: u64) -> Vec<String> {
     STOPS.with(|s| *s.borrow_mut().entry(id).or_insert(0) += 1);
     let mut left: Vec<String> = Vec::new();
     if let Some(ls) = SPACES.with(|s| s.borrow_mut().remove(&id)) {
@@ -501,12 +538,41 @@ pub fn stop(w: Ws, id: u64) {
             }
         });
     }
-    // The connection to a Device nothing reads any more ends.
-    left.sort();
-    left.dedup();
-    for d in left {
-        crate::devices::release(w, &d);
+    left
+}
+
+/// The Devices the Live Log Space `id` follows on, as kept.
+fn sources_devices(w: Ws, id: u64) -> Vec<String> {
+    w.spaces.with_untracked(|v| {
+        v.iter()
+            .find(|e| e.id == id && e.kind == SpaceKind::Live)
+            .map(|e| {
+                e.sources
+                    .iter()
+                    .filter_map(|s| match s {
+                        SourceSpec::RemoteFile { device, .. } | SourceSpec::RemoteCommand { device, .. } | SourceSpec::LiveGlob { device, .. } => Some(device.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
+}
+
+/// Whether a Live Log Space uses the Device `name`: one reading now, or a
+/// tab of one that reads nothing now (a Warm or Dormant Tab keeps the
+/// connection; closing its last tab ends it).
+pub fn uses_device(w: Ws, name: &str) -> bool {
+    if w.live.info.with_untracked(|m| m.values().any(|i| i.files.iter().any(|f| f.device == name))) {
+        return true;
     }
+    let tabbed: Vec<u64> = w.tabs.with_untracked(|v| v.iter().map(|t| t.space).collect());
+    tabbed.into_iter().any(|id| sources_devices(w, id).iter().any(|d| d == name))
+}
+
+/// The bytes of the lines the Live Log Space `id` holds in memory (0: not read now).
+pub fn held_bytes(id: u64) -> u64 {
+    read_space(id, |ls| ls.held_bytes()).unwrap_or(0)
 }
 
 /// `kubectl logs -f worker` -> `worker`: a Remote Command's name in its space.
@@ -533,18 +599,68 @@ fn start(w: Ws) {
     });
 }
 
+/// Every [`TICK`]: a Live Log Space no tab has stops (closing its last tab
+/// stops it at once; this catches a space removed with its tabs); those
+/// that read now ([`reads_now`]) are pumped and built, the others read
+/// nothing (rule 44).
 fn tick(w: Ws) {
     let ids: Vec<u64> = SPACES.with(|s| s.borrow().keys().copied().collect());
     let open: Vec<u64> = w.tabs.with_untracked(|v| v.iter().map(|t| t.space).collect());
     for id in ids {
-        // A space no tab shows stops reading (closing its last tab stops it
-        // at once; this catches a space removed with its tabs).
         if !open.contains(&id) {
             stop(w, id);
-            continue;
         }
+    }
+    for id in settle_reads(w) {
         tick_space(w, id, false);
     }
+}
+
+/// Which Live Log Spaces with a tab read now, made so at once: one no tab
+/// reads has its sources Paused ([`hide`]), one read again has them
+/// Resumed ([`wake`]). Returns those that read.
+pub(crate) fn settle_reads(w: Ws) -> Vec<u64> {
+    let ids: Vec<u64> = SPACES.with(|s| s.borrow().keys().copied().collect());
+    let open: Vec<u64> = w.tabs.with_untracked(|v| v.iter().map(|t| t.space).collect());
+    let mut reading = Vec::new();
+    for id in ids.into_iter().filter(|id| open.contains(id)) {
+        if reads_now(w, id).is_some() {
+            wake(w, id);
+            reading.push(id);
+        } else {
+            hide(w, id);
+        }
+    }
+    reading
+}
+
+/// No tab reads the Live Log Space `id` now: its sources stop reading (they
+/// are Paused, keeping where they stand and the connection), and its Live
+/// Globs stop looking for new files. Once.
+fn hide(w: Ws, id: u64) {
+    let Some(ls) = shared(id) else { return };
+    if !lock(&ls).set_hidden(true) {
+        return;
+    }
+    log::info!("Live Log Space {id} stopped reading: no tab reads it (rule 44)");
+    crate::warm::check_soon(w);
+}
+
+/// A tab reads the Live Log Space `id` again: its sources read on from
+/// where they stopped (what was written meanwhile comes with the next
+/// pumps, nothing lost or twice), and its Live Globs look once at once.
+fn wake(w: Ws, id: u64) {
+    let Some(ls) = shared(id) else { return };
+    if !lock(&ls).set_hidden(false) {
+        return;
+    }
+    log::info!("Live Log Space {id} reads again: catching up");
+    picker::rescan(w, id);
+}
+
+/// Whether the Live Log Space `id` reads nothing now (its tab was left).
+pub fn is_hidden(id: u64) -> bool {
+    read_space(id, |ls| ls.hidden).unwrap_or(false)
 }
 
 /// Reads what the sources of space `id` sent, builds the space again if it
@@ -815,6 +931,7 @@ fn info_of(ls: &LiveSpace, space: Option<&crate::space::Space>) -> Info {
                 lost: f.lost.as_ref().map(|l| (l.at.clone(), l.tries, l.next.saturating_duration_since(now).as_secs_f32().ceil() as u64)),
                 why: f.lost.as_ref().and_then(|l| l.why.clone()),
                 held: f.held(),
+                errors: f.errors,
             })
             .collect(),
         breaks: Arc::new(breaks),
@@ -1081,6 +1198,7 @@ pub fn install(w: Ws) {
     register(w);
     picker::install(w);
     picker::install_leave(w);
+    watch::install(w);
 }
 
 /// What the Terminal takes before a command runs on the Live Log Space
