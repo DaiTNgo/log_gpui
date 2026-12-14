@@ -93,6 +93,10 @@ fn bookmarks_tsv_moves_into_its_log_space_once_and_bookmarks_stay_with_it() {
     settle(&mut app, 200);
     assert!(card_with(&app, 2, "api slow request"), "{:?}", texts(&app));
 
+    // A note typed on it (each letter is a change of the Bookmarks).
+    app.type_text("id:bm-2-note", "slow on purpose").unwrap();
+    settle(&mut app, 200);
+
     // The tab closed and the Log Space opened again from the sidebar: all three are there.
     app.press("id:close-tab-1").unwrap();
     settle(&mut app, 300);
@@ -102,6 +106,8 @@ fn bookmarks_tsv_moves_into_its_log_space_once_and_bookmarks_stay_with_it() {
     assert!(has(&app, "3 lines"), "{:?}", texts(&app));
     bookmarks_list(&mut app, 1);
     assert!(card_with(&app, 1, "api starting") && card_with(&app, 2, "api slow request"), "list 1 again: {:?}", texts(&app));
+    // The note went with it: the entry holds the Bookmarks as kept when the tab closed.
+    assert_eq!(app.screen().input_text("id:bm-2-note").ok().flatten(), Some("slow on purpose"), "{:?}", texts(&app));
     bookmarks_list(&mut app, 2);
     assert!(card_with(&app, 1, "api first failure") && !shows(&app, "id:bm-card-2"), "list 2 again: {:?}", texts(&app));
     assert!(!cfg.join("bookmarks.tsv").exists(), "nothing writes bookmarks.tsv");

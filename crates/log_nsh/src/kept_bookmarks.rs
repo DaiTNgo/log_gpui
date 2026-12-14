@@ -1,7 +1,8 @@
 //! Bookmarks kept with their Log Space. A Static Log Space keeps its
 //! Bookmarks (those of its File Views too) in `SpaceEntry::bookmarks`, by the
 //! files they were made on and their lines in them ([`Saved`]), not by rows
-//! of a view: while a tab shows the Log Space they follow every change, and
+//! of a view: while a tab shows the Log Space they follow every change (in
+//! `State::mirror`, folded into the entry where it is saved or its tab closes), and
 //! when its lines are read again (its tab closed and opened again, or files
 //! added) they come back from there, in their Bookmarks list, with their
 //! note. A Live Log Space's lines leave its window, so its Bookmarks are not
@@ -48,6 +49,12 @@ struct State {
     /// The lines each Log Space showed when its Bookmarks were last put
     /// back: other lines (read again) put them back again.
     shown: HashMap<u64, Weak<Space>>,
+    /// The Bookmarks of each Static Log Space read now, as kept now: what
+    /// `sync` works out on every change of `kept` (a Note keystroke is one).
+    /// Not in `w.spaces`: writing there on each keystroke wakes every reader of
+    /// the Log Spaces. They go into the entry ([`fold`], [`fold_entry`]) where
+    /// the entry is saved or left behind by its tab.
+    mirror: HashMap<u64, Vec<Saved>>,
 }
 
 thread_local! {
@@ -170,6 +177,10 @@ fn place_waiting(spaces: &mut [SpaceEntry]) -> HashSet<u64> {
                     if e.loaded.is_some() {
                         got.insert(e.id);
                     }
+                    // What it holds now is in the entry first, so it is put back with this one.
+                    if let Some(now) = st.mirror.remove(&e.id) {
+                        e.bookmarks = now;
+                    }
                     e.bookmarks.push(saved);
                 }
                 None => st.waiting.push(saved),
@@ -187,6 +198,27 @@ pub fn finish_migration() {
         if let Err(e) = std::fs::rename(file(), migrated_file()) {
             log::warn!("migrate bookmarks failed: bookmarks.tsv ({}): {}", file().display(), log_core::fail::describe(&e));
         }
+    }
+}
+
+/// Puts into `e` the Bookmarks kept now for it, if it is a Static Log Space
+/// read now: what is saved with it, and what its tab leaves behind when it
+/// closes. `forget`: the entry is no longer read (its tab closes), so what
+/// `sync` held for it goes.
+pub fn fold_entry(e: &mut SpaceEntry, forget: bool) {
+    ST.with(|st| {
+        let mut st = st.borrow_mut();
+        let now = if forget { st.mirror.remove(&e.id) } else { st.mirror.get(&e.id).cloned() };
+        if let Some(now) = now {
+            e.bookmarks = now;
+        }
+    });
+}
+
+/// [`fold_entry`] for each of `spaces` (a copy that is saved).
+pub fn fold(spaces: &mut [SpaceEntry]) {
+    for e in spaces {
+        fold_entry(e, false);
     }
 }
 
@@ -218,7 +250,9 @@ fn sync(w: Ws) {
     for e in spaces.iter().filter(|e| back.contains(&e.id)) {
         let Some(sp) = &e.loaded else { continue };
         kept.bookmarks.retain(|b| b.space >> 16 != e.id);
-        for saved in &e.bookmarks {
+        // As kept the last time (read again), else as the entry holds them (read first).
+        let held = ST.with(|st| st.borrow_mut().mirror.remove(&e.id)).unwrap_or_else(|| e.bookmarks.clone());
+        for saved in &held {
             if let Some((key, rows)) = place_in(e.id, sp, saved) {
                 let id = kept.next_id;
                 kept.next_id += 1;
@@ -235,14 +269,21 @@ fn sync(w: Ws) {
             *t = None;
         }
     }
-    // Kept as they are now, in every Static Log Space read now.
-    for e in spaces.iter_mut() {
-        match (&e.loaded, e.kind) {
-            (Some(sp), SpaceKind::Static) => e.bookmarks = saved_now(e.id, sp, &kept.bookmarks),
-            (_, SpaceKind::Live) => e.bookmarks.clear(),
-            _ => {}
+    // Kept as they are now, for every Static Log Space read now (in `mirror`, not in
+    // the entries: see `State::mirror`).
+    ST.with(|st| {
+        let mut st = st.borrow_mut();
+        st.mirror.retain(|id, _| spaces.iter().any(|e| e.id == *id && e.loaded.is_some() && e.kind == SpaceKind::Static));
+        for e in spaces.iter_mut() {
+            match (&e.loaded, e.kind) {
+                (Some(sp), SpaceKind::Static) => {
+                    st.mirror.insert(e.id, saved_now(e.id, sp, &kept.bookmarks));
+                }
+                (_, SpaceKind::Live) => e.bookmarks.clear(),
+                _ => {}
+            }
         }
-    }
+    });
     if kept != kept_before {
         // A list they were in that is not there now comes back too.
         let mut have = w.bottom.lists.get_untracked();
