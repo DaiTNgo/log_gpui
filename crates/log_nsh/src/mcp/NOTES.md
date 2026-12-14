@@ -274,3 +274,93 @@ For the MCP tools wave (7.4, 7.5) and task 4.5.
   `theme.select`, `log_format.edit_this`, `diagnostics.save`,
   `commands.add_set`, `commands.import`, `live.follow_other`.
 - `on: fn(Ws) -> bool` still reads the window (the View shown).
+
+## The MCP tools on Agent Groups (tasks 6.4, 7.1–7.8, 8.1, 8.4, 8.5)
+
+Ten tools (`tools.rs`): `get_state` (`state.rs`), `list_tabs`,
+`open_group`, `open_tab`, `close_tab` (`groups.rs`), `read_rows`,
+`search_rows` (`rows.rs`), `list_commands`, `run_command` (`cmds.rs`),
+`app_logs`. `tools::INSTRUCTIONS` is what every client is told first.
+
+- **Target** (`target.rs`): `target` is an Agent Tab's id (its View's
+  number, as a string; `tab-7` also reads) or `user` (= `w.shown`, the View
+  the window shows: an Agent Tab while one shows). `resolve(w, target,
+  group, changes)`: a change on an Agent Tab needs its group's code; reads
+  do not; another group's tab is refused. `get_state`, `list_commands`
+  default to `user`; `run_command`, `close_tab` require `target`.
+- **Busy and the log** (8.4, 8.5): every tool of a group calls
+  `target::enter` (busy +1 on the UI thread; the returned `Busy` posts -1
+  when dropped, however the call ends, via `bridge::post`). `logged` gets
+  the group's name through `Who` and writes `MCP <tool> [<name>]: N ms`.
+- **Notes** (8.1): `cmd_ctx::acting(actor, f)` puts the agent's name before
+  everything `w.say` says inside `f` (`state::toast_for` calls `by_agent`).
+  `Ctx::note` says nothing for an Agent Tab (only `told`, for the waiting
+  call: `Groups::said`); `Ctx::shared_note` (Live Pause, Clear, Load more:
+  data every View shares) is always said, with the name.
+- **Waiting** (7.3): `run_command` and `open_tab` use `on_ui_until`
+  (`timeout_s`, default 120, at most 600; past it `target::still_running`).
+  What `run_command` waits for (`cmds::wait_for`), by id:
+  - `navigate.*`: the View's selected line moves, or the Command `note`s
+    (found nothing), or 20 s (a jump onto the line already selected).
+  - `live.load_more`: a file of the Live Log Space shows `Top::Loading`
+    then not, or its held lines change (nothing when it cannot load more).
+  - `devices.*`/`device.*` with `connect` (not `disconnect`) in the id:
+    the Device named by `args.device` (else `args.name`) is `Conn::On`;
+    `Off`/`Lost` after `Connecting` fails; a sign-in question fails with
+    "the user must answer". With `transfer`/`upload`/`download`: every
+    Transfer with an id from `dev.next_transfer` before the run has
+    finished (an error fails the call). **These ids and arg names are a
+    convention for the Device Commands of 5.x**; they also make the
+    Command need Allow devices whatever it declares, gated on that Device.
+  - `terminal./name`: its output and exit code (below). Else: at once.
+- **Terminal Commands** (6.4, `term.rs`): run by name only, through
+  `run_command` with `args: { device?, args?: [word…] }` (`term::TERM_ARGS`,
+  shown by `list_commands` as their schema). Each word is letters, digits
+  and `-_.:/=@,+`, not starting with `-` (`safe_word`): nothing an agent
+  sends can reach a shell as syntax. `/bookmark`, `/clear`, `/help` steps
+  are refused. The Device: `args.device`, else the one the target's Live
+  Log Space follows; gated `Level::Devices` with it. Connected first
+  (`devices::connect_quiet` + 60 ms poll, as the Commands tab), then
+  `engine::run_steps` into a capturing `Sink`; the answer has `output`
+  (stdout+stderr lines, colours stripped), `exit_code` (0 when all ended
+  well, N from the failing step's `exit N`, null when there was none) and
+  `ok`. `terminal.rs` is untouched.
+- **open_tab** (7.2): `space` (+`file`) opens the group's tab
+  (`open_group_tab`); a Static Log Space no tab reads is read again with
+  `Ws::read_quietly(Some(id))` (no tab shows, no note; the tab closes if
+  the read fails); a Live one is followed again (`live::reopen`, gated on
+  its Device) under `state::quietly` (`follow_open` then does not
+  activate). `paths` (absolute or `~/`, checked first: nothing is made for
+  a path that is not there) with `kind` static: the Static Log Space with
+  the same files if there is one, else `read_quietly(None)` makes a new
+  one; then `left_dock::set_made_by` and an "Opened …" note with the
+  agent's name. `kind` live: `live::follow_local` quietly, `made_by` set.
+  The call answers once the tab's View has its lines (`rows`).
+- **list_commands / run_command** (7.4, 7.5): `needs` is
+  `max(c.needs, Control)` (Devices for Terminal and Device work);
+  `runnable` = gate, then `palette_ui::available` for the target's View.
+  `run_command`: gate Control → `user_only` (a `settings.*` Command's `key`
+  on the Agents page, a `devices.*` one setting `agents`) → resolve →
+  gate `needs` (with the Device) → available → `cmd_args::check` →
+  `c.call(Ctx::on(w, view, args, Some(actor)))` under `w.root` and
+  `acting`. The answer: what the Command returned (object keys merged),
+  `on` (toggles, user View only), `message` (a new status-bar note or what
+  the Command `note`d), `view { selected_row, rows, passing }`. A change
+  of an Agent Tab calls `agent_touched` (Follow agent).
+- **get_state** (7.6): `target` (default `user`), `group` (marks `mine`),
+  `include` ⊂ {bookmarks, highlight_rules, settings, log_formats}. `view`
+  (also under the old key `space`): rows, `passing`, search, filter
+  columns (show / show_containing / hide / hide_containing), time range,
+  columns shown / hidden, selected row, Focus Tabs, follow/paused. Groups
+  never carry their code; Devices never a key path, Server id, answer or
+  password; settings carry `user_only` for the Agents page.
+- **read_rows / search_rows** (7.7): `space` or `target` (+`group`);
+  `filtered` needs `target` and reads the View's `passing` (refused while
+  it is being worked out for the rows shown); search intersects with it.
+
+Hooks outside `mcp/`: `cmd_ctx.rs` (`acting`, `by_agent`, `shared_note`,
+`told`), `agent_group.rs` (`Groups::said`), `state.rs` (`toast_for` →
+`by_agent`; `quietly`/`is_quiet`; `read_quietly` and `read`'s `quiet`),
+`live/mod.rs` (`follow_open` skips activate when quiet; Pause/Clear/Load
+more `shared_note`), `left_dock.rs` (`set_made_by` used). No edit to
+`palette_ui.rs` or `terminal.rs`.

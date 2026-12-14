@@ -52,11 +52,11 @@ fn off_ui<R: Send + 'static>(app: &mut Headless, f: impl Future<Output = R> + Se
 }
 
 fn read(app: &mut Headless, space: Option<u64>, from_row: u64, count: u64) -> Result<Value, String> {
-    off_ui(app, testing::read_rows(ReadRows { space, from_row, count }))
+    off_ui(app, testing::read_rows(ReadRows { space, from_row, count, ..Default::default() }))
 }
 
 fn find(app: &mut Headless, query: &str, regex: bool, from_row: u64, limit: u64) -> Result<Value, String> {
-    let a = SearchRows { space: None, query: query.to_string(), regex, from_row, limit };
+    let a = SearchRows { space: None, query: query.to_string(), regex, from_row, limit, ..Default::default() };
     off_ui(app, testing::search_rows(a))
 }
 
@@ -164,9 +164,9 @@ fn read_rows_and_search_rows() {
     app.wait(Duration::from_millis(300)).unwrap();
     assert_eq!(off_ui(&mut app, testing::shown_space()), None);
     let e = read(&mut app, Some(id), 0, 10).unwrap_err();
-    assert!(e.contains("not loaded") && e.contains("open it"), "{e}");
-    let e = off_ui(&mut app, testing::search_rows(SearchRows { space: Some(id), query: "api".into(), regex: false, from_row: 0, limit: 5 })).unwrap_err();
-    assert!(e.contains("not loaded"), "{e}");
+    assert!(e.contains("not opened") && e.contains("open_tab"), "{e}");
+    let e = off_ui(&mut app, testing::search_rows(SearchRows { space: Some(id), query: "api".into(), regex: false, from_row: 0, limit: 5, ..Default::default() })).unwrap_err();
+    assert!(e.contains("not opened"), "{e}");
     assert_eq!(off_ui(&mut app, testing::shown_space()), None, "the tool opened no tab");
     // No log tab: `space` left out is an error.
     let e = read(&mut app, None, 0, 10).unwrap_err();
