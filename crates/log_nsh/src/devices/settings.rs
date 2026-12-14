@@ -265,8 +265,8 @@ fn route(v: View, w: Ws, n: &str, d: &Device) -> View {
         choices.push((o.clone(), d.jump.as_deref() == Some(o.as_str()), format!("set-jump-{o}"), Box::new(move || edit(w, &n, |d| d.jump = Some(o2.clone())))));
     }
     let route = match &d.jump {
-        Some(j) => format!("This Mac → {j} → {}", d.name),
-        None => format!("This Mac → {}", d.name),
+        Some(j) => format!("{} → {j} → {}", crate::os_words::this_computer_here(), d.name),
+        None => format!("{} → {}", crate::os_words::this_computer_here(), d.name),
     };
     v.child(section("Route", "Go through a Jump Server when this machine is not reachable directly.")).child(segments(choices)).child(mono(route).text_size(px(font::SM)).text_color(rgb(pal::MUTED.get())).pt(px(sp::SM)).test_id("set-route"))
 }

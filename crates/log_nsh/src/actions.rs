@@ -176,13 +176,13 @@ impl Ws {
         if let Some((path, name)) = file {
             out.push(Item {
                 sub: None,
-                label: "Reveal in Finder",
+                label: crate::os_words::reveal_label_here(),
                 sep: false,
                 run: Box::new(move || {
                     let (path, name) = (path.clone(), name.clone());
                     self.root.run(|| spawn(async move {
                         match nsh_core::element::reveal_path(path).await {
-                            Ok(()) => self.say(format!("Showed {name} in Finder")),
+                            Ok(()) => self.say(crate::os_words::revealed_here(&name)),
                             Err(e) => self.say(format!("Could not show {name}: {e}")),
                         }
                     }));

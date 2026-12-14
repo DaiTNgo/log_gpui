@@ -6,7 +6,7 @@
 
 use crate::device::SignIn;
 use crate::kit::*;
-use crate::live::THIS_MAC;
+use crate::os_words::LOCAL_DEVICE;
 use crate::picker::{self, Recent, Verb};
 use crate::saved::SpaceKind;
 use crate::space::{file_names, numbered, space_name};
@@ -207,7 +207,7 @@ impl Default for PkOpts {
 fn into_ok(w: Ws, id: u64, follow: bool) -> bool {
     let kind = w.spaces.with(|v| v.iter().find(|e| e.id == id).map(|e| e.kind));
     if follow {
-        kind == Some(SpaceKind::Live) && crate::live::is_live(w, id) && crate::live::device_of(w, id).as_deref() == Some(THIS_MAC)
+        kind == Some(SpaceKind::Live) && crate::live::is_live(w, id) && crate::live::device_of(w, id).as_deref() == Some(LOCAL_DEVICE)
     } else {
         kind == Some(SpaceKind::Static)
     }
@@ -674,7 +674,7 @@ fn local_into_opts(w: Ws, seg_ids: bool) -> Vec<Opt> {
         } else {
             let why = match (follow, live) {
                 (true, false) => "Static — can't follow".to_string(),
-                (true, true) => format!("Live on {}", crate::live::device_of(w, id).unwrap_or_default()),
+                (true, true) => format!("Live on {}", crate::os_words::shown_device_here(&crate::live::device_of(w, id).unwrap_or_default())),
                 (false, _) => "Live — opens no files as they are".to_string(),
             };
             v.push(opt_off(e.name.clone(), why, format!("pk-into-off-{id}")));
@@ -1042,9 +1042,9 @@ fn start_list(w: Ws) -> View {
         o.quick.set(true);
         pk_field.focus();
     }));
-    v = v.child(head("This Mac".into()));
+    v = v.child(head(crate::os_words::this_computer_here().into()));
     v = v.child(row(ic::FOLDER, pal::HINT.get(), "~/".into(), "your home folder: tick files in it, or type a path above".into(), String::new()).test_id("pk-home").on_press(move || nav(w, "~/")));
-    v.child(row(ic::MAC, pal::HINT.get(), "Browse this Mac…".into(), "the system's open dialog".into(), String::new()).test_id("pk-browse").on_press(move || w.browse_mac()))
+    v.child(row(ic::COMPUTER, pal::HINT.get(), crate::os_words::browse_label_here(), "the system's open dialog".into(), String::new()).test_id("pk-browse").on_press(move || w.browse_mac()))
 }
 
 // ----- Back: where the picker was before ------------------------------------------

@@ -339,7 +339,7 @@ pub fn create_set(w: Ws) {
         return;
     }
     let Some(root) = w.term.loaded.with(|l| l.root.clone()) else {
-        w.say("No Project here yet: open a log file from this Mac first".into());
+        w.say(format!("No Project here yet: open a log file from {} first", crate::os_words::this_computer_lower_here()));
         return;
     };
     let f = model::sets_dir().join(format!("{name}.toml"));
@@ -449,7 +449,7 @@ pub fn import(w: Ws, path: &Path) {
         Err(e) => return w.say(format!("{}: {e}", path.display())),
     };
     let Some(root) = w.term.loaded.with(|l| l.root.clone()) else {
-        return w.say("No Project here yet: open a log file from this Mac first".into());
+        return w.say(format!("No Project here yet: open a log file from {} first", crate::os_words::this_computer_lower_here()));
     };
     let base = model::set_name(path);
     let name = if set_taken(w, &base) { (2..).map(|i| format!("{base}-{i}")).find(|n| !set_taken(w, n)).expect("free") } else { base };

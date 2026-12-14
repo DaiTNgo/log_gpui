@@ -82,6 +82,7 @@ mod layers;
 mod left_dock;
 mod live;
 mod marks;
+mod os_words;
 mod more_cmds;
 mod log_format_ui;
 mod page;
