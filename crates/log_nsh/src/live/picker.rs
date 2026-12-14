@@ -848,11 +848,13 @@ fn start_row(w: Ws) -> impl IntoElement {
 /// Into: a new Live Log Space or one following this Device (Copy: a new Static one).
 fn into_row(w: Ws) -> impl IntoElement {
     let o = w.pk.opt;
+    // A memo of the typed Device's name, so the folder and file name typed after it leave the row alone.
+    let typed = computed(move || typed_parts(w).0);
     dynamic(move || {
         if o.copy.get() {
             return orow("Into", view().child(ui("a new Static Log Space").text_size(px(font::MONO)).text_color(rgb(pal::FG2.get()))));
         }
-        let (d, _, _) = typed_parts(w);
+        let d = typed.get();
         let items = into_opts(w, &d, true).into_iter().filter(|x| x.ok).take(4).map(|x| (if x.id.ends_with("-new") { "New Log Space".to_string() } else { x.label.trim_end_matches(" (Live)").to_string() }, x.on, x.id, x.pick)).collect();
         orow("Into", seg(items))
     })
