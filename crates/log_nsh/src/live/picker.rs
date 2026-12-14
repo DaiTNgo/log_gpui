@@ -146,7 +146,11 @@ pub fn install(w: Ws) {
                 spawn(async move {
                     let (d2, dir2) = (d.clone(), dir.clone());
                     let r = blocking(move || device::remote().list(&d2, &dir2)).await.unwrap_or_else(|e| Err(e.to_string()));
-                    if seed {
+                    // Still only the Device typed: typing on (`prod-2:/var/log/c/c.log`)
+                    // passes through `prod-2`, and its Default Logs must not win over
+                    // the path typed meanwhile.
+                    let still = w.pk.q.with_untracked(|q| matches!(parse(q), Some(Typed::Device(n)) if n == d.name));
+                    if seed && still {
                         // The Default Logs: files as named, and the logs in a folder named.
                         let mut t = Vec::new();
                         for p in default_logs(&d) {
