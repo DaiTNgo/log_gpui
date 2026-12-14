@@ -29,7 +29,7 @@
 //! The commands it runs are the Commands': their files are read by
 //! [`crate::commands::model`], their steps run by [`crate::commands::engine`].
 
-use crate::commands::engine::{Sink, Step, run_steps, steps_on};
+use crate::commands::engine::{Sink, Step, needs_value, run_steps, steps_on};
 use crate::commands::model::{Loaded, Source, TermCmd, builtins, load, project_file, set_files, set_name, stamp, user_file};
 use crate::device::Device;
 use crate::kit::*;
@@ -325,7 +325,7 @@ fn run_bound(w: Ws, name: &str) {
         return crate::commands::run_in_tab(w, &c);
     }
     show(w);
-    if c.args.starts_with('<') {
+    if needs_value(&c.args) {
         w.term.q.set(format!("/{} ", c.name));
         focus(w);
     } else {
@@ -433,7 +433,7 @@ fn complete(w: Ws) {
 fn submit(w: Ws) {
     let t = w.term;
     if let Some(c) = listed(w).and_then(|v| v.get(t.sel.get()).cloned()) {
-        if c.args.starts_with('<') {
+        if needs_value(&c.args) {
             complete(w);
             return;
         }
@@ -774,7 +774,7 @@ fn console_menu(w: Ws, at: Point<Points>) {
 
 /// Runs a pinned command (one that takes `<args>` is typed in the prompt instead).
 fn run_pinned(w: Ws, c: &TermCmd) {
-    if c.args.starts_with('<') {
+    if needs_value(&c.args) {
         w.term.q.set(format!("/{} ", c.name));
         focus(w);
     } else {
@@ -904,7 +904,7 @@ fn pins_row(w: Ws) -> View {
     let mut row = view().flex_row().flex_wrap().items_center().gap(px(sp::SM)).pt(px(sp::SM)).pl(px(sp::XL2)).pr(px(sp::LG)).label("Pinned commands").test_id("term-pins");
     for c in &pins {
         let key = if c.key.is_empty() { String::new() } else { format!("  {}", key_label(&c.key)) };
-        let tip_text = if c.args.starts_with('<') { format!("Fill /{} in the prompt: it needs {}{key} · right-click for more", c.name, c.args) } else { format!("Run /{} on {dn}{key} · right-click for more", c.name) };
+        let tip_text = if needs_value(&c.args) { format!("Fill /{} in the prompt: it needs {}{key} · right-click for more", c.name, c.args) } else { format!("Run /{} on {dn}{key} · right-click for more", c.name) };
         let (run_c, menu_c) = (c.clone(), c.clone());
         let mut chip = row_btn()
             .h(px(size::BTN_SM))

@@ -299,6 +299,13 @@ fn commands_run_from_where_they_are_managed() {
     assert!(!shows(&app, "id:cmd-res-args") && ran(&fake).len() == before && status(&app) == "Not run yet", "{:?}", texts(&app));
     click(&mut app, "cmd-res-run");
     until(&mut app, "asked", |a| shows(a, "id:cmd-res-args"));
+    // Enter with no value: it says which one it needs, and nothing runs.
+    app.submit("id:cmd-res-args").unwrap();
+    until(&mut app, "the value is needed", |a| status(a) == "failed" && has(a, "/logs needs <service>: /logs <service> · nothing ran"));
+    assert_eq!(ran(&fake).len(), before);
+    // Run again asks once more (no value was kept).
+    click(&mut app, "cmd-res-again");
+    until(&mut app, "asked", |a| shows(a, "id:cmd-res-args"));
     app.type_text("id:cmd-res-args", "api").unwrap();
     app.submit("id:cmd-res-args").unwrap();
     until(&mut app, "logs ran", |a| has(a, "logs api on stg-1"));

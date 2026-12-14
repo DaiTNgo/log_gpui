@@ -56,7 +56,7 @@ pub fn vars_of(script: &str) -> Vec<String> {
         rest = &rest[i + 1..];
         let Some(j) = rest.find('}') else { break };
         let v = &rest[..j];
-        if !v.is_empty() && v.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') && v != "args" && v != "device" && !v.chars().all(|c| c.is_ascii_digit()) && !out.iter().any(|x| x == v) {
+        if !v.is_empty() && v.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') && v != "args" && v != "device" && v != "user" && !v.chars().all(|c| c.is_ascii_digit()) && !out.iter().any(|x| x == v) {
             out.push(v.to_string());
         }
         rest = &rest[j + 1..];
@@ -828,6 +828,9 @@ mod tests {
     fn a_script_takes_its_named_values() {
         assert_eq!(vars_of("sudo systemctl restart {service}\nsystemctl status {service} | head -{n}"), vec!["service", "n"]);
         assert!(vars_of("echo {1} {args} {device}").is_empty());
+        // `{user}` is the Device's, as `{device}`: never asked.
+        assert!(vars_of("ssh {user}@{device} uptime").is_empty());
+        assert_eq!(args_for("chown {user} {path}", ""), "<path>");
         assert_eq!(args_for("restart {service}", ""), "<service>");
         assert_eq!(args_for("curl -d order={1}", "<order>"), "<order>");
         assert_eq!(args_for("df -h", "<x>"), "");
