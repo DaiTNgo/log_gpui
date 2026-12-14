@@ -177,7 +177,9 @@ fn rows_of(w: Ws, id: u64) -> Vec<usize> {
 /// whatever columns show). A click on it goes to it in the view; × takes it
 /// out of the Bookmark. `dim` is a line in a gap, shown but not kept.
 fn card_line(w: Ws, c: Card, row: usize, dim: bool, can_x: bool) -> View {
-    let Some(sp) = w.file.get() else { return view() };
+    // Untracked: the row's `dynamic` tracks `build`, so a Live batch that only
+    // adds rows at the end does not make the line again (its `when(can_x)` too).
+    let Some(sp) = w.file.get_untracked() else { return view() };
     let (line, _) = sp.space.raw(row).unwrap_or_default();
     let num = sp.space.place(row).map_or(row + 1, |(_, l)| l + 1);
     let paint = w.paint_of(row, &line);
@@ -236,7 +238,7 @@ fn gone_line(w: Ws, c: Card, file: usize, seq: i64, num: usize, can_x: bool) -> 
 /// "10:00:12 · 2.4 s": the time of the card's first line held, then the Δt
 /// of its lines when two of them or more have a timestamp.
 fn card_time(w: Ws, b: &Bookmark) -> String {
-    let time = w.file.with(|f| f.as_ref().and_then(|f| b.rows.first().and_then(|&r| f.space.parsed(r, 1).first().map(|r| clock(r.time()))))).unwrap_or_default();
+    let time = w.file.with_untracked(|f| f.as_ref().and_then(|f| b.rows.first().and_then(|&r| f.space.parsed(r, 1).first().map(|r| clock(r.time()))))).unwrap_or_default();
     match w.bookmark_span(b) {
         Some(span) if time.is_empty() => span.text(),
         Some(span) => format!("{time} · {}", span.text()),
@@ -443,7 +445,10 @@ pub fn bookmarks_tab(w: Ws) -> View {
     });
     let rows = computed(move || {
         let open = marks.open_gaps.get();
-        let sp = w.file.get();
+        // `build`, not `file`: a Live batch only adds rows at the end, and the rows
+        // this reads (their files) stay as they were.
+        let _ = w.build.get();
+        let sp = w.file.get_untracked();
         let one_file = sp.as_ref().is_some_and(|f| f.space.files.len() == 1);
         let file_of = |r: usize| sp.as_ref().and_then(|f| f.space.place(r)).map(|(g, _)| g);
         shown.with(|s| items(&s.list, s.target, &open, one_file, file_of))
@@ -451,7 +456,13 @@ pub fn bookmarks_tab(w: Ws) -> View {
     let list = nsh_core::element::list(move || rows.with(Vec::len), move |at| {
         let item = computed(move || rows.with(|v| v.get(at.index()).cloned()));
         view().child(dynamic(move || match item.get() {
-            Some(item) => item_view(w, item),
+            Some(item) => {
+                // The cards read the file untracked (`card_head`, `card_line`): this is
+                // what makes them again, and only when the Log Space is replaced, not
+                // for a Live batch, which would take the Note field's caret.
+                let _ = w.build.get();
+                item_view(w, item)
+            }
             None => view(),
         }))
     })
