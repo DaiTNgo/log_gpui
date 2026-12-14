@@ -1,5 +1,7 @@
 # 0001. Unified Horizontal Scroll with Sticky Columns
 
+> Partly superseded (2026-12-14): there are no Sticky Columns. Every column scrolls sideways with the others under the one full-width scrollbar, which is kept.
+
 ## Context
 
 In the log viewer canvas, data rows can be extremely long (when word wrap is disabled), requiring horizontal scrolling. Users need to pin specific metadata columns (such as `TIMESTAMP`, `LEVEL`, or `MODULE`) to keep them visible while scrolling through long payloads.

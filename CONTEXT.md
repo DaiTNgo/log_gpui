@@ -24,7 +24,7 @@ _Avoid_: File tab, single view.
 
 **Pinned Tab**:
 A tab of the tab strip kept at its start. It moves in front of the other tabs, shows a pin in place of the close button, and stays when Close Others, Close to the Left/Right or Close All run and when `⌘W` is pressed on it; clicking its pin closes it. Like every tab, it is kept across restarts. The right-click menu of a tab also copies the path of a File View's file, shows it in Finder, and shows its Log Space in the sidebar.
-_Avoid_: Pin Toggle (that pins a column), frozen tab, sticky tab.
+_Avoid_: frozen tab, sticky tab.
 
 **Source Column**:
 The column in a Log Space's Parsed View that names each row's Source File, right after TIMESTAMP, in a Log Space of two files or more only. It is pinnable and filterable. Whether it shows, in the Main View and the Bottom View alike, is its switch in the Columns section, kept by the Log Space; a new Log Space takes it from the "Source Column" setting, which also sets it in any Log Space whose switch was never changed (ADR-0021).
@@ -48,8 +48,16 @@ The floating box, opened with ⌘K, that runs any Command by typing words of its
 _Avoid_: Command bar, action menu.
 
 **MCP Server**:
-The server inside the running app that lets an AI agent (Claude Code or another MCP client) see what the app has open, read and search the rows of a Log Space, list the Commands of the Command Palette and read the app's own log. It is off until switched on in Settings › Agents, listens on `127.0.0.1` only at the port set there, and answers only requests that carry the app's token, never one sent by a web page. Running Commands needs "Allow control" as well; a Terminal Command is never run through it. What it reads never changes what the user sees: the tabs, selection, Search, Filter and scroll stay as they are (ADR-0023).
+The server inside the running app that lets an AI agent (Claude Code or another MCP client) see what the app has open, read and search the rows of a Log Space, list the Commands of the Command Palette and read the app's own log. It is off until switched on in Settings › Agents, listens on `127.0.0.1` only at the port set there, and answers only requests that carry the app's token, never one sent by a web page. It has three levels of permission, each a switch only the user turns on: reading (MCP Server on), "Allow control" (running Commands, with their arguments, and changing Filter, Search, Settings and Log Spaces) and "Allow devices" (connecting a Device, Transfers and Terminal Commands, only on a Device ticked "Agents may use this Device"). Within the switches an agent may do whatever the user can, but for one thing: on a Device it runs only a named Terminal Command, never shell text of its own. Reading never changes what the user sees. Every call that changes something names what it acts on: an Agent Tab, or `user` for the tab the user is looking at (ADR-0023, ADR-0025).
 _Avoid_: API, remote control, plugin, agent (that is the client, not the server).
+
+**Agent Group**:
+The tabs one agent works in, drawn together in the tab bar under the agent's name and one colour, and folded into one chip that spins while the agent works. It is a place to work beside the user, not a limit on what the agent may do: the agent looks into a problem there while the user goes on in their own tabs. An agent opens it through the MCP Server and names it in its later calls, so it takes it up again after reconnecting. It stays, marked idle, when the agent disconnects, until the user closes it; it is not kept across restarts. At most four at once, of eight tabs each. Its "Follow agent" switch, off at first, makes the window show whichever Agent Tab the agent last acted on; with it off the app never changes the tab shown for an agent.
+_Avoid_: Agent session, agent window, sandbox, workspace.
+
+**Agent Tab**:
+A tab of an Agent Group: a view of a Log Space that is the agent's own, with its own Search, Filter, Time Range, columns, selected line and Focus Tabs, also when the user has a tab on the same Log Space. It shows the same lines as the user's tab (those arriving in a Live Log Space too) and reads no file again. The docks, the Bottom View's layout and the Inspector's place are the window's, not the tab's. The agent works in it without it being shown; the user may click it to watch, and may change it, the last change standing. "Apply to my view" copies its Filter, Search and columns to the user's tab of that Log Space. What an agent marks is not the tab's: Bookmarks and Markers belong to lines, show in every view and say which agent made them.
+_Avoid_: Agent view, shadow tab, background tab.
 
 **Static Log Space**:
 A Log Space that is a fixed import of local files, Archive Entries or Remote Copies. It shows its local files as they are on disk and reads one again when it changes; it has no Live/Pause, Follow or Generation. It is made by choosing "Static" on the New Log Space switch, or by dropping files on the window with no dialog open: it is then created at once and named after the first file.
@@ -64,7 +72,7 @@ A text file inside an Archive, added to a Static Log Space and shown as `<archiv
 _Avoid_: Extracted file, unpacked file.
 
 **Live Log Space**:
-A Log Space that follows files as they are written, on one timeline, all from one place: either Local Live Files on this computer, or Remote Files and Remote Commands on one Device. It never mixes Devices, nor this computer with a Device; files from elsewhere go into another Live Log Space. Its files are read-only and keep receiving new lines while one of its tabs is the open tab; leaving the tab stops them but keeps the connection to the Device. It is made by choosing "Live" on the New Log Space switch.
+A Log Space that follows files as they are written, on one timeline, all from one place: either Local Live Files on this computer, or Remote Files and Remote Commands on one Device. It never mixes Devices, nor this computer with a Device; files from elsewhere go into another Live Log Space. Its files are read-only and keep receiving new lines while one of its tabs is open, shown or not: a Remote Command loses no line while another tab is shown, at the cost of reading and laying out lines nobody sees. Closing its last tab stops them and lets go of a connection to a Device that nothing else uses. It is made by choosing "Live" on the New Log Space switch.
 _Avoid_: Remote Log Space, remote space, tail space, SSH space, server space, remote tab.
 
 **Local Live File**:
@@ -186,7 +194,7 @@ The one Terminal of a Live Log Space that follows a Device, a group of the Botto
 _Avoid_: Shell, console, SSH session, Remote Command (that is a source of log lines).
 
 **Terminal Command**:
-A named action run from the Terminal with `/` and its arguments, such as `/launch home` or `/restart api`, each with its own Shortcut. It comes from one of three places, a later one hiding an earlier one of the same name: built into the app (`/launch`, `/bookmark`, `/clear`, `/help`), the user's own (kept with the app, in every Project), or the Project's (`.logviewer/commands.toml`, shared by whoever opens the Project). It is written once and runs on whichever Device the Live Log Space listens to (or this computer): its script is sent over that Device's connection each time and never installed on the Device. It names the Connection Types it runs on and is not offered on a Device of another type. It may use its arguments and Device Variables, ask before running, and be pinned to the Terminal's input row; a pinned one runs on a click, and a right click offers Run, Edit… (the Commands dock and the command; not for a built-in) and Unpin. Its Shortcut runs it from anywhere in a Log Space that has a Terminal, without taking the focus from where the user is reading; where no Terminal is, its Shortcut runs it in its Commands tab, as a double click in the Commands dock does. The Command Palette offers it too.
+A named action run from the Terminal with `/` and its arguments, such as `/launch home` or `/restart api`, each with its own Shortcut. It comes from one of three places: built into the app (`/launch`, `/bookmark`, `/clear`, `/help`), whose names no other command can take (one that tries is not read, and the Commands dock says why; a Project changes what `/launch` runs with its `launch` script instead), the user's own (kept with the app, in every Project), or the Project's (`.logviewer/commands.toml`, shared by whoever opens the Project); of the same name, the Project's hides a Command Set's, which hides the user's. It is written once and runs on whichever Device the Live Log Space listens to (or this computer): its script is sent over that Device's connection each time and never installed on the Device. It names the Connection Types it runs on and is not offered on a Device of another type. It may use its arguments and Device Variables, ask before running, and be pinned to the Terminal's input row; a pinned one runs on a click, and a right click offers Run, Edit… (the Commands dock and the command; not for a built-in) and Unpin. Its Shortcut runs it from anywhere in a Log Space that has a Terminal, without taking the focus from where the user is reading; where no Terminal is, its Shortcut runs it in its Commands tab, as a double click in the Commands dock does. The Command Palette offers it too.
 It is also run from where it is managed, needing no Log Space open: in the Commands dock a click opens it in its Commands tab to edit it and a double click runs it there, as a Device's row in the Devices dock. Run that way it runs on a Device chosen for it, never on the Device of the Log Space shown: the one Device it can run on (those saved whose Connection Type runs commands, within its Command Set's Devices), else the one picked from a "Run on" list, connected ones first, asked on every double click (Esc runs nothing); none says why. A Device not connected is connected first, without opening its tab or its Shell, its Sign-in Prompt and host key asked where the command runs; closing the Commands tab lets go of that connection when nothing else uses it. What it prints shows only in the result view of its Commands tab, never in a Device's Shell or a Log Space's Terminal. The Commands tab has two views, as a Device's tab: the form that edits it, and the result view (the command, its Device, where it is, Run again and Stop, then each step's command line and what it printed; Copy, Copy all). The tab keeps its Device and the values typed last for Run again, for this run of the app. The values it takes are asked in the result view; a step that only has a meaning in a Log Space's Terminal (`/bookmark`, `/clear`, `/help`) is skipped with a note; a step that fails stops the rest.
 _Avoid_: Slash command, macro, alias, Device script, remote script (it lives in the app, not on the Device).
 
@@ -307,41 +315,23 @@ _Avoid_: Gap row, pause marker, delta row.
 ### Canvas, Search and Filter
 
 **Column Header**:
-The top-anchored label area of a data column providing title identification, resize handling, and column-level controls (the Sticky Column pin). The Main View and the Bottom View each have one, with the same columns, named as the Log Format names them. Its right-click menu has "Hide column" (not on TIMESTAMP or MESSAGE, which always show), undone with ⌘Z, and "Columns…"; while columns are switched off, "+N hidden" at its end opens the Columns section. A column is never renamed there (ADR-0021).
+The top-anchored label area of a data column providing title identification and resize handling. The Main View and the Bottom View each have one, with the same columns, named as the Log Format names them. Its right-click menu has "Hide column" (not on TIMESTAMP or MESSAGE, which always show), undone with ⌘Z, and "Columns…"; while columns are switched off, "+N hidden" at its end opens the Columns section. A column is never renamed there (ADR-0021).
 _Avoid_: Column title, table header.
 
-**Sticky Column**:
-A data column that retains its natural position at `scroll_x = 0`, but remains anchored to the left margin (immediately adjacent to the Gutter or preceding sticky columns) when the table is scrolled horizontally.
-_Avoid_: Frozen column, locked column, fixed column.
-
-**Pin Toggle**:
-The interactive affordance on a Column Header used to anchor or release a Sticky Column.
-_Avoid_: Pin button, freeze switch.
-
-**Pin Toggle State**:
-- `Unpinned (Idle)`: Hidden to preserve content-as-hero minimalism.
-- `Unpinned (Hover)`: Revealed with muted emphasis (`text_muted`) on Column Header hover.
-- `Pinned (Active)`: Persistently visible with accent emphasis (`text_accent`).
-- `Pinned (Hover)`: Indicated with release affordance (`PushPinSimpleSlash`) for unpinning.
-
 **Gutter**:
-The persistent non-scrolling leftmost margin displaying line numbers and row markers, permanently anchored by domain rule. Clicking or dragging in it makes a Line Selection; a bar in it marks lines that are in a Bookmark.
+The leftmost margin of the Main View and of the Bottom View, displaying line numbers and row markers. It never scrolls sideways: the columns scroll under it, so line numbers stay in view while a long MESSAGE is read. It is the only part of a view that stays put; no column is pinned. While the columns are scrolled sideways, a soft shadow on its right edge says some are hidden under it. Clicking or dragging in it makes a Line Selection; a bar in it marks lines that are in a Bookmark.
 _Avoid_: Margin, line number bar.
 
 **Unified Canvas**:
-The continuous scrollable rendering surface encompassing both sticky and free-scrolling columns, governed by a single full-width horizontal scrollbar. It shows the columns switched on in the Columns section, the same as the Bottom View; TIMESTAMP and MESSAGE always show (ADR-0021).
+The continuous scrollable rendering surface holding every column, scrolled sideways as one by a single full-width horizontal scrollbar; no column is pinned. It shows the columns switched on in the Columns section, the same as the Bottom View; TIMESTAMP and MESSAGE always show (ADR-0021).
 _Avoid_: Split pane, dual grid.
 
-**Partition Divider**:
-The visual boundary (subtle vertical border and scroll shadow) marking the rightmost edge of anchored columns when content scrolls underneath.
-_Avoid_: Split line, separator.
-
 **Dynamic Column Width**:
-A computed column width derived from the maximum character length of ingested field values and scaled by monospace character advance width, protected from collapse by a minimal `min_width` safety floor with no arbitrary maximum.
+A computed column width derived from the maximum character length of ingested field values and scaled by monospace character advance width, protected from collapse by a minimal `min_width` safety floor with no arbitrary maximum. A column follows it until the user sets its width with the Column Resize Handle.
 _Avoid_: Fixed width, hardcoded width.
 
 **Column Resize Handle**:
-The interactive boundary between adjacent Column Headers that supports dragging to resize or double-clicking to trigger Auto-fit.
+The interactive boundary at the right edge of a Column Header: dragging it sets the column's width, double-clicking it returns the column to Auto-fit. Every column has one except MESSAGE, which is always as wide as its longest value. A width set by hand holds even when longer values come, until Auto-fit is chosen again. It is one width per column for the Main View and the Bottom View together, kept with the Log Space across restarts and while the column is hidden. ⌘Z does not undo it; Auto-fit is the way back.
 _Avoid_: Divider, column split.
 
 **Auto-fit**:
@@ -509,12 +499,10 @@ L29. **Closing The Device Tab Disconnects**: The Devices list says only what eac
 
 **Canvas, Search and Filter**
 
-1. **Default Pin State**: Only the Gutter is anchored by default. All data columns (`TIMESTAMP`, `LEVEL`, `MODULE`, `MESSAGE`) start in their unpinned state.
-2. **Pinnability**: The Gutter is always anchored; MESSAGE can never be pinned. TIMESTAMP, LEVEL, MODULE, the Source Column and every Field Column can be pinned.
-3. **Order Preservation**: Pinned columns always keep the view's column order (TIMESTAMP → LEVEL → MODULE → Source → Field Columns in the Bottom View's order by source), whatever order they were pinned in.
-4. **Unified Scrolling**: The horizontal scrollbar always spans the full viewport width. Toggling a pin never shifts or resizes the scrollbar element itself.
+4. **Unified Scrolling**: The horizontal scrollbar always spans the full viewport width. Every column scrolls sideways with the others; none is pinned (sticky columns were dropped, superseding ADR-0001).
+4a. **Columns Line Up**: In a view, each column starts and ends at the same horizontal position on every row and right under its Column Header, whatever its text holds (wide characters, emoji, right-to-left text, tabs). Text longer than its column never pushes the next column. The Main View and the Bottom View each line up on their own.
 5. **No Word Wrap**: The canvas operates strictly in unconstrained horizontal mode (`ListHorizontalSizingBehavior::Unconstrained`). Word wrap is permanently deprecated.
-6. **Open Dynamic Sizing with Hitbox Safety Floor**: Columns auto-size to fit their longest content without any arbitrary `max_width` ceiling. A minimal `min_width` safety floor (~36–48px) strictly protects the interactive hitbox so columns cannot be collapsed into an unclickable zero-width state.
+6. **Open Dynamic Sizing with Hitbox Safety Floor**: Columns auto-size to fit their longest content without any arbitrary `max_width` ceiling, unless the user set a width by hand. A cell narrower than its text ends it with "…" (a Column Header's name too); MESSAGE is never cut. A minimal `min_width` safety floor (~36–48px) strictly protects the interactive hitbox so columns cannot be collapsed into an unclickable zero-width state.
 7. **Search Is Line-Wide**: A Search Expression matches against the whole raw line, never against a single column or field. Hiding a column does not change what matches. Each shown cell paints the Matches it holds; a Match line whose Matches are all in hidden columns (or in text no column shows) has a mark in the Gutter whose tooltip names those columns.
 8. **Search Is Case-Insensitive**: There is no match-case option. Case is folded per Unicode (e.g. `Đ` matches `đ`).
 8a. **Search Is Diacritic-Sensitive**: Diacritics are never ignored. `lỗi` matches only `lỗi`, and `loi` does not match `lỗi`. Composed and decomposed forms of the same character match each other. Filter string comparisons follow the same Unicode rules.
