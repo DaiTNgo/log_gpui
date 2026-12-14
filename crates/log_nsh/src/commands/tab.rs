@@ -627,18 +627,36 @@ fn ask_values(w: Ws, page: &str) -> View {
         .child(ui("Esc cancels").text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())))
 }
 
-/// "Run /restart on prod-2?" before a command that asks runs: Enter (or
-/// Run) runs it, Esc (or Cancel) runs nothing.
+/// "Run /restart on prod-2?" before a command that asks runs, with why it
+/// asks and what it runs: Run runs it, Cancel runs nothing. Its Run takes
+/// the keyboard focus, and Enter (runs) and Esc (cancels) answer only while
+/// it has it: a key pressed elsewhere (a field, a popup, Find) never does.
+/// A click on the card gives it the focus again.
 fn confirm_run(w: Ws, page: &str) -> View {
     let Some(d) = untracked(|| draft(w, page)) else { return view() };
     let args = d.confirm.clone().unwrap_or_default();
     let what = if args.is_empty() { format!("/{}", d.name) } else { format!("/{} {args}", d.name) };
     let on = d.dev.clone().unwrap_or_default();
+    let why = run::why_asked(w, &what, untracked(|| w.dev.get(&on)).as_ref());
     let (p1, p2, p3, p4) = (page.to_string(), page.to_string(), page.to_string(), page.to_string());
-    let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
-    on_key_with("escape", always, move |_| run::cancel(w, &p3));
-    on_key_with("enter", always, move |_| run::confirmed(w, &p4));
-    view()
+    let run_ref = element_ref();
+    let focused = signal(false);
+    set_timeout(std::time::Duration::from_millis(30), move || run_ref.focus());
+    // The keys of the question, only while its Run has the focus.
+    let keys = when(move || focused.get(), move || {
+        let (p3, p4) = (p3.clone(), p4.clone());
+        on_key_with("escape", KeyOptions::default(), move |_| {
+            run_ref.blur();
+            run::cancel(w, &p3);
+        });
+        // Before the focused Run's own press (the same answer).
+        on_key_with("enter", KeyOptions { for_focus: true, ..KeyOptions::default() }, move |_| {
+            run_ref.blur();
+            run::confirmed(w, &p4);
+        });
+        view()
+    });
+    let card = view()
         .mx(px(sp::XXL))
         .mt(px(sp::LG))
         .self_start()
@@ -653,18 +671,37 @@ fn confirm_run(w: Ws, page: &str) -> View {
         .border_color(rgb(pal::LINE.get()))
         .bg(rgb(pal::BG.get()))
         .test_id("cmd-res-confirm")
+        .focusable(false)
+        .on_press(move || run_ref.focus())
         .child(
             view()
-                .flex_row()
-                .items_center()
-                .gap(px(sp::SM))
-                .child(ui("Run").font_weight(font::weight::medium()))
-                .child(mono(what).font_weight(font::weight::semibold()).text_color(rgb(pal::ACCENT_TEXT.get())))
-                .child(ui(format!("on {on}?")).font_weight(font::weight::medium())),
+                .min_w(px(0.0))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(sp::SM))
+                        .child(ui("Run").font_weight(font::weight::medium()))
+                        .child(mono(what).min_w(px(0.0)).truncate().font_weight(font::weight::semibold()).text_color(rgb(pal::ACCENT_TEXT.get())))
+                        .child(ui(format!("on {on}?")).flex_none().font_weight(font::weight::medium())),
+                )
+                // Why it asks and what runs: one line, cut at its end.
+                .child(ui(why).truncate().text_size(px(font::CAP)).text_color(rgb(pal::MUTED.get())).test_id("cmd-res-confirm-why")),
         )
-        .child(btn("Run", "cmd-res-confirm-run", true, move || run::confirmed(w, &p1)))
-        .child(btn("Cancel", "cmd-res-confirm-cancel", false, move || run::cancel(w, &p2)))
-        .child(ui("Enter runs · Esc cancels").text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())))
+        .child(
+            btn("Run", "cmd-res-confirm-run", true, move || {
+                run_ref.blur();
+                run::confirmed(w, &p1)
+            })
+            .focusable(true)
+            .element_ref(&run_ref)
+            .on_focus(move || focused.set(true))
+            .on_blur(move || focused.set(false)),
+        )
+        .child(btn("Cancel", "cmd-res-confirm-cancel", false, move || run::cancel(w, &p2)).focusable(false))
+        // Says whether the keys answer it now; the buttons stay where they are.
+        .child(ui(move || SharedString::from(if focused.get() { "Enter runs · Esc cancels" } else { "Waiting for an answer" })).flex_none().text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())).test_id("cmd-res-confirm-hint"));
+    view().self_start().child(card).child(keys)
 }
 
 /// A right click in the result: Copy (while text is selected), Copy all.

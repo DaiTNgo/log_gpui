@@ -352,6 +352,10 @@ fn commands_run_from_where_they_are_managed() {
     click(&mut app, "cmd-pick-stg-1");
     until(&mut app, "asked", |a| shows(a, "id:cmd-res-confirm"));
     assert!(has(&app, "on stg-1?") && ran(&fake).len() == before, "{:?}", texts(&app));
+    // It says why it asks and what runs (commands-review 10).
+    assert!(has(&app, "/careful asks before running · runs: echo careful"), "{:?}", texts(&app));
+    // Its Run takes the focus (after a moment): then Esc answers it.
+    until(&mut app, "the question has the focus", |a| has(a, "Enter runs · Esc cancels"));
     app.press_key("escape").unwrap();
     settle(&mut app, 150);
     assert!(!shows(&app, "id:cmd-res-confirm") && ran(&fake).len() == before && status(&app) == "Not run yet", "{:?}", texts(&app));
@@ -364,6 +368,7 @@ fn commands_run_from_where_they_are_managed() {
     // Run again asks every time; Enter runs.
     click(&mut app, "cmd-res-again");
     until(&mut app, "asked on Run again", |a| shows(a, "id:cmd-res-confirm"));
+    until(&mut app, "the question has the focus", |a| has(a, "Enter runs · Esc cancels"));
     app.press_key("enter").unwrap();
     until(&mut app, "careful again", |_| ran(&fake).iter().filter(|c| *c == "echo careful").count() == 2);
 
@@ -464,6 +469,7 @@ fn commands_run_from_where_they_are_managed() {
     app.submit("id:term-input").unwrap();
     until(&mut app, "asked in the Terminal", |a| shows(a, "id:term-confirm") && has(a, "on prod-2?"));
     let before = ran(&fake).len();
+    until(&mut app, "the question has the focus", |a| has(a, "Enter runs · Esc cancels"));
     app.press_key("escape").unwrap();
     until(&mut app, "cancelled", |a| has(a, "Did not run /careful") && shows(a, "id:term-input"));
     assert_eq!(ran(&fake).len(), before);
