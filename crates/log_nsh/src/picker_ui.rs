@@ -219,6 +219,54 @@ pub fn local_into(w: Ws) -> Option<u64> {
     w.pk.into.get().filter(|id| into_ok(w, *id, follow))
 }
 
+/// One open Log Space as the Into choice shows it: the part of `w.spaces`
+/// that a Live batch does not change.
+#[derive(Clone, PartialEq)]
+struct IntoRow {
+    id: u64,
+    name: String,
+    /// Whether the files can go into it, the way the picker opens them.
+    ok: bool,
+    /// What the menu says: "Static · 3 files", or why it is off.
+    hint: String,
+}
+
+/// What the Into choice reads of the open Log Spaces, as memos with
+/// `PartialEq`: `w.spaces` is written by every Live batch, and these change
+/// only when a Log Space comes, goes, is renamed or changes its files.
+#[derive(Clone, Copy)]
+struct IntoNow {
+    id: Memo<Option<u64>>,
+    rows: Memo<Vec<IntoRow>>,
+}
+
+fn into_now(w: Ws) -> IntoNow {
+    let id = computed(move || local_into(w));
+    let rows = computed(move || {
+        let follow = w.pk.opt.follow_local.get();
+        let spaces: Vec<(u64, String, SpaceKind, usize)> = w.spaces.with(|v| v.iter().map(|e| (e.id, e.name.clone(), e.kind, e.names.len())).collect());
+        spaces
+            .into_iter()
+            .map(|(id, name, kind, n)| {
+                let live = kind == SpaceKind::Live;
+                let files = format!("{}", plural(n, "file"));
+                let ok = into_ok(w, id, follow);
+                let hint = if ok {
+                    if live { format!("Live · {files}") } else { format!("Static · {files}") }
+                } else {
+                    match (follow, live) {
+                        (true, false) => "Static — can't follow".to_string(),
+                        (true, true) => format!("Live on {}", crate::live::device_of(w, id).unwrap_or_default()),
+                        (false, _) => "Live — opens no files as they are".to_string(),
+                    }
+                };
+                IntoRow { id, name, ok, hint }
+            })
+            .collect()
+    });
+    IntoNow { id, rows }
+}
+
 /// What the picker opens on this Mac: the files ticked or typed (not
 /// Archives, when following: what is inside one cannot grow).
 pub fn local_targets(w: Ws) -> Vec<PathBuf> {
@@ -331,12 +379,12 @@ impl PkNames {
 }
 
 /// The Name fields under the list: the new Log Space's, then one per file.
-fn names_panel(w: Ws) -> View {
+fn names_panel(w: Ws, now: IntoNow) -> View {
     let names = w.pk.names;
     // Rebuilt only when the files change, so typing keeps the caret in its field.
     let body = dynamic(move || {
         let paths = Rc::new(local_named(w));
-        let into_new = local_into(w).is_none();
+        let into_new = now.id.get().is_none();
         let mut v = view().py(px(sp::XXS)).gap(px(sp::XS));
         if paths.is_empty() {
             return v;
@@ -381,7 +429,8 @@ fn names_panel(w: Ws) -> View {
         } else {
             // Into an open Log Space: its name, off, in the field's place, so
             // the rows keep their places (ticket 20).
-            let into = local_into(w).and_then(|id| w.spaces.with(|v| v.iter().find(|e| e.id == id).map(|e| e.name.clone()))).unwrap_or_default();
+            // Read by the text itself, so a rename does not make the fields again.
+            let into = move || SharedString::from(now.id.get().and_then(|id| now.rows.with(|r| r.iter().find(|x| x.id == id).map(|x| x.name.clone()))).unwrap_or_default());
             v = v.child(
                 view().flex_row().items_center().child(label("Name")).child(
                     view()
@@ -705,6 +754,7 @@ fn local_foot(w: Ws) -> View {
 
 fn local_options(w: Ws) -> View {
     let o = w.pk.opt;
+    let now = into_now(w);
     let read = dynamic(move || {
         let follow = o.follow_local.get();
         seg(vec![
@@ -713,7 +763,7 @@ fn local_options(w: Ws) -> View {
         ])
     });
     let into = dynamic(move || seg(local_into_opts(w, true).into_iter().filter(|x| x.ok).take(4).map(|x| (if x.id.ends_with("-new") { "New Log Space".to_string() } else { x.label }, x.on, x.id, x.pick)).collect()));
-    view().gap(px(sp::SM)).child(orow("Read", read)).child(orow("Into", into)).child(names_panel(w))
+    view().gap(px(sp::SM)).child(orow("Read", read)).child(orow("Into", into)).child(names_panel(w, now))
 }
 
 /// Opens `paths` into the Static Log Space `into`, or as a new one (the
