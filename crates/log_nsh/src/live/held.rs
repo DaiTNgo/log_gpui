@@ -637,6 +637,12 @@ impl LiveSpace {
         true
     }
 
+    /// Whether everything its sources sent was taken in by a pump (while
+    /// the user has it Paused, what waits for Resume counts as taken).
+    pub fn drained(&self) -> bool {
+        self.files.iter().all(|f| f.handle.events.is_empty() && (self.paused.is_some() || f.pending.is_empty()))
+    }
+
     /// The bytes of the lines its files hold in memory.
     pub fn held_bytes(&self) -> u64 {
         self.files.iter().map(LiveFile::held_bytes).sum()

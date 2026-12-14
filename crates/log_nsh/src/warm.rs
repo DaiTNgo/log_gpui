@@ -11,8 +11,10 @@
 //! of its lines, which it holds in memory (`live::held_bytes`).
 //!
 //! A Log Space that reads now (`live::reads_now`: shown, on Watch, with a
-//! Remote Command, with an Agent Tab) is never Warm. Warm is per Log Space:
-//! a Log Space and its File Views share their lines.
+//! Remote Command, an Agent Tab being called) is never Warm. Warm is per
+//! Log Space: a Log Space and its File Views share their lines. An Agent
+//! Tab left between calls counts as any tab left (live-tab-watch decision
+//! 6); its View stays whole while its lines go.
 
 use crate::state::*;
 use nsh_core::prelude::*;
@@ -40,7 +42,7 @@ pub fn estimate(w: Ws, id: u64) -> u64 {
 }
 
 /// Whether the Log Space `id` is a Warm Tab now (left, its lines kept).
-#[allow(dead_code)] // for live-tab-watch group 5 (an Agent Tab's call reads a Warm one on)
+#[allow(dead_code)] // not read yet: an Agent Tab's call tells it read nothing by `live::call::begin`
 pub fn is_warm(id: u64) -> bool {
     LEFT.with(|l| l.borrow().contains(&id))
 }

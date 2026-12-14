@@ -1870,7 +1870,8 @@ impl Ws {
     /// shows (or the one before).
     ///
     /// An Agent Tab's View goes with its tab; its Log Space keeps its lines
-    /// while another tab (the user's or an Agent Tab) has it.
+    /// while another tab (the user's or an Agent Tab) has it, within the
+    /// Warm Tab Budget as any tab left (rule 44).
     pub fn close_tab(self, i: usize) {
         let Some(t) = self.tabs.with_untracked(|v| v.get(i).copied()) else { return };
         crate::activity::record("close-tab", format!("tab {} of {}", i + 1, self.tabs.with_untracked(|v| v.len())));
@@ -1920,9 +1921,13 @@ impl Ws {
         }
     }
 
-    /// The Log Space `id` lets its lines go when no tab shows it, the
-    /// user's or an Agent Tab (an Agent Tab keeps it read, as the user's
-    /// does); a Live one also stops reading and lets its Devices go (`live::stop`).
+    /// The Log Space `id` lets its lines go when no tab has it, the user's
+    /// or an Agent Tab; a Live one also stops reading and lets its Devices
+    /// go (`live::stop`). With a tab left it stays: a Warm Tab, or Dormant
+    /// past the Warm Tab Budget (`warm`). An Agent Tab keeps it as the
+    /// user's tab left does, but reads only while shown, on Watch or called
+    /// (`live::call`), and keeps no connection to a Device once Dormant
+    /// (`live::uses_device`).
     fn let_go_unless_tabbed(self, id: u64) {
         if self.tabs.with_untracked(|v| v.iter().any(|t| t.space == id)) {
             return;

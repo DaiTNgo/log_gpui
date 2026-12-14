@@ -11,7 +11,10 @@
 //! the tab's menu or the status bar, at most [`WATCH_MAX`] at once: the tab
 //! reads on while another shows. A Live Log Space with a Remote Command
 //! reads on the same way without it (live-tab-watch, decision 7): it is not
-//! counted in the limit and has no switch. Each Live file counts the new
+//! counted in the limit and has no switch. An Agent Tab reads on its own
+//! only while an MCP call runs on it ([`Reason::Call`], `live::call`), or
+//! on Watch (an agent turns it on with `open_tab`'s `watch` or the Command
+//! `live.watch`). Each Live file counts the new
 //! lines whose LEVEL is ERROR or above (`held::LiveFile::errors`); a tab's
 //! [`new_errors`] are those since it last showed.
 
@@ -37,10 +40,10 @@ pub enum Reason {
     /// It follows a Remote Command: a command has no file to read again,
     /// so it reads while any of its tabs is open (decision 7).
     Command,
-    /// It has an Agent Tab: an Agent Tab's View works on the Log Space's
-    /// lines while it does not show. Until live-tab-watch group 5, where an
-    /// Agent Tab reads only while an MCP call runs on it.
-    Agent,
+    /// One of its Agent Tabs is being called: an MCP call has it as its
+    /// target and runs now (decision 6). Between calls an Agent Tab reads
+    /// nothing of its own, as the user's tab left (`live::call`).
+    Call,
 }
 
 /// Why the Log Space `id` reads now, if it does (None: it reads nothing,
@@ -49,9 +52,10 @@ pub fn reads_now(w: Ws, id: u64) -> Option<Reason> {
     if w.view_key().is_some_and(|(s, _)| s == id) {
         return Some(Reason::Shown);
     }
-    let (watched, agent, tabbed) = w.tabs.with_untracked(|v| {
+    let (watched, called, tabbed) = w.tabs.with_untracked(|v| {
         let of: Vec<&TabRef> = v.iter().filter(|t| t.space == id).collect();
-        (of.iter().any(|t| t.watch), of.iter().any(|t| !t.is_user()), !of.is_empty())
+        let called = w.groups.called.with_untracked(|c| of.iter().any(|t| !t.is_user() && c.contains(&t.view)));
+        (of.iter().any(|t| t.watch), called, !of.is_empty())
     });
     if !tabbed {
         return None;
@@ -62,8 +66,8 @@ pub fn reads_now(w: Ws, id: u64) -> Option<Reason> {
     if has_command(w, id) {
         return Some(Reason::Command);
     }
-    if agent {
-        return Some(Reason::Agent);
+    if called {
+        return Some(Reason::Call);
     }
     None
 }
@@ -122,6 +126,35 @@ pub fn watching(w: Ws) -> Vec<usize> {
     w.tabs.with_untracked(|v| v.iter().enumerate().filter(|(_, t)| t.watch).map(|(i, _)| i).collect())
 }
 
+/// Tab `t` by name, as a note or an agent reads it: its Log Space's name
+/// (with its file's, for a File View); an Agent Tab's with its id and its
+/// group's name.
+pub fn tab_name(w: Ws, t: &TabRef) -> String {
+    let (name, file) = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == t.space).map(|e| (e.name.clone(), t.part.and_then(|i| e.names.get(i).cloned())))).unwrap_or_default();
+    let base = match file {
+        Some(f) => format!("{name} › {f}"),
+        None => name,
+    };
+    if t.is_user() {
+        return base;
+    }
+    let group = t.group.and_then(|g| w.group(g)).map(|g| g.name).unwrap_or_default();
+    format!("{base} (Agent Tab {} of {group})", t.view.0)
+}
+
+/// What a Watch refused for the limit says to an agent: [`WATCH_FULL`] and
+/// the tabs on Watch now, by name.
+pub fn watch_full(w: Ws) -> String {
+    let tabs: Vec<TabRef> = w.tabs.with_untracked(|v| v.iter().filter(|t| t.watch).copied().collect());
+    let names: Vec<String> = tabs.iter().map(|t| tab_name(w, t)).collect();
+    format!("{WATCH_FULL}. On Watch now: {}", names.join("; "))
+}
+
+/// What the status bar says once tab `name` is put on Watch, or off it.
+pub fn watch_said(name: &str, on: bool) -> String {
+    if on { format!("Watching {name} — it reads on while you look at another tab") } else { format!("{name} no longer on Watch — it stops reading when you leave it") }
+}
+
 /// Puts tab `i` on Watch (`on`) or off it. Err: it cannot have Watch, or
 /// [`WATCH_MAX`] tabs are on Watch already (it stays off). A Log Space no
 /// tab reads yet (Dormant) is read at once, without showing.
@@ -159,8 +192,7 @@ pub fn toggle_watch(w: Ws, i: usize) {
     let Some(t) = w.tabs.with_untracked(|v| v.get(i).copied()) else { return };
     let name = w.name_of(t.space).unwrap_or_default();
     match set_watch(w, i, !t.watch) {
-        Ok(()) if !t.watch => w.say(format!("Watching {name} — it reads on while you look at another tab")),
-        Ok(()) => w.say(format!("{name} no longer on Watch — it stops reading when you leave it")),
+        Ok(()) => w.say(watch_said(&name, !t.watch)),
         Err(e) => w.say(e),
     }
 }
