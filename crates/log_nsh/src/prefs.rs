@@ -97,7 +97,7 @@ pub const PERF_MONITOR_OPTS: &[(&str, &str)] = &[("off", "Off"), ("fps", "Frame 
 pub const DENSITY_OPTS: &[(&str, &str)] = &[("compact", "Compact"), ("comfortable", "Comfortable")];
 
 /// Every setting, page by page.
-pub const DEFS: [Def; 22] = [
+pub const DEFS: [Def; 23] = [
     def(SetPage::Appearance, "theme", "Theme", "all windows", "The colors of every window, light or dark. Moving through the list shows each one; Esc goes back.", Kind::Theme, true),
     def(SetPage::Appearance, "perfMonitor", "Performance Monitor", "all windows", "Measure how fast the app draws, to find what is slow. Frame rate: a small pill with the frames a second. Panel: the readings and the frame-cost trace. While on, the app's log gets one nsh::fps line a second. Off measures nothing. Starting with NSH_FPS set shows it whatever this says.", Kind::Choice { def: "off", opts: PERF_MONITOR_OPTS }, true),
     def(SetPage::LogView, "searchHighlight", "Search Highlight", "Focus Pane", "Paint what the Search above finds in the Focus Pane. Off, the pane only lists the lines.", Kind::Switch(true), true),
@@ -118,7 +118,8 @@ pub const DEFS: [Def; 22] = [
     def(SetPage::Memory, "indexCache", "Index Cache", "all files", "Keep on disk what reading a large file built, so it opens again at once, even after a restart. Only what was written since is read. Off: every kept index is deleted.", Kind::Switch(true), true),
     def(SetPage::Memory, "indexCacheLimit", "Index Cache Limit", "", "The most disk space the Index Cache may take. Past it, the indexes opened longest ago go, never those of the open tabs.", Kind::Number { def: 1024, unit: "MB" }, true),
     def(SetPage::Agents, MCP_SERVER, "MCP Server", "this computer only", "Let an agent connect to this app over MCP: see the Log Spaces and tabs, read and search their lines, list the commands and read the app's own log. It listens on 127.0.0.1 only and every request needs this app's token.", Kind::Switch(false), true),
-    def(SetPage::Agents, MCP_CONTROL, "Allow control", "MCP Server", "Also let the agent run commands of the Command Palette, as if you picked them. Terminal commands, which run on a Device, are never allowed.", Kind::Switch(false), true),
+    def(SetPage::Agents, MCP_CONTROL, "Allow control", "MCP Server", "Also let the agent run commands of the Command Palette, as if you picked them. What reaches a Device also needs Allow devices.", Kind::Switch(false), true),
+    def(SetPage::Agents, MCP_DEVICES, "Allow devices", "MCP Server", "Also let the agent connect Devices, run Transfer and Terminal Commands on them: only on the Devices whose \"Agents may use this Device\" box is ticked. Needs Allow control; turns off with it.", Kind::Switch(false), true),
     def(SetPage::Agents, MCP_PORT, "Port", "MCP Server", "The port on 127.0.0.1 the MCP Server listens on, from 1024 to 65535. Change it when another program uses it; the agent's config must use the same one.", Kind::Number { def: 47821, unit: "" }, true),
 ];
 
@@ -126,6 +127,9 @@ pub const DEFS: [Def; 22] = [
 pub const MCP_SERVER: &str = "mcpServer";
 /// The agent may run commands, not only read (Settings › Agents).
 pub const MCP_CONTROL: &str = "mcpControl";
+/// The agent may also use the Devices marked for agents: connect, Transfer,
+/// Terminal Commands (Settings › Agents). Only on while `MCP_CONTROL` is.
+pub const MCP_DEVICES: &str = "mcpDevices";
 /// The port the MCP Server listens on (Settings › Agents).
 pub const MCP_PORT: &str = "mcpPort";
 
@@ -218,8 +222,16 @@ impl Prefs {
     }
 
     /// Sets `key` to `value`; back at the default, it is no longer kept.
+    /// Allow devices only turns on while Allow control is on, and turns off
+    /// with it.
     pub fn set(&mut self, key: &str, value: String) {
         let Some(d) = def_of(key) else { return };
+        if key == MCP_DEVICES && value == "true" && !self.switch(MCP_CONTROL) {
+            return;
+        }
+        if key == MCP_CONTROL && value != "true" {
+            self.changed.remove(MCP_DEVICES);
+        }
         let default = match d.kind {
             Kind::Switch(b) => b.to_string(),
             Kind::Number { def, .. } => def.to_string(),
@@ -235,6 +247,10 @@ impl Prefs {
 
     pub fn reset(&mut self, key: &str) {
         self.changed.remove(key);
+        // Allow control is off by default: Allow devices goes with it.
+        if key == MCP_CONTROL && !self.switch(MCP_CONTROL) {
+            self.changed.remove(MCP_DEVICES);
+        }
     }
 
     pub fn switch(&self, key: &str) -> bool {
@@ -334,15 +350,34 @@ mod tests {
         let at = |p| SetPage::ALL.iter().position(|x| *x == p).unwrap();
         assert_eq!(at(SetPage::Agents), at(SetPage::Memory) + 1);
         let p = Prefs::default();
-        assert!(!p.switch(MCP_SERVER) && !p.switch(MCP_CONTROL));
+        assert!(!p.switch(MCP_SERVER) && !p.switch(MCP_CONTROL) && !p.switch(MCP_DEVICES));
         assert_eq!((p.number(MCP_PORT), p.mcp_port()), (47821, 47821));
         assert!(!p.page_changed(SetPage::Agents));
-        for k in [MCP_SERVER, MCP_CONTROL, MCP_PORT] {
+        let agents: Vec<&str> = DEFS.iter().filter(|d| d.page == SetPage::Agents).map(|d| d.key).collect();
+        assert_eq!(agents, [MCP_SERVER, MCP_CONTROL, MCP_DEVICES, MCP_PORT]);
+        for k in [MCP_SERVER, MCP_CONTROL, MCP_DEVICES, MCP_PORT] {
             assert_eq!(def_of(k).map(|d| d.page), Some(SetPage::Agents));
         }
         assert!(search("mcp").iter().any(|d| d.key == MCP_SERVER));
         assert_eq!(shown(MCP_PORT, 47821), "47821");
         assert_eq!(default_text(def_of(MCP_PORT).unwrap()), "Reset to 47821");
+    }
+
+    #[test]
+    fn allow_devices_needs_allow_control_and_goes_off_with_it() {
+        let mut p = Prefs::default();
+        p.set(MCP_DEVICES, "true".into());
+        assert!(!p.switch(MCP_DEVICES), "Allow control is off: Allow devices stays off");
+        p.set(MCP_CONTROL, "true".into());
+        p.set(MCP_DEVICES, "true".into());
+        assert!(p.switch(MCP_DEVICES));
+        p.set(MCP_CONTROL, "false".into());
+        assert!(!p.switch(MCP_CONTROL) && !p.switch(MCP_DEVICES));
+        p.set(MCP_CONTROL, "true".into());
+        assert!(!p.switch(MCP_DEVICES), "Allow control back on does not bring Allow devices back");
+        p.set(MCP_DEVICES, "true".into());
+        p.reset(MCP_CONTROL);
+        assert!(!p.switch(MCP_DEVICES), "a reset of Allow control turns it off too");
     }
 
     #[test]

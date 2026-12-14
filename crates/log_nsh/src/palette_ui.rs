@@ -103,6 +103,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting { key: "indexCacheLimit", label: "Index Cache Limit", page: "Memory" },
     Setting { key: "mcpServer", label: "MCP Server", page: "Agents" },
     Setting { key: "mcpControl", label: "Allow control", page: "Agents" },
+    Setting { key: "mcpDevices", label: "Allow devices", page: "Agents" },
     Setting { key: "mcpPort", label: "Port", page: "Agents" },
 ];
 

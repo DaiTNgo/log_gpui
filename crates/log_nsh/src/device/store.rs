@@ -66,6 +66,7 @@ impl Store {
             d.jump_for = self.servers.servers.iter().filter(|o| o.jump_server_id.as_deref() == Some(s.id.as_str())).count();
             if let Some(e) = self.extras.iter().find(|e| e.name == s.name && e.kind == Kind::Ssh) {
                 d.default_logs = e.default_logs.clone();
+                d.agents = e.agents;
             }
             out.push(d);
         }
@@ -84,6 +85,7 @@ impl Store {
                 d.baud = e.baud;
             }
             d.log_command = e.log_command.clone();
+            d.agents = e.agents;
             out.push(d);
         }
         out.sort_by_key(|d| d.name.to_lowercase());
@@ -130,7 +132,7 @@ impl Store {
             s.tags = d.tags.clone();
             s.jump_server_id = d.jump.as_ref().and_then(|j| self.servers.by_name(j)).map(|j| j.id.clone());
             self.servers.save(s).map_err(|e| e.message())?;
-            self.extras.push(Extra { name: d.name.clone(), kind: Kind::Ssh, default_logs: d.default_logs.clone(), ..Extra::default() });
+            self.extras.push(Extra { name: d.name.clone(), kind: Kind::Ssh, default_logs: d.default_logs.clone(), agents: d.agents, ..Extra::default() });
         } else {
             if let Some(s) = old_server {
                 self.servers.delete(&s.id, Vec::new()).map_err(|e| e.message())?;
@@ -147,6 +149,7 @@ impl Store {
                 serial_port: d.serial_port.clone(),
                 baud: d.baud,
                 log_command: d.log_command.clone(),
+                agents: d.agents,
             });
         }
         self.save()
@@ -157,7 +160,8 @@ impl Store {
     /// name `<name> copy` (`<name> copy 2`… when taken); the name made. Not
     /// copied: where it was imported from (the copy is the user's own), and
     /// a password or passphrase kept in the Keychain (kept by the Server's
-    /// id, which the copy does not share).
+    /// id, which the copy does not share), and "Agents may use this Device"
+    /// (the user marks each Device for agents on its own).
     pub fn duplicate(&mut self, name: &str) -> Result<String, String> {
         let new = self.free_name(&format!("{name} copy"));
         if let Some(s) = self.servers.by_name(name).cloned() {
@@ -172,6 +176,7 @@ impl Store {
         } else {
             let mut e = self.extras.iter().find(|e| e.name == name && e.kind != Kind::Ssh).cloned().ok_or_else(|| format!("No Device called {name}"))?;
             e.name = new.clone();
+            e.agents = false;
             self.extras.push(e);
         }
         self.save()?;
@@ -187,7 +192,9 @@ impl Store {
         self.save()
     }
 
-    /// Imports every host of `~/.ssh/config` that has no Device yet; the names made.
+    /// Imports every host of `~/.ssh/config` that has no Device yet; the names
+    /// made. They have no `devices.json` entry, so "Agents may use this
+    /// Device" is off on each.
     pub fn import_ssh_config(&mut self) -> Result<Vec<String>, String> {
         let env = Env::current();
         let Some(parsed) = ssh_config::read_config(&RealFs, &env) else { return Err("No ~/.ssh/config".to_string()) };

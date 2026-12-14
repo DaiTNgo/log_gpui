@@ -13,11 +13,14 @@
 
 pub mod bridge;
 pub mod cmds;
+pub mod gate;
 pub mod logbuf;
 pub mod rows;
 pub mod space;
 pub mod status;
 pub mod tools;
+
+pub use gate::{Level, gate};
 
 use crate::state::Ws;
 use axum::extract::Request;
