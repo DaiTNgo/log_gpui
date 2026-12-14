@@ -248,7 +248,14 @@ pub fn App() -> impl IntoElement {
                                                     .w(move || Length::from(px(grid::content_width(w))))
                                                     .min_w(relative(1.0))
                                                     .h_full()
-                                                    .child(dynamic(move || grid::column_header(w, &w.view_cols(), w.cols_hidden(), "columns")))
+                                                    .child({
+                                                        // The layout as a memo: a Live batch (it reads `file`) leaves the header as it is.
+                                                        let head = computed(move || (w.view_cols(), w.cols_hidden()));
+                                                        dynamic(move || {
+                                                            let (cols, hidden) = head.get();
+                                                            grid::column_header(w, &cols, hidden, "columns")
+                                                        })
+                                                    })
                                                     .child(view().flex_1().min_h(px(0.0)).test_id("gridbox").child(dynamic(move || {
                                                         // Density, Syntax Color and Value Colors draw the rows anew.
                                                         look.get();
