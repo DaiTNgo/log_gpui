@@ -273,6 +273,9 @@ fn live_log_spaces() {
     assert_eq!(asked(&fake), before + 1, "tried again at once");
     assert!(has(&app, "20 lines") && has(&app, "prod-2:/var/log/big/big.log · older lines left the window (Live Window 20)"), "big.log still shown: {:?}", texts(&app));
     fake.restore(APP);
+    // The reconnect's Live batch lands and rebuilds the sidebar rows: wait it out, or a menu opened in the same
+    // instant is closed by it (the first right-click then shows nothing).
+    settle(&mut app, 300);
     // The one-file space shown: its sources, then its file's items.
     app.right_click(&newest_row(&app)).unwrap();
     settle(&mut app, 100);
