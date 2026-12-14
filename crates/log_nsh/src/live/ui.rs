@@ -229,6 +229,26 @@ pub fn status_chips(w: Ws) -> View {
         let Some((text_, color)) = state.get() else { return view() };
         view().flex_row().items_center().gap(px(sp::MD)).child(dot(color, 7.0)).child(ui(text_).text_size(px(font::MONO)).text_color(rgb(pal::FG2.get())).test_id("live-state"))
     }))
+    .child(watch_button(w))
+}
+
+/// Watch for the tab shown (live-tab-watch): on, the tab reads on while
+/// another shows. Only on a tab that can have it (a Live Log Space with a
+/// Remote Command reads anyway, and has none).
+fn watch_button(w: Ws) -> View {
+    let can = computed(move || w.shown_tab_tracked().and_then(|i| w.tabs.with(|v| v.get(i).copied())).is_some_and(|t| super::can_watch(w, &t)));
+    view().flex_row().items_center().child(when(
+        move || can.get(),
+        move || {
+            bar_btn(
+                ic::EYE,
+                move || SharedString::from(if super::watch::shown_watched(w) { "Watch is on — this tab reads on while you look at another. Turn off" } else { "Watch — keep reading this tab while you look at another (3 at most)" }),
+                "live-watch",
+                move || super::watch::shown_watched(w),
+                move || super::watch::toggle_watch_shown(w),
+            )
+        },
+    ))
 }
 
 /// Follow, at the right of the status bar after the Log Format (design 01b):

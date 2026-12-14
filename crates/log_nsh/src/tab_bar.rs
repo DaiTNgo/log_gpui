@@ -191,11 +191,26 @@ fn log_tab(w: Ws, i: usize, t: TabRef, name: String, on: bool, group: Option<u32
                 w.activate_tab(i);
             }
         })
+        .on_context_menu(move |_: &ContextMenuEvent| tab_menu(w, i))
         .child(match part {
             None => dot(mark, size::DOT),
             Some(_) => view().flex_none().child(icon(ic::FILE, TAB_FILE_ICON).text_color(rgb(mark))),
         })
-        .child(ui(name).max_w(px(TAB_NAME_MAX_W)).truncate().text_color(rgb(if on { pal::FG.get() } else { pal::MUTED.get() })));
+        .child(ui(name.clone()).max_w(px(TAB_NAME_MAX_W)).truncate().text_color(rgb(if on { pal::FG.get() } else { pal::MUTED.get() })));
+    // A tab that reads while another shows says so, with its new ERRORs
+    // (what the tab's Watch sign shows is live-tab-watch group 4's).
+    if let Some(why) = crate::live::watch_of(w, &t) {
+        tab = tab.label(move || {
+            let how = match why {
+                crate::live::Reason::Command => "reads while its tab is open (Remote Command)",
+                _ => "on Watch",
+            };
+            SharedString::from(match crate::live::new_errors(w, &t) {
+                0 => format!("{name} — {how}"),
+                n => format!("{name} — {how} · {} new {}", n, if n == 1 { "ERROR" } else { "ERRORs" }),
+            })
+        });
+    }
     let close_id = format!("close-tab-{key}");
     match group {
         None => tab.child(close_box("Close Tab", close_id, move || w.close_tab(i))),
@@ -211,6 +226,22 @@ fn log_tab(w: Ws, i: usize, t: TabRef, name: String, on: bool, group: Option<u32
             )))
         }
     }
+}
+
+/// The menu of tab `i`: Watch (a tab of a Live Log Space that follows no
+/// Remote Command), then Close Tab and Close Other Tabs.
+fn tab_menu(w: Ws, i: usize) {
+    let Some(t) = w.tabs.with_untracked(|v| v.get(i).copied()) else { return };
+    let mut items = Vec::new();
+    if crate::live::can_watch(w, &t) {
+        items.push(MenuItem::new("Watch").checked(t.watch).on_select(move || crate::live::toggle_watch(w, i)));
+        items.push(MenuItem::separator());
+    }
+    items.push(MenuItem::new("Close Tab").on_select(move || w.close_tab(i)));
+    if t.is_user() {
+        items.push(MenuItem::new("Close Other Tabs").on_select(move || w.close_other_tabs(i)));
+    }
+    let _ = popup_menu(items);
 }
 
 /// The band of an Agent Group's colour along the top of its chip or tab.

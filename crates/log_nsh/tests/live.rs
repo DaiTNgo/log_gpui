@@ -251,6 +251,13 @@ fn live_log_spaces() {
     settle(&mut app, 100);
     assert_eq!(menu(&app), vec!["Download", "Open in new Log Space", "Copy path", "Rename…", "Remove from Log Space"]);
     app.close_menu().unwrap();
+    // A Live Log Space not shown reads nothing (rule 44): put on Watch from its tab's menu, it reads on.
+    app.right_click("id:tab-1").unwrap();
+    settle(&mut app, 100);
+    assert_eq!(menu(&app)[0], "Watch", "{:?}", menu(&app));
+    app.choose_menu_item("Watch").unwrap();
+    // What it held back while not read lands and rebuilds the sidebar rows: wait it out.
+    settle(&mut app, 300);
     // Lost: Reconnect shows, and tries at once on that space; the space shown does not change.
     let asked = |f: &FakeRemote| f.told(APP).iter().filter(|c| **c == SourceCommand::Reconnect).count();
     let before = asked(&fake);
@@ -264,7 +271,8 @@ fn live_log_spaces() {
         if lost {
             break;
         }
-        app.close_menu().unwrap();
+        // A Live batch of it (it reads, on Watch) may have closed the menu already.
+        let _ = app.close_menu();
     }
     assert!(lost, "Reconnect while a file is lost: {:?}", menu(&app));
     assert_eq!(menu(&app), vec!["Follow other files…", "Reconnect", "Open Device", "Download remote files…", "Rename…", "Remove Log Space"]);
@@ -273,6 +281,10 @@ fn live_log_spaces() {
     assert_eq!(asked(&fake), before + 1, "tried again at once");
     assert!(has(&app, "20 lines") && has(&app, "prod-2:/var/log/big/big.log · older lines left the window (Live Window 20)"), "big.log still shown: {:?}", texts(&app));
     fake.restore(APP);
+    // Off Watch again: it stops reading.
+    app.right_click("id:tab-1").unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Watch").unwrap();
     // The reconnect's Live batch lands and rebuilds the sidebar rows: wait it out, or a menu opened in the same
     // instant is closed by it (the first right-click then shows nothing).
     settle(&mut app, 300);
