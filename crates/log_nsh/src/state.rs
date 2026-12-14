@@ -559,6 +559,7 @@ impl Ws {
     /// Made once, in the root component (its signals live as long as the window).
     pub fn new() -> Self {
         let file: Signal<Option<SharedSpace>> = signal(None);
+        let live = crate::live::Live::new();
         Ws {
             root: Owner::current(),
             spaces: signal(Vec::new()),
@@ -603,10 +604,10 @@ impl Ws {
             fmt: crate::log_format_ui::FormatState::new(),
             dev: crate::devices::Devs::new(),
             fp: crate::focus_pane::Fp::new(),
-            term: crate::terminal::Term::new(),
+            term: crate::terminal::Term::new(file, live.info),
             cmds: crate::commands::Cmds::new(),
             ask: crate::space_ask::SpaceAsk::new(),
-            live: crate::live::Live::new(),
+            live,
             bottom: crate::bottom::Bottom::new(),
             hist: crate::history::Hist::new(),
         }
