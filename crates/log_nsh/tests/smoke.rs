@@ -12,9 +12,21 @@ use nsh_testing::Headless;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// The log4j fixture of the GPUI app's tests (it moves with them when `log_gpui` goes).
+/// The log4j fixture (it lived in `crates/log_gpui/tests/fixtures/formats/`, gone with that crate): written
+/// into a scratch folder under its old name.
 fn fixture() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../log_gpui/tests/fixtures/formats/log4j_ttcc.log")
+    let dir = std::env::temp_dir().join(format!("log_nsh_smoke_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("log4j_ttcc.log");
+    std::fs::write(
+        &path,
+        "0 [main] INFO com.example.App  - starting up\n\
+         12 [main] DEBUG com.example.db.Pool  - opened 4 connections\n\
+         358 [http-nio-8080-exec-1] WARN com.example.api.OrderController  - slow request: 812ms\n\
+         1204 [worker-2] ERROR com.example.billing.Charge NDC1 - card declined\n",
+    )
+    .unwrap();
+    path
 }
 
 fn app() -> Headless {
