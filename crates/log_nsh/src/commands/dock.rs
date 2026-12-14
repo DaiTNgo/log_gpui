@@ -36,6 +36,9 @@ fn head(w: Ws) -> View {
     let c = w.cmds;
     // Only whether a filter is typed: typing in it does not build the field anew.
     let empty = computed(move || c.q.with(|q| q.is_empty()));
+    // How many commands: a keystroke in a Script reads the files again and
+    // does not change it, so the head is not made again (nor its filter field).
+    let count = computed(move || terminal::all(w).len() + w.term.loaded.with(|l| l.sets.iter().filter(|s| s.here).map(|s| s.cmds.len()).sum::<usize>().saturating_sub(l.cmds.len())));
     view()
         .flex_none()
         .flex_row()
@@ -47,7 +50,7 @@ fn head(w: Ws) -> View {
         .border_b(px(1.0))
         .border_color(rgb(pal::LINE_SOFT.get()))
         .child(dynamic(move || {
-            let n = terminal::all(w).len() + w.term.loaded.with(|l| l.sets.iter().filter(|s| s.here).map(|s| s.cmds.len()).sum::<usize>().saturating_sub(l.cmds.len()));
+            let n = count.get();
             if n <= FILTER_AT && empty.get() {
                 view().flex_1().child(ui(format!("{n} commands · double-click runs one")).flex_1().text_size(px(font::MONO)).text_color(rgb(pal::MUTED.get())).test_id("cmds-count"))
             } else {
@@ -119,14 +122,16 @@ fn banner(w: Ws) -> View {
     }))
 }
 
-/// The Sets used here.
-fn here_sets(w: Ws) -> Vec<CmdSet> {
-    sets(w).into_iter().filter(|s| s.here).collect()
-}
-
 fn list(w: Ws) -> View {
     let c = w.cmds;
+    // What the rows show, without the commands' steps: a keystroke in a Script
+    // is saved and read back at once and changes only those, so the rows (and
+    // the Add Set panel) are not made again. What a press needs of a command
+    // beyond this, its steps, is asked for then ([`whole`]). The helpers below
+    // read `loaded` untracked: this memo is what makes the list run again.
+    let snap = computed(move || w.term.loaded.with(|l| l.without_steps()));
     let body = dynamic(move || {
+        let l = snap.get();
         let q = c.q.get().to_lowercase();
         let mut v = view().pt(px(sp::XXS)).pb(px(sp::MD));
         // The built-ins first: they are in every Project.
@@ -137,15 +142,15 @@ fn list(w: Ws) -> View {
                 v = v.child(row(w, None, b));
             }
         }
-        for s in here_sets(w) {
-            let sub = set_sub(w, &s);
+        for s in l.sets.iter().filter(|s| s.here) {
+            let sub = set_sub(s, l.root.as_ref());
             let shown: Vec<TermCmd> = s.cmds.iter().filter(|x| matches(x, &q)).cloned().collect();
             if !q.is_empty() && shown.is_empty() {
                 continue;
             }
             v = v.child(group_head(w, Some(s.clone()), s.label(), sub));
             if c.set_menu.with(|m| m.as_ref() == Some(&s.file)) {
-                v = v.child(set_menu(w, &s));
+                v = v.child(set_menu(w, s));
             }
             if s.cmds.is_empty() {
                 v = v.child(ui("Empty. Open a command and choose this Set.").whitespace_normal().px(px(sp::XL)).pt(px(sp::XXS)).pb(px(sp::SM)).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())));
@@ -154,8 +159,8 @@ fn list(w: Ws) -> View {
                 v = v.child(row(w, Some(s.clone()), x));
             }
         }
-        for e in w.term.loaded.with(|l| l.errors.clone()) {
-            v = v.child(ui(e).whitespace_normal().px(px(sp::XL)).pt(px(sp::SM)).text_size(px(font::SM)).text_color(rgb(pal::ERROR.get())));
+        for e in &l.errors {
+            v = v.child(ui(e.clone()).whitespace_normal().px(px(sp::XL)).pt(px(sp::SM)).text_size(px(font::SM)).text_color(rgb(pal::ERROR.get())));
         }
         v.child(add_set(w))
     });
@@ -180,13 +185,12 @@ fn matches(c: &TermCmd, q: &str) -> bool {
 }
 
 /// `every Project`, `also in payments · on #prod`.
-fn set_sub(w: Ws, s: &CmdSet) -> String {
+fn set_sub(s: &CmdSet, root: Option<&PathBuf>) -> String {
     match s.kind {
         SetKind::Mine => "every Project".to_string(),
         SetKind::Project => ".logviewer/commands.toml".to_string(),
         SetKind::Named => {
-            let root = w.term.loaded.with(|l| l.root.clone());
-            let others: Vec<String> = s.projects.iter().filter(|p| Some(*p) != root.as_ref()).map(|p| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()).collect();
+            let others: Vec<String> = s.projects.iter().filter(|p| Some(*p) != root).map(|p| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()).collect();
             let mut parts = Vec::new();
             if !others.is_empty() {
                 parts.push(format!("also in {}", others.join(", ")));
@@ -227,7 +231,7 @@ fn group_head(w: Ws, s: Option<CmdSet>, name: String, sub: String) -> View {
 
 /// The Set's menu, under its name: where it is used, the Devices it runs on, what can be done with it.
 fn set_menu(w: Ws, s: &CmdSet) -> View {
-    let project = terminal::project_name(w);
+    let project = untracked(|| terminal::project_name(w));
     let note = match s.kind {
         SetKind::Mine => "In every Project. New commands land here.".to_string(),
         SetKind::Project => format!("In {project} only: kept in its .logviewer/commands.toml, shared with whoever has the folder."),
@@ -259,7 +263,7 @@ fn set_menu(w: Ws, s: &CmdSet) -> View {
     m = m.child(view().px(px(sp::MD)).pt(px(sp::XS)).pb(px(sp::SM)).gap(px(sp::SM)).child(ui(format!("Runs on · {prev}")).text_size(px(font::CAP)).text_color(rgb(pal::MUTED.get()))).child(chips));
     // Used in: the Projects it lists, and this one.
     if s.kind == SetKind::Named {
-        let root = w.term.loaded.with(|l| l.root.clone());
+        let root = w.term.loaded.with_untracked(|l| l.root.clone());
         let mut all = s.projects.clone();
         if let Some(r) = &root {
             if !all.contains(r) {
@@ -345,8 +349,8 @@ pub(crate) fn check(on: bool) -> View {
 /// click runs it in its tab. One that cannot run here is faint (a double
 /// click says why).
 fn row(w: Ws, set: Option<CmdSet>, c: TermCmd) -> View {
-    let why = why_not(w, set.as_ref(), &c);
-    let hidden = w.term.loaded.with(|l| l.hidden_by(&c));
+    let why = untracked(|| why_not(w, set.as_ref(), &c));
+    let hidden = w.term.loaded.with_untracked(|l| l.hidden_by(&c));
     let usable = why.is_none();
     let what = if c.about.is_empty() { format!("/{}", c.name) } else { c.about.clone() };
     let tip_text = match &why {
@@ -357,7 +361,8 @@ fn row(w: Ws, set: Option<CmdSet>, c: TermCmd) -> View {
         Some(by) => format!("hidden by the {by}'s"),
         None => c.args.clone(),
     };
-    let (run_c, menu_c, pin_c) = (c.clone(), c.clone(), c.clone());
+    // The row holds the command without its steps: a press asks for them then.
+    let (run_c, menu_c, edit_c, pin_c) = (c.clone(), c.clone(), c.clone(), c.clone());
     let pin_on = pinned(w, &c.name);
     let mut r = view()
         .h(px(size::ROW_H))
@@ -371,8 +376,8 @@ fn row(w: Ws, set: Option<CmdSet>, c: TermCmd) -> View {
         .hover_bg()
         .tooltip(tip(tip_text))
         .test_id(&format!("cmds-row-{}", c.name))
-        .on_press(move |e: &PressEvent| if e.clicks >= 2 { run_in_tab(w, &run_c) } else { edit(w, &run_c) })
-        .on_context_menu(move |_: &ContextMenuEvent| row_menu(w, &menu_c))
+        .on_press(move |e: &PressEvent| if e.clicks >= 2 { run_in_tab(w, &run_c) } else { edit(w, &whole(w, &edit_c)) })
+        .on_context_menu(move |_: &ContextMenuEvent| row_menu(w, &whole(w, &menu_c)))
         .child(icon(ic::PLAY, PLAY_ICON).text_color(rgb(if usable { pal::OK_TEXT.get() } else { pal::GHOST.get() })))
         .child(mono(format!("/{}", c.name)).text_size(px(font::MD)).font_weight(font::weight::semibold()).text_color(rgb(if hidden.is_some() { pal::GHOST.get() } else { pal::ACCENT.get() })))
         .child(mono(args).flex_1().min_w(px(0.0)).truncate().text_size(px(font::CAP)).text_color(rgb(pal::GHOST.get())));
@@ -386,7 +391,12 @@ fn row(w: Ws, set: Option<CmdSet>, c: TermCmd) -> View {
     } else {
         r.child(view().w(px(size::BTN_XS)).h(px(size::BTN_XS)).flex_none())
     };
-    r.child(small_btn(ic::DOTS, "More", &format!("cmds-more-{}", c.name), pal::FAINT.get(), move || row_menu(w, &c)))
+    r.child(small_btn(ic::DOTS, "More", &format!("cmds-more-{}", c.name), pal::FAINT.get(), move || row_menu(w, &whole(w, &c))))
+}
+
+/// `c` as the files hold it now, with its steps (the rows are made without them).
+fn whole(w: Ws, c: &TermCmd) -> TermCmd {
+    w.term.loaded.with_untracked(|l| l.sets.iter().flat_map(|s| &s.cmds).find(|x| x.name == c.name && x.from == c.from).cloned()).unwrap_or_else(|| c.clone())
 }
 
 pub(crate) fn small_btn(path: &'static str, label: &'static str, id: &str, color: u32, press: impl Fn() + 'static) -> View {
@@ -443,7 +453,7 @@ fn add_set(w: Ws) -> View {
             .child(ui("+").font_weight(font::weight::semibold()).text_color(rgb(pal::ACCENT.get())))
             .child(ui("Add Set").text_color(rgb(pal::ACCENT.get())));
     }
-    let others: Vec<CmdSet> = sets(w).into_iter().filter(|s| s.kind == SetKind::Named && !s.here).collect();
+    let others: Vec<CmdSet> = untracked(|| sets(w)).into_iter().filter(|s| s.kind == SetKind::Named && !s.here).collect();
     // What is typed is read in the parts that show it: the field stays as it is.
     let ok = move || {
         let name = c.add_name.get();
