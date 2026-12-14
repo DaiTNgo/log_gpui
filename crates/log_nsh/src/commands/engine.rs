@@ -152,6 +152,10 @@ fn expand(w: Ws, line: &str, dev: Option<&Device>, depth: usize, agent: bool) ->
             return Err(format!("{} runs only on {}: not on {}", set.label(), set.scope(), dev.map_or("this Device".to_string(), |d| d.name.clone())));
         }
     }
+    // A command runs only on the Connection Types it names (commands-review 03).
+    if let Some(d) = dev.filter(|d| !c.runs_on_kind(d.kind)) {
+        return Err(format!("/{name} runs only on {} Devices: {} is {}", c.types_text(), d.name, d.kind.label()));
+    }
     if let Some(why) = missing_value(name, &c.args, args) {
         return Err(why);
     }

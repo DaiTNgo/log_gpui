@@ -93,6 +93,10 @@ pub fn start(w: Ws, view: ViewId, id: &str, args: &Value, out: Outcome) -> Resul
     let Some(cmd) = untracked(|| crate::terminal::all(w)).into_iter().find(|c| c.name == name) else {
         return Err(format!("there is no Terminal Command /{name} now (list_commands gives them)"));
     };
+    // "Ask before running" is the user's question: an agent cannot answer it (commands-review 03).
+    if cmd.ask || untracked(|| w.term.loaded.with(|l| l.asks(name))) {
+        return Err(format!("/{name} asks the user before it runs: an agent cannot answer that, so the user must run it in the app"));
+    }
     let words: Vec<String> = match args.get("args") {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::Array(a)) => a.iter().map(|v| v.as_str().unwrap_or_default().trim().to_string()).collect(),

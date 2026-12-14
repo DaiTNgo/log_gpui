@@ -25,6 +25,8 @@
 //! about = "Place a test order on staging"
 //! run = "curl -s -X POST https://stg-api.internal/checkout -d order={1}"
 //! key = "ctrl+1"                        # its shortcut, as nsh writes keys
+//! types = ["ssh"]                       # the Connection Types it runs on (none: every type)
+//! ask = true                            # asks "Run /checkout on prod-2?" before it runs
 //!
 //! [[command]]
 //! name = "smoke"
@@ -39,8 +41,14 @@
 //! Palette's registry (id `terminal./<name>`), so the Keymap lists it; a
 //! command that takes args opens the Terminal with its name typed instead of
 //! running.
+//!
+//! `types` names the Connection Types a command runs on (`ssh`, `adb`,
+//! `serial`, `telnet`; none: every type that can run commands): it is not
+//! offered on a Device of another type, and does not run there. `ask` makes
+//! it ask before it runs, wherever it is run from; an agent (MCP) cannot
+//! answer that question, so it never runs one that asks.
 
-use crate::device::Device;
+use crate::device::{Device, Kind};
 use crate::picker::config_dir;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -127,7 +135,28 @@ pub struct TermCmd {
     pub run: Vec<String>,
     /// Its shortcut as nsh writes keys, or "".
     pub key: String,
+    /// The Connection Types it runs on; empty: every type that can run commands.
+    pub types: Vec<Kind>,
+    /// It asks "Run /name on <device>?" before it runs.
+    pub ask: bool,
     pub from: Source,
+}
+
+impl TermCmd {
+    /// Whether it runs on a Device of type `k`.
+    pub fn runs_on_kind(&self, k: Kind) -> bool {
+        self.types.is_empty() || self.types.contains(&k)
+    }
+    /// "SSH", "SSH or ADB": the types it runs on, as the Devices dock names them.
+    pub fn types_text(&self) -> String {
+        self.types.iter().map(|k| k.label()).collect::<Vec<_>>().join(" or ")
+    }
+}
+
+/// A Connection Type as `commands.toml` writes it (`ssh`).
+pub fn kind_of_word(word: &str) -> Option<Kind> {
+    let word = word.trim().to_lowercase();
+    Kind::ALL.into_iter().find(|k| k.word() == word)
 }
 
 /// The built-in commands: their name, args, what they do, what the Settings page shows them running, shortcut.
@@ -139,7 +168,7 @@ pub(crate) const BUILT: [(&str, &str, &str, &str, &str); 4] = [
 ];
 
 pub fn builtins() -> Vec<TermCmd> {
-    BUILT.iter().map(|(n, a, about, runs, k)| TermCmd { name: n.to_string(), args: a.to_string(), about: about.to_string(), run: vec![runs.to_string()], key: k.to_string(), from: Source::Built }).collect()
+    BUILT.iter().map(|(n, a, about, runs, k)| TermCmd { name: n.to_string(), args: a.to_string(), about: about.to_string(), run: vec![runs.to_string()], key: k.to_string(), types: Vec::new(), ask: false, from: Source::Built }).collect()
 }
 
 /// One `commands.toml`.
@@ -167,6 +196,12 @@ struct CmdDef {
     run: Steps,
     #[serde(default)]
     key: String,
+    /// The Connection Types it runs on (`ssh`, `adb`, `serial`, `telnet`).
+    #[serde(default)]
+    types: Vec<String>,
+    /// Ask before running.
+    #[serde(default)]
+    ask: bool,
 }
 
 #[derive(Deserialize, Debug)]
@@ -216,7 +251,16 @@ fn parse_set(text: &str, from: Source) -> Result<(Vec<TermCmd>, Option<String>, 
             Steps::One(s) => vec![s],
             Steps::Many(v) => v,
         };
-        out.push(TermCmd { name, args: c.args, about: c.about, run, key: to_stroke(&c.key), from: from.clone() });
+        let mut types = Vec::new();
+        for t in &c.types {
+            let Some(k) = kind_of_word(t) else {
+                return Err(format!("/{name}: “{t}” is not a Connection Type: {}", Kind::ALL.map(|k| k.word()).join(", ")));
+            };
+            if !types.contains(&k) {
+                types.push(k);
+            }
+        }
+        out.push(TermCmd { name, args: c.args, about: c.about, run, key: to_stroke(&c.key), types, ask: c.ask, from: from.clone() });
     }
     Ok((out, def.launch, projects, devices))
 }
@@ -347,6 +391,18 @@ impl Loaded {
         }
         l
     }
+    /// Whether `/name` asks before it runs: it, or a command its steps run.
+    pub fn asks(&self, name: &str) -> bool {
+        fn go(l: &Loaded, name: &str, depth: usize) -> bool {
+            // As deep as the steps are followed when it runs (`engine`).
+            if depth > 4 {
+                return false;
+            }
+            let Some(c) = l.cmds.iter().find(|c| c.name == name) else { return false };
+            c.ask || c.run.iter().filter_map(|s| s.trim().strip_prefix('/')).any(|s| go(l, s.split_whitespace().next().unwrap_or(""), depth + 1))
+        }
+        go(self, name, 0)
+    }
     /// The Set a command comes from.
     pub fn set_of(&self, from: &Source) -> Option<&CmdSet> {
         let f = from.file()?;
@@ -384,6 +440,35 @@ run = ["/launch home", "!systemctl is-active api"]
         assert_eq!(cmds[1].run, vec!["/launch home", "!systemctl is-active api"]);
         assert!(parse("[[command]]\nname = \"a b\"\nrun = \"x\"", Source::Built).is_err());
         assert!(parse("[[command]]\nname = \"a\"\nrun = \"x\"\nwat = 1", Source::Built).is_err());
+    }
+
+    #[test]
+    fn parses_types_and_ask() {
+        let text = r#"
+[[command]]
+name = "restart"
+run = "sudo systemctl restart api"
+types = ["ssh", "SSH", "adb"]
+ask = true
+[[command]]
+name = "safe"
+run = ["/restart", "df -h"]
+[[command]]
+name = "plain"
+run = "df -h"
+"#;
+        let (cmds, _) = parse(text, Source::User(PathBuf::from("x"))).unwrap();
+        assert_eq!(cmds[0].types, vec![Kind::Ssh, Kind::Adb]);
+        assert!(cmds[0].ask);
+        assert_eq!(cmds[0].types_text(), "SSH or ADB");
+        assert!(cmds[0].runs_on_kind(Kind::Adb) && !cmds[0].runs_on_kind(Kind::Serial));
+        assert!(cmds[2].types.is_empty() && !cmds[2].ask && cmds[2].runs_on_kind(Kind::Telnet));
+        let e = parse("[[command]]\nname = \"a\"\nrun = \"x\"\ntypes = [\"usb\"]", Source::Built).unwrap_err();
+        assert!(e.contains("usb") && e.contains("ssh, adb, serial, telnet"), "{e}");
+        assert!(parse("[[command]]\nname = \"a\"\nrun = \"x\"\nask = \"yes\"", Source::Built).is_err());
+        // A command that runs one that asks asks too.
+        let l = Loaded { cmds, ..Loaded::default() };
+        assert!(l.asks("restart") && l.asks("safe") && !l.asks("plain") && !l.asks("nope"));
     }
 
     #[test]
