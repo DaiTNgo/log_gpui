@@ -361,7 +361,7 @@ pub fn apply_markers_merged(files: &[&LogFile], entries: &mut [LogEntry]) {
                 by_line
                     .entry((m.line, m.generations_ago))
                     .or_default()
-                    .push(TextMarker { range: m.range.clone(), color: m.color.clone() });
+                    .push(TextMarker { range: m.range.clone(), color: m.color.clone(), by: None });
             }
             (f.file_id.as_str(), (f, by_line))
         })

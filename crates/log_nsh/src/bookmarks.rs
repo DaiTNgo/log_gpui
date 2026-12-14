@@ -252,10 +252,10 @@ const CARD_ONE_ROW_W: f32 = 520.0;
 fn card_head(w: Ws, c: Card) -> View {
     let marks = w.marks;
     let Card { id, k, target: is_target } = c;
-    let Some((file, lo, hi, time)) = marks.kept.with_untracked(|kept| {
+    let Some((file, lo, hi, time, by)) = marks.kept.with_untracked(|kept| {
         let b = kept.bookmarks.iter().find(|b| b.id == id)?;
         let (file, lo, hi) = w.range_of(b);
-        Some((file, lo, hi, card_time(w, b)))
+        Some((file, lo, hi, card_time(w, b), b.by.clone()))
     }) else {
         return view();
     };
@@ -277,7 +277,7 @@ fn card_head(w: Ws, c: Card) -> View {
         })
         .child(dynamic(move || {
             let wide = wide.get();
-            let (file, range, time) = (file.clone(), range.clone(), time.clone());
+            let (file, range, time, by) = (file.clone(), range.clone(), time.clone(), by.clone());
             untracked(|| {
                 let grip = view()
                     .cursor_pointer()
@@ -306,6 +306,22 @@ fn card_head(w: Ws, c: Card) -> View {
                     .child(mono(file).truncate().flex_shrink(1.0).min_w(px(0.0)).text_size(px(font::SM)).text_color(rgb(pal::SYN_IDENT.get())))
                     .child(mono(range).flex_shrink_0().text_size(px(font::SM)).text_color(rgb(pal::MUTED.get())).test_id(&format!("bm-{k}-range")))
                     .child(mono(time).truncate().flex_shrink(1.0).min_w(px(0.0)).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())).test_id(&format!("bm-{k}-time")));
+                // Made by an agent: its name, small and faint, cut first.
+                let place = match by {
+                    Some(agent) => place.child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(sp::XS))
+                            .min_w(px(0.0))
+                            .flex_shrink(1.0)
+                            .label(format!("Made by {agent}"))
+                            .test_id(&format!("bm-{k}-by"))
+                            .child(icon(ic::AGENT, size::ICON_XS).text_color(rgb(pal::FAINT.get())))
+                            .child(ui(agent).truncate().min_w(px(0.0)).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get()))),
+                    ),
+                    None => place,
+                };
                 let target = view()
                     .px(px(sp::MD))
                     .min_w(px(if wide { TARGET_W } else { TARGET_W_NARROW }))
@@ -424,7 +440,7 @@ struct Shown {
 
 /// Bookmark `b` without its note: a copy of what its card's rows show.
 fn without_note(b: &Bookmark) -> Bookmark {
-    Bookmark { rows: b.rows.clone(), gone: b.gone.clone(), note: String::new(), ..*b }
+    Bookmark { rows: b.rows.clone(), gone: b.gone.clone(), note: String::new(), by: b.by.clone(), ..*b }
 }
 
 /// The tab's body: the cards, or how to make one; a virtual list of their
@@ -685,7 +701,7 @@ mod tests {
     }
 
     fn bm(id: u64, rows: Vec<usize>) -> Bookmark {
-        Bookmark { id, space: 1, rows: rows.into(), note: String::new(), list: 1, gone: Default::default() }
+        Bookmark { id, space: 1, rows: rows.into(), note: String::new(), list: 1, gone: Default::default(), by: None }
     }
 
     fn parts(v: &[Item]) -> Vec<Part> {

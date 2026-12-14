@@ -12,7 +12,7 @@
 
 use crate::file::clock;
 use crate::state::{SharedSpace, Undo, Ws};
-use log_core::marker::{TextMarker, add_marker};
+use log_core::marker::{TextMarker, add_marker_by};
 use log_core::palette::{HighlightColor, Hue, Shade};
 use log_core::text_highlight::{HighlightMatcher, TextHighlight, add_text_highlight};
 use nsh_core::element::desktop::{MenuItem, popup_menu, popup_menu_at};
@@ -210,6 +210,8 @@ pub struct Bookmark {
     /// Lines of a Live Log Space that left its Live Window: no longer held,
     /// kept where they were (the card says so; nothing copies them).
     pub gone: Shared<Vec<Gone>>,
+    /// The agent that made it (its card names it); None: the user.
+    pub by: Option<String>,
 }
 
 /// A line of a Bookmark that left the Live Window: its file (place in the
@@ -224,6 +226,12 @@ pub struct Gone {
 }
 
 impl Bookmark {
+    /// A Bookmark of `rows` (sorted, no repeats) in list `list`, made by
+    /// `by` (an agent's name; None: the user).
+    pub fn new(id: u64, space: u64, rows: Vec<usize>, note: String, list: u32, by: Option<String>) -> Self {
+        Bookmark { id, space, rows: rows.into(), note, list, gone: Default::default(), by }
+    }
+
     /// Its lines, held or not.
     pub fn len(&self) -> usize {
         self.rows.len() + self.gone.len()
@@ -259,6 +267,41 @@ pub struct Kept {
     pub highlights: Vec<TextHighlight>,
     /// The swatch M paints with: the one used last.
     pub color: usize,
+}
+
+impl Kept {
+    /// Bookmarks `rows` (sorted) of `space`: each run of rows next to each
+    /// other is one Bookmark, with `note`, in list `list`, made by `by` (an
+    /// agent's name; None: the user). The last one made is the one ⇧B adds
+    /// to. Returns their ids.
+    pub fn bookmark_runs(&mut self, space: u64, rows: &[usize], note: &str, list: u32, by: Option<&str>) -> Vec<u64> {
+        let mut ids = Vec::new();
+        for run in runs(rows) {
+            let id = self.next_id;
+            self.next_id += 1;
+            self.bookmarks.push(Bookmark::new(id, space, run, note.to_string(), list, by.map(str::to_string)));
+            self.last = Some(id);
+            ids.push(id);
+        }
+        ids
+    }
+
+    /// Paints a Marker of `color` on `range` (bytes of the stored text) of
+    /// row `row` of `space`, made by `by` (an agent's name; None: the user).
+    /// Returns false (and changes nothing) for an empty range.
+    pub fn mark(&mut self, space: u64, row: usize, range: std::ops::Range<usize>, color: HighlightColor, by: Option<String>) -> bool {
+        if range.is_empty() {
+            return false;
+        }
+        let at = match self.markers.iter().position(|m| m.space == space && m.row == row) {
+            Some(i) => i,
+            None => {
+                self.markers.push(RowMarks { space, row, marks: Vec::new() });
+                self.markers.len() - 1
+            }
+        };
+        add_marker_by(&mut self.markers[at].marks, range, color, by)
+    }
 }
 
 /// Text selected in a cell or the Inspector: a row, and bytes of its stored text.
@@ -373,7 +416,7 @@ fn probe_kept() -> Kept {
     for (i, t) in ["took", "user=u1", "orders", "gateway", "id=4"].into_iter().enumerate() {
         add_text_highlight(&mut k.highlights, t, swatch(i));
     }
-    k.markers = (0..5000).map(|row| RowMarks { space: u64::MAX, row, marks: vec![TextMarker { range: 0..4, color: swatch(0) }] }).collect();
+    k.markers = (0..5000).map(|row| RowMarks { space: u64::MAX, row, marks: vec![TextMarker { range: 0..4, color: swatch(0), by: None }] }).collect();
     k
 }
 
@@ -474,12 +517,7 @@ impl Ws {
                 let note = crate::focus_pane::note_for(self, &rows);
                 let list = self.bottom.list.get_untracked();
                 self.change_kept("Bookmarked", |k| {
-                    for run in runs(&rows) {
-                        let id = k.next_id;
-                        k.next_id += 1;
-                        k.bookmarks.push(Bookmark { id, space, rows: run.into(), note: note.clone(), list, gone: Default::default() });
-                        k.last = Some(id);
-                    }
+                    k.bookmark_runs(space, &rows, &note, list, None);
                 });
                 self.marks.lines.set(Vec::new());
             }
@@ -731,14 +769,7 @@ impl Ws {
                 (None, None) => k.color,
             };
             k.color = color;
-            let row = match i {
-                Some(i) => &mut k.markers[i],
-                None => {
-                    k.markers.push(RowMarks { space: sel.space, row: sel.row, marks: Vec::new() });
-                    k.markers.last_mut().unwrap()
-                }
-            };
-            add_marker(&mut row.marks, sel.range.clone(), swatch(color));
+            k.mark(sel.space, sel.row, sel.range.clone(), swatch(color), None);
         });
     }
 
@@ -994,6 +1025,24 @@ mod tests {
     }
 
     #[test]
+    fn bookmarks_and_markers_made_by_an_agent_name_it() {
+        let mut k = Kept::default();
+        let ids = k.bookmark_runs(1, &[2, 3, 7], "why", 1, Some("Claude Code"));
+        assert_eq!(ids.len(), 2);
+        assert_eq!(k.last, ids.last().copied());
+        assert!(k.bookmarks.iter().all(|b| b.by.as_deref() == Some("Claude Code") && b.note == "why"));
+        k.bookmark_runs(1, &[9], "", 1, None);
+        assert_eq!(k.bookmarks.last().unwrap().by, None);
+        // A Marker cut by another keeps who made what is left of it.
+        assert!(k.mark(1, 4, 0..10, swatch(0), Some("Claude Code".into())));
+        assert!(k.mark(1, 4, 2..4, swatch(1), None));
+        let by: Vec<Option<&str>> = k.markers[0].marks.iter().map(|m| m.by.as_deref()).collect();
+        assert_eq!(by, [Some("Claude Code"), None, Some("Claude Code")]);
+        assert!(!k.mark(1, 5, 3..3, swatch(0), None));
+        assert_eq!(k.markers.len(), 1, "an empty range adds no row");
+    }
+
+    #[test]
     fn a_cell_is_found_in_its_line_once_or_last() {
         let raw = "10:00 ERROR DB DB down";
         assert_eq!(CellAt::At(6).resolve(raw, "ERROR"), Some(6));
@@ -1022,7 +1071,7 @@ mod tests {
         let sel = TextSel { space: 1, row: 4, range: 6..11, text: "ERROR".into() };
         let mut k = Kept::default();
         assert_eq!(text_menu_of(&k, &sel), TextMenu { colors: true, ..TextMenu::default() });
-        k.markers.push(RowMarks { space: 1, row: 4, marks: vec![TextMarker { range: 8..10, color: swatch(0) }] });
+        k.markers.push(RowMarks { space: 1, row: 4, marks: vec![TextMarker { range: 8..10, color: swatch(0), by: None }] });
         add_text_highlight(&mut k.highlights, "err", swatch(1));
         let m = text_menu_of(&k, &sel);
         assert!(m.marker);
@@ -1033,7 +1082,7 @@ mod tests {
 
     #[test]
     fn add_to_bookmark_lists_the_last_used_first() {
-        let bm = |id, note: &str| Bookmark { id, space: 1, rows: vec![id as usize].into(), note: note.into(), list: 1, gone: Default::default() };
+        let bm = |id, note: &str| Bookmark { id, space: 1, rows: vec![id as usize].into(), note: note.into(), list: 1, gone: Default::default(), by: None };
         let bms = vec![bm(10, ""), bm(11, "timeouts"), bm(12, "")];
         assert_eq!(add_to_items(&bms, Some(11)), vec![(11, "Bookmark 2 · timeouts  ⇧B".to_string()), (10, "Bookmark 1".to_string()), (12, "Bookmark 3".to_string())]);
         assert!(add_to_items(&[], None).is_empty());
@@ -1067,8 +1116,8 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &matcher()), "read again: the same");
         // Bookmarks and Markers are in `kept` too: nothing is compiled again.
         m.kept.update(|k| {
-            k.bookmarks.push(Bookmark { id: 1, space: 1, rows: vec![3].into(), note: String::new(), list: 1, gone: Default::default() });
-            k.markers.push(RowMarks { space: 1, row: 3, marks: vec![TextMarker { range: 0..2, color: swatch(2) }] });
+            k.bookmarks.push(Bookmark { id: 1, space: 1, rows: vec![3].into(), note: String::new(), list: 1, gone: Default::default(), by: None });
+            k.markers.push(RowMarks { space: 1, row: 3, marks: vec![TextMarker { range: 0..2, color: swatch(2), by: None }] });
         });
         assert!(Arc::ptr_eq(&first, &matcher()), "a Bookmark or Marker compiles nothing");
         // A switch or a color does.
@@ -1087,7 +1136,7 @@ mod tests {
 
     #[test]
     fn markers_are_found_by_space_and_row() {
-        let mk = |space, row, c| RowMarks { space, row, marks: vec![TextMarker { range: 0..1, color: swatch(c) }] };
+        let mk = |space, row, c| RowMarks { space, row, marks: vec![TextMarker { range: 0..1, color: swatch(c), by: None }] };
         let ix = row_mark_index(&[mk(1, 3, 0), mk(2, 3, 1), mk(1, 4, 2), mk(1, 3, 4)]);
         assert_eq!(ix.len(), 3);
         assert_eq!(ix.get(&(1, 3)).map(|m| m[0].color.clone()), Some(swatch(0)), "the first, as the scan found it");
@@ -1102,7 +1151,7 @@ mod tests {
         assert_eq!(m.row_marks.with(|i| i.get(&(7, 9)).cloned()), Some(mk(7, 9, 5).marks));
         // A Bookmark, its note or a Text Highlight builds no lookup again.
         let index = m.row_marks.with(Arc::clone);
-        m.kept.update(|k| k.bookmarks.push(Bookmark { id: 1, space: 7, rows: vec![9].into(), note: String::new(), list: 1, gone: Default::default() }));
+        m.kept.update(|k| k.bookmarks.push(Bookmark { id: 1, space: 7, rows: vec![9].into(), note: String::new(), list: 1, gone: Default::default(), by: None }));
         m.kept.update(|k| k.bookmarks[0].note = "why".into());
         m.kept.update(|k| {
             add_text_highlight(&mut k.highlights, "timeout", swatch(1));

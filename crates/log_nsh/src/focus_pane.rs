@@ -748,7 +748,7 @@ pub fn bookmark_all(w: Ws) {
     w.change_kept("Bookmarked all lines", |k| {
         let id = k.next_id;
         k.next_id += 1;
-        k.bookmarks.push(Bookmark { id, space, rows: rows.into(), note, list, gone: Default::default() });
+        k.bookmarks.push(Bookmark { id, space, rows: rows.into(), note, list, gone: Default::default(), by: None });
         k.last = Some(id);
     });
 }
