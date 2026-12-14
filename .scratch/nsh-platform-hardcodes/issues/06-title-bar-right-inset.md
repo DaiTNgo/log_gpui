@@ -1,6 +1,6 @@
 # 06: Title bar ignores the window controls on the right (Windows, Linux)
 
-Status: ready-for-agent
+Status: resolved (in main; not built or tested yet)
 
 **Problem:** The window hides the system title bar (`lib.rs:341`, `TitleBarStyle::Hidden`) and draws its
 own (`title.rs`). nsh keeps the system's window controls inside that bar and reports the width they take
@@ -32,3 +32,7 @@ buttons move (`min_w(0)` / `flex_shrink` on the crumb row if needed).
 - [ ] Also look on the Cloud PC (no GPU, WARP) while there: caption buttons' glyph color against
       `pal::CHROME` in light and dark Zed themes; their hover fill against the 1 px bottom border; double
       click on the bar maximizes; dragging works on the breadcrumbs too, not only on empty bar
+
+## Comments
+
+2026-12-14 — `title.rs`: the right padding is `title_bar().right + sp::MD`, reactive like `left`; the crumb containers and texts got `min_w(0)` so they shrink and truncate before the right-hand buttons move. Not compiled or tested; the Windows / Cloud PC checks above are still to do by hand.

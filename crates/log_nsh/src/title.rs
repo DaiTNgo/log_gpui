@@ -1,4 +1,6 @@
-//! The title bar (the system's is hidden; its traffic lights sit on the left).
+//! The title bar (the system's is hidden; its window controls sit inside
+//! it, the traffic lights on the left on macOS, the caption buttons on the
+//! right on Windows).
 
 use crate::kit::*;
 use crate::state::*;
@@ -38,16 +40,19 @@ pub fn title(w: Ws) -> View {
         .items_center()
         .gap(px(sp::XS))
         .pl(move || px(title_bar().left.0.max(0.0) + sp::XL))
-        .pr(px(sp::MD))
+        // The system's window controls on the right (Windows caption buttons, a
+        // GNOME close button) sit inside this bar: kept clear, as `left` is.
+        .pr(move || px(title_bar().right.0.max(0.0) + sp::MD))
         .bg(rgb(pal::CHROME.get()))
         .border_b(px(1.0))
         .border_color(rgb(pal::LINE.get()))
         .test_id("titlebar")
         .window_drag(true)
-        .child(view().px(px(sp::MD)).py(px(sp::TINY)).rounded(px(radius::MD)).hover_bg().label("Project").test_id("project").child(ui(move || SharedString::from(project.get())).max_w(px(CRUMB_MAX_W)).truncate().text_size(px(font::LG)).font_weight(font::weight::semibold())))
+        .child(view().min_w(px(0.0)).px(px(sp::MD)).py(px(sp::TINY)).rounded(px(radius::MD)).hover_bg().label("Project").test_id("project").child(ui(move || SharedString::from(project.get())).min_w(px(0.0)).max_w(px(CRUMB_MAX_W)).truncate().text_size(px(font::LG)).font_weight(font::weight::semibold())))
         // The shown Log Space, once there is one: the start page has none to name.
-        .child(when(move || w.file.with(|f| f.is_some()), move || view().flex_row().items_center().gap(px(sp::XS)).child(ui("/").text_color(rgb(pal::GHOST.get()))).child(
+        .child(when(move || w.file.with(|f| f.is_some()), move || view().min_w(px(0.0)).flex_row().items_center().gap(px(sp::XS)).child(ui("/").text_color(rgb(pal::GHOST.get()))).child(
             view()
+                .min_w(px(0.0))
                 .flex_row()
                 .items_center()
                 .gap(px(sp::SM))
@@ -55,7 +60,7 @@ pub fn title(w: Ws) -> View {
                 .py(px(sp::TINY))
                 .rounded(px(radius::MD))
                 .hover_bg()
-                .child(ui(move || SharedString::from(space_name())).max_w(px(CRUMB_MAX_W)).truncate().text_size(px(font::LG)).text_color(rgb(pal::FG2.get())).test_id("space"))
+                .child(ui(move || SharedString::from(space_name())).min_w(px(0.0)).max_w(px(CRUMB_MAX_W)).truncate().text_size(px(font::LG)).text_color(rgb(pal::FG2.get())).test_id("space"))
                 .child(ui(move || SharedString::from(if crate::live::shown(w).is_some() { "live" } else { "static" })).text_size(px(font::CAP)).text_color(rgb(pal::MUTED.get()))),
         )))
         .child(spacer())
