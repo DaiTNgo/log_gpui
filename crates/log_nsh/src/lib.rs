@@ -295,7 +295,7 @@ pub fn App() -> impl IntoElement {
         let center = view().flex_1().min_w(px(0.0)).child(tab_bar::tab_bar(w)).child(dynamic(move || match what.get() {
             Center::Page(p) => untracked(|| page::page_view(w, p)),
             Center::Start => untracked(|| start::start_page(w)),
-            Center::Log => untracked(log_view),
+            Center::Log => untracked(|| log_view()),
         }));
         view()
             .flex_1()
