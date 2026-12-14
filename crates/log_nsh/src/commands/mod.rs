@@ -184,7 +184,7 @@ fn change(w: Ws, fs: &[&Path], done: String, change: impl FnOnce() -> Result<(),
     match change() {
         Ok(()) => {
             terminal::reload_now(w);
-            w.did(format!("{done} · Undo ⌘Z"), Undo::Files(before));
+            w.did(format!("{done} · Undo {}", crate::palette_ui::key_label("mod+z")), Undo::Files(before));
             true
         }
         Err(e) => {

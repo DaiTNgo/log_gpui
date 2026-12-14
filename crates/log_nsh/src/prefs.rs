@@ -35,17 +35,18 @@ impl SetPage {
         }
     }
 
-    pub fn about(self) -> &'static str {
-        match self {
+    pub fn about(self) -> String {
+        let text = match self {
             SetPage::Appearance => "The colors of the whole app. Themes in Zed's format; add your own to the themes folder.",
             SetPage::LogView => "How lines look in the view, the Focus Pane and the Inspector.",
             SetPage::Live => "How much of each remote file the app keeps and reads. One value for the whole app.",
             SetPage::Memory => "What the app keeps in memory for tabs you are not looking at, and on disk for Archives and large files.",
             SetPage::Agents => "Let an AI agent (Claude Code or another MCP client) see and read what this app has open, on this computer only. Off unless you turn it on.",
-            SetPage::Keymap => "Which shortcut runs which command. Same commands as the Command Palette (⌘K).",
+            SetPage::Keymap => return format!("Which shortcut runs which command. Same commands as the Command Palette ({}).", crate::palette_ui::key_label("mod+k")),
             SetPage::Formats => "Templates that turn a line into columns. Shared by every Project.",
             SetPage::Terminal => "The / commands of the Terminal and their shortcuts.",
-        }
+        };
+        text.to_string()
     }
 
     pub fn id(self) -> &'static str {

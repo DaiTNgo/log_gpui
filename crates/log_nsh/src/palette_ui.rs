@@ -509,11 +509,13 @@ pub fn mods_label(mods: &[Mod], platform: Platform) -> String {
 }
 
 /// A key (gpui's lowercase name: `b`, `enter`, `space`, `f5`) as `platform`
-/// writes it. Enter and the arrows are glyphs everywhere.
+/// writes it: Enter is ↵ on macOS and `Enter` elsewhere; the arrows are
+/// glyphs everywhere.
 fn key_name(key: &str, platform: Platform) -> String {
     let mac = platform == Platform::MacOs;
     match key {
-        "enter" => "↵".to_string(),
+        "enter" if mac => "↵".to_string(),
+        "enter" => "Enter".to_string(),
         "escape" => "Esc".to_string(),
         "up" => "↑".to_string(),
         "down" => "↓".to_string(),
@@ -933,7 +935,7 @@ mod tests {
             assert_eq!(stroke_label("mod+shift+o", p), "Ctrl+Shift+O");
             assert_eq!(stroke_label("mod+,", p), "Ctrl+,");
             assert_eq!(stroke_label("mod+.", p), "Ctrl+.");
-            assert_eq!(stroke_label("shift+enter", p), "Shift+↵");
+            assert_eq!(stroke_label("shift+enter", p), "Shift+Enter");
             assert_eq!(stroke_label("mod+++", p), "Ctrl++");
             assert_eq!(stroke_label("mod++", p), "Ctrl++");
             // Ctrl, Alt, Shift whatever the order of the stroke.

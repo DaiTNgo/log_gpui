@@ -380,7 +380,7 @@ pub fn left_dock(w: Ws) -> View {
                     .child(ui("+").text_size(px(font::TITLE)).text_color(rgb(pal::ACCENT.get())))
                     .child(ui(move || SharedString::from(if devices() { "Add Device" } else { "Open Files…" })).text_color(rgb(pal::ACCENT.get())).font_weight(font::weight::medium()))
                     .child(spacer())
-                    .child(mono(move || SharedString::from(if devices() { "" } else { "⌘O" })).text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get()))),
+                    .child(mono(move || SharedString::from(if devices() { String::new() } else { crate::palette_ui::key_label("mod+o") })).text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get()))),
             )
             // ▾ only on the Devices dock (Add Device, Import, Quick Connect): Open
             // Files has every way to open in its own dialog.

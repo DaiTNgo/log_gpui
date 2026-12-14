@@ -165,7 +165,7 @@ pub fn add_menu(w: Ws, anchor: ElementRef) -> View {
     });
 
     view().child(quick).child(when(move || open_menu.get(), move || {
-        let item = |label: &'static str, hint: &'static str, key: &'static str, id: &'static str, go: Box<dyn Fn()>| {
+        let item = |label: &'static str, hint: &'static str, key: String, id: &'static str, go: Box<dyn Fn()>| {
             row_btn()
                 .h(px(MENU_ITEM_H))
                 .gap(px(sp::MD))
@@ -186,9 +186,9 @@ pub fn add_menu(w: Ws, anchor: ElementRef) -> View {
             .border_color(rgb(pal::LINE.get()))
             .bg(rgb(pal::BG.get()))
             .test_id("dev-menu")
-            .child(item("Quick Connect…", "user@host, opened at once", "⌘⇧O", "dev-menu-quick", Box::new(move || dev.quick.set(Some(String::new())))))
-            .child(item("Import from ~/.ssh/config…", "every Host that is not a Device yet", "", "dev-menu-import", Box::new(move || super::import_ssh_config(w))))
-            .child(item("Add Device…", "SSH, ADB, Serial or Telnet", "", "dev-menu-add", Box::new(move || super::add_device(w))));
+            .child(item("Quick Connect…", "user@host, opened at once", crate::palette_ui::key_label("mod+shift+o"), "dev-menu-quick", Box::new(move || dev.quick.set(Some(String::new())))))
+            .child(item("Import from ~/.ssh/config…", "every Host that is not a Device yet", String::new(), "dev-menu-import", Box::new(move || super::import_ssh_config(w))))
+            .child(item("Add Device…", "SSH, ADB, Serial or Telnet", String::new(), "dev-menu-add", Box::new(move || super::add_device(w))));
         overlay()
             .anchor(&anchor)
             .placement(Placement::Bottom)

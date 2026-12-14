@@ -11,6 +11,8 @@
 //! say so with Undo".
 
 use crate::file::clock;
+use crate::palette_ui::stroke_label;
+use crate::picker::Platform;
 use crate::state::{SharedSpace, Undo, Ws};
 use log_core::marker::{TextMarker, add_marker};
 use log_core::palette::{HighlightColor, Hue, Shade};
@@ -72,13 +74,14 @@ pub enum TextAct {
 }
 
 impl TextAct {
-    pub fn label(self) -> &'static str {
+    /// Its menu label, the shortcut as `platform` writes it.
+    pub fn label(self, platform: Platform) -> String {
         match self {
-            TextAct::Mark => "Mark here  M",
-            TextAct::Everywhere => "Highlight everywhere  H",
-            TextAct::Color => "Color…  ⌘⇧H",
-            TextAct::RemoveMarker => "Remove marker",
-            TextAct::RemoveHighlight => "Remove highlight",
+            TextAct::Mark => "Mark here  M".to_string(),
+            TextAct::Everywhere => "Highlight everywhere  H".to_string(),
+            TextAct::Color => format!("Color…  {}", stroke_label("mod+shift+h", platform)),
+            TextAct::RemoveMarker => "Remove marker".to_string(),
+            TextAct::RemoveHighlight => "Remove highlight".to_string(),
         }
     }
 }
@@ -112,10 +115,11 @@ fn text_menu_of(k: &Kept, sel: &TextSel) -> TextMenu {
 
 /// "Add to Bookmark ▸": the Bookmark used last first (with ⇧B), then the
 /// others by number, each with its note.
-pub fn add_to_items(bms: &[Bookmark], last: Option<u64>) -> Vec<(u64, String)> {
+pub fn add_to_items(bms: &[Bookmark], last: Option<u64>, platform: Platform) -> Vec<(u64, String)> {
+    let shift_b = stroke_label("shift+b", platform);
     let label = |i: usize, b: &Bookmark| {
         let note = if b.note.is_empty() { String::new() } else { format!(" · {}", b.note) };
-        let key = if Some(b.id) == last { "  ⇧B" } else { "" };
+        let key = if Some(b.id) == last { format!("  {shift_b}") } else { String::new() };
         format!("Bookmark {}{note}{key}", i + 1)
     };
     let mut out: Vec<(u64, String)> = bms.iter().enumerate().filter(|(_, b)| Some(b.id) == last).map(|(i, b)| (b.id, label(i, b))).collect();
@@ -667,7 +671,7 @@ impl Ws {
             MenuItem::new("Bookmark  B").on_select(move || self.bookmark_lines(None)),
         ];
         let last = self.marks.kept.with(|k| k.last);
-        let add: Vec<MenuItem> = add_to_items(&self.bookmarks(), last)
+        let add: Vec<MenuItem> = add_to_items(&self.bookmarks(), last, Platform::current())
             .into_iter()
             .map(|(id, label)| MenuItem::new(label).on_select(move || self.add_to_bookmark(id, self.lines_for(None))))
             .collect();
@@ -817,7 +821,7 @@ impl Ws {
             .into_iter()
             .map(|a| match a {
                 None => MenuItem::separator(),
-                Some(a) => MenuItem::new(a.label()).on_select(move || match a {
+                Some(a) => MenuItem::new(a.label(Platform::current())).on_select(move || match a {
                     TextAct::Mark => self.mark_here(None),
                     TextAct::Everywhere => self.mark_everywhere(None),
                     TextAct::Color => self.color_menu(),
@@ -1005,11 +1009,12 @@ mod tests {
 
     #[test]
     fn the_selection_menu_has_copy_colors_and_removals_only() {
-        let labels = |m: &TextMenu| text_menu_items(m).into_iter().map(|a| a.map_or("—", TextAct::label)).collect::<Vec<_>>();
+        let labels = |m: &TextMenu| text_menu_items(m).into_iter().map(|a| a.map_or("—".to_string(), |a| a.label(Platform::MacOs))).collect::<Vec<_>>();
         // Over two lines (or not in a line): Copy alone.
         assert!(text_menu_items(&TextMenu::default()).is_empty());
         let plain = TextMenu { colors: true, ..TextMenu::default() };
         assert_eq!(labels(&plain), vec!["Mark here  M", "Highlight everywhere  H", "—", "Color…  ⌘⇧H"]);
+        assert_eq!(TextAct::Color.label(Platform::Windows), "Color…  Ctrl+Shift+H");
         let on = TextMenu { colors: true, marker: true, highlight: Some("timeout".into()) };
         assert_eq!(labels(&on)[4..], ["—", "Remove marker", "Remove highlight"]);
         for l in labels(&on) {
@@ -1035,8 +1040,9 @@ mod tests {
     fn add_to_bookmark_lists_the_last_used_first() {
         let bm = |id, note: &str| Bookmark { id, space: 1, rows: vec![id as usize].into(), note: note.into(), list: 1, gone: Default::default() };
         let bms = vec![bm(10, ""), bm(11, "timeouts"), bm(12, "")];
-        assert_eq!(add_to_items(&bms, Some(11)), vec![(11, "Bookmark 2 · timeouts  ⇧B".to_string()), (10, "Bookmark 1".to_string()), (12, "Bookmark 3".to_string())]);
-        assert!(add_to_items(&[], None).is_empty());
+        assert_eq!(add_to_items(&bms, Some(11), Platform::MacOs), vec![(11, "Bookmark 2 · timeouts  ⇧B".to_string()), (10, "Bookmark 1".to_string()), (12, "Bookmark 3".to_string())]);
+        assert_eq!(add_to_items(&bms, Some(11), Platform::Windows)[0].1, "Bookmark 2 · timeouts  Shift+B");
+        assert!(add_to_items(&[], None, Platform::MacOs).is_empty());
     }
 
     #[test]

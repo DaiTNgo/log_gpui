@@ -437,7 +437,7 @@ pub fn status_bar(w: Ws, name: String) -> View {
         // gear never moves under the pointer (ticket 23, row 2).
         if !rt.dock && !settings && d.supported() {
             let n4 = n.clone();
-            v = v.child(bar_btn(ic::RIGHT_DOCK, "Show the right dock: Files, Transfers  ⌘⌥B", "dev-show-dock", || false, move || devs.update(&n4, |rt| rt.dock = true)));
+            v = v.child(bar_btn(ic::RIGHT_DOCK, format!("Show the right dock: Files, Transfers  {}", crate::palette_ui::key_label("mod+alt+b")), "dev-show-dock", || false, move || devs.update(&n4, |rt| rt.dock = true)));
         } else {
             v = v.child(view().w(px(size::BTN)).h(px(size::BTN)).flex_none().test_id("dev-show-dock-slot"));
         }
