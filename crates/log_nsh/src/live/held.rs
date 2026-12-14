@@ -214,6 +214,11 @@ impl LiveFile {
         }
     }
 
+    /// [`Self::label`] as shown: files of this computer say its word ("This PC:…").
+    fn shown_label(&self) -> String {
+        crate::os_words::shown_source_here(&self.label())
+    }
+
     pub fn is_command(&self) -> bool {
         matches!(self.what, Follow::Command(_))
     }
@@ -371,7 +376,7 @@ impl LiveFile {
                 let n = lines.len();
                 self.prepend(&lines);
                 if let Some(s) = start {
-                    self.breaks.insert(n, format!("{} · {} ends here; the lines below are {}", self.label(), s.name, self.name));
+                    self.breaks.insert(n, format!("{} · {} ends here; the lines below are {}", self.shown_label(), s.name, self.name));
                 }
                 (true, None)
             }
@@ -387,9 +392,9 @@ impl LiveFile {
                 BreakKind::Disconnected | BreakKind::Reconnected | BreakKind::Resumed(_) | BreakKind::Cleared => (false, None),
                 kind => {
                     let text = match kind {
-                        BreakKind::Exited(Some(code)) => format!("{} · exited with code {code} at {}", self.label(), now()),
-                        k if k.starts_generation() => format!("{} · {} {} — this is line 1 of the new {}", self.label(), k.label(), now(), self.name),
-                        k => format!("{} · {} {}", self.label(), k.label(), now()),
+                        BreakKind::Exited(Some(code)) => format!("{} · exited with code {code} at {}", self.shown_label(), now()),
+                        k if k.starts_generation() => format!("{} · {} {} — this is line 1 of the new {}", self.shown_label(), k.label(), now(), self.name),
+                        k => format!("{} · {} {}", self.shown_label(), k.label(), now()),
                     };
                     self.breaks.insert(self.held(), text);
                     (false, None)
@@ -412,7 +417,7 @@ impl LiveFile {
                         }
                         if let Some(l) = self.lost.take() {
                             log::info!("live file {} on {}: reconnected after {} tries", self.name, self.device, l.tries);
-                            self.breaks.insert(self.held(), format!("{} · connection lost {} — back {}; it read on where it stopped", self.device, l.at, now()));
+                            self.breaks.insert(self.held(), format!("{} · connection lost {} — back {}; it read on where it stopped", crate::os_words::shown_device_here(&self.device), l.at, now()));
                         }
                     }
                     _ => {}
@@ -420,7 +425,7 @@ impl LiveFile {
                 self.status = s;
                 (false, None)
             }
-            SourceEvent::Problem(p) => (false, Some(format!("{}: {p}", self.label()))),
+            SourceEvent::Problem(p) => (false, Some(format!("{}: {p}", self.shown_label()))),
             _ => (false, None),
         }
     }

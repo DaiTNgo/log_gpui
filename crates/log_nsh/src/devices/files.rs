@@ -747,7 +747,7 @@ fn transfers_panel(w: Ws, name: String) -> View {
                             }
                         }));
                     })
-                    .child(ui("Show in Finder").text_size(px(font::CAP)).text_color(rgb(pal::ACCENT.get())))
+                    .child(ui(crate::os_words::show_in_label_here()).text_size(px(font::CAP)).text_color(rgb(pal::ACCENT.get())))
             });
             let bar = if t.error.is_some() { pal::ERROR.get() } else if t.finished { pal::OK_DOT.get() } else { pal::ACCENT.get() };
             v = v.child(

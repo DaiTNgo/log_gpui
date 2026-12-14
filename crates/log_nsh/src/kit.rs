@@ -137,7 +137,8 @@ pub(crate) mod ic {
     pub const CHEV_DOWN: &str = "M4 6l4 4 4-4";
     pub const CHEV_RIGHT: &str = "M6 4l4 4-4 4";
     pub const FOLDER: &str = "M2 4.5h4.2l1.5 1.6H14v6.4H2z";
-    pub const MAC: &str = "M2.5 3h11v7.5h-11z M6 13.5h4 M8 10.5v3";
+    /// A monitor: this computer (no platform's logo).
+    pub const COMPUTER: &str = "M2.5 3h11v7.5h-11z M6 13.5h4 M8 10.5v3";
     pub const UP: &str = "M8 13V3 M4 7l4-4 4 4";
     pub const BACK: &str = "M13 8H3 M7 4L3 8l4 4";
     pub const CHECK: &str = "M3.5 8.5l3 3 6-7";

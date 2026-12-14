@@ -175,9 +175,6 @@ fn hovered(w: Ws, row: View, key: (u64, Option<usize>)) -> View {
     })
 }
 
-/// Where a local file is: this computer.
-const THIS_MAC: &str = "This Mac";
-
 /// The dot of a Live Log Space that is connected.
 
 fn spaces_tree(w: Ws) -> View {
@@ -201,8 +198,8 @@ fn spaces_tree(w: Ws) -> View {
         // whether it was not found when read, and whether most of its lines
         // do not match the Log Space's Log Format.
         let files: Vec<(String, String, bool, bool)> = match &e.loaded {
-            Some(sp) => sp.files.iter().map(|f| (f.name.clone(), f.path.display().to_string(), f.missing, f.mismatch)).collect(),
-            None => e.sources.iter().enumerate().map(|(i, s)| (e.names.get(i).cloned().unwrap_or_default(), s.label(), false, false)).collect(),
+            Some(sp) => sp.files.iter().map(|f| (f.name.clone(), crate::os_words::shown_source_here(&f.path.display().to_string()), f.missing, f.mismatch)).collect(),
+            None => e.sources.iter().enumerate().map(|(i, s)| (e.names.get(i).cloned().unwrap_or_default(), crate::os_words::shown_source_here(&s.label()), false, false)).collect(),
         };
         let many = files.len() > 1;
         let open = !collapsed.contains(&id);
@@ -280,14 +277,14 @@ fn spaces_tree(w: Ws) -> View {
                 let on = shown == Some((id, Some(i)));
                 let file_row = row_ground(view().h(px(size::ROW_H)).flex_row().items_center().pl(px(FILE_INDENT - sp::XS)), on).child(
                         // A Live file is on its Device.
-                        row_of(ic::FILE, name.clone(), live.as_ref().and_then(|l| l.devices.get(i).cloned()).unwrap_or_else(|| THIS_MAC.to_string()), on, missing.then(|| id_missing(id, Some(i))))
+                        row_of(ic::FILE, name.clone(), live.as_ref().and_then(|l| l.devices.get(i).cloned()).map(|d| crate::os_words::shown_device_here(&d)).unwrap_or_else(|| crate::os_words::this_computer_here().to_string()), on, missing.then(|| id_missing(id, Some(i))))
                             .flex_1()
                             .min_w(px(0.0))
                             .cursor_pointer()
                             .test_id(&format!("space-{id}-file-{i}"))
                             .tooltip(tip(match &live {
                                 Some(_) => path.clone(),
-                                None => format!("{path} · {THIS_MAC}"),
+                                None => format!("{path} · {}", crate::os_words::this_computer_here()),
                             }))
                             .on_press(move || w.open_entry(id, Some(i)))
                             .on_context_menu(move |_: &ContextMenuEvent| w.popup_actions(Target::File(id, i))),

@@ -635,7 +635,7 @@ fn into_opts(w: Ws, device: &str, seg_ids: bool) -> Vec<crate::picker_ui::Opt> {
         if on == device {
             v.push(opt(format!("{name} (Live)"), "", into == Some(id), if seg_ids { format!("pk-live-into-seg-{id}") } else { format!("pk-live-into-{id}") }, move || pk.into.set(Some(id))));
         } else {
-            v.push(opt_off(format!("{name} (Live on {on})"), "Follows files on another Device", format!("pk-live-into-{id}")));
+            v.push(opt_off(format!("{name} (Live on {})", crate::os_words::shown_device_here(&on)), "Follows files on another Device", format!("pk-live-into-{id}")));
         }
     }
     v

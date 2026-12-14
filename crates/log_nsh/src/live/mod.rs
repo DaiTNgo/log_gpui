@@ -21,6 +21,7 @@ pub mod picker;
 pub mod ui;
 
 use crate::device::{self, Follow};
+use crate::os_words::{LOCAL_DEVICE, shown_device_here, shown_source_here};
 use crate::saved::{SourceSpec, SpaceEntry, SpaceKind, ViewState};
 use crate::state::*;
 use held::{Limits, LiveFile, LiveSpace, Prepared, Top};
@@ -194,7 +195,7 @@ pub fn sidebar(w: Ws, id: u64) -> Option<SidebarInfo> {
     let tooltip = match info.files.as_slice() {
         [one] => one.label.clone(),
         fs => {
-            let mut on = devices.clone();
+            let mut on: Vec<String> = devices.iter().map(|d| shown_device_here(d)).collect();
             on.dedup();
             format!("Live Log Space · {} files on {}", fs.len(), on.join(", "))
         }
@@ -208,9 +209,6 @@ pub fn spaces(w: Ws) -> Vec<(u64, String)> {
     let ids: Vec<u64> = w.live.info.with(|m| m.keys().copied().collect());
     w.spaces.with(|v| v.iter().filter(|e| ids.contains(&e.id)).map(|e| (e.id, e.name.clone())).collect())
 }
-
-/// Where a file of this computer is followed: its Live Log Space's "Device".
-pub const THIS_MAC: &str = "This Mac";
 
 /// Follows `what` on the Device `device` in the Live Log Space `into`, or
 /// in a new one called `name` (None: the Device's name, numbered if taken).
@@ -229,7 +227,7 @@ pub fn follow_since(w: Ws, device: &str, what: Vec<Follow>, into: Option<u64>, n
 /// lines). `keep`: the Log Space keeps them in its sources, to follow them
 /// again when it opens again; files a Live Glob brought are not kept (the
 /// glob finds what matches then, so a Gone file does not come back). The
-/// space's id, if it follows something now. Files of [`THIS_MAC`] (no
+/// space's id, if it follows something now. Files of [`LOCAL_DEVICE`] (no
 /// Device of that name) are followed on this computer.
 pub(crate) fn follow_with(w: Ws, device: &str, what: Vec<(Follow, Option<String>)>, into: Option<u64>, name: Option<String>, keep: bool) -> Option<u64> {
     if what.is_empty() {
@@ -237,8 +235,8 @@ pub(crate) fn follow_with(w: Ws, device: &str, what: Vec<(Follow, Option<String>
     }
     let window = limits(w).window;
     let Some(d) = w.dev.get(device) else {
-        if device == THIS_MAC {
-            return follow_open(w, THIS_MAC, what, into, name, Vec::new(), keep, move |f, _| local_source(f, window));
+        if device == LOCAL_DEVICE {
+            return follow_open(w, LOCAL_DEVICE, what, into, name, Vec::new(), keep, move |f, _| local_source(f, window));
         }
         w.say(format!("No Device called {device}"));
         return None;
@@ -253,7 +251,7 @@ pub(crate) fn follow_with(w: Ws, device: &str, what: Vec<(Follow, Option<String>
 pub fn follow_local(w: Ws, paths: Vec<std::path::PathBuf>, into: Option<u64>, name: Option<String>, names: Vec<String>) {
     let window = limits(w).window;
     let what = paths.iter().map(|p| (Follow::File(p.display().to_string()), None)).collect();
-    follow_open(w, THIS_MAC, what, into, name, names, true, move |f, _| local_source(f, window));
+    follow_open(w, LOCAL_DEVICE, what, into, name, names, true, move |f, _| local_source(f, window));
 }
 
 /// A file of this computer followed as it grows, from about its last `window` lines.
@@ -261,7 +259,7 @@ fn local_source(f: &Follow, window: usize) -> Result<log_core::live::SourceHandl
     use log_core::live::LineSource;
     match f {
         Follow::File(p) => Ok(log_core::live::LocalFileSource::new(p, tail_offset(std::path::Path::new(p), window)).spawn()),
-        Follow::Command(_) => Err("This Mac runs no commands as a log".into()),
+        Follow::Command(_) => Err(format!("{} runs no commands as a log", crate::os_words::this_computer_here())),
     }
 }
 
@@ -308,7 +306,7 @@ fn follow_open(
     let into = into.filter(|id| is_live(w, *id) || closed_live(w, *id));
     // A Live Log Space reads from one Device: files of another go in a space of their own.
     if let Some(on) = into.and_then(|id| device_of(w, id)).filter(|on| *on != device) {
-        w.say(format!("{} follows files on {on} only: follow {device}'s files in a new Live Log Space", into.and_then(|id| w.name_of(id)).unwrap_or_default()));
+        w.say(format!("{} follows files on {} only: follow {}'s files in a new Live Log Space", into.and_then(|id| w.name_of(id)).unwrap_or_default(), shown_device_here(&on), shown_device_here(device)));
         return None;
     }
     let id = into.unwrap_or_else(|| {
@@ -318,7 +316,7 @@ fn follow_open(
     });
     let space_name = match into {
         Some(id) => w.name_of(id).unwrap_or_default(),
-        None => name.unwrap_or_else(|| crate::space::numbered(device, &w.names_taken())),
+        None => name.unwrap_or_else(|| crate::space::numbered(&shown_device_here(device), &w.names_taken())),
     };
     let lib = crate::formats::library();
     let mut added = Vec::new();
@@ -390,7 +388,7 @@ fn follow_open(
         w.live.unseen.set(0);
     }
     let into_text = if into.is_some() { space_name.clone() } else { format!("a new Live Log Space “{space_name}”") };
-    w.say(format!("Following {} of {device} in {into_text}", added.join(", ")));
+    w.say(format!("Following {} of {} in {into_text}", added.join(", "), shown_device_here(device)));
     Some(id)
 }
 
@@ -801,7 +799,7 @@ fn info_of(ls: &LiveSpace, space: Option<&crate::space::Space>) -> Info {
             .map(|f| FileInfo {
                 name: f.name.clone(),
                 device: f.device.clone(),
-                label: f.label(),
+                label: shown_source_here(&f.label()),
                 what: f.what.clone(),
                 live: f.status == log_core::live::SourceStatus::Live,
                 status: f.status.label(),
@@ -943,7 +941,7 @@ pub fn remove_file(w: Ws, id: u64, i: usize) -> bool {
         let sp = w.loaded_space_untracked(id);
         w.activate(sp);
     }
-    let device = device_of(w, id).unwrap_or_default();
+    let device = shown_device_here(&device_of(w, id).unwrap_or_default());
     w.say(format!("Removed {gone} from {name} — it is no longer followed; the file on {device} is unchanged"));
     true
 }
@@ -954,7 +952,7 @@ pub fn clear(w: Ws) {
     if on_shown(w, |ls| freed = ls.clear()) {
         w.selected.set(None);
         w.marks.lines.set(Vec::new());
-        let device = shown(w).and_then(|(_, _, i)| i.files.first().map(|f| f.device.clone())).unwrap_or_default();
+        let device = shown_device_here(&shown(w).and_then(|(_, _, i)| i.files.first().map(|f| f.device.clone())).unwrap_or_default());
         w.say(format!("Cleared {name} — {} lines freed; the file{} on {device} unchanged", held::grouped(freed), if shown(w).is_some_and(|(_, _, i)| i.files.len() > 1) { "s are" } else { " is" }));
     }
 }

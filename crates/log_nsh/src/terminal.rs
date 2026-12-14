@@ -58,7 +58,7 @@ pub const NO_DEVICE: &str = "This Log Space has no Device to run commands on";
 /// reading Remote Files or a Remote Command on it (not this Mac).
 pub fn device_name(w: Ws) -> Option<String> {
     let id = w.file.with(|f| f.as_ref().map(|f| f.id))?;
-    crate::live::device_of(w, id).filter(|n| n != crate::live::THIS_MAC)
+    crate::live::device_of(w, id).filter(|n| n != crate::os_words::LOCAL_DEVICE)
 }
 
 /// The Terminal is there (its tab, ⌃`, its commands in the Command Palette)

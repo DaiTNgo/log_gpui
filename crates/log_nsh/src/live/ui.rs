@@ -8,6 +8,7 @@ use super::{FileInfo, Info};
 use crate::actions::{Item, Target};
 use crate::device::Follow;
 use crate::kit::*;
+use crate::os_words::shown_device_here;
 use crate::state::*;
 use nsh_core::element::desktop::{MenuItem, popup_menu};
 use nsh_core::prelude::*;
@@ -123,10 +124,10 @@ fn top_strip(w: Ws, info: &Info, f: &FileInfo) -> Option<View> {
     };
     Some(match &f.top {
         Top::Start => return None,
-        Top::Left if f.held < info.limits.window => strip(format!("{label} · read from where the file ended when Live started; older lines are on {}", f.device), ic::UP, false, "live-top", vec![load_more_button(w, info)]),
+        Top::Left if f.held < info.limits.window => strip(format!("{label} · read from where the file ended when Live started; older lines are on {}", shown_device_here(&f.device)), ic::UP, false, "live-top", vec![load_more_button(w, info)]),
         Top::Left => strip(format!("{label} · older lines left the window (Live Window {})", grouped(info.limits.window)), ic::UP, false, "live-top", vec![load_more_button(w, info)]),
         Top::Loading { want, got } => strip(
-            format!("{label} · reading {} older lines from {}… {} so far", grouped(*want), f.device, grouped(*got)),
+            format!("{label} · reading {} older lines from {}… {} so far", grouped(*want), shown_device_here(&f.device), grouped(*got)),
             MORE,
             false,
             "live-top",
@@ -140,14 +141,14 @@ fn top_strip(w: Ws, info: &Info, f: &FileInfo) -> Option<View> {
             vec![act("Back to Live Window", "live-back-window", false, move || super::back_to_window(w)), load_more_button(w, info)],
         ),
         Top::Generation(e) => strip(
-            format!("{label} · this is line 1 of {} — {} ({}) is on {}", f.name, e.name, log_core::units::format_bytes(e.size), f.device),
+            format!("{label} · this is line 1 of {} — {} ({}) is on {}", f.name, e.name, log_core::units::format_bytes(e.size), shown_device_here(&f.device)),
             ic::UP,
             false,
             "live-top",
             vec![],
         ),
         Top::Limit => strip(format!("{label} · holds {} lines, the Full Read Limit", grouped(info.limits.full)), ic::UP, false, "live-top", vec![open_full("live-open-full")]),
-        Top::Cleared { at, freed } => strip(format!("{label} cleared {at} — {} lines freed; the file on {} is unchanged", grouped(*freed), f.device), BIN, false, "live-top", vec![]),
+        Top::Cleared { at, freed } => strip(format!("{label} cleared {at} — {} lines freed; the file on {} is unchanged", grouped(*freed), shown_device_here(&f.device)), BIN, false, "live-top", vec![]),
     })
 }
 
@@ -176,7 +177,7 @@ pub fn bottom_break(w: Ws) -> View {
         for f in &info.files {
             if let Some((at, tries, secs)) = &f.lost {
                 v = v.child(strip(
-                    format!("{} · connection lost {at} — trying again in {secs} s (try {tries}); lines received so far are kept", f.device),
+                    format!("{} · connection lost {at} — trying again in {secs} s (try {tries}); lines received so far are kept", shown_device_here(&f.device)),
                     LOST,
                     true,
                     "live-lost",
@@ -251,7 +252,7 @@ pub fn follow_chip(w: Ws) -> View {
 pub fn state_text(info: &Info) -> (String, u32) {
     if let Some(f) = info.files.iter().find(|f| f.lost.is_some()) {
         let (_, tries, secs) = f.lost.clone().unwrap_or_default();
-        return (format!("Reconnecting {} · try {tries} in {secs} s", f.device), pal::WARN_DOT.get());
+        return (format!("Reconnecting {} · try {tries} in {secs} s", shown_device_here(&f.device)), pal::WARN_DOT.get());
     }
     if info.paused.is_some() {
         return (format!("Paused · {} waiting", grouped(info.waiting)), pal::WARN_DOT.get());
@@ -262,7 +263,7 @@ pub fn state_text(info: &Info) -> (String, u32) {
         let s = info.files.first().map(|f| f.status.clone()).unwrap_or_default();
         return (s, pal::GHOST.get());
     }
-    let device = info.files.first().map(|f| f.device.clone()).unwrap_or_default();
+    let device = shown_device_here(&info.files.first().map(|f| f.device.clone()).unwrap_or_default());
     if live < total { (format!("Live · {device} · {live}/{total}"), pal::OK_DOT.get()) } else { (format!("Live · {device}"), pal::OK_DOT.get()) }
 }
 
