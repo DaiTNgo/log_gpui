@@ -27,12 +27,17 @@
 //! password or a token.
 //!
 //! A command that asks before running ("Ask before running", `ask = true`)
-//! puts "Run /restart on prod-2?" in place of the prompt: Enter (or Run)
-//! runs it, Esc (or Cancel) runs nothing. A command that does not run on
-//! the Device (another Connection Type, or a Command Set for other Devices:
-//! `engine::not_on`) stays in the `/` list, the pins and `/help`, greyed and
-//! last, with why in its tooltip; run, it says why and nothing runs. The
-//! values shown are those left to type on this Device (`engine::spec_on`).
+//! puts "Run /restart on prod-2?" in place of the prompt, with why it asks
+//! and what runs: Run runs it, Cancel runs nothing. Its Run takes the
+//! keyboard focus, and Enter (or Esc) answers it only while it has it. A
+//! command that does not run on the Device (another Connection Type, or a
+//! Command Set for other Devices: `engine::not_on`) stays in the `/` list,
+//! the pins and `/help`, greyed and last, with why in its tooltip; run, it
+//! says why and nothing runs. The values shown are those left to type on
+//! this Device (`engine::spec_on`).
+//!
+//! While a command runs, the prompt row has Stop (and ⌃C from the field):
+//! its step is ended on the Device and the prompt takes a line again.
 //!
 //! The commands it runs are the Commands': their files are read by
 //! [`crate::commands::model`], their steps run by [`crate::commands::engine`].
@@ -211,6 +216,16 @@ pub struct Term {
     device: Memo<Option<String>>,
     /// A line waiting for "Run /restart on prod-2?" to be answered.
     pub confirm: Signal<Option<String>>,
+    /// The question's Run: it takes the keyboard focus while it is asked.
+    ask_run: ElementRef,
+    /// The question's Run has the keyboard focus: only then do Enter and
+    /// Esc answer it.
+    ask_focused: Signal<bool>,
+    /// The field had the focus when the question came: it gets it back after.
+    ask_back: Signal<bool>,
+    /// Which runs are still wanted: Stop moves it on, and every run started
+    /// before it is no longer live (its step ends on the Device).
+    run_gen: Signal<u64>,
 }
 
 impl Term {
@@ -232,6 +247,10 @@ impl Term {
             field: element_ref(),
             scroller: element_ref(),
             confirm: signal(None),
+            ask_run: element_ref(),
+            ask_focused: signal(false),
+            ask_back: signal(false),
+            run_gen: signal(0),
         }
     }
 }
@@ -499,28 +518,64 @@ pub fn run_line(w: Ws, line: String) {
     run_now(w, line);
 }
 
-/// "Run /restart on prod-2?" in place of the prompt.
+/// "Run /restart on prod-2?" in place of the prompt. Its Run takes the
+/// keyboard focus: Enter and Esc answer it only while it has it, so a key
+/// meant for the log, a field, a popup or Find never does. The focus goes
+/// back to the field after when it was there.
 fn ask(w: Ws, line: String) {
     show(w);
+    let t = w.term;
+    t.ask_back.set(t.focused.get_untracked());
     // The field goes while it is asked: its keys (↑↓ Tab) with it.
-    w.term.focused.set(false);
-    w.term.confirm.set(Some(line));
+    t.focused.set(false);
+    t.confirm.set(Some(line));
+    let run = t.ask_run;
+    set_timeout(Duration::from_millis(30), move || run.focus());
+}
+
+/// The question is answered: it goes, and the focus goes back to the field
+/// when it was there when it was asked (else off the question: a key
+/// pressed then goes where it would have gone without it).
+fn answered(w: Ws) {
+    let t = w.term;
+    t.ask_run.blur();
+    t.ask_focused.set(false);
+    t.confirm.set(None);
+    if t.ask_back.get_untracked() {
+        focus(w);
+    }
 }
 
 /// Enter (or Run) on "Run /restart on prod-2?": it runs.
 fn confirmed(w: Ws) {
     let Some(line) = w.term.confirm.get_untracked() else { return };
-    w.term.confirm.set(None);
-    focus(w);
+    answered(w);
     run_now(w, line);
 }
 
 /// Esc (or Cancel) on "Run /restart on prod-2?": nothing runs.
 fn cancelled(w: Ws) {
     let Some(line) = w.term.confirm.get_untracked() else { return };
-    w.term.confirm.set(None);
+    answered(w);
     say(w, Kind::Note, format!("Did not run {}", command_label(&line)));
-    focus(w);
+}
+
+/// Stop (or ⌃C) while a command runs: no run started before is live any
+/// more, so its shell step is ended on the Device (`engine::shell`) and
+/// nothing more it prints shows; the console says "Stopped" and the prompt
+/// takes a line again at once.
+pub(crate) fn stop(w: Ws) {
+    let t = w.term;
+    if !t.busy.get_untracked() {
+        return;
+    }
+    t.run_gen.update(|g| *g += 1);
+    t.busy.set(false);
+    log::info!("terminal command stopped");
+    say(w, Kind::Note, "Stopped");
+    if t.confirm.with_untracked(Option::is_none) {
+        focus(w);
+    }
 }
 
 /// Runs `line` now.
@@ -539,12 +594,22 @@ fn run_now(w: Ws, line: String) {
     let t = w.term;
     t.busy.set(true);
     let dev = server(w);
+    // A Stop after this moves `run_gen` on: this run is no longer live.
+    let gen = t.run_gen.get_untracked();
+    let live = move || t.run_gen.get_untracked() == gen;
     w.root.run(|| {
         spawn(async move {
-            let (ok, on) = run_steps(steps, dev, Rc::new(TermSink(w))).await;
-            log::info!("terminal command {} {}", command_label(&line), if ok { "done" } else { "failed" });
+            let (ok, on) = run_steps(steps, dev, Rc::new(TermSink { w, gen })).await;
+            log::info!("terminal command {} {}", command_label(&line), if !live() { "stopped" } else if ok { "done" } else { "failed" });
+            // Stopped: the prompt is back already, and a run started since owns `busy`.
+            if !live() {
+                return;
+            }
             if ok || on.is_some() {
                 set_timeout(SETTLE, move || {
+                    if !live() {
+                        return;
+                    }
                     let c = at.map(|(space, id, part, m)| Caused { space, id, part, lines: crate::live::lines_since(id, part, &m), what: line });
                     caused(w, c, on);
                     t.busy.set(false);
@@ -565,15 +630,26 @@ fn command_label(line: &str) -> String {
     }
 }
 
-/// The Terminal's console.
-struct TermSink(Ws);
+/// The Terminal's console, for the runs started while `run_gen` was `gen`:
+/// after a Stop it is no longer live, and what still comes is dropped.
+struct TermSink {
+    w: Ws,
+    gen: u64,
+}
 
 impl Sink for TermSink {
     fn say(&self, kind: Kind, text: String) {
-        say(self.0, kind, text);
+        if self.live() {
+            say(self.w, kind, text);
+        }
     }
     fn built(&self, name: &str, args: &str) {
-        builtin(self.0, name, args);
+        if self.live() {
+            builtin(self.w, name, args);
+        }
+    }
+    fn live(&self) -> bool {
+        self.w.term.run_gen.get_untracked() == self.gen
     }
 }
 
@@ -1084,32 +1160,67 @@ fn prompt_row(w: Ws) -> View {
                 .element_ref(&t.field)
                 .test_id("term-input"),
         )
+        // What it is doing; while a command runs, "running…" and Stop (⌃C) in
+        // the same slot at the row's end: the field keeps its place.
         .child(
-            ui(move || {
-                let (_, off) = prompt_text(w);
-                SharedString::from(if t.busy.get() {
-                    "running…".to_string()
-                } else if off {
-                    format!("{} is offline", device_name(w).map_or(String::new(), |n| prompt_name(&n)))
-                } else {
-                    String::new()
-                })
-            })
-            .text_size(px(font::CAP))
-            .text_color(rgb(pal::FAINT.get())),
+            view()
+                .flex_none()
+                .flex_row()
+                .items_center()
+                .child(
+                    ui(move || {
+                        let (_, off) = prompt_text(w);
+                        SharedString::from(if t.busy.get() {
+                            "running…".to_string()
+                        } else if off {
+                            format!("{} is offline", device_name(w).map_or(String::new(), |n| prompt_name(&n)))
+                        } else {
+                            String::new()
+                        })
+                    })
+                    .text_size(px(font::CAP))
+                    .text_color(rgb(pal::FAINT.get())),
+                )
+                .child(when(move || t.busy.get(), move || stop_button(w))),
         )
 }
 
+/// Stop, while a command runs: no taller than the prompt row. Pressed, it
+/// leaves the keyboard focus where it is (⌃C still stops from the field).
+fn stop_button(w: Ws) -> View {
+    view()
+        .flex_none()
+        .ml(px(sp::MD))
+        .h(px(size::BTN_SM))
+        .px(px(sp::MD))
+        .rounded(px(radius::MD))
+        .border_1()
+        .border_color(rgb(pal::LINE.get()))
+        .bg(rgb(pal::BG.get()))
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .focusable(false)
+        .label("Stop")
+        .tooltip(crate::start::tip("Stop what runs · ⌃C"))
+        .test_id("term-stop")
+        .on_press(move || stop(w))
+        .child(ui("Stop").text_size(px(font::CAP)).font_weight(font::weight::medium()).text_color(rgb(pal::FG2.get())))
+}
+
 /// "Run /restart on prod-2?" in place of the prompt, before a command that
-/// asks runs: Enter (or Run) runs it, Esc (or Cancel) runs nothing.
+/// asks runs, with why it asks and what it runs ("/restart asks before
+/// running · runs: systemctl restart api"), on one row of the prompt's
+/// height. Run runs it, Cancel runs nothing; Enter and Esc do the same only
+/// while its Run has the keyboard focus (bound in [`body`]), else the hint
+/// says it is waiting and a click on the row gives it the focus again.
 fn confirm_row(w: Ws, line: String) -> View {
-    let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
-    on_key_with("enter", always, move |_| confirmed(w));
-    on_key_with("escape", always, move |_| cancelled(w));
+    let t = w.term;
     let on = match device_name(w) {
         Some(n) => format!("on {}?", prompt_name(&n)),
         None => "?".to_string(),
     };
+    let why = crate::commands::run::why_asked(w, &line, untracked(|| server(w)).as_ref());
     let button = |label: &'static str, id: &'static str, primary: bool, press: fn(Ws)| {
         view()
             .h(px(size::BTN))
@@ -1135,13 +1246,23 @@ fn confirm_row(w: Ws, line: String) -> View {
         .bg(rgb(pal::ACCENT_WASH.get()))
         .label("Run this command?")
         .test_id("term-confirm")
-        .child(ui("Run").font_weight(font::weight::medium()))
+        .focusable(false)
+        .on_press(move || t.ask_run.focus())
+        .child(ui("Run").flex_none().font_weight(font::weight::medium()))
         .child(mono(line).min_w(px(0.0)).truncate().font_weight(font::weight::semibold()).text_color(rgb(pal::ACCENT_TEXT.get())))
         .child(ui(on).flex_none().font_weight(font::weight::medium()))
-        .child(spacer())
-        .child(button("Run", "term-confirm-run", true, confirmed))
-        .child(button("Cancel", "term-confirm-cancel", false, cancelled))
-        .child(ui("Enter runs · Esc cancels").flex_none().text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())))
+        // Why it asks and what runs: what is left of the row, cut at its end.
+        .child(ui(why).flex_1().min_w(px(0.0)).truncate().text_size(px(font::CAP)).text_color(rgb(pal::MUTED.get())).test_id("term-confirm-why"))
+        // Whether Enter and Esc answer it now; before the buttons, so they hold still.
+        .child(ui(move || SharedString::from(if t.ask_focused.get() { "Enter runs · Esc cancels" } else { "Waiting for an answer" })).flex_none().text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())).test_id("term-confirm-hint"))
+        .child(
+            button("Run", "term-confirm-run", true, confirmed)
+                .focusable(true)
+                .element_ref(&t.ask_run)
+                .on_focus(move || t.ask_focused.set(true))
+                .on_blur(move || t.ask_focused.set(false)),
+        )
+        .child(button("Cancel", "term-confirm-cancel", false, cancelled).focusable(false))
 }
 
 /// About the height of a line of the console (12.5 pt monospace), before it is measured.
@@ -1206,7 +1327,24 @@ pub fn body(w: Ws) -> View {
         on_key_with("tab", keys, move |_| complete(w));
         view()
     });
-    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG.get())).test_id("terminal").child(keys).child(body).child(field)
+    // ⌃C stops what runs, only while a command runs and the field has the
+    // focus (⌘C, copy, is another key on a Mac). Where Ctrl+C is copy, the
+    // key goes on to the field too, so what is selected there is still copied.
+    let stop_keys = when(move || t.busy.get() && t.focused.get(), move || {
+        let keys = KeyOptions { when: When::Always, pass_through: !apple_keys(), ..KeyOptions::default() };
+        on_key_with("ctrl+c", keys, move |_| stop(w));
+        view()
+    });
+    // Enter and Esc answer "Run /restart on prod-2?" only while its Run has
+    // the keyboard focus: a key meant for the log, a field, a popup or Find
+    // never answers it. Enter comes before the focused Run's own press (the
+    // same answer).
+    let ask_keys = when(move || t.ask_focused.get() && t.confirm.with(Option::is_some), move || {
+        on_key_with("enter", KeyOptions { for_focus: true, ..KeyOptions::default() }, move |_| confirmed(w));
+        on_key_with("escape", KeyOptions::default(), move |_| cancelled(w));
+        view()
+    });
+    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG.get())).test_id("terminal").child(keys).child(stop_keys).child(ask_keys).child(body).child(field)
 }
 
 // ----- Settings › Terminal commands -----------------------------------------------

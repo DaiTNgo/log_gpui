@@ -10,7 +10,8 @@
 //! Space's Terminal (`/bookmark`, `/clear`, `/help`) is skipped with a note.
 //! Only Devices of the Connection Types the command names are offered; one
 //! that asks before running asks "Run /name on prod-2?" in the result view
-//! (Enter or Run runs, Esc or Cancel runs nothing), every time it runs.
+//! with why it asks and what runs (Run runs, Cancel runs nothing; Enter and
+//! Esc too while its Run has the keyboard focus), every time it runs.
 
 use super::*;
 use crate::device::Device;
@@ -251,6 +252,32 @@ fn go(w: Ws, page: &str, args: String) {
         return set_draft(w, page, |d| d.confirm = Some(args));
     }
     launch(w, page, args);
+}
+
+/// Why "Run /deploy on prod-2?" is asked and what it runs, said under the
+/// question (the Terminal's and a Commands tab's): "/deploy asks before
+/// running · runs: systemctl restart api …" (the first shell step, filled
+/// in for `dev`; "…" when more follow), "(via /restart)" when a command its
+/// steps run is the one that asks.
+pub(crate) fn why_asked(w: Ws, line: &str, dev: Option<&Device>) -> String {
+    let name = line.trim_start().strip_prefix('/').and_then(|r| r.split_whitespace().next()).unwrap_or("");
+    let mut s = format!("/{name} asks before running");
+    if let Some(a) = w.term.loaded.with_untracked(|l| l.asker(name)).filter(|a| a != name) {
+        s.push_str(&format!(" (via /{a})"));
+    }
+    let shells: Vec<String> = untracked(|| engine::steps_on(w, line, dev, 0))
+        .map(|v| v.into_iter().filter_map(|s| if let engine::Step::Shell(c) = s { Some(c) } else { None }).collect())
+        .unwrap_or_default();
+    if let Some(first) = shells.first() {
+        // One row: a script's first line only.
+        let mut lines = first.lines();
+        s.push_str(" · runs: ");
+        s.push_str(lines.next().unwrap_or("").trim());
+        if shells.len() > 1 || lines.next().is_some() {
+            s.push_str(" …");
+        }
+    }
+    s
 }
 
 /// Enter (or Run) on "Run /name on prod-2?": it runs.

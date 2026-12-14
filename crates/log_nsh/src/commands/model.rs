@@ -417,13 +417,22 @@ impl Loaded {
     }
     /// Whether `/name` asks before it runs: it, or a command its steps run.
     pub fn asks(&self, name: &str) -> bool {
-        fn go(l: &Loaded, name: &str, depth: usize) -> bool {
+        self.asker(name).is_some()
+    }
+    /// The command that makes `/name` ask before it runs: itself, else the
+    /// first command its steps run (followed in order, nested too) that asks.
+    /// `None`: it does not ask.
+    pub fn asker(&self, name: &str) -> Option<String> {
+        fn go(l: &Loaded, name: &str, depth: usize) -> Option<String> {
             // As deep as the steps are followed when it runs (`engine`).
             if depth > 4 {
-                return false;
+                return None;
             }
-            let Some(c) = l.cmds.iter().find(|c| c.name == name) else { return false };
-            c.ask || c.run.iter().filter_map(|s| s.trim().strip_prefix('/')).any(|s| go(l, s.split_whitespace().next().unwrap_or(""), depth + 1))
+            let c = l.cmds.iter().find(|c| c.name == name)?;
+            if c.ask {
+                return Some(c.name.clone());
+            }
+            c.run.iter().filter_map(|s| s.trim().strip_prefix('/')).find_map(|s| go(l, s.split_whitespace().next().unwrap_or(""), depth + 1))
         }
         go(self, name, 0)
     }
@@ -495,6 +504,10 @@ run = "df -h"
         // A command that runs one that asks asks too.
         let l = Loaded { cmds, ..Loaded::default() };
         assert!(l.asks("restart") && l.asks("safe") && !l.asks("plain") && !l.asks("nope"));
+        // Which one asks: itself, or the one its steps run.
+        assert_eq!(l.asker("restart").as_deref(), Some("restart"));
+        assert_eq!(l.asker("safe").as_deref(), Some("restart"));
+        assert_eq!(l.asker("plain"), None);
     }
 
     #[test]

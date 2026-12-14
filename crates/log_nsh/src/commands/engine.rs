@@ -520,7 +520,7 @@ mod tests {
         use crate::commands::model::{SetKind, Source};
         let d = prod();
         let c = |types: Vec<device::Kind>| TermCmd { name: "pull".into(), args: String::new(), about: String::new(), run: Vec::new(), key: String::new(), types, ask: false, from: Source::Built };
-        assert_eq!(not_on(None, &c(vec![device::Kind::Adb]), Some(&d)), Some("/pull runs only on ADB Devices: prod-2 is SSH".to_string()));
+        assert_eq!(not_on(None, &c(vec![device::Kind::Adb]), Some(&d)), Some("/pull runs nowhere: its Connection Types (ADB) cannot run commands".to_string()));
         assert_eq!(not_on(None, &c(vec![device::Kind::Ssh]), Some(&d)), None);
         assert_eq!(not_on(None, &c(Vec::new()), Some(&d)), None);
         let set = CmdSet { name: "ops".into(), file: "ops.toml".into(), kind: SetKind::Named, projects: Vec::new(), devices: vec!["prod-1".into()], here: true, cmds: Vec::new() };
