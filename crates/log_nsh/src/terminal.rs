@@ -39,6 +39,7 @@ use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use nsh_core::element::input;
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -55,10 +56,17 @@ const RELOAD: Duration = Duration::from_secs(2);
 pub const NO_DEVICE: &str = "This Log Space has no Device to run commands on";
 
 /// The name of the Device the Log Space shown follows: a Live Log Space
-/// reading Remote Files or a Remote Command on it (not this Mac).
+/// reading Remote Files or a Remote Command on it (not this Mac). Read from
+/// a memo: a Live batch sets `file` and the Live info, but the name stays
+/// the same, so what reads it is not made again.
 pub fn device_name(w: Ws) -> Option<String> {
-    let id = w.file.with(|f| f.as_ref().map(|f| f.id))?;
-    crate::live::device_of(w, id).filter(|n| n != crate::os_words::LOCAL_DEVICE)
+    w.term.device.get()
+}
+
+/// What `device_name` holds, worked out from the shown space and the Live info.
+fn device_of(file: Signal<Option<SharedSpace>>, info: Signal<HashMap<u64, crate::live::Info>>) -> Option<String> {
+    let id = file.with(|f| f.as_ref().map(|f| f.id))?;
+    info.with(|m| m.get(&id).and_then(|i| i.files.first().map(|f| f.device.clone()))).filter(|n| n != crate::os_words::LOCAL_DEVICE)
 }
 
 /// The Terminal is there (its tab, ⌃`, its commands in the Command Palette)
@@ -191,11 +199,15 @@ pub struct Term {
     pub selected: Signal<String>,
     pub field: ElementRef,
     pub scroller: ElementRef,
+    /// The Device the Log Space shown follows (see [`device_name`]).
+    device: Memo<Option<String>>,
 }
 
 impl Term {
-    pub fn new() -> Self {
+    /// Made once with the window's state, from its shown space and its Live info.
+    pub fn new(file: Signal<Option<SharedSpace>>, info: Signal<HashMap<u64, crate::live::Info>>) -> Self {
         Term {
+            device: computed(move || device_of(file, info)),
             open: signal(false),
             q: signal(String::new()),
             sel: signal(0),
@@ -210,12 +222,6 @@ impl Term {
             field: element_ref(),
             scroller: element_ref(),
         }
-    }
-}
-
-impl Default for Term {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -872,7 +878,9 @@ fn slash_list(w: Ws, v: Vec<TermCmd>) -> View {
 /// `<args>` is typed in the prompt instead); a right click opens Run, Edit…, Unpin.
 fn pins_row(w: Ws) -> View {
     let pins = crate::commands::pins(w);
-    let dn = server(w).map_or("this Device".to_string(), |d| d.name);
+    // Only the pins, the commands and the Device's name are tracked: a Live
+    // batch does not make the chips (and their tooltips) again.
+    let dn = device_name(w).filter(|n| untracked(|| w.dev.get(n).is_some())).unwrap_or_else(|| "this Device".to_string());
     let mut row = view().flex_row().flex_wrap().items_center().gap(px(sp::SM)).pt(px(sp::SM)).pl(px(sp::XL2)).pr(px(sp::LG)).label("Pinned commands").test_id("term-pins");
     for c in &pins {
         let key = if c.key.is_empty() { String::new() } else { format!("  {}", key_label(&c.key)) };

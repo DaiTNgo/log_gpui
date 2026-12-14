@@ -114,6 +114,8 @@ impl Bottom {
 // ----- what shows where --------------------------------------------------------------
 
 /// The Terminal group is there only on a Live Log Space that follows a Device; the others always.
+/// It reads the Device's name memo, not the shown space: a Live batch does
+/// not run again what reads it (`sides`, `active`, the open tab's body).
 pub fn present(w: Ws, k: FpTab) -> bool {
     k != FpTab::Terminal || crate::terminal::has_terminal(w)
 }
