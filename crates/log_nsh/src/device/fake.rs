@@ -4,7 +4,7 @@ use super::*;
 use log_core::live::{BreakKind, SourceCommand, SourceEvent, SourceHandle, SourceStatus};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, oneshot};
 
@@ -28,6 +28,9 @@ pub struct FakeRemote {
     upload_ms: std::sync::atomic::AtomicU64,
     /// Every command [`Remote::exec`] ran, oldest first.
     pub ran: Mutex<Vec<String>>,
+    /// Every command [`Remote::exec`] ended because its `stop` was turned
+    /// on (it was still running), oldest first.
+    pub cancelled: Mutex<Vec<String>>,
     /// The files and commands followed, newest last.
     follows: Mutex<Vec<FakeFollow>>,
     /// The Devices whose connection was ended ([`Remote::disconnect`]), in order.
@@ -395,14 +398,24 @@ impl Remote for FakeRemote {
         Some(self.cwd.lock().unwrap().clone())
     }
 
-    /// `echo …` prints what follows, `false` or `exit N` fails, anything
-    /// else prints `ran: <command>`; a Device that cannot be reached fails.
-    fn exec(&self, d: &Device, command: &str, out: &mut dyn FnMut(ExecOut)) -> Result<Option<u32>, String> {
+    /// `echo …` prints what follows, `false` or `exit N` fails, `tail -f
+    /// <file>` prints `following <file>` and never ends until `stop` (then
+    /// [`FakeRemote::cancelled`] notes it), anything else prints `ran:
+    /// <command>`; a Device that cannot be reached fails.
+    fn exec(&self, d: &Device, command: &str, stop: &AtomicBool, out: &mut dyn FnMut(ExecOut)) -> Result<Option<u32>, String> {
         if self.down.load(Ordering::SeqCst) || d.host.contains("down") {
             return Err("Network is unreachable".into());
         }
         self.ran.lock().unwrap().push(command.to_string());
         let c = command.trim();
+        if let Some(file) = c.strip_prefix("tail -f ") {
+            out(ExecOut::Stdout(format!("following {}\n", file.trim()).into_bytes()));
+            while !stop.load(Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            self.cancelled.lock().unwrap().push(command.to_string());
+            return Ok(None);
+        }
         if let Some(rest) = c.strip_prefix("echo ") {
             out(ExecOut::Stdout(format!("{}\n", rest.trim_matches(['"', '\''])).into_bytes()));
             return Ok(Some(0));

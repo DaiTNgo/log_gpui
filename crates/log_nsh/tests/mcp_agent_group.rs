@@ -40,8 +40,9 @@ const LOG: &str = "2026-12-08 10:00:01.000 INFO api starting\n\
 
 const GW: &str = "2026-12-08 11:00:01.000 INFO gw up\n2026-12-08 11:00:02.000 ERROR gw upstream refused\n";
 
-/// The user's own Terminal Commands: `/restart <service>` and one that fails.
-const COMMANDS: &str = "[[command]]\nname = \"restart\"\nargs = \"<service>\"\nrun = \"echo restarted {service}\"\n\n[[command]]\nname = \"broken\"\nrun = \"exit 3\"\n";
+/// The user's own Terminal Commands: `/restart <service>`, one that fails
+/// and one that never ends (`/follow`).
+const COMMANDS: &str = "[[command]]\nname = \"restart\"\nargs = \"<service>\"\nrun = \"echo restarted {service}\"\n\n[[command]]\nname = \"broken\"\nrun = \"exit 3\"\n\n[[command]]\nname = \"follow\"\nrun = \"tail -f /var/log/api.log\"\n";
 
 fn dir() -> PathBuf {
     std::env::temp_dir().join(format!("log_nsh_mcp_agent_group_{}", std::process::id()))
@@ -444,5 +445,20 @@ fn terminal_commands_run_by_name_on_devices_agents_may_use() {
     let e = c.call(&mut app, "run_command", json!({ "id": "terminal./restart", "target": "user", "group": code, "args": { "device": "test-gw", "args": ["api; rm -rf /"] } })).unwrap_err();
     assert!(e.contains("cannot be passed"), "{e}");
     assert_eq!(fake.ran.lock().unwrap().len(), ran, "nothing more ran");
+
+    // A step that never ends does not outlive the call (commands-review 01):
+    // at `timeout_s` it is stopped on the Device, and the call answers with
+    // what it printed until then.
+    let out = c.call(&mut app, "run_command", json!({ "id": "terminal./follow", "target": "user", "group": code, "args": { "device": "test-gw" }, "timeout_s": 1 })).unwrap();
+    assert!(out["stopped"].is_string(), "{out}");
+    assert_eq!(out["ok"], false, "{out}");
+    assert!(out["output"].as_str().unwrap().contains("following /var/log/api.log"), "{out}");
+    for _ in 0..40 {
+        if !fake.cancelled.lock().unwrap().is_empty() {
+            break;
+        }
+        settle(&mut app, 50);
+    }
+    assert_eq!(*fake.cancelled.lock().unwrap(), vec!["tail -f /var/log/api.log".to_string()], "the fake saw the exec cancelled");
     settle(&mut app, 100);
 }

@@ -4,9 +4,12 @@
 //! chosen for it ("Run on" when there are several, Esc cancels, a Set's
 //! "Runs on" limits the list, none says why), connecting first; Run again
 //! keeps the Device; the values a command takes are asked there; a
-//! Terminal-only step is skipped; a failing step stops the rest. Then, with
+//! Terminal-only step is skipped; a failing step stops the rest; Stop, and
+//! closing the tab, end a step that never ends on the Device too. Then, with
 //! a Device tab and a Live Log Space open, a run from the dock writes to
-//! neither, and the Terminal still runs its chips on its own Device. Its own
+//! neither, and the Terminal still runs its chips on its own Device. A
+//! command that asks before running asks in the result view and in the
+//! Terminal; one for ADB Devices only is not offered on SSH ones. Its own
 //! test binary: the config folder, the fake and the working folder are per
 //! process. Needs the `[patch]` of `.cargo/config.toml`: run
 //! `bench/make-qjs-patch.sh` first.
@@ -43,6 +46,20 @@ run = "echo logs {service} on {device}"
 [[command]]
 name = "restart"
 run = ["!echo restarted {user}", "/bookmark restart"]
+
+[[command]]
+name = "careful"
+run = "echo careful"
+ask = true
+
+[[command]]
+name = "adbonly"
+run = "echo adb"
+types = ["adb"]
+
+[[command]]
+name = "follow"
+run = "tail -f /var/log/api/api.log"
 "#;
 
 fn texts(app: &Headless) -> Vec<String> {
@@ -299,6 +316,13 @@ fn commands_run_from_where_they_are_managed() {
     assert!(!shows(&app, "id:cmd-res-args") && ran(&fake).len() == before && status(&app) == "Not run yet", "{:?}", texts(&app));
     click(&mut app, "cmd-res-run");
     until(&mut app, "asked", |a| shows(a, "id:cmd-res-args"));
+    // Enter with no value: it says which one it needs, and nothing runs.
+    app.submit("id:cmd-res-args").unwrap();
+    until(&mut app, "the value is needed", |a| status(a) == "failed" && has(a, "/logs needs <service>: /logs <service> · nothing ran"));
+    assert_eq!(ran(&fake).len(), before);
+    // Run again asks once more (no value was kept).
+    click(&mut app, "cmd-res-again");
+    until(&mut app, "asked", |a| shows(a, "id:cmd-res-args"));
     app.type_text("id:cmd-res-args", "api").unwrap();
     app.submit("id:cmd-res-args").unwrap();
     until(&mut app, "logs ran", |a| has(a, "logs api on stg-1"));
@@ -321,9 +345,38 @@ fn commands_run_from_where_they_are_managed() {
     until(&mut app, "two failed", |a| status(a) == "failed · exit 3");
     assert!(!ran(&fake).iter().any(|c| c == "echo never"), "{:?}", ran(&fake));
 
+    // ---- Ask before running: "Run /careful on stg-1?" after "Run on"; Esc runs nothing.
+    let before = ran(&fake).len();
+    double(&mut app, "cmds-row-careful");
+    until(&mut app, "Run on", |a| shows(a, "id:cmd-pick"));
+    click(&mut app, "cmd-pick-stg-1");
+    until(&mut app, "asked", |a| shows(a, "id:cmd-res-confirm"));
+    assert!(has(&app, "on stg-1?") && ran(&fake).len() == before, "{:?}", texts(&app));
+    app.press_key("escape").unwrap();
+    settle(&mut app, 150);
+    assert!(!shows(&app, "id:cmd-res-confirm") && ran(&fake).len() == before && status(&app) == "Not run yet", "{:?}", texts(&app));
+    // Run asks again (on the Device kept); its Run runs.
+    click(&mut app, "cmd-res-run");
+    until(&mut app, "asked again", |a| shows(a, "id:cmd-res-confirm"));
+    click(&mut app, "cmd-res-confirm-run");
+    until(&mut app, "careful ran", |a| has(a, "careful") && status(a) == "done · exit 0");
+    assert_eq!(ran(&fake).last().map(String::as_str), Some("echo careful"));
+    // Run again asks every time; Enter runs.
+    click(&mut app, "cmd-res-again");
+    until(&mut app, "asked on Run again", |a| shows(a, "id:cmd-res-confirm"));
+    app.press_key("enter").unwrap();
+    until(&mut app, "careful again", |_| ran(&fake).iter().filter(|c| *c == "echo careful").count() == 2);
+
+    // ---- A command for ADB Devices only: no SSH Device is offered, nothing runs.
+    let before = ran(&fake).len();
+    double(&mut app, "cmds-row-adbonly");
+    until(&mut app, "no Device", |a| has(a, "/adbonly runs only on ADB Devices: no such Device to run on"));
+    assert!(!shows(&app, "id:cmd-pick"));
+    assert_eq!(ran(&fake).len(), before);
+
     // ---- Closing the Commands tabs lets go of the Devices they connected.
     assert!(fake.disconnected.lock().unwrap().is_empty());
-    for n in ["disk", "pdisk", "sdisk", "ndisk", "logs", "restart", "two"] {
+    for n in ["disk", "pdisk", "sdisk", "ndisk", "logs", "restart", "two", "careful", "adbonly"] {
         let id = format!("id:close-tab-page-command-{n}");
         if shows(&app, &id) {
             app.press(&id).unwrap();
@@ -334,6 +387,25 @@ fn commands_run_from_where_they_are_managed() {
     for d in ["prod-1", "prod-2", "stg-1"] {
         assert!(gone.iter().any(|x| x == d), "{d} let go: {gone:?}");
     }
+
+    // ---- A step that never ends: Stop ends it on the Device, not only on screen (commands-review 01).
+    // (After the tabs above are closed, so its tab is on the tab bar to close.)
+    const FOLLOW: &str = "tail -f /var/log/api/api.log";
+    let cancelled = || fake.cancelled.lock().unwrap().iter().filter(|c| *c == FOLLOW).count();
+    double(&mut app, "cmds-row-follow");
+    until(&mut app, "Run on", |a| shows(a, "id:cmd-pick"));
+    click(&mut app, "cmd-pick-stg-1");
+    until(&mut app, "following", |a| has(a, "following /var/log/api/api.log") && status(a) == "running…");
+    settle(&mut app, 300);
+    assert_eq!(cancelled(), 0, "still running on the Device");
+    click(&mut app, "cmd-res-stop");
+    until(&mut app, "stopped", |a| status(a) == "stopped");
+    until(&mut app, "the fake saw the exec cancelled", |_| cancelled() == 1);
+    // Run again, then close its tab while it runs: ended the same.
+    click(&mut app, "cmd-res-again");
+    until(&mut app, "following again", |a| status(a) == "running…" && ran(&fake).iter().filter(|c| *c == FOLLOW).count() == 2);
+    click(&mut app, "close-tab-page-command-follow");
+    until(&mut app, "the fake saw the exec cancelled again", |_| cancelled() == 2);
 
     // ---- (/disk now prints "edited".) With prod-2's tab open and a Live Log Space on prod-2: a run from the dock writes to neither.
     click(&mut app, "dock-devices");
@@ -382,6 +454,26 @@ fn commands_run_from_where_they_are_managed() {
     until(&mut app, "the chip ran", |a| has(a, "edited") && a.screen().count("id:term-lines").unwrap_or(0) > 0);
     assert!(!shows(&app, "id:cmd-pick") && !shows(&app, "id:page-command"));
     until(&mut app, "ran on prod-2", |a| texts(a).iter().any(|t| t.starts_with("ran on prod-2 · ")));
+
+    // ---- The Terminal on prod-2 (SSH): /adbonly is not offered; /careful asks in place of the prompt.
+    app.type_text("id:term-input", "/adb").unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:term-slash") && !shows(&app, "id:term-cmd-adbonly"), "{:?}", texts(&app));
+    app.clear("id:term-input").unwrap();
+    app.type_text("id:term-input", "/careful").unwrap();
+    app.submit("id:term-input").unwrap();
+    until(&mut app, "asked in the Terminal", |a| shows(a, "id:term-confirm") && has(a, "on prod-2?"));
+    let before = ran(&fake).len();
+    app.press_key("escape").unwrap();
+    until(&mut app, "cancelled", |a| has(a, "Did not run /careful") && shows(a, "id:term-input"));
+    assert_eq!(ran(&fake).len(), before);
+    app.type_text("id:term-input", "/careful").unwrap();
+    app.submit("id:term-input").unwrap();
+    until(&mut app, "asked again", |a| shows(a, "id:term-confirm"));
+    click(&mut app, "term-confirm-run");
+    until(&mut app, "careful ran in the Terminal", |_| ran(&fake).len() == before + 1);
+    assert_eq!(ran(&fake).last().map(String::as_str), Some("echo careful"));
+    assert!(!shows(&app, "id:term-confirm") && shows(&app, "id:term-input"));
 
     let _ = std::fs::remove_dir_all(&root);
 }

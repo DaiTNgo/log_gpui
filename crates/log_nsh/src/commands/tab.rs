@@ -9,11 +9,13 @@
 //! The script is one step per line, as `run` in `commands.toml`: a line
 //! starting with `/` is another Terminal Command, any other a shell command
 //! on the Device. `{service}` is a value typed when it runs: the command
-//! then takes `<service>`.
+//! then takes `<service>`; on a Device with a Device Variable `service`, its
+//! value is used and nothing is asked (`engine::spec_on`).
 
 use super::dock::{check, small_btn};
 use super::run::{self, Run, Status};
 use super::*;
+use crate::device::Kind as DevKind;
 use crate::devices::Conn;
 use crate::terminal::Kind;
 use crate::kit::*;
@@ -56,7 +58,7 @@ pub fn vars_of(script: &str) -> Vec<String> {
         rest = &rest[i + 1..];
         let Some(j) = rest.find('}') else { break };
         let v = &rest[..j];
-        if !v.is_empty() && v.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') && v != "args" && v != "device" && !v.chars().all(|c| c.is_ascii_digit()) && !out.iter().any(|x| x == v) {
+        if !v.is_empty() && v.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') && v != "args" && v != "device" && v != "user" && !v.chars().all(|c| c.is_ascii_digit()) && !out.iter().any(|x| x == v) {
             out.push(v.to_string());
         }
         rest = &rest[j + 1..];
@@ -99,7 +101,7 @@ fn save(w: Ws, page: &str, rename: bool) {
     };
     let name = if rename && d.bad.is_empty() { typed } else { d.name.clone() };
     d.args = args_for(&d.script, &d.args);
-    let text = CmdText { name: name.clone(), args: d.args.clone(), about: d.about.clone(), run: d.script.lines().map(str::to_string).collect(), key: d.key.clone() };
+    let text = CmdText { name: name.clone(), args: d.args.clone(), about: d.about.clone(), run: d.script.lines().map(str::to_string).collect(), key: d.key.clone(), types: d.types.clone(), ask: d.ask };
     if let Err(e) = store::put(&file, Some(&d.name), &text) {
         d.bad = e;
     }
@@ -225,7 +227,7 @@ fn edit_body(w: Ws, page: String) -> View {
         let page = page.clone();
         move || untracked(|| draft(w, &page)).and_then(|d| current(w, &d)).is_none()
     };
-    let (pn, pa, ps, pq) = (page.clone(), page.clone(), page.clone(), page.clone());
+    let (pn, pa, ps, pq, pr) = (page.clone(), page.clone(), page.clone(), page.clone(), page.clone());
     let mut body = view().w_full().max_w(px(FORM_MAX_W)).px(px(PAGE_PAD)).pt(px(sp::XXXL)).pb(px(PAGE_PAD)).child(dynamic(move || {
         w.term.loaded.with(|_| ());
         w.cmds.drafts.with(|_| ());
@@ -276,8 +278,9 @@ fn edit_body(w: Ws, page: String) -> View {
                     })
                     .test_id("cmd-script"),
             )
-            .child(ui("Sent to the Device each time it runs; nothing is installed there. One line per step; a line starting with / runs another command. Write {name} for a value that changes.").whitespace_normal().mt(px(sp::SM)).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())))
-            .child(dynamic(move || vars_view(&untracked(|| draft(w, &pq)).map(|d| d.name).unwrap_or_default(), &script.get())));
+            .child(ui("Sent to the Device each time it runs; nothing is installed there. One line per step; a line starting with / runs another command. Write {name} for a value that changes: typed when it runs, unless the Device has a Device Variable of that name.").whitespace_normal().mt(px(sp::SM)).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())))
+            .child(dynamic(move || vars_view(&untracked(|| draft(w, &pq)).map(|d| d.name).unwrap_or_default(), &script.get())))
+            .child(run_rules(w, pr));
     }
     let pp = page.clone();
     body = body.child(dynamic(move || {
@@ -296,6 +299,61 @@ fn edit_body(w: Ws, page: String) -> View {
     }));
     body = body.child(view().flex_row().items_center().mt(px(sp::MD)).child(small_btn(ic::COMMANDS, "Commands dock", "cmd-dock", pal::MUTED.get(), move || show_dock(w))).child(ui("Open the Commands dock").ml(px(sp::SM)).text_size(px(font::MONO)).text_color(rgb(pal::ACCENT.get())).cursor_pointer().on_press(move || show_dock(w))));
     view().flex_1().min_h(px(0.0)).child(scroll().flex_1().min_h(px(0.0)).child(body))
+}
+
+/// "Runs on" (the Connection Types ticked) and "Ask before running", saved
+/// as they are ticked. Built again only when they change, not on a keystroke.
+fn run_rules(w: Ws, page: String) -> View {
+    let p0 = page.clone();
+    let state = computed(move || w.cmds.drafts.with(|m| m.get(&p0).map(|d| (d.types.clone(), d.ask))));
+    view().child(dynamic(move || {
+        let Some((types, ask)) = state.get() else { return view() };
+        let mut row = view().flex_row().flex_wrap().items_center().gap(px(sp::LG)).test_id("cmd-types").child(ui("Runs on").text_color(rgb(pal::MUTED.get())));
+        for k in DevKind::ALL {
+            let p = page.clone();
+            row = row.child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(sp::SM))
+                    .cursor_pointer()
+                    .tooltip(tip(k.help().to_string()))
+                    .test_id(&format!("cmd-type-{}", k.word()))
+                    .on_press(move || {
+                        set_field(w, &p, |d| {
+                            match d.types.iter().position(|x| *x == k) {
+                                Some(i) => {
+                                    d.types.remove(i);
+                                }
+                                None => d.types.push(k),
+                            }
+                            d.types.sort_by_key(|x| DevKind::ALL.iter().position(|y| y == x));
+                        })
+                    })
+                    .child(check(types.contains(&k)))
+                    .child(ui(k.label()).text_color(rgb(pal::FG2.get()))),
+            );
+        }
+        let hint = if types.is_empty() { "None ticked: every type that runs commands (SSH for now)".to_string() } else { "Not offered on a Device of another type".to_string() };
+        let p = page.clone();
+        view()
+            .mt(px(sp::XXL))
+            .child(row)
+            .child(ui(hint).mt(px(sp::SM)).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())))
+            .child(
+                view()
+                    .mt(px(sp::LG))
+                    .flex_row()
+                    .items_center()
+                    .gap(px(sp::MD))
+                    .cursor_pointer()
+                    .test_id("cmd-ask")
+                    .on_press(move || set_field(w, &p, |d| d.ask = !d.ask))
+                    .child(check(ask))
+                    .child(ui("Ask before running").text_color(rgb(pal::FG2.get())))
+                    .child(ui("Run asks first, here and in the Terminal; an agent cannot run it").text_size(px(font::SM)).text_color(rgb(pal::FAINT.get()))),
+            )
+    }))
 }
 
 /// A button of the result view.
@@ -335,17 +393,21 @@ fn result_body(w: Ws, page: String) -> View {
         result_head(w, &p0, &d, run.as_ref())
     });
     let p1 = page.clone();
-    // The prompts: "Run on", the values asked. Built again only when they change.
-    let prompt_state = computed(move || w.cmds.drafts.with(|m| m.get(&p1).map(|d| (d.picking, d.asking.is_some()))));
+    // The prompts: "Run on", the values asked, "Run /name on prod-2?".
+    // Built again only when they change.
+    let prompt_state = computed(move || w.cmds.drafts.with(|m| m.get(&p1).map(|d| (d.picking, d.asking.is_some(), d.confirm.is_some()))));
     let p2 = page.clone();
     let prompts = dynamic(move || {
-        let Some((picking, asking)) = prompt_state.get() else { return view() };
+        let Some((picking, asking, confirm)) = prompt_state.get() else { return view() };
         untracked(|| {
             if let Some(runs) = picking {
                 return run_on(w, &p2, runs);
             }
             if asking {
                 return ask_values(w, &p2);
+            }
+            if confirm {
+                return confirm_run(w, &p2);
             }
             view()
         })
@@ -406,7 +468,7 @@ fn result_body(w: Ws, page: String) -> View {
         .label("Result — right-click: Copy, Copy all")
         .test_id("cmd-res-console")
         .child(rows);
-    // "Run on", the values asked and the Device's questions lie over the
+    // "Run on", the values asked, the question before it runs and the Device's questions lie over the
     // console's top: the last run's output does not drop and jump back
     // (ticket 24, row 2).
     let overlays = view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).child(prompts).child(sign_in);
@@ -522,7 +584,9 @@ fn ask_values(w: Ws, page: &str) -> View {
     let Some(d) = untracked(|| draft(w, page)) else { return view() };
     let Some(c) = current(w, &d) else { return view() };
     let typed = signal(d.asking.clone().unwrap_or_default());
-    let names = engine::arg_names(&c.args).join(" ");
+    // Only what the chosen Device does not fill itself (its Device Variables).
+    let spec = engine::spec_on(&c.args, d.dev.as_deref().and_then(|n| untracked(|| w.dev.get(n))).as_ref());
+    let names = engine::arg_names(&spec).join(" ");
     let (p1, p2, p3) = (page.to_string(), page.to_string(), page.to_string());
     let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
     on_key_with("escape", always, move |_| run::cancel(w, &p3));
@@ -543,7 +607,7 @@ fn ask_values(w: Ws, page: &str) -> View {
         .border_color(rgb(pal::LINE.get()))
         .bg(rgb(pal::BG.get()))
         .test_id("cmd-res-ask")
-        .child(mono(format!("/{} {}", c.name, c.args)).text_color(rgb(pal::PLACEHOLDER.get())))
+        .child(mono(format!("/{} {spec}", c.name)).text_color(rgb(pal::PLACEHOLDER.get())))
         .child(
             input()
                 .w(px(ARGS_W))
@@ -561,6 +625,46 @@ fn ask_values(w: Ws, page: &str) -> View {
         )
         .child(btn("Run", "cmd-res-args-run", true, move || run::submit_args(w, &p2, &typed.get_untracked())))
         .child(ui("Esc cancels").text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())))
+}
+
+/// "Run /restart on prod-2?" before a command that asks runs: Enter (or
+/// Run) runs it, Esc (or Cancel) runs nothing.
+fn confirm_run(w: Ws, page: &str) -> View {
+    let Some(d) = untracked(|| draft(w, page)) else { return view() };
+    let args = d.confirm.clone().unwrap_or_default();
+    let what = if args.is_empty() { format!("/{}", d.name) } else { format!("/{} {args}", d.name) };
+    let on = d.dev.clone().unwrap_or_default();
+    let (p1, p2, p3, p4) = (page.to_string(), page.to_string(), page.to_string(), page.to_string());
+    let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
+    on_key_with("escape", always, move |_| run::cancel(w, &p3));
+    on_key_with("enter", always, move |_| run::confirmed(w, &p4));
+    view()
+        .mx(px(sp::XXL))
+        .mt(px(sp::LG))
+        .self_start()
+        .flex_row()
+        .items_center()
+        .gap(px(sp::MD))
+        // A card of its own, as "Run on": it lies over the console.
+        .p(px(sp::XS))
+        .pl(px(sp::LG))
+        .rounded(px(radius::XL))
+        .border_1()
+        .border_color(rgb(pal::LINE.get()))
+        .bg(rgb(pal::BG.get()))
+        .test_id("cmd-res-confirm")
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(sp::SM))
+                .child(ui("Run").font_weight(font::weight::medium()))
+                .child(mono(what).font_weight(font::weight::semibold()).text_color(rgb(pal::ACCENT_TEXT.get())))
+                .child(ui(format!("on {on}?")).font_weight(font::weight::medium())),
+        )
+        .child(btn("Run", "cmd-res-confirm-run", true, move || run::confirmed(w, &p1)))
+        .child(btn("Cancel", "cmd-res-confirm-cancel", false, move || run::cancel(w, &p2)))
+        .child(ui("Enter runs · Esc cancels").text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())))
 }
 
 /// A right click in the result: Copy (while text is selected), Copy all.
@@ -828,6 +932,9 @@ mod tests {
     fn a_script_takes_its_named_values() {
         assert_eq!(vars_of("sudo systemctl restart {service}\nsystemctl status {service} | head -{n}"), vec!["service", "n"]);
         assert!(vars_of("echo {1} {args} {device}").is_empty());
+        // `{user}` is the Device's, as `{device}`: never asked.
+        assert!(vars_of("ssh {user}@{device} uptime").is_empty());
+        assert_eq!(args_for("chown {user} {path}", ""), "<path>");
         assert_eq!(args_for("restart {service}", ""), "<service>");
         assert_eq!(args_for("curl -d order={1}", "<order>"), "<order>");
         assert_eq!(args_for("df -h", "<x>"), "");

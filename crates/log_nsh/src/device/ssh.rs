@@ -7,9 +7,14 @@ use log_core::remote::browse;
 use log_core::remote::{ConnectError, Keychain, KnownHosts, RemoteHub, RemoteSession};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
+
+/// How often a running [`Remote::exec`] looks at its `stop` while the
+/// command prints nothing.
+const STOP_LOOK: Duration = Duration::from_millis(200);
 
 /// The first line the shell prints is its process id, then it becomes the login shell.
 const PID_MARK: &str = "__LOG_NSH_PID=";
@@ -317,19 +322,29 @@ impl Remote for SshRemote {
         (!text.is_empty()).then(|| if text.ends_with('/') { text } else { format!("{text}/") })
     }
 
-    fn exec(&self, d: &Device, command: &str, out: &mut dyn FnMut(ExecOut)) -> Result<Option<u32>, String> {
+    fn exec(&self, d: &Device, command: &str, stop: &AtomicBool, out: &mut dyn FnMut(ExecOut)) -> Result<Option<u32>, String> {
         use log_core::remote::ExecEvent;
         let s = self.session(d).map_err(|e| format!("{} is not connected: {e}", d.name))?;
         self.hub.handle().block_on(async {
             let mut run = s.exec_stream(command).await?;
-            while let Some(ev) = run.next().await {
+            loop {
+                if stop.load(Ordering::SeqCst) {
+                    // No longer wanted: the command is asked to end (TERM),
+                    // then its channel is closed, as a Live Remote Command ends.
+                    if !run.terminate().await {
+                        log::warn!("stop shell step failed: it may still be running (Device {})", d.name);
+                    }
+                    return Ok(None);
+                }
+                // A while at most: a Stop is seen while it prints nothing.
+                let Ok(ev) = tokio::time::timeout(STOP_LOOK, run.next()).await else { continue };
                 match ev {
-                    ExecEvent::Stdout(b) => out(ExecOut::Stdout(b)),
-                    ExecEvent::Stderr(b) => out(ExecOut::Stderr(b)),
-                    ExecEvent::Exited(code) => return Ok(code),
+                    Some(ExecEvent::Stdout(b)) => out(ExecOut::Stdout(b)),
+                    Some(ExecEvent::Stderr(b)) => out(ExecOut::Stderr(b)),
+                    Some(ExecEvent::Exited(code)) => return Ok(code),
+                    None => return Ok(None),
                 }
             }
-            Ok(None)
         })
     }
 }
