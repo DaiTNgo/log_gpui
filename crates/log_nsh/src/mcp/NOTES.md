@@ -238,15 +238,14 @@ For the MCP tools wave (7.4, 7.5) and task 4.5.
   on the status bar only on screen).
 - `palette_ui::Command` gained `args: &'static [Arg]`, `asks`, `needs:
   mcp::Level` (default Control), `palette` (false: left out of the
-  palette list), `scope: Scope { View, Window, Unconverted }`, and `run:
+  palette list), `device_arg` (see below), `scope: Scope { View, Window }`, and `run:
   Run = Rc<dyn Fn(&Ctx) -> Result<Value, String>>`; run it with
   `c.call(&cx)`. Constructors: `Command::view(id, group, title, fn(&Ctx))`,
   `Command::window(.., fn(Ws))` (only on the View shown),
-  `Command::shared(.., fn(Ws))` (a setting: any View), `Command::new(..,
-  fn(Ws))` = the adapter `from_ws` (`Scope::Unconverted`, task 4.9).
+  `Command::shared(.., fn(Ws))` (a setting, a dock: any View). The
+  adapter `Command::new`/`from_ws` and `Scope::Unconverted` are gone (4.9).
 - `palette_ui::available(w, view, c)` / `Here::of(w, view)`: a View not
-  shown refuses Window and Unconverted Commands (`OFF_SCREEN`, "runs only
-  on the tab shown (not moved to a View yet)").
+  shown refuses Window Commands (`OFF_SCREEN`).
 - `run_command` today: `Ctx::shown`, `gate(c.needs)`, `available`, then
   `cmd_args::check(None, c.args)` (so a Command with a required arg is
   refused instead of opening a dialog), then merges the object the Command
@@ -266,11 +265,64 @@ For the MCP tools wave (7.4, 7.5) and task 4.5.
   Window — `panel.*`, `inspector.toggle`, the Bottom View's, `marker.add`,
   `highlight.add_everywhere`, `highlight.color` (`color`, `everywhere`),
   `focus_pane.save_lines` (`path`), the other `focus_pane.*`,
-  `live.follow`, `live.follow_other`.
-- Still the adapter (4.5): Workspace, Dock, Theme, Devices, Log Format,
-  Diagnostics, Commands, Terminal, Performance Monitor. Those that ask
-  without args (the 4.8 test names them): `workspace.open`,
-  `workspace.quick_connect`, `devices.add`, `devices.import_ssh`,
-  `theme.select`, `log_format.edit_this`, `diagnostics.save`,
-  `commands.add_set`, `commands.import`, `live.follow_other`.
+  `live.follow`; View since 4.5: `live.follow_other` (`paths`).
 - `on: fn(Ws) -> bool` still reads the window (the View shown).
+
+## Workspace, Log Space, Settings and Devices Commands (4.5, 4.9, 5.8–5.10)
+
+For the MCP tools wave (7.4, 7.5, 6.4). Every Command now runs on a `Ctx`;
+`tests/agent_commands.rs` runs them as an agent on a hidden Agent Tab and on
+`user`, and checks the registry (what asks or is `palette: false` takes
+`args`; `device_arg` is a required arg and `needs` is devices).
+
+- **`Command.device_arg: Option<&'static str>`**: the argument naming the
+  Device a Command acts on. `run_command` must call
+  `gate(w, c.needs, c.device_arg.and_then(|a| args[a].as_str()))` (today it
+  passes `None`). Set on `devices.connect`, `devices.disconnect`,
+  `devices.transfer` (all `device`, `needs: Level::Devices`). Run with
+  `actor` Some, these also call `gate` themselves, as does
+  `live.follow_other` for a Live Log Space on a Device (its Device is the
+  Log Space's, not an argument; `needs` stays Control so a local one runs).
+- **The box and the switches**: no Device Command has an `agents`
+  argument (`cmd_args::check` refuses it), and every Device save goes
+  through `devices::cmds::save_device(w, old, d, agent)`, which calls
+  `gate::device_change_allowed` when `agent`. `settings.set` refuses the
+  Agents page's keys when `cx.actor.is_some()` (`pref_change_allowed`), a
+  reset too.
+- **Only for agents (`palette: false`)**: `settings.set` (`key`, `value`
+  scalar, `reset`), `settings.set_shortcut` (`command`: a palette id or a
+  Keymap id, `shortcut`: `cmd-shift-f`), `log_space.remove_file` (`file`,
+  `space`), `log_space.set_format` (`format`: name, id or "Auto-detect";
+  `file`; `space`), `devices.edit` (`device`, `new_name`, fields),
+  `devices.delete` (`device`), `devices.connect`, `devices.disconnect`
+  (`device`), `devices.transfer` (`device`, `direction` download|upload,
+  `files`, `to`).
+- **Ask without args, take them** (one path: the dialog calls the same
+  function): `workspace.open` (`paths`, `kind` static|live, `name`,
+  `names`, `into`; ends in `picker_ui::open_local` / `live::follow_local`,
+  as the picker's Open), `workspace.quick_connect` (`address`: saves the
+  Device via `devices::quick_save`, never connects), `devices.add` (`name`,
+  `kind`, `host`, `user`, `port`, `sign_in`, `key_path`, `asks`, `jump`,
+  `tags`, `default_logs`, `adb_serial`, `serial_port`, `baud`,
+  `log_command`), `theme.select` (`name`), `diagnostics.save` (`path`; no
+  Finder for an agent), `log_format.edit_this` (`format`, Window: opens the
+  editor page), `commands.add_set` (`name`, `devices`), `commands.import`
+  (`paths`), `live.follow_other` (`paths`, on the View's Live Log Space),
+  `log_space.rename` (`name`, `file`, `space`), `log_space.add_files`
+  (`paths`, `names`, `space`). `log_space.reload` (`space`) asks nothing.
+  `devices.import_ssh` no longer `asks` (it never did: it imports every
+  host at once) and gives `{"imported": [...]}`.
+- **Scope**: the docks, Settings/Keymap pages, Theme, Performance Monitor,
+  Diagnostics, Commands dock, Devices and Log Space Commands run whatever
+  the View (`shared`/`view`): an agent's `target` may be a hidden Agent Tab
+  and they still act (the spec: never refused for being the window's).
+  `workspace.close_tab` closes the target's tab (an Agent Tab's, shown or
+  not). Window only: `workspace.close_other_tabs`, `close_all_tabs`,
+  `command_palette.toggle`, `*.show_history`, `log_format.edit_this`, and
+  Terminal Commands (`terminal./…`, still `needs` Control: 6.4 sets
+  Devices and runs them).
+- **Results**: Device Commands give `{"device", "connected"/"connecting"}`,
+  `{"downloading", "to"}`, `{"uploading", "to"}`; `workspace.open` gives
+  `{"opening": [...], "kind", "into"}` before the read ends (7.3 waits on
+  the new Log Space); `devices.connect` returns while connecting (7.3 can
+  wait on `w.dev.rt_of(name).conn == Conn::On`).

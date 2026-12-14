@@ -290,3 +290,117 @@ pub async fn run_command(view: Option<u32>, id: &str, args: serde_json::Value) -
     })
     .await
 }
+
+// ----- Workspace, Log Space, Settings and Devices Commands (tests/agent_commands.rs, tasks 4.5, 5.8–5.10)
+
+/// A Command of the registry as a test reads it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CmdSeen {
+    pub id: String,
+    pub asks: bool,
+    /// Listed in the Command Palette.
+    pub palette: bool,
+    /// `needs` as `list_commands` writes it (control, devices).
+    pub needs: &'static str,
+    /// The argument that names its Device.
+    pub device_arg: Option<&'static str>,
+    /// Its arguments: name, and whether required.
+    pub args: Vec<(&'static str, bool)>,
+}
+
+/// Every Command of the registry now.
+pub async fn registry() -> Vec<CmdSeen> {
+    on_ui(|w| {
+        w.palette.commands.with_untracked(|v| {
+            v.iter()
+                .map(|c| CmdSeen { id: c.id.to_string(), asks: c.asks, palette: c.palette, needs: c.needs.word(), device_arg: c.device_arg, args: c.args.iter().map(|a| (a.name, a.required)).collect() })
+                .collect()
+        })
+    })
+    .await
+}
+
+/// A Log Space as a test reads it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpaceSeen {
+    pub id: u64,
+    pub name: String,
+    /// Its files' names, in order.
+    pub files: Vec<String>,
+    pub live: bool,
+    /// A tab reads it now.
+    pub loaded: bool,
+}
+
+/// Every Log Space, in sidebar order.
+pub async fn spaces() -> Vec<SpaceSeen> {
+    on_ui(|w| {
+        w.spaces.with_untracked(|v| {
+            v.iter()
+                .map(|e| SpaceSeen {
+                    id: e.id,
+                    name: e.loaded.as_ref().map_or_else(|| e.name.clone(), |s| s.name.clone()),
+                    files: e.loaded.as_ref().map_or_else(|| e.names.clone(), |s| s.files.iter().map(|f| f.name.clone()).collect()),
+                    live: e.kind == crate::saved::SpaceKind::Live,
+                    loaded: e.loaded.is_some(),
+                })
+                .collect()
+        })
+    })
+    .await
+}
+
+/// Setting `key` now (a switch: true/false; a number; a choice's id; a theme's name).
+pub async fn setting(key: &str) -> serde_json::Value {
+    let key = key.to_string();
+    on_ui(move |w| crate::settings_cmds::value_now(w, &key)).await
+}
+
+/// Sets `key` to `value` as the user does in Settings (Allow control…).
+pub async fn set_setting(key: &str, value: &str) {
+    let (key, value) = (key.to_string(), value.to_string());
+    on_ui(move |w| crate::settings::set_value(w, &key, value)).await
+}
+
+/// Every Shortcut of Command `id` now (a Keymap one), as nsh writes keystrokes (`mod+alt+e`).
+pub async fn shortcuts(id: &str) -> Vec<String> {
+    let id = id.to_string();
+    on_ui(move |w| {
+        let k = w.palette.commands.with_untracked(|v| v.iter().find(|c| *c.id == *id).and_then(|c| c.keymap));
+        k.map(|k| w.palette.keymap.with_untracked(|m| m.shortcuts(k).iter().map(crate::palette_ui::stroke_of).collect())).unwrap_or_default()
+    })
+    .await
+}
+
+/// A saved Device as a test reads it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeviceSeen {
+    pub name: String,
+    pub host: String,
+    pub user: String,
+    pub port: u16,
+    pub tags: Vec<String>,
+    /// "Agents may use this Device".
+    pub agents: bool,
+    /// Connected now.
+    pub connected: bool,
+}
+
+/// Every saved Device, by name.
+pub async fn devices() -> Vec<DeviceSeen> {
+    on_ui(|w| {
+        w.dev.list.get_untracked().into_iter().map(|d| DeviceSeen { connected: w.dev.rt_of(&d.name).conn == crate::devices::Conn::On, name: d.name, host: d.host, user: d.user, port: d.port, tags: d.tags, agents: d.agents }).collect()
+    })
+    .await
+}
+
+/// Ticks (or unticks) "Agents may use this Device" of `name`, as the user does in its Settings.
+pub async fn let_agents_use(name: &str, on: bool) {
+    let name = name.to_string();
+    on_ui(move |w| {
+        let mut d = w.dev.get(&name).expect("no such Device");
+        d.agents = on;
+        crate::devices::cmds::save_device(w, &name, &d, false).expect("saved");
+    })
+    .await
+}
