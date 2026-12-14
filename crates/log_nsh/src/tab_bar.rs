@@ -8,9 +8,15 @@
 //! Agent Group (`TabRef`). While an Agent Tab shows, "Apply to my view"
 //! sits at the bar's end.
 //!
-//! Nothing on the bar changes width on hover or when a group's agent
-//! starts or ends a call: the × of an Agent Tab and the chip's busy mark
-//! keep their room.
+//! Left of each tab's name, one sign at most (live-tab-watch decision 5):
+//! the Watch eye of a tab that reads while another shows (with its new
+//! ERRORs in red), else the New Lines Sign of a Live tab left whose files
+//! changed, else the Live dot of the Live tab shown; without one, the
+//! tab's mark.
+//!
+//! Nothing on the bar changes width on hover, when a group's agent starts
+//! or ends a call, or when a tab's sign comes or goes: the × of an Agent
+//! Tab, the chip's busy mark and the sign slot keep their room.
 
 use crate::agent_group::{AgentGroup, GROUPS_MAX, group_colors};
 use crate::kit::*;
@@ -191,25 +197,14 @@ fn log_tab(w: Ws, i: usize, t: TabRef, name: String, on: bool, group: Option<u32
                 w.activate_tab(i);
             }
         })
-        .on_context_menu(move |_: &ContextMenuEvent| tab_menu(w, i))
-        .child(match part {
-            None => dot(mark, size::DOT),
-            Some(_) => view().flex_none().child(icon(ic::FILE, TAB_FILE_ICON).text_color(rgb(mark))),
-        })
-        .child(ui(name.clone()).max_w(px(TAB_NAME_MAX_W)).truncate().text_color(rgb(if on { pal::FG.get() } else { pal::MUTED.get() })));
-    // A tab that reads while another shows says so, with its new ERRORs
-    // (what the tab's Watch sign shows is live-tab-watch group 4's).
-    if let Some(why) = crate::live::watch_of(w, &t) {
-        tab = tab.label(move || {
-            let how = match why {
-                crate::live::Reason::Command => "reads while its tab is open (Remote Command)",
-                _ => "on Watch",
-            };
-            SharedString::from(match crate::live::new_errors(w, &t) {
-                0 => format!("{name} — {how}"),
-                n => format!("{name} — {how} · {} new {}", n, if n == 1 { "ERROR" } else { "ERRORs" }),
-            })
-        });
+        .on_context_menu(move |_: &ContextMenuEvent| tab_menu(w, i));
+    // One sign at most, in a slot of one size whatever it shows.
+    let sign = computed(move || sign_of(w, &t, on));
+    tab = tab.child(sign_slot(sign, part, mark, &key)).child(ui(name.clone()).max_w(px(TAB_NAME_MAX_W)).truncate().text_color(rgb(if on { pal::FG.get() } else { pal::MUTED.get() })));
+    // A tab of a Live Log Space says what its sign shows: it reads while
+    // another shows (with its new ERRORs), or its files have new lines.
+    if w.spaces.with_untracked(|v| v.iter().any(|e| e.id == id && e.kind == crate::saved::SpaceKind::Live)) {
+        tab = tab.label(move || SharedString::from(tab_says(&name, sign.get())));
     }
     let close_id = format!("close-tab-{key}");
     match group {
@@ -226,6 +221,114 @@ fn log_tab(w: Ws, i: usize, t: TabRef, name: String, on: bool, group: Option<u32
             )))
         }
     }
+}
+
+/// What a tab's sign slot shows: one sign at most, the first that holds
+/// (live-tab-watch decision 5). A Compare tab's sign will come first, once
+/// the `compare-runs` change has Compare tabs.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Sign {
+    /// It reads while another tab shows (on Watch, or its Log Space follows
+    /// a Remote Command), with the new ERRORs it has not shown.
+    Watch(crate::live::Reason, u64),
+    /// Its files changed since it was left (the New Lines Sign).
+    NewLines,
+    /// The tab shown, of a Live Log Space.
+    Live,
+}
+
+/// The sign of tab `t` (`on`: it shows). Tracked.
+fn sign_of(w: Ws, t: &TabRef, on: bool) -> Option<Sign> {
+    // compare-runs: `Sign::Compare` for a Compare tab goes here, before Watch.
+    if let Some(why) = crate::live::watch_of(w, t) {
+        return Some(Sign::Watch(why, crate::live::new_errors(w, t)));
+    }
+    if !on && crate::live::has_new_lines(w, t.space) {
+        return Some(Sign::NewLines);
+    }
+    if on && crate::live::is_live(w, t.space) {
+        return Some(Sign::Live);
+    }
+    None
+}
+
+/// What a tab of a Live Log Space named `name` says to a screen reader.
+fn tab_says(name: &str, sign: Option<Sign>) -> String {
+    match sign {
+        Some(Sign::Watch(why, n)) => {
+            let how = match why {
+                crate::live::Reason::Command => "reads while its tab is open (Remote Command)",
+                _ => "on Watch",
+            };
+            match n {
+                0 => format!("{name} — {how}"),
+                n => format!("{name} — {how} · {}", new_errors_text(n)),
+            }
+        }
+        Some(Sign::NewLines) => format!("{name} — new lines since you left this tab"),
+        Some(Sign::Live) | None => name.to_string(),
+    }
+}
+
+/// `3 new ERRORs`.
+fn new_errors_text(n: u64) -> String {
+    format!("{n} new {}", if n == 1 { "ERROR" } else { "ERRORs" })
+}
+
+/// The count on a Watch sign: `99+` past 99.
+fn count_text(n: u64) -> String {
+    if n > 99 { "99+".to_string() } else { n.to_string() }
+}
+
+/// The slot left of a tab's name: its [`Sign`] when it has one, else its
+/// mark (`mark`: a dot, or a File View's file icon, of that colour). One
+/// size whatever it shows, so the tab never changes width when a sign
+/// comes or goes; the Watch sign's count of new ERRORs lies over the eye's
+/// corner and takes no room.
+fn sign_slot(sign: Memo<Option<Sign>>, part: Option<usize>, mark: u32, key: &str) -> View {
+    let key = key.to_string();
+    view().w(px(size::ICON_SM)).h(px(size::ICON_SM)).flex_none().relative().test_id(&format!("tab-sign-{key}")).child(dynamic(move || {
+        let slot = || view().w(px(size::ICON_SM)).h(px(size::ICON_SM)).flex_none().relative().items_center().justify_center();
+        let file = |color: u32| view().flex_none().child(icon(ic::FILE, TAB_FILE_ICON).text_color(rgb(color)));
+        match sign.get() {
+            Some(Sign::Watch(why, n)) => {
+                let says = match why {
+                    crate::live::Reason::Command => "Reads while its tab is open (Remote Command)",
+                    _ => "On Watch — reads while another tab is shown",
+                };
+                let tip_text = if n == 0 { says.to_string() } else { format!("{says} · {}", new_errors_text(n)) };
+                let mut v = slot().tooltip(tip(tip_text)).test_id(&format!("tab-watch-{key}")).child(icon(ic::EYE, size::ICON_SM).text_color(rgb(pal::ACCENT.get())));
+                if n > 0 {
+                    v = v.child(
+                        view()
+                            .absolute()
+                            .top(px(-sp::SM))
+                            .right(px(-sp::SM))
+                            .min_w(px(size::ICON_SM))
+                            .h(px(size::ICON_SM))
+                            .px(px(sp::XXS))
+                            .flex_row()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(radius::FULL))
+                            .bg(rgb(pal::ERROR.get()))
+                            .test_id(&format!("tab-errors-{key}"))
+                            .child(ui(count_text(n)).text_size(px(font::XS)).line_height(px(size::ICON_SM)).font_weight(font::weight::semibold()).text_color(rgb(pal::BG.get()))),
+                    );
+                }
+                v
+            }
+            Some(Sign::NewLines) => slot().tooltip(tip("New lines since you left this tab")).test_id(&format!("tab-new-lines-{key}")).child(dot(pal::ACCENT.get(), size::DOT)),
+            Some(Sign::Live) => slot().tooltip(tip("Live — new lines come in as they are written")).test_id(&format!("tab-live-{key}")).child(match part {
+                None => dot(pal::OK_DOT.get(), size::DOT),
+                Some(_) => file(pal::OK_DOT.get()),
+            }),
+            None => slot().child(match part {
+                None => dot(mark, size::DOT),
+                Some(_) => file(mark),
+            }),
+        }
+    }))
 }
 
 /// The menu of tab `i`: Watch (a tab of a Live Log Space that follows no
