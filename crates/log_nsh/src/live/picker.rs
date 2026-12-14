@@ -440,11 +440,18 @@ fn note(t: impl Into<SharedString>, color: u32) -> View {
 /// again. None once it is connected.
 fn connecting(w: Ws, name: &str) -> Option<View> {
     let d = w.dev.get(name)?;
-    let rt = w.dev.rt_of(name);
-    if !d.supported() || rt.conn == Conn::On {
+    let n = name.to_string();
+    // The card is part of the list's `dynamic`: it reads the Device's state through a memo of
+    // just what it decides on, so a write to another part of `w.dev.rt` (a transfer chunk, a
+    // cwd tick, another Device) does not make the whole card again under the sign-in field.
+    let state = computed({
+        let (devs, n) = (w.dev, n.clone());
+        move || devs.rt.with(|m| m.get(&n).map(|r| (r.conn, r.error.clone(), r.lost_at.clone()))).unwrap_or_default()
+    });
+    let (conn, error, lost_at) = state.get();
+    if !d.supported() || conn == Conn::On {
         return None;
     }
-    let n = name.to_string();
     let title = view()
         .flex_row()
         .items_center()
@@ -453,9 +460,9 @@ fn connecting(w: Ws, name: &str) -> Option<View> {
         .child(ui(format!("Connecting to {name}")).text_size(px(font::LG)).font_weight(weight::semibold()).text_color(rgb(pal::FG.get())))
         .child(mono(d.full()).flex_1().truncate().text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())));
     let mut card = view().mx(px(sp::XL2)).my(px(sp::LG)).p(px(sp::XXL)).gap(px(sp::XL)).rounded(px(radius::XL)).border_1().border_color(rgb(pal::LINE.get())).bg(rgb(pal::BG.get())).test_id("pk-connecting").child(title);
-    let failed = rt.conn == Conn::Off && w.live.pk.tried.get() == n && !rt.error.is_empty();
-    if failed || (rt.conn == Conn::Lost && d.asks) {
-        let why = if failed { format!("Could not connect: {}", rt.error) } else { format!("Connection lost at {}.", rt.lost_at) };
+    let failed = conn == Conn::Off && w.live.pk.tried.get() == n && !error.is_empty();
+    if failed || (conn == Conn::Lost && d.asks) {
+        let why = if failed { format!("Could not connect: {error}") } else { format!("Connection lost at {lost_at}.") };
         let again = n.clone();
         let settings = n.clone();
         return Some(
@@ -752,12 +759,16 @@ fn typed_parts(w: Ws) -> (String, String, String) {
 
 /// A chip per Device whose files can be followed; the typed one is chosen.
 fn device_chips(w: Ws) -> impl IntoElement {
+    // A memo of the typed Device's name: the folder and the file name typed
+    // after it do not make the chips again.
+    let typed = computed(move || typed_parts(w).0);
     dynamic(move || {
-        let (cur, _, _) = typed_parts(w);
+        let cur = typed.get();
         let mut v = view().flex_row().items_center().gap(px(sp::XS));
         for d in followable(w) {
             let here = d.name == cur;
-            let nq = on_device(&w.pk.q.get_untracked(), &d.name);
+            // Worked out at the press: the chips no longer follow each keystroke.
+            let name = d.name.clone();
             v = v.child(
                 view()
                     .h(px(size::BTN_SM))
@@ -771,7 +782,7 @@ fn device_chips(w: Ws) -> impl IntoElement {
                     .bg(rgb(if here { pal::SELECTED.get() } else { pal::BG.get() }))
                     .cursor_pointer()
                     .test_id(&format!("pk-chip-{}", d.name))
-                    .on_press(move || crate::picker_ui::nav(w, nq.clone()))
+                    .on_press(move || crate::picker_ui::nav(w, on_device(&w.pk.q.get_untracked(), &name)))
                     .child(ui(d.name.clone()).text_size(px(font::SM)).text_color(rgb(if here { pal::ACCENT.get() } else { pal::MUTED.get() }))),
             );
         }
@@ -844,11 +855,13 @@ fn start_row(w: Ws) -> impl IntoElement {
 /// Into: a new Live Log Space or one following this Device (Copy: a new Static one).
 fn into_row(w: Ws) -> impl IntoElement {
     let o = w.pk.opt;
+    // A memo of the typed Device's name, so the folder and file name typed after it leave the row alone.
+    let typed = computed(move || typed_parts(w).0);
     dynamic(move || {
         if o.copy.get() {
             return orow("Into", view().child(ui("a new Static Log Space").text_size(px(font::MONO)).text_color(rgb(pal::FG2.get()))));
         }
-        let (d, _, _) = typed_parts(w);
+        let d = typed.get();
         let items = into_opts(w, &d, true).into_iter().filter(|x| x.ok).take(4).map(|x| (if x.id.ends_with("-new") { "New Log Space".to_string() } else { x.label.trim_end_matches(" (Live)").to_string() }, x.on, x.id, x.pick)).collect();
         orow("Into", seg(items))
     })

@@ -245,7 +245,8 @@ pub fn theme_overlay(w: Ws) -> impl IntoElement {
 
         let list = dynamic(move || {
             let rows = t.catalog.with(|c| items(c, &t.q.get()));
-            let sel = t.sel.get();
+            // The picked row is read by each row's own bindings, so an arrow key
+            // does not make the whole list again.
             // Colors of the theme shown, as it changes under the list.
             t.generation.get();
             let mut v = view().p(px(sp::XS)).test_id("theme-list");
@@ -258,7 +259,7 @@ pub fn theme_overlay(w: Ws) -> impl IntoElement {
                     group = Some(it.dark);
                     v = v.child(view().pt(px(sp::MD)).pb(px(sp::TINY)).px(px(sp::LG)).child(ui(if it.dark { "DARK" } else { "LIGHT" }).text_size(px(font::CAP)).font_weight(weight::semibold()).text_color(rgb(pal::FAINT.get()))));
                 }
-                let on_row = k == sel;
+                let on_row = move || t.sel.get() == k;
                 let name = it.name.clone();
                 let id = it.name.to_lowercase().replace(' ', "-");
                 v = v.child(
@@ -271,8 +272,8 @@ pub fn theme_overlay(w: Ws) -> impl IntoElement {
                         .px(px(sp::LG))
                         .rounded(px(radius::MD))
                         .cursor_pointer()
-                        .bg(rgb(if on_row { pal::ACCENT_ROW.get() } else { pal::BG.get() }))
-                        .hover(move |s| s.bg(rgb(if on_row { pal::ACCENT_ROW.get() } else { pal::HOVER.get() })))
+                        .bg(move || rgb(if on_row() { pal::ACCENT_ROW.get() } else { pal::BG.get() }))
+                        .hover(move |s| s.bg(move || rgb(if on_row() { pal::ACCENT_ROW.get() } else { pal::HOVER.get() })))
                         .label(it.name.clone())
                         .test_id(&format!("theme-{id}"))
                         .on_press(move || {

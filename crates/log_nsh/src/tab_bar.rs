@@ -35,33 +35,45 @@ const TAB_CLOSE_ICON: f32 = 8.0;
 const GROUP_BAND_H: f32 = 2.0;
 
 pub fn tab_bar(w: Ws) -> View {
-    view().h(px(size::TAB_BAR_H)).flex_none().flex_row().items_stretch().bg(rgb(pal::CHROME.get())).border_b(px(1.0)).border_color(rgb(pal::LINE.get())).test_id("tabbar").child(dynamic(move || tabs_row(w)))
+    let Ws { spaces, tabs, .. } = w;
+    // Each tab's name, in `Ws::tabs` order, as a memo: a Live batch writes
+    // `spaces` (the counts of its Log Space), not a name, so the tabs are not
+    // drawn again for it (signal-placement 07). A File View's tab is its file's name.
+    let names = computed(move || {
+        tabs.with(|ts| {
+            spaces.with(|v| {
+                ts.iter()
+                    .map(|t| {
+                        v.iter()
+                            .find(|e| e.id == t.space)
+                            .map(|e| match t.part {
+                                None => e.name.clone(),
+                                Some(p) => e.loaded.as_ref().and_then(|sp| sp.files.get(p).map(|f| f.name.clone())).or_else(|| e.names.get(p).cloned()).unwrap_or_default(),
+                            })
+                            .unwrap_or_default()
+                    })
+                    .collect::<Vec<String>>()
+            })
+        })
+    });
+    view().h(px(size::TAB_BAR_H)).flex_none().flex_row().items_stretch().bg(rgb(pal::CHROME.get())).border_b(px(1.0)).border_color(rgb(pal::LINE.get())).test_id("tabbar").child(dynamic(move || tabs_row(w, names)))
 }
 
 /// The tabs, the chips, the pages' tabs and the status note, then (an
 /// Agent Tab showing) "Apply to my view" at the end. Tracked.
-fn tabs_row(w: Ws) -> View {
-    let Ws { spaces, tabs, status, .. } = w;
+fn tabs_row(w: Ws, names: Memo<Vec<String>>) -> View {
+    let Ws { tabs, status, .. } = w;
     // A tab is current only while no page shows over it.
     let shown = if w.page.with(|p| p.is_some()) { None } else { w.shown_tab_tracked() };
     let groups = w.groups.list.get();
     let colors = group_colors();
     let all: Vec<(usize, TabRef)> = tabs.get().into_iter().enumerate().collect();
-    // A File View's tab is its file's name.
-    let name_of = |t: &TabRef| {
-        spaces
-            .with(|v| {
-                v.iter().find(|e| e.id == t.space).map(|e| match t.part {
-                    None => e.name.clone(),
-                    Some(p) => e.loaded.as_ref().and_then(|sp| sp.files.get(p).map(|f| f.name.clone())).or_else(|| e.names.get(p).cloned()).unwrap_or_default(),
-                })
-            })
-            .unwrap_or_default()
-    };
+    let names = names.get();
+    let name_of = |i: usize| names.get(i).cloned().unwrap_or_default();
     let mut row = view().flex_row().items_stretch().overflow_hidden().min_w(px(0.0)).flex_shrink(1.0);
     // The user's tabs.
     for (i, t) in all.iter().filter(|(_, t)| t.is_user()) {
-        row = row.child(log_tab(w, *i, *t, name_of(t), shown == Some(*i), None));
+        row = row.child(log_tab(w, *i, *t, name_of(*i), shown == Some(*i), None));
     }
     // Each Agent Group: its chip, then its Agent Tabs unless folded.
     for g in &groups {
@@ -72,13 +84,13 @@ fn tabs_row(w: Ws) -> View {
         row = row.child(group_chip(w, g, mine.len(), color, lit));
         if g.open {
             for (i, t) in mine {
-                row = row.child(log_tab(w, *i, *t, name_of(t), shown == Some(*i), Some(color)));
+                row = row.child(log_tab(w, *i, *t, name_of(*i), shown == Some(*i), Some(color)));
             }
         }
     }
     // An Agent Tab whose group is not in the table (made without one, as a test does): no chip.
     for (i, t) in all.iter().filter(|(_, t)| t.group.is_some_and(|g| !groups.iter().any(|x| x.id == g))) {
-        row = row.child(log_tab(w, *i, *t, name_of(t), shown == Some(*i), Some(pal::GHOST.get())));
+        row = row.child(log_tab(w, *i, *t, name_of(*i), shown == Some(*i), Some(pal::GHOST.get())));
     }
     // Then one tab per open page (Settings, a Log Format, a Device).
     let current = w.page.get();

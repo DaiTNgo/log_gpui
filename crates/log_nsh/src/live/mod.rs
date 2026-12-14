@@ -639,35 +639,39 @@ fn take_in(w: Ws, id: u64, ls: &Shared, changed: bool, prepared: Option<Prepared
         w.marks.kept.set(kept);
     }
     let fresh = built.is_some();
-    if let Some(space) = built {
-        let shared = SharedSpace { id, space: space.clone(), part: None };
-        let before = w.loaded_space_untracked(id).map(|s| s.space.len());
-        w.put_loaded(id, SpaceKind::Live, space.clone());
-        // The tab shown takes the new build without moving: its selection and place stay.
-        let showing = w.file.with_untracked(|f| f.as_ref().filter(|f| f.id == id).map(|f| f.part));
-        match showing {
-            Some(None) => {
-                w.stats.set(Some(space.stats.clone()));
-                w.file.set(Some(shared));
+    // One round of notifications for the batch: a region that reads the Log Space and its
+    // Info (`shown`) runs once, not once per write.
+    batch(|| {
+        if let Some(space) = built {
+            let shared = SharedSpace { id, space: space.clone(), part: None };
+            let before = w.loaded_space_untracked(id).map(|s| s.space.len());
+            w.put_loaded(id, SpaceKind::Live, space.clone());
+            // The tab shown takes the new build without moving: its selection and place stay.
+            let showing = w.file.with_untracked(|f| f.as_ref().filter(|f| f.id == id).map(|f| f.part));
+            match showing {
+                Some(None) => {
+                    w.stats.set(Some(space.stats.clone()));
+                    w.file.set(Some(shared));
+                }
+                Some(Some(i)) => {
+                    if let Some(alone) = space.alone(i) {
+                        w.stats.set(Some(alone.stats.clone()));
+                        w.file.set(Some(SharedSpace { id, space: alone, part: Some(i) }));
+                    }
+                }
+                None => {}
             }
-            Some(Some(i)) => {
-                if let Some(alone) = space.alone(i) {
-                    w.stats.set(Some(alone.stats.clone()));
-                    w.file.set(Some(SharedSpace { id, space: alone, part: Some(i) }));
+            if showing.is_some() {
+                let grew = space.len().saturating_sub(before.unwrap_or(0));
+                if !w.live.at_end.get_untracked() && grew > 0 {
+                    w.live.unseen.set(w.live.unseen.get_untracked() + grew);
                 }
             }
-            None => {}
         }
-        if showing.is_some() {
-            let grew = space.len().saturating_sub(before.unwrap_or(0));
-            if !w.live.at_end.get_untracked() && grew > 0 {
-                w.live.unseen.set(w.live.unseen.get_untracked() + grew);
-            }
+        if !has_info || (!stale && (changed || waits || fresh)) {
+            show_info(w, id);
         }
-    }
-    if !has_info || (!stale && (changed || waits || fresh)) {
-        show_info(w, id);
-    }
+    });
 }
 
 /// What the top bar and status bar show of the Live Log Space `id`, against

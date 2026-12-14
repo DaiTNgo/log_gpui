@@ -291,11 +291,6 @@ pub(crate) fn gutter(w: Ws, g: Gutter, at: usize, n: usize, number: usize, marke
     let lines = w.marks.lines;
     let hover = g.hover;
     let picked = move || lines.with(|v| v.binary_search(&n).is_ok());
-    // The triangle's room, 8 wide; empty (no text to lay out) on most rows.
-    let tri = match marker {
-        Some(c) => view().w(px(sp::MD)).items_center().child(text("▲").text_size(px(TRI_SIZE)).text_color(rgb(crate::file::mark_color(c)))),
-        None => view().w(px(sp::MD)),
-    };
     let pre = if g.pane { "fp-" } else { "" };
     let g_view = view()
         .w(px(COL_GUTTER))
@@ -304,12 +299,13 @@ pub(crate) fn gutter(w: Ws, g: Gutter, at: usize, n: usize, number: usize, marke
         .flex_row()
         .items_center()
         .gap(px(sp::XS))
-        .pl(px(sp::SM))
+        .pl(px(if marker.is_some() { sp::SM } else { sp::SM + sp::MD + sp::XS }))
         .pr(px(sp::MD))
         .relative()
         // Clear unless the line is picked: the row's ground (hover, current, a Highlight Rule) shows through.
         .bg(move || if picked() { rgb(pal::ACCENT_SOFT.get()) } else { rgba(0) })
-        // The current line: an accent edge on the gutter, which hovering does not take away.
+        // The gutter's right edge: the line is the gutter's own border (no view of its own), an accent
+        // edge on the current line, which hovering does not take away. An overlay would cover the accent.
         .border_r(px(if s.current { sp::XXS } else { sp::HAIR }))
         .border_color(rgb(if s.current { pal::ACCENT.get() } else { pal::LINE_FAINT.get() }))
         .cursor_pointer()
@@ -335,8 +331,13 @@ pub(crate) fn gutter(w: Ws, g: Gutter, at: usize, n: usize, number: usize, marke
         });
     // In a Bookmark: a blue bar at its left edge (`s` is the row's, made again when it changes).
     let g_view = if s.kept { g_view.child(view().absolute().left(px(0.0)).top(px(0.0)).bottom(px(0.0)).w(px(sp::TINY)).bg(rgb(pal::KEPT.get()))) } else { g_view };
+    // The triangle's room, 8 wide: one view, only on a row with a Marker. Without one its room is
+    // added to the left padding, so the number's box (and the + over it) is where it was.
+    let g_view = match marker {
+        Some(c) => g_view.child(text("▲").w(px(sp::MD)).text_center().text_size(px(TRI_SIZE)).text_color(rgb(crate::file::mark_color(c)))),
+        None => g_view,
+    };
     g_view
-        .child(tri)
         .child(when(move || hover.get() == Some(n) && (!s.kept || w.target().is_some()), move || {
             let tip = if g.pane { "Bookmark this line  B".to_string() } else { match w.target().and_then(|t| w.bookmark_number(t)) {
                 Some(k) => format!("Add to bookmark {k}  B"),
@@ -362,8 +363,15 @@ pub(crate) fn gutter(w: Ws, g: Gutter, at: usize, n: usize, number: usize, marke
         .child(mono(format!("{number}")).flex_1().text_right().text_size(px(font::CAP)).text_color(move || rgb(if s.current || picked() { pal::ACCENT.get() } else { pal::FAINT.get() })))
 }
 
-pub(crate) fn cell(w: f32) -> View {
-    view().w(px(w)).h_full().flex_none().justify_center().px(px(sp::MD)).overflow_hidden()
+/// A column's cell: the painted text itself is the cell (one view, not a view
+/// around a text), `w` wide, cut at its edge. The row's `items_center` centres it.
+pub(crate) fn cell(body: Text, w: f32) -> Text {
+    body.w(px(w)).flex_none().px(px(sp::MD)).overflow_hidden()
+}
+
+/// The MESSAGE cell: the painted text itself, taking what the columns leave.
+pub(crate) fn message_cell(body: Text) -> Text {
+    body.flex_1().px(px(sp::MD)).overflow_hidden()
 }
 
 /// Markers and Text Highlights of a cell: `paint` (bytes of the stored
@@ -377,9 +385,10 @@ pub(crate) fn cell_paint(paint: &[(std::ops::Range<usize>, u32)], at: Option<usi
 /// paint it (M, H, the Selection Menu a right click on it opens). `shown`
 /// is at `at` of row `n`'s stored line; `name` tells the row's cells apart.
 /// The handler keeps where the text is, not a copy of it: it is read when a
-/// selection comes, not each time the row is bound.
-pub(crate) fn text_cell(v: View, w: Ws, n: usize, name: Cow<'static, str>, shown: CellText, at: CellAt) -> View {
-    v.selectable(true).selection_menu(move || w.text_menu()).on_text_selection_change(move |e: &TextSelectionEvent| w.text_selected(n, &name, shown.text(), at, &e.text, e.start))
+/// selection comes, not each time the row is bound. `body` (a `cell`) is the
+/// selectable area itself, so a selection stays in it.
+pub(crate) fn text_cell(body: Text, w: Ws, n: usize, name: Cow<'static, str>, shown: CellText, at: CellAt) -> Text {
+    body.selectable(true).selection_menu(move || w.text_menu()).on_text_selection_change(move |e: &TextSelectionEvent| w.text_selected(n, &name, shown.text(), at, &e.text, e.start))
 }
 
 /// What a selectable cell shows, as its selection handler finds it again:
@@ -429,11 +438,10 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
     let raw = w.has_paint().then_some(r.raw.as_str());
     let paint = raw.map(|raw| w.paint_of(n, raw)).unwrap_or_default();
     let marks = |at: CellAt, shown: &str| cell_paint(&paint, raw.and_then(|raw| at.resolve(raw, shown)), shown.len());
-    let one = |v: View, name: Cow<'static, str>, text: CellText, at: CellAt, color: u32| {
+    let one = |width: f32, name: Cow<'static, str>, text: CellText, at: CellAt, color: u32| {
         let shown = text.text();
         let body = painted_marked(shown, color, hl, selected, || format!("hit-{n}-{name}"), &marks(at, shown));
-        let v = v.row_id(|| format!("cell-{name}-{}", n + 1));
-        text_cell(v, w, n, name, text, at).child(body)
+        text_cell(cell(body, width).row_id(|| format!("cell-{name}-{}", n + 1)), w, n, name, text, at)
     };
     let wd = w.widths.get();
     let mut row = view()
@@ -445,19 +453,19 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
         .child(gutter(w, Gutter::grid(w), n, n, n + 1, r.marker, g));
     for c in layout {
         row = row.child(match c {
-            ViewCol::Time => one(cell(wd.time).border_r(px(1.0)).border_color(rgb(pal::LINE.get())), "time".into(), CellText::of(r, &r.time), at_or(r.time.at(), false), pal::MUTED.get()),
+            ViewCol::Time => one(wd.time, "time".into(), CellText::of(r, &r.time), at_or(r.time.at(), false), pal::MUTED.get()),
             ViewCol::Source => {
                 let c = if look.value_colors { value_color(&r.source) } else { pal::SOURCE.get() };
-                one(cell(wd.source), "source".into(), CellText::Name(r.source.clone()), CellAt::Outside, c)
+                one(wd.source, "source".into(), CellText::Name(r.source.clone()), CellAt::Outside, c)
             }
             ViewCol::Level => {
                 let at = at_or(r.level.at(), false);
                 let body = painted_marked(r.level(), r.level_color, hl, selected, || format!("hit-{n}-level"), &marks(at, r.level())).font_weight(if r.marker.is_some() { weight::semibold() } else { weight::normal() });
-                text_cell(cell(wd.level).row_id(|| format!("cell-level-{}", n + 1)), w, n, "level".into(), CellText::of(r, &r.level), at).child(body)
+                text_cell(cell(body, wd.level).row_id(|| format!("cell-level-{}", n + 1)), w, n, "level".into(), CellText::of(r, &r.level), at)
             }
             ViewCol::Module => {
                 let c = if look.value_colors { value_color(r.tag()) } else { pal::SYN_MODULE.get() };
-                one(cell(wd.module), "module".into(), CellText::of(r, &r.tag), at_or(r.tag.at(), false), c)
+                one(wd.module, "module".into(), CellText::of(r, &r.tag), at_or(r.tag.at(), false), c)
             }
             ViewCol::Field(key) | ViewCol::Detected(key) => {
                 // The row's own key (`&'static`) names it: nothing copied.
@@ -467,7 +475,7 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
                 };
                 let at = at_or(r.field(key).1, false);
                 let c = if look.value_colors { value_color(text.text()) } else { pal::FG2.get() };
-                one(cell(wd.det(key)), name, text, at, c)
+                one(wd.det(key), name, text, at, c)
             }
         });
     }
@@ -476,7 +484,7 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
         // Syntax Color: worked out the first time the row is drawn, kept with it.
         let syn = if look.syntax { r.message_syntax() } else { Vec::new() };
         let body = painted_message(r.message(), font::MONO, &syn, hl, selected, || format!("hit-{n}"), &marks(at, r.message()));
-        row = row.child(text_cell(view().flex_1().px(px(sp::MD)).overflow_hidden().row_id(|| format!("msg-{}", n + 1)), w, n, "msg".into(), CellText::of(r, &r.message), at).child(body));
+        row = row.child(text_cell(message_cell(body).row_id(|| format!("msg-{}", n + 1)), w, n, "msg".into(), CellText::of(r, &r.message), at));
     }
     row
 }
@@ -664,6 +672,39 @@ pub fn grid(w: Ws) -> impl IntoElement {
     .size_full()
     .element_ref(&list)
     .test_id("grid")
+}
+
+/// The vertical rule of TIMESTAMP's right edge, drawn once over all of a view's
+/// rows (not a border on each row). It lies over the rows, in the view that
+/// scrolls sideways, so it goes with them, and takes no mouse; it follows its
+/// column's place and width as they change, and shows only while the column does.
+/// (The Gutter's edge is the Gutter's own border: an overlay would cover the
+/// current line's accent edge.)
+pub(crate) fn col_rules(w: Ws) -> View {
+    // Where TIMESTAMP's right edge is: past the Gutter and the columns before it.
+    let time_x = computed(move || {
+        let cols = w.view_cols();
+        let at = cols.iter().position(|c| *c == ViewCol::Time)?;
+        Some(w.widths.with(|wd| COL_GUTTER + cols[..at].iter().map(|c| wd.of(c)).sum::<f32>() + wd.time - 1.0))
+    });
+    view()
+        .absolute()
+        .left(px(0.0))
+        .right(px(0.0))
+        .top(px(0.0))
+        .bottom(px(0.0))
+        .pointer_events(PointerEvents::None)
+        .test_id("col-rules")
+        .child(when(move || time_x.get().is_some(), move || {
+            view()
+                .absolute()
+                .left(move || Length::from(px(time_x.get().unwrap_or(0.0))))
+                .top(px(0.0))
+                .bottom(px(0.0))
+                .w(px(1.0))
+                .bg(move || rgb(pal::LINE.get()))
+                .test_id("col-rule-time")
+        }))
 }
 
 /// About the width of a character of the rows' monospace text (12 pt).

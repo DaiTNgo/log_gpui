@@ -953,15 +953,18 @@ impl Ws {
 
     /// A Bookmark's file and the file's line numbers (1-based) of its first
     /// and last line (lines no longer held count by the number they had).
+    /// Reads `file` untracked: a card tracks `build` instead, so a Live batch
+    /// that only adds rows does not make it again.
     pub fn range_of(self, b: &Bookmark) -> (String, usize, usize) {
-        let Some(sp) = self.file.get() else { return (String::new(), 0, 0) };
+        let Some(sp) = self.file.get_untracked() else { return (String::new(), 0, 0) };
         range_in(&sp, b)
     }
 
     /// The card's Δt: from the earliest to the latest timestamp of its lines
     /// still held, with two of them or more.
+    /// Reads `file` untracked, like [`Ws::range_of`].
     pub fn bookmark_span(self, b: &Bookmark) -> Option<crate::time_delta::Span> {
-        self.file.with(|f| f.as_ref().and_then(|f| crate::time_delta::card_span(&f.space, &b.rows)))
+        self.file.with_untracked(|f| f.as_ref().and_then(|f| crate::time_delta::card_span(&f.space, &b.rows)))
     }
 
     pub fn copy_bookmarked(self) {

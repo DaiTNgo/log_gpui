@@ -40,7 +40,11 @@ const EDIT_ERR_X: f32 = 42.0;
 
 pub fn right_dock(w: Ws) -> impl IntoElement {
     let Ws { side, panel, cols, fh, .. } = w;
-    let merged = move || w.merged();
+    // `w.merged()` and `w.fmt_fields()` read `w.file`, which every Live batch
+    // sets. As memos they tell the panels only when the answer changes, so a
+    // batch does not make a panel's rows again (signal-placement 03).
+    let merged = computed(move || w.merged());
+    let fmt = computed(move || w.fmt_fields());
     // No Log Space open: nothing to filter, so no dock (⌘⌥B's choice is kept for later).
     when(move || side.get() && !w.tabs.with(|v| v.is_empty()), move || {
         let body = dynamic(move || match panel.get() {
@@ -62,9 +66,9 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                         .child(mono(label).flex_1().text_color(rgb(pal::FG.get())))
                         .child(switch(on))
                 };
-                let m = merged();
+                let m = merged.get();
                 // The columns of the Log Format the Log Space reads with, in its order (ADR-0022).
-                let fields = w.fmt_fields();
+                let fields = fmt.get();
                 let listed = Cols::listed(&fields, m);
                 let fixed = |label: &'static str, note: &'static str, id: &'static str| {
                     view()
@@ -101,9 +105,9 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                     };
                     list = list.child(if i == 0 { r.mt(px(sp::XS)) } else { r });
                 }
-                list.child(fixed("MESSAGE", "always shown", "col-message")).child(untracked(|| detected_columns(w)))
+                list.child(fixed("MESSAGE", "always shown", "col-message")).child(untracked(|| detected_columns(w, fmt)))
             }
-            Panel::Filter => untracked(|| filter(w)),
+            Panel::Filter => untracked(|| filter(w, merged)),
         });
         // The footer, in line with the status bar: a button per panel (pressing the
         // one that shows does nothing, so a stray click never closes the dock), then
@@ -160,19 +164,25 @@ pub fn is_detected(key: &str) -> bool {
 
 /// Columns' "Detected" section: the fields of the lines, each a switch, off
 /// at first; the field most lines hold on top, no count shown.
-fn detected_columns(w: Ws) -> impl IntoElement {
+fn detected_columns(w: Ws, fmt: Memo<Vec<String>>) -> impl IntoElement {
     let fh = w.fh;
-    dynamic(move || {
+    // Only the names, in order: `fh.columns` is set on every Live batch and its
+    // counts move, but the list changes only when a field comes or the order does.
+    let names = computed(move || {
         // Not a column of the Log Format: those are listed above. Ordered by how many lines have it.
-        let fields = w.fmt_fields();
+        let fields = fmt.get();
         let mut keys: Vec<(String, usize)> = fh.columns.with(|v| v.iter().filter(|c| is_detected(&c.key) && !fields.contains(&c.key)).map(|c| (c.key.clone(), c.lines)).collect());
         keys.sort_by(|a, b| b.1.cmp(&a.1));
+        keys.into_iter().map(|(k, _)| k).collect::<Vec<String>>()
+    });
+    dynamic(move || {
+        let keys = names.get();
         let mut v = view();
         if keys.is_empty() {
             return v;
         }
         v = v.child(ui("Detected").pl(px(NAME_X - sp::SM)).pt(px(sp::MD)).pb(px(sp::XXS)).text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())).test_id("cols-detected"));
-        for (key, _) in keys {
+        for key in keys {
             let k2 = key.clone();
             let on = move || w.det_cols.with(|v| v.contains(&k2));
             let k3 = key.clone();
@@ -254,8 +264,10 @@ fn value_color(state: ValueState) -> u32 {
 
 /// The Filter panel: the Time Range, a row per column, "+ Filter by column".
 /// No counts: how many lines pass is read in the Focus Tab's Find bar.
-fn filter(w: Ws) -> View {
+fn filter(w: Ws, merged: Memo<bool>) -> View {
     let Ws { fh, time_from, time_to, .. } = w;
+    // SOURCE means something only while several files show merged.
+    let keys = computed(move || fh.shown.get().into_iter().filter(|k| k != "source" || merged.get()).collect::<Vec<String>>());
     let time_field = |placeholder: &'static str, sig: Signal<String>, id: &'static str| {
         input()
             .flex_1()
@@ -335,16 +347,9 @@ fn filter(w: Ws) -> View {
                         .child(icon(ic::CLOSE, size::ICON_XS).text_color(rgb(pal::MUTED.get())))
                 })),
         )
-        .child(dynamic(move || {
-            let shown = fh.shown.get();
-            // SOURCE means something only while several files show merged.
-            let merged = w.merged();
-            let mut list = view();
-            for key in shown.into_iter().filter(|k| k != "source" || merged) {
-                list = list.child(untracked(|| column_row(w, key)));
-            }
-            list
-        }))
+        // A row per column, kept by its key: a Live batch changes neither `shown`
+        // nor `merged`, so the rows stay, with their "Find or add value" field.
+        .child(view().child(each(keys, |k: &String| k.clone(), move |k, _| untracked(|| column_row(w, k.get_untracked())))))
         .child(
             view()
                 .h(px(size::ROW_H))
@@ -457,7 +462,10 @@ fn column_row(w: Ws, key: String) -> View {
             .pr(px(sp::XL - sp::XS))
             .hover_bg()
             // Its column is not in the Log Format any more: kept, matching nothing.
-            .opacity(if w.column_gone(&key) { alpha::DIM } else { 1.0 })
+            .opacity({
+                let key = key.clone();
+                move || if w.column_gone(&key) { alpha::DIM } else { 1.0_f32 }
+            })
             .child(toggle);
         row.child(
             box_btn(size::BTN_XS, size::BTN_XS, radius::MD)
@@ -761,10 +769,19 @@ fn rule_touch(w: Ws, id: u64, e: &TouchEvent) {
 fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
     let fh = w.fh;
     let id = r.id;
-    let gone = match &r.kind {
-        RuleKind::Column(h) if w.column_gone(&h.condition.column) => Some(r.text.split(" = ").next().unwrap_or(&h.condition.column).to_string()),
+    // Read in the row's own bindings (opacity, tooltip), not here: `column_gone`
+    // reads `w.file`, which every Live batch sets, and the list is built tracked.
+    // (column, its name as typed) of a rule on a column.
+    let on_column = match &r.kind {
+        RuleKind::Column(h) => Some((h.condition.column.clone(), r.text.split(" = ").next().unwrap_or(&h.condition.column).to_string())),
         _ => None,
     };
+    let gone_name = {
+        let on_column = on_column.clone();
+        move || on_column.as_ref().filter(|(c, _)| w.column_gone(c)).map(|(_, name)| name.clone())
+    };
+    let is_gone = move || on_column.as_ref().is_some_and(|(c, _)| w.column_gone(c));
+    let on = r.on;
     let grip = view()
         .w(px(size::ICON_XS))
         .h(px(size::BTN_XS))
@@ -854,10 +871,10 @@ fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
         .rounded(px(radius::MD))
         .hover_bg()
         // Off, or on a column the Log Space shown has not (it paints nothing there): dimmed.
-        .opacity(if gone.is_some() { alpha::DIM } else if !r.on { alpha::INACTIVE } else { 1.0 })
-        .label(match &gone {
-            Some(c) => format!("This Log Space has no column {c}"),
-            None => "Highlight Rule — tints the rows".to_string(),
+        .opacity(move || if is_gone() { alpha::DIM } else if !on { alpha::INACTIVE } else { 1.0_f32 })
+        .label(move || match gone_name() {
+            Some(c) => SharedString::from(format!("This Log Space has no column {c}")),
+            None => SharedString::from("Highlight Rule — tints the rows"),
         })
         .test_id(&format!("hl-row-{id}"))
         .on_mouse_enter(move |_: &MouseEvent| fh.hover.set(Some(id)))

@@ -261,22 +261,41 @@ pub fn project_name(w: Ws) -> String {
 /// Reads the files again when they changed (or the shown space's project did);
 /// the shortcuts are bound again.
 pub fn reload(w: Ws) {
-    let (root, project) = project_of(w);
-    let user = user_file();
-    let mut stamps = vec![project.as_deref().and_then(stamp), stamp(&user)];
-    stamps.extend(set_files().iter().map(|f| stamp(f)));
-    let fresh = w.term.loaded.with(|l| l.project == project && l.root == root && l.user == user && l.stamp == stamps);
-    if fresh && w.term.loaded.with(|l| !l.stamp.is_empty()) {
-        return;
-    }
-    w.term.loaded.set(load(root, project));
-    register(w);
+    refresh(w, false);
 }
 
 /// Reads the files again now (after the app wrote one).
 pub fn reload_now(w: Ws) {
-    w.term.loaded.update(|l| l.stamp.clear());
-    reload(w);
+    refresh(w, true);
+}
+
+/// Reads the files (`force`: even when none changed) and writes `loaded` only
+/// when what was read differs, so a read that finds the same does not wake
+/// every reader. The shortcuts are bound again only when a name or a key moved:
+/// a keystroke in a Script changes neither.
+fn refresh(w: Ws, force: bool) {
+    let (root, project) = project_of(w);
+    if !force {
+        let user = user_file();
+        let mut stamps = vec![project.as_deref().and_then(stamp), stamp(&user)];
+        stamps.extend(set_files().iter().map(|f| stamp(f)));
+        let fresh = w.term.loaded.with(|l| l.project == project && l.root == root && l.user == user && l.stamp == stamps);
+        if fresh && w.term.loaded.with(|l| !l.stamp.is_empty()) {
+            return;
+        }
+    }
+    let now = load(root, project);
+    fn keys(l: &Loaded) -> Vec<(&str, &str)> {
+        l.cmds.iter().map(|c| (c.name.as_str(), c.key.as_str())).collect()
+    }
+    let (same, same_keys) = w.term.loaded.with_untracked(|old| (*old == now, !old.stamp.is_empty() && keys(old) == keys(&now)));
+    if same {
+        return;
+    }
+    w.term.loaded.set(now);
+    if !same_keys {
+        register(w);
+    }
 }
 
 // ----- shortcuts, through the Command Palette's registry -------------------------
