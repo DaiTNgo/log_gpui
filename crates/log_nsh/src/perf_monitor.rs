@@ -75,7 +75,8 @@ fn toggle(w: Ws) {
 
 /// The Palette command.
 pub fn commands() -> Vec<Command> {
-    vec![Command { on: Some(on), ..Command::new("workspace.toggle_performance_monitor", "Workspace", "Toggle Performance Monitor", toggle) }]
+    // A setting: whatever the View.
+    vec![Command { on: Some(on), ..Command::shared("workspace.toggle_performance_monitor", "Workspace", "Toggle Performance Monitor", toggle) }]
 }
 
 #[cfg(test)]

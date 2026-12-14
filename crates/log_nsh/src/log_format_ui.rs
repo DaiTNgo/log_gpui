@@ -9,6 +9,8 @@
 //! Save / Discard / Cancel in a bar over the editor. On the right: templates
 //! to start from and the Format Tokens.
 
+use crate::cmd_args::{Arg, ArgKind};
+use crate::cmd_ctx::Ctx;
 use crate::formats;
 use crate::kit::*;
 use crate::prefs::SetPage;
@@ -19,6 +21,7 @@ use log_core::log_format::{CompiledFormat, FIXED_FIELDS, LogFormat, TOKENS, comp
 use nsh_core::element::input;
 use nsh_core::prelude::*;
 use std::io::BufRead;
+use serde_json::{Value, json};
 use std::path::Path;
 
 /// The editor's top bar: as tall as a text field.
@@ -212,6 +215,28 @@ pub fn open_space_format(w: Ws) {
         Some(name) => open_from(w, &name, None),
         None => crate::settings::open(w, SetPage::Formats),
     }
+}
+
+/// What "Log Format: Edit for This File…" takes instead of asking.
+pub const EDIT_ARGS: &[Arg] = &[Arg::required("format", ArgKind::Text, "The Log Format whose editor opens, by name or id (get_state with include log_formats lists them).")];
+
+/// Log Format: Edit for This File…: the editor of `format` opens (said to
+/// be the Log Space's own when the Log Space shown reads several files).
+/// Without (a Shortcut, the Command Palette), the editor of the format the
+/// Log Space shown reads with, or the formats to pick one from
+/// ([`open_space_format`]). A page of the window: only on the View shown.
+/// To make a Log Space read with a format: "Log Space: Set Log Format".
+pub fn edit_this(cx: &Ctx) -> Result<Value, String> {
+    let w = cx.window()?;
+    let Some(typed) = cx.text("format").map(str::trim) else {
+        open_space_format(w);
+        return Ok(Value::Null);
+    };
+    let lib = formats::library();
+    let f = lib.iter().find(|f| f.name == typed || f.id == typed).or_else(|| lib.iter().find(|f| f.name.eq_ignore_ascii_case(typed))).ok_or_else(|| format!("there is no Log Format \"{typed}\""))?;
+    let origin = w.file.with_untracked(|f| f.as_ref().map(|f| f.id)).filter(|&id| merged_space(w, id).is_some_and(|s| s.space.reading.format.as_ref().is_some_and(|x| x.id == f.id))).map(Origin::Space);
+    open_from(w, &f.name, origin);
+    Ok(json!({ "format": f.name }))
 }
 
 /// "Log Format…" of a Log Space of several files: the editor of its own Log

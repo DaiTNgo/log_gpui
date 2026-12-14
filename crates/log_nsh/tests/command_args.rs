@@ -2,9 +2,8 @@
 //! 4.4, 4.8), headless (`nsh-testing`): Navigate, Search and Bookmark
 //! Commands on an Agent Tab in the background move only that tab; a
 //! Command on the window is refused there; and every Command of the
-//! registry that asks takes `args` (task 4.8: it names those that do not,
-//! and fails until the Workspace, Devices, Theme, Log Format, Diagnostics,
-//! Commands and Live ones that ask take theirs, task 4.5). Its own test
+//! registry that asks takes `args` (task 4.8: it names those that do not;
+//! `tests/agent_commands.rs` checks more of the registry). Its own test
 //! binary (the open path is one per process). Needs the `[patch]` of
 //! `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
 
@@ -121,7 +120,7 @@ fn commands_run_on_the_view_they_are_given() {
     run(&mut app, agent, "navigate.next_bookmark", Value::Null).unwrap();
     wait_seen(&mut app, agent, |s| s.selected == Some(4));
 
-    // On the window: refused for the Agent Tab in the background, as is one not moved yet.
+    // On the window: refused for the Agent Tab in the background (the tab bar's Close All Tabs too).
     let err = run(&mut app, agent, "panel.filter", Value::Null).unwrap_err();
     assert!(err.contains("only on the tab shown"), "{err}");
     let err = run(&mut app, agent, "highlight.color", json!({ "color": "Green" })).unwrap_err();

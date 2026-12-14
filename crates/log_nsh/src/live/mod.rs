@@ -1107,7 +1107,49 @@ pub fn register(w: Ws) {
     w.palette.add(Command { log_only: true, ..Command::view("live.clear", "Live", "Clear", clear_cmd) });
     w.palette.add(Command { log_only: true, ..Command::view("live.load_more", "Live", "Load more", load_more_cmd) });
     w.palette.add(Command { keymap: Some(K::ToggleFollow), log_only: true, ..Command::window("live.follow", "Live", "Follow newest lines", follow_end) });
-    w.palette.add(Command { log_only: true, asks: true, ..Command::window("live.follow_other", "Live", "Follow other files…", follow_other) });
+    w.palette.add(Command { log_only: true, asks: true, args: FOLLOW_OTHER_ARGS, ..Command::view("live.follow_other", "Live", "Follow other files…", follow_other_cmd) });
+}
+
+/// What Follow other files… takes instead of the Open picker.
+const FOLLOW_OTHER_ARGS: &[crate::cmd_args::Arg] = &[crate::cmd_args::Arg::required(
+    "paths",
+    crate::cmd_args::ArgKind::Paths,
+    "Files to follow too, on the Device the Live Log Space follows (on this computer for one of this computer's files).",
+)];
+
+/// Follow other files…: `paths` join the Live Log Space of the View of
+/// `cx` (shown or not), followed on its Device as the Open picker's Follow
+/// does. Without, the Open picker on that Device (only on the View shown);
+/// its Follow ends in the same [`follow`]. Run by an agent on a Device: Allow
+/// devices and that Device's box (`mcp::gate`).
+fn follow_other_cmd(cx: &Ctx) -> Result<Value, String> {
+    let id = space_of(cx)?;
+    let paths: Vec<String> = match cx.arg("paths").and_then(Value::as_array) {
+        Some(a) => a.iter().filter_map(|p| p.as_str().map(|s| s.trim().to_string())).collect(),
+        None => {
+            follow_other_in(cx.window()?, id);
+            return Ok(Value::Null);
+        }
+    };
+    let device = device_of(cx.w, id).ok_or("this Live Log Space follows no file")?;
+    let local = device == LOCAL_DEVICE;
+    if cx.actor.is_some() && !local {
+        crate::mcp::gate(cx.w, crate::mcp::Level::Devices, Some(device.as_str()))?;
+    }
+    let mut what = Vec::new();
+    for p in &paths {
+        if local {
+            let full = crate::picker::expand(p);
+            if !full.is_file() {
+                return Err(format!("no file at {p}"));
+            }
+            what.push(Follow::File(full.display().to_string()));
+        } else {
+            what.push(Follow::File(p.clone()));
+        }
+    }
+    follow(cx.w, &device, what, Some(id), None);
+    Ok(json!({ "space": id, "device": device, "following": paths }))
 }
 
 /// The Live Log Space of the View of `cx` (merged, or a file of it alone).
@@ -1181,13 +1223,6 @@ fn load_more_cmd(cx: &Ctx) -> Result<Value, String> {
         (0, _) => format!("{name} holds the Full Read Limit — Open in full reads the whole file"),
         _ => format!("Loading {} older lines of {name}", held::grouped(limits(w).step)),
     }))
-}
-
-/// Follow other files… (the Command Palette): [`follow_other_in`] the space shown.
-pub fn follow_other(w: Ws) {
-    if let Some((id, _, _)) = shown(w) {
-        follow_other_in(w, id);
-    }
 }
 
 /// Follow other files…: the Open picker on the Device of the Live Log Space

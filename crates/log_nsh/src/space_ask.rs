@@ -4,11 +4,13 @@
 //! says what it did, with Undo.)
 
 use crate::actions::Target;
+use crate::cmd_ctx::Ctx;
 use crate::kit::*;
 use crate::state::*;
 use nsh_core::element::input;
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
+use serde_json::json;
 use std::time::Duration;
 
 /// Width of the card.
@@ -82,7 +84,12 @@ fn confirm(w: Ws) {
             if new.is_empty() || Some(&new) == current_name(w, t).as_ref() {
                 return;
             }
-            w.rename(t, new);
+            // The same run as "Log Space: Rename…" with the name typed.
+            let (space, file) = match t {
+                Target::Space(id) => (id, None),
+                Target::File(id, i) => (id, Some(i)),
+            };
+            let _ = crate::space_cmds::rename(&Ctx::shown(w).with_args(json!({ "space": space, "file": file, "name": new })));
         }
     }
 }

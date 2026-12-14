@@ -281,7 +281,7 @@ mod tests {
         assert_eq!(seen(&mut app).recent, before.recent, "Recently used unchanged");
 
         // A note said by a run comes back as `message`.
-        read(&mut app, |w| w.palette.add(Command::new("test.say", "Test", "Say", |w| w.say("hello from test".into()))));
+        read(&mut app, |w| w.palette.add(Command::window("test.say", "Test", "Say", |w| w.say("hello from test".into()))));
         let out = run(&mut app, "test.say").unwrap();
         assert_eq!(out["message"], "hello from test", "{out}");
         let out = run(&mut app, "sidebar.toggle_right").unwrap();

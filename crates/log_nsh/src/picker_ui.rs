@@ -717,8 +717,9 @@ fn local_options(w: Ws) -> View {
 }
 
 /// Opens `paths` into the Static Log Space `into`, or as a new one (the
-/// Static Log Space of exactly these files, if there is one).
-fn open_local(w: Ws, paths: Vec<PathBuf>, into: Option<u64>, name: Option<String>, names: Vec<String>) {
+/// Static Log Space of exactly these files, if there is one). Also what
+/// "Workspace: Open Files…" with `paths` does (`space_cmds::open_files`).
+pub(crate) fn open_local(w: Ws, paths: Vec<PathBuf>, into: Option<u64>, name: Option<String>, names: Vec<String>) {
     match into {
         Some(_) => w.open_space_as(paths, into, name, names),
         None => w.open_new_space(paths, name, names),
@@ -1185,12 +1186,15 @@ fn quick_list(w: Ws, q: &str) -> View {
 /// files are ticked and followed like any Device's; Back returns.
 fn quick_go(w: Ws, typed: &str) {
     let (s, j) = (w.pk.opt.sign_in.get_untracked(), w.pk.opt.jump.get_untracked());
-    if let Some((name, path)) = crate::devices::quick_save(w, typed, s, j) {
-        // In place of what was typed (it names a Device now): Back goes to before it.
-        w.pk.opt.pop.set(None);
-        w.pk.opt.quick.set(false);
-        w.pk.q.set(format!("{name}:{}", path.unwrap_or_default()));
-        w.pk.field.focus();
+    match crate::devices::quick_save(w, typed, s, j) {
+        Ok((name, path)) => {
+            // In place of what was typed (it names a Device now): Back goes to before it.
+            w.pk.opt.pop.set(None);
+            w.pk.opt.quick.set(false);
+            w.pk.q.set(format!("{name}:{}", path.unwrap_or_default()));
+            w.pk.field.focus();
+        }
+        Err(e) => w.say(e),
     }
 }
 

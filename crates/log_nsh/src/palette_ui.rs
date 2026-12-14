@@ -45,14 +45,12 @@ pub type Run = Rc<dyn Fn(&Ctx) -> Result<Value, String>>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
     /// The View of its [`Ctx`] (or what every View shares: a setting, a
-    /// Log Space's Bookmarks): runs on an Agent Tab in the background too.
+    /// Log Space's Bookmarks, a dock of the window): runs on an Agent Tab
+    /// in the background too.
     View,
-    /// The window (its docks, panels, the Bottom View, a field, a picker):
-    /// runs only on the View shown.
+    /// What only the View shown has (its panels, the Bottom View, a field,
+    /// a picker, the tab bar's tab): runs only on the View shown.
     Window,
-    /// Not moved to [`Ctx`] yet (the adapter [`from_ws`]): runs on the
-    /// window, so only on the View shown (task 4.9 takes it out).
-    Unconverted,
 }
 
 /// Something the palette runs. `group` and `title` make the row's name
@@ -84,6 +82,11 @@ pub struct Command {
     /// Listed in the Command Palette (false: only for agents, it means
     /// nothing without `args`).
     pub palette: bool,
+    /// The argument that names the Device it acts on (`device`), when it
+    /// acts on one: the MCP layer gives its value to `mcp::gate` with
+    /// `needs` (Allow devices, and that Device's "Agents may use this
+    /// Device" box).
+    pub device_arg: Option<&'static str>,
     pub scope: Scope,
     pub run: Run,
 }
@@ -93,13 +96,6 @@ impl PartialEq for Command {
     fn eq(&self, o: &Self) -> bool {
         self.id == o.id
     }
-}
-
-/// The adapter of a Command not moved to [`Ctx`] yet: `run` acts on the
-/// window, so it runs only on the View shown (another gives
-/// [`cmd_ctx::OFF_SCREEN`]).
-pub fn from_ws(run: impl Fn(Ws) + 'static) -> Run {
-    on_window(run)
 }
 
 /// `run` acts on the window: only on the View shown.
@@ -127,6 +123,7 @@ impl Command {
             asks: false,
             needs: Level::Control,
             palette: true,
+            device_arg: None,
             scope: Scope::View,
             run: Rc::new(run),
         }
@@ -146,11 +143,6 @@ impl Command {
         })
     }
 
-    /// A Command not moved to [`Ctx`] yet ([`from_ws`], [`Scope::Unconverted`]).
-    pub fn new(id: impl Into<SharedString>, group: impl Into<SharedString>, title: impl Into<SharedString>, run: impl Fn(Ws) + 'static) -> Self {
-        Command { scope: Scope::Unconverted, run: from_ws(run), ..Command::view(id, group, title, |_| Ok(Value::Null)) }
-    }
-
     pub fn name(&self) -> String {
         format!("{}: {}", self.group, self.title)
     }
@@ -163,8 +155,8 @@ impl Command {
 }
 
 /// Every Command of `cmds` that asks but takes no `args` (an agent could not
-/// run it without the dialog): their ids. Empty once every Command is moved
-/// to [`Ctx`] (task 4.8's test, `tests/command_args.rs`, over the whole registry).
+/// run it without the dialog): their ids. Kept empty (task 4.8's test,
+/// `tests/command_args.rs`, over the whole registry).
 pub fn asking_without_args(cmds: &[Command]) -> Vec<String> {
     cmds.iter().filter(|c| c.asks && c.args.is_empty()).map(|c| c.id.to_string()).collect()
 }
@@ -273,37 +265,33 @@ const LIVE_ONLY: &[&str] = &["navigate.next_break", "navigate.prev_break"];
 pub fn builtin() -> Vec<Command> {
     use crate::view_cmds as vc;
     use keymap::Command as K;
-    let c = |id: &'static str, group: &'static str, title: &'static str, key: &'static str, keymap: Option<K>, log_only, on: Option<fn(Ws) -> bool>, run: fn(Ws)| Command { key: key.into(), keymap, log_only, on, ..Command::new(id, group, title, run) };
+    // What only the View shown has (the tab bar's tabs): only there.
+    let win = |id: &'static str, title: &'static str, keymap: Option<K>, run: fn(Ws)| Command { keymap, log_only: true, ..Command::window(id, "Workspace", title, run) };
+    // What every View shares (the window's docks, a page of its own): whatever the View.
+    let all = |id: &'static str, group: &'static str, title: &'static str, keymap: Option<K>, on: Option<fn(Ws) -> bool>, run: fn(Ws)| Command { keymap, on, ..Command::shared(id, group, title, run) };
     // Navigate: on the View of the run, shown or not.
     let nav = |id: &'static str, title: &'static str, keymap: Option<K>, run: fn(&Ctx) -> Result<Value, String>| Command { keymap, log_only: true, ..Command::view(id, "Navigate", title, run) };
-    vec![
-        Command { asks: true, ..c("workspace.open", "Workspace", "Open Files…", "", Some(K::NewLogSpace), false, None, |w| w.open_picker()) },
-        c("workspace.open_settings", "Workspace", "Settings", "", Some(K::OpenSettings), false, None, |w| w.show_page(Page::Settings)),
-        c("workspace.open_keymap", "Workspace", "Keymap", "", Some(K::OpenKeymap), false, None, |w| {
+    let mut out = vec![
+        // Opens files as a new Log Space (`paths`); without, the Open picker.
+        Command { keymap: Some(K::NewLogSpace), asks: true, args: crate::space_cmds::OPEN_ARGS, ..Command::view("workspace.open", "Workspace", "Open Files…", crate::space_cmds::open_files) },
+        all("workspace.open_settings", "Workspace", "Settings", Some(K::OpenSettings), None, |w| w.show_page(Page::Settings)),
+        all("workspace.open_keymap", "Workspace", "Keymap", Some(K::OpenKeymap), None, |w| {
             w.palette.jump.set(Some(SettingsJump::Search("Keymap".into())));
             w.show_page(Page::Settings)
         }),
-        c("workspace.close_tab", "Workspace", "Close Tab", "", Some(K::CloseTab), true, None, |w| {
-            if let Some(i) = w.shown_tab() {
-                w.close_tab(i)
-            }
-        }),
-        c("workspace.close_other_tabs", "Workspace", "Close Other Tabs", "", Some(K::CloseOtherTabs), true, None, |w| {
+        Command { keymap: Some(K::CloseTab), log_only: true, ..Command::view("workspace.close_tab", "Workspace", "Close Tab", close_tab) },
+        win("workspace.close_other_tabs", "Close Other Tabs", Some(K::CloseOtherTabs), |w| {
             if let Some(i) = w.shown_tab() {
                 w.close_other_tabs(i)
             }
         }),
-        c("workspace.close_all_tabs", "Workspace", "Close All Tabs", "", None, true, None, |w| w.close_all_tabs()),
-        // The Log Space shown (or whose File View shows): no question, Undo instead.
-        c("workspace.remove_log_space", "Workspace", "Remove Log Space", "", None, true, None, |w| {
-            if let Some(id) = w.file.with_untracked(|f| f.as_ref().map(|f| f.id)) {
-                w.remove_space(id)
-            }
-        }),
-        c("dock.log_spaces", "Dock", "Log Spaces", "", None, false, Some(|w| w.left.get() == Some(LeftPanel::Spaces)), |w| toggle_left(w, LeftPanel::Spaces)),
-        c("dock.devices", "Dock", "Devices", "", None, false, Some(|w| w.left.get() == Some(LeftPanel::Devices)), |w| toggle_left(w, LeftPanel::Devices)),
-        c("dock.commands", "Dock", "Commands", "", None, false, Some(|w| w.left.get() == Some(LeftPanel::Commands)), |w| toggle_left(w, LeftPanel::Commands)),
-        c("sidebar.toggle_right", "Dock", "Right Sidebar", "", Some(K::ToggleContextSidebar), false, Some(|w| w.side.get()), |w| w.side.set(!w.side.get())),
+        win("workspace.close_all_tabs", "Close All Tabs", None, |w| w.close_all_tabs()),
+        // The Log Space of the View (or whose File View it is): no question, Undo instead.
+        Command { log_only: true, ..Command::view("workspace.remove_log_space", "Workspace", "Remove Log Space", remove_log_space) },
+        all("dock.log_spaces", "Dock", "Log Spaces", None, Some(|w| w.left.get() == Some(LeftPanel::Spaces)), |w| toggle_left(w, LeftPanel::Spaces)),
+        all("dock.devices", "Dock", "Devices", None, Some(|w| w.left.get() == Some(LeftPanel::Devices)), |w| toggle_left(w, LeftPanel::Devices)),
+        all("dock.commands", "Dock", "Commands", None, Some(|w| w.left.get() == Some(LeftPanel::Commands)), |w| toggle_left(w, LeftPanel::Commands)),
+        all("sidebar.toggle_right", "Dock", "Right Sidebar", Some(K::ToggleContextSidebar), Some(|w| w.side.get()), |w| w.side.set(!w.side.get())),
         // The window's right dock: only where it shows.
         Command { key: "mod+alt+1".into(), log_only: true, ..Command::window("panel.filter", "Panel", "Filter", |w| show_panel(w, Panel::Filter)) },
         Command { key: "mod+alt+2".into(), log_only: true, ..Command::window("panel.columns", "Panel", "Columns", |w| show_panel(w, Panel::Columns)) },
@@ -351,9 +339,40 @@ pub fn builtin() -> Vec<Command> {
         vc::agent("focus_tab.open", "Focus Tab", "Open", vc::OPEN_TAB, vc::open_focus_tab),
         vc::agent("focus_tab.close", "Focus Tab", "Close", vc::CLOSE_TAB, vc::close_focus_tab),
         vc::agent("focus_tab.switch", "Focus Tab", "Switch", vc::SWITCH_TAB, vc::switch_focus_tab),
-        c("command_palette.toggle", "Workspace", "Command Palette", "", Some(K::CommandPalette), false, None, toggle),
-        Command { asks: true, ..c("theme.select", "Theme", "Select…", "", None, false, None, crate::theme_ui::open) },
-    ]
+        Command { keymap: Some(K::CommandPalette), ..Command::window("command_palette.toggle", "Workspace", "Command Palette", toggle) },
+        // A setting (`name`); without, the list of themes.
+        Command { asks: true, args: crate::theme_ui::SELECT_ARGS, ..Command::view("theme.select", "Theme", "Select…", crate::theme_ui::select) },
+    ];
+    // Log Space: rename, add and remove files, Log Format, read again (task 5.8).
+    out.extend(crate::space_cmds::commands());
+    // Settings: a setting by key, a Shortcut (task 5.9).
+    out.extend(crate::settings_cmds::commands());
+    out
+}
+
+/// Close Tab: the tab of the View of `cx`, an Agent Tab's (shown or not)
+/// or the user's tab shown.
+fn close_tab(cx: &Ctx) -> Result<Value, String> {
+    if !cx.view.is_user() {
+        cx.w.close_agent_tab(cx.view)?;
+        return Ok(Value::Null);
+    }
+    // The user's tab: only while it shows (an Agent Tab may show instead).
+    cx.tab_view()?;
+    if let Some(i) = cx.w.shown_tab() {
+        cx.w.close_tab(i)
+    }
+    Ok(Value::Null)
+}
+
+/// Remove Log Space: the one the View of `cx` shows (or whose file it
+/// shows alone); no question, the status bar offers Undo.
+fn remove_log_space(cx: &Ctx) -> Result<Value, String> {
+    let v = cx.tab_view()?;
+    let id = v.file.with_untracked(|f| f.as_ref().map(|f| f.id)).ok_or(NO_LOG)?;
+    let name = cx.w.name_of(id).unwrap_or_default();
+    cx.w.remove_space(id);
+    Ok(json!({ "removed": id, "name": name }))
 }
 
 fn toggle_left(w: Ws, p: LeftPanel) {
@@ -582,12 +601,8 @@ impl Here {
         if c.id == "command_palette.toggle" {
             return Err("opens the Command Palette itself");
         }
-        if !self.shown {
-            match c.scope {
-                Scope::View => {}
-                Scope::Window => return Err(cmd_ctx::OFF_SCREEN),
-                Scope::Unconverted => return Err("runs only on the tab shown (not moved to a View yet)"),
-            }
+        if !self.shown && c.scope == Scope::Window {
+            return Err(cmd_ctx::OFF_SCREEN);
         }
         if c.log_only && !self.in_log {
             return Err("only in a log tab");
@@ -667,7 +682,7 @@ fn run_selected(w: Ws) {
 // ----- shortcuts --------------------------------------------------------------
 
 /// A Keymap shortcut as nsh writes keystrokes (`cmd-alt-b` -> `mod+alt+b`).
-fn stroke_of(s: &keymap::Shortcut) -> String {
+pub(crate) fn stroke_of(s: &keymap::Shortcut) -> String {
     let mut out = String::new();
     if s.cmd {
         out.push_str("mod+");
@@ -1106,7 +1121,7 @@ mod tests {
 
     #[test]
     fn a_command_is_available_only_where_the_tab_offers_it() {
-        let cmd = |id: &'static str, log_only| Command { log_only, ..Command::new(id, "G", "T", |_| {}) };
+        let cmd = |id: &'static str, log_only| Command { log_only, ..Command::window(id, "G", "T", |_| {}) };
         let settings = Here { shown: true, ..Here::default() };
         let log = Here { shown: true, in_log: true, ..Here::default() };
         let live = Here { shown: true, in_log: true, live: true, term: false };
@@ -1125,18 +1140,18 @@ mod tests {
     }
 
     /// An Agent Tab in the background runs the Commands on a View; those on
-    /// the window, or not moved to a View yet, only where they show.
+    /// the window only where they show.
     #[test]
     fn a_view_in_the_background_runs_only_commands_on_a_view() {
         let hidden = Here { shown: false, in_log: true, live: true, term: false };
         let on_view = Command { log_only: true, ..Command::view("navigate.next_error", "Navigate", "Next Error", |_| Ok(Value::Null)) };
         let on_window = Command { log_only: true, ..Command::window("panel.filter", "Panel", "Filter", |_| {}) };
-        let old = Command { log_only: true, ..Command::new("marker.add", "Marker", "Add", |_| {}) };
+        let shared = Command::shared("sidebar.toggle_right", "Dock", "Right Sidebar", |_| {});
         assert_eq!(hidden.allows(&on_view), Ok(()));
         assert_eq!(hidden.allows(&on_window), Err(cmd_ctx::OFF_SCREEN));
-        assert!(hidden.allows(&old).is_err());
+        assert_eq!(hidden.allows(&shared), Ok(()));
         let shown = Here { shown: true, ..hidden };
-        assert!([on_view, on_window, old].iter().all(|c| shown.allows(c).is_ok()));
+        assert!([on_view, on_window, shared].iter().all(|c| shown.allows(c).is_ok()));
         // The builtins on a View: every Navigate Command.
         for c in builtin().iter().filter(|c| c.group == "Navigate") {
             assert_eq!(c.scope, Scope::View, "{}", c.id);
