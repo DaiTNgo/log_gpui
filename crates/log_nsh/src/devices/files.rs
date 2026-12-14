@@ -8,7 +8,7 @@
 //! a ⋯ menu per file, files dropped on it upload, and once something is
 //! ticked: Open a copy and Follow.
 
-use super::{Conn, DPanel, Rt, View as DView, picked};
+use super::{Conn, DPanel, Devs, Rt, View as DView, picked};
 use crate::device::{self, FileEntry};
 use log_core::units::format_bytes;
 use crate::kit::*;
@@ -152,28 +152,42 @@ fn tool(path: &'static str, tip: String, id: &'static str, enabled: bool, on: bo
         .child(icon(path, size::ICON).text_color(rgb(if on { pal::ACCENT.get() } else { pal::MUTED.get() })))
 }
 
+/// What Files shows of one Device: its connection, path, folder, list,
+/// ticks, open ⋯ menu and Follow. The rest of `Rt` is left at its default,
+/// so a transfer's progress, or another Device, does not make the toolbar,
+/// the list and the selection again: `rt` is one signal for every Device,
+/// set on each progress chunk.
+fn files_of(devs: Devs, name: &str) -> Memo<Rt> {
+    let n = name.to_string();
+    computed(move || {
+        let rt = devs.rt_of(&n);
+        Rt { conn: rt.conn, path: rt.path, dir: rt.dir, entries: rt.entries, ticks: rt.ticks, menu: rt.menu, follow_cwd: rt.follow_cwd, ..Rt::default() }
+    })
+}
+
 fn files_panel(w: Ws, name: String) -> View {
     // Asking before a Delete, and the name of a new folder: only while this panel shows.
     let confirm: Signal<Option<Vec<(String, bool)>>> = signal(None);
     let new_folder: Signal<Option<String>> = signal(None);
+    let files = files_of(w.dev, &name);
     view()
         .flex_1()
         .min_h(px(0.0))
         .test_id("dev-files-panel")
-        .child(toolbar(w, &name, confirm, new_folder))
+        .child(toolbar(w, &name, files, confirm, new_folder))
         .child(path_row(w, &name))
         .child(new_folder_row(w, &name, new_folder))
         .child(ask_delete(w, &name, confirm))
-        .child(list_box(w, &name))
-        .child(selection(w, &name))
+        .child(list_box(w, &name, files))
+        .child(selection(w, &name, files))
 }
 
 /// The icon-only toolbar: Upload, Download, New folder, Delete, Follow the Shell's folder, Refresh.
-fn toolbar(w: Ws, name: &str, confirm: Signal<Option<Vec<(String, bool)>>>, new_folder: Signal<Option<String>>) -> impl IntoElement {
+fn toolbar(w: Ws, name: &str, files: Memo<Rt>, confirm: Signal<Option<Vec<(String, bool)>>>, new_folder: Signal<Option<String>>) -> impl IntoElement {
     let devs = w.dev;
     let n = name.to_string();
     dynamic(move || {
-        let rt = devs.rt_of(&n);
+        let rt = files.get();
         let picks = picked(&rt);
         let names: Vec<String> = picks.iter().map(|p| p.rsplit('/').next().unwrap_or(p).to_string()).collect();
         let (a, b, c, d) = (n.clone(), n.clone(), n.clone(), n.clone());
@@ -391,11 +405,10 @@ fn ask_delete(w: Ws, name: &str, confirm: Signal<Option<Vec<(String, bool)>>>) -
 /// What will be read, Open a copy, Follow. Always there, so a row ticked
 /// near the foot does not go under it (ticket 23, row 6): with nothing
 /// ticked it says how to pick and its buttons are off.
-fn selection(w: Ws, name: &str) -> impl IntoElement {
-    let devs = w.dev;
+fn selection(w: Ws, name: &str, files: Memo<Rt>) -> impl IntoElement {
     let n = name.to_string();
     dynamic(move || {
-        let rt = devs.rt_of(&n);
+        let rt = files.get();
         let picks = picked(&rt);
         let names: Vec<String> = picks.iter().map(|p| p.rsplit('/').next().unwrap_or(p).to_string()).collect();
         let what = if picks.is_empty() {
@@ -440,11 +453,13 @@ fn selection(w: Ws, name: &str) -> impl IntoElement {
 }
 
 /// The list: a header, then a row per file (or why there is none).
-fn listing(w: Ws, name: &str) -> impl IntoElement {
-    let devs = w.dev;
+fn listing(w: Ws, name: &str, files: Memo<Rt>) -> impl IntoElement {
     let n = name.to_string();
+    // The ⋯ the open menu hangs from: one for the list, made outside the
+    // region, so the menu keeps its anchor when the list runs again.
+    let more = element_ref();
     dynamic(move || {
-        let rt = devs.rt_of(&n);
+        let rt = files.get();
         let mut v = view().pb(px(sp::SM)).test_id("dev-files");
         v = v.child(
             view()
@@ -468,7 +483,7 @@ fn listing(w: Ws, name: &str) -> impl IntoElement {
                 let picks = picked(&rt);
                 let glob = device::is_glob(&rt.path);
                 for e in entries {
-                    v = v.child(file_row(w, &n, &rt, e, &picks, glob));
+                    v = v.child(file_row(w, &n, &rt, e, &picks, glob, &more));
                 }
             }
         }
@@ -477,9 +492,9 @@ fn listing(w: Ws, name: &str) -> impl IntoElement {
 }
 
 /// The list in its scroll; files dragged over it: drop them to upload here.
-fn list_box(w: Ws, name: &str) -> View {
+fn list_box(w: Ws, name: &str, files: Memo<Rt>) -> View {
     let devs = w.dev;
-    let list = listing(w, name);
+    let list = listing(w, name, files);
     let (n, nd) = (name.to_string(), name.to_string());
     let drop_note = when(move || devs.rt_of(&nd).dropping, {
         let n = name.to_string();
@@ -519,7 +534,8 @@ fn list_box(w: Ws, name: &str) -> View {
         .child(drop_note)
 }
 
-fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: bool) -> View {
+/// `more` is put on the ⋯ of the row whose menu is open only.
+fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: bool, more: &ElementRef) -> View {
     let devs = w.dev;
     let full = format!("{}{}", rt.dir, e.name);
     let on = !e.is_dir && picks.contains(&full);
@@ -530,10 +546,18 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
     let modified = at.map(|t| modified_label(t, chrono::Local::now())).unwrap_or_default();
     let modified_full = at.map(|t| t.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
     let menu_open = rt.menu.as_deref() == Some(full.as_str());
-    let more = element_ref();
     let (n1, n2) = (name.to_string(), name.to_string());
     let (f1, f2) = (full.clone(), full.clone());
     let is_dir = e.is_dir;
+    let mut dots = view()
+        .w(px(size::BTN_SM))
+        .h(px(size::BTN_XS))
+        .rounded(px(radius::MD))
+        .items_center()
+        .justify_center();
+    if menu_open {
+        dots = dots.element_ref(more);
+    }
     let mut row = row_btn()
         .h(px(size::ROW_H))
         .gap(px(sp::SM))
@@ -571,13 +595,7 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
         .child(mono(size).w(px(META_COL_W)).flex_none().text_right().text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())))
         .child(ui(modified).w(px(META_COL_W)).flex_none().text_right().text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())).tooltip(crate::start::tip(modified_full)))
         .child(
-            view()
-                .w(px(size::BTN_SM))
-                .h(px(size::BTN_XS))
-                .rounded(px(radius::MD))
-                .items_center()
-                .justify_center()
-                .element_ref(&more)
+            dots
                 .bg(rgb(if menu_open { pal::ACCENT_SOFT.get() } else { pal::DOCK.get() }))
                 .hover_bg()
                 .label(format!("More for {}", e.name))
@@ -591,7 +609,7 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
         let (na, nb) = (name.to_string(), name.to_string());
         row = view().child(row).child(
             overlay()
-                .anchor(&more)
+                .anchor(more)
                 .placement(Placement::Bottom)
                 .align(Align::End)
                 .offset(Points(sp::XS))
