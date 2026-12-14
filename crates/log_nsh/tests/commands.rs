@@ -374,7 +374,22 @@ fn commands_run_from_where_they_are_managed() {
     assert!(!shows(&app, "id:cmd-pick"));
     assert_eq!(ran(&fake).len(), before);
 
+    // ---- Closing the Commands tabs lets go of the Devices they connected.
+    assert!(fake.disconnected.lock().unwrap().is_empty());
+    for n in ["disk", "pdisk", "sdisk", "ndisk", "logs", "restart", "two", "careful", "adbonly"] {
+        let id = format!("id:close-tab-page-command-{n}");
+        if shows(&app, &id) {
+            app.press(&id).unwrap();
+            settle(&mut app, 100);
+        }
+    }
+    let gone = fake.disconnected.lock().unwrap().clone();
+    for d in ["prod-1", "prod-2", "stg-1"] {
+        assert!(gone.iter().any(|x| x == d), "{d} let go: {gone:?}");
+    }
+
     // ---- A step that never ends: Stop ends it on the Device, not only on screen (commands-review 01).
+    // (After the tabs above are closed, so its tab is on the tab bar to close.)
     const FOLLOW: &str = "tail -f /var/log/api/api.log";
     let cancelled = || fake.cancelled.lock().unwrap().iter().filter(|c| *c == FOLLOW).count();
     double(&mut app, "cmds-row-follow");
@@ -391,20 +406,6 @@ fn commands_run_from_where_they_are_managed() {
     until(&mut app, "following again", |a| status(a) == "running…" && ran(&fake).iter().filter(|c| *c == FOLLOW).count() == 2);
     click(&mut app, "close-tab-page-command-follow");
     until(&mut app, "the fake saw the exec cancelled again", |_| cancelled() == 2);
-
-    // ---- Closing the Commands tabs lets go of the Devices they connected.
-    assert!(fake.disconnected.lock().unwrap().is_empty());
-    for n in ["disk", "pdisk", "sdisk", "ndisk", "logs", "restart", "two", "careful", "adbonly"] {
-        let id = format!("id:close-tab-page-command-{n}");
-        if shows(&app, &id) {
-            app.press(&id).unwrap();
-            settle(&mut app, 100);
-        }
-    }
-    let gone = fake.disconnected.lock().unwrap().clone();
-    for d in ["prod-1", "prod-2", "stg-1"] {
-        assert!(gone.iter().any(|x| x == d), "{d} let go: {gone:?}");
-    }
 
     // ---- (/disk now prints "edited".) With prod-2's tab open and a Live Log Space on prod-2: a run from the dock writes to neither.
     click(&mut app, "dock-devices");
