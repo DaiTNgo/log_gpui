@@ -39,7 +39,7 @@ impl ViewFile {
             self.markers
                 .entry((m.generations_ago, m.line))
                 .or_default()
-                .push(TextMarker { range: m.range.clone(), color: m.color.clone() });
+                .push(TextMarker { range: m.range.clone(), color: m.color.clone(), by: None });
         }
     }
 

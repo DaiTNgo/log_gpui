@@ -289,6 +289,9 @@ pub struct SpaceEntry {
     /// more (ADR-0022). None: not set yet (the first file's is taken).
     #[serde(default)]
     pub format: Option<log_core::log_format::FormatChoice>,
+    /// The agent that made it (the sidebar marks its row); None: the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_by: Option<String>,
     /// Its lines, while a tab shows it.
     #[serde(skip)]
     pub loaded: Option<Arc<Space>>,
@@ -312,6 +315,7 @@ impl PartialEq for SpaceEntry {
             && self.part_views == o.part_views
             && self.bookmarks == o.bookmarks
             && self.format == o.format
+            && self.made_by == o.made_by
     }
 }
 
@@ -323,7 +327,7 @@ impl std::fmt::Debug for SpaceEntry {
 
 impl SpaceEntry {
     pub fn new(id: u64, name: String, kind: SpaceKind, view: ViewState) -> Self {
-        SpaceEntry { id, name, kind, sources: Vec::new(), names: Vec::new(), file_order: Vec::new(), view, part_views: BTreeMap::new(), bookmarks: Vec::new(), format: None, loaded: None }
+        SpaceEntry { id, name, kind, sources: Vec::new(), names: Vec::new(), file_order: Vec::new(), view, part_views: BTreeMap::new(), bookmarks: Vec::new(), format: None, made_by: None, loaded: None }
     }
 
     /// Takes the name, files and their names from `sp`, the Log Space as just read.
@@ -709,7 +713,7 @@ mod tests {
         e.sources = vec![SourceSpec::Local("/x/api.log".into()), SourceSpec::Local("/x/db.log".into())];
         e.names = vec!["api.log".into(), "db.log".into()];
         e.part_views.insert(1, ViewState { time_from: "-15m".into(), ..ViewState::default() });
-        e.bookmarks = vec![Saved { list: 1, note: "n".into(), paths: vec!["/x/api.log".into()], lines: vec![(0, 3)] }];
+        e.bookmarks = vec![Saved { list: 1, note: "n".into(), paths: vec!["/x/api.log".into()], lines: vec![(0, 3)], by: None }];
         round_trip(&e);
         round_trip(&TabRef { space: 7, part: Some(1), pinned: true });
         // Its own Log Format (ADR-0022) is kept.
@@ -734,6 +738,16 @@ mod tests {
         let old: ViewState = serde_json::from_str(r#"{"cols":{"source":true,"level":true,"module":false,"message":false}}"#).unwrap();
         assert_eq!(old.cols, Cols { off: vec!["module".into()], ..Cols::starting(true) });
         round_trip(&ViewState { cols: Cols { source: false, source_own: true, ..Cols::starting(true) }, det_cols: vec!["region".into()], ..ViewState::default() });
+    }
+
+    #[test]
+    fn the_agent_that_made_a_space_is_kept_and_old_files_read_as_the_user() {
+        let mut e = SpaceEntry::new(5, "agent".into(), SpaceKind::Static, ViewState::default());
+        e.made_by = Some("Claude Code".into());
+        round_trip(&e);
+        assert!(!serde_json::to_string(&SpaceEntry::new(6, "mine".into(), SpaceKind::Static, ViewState::default())).unwrap().contains("made_by"));
+        let old: SpaceEntry = serde_json::from_str(r#"{"id":1,"name":"a","kind":"Static","sources":[]}"#).unwrap();
+        assert_eq!(old.made_by, None);
     }
 
     #[test]

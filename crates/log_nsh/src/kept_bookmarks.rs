@@ -34,6 +34,9 @@ pub struct Saved {
     pub note: String,
     pub paths: Vec<PathBuf>,
     pub lines: Vec<(usize, usize)>,
+    /// The agent that made it; None: the user (and files written before).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
 }
 
 #[derive(Default)]
@@ -83,7 +86,7 @@ pub fn from_text(text: &str) -> Vec<Saved> {
     for line in text.lines() {
         let f: Vec<&str> = line.split('\t').collect();
         match f.as_slice() {
-            ["bookmark", list, note] => out.push(Saved { list: list.parse().unwrap_or(1).max(1), note: unesc(note), paths: Vec::new(), lines: Vec::new() }),
+            ["bookmark", list, note] => out.push(Saved { list: list.parse().unwrap_or(1).max(1), note: unesc(note), paths: Vec::new(), lines: Vec::new(), by: None }),
             ["file", p] => {
                 if let Some(b) = out.last_mut() {
                     b.paths.push(PathBuf::from(unesc(p)));
@@ -106,7 +109,7 @@ pub fn from_text(text: &str) -> Vec<Saved> {
 /// The Bookmark `b` of the view `view` (a Log Space, or one file alone), as kept.
 fn saved_of(view: &Space, b: &Bookmark) -> Option<Saved> {
     let lines: Vec<(usize, usize)> = b.rows.iter().filter_map(|&r| view.at(r)).collect();
-    (!lines.is_empty()).then(|| Saved { list: b.list, note: b.note.clone(), paths: view.files.iter().map(|f| f.path.clone()).collect(), lines })
+    (!lines.is_empty()).then(|| Saved { list: b.list, note: b.note.clone(), paths: view.files.iter().map(|f| f.path.clone()).collect(), lines, by: b.by.clone() })
 }
 
 /// Where `s` goes in the Log Space `sp` (id `id`): the key of its view and
@@ -220,7 +223,7 @@ fn sync(w: Ws) {
                 let id = kept.next_id;
                 kept.next_id += 1;
                 lists.push(saved.list);
-                kept.bookmarks.push(Bookmark { id, space: key, rows: rows.into(), note: saved.note.clone(), list: saved.list, gone: Default::default() });
+                kept.bookmarks.push(Bookmark { id, space: key, rows: rows.into(), note: saved.note.clone(), list: saved.list, gone: Default::default(), by: saved.by.clone() });
             }
         }
     }
@@ -291,12 +294,23 @@ mod tests {
     #[test]
     fn text_round_trip() {
         let v = vec![
-            Saved { list: 2, note: "a\tnote\nhere".into(), paths: vec!["/x/api.log".into(), "/x/db.log".into()], lines: vec![(0, 3), (1, 4)] },
-            Saved { list: 1, note: String::new(), paths: vec!["/y/one.log".into()], lines: vec![(0, 0)] },
+            Saved { list: 2, note: "a\tnote\nhere".into(), paths: vec!["/x/api.log".into(), "/x/db.log".into()], lines: vec![(0, 3), (1, 4)], by: None },
+            Saved { list: 1, note: String::new(), paths: vec!["/y/one.log".into()], lines: vec![(0, 0)], by: None },
         ];
         assert_eq!(from_text(&to_text(&v)), v);
         // No line, or a line of a file not listed: left out.
         assert_eq!(from_text("bookmark\t1\tn\nfile\t/a\nline\t1\t2\n"), vec![]);
+    }
+
+    #[test]
+    fn who_made_a_bookmark_is_kept_and_old_files_read_as_the_user() {
+        let s = Saved { list: 1, note: "n".into(), paths: vec!["/x/api.log".into()], lines: vec![(0, 3)], by: Some("Claude Code".into()) };
+        let json = serde_json::to_string(&s).unwrap();
+        assert_eq!(serde_json::from_str::<Saved>(&json).unwrap(), s);
+        // Made by the user: not written.
+        assert!(!serde_json::to_string(&Saved { by: None, ..s }).unwrap().contains("\"by\""));
+        let old: Saved = serde_json::from_str(r#"{"list":1,"note":"","paths":["/a"],"lines":[[0,1]]}"#).unwrap();
+        assert_eq!(old.by, None);
     }
 
     #[test]
@@ -313,8 +327,8 @@ mod tests {
             entry(3, SpaceKind::Static, &["/x/worker.log", "/x/api.log"]),
             entry(4, SpaceKind::Static, &["/x/api.log", "/x/worker.log"]),
         ];
-        let both = Saved { list: 1, note: "n".into(), paths: vec!["/x/api.log".into(), "/x/worker.log".into()], lines: vec![(1, 2)] };
-        let other = Saved { list: 1, note: String::new(), paths: vec!["/x/db.log".into()], lines: vec![(0, 0)] };
+        let both = Saved { list: 1, note: "n".into(), paths: vec!["/x/api.log".into(), "/x/worker.log".into()], lines: vec![(1, 2)], by: None };
+        let other = Saved { list: 1, note: String::new(), paths: vec!["/x/db.log".into()], lines: vec![(0, 0)], by: None };
         ST.with(|st| st.borrow_mut().waiting = vec![both.clone(), other.clone()]);
         // Not read: nothing to put back now.
         assert!(place_waiting(&mut spaces).is_empty());

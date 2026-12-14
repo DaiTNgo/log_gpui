@@ -349,11 +349,14 @@ fn spaces_tree(w: Ws, tree: Tree) -> View {
         let dragging = move || sb.drag.get().is_some_and(|d| d.0 == id && d.1.abs() >= DRAG_SLOP);
         let mut outer = view().h(px(ROW)).relative().flex_row().items_center().pl(px(sp::SM - sp::XS));
         outer = if on { row_ground(outer, true) } else { row_ground(outer, false).bg(move || if dragging() { rgb(pal::HOVER.get()) } else { no_ground() }) };
+        outer = outer.child(chevron).child(row);
+        // Made by an agent: its mark, always there (hover moves nothing).
+        if let Some(agent) = &e.made_by {
+            outer = outer.child(agent_mark(id, agent));
+        }
         v = v.child(hovered(
             w,
             outer
-                .child(chevron)
-                .child(row)
                 .child(more(w, (id, None), Target::Space(id), dot_id))
                 .child(when(move || target().is_some(), move || line_at(target().unwrap_or(false)))),
             (id, None),
@@ -390,6 +393,29 @@ fn spaces_tree(w: Ws, tree: Tree) -> View {
         }
     }
     v
+}
+
+/// The mark of a Log Space an agent made, its name in the tooltip.
+fn agent_mark(id: u64, agent: &str) -> View {
+    let says = format!("Made by {agent}");
+    view()
+        .flex_none()
+        .pr(px(sp::XS))
+        .label(says.clone())
+        .tooltip(tip(says))
+        .test_id(&format!("space-{id}-agent"))
+        .child(icon(ic::AGENT, size::ICON_XS).text_color(rgb(pal::FAINT.get())))
+}
+
+/// Marks the Log Space `id` made by the agent `agent` (None: the user; kept
+/// in `spaces.json`). For the MCP Server's `open_tab` (agent-group-mcp).
+#[allow(dead_code)]
+pub(crate) fn set_made_by(w: Ws, id: u64, agent: Option<String>) {
+    w.spaces.update(|v| {
+        if let Some(e) = v.iter_mut().find(|e| e.id == id) {
+            e.made_by = agent;
+        }
+    });
 }
 
 /// The test id of the "Missing" label of a space's row (`file` None) or a file's.
