@@ -98,6 +98,8 @@ pub struct FileInfo {
     pub top: Top,
     /// Lost since, the next try, and the seconds until it.
     pub lost: Option<(String, u32, u64)>,
+    /// Why the last try to connect failed, while it is lost.
+    pub why: Option<String>,
     pub held: usize,
 }
 
@@ -550,11 +552,11 @@ fn tick(w: Ws) {
 fn tick_space(w: Ws, id: u64, first: bool) {
     let Some(ls) = shared(id) else { return };
     if first {
-        let (said, prepared, waits) = {
+        let (prepared, waits) = {
             let mut g = lock(&ls);
-            (std::mem::take(&mut g.said), g.prepare(RULER_BUCKETS, CONTENTS_LABELS), g.needs_ui())
+            (g.prepare(RULER_BUCKETS, CONTENTS_LABELS), g.needs_ui())
         };
-        take_in(w, id, &ls, true, said, prepared, waits);
+        take_in(w, id, &ls, true, prepared, waits);
         return;
     }
     if !BUSY.with(|b| b.borrow_mut().insert(id)) {
@@ -574,20 +576,20 @@ fn tick_space(w: Ws, id: u64, first: bool) {
             }
             let _done = Done(id);
             let worker = ls.clone();
-            let Ok((changed, said, prepared, waits)) = blocking(move || {
+            let Ok((changed, prepared, waits)) = blocking(move || {
                 // Locked only to pump and take what the build is made of: the
                 // build itself is made with the lock let go, so Pause, Clear,
                 // Close and the Terminal do not wait on it.
-                let (changed, said, plan, waits) = {
+                let (changed, plan, waits) = {
                     let mut g = lock(&worker);
                     let changed = g.pump();
-                    (changed, std::mem::take(&mut g.said), g.plan(), g.needs_ui())
+                    (changed, g.plan(), g.needs_ui())
                 };
                 let prepared = plan.map(|p| p.build(RULER_BUCKETS, CONTENTS_LABELS));
                 if let (Some(p), Some(i)) = (&prepared, part) {
                     let _ = p.space.alone(i);
                 }
-                (changed, said, prepared, waits)
+                (changed, prepared, waits)
             })
             .await
             else {
@@ -597,7 +599,7 @@ fn tick_space(w: Ws, id: u64, first: bool) {
             if !shared(id).is_some_and(|now| Arc::ptr_eq(&now, &ls)) {
                 return;
             }
-            take_in(w, id, &ls, changed, said, prepared, waits);
+            take_in(w, id, &ls, changed, prepared, waits);
         })
     });
 }
@@ -605,11 +607,13 @@ fn tick_space(w: Ws, id: u64, first: bool) {
 /// On the UI thread: takes in a build of space `id` (Bookmarks follow their
 /// lines), shows it, and updates what the top bar and status bar show.
 /// `waits`: a file waits on a lost connection or a sign-in (it shows on
-/// every tick). An idle tick (nothing new, nothing said, nothing built,
-/// nothing waiting) does nothing.
-fn take_in(w: Ws, id: u64, ls: &Shared, changed: bool, said: Vec<String>, prepared: Option<Prepared>, waits: bool) {
+/// every tick). An idle tick (nothing new, nothing built, nothing waiting)
+/// does nothing. What a source says that its status does not (a Problem)
+/// shows in the view, as a Break or in the lost strip, never in the toast:
+/// an Undo there stays (reactive-overlay-close 04).
+fn take_in(w: Ws, id: u64, ls: &Shared, changed: bool, prepared: Option<Prepared>, waits: bool) {
     let has_info = w.live.info.with_untracked(|m| m.contains_key(&id));
-    if !changed && said.is_empty() && prepared.is_none() && !waits && has_info && w.live.signin.with_untracked(Option::is_none) {
+    if !changed && prepared.is_none() && !waits && has_info && w.live.signin.with_untracked(Option::is_none) {
         return;
     }
     let tried = prepared.is_some();
@@ -630,9 +634,6 @@ fn take_in(w: Ws, id: u64, ls: &Shared, changed: bool, said: Vec<String>, prepar
     // Set out of the Live Log Space's lock: what it wakes may read it.
     if let Some(kept) = kept {
         w.marks.kept.set(kept);
-    }
-    for s in said {
-        w.say(s);
     }
     let fresh = built.is_some();
     if let Some(space) = built {
@@ -805,6 +806,7 @@ fn info_of(ls: &LiveSpace, space: Option<&crate::space::Space>) -> Info {
                 status: f.status.label(),
                 top: f.top(&ls.limits),
                 lost: f.lost.as_ref().map(|l| (l.at.clone(), l.tries, l.next.saturating_duration_since(now).as_secs_f32().ceil() as u64)),
+                why: f.lost.as_ref().and_then(|l| l.why.clone()),
                 held: f.held(),
             })
             .collect(),
