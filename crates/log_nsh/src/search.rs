@@ -26,7 +26,7 @@ use nsh_core::prelude::*;
 use regex::{Regex, RegexBuilder};
 use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 /// Stretches of the view the ruler marks Matches in.
@@ -35,8 +35,6 @@ pub const MATCH_BUCKETS: usize = 144;
 const PAUSE: Duration = Duration::from_millis(100);
 /// Rows scanned between two looks at whether the scan is still wanted.
 const SCAN_BLOCK: usize = 65_536;
-/// The newest Search typed: a scan of an older one gives up.
-static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 enum Engine {
     Expr(Matcher),
@@ -172,11 +170,14 @@ pub struct Search {
     pub focused: Signal<bool>,
     /// The field, for ⌘F.
     pub field: ElementRef,
+    /// The scan of the newest Search typed: a newer one stops it. The
+    /// window's own (the user's View); each Agent Tab's View has its own.
+    pub run: crate::filter_hl::Latest,
 }
 
 impl Search {
     pub fn new() -> Self {
-        Search { found: signal(Matches::default()), error: signal(None), pending: signal(false), focused: signal(false), field: element_ref() }
+        Search { found: signal(Matches::default()), error: signal(None), pending: signal(false), focused: signal(false), field: element_ref(), run: crate::filter_hl::Latest::new() }
     }
 }
 
@@ -210,11 +211,10 @@ pub fn marks(rows: &RowSet, len: usize, buckets: usize) -> Vec<bool> {
         .collect()
 }
 
-/// Looks for the Matches again whenever the field, the Regex switch or the
-/// Log Space shown changes. Installed once, by the root component.
+/// The keys of the field, and the Matches of the window's View
+/// ([`start`]). Installed once, by the root component.
 pub fn install(w: Ws) {
-    let Ws { query, regex, file, root, search, .. } = w;
-    let Search { found, error, pending, focused, .. } = search;
+    let focused = w.search.focused;
     // ↑↓ and ⇧Enter while the field has the focus (a native input keeps its
     // keys from the views around it, so they are bindings that let the key
     // go on elsewhere); Enter is the field's submit. While the field's
@@ -238,13 +238,27 @@ pub fn install(w: Ws) {
             }
         });
     }
+    start(w.user_view(), w);
+}
+
+/// Looks for the Matches of View `v` again whenever its field, its Regex
+/// switch or its Log Space changes: the window's View (`install`) and each
+/// Agent Tab's (`TabView::new`), under the View's owner. A newer Search of the
+/// same View stops the scan of the one before; another View's never does.
+pub fn start(v: TabView, w: Ws) {
+    let TabView { query, regex, file, owner, found, search_error: error, pending, runs, .. } = v;
     effect(move || {
+        // An Agent Tab shows: its own Search runs, and is mirrored in.
+        if v.mirrored(w) {
+            runs.search.stop();
+            return;
+        }
         let text = query.get();
         let rx = regex.get();
         let sp = file.get();
         let compiled = Compiled::compile(&text, rx);
         // Wrong text leaves the last valid Search, and its scan, as they are.
-        let generation = if compiled.is_err() { 0 } else { GENERATION.fetch_add(1, Ordering::Relaxed) + 1 };
+        let cancel = if compiled.is_err() { None } else { Some(runs.search.start()) };
         untracked(|| match compiled {
             // The Matches of the last valid Search stay.
             Err(bad) => error.set(Some(bad)),
@@ -268,16 +282,18 @@ pub fn install(w: Ws) {
                 m.compiled = Some(c.clone());
                 found.set(m);
                 pending.set(true);
-                root.run(|| {
+                let Some(cancel) = cancel else { return };
+                owner.run(|| {
                     set_timeout(PAUSE, move || {
-                        if GENERATION.load(Ordering::Relaxed) != generation {
+                        if cancel.load(Ordering::Relaxed) {
                             return;
                         }
                         spawn(async move {
                             let space = sp.space.clone();
                             let c2 = c.clone();
+                            let stop = cancel.clone();
                             let Ok(Some((rows, marks))) = blocking(move || {
-                                let rows = scan(&space, &c2, &|| GENERATION.load(Ordering::Relaxed) != generation)?;
+                                let rows = scan(&space, &c2, &|| stop.load(Ordering::Relaxed))?;
                                 let marks = marks(&rows, space.len(), MATCH_BUCKETS);
                                 Some((rows, marks))
                             })
@@ -285,7 +301,7 @@ pub fn install(w: Ws) {
                             else {
                                 return;
                             };
-                            if GENERATION.load(Ordering::Relaxed) != generation {
+                            if cancel.load(Ordering::Relaxed) {
                                 return;
                             }
                             crate::activity::record("search-run", format!("{} matches in {} rows", rows.len(), sp.space.len()));

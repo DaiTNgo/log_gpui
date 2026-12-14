@@ -6,12 +6,18 @@
 //! `Ws`: it reads and writes these signals and calls these actions.
 
 use crate::file::{GoTo, Stats, clock, fmt_clock, parse_go_to};
+use crate::filter_hl::{ColInfo, Latest, Paints, Passing};
+use crate::focus_pane::{FTab, Listed};
 use crate::kit::ic;
 use crate::picker::{self, Entry, Recent};
 use crate::saved::{SourceSpec, SpaceEntry, SpaceKind, TabRef, ViewState, schedule_save};
+use crate::search::{Bad, Matches};
 use crate::space::{Space, numbered, space_name as name_of};
+use log_core::filter::FilterState;
 use nsh_core::element::ElementRef;
+use nsh_core::element::reactive::create_root;
 use nsh_core::prelude::*;
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -466,6 +472,257 @@ impl Cols {
     }
 }
 
+/// Which View a tab shows ([`TabView`]). The user's tabs all show the user's
+/// View, 0: the window's own signals ([`Ws::user_view`]), each tab's view
+/// kept in its Log Space while another shows (`ViewState`). An Agent Tab
+/// has a View of its own, numbered from 1 in the window, for the session.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct ViewId(pub u32);
+
+impl ViewId {
+    /// The user's View: the window's own signals.
+    pub const USER: ViewId = ViewId(0);
+
+    pub fn is_user(&self) -> bool {
+        *self == ViewId::USER
+    }
+}
+
+/// An Agent Group (ADR-0025), by its number in the window: the key its
+/// Agent Tabs carry (`TabRef::group`). What else a group is (its name,
+/// color, the code an MCP client sends) is kept in its own table, by this
+/// key. Never written to `spaces.json`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct GroupId(pub u32);
+
+/// What one tab sees of a Log Space (design `agent-group-mcp`, decision 1):
+/// its Search, Filter, Time Range, columns, selected line and Focus Tabs,
+/// and what they give (Matches, passing rows, paints, the Focus Tabs'
+/// lines), each a signal of its own. Effects under the View's own owner
+/// work out what they give (`search::start`, `filter_hl::start_view`,
+/// `focus_pane::list_lines`), so an Agent Tab works while it is not on
+/// screen. The lines are the Log Space's, shared (`SpaceEntry::loaded`): a
+/// View reads no file again.
+///
+/// [`Ws::user_view`] is the window's own signals seen as a View (the user's
+/// tabs, id 0). An Agent Tab's View ([`TabView::new`]) is mirrored into them,
+/// both ways, while it shows ([`Ws::show_view`]): the UI draws it and what
+/// the user does there is the View's; the window's effects wait meanwhile
+/// ([`TabView::mirrored`]). Nothing of the window's place on screen (its list's
+/// scroll, the docks, the Bottom View) is a View's.
+#[derive(Clone, Copy)]
+pub struct TabView {
+    pub id: ViewId,
+    /// What its effects and tasks run under: disposed with its tab.
+    pub owner: Owner,
+    /// The Log Space (or File View) it shows, as read.
+    pub file: Signal<Option<SharedSpace>>,
+    /// Search: the field and its Regex switch.
+    pub query: Signal<String>,
+    pub regex: Signal<bool>,
+    /// The Filter's conditions and its Time Range (as typed), and the
+    /// columns with a row in the Filter panel.
+    pub filter: Signal<FilterState>,
+    pub time_from: Signal<String>,
+    pub time_to: Signal<String>,
+    pub filter_columns: Signal<Vec<String>>,
+    /// Its columns, and the Detected Fields switched on.
+    pub cols: Signal<Cols>,
+    pub det_cols: Signal<Vec<String>>,
+    /// The selected line (a row of `file`): kept between calls of an agent.
+    pub selected: Signal<Option<usize>>,
+    /// Its Focus Tabs (each with its Find) and the open one. The user's
+    /// View holds the open tab's Find in the Focus Pane's own signals.
+    pub focus_tabs: Signal<Vec<FTab>>,
+    pub focus_active: Signal<usize>,
+    /// Search's Matches, why the field holds no valid Search, a scan waiting.
+    pub found: Signal<Matches>,
+    pub search_error: Signal<Option<Bad>>,
+    pub pending: Signal<bool>,
+    /// The rows that pass the Filter, the Highlight Rules' paint of each
+    /// row, and the Filter columns with their values.
+    pub passing: Signal<Option<Passing>>,
+    pub paints: Signal<Option<Paints>>,
+    pub columns: Signal<Vec<ColInfo>>,
+    /// The lines its Focus Tabs list (Filter ∩ Search).
+    pub listed: Signal<Listed>,
+    /// Its runs under way: a newer one stops the one before, of this View
+    /// only (the user's Search is never stopped by an Agent Tab's).
+    pub runs: ViewRuns,
+}
+
+/// The runs under way of one View, and the last one of each counted
+/// (`filter_hl::next_work` numbers them all, across Views).
+#[derive(Clone, Copy)]
+pub struct ViewRuns {
+    pub search: Latest,
+    pub pass: Latest,
+    pub paint: Latest,
+    pub pass_seq: Signal<u64>,
+    pub list_seq: Signal<u64>,
+}
+
+impl ViewRuns {
+    fn new() -> Self {
+        ViewRuns { search: Latest::new(), pass: Latest::new(), paint: Latest::new(), pass_seq: signal(0), list_seq: signal(0) }
+    }
+
+    /// Stops every run under way.
+    pub fn stop(self) {
+        self.search.stop();
+        self.pass.stop();
+        self.paint.stop();
+    }
+}
+
+/// Views compare by which they are (`Ws::views` is a signal).
+impl PartialEq for TabView {
+    fn eq(&self, o: &Self) -> bool {
+        self.id == o.id && self.owner == o.owner
+    }
+}
+
+impl TabView {
+    /// A new View `id`, as `init` was, for the Agent Tab whose `TabRef::view`
+    /// is `id` (its Log Space and File View are that tab's: the View follows
+    /// them, `follow`). Its effects start at once, under an owner of its own.
+    pub fn new(w: Ws, id: ViewId, init: &ViewState) -> TabView {
+        let (_, v) = w.root.run(|| {
+            create_root(|| {
+                let mut tabs = init.focus_tabs.clone();
+                if tabs.is_empty() {
+                    tabs.push(FTab::new(1));
+                }
+                let active = init.focus_active.min(tabs.len() - 1);
+                TabView {
+                    id,
+                    owner: Owner::current(),
+                    file: signal(None),
+                    query: signal(init.query.clone()),
+                    regex: signal(init.regex),
+                    filter: signal(init.filter.clone()),
+                    time_from: signal(init.time_from.clone()),
+                    time_to: signal(init.time_to.clone()),
+                    filter_columns: signal(init.filter_columns.clone()),
+                    cols: signal(init.cols.clone()),
+                    det_cols: signal(init.det_cols.clone()),
+                    selected: signal(None),
+                    focus_tabs: signal(tabs),
+                    focus_active: signal(active),
+                    found: signal(Matches::default()),
+                    search_error: signal(None),
+                    pending: signal(false),
+                    passing: signal(None),
+                    paints: signal(None),
+                    columns: signal(Vec::new()),
+                    listed: signal(Listed::default()),
+                    runs: ViewRuns::new(),
+                }
+            })
+        });
+        v.owner.run(|| {
+            v.follow(w);
+            crate::search::start(v, w);
+            crate::filter_hl::start_view(v, w);
+            crate::focus_pane::list_lines(v, w);
+        });
+        v
+    }
+
+    /// The window's View (the user's) while an Agent Tab shows: its effects
+    /// wait, and the Agent Tab's results are mirrored in. Tracked.
+    pub fn mirrored(&self, w: Ws) -> bool {
+        self.id.is_user() && !w.shown.get().is_user()
+    }
+
+    /// [`TabView::mirrored`], not tracked (in a task, before it writes).
+    pub fn mirrored_now(&self, w: Ws) -> bool {
+        self.id.is_user() && !w.shown.get_untracked().is_user()
+    }
+
+    /// The view it holds now, as a Log Space keeps one.
+    // For "Apply to my view" (agent-group-mcp task 3.5).
+    #[allow(dead_code)]
+    pub fn capture(&self) -> ViewState {
+        ViewState {
+            query: self.query.get_untracked(),
+            regex: self.regex.get_untracked(),
+            filter: self.filter.get_untracked(),
+            time_from: self.time_from.get_untracked(),
+            time_to: self.time_to.get_untracked(),
+            filter_columns: self.filter_columns.get_untracked(),
+            focus_tabs: self.focus_tabs.get_untracked(),
+            focus_active: self.focus_active.get_untracked(),
+            cols: self.cols.get_untracked(),
+            det_cols: self.det_cols.get_untracked(),
+            ..ViewState::default()
+        }
+    }
+
+    /// Keeps `file` on its tab's Log Space (or File View) as read: a Live
+    /// batch, a read again, a file taken out before its own (the tab's
+    /// `part` follows, `Ws::file_removed`). Nothing while no tab has it.
+    fn follow(self, w: Ws) {
+        let v = self;
+        // What `file` was made from: the tab's Log Space and part, as read.
+        let from: Rc<RefCell<Option<(u64, Option<usize>, Arc<Space>)>>> = Default::default();
+        effect(move || {
+            let Some(t) = w.tabs.with(|ts| ts.iter().find(|t| !t.is_user() && t.view == v.id).copied()) else { return };
+            let Some(space) = w.spaces.with(|s| s.iter().find(|e| e.id == t.space).and_then(|e| e.loaded.clone())) else {
+                *from.borrow_mut() = None;
+                v.file.set(None);
+                return;
+            };
+            if from.borrow().as_ref().is_some_and(|(id, part, s)| *id == t.space && *part == t.part && Arc::ptr_eq(s, &space)) {
+                return;
+            }
+            *from.borrow_mut() = Some((t.space, t.part, space.clone()));
+            let Some(i) = t.part else {
+                v.file.set(Some(SharedSpace { id: t.space, space, part: None }));
+                return;
+            };
+            // A File View: its file alone, made off the UI thread.
+            let from = from.clone();
+            spawn(async move {
+                let whole = space.clone();
+                let Ok(Some(alone)) = blocking(move || whole.alone(i)).await else { return };
+                // Only if the Log Space is still as it was.
+                if from.borrow().as_ref().is_some_and(|(_, part, s)| *part == Some(i) && Arc::ptr_eq(s, &space)) {
+                    v.file.set(Some(SharedSpace { id: t.space, space: alone, part: Some(i) }));
+                }
+            });
+        });
+    }
+}
+
+/// `to` takes what `from` holds.
+fn copy<T: Clone + PartialEq + 'static>(from: Signal<T>, to: Signal<T>) {
+    to.set(from.get_untracked());
+}
+
+/// `a` and `b` hold the same from now on: a change of either goes to the
+/// other (an equal write notifies no one, so it stops there).
+fn both_ways<T: Clone + PartialEq + 'static>(a: Signal<T>, b: Signal<T>) {
+    effect(move || {
+        let x = a.get();
+        untracked(|| b.set(x));
+    });
+    effect(move || {
+        let x = b.get();
+        untracked(|| a.set(x));
+    });
+}
+
+/// `to` follows `from` from now on.
+fn one_way<T: Clone + PartialEq + 'static>(from: Signal<T>, to: Signal<T>) {
+    effect(move || {
+        let x = from.get();
+        untracked(|| to.set(x));
+    });
+}
+
 /// Every signal of the workspace window.
 #[derive(Clone, Copy)]
 pub struct Ws {
@@ -554,6 +811,17 @@ pub struct Ws {
     pub bottom: crate::bottom::Bottom,
     /// Search History: Search's and Focus Find's, and the list open.
     pub hist: crate::history::Hist,
+    /// The View the log tab shows: the user's (the window's own signals,
+    /// [`Ws::user_view`]) or an Agent Tab's, mirrored into them while it
+    /// shows ([`Ws::show_view`]).
+    pub shown: Signal<ViewId>,
+    /// Every Agent Tab's View (the user's is not listed: it is the window's).
+    pub views: Signal<Vec<TabView>>,
+    next_view: Signal<u32>,
+    /// While an Agent Tab shows: the owner of what mirrors it into the
+    /// window, and the user's tab that showed before it (its Log Space and part).
+    mirror: Stored<Option<Owner>>,
+    user_key: Stored<Option<(u64, Option<usize>)>>,
 }
 
 impl Ws {
@@ -611,6 +879,11 @@ impl Ws {
             live,
             bottom: crate::bottom::Bottom::new(),
             hist: crate::history::Hist::new(),
+            shown: signal(ViewId::USER),
+            views: signal(Vec::new()),
+            next_view: signal(1),
+            mirror: stored(None),
+            user_key: stored(None),
         }
     }
 
@@ -787,15 +1060,21 @@ impl Ws {
         toast.set(None);
     }
 
-    /// Shows `sp` (None: nothing) in the log tab. The view of what showed is
-    /// kept in its Log Space (or File View), and the view `sp` kept is put
-    /// back. `sp` gets a tab if its Log Space has none: the tab of its Log
-    /// Space now shows it.
+    /// Shows `sp` (None: nothing) in the log tab, in the user's tab of it.
+    /// The view of what showed is kept in its Log Space (or File View), and
+    /// the view `sp` kept is put back. `sp` gets a tab of the user's if its
+    /// Log Space has none (an Agent Tab on it does not count): the user's tab
+    /// of its Log Space now shows it. From an Agent Tab, the user's view was
+    /// kept when that tab showed (`show_view`): it is only put back.
     pub fn activate(self, sp: Option<SharedSpace>) {
         let Ws { file, stats, shown_name, selected, list, .. } = self;
-        let leaving = self.view_key();
+        let from_agent = !self.shown.get_untracked().is_user();
+        if from_agent {
+            self.leave_view();
+        }
+        let leaving = if from_agent { None } else { self.view_key() };
         let arriving = sp.as_ref().map(|s| (s.id, s.part));
-        if leaving != arriving {
+        if from_agent || leaving != arriving {
             if let Some((id, part)) = leaving {
                 let kept = ViewState::capture(self);
                 self.spaces.update(|v| {
@@ -811,12 +1090,16 @@ impl Ws {
             next.unwrap_or_else(|| ViewState::fresh(self)).apply(self);
         }
         // A Log Space and each of its File Views have tabs of their own; a
-        // new File View's tab goes after the tabs of its Log Space.
+        // new File View's tab goes after the tabs of its Log Space, a new
+        // Log Space's after the user's tabs (the Agent Groups' come last).
         if let Some((id, part)) = arriving {
             let mut tabs = self.tabs.get_untracked();
-            if !tabs.iter().any(|t| t.space == id && t.part == part) {
-                let at = tabs.iter().rposition(|t| t.space == id).map_or(tabs.len(), |i| i + 1);
-                tabs.insert(at, TabRef { space: id, part, pinned: false });
+            if !tabs.iter().any(|t| t.is_user() && t.space == id && t.part == part) {
+                let at = match tabs.iter().rposition(|t| t.is_user() && t.space == id) {
+                    Some(i) => i + 1,
+                    None => tabs.iter().position(|t| !t.is_user()).unwrap_or(tabs.len()),
+                };
+                tabs.insert(at, TabRef::user(id, part));
                 self.tabs.set(tabs);
             }
         }
@@ -881,17 +1164,294 @@ impl Ws {
         self.file.with(|f| f.as_ref().map(|f| (f.id, f.part)))
     }
 
-    /// The tab the log tab shows (whether or not a page covers it).
+    /// The tab the log tab shows (whether or not a page covers it): the
+    /// user's tab of the view shown, or the Agent Tab whose View shows.
     pub fn shown_tab(self) -> Option<usize> {
-        let (id, part) = self.view_key()?;
-        self.tabs.with_untracked(|v| v.iter().position(|t| t.space == id && t.part == part))
+        untracked(|| self.shown_tab_tracked())
     }
 
-    /// Shows tab `i`: its Log Space or File View, read first if it is not.
+    /// [`Ws::shown_tab`], tracked: a view using it is drawn again when it
+    /// changes. An Agent Tab shows by its View (its Log Space read or not yet).
+    pub fn shown_tab_tracked(self) -> Option<usize> {
+        let view = self.shown.get();
+        if !view.is_user() {
+            return self.tabs.with(|v| v.iter().position(|t| !t.is_user() && t.view == view));
+        }
+        let (id, part) = self.view_key_tracked()?;
+        self.tabs.with(|v| v.iter().position(|t| t.is_user() && t.space == id && t.part == part))
+    }
+
+    /// Shows tab `i`: its Log Space or File View, read first if it is not;
+    /// an Agent Tab, its View.
     pub fn activate_tab(self, i: usize) {
         let Some(t) = self.tabs.with_untracked(|v| v.get(i).copied()) else { return };
         crate::activity::record("switch-tab", format!("tab {} of {}", i + 1, self.tabs.with_untracked(|v| v.len())));
+        if !t.is_user() {
+            self.show_view(t.view);
+            return;
+        }
         self.open_entry(t.space, t.part);
+    }
+
+    /// The window's own signals, seen as a View: the user's View (id 0),
+    /// what the log tab shows. While an Agent Tab shows they mirror its View
+    /// (see [`TabView`]); the user's view is then kept in its Log Space.
+    pub fn user_view(self) -> TabView {
+        TabView {
+            id: ViewId::USER,
+            owner: self.root,
+            file: self.file,
+            query: self.query,
+            regex: self.regex,
+            filter: self.fh.filter,
+            time_from: self.time_from,
+            time_to: self.time_to,
+            filter_columns: self.fh.shown,
+            cols: self.cols,
+            det_cols: self.det_cols,
+            selected: self.selected,
+            focus_tabs: self.fp.tabs,
+            focus_active: self.fp.active,
+            found: self.search.found,
+            search_error: self.search.error,
+            pending: self.search.pending,
+            passing: self.fh.passing,
+            paints: self.fh.paints,
+            columns: self.fh.columns,
+            listed: self.fp.listed,
+            runs: ViewRuns { search: self.search.run, pass: self.fh.pass_run, paint: self.fh.paint_run, pass_seq: self.fh.pass_seq, list_seq: self.fp.seq },
+        }
+    }
+
+    /// The View `id`: an Agent Tab's (None: no such tab now), or the user's.
+    pub fn view(self, id: ViewId) -> Option<TabView> {
+        if id.is_user() {
+            return Some(self.user_view());
+        }
+        self.views.with_untracked(|v| v.iter().find(|v| v.id == id).copied())
+    }
+
+    /// The View tab `i` shows now, if it has one: an Agent Tab's own, or the
+    /// user's View for the user's tab that shows (another tab of the user
+    /// has only the view its Log Space keeps, `SpaceEntry::view_of`).
+    // For the MCP tools' `target` (agent-group-mcp tasks 4, 7).
+    #[allow(dead_code)]
+    pub fn tab_view(self, i: usize) -> Option<TabView> {
+        let t = self.tabs.with_untracked(|v| v.get(i).copied())?;
+        if t.is_user() {
+            return (self.shown_tab() == Some(i)).then(|| self.user_view());
+        }
+        self.view(t.view)
+    }
+
+    /// The Agent Tab of `group` on the Log Space `space` (or its file `part`
+    /// alone): its View id, if the group has one there.
+    pub fn agent_tab(self, group: GroupId, space: u64, part: Option<usize>) -> Option<ViewId> {
+        self.tabs.with_untracked(|v| v.iter().find(|t| t.group == Some(group) && t.space == space && t.part == part).map(|t| t.view))
+    }
+
+    /// Opens an Agent Tab of `group` on the Log Space `space` (or its file
+    /// `part` alone), or gives the one the group has there (one per group,
+    /// as the user has one): its View id. The tab goes after the group's
+    /// other tabs, after the user's tabs. Nothing shows: its View works in
+    /// the background, on the Log Space's lines as read; a Log Space not read
+    /// gets them once it is (the caller reads it). None: no such Log Space.
+    // Called by the MCP tool `open_tab` (agent-group-mcp task 7.2) and tests.
+    #[allow(dead_code)]
+    pub fn open_agent_tab(self, group: GroupId, space: u64, part: Option<usize>) -> Option<ViewId> {
+        if !self.spaces.with_untracked(|v| v.iter().any(|e| e.id == space)) {
+            return None;
+        }
+        if let Some(id) = self.agent_tab(group, space, part) {
+            return Some(id);
+        }
+        let id = ViewId(self.next_view.get_untracked());
+        self.next_view.set(id.0 + 1);
+        let tab = TabRef { view: id, group: Some(group), ..TabRef::user(space, part) };
+        self.tabs.update(|v| {
+            let at = v.iter().rposition(|t| t.group == Some(group)).map_or(v.len(), |i| i + 1);
+            v.insert(at, tab);
+        });
+        let v = TabView::new(self, id, &ViewState::fresh(self));
+        self.views.update(|vs| vs.push(v));
+        Some(id)
+    }
+
+    /// The user's tab that showed before the Agent Tab shown now (its Log
+    /// Space and part); None while the user's view shows.
+    pub fn user_key(self) -> Option<(u64, Option<usize>)> {
+        self.user_key.get()
+    }
+
+    /// Shows the Agent Tab of View `id` in the log tab. The user's view is
+    /// kept in its Log Space, as when another tab of the user's shows; the
+    /// window's signals take the View's, and mirror it both ways while it
+    /// shows: the UI draws it, and what the user does there is the View's.
+    /// The docks, the Bottom View and the Inspector's place stay as they are.
+    pub fn show_view(self, id: ViewId) {
+        if id.is_user() {
+            return;
+        }
+        let Some(v) = self.view(id) else { return };
+        let now = self.shown.get_untracked();
+        if now == id {
+            self.page.set(None);
+            return;
+        }
+        if now.is_user() {
+            let key = self.view_key();
+            if let Some((sid, part)) = key {
+                let kept = ViewState::capture(self);
+                self.spaces.update(|s| {
+                    if let Some(e) = s.iter_mut().find(|e| e.id == sid) {
+                        e.keep_view(part, kept);
+                    }
+                });
+            }
+            self.user_key.replace(key);
+        } else {
+            self.stop_mirror();
+        }
+        // Set first: the window's effects wait from now on (`TabView::mirrored`).
+        self.shown.set(id);
+        self.put_on_window(v);
+        self.start_mirror(v);
+        self.page.set(None);
+        self.marks.lines.set(Vec::new());
+        self.marks.text_sel.set(None);
+        match v.selected.get_untracked() {
+            Some(n) => self.list.scroll_to_index(n as u32, percentage(0.3), px(0.0), false),
+            None => self.list.scroll_to_index(0, percentage(0.0), px(0.0), false),
+        }
+        schedule_save(self);
+    }
+
+    /// The window's signals take what View `v` holds, as `ViewState::apply`
+    /// puts a kept view back: not the Bottom View, which is the window's.
+    fn put_on_window(self, v: TabView) {
+        let u = self.user_view();
+        let (open, auto_done) = (self.focus_open.get_untracked(), self.bottom.auto_done.get_untracked());
+        crate::bottom::restore(self, open, auto_done, || {
+            batch(|| {
+                let f = v.file.get_untracked();
+                self.stats.set(f.as_ref().map(|s| s.space.stats.clone()));
+                self.shown_name.set(f.as_ref().map(|s| s.space.name.clone()).unwrap_or_default());
+                u.file.set(f);
+                for (from, to) in [(v.query, u.query), (v.time_from, u.time_from), (v.time_to, u.time_to)] {
+                    copy(from, to);
+                }
+                copy(v.regex, u.regex);
+                copy(v.filter, u.filter);
+                copy(v.filter_columns, u.filter_columns);
+                copy(v.cols, u.cols);
+                copy(v.det_cols, u.det_cols);
+                copy(v.selected, u.selected);
+                self.fh.open.set(Vec::new());
+                self.fh.find.set(Vec::new());
+                self.fh.adding.set(false);
+                crate::focus_pane::put_tabs(self, v.focus_tabs.get_untracked(), v.focus_active.get_untracked());
+                copy(v.found, u.found);
+                copy(v.search_error, u.search_error);
+                copy(v.pending, u.pending);
+                copy(v.passing, u.passing);
+                copy(v.paints, u.paints);
+                copy(v.columns, u.columns);
+                copy(v.listed, u.listed);
+            });
+        });
+    }
+
+    /// While View `v` shows: what the user changes goes to it, what it
+    /// changes and works out shows (the window's own effects wait).
+    fn start_mirror(self, v: TabView) {
+        let w = self;
+        let u = w.user_view();
+        let fp = w.fp;
+        let (owner, ()) = w.root.run(|| {
+            create_root(|| {
+                both_ways(v.query, u.query);
+                both_ways(v.regex, u.regex);
+                both_ways(v.filter, u.filter);
+                both_ways(v.time_from, u.time_from);
+                both_ways(v.time_to, u.time_to);
+                both_ways(v.filter_columns, u.filter_columns);
+                both_ways(v.cols, u.cols);
+                both_ways(v.det_cols, u.det_cols);
+                both_ways(v.selected, u.selected);
+                // Its lines as read (a Live batch), and the top bar's counts.
+                effect(move || {
+                    let f = v.file.get();
+                    untracked(|| {
+                        w.stats.set(f.as_ref().map(|s| s.space.stats.clone()));
+                        w.shown_name.set(f.as_ref().map(|s| s.space.name.clone()).unwrap_or_default());
+                        u.file.set(f);
+                    });
+                });
+                one_way(v.found, u.found);
+                one_way(v.search_error, u.search_error);
+                one_way(v.pending, u.pending);
+                one_way(v.passing, u.passing);
+                one_way(v.paints, u.paints);
+                one_way(v.columns, u.columns);
+                one_way(v.listed, u.listed);
+                // The Focus Tabs: the pane's open tab holds its Find in signals of its own.
+                effect(move || {
+                    let at = fp.active.get();
+                    let mut tabs = fp.tabs.get();
+                    let (find, find_regex, find_filter) = (fp.find.get(), fp.find_regex.get(), fp.find_filter.get());
+                    if let Some(t) = tabs.get_mut(at) {
+                        *t = FTab { number: t.number, find, find_regex, find_filter };
+                    }
+                    untracked(|| {
+                        v.focus_tabs.set(tabs);
+                        v.focus_active.set(at);
+                    });
+                });
+                effect(move || {
+                    let (tabs, at) = (v.focus_tabs.get(), v.focus_active.get());
+                    untracked(|| {
+                        if crate::focus_pane::kept_tabs(w) != (tabs.clone(), at) {
+                            crate::focus_pane::put_tabs(w, tabs, at);
+                        }
+                    });
+                });
+            })
+        });
+        if let Some(old) = self.mirror.replace(Some(owner)) {
+            old.dispose();
+        }
+    }
+
+    /// Stops mirroring the Agent Tab shown into the window.
+    fn stop_mirror(self) {
+        if let Some(o) = self.mirror.replace(None) {
+            o.dispose();
+        }
+    }
+
+    /// Back from an Agent Tab to the user's view: the mirror stops, and the
+    /// window's effects work for the user's view again once it is put back
+    /// (`activate`); what the Agent Tab had found goes meanwhile.
+    fn leave_view(self) {
+        self.stop_mirror();
+        self.shown.set(ViewId::USER);
+        self.user_key.replace(None);
+        self.search.found.set(Matches::default());
+        self.search.error.set(None);
+        self.search.pending.set(false);
+        self.fh.passing.set(None);
+    }
+
+    /// Lets go of the View of an Agent Tab whose tab is gone: its runs stop,
+    /// its effects go with its owner.
+    fn drop_view(self, id: ViewId) {
+        let Some(v) = self.views.with_untracked(|v| v.iter().find(|v| v.id == id).copied()) else { return };
+        if self.shown.get_untracked() == id {
+            self.stop_mirror();
+        }
+        v.runs.stop();
+        self.views.update(|vs| vs.retain(|x| x.id != id));
+        v.owner.dispose();
     }
 
     /// Shows the Log Space `id` (or its file `part` alone, a File View) in
@@ -1147,13 +1707,21 @@ impl Ws {
     /// last tab of its Log Space, the Log Space's lines are let go (it is
     /// read again when a tab shows it). If it showed, the tab now at its place
     /// shows (or the one before).
+    ///
+    /// An Agent Tab's View goes with its tab; its Log Space keeps its lines
+    /// while another tab (the user's or an Agent Tab) has it.
     pub fn close_tab(self, i: usize) {
         let Some(t) = self.tabs.with_untracked(|v| v.get(i).copied()) else { return };
         crate::activity::record("close-tab", format!("tab {} of {}", i + 1, self.tabs.with_untracked(|v| v.len())));
-        let was_shown = self.file.with_untracked(|f| f.as_ref().is_some_and(|f| f.id == t.space && f.part == t.part));
+        let was_shown = self.shown_tab() == Some(i);
         self.tabs.update(|v| {
             v.remove(i);
         });
+        if !t.is_user() {
+            // `shown` stays on it until another tab shows: `activate` then
+            // does not take the window's signals for the user's view.
+            self.drop_view(t.view);
+        }
         if was_shown {
             let left = self.tabs.with_untracked(|v| v.len());
             if left == 0 {
@@ -1163,23 +1731,26 @@ impl Ws {
             }
         }
         // Opened again, it starts with no Search and one Focus Tab (spec `focus-group`).
-        self.spaces.update(|v| {
-            if let Some(e) = v.iter_mut().find(|e| e.id == t.space) {
-                e.forget_session(t.part);
-            }
-        });
+        if t.is_user() {
+            self.spaces.update(|v| {
+                if let Some(e) = v.iter_mut().find(|e| e.id == t.space) {
+                    e.forget_session(t.part);
+                }
+            });
+        }
         self.let_go_unless_tabbed(t.space);
     }
 
-    /// Close Other Tabs: every tab but `keep` and the pinned ones.
+    /// Close Other Tabs: every tab of the user's but `keep` and the pinned
+    /// ones (the Agent Groups' tabs close with their group).
     pub fn close_other_tabs(self, keep: usize) {
         let Some(k) = self.tabs.with_untracked(|v| v.get(keep).copied()) else { return };
-        self.close_tabs_where(move |t| *t != k && !t.pinned);
+        self.close_tabs_where(move |t| t.is_user() && *t != k && !t.pinned);
     }
 
-    /// Close All Tabs: every tab but the pinned ones.
+    /// Close All Tabs: every tab of the user's but the pinned ones.
     pub fn close_all_tabs(self) {
-        self.close_tabs_where(|t| !t.pinned);
+        self.close_tabs_where(|t| t.is_user() && !t.pinned);
     }
 
     fn close_tabs_where(self, gone: impl Fn(&TabRef) -> bool) {
@@ -1188,8 +1759,9 @@ impl Ws {
         }
     }
 
-    /// The Log Space `id` lets its lines go when no tab shows it; a Live one
-    /// also stops reading and lets its Devices go (`live::stop`).
+    /// The Log Space `id` lets its lines go when no tab shows it, the
+    /// user's or an Agent Tab (an Agent Tab keeps it read, as the user's
+    /// does); a Live one also stops reading and lets its Devices go (`live::stop`).
     fn let_go_unless_tabbed(self, id: u64) {
         if self.tabs.with_untracked(|v| v.iter().any(|t| t.space == id)) {
             return;
@@ -1211,9 +1783,13 @@ impl Ws {
     /// all back). Its files stay where they are; the copies the app made for
     /// it are cleared once its Undo is gone (`space_cleanup`).
     pub fn remove_space(self, id: u64) {
+        // Its Agent Tabs close first (Undo does not bring them back).
+        while let Some(i) = self.tabs.with_untracked(|v| v.iter().position(|t| !t.is_user() && t.space == id)) {
+            self.close_tab(i);
+        }
         let Some(index) = self.spaces.with_untracked(|v| v.iter().position(|e| e.id == id)) else { return };
         // Its view as it is now is what Undo shows again.
-        let shown = self.file.with_untracked(|f| f.as_ref().filter(|f| f.id == id).map(|f| f.part));
+        let shown = if self.shown.get_untracked().is_user() { self.file.with_untracked(|f| f.as_ref().filter(|f| f.id == id).map(|f| f.part)) } else { None };
         if let Some(part) = shown {
             let kept = ViewState::capture(self);
             self.spaces.update(|v| v[index].keep_view(part, kept));
@@ -1290,6 +1866,10 @@ impl Ws {
     /// File `i` of the Log Space `id` was taken out: its File View's tab
     /// closes, and the tabs of the files after it follow them up.
     pub fn file_removed(self, id: u64, i: usize) {
+        // An Agent Tab of that file closes with its View.
+        while let Some(k) = self.tabs.with_untracked(|v| v.iter().position(|t| !t.is_user() && t.space == id && t.part == Some(i))) {
+            self.close_tab(k);
+        }
         self.tabs.update(|v| {
             v.retain(|t| !(t.space == id && t.part == Some(i)));
             for t in v.iter_mut().filter(|t| t.space == id) {

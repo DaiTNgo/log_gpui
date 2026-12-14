@@ -62,6 +62,10 @@ pub mod prefs;
 #[doc(hidden)]
 pub mod probe;
 pub mod space;
+/// Agent Tabs' Views reached from tests (`tests/agent_tab_views.rs`).
+#[cfg(feature = "testing")]
+#[doc(hidden)]
+pub mod view_testing;
 
 mod actions;
 mod ansi;
@@ -160,11 +164,16 @@ pub fn App() -> impl IntoElement {
     theme_ui::apply_at_start(w);
     let look = computed(move || w.set.prefs.with(|p| (p.row_h().to_bits(), p.switch("syntaxColor"), p.switch("valueColors"))));
 
+    // Search, the Filter and the Highlight Rules of the window's View; an
+    // Agent Tab's View starts its own (`state::View::new`).
     search::install(w);
+    w.fh.start(w);
     live::install(w);
     // Tests of the MCP tools reach the window through a bridge of their own.
     #[cfg(feature = "testing")]
     mcp::rows::testing::install(w);
+    #[cfg(feature = "testing")]
+    view_testing::install(w);
     // Each column as wide as its longest value, in both views.
     effect(move || {
         let widths = grid::col_widths(w);
