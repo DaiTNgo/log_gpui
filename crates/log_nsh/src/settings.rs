@@ -649,7 +649,9 @@ fn keymap_page(w: Ws) -> View {
             let km = s.keymap.get();
             let q = s.keys_q.get().trim().to_lowercase();
             let only = s.only_changed.get();
-            let rec = s.recording.get();
+            // The recording state is read by leaf bindings in each row, not here:
+            // starting or stopping a recording must not make every row again
+            // (the pressed one included).
             let mut list = view().test_id("keys-list");
             let mut n = 0;
             for c in Command::ALL {
@@ -660,8 +662,9 @@ fn keymap_page(w: Ws) -> View {
                     continue;
                 }
                 n += 1;
-                let editing = rec == Some(c);
-                let keys_text = if keys.is_empty() { "none".to_string() } else { keys.join(", ") };
+                let editing = move || s.recording.with(|r| *r == Some(c));
+                let no_keys = keys.is_empty();
+                let keys_text = if no_keys { "none".to_string() } else { keys.join(", ") };
                 list = list.child(
                     view()
                         .flex_row()
@@ -670,7 +673,7 @@ fn keymap_page(w: Ws) -> View {
                         .py(px(sp::SM))
                         .border_b(px(1.0))
                         .border_color(rgb(pal::LINE_FAINT.get()))
-                        .bg(rgb(if editing { pal::SELECTED.get() } else { pal::BG.get() }))
+                        .bg(move || rgb(if editing() { pal::SELECTED.get() } else { pal::BG.get() }))
                         .hover(|st| st.bg(rgb(pal::ROW_HOVER.get())))
                         .cursor_pointer()
                         .test_id(&format!("key-{}", c.id()))
@@ -702,11 +705,13 @@ fn keymap_page(w: Ws) -> View {
                                 .child(ui(c.name()))
                                 .child(mono(c.id()).text_size(px(font::CAP)).text_color(rgb(pal::GHOST.get())).truncate()),
                         )
-                        .child(view().w(px(KEYS_W)).child(if editing {
-                            ui("Press keys…  Esc cancels").text_size(px(font::SM)).text_color(rgb(pal::ACCENT.get()))
-                        } else {
-                            mono(keys_text).text_size(px(font::SM)).text_color(rgb(if keys.is_empty() { pal::GHOST.get() } else { pal::FG2.get() }))
-                        }))
+                        .child(view().w(px(KEYS_W)).child(dynamic(move || {
+                            if editing() {
+                                ui("Press keys…  Esc cancels").text_size(px(font::SM)).text_color(rgb(pal::ACCENT.get()))
+                            } else {
+                                mono(keys_text.clone()).text_size(px(font::SM)).text_color(rgb(if no_keys { pal::GHOST.get() } else { pal::FG2.get() }))
+                            }
+                        })))
                         .child(ui(if user { "User" } else { "Default" }).w(px(SOURCE_W)).text_size(px(font::SM)).text_color(rgb(if user { pal::ACCENT.get() } else { pal::FAINT.get() }))),
                 );
             }
