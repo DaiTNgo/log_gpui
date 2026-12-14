@@ -538,6 +538,32 @@ impl Ws {
         }
     }
 
+    /// B (⇧B: `to_last`) for a View not on screen (an Agent Tab in the
+    /// background): `rows` of its Log Space `space` (a `SharedSpace::key`)
+    /// become Bookmarks, one per run of lines, by `by`; or join the one
+    /// made or changed last there. The window's gutter lines and "+ Add
+    /// lines" are the user's: left as they are.
+    pub fn bookmark_rows_in(self, space: u64, rows: &[usize], to_last: bool, by: Option<&str>) {
+        if rows.is_empty() {
+            return;
+        }
+        let last = if to_last { self.marks.kept.with_untracked(|k| k.last.filter(|l| k.bookmarks.iter().any(|b| b.id == *l && b.space == space))) } else { None };
+        match last {
+            Some(id) => self.change_kept("Added to a bookmark", |k| {
+                if let Some(b) = k.bookmarks.iter_mut().find(|b| b.id == id) {
+                    merge_rows(&mut b.rows, rows);
+                }
+                k.last = Some(id);
+            }),
+            None => {
+                let list = self.bottom.list.get_untracked();
+                self.change_kept("Bookmarked", |k| {
+                    k.bookmark_runs(space, rows, "", list, by);
+                });
+            }
+        }
+    }
+
     pub fn add_to_bookmark(self, id: u64, rows: Vec<usize>) {
         if rows.is_empty() {
             return;
@@ -867,18 +893,24 @@ impl Ws {
             .collect()
     }
 
-    /// Color… (⌘⇧H): the six colors, for a Marker here or the text everywhere.
+    /// Color… (⌘⇧H) without a color: the six colors, for a Marker here or
+    /// the text everywhere. Each item runs Color… again with its color
+    /// (`more_cmds::highlight_color`).
     pub fn color_menu(self) {
         if self.marks.text_sel.get_untracked().is_none() {
             return self.say("Select some text in a line first, then pick its color".into());
         }
+        let pick = move |color: &'static str, everywhere: bool| {
+            let cx = crate::cmd_ctx::Ctx::shown(self).with_args(serde_json::json!({ "color": color, "everywhere": everywhere }));
+            let _ = crate::more_cmds::highlight_color(&cx);
+        };
         let mut items = Vec::new();
-        for (i, name) in SWATCH_NAMES.iter().enumerate() {
-            items.push(MenuItem::new(format!("Mark here in {name}")).on_select(move || self.mark_here(Some(i))));
+        for name in SWATCH_NAMES {
+            items.push(MenuItem::new(format!("Mark here in {name}")).on_select(move || pick(name, false)));
         }
         items.push(MenuItem::separator());
-        for (i, name) in SWATCH_NAMES.iter().enumerate() {
-            items.push(MenuItem::new(format!("Everywhere in {name}")).on_select(move || self.mark_everywhere(Some(i))));
+        for name in SWATCH_NAMES {
+            items.push(MenuItem::new(format!("Everywhere in {name}")).on_select(move || pick(name, true)));
         }
         let _ = popup_menu(items);
     }

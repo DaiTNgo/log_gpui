@@ -521,14 +521,15 @@ pub fn save_line(w: Ws, line: &str, name: &str) {
 
 /// The Command Palette's commands for the Commands dock.
 pub fn install(w: Ws) {
-    let add = |id: &'static str, title: &'static str, run: fn(Ws)| w.palette.add(Command::new(id, "Commands", title, run));
-    add("commands.new", "New Command", new_command);
-    add("commands.add_set", "Add Set…", |w| {
+    // `asks`: a dialog or a field opens (they take no `args` yet).
+    let add = |id: &'static str, title: &'static str, asks: bool, run: fn(Ws)| w.palette.add(Command { asks, ..Command::new(id, "Commands", title, run) });
+    add("commands.new", "New Command", false, new_command);
+    add("commands.add_set", "Add Set…", true, |w| {
         show_dock(w);
         w.cmds.add_open.set(true);
     });
-    add("commands.import", "Import Set from a File…", import_dialog);
-    add("commands.manage", "Manage Commands", show_dock);
+    add("commands.import", "Import Set from a File…", true, import_dialog);
+    add("commands.manage", "Manage Commands", false, show_dock);
 }
 
 #[cfg(test)]

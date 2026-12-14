@@ -164,7 +164,7 @@ impl Command {
 
 /// Every Command of `cmds` that asks but takes no `args` (an agent could not
 /// run it without the dialog): their ids. Empty once every Command is moved
-/// to [`Ctx`] (task 4.8's test).
+/// to [`Ctx`] (task 4.8's test, `tests/command_args.rs`, over the whole registry).
 pub fn asking_without_args(cmds: &[Command]) -> Vec<String> {
     cmds.iter().filter(|c| c.asks && c.args.is_empty()).map(|c| c.id.to_string()).collect()
 }
@@ -580,7 +580,7 @@ fn rows(w: Ws) -> (Vec<Row>, usize, usize) {
     let p = w.palette;
     let here = Here::of(w, w.shown.get());
     let in_log = here.in_log;
-    let avail: Vec<Command> = p.commands.with(|v| v.iter().filter(|c| here.allows(c).is_ok()).cloned().collect());
+    let avail: Vec<Command> = p.commands.with(|v| v.iter().filter(|c| c.palette && here.allows(c).is_ok()).cloned().collect());
     let words = words_of(&p.q.get());
     if words.is_empty() {
         let recent: Vec<Command> = p.recent.with(|r| r.iter().filter_map(|id| avail.iter().find(|c| *c.id == **id).cloned()).collect());
@@ -1107,17 +1107,6 @@ mod tests {
         for c in builtin().iter().filter(|c| c.group == "Navigate") {
             assert_eq!(c.scope, Scope::View, "{}", c.id);
         }
-    }
-
-    /// Task 4.8 for the Commands made without a window (the others: see
-    /// `tests/command_args.rs`): one that asks must take `args`, or an
-    /// agent could only open its dialog. The message names each.
-    #[test]
-    fn a_command_that_asks_takes_args() {
-        let mut all = builtin();
-        all.extend(crate::more_cmds::commands());
-        let bad = asking_without_args(&all);
-        assert!(bad.is_empty(), "Commands that ask but take no args: {}", bad.join(", "));
     }
 
     #[test]

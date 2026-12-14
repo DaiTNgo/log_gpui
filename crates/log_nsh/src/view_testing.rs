@@ -139,3 +139,22 @@ pub async fn close_user_tab(space: u64) {
 pub async fn is_loaded(space: u64) -> bool {
     on_ui(move |w| w.spaces.with_untracked(|v| v.iter().any(|e| e.id == space && e.loaded.is_some()))).await
 }
+
+/// Every Command of the registry that asks but takes no `args` (task 4.8).
+pub async fn asking_without_args() -> Vec<String> {
+    on_ui(|w| w.palette.commands.with_untracked(|v| crate::palette_ui::asking_without_args(v))).await
+}
+
+/// Runs Command `id` on View `view` with `args`, as an agent named "test"
+/// (where the Command Palette would not list it, refused with the reason).
+pub async fn run_command(view: Option<u32>, id: &str, args: serde_json::Value) -> Result<serde_json::Value, String> {
+    let id = id.to_string();
+    on_ui(move |w| {
+        let c = w.palette.commands.with_untracked(|v| v.iter().find(|c| *c.id == *id).cloned()).ok_or_else(|| format!("no command {id}"))?;
+        let view = view.map_or(ViewId::USER, ViewId);
+        crate::palette_ui::available(w, view, &c).map_err(str::to_string)?;
+        crate::cmd_args::check(Some(&args), c.args)?;
+        c.call(&crate::cmd_ctx::Ctx::on(w, view, args, Some("test".into())))
+    })
+    .await
+}
