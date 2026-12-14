@@ -478,6 +478,8 @@ impl SpacesFile {
     /// written as shown is the user's tab that showed before it.
     pub fn now(w: Ws) -> Self {
         let mut spaces = w.spaces.get_untracked();
+        // The Bookmarks of the Log Spaces read now, as kept now (not in the entries until here).
+        crate::kept_bookmarks::fold(&mut spaces);
         let user = w.shown.get_untracked().is_user();
         if user {
             if let Some((id, part)) = w.view_key() {
@@ -673,6 +675,8 @@ pub fn install(w: Ws, show_active: bool) {
     });
     effect(move || {
         w.spaces.with(|_| ());
+        // Bookmarks and their Notes: not in `w.spaces` until saved (kept_bookmarks `fold`).
+        w.marks.kept.with(|_| ());
         w.tabs.with(|_| ());
         w.file.with(|_| ());
         // (Not Search or the Focus Tabs: `spaces.json` does not keep them.)

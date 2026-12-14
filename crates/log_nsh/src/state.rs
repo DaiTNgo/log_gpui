@@ -1930,6 +1930,8 @@ impl Ws {
         let mut live = false;
         self.spaces.update(|v| {
             if let Some(e) = v.iter_mut().find(|e| e.id == id) {
+                // Its Bookmarks stay in the entry once nothing reads it.
+                crate::kept_bookmarks::fold_entry(e, true);
                 e.loaded = None;
                 live = e.kind == SpaceKind::Live;
             }
@@ -1956,6 +1958,8 @@ impl Ws {
             self.spaces.update(|v| v[index].keep_view(part, kept));
         }
         let mut entry = self.spaces.with_untracked(|v| v[index].clone());
+        // Undo puts it back with the Bookmarks it had.
+        crate::kept_bookmarks::fold_entry(&mut entry, false);
         log::info!("removed Log Space {id} \"{}\"", entry.name);
         // A Live one stops reading with its last tab: Undo follows it again.
         if entry.kind == SpaceKind::Live {
