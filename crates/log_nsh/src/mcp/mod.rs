@@ -14,10 +14,14 @@
 pub mod bridge;
 pub mod cmds;
 pub mod gate;
+pub mod groups;
 pub mod logbuf;
 pub mod rows;
 pub mod space;
+pub mod state;
 pub mod status;
+pub mod target;
+pub mod term;
 pub mod tools;
 
 pub use gate::{Level, gate};
