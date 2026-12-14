@@ -271,15 +271,32 @@ pub fn vars_text(vars: &[(String, String)]) -> String {
     vars.iter().map(|(n, v)| format!("{n} = {v}")).collect::<Vec<_>>().join("\n")
 }
 
+/// The names a Device Variable cannot have, as the Settings hint says them:
+/// `args` and names of only digits are what is typed after a command;
+/// `device` and `user` are the Device's own.
+pub const RESERVED_VARS: &str = "args, device, user or only digits";
+
+/// A line of the Variables field that is not kept, and why.
+#[derive(Clone, PartialEq, Debug)]
+pub struct NotKept {
+    /// Its line in the field, from 1.
+    pub line: usize,
+    /// The line as typed (trimmed).
+    pub text: String,
+    pub why: String,
+}
+
 /// Device Variables from what the Settings form holds: one `name = value` a
 /// line (blank lines and `#` lines are skipped; the value is trimmed and may
 /// hold `=`). A name is letters, digits, `_` and `-`; not only digits nor
 /// `args` (those are what is typed after a command), nor `device` or
-/// `user` (the app fills those). The good lines, and what is wrong with the
-/// first bad one. A name written twice keeps its last value.
-pub fn parse_vars(text: &str) -> (Vec<(String, String)>, Option<String>) {
-    let mut out: Vec<(String, String)> = Vec::new();
-    let mut bad: Option<String> = None;
+/// `user` (the Device's own). The good lines, and every line not kept, in
+/// order: a bad one, and one whose name is written again below (the last
+/// value is kept).
+pub fn parse_vars(text: &str) -> (Vec<(String, String)>, Vec<NotKept>) {
+    // Each kept name with its line, to name the line a later one replaces.
+    let mut out: Vec<(usize, String, String)> = Vec::new();
+    let mut bad: Vec<NotKept> = Vec::new();
     for (i, line) in text.lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -292,21 +309,40 @@ pub fn parse_vars(text: &str) -> (Vec<(String, String)>, Option<String>) {
                 if n.is_empty() || !n.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') {
                     Some("a name is letters, digits, - and _".to_string())
                 } else if n.chars().all(|c| c.is_ascii_digit()) || n == "args" {
-                    Some(format!("{{{n}}} is what is typed after the command"))
+                    Some(format!("{n} is what is typed after the command"))
                 } else if n == "device" || n == "user" {
-                    Some(format!("{{{n}}} is filled by the app"))
+                    Some(format!("{n} is the Device's own"))
                 } else {
-                    out.retain(|(o, _)| o != n);
-                    out.push((n.to_string(), v.trim().to_string()));
+                    if let Some(at) = out.iter().position(|(_, o, _)| o == n) {
+                        let (was, _, _) = out.remove(at);
+                        let old = text.lines().nth(was).unwrap_or("").trim().to_string();
+                        bad.push(NotKept { line: was + 1, text: old, why: format!("{n} is written again below") });
+                    }
+                    out.push((i, n.to_string(), v.trim().to_string()));
                     None
                 }
             }
         };
-        if bad.is_none() {
-            bad = why.map(|why| format!("Line {}: {why}", i + 1));
+        if let Some(why) = why {
+            bad.push(NotKept { line: i + 1, text: line.to_string(), why });
         }
     }
-    (out, bad)
+    bad.sort_by_key(|b| b.line);
+    (out.into_iter().map(|(_, n, v)| (n, v)).collect(), bad)
+}
+
+/// How many lines not kept the Settings form names before "and N more".
+pub const NOT_KEPT_SHOWN: usize = 3;
+
+/// What the Settings form says under the Variables field of the lines not
+/// kept: "Not kept: `log dir = /x` (a name is letters, digits, - and _)",
+/// one a line, at most [`NOT_KEPT_SHOWN`], then "and N more".
+pub fn not_kept_text(bad: &[NotKept]) -> Vec<String> {
+    let mut out: Vec<String> = bad.iter().take(NOT_KEPT_SHOWN).map(|b| format!("Not kept: `{}` ({})", b.text, b.why)).collect();
+    if bad.len() > NOT_KEPT_SHOWN {
+        out.push(format!("and {} more", bad.len() - NOT_KEPT_SHOWN));
+    }
+    out
 }
 
 /// What `devices.json` keeps of a Device that a Server does not.
@@ -360,11 +396,46 @@ mod tests {
     fn variables_read_one_a_line() {
         let (v, bad) = parse_vars("log_dir = /srv/api/logs\n\n# a note\nq=a=b\nlog_dir=/srv/x");
         assert_eq!(v, vec![("q".to_string(), "a=b".to_string()), ("log_dir".to_string(), "/srv/x".to_string())]);
-        assert_eq!(bad, None);
-        assert_eq!(parse_vars(&vars_text(&v)).0, v);
+        // The first log_dir is replaced: named as not kept.
+        assert_eq!(bad, vec![NotKept { line: 1, text: "log_dir = /srv/api/logs".into(), why: "log_dir is written again below".into() }]);
+        let (back, none) = parse_vars(&vars_text(&v));
+        assert_eq!((back, none), (v, Vec::new()));
         let (v, bad) = parse_vars("no value\nuser = x\n1 = y\nok-1 = z");
         assert_eq!(v, vec![("ok-1".to_string(), "z".to_string())]);
-        assert_eq!(bad.as_deref(), Some("Line 1: write name = value"));
+        assert_eq!(bad.iter().map(|b| b.line).collect::<Vec<_>>(), vec![1, 2, 3]);
+        assert_eq!(bad[0].why, "write name = value");
+    }
+
+    #[test]
+    fn every_line_not_kept_is_named() {
+        let text = "log dir = /x\nuser = root\ngood = 1\n  device = d  \nargs = a\n42 = n\n= empty\nlast = 2";
+        let (v, bad) = parse_vars(text);
+        assert_eq!(v, vec![("good".to_string(), "1".to_string()), ("last".to_string(), "2".to_string())]);
+        let lines: Vec<(usize, &str, &str)> = bad.iter().map(|b| (b.line, b.text.as_str(), b.why.as_str())).collect();
+        assert_eq!(
+            lines,
+            vec![
+                (1, "log dir = /x", "a name is letters, digits, - and _"),
+                (2, "user = root", "user is the Device's own"),
+                (4, "device = d", "device is the Device's own"),
+                (5, "args = a", "args is what is typed after the command"),
+                (6, "42 = n", "42 is what is typed after the command"),
+                (7, "= empty", "a name is letters, digits, - and _"),
+            ]
+        );
+        // Three named, then how many more.
+        assert_eq!(
+            not_kept_text(&bad),
+            vec![
+                "Not kept: `log dir = /x` (a name is letters, digits, - and _)".to_string(),
+                "Not kept: `user = root` (user is the Device's own)".to_string(),
+                "Not kept: `device = d` (device is the Device's own)".to_string(),
+                "and 3 more".to_string(),
+            ]
+        );
+        // Three or fewer: no "more".
+        assert_eq!(not_kept_text(&bad[..3]).len(), 3);
+        assert!(not_kept_text(&[]).is_empty());
     }
 
     #[test]

@@ -4,7 +4,7 @@
 //! Tags (no Device Group), where it came from, Agents (may an agent use it over MCP), and Remove. The form
 //! edits a draft; Save writes it.
 
-use crate::device::{Device, Kind, SignIn, Store, parse_vars, vars_text};
+use crate::device::{Device, Kind, RESERVED_VARS, SignIn, Store, not_kept_text, parse_vars, vars_text};
 use crate::kit::*;
 use crate::state::*;
 use nsh_core::element::input;
@@ -315,7 +315,8 @@ fn route(v: View, w: Ws, n: &str, d: &Device) -> View {
 /// Variables: the Device Variables, one `name = value` a line. A Terminal
 /// Command run on this Device gets `{name}` filled with the value instead of
 /// asking for it. What is typed stays in the field; the draft takes the good
-/// lines, and the first bad one is said under it.
+/// lines, and every line not kept is named under it (the first three, then
+/// how many more), so reopening shows nothing the user was not warned of.
 fn variables(v: View, w: Ws, n: &str) -> View {
     let typed = signal(draft(w, n).map(|d| vars_text(&d.variables)).unwrap_or_default());
     let n2 = n.to_string();
@@ -341,11 +342,16 @@ fn variables(v: View, w: Ws, n: &str) -> View {
         })
         .test_id("set-vars");
     let line = dynamic(move || {
-        let (said, color) = match parse_vars(&typed.get()).1 {
-            Some(why) => (why, pal::WARN_TEXT.get()),
-            None => ("A command run on this Device fills {name} with its value; a name is letters, digits, - and _.".to_string(), pal::HINT.get()),
-        };
-        view().pt(px(sp::SM)).test_id("set-vars-line").child(text(said).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(color)))
+        let said = not_kept_text(&parse_vars(&typed.get()).1);
+        let mut v = view().pt(px(sp::SM)).test_id("set-vars-line");
+        if said.is_empty() {
+            let hint = format!("A command run on this Device fills {{name}} with its value; a name is letters, digits, - and _, and not {RESERVED_VARS}.");
+            return v.child(text(hint).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get())));
+        }
+        for (i, s) in said.into_iter().enumerate() {
+            v = v.child(view().test_id(&format!("set-vars-not-kept-{i}")).child(text(s).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::WARN_TEXT.get()))));
+        }
+        v
     });
     v.child(section("Variables", "Values a Terminal Command uses on this Device, so one script serves Devices that differ only in them.")).child(field).child(line)
 }
