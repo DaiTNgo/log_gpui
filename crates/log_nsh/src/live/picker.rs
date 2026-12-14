@@ -752,12 +752,16 @@ fn typed_parts(w: Ws) -> (String, String, String) {
 
 /// A chip per Device whose files can be followed; the typed one is chosen.
 fn device_chips(w: Ws) -> impl IntoElement {
+    // A memo of the typed Device's name: the folder and the file name typed
+    // after it do not make the chips again.
+    let typed = computed(move || typed_parts(w).0);
     dynamic(move || {
-        let (cur, _, _) = typed_parts(w);
+        let cur = typed.get();
         let mut v = view().flex_row().items_center().gap(px(sp::XS));
         for d in followable(w) {
             let here = d.name == cur;
-            let nq = on_device(&w.pk.q.get_untracked(), &d.name);
+            // Worked out at the press: the chips no longer follow each keystroke.
+            let name = d.name.clone();
             v = v.child(
                 view()
                     .h(px(size::BTN_SM))
@@ -771,7 +775,7 @@ fn device_chips(w: Ws) -> impl IntoElement {
                     .bg(rgb(if here { pal::SELECTED.get() } else { pal::BG.get() }))
                     .cursor_pointer()
                     .test_id(&format!("pk-chip-{}", d.name))
-                    .on_press(move || crate::picker_ui::nav(w, nq.clone()))
+                    .on_press(move || crate::picker_ui::nav(w, on_device(&w.pk.q.get_untracked(), &name)))
                     .child(ui(d.name.clone()).text_size(px(font::SM)).text_color(rgb(if here { pal::ACCENT.get() } else { pal::MUTED.get() }))),
             );
         }
