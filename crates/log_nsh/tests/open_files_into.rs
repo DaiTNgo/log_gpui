@@ -6,7 +6,7 @@
 //! Needs the `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
 
 use nsh_core::element::Root;
-use nsh_core::geometry::{Points, Size};
+use nsh_core::geometry::{Points, Size, point};
 use nsh_core::platform::{Environment, Idiom, Os};
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
@@ -66,7 +66,7 @@ fn many_files_keep_open_on_screen_and_a_closed_space_stays_closed() {
     assert!(has(&app, "all 40 matching files"), "{:?}", texts(&app));
     let open = app.screen().layout("id:pk-open").unwrap().expect("Open shows");
     assert!(!open.hidden && !open.clipped, "Open is cut: {open:?}");
-    app.press("id:picker-backdrop").unwrap();
+    app.press_at("id:picker-backdrop", point(Points(10.0), Points(10.0))).unwrap(); // a corner: the dialog covers the middle
     settle(&mut app, 200);
 
     // One small space, then the big file into it; its tab closes while it is read.

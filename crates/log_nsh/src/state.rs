@@ -2004,6 +2004,14 @@ impl Ws {
         if self.spaces.with_untracked(|v| v.iter().any(|e| e.id == id)) {
             return;
         }
+        // The Bookmarks first: once the entry is back, `kept_bookmarks::sync` puts a Static
+        // Log Space's own (from its entry) in place of any of its that are there.
+        if !r.bookmarks.is_empty() || !r.markers.is_empty() {
+            self.marks.kept.update(|k| {
+                k.bookmarks.extend(r.bookmarks);
+                k.markers.extend(r.markers);
+            });
+        }
         self.spaces.update(|v| {
             let at = r.index.min(v.len());
             v.insert(at, r.entry);
@@ -2016,12 +2024,6 @@ impl Ws {
         });
         if r.collapsed {
             self.sb.collapsed.update(|c| c.push(id));
-        }
-        if !r.bookmarks.is_empty() || !r.markers.is_empty() {
-            self.marks.kept.update(|k| {
-                k.bookmarks.extend(r.bookmarks);
-                k.markers.extend(r.markers);
-            });
         }
         if let Some(part) = r.shown {
             self.open_entry(id, part);

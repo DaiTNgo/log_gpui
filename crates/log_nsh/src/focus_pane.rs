@@ -88,6 +88,8 @@ impl FTab {
 pub struct Listed {
     pub space: u64,
     seq: u64,
+    /// The [`Space::lineage`](crate::space::Space::lineage) it was worked out from.
+    lineage: u64,
     pub rows: Arc<Vec<usize>>,
     pub cont: Arc<Vec<usize>>,
     /// What the tab says when it lists no line.
@@ -97,6 +99,16 @@ pub struct Listed {
 impl PartialEq for Listed {
     fn eq(&self, o: &Self) -> bool {
         self.space == o.space && self.seq == o.seq
+    }
+}
+
+impl Listed {
+    /// Whether `o` lists the same lines of the same rows: the same Log Space
+    /// and lineage (a Live batch only added rows at the end, so every row
+    /// listed is the text it was), the same rows, continuations and notice.
+    /// Not `seq`, which says only when it was worked out.
+    fn lists_as(&self, o: &Self) -> bool {
+        self.space == o.space && self.lineage == o.lineage && self.rows == o.rows && self.cont == o.cont && self.notice == o.notice
     }
 }
 
@@ -265,6 +277,9 @@ pub fn install(w: Ws) {
 /// Tab's (`TabView::new`), under the View's owner.
 pub(crate) fn list_lines(v: TabView, w: Ws) {
     let TabView { file, found, passing, pending, listed, runs, owner, .. } = v;
+    // What this View last published: a Live batch that lists the same lines
+    // of the same rows does not publish again, so Find does not scan again.
+    let last: std::rc::Rc<std::cell::RefCell<Option<Listed>>> = Default::default();
     effect(move || {
         let seq = crate::filter_hl::next_work();
         runs.list_seq.set(seq);
@@ -280,6 +295,7 @@ pub(crate) fn list_lines(v: TabView, w: Ws) {
             return;
         };
         let key = sp.key();
+        let lineage = sp.space.lineage();
         let searching = m.compiled.is_some();
         let s_rows = if m.space == key { m.rows.clone() } else { Arc::new(log_core::row_set::RowSet::new()) };
         let f_rows = match pass {
@@ -290,9 +306,10 @@ pub(crate) fn list_lines(v: TabView, w: Ws) {
             _ => None,
         };
         if !searching && f_rows.is_none() {
-            listed.set(Listed { space: key, seq, notice: Some(NO_CONDITION.to_string()), ..Listed::default() });
+            publish_listed(listed, &last, Listed { space: key, seq, lineage, notice: Some(NO_CONDITION.to_string()), ..Listed::default() });
             return;
         }
+        let last = last.clone();
         owner.run(|| {
             spawn(async move {
                 let space = sp.space.clone();
@@ -312,10 +329,23 @@ pub(crate) fn list_lines(v: TabView, w: Ws) {
                     return;
                 }
                 let notice = (rows.is_empty() && !pending.get_untracked()).then(|| NONE_PASSES.to_string());
-                listed.set(Listed { space: key, seq, rows: Arc::new(rows), cont: Arc::new(cont), notice });
+                publish_listed(listed, &last, Listed { space: key, seq, lineage, rows: Arc::new(rows), cont: Arc::new(cont), notice });
             });
         });
     });
+}
+
+/// Sets `listed` to `next`, unless `listed` still holds what `last` (the
+/// one this View published before) says and `next` lists the same lines of
+/// the same rows ([`Listed::lists_as`]): no row moved, so Find's hits stand.
+/// A Live trim or any other new build has another lineage and always sets.
+fn publish_listed(listed: Signal<Listed>, last: &std::cell::RefCell<Option<Listed>>, next: Listed) {
+    let same = last.borrow().as_ref().is_some_and(|p| listed.with_untracked(|l| l.seq == p.seq) && p.lists_as(&next));
+    if same {
+        return;
+    }
+    *last.borrow_mut() = Some(next.clone());
+    listed.set(next);
 }
 
 /// The rows of `rows` (the listed ones) that `hit` holds for, in order;

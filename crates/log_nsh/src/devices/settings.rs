@@ -59,6 +59,20 @@ fn section(title: &str, help: &str) -> View {
 fn field(w: Ws, name: &str, label: &str, id: &str, mono_font: bool, get: fn(&Device) -> String, set: fn(&mut Device, &str)) -> View {
     let n = name.to_string();
     let value = signal(draft(w, name).map(|d| get(&d)).unwrap_or_default());
+    // The form body does not run again per keystroke, so the field follows
+    // the draft itself: a Revert or a Refresh puts the saved text back. What
+    // is typed stays while the draft already says the same (a Port of "abc"
+    // is 0 in the draft, and the field keeps "abc").
+    let nf = name.to_string();
+    effect(move || {
+        let Some(d) = draft(w, &nf) else { return };
+        let cur = get(&d);
+        let mut probe = d;
+        set(&mut probe, &value.get_untracked());
+        if get(&probe) != cur {
+            value.set(cur);
+        }
+    });
     view()
         .flex_1()
         .gap(px(sp::XS))
@@ -109,13 +123,24 @@ fn segments(items: Vec<(String, bool, String, Box<dyn Fn()>)>) -> View {
 
 pub fn form(w: Ws, name: String) -> View {
     let n = name.clone();
-    // Made again when the kind, the sign-in or the tags change (fields keep what is typed in their own signals).
-    let shape = computed(move || draft(w, &n).map(|d| (d.kind, d.sign_in, d.asks, d.agents, d.jump.clone(), d.tags.clone(), d.name.clone())));
+    // Made again when the Device, its kind, the sign-in, the tags, the Jump
+    // Servers to choose from or Allow devices change. Not on a keystroke:
+    // fields keep what is typed in their own signals and follow the draft
+    // through an effect, the head follows `changed`, the route line follows
+    // the name.
+    let shape = computed(move || {
+        let others: Vec<String> = w.dev.list.with(|l| l.iter().filter(|o| o.kind == Kind::Ssh && o.name != n).map(|o| o.name.clone()).collect());
+        let allowed = w.set.prefs.with(|p| p.switch(crate::prefs::MCP_DEVICES));
+        draft(w, &n).map(|d| (d.kind, d.sign_in, d.asks, d.agents, d.jump.clone(), d.tags.clone(), d.imported.clone(), others, allowed))
+    });
     let n = name.clone();
     let body = dynamic(move || {
         let _ = shape.get();
-        let Some(d) = draft(w, &n) else { return view() };
-        body(w, &n, d)
+        // The draft, the list and the prefs are read untracked: only `shape` makes this run again.
+        untracked(|| {
+            let Some(d) = draft(w, &n) else { return view() };
+            body(w, &n, d)
+        })
     });
     view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG.get())).test_id("dev-settings").child(scroll().flex_1().min_h(px(0.0)).child(view().max_w(px(FORM_MAX_W)).px(px(PAGE_PAD_X)).py(px(SECTION_TOP)).child(body)))
 }
@@ -157,20 +182,26 @@ fn body(w: Ws, name: &str, d: Device) -> View {
     remove(agents(v, w, &n, &d), w, &n)
 }
 
-/// Head: name and Save / Revert.
+/// Head: name and Save / Revert. Its own `dynamic`, so a keystroke runs only
+/// this small row (and only when `changed` flips), not the form.
 fn head(v: View, w: Ws, n: &str, d: &Device) -> View {
-    let changed = w.dev.get(n).as_ref() != Some(d);
-    let (a, b) = (n.to_string(), n.to_string());
-    v.child(
+    let (name, kind) = (n.to_string(), d.kind);
+    let changed = computed({
+        let name = name.clone();
+        move || w.dev.get(&name) != draft(w, &name)
+    });
+    v.child(dynamic(move || {
+        let changed = changed.get();
+        let (a, b) = (name.clone(), name.clone());
         view()
             .flex_row()
             .items_center()
             .gap(px(sp::MD))
-            .child(icon(super::dock::kind_icon(d.kind), size::ICON_LG).text_color(rgb(pal::MUTED.get())))
-            .child(ui(format!("{} · Settings", n)).flex_1().text_size(px(font::TITLE)).font_weight(font::weight::semibold()).text_color(rgb(pal::FG.get())))
+            .child(icon(super::dock::kind_icon(kind), size::ICON_LG).text_color(rgb(pal::MUTED.get())))
+            .child(ui(format!("{} · Settings", name)).flex_1().text_size(px(font::TITLE)).font_weight(font::weight::semibold()).text_color(rgb(pal::FG.get())))
             .child(if changed { super::tab::button("Revert", "set-revert", false, move || w.dev.drafts.update(|m| { m.remove(&a); })) } else { view() })
-            .child(super::tab::button("Save", "set-save", changed, move || save(w, &b))),
-    )
+            .child(super::tab::button("Save", "set-save", changed, move || save(w, &b)))
+    }))
 }
 
 /// Connect with: SSH, ADB, Serial, Telnet.
@@ -269,9 +300,14 @@ fn route(v: View, w: Ws, n: &str, d: &Device) -> View {
         let o2 = o.clone();
         choices.push((o.clone(), d.jump.as_deref() == Some(o.as_str()), format!("set-jump-{o}"), Box::new(move || edit(w, &n, |d| d.jump = Some(o2.clone())))));
     }
-    let route = match &d.jump {
-        Some(j) => format!("{} → {j} → {}", crate::os_words::this_computer_here(), d.name),
-        None => format!("{} → {}", crate::os_words::this_computer_here(), d.name),
+    // A leaf: it follows the Name field, which does not make the form again.
+    let nr = n.to_string();
+    let route = move || {
+        let Some(d) = draft(w, &nr) else { return SharedString::default() };
+        SharedString::from(match &d.jump {
+            Some(j) => format!("{} → {j} → {}", crate::os_words::this_computer_here(), d.name),
+            None => format!("{} → {}", crate::os_words::this_computer_here(), d.name),
+        })
     };
     v.child(section("Route", "Go through a Jump Server when this machine is not reachable directly.")).child(segments(choices)).child(mono(route).text_size(px(font::SM)).text_color(rgb(pal::MUTED.get())).pt(px(sp::SM)).test_id("set-route"))
 }
