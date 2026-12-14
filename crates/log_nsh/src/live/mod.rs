@@ -383,9 +383,10 @@ fn follow_open(
     // The Log Space keeps how to follow its files again.
     keep_sources(w, id, &space_name, followed);
     start(w);
-    // The tab shows at once (its lines come with the next pump).
+    // The tab shows at once (its lines come with the next pump); not for
+    // an agent's Agent Tab (`state::quietly`).
     tick_space(w, id, true);
-    if let Some(sp) = w.loaded_space_untracked(id) {
+    if let Some(sp) = w.loaded_space_untracked(id).filter(|_| !crate::state::is_quiet()) {
         w.activate(Some(sp));
         w.list.scroll_to_end(false);
         w.live.at_end.set(true);
@@ -1182,7 +1183,7 @@ fn pause_cmd(cx: &Ctx) -> Result<Value, String> {
         crate::activity::record("live-pause", "paused".to_string());
         control(w, id, true, |ls| ls.pause());
     }
-    let mut out = cx.note(if paused { format!("Resumed {name}") } else { format!("Paused {name} — new lines wait, nothing is lost") });
+    let mut out = cx.shared_note(if paused { format!("Resumed {name}") } else { format!("Paused {name} — new lines wait, nothing is lost") });
     out["paused"] = Value::Bool(!paused);
     Ok(out)
 }
@@ -1203,7 +1204,7 @@ fn clear_cmd(cx: &Ctx) -> Result<Value, String> {
     }
     tick_space(w, id, true);
     cx.tab_view()?.selected.set(None);
-    Ok(cx.note(format!("Cleared {name} — {} lines freed; the files are unchanged", held::grouped(freed))))
+    Ok(cx.shared_note(format!("Cleared {name} — {} lines freed; the files are unchanged", held::grouped(freed))))
 }
 
 /// Load more: on screen as the user does it ([`load_more`]); in the
@@ -1218,7 +1219,7 @@ fn load_more_cmd(cx: &Ctx) -> Result<Value, String> {
     let name = w.name_of(id).unwrap_or_default();
     let mut r = (0, 0);
     control(w, id, false, |ls| r = ls.load_more(None));
-    Ok(cx.note(match r {
+    Ok(cx.shared_note(match r {
         (0, 0) => format!("{name}: nothing older to read"),
         (0, _) => format!("{name} holds the Full Read Limit — Open in full reads the whole file"),
         _ => format!("Loading {} older lines of {name}", held::grouped(limits(w).step)),

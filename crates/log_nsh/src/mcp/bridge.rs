@@ -265,6 +265,15 @@ impl<C: Copy + 'static> UiHandle<C> {
         }
     }
 
+    /// Runs `job` on the UI thread when its turn comes, waiting for nothing
+    /// (from a `Drop`, which cannot wait: a call's end). Nothing once the
+    /// bridge is stopped; a panicking job is caught.
+    pub fn post(&self, job: impl FnOnce(C) + Send + 'static) {
+        let _ = self.tx.try_send(Box::new(move |cx| {
+            let _ = std::panic::catch_unwind(AssertUnwindSafe(|| job(cx)));
+        }));
+    }
+
     /// Whether the bridge was stopped.
     pub fn is_stopped(&self) -> bool {
         self.tx.is_closed()

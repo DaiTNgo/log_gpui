@@ -48,11 +48,15 @@ pub struct Groups {
     pub list: Signal<Vec<AgentGroup>>,
     /// The key the next group gets: never one used before in the session.
     next: Signal<u32>,
+    /// What an agent's Command said last (`Ctx::note`): a count, its View
+    /// and the text. An MCP call waiting for work that ends later (Next
+    /// Error on a big log) answers with it when the work found nothing.
+    pub said: Signal<(u64, ViewId, String)>,
 }
 
 impl Groups {
     pub fn new() -> Self {
-        Groups { list: signal(Vec::new()), next: signal(1) }
+        Groups { list: signal(Vec::new()), next: signal(1), said: signal((0, ViewId::USER, String::new())) }
     }
 }
 
@@ -149,8 +153,6 @@ pub fn group_colors() -> [u32; GROUPS_MAX] {
 }
 
 /// The colour of a group's place `i` (its `AgentGroup::color`).
-// For `get_state` (agent-group-mcp task 7.6).
-#[allow(dead_code)]
 pub fn group_color(i: usize) -> u32 {
     group_colors()[i % GROUPS_MAX]
 }
@@ -158,8 +160,6 @@ pub fn group_color(i: usize) -> u32 {
 impl Ws {
     /// Opens an Agent Group named `name` ("Agent" when None or blank): its
     /// key and code. Refused while [`GROUPS_MAX`] are open.
-    // Called by the MCP tools (agent-group-mcp tasks 7, 8.4) and tests.
-    #[allow(dead_code)]
     pub fn open_group(self, name: Option<String>) -> Result<(GroupId, String), String> {
         let list = self.groups.list;
         if list.with_untracked(|v| v.len()) >= GROUPS_MAX {
@@ -177,8 +177,6 @@ impl Ws {
     }
 
     /// The group an agent names by `code`; the error says it was closed.
-    // Called by the MCP tools (agent-group-mcp tasks 7, 8.4) and tests.
-    #[allow(dead_code)]
     pub fn group_by_code(self, code: &str) -> Result<GroupId, String> {
         let code = code.trim();
         self.groups
@@ -193,8 +191,6 @@ impl Ws {
     }
 
     /// The Agent Tabs of group `id`: each one's place in `Ws::tabs` and tab, in tab order.
-    // Called by the MCP tools (agent-group-mcp tasks 7, 8.4) and tests.
-    #[allow(dead_code)]
     pub fn group_tabs(self, id: GroupId) -> Vec<(usize, TabRef)> {
         self.tabs.with_untracked(|v| v.iter().copied().enumerate().filter(|(_, t)| t.group == Some(id)).collect())
     }
@@ -214,8 +210,6 @@ impl Ws {
     /// `part` alone), or gives the one the group has there: its View. Nothing
     /// shows ([`Ws::open_agent_tab`]). Refused when the group is closed, has
     /// [`TABS_MAX`] tabs already, or there is no such Log Space.
-    // Called by the MCP tools (agent-group-mcp tasks 7, 8.4) and tests.
-    #[allow(dead_code)]
     pub fn open_group_tab(self, id: GroupId, space: u64, part: Option<usize>) -> Result<ViewId, String> {
         let Some(g) = self.group(id) else { return Err("This Agent Group is closed.".to_string()) };
         if let Some(v) = self.agent_tab(id, space, part) {
@@ -228,8 +222,6 @@ impl Ws {
     }
 
     /// Closes the Agent Tab of View `view` (its group stays, even with no tab).
-    // Called by the MCP tools (agent-group-mcp tasks 7, 8.4) and tests.
-    #[allow(dead_code)]
     pub fn close_agent_tab(self, view: ViewId) -> Result<(), String> {
         match self.tabs.with_untracked(|v| v.iter().position(|t| !t.is_user() && t.view == view)) {
             Some(i) => {
@@ -280,8 +272,6 @@ impl Ws {
     /// For the MCP layer, after a call of group `id`'s agent changed its
     /// Agent Tab of View `view`: while the group follows, that tab shows
     /// (its group unfolded). Nothing else changes what the user sees.
-    // Called by the MCP tools (agent-group-mcp tasks 7, 8.4) and tests.
-    #[allow(dead_code)]
     pub fn agent_touched(self, id: GroupId, view: ViewId) {
         let Some(g) = self.group(id) else { return };
         if !g.follow || view.is_user() || !self.tabs.with_untracked(|v| v.iter().any(|t| t.group == Some(id) && t.view == view)) {
@@ -298,8 +288,6 @@ impl Ws {
     /// For the MCP layer: a call of group `id`'s agent starts (`true`) or
     /// ends (`false`). The chip shows its busy mark while one is under way
     /// (calls may overlap: they are counted).
-    // Called by the MCP tools (agent-group-mcp tasks 7, 8.4) and tests.
-    #[allow(dead_code)]
     pub fn group_busy(self, id: GroupId, on: bool) {
         self.change_group(id, |g| g.busy = if on { g.busy + 1 } else { g.busy.saturating_sub(1) });
     }

@@ -418,7 +418,6 @@ fn agent_mark(id: u64, agent: &str) -> View {
 
 /// Marks the Log Space `id` made by the agent `agent` (None: the user; kept
 /// in `spaces.json`). For the MCP Server's `open_tab` (agent-group-mcp).
-#[allow(dead_code)]
 pub(crate) fn set_made_by(w: Ws, id: u64, agent: Option<String>) {
     w.spaces.update(|v| {
         if let Some(e) = v.iter_mut().find(|e| e.id == id) {

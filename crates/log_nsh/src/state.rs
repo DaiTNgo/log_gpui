@@ -151,6 +151,34 @@ pub struct SharedSpace {
 /// are to be read; None: nothing to read any more.
 pub type Plan = Rc<dyn Fn(&SpaceEntry) -> Option<SpaceEntry>>;
 
+thread_local! {
+    /// An agent opens a Live Log Space for its Agent Tab ([`quietly`]).
+    static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` for an agent's Agent Tab: a Live Log Space it opens or reopens
+/// (`live::follow_local`, `live::reopen`) does not show in the window.
+pub fn quietly<R>(f: impl FnOnce() -> R) -> R {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            QUIET.with(|q| q.set(self.0));
+        }
+    }
+    let _back = Back(QUIET.with(|q| q.replace(true)));
+    f()
+}
+
+/// Whether an agent opens something for its Agent Tab now ([`quietly`]):
+/// what opens is not shown.
+pub fn is_quiet() -> bool {
+    QUIET.with(|q| q.get())
+}
+
+/// What an agent's quiet read ([`Ws::read_quietly`]) does once it is done,
+/// on the UI thread: the Log Space's id, or why it could not be read.
+pub type Then = Box<dyn FnOnce(Ws, Result<u64, String>)>;
+
 /// A read of a Log Space from a [`Plan`]: the entry it was worked out from,
 /// whether a tab showed it then, and whether the Done line says what was opened.
 struct Guard {
@@ -968,6 +996,8 @@ impl Ws {
 
     /// Shows `text` (with `button`) for six seconds, unless another note comes first.
     fn toast_for(self, text: String, button: Option<ToastButton>) {
+        // An agent's call: its name first (`cmd_ctx::acting`).
+        let text = crate::cmd_ctx::by_agent(text);
         let toast = self.toast;
         let seq = TOAST_SEQ.with(|s| {
             s.set(s.get() + 1);
@@ -1321,8 +1351,6 @@ impl Ws {
     /// other tabs, after the user's tabs. Nothing shows: its View works in
     /// the background, on the Log Space's lines as read; a Log Space not read
     /// gets them once it is (the caller reads it). None: no such Log Space.
-    // Called by the MCP tool `open_tab` (agent-group-mcp task 7.2) and tests.
-    #[allow(dead_code)]
     pub fn open_agent_tab(self, group: GroupId, space: u64, part: Option<usize>) -> Option<ViewId> {
         if !self.spaces.with_untracked(|v| v.iter().any(|e| e.id == space)) {
             return None;
@@ -1629,7 +1657,35 @@ impl Ws {
         let recent = next.sources.iter().filter_map(|s| s.local_path()).collect();
         let guard = Guard { base, plan, tabbed, opened };
         let format = next.format.clone();
-        self.read(Some(id), next.name.clone(), recent, None, None, Some(guard), format, move || next.open_files());
+        self.read(Some(id), next.name.clone(), recent, None, None, Some(guard), format, None, move || next.open_files());
+    }
+
+    /// Reads `paths` as a new Static Log Space called `name` (None: named
+    /// after them, numbered if taken), or the Static Log Space `id` again
+    /// from its files, for an agent's Agent Tab (MCP `open_tab`): nothing
+    /// shows, no tab of the user's opens, nothing goes in Recent, and the
+    /// status bar says only "Opening…" meanwhile. `then` gets the Log
+    /// Space's id once its lines are read, or why it could not be.
+    pub fn read_quietly(self, id: Option<u64>, paths: Vec<PathBuf>, name: Option<String>, then: Then) {
+        match id {
+            None => {
+                let label = name.unwrap_or_else(|| numbered(&name_of(&paths), &self.names_taken()));
+                let (all, all_names) = with_new(Vec::new(), Vec::new(), paths, Vec::new());
+                let recent = all.clone();
+                self.read(None, label, recent, None, None, None, None, Some(then), move || (all, all_names));
+            }
+            Some(id) => {
+                let Some(e) = self.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).cloned()) else {
+                    return then(self, Err(format!("There is no Log Space {id}.")));
+                };
+                if e.sources.is_empty() {
+                    return then(self, Err(format!("Could not open {}: none of its files is here", e.name)));
+                }
+                let recent = e.sources.iter().filter_map(|s| s.local_path()).collect();
+                let format = e.format.clone();
+                self.read(Some(id), e.name.clone(), recent, None, None, None, format, Some(then), move || e.open_files());
+            }
+        }
     }
 
     /// Reads the files and their names `files` gives as the Log Space
@@ -1643,11 +1699,13 @@ impl Ws {
     /// `format` is the Log Space's own Log Format, as kept (ADR-0022).
     #[allow(clippy::too_many_arguments)]
     pub fn load_with(self, id: Option<u64>, space_label: String, recent_paths: Vec<PathBuf>, part: Option<usize>, again: Option<ToastAction>, format: Option<log_core::log_format::FormatChoice>, files: impl FnOnce() -> (Vec<PathBuf>, Vec<String>) + Send + 'static) {
-        self.read(id, space_label, recent_paths, part, again, None, format, files);
+        self.read(id, space_label, recent_paths, part, again, None, format, None, files);
     }
 
+    /// `quiet`: an agent's read ([`Ws::read_quietly`]): nothing shows, and
+    /// it says how it went to `quiet` only.
     #[allow(clippy::too_many_arguments)]
-    fn read(self, id: Option<u64>, space_label: String, recent_paths: Vec<PathBuf>, part: Option<usize>, again: Option<ToastAction>, guard: Option<Guard>, format: Option<log_core::log_format::FormatChoice>, files: impl FnOnce() -> (Vec<PathBuf>, Vec<String>) + Send + 'static) {
+    fn read(self, id: Option<u64>, space_label: String, recent_paths: Vec<PathBuf>, part: Option<usize>, again: Option<ToastAction>, guard: Option<Guard>, format: Option<log_core::log_format::FormatChoice>, quiet: Option<Then>, files: impl FnOnce() -> (Vec<PathBuf>, Vec<String>) + Send + 'static) {
         let Ws { root, status, .. } = self;
         // The Static Log Spaces to look for the same files in, in sidebar order.
         let existing: Vec<(u64, String, Vec<SourceSpec>)> = match (&again, id) {
@@ -1678,24 +1736,47 @@ impl Ws {
             match blocking(open).await {
                 Ok(Ok(Opened::Existing(found, name))) => {
                     status.set(String::new());
+                    if let Some(then) = quiet {
+                        return then(self, Ok(found));
+                    }
                     self.open_entry(found, None);
                     if let Some(again) = again {
                         self.say_with(format!("Opened the existing Log Space {name}"), again);
                     }
                 }
                 Ok(Ok(Opened::Read(sp))) => {
-                    let Some((id, sp)) = self.read_into(id, guard, sp) else { return };
-                    self.show_read(id, sp, part, space_label, all, say_opened);
+                    let Some((id, sp)) = self.read_into(id, guard, sp) else {
+                        if let Some(then) = quiet {
+                            then(self, Err(format!("{label_for_log} was removed or changed while it was read")));
+                        }
+                        return;
+                    };
+                    match quiet {
+                        Some(then) => {
+                            log::info!("opened Log Space {id} \"{space_label}\" for an agent: {} files, {} rows", sp.files.len(), sp.len());
+                            self.put_loaded(id, SpaceKind::Static, Arc::new(sp));
+                            status.set(String::new());
+                            schedule_save(self);
+                            then(self, Ok(id));
+                        }
+                        None => self.show_read(id, sp, part, space_label, all, say_opened),
+                    }
                 }
                 Ok(Err(e)) => {
                     log::warn!("open Log Space failed: {} files ({label_for_log}): {}", count, log_core::fail::describe(&e));
                     status.set(String::new());
-                    self.say(format!("Could not open: {e}"));
+                    match quiet {
+                        Some(then) => then(self, Err(format!("Could not open: {e}"))),
+                        None => self.say(format!("Could not open: {e}")),
+                    }
                 }
                 Err(e) => {
                     log::warn!("open Log Space failed: the background task ended, {} files ({label_for_log}): {e}", count);
                     status.set(String::new());
-                    self.say(format!("Could not open: {e}"));
+                    match quiet {
+                        Some(then) => then(self, Err(format!("Could not open: {e}"))),
+                        None => self.say(format!("Could not open: {e}")),
+                    }
                 }
             }
         }));
