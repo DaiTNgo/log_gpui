@@ -78,12 +78,17 @@ fn device_work(id: &str) -> bool {
 /// What Command `c` needs turned on over MCP: Allow control at least,
 /// Allow devices for a Terminal Command or a Command on a Device.
 fn needs_of(c: &Command) -> Level {
-    if crate::terminal::is_terminal_command(&c.id) || device_work(&c.id) { Level::Devices } else { c.needs.max(Level::Control) }
+    if crate::terminal::is_terminal_command(&c.id) || c.device_arg.is_some() || device_work(&c.id) { Level::Devices } else { c.needs.max(Level::Control) }
 }
 
-/// The Device a call names in its `args` (`device`, else `name`).
-fn device_arg(args: &Value) -> Option<String> {
-    ["device", "name"].iter().find_map(|k| args.get(*k).and_then(Value::as_str)).map(str::trim).filter(|d| !d.is_empty()).map(str::to_string)
+/// The Device a call names in its `args`: the argument the Command
+/// declares (`Command::device_arg`), else `device` or `name`.
+fn device_arg(c: &Command, args: &Value) -> Option<String> {
+    let keys: &[&str] = match &c.device_arg {
+        Some(k) => std::slice::from_ref(k),
+        None => &["device", "name"],
+    };
+    keys.iter().find_map(|k| args.get(*k).and_then(Value::as_str)).map(str::trim).filter(|d| !d.is_empty()).map(str::to_string)
 }
 
 /// Whether `c` can run over MCP on View `view` now; `Err` says why not:
@@ -241,7 +246,7 @@ fn start_run(w: Ws, a: RunCommand) -> Result<Started, String> {
         return Ok(Started { out: json!({ "id": id, "ran": true }), view: on.view, wait: Wait::Terminal(out) });
     }
     let needs = needs_of(&c);
-    let device = (needs == Level::Devices).then(|| device_arg(&args).or_else(|| term::device_for(w, on.view, &Value::Null))).flatten();
+    let device = (needs == Level::Devices).then(|| device_arg(&c, &args).or_else(|| term::device_for(w, on.view, &Value::Null))).flatten();
     gate(w, needs, device.as_deref())?;
     palette_ui::available(w, on.view, &c).map_err(|why| format!("\"{id}\" cannot run on this target: {why}"))?;
     cmd_args::check(Some(&args), c.args).map_err(|why| format!("\"{id}\": {why}"))?;

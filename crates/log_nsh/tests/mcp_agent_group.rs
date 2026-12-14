@@ -333,7 +333,7 @@ fn an_agent_works_in_its_group() {
     settle(&mut app, 300);
     let state = c.call(&mut app, "get_state", json!({ "target": tab, "group": code })).unwrap();
     let cols = state["view"]["filter"]["columns"].as_array().unwrap();
-    assert!(cols.iter().any(|f| f["column"] == "level" && f["show"] == json!(["ERROR"])), "{state}");
+    assert!(cols.iter().any(|f| f["column"] == "level" && f["show"] == json!(["error"])), "{state}");
     assert_eq!(state["view"]["passing"], 2, "{state}");
     // read_rows `filtered`: rows 3 and 6, and how many pass.
     let r = c.call(&mut app, "read_rows", json!({ "target": tab, "group": code, "filtered": true, "count": 2 })).unwrap();
