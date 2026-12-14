@@ -62,14 +62,19 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 # The MCP token (32 random bytes); the version already in the lock file.
 getrandom = "0.4"
 
+# The same features on every OS, so what works on the dev Mac works on the Cloud PC.
+# Not enabled: `net` (nsh's own HTTP: remote images by URL and the JS `fetch`) and
+# `sound` (audio playback, GStreamer on Linux). log_nsh uses neither: its network
+# goes through log_core (SSH/SFTP) and axum (MCP), and it plays no sound.
+# nsh-platform-macos has no `net` or `sound` feature at all.
 [target.'cfg(target_os = "linux")'.dependencies]
-nsh-platform-linux = { version = "=0.9.0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "updater", "svg", "net", "sound"] }
+nsh-platform-linux = { version = "=0.9.0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "updater", "svg"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 nsh-platform-macos = { version = "=0.9.0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "updater", "svg"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-nsh-platform-windows = { version = "=0.9.0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "updater", "svg", "net"] }
+nsh-platform-windows = { version = "=0.9.0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "updater", "svg"] }
 
 [dev-dependencies]
 # This crate with `testing` on, so `tests/` see `device::FakeRemote`.
