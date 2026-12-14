@@ -570,6 +570,12 @@ pub fn format_page(w: Ws, page: String) -> View {
     };
     let g1 = get.clone();
     let g2 = get.clone();
+    // A memo: how many open files use the format changes rarely, while
+    // `w.spaces` is written by every Live batch.
+    let used_n = computed({
+        let g = get.clone();
+        move || count_files(w, &g())
+    });
     let (pr, ps) = (p.clone(), p.clone());
     let top = view()
         .h(px(TOP_H))
@@ -589,7 +595,7 @@ pub fn format_page(w: Ws, page: String) -> View {
         .child(spacer())
         .child(dynamic(move || {
             let d = g2();
-            let n = count_files(w, &d);
+            let n = used_n.get();
             let (t, c) = if compile_template(&d.template).is_err() {
                 ("Fix the template to save".to_string(), pal::ERROR.get())
             } else if d.dirty() {
