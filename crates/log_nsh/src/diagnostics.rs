@@ -19,11 +19,14 @@
 //! full paths, every path becomes its file name.
 
 use crate::activity::Crumb;
+use crate::cmd_args::{Arg, ArgKind};
+use crate::cmd_ctx::Ctx;
 use crate::kit::*;
 use crate::mcp::logbuf;
 use crate::saved::SpaceKind;
 use crate::state::Ws;
 use nsh_core::prelude::*;
+use serde_json::{Value, json};
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -478,18 +481,46 @@ pub fn gather(w: Ws) -> Facts {
     }
 }
 
-/// Save Diagnostics…: asks where (a dated name), writes the file off the UI
-/// thread and shows it in Finder / Explorer.
+/// What Save Diagnostics… takes instead of the save dialog.
+const SAVE_ARGS: &[Arg] = &[Arg::required("path", ArgKind::Path, "The text file to write (made, or replaced). It holds no line of the logs, no Search or Highlight text, no passwords and no Device hosts.")];
+
+/// Save Diagnostics…: asks where (a dated name) and saves there; the
+/// button of Settings › Appearance too.
 pub fn save(w: Ws) {
-    crate::activity::record("save-diagnostics", "asked".to_string());
+    let _ = save_cmd(&Ctx::shown(w));
+}
+
+/// Save Diagnostics… with `path`: writes the file off the UI thread and
+/// shows it in Finder / Explorer (not for an agent). Without, the save
+/// dialog asks where; it calls this again with the place picked. The
+/// app's, not a View's: whatever the View.
+fn save_cmd(cx: &Ctx) -> Result<Value, String> {
+    let w = cx.w;
+    let Some(typed) = cx.text("path") else {
+        crate::activity::record("save-diagnostics", "asked".to_string());
+        let cx = cx.clone();
+        w.root.run(|| {
+            spawn(async move {
+                let dialog = nsh_core::file_dialog::SaveDialog::new().file_name(default_file_name(chrono::Local::now().date_naive())).title("Save Diagnostics");
+                let Ok(Some(path)) = nsh_core::element::pick_save_path(dialog).await else { return };
+                let _ = save_cmd(&cx.with_args(json!({ "path": path.to_string_lossy().into_owned() })));
+            })
+        });
+        return Ok(Value::Null);
+    };
+    let path = crate::picker::expand(typed.trim());
+    if path.is_dir() {
+        return Err(format!("{} is a folder: give the file's path", path.display()));
+    }
+    let full = include_full_paths();
+    let text = report(&gather(w), full);
+    let reveal = cx.actor.is_none();
+    let out = json!({ "path": path.to_string_lossy().into_owned() });
     w.root.run(|| {
         spawn(async move {
-            let dialog = nsh_core::file_dialog::SaveDialog::new().file_name(default_file_name(chrono::Local::now().date_naive())).title("Save Diagnostics");
-            let Ok(Some(path)) = nsh_core::element::pick_save_path(dialog).await else { return };
-            let full = include_full_paths();
-            let text = report(&gather(w), full);
             let to = path.clone();
             match crate::marks::write_off_ui(move || std::fs::write(&to, text)).await {
+                Ok(()) if !reveal => w.say(format!("Saved diagnostics to {}", path.display())),
                 Ok(()) => match nsh_core::element::reveal_path(path.clone()).await {
                     Ok(()) => w.say(format!("Saved diagnostics to {}", path.display())),
                     Err(e) => w.say(format!("Saved diagnostics to {}, but could not show it: {e}", path.display())),
@@ -498,11 +529,12 @@ pub fn save(w: Ws) {
             }
         })
     });
+    Ok(out)
 }
 
 /// The Palette's command.
 pub fn command() -> crate::palette_ui::Command {
-    crate::palette_ui::Command::new("diagnostics.save", "Diagnostics", "Save Diagnostics…", save)
+    crate::palette_ui::Command { asks: true, args: SAVE_ARGS, ..crate::palette_ui::Command::view("diagnostics.save", "Diagnostics", "Save Diagnostics…", save_cmd) }
 }
 
 /// Under the rows of Appearance: the button, its tick, and what the file holds.

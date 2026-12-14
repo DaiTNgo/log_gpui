@@ -389,27 +389,12 @@ fn refresh(w: Ws, name: &str) {
 
 fn save(w: Ws, name: &str) {
     let Some(d) = w.dev.drafts.with(|m| m.get(name).cloned()) else { return };
-    // Renamed: its tab closes and opens under the new name, so it disconnects first.
-    if d.name != name {
-        super::disconnect(w, name);
-    }
-    let mut store = Store::load();
-    match store.put(name, &d) {
+    // The same save as "Devices: Edit Device" (renamed: its tab follows the new name).
+    match super::cmds::save_device(w, name, &d, false) {
         Ok(()) => {
             w.dev.drafts.update(|m| {
                 m.remove(name);
             });
-            w.dev.reload();
-            if d.name != name {
-                // Renamed: the tab and what it was doing follow.
-                let rt = w.dev.rt_of(name);
-                w.dev.rt.update(|m| {
-                    m.remove(name);
-                    m.insert(d.name.clone(), rt);
-                });
-                w.close_page(&Page::Device(name.to_string()));
-                w.show_page(Page::Device(d.name.clone()));
-            }
             w.say(format!("Saved {}", d.name));
         }
         Err(e) => w.say(format!("Could not save: {e}")),

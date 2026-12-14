@@ -17,6 +17,8 @@ pub mod run;
 pub mod store;
 pub mod tab;
 
+use crate::cmd_args::{Arg, ArgKind};
+use crate::cmd_ctx::Ctx;
 use crate::palette_ui::Command;
 use crate::state::{Page, Undo, Ws};
 use crate::terminal;
@@ -25,6 +27,7 @@ use nsh_core::prelude::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 pub use run::{Run, run_in_tab};
+use serde_json::{Value, json};
 use store::CmdText;
 
 /// The banner over the dock's list: what was just added, with Undo and OK.
@@ -180,19 +183,29 @@ pub fn restore(w: Ws, files: Vec<(PathBuf, Option<String>)>) {
 
 /// Runs `change` on files `fs`; then says `done` with Undo (⌘Z), or why it failed.
 fn change(w: Ws, fs: &[&Path], done: String, change: impl FnOnce() -> Result<(), String>) -> bool {
+    match try_change(w, fs, done, change) {
+        Ok(()) => true,
+        Err(e) => {
+            w.say(e);
+            false
+        }
+    }
+}
+
+/// [`change`] that gives back why it failed instead of saying it.
+fn try_change(w: Ws, fs: &[&Path], done: String, change: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
     let before = snapshot(fs);
     match change() {
         Ok(()) => {
             terminal::reload_now(w);
             w.did(format!("{done} · Undo {}", crate::palette_ui::key_label("mod+z")), Undo::Files(before));
-            true
+            Ok(())
         }
         Err(e) => {
             // The first line only: the message may quote a part of the file.
             log::warn!("change commands failed: {}", e.lines().next().unwrap_or("").chars().take(200).collect::<String>());
             restore(w, before);
-            w.say(e);
-            false
+            Err(e)
         }
     }
 }
@@ -338,24 +351,57 @@ pub fn create_set(w: Ws) {
     if !set_name_ok(&name) || set_taken(w, &name) {
         return;
     }
-    let Some(root) = w.term.loaded.with(|l| l.root.clone()) else {
-        w.say(format!("No Project here yet: open a log file from {} first", crate::os_words::this_computer_lower_here()));
-        return;
-    };
-    let f = model::sets_dir().join(format!("{name}.toml"));
     let devs = c.add_devs.get_untracked();
-    let f2 = f.clone();
-    if change(w, &[&f], format!("Made the Set {name} in {}", terminal::project_name(w)), || store::create(&f2, &[root], &devs)) {
-        c.add_open.set(false);
-        c.add_name.set(String::new());
-        c.add_devs.set(Vec::new());
-        if let Some(cmd) = c.add_for.get_untracked() {
-            c.add_for.set(None);
-            if let Some(tc) = find(w, &cmd) {
-                move_into(w, &tc, &f);
+    // The same run as "Commands: Add Set…" with the name and Devices given.
+    match add_set(&Ctx::shown(w).with_args(json!({ "name": name, "devices": devs }))) {
+        Ok(_) => {
+            c.add_open.set(false);
+            c.add_name.set(String::new());
+            c.add_devs.set(Vec::new());
+            if let Some(cmd) = c.add_for.get_untracked() {
+                c.add_for.set(None);
+                if let Some(tc) = find(w, &cmd) {
+                    move_into(w, &tc, &model::sets_dir().join(format!("{name}.toml")));
+                }
             }
         }
+        Err(e) => w.say(e),
     }
+}
+
+/// What Add Set… takes instead of its panel.
+const ADD_SET_ARGS: &[Arg] = &[
+    Arg::required("name", ArgKind::Text, "The new Set's name (letters, digits, spaces, - _ .): its file in the config folder's command-sets."),
+    Arg::optional("devices", ArgKind::Texts, "The Devices its commands run on, by name (none: every Device)."),
+];
+
+/// Add Set…: a new named Set `name`, used in this Project and run on
+/// `devices`. Without, the Commands dock shows its Add Set panel; its
+/// Create Set calls this again with what was typed and ticked.
+fn add_set(cx: &Ctx) -> Result<Value, String> {
+    let w = cx.w;
+    let Some(name) = cx.text("name").map(|n| n.trim().to_string()) else {
+        show_dock(w);
+        w.cmds.add_open.set(true);
+        return Ok(Value::Null);
+    };
+    if !set_name_ok(&name) {
+        return Err(format!("\"{name}\" cannot be a Set's name: letters, digits, spaces, - _ and ., not first"));
+    }
+    if set_taken(w, &name) {
+        return Err(format!("You have a Set named {name} already"));
+    }
+    let devs: Vec<String> = cx.arg("devices").and_then(Value::as_array).map(|a| a.iter().filter_map(|d| d.as_str().map(str::to_string)).collect()).unwrap_or_default();
+    if let Some(d) = devs.iter().find(|d| w.dev.get(d).is_none()) {
+        return Err(format!("there is no Device \"{d}\""));
+    }
+    let Some(root) = w.term.loaded.with(|l| l.root.clone()) else {
+        return Err(format!("No Project here yet: open a log file from {} first", crate::os_words::this_computer_lower_here()));
+    };
+    let f = model::sets_dir().join(format!("{name}.toml"));
+    let f2 = f.clone();
+    try_change(w, &[&f], format!("Made the Set {name} in {}", terminal::project_name(w)), || store::create(&f2, &[root], &devs))?;
+    Ok(json!({ "set": name, "devices": devs }))
 }
 
 /// A command of this Project by name, wherever it is (a hidden one too).
@@ -438,18 +484,23 @@ pub fn copy_set(w: Ws, set: &CmdSet) {
     w.say(format!("Copied {}", set.name));
 }
 
-/// Import: a `.toml` of commands becomes a named Set used in this Project.
+/// Import: a `.toml` of commands becomes a named Set used in this Project
+/// (a file dropped on the dock); why not, on the status bar.
 pub fn import(w: Ws, path: &Path) {
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) => return w.say(format!("Could not read {}: {e}", path.display())),
-    };
+    if let Err(e) = import_file(w, path) {
+        w.say(e);
+    }
+}
+
+/// [`import`], giving the Set's name, or why not.
+fn import_file(w: Ws, path: &Path) -> Result<String, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
     let cmds = match model::parse(&text, Source::Set(path.to_path_buf())) {
         Ok((c, _)) => c,
-        Err(e) => return w.say(format!("{}: {e}", path.display())),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
     };
     let Some(root) = w.term.loaded.with(|l| l.root.clone()) else {
-        return w.say(format!("No Project here yet: open a log file from {} first", crate::os_words::this_computer_lower_here()));
+        return Err(format!("No Project here yet: open a log file from {} first", crate::os_words::this_computer_lower_here()));
     };
     let base = model::set_name(path);
     let name = if set_taken(w, &base) { (2..).map(|i| format!("{base}-{i}")).find(|n| !set_taken(w, n)).expect("free") } else { base };
@@ -458,7 +509,7 @@ pub fn import(w: Ws, path: &Path) {
     let written = std::fs::create_dir_all(model::sets_dir()).and_then(|_| log_core::fs_util::write_atomic(&f, text.as_bytes())).map_err(|e| e.to_string()).and_then(|_| store::set_meta(&f, Some(&[root]), None));
     if let Err(e) = written {
         restore(w, before);
-        return w.say(e);
+        return Err(e);
     }
     terminal::reload_now(w);
     let n = cmds.len();
@@ -470,6 +521,38 @@ pub fn import(w: Ws, path: &Path) {
         undo_note: format!("Removed {name}"),
         close: None,
     }));
+    Ok(name)
+}
+
+/// What Import Set from a File… takes instead of the open dialog.
+const IMPORT_ARGS: &[Arg] = &[Arg::required("paths", ArgKind::Paths, "`.toml` files of commands on this computer (as Export file… writes them); each becomes a named Set used in this Project.")];
+
+/// Import Set from a File…: each of `paths` becomes a named Set used in
+/// this Project. Without, the system's dialog for `.toml` files; it calls
+/// this again with the files picked.
+fn import_sets(cx: &Ctx) -> Result<Value, String> {
+    let w = cx.w;
+    let Some(paths) = cx.arg("paths").and_then(Value::as_array).map(|a| a.iter().filter_map(|p| p.as_str().map(str::to_string)).collect::<Vec<_>>()) else {
+        import_dialog(w);
+        return Ok(Value::Null);
+    };
+    let (mut made, mut errors) = (Vec::new(), Vec::new());
+    for p in paths {
+        match import_file(w, &crate::picker::expand(p.trim())) {
+            Ok(name) => made.push(name),
+            Err(e) => {
+                // The user's run says it, as a drop on the dock does.
+                if cx.actor.is_none() {
+                    w.say(e.clone());
+                }
+                errors.push(e);
+            }
+        }
+    }
+    if made.is_empty() {
+        return Err(errors.join("; "));
+    }
+    Ok(json!({ "imported": made, "errors": errors }))
 }
 
 /// Import…: the system's dialog for `.toml` files.
@@ -478,9 +561,8 @@ pub fn import_dialog(w: Ws) {
         spawn(async move {
             let dialog = nsh_core::file_dialog::OpenDialog::files().multiple(true).title("Import commands").button_label("Import");
             if let Ok(Some(paths)) = nsh_core::element::pick_paths(dialog).await {
-                for p in paths {
-                    import(w, &p);
-                }
+                let paths: Vec<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+                let _ = import_sets(&Ctx::shown(w).with_args(json!({ "paths": paths })));
             }
         })
     });
@@ -519,17 +601,13 @@ pub fn save_line(w: Ws, line: &str, name: &str) {
 
 // ----- ⌘K ---------------------------------------------------------------------
 
-/// The Command Palette's commands for the Commands dock.
+/// The Command Palette's commands for the Commands dock. The dock and the
+/// Sets are the window's and the app's, not a View's: whatever the View.
 pub fn install(w: Ws) {
-    // `asks`: a dialog or a field opens (they take no `args` yet).
-    let add = |id: &'static str, title: &'static str, asks: bool, run: fn(Ws)| w.palette.add(Command { asks, ..Command::new(id, "Commands", title, run) });
-    add("commands.new", "New Command", false, new_command);
-    add("commands.add_set", "Add Set…", true, |w| {
-        show_dock(w);
-        w.cmds.add_open.set(true);
-    });
-    add("commands.import", "Import Set from a File…", true, import_dialog);
-    add("commands.manage", "Manage Commands", false, show_dock);
+    w.palette.add(Command::shared("commands.new", "Commands", "New Command", new_command));
+    w.palette.add(Command { asks: true, args: ADD_SET_ARGS, ..Command::view("commands.add_set", "Commands", "Add Set…", add_set) });
+    w.palette.add(Command { asks: true, args: IMPORT_ARGS, ..Command::view("commands.import", "Commands", "Import Set from a File…", import_sets) });
+    w.palette.add(Command::shared("commands.manage", "Commands", "Manage Commands", show_dock));
 }
 
 #[cfg(test)]
