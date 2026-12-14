@@ -8,7 +8,7 @@
 //! Needs the `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
 
 use nsh_core::element::Root;
-use nsh_core::geometry::{Points, Size};
+use nsh_core::geometry::{Points, Size, point};
 use nsh_core::platform::{Environment, Idiom, Os};
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
@@ -67,7 +67,7 @@ fn start_page_then_spaces_sidebar() {
     app.press("id:start-open-files").unwrap();
     settle(&mut app, 200);
     assert!(has(&app, "Browse this Mac…"), "Open Files… shows the picker: {:?}", texts(&app));
-    app.press("id:picker-backdrop").unwrap();
+    app.press_at("id:picker-backdrop", point(Points(10.0), Points(10.0))).unwrap(); // a corner: the dialog covers the middle
     settle(&mut app, 200);
 
     // A folder dropped on the window opens every file in it as one space.
@@ -217,7 +217,7 @@ fn start_page_then_spaces_sidebar() {
     assert!(has(&app, "Browse this Mac…"), "Open Files shows: {:?}", texts(&app));
     assert!(!has(&app, "a new Static Log Space"), "the space is picked, not a new one: {:?}", texts(&app));
     assert!(texts(&app).iter().filter(|x| *x == "payments-eu").count() >= 2, "Open … in payments-eu: {:?}", texts(&app));
-    app.press("id:picker-backdrop").unwrap();
+    app.press_at("id:picker-backdrop", point(Points(10.0), Points(10.0))).unwrap(); // a corner: the dialog covers the middle
     settle(&mut app, 200);
 
     // On a space whose tab is closed: the files go into it, and it opens.
