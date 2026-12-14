@@ -707,32 +707,24 @@ fn local_into_text(w: Ws) -> String {
 }
 
 /// The open Log Spaces the files of this Mac could go into, the others dimmed with why.
-fn local_into_opts(w: Ws, seg_ids: bool) -> Vec<Opt> {
+fn local_into_opts(w: Ws, now: IntoNow, seg_ids: bool) -> Vec<Opt> {
     let follow = w.pk.opt.follow_local.get();
-    let into = local_into(w);
+    let into = now.id.get();
     let pk_into = w.pk.into;
     let mut v = vec![opt(if follow { "a new Live Log Space" } else { "a new Static Log Space" }, "", into.is_none(), if seg_ids { "pk-into-seg-new" } else { "pk-into-new" }, move || pk_into.set(None))];
-    for e in w.spaces.get() {
-        let id = e.id;
-        let live = e.kind == SpaceKind::Live;
-        let n = e.names.len();
-        let files = format!("{}", plural(n, "file"));
-        if into_ok(w, id, follow) {
-            let hint = if live { format!("Live · {files}") } else { format!("Static · {files}") };
-            v.push(opt(e.name.clone(), hint, into == Some(id), if seg_ids { format!("pk-into-seg-{id}") } else { format!("pk-into-{id}") }, move || pk_into.set(Some(id))));
+    for r in now.rows.get() {
+        let id = r.id;
+        if r.ok {
+            v.push(opt(r.name, r.hint, into == Some(id), if seg_ids { format!("pk-into-seg-{id}") } else { format!("pk-into-{id}") }, move || pk_into.set(Some(id))));
         } else {
-            let why = match (follow, live) {
-                (true, false) => "Static — can't follow".to_string(),
-                (true, true) => format!("Live on {}", crate::live::device_of(w, id).unwrap_or_default()),
-                (false, _) => "Live — opens no files as they are".to_string(),
-            };
-            v.push(opt_off(e.name.clone(), why, format!("pk-into-off-{id}")));
+            v.push(opt_off(r.name, r.hint, format!("pk-into-off-{id}")));
         }
     }
     v
 }
 
 fn local_foot(w: Ws) -> View {
+    let now = into_now(w);
     let o = w.pk.opt;
     let follow = o.follow_local.get();
     let targets = local_targets(w);
@@ -748,7 +740,7 @@ fn local_foot(w: Ws) -> View {
     foot(
         sentence(parts),
         if what.is_empty() { vec![go_button(if follow { "Follow" } else { "Open" }, "pk-open", false, || {})] } else { vec![options_button(w), go_button(if follow { "Follow" } else { "Open" }, "pk-open", can, move || go_local(w))] },
-        vec![pop_menu(w, "lhow", 14.0, "pk-lhow-menu", lhow), pop_menu(w, "into", 90.0, "pk-into-menu", local_into_opts(w, false))],
+        vec![pop_menu(w, "lhow", 14.0, "pk-lhow-menu", lhow), pop_menu(w, "into", 90.0, "pk-into-menu", local_into_opts(w, now, false))],
     )
 }
 
@@ -762,7 +754,7 @@ fn local_options(w: Ws) -> View {
             ("Follow as they grow (Live)".into(), follow, "pk-read-live".into(), Rc::new(move || o.follow_local.set(true))),
         ])
     });
-    let into = dynamic(move || seg(local_into_opts(w, true).into_iter().filter(|x| x.ok).take(4).map(|x| (if x.id.ends_with("-new") { "New Log Space".to_string() } else { x.label }, x.on, x.id, x.pick)).collect()));
+    let into = dynamic(move || seg(local_into_opts(w, now, true).into_iter().filter(|x| x.ok).take(4).map(|x| (if x.id.ends_with("-new") { "New Log Space".to_string() } else { x.label }, x.on, x.id, x.pick)).collect()));
     view().gap(px(sp::SM)).child(orow("Read", read)).child(orow("Into", into)).child(names_panel(w, now))
 }
 
