@@ -159,8 +159,14 @@ fn live_log_spaces() {
     app.press("id:pk-into").unwrap();
     settle(&mut app, 100);
     assert!(shows(&app, "id:pk-into-new") && !shows(&app, "id:pk-into-1"), "no Live space in the menu: {:?}", texts(&app));
+    // The choice pressed again closes its menu, as a user does; the menu sits
+    // where a press on the backdrop lands, and would take it.
+    app.press("id:pk-into").unwrap();
+    settle(&mut app, 100);
+    assert!(!shows(&app, "id:pk-into-menu"), "the menu closed: {:?}", texts(&app));
     app.press("id:picker-backdrop").unwrap();
     settle(&mut app, 200);
+    assert!(!shows(&app, "id:picker"), "the backdrop closes the picker: {:?}", texts(&app));
 
     // ---- New lines come at the end, and show.
     fake.grow(APP, &line(4, "ERROR"));
