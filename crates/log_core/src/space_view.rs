@@ -43,7 +43,7 @@ impl ParsedFile {
 
     /// A file read through its Line Index.
     pub fn from_indexed(file: crate::index::file::IndexedFile) -> Self {
-        let max_chars = file.indexed.data.read_recursive().max_chars.clone();
+        let max_chars = file.indexed.data.read().max_chars.clone();
         Self { max_chars, indexed: Some(Arc::new(file)), ..Self::empty() }
     }
 
@@ -238,7 +238,7 @@ fn union_field_names(files: &[&ParsedFile]) -> Vec<String> {
     for file in files {
         let Some(indexed) = &file.indexed else { continue };
         let in_file: Vec<String> = {
-            let data = indexed.indexed.data.read_recursive();
+            let data = indexed.indexed.data.read();
             data.filter.field_columns().filter_map(|c| c.field()).map(|k| k.as_str().to_string()).collect()
         };
         for name in in_file {
@@ -260,7 +260,7 @@ fn merge_filter_indexes(
     untimed: &[usize],
 ) -> ViewIndex {
     use crate::filter_index::MergeFile;
-    let guards: Vec<_> = parsed.iter().map(|p| p.indexed.as_ref().map(|f| f.indexed.data.read_recursive())).collect();
+    let guards: Vec<_> = parsed.iter().map(|p| p.indexed.as_ref().map(|f| f.indexed.data.read())).collect();
     let empty = FilterIndex::default();
     let merge: Vec<MergeFile> = files
         .iter()
@@ -300,7 +300,7 @@ fn merged_max_chars(files: &[&LogFile], parsed: &[&ParsedFile]) -> FieldMaxChars
             continue;
         }
         if let Some(indexed) = &p.indexed {
-            max.merge(&indexed.indexed.data.read_recursive().max_chars);
+            max.merge(&indexed.indexed.data.read().max_chars);
         }
         max.source = max.source.max(text_cells(&file.display_name));
         max.log_name = max.log_name.max(text_cells(&crate::rotation_name::log_name(&file.display_name)));
@@ -315,7 +315,7 @@ use crate::index::meta::seconds;
 /// read has no lines. One file's rows are its lines, with no list.
 fn merge_by_meta(files: &[&ParsedFile]) -> (ViewRows, Vec<usize>) {
     use crate::index::view_rows::{Lane, Merger};
-    let guards: Vec<_> = files.iter().map(|p| p.indexed.as_ref().map(|f| f.indexed.data.read_recursive())).collect();
+    let guards: Vec<_> = files.iter().map(|p| p.indexed.as_ref().map(|f| f.indexed.data.read())).collect();
     if let [one] = guards.as_slice() {
         // A merge of one file keeps its lines in order; with no timestamp
         // at all (its first line has none) it is untimed.

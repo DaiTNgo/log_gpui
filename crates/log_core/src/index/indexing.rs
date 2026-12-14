@@ -84,10 +84,10 @@ pub(crate) enum Outcome {
 /// Indexing's state, shared with whoever shows the file.
 #[derive(Debug, Default)]
 pub struct Indexed {
-    /// Readers take it with `read_recursive`: a view holds it while the rows
+    /// Readers take it with `read` (a `RecursiveRwLock`): a view holds it while the rows
     /// it reads lock it again, and a plain read would wait behind a writer
     /// waiting for the view.
-    pub data: parking_lot::RwLock<IndexedData>,
+    pub data: parking_lot::RecursiveRwLock<IndexedData>,
     /// Bytes of the source when Indexing started.
     total: std::sync::atomic::AtomicU64,
     /// Whether the file locked on the fast reader.
@@ -99,7 +99,7 @@ impl Indexed {
     pub(crate) fn from_data(data: IndexedData) -> Self {
         let total = data.file.lines.end();
         Self {
-            data: parking_lot::RwLock::new(data),
+            data: parking_lot::RecursiveRwLock::new(data),
             total: std::sync::atomic::AtomicU64::new(total),
             ..Self::default()
         }

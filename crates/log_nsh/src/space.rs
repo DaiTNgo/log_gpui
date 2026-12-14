@@ -746,7 +746,7 @@ impl Space {
         let mut tail: VecDeque<usize> = VecDeque::with_capacity(CLOCK_TRIES);
         {
             // Each file's index is locked once, not once a row.
-            let data: Vec<_> = self.files.iter().map(|f| f.parsed.indexed.as_ref().map(|ix| ix.indexed.data.read_recursive())).collect();
+            let data: Vec<_> = self.files.iter().map(|f| f.parsed.indexed.as_ref().map(|ix| ix.indexed.data.read())).collect();
             for row in from..n {
                 let meta = self.at(row).and_then(|(f, line)| data.get(f)?.as_ref()?.file.meta.get(line).copied());
                 levels.push(match meta.and_then(|m| crate::file::level_marker(m.level())) {

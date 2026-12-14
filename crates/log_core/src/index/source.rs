@@ -93,7 +93,7 @@ pub struct DiskSource {
     /// Parked (`park`) while it stayed open: it stays open again once
     /// shown again.
     parked: AtomicBool,
-    open: parking_lot::RwLock<Option<(File, HandleLease)>>,
+    open: parking_lot::RecursiveRwLock<Option<(File, HandleLease)>>,
 }
 
 impl DiskSource {
@@ -116,7 +116,7 @@ impl DiskSource {
             let lease = self.budget.acquire()?;
             *open = Some((File::open(&self.path)?, lease));
         }
-        let open = parking_lot::RwLockWriteGuard::downgrade(open);
+        let open = parking_lot::RecursiveRwLockWriteGuard::downgrade(open);
         f(&open.as_ref().expect("opened above").0)
     }
 }

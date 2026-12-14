@@ -294,7 +294,7 @@ impl IndexCache {
         keep: &[String],
     ) -> std::io::Result<()> {
         let (bytes, fingerprint, lines) = {
-            let data = indexed.data.read_recursive();
+            let data = indexed.data.read();
             let fingerprint = super::file::fingerprint_of(source, data.file.lines.end());
             let locked = indexed.locked.load(std::sync::atomic::Ordering::Acquire);
             (encode(&data, locked), fingerprint, data.file.len())

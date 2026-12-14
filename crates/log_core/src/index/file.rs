@@ -118,7 +118,7 @@ impl IndexedFile {
     /// The file `source` as Indexing (with `options`) read it into `indexed`.
     pub fn new(source: Arc<dyn ByteSource>, indexed: Arc<Indexed>, options: IndexOptions) -> Self {
         let fingerprint = {
-            let end = indexed.data.read_recursive().file.lines.end();
+            let end = indexed.data.read().file.lines.end();
             Mutex::new(fingerprint_of(&*source, end))
         };
         let generations = Mutex::new(vec![GenerationStart { pos: 0, first_number: 1, generation: 0, mark: None }]);
@@ -177,25 +177,25 @@ impl IndexedFile {
 
     /// Lines indexed.
     pub fn len(&self) -> usize {
-        self.indexed.data.read_recursive().file.len()
+        self.indexed.data.read().file.len()
     }
 
     /// The metadata of line `n` (0-based).
     pub fn meta(&self, n: usize) -> Option<LineMeta> {
-        self.indexed.data.read_recursive().file.meta.get(n).copied()
+        self.indexed.data.read().file.meta.get(n).copied()
     }
 
     /// The longest value (in characters) of each column and field of the
     /// lines indexed so far: nothing is read from the file.
     pub fn max_chars(&self) -> crate::column::FieldMaxChars {
-        self.indexed.data.read_recursive().max_chars.clone()
+        self.indexed.data.read().max_chars.clone()
     }
 
     /// The `k` longest lines from line `from` on (0-based, longest first)
     /// and their lengths in bytes, line breaks included, from the Line
     /// Index: nothing is read from the file.
     pub fn longest_lines_from(&self, from: usize, k: usize) -> Vec<(usize, u64)> {
-        self.indexed.data.read_recursive().file.lines.longest_n_from(from, k)
+        self.indexed.data.read().file.lines.longest_n_from(from, k)
     }
 
     /// The entry of line `n` (0-based) if the cache has it: nothing is read.
@@ -221,7 +221,7 @@ impl IndexedFile {
         // the block is read again (once; after that it is not kept).
         for attempt in 0..2 {
             let block = {
-                let data = self.indexed.data.read_recursive();
+                let data = self.indexed.data.read();
                 let len = data.file.len();
                 if n >= len {
                     return None;
@@ -259,7 +259,7 @@ impl IndexedFile {
         // Checked and kept under the index's lock: `extend` takes it to
         // write before it forgets a row it read again, so a row read before
         // is either seen changed here or forgotten after.
-        let data = self.indexed.data.read_recursive();
+        let data = self.indexed.data.read();
         let last = block.end() - 1;
         let same = data.file.lines.span(last).is_some_and(|(start, len)| {
             let lens = block.lens.iter().sum::<u64>();
@@ -294,7 +294,7 @@ impl IndexedFile {
         // As `entry`: read again once when a Live file's last line changed.
         for attempt in 0..2 {
             let block = {
-                let data = self.indexed.data.read_recursive();
+                let data = self.indexed.data.read();
                 let (start, end) = (lines.start + first, (lines.start + last + 1).min(data.file.len()));
                 if start >= end {
                     return out;
@@ -327,7 +327,7 @@ impl IndexedFile {
         // locked to write only to add the lines (lean-view-memory, decision
         // 9). What it holds is looked at under a short read lock.
         let (end, count, last_span) = {
-            let data = self.indexed.data.read_recursive();
+            let data = self.indexed.data.read();
             let count = data.file.len();
             (data.file.lines.end(), count, count.checked_sub(1).and_then(|n| data.file.lines.span(n)))
         };
@@ -374,7 +374,7 @@ impl IndexedFile {
         // next call finds nothing new.
         let more = want < (len - from) as usize;
         let (removed, overflowed) = {
-            let data = self.indexed.data.read_recursive();
+            let data = self.indexed.data.read();
             let removed = match cut_last {
                 Some((last, _)) => Some(self.read_back(&data, last)?),
                 None => None,
@@ -450,7 +450,7 @@ mod tests {
         file.flush().unwrap();
         let indexed = open(file.path());
         let all = {
-            let data = indexed.indexed.data.read_recursive();
+            let data = indexed.indexed.data.read();
             let mut parser = LineParser::new();
             read_entries(&*indexed.source, &data.file, 0..data.file.len(), &mut parser).unwrap()
         };

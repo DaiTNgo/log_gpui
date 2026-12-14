@@ -9,14 +9,14 @@
 //!   its file's column, and its time through its file's `LineMeta`.
 //!
 //! Each reading takes the files' locks once (`ViewIndex::read`), with
-//! `read_recursive`: the rows read meanwhile lock the same files again.
+//! `read` (a `RecursiveRwLock`): the rows read meanwhile lock the same files again.
 
 use super::merge::{add_up_totals, value_id};
 use super::{ColumnIndex, ColumnMap, FilterIndex, MISSING, Source};
 use crate::index::indexing::{Indexed, IndexedData};
 use crate::index::meta::{NO_TIME, seconds};
 use crate::index::view_rows::ViewRows;
-use parking_lot::RwLockReadGuard;
+use parking_lot::RecursiveRwLockReadGuard;
 use std::sync::Arc;
 
 /// Where the open view's Filter columns and times come from.
@@ -116,8 +116,8 @@ impl SpaceIndex {
     /// files' Indexing read them. None when only a build from scratch gives
     /// the columns (a column came or overflowed, too many values).
     pub fn appended(&self, rows: &ViewRows, from: usize, untimed: Vec<bool>) -> Option<SpaceIndex> {
-        let guards: Vec<Option<RwLockReadGuard<IndexedData>>> =
-            self.files.iter().map(|f| f.as_ref().map(|f| f.data.read_recursive())).collect();
+        let guards: Vec<Option<RecursiveRwLockReadGuard<IndexedData>>> =
+            self.files.iter().map(|f| f.as_ref().map(|f| f.data.read())).collect();
         let own: Vec<Option<&FilterIndex>> = guards.iter().map(|g| g.as_ref().map(|d| &d.filter)).collect();
         // A column a file has and the space does not: built again.
         let known = |source: &Source| self.meta.columns.iter().any(|c| &c.source == source);
@@ -311,10 +311,10 @@ impl ViewIndex {
     pub fn read<'a>(&'a self, rows: &'a ViewRows) -> ViewIndexRead<'a> {
         match self {
             Self::Owned(index) => ViewIndexRead::Owned(index),
-            Self::File(indexed) => ViewIndexRead::File(indexed.data.read_recursive()),
+            Self::File(indexed) => ViewIndexRead::File(indexed.data.read()),
             Self::Space(space) => ViewIndexRead::Space {
                 space,
-                files: space.files.iter().map(|f| f.as_ref().map(|f| f.data.read_recursive())).collect(),
+                files: space.files.iter().map(|f| f.as_ref().map(|f| f.data.read())).collect(),
                 rows,
             },
         }
@@ -335,8 +335,8 @@ impl ViewIndex {
 /// time of a row come from `ids` and `effective_timestamp`.
 pub enum ViewIndexRead<'a> {
     Owned(&'a FilterIndex),
-    File(RwLockReadGuard<'a, IndexedData>),
-    Space { space: &'a SpaceIndex, files: Vec<Option<RwLockReadGuard<'a, IndexedData>>>, rows: &'a ViewRows },
+    File(RecursiveRwLockReadGuard<'a, IndexedData>),
+    Space { space: &'a SpaceIndex, files: Vec<Option<RecursiveRwLockReadGuard<'a, IndexedData>>>, rows: &'a ViewRows },
 }
 
 impl std::ops::Deref for ViewIndexRead<'_> {
