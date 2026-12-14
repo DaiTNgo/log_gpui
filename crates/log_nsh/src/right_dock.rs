@@ -41,7 +41,6 @@ const EDIT_ERR_X: f32 = 42.0;
 pub fn right_dock(w: Ws) -> impl IntoElement {
     let Ws { side, panel, cols, fh, .. } = w;
     let merged = move || w.merged();
-    fh.start(w);
     // No Log Space open: nothing to filter, so no dock (⌘⌥B's choice is kept for later).
     when(move || side.get() && !w.tabs.with(|v| v.is_empty()), move || {
         let body = dynamic(move || match panel.get() {

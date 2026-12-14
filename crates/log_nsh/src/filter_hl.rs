@@ -6,7 +6,7 @@
 //! in [`FilterHl::passing`] for the Focus Pane. A Highlight Rule paints the
 //! background of every row it matches.
 
-use crate::state::Ws;
+use crate::state::{TabView, Ws};
 use log_core::column_key::ColumnKey;
 use log_core::filter::{FilterPass, FilterState, parse_time_bound};
 use log_core::filter_index::{ColumnIndex, ViewIndexRead};
@@ -16,7 +16,7 @@ use log_core::rows::Rows;
 use log_core::search_expr::{Matcher, parse};
 use nsh_core::prelude::*;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// The six hues of a new Highlight Rule's swatches, from the Highlight Palette.
 pub const RULE_HUES: [Hue; 6] = [Hue::Orange, Hue::Amber, Hue::Green, Hue::Blue, Hue::Purple, Hue::Pink];
@@ -203,6 +203,14 @@ impl Latest {
     }
 }
 
+/// A new number for a work started (the passing rows, the paints, the
+/// Focus Tabs' lines), of any View: never the same twice, so the result of
+/// one View mirrored into the window never passes for another's.
+pub(crate) fn next_work() -> u64 {
+    static WORKS: AtomicU64 = AtomicU64::new(0);
+    WORKS.fetch_add(1, Ordering::Relaxed) + 1
+}
+
 /// Whether a run's result may be written: its flag is not set (no newer run
 /// started since) and it is the run counted last.
 pub(crate) fn run_commits(cancel: &AtomicBool, current: u64, seq: u64) -> bool {
@@ -263,12 +271,12 @@ pub struct FilterHl {
     /// The rule row under the pointer: it shows its grip.
     pub hover: Signal<Option<u64>>,
     next_id: Signal<u64>,
-    /// Counts the works started, so an older result never replaces a newer one.
-    seq: Signal<u64>,
-    pass_seq: Signal<u64>,
+    /// The work of the passing rows counted last (`next_work`), so an older
+    /// result never replaces a newer one. The window's View's (`Ws::user_view`).
+    pub(crate) pass_seq: Signal<u64>,
     /// The runs under way of the passing rows and of the paints.
-    pass_run: Latest,
-    paint_run: Latest,
+    pub(crate) pass_run: Latest,
+    pub(crate) paint_run: Latest,
 }
 
 impl FilterHl {
@@ -295,7 +303,6 @@ impl FilterHl {
             dragged: signal(false),
             hover: signal(None),
             next_id: signal(1),
-            seq: signal(0),
             pass_seq: signal(0),
             pass_run: Latest::new(),
             paint_run: Latest::new(),
@@ -310,16 +317,10 @@ impl FilterHl {
         self.rules.set(rules);
     }
 
-    fn next_seq(self) -> u64 {
-        let s = self.seq.get_untracked() + 1;
-        self.seq.set(s);
-        s
-    }
-
-    /// Works the columns, the passing rows and the paints out again whenever
-    /// the shown Log Space, the Filter or the rules change. Called once.
+    /// Keeps New rule's color among the Theme's swatches, and works the
+    /// window's View's Filter columns, passing rows and paints out
+    /// ([`start_view`]). Called once, by the root component.
     pub fn start(self, w: Ws) {
-        let Ws { file, time_from, time_to, .. } = w;
         let fh = self;
         let theme_gen = w.theme.generation;
         effect(move || {
@@ -335,88 +336,7 @@ impl FilterHl {
                 fh.new_color.set(now[at]);
             }
         });
-        // The columns of the space shown; its first rows in the panel.
-        effect(move || {
-            let Some(sp) = file.get() else {
-                fh.columns.set(Vec::new());
-                return;
-            };
-            let id = sp.key();
-            spawn(async move {
-                let space = sp.space.clone();
-                let Ok(cols) = blocking(move || space.with_rows(|_, idx| idx.columns_in_use().filter(|c| c.key != "stream").map(ColInfo::of).collect::<Vec<_>>())).await else { return };
-                if file.with_untracked(|f| f.as_ref().map(|f| f.key())) != Some(id) {
-                    return;
-                }
-                if fh.shown.get_untracked().is_empty() {
-                    let first: Vec<String> = ["source", "level", "module"].iter().filter(|k| cols.iter().any(|c| &c.key == *k)).filter(|k| **k != "source" || sp.space.is_merged()).map(|k| k.to_string()).collect();
-                    fh.shown.set(first);
-                }
-                fh.columns.set(cols);
-            });
-        });
-        // The rows that pass.
-        effect(move || {
-            // A Filter changed again stops the run of the one before.
-            let cancel = fh.pass_run.start();
-            let Some(sp) = file.get() else {
-                fh.passing.set(None);
-                return;
-            };
-            let mut f = fh.filter.get();
-            f.set_time_range(&time_from.get(), &time_to.get());
-            let seq = fh.next_seq();
-            fh.pass_seq.set(seq);
-            let (id, space) = (sp.key(), sp.space);
-            spawn(async move {
-                let stop = cancel.clone();
-                let Ok(Some(rows)) = blocking(move || {
-                    let n = space.len();
-                    if !f.is_applied() {
-                        return Some(FilterPass::All { rows: n });
-                    }
-                    space.with_rows(|rows, idx| {
-                        let newest = idx.time_span().map(|(_, last)| last);
-                        let range = (resolve(&f.time_range.from, newest), resolve(&f.time_range.to, newest));
-                        f.set_time_range(&range.0, &range.1);
-                        f.evaluate_cancellable(idx, rows, &stop).map(FilterPass::from)
-                    })
-                })
-                .await
-                else {
-                    return;
-                };
-                // A run stopped since (a newer Filter, another Log Space) never writes.
-                if pass_commits(&cancel, fh.pass_seq.get_untracked(), seq) {
-                    fh.passing.set(Some(Passing { space: id, seq, rows }));
-                }
-            });
-        });
-        // The paint of each row.
-        effect(move || {
-            // Rules changed again stop the run of the ones before.
-            let cancel = fh.paint_run.start();
-            let Some(sp) = file.get() else {
-                fh.paints.set(None);
-                return;
-            };
-            let rules: Vec<Rule> = fh.rules.get().into_iter().filter(|r| r.on).collect();
-            let seq = fh.next_seq();
-            let (id, space) = (sp.key(), sp.space);
-            if rules.is_empty() {
-                fh.paints.set(Some(Paints { space: id, seq, rows: Arc::new(Vec::new()), colors: Vec::new() }));
-                return;
-            }
-            spawn(async move {
-                let colors: Vec<u32> = rules.iter().map(|r| r.color).collect();
-                let stop = cancel.clone();
-                let Ok(Some(rows)) = blocking(move || space.with_rows(|rows, idx| paint(&rules, rows, idx, &stop))).await else { return };
-                // A run stopped since (rules changed, another Log Space) never writes.
-                if fh.paints.with_untracked(|p| paint_commits(&cancel, p.as_ref(), seq)) {
-                    fh.paints.set(Some(Paints { space: id, seq, rows: Arc::new(rows), colors }));
-                }
-            });
-        });
+        start_view(w.user_view(), w);
     }
 
     /// Adds the rule typed in New rule; says why when it cannot.
@@ -644,6 +564,108 @@ impl Default for FilterHl {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Works the Filter columns, the passing rows and the paints of View `v`
+/// out again whenever its Log Space, its Filter or the Project's Highlight
+/// Rules change: the window's View (`FilterHl::start`) and each Agent Tab's
+/// (`TabView::new`), under the View's owner. A run stops only the run of the
+/// same View before it.
+pub fn start_view(v: TabView, w: Ws) {
+    let TabView { file, filter, time_from, time_to, filter_columns, columns, passing, paints, runs, .. } = v;
+    let rules = w.fh.rules;
+    // The columns of the space shown; its first rows in the panel.
+    effect(move || {
+        // An Agent Tab shows: its own are worked out, and mirrored in.
+        if v.mirrored(w) {
+            return;
+        }
+        let Some(sp) = file.get() else {
+            columns.set(Vec::new());
+            return;
+        };
+        let id = sp.key();
+        spawn(async move {
+            let space = sp.space.clone();
+            let Ok(cols) = blocking(move || space.with_rows(|_, idx| idx.columns_in_use().filter(|c| c.key != "stream").map(ColInfo::of).collect::<Vec<_>>())).await else { return };
+            if v.mirrored_now(w) || file.with_untracked(|f| f.as_ref().map(|f| f.key())) != Some(id) {
+                return;
+            }
+            if filter_columns.get_untracked().is_empty() {
+                let first: Vec<String> = ["source", "level", "module"].iter().filter(|k| cols.iter().any(|c| &c.key == *k)).filter(|k| **k != "source" || sp.space.is_merged()).map(|k| k.to_string()).collect();
+                filter_columns.set(first);
+            }
+            columns.set(cols);
+        });
+    });
+    // The rows that pass.
+    effect(move || {
+        // A Filter changed again stops the run of the one before.
+        let cancel = runs.pass.start();
+        if v.mirrored(w) {
+            return;
+        }
+        let Some(sp) = file.get() else {
+            passing.set(None);
+            return;
+        };
+        let mut f = filter.get();
+        f.set_time_range(&time_from.get(), &time_to.get());
+        let seq = next_work();
+        runs.pass_seq.set(seq);
+        let (id, space) = (sp.key(), sp.space);
+        spawn(async move {
+            let stop = cancel.clone();
+            let Ok(Some(rows)) = blocking(move || {
+                let n = space.len();
+                if !f.is_applied() {
+                    return Some(FilterPass::All { rows: n });
+                }
+                space.with_rows(|rows, idx| {
+                    let newest = idx.time_span().map(|(_, last)| last);
+                    let range = (resolve(&f.time_range.from, newest), resolve(&f.time_range.to, newest));
+                    f.set_time_range(&range.0, &range.1);
+                    f.evaluate_cancellable(idx, rows, &stop).map(FilterPass::from)
+                })
+            })
+            .await
+            else {
+                return;
+            };
+            // A run stopped since (a newer Filter, another Log Space) never writes.
+            if pass_commits(&cancel, runs.pass_seq.get_untracked(), seq) {
+                passing.set(Some(Passing { space: id, seq, rows }));
+            }
+        });
+    });
+    // The paint of each row.
+    effect(move || {
+        // Rules changed again stop the run of the ones before.
+        let cancel = runs.paint.start();
+        if v.mirrored(w) {
+            return;
+        }
+        let Some(sp) = file.get() else {
+            paints.set(None);
+            return;
+        };
+        let rules: Vec<Rule> = rules.get().into_iter().filter(|r| r.on).collect();
+        let seq = next_work();
+        let (id, space) = (sp.key(), sp.space);
+        if rules.is_empty() {
+            paints.set(Some(Paints { space: id, seq, rows: Arc::new(Vec::new()), colors: Vec::new() }));
+            return;
+        }
+        spawn(async move {
+            let colors: Vec<u32> = rules.iter().map(|r| r.color).collect();
+            let stop = cancel.clone();
+            let Ok(Some(rows)) = blocking(move || space.with_rows(|rows, idx| paint(&rules, rows, idx, &stop))).await else { return };
+            // A run stopped since (rules changed, another Log Space) never writes.
+            if paints.with_untracked(|p| paint_commits(&cancel, p.as_ref(), seq)) {
+                paints.set(Some(Paints { space: id, seq, rows: Arc::new(rows), colors }));
+            }
+        });
+    });
 }
 
 /// `-15m` / `-30s` / `-2h` back from `newest` (seconds), as a number of

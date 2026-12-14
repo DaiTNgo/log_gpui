@@ -17,7 +17,7 @@ use crate::filter_hl::Rule;
 use crate::focus_pane::FTab;
 use crate::kept_bookmarks::Saved;
 use crate::space::Space;
-use crate::state::{Cols, Ws};
+use crate::state::{Cols, GroupId, ViewId, Ws};
 use log_core::filter::FilterState;
 use log_core::workspace::ViewMode;
 use nsh_core::prelude::*;
@@ -405,13 +405,37 @@ impl SpaceEntry {
     }
 }
 
-/// A tab: a Log Space (`part` None) or one of its files shown alone.
+/// A tab: a Log Space (`part` None) or one of its files shown alone. The
+/// user's tab, or an Agent Tab of an Agent Group (`group`, ADR-0025). A tab
+/// is one of a kind by `(space, part, group)`: the user has one tab of a Log
+/// Space or File View, and each Agent Group one more.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct TabRef {
     pub space: u64,
     pub part: Option<usize>,
     #[serde(default)]
     pub pinned: bool,
+    /// The View it shows (`state::View`): the user's ([`ViewId::USER`], the
+    /// window's own signals) or an Agent Tab's own. Never written for the
+    /// user's tabs, so `spaces.json` stays as it was.
+    #[serde(default, skip_serializing_if = "ViewId::is_user")]
+    pub view: ViewId,
+    /// The Agent Group of an Agent Tab; None: the user's tab. A tab with a
+    /// group is for the session only: [`SpacesFile::now`] never writes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<GroupId>,
+}
+
+impl TabRef {
+    /// The user's tab of the Log Space `space` (or its file `part` alone).
+    pub fn user(space: u64, part: Option<usize>) -> Self {
+        TabRef { space, part, pinned: false, view: ViewId::USER, group: None }
+    }
+
+    /// Whether it is the user's tab, not an Agent Tab.
+    pub fn is_user(&self) -> bool {
+        self.group.is_none()
+    }
 }
 
 /// What `spaces.json` holds: every Log Space (without its lines), the tabs
@@ -443,16 +467,25 @@ impl SpacesFile {
         SpacesFile { version: SPACES_VERSION, spaces: Vec::new(), tabs: Vec::new(), active: None, rules: Vec::new() }
     }
 
-    /// The Log Spaces and tabs as they are now, the view shown kept in its
-    /// Log Space (or File View) first.
+    /// The Log Spaces and the user's tabs as they are now, the view shown
+    /// kept in its Log Space (or File View) first. Agent Tabs are for the
+    /// session only (ADR-0025): not written. While one shows, the window
+    /// holds its View, not the user's (kept when it showed), and the tab
+    /// written as shown is the user's tab that showed before it.
     pub fn now(w: Ws) -> Self {
         let mut spaces = w.spaces.get_untracked();
-        if let Some((id, part)) = w.view_key() {
-            if let Some(e) = spaces.iter_mut().find(|e| e.id == id) {
-                e.keep_view(part, ViewState::capture(w));
+        let user = w.shown.get_untracked().is_user();
+        if user {
+            if let Some((id, part)) = w.view_key() {
+                if let Some(e) = spaces.iter_mut().find(|e| e.id == id) {
+                    e.keep_view(part, ViewState::capture(w));
+                }
             }
         }
-        SpacesFile { version: SPACES_VERSION, spaces, tabs: w.tabs.get_untracked(), active: w.shown_tab(), rules: w.fh.rules.get_untracked() }
+        let tabs: Vec<TabRef> = w.tabs.with_untracked(|v| v.iter().filter(|t| t.is_user()).copied().collect());
+        let key = if user { w.view_key() } else { w.user_key() };
+        let active = key.and_then(|(id, part)| tabs.iter().position(|t| t.space == id && t.part == part));
+        SpacesFile { version: SPACES_VERSION, spaces, tabs, active, rules: w.fh.rules.get_untracked() }
     }
 
     pub fn to_json(&self) -> String {
@@ -461,8 +494,12 @@ impl SpacesFile {
 
     pub fn from_json(s: &str) -> Result<Self, serde_json::Error> {
         let mut f: SpacesFile = serde_json::from_str(s)?;
-        // A tab of a Log Space that is not there, or a shown tab past the end, is dropped.
-        f.tabs.retain(|t| f.spaces.iter().any(|e| e.id == t.space));
+        // A tab of a Log Space that is not there, an Agent Tab (never
+        // written), or a shown tab past the end, is dropped.
+        f.tabs.retain(|t| t.is_user() && f.spaces.iter().any(|e| e.id == t.space));
+        for t in &mut f.tabs {
+            t.view = ViewId::USER;
+        }
         if f.active.is_some_and(|a| a >= f.tabs.len()) {
             f.active = None;
         }
@@ -711,7 +748,7 @@ mod tests {
         e.part_views.insert(1, ViewState { time_from: "-15m".into(), ..ViewState::default() });
         e.bookmarks = vec![Saved { list: 1, note: "n".into(), paths: vec!["/x/api.log".into()], lines: vec![(0, 3)] }];
         round_trip(&e);
-        round_trip(&TabRef { space: 7, part: Some(1), pinned: true });
+        round_trip(&TabRef { pinned: true, ..TabRef::user(7, Some(1)) });
         // Its own Log Format (ADR-0022) is kept.
         e.format = Some(log_core::log_format::FormatChoice::Format("fmt-1".into()));
         round_trip(&e);
@@ -750,7 +787,7 @@ mod tests {
         let mut e = SpaceEntry::new(3, "auth".into(), SpaceKind::Static, ViewState::default());
         e.sources = vec![SourceSpec::Local("/x/auth.log".into())];
         e.names = vec!["auth.log".into()];
-        let f = SpacesFile { version: SPACES_VERSION, spaces: vec![e], tabs: vec![TabRef { space: 3, part: None, pinned: false }], active: Some(0), rules: Vec::new() };
+        let f = SpacesFile { version: SPACES_VERSION, spaces: vec![e], tabs: vec![TabRef::user(3, None)], active: Some(0), rules: Vec::new() };
         let v: serde_json::Value = serde_json::from_str(&f.to_json()).unwrap();
         let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
         keys.sort();
@@ -789,9 +826,21 @@ mod tests {
     #[test]
     fn tabs_of_missing_spaces_and_a_shown_tab_past_the_end_are_dropped() {
         let f = SpacesFile::from_json(r#"{"version":1,"spaces":[{"id":1,"name":"a","kind":"Static","sources":[]}],"tabs":[{"space":9,"part":null},{"space":1,"part":null}],"active":4}"#).unwrap();
-        assert_eq!(f.tabs, vec![TabRef { space: 1, part: None, pinned: false }]);
+        assert_eq!(f.tabs, vec![TabRef::user(1, None)]);
         assert_eq!(f.active, None);
         assert!(SpacesFile::from_json("{not json").is_err());
+    }
+
+    #[test]
+    fn a_users_tab_is_written_as_before_and_an_agent_tab_never_reads_back() {
+        // The user's tab writes no `view` or `group`: `spaces.json` is as it was.
+        let v = serde_json::to_value(TabRef::user(3, Some(1))).unwrap();
+        let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort();
+        assert_eq!(keys, ["part", "pinned", "space"]);
+        // An Agent Tab in a file (written by hand) is dropped when read.
+        let f = SpacesFile::from_json(r#"{"version":1,"spaces":[{"id":1,"name":"a","kind":"Static","sources":[]}],"tabs":[{"space":1,"part":null},{"space":1,"part":null,"view":4,"group":2}],"active":0}"#).unwrap();
+        assert_eq!(f.tabs, vec![TabRef::user(1, None)]);
     }
 
     #[test]

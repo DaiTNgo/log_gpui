@@ -1,6 +1,8 @@
 //! The tab bar: the tabs of Log Spaces and File Views (`Ws::tabs`: a Log
-//! Space and each of its files shown alone have tabs of their own) then one
-//! per page. ✕ closes a tab; its Log Space stays in the sidebar.
+//! Space and each of its files shown alone have tabs of their own), the
+//! user's first, then each Agent Group's Agent Tabs, then one per page. ✕
+//! closes a tab; its Log Space stays in the sidebar. A tab is one of a kind
+//! by its Log Space, file and Agent Group (`TabRef`).
 
 use crate::kit::*;
 use crate::state::*;
@@ -29,11 +31,14 @@ pub fn tab_bar(w: Ws) -> View {
         // The tabs of Log Spaces and File Views; × closes one (its Log Space stays).
         .child(dynamic(move || {
             // A tab is current only while no page shows over it.
-            let shown = if w.page.with(|p| p.is_some()) { None } else { w.view_key_tracked() };
+            let shown = if w.page.with(|p| p.is_some()) { None } else { w.shown_tab_tracked() };
             let mut row = view().flex_row().items_stretch().overflow_hidden();
-            for (i, t) in tabs.get().into_iter().enumerate() {
+            // The user's tabs, then the Agent Groups' (each group's together).
+            let mut all: Vec<(usize, crate::saved::TabRef)> = tabs.get().into_iter().enumerate().collect();
+            all.sort_by_key(|(_, t)| t.group);
+            for (i, t) in all {
                 let (id, part) = (t.space, t.part);
-                let on = shown == Some((id, part));
+                let on = shown == Some(i);
                 // A File View's tab is its file's name.
                 let name = spaces
                     .with(|v| {
@@ -43,9 +48,10 @@ pub fn tab_bar(w: Ws) -> View {
                         })
                     })
                     .unwrap_or_default();
-                let key = match part {
-                    None => id.to_string(),
-                    Some(p) => format!("{id}-{p}"),
+                let key = match (t.group, part) {
+                    (Some(_), _) => format!("v{}", t.view.0),
+                    (None, None) => id.to_string(),
+                    (None, Some(p)) => format!("{id}-{p}"),
                 };
                 row = row.child(
                     view()
@@ -61,7 +67,7 @@ pub fn tab_bar(w: Ws) -> View {
                         .test_id(&format!("tab-{key}"))
                         .on_press(move || {
                             // Back from a page to the tab it covered: keep its line and scroll.
-                            if w.view_key_tracked() == Some((id, part)) {
+                            if w.shown_tab() == Some(i) {
                                 w.page.set(None);
                             } else {
                                 w.activate_tab(i);

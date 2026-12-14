@@ -95,3 +95,107 @@ waking the UI every tick while the server is idle.
   timed out is skipped.
 - Jobs must be short (read signals, take `Arc<Space>`, run a Command); do the
   row reading / scanning in `tokio::task::spawn_blocking` on the tokio side.
+
+# Agent Tabs' Views: findings of tasks 1.1 and 1.2 (openspec agent-group-mcp)
+
+Read 2026-12-14, before the per-tab View (tasks 2.1–2.7), and what that
+step then did. For the agents on the Agent Group UI and on Commands with a
+`Ctx` (tasks 3, 4).
+
+## 1.1 Inspector, `view_nav`, scrolling a View not on screen
+
+- **Inspector keeps nothing per tab.** `inspector.rs` reads `w.file` and
+  `w.selected` (the shown view) in memos/effects made where it is drawn
+  (`body`'s `block` memo and `seen` signal, `time_band`'s `looked`); its
+  only setting, Pretty, is a pref (`set.prefs`, window-wide). Showing
+  another View redraws it from `file`/`selected`: nothing to move into a View.
+- **`view_nav.rs`** (Next/Previous Bookmark, Break) reads `w.file`,
+  `w.selected` untracked and ends in `w.show_line(n)`. Bookmarks are the
+  Log Space's (`marks.kept`, by `SharedSpace::key`), shared by every View;
+  Breaks are the Live Log Space's (`live::shown`). To run on an Agent Tab it
+  needs the View's `file`/`selected` and, instead of `show_line`, only
+  `view.selected.set(..)` (task 4.3).
+- **`list.scroll_to_index` on a list not mounted is safe**: `ElementRef::send`
+  goes through `reach`, which does nothing while the ref has no node
+  (`node == 0`) or executor (nsh-core 0.9.0 `element/element_ref.rs`).
+  But `w.list` is the *window's* list: calling `w.show_line` for an Agent Tab
+  would scroll the user's rows. Call sites: `state.rs` (`show_line`,
+  `activate`, `show_view`), `grid.rs:248` (gutter click from the pane),
+  `focus_pane.rs` (`fp.list`, two). An Agent Tab sets only its `selected`;
+  `Ws::show_view` scrolls to it when the tab shows.
+
+## 1.2 Where the per-view state is read and written
+
+Before this step every one of these was one signal of the window, holding
+the shown tab's value only (`ViewState::capture`/`apply` on a tab switch).
+
+- `w.query` / `w.regex`: `search.rs` (effect, `position`), `view_bar.rs`
+  (field, colors), `history.rs` (note, put back), `focus_pane.rs` (bookmark
+  note), `bottom/mod.rs:200` (auto-show), `more_cmds.rs` (Regex command),
+  `mcp/tools.rs` (`get_state`), `diagnostics.rs` (redaction), `saved.rs`.
+- `w.selected`: `grid.rs` (gutter, rows), `inspector.rs` (6), `marks.rs`
+  (B, M targets), `view_nav.rs`, `search.rs::step`, `focus_pane.rs` (scroll
+  the pane, clicks), `palette_ui.rs` (Go to line), `live/mod.rs` (Clear),
+  `mcp/cmds.rs` (tests), `mcp/tools.rs`, `state.rs` (`show_line`, Undo).
+- `w.fh.filter`, `w.time_from`/`time_to`: `filter_hl.rs` (effects, edit,
+  Clear all, describe), `right_dock.rs` (Filter panel), `focus_pane.rs`
+  (note), `bottom/mod.rs`, `state.rs` (Undo::Filter), `saved.rs`.
+- `w.cols` / `w.det_cols`: `lib.rs` (keep_only effect), `settings.rs`
+  (Source Column), `right_dock.rs` (Columns), `state.rs` (hide/show all,
+  Undo::Cols, `view_cols`), `saved.rs`.
+- `w.search.found/error/pending`: `grid.rs` (paint, ruler), `view_bar.rs`,
+  `inspector.rs`, `focus_pane.rs`, `mcp/tools.rs`.
+- `w.fh.passing`, `w.fh.paints`, `w.fh.columns`: written only by
+  `FilterHl::start`; read by `focus_pane::list_lines` (passing),
+  `grid.rs:611` (paints), `right_dock.rs`, `state.rs::column_gone` (columns).
+- `w.fp.*`: `focus_pane.rs` (most), `grid.rs`, `history.rs`, `bottom/view.rs`.
+- Installers: `search::install` (lib.rs `App`), `fh.start` (was called in
+  `right_dock::right_dock`, i.e. in the UI tree: under the theme rebuild and
+  only while no Device tab shows; nothing depended on that order: the
+  effects only read signals), `focus_pane::install` (lib.rs `App`).
+- `search::GENERATION` was one static for the window and MCP never used it
+  (`search_rows` passes its own cancel).
+
+## What 2.1–2.7 did (the API to build on)
+
+- `state.rs`: `ViewId(u32)` (`ViewId::USER` = 0), `GroupId(u32)` (only the
+  key; the group table is task 3.1), `TabView` (named so: nsh's prelude has
+  an element `View`) with one signal per field: `file, query, regex, filter,
+  time_from, time_to, filter_columns, cols, det_cols, selected, focus_tabs,
+  focus_active, found, search_error, pending, passing, paints, columns,
+  listed`, its `owner` and its `runs` (`ViewRuns`: one `Latest` each for
+  Search, passing rows, paints; the last work of passing rows and lines).
+  `TabView::capture()` gives a `ViewState`; `TabView::new(w, id, &ViewState)`.
+- Installers, one per View, under its owner: `search::start(v, w)`,
+  `filter_hl::start_view(v, w)`, `focus_pane::list_lines(v, w)`, and the
+  View's `follow` (its `file` follows the tab's Log Space as read: a Live
+  batch, a read again). Work numbers come from `filter_hl::next_work()`
+  (one counter for all Views, so a mirrored result never equals another's).
+  `fh.start` now runs once, in `App`.
+- `Ws`: `shown: Signal<ViewId>`, `views: Signal<Vec<TabView>>`;
+  `w.user_view()` is the window's signals as a View; `w.view(id)`,
+  `w.tab_view(i)` (an Agent Tab's View, or the user's for the shown user
+  tab), `w.agent_tab(group, space, part)`, `w.open_agent_tab(group, space,
+  part) -> Option<ViewId>`, `w.show_view(id)`, `w.shown_tab_tracked()`,
+  `w.user_key()`. `close_tab` drops an Agent Tab's View.
+- **The user's tabs are as before**: they all show View 0 and still
+  `capture`/`apply` on a switch (design, decision 1). An Agent Tab's View is
+  shown by mirroring it into the window's signals, both ways
+  (`start_mirror`); meanwhile the window's own effects wait
+  (`TabView::mirrored`) and its results come from the View. So while an
+  Agent Tab shows, `w.query` etc. are that tab's, and the user's view lives
+  only in its `SpaceEntry` (kept by `show_view`). A Command acting on `user`
+  then must write the kept `ViewState` (or the user's tabs move to Views of
+  their own first).
+- `TabRef { view, group }` (`serde(default)`, not written for the user's
+  tabs, so `spaces.json` is unchanged); a tab is one of a kind by
+  `(space, part, group)`. `SpacesFile::now` writes the user's tabs only;
+  `from_json` drops a tab with a group. `let_go_unless_tabbed` counts every
+  tab in `w.tabs`, Agent Tabs too. Close Other/All Tabs leave Agent Tabs.
+  Remove Log Space closes its Agent Tabs first (Undo does not bring them).
+- Not done here, known: `Undo::Cols`/`Undo::Filter` key by `(space, part)`
+  only, so an Undo made on an Agent Tab could apply to the user's tab of the
+  same Log Space; Settings' Source Column updates only the window's `cols`;
+  Find's hits (`fp.hits`) are worked out for the shown View only; the
+  Bottom View may show by itself when an agent sets a first Search on the
+  Agent Tab the user is looking at (`bottom::auto_show`).

@@ -142,8 +142,10 @@ pub struct Fp {
     pub hover: Signal<Option<usize>>,
     /// A click in the pane selected the line: the pane does not scroll to it.
     pub(crate) from_pane: Signal<bool>,
-    /// Counts the works started (the lines, Find's hits), so an older result never replaces a newer one.
-    seq: Signal<u64>,
+    /// The work of the lines counted last (`filter_hl::next_work`; the
+    /// window's View's, `Ws::user_view`), and Find's: an older result never
+    /// replaces a newer one.
+    pub(crate) seq: Signal<u64>,
     find_seq: Signal<u64>,
     /// Find's scan under way: a newer Find stops it.
     find_run: crate::filter_hl::Latest,
@@ -177,12 +179,6 @@ impl Fp {
             list: element_ref(),
             find_field: element_ref(),
         }
-    }
-
-    fn next_seq(self) -> u64 {
-        let s = self.seq.get_untracked() + 1;
-        self.seq.set(s);
-        s
     }
 }
 
@@ -230,7 +226,7 @@ pub fn with_traces<R: Rows + ?Sized>(rows: &R, base: &[usize]) -> (Vec<usize>, V
 /// Find change; and registers the pane's commands. Called once.
 pub fn install(w: Ws) {
     let fp = w.fp;
-    list_lines(w);
+    list_lines(w.user_view(), w);
     find_hits(w);
 
     // The lines shown: only the hits while the Find Filter is on.
@@ -261,16 +257,23 @@ pub fn install(w: Ws) {
     commands(w);
 }
 
-/// The lines: Search ∩ Filter, with the stack traces after their lines.
-fn list_lines(w: Ws) {
-    let Ws { file, search, fh, fp, root, .. } = w;
+/// The lines of View `v`'s Focus Tabs: Search ∩ Filter, with the stack
+/// traces after their lines; the window's View (`install`) and each Agent
+/// Tab's (`TabView::new`), under the View's owner.
+pub(crate) fn list_lines(v: TabView, w: Ws) {
+    let TabView { file, found, passing, pending, listed, runs, owner, .. } = v;
     effect(move || {
+        let seq = crate::filter_hl::next_work();
+        runs.list_seq.set(seq);
+        // An Agent Tab shows: its own are worked out, and mirrored in.
+        if v.mirrored(w) {
+            return;
+        }
         let sp = file.get();
-        let m = search.found.get();
-        let pass = fh.passing.get();
-        let seq = fp.next_seq();
+        let m = found.get();
+        let pass = passing.get();
         let Some(sp) = sp else {
-            fp.listed.set(Listed { seq, ..Listed::default() });
+            listed.set(Listed { seq, ..Listed::default() });
             return;
         };
         let key = sp.key();
@@ -284,10 +287,10 @@ fn list_lines(w: Ws) {
             _ => None,
         };
         if !searching && f_rows.is_none() {
-            fp.listed.set(Listed { space: key, seq, notice: Some(NO_CONDITION.to_string()), ..Listed::default() });
+            listed.set(Listed { space: key, seq, notice: Some(NO_CONDITION.to_string()), ..Listed::default() });
             return;
         }
-        root.run(|| {
+        owner.run(|| {
             spawn(async move {
                 let space = sp.space.clone();
                 let Ok((rows, cont)) = blocking(move || {
@@ -302,11 +305,11 @@ fn list_lines(w: Ws) {
                 else {
                     return;
                 };
-                if fp.seq.get_untracked() != seq {
+                if runs.list_seq.get_untracked() != seq {
                     return;
                 }
-                let notice = (rows.is_empty() && !search.pending.get_untracked()).then(|| NONE_PASSES.to_string());
-                fp.listed.set(Listed { space: key, seq, rows: Arc::new(rows), cont: Arc::new(cont), notice });
+                let notice = (rows.is_empty() && !pending.get_untracked()).then(|| NONE_PASSES.to_string());
+                listed.set(Listed { space: key, seq, rows: Arc::new(rows), cont: Arc::new(cont), notice });
             });
         });
     });
