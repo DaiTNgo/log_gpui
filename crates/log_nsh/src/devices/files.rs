@@ -46,16 +46,10 @@ mod tic {
 pub fn right_dock(w: Ws, name: String) -> impl IntoElement {
     let devs = w.dev;
     let n = name.clone();
-    let shows = computed(move || {
-        let rt = devs.rt_of(&n);
-        rt.dock && rt.view == DView::Shell && devs.get(&n).is_some_and(|d| d.supported())
-    });
+    let shows = computed(move || devs.rt_with(&n, |rt| rt.dock && rt.view == DView::Shell) && devs.get(&n).is_some_and(|d| d.supported()));
     when(move || shows.get(), move || {
         let n = name.clone();
-        let panel = computed(move || {
-            let rt = devs.rt_of(&n);
-            (rt.panel, matches!(rt.conn, Conn::On | Conn::Lost))
-        });
+        let panel = computed(move || devs.rt_with(&n, |rt| (rt.panel, matches!(rt.conn, Conn::On | Conn::Lost))));
         let n = name.clone();
         let body = dynamic(move || match panel.get() {
             // Built untracked: what the panel reads while it is built must not
@@ -90,7 +84,7 @@ fn footer(w: Ws, name: String) -> View {
     let devs = w.dev;
     let btn = |p: DPanel, path: &'static str, tip: &'static str, id: &'static str| {
         let (n, n2, n3) = (name.clone(), name.clone(), name.clone());
-        let on = move || devs.rt_of(&n).panel == p;
+        let on = move || devs.rt_with(&n, |rt| rt.panel) == p;
         let on2 = on.clone();
         box_btn(size::ROW_H, size::BTN_SM, radius::MD)
             .relative()
@@ -98,7 +92,7 @@ fn footer(w: Ws, name: String) -> View {
             .test_id(id)
             .on_press(move || devs.update(&n2, |rt| rt.panel = p))
             .child(icon(path, size::ICON).text_color(move || rgb(if on2() { pal::ACCENT.get() } else { pal::MUTED.get() })))
-            .child(when(move || p == DPanel::Transfers && devs.rt_of(&n3).running() > 0, || view().absolute().top(px(sp::XXS)).right(px(sp::TINY)).w(px(XFER_DOT)).h(px(XFER_DOT)).rounded(px(radius::FULL)).bg(rgb(pal::ACCENT.get())).test_id("dev-xdot")))
+            .child(when(move || p == DPanel::Transfers && devs.rt_with(&n3, |rt| rt.running()) > 0, || view().absolute().top(px(sp::XXS)).right(px(sp::TINY)).w(px(XFER_DOT)).h(px(XFER_DOT)).rounded(px(radius::FULL)).bg(rgb(pal::ACCENT.get())).test_id("dev-xdot")))
     };
     let n = name.clone();
     view()
@@ -156,24 +150,45 @@ fn files_panel(w: Ws, name: String) -> View {
     // Asking before a Delete, and the name of a new folder: only while this panel shows.
     let confirm: Signal<Option<Vec<(String, bool)>>> = signal(None);
     let new_folder: Signal<Option<String>> = signal(None);
+    let state = files_of(w.dev, &name);
     view()
         .flex_1()
         .min_h(px(0.0))
         .test_id("dev-files-panel")
-        .child(toolbar(w, &name, confirm, new_folder))
+        .child(toolbar(w, &name, state, confirm, new_folder))
         .child(path_row(w, &name))
         .child(new_folder_row(w, &name, new_folder))
         .child(ask_delete(w, &name, confirm))
-        .child(list_box(w, &name))
-        .child(selection(w, &name))
+        .child(list_box(w, &name, state))
+        .child(selection(w, &name, state))
+}
+
+/// What the toolbar, the list and the selection show of the Device's runtime state, in one memo:
+/// they are made again only when this changes, not at every transfer chunk or tick of
+/// `w.dev.rt`. The path counts only as a glob (it decides what a glob picks): typing a folder
+/// in the path field, which writes `rt.path` per keystroke, does not make the list again.
+fn files_of(devs: super::Devs, name: &str) -> Memo<Rt> {
+    let n = name.to_string();
+    computed(move || {
+        devs.rt_with(&n, |rt| Rt {
+            conn: rt.conn,
+            path: if device::is_glob(&rt.path) { rt.path.clone() } else { String::new() },
+            dir: rt.dir.clone(),
+            entries: rt.entries.clone(),
+            ticks: rt.ticks.clone(),
+            menu: rt.menu.clone(),
+            follow_cwd: rt.follow_cwd,
+            ..Rt::default()
+        })
+    })
 }
 
 /// The icon-only toolbar: Upload, Download, New folder, Delete, Follow the Shell's folder, Refresh.
-fn toolbar(w: Ws, name: &str, confirm: Signal<Option<Vec<(String, bool)>>>, new_folder: Signal<Option<String>>) -> impl IntoElement {
+fn toolbar(w: Ws, name: &str, state: Memo<Rt>, confirm: Signal<Option<Vec<(String, bool)>>>, new_folder: Signal<Option<String>>) -> impl IntoElement {
     let devs = w.dev;
     let n = name.to_string();
     dynamic(move || {
-        let rt = devs.rt_of(&n);
+        let rt = state.get();
         let picks = picked(&rt);
         let names: Vec<String> = picks.iter().map(|p| p.rsplit('/').next().unwrap_or(p).to_string()).collect();
         let (a, b, c, d) = (n.clone(), n.clone(), n.clone(), n.clone());
@@ -228,7 +243,7 @@ fn toolbar(w: Ws, name: &str, confirm: Signal<Option<Vec<(String, bool)>>>, new_
                     super::sync_cwd(w, &c, true);
                 },
             ))
-            .child(tool(tic::REFRESH, "Refresh".to_string(), "dev-refresh", true, false, move || super::list(w, &d, &devs.rt_of(&d).path)))
+            .child(tool(tic::REFRESH, "Refresh".to_string(), "dev-refresh", true, false, move || super::list(w, &d, &devs.rt_with(&d, |rt| rt.path.clone()))))
     })
 }
 
@@ -236,10 +251,10 @@ fn toolbar(w: Ws, name: &str, confirm: Signal<Option<Vec<(String, bool)>>>, new_
 fn path_row(w: Ws, name: &str) -> View {
     let devs = w.dev;
     let n = name.to_string();
-    let path_sig = signal(devs.rt_of(&n).path);
+    let path_sig = signal(devs.rt_with(&n, |rt| rt.path.clone()));
     let n2 = n.clone();
     // Files moves by itself (a folder clicked, the Shell's folder): the field follows.
-    let follow_path = computed(move || devs.rt_of(&n2).path);
+    let follow_path = computed(move || devs.rt_with(&n2, |rt| rt.path.clone()));
     effect(move || {
         let p = follow_path.get();
         if path_sig.get_untracked() != p {
@@ -247,7 +262,7 @@ fn path_row(w: Ws, name: &str) -> View {
         }
     });
     let (n3, n4, n5) = (n.clone(), n.clone(), n.clone());
-    let up_dir = computed(move || devs.rt_of(&n5).dir);
+    let up_dir = computed(move || devs.rt_with(&n5, |rt| rt.dir.clone()));
     view()
         .flex_none()
         .px(px(sp::MD))
@@ -264,7 +279,7 @@ fn path_row(w: Ws, name: &str) -> View {
                     let n = n3.clone();
                     let up = up_dir.get() != "/";
                     tool(tic::UP, if up { "Up one folder".to_string() } else { "At the top folder".to_string() }, "dev-up", up, false, move || {
-                        let dir = devs.rt_of(&n).dir;
+                        let dir = devs.rt_with(&n, |rt| rt.dir.clone());
                         let parent = device::dir_of(dir.trim_end_matches('/'));
                         super::list(w, &n, &parent);
                     })
@@ -298,9 +313,9 @@ fn path_row(w: Ws, name: &str) -> View {
                                 return;
                             }
                             path_sig.set(s.to_string());
-                            let rt = devs.rt_of(&n4);
+                            let cur = devs.rt_with(&n4, |rt| rt.dir.clone());
                             let dir = device::dir_of(s);
-                            if dir != rt.dir && (s.ends_with('/') || device::is_glob(s)) {
+                            if dir != cur && (s.ends_with('/') || device::is_glob(s)) {
                                 super::list(w, &n4, s);
                             } else {
                                 devs.update(&n4, |rt| rt.path = s.to_string());
@@ -391,11 +406,10 @@ fn ask_delete(w: Ws, name: &str, confirm: Signal<Option<Vec<(String, bool)>>>) -
 /// What will be read, Open a copy, Follow. Always there, so a row ticked
 /// near the foot does not go under it (ticket 23, row 6): with nothing
 /// ticked it says how to pick and its buttons are off.
-fn selection(w: Ws, name: &str) -> impl IntoElement {
-    let devs = w.dev;
+fn selection(w: Ws, name: &str, state: Memo<Rt>) -> impl IntoElement {
     let n = name.to_string();
     dynamic(move || {
-        let rt = devs.rt_of(&n);
+        let rt = state.get();
         let picks = picked(&rt);
         let names: Vec<String> = picks.iter().map(|p| p.rsplit('/').next().unwrap_or(p).to_string()).collect();
         let what = if picks.is_empty() {
@@ -440,11 +454,10 @@ fn selection(w: Ws, name: &str) -> impl IntoElement {
 }
 
 /// The list: a header, then a row per file (or why there is none).
-fn listing(w: Ws, name: &str) -> impl IntoElement {
-    let devs = w.dev;
+fn listing(w: Ws, name: &str, state: Memo<Rt>) -> impl IntoElement {
     let n = name.to_string();
     dynamic(move || {
-        let rt = devs.rt_of(&n);
+        let rt = state.get();
         let mut v = view().pb(px(sp::SM)).test_id("dev-files");
         v = v.child(
             view()
@@ -477,14 +490,14 @@ fn listing(w: Ws, name: &str) -> impl IntoElement {
 }
 
 /// The list in its scroll; files dragged over it: drop them to upload here.
-fn list_box(w: Ws, name: &str) -> View {
+fn list_box(w: Ws, name: &str, state: Memo<Rt>) -> View {
     let devs = w.dev;
-    let list = listing(w, name);
+    let list = listing(w, name, state);
     let (n, nd) = (name.to_string(), name.to_string());
-    let drop_note = when(move || devs.rt_of(&nd).dropping, {
+    let drop_note = when(move || devs.rt_with(&nd, |rt| rt.dropping), {
         let n = name.to_string();
         move || {
-            let dir = devs.rt_of(&n).dir;
+            let dir = devs.rt_with(&n, |rt| rt.dir.clone());
             view()
                 .absolute()
                 .top(px(0.0))
@@ -688,9 +701,9 @@ fn transfers_panel(w: Ws, name: String) -> View {
     let devs = w.dev;
     let n = name.clone();
     view().flex_1().child(dynamic(move || {
-        let rt = devs.rt_of(&n);
-        let done = rt.transfers.iter().filter(|t| t.finished).count();
-        let running = rt.transfers.len() - done;
+        let transfers = devs.rt_with(&n, |rt| rt.transfers.clone());
+        let done = transfers.iter().filter(|t| t.finished).count();
+        let running = transfers.len() - done;
         let n2 = n.clone();
         let mut v = view()
             .child(
@@ -719,10 +732,10 @@ fn transfers_panel(w: Ws, name: String) -> View {
                     }),
             )
             .test_id("dev-transfers");
-        if rt.transfers.is_empty() {
+        if transfers.is_empty() {
             return v.child(text("No transfers yet. Upload, download or drop files in Files.").font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::FAINT.get())).p(px(sp::XL)));
         }
-        for t in rt.transfers {
+        for t in transfers {
             let pct = t.pct();
             let state = match (&t.error, t.finished) {
                 (Some(e), _) => format!("Failed: {e}"),

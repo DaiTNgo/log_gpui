@@ -47,8 +47,8 @@ pub fn center(w: Ws, name: String) -> View {
     let n = name.clone();
     let mode = computed(move || {
         let Some(d) = devs.get(&n) else { return Mode::Missing };
-        let rt = devs.rt_of(&n);
-        if rt.view == DView::Settings {
+        let (shows, conn, log) = devs.rt_with(&n, |rt| (rt.view, rt.conn, rt.log));
+        if shows == DView::Settings {
             return Mode::Settings;
         }
         if !d.supported() {
@@ -56,8 +56,8 @@ pub fn center(w: Ws, name: String) -> View {
         }
         // Connecting prints its steps and questions in the Shell, as `ssh` does in a terminal;
         // after a failure the Shell stays, with why and "Press Enter to try again".
-        match rt.conn {
-            Conn::Off if !rt.log => Mode::Off,
+        match conn {
+            Conn::Off if !log => Mode::Off,
             _ => Mode::Shell,
         }
     });
@@ -125,11 +125,11 @@ fn centered(c: View) -> View {
 }
 
 fn off(w: Ws, name: String) -> View {
-    let rt = w.dev.rt_of(&name);
+    let error = w.dev.rt_with(&name, |rt| rt.error.clone());
     let n = name.clone();
     let mut c = card().child(ui(format!("Not connected. Files show once {name} is connected.")).text_color(rgb(pal::FG2.get())));
-    if !rt.error.is_empty() {
-        c = c.child(text(format!("Last try: {}", rt.error)).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::ERROR.get())).test_id("dev-error"));
+    if !error.is_empty() {
+        c = c.child(text(format!("Last try: {error}")).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::ERROR.get())).test_id("dev-error"));
     }
     centered(c.child(view().flex_row().child(button("Connect", "dev-connect", true, move || super::connect(w, &n)))))
 }
@@ -247,7 +247,7 @@ fn unsupported(w: Ws, name: String) -> View {
 fn shell(w: Ws, name: String) -> View {
     let devs = w.dev;
     let n = name.clone();
-    let lost = when(move || devs.rt_of(&n).conn == Conn::Lost, {
+    let lost = when(move || devs.rt_with(&n, |rt| rt.conn) == Conn::Lost, {
         let n = name.clone();
         move || {
             let rt = devs.rt_of(&n);
@@ -295,7 +295,7 @@ fn shell(w: Ws, name: String) -> View {
         });
     let menu_at = signal((0.0f32, 0.0f32));
     let n3 = name.clone();
-    let menu = when(move || devs.rt_of(&n3).shell_menu, {
+    let menu = when(move || devs.rt_with(&n3, |rt| rt.shell_menu), {
         let n = name.clone();
         move || {
             let (x, y) = menu_at.get();
@@ -378,13 +378,17 @@ pub fn status_bar(w: Ws, name: String) -> View {
     let dock = |p: LeftPanel, path: &'static str, label: &'static str, id: &'static str| {
         bar_btn(path, label, id, move || left.get() == Some(p), move || left.set(if left.get() == Some(p) { None } else { Some(p) }))
     };
+    // The bar reads the Device's runtime state through memos of what it shows: a transfer chunk,
+    // a cwd tick or another Device's write runs neither of its two regions.
+    let n = name.clone();
+    let linked = computed(move || devs.rt_with(&n, |rt| (rt.conn, rt.latency)));
     let n = name.clone();
     let state = dynamic(move || {
         let Some(d) = devs.get(&n) else { return view() };
-        let rt = devs.rt_of(&n);
-        let (t, c) = match (d.supported(), rt.conn) {
+        let (conn, latency) = linked.get();
+        let (t, c) = match (d.supported(), conn) {
             (false, _) => (format!("{} · not built yet", d.kind.label()), pal::HINT.get()),
-            (_, Conn::On) => (rt.latency.map_or("Connected".to_string(), |l| format!("Connected · {l} ms")), pal::OK_TEXT.get()),
+            (_, Conn::On) => (latency.map_or("Connected".to_string(), |l| format!("Connected · {l} ms")), pal::OK_TEXT.get()),
             (_, Conn::Lost) => ("Connection lost · retrying".to_string(), pal::WARN_TEXT.get()),
             (_, Conn::Connecting) => ("Connecting…".to_string(), pal::HINT.get()),
             (_, Conn::Off) => ("Not connected".to_string(), pal::HINT.get()),
@@ -394,22 +398,23 @@ pub fn status_bar(w: Ws, name: String) -> View {
             .items_center()
             .gap(px(sp::MD))
             .min_w(px(0.0))
-            .child(dot(dot_color(rt.conn), STATE_DOT))
+            .child(dot(dot_color(conn), STATE_DOT))
             .child(ui(t).min_w(px(STATE_W)).flex_none().text_size(px(font::MONO)).text_color(rgb(c)).test_id("dev-state"))
             .child(mono(d.address()).text_size(px(font::SM)).truncate().text_color(rgb(pal::FAINT.get())).label("Address and user of this Device").test_id("dev-addr"))
     });
     let n = name.clone();
+    let shape = computed(move || devs.rt_with(&n, |rt| (rt.view, rt.running(), rt.dock, rt.panel)));
+    let n = name.clone();
     let right = dynamic(move || {
         let Some(d) = devs.get(&n) else { return view() };
-        let rt = devs.rt_of(&n);
-        let settings = rt.view == DView::Settings;
-        let running = rt.running();
+        let (vw, running, dock_on, panel) = shape.get();
+        let settings = vw == DView::Settings;
         let mut v = view().flex_row().items_center().gap(px(sp::SM));
         if settings {
             v = v.child(ui("Changes apply on the next connect").text_size(px(font::MONO)).text_color(rgb(pal::FAINT.get())).mr(px(sp::SM)));
         }
         // Uploads do not take over the dock: this chip says they run, and opens Transfers.
-        let transfers_shown = rt.dock && rt.panel == DPanel::Transfers && !settings && d.supported();
+        let transfers_shown = dock_on && panel == DPanel::Transfers && !settings && d.supported();
         if running > 0 && !transfers_shown {
             let n2 = n.clone();
             v = v.child(
@@ -441,7 +446,7 @@ pub fn status_bar(w: Ws, name: String) -> View {
         // In the corner where the dock's own hide button sits while it shows.
         // The slot is always kept, empty when there is nothing to show, so the
         // gear never moves under the pointer (ticket 23, row 2).
-        if !rt.dock && !settings && d.supported() {
+        if !dock_on && !settings && d.supported() {
             let n4 = n.clone();
             v = v.child(bar_btn(ic::RIGHT_DOCK, "Show the right dock: Files, Transfers  ⌘⌥B", "dev-show-dock", || false, move || devs.update(&n4, |rt| rt.dock = true)));
         } else {
