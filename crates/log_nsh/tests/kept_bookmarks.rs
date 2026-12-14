@@ -97,6 +97,14 @@ fn bookmarks_tsv_moves_into_its_log_space_once_and_bookmarks_stay_with_it() {
     app.type_text("id:bm-2-note", "slow on purpose").unwrap();
     settle(&mut app, 200);
 
+    // The file written meanwhile (quit saves the same way, `save_now`) holds it with its note,
+    // though the tab is still open: a Note letter writes no `w.spaces`, the save folds it in.
+    settle(&mut app, 900);
+    let written: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(cfg.join("spaces.json")).unwrap()).unwrap();
+    let mut notes: Vec<(u64, String)> = written["spaces"][0]["bookmarks"].as_array().unwrap().iter().map(|b| (b["list"].as_u64().unwrap(), b["note"].as_str().unwrap().to_string())).collect();
+    notes.sort();
+    assert_eq!(notes, vec![(1, String::new()), (1, "slow on purpose".to_string()), (2, String::new())], "spaces.json: {written}");
+
     // The tab closed and the Log Space opened again from the sidebar: all three are there.
     app.press("id:close-tab-1").unwrap();
     settle(&mut app, 300);
