@@ -759,12 +759,16 @@ fn typed_parts(w: Ws) -> (String, String, String) {
 
 /// A chip per Device whose files can be followed; the typed one is chosen.
 fn device_chips(w: Ws) -> impl IntoElement {
+    // A memo of the typed Device's name: the folder and the file name typed
+    // after it do not make the chips again.
+    let typed = computed(move || typed_parts(w).0);
     dynamic(move || {
-        let (cur, _, _) = typed_parts(w);
+        let cur = typed.get();
         let mut v = view().flex_row().items_center().gap(px(sp::XS));
         for d in followable(w) {
             let here = d.name == cur;
-            let nq = on_device(&w.pk.q.get_untracked(), &d.name);
+            // Worked out at the press: the chips no longer follow each keystroke.
+            let name = d.name.clone();
             v = v.child(
                 view()
                     .h(px(size::BTN_SM))
@@ -778,7 +782,7 @@ fn device_chips(w: Ws) -> impl IntoElement {
                     .bg(rgb(if here { pal::SELECTED.get() } else { pal::BG.get() }))
                     .cursor_pointer()
                     .test_id(&format!("pk-chip-{}", d.name))
-                    .on_press(move || crate::picker_ui::nav(w, nq.clone()))
+                    .on_press(move || crate::picker_ui::nav(w, on_device(&w.pk.q.get_untracked(), &name)))
                     .child(ui(d.name.clone()).text_size(px(font::SM)).text_color(rgb(if here { pal::ACCENT.get() } else { pal::MUTED.get() }))),
             );
         }
@@ -851,11 +855,13 @@ fn start_row(w: Ws) -> impl IntoElement {
 /// Into: a new Live Log Space or one following this Device (Copy: a new Static one).
 fn into_row(w: Ws) -> impl IntoElement {
     let o = w.pk.opt;
+    // A memo of the typed Device's name, so the folder and file name typed after it leave the row alone.
+    let typed = computed(move || typed_parts(w).0);
     dynamic(move || {
         if o.copy.get() {
             return orow("Into", view().child(ui("a new Static Log Space").text_size(px(font::MONO)).text_color(rgb(pal::FG2.get()))));
         }
-        let (d, _, _) = typed_parts(w);
+        let d = typed.get();
         let items = into_opts(w, &d, true).into_iter().filter(|x| x.ok).take(4).map(|x| (if x.id.ends_with("-new") { "New Log Space".to_string() } else { x.label.trim_end_matches(" (Live)").to_string() }, x.on, x.id, x.pick)).collect();
         orow("Into", seg(items))
     })

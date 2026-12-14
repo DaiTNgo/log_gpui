@@ -219,6 +219,54 @@ pub fn local_into(w: Ws) -> Option<u64> {
     w.pk.into.get().filter(|id| into_ok(w, *id, follow))
 }
 
+/// One open Log Space as the Into choice shows it: the part of `w.spaces`
+/// that a Live batch does not change.
+#[derive(Clone, PartialEq)]
+struct IntoRow {
+    id: u64,
+    name: String,
+    /// Whether the files can go into it, the way the picker opens them.
+    ok: bool,
+    /// What the menu says: "Static · 3 files", or why it is off.
+    hint: String,
+}
+
+/// What the Into choice reads of the open Log Spaces, as memos with
+/// `PartialEq`: `w.spaces` is written by every Live batch, and these change
+/// only when a Log Space comes, goes, is renamed or changes its files.
+#[derive(Clone, Copy)]
+struct IntoNow {
+    id: Memo<Option<u64>>,
+    rows: Memo<Vec<IntoRow>>,
+}
+
+fn into_now(w: Ws) -> IntoNow {
+    let id = computed(move || local_into(w));
+    let rows = computed(move || {
+        let follow = w.pk.opt.follow_local.get();
+        let spaces: Vec<(u64, String, SpaceKind, usize)> = w.spaces.with(|v| v.iter().map(|e| (e.id, e.name.clone(), e.kind, e.names.len())).collect());
+        spaces
+            .into_iter()
+            .map(|(id, name, kind, n)| {
+                let live = kind == SpaceKind::Live;
+                let files = format!("{}", plural(n, "file"));
+                let ok = into_ok(w, id, follow);
+                let hint = if ok {
+                    if live { format!("Live · {files}") } else { format!("Static · {files}") }
+                } else {
+                    match (follow, live) {
+                        (true, false) => "Static — can't follow".to_string(),
+                        (true, true) => format!("Live on {}", crate::os_words::shown_device_here(&crate::live::device_of(w, id).unwrap_or_default())),
+                        (false, _) => "Live — opens no files as they are".to_string(),
+                    }
+                };
+                IntoRow { id, name, ok, hint }
+            })
+            .collect()
+    });
+    IntoNow { id, rows }
+}
+
 /// What the picker opens on this Mac: the files ticked or typed (not
 /// Archives, when following: what is inside one cannot grow).
 pub fn local_targets(w: Ws) -> Vec<PathBuf> {
@@ -331,12 +379,12 @@ impl PkNames {
 }
 
 /// The Name fields under the list: the new Log Space's, then one per file.
-fn names_panel(w: Ws) -> View {
+fn names_panel(w: Ws, now: IntoNow) -> View {
     let names = w.pk.names;
     // Rebuilt only when the files change, so typing keeps the caret in its field.
     let body = dynamic(move || {
         let paths = Rc::new(local_named(w));
-        let into_new = local_into(w).is_none();
+        let into_new = now.id.get().is_none();
         let mut v = view().py(px(sp::XXS)).gap(px(sp::XS));
         if paths.is_empty() {
             return v;
@@ -381,7 +429,8 @@ fn names_panel(w: Ws) -> View {
         } else {
             // Into an open Log Space: its name, off, in the field's place, so
             // the rows keep their places (ticket 20).
-            let into = local_into(w).and_then(|id| w.spaces.with(|v| v.iter().find(|e| e.id == id).map(|e| e.name.clone()))).unwrap_or_default();
+            // Read by the text itself, so a rename does not make the fields again.
+            let into = move || SharedString::from(now.id.get().and_then(|id| now.rows.with(|r| r.iter().find(|x| x.id == id).map(|x| x.name.clone()))).unwrap_or_default());
             v = v.child(
                 view().flex_row().items_center().child(label("Name")).child(
                     view()
@@ -648,9 +697,9 @@ fn local_what(w: Ws, targets: &[PathBuf], entries: &[(PathBuf, String)]) -> Stri
     }
 }
 
-fn local_into_text(w: Ws) -> String {
+fn local_into_text(w: Ws, now: IntoNow) -> String {
     let follow = w.pk.opt.follow_local.get();
-    match local_into(w).and_then(|id| w.spaces.with(|v| v.iter().find(|e| e.id == id).map(|e| e.name.clone()))) {
+    match now.id.get().and_then(|id| now.rows.with(|r| r.iter().find(|x| x.id == id).map(|x| x.name.clone()))) {
         Some(n) => n,
         None if follow => "a new Live Log Space".into(),
         None => "a new Static Log Space".into(),
@@ -658,40 +707,40 @@ fn local_into_text(w: Ws) -> String {
 }
 
 /// The open Log Spaces the files of this Mac could go into, the others dimmed with why.
-fn local_into_opts(w: Ws, seg_ids: bool) -> Vec<Opt> {
+fn local_into_opts(w: Ws, now: IntoNow, seg_ids: bool) -> Vec<Opt> {
     let follow = w.pk.opt.follow_local.get();
-    let into = local_into(w);
+    let into = now.id.get();
     let pk_into = w.pk.into;
     let mut v = vec![opt(if follow { "a new Live Log Space" } else { "a new Static Log Space" }, "", into.is_none(), if seg_ids { "pk-into-seg-new" } else { "pk-into-new" }, move || pk_into.set(None))];
-    for e in w.spaces.get() {
-        let id = e.id;
-        let live = e.kind == SpaceKind::Live;
-        let n = e.names.len();
-        let files = format!("{}", plural(n, "file"));
-        if into_ok(w, id, follow) {
-            let hint = if live { format!("Live · {files}") } else { format!("Static · {files}") };
-            v.push(opt(e.name.clone(), hint, into == Some(id), if seg_ids { format!("pk-into-seg-{id}") } else { format!("pk-into-{id}") }, move || pk_into.set(Some(id))));
+    for r in now.rows.get() {
+        let id = r.id;
+        if r.ok {
+            v.push(opt(r.name, r.hint, into == Some(id), if seg_ids { format!("pk-into-seg-{id}") } else { format!("pk-into-{id}") }, move || pk_into.set(Some(id))));
         } else {
-            let why = match (follow, live) {
-                (true, false) => "Static — can't follow".to_string(),
-                (true, true) => format!("Live on {}", crate::os_words::shown_device_here(&crate::live::device_of(w, id).unwrap_or_default())),
-                (false, _) => "Live — opens no files as they are".to_string(),
-            };
-            v.push(opt_off(e.name.clone(), why, format!("pk-into-off-{id}")));
+            v.push(opt_off(r.name, r.hint, format!("pk-into-off-{id}")));
         }
     }
     v
 }
 
-fn local_foot(w: Ws) -> View {
+/// Whether Open / Follow can go: something to open, and no name taken. A
+/// memo's body (see `picker_foot`): the names read `w.spaces`.
+fn local_can(w: Ws) -> bool {
+    let o = w.pk.opt;
+    let targets = local_targets(w);
+    let has_entries = !o.follow_local.get() && o.entries.with(|e| !e.is_empty());
+    (!targets.is_empty() || has_entries) && w.pk.names.chosen(w, &local_named(w)).is_some()
+}
+
+fn local_foot(w: Ws, now: IntoNow, can: Memo<bool>) -> View {
     let o = w.pk.opt;
     let follow = o.follow_local.get();
     let targets = local_targets(w);
     let entries = if follow { Vec::new() } else { o.entries.get() };
     let what = local_what(w, &targets, &entries);
-    let can = (!targets.is_empty() || !entries.is_empty()) && w.pk.names.chosen(w, &local_named(w)).is_some();
+    let can = can.get();
     // Nothing to open yet: no sentence and no Options, only the list.
-    let parts = if what.is_empty() { Vec::new() } else { vec![tok(w, if follow { "Follow" } else { "Open" }, "lhow", "pk-lhow"), word(what.clone()), word("in"), tok(w, local_into_text(w), "into", "pk-into")] };
+    let parts = if what.is_empty() { Vec::new() } else { vec![tok(w, if follow { "Follow" } else { "Open" }, "lhow", "pk-lhow"), word(what.clone()), word("in"), tok(w, local_into_text(w, now), "into", "pk-into")] };
     let lhow = vec![
         opt("Open", "as they are · Static", !follow, "pk-lhow-open", move || o.follow_local.set(false)),
         opt("Follow", "as they grow · Live", follow, "pk-lhow-follow", move || o.follow_local.set(true)),
@@ -699,12 +748,13 @@ fn local_foot(w: Ws) -> View {
     foot(
         sentence(parts),
         if what.is_empty() { vec![go_button(if follow { "Follow" } else { "Open" }, "pk-open", false, || {})] } else { vec![options_button(w), go_button(if follow { "Follow" } else { "Open" }, "pk-open", can, move || go_local(w))] },
-        vec![pop_menu(w, "lhow", 14.0, "pk-lhow-menu", lhow), pop_menu(w, "into", 90.0, "pk-into-menu", local_into_opts(w, false))],
+        vec![pop_menu(w, "lhow", 14.0, "pk-lhow-menu", lhow), pop_menu(w, "into", 90.0, "pk-into-menu", local_into_opts(w, now, false))],
     )
 }
 
 fn local_options(w: Ws) -> View {
     let o = w.pk.opt;
+    let now = into_now(w);
     let read = dynamic(move || {
         let follow = o.follow_local.get();
         seg(vec![
@@ -712,8 +762,8 @@ fn local_options(w: Ws) -> View {
             ("Follow as they grow (Live)".into(), follow, "pk-read-live".into(), Rc::new(move || o.follow_local.set(true))),
         ])
     });
-    let into = dynamic(move || seg(local_into_opts(w, true).into_iter().filter(|x| x.ok).take(4).map(|x| (if x.id.ends_with("-new") { "New Log Space".to_string() } else { x.label }, x.on, x.id, x.pick)).collect()));
-    view().gap(px(sp::SM)).child(orow("Read", read)).child(orow("Into", into)).child(names_panel(w))
+    let into = dynamic(move || seg(local_into_opts(w, now, true).into_iter().filter(|x| x.ok).take(4).map(|x| (if x.id.ends_with("-new") { "New Log Space".to_string() } else { x.label }, x.on, x.id, x.pick)).collect()));
+    view().gap(px(sp::SM)).child(orow("Read", read)).child(orow("Into", into)).child(names_panel(w, now))
 }
 
 /// Opens `paths` into the Static Log Space `into`, or as a new one (the
@@ -1416,6 +1466,10 @@ fn options_panel(w: Ws) -> impl IntoElement {
 /// The sentence of what Enter does, for what is typed.
 fn picker_foot(w: Ws) -> impl IntoElement {
     let (pk_q, o) = (w.pk.q, w.pk.opt);
+    // What the foot reads of the open Log Spaces, as memos: a Live batch writes
+    // `w.spaces`, and the sentence only changes when these results do.
+    let now = into_now(w);
+    let can = computed(move || local_can(w));
     dynamic(move || {
         let q = pk_q.get();
         if q.trim().is_empty() {
@@ -1424,7 +1478,7 @@ fn picker_foot(w: Ws) -> impl IntoElement {
         } else if o.quick.get() || is_quick(w, &q) {
             quick_foot(w)
         } else if w.pk_local() {
-            local_foot(w)
+            local_foot(w, now, can)
         } else {
             crate::live::picker::footer(w)
         }

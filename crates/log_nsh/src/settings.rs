@@ -148,6 +148,10 @@ pub fn open(w: Ws, page: SetPage) {
 
 pub fn settings_page(w: Ws) -> View {
     let s = w.set;
+    // A memo, so a keystroke while already searching does not run the body
+    // again (the scroll, the title and `rows` keep their place; `rows` reads
+    // the text itself).
+    let searching_now = computed(move || s.q.with(|q| !q.trim().is_empty()));
     view()
         .flex_1()
         .min_h(px(0.0))
@@ -157,7 +161,7 @@ pub fn settings_page(w: Ws) -> View {
         .child(nav(w))
         .child(dynamic(move || {
             // Typing a search shows every match; else the page picked on the left.
-            let searching = s.q.with(|q| !q.trim().is_empty());
+            let searching = searching_now.get();
             let page = s.page.get();
             let (title, about) = if searching { ("Search".to_string(), "Settings of every page that match.".to_string()) } else { (page.label().to_string(), page.about()) };
             let body = if searching {
@@ -655,7 +659,9 @@ fn keymap_page(w: Ws) -> View {
             let km = s.keymap.get();
             let q = s.keys_q.get().trim().to_lowercase();
             let only = s.only_changed.get();
-            let rec = s.recording.get();
+            // The recording state is read by leaf bindings in each row, not here:
+            // starting or stopping a recording must not make every row again
+            // (the pressed one included).
             let mut list = view().test_id("keys-list");
             let mut n = 0;
             for c in Command::ALL {
@@ -666,8 +672,9 @@ fn keymap_page(w: Ws) -> View {
                     continue;
                 }
                 n += 1;
-                let editing = rec == Some(c);
-                let keys_text = if keys.is_empty() { "none".to_string() } else { keys.join(", ") };
+                let editing = move || s.recording.with(|r| *r == Some(c));
+                let no_keys = keys.is_empty();
+                let keys_text = if no_keys { "none".to_string() } else { keys.join(", ") };
                 list = list.child(
                     view()
                         .flex_row()
@@ -676,7 +683,7 @@ fn keymap_page(w: Ws) -> View {
                         .py(px(sp::SM))
                         .border_b(px(1.0))
                         .border_color(rgb(pal::LINE_FAINT.get()))
-                        .bg(rgb(if editing { pal::SELECTED.get() } else { pal::BG.get() }))
+                        .bg(move || rgb(if editing() { pal::SELECTED.get() } else { pal::BG.get() }))
                         .hover(|st| st.bg(rgb(pal::ROW_HOVER.get())))
                         .cursor_pointer()
                         .test_id(&format!("key-{}", c.id()))
@@ -708,11 +715,13 @@ fn keymap_page(w: Ws) -> View {
                                 .child(ui(c.name()))
                                 .child(mono(c.id()).text_size(px(font::CAP)).text_color(rgb(pal::GHOST.get())).truncate()),
                         )
-                        .child(view().w(px(KEYS_W)).child(if editing {
-                            ui("Press keys…  Esc cancels").text_size(px(font::SM)).text_color(rgb(pal::ACCENT.get()))
-                        } else {
-                            mono(keys_text).text_size(px(font::SM)).text_color(rgb(if keys.is_empty() { pal::GHOST.get() } else { pal::FG2.get() }))
-                        }))
+                        .child(view().w(px(KEYS_W)).child(dynamic(move || {
+                            if editing() {
+                                ui("Press keys…  Esc cancels").text_size(px(font::SM)).text_color(rgb(pal::ACCENT.get()))
+                            } else {
+                                mono(keys_text.clone()).text_size(px(font::SM)).text_color(rgb(if no_keys { pal::GHOST.get() } else { pal::FG2.get() }))
+                            }
+                        })))
                         .child(ui(if user { "User" } else { "Default" }).w(px(SOURCE_W)).text_size(px(font::SM)).text_color(rgb(if user { pal::ACCENT.get() } else { pal::FAINT.get() }))),
                 );
             }
@@ -733,6 +742,13 @@ fn keymap_page(w: Ws) -> View {
 // ----- Log Formats ----------------------------------------------------------
 
 fn formats_page(w: Ws) -> View {
+    // Who uses each format, as a memo: `w.spaces` is written by every Live
+    // batch, but this only changes when a Log Space starts or stops using one.
+    let users_of = computed(move || {
+        w.fmt.lib.get();
+        let spaces = w.loaded();
+        formats::library().into_iter().map(|f| (crate::log_format_ui::users(&spaces, &f.id), f.id)).collect::<Vec<(Vec<(String, usize)>, String)>>()
+    });
     view()
         .child(
             view().flex_row().child(spacer()).mb(px(sp::MD)).child(
@@ -750,10 +766,10 @@ fn formats_page(w: Ws) -> View {
         )
         .child(dynamic(move || {
             w.fmt.lib.get();
-            let spaces = w.loaded();
+            let by_format = users_of.get();
             let mut list = view().test_id("formats-list");
             for f in formats::library() {
-                let users = crate::log_format_ui::users(&spaces, &f.id);
+                let users = by_format.iter().find(|(_, id)| *id == f.id).map(|(u, _)| u.clone()).unwrap_or_default();
                 let files: usize = users.iter().map(|u| u.1).sum();
                 let (tag, tag_c, tag_bg) = match users.first() {
                     Some((name, _)) => (format!("used by {name}"), pal::OK_TEXT.get(), pal::OK_SOFT.get()),
