@@ -200,6 +200,8 @@ mod counts {
             t.counts.ruler_match_builds += 1;
             t.counts.ruler_matches += n;
         });
+    }
+
     /// A row's text tokenized for Syntax Color.
     pub(crate) fn row_syntax() {
         here(|t| t.counts.row_syntax += 1);

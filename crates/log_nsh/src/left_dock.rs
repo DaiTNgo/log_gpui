@@ -175,42 +175,127 @@ fn hovered(w: Ws, row: View, key: (u64, Option<usize>)) -> View {
     })
 }
 
-/// The dot of a Live Log Space that is connected.
+/// What the Log Spaces tree shows, and nothing more: the tree's region
+/// reads it through a memo, so a Live batch that only adds lines (it sets
+/// `spaces`, `file` and `live.info` again) does not make the rows again,
+/// nor their ⋯ slots and drop lines (reactive-overlay-close 03).
+#[derive(Clone, PartialEq)]
+enum Tree {
+    /// No Log Space: the note shown in its place.
+    Empty(String),
+    /// Every Log Space's row, and the key of the view the log tab shows.
+    Rows(Vec<SpaceRow>, Option<(u64, Option<usize>)>),
+}
 
-fn spaces_tree(w: Ws) -> View {
+/// One Log Space's row in the tree.
+#[derive(Clone, PartialEq)]
+struct SpaceRow {
+    id: u64,
+    name: String,
+    /// Its files are shown (not collapsed).
+    open: bool,
+    /// It has a tab open (none: its name is fainter).
+    open_tab: bool,
+    /// A Live one connected: a green dot.
+    connected: bool,
+    /// Live: `paused`, `3/4` files live, or nothing.
+    state: String,
+    tooltip: String,
+    files: Vec<FileRow>,
+}
+
+/// One file's row under its Log Space.
+#[derive(Clone, PartialEq)]
+struct FileRow {
+    name: String,
+    /// Its Device (a Live file) or `This Mac`.
+    device: String,
+    tooltip: String,
+    /// Not found when read.
+    missing: bool,
+    /// Most of its lines do not match the Log Space's Log Format.
+    mismatch: bool,
+}
+
+/// What the tree shows now (tracked).
+fn tree_of(w: Ws) -> Tree {
     let Ws { spaces, status, sb, .. } = w;
-    let mut v = view().py(px(sp::XS)).test_id("sidebar");
-    let all = spaces.get();
-    let shown = w.view_key_tracked();
-    if all.is_empty() {
+    if spaces.with(|v| v.is_empty()) {
         let msg = status.get();
         let msg = if msg.is_empty() || msg == "No Log Space" { "No Log Spaces yet. Open files or drop them on the window; each open shows up here.".to_string() } else { msg };
-        return v.child(text(msg).font_family(SANS).text_size(px(font::MONO)).line_height(px(NOTE_LINE_H)).text_color(rgb(pal::FAINT.get())).px(px(sp::XL2)).pt(px(sp::LG)).test_id("spaces-empty"));
+        return Tree::Empty(msg);
     }
+    let shown = w.view_key_tracked();
     let collapsed = sb.collapsed.get();
     let tabbed: Vec<u64> = w.tabs.with(|v| v.iter().map(|t| t.space).collect());
-    for (place, e) in all.into_iter().enumerate() {
+    let rows = spaces.with(|all| {
+        all.iter()
+            .map(|e| {
+                let id = e.id;
+                let connected = w.live.info.with(|m| m.get(&id).is_some_and(|i| i.files.iter().any(|f| f.live && f.lost.is_none())));
+                // Its files as read, or (no tab reads it) as kept: name, where it is,
+                // whether it was not found when read, and whether most of its lines
+                // do not match the Log Space's Log Format.
+                let files: Vec<(String, String, bool, bool)> = match &e.loaded {
+                    Some(sp) => sp.files.iter().map(|f| (f.name.clone(), crate::os_words::shown_source_here(&f.path.display().to_string()), f.missing, f.mismatch)).collect(),
+                    None => e.sources.iter().enumerate().map(|(i, s)| (e.names.get(i).cloned().unwrap_or_default(), crate::os_words::shown_source_here(&s.label()), false, false)).collect(),
+                };
+                let live = crate::live::sidebar(w, id);
+                let tooltip = match (files.as_slice(), &live) {
+                    (_, Some(l)) => l.tooltip.clone(),
+                    (fs, None) if e.kind == crate::saved::SpaceKind::Live => format!("Live Log Space · {}", plural(fs.len(), "file")),
+                    ([one], None) => format!("{} · Static", one.1),
+                    (fs, None) => format!("Static Log Space · {} files · {}", fs.len(), common_dir(fs.iter().map(|f| std::path::Path::new(&f.1)))),
+                };
+                let files = files
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (name, path, missing, mismatch))| FileRow {
+                        name,
+                        // A Live file is on its Device.
+                        device: live.as_ref().and_then(|l| l.devices.get(i).cloned()).map(|d| crate::os_words::shown_device_here(&d)).unwrap_or_else(|| crate::os_words::this_computer_here().to_string()),
+                        tooltip: match &live {
+                            Some(_) => path,
+                            None => format!("{path} · {}", crate::os_words::this_computer_here()),
+                        },
+                        missing,
+                        mismatch,
+                    })
+                    .collect();
+                SpaceRow {
+                    id,
+                    name: e.name.clone(),
+                    open: !collapsed.contains(&id),
+                    open_tab: tabbed.contains(&id),
+                    connected,
+                    state: live.map(|l| l.state).unwrap_or_default(),
+                    tooltip,
+                    files,
+                }
+            })
+            .collect()
+    });
+    Tree::Rows(rows, shown)
+}
+
+/// The Log Spaces tree, made from `tree` (read untracked by the caller's
+/// region, through its memo).
+fn spaces_tree(w: Ws, tree: Tree) -> View {
+    let sb = w.sb;
+    let v = view().py(px(sp::XS)).test_id("sidebar");
+    let (rows, shown) = match tree {
+        Tree::Empty(msg) => {
+            return v.child(text(msg).font_family(SANS).text_size(px(font::MONO)).line_height(px(NOTE_LINE_H)).text_color(rgb(pal::FAINT.get())).px(px(sp::XL2)).pt(px(sp::LG)).test_id("spaces-empty"));
+        }
+        Tree::Rows(rows, shown) => (rows, shown),
+    };
+    let mut v = v;
+    for (place, e) in rows.into_iter().enumerate() {
         let id = e.id;
-        // No tab open: its name is fainter. A Live one connected: a green dot.
-        let open_tab = tabbed.contains(&id);
-        let connected = w.live.info.with(|m| m.get(&id).is_some_and(|i| i.files.iter().any(|f| f.live && f.lost.is_none())));
-        // Its files as read, or (no tab reads it) as kept: name, where it is,
-        // whether it was not found when read, and whether most of its lines
-        // do not match the Log Space's Log Format.
-        let files: Vec<(String, String, bool, bool)> = match &e.loaded {
-            Some(sp) => sp.files.iter().map(|f| (f.name.clone(), crate::os_words::shown_source_here(&f.path.display().to_string()), f.missing, f.mismatch)).collect(),
-            None => e.sources.iter().enumerate().map(|(i, s)| (e.names.get(i).cloned().unwrap_or_default(), crate::os_words::shown_source_here(&s.label()), false, false)).collect(),
-        };
+        let files = e.files;
         let many = files.len() > 1;
-        let open = !collapsed.contains(&id);
+        let open = e.open;
         let on = shown == Some((id, None));
-        let live = crate::live::sidebar(w, id);
-        let tooltip = match (files.as_slice(), &live) {
-            (_, Some(l)) => l.tooltip.clone(),
-            (fs, None) if e.kind == crate::saved::SpaceKind::Live => format!("Live Log Space · {}", plural(fs.len(), "file")),
-            ([one], None) => format!("{} · Static", one.1),
-            (fs, None) => format!("Static Log Space · {} files · {}", fs.len(), common_dir(fs.iter().map(|f| std::path::Path::new(&f.1)))),
-        };
         // The chevron is its own target: only it collapses or expands.
         let chevron = if many {
             box_btn(size::ICON_LG, size::ICON_LG, radius::SM)
@@ -231,19 +316,20 @@ fn spaces_tree(w: Ws) -> View {
         } else {
             view().w(px(size::ICON_LG)).flex_none()
         };
-        let one_missing = !many && files.first().is_some_and(|f| f.2);
-        let mut row = row_of(if many { ic::STATIC } else { ic::FILE }, e.name.clone(), live.as_ref().map(|l| l.state.clone()).unwrap_or_default(), on, one_missing.then_some(id_missing(id, None)));
-        if !open_tab {
+        let one_missing = !many && files.first().is_some_and(|f| f.missing);
+        let mut row = row_of(if many { ic::STATIC } else { ic::FILE }, e.name, e.state, on, one_missing.then_some(id_missing(id, None)));
+        // No tab open: its name is fainter.
+        if !e.open_tab {
             row = row.opacity(alpha::DISABLED);
         }
         // A Live one connected: its green dot, at the row's end (in the ⋯'s slot).
-        let dot_id = connected.then(|| format!("space-{id}-connected"));
+        let dot_id = e.connected.then(|| format!("space-{id}-connected"));
         let row = row
             .flex_1()
             .min_w(px(0.0))
             .cursor_pointer()
             .test_id(&format!("space-{id}"))
-            .tooltip(tip(tooltip))
+            .tooltip(tip(e.tooltip))
             .on_press(move || {
                 // The press a drag ends with opens nothing.
                 if sb.dragged.get_untracked() {
@@ -273,24 +359,20 @@ fn spaces_tree(w: Ws) -> View {
             (id, None),
         ));
         if many && open {
-            for (i, (name, path, missing, mismatch)) in files.iter().enumerate() {
+            for (i, f) in files.into_iter().enumerate() {
                 let on = shown == Some((id, Some(i)));
                 let file_row = row_ground(view().h(px(size::ROW_H)).flex_row().items_center().pl(px(FILE_INDENT - sp::XS)), on).child(
-                        // A Live file is on its Device.
-                        row_of(ic::FILE, name.clone(), live.as_ref().and_then(|l| l.devices.get(i).cloned()).map(|d| crate::os_words::shown_device_here(&d)).unwrap_or_else(|| crate::os_words::this_computer_here().to_string()), on, missing.then(|| id_missing(id, Some(i))))
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .cursor_pointer()
-                            .test_id(&format!("space-{id}-file-{i}"))
-                            .tooltip(tip(match &live {
-                                Some(_) => path.clone(),
-                                None => format!("{path} · {}", crate::os_words::this_computer_here()),
-                            }))
-                            .on_press(move || w.open_entry(id, Some(i)))
-                            .on_context_menu(move |_: &ContextMenuEvent| w.popup_actions(Target::File(id, i))),
-                    );
+                    row_of(ic::FILE, f.name, f.device, on, f.missing.then(|| id_missing(id, Some(i))))
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .cursor_pointer()
+                        .test_id(&format!("space-{id}-file-{i}"))
+                        .tooltip(tip(f.tooltip))
+                        .on_press(move || w.open_entry(id, Some(i)))
+                        .on_context_menu(move |_: &ContextMenuEvent| w.popup_actions(Target::File(id, i))),
+                );
                 // Most of its lines do not match the Log Space's Log Format (ADR-0022).
-                let file_row = if *mismatch {
+                let file_row = if f.mismatch {
                     file_row.child(
                         view()
                             .flex_none()
@@ -404,10 +486,12 @@ pub fn left_dock(w: Ws) -> View {
         )
         .child(when(devices, move || crate::devices::dock::add_menu(w, more)))
     };
+    // The tree runs again only when what it shows changes, not on every Live batch.
+    let tree = computed(move || tree_of(w));
     let body = dynamic(move || match left.get() {
         Some(LeftPanel::Devices) => crate::devices::dock::panel(w),
         Some(LeftPanel::Commands) => crate::commands::dock::panel(w),
-        _ => spaces_tree(w),
+        _ => spaces_tree(w, tree.get()),
     });
     view()
         .w(move || px(crate::bottom::dock_w(w, true)))
