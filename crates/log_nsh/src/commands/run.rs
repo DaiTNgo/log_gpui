@@ -95,6 +95,10 @@ pub fn devices_for(w: Ws, c: &TermCmd) -> Result<Vec<Device>, String> {
     }
     let mut v: Vec<Device> = all.iter().filter(|&d| d.supported() && c.runs_on_kind(d.kind) && set.as_ref().is_none_or(|s| s.runs_on(Some(d)))).cloned().collect();
     if v.is_empty() {
+        // Types that cannot run commands: it runs nowhere, whatever is saved.
+        if let Some(why) = c.nowhere_error() {
+            return Err(why);
+        }
         // The command's types say why when its Set alone would have found one.
         let by_set = all.iter().any(|d| d.supported() && set.as_ref().is_none_or(|s| s.runs_on(Some(d))));
         return Err(match set.filter(|s| !s.devices.is_empty()) {

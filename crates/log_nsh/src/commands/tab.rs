@@ -301,58 +301,79 @@ fn edit_body(w: Ws, page: String) -> View {
     view().flex_1().min_h(px(0.0)).child(scroll().flex_1().min_h(px(0.0)).child(body))
 }
 
-/// "Runs on" (the Connection Types ticked) and "Ask before running", saved
-/// as they are ticked. Built again only when they change, not on a keystroke.
+/// "Connection Types" (the types ticked) and "Ask before running", saved as
+/// they are ticked. Only types that can run commands are offered, and the row
+/// shows only when two or more can (today only SSH can: it is not shown).
+/// Types from a hand-written file that name only types that cannot run
+/// commands are said in the row's place, with Clear; the file keeps them
+/// until then. ("Runs on" is the Devices of a Command Set, in the Commands
+/// dock.) Built again only when they change, not on a keystroke.
 fn run_rules(w: Ws, page: String) -> View {
     let p0 = page.clone();
     let state = computed(move || w.cmds.drafts.with(|m| m.get(&p0).map(|d| (d.types.clone(), d.ask))));
     view().child(dynamic(move || {
         let Some((types, ask)) = state.get() else { return view() };
-        let mut row = view().flex_row().flex_wrap().items_center().gap(px(sp::LG)).test_id("cmd-types").child(ui("Runs on").text_color(rgb(pal::MUTED.get())));
-        for k in DevKind::ALL {
+        let offered = DevKind::command_kinds();
+        let mut out = view().mt(px(sp::XXL));
+        let mut above = false;
+        if let Some(said) = model::nowhere_text(&types) {
             let p = page.clone();
-            row = row.child(
+            out = out.child(
                 view()
                     .flex_row()
-                    .items_center()
-                    .gap(px(sp::SM))
-                    .cursor_pointer()
-                    .tooltip(tip(k.help().to_string()))
-                    .test_id(&format!("cmd-type-{}", k.word()))
-                    .on_press(move || {
-                        set_field(w, &p, |d| {
-                            match d.types.iter().position(|x| *x == k) {
-                                Some(i) => {
-                                    d.types.remove(i);
-                                }
-                                None => d.types.push(k),
-                            }
-                            d.types.sort_by_key(|x| DevKind::ALL.iter().position(|y| y == x));
-                        })
-                    })
-                    .child(check(types.contains(&k)))
-                    .child(ui(k.label()).text_color(rgb(pal::FG2.get()))),
-            );
-        }
-        let hint = if types.is_empty() { "None ticked: every type that runs commands (SSH for now)".to_string() } else { "Not offered on a Device of another type".to_string() };
-        let p = page.clone();
-        view()
-            .mt(px(sp::XXL))
-            .child(row)
-            .child(ui(hint).mt(px(sp::SM)).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())))
-            .child(
-                view()
-                    .mt(px(sp::LG))
-                    .flex_row()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(sp::MD))
-                    .cursor_pointer()
-                    .test_id("cmd-ask")
-                    .on_press(move || set_field(w, &p, |d| d.ask = !d.ask))
-                    .child(check(ask))
-                    .child(ui("Ask before running").text_color(rgb(pal::FG2.get())))
-                    .child(ui("Run asks first, here and in the Terminal; an agent cannot run it").text_size(px(font::SM)).text_color(rgb(pal::FAINT.get()))),
-            )
+                    .test_id("cmd-nowhere")
+                    .child(ui(said).text_size(px(font::SM)).text_color(rgb(pal::WARN_TEXT.get())))
+                    .child(ui("Clear").text_size(px(font::SM)).text_color(rgb(pal::ACCENT.get())).cursor_pointer().test_id("cmd-nowhere-clear").on_press(move || set_field(w, &p, |d| d.types.clear()))),
+            );
+            above = true;
+        } else if offered.len() > 1 {
+            let mut row = view().flex_row().flex_wrap().items_center().gap(px(sp::LG)).test_id("cmd-types").child(ui("Connection Types").text_color(rgb(pal::MUTED.get())));
+            for k in offered {
+                let p = page.clone();
+                row = row.child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(sp::SM))
+                        .cursor_pointer()
+                        .tooltip(tip(k.help().to_string()))
+                        .test_id(&format!("cmd-type-{}", k.word()))
+                        .on_press(move || {
+                            set_field(w, &p, |d| {
+                                match d.types.iter().position(|x| *x == k) {
+                                    Some(i) => {
+                                        d.types.remove(i);
+                                    }
+                                    None => d.types.push(k),
+                                }
+                                d.types.sort_by_key(|x| DevKind::ALL.iter().position(|y| y == x));
+                            })
+                        })
+                        .child(check(types.contains(&k)))
+                        .child(ui(k.label()).text_color(rgb(pal::FG2.get()))),
+                );
+            }
+            let hint = if types.is_empty() { "None ticked: every type that runs commands" } else { "Not offered on a Device of another type" };
+            out = out.child(row).child(ui(hint).mt(px(sp::SM)).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())));
+            above = true;
+        }
+        let p = page.clone();
+        out.child(
+            view()
+                .mt(px(if above { sp::LG } else { 0.0 }))
+                .flex_row()
+                .items_center()
+                .gap(px(sp::MD))
+                .cursor_pointer()
+                .test_id("cmd-ask")
+                .on_press(move || set_field(w, &p, |d| d.ask = !d.ask))
+                .child(check(ask))
+                .child(ui("Ask before running").text_color(rgb(pal::FG2.get())))
+                .child(ui("Run asks first, here and in the Terminal; an agent cannot run it").text_size(px(font::SM)).text_color(rgb(pal::FAINT.get()))),
+        )
     }))
 }
 

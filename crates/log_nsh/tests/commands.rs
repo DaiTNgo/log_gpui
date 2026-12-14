@@ -9,7 +9,9 @@
 //! a Device tab and a Live Log Space open, a run from the dock writes to
 //! neither, and the Terminal still runs its chips on its own Device. A
 //! command that asks before running asks in the result view and in the
-//! Terminal; one for ADB Devices only is not offered on SSH ones. Its own
+//! Terminal; one whose Connection Types (ADB) cannot run commands runs
+//! nowhere, its form says so in place of the hidden "Connection Types" row,
+//! and it is not offered on SSH Devices. Its own
 //! test binary: the config folder, the fake and the working folder are per
 //! process. Needs the `[patch]` of `.cargo/config.toml`: run
 //! `bench/make-qjs-patch.sh` first.
@@ -172,6 +174,12 @@ fn commands_run_from_where_they_are_managed() {
     click(&mut app, "cmds-row-disk");
     assert!(shows(&app, "id:page-command") && shows(&app, "id:cmd-script"), "the form: {:?}", texts(&app));
     assert!(ran(&fake).is_empty());
+    // Only SSH runs commands: no "Connection Types" row to tick (commands-review 09), nor its "runs nowhere" line.
+    assert!(shows(&app, "id:cmd-ask") && !shows(&app, "id:cmd-types") && !shows(&app, "id:cmd-nowhere"), "{:?}", texts(&app));
+    for k in ["ssh", "adb", "serial", "telnet"] {
+        assert!(!shows(&app, &format!("id:cmd-type-{k}")), "{k}");
+    }
+    assert!(!has(&app, "Runs on"), "no \"Runs on\" for types: {:?}", texts(&app));
     // No ✎ on the row; its menu has no Edit.
     assert!(!shows(&app, "id:cmds-edit-disk"));
     app.right_click("id:cmds-row-disk").unwrap();
@@ -367,12 +375,20 @@ fn commands_run_from_where_they_are_managed() {
     app.press_key("enter").unwrap();
     until(&mut app, "careful again", |_| ran(&fake).iter().filter(|c| *c == "echo careful").count() == 2);
 
-    // ---- A command for ADB Devices only: no SSH Device is offered, nothing runs.
+    // ---- A command whose types (ADB) cannot run commands: it runs nowhere, nothing runs (commands-review 09).
     let before = ran(&fake).len();
     double(&mut app, "cmds-row-adbonly");
-    until(&mut app, "no Device", |a| has(a, "/adbonly runs only on ADB Devices: no such Device to run on"));
+    until(&mut app, "runs nowhere", |a| has(a, "/adbonly runs nowhere: its Connection Types (ADB) cannot run commands"));
     assert!(!shows(&app, "id:cmd-pick"));
     assert_eq!(ran(&fake).len(), before);
+    // Its form says so in place of the (hidden) row, with Clear; the file keeps `types = ["adb"]`.
+    click(&mut app, "cmd-view");
+    until(&mut app, "the form", |a| shows(a, "id:cmd-script"));
+    assert!(shows(&app, "id:cmd-nowhere") && shows(&app, "id:cmd-nowhere-clear") && !shows(&app, "id:cmd-types"), "{:?}", texts(&app));
+    assert!(has(&app, "Its Connection Types (ADB) cannot run commands: it runs nowhere"), "{:?}", texts(&app));
+    assert!(!shows(&app, "id:cmd-type-adb"));
+    let mine = std::fs::read_to_string(cfg.join("commands.toml")).unwrap();
+    assert!(mine.contains("types = [\"adb\"]"), "{mine}");
 
     // ---- Closing the Commands tabs lets go of the Devices they connected.
     assert!(fake.disconnected.lock().unwrap().is_empty());
