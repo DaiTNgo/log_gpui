@@ -202,6 +202,8 @@ struct SpaceRow {
     state: String,
     tooltip: String,
     files: Vec<FileRow>,
+    /// The agent that made it (`SpaceEntry::made_by`): its mark.
+    made_by: Option<String>,
 }
 
 /// One file's row under its Log Space.
@@ -271,6 +273,7 @@ fn tree_of(w: Ws) -> Tree {
                     state: live.map(|l| l.state).unwrap_or_default(),
                     tooltip,
                     files,
+                    made_by: e.made_by.clone(),
                 }
             })
             .collect()

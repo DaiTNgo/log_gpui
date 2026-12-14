@@ -342,7 +342,9 @@ fn row(w: Ws, d: &'static Def, place: &'static str) -> View {
                 .opacity(move || if blocked() { alpha::DISABLED } else { 1.0_f32 })
                 .label(d.label)
                 .role(AccessibilityRole::Switch)
-                .accessibility_state(move || AccessibilityState { checked: Some(if on() { Checked::True } else { Checked::False }), disabled: blocked(), ..AccessibilityState::default() })
+                .accessibility_state(move || AccessibilityState { checked: Some(if on() { Checked::True } else { Checked::False }), ..AccessibilityState::default() })
+                // `accessibility_state` keeps `disabled` from here, not its own.
+                .disabled(blocked)
                 .test_id(&format!("set-{key}"))
                 .on_press(move || {
                     if !blocked() {
