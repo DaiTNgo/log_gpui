@@ -568,14 +568,20 @@ impl Ws {
         if rows.is_empty() {
             return;
         }
+        self.add_rows_to_bookmark(id, &rows);
+        self.marks.lines.set(Vec::new());
+    }
+
+    /// `rows` join Bookmark `id` (it becomes the one ⇧B adds to), with an
+    /// Undo; the gutter's lines stay as they are.
+    pub fn add_rows_to_bookmark(self, id: u64, rows: &[usize]) {
         let n = self.bookmark_number(id).unwrap_or(0);
         self.change_kept(format!("Added to bookmark {n}"), |k| {
             if let Some(b) = k.bookmarks.iter_mut().find(|b| b.id == id) {
-                merge_rows(&mut b.rows, &rows);
+                merge_rows(&mut b.rows, rows);
             }
             k.last = Some(id);
         });
-        self.marks.lines.set(Vec::new());
     }
 
     pub fn remove_bookmark(self, id: u64) {
@@ -787,9 +793,18 @@ impl Ws {
     /// Marker already there, the next color.
     pub fn mark_here(self, swatch_at: Option<usize>) {
         let Some(sel) = self.marks.text_sel.get() else { return self.say("Select some text in a line first, then press M".into()) };
+        self.mark_range(sel.space, sel.row, sel.range, swatch_at, None);
+    }
+
+    /// M on `range` (bytes of the stored text) of row `row` of `space` (a
+    /// `SharedSpace::key`): a Marker in swatch `swatch_at`, or the color used
+    /// last (on a Marker already there, the next color), made by `by`. With
+    /// an Undo. The swatch it painted with.
+    pub fn mark_range(self, space: u64, row: usize, range: std::ops::Range<usize>, swatch_at: Option<usize>, by: Option<&str>) -> usize {
+        let mut painted = 0;
         self.change_kept("Marked", |k| {
-            let i = k.markers.iter().position(|m| m.space == sel.space && m.row == sel.row);
-            let same = i.and_then(|i| k.markers[i].marks.iter().position(|m| m.range == sel.range));
+            let i = k.markers.iter().position(|m| m.space == space && m.row == row);
+            let same = i.and_then(|i| k.markers[i].marks.iter().position(|m| m.range == range));
             let color = match (swatch_at, same) {
                 (Some(c), _) => c,
                 (None, Some(j)) => {
@@ -799,8 +814,10 @@ impl Ws {
                 (None, None) => k.color,
             };
             k.color = color;
-            k.mark(sel.space, sel.row, sel.range.clone(), swatch(color), None);
+            painted = color;
+            k.mark(space, row, range.clone(), swatch(color), by.map(str::to_string));
         });
+        painted
     }
 
     /// H: the selected text painted everywhere (a Text Highlight); H again changes its color.
@@ -822,12 +839,22 @@ impl Ws {
     /// "Remove marker": the Markers under the selected text go.
     pub fn remove_marker(self) {
         let Some(sel) = self.marks.text_sel.get_untracked() else { return };
+        self.remove_markers(sel.space, sel.row, sel.range);
+    }
+
+    /// The Markers of row `row` of `space` that overlap `range` (bytes of
+    /// the stored text) go, with an Undo. How many went.
+    pub fn remove_markers(self, space: u64, row: usize, range: std::ops::Range<usize>) -> usize {
+        let mut gone = 0;
         self.change_kept("Marker removed", |k| {
-            for m in k.markers.iter_mut().filter(|m| m.space == sel.space && m.row == sel.row) {
-                m.marks.retain(|t| t.range.end <= sel.range.start || t.range.start >= sel.range.end);
+            for m in k.markers.iter_mut().filter(|m| m.space == space && m.row == row) {
+                let before = m.marks.len();
+                m.marks.retain(|t| t.range.end <= range.start || t.range.start >= range.end);
+                gone += before - m.marks.len();
             }
             k.markers.retain(|m| !m.marks.is_empty());
         });
+        gone
     }
 
     /// The painted stretches of row `n` (bytes of its stored text, colors):

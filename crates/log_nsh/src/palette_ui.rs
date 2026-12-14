@@ -271,6 +271,7 @@ const LIVE_ONLY: &[&str] = &["navigate.next_break", "navigate.prev_break"];
 
 /// The workspace's own commands.
 pub fn builtin() -> Vec<Command> {
+    use crate::view_cmds as vc;
     use keymap::Command as K;
     let c = |id: &'static str, group: &'static str, title: &'static str, key: &'static str, keymap: Option<K>, log_only, on: Option<fn(Ws) -> bool>, run: fn(Ws)| Command { key: key.into(), keymap, log_only, on, ..Command::new(id, group, title, run) };
     // Navigate: on the View of the run, shown or not.
@@ -307,6 +308,19 @@ pub fn builtin() -> Vec<Command> {
         Command { key: "mod+alt+1".into(), log_only: true, ..Command::window("panel.filter", "Panel", "Filter", |w| show_panel(w, Panel::Filter)) },
         Command { key: "mod+alt+2".into(), log_only: true, ..Command::window("panel.columns", "Panel", "Columns", |w| show_panel(w, Panel::Columns)) },
         Command { key: "mod+alt+3".into(), log_only: true, ..Command::window("panel.highlights", "Panel", "Highlights", |w| show_panel(w, Panel::Highlights)) },
+        // Search, Filter, Columns with `args` (agent-group-mcp 5.1–5.3): on the View of the run, shown or not.
+        vc::both("search.clear", "Search", "Clear", &[], vc::clear_search),
+        vc::agent("search.set_regex", "Search", "Set Regex", vc::SET_REGEX, vc::set_regex),
+        vc::agent("filter.set", "Filter", "Set Values", vc::FILTER_SET, vc::set_filter),
+        vc::agent("filter.set_custom", "Filter", "Set Custom Value", vc::FILTER_CUSTOM, vc::set_custom),
+        vc::agent("filter.clear_column", "Filter", "Clear Column", vc::FILTER_COLUMN, vc::clear_column),
+        vc::agent("filter.set_time_range", "Filter", "Set Time Range", vc::TIME_RANGE, vc::set_time_range),
+        vc::both("filter.clear_time_range", "Filter", "Clear Time Range", &[], vc::clear_time_range),
+        Command { on: Some(vc::filter_paused), ..vc::both("filter.pause", "Filter", "Pause / Resume", vc::PAUSE, vc::pause_filter) },
+        vc::both("filter.clear_all", "Filter", "Clear All", &[], vc::clear_filter),
+        vc::agent("columns.hide", "Columns", "Hide", vc::COLUMN_ARGS, vc::hide_column),
+        vc::agent("columns.show", "Columns", "Show", vc::COLUMN_ARGS, vc::show_column),
+        vc::both("columns.show_all", "Columns", "Show All", &[], vc::show_all_columns),
         Command { key: "ctrl+g".into(), asks: true, args: GO_TO_TIME_ARGS, ..nav("navigate.go_to_time", "Go to Time…", None, go_to_time) },
         nav("navigate.next_error", "Next Error", Some(K::GoNextError), |cx| jump_error(cx, true)),
         nav("navigate.prev_error", "Previous Error", Some(K::GoPrevError), |cx| jump_error(cx, false)),
@@ -315,8 +329,28 @@ pub fn builtin() -> Vec<Command> {
         // Listed only on a Live Log Space's tab (see LIVE_ONLY).
         nav("navigate.next_break", "Next Break", Some(K::GoNextBreak), |cx| crate::view_nav::jump_break(cx, true)),
         nav("navigate.prev_break", "Previous Break", Some(K::GoPrevBreak), |cx| crate::view_nav::jump_break(cx, false)),
+        // Rows and Level Markers (agent-group-mcp 5.4, 5.6).
+        vc::agent("navigate.go_to_row", "Navigate", "Go to Row", vc::GO_TO_ROW, vc::go_to_row),
+        vc::agent("navigate.select_rows", "Navigate", "Select Rows", vc::SELECT_ROWS, vc::select_rows),
+        nav("navigate.next_warning", "Next Warning", None, |cx| vc::jump_warning(cx, true)),
+        nav("navigate.prev_warning", "Previous Warning", None, |cx| vc::jump_warning(cx, false)),
         // The Bottom View is the window's (`bottom::install` puts in the one that also hides it).
         Command { keymap: Some(K::ToggleInspector), log_only: true, on: Some(|w| crate::bottom::in_sight(w, FpTab::Inspector)), ..Command::window("inspector.toggle", "Inspector", "Show / Hide", |w| crate::bottom::open_on(w, FpTab::Inspector)) },
+        // Bookmarks, Markers, Highlight Rules, Focus Tabs with `args` (agent-group-mcp 5.5–5.7).
+        vc::agent("bookmark.create", "Bookmark", "Create", vc::CREATE, vc::create_bookmark),
+        vc::agent("bookmark.add_rows", "Bookmark", "Add Rows", vc::ADD_ROWS, vc::add_rows),
+        vc::agent("bookmark.rename_list", "Bookmark", "Rename List", vc::RENAME_LIST, vc::rename_list),
+        vc::agent("bookmark.close_list", "Bookmark", "Close List", vc::LIST_ARGS, vc::close_list),
+        vc::agent("bookmark.switch_list", "Bookmark", "Switch List", vc::LIST_ARGS, vc::switch_list),
+        vc::agent("marker.paint", "Marker", "Paint", vc::PAINT, vc::paint_marker),
+        vc::agent("marker.remove", "Marker", "Remove", vc::UNPAINT, vc::remove_marker),
+        // The Project's rules: from any tab.
+        Command { log_only: false, ..vc::agent("highlight.add_rule", "Highlight", "Add Rule", vc::ADD_RULE, vc::add_rule) },
+        Command { log_only: false, ..vc::agent("highlight.edit_rule", "Highlight", "Edit Rule", vc::EDIT_RULE, vc::edit_rule) },
+        Command { log_only: false, ..vc::agent("highlight.remove_rule", "Highlight", "Remove Rule", vc::REMOVE_RULE, vc::remove_rule) },
+        vc::agent("focus_tab.open", "Focus Tab", "Open", vc::OPEN_TAB, vc::open_focus_tab),
+        vc::agent("focus_tab.close", "Focus Tab", "Close", vc::CLOSE_TAB, vc::close_focus_tab),
+        vc::agent("focus_tab.switch", "Focus Tab", "Switch", vc::SWITCH_TAB, vc::switch_focus_tab),
         c("command_palette.toggle", "Workspace", "Command Palette", "", Some(K::CommandPalette), false, None, toggle),
         Command { asks: true, ..c("theme.select", "Theme", "Select…", "", None, false, None, crate::theme_ui::open) },
     ]
