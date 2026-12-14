@@ -20,12 +20,14 @@ pub mod held;
 pub mod picker;
 pub mod ui;
 
+use crate::cmd_ctx::Ctx;
 use crate::device::{self, Follow};
 use crate::os_words::{LOCAL_DEVICE, shown_device_here, shown_source_here};
 use crate::saved::{SourceSpec, SpaceEntry, SpaceKind, ViewState};
 use crate::state::*;
 use held::{Limits, LiveFile, LiveSpace, Prepared, Top};
 use nsh_core::prelude::*;
+use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -381,9 +383,10 @@ fn follow_open(
     // The Log Space keeps how to follow its files again.
     keep_sources(w, id, &space_name, followed);
     start(w);
-    // The tab shows at once (its lines come with the next pump).
+    // The tab shows at once (its lines come with the next pump); not for
+    // an agent's Agent Tab (`state::quietly`).
     tick_space(w, id, true);
-    if let Some(sp) = w.loaded_space_untracked(id) {
+    if let Some(sp) = w.loaded_space_untracked(id).filter(|_| !crate::state::is_quiet()) {
         w.activate(Some(sp));
         w.list.scroll_to_end(false);
         w.live.at_end.set(true);
@@ -1098,21 +1101,133 @@ pub fn rows_held(id: u64, part: Option<usize>, lines: &[(usize, i64)]) -> Vec<us
 }
 
 /// The Live commands of the Command Palette (Pause/Resume, Clear, Load more, Follow).
+/// Pause, Clear and Load more act on the Live Log Space of the View of the
+/// run (shown or not: a Live Log Space is one for every tab on it); Follow
+/// moves the window's list, Follow other files… opens the picker: only
+/// where they show.
 pub fn register(w: Ws) {
     use crate::palette_ui::Command;
     use log_core::keymap::Command as K;
-    w.palette.add(Command { keymap: Some(K::TogglePause), log_only: true, on: Some(is_paused), ..Command::new("live.pause", "Live", "Pause / Resume", toggle_pause) });
-    w.palette.add(Command { log_only: true, ..Command::new("live.clear", "Live", "Clear", clear) });
-    w.palette.add(Command { log_only: true, ..Command::new("live.load_more", "Live", "Load more", |w| load_more(w, None)) });
-    w.palette.add(Command { keymap: Some(K::ToggleFollow), log_only: true, ..Command::new("live.follow", "Live", "Follow newest lines", follow_end) });
-    w.palette.add(Command { log_only: true, ..Command::new("live.follow_other", "Live", "Follow other files…", follow_other) });
+    w.palette.add(Command { keymap: Some(K::TogglePause), log_only: true, on: Some(is_paused), ..Command::view("live.pause", "Live", "Pause / Resume", pause_cmd) });
+    w.palette.add(Command { log_only: true, ..Command::view("live.clear", "Live", "Clear", clear_cmd) });
+    w.palette.add(Command { log_only: true, ..Command::view("live.load_more", "Live", "Load more", load_more_cmd) });
+    w.palette.add(Command { keymap: Some(K::ToggleFollow), log_only: true, ..Command::window("live.follow", "Live", "Follow newest lines", follow_end) });
+    w.palette.add(Command { log_only: true, asks: true, args: FOLLOW_OTHER_ARGS, ..Command::view("live.follow_other", "Live", "Follow other files…", follow_other_cmd) });
 }
 
-/// Follow other files… (the Command Palette): [`follow_other_in`] the space shown.
-pub fn follow_other(w: Ws) {
-    if let Some((id, _, _)) = shown(w) {
-        follow_other_in(w, id);
+/// What Follow other files… takes instead of the Open picker.
+const FOLLOW_OTHER_ARGS: &[crate::cmd_args::Arg] = &[crate::cmd_args::Arg::required(
+    "paths",
+    crate::cmd_args::ArgKind::Paths,
+    "Files to follow too, on the Device the Live Log Space follows (on this computer for one of this computer's files).",
+)];
+
+/// Follow other files…: `paths` join the Live Log Space of the View of
+/// `cx` (shown or not), followed on its Device as the Open picker's Follow
+/// does. Without, the Open picker on that Device (only on the View shown);
+/// its Follow ends in the same [`follow`]. Run by an agent on a Device: Allow
+/// devices and that Device's box (`mcp::gate`).
+fn follow_other_cmd(cx: &Ctx) -> Result<Value, String> {
+    let id = space_of(cx)?;
+    let paths: Vec<String> = match cx.arg("paths").and_then(Value::as_array) {
+        Some(a) => a.iter().filter_map(|p| p.as_str().map(|s| s.trim().to_string())).collect(),
+        None => {
+            follow_other_in(cx.window()?, id);
+            return Ok(Value::Null);
+        }
+    };
+    let device = device_of(cx.w, id).ok_or("this Live Log Space follows no file")?;
+    let local = device == LOCAL_DEVICE;
+    if cx.actor.is_some() && !local {
+        crate::mcp::gate(cx.w, crate::mcp::Level::Devices, Some(device.as_str()))?;
     }
+    let mut what = Vec::new();
+    for p in &paths {
+        if local {
+            let full = crate::picker::expand(p);
+            if !full.is_file() {
+                return Err(format!("no file at {p}"));
+            }
+            what.push(Follow::File(full.display().to_string()));
+        } else {
+            what.push(Follow::File(p.clone()));
+        }
+    }
+    follow(cx.w, &device, what, Some(id), None);
+    Ok(json!({ "space": id, "device": device, "following": paths }))
+}
+
+/// The Live Log Space of the View of `cx` (merged, or a file of it alone).
+fn space_of(cx: &Ctx) -> Result<u64, String> {
+    let v = cx.tab_view()?;
+    let id = v.file.with_untracked(|f| f.as_ref().map(|f| f.id)).ok_or(crate::cmd_ctx::NO_LOG)?;
+    if !cx.w.live.info.with_untracked(|m| m.contains_key(&id)) {
+        return Err("not a Live Log Space".into());
+    }
+    Ok(id)
+}
+
+/// Pause / Resume: on screen as the user does it ([`toggle_pause`]); in
+/// the background, the same on the View's Live Log Space, the list left
+/// where it is.
+fn pause_cmd(cx: &Ctx) -> Result<Value, String> {
+    let id = space_of(cx)?;
+    let w = cx.w;
+    let paused = w.live.info.with_untracked(|m| m.get(&id).is_some_and(|i| i.paused.is_some()));
+    if cx.on_screen() {
+        toggle_pause(w);
+        return Ok(json!({ "paused": !paused }));
+    }
+    let name = w.name_of(id).unwrap_or_default();
+    if paused {
+        crate::activity::record("live-pause", "resumed".to_string());
+        control(w, id, false, |ls| ls.resume());
+        tick_space(w, id, false);
+    } else {
+        crate::activity::record("live-pause", "paused".to_string());
+        control(w, id, true, |ls| ls.pause());
+    }
+    let mut out = cx.shared_note(if paused { format!("Resumed {name}") } else { format!("Paused {name} — new lines wait, nothing is lost") });
+    out["paused"] = Value::Bool(!paused);
+    Ok(out)
+}
+
+/// Clear: on screen as the user does it ([`clear`]); in the background,
+/// the View's Live Log Space, its selected line gone.
+fn clear_cmd(cx: &Ctx) -> Result<Value, String> {
+    let id = space_of(cx)?;
+    if cx.on_screen() {
+        clear(cx.w);
+        return Ok(Value::Null);
+    }
+    let w = cx.w;
+    let name = w.name_of(id).unwrap_or_default();
+    let mut freed = 0;
+    if with_space(id, |ls| freed = ls.clear()).is_none() {
+        return Err("not a Live Log Space".into());
+    }
+    tick_space(w, id, true);
+    cx.tab_view()?.selected.set(None);
+    Ok(cx.shared_note(format!("Cleared {name} — {} lines freed; the files are unchanged", held::grouped(freed))))
+}
+
+/// Load more: on screen as the user does it ([`load_more`]); in the
+/// background, the View's Live Log Space, the Load More Step.
+fn load_more_cmd(cx: &Ctx) -> Result<Value, String> {
+    let id = space_of(cx)?;
+    let w = cx.w;
+    if cx.on_screen() {
+        load_more(w, None);
+        return Ok(Value::Null);
+    }
+    let name = w.name_of(id).unwrap_or_default();
+    let mut r = (0, 0);
+    control(w, id, false, |ls| r = ls.load_more(None));
+    Ok(cx.shared_note(match r {
+        (0, 0) => format!("{name}: nothing older to read"),
+        (0, _) => format!("{name} holds the Full Read Limit — Open in full reads the whole file"),
+        _ => format!("Loading {} older lines of {name}", held::grouped(limits(w).step)),
+    }))
 }
 
 /// Follow other files…: the Open picker on the Device of the Live Log Space

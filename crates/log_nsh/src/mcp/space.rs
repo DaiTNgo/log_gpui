@@ -16,7 +16,7 @@ pub(crate) fn find_space(w: Ws, space: Option<u64>) -> Result<SharedSpace, Strin
                 return Err(format!("Log Space {id} not found: get_state lists the Log Spaces and their ids"));
             }
             w.loaded_space_untracked(id)
-                .ok_or_else(|| format!("Log Space {id} is not loaded by any tab: open it in the app first"))
+                .ok_or_else(|| format!("Log Space {id} is not opened by any tab yet: open it with open_tab (in your Agent Group), then read it"))
         }
         None => {
             let page = w.page.with_untracked(|p| p.as_ref().map(|p| p.label()));

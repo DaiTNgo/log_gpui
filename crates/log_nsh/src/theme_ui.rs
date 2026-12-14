@@ -12,8 +12,11 @@
 //! window's content again ([`ThemeState::generation`]); this list and the
 //! Command Palette stay out of that, so the field keeps the keys.
 
+use crate::cmd_args::{Arg, ArgKind};
+use crate::cmd_ctx::Ctx;
 use crate::kit::*;
 use crate::state::*;
+use serde_json::{Value, json};
 use log_core::zed_theme::{Catalog, DEFAULT_THEME, ThemeSource};
 use nsh_core::element::ElementRef;
 use nsh_core::element::input;
@@ -122,6 +125,29 @@ pub fn choose(w: Ws, name: &str) {
     crate::settings::set_value(w, "theme", name.to_string());
 }
 
+/// What "Theme: Select…" takes instead of its list.
+pub const SELECT_ARGS: &[Arg] = &[Arg::required("name", ArgKind::Text, "The theme's name, as Settings > Appearance lists it (\"log_nsh Light\", a bundled Zed theme, or one of the themes folder).")];
+
+/// Theme: Select…: keeps theme `name` (the `theme` setting) on every
+/// window. Without it (a Shortcut, the Command Palette) the list opens on
+/// the window; its Enter calls this again with the theme picked. A setting:
+/// whatever the View.
+pub fn select(cx: &Ctx) -> Result<Value, String> {
+    let w = cx.w;
+    let Some(name) = cx.text("name").map(str::trim) else {
+        open(cx.window()?);
+        return Ok(Value::Null);
+    };
+    // The themes folder may have a new file since the list was read.
+    let c = if w.theme.catalog.with_untracked(|c| c.find(name).is_none()) { reload(w) } else { w.theme.catalog.get_untracked() };
+    // Its name as the catalog writes it (any case typed).
+    let Some(found) = c.find(name).map(|t| t.name.clone()).or_else(|| c.themes.iter().find(|t| t.name.eq_ignore_ascii_case(name)).map(|t| t.name.clone())) else {
+        return Err(format!("there is no theme \"{name}\" (Settings > Appearance lists them)"));
+    };
+    choose(w, &found);
+    Ok(json!({ "theme": found }))
+}
+
 // ----- the list ---------------------------------------------------------------
 
 /// A row of the list: the theme's name, dark or not, and where it comes from.
@@ -178,8 +204,10 @@ fn close(w: Ws, keep: bool) {
     if keep {
         let pick = t.catalog.with_untracked(|c| items(c, &t.q.get_untracked()).get(t.sel.get_untracked()).map(|i| i.name.clone()));
         if let Some(name) = pick {
-            choose(w, &name);
-            return;
+            // The same run as "Theme: Select…" with the theme picked.
+            if select(&Ctx::shown(w).with_args(json!({ "name": name }))).is_ok() {
+                return;
+            }
         }
     }
     show(w, &t.before.get_untracked());

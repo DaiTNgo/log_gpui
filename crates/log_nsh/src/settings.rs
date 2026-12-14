@@ -109,7 +109,7 @@ pub fn set_value(w: Ws, key: &str, value: String) {
     w.set.prefs.set(p);
 }
 
-fn reset(w: Ws, key: &str) {
+pub(crate) fn reset(w: Ws, key: &str) {
     crate::activity::record("setting-changed", format!("{key} reset to default"));
     let mut p = w.set.prefs.get_untracked();
     p.reset(key);
@@ -346,7 +346,9 @@ fn row(w: Ws, d: &'static Def, place: &'static str) -> View {
                 .opacity(move || if blocked() { alpha::DISABLED } else { 1.0_f32 })
                 .label(d.label)
                 .role(AccessibilityRole::Switch)
-                .accessibility_state(move || AccessibilityState { checked: Some(if on() { Checked::True } else { Checked::False }), disabled: blocked(), ..AccessibilityState::default() })
+                .accessibility_state(move || AccessibilityState { checked: Some(if on() { Checked::True } else { Checked::False }), ..AccessibilityState::default() })
+                // `accessibility_state` keeps `disabled` from here, not its own.
+                .disabled(blocked)
                 .test_id(&format!("set-{key}"))
                 .on_press(move || {
                     if !blocked() {
@@ -568,21 +570,37 @@ fn record(w: Ws, e: &KeyEvent) {
     if sc.is_modifier_only() {
         return;
     }
-    let mut km = s.keymap.get_untracked();
+    match set_shortcut(w, cmd, sc) {
+        Ok(note) => {
+            s.recording.set(None);
+            s.key_note.set(note);
+        }
+        Err(e) => s.key_note.set(e),
+    }
+}
+
+/// Gives Shortcut `sc` to `cmd` (a Command that had it loses it), keeps it
+/// in `keymap.json` and binds it at once; what it did, as the Keymap page
+/// says it. The Keymap page's recording and "Settings: Set Shortcut"
+/// (`settings_cmds`) both end here.
+pub(crate) fn set_shortcut(w: Ws, cmd: Command, sc: Shortcut) -> Result<String, String> {
+    let mut km = w.set.keymap.get_untracked();
     match km.add(cmd, sc.clone()) {
         Ok(moved) => {
             let file = keymap_file();
             if let Err(e) = km.save_to(&file) {
                 log::warn!("save keymap failed: {} ({}): {}", log_core::fail::file_name(&file), file.display(), log_core::fail::describe(&e));
             }
-            s.keymap.set(km);
-            s.recording.set(None);
-            s.key_note.set(match moved {
+            w.set.keymap.set(km.clone());
+            // The Command Palette shows and binds the Shortcuts from its own copy.
+            w.palette.keymap.set(km);
+            Ok(match moved {
                 Some(other) => format!("{} now runs {} — {} no longer has it.", glyphs(&sc), cmd.name(), other.name()),
                 None => format!("{} now runs {}.", glyphs(&sc), cmd.name()),
-            });
+            })
         }
-        Err(_) => s.key_note.set(format!("{} is a Fixed Key and cannot be given to a command.", glyphs(&sc))),
+        Err(log_core::keymap::AssignError::ModifierOnly) => Err(format!("{} is only a modifier: a Shortcut needs a key too.", glyphs(&sc))),
+        Err(log_core::keymap::AssignError::Fixed) => Err(format!("{} is a Fixed Key and cannot be given to a command.", glyphs(&sc))),
     }
 }
 

@@ -13,10 +13,12 @@
 //! It is worked out while the row is drawn, from the Line Index: nothing is
 //! kept per line. It is not a row: no number, no Match, never copied.
 
+use crate::cmd_ctx::{Ctx, NO_LOG};
 use crate::duration_fmt::format_duration;
 use crate::kit::*;
 use crate::state::*;
 use nsh_core::prelude::*;
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// How far up a row looks for the line it is measured from (a long stack
@@ -47,15 +49,19 @@ pub fn bookmark_stop<'a>(rows: impl IntoIterator<Item = &'a [usize]>, from: Opti
     }
 }
 
-/// Next (or Previous) Bookmark of the Log Space shown.
-pub fn jump_bookmark(w: Ws, forward: bool) {
-    let Some(id) = w.file.with_untracked(|f| f.as_ref().map(|f| f.key())) else { return };
-    let from = w.selected.get_untracked();
-    let found = w.marks.kept.with_untracked(|k| bookmark_stop(k.bookmarks.iter().filter(|b| b.space == id).map(|b| b.rows.as_slice()), from, forward));
-    match found {
-        Some(n) => w.show_line(n),
-        None => w.say(format!("No Bookmark {} this line", if forward { "after" } else { "before" })),
-    }
+/// Next (or Previous) Bookmark of the Log Space of the View of `cx` (shown or not).
+pub fn jump_bookmark(cx: &Ctx, forward: bool) -> Result<Value, String> {
+    let v = cx.tab_view()?;
+    let id = v.file.with_untracked(|f| f.as_ref().map(|f| f.key())).ok_or(NO_LOG)?;
+    let from = v.selected.get_untracked();
+    let found = cx.w.marks.kept.with_untracked(|k| bookmark_stop(k.bookmarks.iter().filter(|b| b.space == id).map(|b| b.rows.as_slice()), from, forward));
+    Ok(match found {
+        Some(n) => {
+            cx.show_line(n);
+            Value::Null
+        }
+        None => cx.note(format!("No Bookmark {} this line", if forward { "after" } else { "before" })),
+    })
 }
 
 // ----- Breaks -------------------------------------------------------------------
@@ -77,15 +83,22 @@ pub fn shows_live(w: Ws) -> bool {
     crate::live::shown(w).is_some_and(|(_, part, _)| part.is_none())
 }
 
-/// Next (or Previous) Break of the Live Log Space shown. The line under it
-/// is shown; its row holds the Break, so the Break shows above it.
-pub fn jump_break(w: Ws, forward: bool) {
-    let from = w.selected.get_untracked();
-    let found = crate::live::shown(w).filter(|(_, part, _)| part.is_none()).and_then(|(_, _, info)| break_stop(&info.breaks, from, forward));
-    match found {
-        Some(n) => w.show_line(n),
-        None => w.say(format!("No Break {} this line", if forward { "after" } else { "before" })),
-    }
+/// Next (or Previous) Break of the Live Log Space of the View of `cx`
+/// (shown or not). The line under it is selected; its row holds the Break,
+/// so the Break shows above it.
+pub fn jump_break(cx: &Ctx, forward: bool) -> Result<Value, String> {
+    let v = cx.tab_view()?;
+    let (id, part) = v.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part))).ok_or(NO_LOG)?;
+    let from = v.selected.get_untracked();
+    // Merged only: a file shown alone draws no Break.
+    let found = cx.w.live.info.with_untracked(|m| m.get(&id).filter(|_| part.is_none()).and_then(|info| break_stop(&info.breaks, from, forward)));
+    Ok(match found {
+        Some(n) => {
+            cx.show_line(n);
+            Value::Null
+        }
+        None => cx.note(format!("No Break {} this line", if forward { "after" } else { "before" })),
+    })
 }
 
 // ----- Time Gap -----------------------------------------------------------------

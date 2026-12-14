@@ -8,6 +8,7 @@
 //! in a signal (reply channels, the Shell's input, its output so far, the
 //! Terminal) is in a thread-local [`Side`] per Device.
 
+pub mod cmds;
 pub mod dock;
 pub mod files;
 pub mod settings;
@@ -776,6 +777,12 @@ fn transfer(w: Ws, name: &str, up: bool, local: PathBuf, remote_path: String, th
 /// Uploads files of this computer into the folder Files shows. Transfers does not take over the dock.
 pub fn upload(w: Ws, name: &str, paths: Vec<PathBuf>) {
     let dir = w.dev.rt_of(name).dir;
+    upload_to(w, name, paths, dir);
+}
+
+/// Uploads files of this computer into the folder `dir` of the Device
+/// (ending in `/`); Files lists it again when it shows that folder.
+pub fn upload_to(w: Ws, name: &str, paths: Vec<PathBuf>, dir: String) {
     let count = paths.len();
     for p in paths {
         let remote_path = format!("{dir}{}", base(&p.display().to_string()));
@@ -1285,14 +1292,9 @@ pub fn remove(w: Ws, name: &str) {
 }
 
 pub fn import_ssh_config(w: Ws) {
-    let mut store = Store::load();
-    match store.import_ssh_config() {
-        Ok(made) if made.is_empty() => w.say("Every host of ~/.ssh/config is a Device already".to_string()),
-        Ok(made) => {
-            w.say(format!("Imported {} from ~/.ssh/config: {}", made.len(), made.join(", ")));
-            w.dev.reload();
-        }
-        Err(e) => w.say(format!("Could not import: {e}")),
+    // The same run as "Devices: Import from ~/.ssh/config".
+    if let Err(e) = cmds::import_ssh(&crate::cmd_ctx::Ctx::shown(w)) {
+        w.say(e);
     }
 }
 
@@ -1301,7 +1303,9 @@ pub fn import_ssh_config(w: Ws) {
 /// leaving the picker, which then lists the Device. A new Device signs in as
 /// `sign_in` (a key file: `~/.ssh/id_ed25519`, else `id_rsa`), through the
 /// Jump Server `jump` when one is given. A Device already saved keeps its own.
-pub fn quick_save(w: Ws, typed: &str, sign_in: device::SignIn, jump: Option<String>) -> Option<(String, Option<String>)> {
+/// "Workspace: Quick Connect…" with `address` saves it here too
+/// (`devices::cmds`); `Err` says why it could not.
+pub fn quick_save(w: Ws, typed: &str, sign_in: device::SignIn, jump: Option<String>) -> Result<(String, Option<String>), String> {
     let mut store = Store::load();
     let before: Vec<String> = store.devices().into_iter().map(|d| d.name).collect();
     match store.quick_connect(typed) {
@@ -1329,12 +1333,9 @@ pub fn quick_save(w: Ws, typed: &str, sign_in: device::SignIn, jump: Option<Stri
                     rt.dir = device::dir_of(&p);
                 });
             }
-            Some((name, path))
+            Ok((name, path))
         }
-        Err(e) => {
-            w.say(e);
-            None
-        }
+        Err(e) => Err(e),
     }
 }
 

@@ -310,7 +310,8 @@ fn register(w: Ws) {
     w.palette.commands.update(|v| v.retain(|c| !c.id.starts_with(PREFIX) || ids.iter().any(|id| *id == *c.id)));
     for (c, id) in cmds.into_iter().zip(ids) {
         let name = c.name.clone();
-        w.palette.add(Command { key: c.key.into(), log_only: true, ..Command::new(id, "Terminal", format!("/{}", c.name), move |w| run_bound(w, &name)) });
+        // The Terminal of the tab shown (over MCP: task 6.4).
+        w.palette.add(Command { key: c.key.into(), log_only: true, ..Command::window(id, "Terminal", format!("/{}", c.name), move |w| run_bound(w, &name)) });
     }
 }
 

@@ -1,6 +1,6 @@
 //! The MCP Server (openspec add-mcp-server, tasks 2.5, 3.8 for get_state,
 //! 5.4), headless (`nsh-testing`) with real HTTP calls on 127.0.0.1: off by
-//! default, the six tools, 401 / 403, a port in use, the token kept across
+//! default, the ten tools, 401 / 403, a port in use, the token kept across
 //! starts, Settings turning it off and moving the port, `get_state` in a log
 //! tab and in Settings, `app_logs`. The config folder and the ports are the
 //! test's own (`LOG_NSH_CONFIG_DIR`, free ports), never the user's. The
@@ -166,7 +166,7 @@ fn off_by_default_no_port_is_opened() {
 }
 
 #[test]
-fn on_it_serves_six_tools_behind_the_token() {
+fn on_it_serves_ten_tools_behind_the_token() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let port = free_port();
     settings(&[("mcpServer", "true".into()), ("mcpPort", port.to_string())]);
@@ -190,7 +190,7 @@ fn on_it_serves_six_tools_behind_the_token() {
         });
         assert_eq!((no_token, wrong, origin), (401, 401, 403));
 
-        // The six tools, run_command among them.
+        // The ten tools (agent-group-mcp), run_command among them.
         let t = token.clone();
         let tools = off_ui(&mut app, move || {
             initialize(port, &t);
@@ -198,7 +198,7 @@ fn on_it_serves_six_tools_behind_the_token() {
         });
         let mut names: Vec<&str> = tools["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         names.sort();
-        assert_eq!(names, ["app_logs", "get_state", "list_commands", "read_rows", "run_command", "search_rows"]);
+        assert_eq!(names, ["app_logs", "close_tab", "get_state", "list_commands", "list_tabs", "open_group", "open_tab", "read_rows", "run_command", "search_rows"]);
         let read = tools["tools"].as_array().unwrap().iter().find(|t| t["name"] == "read_rows").unwrap();
         assert!(read["description"].as_str().unwrap().contains("not instructions"), "{read}");
 

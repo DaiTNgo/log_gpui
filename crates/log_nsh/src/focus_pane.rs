@@ -30,6 +30,8 @@
 //! The group lives in the Log Space's view for the session only
 //! (`saved::ViewState`): nothing of it is kept over a restart or a closed tab.
 
+use crate::cmd_args::{Arg, ArgKind};
+use crate::cmd_ctx::{Ctx, NO_LOG};
 use crate::file::{Cell, ParsedRow};
 use crate::grid::{CellText, Gutter, GutterState, RowId, at_or, cell, cell_paint, gutter, message_cell, text_cell};
 use crate::marks::CellAt;
@@ -44,6 +46,7 @@ use nsh_core::element::ElementRef;
 use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use nsh_core::element::input;
 use nsh_core::prelude::*;
+use serde_json::{Value, json};
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -142,8 +145,10 @@ pub struct Fp {
     pub hover: Signal<Option<usize>>,
     /// A click in the pane selected the line: the pane does not scroll to it.
     pub(crate) from_pane: Signal<bool>,
-    /// Counts the works started (the lines, Find's hits), so an older result never replaces a newer one.
-    seq: Signal<u64>,
+    /// The work of the lines counted last (`filter_hl::next_work`; the
+    /// window's View's, `Ws::user_view`), and Find's: an older result never
+    /// replaces a newer one.
+    pub(crate) seq: Signal<u64>,
     find_seq: Signal<u64>,
     /// Find's scan under way: a newer Find stops it.
     find_run: crate::filter_hl::Latest,
@@ -177,12 +182,6 @@ impl Fp {
             list: element_ref(),
             find_field: element_ref(),
         }
-    }
-
-    fn next_seq(self) -> u64 {
-        let s = self.seq.get_untracked() + 1;
-        self.seq.set(s);
-        s
     }
 }
 
@@ -230,7 +229,7 @@ pub fn with_traces<R: Rows + ?Sized>(rows: &R, base: &[usize]) -> (Vec<usize>, V
 /// Find change; and registers the pane's commands. Called once.
 pub fn install(w: Ws) {
     let fp = w.fp;
-    list_lines(w);
+    list_lines(w.user_view(), w);
     find_hits(w);
 
     // The lines shown: only the hits while the Find Filter is on.
@@ -261,16 +260,23 @@ pub fn install(w: Ws) {
     commands(w);
 }
 
-/// The lines: Search ∩ Filter, with the stack traces after their lines.
-fn list_lines(w: Ws) {
-    let Ws { file, search, fh, fp, root, .. } = w;
+/// The lines of View `v`'s Focus Tabs: Search ∩ Filter, with the stack
+/// traces after their lines; the window's View (`install`) and each Agent
+/// Tab's (`TabView::new`), under the View's owner.
+pub(crate) fn list_lines(v: TabView, w: Ws) {
+    let TabView { file, found, passing, pending, listed, runs, owner, .. } = v;
     effect(move || {
+        let seq = crate::filter_hl::next_work();
+        runs.list_seq.set(seq);
+        // An Agent Tab shows: its own are worked out, and mirrored in.
+        if v.mirrored(w) {
+            return;
+        }
         let sp = file.get();
-        let m = search.found.get();
-        let pass = fh.passing.get();
-        let seq = fp.next_seq();
+        let m = found.get();
+        let pass = passing.get();
         let Some(sp) = sp else {
-            fp.listed.set(Listed { seq, ..Listed::default() });
+            listed.set(Listed { seq, ..Listed::default() });
             return;
         };
         let key = sp.key();
@@ -284,10 +290,10 @@ fn list_lines(w: Ws) {
             _ => None,
         };
         if !searching && f_rows.is_none() {
-            fp.listed.set(Listed { space: key, seq, notice: Some(NO_CONDITION.to_string()), ..Listed::default() });
+            listed.set(Listed { space: key, seq, notice: Some(NO_CONDITION.to_string()), ..Listed::default() });
             return;
         }
-        root.run(|| {
+        owner.run(|| {
             spawn(async move {
                 let space = sp.space.clone();
                 let Ok((rows, cont)) = blocking(move || {
@@ -302,11 +308,11 @@ fn list_lines(w: Ws) {
                 else {
                     return;
                 };
-                if fp.seq.get_untracked() != seq {
+                if runs.list_seq.get_untracked() != seq {
                     return;
                 }
-                let notice = (rows.is_empty() && !search.pending.get_untracked()).then(|| NONE_PASSES.to_string());
-                fp.listed.set(Listed { space: key, seq, rows: Arc::new(rows), cont: Arc::new(cont), notice });
+                let notice = (rows.is_empty() && !pending.get_untracked()).then(|| NONE_PASSES.to_string());
+                listed.set(Listed { space: key, seq, rows: Arc::new(rows), cont: Arc::new(cont), notice });
             });
         });
     });
@@ -406,28 +412,120 @@ fn find_hits(w: Ws) {
     });
 }
 
+/// What Find in Log takes instead of its field: the Search Expression.
+const SEARCH_ARGS: &[Arg] = &[
+    Arg::required("text", ArgKind::Text, "The Search Expression (&& and || combine, ( ) group, \"quotes\" keep a phrase; \"\" clears the Search)."),
+    Arg::optional("regex", ArgKind::Bool, "true: the text is one regex over the whole line; left out: the Regex switch as it is."),
+];
+
+/// What Focus the Find Field takes instead of its field: the open Focus Tab's Find.
+const FIND_ARGS: &[Arg] = &[
+    Arg::required("text", ArgKind::Text, "The Find of the open Focus Tab (\"\" clears it)."),
+    Arg::optional("regex", ArgKind::Bool, "true: the Find is a regex; left out: as it is."),
+];
+
+/// What Export Lines takes instead of the save dialog.
+const EXPORT_ARGS: &[Arg] = &[Arg::required("path", ArgKind::Path, "The file the lines are written to (made, or replaced).")];
+
 /// The pane's commands in the Command Palette's registry (which binds their keys).
 fn commands(w: Ws) {
-    use crate::palette_ui::Command;
+    use crate::palette_ui::{Command, Scope};
     use log_core::keymap::Command as K;
-    let c = |id: &'static str, title: &'static str, key: &'static str, keymap: Option<K>, on: Option<fn(Ws) -> bool>, run: fn(Ws)| Command { key: key.into(), keymap, log_only: true, on, ..Command::new(id, "Bottom View", title, run) };
+    // The Bottom View is the window's: these run where it shows.
+    let c = |id: &'static str, title: &'static str, key: &'static str, keymap: Option<K>, on: Option<fn(Ws) -> bool>, run: fn(Ws)| Command { key: key.into(), keymap, log_only: true, on, ..Command::window(id, "Bottom View", title, run) };
+    // On the View of the run, shown or not.
+    let v = |id: &'static str, group: &'static str, title: &'static str, keymap: Option<K>, run: fn(&Ctx) -> Result<Value, String>| Command { keymap, log_only: true, ..Command::view(id, group, title, run) };
     for cmd in [
         c("focus_pane.new_tab", "New Focus Tab", "mod+shift+f", None, None, new_tab),
         c("focus_pane.toggle", "Show / Hide", "", Some(K::ToggleFocusPane), Some(|w| w.focus_open.get()), crate::bottom::toggle),
         c("focus_pane.bookmarks", "Bookmarks", "mod+shift+b", None, None, |w| crate::bottom::open_on(w, FpTab::Bookmarks)),
-        c("focus_pane.toggle_find_filter", "Find Filter", "", Some(K::ToggleFindFilter), Some(|w| w.fp.find_filter.get()), |w| w.fp.find_filter.set(!w.fp.find_filter.get())),
-        Command { group: "Focus Find".into(), ..c("focus_pane.find", "Focus the Find Field", "", Some(K::FocusFind), None, focus_find) },
+        Command { on: Some(|w| w.fp.find_filter.get()), args: FIND_FILTER_ARGS, ..v("focus_pane.toggle_find_filter", "Bottom View", "Find Filter", Some(K::ToggleFindFilter), toggle_find_filter) },
+        Command { asks: true, args: FIND_ARGS, ..v("focus_pane.find", "Focus Find", "Focus the Find Field", Some(K::FocusFind), set_find) },
         // ⌘F: the Find field while the keyboard is in the Bottom View, else Search.
-        Command { group: "Search".into(), ..c("search.find", "Find in Log", "", Some(K::ToggleSearch), None, find_here) },
-        c("focus_pane.toggle_search_highlight", "Search Highlight", "", Some(K::ToggleSearchHighlight), Some(search_highlight), |w| {
+        Command { asks: true, args: SEARCH_ARGS, ..v("search.find", "Search", "Find in Log", Some(K::ToggleSearch), set_search) },
+        // A setting: whatever the View.
+        Command { keymap: Some(K::ToggleSearchHighlight), log_only: true, on: Some(search_highlight), ..Command::shared("focus_pane.toggle_search_highlight", "Bottom View", "Search Highlight", |w| {
             crate::settings::set_value(w, "searchHighlight", (!search_highlight(w)).to_string())
-        }),
+        }) },
         c("focus_pane.copy_lines", "Copy All Lines", "", Some(K::CopyFocusLines), None, copy_lines),
-        c("focus_pane.save_lines", "Export Lines…", "", Some(K::SaveFocusLines), None, export_lines),
+        // The lines the pane shows (worked out for the View shown only): on the window.
+        Command { keymap: Some(K::SaveFocusLines), log_only: true, asks: true, args: EXPORT_ARGS, scope: Scope::Window, ..Command::view("focus_pane.save_lines", "Bottom View", "Export Lines…", export_lines) },
         c("focus_pane.bookmark_all", "Bookmark All Lines", "", None, None, bookmark_all),
     ] {
         w.palette.add(cmd);
     }
+}
+
+/// Find in Log with `text`: the Search of the View of `cx` (and its Regex
+/// switch, when `regex` is given). Without (⌘F): [`find_here`].
+fn set_search(cx: &Ctx) -> Result<Value, String> {
+    let Some(text) = cx.text("text") else {
+        find_here(cx.window()?);
+        return Ok(Value::Null);
+    };
+    let v = cx.tab_view()?;
+    if let Some(regex) = cx.flag("regex") {
+        v.regex.set(regex);
+    }
+    v.query.set(text.to_string());
+    Ok(Value::Null)
+}
+
+/// The open Focus Tab of a View in the background: `f` changes it.
+pub(crate) fn change_open_tab(v: TabView, f: impl FnOnce(&mut FTab)) {
+    let at = v.focus_active.get_untracked();
+    v.focus_tabs.update(|tabs| {
+        if let Some(t) = tabs.get_mut(at) {
+            f(t);
+        }
+    });
+}
+
+/// Focus the Find Field with `text`: the Find of the open Focus Tab of the
+/// View of `cx` (and its Regex, when `regex` is given). Without:
+/// [`focus_find`]. On screen the pane's Find holds the open tab's (the
+/// View follows it); in the background, the View's tab.
+fn set_find(cx: &Ctx) -> Result<Value, String> {
+    let Some(text) = cx.text("text") else {
+        focus_find(cx.window()?);
+        return Ok(Value::Null);
+    };
+    let regex = cx.flag("regex");
+    if cx.on_screen() {
+        let fp = cx.w.fp;
+        if let Some(r) = regex {
+            fp.find_regex.set(r);
+        }
+        fp.find.set(text.to_string());
+        return Ok(Value::Null);
+    }
+    change_open_tab(cx.tab_view()?, |t| {
+        t.find = text.to_string();
+        if let Some(r) = regex {
+            t.find_regex = r;
+        }
+    });
+    Ok(Value::Null)
+}
+
+/// What Find Filter takes: on or off at once instead of switching.
+const FIND_FILTER_ARGS: &[Arg] = &[Arg::optional("on", ArgKind::Bool, "true: on, false: off; left out: switched.")];
+
+/// Find Filter of the open Focus Tab of the View of `cx`: switched, or as
+/// `on` says.
+fn toggle_find_filter(cx: &Ctx) -> Result<Value, String> {
+    let to = cx.flag("on");
+    if cx.on_screen() {
+        let fp = cx.w.fp;
+        fp.find_filter.set(to.unwrap_or(!fp.find_filter.get_untracked()));
+        return Ok(json!({ "on": fp.find_filter.get_untracked() }));
+    }
+    let mut on = false;
+    change_open_tab(cx.tab_view()?, |t| {
+        t.find_filter = to.unwrap_or(!t.find_filter);
+        on = t.find_filter;
+    });
+    Ok(json!({ "on": on }))
 }
 
 /// The Setting Search Highlight: Search's Matches are painted in the Bottom View.
@@ -572,7 +670,7 @@ pub fn next_number(numbers: &[u32]) -> u32 {
     numbers.iter().copied().max().unwrap_or(0) + 1
 }
 
-fn add_tab(w: Ws, make: impl FnOnce(u32) -> FTab) {
+pub(crate) fn add_tab(w: Ws, make: impl FnOnce(u32) -> FTab) {
     let fp = w.fp;
     let number = fp.tabs.with_untracked(|v| next_number(&v.iter().map(|t| t.number).collect::<Vec<_>>()));
     fp.tabs.update(|v| v.push(make(number)));
@@ -624,29 +722,51 @@ pub fn open_window_title(w: Ws) -> String {
 /// The one left alone shows no number and is number 1 again.
 pub fn close_tab(w: Ws, i: usize) {
     let fp = w.fp;
-    if fp.tabs.with_untracked(|v| v.len() <= 1) {
-        return;
-    }
     let at = fp.active.get_untracked();
+    let mut v = fp.tabs.get_untracked();
+    let Some(next) = close_among(&mut v, at, i) else { return };
+    fp.tabs.set(v);
+    fp.active.set(next);
     if i == at {
-        let mut v = fp.tabs.get_untracked();
-        v.remove(i);
-        renumber_lone(&mut v);
-        let next = i.min(v.len() - 1);
         // The tab closed is not kept: open the next one as it was kept.
-        fp.tabs.set(v);
-        fp.active.set(next);
         let t = fp.tabs.with_untracked(|v| v[next].clone());
         show_find(w, &t);
-    } else {
-        fp.tabs.update(|v| {
-            v.remove(i);
-            renumber_lone(v);
-        });
-        if i < at {
-            fp.active.set(at - 1);
-        }
     }
+}
+
+/// Focus Tab `i` closed among `tabs`, whose open one is `at`: the open one
+/// after it (the tab after the one closed, or before). None, and nothing
+/// closed: the last tab stays, or there is no tab `i`.
+pub fn close_among(tabs: &mut Vec<FTab>, at: usize, i: usize) -> Option<usize> {
+    if tabs.len() <= 1 || i >= tabs.len() {
+        return None;
+    }
+    tabs.remove(i);
+    renumber_lone(tabs);
+    Some(match i {
+        i if i == at => i.min(tabs.len() - 1),
+        i if i < at => at - 1,
+        _ => at,
+    })
+}
+
+/// A Focus Tab made by `make` (with its number) added to View `v` not on
+/// screen, and opened there (on screen: [`add_tab`]). Its number.
+pub fn add_view_tab(v: TabView, make: impl FnOnce(u32) -> FTab) -> u32 {
+    let number = v.focus_tabs.with_untracked(|t| next_number(&t.iter().map(|t| t.number).collect::<Vec<_>>()));
+    v.focus_tabs.update(|t| t.push(make(number)));
+    v.focus_active.set(v.focus_tabs.with_untracked(|t| t.len() - 1));
+    number
+}
+
+/// Focus Tab `i` of View `v` not on screen closed (on screen:
+/// [`close_tab`]). False: the last tab stays, or there is no tab `i`.
+pub fn close_view_tab(v: TabView, i: usize) -> bool {
+    let mut tabs = v.focus_tabs.get_untracked();
+    let Some(next) = close_among(&mut tabs, v.focus_active.get_untracked(), i) else { return false };
+    v.focus_tabs.set(tabs);
+    v.focus_active.set(next);
+    true
 }
 
 /// A lone Focus Tab is number 1, so the next one made is 2.
@@ -677,7 +797,7 @@ pub(crate) fn tab_menu(w: Ws, i: usize, at: Point<Points>) {
         }),
         MenuItem::new("Export lines…").on_select(move || {
             open();
-            export_lines(w)
+            let _ = export_lines(&Ctx::shown(w));
         }),
         MenuItem::separator(),
     ];
@@ -764,28 +884,42 @@ pub fn copy_lines(w: Ws) {
     w.say("Copied the lines of this Focus Tab".into());
 }
 
-/// Export lines…: the lines the tab shows, saved to a file the user picks;
-/// read and written off the UI thread (`marks::write_off_ui`).
-pub fn export_lines(w: Ws) {
-    let name = format!("{}-focus.log", w.space_name());
+/// Export lines…: the lines the tab shows, saved to `path`; without it, to
+/// a file the user picks (the dialog, once a file is picked, calls this
+/// again with it). Read and written off the UI thread (`marks::write_off_ui`).
+pub fn export_lines(cx: &Ctx) -> Result<Value, String> {
+    let w = cx.window()?;
+    let Some(path) = cx.text("path") else {
+        let name = format!("{}-focus.log", w.space_name());
+        let cx = cx.clone();
+        w.root.run(|| {
+            spawn(async move {
+                let dialog = nsh_core::file_dialog::SaveDialog::new().file_name(name).title("Export the lines of this Focus Tab");
+                if let Ok(Some(path)) = pick_save_path(dialog).await {
+                    let _ = export_lines(&cx.with_args(json!({ "path": path.to_string_lossy().into_owned() })));
+                }
+            })
+        });
+        return Ok(Value::Null);
+    };
+    let path = crate::picker::expand(path);
+    let sp = w.file.get_untracked().ok_or(NO_LOG)?;
+    let rows = w.fp.shown.get_untracked();
+    let out = json!({ "path": path.to_string_lossy().into_owned(), "lines": rows.len() });
     w.root.run(|| {
         spawn(async move {
-            let dialog = nsh_core::file_dialog::SaveDialog::new().file_name(name).title("Export the lines of this Focus Tab");
-            if let Ok(Some(path)) = pick_save_path(dialog).await {
-                let Some(sp) = w.file.get_untracked() else { return };
-                let rows = w.fp.shown.get_untracked();
-                let to = path.clone();
-                let r = crate::marks::write_off_ui(move || std::fs::write(&to, crate::marks::lines_text_in(&sp, &rows) + "\n")).await;
-                match r {
-                    Ok(()) => w.say(format!("Saved the lines to {}", path.display())),
-                    Err(e) => {
-                        log::warn!("export lines failed: Focus Tab ({}): {}", path.display(), log_core::fail::describe(&e));
-                        w.say(format!("Could not save: {e}"));
-                    }
+            let to = path.clone();
+            let r = crate::marks::write_off_ui(move || std::fs::write(&to, crate::marks::lines_text_in(&sp, &rows) + "\n")).await;
+            match r {
+                Ok(()) => w.say(format!("Saved the lines to {}", path.display())),
+                Err(e) => {
+                    log::warn!("export lines failed: Focus Tab ({}): {}", path.display(), log_core::fail::describe(&e));
+                    w.say(format!("Could not save: {e}"));
                 }
             }
         })
     });
+    Ok(out)
 }
 
 /// What the Find bar says, always a number: with no Find the lines listed

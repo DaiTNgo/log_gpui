@@ -131,10 +131,16 @@ impl<C: Copy + 'static> Drop for Bridge<C> {
             task.cancel();
         }
         // The effects still waiting go: their replies drop, so their callers
-        // get `Stopped` rather than waiting out their timeout.
-        for owner in self.waits.try_with(std::mem::take).unwrap_or_default() {
-            owner.dispose();
-        }
+        // get `Stopped` rather than waiting out their timeout. Dropped as the
+        // thread ends (a bridge kept in a thread local), the reactive runtime
+        // is already gone, and its effects with it: nsh panics on any touch
+        // then, which a thread local's drop turns into an abort.
+        let waits = self.waits;
+        let _ = std::panic::catch_unwind(AssertUnwindSafe(move || {
+            for owner in waits.try_with(std::mem::take).unwrap_or_default() {
+                owner.dispose();
+            }
+        }));
     }
 }
 
@@ -257,6 +263,15 @@ impl<C: Copy + 'static> UiHandle<C> {
             Ok(Ok(Err(_))) => Err(BridgeError::Panicked),
             Ok(Ok(Ok(v))) => Ok(v),
         }
+    }
+
+    /// Runs `job` on the UI thread when its turn comes, waiting for nothing
+    /// (from a `Drop`, which cannot wait: a call's end). Nothing once the
+    /// bridge is stopped; a panicking job is caught.
+    pub fn post(&self, job: impl FnOnce(C) + Send + 'static) {
+        let _ = self.tx.try_send(Box::new(move |cx| {
+            let _ = std::panic::catch_unwind(AssertUnwindSafe(|| job(cx)));
+        }));
     }
 
     /// Whether the bridge was stopped.

@@ -62,8 +62,13 @@ pub mod prefs;
 #[doc(hidden)]
 pub mod probe;
 pub mod space;
+/// Agent Tabs' Views reached from tests (`tests/agent_tab_views.rs`).
+#[cfg(feature = "testing")]
+#[doc(hidden)]
+pub mod view_testing;
 
 mod actions;
+mod agent_group;
 mod ansi;
 mod archives;
 mod filter_hl;
@@ -94,6 +99,7 @@ mod page;
 mod perf_monitor;
 mod pretty;
 mod cmd_args;
+mod cmd_ctx;
 mod palette_ui;
 mod devices;
 mod picker_ui;
@@ -102,8 +108,10 @@ mod saved;
 mod start;
 mod search;
 mod space_ask;
+mod space_cmds;
 mod space_cleanup;
 mod settings;
+mod settings_cmds;
 mod state;
 mod status_bar;
 mod tab_bar;
@@ -113,6 +121,7 @@ mod time_delta;
 mod title;
 mod view_bar;
 mod view_nav;
+mod view_cmds;
 
 pub use crate::grid::ROW_H;
 pub use crate::state::{Cols, SharedSpace};
@@ -160,11 +169,16 @@ pub fn App() -> impl IntoElement {
     theme_ui::apply_at_start(w);
     let look = computed(move || w.set.prefs.with(|p| (p.row_h().to_bits(), p.switch("syntaxColor"), p.switch("valueColors"))));
 
+    // Search, the Filter and the Highlight Rules of the window's View; an
+    // Agent Tab's View starts its own (`state::View::new`).
     search::install(w);
+    w.fh.start(w);
     live::install(w);
     // Tests of the MCP tools reach the window through a bridge of their own.
     #[cfg(feature = "testing")]
     mcp::rows::testing::install(w);
+    #[cfg(feature = "testing")]
+    view_testing::install(w);
     // Each column as wide as its longest value, in both views.
     effect(move || {
         let widths = grid::col_widths(w);

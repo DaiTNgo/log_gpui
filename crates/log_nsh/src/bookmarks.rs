@@ -669,13 +669,20 @@ pub fn start_rename(w: Ws, n: u32) {
 pub fn commit_rename(w: Ws) {
     let Some(n) = w.bottom.renaming.get_untracked() else { return };
     w.bottom.renaming.set(None);
-    let name = clean_list_name(&w.bottom.rename_text.get_untracked());
+    rename_list(w, n, &w.bottom.rename_text.get_untracked());
+}
+
+/// Bookmarks list `n` takes the name `typed` (cleaned; empty: its default
+/// name again). Its name now.
+pub fn rename_list(w: Ws, n: u32, typed: &str) -> String {
+    let name = clean_list_name(typed);
     w.bottom.names.update(|v| {
         v.retain(|(m, _)| *m != n);
         if let Some(name) = name {
             v.push((n, name));
         }
     });
+    list_name(w, n)
 }
 
 /// Esc: the name stays as it was.

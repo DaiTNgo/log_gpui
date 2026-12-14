@@ -45,7 +45,6 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
     // batch does not make a panel's rows again (signal-placement 03).
     let merged = computed(move || w.merged());
     let fmt = computed(move || w.fmt_fields());
-    fh.start(w);
     // No Log Space open: nothing to filter, so no dock (⌘⌥B's choice is kept for later).
     when(move || side.get() && !w.tabs.with(|v| v.is_empty()), move || {
         let body = dynamic(move || match panel.get() {

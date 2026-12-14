@@ -18,8 +18,12 @@
 //! `log_core::keymap::Command` takes its shortcut from the user's
 //! `keymap.json`, and says "Changed" when it is not the default.
 
-use crate::file::ERROR_MARK;
+use crate::cmd_args::{Arg, ArgKind};
+use crate::cmd_ctx::{self, Ctx, NO_LOG};
+use crate::file::{ERROR_MARK, GoTo, clock, fmt_clock, parse_go_to};
 use crate::kit::*;
+use crate::mcp::Level;
+use serde_json::{Value, json};
 use crate::marks::FpTab;
 use crate::picker::{Platform, config_dir};
 use crate::state::*;
@@ -31,6 +35,23 @@ use std::rc::Rc;
 
 /// The most commands "Recently used" lists.
 pub const MAX_RECENT: usize = 5;
+
+/// What a Command does when it runs: on a [`Ctx`] (the window, the View it
+/// acts on, its `args`), giving what it did (`Null`: nothing to say) or why
+/// it could not.
+pub type Run = Rc<dyn Fn(&Ctx) -> Result<Value, String>>;
+
+/// What a Command acts on, so it is known where it can run (see [`Here::allows`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    /// The View of its [`Ctx`] (or what every View shares: a setting, a
+    /// Log Space's Bookmarks, a dock of the window): runs on an Agent Tab
+    /// in the background too.
+    View,
+    /// What only the View shown has (its panels, the Bottom View, a field,
+    /// a picker, the tab bar's tab): runs only on the View shown.
+    Window,
+}
 
 /// Something the palette runs. `group` and `title` make the row's name
 /// ("Group: Title", the group fainter). It owns its names and its action, so a
@@ -50,7 +71,24 @@ pub struct Command {
     pub log_only: bool,
     /// A command that switches something on and off: whether it is on now (the row says On or Off).
     pub on: Option<fn(Ws) -> bool>,
-    pub run: Rc<dyn Fn(Ws)>,
+    /// What it takes instead of asking (MCP's `run_command`; `list_commands`
+    /// shows them as a JSON schema, `cmd_args::schema`).
+    pub args: &'static [Arg],
+    /// Run from a Shortcut, it asks: opens a dialog, a picker or a field
+    /// to type in. Such a Command must take `args` (a test sees to it).
+    pub asks: bool,
+    /// What it needs turned on to run over MCP (Settings › Agents).
+    pub needs: Level,
+    /// Listed in the Command Palette (false: only for agents, it means
+    /// nothing without `args`).
+    pub palette: bool,
+    /// The argument that names the Device it acts on (`device`), when it
+    /// acts on one: the MCP layer gives its value to `mcp::gate` with
+    /// `needs` (Allow devices, and that Device's "Agents may use this
+    /// Device" box).
+    pub device_arg: Option<&'static str>,
+    pub scope: Scope,
+    pub run: Run,
 }
 
 /// Commands compare by id (the registry is a signal).
@@ -60,16 +98,67 @@ impl PartialEq for Command {
     }
 }
 
+/// `run` acts on the window: only on the View shown.
+fn on_window(run: impl Fn(Ws) + 'static) -> Run {
+    Rc::new(move |cx: &Ctx| -> Result<Value, String> {
+        run(cx.window()?);
+        Ok(Value::Null)
+    })
+}
+
 impl Command {
-    /// A command with no shortcut, listed on every tab, not an on/off one:
-    /// set the other fields with `Command { .., ..Command::new(..) }`.
-    pub fn new(id: impl Into<SharedString>, group: impl Into<SharedString>, title: impl Into<SharedString>, run: impl Fn(Ws) + 'static) -> Self {
-        Command { id: id.into(), group: group.into(), title: title.into(), key: SharedString::default(), keymap: None, log_only: false, on: None, run: Rc::new(run) }
+    /// A Command with no shortcut, listed on every tab, not an on/off one,
+    /// no `args`, needing Allow control over MCP: set the other fields with
+    /// `Command { .., ..Command::view(..) }`.
+    pub fn view(id: impl Into<SharedString>, group: impl Into<SharedString>, title: impl Into<SharedString>, run: impl Fn(&Ctx) -> Result<Value, String> + 'static) -> Self {
+        Command {
+            id: id.into(),
+            group: group.into(),
+            title: title.into(),
+            key: SharedString::default(),
+            keymap: None,
+            log_only: false,
+            on: None,
+            args: &[],
+            asks: false,
+            needs: Level::Control,
+            palette: true,
+            device_arg: None,
+            scope: Scope::View,
+            run: Rc::new(run),
+        }
+    }
+
+    /// A Command on the window ([`Scope::Window`]): only on the View shown.
+    pub fn window(id: impl Into<SharedString>, group: impl Into<SharedString>, title: impl Into<SharedString>, run: impl Fn(Ws) + 'static) -> Self {
+        Command { scope: Scope::Window, run: on_window(run), ..Command::view(id, group, title, |_| Ok(Value::Null)) }
+    }
+
+    /// A Command on what every View shares (a setting): runs whatever the
+    /// View of its [`Ctx`].
+    pub fn shared(id: impl Into<SharedString>, group: impl Into<SharedString>, title: impl Into<SharedString>, run: impl Fn(Ws) + 'static) -> Self {
+        Command::view(id, group, title, move |cx: &Ctx| -> Result<Value, String> {
+            run(cx.w);
+            Ok(Value::Null)
+        })
     }
 
     pub fn name(&self) -> String {
         format!("{}: {}", self.group, self.title)
     }
+
+    /// Runs it on `cx`. The caller checked where (`available`) and, over
+    /// MCP, the `args` (`cmd_args::check`).
+    pub fn call(&self, cx: &Ctx) -> Result<Value, String> {
+        (self.run)(cx)
+    }
+}
+
+/// Every Command of `cmds` that asks but takes no `args` (an agent could not
+/// run it without the dialog): their ids. Kept empty (task 4.8's test,
+/// `tests/command_args.rs`, over the whole registry).
+pub fn asking_without_args(cmds: &[Command]) -> Vec<String> {
+    cmds.iter().filter(|c| c.asks && c.args.is_empty()).map(|c| c.id.to_string()).collect()
 }
 
 /// A setting the palette can find by name: where it lives in Settings.
@@ -174,55 +263,116 @@ const LIVE_ONLY: &[&str] = &["navigate.next_break", "navigate.prev_break"];
 
 /// The workspace's own commands.
 pub fn builtin() -> Vec<Command> {
+    use crate::view_cmds as vc;
     use keymap::Command as K;
-    let c = |id: &'static str, group: &'static str, title: &'static str, key: &'static str, keymap: Option<K>, log_only, on: Option<fn(Ws) -> bool>, run: fn(Ws)| Command { key: key.into(), keymap, log_only, on, ..Command::new(id, group, title, run) };
-    vec![
-        c("workspace.open", "Workspace", "Open Files…", "", Some(K::NewLogSpace), false, None, |w| w.open_picker()),
-        c("workspace.open_settings", "Workspace", "Settings", "", Some(K::OpenSettings), false, None, |w| w.show_page(Page::Settings)),
-        c("workspace.open_keymap", "Workspace", "Keymap", "", Some(K::OpenKeymap), false, None, |w| {
+    // What only the View shown has (the tab bar's tabs): only there.
+    let win = |id: &'static str, title: &'static str, keymap: Option<K>, run: fn(Ws)| Command { keymap, log_only: true, ..Command::window(id, "Workspace", title, run) };
+    // What every View shares (the window's docks, a page of its own): whatever the View.
+    let all = |id: &'static str, group: &'static str, title: &'static str, keymap: Option<K>, on: Option<fn(Ws) -> bool>, run: fn(Ws)| Command { keymap, on, ..Command::shared(id, group, title, run) };
+    // Navigate: on the View of the run, shown or not.
+    let nav = |id: &'static str, title: &'static str, keymap: Option<K>, run: fn(&Ctx) -> Result<Value, String>| Command { keymap, log_only: true, ..Command::view(id, "Navigate", title, run) };
+    let mut out = vec![
+        // Opens files as a new Log Space (`paths`); without, the Open picker.
+        Command { keymap: Some(K::NewLogSpace), asks: true, args: crate::space_cmds::OPEN_ARGS, ..Command::view("workspace.open", "Workspace", "Open Files…", crate::space_cmds::open_files) },
+        all("workspace.open_settings", "Workspace", "Settings", Some(K::OpenSettings), None, |w| w.show_page(Page::Settings)),
+        all("workspace.open_keymap", "Workspace", "Keymap", Some(K::OpenKeymap), None, |w| {
             w.palette.jump.set(Some(SettingsJump::Search("Keymap".into())));
             w.show_page(Page::Settings)
         }),
-        c("workspace.close_tab", "Workspace", "Close Tab", "", Some(K::CloseTab), true, None, |w| {
-            if let Some(i) = w.shown_tab() {
-                w.close_tab(i)
-            }
-        }),
-        c("workspace.close_other_tabs", "Workspace", "Close Other Tabs", "", Some(K::CloseOtherTabs), true, None, |w| {
+        Command { keymap: Some(K::CloseTab), log_only: true, ..Command::view("workspace.close_tab", "Workspace", "Close Tab", close_tab) },
+        win("workspace.close_other_tabs", "Close Other Tabs", Some(K::CloseOtherTabs), |w| {
             if let Some(i) = w.shown_tab() {
                 w.close_other_tabs(i)
             }
         }),
-        c("workspace.close_all_tabs", "Workspace", "Close All Tabs", "", None, true, None, |w| w.close_all_tabs()),
-        // The Log Space shown (or whose File View shows): no question, Undo instead.
-        c("workspace.remove_log_space", "Workspace", "Remove Log Space", "", None, true, None, |w| {
-            if let Some(id) = w.file.with_untracked(|f| f.as_ref().map(|f| f.id)) {
-                w.remove_space(id)
-            }
-        }),
-        c("dock.log_spaces", "Dock", "Log Spaces", "", None, false, Some(|w| w.left.get() == Some(LeftPanel::Spaces)), |w| toggle_left(w, LeftPanel::Spaces)),
-        c("dock.devices", "Dock", "Devices", "", None, false, Some(|w| w.left.get() == Some(LeftPanel::Devices)), |w| toggle_left(w, LeftPanel::Devices)),
-        c("dock.commands", "Dock", "Commands", "", None, false, Some(|w| w.left.get() == Some(LeftPanel::Commands)), |w| toggle_left(w, LeftPanel::Commands)),
-        c("sidebar.toggle_right", "Dock", "Right Sidebar", "", Some(K::ToggleContextSidebar), false, Some(|w| w.side.get()), |w| w.side.set(!w.side.get())),
-        c("panel.filter", "Panel", "Filter", "mod+alt+1", None, true, None, |w| show_panel(w, Panel::Filter)),
-        c("panel.columns", "Panel", "Columns", "mod+alt+2", None, true, None, |w| show_panel(w, Panel::Columns)),
-        c("panel.highlights", "Panel", "Highlights", "mod+alt+3", None, true, None, |w| show_panel(w, Panel::Highlights)),
-        c("navigate.go_to_time", "Navigate", "Go to Time…", "ctrl+g", None, true, None, |w| {
-            // After the palette's field lets the focus go.
-            let field = w.gt_field;
-            set_timeout(std::time::Duration::from_millis(30), move || field.focus());
-        }),
-        c("navigate.next_error", "Navigate", "Next Error", "", Some(K::GoNextError), true, None, |w| jump_error(w, true)),
-        c("navigate.prev_error", "Navigate", "Previous Error", "", Some(K::GoPrevError), true, None, |w| jump_error(w, false)),
-        c("navigate.next_bookmark", "Navigate", "Next Bookmark", "", Some(K::GoNextBookmark), true, None, |w| crate::view_nav::jump_bookmark(w, true)),
-        c("navigate.prev_bookmark", "Navigate", "Previous Bookmark", "", Some(K::GoPrevBookmark), true, None, |w| crate::view_nav::jump_bookmark(w, false)),
+        win("workspace.close_all_tabs", "Close All Tabs", None, |w| w.close_all_tabs()),
+        // The Log Space of the View (or whose File View it is): no question, Undo instead.
+        Command { log_only: true, ..Command::view("workspace.remove_log_space", "Workspace", "Remove Log Space", remove_log_space) },
+        all("dock.log_spaces", "Dock", "Log Spaces", None, Some(|w| w.left.get() == Some(LeftPanel::Spaces)), |w| toggle_left(w, LeftPanel::Spaces)),
+        all("dock.devices", "Dock", "Devices", None, Some(|w| w.left.get() == Some(LeftPanel::Devices)), |w| toggle_left(w, LeftPanel::Devices)),
+        all("dock.commands", "Dock", "Commands", None, Some(|w| w.left.get() == Some(LeftPanel::Commands)), |w| toggle_left(w, LeftPanel::Commands)),
+        all("sidebar.toggle_right", "Dock", "Right Sidebar", Some(K::ToggleContextSidebar), Some(|w| w.side.get()), |w| w.side.set(!w.side.get())),
+        // The window's right dock: only where it shows.
+        Command { key: "mod+alt+1".into(), log_only: true, ..Command::window("panel.filter", "Panel", "Filter", |w| show_panel(w, Panel::Filter)) },
+        Command { key: "mod+alt+2".into(), log_only: true, ..Command::window("panel.columns", "Panel", "Columns", |w| show_panel(w, Panel::Columns)) },
+        Command { key: "mod+alt+3".into(), log_only: true, ..Command::window("panel.highlights", "Panel", "Highlights", |w| show_panel(w, Panel::Highlights)) },
+        // Search, Filter, Columns with `args` (agent-group-mcp 5.1–5.3): on the View of the run, shown or not.
+        vc::both("search.clear", "Search", "Clear", &[], vc::clear_search),
+        vc::agent("search.set_regex", "Search", "Set Regex", vc::SET_REGEX, vc::set_regex),
+        vc::agent("filter.set", "Filter", "Set Values", vc::FILTER_SET, vc::set_filter),
+        vc::agent("filter.set_custom", "Filter", "Set Custom Value", vc::FILTER_CUSTOM, vc::set_custom),
+        vc::agent("filter.clear_column", "Filter", "Clear Column", vc::FILTER_COLUMN, vc::clear_column),
+        vc::agent("filter.set_time_range", "Filter", "Set Time Range", vc::TIME_RANGE, vc::set_time_range),
+        vc::both("filter.clear_time_range", "Filter", "Clear Time Range", &[], vc::clear_time_range),
+        Command { on: Some(vc::filter_paused), ..vc::both("filter.pause", "Filter", "Pause / Resume", vc::PAUSE, vc::pause_filter) },
+        vc::both("filter.clear_all", "Filter", "Clear All", &[], vc::clear_filter),
+        vc::agent("columns.hide", "Columns", "Hide", vc::COLUMN_ARGS, vc::hide_column),
+        vc::agent("columns.show", "Columns", "Show", vc::COLUMN_ARGS, vc::show_column),
+        vc::both("columns.show_all", "Columns", "Show All", &[], vc::show_all_columns),
+        Command { key: "ctrl+g".into(), asks: true, args: GO_TO_TIME_ARGS, ..nav("navigate.go_to_time", "Go to Time…", None, go_to_time) },
+        nav("navigate.next_error", "Next Error", Some(K::GoNextError), |cx| jump_error(cx, true)),
+        nav("navigate.prev_error", "Previous Error", Some(K::GoPrevError), |cx| jump_error(cx, false)),
+        nav("navigate.next_bookmark", "Next Bookmark", Some(K::GoNextBookmark), |cx| crate::view_nav::jump_bookmark(cx, true)),
+        nav("navigate.prev_bookmark", "Previous Bookmark", Some(K::GoPrevBookmark), |cx| crate::view_nav::jump_bookmark(cx, false)),
         // Listed only on a Live Log Space's tab (see LIVE_ONLY).
-        c("navigate.next_break", "Navigate", "Next Break", "", Some(K::GoNextBreak), true, None, |w| crate::view_nav::jump_break(w, true)),
-        c("navigate.prev_break", "Navigate", "Previous Break", "", Some(K::GoPrevBreak), true, None, |w| crate::view_nav::jump_break(w, false)),
-        c("inspector.toggle", "Inspector", "Show / Hide", "", Some(K::ToggleInspector), true, Some(|w| crate::bottom::in_sight(w, FpTab::Inspector)), |w| crate::bottom::open_on(w, FpTab::Inspector)),
-        c("command_palette.toggle", "Workspace", "Command Palette", "", Some(K::CommandPalette), false, None, toggle),
-        c("theme.select", "Theme", "Select…", "", None, false, None, crate::theme_ui::open),
-    ]
+        nav("navigate.next_break", "Next Break", Some(K::GoNextBreak), |cx| crate::view_nav::jump_break(cx, true)),
+        nav("navigate.prev_break", "Previous Break", Some(K::GoPrevBreak), |cx| crate::view_nav::jump_break(cx, false)),
+        // Rows and Level Markers (agent-group-mcp 5.4, 5.6).
+        vc::agent("navigate.go_to_row", "Navigate", "Go to Row", vc::GO_TO_ROW, vc::go_to_row),
+        vc::agent("navigate.select_rows", "Navigate", "Select Rows", vc::SELECT_ROWS, vc::select_rows),
+        nav("navigate.next_warning", "Next Warning", None, |cx| vc::jump_warning(cx, true)),
+        nav("navigate.prev_warning", "Previous Warning", None, |cx| vc::jump_warning(cx, false)),
+        // The Bottom View is the window's (`bottom::install` puts in the one that also hides it).
+        Command { keymap: Some(K::ToggleInspector), log_only: true, on: Some(|w| crate::bottom::in_sight(w, FpTab::Inspector)), ..Command::window("inspector.toggle", "Inspector", "Show / Hide", |w| crate::bottom::open_on(w, FpTab::Inspector)) },
+        // Bookmarks, Markers, Highlight Rules, Focus Tabs with `args` (agent-group-mcp 5.5–5.7).
+        vc::agent("bookmark.create", "Bookmark", "Create", vc::CREATE, vc::create_bookmark),
+        vc::agent("bookmark.add_rows", "Bookmark", "Add Rows", vc::ADD_ROWS, vc::add_rows),
+        vc::agent("bookmark.rename_list", "Bookmark", "Rename List", vc::RENAME_LIST, vc::rename_list),
+        vc::agent("bookmark.close_list", "Bookmark", "Close List", vc::LIST_ARGS, vc::close_list),
+        vc::agent("bookmark.switch_list", "Bookmark", "Switch List", vc::LIST_ARGS, vc::switch_list),
+        vc::agent("marker.paint", "Marker", "Paint", vc::PAINT, vc::paint_marker),
+        vc::agent("marker.remove", "Marker", "Remove", vc::UNPAINT, vc::remove_marker),
+        // The Project's rules: from any tab.
+        Command { log_only: false, ..vc::agent("highlight.add_rule", "Highlight", "Add Rule", vc::ADD_RULE, vc::add_rule) },
+        Command { log_only: false, ..vc::agent("highlight.edit_rule", "Highlight", "Edit Rule", vc::EDIT_RULE, vc::edit_rule) },
+        Command { log_only: false, ..vc::agent("highlight.remove_rule", "Highlight", "Remove Rule", vc::REMOVE_RULE, vc::remove_rule) },
+        vc::agent("focus_tab.open", "Focus Tab", "Open", vc::OPEN_TAB, vc::open_focus_tab),
+        vc::agent("focus_tab.close", "Focus Tab", "Close", vc::CLOSE_TAB, vc::close_focus_tab),
+        vc::agent("focus_tab.switch", "Focus Tab", "Switch", vc::SWITCH_TAB, vc::switch_focus_tab),
+        Command { keymap: Some(K::CommandPalette), ..Command::window("command_palette.toggle", "Workspace", "Command Palette", toggle) },
+        // A setting (`name`); without, the list of themes.
+        Command { asks: true, args: crate::theme_ui::SELECT_ARGS, ..Command::view("theme.select", "Theme", "Select…", crate::theme_ui::select) },
+    ];
+    // Log Space: rename, add and remove files, Log Format, read again (task 5.8).
+    out.extend(crate::space_cmds::commands());
+    // Settings: a setting by key, a Shortcut (task 5.9).
+    out.extend(crate::settings_cmds::commands());
+    out
+}
+
+/// Close Tab: the tab of the View of `cx`, an Agent Tab's (shown or not)
+/// or the user's tab shown.
+fn close_tab(cx: &Ctx) -> Result<Value, String> {
+    if !cx.view.is_user() {
+        cx.w.close_agent_tab(cx.view)?;
+        return Ok(Value::Null);
+    }
+    // The user's tab: only while it shows (an Agent Tab may show instead).
+    cx.tab_view()?;
+    if let Some(i) = cx.w.shown_tab() {
+        cx.w.close_tab(i)
+    }
+    Ok(Value::Null)
+}
+
+/// Remove Log Space: the one the View of `cx` shows (or whose file it
+/// shows alone); no question, the status bar offers Undo.
+fn remove_log_space(cx: &Ctx) -> Result<Value, String> {
+    let v = cx.tab_view()?;
+    let id = v.file.with_untracked(|f| f.as_ref().map(|f| f.id)).ok_or(NO_LOG)?;
+    let name = cx.w.name_of(id).unwrap_or_default();
+    cx.w.remove_space(id);
+    Ok(json!({ "removed": id, "name": name }))
 }
 
 fn toggle_left(w: Ws, p: LeftPanel) {
@@ -236,20 +386,74 @@ pub(crate) fn show_panel(w: Ws, p: Panel) {
     w.side.set(true);
 }
 
+/// What Go to Time takes instead of its field.
+const GO_TO_TIME_ARGS: &[Arg] = &[Arg::required("time", ArgKind::Time, "A time of the log, as the Go to Time field takes it: 10:42, 10:42:07, 2026-12-08 10:42, or -15m back from the newest line.")];
+
+/// Go to Time: selects the first line at or after `time` (never narrows).
+/// Without it (a Shortcut, the Command Palette) the field takes the
+/// keyboard; its Enter calls this again with what was typed. On screen, the
+/// field empties and the status bar says where it went, with Undo.
+pub fn go_to_time(cx: &Ctx) -> Result<Value, String> {
+    let Some(typed) = cx.text("time").map(|t| t.trim().to_string()) else {
+        let w = cx.window()?;
+        // After the palette's field lets the focus go.
+        let field = w.gt_field;
+        set_timeout(std::time::Duration::from_millis(30), move || field.focus());
+        return Ok(Value::Null);
+    };
+    let v = cx.tab_view()?;
+    let sp = v.file.get_untracked().ok_or(NO_LOG)?;
+    let span = sp.space.stats.first_ms.zip(sp.space.stats.last_ms);
+    let target = match parse_go_to(&typed, span.map(|(_, last)| last)) {
+        GoTo::At(t) if span.is_some_and(|(a, b)| t >= a && t <= b) => t,
+        GoTo::At(_) => {
+            return Err(match span {
+                Some((a, b)) => format!("{typed} is outside this view: it spans {} – {}", fmt_clock(a), fmt_clock(b)),
+                None => "this view has no times".to_string(),
+            });
+        }
+        GoTo::Bad => return Err(format!("\"{typed}\" is not a time: try 10:42, 10:42:07, 2026-12-08 10:42 or -15m")),
+        GoTo::Empty => return Err("missing `time`".to_string()),
+    };
+    let f = sp.space.clone();
+    let cx = cx.clone();
+    v.owner.run(|| {
+        spawn(async move {
+            let f2 = f.clone();
+            let Ok(Some((n, ts))) = blocking(move || f.first_at_or_after(target)).await else { return };
+            let prev = v.selected.get_untracked();
+            cx.show_line(n);
+            let Ok(w) = cx.window() else { return };
+            // The field empties when it held this time (it is the user's).
+            if w.gt_q.with_untracked(|q| q.trim() == typed) {
+                w.gt_q.set(String::new());
+            }
+            // The clock part of what was typed (`2026-12-08 10:06` -> `10:06`); a relative `-15m` always says where it landed.
+            let typed_clock = typed.rsplit([' ', 'T']).next().unwrap_or(&typed);
+            let after = if !typed.starts_with('-') && clock(&ts).starts_with(typed_clock) { String::new() } else { format!(" — first line after {}", fmt_clock(target)) };
+            let src = f2.raw(n).map(|(_, src)| src).unwrap_or_default();
+            w.did(format!("Went to {ts} · {src}{after}"), Undo::Line(prev));
+        })
+    });
+    Ok(json!({ "time": fmt_clock(target) }))
+}
+
 /// Selects the next (or previous) Error or Fatal line after the selected one.
-fn jump_error(w: Ws, forward: bool) {
-    jump_marked(w, ERROR_MARK, forward)
+fn jump_error(cx: &Ctx, forward: bool) -> Result<Value, String> {
+    jump_marked(cx, ERROR_MARK, forward)
 }
 
 /// Selects the next (or previous) line with the marker `mark` (Error, or
-/// Warn) after the selected one: the status bar's counts, and Next Error.
-pub fn jump_marked(w: Ws, mark: u32, forward: bool) {
+/// Warn) after the selected one of the View of `cx`: the status bar's
+/// counts, and Next Error. Looked for off the UI thread, under the View's
+/// owner (a tab closed meanwhile selects nothing).
+pub fn jump_marked(cx: &Ctx, mark: u32, forward: bool) -> Result<Value, String> {
     let word = if mark == ERROR_MARK { "error" } else { "warning" };
-    let Some(sp) = w.file.get() else { return };
-    let from = w.selected.get();
-    let say = move |t: String| w.say(t);
-    let show_line = move |n: usize| w.show_line(n);
-    w.root.run(|| spawn(async move {
+    let v = cx.tab_view()?;
+    let sp = v.file.get_untracked().ok_or(NO_LOG)?;
+    let from = v.selected.get_untracked();
+    let cx = cx.clone();
+    v.owner.run(|| spawn(async move {
         let f = sp.space.clone();
         let found = blocking(move || {
             const CHUNK: usize = 4096;
@@ -279,10 +483,13 @@ pub fn jump_marked(w: Ws, mark: u32, forward: bool) {
         })
         .await;
         match found {
-            Ok(Some(n)) => show_line(n),
-            _ => say(format!("No {word} {} this line", if forward { "after" } else { "before" })),
+            Ok(Some(n)) => cx.show_line(n),
+            _ => {
+                cx.note(format!("No {word} {} this line", if forward { "after" } else { "before" }));
+            }
         }
     }));
+    Ok(Value::Null)
 }
 
 // ----- opening, running, ranking ---------------------------------------------
@@ -315,7 +522,8 @@ pub fn run(w: Ws, c: &Command) {
     r.truncate(MAX_RECENT);
     save_recent(&r);
     w.palette.recent.set(r);
-    (c.run)(w);
+    // What it could not do, it said (or there was nothing to say).
+    let _ = c.call(&Ctx::shown(w));
 }
 
 /// Opens the Settings tab where `to` says.
@@ -354,9 +562,11 @@ enum Row {
     Set(Setting, Vec<bool>),
 }
 
-/// What the tab shown offers a Command: see [`available`].
+/// What a View offers a Command: see [`available`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Here {
+    /// The View is the one the window shows (a Command on the window can run).
+    pub shown: bool,
     /// A log tab (not Settings or another page).
     pub in_log: bool,
     /// A Live Log Space's tab.
@@ -366,18 +576,33 @@ pub struct Here {
 }
 
 impl Here {
-    pub fn of(w: Ws) -> Self {
-        let in_log = w.page.with(|p| p.is_none());
-        let live = in_log && crate::view_nav::shows_live(w);
-        // The Terminal's commands only where there is a Terminal.
-        let term = in_log && crate::terminal::has_terminal(w);
-        Here { in_log, live, term }
+    /// What View `view` offers: the View shown is a log tab while no page
+    /// covers it; an Agent Tab in the background always is (tracked: the
+    /// palette's list follows it).
+    pub fn of(w: Ws, view: ViewId) -> Self {
+        let shown = w.shown.get() == view;
+        if shown {
+            let in_log = w.page.with(|p| p.is_none());
+            let live = in_log && crate::view_nav::shows_live(w);
+            // The Terminal's commands only where there is a Terminal.
+            let term = in_log && crate::terminal::has_terminal(w);
+            return Here { shown, in_log, live, term };
+        }
+        // The user's View while an Agent Tab shows: kept in its Log Space, nothing runs on it.
+        let Some(v) = w.view(view).filter(|_| !view.is_user()) else { return Here::default() };
+        let Some((id, part)) = v.file.with(|f| f.as_ref().map(|f| (f.id, f.part))) else { return Here { in_log: true, ..Here::default() } };
+        let live = part.is_none() && crate::live::is_live(w, id);
+        let term = crate::live::device_of(w, id).is_some_and(|d| d != crate::os_words::LOCAL_DEVICE);
+        Here { shown, in_log: true, live, term }
     }
 
     /// Whether `c` can run here; `Err` says why not, in a few English words.
     pub fn allows(self, c: &Command) -> Result<(), &'static str> {
         if c.id == "command_palette.toggle" {
             return Err("opens the Command Palette itself");
+        }
+        if !self.shown && c.scope == Scope::Window {
+            return Err(cmd_ctx::OFF_SCREEN);
         }
         if c.log_only && !self.in_log {
             return Err("only in a log tab");
@@ -392,15 +617,16 @@ impl Here {
     }
 }
 
-/// Whether Command `c` can run on the tab shown: the Command Palette lists
-/// only these, and MCP's `run_command` refuses the others with the reason.
-pub fn available(w: Ws, c: &Command) -> Result<(), &'static str> {
-    Here::of(w).allows(c)
+/// Whether Command `c` can run on View `view` (the one shown, or an Agent
+/// Tab's): the Command Palette lists only these on the View shown, and
+/// MCP's `run_command` refuses the others with the reason.
+pub fn available(w: Ws, view: ViewId, c: &Command) -> Result<(), &'static str> {
+    Here::of(w, view).allows(c)
 }
 
 /// What the list shows for what is typed, in the tab shown; and how many commands.
 fn rows(w: Ws) -> (Vec<Row>, usize, usize) {
-    rows_in(w, Here::of(w))
+    rows_in(w, Here::of(w, w.shown.get()))
 }
 
 /// [`rows`] for the tab `here` says. The list and the count read `here` from
@@ -409,7 +635,7 @@ fn rows(w: Ws) -> (Vec<Row>, usize, usize) {
 fn rows_in(w: Ws, here: Here) -> (Vec<Row>, usize, usize) {
     let p = w.palette;
     let in_log = here.in_log;
-    let avail: Vec<Command> = p.commands.with(|v| v.iter().filter(|c| here.allows(c).is_ok()).cloned().collect());
+    let avail: Vec<Command> = p.commands.with(|v| v.iter().filter(|c| c.palette && here.allows(c).is_ok()).cloned().collect());
     let words = words_of(&p.q.get());
     if words.is_empty() {
         let recent: Vec<Command> = p.recent.with(|r| r.iter().filter_map(|id| avail.iter().find(|c| *c.id == **id).cloned()).collect());
@@ -462,7 +688,7 @@ fn run_selected(w: Ws) {
 // ----- shortcuts --------------------------------------------------------------
 
 /// A Keymap shortcut as nsh writes keystrokes (`cmd-alt-b` -> `mod+alt+b`).
-fn stroke_of(s: &keymap::Shortcut) -> String {
+pub(crate) fn stroke_of(s: &keymap::Shortcut) -> String {
     let mut out = String::new();
     if s.cmd {
         out.push_str("mod+");
@@ -590,7 +816,7 @@ pub fn palette_keys(w: Ws) -> impl IntoElement {
                 if c.id != "command_palette.toggle" {
                     close(w);
                 }
-                (c.run)(w)
+                let _ = c.call(&Ctx::shown(w));
             });
         }
         view()
@@ -732,7 +958,7 @@ fn field_bar(w: Ws) -> View {
 
 /// The keys to use, and how many commands and settings are listed.
 fn foot(w: Ws) -> View {
-    let here = computed(move || Here::of(w));
+    let here = computed(move || Here::of(w, w.shown.get()));
     let count = move || {
         let (_, nc, ns) = rows_in(w, here.get());
         let mut t = format!("{}", plural(nc, "command"));
@@ -764,7 +990,7 @@ fn foot(w: Ws) -> View {
 /// The list: headings, commands and settings for what is typed.
 fn list(w: Ws) -> impl IntoElement {
     let p = w.palette;
-    let here = computed(move || Here::of(w));
+    let here = computed(move || Here::of(w, w.shown.get()));
     dynamic(move || {
         let (rows, nc, _) = rows_in(w, here.get());
         let sel = p.sel.get();
@@ -903,11 +1129,11 @@ mod tests {
 
     #[test]
     fn a_command_is_available_only_where_the_tab_offers_it() {
-        let cmd = |id: &'static str, log_only| Command { log_only, ..Command::new(id, "G", "T", |_| {}) };
-        let settings = Here::default();
-        let log = Here { in_log: true, ..Here::default() };
-        let live = Here { in_log: true, live: true, term: false };
-        let device = Here { in_log: true, live: true, term: true };
+        let cmd = |id: &'static str, log_only| Command { log_only, ..Command::window(id, "G", "T", |_| {}) };
+        let settings = Here { shown: true, ..Here::default() };
+        let log = Here { shown: true, in_log: true, ..Here::default() };
+        let live = Here { shown: true, in_log: true, live: true, term: false };
+        let device = Here { shown: true, in_log: true, live: true, term: true };
         assert_eq!(settings.allows(&cmd("workspace.open", false)), Ok(()));
         assert_eq!(settings.allows(&cmd("marker.add", true)), Err("only in a log tab"));
         assert_eq!(log.allows(&cmd("marker.add", true)), Ok(()));
@@ -919,6 +1145,25 @@ mod tests {
         assert!(device.allows(&cmd("command_palette.toggle", false)).is_err());
         // The builtins: the palette's own toggle is never listed.
         assert!(builtin().iter().filter(|c| device.allows(c).is_err()).all(|c| c.id == "command_palette.toggle"));
+    }
+
+    /// An Agent Tab in the background runs the Commands on a View; those on
+    /// the window only where they show.
+    #[test]
+    fn a_view_in_the_background_runs_only_commands_on_a_view() {
+        let hidden = Here { shown: false, in_log: true, live: true, term: false };
+        let on_view = Command { log_only: true, ..Command::view("navigate.next_error", "Navigate", "Next Error", |_| Ok(Value::Null)) };
+        let on_window = Command { log_only: true, ..Command::window("panel.filter", "Panel", "Filter", |_| {}) };
+        let shared = Command::shared("sidebar.toggle_right", "Dock", "Right Sidebar", |_| {});
+        assert_eq!(hidden.allows(&on_view), Ok(()));
+        assert_eq!(hidden.allows(&on_window), Err(cmd_ctx::OFF_SCREEN));
+        assert_eq!(hidden.allows(&shared), Ok(()));
+        let shown = Here { shown: true, ..hidden };
+        assert!([on_view, on_window, shared].iter().all(|c| shown.allows(c).is_ok()));
+        // The builtins on a View: every Navigate Command.
+        for c in builtin().iter().filter(|c| c.group == "Navigate") {
+            assert_eq!(c.scope, Scope::View, "{}", c.id);
+        }
     }
 
     #[test]
