@@ -67,6 +67,7 @@ impl Store {
             if let Some(e) = self.extras.iter().find(|e| e.name == s.name && e.kind == Kind::Ssh) {
                 d.default_logs = e.default_logs.clone();
                 d.agents = e.agents;
+                d.variables = e.variables.clone();
             }
             out.push(d);
         }
@@ -86,6 +87,7 @@ impl Store {
             }
             d.log_command = e.log_command.clone();
             d.agents = e.agents;
+            d.variables = e.variables.clone();
             out.push(d);
         }
         out.sort_by_key(|d| d.name.to_lowercase());
@@ -132,7 +134,7 @@ impl Store {
             s.tags = d.tags.clone();
             s.jump_server_id = d.jump.as_ref().and_then(|j| self.servers.by_name(j)).map(|j| j.id.clone());
             self.servers.save(s).map_err(|e| e.message())?;
-            self.extras.push(Extra { name: d.name.clone(), kind: Kind::Ssh, default_logs: d.default_logs.clone(), agents: d.agents, ..Extra::default() });
+            self.extras.push(Extra { name: d.name.clone(), kind: Kind::Ssh, default_logs: d.default_logs.clone(), agents: d.agents, variables: d.variables.clone(), ..Extra::default() });
         } else {
             if let Some(s) = old_server {
                 self.servers.delete(&s.id, Vec::new()).map_err(|e| e.message())?;
@@ -150,14 +152,16 @@ impl Store {
                 baud: d.baud,
                 log_command: d.log_command.clone(),
                 agents: d.agents,
+                variables: d.variables.clone(),
             });
         }
         self.save()
     }
 
     /// Duplicate: a new Device with everything `name` has (Connection Type,
-    /// address, user, sign-in, Jump Server, Default Logs, tags…) under the
-    /// name `<name> copy` (`<name> copy 2`… when taken); the name made. Not
+    /// address, user, sign-in, Jump Server, Default Logs, Device Variables,
+    /// tags…) under the name `<name> copy` (`<name> copy 2`… when taken); the
+    /// name made. Not
     /// copied: where it was imported from (the copy is the user's own), and
     /// a password or passphrase kept in the Keychain (kept by the Server's
     /// id, which the copy does not share), and "Agents may use this Device"
@@ -171,8 +175,8 @@ impl Store {
             c.origin = None;
             c.remember_secret = false;
             self.servers.save(c).map_err(|e| e.message())?;
-            let logs = self.extras.iter().find(|e| e.name == name && e.kind == Kind::Ssh).map(|e| e.default_logs.clone()).unwrap_or_default();
-            self.extras.push(Extra { name: new.clone(), kind: Kind::Ssh, default_logs: logs, ..Extra::default() });
+            let old = self.extras.iter().find(|e| e.name == name && e.kind == Kind::Ssh).cloned().unwrap_or_default();
+            self.extras.push(Extra { name: new.clone(), kind: Kind::Ssh, default_logs: old.default_logs, variables: old.variables, ..Extra::default() });
         } else {
             let mut e = self.extras.iter().find(|e| e.name == name && e.kind != Kind::Ssh).cloned().ok_or_else(|| format!("No Device called {name}"))?;
             e.name = new.clone();

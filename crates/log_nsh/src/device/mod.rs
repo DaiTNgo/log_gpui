@@ -2,8 +2,8 @@
 //!
 //! An SSH Device is a `log_core` Server (`servers.json`, the same store and
 //! `~/.ssh/config` import the rest of the app uses). ADB, Serial and Telnet
-//! Devices, and what a Server does not hold (Default Logs), are kept next to
-//! it in `devices.json`.
+//! Devices, and what a Server does not hold (Default Logs, Device
+//! Variables), are kept next to it in `devices.json`.
 //!
 //! Everything that goes over the network sits behind [`Remote`]: the app
 //! uses [`SshRemote`] (log_core's `RemoteHub`); tests use [`FakeRemote`].
@@ -103,6 +103,10 @@ pub struct Device {
     pub tags: Vec<String>,
     /// Paths or globs of this Device's logs (`/var/log/api/*.log`).
     pub default_logs: String,
+    /// Its Device Variables, in the order written: `log_dir` →
+    /// `/srv/api/logs`. A Terminal Command run on it gets `{log_dir}` filled
+    /// with the value instead of asking for it (see [`Device::fills`]).
+    pub variables: Vec<(String, String)>,
     /// The `Host` alias of `~/.ssh/config` it was imported from.
     pub imported: Option<String>,
     /// How many Devices go through this one.
@@ -138,6 +142,7 @@ impl Device {
             jump: None,
             tags: Vec::new(),
             default_logs: String::new(),
+            variables: Vec::new(),
             imported: None,
             jump_for: 0,
             adb_serial: String::new(),
@@ -221,6 +226,18 @@ impl Device {
         }
     }
 
+    /// The value of its Device Variable `name`.
+    pub fn var(&self, name: &str) -> Option<&str> {
+        self.variables.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+    }
+
+    /// Whether this Device fills a Terminal Command's `{name}` itself, so it
+    /// is not asked when the command runs here: `{device}`, `{user}`, and
+    /// each of its Device Variables.
+    pub fn fills(&self, name: &str) -> bool {
+        name == "device" || name == "user" || self.var(name).is_some()
+    }
+
     /// Only SSH Devices connect for now: ADB, Serial and Telnet are saved and set up, not read.
     pub fn supported(&self) -> bool {
         self.kind == Kind::Ssh
@@ -236,6 +253,49 @@ pub fn dir_of(path: &str) -> String {
         Some(i) => path[..=i].to_string(),
         None => "/".to_string(),
     }
+}
+
+/// Device Variables as the Settings form shows them: one `name = value` a line.
+pub fn vars_text(vars: &[(String, String)]) -> String {
+    vars.iter().map(|(n, v)| format!("{n} = {v}")).collect::<Vec<_>>().join("\n")
+}
+
+/// Device Variables from what the Settings form holds: one `name = value` a
+/// line (blank lines and `#` lines are skipped; the value is trimmed and may
+/// hold `=`). A name is letters, digits, `_` and `-`; not only digits nor
+/// `args` (those are what is typed after a command), nor `device` or
+/// `user` (the app fills those). The good lines, and what is wrong with the
+/// first bad one. A name written twice keeps its last value.
+pub fn parse_vars(text: &str) -> (Vec<(String, String)>, Option<String>) {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut bad: Option<String> = None;
+    for (i, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let why = match line.split_once('=') {
+            None => Some("write name = value".to_string()),
+            Some((n, v)) => {
+                let n = n.trim();
+                if n.is_empty() || !n.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') {
+                    Some("a name is letters, digits, - and _".to_string())
+                } else if n.chars().all(|c| c.is_ascii_digit()) || n == "args" {
+                    Some(format!("{{{n}}} is what is typed after the command"))
+                } else if n == "device" || n == "user" {
+                    Some(format!("{{{n}}} is filled by the app"))
+                } else {
+                    out.retain(|(o, _)| o != n);
+                    out.push((n.to_string(), v.trim().to_string()));
+                    None
+                }
+            }
+        };
+        if bad.is_none() {
+            bad = why.map(|why| format!("Line {}: {why}", i + 1));
+        }
+    }
+    (out, bad)
 }
 
 /// What `devices.json` keeps of a Device that a Server does not.
@@ -265,6 +325,10 @@ pub struct Extra {
     /// "Agents may use this Device" (`Device::agents`); missing in older files: off.
     #[serde(default)]
     pub agents: bool,
+    /// Device Variables (`[["log_dir", "/srv/api/logs"]]`); files written
+    /// before they existed have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variables: Vec<(String, String)>,
 }
 
 #[cfg(test)]
@@ -279,5 +343,35 @@ mod tests {
         assert!(d.matches("lab adb"));
         assert!(d.matches("R58N"));
         assert!(!d.matches("lab ssh"));
+    }
+
+    #[test]
+    fn variables_read_one_a_line() {
+        let (v, bad) = parse_vars("log_dir = /srv/api/logs\n\n# a note\nq=a=b\nlog_dir=/srv/x");
+        assert_eq!(v, vec![("q".to_string(), "a=b".to_string()), ("log_dir".to_string(), "/srv/x".to_string())]);
+        assert_eq!(bad, None);
+        assert_eq!(parse_vars(&vars_text(&v)).0, v);
+        let (v, bad) = parse_vars("no value\nuser = x\n1 = y\nok-1 = z");
+        assert_eq!(v, vec![("ok-1".to_string(), "z".to_string())]);
+        assert_eq!(bad.as_deref(), Some("Line 1: write name = value"));
+    }
+
+    #[test]
+    fn a_device_fills_its_variables_device_and_user() {
+        let mut d = Device::new("prod-2", Kind::Ssh);
+        d.variables = vec![("log_dir".into(), "/srv/api/logs".into())];
+        assert_eq!(d.var("log_dir"), Some("/srv/api/logs"));
+        assert!(d.fills("log_dir") && d.fills("device") && d.fills("user"));
+        assert!(!d.fills("service"));
+    }
+
+    #[test]
+    fn old_devices_json_reads_without_variables() {
+        let e: Extra = serde_json::from_str(r#"{"name":"pixel-7","kind":"Adb","adb_serial":"R58N"}"#).unwrap();
+        assert!(e.variables.is_empty());
+        let mut e2 = e.clone();
+        e2.variables = vec![("log_dir".into(), "/sdcard/logs".into())];
+        let back: Extra = serde_json::from_str(&serde_json::to_string(&e2).unwrap()).unwrap();
+        assert_eq!(back.variables, e2.variables);
     }
 }
