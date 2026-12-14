@@ -1,7 +1,8 @@
 //! What can be done to a Log Space or one of its files: the menu a right-click
 //! on the sidebar's row shows (or the ⋯ of a hovered row). Items that do not apply to the
 //! file are left out, never greyed: on a Static Log Space's row, Add files…
-//! (Open Files with it picked as where they go); for local files, Open in new Log Space
+//! (Open Files with it picked as where they go); for Remote Copies, Reload
+//! (read again from their Device); for local files, Open in new Log Space
 //! (a file of a space of several), Reveal in Finder, Copy path (a file, or
 //! a one-file space), then Rename… and Remove Log Space (a space; no
 //! question, Undo instead) or Remove from Log Space (a file of a space of several). Also the other ways
@@ -127,7 +128,12 @@ impl Ws {
                 Target::Space(_) => 0,
             };
             let name = f.name.clone();
-            let sep = !out.is_empty();
+            let mut sep = !out.is_empty();
+            // A Remote Copy no longer there: Reload reads it again from its Device.
+            if crate::devices::remote_copy_of(self, id, i).is_some() {
+                out.push(Item { sub: None, label: "Reload", sep, run: Box::new(move || crate::devices::reload_copies(self, id, vec![i])) });
+                sep = false;
+            }
             out.push(Item { sub: None, label: "Locate…", sep, run: Box::new(move || self.locate_file(id, i, name.clone())) });
             let sep = true;
             match t {
@@ -139,6 +145,17 @@ impl Ws {
         let file = file.map(|f| (f.path.clone(), f.name.clone()));
         // The File group: a line above it when Add files… is there.
         let group = out.len();
+        // Remote Copies (the file's, or a Log Space's): Reload reads them again from their Device.
+        let copies: Vec<usize> = match t {
+            Target::File(_, i) => vec![i],
+            Target::Space(_) => (0..sp.space.files.len()).collect(),
+        }
+        .into_iter()
+        .filter(|&i| crate::devices::remote_copy_of(self, id, i).is_some())
+        .collect();
+        if !copies.is_empty() {
+            out.push(Item { sub: None, label: "Reload", sep: false, run: Box::new(move || crate::devices::reload_copies(self, id, copies.clone())) });
+        }
         if let (Target::File(..), Some((path, name))) = (t, file.clone()) {
             out.push(Item {
                 sub: None,
