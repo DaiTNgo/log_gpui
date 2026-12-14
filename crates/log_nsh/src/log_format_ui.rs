@@ -510,10 +510,37 @@ fn preview_files(w: Ws, d: &Draft) -> Vec<(String, std::path::PathBuf)> {
     out
 }
 
+/// The first 20 lines of `path` (each cut to 400 characters), kept per path:
+/// the preview runs again at every template keystroke and must not open the
+/// file on the UI thread each time. One `metadata` call tells if it changed;
+/// a file that already had its 20 lines only grows at the end, so it is read
+/// again only when it got shorter.
+fn head_lines(path: &Path) -> Option<Vec<String>> {
+    thread_local! {
+        static HEADS: std::cell::RefCell<std::collections::HashMap<std::path::PathBuf, (u64, Vec<String>)>> = Default::default();
+    }
+    const HEAD: usize = 20;
+    let len = std::fs::metadata(path).ok()?.len();
+    let hit = HEADS.with(|h| h.borrow().get(path).filter(|(l, lines)| *l == len || (lines.len() >= HEAD && len >= *l)).map(|(_, lines)| lines.clone()));
+    if hit.is_some() {
+        return hit;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    let lines: Vec<String> = std::io::BufReader::new(file).lines().take(HEAD).map_while(Result::ok).map(|l| l.chars().take(400).collect()).collect();
+    HEADS.with(|h| {
+        let mut h = h.borrow_mut();
+        // A handful of files at most are previewed in a session; this only stops it from growing.
+        if h.len() >= 64 {
+            h.clear();
+        }
+        h.insert(path.to_path_buf(), (len, lines.clone()));
+    });
+    Some(lines)
+}
+
 /// Where the preview's lines come from, and the lines: the first 20 of the
-/// file picked, else of an open file the format reads.
-fn sample(w: Ws, d: &Draft) -> (String, Vec<String>) {
-    let mut files = preview_files(w, d);
+/// file picked, else of an open file the format reads (`files`).
+fn sample(w: Ws, d: &Draft, mut files: Vec<(String, std::path::PathBuf)>) -> (String, Vec<String>) {
     if let Some(p) = w.fmt.preview.with(|v| v.iter().find(|(pg, _)| *pg == d.page).map(|(_, p)| p.clone())) {
         match files.iter().position(|(_, x)| *x == p) {
             Some(i) => {
@@ -528,13 +555,8 @@ fn sample(w: Ws, d: &Draft) -> (String, Vec<String>) {
         }
     }
     for (label, path) in &files {
-        {
-            {
-                if let Ok(file) = std::fs::File::open(path) {
-                    let lines: Vec<String> = std::io::BufReader::new(file).lines().take(20).map_while(Result::ok).map(|l| l.chars().take(400).collect()).collect();
-                    return (label.clone(), lines);
-                }
-            }
+        if let Some(lines) = head_lines(path) {
+            return (label.clone(), lines);
         }
     }
     ("sample lines (no open file uses it)".to_string(), SAMPLE.iter().map(|s| s.to_string()).collect())
@@ -570,6 +592,12 @@ pub fn format_page(w: Ws, page: String) -> View {
     };
     let g1 = get.clone();
     let g2 = get.clone();
+    // A memo: how many open files use the format changes rarely, while
+    // `w.spaces` is written by every Live batch.
+    let used_n = computed({
+        let g = get.clone();
+        move || count_files(w, &g())
+    });
     let (pr, ps) = (p.clone(), p.clone());
     let top = view()
         .h(px(TOP_H))
@@ -589,7 +617,7 @@ pub fn format_page(w: Ws, page: String) -> View {
         .child(spacer())
         .child(dynamic(move || {
             let d = g2();
-            let n = count_files(w, &d);
+            let n = used_n.get();
             let (t, c) = if compile_template(&d.template).is_err() {
                 ("Fix the template to save".to_string(), pal::ERROR.get())
             } else if d.dirty() {
@@ -753,12 +781,20 @@ fn field_box() -> nsh_core::element::Input {
 fn main(w: Ws, page: String, get: impl Fn() -> Draft + Clone + 'static) -> View {
     let (pn, pg, pt) = (page.clone(), page.clone(), page.clone());
     let (g1, g2, g3, g4, g5, g6) = (get.clone(), get.clone(), get.clone(), get.clone(), get.clone(), get.clone());
-    let users_now = move || {
+    // The open files the format reads, as a memo: `w.spaces` and `w.file` are
+    // written by every Live batch, the list changes rarely, so the preview below
+    // does not run again (nor reads a file) for a batch that leaves it alone.
+    let files_now = computed({
+        let g = get.clone();
+        move || preview_files(w, &g())
+    });
+    // A memo, so a Live batch that does not change who uses the format leaves "Used by" alone.
+    let users_now = computed(move || {
         let d = g6();
         w.fmt.lib.get();
         let spaces = w.loaded();
         if d.id.is_empty() { Vec::new() } else { users(&spaces, &d.id) }
-    };
+    });
     view()
         .w_full()
         .max_w(px(MAIN_MAX_W))
@@ -779,7 +815,7 @@ fn main(w: Ws, page: String, get: impl Fn() -> Draft + Clone + 'static) -> View 
                     .flex_1(),
                 )
                 .child(view().gap(px(sp::XS)).child(ui("Used by").text_size(px(font::SM)).text_color(rgb(pal::HINT.get()))).child(dynamic(move || {
-                    let u = users_now();
+                    let u = users_now.get();
                     let mut v = view().h(px(CTRL_H)).flex_row().items_center().gap(px(sp::SM));
                     if u.is_empty() {
                         return v.child(ui("no open file").text_size(px(font::MONO)).text_color(rgb(pal::FAINT.get())));
@@ -814,7 +850,7 @@ fn main(w: Ws, page: String, get: impl Fn() -> Draft + Clone + 'static) -> View 
                 .text_size(px(font::SM))
                 .text_color(rgb(pal::FAINT.get())),
         )
-        .child(dynamic(move || fields_and_preview(w, &get())))
+        .child(dynamic(move || fields_and_preview(w, &get(), files_now.get())))
 }
 
 /// The template again under its field, each field in its color, the wrong
@@ -853,11 +889,11 @@ fn template_line(t: &str) -> View {
     view().mt(px(sp::SM)).test_id("format-echo").child(line).child(view().mt(px(sp::SM)).child(reason.truncate().text_size(px(font::MONO))))
 }
 
-fn fields_and_preview(w: Ws, d: &Draft) -> View {
+fn fields_and_preview(w: Ws, d: &Draft, files: Vec<(String, std::path::PathBuf)>) -> View {
     let cur = compile_template(&d.template);
     let stale = cur.is_err();
     let used: Option<CompiledFormat> = cur.ok().or_else(|| compile_template(&d.good).ok());
-    let (source, lines) = sample(w, d);
+    let (source, lines) = sample(w, d, files.clone());
     // A line that starts with whitespace, after the first, goes with the line above.
     let cont = |i: usize, l: &str| i > 0 && l.starts_with(|c: char| c.is_whitespace());
     let parents: Vec<(usize, &str)> = lines.iter().enumerate().filter(|(i, l)| !cont(*i, l)).map(|(i, l)| (i, l.as_str())).collect();
@@ -919,7 +955,7 @@ fn fields_and_preview(w: Ws, d: &Draft) -> View {
             .mb(px(sp::SM))
             .child(cap("Preview"))
             .child(ui("sample from").text_size(px(font::MONO)).text_color(rgb(pal::HINT.get())))
-            .child(preview_pick(w, d, source))
+            .child(preview_pick(w, d, source, files))
             .child(said)
             .child(ui(summary).text_size(px(font::MONO)).text_color(rgb(if all { pal::OK_TEXT.get() } else { pal::WARN_TEXT.get() })).test_id("format-count")),
     );
@@ -977,8 +1013,7 @@ fn fields_and_preview(w: Ws, d: &Draft) -> View {
 }
 
 /// "sample from api-prod › app.log ▾": another open file this Log Format reads.
-fn preview_pick(w: Ws, d: &Draft, source: String) -> View {
-    let files = preview_files(w, d);
+fn preview_pick(w: Ws, d: &Draft, source: String, files: Vec<(String, std::path::PathBuf)>) -> View {
     let page = d.page.clone();
     let mut v = view().flex_row().items_center().gap(px(sp::XS)).px(px(sp::XS)).rounded(px(radius::MD)).test_id("format-preview-pick").child(mono(source).text_size(px(font::SM)).text_color(rgb(pal::FG2.get())));
     if files.len() > 1 {

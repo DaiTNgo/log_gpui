@@ -41,6 +41,8 @@ const PICK_W: f32 = 320.0;
 const ARGS_W: f32 = 220.0;
 /// The `{value}` column of the values list: room for a dozen characters.
 const VAR_W: f32 = 96.0;
+/// About the height of a line of the result (12.5 pt monospace), before it is measured.
+const LINE_H: f32 = 18.0;
 /// The Set menu: room for "this Project and …" under a Set's name.
 const SET_MENU_W: f32 = 310.0;
 /// The Set button's chevron, a notch under `size::ICON_XS`.
@@ -322,8 +324,12 @@ fn btn(label: impl Into<String>, id: &str, primary: bool, press: impl Fn() + 'st
 fn result_body(w: Ws, page: String) -> View {
     let selected = signal(String::new());
     let p0 = page.clone();
+    // The head reads the Device and the status, not the lines: the run without
+    // them is what it follows, so an output line does not make it again.
+    let p00 = page.clone();
+    let state = computed(move || w.cmds.runs.with(|m| m.get(&p00).map(|r| Run { dev: r.dev.clone(), status: r.status.clone(), lines: Vec::new(), id: 0 })));
     let top = dynamic(move || {
-        let run = w.cmds.runs.with(|m| m.get(&p0).cloned());
+        let run = state.get();
         let d = w.cmds.drafts.with(|m| m.get(&p0).cloned());
         let Some(d) = d else { return view() };
         result_head(w, &p0, &d, run.as_ref())
@@ -366,8 +372,25 @@ fn result_body(w: Ws, page: String) -> View {
         }
         None => view(),
     });
-    let p5 = page.clone();
-    let lines = scroll()
+    // A virtual list, a row per line (as the Terminal's): only the lines in
+    // sight are made, and a line added draws its own row (each row's line is a
+    // memo: the rows whose line did not change are not drawn again).
+    let (p5, p6) = (page.clone(), page.clone());
+    let rows = nsh_core::element::list(move || w.cmds.runs.with(|m| m.get(&p5).map_or(0, |r| r.lines.len())), move |at| {
+        let p = p6.clone();
+        let line = computed(move || w.cmds.runs.with(|m| m.get(&p).and_then(|r| r.lines.get(at.index()).cloned())));
+        view().child(dynamic(move || match line.get() {
+            Some((k, t)) => result_line(k, &t),
+            None => view(),
+        }))
+    })
+    .estimated_item_size(px(LINE_H))
+    .content_padding_x(px(sp::XXL))
+    .content_padding_top(px(sp::MD))
+    .content_padding_bottom(px(sp::MD))
+    .size_full()
+    .test_id("cmd-res-lines");
+    let lines = view()
         .flex_1()
         .min_h(px(0.0))
         .mt(px(sp::MD))
@@ -382,27 +405,7 @@ fn result_body(w: Ws, page: String) -> View {
         })
         .label("Result — right-click: Copy, Copy all")
         .test_id("cmd-res-console")
-        .child(dynamic(move || {
-            let run = w.cmds.runs.with(|m| m.get(&p5).cloned());
-            let mut v = view().px(px(sp::XXL)).py(px(sp::MD)).test_id("cmd-res-lines");
-            let Some(run) = run else { return v };
-            for (k, t) in run.lines {
-                let (pre, color, weight) = match k {
-                    Kind::You => ("$ ", pal::FG.get(), font::weight::semibold()),
-                    Kind::Err => ("  ", pal::ERROR.get(), font::weight::normal()),
-                    Kind::Note => ("  ", pal::MUTED.get(), font::weight::normal()),
-                    _ => ("  ", pal::FG.get(), font::weight::normal()),
-                };
-                v = v.child(
-                    view()
-                        .flex_row()
-                        .mt(px(if k == Kind::You { sp::SM } else { 0.0 }))
-                        .child(mono(pre).text_color(rgb(if k == Kind::You { pal::ACCENT.get() } else { pal::GHOST.get() })).font_weight(font::weight::semibold()))
-                        .child(crate::terminal::ansi_text(&t, color).whitespace_normal().flex_1().min_w(px(0.0)).font_weight(weight)),
-                );
-            }
-            v
-        }));
+        .child(rows);
     // "Run on", the values asked and the Device's questions lie over the
     // console's top: the last run's output does not drop and jump back
     // (ticket 24, row 2).
@@ -413,6 +416,21 @@ fn result_body(w: Ws, page: String) -> View {
         .test_id("cmd-result")
         .child(top)
         .child(view().flex_1().min_h(px(0.0)).relative().child(lines).child(overlays))
+}
+
+/// One line of what the command printed.
+fn result_line(k: Kind, t: &str) -> View {
+    let (pre, color, weight) = match k {
+        Kind::You => ("$ ", pal::FG.get(), font::weight::semibold()),
+        Kind::Err => ("  ", pal::ERROR.get(), font::weight::normal()),
+        Kind::Note => ("  ", pal::MUTED.get(), font::weight::normal()),
+        _ => ("  ", pal::FG.get(), font::weight::normal()),
+    };
+    view()
+        .flex_row()
+        .mt(px(if k == Kind::You { sp::SM } else { 0.0 }))
+        .child(mono(pre).text_color(rgb(if k == Kind::You { pal::ACCENT.get() } else { pal::GHOST.get() })).font_weight(font::weight::semibold()))
+        .child(crate::terminal::ansi_text(t, color).whitespace_normal().flex_1().min_w(px(0.0)).font_weight(weight))
 }
 
 /// The first line of the result view.

@@ -1087,7 +1087,14 @@ pub(crate) fn focus_tab(w: Ws) -> View {
                                 .w(move || Length::from(px(crate::grid::content_width(w))))
                                 .min_w(relative(1.0))
                                 .h_full()
-                                .child(dynamic(move || crate::grid::column_header(w, &w.view_cols(), w.cols_hidden(), "fp-columns")))
+                                .child({
+                                    // The layout as a memo: a Live batch (it reads `file`) leaves the header as it is.
+                                    let head = computed(move || (w.view_cols(), w.cols_hidden()));
+                                    dynamic(move || {
+                                        let (cols, hidden) = head.get();
+                                        crate::grid::column_header(w, &cols, hidden, "fp-columns")
+                                    })
+                                })
                                 // The Gutter's and TIMESTAMP's rules: drawn once over
                                 // the rows (after them), sideways with them.
                                 .child(view().flex_1().min_h(px(0.0)).relative().child(list).child(crate::grid::col_rules(w))),

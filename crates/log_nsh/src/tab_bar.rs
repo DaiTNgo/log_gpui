@@ -17,6 +17,29 @@ const TAB_CLOSE_ICON: f32 = 8.0;
 
 pub fn tab_bar(w: Ws) -> View {
     let Ws { spaces, tabs, status, .. } = w;
+    // Each tab with its name, as a memo: a Live batch writes `spaces` (the counts of its Log
+    // Space), not a name, so the tabs are not drawn again for it.
+    let named = computed(move || {
+        tabs.with(|ts| {
+            spaces.with(|v| {
+                ts.iter()
+                    .map(|t| {
+                        let (id, part) = (t.space, t.part);
+                        // A File View's tab is its file's name.
+                        let name = v
+                            .iter()
+                            .find(|e| e.id == id)
+                            .map(|e| match part {
+                                None => e.name.clone(),
+                                Some(p) => e.loaded.as_ref().and_then(|sp| sp.files.get(p).map(|f| f.name.clone())).or_else(|| e.names.get(p).cloned()).unwrap_or_default(),
+                            })
+                            .unwrap_or_default();
+                        (*t, name)
+                    })
+                    .collect::<Vec<(crate::saved::TabRef, String)>>()
+            })
+        })
+    });
     view()
         .h(px(size::TAB_BAR_H))
         .flex_none()
@@ -31,18 +54,9 @@ pub fn tab_bar(w: Ws) -> View {
             // A tab is current only while no page shows over it.
             let shown = if w.page.with(|p| p.is_some()) { None } else { w.view_key_tracked() };
             let mut row = view().flex_row().items_stretch().overflow_hidden();
-            for (i, t) in tabs.get().into_iter().enumerate() {
+            for (i, (t, name)) in named.get().into_iter().enumerate() {
                 let (id, part) = (t.space, t.part);
                 let on = shown == Some((id, part));
-                // A File View's tab is its file's name.
-                let name = spaces
-                    .with(|v| {
-                        v.iter().find(|e| e.id == id).map(|e| match part {
-                            None => e.name.clone(),
-                            Some(p) => e.loaded.as_ref().and_then(|sp| sp.files.get(p).map(|f| f.name.clone())).or_else(|| e.names.get(p).cloned()).unwrap_or_default(),
-                        })
-                    })
-                    .unwrap_or_default();
                 let key = match part {
                     None => id.to_string(),
                     Some(p) => format!("{id}-{p}"),

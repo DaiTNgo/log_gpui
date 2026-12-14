@@ -482,6 +482,10 @@ pub struct Ws {
     /// only adds rows at the end, so what reads it (a row on screen) is not
     /// drawn again for one; it reads `file` untracked.
     pub build: Memo<Option<Build>>,
+    /// The key of the view `file` shows ([`Ws::view_key`]): its Log Space's id and the
+    /// file of a File View. The same for every Live batch, so what only needs to know
+    /// which view shows reads this, not `file`.
+    pub shown_key: Memo<Option<(u64, Option<usize>)>>,
     pub next_id: Signal<u64>,
     pub stats: Signal<Option<Stats>>,
     pub shown_name: Signal<String>,
@@ -523,6 +527,10 @@ pub struct Ws {
     /// one shows, the center is that page instead of the Log Space in `file`.
     pub pages: Signal<Vec<Page>>,
     pub page: Signal<Option<Page>>,
+    /// The Device whose tab shows (None: a Log Space or another page). A memo,
+    /// so the status bar and right dock (one per Device) are not made again on
+    /// every change of page, only when the Device changes.
+    pub shown_dev: Memo<Option<String>>,
     /// The Log Spaces sidebar: which spaces are collapsed.
     pub sb: crate::left_dock::Sidebar,
     /// Search: its Matches (for the view, the ruler and the Focus Pane) and its error.
@@ -561,12 +569,14 @@ impl Ws {
     pub fn new() -> Self {
         let file: Signal<Option<SharedSpace>> = signal(None);
         let live = crate::live::Live::new();
+        let page: Signal<Option<Page>> = signal(None);
         Ws {
             root: Owner::current(),
             spaces: signal(Vec::new()),
             tabs: signal(Vec::new()),
             file,
             build: computed(move || file.with(|f| f.as_ref().map(SharedSpace::build))),
+            shown_key: computed(move || file.with(|f| f.as_ref().map(|f| (f.id, f.part)))),
             next_id: signal(1),
             stats: signal(None),
             shown_name: signal(String::new()),
@@ -594,7 +604,11 @@ impl Ws {
             hscroll: element_ref(),
             hscroll_w: signal(0.0),
             pages: signal(Vec::new()),
-            page: signal(None),
+            page,
+            shown_dev: computed(move || match page.get() {
+                Some(Page::Device(n)) => Some(n),
+                _ => None,
+            }),
             sb: crate::left_dock::Sidebar::new(),
             search: crate::search::Search::new(),
             fh: crate::filter_hl::FilterHl::new(),
@@ -876,9 +890,10 @@ impl Ws {
         self.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part)))
     }
 
-    /// `view_key`, tracked: an effect or a view using it runs again when it changes.
+    /// `view_key`, tracked: an effect or a view using it runs again when it changes
+    /// (not for a Live batch: the memo `Ws::shown_key` stays equal).
     pub fn view_key_tracked(self) -> Option<(u64, Option<usize>)> {
-        self.file.with(|f| f.as_ref().map(|f| (f.id, f.part)))
+        self.shown_key.get()
     }
 
     /// The tab the log tab shows (whether or not a page covers it).

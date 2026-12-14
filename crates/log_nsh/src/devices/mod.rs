@@ -237,6 +237,15 @@ impl Devs {
         self.rt.with(|m| m.get(name).cloned()).or_else(|| self.get(name).map(|d| Rt::new(&d))).unwrap_or_default()
     }
 
+    /// `f` of what `name` is doing, read in place: the Device's `Rt` is not cloned (its listing
+    /// and transfers are not), so a condition or a memo that needs a field or two takes only those.
+    /// Subscribes to the whole map all the same: put it in a `computed` to wake only on a change.
+    pub fn rt_with<R>(self, name: &str, f: impl FnOnce(&Rt) -> R) -> R {
+        let mut f = Some(f);
+        let found = self.rt.with(|m| m.get(name).map(|r| (f.take().expect("taken once"))(r)));
+        found.unwrap_or_else(|| (f.take().expect("not taken when absent"))(&self.get(name).map(|d| Rt::new(&d)).unwrap_or_default()))
+    }
+
     pub fn update(self, name: &str, f: impl FnOnce(&mut Rt)) {
         let d = self.get(name);
         self.rt.update(|m| {
@@ -254,10 +263,7 @@ impl Default for Devs {
 
 /// The Device of the shown tab.
 pub fn shown(w: Ws) -> Option<String> {
-    match w.page.get() {
-        Some(Page::Device(n)) => Some(n),
-        _ => None,
-    }
+    w.shown_dev.get()
 }
 
 /// A click on a Device in the dock: its tab, on Device Settings. Nothing connects.
@@ -734,7 +740,16 @@ fn transfer(w: Ws, name: &str, up: bool, local: PathBuf, remote_path: String, th
             let l2 = local.clone();
             let remote_for_log = remote_path.clone();
             let r = blocking(move || {
+                // About ten writes a second at most: each one wakes every reader of `w.dev.rt`,
+                // and a bar does not need every 256 KB chunk. The last one always goes.
+                let last = std::sync::Mutex::new(None::<std::time::Instant>);
                 let progress = move |a: u64, b: u64| {
+                    let mut last = last.lock().unwrap();
+                    let now = std::time::Instant::now();
+                    if a < b && matches!(*last, Some(t) if now.duration_since(t) < Duration::from_millis(100)) {
+                        return;
+                    }
+                    *last = Some(now);
                     let _ = ptx.send((a, b));
                 };
                 let remote = device::remote();
@@ -1168,8 +1183,8 @@ pub fn shell_text(name: &str) -> String {
 /// lists it. The folder the Shell starts in does not move Files away from
 /// the Default Logs; `now` (the toggle was turned on) goes there at once.
 pub fn sync_cwd(w: Ws, name: &str, now: bool) {
-    let rt = w.dev.rt_of(name);
-    if !rt.follow_cwd || rt.conn != Conn::On || !rt.dock || rt.panel != DPanel::Files || device::is_glob(&rt.path) {
+    let wanted = w.dev.rt_with(name, |rt| rt.follow_cwd && rt.conn == Conn::On && rt.dock && rt.panel == DPanel::Files && !device::is_glob(&rt.path));
+    if !wanted {
         return;
     }
     let Some(d) = w.dev.get(name) else { return };
@@ -1181,10 +1196,13 @@ pub fn sync_cwd(w: Ws, name: &str, now: bool) {
     spawn(async move {
         let cwd = blocking(move || device::remote().shell_cwd(&d, pid)).await.ok().flatten();
         let Some(cwd) = cwd else { return };
-        let rt = w.dev.rt_of(&n);
-        let moved = rt.shell_cwd.as_ref().is_some_and(|c| c != &cwd);
-        w.dev.update(&n, |rt| rt.shell_cwd = Some(cwd.clone()));
-        if (moved || now) && rt.follow_cwd && rt.dir != cwd && rt.conn == Conn::On {
+        let (known, follow, dir, on) = w.dev.rt_with(&n, |rt| (rt.shell_cwd.clone(), rt.follow_cwd, rt.dir.clone(), rt.conn == Conn::On));
+        let moved = known.as_ref().is_some_and(|c| c != &cwd);
+        // Written only when it changed: `update` wakes every reader of `w.dev.rt`, and this runs every 1.5 s.
+        if known.as_ref() != Some(&cwd) {
+            w.dev.update(&n, |rt| rt.shell_cwd = Some(cwd.clone()));
+        }
+        if (moved || now) && follow && dir != cwd && on {
             list(w, &n, &cwd);
         }
     });

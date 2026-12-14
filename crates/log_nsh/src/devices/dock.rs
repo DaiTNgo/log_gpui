@@ -206,19 +206,25 @@ pub fn add_menu(w: Ws, anchor: ElementRef) -> View {
 fn row(w: Ws, d: Device) -> View {
     let name = d.name.clone();
     let n = d.name.clone();
+    // What the row shows of the Device's runtime state: the connection, and why it failed while it
+    // is off. A memo, so a transfer chunk or another Device's write does not make the row again.
+    // Read after the Delete? branch below, which therefore keeps its own overlay while one runs.
+    let state = {
+        let n = n.clone();
+        computed(move || w.dev.rt.with(|m| m.get(&n).map(|r| (r.conn, if r.conn == Conn::Off { r.error.clone() } else { String::new() }))).unwrap_or_default())
+    };
     let look = dynamic(move || {
         if w.dev.deleting.with(|x| x.as_deref() == Some(n.as_str())) {
             return ask_delete(w, n.clone());
         }
         let on = super::shown(w).as_deref() == Some(n.as_str());
-        let rt = w.dev.rt.with(|m| m.get(&n).cloned());
-        let conn = rt.as_ref().map(|r| r.conn).unwrap_or_default();
-        let tip = match (&rt, conn) {
-            (_, Conn::On) => format!("{} · connected", d.full()),
-            (_, Conn::Connecting) => format!("{} · connecting", d.full()),
-            (_, Conn::Lost) => format!("{} · connection lost, retrying", d.full()),
-            (Some(r), Conn::Off) if !r.error.is_empty() => format!("{} · {}", d.full(), r.error),
-            _ => d.full(),
+        let (conn, error) = state.get();
+        let tip = match conn {
+            Conn::On => format!("{} · connected", d.full()),
+            Conn::Connecting => format!("{} · connecting", d.full()),
+            Conn::Lost => format!("{} · connection lost, retrying", d.full()),
+            Conn::Off if !error.is_empty() => format!("{} · {error}", d.full()),
+            Conn::Off => d.full(),
         };
         view()
             .h(px(size::ROW_H))

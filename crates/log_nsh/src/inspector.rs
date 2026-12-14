@@ -111,8 +111,10 @@ pub fn pretty_switch(w: Ws) -> View {
 }
 
 /// The block of the current line: its Parent Line and every Continuation
-/// Line of it, as rows of the space shown.
-type Block = Option<(SharedSpace, Vec<usize>)>;
+/// Line of it, as rows of the space shown. Keyed on the [`Build`] of the
+/// space, not on the space itself: a Live batch makes a new `SharedSpace`
+/// every time, but the same block of the same rows is the same block.
+type Block = Option<(Build, Vec<usize>)>;
 
 /// The current line's block, in full; its text can be selected, to paint
 /// it. The row of the current line is tinted when the block has two lines
@@ -120,10 +122,13 @@ type Block = Option<(SharedSpace, Vec<usize>)>;
 /// scrolls just enough to show it.
 pub fn body(w: Ws) -> View {
     let block: Memo<Block> = computed(move || {
+        // Tracks `file` (the last block can get a Continuation Line in a batch),
+        // but its value is only the rows: a batch that adds none leaves it equal,
+        // so the Inspector neither scrolls to the top nor drops the text selected.
         let sp = w.file.get()?;
         let n = w.selected.get()?;
         let rows = sp.space.block(n, MAX_BLOCK);
-        (!rows.is_empty()).then_some((sp, rows))
+        (!rows.is_empty()).then(|| (sp.build(), rows))
     });
     let scroller = element_ref();
     let rows_shown: std::rc::Rc<std::cell::RefCell<Vec<(usize, ElementRef)>>> = Default::default();
@@ -150,10 +155,12 @@ pub fn body(w: Ws) -> View {
     });
     view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG.get())).test_id("inspector").child(time_band(w)).child(scroll().flex_1().min_h(px(0.0)).element_ref(&scroller).child(dynamic(move || {
         let body = view().pt(px(sp::LG)).pb(px(sp::LG)).pr(px(sp::XL2));
-        let Some((sp, rows)) = block.get() else {
+        let Some((_, rows)) = block.get() else {
             rows_shown.borrow_mut().clear();
             return body.pl(px(GUTTER_W)).child(text("Click a line to see all of its text here.").font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::FAINT.get())));
         };
+        // The lines of the rows, which are the same in every space of one build.
+        let Some(sp) = w.file.get_untracked() else { return body };
         let pretty = pretty_on(w);
         let syntax = w.set.prefs.with(|p| p.switch("syntaxColor"));
         let hl = w.search.found.with(|f| f.compiled.clone());
@@ -271,17 +278,19 @@ fn text_selected(w: Ws, rows: &[usize], lines: &[String], pieces: &[crate::prett
 /// look for a line no longer current is dropped.
 fn time_band(w: Ws) -> View {
     // What the looks back found, and for which view and row.
-    let looked: Signal<Option<(SharedSpace, usize, Looked)>> = signal(None);
+    // Keyed on the view's [`Build`], not its `SharedSpace`: a Live batch that
+    // only adds rows at the end keeps what was found, and starts no new look.
+    let looked: Signal<Option<(Build, usize, Looked)>> = signal(None);
     let seq = signal(0u64);
     effect(move || {
-        let sp = w.file.get();
+        let build = w.build.get();
         let n = w.selected.get();
         let seen = crate::bottom::in_sight(w, FpTab::Inspector);
         untracked(|| {
             let g = seq.get() + 1;
             seq.set(g);
-            let (Some(sp), Some(n), true) = (sp, n, seen) else { return };
-            if looked.with(|l| l.as_ref().is_some_and(|(s, r, _)| *s == sp && *r == n)) {
+            let (Some(build), Some(n), true, Some(sp)) = (build, n, seen, w.file.get_untracked()) else { return };
+            if looked.with(|l| l.as_ref().is_some_and(|(b, r, _)| *b == build && *r == n)) {
                 return;
             }
             set_timeout(LOOK_AFTER, move || {
@@ -292,21 +301,22 @@ fn time_band(w: Ws) -> View {
                     let space = sp.space.clone();
                     let Ok(found) = blocking(move || look(&space, n, LOOK_BACK)).await else { return };
                     if seq.try_get() == Some(g) {
-                        looked.try_set(Some((sp, n, found)));
+                        looked.try_set(Some((build, n, found)));
                     }
                 });
             });
         });
     });
     view().flex_none().child(dynamic(move || {
-        let (Some(sp), Some(n)) = (w.file.get(), w.selected.get()) else { return view() };
+        let (Some(build), Some(n)) = (w.build.get(), w.selected.get()) else { return view() };
+        let Some(sp) = w.file.get_untracked() else { return view() };
         // Live: since the last Break above (Breaks are drawn on the merged view only).
         let origin = match crate::live::shown(w) {
             Some((_, None, info)) => Origin::Break(info.breaks.range(..=n).next_back().map(|(r, _)| *r)),
             Some(_) => Origin::Break(None),
             None => Origin::First,
         };
-        let found = looked.with(|l| l.as_ref().filter(|(s, r, _)| *s == sp && *r == n).map(|(_, _, l)| *l));
+        let found = looked.with(|l| l.as_ref().filter(|(b, r, _)| *b == build && *r == n).map(|(_, _, l)| *l));
         let rows = band(&sp.space, n, origin, found);
         if rows.is_empty() {
             return view();

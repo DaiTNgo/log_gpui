@@ -219,16 +219,20 @@ pub(super) fn grip(w: Ws, k: FpTab) -> View {
 pub fn drop_hint(w: Ws) -> impl IntoElement {
     when(move || w.bottom.drag.get().is_some(), move || {
         let mut v = view().absolute().left(px(0.0)).top(px(0.0)).right(px(0.0)).bottom(px(0.0)).test_id("panel-drop");
-        let now = move || w.bottom.drag.get().and_then(|(k, x, y)| target_at(w, k, x, y));
+        // Memos: the pointer moves many times a second, but the part held and the
+        // place under it change rarely; the regions below run on those changes
+        // and `target_at` runs once per move instead of once per reader.
+        let now = computed(move || w.bottom.drag.get().and_then(|(k, x, y)| target_at(w, k, x, y)));
+        let held = computed(move || w.bottom.drag.get().map(|(k, ..)| k));
         // The places, drawn anew as they are measured.
         v = v.child(dynamic(move || {
-            let Some((k, ..)) = w.bottom.drag.get() else { return view() };
+            let Some(k) = held.get() else { return view() };
             let ts = targets(w, k);
             untracked(|| {
                 let mut z = view().absolute().left(px(0.0)).top(px(0.0)).right(px(0.0)).bottom(px(0.0));
                 for (t, r) in ts {
                     let Target::To(p) = t else { continue };
-                    let over = move || now() == Some(t);
+                    let over = move || now.get() == Some(t);
                     let label = match p {
                         Place::Left => "Left",
                         Place::Right => "Right",
@@ -256,7 +260,7 @@ pub fn drop_hint(w: Ws) -> impl IntoElement {
         }));
         // Over another part on a side: a bar on the edge the part would go to.
         v = v.child(dynamic(move || {
-            let bar = match now() {
+            let bar = match now.get() {
                 Some(Target::Beside(o, after)) => w.bottom.part_at.get()[idx(o)].map(|r| (r, after)),
                 _ => None,
             };
@@ -276,7 +280,7 @@ pub fn drop_hint(w: Ws) -> impl IntoElement {
         v.child(
             ui(move || {
                 SharedString::from(match w.bottom.drag.get() {
-                    Some((k, x, y)) => match target_at(w, k, x, y) {
+                    Some((k, ..)) => match now.get() {
                         None => format!("Drop on a lit place to move the {}", name_of(k)),
                         Some(Target::Beside(o, after)) => format!("Put the {} {} of {}", name_of(k), if after { "right" } else { "left" }, name_of(o)),
                         Some(Target::To(_)) => format!("Moving the {}", name_of(k)),
