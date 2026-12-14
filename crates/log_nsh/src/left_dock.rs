@@ -194,7 +194,7 @@ struct SpaceRow {
     name: String,
     /// Its files are shown (not collapsed).
     open: bool,
-    /// It has a tab open (none: its name is fainter).
+    /// It has a tab of the user's open (none: its name is fainter; an Agent Tab does not count).
     open_tab: bool,
     /// A Live one connected: a green dot.
     connected: bool,
@@ -227,7 +227,8 @@ fn tree_of(w: Ws) -> Tree {
     }
     let shown = w.view_key_tracked();
     let collapsed = sb.collapsed.get();
-    let tabbed: Vec<u64> = w.tabs.with(|v| v.iter().map(|t| t.space).collect());
+    // The user's tabs only: a Log Space with Agent Tabs alone has no tab of the user's.
+    let tabbed: Vec<u64> = w.tabs.with(|v| v.iter().filter(|t| t.is_user()).map(|t| t.space).collect());
     let rows = spaces.with(|all| {
         all.iter()
             .map(|e| {
@@ -336,6 +337,8 @@ fn spaces_tree(w: Ws, tree: Tree) -> View {
                     sb.dragged.set(false);
                     return;
                 }
+                // The user's tab of it shows (opened if it has Agent Tabs only); no group leads the window now.
+                w.follow_off();
                 w.open_entry(id, None)
             })
             .on_touch(move |e: &TouchEvent| row_touch(w, id, e))
@@ -371,7 +374,10 @@ fn spaces_tree(w: Ws, tree: Tree) -> View {
                         .cursor_pointer()
                         .test_id(&format!("space-{id}-file-{i}"))
                         .tooltip(tip(f.tooltip))
-                        .on_press(move || w.open_entry(id, Some(i)))
+                        .on_press(move || {
+                            w.follow_off();
+                            w.open_entry(id, Some(i))
+                        })
                         .on_context_menu(move |_: &ContextMenuEvent| w.popup_actions(Target::File(id, i))),
                 );
                 // Most of its lines do not match the Log Space's Log Format (ADR-0022).
