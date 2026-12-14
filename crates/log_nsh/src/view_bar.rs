@@ -96,6 +96,10 @@ pub fn go_to_field(w: Ws) -> View {
             GoTo::At(_) => format!("Outside this view: it spans {spans}"),
         })
     };
+    // For the "↵" button below, as memos: the button is not made again on each keystroke
+    // (`has` flips once) nor on each Live batch (`gt_target` reads the counts).
+    let typed = computed(has);
+    let ok = computed(move || gt_target().is_some());
     field()
         .w(px(GO_TO_W))
         .flex_none()
@@ -136,8 +140,8 @@ pub fn go_to_field(w: Ws) -> View {
                 .test_id("go-to-time-input"),
         )
         .child(dynamic(move || {
-            if has() {
-                let ok = gt_target().is_some();
+            if typed.get() {
+                let ok = ok.get();
                 field_btn()
                     .hover_bg()
                     .opacity(if ok { 1.0 } else { 0.6 })
