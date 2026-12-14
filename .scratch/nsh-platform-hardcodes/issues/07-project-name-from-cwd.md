@@ -22,3 +22,7 @@ or the plain `Project` placeholder, and drop the cwd fallback (or keep it only w
 - [ ] Launched outside a terminal on Windows, the title never shows `System32` / the install folder
 - [ ] Started from a terminal inside a Project, unchanged
 - [ ] Doc comment no longer says "Mac"
+
+## Comments
+
+2026-12-14, user decision: with no `.logviewer/` (above the first file, or above the cwd when there is no file) the title shows the app's name (`APP_NAME` in lib.rs, also the window title), not a folder name or "Project".

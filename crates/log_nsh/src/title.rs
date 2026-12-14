@@ -8,26 +8,19 @@ use nsh_core::prelude::*;
 use nsh_core::element::desktop::title_bar;
 
 /// The Project's name: the folder that holds `.logviewer/` at or above the
-/// shown Log Space's first file; with no `.logviewer/` there, the first
-/// file's own folder. With no file, the folder holding `.logviewer/` at or
-/// above `cwd` (the app was started from a terminal inside a Project), else
-/// "Project": a launcher's working folder (`C:\Windows\System32`, the
-/// install folder, `$HOME`, `/`) names nothing (ticket nsh-platform-hardcodes 07).
+/// shown Log Space's first file, or, with no file, at or above `cwd` (the app
+/// was started from a terminal inside a Project). Anything else shows the
+/// app's name: a file's own folder or a launcher's working folder
+/// (`C:\Windows\System32`, the install folder, `$HOME`, `/`) names no
+/// Project (ticket nsh-platform-hardcodes 07).
 pub fn project_name(first_file: Option<&std::path::Path>, cwd: Option<&std::path::Path>) -> String {
     use std::path::Path;
-    let named = |d: &Path| d.file_name().map(|n| n.to_string_lossy().into_owned());
-    let project_root = |d: &Path| d.ancestors().find(|a| a.join(".logviewer").is_dir()).and_then(named);
-    if let Some(dir) = first_file.and_then(|f| f.parent()).filter(|d| d.is_absolute()) {
-        if let Some(n) = project_root(dir).or_else(|| named(dir)) {
-            return n;
-        }
-    }
-    if first_file.is_none() {
-        if let Some(n) = cwd.filter(|d| d.is_absolute()).and_then(project_root) {
-            return n;
-        }
-    }
-    "Project".to_string()
+    let project_root = |d: &Path| d.ancestors().find(|a| a.join(".logviewer").is_dir()).and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned());
+    let start = match first_file {
+        Some(f) => f.parent(),
+        None => cwd,
+    };
+    start.filter(|d| d.is_absolute()).and_then(project_root).unwrap_or_else(|| crate::APP_NAME.to_string())
 }
 
 /// The widest a breadcrumb part (the Project's or the Log Space's name) gets
@@ -89,6 +82,7 @@ pub fn title(w: Ws) -> View {
 #[cfg(test)]
 mod tests {
     use super::project_name;
+    use crate::APP_NAME;
     use std::path::{Path, PathBuf};
 
     /// A fresh folder in the temp dir: `<tag>/proj/.logviewer`, `<tag>/proj/logs`,
@@ -112,11 +106,11 @@ mod tests {
     }
 
     #[test]
-    fn a_file_with_no_logviewer_names_its_own_folder() {
+    fn a_file_with_no_logviewer_shows_the_app_name() {
         let r = tree("loose");
-        assert_eq!(project_name(Some(&r.join("loose/logs/app.log")), None), "logs");
+        assert_eq!(project_name(Some(&r.join("loose/logs/app.log")), None), APP_NAME);
         // Not the launch folder, even when that one is a Project.
-        assert_eq!(project_name(Some(&r.join("loose/logs/app.log")), Some(&r.join("proj"))), "logs");
+        assert_eq!(project_name(Some(&r.join("loose/logs/app.log")), Some(&r.join("proj"))), APP_NAME);
         let _ = std::fs::remove_dir_all(&r);
     }
 
@@ -129,14 +123,14 @@ mod tests {
     }
 
     #[test]
-    fn no_file_and_a_launcher_cwd_is_the_placeholder() {
+    fn no_file_and_a_launcher_cwd_shows_the_app_name() {
         let r = tree("cwd_out");
         // Started from the Start menu / Explorer / a .desktop launcher.
-        assert_eq!(project_name(None, Some(&r.join("System32"))), "Project");
-        assert_eq!(project_name(None, Some(&r.join("loose/logs"))), "Project");
+        assert_eq!(project_name(None, Some(&r.join("System32"))), APP_NAME);
+        assert_eq!(project_name(None, Some(&r.join("loose/logs"))), APP_NAME);
         // Started from Finder / Dock: the cwd is the root.
-        assert_eq!(project_name(None, Some(Path::new("/"))), "Project");
-        assert_eq!(project_name(None, None), "Project");
+        assert_eq!(project_name(None, Some(Path::new("/"))), APP_NAME);
+        assert_eq!(project_name(None, None), APP_NAME);
         let _ = std::fs::remove_dir_all(&r);
     }
 }

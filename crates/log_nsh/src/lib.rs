@@ -47,6 +47,11 @@
 //! `picker_ui`, `palette_ui`); `kit` has the palette, icons and small builders. `file`,
 //! `space` and `picker` are the non-UI parts (reading, merging, listing).
 
+/// The app's name: the window's title (`main.rs`) and the title bar's
+/// first crumb when no `.logviewer/` names a Project (`title`). Keep it the
+/// same as `name` in `nsh.json`.
+pub const APP_NAME: &str = "log_nsh";
+
 pub mod activity;
 pub mod device;
 pub mod file;

@@ -17,9 +17,9 @@ fn main() -> impl std::process::Termination {
     platform::run_app(
         platform::AppSource::Rust(platform::Root::of::<log_nsh::App>()),
         platform::AppOptions {
-            title: "log_nsh".to_owned(),
+            title: log_nsh::APP_NAME.to_owned(),
             #[cfg(any(target_os = "linux", target_os = "windows"))]
-            app_id: "com.example.lognsh".to_owned(),
+            app_id: "com.open.log".to_owned(),
             size: (1440, 900),
             ..Default::default()
         },

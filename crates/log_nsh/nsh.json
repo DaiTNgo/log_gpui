@@ -1,6 +1,6 @@
 {
   "name": "log_nsh",
-  "id": "com.example.lognsh",
+  "id": "com.open.log",
   "version": "1.0.0",
   "build": 1,
   "rust": ".",
