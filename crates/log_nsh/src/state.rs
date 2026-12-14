@@ -522,6 +522,10 @@ pub struct Ws {
     /// one shows, the center is that page instead of the Log Space in `file`.
     pub pages: Signal<Vec<Page>>,
     pub page: Signal<Option<Page>>,
+    /// The Device whose tab shows (None: a Log Space or another page). A memo,
+    /// so the status bar and right dock (one per Device) are not made again on
+    /// every change of page, only when the Device changes.
+    pub shown_dev: Memo<Option<String>>,
     /// The Log Spaces sidebar: which spaces are collapsed.
     pub sb: crate::left_dock::Sidebar,
     /// Search: its Matches (for the view, the ruler and the Focus Pane) and its error.
@@ -559,6 +563,7 @@ impl Ws {
     /// Made once, in the root component (its signals live as long as the window).
     pub fn new() -> Self {
         let file: Signal<Option<SharedSpace>> = signal(None);
+        let page: Signal<Option<Page>> = signal(None);
         Ws {
             root: Owner::current(),
             spaces: signal(Vec::new()),
@@ -592,7 +597,11 @@ impl Ws {
             hscroll: element_ref(),
             hscroll_w: signal(0.0),
             pages: signal(Vec::new()),
-            page: signal(None),
+            page,
+            shown_dev: computed(move || match page.get() {
+                Some(Page::Device(n)) => Some(n),
+                _ => None,
+            }),
             sb: crate::left_dock::Sidebar::new(),
             search: crate::search::Search::new(),
             fh: crate::filter_hl::FilterHl::new(),
