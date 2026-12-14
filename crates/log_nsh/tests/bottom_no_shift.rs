@@ -73,17 +73,17 @@ fn the_bottom_view_holds_still() {
 
     // ---- 13 rows 1 and 3: "+ Add lines" on and off. The strip lies over the
     // rows: the card, its button and the Column Header stay where they are.
-    let (card, target, header) = (bx(&app, "bm-card-1"), bx(&app, "bm-1-target"), bx(&app, "columns"));
+    let (card, target, header) = (bx(&app, "bm-card-1 >> nth=0"), bx(&app, "bm-1-target"), bx(&app, "columns"));
     app.press("id:bm-1-target").unwrap();
     settle(&mut app, 200);
     assert!(shows(&app, "target-strip") && shows(&app, "fp-target-strip") && has(&app, "Adding here"), "{:?}", texts(&app));
-    assert_eq!(bx(&app, "bm-card-1"), card, "the card holds still");
+    assert_eq!(bx(&app, "bm-card-1 >> nth=0"), card, "the card holds still");
     assert_eq!(bx(&app, "bm-1-target"), target, "\"Adding here\" is as wide as \"+ Add lines\"");
     assert_eq!(bx(&app, "columns"), header, "the Main View's rows hold still");
     app.press_key("escape").unwrap();
     settle(&mut app, 200);
     assert!(!shows(&app, "target-strip"), "Esc ends it: {:?}", texts(&app));
-    assert_eq!(bx(&app, "bm-card-1"), card);
+    assert_eq!(bx(&app, "bm-card-1 >> nth=0"), card);
 
     // ---- 12 row 7: a list renamed: the field lies over its name.
     app.press("id:new-bookmarks").unwrap();
