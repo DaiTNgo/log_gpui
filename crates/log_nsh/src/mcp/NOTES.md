@@ -274,3 +274,58 @@ For the MCP tools wave (7.4, 7.5) and task 4.5.
   `theme.select`, `log_format.edit_this`, `diagnostics.save`,
   `commands.add_set`, `commands.import`, `live.follow_other`.
 - `on: fn(Ws) -> bool` still reads the window (the View shown).
+
+## View Commands with args (tasks 5.1–5.7)
+
+In `view_cmds.rs`, registered in `palette_ui::builtin` in their groups'
+places. All `Scope::View` (run on a hidden Agent Tab; on the View shown
+they call the UI's own functions, so the status bar's note and Undo come
+as from the UI). `palette: false` unless noted "(palette)". Rows are
+0-based (as `read_rows`). Each returns JSON of what it did.
+
+- Search: `search.clear` (palette) → `{query}`; `search.set_regex` `on`:Bool!
+  → `{on, query}`. (`search.find` `text`, `regex` sets the expression.)
+- Filter: `filter.set` `column`:Text!, `show`/`hide`/`off`:Texts, `only`:Bool
+  → `{column, show, hide, conditions, paused}`; `filter.set_custom`
+  `column`!, `text`!, `state`: show|hide|off; `filter.clear_column` `column`!;
+  `filter.set_time_range` `from`, `to` (Text, "" empties; one needed)
+  → `{from, to, conditions}`; `filter.clear_time_range` (palette);
+  `filter.pause` `on`:Bool (palette, on/off) → `{on, conditions}`;
+  `filter.clear_all` (palette). `column` is a key or panel name (LEVEL);
+  checked against the View's Filter columns once worked out (a column with
+  too many values refused; `time` → use the Time Range). Passing rows are
+  worked out after: read them with `get_state`/`read_rows filtered`.
+- Columns: `columns.hide` `column`!, `columns.show` `column`! → `{hidden|shown:
+  NAME, columns:[keys drawn]}`; `columns.show_all` (palette) → `{showed: n}`.
+  Pin: not done (the app has no pinned column to reuse).
+- Navigate: `navigate.go_to_row` `row`:Int! → `{selected}`;
+  `navigate.select_rows` `from`!, `to` → on screen the gutter's Line
+  Selection (`{selected, lines}`); on a hidden tab only `from` is selected
+  (`lines: 0` + `message`: the Line Selection is the window's).
+  Level Markers: `navigate.next_warning` / `navigate.prev_warning` (palette;
+  like the status bar's warning count; Null result, async as Next Error).
+- Bookmark (shared by every View; `by` = actor): `bookmark.create` `rows`:Ints!,
+  `note`, `list`:Int → `{bookmarks:[ids], list, rows}`; `bookmark.add_rows`
+  `bookmark`:Int! (a `Bookmark::id`), `rows`! → `{bookmark, lines}`;
+  `bookmark.rename_list` `list`!, `name`! → `{list, name}`;
+  `bookmark.close_list` `list`! → `{closed, moved, to}`;
+  `bookmark.switch_list` `list`! (hidden tab: only `w.bottom.list`).
+- Marker (`by` = actor): `marker.paint` `row`!, `text`! (first place in the
+  stored line, case as written), `color`: SWATCH_NAMES → `{row, from, to,
+  color}` (bytes); `marker.remove` `row`!, `text` (none: the whole row) →
+  `{row, removed}`.
+- Highlight Rules (the Project's, `log_only: false`): `highlight.add_rule`
+  `rule`:Text! (as New rule: `LEVEL = ERROR` or an expression), `color`:
+  Orange|Amber|Green|Blue|Purple|Pink (`filter_hl::RULE_COLOR_NAMES`) →
+  `{id, rule, color, on}`; `highlight.edit_rule` `id`!, `rule`, `color`, `on`;
+  `highlight.remove_rule` `id`! (Undo).
+- Focus Tab (by number "Focus Tab N"): `focus_tab.open` `find`, `regex`,
+  `find_filter` → `{tab, tabs, open}` (on screen the Bottom View shows it,
+  as +); `focus_tab.close` `tab` (none: the open one; the last stays);
+  `focus_tab.switch` `tab`!. `focus_pane.toggle_find_filter` now takes `on`.
+- API added for the MCP side: `TabView::{on_screen, fmt_fields, merged,
+  layout}`, `Ws::{shown_view, hide_column_in, show_column_in,
+  show_all_columns_in, mark_range, remove_markers, add_rows_to_bookmark}`,
+  `filter_hl::{clear_filter, clear_time_range}`, `FilterHl::{push_rule,
+  edit_rule}`, `bookmarks::rename_list`, `focus_pane::{add_view_tab,
+  close_view_tab, close_among}`. Tests: `tests/view_commands.rs` (not run).
