@@ -529,8 +529,7 @@ fn ask(w: Ws, line: String) {
     // The field goes while it is asked: its keys (↑↓ Tab) with it.
     t.focused.set(false);
     t.confirm.set(Some(line));
-    let run = t.ask_run;
-    set_timeout(Duration::from_millis(30), move || run.focus());
+    // Its Run takes the focus once the row is up (`confirm_row`).
 }
 
 /// The question is answered: it goes, and the focus goes back to the field
@@ -595,11 +594,11 @@ fn run_now(w: Ws, line: String) {
     t.busy.set(true);
     let dev = server(w);
     // A Stop after this moves `run_gen` on: this run is no longer live.
-    let gen = t.run_gen.get_untracked();
-    let live = move || t.run_gen.get_untracked() == gen;
+    let run_id = t.run_gen.get_untracked();
+    let live = move || t.run_gen.get_untracked() == run_id;
     w.root.run(|| {
         spawn(async move {
-            let (ok, on) = run_steps(steps, dev, Rc::new(TermSink { w, gen })).await;
+            let (ok, on) = run_steps(steps, dev, Rc::new(TermSink { w, run_id })).await;
             log::info!("terminal command {} {}", command_label(&line), if !live() { "stopped" } else if ok { "done" } else { "failed" });
             // Stopped: the prompt is back already, and a run started since owns `busy`.
             if !live() {
@@ -630,11 +629,11 @@ fn command_label(line: &str) -> String {
     }
 }
 
-/// The Terminal's console, for the runs started while `run_gen` was `gen`:
+/// The Terminal's console, for the runs started while `run_gen` was `run_id`:
 /// after a Stop it is no longer live, and what still comes is dropped.
 struct TermSink {
     w: Ws,
-    gen: u64,
+    run_id: u64,
 }
 
 impl Sink for TermSink {
@@ -649,7 +648,7 @@ impl Sink for TermSink {
         }
     }
     fn live(&self) -> bool {
-        self.w.term.run_gen.get_untracked() == self.gen
+        self.w.term.run_gen.get_untracked() == self.run_id
     }
 }
 
@@ -1215,6 +1214,10 @@ fn stop_button(w: Ws) -> View {
 /// while its Run has the keyboard focus (bound in [`body`]), else the hint
 /// says it is waiting and a click on the row gives it the focus again.
 fn confirm_row(w: Ws, line: String) -> View {
+    // Its Run takes the keyboard focus once this row is up: the field it
+    // takes the place of is gone by then (Enter in it asked).
+    let run = w.term.ask_run;
+    set_timeout(Duration::from_millis(30), move || run.focus());
     let t = w.term;
     let on = match device_name(w) {
         Some(n) => format!("on {}?", prompt_name(&n)),

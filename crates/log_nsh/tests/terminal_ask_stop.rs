@@ -148,8 +148,9 @@ fn the_question_answers_only_on_purpose_and_stop_ends_a_step() {
     // Its Run takes the focus: then Enter and Esc would answer it.
     until(&mut app, "the question has the focus", |a| has(a, "Enter runs · Esc cancels"));
     assert_eq!(ran(&fake).len(), before);
-    // The user goes back to the Search field: the question stays and says it waits.
-    app.clear("id:search").unwrap();
+    // The focus moves on (Tab): the question stays and says it waits. (A test's
+    // `clear` of a field moves only an input's focus, not a button's keyboard focus.)
+    app.press_key("tab").unwrap();
     until(&mut app, "waiting", |a| has(a, "Waiting for an answer"));
     // Enter there is the field's; Esc leaves it; Enter then (the log's keys): none answers it.
     app.press_key("enter").unwrap();
