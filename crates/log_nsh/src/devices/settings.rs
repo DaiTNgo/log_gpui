@@ -1,10 +1,10 @@
 //! Device Settings, opened and closed by the gear of the Device tab's
 //! status bar: Connect with (SSH, ADB, Serial, Telnet), Address, Sign in,
-//! Route (a Jump Server), Default Logs, Tags (no Device Group), where it
-//! came from, Agents (may an agent use it over MCP), and Remove. The form
+//! Route (a Jump Server), Default Logs, Variables (its Device Variables),
+//! Tags (no Device Group), where it came from, Agents (may an agent use it over MCP), and Remove. The form
 //! edits a draft; Save writes it.
 
-use crate::device::{Device, Kind, SignIn, Store};
+use crate::device::{Device, Kind, SignIn, Store, parse_vars, vars_text};
 use crate::kit::*;
 use crate::state::*;
 use nsh_core::element::input;
@@ -30,6 +30,8 @@ const SIGN_IN_NOTE_H: f32 = 73.0;
 /// the height of the warning (two lines at the form's measure, with its
 /// `sp::SM` above), so the switch does not move Route (ticket 23, row 12).
 const ASKS_LINE_H: f32 = 35.0;
+/// The Variables field shows about three `name = value` lines before it grows.
+const VARS_MIN_H: f32 = 64.0;
 
 /// The draft of `name`'s form (the saved Device until something is changed).
 fn draft(w: Ws, name: &str) -> Option<Device> {
@@ -137,6 +139,7 @@ fn body(w: Ws, name: &str, d: Device) -> View {
     v = v
         .child(section("Default Logs", "Paths or globs of this Device’s logs, ticked when it is opened without a path. A glob that matches nothing still shows."))
         .child(field(w, &n, "Paths or globs, comma-separated", "set-default-logs", true, |d| d.default_logs.clone(), |d, s| d.default_logs = s.to_string()));
+    v = variables(v, w, &n);
     v = tags(v, w, &n, &d);
 
     // Where it came from.
@@ -271,6 +274,44 @@ fn route(v: View, w: Ws, n: &str, d: &Device) -> View {
         None => format!("{} → {}", crate::os_words::this_computer_here(), d.name),
     };
     v.child(section("Route", "Go through a Jump Server when this machine is not reachable directly.")).child(segments(choices)).child(mono(route).text_size(px(font::SM)).text_color(rgb(pal::MUTED.get())).pt(px(sp::SM)).test_id("set-route"))
+}
+
+/// Variables: the Device Variables, one `name = value` a line. A Terminal
+/// Command run on this Device gets `{name}` filled with the value instead of
+/// asking for it. What is typed stays in the field; the draft takes the good
+/// lines, and the first bad one is said under it.
+fn variables(v: View, w: Ws, n: &str) -> View {
+    let typed = signal(draft(w, n).map(|d| vars_text(&d.variables)).unwrap_or_default());
+    let n2 = n.to_string();
+    let field = input()
+        .multiline(true)
+        .w_full()
+        .min_h(px(VARS_MIN_H))
+        .px(px(sp::MD))
+        .py(px(sp::SM))
+        .rounded(px(radius::MD))
+        .border_1()
+        .border_color(rgb(pal::LINE.get()))
+        .bg(rgb(pal::BG.get()))
+        .font_family(MONO)
+        .text_size(px(font::MD))
+        .placeholder("log_dir = /srv/api/logs")
+        .label("Variables, one name = value a line")
+        .value(typed)
+        .on_change(move |s: &str| {
+            typed.set(s.to_string());
+            let (vars, _) = parse_vars(s);
+            edit(w, &n2, move |d| d.variables = vars);
+        })
+        .test_id("set-vars");
+    let line = dynamic(move || {
+        let (said, color) = match parse_vars(&typed.get()).1 {
+            Some(why) => (why, pal::WARN_TEXT.get()),
+            None => ("A command run on this Device fills {name} with its value; a name is letters, digits, - and _.".to_string(), pal::HINT.get()),
+        };
+        view().pt(px(sp::SM)).test_id("set-vars-line").child(text(said).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(color)))
+    });
+    v.child(section("Variables", "Values a Terminal Command uses on this Device, so one script serves Devices that differ only in them.")).child(field).child(line)
 }
 
 /// Tags (no Device Group: the dock is flat): chips and a field to add one.

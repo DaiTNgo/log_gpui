@@ -9,7 +9,8 @@
 //! The script is one step per line, as `run` in `commands.toml`: a line
 //! starting with `/` is another Terminal Command, any other a shell command
 //! on the Device. `{service}` is a value typed when it runs: the command
-//! then takes `<service>`.
+//! then takes `<service>`; on a Device with a Device Variable `service`, its
+//! value is used and nothing is asked (`engine::spec_on`).
 
 use super::dock::{check, small_btn};
 use super::run::{self, Run, Status};
@@ -277,7 +278,7 @@ fn edit_body(w: Ws, page: String) -> View {
                     })
                     .test_id("cmd-script"),
             )
-            .child(ui("Sent to the Device each time it runs; nothing is installed there. One line per step; a line starting with / runs another command. Write {name} for a value that changes.").whitespace_normal().mt(px(sp::SM)).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())))
+            .child(ui("Sent to the Device each time it runs; nothing is installed there. One line per step; a line starting with / runs another command. Write {name} for a value that changes: typed when it runs, unless the Device has a Device Variable of that name.").whitespace_normal().mt(px(sp::SM)).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())))
             .child(dynamic(move || vars_view(&untracked(|| draft(w, &pq)).map(|d| d.name).unwrap_or_default(), &script.get())))
             .child(run_rules(w, pr));
     }
@@ -583,7 +584,9 @@ fn ask_values(w: Ws, page: &str) -> View {
     let Some(d) = untracked(|| draft(w, page)) else { return view() };
     let Some(c) = current(w, &d) else { return view() };
     let typed = signal(d.asking.clone().unwrap_or_default());
-    let names = engine::arg_names(&c.args).join(" ");
+    // Only what the chosen Device does not fill itself (its Device Variables).
+    let spec = engine::spec_on(&c.args, d.dev.as_deref().and_then(|n| untracked(|| w.dev.get(n))).as_ref());
+    let names = engine::arg_names(&spec).join(" ");
     let (p1, p2, p3) = (page.to_string(), page.to_string(), page.to_string());
     let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
     on_key_with("escape", always, move |_| run::cancel(w, &p3));
@@ -604,7 +607,7 @@ fn ask_values(w: Ws, page: &str) -> View {
         .border_color(rgb(pal::LINE.get()))
         .bg(rgb(pal::BG.get()))
         .test_id("cmd-res-ask")
-        .child(mono(format!("/{} {}", c.name, c.args)).text_color(rgb(pal::PLACEHOLDER.get())))
+        .child(mono(format!("/{} {spec}", c.name)).text_color(rgb(pal::PLACEHOLDER.get())))
         .child(
             input()
                 .w(px(ARGS_W))

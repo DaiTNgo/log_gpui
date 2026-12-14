@@ -96,12 +96,26 @@ pub(crate) fn value_at_head(step: &str, spec: &str) -> bool {
     })
 }
 
-/// `{device}` and `{user}` of the Device a step runs on.
+/// `{device}` and `{user}` of the Device a step runs on, then each of its
+/// Device Variables (`{log_dir}`).
 fn fill_device(step: &str, dev: Option<&Device>) -> String {
-    match dev {
-        Some(d) => step.replace("{device}", &d.name).replace("{user}", &d.user),
-        None => step.to_string(),
+    let Some(d) = dev else { return step.to_string() };
+    let mut s = step.replace("{device}", &d.name).replace("{user}", &d.user);
+    for (n, v) in &d.variables {
+        s = s.replace(&format!("{{{n}}}"), v);
     }
+    s
+}
+
+/// What a command takes (`<service> <log_dir>`) when it runs on `dev`:
+/// without the names that Device fills itself ([`Device::fills`]: its
+/// Device Variables, `{device}`, `{user}`). The rule: a `{name}` of a
+/// script is asked unless it is a Device Variable of the Device it runs
+/// on; there the Device's value is used and nothing typed takes its place.
+/// The words typed go, in order, to the names left.
+pub fn spec_on(spec: &str, dev: Option<&Device>) -> String {
+    let Some(d) = dev else { return spec.to_string() };
+    spec.split_whitespace().filter(|w| arg_names(w).first().is_none_or(|n| !d.fills(n))).collect::<Vec<_>>().join(" ")
 }
 
 /// What `/name args` (or `!cmd`) runs on `dev`, step by step; `Err` says why not.
@@ -162,7 +176,9 @@ fn expand(w: Ws, line: &str, dev: Option<&Device>, depth: usize, agent: bool) ->
     if let Some(d) = dev.filter(|d| !c.runs_on_kind(d.kind)) {
         return Err(format!("/{name} runs only on {} Devices: {} is {}", c.types_text(), d.name, d.kind.label()));
     }
-    if let Some(why) = missing_value(name, &c.args, args) {
+    // What the Device fills itself (its Device Variables) is not asked.
+    let spec = spec_on(&c.args, dev);
+    if let Some(why) = missing_value(name, &spec, args) {
         return Err(why);
     }
     let mut out = Vec::new();
@@ -170,10 +186,11 @@ fn expand(w: Ws, line: &str, dev: Option<&Device>, depth: usize, agent: bool) ->
         // What a step is, a nested `/command` or a shell command, is read
         // from it as written: a value put in cannot make it another.
         let raw = step.trim_start();
-        if agent && value_at_head(raw, &c.args) {
+        if agent && value_at_head(raw, &spec) {
             return Err(at_head(name, step));
         }
-        let s = fill_device(&fill(raw, &c.args, args), dev);
+        // The Device's own values go in first; what is typed fills what is left.
+        let s = fill(&fill_device(raw, dev), &spec, args);
         if raw.starts_with('/') {
             out.extend(expand(w, &s, dev, depth + 1, agent)?);
         } else {
@@ -371,5 +388,45 @@ mod tests {
         // `{name}` is a value only when the command takes it.
         assert!(!value_at_head("{other} x", "<service>"));
         assert!(value_at_head("{other} x", "<other>"));
+    }
+
+    fn prod() -> Device {
+        let mut d = Device::new("prod-2", device::Kind::Ssh);
+        d.user = "deploy".into();
+        d.variables = vec![("log_dir".into(), "/srv/api/logs".into()), ("unit".into(), "api.service".into())];
+        d
+    }
+
+    #[test]
+    fn fills_device_variables() {
+        let d = prod();
+        assert_eq!(fill_device("tail {log_dir}/app.log on {device} as {user}", Some(&d)), "tail /srv/api/logs/app.log on prod-2 as deploy");
+        assert_eq!(fill_device("systemctl status {unit} {other}", Some(&d)), "systemctl status api.service {other}");
+        assert_eq!(fill_device("tail {log_dir}", None), "tail {log_dir}");
+    }
+
+    #[test]
+    fn device_variables_are_not_asked() {
+        let d = prod();
+        // `<log_dir>` comes first in the spec, yet the words typed go to `<service>` and `[n]`.
+        let spec = spec_on("<log_dir> <service> [n]", Some(&d));
+        assert_eq!(spec, "<service> [n]");
+        assert_eq!(fill(&fill_device("grep {service} {log_dir}/*.log | tail -{n}", Some(&d)), &spec, "api 5"), "grep api /srv/api/logs/*.log | tail -5");
+        // Only what is left is needed: one word is enough here.
+        assert_eq!(missing_value("tail", &spec, "api"), None);
+        assert!(!needs_value(&spec_on("<log_dir>", Some(&d))));
+        // Only the Device's own names go: another Device asks for them.
+        assert_eq!(spec_on("<log_dir> <service>", Some(&Device::new("lab", device::Kind::Ssh))), "<log_dir> <service>");
+        assert_eq!(spec_on("<log_dir> <user>", None), "<log_dir> <user>");
+        assert_eq!(spec_on("<user> <service>", Some(&d)), "<service>");
+        // A Device Variable is the user's value, not a word an agent passes.
+        assert!(!value_at_head("{log_dir}/run.sh", &spec_on("<log_dir>", Some(&d))));
+    }
+
+    #[test]
+    fn a_typed_value_does_not_take_a_variables_place() {
+        let d = prod();
+        let spec = spec_on("<log_dir>", Some(&d));
+        assert_eq!(fill(&fill_device("ls {log_dir}", Some(&d)), &spec, "/tmp"), "ls /srv/api/logs");
     }
 }
