@@ -17,7 +17,7 @@ use crate::config_file::unesc;
 #[cfg(test)]
 use crate::config_file::esc;
 use crate::marks::Bookmark;
-use crate::saved::{SpaceEntry, SpaceKind};
+use crate::saved::{SourceSpec, SpaceEntry, SpaceKind};
 use crate::space::Space;
 use crate::state::Ws;
 use nsh_core::prelude::*;
@@ -263,6 +263,23 @@ fn sync(w: Ws) {
     }
 }
 
+/// What `sync` works out from the entries of `w.spaces`: for each, its id and
+/// kind, which lines it holds (a Static one is read once, so the pointer says;
+/// a Live one only whether it is read: its lines change with every batch), and
+/// the sources of a Static one (the files `bookmarks.tsv` is matched to).
+type Inputs = Vec<(u64, SpaceKind, usize, Vec<SourceSpec>)>;
+
+fn sync_inputs(w: Ws) -> Inputs {
+    w.spaces.with(|v| {
+        v.iter()
+            .map(|e| match e.kind {
+                SpaceKind::Live => (e.id, e.kind, usize::from(e.loaded.is_some()), Vec::new()),
+                SpaceKind::Static => (e.id, e.kind, e.loaded.as_ref().map_or(0, |sp| Arc::as_ptr(sp) as usize), e.sources.clone()),
+            })
+            .collect()
+    })
+}
+
 /// Reads `bookmarks.tsv` once, if it is there; keeps Bookmarks with their
 /// Log Space whenever either changes.
 pub fn install(w: Ws) {
@@ -277,8 +294,12 @@ pub fn install(w: Ws) {
             async {}
         });
     }
+    // `sync` reads from the entries only what `Inputs` holds; a Live batch
+    // (a new `loaded` of a Live entry on every one) or a rename leaves it
+    // equal, so the effect does not run, clone every entry and compare them.
+    let inputs = computed(move || sync_inputs(w));
     effect(move || {
-        w.spaces.with(|_| ());
+        inputs.with(|_| ());
         w.marks.kept.with(|_| ());
         untracked(|| sync(w));
     });
