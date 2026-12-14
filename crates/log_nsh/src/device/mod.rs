@@ -63,6 +63,16 @@ impl Kind {
             Kind::Telnet => "Runs a command after signing in; its output is the log.",
         }
     }
+    /// Whether a Device of this type runs Terminal Commands (and connects at
+    /// all): only SSH for now. The one place that says so: [`Device::supported`],
+    /// the Commands tab's "Connection Types" row and the run errors ask here.
+    pub fn runs_commands(self) -> bool {
+        self == Kind::Ssh
+    }
+    /// The types that run commands, in the order of [`Kind::ALL`].
+    pub fn command_kinds() -> Vec<Kind> {
+        Kind::ALL.into_iter().filter(|k| k.runs_commands()).collect()
+    }
 }
 
 /// How an SSH Device signs in, as the Settings form shows it.
@@ -238,9 +248,10 @@ impl Device {
         name == "device" || name == "user" || self.var(name).is_some()
     }
 
-    /// Only SSH Devices connect for now: ADB, Serial and Telnet are saved and set up, not read.
+    /// Only Devices of a type that runs commands (SSH for now) connect: ADB,
+    /// Serial and Telnet are saved and set up, not read ([`Kind::runs_commands`]).
     pub fn supported(&self) -> bool {
-        self.kind == Kind::Ssh
+        self.kind.runs_commands()
     }
 }
 
@@ -354,6 +365,14 @@ mod tests {
         let (v, bad) = parse_vars("no value\nuser = x\n1 = y\nok-1 = z");
         assert_eq!(v, vec![("ok-1".to_string(), "z".to_string())]);
         assert_eq!(bad.as_deref(), Some("Line 1: write name = value"));
+    }
+
+    #[test]
+    fn only_ssh_runs_commands() {
+        assert_eq!(Kind::command_kinds(), vec![Kind::Ssh]);
+        for k in Kind::ALL {
+            assert_eq!(Device::new("x", k).supported(), k.runs_commands());
+        }
     }
 
     #[test]

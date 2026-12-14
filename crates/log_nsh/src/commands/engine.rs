@@ -174,7 +174,7 @@ fn expand(w: Ws, line: &str, dev: Option<&Device>, depth: usize, agent: bool) ->
     }
     // A command runs only on the Connection Types it names (commands-review 03).
     if let Some(d) = dev.filter(|d| !c.runs_on_kind(d.kind)) {
-        return Err(format!("/{name} runs only on {} Devices: {} is {}", c.types_text(), d.name, d.kind.label()));
+        return Err(c.nowhere_error().unwrap_or_else(|| format!("/{name} runs only on {} Devices: {} is {}", c.types_text(), d.name, d.kind.label())));
     }
     // What the Device fills itself (its Device Variables) is not asked.
     let spec = spec_on(&c.args, dev);
