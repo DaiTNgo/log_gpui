@@ -98,6 +98,7 @@ mod page;
 mod perf_monitor;
 mod pretty;
 mod cmd_args;
+mod cmd_ctx;
 mod palette_ui;
 mod devices;
 mod picker_ui;

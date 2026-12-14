@@ -315,15 +315,17 @@ pub fn start(v: TabView, w: Ws) {
     });
 }
 
-/// Selects the next (or previous) Match after the selected row, wrapping
-/// around, and scrolls to it.
-pub fn step(w: Ws, forward: bool) {
-    let m = w.search.found.get();
+/// Selects the next (or previous) Match after the selected row of the View
+/// of `cx`, wrapping around; on screen, the list scrolls to it. The row, or
+/// `Null` with no Match.
+pub fn step(cx: &crate::cmd_ctx::Ctx, forward: bool) -> Result<serde_json::Value, String> {
+    let v = cx.tab_view()?;
+    let m = v.found.get_untracked();
     let len = m.rows.len();
     if len == 0 {
-        return;
+        return Ok(serde_json::Value::Null);
     }
-    let i = match w.selected.get() {
+    let i = match v.selected.get_untracked() {
         Some(s) if forward => {
             let p = m.rows.partition_point(s + 1);
             if p >= len { 0 } else { p }
@@ -335,9 +337,9 @@ pub fn step(w: Ws, forward: bool) {
         None if forward => 0,
         None => len - 1,
     };
-    if let Some(row) = m.rows.get(i) {
-        w.show_line(row);
-    }
+    let Some(row) = m.rows.get(i) else { return Ok(serde_json::Value::Null) };
+    cx.show_line(row);
+    Ok(serde_json::json!({ "row": row }))
 }
 
 /// Where the selection is among the Matches: "2 of 5", "5 matches" while the

@@ -9,6 +9,7 @@
 //! control setting is off (`mcp::gate`).
 
 use crate::mcp::bridge::WsHandle;
+use crate::cmd_ctx::Ctx;
 use crate::palette_ui::{self, Command};
 use crate::state::Ws;
 use serde_json::{json, Value};
@@ -28,11 +29,12 @@ pub struct RunCommand {
 }
 
 /// Whether `c` can run over MCP on the tab shown; `Err` says why not.
+// The View is the tab shown until `run_command` takes `target` (task 7.4).
 fn runnable(w: Ws, c: &Command) -> Result<(), &'static str> {
     if crate::terminal::is_terminal_command(&c.id) {
         return Err(TERMINAL_REASON);
     }
-    palette_ui::available(w, c)
+    palette_ui::available(w, w.shown.get_untracked(), c)
 }
 
 /// One Command as `list_commands` gives it.
@@ -65,19 +67,28 @@ fn list_on_ui(w: Ws) -> Value {
 
 /// Runs the Command `id` on the UI thread, or says why not.
 fn run_on_ui(w: Ws, id: &str) -> Result<Value, String> {
-    crate::mcp::gate(w, crate::mcp::Level::Control, None)?;
     let Some(c) = w.palette.commands.with_untracked(|v| v.iter().find(|c| *c.id == *id).cloned()) else {
+        crate::mcp::gate(w, crate::mcp::Level::Control, None)?;
         return Err(format!("there is no command with id \"{id}\" (list_commands gives the ids)"));
     };
+    crate::mcp::gate(w, c.needs.max(crate::mcp::Level::Control), None)?;
     runnable(w, &c).map_err(|why| format!("\"{id}\" cannot run now: {why}"))?;
+    // No `args` yet (task 7.4): a Command that needs one would ask the user, so it is refused.
+    crate::cmd_args::check(None, c.args).map_err(|why| format!("\"{id}\": {why}"))?;
     let seq = toast_seq(w);
-    (c.run)(w);
+    let done = c.call(&Ctx::shown(w)).map_err(|why| format!("\"{id}\": {why}"))?;
     let mut out = json!({ "id": c.id.to_string(), "ran": true });
+    // What it did, as it says (a row, a message).
+    if let Value::Object(m) = done {
+        for (k, v) in m {
+            out[k.as_str()] = v;
+        }
+    }
     if let Some(on) = c.on {
         out["on"] = Value::Bool(on(w));
     }
     // The status bar's note, when this run said one (a new note, or the same text said again).
-    if toast_seq(w) != seq {
+    if toast_seq(w) != seq && out.get("message").is_none() {
         if let Some(text) = w.toast.with_untracked(|t| t.as_ref().map(|t| t.text.clone())) {
             out["message"] = Value::String(text);
         }
