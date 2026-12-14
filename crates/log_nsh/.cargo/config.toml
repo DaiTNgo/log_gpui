@@ -1,6 +1,15 @@
 [patch.crates-io]
 quickjs-jit-stdlib = { path = ".patch/quickjs-jit-stdlib" }
 
-# Shared by every git worktree; see ../../.cargo/config.toml.
-[build]
-target-dir = "/Users/dnt/.cargo-targets.noindex/log_nsh"
+# No `target-dir` here: this file is in git and runs on every machine (CI, Windows),
+# so it holds no per-user path. By default the build goes to `crates/log_nsh/target`.
+#
+# To share one build dir between git worktrees, set it in the environment, which wins
+# over every Cargo config file:
+#
+#     source scripts/cargo-env.sh                     # from the repo root
+#     CARGO_TARGET_DIR="$LOG_NSH_TARGET_DIR" nsh test
+#
+# Note: Cargo also reads the `.cargo/config.toml` of the repo root (git-ignored, per
+# machine). If that file sets `[build] target-dir`, log_nsh builds there too, mixed
+# with the root workspace; CARGO_TARGET_DIR avoids that.

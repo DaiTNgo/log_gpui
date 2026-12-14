@@ -25,6 +25,9 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # The nsh CLI must be the version the nsh-* crates in crates/log_nsh/Cargo.toml are pinned
+  # to (`=0.9.0`): change both together. The install scripts take it as a release tag.
+  NSH_VERSION: v0.9.0
 
 jobs:
   nsh-macos:
@@ -41,13 +44,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: crates/log_nsh
-      # The CLI must be the version the nsh-* crates are pinned to (0.8.1). The install
-      # command is the one the nsh docs give and has not been run in CI.
+      # install.sh reads NSH_VERSION (set above) and installs that release, not the latest.
+      # Not run in CI yet.
       - name: Install nsh
         run: |
           curl -fsSL https://nsh.dev/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - run: nsh --version
+      - name: Check nsh version
+        run: |
+          nsh --version
+          nsh --version | grep -qF "${NSH_VERSION#v}" || { echo "nsh is not ${NSH_VERSION#v}"; exit 1; }
       # FIRST: no cargo or nsh command may run before this (the patch path must exist).
       - name: Patch quickjs-jit-stdlib (russh + RSA)
         run: ./bench/make-qjs-patch.sh
@@ -68,10 +74,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: crates/log_nsh
+      # install.ps1 reads NSH_VERSION (set above). It puts nsh in %LOCALAPPDATA%\nsh\bin and
+      # adds that to the user PATH, which later steps do not see: hence GITHUB_PATH.
       - name: Install nsh
         shell: pwsh
-        run: irm https://nsh.dev/install.ps1 | iex
-      - run: nsh --version
+        run: |
+          irm https://nsh.dev/install.ps1 | iex
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:LOCALAPPDATA 'nsh\bin')
+      - name: Check nsh version
+        run: |
+          nsh --version
+          nsh --version | grep -qF "${NSH_VERSION#v}" || { echo "nsh is not ${NSH_VERSION#v}"; exit 1; }
       # Git Bash on the runner has sh, awk and sed, which the script uses.
       - name: Patch quickjs-jit-stdlib (russh + RSA)
         run: ./bench/make-qjs-patch.sh
