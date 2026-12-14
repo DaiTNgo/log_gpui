@@ -732,6 +732,13 @@ fn keymap_page(w: Ws) -> View {
 // ----- Log Formats ----------------------------------------------------------
 
 fn formats_page(w: Ws) -> View {
+    // Who uses each format, as a memo: `w.spaces` is written by every Live
+    // batch, but this only changes when a Log Space starts or stops using one.
+    let users_of = computed(move || {
+        w.fmt.lib.get();
+        let spaces = w.loaded();
+        formats::library().into_iter().map(|f| (crate::log_format_ui::users(&spaces, &f.id), f.id)).collect::<Vec<(Vec<(String, usize)>, String)>>()
+    });
     view()
         .child(
             view().flex_row().child(spacer()).mb(px(sp::MD)).child(
@@ -749,10 +756,10 @@ fn formats_page(w: Ws) -> View {
         )
         .child(dynamic(move || {
             w.fmt.lib.get();
-            let spaces = w.loaded();
+            let by_format = users_of.get();
             let mut list = view().test_id("formats-list");
             for f in formats::library() {
-                let users = crate::log_format_ui::users(&spaces, &f.id);
+                let users = by_format.iter().find(|(_, id)| *id == f.id).map(|(u, _)| u.clone()).unwrap_or_default();
                 let files: usize = users.iter().map(|u| u.1).sum();
                 let (tag, tag_c, tag_bg) = match users.first() {
                     Some((name, _)) => (format!("used by {name}"), pal::OK_TEXT.get(), pal::OK_SOFT.get()),
