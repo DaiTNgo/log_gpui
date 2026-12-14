@@ -759,12 +759,13 @@ fn field_box() -> nsh_core::element::Input {
 fn main(w: Ws, page: String, get: impl Fn() -> Draft + Clone + 'static) -> View {
     let (pn, pg, pt) = (page.clone(), page.clone(), page.clone());
     let (g1, g2, g3, g4, g5, g6) = (get.clone(), get.clone(), get.clone(), get.clone(), get.clone(), get.clone());
-    let users_now = move || {
+    // A memo, so a Live batch that does not change who uses the format leaves "Used by" alone.
+    let users_now = computed(move || {
         let d = g6();
         w.fmt.lib.get();
         let spaces = w.loaded();
         if d.id.is_empty() { Vec::new() } else { users(&spaces, &d.id) }
-    };
+    });
     view()
         .w_full()
         .max_w(px(MAIN_MAX_W))
@@ -785,7 +786,7 @@ fn main(w: Ws, page: String, get: impl Fn() -> Draft + Clone + 'static) -> View 
                     .flex_1(),
                 )
                 .child(view().gap(px(sp::XS)).child(ui("Used by").text_size(px(font::SM)).text_color(rgb(pal::HINT.get()))).child(dynamic(move || {
-                    let u = users_now();
+                    let u = users_now.get();
                     let mut v = view().h(px(CTRL_H)).flex_row().items_center().gap(px(sp::SM));
                     if u.is_empty() {
                         return v.child(ui("no open file").text_size(px(font::MONO)).text_color(rgb(pal::FAINT.get())));
