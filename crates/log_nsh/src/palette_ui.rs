@@ -354,7 +354,7 @@ enum Row {
 }
 
 /// What the tab shown offers a Command: see [`available`].
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Here {
     /// A log tab (not Settings or another page).
     pub in_log: bool,
@@ -399,8 +399,14 @@ pub fn available(w: Ws, c: &Command) -> Result<(), &'static str> {
 
 /// What the list shows for what is typed, in the tab shown; and how many commands.
 fn rows(w: Ws) -> (Vec<Row>, usize, usize) {
+    rows_in(w, Here::of(w))
+}
+
+/// [`rows`] for the tab `here` says. The list and the count read `here` from
+/// a memo: `Here::of` reads the shown file and the Live info, which every Live
+/// batch writes, while `Here` itself changes only with the tab.
+fn rows_in(w: Ws, here: Here) -> (Vec<Row>, usize, usize) {
     let p = w.palette;
-    let here = Here::of(w);
     let in_log = here.in_log;
     let avail: Vec<Command> = p.commands.with(|v| v.iter().filter(|c| here.allows(c).is_ok()).cloned().collect());
     let words = words_of(&p.q.get());
@@ -645,8 +651,9 @@ fn field_bar(w: Ws) -> View {
 
 /// The keys to use, and how many commands and settings are listed.
 fn foot(w: Ws) -> View {
+    let here = computed(move || Here::of(w));
     let count = move || {
-        let (_, nc, ns) = rows(w);
+        let (_, nc, ns) = rows_in(w, here.get());
         let mut t = format!("{}", plural(nc, "command"));
         if ns > 0 {
             t.push_str(&format!(" · {}", plural(ns, "setting")));
@@ -676,8 +683,9 @@ fn foot(w: Ws) -> View {
 /// The list: headings, commands and settings for what is typed.
 fn list(w: Ws) -> impl IntoElement {
     let p = w.palette;
+    let here = computed(move || Here::of(w));
     dynamic(move || {
-        let (rows, nc, _) = rows(w);
+        let (rows, nc, _) = rows_in(w, here.get());
         let sel = p.sel.get();
         let q = p.q.get();
         let mut v = view().p(px(sp::XS));
