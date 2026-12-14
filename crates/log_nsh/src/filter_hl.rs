@@ -21,6 +21,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 /// The six hues of a new Highlight Rule's swatches, from the Highlight Palette.
 pub const RULE_HUES: [Hue; 6] = [Hue::Orange, Hue::Amber, Hue::Green, Hue::Blue, Hue::Purple, Hue::Pink];
 
+/// The names of [`RULE_HUES`], in their order (an agent picks a swatch by name).
+pub const RULE_COLOR_NAMES: [&str; 6] = ["Orange", "Amber", "Green", "Blue", "Purple", "Pink"];
+
 /// The six swatches of a new Highlight Rule for `tone`.
 pub fn rule_colors_for(tone: Tone) -> [u32; 6] {
     RULE_HUES.map(|hue| HighlightColor::palette(hue, Shade::Medium).rgb(tone))
@@ -341,24 +344,35 @@ impl FilterHl {
 
     /// Adds the rule typed in New rule; says why when it cannot.
     pub fn add_rule(self) {
-        let id = self.next_id.get_untracked();
         let cols = self.columns.get_untracked();
-        match parse_rule(id, &self.new_text.get_untracked(), self.new_color.get_untracked(), &cols) {
-            Ok(r) => {
-                self.next_id.set(id + 1);
-                let mut v = self.rules.get_untracked();
-                v.push(r);
-                self.rules.set(v);
+        match self.push_rule(&self.new_text.get_untracked(), None, &cols) {
+            Ok(_) => {
                 self.new_text.set(String::new());
                 self.new_err.set(String::new());
                 self.new_open.set(false);
-                // The next rule gets the next color.
-                let colors = rule_colors();
-                let at = colors.iter().position(|c| *c == self.new_color.get_untracked()).unwrap_or(0);
-                self.new_color.set(colors[(at + 1) % colors.len()]);
             }
             Err(e) => self.new_err.set(e),
         }
+    }
+
+    /// Adds the rule `typed` (as New rule reads it, against the Filter
+    /// columns `cols` of the View it is made in) at the end of the list, in
+    /// `color` (None: New rule's color, and the next rule gets the next
+    /// one). Its id, or why it cannot be read.
+    pub fn push_rule(self, typed: &str, color: Option<u32>, cols: &[ColInfo]) -> Result<u64, String> {
+        let id = self.next_id.get_untracked();
+        let r = parse_rule(id, typed, color.unwrap_or_else(|| self.new_color.get_untracked()), cols)?;
+        self.next_id.set(id + 1);
+        let mut v = self.rules.get_untracked();
+        v.push(r);
+        self.rules.set(v);
+        if color.is_none() {
+            // The next rule gets the next color.
+            let colors = rule_colors();
+            let at = colors.iter().position(|c| *c == self.new_color.get_untracked()).unwrap_or(0);
+            self.new_color.set(colors[(at + 1) % colors.len()]);
+        }
+        Ok(id)
     }
 
     pub fn flip_rule(self, id: u64) {
@@ -435,22 +449,29 @@ impl FilterHl {
     /// read leaves the field open and says why; an empty one removes nothing.
     pub fn commit_edit(self, w: Ws) {
         let Some(id) = self.editing.get_untracked() else { return };
-        let Some(old) = self.rules.with_untracked(|v| v.iter().find(|r| r.id == id).cloned()) else {
+        if !self.rules.with_untracked(|v| v.iter().any(|r| r.id == id)) {
             return self.cancel_edit();
-        };
+        }
         let cols = self.columns.get_untracked();
-        match parse_rule(id, &self.edit_text.get_untracked(), old.color, &cols) {
-            Ok(mut r) => {
-                r.on = old.on;
-                self.cancel_edit();
-                self.change_rules(w, "Edited the Highlight Rule", |v| {
-                    if let Some(x) = v.iter_mut().find(|x| x.id == id) {
-                        *x = r;
-                    }
-                });
-            }
+        match self.edit_rule(w, id, &self.edit_text.get_untracked(), &cols) {
+            Ok(()) => self.cancel_edit(),
             Err(e) => self.edit_err.set(e),
         }
+    }
+
+    /// Rule `id` takes the condition `typed` (read against the Filter
+    /// columns `cols`), keeping its place, color and switch, with an Undo.
+    /// Why not, when it cannot be read or there is no such rule.
+    pub fn edit_rule(self, w: Ws, id: u64, typed: &str, cols: &[ColInfo]) -> Result<(), String> {
+        let old = self.rules.with_untracked(|v| v.iter().find(|r| r.id == id).cloned()).ok_or_else(|| format!("there is no Highlight Rule {id}"))?;
+        let mut r = parse_rule(id, typed, old.color, cols)?;
+        r.on = old.on;
+        self.change_rules(w, "Edited the Highlight Rule", |v| {
+            if let Some(x) = v.iter_mut().find(|x| x.id == id) {
+                *x = r;
+            }
+        });
+        Ok(())
     }
 
     /// Changes the Filter's conditions.
@@ -486,31 +507,13 @@ impl FilterHl {
     /// Show only, no Time Range, not paused. The columns stay in the panel,
     /// folded. ⌘Z puts the Filter back as it was.
     pub fn clear_all(self, w: Ws) {
-        let before = self.undo_point(w);
-        self.filter.set(FilterState::default());
-        w.time_from.set(String::new());
-        w.time_to.set(String::new());
-        self.open.set(Vec::new());
-        w.did("Cleared the Filter".to_string(), before);
+        clear_filter(w, w.shown_view());
     }
 
     /// The × of the Time Range: empties From and To (typed, or set from the
     /// histogram), with an Undo.
     pub fn clear_time(self, w: Ws) {
-        let before = self.undo_point(w);
-        w.time_from.set(String::new());
-        w.time_to.set(String::new());
-        w.did("Cleared the Time Range".to_string(), before);
-    }
-
-    /// What Undo puts back after "Clear all" or the Time Range's ×.
-    fn undo_point(self, w: Ws) -> crate::state::Undo {
-        crate::state::Undo::Filter {
-            at: w.view_key(),
-            filter: self.filter.get_untracked(),
-            from: w.time_from.get_untracked(),
-            to: w.time_to.get_untracked(),
-        }
+        clear_time_range(w, w.shown_view());
     }
 
     /// How many conditions are on: columns with one, and the Time Range.
@@ -563,6 +566,40 @@ impl FilterHl {
 impl Default for FilterHl {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// "Clear all" of View `v` (shown or not; see [`FilterHl::clear_all`]).
+/// On screen the panel's columns fold, with the status bar's note and Undo.
+pub fn clear_filter(w: Ws, v: TabView) {
+    let before = undo_point(w, v);
+    v.filter.set(FilterState::default());
+    v.time_from.set(String::new());
+    v.time_to.set(String::new());
+    if v.on_screen(w) {
+        w.fh.open.set(Vec::new());
+        w.did("Cleared the Filter".to_string(), before);
+    }
+}
+
+/// The Time Range's × in View `v` (shown or not): From and To emptied. On
+/// screen with an Undo.
+pub fn clear_time_range(w: Ws, v: TabView) {
+    let before = undo_point(w, v);
+    v.time_from.set(String::new());
+    v.time_to.set(String::new());
+    if v.on_screen(w) {
+        w.did("Cleared the Time Range".to_string(), before);
+    }
+}
+
+/// What Undo puts back after "Clear all" or the Time Range's × in View `v`.
+fn undo_point(w: Ws, v: TabView) -> crate::state::Undo {
+    crate::state::Undo::Filter {
+        at: w.view_key(),
+        filter: v.filter.get_untracked(),
+        from: v.time_from.get_untracked(),
+        to: v.time_to.get_untracked(),
     }
 }
 

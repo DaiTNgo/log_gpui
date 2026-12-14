@@ -645,6 +645,29 @@ impl TabView {
         self.id.is_user() && !w.shown.get_untracked().is_user()
     }
 
+    /// Whether the window shows it now (its list, docks and fields are then
+    /// this View's; a change made there gets the status bar's note and Undo).
+    pub fn on_screen(&self, w: Ws) -> bool {
+        w.shown.get_untracked() == self.id
+    }
+
+    /// The fields of the Log Format its Log Space reads with, in its order
+    /// (Auto-detect's when it shows none). Not tracked.
+    pub fn fmt_fields(&self) -> Vec<String> {
+        self.file.with_untracked(|f| f.as_ref().map(|f| f.space.reading.fields.clone())).unwrap_or_else(|| crate::formats::fields_of(None))
+    }
+
+    /// Whether it shows a Log Space of several files merged. Not tracked.
+    pub fn merged(&self) -> bool {
+        self.file.with_untracked(|f| f.as_ref().is_some_and(|f| f.space.is_merged()))
+    }
+
+    /// The columns it draws, in order (MESSAGE after them). Not tracked.
+    pub fn layout(&self) -> Vec<ViewCol> {
+        let (fields, merged) = (self.fmt_fields(), self.merged());
+        self.det_cols.with_untracked(|det| self.cols.with_untracked(|c| c.layout(&fields, merged, det)))
+    }
+
     /// The view it holds now, as a Log Space keeps one ("Apply to my view").
     pub fn capture(&self) -> ViewState {
         ViewState {
@@ -965,14 +988,27 @@ impl Ws {
     /// views (`source`, `level`, `module`, or a Detected Field's key, which
     /// is then no longer read), with an Undo. TIMESTAMP and MESSAGE always show.
     pub fn hide_column(self, key: &str) {
-        let (before, det) = (self.cols.get_untracked(), self.det_cols.get_untracked());
+        self.hide_column_in(self.shown_view(), key);
+    }
+
+    /// The View the window shows: an Agent Tab's, or the user's (what the
+    /// panels, the Column Headers and the fields act on).
+    pub fn shown_view(self) -> TabView {
+        self.view(self.shown.get_untracked()).unwrap_or_else(|| self.user_view())
+    }
+
+    /// "Hide column" in View `v` (shown or not): column `key` switched off,
+    /// its name given back (None: no such column, or one always shown). On
+    /// screen, with an Undo.
+    pub fn hide_column_in(self, v: TabView, key: &str) -> Option<String> {
+        let (before, det) = (v.cols.get_untracked(), v.det_cols.get_untracked());
         let mut c = before.clone();
-        let fields = untracked(|| self.fmt_fields());
+        let fields = v.fmt_fields();
         let listed = Cols::listed(&fields, true);
         let name = match key {
-            "time" | "message" => return,
+            "time" | "message" => return None,
             k if det.iter().any(|d| d == k) && !fields.iter().any(|f| f == k) => {
-                self.det_cols.set(det.iter().filter(|d| *d != k).cloned().collect());
+                v.det_cols.set(det.iter().filter(|d| *d != k).cloned().collect());
                 k.to_string()
             }
             k => match listed.iter().find(|c| c.key() == k) {
@@ -985,27 +1021,70 @@ impl Ws {
                     }
                     col.name()
                 }
-                None => return,
+                None => return None,
             },
         };
-        self.cols.set(c);
-        let at = self.view_key();
-        self.did(format!("Hid {name}"), Undo::Cols { at, cols: before, det });
+        v.cols.set(c);
+        if v.on_screen(self) {
+            let at = self.view_key();
+            self.did(format!("Hid {name}"), Undo::Cols { at, cols: before, det });
+        }
+        Some(name)
+    }
+
+    /// A column switched on in View `v` (shown or not), as its switch in
+    /// Columns does: one of the Log Format (or SOURCE) switched off, or a
+    /// Detected Field the lines hold (`v.columns`). Its name given back
+    /// (None: no such column).
+    pub fn show_column_in(self, v: TabView, key: &str) -> Option<String> {
+        let fields = v.fmt_fields();
+        if matches!(key, "time" | "message") {
+            return Some(if key == "time" { "TIMESTAMP".into() } else { "MESSAGE".into() });
+        }
+        if let Some(col) = Cols::listed(&fields, true).into_iter().find(|c| c.key() == key) {
+            v.cols.update(|c| {
+                if key == "source" {
+                    c.source = true;
+                    c.source_own = true;
+                } else if !c.on(key) {
+                    c.flip(key);
+                }
+            });
+            return Some(col.name());
+        }
+        let detected = crate::right_dock::is_detected(key) && v.columns.with_untracked(|c| c.iter().any(|c| c.key == key));
+        if !detected {
+            return None;
+        }
+        if !v.det_cols.with_untracked(|d| d.iter().any(|d| d == key)) {
+            v.det_cols.update(|d| d.push(key.to_string()));
+        }
+        Some(key.to_string())
     }
 
     /// "Show all" of Columns: every column of the Log Format (and SOURCE)
     /// switched off shows again; Detected Fields stay as they are. Undone with ⌘Z.
     pub fn show_all_columns(self) {
-        let (before, det) = (self.cols.get_untracked(), self.det_cols.get_untracked());
-        let n = untracked(|| self.cols_hidden());
+        self.show_all_columns_in(self.shown_view());
+    }
+
+    /// "Show all" in View `v` (shown or not): how many columns it showed
+    /// again. On screen, with an Undo.
+    pub fn show_all_columns_in(self, v: TabView) -> usize {
+        let (before, det) = (v.cols.get_untracked(), v.det_cols.get_untracked());
+        let (fields, merged) = (v.fmt_fields(), v.merged());
+        let n = before.hidden(&fields, merged);
         if n == 0 {
-            return;
+            return 0;
         }
         let mut c = before.clone();
-        c.show_all(untracked(|| self.merged()));
-        self.cols.set(c);
-        let at = self.view_key();
-        self.did(format!("Showed {}", crate::kit::plural(n, "column")), Undo::Cols { at, cols: before, det });
+        c.show_all(merged);
+        v.cols.set(c);
+        if v.on_screen(self) {
+            let at = self.view_key();
+            self.did(format!("Showed {}", crate::kit::plural(n, "column")), Undo::Cols { at, cols: before, det });
+        }
+        n
     }
 
     /// ⌘Z, or the toast's Undo: takes back the newest change.

@@ -290,3 +290,87 @@ pub async fn run_command(view: Option<u32>, id: &str, args: serde_json::Value) -
     })
     .await
 }
+
+// ----- Commands with args on a View (tests/view_commands.rs, task 5.11) ------
+
+/// One column of a View's Filter: its key, the Filter Values it shows and
+/// hides (folded), and its Custom Values shown and hidden.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FilterCol {
+    pub key: String,
+    pub show: Vec<String>,
+    pub hide: Vec<String>,
+    pub custom: Vec<String>,
+    pub hidden_custom: Vec<String>,
+}
+
+/// View `view`'s Filter: its columns with a condition, and whether it is paused.
+pub async fn filter_of(view: Option<u32>) -> (Vec<FilterCol>, bool) {
+    on_ui(move |w| {
+        view_of(w, view).filter.with_untracked(|f| {
+            let cols = f
+                .columns
+                .iter()
+                .map(|c| FilterCol { key: c.condition.column.clone(), show: c.condition.values.clone(), hide: c.hidden.clone(), custom: c.condition.custom.clone(), hidden_custom: c.hidden_custom.clone() })
+                .collect();
+            (cols, f.paused)
+        })
+    })
+    .await
+}
+
+/// The columns with a row in View `view`'s Filter panel.
+pub async fn filter_columns(view: Option<u32>) -> Vec<String> {
+    on_ui(move |w| view_of(w, view).filter_columns.get_untracked()).await
+}
+
+/// The key the Bookmarks and Markers of what View `view` shows are kept by (`SharedSpace::key`).
+pub async fn space_key(view: Option<u32>) -> Option<u64> {
+    on_ui(move |w| view_of(w, view).file.with_untracked(|f| f.as_ref().map(|f| f.key()))).await
+}
+
+/// A Bookmark as a test reads it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BookmarkSeen {
+    pub id: u64,
+    pub space: u64,
+    pub rows: Vec<usize>,
+    pub note: String,
+    pub list: u32,
+    pub by: Option<String>,
+}
+
+/// Every Bookmark, in order.
+pub async fn bookmarks() -> Vec<BookmarkSeen> {
+    on_ui(|w| w.marks.kept.with_untracked(|k| k.bookmarks.iter().map(|b| BookmarkSeen { id: b.id, space: b.space, rows: b.rows.to_vec(), note: b.note.clone(), list: b.list, by: b.by.clone() }).collect())).await
+}
+
+/// The Bookmarks lists, the open one, and the names given to lists.
+pub async fn bookmark_lists() -> (Vec<u32>, u32, Vec<(u32, String)>) {
+    on_ui(|w| (w.bottom.lists.get_untracked(), w.bottom.list.get_untracked(), w.bottom.names.get_untracked())).await
+}
+
+/// The Markers of row `row` of `space` (a `SharedSpace::key`): each one's bytes and who painted it.
+pub async fn markers(space: u64, row: usize) -> Vec<(std::ops::Range<usize>, Option<String>)> {
+    on_ui(move |w| w.marks.kept.with_untracked(|k| k.markers.iter().filter(|m| m.space == space && m.row == row).flat_map(|m| m.marks.iter().map(|t| (t.range.clone(), t.by.clone()))).collect())).await
+}
+
+/// The Highlight Rules: each one's id, condition as listed, and switch.
+pub async fn rules() -> Vec<(u64, String, bool)> {
+    on_ui(|w| w.fh.rules.with_untracked(|v| v.iter().map(|r| (r.id, r.text.clone(), r.on)).collect())).await
+}
+
+/// View `view`'s Focus Tabs (number, Focus Find, Find Filter) and the place
+/// of the open one. The user's open tab's Find is the pane's (not here).
+pub async fn focus_tabs(view: Option<u32>) -> (Vec<(u32, String, bool)>, usize) {
+    on_ui(move |w| {
+        let v = view_of(w, view);
+        (v.focus_tabs.with_untracked(|t| t.iter().map(|t| (t.number, t.find.clone(), t.find_filter)).collect()), v.focus_active.get_untracked())
+    })
+    .await
+}
+
+/// The window's Line Selection (rows selected in the gutter).
+pub async fn line_selection() -> Vec<usize> {
+    on_ui(|w| w.marks.lines.get_untracked()).await
+}

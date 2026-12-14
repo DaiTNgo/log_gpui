@@ -439,7 +439,7 @@ fn commands(w: Ws) {
         c("focus_pane.new_tab", "New Focus Tab", "mod+shift+f", None, None, new_tab),
         c("focus_pane.toggle", "Show / Hide", "", Some(K::ToggleFocusPane), Some(|w| w.focus_open.get()), crate::bottom::toggle),
         c("focus_pane.bookmarks", "Bookmarks", "mod+shift+b", None, None, |w| crate::bottom::open_on(w, FpTab::Bookmarks)),
-        Command { on: Some(|w| w.fp.find_filter.get()), ..v("focus_pane.toggle_find_filter", "Bottom View", "Find Filter", Some(K::ToggleFindFilter), toggle_find_filter) },
+        Command { on: Some(|w| w.fp.find_filter.get()), args: FIND_FILTER_ARGS, ..v("focus_pane.toggle_find_filter", "Bottom View", "Find Filter", Some(K::ToggleFindFilter), toggle_find_filter) },
         Command { asks: true, args: FIND_ARGS, ..v("focus_pane.find", "Focus Find", "Focus the Find Field", Some(K::FocusFind), set_find) },
         // ⌘F: the Find field while the keyboard is in the Bottom View, else Search.
         Command { asks: true, args: SEARCH_ARGS, ..v("search.find", "Search", "Find in Log", Some(K::ToggleSearch), set_search) },
@@ -472,7 +472,7 @@ fn set_search(cx: &Ctx) -> Result<Value, String> {
 }
 
 /// The open Focus Tab of a View in the background: `f` changes it.
-fn change_open_tab(v: TabView, f: impl FnOnce(&mut FTab)) {
+pub(crate) fn change_open_tab(v: TabView, f: impl FnOnce(&mut FTab)) {
     let at = v.focus_active.get_untracked();
     v.focus_tabs.update(|tabs| {
         if let Some(t) = tabs.get_mut(at) {
@@ -508,16 +508,21 @@ fn set_find(cx: &Ctx) -> Result<Value, String> {
     Ok(Value::Null)
 }
 
-/// Find Filter of the open Focus Tab of the View of `cx`: on or off.
+/// What Find Filter takes: on or off at once instead of switching.
+const FIND_FILTER_ARGS: &[Arg] = &[Arg::optional("on", ArgKind::Bool, "true: on, false: off; left out: switched.")];
+
+/// Find Filter of the open Focus Tab of the View of `cx`: switched, or as
+/// `on` says.
 fn toggle_find_filter(cx: &Ctx) -> Result<Value, String> {
+    let to = cx.flag("on");
     if cx.on_screen() {
         let fp = cx.w.fp;
-        fp.find_filter.set(!fp.find_filter.get_untracked());
+        fp.find_filter.set(to.unwrap_or(!fp.find_filter.get_untracked()));
         return Ok(json!({ "on": fp.find_filter.get_untracked() }));
     }
     let mut on = false;
     change_open_tab(cx.tab_view()?, |t| {
-        t.find_filter = !t.find_filter;
+        t.find_filter = to.unwrap_or(!t.find_filter);
         on = t.find_filter;
     });
     Ok(json!({ "on": on }))
@@ -665,7 +670,7 @@ pub fn next_number(numbers: &[u32]) -> u32 {
     numbers.iter().copied().max().unwrap_or(0) + 1
 }
 
-fn add_tab(w: Ws, make: impl FnOnce(u32) -> FTab) {
+pub(crate) fn add_tab(w: Ws, make: impl FnOnce(u32) -> FTab) {
     let fp = w.fp;
     let number = fp.tabs.with_untracked(|v| next_number(&v.iter().map(|t| t.number).collect::<Vec<_>>()));
     fp.tabs.update(|v| v.push(make(number)));
@@ -717,29 +722,51 @@ pub fn open_window_title(w: Ws) -> String {
 /// The one left alone shows no number and is number 1 again.
 pub fn close_tab(w: Ws, i: usize) {
     let fp = w.fp;
-    if fp.tabs.with_untracked(|v| v.len() <= 1) {
-        return;
-    }
     let at = fp.active.get_untracked();
+    let mut v = fp.tabs.get_untracked();
+    let Some(next) = close_among(&mut v, at, i) else { return };
+    fp.tabs.set(v);
+    fp.active.set(next);
     if i == at {
-        let mut v = fp.tabs.get_untracked();
-        v.remove(i);
-        renumber_lone(&mut v);
-        let next = i.min(v.len() - 1);
         // The tab closed is not kept: open the next one as it was kept.
-        fp.tabs.set(v);
-        fp.active.set(next);
         let t = fp.tabs.with_untracked(|v| v[next].clone());
         show_find(w, &t);
-    } else {
-        fp.tabs.update(|v| {
-            v.remove(i);
-            renumber_lone(v);
-        });
-        if i < at {
-            fp.active.set(at - 1);
-        }
     }
+}
+
+/// Focus Tab `i` closed among `tabs`, whose open one is `at`: the open one
+/// after it (the tab after the one closed, or before). None, and nothing
+/// closed: the last tab stays, or there is no tab `i`.
+pub fn close_among(tabs: &mut Vec<FTab>, at: usize, i: usize) -> Option<usize> {
+    if tabs.len() <= 1 || i >= tabs.len() {
+        return None;
+    }
+    tabs.remove(i);
+    renumber_lone(tabs);
+    Some(match i {
+        i if i == at => i.min(tabs.len() - 1),
+        i if i < at => at - 1,
+        _ => at,
+    })
+}
+
+/// A Focus Tab made by `make` (with its number) added to View `v` not on
+/// screen, and opened there (on screen: [`add_tab`]). Its number.
+pub fn add_view_tab(v: TabView, make: impl FnOnce(u32) -> FTab) -> u32 {
+    let number = v.focus_tabs.with_untracked(|t| next_number(&t.iter().map(|t| t.number).collect::<Vec<_>>()));
+    v.focus_tabs.update(|t| t.push(make(number)));
+    v.focus_active.set(v.focus_tabs.with_untracked(|t| t.len() - 1));
+    number
+}
+
+/// Focus Tab `i` of View `v` not on screen closed (on screen:
+/// [`close_tab`]). False: the last tab stays, or there is no tab `i`.
+pub fn close_view_tab(v: TabView, i: usize) -> bool {
+    let mut tabs = v.focus_tabs.get_untracked();
+    let Some(next) = close_among(&mut tabs, v.focus_active.get_untracked(), i) else { return false };
+    v.focus_tabs.set(tabs);
+    v.focus_active.set(next);
+    true
 }
 
 /// A lone Focus Tab is number 1, so the next one made is 2.
