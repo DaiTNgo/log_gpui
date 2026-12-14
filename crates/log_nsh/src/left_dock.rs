@@ -201,6 +201,8 @@ struct SpaceRow {
     /// Live: `paused`, `3/4` files live, or nothing.
     state: String,
     tooltip: String,
+    /// The agent that made it (a mark on its row), if one did.
+    made_by: Option<String>,
     files: Vec<FileRow>,
 }
 
@@ -270,6 +272,7 @@ fn tree_of(w: Ws) -> Tree {
                     connected,
                     state: live.map(|l| l.state).unwrap_or_default(),
                     tooltip,
+                    made_by: e.made_by.clone(),
                     files,
                 }
             })

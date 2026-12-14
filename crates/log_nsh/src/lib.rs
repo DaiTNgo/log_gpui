@@ -256,11 +256,20 @@ pub fn App() -> impl IntoElement {
                                                     .min_w(relative(1.0))
                                                     .h_full()
                                                     .child(dynamic(move || grid::column_header(w, &w.view_cols(), w.cols_hidden(), "columns")))
-                                                    .child(view().flex_1().min_h(px(0.0)).test_id("gridbox").child(dynamic(move || {
-                                                        // Density, Syntax Color and Value Colors draw the rows anew.
-                                                        look.get();
-                                                        grid::grid(w)
-                                                    }))),
+                                                    .child(
+                                                        view()
+                                                            .flex_1()
+                                                            .min_h(px(0.0))
+                                                            .relative()
+                                                            .test_id("gridbox")
+                                                            .child(dynamic(move || {
+                                                                // Density, Syntax Color and Value Colors draw the rows anew.
+                                                                look.get();
+                                                                grid::grid(w)
+                                                            }))
+                                                            // The columns' rules, once for all rows, over them.
+                                                            .child(grid::col_rules(w)),
+                                                    ),
                                             ),
                                     )
                                     .child(grid::bar(w.hscroll, nsh_core::geometry::Axis::Horizontal, "hbar", "Scroll sideways")),
