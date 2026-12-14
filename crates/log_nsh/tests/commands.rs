@@ -9,7 +9,12 @@
 //! a Device tab and a Live Log Space open, a run from the dock writes to
 //! neither, and the Terminal still runs its chips on its own Device. A
 //! command that asks before running asks in the result view and in the
-//! Terminal; one for ADB Devices only is not offered on SSH ones. Its own
+//! Terminal; one whose Connection Types (ADB) cannot run commands runs
+//! nowhere, its form says so in place of the hidden "Connection Types" row,
+//! and it is not offered on SSH Devices. Cancelled, both say "Did not run /x". In the Terminal a command
+//! for ADB Devices only, or of a Set for other Devices, is listed greyed
+//! with why, and refused when run; a pin whose values are all optional is
+//! typed in the prompt. Its own
 //! test binary: the config folder, the fake and the working folder are per
 //! process. Needs the `[patch]` of `.cargo/config.toml`: run
 //! `bench/make-qjs-patch.sh` first.
@@ -60,6 +65,11 @@ types = ["adb"]
 [[command]]
 name = "follow"
 run = "tail -f /var/log/api/api.log"
+
+[[command]]
+name = "recent"
+args = "[n]"
+run = "echo recent {n}"
 "#;
 
 fn texts(app: &Headless) -> Vec<String> {
@@ -110,7 +120,7 @@ fn ran(fake: &FakeRemote) -> Vec<String> {
 
 fn status(app: &Headless) -> String {
     let all = texts(app);
-    ["Not run yet", "running…", "done · exit 0", "failed", "stopped"]
+    ["Not run yet", "running…", "done · exit 0", "failed", "stopped", "did not run"]
         .iter()
         .find_map(|s| all.iter().find(|t| t.starts_with(s)).cloned())
         .or_else(|| all.iter().find(|t| t.starts_with("connecting to ") || t.starts_with("failed · ")).cloned())
@@ -172,6 +182,12 @@ fn commands_run_from_where_they_are_managed() {
     click(&mut app, "cmds-row-disk");
     assert!(shows(&app, "id:page-command") && shows(&app, "id:cmd-script"), "the form: {:?}", texts(&app));
     assert!(ran(&fake).is_empty());
+    // Only SSH runs commands: no "Connection Types" row to tick (commands-review 09), nor its "runs nowhere" line.
+    assert!(shows(&app, "id:cmd-ask") && !shows(&app, "id:cmd-types") && !shows(&app, "id:cmd-nowhere"), "{:?}", texts(&app));
+    for k in ["ssh", "adb", "serial", "telnet"] {
+        assert!(!shows(&app, &format!("id:cmd-type-{k}")), "{k}");
+    }
+    assert!(!has(&app, "Runs on"), "no \"Runs on\" for types: {:?}", texts(&app));
     // No ✎ on the row; its menu has no Edit.
     assert!(!shows(&app, "id:cmds-edit-disk"));
     app.right_click("id:cmds-row-disk").unwrap();
@@ -228,7 +244,8 @@ fn commands_run_from_where_they_are_managed() {
     assert!(shows(&app, "id:cmd-result") && ran(&fake).is_empty());
     app.press_key("escape").unwrap();
     settle(&mut app, 150);
-    assert!(!shows(&app, "id:cmd-pick") && ran(&fake).is_empty() && status(&app) == "Not run yet", "{:?}", texts(&app));
+    // It says so as the Terminal does, not "Not run yet" (commands-review 14).
+    assert!(!shows(&app, "id:cmd-pick") && ran(&fake).is_empty() && status(&app) == "did not run" && has(&app, "Did not run /disk"), "{:?}", texts(&app));
 
     // ---- Chosen: stg-1 is not connected, so it connects (no Device tab), then runs; the result shows here.
     double(&mut app, "cmds-row-disk");
@@ -251,12 +268,16 @@ fn commands_run_from_where_they_are_managed() {
     app.press_key("escape").unwrap();
     settle(&mut app, 150);
     assert_eq!(ran(&fake).len(), 2);
-    // The Device in the first line changes it: chosen, it does not run; Run again runs there.
+    // Cancelled after a run: its lines stay, then "Did not run /disk"; Run (not Run again) asks as before.
+    assert!(has(&app, "disk ok") && has(&app, "Did not run /disk") && status(&app) == "did not run" && shows(&app, "id:cmd-res-run"), "{:?}", texts(&app));
+    // The Device in the first line changes it: chosen, it does not run (nor says it did not); Run runs there.
+    let said = texts(&app).iter().filter(|t| *t == "Did not run /disk").count();
     click(&mut app, "cmd-res-dev");
     assert!(shows(&app, "id:cmd-pick"));
     click(&mut app, "cmd-pick-prod-1");
     assert!(!shows(&app, "id:cmd-pick") && ran(&fake).len() == 2);
-    click(&mut app, "cmd-res-again");
+    assert_eq!(texts(&app).iter().filter(|t| *t == "Did not run /disk").count(), said);
+    click(&mut app, "cmd-res-run");
     until(&mut app, "on prod-1", |a| ran(&fake).len() == 3 && has(a, "on prod-1") && status(a) == "done · exit 0");
 
     // ---- Edit, then Run from the form: the result view, the script as changed.
@@ -313,7 +334,7 @@ fn commands_run_from_where_they_are_managed() {
     until(&mut app, "asked", |a| shows(a, "id:cmd-res-args"));
     app.press_key("escape").unwrap();
     settle(&mut app, 150);
-    assert!(!shows(&app, "id:cmd-res-args") && ran(&fake).len() == before && status(&app) == "Not run yet", "{:?}", texts(&app));
+    assert!(!shows(&app, "id:cmd-res-args") && ran(&fake).len() == before && status(&app) == "did not run" && has(&app, "Did not run /logs"), "{:?}", texts(&app));
     click(&mut app, "cmd-res-run");
     until(&mut app, "asked", |a| shows(a, "id:cmd-res-args"));
     // Enter with no value: it says which one it needs, and nothing runs.
@@ -352,9 +373,14 @@ fn commands_run_from_where_they_are_managed() {
     click(&mut app, "cmd-pick-stg-1");
     until(&mut app, "asked", |a| shows(a, "id:cmd-res-confirm"));
     assert!(has(&app, "on stg-1?") && ran(&fake).len() == before, "{:?}", texts(&app));
+    // It says why it asks and what runs (commands-review 10).
+    assert!(has(&app, "/careful asks before running · runs: echo careful"), "{:?}", texts(&app));
+    // Its Run takes the focus (after a moment): then Esc answers it.
+    until(&mut app, "the question has the focus", |a| has(a, "Enter runs · Esc cancels"));
     app.press_key("escape").unwrap();
     settle(&mut app, 150);
-    assert!(!shows(&app, "id:cmd-res-confirm") && ran(&fake).len() == before && status(&app) == "Not run yet", "{:?}", texts(&app));
+    // The same words as the Terminal's Cancel below.
+    assert!(!shows(&app, "id:cmd-res-confirm") && ran(&fake).len() == before && status(&app) == "did not run" && has(&app, "Did not run /careful"), "{:?}", texts(&app));
     // Run asks again (on the Device kept); its Run runs.
     click(&mut app, "cmd-res-run");
     until(&mut app, "asked again", |a| shows(a, "id:cmd-res-confirm"));
@@ -364,15 +390,24 @@ fn commands_run_from_where_they_are_managed() {
     // Run again asks every time; Enter runs.
     click(&mut app, "cmd-res-again");
     until(&mut app, "asked on Run again", |a| shows(a, "id:cmd-res-confirm"));
+    until(&mut app, "the question has the focus", |a| has(a, "Enter runs · Esc cancels"));
     app.press_key("enter").unwrap();
     until(&mut app, "careful again", |_| ran(&fake).iter().filter(|c| *c == "echo careful").count() == 2);
 
-    // ---- A command for ADB Devices only: no SSH Device is offered, nothing runs.
+    // ---- A command whose types (ADB) cannot run commands: it runs nowhere, nothing runs (commands-review 09).
     let before = ran(&fake).len();
     double(&mut app, "cmds-row-adbonly");
-    until(&mut app, "no Device", |a| has(a, "/adbonly runs only on ADB Devices: no such Device to run on"));
+    until(&mut app, "runs nowhere", |a| has(a, "/adbonly runs nowhere: its Connection Types (ADB) cannot run commands"));
     assert!(!shows(&app, "id:cmd-pick"));
     assert_eq!(ran(&fake).len(), before);
+    // Its form says so in place of the (hidden) row, with Clear; the file keeps `types = ["adb"]`.
+    click(&mut app, "cmd-view");
+    until(&mut app, "the form", |a| shows(a, "id:cmd-script"));
+    assert!(shows(&app, "id:cmd-nowhere") && shows(&app, "id:cmd-nowhere-clear") && !shows(&app, "id:cmd-types"), "{:?}", texts(&app));
+    assert!(has(&app, "Its Connection Types (ADB) cannot run commands: it runs nowhere"), "{:?}", texts(&app));
+    assert!(!shows(&app, "id:cmd-type-adb"));
+    let mine = std::fs::read_to_string(cfg.join("commands.toml")).unwrap();
+    assert!(mine.contains("types = [\"adb\"]"), "{mine}");
 
     // ---- Closing the Commands tabs lets go of the Devices they connected.
     assert!(fake.disconnected.lock().unwrap().is_empty());
@@ -455,15 +490,76 @@ fn commands_run_from_where_they_are_managed() {
     assert!(!shows(&app, "id:cmd-pick") && !shows(&app, "id:page-command"));
     until(&mut app, "ran on prod-2", |a| texts(a).iter().any(|t| t.starts_with("ran on prod-2 · ")));
 
-    // ---- The Terminal on prod-2 (SSH): /adbonly is not offered; /careful asks in place of the prompt.
+    // ---- The Terminal on prod-2 (SSH): a command of another Connection Type and one
+    // of a Set for other Devices are listed alike, greyed, with why (commands-review 14).
+    const ADB_WHY: &str = "/adbonly runs nowhere: its Connection Types (ADB) cannot run commands";
+    const SET_WHY: &str = "solo runs only on stg-1: not on prod-2";
     app.type_text("id:term-input", "/adb").unwrap();
     settle(&mut app, 150);
-    assert!(shows(&app, "id:term-slash") && !shows(&app, "id:term-cmd-adbonly"), "{:?}", texts(&app));
+    assert!(shows(&app, "id:term-slash") && shows(&app, "id:term-cmd-adbonly") && shows(&app, &format!("label:{ADB_WHY}")), "{:?}", texts(&app));
+    app.clear("id:term-input").unwrap();
+    app.type_text("id:term-input", "/sdisk").unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:term-cmd-sdisk") && shows(&app, &format!("label:{SET_WHY}")), "{:?}", texts(&app));
+    app.clear("id:term-input").unwrap();
+    app.type_text("id:term-input", "/pdisk").unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:term-cmd-pdisk") && !shows(&app, "label:prod-ops runs only on prod-1, prod-2: not on prod-2"), "pdisk runs here: {:?}", texts(&app));
+    // Run, each says why and nothing runs.
+    let before = ran(&fake).len();
+    app.clear("id:term-input").unwrap();
+    app.type_text("id:term-input", "/adbonly").unwrap();
+    app.submit("id:term-input").unwrap();
+    until(&mut app, "adbonly refused", |a| has(a, ADB_WHY));
+    app.type_text("id:term-input", "/sdisk").unwrap();
+    app.submit("id:term-input").unwrap();
+    until(&mut app, "sdisk refused", |a| has(a, SET_WHY));
+    assert_eq!(ran(&fake).len(), before);
+    // /help lists them too, after the others, with why.
+    app.type_text("id:term-input", "/help").unwrap();
+    app.submit("id:term-input").unwrap();
+    until(&mut app, "help", |a| has(a, &format!("/adbonly — {ADB_WHY}")) && has(a, &format!("/sdisk — {SET_WHY}")));
+    // Pinned, it stays above the prompt, greyed with why; a click says why.
+    app.type_text("id:term-input", "/adb").unwrap();
+    settle(&mut app, 150);
+    app.press("id:term-pin-adbonly").unwrap();
+    settle(&mut app, 150);
+    app.clear("id:term-input").unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:term-pinned-adbonly") && shows(&app, &format!("id:term-pins >> label:{ADB_WHY}")), "{:?}", texts(&app));
+    let said = texts(&app).iter().filter(|t| *t == ADB_WHY).count();
+    click(&mut app, "term-pinned-adbonly");
+    until(&mut app, "the pin says why", |a| texts(a).iter().filter(|t| *t == ADB_WHY).count() == said + 1);
+    assert_eq!(ran(&fake).len(), before);
+
+    // ---- A pin whose values are all optional is typed in the prompt, as one that needs a value (commands-review 14).
+    app.type_text("id:term-input", "/recent").unwrap();
+    settle(&mut app, 150);
+    app.press("id:term-pin-recent").unwrap();
+    settle(&mut app, 150);
+    app.clear("id:term-input").unwrap();
+    settle(&mut app, 150);
+    click(&mut app, "term-pinned-recent");
+    assert_eq!(app.screen().input_text("id:term-input"), Ok(Some("/recent ")));
+    assert_eq!(ran(&fake).len(), before, "not run yet");
+    app.type_text("id:term-input", "5").unwrap();
+    app.submit("id:term-input").unwrap();
+    until(&mut app, "recent ran", |_| ran(&fake).last().map(String::as_str) == Some("echo recent 5"));
+    // (The Terminal waits while a command's new lines are counted.)
+    settle(&mut app, 900);
+    // Typed whole in the / list, Enter runs it (nothing is needed).
+    app.type_text("id:term-input", "/recent").unwrap();
+    app.submit("id:term-input").unwrap();
+    until(&mut app, "recent ran bare", |_| ran(&fake).last().map(String::as_str) == Some("echo recent"));
+    settle(&mut app, 900);
+
+    // ---- /careful asks in place of the prompt.
     app.clear("id:term-input").unwrap();
     app.type_text("id:term-input", "/careful").unwrap();
     app.submit("id:term-input").unwrap();
     until(&mut app, "asked in the Terminal", |a| shows(a, "id:term-confirm") && has(a, "on prod-2?"));
     let before = ran(&fake).len();
+    until(&mut app, "the question has the focus", |a| has(a, "Enter runs · Esc cancels"));
     app.press_key("escape").unwrap();
     until(&mut app, "cancelled", |a| has(a, "Did not run /careful") && shows(a, "id:term-input"));
     assert_eq!(ran(&fake).len(), before);

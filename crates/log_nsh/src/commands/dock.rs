@@ -133,13 +133,15 @@ fn list(w: Ws) -> View {
     let body = dynamic(move || {
         let l = snap.get();
         let q = c.q.get().to_lowercase();
+        // The saved Devices: a row says which of them fill a value (Device Variables).
+        let devs = w.dev.list.get();
         let mut v = view().pt(px(sp::XXS)).pb(px(sp::MD));
         // The built-ins first: they are in every Project.
         let built: Vec<TermCmd> = model::builtins().into_iter().filter(|b| matches(b, &q)).collect();
         if !built.is_empty() {
             v = v.child(group_head(w, None, "Built in".to_string(), "every Project".to_string()));
             for b in built {
-                v = v.child(row(w, None, b));
+                v = v.child(row(w, None, b, &devs));
             }
         }
         for s in l.sets.iter().filter(|s| s.here) {
@@ -156,7 +158,7 @@ fn list(w: Ws) -> View {
                 v = v.child(ui("Empty. Open a command and choose this Set.").whitespace_normal().px(px(sp::XL)).pt(px(sp::XXS)).pb(px(sp::SM)).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())));
             }
             for x in shown {
-                v = v.child(row(w, Some(s.clone()), x));
+                v = v.child(row(w, Some(s.clone()), x, &devs));
             }
         }
         for e in &l.errors {
@@ -347,15 +349,18 @@ pub(crate) fn check(on: bool) -> View {
 
 /// One command: ▸ name args key ⋯. A click opens it to edit; a double
 /// click runs it in its tab. One that cannot run here is faint (a double
-/// click says why).
-fn row(w: Ws, set: Option<CmdSet>, c: TermCmd) -> View {
+/// click says why). No Device is chosen here: its values show as written,
+/// and the tooltip says which saved Devices fill one themselves (`devs`,
+/// commands-review 11).
+fn row(w: Ws, set: Option<CmdSet>, c: TermCmd, devs: &[crate::device::Device]) -> View {
     let why = untracked(|| why_not(w, set.as_ref(), &c));
     let hidden = w.term.loaded.with_untracked(|l| l.hidden_by(&c));
     let usable = why.is_none();
     let what = if c.about.is_empty() { format!("/{}", c.name) } else { c.about.clone() };
+    let filled: String = engine::filled_by(&c.args, devs).into_iter().map(|(v, by)| format!("\n{v} filled by {}{}", by.join(", "), if by.len() < devs.len() { "; asked elsewhere" } else { "" })).collect();
     let tip_text = match &why {
-        Some(y) => format!("{y}\nClick: edit · Double-click: run"),
-        None => format!("{what}\nClick: edit · Double-click: run"),
+        Some(y) => format!("{y}{filled}\nClick: edit · Double-click: run"),
+        None => format!("{what}{filled}\nClick: edit · Double-click: run"),
     };
     let args = match &hidden {
         Some(by) => format!("hidden by the {by}'s"),

@@ -151,6 +151,30 @@ impl TermCmd {
     pub fn types_text(&self) -> String {
         self.types.iter().map(|k| k.label()).collect::<Vec<_>>().join(" or ")
     }
+    /// Its types (a hand-written `types = ["adb"]`) name only types that
+    /// cannot run commands: it runs nowhere. None named is every type that can.
+    pub fn runs_nowhere(&self) -> bool {
+        nowhere_text(&self.types).is_some()
+    }
+    /// Why it does not run, when it runs nowhere: "/adbonly runs nowhere: its
+    /// Connection Types (ADB) cannot run commands", as the Commands tab says it
+    /// ([`nowhere_text`]).
+    pub fn nowhere_error(&self) -> Option<String> {
+        self.runs_nowhere().then(|| format!("/{} runs nowhere: its Connection Types ({}) cannot run commands", self.name, types_list(&self.types)))
+    }
+}
+
+/// What the Commands tab says in place of a command's Connection Types when
+/// they name only types that cannot run commands: "Its Connection Types
+/// (ADB) cannot run commands: it runs nowhere". `None` when it runs somewhere
+/// (none named: every type that can).
+pub fn nowhere_text(types: &[Kind]) -> Option<String> {
+    (!types.is_empty() && !types.iter().any(|k| k.runs_commands())).then(|| format!("Its Connection Types ({}) cannot run commands: it runs nowhere", types_list(types)))
+}
+
+/// "ADB", "ADB, Serial": types in a list.
+fn types_list(types: &[Kind]) -> String {
+    types.iter().map(|k| k.label()).collect::<Vec<_>>().join(", ")
 }
 
 /// A Connection Type as `commands.toml` writes it (`ssh`).
@@ -393,13 +417,22 @@ impl Loaded {
     }
     /// Whether `/name` asks before it runs: it, or a command its steps run.
     pub fn asks(&self, name: &str) -> bool {
-        fn go(l: &Loaded, name: &str, depth: usize) -> bool {
+        self.asker(name).is_some()
+    }
+    /// The command that makes `/name` ask before it runs: itself, else the
+    /// first command its steps run (followed in order, nested too) that asks.
+    /// `None`: it does not ask.
+    pub fn asker(&self, name: &str) -> Option<String> {
+        fn go(l: &Loaded, name: &str, depth: usize) -> Option<String> {
             // As deep as the steps are followed when it runs (`engine`).
             if depth > 4 {
-                return false;
+                return None;
             }
-            let Some(c) = l.cmds.iter().find(|c| c.name == name) else { return false };
-            c.ask || c.run.iter().filter_map(|s| s.trim().strip_prefix('/')).any(|s| go(l, s.split_whitespace().next().unwrap_or(""), depth + 1))
+            let c = l.cmds.iter().find(|c| c.name == name)?;
+            if c.ask {
+                return Some(c.name.clone());
+            }
+            c.run.iter().filter_map(|s| s.trim().strip_prefix('/')).find_map(|s| go(l, s.split_whitespace().next().unwrap_or(""), depth + 1))
         }
         go(self, name, 0)
     }
@@ -463,12 +496,27 @@ run = "df -h"
         assert_eq!(cmds[0].types_text(), "SSH or ADB");
         assert!(cmds[0].runs_on_kind(Kind::Adb) && !cmds[0].runs_on_kind(Kind::Serial));
         assert!(cmds[2].types.is_empty() && !cmds[2].ask && cmds[2].runs_on_kind(Kind::Telnet));
+        // SSH can run commands: neither runs nowhere.
+        assert!(!cmds[0].runs_nowhere() && !cmds[2].runs_nowhere() && cmds[0].nowhere_error().is_none());
         let e = parse("[[command]]\nname = \"a\"\nrun = \"x\"\ntypes = [\"usb\"]", Source::Built).unwrap_err();
         assert!(e.contains("usb") && e.contains("ssh, adb, serial, telnet"), "{e}");
         assert!(parse("[[command]]\nname = \"a\"\nrun = \"x\"\nask = \"yes\"", Source::Built).is_err());
         // A command that runs one that asks asks too.
         let l = Loaded { cmds, ..Loaded::default() };
         assert!(l.asks("restart") && l.asks("safe") && !l.asks("plain") && !l.asks("nope"));
+        // Which one asks: itself, or the one its steps run.
+        assert_eq!(l.asker("restart").as_deref(), Some("restart"));
+        assert_eq!(l.asker("safe").as_deref(), Some("restart"));
+        assert_eq!(l.asker("plain"), None);
+    }
+
+    #[test]
+    fn types_that_cannot_run_commands_run_nowhere() {
+        let text = "[[command]]\nname = \"adbonly\"\nrun = \"echo adb\"\ntypes = [\"adb\", \"serial\"]\n";
+        let (cmds, _) = parse(text, Source::User(PathBuf::from("x"))).unwrap();
+        assert!(cmds[0].runs_nowhere());
+        assert_eq!(nowhere_text(&cmds[0].types).as_deref(), Some("Its Connection Types (ADB, Serial) cannot run commands: it runs nowhere"));
+        assert_eq!(cmds[0].nowhere_error().as_deref(), Some("/adbonly runs nowhere: its Connection Types (ADB, Serial) cannot run commands"));
     }
 
     #[test]

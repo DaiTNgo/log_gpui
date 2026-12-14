@@ -10,7 +10,8 @@
 //! Space's Terminal (`/bookmark`, `/clear`, `/help`) is skipped with a note.
 //! Only Devices of the Connection Types the command names are offered; one
 //! that asks before running asks "Run /name on prod-2?" in the result view
-//! (Enter or Run runs, Esc or Cancel runs nothing), every time it runs.
+//! with why it asks and what runs (Run runs, Cancel runs nothing; Enter and
+//! Esc too while its Run has the keyboard focus), every time it runs.
 
 use super::*;
 use crate::device::Device;
@@ -30,6 +31,8 @@ pub enum Status {
     /// Why, when it says more than its lines: `exit 1`.
     Failed(String),
     Stopped,
+    /// Cancelled before it ran ("Run on", the values, or "Run /name on prod-2?").
+    Cancelled,
 }
 
 /// What a run from a Commands tab printed: each line with its kind (`You`
@@ -56,6 +59,7 @@ impl Run {
             Status::Failed(e) if e.is_empty() => "failed".to_string(),
             Status::Failed(e) => format!("failed · {e}"),
             Status::Stopped => "stopped".to_string(),
+            Status::Cancelled => "did not run".to_string(),
         }
     }
     /// The lines as they show, one per line.
@@ -95,6 +99,10 @@ pub fn devices_for(w: Ws, c: &TermCmd) -> Result<Vec<Device>, String> {
     }
     let mut v: Vec<Device> = all.iter().filter(|&d| d.supported() && c.runs_on_kind(d.kind) && set.as_ref().is_none_or(|s| s.runs_on(Some(d)))).cloned().collect();
     if v.is_empty() {
+        // Types that cannot run commands: it runs nowhere, whatever is saved.
+        if let Some(why) = c.nowhere_error() {
+            return Err(why);
+        }
         // The command's types say why when its Set alone would have found one.
         let by_set = all.iter().any(|d| d.supported() && set.as_ref().is_none_or(|s| s.runs_on(Some(d))));
         return Err(match set.filter(|s| !s.devices.is_empty()) {
@@ -246,6 +254,32 @@ fn go(w: Ws, page: &str, args: String) {
     launch(w, page, args);
 }
 
+/// Why "Run /deploy on prod-2?" is asked and what it runs, said under the
+/// question (the Terminal's and a Commands tab's): "/deploy asks before
+/// running · runs: systemctl restart api …" (the first shell step, filled
+/// in for `dev`; "…" when more follow), "(via /restart)" when a command its
+/// steps run is the one that asks.
+pub(crate) fn why_asked(w: Ws, line: &str, dev: Option<&Device>) -> String {
+    let name = line.trim_start().strip_prefix('/').and_then(|r| r.split_whitespace().next()).unwrap_or("");
+    let mut s = format!("/{name} asks before running");
+    if let Some(a) = w.term.loaded.with_untracked(|l| l.asker(name)).filter(|a| a != name) {
+        s.push_str(&format!(" (via /{a})"));
+    }
+    let shells: Vec<String> = untracked(|| engine::steps_on(w, line, dev, 0))
+        .map(|v| v.into_iter().filter_map(|s| if let engine::Step::Shell(c) = s { Some(c) } else { None }).collect())
+        .unwrap_or_default();
+    if let Some(first) = shells.first() {
+        // One row: a script's first line only.
+        let mut lines = first.lines();
+        s.push_str(" · runs: ");
+        s.push_str(lines.next().unwrap_or("").trim());
+        if shells.len() > 1 || lines.next().is_some() {
+            s.push_str(" …");
+        }
+    }
+    s
+}
+
 /// Enter (or Run) on "Run /name on prod-2?": it runs.
 pub fn confirmed(w: Ws, page: &str) {
     let Some(args) = draft(w, page).and_then(|d| d.confirm) else { return };
@@ -254,12 +288,32 @@ pub fn confirmed(w: Ws, page: &str) {
 }
 
 /// Esc (or Cancel) on "Run on", on the values asked or on "Run /name on
-/// prod-2?": nothing runs.
+/// prod-2?": nothing runs. When it was about to run, the result says "Did not
+/// run /name", as the Terminal does (commands-review 14), instead of going
+/// back to "Not run yet"; the lines of a run before stay above it.
 pub fn cancel(w: Ws, page: &str) {
+    let Some(d) = draft(w, page) else { return };
+    // "Run on" from the Device in the first line only chooses: nothing was to run.
+    let would_run = d.picking == Some(true) || d.asking.is_some() || d.confirm.is_some();
     set_draft(w, page, |d| {
         d.picking = None;
         d.asking = None;
         d.confirm = None;
+    });
+    if !would_run {
+        return;
+    }
+    let note = (Kind::Note, format!("Did not run /{}", d.name));
+    w.cmds.runs.update(|m| match m.get_mut(page) {
+        Some(r) => {
+            r.lines.push(note);
+            if !r.running() {
+                r.status = Status::Cancelled;
+            }
+        }
+        None => {
+            m.insert(page.to_string(), Run { dev: d.dev.clone().unwrap_or_default(), status: Status::Cancelled, lines: vec![note], id: next_id() });
+        }
     });
 }
 
@@ -287,7 +341,9 @@ fn fail(w: Ws, page: &str, id: u64, why: String) {
 /// A value it needs left out: says which, and nothing runs (no connection).
 fn launch(w: Ws, page: &str, args: String) {
     let Some(dn) = draft(w, page).and_then(|d| d.dev) else { return };
-    if let Some(why) = command(w, page).and_then(|c| engine::missing_value(&c.name, &engine::spec_on(&c.args, w.dev.get(&dn).as_ref()), &args)) {
+    let on_dev = w.dev.get(&dn);
+    let refused = command(w, page).and_then(|c| engine::missing_value(&c.name, &engine::spec_on(&c.args, on_dev.as_ref()), &args).or_else(|| engine::extra_words(&c.name, &c.args, on_dev.as_ref(), &args, &c.run)));
+    if let Some(why) = refused {
         let id = next_id();
         w.cmds.runs.update(|m| {
             m.insert(page.to_string(), Run { dev: dn.clone(), status: Status::Failed(String::new()), lines: vec![(Kind::Err, why)], id });
