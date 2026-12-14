@@ -68,6 +68,7 @@ pub mod space;
 pub mod view_testing;
 
 mod actions;
+mod agent_group;
 mod ansi;
 mod archives;
 mod filter_hl;

@@ -139,3 +139,135 @@ pub async fn close_user_tab(space: u64) {
 pub async fn is_loaded(space: u64) -> bool {
     on_ui(move |w| w.spaces.with_untracked(|v| v.iter().any(|e| e.id == space && e.loaded.is_some()))).await
 }
+
+// ----- Agent Groups (tests/agent_groups.rs, task 3.7) ------------------------
+
+/// An Agent Group as a test reads it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupSeen {
+    pub name: String,
+    pub follow: bool,
+    pub busy: bool,
+    /// Its Agent Tabs show (not folded into its chip).
+    pub open: bool,
+    /// Its place among the group colours (`agent_group::group_colors`).
+    pub color: usize,
+    /// Its Agent Tabs' Views, in tab order.
+    pub tabs: Vec<u32>,
+}
+
+/// Opens an Agent Group named `name`: its key and code.
+pub async fn open_group(name: Option<String>) -> Result<(u32, String), String> {
+    on_ui(move |w| w.open_group(name).map(|(g, code)| (g.0, code))).await
+}
+
+/// The key of the group whose code is `code`.
+pub async fn group_by_code(code: String) -> Result<u32, String> {
+    on_ui(move |w| w.group_by_code(&code).map(|g| g.0)).await
+}
+
+/// Opens (or gives) group `group`'s Agent Tab on the Log Space `space`: its View.
+pub async fn open_group_tab(group: u32, space: u64) -> Result<u32, String> {
+    on_ui(move |w| w.open_group_tab(GroupId(group), space, None).map(|v| v.0)).await
+}
+
+/// Group `group` as it is now (None: closed).
+pub async fn group(group: u32) -> Option<GroupSeen> {
+    on_ui(move |w| {
+        let g = w.group(GroupId(group))?;
+        Some(GroupSeen { name: g.name, follow: g.follow, busy: g.busy > 0, open: g.open, color: g.color, tabs: w.group_tabs(GroupId(group)).into_iter().map(|(_, t)| t.view.0).collect() })
+    })
+    .await
+}
+
+/// Follow agent of group `group` on or off (as its chip's menu does).
+pub async fn set_follow(group: u32, on: bool) {
+    on_ui(move |w| w.set_follow(GroupId(group), on)).await
+}
+
+/// What the MCP layer does after a call of group `group` changed View `view`.
+pub async fn agent_touched(group: u32, view: u32) {
+    on_ui(move |w| w.agent_touched(GroupId(group), ViewId(view))).await
+}
+
+/// A call of group `group`'s agent starts (`true`) or ends.
+pub async fn group_busy(group: u32, on: bool) {
+    on_ui(move |w| w.group_busy(GroupId(group), on)).await
+}
+
+/// Close group (as its chip's menu does).
+pub async fn close_group(group: u32) {
+    on_ui(move |w| w.close_group(GroupId(group))).await
+}
+
+/// The View the log tab shows (0: the user's).
+pub async fn shown_view() -> u32 {
+    on_ui(|w| w.shown.get_untracked().0).await
+}
+
+/// "Apply to my view" of the Agent Tab of View `view` (as its button does).
+pub async fn apply_to_my_view(view: u32) {
+    on_ui(move |w| w.apply_to_my_view(ViewId(view))).await
+}
+
+/// ⌘Z.
+pub async fn undo() {
+    on_ui(|w| w.undo()).await
+}
+
+/// Whether column `key` shows in View `view`.
+pub async fn col_on(view: Option<u32>, key: &str) -> bool {
+    let key = key.to_string();
+    on_ui(move |w| view_of(w, view).cols.with_untracked(|c| c.on(&key))).await
+}
+
+/// Switches column `key` of View `view` (on to off, or back).
+pub async fn flip_col(view: Option<u32>, key: &str) {
+    let key = key.to_string();
+    on_ui(move |w| view_of(w, view).cols.update(|c| c.flip(&key))).await
+}
+
+/// Sets View `view`'s Time Range (as typed).
+pub async fn set_time_range(view: Option<u32>, from: &str, to: &str) {
+    let (from, to) = (from.to_string(), to.to_string());
+    on_ui(move |w| {
+        let v = view_of(w, view);
+        v.time_from.set(from);
+        v.time_to.set(to);
+    })
+    .await
+}
+
+/// View `view`'s Time Range (as typed).
+pub async fn time_range(view: Option<u32>) -> (String, String) {
+    on_ui(move |w| {
+        let v = view_of(w, view);
+        (v.time_from.get_untracked(), v.time_to.get_untracked())
+    })
+    .await
+}
+
+/// The tabs `spaces.json` would get now, read back as the app starts with
+/// them: each one's Log Space and Agent Group (None: the user's).
+pub async fn tabs_after_restart() -> Vec<(u64, Option<u32>)> {
+    on_ui(|w| {
+        let f = crate::saved::SpacesFile::from_json(&crate::saved::SpacesFile::now(w).to_json()).expect("spaces.json reads back");
+        f.tabs.iter().map(|t| (t.space, t.group.map(|g| g.0))).collect()
+    })
+    .await
+}
+
+/// Opens the file `path` as a new Log Space (read in the background).
+pub async fn open_new_space(path: std::path::PathBuf) {
+    on_ui(move |w| w.open_new_space(vec![path], None, Vec::new())).await
+}
+
+/// Every Log Space's id, in sidebar order.
+pub async fn space_ids() -> Vec<u64> {
+    on_ui(|w| w.spaces.with_untracked(|v| v.iter().map(|e| e.id).collect())).await
+}
+
+/// Shows the Agent Tab of View `view` (as a press on its tab does).
+pub async fn show_view(view: u32) {
+    on_ui(move |w| w.show_view(ViewId(view))).await
+}

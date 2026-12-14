@@ -47,6 +47,9 @@ pub enum Undo {
     /// The Highlight Rules as they were before one was edited, recolored,
     /// moved or removed (the Project's: in every Log Space).
     Rules(Vec<crate::filter_hl::Rule>),
+    /// "Apply to my view": what the user's view of a Log Space (or File
+    /// View) held before an Agent Tab's was copied in (`agent_group`).
+    Applied { at: (u64, Option<usize>), before: Box<crate::agent_group::ViewLooks> },
 }
 
 /// What Remove Log Space took away, for its Undo.
@@ -642,9 +645,7 @@ impl TabView {
         self.id.is_user() && !w.shown.get_untracked().is_user()
     }
 
-    /// The view it holds now, as a Log Space keeps one.
-    // For "Apply to my view" (agent-group-mcp task 3.5).
-    #[allow(dead_code)]
+    /// The view it holds now, as a Log Space keeps one ("Apply to my view").
     pub fn capture(&self) -> ViewState {
         ViewState {
             query: self.query.get_untracked(),
@@ -818,6 +819,9 @@ pub struct Ws {
     /// Every Agent Tab's View (the user's is not listed: it is the window's).
     pub views: Signal<Vec<TabView>>,
     next_view: Signal<u32>,
+    /// The Agent Groups (ADR-0025): their codes, names, colours, Follow
+    /// agent and busy marks. For the session only (`agent_group`).
+    pub groups: crate::agent_group::Groups,
     /// While an Agent Tab shows: the owner of what mirrors it into the
     /// window, and the user's tab that showed before it (its Log Space and part).
     mirror: Stored<Option<Owner>>,
@@ -882,6 +886,7 @@ impl Ws {
             shown: signal(ViewId::USER),
             views: signal(Vec::new()),
             next_view: signal(1),
+            groups: crate::agent_group::Groups::new(),
             mirror: stored(None),
             user_key: stored(None),
         }
@@ -1056,6 +1061,8 @@ impl Ws {
                 self.fh.recolor.set(None);
                 self.fh.put_rules(rules);
             }
+            // In the user's view it was applied to, shown or kept.
+            Undo::Applied { at, before } => crate::agent_group::put_user_looks(self, at, *before),
         }
         toast.set(None);
     }

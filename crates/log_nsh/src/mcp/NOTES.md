@@ -199,3 +199,26 @@ the shown tab's value only (`ViewState::capture`/`apply` on a tab switch).
   Find's hits (`fp.hits`) are worked out for the shown View only; the
   Bottom View may show by itself when an agent sets a first Search on the
   Agent Tab the user is looking at (`bottom::auto_show`).
+
+## What 3.1–3.6 did (Agent Groups: the API for the MCP tools)
+
+- `agent_group.rs`: `Ws.groups` (`Groups { list: Signal<Vec<AgentGroup>> }`),
+  `AgentGroup { id, code, name, color, follow, busy, open }`; session only.
+  A group's Agent Tabs are the tabs of `w.tabs` with its key (`w.group_tabs(id)`).
+  `GROUPS_MAX` = 4, `TABS_MAX` = 8, `DEFAULT_NAME` = "Agent".
+- `open_group` → `w.open_group(name) -> Result<(GroupId, code), String>`
+  (code: 32 hex digits from `getrandom`); every later call →
+  `w.group_by_code(&code) -> Result<GroupId, String>` (Err says it is closed).
+- `open_tab` → `w.open_group_tab(group, space, part) -> Result<ViewId, String>`
+  (gives the existing tab; refuses the ninth); with `paths`, open the Log
+  Space first (`left_dock::set_made_by` for the mark), then this.
+- `list_tabs` → `w.group_tabs(group)` + `w.view(t.view)`; `close_tab` →
+  `w.close_agent_tab(view)`. The user's Close group → `w.close_group(group)`.
+- After a mutating call on an Agent Tab: `w.agent_touched(group, view)`
+  (shows it only while the group follows). Around every call of a group:
+  `w.group_busy(group, true)` … `w.group_busy(group, false)` (counted; 8.4).
+- The user leaving for another tab (tab bar, sidebar) calls `w.follow_off()`.
+- "Apply to my view": `w.apply_to_my_view(view)`, `Undo::Applied`; writes the
+  user's view where it lives (the window's signals while its tab shows, else
+  the `ViewState` its Log Space keeps).
+- Group colours: `agent_group::group_colors()` (see its comment).
