@@ -251,6 +251,42 @@ impl Remote for FakeRemote {
         Ok(())
     }
 
+    /// A file, or a folder with all it holds, moves to `to`; a file or
+    /// folder already at `to` is an error and both stay as they were.
+    fn rename(&self, _d: &Device, from: &str, to: &str) -> Result<(), String> {
+        if self.down.load(Ordering::SeqCst) {
+            return Err("Connection lost".into());
+        }
+        let (from, to) = (from.trim_end_matches('/'), to.trim_end_matches('/'));
+        let (from_dir, to_dir) = (format!("{from}/"), format!("{to}/"));
+        // Folders then files, as `list` takes them.
+        let mut dirs = self.dirs.lock().unwrap();
+        let mut files = self.files.lock().unwrap();
+        if files.contains_key(to) || dirs.contains(&to_dir) {
+            return Err(format!("{to} already exists"));
+        }
+        if let Some(bytes) = files.remove(from) {
+            files.insert(to.to_string(), bytes);
+            return Ok(());
+        }
+        if !dirs.contains(&from_dir) {
+            return Err(format!("No such file: {from}"));
+        }
+        // The folder and everything under it.
+        for d in dirs.iter_mut() {
+            if d.starts_with(&from_dir) {
+                *d = format!("{to_dir}{}", &d[from_dir.len()..]);
+            }
+        }
+        let moved: Vec<String> = files.keys().filter(|p| p.starts_with(&from_dir)).cloned().collect();
+        for p in moved {
+            if let Some(bytes) = files.remove(&p) {
+                files.insert(format!("{to_dir}{}", &p[from_dir.len()..]), bytes);
+            }
+        }
+        Ok(())
+    }
+
     fn upload(&self, _d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
         let bytes = std::fs::read(local).map_err(|e| e.to_string())?;
         let n = bytes.len() as u64;

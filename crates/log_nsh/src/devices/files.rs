@@ -14,6 +14,7 @@ use log_core::units::format_bytes;
 use crate::kit::*;
 use crate::state::*;
 use nsh_core::element::{input, overlay};
+use nsh_core::keymap::When;
 use nsh_core::overlay::{Align, Placement};
 use nsh_core::prelude::*;
 
@@ -163,6 +164,7 @@ fn files_panel(w: Ws, name: String) -> View {
         .child(toolbar(w, &name, confirm, new_folder))
         .child(path_row(w, &name))
         .child(new_folder_row(w, &name, new_folder))
+        .child(rename_row(w, &name))
         .child(ask_delete(w, &name, confirm))
         .child(list_box(w, &name))
         .child(selection(w, &name))
@@ -353,6 +355,61 @@ fn new_folder_row(w: Ws, name: &str, new_folder: Signal<Option<String>>) -> impl
                 .test_id("dev-mkdir-name"),
         )
         .child(super::tab::button("Cancel", "dev-mkdir-cancel", false, move || new_folder.set(None)))
+    })
+}
+
+/// The new name of a file or folder (Rename… in its ⋯ menu), the old one
+/// in the field to start with: Enter renames, Esc or Cancel leaves it as it
+/// was. A name already there is refused: the note says so.
+fn rename_row(w: Ws, name: &str) -> impl IntoElement {
+    let devs = w.dev;
+    let n = name.to_string();
+    let renaming = computed(move || devs.rt_of(&n).rename);
+    let n = name.to_string();
+    dynamic(move || {
+        let Some(from) = renaming.get() else { return view() };
+        let n = n.clone();
+        let cancel = {
+            let n = n.clone();
+            move || devs.update(&n, |rt| rt.rename = None)
+        };
+        let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
+        on_key_with("escape", always, {
+            let cancel = cancel.clone();
+            move |_| cancel()
+        });
+        let old = from.trim_end_matches('/').rsplit('/').next().unwrap_or(&from).to_string();
+        let text_sig = signal(old.clone());
+        view()
+            .flex_none()
+            .flex_row()
+            .gap(px(sp::SM))
+            .px(px(sp::MD))
+            .pb(px(sp::SM))
+            .test_id("dev-rename")
+            .child(
+                input()
+                    .flex_1()
+                    .h(px(size::ROW_H))
+                    .px(px(sp::MD))
+                    .rounded(px(radius::MD))
+                    .border_1()
+                    .border_color(rgb(pal::ACCENT_BORDER.get()))
+                    .font_family(MONO)
+                    .text_size(px(font::SM))
+                    .placeholder("New name")
+                    .label(format!("New name for {old}: Enter renames, Esc cancels"))
+                    .value(text_sig)
+                    .auto_focus(true)
+                    .select_text_on_focus(true)
+                    .on_change(move |s: &str| text_sig.set(s.to_string()))
+                    .on_submit(move |s: &str| {
+                        devs.update(&n, |rt| rt.rename = None);
+                        super::rename(w, &n, &from, s);
+                    })
+                    .test_id("dev-rename-name"),
+            )
+            .child(super::tab::button("Cancel", "dev-rename-cancel", false, cancel))
     })
 }
 
@@ -644,8 +701,8 @@ fn row_menu(w: Ws, name: &str, full: &str, is_dir: bool, archive: bool) -> View 
     let f = full.to_string();
     let mut m = view().w(px(ROW_MENU_W)).py(px(sp::XS)).rounded(px(radius::LG)).border_1().border_color(rgb(pal::LINE.get())).bg(rgb(pal::BG.get())).test_id("dev-row-menu");
     if is_dir {
-        let (a, b, c, d) = (n.clone(), n.clone(), n.clone(), n.clone());
-        let (fa, fb, fc, fd) = (f.clone(), f.clone(), f.clone(), f.clone());
+        let (a, b, c, d, e) = (n.clone(), n.clone(), n.clone(), n.clone(), n.clone());
+        let (fa, fb, fc, fd, fe) = (f.clone(), f.clone(), f.clone(), f.clone(), f.clone());
         m = m
             .child(item("Open", "", false, true, "dev-m-open", Box::new(move || super::list(w, &a, &format!("{fa}/")))))
             .child(item("Upload here…", "", false, true, "dev-m-upload", Box::new(move || {
@@ -666,10 +723,11 @@ fn row_menu(w: Ws, name: &str, full: &str, is_dir: bool, archive: bool) -> View 
             .child(item("Copy path", "", false, true, "dev-m-copy-path", Box::new(move || {
                 let _ = set_clipboard_text(fd.clone());
             })))
+            .child(item("Rename…", "", false, true, "dev-m-rename", Box::new(move || devs.update(&e, |rt| rt.rename = Some(fe.clone())))))
             .child(item("Delete…", "", true, true, "dev-m-delete", Box::new(move || super::delete(w, &d, vec![(f.clone(), true)]))));
     } else {
-        let (a, b, c, d) = (n.clone(), n.clone(), n.clone(), n.clone());
-        let (fa, fb, fc, fd) = (f.clone(), f.clone(), f.clone(), f.clone());
+        let (a, b, c, d, e) = (n.clone(), n.clone(), n.clone(), n.clone(), n.clone());
+        let (fa, fb, fc, fd, fe) = (f.clone(), f.clone(), f.clone(), f.clone(), f.clone());
         m = m
             .child(item("Follow in a Log Space", if archive { "archive" } else { "" }, false, !archive, "dev-m-follow", Box::new(move || super::open_files(w, &a, vec![fa.clone()], true))))
             .child(item("Open a copy", "", false, true, "dev-m-copy", Box::new(move || super::open_files(w, &b, vec![fb.clone()], false))))
@@ -678,6 +736,7 @@ fn row_menu(w: Ws, name: &str, full: &str, is_dir: bool, archive: bool) -> View 
             .child(item("Copy path", "", false, true, "dev-m-copy-path", Box::new(move || {
                 let _ = set_clipboard_text(fd.clone());
             })))
+            .child(item("Rename…", "", false, true, "dev-m-rename", Box::new(move || devs.update(&e, |rt| rt.rename = Some(fe.clone())))))
             .child(sep())
             .child(item("Delete…", "", true, true, "dev-m-delete", Box::new(move || super::delete(w, &d, vec![(f.clone(), false)]))));
     }

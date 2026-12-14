@@ -175,6 +175,21 @@ impl Remote for SshRemote {
         })
     }
 
+    /// SFTP rename, after making sure nothing is at `to`: some servers
+    /// replace what is there (posix-rename), and a rename never overwrites.
+    fn rename(&self, d: &Device, from: &str, to: &str) -> Result<(), String> {
+        let s = self.session(d)?;
+        let (from, to) = (from.to_string(), to.to_string());
+        self.hub.handle().block_on(async move {
+            let sftp = s.open_sftp().await?;
+            // lstat: a link at `to`, even one that leads nowhere, is something there.
+            if sftp.symlink_metadata(to.clone()).await.is_ok() {
+                return Err(format!("{to} already exists"));
+            }
+            sftp.rename(from, to).await.map_err(|e| e.to_string())
+        })
+    }
+
     fn upload(&self, d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
         use std::io::Read;
         use tokio::io::AsyncWriteExt;

@@ -57,6 +57,12 @@ pub trait Remote: Send + Sync {
     fn list(&self, d: &Device, dir: &str) -> Result<Vec<FileEntry>, String>;
     fn mkdir(&self, d: &Device, path: &str) -> Result<(), String>;
     fn delete(&self, d: &Device, path: &str, is_dir: bool) -> Result<(), String>;
+    /// Renames the file or folder `from` to `to` (full paths on the Device).
+    /// A `to` already there is an error: nothing is ever overwritten.
+    fn rename(&self, d: &Device, from: &str, to: &str) -> Result<(), String> {
+        let _ = (from, to);
+        Err(format!("{} cannot rename files", d.name))
+    }
     fn upload(&self, d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String>;
     /// Reads the file `remote` of the Device into `out`, from its first
     /// byte to its last. An error (the file is not there, the connection
