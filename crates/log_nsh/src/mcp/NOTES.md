@@ -432,6 +432,15 @@ Ten tools (`tools.rs`): `get_state` (`state.rs`), `list_tabs`,
   (stdout+stderr lines, colours stripped), `exit_code` (0 when all ended
   well, N from the failing step's `exit N`, null when there was none) and
   `ok`. `terminal.rs` is untouched.
+  A run never outlives its call (commands-review 01): at `timeout_s`
+  (`Outcome::over`, a `set_timeout` under the call's wait) the capturing
+  `Sink` is no longer `live`, `engine::shell` ends the step on the Device
+  (`Remote::exec`'s `stop`: SSH `ExecStream::terminate`, TERM then the
+  channel closed) and the answer has what it printed so far plus
+  `stopped`. The call waits `timeout_s` + 5 s for that answer; past it
+  (still connecting) the wait's signals go, so the run runs nothing. The
+  output kept is the last 256 KiB (a line at most 16 KiB), with how many
+  lines were cut.
 - **open_tab** (7.2): `space` (+`file`) opens the group's tab
   (`open_group_tab`); a Static Log Space no tab reads is read again with
   `Ws::read_quietly(Some(id))` (no tab shows, no note; the tab closes if

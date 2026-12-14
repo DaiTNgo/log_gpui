@@ -5,7 +5,7 @@ use super::*;
 use log_core::glob::{self, Glob};
 use log_core::live::SourceHandle;
 use std::path::Path;
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, oneshot};
 
@@ -80,8 +80,13 @@ pub trait Remote: Send + Sync {
     /// Runs `command` on the Device (no terminal, its input closed), handing
     /// what it prints to `out` as it comes; then its exit status (`None`
     /// when it was killed or the connection dropped). The Terminal's `!`.
-    fn exec(&self, d: &Device, command: &str, out: &mut dyn FnMut(ExecOut)) -> Result<Option<u32>, String> {
-        let _ = (command, out);
+    ///
+    /// `stop` turned on (a Stop, its tab closed, the run no longer wanted):
+    /// the command is ended on the Device (asked to stop, then its channel
+    /// closed) and this returns soon after, with `Ok(None)`. It is looked at
+    /// while the command prints nothing too.
+    fn exec(&self, d: &Device, command: &str, stop: &AtomicBool, out: &mut dyn FnMut(ExecOut)) -> Result<Option<u32>, String> {
+        let _ = (command, stop, out);
         Err(format!("{} cannot run commands", d.name))
     }
 

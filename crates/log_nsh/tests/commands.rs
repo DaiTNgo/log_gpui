@@ -4,7 +4,8 @@
 //! chosen for it ("Run on" when there are several, Esc cancels, a Set's
 //! "Runs on" limits the list, none says why), connecting first; Run again
 //! keeps the Device; the values a command takes are asked there; a
-//! Terminal-only step is skipped; a failing step stops the rest. Then, with
+//! Terminal-only step is skipped; a failing step stops the rest; Stop, and
+//! closing the tab, end a step that never ends on the Device too. Then, with
 //! a Device tab and a Live Log Space open, a run from the dock writes to
 //! neither, and the Terminal still runs its chips on its own Device. A
 //! command that asks before running asks in the result view and in the
@@ -55,6 +56,10 @@ ask = true
 name = "adbonly"
 run = "echo adb"
 types = ["adb"]
+
+[[command]]
+name = "follow"
+run = "tail -f /var/log/api/api.log"
 "#;
 
 fn texts(app: &Headless) -> Vec<String> {
@@ -368,6 +373,24 @@ fn commands_run_from_where_they_are_managed() {
     until(&mut app, "no Device", |a| has(a, "/adbonly runs only on ADB Devices: no such Device to run on"));
     assert!(!shows(&app, "id:cmd-pick"));
     assert_eq!(ran(&fake).len(), before);
+
+    // ---- A step that never ends: Stop ends it on the Device, not only on screen (commands-review 01).
+    const FOLLOW: &str = "tail -f /var/log/api/api.log";
+    let cancelled = || fake.cancelled.lock().unwrap().iter().filter(|c| *c == FOLLOW).count();
+    double(&mut app, "cmds-row-follow");
+    until(&mut app, "Run on", |a| shows(a, "id:cmd-pick"));
+    click(&mut app, "cmd-pick-stg-1");
+    until(&mut app, "following", |a| has(a, "following /var/log/api/api.log") && status(a) == "running…");
+    settle(&mut app, 300);
+    assert_eq!(cancelled(), 0, "still running on the Device");
+    click(&mut app, "cmd-res-stop");
+    until(&mut app, "stopped", |a| status(a) == "stopped");
+    until(&mut app, "the fake saw the exec cancelled", |_| cancelled() == 1);
+    // Run again, then close its tab while it runs: ended the same.
+    click(&mut app, "cmd-res-again");
+    until(&mut app, "following again", |a| status(a) == "running…" && ran(&fake).iter().filter(|c| *c == FOLLOW).count() == 2);
+    click(&mut app, "close-tab-page-command-follow");
+    until(&mut app, "the fake saw the exec cancelled again", |_| cancelled() == 2);
 
     // ---- Closing the Commands tabs lets go of the Devices they connected.
     assert!(fake.disconnected.lock().unwrap().is_empty());

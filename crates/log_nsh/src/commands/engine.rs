@@ -1,13 +1,19 @@
 //! How a Terminal Command runs: its steps expanded (`/name args` into
 //! shell commands, `{1}` `{args}` `{device}` filled), then run in order on
 //! the Device (`device::Remote::exec`), what they print said into a [`Sink`]:
-//! the Terminal's console, or a Commands tab.
+//! the Terminal's console, or a Commands tab. A shell step no longer wanted
+//! ([`Sink::live`] false: Stop, its tab closed, an MCP call's `timeout_s`
+//! up) is ended on the Device, not only hidden: no thread or remote
+//! process is left behind.
 
 use crate::commands::model::BUILT;
 use crate::device::{self, Device, ExecOut};
 use crate::state::Ws;
 use crate::terminal::Kind;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 /// The most nested `/command` steps followed.
 const DEPTH: usize = 4;
@@ -218,19 +224,39 @@ pub(crate) async fn run_steps(steps: Vec<Step>, dev: Option<Device>, sink: Rc<dy
     (true, on)
 }
 
-/// Runs `cmd` on `d`, its output streamed into `sink`. `true` when it ended well.
+/// How often a running shell step looks whether it is still wanted
+/// ([`Sink::live`]) while the command prints nothing.
+const TICK: Duration = Duration::from_millis(200);
+
+/// Turns `stop` on when dropped: however [`shell`] ends (the command ended,
+/// a Stop, its task dropped), the command does not run on without it.
+struct StopOnDrop(Arc<AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Runs `cmd` on `d`, its output streamed into `sink`. `true` when it ended
+/// well. Once `sink` is no longer [`Sink::live`] (a Stop, its tab closed, an
+/// MCP call over) the command is ended on the Device and its thread ends.
 async fn shell(sink: Rc<dyn Sink>, d: Device, cmd: String) -> bool {
     enum Ev {
         Out(ExecOut),
         End(Result<Option<u32>, String>),
+        /// Nothing came for a [`TICK`]: a chance to see a Stop.
+        Tick,
     }
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Ev>();
     let device = d.name.clone();
     let t = std::time::Instant::now();
+    let stop = Arc::new(AtomicBool::new(false));
+    let _stop = StopOnDrop(stop.clone());
     std::thread::spawn(move || {
         let r = device::remote();
         let tx2 = tx.clone();
-        let end = r.exec(&d, &cmd, &mut |o| {
+        let end = r.exec(&d, &cmd, &stop, &mut |o| {
             let _ = tx2.send(Ev::Out(o));
         });
         let _ = tx.send(Ev::End(end));
@@ -248,11 +274,21 @@ async fn shell(sink: Rc<dyn Sink>, d: Device, cmd: String) -> bool {
             sink.say(kind, carry.carry(&std::mem::take(part)));
         }
     };
-    while let Some(ev) = rx.recv().await {
+    loop {
+        // A Stop is seen while the command prints nothing too.
+        let ev = tokio::select! {
+            biased;
+            ev = rx.recv() => ev,
+            _ = nsh_core::prelude::timer(TICK) => Some(Ev::Tick),
+        };
+        let Some(ev) = ev else { break };
         if !sink.live() {
+            // `_stop` drops here: the command is ended on the Device.
+            log::info!("shell step on {device}: stopped after {:.2?}", t.elapsed());
             return false;
         }
         match ev {
+            Ev::Tick => {}
             Ev::Out(ExecOut::Stdout(b)) => {
                 part[0].push_str(&String::from_utf8_lossy(&b));
                 flush(&mut part[0], &mut carry[0], Kind::Out, false);
