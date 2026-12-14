@@ -48,8 +48,6 @@ impl Ctx {
     }
 
     /// A run on View `view` with `args` (MCP's `run_command`).
-    // Called by `run_command` once it takes `target` and `args` (task 7.4).
-    #[allow(dead_code)]
     pub fn on(w: Ws, view: ViewId, args: Value, actor: Option<String>) -> Ctx {
         Ctx { w, view, args, actor }
     }
@@ -113,11 +111,68 @@ impl Ctx {
 
     /// Says `text` on the status bar when its View is on screen; either way
     /// gives it back as the run's result (`{"message": text}`), so a caller
-    /// on a View in the background gets it.
+    /// on a View in the background gets it. An agent's change inside an
+    /// Agent Tab is not said, even while that tab shows (spec `agent-group`:
+    /// only what an agent does to the user's tab or to shared things is);
+    /// on the user's tab it is said with the agent's name first.
     pub fn note(&self, text: String) -> Value {
-        if self.on_screen() {
-            self.w.say(text.clone());
+        if self.on_screen() && (self.actor.is_none() || self.view.is_user()) {
+            acting(self.actor.as_deref(), || self.w.say(text.clone()));
         }
+        self.told(&text);
         json!({ "message": text })
     }
+
+    /// [`Ctx::note`] for a change of something every View shares (a Live
+    /// Log Space's lines: Clear, Pause, Load more): an agent's is said on
+    /// the status bar, with its name, wherever it ran; the user's as `note`.
+    pub fn shared_note(&self, text: String) -> Value {
+        if self.actor.is_none() {
+            return self.note(text);
+        }
+        acting(self.actor.as_deref(), || self.w.say(text.clone()));
+        self.told(&text);
+        json!({ "message": text })
+    }
+
+    /// An agent's run said `text`: kept for the MCP call waiting on it
+    /// (a Command whose work ends later, Next Error finding none).
+    fn told(&self, text: &str) {
+        if self.actor.is_some() {
+            let (view, text) = (self.view, text.to_string());
+            self.w.groups.said.update(|s| *s = (s.0 + 1, view, text));
+        }
+    }
+}
+
+thread_local! {
+    /// The agent whose MCP call runs now on the UI thread (None: the user).
+    static ACTOR: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` as agent `actor` did it (None: as the user): what it says on the
+/// status bar (`Ws::say`, `Ws::did`) starts with the agent's name
+/// ([`by_agent`]), so the user knows who changed their tab or a shared
+/// thing (design decision 9, task 8.1). Work `f` leaves to run later (a
+/// task) says it as the user unless it goes through its `Ctx`.
+pub fn acting<R>(actor: Option<&str>, f: impl FnOnce() -> R) -> R {
+    /// Puts the actor before back, also when `f` panics (the bridge goes on).
+    struct Back(Option<String>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            let before = self.0.take();
+            ACTOR.with(|a| *a.borrow_mut() = before);
+        }
+    }
+    let _back = Back(ACTOR.with(|a| a.replace(actor.map(str::to_string))));
+    f()
+}
+
+/// `text` as the status bar says it: "Claude Code: Cleared gw-01" while an
+/// agent's call runs ([`acting`]), else `text`.
+pub fn by_agent(text: String) -> String {
+    ACTOR.with(|a| match a.borrow().as_deref() {
+        Some(name) if !text.starts_with(&format!("{name}: ")) => format!("{name}: {text}"),
+        _ => text,
+    })
 }
