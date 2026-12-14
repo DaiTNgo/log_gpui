@@ -202,8 +202,10 @@ pub fn picked(w: Ws, page: &str, dev: &str, again: bool) {
     }
     let Some(c) = command(w, page) else { return };
     let last = draft(w, page).map(|d| d.last_args).unwrap_or_default();
-    if c.args.starts_with('<') {
-        if again && !last.is_empty() {
+    // Any value it takes is asked, `<needed>` or `[optional]`; Run again
+    // uses the last ones (none, when all it takes may be left out).
+    if !engine::arg_names(&c.args).is_empty() {
+        if again && (!last.is_empty() || !engine::needs_value(&c.args)) {
             return launch(w, page, last);
         }
         return set_draft(w, page, |d| d.asking = Some(last));
@@ -250,8 +252,16 @@ fn fail(w: Ws, page: &str, id: u64, why: String) {
 }
 
 /// Runs the command of tab `page` with `args` on its Device, connecting to it first.
+/// A value it needs left out: says which, and nothing runs (no connection).
 fn launch(w: Ws, page: &str, args: String) {
     let Some(dn) = draft(w, page).and_then(|d| d.dev) else { return };
+    if let Some(why) = command(w, page).and_then(|c| engine::missing_value(&c.name, &c.args, &args)) {
+        let id = next_id();
+        w.cmds.runs.update(|m| {
+            m.insert(page.to_string(), Run { dev: dn.clone(), status: Status::Failed(String::new()), lines: vec![(Kind::Err, why)], id });
+        });
+        return;
+    }
     let Some(d) = w.dev.get(&dn) else { return };
     let id = next_id();
     let rt = w.dev.rt_of(&dn);

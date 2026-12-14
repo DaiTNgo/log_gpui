@@ -9,12 +9,17 @@
 //! connected first if it is not, without its tab or Shell; its steps run in
 //! order; what they print and the exit code come back as the call's result.
 //! Nothing here takes a shell line: each word an agent sends is checked
-//! ([`safe_word`]) before it is put into the command's steps, a step only
-//! the Terminal has (`/bookmark`, `/clear`, `/help`) is refused, and there
-//! is no way to type into a Device Shell or the Terminal.
+//! ([`safe_word`]) before it is put into the command's steps, and goes only
+//! where an argument is: a command whose step (as its author wrote it)
+//! puts a value where the command it runs is, or a variable's name, is
+//! refused ([`agent_steps_on`]); whether a step is another `/command` is read
+//! from it as written, so a word cannot make it one. A step only the
+//! Terminal has (`/bookmark`, `/clear`, `/help`) is refused, a value the
+//! command needs left out runs nothing, and there is no way to type into a
+//! Device Shell or the Terminal.
 
 use crate::cmd_args::{Arg, ArgKind};
-use crate::commands::engine::{Sink, Step, run_steps, steps_on};
+use crate::commands::engine::{Sink, Step, agent_steps_on, run_steps};
 use crate::device::Device;
 use crate::devices::Conn;
 use crate::mcp::gate::{Level, gate};
@@ -102,7 +107,9 @@ pub fn start(w: Ws, view: ViewId, id: &str, args: &Value, out: Outcome) -> Resul
     gate(w, Level::Devices, Some(&device))?;
     let Some(d) = untracked(|| w.dev.get(&device)) else { return Err(format!("there is no Device \"{device}\"")) };
     let line = if words.is_empty() { format!("/{name}") } else { format!("/{name} {}", words.join(" ")) };
-    let steps = untracked(|| steps_on(w, &line, Some(&d), 0))?;
+    // A value it needs left out, or a step that would take an agent's word
+    // as the command it runs (or a variable's name), runs nothing.
+    let steps = untracked(|| agent_steps_on(w, &line, Some(&d)))?;
     if let Some(Step::Built(b, _)) = steps.iter().find(|s| matches!(s, Step::Built(..))) {
         return Err(format!("/{name} uses /{b}, which only the Terminal of a Log Space has: the user can run it there"));
     }
@@ -201,6 +208,23 @@ mod tests {
         }
         for bad in ["", "a b", "a;b", "$(id)", "`id`", "a|b", "a&b", "a>b", "*", "~", "'a'", "\"a\"", "a\\b", "-", "-n", "--lines=20", "\n"] {
             assert!(!safe_word(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_plain_word_is_never_the_command_a_step_runs() {
+        use crate::commands::engine::value_at_head;
+        // These pass `safe_word`: where a step puts them decides what they can do.
+        for word in ["LD_PRELOAD=/tmp/x.so", "/other", "/bin/sh"] {
+            assert!(safe_word(word), "{word}");
+        }
+        // A step that starts with a value would run the word (or set a variable): refused for an agent.
+        for step in ["{1}", "{cmd} --status", "{args}", "!{1}", "/{1} x", "{1} ls", "cd /tmp && {1}"] {
+            assert!(value_at_head(step, "<cmd>"), "{step}");
+        }
+        // A value as an argument is the author's command with the agent's word after it.
+        for step in ["systemctl restart {service}", "journalctl -u {1} -n 50", "/logs {1}", "echo {args}"] {
+            assert!(!value_at_head(step, "<service>"), "{step}");
         }
     }
 

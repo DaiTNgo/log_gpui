@@ -39,6 +39,57 @@ fn fill(step: &str, spec: &str, args: &str) -> String {
     s
 }
 
+/// Whether a command takes a value it cannot run without: a `<name>` in its
+/// `args` (`[name]` is one it may be given).
+pub fn needs_value(spec: &str) -> bool {
+    spec.split_whitespace().any(|w| w.starts_with('<'))
+}
+
+/// Why `/name args` cannot run: the first `<value>` of `spec` that `args`
+/// gives no word for (the words go to the values in order, as [`fill`] puts
+/// them). `None`: every value it needs is there.
+pub fn missing_value(name: &str, spec: &str, args: &str) -> Option<String> {
+    let given = args.split_whitespace().count();
+    let named = spec.split_whitespace().filter(|w| !w.trim_matches(|c| c == '<' || c == '>' || c == '[' || c == ']').is_empty());
+    let (_, need) = named.enumerate().find(|(i, w)| w.starts_with('<') && *i >= given)?;
+    Some(format!("/{name} needs {need}: /{name} {} · nothing ran", spec.trim()))
+}
+
+/// Words that go before the command a shell runs (`if`, `!`, `sudo -n` …):
+/// the command is the word after them.
+const LEAD: [&str; 16] = ["!", "{", "if", "then", "do", "else", "elif", "while", "until", "time", "exec", "command", "env", "sudo", "nohup", "nice"];
+
+/// Whether a step as written lets the words typed after a command's name
+/// pick what the shell runs: one of `{args}`, `{1}` … `{9}` or a value of
+/// `spec` stands where the command is (at the step's start, or after `;`
+/// `&&` `||` `|` `(` or a backquote, past `NAME=value`s and `sudo`-like
+/// words), or where a variable's name is (`{1}=x`), or `{args}` (many
+/// words) stands in one of the `NAME=value`s or words before the command.
+/// A `/` step is looked at in the same way: its command's name is its first word.
+pub(crate) fn value_at_head(step: &str, spec: &str) -> bool {
+    let mut holes: Vec<String> = arg_names(spec).iter().map(|n| format!("{{{n}}}")).collect();
+    holes.extend((1..=9).map(|i| format!("{{{i}}}")));
+    holes.push("{args}".to_string());
+    let filled = |word: &str| holes.iter().any(|h| word.contains(h.as_str()));
+    let step = step.trim_start();
+    let step = step.strip_prefix('!').or_else(|| step.strip_prefix('/')).unwrap_or(step);
+    step.split(|c: char| ";&|()`\n".contains(c)).any(|part| {
+        let mut lead = false;
+        for word in part.split_whitespace() {
+            let assigns = word.split_once('=').is_some_and(|(n, _)| !n.is_empty() && !n.starts_with(|c: char| c.is_ascii_digit()) && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+            if assigns || LEAD.contains(&word) || (lead && word.starts_with('-')) {
+                if word.contains("{args}") {
+                    return true;
+                }
+                lead |= LEAD.contains(&word);
+                continue;
+            }
+            return filled(word);
+        }
+        false
+    })
+}
+
 /// `{device}` and `{user}` of the Device a step runs on.
 fn fill_device(step: &str, dev: Option<&Device>) -> String {
     match dev {
@@ -49,6 +100,23 @@ fn fill_device(step: &str, dev: Option<&Device>) -> String {
 
 /// What `/name args` (or `!cmd`) runs on `dev`, step by step; `Err` says why not.
 pub(crate) fn steps_on(w: Ws, line: &str, dev: Option<&Device>, depth: usize) -> Result<Vec<Step>, String> {
+    expand(w, line, dev, depth, false)
+}
+
+/// [`steps_on`] for words an agent passes (over MCP): a command whose step
+/// puts a word typed after its name where the shell takes the command it
+/// runs (or a variable's name) is refused, so an agent's word can only be an
+/// argument (ticket commands-review 08).
+pub(crate) fn agent_steps_on(w: Ws, line: &str, dev: Option<&Device>) -> Result<Vec<Step>, String> {
+    expand(w, line, dev, 0, true)
+}
+
+/// An agent's word cannot run there: why.
+fn at_head(name: &str, step: &str) -> String {
+    format!("/{name} cannot run for an agent: its step \"{}\" puts a value where the command it runs is, and an agent's word may only be an argument (the user can run it in the Terminal)", step.trim())
+}
+
+fn expand(w: Ws, line: &str, dev: Option<&Device>, depth: usize, agent: bool) -> Result<Vec<Step>, String> {
     if let Some(cmd) = line.strip_prefix('!') {
         let cmd = cmd.trim();
         return if cmd.is_empty() { Err("Type a shell command after !".into()) } else { Ok(vec![Step::Shell(cmd.to_string())]) };
@@ -64,6 +132,9 @@ pub(crate) fn steps_on(w: Ws, line: &str, dev: Option<&Device>, depth: usize) ->
         let Some(tpl) = w.term.loaded.with(|l| l.launch.clone()) else {
             return Err("No launch command: add launch = \"…{screen}…\" to .logviewer/commands.toml".into());
         };
+        if agent && value_at_head(&tpl, "<screen>") {
+            return Err(at_head("launch", &tpl));
+        }
         return Ok(vec![Step::Shell(fill_device(&tpl.replace("{screen}", args), dev)), Step::Note(format!("▸ Opened {args} on the test device"))]);
     }
     if BUILT.iter().any(|b| b.0 == name) {
@@ -81,13 +152,22 @@ pub(crate) fn steps_on(w: Ws, line: &str, dev: Option<&Device>, depth: usize) ->
             return Err(format!("{} runs only on {}: not on {}", set.label(), set.scope(), dev.map_or("this Device".to_string(), |d| d.name.clone())));
         }
     }
+    if let Some(why) = missing_value(name, &c.args, args) {
+        return Err(why);
+    }
     let mut out = Vec::new();
     for step in &c.run {
-        let s = fill_device(&fill(step, &c.args, args), dev);
-        if s.starts_with('/') {
-            out.extend(steps_on(w, &s, dev, depth + 1)?);
+        // What a step is, a nested `/command` or a shell command, is read
+        // from it as written: a value put in cannot make it another.
+        let raw = step.trim_start();
+        if agent && value_at_head(raw, &c.args) {
+            return Err(at_head(name, step));
+        }
+        let s = fill_device(&fill(raw, &c.args, args), dev);
+        if raw.starts_with('/') {
+            out.extend(expand(w, &s, dev, depth + 1, agent)?);
         } else {
-            let cmd = s.strip_prefix('!').unwrap_or(&s).trim().to_string();
+            let cmd = (if raw.starts_with('!') { s.strip_prefix('!').unwrap_or(&s) } else { s.as_str() }).trim().to_string();
             out.push(Step::Note(format!("runs {cmd}")));
             out.push(Step::Shell(cmd));
         }
@@ -216,5 +296,40 @@ mod tests {
         assert_eq!(fill("curl -d order={1} {2}", "", "8816 eu"), "curl -d order=8816 eu");
         assert_eq!(fill("say {args}", "", "a b"), "say a b");
         assert_eq!(fill("systemctl restart {service} {n}", "<service> [n]", "api 5"), "systemctl restart api 5");
+    }
+
+    #[test]
+    fn a_needed_value_left_out_is_named() {
+        assert!(needs_value("<service>"));
+        assert!(needs_value("[note] <order>"));
+        assert!(!needs_value("[n]"));
+        assert!(!needs_value(""));
+        assert_eq!(missing_value("logs", "<service>", ""), Some("/logs needs <service>: /logs <service> · nothing ran".to_string()));
+        assert_eq!(missing_value("logs", "<service>", "api"), None);
+        assert_eq!(missing_value("tail", "<service> [n]", "api"), None);
+        assert_eq!(missing_value("tail", "[n]", ""), None);
+        assert_eq!(missing_value("", "", ""), None);
+        // The words go to the values in order: one word is `[note]`'s.
+        assert!(missing_value("ship", "[note] <order>", "rush").is_some_and(|m| m.starts_with("/ship needs <order>")));
+        assert_eq!(missing_value("ship", "[note] <order>", "rush 8816"), None);
+    }
+
+    #[test]
+    fn a_value_where_the_command_is_is_found() {
+        // Where the command is: at the start, after a separator, past NAME=value and sudo.
+        for head in ["{1}", "{args}", "{cmd} --status", "!{1} x", "/{1}", "cd /x && {1}", "ls | {2}", "a; {args}", "FOO=1 {1}", "sudo {1}", "sudo -n {service}", "$({1})", "if {1}; then x; fi"] {
+            assert!(value_at_head(head, "<cmd> <service>"), "{head}");
+        }
+        // Where a variable's name is, or many words before the command.
+        for head in ["{1}=x ls", "LD_{1}=x ls", "FOO={args} ls", "{1}"] {
+            assert!(value_at_head(head, ""), "{head}");
+        }
+        // Only arguments.
+        for arg in ["systemctl restart {service}", "echo {args}", "/other {1}", "!grep {1} /var/log/x", "curl -d order={1} {2}", "FOO={1} ls", "ls {device}", "{device} {1}", "sudo systemctl restart {service}", "cd {1}", "x | grep {1}"] {
+            assert!(!value_at_head(arg, "<service>"), "{arg}");
+        }
+        // `{name}` is a value only when the command takes it.
+        assert!(!value_at_head("{other} x", "<service>"));
+        assert!(value_at_head("{other} x", "<other>"));
     }
 }
