@@ -421,7 +421,7 @@ fn searching_mcp_finds_the_agents_settings() {
     settle(&mut app, 300);
     app.type_text("id:settings-search", "MCP").unwrap();
     settle(&mut app, 300);
-    for k in ["mcpServer", "mcpControl", "mcpPort"] {
+    for k in ["mcpServer", "mcpControl", "mcpDevices", "mcpPort"] {
         assert!(there(&app, &format!("id:row-{k}")), "{k}: {:?}", texts(&app));
     }
     assert!(texts(&app).iter().filter(|x| *x == "Agents").count() >= 2, "each found row names its page: {:?}", texts(&app));
@@ -442,6 +442,36 @@ fn the_mcp_server_off_shows_a_hint_and_no_copy() {
     assert_eq!(checked(&app, "id:set-mcpControl"), Some(Checked::True));
     app.press("id:reset-mcpControl").unwrap();
     settle(&mut app, 200);
+}
+
+#[test]
+fn allow_devices_needs_allow_control_and_says_how_many_devices() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    set_fake(None);
+    let mut app = app();
+    agents(&mut app);
+    // Third, after MCP Server and Allow control; off, and cannot be turned on yet.
+    let all = texts(&app);
+    let at = |t: &str| all.iter().position(|x| x == t).unwrap_or_else(|| panic!("{t}: {all:?}"));
+    assert!(at("MCP Server") < at("Allow control") && at("Allow control") < at("Allow devices"), "{all:?}");
+    assert_eq!(checked(&app, "id:set-mcpDevices"), Some(Checked::False), "off by default");
+    assert!(app.screen().accessibility_state("id:set-mcpDevices").unwrap().disabled, "needs Allow control");
+    // A press (if the disabled switch takes one at all) changes nothing.
+    let _ = app.press("id:set-mcpDevices");
+    settle(&mut app, 200);
+    assert_eq!(checked(&app, "id:set-mcpDevices"), Some(Checked::False), "still off");
+    // No Device marked: 0, and where the box is.
+    assert!(texts(&app).iter().any(|x| x.starts_with("0 Devices marked for agents") && x.contains("each Device's Settings")), "{:?}", texts(&app));
+    // With Allow control on, it turns on; Allow control off takes it off.
+    app.press("id:set-mcpControl").unwrap();
+    settle(&mut app, 200);
+    app.press("id:set-mcpDevices").unwrap();
+    settle(&mut app, 200);
+    assert_eq!(checked(&app, "id:set-mcpDevices"), Some(Checked::True));
+    app.press("id:set-mcpControl").unwrap();
+    settle(&mut app, 200);
+    assert_eq!(checked(&app, "id:set-mcpControl"), Some(Checked::False));
+    assert_eq!(checked(&app, "id:set-mcpDevices"), Some(Checked::False), "off with Allow control");
 }
 
 #[test]

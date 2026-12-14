@@ -329,16 +329,26 @@ fn row(w: Ws, d: &'static Def, place: &'static str) -> View {
     if key == crate::archives::LIMIT_KEY {
         info = info.child(cache_use(w));
     }
+    if key == prefs::MCP_DEVICES {
+        info = info.child(devices_for_agents(w));
+    }
     let control: View = match d.kind {
         Kind::Switch(_) => {
             let on = move || s.prefs.with(|p| p.switch(key));
+            // Allow devices can only be turned on while Allow control is on.
+            let blocked = move || key == prefs::MCP_DEVICES && !on() && !s.prefs.with(|p| p.switch(prefs::MCP_CONTROL));
             view()
-                .cursor_pointer()
+                .cursor(move || if blocked() { Cursor::Default } else { Cursor::Pointer })
+                .opacity(move || if blocked() { alpha::DISABLED } else { 1.0_f32 })
                 .label(d.label)
                 .role(AccessibilityRole::Switch)
-                .accessibility_state(move || AccessibilityState { checked: Some(if on() { Checked::True } else { Checked::False }), ..AccessibilityState::default() })
+                .accessibility_state(move || AccessibilityState { checked: Some(if on() { Checked::True } else { Checked::False }), disabled: blocked(), ..AccessibilityState::default() })
                 .test_id(&format!("set-{key}"))
-                .on_press(move || set_value(w, key, (!on()).to_string()))
+                .on_press(move || {
+                    if !blocked() {
+                        set_value(w, key, (!on()).to_string())
+                    }
+                })
                 .child(dynamic(move || switch(on()).w(px(SWITCH_W)).h(px(SWITCH_H))))
         }
         Kind::Number { unit, .. } => {
@@ -438,6 +448,20 @@ fn cache_use(w: Ws) -> View {
             None => "Measuring the archive cache…".to_string(),
         };
         ui(t).text_size(px(font::SM)).text_color(rgb(pal::HINT.get())).test_id("set-archiveCache-used")
+    }))
+}
+
+/// Under Allow devices: how many Devices are marked for agents, and where
+/// that box is when none is.
+fn devices_for_agents(w: Ws) -> View {
+    view().mt(px(sp::XXS)).pl(px(UNDER_NAME)).child(dynamic(move || {
+        let n = w.dev.list.with(|l| l.iter().filter(|d| d.agents).count());
+        let t = match n {
+            0 => "0 Devices marked for agents. Tick \"Agents may use this Device\" in each Device's Settings.".to_string(),
+            1 => "1 Device marked for agents.".to_string(),
+            n => format!("{n} Devices marked for agents."),
+        };
+        ui(t).whitespace_normal().text_size(px(font::SM)).text_color(rgb(pal::HINT.get())).test_id("set-mcpDevices-count")
     }))
 }
 

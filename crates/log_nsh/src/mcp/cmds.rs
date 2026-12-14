@@ -6,7 +6,7 @@
 //! Recently used stays as it was. It refuses Terminal Commands (they run shell
 //! commands on a Device) and any Command the palette would not list on the
 //! tab shown (`palette_ui::available`), and runs nothing while the Allow
-//! control setting is off.
+//! control setting is off (`mcp::gate`).
 
 use crate::mcp::bridge::WsHandle;
 use crate::palette_ui::{self, Command};
@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 pub const TERMINAL_REASON: &str = "Terminal Commands run shell commands on a Device and cannot be run over MCP";
 
 /// Why `run_command` runs nothing while Allow control is off.
-pub const CONTROL_OFF: &str = "running commands is off: turn on \"Allow control\" in Settings > Agents > MCP Server";
+pub use crate::mcp::gate::CONTROL_OFF;
 
 /// The arguments of `run_command`.
 #[derive(serde::Deserialize, rmcp::schemars::JsonSchema)]
@@ -65,9 +65,7 @@ fn list_on_ui(w: Ws) -> Value {
 
 /// Runs the Command `id` on the UI thread, or says why not.
 fn run_on_ui(w: Ws, id: &str) -> Result<Value, String> {
-    if !w.set.prefs.with_untracked(|p| p.switch(crate::prefs::MCP_CONTROL)) {
-        return Err(CONTROL_OFF.to_string());
-    }
+    crate::mcp::gate(w, crate::mcp::Level::Control, None)?;
     let Some(c) = w.palette.commands.with_untracked(|v| v.iter().find(|c| *c.id == *id).cloned()) else {
         return Err(format!("there is no command with id \"{id}\" (list_commands gives the ids)"));
     };

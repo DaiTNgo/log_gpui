@@ -1,13 +1,15 @@
 //! Device Settings, opened and closed by the gear of the Device tab's
 //! status bar: Connect with (SSH, ADB, Serial, Telnet), Address, Sign in,
 //! Route (a Jump Server), Default Logs, Tags (no Device Group), where it
-//! came from, and Remove. The form edits a draft; Save writes it.
+//! came from, Agents (may an agent use it over MCP), and Remove. The form
+//! edits a draft; Save writes it.
 
 use crate::device::{Device, Kind, SignIn, Store};
 use crate::kit::*;
 use crate::state::*;
 use nsh_core::element::input;
 use nsh_core::prelude::*;
+use nsh_core::{AccessibilityRole, AccessibilityState, Checked};
 
 /// The "add a tag" field: about 15 characters, no token for it.
 const TAG_INPUT_W: f32 = 120.0;
@@ -106,7 +108,7 @@ fn segments(items: Vec<(String, bool, String, Box<dyn Fn()>)>) -> View {
 pub fn form(w: Ws, name: String) -> View {
     let n = name.clone();
     // Made again when the kind, the sign-in or the tags change (fields keep what is typed in their own signals).
-    let shape = computed(move || draft(w, &n).map(|d| (d.kind, d.sign_in, d.asks, d.jump.clone(), d.tags.clone(), d.name.clone())));
+    let shape = computed(move || draft(w, &n).map(|d| (d.kind, d.sign_in, d.asks, d.agents, d.jump.clone(), d.tags.clone(), d.name.clone())));
     let n = name.clone();
     let body = dynamic(move || {
         let _ = shape.get();
@@ -149,7 +151,7 @@ fn body(w: Ws, name: &str, d: Device) -> View {
                 .child(super::tab::button("Refresh from config", "set-refresh-config", false, move || refresh(w, &nr))),
         );
     }
-    remove(v, w, &n)
+    remove(agents(v, w, &n, &d), w, &n)
 }
 
 /// Head: name and Save / Revert.
@@ -318,6 +320,35 @@ fn tags(v: View, w: Ws, n: &str, d: &Device) -> View {
             .test_id("set-tag-new"),
     );
     v.child(section("Tags", "Devices are shared by every Project. The Devices dock’s filter finds them by tag.")).child(chips)
+}
+
+/// Agents: the "Agents may use this Device" box (off by default; an agent
+/// over MCP cannot change it). It only counts while Settings › Agents ›
+/// Allow devices is on, which the line under it says.
+fn agents(v: View, w: Ws, n: &str, d: &Device) -> View {
+    let n2 = n.to_string();
+    let allowed = w.set.prefs.with(|p| p.switch(crate::prefs::MCP_DEVICES));
+    let line = if allowed {
+        "Allow devices is on in Settings › Agents."
+    } else {
+        "Allow devices is off in Settings › Agents: no agent uses any Device until it is on."
+    };
+    v.child(section("Agents", "An AI agent connected over MCP may connect this Device, run Transfer and Terminal Commands on it. Only you can change this, here."))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(sp::MD))
+                .cursor_pointer()
+                .label("Agents may use this Device")
+                .role(AccessibilityRole::Checkbox)
+                .accessibility_state(AccessibilityState { checked: Some(if d.agents { Checked::True } else { Checked::False }), ..AccessibilityState::default() })
+                .test_id("set-agents")
+                .on_press(move || edit(w, &n2, |d| d.agents = !d.agents))
+                .child(checkbox(d.agents, size::ICON, pal::ACCENT.get(), ic::CHECK))
+                .child(ui("Agents may use this Device").text_color(rgb(pal::FG.get()))),
+        )
+        .child(text(line).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get())).pt(px(sp::SM)).test_id("set-agents-line"))
 }
 
 /// Remove (asks first).

@@ -112,6 +112,11 @@ pub struct Device {
     pub serial_port: String,
     pub baud: u32,
     pub log_command: String,
+    /// "Agents may use this Device": an agent over MCP may connect it, run
+    /// Transfer and Terminal Commands on it (with Allow devices on). Off by
+    /// default and for Devices imported from `~/.ssh/config`; never changed
+    /// over MCP (`mcp::gate::BLOCKED_DEVICE_FIELDS`).
+    pub agents: bool,
 }
 
 impl Device {
@@ -139,6 +144,7 @@ impl Device {
             serial_port: String::new(),
             baud: 115200,
             log_command: String::new(),
+            agents: false,
         }
     }
 
@@ -256,6 +262,9 @@ pub struct Extra {
     pub baud: u32,
     #[serde(default)]
     pub log_command: String,
+    /// "Agents may use this Device" (`Device::agents`); missing in older files: off.
+    #[serde(default)]
+    pub agents: bool,
 }
 
 #[cfg(test)]
