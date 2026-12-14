@@ -1,6 +1,6 @@
 # 07: Title shows the launch folder's name when no `.logviewer/` is found
 
-Status: needs-triage
+Status: resolved (in main; unit tests pass, not checked in the app)
 
 **Problem:** `title::project_name` (`title.rs:10`) names the Project after the folder holding
 `.logviewer/` above the first file, else after `std::env::current_dir()`. The working directory only
