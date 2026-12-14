@@ -697,9 +697,9 @@ fn local_what(w: Ws, targets: &[PathBuf], entries: &[(PathBuf, String)]) -> Stri
     }
 }
 
-fn local_into_text(w: Ws) -> String {
+fn local_into_text(w: Ws, now: IntoNow) -> String {
     let follow = w.pk.opt.follow_local.get();
-    match local_into(w).and_then(|id| w.spaces.with(|v| v.iter().find(|e| e.id == id).map(|e| e.name.clone()))) {
+    match now.id.get().and_then(|id| now.rows.with(|r| r.iter().find(|x| x.id == id).map(|x| x.name.clone()))) {
         Some(n) => n,
         None if follow => "a new Live Log Space".into(),
         None => "a new Static Log Space".into(),
@@ -723,16 +723,24 @@ fn local_into_opts(w: Ws, now: IntoNow, seg_ids: bool) -> Vec<Opt> {
     v
 }
 
-fn local_foot(w: Ws) -> View {
-    let now = into_now(w);
+/// Whether Open / Follow can go: something to open, and no name taken. A
+/// memo's body (see `picker_foot`): the names read `w.spaces`.
+fn local_can(w: Ws) -> bool {
+    let o = w.pk.opt;
+    let targets = local_targets(w);
+    let has_entries = !o.follow_local.get() && o.entries.with(|e| !e.is_empty());
+    (!targets.is_empty() || has_entries) && w.pk.names.chosen(w, &local_named(w)).is_some()
+}
+
+fn local_foot(w: Ws, now: IntoNow, can: Memo<bool>) -> View {
     let o = w.pk.opt;
     let follow = o.follow_local.get();
     let targets = local_targets(w);
     let entries = if follow { Vec::new() } else { o.entries.get() };
     let what = local_what(w, &targets, &entries);
-    let can = (!targets.is_empty() || !entries.is_empty()) && w.pk.names.chosen(w, &local_named(w)).is_some();
+    let can = can.get();
     // Nothing to open yet: no sentence and no Options, only the list.
-    let parts = if what.is_empty() { Vec::new() } else { vec![tok(w, if follow { "Follow" } else { "Open" }, "lhow", "pk-lhow"), word(what.clone()), word("in"), tok(w, local_into_text(w), "into", "pk-into")] };
+    let parts = if what.is_empty() { Vec::new() } else { vec![tok(w, if follow { "Follow" } else { "Open" }, "lhow", "pk-lhow"), word(what.clone()), word("in"), tok(w, local_into_text(w, now), "into", "pk-into")] };
     let lhow = vec![
         opt("Open", "as they are · Static", !follow, "pk-lhow-open", move || o.follow_local.set(false)),
         opt("Follow", "as they grow · Live", follow, "pk-lhow-follow", move || o.follow_local.set(true)),
@@ -1458,6 +1466,10 @@ fn options_panel(w: Ws) -> impl IntoElement {
 /// The sentence of what Enter does, for what is typed.
 fn picker_foot(w: Ws) -> impl IntoElement {
     let (pk_q, o) = (w.pk.q, w.pk.opt);
+    // What the foot reads of the open Log Spaces, as memos: a Live batch writes
+    // `w.spaces`, and the sentence only changes when these results do.
+    let now = into_now(w);
+    let can = computed(move || local_can(w));
     dynamic(move || {
         let q = pk_q.get();
         if q.trim().is_empty() {
@@ -1466,7 +1478,7 @@ fn picker_foot(w: Ws) -> impl IntoElement {
         } else if o.quick.get() || is_quick(w, &q) {
             quick_foot(w)
         } else if w.pk_local() {
-            local_foot(w)
+            local_foot(w, now, can)
         } else {
             crate::live::picker::footer(w)
         }
