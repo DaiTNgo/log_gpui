@@ -31,7 +31,10 @@ const CRUMB_MAX_W: f32 = 240.0;
 pub fn title(w: Ws) -> View {
     let space_name = move || w.space_name();
     let project = computed(move || {
-        let first = w.file.with(|f| f.as_ref().and_then(|f| f.space.files.first().map(|x| x.path.clone())));
+        // The build, not the file: the first file is the same while a Live batch adds rows
+        // (`project_name` asks the disk).
+        w.build.get();
+        let first = w.file.with_untracked(|f| f.as_ref().and_then(|f| f.space.files.first().map(|x| x.path.clone())));
         let cwd = if first.is_none() { std::env::current_dir().ok() } else { None };
         project_name(first.as_deref(), cwd.as_deref())
     });

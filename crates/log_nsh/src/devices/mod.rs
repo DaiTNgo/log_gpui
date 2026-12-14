@@ -254,10 +254,7 @@ impl Default for Devs {
 
 /// The Device of the shown tab.
 pub fn shown(w: Ws) -> Option<String> {
-    match w.page.get() {
-        Some(Page::Device(n)) => Some(n),
-        _ => None,
-    }
+    w.shown_dev.get()
 }
 
 /// A click on a Device in the dock: its tab, on Device Settings. Nothing connects.

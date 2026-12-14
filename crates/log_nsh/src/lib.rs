@@ -255,7 +255,14 @@ pub fn App() -> impl IntoElement {
                                                     .w(move || Length::from(px(grid::content_width(w))))
                                                     .min_w(relative(1.0))
                                                     .h_full()
-                                                    .child(dynamic(move || grid::column_header(w, &w.view_cols(), w.cols_hidden(), "columns")))
+                                                    .child({
+                                                        // The layout as a memo: a Live batch (it reads `file`) leaves the header as it is.
+                                                        let head = computed(move || (w.view_cols(), w.cols_hidden()));
+                                                        dynamic(move || {
+                                                            let (cols, hidden) = head.get();
+                                                            grid::column_header(w, &cols, hidden, "columns")
+                                                        })
+                                                    })
                                                     .child(view().flex_1().min_h(px(0.0)).test_id("gridbox").child(dynamic(move || {
                                                         // Density, Syntax Color and Value Colors draw the rows anew.
                                                         look.get();
@@ -277,16 +284,26 @@ pub fn App() -> impl IntoElement {
                     )
                     .child(bottom::bottom_view(w))
         };
-        let center = view()
-            .flex_1()
-            .min_w(px(0.0))
-            .child(tab_bar::tab_bar(w))
-            .child(dynamic(move || match w.page.get() {
-                Some(p) => page::page_view(w, p),
-                // No tab yet (or none left): the start page.
-                None if w.tabs.with(|v| v.is_empty()) => start::start_page(w),
-                None => log_view(),
-            }));
+        // What the center shows, as a memo: closing or moving a background tab
+        // (it writes `tabs`) does not make the whole log view again, and what
+        // each builder reads is not tracked here.
+        #[derive(Clone, PartialEq)]
+        enum Center {
+            Page(state::Page),
+            Start,
+            Log,
+        }
+        let what = computed(move || match w.page.get() {
+            Some(p) => Center::Page(p),
+            // No tab yet (or none left): the start page.
+            None if w.tabs.with(|v| v.is_empty()) => Center::Start,
+            None => Center::Log,
+        });
+        let center = view().flex_1().min_w(px(0.0)).child(tab_bar::tab_bar(w)).child(dynamic(move || match what.get() {
+            Center::Page(p) => untracked(|| page::page_view(w, p)),
+            Center::Start => untracked(|| start::start_page(w)),
+            Center::Log => untracked(|| log_view()),
+        }));
         view()
             .flex_1()
             .relative()

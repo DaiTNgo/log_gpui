@@ -28,9 +28,9 @@ const ACT_PAD_X: f32 = 9.0; // token-ok: a Break's compact buttons
 /// the tab is live. Their room is kept on every log tab, so Search and Go to
 /// time stay where they are between a Static and a Live tab (ticket 15).
 pub fn top_buttons(w: Ws) -> View {
+    let paused = paused_of(w);
     view().flex_none().ml(px(sp::LG)).w(px(2.0 * size::BTN + sp::XXS)).h(px(size::BTN)).child(dynamic(move || {
-        let Some((_, _, info)) = super::shown(w) else { return view() };
-        let paused = info.paused.is_some();
+        let Some(paused) = paused.get() else { return view() };
         view()
             .flex_row()
             .items_center()
@@ -44,6 +44,12 @@ pub fn top_buttons(w: Ws) -> View {
             ))
             .child(icon_btn(CLEAR, "Clear — drop the lines received so far from this view; the file is unchanged", "live-clear", || false, move || super::clear(w)))
     }))
+}
+
+/// Whether the Live tab shown is paused (None: no Live tab shows). A memo, so what draws
+/// only that is not made again for the rest of the Info a batch changes.
+fn paused_of(w: Ws) -> Memo<Option<bool>> {
+    computed(move || super::shown(w).map(|(_, _, i)| i.paused.is_some()))
 }
 
 /// A Break: a line across the view with its text and buttons.
@@ -217,9 +223,10 @@ pub fn break_of(n: usize, t: Option<String>) -> Option<View> {
 
 /// The Live state in the status bar: the connection (Follow is [`follow_chip`]).
 pub fn status_chips(w: Ws) -> View {
+    // The text and color it draws, as a memo: the rest of the Info does not make it again.
+    let state = computed(move || super::shown(w).map(|(_, _, info)| state_text(&info)));
     view().flex_row().items_center().gap(px(sp::MD)).ml(px(sp::SM)).child(dynamic(move || {
-        let Some((_, _, info)) = super::shown(w) else { return view() };
-        let (text_, color) = state_text(&info);
+        let Some((text_, color)) = state.get() else { return view() };
         view().flex_row().items_center().gap(px(sp::MD)).child(dot(color, 7.0)).child(ui(text_).text_size(px(font::MONO)).text_color(rgb(pal::FG2.get())).test_id("live-state"))
     }))
 }
@@ -228,9 +235,9 @@ pub fn status_chips(w: Ws) -> View {
 /// "Following" at the newest line, else "Follow ↓ 12 new" to go back there;
 /// nothing while paused or on a Static Log Space.
 pub fn follow_chip(w: Ws) -> View {
+    let paused = paused_of(w);
     view().flex_row().items_center().child(dynamic(move || {
-        let Some((_, _, info)) = super::shown(w) else { return view() };
-        if info.paused.is_some() {
+        if paused.get() != Some(false) {
             return view();
         }
         let unseen = w.live.unseen.get();

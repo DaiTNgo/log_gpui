@@ -63,6 +63,9 @@ fn log_status_bar(w: Ws) -> View {
         let Ws { file, stats, selected, left, side, focus_open, .. } = w;
     let line_count = move || w.line_count();
     let sel = selection_delta(w);
+    // Whether the tab is live, as a memo: the state text below is made again when that
+    // changes, not on every change of what `shown` carries (a Live batch's Info).
+    let live = computed(move || crate::live::shown(w).is_some());
     let dock = |p: LeftPanel, path: &'static str, label: &'static str, id: &'static str| {
         bar_btn(path, label, id, move || left.get() == Some(p), move || left.set(if left.get() == Some(p) { None } else { Some(p) }))
     };
@@ -94,7 +97,7 @@ fn log_status_bar(w: Ws) -> View {
         // and must not push it (ticket 14, row 3).
         .child(crate::right_dock::filter_chip(w))
         // A Live Log Space says how it reads (Live · prod-2, Paused, Reconnecting).
-        .child(dynamic(move || if crate::live::shown(w).is_some() { crate::live::ui::status_chips(w) } else { view().flex_row().items_center().gap(px(sp::SM)).ml(px(sp::SM)).child(dot(pal::GHOST.get(), size::DOT)).child(
+        .child(dynamic(move || if live.get() { crate::live::ui::status_chips(w) } else { view().flex_row().items_center().gap(px(sp::SM)).ml(px(sp::SM)).child(dot(pal::GHOST.get(), size::DOT)).child(
             ui(move || {
                 SharedString::from(file.with(|f| match f {
                     Some(f) => format!("Static · {}", plural(f.space.files.len(), "file")),
@@ -159,8 +162,10 @@ fn selection_delta(w: Ws) -> Signal<Option<(usize, Option<Span>)>> {
     let seq = signal(0u64);
     effect(move || {
         let rows = w.marks.lines.get();
-        let sp = w.file.get();
+        // The build, not the file: the lines selected stay as they are while a Live batch adds rows at the end.
+        w.build.get();
         untracked(|| {
+            let sp = w.file.get();
             let g = seq.get() + 1;
             seq.set(g);
             let Some(sp) = sp.filter(|_| rows.len() >= 2) else { return sel.set(None) };

@@ -241,8 +241,18 @@ pub fn install(w: Ws) {
     effect(move || {
         let text = query.get();
         let rx = regex.get();
-        let sp = file.get();
         let compiled = Compiled::compile(&text, rx);
+        // Only a Search that scans follows each Live batch (it scans the new rows). With no
+        // Search it follows the build, which stays while a batch only adds rows; a wrong one
+        // leaves the last valid Search as it is and needs no space.
+        let sp = match &compiled {
+            Ok(Some(_)) => file.get(),
+            Ok(None) => {
+                w.build.get();
+                file.get_untracked()
+            }
+            Err(_) => None,
+        };
         // Wrong text leaves the last valid Search, and its scan, as they are.
         let generation = if compiled.is_err() { 0 } else { GENERATION.fetch_add(1, Ordering::Relaxed) + 1 };
         untracked(|| match compiled {
