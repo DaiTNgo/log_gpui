@@ -148,6 +148,10 @@ pub fn open(w: Ws, page: SetPage) {
 
 pub fn settings_page(w: Ws) -> View {
     let s = w.set;
+    // A memo, so a keystroke while already searching does not run the body
+    // again (the scroll, the title and `rows` keep their place; `rows` reads
+    // the text itself).
+    let searching_now = computed(move || s.q.with(|q| !q.trim().is_empty()));
     view()
         .flex_1()
         .min_h(px(0.0))
@@ -157,7 +161,7 @@ pub fn settings_page(w: Ws) -> View {
         .child(nav(w))
         .child(dynamic(move || {
             // Typing a search shows every match; else the page picked on the left.
-            let searching = s.q.with(|q| !q.trim().is_empty());
+            let searching = searching_now.get();
             let page = s.page.get();
             let (title, about) = if searching { ("Search".to_string(), "Settings of every page that match.".to_string()) } else { (page.label().to_string(), page.about().to_string()) };
             let body = if searching {
