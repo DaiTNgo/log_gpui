@@ -226,7 +226,7 @@ pub fn install(w: Ws) {
         let keys = KeyOptions { pass_through: stroke != "shift+enter", ..keys };
         on_key_with(stroke, keys, move |_| {
             if focused.get() && !history::is_open(w, Which::Search) {
-                step(w, forward);
+                let _ = step(&crate::cmd_ctx::Ctx::shown(w), forward);
             }
             // ⇧Enter writes the field's Search History entry (Focus Find's too).
             if stroke == "shift+enter" {
