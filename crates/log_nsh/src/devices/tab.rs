@@ -250,13 +250,21 @@ fn shell(w: Ws, name: String) -> View {
     let lost = when(move || devs.rt_with(&n, |rt| rt.conn) == Conn::Lost, {
         let n = name.clone();
         move || {
-            let rt = devs.rt_of(&n);
             let asks = devs.get(&n).is_some_and(|d| d.asks);
             let n2 = n.clone();
-            let what = if asks {
-                format!("Connection lost at {} — {n} asks questions when signing in, so it waits for you.", rt.lost_at)
-            } else {
-                format!("Connection lost at {} — retrying ({}). Files shows what was there then.", rt.lost_at, rt.retries + 1)
+            // The text is a leaf binding: the banner is built once (this body is untracked), and
+            // the retry count and the time go on changing while it shows.
+            let what = {
+                let n = n.clone();
+                move || {
+                    SharedString::from(devs.rt_with(&n, |rt| {
+                        if asks {
+                            format!("Connection lost at {} — {n} asks questions when signing in, so it waits for you.", rt.lost_at)
+                        } else {
+                            format!("Connection lost at {} — retrying ({}). Files shows what was there then.", rt.lost_at, rt.retries + 1)
+                        }
+                    }))
+                }
             };
             view()
                 .flex_none()
