@@ -16,7 +16,11 @@
 //! A Command whose work ends later (a jump on a big log, Load more,
 //! connecting a Device, a Transfer, a Terminal Command) is waited for
 //! ([`Wait`], `bridge::on_ui_until`) up to `timeout_s`; past it the call says
-//! the work is still running, and it goes on.
+//! the work is still running, and it goes on. A Terminal Command does not: at
+//! `timeout_s` its shell step is ended on the Device and the call answers
+//! with what it printed until then (`stopped`); one whose Device was still
+//! connecting then is cancelled and runs nothing. An agent has no Stop, so
+//! no shell step it starts runs on past its call ([`term`]).
 //!
 //! What an agent says on the status bar starts with its name
 //! (`cmd_ctx::acting`); a change inside an Agent Tab says nothing there.
@@ -26,7 +30,7 @@ use crate::cmd_ctx::{Ctx, acting};
 use crate::live::held::Top;
 use crate::mcp::bridge::{BridgeError, WsHandle};
 use crate::mcp::gate::{self, Level, gate};
-use crate::mcp::target::{On, Who, enter, resolve, still_running, timeout_of};
+use crate::mcp::target::{MAX_TIMEOUT_S, On, Who, enter, resolve, still_running, timeout_of};
 use crate::mcp::term;
 use crate::palette_ui::{self, Command};
 use crate::state::{ViewId, Ws};
@@ -52,7 +56,7 @@ pub struct RunCommand {
     /// The command's arguments by name, as its `args` schema in list_commands says (instead of the dialog it would open).
     #[serde(default)]
     pub args: Option<Value>,
-    /// For work that takes a while (a jump on a big log, Load more, connecting a Device, a Transfer, a Terminal Command): how many seconds to wait for it to end. Default 120, at most 600. Past it the call says it is still running; the work goes on.
+    /// For work that takes a while (a jump on a big log, Load more, connecting a Device, a Transfer, a Terminal Command): how many seconds to wait for it to end. Default 120, at most 600. Past it the call says it is still running; the work goes on. A Terminal Command does not go on: at `timeout_s` it is stopped on the Device and the call answers with what it printed until then (`stopped`).
     #[serde(default)]
     pub timeout_s: Option<u64>,
 }
@@ -240,8 +244,13 @@ fn start_run(w: Ws, a: RunCommand) -> Result<Started, String> {
     if crate::terminal::is_terminal_command(&id) {
         gate(w, Level::Devices, None)?;
         cmd_args::check(Some(&args), term::TERM_ARGS).map_err(|why| format!("\"{id}\": {why}"))?;
-        let out: term::Outcome = signal(None);
+        let out = term::Outcome::new();
         term::start(w, on.view, &id, &args, out)?;
+        // At `timeout_s` the run is stopped on the Device and answers with
+        // what it printed so far. Under the call's wait: it goes with it.
+        set_timeout(timeout_of(a.timeout_s), move || {
+            out.over.try_set(true);
+        });
         touched(w, &on);
         return Ok(Started { out: json!({ "id": id, "ran": true }), view: on.view, wait: Wait::Terminal(out) });
     }
@@ -373,15 +382,24 @@ pub async fn list_commands(ui: &WsHandle, a: ListCommands, who: &Who) -> Result<
 /// `run_command`: runs one Command on its target, as its Shortcut would,
 /// and answers once its work is done.
 pub async fn run_command(ui: &WsHandle, a: RunCommand, who: &Who) -> Result<Value, String> {
-    let timeout = timeout_of(a.timeout_s);
+    let terminal = crate::terminal::is_terminal_command(a.id.trim());
+    // A Terminal Command answers by itself at `timeout_s` (stopped, with
+    // what it printed): the wait is a little longer, for that answer.
+    let timeout = timeout_of(a.timeout_s) + if terminal { TERMINAL_GRACE } else { std::time::Duration::ZERO };
     let what = format!("\"{}\"", a.id.trim());
     let _busy = enter(ui, a.group.clone(), a.target.clone(), who).await?;
     match ui.on_ui_until(move |w| start_run(w, a), run_done, timeout).await {
         Ok(r) => r,
+        // Still connecting to its Device: once the wait goes the run is not wanted, and runs nothing.
+        Err(BridgeError::StillRunning) if terminal => Err(format!("{what} did not start within `timeout_s` (its Device was still connecting): it was cancelled and runs nothing. Call again, with a longer `timeout_s` if needed (at most {MAX_TIMEOUT_S}).")),
         Err(BridgeError::StillRunning) => Err(still_running(&what)),
         Err(e) => Err(e.to_string()),
     }
 }
+
+/// How much longer than `timeout_s` a call waits for a Terminal Command,
+/// which is stopped at `timeout_s` and then answers.
+const TERMINAL_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Test hook: the running App's bridge, from `App` (unit tests only).
 #[cfg(test)]

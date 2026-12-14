@@ -247,7 +247,7 @@ impl ExecStream {
     /// Ask the command to stop (`signal TERM`), give it `TERMINATE_GRACE` to
     /// end, then close the channel. `true` when the command was seen to end;
     /// `false` when it may still be running on the Server.
-    pub(crate) async fn terminate(mut self) -> bool {
+    pub async fn terminate(mut self) -> bool {
         if self.ended {
             return true;
         }
