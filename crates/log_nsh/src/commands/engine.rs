@@ -6,7 +6,7 @@
 //! up) is ended on the Device, not only hidden: no thread or remote
 //! process is left behind.
 
-use crate::commands::model::BUILT;
+use crate::commands::model::{BUILT, CmdSet, TermCmd};
 use crate::device::{self, Device, ExecOut};
 use crate::state::Ws;
 use crate::terminal::Kind;
@@ -59,6 +59,57 @@ pub fn missing_value(name: &str, spec: &str, args: &str) -> Option<String> {
     let named = spec.split_whitespace().filter(|w| !w.trim_matches(|c| c == '<' || c == '>' || c == '[' || c == ']').is_empty());
     let (_, need) = named.enumerate().find(|(i, w)| w.starts_with('<') && *i >= given)?;
     Some(format!("/{name} needs {need}: /{name} {} · nothing ran", spec.trim()))
+}
+
+/// Why `/name args` cannot run on `dev`: more words typed than the values
+/// left there (`full` is the command's whole spec, [`spec_on`] takes out what
+/// `dev` fills), so a word would land in no value, or in one the user did not
+/// mean. A command whose steps take `{args}` (every word), or `{1}` … `{9}`
+/// as far as the words go, takes them. The message names what the Device
+/// fills and what to type: "prod-2 fills <service>: type /tail <lines>".
+/// `None`: every word has a value to go to.
+pub fn extra_words(name: &str, full: &str, dev: Option<&Device>, args: &str, run: &[String]) -> Option<String> {
+    let spec = spec_on(full, dev);
+    let given = args.split_whitespace().count();
+    let room = arg_names(&spec).len().max((1..=9).rev().find(|i| run.iter().any(|s| s.contains(&format!("{{{i}}}")))).unwrap_or(0));
+    if given <= room || run.iter().any(|s| s.contains("{args}")) {
+        return None;
+    }
+    let typed = if spec.trim().is_empty() { format!("/{name}") } else { format!("/{name} {}", spec.trim()) };
+    let filled: Vec<&str> = full.split_whitespace().filter(|w| arg_names(w).first().is_some_and(|n| dev.is_some_and(|d| d.fills(n)))).collect();
+    Some(match dev.filter(|_| !filled.is_empty()) {
+        Some(d) => format!("{} fills {}: type {typed} · nothing ran", d.name, filled.join(" ")),
+        None if spec.trim().is_empty() => format!("/{name} takes no value: type {typed} · nothing ran"),
+        None => format!("/{name} takes only {}: type {typed} · nothing ran", spec.trim()),
+    })
+}
+
+/// The values of `spec` some of `devs` fill themselves ([`Device::fills`]:
+/// a Device Variable of that name), each as `spec` writes it (`<service>`)
+/// with the names of the Devices that fill it; a value none fills is left out.
+/// Where no Device is known yet (the Commands dock, the form) this says which
+/// values are not asked on which Devices.
+pub fn filled_by(spec: &str, devs: &[Device]) -> Vec<(String, Vec<String>)> {
+    spec.split_whitespace()
+        .filter_map(|w| {
+            let n = arg_names(w).into_iter().next()?;
+            let by: Vec<String> = devs.iter().filter(|d| d.fills(&n)).map(|d| d.name.clone()).collect();
+            (!by.is_empty()).then(|| (w.to_string(), by))
+        })
+        .collect()
+}
+
+/// Why `c`, of Command Set `set`, does not run on `dev`: its Set runs only on
+/// other Devices, or it only on other Connection Types. `None`: it runs there.
+/// The one rule wherever it is run or listed (the Terminal's `/` list, its
+/// pins and `/help` show such a command greyed, with this as the reason).
+pub(crate) fn not_on(set: Option<&CmdSet>, c: &TermCmd, dev: Option<&Device>) -> Option<String> {
+    if let Some(set) = set.filter(|s| !s.runs_on(dev)) {
+        return Some(format!("{} runs only on {}: not on {}", set.label(), set.scope(), dev.map_or("this Device".to_string(), |d| d.name.clone())));
+    }
+    // A command runs only on the Connection Types it names (commands-review 03).
+    let d = dev.filter(|d| !c.runs_on_kind(d.kind))?;
+    Some(format!("/{} runs only on {} Devices: {} is {}", c.name, c.types_text(), d.name, d.kind.label()))
 }
 
 /// Words that go before the command a shell runs (`if`, `!`, `sudo -n` …):
@@ -166,19 +217,16 @@ fn expand(w: Ws, line: &str, dev: Option<&Device>, depth: usize, agent: bool) ->
     if depth >= DEPTH {
         return Err(format!("/{name} runs commands too deep"));
     }
-    // A Set chosen for some Devices runs only there.
-    if let Some(set) = w.term.loaded.with(|l| l.set_of(&c.from).cloned()) {
-        if !set.runs_on(dev) {
-            return Err(format!("{} runs only on {}: not on {}", set.label(), set.scope(), dev.map_or("this Device".to_string(), |d| d.name.clone())));
-        }
+    // A Set chosen for some Devices runs only there; a command only on the
+    // Connection Types it names.
+    let set = w.term.loaded.with(|l| l.set_of(&c.from).cloned());
+    if let Some(why) = not_on(set.as_ref(), &c, dev) {
+        return Err(why);
     }
-    // A command runs only on the Connection Types it names (commands-review 03).
-    if let Some(d) = dev.filter(|d| !c.runs_on_kind(d.kind)) {
-        return Err(format!("/{name} runs only on {} Devices: {} is {}", c.types_text(), d.name, d.kind.label()));
-    }
-    // What the Device fills itself (its Device Variables) is not asked.
+    // What the Device fills itself (its Device Variables) is not asked, and
+    // a word typed does not take its place (commands-review 11).
     let spec = spec_on(&c.args, dev);
-    if let Some(why) = missing_value(name, &spec, args) {
+    if let Some(why) = missing_value(name, &spec, args).or_else(|| extra_words(name, &c.args, dev, args, &c.run)) {
         return Err(why);
     }
     let mut out = Vec::new();
@@ -428,5 +476,56 @@ mod tests {
         let d = prod();
         let spec = spec_on("<log_dir>", Some(&d));
         assert_eq!(fill(&fill_device("ls {log_dir}", Some(&d)), &spec, "/tmp"), "ls /srv/api/logs");
+    }
+
+    #[test]
+    fn a_word_more_than_the_values_left_is_refused() {
+        let d = prod();
+        let full = "<log_dir> <service> <lines>";
+        let run = vec!["grep {service} {log_dir}/app.log | tail -{lines}".to_string()];
+        // prod-2 fills <log_dir>: the two words typed go to <service> and <lines>.
+        assert_eq!(extra_words("tail", full, Some(&d), "api 50", &run), None);
+        assert_eq!(extra_words("tail", full, Some(&d), "api", &run), None);
+        // A word more (typed as the full spec reads): refused, naming what prod-2 fills.
+        assert_eq!(extra_words("tail", full, Some(&d), "/tmp api 50", &run), Some("prod-2 fills <log_dir>: type /tail <service> <lines> · nothing ran".to_string()));
+        // On a Device without the variable the same words are its values.
+        assert_eq!(extra_words("tail", full, Some(&Device::new("lab", device::Kind::Ssh)), "/tmp api 50", &run), None);
+        // Everything filled by the Device: nothing to type.
+        assert_eq!(extra_words("ls", "<log_dir>", Some(&d), "/tmp", &["ls {log_dir}".to_string()]), Some("prod-2 fills <log_dir>: type /ls · nothing ran".to_string()));
+        // `{args}` takes every word; `{1}` … `{9}` as far as they go.
+        assert_eq!(extra_words("say", "", Some(&d), "a b c", &["echo {args}".to_string()]), None);
+        assert_eq!(extra_words("ship", "<order>", None, "8816 eu", &["curl -d order={1} {2}".to_string()]), None);
+        assert!(extra_words("ship", "<order>", None, "8816 eu x", &["curl -d order={1} {2}".to_string()]).is_some());
+        // No Device fills a value: what the command takes.
+        assert_eq!(extra_words("logs", "<service>", None, "api web", &["echo {service}".to_string()]), Some("/logs takes only <service>: type /logs <service> · nothing ran".to_string()));
+        assert_eq!(extra_words("disk", "", Some(&d), "x", &["df -h".to_string()]), Some("/disk takes no value: type /disk · nothing ran".to_string()));
+        assert_eq!(extra_words("disk", "", Some(&d), "", &["df -h".to_string()]), None);
+        // Optional values take a word each too.
+        assert_eq!(extra_words("tail", "<service> [n]", Some(&d), "api 5", &["tail -{n} {service}".to_string()]), None);
+    }
+
+    #[test]
+    fn the_values_saved_devices_fill_are_named() {
+        let mut p1 = prod();
+        p1.name = "prod-1".into();
+        let devs = vec![p1, Device::new("lab", device::Kind::Ssh), prod()];
+        assert_eq!(filled_by("<log_dir> <service> [n]", &devs), vec![("<log_dir>".to_string(), vec!["prod-1".to_string(), "prod-2".to_string()])]);
+        assert!(filled_by("<service>", &devs).is_empty());
+        assert!(filled_by("", &devs).is_empty());
+        assert_eq!(filled_by("[unit]", &devs[2..]), vec![("[unit]".to_string(), vec!["prod-2".to_string()])]);
+    }
+
+    #[test]
+    fn a_command_not_for_this_device_says_why() {
+        use crate::commands::model::{SetKind, Source};
+        let d = prod();
+        let c = |types: Vec<device::Kind>| TermCmd { name: "pull".into(), args: String::new(), about: String::new(), run: Vec::new(), key: String::new(), types, ask: false, from: Source::Built };
+        assert_eq!(not_on(None, &c(vec![device::Kind::Adb]), Some(&d)), Some("/pull runs only on ADB Devices: prod-2 is SSH".to_string()));
+        assert_eq!(not_on(None, &c(vec![device::Kind::Ssh]), Some(&d)), None);
+        assert_eq!(not_on(None, &c(Vec::new()), Some(&d)), None);
+        let set = CmdSet { name: "ops".into(), file: "ops.toml".into(), kind: SetKind::Named, projects: Vec::new(), devices: vec!["prod-1".into()], here: true, cmds: Vec::new() };
+        assert_eq!(not_on(Some(&set), &c(Vec::new()), Some(&d)), Some("ops runs only on prod-1: not on prod-2".to_string()));
+        let every = CmdSet { devices: Vec::new(), ..set };
+        assert_eq!(not_on(Some(&every), &c(Vec::new()), Some(&d)), None);
     }
 }

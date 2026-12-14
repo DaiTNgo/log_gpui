@@ -28,13 +28,16 @@
 //!
 //! A command that asks before running ("Ask before running", `ask = true`)
 //! puts "Run /restart on prod-2?" in place of the prompt: Enter (or Run)
-//! runs it, Esc (or Cancel) runs nothing. The `/` list and the pins offer
-//! only the commands whose Connection Types include the Device's.
+//! runs it, Esc (or Cancel) runs nothing. A command that does not run on
+//! the Device (another Connection Type, or a Command Set for other Devices:
+//! `engine::not_on`) stays in the `/` list, the pins and `/help`, greyed and
+//! last, with why in its tooltip; run, it says why and nothing runs. The
+//! values shown are those left to type on this Device (`engine::spec_on`).
 //!
 //! The commands it runs are the Commands': their files are read by
 //! [`crate::commands::model`], their steps run by [`crate::commands::engine`].
 
-use crate::commands::engine::{Sink, Step, needs_value, run_steps, spec_on, steps_on};
+use crate::commands::engine::{Sink, Step, arg_names, needs_value, not_on, run_steps, spec_on, steps_on};
 use crate::commands::model::{Loaded, Source, TermCmd, builtins, load, project_file, set_files, set_name, stamp, user_file};
 use crate::device::Device;
 use crate::kit::*;
@@ -324,21 +327,17 @@ fn register(w: Ws) {
 }
 
 /// A Terminal Command's shortcut (or its row in the palette): one without
-/// args runs at once; one that takes args opens the Terminal with its name
-/// typed. Where no Terminal is, it runs in its Commands tab, as a double
-/// click in the Commands dock does.
+/// args runs at once; one that takes args (needed or optional, as the
+/// Commands tab asks them) opens the Terminal with its name typed, as a pin
+/// does ([`run_pinned`]). Where no Terminal is, it runs in its Commands tab,
+/// as a double click in the Commands dock does.
 fn run_bound(w: Ws, name: &str) {
     let Some(c) = all(w).into_iter().find(|c| c.name == name) else { return };
     if !has_terminal(w) {
         return crate::commands::run_in_tab(w, &c);
     }
     show(w);
-    if asks(w, &c) {
-        w.term.q.set(format!("/{} ", c.name));
-        focus(w);
-    } else {
-        run_line(w, format!("/{}", c.name));
-    }
+    run_pinned(w, &c);
 }
 
 /// Binds ⌃` and the commands' shortcuts, and reads the `commands.toml` files
@@ -380,7 +379,8 @@ pub(crate) fn focus(w: Ws) {
 // ----- the / list ----------------------------------------------------------------
 
 /// The commands the typed `/word` keeps: those it starts first, then those
-/// with its letters in order. `None` while no `/` list shows.
+/// with its letters in order; those that do not run on this Device last
+/// (shown greyed, [`not_here`]). `None` while no `/` list shows.
 pub fn listed(w: Ws) -> Option<Vec<TermCmd>> {
     let q = w.term.q.get();
     let word = q.strip_prefix('/')?;
@@ -390,8 +390,7 @@ pub fn listed(w: Ws) -> Option<Vec<TermCmd>> {
     let word = word.to_lowercase();
     let mut first = Vec::new();
     let mut rest = Vec::new();
-    let k = kind_here(w);
-    for c in all(w).into_iter().filter(|c| offered(c, k)) {
+    for c in all(w) {
         if c.name.starts_with(&word) {
             first.push(c);
         } else if in_order(&word, &c.name) {
@@ -399,17 +398,18 @@ pub fn listed(w: Ws) -> Option<Vec<TermCmd>> {
         }
     }
     first.extend(rest);
+    let dev = device_name(w).and_then(|_| untracked(|| server(w)));
+    first.sort_by_cached_key(|c| not_here(w, c, dev.as_ref()).is_some());
     Some(first)
 }
 
-/// The Connection Type of the Device the Terminal runs on (none: no Device).
-fn kind_here(w: Ws) -> Option<crate::device::Kind> {
-    device_name(w).and_then(|n| untracked(|| w.dev.get(&n)).map(|d| d.kind))
-}
-
-/// Whether `c` is offered in this Terminal: its Connection Types include its Device's.
-fn offered(c: &TermCmd, k: Option<crate::device::Kind>) -> bool {
-    k.is_none_or(|k| c.runs_on_kind(k))
+/// Why `c` does not run on `dev`, this Terminal's Device: its Command Set
+/// runs on other Devices, or it on other Connection Types. One rule for both
+/// (`engine::not_on`, what running it says): the `/` list, the pins and
+/// `/help` show such a command greyed with this reason, not hidden, so no
+/// command goes missing without a word (commands-review 14).
+fn not_here(w: Ws, c: &TermCmd, dev: Option<&Device>) -> Option<String> {
+    w.term.loaded.with_untracked(|l| not_on(l.set_of(&c.from), c, dev))
 }
 
 fn in_order(word: &str, name: &str) -> bool {
@@ -448,11 +448,12 @@ fn complete(w: Ws) {
     }
 }
 
-/// Enter: the picked command of the list (completed when it takes args), else the line typed.
+/// Enter: the picked command of the list (completed when it needs a value:
+/// one with only optional values, typed whole, runs), else the line typed.
 fn submit(w: Ws) {
     let t = w.term;
     if let Some(c) = listed(w).and_then(|v| v.get(t.sel.get()).cloned()) {
-        if asks(w, &c) {
+        if needs(w, &c) {
             complete(w);
             return;
         }
@@ -616,11 +617,23 @@ pub fn server(w: Ws) -> Option<Device> {
     device_name(w).and_then(|n| w.dev.get(&n))
 }
 
-/// Whether `c` needs a value typed after its name here: a `<value>` it
-/// takes that this Log Space's Device does not fill itself (its Device
-/// Variables, `engine::spec_on`).
+/// What `c` takes after its name here: its values without those this Log
+/// Space's Device fills itself (its Device Variables, `engine::spec_on`).
+fn spec_here(w: Ws, c: &TermCmd) -> String {
+    spec_on(&c.args, untracked(|| server(w)).as_ref())
+}
+
+/// Whether a pin or a Shortcut of `c` puts `/name ` in the prompt to type
+/// instead of running: it takes a value here, `<needed>` or `[optional]`, as
+/// the Commands tab asks any of them (commands-review 14).
 fn asks(w: Ws, c: &TermCmd) -> bool {
-    needs_value(&spec_on(&c.args, untracked(|| server(w)).as_ref()))
+    !arg_names(&spec_here(w, c)).is_empty()
+}
+
+/// Whether `c` cannot run without a value typed after its name here: a
+/// `<value>` its Device does not fill.
+fn needs(w: Ws, c: &TermCmd) -> bool {
+    needs_value(&spec_here(w, c))
 }
 
 fn builtin(w: Ws, name: &str, args: &str) {
@@ -628,11 +641,20 @@ fn builtin(w: Ws, name: &str, args: &str) {
     match name {
         "clear" => t.lines.set(Vec::new()),
         "help" => {
-            let k = kind_here(w);
-            for c in all(w).into_iter().filter(|c| offered(c, k)) {
+            let dev = untracked(|| server(w));
+            let mut off = Vec::new();
+            for c in all(w) {
                 let key = if c.key.is_empty() { String::new() } else { format!("  {}", key_label(&c.key)) };
-                let args = if c.args.is_empty() { String::new() } else { format!(" {}", c.args) };
-                say(w, Kind::Out, format!("/{}{args} — {}{key}", c.name, c.about));
+                let spec = spec_on(&c.args, dev.as_ref());
+                let args = if spec.is_empty() { String::new() } else { format!(" {spec}") };
+                // One that does not run here: faint, last, with why in place of what it does.
+                match not_here(w, &c, dev.as_ref()) {
+                    Some(why) => off.push(format!("/{}{args} — {why}", c.name)),
+                    None => say(w, Kind::Out, format!("/{}{args} — {}{key}", c.name, c.about)),
+                }
+            }
+            for l in off {
+                say(w, Kind::Note, l);
             }
             say(w, Kind::Out, "!<command> — run a shell command on the Device of this Live Log Space");
         }
@@ -835,9 +857,11 @@ fn console_menu(w: Ws, at: Point<Points>) {
     let _ = popup_menu_at(items, at);
 }
 
-/// Runs a pinned command (one that takes `<args>` is typed in the prompt instead).
+/// Runs a pinned command, or its Shortcut: one that takes a value here is
+/// typed in the prompt instead; one that does not run on this Device runs at
+/// once, which says why (nothing runs).
 fn run_pinned(w: Ws, c: &TermCmd) {
-    if asks(w, c) {
+    if asks(w, c) && not_here(w, c, untracked(|| server(w)).as_ref()).is_none() {
         w.term.q.set(format!("/{} ", c.name));
         focus(w);
     } else {
@@ -861,6 +885,7 @@ fn pin_menu(w: Ws, c: TermCmd, at: Point<Points>) {
 
 fn slash_list(w: Ws, v: Vec<TermCmd>) -> View {
     let sel = w.term.sel.get().min(v.len().saturating_sub(1));
+    let dev = untracked(|| server(w));
     let mut list = view().p(px(sp::XS));
     // Built in, the Project's, each Set's, then My commands.
     let mut groups: Vec<(String, Source)> = vec![("Built in".into(), Source::Built)];
@@ -893,13 +918,20 @@ fn slash_list(w: Ws, v: Vec<TermCmd>) -> View {
             let name = c.name.clone();
             let pin_name = c.name.clone();
             let pin_on = crate::commands::pinned(w, &c.name);
+            // One that does not run on this Device: greyed, with why (a press runs it, which says why).
+            let why = not_here(w, c, dev.as_ref());
+            let mut item = row_btn()
+                .gap(px(sp::MD))
+                .px(px(sp::MD))
+                .py(px(sp::SM))
+                .rounded(px(radius::MD))
+                .bg(rgb(if on { pal::SELECTED.get() } else { pal::BG.get() }))
+                .opacity(if why.is_some() { alpha::DISABLED } else { 1.0 });
+            if let Some(why) = why {
+                item = item.label(why.clone()).tooltip(crate::start::tip(why));
+            }
             list = list.child(
-                row_btn()
-                    .gap(px(sp::MD))
-                    .px(px(sp::MD))
-                    .py(px(sp::SM))
-                    .rounded(px(radius::MD))
-                    .bg(rgb(if on { pal::SELECTED.get() } else { pal::BG.get() }))
+                item
                     .test_id(&format!("term-cmd-{}", c.name))
                     .on_press(move || {
                         w.term.q.set(format!("/{name}"));
@@ -908,7 +940,8 @@ fn slash_list(w: Ws, v: Vec<TermCmd>) -> View {
                         focus(w);
                     })
                     .child(mono(format!("/{}", c.name)).text_color(rgb(pal::ACCENT_TEXT.get())).font_weight(font::weight::semibold()))
-                    .child(mono(c.args.clone()).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())))
+                    // The values left to type on this Device: not those it fills.
+                    .child(mono(spec_on(&c.args, dev.as_ref())).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())))
                     .child(ui(c.about.clone()).flex_1().min_w(px(0.0)).truncate().text_color(rgb(pal::MUTED.get())))
                     .child(
                         box_btn(size::BTN_XS, size::BTN_XS, radius::MD)
@@ -958,19 +991,29 @@ fn slash_list(w: Ws, v: Vec<TermCmd>) -> View {
 }
 
 /// The pinned commands, above the prompt: a click runs one (one that takes
-/// `<args>` is typed in the prompt instead); a right click opens Run, Edit…, Unpin.
+/// a value here, `<needed>` or `[optional]`, is typed in the prompt
+/// instead); a right click opens Run, Edit…, Unpin. One that does not run on
+/// this Device stays, greyed, with why.
 fn pins_row(w: Ws) -> View {
-    let k = kind_here(w);
-    let pins: Vec<TermCmd> = crate::commands::pins(w).into_iter().filter(|c| offered(c, k)).collect();
+    let pins: Vec<TermCmd> = crate::commands::pins(w);
+    let dev = device_name(w).and_then(|_| untracked(|| server(w)));
     // Only the pins, the commands and the Device's name are tracked: a Live
     // batch does not make the chips (and their tooltips) again.
     let dn = device_name(w).filter(|n| untracked(|| w.dev.get(n).is_some())).unwrap_or_else(|| "this Device".to_string());
     let mut row = view().flex_row().flex_wrap().items_center().gap(px(sp::SM)).pt(px(sp::SM)).pl(px(sp::XL2)).pr(px(sp::LG)).label("Pinned commands").test_id("term-pins");
     for c in &pins {
         let key = if c.key.is_empty() { String::new() } else { format!("  {}", key_label(&c.key)) };
-        let tip_text = if asks(w, c) { format!("Fill /{} in the prompt: it needs {}{key} · right-click for more", c.name, spec_on(&c.args, untracked(|| server(w)).as_ref())) } else { format!("Run /{} on {dn}{key} · right-click for more", c.name) };
+        let spec = spec_on(&c.args, dev.as_ref());
+        let why = not_here(w, c, dev.as_ref());
+        let tip_text = match &why {
+            // Greyed: a press runs it, which says why and runs nothing.
+            Some(y) => format!("{y}{key} · right-click for more"),
+            None if asks(w, c) => format!("Fill /{} in the prompt: it {} {spec}{key} · right-click for more", c.name, if needs_value(&spec) { "needs" } else { "takes" }),
+            None => format!("Run /{} on {dn}{key} · right-click for more", c.name),
+        };
         let (run_c, menu_c) = (c.clone(), c.clone());
         let mut chip = row_btn()
+            .opacity(if why.is_some() { alpha::DISABLED } else { 1.0 })
             .h(px(size::BTN_SM))
             .gap(px(sp::SM))
             .px(px(sp::MD))
@@ -983,8 +1026,11 @@ fn pins_row(w: Ws) -> View {
             .on_press(move || run_pinned(w, &run_c))
             .on_context_menu(move |e: &ContextMenuEvent| pin_menu(w, menu_c.clone(), e.page_position))
             .child(mono(format!("/{}", c.name)).text_size(px(font::SM)).font_weight(font::weight::semibold()).text_color(rgb(pal::ACCENT_TEXT.get())));
-        if !c.args.is_empty() {
-            chip = chip.child(mono(c.args.clone()).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())));
+        if let Some(y) = &why {
+            chip = chip.label(y.clone());
+        }
+        if !spec.is_empty() {
+            chip = chip.child(mono(spec).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())));
         }
         if !c.key.is_empty() {
             chip = chip.child(mono(key_label(&c.key)).text_size(px(font::XS)).text_color(rgb(pal::MUTED.get())));

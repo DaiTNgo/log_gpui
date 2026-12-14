@@ -279,7 +279,7 @@ fn edit_body(w: Ws, page: String) -> View {
                     .test_id("cmd-script"),
             )
             .child(ui("Sent to the Device each time it runs; nothing is installed there. One line per step; a line starting with / runs another command. Write {name} for a value that changes: typed when it runs, unless the Device has a Device Variable of that name.").whitespace_normal().mt(px(sp::SM)).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())))
-            .child(dynamic(move || vars_view(&untracked(|| draft(w, &pq)).map(|d| d.name).unwrap_or_default(), &script.get())))
+            .child(dynamic(move || vars_view(&untracked(|| draft(w, &pq)).map(|d| d.name).unwrap_or_default(), &script.get(), &w.dev.list.get())))
             .child(run_rules(w, pr));
     }
     let pp = page.clone();
@@ -378,7 +378,9 @@ fn btn(label: impl Into<String>, id: &str, primary: bool, press: impl Fn() + 'st
 /// What the command printed when it last ran from here: its first line
 /// (the command, its Device, where it is, Run again, Stop), "Run on" or the
 /// values asked when they are, the Device's questions while it connects,
-/// then each step's command line and what it printed. Not run yet: Run.
+/// then each step's command line and what it printed. Not run yet, or
+/// cancelled before it ran ("did not run", the Terminal's "Did not run /x"
+/// as its last line): Run.
 fn result_body(w: Ws, page: String) -> View {
     let selected = signal(String::new());
     let p0 = page.clone();
@@ -526,6 +528,9 @@ fn result_head(w: Ws, page: &str, d: &Draft, run: Option<&Run>) -> View {
     let p = page.to_string();
     if run.running() {
         v = v.child(btn("Stop", "cmd-res-stop", false, move || run::stop(w, &p)));
+    } else if run.status == Status::Cancelled {
+        // Not run: Run asks again (the Device kept), as before it was cancelled.
+        v = v.child(btn("Run", "cmd-res-run", true, move || run::run_here(w, &p, false)));
     } else {
         v = v.child(btn("Run again", "cmd-res-again", true, move || run::run_here(w, &p, true)));
     }
@@ -587,6 +592,8 @@ fn ask_values(w: Ws, page: &str) -> View {
     // Only what the chosen Device does not fill itself (its Device Variables).
     let spec = engine::spec_on(&c.args, d.dev.as_deref().and_then(|n| untracked(|| w.dev.get(n))).as_ref());
     let names = engine::arg_names(&spec).join(" ");
+    // A value asked here that other Devices fill themselves: say which (commands-review 11).
+    let elsewhere = engine::filled_by(&spec, &untracked(|| w.dev.list.get())).into_iter().map(|(v, by)| format!("{v} filled on {}", by.join(", "))).collect::<Vec<_>>().join(" · ");
     let (p1, p2, p3) = (page.to_string(), page.to_string(), page.to_string());
     let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
     on_key_with("escape", always, move |_| run::cancel(w, &p3));
@@ -625,6 +632,7 @@ fn ask_values(w: Ws, page: &str) -> View {
         )
         .child(btn("Run", "cmd-res-args-run", true, move || run::submit_args(w, &p2, &typed.get_untracked())))
         .child(ui("Esc cancels").text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())))
+        .child(if elsewhere.is_empty() { view() } else { view().pr(px(sp::MD)).test_id("cmd-res-ask-elsewhere").child(ui(elsewhere).text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get()))) })
 }
 
 /// "Run /restart on prod-2?" before a command that asks runs: Enter (or
@@ -682,8 +690,10 @@ fn result_menu(w: Ws, page: &str, sel: String, at: Point<Points>) {
     let _ = popup_menu_at(items, at);
 }
 
-/// The values the script takes, each typed when it runs.
-fn vars_view(name: &str, script: &str) -> View {
+/// The values the script takes, each typed when it runs; one that saved
+/// Devices fill themselves (a Device Variable of that name) says on which,
+/// as no Device is chosen in the form (commands-review 11).
+fn vars_view(name: &str, script: &str, devs: &[crate::device::Device]) -> View {
     let vars = vars_of(script);
     let mut list = view().mt(px(sp::XL2)).gap(px(sp::MD)).test_id("cmd-vars");
     for x in &vars {
@@ -692,11 +702,25 @@ fn vars_view(name: &str, script: &str) -> View {
                 .flex_row()
                 .items_center()
                 .gap(px(sp::LG))
+                .test_id(&format!("cmd-var-{x}"))
                 .child(mono(format!("{{{x}}}")).min_w(px(VAR_W)).text_size(px(font::MD)).text_color(rgb(pal::PLACEHOLDER.get())))
-                .child(ui(format!("typed when it runs, e.g. /{} {}", name.trim_start_matches('/'), vars.iter().map(|v| if v == x { "api" } else { "…" }).collect::<Vec<_>>().join(" "))).text_color(rgb(pal::MUTED.get()))),
+                .child(ui(var_text(name, x, &vars, devs)).text_color(rgb(pal::MUTED.get()))),
         );
     }
     list
+}
+
+/// What the form says of the value `x`: typed when it runs (with an
+/// example), or which saved Devices fill it and that it is asked elsewhere.
+fn var_text(name: &str, x: &str, vars: &[String], devs: &[crate::device::Device]) -> String {
+    let by: Vec<&str> = devs.iter().filter(|d| d.fills(x)).map(|d| d.name.as_str()).collect();
+    if by.is_empty() {
+        return format!("typed when it runs, e.g. /{} {}", name.trim_start_matches('/'), vars.iter().map(|v| if v == x { "api" } else { "…" }).collect::<Vec<_>>().join(" "));
+    }
+    if by.len() == devs.len() {
+        return format!("filled on {}: every saved Device has it", by.join(", "));
+    }
+    format!("filled on {}; asked elsewhere", by.join(", "))
 }
 
 /// The Set button and menu, the saved note, Run (on the form), the switch
@@ -938,5 +962,21 @@ mod tests {
         assert_eq!(args_for("restart {service}", ""), "<service>");
         assert_eq!(args_for("curl -d order={1}", "<order>"), "<order>");
         assert_eq!(args_for("df -h", "<x>"), "");
+    }
+
+    #[test]
+    fn the_form_says_which_devices_fill_a_value() {
+        use crate::device::Device;
+        let with = |n: &str| {
+            let mut d = Device::new(n, DevKind::Ssh);
+            d.variables = vec![("log_dir".into(), "/srv/logs".into())];
+            d
+        };
+        let vars = vec!["service".to_string(), "log_dir".to_string()];
+        let devs = vec![with("prod-1"), with("prod-2"), Device::new("lab", DevKind::Ssh)];
+        assert_eq!(var_text("tail", "log_dir", &vars, &devs), "filled on prod-1, prod-2; asked elsewhere");
+        assert_eq!(var_text("tail", "service", &vars, &devs), "typed when it runs, e.g. /tail api …");
+        assert_eq!(var_text("tail", "log_dir", &vars, &devs[..2]), "filled on prod-1, prod-2: every saved Device has it");
+        assert_eq!(var_text("tail", "log_dir", &vars, &[]), "typed when it runs, e.g. /tail … api");
     }
 }

@@ -30,6 +30,8 @@ pub enum Status {
     /// Why, when it says more than its lines: `exit 1`.
     Failed(String),
     Stopped,
+    /// Cancelled before it ran ("Run on", the values, or "Run /name on prod-2?").
+    Cancelled,
 }
 
 /// What a run from a Commands tab printed: each line with its kind (`You`
@@ -56,6 +58,7 @@ impl Run {
             Status::Failed(e) if e.is_empty() => "failed".to_string(),
             Status::Failed(e) => format!("failed · {e}"),
             Status::Stopped => "stopped".to_string(),
+            Status::Cancelled => "did not run".to_string(),
         }
     }
     /// The lines as they show, one per line.
@@ -254,12 +257,32 @@ pub fn confirmed(w: Ws, page: &str) {
 }
 
 /// Esc (or Cancel) on "Run on", on the values asked or on "Run /name on
-/// prod-2?": nothing runs.
+/// prod-2?": nothing runs. When it was about to run, the result says "Did not
+/// run /name", as the Terminal does (commands-review 14), instead of going
+/// back to "Not run yet"; the lines of a run before stay above it.
 pub fn cancel(w: Ws, page: &str) {
+    let Some(d) = draft(w, page) else { return };
+    // "Run on" from the Device in the first line only chooses: nothing was to run.
+    let would_run = d.picking == Some(true) || d.asking.is_some() || d.confirm.is_some();
     set_draft(w, page, |d| {
         d.picking = None;
         d.asking = None;
         d.confirm = None;
+    });
+    if !would_run {
+        return;
+    }
+    let note = (Kind::Note, format!("Did not run /{}", d.name));
+    w.cmds.runs.update(|m| match m.get_mut(page) {
+        Some(r) => {
+            r.lines.push(note);
+            if !r.running() {
+                r.status = Status::Cancelled;
+            }
+        }
+        None => {
+            m.insert(page.to_string(), Run { dev: d.dev.clone().unwrap_or_default(), status: Status::Cancelled, lines: vec![note], id: next_id() });
+        }
     });
 }
 
@@ -287,7 +310,9 @@ fn fail(w: Ws, page: &str, id: u64, why: String) {
 /// A value it needs left out: says which, and nothing runs (no connection).
 fn launch(w: Ws, page: &str, args: String) {
     let Some(dn) = draft(w, page).and_then(|d| d.dev) else { return };
-    if let Some(why) = command(w, page).and_then(|c| engine::missing_value(&c.name, &engine::spec_on(&c.args, w.dev.get(&dn).as_ref()), &args)) {
+    let on_dev = w.dev.get(&dn);
+    let refused = command(w, page).and_then(|c| engine::missing_value(&c.name, &engine::spec_on(&c.args, on_dev.as_ref()), &args).or_else(|| engine::extra_words(&c.name, &c.args, on_dev.as_ref(), &args, &c.run)));
+    if let Some(why) = refused {
         let id = next_id();
         w.cmds.runs.update(|m| {
             m.insert(page.to_string(), Run { dev: dn.clone(), status: Status::Failed(String::new()), lines: vec![(Kind::Err, why)], id });
