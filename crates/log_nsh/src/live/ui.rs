@@ -268,8 +268,10 @@ pub fn state_text(info: &Info) -> (String, u32) {
 
 /// The ⋯ menu of a Live Log Space (or one of its files), in the sidebar's
 /// order: on the space's row, its sources (Follow other files…, Reconnect
-/// while a file is lost, Open Device); then Download (Remote File) or Save
-/// output (Remote Command), Download remote files…, Open in new Log Space,
+/// while a file is lost, Open Device, and for each Live Glob Edit glob… and
+/// Stop watching or Resume watching); then Edit… (a Remote File added by its
+/// path; a file a Live Glob brought has its glob's items instead), Download
+/// (Remote File) or Save output (Remote Command), Download remote files…, Open in new Log Space,
 /// Copy path / Copy command; then Rename… and Remove from Log Space (a file
 /// of several) or Remove Log Space (Undo, no question). Pause, Clear and
 /// Load more are not here: they are in the top bar, the view and the Command
@@ -300,11 +302,26 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
         if let Some(d) = device {
             out.push(Item { sub: None, label: "Open Device", sep: false, run: Box::new(move || crate::devices::open(w, &d)) });
         }
+        // Its Live Globs: Edit glob…, and Stop watching or Resume watching.
+        out.extend(glob_items(w, id, super::edit::globs(w, id)));
     }
     let mut sep = !out.is_empty();
     match one.as_ref().map(|f| f.what.clone()) {
         Some(Follow::File(p)) => {
             let d = one.as_ref().map(|f| f.device.clone()).unwrap_or_default();
+            // Added by its path: Edit… changes it in place. Brought by a Live
+            // Glob: its glob's items (on the space's row they are there already).
+            if super::edit::kept_file(w, id, &d, &p).is_some() {
+                out.push(Item { sub: None, label: "Edit…", sep, run: Box::new(move || super::edit::edit_file(w, id, file_ix)) });
+                sep = false;
+            } else if let Target::File(..) = t {
+                let mut globs = glob_items(w, id, super::edit::globs_of_file(w, id, &d, &p));
+                if let Some(first) = globs.first_mut() {
+                    first.sep = sep;
+                    sep = false;
+                }
+                out.extend(globs);
+            }
             out.push(Item { sub: None, label: "Download", sep, run: Box::new(move || super::download(w, d.clone(), p.clone())) });
             sep = false;
         }
@@ -366,6 +383,46 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
         _ => out.push(Item { sub: None, label: "Remove Log Space", sep: false, run: Box::new(move || w.remove_space(id)) }),
     }
     Some(out)
+}
+
+/// Edit glob… and Stop watching or Resume watching, for the Live Globs
+/// `globs` of the Live Log Space `id`: one glob's items as they are; with
+/// several, each item is a submenu of the globs it applies to.
+pub(crate) fn glob_items(w: Ws, id: u64, globs: Vec<super::edit::GlobSpec>) -> Vec<Item> {
+    use super::edit::{edit_glob, set_glob_stopped};
+    let mut out = Vec::new();
+    match globs.as_slice() {
+        [] => {}
+        [g] => {
+            let (a, b, stopped) = (g.clone(), g.clone(), g.stopped);
+            out.push(Item { sub: None, label: "Edit glob…", sep: false, run: Box::new(move || edit_glob(w, id, &a)) });
+            out.push(Item { sub: None, label: if stopped { "Resume watching" } else { "Stop watching" }, sep: false, run: Box::new(move || set_glob_stopped(w, id, &b, !stopped)) });
+        }
+        many => {
+            let edit: Vec<MenuItem> = many
+                .iter()
+                .map(|g| {
+                    let g = g.clone();
+                    MenuItem::new(g.pat()).on_select(move || edit_glob(w, id, &g))
+                })
+                .collect();
+            out.push(Item { sub: Some(edit), label: "Edit glob", sep: false, run: Box::new(|| {}) });
+            for (stop, label) in [(true, "Stop watching"), (false, "Resume watching")] {
+                let sub: Vec<MenuItem> = many
+                    .iter()
+                    .filter(|g| g.stopped != stop)
+                    .map(|g| {
+                        let g = g.clone();
+                        MenuItem::new(g.pat()).on_select(move || set_glob_stopped(w, id, &g, stop))
+                    })
+                    .collect();
+                if !sub.is_empty() {
+                    out.push(Item { sub: Some(sub), label, sep: false, run: Box::new(|| {}) });
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The sign-in card: its width and padding, and its place under the window's top.

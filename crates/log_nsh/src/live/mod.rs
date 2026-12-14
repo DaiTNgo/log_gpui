@@ -16,6 +16,7 @@
 //! Command). Breaks show above rows: older lines that left the Live Window
 //! (with Load more), a cleared file, a rotated file, a lost connection.
 
+pub mod edit;
 pub mod held;
 pub mod picker;
 pub mod ui;
@@ -124,6 +125,8 @@ pub struct Live {
     /// Rows added while the view was scrolled up.
     pub unseen: Signal<usize>,
     pub pk: picker::PkState,
+    /// Edit… on a Remote File or a Live Glob.
+    pub edit: edit::EditState,
     running: Signal<bool>,
     /// The Device a Live Log Space is signing in to: its questions (password,
     /// host key) show as a dialog over the window while it asks.
@@ -138,7 +141,7 @@ impl Default for Live {
 
 impl Live {
     pub fn new() -> Self {
-        Live { info: signal(HashMap::new()), at_end: signal(true), unseen: signal(0), pk: picker::PkState::new(), running: signal(false), signin: signal(None) }
+        Live { info: signal(HashMap::new()), at_end: signal(true), unseen: signal(0), pk: picker::PkState::new(), edit: edit::EditState::new(), running: signal(false), signin: signal(None) }
     }
 }
 
@@ -200,6 +203,9 @@ pub fn sidebar(w: Ws, id: u64) -> Option<SidebarInfo> {
         }
     };
     devices.truncate(total);
+    // A Stopped Live Glob adds no new files: the tooltip says so (its files read on).
+    let stopped: Vec<String> = edit::globs(w, id).into_iter().filter(|g| g.stopped).map(|g| g.pat()).collect();
+    let tooltip = if stopped.is_empty() { tooltip } else { format!("{tooltip} · stopped watching {}", stopped.join(", ")) };
     Some(SidebarInfo { state, tooltip, devices })
 }
 
@@ -734,7 +740,7 @@ fn anchor_bookmarks(w: Ws, id: u64, ls: &LiveSpace) -> Vec<Anchored> {
                     p => Some(p as usize - 1),
                 };
                 let lines = b.rows.iter().filter_map(|&r| ls.line_at(r, old)).collect();
-                let gone = b.gone.iter().filter_map(|g| Some(crate::marks::Gone { file: ls.file_now(g.file)?, ..g.clone() })).collect();
+                let gone = b.gone.iter().filter_map(|g| Some(crate::marks::Gone { file: ls.same_file(g.file)?, ..g.clone() })).collect();
                 Anchored { id: b.id, part, lines, gone }
             })
             .collect()
@@ -1074,6 +1080,7 @@ pub fn install(w: Ws) {
     register(w);
     picker::install(w);
     picker::install_leave(w);
+    edit::install(w);
 }
 
 /// What the Terminal takes before a command runs on the Live Log Space

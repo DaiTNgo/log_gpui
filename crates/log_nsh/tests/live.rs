@@ -249,7 +249,7 @@ fn live_log_spaces() {
     // A file of it: no sources, no Pause, Clear or Load more.
     app.right_click("id:space-1-file-0").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Download", "Open in new Log Space", "Copy path", "Rename…", "Remove from Log Space"]);
+    assert_eq!(menu(&app), vec!["Edit…", "Download", "Open in new Log Space", "Copy path", "Rename…", "Remove from Log Space"]);
     app.close_menu().unwrap();
     // Lost: Reconnect shows, and tries at once on that space; the space shown does not change.
     let asked = |f: &FakeRemote| f.told(APP).iter().filter(|c| **c == SourceCommand::Reconnect).count();
@@ -276,7 +276,7 @@ fn live_log_spaces() {
     // The one-file space shown: its sources, then its file's items.
     app.right_click(&newest_row(&app)).unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Follow other files…", "Open Device", "Download", "Copy path", "Rename…", "Remove Log Space"]);
+    assert_eq!(menu(&app), vec!["Follow other files…", "Open Device", "Edit…", "Download", "Copy path", "Rename…", "Remove Log Space"]);
     app.close_menu().unwrap();
     let load_more = right_edge(&app, "id:live-load-more");
     app.press("id:live-load-more").unwrap();

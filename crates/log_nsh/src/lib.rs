@@ -314,6 +314,7 @@ pub fn App() -> impl IntoElement {
             .child(bottom::windows(w))
             .child(picker_ui::picker_overlay(w))
             .child(space_ask::overlay(w))
+            .child(live::edit::overlay(w))
             .child(live::ui::sign_in_overlay(w))
             // Files or folders dropped anywhere on the window open as a new Log Space.
             .on_file_drop(move |e: &nsh_core::element::FileDropEvent| w.drop_files(e))
