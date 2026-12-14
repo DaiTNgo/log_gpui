@@ -1000,8 +1000,8 @@ fn start_list(w: Ws) -> View {
                 (None, None, 1) => if is_archive_name(&r.paths[0].to_string_lossy()) { ZIP } else { ic::FILE },
                 _ => ic::STATIC,
             };
-            let name = match (&r.glob, r.paths.as_slice()) {
-                (Some(g), _) => g.rsplit('/').next().unwrap_or(g).to_string(),
+            let name = match (r.glob_name(), r.paths.as_slice()) {
+                (Some(g), _) => g.to_string(),
                 (None, [one]) => one.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| r.name.clone()),
                 _ => r.name.clone(),
             };

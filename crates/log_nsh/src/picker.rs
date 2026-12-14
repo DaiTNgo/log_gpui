@@ -171,6 +171,20 @@ impl Recent {
             (None, many) => format!("{} files", many.len()),
         }
     }
+
+    /// The last part of its glob (`*.log`), if it has one.
+    pub fn glob_name(&self) -> Option<&str> {
+        self.glob_name_on(Platform::current())
+    }
+
+    /// [`Self::glob_name`] for a given platform: a Device's glob splits on
+    /// `/`; one of this computer's splits by its rules, so on Windows `\`
+    /// separates too (`C:\logs\*.log`).
+    fn glob_name_on(&self, platform: Platform) -> Option<&str> {
+        let g = self.glob.as_deref()?;
+        let backslash = self.device.is_none() && platform == Platform::Windows;
+        Some(g.rsplit(|c: char| c == '/' || (backslash && c == '\\')).next().unwrap_or(g))
+    }
 }
 
 /// Seconds since the epoch.
@@ -434,5 +448,19 @@ mod tests {
         assert_eq!(ago(0, 10), "");
         assert_eq!(ago(100, 100 + 7200), "2 h");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_glob_is_named_by_its_last_part_by_the_rules_of_where_it_is() {
+        let local = Recent { glob: Some(r"C:\logs\*.log".into()), ..Default::default() };
+        assert_eq!(local.glob_name_on(Platform::Windows), Some("*.log"));
+        assert_eq!(Recent { glob: Some("C:/logs/*.log".into()), ..Default::default() }.glob_name_on(Platform::Windows), Some("*.log"));
+        assert_eq!(Recent { glob: Some("/var/log/*.log".into()), ..Default::default() }.glob_name_on(Platform::MacOs), Some("*.log"));
+        // A Device's paths use `/` whatever this computer is; `\` is part of a name there.
+        let remote = Recent { glob: Some("/var/log/api/*.log".into()), device: Some("prod-2".into()), ..Default::default() };
+        assert_eq!(remote.glob_name_on(Platform::Windows), Some("*.log"));
+        let odd = Recent { glob: Some(r"/var/log/a\b*.log".into()), device: Some("prod-2".into()), ..Default::default() };
+        assert_eq!(odd.glob_name_on(Platform::Windows), Some(r"a\b*.log"));
+        assert_eq!(Recent::default().glob_name_on(Platform::Windows), None);
     }
 }
