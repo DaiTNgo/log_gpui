@@ -93,6 +93,7 @@ mod log_format_ui;
 mod page;
 mod perf_monitor;
 mod pretty;
+mod cmd_args;
 mod palette_ui;
 mod devices;
 mod picker_ui;

@@ -8,9 +8,6 @@
 //! before anything runs ([`check`]): an argument it does not take, one of the
 //! wrong type, one required and missing. Every problem is named in one error,
 //! so an agent fixes its call at once.
-//!
-//! (Here with the Terminal Commands' module for now; it is about the Command
-//! Palette's Commands, `palette_ui::Command`.)
 
 // Used once `Command` takes `args` and `run_command` checks them (tasks 4.1, 7.4).
 #![allow(dead_code)]
