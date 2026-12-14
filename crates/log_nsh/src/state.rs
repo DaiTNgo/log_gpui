@@ -5,7 +5,7 @@
 //! Each part of the UI (`left_dock`, `right_dock`, ...) is a function of a
 //! `Ws`: it reads and writes these signals and calls these actions.
 
-use crate::file::{GoTo, Stats, clock, fmt_clock, parse_go_to};
+use crate::file::{GoTo, Stats, parse_go_to};
 use crate::filter_hl::{ColInfo, Latest, Paints, Passing};
 use crate::focus_pane::{FTab, Listed};
 use crate::kit::ic;
@@ -958,27 +958,6 @@ impl Ws {
                     toast.set(None);
                 }
             })
-        });
-    }
-
-    pub fn go_to_time(self) {
-        let Ws { file, selected, gt_q, .. } = self;
-        let show_line = move |n: usize| self.show_line(n);
-        let gt_target = move || self.gt_target();
-        let (Some(target), Some(sp)) = (gt_target(), file.get()) else { return };
-        let f = sp.space.clone();
-        let typed = gt_q.get().trim().to_string();
-        spawn(async move {
-            let f2 = f.clone();
-            let Ok(Some((n, ts))) = blocking(move || f.first_at_or_after(target)).await else { return };
-            let prev = selected.get();
-            show_line(n);
-            gt_q.set(String::new());
-            // The clock part of what was typed (`2026-12-08 10:06` -> `10:06`); a relative `-15m` always says where it landed.
-            let typed_clock = typed.rsplit([' ', 'T']).next().unwrap_or(&typed);
-            let after = if !typed.starts_with('-') && clock(&ts).starts_with(typed_clock) { String::new() } else { format!(" — first line after {}", fmt_clock(target)) };
-            let src = f2.raw(n).map(|(_, src)| src).unwrap_or_default();
-            self.did(format!("Went to {ts} · {src}{after}"), Undo::Line(prev));
         });
     }
 

@@ -77,7 +77,11 @@ fn tip_box(tip: impl IntoReactive<SharedString>) -> View {
 /// Go to time, right of Search: jumps to the first line at or after a moment, never narrows.
 pub fn go_to_field(w: Ws) -> View {
     let Ws { gt_q, gt_field, .. } = w;
-    let go_to_time = move || w.go_to_time();
+    // Enter, or ↵: Go to Time's Command with what was typed (one way to go there).
+    let go_to_time = move || {
+        let cx = crate::cmd_ctx::Ctx::shown(w).with_args(serde_json::json!({ "time": gt_q.get_untracked() }));
+        let _ = crate::palette_ui::go_to_time(&cx);
+    };
     let gt_read = move || w.gt_read();
     let gt_target = move || w.gt_target();
     // Red while the text is no time, or a time outside the file; blue while it is one.
@@ -193,7 +197,9 @@ pub fn search_field(w: Ws) -> View {
     } = w;
     let me = element_ref();
     let bad = move || search.error.with(|e| e.is_some());
-    let step = move |forward: bool| crate::search::step(w, forward);
+    let step = move |forward: bool| {
+        let _ = crate::search::step(&crate::cmd_ctx::Ctx::shown(w), forward);
+    };
     let tip = move || {
         let shift_enter = shift_enter();
         SharedString::from(match search.error.get() {

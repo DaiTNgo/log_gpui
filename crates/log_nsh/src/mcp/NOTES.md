@@ -222,3 +222,55 @@ the shown tab's value only (`ViewState::capture`/`apply` on a tab switch).
   user's view where it lives (the window's signals while its tab shows, else
   the `ViewState` its Log Space keeps).
 - Group colours: `agent_group::group_colors()` (see its comment).
+
+## Commands on a `Ctx` (tasks 4.1, 4.3, 4.4, 4.6–4.8)
+
+For the MCP tools wave (7.4, 7.5) and task 4.5.
+
+- `cmd_ctx::Ctx { w, view: ViewId, args: Value, actor: Option<String> }`.
+  `Ctx::shown(w)` (Shortcut, Command Palette: the View shown, no args),
+  `Ctx::on(w, view, args, actor)` (MCP), `cx.with_args(json)` (a dialog
+  confirmed). Helpers: `on_screen()`, `tab_view() -> Result<TabView>` (Err
+  for the user's View while an Agent Tab shows, or a closed tab),
+  `window() -> Result<Ws>` (Err `OFF_SCREEN` when not shown), `has_args`,
+  `arg/text/flag(name)`, `show_line(n)` (on screen `w.show_line`, else
+  only the View's `selected`), `note(text) -> {"message": text}` (says it
+  on the status bar only on screen).
+- `palette_ui::Command` gained `args: &'static [Arg]`, `asks`, `needs:
+  mcp::Level` (default Control), `palette` (false: left out of the
+  palette list), `scope: Scope { View, Window, Unconverted }`, and `run:
+  Run = Rc<dyn Fn(&Ctx) -> Result<Value, String>>`; run it with
+  `c.call(&cx)`. Constructors: `Command::view(id, group, title, fn(&Ctx))`,
+  `Command::window(.., fn(Ws))` (only on the View shown),
+  `Command::shared(.., fn(Ws))` (a setting: any View), `Command::new(..,
+  fn(Ws))` = the adapter `from_ws` (`Scope::Unconverted`, task 4.9).
+- `palette_ui::available(w, view, c)` / `Here::of(w, view)`: a View not
+  shown refuses Window and Unconverted Commands (`OFF_SCREEN`, "runs only
+  on the tab shown (not moved to a View yet)").
+- `run_command` today: `Ctx::shown`, `gate(c.needs)`, `available`, then
+  `cmd_args::check(None, c.args)` (so a Command with a required arg is
+  refused instead of opening a dialog), then merges the object the Command
+  returns into its answer. Wave 7 swaps in `target` -> `ViewId` and the
+  sent `args` (`view_testing::run_command` shows the shape).
+- A Command asks only without `args`: no args from a Shortcut opens the
+  dialog/field; the dialog calls the same function with `args` (Go to
+  Time's field, Color…'s menu, Export Lines' save dialog).
+- Async work (Next/Previous Error, Go to Time) runs under the View's
+  owner and returns `Null`/`{"time"}` at once: the row is known later
+  (task 7.3's `on_ui_until` can wait on the View's `selected`).
+- Scope of each converted group: View — Navigate, `search.find` (`text`,
+  `regex`), `search.regex`, `bookmark.add_lines`/`add_to_last` (the View's
+  selected line, `by` = actor), `focus_pane.find` (`text`, `regex`),
+  `focus_pane.toggle_find_filter`, `live.pause`/`clear`/`load_more`;
+  shared — `inspector.toggle_pretty`, `focus_pane.toggle_search_highlight`;
+  Window — `panel.*`, `inspector.toggle`, the Bottom View's, `marker.add`,
+  `highlight.add_everywhere`, `highlight.color` (`color`, `everywhere`),
+  `focus_pane.save_lines` (`path`), the other `focus_pane.*`,
+  `live.follow`, `live.follow_other`.
+- Still the adapter (4.5): Workspace, Dock, Theme, Devices, Log Format,
+  Diagnostics, Commands, Terminal, Performance Monitor. Those that ask
+  without args (the 4.8 test names them): `workspace.open`,
+  `workspace.quick_connect`, `devices.add`, `devices.import_ssh`,
+  `theme.select`, `log_format.edit_this`, `diagnostics.save`,
+  `commands.add_set`, `commands.import`, `live.follow_other`.
+- `on: fn(Ws) -> bool` still reads the window (the View shown).

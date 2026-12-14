@@ -280,14 +280,15 @@ pub fn install(w: Ws) {
     crate::bookmarks::keep_lists(w);
     effect(move || fix_open(w));
     auto_show(w);
+    // The Bottom View is the window's: its Commands run where it shows.
     for (id, title, k, to) in COMMANDS {
-        w.palette.add(Command { log_only: true, ..Command::new(id, "Bottom View", title, move |w| move_command(w, k, to)) });
+        w.palette.add(Command { log_only: true, ..Command::window(id, "Bottom View", title, move |w| move_command(w, k, to)) });
     }
     // ⌘I and ⌃` hide what they show (the same ids as the commands they replace).
-    w.palette.add(Command { keymap: Some(log_core::keymap::Command::ToggleInspector), log_only: true, on: Some(|w| in_sight(w, FpTab::Inspector)), ..Command::new("inspector.toggle", "Inspector", "Show / Hide", |w| toggle_part(w, FpTab::Inspector)) });
-    w.palette.add(Command { key: "ctrl+`".into(), log_only: true, on: Some(|w| in_sight(w, FpTab::Terminal)), ..Command::new("terminal.toggle", "Terminal", "Show / Hide", |w| toggle_part(w, FpTab::Terminal)) });
-    w.palette.add(Command { log_only: true, ..Command::new("bottom_view.reset", "Bottom View", "Reset Panel Layout", reset) });
-    w.palette.add(Command { log_only: true, ..Command::new("bottom_view.new_bookmarks", "Bottom View", "New Bookmarks", crate::bookmarks::new_list) });
+    w.palette.add(Command { keymap: Some(log_core::keymap::Command::ToggleInspector), log_only: true, on: Some(|w| in_sight(w, FpTab::Inspector)), ..Command::window("inspector.toggle", "Inspector", "Show / Hide", |w| toggle_part(w, FpTab::Inspector)) });
+    w.palette.add(Command { key: "ctrl+`".into(), log_only: true, on: Some(|w| in_sight(w, FpTab::Terminal)), ..Command::window("terminal.toggle", "Terminal", "Show / Hide", |w| toggle_part(w, FpTab::Terminal)) });
+    w.palette.add(Command { log_only: true, ..Command::window("bottom_view.reset", "Bottom View", "Reset Panel Layout", reset) });
+    w.palette.add(Command { log_only: true, ..Command::window("bottom_view.new_bookmarks", "Bottom View", "New Bookmarks", crate::bookmarks::new_list) });
 }
 
 /// (id, title, part, place) of each "Move … to …" command. Right keeps the

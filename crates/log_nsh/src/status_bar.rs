@@ -73,7 +73,9 @@ fn log_status_bar(w: Ws) -> View {
             .py(px(sp::XXS))
             .rounded(px(radius::MD))
             .label(if error { "Errors — go to the next one" } else { "Warnings — go to the next one" })
-            .on_press(move || crate::palette_ui::jump_marked(w, if error { crate::file::ERROR_MARK } else { crate::file::WARN_MARK }, true))
+            .on_press(move || {
+                let _ = crate::palette_ui::jump_marked(&crate::cmd_ctx::Ctx::shown(w), if error { crate::file::ERROR_MARK } else { crate::file::WARN_MARK }, true);
+            })
             .test_id(if error { "errors" } else { "warnings" })
             .child(view().w(px(size::DOT)).h(px(size::DOT)).rounded(px(if error { 1.0 } else { radius::FULL })).bg(rgb(if error { pal::ERROR.get() } else { pal::WARN_DOT.get() })))
             .child(
