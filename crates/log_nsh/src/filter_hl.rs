@@ -647,7 +647,10 @@ pub fn start_view(v: TabView, w: Ws) {
             return;
         };
         let mut f = filter.get();
+        // `set_time_range` un-pauses (an edit of the user's); here it only reads.
+        let paused = f.paused;
         f.set_time_range(&time_from.get(), &time_to.get());
+        f.paused = paused;
         let seq = next_work();
         runs.pass_seq.set(seq);
         let (id, space) = (sp.key(), sp.space);
