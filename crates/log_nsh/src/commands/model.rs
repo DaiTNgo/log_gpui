@@ -336,6 +336,17 @@ pub fn load(root: Option<PathBuf>, project: Option<PathBuf>) -> Loaded {
 }
 
 impl Loaded {
+    /// What the Commands dock shows: the commands without their steps, and
+    /// without the files' stamps. A keystroke in a Script changes only those,
+    /// so a memo of this stays equal and the dock's rows are not made again.
+    pub fn without_steps(&self) -> Loaded {
+        let mut l = self.clone();
+        l.stamp.clear();
+        for c in l.cmds.iter_mut().chain(l.sets.iter_mut().flat_map(|s| s.cmds.iter_mut())) {
+            c.run.clear();
+        }
+        l
+    }
     /// The Set a command comes from.
     pub fn set_of(&self, from: &Source) -> Option<&CmdSet> {
         let f = from.file()?;
