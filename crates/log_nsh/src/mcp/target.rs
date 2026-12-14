@@ -11,11 +11,22 @@
 //! [`enter`] starts a call of a group: the group's chip shows its busy mark
 //! until the call ends ([`Busy`] dropped), and the group's name goes into
 //! the app's log line of the call ([`Who`]).
+//!
+//! The Agent Tab a call runs on is "being called" until it ends ([`Calls`],
+//! `live::call`, live-tab-watch decision 6): its Log Space reads while the
+//! call runs, and only then unless it shows or is on Watch. One that read
+//! nothing (a Warm or Dormant Tab) catches up first: [`enter`] answers once
+//! it has (a Dormant one is read again), so the call then runs on every
+//! line written meanwhile.
 
 use crate::agent_group::DEFAULT_NAME;
+use crate::cmd_ctx::acting;
 use crate::mcp::bridge::WsHandle;
+use crate::mcp::gate::{Level, gate};
+use crate::saved::SpaceKind;
 use crate::state::{GroupId, ViewId, Ws};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// `target`'s word for the tab the user is looking at.
 pub const USER: &str = "user";
@@ -108,24 +119,136 @@ impl Who {
     }
 }
 
+/// The longest a call waits for its Agent Tab to catch up: past it, the
+/// call runs on what was read by then.
+pub const CATCH_UP_MAX: Duration = Duration::from_secs(30);
+
+/// How often a call looks whether its Agent Tab caught up.
+const CATCH_UP_POLL: Duration = Duration::from_millis(100);
+
+/// The Agent Tabs a call runs on ("being called", `live::call`), each with
+/// when it began to catch up (None: it read already); None once the call
+/// ended. Filled and let go on the UI thread, in the bridge's order: a tab
+/// opened after its call ended (a read that outlived it) is not called.
+#[derive(Clone)]
+pub struct Calls(Arc<Mutex<Option<Vec<(ViewId, Option<Instant>)>>>>);
+
+impl Default for Calls {
+    fn default() -> Self {
+        Calls(Arc::new(Mutex::new(Some(Vec::new()))))
+    }
+}
+
+impl Calls {
+    fn list(&self) -> std::sync::MutexGuard<'_, Option<Vec<(ViewId, Option<Instant>)>>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// On the UI thread: the call runs on Agent Tab `view` (once per call).
+    /// Its Log Space reads until the call ends; a Dormant one is read again
+    /// (`reread`; false: the caller reads it itself, as `open_tab` does), on
+    /// a Device with Allow devices and that Device's box, as `open_tab`
+    /// asks. Not an Agent Tab: nothing.
+    pub fn add(&self, w: Ws, view: ViewId, reread: bool) -> Result<(), String> {
+        let (ended, had) = {
+            let l = self.list();
+            (l.is_none(), l.iter().flatten().any(|(v, _)| *v == view))
+        };
+        if ended || had {
+            return Ok(());
+        }
+        let Some(t) = w.tabs.with_untracked(|v| v.iter().find(|t| !t.is_user() && t.view == view).copied()) else { return Ok(()) };
+        let Some(kind) = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == t.space).map(|e| e.kind)) else { return Ok(()) };
+        let dormant = reread && crate::live::call::is_dormant(w, t.space);
+        if dormant && kind == SpaceKind::Live {
+            if let Some(dev) = crate::mcp::groups::live_device(w, t.space) {
+                gate(w, Level::Devices, Some(&dev)).map_err(|why| format!("Agent Tab {} read nothing since its last call (Dormant): reading it again connects to {dev}. {why}", tab_id(view)))?;
+            }
+        }
+        let since = crate::live::call::begin(w, view);
+        if let Some(l) = self.list().as_mut() {
+            l.push((view, since));
+        }
+        if dormant {
+            let actor = actor_of(w, t.group);
+            match kind {
+                SpaceKind::Live => acting(Some(&actor), || crate::state::quietly(|| crate::live::reopen(w, t.space))),
+                SpaceKind::Static => w.read_quietly(
+                    Some(t.space),
+                    Vec::new(),
+                    None,
+                    Box::new(move |_: Ws, r: Result<u64, String>| {
+                        if let Err(e) = r {
+                            log::warn!("Agent Tab {}: reading its Log Space again failed: {e}", view.0);
+                        }
+                    }),
+                ),
+            }
+        }
+        Ok(())
+    }
+
+    /// Those still to catch up, with when they began.
+    fn catching_up(&self) -> Vec<(ViewId, Instant)> {
+        self.list().iter().flatten().filter_map(|(v, since)| since.map(|s| (*v, s))).collect()
+    }
+
+    /// On the UI thread: the call ended. Its Agent Tabs are no longer
+    /// called (they stop reading unless they read for another reason).
+    fn end(&self, w: Ws) {
+        let ended = self.list().take();
+        for (view, _) in ended.unwrap_or_default() {
+            crate::live::call::end(w, view);
+        }
+    }
+}
+
 /// A call of a group under way (task 8.4): its chip shows the busy mark
 /// until this is dropped, however the call ends (answered, failed, the
-/// client gone).
+/// client gone). The Agent Tabs it runs on ([`Calls`]) stop being called
+/// then.
 pub struct Busy {
     ui: WsHandle,
     group: Arc<Mutex<Option<GroupId>>>,
+    pub calls: Calls,
 }
 
 impl Drop for Busy {
     fn drop(&mut self) {
-        let group = self.group.clone();
+        let (group, calls) = (self.group.clone(), self.calls.clone());
         // After the job that counted the call (the channel keeps the order);
         // a job skipped because the caller went counted nothing.
         self.ui.post(move |w| {
             if let Some(g) = group.lock().unwrap_or_else(|e| e.into_inner()).take() {
                 w.group_busy(g, false);
             }
+            calls.end(w);
         });
+    }
+}
+
+impl Busy {
+    /// Waits until each Agent Tab the call runs on that read nothing
+    /// before caught up (`live::call::caught_up`), at most
+    /// [`CATCH_UP_MAX`]; at once when none did.
+    pub async fn caught_up(&self) {
+        let waiting = self.calls.catching_up();
+        if waiting.is_empty() {
+            return;
+        }
+        let end = Instant::now() + CATCH_UP_MAX;
+        loop {
+            let these = waiting.clone();
+            match self.ui.on_ui(move |w| these.iter().all(|(v, since)| crate::live::call::caught_up(w, *v, *since))).await {
+                Ok(true) | Err(_) => return,
+                Ok(false) => {}
+            }
+            if Instant::now() >= end {
+                log::warn!("MCP call: an Agent Tab did not catch up within {} s; the call runs on what was read", CATCH_UP_MAX.as_secs());
+                return;
+            }
+            tokio::time::sleep(CATCH_UP_POLL).await;
+        }
     }
 }
 
@@ -133,23 +256,32 @@ impl Drop for Busy {
 /// `target` Agent Tab, shows its busy mark while the [`Busy`] lives, and
 /// its name goes into `who`. A call of no group counts nothing. `Err`: the
 /// code names a closed group.
+///
+/// Its `target` Agent Tab is being called while the [`Busy`] lives (its
+/// Log Space reads); one that read nothing (Warm, Dormant) catches up
+/// before this answers (live-tab-watch decision 6).
 pub async fn enter(ui: &WsHandle, code: Option<String>, target: Option<String>, who: &Who) -> Result<Busy, String> {
-    let busy = Busy { ui: ui.clone(), group: Arc::new(Mutex::new(None)) };
-    let (slot, who) = (busy.group.clone(), who.clone());
+    let busy = Busy { ui: ui.clone(), group: Arc::new(Mutex::new(None)), calls: Calls::default() };
+    let (slot, who, calls) = (busy.group.clone(), who.clone(), busy.calls.clone());
     ui.on_ui(move |w| -> Result<(), String> {
+        let view = target.as_deref().and_then(parse_tab);
         let g = match group_of(w, code.as_deref())? {
             Some(g) => Some(g),
-            None => target.as_deref().and_then(parse_tab).and_then(|v| agent_tab_group(w, v)).flatten(),
+            None => view.and_then(|v| agent_tab_group(w, v)).flatten(),
         };
         if let Some(g) = g.filter(|g| w.group(*g).is_some()) {
             who.set(actor_of(w, Some(g)));
             w.group_busy(g, true);
             *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(g);
         }
+        if let Some(v) = view {
+            calls.add(w, v, true)?;
+        }
         Ok(())
     })
     .await
     .map_err(|e| e.to_string())??;
+    busy.caught_up().await;
     Ok(busy)
 }
 

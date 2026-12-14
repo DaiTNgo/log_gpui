@@ -16,6 +16,7 @@
 //! Command). Breaks show above rows: older lines that left the Live Window
 //! (with Load more), a cleared file, a rotated file, a lost connection.
 
+pub mod call;
 pub mod held;
 pub mod new_lines;
 pub mod picker;
@@ -24,7 +25,7 @@ pub mod watch;
 
 // What live-tab-watch groups 2, 4 and 5 build on (the tab's sign, Agent Tabs).
 #[allow(unused_imports)]
-pub use watch::{Reason, WATCH_MAX, can_watch, has_command, is_watched, new_errors, reads_hidden, reads_now, set_watch, toggle_watch, watch_of};
+pub use watch::{Reason, WATCH_FULL, WATCH_MAX, can_watch, has_command, is_watched, new_errors, reads_hidden, reads_now, set_watch, tab_name, toggle_watch, watch_full, watch_of};
 pub use new_lines::has_new_lines;
 
 use crate::cmd_ctx::Ctx;
@@ -514,18 +515,27 @@ pub fn stop(w: Ws, id: u64) {
 /// The Live Log Space `id` becomes a Dormant Tab (past the Warm Tab Budget,
 /// `crate::warm`): its sources close, the lines it held go (its Bookmarks
 /// keep them as no longer held) and its Live Globs stop watching, but the
-/// connection to its Device stays while a tab of it is open. Chosen again,
-/// it follows again from its sources ([`reopen`]).
+/// connection to its Device stays while a tab of the user's of it is open.
+/// Its Agent Tabs alone do not keep it (live-tab-watch decision 6): their
+/// next call connects again ([`uses_device`]). Chosen again, it follows
+/// again from its sources ([`reopen`]).
 pub fn let_go(w: Ws, id: u64) {
     crate::activity::record("live-dormant", "a Live Log Space went Dormant".to_string());
-    let _ = let_go_lines(w, id);
+    let mut left = let_go_lines(w, id);
+    left.extend(sources_devices(w, id));
     watch::forget(w, id);
+    left.sort();
+    left.dedup();
+    for d in left {
+        crate::devices::release(w, &d);
+    }
 }
 
 /// What [`stop`] and [`let_go`] share: the sources close, the lines go.
 /// The Devices it read from.
 fn let_go_lines(w: Ws, id: u64) -> Vec<String> {
     STOPS.with(|s| *s.borrow_mut().entry(id).or_insert(0) += 1);
+    call::forget(id);
     let mut left: Vec<String> = Vec::new();
     if let Some(ls) = SPACES.with(|s| s.borrow_mut().remove(&id)) {
         let ls = lock(&ls);
@@ -565,14 +575,16 @@ fn sources_devices(w: Ws, id: u64) -> Vec<String> {
     })
 }
 
-/// Whether a Live Log Space uses the Device `name`: one reading now, or a
-/// tab of one that reads nothing now (a Warm or Dormant Tab keeps the
-/// connection; closing its last tab ends it).
+/// Whether a Live Log Space uses the Device `name`: one reading now (or
+/// Warm: its sources Paused), or a tab of the user's of one that reads
+/// nothing now (a Dormant Tab keeps the connection; closing its last tab
+/// ends it). An Agent Tab alone does not keep it (live-tab-watch decision
+/// 6): one on Watch or being called reads, and counts as such.
 pub fn uses_device(w: Ws, name: &str) -> bool {
     if w.live.info.with_untracked(|m| m.values().any(|i| i.files.iter().any(|f| f.device == name))) {
         return true;
     }
-    let tabbed: Vec<u64> = w.tabs.with_untracked(|v| v.iter().map(|t| t.space).collect());
+    let tabbed: Vec<u64> = w.tabs.with_untracked(|v| v.iter().filter(|t| t.is_user()).map(|t| t.space).collect());
     tabbed.into_iter().any(|id| sources_devices(w, id).iter().any(|d| d == name))
 }
 
@@ -746,6 +758,10 @@ fn take_in(w: Ws, id: u64, ls: &Shared, changed: bool, prepared: Option<Prepared
         return;
     }
     let tried = prepared.is_some();
+    if changed || tried {
+        // An Agent Tab's call waits until nothing more comes (`call::caught_up`).
+        call::fed(id);
+    }
     let (built, kept) = match prepared {
         Some(p) => {
             let mut g = lock(ls);
@@ -1229,9 +1245,10 @@ pub fn rows_held(id: u64, part: Option<usize>, lines: &[(usize, i64)]) -> Vec<us
     read_space(id, |s| s.rows_held(lines, part)).unwrap_or_default()
 }
 
-/// The Live commands of the Command Palette (Pause/Resume, Clear, Load more, Follow).
-/// Pause, Clear and Load more act on the Live Log Space of the View of the
-/// run (shown or not: a Live Log Space is one for every tab on it); Follow
+/// The Live commands of the Command Palette (Pause/Resume, Clear, Load more,
+/// Follow, Watch). Pause, Clear and Load more act on the Live Log Space of
+/// the View of the run (shown or not: a Live Log Space is one for every tab
+/// on it); Watch on the tab of that View (an agent's on its Agent Tab); Follow
 /// moves the window's list, Follow other files… opens the picker: only
 /// where they show.
 pub fn register(w: Ws) {
@@ -1242,6 +1259,37 @@ pub fn register(w: Ws) {
     w.palette.add(Command { log_only: true, ..Command::view("live.load_more", "Live", "Load more", load_more_cmd) });
     w.palette.add(Command { keymap: Some(K::ToggleFollow), log_only: true, ..Command::window("live.follow", "Live", "Follow newest lines", follow_end) });
     w.palette.add(Command { log_only: true, asks: true, args: FOLLOW_OTHER_ARGS, ..Command::view("live.follow_other", "Live", "Follow other files…", follow_other_cmd) });
+    w.palette.add(Command { log_only: true, on: Some(watch::shown_watched), args: WATCH_ARGS, ..Command::view("live.watch", "Live", "Watch", watch_cmd) });
+}
+
+/// What Watch takes (an agent turning it on or off on one of its tabs).
+const WATCH_ARGS: &[crate::cmd_args::Arg] = &[crate::cmd_args::Arg::optional(
+    "on",
+    crate::cmd_args::ArgKind::Bool,
+    "true puts the tab on Watch (it reads on while not shown; at most 3 tabs at once, the user's counted), false takes it off; without, it switches.",
+)];
+
+/// Watch: the tab of the View of `cx` (the tab shown, or an Agent Tab)
+/// goes on Watch or off it, as from its menu (live-tab-watch decision 6):
+/// `on` says which, else it switches. Refused on a tab of a Static Log
+/// Space, of one with a Remote Command (it reads anyway), and past 3 tabs
+/// on Watch, naming them.
+fn watch_cmd(cx: &Ctx) -> Result<Value, String> {
+    let w = cx.w;
+    // The user's View only while it shows (an error otherwise).
+    cx.tab_view()?;
+    let i = if cx.view.is_user() { w.shown_tab() } else { w.tabs.with_untracked(|v| v.iter().position(|t| !t.is_user() && t.view == cx.view)) };
+    let Some(i) = i else { return Err(crate::cmd_ctx::NO_LOG.into()) };
+    let Some(t) = w.tabs.with_untracked(|v| v.get(i).copied()) else { return Err(crate::cmd_ctx::NO_LOG.into()) };
+    let on = cx.flag("on").unwrap_or(!t.watch);
+    match set_watch(w, i, on) {
+        Ok(()) => {}
+        Err(e) if e == WATCH_FULL => return Err(watch_full(w)),
+        Err(e) => return Err(e),
+    }
+    let mut out = cx.note(watch::watch_said(&tab_name(w, &t), on));
+    out["watch"] = Value::Bool(on);
+    Ok(out)
 }
 
 /// What Follow other files… takes instead of the Open picker.
