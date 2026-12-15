@@ -29,6 +29,11 @@ russh = "=0.66.1"
 russh-sftp = "=4.0.0"
 tokio = { version = "=1.54.2", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros", "fs"] }
 async-channel = "=2.5.0"
+# Reading a browser's console over the Chrome DevTools Protocol (`cdp`): one
+# WebSocket to the remote debugging port. Plain `ws://` only, so no TLS.
+tokio-tungstenite = { version = "=0.28.0", default-features = false, features = ["connect"] }
+# `next` and `send` on that WebSocket (already in the tree through it).
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 keyring = "=4.2.0"
 # Wiping a password or passphrase so the compiler cannot drop the write
 # (already in the tree through russh).
