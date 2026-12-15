@@ -279,6 +279,7 @@ fn edit_body(w: Ws, page: String) -> View {
                     .test_id("cmd-script"),
             )
             .child(ui("Sent to the Device each time it runs; nothing is installed there. One line per step; a line starting with / runs another command. Write {name} for a value that changes: typed when it runs, unless the Device has a Device Variable of that name.").whitespace_normal().mt(px(sp::SM)).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())))
+            .child(dynamic(move || shell_warnings(&script.get())))
             .child(dynamic(move || vars_view(&untracked(|| draft(w, &pq)).map(|d| d.name).unwrap_or_default(), &script.get(), &w.dev.list.get())))
             .child(run_rules(w, pr));
     }
@@ -746,6 +747,23 @@ fn result_menu(w: Ws, page: &str, sel: String, at: Point<Points>) {
         let _ = set_clipboard_text(text.clone());
     }));
     let _ = popup_menu_at(items, at);
+}
+
+/// A line for each step that puts a value where a shell runs it as a
+/// command (`sh -c {1}`, `sudo {service}`): "{1} goes after `sh -c`: a value
+/// typed there runs as a command", with its line when the script has more
+/// than one. Only said to the author: the command still saves and runs
+/// (commands-review 17).
+fn shell_warnings(script: &str) -> View {
+    let spec = args_for(script, "");
+    let steps = script.lines().filter(|l| !l.trim().is_empty()).count();
+    let mut list = view().test_id("cmd-shell-warn");
+    for (i, line) in script.lines().enumerate() {
+        let Some(warn) = engine::shell_runs_value(line, &spec) else { continue };
+        let said = if steps > 1 { format!("Line {}: {warn}", i + 1) } else { warn };
+        list = list.child(view().mt(px(sp::SM)).test_id(&format!("cmd-shell-warn-{i}")).child(ui(said).whitespace_normal().text_size(px(font::SM)).text_color(rgb(pal::WARN_TEXT.get()))));
+    }
+    list
 }
 
 /// The values the script takes, each typed when it runs; one that saved

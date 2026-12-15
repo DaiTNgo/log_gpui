@@ -234,7 +234,21 @@ fn workspace_log_space_settings_and_devices_commands_take_args() {
     off_ui(&mut app, vt::set_setting("mcpControl", "true"));
     let err = run(&mut app, agent, "devices.connect", json!({ "device": "test-gw" })).unwrap_err();
     assert!(err.contains("Allow devices"), "{err}");
+    // Device Variables fill a Terminal Command's steps: Allow devices, as running one (commands-review 16).
+    let err = run(&mut app, agent, "devices.edit", json!({ "device": "test-gw", "variables": "log_dir = /srv/api/logs" })).unwrap_err();
+    assert!(err.contains("Allow devices"), "{err}");
+    assert!(device_named(&mut app, "test-gw").unwrap().variables.is_empty(), "nothing saved");
     off_ui(&mut app, vt::set_setting("mcpDevices", "true"));
+    run(&mut app, agent, "devices.edit", json!({ "device": "test-gw", "variables": "log_dir = /srv/api/logs\nservice = api" })).unwrap();
+    let vars = |a: &mut Headless| device_named(a, "test-gw").unwrap().variables;
+    assert_eq!(vars(&mut app), [("log_dir".to_string(), "/srv/api/logs".to_string()), ("service".to_string(), "api".to_string())]);
+    // A line the Settings field would not keep (here a reserved name): refused, nothing changes.
+    let err = run(&mut app, agent, "devices.edit", json!({ "device": "test-gw", "variables": "service = billing\nuser = root" })).unwrap_err();
+    assert!(err.contains("`user = root`") && err.contains("the Device's own"), "{err}");
+    assert_eq!(vars(&mut app).len(), 2);
+    // All of them: they replace those it has.
+    run(&mut app, agent, "devices.edit", json!({ "device": "test-gw", "variables": "service = billing" })).unwrap();
+    assert_eq!(vars(&mut app), [("service".to_string(), "billing".to_string())]);
     let err = run(&mut app, agent, "devices.connect", json!({ "device": "test-gw" })).unwrap_err();
     assert!(err.contains("not allowed for agents"), "{err}");
     assert!(!device_named(&mut app, "test-gw").unwrap().connected, "nothing connected");
