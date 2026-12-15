@@ -5,6 +5,9 @@ use crate::kit::*;
 use crate::state::*;
 use nsh_core::element::input;
 use nsh_core::prelude::*;
+use crate::search::{Bad, Compiled};
+use std::rc::Rc;
+use std::sync::Arc;
 
 /// Go to time's width: room for `2026-12-08 10:42:07`.
 const GO_TO_W: f32 = 186.0;
@@ -187,39 +190,81 @@ pub fn go_to_field(w: Ws) -> View {
             }
         }))
 }
-/// Search, left of Go to time: a Search Expression (or one regex with `.*`), each
-/// Phrase on its color; red with a wavy underline while it is wrong, the
-/// Matches of the last valid Search staying. ↑↓, Enter and ⇧Enter move between
-/// the Matches. The clock before `.*` opens its Search History.
-pub fn search_field(w: Ws) -> View {
-    use crate::history::{self, Which};
-    let Ws {
-        regex,
-        query,
-        search,
-        ..
-    } = w;
-    let me = element_ref();
-    let bad = move || search.error.with(|e| e.is_some());
-    let step = move |forward: bool| {
-        let _ = crate::search::step(&crate::cmd_ctx::Ctx::shown(w), forward);
-    };
-    let tip = move || {
-        let shift_enter = shift_enter();
-        SharedString::from(match search.error.get() {
-            Some(b) => b.message,
-            None if regex.get() => format!("Search — one regex over the whole line. ↑↓ or Enter / {shift_enter} for the next / previous match"),
-            None => format!("Search — && and || combine, ( ) group, \"quotes\" keep a phrase. ↑↓ or Enter / {shift_enter} for the next / previous match"),
+/// The text size of a Search-like field (its input and the backdrop under it).
+pub(crate) const FIELD_TEXT: f32 = font::LG;
+
+/// What a Search-like field binds to: Search's signals or Focus Find's. The
+/// look is one (`query_field`); only what it reads and what its buttons do
+/// differ.
+pub(crate) struct QueryField {
+    /// The field's text, its Regex switch, and why the text is no valid search.
+    pub text: Signal<String>,
+    pub regex: Signal<bool>,
+    pub error: Signal<Option<Bad>>,
+    /// The search in use, read tracked: it colors the Phrases while it was
+    /// compiled from the very text in the field.
+    pub compiled: Rc<dyn Fn() -> Option<Arc<Compiled>>>,
+    /// The tooltip: the error's message while the text is wrong.
+    pub tip: Rc<dyn Fn() -> SharedString>,
+    /// What the arrows do (`true`: the next one).
+    pub step: Rc<dyn Fn(bool)>,
+    pub prev_label: String,
+    pub next_label: String,
+    pub prev_id: &'static str,
+    pub next_id: &'static str,
+    pub regex_label: &'static str,
+    pub regex_id: &'static str,
+}
+
+/// A button of a field that steps to the previous or the next one.
+fn arrow_btn(glyph: &'static str, label: String, id: &'static str, step: Rc<dyn Fn(bool)>, forward: bool) -> View {
+    field_btn()
+        .hover_bg()
+        .label(label)
+        .test_id(id)
+        .on_press(move || step(forward))
+        .child(ui(glyph).text_color(rgb(pal::MUTED.get())))
+}
+
+/// The `.*` button of a field: the whole text is one regex while it is on.
+fn regex_btn(regex: Signal<bool>, label: &'static str, id: &'static str) -> View {
+    field_btn()
+        .bg(move || {
+            if regex.get() {
+                rgb(pal::ACCENT_SOFT.get())
+            } else {
+                rgba(0)
+            }
         })
-    };
+        .label(label)
+        .test_id(id)
+        .on_press(move || regex.set(!regex.get()))
+        .child(mono(".*").font_weight(weight::semibold()).text_color(move || {
+            rgb(if regex.get() {
+                pal::ACCENT.get()
+            } else {
+                pal::MUTED.get()
+            })
+        }))
+}
+
+/// The look of Search, for Search and for Focus Find alike: the field's box
+/// (red edge while the text is wrong, the accent ring while Regex is on), the
+/// search icon, `input` with each Phrase on its color under it and the wrong
+/// part underlined, the error as the tooltip, then `count` (if any), ↑ ↓,
+/// `history` (the clock) and Regex. The caller sizes the field, names it
+/// (`element_ref`, `test_id`) and adds its History list.
+pub(crate) fn query_field(q: QueryField, input: impl IntoElement, count: Option<Text>, history: View) -> View {
+    let QueryField { text: query, regex, error, compiled, tip, step, prev_label, next_label, prev_id, next_id, regex_label, regex_id } = q;
+    let bad = move || error.with(|e| e.is_some());
     // The text again, under the input: each Phrase on its color, the wrong part underlined.
     let backdrop = dynamic(move || {
         let q = query.get();
-        // The Search `search::install` compiled from this text (it sets
-        // `found` in the same effect run): reused, never compiled again here.
-        let compiled = search.found.with(|m| m.compiled.clone());
-        let segs = crate::search::field_segments(&q, regex.get(), search.error.get().as_ref(), compiled.as_deref());
-        let mut t = mono("").text_size(px(font::LG)).text_color(rgba(0));
+        // The search compiled from this text (the install of the field sets
+        // it in the same effect run): reused, never compiled again here.
+        let compiled = compiled();
+        let segs = crate::search::field_segments(&q, regex.get(), error.get().as_ref(), compiled.as_deref());
+        let mut t = mono("").text_size(px(FIELD_TEXT)).text_color(rgba(0));
         for (r, bg, ud) in segs {
             let mut s = text(SharedString::from(q[r].to_string()));
             if let Some(c) = bg {
@@ -244,35 +289,7 @@ pub fn search_field(w: Ws) -> View {
             .pointer_events(PointerEvents::None)
             .child(t)
     });
-    let arrow = move |glyph: &'static str, label: String, id: &'static str, forward: bool| {
-        field_btn()
-            .hover_bg()
-            .label(label)
-            .test_id(id)
-            .on_press(move || step(forward))
-            .child(ui(glyph).text_color(rgb(pal::MUTED.get())))
-    };
-    let regex_btn = field_btn()
-        .bg(move || {
-            if regex.get() {
-                rgb(pal::ACCENT_SOFT.get())
-            } else {
-                rgba(0)
-            }
-        })
-        .label("Regex")
-        .test_id("regex")
-        .on_press(move || regex.set(!regex.get()))
-        .child(mono(".*").font_weight(weight::semibold()).text_color(move || {
-            rgb(if regex.get() {
-                pal::ACCENT.get()
-            } else {
-                pal::MUTED.get()
-            })
-        }));
-    field()
-        .flex_1()
-        .min_w(px(SEARCH_MIN_W))
+    let mut f = field()
         .border_color(move || {
             rgb(if bad() {
                 pal::ERROR_EDGE.get()
@@ -282,9 +299,7 @@ pub fn search_field(w: Ws) -> View {
                 pal::LINE.get()
             })
         })
-        .element_ref(&me)
-        .test_id("search-field")
-        .tooltip(tip_box(tip))
+        .tooltip(tip_box(move || tip()))
         .child(lead_slot(icon(ic::SEARCH, size::ICON).text_color(
             move || {
                 rgb(if bad() {
@@ -302,60 +317,107 @@ pub fn search_field(w: Ws) -> View {
                 .relative()
                 .justify_center()
                 .child(backdrop)
-                .child(
-                    input()
-                        .font_family(MONO)
-                        .text_size(px(font::LG))
-                        .placeholder(move || {
-                            if regex.get() {
-                                "Regex — e.g. timeout|refused".to_string()
-                            } else {
-                                "Search — use && and || to combine".to_string()
-                            }
-                        })
-                        .label("Search")
-                        .value(query)
-                        .on_change(move |s: &str| query.set(s.to_string()))
-                        // Enter goes to the next Match and the field keeps the focus, for the next Enter.
-                        .submit_behavior(nsh_core::SubmitBehavior::Submit)
-                        // Enter (and the focus leaving) writes the Search History entry.
-                        .on_submit(move |_: &str| {
-                            step(true);
-                            history::note(w, Which::Search);
-                        })
-                        .on_focus(move || search.focused.set(true))
-                        .on_blur(move || {
-                            search.focused.set(false);
-                            history::note(w, Which::Search);
-                        })
-                        .element_ref(&search.field)
-                        .test_id("search"),
-                ),
-        )
-        .child(
-            mono(move || SharedString::from(crate::search::position(w).unwrap_or_default()))
-                .text_size(px(font::SM))
-                .text_color(move || {
-                    rgb(if bad() {
-                        pal::GHOST.get()
-                    } else {
-                        pal::MUTED.get()
-                    })
-                })
-                .test_id("search-count"),
-        )
-        // The buttons at the end, close together as one group.
-        .child(
-            view()
-                .flex_none()
-                .flex_row()
-                .items_center()
-                .gap(px(sp::XXS))
-                .child(arrow("↑", format!("Previous match  {}", shift_enter()), "search-prev", false))
-                .child(arrow("↓", "Next match  Enter".to_string(), "search-next", true))
-                .child(history::button(w, Which::Search))
-                .child(regex_btn),
-        )
+                .child(input),
+        );
+    if let Some(count) = count {
+        f = f.child(count);
+    }
+    // The buttons at the end, close together as one group.
+    f.child(
+        view()
+            .flex_none()
+            .flex_row()
+            .items_center()
+            .gap(px(sp::XXS))
+            .child(arrow_btn("↑", prev_label, prev_id, step.clone(), false))
+            .child(arrow_btn("↓", next_label, next_id, step, true))
+            .child(history)
+            .child(regex_btn(regex, regex_label, regex_id)),
+    )
+}
+
+/// Search, left of Go to time: a Search Expression (or one regex with `.*`), each
+/// Phrase on its color; red with a wavy underline while it is wrong, the
+/// Matches of the last valid Search staying. ↑↓, Enter and ⇧Enter move between
+/// the Matches. The clock before `.*` opens its Search History.
+pub fn search_field(w: Ws) -> View {
+    use crate::history::{self, Which};
+    let Ws {
+        regex,
+        query,
+        search,
+        ..
+    } = w;
+    let me = element_ref();
+    let bad = move || search.error.with(|e| e.is_some());
+    let step: Rc<dyn Fn(bool)> = Rc::new(move |forward: bool| {
+        let _ = crate::search::step(&crate::cmd_ctx::Ctx::shown(w), forward);
+    });
+    let tip = move || {
+        let shift_enter = shift_enter();
+        SharedString::from(match search.error.get() {
+            Some(b) => b.message,
+            None if regex.get() => format!("Search — one regex over the whole line. ↑↓ or Enter / {shift_enter} for the next / previous match"),
+            None => format!("Search — && and || combine, ( ) group, \"quotes\" keep a phrase. ↑↓ or Enter / {shift_enter} for the next / previous match"),
+        })
+    };
+    let on_enter = step.clone();
+    let field_input = input()
+        .font_family(MONO)
+        .text_size(px(FIELD_TEXT))
+        .placeholder(move || {
+            if regex.get() {
+                "Regex — e.g. timeout|refused".to_string()
+            } else {
+                "Search — use && and || to combine".to_string()
+            }
+        })
+        .label("Search")
+        .value(query)
+        .on_change(move |s: &str| query.set(s.to_string()))
+        // Enter goes to the next Match and the field keeps the focus, for the next Enter.
+        .submit_behavior(nsh_core::SubmitBehavior::Submit)
+        // Enter (and the focus leaving) writes the Search History entry.
+        .on_submit(move |_: &str| {
+            on_enter(true);
+            history::note(w, Which::Search);
+        })
+        .on_focus(move || search.focused.set(true))
+        .on_blur(move || {
+            search.focused.set(false);
+            history::note(w, Which::Search);
+        })
+        .element_ref(&search.field)
+        .test_id("search");
+    let count = mono(move || SharedString::from(crate::search::position(w).unwrap_or_default()))
+        .text_size(px(font::SM))
+        .text_color(move || {
+            rgb(if bad() {
+                pal::GHOST.get()
+            } else {
+                pal::MUTED.get()
+            })
+        })
+        .test_id("search-count");
+    let q = QueryField {
+        text: query,
+        regex,
+        error: search.error,
+        compiled: Rc::new(move || search.found.with(|m| m.compiled.clone())),
+        tip: Rc::new(tip),
+        step,
+        prev_label: format!("Previous match  {}", shift_enter()),
+        next_label: "Next match  Enter".to_string(),
+        prev_id: "search-prev",
+        next_id: "search-next",
+        regex_label: "Regex",
+        regex_id: "regex",
+    };
+    query_field(q, field_input, Some(count), history::button(w, Which::Search))
+        .flex_1()
+        .min_w(px(SEARCH_MIN_W))
+        .element_ref(&me)
+        .test_id("search-field")
         .child(history::list(w, Which::Search, me, HISTORY_W))
 }
 
