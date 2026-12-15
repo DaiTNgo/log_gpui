@@ -17,10 +17,10 @@
 
 ## 4. Giao diện
 
-- [ ] 4.1 Bộ chọn file: bỏ kiểm tra một Device; giữ kiểm tra không trộn local với Device và lý do "local files only"; tên gợi ý `file@Device` khi trùng
+- [ ] 4.1 Bộ chọn file: bỏ kiểm tra một Device và kiểm tra không trộn local với Device (bỏ lý do "local files only"); file local thuộc nơi "this computer" với độ lệch giờ riêng; tên gợi ý `file@Device` khi trùng
 - [ ] 4.2 Sources: danh sách, tick ẩn/hiện, trạng thái, nút −/+ độ lệch, "Giờ như trong file", "Add source…"; ⌘Z cho đổi độ lệch
 - [ ] 4.3 Ô TIMESTAMP hiện độ lệch khi khác 0; status bar ghi Device theo quy tắc tối đa hai tên
-- [ ] 4.4 Terminal chọn Device theo dòng chọn hoặc hỏi; nhớ lựa chọn
+- [ ] 4.4 Terminal chọn Device theo dòng chọn hoặc hỏi; nhớ lựa chọn; dòng của file local không chọn nơi chạy; space chỉ có file local không có Terminal
 
 ## 5. Kiểm tra
 

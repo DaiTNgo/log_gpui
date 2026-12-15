@@ -349,8 +349,8 @@ fn live_relayout(w: Ws, k: FpTab, x: f32, y: f32) {
             }
         }
 
-        // When no Tab/Window center column exists and `k` is dragged onto another side column's tab bar,
-        // merge BOTH `o` and `k` into Place::Tab so the two split regions combine into one.
+        // When no Tab/Window center column exists and `k` is dragged onto another side column's header (`y <= bv.y + size::BOTTOM_ROW_H`),
+        // merge BOTH `o` and `k` into Place::Tab so the two split regions combine into one (never swap in the tab bar).
         if center_at.is_none() && y <= bv.y + size::BOTTOM_ROW_H {
             for o in on_left.iter().chain(on_right.iter()).copied().filter(|&o| o != k) {
                 if let Some(r) = part_at[idx(o)] {
@@ -364,30 +364,33 @@ fn live_relayout(w: Ws, k: FpTab, x: f32, y: f32) {
                     }
                 }
             }
+            return;
         }
 
-        // Swap with another side column when crossing its mid_x.
-        let all_sides: Vec<FpTab> = on_left.into_iter().chain(on_right).collect();
-        if let Some(k_pos) = all_sides.iter().position(|&g| g == k) {
-            for &o in all_sides[k_pos + 1..].iter().rev() {
-                if let Some(r) = part_at[idx(o)] {
-                    let o_mid_x = r.x + r.w * 0.5;
-                    if x > o_mid_x {
-                        b.layout.update(|l| *l = l.beside(k, o, true));
-                        focus_part(w, k);
-                        bump_meas_gen_and_share(w);
-                        return;
+        // Swap with another side column when crossing its mid_x in the body.
+        if y > bv.y + size::BOTTOM_ROW_H {
+            let all_sides: Vec<FpTab> = on_left.into_iter().chain(on_right).collect();
+            if let Some(k_pos) = all_sides.iter().position(|&g| g == k) {
+                for &o in all_sides[k_pos + 1..].iter().rev() {
+                    if let Some(r) = part_at[idx(o)] {
+                        let o_mid_x = r.x + r.w * 0.5;
+                        if x > o_mid_x {
+                            b.layout.update(|l| *l = l.beside(k, o, true));
+                            focus_part(w, k);
+                            bump_meas_gen_and_share(w);
+                            return;
+                        }
                     }
                 }
-            }
-            for &o in &all_sides[..k_pos] {
-                if let Some(r) = part_at[idx(o)] {
-                    let o_mid_x = r.x + r.w * 0.5;
-                    if x < o_mid_x {
-                        b.layout.update(|l| *l = l.beside(k, o, false));
-                        focus_part(w, k);
-                        bump_meas_gen_and_share(w);
-                        return;
+                for &o in &all_sides[..k_pos] {
+                    if let Some(r) = part_at[idx(o)] {
+                        let o_mid_x = r.x + r.w * 0.5;
+                        if x < o_mid_x {
+                            b.layout.update(|l| *l = l.beside(k, o, false));
+                            focus_part(w, k);
+                            bump_meas_gen_and_share(w);
+                            return;
+                        }
                     }
                 }
             }

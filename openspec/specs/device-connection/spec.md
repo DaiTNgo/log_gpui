@@ -1,7 +1,7 @@
 # device-connection Specification
 
 ## Purpose
-Mỗi Device có đúng một Connection Type: SSH, ADB, Serial hoặc Telnet. Tab Device đổi theo kiểu đã chọn và chỉ giữ cách tới Device, không giữ danh sách file cần đọc (luật L27).
+Mỗi Device có đúng một Connection Type: SSH, ADB, Serial, Telnet hoặc Browser. Tab Device đổi theo kiểu đã chọn và chỉ giữ cách tới Device, không giữ danh sách file cần đọc (luật L27).
 ## Requirements
 ### Requirement: Danh sách Devices phẳng
 Dock Devices SHALL liệt kê mọi Device thành một danh sách phẳng xếp theo tên, mỗi Device một dòng với icon theo Connection Type, chấm trạng thái, tên và địa chỉ ngắn của nó; trạng thái kết nối đầy đủ (connected, connecting, connection lost, lỗi của lần thử gần nhất) SHALL nằm ở tooltip của dòng. Danh sách SHALL NOT có Device Group, thư mục hay dòng lồng bên dưới một Device (kể cả các Log Space đang đọc Device đó). Trên danh sách SHALL có ô lọc theo tên, địa chỉ, Connection Type hoặc tag; không khớp Device nào thì SHALL ghi "No Device matches" kèm chữ đã gõ. Settings của Device SHALL có Tags và SHALL NOT có ô chọn group.
@@ -15,7 +15,7 @@ Dock Devices SHALL liệt kê mọi Device thành một danh sách phẳng xếp
 - **THEN** chỉ còn "pixel-7" và "tv-box"
 
 ### Requirement: Bấm Device mở Settings, double click kết nối
-Bấm một lần lên một Device trong dock Devices SHALL mở tab của Device ở Device Settings và SHALL NOT kết nối. Double click lên Device SHALL mở tab của Device ở Shell và, khi Device chưa kết nối hoặc đang mất kết nối, kết nối tới nó ngay, như `ssh` tới một server; Quick Connect SHALL làm như double click. Tooltip của dòng Device SHALL ghi hai thao tác này. Device chưa kết nối SHALL hiện "Not connected" kèm lỗi của lần thử gần nhất nếu có và nút Connect. Device đang kết nối SHALL hiện Shell ngay, như `ssh` trong một terminal: Shell in "Connecting to <tên>…" rồi từng bước (tới địa chỉ, đăng nhập); Sign-in Prompt (passphrase, mã xác minh) và câu hỏi tin host key lần đầu SHALL được in trong Shell và trả lời bằng cách gõ vào Shell rồi Enter (passphrase không hiện ra khi gõ, mã xác minh thì hiện; host key nhận yes/no); ⌃C trong Shell SHALL huỷ kết nối. Kết nối thất bại SHALL in lý do trong Shell kèm "Press Enter to try again", và Enter SHALL kết nối lại. Câu hỏi khi kết nối cho một Terminal Command chạy từ khu quản lý vẫn hỏi ở nơi lệnh chạy. Device đã kết nối SHALL hiện Shell và Files ngay. Kết nối SHALL NOT tự theo dõi file nào (luật L28). Dòng Device trong dock SHALL NOT có nút ▶ Follow. Nút bánh răng ở status bar của tab Device SHALL chuyển qua lại giữa Device Settings và Shell cùng Files.
+Bấm một lần lên một Device trong dock Devices SHALL mở tab của Device ở Device Settings và SHALL NOT kết nối. Double click lên Device SHALL mở tab của Device ở Shell và, khi Device chưa kết nối hoặc đang mất kết nối, kết nối tới nó ngay, như `ssh` tới một server; Quick Connect SHALL làm như double click. Tooltip của dòng Device SHALL ghi hai thao tác này. Device chưa kết nối SHALL hiện "Not connected" kèm lỗi của lần thử gần nhất nếu có và nút Connect. Device đang kết nối SHALL hiện Shell ngay, như `ssh` trong một terminal: Shell in "Connecting to <tên>…" rồi từng bước (tới địa chỉ, đăng nhập); Sign-in Prompt (passphrase, mã xác minh) và câu hỏi tin host key lần đầu SHALL được in trong Shell và trả lời bằng cách gõ vào Shell rồi Enter (passphrase không hiện ra khi gõ, mã xác minh thì hiện; host key nhận yes/no); ⌃C trong Shell SHALL huỷ kết nối. Kết nối thất bại SHALL in lý do trong Shell kèm "Press Enter to try again", và Enter SHALL kết nối lại. Câu hỏi khi kết nối cho một Terminal Command chạy từ khu quản lý vẫn hỏi ở nơi lệnh chạy. Device đã kết nối SHALL hiện Shell và Files ngay. Với Serial, Telnet và Browser, những Connection Type không có Shell, double click SHALL mở tab ở phần chọn thứ để đọc thay cho Shell, và các bước kết nối, lỗi cùng nút thử lại SHALL hiện ở đó. Kết nối SHALL NOT tự theo dõi file nào (luật L28). Dòng Device trong dock SHALL NOT có nút ▶ Follow. Nút bánh răng ở status bar của tab Device SHALL chuyển qua lại giữa Device Settings và Shell cùng Files.
 
 #### Scenario: Bấm một lần
 - **WHEN** "nas" chưa kết nối và người dùng bấm một lần lên "nas" trong dock
@@ -45,6 +45,10 @@ Bấm một lần lên một Device trong dock Devices SHALL mở tab của Devi
 - **WHEN** tab "prod-2" đang ở Shell và người dùng bấm nút bánh răng
 - **THEN** tab hiện Device Settings, và bấm lần nữa thì trở lại Shell và Files
 
+#### Scenario: Double click Device Browser
+- **WHEN** "chrome-dev" chưa kết nối và người dùng double click nó
+- **THEN** tab "chrome-dev" mở ở danh sách tab của trình duyệt, hiện "Connecting…", rồi hiện các tab đang mở, và không có Shell nào
+
 ### Requirement: Tab Device gọn như một app terminal
 Tab Device SHALL NOT có thanh nào ở trên Files và Shell. Status bar ở đáy cửa sổ SHALL đổi theo tab: với tab Device nó SHALL chỉ có chấm trạng thái, trạng thái kết nối (ví dụ "Connected · 38 ms"), địa chỉ kèm user, "↑↓ N transfers" khi có Transfer đang chạy mà panel Transfers không hiện, nút Connect / Disconnect / Cancel, nút bánh răng, và nút hiện dock phải chỉ khi dock đang ẩn; nó SHALL NOT hiện gì của Log Space (số ERROR/WARN, trạng thái Live, Log Format, Follow, Pause, Terminal, Inspector, dock phải). Tên Device đã có trên tab nên SHALL NOT lặp lại trong tab. Tab Device SHALL NOT có breadcrumb, header lớn có icon, hay nút chuyển view Files / Settings. Panel Files SHALL NOT có tiêu đề với SSH và ADB, SHALL có thanh công cụ chỉ gồm icon (tên ở tooltip), và SHALL NOT có dòng hướng dẫn trừ khi đang gõ glob hoặc với Serial và Telnet. Shell SHALL NOT có thanh tiêu đề; Copy, Paste, Clear và New Shell nằm ở menu chuột phải. Thanh dưới của Files SHALL chỉ hiện khi đã tick ít nhất một thứ.
 
@@ -57,7 +61,7 @@ Tab Device SHALL NOT có thanh nào ở trên Files và Shell. Status bar ở đ
 - **THEN** không có thanh Follow ở dưới Files
 
 ### Requirement: Shell ở giữa, Files và Transfers ở dock phải
-Tab Device đã kết nối SHALL có cùng layout với tab log: Device Shell ở giữa (như view log), và dock phải chạy hết chiều cao cửa sổ (như dock Filter, Columns, Highlights) với hai panel Device Files (Port với Serial, Log command với Telnet) và Transfers, mỗi lần hiện đúng một panel. Hàng nút ở chân dock, thẳng hàng với status bar, SHALL có nút Files (⌘⌥1), Transfers (⌘⌥2, có chấm khi có Transfer đang chạy) và nút ẩn dock (⌘⌥B); bấm nút của panel đang hiện SHALL không làm gì. Dock ẩn thì Shell chiếm cả tab và nút hiện dock nằm ở góc phải status bar. Upload hay download SHALL NOT tự chuyển panel hay tự mở dock. Dock SHALL chỉ có khi Device đã kết nối và đang ở view Files, không có ở Settings. Device Shell SHALL là shell thật của Device: `ssh` với SSH, `adb shell` với ADB, console của cổng với Serial, dấu nhắc sau khi đăng nhập với Telnet. Những gì Device Shell in ra SHALL NOT vào Log Space nào. Với SSH, Device Files SHALL có nút icon "Follow the Shell’s folder" trên thanh công cụ (mặc định bật): `cd` trong Shell thì Files chuyển theo.
+Tab của một Device SSH hoặc ADB đã kết nối SHALL có cùng layout với tab log: Device Shell ở giữa (như view log), và dock phải chạy hết chiều cao cửa sổ (như dock Filter, Columns, Highlights) với hai panel Device Files và Transfers, mỗi lần hiện đúng một panel. Hàng nút ở chân dock, thẳng hàng với status bar, SHALL có nút Files (⌘⌥1), Transfers (⌘⌥2, có chấm khi có Transfer đang chạy) và nút ẩn dock (⌘⌥B); bấm nút của panel đang hiện SHALL không làm gì. Dock ẩn thì Shell chiếm cả tab và nút hiện dock nằm ở góc phải status bar. Upload hay download SHALL NOT tự chuyển panel hay tự mở dock. Dock SHALL chỉ có khi Device đã kết nối và đang ở view Files, không có ở Settings. Device Shell SHALL là shell thật của Device: `ssh` với SSH, `adb shell` với ADB. Serial, Telnet và Browser SHALL NOT có Device Shell, dock hay Transfers: phần chọn thứ để đọc chiếm cả tab. Những gì Device Shell in ra SHALL NOT vào Log Space nào. Với SSH, Device Files SHALL có nút icon "Follow the Shell’s folder" trên thanh công cụ (mặc định bật): `cd` trong Shell thì Files chuyển theo.
 
 #### Scenario: Chỉ cần Shell
 - **WHEN** người dùng bấm nút ẩn dock ở chân dock của tab "prod-2"
@@ -66,6 +70,10 @@ Tab Device đã kết nối SHALL có cùng layout với tab log: Device Shell �
 #### Scenario: Upload khi đang xem Files
 - **WHEN** người dùng upload hai file từ panel Files
 - **THEN** dock vẫn ở panel Files, nút Transfers có chấm, và status bar hiện "↑↓ 2 transfers"; bấm vào đó mở panel Transfers
+
+#### Scenario: Tab của Device Serial
+- **WHEN** "board-01" đã kết nối và người dùng mở tab của nó
+- **THEN** tab chỉ có cổng, vài dòng cuối nó in và nút Follow, không có Shell, dock hay nút Transfers
 
 ### Requirement: Upload và download
 Với SSH và ADB, Device Files SHALL có Upload, Download, New folder và Delete dạng icon trên thanh công cụ, và mỗi dòng SHALL có menu ⋯ gồm Follow in a Log Space, Open a copy, Download, Download to…, Rename…, Copy path, Delete…. Thả file từ máy vào danh sách SHALL upload chúng vào thư mục đang xem. Download SHALL lưu vào `~/Downloads` trừ khi chọn Download to…. Delete SHALL hỏi trước khi xoá. Với ADB, upload và download SHALL là `adb push` và `adb pull`, và SHALL có nút cài APK. Mỗi Transfer SHALL hiện trong panel Transfers với chiều, tên, tiến độ và tốc độ, có thể huỷ khi đang chạy, và "Clear finished" SHALL bỏ các Transfer đã xong.
@@ -79,10 +87,7 @@ Với SSH và ADB, Device Files SHALL có Upload, Download, New folder và Delet
 - **THEN** file được lưu vào `~/Downloads/app.log.1` và Transfer ghi "Saved"
 
 ### Requirement: Device Files
-View Files SHALL có ô đường dẫn (ví dụ `/var/log/api/`; Device đã ghi trên tab và status bar), nút lên một thư mục, nút làm mới trên thanh công cụ, và danh sách tên, kích thước, giờ sửa. Gõ một thư mục SHALL chuyển tới đó; gõ một file SHALL tick nó; gõ một glob SHALL tick mọi file khớp và ghi rằng file khớp xuất hiện sau cũng được đọc. File nén SHALL ghi "archive" và chỉ mở được bằng "Open a copy". Thanh dưới, chỉ hiện khi đã tick, SHALL ghi những gì sẽ được đọc, cho chọn Log Space (Live Log Space mới đặt tên theo Device, hoặc một Live Log Space đang mở), và có Follow cùng "Open a copy" (Remote Copy vào Static Log Space). Theo loại kết nối:
-- ADB: SHALL bắt đầu ở `/sdcard/` và luôn có dòng `logcat` ở đầu danh sách.
-- Serial: SHALL thay danh sách bằng cổng của Device và vài dòng cuối nó in ra.
-- Telnet: ô đường dẫn SHALL là ô lệnh, danh sách là Log Command và các lệnh gần đây, kèm vài dòng cuối của lệnh đang chọn.
+Device Files SHALL chỉ có với SSH và ADB. View Files SHALL có ô đường dẫn (ví dụ `/var/log/api/`; Device đã ghi trên tab và status bar), nút lên một thư mục, nút làm mới trên thanh công cụ, và danh sách tên, kích thước, giờ sửa. Gõ một thư mục SHALL chuyển tới đó; gõ một file SHALL tick nó; gõ một glob SHALL tick mọi file khớp và ghi rằng file khớp xuất hiện sau cũng được đọc. File nén SHALL ghi "archive" và chỉ mở được bằng "Open a copy". Thanh dưới, chỉ hiện khi đã tick, SHALL ghi những gì sẽ được đọc, cho chọn Log Space (Live Log Space mới đặt tên theo Device, hoặc một Live Log Space đang mở), và có Follow cùng "Open a copy" (Remote Copy vào Static Log Space). Với ADB, Device Files SHALL bắt đầu ở `/sdcard/` và luôn có dòng `logcat` ở đầu danh sách.
 
 #### Scenario: Theo dõi hai file
 - **WHEN** người dùng ở `/var/log/api/` của "prod-2", tick `app.log` và `worker.log`, chọn "New Live Log Space “prod-2”" rồi bấm Follow
@@ -93,11 +98,15 @@ View Files SHALL có ô đường dẫn (ví dụ `/var/log/api/`; Device đã g
 - **THEN** `app.log`, `worker.log`, `access.log` được tick, `app.log.1` và `app.log.2.gz` mờ đi, và thanh dưới ghi "3 files now, and new ones that match"
 
 ### Requirement: Chọn Connection Type trong tab Device
-Tab Device SHALL có mục "Connect with" với bốn lựa chọn SSH, ADB, Serial, Telnet, và SHALL chỉ hiện các mục của kiểu đang chọn. Device mới SHALL mặc định là SSH; Device import từ `~/.ssh/config` SHALL là SSH. Đổi kiểu SHALL NOT tự theo dõi gì (luật L28), và Live Log Space đang đọc Device đó SHALL giữ các dòng đã có.
+Tab Device SHALL có mục "Connect with" với năm lựa chọn SSH, ADB, Serial, Telnet, Browser, và SHALL chỉ hiện các mục của kiểu đang chọn. Device mới SHALL mặc định là SSH; Device import từ `~/.ssh/config` SHALL là SSH. Đổi kiểu SHALL NOT tự theo dõi gì (luật L28), và Live Log Space đang đọc Device đó SHALL giữ các dòng đã có.
 
 #### Scenario: Đổi sang ADB
 - **WHEN** người dùng mở tab Device của "tv-box" và chọn ADB
 - **THEN** các mục Address, Sign in, Route của SSH ẩn đi; mục Device (USB/Wi-Fi) và Logcat hiện ra; chưa có gì được kết nối
+
+#### Scenario: Đổi sang Browser
+- **WHEN** người dùng mở tab Device mới và chọn Browser
+- **THEN** chỉ còn host, cổng (9222), đường dẫn trình duyệt và nút "Open a browser"
 
 ### Requirement: Device ADB
 Device ADB SHALL kết nối qua USB hoặc Wi-Fi. Với USB, tab Device SHALL liệt kê các máy `adb devices` đang thấy, mỗi máy có tên, serial và trạng thái; máy "Unauthorized" SHALL kèm lời nhắc mở khoá máy và cho phép USB debugging. Với Wi-Fi, tab SHALL có địa chỉ, cổng (mặc định 5555) và "Pair with code…" cho Wireless debugging (Android 11+). Mục Logcat SHALL cho tick các buffer main, system, crash, events, radio (mặc định main, system, crash) và một ô package tuỳ chọn để chỉ đọc một app. Mỗi dòng Logcat SHALL giữ thời gian, level, tag và process của chính nó.
@@ -119,21 +128,25 @@ Device Serial SHALL có cổng (chọn từ các cổng đang thấy), baud rate
 
 #### Scenario: Cổng bận
 - **WHEN** một terminal khác đang mở `/dev/tty.usbserial-1410` và người dùng bấm "board-01" trong dock
-- **THEN** Files báo cổng đang bị app khác dùng thay vì "Port open", và chưa có Live Log Space nào được tạo
+- **THEN** tab của "board-01" báo cổng đang bị app khác dùng thay vì "Port open", và chưa có Live Log Space nào được tạo
 
 ### Requirement: Device Telnet
 Device Telnet SHALL có host, cổng (mặc định 23), user và password để trả lời lời nhắc đăng nhập, và Log Command (ví dụ `logread -f`). Tab SHALL luôn hiện lời cảnh báo Telnet gửi password và mọi dòng không mã hoá. Password SHALL được lưu như password của Device SSH.
 
 #### Scenario: Không có Log Command
-- **WHEN** "router-old" không có Log Command và người dùng mở Files của nó
+- **WHEN** "router-old" không có Log Command và người dùng mở tab của nó
 - **THEN** ô lệnh trống, Follow mờ đi cho tới khi người dùng gõ hoặc chọn một lệnh
 
 ### Requirement: Test theo Connection Type
-Nút Test trong tab Device SHALL thử đúng kiểu đang chọn và SHALL báo kết quả bằng một câu: SSH đăng nhập và liệt kê thư mục; ADB tìm thấy máy và Logcat trả lời; Serial mở cổng và đọc vài dòng; Telnet đăng nhập và chạy Log Command. Test SHALL NOT tạo Live Log Space.
+Nút Test trong tab Device SHALL thử đúng kiểu đang chọn và SHALL báo kết quả bằng một câu: SSH đăng nhập và liệt kê thư mục; ADB tìm thấy máy và Logcat trả lời; Serial mở cổng và đọc vài dòng; Telnet đăng nhập và chạy Log Command; Browser trả lời ở cổng, là Chromium, và liệt kê các tab. Test SHALL NOT tạo Live Log Space.
 
 #### Scenario: Test Serial
 - **WHEN** người dùng bấm Test ở "board-01"
 - **THEN** hệ thống báo "Opened /dev/tty.usbserial-1410 at 115200 and read 12 lines in 3 s." và không có Live Log Space mới
+
+#### Scenario: Test Browser
+- **WHEN** người dùng bấm Test ở "edge-local" khi Edge đang mở 3 tab với cổng 9222
+- **THEN** hệ thống báo "Edge 131 at 127.0.0.1:9222, 3 tabs open." và không có Live Log Space mới
 
 ### Requirement: Dock Devices khi chưa có Device
 Khi chưa có Device nào, dock Devices SHALL ghi "No Devices yet" kèm một câu nói Device là gì (SSH, ADB, Serial hoặc Telnet) và nút Add Device…. Nếu `~/.ssh/config` có host chưa lưu, gợi ý Import SHALL hiện ngay bên dưới; import xong thì danh sách Device thay cho dòng trống.
@@ -190,3 +203,12 @@ Chuột phải lên một Device trong dock Devices SHALL mở menu gồm đúng
 - **WHEN** Live Log Space "api-prod" đang đọc "prod-2" và người dùng xoá "prod-2" từ menu
 - **THEN** "api-prod" vẫn còn với các dòng đã có
 
+### Requirement: Chọn thứ để đọc ở Device không có Device Files
+Tab của Device Serial, Telnet hoặc Browser đã kết nối SHALL hiện, ở chỗ của Shell và Device Files, đúng một phần chọn thứ để đọc theo Connection Type. Thanh dưới SHALL cho chọn Log Space (Live Log Space mới đặt tên theo Device, hoặc một Live Log Space đang mở của cùng Device) và có Follow. Không có "Open a copy".
+- Serial: cổng của Device, vài dòng cuối nó in ra, và Follow.
+- Telnet: ô lệnh, danh sách gồm Log Command và các lệnh gần đây, vài dòng cuối của lệnh đang chọn, và Follow.
+- Browser: danh sách tab và ô URL Pattern (xem spec browser-console).
+
+#### Scenario: Telnet
+- **WHEN** "router-old" đã kết nối với Log Command `logread -f`, và người dùng mở tab của nó
+- **THEN** tab hiện ô lệnh với `logread -f`, vài dòng cuối của nó và nút Follow, không có Shell hay dock

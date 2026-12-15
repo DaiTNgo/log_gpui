@@ -13,8 +13,8 @@ Quyết định liên quan cùng ngày: giữ tab strip; chỉ tab đang mở m�
 
 **Non-Goals:**
 - Tự đoán độ lệch giờ (căn theo một request ID): cần Follow ID, đã gác lại.
-- Trộn file local với file trên Device.
 - Chỉnh timezone.
+- Chạy lệnh trên máy này (Local Command đã bị bỏ ngày 2026-12-15).
 
 ## Decisions
 
@@ -25,6 +25,7 @@ Quyết định liên quan cùng ngày: giữ tab strip; chỉ tab đang mở m�
 5. **Bước 100 ms, khoảng ±1 giờ.** Đủ cho lệch NTP thường gặp; lệch hơn 1 giờ gần như chắc là timezone, ngoài phạm vi.
 6. **Tên gợi ý `file@Device` chỉ khi trùng tên.** Giữ quy tắc tên hiện có (tên đã có thì thêm số) nhưng ưu tiên hậu tố Device vì nó nói được nhiều hơn "app 2.log".
 7. **Terminal chạy trên Device của dòng đang chọn.** Khi không có dòng chọn, hỏi một lần, nhớ lựa chọn cho Terminal đó. Thay cho: một Terminal cho mỗi Device (Bottom View sẽ có nhiều Terminal, trái với "exactly one Terminal").
+8. **File local trộn được với file trên Device** (sửa ngày 2026-12-15). Ban đầu change này giữ "không trộn local với Device". Quyết định mô hình Device ngày 2026-12-15 (`docs/research/devices-sources-commands-concept-model.md` §11) đưa máy này vào làm một nơi như Device ("This Computer"), nên không còn lý do tách. Nhu cầu thật: output của `flutter run` ghi ra file trên máy này, cạnh log backend trên server và Browser Console, trên một timeline. File local được nhóm dưới nơi "this computer", có độ lệch giờ như một Device. Terminal không chạy lệnh trên máy này: dòng của file local không chọn nơi chạy, và space chỉ có file local không có Terminal.
 
 ## Risks / Trade-offs
 

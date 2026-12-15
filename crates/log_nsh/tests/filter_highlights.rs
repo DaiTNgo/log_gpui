@@ -205,9 +205,9 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     wait_listed(&mut app, &[]);
     assert_eq!(app.screen().input_text("id:time-to"), Ok(Some("")));
 
-    // LEVEL: its row summarizes the condition; its values are a checkbox and text, no count.
+    // LEVEL: its values are a checkbox and text, no count.
     wait_for_text(&mut app, "LEVEL");
-    assert_eq!(app.screen().count("id:fsum-level").unwrap(), 1);
+    assert_eq!(app.screen().count("id:fsum-level").unwrap(), 0, "no summary text on the row");
     assert!(!has(&app, "any"), "no hint while nothing is ticked: {:?}", texts(&app));
     let before = numbers(&app);
     app.press("id:fcol-level").unwrap();
@@ -223,7 +223,6 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     no_counts(&app);
     // A second press hides the value instead: the other lines.
     app.press("id:fval-level-error").unwrap();
-    wait_for_text(&mut app, "not ERROR");
     wait_listed(&mut app, &[1, 2, 3]);
     // The Filter never hides a row of the Parsed View.
     assert!(has(&app, "5 lines"), "{:?}", texts(&app));
@@ -247,7 +246,6 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     assert!(!shows(&app, "filter-clear-all"), "{:?}", texts(&app));
     app.press_key("mod+z").unwrap();
     wait_listed(&mut app, &[2, 3]);
-    wait_for_text(&mut app, "not ERROR");
     assert_eq!(app.screen().input_text("id:time-from"), Ok(Some("10:00:02")));
     type_in(&mut app, "id:time-from", "");
     wait_listed(&mut app, &[1, 2, 3]);
@@ -258,7 +256,7 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     wait_for_text(&mut app, "Filter");
     assert!(!texts(&app).iter().any(|t| t.starts_with("Filter ·")), "{:?}", texts(&app));
     app.press("id:filter-chip").unwrap();
-    wait_for_text(&mut app, "not ERROR");
+    wait_for_text(&mut app, "Time");
     assert!(!shows(&app, "filter-chip"), "chip gone with the panel up: {:?}", texts(&app));
     // Paused: "Filter paused".
     app.press("id:filter-pause").unwrap();

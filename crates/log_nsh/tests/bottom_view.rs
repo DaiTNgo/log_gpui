@@ -576,6 +576,16 @@ fn the_bottom_view() {
     app.drop_held().unwrap();
     settle(&mut app, 200);
 
+    // Also drag Bookmarks (still on Right) onto Focus (now in Tab) to merge Bookmarks in with Focus.
+    assert!(shows(&app, "id:right-bm") && shows(&app, "id:bv-tabs >> id:focus-tab-1"));
+    let (bx, by) = middle(&app, "id:split-bm >> id:fp-bookmarks");
+    let (fx, fy) = middle(&app, "id:focus-tab-1");
+    app.drag_and_hold("id:split-bm >> id:fp-bookmarks", Point { x: Points(fx - bx), y: Points(fy - by) }, hold_drag()).unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:bv-tabs >> id:fp-bookmarks") && !shows(&app, "id:right-bm"), "merged Bookmarks with Focus: {:?}", texts(&app));
+    app.drop_held().unwrap();
+    settle(&mut app, 200);
+
     // Esc undo: dragging Inspector to detach it to Right, then pressing Escape before drop_held()
     // restores Inspector back to Tab.
     app.press("id:focus-tab-1").unwrap();

@@ -151,7 +151,8 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
             .border_l(px(1.0))
             .border_color(rgb(pal::LINE.get()))
             .test_id("right-dock")
-            .child(view().flex_1().min_h(px(0.0)).child(body))
+            // Scrolls: a column lists all its values, as many as there are.
+            .child(scroll().flex_1().min_h(px(0.0)).child(body))
             .child(footer)
             .child(crate::bottom::dock_splitter(w, false))
     })
@@ -404,8 +405,7 @@ fn filter(w: Ws, merged: Memo<bool>) -> View {
         }))
 }
 
-/// One column of the Filter: its name, a summary while it has a condition,
-/// and × to remove it; expanded, "Find or add value" and its values, most
+/// One column of the Filter: its name and × to remove it; expanded, "Find or add value" and its values, most
 /// frequent first (no counts), each off, shown or hidden.
 fn column_row(w: Ws, key: String) -> View {
     let fh = w.fh;
@@ -417,11 +417,6 @@ fn column_row(w: Ws, key: String) -> View {
         let open = fh.open.with(|o| o.contains(&key));
         let info = fh.columns.with(|c| c.iter().find(|c| c.key == key).cloned());
         let name = info.as_ref().map_or_else(|| key.to_uppercase(), |i| i.name.clone());
-        // Accent while it shows values, muted while it only hides some.
-        let (sum, hide) = fh.filter.with(|f| match f.column(&key) {
-            Some(c) if c.is_active() => (c.summary(|v| info.as_ref().map_or_else(|| v.to_string(), |i| i.display(v))), !c.condition.is_active()),
-            _ => (String::new(), false),
-        });
         let k = key.clone();
         let k_rm = key.clone();
         let toggle = view()
@@ -444,16 +439,7 @@ fn column_row(w: Ws, key: String) -> View {
                 fh.open.set(o);
             })
             .child(icon(if open { ic::CHEV_DOWN } else { ic::CHEV_RIGHT }, size::ICON_XS).text_color(rgb(pal::MUTED.get())))
-            .child(mono(name).w(px(COL_NAME_W)).truncate().text_color(rgb(pal::FG.get())))
-            .child(
-                ui(sum)
-                    .flex_1()
-                    .truncate()
-                    .text_size(px(font::SM))
-                    .font_weight(weight::medium())
-                    .text_color(rgb(if hide { pal::MUTED.get() } else { pal::ACCENT.get() }))
-                    .test_id(&format!("fsum-{key}")),
-            );
+            .child(mono(name).w(px(COL_NAME_W)).truncate().text_color(rgb(pal::FG.get())));
         let row = view()
             .h(px(size::ROW_H))
             .flex_row()
@@ -506,6 +492,7 @@ fn expanded(w: Ws, key: String) -> View {
     view()
         .pl(px(NAME_X))
         .pr(px(sp::XL))
+        .pt(px(sp::XS))
         .pb(px(sp::SM))
         .gap(px(sp::XS))
         .child(
@@ -537,7 +524,7 @@ fn expanded(w: Ws, key: String) -> View {
             let (col, custom) = fh.filter.with(|f| f.column(&key).map_or((None, vec![]), |c| (Some(c.clone()), c.customs())));
             let mut list = view();
             let values = info.as_ref().map_or(vec![], |i| i.values.clone());
-            for (display, folded, _) in values.iter().filter(|v| ql.is_empty() || v.0.to_lowercase().contains(&ql)).take(6).cloned() {
+            for (display, folded, _) in values.iter().filter(|v| ql.is_empty() || v.0.to_lowercase().contains(&ql)).cloned() {
                 let state = col.as_ref().map_or(ValueState::Off, |c| c.value_state(&folded));
                 let k = key.clone();
                 let d = display.clone();

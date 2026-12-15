@@ -11,7 +11,7 @@ The top-level investigation unit the user switches between. It holds Log Spaces 
 _Avoid_: Workspace.
 
 **Log Space**:
-What one open makes inside a Project: the file, or the files opened together (several picked at once, a folder, a glob, or what is followed from a Device), shown as one canvas whose rows from all its files are interleaved by timestamp. It is exactly one of a Static Log Space or a Live Log Space. Its name, and each of its files' names, is suggested when opening and can be edited before adding or renamed later; a name already taken gets a number (payments 2, app 2.log). A file's name is how it shows in the list; its path is separate. There is no empty Log Space and no folder of Log Spaces: the list is flat, a one-file Log Space is one row, and a Log Space of several files has a chevron with its files one level below. Files can be added or removed later; removing the last one removes the Log Space. It stays in the sidebar when its tabs are closed and across restarts, with its files, Filter, Highlights and Bookmarks (not its Search or Focus Tabs), until the user removes it; removing asks nothing and can be undone.
+What one open makes inside a Project: the file, or the files opened together (several picked at once, a folder, a glob, or what is followed from a Device), shown as one canvas whose rows from all its files are interleaved by timestamp. It is exactly one of a Static Log Space or a Live Log Space. Its name, and each of its files' names, is suggested when opening and can be edited before adding or renamed later; a name already taken gets a number (payments 2, app 2.log). A file's name is how it shows in the list; its path is separate. There is no empty Log Space and no folder of Log Spaces: the list is flat, a one-file Log Space is one row, and a Log Space of several files has a chevron with its files one level below. Files can be added or removed later; removing the last one removes the Log Space. It stays in the sidebar when its tabs are closed and across restarts, with its files, Highlight Rules and Bookmarks (not its Filter, Search or Focus Tabs), until the user removes it; removing asks nothing and can be undone.
 _Avoid_: Log File Space, file space, folder, New Log Space (there is no empty one to create).
 
 **Source File**:
@@ -56,7 +56,7 @@ The tabs one agent works in, drawn together in the tab bar under the agent's nam
 _Avoid_: Agent session, agent window, sandbox, workspace.
 
 **Agent Tab**:
-A tab of an Agent Group: a view of a Log Space that is the agent's own, with its own Search, Filter, Time Range, columns, selected line and Focus Tabs, also when the user has a tab on the same Log Space. It shows the same lines as the user's tab (those arriving in a Live Log Space too) and reads no file again. The docks, the Bottom View's layout and the Inspector's place are the window's, not the tab's. The agent works in it without it being shown; the user may click it to watch, and may change it, the last change standing. "Apply to my view" copies its Filter, Search and columns to the user's tab of that Log Space. What an agent marks is not the tab's: Bookmarks and Markers belong to lines, show in every view and say which agent made them.
+A tab of an Agent Group: a view of a Log Space that is the agent's own, with its own Search, Filter, Time Range, Highlight Rules (at first as the user's Log Space has them: following the same Highlight Template, or a copy of its own list), columns, selected line and Focus Tabs, also when the user has a tab on the same Log Space. It shows the same lines as the user's tab (those arriving in a Live Log Space too) and reads no file again. The docks, the Bottom View's layout and the Inspector's place are the window's, not the tab's. The agent works in it without it being shown; the user may click it to watch, and may change it, the last change standing. "Apply to my view" copies its Filter, Search, Highlight Rules and columns to the user's tab of that Log Space. What an agent marks is not the tab's: Bookmarks and Markers belong to lines, show in every view and say which agent made them.
 _Avoid_: Agent view, shadow tab, background tab.
 
 **Static Log Space**:
@@ -307,8 +307,12 @@ The symbol the app puts automatically in the Gutter of error and warning lines. 
 _Avoid_: Passive marker, auto marker.
 
 **Highlight Rule**:
-A condition paired with a color: a value of one column (`LEVEL = ERROR`) or a Search Expression over the whole line (`timeout && payment`). Rows that meet it are shown in that color, in the Parsed View and the Bottom View, for as long as the rule is on. Highlight Rules belong to the Project: every Log Space of it shares the one list, kept across restarts. When several rules meet a row, the one higher in the list wins; dragging a rule's row reorders them. A rule is edited in place (a double click on its condition; Enter keeps it, Esc leaves it as it was), recolored from its swatch, switched off without being deleted, or removed with its ×; editing, recoloring, reordering and removing can be undone. A rule on a column the Log Space shown has not paints nothing there and shows dimmed, with why. The list shows no count of the rows a rule paints.
+A condition paired with a color: a value of one column (`LEVEL = ERROR`) or a Search Expression over the whole line (`timeout && payment`). Rows that meet it are shown in that color, in the Parsed View and the Bottom View, for as long as the rule is on. Each Log Space has its own list, kept across restarts: it follows a Highlight Template until it is changed from it, and switching a rule on or off is the Log Space's own and does not change it from its Template. Rules are copied and pasted between Log Spaces as text, one rule a line. When several rules meet a row, the one higher in the list wins; dragging a rule's row reorders them. A rule is edited in place (a double click on its condition; Enter keeps it, Esc leaves it as it was), recolored from its swatch, switched off without being deleted, or removed with its ×; editing, recoloring, reordering and removing can be undone. A rule on a column the Log Space shown has not paints nothing there and shows dimmed, with why. The list shows no count of the rows a rule paints.
 _Avoid_: Marker, color rule, keyword highlight.
+
+**Highlight Template**:
+A named list of Highlight Rules kept under one Log Format (or under Auto-detect), for the whole app, that a Log Space reading with that format follows (its Log Space's Log Format, or with one file the File's Own Log Format; a Source File Shown Alone uses the Log Space's list). It holds no on/off: its rules are all on, and which are off stays the Log Space's own. Following it, the Log Space shows the Template's rules as they are now; adding, removing, editing, recoloring or reordering a rule there changes it from its Template (marked ●), after which it keeps its own list and is told when the Template changes; a changed list that becomes the same as its Template again (on/off aside) follows it again. A changed Log Space can go back to its Template, save into it (changing every Log Space that follows it; undoable), or save as a new Template. One Template of a format may be its default (★), which a Log Space opened later follows. Templates are renamed, deleted (undoable; the Log Spaces following it keep its rules as their own) and made default in Settings ▸ Log Formats; their rules are changed only from a Log Space, never by an agent.
+_Avoid_: Highlight Set, preset, profile, theme.
 
 **Text Highlight**:
 A stretch of text and a color, kept by the Project: every place in any line where that text appears, ignoring letter case, gets that color behind it, in every view and every Log Space of the Project, new live lines included. Made from "Highlight everywhere" in the Selection Menu, or the color bar of a selection with "Everywhere" (or Alt+click), recolored and removed from the Selection Menu of any place it paints; removing it removes it everywhere. A Marker shows one place the user found; a Text Highlight helps find every place.
@@ -391,7 +395,7 @@ A log line of the view whose raw line satisfies the Search Expression, with ever
 _Avoid_: Hit, result.
 
 **Filter**:
-Narrowing the lines of the Bottom View by the values of the file's columns, in the Parsed View only. Columns and their values are detected when the file is loaded, and the user picks values to show or hide. The only place where the user asks about a specific column. It lives only in the Filter section of the context sidebar; nothing above the view shows it, since the view always shows every line. Outside that section only a chip in the status bar says "Filter" (or "Filter paused"), with no number, and opens it. The section shows no counts: how many lines pass is read in the Focus Tab's Find bar. Pausing it keeps the conditions but lets every line into the Bottom View until it is applied again or a condition changes; pausing is not remembered. "Clear all" removes every condition and the Time Range at once, keeping the columns in the section; ⌘Z takes it back.
+Narrowing the lines of the Bottom View by the values of the file's columns, in the Parsed View only. Columns and their values are detected when the file is loaded, and the user picks values to show or hide. The only place where the user asks about a specific column. It lives only in the Filter section of the context sidebar; nothing above the view shows it, since the view always shows every line. Outside that section only a chip in the status bar says "Filter" (or "Filter paused"), with no number, and opens it. The section shows no counts: how many lines pass is read in the Focus Tab's Find bar. Pausing it keeps the conditions but lets every line into the Bottom View until it is applied again or a condition changes; pausing is not remembered. A Log Space keeps its Filter and Time Range while the app runs, also with its tabs closed, but opens with none after a restart; so does a File View. "Clear all" removes every condition and the Time Range at once, keeping the columns in the section; ⌘Z takes it back.
 _Avoid_: Query, view.
 
 **Main View**:
@@ -467,8 +471,24 @@ The share of Parent Lines that have a value in a column, over the lines the view
 _Avoid_: Fill rate, match rate.
 
 **Log Format**:
-A named template describing a whole line with Format Tokens, shared by the whole app. It is chosen for a Log Space or a Source File, or applies on its own by a file name glob. A Log Space of one file reads it with the file's own; a Log Space of two files or more reads every line of every file with its own Log Format, which it keeps (taken from its first file at first), never with the files' own (ADR-0022). Its columns are the columns of the Parsed View.
+A named template describing a whole line with Format Tokens, shared by the whole app. It is chosen as a Log Space's Log Format, a Source File's Log Format or a File's Own Log Format, or applies on its own by a file name glob. Its columns are the columns of the Parsed View.
 _Avoid_: Grok, parser, profile, schema.
+
+**Log Space's Log Format**:
+The Log Format a Log Space of two files or more reads every line of every file with, kept by the Log Space (taken from its first file at first); never the files' own (ADR-0022). Picking it asks, when some Source File reads alone with another format, whether to also make it every Source File's Log Format.
+_Avoid_: Parent format, every.
+
+**Source File's Log Format**:
+The Log Format one Source File reads with in that Log Space when it is Shown Alone, kept by the Log Space; when it has none, the File's Own Log Format is used (ADR-0029).
+_Avoid_: Child format, file format (alone).
+
+**File's Own Log Format**:
+The Log Format a file reads with app-wide, kept by its path: in a Log Space of that file only, and when it is Shown Alone in a Log Space that gives it no Source File's Log Format. It wins over the globs.
+_Avoid_: Own format (alone), default format.
+
+**Shown Alone**:
+A Source File of a Log Space of several files, opened from its row in the sidebar so the view holds only its lines, still inside that Log Space.
+_Avoid_: Viewed individually, child view, part view.
 
 **Format Token**:
 A named pattern in a Log Format, such as `TIMESTAMP` or `IP`, written `%{TOKEN:field}`.

@@ -4,14 +4,15 @@ Một request trong hệ thống microservice đi qua nhiều service trên nhi�
 
 ## What Changes
 
-- **BREAKING (quy tắc):** một Live Log Space SHALL được theo Remote File, Live Glob và Remote Command trên **nhiều Device**, trên cùng một dòng thời gian. Bỏ L22 "One Device Per Live Log Space". File local và file trên Device vẫn không trộn trong một Live Log Space.
+- **BREAKING (quy tắc):** một Live Log Space SHALL được theo Remote File, Live Glob và Remote Command trên **nhiều Device**, trên cùng một dòng thời gian. Bỏ L22 "One Device Per Live Log Space". File local trên máy này cũng trộn được với file trên Device (sửa ngày 2026-12-15, xem design.md quyết định 8), ví dụ output của `flutter run` ghi ra file cạnh log backend trên server; file local được nhóm dưới nơi "this computer" và có độ lệch giờ như một Device.
 - **Độ lệch giờ của Device** (khái niệm mới): mỗi Device trong một Live Log Space có một độ lệch giờ, mặc định 0, đặt tay theo bước 100 ms. Thời gian của mọi dòng từ Device đó được cộng độ lệch trước khi xếp lên dòng thời gian. L8 đổi từ "không bao giờ chỉnh giờ" thành "không tự chỉnh giờ; chỉ chỉnh theo độ lệch người dùng đặt".
 - Ô TIMESTAMP của dòng đã chỉnh hiện thêm độ lệch (ví dụ `+1.20s`), và có công tắc "Giờ như trong file" để xem giờ gốc.
 - **Sources** của một Live Log Space: danh sách file/glob/lệnh, mỗi mục ghi Device, trạng thái kết nối và độ lệch giờ; bỏ tick một mục thì dòng của nó không hiện trong view nhưng vẫn được đọc.
 - Bộ chọn file cho thêm file của bất kỳ Device nào vào một Live Log Space; tên gợi ý của file trên Device khác kèm tên Device (`app.log@prod-2`) khi trùng tên.
 - Status bar ghi các Device của space ("Live · prod-1, prod-2" hoặc "Live · 3 Devices"); mất kết nối một Device chỉ vẽ Break cho file của Device đó.
 - Terminal của Live Log Space nhiều Device chạy trên Device của dòng đang chọn, hoặc hỏi Device khi không có dòng nào được chọn (sửa rule 52).
-- Ngoài phạm vi: tự đoán độ lệch giờ (ví dụ "căn theo req 8812"), trộn file local với Device, timezone.
+- Terminal không chạy lệnh trên máy này: dòng của file local không chọn nơi chạy, và Live Log Space chỉ có file local không có Terminal.
+- Ngoài phạm vi: tự đoán độ lệch giờ (ví dụ "căn theo req 8812"), timezone, chạy lệnh trên máy này.
 
 ## Capabilities
 

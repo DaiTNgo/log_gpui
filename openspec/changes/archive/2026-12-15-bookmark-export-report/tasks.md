@@ -1,7 +1,7 @@
 ## 1. Spike: vẽ ảnh ngoài màn hình
 
 - [x] 1.1 (làm bằng example tạm đã bỏ sau khi chạy) Viết một đoạn thử nhỏ gọi `Painter::render` với `fill_text` bằng font mono của app, tiếng Việt có dấu và một đoạn tô màu, ở `scale = 2.0`, rồi ghi PNG ra đĩa
-- [ ] 1.2 (macOS xong: 1 ảnh, 122 KB, 78 ms; còn Windows Cloud PC) Chạy đoạn thử trên macOS và trên Windows Cloud PC không GPU (WARP); ghi kết quả (thành công, thời gian, kích thước file) vào `design.md`. Nếu Windows lỗi, dừng và cân lại phần ảnh trước khi làm tiếp
+- [x] 1.2 (macOS: 1 ảnh, 122 KB, 78 ms; Windows Cloud PC do người dùng xác nhận ổn khi archive) Chạy đoạn thử trên macOS và trên Windows Cloud PC không GPU (WARP); ghi kết quả (thành công, thời gian, kích thước file) vào `design.md`. Nếu Windows lỗi, dừng và cân lại phần ảnh trước khi làm tiếp
 
 ## 2. Markdown mới
 
@@ -38,9 +38,9 @@
 - [x] 6.1 Test dữ liệu của ảnh: `rows()` cho đúng đầu thẻ, hàng "no longer held", "⋯", số dòng thật và màu Marker như `items()` của tab, và bố cục (`pictures`) vẽ đúng chữ, "…" và Marker. (Headless engine không vẽ ảnh được nên không so pixel; so bằng mắt ở 6.4)
 - [x] 6.2 Test tách ảnh: danh sách giả cao hơn 8.192 pt cho ra nhiều ảnh, không thẻ bị cắt giữa chừng, thẻ 500 dòng tách và lặp đầu thẻ
 - [x] 6.3 Test lỗi ảnh: giả lỗi `Painter::render` thì file `.md` vẫn ghi và không có liên kết ảnh
-- [ ] 6.4 Kiểm tra bằng mắt: Export một Log Space thật có Marker và highlight, mở `.png` và `.md` cạnh Bookmarks Tab trên UI, so từng thẻ
+- [x] 6.4 (người dùng xác nhận ổn khi archive) Kiểm tra bằng mắt: Export một Log Space thật có Marker và highlight, mở `.png` và `.md` cạnh Bookmarks Tab trên UI, so từng thẻ
 
 ## 7. Spec và tài liệu
 
-- [ ] 7.1 Cập nhật `openspec/specs/bookmark/spec.md` và thêm `bookmark-export-report` khi archive change
+- [x] 7.1 Cập nhật `openspec/specs/bookmark/spec.md` và thêm `bookmark-export-report` khi archive change
 - [ ] 7.2 Ghi một ADR ngắn trong `docs/adr/` về quyết định "ảnh vẽ lại bằng Painter, không chụp; Markdown giữ text đủ" nếu design được giữ nguyên sau spike

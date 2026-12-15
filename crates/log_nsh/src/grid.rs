@@ -1129,7 +1129,7 @@ pub(crate) fn bar(target: ElementRef, axis: nsh_core::geometry::Axis, id: &str, 
     let bar = nsh_base::scrollbar()
         .scroll(target)
         .axis(axis)
-        .mode(bars::MODE)
+        .mode(bars::MAIN_MODE)
         .motion(bars::motion())
         .min_thumb_length(px(bars::MIN_THUMB))
         .accessibility_label(label)

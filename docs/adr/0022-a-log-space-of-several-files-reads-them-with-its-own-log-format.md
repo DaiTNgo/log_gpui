@@ -2,6 +2,8 @@
 
 _Changes ADR-0021's "fixed columns, from Log Format, then Detected Fields" order and its "a new Log Space starts with LEVEL and MODULE on"._
 
+_Changed by ADR-0029: a Source File Shown Alone reads with its Source File's Log Format (kept by the Log Space), and a file row's "Log Format" sets that one._
+
 ## Context
 
 The Columns section and both views listed a fixed set of columns (TIMESTAMP, SOURCE, LEVEL, MODULE, MESSAGE), while what decides which columns a line has is its Log Format. A Log Space of several files read each file with that file's own format, so it had no one set of columns: a field of one file's format was a column for some rows and nothing for the others, and nothing told the user which format "the Log Space" used.

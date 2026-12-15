@@ -565,6 +565,11 @@ pub(crate) mod bars {
     /// Shown while scrolling, not on hover: a hidden `hover` bar would take the
     /// clicks of the 12 pt along every list's edge (a row's buttons there).
     pub(crate) const MODE: ScrollbarMode = ScrollbarMode::Scrolling;
+    /// The Main View's bars (`grid::bar`) also show while the pointer is on
+    /// their edge strip, so the thumb can be grabbed without scrolling first.
+    /// The cost: the hidden strip takes the pointer (the ruler, and the rows'
+    /// bottom 12 pt), which is why the other lists stay on `MODE`.
+    pub(crate) const MAIN_MODE: ScrollbarMode = ScrollbarMode::Hover;
 
     /// How the bars come and go: a quick fade in, a slower fade out.
     pub(crate) fn motion() -> ScrollbarMotion {
