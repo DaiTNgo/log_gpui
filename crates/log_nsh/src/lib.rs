@@ -364,7 +364,6 @@ pub fn App() -> impl IntoElement {
                     })),
             )
             // The Bottom View's drop places while a ⋮⋮ is held, and the parts in windows of their own.
-            .child(bottom::drop_hint(w))
             .child(bottom::grab_cursor(w))
             .child(col_resize::cursor_overlay())
             .child(bottom::windows(w))

@@ -21,12 +21,23 @@ const STATUS_H: f32 = size::SMALL_BAR_H;
 /// shows under the pointer: one of a kind (no visible box of the scale).
 const SPLITTER_W: f32 = 6.0;
 const SPLITTER_LINE: f32 = 2.0;
-/// The bar that says "beside this part" while a ⋮⋮ is dragged: one of a kind.
-const BESIDE_BAR_W: f32 = 4.0;
 /// What a splitter leaves: the log view above the Bottom View (with the bars
 /// over it), the log view between the docks.
 const ABOVE_KEEP_H: f32 = 220.0;
 const BETWEEN_DOCKS_W: f32 = 360.0;
+
+/// Group drag activation and live relayout thresholds.
+const DRAG_SLOP: f32 = 8.0;
+const LONG_PRESS_MS: u64 = 200;
+const MERGE_INSET: f32 = 40.0;
+
+/// State machine for dragging a group box (`fp`, `bm`, `term`, `insp`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum DragState {
+    Idle,
+    Pending { group: FpTab, x0: f32, y0: f32, token: u64 },
+    Dragging { group: FpTab, x: f32, y: f32, snap_layout: Layout, snap_tab: FpTab },
+}
 
 /// What a held splitter moves, and its size when it was taken (a side
 /// part's: which, and whether it is on the left, where the splitter is its right edge).
@@ -38,14 +49,14 @@ pub(super) enum Grab {
     Dock(bool, f32),
 }
 
-// ----- dragging ⋮⋮ ------------------------------------------------------------------
+// ----- dragging groups ---------------------------------------------------------------
 
 fn surface() -> (f32, f32) {
     let s = nsh_core::element::window();
     (s.width.0, s.height.0)
 }
 
-/// Measures, for the drop places of a drag, a frame in the window into `at`.
+/// Measures a single element frame in window points.
 fn measure_into(w: Ws, r: ElementRef, put: impl FnOnce(Option<Rect>) + 'static) {
     w.root.run(|| {
         spawn(async move {
@@ -55,35 +66,61 @@ fn measure_into(w: Ws, r: ElementRef, put: impl FnOnce(Option<Rect>) + 'static) 
     });
 }
 
-/// Measures where the Bottom View, its parts on a side and its tab row's column are in the window.
-fn measure_view(w: Ws) {
+/// Measures a single element for `meas_gen`, updating `meas_ready` when the last
+/// pending measurement of that generation completes.
+fn measure_gen(w: Ws, r: ElementRef, meas_gen: u32, remaining: std::rc::Rc<std::cell::Cell<usize>>, put: impl FnOnce(Option<Rect>) + 'static) {
+    w.root.run(|| {
+        spawn(async move {
+            let m = r.measure().await;
+            if w.bottom.meas_gen.get_untracked() == meas_gen {
+                put(m.map(|m| Rect { x: m.page.x.0, y: m.page.y.0, w: m.frame.size.width.0, h: m.frame.size.height.0 }));
+                let rem = remaining.get().saturating_sub(1);
+                remaining.set(rem);
+                if rem == 0 {
+                    w.bottom.meas_ready.set(meas_gen);
+                }
+            }
+        })
+    });
+}
+
+/// Measures where the Bottom View, its side parts, tab column, tab-rail
+/// group boxes, and draggable `tab_strip`s are in the window, guarded by `meas_gen`.
+pub(super) fn measure_view(w: Ws) {
     let b = w.bottom;
+    let meas_gen = b.meas_gen.get_untracked().wrapping_add(1);
+    b.meas_gen.set(meas_gen);
     b.part_at.set([None; 4]);
+    b.group_at.set([None; 4]);
+    b.strip_at.set([None; 4]);
     b.center_at.set(None);
     if !w.focus_open.get_untracked() {
         b.shown_at.set(None);
+        b.meas_ready.set(meas_gen);
         return;
     }
-    measure_into(w, b.view_ref, move |r| b.shown_at.set(r));
-    let (left, right, center) = untracked(|| sides(w));
+    let (left, right, center, tab_groups) = untracked(|| {
+        let (left, right, center) = sides(w);
+        let l = b.layout.get_untracked();
+        let tab_groups: Vec<FpTab> = l.order.into_iter().filter(|&k| present(w, k) && l.place(k) == Place::Tab).collect();
+        (left, right, center, tab_groups)
+    });
+    let strip_groups: Vec<FpTab> = tab_groups.iter().copied().chain(left.iter().copied()).chain(right.iter().copied()).collect();
+    let total = 1 + left.len() + right.len() + usize::from(center) + tab_groups.len() + strip_groups.len();
+    let remaining = std::rc::Rc::new(std::cell::Cell::new(total));
+    measure_gen(w, b.view_ref, meas_gen, remaining.clone(), move |r| b.shown_at.set(r));
     for k in left.into_iter().chain(right) {
-        measure_into(w, b.part_refs[idx(k)], move |r| b.part_at.update(|a| a[idx(k)] = r));
+        measure_gen(w, b.part_refs[idx(k)], meas_gen, remaining.clone(), move |r| b.part_at.update(|a| a[idx(k)] = r));
     }
     if center {
-        measure_into(w, b.center_ref, move |r| b.center_at.set(r));
+        measure_gen(w, b.center_ref, meas_gen, remaining.clone(), move |r| b.center_at.set(r));
     }
-}
-
-/// Where a held ⋮⋮ would put its part: a place, or next to another part on
-/// a side (just left of it, or right of it when `true`).
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Target {
-    To(Place),
-    Beside(FpTab, bool),
-}
-
-fn inside(r: Rect, x: f32, y: f32) -> bool {
-    x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
+    for k in tab_groups {
+        measure_gen(w, b.group_refs[idx(k)], meas_gen, remaining.clone(), move |r| b.group_at.update(|a| a[idx(k)] = r));
+    }
+    for k in strip_groups {
+        measure_gen(w, b.strip_refs[idx(k)], meas_gen, remaining.clone(), move |r| b.strip_at.update(|a| a[idx(k)] = r));
+    }
 }
 
 /// The Bottom View in the window: where it was measured, if it shows; else
@@ -100,46 +137,6 @@ fn view_rect(w: Ws) -> Rect {
     }
 }
 
-/// Where part `k`, held by its ⋮⋮, can be dropped, the first that holds the
-/// pointer winning: Left and Right (a strip at the edge, a fifth of the
-/// Bottom View, while no other part is on that side), each half of every
-/// other part on a side (left of it, right of it), and the tab row's column
-/// (Tab). Not measured yet: the three strips Left, Tab, Right.
-fn targets(w: Ws, k: FpTab) -> Vec<(Target, Rect)> {
-    let b = view_rect(w);
-    let strip = SPLIT_W.min(b.w / 5.0).max(0.0);
-    let left = Rect { w: strip, ..b };
-    let right = Rect { x: b.x + b.w - strip, w: strip, ..b };
-    let parts = w.bottom.part_at.get();
-    let center = w.bottom.center_at.get();
-    if parts.iter().all(Option::is_none) && center.is_none() {
-        return vec![(Target::To(Place::Left), left), (Target::To(Place::Tab), Rect { x: b.x + strip, w: (b.w - 2.0 * strip).max(0.0), ..b }), (Target::To(Place::Right), right)];
-    }
-    let (on_left, on_right, _) = sides(w);
-    let mut v = Vec::new();
-    if on_left.iter().all(|&o| o == k) {
-        v.push((Target::To(Place::Left), left));
-    }
-    if on_right.iter().all(|&o| o == k) {
-        v.push((Target::To(Place::Right), right));
-    }
-    for o in on_left.into_iter().chain(on_right).filter(|&o| o != k) {
-        if let Some(r) = parts[idx(o)] {
-            let half = r.w / 2.0;
-            v.push((Target::Beside(o, false), Rect { w: half, ..r }));
-            v.push((Target::Beside(o, true), Rect { x: r.x + half, w: r.w - half, ..r }));
-        }
-    }
-    if let Some(r) = center {
-        v.push((Target::To(Place::Tab), r));
-    }
-    v
-}
-
-fn target_at(w: Ws, k: FpTab, x: f32, y: f32) -> Option<Target> {
-    targets(w, k).into_iter().find(|&(_, r)| inside(r, x, y)).map(|t| t.0)
-}
-
 /// Every part on a side and the tab row's column get an equal share of the
 /// Bottom View's width (a part arriving on a side; a double click on a
 /// splitter). Measured, else where it would open.
@@ -150,155 +147,316 @@ pub fn share_widths(w: Ws) {
         let (left, right, center) = untracked(|| sides(w));
         let all: Vec<FpTab> = left.into_iter().chain(right).collect();
         w.bottom.layout.update(|l| *l = l.shared(total, &all, center));
+        measure_view(w);
     });
 }
 
-/// Part `k` dropped on `t`.
-fn drop_on(w: Ws, k: FpTab, t: Target) {
-    match t {
-        Target::To(p) => move_to(w, k, p),
-        Target::Beside(o, after) => {
-            let was_side = place(w, k).is_side();
-            w.bottom.layout.update(|l| *l = l.beside(k, o, after));
-            w.focus_open.set(true);
-            focus_part(w, k);
-            if !was_side {
-                share_widths(w);
-            }
-            if k == FpTab::Terminal {
-                crate::terminal::show(w);
-            }
-        }
-    }
+fn bump_meas_gen_and_share(w: Ws) {
+    let meas_gen = w.bottom.meas_gen.get_untracked().wrapping_add(1);
+    w.bottom.meas_gen.set(meas_gen);
+    share_widths(w);
 }
 
-fn grip_touch(w: Ws, k: FpTab, e: &TouchEvent) {
-    let Some(p) = e.points.first() else { return };
-    let (x, y) = (p.page.x.0, p.page.y.0);
-    let d = w.bottom.drag;
-    match e.phase {
-        TouchPhase::Start => {
-            measure_view(w);
-            w.bottom.drag_from.set((x, y));
-            d.set(Some((k, x, y)));
-        }
-        TouchPhase::Move => d.set(Some((k, x, y))),
-        TouchPhase::End => {
-            d.set(None);
-            let (x0, y0) = w.bottom.drag_from.get_untracked();
-            if (x - x0).abs() + (y - y0).abs() < 6.0 {
+/// Direction A+ live relayout solver: reorders tab-rail groups, detaches to
+/// Left/Right, swaps side columns, flips side columns around a sole Tab anchor,
+/// and merges side columns back into Tab while dragging.
+fn live_relayout(w: Ws, k: FpTab, x: f32, y: f32) {
+    let b = w.bottom;
+    let Some(bv) = b.shown_at.get_untracked() else { return };
+    if y < bv.y - 24.0 || y > bv.y + bv.h + 24.0 {
+        return;
+    }
+
+    let rail_bottom = bv.y + size::BOTTOM_ROW_H + 16.0;
+    let center_at = b.center_at.get_untracked();
+    let part_at = b.part_at.get_untracked();
+    let group_at = b.group_at.get_untracked();
+    let in_rail = y <= rail_bottom && center_at.is_some_and(|c| x >= c.x - 16.0 && x <= c.x + c.w + 16.0);
+
+    let l = b.layout.get_untracked();
+    let k_place = l.place(k);
+    let on_left: Vec<FpTab> = l.on(Place::Left).into_iter().filter(|&g| present(w, g)).collect();
+    let on_right: Vec<FpTab> = l.on(Place::Right).into_iter().filter(|&g| present(w, g)).collect();
+    let tab_groups: Vec<FpTab> = l.order.into_iter().filter(|&g| present(w, g) && l.place(g) == Place::Tab).collect();
+
+    if k_place == Place::Tab {
+        if tab_groups.len() >= 2 {
+            // Detach to empty Left.
+            if on_left.is_empty() && ((y > rail_bottom && x < bv.x + bv.w * 0.25) || (in_rail && tab_groups.first() == Some(&k) && x < bv.x + 72.0)) {
+                b.layout.update(|l| *l = l.detach_to_side(k, Place::Left, None));
+                focus_part(w, k);
+                bump_meas_gen_and_share(w);
                 return;
             }
-            // Anywhere but the lit places: it stays where it was.
-            if let Some(t) = untracked(|| target_at(w, k, x, y)) {
-                drop_on(w, k, t);
+            // Detach to empty Right.
+            let right_strip = (bv.w * 0.20).clamp(140.0, 260.0);
+            let last_tab_right = tab_groups.last().and_then(|&last| group_at[idx(last)]).map_or(f32::INFINITY, |r| r.x + r.w);
+            if on_right.is_empty() && ((y > rail_bottom && x > bv.x + bv.w * 0.75) || (in_rail && x > bv.x + bv.w - right_strip && x > last_tab_right + 32.0)) {
+                b.layout.update(|l| *l = l.detach_to_side(k, Place::Right, None));
+                focus_part(w, k);
+                bump_meas_gen_and_share(w);
+                return;
+            }
+            // Detach next to an existing side column when crossing its mid_x.
+            for &o in &on_left {
+                if let Some(r) = part_at[idx(o)] {
+                    let o_mid_x = r.x + r.w * 0.5;
+                    if x < o_mid_x {
+                        b.layout.update(|l| *l = l.detach_to_side(k, Place::Left, Some((o, false))));
+                        focus_part(w, k);
+                        bump_meas_gen_and_share(w);
+                        return;
+                    }
+                }
+            }
+            for &o in on_right.iter().rev() {
+                if let Some(r) = part_at[idx(o)] {
+                    let o_mid_x = r.x + r.w * 0.5;
+                    if x >= o_mid_x {
+                        b.layout.update(|l| *l = l.detach_to_side(k, Place::Right, Some((o, true))));
+                        focus_part(w, k);
+                        bump_meas_gen_and_share(w);
+                        return;
+                    }
+                }
+            }
+        } else if tab_groups.len() == 1 {
+            // Tab Anchor Invariant: keep the sole Tab group in Place::Tab and flip the crossed side column.
+            for &o in on_left.iter().rev() {
+                if let Some(r) = part_at[idx(o)] {
+                    if x < r.x + r.w * 0.5 {
+                        b.layout.update(|l| *l = l.flip_side_for_anchor(o));
+                        bump_meas_gen_and_share(w);
+                        return;
+                    }
+                }
+            }
+            for &o in &on_right {
+                if let Some(r) = part_at[idx(o)] {
+                    if x > r.x + r.w * 0.5 {
+                        b.layout.update(|l| *l = l.flip_side_for_anchor(o));
+                        bump_meas_gen_and_share(w);
+                        return;
+                    }
+                }
             }
         }
-        TouchPhase::Cancel => d.set(None),
+
+        // Swap order on the tab rail.
+        if in_rail {
+            if let Some(k_pos) = tab_groups.iter().position(|&g| g == k) {
+                for (o_pos, &o) in tab_groups.iter().enumerate() {
+                    if o == k {
+                        continue;
+                    }
+                    let Some(r) = group_at[idx(o)] else { continue };
+                    let o_mid_x = r.x + r.w * 0.5;
+                    if (k_pos < o_pos && x > o_mid_x) || (k_pos > o_pos && x < o_mid_x) {
+                        b.layout.update(|l| *l = l.swap_order(k, o));
+                        measure_view(w);
+                        return;
+                    }
+                }
+            }
+        }
+        return;
+    }
+
+    if k_place.is_side() {
+        // Merge back to Tab via rail or deep inside the center column.
+        if in_rail {
+            let target = tab_groups
+                .iter()
+                .find_map(|&o| group_at[idx(o)].filter(|r| x < r.x + r.w * 0.5).map(|_| (o, false)))
+                .or_else(|| tab_groups.last().map(|&last| (last, true)));
+            b.layout.update(|l| *l = l.merge_to_tab(k, target));
+            b.tab.set(k);
+            focus_part(w, k);
+            bump_meas_gen_and_share(w);
+            return;
+        }
+        if y > rail_bottom {
+            if let Some(c) = center_at {
+                if x >= c.x + MERGE_INSET && x <= c.x + c.w - MERGE_INSET {
+                    let target = if k_place == Place::Left {
+                        tab_groups.first().map(|&first| (first, false))
+                    } else {
+                        tab_groups.last().map(|&last| (last, true))
+                    };
+                    b.layout.update(|l| *l = l.merge_to_tab(k, target));
+                    b.tab.set(k);
+                    focus_part(w, k);
+                    bump_meas_gen_and_share(w);
+                    return;
+                }
+            }
+        }
+
+        // Fallback when no Tab/Window center column exists: merge into Tab over the middle of another side column's rail.
+        if center_at.is_none() && y <= rail_bottom {
+            for o in on_left.iter().chain(on_right.iter()).copied().filter(|&o| o != k) {
+                if let Some(r) = part_at[idx(o)] {
+                    if x >= r.x + r.w * 0.25 && x <= r.x + r.w * 0.75 {
+                        b.layout.update(|l| *l = l.merge_to_tab(k, None));
+                        b.tab.set(k);
+                        focus_part(w, k);
+                        bump_meas_gen_and_share(w);
+                        return;
+                    }
+                }
+            }
+        }
+
+        // Swap with another side column when crossing its mid_x.
+        let all_sides: Vec<FpTab> = on_left.into_iter().chain(on_right).collect();
+        if let Some(k_pos) = all_sides.iter().position(|&g| g == k) {
+            for &o in all_sides[k_pos + 1..].iter().rev() {
+                if let Some(r) = part_at[idx(o)] {
+                    let o_mid_x = r.x + r.w * 0.5;
+                    if x > o_mid_x {
+                        b.layout.update(|l| *l = l.beside(k, o, true));
+                        focus_part(w, k);
+                        bump_meas_gen_and_share(w);
+                        return;
+                    }
+                }
+            }
+            for &o in &all_sides[..k_pos] {
+                if let Some(r) = part_at[idx(o)] {
+                    let o_mid_x = r.x + r.w * 0.5;
+                    if x < o_mid_x {
+                        b.layout.update(|l| *l = l.beside(k, o, false));
+                        focus_part(w, k);
+                        bump_meas_gen_and_share(w);
+                        return;
+                    }
+                }
+            }
+        }
     }
 }
 
-/// ⋮⋮ of a part on a side: drag it onto another place of the Bottom View,
-/// or beside another part on a side to put it there.
-pub(super) fn grip(w: Ws, k: FpTab) -> View {
-    view()
-        .w(px(size::ICON))
-        .h(px(size::BTN_SM))
-        .items_center()
-        .justify_center()
-        .cursor(Cursor::Grab)
-        .label("Drag to move it")
-        .test_id(&format!("{}-grip", id_of(k)))
-        .on_touch(move |e: &TouchEvent| grip_touch(w, k, e))
-        .child(icon(ic::GRIP, size::ICON_SM).text_color(rgb(pal::GHOST.get())))
+/// Cancels an active or pending group drag, restoring the initial snapshot if
+/// `Dragging` was active.
+pub(super) fn cancel_drag(w: Ws) {
+    let b = w.bottom;
+    let prev = b.drag.get_untracked();
+    b.drag_token.set(b.drag_token.get_untracked().wrapping_add(1));
+    if let DragState::Dragging { snap_layout, snap_tab, .. } = prev {
+        b.layout.set(snap_layout);
+        b.tab.set(snap_tab);
+    }
+    b.drag.set(DragState::Idle);
+    b.dragged.set(false);
 }
 
-/// While a ⋮⋮ is held: the places light up (the one under the pointer
-/// more); over another part on a side, a bar on the edge it would go to;
-/// the words say what a drop there does.
-pub fn drop_hint(w: Ws) -> impl IntoElement {
-    when(move || w.bottom.drag.get().is_some(), move || {
-        let mut v = view().absolute().left(px(0.0)).top(px(0.0)).right(px(0.0)).bottom(px(0.0)).test_id("panel-drop");
-        // Memos: the pointer moves many times a second, but the part held and the
-        // place under it change rarely; the regions below run on those changes
-        // and `target_at` runs once per move instead of once per reader.
-        let now = computed(move || w.bottom.drag.get().and_then(|(k, x, y)| target_at(w, k, x, y)));
-        let held = computed(move || w.bottom.drag.get().map(|(k, ..)| k));
-        // The places, drawn anew as they are measured.
-        v = v.child(dynamic(move || {
-            let Some(k) = held.get() else { return view() };
-            let ts = targets(w, k);
-            untracked(|| {
-                let mut z = view().absolute().left(px(0.0)).top(px(0.0)).right(px(0.0)).bottom(px(0.0));
-                for (t, r) in ts {
-                    let Target::To(p) = t else { continue };
-                    let over = move || now.get() == Some(t);
-                    let label = match p {
-                        Place::Left => "Left",
-                        Place::Right => "Right",
-                        _ => "Tab in the Bottom View",
-                    };
-                    z = z.child(
-                        view()
-                            .absolute()
-                            .left(px(r.x))
-                            .top(px(r.y))
-                            .w(px(r.w))
-                            .h(px(r.h))
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(radius::MD))
-                            .border(px(sp::XXS))
-                            .border_color(move || rgb(if over() { pal::ACCENT.get() } else { pal::ACCENT_RING.get() }))
-                            .bg(move || if over() { rgba(pal::accent_a(0x29)) } else { rgba(pal::accent_a(0x0F)) })
-                            .test_id(&format!("panel-drop-{}", p.key()))
-                            .child(ui(label).text_color(rgb(pal::ACCENT.get())).font_weight(font::weight::semibold())),
-                    );
+fn inside(r: Rect, x: f32, y: f32) -> bool {
+    x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
+}
+
+fn start_pending(w: Ws, k: FpTab, x: f32, y: f32) {
+    let b = w.bottom;
+    b.dragged.set(false);
+    if b.renaming.get_untracked().is_some() {
+        return;
+    }
+    let token = b.drag_token.get_untracked().wrapping_add(1);
+    b.drag_token.set(token);
+    b.drag.set(DragState::Pending { group: k, x0: x, y0: y, token });
+    measure_view(w);
+    set_timeout(std::time::Duration::from_millis(LONG_PRESS_MS), move || {
+        if b.drag_token.get_untracked() != token || b.renaming.get_untracked().is_some() {
+            return;
+        }
+        if let DragState::Pending { group, x0, y0, .. } = b.drag.get_untracked() {
+            b.drag.set(DragState::Dragging {
+                group,
+                x: x0,
+                y: y0,
+                snap_layout: b.layout.get_untracked(),
+                snap_tab: b.tab.get_untracked(),
+            });
+            b.dragged.set(true);
+        }
+    });
+}
+
+/// Touch handler attached to the stable `bottom_view` container (`id:focus`)
+/// so `Move`, `End`, and `Cancel` continue arriving even when `live_relayout`
+/// rebuilds `tab_row` or `side_part`.
+pub(super) fn bottom_touch(w: Ws, e: &TouchEvent) {
+    let Some(p) = e.points.first() else { return };
+    let (x, y) = (p.page.x.0, p.page.y.0);
+    let b = w.bottom;
+    match e.phase {
+        TouchPhase::Start => {
+            if let Some(c) = b.center_at.get_untracked() {
+                if inside(c, x, y) {
+                    focus_part(w, b.tab.get_untracked());
                 }
-                z
-            })
-        }));
-        // Over another part on a side: a bar on the edge the part would go to.
-        v = v.child(dynamic(move || {
-            let bar = match now.get() {
-                Some(Target::Beside(o, after)) => w.bottom.part_at.get()[idx(o)].map(|r| (r, after)),
-                _ => None,
-            };
-            untracked(|| match bar {
-                Some((r, after)) => view()
-                    .absolute()
-                    .left(px(if after { r.x + r.w - BESIDE_BAR_W / 2.0 } else { r.x - BESIDE_BAR_W / 2.0 }))
-                    .top(px(r.y))
-                    .w(px(BESIDE_BAR_W))
-                    .h(px(r.h))
-                    .rounded(px(radius::XS))
-                    .bg(rgb(pal::ACCENT.get()))
-                    .test_id("panel-drop-beside"),
-                None => view(),
-            })
-        }));
-        v.child(
-            ui(move || {
-                SharedString::from(match w.bottom.drag.get() {
-                    Some((k, ..)) => match now.get() {
-                        None => format!("Drop on a lit place to move the {}", name_of(k)),
-                        Some(Target::Beside(o, after)) => format!("Put the {} {} of {}", name_of(k), if after { "right" } else { "left" }, name_of(o)),
-                        Some(Target::To(_)) => format!("Moving the {}", name_of(k)),
-                    },
-                    None => String::new(),
-                })
-            })
-            .absolute()
-            .left(move || px(w.bottom.drag.get().map_or(0.0, |d| d.1 + 14.0)))
-            .top(move || px(w.bottom.drag.get().map_or(0.0, |d| d.2 + 10.0)))
-            .px(px(sp::MD))
-            .py(px(sp::TINY))
-            .rounded(px(radius::MD))
-            .bg(rgb(pal::FG.get()))
-            .text_color(rgb(pal::BG.get()))
-            .text_size(px(font::SM)),
-        )
-    })
+            }
+            let part_at = b.part_at.get_untracked();
+            for k in KINDS {
+                if let Some(r) = part_at[idx(k)] {
+                    if inside(r, x, y) {
+                        focus_part(w, k);
+                    }
+                }
+            }
+            let strip_at = b.strip_at.get_untracked();
+            if let Some(k) = KINDS.into_iter().find(|&k| strip_at[idx(k)].is_some_and(|r| inside(r, x, y))) {
+                start_pending(w, k, x, y);
+            }
+        }
+        TouchPhase::Move => match b.drag.get_untracked() {
+            DragState::Idle => {}
+            DragState::Pending { group, x0, y0, .. } => {
+                if (x - x0).hypot(y - y0) >= DRAG_SLOP {
+                    b.drag.set(DragState::Dragging {
+                        group,
+                        x,
+                        y,
+                        snap_layout: b.layout.get_untracked(),
+                        snap_tab: b.tab.get_untracked(),
+                    });
+                    b.dragged.set(true);
+                }
+            }
+            DragState::Dragging { group, snap_layout, snap_tab, .. } => {
+                b.drag.set(DragState::Dragging { group, x, y, snap_layout, snap_tab });
+                if b.meas_ready.get_untracked() == b.meas_gen.get_untracked() {
+                    live_relayout(w, group, x, y);
+                }
+            }
+        },
+        TouchPhase::End => end_drag(w),
+        TouchPhase::Cancel => cancel_drag(w),
+    }
+}
+
+fn end_drag(w: Ws) {
+    let b = w.bottom;
+    b.drag_token.set(b.drag_token.get_untracked().wrapping_add(1));
+    b.drag.set(DragState::Idle);
+}
+
+fn overlay_touch(w: Ws, e: &TouchEvent) {
+    let Some(p) = e.points.first() else { return };
+    let (x, y) = (p.page.x.0, p.page.y.0);
+    let b = w.bottom;
+    match e.phase {
+        TouchPhase::Move => {
+            if let DragState::Dragging { group, snap_layout, snap_tab, .. } = b.drag.get_untracked() {
+                b.drag.set(DragState::Dragging { group, x, y, snap_layout, snap_tab });
+                if b.meas_ready.get_untracked() == b.meas_gen.get_untracked() {
+                    live_relayout(w, group, x, y);
+                }
+            }
+        }
+        TouchPhase::End => end_drag(w),
+        TouchPhase::Cancel => cancel_drag(w),
+        TouchPhase::Start => {}
+    }
 }
 
 // ----- splitters ----------------------------------------------------------------------
@@ -413,12 +571,27 @@ pub(super) fn splitter(w: Ws, rows: bool, label: &'static str, id: &str, start: 
         .child(line)
 }
 
-/// While a splitter is held, its resize pointer over the whole window (the
-/// pointer runs ahead of the edge, off the splitter).
+/// While a splitter or group is held, its pointer over the whole window
+/// (and `Escape` to cancel a group drag).
 pub fn grab_cursor(w: Ws) -> impl IntoElement {
-    when(move || w.bottom.grab.with(|g| g.is_some()), move || {
-        let rows = w.bottom.grab.with_untracked(|g| matches!(g, Some((Grab::Bottom(_), ..))));
-        view().absolute().left(px(0.0)).right(px(0.0)).top(px(0.0)).bottom(px(0.0)).cursor(if rows { Cursor::RowResize } else { Cursor::ColResize }).test_id("grab-cursor")
+    when(move || w.bottom.grab.with(|g| g.is_some()) || is_dragging(w), move || {
+        let dragging = untracked(|| is_dragging(w));
+        let cursor = if dragging {
+            Cursor::Grabbing
+        } else {
+            let rows = w.bottom.grab.with_untracked(|g| matches!(g, Some((Grab::Bottom(_), ..))));
+            if rows { Cursor::RowResize } else { Cursor::ColResize }
+        };
+        if dragging {
+            on_key_with("escape", KeyOptions { when: nsh_core::keymap::When::Always, ..KeyOptions::default() }, move |_| cancel_drag(w));
+        }
+        let v = view().absolute().left(px(0.0)).right(px(0.0)).top(px(0.0)).bottom(px(0.0)).cursor(cursor).test_id("grab-cursor");
+        if dragging {
+            v.on_touch(move |e: &TouchEvent| overlay_touch(w, e))
+                .on_mouse_up(move |_: &MouseEvent| end_drag(w))
+        } else {
+            v
+        }
     })
 }
 

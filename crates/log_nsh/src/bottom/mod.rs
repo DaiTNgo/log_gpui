@@ -48,13 +48,13 @@ mod dnd;
 mod layout;
 mod view;
 
-pub use dnd::{dock_splitter, dock_w, drop_hint, grab_cursor, share_widths};
-pub use layout::{FpTab, KINDS, Layout, Place};
+pub use dnd::{dock_splitter, dock_w, grab_cursor, share_widths};
+pub use layout::{FpTab, Layout, Place};
 pub use view::{bottom_view, windows};
 
 use crate::palette_ui::Command;
 use crate::state::*;
-use dnd::{Grab, Rect};
+use dnd::{DragState, Grab, Rect};
 use layout::{idx, layout_file, load};
 use nsh_core::element::desktop::MenuItem;
 use nsh_core::prelude::*;
@@ -77,19 +77,31 @@ pub struct Bottom {
     /// The list whose tab name is being edited in place, and the text typed.
     pub renaming: Signal<Option<u32>>,
     pub rename_text: Signal<String>,
-    /// A ⋮⋮ held: the part, and where the pointer is (in the window).
-    pub drag: Signal<Option<(FpTab, f32, f32)>>,
-    /// The Bottom View in the window, measured when a ⋮⋮ is taken (None while hidden).
+    /// Group drag state: `Idle`, `Pending` (waiting for 200ms or 8pt slop), or `Dragging` with initial snapshot.
+    drag: Signal<DragState>,
+    /// Monotonic token to invalidate stale long-press timers.
+    pub(super) drag_token: Signal<u64>,
+    /// Set when entering `Dragging` so the releasing `on_press` does not switch tabs.
+    pub(super) dragged: Signal<bool>,
+    /// The `tab_strip` frames (tab row and side bars, by `idx`), measured with the Bottom View.
+    pub(super) strip_at: Signal<[Option<Rect>; 4]>,
+    pub(super) strip_refs: [ElementRef; 4],
+    /// The Bottom View in the window, measured when a drag starts (None while hidden).
     shown_at: Signal<Option<Rect>>,
     view_ref: ElementRef,
     /// The parts on a side and the tab row's column, measured with the Bottom View (by `idx`).
     part_at: Signal<[Option<Rect>; 4]>,
     part_refs: [ElementRef; 4],
+    /// The `group_box` frames in the tab row (by `idx`), measured with the Bottom View.
+    pub(super) group_at: Signal<[Option<Rect>; 4]>,
+    pub(super) group_refs: [ElementRef; 4],
+    /// Measurement generation counter and settled generation to guard live relayout against stale rects.
+    pub(super) meas_gen: Signal<u32>,
+    pub(super) meas_ready: Signal<u32>,
     center_at: Signal<Option<Rect>>,
     center_ref: ElementRef,
     /// The part last pressed in or opened: the one the user works in (see `active`).
     focused: Signal<FpTab>,
-    drag_from: Signal<(f32, f32)>,
     grab: Signal<Option<(Grab, f32, f32)>>,
     /// How small and how big the held splitter may make what it moves.
     room: Signal<(f32, f32)>,
@@ -107,7 +119,37 @@ impl Bottom {
     pub fn new() -> Self {
         let layout = signal(load());
         let arrangement = computed(move || layout.with(|l| (l.places, l.order)));
-        Bottom { layout, tab: signal(FpTab::Focus), arrangement, lists: signal(vec![1]), list: signal(1), names: signal(Vec::new()), renaming: signal(None), rename_text: signal(String::new()), drag: signal(None), shown_at: signal(None), view_ref: element_ref(), part_at: signal([None; 4]), part_refs: [element_ref(), element_ref(), element_ref(), element_ref()], center_at: signal(None), center_ref: element_ref(), focused: signal(FpTab::Focus), drag_from: signal((0.0, 0.0)), grab: signal(None), room: signal((0.0, f32::MAX)), auto_done: signal(false), seen: signal((false, 0)), restoring: signal(false) }
+        Bottom {
+            layout,
+            tab: signal(FpTab::Focus),
+            arrangement,
+            lists: signal(vec![1]),
+            list: signal(1),
+            names: signal(Vec::new()),
+            renaming: signal(None),
+            rename_text: signal(String::new()),
+            drag: signal(DragState::Idle),
+            drag_token: signal(0),
+            dragged: signal(false),
+            strip_at: signal([None; 4]),
+            strip_refs: [element_ref(), element_ref(), element_ref(), element_ref()],
+            shown_at: signal(None),
+            view_ref: element_ref(),
+            part_at: signal([None; 4]),
+            part_refs: [element_ref(), element_ref(), element_ref(), element_ref()],
+            group_at: signal([None; 4]),
+            group_refs: [element_ref(), element_ref(), element_ref(), element_ref()],
+            meas_gen: signal(0),
+            meas_ready: signal(0),
+            center_at: signal(None),
+            center_ref: element_ref(),
+            focused: signal(FpTab::Focus),
+            grab: signal(None),
+            room: signal((0.0, f32::MAX)),
+            auto_done: signal(false),
+            seen: signal((false, 0)),
+            restoring: signal(false),
+        }
     }
 }
 
@@ -156,13 +198,26 @@ pub fn focus_part(w: Ws, k: FpTab) {
     }
 }
 
-/// The open group, made right: a group in its tabs and there. The first one that is, else Focus.
+/// The group currently being dragged, if any.
+pub(super) fn dragging_group(w: Ws) -> Option<FpTab> {
+    match w.bottom.drag.get() {
+        DragState::Dragging { group, .. } => Some(group),
+        _ => None,
+    }
+}
+
+/// Whether a group drag is currently active (`Dragging`).
+pub(super) fn is_dragging(w: Ws) -> bool {
+    dragging_group(w).is_some()
+}
+
+/// The open group, made right: a group in its tabs and there. The first one in `order` that is, else Focus.
 fn fix_open(w: Ws) {
     let t = w.bottom.tab.get();
     if present(w, t) && place(w, t) == Place::Tab {
         return;
     }
-    let to = KINDS.into_iter().find(|&k| present(w, k) && place(w, k) == Place::Tab).unwrap_or(FpTab::Focus);
+    let to = w.bottom.layout.with_untracked(|l| l.order).into_iter().find(|&k| present(w, k) && place(w, k) == Place::Tab).unwrap_or(FpTab::Focus);
     if to != t {
         untracked(|| w.bottom.tab.set(to));
     }
@@ -271,14 +326,26 @@ pub fn install(w: Ws) {
     effect(move || {
         let mut l = w.bottom.layout.get();
         l.open = w.bottom.tab.get();
-        // Kept once a splitter is let go, not at every move of it.
-        if w.bottom.grab.with(|g| g.is_some()) {
+        // Kept once a splitter or group drag is let go, not at every move of it.
+        if w.bottom.grab.with(|g| g.is_some()) || is_dragging(w) {
             return;
         }
         crate::config_file::write_to(&layout_file(), &l.to_text());
     });
     crate::bookmarks::keep_lists(w);
     effect(move || fix_open(w));
+    effect(move || {
+        let _ = w.focus_open.get();
+        let _ = w.bottom.layout.get();
+        let _ = w.bottom.tab.get();
+        let _ = w.fp.tabs.get();
+        let _ = w.bottom.lists.get();
+        set_timeout(std::time::Duration::from_millis(16), move || {
+            if matches!(w.bottom.drag.get_untracked(), DragState::Idle) {
+                dnd::measure_view(w);
+            }
+        });
+    });
     auto_show(w);
     // The Bottom View is the window's: its Commands run where it shows.
     for (id, title, k, to) in COMMANDS {
@@ -342,7 +409,8 @@ pub fn hide(w: Ws, k: FpTab) {
         w.bottom.layout.update(|l| *l = l.moved(k, Place::Tab));
     }
     if w.bottom.tab.get_untracked() == k {
-        match KINDS.into_iter().find(|&o| o != k && present(w, o) && place(w, o) == Place::Tab) {
+        let order = w.bottom.layout.with_untracked(|l| l.order);
+        match order.into_iter().find(|&o| o != k && present(w, o) && place(w, o) == Place::Tab) {
             Some(o) => w.bottom.tab.set(o),
             None => w.focus_open.set(false),
         }
@@ -360,6 +428,6 @@ fn sides(w: Ws) -> (Vec<FpTab>, Vec<FpTab>, bool) {
     let _ = w.bottom.arrangement.get();
     let l = w.bottom.layout.get_untracked();
     let there = |side: Place| l.on(side).into_iter().filter(|&k| present(w, k)).collect::<Vec<_>>();
-    let center = KINDS.into_iter().any(|k| present(w, k) && matches!(l.place(k), Place::Tab | Place::Window));
+    let center = l.order.into_iter().any(|k| present(w, k) && matches!(l.place(k), Place::Tab | Place::Window));
     (there(Place::Left), there(Place::Right), center)
 }

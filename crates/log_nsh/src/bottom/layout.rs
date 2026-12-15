@@ -160,9 +160,83 @@ impl Layout {
             return self;
         }
         self.places[idx(k)] = self.place(o);
+        self.move_in_order(k, o, after)
+    }
+
+    /// Swaps `a` and `b` in `self.order` (no-op if `a == b`).
+    pub fn swap_order(mut self, a: FpTab, b: FpTab) -> Self {
+        if a == b {
+            return self;
+        }
+        if let (Some(ia), Some(ib)) = (
+            self.order.iter().position(|&x| x == a),
+            self.order.iter().position(|&x| x == b),
+        ) {
+            self.order.swap(ia, ib);
+        }
+        self
+    }
+
+    /// Moves `k` in `self.order` to just before `o` (or after `o` when `after` is true),
+    /// without changing `places`.
+    pub fn move_in_order(mut self, k: FpTab, o: FpTab, after: bool) -> Self {
+        if k == o {
+            return self;
+        }
         let mut v: Vec<FpTab> = self.order.into_iter().filter(|&x| x != k).collect();
         let at = v.iter().position(|&x| x == o).map_or(v.len(), |i| i + usize::from(after));
         v.insert(at, k);
+        self.order.copy_from_slice(&v);
+        self
+    }
+
+    /// Detaches `k` to `side` (`Place::Left` or `Place::Right`), and if `target` is
+    /// `Some((o, after))`, moves `k` beside `o` in `self.order`.
+    pub fn detach_to_side(mut self, k: FpTab, side: Place, target: Option<(FpTab, bool)>) -> Self {
+        if !side.is_side() {
+            return self;
+        }
+        self.places[idx(k)] = side;
+        if let Some((o, after)) = target {
+            self = self.move_in_order(k, o, after);
+        }
+        self
+    }
+
+    /// Merges `k` to `Place::Tab`, and if `target` is `Some((o, after))`, moves `k`
+    /// before/after `o` in `self.order`.
+    pub fn merge_to_tab(mut self, k: FpTab, target: Option<(FpTab, bool)>) -> Self {
+        self.places[idx(k)] = Place::Tab;
+        if let Some((o, after)) = target {
+            self = self.move_in_order(k, o, after);
+        }
+        self
+    }
+
+    /// Flips side column `o` to the opposite side of the `Tab` anchor column:
+    /// `Right -> Left` (after existing `Left` parts, or before `Tab` parts) and
+    /// `Left -> Right` (before existing `Right` parts, or after `Tab` parts).
+    pub fn flip_side_for_anchor(mut self, o: FpTab) -> Self {
+        let mut v: Vec<FpTab> = self.order.into_iter().filter(|&x| x != o).collect();
+        let at = match self.place(o) {
+            Place::Right => {
+                self.places[idx(o)] = Place::Left;
+                v.iter()
+                    .rposition(|&x| self.place(x) == Place::Left)
+                    .map(|i| i + 1)
+                    .or_else(|| v.iter().position(|&x| self.place(x) == Place::Tab))
+                    .unwrap_or(0)
+            }
+            Place::Left => {
+                self.places[idx(o)] = Place::Right;
+                v.iter()
+                    .position(|&x| self.place(x) == Place::Right)
+                    .or_else(|| v.iter().rposition(|&x| self.place(x) == Place::Tab).map(|i| i + 1))
+                    .unwrap_or(v.len())
+            }
+            Place::Tab | Place::Window => return self,
+        };
+        v.insert(at, o);
         self.order.copy_from_slice(&v);
         self
     }
@@ -331,5 +405,100 @@ mod tests {
         let two = Layout::from_text("place.focus\tleft\nplace.terminal\tsplit\nsplit_w.focus\t500\n");
         assert_eq!((two.place(FpTab::Focus), two.place(FpTab::Terminal)), (Place::Left, Place::Right));
         assert_eq!((two.width(FpTab::Focus), two.width(FpTab::Terminal)), (500.0, SPLIT_W));
+    }
+
+    #[test]
+    fn swap_order_and_move_in_order_reorder_without_changing_places() {
+        let base = Layout::default().moved(FpTab::Inspector, Place::Right);
+        let swapped = base.swap_order(FpTab::Focus, FpTab::Terminal);
+        assert_eq!(swapped.order, [FpTab::Terminal, FpTab::Bookmarks, FpTab::Focus, FpTab::Inspector]);
+        assert_eq!(swapped.places, base.places);
+        assert_eq!(swapped.swap_order(FpTab::Focus, FpTab::Focus), swapped);
+
+        // Move Bookmarks after Terminal (without changing places).
+        let moved_after = base.move_in_order(FpTab::Bookmarks, FpTab::Terminal, true);
+        assert_eq!(moved_after.order, [FpTab::Focus, FpTab::Terminal, FpTab::Bookmarks, FpTab::Inspector]);
+        assert_eq!(moved_after.places, base.places);
+
+        // Move Inspector before Focus (Inspector keeps Place::Right).
+        let moved_before = moved_after.move_in_order(FpTab::Inspector, FpTab::Focus, false);
+        assert_eq!(moved_before.order, [FpTab::Inspector, FpTab::Focus, FpTab::Terminal, FpTab::Bookmarks]);
+        assert_eq!(moved_before.place(FpTab::Inspector), Place::Right);
+        assert_eq!(moved_before.move_in_order(FpTab::Focus, FpTab::Focus, true), moved_before);
+    }
+
+    #[test]
+    fn detach_to_side_and_merge_to_tab_update_places_and_order() {
+        let l = Layout::default()
+            .detach_to_side(FpTab::Bookmarks, Place::Left, None)
+            .detach_to_side(FpTab::Inspector, Place::Right, Some((FpTab::Terminal, true)));
+        assert_eq!(l.place(FpTab::Bookmarks), Place::Left);
+        assert_eq!(l.place(FpTab::Inspector), Place::Right);
+        assert_eq!(l.order, [FpTab::Focus, FpTab::Bookmarks, FpTab::Terminal, FpTab::Inspector]);
+
+        // Detach Terminal to Left before Bookmarks.
+        let l = l.detach_to_side(FpTab::Terminal, Place::Left, Some((FpTab::Bookmarks, false)));
+        assert_eq!(l.on(Place::Left), vec![FpTab::Terminal, FpTab::Bookmarks]);
+
+        // Merge Terminal back to Tab after Focus.
+        let l = l.merge_to_tab(FpTab::Terminal, Some((FpTab::Focus, true)));
+        assert_eq!(l.place(FpTab::Terminal), Place::Tab);
+        assert_eq!(l.order, [FpTab::Focus, FpTab::Terminal, FpTab::Bookmarks, FpTab::Inspector]);
+        assert_eq!(l.on(Place::Left), vec![FpTab::Bookmarks]);
+
+        // Merge Inspector back to Tab without changing order.
+        let l = l.merge_to_tab(FpTab::Inspector, None);
+        assert_eq!(l.place(FpTab::Inspector), Place::Tab);
+        assert_eq!(l.order, [FpTab::Focus, FpTab::Terminal, FpTab::Bookmarks, FpTab::Inspector]);
+    }
+
+    #[test]
+    fn flip_side_for_anchor_keeps_flipped_part_adjacent_to_tab() {
+        // Sole Tab group: Focus. Existing Left: Bookmarks. Right: Terminal, Inspector.
+        let l = Layout::default()
+            .moved(FpTab::Bookmarks, Place::Left)
+            .moved(FpTab::Terminal, Place::Right)
+            .moved(FpTab::Inspector, Place::Right);
+
+        // Flip Terminal (Right -> Left): goes after Bookmarks (last Left), immediately left of Tab.
+        let l1 = l.flip_side_for_anchor(FpTab::Terminal);
+        assert_eq!(l1.place(FpTab::Terminal), Place::Left);
+        assert_eq!(l1.on(Place::Left), vec![FpTab::Bookmarks, FpTab::Terminal]);
+        assert_eq!(l1.on(Place::Right), vec![FpTab::Inspector]);
+
+        // Flip Bookmarks (Left -> Right): goes before Inspector (first Right), immediately right of Tab.
+        let l2 = l1.flip_side_for_anchor(FpTab::Bookmarks);
+        assert_eq!(l2.place(FpTab::Bookmarks), Place::Right);
+        assert_eq!(l2.on(Place::Left), vec![FpTab::Terminal]);
+        assert_eq!(l2.on(Place::Right), vec![FpTab::Bookmarks, FpTab::Inspector]);
+
+        // Flipping when no other parts exist on the target side: places adjacent to Tab.
+        let solo_right = Layout::default().moved(FpTab::Inspector, Place::Right);
+        let flipped_left = solo_right.flip_side_for_anchor(FpTab::Inspector);
+        assert_eq!(flipped_left.place(FpTab::Inspector), Place::Left);
+        assert_eq!(flipped_left.order, [FpTab::Inspector, FpTab::Focus, FpTab::Bookmarks, FpTab::Terminal]);
+
+        let flipped_back = flipped_left.flip_side_for_anchor(FpTab::Inspector);
+        assert_eq!(flipped_back.place(FpTab::Inspector), Place::Right);
+        assert_eq!(flipped_back.order, [FpTab::Focus, FpTab::Bookmarks, FpTab::Terminal, FpTab::Inspector]);
+
+        // Non-side parts are no-ops.
+        let with_win = flipped_back.moved(FpTab::Terminal, Place::Window);
+        assert_eq!(with_win.flip_side_for_anchor(FpTab::Focus), with_win);
+        assert_eq!(with_win.flip_side_for_anchor(FpTab::Terminal), with_win);
+    }
+
+    #[test]
+    fn order_and_places_round_trip_through_tsv_text() {
+        let l = Layout::default()
+            .swap_order(FpTab::Focus, FpTab::Inspector)
+            .detach_to_side(FpTab::Bookmarks, Place::Left, Some((FpTab::Inspector, false)))
+            .detach_to_side(FpTab::Terminal, Place::Right, Some((FpTab::Focus, true)))
+            .merge_to_tab(FpTab::Bookmarks, Some((FpTab::Terminal, true)));
+        let text = l.to_text();
+        let parsed = Layout::from_text(&text);
+        assert_eq!(parsed.order, l.order);
+        assert_eq!(parsed.places, l.places);
+        assert_eq!(parsed, l);
     }
 }
