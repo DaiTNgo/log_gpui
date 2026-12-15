@@ -12,8 +12,16 @@
 //!
 //! What the tab's Follow asks of a Live Log Space is a [`FollowRequest`]: the
 //! sources to read (`SourceSpec::BrowserTab`, `SourceSpec::UrlPattern`) and the
-//! Live Log Space they go into. [`follow`] is where the Live wiring plugs in;
-//! until it does, it says so instead of reading.
+//! Live Log Space they go into. [`follow`] hands it to `live::browser`, which
+//! makes a `BrowserConsoleSource` of each ([`console_source`]: the Device's
+//! hub from [`ensure_hub`], and the [`TabClaims`] shared by every source of
+//! that hub). A Live Log Space opened again starts its sources on its own,
+//! the same way, so a browser's console reconnects without the user.
+//!
+//! A service worker or a shared worker ticked in the list is followed as a
+//! tab (it is one for the hub). The browser stops an idle service worker and
+//! makes another at the same URL later, so a source that follows one finds
+//! it again by its URL instead of becoming Gone (`BrowserConsoleSource`).
 //!
 //! The model of the tab ([`rows`], [`pattern_state`], [`follow_picks`], [`foot_text`])
 //! and of Settings ([`browser_name`], [`test_text`], [`opened_text`],
@@ -26,7 +34,8 @@ use crate::device::{Device, Kind};
 use crate::kit::*;
 use crate::saved::SourceSpec;
 use crate::state::*;
-use log_core::cdp::{self, BrowserHub, Endpoint, HubState, HubStatus, TabInfo, TabKind};
+use log_core::cdp::{self, BrowserHub, Endpoint, HubConfig, HubState, HubStatus, TabInfo, TabKind};
+use log_core::live::{BrowserConsoleSource, BrowserFollow, LatestUrl, LineSource, SourceHandle, TabClaims};
 use nsh_core::element::input;
 use nsh_core::prelude::*;
 use std::collections::HashMap;
@@ -48,9 +57,16 @@ fn runtime() -> &'static tokio::runtime::Runtime {
     RT.get_or_init(|| tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("browser").enable_all().build().expect("the browser hubs' tokio runtime"))
 }
 
+/// A Device's hub, and the tabs the sources of that hub read (one set for
+/// all of them: no tab is read twice).
+struct Entry {
+    hub: BrowserHub,
+    claims: TabClaims,
+}
+
 /// The hub of each connected Device Browser, by the Device's name.
-fn hubs() -> &'static Mutex<HashMap<String, BrowserHub>> {
-    static HUBS: OnceLock<Mutex<HashMap<String, BrowserHub>>> = OnceLock::new();
+fn hubs() -> &'static Mutex<HashMap<String, Entry>> {
+    static HUBS: OnceLock<Mutex<HashMap<String, Entry>>> = OnceLock::new();
     HUBS.get_or_init(Mutex::default)
 }
 
@@ -61,11 +77,23 @@ pub fn endpoint_of(d: &Device) -> Endpoint {
     Endpoint::new(if host.is_empty() { "127.0.0.1" } else { host }, d.port)
 }
 
+/// How the hubs of the app try again: the backoff of `live::supervisor`
+/// (1 s doubling to 30 s), and never giving up, so a Live Log Space opened
+/// while the browser is not running reads it as soon as it is (a browser that
+/// is not Chromium still stops it: the user must change something).
+fn hub_config() -> HubConfig {
+    HubConfig { give_up_after: Duration::MAX, ..HubConfig::default() }
+}
+
 /// Starts connecting to the browser of `d` on a new hub, which replaces (and
-/// ends) the one the Device had.
+/// ends, once no source reads through it) the one the Device had.
 pub fn start_hub(d: &Device) -> BrowserHub {
-    let hub = BrowserHub::spawn(runtime().handle(), endpoint_of(d));
-    let old = hubs().lock().unwrap().insert(d.name.clone(), hub.clone());
+    let hub = BrowserHub::spawn_with(runtime().handle(), endpoint_of(d), hub_config());
+    // The tabs sources read stay claimed across a new hub: those sources go on reading through their own.
+    let mut map = hubs().lock().unwrap();
+    let claims = map.get(&d.name).map(|e| e.claims.clone()).unwrap_or_default();
+    let old = map.insert(d.name.clone(), Entry { hub: hub.clone(), claims });
+    drop(map);
     drop(old);
     hub
 }
@@ -83,7 +111,12 @@ pub fn ensure_hub(d: &Device) -> BrowserHub {
 
 /// The hub of the connected Device `name`, if it has one.
 pub fn hub_of(name: &str) -> Option<BrowserHub> {
-    hubs().lock().unwrap().get(name).cloned()
+    hubs().lock().unwrap().get(name).map(|e| e.hub.clone())
+}
+
+/// The tabs the sources of the Device's hub read now (none when it has no hub).
+fn claims_of(name: &str) -> TabClaims {
+    hubs().lock().unwrap().get(name).map(|e| e.claims.clone()).unwrap_or_default()
 }
 
 /// Lets go of the Device's hub: its connection closes once nothing else
@@ -91,6 +124,24 @@ pub fn hub_of(name: &str) -> Option<BrowserHub> {
 pub fn drop_hub(name: &str) {
     let old = hubs().lock().unwrap().remove(name);
     drop(old);
+}
+
+/// A Browser Console source of the Device `d` reading `follow`, in the
+/// Live Window of `window` lines: its events and commands, and where it says
+/// the latest URL of its tab. It uses the Device's hub (made now when there
+/// is none, which connects by itself and tries again while the browser is
+/// not there). Err: a tab that a source reads already.
+pub fn console_source(d: &Device, follow: BrowserFollow, window: usize) -> Result<(SourceHandle, LatestUrl), String> {
+    let hub = ensure_hub(d);
+    let claims = claims_of(&d.name);
+    if let BrowserFollow::Tab { target_id: Some(id), .. } = &follow
+        && claims.is_claimed(id)
+    {
+        return Err("a Log Space reads this tab already".to_string());
+    }
+    let source = BrowserConsoleSource::new(hub, runtime().handle().clone(), follow, claims, window);
+    let latest = source.latest_url();
+    Ok((source.spawn(), latest))
 }
 
 // ----- the Device's state ---------------------------------------------------------
@@ -118,7 +169,10 @@ pub struct BrowserRt {
 /// connect (the tab says why and offers Connect); once connected, a lost
 /// connection is `Conn::Lost`, and the hub itself tries again.
 pub(super) fn connect(w: Ws, d: &Device, generation: u64, was_lost: bool) {
-    let hub = start_hub(d);
+    // A hub that is connected already (a Live Log Space reads through it) is the Device's: the tab
+    // shares it. One that is trying again is left to its sources, and the tab tries on a new one.
+    let connected = hub_of(&d.name).filter(|h| *h.endpoint() == endpoint_of(d) && matches!(h.state().status, HubStatus::Connected { .. }));
+    let hub = connected.unwrap_or_else(|| start_hub(d));
     let mut state = hub.subscribe();
     let name = d.name.clone();
     w.dev.update(&name, |rt| rt.steps.push(format!("Reaching {}", hub.endpoint())));
@@ -193,7 +247,10 @@ fn apply(w: Ws, name: &str, now: HubState, reached: &mut bool) -> bool {
                 rt.browser.state = None;
                 rt.browser.ticks.clear();
             });
-            drop_hub(name);
+            // Sources of a Live Log Space that read through the hub keep trying, and the registry keeps it.
+            if !crate::live::uses_browser(w, name) {
+                drop_hub(name);
+            }
             true
         }
     }
@@ -224,22 +281,11 @@ pub struct Pick {
 }
 
 /// Follow: reads what `req` says in the Live Log Space `req.into`, or a new
-/// one. The text of what was done.
-///
-/// TODO(browser-console, wiring of tasks 3-5): Live does not read a browser's
-/// console yet (`live::start_browser_sources` is the same stub), so nothing is
-/// followed: it says so, as an Err, never a panic. When Live is wired this
-/// hands `req` to it (the Device's hub is [`ensure_hub`]); `picks` are
-/// `SourceSpec`s already, so the Log Space keeps them to follow again.
+/// one: a Browser Console source for each pick, saved in the Log Space to read
+/// again when it opens again (`live::browser::follow`). The text of what was
+/// done, or why nothing was.
 pub fn follow(w: Ws, req: FollowRequest) -> Result<String, String> {
-    let _ = w;
-    Err(not_wired(&req))
-}
-
-/// What [`follow`] says while Live does not read a browser's console.
-fn not_wired(req: &FollowRequest) -> String {
-    let labels: Vec<String> = req.picks.iter().map(|p| p.spec.label()).collect();
-    format!("Following a browser's console is not wired yet: {} not followed", labels.join(", "))
+    crate::live::browser::follow(w, req)
 }
 
 /// A tab (or a worker) of the list, as a row shows it.
@@ -644,7 +690,7 @@ pub fn open_a_browser(w: Ws, device: &str, over: String, port: u16, note: Signal
     let over = if over.trim().is_empty() { None } else { Some(over) };
     w.root.run(|| {
         spawn(async move {
-            let r = blocking(move || browser_launch::open_browser(over.as_deref(), port, &crate::picker::cache_dir(), &device, browser_launch::WAIT)).await.unwrap_or_else(|e| Err(e.to_string()));
+            let r = blocking(move || browser_launch::open_browser(over.as_deref(), port, &crate::picker::config_dir(), &device, browser_launch::WAIT)).await.unwrap_or_else(|e| Err(e.to_string()));
             note.set(match r {
                 Ok(opened) => Note::Done(opened_text(&opened, port)),
                 Err(e) => Note::Failed(e),
@@ -838,16 +884,6 @@ mod tests {
         let bad = pattern_state("[");
         let (said, is_bad) = foot_text(3, &bad, 0);
         assert!(is_bad && said.contains("not valid"), "{said}");
-    }
-
-    #[test]
-    fn follow_is_not_wired_yet_and_says_so() {
-        let picks = follow_picks("chrome-dev", &some_tabs(), &["a".to_string(), "c".to_string()], "localhost:3000/*").unwrap();
-        let said = not_wired(&FollowRequest { device: "chrome-dev".into(), picks, into: None });
-        assert_eq!(
-            said,
-            "Following a browser's console is not wired yet: chrome-dev › localhost:3000/cart, chrome-dev › localhost:3000/checkout, chrome-dev › localhost:3000/* not followed"
-        );
     }
 
     #[test]

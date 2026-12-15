@@ -52,6 +52,12 @@ const TRANSFER_ARGS: &[Arg] = &[
     Arg::required("files", ArgKind::Paths, "download: paths on the Device; upload: paths on this computer."),
     Arg::optional("to", ArgKind::Text, "upload: the Device's folder they go in (left out: the folder its Files shows)."),
 ];
+const FOLLOW_BROWSER_ARGS: &[Arg] = &[
+    DEVICE,
+    Arg::optional("urls", ArgKind::Texts, "Open tabs to read, by URL as get_state lists them under the Device's `tabs` (the scheme, query and #fragment are not compared). A service worker is read by its URL too."),
+    Arg::optional("pattern", ArgKind::Text, "A URL Pattern on host/path, such as localhost:3000/*: every tab that matches, those opened later too."),
+    Arg::optional("space", ArgKind::Int, "The id of one of the Device's Live Log Spaces to read into (left out: a new one named after the Device)."),
+];
 const QUICK_ARGS: &[Arg] = &[Arg::required("address", ArgKind::Text, "user@host[:port][:/path], or a Device's name: saved as a Device (not connected).")];
 
 /// The Devices' Commands (Quick Connect is the Workspace's).
@@ -69,6 +75,9 @@ pub fn commands() -> Vec<Command> {
         on_device("devices.connect", "Connect", DEVICE_ARGS, connect),
         on_device("devices.disconnect", "Disconnect", DEVICE_ARGS, disconnect),
         on_device("devices.transfer", "Transfer", TRANSFER_ARGS, transfer),
+        // A Device Browser: start its browser, and read the console of its tabs. Neither runs script in a page.
+        on_device("devices.open_browser", "Open a browser", DEVICE_ARGS, open_browser),
+        on_device("devices.follow_browser", "Follow browser tabs", FOLLOW_BROWSER_ARGS, follow_browser),
     ]
 }
 
@@ -321,6 +330,59 @@ fn disconnect(cx: &Ctx) -> Result<Value, String> {
     allowed(cx, &d)?;
     super::disconnect(cx.w, &d.name);
     Ok(json!({ "device": d.name, "connected": false }))
+}
+
+/// Open a browser: starts the Chrome or Edge the Device's Settings name (the
+/// one found on this computer when it names none) with the Device's port and
+/// the app's own profile for it, apart from the app, as the button in Device
+/// Settings does. It runs in the background (the browser may take seconds to
+/// answer): run `devices.connect` when it is up. Needs Allow devices and the
+/// Device's box like every Command on a Device; the program it starts is the
+/// user's own setting (no argument names one).
+fn open_browser(cx: &Ctx) -> Result<Value, String> {
+    let d = device_of(cx)?;
+    allowed(cx, &d)?;
+    if d.kind != Kind::Browser {
+        return Err(format!("{} connects with {}: only a Device Browser opens a browser", d.name, d.kind.label()));
+    }
+    super::browser::open_a_browser(cx.w, &d.name, d.browser_path.clone(), d.port, nsh_core::prelude::signal(super::browser::Note::None));
+    Ok(json!({ "device": d.name, "opening": true, "port": d.port, "next": "run devices.connect once the browser is up (it answers on 127.0.0.1:<port>)" }))
+}
+
+/// Follow browser tabs: the console of the open tabs at `urls`, and of the
+/// tabs a URL Pattern matches, is read in a Live Log Space, as Follow in the
+/// Device's tab does. The Device must be connected. Reading lines afterwards
+/// needs only the read level.
+fn follow_browser(cx: &Ctx) -> Result<Value, String> {
+    use super::browser::{FollowRequest, follow, follow_picks};
+    use crate::device::browser_url::host_path;
+    let w = cx.w;
+    let d = device_of(cx)?;
+    allowed(cx, &d)?;
+    if d.kind != Kind::Browser {
+        return Err(format!("{} connects with {}: only a Device Browser has tabs", d.name, d.kind.label()));
+    }
+    let rt = w.dev.rt_of(&d.name);
+    let tabs = match rt.browser.state {
+        Some(s) if rt.conn == Conn::On => s.tabs,
+        _ => return Err(format!("{} is not connected: run devices.connect first", d.name)),
+    };
+    let mut ticks: Vec<String> = Vec::new();
+    for u in cx.arg("urls").and_then(Value::as_array).map(|a| a.iter().filter_map(|u| u.as_str().map(str::trim)).filter(|u| !u.is_empty()).collect::<Vec<_>>()).unwrap_or_default() {
+        let wanted = host_path(u);
+        // The first tab at that URL that is not picked yet: two tabs at one URL are asked for twice.
+        let tab = tabs.iter().find(|t| host_path(&t.url) == wanted && !ticks.contains(&t.target_id)).ok_or_else(|| format!("{} has no open tab at {u}", d.name))?;
+        ticks.push(tab.target_id.clone());
+    }
+    let pattern = text_of(cx, "pattern").unwrap_or_default();
+    let picks = follow_picks(&d.name, &tabs, &ticks, &pattern)?;
+    let into = match cx.arg("space").and_then(Value::as_u64) {
+        None => None,
+        Some(id) if crate::live::device_of(w, id).as_deref() == Some(d.name.as_str()) => Some(id),
+        Some(id) => return Err(format!("Log Space {id} is not a Live Log Space of {}", d.name)),
+    };
+    let said = follow(w, FollowRequest { device: d.name.clone(), picks, into })?;
+    Ok(cx.note(said))
 }
 
 /// Transfer: files downloaded from the Device to this computer's

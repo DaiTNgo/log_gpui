@@ -140,6 +140,36 @@ pub enum Follow {
     File(String),
     /// A Remote Command (`kubectl logs -f worker`): its output is the log.
     Command(String),
+    /// A tab of a Device Browser (openspec browser-console), by its URL when
+    /// it was followed (`SourceSpec::BrowserTab::url`): its Browser Console is
+    /// the log. Read through the Device's browser hub (`devices::browser`),
+    /// never through [`Remote`].
+    Tab(String),
+    /// A URL Pattern on the tabs of a Device Browser (as written, without a
+    /// scheme): the Browser Console of every tab that matches is the log.
+    UrlPattern(String),
+}
+
+impl Follow {
+    /// Whether it is a Browser Console source (a tab or a URL Pattern).
+    pub fn is_browser(&self) -> bool {
+        matches!(self, Follow::Tab(_) | Follow::UrlPattern(_))
+    }
+
+    /// Whether it has no file to read again: a Remote Command or a Browser
+    /// Console source. It reads while a tab of its Log Space is open, keeps
+    /// no older lines to Load more, and has no file to Download.
+    pub fn is_stream(&self) -> bool {
+        matches!(self, Follow::Command(_)) || self.is_browser()
+    }
+
+    /// What it is followed by: the path, the command, the tab's URL or the
+    /// URL Pattern.
+    pub fn key(&self) -> &str {
+        match self {
+            Follow::File(s) | Follow::Command(s) | Follow::Tab(s) | Follow::UrlPattern(s) => s,
+        }
+    }
 }
 
 static REMOTE: Mutex<Option<Arc<dyn Remote>>> = Mutex::new(None);

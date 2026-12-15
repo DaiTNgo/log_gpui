@@ -16,6 +16,7 @@
 //! Command). Breaks show above rows: older lines that left the Live Window
 //! (with Load more), a cleared file, a rotated file, a lost connection.
 
+pub mod browser;
 pub mod call;
 pub mod edit;
 pub mod held;
@@ -61,6 +62,8 @@ thread_local! {
     /// Each Live Log Space's count of stops: a Live Glob watch started
     /// before the last stop ends (the space may be live again since).
     static STOPS: RefCell<HashMap<u64, u64>> = RefCell::new(HashMap::new());
+    /// Ticks since the window started, to keep the latest URL of each Browser Console tab now and then.
+    static SYNC_TICKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// How many times the Live Log Space `id` stopped reading.
@@ -288,6 +291,7 @@ fn local_source(f: &Follow, window: usize) -> Result<log_core::live::SourceHandl
     match f {
         Follow::File(p) => Ok(log_core::live::LocalFileSource::new(p, tail_offset(std::path::Path::new(p), window)).spawn()),
         Follow::Command(_) => Err(format!("{} runs no commands as a log", crate::os_words::this_computer_here())),
+        Follow::Tab(_) | Follow::UrlPattern(_) => Err(format!("{} has no browser to read: tabs are read from a Device Browser", crate::os_words::this_computer_here())),
     }
 }
 
@@ -369,6 +373,8 @@ fn follow_open(
             let base = match &f {
                 Follow::File(p) => p.rsplit(['/', '\\']).next().unwrap_or(p).to_string(),
                 Follow::Command(c) => command_name(c),
+                Follow::Tab(url) => crate::device::browser_url::host_path(url),
+                Follow::UrlPattern(p) => crate::device::browser_url::pattern_text(p),
             };
             // A file already followed here is not followed twice.
             if ls.follows(device, &f) || joining.iter().any(|x: &LiveFile| x.what == f) {
@@ -431,6 +437,8 @@ fn source_of(device: &str, f: &Follow, start: Option<String>) -> SourceSpec {
     match f {
         Follow::File(p) => SourceSpec::RemoteFile { device: device.to_string(), path: p.clone(), starting_time: start },
         Follow::Command(c) => SourceSpec::RemoteCommand { device: device.to_string(), command: c.clone() },
+        Follow::Tab(url) => SourceSpec::BrowserTab { device: device.to_string(), url: url.clone(), last_url: url.clone() },
+        Follow::UrlPattern(p) => SourceSpec::UrlPattern { device: device.to_string(), pattern: p.clone() },
     }
 }
 
@@ -439,6 +447,8 @@ fn is_source_of(s: &SourceSpec, device: &str, f: &Follow) -> bool {
     match (s, f) {
         (SourceSpec::RemoteFile { device: d, path, .. }, Follow::File(p)) => d == device && path == p,
         (SourceSpec::RemoteCommand { device: d, command }, Follow::Command(c)) => d == device && command == c,
+        (SourceSpec::BrowserTab { device: d, url, .. }, Follow::Tab(u)) => d == device && url == u,
+        (SourceSpec::UrlPattern { device: d, pattern }, Follow::UrlPattern(p)) => d == device && pattern == p,
         _ => false,
     }
 }
@@ -505,26 +515,11 @@ pub fn reopen(w: Ws, id: u64) {
         picker::reopen_glob(w, id, device, dir, pattern, stopped, files);
     }
     if !browsers.is_empty()
-        && let Err(e) = start_browser_sources(w, id, &browsers)
+        && let Err(e) = browser::start_sources(w, id, &browsers)
     {
         log::warn!("Browser Console sources not started in Live Log Space {id}: {e}");
         w.say(e);
     }
-}
-
-/// Starts the Browser Console sources `sources` (`SourceSpec::BrowserTab` and
-/// `SourceSpec::UrlPattern`) in the Live Log Space `id`: a source per tab,
-/// found again by its latest URL, or by its pattern, on the Device's browser.
-///
-/// TODO(browser-console, wiring of tasks 3-5): `log_core`'s `BrowserHub` and
-/// `BrowserConsoleSource` are not built into the app yet, so nothing is
-/// started: it says so (an Err, not a panic) and the Log Space keeps its
-/// sources and its lines. When they are, this connects the Device's hub, picks
-/// each tab (`device::browser_url::pick_tab`, `UrlMatcher`) and follows it as
-/// `follow_with` does a Remote Command.
-fn start_browser_sources(_w: Ws, _id: u64, sources: &[SourceSpec]) -> Result<(), String> {
-    let labels: Vec<String> = sources.iter().map(SourceSpec::label).collect();
-    Err(format!("Reading a browser's console is not available yet: {} stays as it was", labels.join(", ")))
 }
 
 /// The Live Log Space `id` stops reading (its last tab closed, or it was
@@ -569,6 +564,8 @@ pub fn let_go(w: Ws, id: u64) {
 /// What [`stop`] and [`let_go`] share: the sources close, the lines go.
 /// The Devices it read from.
 fn let_go_lines(w: Ws, id: u64) -> Vec<String> {
+    // The tabs it read are found again by their latest URL: keep it before the sources close.
+    browser::sync_space(w, id);
     STOPS.with(|s| *s.borrow_mut().entry(id).or_insert(0) += 1);
     call::forget(id);
     let mut left: Vec<String> = Vec::new();
@@ -627,6 +624,12 @@ pub fn uses_device(w: Ws, name: &str) -> bool {
     tabbed.into_iter().any(|id| sources_devices(w, id).iter().any(|d| d == name))
 }
 
+/// Whether a Live Log Space reads a Browser Console of the Device `name` now:
+/// its hub is theirs, and keeps trying while the browser is not there.
+pub fn uses_browser(w: Ws, name: &str) -> bool {
+    w.live.info.with_untracked(|m| m.values().any(|i| i.files.iter().any(|f| f.device == name && f.what.is_browser())))
+}
+
 /// The bytes of the lines the Live Log Space `id` holds in memory (0: not read now).
 pub fn held_bytes(id: u64) -> u64 {
     read_space(id, |ls| ls.held_bytes()).unwrap_or(0)
@@ -671,7 +674,17 @@ fn tick(w: Ws) {
     for id in settle_reads(w) {
         tick_space(w, id, false);
     }
+    // The latest URL of each tab read is kept now and then, not at every change.
+    if SYNC_TICKS.with(|c| {
+        c.set(c.get().wrapping_add(1));
+        c.get() % SYNC_EVERY == 0
+    }) {
+        browser::sync_last_urls(w);
+    }
 }
+
+/// How many ticks pass between two times the latest URLs of the tabs read are kept (about a second).
+const SYNC_EVERY: u32 = 8;
 
 /// Which Live Log Spaces with a tab read now, made so at once: one no tab
 /// reads has its sources Paused ([`hide`]), one read again has them
@@ -991,7 +1004,7 @@ fn info_of(ls: &LiveSpace, space: Option<&crate::space::Space>) -> Info {
                 label: shown_source_here(&f.label()),
                 what: f.what.clone(),
                 live: f.status == log_core::live::SourceStatus::Live,
-                status: f.status.label(),
+                status: f.status_label(),
                 top: f.top(&ls.limits),
                 lost: f.lost.as_ref().map(|l| (l.at.clone(), l.tries, l.next.saturating_duration_since(now).as_secs_f32().ceil() as u64)),
                 why: f.lost.as_ref().and_then(|l| l.why.clone()),
