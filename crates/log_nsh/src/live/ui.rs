@@ -118,8 +118,10 @@ fn top_strip(w: Ws, info: &Info, f: &FileInfo) -> Option<View> {
     let device = f.device.clone();
     let remote_file = match &f.what {
         Follow::File(p) => Some(p.clone()),
-        Follow::Command(_) => None,
+        Follow::Command(_) | Follow::Tab(_) | Follow::UrlPattern(_) => None,
     };
+    // A browser keeps no older lines: what left the Live Window is gone, so there is nothing to Load more or Open in full.
+    let browser = f.what.is_browser();
     let open_full = move |id: &str| {
         let (d, p) = (device.clone(), remote_file.clone());
         act("Open in full…", id, true, move || {
@@ -130,6 +132,7 @@ fn top_strip(w: Ws, info: &Info, f: &FileInfo) -> Option<View> {
     };
     Some(match &f.top {
         Top::Start => return None,
+        Top::Left if browser => strip(format!("{label} · older lines left the Live Window ({}) and are gone: a browser keeps none", grouped(info.limits.window)), ic::UP, false, "live-top", vec![]),
         Top::Left if f.held < info.limits.window => strip(format!("{label} · read from where the file ended when Live started; older lines are on {}", shown_device_here(&f.device)), ic::UP, false, "live-top", vec![load_more_button(w, info)]),
         Top::Left => strip(format!("{label} · older lines left the window (Live Window {})", grouped(info.limits.window)), ic::UP, false, "live-top", vec![load_more_button(w, info)]),
         Top::Loading { want, got } => strip(
@@ -156,6 +159,7 @@ fn top_strip(w: Ws, info: &Info, f: &FileInfo) -> Option<View> {
             vec![load_more_button(w, info)],
         ),
         Top::Limit => strip(format!("{label} · holds {} lines, the Full Read Limit", grouped(info.limits.full)), ic::UP, false, "live-top", vec![open_full("live-open-full")]),
+        Top::Cleared { at, freed } if browser => strip(format!("{label} cleared {at} — {} lines freed; new console lines come on", grouped(*freed)), BIN, false, "live-top", vec![]),
         Top::Cleared { at, freed } => strip(format!("{label} cleared {at} — {} lines freed; the file on {} is unchanged", grouped(*freed), shown_device_here(&f.device)), BIN, false, "live-top", vec![]),
     })
 }
@@ -357,7 +361,8 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
             out.push(Item { sub: None, label: "Download", sep, run: Box::new(move || super::download(w, d.clone(), p.clone())) });
             sep = false;
         }
-        Some(Follow::Command(_)) => {
+        // A command's output, or a browser's console lines, held now.
+        Some(Follow::Command(_) | Follow::Tab(_) | Follow::UrlPattern(_)) => {
             out.push(Item { sub: None, label: "Save output as .log…", sep, run: Box::new(move || super::save_output(w, id, file_ix)) });
             sep = false;
         }
@@ -381,7 +386,7 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
         }
     }
     // One file of several: the same file followed alone, in a Log Space of its own.
-    if let (Target::File(..), true, Some(f)) = (t, info.files.len() > 1, one.as_ref()) {
+    if let (Target::File(..), true, Some(f)) = (t, info.files.len() > 1, one.as_ref().filter(|f| !f.what.is_browser())) {
         let (d, what, name) = (f.device.clone(), f.what.clone(), f.name.clone());
         out.push(Item { sub: None, label: "Open in new Log Space", sep, run: Box::new(move || super::follow(w, &d, vec![what.clone()], None, Some(name.clone()))) });
         sep = false;
@@ -393,6 +398,7 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
             let key = match &f.what {
                 Follow::File(p) => p.rsplit(['/', '\\']).next().unwrap_or(p).to_string(),
                 Follow::Command(c) => super::command_name(c),
+                Follow::Tab(_) | Follow::UrlPattern(_) => "browser-console".to_string(),
             };
             crate::log_format_ui::file_format_items(w, std::path::Path::new(&key))
         }),
@@ -400,14 +406,16 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
     // Log Format comes after Copy path; with no Copy path (a space of several files) it opens the group.
     let formats_sep = sep && one.is_none();
     if let Some(f) = one {
-        let (label, is_cmd) = (f.label.clone(), matches!(f.what, Follow::Command(_)));
+        let (label, is_cmd, is_browser) = (f.label.clone(), matches!(f.what, Follow::Command(_)), f.what.is_browser());
         out.push(Item {
             sub: None,
-            label: if is_cmd { "Copy command" } else { "Copy path" },
+            label: if is_cmd { "Copy command" } else if is_browser { "Copy URL" } else { "Copy path" },
             sep,
             run: Box::new(move || {
                 let text_ = match &f.what {
                     Follow::Command(c) => c.clone(),
+                    Follow::Tab(url) => url.clone(),
+                    Follow::UrlPattern(p) => p.clone(),
                     Follow::File(_) => label.clone(),
                 };
                 let _ = set_clipboard_text(text_.clone());

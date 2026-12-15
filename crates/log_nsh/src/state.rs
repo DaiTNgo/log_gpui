@@ -1003,6 +1003,7 @@ impl Ws {
         let file: Signal<Option<SharedSpace>> = signal(None);
         let live = crate::live::Live::new();
         let page: Signal<Option<Page>> = signal(None);
+        let dev = crate::devices::Devs::new();
         Ws {
             root: Owner::current(),
             spaces: signal(Vec::new()),
@@ -1051,9 +1052,9 @@ impl Ws {
             set: crate::settings::SettingsState::new(),
             theme: crate::theme_ui::ThemeState::new(),
             fmt: crate::log_format_ui::FormatState::new(),
-            dev: crate::devices::Devs::new(),
+            dev,
             fp: crate::focus_pane::Fp::new(),
-            term: crate::terminal::Term::new(file, live.info),
+            term: crate::terminal::Term::new(file, live.info, dev.list),
             cmds: crate::commands::Cmds::new(),
             ask: crate::space_ask::SpaceAsk::new(),
             live,

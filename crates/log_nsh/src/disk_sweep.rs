@@ -29,7 +29,7 @@ pub fn kept(spaces: &[SpaceEntry]) -> HashSet<PathBuf> {
             // A plain path into the Device copies folder counts too.
             SourceSpec::Local(p) => drop(keep.insert(p.clone())),
             SourceSpec::RemoteCopy { data_path, .. } => drop(keep.insert(data_path.clone())),
-            SourceSpec::ArchiveEntry { .. } | SourceSpec::RemoteFile { .. } | SourceSpec::RemoteCommand { .. } | SourceSpec::LiveGlob { .. } => {}
+            SourceSpec::ArchiveEntry { .. } | SourceSpec::RemoteFile { .. } | SourceSpec::RemoteCommand { .. } | SourceSpec::LiveGlob { .. } | SourceSpec::BrowserTab { .. } | SourceSpec::UrlPattern { .. } => {}
         }
     }
     keep
@@ -129,6 +129,17 @@ mod tests {
 
     fn old_entry(archive: &Path, inner: &str) -> SourceSpec {
         SourceSpec::ArchiveEntry { archive: archive.to_path_buf(), inner: inner.into() }
+    }
+
+    #[test]
+    fn a_browser_source_keeps_no_file() {
+        let (root, _copies, _cache) = config("browser");
+        let spaces = vec![entry(1, vec![
+            SourceSpec::BrowserTab { device: "chrome-dev".into(), url: "http://localhost:3000/cart".into(), last_url: String::new() },
+            SourceSpec::UrlPattern { device: "chrome-dev".into(), pattern: "localhost:3000/*".into() },
+        ])];
+        assert!(kept(&spaces).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

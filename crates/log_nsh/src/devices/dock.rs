@@ -23,6 +23,8 @@ pub(crate) mod kic {
     pub const ADB: &str = "M4.5 1.5h7v13h-7z M7 12.5h2";
     pub const SERIAL: &str = "M3 5h10v6H3z M5 5V3 M8 5V3 M11 5V3 M5 11v2 M8 11v2 M11 11v2";
     pub const TELNET: &str = "M2 3h12v10H2z M4.5 6l2 2-2 2 M8 10.5h3.5";
+    /// A window with a title bar and its three dots.
+    pub const BROWSER: &str = "M2 3h12v10H2z M2 6h12 M4 4.5h.01 M6 4.5h.01";
 }
 
 pub fn kind_icon(k: Kind) -> &'static str {
@@ -31,6 +33,7 @@ pub fn kind_icon(k: Kind) -> &'static str {
         Kind::Adb => kic::ADB,
         Kind::Serial => kic::SERIAL,
         Kind::Telnet => kic::TELNET,
+        Kind::Browser => kic::BROWSER,
     }
 }
 
@@ -188,7 +191,7 @@ pub fn add_menu(w: Ws, anchor: ElementRef) -> View {
             .test_id("dev-menu")
             .child(item("Quick Connect…", "user@host, opened at once", crate::palette_ui::key_label("mod+shift+o"), "dev-menu-quick", Box::new(move || dev.quick.set(Some(String::new())))))
             .child(item("Import from ~/.ssh/config…", "every Host that is not a Device yet", String::new(), "dev-menu-import", Box::new(move || super::import_ssh_config(w))))
-            .child(item("Add Device…", "SSH, ADB, Serial or Telnet", String::new(), "dev-menu-add", Box::new(move || super::add_device(w))));
+            .child(item("Add Device…", "SSH, ADB, Serial, Telnet or Browser", String::new(), "dev-menu-add", Box::new(move || super::add_device(w))));
         overlay()
             .anchor(&anchor)
             .placement(Placement::Bottom)

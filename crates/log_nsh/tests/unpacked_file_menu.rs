@@ -66,7 +66,7 @@ fn an_unpacked_file_has_the_menu_of_a_local_file_without_extract() {
     settle(&mut app, 800);
     app.right_click("id:space-1-file-0").unwrap();
     settle(&mut app, 100);
-    let items = vec!["Open in new Log Space", "Reveal in Finder", "Copy path", "Log Format > Auto-detect", "Log Format > Spring Boot", "Log Format > logcat", "Log Format > syslog", "Log Format > nginx access", "Log Format > JSON lines", "Rename…", "Remove from Log Space"];
+    let items = vec!["Open in new Log Space", "Reveal in Finder", "Copy path", "Log Format > Auto-detect", "Log Format > Spring Boot", "Log Format > logcat", "Log Format > syslog", "Log Format > nginx access", "Log Format > JSON lines", "Log Format > Browser Console", "Rename…", "Remove from Log Space"];
     assert_eq!(menu(&app), items, "an Unpacked File");
     assert!(!menu(&app).iter().any(|l| l.contains("Extract")), "no Extract: {:?}", menu(&app));
 

@@ -17,7 +17,7 @@
 //! any other. ↑ / ↓ in an empty list go through the lines typed before.
 //!
 //! The Terminal is there only on a Live Log Space that follows a Device
-//! ([`has_terminal`]): `!` runs on that Device and nowhere else, and the
+//! with a Shell (SSH or ADB; [`has_terminal`]): `!` runs on that Device and nowhere else, and the
 //! prompt says its name ("prod-2 ›"). How many lines a command caused is
 //! counted by the Live Log Space (`live::mark`, `live::lines_since`); a
 //! press on "12 new lines in api-prod" shows the first of them still held.
@@ -76,14 +76,29 @@ pub fn device_name(w: Ws) -> Option<String> {
     w.term.device.get()
 }
 
-/// What `device_name` holds, worked out from the shown space and the Live info.
-fn device_of(file: Signal<Option<SharedSpace>>, info: Signal<HashMap<u64, crate::live::Info>>) -> Option<String> {
+/// What `device_name` holds, worked out from the shown space, the Live info
+/// and the saved Devices.
+fn device_of(file: Signal<Option<SharedSpace>>, info: Signal<HashMap<u64, crate::live::Info>>, devices: Signal<Vec<Device>>) -> Option<String> {
     let id = file.with(|f| f.as_ref().map(|f| f.id))?;
-    info.with(|m| m.get(&id).and_then(|i| i.files.first().map(|f| f.device.clone()))).filter(|n| n != crate::os_words::LOCAL_DEVICE)
+    let name = info.with(|m| m.get(&id).and_then(|i| i.files.first().map(|f| f.device.clone())))?;
+    devices.with(|l| shell_device(&name, l))
+}
+
+/// `name` when the Terminal can run on it: a Device of a Connection Type
+/// with a Shell (SSH, ADB; [`Kind::has_shell`]), not this Mac. Serial,
+/// Telnet and Browser have no Shell, so a Live Log Space that follows one has
+/// no Terminal. A name that is no saved Device (deleted since) keeps its Terminal.
+///
+/// [`Kind::has_shell`]: crate::device::Kind::has_shell
+pub fn shell_device(name: &str, devices: &[Device]) -> Option<String> {
+    if name == crate::os_words::LOCAL_DEVICE {
+        return None;
+    }
+    devices.iter().find(|d| d.name == name).is_none_or(|d| d.kind.has_shell()).then(|| name.to_string())
 }
 
 /// The Terminal is there (its tab, ⌃`, its commands in the Command Palette)
-/// only on a Live Log Space that follows a Device.
+/// only on a Live Log Space that follows a Device with a Shell (SSH or ADB).
 pub fn has_terminal(w: Ws) -> bool {
     device_name(w).is_some()
 }
@@ -230,9 +245,9 @@ pub struct Term {
 
 impl Term {
     /// Made once with the window's state, from its shown space and its Live info.
-    pub fn new(file: Signal<Option<SharedSpace>>, info: Signal<HashMap<u64, crate::live::Info>>) -> Self {
+    pub fn new(file: Signal<Option<SharedSpace>>, info: Signal<HashMap<u64, crate::live::Info>>, devices: Signal<Vec<Device>>) -> Self {
         Term {
-            device: computed(move || device_of(file, info)),
+            device: computed(move || device_of(file, info, devices)),
             open: signal(false),
             q: signal(String::new()),
             sel: signal(0),
@@ -1430,5 +1445,19 @@ mod tests {
         assert!(!needs_terminal("bottom_view.inspector_split") && !needs_terminal("inspector.toggle"));
         assert!(is_terminal_command("terminal./smoke") && is_terminal_command("terminal./tail-errors"));
         assert!(!is_terminal_command("terminal.toggle") && !is_terminal_command("bottom_view.terminal_split") && !is_terminal_command("commands.new"));
+    }
+
+    /// The Terminal is only on a Live Log Space that follows a Device with a Shell.
+    #[test]
+    fn only_a_device_with_a_shell_has_a_terminal() {
+        use crate::device::Kind;
+        let devices: Vec<Device> = [("prod-2", Kind::Ssh), ("tv-box", Kind::Adb), ("board-01", Kind::Serial), ("router-old", Kind::Telnet), ("chrome-dev", Kind::Browser)].iter().map(|(n, k)| Device::new(n, *k)).collect();
+        assert_eq!(shell_device("prod-2", &devices).as_deref(), Some("prod-2"));
+        assert_eq!(shell_device("tv-box", &devices).as_deref(), Some("tv-box"));
+        for n in ["board-01", "router-old", "chrome-dev"] {
+            assert_eq!(shell_device(n, &devices), None, "{n}");
+        }
+        // This Mac has none either.
+        assert_eq!(shell_device(crate::os_words::LOCAL_DEVICE, &devices), None);
     }
 }

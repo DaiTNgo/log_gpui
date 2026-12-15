@@ -55,6 +55,20 @@ pub enum SourceSpec {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         files: Option<Vec<String>>,
     },
+    /// One tab of a Browser Device, whose Browser Console is the log
+    /// (openspec browser-console). `url`: the tab's URL when it was
+    /// followed, which names the source; `last_url`: its latest URL, which
+    /// finds the tab again (empty in a file written before it was kept: then
+    /// `url`, see [`SourceSpec::latest_url`]).
+    BrowserTab {
+        device: String,
+        url: String,
+        #[serde(default)]
+        last_url: String,
+    },
+    /// A URL Pattern on the tabs of a Browser Device: every tab whose URL
+    /// matches is read as a Browser Console source, those opened later too.
+    UrlPattern { device: String, pattern: String },
 }
 
 impl SourceSpec {
@@ -82,7 +96,42 @@ impl SourceSpec {
         match self {
             SourceSpec::Local(p) => Some(p.clone()),
             SourceSpec::RemoteCopy { data_path, .. } => Some(data_path.clone()),
-            SourceSpec::ArchiveEntry { .. } | SourceSpec::RemoteFile { .. } | SourceSpec::RemoteCommand { .. } | SourceSpec::LiveGlob { .. } => None,
+            SourceSpec::ArchiveEntry { .. } | SourceSpec::RemoteFile { .. } | SourceSpec::RemoteCommand { .. } | SourceSpec::LiveGlob { .. } | SourceSpec::BrowserTab { .. } | SourceSpec::UrlPattern { .. } => None,
+        }
+    }
+
+    /// Whether it is a Browser Console source (a tab or a URL Pattern).
+    pub fn is_browser(&self) -> bool {
+        matches!(self, SourceSpec::BrowserTab { .. } | SourceSpec::UrlPattern { .. })
+    }
+
+    /// Whether it has no file to read again, so a Live Log Space of it reads
+    /// while any of its tabs is open (rule 44, ADR-0026): a Remote Command
+    /// or a Browser Console source.
+    pub fn reads_while_open(&self) -> bool {
+        matches!(self, SourceSpec::RemoteCommand { .. }) || self.is_browser()
+    }
+
+    /// The Device it is read on (None: a file on this computer, or an Archive Entry).
+    pub fn device(&self) -> Option<&str> {
+        match self {
+            SourceSpec::Local(_) | SourceSpec::ArchiveEntry { .. } => None,
+            SourceSpec::RemoteCopy { device, .. }
+            | SourceSpec::RemoteFile { device, .. }
+            | SourceSpec::RemoteCommand { device, .. }
+            | SourceSpec::LiveGlob { device, .. }
+            | SourceSpec::BrowserTab { device, .. }
+            | SourceSpec::UrlPattern { device, .. } => Some(device),
+        }
+    }
+
+    /// The URL a [`SourceSpec::BrowserTab`] finds its tab again by: the
+    /// latest one it saw, else the one it was followed at.
+    #[allow(dead_code)] // for the wiring of BrowserConsoleSource (browser-console 5.x)
+    pub fn latest_url(&self) -> Option<&str> {
+        match self {
+            SourceSpec::BrowserTab { url, last_url, .. } => Some(if last_url.is_empty() { url } else { last_url }),
+            _ => None,
         }
     }
 
@@ -121,6 +170,8 @@ impl SourceSpec {
             SourceSpec::RemoteCopy { device, path, .. } | SourceSpec::RemoteFile { device, path, .. } => format!("{device}:{path}"),
             SourceSpec::RemoteCommand { device, command } => format!("{device}$ {command}"),
             SourceSpec::LiveGlob { device, dir, pattern, .. } => format!("{device}:{dir}{pattern}"),
+            SourceSpec::BrowserTab { device, url, .. } => format!("{device} › {}", crate::device::browser_url::host_path(url)),
+            SourceSpec::UrlPattern { device, pattern } => format!("{device} › {}", crate::device::browser_url::pattern_text(pattern)),
         }
     }
 }
@@ -760,6 +811,8 @@ mod tests {
             SourceSpec::LiveGlob { device: "prod-2".into(), dir: "/var/log/api/".into(), pattern: "*.log".into(), stopped: true, files: None },
             SourceSpec::LiveGlob { device: "prod-2".into(), dir: "/var/log/api/".into(), pattern: "*.log".into(), stopped: true, files: Some(vec!["/var/log/api/app.log".into()]) },
             SourceSpec::LiveGlob { device: "prod-2".into(), dir: "/var/log/api/".into(), pattern: "*.log".into(), stopped: true, files: Some(Vec::new()) },
+            SourceSpec::BrowserTab { device: "chrome-dev".into(), url: "http://localhost:3000/cart".into(), last_url: "http://localhost:3000/checkout#pay".into() },
+            SourceSpec::UrlPattern { device: "chrome-dev".into(), pattern: "localhost:3000/*".into() },
         ] {
             round_trip(&s);
         }
@@ -810,6 +863,32 @@ mod tests {
         let had = SourceSpec::LiveGlob { device: "prod-2".into(), dir: "/var/log/api/".into(), pattern: "*.log".into(), stopped: true, files: Some(vec!["/var/log/api/app.log".into()]) };
         assert!(had.same_as(&old) && old.same_as(&had) && had.is_glob("prod-2", "/var/log/api/", "*.log"));
         assert!(!had.is_glob("prod-2", "/var/log/api/", "app-*.log"));
+    }
+
+    #[test]
+    fn a_browser_tab_saved_without_its_latest_url_finds_its_tab_by_the_first() {
+        let old: SourceSpec = serde_json::from_str(r#"{"BrowserTab":{"device":"chrome-dev","url":"http://localhost:3000/cart"}}"#).unwrap();
+        assert_eq!(old, SourceSpec::BrowserTab { device: "chrome-dev".into(), url: "http://localhost:3000/cart".into(), last_url: String::new() });
+        assert_eq!(old.latest_url(), Some("http://localhost:3000/cart"));
+        let moved = SourceSpec::BrowserTab { device: "chrome-dev".into(), url: "http://localhost:3000/cart".into(), last_url: "http://localhost:3000/checkout".into() };
+        assert_eq!(moved.latest_url(), Some("http://localhost:3000/checkout"));
+        assert_eq!(SourceSpec::UrlPattern { device: "d".into(), pattern: "*".into() }.latest_url(), None);
+    }
+
+    #[test]
+    fn a_browser_source_is_named_by_its_device_and_host_path() {
+        let tab = SourceSpec::BrowserTab { device: "chrome-dev".into(), url: "https://localhost:3000/cart?x=1#top".into(), last_url: "https://localhost:3000/checkout".into() };
+        // Named by the URL it was followed at, not the latest one.
+        assert_eq!(tab.label(), "chrome-dev › localhost:3000/cart");
+        let pat = SourceSpec::UrlPattern { device: "chrome-dev".into(), pattern: "http://localhost:3000/*".into() };
+        assert_eq!(pat.label(), "chrome-dev › localhost:3000/*");
+        for s in [&tab, &pat] {
+            assert!(s.is_browser() && s.reads_while_open() && s.local_path().is_none() && s.device() == Some("chrome-dev"));
+        }
+        let cmd = SourceSpec::RemoteCommand { device: "prod-2".into(), command: "tail -f x".into() };
+        assert!(!cmd.is_browser() && cmd.reads_while_open());
+        let file = SourceSpec::RemoteFile { device: "prod-2".into(), path: "/x".into(), starting_time: None };
+        assert!(!file.reads_while_open());
     }
 
     #[test]

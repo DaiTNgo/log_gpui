@@ -4,6 +4,8 @@
 
 pub mod archive;
 pub mod archive_cache;
+pub mod browser_console;
+pub mod cdp;
 pub mod chunked;
 pub mod color_math;
 pub mod column;

@@ -110,10 +110,12 @@ fn workspace_log_space_settings_and_devices_commands_take_args() {
         assert!(c.args.contains(&(a, true)), "{}: `{a}` is not a required argument", c.id);
         assert_eq!(c.needs, "devices", "{}", c.id);
     }
-    for id in ["devices.connect", "devices.disconnect", "devices.transfer"] {
+    for id in ["devices.connect", "devices.disconnect", "devices.transfer", "devices.open_browser", "devices.follow_browser"] {
         let c = reg.iter().find(|c| c.id == id).unwrap_or_else(|| panic!("no {id}"));
         assert_eq!(c.device_arg, Some("device"), "{id}");
     }
+    // Nothing a browser is sent to runs script in a page: no Command takes JavaScript.
+    assert!(reg.iter().all(|c| c.args.iter().all(|(n, _)| !matches!(*n, "javascript" | "js" | "expression" | "script" | "code"))), "a Command that takes script");
     for id in ["settings.set", "settings.set_shortcut", "log_space.remove_file", "log_space.set_format", "devices.edit", "devices.delete", "devices.connect"] {
         assert!(reg.iter().any(|c| c.id == id && !c.palette), "{id} is for agents only");
     }
@@ -234,6 +236,11 @@ fn workspace_log_space_settings_and_devices_commands_take_args() {
     off_ui(&mut app, vt::set_setting("mcpControl", "true"));
     let err = run(&mut app, agent, "devices.connect", json!({ "device": "test-gw" })).unwrap_err();
     assert!(err.contains("Allow devices"), "{err}");
+    // A Device Browser's Commands need the same: Allow devices, then the Device's box (browser-console 6.1).
+    for id in ["devices.open_browser", "devices.follow_browser"] {
+        let err = run(&mut app, agent, id, json!({ "device": "test-gw" })).unwrap_err();
+        assert!(err.contains("Allow devices"), "{id}: {err}");
+    }
     // Device Variables fill a Terminal Command's steps: Allow devices, as running one (commands-review 16).
     let err = run(&mut app, agent, "devices.edit", json!({ "device": "test-gw", "variables": "log_dir = /srv/api/logs" })).unwrap_err();
     assert!(err.contains("Allow devices"), "{err}");
@@ -252,6 +259,10 @@ fn workspace_log_space_settings_and_devices_commands_take_args() {
     let err = run(&mut app, agent, "devices.connect", json!({ "device": "test-gw" })).unwrap_err();
     assert!(err.contains("not allowed for agents"), "{err}");
     assert!(!device_named(&mut app, "test-gw").unwrap().connected, "nothing connected");
+    for id in ["devices.open_browser", "devices.follow_browser"] {
+        let err = run(&mut app, agent, id, json!({ "device": "test-gw" })).unwrap_err();
+        assert!(err.contains("not allowed for agents"), "{id}: {err}");
+    }
     off_ui(&mut app, vt::let_agents_use("test-gw", true));
     let err = run(&mut app, agent, "devices.transfer", json!({ "device": "test-gw", "direction": "download", "files": ["/var/log/api/app.log"] })).unwrap_err();
     assert!(err.contains("not connected"), "{err}");

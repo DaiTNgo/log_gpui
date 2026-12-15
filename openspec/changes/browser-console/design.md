@@ -89,6 +89,17 @@ Trường `Browser` của `/json/version` phải bắt đầu bằng `Chrome/`, 
 - [Thứ tự sự kiện giữa các session con (worker, iframe) không theo thời gian] → dòng được xếp theo TIMESTAMP trên timeline gộp như mọi nguồn khác.
 - [Hai change cùng sửa requirement Terminal] → archive `local-command` trước. Delta của change này đã gộp cả câu của `local-command`.
 
+## Kết quả của spike (task 2.1)
+
+Chạy `examples/cdp_spike.rs` với Chrome 159 (headless, profile tạm, macOS) trên một trang có `console.log/warn/error`, iframe `srcdoc`, dedicated worker, promise bị reject, lỗi chưa bắt, `pushState`, reload và chuyển trang:
+
+- **`Runtime.enable` gửi lại message cũ**, cả `consoleAPICalled` lẫn `exceptionThrown`, và chúng đến **trước** câu trả lời của lệnh. `Log.enable` không gửi lại `Log.entryAdded` nào trong lần thử. Vậy Follow một tab cũng lấy được lịch sử gần đây của nó, và bộ lọc trùng theo timestamp ở quyết định 5 là cần.
+- **Reload**: `Runtime.executionContextsCleared` của main frame đến **hai lần** cách nhau vài mili giây (4 ms), với `Target.targetInfoChanged` (URL không đổi) ở giữa. **Chuyển trang**: clear, `targetInfoChanged` với URL mới, clear lần hai (cách nhau 5 ms). Thứ tự giữa clear và `targetInfoChanged` không cố định, nên nguồn xử lý cả hai thứ tự, và hai clear cách nhau dưới 50 ms được tính là một lần (không thì chuyển trang vẽ thêm một Break "reloaded").
+- **`pushState`** chỉ gây `targetInfoChanged`, không có clear, đúng như quyết định 4.
+- **iframe cùng tiến trình** (`srcdoc`): console của nó đến thẳng trên session của tab, không cần session con. **Dedicated worker**: có session riêng qua `setAutoAttach`, và mỗi `console.log` của worker còn đến thêm một lần nữa dưới dạng `Log.entryAdded` với `source: worker` trên session của tab. Dòng đó bị bỏ để mỗi lời gọi chỉ có một dòng.
+- `lineNumber` của CDP đếm từ 0; MODULE ghi từ 1.
+- Chưa thử: iframe khác origin chạy ngoài tiến trình, Edge và Brave.
+
 ## Open Questions
 
-- Khi chạy, cần kiểm `Runtime.enable` có gửi lại các message đã có (khoảng 1000 message gần nhất do V8 giữ) hay không. Nếu có thì Follow một tab cũng lấy được lịch sử gần đây, và bộ lọc trùng ở quyết định 5 là cần thiết. Task 2.1 sẽ trả lời câu này.
+- Edge trên Windows (task 7.2): thứ tự sự kiện và đường dẫn tìm trình duyệt chưa kiểm.

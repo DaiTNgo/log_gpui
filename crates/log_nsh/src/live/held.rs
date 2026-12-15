@@ -139,6 +139,19 @@ pub struct LiveFile {
     /// Edit… made it another file (another path or Device) since the last
     /// build: the rows of that build at its place are the other file's lines.
     swapped: bool,
+    /// A Browser Console tab: where its source says the tab's latest URL, and
+    /// the one the Log Space kept as `last_url` ([`BrowserLink`]).
+    pub browser: Option<BrowserLink>,
+}
+
+/// What a Live file that follows a tab of a Device Browser keeps beside its
+/// source: the latest URL of the tab, to keep as `last_url` of its
+/// `SourceSpec::BrowserTab` (it finds its tab again by it).
+#[derive(Clone, Debug)]
+pub struct BrowserLink {
+    pub latest: log_core::live::LatestUrl,
+    /// The `last_url` the Log Space has kept for it now.
+    pub saved: String,
 }
 
 fn joined(lines: &[String]) -> Vec<u8> {
@@ -180,7 +193,14 @@ impl LiveFile {
             asks: 0,
             errors: 0,
             swapped: false,
+            browser: None,
         }
+    }
+
+    /// A tab of a Device Browser: `latest` says its URL as the source sees it, `saved` is its `last_url` kept now.
+    pub fn with_browser(mut self, latest: log_core::live::LatestUrl, saved: String) -> Self {
+        self.browser = Some(BrowserLink { latest, saved });
+        self
     }
 
     /// The Device wants the user (a password, a key's passphrase, a host key
@@ -212,6 +232,8 @@ impl LiveFile {
         match &self.what {
             Follow::File(p) => p.rsplit(['/', '\\']).next().unwrap_or(p).to_string(),
             Follow::Command(c) => super::command_name(c),
+            // One key for every browser source: a Log Format chosen for one is for all.
+            Follow::Tab(_) | Follow::UrlPattern(_) => "browser-console".to_string(),
         }
     }
 
@@ -245,6 +267,8 @@ impl LiveFile {
         match &self.what {
             Follow::File(p) => format!("{}:{p}", self.device),
             Follow::Command(c) => format!("{}$ {c}", self.device),
+            Follow::Tab(url) => format!("{} › {}", self.device, crate::device::browser_url::host_path(url)),
+            Follow::UrlPattern(p) => format!("{} › {}", self.device, crate::device::browser_url::pattern_text(p)),
         }
     }
 
@@ -253,8 +277,19 @@ impl LiveFile {
         crate::os_words::shown_source_here(&self.label())
     }
 
+    /// It has no file to read older lines from: a Remote Command or a Browser
+    /// Console source (no Load more, nothing to Download).
     pub fn is_command(&self) -> bool {
-        matches!(self.what, Follow::Command(_))
+        self.what.is_stream()
+    }
+
+    /// What its status says: "Waiting for a tab" for a Browser Console with
+    /// no tab to read, else [`SourceStatus::label`].
+    pub fn status_label(&self) -> String {
+        match (&self.status, self.what.is_browser()) {
+            (SourceStatus::WaitingForFile, true) => "Waiting for a tab".to_string(),
+            (s, _) => s.label(),
+        }
     }
 
     pub fn held(&self) -> usize {
@@ -490,6 +525,11 @@ impl LiveFile {
                     false
                 }
             },
+            SourceEvent::Navigated { url } => {
+                let text = format!("{} · navigated to {url} {}", self.shown_label(), now());
+                self.breaks.insert(self.held(), text);
+                false
+            }
             SourceEvent::Status(s) => {
                 match &s {
                     SourceStatus::Reconnecting => {
@@ -881,7 +921,8 @@ impl LiveSpace {
     /// Retry now: every file waiting to reconnect tries at once.
     pub fn retry(&mut self) {
         for f in &mut self.files {
-            if f.lost.is_some() || f.needs_sign_in() {
+            // A browser that cannot be used (not Chromium) waits for this too.
+            if f.lost.is_some() || f.needs_sign_in() || (f.what.is_browser() && matches!(f.status, SourceStatus::Error(_))) {
                 f.asks = 0;
                 f.reconnect();
             }

@@ -116,6 +116,10 @@ pub fn install(w: Ws) {
         }
         let Some(t) = parse(&q) else { return };
         let Some(d) = w.dev.get(device_of(&t)) else { return };
+        // A Device with no Device Files (a Browser) lists nothing: its tabs are read from its own tab.
+        if !d.kind.has_files() {
+            return;
+        }
         // Not connected yet: it connects first, and asks here (`connecting`).
         let conn = w.dev.rt.with(|m| m.get(&d.name).map(|r| r.conn)).unwrap_or_default();
         if d.supported() && conn != Conn::On {
@@ -398,6 +402,8 @@ fn names_of(what: &[Follow]) -> Vec<String> {
         .map(|f| match f {
             Follow::File(p) => p.rsplit('/').next().unwrap_or(p).to_string(),
             Follow::Command(c) => c.clone(),
+            Follow::Tab(url) => crate::device::browser_url::host_path(url),
+            Follow::UrlPattern(p) => crate::device::browser_url::pattern_text(p),
         })
         .collect()
 }
@@ -552,7 +558,7 @@ fn connecting(w: Ws, name: &str) -> Option<View> {
         move || devs.rt.with(|m| m.get(&n).map(|r| (r.conn, r.error.clone(), r.lost_at.clone()))).unwrap_or_default()
     });
     let (conn, error, lost_at) = state.get();
-    if !d.supported() || conn == Conn::On {
+    if !d.supported() || !d.kind.has_files() || conn == Conn::On {
         return None;
     }
     let title = view()
