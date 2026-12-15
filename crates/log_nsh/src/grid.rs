@@ -677,8 +677,10 @@ const LEVEL_HUES: [f32; 3] = [345.0, 3.0, 35.0];
 
 /// The Column Header of the Main View (`id` "columns") or of the Bottom
 /// View ("fp-columns"): the same columns, in the same order. A right click
-/// on a column's header: "Hide column" (not on TIMESTAMP or MESSAGE) and
-/// "Columns…". "+N hidden" at its end while columns are switched off.
+/// on a column's header: "Hide column" (not on TIMESTAMP or MESSAGE),
+/// "Auto-fit all columns" and "Columns…". Every column but MESSAGE has a
+/// Column Resize Handle at its right edge (`col_resize`, test id
+/// `<id>-resize-<key>`). "+N hidden" at its end while columns are switched off.
 pub(crate) fn column_header(w: Ws, layout: &[ViewCol], hidden: usize, id: &'static str) -> View {
     let head = |name: String, tag: &'static str, w: Option<f32>| {
         let v = view()
@@ -706,6 +708,7 @@ pub(crate) fn column_header(w: Ws, layout: &[ViewCol], hidden: usize, id: &'stat
                 let k = key.clone();
                 items.push(MenuItem::new("Hide column").on_select(move || w.hide_column(&k)));
             }
+            items.push(MenuItem::new("Auto-fit all columns").on_select(move || crate::col_resize::auto_fit_all(w)));
             items.push(MenuItem::new("Columns…").on_select(move || crate::palette_ui::show_panel(w, Panel::Columns)));
             let _ = popup_menu_at(items, e.page_position);
         })
@@ -726,6 +729,8 @@ pub(crate) fn column_header(w: Ws, layout: &[ViewCol], hidden: usize, id: &'stat
         if *c == ViewCol::Time {
             v = v.border_color(rgb(pal::LINE.get()));
         }
+        // The Column Resize Handle at the cell's right edge (MESSAGE has none).
+        let v = v.relative().child(crate::col_resize::handle(w, id, c.key()));
         h = h.child(menu(v, c.key().to_string(), *c != ViewCol::Time));
     }
     // MESSAGE, and at its end "+N hidden", which opens Columns.
