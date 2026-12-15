@@ -16,19 +16,19 @@ use tokio_tungstenite::tungstenite::Message;
 /// A test must hear from the other side in this time.
 const WAIT: Duration = Duration::from_secs(5);
 
-pub(super) struct FakeBrowser {
-    pub(super) endpoint: Endpoint,
+pub(crate) struct FakeBrowser {
+    pub(crate) endpoint: Endpoint,
     conns: mpsc::UnboundedReceiver<FakeConn>,
 }
 
 impl FakeBrowser {
     /// A Chrome.
-    pub(super) async fn start() -> Self {
+    pub(crate) async fn start() -> Self {
         Self::start_as("Chrome/120.0.0.0").await
     }
 
     /// A browser whose `Browser` field is `browser`.
-    pub(super) async fn start_as(browser: &'static str) -> Self {
+    pub(crate) async fn start_as(browser: &'static str) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let port = listener.local_addr().unwrap().port();
         let (tx, conns) = mpsc::unbounded_channel();
@@ -45,7 +45,7 @@ impl FakeBrowser {
     }
 
     /// The next WebSocket connection made to the browser endpoint.
-    pub(super) async fn accept(&mut self) -> FakeConn {
+    pub(crate) async fn accept(&mut self) -> FakeConn {
         tokio::time::timeout(WAIT, self.conns.recv())
             .await
             .expect("no connection in time")
@@ -97,22 +97,22 @@ async fn serve(stream: TcpStream, port: u16, browser: &'static str, conns: mpsc:
 
 /// A command the app sent.
 #[derive(Debug)]
-pub(super) struct Cmd {
-    pub(super) id: u64,
-    pub(super) method: String,
-    pub(super) params: Value,
-    pub(super) session_id: Option<String>,
+pub(crate) struct Cmd {
+    pub(crate) id: u64,
+    pub(crate) method: String,
+    pub(crate) params: Value,
+    pub(crate) session_id: Option<String>,
 }
 
 /// The browser side of one WebSocket.
-pub(super) struct FakeConn {
+pub(crate) struct FakeConn {
     ws: WebSocketStream<TcpStream>,
     sent: Vec<String>,
 }
 
 impl FakeConn {
     /// The next command.
-    pub(super) async fn recv(&mut self) -> Cmd {
+    pub(crate) async fn recv(&mut self) -> Cmd {
         loop {
             let message = tokio::time::timeout(WAIT, self.ws.next())
                 .await
@@ -134,12 +134,12 @@ impl FakeConn {
     }
 
     /// The methods of the commands received so far.
-    pub(super) fn sent(&self) -> &[String] {
+    pub(crate) fn sent(&self) -> &[String] {
         &self.sent
     }
 
     /// The next command, which must be `method`.
-    pub(super) async fn expect(&mut self, method: &str) -> Cmd {
+    pub(crate) async fn expect(&mut self, method: &str) -> Cmd {
         let command = self.recv().await;
         assert_eq!(command.method, method, "{command:?}");
         command
@@ -149,16 +149,16 @@ impl FakeConn {
         self.ws.send(Message::text(json.to_string())).await.expect("send");
     }
 
-    pub(super) async fn reply(&mut self, command: &Cmd, result: Value) {
+    pub(crate) async fn reply(&mut self, command: &Cmd, result: Value) {
         self.send(json!({ "id": command.id, "result": result })).await;
     }
 
-    pub(super) async fn reply_error(&mut self, command: &Cmd, code: i64, message: &str) {
+    pub(crate) async fn reply_error(&mut self, command: &Cmd, code: i64, message: &str) {
         self.send(json!({ "id": command.id, "error": { "code": code, "message": message } }))
             .await;
     }
 
-    pub(super) async fn event(&mut self, session_id: Option<&str>, method: &str, params: Value) {
+    pub(crate) async fn event(&mut self, session_id: Option<&str>, method: &str, params: Value) {
         let mut json = json!({ "method": method, "params": params });
         if let Some(session_id) = session_id {
             json["sessionId"] = Value::String(session_id.to_string());
@@ -168,7 +168,7 @@ impl FakeConn {
 
     /// What the app does first on a connection: `setDiscoverTargets` (the
     /// browser reports each of `targets`) and `getTargets`.
-    pub(super) async fn handshake(&mut self, targets: &[Value]) {
+    pub(crate) async fn handshake(&mut self, targets: &[Value]) {
         let command = self.expect("Target.setDiscoverTargets").await;
         assert_eq!(command.params["discover"], true);
         for target in targets {
@@ -182,7 +182,7 @@ impl FakeConn {
 
     /// What the app does to read a tab: attach, then turn on the console in
     /// its session.
-    pub(super) async fn serve_attach(&mut self, target_id: &str, session_id: &str) {
+    pub(crate) async fn serve_attach(&mut self, target_id: &str, session_id: &str) {
         let command = self.expect("Target.attachToTarget").await;
         assert_eq!(command.params["targetId"], target_id);
         assert_eq!(command.params["flatten"], true);
@@ -201,12 +201,12 @@ impl FakeConn {
     }
 
     /// Hang up.
-    pub(super) async fn close(mut self) {
+    pub(crate) async fn close(mut self) {
         let _ = self.ws.close(None).await;
     }
 }
 
 /// A `targetInfo`.
-pub(super) fn target(id: &str, kind: &str, url: &str, title: &str) -> Value {
+pub(crate) fn target(id: &str, kind: &str, url: &str, title: &str) -> Value {
     json!({ "targetId": id, "type": kind, "url": url, "title": title, "attached": false })
 }

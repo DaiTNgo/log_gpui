@@ -8,6 +8,8 @@
 //!   from. Only the methods of `ALLOWED_METHODS` can be sent.
 //! - `hub`: `BrowserHub`, the one connection of a Device Browser, its live
 //!   tab list, and a console event stream per tab being read.
+//! - `url`: the pure matching of tab URLs (`host/path`, URL Patterns, finding
+//!   a tab again after a reconnect).
 //!
 //! The app only reads. It never sends `Runtime.evaluate`, or any command
 //! that runs script in or changes a page: the open port is full control of
@@ -16,10 +18,11 @@
 
 mod connection;
 mod hub;
+pub mod url;
 mod version;
 
 #[cfg(test)]
-mod fake;
+pub(crate) mod fake;
 
 pub use connection::{CdpConnection, CdpEvent, CdpEvents, Opened};
 pub use hub::{
@@ -141,6 +144,95 @@ mod tests {
         assert!(!is_allowed("Target.closeTarget"));
         assert!(!is_allowed("Target.createTarget"));
         assert!(is_allowed("Runtime.enable"));
+    }
+
+    /// The code of the app that is not a test, in `crates/log_core/src` and
+    /// `crates/log_nsh/src`: `(path, text)` of every `.rs` file, less its
+    /// comments and less the test modules (`#[cfg(test)] mod x { .. }`, which
+    /// to the end of the file in this repo).
+    fn app_code() -> Vec<(std::path::PathBuf, String)> {
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            let Ok(entries) = std::fs::read_dir(dir) else { return };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let core = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let nsh = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../log_nsh/src");
+        let mut files = Vec::new();
+        walk(&core, &mut files);
+        walk(&nsh, &mut files);
+        files
+            .into_iter()
+            .filter_map(|path| {
+                let text = std::fs::read_to_string(&path).ok()?;
+                let lines: Vec<&str> = text.lines().collect();
+                let mut code = String::new();
+                for (i, line) in lines.iter().enumerate() {
+                    // An inline test module: what follows is test code.
+                    let starts_tests = line.trim() == "#[cfg(test)]"
+                        && lines.get(i + 1).is_some_and(|next| {
+                            let next = next.trim_start();
+                            (next.starts_with("mod ") || next.starts_with("pub mod ")) && next.trim_end().ends_with('{')
+                        });
+                    if starts_tests {
+                        break;
+                    }
+                    if !line.trim_start().starts_with("//") {
+                        code.push_str(line);
+                        code.push('\n');
+                    }
+                }
+                Some((path, code))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_app_never_runs_script_or_navigates_a_tab() {
+        let files = app_code();
+        // The scan found the code it is about.
+        assert!(files.iter().any(|(p, _)| p.ends_with("cdp/hub.rs")), "{} files", files.len());
+        assert!(files.iter().any(|(p, _)| p.ends_with("live/browser_console.rs")));
+        assert!(files.iter().any(|(p, _)| p.to_string_lossy().contains("log_nsh")));
+        for (path, code) in &files {
+            for banned in ["Runtime.evaluate", "Runtime.callFunctionOn", "Page.navigate"] {
+                assert!(!code.contains(banned), "{} sends or names {banned}", path.display());
+            }
+        }
+    }
+
+    #[test]
+    fn every_method_named_in_the_code_is_on_the_allow_list() {
+        // The CDP methods written out in the code of the cdp module, the
+        // hub and the source: the ones a command is made of.
+        let files = app_code();
+        let mut seen = std::collections::BTreeSet::new();
+        for (path, code) in &files {
+            let in_cdp = path.components().any(|c| c.as_os_str() == "cdp");
+            if !(in_cdp || path.ends_with("live/browser_console.rs")) {
+                continue;
+            }
+            for domain in ["Target", "Runtime", "Log", "Page", "Network", "DOM", "Input", "Emulation", "Browser", "Fetch"] {
+                let prefix = format!("\"{domain}.");
+                for (at, _) in code.match_indices(&prefix) {
+                    let rest = &code[at + 1..];
+                    let end = rest.find('"').unwrap_or(rest.len());
+                    seen.insert(rest[..end].to_string());
+                }
+            }
+        }
+        assert!(seen.contains("Runtime.enable"), "{seen:?}");
+        for method in &seen {
+            // An event is received, never sent.
+            let event = CONSOLE_EVENTS.contains(&method.as_str()) || method.starts_with("Target.target") || method.starts_with("Target.attachedTo") || method.starts_with("Target.detachedFrom");
+            assert!(event || is_allowed(method), "{method} is written in the code but may not be sent");
+        }
     }
 
     #[test]
