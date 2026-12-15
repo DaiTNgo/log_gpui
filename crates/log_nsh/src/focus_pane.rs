@@ -37,7 +37,7 @@ use crate::file::ParsedRow;
 use crate::grid::{FrameIds, Gutter, GutterState, ListMemos, Look, PaneRow, RowId, RowMemos, parsed_row, with_ground};
 use crate::kit::*;
 use crate::marks::{Bookmark, FpTab};
-use crate::search::Compiled;
+use crate::search::{Bad, Compiled};
 use crate::state::*;
 use log_core::filter::FilterPass;
 use log_core::rows::Rows;
@@ -142,8 +142,8 @@ pub struct Fp {
     pub keys_here: Signal<bool>,
     /// The Find field has the keyboard: ⌘F selects what it holds.
     pub find_focused: Signal<bool>,
-    /// The Find field holds no valid Find (the hits of the last valid one stay).
-    pub find_bad: Signal<bool>,
+    /// Why the Find field holds no valid Find (the hits of the last valid one stay).
+    pub find_error: Signal<Option<Bad>>,
     pub hits: Signal<Hits>,
     /// The hit ↑↓ went to last (a row).
     pub find_at: Signal<Option<usize>>,
@@ -178,7 +178,7 @@ impl Fp {
             find_filter: signal(false),
             keys_here: signal(false),
             find_focused: signal(false),
-            find_bad: signal(false),
+            find_error: signal(None),
             hits: signal(Hits::default()),
             find_at: signal(None),
             sel: signal(Vec::new()),
@@ -394,8 +394,9 @@ fn find_hits(w: Ws) {
         let text = fp.find.get();
         let rx = fp.find_regex.get();
         let sp = file.get_untracked();
-        let typed = Compiled::compile(&text, rx).map(|c| c.map(Arc::new)).map_err(|_| ());
-        fp.find_bad.set(typed.is_err());
+        let typed = Compiled::compile(&text, rx).map(|c| c.map(Arc::new));
+        fp.find_error.set(typed.as_ref().err().cloned());
+        let typed = typed.map_err(|_| ());
         let step = {
             let mut seen = seen.borrow_mut();
             let same_lines = seen.0.as_ref() == Some(&l);
@@ -1146,27 +1147,23 @@ pub(crate) fn focus_tab(w: Ws) -> View {
         .child(when(move || empty_text(w).is_some(), move || empty_notice(w)))
 }
 
-/// The Find bar's height: one of a kind (the field, `size::ROW_H`, and its
-/// inset above and below).
+/// The Find bar's height: one of a kind (the field, `size::FIELD_H` like
+/// Search's, and its inset above and below).
 const FIND_BAR_H: f32 = 36.0;
 /// The Find field's widest (when there is room) and narrowest: one of a kind.
+/// It holds the same buttons as Search's (↑ ↓, the clock, Regex), so its least
+/// leaves the text some room beside them.
 const FIND_FIELD_MAX_W: f32 = 360.0;
-const FIND_FIELD_MIN_W: f32 = 120.0;
+const FIND_FIELD_MIN_W: f32 = 180.0;
 /// Where the empty tab's notice sits below the Find bar: one of a kind.
 const NOTICE_TOP: f32 = 70.0;
 
-/// The Find bar: the field, Find Filter, the arrows, then the count. The
-/// count is last: it changes width as it ticks ("41 finds", "1 of 41",
-/// "10 of 41"), so before the arrows it would move them under the pointer.
+/// The Find bar: the field (↑ ↓ inside it, as in Search), Find Filter, then
+/// the count. The count is last, outside the field: it changes width as it
+/// ticks ("41 finds", "1 of 41", "10 of 41"), so inside, before the arrows,
+/// it would move them under the pointer.
 fn find_bar(w: Ws) -> View {
     let fp = w.fp;
-    let arrow = move |label: &'static str, tip: &'static str, id: &'static str, forward: bool| {
-        box_btn(size::BTN_SM, size::BTN_SM, radius::MD)
-            .label(tip)
-            .test_id(id)
-            .on_press(move || find_step(w, forward))
-            .child(ui(label).text_size(px(font::MONO)).text_color(rgb(pal::MUTED.get())))
-    };
     view()
         .h(px(FIND_BAR_H))
         .flex_none()
@@ -1178,87 +1175,80 @@ fn find_bar(w: Ws) -> View {
         .border_color(rgb(pal::LINE_SOFT.get()))
         .child(find_field(w))
         .child(icon_btn(ic::FILTER, "Show only lines with a find (Find Filter)", "fp-find-filter", move || fp.find_filter.get(), move || fp.find_filter.set(!fp.find_filter.get())).flex_shrink_0())
-        .child(arrow("↑", "Previous find  ↑", "fp-find-prev", false).flex_shrink_0())
-        .child(arrow("↓", "Next find  ↓", "fp-find-next", true).flex_shrink_0())
         .child(mono(move || SharedString::from(count_now(w))).ml(px(sp::SM)).flex_shrink(1.0).min_w(px(0.0)).truncate().text_size(px(font::SM)).text_color(rgb(pal::MUTED.get())).test_id("fp-count"))
 }
 
-/// The Find field: as wide as 360 when there is room; narrower, the field gives way, not the buttons after it.
+/// The Find field: Search's field (`view_bar::query_field`) bound to the open
+/// tab's Find. As wide as 360 when there is room; narrower, the field gives way, not the buttons after it.
 fn find_field(w: Ws) -> View {
     use crate::history::{self, Which};
     let fp = w.fp;
     let find_box = element_ref();
-    view()
+    let step: std::rc::Rc<dyn Fn(bool)> = std::rc::Rc::new(move |forward: bool| find_step(w, forward));
+    let on_enter = step.clone();
+    let tip = move || {
+        SharedString::from(match fp.find_error.get() {
+            Some(b) => b.message,
+            None if fp.find_regex.get() => "Find — one regex over the lines of this tab. ↑↓ or Enter for the next / previous find".to_string(),
+            None => "Find — && and || combine, ( ) group, \"quotes\" keep a phrase. ↑↓ or Enter for the next / previous find".to_string(),
+        })
+    };
+    let field_input = input()
+        .font_family(MONO)
+        .text_size(px(crate::view_bar::FIELD_TEXT))
+        .placeholder(move || if fp.find_regex.get() { "Find (regex) in these lines".to_string() } else { "Find in these lines — && || \" \"".to_string() })
+        .label("Find in Focus Tab")
+        .value(fp.find)
+        .on_change(move |s: &str| {
+            fp.find.set(s.to_string());
+            fp.find_at.set(None);
+        })
+        .submit_behavior(nsh_core::SubmitBehavior::Submit)
+        // Enter (and the focus leaving) writes the Focus Find History entry.
+        .on_submit(move |_: &str| {
+            on_enter(true);
+            history::note(w, Which::Find);
+        })
+        // ↑↓ in the field go from one hit to the next (keys of the field, not of
+        // the window: the window's ↑↓ belong to Search's field); while the
+        // history is open, its list takes them.
+        .on_key_press(move |k: &str| match k {
+            _ if history::is_open(w, Which::Find) => {}
+            "ArrowDown" => find_step(w, true),
+            "ArrowUp" => find_step(w, false),
+            _ => {}
+        })
+        .on_focus(move || {
+            w.hist.find_focused.set(true);
+            fp.find_focused.set(true);
+            fp.keys_here.set(true);
+        })
+        .on_blur(move || {
+            w.hist.find_focused.set(false);
+            fp.find_focused.set(false);
+            history::note(w, Which::Find);
+        })
+        .element_ref(&fp.find_field)
+        .test_id("fp-find");
+    let q = crate::view_bar::QueryField {
+        text: fp.find,
+        regex: fp.find_regex,
+        error: fp.find_error,
+        compiled: std::rc::Rc::new(move || fp.hits.with(|h| h.compiled.clone())),
+        tip: std::rc::Rc::new(tip),
+        step,
+        prev_label: "Previous find  ↑".to_string(),
+        next_label: "Next find  ↓".to_string(),
+        prev_id: "fp-find-prev",
+        next_id: "fp-find-next",
+        regex_label: "Regex: the whole find is one regex",
+        regex_id: "fp-find-regex",
+    };
+    crate::view_bar::query_field(q, field_input, None, history::button(w, Which::Find))
         .flex_1()
         .max_w(px(FIND_FIELD_MAX_W))
         .min_w(px(FIND_FIELD_MIN_W))
-        .h(px(size::ROW_H))
-        .flex_row()
-        .items_center()
-        .gap(px(sp::XS))
-        .pl(px(sp::MD))
-        .pr(px(sp::XXS))
-        .rounded(px(radius::MD))
-        .border(px(1.0))
-        .border_color(move || rgb(if fp.find_bad.get() { pal::ERROR.get() } else { pal::LINE.get() }))
         .element_ref(&find_box)
-        .child(icon(ic::SEARCH, size::ICON_SM).text_color(rgb(pal::FAINT.get())))
-        .child(
-            input()
-                .flex_1()
-                .min_w(px(0.0))
-                .font_family(MONO)
-                .text_size(px(font::MONO))
-                .placeholder(move || if fp.find_regex.get() { "Find (regex) in these lines".to_string() } else { "Find in these lines — && || \" \"".to_string() })
-                .label("Find in Focus Tab")
-                .value(fp.find)
-                .on_change(move |s: &str| {
-                    fp.find.set(s.to_string());
-                    fp.find_at.set(None);
-                })
-                .submit_behavior(nsh_core::SubmitBehavior::Submit)
-                // Enter (and the focus leaving) writes the Focus Find History entry.
-                .on_submit(move |_: &str| {
-                    find_step(w, true);
-                    history::note(w, Which::Find);
-                })
-                // ↑↓ in the field go from one hit to the next (keys of the field, not of
-                // the window: the window's ↑↓ belong to Search's field); while the
-                // history is open, its list takes them.
-                .on_key_press(move |k: &str| match k {
-                    _ if history::is_open(w, Which::Find) => {}
-                    "ArrowDown" => find_step(w, true),
-                    "ArrowUp" => find_step(w, false),
-                    _ => {}
-                })
-                .on_focus(move || {
-                    w.hist.find_focused.set(true);
-                    fp.find_focused.set(true);
-                    fp.keys_here.set(true);
-                })
-                .on_blur(move || {
-                    w.hist.find_focused.set(false);
-                    fp.find_focused.set(false);
-                    history::note(w, Which::Find);
-                })
-                .element_ref(&fp.find_field)
-                .test_id("fp-find"),
-        )
-        .child(history::button(w, Which::Find))
-        .child(
-            view()
-                .w(px(size::BTN))
-                .h(px(size::BTN_SM))
-                .rounded(px(radius::MD))
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .bg(move || if fp.find_regex.get() { rgb(pal::ACCENT_SOFT.get()) } else { rgba(0) })
-                .label("Regex: the whole find is one regex")
-                .test_id("fp-find-regex")
-                .on_press(move || fp.find_regex.set(!fp.find_regex.get()))
-                .child(mono(".*").text_size(px(font::SM)).text_color(move || rgb(if fp.find_regex.get() { pal::ACCENT.get() } else { pal::MUTED.get() }))),
-        )
         .child(history::list(w, Which::Find, find_box, FIND_FIELD_MAX_W))
 }
 
