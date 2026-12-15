@@ -2,11 +2,12 @@
 //! `FakeRemote`): Copy whole of app.log offers its Rotated Files in Options
 //! (app.log.1, app.log.2, newest first), not ticked; ticked, they are copied
 //! with it, and their lines show as the older ones, above app.log's.
-//!
-//! Not here: a Live Log Space reading the Rotated Files above the current
-//! file as earlier Generations (`SourceEvent::Earlier`, `EarlierAvailable`).
-//! A `FakeRemote` cannot send those: `EarlierStart` and `EarlierFile` have
-//! crate-private fields in log_core and no constructor.
+//! Followed, app.log offers no such choice (devices-review 13): held from its
+//! first line, its newest Rotated File is offered at the top, and Load more
+//! reads on into it, then the next, each an earlier Generation above
+//! (`SourceEvent::Earlier`, `EarlierAvailable`, sent by the `FakeRemote` with
+//! `read_rotated`). The Break between two Generations, and the one at the
+//! top, name the file of their own Generation (devices-review 12).
 //!
 //! Its own test binary: the config folder and the fake are per process.
 //! Needs the `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
@@ -68,6 +69,8 @@ fn rotated_files_are_offered_and_read_as_older_lines() {
     let mut p2 = store.devices().into_iter().find(|d| d.name == "prod-2").unwrap();
     p2.default_logs = DIR.into();
     store.put("prod-2", &p2).unwrap();
+    // A Load More Step of 2 lines: one Load more reads one Rotated File.
+    std::fs::write(root.join("cfg/settings.tsv"), "loadMore\t2\n").unwrap();
 
     let fake = FakeRemote::new();
     // The current file and two Generations before it, a day apart.
@@ -119,6 +122,51 @@ fn rotated_files_are_offered_and_read_as_older_lines() {
     for w in order.windows(2) {
         assert!(pos(w[0]) < pos(w[1]), "{} above {}: {all:?}", w[0], w[1]);
     }
+
+    // ---- Followed, app.log is held from its first line: its newest Rotated File is offered at the top, with Load more.
+    fake.read_rotated(true);
+    app.press_key("mod+o").unwrap();
+    settle(&mut app, 150);
+    app.clear("id:pk-input").unwrap();
+    app.type_text("id:pk-input", &format!("prod-2:{DIR}app.log")).unwrap();
+    until(&mut app, "listed again", |a| shows(a, "id:pk-rfile-app.log"));
+    app.press("id:pk-how").unwrap();
+    settle(&mut app, 100);
+    app.press("id:pk-how-follow").unwrap();
+    settle(&mut app, 100);
+    app.press("id:pk-follow").unwrap();
+    until(&mut app, "following", |a| has(a, "Live · prod-2") && has(a, "2 lines"));
+    // The Break at the top: the line 1 of `file` held, `next` on the Device.
+    let top = |a: &Headless, file: &str, next: &str| {
+        let head = format!("prod-2:{DIR}app.log · this is line 1 of {file} — {next} (");
+        texts(a).iter().any(|t| t.starts_with(&head) && t.ends_with(") is on prod-2"))
+    };
+    until(&mut app, "app.log.1 offered", |a| top(a, "app.log", "app.log.1"));
+    assert!(shows(&app, "id:live-load-more"), "Load more at the top: {:?}", texts(&app));
+
+    // ---- Load more reads app.log.1 above app.log, an older Generation; the Breaks name their own files.
+    app.press("id:live-load-more").unwrap();
+    until(&mut app, "app.log.1 read above", |a| has(a, "4 lines") && top(a, "app.log.1", "app.log.2"));
+    assert!(fake.told(&format!("{DIR}app.log")).contains(&log_core::live::SourceCommand::SetWindow(4)));
+    assert!(has(&app, &format!("prod-2:{DIR}app.log · app.log.1 ends here; the lines below are app.log")), "{:?}", texts(&app));
+    let all = texts(&app);
+    let pos = |t: &str| all.iter().position(|x| x == t).unwrap_or_else(|| panic!("{t} not shown: {all:?}"));
+    for w in ["api yesterday a", "api yesterday b", "api today a", "api today b"].windows(2) {
+        assert!(pos(w[0]) < pos(w[1]), "{} above {}: {all:?}", w[0], w[1]);
+    }
+
+    // ---- Again: app.log.2 above app.log.1; its Break says the lines below are app.log.1's, not app.log's.
+    app.press("id:live-load-more").unwrap();
+    until(&mut app, "app.log.2 read above", |a| has(a, &format!("prod-2:{DIR}app.log · app.log.2 ends here; the lines below are app.log.1")));
+    assert!(has(&app, "6 lines"), "{:?}", texts(&app));
+    assert!(has(&app, &format!("prod-2:{DIR}app.log · app.log.1 ends here; the lines below are app.log")), "{:?}", texts(&app));
+    let all = texts(&app);
+    let pos = |t: &str| all.iter().position(|x| x == t).unwrap_or_else(|| panic!("{t} not shown: {all:?}"));
+    for w in order.windows(2) {
+        assert!(pos(w[0]) < pos(w[1]), "{} above {}: {all:?}", w[0], w[1]);
+    }
+    // No Rotated File older than app.log.2: nothing more is offered.
+    until(&mut app, "nothing older", |a| !shows(a, "id:live-top"));
 
     let _ = std::fs::remove_dir_all(&root);
 }
