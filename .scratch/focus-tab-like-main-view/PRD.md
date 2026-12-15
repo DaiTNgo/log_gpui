@@ -1,6 +1,6 @@
 # Focus Tab looks and behaves like the Main View
 
-Status: needs-triage
+Status: resolved
 
 ## Problem
 

@@ -1,6 +1,6 @@
 # 04: Focus list: the Main View's scroll bar, and redrawn on Density / Syntax Color / Value Colors
 
-Status: needs-triage
+Status: resolved
 
 **What to build:** The Focus Tab's line list scrolls and refreshes like the Main View's.
 
@@ -12,6 +12,10 @@ Status: needs-triage
 
 ## Acceptance
 
-- [ ] The Focus list's vertical bar is `grid::bar` with the app's look, not the platform indicator
-- [ ] Changing Density, Syntax Color or Value Colors in Settings redraws the open Focus Tab's rows at once
-- [ ] Checked in the running app (Focus Tab in the tab row, at a side, and in a Focus Window)
+- [x] The Focus list's vertical bar is `grid::bar` with the app's look, not the platform indicator
+- [x] Changing Density, Syntax Color or Value Colors in Settings redraws the open Focus Tab's rows at once
+- [x] Checked in the running app (Focus Tab in the tab row, at a side, and in a Focus Window)
+
+## Answer
+
+The Focus list's vertical bar is `grid::bar` (`fp-vbar`) and the list is built again on Density, Syntax Color and Value Colors via `grid::look_key` (commit 73961949). Tests and the running app checked by the owner 2026-12-15.

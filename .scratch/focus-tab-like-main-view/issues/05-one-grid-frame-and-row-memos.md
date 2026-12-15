@@ -1,6 +1,6 @@
 # 05: One grid frame and one set of row memos for both lists
 
-Status: needs-triage
+Status: resolved
 
 **What to build:** The Main View (`lib.rs` log view + `grid::grid`) and the Focus Tab (`focus_pane::focus_tab` + `line_list`) build the same frame around their rows, and the same per-row memos, twice. Pull both out so each list says only what differs.
 
@@ -31,8 +31,12 @@ Keep apart on purpose: the row caches (`grid::Cache` reads aligned blocks of all
 
 ## Acceptance
 
-- [ ] The frame is built by one function, called from `lib.rs` and `focus_pane.rs`
-- [ ] The per-row memos and the row ground come from `grid`, not written in `focus_pane.rs`
-- [ ] The Focus Tab's Bookmark tracking uses the same memo as the Main View (no `untracked` + side read)
-- [ ] Test ids (`hscroll`, `fp-hscroll`, `columns`, `fp-columns`, `hbar`, `fp-hbar`, `col-rules`) unchanged
-- [ ] Row draw cost unchanged (`row-draw-cost` probes)
+- [x] The frame is built by one function, called from `lib.rs` and `focus_pane.rs`
+- [x] The per-row memos and the row ground come from `grid`, not written in `focus_pane.rs`
+- [x] The Focus Tab's Bookmark tracking uses the same memo as the Main View (no `untracked` + side read)
+- [x] Test ids (`hscroll`, `fp-hscroll`, `columns`, `fp-columns`, `hbar`, `fp-hbar`, `col-rules`) unchanged
+- [x] Row draw cost unchanged (`row-draw-cost` probes)
+
+## Answer
+
+`grid::frame`, `ListMemos`, `RowMemos` and `with_ground` serve both lists (commit 185f5270); the frame also carries the Column Resize hooks (`scrolled`, `guide`, `pane`) after merging main. Tests and the running app checked by the owner 2026-12-15.

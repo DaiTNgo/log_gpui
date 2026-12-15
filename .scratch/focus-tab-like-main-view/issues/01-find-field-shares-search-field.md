@@ -1,6 +1,6 @@
 # 01: Find field built from the Search field's parts
 
-Status: needs-triage
+Status: resolved
 
 **What to build:** The Focus Find field (`focus_pane::find_field`, `find_bar`) is drawn with the same parts as the view bar's Search field (`view_bar::search_field`), so the two look alike. Pull the shared look out of `view_bar.rs` into one component both use (the field box, leading icon slot, in-field buttons, tooltip, Phrase backdrop), parameterised by the signals each field binds to. Sizes may stay smaller in the Bottom View only if that is a named token, not a one-off.
 
@@ -22,8 +22,12 @@ Keep on purpose: the count after the arrows (`find_bar`'s doc comment explains w
 
 ## Acceptance
 
-- [ ] One field component draws both Search and Focus Find; `focus_pane.rs` no longer builds its own field box, icon slot, in-field buttons or Regex button
-- [ ] Focus Find shows each Phrase on its color and the wrong part underlined, as Search does
-- [ ] A bad Focus Find explains itself as Search does (tooltip), with the same error colors
-- [ ] Regex on gives Focus Find the same ring as Search
-- [ ] Test ids `fp-find`, `fp-find-regex`, `fp-find-prev`, `fp-find-next`, `fp-count` still exist
+- [x] One field component draws both Search and Focus Find; `focus_pane.rs` no longer builds its own field box, icon slot, in-field buttons or Regex button
+- [x] Focus Find shows each Phrase on its color and the wrong part underlined, as Search does
+- [x] A bad Focus Find explains itself as Search does (tooltip), with the same error colors
+- [x] Regex on gives Focus Find the same ring as Search
+- [x] Test ids `fp-find`, `fp-find-regex`, `fp-find-prev`, `fp-find-next`, `fp-count` still exist
+
+## Answer
+
+Focus Find's field is drawn by `view_bar::query_field`, the same component as Search's (commit b5ecf2ad). The count stays after the arrows, and the Find Filter funnel stays. Tests and the running app checked by the owner 2026-12-15.

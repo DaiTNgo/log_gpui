@@ -1,6 +1,6 @@
 # 03: Focus Find colors each Phrase, as CONTEXT.md says
 
-Status: needs-triage
+Status: resolved
 
 **What to build:** Focus Find's finds in the Focus Tab's rows use the Phrase colors, not one yellow. CONTEXT.md › **Match**: the hue of a Phrase is the same "in Search and in Focus Find"; a chosen hue holds "on every surface".
 
@@ -16,8 +16,12 @@ How does the find stood on stay visible once finds are colored? Search marks the
 
 ## Acceptance
 
-- [ ] Each distinct Phrase of Focus Find has its Phrase color (same hash, separation and chosen hues as Search)
-- [ ] A Phrase in both Search and Focus Find shows one color
-- [ ] The find stood on is marked as the Current Match is
-- [ ] Close or update `search-keyword-colors/04` so its status matches the code
-- [ ] Builds on 01 (field backdrop) and 02 (one painter); can land alone if needed
+- [x] Each distinct Phrase of Focus Find has its Phrase color (same hash, separation and chosen hues as Search)
+- [x] A Phrase in both Search and Focus Find shows one color
+- [x] The find stood on is marked as the Current Match is
+- [x] Close or update `search-keyword-colors/04` so its status matches the code
+- [x] Builds on 01 (field backdrop) and 02 (one painter); can land alone if needed
+
+## Answer
+
+Each Focus Find Phrase is painted in its Phrase color by the one painter (commit 2a525383); the find stood on is stronger (`hit_bg(c, find_here)`), like the Current Match. Neither has an outline yet: `layers::Paint` has none, so "stronger, plus an outline" in CONTEXT.md is stronger only, in both. Tests and the running app checked by the owner 2026-12-15.
