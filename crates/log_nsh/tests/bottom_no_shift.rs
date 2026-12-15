@@ -134,16 +134,14 @@ fn the_bottom_view_holds_still() {
         assert_eq!((bx(&app, "fp-find-prev"), bx(&app, "fp-find-next")), (prev, next), "the arrows stay under the pointer");
     }
 
-    // ---- 12 row 3: the Inspector's "file · line" grows a digit: Pretty holds still.
+    // ---- 12 row 3: the Inspector switches lines: Pretty holds still.
     app.press_key("mod+i").unwrap();
     settle(&mut app, 150);
     app.press("id:msg-1").unwrap();
     settle(&mut app, 200);
-    assert!(texts(&app).iter().any(|t| t.ends_with(" · line 1")), "{:?}", texts(&app));
     let pretty = bx(&app, "inspector-pretty");
     app.press("id:msg-12").unwrap();
     settle(&mut app, 200);
-    assert!(texts(&app).iter().any(|t| t.ends_with(" · line 12")), "{:?}", texts(&app));
     assert_eq!(bx(&app, "inspector-pretty"), pretty, "Pretty holds still");
 
     let _ = std::fs::remove_dir_all(&root);

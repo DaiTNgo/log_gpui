@@ -144,25 +144,8 @@ fn actions(w: Ws, k: FpTab) -> View {
         }
         FpTab::Terminal => v = v.child(terminal_note(w, true).mr(px(sp::XS))),
         FpTab::Inspector => {
-            // The file and the line it shows, cut short first; the file's path on hover.
-            v = v
-                .child(
-                    // A fixed width, the text to its right end: another line
-                    // (more digits, another file) never moves Pretty or the place button.
-                    view()
-                        .flex_row()
-                        .justify_end()
-                        .w(px(WHERE_W))
-                        .min_w(px(0.0))
-                        .flex_shrink(1.0)
-                        .overflow_hidden()
-                        .mr(px(sp::SM))
-                        .label(move || SharedString::from(crate::inspector::path_of(w)))
-                        .test_id("insp-where")
-                        .child(crate::inspector::where_text(w).truncate().text_size(px(font::SM)).text_color(rgb(pal::MUTED.get()))),
-                )
-                // Pretty: how the JSON of a line shows, before the place button.
-                .child(crate::inspector::pretty_switch(w));
+            // Pretty: how the JSON of a line shows, before the place button.
+            v = v.child(crate::inspector::pretty_switch(w));
         }
     }
     v.child(btn(w, PLACE_ICON, PLACE_TIP, format!("{id}-place"), move |w, at| place_menu(w, k, at)))
@@ -171,9 +154,6 @@ fn actions(w: Ws, k: FpTab) -> View {
 /// The tab row's height, and its tabs' (the row less its top inset).
 const ROW_H: f32 = size::BOTTOM_ROW_H;
 const TAB_H: f32 = size::BOTTOM_TAB_H;
-/// The room of the Inspector's "file · line" in its box: one of a kind,
-/// "api.log · line 1 284 902" in `font::SM` mono; a longer one is cut short.
-const WHERE_W: f32 = 180.0;
 /// The widest a tab of the row grows before its name is cut short: one of a kind.
 const TAB_MAX_W: f32 = 200.0;
 /// The × glyph inside a tab's 16 pt close slot: one of a kind, a point
@@ -191,7 +171,7 @@ fn strip() -> View {
 /// never shifts under the pointer. The open group's box may narrow (the
 /// Inspector's "file · line" is cut short); the others keep their width.
 /// When `draggable` is true, its tab strip starts a group drag on touch.
-fn group_box(w: Ws, k: FpTab, tabs: Vec<View>, acts: Option<Rc<dyn Fn() -> View>>, open: bool) -> View {
+fn group_box(w: Ws, k: FpTab, tabs: Vec<View>, acts: Option<Rc<dyn Fn() -> View>>, open: bool, show_acts: impl Fn() -> bool + 'static) -> View {
     let id = id_of(k);
     let mut b = view()
         .flex_row()
@@ -223,7 +203,7 @@ fn group_box(w: Ws, k: FpTab, tabs: Vec<View>, acts: Option<Rc<dyn Fn() -> View>
     };
     b = b.child(tab_strip);
     match acts {
-        Some(a) if open => b.child(rule()).child(a()),
+        Some(a) if open => b.child(when(show_acts, move || view().flex_row().items_stretch().flex_shrink_0().child(rule()).child(a()))),
         _ => b,
     }
 }
@@ -418,7 +398,7 @@ fn tab_row(w: Ws) -> View {
                 if group.is_empty() {
                     continue;
                 }
-                v = v.child(group_box(w, k, group, Some(Rc::new(move || actions(w, k))), in_group).element_ref(&w.bottom.group_refs[idx(k)]));
+                v = v.child(group_box(w, k, group, Some(Rc::new(move || actions(w, k))), in_group, move || lit_part.get() == Some(k)).element_ref(&w.bottom.group_refs[idx(k)]));
             }
             for k in l.order {
                 if l.place(k) == Place::Window && (k != FpTab::Terminal || live) {
@@ -513,7 +493,7 @@ fn group_tabs(w: Ws, k: FpTab, side: bool) -> View {
         }
         let acts = acts.clone();
         untracked(move || {
-            let gb = group_box(w, k, tabs, acts, true);
+            let gb = group_box(w, k, tabs, acts, true, lit);
             if side { gb.element_ref(&w.bottom.strip_refs[idx(k)]) } else { gb }
         })
     }))

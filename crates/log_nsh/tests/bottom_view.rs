@@ -221,15 +221,13 @@ fn the_bottom_view() {
     assert!(!shows(&app, "id:focus-tab-2"));
     assert!(has(&app, "Focus Tab 1") && !has(&app, "Focus Tab 2"), "alone: numbered too: {:?}", texts(&app));
 
-    // The Inspector tab: no × of its own; it follows the selection and says the file and line.
+    // The Inspector tab: no × of its own; it follows the selection and shows Pretty icon (no file name).
     app.press("id:bv-tab-insp").unwrap();
     settle(&mut app, 150);
     assert!(shows(&app, "id:inspector") && !shows(&app, "id:inspector-close"));
     app.press("id:msg-2").unwrap();
     settle(&mut app, 150);
-    assert!(has(&app, "api.log · line 2"), "{:?}", texts(&app));
-    // The file's whole path is the tooltip of "file · line", not in the row.
-    assert!(shows(&app, "id:bv-group-insp >> id:insp-where") && !has(&app, &log.display().to_string()), "path: {:?}", texts(&app));
+    assert!(!shows(&app, "id:insp-where") && shows(&app, "id:bv-group-insp >> id:inspector-pretty") && !has(&app, &log.display().to_string()), "path: {:?}", texts(&app));
     assert!(texts(&app).iter().any(|t| t.contains("slow request")), "{:?}", texts(&app));
 
     // The place icon: Left, Right, Open in new window; no Back to tab (it is a tab), nothing checked, no Float.
@@ -326,6 +324,11 @@ fn the_bottom_view() {
     assert!(b < i && i < f, "Bookmarks, Inspector, Focus Tab from left to right: {b} {i} {f}");
     palette(&mut app, "move inspector to the right", "bottom_view.inspector_split");
     assert!(shows(&app, "id:right-insp"), "{:?}", texts(&app));
+    // Only the active island shows its action buttons.
+    assert!(shows(&app, "id:split-insp >> id:insp-place") && !shows(&app, "id:split-fp >> id:fp-place"));
+    app.press("id:split-fp >> id:focus-tab-1").unwrap();
+    settle(&mut app, 100);
+    assert!(shows(&app, "id:split-fp >> id:fp-place") && !shows(&app, "id:split-insp >> id:insp-place"));
     app.press("id:split-fp >> id:fp-place").unwrap();
     settle(&mut app, 100);
     app.choose_menu_item("Back to tab").unwrap();
@@ -338,7 +341,9 @@ fn the_bottom_view() {
     app.press_key("mod+j").unwrap();
     settle(&mut app, 150);
     assert!(shows(&app, "id:left-bm"), "kept the split: {:?}", texts(&app));
-    // Back to tab from its bar's place icon.
+    // Back to tab from its bar's place icon (focus Bookmarks first so its action buttons show).
+    app.press("id:split-bm >> id:fp-bookmarks").unwrap();
+    settle(&mut app, 100);
     app.press("id:split-bm >> id:bm-place").unwrap();
     settle(&mut app, 100);
     assert_eq!(checked(&app), vec!["Left"]);

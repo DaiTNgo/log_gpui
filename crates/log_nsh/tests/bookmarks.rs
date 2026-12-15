@@ -101,10 +101,10 @@ fn selects_lines_bookmarks_them_and_undoes() {
     app.press("id:bm-1-line-3").unwrap();
     settle(&mut app, 200);
     assert!(has(&app, "3 of 12"), "jump: {:?}", texts(&app));
-    // The Inspector's tab (⌘I) says the line; ⇧⌘B goes back to Bookmarks.
+    // The Inspector's tab (⌘I) shows line 3; ⇧⌘B goes back to Bookmarks.
     app.press_key("mod+i").unwrap();
     settle(&mut app, 150);
-    assert!(texts(&app).iter().any(|t| t.ends_with(" · line 3")), "Inspector: {:?}", texts(&app));
+    assert!(shows(&app, "inspector") && texts(&app).iter().any(|t| t.contains("step 3")), "Inspector: {:?}", texts(&app));
     app.press_key("mod+shift+b").unwrap();
     settle(&mut app, 150);
 
