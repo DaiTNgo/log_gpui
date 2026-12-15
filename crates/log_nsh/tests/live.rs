@@ -161,6 +161,7 @@ fn live_log_spaces() {
     assert!(shows(&app, "id:pk-into-new") && !shows(&app, "id:pk-into-1"), "no Live space in the menu: {:?}", texts(&app));
     app.press_at("id:picker-backdrop", point(Points(10.0), Points(10.0))).unwrap(); // a corner: the dialog covers the middle
     settle(&mut app, 200);
+    assert!(!shows(&app, "id:picker"), "the backdrop closes the picker: {:?}", texts(&app));
 
     // ---- New lines come at the end, and show.
     fake.grow(APP, &line(4, "ERROR"));
