@@ -1224,6 +1224,8 @@ pub(crate) fn focus_tab(w: Ws) -> View {
     let find_bar = find_bar(w);
     let hscroll = element_ref();
     let hscroll_w = signal(0.0_f32);
+    // The sideways scroll is kept inside the content when a column gets narrower.
+    crate::col_resize::track_scroll(crate::col_resize::Pane::Bottom, hscroll, hscroll_w);
     let list = line_list(w, row_h, syntax, hscroll_w);
     view()
         .flex_1()
@@ -1245,12 +1247,14 @@ pub(crate) fn focus_tab(w: Ws) -> View {
                         .element_ref(&hscroll)
                         .size_full()
                         .on_layout(move |b: &Bounds<Points>| hscroll_w.set(b.size.width.0))
+                        .on_scroll(move |e: &ScrollEvent| crate::col_resize::scrolled(crate::col_resize::Pane::Bottom, e.offset.x.0))
                         .test_id("fp-hscroll")
                         .child(
                             view()
                                 .w(move || Length::from(px(crate::grid::content_width(w))))
                                 .min_w(relative(1.0))
                                 .h_full()
+                                .relative()
                                 .child({
                                     // The layout as a memo: a Live batch (it reads `file`) leaves the header as it is.
                                     let head = computed(move || (w.view_cols(), w.cols_hidden()));
@@ -1261,7 +1265,9 @@ pub(crate) fn focus_tab(w: Ws) -> View {
                                 })
                                 // The Gutter's and TIMESTAMP's rules: drawn once over
                                 // the rows (after them), sideways with them.
-                                .child(view().flex_1().min_h(px(0.0)).relative().child(list).child(crate::grid::col_rules(w, move || w.fp.shown.with(|v| v.len()) as f32 * w.set.prefs.with(|p| p.row_h())))),
+                                .child(view().flex_1().min_h(px(0.0)).relative().child(list).child(crate::grid::col_rules(w, move || w.fp.shown.with(|v| v.len()) as f32 * w.set.prefs.with(|p| p.row_h()))))
+                                // The guide line of a Column Resize Handle held in this view.
+                                .child(crate::col_resize::guide(crate::col_resize::Pane::Bottom)),
                         ),
                 )
                 .child(crate::grid::bar(hscroll, nsh_core::geometry::Axis::Horizontal, "fp-hbar", "Scroll the pane sideways")),

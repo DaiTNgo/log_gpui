@@ -309,6 +309,8 @@ pub fn builtin() -> Vec<Command> {
         vc::agent("columns.hide", "Columns", "Hide", vc::COLUMN_ARGS, vc::hide_column),
         vc::agent("columns.show", "Columns", "Show", vc::COLUMN_ARGS, vc::show_column),
         vc::both("columns.show_all", "Columns", "Show All", &[], vc::show_all_columns),
+        // Every column back to Auto-fit (column-resize): on the View shown.
+        Command { log_only: true, ..Command::window("columns.auto_fit_all", "Columns", "Auto-fit All", crate::col_resize::auto_fit_all) },
         Command { key: "ctrl+g".into(), asks: true, args: GO_TO_TIME_ARGS, ..nav("navigate.go_to_time", "Go to Time…", None, go_to_time) },
         nav("navigate.next_error", "Next Error", Some(K::GoNextError), |cx| jump_error(cx, true)),
         nav("navigate.prev_error", "Previous Error", Some(K::GoPrevError), |cx| jump_error(cx, false)),
