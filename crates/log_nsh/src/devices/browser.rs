@@ -639,16 +639,23 @@ fn press_follow(w: Ws, name: &str, typed: Signal<String>) {
         Ok(p) => p,
         Err(e) => return w.say(e),
     };
+    // A Follow that worked opens its Log Space, and this tab, which owns the
+    // field's signal, goes: the field is cleared before, and given back when
+    // it did not work (then this tab is still here).
+    let held = typed.get();
+    typed.set(String::new());
     match follow(w, FollowRequest { device: name.to_string(), picks, into }) {
         Ok(said) => {
             w.dev.update(name, |rt| {
                 rt.browser.ticks.clear();
                 rt.browser.pattern.clear();
             });
-            typed.set(String::new());
             w.say(said);
         }
-        Err(e) => w.say(e),
+        Err(e) => {
+            typed.set(held);
+            w.say(e);
+        }
     }
 }
 
