@@ -180,13 +180,9 @@ pub fn App() -> impl IntoElement {
     mcp::rows::testing::install(w);
     #[cfg(feature = "testing")]
     view_testing::install(w);
-    // Each column as wide as its longest value, in both views.
-    effect(move || {
-        let widths = grid::col_widths(w);
-        if w.widths.with_untracked(|v| *v != widths) {
-            w.widths.set(widths);
-        }
-    });
+    // Each column as wide as the user set it, else as its longest value, in
+    // both views. What the lines give is shown once a frame at most.
+    effect(move || grid::refresh_widths(w));
     // The Log Format of the shown Log Space changed (or another shows): a
     // column it no longer has forgets its switch; a new one shows (ADR-0022).
     effect(move || {
