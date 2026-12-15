@@ -95,7 +95,12 @@ fn btn(w: Ws, path: &'static str, label: impl Into<SharedString>, id: String, pr
     box_btn(size::BTN_SM, size::BTN_SM, radius::MD)
         .label(label.into())
         .test_id(&id)
-        .on_press(move |e: &PressEvent| press(w, e.page_position))
+        .on_press(move |e: &PressEvent| {
+            if swallow_drag(w) {
+                return;
+            }
+            press(w, e.page_position);
+        })
         .child(icon(path, size::ICON_SM).text_color(rgb(pal::MUTED.get())))
 }
 
@@ -183,7 +188,7 @@ fn strip() -> View {
 /// never shifts under the pointer. The open group's box may narrow (the
 /// Inspector's "file · line" is cut short); the others keep their width.
 /// When `draggable` is true, its tab strip starts a group drag on touch.
-fn group_box(w: Ws, k: FpTab, tabs: Vec<View>, acts: Option<Rc<dyn Fn() -> View>>, open: bool, draggable: bool) -> View {
+fn group_box(w: Ws, k: FpTab, tabs: Vec<View>, acts: Option<Rc<dyn Fn() -> View>>, open: bool) -> View {
     let id = id_of(k);
     let mut b = view()
         .flex_row()
@@ -206,9 +211,6 @@ fn group_box(w: Ws, k: FpTab, tabs: Vec<View>, acts: Option<Rc<dyn Fn() -> View>
             tab_strip = tab_strip.child(rule());
         }
         tab_strip = tab_strip.child(t);
-    }
-    if draggable {
-        tab_strip = tab_strip.element_ref(&w.bottom.strip_refs[idx(k)]);
     }
     b = b.child(tab_strip);
     match acts {
@@ -407,7 +409,7 @@ fn tab_row(w: Ws) -> View {
                 if group.is_empty() {
                     continue;
                 }
-                v = v.child(group_box(w, k, group, Some(Rc::new(move || actions(w, k))), in_group, true).element_ref(&w.bottom.group_refs[idx(k)]));
+                v = v.child(group_box(w, k, group, Some(Rc::new(move || actions(w, k))), in_group).element_ref(&w.bottom.group_refs[idx(k)]));
             }
             for k in l.order {
                 if l.place(k) == Place::Window && (k != FpTab::Terminal || live) {
@@ -501,7 +503,10 @@ fn group_tabs(w: Ws, k: FpTab, side: bool) -> View {
             }
         }
         let acts = acts.clone();
-        untracked(move || group_box(w, k, tabs, acts, true, side))
+        untracked(move || {
+            let gb = group_box(w, k, tabs, acts, true);
+            if side { gb.element_ref(&w.bottom.strip_refs[idx(k)]) } else { gb }
+        })
     }))
 }
 

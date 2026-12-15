@@ -465,6 +465,14 @@ fn the_bottom_view() {
     settle(&mut app, 150);
     assert!(!shows(&app, "id:bv-dragging-bm"), "drop_held cleans up drag state");
 
+    // Long-press on the layout/place button (id:bm-place) also enters drag mode without opening its menu.
+    app.drag_and_hold("id:bm-place", Point { x: Points(0.0), y: Points(0.0) }, hold_drag()).unwrap();
+    settle(&mut app, 100);
+    assert!(shows(&app, "id:bv-dragging-bm"), "long-press on place button enters drag mode: {:?}", texts(&app));
+    app.drop_held().unwrap();
+    settle(&mut app, 150);
+    assert!(menu(&app).is_empty(), "place menu does not open after drag");
+
     // Live reorder on tab row: dragging Bookmarks left past Focus's center reorders live before drop_held().
     let (bx, by) = middle(&app, "id:fp-bookmarks");
     let (fx, fy) = middle(&app, "id:bv-group-fp");

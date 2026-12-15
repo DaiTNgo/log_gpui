@@ -105,7 +105,7 @@ pub(super) fn measure_view(w: Ws) {
         let tab_groups: Vec<FpTab> = l.order.into_iter().filter(|&k| present(w, k) && l.place(k) == Place::Tab).collect();
         (left, right, center, tab_groups)
     });
-    let strip_groups: Vec<FpTab> = tab_groups.iter().copied().chain(left.iter().copied()).chain(right.iter().copied()).collect();
+    let strip_groups: Vec<FpTab> = left.iter().copied().chain(right.iter().copied()).collect();
     let total = 1 + left.len() + right.len() + usize::from(center) + tab_groups.len() + strip_groups.len();
     let remaining = std::rc::Rc::new(std::cell::Cell::new(total));
     measure_gen(w, b.view_ref, meas_gen, remaining.clone(), move |r| b.shown_at.set(r));
@@ -403,8 +403,9 @@ pub(super) fn bottom_touch(w: Ws, e: &TouchEvent) {
                     }
                 }
             }
+            let group_at = b.group_at.get_untracked();
             let strip_at = b.strip_at.get_untracked();
-            if let Some(k) = KINDS.into_iter().find(|&k| strip_at[idx(k)].is_some_and(|r| inside(r, x, y))) {
+            if let Some(k) = KINDS.into_iter().find(|&k| group_at[idx(k)].or(strip_at[idx(k)]).is_some_and(|r| inside(r, x, y))) {
                 start_pending(w, k, x, y);
             }
         }
