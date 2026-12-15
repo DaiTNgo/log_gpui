@@ -104,7 +104,7 @@ pub fn devices_for(w: Ws, c: &TermCmd) -> Result<Vec<Device>, String> {
             return Err(why);
         }
         // The command's types say why when its Set alone would have found one.
-        let by_set = all.iter().any(|d| d.supported() && set.as_ref().is_none_or(|s| s.runs_on(Some(d))));
+        let by_set = all.iter().any(|d| d.supported() && d.kind.runs_commands() && set.as_ref().is_none_or(|s| s.runs_on(Some(d))));
         return Err(match set.filter(|s| !s.devices.is_empty()) {
             _ if by_set && !c.types.is_empty() => format!("/{} runs only on {} Devices: no such Device to run on", c.name, c.types_text()),
             Some(s) => format!("{} runs only on {}: no such Device to run on", s.label(), s.scope()),

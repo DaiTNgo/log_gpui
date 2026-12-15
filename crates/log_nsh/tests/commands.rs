@@ -9,10 +9,10 @@
 //! a Device tab and a Live Log Space open, a run from the dock writes to
 //! neither, and the Terminal still runs its chips on its own Device. A
 //! command that asks before running asks in the result view and in the
-//! Terminal; one whose Connection Types (ADB) cannot run commands runs
+//! Terminal; one whose Connection Types (Telnet) cannot run commands runs
 //! nowhere, its form says so in place of the hidden "Connection Types" row,
 //! and it is not offered on SSH Devices. Cancelled, both say "Did not run /x". In the Terminal a command
-//! for ADB Devices only, or of a Set for other Devices, is listed greyed
+//! for Telnet Devices only, or of a Set for other Devices, is listed greyed
 //! with why, and refused when run; a pin whose values are all optional is
 //! typed in the prompt. Its own
 //! test binary: the config folder, the fake and the working folder are per
@@ -57,9 +57,9 @@ run = "echo careful"
 ask = true
 
 [[command]]
-name = "adbonly"
-run = "echo adb"
-types = ["adb"]
+name = "telnetonly"
+run = "echo telnet"
+types = ["telnet"]
 
 [[command]]
 name = "follow"
@@ -181,9 +181,12 @@ fn commands_run_from_where_they_are_managed() {
     click(&mut app, "cmds-row-disk");
     assert!(shows(&app, "id:page-command") && shows(&app, "id:cmd-script"), "the form: {:?}", texts(&app));
     assert!(ran(&fake).is_empty());
-    // Only SSH runs commands: no "Connection Types" row to tick (commands-review 09), nor its "runs nowhere" line.
-    assert!(shows(&app, "id:cmd-ask") && !shows(&app, "id:cmd-types") && !shows(&app, "id:cmd-nowhere"), "{:?}", texts(&app));
-    for k in ["ssh", "adb", "serial", "telnet"] {
+    // SSH and ADB run commands: the "Connection Types" row offers those two (commands-review 09), and no "runs nowhere" line.
+    assert!(shows(&app, "id:cmd-ask") && shows(&app, "id:cmd-types") && !shows(&app, "id:cmd-nowhere"), "{:?}", texts(&app));
+    for k in ["ssh", "adb"] {
+        assert!(shows(&app, &format!("id:cmd-type-{k}")), "{k}");
+    }
+    for k in ["serial", "telnet", "browser"] {
         assert!(!shows(&app, &format!("id:cmd-type-{k}")), "{k}");
     }
     assert!(!has(&app, "Runs on"), "no \"Runs on\" for types: {:?}", texts(&app));
@@ -393,24 +396,24 @@ fn commands_run_from_where_they_are_managed() {
     app.press_key("enter").unwrap();
     until(&mut app, "careful again", |_| ran(&fake).iter().filter(|c| *c == "echo careful").count() == 2);
 
-    // ---- A command whose types (ADB) cannot run commands: it runs nowhere, nothing runs (commands-review 09).
+    // ---- A command whose types (Telnet) cannot run commands: it runs nowhere, nothing runs (commands-review 09).
     let before = ran(&fake).len();
-    double(&mut app, "cmds-row-adbonly");
-    until(&mut app, "runs nowhere", |a| has(a, "/adbonly runs nowhere: its Connection Types (ADB) cannot run commands"));
+    double(&mut app, "cmds-row-telnetonly");
+    until(&mut app, "runs nowhere", |a| has(a, "/telnetonly runs nowhere: its Connection Types (Telnet) cannot run commands"));
     assert!(!shows(&app, "id:cmd-pick"));
     assert_eq!(ran(&fake).len(), before);
-    // Its form says so in place of the (hidden) row, with Clear; the file keeps `types = ["adb"]`.
+    // Its form says so in place of the (hidden) row, with Clear; the file keeps `types = ["telnet"]`.
     click(&mut app, "cmd-view");
     until(&mut app, "the form", |a| shows(a, "id:cmd-script"));
     assert!(shows(&app, "id:cmd-nowhere") && shows(&app, "id:cmd-nowhere-clear") && !shows(&app, "id:cmd-types"), "{:?}", texts(&app));
-    assert!(has(&app, "Its Connection Types (ADB) cannot run commands: it runs nowhere"), "{:?}", texts(&app));
-    assert!(!shows(&app, "id:cmd-type-adb"));
+    assert!(has(&app, "Its Connection Types (Telnet) cannot run commands: it runs nowhere"), "{:?}", texts(&app));
+    assert!(!shows(&app, "id:cmd-type-telnet"));
     let mine = std::fs::read_to_string(cfg.join("commands.toml")).unwrap();
-    assert!(mine.contains("types = [\"adb\"]"), "{mine}");
+    assert!(mine.contains("types = [\"telnet\"]"), "{mine}");
 
     // ---- Closing the Commands tabs lets go of the Devices they connected.
     assert!(fake.disconnected.lock().unwrap().is_empty());
-    for n in ["disk", "pdisk", "sdisk", "ndisk", "logs", "restart", "two", "careful", "adbonly"] {
+    for n in ["disk", "pdisk", "sdisk", "ndisk", "logs", "restart", "two", "careful", "telnetonly"] {
         let id = format!("id:close-tab-page-command-{n}");
         if shows(&app, &id) {
             app.press(&id).unwrap();
@@ -491,11 +494,11 @@ fn commands_run_from_where_they_are_managed() {
 
     // ---- The Terminal on prod-2 (SSH): a command of another Connection Type and one
     // of a Set for other Devices are listed alike, greyed, with why (commands-review 14).
-    const ADB_WHY: &str = "/adbonly runs nowhere: its Connection Types (ADB) cannot run commands";
+    const TELNET_WHY: &str = "/telnetonly runs nowhere: its Connection Types (Telnet) cannot run commands";
     const SET_WHY: &str = "solo runs only on stg-1: not on prod-2";
-    app.type_text("id:term-input", "/adb").unwrap();
+    app.type_text("id:term-input", "/telnet").unwrap();
     settle(&mut app, 150);
-    assert!(shows(&app, "id:term-slash") && shows(&app, "id:term-cmd-adbonly") && shows(&app, &format!("label:{ADB_WHY}")), "{:?}", texts(&app));
+    assert!(shows(&app, "id:term-slash") && shows(&app, "id:term-cmd-telnetonly") && shows(&app, &format!("label:{TELNET_WHY}")), "{:?}", texts(&app));
     app.clear("id:term-input").unwrap();
     app.type_text("id:term-input", "/sdisk").unwrap();
     settle(&mut app, 150);
@@ -507,9 +510,9 @@ fn commands_run_from_where_they_are_managed() {
     // Run, each says why and nothing runs.
     let before = ran(&fake).len();
     app.clear("id:term-input").unwrap();
-    app.type_text("id:term-input", "/adbonly").unwrap();
+    app.type_text("id:term-input", "/telnetonly").unwrap();
     app.submit("id:term-input").unwrap();
-    until(&mut app, "adbonly refused", |a| has(a, ADB_WHY));
+    until(&mut app, "telnetonly refused", |a| has(a, TELNET_WHY));
     app.type_text("id:term-input", "/sdisk").unwrap();
     app.submit("id:term-input").unwrap();
     until(&mut app, "sdisk refused", |a| has(a, SET_WHY));
@@ -517,18 +520,18 @@ fn commands_run_from_where_they_are_managed() {
     // /help lists them too, after the others, with why.
     app.type_text("id:term-input", "/help").unwrap();
     app.submit("id:term-input").unwrap();
-    until(&mut app, "help", |a| has(a, &format!("/adbonly — {ADB_WHY}")) && has(a, &format!("/sdisk — {SET_WHY}")));
+    until(&mut app, "help", |a| has(a, &format!("/telnetonly — {TELNET_WHY}")) && has(a, &format!("/sdisk — {SET_WHY}")));
     // Pinned, it stays above the prompt, greyed with why; a click says why.
-    app.type_text("id:term-input", "/adb").unwrap();
+    app.type_text("id:term-input", "/telnet").unwrap();
     settle(&mut app, 150);
-    app.press("id:term-pin-adbonly").unwrap();
+    app.press("id:term-pin-telnetonly").unwrap();
     settle(&mut app, 150);
     app.clear("id:term-input").unwrap();
     settle(&mut app, 150);
-    assert!(shows(&app, "id:term-pinned-adbonly") && shows(&app, &format!("id:term-pins >> label:{ADB_WHY}")), "{:?}", texts(&app));
-    let said = texts(&app).iter().filter(|t| *t == ADB_WHY).count();
-    click(&mut app, "term-pinned-adbonly");
-    until(&mut app, "the pin says why", |a| texts(a).iter().filter(|t| *t == ADB_WHY).count() == said + 1);
+    assert!(shows(&app, "id:term-pinned-telnetonly") && shows(&app, &format!("id:term-pins >> label:{TELNET_WHY}")), "{:?}", texts(&app));
+    let said = texts(&app).iter().filter(|t| *t == TELNET_WHY).count();
+    click(&mut app, "term-pinned-telnetonly");
+    until(&mut app, "the pin says why", |a| texts(a).iter().filter(|t| *t == TELNET_WHY).count() == said + 1);
     assert_eq!(ran(&fake).len(), before);
 
     // ---- A pin whose values are all optional is typed in the prompt, as one that needs a value (commands-review 14).

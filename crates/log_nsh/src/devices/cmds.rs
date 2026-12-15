@@ -26,7 +26,7 @@ use crate::palette_ui::Command;
 use crate::state::{Page, Ws};
 use serde_json::{Value, json};
 
-const KIND: Arg = Arg::optional("kind", ArgKind::OneOf(&["ssh", "adb", "serial", "telnet"]), "Connect with (ssh by default for a new Device).");
+const KIND: Arg = Arg::optional("kind", ArgKind::OneOf(&["ssh", "adb", "serial", "telnet", "browser"]), "Connect with (ssh by default for a new Device).");
 const HOST: Arg = Arg::optional("host", ArgKind::Text, "The host name or address (SSH, Telnet, ADB over Wi-Fi).");
 const USER: Arg = Arg::optional("user", ArgKind::Text, "The user to sign in as.");
 const PORT: Arg = Arg::optional("port", ArgKind::Int, "The port (22 for SSH, 23 for Telnet, 5555 for ADB by default).");

@@ -287,7 +287,7 @@ pub fn open(w: Ws, name: &str) {
     match w.dev.rt_of(name).conn {
         Conn::Off | Conn::Lost if d.supported() => connect(w, name),
         // Connected for a Terminal Command (no Shell then): its Files and Shell now.
-        Conn::On if !side(name, |s| s.shell.is_some()) => {
+        Conn::On if d.kind.has_shell() && !side(name, |s| s.shell.is_some()) => {
             let path = w.dev.rt_of(name).path;
             list(w, name, &path);
             start_shell(w, name);
@@ -1046,7 +1046,7 @@ pub fn reload_copies(w: Ws, id: u64, files: Vec<usize>) {
         by_device.entry(name).or_default().push((path, local));
     }
     for (name, files) in by_device {
-        if !w.dev.get(&name).is_some_and(|d| d.supported()) {
+        if !w.dev.get(&name).is_some_and(|d| d.supported() && d.kind.has_files()) {
             let why = if w.dev.get(&name).is_some() { format!("{name} cannot read files") } else { format!("there is no Device {name} any more") };
             for (path, local) in files {
                 one(&local, &base(&path), Err(why.clone()));

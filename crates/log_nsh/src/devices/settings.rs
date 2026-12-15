@@ -260,6 +260,17 @@ fn address(v: View, w: Ws, n: &str, d: &Device) -> View {
             .child(section("Port", "A USB-serial adapter or a board’s own USB port. Only one app can open a port at a time."))
             .child(view().flex_row().gap(px(sp::LG)).child(name_f).child(field(w, n, "Port", "set-serial-port", true, |d| d.serial_port.clone(), |d, s| d.serial_port = s.to_string())))
             .child(view().flex_row().gap(px(sp::LG)).pt(px(sp::MD)).child(field(w, n, "Baud rate", "set-baud", true, |d| d.baud.to_string(), |d, s| d.baud = s.trim().parse().unwrap_or(0))).child(view().flex_1())),
+        // Its own settings (the browser's path, "Open a browser") come with the Browser Device.
+        Kind::Browser => v
+            .child(section("Remote debugging port", "The host and port a Chrome or Edge was opened with --remote-debugging-port."))
+            .child(
+                view()
+                    .flex_row()
+                    .gap(px(sp::LG))
+                    .child(name_f)
+                    .child(field(w, n, "Host", "set-host", true, |d| d.host.clone(), |d, s| d.host = s.to_string()))
+                    .child(field(w, n, "Port", "set-port", true, |d| d.port.to_string(), |d, s| d.port = s.trim().parse().unwrap_or(0))),
+            ),
     }
 }
 
