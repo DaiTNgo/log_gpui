@@ -132,7 +132,7 @@ fn live_bookmarks_keep_lines_no_longer_held() {
     app.choose_menu_item("Copy as Markdown").unwrap();
     settle(&mut app, 100);
     let md = app.screen().clipboard().unwrap_or_default().to_string();
-    assert!(md.contains("— z") && md.contains("api line 4\n") && !md.contains("api line 2\n"), "{md}");
+    assert!(md.contains("Why these lines matter:** z") && md.contains("api line 4\n") && !md.contains("api line 2\n"), "{md}");
     // Copy: the lines held only.
     app.press("id:bm-copy").unwrap();
     settle(&mut app, 100);

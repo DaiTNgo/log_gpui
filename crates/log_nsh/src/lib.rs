@@ -73,6 +73,7 @@ mod ansi;
 mod archives;
 mod filter_hl;
 mod bookmarks;
+mod bookmarks_image;
 mod bottom;
 mod cache_move;
 mod commands;

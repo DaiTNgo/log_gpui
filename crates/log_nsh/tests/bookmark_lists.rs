@@ -5,7 +5,7 @@
 //! list), ⌘Z puts it back; Close list moves the Bookmarks of the list to the
 //! first list left, ⌘Z opens it again; the card's Δt; a click on a card's
 //! line goes there; the lines stay as stored whatever columns show; ⋯ has
-//! Copy as Markdown and Export lines… only. Its own test binary: the config
+//! Copy as Markdown and Export… only. Its own test binary: the config
 //! folder and the open path are per process.
 
 use nsh_core::element::Root;
@@ -121,10 +121,10 @@ fn bookmark_lists_and_cards() {
     app.press_key("mod+z").unwrap();
     settle(&mut app, 200);
 
-    // ⋯: Copy as Markdown and Export lines…, no Open in new tab.
+    // ⋯: Copy as Markdown and Export…, no Open in new tab.
     app.press("id:bm-more").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Copy as Markdown", "Export lines…"]);
+    assert_eq!(menu(&app), vec!["Copy as Markdown", "Export…"]);
     app.close_menu().unwrap();
 
     // One list: a card's right click has no Move to; Close list is dimmed.

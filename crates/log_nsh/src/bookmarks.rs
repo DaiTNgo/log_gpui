@@ -20,12 +20,12 @@ use std::path::PathBuf;
 const STRIP_NOTE_MAX_W: f32 = 260.0;
 /// A card line's number column (and the inset of the rows under it that
 /// line up with its text): one of a kind, room for "1 284 902" in `font::CAP`.
-const LINE_NO_W: f32 = 56.0;
+pub(crate) const LINE_NO_W: f32 = 56.0;
 /// A narrow card's note row starts under the note's place in a wide head
 /// (after ⋮⋮ and the number): one of a kind.
-const NOTE_INSET: f32 = 42.0;
+pub(crate) const NOTE_INSET: f32 = 42.0;
 /// The "⋯" row between lines of a card: one of a kind, lower than a line.
-const GAP_ROW_H: f32 = 16.0;
+pub(crate) const GAP_ROW_H: f32 = 16.0;
 /// The empty list's hint lines up with a card's text: one of a kind.
 const EMPTY_INSET: f32 = 74.0;
 /// "+ Add lines" / "Adding here" (and "+ Add" / "Adding" on a narrow card)
@@ -241,7 +241,7 @@ fn card_time(w: Ws, b: &Bookmark) -> String {
 }
 
 /// The least width of a card whose head is one row.
-const CARD_ONE_ROW_W: f32 = 520.0;
+pub(crate) const CARD_ONE_ROW_W: f32 = 520.0;
 
 /// A card's head. Its note is bound to the Bookmark's (a memo): typing in
 /// it, or ⌘Z, changes the field's text and draws nothing again.

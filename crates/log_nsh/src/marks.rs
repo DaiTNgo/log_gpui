@@ -948,7 +948,7 @@ impl Ws {
     /// lines in a code block (lines no longer held are left out).
     pub fn bookmarks_markdown(self) -> String {
         let Some(sp) = self.file.get() else { return String::new() };
-        bookmarks_markdown_in(&sp, &self.bookmarks())
+        bookmarks_markdown_in(&sp, &self.bookmarks(), &self.space_name(), &[])
     }
 
     /// A Bookmark's file and the file's line numbers (1-based) of its first
@@ -979,32 +979,56 @@ impl Ws {
         self.say(format!("Copied {} with notes as Markdown", crate::kit::plural(n, "bookmark")));
     }
 
-    /// Export…: the bookmarked lines saved to a file the user picks (`.md` gives the Markdown).
-    /// The lines are read and written off the UI thread (`write_off_ui`).
+    /// Export…: the Bookmarks saved as `<name>.md`, the Markdown with every
+    /// note and the whole lines, beside the pictures of the list. The user
+    /// picks one name; its `.md` or `.png` is dropped ([`export_names`]), so
+    /// what is written never depends on the extension typed. The lines are
+    /// read and written off the UI thread (`write_off_ui`).
     pub fn export_bookmarks(self) {
-        let name = format!("{}-bookmarks.log", self.space_name());
+        if untracked(|| self.bookmarks()).is_empty() {
+            return self.say("No bookmarks to export".into());
+        }
+        let name = format!("{}-bookmarks", self.space_name());
         self.root.run(|| {
             spawn(async move {
-                let dialog = nsh_core::file_dialog::SaveDialog::new().file_name(name).title("Export the bookmarked lines");
+                let dialog = nsh_core::file_dialog::SaveDialog::new().file_name(name).title("Export the bookmarks");
                 if let Ok(Some(path)) = pick_save_path(dialog).await {
                     let Some(sp) = self.file.get_untracked() else { return };
                     let list = untracked(|| self.bookmarks());
-                    let md = path.extension().is_some_and(|e| e == "md");
-                    let to = path.clone();
+                    let title = self.space_name();
+                    let names = export_names(&path);
+                    // The pictures: laid out here (the text measurer and the Markers are
+                    // the UI thread's), drawn by the engine, written with the Markdown
+                    // off the UI thread. Where none can be drawn the Markdown is
+                    // written all the same, with no link to a picture.
+                    let pictures = untracked(|| {
+                        let rows = crate::bookmarks_image::rows(&sp, &list, |n, raw| self.paint_of(n, raw));
+                        crate::bookmarks_image::pictures(&rows, crate::bookmarks_image::PICTURE_W, &|font, text| measure_text(font, text).0)
+                    });
+                    let (pngs, no_picture) = match crate::bookmarks_image::render(&pictures).await {
+                        Ok(pngs) => (pngs, None),
+                        Err(why) => (Vec::new(), Some(why)),
+                    };
+                    let count = pngs.len();
+                    let links: Vec<String> = (1..=count).filter_map(|i| names.image(i).file_name().map(|n| n.to_string_lossy().into_owned())).collect();
+                    let to = names.clone();
                     let r = write_off_ui(move || {
-                        let body = if md {
-                            bookmarks_markdown_in(&sp, &list)
-                        } else {
-                            let rows: Vec<usize> = list.iter().flat_map(|b| b.rows.iter().copied()).collect();
-                            lines_text_in(&sp, &rows) + "\n"
-                        };
-                        std::fs::write(&to, body)
+                        for (i, png) in pngs.iter().enumerate() {
+                            std::fs::write(to.image(i + 1), png)?;
+                        }
+                        std::fs::write(&to.markdown, bookmarks_markdown_in(&sp, &list, &title, &links))
                     })
                     .await;
                     match r {
-                        Ok(()) => self.say(format!("Saved the bookmarked lines to {}", path.display())),
+                        Ok(()) => self.say(match no_picture {
+                            None => format!("Saved the bookmarks to {} with {}", names.markdown.display(), crate::kit::plural(count, "picture")),
+                            Some(why) => {
+                                log::warn!("export bookmarks: no picture: {why}");
+                                format!("Saved the bookmarks to {}; no picture could be drawn ({why})", names.markdown.display())
+                            }
+                        }),
                         Err(e) => {
-                            log::warn!("export bookmarks failed: ({}): {}", path.display(), log_core::fail::describe(&e));
+                            log::warn!("export bookmarks failed: ({}): {}", names.markdown.display(), log_core::fail::describe(&e));
                             self.say(format!("Could not save: {e}"));
                         }
                     }
@@ -1016,13 +1040,42 @@ impl Ws {
     pub fn bookmarks_menu(self, at: Point<Points>) {
         let items = vec![
             MenuItem::new("Copy as Markdown").on_select(move || self.copy_markdown()),
-            MenuItem::new("Export lines…").on_select(move || self.export_bookmarks()),
+            MenuItem::new("Export…").on_select(move || self.export_bookmarks()),
         ];
         let _ = popup_menu_at(items, at);
     }
 }
 
 // ----- exports, off the UI thread ----------------------------------------------
+
+/// The files an Export… of the Bookmarks writes, from the path the user picked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExportNames {
+    /// The path without its `.md` or `.png` (any other extension stays part of the name).
+    pub stem: std::path::PathBuf,
+    /// `<stem>.md`.
+    pub markdown: std::path::PathBuf,
+}
+
+impl ExportNames {
+    /// `<stem>-<n>.png`, `n` from 1.
+    pub fn image(&self, n: usize) -> std::path::PathBuf {
+        let mut s = self.stem.clone().into_os_string();
+        s.push(format!("-{n}.png"));
+        s.into()
+    }
+}
+
+/// The names of an Export… to `picked`: a `.md` or `.png` the user typed is
+/// dropped, so `incident.md` gives `incident.md` and `incident-1.png`, never
+/// `incident.md.png`; the extension does not choose what is written.
+pub fn export_names(picked: &std::path::Path) -> ExportNames {
+    let drop = picked.extension().is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("png"));
+    let stem = if drop { picked.with_extension("") } else { picked.to_path_buf() };
+    let mut md = stem.clone().into_os_string();
+    md.push(".md");
+    ExportNames { stem, markdown: md.into() }
+}
 
 /// Rows `rows` of `sp` as stored, one a line (blocking: they are read).
 pub fn lines_text_in(sp: &SharedSpace, rows: &[usize]) -> String {
@@ -1041,18 +1094,68 @@ pub fn range_in(sp: &SharedSpace, b: &Bookmark) -> (String, usize, usize) {
     (file, nums.first().copied().unwrap_or(0), nums.last().copied().unwrap_or(0))
 }
 
-/// The Bookmarks `list` as Markdown ([`Ws::bookmarks_markdown`]; blocking).
-pub fn bookmarks_markdown_in(sp: &SharedSpace, list: &[Bookmark]) -> String {
-    let mut out = String::new();
+/// "10:00:12 · 2.4 s": the time of a card's first line held, then the Δt of
+/// its lines when two of them or more have a timestamp. What the card's head
+/// shows ([`crate::bookmarks`]) and the Markdown's step heading (blocking:
+/// it reads the lines).
+pub fn card_time_in(sp: &SharedSpace, b: &Bookmark) -> String {
+    let time = b.rows.first().and_then(|&r| sp.space.parsed(r, 1).first().map(|r| clock(r.time()))).unwrap_or_default();
+    match crate::time_delta::card_span(&sp.space, &b.rows) {
+        Some(span) if time.is_empty() => span.text(),
+        Some(span) => format!("{time} · {}", span.text()),
+        None => time,
+    }
+}
+
+/// A code fence longer than any run of backticks in `body`, so a log line
+/// with ``` in it does not end the block.
+fn fence_for(body: &str) -> String {
+    let (mut run, mut longest) = (0usize, 0usize);
+    for c in body.chars() {
+        run = if c == '`' { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    "`".repeat((longest + 1).max(3))
+}
+
+/// The Bookmarks `list` as Markdown ([`Ws::bookmarks_markdown`]; blocking):
+/// one step per Bookmark, in the order of the Bookmarks tab. Its heading has
+/// the number, the file and line range, the time and the Δt; the note is its
+/// own quote, "Why these lines matter", not part of the heading; the lines
+/// still held follow in a code block with their numbers in the file, whole
+/// (lines no longer held are left out). `images` are the files of the
+/// list's picture ([`crate::bookmarks_image`]), linked at the top; none for
+/// the clipboard, which has no files beside it.
+pub fn bookmarks_markdown_in(sp: &SharedSpace, list: &[Bookmark], title: &str, images: &[String]) -> String {
+    let mut out = format!("# {title} — Bookmarks\n\n");
+    for image in images {
+        out.push_str(&format!("![Bookmarks]({image})\n\n"));
+    }
     for (i, b) in list.iter().enumerate() {
         let (file, lo, hi) = range_in(sp, b);
-        let time = b.rows.first().and_then(|&r| sp.space.parsed(r, 1).first().map(|r| clock(r.time()))).unwrap_or_default();
-        let note = if b.note.is_empty() { String::new() } else { format!(" — {}", b.note) };
-        out.push_str(&format!("### {}. {file} : {}{}{} {time}\n\n", i + 1, lo, if hi != lo { format!("–{hi}") } else { String::new() }, note));
+        let range = if hi != lo { format!("{lo}–{hi}") } else { lo.to_string() };
+        out.push_str(&format!("## Step {} · {file} : {range}", i + 1));
+        let time = card_time_in(sp, b);
+        if !time.is_empty() {
+            out.push_str(&format!(" · {time}"));
+        }
+        if let Some(by) = &b.by {
+            out.push_str(&format!(" · by {by}"));
+        }
+        out.push_str("\n\n");
+        if !b.note.trim().is_empty() {
+            for (n, line) in b.note.lines().enumerate() {
+                let head = if n == 0 { "**Why these lines matter:** " } else { "" };
+                out.push_str(&format!("> {head}{line}\n"));
+            }
+            out.push('\n');
+        }
         if !b.rows.is_empty() {
-            out.push_str("```\n");
-            out.push_str(&lines_text_in(sp, &b.rows));
-            out.push_str("\n```\n\n");
+            let numbered: Vec<(usize, String)> = b.rows.iter().filter_map(|&r| sp.space.raw(r).map(|(t, _)| (sp.space.place(r).map_or(r + 1, |(_, l)| l + 1), t.to_string()))).collect();
+            let width = numbered.iter().map(|(n, _)| n.to_string().len()).max().unwrap_or(1);
+            let body = numbered.iter().map(|(n, t)| format!("{n:>width$}  {t}")).collect::<Vec<_>>().join("\n");
+            let fence = fence_for(&body);
+            out.push_str(&format!("{fence}\n{body}\n{fence}\n\n"));
         }
     }
     out
@@ -1083,6 +1186,93 @@ pub fn keys(w: Ws) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::space::SpaceFile;
+    use log_core::space_view::ParsedFile;
+
+    const API: &str = "2026-12-08 10:00:00.000 INFO [DB] open\n\
+2026-12-08 10:00:01.000 INFO [API] request\n\
+2026-12-08 10:00:01.240 ERROR [DB] query failed\n\
+    at db.Pool.run\n\
+2026-12-08 10:00:01.252 WARN [API] slow\n";
+
+    fn shared(text: &str) -> SharedSpace {
+        let files = vec![SpaceFile::read("api.log".to_string(), "api.log".into(), ParsedFile::from_text(text))];
+        SharedSpace { id: 1, space: Arc::new(crate::space::Space::of_read("s".into(), files, crate::space::Reading::default(), 4, 2)), part: None }
+    }
+
+    fn bookmark(rows: &[usize], note: &str) -> Bookmark {
+        Bookmark::new(1, 1, rows.to_vec(), note.to_string(), 1, None)
+    }
+
+    #[test]
+    fn the_markdown_has_a_step_per_bookmark_with_its_note_apart_from_the_heading() {
+        let sp = shared(API);
+        let md = bookmarks_markdown_in(&sp, &[bookmark(&[1, 2], "the gateway fails\nbefore the retry"), bookmark(&[4], "")], "payments", &[]);
+        assert!(md.starts_with("# payments — Bookmarks\n\n"), "{md}");
+        // The heading: number, file, range, first time, Δt. The note is not in it.
+        assert!(md.contains("## Step 1 · api.log : 2–3 · 10:00:01 · 240 ms\n\n"), "{md}");
+        assert!(md.contains("> **Why these lines matter:** the gateway fails\n> before the retry\n\n"), "{md}");
+        // The lines, numbered as in the file, whole.
+        assert!(md.contains("```\n2  2026-12-08 10:00:01.000 INFO [API] request\n3  2026-12-08 10:00:01.240 ERROR [DB] query failed\n```\n"), "{md}");
+        // No note: no quote; one line: no Δt.
+        let step2 = md.split("## Step 2").nth(1).expect("a second step");
+        assert!(step2.starts_with(" · api.log : 5 · 10:00:01\n"), "{step2}");
+        assert!(!step2.contains("Why these lines matter"), "{step2}");
+    }
+
+    #[test]
+    fn a_long_line_is_not_cut_in_the_markdown() {
+        let long = format!("2026-12-08 10:00:00.000 ERROR {}", "x".repeat(600));
+        let sp = shared(&long);
+        let md = bookmarks_markdown_in(&sp, &[bookmark(&[0], "n")], "s", &[]);
+        assert!(md.contains(&"x".repeat(600)), "the 600 characters are all there");
+    }
+
+    #[test]
+    fn lines_no_longer_held_stay_out_of_the_code_block_but_in_the_range() {
+        let sp = shared(API);
+        let mut b = bookmark(&[4], "why");
+        b.gone = vec![Gone { file: 0, seq: 0, line: 1, name: "api.log".into() }].into();
+        let md = bookmarks_markdown_in(&sp, &[b], "s", &[]);
+        assert!(md.contains("## Step 1 · api.log : 1–5"), "the range counts the line that left: {md}");
+        assert_eq!(md.matches("```").count(), 2, "one block: {md}");
+        // Every line gone: the step and its note stay, no block.
+        let mut all_gone = bookmark(&[], "still why");
+        all_gone.gone = vec![Gone { file: 0, seq: 0, line: 7, name: "api.log".into() }].into();
+        let md = bookmarks_markdown_in(&sp, &[all_gone], "s", &[]);
+        assert!(md.contains("## Step 1 · api.log : 7") && md.contains("still why") && !md.contains("```"), "{md}");
+    }
+
+    #[test]
+    fn the_pictures_are_linked_for_an_export_and_not_for_the_clipboard() {
+        let sp = shared(API);
+        let list = [bookmark(&[1], "n")];
+        let with = bookmarks_markdown_in(&sp, &list, "s", &["s-1.png".to_string(), "s-2.png".to_string()]);
+        assert!(with.contains("![Bookmarks](s-1.png)\n\n![Bookmarks](s-2.png)\n\n## Step 1"), "{with}");
+        assert!(!bookmarks_markdown_in(&sp, &list, "s", &[]).contains("!["));
+    }
+
+    #[test]
+    fn a_fence_is_longer_than_the_backticks_in_the_lines() {
+        assert_eq!(fence_for("plain"), "```");
+        assert_eq!(fence_for("has ``` inside"), "````");
+        let sp = shared("2026-12-08 10:00:00.000 INFO ```code``` here\n");
+        let md = bookmarks_markdown_in(&sp, &[bookmark(&[0], "")], "s", &[]);
+        assert!(md.contains("````\n1  2026-12-08 10:00:00.000 INFO ```code``` here\n````\n"), "{md}");
+    }
+
+    #[test]
+    fn an_export_drops_the_md_or_png_the_user_typed_and_nothing_else() {
+        let n = export_names(std::path::Path::new("/t/incident.md"));
+        assert_eq!((n.markdown.to_str(), n.image(1).to_str()), (Some("/t/incident.md"), Some("/t/incident-1.png")));
+        let n = export_names(std::path::Path::new("/t/incident.PNG"));
+        assert_eq!((n.markdown.to_str(), n.image(2).to_str()), (Some("/t/incident.md"), Some("/t/incident-2.png")));
+        let n = export_names(std::path::Path::new("/t/payments-bookmarks"));
+        assert_eq!((n.markdown.to_str(), n.image(1).to_str()), (Some("/t/payments-bookmarks.md"), Some("/t/payments-bookmarks-1.png")));
+        // Another extension is part of the name: the extension chooses nothing.
+        let n = export_names(std::path::Path::new("/t/run.v2"));
+        assert_eq!(n.markdown.to_str(), Some("/t/run.v2.md"));
+    }
 
     #[test]
     fn runs_split_where_rows_are_not_next_to_each_other() {

@@ -1,6 +1,6 @@
 //! Exports off the UI thread, and a large Bookmark virtualized (headless,
-//! `nsh-testing`): a Focus Tab's Export lines… and the Bookmarks' Export
-//! lines… (`.md` the Markdown) write their files from a thread of the
+//! `nsh-testing`): a Focus Tab's Export lines… and the Bookmarks' Export…
+//! (one name: its Markdown) write their files from a thread of the
 //! blocking pool, not the UI thread (`log_nsh::probe::take_exports`); "Bookmark
 //! all lines" of 300 lines makes a card whose lines out of sight are not
 //! built. Its own test binary (one test: `LOG_NSH_CONFIG_DIR` is the
@@ -87,23 +87,31 @@ fn exports_are_written_off_the_ui_thread_and_a_large_bookmark_is_virtualized() {
     settle(&mut app, 300);
     assert!(shows(&app, "bm-card-1") && !shows(&app, "bm-1-line-300"), "the last line is out of sight: {:?}", texts(&app));
 
-    // The Bookmarks' Export lines… as Markdown: a heading and the 300 lines.
+    // The Bookmarks' Export…: one name; its Markdown has a step and the 300
+    // lines whole, written off the UI thread.
+    let picked = root.join("bookmarks");
     let md = root.join("bookmarks.md");
-    app.on_pick_save_path(Some(md.clone())).unwrap();
+    app.on_pick_save_path(Some(picked)).unwrap();
     app.press("id:bm-more").unwrap();
     settle(&mut app, 100);
-    app.choose_menu_item("Export lines…").unwrap();
+    app.choose_menu_item("Export…").unwrap();
     wait_until(&mut app, "the Markdown saved", |_| read(&md).contains("api line 299\n```"));
-    assert!(read(&md).starts_with("### 1. big.log : 1–300"), "{}", read(&md));
+    assert!(read(&md).contains("## Step 1 · big.log : 1–300"), "{}", read(&md));
     assert_eq!(log_nsh::probe::take_exports(), vec![true], "written off the UI thread");
+    // The headless engine draws no image: the Markdown is written all the same, with no link to
+    // a picture that is not there, and the status bar says so.
+    assert!(!read(&md).contains("!["), "{}", read(&md));
+    assert!(!root.join("bookmarks-1.png").exists());
+    wait_until(&mut app, "the status says no picture", |a| texts(a).iter().any(|t| t.contains("no picture could be drawn")));
 
-    // As .log: the lines alone.
-    let lines = root.join("bookmarks.log");
-    app.on_pick_save_path(Some(lines.clone())).unwrap();
+    // A name typed with .md keeps that name: no `.md.md`, and no lines alone.
+    let typed = root.join("typed.md");
+    app.on_pick_save_path(Some(typed.clone())).unwrap();
     app.press("id:bm-more").unwrap();
     settle(&mut app, 100);
-    app.choose_menu_item("Export lines…").unwrap();
-    wait_until(&mut app, "the lines saved", |_| read(&lines).lines().count() == 300);
+    app.choose_menu_item("Export…").unwrap();
+    wait_until(&mut app, "the typed name saved", |_| read(&typed).contains("api line 299\n```"));
+    assert!(!root.join("typed.md.md").exists());
     assert_eq!(log_nsh::probe::take_exports(), vec![true]);
     let _ = std::fs::remove_dir_all(&root);
 }
