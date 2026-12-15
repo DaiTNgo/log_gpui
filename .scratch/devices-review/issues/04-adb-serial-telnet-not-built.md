@@ -1,6 +1,6 @@
 # 04: ADB, Serial and Telnet Devices cannot connect
 
-**Status:** ready-for-human (OpenSpec `adb-device` being written; Serial and Telnet later)
+**Status:** ready-for-agent (Add Device: grey the types not built); ADB via OpenSpec `adb-device`
 
 **Blocked by:** None
 
@@ -18,3 +18,5 @@ So none of these exist yet: Logcat (buffers, one app), ADB Device Files, `adb pu
 ## Comments
 
 2026-12-14: the user chose to write an OpenSpec change, ADB first: `openspec/changes/adb-device/`. Serial and Telnet get their own changes later.
+
+2026-12-15, decided by the user: until a type is built, Add Device shows ADB, Serial and Telnet greyed with "not built yet" (seen, not pickable). Devices already saved keep working as today.

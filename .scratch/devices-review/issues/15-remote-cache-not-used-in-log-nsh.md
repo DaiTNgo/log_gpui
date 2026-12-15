@@ -1,6 +1,6 @@
 # 15: log_nsh has no Remote Cache
 
-**Status:** needs-triage
+**Status:** ready-for-agent (OpenSpec change first)
 
 **Blocked by:** None
 
@@ -15,3 +15,7 @@ Found while building `live-tab-watch` group 0 (2026-12-15): with Warm Tab Budget
 ## What to build
 
 Wire log_core's `RemoteCache` into log_nsh's Live sources (Remote File and Remote Command): lines go to the cache, the view reads them through a Line Index, a Dormant tab reopens from the cache and catches up from the byte reached. Check `openspec/changes/remote-local-cache` (design, the open 9.4 measurement) for what was decided.
+
+## Comments
+
+2026-12-15, decided by the user: write an OpenSpec change first (proposal, design, tasks), then build.

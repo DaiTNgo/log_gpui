@@ -25,15 +25,15 @@ What works and what does not in `log_nsh`'s Devices: the Devices dock, the Devic
 | # | What | Status |
 |---|---|---|
 | 01 | HEAD does not compile: `left_dock.rs` reads `e.made_by` on `SpaceRow` | resolved (33cd589) |
-| 02 | `tests/live.rs` stops at line 162: the picker's "Open into" menu covers its backdrop; the rest of the Live scenario never runs | code on branch, untested |
+| 02 | `tests/live.rs` stops at line 162: the picker's "Open into" menu covers its backdrop; the rest of the Live scenario never runs | resolved (merged 8acb925e) |
 | 03 | A Live tab that is open but not shown keeps reading and building, unlike CONTEXT.md | resolved (merged 87653594) |
 | 04 | ADB, Serial and Telnet Devices are saved but cannot connect | OpenSpec adb-device |
-| 05 | No Edit… on a Remote File or a Live Glob | code on branch, untested |
-| 06 | A Live Glob cannot be stopped or resumed from the UI | code on branch, untested |
-| 07 | Device Files has no Rename | code on branch, untested |
-| 08 | A Remote Copy has no Reload | code on branch, untested |
-| 09 | Device Variables do not exist | code on branch, untested |
-| 10 | Tests missing: host key prompt, Follow the Shell's folder, Starting Time, Rotated Files, Save output | code on branch, untested |
+| 05 | No Edit… on a Remote File or a Live Glob | resolved (merged 8acb925e) |
+| 06 | A Live Glob cannot be stopped or resumed from the UI | resolved (merged 8acb925e) |
+| 07 | Device Files has no Rename | resolved (merged 8acb925e) |
+| 08 | A Remote Copy has no Reload | resolved (merged 8acb925e) |
+| 09 | Device Variables do not exist | wontfix (duplicate of commands-review 02) |
+| 10 | Tests missing: host key prompt, Follow the Shell's folder, Starting Time, Rotated Files, Save output | resolved (merged 8acb925e) |
 | 11 | Smoke checks on a real sshd still open from the remote OpenSpec changes | ready-for-human |
 | 12 | A Generation Break names the current file, not the one above | needs-triage |
 | 13 | Rotated Files on Follow: offered? and a log_core hook to test them | needs-triage |

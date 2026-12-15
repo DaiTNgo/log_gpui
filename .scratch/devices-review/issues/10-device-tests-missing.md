@@ -1,6 +1,6 @@
 # 10: Tests missing for parts of Devices that have code
 
-**Status:** resolved (branch `worktree-agent-afdad10dc58747bf7`, commit 1462fa9), not built or tested
+**Status:** resolved (merged into main, 8acb925e)
 
 **Blocked by:** 02 (some of these belong in the Live scenario)
 
@@ -17,3 +17,5 @@ Each as its own small test binary, so one failure does not hide the rest (unlike
 ## Comments
 
 2026-12-15: Five test binaries: `device_host_key`, `device_shell_folder`, `live_starting_time`, `live_rotated_files` (Copy whole with rotated files), `live_save_output`. FakeRemote gained a host key (hosts named with `newkey`) and real Starting Time reading. Not covered: Rotated Files read live as older Generations (log_core's `EarlierStart` / `EarlierFile` have no public constructor; see ticket 13). Nothing compiled or run.
+
+2026-12-15: merged into main through `devices-review-integrate` (8acb925e); its tests pass on the merged code.

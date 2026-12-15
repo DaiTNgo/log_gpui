@@ -1,6 +1,6 @@
 # 14: A stopped Live Glob reopened reads every file matching then
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 
 **Blocked by:** 06
 
@@ -13,3 +13,7 @@ The glob's files are not saved one by one today (only the glob is), so the app c
 ## What to build
 
 Save the files a glob brought (with the glob, in `SourceSpec::LiveGlob`), and on reopen of a stopped glob follow only those that still exist (others are Gone as today). A resumed glob behaves as now.
+
+## Comments
+
+2026-12-15, decided by the user: build it: save the files a glob brought; a stopped glob reopened follows only those.

@@ -1,6 +1,6 @@
 # 08: A Remote Copy has no Reload
 
-**Status:** resolved (branch `worktree-agent-a7deced6467edc6fb`, commit ac5c0ff), not built or tested
+**Status:** resolved (merged into main, 8acb925e)
 
 **Blocked by:** None
 
@@ -17,3 +17,5 @@ Reload on a Remote Copy's file row and in its Log Space menu: download again (wh
 ## Comments
 
 2026-12-15: Reload on a Remote Copy's file row and its Log Space row (all copies in the space), also on a missing copy. Whole-or-nothing download through `transfer`; the old copy stays on failure; the space is read again keeping each file's place. Connects quietly when needed and lets go after (`release_quiet` waits for Reloads in flight; `commands::run::holds`). Open risks: another Log Space reading the same copy is not read again (wrong after a rotation); replacing an open file by rename not checked on Windows. `tests/remote_copy_reload.rs`. Nothing compiled or run.
+
+2026-12-15: merged into main through `devices-review-integrate` (8acb925e); its tests pass on the merged code.

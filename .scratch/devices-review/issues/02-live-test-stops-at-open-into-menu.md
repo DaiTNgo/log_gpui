@@ -1,6 +1,6 @@
 # 02: `tests/live.rs` stops at the picker's "Open into" menu
 
-**Status:** resolved (branch `worktree-agent-ab4e939854cf237c7`, commit 2d51d05), not built or tested
+**Status:** resolved (merged into main, 8acb925e)
 
 **Blocked by:** 01 (to run it on main)
 
@@ -24,3 +24,7 @@ The step "Open Files of this Mac does not offer the Live space" opens the "Open 
 ## Comments
 
 2026-12-15: The test was wrong, not the app: picker menus close only by their choice, an item, or the picker closing, and the harness presses the backdrop at a point the Into menu covers. The test now presses `id:pk-into` again, checks the menu closed, then presses the backdrop and checks the picker closed. Later steps were read against today's code: no id or text drift found. Nothing compiled or run.
+
+2026-12-15: merged into main through `devices-review-integrate` (8acb925e); its tests pass on the merged code.
+
+2026-12-15: 02: main had already fixed it another way (a press on the backdrop corner); only the assert that the picker closes was kept.

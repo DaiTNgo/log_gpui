@@ -1,6 +1,6 @@
 # 12: A Generation Break names the current file, not the one above
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 
 **Blocked by:** None
 
@@ -12,3 +12,7 @@ Found while writing tests for ticket 10, by reading only. `src/live/ui.rs` ~142:
 
 - Check which file each Break sits under (the Generation's own file), and name that file.
 - A test once ticket 13 lets a FakeRemote send earlier Generations.
+
+## Comments
+
+2026-12-15, decided by the user: fix it: a Generation Break names the file of its own Generation.

@@ -1,6 +1,6 @@
 # 09: Device Variables do not exist
 
-**Status:** resolved (branch `worktree-agent-ac1c132ad73d18735`, commit 5938337), not built or tested
+**Status:** wontfix (duplicate of commands-review 02)
 
 **Blocked by:** None
 
@@ -17,3 +17,5 @@ A Variables section in Device Settings (name = value rows, kept in `devices.json
 ## Comments
 
 2026-12-15: `Device.vars` kept in devices.json, copied by Duplicate, Variables section in Device Settings after Tags. Same `{name}` syntax as arguments; order: typed value, Device Variable, `{device}`/`{user}`, empty if optional, else the run stops before sending anything with a note naming it. Behaviour changes: with a Device known, a required argument neither typed nor a variable now stops the run (it used to become empty); `{user}` and `${x}` are no longer arguments. Merge note: conflicts with 405d3ad (per-Device Agents box) in device/mod.rs, device/store.rs, devices/settings.rs. `tests/device_variables.rs`. Nothing compiled or run.
+
+2026-12-15, decided by the user: the branch is dropped, not merged: Device Variables were built and merged by commands-review 02 (6766d54) on the same files; this branch was cut before it.
