@@ -302,7 +302,7 @@ fn connect(cx: &Ctx) -> Result<Value, String> {
     let d = device_of(cx)?;
     allowed(cx, &d)?;
     if !d.supported() {
-        return Err(format!("{} connects with {}: only SSH Devices connect for now", d.name, d.kind.label()));
+        return Err(format!("{} connects with {}: only SSH and Browser Devices connect for now", d.name, d.kind.label()));
     }
     let conn = cx.w.dev.rt_of(&d.name).conn;
     if conn == Conn::On {

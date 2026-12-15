@@ -88,12 +88,12 @@ impl Kind {
     pub fn runs_commands(self) -> bool {
         matches!(self, Kind::Ssh | Kind::Adb)
     }
-    /// Whether this Connection Type is built: only SSH for now. The one
-    /// place that says so (devices-review 04): Add Device shows the others
-    /// greyed, "not built yet", and `devices.add` refuses them; a Device
-    /// already saved with one keeps it.
+    /// Whether this Connection Type is built: SSH and Browser for now. The
+    /// one place that says so (devices-review 04): Add Device shows the
+    /// others greyed, "not built yet", and `devices.add` refuses them; a
+    /// Device already saved with one keeps it.
     pub fn built(self) -> bool {
-        self == Kind::Ssh
+        matches!(self, Kind::Ssh | Kind::Browser)
     }
     /// The types that run commands, in the order of [`Kind::ALL`].
     pub fn command_kinds() -> Vec<Kind> {
@@ -152,6 +152,10 @@ pub struct Device {
     pub serial_port: String,
     pub baud: u32,
     pub log_command: String,
+    /// Browser: the browser program "Open a browser" starts (empty: the
+    /// Chrome or Edge found on this computer). Only the user sets it: no
+    /// Command or MCP argument reaches it, as it names a program the app runs.
+    pub browser_path: String,
     /// "Agents may use this Device": an agent over MCP may connect it, run
     /// Transfer and Terminal Commands on it (with Allow devices on). Off by
     /// default and for Devices imported from `~/.ssh/config`; never changed
@@ -186,6 +190,7 @@ impl Device {
             serial_port: String::new(),
             baud: 115200,
             log_command: String::new(),
+            browser_path: String::new(),
             agents: false,
         }
     }
@@ -285,8 +290,8 @@ impl Device {
         name == "device" || name == "user" || self.var(name).is_some()
     }
 
-    /// Only Devices of a type that is built (SSH for now) connect: ADB,
-    /// Serial, Telnet and Browser are saved and set up, not read
+    /// Only Devices of a type that is built (SSH and Browser for now)
+    /// connect: ADB, Serial and Telnet are saved and set up, not read
     /// ([`Kind::built`]). What a connected one has (a Shell, Files, commands)
     /// is [`Kind::has_shell`], [`Kind::has_files`] and [`Kind::runs_commands`].
     pub fn supported(&self) -> bool {
@@ -408,6 +413,9 @@ pub struct Extra {
     pub baud: u32,
     #[serde(default)]
     pub log_command: String,
+    /// Browser: the browser program "Open a browser" starts (`Device::browser_path`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub browser_path: String,
     /// "Agents may use this Device" (`Device::agents`); missing in older files: off.
     #[serde(default)]
     pub agents: bool,
@@ -422,9 +430,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_ssh_is_built() {
+    fn only_ssh_and_browser_are_built() {
         let built: Vec<Kind> = Kind::ALL.into_iter().filter(|k| k.built()).collect();
-        assert_eq!(built, vec![Kind::Ssh]);
+        assert_eq!(built, vec![Kind::Ssh, Kind::Browser]);
         assert!(!Kind::Adb.built() && !Kind::Serial.built() && !Kind::Telnet.built());
     }
 
@@ -506,6 +514,16 @@ mod tests {
         d.host = "10.0.0.5".into();
         assert_eq!(d.copy_address(), "10.0.0.5:9222");
         assert!(d.matches("browser chrome"));
+    }
+
+    #[test]
+    fn a_browser_path_is_kept_and_left_out_when_empty() {
+        let e: Extra = serde_json::from_str(r#"{"name":"edge","kind":"Browser","port":9222}"#).unwrap();
+        assert_eq!(e.browser_path, "");
+        assert!(!serde_json::to_string(&e).unwrap().contains("browser_path"));
+        let e: Extra = serde_json::from_str(r#"{"name":"edge","kind":"Browser","browser_path":"/opt/chrome/chrome"}"#).unwrap();
+        assert_eq!(e.browser_path, "/opt/chrome/chrome");
+        assert!(serde_json::to_string(&e).unwrap().contains("/opt/chrome/chrome"));
     }
 
     #[test]

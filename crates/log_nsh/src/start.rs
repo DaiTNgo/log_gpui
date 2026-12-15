@@ -114,7 +114,7 @@ pub fn start_page(w: Ws) -> View {
             w.left.set(Some(LeftPanel::Devices));
             crate::devices::import_ssh_config(w)
         }))
-        .child(server_row(ic::PLUS, "Add Device…", "SSH, ADB, Serial or Telnet", None, "start-add-device", move || crate::devices::add_device(w)));
+        .child(server_row(ic::PLUS, "Add Device…", "SSH, ADB, Serial, Telnet or Browser", None, "start-add-device", move || crate::devices::add_device(w)));
     let link = |label: &'static str, key: String, id: &'static str| {
         view().flex_row().items_center().gap(px(sp::SM)).label(label).test_id(id).child(ui(label).text_size(px(font::MONO)).text_color(rgb(pal::MUTED.get()))).child(kbd(key, false))
     };
