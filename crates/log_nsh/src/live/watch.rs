@@ -20,7 +20,6 @@
 
 use crate::saved::{SourceSpec, SpaceKind, TabRef};
 use crate::state::*;
-use crate::device::Follow;
 use nsh_core::prelude::*;
 use std::collections::HashMap;
 
@@ -108,7 +107,7 @@ fn is_live_kind(w: Ws, id: u64) -> bool {
 /// again, a Remote Command or a Browser Console tab or URL Pattern (as read
 /// now, else as kept): it reads while any of its tabs is open (ADR-0026).
 pub fn has_command(w: Ws, id: u64) -> bool {
-    if let Some(yes) = w.live.info.with_untracked(|m| m.get(&id).map(|i| i.files.iter().any(|f| matches!(f.what, Follow::Command(_))))) {
+    if let Some(yes) = w.live.info.with_untracked(|m| m.get(&id).map(|i| i.files.iter().any(|f| f.what.is_stream()))) {
         if yes {
             return true;
         }

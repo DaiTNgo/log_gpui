@@ -173,9 +173,7 @@ impl FakeRemote {
     /// Sends `event` to every source following `path` (or the command `path`).
     fn send(&self, path: &str, event: SourceEvent) {
         for f in self.follows.lock().unwrap().iter() {
-            let on = match &f.what {
-                Follow::File(p) | Follow::Command(p) => p == path,
-            };
+            let on = f.what.key() == path;
             if on {
                 match f.held.lock().unwrap().as_mut() {
                     Some(waiting) => waiting.push(event.clone()),
@@ -191,7 +189,7 @@ impl FakeRemote {
     /// now: not closed, and not Paused by the app.
     pub fn reading(&self, path: &str) -> bool {
         self.follows.lock().unwrap().iter().any(|f| {
-            matches!(&f.what, Follow::File(p) | Follow::Command(p) if p == path)
+            f.what.key() == path
                 && !f.events.is_closed()
                 && !f.told.lock().unwrap().contains(&SourceCommand::Close)
                 && f.held.lock().unwrap().is_none()
@@ -238,7 +236,7 @@ impl FakeRemote {
             .lock()
             .unwrap()
             .iter()
-            .filter(|f| matches!(&f.what, Follow::File(p) | Follow::Command(p) if p == path))
+            .filter(|f| f.what.key() == path)
             .flat_map(|f| f.told.lock().unwrap().clone())
             .collect()
     }
@@ -257,7 +255,7 @@ impl FakeRemote {
         let (commands, command_rx) = async_channel::unbounded::<SourceCommand>();
         let all: Vec<String> = match what {
             Follow::File(p) => self.files.lock().unwrap().get(p).map(|b| String::from_utf8_lossy(b).lines().map(str::to_string).collect()).unwrap_or_default(),
-            Follow::Command(_) => Vec::new(),
+            Follow::Command(_) | Follow::Tab(_) | Follow::UrlPattern(_) => Vec::new(),
         };
         // A Device not signed in yet cannot be read: it says so, and reads on Reconnect.
         let (device, locked) = (d.name.clone(), d.host.contains("pw") && !self.signed.lock().unwrap().contains(&d.name));
@@ -620,9 +618,7 @@ impl Remote for FakeRemote {
     /// Notes the Starting Time asked, then follows as [`Remote::follow`] does,
     /// from the first line since that time ([`first_since`]).
     fn follow_from(&self, d: &Device, what: &Follow, window: usize, start: Option<&str>) -> Result<SourceHandle, String> {
-        let on = match what {
-            Follow::File(p) | Follow::Command(p) => p.clone(),
-        };
+        let on = what.key().to_string();
         self.starts.lock().unwrap().push((on, start.map(str::to_string)));
         self.follow_since(d, what, window, start)
     }

@@ -270,6 +270,10 @@ struct Reader {
     prev_url: String,
     changed_at: Option<Instant>,
     attached: bool,
+    /// The tab is a service worker or a shared worker: a browser stops one
+    /// that is idle and makes another at the same URL when it is needed, so
+    /// its closing is not the end of the source.
+    worker: bool,
     /// The connection was lost while it was attached.
     lost: bool,
     /// The last time (ms) of a line of this tab that was kept, or the time of
@@ -466,6 +470,7 @@ impl Live {
                 prev_url: String::new(),
                 changed_at: None,
                 attached: false,
+                worker: false,
                 lost: false,
                 watermark: self.seed,
                 replaying: false,
@@ -498,6 +503,7 @@ impl Live {
             Some(TabEvent::Attached { tab: info, .. }) => {
                 if let Some(r) = self.readers.get_mut(&tab) {
                     r.attached = true;
+                    r.worker = info.kind.is_worker();
                     r.lost = false;
                     r.replaying = true;
                     r.nav = None;
@@ -533,11 +539,12 @@ impl Live {
             }
             Some(TabEvent::Destroyed) => {
                 let reader = self.remove_reader(&tab);
-                let after_loss = reader.is_some_and(|r| r.lost);
+                let (after_loss, worker) = reader.map_or((false, false), |r| (r.lost, r.worker));
                 // A tab that is not there after a reconnect is one of a
-                // browser that started again: find it by its URL. Else it
-                // was closed.
-                if self.is_tab() && !after_loss {
+                // browser that started again: find it by its URL. A worker
+                // that stopped is made again by the browser with another id:
+                // find it by its URL too. Else the tab was closed.
+                if self.is_tab() && !after_loss && !worker {
                     self.gone = true;
                 }
                 self.reconcile();
@@ -981,6 +988,26 @@ mod tests {
         quiet().await;
         assert!(handle.events.try_recv().is_err());
         assert_eq!(server.sent().iter().filter(|m| m.as_str() == "Target.attachToTarget").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_worker_that_stopped_is_found_again_by_its_url() {
+        const SW: &str = "http://localhost:3000/sw.js";
+        let (_fake, mut server, hub) = connected(&[target("W", "service_worker", SW, "")]).await;
+        let handle = source(&hub, tab(Some("W"), SW)).spawn();
+        server.serve_attach("W", "S1").await;
+        status(&handle, SourceStatus::Live).await;
+        server.event(Some("S1"), EVENT_CONSOLE_API, log(T0, "from the worker")).await;
+        assert_eq!(append(&handle).await, [text(T0, "from the worker")]);
+
+        // The browser stops an idle worker, and makes another when the page needs it.
+        server.event(None, "Target.targetDestroyed", json!({ "targetId": "W" })).await;
+        status(&handle, SourceStatus::WaitingForFile).await;
+        server.event(None, "Target.targetCreated", json!({ "targetInfo": target("W2", "service_worker", SW, "") })).await;
+        server.serve_attach("W2", "S2").await;
+        status(&handle, SourceStatus::Live).await;
+        server.event(Some("S2"), EVENT_CONSOLE_API, log(T0 + 5.0, "again")).await;
+        assert_eq!(append(&handle).await, [text(T0 + 5.0, "again")]);
     }
 
     #[tokio::test]

@@ -345,7 +345,7 @@ pub fn install(w: Ws) {
             Editing::File { .. } => device::dir_of(typed.trim()),
             Editing::Glob { .. } => folder(&typed),
         };
-        let Some(d) = w.dev.get(&name) else { return };
+        let Some(d) = w.dev.get(&name).filter(|d| d.kind.has_files()) else { return };
         let conn = w.dev.rt.with(|m| m.get(&d.name).map(|r| r.conn)).unwrap_or_default();
         if d.supported() && conn != Conn::On {
             untracked(|| {
@@ -403,7 +403,7 @@ enum Check {
 fn listed(w: Ws, device: &str, dir: &str) -> Result<Vec<FileEntry>, Check> {
     let e = w.live.edit;
     let rt = w.dev.rt_of(device);
-    if w.dev.get(device).is_some_and(|d| d.supported()) && rt.conn != Conn::On {
+    if w.dev.get(device).is_some_and(|d| d.supported() && d.kind.has_files()) && rt.conn != Conn::On {
         if rt.conn == Conn::Off && e.tried.get() == device && !rt.error.is_empty() {
             return Err(Check::Bad(format!("Could not connect to {device}: {}", rt.error)));
         }
@@ -482,7 +482,7 @@ fn check(w: Ws) -> Check {
             let own = glob_files(w, id, &old);
             let others: Vec<String> = super::followed_files(w, id).into_iter().filter(|p| !own.contains(p)).collect();
             let same_device = device == old.device;
-            let commands = w.live.info.with(|m| m.get(&id).is_some_and(|i| i.files.iter().any(|f| matches!(f.what, Follow::Command(_)))));
+            let commands = w.live.info.with(|m| m.get(&id).is_some_and(|i| i.files.iter().any(|f| f.what.is_stream())));
             if !same_device && (!others.is_empty() || commands) {
                 return Check::Bad(format!("{space} follows files on {} only: follow {device}'s files in a new Live Log Space", old.device));
             }
