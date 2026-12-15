@@ -225,6 +225,21 @@ fn live_relayout(w: Ws, k: FpTab, x: f32, y: f32) {
     let tab_groups: Vec<FpTab> = l.order.into_iter().filter(|&g| present(w, g) && l.place(g) == Place::Tab).collect();
 
     if k_place == Place::Tab {
+        // Dragging a Tab group onto a side column's tab bar (`y <= rail_bottom`) merges that side column into Tab.
+        if y <= rail_bottom {
+            for &o in on_left.iter().chain(on_right.iter()) {
+                if let Some(r) = part_at[idx(o)] {
+                    if x >= r.x + 16.0 && x <= r.x + r.w - 16.0 {
+                        let after = x < r.x + r.w * 0.5;
+                        b.layout.update(|l| *l = l.merge_to_tab(o, Some((k, after))));
+                        b.tab.set(k);
+                        focus_part(w, k);
+                        bump_meas_gen_and_share(w);
+                        return;
+                    }
+                }
+            }
+        }
         if tab_groups.len() >= 2 && y > rail_bottom {
             // In the body (`y > rail_bottom`), dragging any Tab group splits Left or Right
             // based on which half of `center_at` (or `bv`) the pointer is in — no dead zone.
@@ -250,7 +265,7 @@ fn live_relayout(w: Ws, k: FpTab, x: f32, y: f32) {
                 return;
             }
         } else if tab_groups.len() == 1 {
-            // Tab Anchor Invariant: keep the sole Tab group in Place::Tab and flip the crossed side column.
+            // Tab Anchor Invariant (in body): keep the sole Tab group in Place::Tab and flip the crossed side column.
             for &o in on_left.iter().rev() {
                 if let Some(r) = part_at[idx(o)] {
                     if x < r.x + r.w * 0.5 {
@@ -334,12 +349,14 @@ fn live_relayout(w: Ws, k: FpTab, x: f32, y: f32) {
             }
         }
 
-        // Fallback when no Tab/Window center column exists: merge into Tab over another side column's rail.
+        // When no Tab/Window center column exists and `k` is dragged onto another side column's tab bar,
+        // merge BOTH `o` and `k` into Place::Tab so the two split regions combine into one.
         if center_at.is_none() && y <= rail_bottom {
             for o in on_left.iter().chain(on_right.iter()).copied().filter(|&o| o != k) {
                 if let Some(r) = part_at[idx(o)] {
                     if x >= r.x + r.w * 0.25 && x <= r.x + r.w * 0.75 {
-                        b.layout.update(|l| *l = l.merge_to_tab(k, None));
+                        let after = x >= r.x + r.w * 0.5;
+                        b.layout.update(|l| *l = l.merge_to_tab(o, None).merge_to_tab(k, Some((o, after))));
                         b.tab.set(k);
                         focus_part(w, k);
                         bump_meas_gen_and_share(w);

@@ -535,6 +535,21 @@ fn the_bottom_view() {
     app.drop_held().unwrap();
     settle(&mut app, 200);
 
+    // Merge two split islands: Focus in Tab, Inspector in Right; dragging Focus onto Inspector's tab bar
+    // merges both into a single unified Tab region.
+    app.press("id:focus-tab-1").unwrap();
+    settle(&mut app, 100);
+    palette(&mut app, "reset panel layout", "bottom_view.reset");
+    palette(&mut app, "move inspector to the right", "bottom_view.inspector_split");
+    assert!(shows(&app, "id:right-insp") && shows(&app, "id:bv-tabs >> id:focus-tab-1"));
+    let (fx, fy) = middle(&app, "id:focus-tab-1");
+    let (ix, iy) = middle(&app, "id:split-insp >> id:insp-name");
+    app.drag_and_hold("id:focus-tab-1", Point { x: Points(ix - fx), y: Points(iy - fy) }, hold_drag()).unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:bv-tab-insp") && !shows(&app, "id:right-insp"), "merged two islands via tab bar: {:?}", texts(&app));
+    app.drop_held().unwrap();
+    settle(&mut app, 200);
+
     // Esc undo: dragging Inspector to detach it to Right, then pressing Escape before drop_held()
     // restores Inspector back to Tab.
     app.press("id:focus-tab-1").unwrap();
