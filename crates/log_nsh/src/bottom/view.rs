@@ -93,6 +93,7 @@ fn body(w: Ws, k: FpTab) -> View {
 
 fn btn(w: Ws, path: &'static str, label: impl Into<SharedString>, id: String, press: impl Fn(Ws, Point<Points>) + 'static) -> View {
     box_btn(size::BTN_SM, size::BTN_SM, radius::MD)
+        .flex_shrink_0()
         .label(label.into())
         .test_id(&id)
         .on_press(move |e: &PressEvent| {
@@ -117,7 +118,8 @@ const MORE_ICON: &str = "M3.5 8h.01 M8 8h.01 M12.5 8h.01";
 /// Pretty and [place].
 fn actions(w: Ws, k: FpTab) -> View {
     let id = id_of(k);
-    let mut v = view().flex_row().items_center().gap(px(sp::XXS)).pl(px(sp::SM)).pr(px(sp::XS)).flex_shrink(1.0).min_w(px(0.0)).test_id(&format!("bv-actions-{id}"));
+    let mut v = view().flex_row().items_center().gap(px(sp::XXS)).pl(px(sp::SM)).pr(px(sp::XS)).test_id(&format!("bv-actions-{id}"));
+    v = if matches!(k, FpTab::Terminal | FpTab::Inspector) { v.flex_shrink(1.0).min_w(px(0.0)) } else { v.flex_shrink_0() };
     match k {
         FpTab::Focus => {
             v = v
@@ -132,6 +134,7 @@ fn actions(w: Ws, k: FpTab) -> View {
             v = v.child(btn(w, ic::PLUS, "New Bookmarks", "new-bookmarks".into(), |w, _| new_list(w))).child(
                 view()
                     .flex_row()
+                    .flex_shrink_0()
                     .gap(px(sp::XXS))
                     .opacity(move || if some() { 1.0 } else { alpha::DISABLED })
                     .test_id("bm-actions")
@@ -206,13 +209,18 @@ fn group_box(w: Ws, k: FpTab, tabs: Vec<View>, acts: Option<Rc<dyn Fn() -> View>
             view().test_id(&format!("bv-dragging-{}", id_of(k))).absolute().left(px(0.0)).top(px(0.0)).w(px(1.0)).h(px(1.0))
         }));
     b = if open { b.flex_shrink(1.0).min_w(px(0.0)) } else { b.flex_shrink_0() };
-    let mut tab_strip = view().flex_row().items_stretch();
+    let mut tab_row_inner = view().flex_row().items_stretch().h_full();
     for (i, t) in tabs.into_iter().enumerate() {
         if i > 0 {
-            tab_strip = tab_strip.child(rule());
+            tab_row_inner = tab_row_inner.child(rule());
         }
-        tab_strip = tab_strip.child(t);
+        tab_row_inner = tab_row_inner.child(t);
     }
+    let tab_strip = if open {
+        view().flex_shrink(1.0).min_w(px(0.0)).h_full().child(scroll().horizontal().scrollbar(false).flex_1().min_w(px(0.0)).h_full().child(tab_row_inner))
+    } else {
+        tab_row_inner
+    };
     b = b.child(tab_strip);
     match acts {
         Some(a) if open => b.child(rule()).child(a()),
