@@ -18,6 +18,7 @@ use nsh_core::element::ElementRef;
 use nsh_core::element::reactive::create_root;
 use nsh_core::prelude::*;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -388,7 +389,24 @@ pub struct Cols {
     pub source_own: bool,
     /// The columns of the Log Format switched off, by field name.
     pub off: Vec<String>,
+    /// The widths the user set by hand (Column Resize Handle), by
+    /// [`ViewCol::key`]; a column not listed is Auto-fit. One width for both
+    /// views, kept with the Log Space, and kept while the column is switched off.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub widths: BTreeMap<String, ManualWidth>,
 }
+
+/// A width the user set by hand: `px` wide at text size `font` (the Main
+/// View's mono size then), so it follows the text size (`px * font_now /
+/// font`) and still holds about as many characters.
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+pub struct ManualWidth {
+    pub px: f32,
+    pub font: f32,
+}
+
+// Widths are finite (`Cols::set_width` takes no other), so `==` is reflexive.
+impl Eq for ManualWidth {}
 
 /// `Cols` as kept, also as kept before the columns followed the Log Format
 /// (`level` and `module` switches), which become the same columns off.
@@ -404,6 +422,8 @@ struct SavedCols {
     level: Option<bool>,
     #[serde(default)]
     module: Option<bool>,
+    #[serde(default)]
+    widths: BTreeMap<String, ManualWidth>,
 }
 
 fn yes() -> bool {
@@ -418,7 +438,7 @@ impl From<SavedCols> for Cols {
                 off.push(key.to_string());
             }
         }
-        Cols { source: s.source, source_own: s.source_own, off }
+        Cols { source: s.source, source_own: s.source_own, off, widths: s.widths }
     }
 }
 
@@ -475,7 +495,7 @@ impl Cols {
     /// A new Log Space's columns: every column of its format on, SOURCE as
     /// Settings' Source Column says.
     pub fn starting(source: bool) -> Self {
-        Cols { source, source_own: false, off: Vec::new() }
+        Cols { source, source_own: false, off: Vec::new(), widths: BTreeMap::new() }
     }
 
     /// Whether the column `key` of the format is switched on.
@@ -493,6 +513,29 @@ impl Cols {
         } else {
             self.off.push(key.to_string());
         }
+    }
+
+    /// The width the user set for column `key` by hand (None: Auto-fit).
+    pub fn manual(&self, key: &str) -> Option<ManualWidth> {
+        self.widths.get(key).copied()
+    }
+
+    /// Sets column `key` to `px` wide at text size `font`. A width or size
+    /// that is not a positive number sets nothing.
+    pub fn set_width(&mut self, key: &str, px: f32, font: f32) {
+        if px.is_finite() && px > 0.0 && font.is_finite() && font > 0.0 {
+            self.widths.insert(key.to_string(), ManualWidth { px, font });
+        }
+    }
+
+    /// Column `key` back to Auto-fit.
+    pub fn auto_fit(&mut self, key: &str) {
+        self.widths.remove(key);
+    }
+
+    /// Every column back to Auto-fit.
+    pub fn auto_fit_all(&mut self) {
+        self.widths.clear();
     }
 
     /// The columns Columns lists, in order, for a Log Format of `fields`:
@@ -885,6 +928,9 @@ pub struct Ws {
     /// How wide each column is, for the Column Headers and the rows of both
     /// views: the longest value it holds (`grid::col_widths`).
     pub(crate) widths: Signal<crate::grid::ColWidths>,
+    /// What the width of the columns remembers while the window is open (not
+    /// kept): the widest each Auto column has been, per Log Space.
+    pub(crate) width_memo: Stored<crate::grid::WidthMemo>,
     /// Detected columns switched on in Columns (off by default), by key.
     pub det_cols: Signal<Vec<String>>,
     pub query: Signal<String>,
@@ -984,6 +1030,7 @@ impl Ws {
             cols: signal(Cols::starting(true)),
             det_cols: signal(Vec::new()),
             widths: signal(crate::grid::ColWidths::default()),
+            width_memo: stored(crate::grid::WidthMemo::default()),
             query: signal(String::new()),
             time_from: signal(String::new()),
             time_to: signal(String::new()),
@@ -1236,6 +1283,9 @@ impl Ws {
             // Only in the view it was hidden in (another tab shows: nothing).
             Undo::Cols { at, cols, det } => {
                 if self.view_key() == at {
+                    // Only what was switched: a width set since stays (⌘Z does not undo it).
+                    let mut cols = cols;
+                    cols.widths = self.cols.with_untracked(|c| c.widths.clone());
                     self.cols.set(cols);
                     self.det_cols.set(det);
                 }
@@ -2425,9 +2475,51 @@ mod tests {
     #[test]
     fn columns_kept_before_they_followed_the_format_still_read() {
         let old: Cols = serde_json::from_str(r#"{"source":false,"level":false,"module":true,"source_own":true}"#).unwrap();
-        assert_eq!(old, Cols { source: false, source_own: true, off: v(&["level"]) });
-        let new = Cols { source: true, source_own: false, off: v(&["pid"]) };
+        assert_eq!(old, Cols { source: false, source_own: true, off: v(&["level"]), ..Cols::starting(false) });
+        let new = Cols { source: true, source_own: false, off: v(&["pid"]), ..Cols::starting(true) };
         assert_eq!(serde_json::from_str::<Cols>(&serde_json::to_string(&new).unwrap()).unwrap(), new);
         assert_eq!(serde_json::from_str::<Cols>("{}").unwrap(), Cols::starting(true));
+    }
+
+    #[test]
+    fn manual_widths_are_kept_and_old_files_read_as_all_auto() {
+        let mut c = Cols::starting(true);
+        assert_eq!(c.manual("module"), None);
+        c.set_width("module", 140.0, 12.0);
+        c.set_width("pid", 55.5, 12.0);
+        assert_eq!(c.manual("module"), Some(ManualWidth { px: 140.0, font: 12.0 }));
+        // Kept with the Log Space: written, then read back.
+        let back: Cols = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back, c);
+        assert_eq!(back.manual("pid"), Some(ManualWidth { px: 55.5, font: 12.0 }));
+        // A file from before widths has none: every column Auto-fit.
+        let old: Cols = serde_json::from_str(r#"{"source":true,"source_own":false,"off":["level"]}"#).unwrap();
+        assert!(old.widths.is_empty() && old.manual("module").is_none());
+        // Cols with no widths do not write the field.
+        assert!(!serde_json::to_string(&Cols::starting(true)).unwrap().contains("widths"));
+    }
+
+    #[test]
+    fn widths_stay_while_a_column_is_off_and_auto_fit_takes_them_away() {
+        let mut c = Cols::starting(true);
+        c.set_width("module", 140.0, 12.0);
+        c.set_width("level", 70.0, 12.0);
+        c.flip("module");
+        assert!(!c.on("module") && c.manual("module").is_some());
+        c.flip("module");
+        assert_eq!(c.manual("module"), Some(ManualWidth { px: 140.0, font: 12.0 }));
+        // A new width for the same column replaces the old one.
+        c.set_width("module", 90.0, 12.0);
+        assert_eq!(c.widths.len(), 2);
+        assert_eq!(c.manual("module").map(|m| m.px), Some(90.0));
+        c.auto_fit("module");
+        assert!(c.manual("module").is_none() && c.manual("level").is_some());
+        c.auto_fit_all();
+        assert!(c.widths.is_empty());
+        // Not a width: nothing set.
+        c.set_width("time", f32::NAN, 12.0);
+        c.set_width("time", 0.0, 12.0);
+        c.set_width("time", 100.0, 0.0);
+        assert!(c.widths.is_empty());
     }
 }

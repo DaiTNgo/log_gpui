@@ -3,15 +3,16 @@
 //! is read, the others are Dormant (read only when shown); a File View tab
 //! comes back as a File View. Search lives for the session only: kept
 //! while another tab shows, gone with a closed tab or a restart; the Filter
-//! stays. A `spaces.json` that does not read is kept as
+//! stays. A column width set by hand (Column Resize) comes back with its Log
+//! Space, and the others stay Auto-fit. A `spaces.json` that does not read is kept as
 //! `spaces.json.bad` and the app starts with no Log Space. Its own test
 //! binary (one test: `LOG_NSH_CONFIG_DIR` is the process's).
 
 use nsh_core::element::Root;
-use nsh_core::geometry::{Points, Size};
+use nsh_core::geometry::{Point, Points, Size};
 use nsh_core::platform::{Environment, Idiom, Os};
 use nsh_engine::EngineConfig;
-use nsh_testing::Headless;
+use nsh_testing::{DragOptions, Headless};
 use std::path::Path;
 use std::time::Duration;
 
@@ -160,6 +161,36 @@ fn log_spaces_and_tabs_come_back_after_a_restart() {
     app.wait(Duration::from_millis(1500)).unwrap();
     assert_eq!(texts(&app).iter().filter(|t| t.contains("lines")).collect::<Vec<_>>(), file_view.iter().filter(|t| t.contains("lines")).collect::<Vec<_>>(), "{:?}", texts(&app));
     assert!(!has(&app, "5 lines"), "{:?}", texts(&app));
+    // A column width set by hand in "auth" (a drag of MODULE's handle, 80 px wider): kept in its own Log Space only.
+    app.press("id:tab-4").unwrap();
+    wait_for_text(&mut app, "3 lines");
+    app.wait(Duration::from_millis(300)).unwrap();
+    let width = |app: &Headless, id: &str| app.screen().layout(&format!("id:{id}")).unwrap().unwrap_or_else(|| panic!("{id} is not shown")).bounds.size.width.0;
+    let auto = width(&app, "columns-head-module");
+    app.drag_and_hold("id:columns-resize-module", Point { x: Points(80.0), y: Points(0.0) }, DragOptions::default()).unwrap();
+    app.drop_held().unwrap();
+    app.wait(Duration::from_millis(300)).unwrap();
+    let set = width(&app, "columns-head-module");
+    assert!((set - auto - 80.0).abs() < 2.0, "MODULE is 80 px wider: {auto} → {set}");
+    app.press("id:tab-2").unwrap();
+    wait_for_text(&mut app, "7 lines");
+    app.wait(Duration::from_millis(300)).unwrap();
+    assert!((width(&app, "columns-head-module") - auto).abs() < 2.0, "\"jobs\" keeps Auto-fit: {} against {auto}", width(&app, "columns-head-module"));
+    app.press("id:tab-4").unwrap();
+    wait_for_text(&mut app, "3 lines");
+    // Written within half a second of the last change.
+    app.wait(Duration::from_millis(900)).unwrap();
+    drop(app);
+
+    // Restart: "auth" shows again with its MODULE as wide as it was set, "jobs" is Auto-fit.
+    let mut app = start();
+    wait_for_text(&mut app, "3 lines");
+    app.wait(Duration::from_millis(500)).unwrap();
+    assert!((width(&app, "columns-head-module") - set).abs() < 1.0, "the width of MODULE comes back: {} against {set}", width(&app, "columns-head-module"));
+    app.press("id:tab-2").unwrap();
+    wait_for_text(&mut app, "7 lines");
+    app.wait(Duration::from_millis(300)).unwrap();
+    assert!((width(&app, "columns-head-module") - auto).abs() < 2.0, "\"jobs\" is still Auto-fit: {} against {auto}", width(&app, "columns-head-module"));
     app.wait(Duration::from_millis(700)).unwrap();
     drop(app);
 

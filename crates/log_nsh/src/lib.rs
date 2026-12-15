@@ -100,6 +100,7 @@ mod perf_monitor;
 mod pretty;
 mod cmd_args;
 mod cmd_ctx;
+mod col_resize;
 mod palette_ui;
 mod devices;
 mod picker_ui;
@@ -163,6 +164,7 @@ pub fn App() -> impl IntoElement {
     #[cfg(test)]
     mcp::cmds::testing::hook(w);
     kit::bars::install();
+    col_resize::install(w);
     // Every Shell's emulator: nsh's own, in the palette's colors (the page is light in any appearance).
     provide_context(nsh_base::TerminalEmulatorFactory::new(|size, scrollback| Box::new(ansi::Lit::new(size, scrollback))));
     settings::apply_at_start(w);
@@ -180,13 +182,9 @@ pub fn App() -> impl IntoElement {
     mcp::rows::testing::install(w);
     #[cfg(feature = "testing")]
     view_testing::install(w);
-    // Each column as wide as its longest value, in both views.
-    effect(move || {
-        let widths = grid::col_widths(w);
-        if w.widths.with_untracked(|v| *v != widths) {
-            w.widths.set(widths);
-        }
-    });
+    // Each column as wide as the user set it, else as its longest value, in
+    // both views. What the lines give is shown once a frame at most.
+    effect(move || grid::refresh_widths(w));
     // The Log Format of the shown Log Space changed (or another shows): a
     // column it no longer has forgets its switch; a new one shows (ADR-0022).
     effect(move || {
@@ -198,6 +196,10 @@ pub fn App() -> impl IntoElement {
     // The commands' shortcuts (⌘K, ⌘O, ⌃G, ⌘I, ...) are bound by the
     // Command Palette's registry: `palette_ui::palette_keys` below.
     on_key("escape", move |_| {
+        // A Column Resize Handle held: Esc only lets go of it, nothing is set.
+        if col_resize::cancel() {
+            return;
+        }
         if w.pk.open.get() {
             w.close_picker();
         } else if w.target().is_some() {
@@ -265,12 +267,14 @@ pub fn App() -> impl IntoElement {
                                             .flex_1()
                                             .min_h(px(0.0))
                                             .on_layout(move |b: &Bounds<Points>| w.hscroll_w.set(b.size.width.0))
+                                            .on_scroll(move |e: &ScrollEvent| col_resize::scrolled(col_resize::Pane::Main, e.offset.x.0))
                                             .test_id("hscroll")
                                             .child(
                                                 view()
                                                     .w(move || Length::from(px(grid::content_width(w))))
                                                     .min_w(relative(1.0))
                                                     .h_full()
+                                                    .relative()
                                                     .child({
                                                         // The layout as a memo: a Live batch (it reads `file`) leaves the header as it is.
                                                         let head = computed(move || (w.view_cols(), w.cols_hidden()));
@@ -292,7 +296,9 @@ pub fn App() -> impl IntoElement {
                                                             }))
                                                             // The columns' rules, once for all rows, over them.
                                                             .child(grid::col_rules(w, move || w.line_count() as f32 * w.set.prefs.with(|p| p.row_h()))),
-                                                    ),
+                                                    )
+                                                    // The guide line of a Column Resize Handle held, over the header and the rows.
+                                                    .child(col_resize::guide(col_resize::Pane::Main)),
                                             ),
                                     )
                                     .child(grid::bar(w.hscroll, nsh_core::geometry::Axis::Horizontal, "hbar", "Scroll sideways")),
@@ -360,6 +366,7 @@ pub fn App() -> impl IntoElement {
             // The Bottom View's drop places while a ⋮⋮ is held, and the parts in windows of their own.
             .child(bottom::drop_hint(w))
             .child(bottom::grab_cursor(w))
+            .child(col_resize::cursor_overlay())
             .child(bottom::windows(w))
             .child(picker_ui::picker_overlay(w))
             .child(space_ask::overlay(w))
