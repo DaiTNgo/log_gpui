@@ -16,6 +16,10 @@ use tokio::sync::{mpsc, oneshot};
 /// command prints nothing.
 const STOP_LOOK: Duration = Duration::from_millis(200);
 
+/// How long asking the sizes of a Device's files ([`Remote::stat_many`])
+/// may take before the batch counts as failed.
+const STAT_MANY_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// The first line the shell prints is its process id, then it becomes the login shell.
 const PID_MARK: &str = "__LOG_NSH_PID=";
 const SHELL_COMMAND: &str = "echo __LOG_NSH_PID=$$; exec \"${SHELL:-/bin/sh}\" -l";
@@ -307,6 +311,40 @@ impl Remote for SshRemote {
                 previous: Vec::new(),
             }
             .spawn(),
+        })
+    }
+
+    /// One SFTP channel for the whole batch, asked file after file (a size
+    /// and a time each, nothing read), within [`STAT_MANY_TIMEOUT`]. A file
+    /// that cannot be asked is None; when none of them can, the connection
+    /// is the likelier cause: Err.
+    fn stat_many(&self, d: &Device, paths: &[String]) -> Result<Vec<Option<FileStat>>, String> {
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let s = self.session(d)?;
+        let (paths, name) = (paths.to_vec(), d.name.clone());
+        self.hub.handle().block_on(async move {
+            let asked = tokio::time::timeout(STAT_MANY_TIMEOUT, async {
+                let sftp = s.open_sftp().await?;
+                let mut out = Vec::with_capacity(paths.len());
+                let mut failed = 0usize;
+                for p in &paths {
+                    match sftp.metadata(p.clone()).await {
+                        Ok(m) => out.push(Some((m.len(), m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|t| t.as_secs())))),
+                        Err(_) => {
+                            failed += 1;
+                            out.push(None);
+                        }
+                    }
+                }
+                if failed == paths.len() {
+                    return Err(format!("{name}: none of {} files could be asked", paths.len()));
+                }
+                Ok::<Vec<Option<FileStat>>, String>(out)
+            })
+            .await;
+            asked.unwrap_or_else(|_| Err("asking the sizes of files took too long".to_string()))
         })
     }
 

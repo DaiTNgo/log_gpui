@@ -1870,7 +1870,8 @@ impl Ws {
     /// shows (or the one before).
     ///
     /// An Agent Tab's View goes with its tab; its Log Space keeps its lines
-    /// while another tab (the user's or an Agent Tab) has it.
+    /// while another tab (the user's or an Agent Tab) has it, within the
+    /// Warm Tab Budget as any tab left (rule 44).
     pub fn close_tab(self, i: usize) {
         let Some(t) = self.tabs.with_untracked(|v| v.get(i).copied()) else { return };
         crate::activity::record("close-tab", format!("tab {} of {}", i + 1, self.tabs.with_untracked(|v| v.len())));
@@ -1920,24 +1921,46 @@ impl Ws {
         }
     }
 
-    /// The Log Space `id` lets its lines go when no tab shows it, the
-    /// user's or an Agent Tab (an Agent Tab keeps it read, as the user's
-    /// does); a Live one also stops reading and lets its Devices go (`live::stop`).
+    /// The Log Space `id` lets its lines go when no tab has it, the user's
+    /// or an Agent Tab; a Live one also stops reading and lets its Devices
+    /// go (`live::stop`). With a tab left it stays: a Warm Tab, or Dormant
+    /// past the Warm Tab Budget (`warm`). An Agent Tab keeps it as the
+    /// user's tab left does, but reads only while shown, on Watch or called
+    /// (`live::call`), and keeps no connection to a Device once Dormant
+    /// (`live::uses_device`).
     fn let_go_unless_tabbed(self, id: u64) {
         if self.tabs.with_untracked(|v| v.iter().any(|t| t.space == id)) {
             return;
         }
+        if self.let_go_lines(id) {
+            crate::live::stop(self, id);
+        }
+    }
+
+    /// Lets the lines of the Log Space `id` go (its Bookmarks stay in its
+    /// entry once nothing reads it). Whether it is a Live one.
+    fn let_go_lines(self, id: u64) -> bool {
         let mut live = false;
         self.spaces.update(|v| {
             if let Some(e) = v.iter_mut().find(|e| e.id == id) {
-                // Its Bookmarks stay in the entry once nothing reads it.
                 crate::kept_bookmarks::fold_entry(e, true);
                 e.loaded = None;
                 live = e.kind == SpaceKind::Live;
             }
         });
-        if live {
-            crate::live::stop(self, id);
+        live
+    }
+
+    /// The Log Space `id`, left and past the Warm Tab Budget (`warm`),
+    /// becomes a Dormant Tab: its lines go and it reads nothing, its tabs
+    /// stay with their view; a Live one keeps the connection to its Device
+    /// (`live::let_go`). Chosen again, it is read again (`open_entry`).
+    pub fn go_dormant(self, id: u64) {
+        if self.view_key().is_some_and(|(s, _)| s == id) {
+            return;
+        }
+        if self.let_go_lines(id) {
+            crate::live::let_go(self, id);
         }
     }
 
@@ -1979,7 +2002,14 @@ impl Ws {
             self.marks.kept.set(kept);
         }
         let first = tabs.first().map(|(i, _)| *i);
+        // Watch goes with its tab (Undo puts the tabs back without it).
+        let tabs: Vec<(usize, TabRef)> = tabs.into_iter().map(|(i, t)| (i, TabRef { watch: false, ..t })).collect();
         self.tabs.update(|v| v.retain(|t| t.space != id));
+        // A Live one stops reading now, and lets go of its Device unless
+        // something else uses it (one gone Dormant read nothing to stop).
+        if entry.kind == SpaceKind::Live {
+            crate::live::stop(self, id);
+        }
         self.spaces.update(|v| v.retain(|e| e.id != id));
         self.sb.collapsed.update(|c| c.retain(|x| *x != id));
         if shown.is_some() {

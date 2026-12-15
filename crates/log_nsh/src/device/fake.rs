@@ -43,6 +43,12 @@ pub struct FakeRemote {
     cut: std::sync::atomic::AtomicBool,
     /// Called when half of a file has been read.
     halfway: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// When each file last changed: a clock that ticks once per write
+    /// ([`FakeRemote::put`], [`FakeRemote::grow`], [`FakeRemote::rotate`]).
+    mtimes: Mutex<HashMap<String, u64>>,
+    clock: std::sync::atomic::AtomicU64,
+    /// Every [`Remote::stat_many`] asked: its Device and the paths, oldest first.
+    pub stats: Mutex<Vec<(String, Vec<String>)>>,
 }
 
 /// One file or command a [`FakeRemote`] follows: what it sends and what the app told it.
@@ -50,7 +56,14 @@ struct FakeFollow {
     what: Follow,
     events: async_channel::Sender<SourceEvent>,
     told: Arc<Mutex<Vec<SourceCommand>>>,
+    /// While the app has it Paused (`SourceCommand::Pause`), what it would
+    /// have read waits here, as a real source leaves it in the file and
+    /// reads it on Resume; None: it reads.
+    held: Held,
 }
+
+/// What a paused [`FakeFollow`] has not read yet.
+type Held = Arc<Mutex<Option<Vec<SourceEvent>>>>;
 
 impl FakeRemote {
     pub fn new() -> Arc<Self> {
@@ -60,9 +73,11 @@ impl FakeRemote {
         Arc::new(f)
     }
 
-    /// Adds a file (and its folders).
+    /// Adds a file (and its folders); one there already is written over
+    /// (truncated to `content`).
     pub fn put(&self, path: &str, content: &str) {
         self.files.lock().unwrap().insert(path.to_string(), content.as_bytes().to_vec());
+        self.touch(path);
         let mut dirs = self.dirs.lock().unwrap();
         let mut d = dir_of(path);
         while d.len() > 1 {
@@ -76,6 +91,18 @@ impl FakeRemote {
     /// Deletes a file (its folders stay).
     pub fn remove(&self, path: &str) {
         self.files.lock().unwrap().remove(path);
+        self.mtimes.lock().unwrap().remove(path);
+    }
+
+    /// The file `path` changed now (its time moves on by one).
+    fn touch(&self, path: &str) {
+        let now = 1_796_800_000 + self.clock.fetch_add(1, Ordering::SeqCst) + 1;
+        self.mtimes.lock().unwrap().insert(path.to_string(), now);
+    }
+
+    /// How many times [`Remote::stat_many`] asked the Device `device`.
+    pub fn stat_calls(&self, device: &str) -> usize {
+        self.stats.lock().unwrap().iter().filter(|(d, _)| d == device).count()
     }
 
     /// The folder the Shell says it is in.
@@ -117,15 +144,32 @@ impl FakeRemote {
                 Follow::File(p) | Follow::Command(p) => p == path,
             };
             if on {
-                let _ = f.events.try_send(event.clone());
+                match f.held.lock().unwrap().as_mut() {
+                    Some(waiting) => waiting.push(event.clone()),
+                    None => {
+                        let _ = f.events.try_send(event.clone());
+                    }
+                }
             }
         }
+    }
+
+    /// Whether a source follows `path` (or the command `path`) and reads
+    /// now: not closed, and not Paused by the app.
+    pub fn reading(&self, path: &str) -> bool {
+        self.follows.lock().unwrap().iter().any(|f| {
+            matches!(&f.what, Follow::File(p) | Follow::Command(p) if p == path)
+                && !f.events.is_closed()
+                && !f.told.lock().unwrap().contains(&SourceCommand::Close)
+                && f.held.lock().unwrap().is_none()
+        })
     }
 
     /// `text` is written at the end of the file `path` (or printed by the
     /// command): its whole lines go to the sources that follow it.
     pub fn grow(&self, path: &str, text: &str) {
         self.files.lock().unwrap().entry(path.to_string()).or_default().extend_from_slice(text.as_bytes());
+        self.touch(path);
         let lines: Vec<String> = text.lines().map(str::to_string).collect();
         let bytes = lines.iter().map(|l| l.len() as u32 + 1).collect();
         self.send(path, SourceEvent::Append { lines, bytes, streams: None });
@@ -150,6 +194,7 @@ impl FakeRemote {
     /// The file was rotated: `text` is the start of the new file at `path`.
     pub fn rotate(&self, path: &str, text: &str) {
         self.files.lock().unwrap().insert(path.to_string(), Vec::new());
+        self.touch(path);
         self.send(path, SourceEvent::Break { kind: BreakKind::Rotated });
         self.grow(path, text);
     }
@@ -260,6 +305,7 @@ impl Remote for FakeRemote {
         progress(n / 2, n);
         std::thread::sleep(std::time::Duration::from_millis(self.upload_ms.load(Ordering::SeqCst)));
         self.files.lock().unwrap().insert(remote.to_string(), bytes);
+        self.touch(remote);
         progress(n, n);
         Ok(())
     }
@@ -347,7 +393,8 @@ impl Remote for FakeRemote {
             let _ = events.try_send(SourceEvent::Break { kind: BreakKind::LeftWindow });
         }
         let told: Arc<Mutex<Vec<SourceCommand>>> = Arc::default();
-        let (t2, tx) = (told.clone(), events.clone());
+        let held: Held = Arc::default();
+        let (t2, tx, h2) = (told.clone(), events.clone(), held.clone());
         std::thread::spawn(move || {
             let mut cleared = false;
             let mut locked = locked;
@@ -355,6 +402,17 @@ impl Remote for FakeRemote {
                 t2.lock().unwrap().push(c.clone());
                 match c {
                     SourceCommand::Close => return,
+                    // Paused, it reads nothing; resumed, it reads what was written meanwhile.
+                    SourceCommand::Pause => {
+                        h2.lock().unwrap().get_or_insert_with(Vec::new);
+                    }
+                    SourceCommand::Resume => {
+                        // Sent under the lock: a line written now comes after them.
+                        let mut held = h2.lock().unwrap();
+                        for ev in held.take().unwrap_or_default() {
+                            let _ = tx.try_send(ev);
+                        }
+                    }
                     SourceCommand::Reconnect if locked => {
                         if signed.lock().unwrap().contains(&device) {
                             locked = false;
@@ -380,7 +438,7 @@ impl Remote for FakeRemote {
                 }
             }
         });
-        self.follows.lock().unwrap().push(FakeFollow { what: what.clone(), events, told });
+        self.follows.lock().unwrap().push(FakeFollow { what: what.clone(), events, told, held });
         Ok(SourceHandle { events: event_rx, commands })
     }
 
@@ -392,6 +450,17 @@ impl Remote for FakeRemote {
         };
         self.starts.lock().unwrap().push((on, start.map(str::to_string)));
         self.follow(d, what, window)
+    }
+
+    /// Each file's length and the time of its last write, from memory; a
+    /// Device that cannot be reached fails. Notes each call ([`FakeRemote::stats`]).
+    fn stat_many(&self, d: &Device, paths: &[String]) -> Result<Vec<Option<FileStat>>, String> {
+        if self.down.load(Ordering::SeqCst) || d.host.contains("down") {
+            return Err("Network is unreachable".into());
+        }
+        self.stats.lock().unwrap().push((d.name.clone(), paths.to_vec()));
+        let (files, mtimes) = (self.files.lock().unwrap(), self.mtimes.lock().unwrap());
+        Ok(paths.iter().map(|p| files.get(p).map(|b| (b.len() as u64, mtimes.get(p).copied()))).collect())
     }
 
     fn shell_cwd(&self, _d: &Device, _pid: u32) -> Option<String> {

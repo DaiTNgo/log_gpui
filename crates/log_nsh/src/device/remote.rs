@@ -103,7 +103,22 @@ pub trait Remote: Send + Sync {
         let _ = start;
         self.follow(d, what, window)
     }
+
+    /// The size of each file of `paths` on the Device and when it last
+    /// changed (seconds since the epoch, when known), in the order of
+    /// `paths`; None for one that is not there. Nothing is read: one batch
+    /// over the connection the Device already has, for the New Lines Sign
+    /// (`live::new_lines`). Err: the Device could not be asked (each file
+    /// then counts as not known, not as gone).
+    fn stat_many(&self, d: &Device, paths: &[String]) -> Result<Vec<Option<FileStat>>, String> {
+        let _ = paths;
+        Err(format!("{} cannot tell the sizes of its files", d.name))
+    }
 }
+
+/// A file's size in bytes and when it last changed (seconds since the
+/// epoch, when known): [`Remote::stat_many`].
+pub type FileStat = (u64, Option<u64>);
 
 /// A piece of what a command run with [`Remote::exec`] prints.
 #[derive(Clone, Debug, PartialEq, Eq)]

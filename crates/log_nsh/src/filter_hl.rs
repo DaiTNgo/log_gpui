@@ -96,6 +96,14 @@ impl PartialEq for Passing {
     }
 }
 
+impl Passing {
+    /// The run that worked it out: the View's latest (`ViewRuns::pass_seq`)
+    /// once that run is done.
+    pub fn seq(&self) -> u64 {
+        self.seq
+    }
+}
+
 /// What a Highlight Rule tests.
 #[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum RuleKind {

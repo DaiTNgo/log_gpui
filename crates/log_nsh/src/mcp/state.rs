@@ -13,7 +13,7 @@ use crate::state::{Cols, GroupId, LeftPanel, Page, Panel, TabView, ViewId, Ws};
 use log_core::filter::FilterPass;
 use serde_json::{Value, json};
 
-pub const GET_STATE_DESC: &str = "What the log_nsh window has open: every Log Space (id, name, static or live, its files with paths, whether a tab has read it, `made_by` when an agent made it), the user's tabs in order and the one shown (or the page shown, such as Settings), the Agent Groups with their Agent Tabs (yours marked `mine` when you send `group`), the docks and panels, the status bar's note, the Devices (name, connection type, connected or not, `agents` whether agents may use it) and the three permission switches. `view`: the View of `target` (one of your Agent Tab ids, or \"user\" for the tab the user is looking at, the default): rows, rows passing its Filter, Search with Regex and Matches, Filter (each column's Show and Hide values) and Time Range, columns shown and hidden, the selected row, Focus Tabs with Focus Find and Find Filter, Follow and Pause (live); none while the user looks at a page. `include` adds: \"bookmarks\" (Bookmarks lists with their rows and who made each), \"highlight_rules\", \"settings\" (every setting and its value), \"log_formats\". Changes nothing.";
+pub const GET_STATE_DESC: &str = "What the log_nsh window has open: every Log Space (id, name, static or live, its files with paths, whether a tab has read it, `made_by` when an agent made it), the user's tabs in order and the one shown (or the page shown, such as Settings), the Agent Groups with their Agent Tabs (yours marked `mine` when you send `group`), each tab with `watch` (on Watch: it reads new lines while not shown; at most 3 tabs), the docks and panels, the status bar's note, the Devices (name, connection type, connected or not, `agents` whether agents may use it) and the three permission switches. `view`: the View of `target` (one of your Agent Tab ids, or \"user\" for the tab the user is looking at, the default): rows, rows passing its Filter, Search with Regex and Matches, Filter (each column's Show and Hide values) and Time Range, columns shown and hidden, the selected row, Focus Tabs with Focus Find and Find Filter, Follow and Pause (live); none while the user looks at a page. `include` adds: \"bookmarks\" (Bookmarks lists with their rows and who made each), \"highlight_rules\", \"settings\" (every setting and its value), \"log_formats\". Changes nothing.";
 
 /// What `include` may name.
 pub const INCLUDES: &[&str] = &["bookmarks", "highlight_rules", "settings", "log_formats"];
@@ -108,7 +108,7 @@ fn state_of(w: Ws, a: GetState, include: &[String]) -> Result<Value, String> {
         .iter()
         .enumerate()
         .filter(|(_, t)| t.is_user())
-        .map(|(i, t)| json!({ "space": t.space, "file": file_name(t.space, t.part), "pinned": t.pinned, "shown": shown_i == Some(i) }))
+        .map(|(i, t)| json!({ "space": t.space, "file": file_name(t.space, t.part), "pinned": t.pinned, "shown": shown_i == Some(i), "watch": t.watch }))
         .collect();
     let groups: Vec<Value> = w.groups.list.with_untracked(|v| {
         v.iter()
@@ -119,7 +119,7 @@ fn state_of(w: Ws, a: GetState, include: &[String]) -> Result<Value, String> {
                     .filter(|(_, t)| t.group == Some(g.id))
                     .map(|(i, t)| {
                         let rows = w.view(t.view).and_then(|v| v.file.with_untracked(|f| f.as_ref().map(|f| f.space.len())));
-                        json!({ "tab": tab_id(t.view), "space": t.space, "file": file_name(t.space, t.part), "rows": rows, "shown": shown_i == Some(i) })
+                        json!({ "tab": tab_id(t.view), "space": t.space, "file": file_name(t.space, t.part), "rows": rows, "shown": shown_i == Some(i), "watch": t.watch })
                     })
                     .collect();
                 // The code is never given: only its own client holds it.

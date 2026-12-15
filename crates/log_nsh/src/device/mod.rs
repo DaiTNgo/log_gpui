@@ -18,7 +18,7 @@ mod store;
 mod fake;
 
 pub use remote::{
-    ConnEvent, ExecOut, FileEntry, Follow, Remote, Shell, ShellIn, glob_newest, glob_picks, is_glob, remote, set_remote,
+    ConnEvent, ExecOut, FileEntry, FileStat, Follow, Remote, Shell, ShellIn, glob_newest, glob_picks, is_glob, remote, set_remote,
 };
 pub use ssh::SshRemote;
 pub use store::Store;

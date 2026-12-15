@@ -428,12 +428,18 @@ pub struct TabRef {
     /// group is for the session only: [`SpacesFile::now`] never writes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<GroupId>,
+    /// Watch (live-tab-watch): this tab of a Live Log Space reads on while
+    /// another tab shows, is never a Warm or Dormant Tab, and counts its new
+    /// ERRORs (`live::watch`). Off when the tab closes; kept across restarts
+    /// for the user's tabs (written only while on).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub watch: bool,
 }
 
 impl TabRef {
     /// The user's tab of the Log Space `space` (or its file `part` alone).
     pub fn user(space: u64, part: Option<usize>) -> Self {
-        TabRef { space, part, pinned: false, view: ViewId::USER, group: None }
+        TabRef { space, part, pinned: false, view: ViewId::USER, group: None, watch: false }
     }
 
     /// Whether it is the user's tab, not an Agent Tab.
@@ -505,6 +511,8 @@ impl SpacesFile {
         f.tabs.retain(|t| t.is_user() && f.spaces.iter().any(|e| e.id == t.space));
         for t in &mut f.tabs {
             t.view = ViewId::USER;
+            // Watch is for tabs of Live Log Spaces only.
+            t.watch &= f.spaces.iter().any(|e| e.id == t.space && e.kind == SpaceKind::Live);
         }
         if f.active.is_some_and(|a| a >= f.tabs.len()) {
             f.active = None;
@@ -633,6 +641,14 @@ fn restore(w: Ws, f: SpacesFile, show: bool) {
     if let (true, Some(i)) = (show, f.active) {
         w.activate_tab(i);
     }
+    // A tab on Watch reads at once too, without showing (live-tab-watch);
+    // every other tab stays Dormant until chosen.
+    let watched: Vec<u64> = w.tabs.with_untracked(|v| v.iter().filter(|t| t.watch).map(|t| t.space).collect());
+    for id in watched {
+        if w.loaded_space_untracked(id).is_none() && !crate::live::is_live(w, id) {
+            crate::state::quietly(|| crate::live::reopen(w, id));
+        }
+    }
 }
 
 /// Puts back what `spaces.json` kept (`show_active`: read and show the tab
@@ -757,6 +773,7 @@ mod tests {
         e.bookmarks = vec![Saved { list: 1, note: "n".into(), paths: vec!["/x/api.log".into()], lines: vec![(0, 3)], by: None }];
         round_trip(&e);
         round_trip(&TabRef { pinned: true, ..TabRef::user(7, Some(1)) });
+        round_trip(&TabRef { watch: true, ..TabRef::user(7, None) });
         // Its own Log Format (ADR-0022) is kept.
         e.format = Some(log_core::log_format::FormatChoice::Format("fmt-1".into()));
         round_trip(&e);

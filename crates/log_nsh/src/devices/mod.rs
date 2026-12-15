@@ -562,9 +562,10 @@ pub fn tab_closed(w: Ws, name: &str) {
     });
 }
 
-/// Whether a Live Log Space reads the Device.
+/// Whether a Live Log Space uses the Device: one reading it, or an open
+/// tab of one that reads nothing now (a Warm or Dormant Tab, rule 44).
 fn followed(w: Ws, name: &str) -> bool {
-    w.live.info.with_untracked(|m| m.values().any(|i| i.files.iter().any(|f| f.device == name)))
+    crate::live::uses_device(w, name)
 }
 
 /// Ends the connection to the Device unless something still uses it: its

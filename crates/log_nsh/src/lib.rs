@@ -122,6 +122,7 @@ mod title;
 mod view_bar;
 mod view_nav;
 mod view_cmds;
+mod warm;
 
 pub use crate::grid::ROW_H;
 pub use crate::state::{Cols, SharedSpace};
@@ -219,6 +220,8 @@ pub fn App() -> impl IntoElement {
     // Before the saved Log Spaces are read: their files open through it.
     index_cache::install(w);
     saved::install(w, open_path().is_none());
+    // Tabs left keep their lines within the Warm Tab Budget (rule 44).
+    warm::install(w);
     space_cleanup::install(w);
     archives::install(w);
     // The MCP Server follows its settings (off by default).

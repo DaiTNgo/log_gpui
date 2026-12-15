@@ -52,11 +52,15 @@ pub struct Groups {
     /// and the text. An MCP call waiting for work that ends later (Next
     /// Error on a big log) answers with it when the work found nothing.
     pub said: Signal<(u64, ViewId, String)>,
+    /// The Agent Tabs an MCP call runs on now, once per call (a tab two
+    /// calls run on is here twice): their Log Spaces read until the calls
+    /// end (`live::Reason::Call`, `live::call`). Not tracked.
+    pub called: Signal<Vec<ViewId>>,
 }
 
 impl Groups {
     pub fn new() -> Self {
-        Groups { list: signal(Vec::new()), next: signal(1), said: signal((0, ViewId::USER, String::new())) }
+        Groups { list: signal(Vec::new()), next: signal(1), said: signal((0, ViewId::USER, String::new())), called: signal(Vec::new()) }
     }
 }
 
