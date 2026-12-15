@@ -191,7 +191,7 @@ pub fn add_menu(w: Ws, anchor: ElementRef) -> View {
             .test_id("dev-menu")
             .child(item("Quick Connect…", "user@host, opened at once", crate::palette_ui::key_label("mod+shift+o"), "dev-menu-quick", Box::new(move || dev.quick.set(Some(String::new())))))
             .child(item("Import from ~/.ssh/config…", "every Host that is not a Device yet", String::new(), "dev-menu-import", Box::new(move || super::import_ssh_config(w))))
-            .child(item("Add Device…", "SSH, ADB, Serial or Telnet", String::new(), "dev-menu-add", Box::new(move || super::add_device(w))));
+            .child(item("Add Device…", "SSH, ADB, Serial, Telnet or Browser", String::new(), "dev-menu-add", Box::new(move || super::add_device(w))));
         overlay()
             .anchor(&anchor)
             .placement(Placement::Bottom)

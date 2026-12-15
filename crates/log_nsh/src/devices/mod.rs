@@ -8,6 +8,7 @@
 //! in a signal (reply channels, the Shell's input, its output so far, the
 //! Terminal) is in a thread-local [`Side`] per Device.
 
+pub mod browser;
 pub mod cmds;
 pub mod dock;
 pub mod files;
@@ -145,6 +146,8 @@ pub struct Rt {
     pub shell_ended: bool,
     /// The Shell's folder when last asked: Files moves when it changes.
     pub shell_cwd: Option<String>,
+    /// A Device Browser: the tabs its hub lists, what is ticked and typed.
+    pub browser: browser::BrowserRt,
 }
 
 impl Rt {
@@ -316,6 +319,11 @@ fn connect_with(w: Ws, name: &str, shell: bool) {
     let was_lost = w.dev.rt_of(name).conn == Conn::Lost;
     crate::activity::record("live-connect", format!("a device (shell: {shell}, after a lost connection: {was_lost})"));
     let generation = begin_connecting(w, name, shell, was_lost);
+    // A browser has no sign-in, Shell or Files: its hub is the connection.
+    if d.kind == Kind::Browser {
+        browser::connect(w, &d, generation, was_lost);
+        return;
+    }
     let (tx, mut rx) = mpsc::unbounded_channel();
     device::remote().connect(&d, tx);
     let name = name.to_string();
@@ -540,6 +548,8 @@ pub fn disconnect(w: Ws, name: &str) {
             rt.menu = None;
             rt.shell_ended = false;
             rt.shell_menu = false;
+            rt.browser.state = None;
+            rt.browser.ticks.clear();
         });
     }
     release(w, name);
@@ -581,6 +591,11 @@ pub fn release(w: Ws, name: &str) {
     }
     crate::activity::record("live-disconnect", "a device".to_string());
     let Some(d) = w.dev.get(name) else { return };
+    // A browser's connection is its hub: it ends with the Device's.
+    if d.kind == Kind::Browser {
+        browser::drop_hub(name);
+        return;
+    }
     let _ = blocking(move || device::remote().disconnect(&d));
 }
 
@@ -1539,6 +1554,8 @@ pub fn remove(w: Ws, name: &str) {
     let mut store = Store::load();
     match store.remove(name) {
         Ok(()) => {
+            // A browser's hub goes with its Device (a source reading a tab keeps its own clone).
+            browser::drop_hub(name);
             w.close_page(&Page::Device(name.to_string()));
             w.dev.rt.update(|m| {
                 m.remove(name);

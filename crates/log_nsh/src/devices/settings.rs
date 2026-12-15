@@ -1,9 +1,12 @@
 //! Device Settings, opened and closed by the gear of the Device tab's
-//! status bar: Connect with (SSH, ADB, Serial, Telnet), Address, Sign in,
+//! status bar: Connect with (SSH, ADB, Serial, Telnet, Browser), Address, Sign in,
 //! Route (a Jump Server), Default Logs, Variables (its Device Variables),
 //! Tags (no Device Group), where it came from, Agents (may an agent use it over MCP), and Remove. The form
-//! edits a draft; Save writes it.
+//! edits a draft; Save writes it. A Browser has, instead of Sign in, Route,
+//! Default Logs and Variables, its port, the browser program, "Open a
+//! browser" and Test (`browser`).
 
+use super::browser::{self, Note};
 use crate::device::{Device, Kind, RESERVED_VARS, SignIn, Store, not_kept_text, parse_vars, vars_text};
 use crate::kit::*;
 use crate::state::*;
@@ -32,6 +35,9 @@ const SIGN_IN_NOTE_H: f32 = 73.0;
 const ASKS_LINE_H: f32 = 35.0;
 /// The Variables field shows about three `name = value` lines before it grows.
 const VARS_MIN_H: f32 = 64.0;
+/// A line that says what "Open a browser" or Test did keeps one line of room
+/// while it says nothing, so what follows does not move when it does.
+const NOTE_H: f32 = 20.0;
 
 /// The draft of `name`'s form (the saved Device until something is changed).
 fn draft(w: Ws, name: &str) -> Option<Device> {
@@ -170,11 +176,16 @@ fn body(w: Ws, name: &str, d: Device) -> View {
             .child(text("Telnet sends the password and every line unencrypted. Use it only on a network you trust.").font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::WARN_TEXT.get())).pt(px(sp::SM)));
     }
 
-    // Default Logs.
-    v = v
-        .child(section("Default Logs", "Paths or globs of this Device’s logs, ticked when it is opened without a path. A glob that matches nothing still shows."))
-        .child(field(w, &n, "Paths or globs, comma-separated", "set-default-logs", true, |d| d.default_logs.clone(), |d, s| d.default_logs = s.to_string()));
-    v = variables(v, w, &n);
+    // A Browser: its program, Open a browser and Test. It has no logs to default to, nor Terminal Commands to fill.
+    if d.kind == Kind::Browser {
+        v = browser_section(v, w, &n);
+    }
+
+    // Default Logs and Variables: a Browser has no logs to default to, nor Terminal Commands to fill.
+    if d.kind != Kind::Browser {
+        v = default_logs(v, w, &n);
+        v = variables(v, w, &n);
+    }
     v = tags(v, w, &n, &d);
 
     // Where it came from.
@@ -214,7 +225,7 @@ fn head(v: View, w: Ws, n: &str, d: &Device) -> View {
     }))
 }
 
-/// Connect with: SSH, ADB, Serial, Telnet. A type not built is greyed, not
+/// Connect with: SSH, ADB, Serial, Telnet, Browser. A type not built is greyed, not
 /// pickable (Add Device makes an SSH one), unless it is the saved Device's
 /// own: that one keeps it (devices-review 04).
 fn connect_with(v: View, w: Ws, n: &str, d: &Device) -> View {
@@ -260,9 +271,9 @@ fn address(v: View, w: Ws, n: &str, d: &Device) -> View {
             .child(section("Port", "A USB-serial adapter or a board’s own USB port. Only one app can open a port at a time."))
             .child(view().flex_row().gap(px(sp::LG)).child(name_f).child(field(w, n, "Port", "set-serial-port", true, |d| d.serial_port.clone(), |d, s| d.serial_port = s.to_string())))
             .child(view().flex_row().gap(px(sp::LG)).pt(px(sp::MD)).child(field(w, n, "Baud rate", "set-baud", true, |d| d.baud.to_string(), |d, s| d.baud = s.trim().parse().unwrap_or(0))).child(view().flex_1())),
-        // Its own settings (the browser's path, "Open a browser") come with the Browser Device.
+        // Its program, "Open a browser" and Test follow in `browser_section`.
         Kind::Browser => v
-            .child(section("Remote debugging port", "The host and port a Chrome or Edge was opened with --remote-debugging-port."))
+            .child(section("Remote debugging port", "The host and port a Chrome or Edge was opened with --remote-debugging-port. Empty host: this computer (127.0.0.1)."))
             .child(
                 view()
                     .flex_row()
@@ -270,8 +281,71 @@ fn address(v: View, w: Ws, n: &str, d: &Device) -> View {
                     .child(name_f)
                     .child(field(w, n, "Host", "set-host", true, |d| d.host.clone(), |d, s| d.host = s.to_string()))
                     .child(field(w, n, "Port", "set-port", true, |d| d.port.to_string(), |d, s| d.port = s.trim().parse().unwrap_or(0))),
-            ),
+            )
+            .child(open_port_warning(w, n)),
     }
+}
+
+/// The warning under a Browser's host while it is not this computer: it
+/// follows the Host field (a leaf, so a keystroke does not make the form
+/// again). An open debugging port is full control of the browser.
+fn open_port_warning(w: Ws, n: &str) -> View {
+    let n = n.to_string();
+    dynamic(move || {
+        let host = draft(w, &n).map(|d| d.host).unwrap_or_default();
+        if browser::is_loopback_host(&host) {
+            return view();
+        }
+        let shown = host.trim().to_string();
+        view().pt(px(sp::SM)).test_id("set-browser-warning").child(
+            text(format!("{shown} is not this computer. An open debugging port gives full control of the browser: every page, and every site it is signed in to. The app only reads the console, but anything that can reach the port can do more. Use it only on a network and a machine you trust."))
+                .font_family(SANS)
+                .text_size(px(font::MONO))
+                .text_color(rgb(pal::WARN_TEXT.get())),
+        )
+    })
+}
+
+/// What a button of Settings did, on one line: nothing yet, under way, done, or why not.
+fn note_line(note: Signal<Note>, id: &str) -> View {
+    let id = id.to_string();
+    dynamic(move || {
+        let n = note.get();
+        view().min_h(px(NOTE_H)).pt(px(sp::SM)).test_id(&id).child(text(n.text().to_string()).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(n.color())))
+    })
+}
+
+/// Browser: the program "Open a browser" starts, the button, a note on the
+/// app's own profile, and Test. Open a browser and Test use what the form
+/// holds now (the draft), saved or not, and run off the UI thread.
+fn browser_section(v: View, w: Ws, n: &str) -> View {
+    let opened = signal(Note::None);
+    let tested = signal(Note::None);
+    let (a, b) = (n.to_string(), n.to_string());
+    let open = super::tab::button("Open a browser", "set-browser-open", false, move || {
+        let Some(d) = draft(w, &a) else { return };
+        if d.port == 0 {
+            return opened.set(Note::Failed("Set the port first".to_string()));
+        }
+        browser::open_a_browser(w, &a, d.browser_path, d.port, opened);
+    });
+    let test = super::tab::button("Test", "set-browser-test", false, move || {
+        let Some(d) = draft(w, &b) else { return };
+        if d.port == 0 {
+            return tested.set(Note::Failed("Set the port first".to_string()));
+        }
+        browser::test_browser(w, browser::endpoint_of(&d), tested);
+    });
+    let hint = |t: &str, id: &str| text(t.to_string()).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get())).pt(px(sp::SM)).test_id(id);
+    v.child(section("Browser program", "The Chrome or Edge that Open a browser starts. Empty: the one found on this computer (Chrome, then Edge)."))
+        .child(field(w, n, "Path", "set-browser-path", true, |d| d.browser_path.clone(), |d, s| d.browser_path = s.to_string()))
+        .child(section("Open a browser", "Starts the browser with the port above, on 127.0.0.1 only, apart from this app: quitting the app leaves it open. A browser that already answers on the port is used as it is."))
+        .child(view().flex_row().child(open))
+        .child(note_line(opened, "set-browser-open-result"))
+        .child(hint("The browser has a profile of this app’s own, kept between runs: sign in to a site once and it stays signed in. Chrome 136 and later ignore the debugging port on your default profile, so a browser you start yourself needs its own --user-data-dir.", "set-browser-profile-note"))
+        .child(section("Test", "Connects, checks that it is Chrome, Edge or Brave, and counts its open tabs. Nothing is read from them and no Log Space is made."))
+        .child(view().flex_row().child(test))
+        .child(note_line(tested, "set-browser-test-result"))
 }
 
 /// Sign in (SSH): the way, its note, and whether the device asks more.
@@ -335,6 +409,12 @@ fn route(v: View, w: Ws, n: &str, d: &Device) -> View {
         })
     };
     v.child(section("Route", "Go through a Jump Server when this machine is not reachable directly.")).child(segments(choices)).child(mono(route).text_size(px(font::SM)).text_color(rgb(pal::MUTED.get())).pt(px(sp::SM)).test_id("set-route"))
+}
+
+/// Default Logs: paths or globs ticked when the Device is opened without a path.
+fn default_logs(v: View, w: Ws, n: &str) -> View {
+    v.child(section("Default Logs", "Paths or globs of this Device’s logs, ticked when it is opened without a path. A glob that matches nothing still shows."))
+        .child(field(w, n, "Paths or globs, comma-separated", "set-default-logs", true, |d| d.default_logs.clone(), |d, s| d.default_logs = s.to_string()))
 }
 
 /// Variables: the Device Variables, one `name = value` a line. A Terminal

@@ -128,11 +128,11 @@ pub(crate) fn button(label: impl Into<SharedString>, id: &str, primary: bool, go
         .child(ui(label.into()).text_color(rgb(if primary { pal::BG.get() } else { pal::FG2.get() })).font_weight(font::weight::medium()))
 }
 
-fn card() -> View {
+pub(super) fn card() -> View {
     view().w(px(CARD_W)).max_w(percentage(0.9)).p(px(CARD_PAD)).gap(px(sp::LG)).rounded(px(radius::XL)).border_1().border_color(rgb(pal::LINE.get())).bg(rgb(pal::BG.get()))
 }
 
-fn centered(c: View) -> View {
+pub(super) fn centered(c: View) -> View {
     view().flex_1().items_center().justify_center().bg(rgb(pal::DOCK.get())).child(c)
 }
 
@@ -238,11 +238,14 @@ pub(crate) fn sign_in(w: Ws, name: String) -> View {
 }
 
 /// What to read from a Device with no Shell and no Device Files: the port
-/// (Serial), the Log Command (Telnet) or the tabs (Browser). The part takes the
-/// whole tab: no Shell, no dock, no Transfers. Each type fills it when it is
-/// built; until then it says what is there.
+/// (Serial), the Log Command (Telnet) or the tabs (Browser, `browser::tab`). The
+/// part takes the whole tab: no Shell, no dock, no Transfers. Each type fills
+/// it when it is built; until then it says what is there.
 fn reads(w: Ws, name: String) -> View {
     let kind = w.dev.get(&name).map(|d| d.kind).unwrap_or(Kind::Serial);
+    if kind == Kind::Browser {
+        return super::browser::tab(w, name);
+    }
     let n = name.clone();
     centered(
         card()
