@@ -96,10 +96,11 @@ fn device_arg(c: &Command, args: &Value) -> Option<String> {
 }
 
 /// Whether `c` can run over MCP on View `view` now; `Err` says why not:
-/// its level is off, or it does not work there.
+/// its level is off, it does not work there, or (a Terminal Command) it
+/// asks before running, which only the user answers.
 fn runnable(w: Ws, view: ViewId, c: &Command) -> Result<(), String> {
     if crate::terminal::is_terminal_command(&c.id) {
-        return term::runnable(w, view);
+        return term::runnable(w, view, term::name_of(&c.id).unwrap_or_default());
     }
     gate(w, needs_of(c), None)?;
     palette_ui::available(w, view, c).map_err(str::to_string)
@@ -440,7 +441,10 @@ mod tests {
 2026-12-08 10:00:07.000 INFO api retry\n\
 2026-12-08 10:00:09.000 ERROR billing charge failed\n";
 
-    const RESTART: &str = "[[command]]\nname = \"restart\"\nrun = \"echo restarted\"\n";
+    // /deploy asks before running; /ship runs /deploy, so it asks too.
+    const COMMANDS: &str = "[[command]]\nname = \"restart\"\nrun = \"echo restarted\"\n\n\
+[[command]]\nname = \"deploy\"\nrun = \"echo deployed\"\nask = true\n\n\
+[[command]]\nname = \"ship\"\nrun = [\"/deploy\", \"echo shipped\"]\n";
 
     fn settle(app: &mut Headless, ms: u64) {
         app.wait(Duration::from_millis(ms)).unwrap();
@@ -510,7 +514,7 @@ mod tests {
         std::fs::File::create(&path).unwrap().write_all(LOG.as_bytes()).unwrap();
         // A Terminal Command, from the Project's commands.toml (the log's folder).
         std::fs::create_dir_all(root.join(".logviewer")).unwrap();
-        std::fs::write(root.join(".logviewer").join("commands.toml"), RESTART).unwrap();
+        std::fs::write(root.join(".logviewer").join("commands.toml"), COMMANDS).unwrap();
         // SAFETY: set before the engine starts; this binary's only App test.
         unsafe { std::env::set_var("LOG_NSH_CONFIG_DIR", root.join("cfg")) };
         crate::set_open_path(Some(path.clone()));
@@ -556,6 +560,13 @@ mod tests {
         assert_eq!(restart["runnable"], false);
         assert!(restart["reason"].as_str().unwrap().contains("Allow devices"), "{restart}");
         assert!(restart["args"]["properties"]["device"].is_object(), "{restart}");
+        // One that asks before running, or runs one that does: listed, never runnable by an agent.
+        let deploy = entry(&mut app, "terminal./deploy");
+        assert_eq!(deploy["runnable"], false, "{deploy}");
+        assert_eq!(deploy["reason"], "/deploy asks before running: only the user runs it", "{deploy}");
+        let ship = entry(&mut app, "terminal./ship");
+        assert_eq!(ship["runnable"], false, "{ship}");
+        assert_eq!(ship["reason"], "/ship asks before running (via /deploy): only the user runs it", "{ship}");
 
         // On: the dock toggles and `on` says so; Recently used and the palette stay.
         let was = before.side;

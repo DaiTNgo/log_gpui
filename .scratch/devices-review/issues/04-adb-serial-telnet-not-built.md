@@ -1,6 +1,6 @@
 # 04: ADB, Serial and Telnet Devices cannot connect
 
-**Status:** ready-for-agent (Add Device: grey the types not built); ADB via OpenSpec `adb-device`
+**Status:** resolved (Add Device greys unbuilt types); ADB via OpenSpec `adb-device`
 
 **Blocked by:** None
 
@@ -20,3 +20,5 @@ So none of these exist yet: Logcat (buffers, one app), ADB Device Files, `adb pu
 2026-12-14: the user chose to write an OpenSpec change, ADB first: `openspec/changes/adb-device/`. Serial and Telnet get their own changes later.
 
 2026-12-15, decided by the user: until a type is built, Add Device shows ADB, Serial and Telnet greyed with "not built yet" (seen, not pickable). Devices already saved keep working as today.
+
+2026-12-15: done. `Kind::built()` (`device/mod.rs`, only SSH) is the one source. Device Settings' Connect with (where Add Device lands, on a new SSH Device) shows ADB, Serial and Telnet greyed (`alpha::DISABLED`), not pickable, tooltip "… is not built yet"; a Device saved with one of them keeps its own type pickable. `devices.add` refuses them ("ADB Devices are not built yet"); `devices.edit` keeps a Device's own type but refuses turning it into one not built. Tests: `device::tests::only_ssh_is_built`, `tests/agent_commands.rs` (Devices part). Not run (code + commit only).

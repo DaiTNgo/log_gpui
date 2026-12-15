@@ -307,9 +307,10 @@ pub fn go(w: Ws) {
 
 /// Follows `what`, the files of the glob `pat` on `device` now, in the Live
 /// Log Space `into` or a new one called `name`, each from `start`. The
-/// files a Live Glob brings are not kept one by one: the glob is, and finds
-/// what matches when the Log Space opens again; it keeps looking for files
-/// that start to match.
+/// files a Live Glob brings are not kept as sources of their own: the glob
+/// is, with the files it brought, and finds what matches when the Log Space
+/// opens again (a stopped one: only the files it had); it keeps looking for
+/// files that start to match.
 fn follow_glob(w: Ws, device: &str, what: Vec<Follow>, into: Option<u64>, name: Option<String>, start: Option<String>, pat: String) {
     let start = start.filter(|t| !t.trim().is_empty());
     let what = what.into_iter().map(|f| (f, start.clone())).collect();
@@ -317,14 +318,17 @@ fn follow_glob(w: Ws, device: &str, what: Vec<Follow>, into: Option<u64>, name: 
     let dir = device::dir_of(&pat);
     let pattern = pat.strip_prefix(&dir).unwrap_or(&pat).to_string();
     let space_name = w.name_of(id).unwrap_or_default();
-    super::keep_sources(w, id, &space_name, vec![crate::saved::SourceSpec::LiveGlob { device: device.to_string(), dir, pattern, stopped: false }]);
+    super::keep_sources(w, id, &space_name, vec![crate::saved::SourceSpec::LiveGlob { device: device.to_string(), dir, pattern, stopped: false, files: None }]);
+    super::edit::keep_glob_files(w, id, device, &pat);
     watch_glob(w, id, device.to_string(), pat);
 }
 
 /// A Live Glob of the Live Log Space `id` opened again: the files of
 /// `dir``pattern` on `device` now (up to Files per Live Glob, the newest
 /// first) are followed; unless the glob is stopped, it watches for new ones.
-pub fn reopen_glob(w: Ws, id: u64, device: String, dir: String, pattern: String, stopped: bool) {
+/// Stopped, it follows only the files it `had` that are still there
+/// ([`super::edit::reopen_picks`]).
+pub fn reopen_glob(w: Ws, id: u64, device: String, dir: String, pattern: String, stopped: bool, had: Option<Vec<String>>) {
     let Some(d) = w.dev.get(&device) else {
         w.say(format!("No Device called {device}"));
         return;
@@ -339,7 +343,7 @@ pub fn reopen_glob(w: Ws, id: u64, device: String, dir: String, pattern: String,
             match blocking(move || device::remote().list(&d2, &dir2)).await {
                 Ok(Ok(v)) => {
                     let cap = w.set.prefs.with_untracked(|p| p.number("globFiles")).max(1) as usize;
-                    let (picks, waiting) = device::glob_newest(&pat, &v, cap);
+                    let (picks, waiting) = super::edit::reopen_picks(&pat, &v, cap, stopped, had.as_deref());
                     let followed = super::followed_files(w, id);
                     let new: Vec<(Follow, Option<String>)> = picks.into_iter().map(|n| format!("{dir}{n}")).filter(|p| !followed.contains(p)).map(|p| (Follow::File(p), None)).collect();
                     let room = cap.saturating_sub(followed.len());
@@ -353,6 +357,7 @@ pub fn reopen_glob(w: Ws, id: u64, device: String, dir: String, pattern: String,
                     } else {
                         super::follow_with(w, &device, new, Some(id), None, false);
                     }
+                    super::edit::keep_glob_files(w, id, &device, &pat);
                     if more > 0 {
                         w.say(format!("{} of {pat} wait — Files per Live Glob is {cap}", plural(more, "more file")));
                     }
@@ -488,6 +493,7 @@ fn scan_glob(w: Ws, id: u64, device: String, pat: String, again: Option<(u64, u6
                         } else {
                             crate::state::quietly(|| super::follow_with(w, &d.name, what, Some(id), None, false));
                         }
+                        super::edit::keep_glob_files(w, id, &d.name, &pat);
                         w.say(format!("{} of {pat} joined", plural(n, "new file")));
                     } else if more > 0 {
                         w.say(format!("{} of {pat} wait — Files per Live Glob is {cap}", plural(more, "more file")));
@@ -515,7 +521,7 @@ pub(crate) fn rescan(w: Ws, id: u64) {
                 e.sources
                     .iter()
                     .filter_map(|s| match s {
-                        crate::saved::SourceSpec::LiveGlob { device, dir, pattern, stopped: false } => Some((device.clone(), format!("{dir}{pattern}"))),
+                        crate::saved::SourceSpec::LiveGlob { device, dir, pattern, stopped: false, .. } => Some((device.clone(), format!("{dir}{pattern}"))),
                         _ => None,
                     })
                     .collect()

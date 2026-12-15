@@ -98,25 +98,35 @@ fn field(w: Ws, name: &str, label: &str, id: &str, mono_font: bool, get: fn(&Dev
         )
 }
 
-/// A segmented choice (`Connect with`, `Sign in`).
+/// A segmented choice (`Sign in`, `Route`).
 fn segments(items: Vec<(String, bool, String, Box<dyn Fn()>)>) -> View {
+    segments_of(items.into_iter().map(|(label, on, id, go)| (label, on, id, Some(go))).collect())
+}
+
+/// A segmented choice (`Connect with`): a segment with no action is seen but
+/// not pickable, greyed, "not built yet" in its tooltip (devices-review 04).
+fn segments_of(items: Vec<(String, bool, String, Option<Box<dyn Fn()>>)>) -> View {
     let mut v = view().flex_row().p(px(sp::XXS)).gap(px(sp::XXS)).rounded(px(radius::MD)).bg(rgb(pal::CHROME.get())).self_start();
     for (label, on, id, go) in items {
-        v = v.child(
-            view()
-                .h(px(size::BTN))
-                .px(px(sp::XL))
-                .rounded(px(radius::MD))
-                .items_center()
-                .justify_center()
-                .bg(rgb(if on { pal::BG.get() } else { pal::CHROME.get() }))
-                .cursor_pointer()
-                .test_id(&id)
-                .on_press(move || go())
-                // One weight, chosen or not: chosen is said by color and ground,
-                // so the segments after it do not shift (ticket 25).
-                .child(ui(label).text_color(rgb(if on { pal::FG.get() } else { pal::MUTED.get() })).font_weight(font::weight::medium())),
-        );
+        let seg = view()
+            .h(px(size::BTN))
+            .px(px(sp::XL))
+            .rounded(px(radius::MD))
+            .items_center()
+            .justify_center()
+            .bg(rgb(if on { pal::BG.get() } else { pal::CHROME.get() }))
+            .test_id(&id);
+        let seg = match go {
+            Some(go) => seg.cursor_pointer().on_press(move || go()),
+            None => seg
+                .opacity(alpha::DISABLED)
+                .label(format!("{label}, not built yet"))
+                .accessibility_state(AccessibilityState { disabled: true, ..AccessibilityState::default() })
+                .tooltip(crate::start::tip(format!("{label} is not built yet"))),
+        };
+        // One weight, chosen or not: chosen is said by color and ground,
+        // so the segments after it do not shift (ticket 25).
+        v = v.child(seg.child(ui(label).text_color(rgb(if on { pal::FG.get() } else { pal::MUTED.get() })).font_weight(font::weight::medium())));
     }
     v
 }
@@ -204,16 +214,20 @@ fn head(v: View, w: Ws, n: &str, d: &Device) -> View {
     }))
 }
 
-/// Connect with: SSH, ADB, Serial, Telnet.
+/// Connect with: SSH, ADB, Serial, Telnet. A type not built is greyed, not
+/// pickable (Add Device makes an SSH one), unless it is the saved Device's
+/// own: that one keeps it (devices-review 04).
 fn connect_with(v: View, w: Ws, n: &str, d: &Device) -> View {
+    let saved = w.dev.get(n).map(|s| s.kind);
     let kinds = Kind::ALL
         .iter()
         .map(|&k| {
             let n = n.to_string();
-            (k.label().to_string(), d.kind == k, format!("set-kind-{}", k.word()), Box::new(move || edit(w, &n, |d| d.kind = k)) as Box<dyn Fn()>)
+            let go = (k.built() || saved == Some(k)).then(|| Box::new(move || edit(w, &n, |d| d.kind = k)) as Box<dyn Fn()>);
+            (k.label().to_string(), d.kind == k, format!("set-kind-{}", k.word()), go)
         })
         .collect();
-    v.child(section("Connect with", "How the app reaches this device. The rest of the page follows the choice.")).child(segments(kinds)).child(text(d.kind.help()).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get())).pt(px(sp::XS)))
+    v.child(section("Connect with", "How the app reaches this device. The rest of the page follows the choice.")).child(segments_of(kinds)).child(text(d.kind.help()).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get())).pt(px(sp::XS)))
 }
 
 /// Address (or the ADB device, or the serial port), with the Name.

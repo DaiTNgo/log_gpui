@@ -109,6 +109,10 @@ struct Ctl {
     /// Older lines may be read: since a Starting Time from the start, and
     /// otherwise only once the app asked for them (Load more: `SetWindow`).
     older: bool,
+    /// A Load more is under way: once the current file is held from its
+    /// first line, it reads on into the Rotated Files (newest first) until
+    /// the window is full.
+    more: bool,
 }
 
 /// What a command means for the loop that handles it.
@@ -120,7 +124,7 @@ enum Flow {
 
 impl Ctl {
     fn new(window: usize, older: bool) -> Self {
-        Self { window, paused: false, clear: false, older }
+        Self { window, paused: false, clear: false, older, more: false }
     }
 
     fn apply(&mut self, command: SourceCommand) -> Flow {
@@ -131,6 +135,7 @@ impl Ctl {
             SourceCommand::Resume => self.paused = false,
             SourceCommand::SetWindow(n) => {
                 self.window = n;
+                self.more = true;
                 self.older = true;
             }
             // For a Remote Command only.
@@ -176,6 +181,11 @@ struct Memory {
     /// Position in the Rotated Files (newest first) of the next one to load:
     /// the Generations above the file, however they came to be held.
     earlier_next: usize,
+    /// The app was told the Rotated File at `earlier_next` can be loaded.
+    earlier_offered: bool,
+    /// A Rotated File held only from its end: the next load reads on above
+    /// the lines of it held.
+    earlier_part: Option<EarlierPart>,
     /// Reading up from the current file to the Rotated Files was looked at
     /// once, when the file opened.
     auto_checked: bool,
@@ -406,7 +416,7 @@ impl RemoteFileSource {
     async fn announce_earlier(
         &self,
         sftp: &SftpSession,
-        mem: &Memory,
+        mem: &mut Memory,
         events: &Outbox,
     ) -> Result<(), Kind> {
         let list = list_rotated(sftp, &self.path).await.map_err(|_| Kind::Lost)?;
@@ -415,12 +425,14 @@ impl RemoteFileSource {
             size: f.size,
             compressed: f.compression.is_compressed(),
         });
+        mem.earlier_offered = next.is_some();
         events.send(SourceEvent::EarlierAvailable(next)).await;
         Ok(())
     }
 
     /// Load the next Rotated File above the lines held, at most `room`
-    /// lines. `auto`: it was not asked for, so only a plain file is read.
+    /// lines; one held only from its end is read on above them first.
+    /// `auto`: it was not asked for, so only a plain file is read.
     async fn load_earlier(
         &self,
         sftp: &SftpSession,
@@ -430,52 +442,76 @@ impl RemoteFileSource {
         room: usize,
         auto: bool,
     ) -> Result<(), Kind> {
-        let list = match list_rotated(sftp, &self.path).await {
-            Ok(list) => list,
-            Err(_) => return Err(Kind::Lost),
+        let part = mem.earlier_part.clone();
+        let target = match &part {
+            Some(part) => part.target.clone(),
+            None => {
+                let list = match list_rotated(sftp, &self.path).await {
+                    Ok(list) => list,
+                    Err(_) => return Err(Kind::Lost),
+                };
+                let Some(target) = list.get(mem.earlier_next).cloned() else {
+                    mem.earlier_offered = false;
+                    events.send(SourceEvent::EarlierAvailable(None)).await;
+                    return Ok(());
+                };
+                if !target.compression.is_supported() {
+                    mem.earlier_offered = false;
+                    events.send(SourceEvent::Problem(format!("{}: compression not supported", target.name))).await;
+                    events.send(SourceEvent::EarlierAvailable(None)).await;
+                    return Ok(());
+                }
+                if auto && target.compression.is_compressed() {
+                    mem.earlier_offered = true;
+                    events.send(SourceEvent::EarlierAvailable(Some(EarlierFile {
+                        name: target.name.clone(),
+                        size: target.size,
+                        compressed: true,
+                    }))).await;
+                    return Ok(());
+                }
+                target
+            }
         };
-        let Some(target) = list.get(mem.earlier_next).cloned() else {
-            events.send(SourceEvent::EarlierAvailable(None)).await;
-            return Ok(());
-        };
-        if !target.compression.is_supported() {
-            events.send(SourceEvent::Problem(format!("{}: compression not supported", target.name))).await;
-            events.send(SourceEvent::EarlierAvailable(None)).await;
-            return Ok(());
-        }
-        if auto && target.compression.is_compressed() {
-            events.send(SourceEvent::EarlierAvailable(Some(EarlierFile {
-                name: target.name.clone(),
-                size: target.size,
-                compressed: true,
-            }))).await;
-            return Ok(());
-        }
         let path = join(&dirname(&self.path), &target.name);
         let room = room.max(1);
+        let held = part.as_ref().map_or(0, |p| p.held);
         let read = if target.compression.is_compressed() {
-            self.read_compressed_earlier(session, &path, &target, room, mem.stop_before, events).await?
+            self.read_compressed_earlier(session, &path, &target, room, held, mem.stop_before, events).await?
         } else {
-            self.read_plain_earlier(sftp, session, &path, &target, room, mem.stop_before, events).await?
+            let backward = part.as_ref().and_then(|p| p.backward.clone());
+            self.read_plain_earlier(sftp, session, &path, &target, room, backward, mem.stop_before, events).await?
         };
         mem.stop_reached |= read.stopped_at_time;
-        if read.lines == 0 {
+        mem.earlier_offered = false;
+        if read.lines == 0 && part.is_none() {
             events.send(SourceEvent::EarlierAvailable(None)).await;
             return Ok(());
         }
-        mem.earlier_next += 1;
-        mem.generation += 1;
+        if part.is_none() {
+            // A Generation above those held.
+            mem.earlier_next += 1;
+            mem.generation += 1;
+        }
         mem.loaded += read.lines;
         if read.reached_start && !read.stopped_at_time {
             // Held up to the first line of this file: the next one is offered.
+            mem.earlier_part = None;
             self.announce_earlier(sftp, mem, events).await?;
         } else {
+            // Its older lines are read by the next Load more.
+            mem.earlier_part = (!read.stopped_at_time).then(|| EarlierPart {
+                target,
+                backward: read.backward,
+                held: held + read.lines,
+            });
             events.send(SourceEvent::EarlierAvailable(None)).await;
         }
         Ok(())
     }
 
-    /// A plain Rotated File is read from its end like the current file.
+    /// A plain Rotated File is read from its end like the current file, or
+    /// on from where `backward` stopped (a file held only from its end).
     #[allow(clippy::too_many_arguments)]
     async fn read_plain_earlier(
         &self,
@@ -484,27 +520,36 @@ impl RemoteFileSource {
         path: &str,
         target: &RotatedFile,
         room: usize,
+        backward: Option<BackwardLines>,
         stop_before: Option<f64>,
         events: &Outbox,
     ) -> Result<EarlierRead, Kind> {
         let mut file = sftp.open(path.to_string()).await.map_err(|e| classify(&e))?;
+        let first = backward.is_none();
         // Its real number of lines first, so the numbers are right at once.
-        let command = format!("wc -l < {}", shell_quote(path));
-        let counted = tokio::time::timeout(WC_TIMEOUT, session.exec(&command)).await;
-        let total = counted
-            .ok()
-            .and_then(|r| r.ok())
-            .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<usize>().ok());
-        let mut backward = BackwardLines::new(target.size, BLOCK).with_stop_before(stop_before);
+        let total = if first {
+            let command = format!("wc -l < {}", shell_quote(path));
+            let counted = tokio::time::timeout(WC_TIMEOUT, session.exec(&command)).await;
+            counted
+                .ok()
+                .and_then(|r| r.ok())
+                .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<usize>().ok())
+        } else {
+            None
+        };
+        let mut backward =
+            backward.unwrap_or_else(|| BackwardLines::new(target.size, BLOCK).with_stop_before(stop_before));
         let mut left = room;
         let mut sent = 0usize;
-        let mut start = Some(EarlierStart { name: target.name.clone(), modified: modified_text(target.modified) });
+        // Only the first batch of a file begins its Generation.
+        let mut start = first.then(|| EarlierStart { name: target.name.clone(), modified: modified_text(target.modified) });
         loop {
             let want = left.min(BACKFILL_BATCH);
             let (lines, bytes) = read_backward(&mut file, &mut backward, want).await?;
             let done = backward.is_done();
             if lines.is_empty() && sent == 0 {
-                return Ok(EarlierRead { lines: 0, reached_start: done, stopped_at_time: backward.reached_start_time() });
+                let stopped_at_time = backward.reached_start_time();
+                return Ok(EarlierRead { lines: 0, reached_start: done, stopped_at_time, backward: Some(backward) });
             }
             if lines.is_empty() {
                 break;
@@ -528,17 +573,21 @@ impl RemoteFileSource {
             lines: sent,
             reached_start: backward.is_done(),
             stopped_at_time: backward.reached_start_time(),
+            backward: Some(backward),
         })
     }
 
     /// A compressed Rotated File is decoded from its start on a blocking
-    /// thread; only the last `room` lines are kept.
+    /// thread; only the last `room` lines above the `skip` last ones (those
+    /// held already) are kept.
+    #[allow(clippy::too_many_arguments)]
     async fn read_compressed_earlier(
         &self,
         session: &Arc<RemoteSession>,
         path: &str,
         target: &RotatedFile,
         room: usize,
+        skip: usize,
         stop_before: Option<f64>,
         events: &Outbox,
     ) -> Result<EarlierRead, Kind> {
@@ -548,6 +597,7 @@ impl RemoteFileSource {
         let handle = tokio::runtime::Handle::current();
         let (kind, size, what, progress_events) =
             (target.compression, target.size, target.name.clone(), events.sender());
+        let keep = room.saturating_add(skip);
         let done = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let counter = done.clone();
         let job = tokio::task::spawn_blocking(move || -> std::io::Result<(VecDeque<(String, u32)>, usize)> {
@@ -566,7 +616,7 @@ impl RemoteFileSource {
                 }
                 let text = buf.strip_suffix(b"\n").unwrap_or(&buf);
                 ring.push_back((super::splitter::decode_line(text), n as u32));
-                if ring.len() > room {
+                if ring.len() > keep {
                     ring.pop_front();
                 }
                 total += 1;
@@ -591,12 +641,14 @@ impl RemoteFileSource {
         }))).await;
         let outcome = job.await;
         events.send(SourceEvent::Progress(None)).await;
-        let (ring, total) = match outcome {
+        let (mut ring, total) = match outcome {
             Ok(Ok(read)) => read,
             Ok(Err(e)) => return Err(Kind::Other(e.to_string())),
             Err(e) => return Err(Kind::Other(e.to_string())),
         };
         let dropped = total - ring.len();
+        // The last lines are held already.
+        ring.truncate(ring.len().saturating_sub(skip));
         let (lines, bytes): (Vec<String>, Vec<u32>) = ring.into_iter().unzip();
         let (lines, bytes, stopped) = match stop_before {
             Some(time) => cut_before_start(lines, bytes, time),
@@ -604,15 +656,16 @@ impl RemoteFileSource {
         };
         let kept = lines.len();
         if kept > 0 {
+            let first = skip == 0;
             events.send(SourceEvent::Earlier {
-                start: Some(EarlierStart { name: target.name.clone(), modified: modified_text(target.modified) }),
+                start: first.then(|| EarlierStart { name: target.name.clone(), modified: modified_text(target.modified) }),
                 lines,
                 bytes,
-                last_line_no: Some(total),
+                last_line_no: first.then_some(total),
                 reached_start: dropped == 0,
             }).await;
         }
-        Ok(EarlierRead { lines: kept, reached_start: dropped == 0, stopped_at_time: stopped })
+        Ok(EarlierRead { lines: kept, reached_start: dropped == 0, stopped_at_time: stopped, backward: None })
     }
 
     /// Open the file and start reading at its end: only lines written from
@@ -1032,6 +1085,8 @@ impl Serving<'_> {
         self.events.push(SourceEvent::Break { kind });
         self.mem.generation += 1;
         self.mem.earlier_next += 1;
+        // The Rotated Files moved on: one held in part has another name now.
+        self.mem.earlier_part = None;
         self.reannounce = true;
         self.mem.offset = 0;
         self.mem.backward = None;
@@ -1118,10 +1173,12 @@ impl Serving<'_> {
     }
 
     /// The file is held up to its first byte: offer the Rotated Files, and
-    /// read into the newest one when it is plain and there is room.
+    /// read into the newest one when it is plain and there is room. Load
+    /// more reads on into them, newest first, until the window is full.
     async fn earlier(&mut self) -> Step {
         let mem = &mut *self.mem;
-        if mem.opened && mem.current_exhausted && !mem.auto_checked && !mem.no_refill && !mem.stop_reached {
+        let can_read = mem.opened && mem.current_exhausted && !mem.no_refill && !mem.stop_reached;
+        if can_read && !mem.auto_checked {
             mem.auto_checked = true;
             let room = self.ctl.window.saturating_sub(mem.loaded);
             let result = if room > 0 {
@@ -1141,6 +1198,29 @@ impl Serving<'_> {
             if let Err(Kind::Lost) = self.src.announce_earlier(&self.sftp, mem, self.events).await {
                 return Err(Served::Lost);
             }
+        } else if self.ctl.more {
+            let room = self.ctl.window.saturating_sub(mem.loaded);
+            let more = mem.earlier_part.is_some() || mem.earlier_offered;
+            if !can_read || !mem.auto_checked || !more || room == 0 {
+                // This Load more read all it could.
+                self.ctl.more = false;
+                return Ok(());
+            }
+            let before = mem.loaded;
+            match self.src.load_earlier(&self.sftp, self.session, mem, self.events, room, false).await {
+                Ok(()) => {}
+                Err(Kind::Lost) => return Err(Served::Lost),
+                Err(_) => {
+                    mem.earlier_part = None;
+                    mem.earlier_offered = false;
+                    self.events.send(SourceEvent::Progress(None)).await;
+                    self.events.send(SourceEvent::EarlierAvailable(None)).await;
+                }
+            }
+            if mem.loaded == before {
+                // Nothing came: no read again each poll.
+                self.ctl.more = false;
+            }
         }
         Ok(())
     }
@@ -1152,6 +1232,20 @@ struct EarlierRead {
     /// The lines reach the first line of the Rotated File.
     reached_start: bool,
     stopped_at_time: bool,
+    /// Where reading a plain file stopped (`None`: compressed).
+    backward: Option<BackwardLines>,
+}
+
+/// A Rotated File held only from its end: Load more reads on above the
+/// lines of it held before it goes to the next one.
+#[derive(Clone)]
+struct EarlierPart {
+    target: RotatedFile,
+    /// Where reading a plain file stands (`None`: compressed, decoded again
+    /// from its start).
+    backward: Option<BackwardLines>,
+    /// Its lines held, counted from its end.
+    held: usize,
 }
 
 /// `YYYY-MM-DD HH:MM:SS` for a modified time in seconds since the epoch.

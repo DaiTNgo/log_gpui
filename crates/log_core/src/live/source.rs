@@ -230,6 +230,23 @@ pub struct EarlierStart {
     pub(crate) modified: Option<String>,
 }
 
+impl EarlierFile {
+    /// A Rotated File called `name`, of `size` bytes on the Server, as a
+    /// source other than log_core's own (a test's fake) offers it.
+    pub fn new(name: impl Into<String>, size: u64, compressed: bool) -> Self {
+        Self { name: name.into(), size, compressed }
+    }
+}
+
+impl EarlierStart {
+    /// The start of the Rotated File `name`, last written at `modified`
+    /// (`YYYY-MM-DD HH:MM:SS`), as a source other than log_core's own (a
+    /// test's fake) sends it.
+    pub fn new(name: impl Into<String>, modified: Option<String>) -> Self {
+        Self { name: name.into(), modified }
+    }
+}
+
 /// How far a long read has come.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadProgress {

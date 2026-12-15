@@ -40,8 +40,18 @@ pub enum SourceSpec {
     /// A Remote Command on a Device, whose output is the log.
     RemoteCommand { device: String, command: String },
     /// A Live Glob: files of `pattern` in `dir` on a Device; `stopped` while
-    /// it adds no new matching files.
-    LiveGlob { device: String, dir: String, pattern: String, stopped: bool },
+    /// it adds no new matching files. `files`: the paths it brought, kept as
+    /// they join and leave; a Stopped Live Glob opened again follows only
+    /// those still there (rule L23). None: saved before it was kept (or not
+    /// read yet), so it reads every file matching then.
+    LiveGlob {
+        device: String,
+        dir: String,
+        pattern: String,
+        stopped: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        files: Option<Vec<String>>,
+    },
 }
 
 impl SourceSpec {
@@ -84,6 +94,21 @@ impl SourceSpec {
         match self {
             SourceSpec::ArchiveEntry { archive, inner } => Some(crate::archives::reopen(archive, inner).unwrap_or_else(|| PathBuf::from(self.label()))),
             other => other.local_path(),
+        }
+    }
+
+    /// Whether it is the Live Glob `pattern` in `dir` on `device`, stopped
+    /// or not (whatever files it brought).
+    pub fn is_glob(&self, device: &str, dir: &str, pattern: &str) -> bool {
+        matches!(self, SourceSpec::LiveGlob { device: d, dir: f, pattern: p, .. } if d == device && f == dir && p == pattern)
+    }
+
+    /// Whether it follows the same as `o`: a Live Glob whatever the files it
+    /// brought, any other source as it is.
+    pub fn same_as(&self, o: &SourceSpec) -> bool {
+        match (self, o) {
+            (SourceSpec::LiveGlob { device, dir, pattern, stopped, .. }, SourceSpec::LiveGlob { stopped: s, .. }) => stopped == s && o.is_glob(device, dir, pattern),
+            _ => self == o,
         }
     }
 
@@ -729,10 +754,21 @@ mod tests {
             SourceSpec::RemoteFile { device: "prod-2".into(), path: "/var/log/api/app.log".into(), starting_time: Some("1h".into()) },
             SourceSpec::RemoteFile { device: "prod-2".into(), path: "/var/log/api/app.log".into(), starting_time: None },
             SourceSpec::RemoteCommand { device: "prod-2".into(), command: "kubectl logs -f worker".into() },
-            SourceSpec::LiveGlob { device: "prod-2".into(), dir: "/var/log/api/".into(), pattern: "*.log".into(), stopped: true },
+            SourceSpec::LiveGlob { device: "prod-2".into(), dir: "/var/log/api/".into(), pattern: "*.log".into(), stopped: true, files: None },
+            SourceSpec::LiveGlob { device: "prod-2".into(), dir: "/var/log/api/".into(), pattern: "*.log".into(), stopped: true, files: Some(vec!["/var/log/api/app.log".into()]) },
+            SourceSpec::LiveGlob { device: "prod-2".into(), dir: "/var/log/api/".into(), pattern: "*.log".into(), stopped: true, files: Some(Vec::new()) },
         ] {
             round_trip(&s);
         }
+    }
+
+    #[test]
+    fn a_live_glob_saved_before_its_files_were_kept_reads_as_not_knowing_them() {
+        let old: SourceSpec = serde_json::from_str(r#"{"LiveGlob":{"device":"prod-2","dir":"/var/log/api/","pattern":"*.log","stopped":true}}"#).unwrap();
+        assert_eq!(old, SourceSpec::LiveGlob { device: "prod-2".into(), dir: "/var/log/api/".into(), pattern: "*.log".into(), stopped: true, files: None });
+        let had = SourceSpec::LiveGlob { device: "prod-2".into(), dir: "/var/log/api/".into(), pattern: "*.log".into(), stopped: true, files: Some(vec!["/var/log/api/app.log".into()]) };
+        assert!(had.same_as(&old) && old.same_as(&had) && had.is_glob("prod-2", "/var/log/api/", "*.log"));
+        assert!(!had.is_glob("prod-2", "/var/log/api/", "app-*.log"));
     }
 
     #[test]

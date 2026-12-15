@@ -147,6 +147,155 @@ pub(crate) fn value_at_head(step: &str, spec: &str) -> bool {
     })
 }
 
+/// Shell words a command stands after (`if`, `!`, `time` …): the command is
+/// the word after them.
+const KEYWORDS: [&str; 11] = ["!", "{", "if", "then", "do", "else", "elif", "while", "until", "time", "command"];
+
+/// Whether `word` sets a variable before the command (`NAME=value`).
+fn assigns(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(n, _)| !n.is_empty() && !n.starts_with(|c: char| c.is_ascii_digit()) && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+}
+
+/// The words of a step as a shell roughly splits them, in parts: a part
+/// ends at `;` `&` `|` `(` `)` a backquote or a line's end, a word at a
+/// space; quoted text (`'…'`, `"…"`) stays in its word, quotes and all.
+fn shell_parts(step: &str) -> Vec<Vec<String>> {
+    let mut parts: Vec<Vec<String>> = Vec::new();
+    let mut part: Vec<String> = Vec::new();
+    let mut word = String::new();
+    let mut quote: Option<char> = None;
+    for c in step.chars() {
+        if let Some(q) = quote {
+            word.push(c);
+            if c == q {
+                quote = None;
+            }
+        } else if c == '\'' || c == '"' {
+            quote = Some(c);
+            word.push(c);
+        } else if ";&|()`\n".contains(c) || c.is_whitespace() {
+            if !word.is_empty() {
+                part.push(std::mem::take(&mut word));
+            }
+            if (!c.is_whitespace() || c == '\n') && !part.is_empty() {
+                parts.push(std::mem::take(&mut part));
+            }
+        } else {
+            word.push(c);
+        }
+    }
+    if !word.is_empty() {
+        part.push(word);
+    }
+    if !part.is_empty() {
+        parts.push(part);
+    }
+    parts
+}
+
+/// Whether option `opt` of `runner` takes the next word as its value
+/// (`sudo -u root`, `ssh -p 2222`), so that word is not the command.
+fn takes_value(runner: &str, opt: &str) -> bool {
+    let with: &[&str] = match runner {
+        "sudo" => &["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-T", "-U"],
+        "xargs" => &["-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"],
+        "env" => &["-u", "-C", "-S"],
+        "exec" => &["-a"],
+        "watch" => &["-n"],
+        "ssh" => &["-B", "-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l", "-m", "-O", "-o", "-p", "-Q", "-R", "-S", "-W", "-w"],
+        "sh" | "bash" | "zsh" | "dash" | "ksh" => &["-o"],
+        _ => &[],
+    };
+    with.contains(&opt)
+}
+
+/// Past the options of `runner` from word `j` (and the value of those that
+/// take one, and `--`): where its next word is.
+fn past_options(words: &[String], mut j: usize, runner: &str) -> usize {
+    while let Some(w) = words.get(j) {
+        if w == "--" {
+            return j + 1;
+        }
+        if !w.starts_with('-') || w.len() < 2 {
+            break;
+        }
+        j += if takes_value(runner, w) { 2 } else { 1 };
+    }
+    j
+}
+
+/// In one part of a step (its words): the value (`hole_in` names it) a
+/// shell runs as a command, and what it goes after (`sh -c`, `sudo`,
+/// `ssh prod-2` …). Only there: a value as an argument, or passed to
+/// `sh -c '…'` as `$1`, is not one.
+fn runs_value(words: &[String], hole_in: &dyn Fn(&str) -> Option<String>) -> Option<(String, String)> {
+    let mut i = 0;
+    loop {
+        while words.get(i).is_some_and(|w| assigns(w) || KEYWORDS.contains(&w.as_str())) {
+            i += 1;
+        }
+        let cmd = words.get(i)?.as_str();
+        let base = cmd.rsplit('/').next().unwrap_or(cmd);
+        match base {
+            // `sh -c '…'`: the word after the options is shell code.
+            "sh" | "bash" | "zsh" | "dash" | "ksh" => {
+                let j = past_options(words, i + 1, base);
+                let c = words[i + 1..j.min(words.len())].iter().any(|w| w.starts_with('-') && !w.starts_with("--") && w[1..].contains('c'));
+                if !c {
+                    return None;
+                }
+                let hole = hole_in(words.get(j)?.as_str())?;
+                return Some((hole, format!("{base} -c")));
+            }
+            // Every word after `eval` is shell code.
+            "eval" => {
+                let hole = words[i + 1..].iter().find_map(|w| hole_in(w.as_str()))?;
+                return Some((hole, "eval".to_string()));
+            }
+            // The word after these (past options and `NAME=value`s) is a command they run.
+            "sudo" | "xargs" | "env" | "exec" | "nohup" | "watch" | "ssh" => {
+                let mut j = past_options(words, i + 1, base);
+                let mut runner = base.to_string();
+                if base == "ssh" {
+                    runner = format!("ssh {}", words.get(j)?);
+                    j = past_options(words, j + 1, base);
+                }
+                while words.get(j).is_some_and(|w| assigns(w)) {
+                    j += 1;
+                }
+                if let Some(hole) = hole_in(words.get(j)?.as_str()) {
+                    return Some((hole, runner));
+                }
+                // The command it runs may run one too (`sudo sh -c '{1}'`).
+                i = j;
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// What the Terminal Command form says under a step that puts a value
+/// (`{1}`, `{args}`, a `{name}` of `spec`) where a shell runs it as a
+/// command: after `sh -c`, `bash -c`, `zsh -c`, `eval`, `sudo`, `xargs`,
+/// `env`, `exec`, `nohup`, `watch`, or as the command of `ssh <host>`
+/// ("{1} goes after `sh -c`: a value typed there runs as a command").
+/// Only a warning to the author: nothing is refused (commands-review 17).
+/// `None`: no value is there. A `/` step is another command's: its words
+/// are that command's values.
+pub fn shell_runs_value(step: &str, spec: &str) -> Option<String> {
+    let mut holes: Vec<String> = arg_names(spec).iter().map(|n| format!("{{{n}}}")).collect();
+    holes.extend((1..=9).map(|i| format!("{{{i}}}")));
+    holes.push("{args}".to_string());
+    let hole_in = |word: &str| holes.iter().find(|h| word.contains(h.as_str())).cloned();
+    let step = step.trim_start();
+    if step.starts_with('/') {
+        return None;
+    }
+    let step = step.strip_prefix('!').unwrap_or(step);
+    let (hole, runner) = shell_parts(step).iter().find_map(|words| runs_value(words, &hole_in))?;
+    Some(format!("{hole} goes after `{runner}`: a value typed there runs as a command"))
+}
+
 /// `{device}` and `{user}` of the Device a step runs on, then each of its
 /// Device Variables (`{log_dir}`).
 fn fill_device(step: &str, dev: Option<&Device>) -> String {
@@ -436,6 +585,63 @@ mod tests {
         // `{name}` is a value only when the command takes it.
         assert!(!value_at_head("{other} x", "<service>"));
         assert!(value_at_head("{other} x", "<other>"));
+    }
+
+    #[test]
+    fn a_value_a_shell_runs_as_a_command_is_warned() {
+        let warn = |step: &str| shell_runs_value(step, "<service>");
+        assert_eq!(warn("sh -c {1}").as_deref(), Some("{1} goes after `sh -c`: a value typed there runs as a command"));
+        assert_eq!(warn("bash -lc 'systemctl restart {service}'").as_deref(), Some("{service} goes after `bash -c`: a value typed there runs as a command"));
+        for (step, runner) in [
+            ("zsh -c \"{args}\"", "zsh -c"),
+            ("/bin/sh -c {1}", "sh -c"),
+            ("bash -o pipefail -c '{1} | head'", "bash -c"),
+            ("eval {1}", "eval"),
+            ("eval echo {service}", "eval"),
+            ("sudo {1}", "sudo"),
+            ("sudo -u root {1}", "sudo"),
+            ("ls | xargs {1}", "xargs"),
+            ("env FOO=1 {1}", "env"),
+            ("exec {service}", "exec"),
+            ("nohup {1} &", "nohup"),
+            ("watch -n 5 {1}", "watch"),
+            ("ssh prod-2 {1}", "ssh prod-2"),
+            ("ssh -p 2222 prod-2 {1} --now", "ssh prod-2"),
+            ("sudo sh -c '{1}'", "sh -c"),
+            ("cd /tmp && bash -c \"x; {1}\"", "bash -c"),
+            ("!sh -c {1}", "sh -c"),
+            ("if true; then sudo {1}; fi", "sudo"),
+        ] {
+            let w = warn(step).unwrap_or_else(|| panic!("no warning: {step}"));
+            assert!(w.contains(&format!("after `{runner}`")), "{step}: {w}");
+        }
+        // A value as an argument, or passed to the shell as `$1`: nothing said.
+        for step in [
+            "systemctl restart {service}",
+            "sudo systemctl restart {service}",
+            "sh -c 'echo $1' _ {1}",
+            "sh -c uptime {1}",
+            "sh {1}",
+            "sudo -u {1} ls",
+            "ssh {1} uptime",
+            "env FOO={1} ls",
+            "watch -n {1} uptime",
+            "echo sh -c {1}",
+            "xargs -I {} sh -c 'echo {}'",
+            "sh -c 'echo {other}'",
+            "/restart {1}",
+            "{1}",
+            "",
+        ] {
+            assert_eq!(warn(step), None, "{step}");
+        }
+    }
+
+    #[test]
+    fn a_step_splits_as_a_shell_reads_it() {
+        let parts = shell_parts("a 'b; c' && d \"e f\"|g");
+        assert_eq!(parts, vec![vec!["a".to_string(), "'b; c'".to_string()], vec!["d".to_string(), "\"e f\"".to_string()], vec!["g".to_string()]]);
+        assert!(shell_parts("  ").is_empty());
     }
 
     fn prod() -> Device {

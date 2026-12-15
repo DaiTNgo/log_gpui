@@ -77,10 +77,24 @@ pub fn device_for(w: Ws, view: ViewId, args: &Value) -> Option<String> {
     untracked(|| crate::live::device_of(w, id)).filter(|d| d != crate::os_words::LOCAL_DEVICE)
 }
 
-/// Whether a Terminal Command could run over MCP on View `view` now (for
-/// `list_commands`): Allow devices on, and a Device to run on that agents
-/// may use. Without `args` the Device is the view's own, if any.
-pub fn runnable(w: Ws, view: ViewId) -> Result<(), String> {
+/// Why an agent never runs `/name`: it asks before running (itself, or a
+/// command its steps run), and only the user answers that (commands-review
+/// 03, 15). `None`: it does not ask.
+pub fn asks_user(w: Ws, name: &str) -> Option<String> {
+    let asker = untracked(|| w.term.loaded.with(|l| l.asker(name)))?;
+    let via = if asker == name { String::new() } else { format!(" (via /{asker})") };
+    Some(format!("/{name} asks before running{via}: only the user runs it"))
+}
+
+/// Whether the Terminal Command `/name` could run over MCP on View `view`
+/// now (for `list_commands`): it does not ask before running, Allow devices
+/// is on, and a Device to run on that agents may use. Without `args` the
+/// Device is the view's own, if any.
+pub fn runnable(w: Ws, view: ViewId, name: &str) -> Result<(), String> {
+    // Whatever is switched on, an agent never runs it: said first.
+    if let Some(why) = asks_user(w, name) {
+        return Err(why);
+    }
     gate(w, Level::Devices, None)?;
     match device_for(w, view, &Value::Null) {
         Some(d) => gate(w, Level::Devices, Some(&d)),
@@ -145,7 +159,7 @@ pub fn start(w: Ws, view: ViewId, id: &str, args: &Value, out: Outcome) -> Resul
         return Err(format!("there is no Terminal Command /{name} now (list_commands gives them)"));
     };
     // "Ask before running" is the user's question: an agent cannot answer it (commands-review 03).
-    if cmd.ask || untracked(|| w.term.loaded.with(|l| l.asks(name))) {
+    if cmd.ask || asks_user(w, name).is_some() {
         return Err(format!("/{name} asks the user before it runs: an agent cannot answer that, so the user must run it in the app"));
     }
     let words: Vec<String> = match args.get("args") {

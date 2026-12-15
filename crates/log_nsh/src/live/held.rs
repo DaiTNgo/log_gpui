@@ -57,9 +57,11 @@ pub enum Top {
     Loading { want: usize, got: usize },
     /// More lines held than the Live Window: new lines no longer push them out.
     Extended,
-    /// Held from the first line of the file; an earlier Generation (a Rotated
-    /// File) is on the Device.
-    Generation(EarlierFile),
+    /// Held from the first line of `top`, the file of the oldest line held
+    /// (the file followed, or a Rotated File read above it); `next`, the
+    /// Generation before it (a Rotated File), is on the Device: Load more
+    /// reads it.
+    Generation { top: String, next: EarlierFile },
     /// As many lines held as the Full Read Limit.
     Limit,
     /// Cleared at this time; this many lines were freed.
@@ -107,6 +109,10 @@ pub struct LiveFile {
     /// Older lines are on the Device and not held.
     older_left: bool,
     earlier: Option<EarlierFile>,
+    /// Where the lines of each earlier Generation held, read from a Rotated
+    /// File, end (by position in the file), with the name of that file: the
+    /// lines above the position, up to the one before it, came from it.
+    generations: BTreeMap<usize, String>,
     cleared: Option<(String, usize)>,
     /// Load more: the lines held when it started, and how many it reads.
     loading: Option<(usize, usize)>,
@@ -163,6 +169,7 @@ impl LiveFile {
             window,
             older_left: false,
             earlier: None,
+            generations: BTreeMap::new(),
             cleared: None,
             loading: None,
             lost: None,
@@ -274,6 +281,18 @@ impl LiveFile {
         self.handle.send(c);
     }
 
+    /// The name of the file the oldest line held came from: the Rotated File
+    /// of the earliest Generation read above, else the file followed.
+    pub fn top_file(&self) -> &str {
+        self.generations.values().next().map_or(self.name.as_str(), String::as_str)
+    }
+
+    /// Load more can read older lines of it: of the file followed, or of
+    /// its Rotated Files.
+    fn more_on_device(&self) -> bool {
+        self.older_left || self.earlier.is_some()
+    }
+
     /// What the Break above the oldest line says.
     pub fn top(&self, limits: &Limits) -> Top {
         if let Some((at, freed)) = &self.cleared {
@@ -287,7 +306,7 @@ impl LiveFile {
         }
         if !self.older_left {
             return match &self.earlier {
-                Some(e) => Top::Generation(e.clone()),
+                Some(e) => Top::Generation { top: self.top_file().to_string(), next: e.clone() },
                 None => Top::Start,
             };
         }
@@ -329,6 +348,14 @@ impl LiveFile {
                 (p >= 0).then_some((p as usize, t))
             })
             .collect();
+        // A Generation none of whose lines is held any more is gone.
+        self.generations = std::mem::take(&mut self.generations)
+            .into_iter()
+            .filter_map(|(pos, name)| {
+                let p = pos as isize + by;
+                (p > 0).then_some((p as usize, name))
+            })
+            .collect();
     }
 
     /// Older lines above everything held.
@@ -361,6 +388,7 @@ impl LiveFile {
         self.handle = handle;
         self.set(Vec::new(), 0);
         self.breaks.clear();
+        self.generations.clear();
         self.window = window;
         self.older_left = false;
         self.loading = None;
@@ -404,16 +432,32 @@ impl LiveFile {
                 }
                 true
             }
-            SourceEvent::Earlier { start, lines, .. } => {
+            SourceEvent::Earlier { start, lines, reached_start, .. } => {
+                if self.cleared.is_some() {
+                    return false;
+                }
                 let n = lines.len();
+                // The lines below these came from the file of the oldest
+                // line held until now, not always the file followed.
+                let below = self.top_file().to_string();
                 self.prepend(&lines);
                 if let Some(s) = start {
-                    self.breaks.insert(n, format!("{} · {} ends here; the lines below are {}", self.shown_label(), s.name, self.name));
+                    self.breaks.insert(n, format!("{} · {} ends here; the lines below are {below}", self.shown_label(), s.name));
+                    self.generations.insert(n, s.name);
+                }
+                // Load more reads the rest of a Rotated File read in part.
+                self.older_left = !reached_start;
+                if let Some((from, want)) = self.loading {
+                    if self.held() >= from + want {
+                        self.loading = None;
+                    }
                 }
                 true
             }
             SourceEvent::EarlierAvailable(f) => {
                 self.earlier = f;
+                // Told after each Rotated File read: this Load more is over.
+                self.loading = None;
                 false
             }
             SourceEvent::Break { kind } => match kind {
@@ -748,6 +792,7 @@ impl LiveSpace {
             freed += n;
             f.set(Vec::new(), 0);
             f.breaks.clear();
+            f.generations.clear();
             f.cleared = Some((at.clone(), n));
             f.loading = None;
             f.older_left = false;
@@ -764,7 +809,7 @@ impl LiveSpace {
         let limits = self.limits;
         let (mut reading, mut at_limit) = (0, 0);
         for f in &mut self.files {
-            if f.is_command() || f.cleared.is_some() || !f.older_left || f.loading.is_some() {
+            if f.is_command() || f.cleared.is_some() || !f.more_on_device() || f.loading.is_some() {
                 continue;
             }
             let held = f.held();
@@ -783,7 +828,7 @@ impl LiveSpace {
 
     /// Whether Load more can read anything now.
     pub fn can_load_more(&self) -> bool {
-        self.files.iter().any(|f| !f.is_command() && f.cleared.is_none() && f.older_left && f.loading.is_none() && f.held() < self.limits.full)
+        self.files.iter().any(|f| !f.is_command() && f.cleared.is_none() && f.more_on_device() && f.loading.is_none() && f.held() < self.limits.full)
     }
 
     /// Stops Load more, keeping the lines read so far.
@@ -1071,6 +1116,7 @@ impl LiveSpace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use log_core::live::source::EarlierStart;
 
     fn fake(window: usize) -> (LiveFile, async_channel::Sender<SourceEvent>, async_channel::Receiver<SourceCommand>) {
         let (tx, events) = async_channel::unbounded();
@@ -1262,6 +1308,42 @@ mod tests {
         tx.try_send(SourceEvent::Append { lines: lines(6, 7), bytes: vec![], streams: None }).unwrap();
         s.pump();
         assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["api line 6"]);
+    }
+
+    #[test]
+    fn load_more_goes_on_into_rotated_files_and_breaks_name_their_own_file() {
+        let (f, tx, rx) = fake(10);
+        let mut s = LiveSpace::new("prod-2".into(), Limits { window: 10, step: 2, full: 20 });
+        s.add(f);
+        tx.try_send(SourceEvent::Tail { lines: lines(4, 6), generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+        tx.try_send(SourceEvent::EarlierAvailable(Some(EarlierFile::new("app.log.1", 60, false)))).unwrap();
+        s.pump();
+        assert_eq!(s.files[0].top(&s.limits), Top::Generation { top: "app.log".into(), next: EarlierFile::new("app.log.1", 60, false) });
+        // Load more reads on into app.log.1, here in part: Load more again reads the rest.
+        assert_eq!(s.load_more(None), (1, 0));
+        assert_eq!(rx.try_recv().unwrap(), SourceCommand::SetWindow(4));
+        tx.try_send(SourceEvent::Earlier { start: Some(EarlierStart::new("app.log.1", None)), lines: lines(2, 4), bytes: vec![], last_line_no: Some(3), reached_start: false }).unwrap();
+        tx.try_send(SourceEvent::EarlierAvailable(None)).unwrap();
+        s.pump();
+        assert_eq!(s.files[0].top(&s.limits), Top::Left);
+        assert_eq!(s.files[0].top_file(), "app.log.1");
+        assert_eq!(s.load_more(None), (1, 0));
+        assert_eq!(rx.try_recv().unwrap(), SourceCommand::SetWindow(6));
+        tx.try_send(SourceEvent::Earlier { start: None, lines: lines(1, 2), bytes: vec![], last_line_no: None, reached_start: true }).unwrap();
+        tx.try_send(SourceEvent::EarlierAvailable(Some(EarlierFile::new("app.log.2", 30, false)))).unwrap();
+        s.pump();
+        // The top names the file of the oldest line held, app.log.1, not app.log.
+        assert_eq!(s.files[0].top(&s.limits), Top::Generation { top: "app.log.1".into(), next: EarlierFile::new("app.log.2", 30, false) });
+        // app.log.2 above: its Break says the lines below are app.log.1's.
+        assert_eq!(s.load_more(None), (1, 0));
+        tx.try_send(SourceEvent::Earlier { start: Some(EarlierStart::new("app.log.2", None)), lines: lines(0, 1), bytes: vec![], last_line_no: Some(1), reached_start: true }).unwrap();
+        tx.try_send(SourceEvent::EarlierAvailable(None)).unwrap();
+        s.pump();
+        assert_eq!(s.files[0].top(&s.limits), Top::Start);
+        let b = &s.files[0].breaks;
+        assert!(b[&1].ends_with("app.log.2 ends here; the lines below are app.log.1"), "{b:?}");
+        assert!(b[&4].ends_with("app.log.1 ends here; the lines below are app.log"), "{b:?}");
+        assert_eq!(msgs(&s.build(8, 2).unwrap())[0], "api line 0");
     }
 
     #[test]
