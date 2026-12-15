@@ -5,7 +5,9 @@
 //! and its Bookmark stays; a glob edited to a narrower one previews
 //! `+0 files · −1 file · 2 kept`, keeps the files still matching untouched
 //! and removes the other; a stopped glob adds no new file until it is
-//! resumed, and stays stopped when its Log Space opens again. Its own test
+//! resumed, and stays stopped when its Log Space opens again, following
+//! only the files it had (a file that came meanwhile joins on Resume
+//! watching, devices-review 14). Its own test
 //! binary: the config folder and the fake are per process. Needs the
 //! `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
 
@@ -207,24 +209,30 @@ fn edit_remote_files_and_live_globs() {
     pick(&mut app, &row, "Resume watching");
     until(&mut app, "resumed", |a| has(a, "api line 63"));
 
-    // ---- Stopped, it stays so when its Log Space opens again.
+    // ---- Stopped, it stays so when its Log Space opens again, and follows only the files it had.
     pick(&mut app, &row, "Stop watching");
     app.press(&format!("id:close-tab-{id}")).unwrap();
     until(&mut app, "closed", |a| !shows(a, &format!("id:tab-{id}")));
+    // app-4.log comes while it is closed: it matches, but the glob is stopped.
+    fake.put(&format!("{G}app-4.log"), &line(64, "INFO"));
     app.right_click(&row).unwrap();
     settle(&mut app, 100);
     let items = menu(&app);
     assert!(items.iter().any(|x| x == "Resume watching") && !items.iter().any(|x| x.starts_with("Edit")), "{items:?}");
     app.close_menu().unwrap();
     app.press(&row).unwrap();
-    until(&mut app, "open again", |a| shows(a, &format!("id:tab-{id}")) && has(a, "api line 60"));
+    until(&mut app, "open again", |a| shows(a, &format!("id:tab-{id}")) && has(a, "api line 60") && has(a, "api line 61") && has(a, "api line 63"));
     fake.put(&format!("{G}app-5.log"), &line(65, "INFO"));
     settle(&mut app, 2500);
+    assert!(!has(&app, "api line 64"), "opened again, a stopped glob reads only the files it had: {:?}", texts(&app));
     assert!(!has(&app, "api line 65"), "still stopped: {:?}", texts(&app));
     app.right_click(&row).unwrap();
     settle(&mut app, 100);
     assert!(menu(&app).iter().any(|x| x == "Resume watching"), "{:?}", menu(&app));
     app.close_menu().unwrap();
+    // Resumed, the files that came meanwhile join at once.
+    pick(&mut app, &row, "Resume watching");
+    until(&mut app, "resumed after opening again", |a| has(a, "api line 64") && has(a, "api line 65"));
 
     let _ = std::fs::remove_dir_all(&root);
 }
