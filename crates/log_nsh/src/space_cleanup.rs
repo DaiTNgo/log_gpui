@@ -1,6 +1,8 @@
 //! What the app made for a removed Log Space, cleared once its Undo is gone:
-//! its Remote Copies (in the Device copies folder) and its Archive Entries
-//! (in the archive cache) that no other Log Space uses.
+//! its Remote Copies (in the Device copies folder) that no other Log Space
+//! uses. An Unpacked File (the file an Archive was unpacked to, beside it or
+//! under `Extracted/`) is the user's: it is never deleted, with or without
+//! another Log Space reading it.
 //!
 //! Remove Log Space keeps the Log Space for its Undo ([`removed`]). When the
 //! note with that Undo goes (it timed out, another note took its place, or
@@ -72,12 +74,10 @@ fn expire(w: Ws, gone: impl Fn(&Pending) -> bool) {
     let mut keep: Vec<SpaceEntry> = w.spaces.get_untracked();
     PENDING.with(|p| keep.extend(p.borrow().iter().map(|x| x.entry.clone())));
     let copies = crate::devices::copies_root();
-    let cache = crate::archives::cache_root();
     let index = crate::index_cache::root();
     for e in &ended {
-        // Found before the Archive Entries go: where they were unpacked is forgotten with them.
-        let indexed = indexed_files(e, &keep, &cache);
-        clear(e, &keep, &copies, &cache);
+        let indexed = indexed_files(e, &keep);
+        clear(e, &keep, &copies);
         for p in &indexed {
             crate::index_cache::remove_in(&index, p);
         }
@@ -85,26 +85,18 @@ fn expire(w: Ws, gone: impl Fn(&Pending) -> bool) {
 }
 
 /// The files of the removed Log Space `gone` that none of `keep` reads,
-/// whose Index Caches go with it: its local files (they stay; only what
-/// the app kept of them goes), Remote Copies and Archive Entries (the
-/// archive cache `cache` has them).
-pub fn indexed_files(gone: &SpaceEntry, keep: &[SpaceEntry], cache: &Path) -> Vec<PathBuf> {
+/// whose Index Caches go with it: its local files (Unpacked Files too: they
+/// stay, only what the app kept of them goes) and Remote Copies.
+pub fn indexed_files(gone: &SpaceEntry, keep: &[SpaceEntry]) -> Vec<PathBuf> {
     let used = |s: &SourceSpec| keep.iter().any(|e| e.sources.iter().any(|k| same_data(k, s)));
-    gone.sources
-        .iter()
-        .filter(|s| !used(s))
-        .filter_map(|s| match s {
-            SourceSpec::ArchiveEntry { archive, inner } => crate::archives::unpacked(archive, inner)
-                .or_else(|| log_core::archive_cache::dir_of(cache, archive).ok().map(|d| log_core::archive_cache::entry_path(&d, inner))),
-            other => data_of(other),
-        })
-        .collect()
+    gone.sources.iter().filter(|s| !used(s)).filter_map(data_of).collect()
 }
 
-/// Deletes the Remote Copies (under `copies`) and Archive Entries (under
-/// `cache`) of the removed Log Space `gone` that none of `keep` uses. How
-/// many files went.
-pub fn clear(gone: &SpaceEntry, keep: &[SpaceEntry], copies: &Path, cache: &Path) -> usize {
+/// Deletes the Remote Copies (under `copies`) of the removed Log Space
+/// `gone` that none of `keep` uses. How many files went. A local file is
+/// never deleted, an Unpacked File included (whether beside its Archive or
+/// under `Extracted/`).
+pub fn clear(gone: &SpaceEntry, keep: &[SpaceEntry], copies: &Path) -> usize {
     let used = |s: &SourceSpec| keep.iter().any(|e| e.sources.iter().any(|k| same_data(k, s)));
     let mut deleted = 0;
     for s in gone.sources.iter().filter(|s| !used(s)) {
@@ -115,43 +107,23 @@ pub fn clear(gone: &SpaceEntry, keep: &[SpaceEntry], copies: &Path, cache: &Path
                     prune_dirs(data_path, copies);
                 }
             }
-            SourceSpec::ArchiveEntry { archive, inner } => {
-                // Where it was unpacked in this run (the Archive may be gone), else where the cache puts it.
-                let at = crate::archives::unpacked(archive, inner).or_else(|| log_core::archive_cache::dir_of(cache, archive).ok().map(|d| log_core::archive_cache::entry_path(&d, inner)));
-                if let Some(p) = at.filter(|p| inside(p, cache)) {
-                    if std::fs::remove_file(&p).is_ok() {
-                        deleted += 1;
-                    }
-                    crate::archives::forget(&p);
-                    // Only an empty folder goes.
-                    if let Some(dir) = p.parent().filter(|d| inside(d, cache)) {
-                        let _ = std::fs::remove_dir(dir);
-                    }
-                }
-            }
-            SourceSpec::Local(_) | SourceSpec::RemoteFile { .. } | SourceSpec::RemoteCommand { .. } | SourceSpec::LiveGlob { .. } => {}
+            // An old Archive Entry read the archive cache, which the start-up sweep clears.
+            SourceSpec::Local(_) | SourceSpec::ArchiveEntry { .. } | SourceSpec::RemoteFile { .. } | SourceSpec::RemoteCommand { .. } | SourceSpec::LiveGlob { .. } => {}
         }
     }
     deleted
 }
 
-/// Whether `a` and `b` read the same data the app keeps (a Remote Copy, or
-/// an Archive Entry); a plain local path of that data counts too.
+/// Whether `a` and `b` read the same data the app keeps (a Remote Copy); a
+/// plain local path of that data counts too.
 fn same_data(a: &SourceSpec, b: &SourceSpec) -> bool {
-    match (a, b) {
-        (SourceSpec::ArchiveEntry { archive: x, inner: i }, SourceSpec::ArchiveEntry { archive: y, inner: j }) => x == y && i == j,
-        _ => match (data_of(a), data_of(b)) {
-            (Some(x), Some(y)) => x == y,
-            _ => false,
-        },
-    }
+    matches!((data_of(a), data_of(b)), (Some(x), Some(y)) if x == y)
 }
 
 fn data_of(s: &SourceSpec) -> Option<PathBuf> {
     match s {
         SourceSpec::Local(p) => Some(p.clone()),
         SourceSpec::RemoteCopy { data_path, .. } => Some(data_path.clone()),
-        SourceSpec::ArchiveEntry { archive, inner } => crate::archives::unpacked(archive, inner),
         _ => None,
     }
 }
@@ -202,33 +174,36 @@ mod tests {
         let rc = |p: &Path, on: &str| SourceSpec::RemoteCopy { device: "web1".into(), path: on.into(), data_path: p.to_path_buf() };
         let gone = entry(1, vec![rc(&alone, "/app/app.log"), rc(&shared, "/app/db.log")]);
         let keep = vec![entry(2, vec![rc(&shared, "/app/db.log")])];
-        assert_eq!(clear(&gone, &keep, &copies, &root.join("archive-cache")), 1);
+        assert_eq!(clear(&gone, &keep, &copies), 1);
         assert!(!alone.exists() && shared.exists());
         // Its folders go only once empty, never the copies folder itself.
         assert!(alone.parent().unwrap().exists());
-        assert_eq!(clear(&entry(3, vec![rc(&shared, "/app/db.log")]), &[], &copies, &root.join("archive-cache")), 1);
+        assert_eq!(clear(&entry(3, vec![rc(&shared, "/app/db.log")]), &[], &copies), 1);
         assert!(!copies.join("web1").exists() && copies.exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn a_shared_archive_entry_stays_in_the_cache() {
-        let root = tmp("archive");
-        let cache = root.join("archive-cache");
-        let archive = root.join("logs.tar.gz");
-        std::fs::write(&archive, "not read").unwrap();
-        let dir = log_core::archive_cache::dir_of(&cache, &archive).unwrap();
-        std::fs::create_dir_all(&dir).unwrap();
-        let a = log_core::archive_cache::entry_path(&dir, "a.log");
-        let b = log_core::archive_cache::entry_path(&dir, "b.log");
-        std::fs::write(&a, "a").unwrap();
-        std::fs::write(&b, "b").unwrap();
-        let ae = |inner: &str| SourceSpec::ArchiveEntry { archive: archive.clone(), inner: inner.into() };
-        // "A" and "B" both have a.log; "A" alone has b.log.
-        let gone = entry(1, vec![ae("a.log"), ae("b.log")]);
-        let keep = vec![entry(2, vec![ae("a.log")])];
-        assert_eq!(clear(&gone, &keep, &root.join("device-copies"), &cache), 1);
-        assert!(a.exists() && !b.exists() && archive.exists());
+    fn an_unpacked_file_is_never_deleted_beside_its_archive_or_under_extracted() {
+        let root = tmp("unpacked");
+        // The cache folder holds the copies, the old archive cache and `Extracted/`.
+        let copies = root.join("device-copies");
+        std::fs::create_dir_all(&copies).unwrap();
+        let beside = root.join("Downloads/bundle/var/log/app.log");
+        let extracted = root.join("Extracted/bundle/app.log");
+        let shared = root.join("Downloads/bundle/other.log");
+        for p in [&beside, &extracted, &shared] {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x").unwrap();
+        }
+        // And an Archive Entry of an older version: it has nothing the app deletes either.
+        let old = SourceSpec::ArchiveEntry { archive: root.join("Downloads/bundle.zip"), inner: "var/log/app.log".into() };
+        let gone = entry(1, vec![SourceSpec::Local(beside.clone()), SourceSpec::Local(extracted.clone()), SourceSpec::Local(shared.clone()), old]);
+        // Whether another Log Space reads one or none does.
+        assert_eq!(clear(&gone, &[], &copies), 0);
+        assert_eq!(clear(&gone, &[entry(2, vec![SourceSpec::Local(shared.clone())])], &copies), 0);
+        assert!(beside.exists() && extracted.exists() && shared.exists());
+        assert!(beside.parent().unwrap().exists() && root.join("Extracted").exists(), "and no folder");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -244,7 +219,7 @@ mod tests {
         }
         let gone = entry(1, vec![SourceSpec::Local(alone.clone()), SourceSpec::Local(shared.clone())]);
         let keep = vec![entry(2, vec![SourceSpec::Local(shared.clone())])];
-        let files = indexed_files(&gone, &keep, &root.join("archive-cache"));
+        let files = indexed_files(&gone, &keep);
         assert_eq!(files, vec![alone.clone()]);
         for p in &files {
             crate::index_cache::remove_in(&store.root, p);
@@ -267,7 +242,7 @@ mod tests {
             SourceSpec::RemoteCopy { device: "web1".into(), path: "/x".into(), data_path: mine.clone() },
             SourceSpec::RemoteCopy { device: "web1".into(), path: "/x".into(), data_path: climbs },
         ]);
-        assert_eq!(clear(&gone, &[], &copies, &root.join("archive-cache")), 0);
+        assert_eq!(clear(&gone, &[], &copies), 0);
         assert!(mine.exists());
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -31,7 +31,10 @@ use std::sync::Arc;
 pub enum SourceSpec {
     /// A file on this computer.
     Local(PathBuf),
-    /// An entry of an Archive on this computer, unpacked into the archive cache.
+    /// An entry of an Archive on this computer, as saved by an older version
+    /// (the entry was read from the archive cache). Read only: opening the
+    /// Log Space unpacks it beside the Archive and the file becomes a
+    /// [`SourceSpec::Local`] (an Unpacked File); nothing writes this any more.
     ArchiveEntry { archive: PathBuf, inner: String },
     /// A Remote File read whole once into the app's data folder (`data_path`).
     RemoteCopy { device: String, path: String, data_path: PathBuf },
@@ -55,12 +58,10 @@ pub enum SourceSpec {
 }
 
 impl SourceSpec {
-    /// What a file of a Static Log Space read from `path` is: an Archive
-    /// Entry, a Remote Copy (under the Device copies folder), or a local file.
+    /// What a file of a Static Log Space read from `path` is: a Remote Copy
+    /// (under the Device copies folder), or a local file (an Unpacked File
+    /// is one).
     pub fn of_path(path: &Path) -> Self {
-        if let Some(o) = crate::archives::origin(path) {
-            return SourceSpec::ArchiveEntry { archive: o.archive, inner: o.entry };
-        }
         let copies = crate::devices::copies_root();
         if let Ok(rest) = path.strip_prefix(&copies) {
             let mut parts = rest.components();
@@ -76,23 +77,23 @@ impl SourceSpec {
     }
 
     /// The file on this computer it is read from (None: a Live source, or an
-    /// Archive Entry not unpacked in this run).
+    /// old Archive Entry, which has none until it is unpacked on opening).
     pub fn local_path(&self) -> Option<PathBuf> {
         match self {
             SourceSpec::Local(p) => Some(p.clone()),
-            SourceSpec::ArchiveEntry { archive, inner } => crate::archives::unpacked(archive, inner),
             SourceSpec::RemoteCopy { data_path, .. } => Some(data_path.clone()),
-            SourceSpec::RemoteFile { .. } | SourceSpec::RemoteCommand { .. } | SourceSpec::LiveGlob { .. } => None,
+            SourceSpec::ArchiveEntry { .. } | SourceSpec::RemoteFile { .. } | SourceSpec::RemoteCommand { .. } | SourceSpec::LiveGlob { .. } => None,
         }
     }
 
-    /// The file on this computer to read it from, made ready: an Archive
-    /// Entry gone from the archive cache is unpacked again from its Archive.
-    /// When it cannot be (the Archive is gone too), a path that is not there,
-    /// so the file reads as missing. None: a Live source. Blocking.
+    /// The file on this computer to read it from, made ready: an old Archive
+    /// Entry is unpacked beside its Archive (an Unpacked File; the Log Space
+    /// then keeps it as a local file, see [`SpaceEntry::read_from`]). When it
+    /// cannot be (the Archive is gone, or no longer holds it), a path that is
+    /// not there, so the file reads as missing. None: a Live source. Blocking.
     pub fn open_path(&self) -> Option<PathBuf> {
         match self {
-            SourceSpec::ArchiveEntry { archive, inner } => Some(crate::archives::reopen(archive, inner).unwrap_or_else(|| PathBuf::from(self.label()))),
+            SourceSpec::ArchiveEntry { archive, inner } => Some(crate::archives::unpack_entry(archive, inner).unwrap_or_else(|| PathBuf::from(self.label()))),
             other => other.local_path(),
         }
     }
@@ -357,7 +358,9 @@ impl SpaceEntry {
 
     /// Takes the name, files and their names from `sp`, the Log Space as just read.
     /// A file keeps its [`SourceSpec`] (found by its name) when it was read
-    /// from it, or is missing: an Archive Entry whose Archive is gone stays one.
+    /// from it, or is missing: an old Archive Entry whose Archive is gone stays
+    /// one. An Archive Entry that was unpacked is read from its Unpacked File
+    /// now, so it becomes a local file and the Log Space is saved so.
     pub fn read_from(&mut self, sp: &Arc<Space>) {
         self.name = sp.name.clone();
         if self.kind == SpaceKind::Static {
@@ -760,6 +763,44 @@ mod tests {
         ] {
             round_trip(&s);
         }
+    }
+
+    #[test]
+    fn a_file_read_from_a_path_is_always_a_local_file() {
+        // An Unpacked File is a plain local file: no Archive Entry is made for it any more.
+        for p in ["/x/bundle/var/log/app.log", "/x/logs.tar.gz", "/x/Extracted/bundle/app.log"] {
+            assert_eq!(SourceSpec::of_path(Path::new(p)), SourceSpec::Local(p.into()));
+        }
+        // A file in the Device copies folder is still a Remote Copy.
+        let copy = crate::devices::copies_dir("web1").join("app/app.log");
+        assert!(matches!(SourceSpec::of_path(&copy), SourceSpec::RemoteCopy { .. }), "{copy:?}");
+    }
+
+    #[test]
+    fn an_old_archive_entry_still_reads_and_has_no_file_until_it_is_unpacked() {
+        let old: SourceSpec = serde_json::from_str(r#"{"ArchiveEntry":{"archive":"/x/logs.tar.gz","inner":"logs/a.log"}}"#).unwrap();
+        assert_eq!(old, SourceSpec::ArchiveEntry { archive: "/x/logs.tar.gz".into(), inner: "logs/a.log".into() });
+        assert_eq!(old.local_path(), None);
+        assert_eq!(old.label(), "/x/logs.tar.gz › logs/a.log");
+        // A saved Log Space of older data reads, entry and all.
+        let f = SpacesFile::from_json(r#"{"version":1,"spaces":[{"id":1,"name":"old","kind":"Static","sources":[{"ArchiveEntry":{"archive":"/x/logs.tar.gz","inner":"logs/a.log"}}]}],"tabs":[]}"#).unwrap();
+        assert_eq!(f.spaces[0].sources, vec![old]);
+    }
+
+    #[test]
+    fn an_old_archive_entry_whose_archive_is_gone_opens_as_a_path_that_is_not_there() {
+        let gone = std::env::temp_dir().join(format!("log_nsh_saved_gone_{}", std::process::id())).join("logs.tar.gz");
+        let old = SourceSpec::ArchiveEntry { archive: gone, inner: "logs/a.log".into() };
+        // The old display path, so the file reads as Missing (with Locate…).
+        let at = old.open_path().expect("a path");
+        assert_eq!(at, PathBuf::from(old.label()));
+        assert!(!at.exists());
+        // Locate… then makes it a local file.
+        let mut e = SpaceEntry::new(1, "old".into(), SpaceKind::Static, ViewState::default());
+        e.sources = vec![old];
+        e.names = vec!["a.log".into()];
+        assert!(e.locate(0, Path::new("/tmp/a.log")));
+        assert_eq!(e.sources, vec![SourceSpec::Local("/tmp/a.log".into())]);
     }
 
     #[test]

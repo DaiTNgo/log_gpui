@@ -223,7 +223,6 @@ pub fn App() -> impl IntoElement {
     // Tabs left keep their lines within the Warm Tab Budget (rule 44).
     warm::install(w);
     space_cleanup::install(w);
-    archives::install(w);
     // The MCP Server follows its settings (off by default).
     mcp::install(w);
 

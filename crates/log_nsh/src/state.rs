@@ -12,7 +12,7 @@ use crate::kit::ic;
 use crate::picker::{self, Entry, Recent};
 use crate::saved::{SourceSpec, SpaceEntry, SpaceKind, TabRef, ViewState, schedule_save};
 use crate::search::{Bad, Matches};
-use crate::space::{Space, numbered, space_name as name_of};
+use crate::space::{Space, numbered};
 use log_core::filter::FilterState;
 use nsh_core::element::ElementRef;
 use nsh_core::element::reactive::create_root;
@@ -92,14 +92,77 @@ pub enum ToastAction {
     /// "Make a new one": opens `paths` as a new Static Log Space, even though
     /// one of the same files is there.
     NewSpace { paths: Vec<PathBuf>, name: Option<String>, names: Vec<String> },
+    /// "Show in Finder" (Explorer, Folder) after "Unpacked to …": shows the
+    /// folder an Archive was unpacked into.
+    Reveal { folder: PathBuf },
 }
 
 impl ToastAction {
     pub fn label(&self) -> &'static str {
         match self {
             ToastAction::NewSpace { .. } => "Make a new one",
+            ToastAction::Reveal { .. } => crate::os_words::show_in_label_here(),
         }
     }
+}
+
+/// What a new Log Space of `paths` is called: the Archive's name without its
+/// compression suffix when it is exactly one Archive (`bundle.zip` is
+/// "bundle", ADR-0028), else as [`crate::space::space_name`].
+fn name_of(paths: &[PathBuf]) -> String {
+    match paths {
+        [one] if crate::archives::kind(one).is_some() => crate::archives::space_name(one),
+        _ => crate::space::space_name(paths),
+    }
+}
+
+/// The note after Archives were unpacked: its text and the folder its button
+/// shows. None when nothing was written now and nothing was skipped (the
+/// Unpacked Files were all there already: the open says nothing of it).
+/// A folder that could not be written to, and the entries skipped (a path
+/// too long), are named in it.
+pub(crate) fn unpack_note(reports: &[crate::archives::Report]) -> Option<(String, PathBuf)> {
+    let shown: Vec<&crate::archives::Report> = reports.iter().filter(|r| r.wrote || !r.skipped.is_empty()).collect();
+    let first = shown.first()?;
+    let mut text = match shown.as_slice() {
+        [one] => format!("Unpacked to {}", picker::tilde(&one.folder)),
+        many => format!("Unpacked {} archives", many.len()),
+    };
+    for r in &shown {
+        if let Some(why) = &r.fallback {
+            let name = r.archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            text.push_str(&format!(" · the folder of {name} cannot be written to ({why})"));
+        }
+    }
+    let skipped: Vec<&str> = shown.iter().flat_map(|r| r.skipped.iter().map(String::as_str)).collect();
+    if !skipped.is_empty() {
+        text.push_str(&format!(" · skipped {}: {}", crate::kit::plural(skipped.len(), "file"), skipped.join("; ")));
+    }
+    Some((text, first.folder.clone()))
+}
+
+/// The status line while an Archive unpacks: "Unpacking bundle.zip… 42%".
+fn unpacking_line(name: &str, percent: u8) -> String {
+    format!("Unpacking {name}… {percent}%")
+}
+
+/// How often the status line follows the unpacking's progress.
+const UNPACK_TICK: std::time::Duration = std::time::Duration::from_millis(150);
+
+thread_local! {
+    /// Archives unpacked before the read that opens their files starts (the
+    /// Open picker's ticked entries): the read says where they went.
+    static NOTED: RefCell<Vec<crate::archives::Report>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Remembers `reports` of an unpacking for the read that follows at once.
+pub(crate) fn note_unpacked(reports: Vec<crate::archives::Report>) {
+    NOTED.with(|n| n.borrow_mut().extend(reports));
+}
+
+/// What [`note_unpacked`] kept, given back (and forgotten).
+pub(crate) fn take_noted() -> Vec<crate::archives::Report> {
+    NOTED.with(|n| std::mem::take(&mut *n.borrow_mut()))
 }
 
 /// What reading files for a Log Space came to: its lines, or a Static Log
@@ -110,7 +173,8 @@ enum Opened {
 }
 
 /// One file of a Static Log Space, as compared for "the same files": its
-/// canonical path, or an Archive Entry's Archive (canonical) and name in it.
+/// canonical path, or (old data only: a Log Space saved before Unpacked
+/// Files) an Archive Entry's Archive (canonical) and name in it.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum FileKey {
     File(PathBuf),
@@ -981,6 +1045,22 @@ impl Ws {
         self.toast_for(text, None);
     }
 
+    /// Waits for `job`, a blocking task that unpacks Archives with
+    /// `progress`, while the status line says "Unpacking <name>… N%" (`show`:
+    /// off for an agent's read, which shows nothing).
+    pub(crate) async fn unpacking<T>(self, progress: &crate::archives::Progress, show: bool, mut job: tokio::task::JoinHandle<T>) -> Result<T, tokio::task::JoinError> {
+        loop {
+            tokio::select! {
+                r = &mut job => return r,
+                _ = timer(UNPACK_TICK) => {
+                    if let Some((name, percent)) = progress.snapshot().filter(|_| show) {
+                        self.status.set(unpacking_line(&name, percent));
+                    }
+                }
+            }
+        }
+    }
+
     /// Says `text` with a button that does `action`.
     pub fn say_with(self, text: String, action: ToastAction) {
         self.toast_for(text, Some(ToastButton::Act(action)));
@@ -997,6 +1077,15 @@ impl Ws {
         self.toast.set(None);
         match action {
             ToastAction::NewSpace { paths, name, names } => self.open_space_as(paths, None, name, names),
+            ToastAction::Reveal { folder } => {
+                let shown = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| folder.display().to_string());
+                self.root.run(|| spawn(async move {
+                    match nsh_core::element::reveal_path(folder).await {
+                        Ok(()) => self.say(crate::os_words::revealed_here(&shown)),
+                        Err(e) => self.say(format!("Could not show {shown}: {e}")),
+                    }
+                }));
+            }
         }
     }
 
@@ -1586,8 +1675,8 @@ impl Ws {
                     self.say(format!("Could not open {}: none of its files is here", e.name));
                     return;
                 }
-                // A file not there opens as missing; an Archive Entry gone
-                // from the archive cache is unpacked again first.
+                // A file not there opens as missing; an old Archive Entry is
+                // turned into an Unpacked File first (`saved.rs`).
                 let recent = e.sources.iter().filter_map(|s| s.local_path()).collect();
                 let format = e.format.clone();
                 self.load_with(Some(id), e.name.clone(), recent, part, None, format, move || e.open_files());
@@ -1733,23 +1822,29 @@ impl Ws {
         let count = all.len();
         status.set(format!("Opening {}…", crate::kit::plural(count, "file")));
         crate::activity::record("open-file", format!("{count} file(s) into {}", if id.is_some() { "a Log Space" } else { "a new Log Space" }));
+        // An agent's read shows nothing; the user's says where Archives were unpacked.
+        let shows_progress = quiet.is_none();
+        let noted = take_noted();
         root.run(|| spawn(async move {
             let label = space_label.clone();
             let label_for_log = space_label.clone();
-            // An Archive opens as the files inside it.
+            // An Archive unpacks beside itself and opens as the files it gave.
+            let progress = crate::archives::Progress::new();
+            let unpacking = progress.clone();
             let open = move || {
                 let (opened, names) = files();
-                let (opened, names) = crate::archives::expand(&opened, &names).map_err(std::io::Error::other)?;
+                let crate::archives::Opened { paths: opened, names, reports } = crate::archives::expand(&opened, &names, &unpacking).map_err(std::io::Error::other)?;
                 if !existing.is_empty() {
                     let mine = file_keys(opened.iter().map(|p| SourceSpec::of_path(p)));
                     if let Some((id, name, _)) = existing.into_iter().find(|(_, _, sources)| file_keys(sources.iter().cloned()) == mine) {
-                        return Ok(Opened::Existing(id, name));
+                        return Ok((Opened::Existing(id, name), reports));
                     }
                 }
-                Space::open_named(label, &opened, &names, format, RULER_BUCKETS, CONTENTS_LABELS).map(Opened::Read)
+                Space::open_named(label, &opened, &names, format, RULER_BUCKETS, CONTENTS_LABELS).map(|sp| (Opened::Read(sp), reports))
             };
-            match blocking(open).await {
-                Ok(Ok(Opened::Existing(found, name))) => {
+            // The status line follows the unpacking while the read runs off the UI thread.
+            match self.unpacking(&progress, shows_progress, blocking(open)).await {
+                Ok(Ok((Opened::Existing(found, name), _))) => {
                     status.set(String::new());
                     if let Some(then) = quiet {
                         return then(self, Ok(found));
@@ -1759,7 +1854,8 @@ impl Ws {
                         self.say_with(format!("Opened the existing Log Space {name}"), again);
                     }
                 }
-                Ok(Ok(Opened::Read(sp))) => {
+                Ok(Ok((Opened::Read(sp), mut reports))) => {
+                    reports.extend(noted);
                     let Some((id, sp)) = self.read_into(id, guard, sp) else {
                         if let Some(then) = quiet {
                             then(self, Err(format!("{label_for_log} was removed or changed while it was read")));
@@ -1774,7 +1870,13 @@ impl Ws {
                             schedule_save(self);
                             then(self, Ok(id));
                         }
-                        None => self.show_read(id, sp, part, space_label, all, say_opened),
+                        None => {
+                            self.show_read(id, sp, part, space_label, all, say_opened);
+                            // After "Opened …": where the Archives were unpacked, with a button to show it.
+                            if let Some((text, folder)) = unpack_note(&reports) {
+                                self.say_with(text, ToastAction::Reveal { folder });
+                            }
+                        }
                     }
                 }
                 Ok(Err(e)) => {
@@ -2239,6 +2341,39 @@ impl Ws {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn report(archive: &str, folder: &str, wrote: bool) -> crate::archives::Report {
+        crate::archives::Report { archive: archive.into(), folder: folder.into(), wrote, ..Default::default() }
+    }
+
+    #[test]
+    fn unpacking_says_where_only_when_it_wrote() {
+        // Reused files: nothing to say.
+        assert_eq!(unpack_note(&[report("/d/bundle.zip", "/d/bundle", false)]), None);
+        assert_eq!(unpack_note(&[]), None);
+        let (text, folder) = unpack_note(&[report("/d/bundle.zip", "/d/bundle", true)]).unwrap();
+        assert_eq!(text, "Unpacked to /d/bundle");
+        assert_eq!(folder, PathBuf::from("/d/bundle"));
+        // Two Archives, one of them reused.
+        let (text, folder) = unpack_note(&[report("/d/a.zip", "/d/a", false), report("/d/b.zip", "/d/b", true)]).unwrap();
+        assert_eq!((text.as_str(), folder), ("Unpacked to /d/b", PathBuf::from("/d/b")));
+    }
+
+    #[test]
+    fn unpacking_names_the_fallback_and_the_skipped() {
+        let mut r = report("/Volumes/Logs/bundle.zip", "/cfg/Extracted/bundle", true);
+        r.fallback = Some("Permission denied".into());
+        r.skipped = vec!["a/very/long.log: path too long".into()];
+        let (text, _) = unpack_note(&[r]).unwrap();
+        assert!(text.starts_with("Unpacked to /cfg/Extracted/bundle"), "{text}");
+        assert!(text.contains("bundle.zip cannot be written to (Permission denied)"), "{text}");
+        assert!(text.contains("skipped 1 file: a/very/long.log: path too long"), "{text}");
+    }
+
+    #[test]
+    fn the_status_line_follows_the_unpacking() {
+        assert_eq!(unpacking_line("bundle.zip", 42), "Unpacking bundle.zip… 42%");
+    }
 
     fn v(s: &[&str]) -> Vec<String> {
         s.iter().map(|x| x.to_string()).collect()

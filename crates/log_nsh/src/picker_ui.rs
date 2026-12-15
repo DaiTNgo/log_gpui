@@ -287,6 +287,19 @@ pub fn local_named(w: Ws) -> Vec<PathBuf> {
     v
 }
 
+/// The name suggested for a new Log Space: that of the Archive when what is
+/// opened is one Archive (or entries ticked from one), else as `space_name`.
+fn suggested_base(w: Ws, paths: &[PathBuf]) -> String {
+    let local = local_targets(w);
+    let entries = w.pk.opt.entries.get();
+    let from_one = |a: &PathBuf| entries.iter().all(|(x, _)| x == a);
+    match (local.as_slice(), entries.first()) {
+        ([], Some((a, _))) if !w.pk.opt.follow_local.get() && from_one(a) => crate::archives::space_name(a),
+        ([one], None) if crate::archives::kind(one).is_some() => crate::archives::space_name(one),
+        _ => space_name(paths),
+    }
+}
+
 /// Puts `r` first in Recent.
 pub fn keep_recent(w: Ws, r: Recent) {
     let mut v = w.recent.get_untracked();
@@ -349,7 +362,7 @@ impl PkNames {
             .collect();
         let space = target.is_none().then(|| {
             let taken = w.spaces.with(|v| v.iter().map(|e| e.name.clone()).collect::<Vec<_>>());
-            let base = space_name(paths);
+            let base = suggested_base(w, paths);
             let suggested = numbered(&base, &taken);
             let typed = self.space.get();
             let value = typed.clone().unwrap_or_else(|| suggested.clone());
@@ -800,11 +813,17 @@ pub fn go_local(w: Ws) {
         open_local(w, paths, into, name, names);
         return;
     }
-    // Files inside Archives: only those are unpacked, then they open with the rest.
+    // Entries of one Archive and nothing else: the Log Space is named after it.
+    let only = paths.is_empty().then(|| entries.first().map(|(a, _)| a.clone()).filter(|a| entries.iter().all(|(x, _)| x == a))).flatten();
+    let name = name.or_else(|| only.map(|a| numbered(&crate::archives::space_name(&a), &w.names_taken())));
+    // Files inside Archives: only those are unpacked (beside their Archive,
+    // into its folder), then they open with the rest.
     w.root.run(|| {
         spawn(async move {
-            let r = blocking(move || {
-                // Each Archive once, its entries with the names given them.
+            let progress = crate::archives::Progress::new();
+            let unpacking = progress.clone();
+            let job = blocking(move || {
+                // Each Archive once, its entries (`wanted`) with the names given them.
                 let mut by_archive: Vec<(PathBuf, Vec<String>, Vec<String>)> = Vec::new();
                 for (i, (a, e)) in entries.into_iter().enumerate() {
                     let n = entry_names.get(i).cloned().unwrap_or_default();
@@ -816,22 +835,26 @@ pub fn go_local(w: Ws) {
                         None => by_archive.push((a, vec![e], vec![n])),
                     }
                 }
-                let (mut out, mut out_names) = (Vec::new(), Vec::new());
-                for (a, es, these) in by_archive {
-                    let (p, n) = crate::archives::unpack_entries(&a, &es, &these)?;
-                    out.extend(p);
-                    out_names.extend(n);
+                let mut got = crate::archives::Opened::default();
+                for (a, wanted, these) in by_archive {
+                    let more = crate::archives::unpack_entries(&a, &wanted, &these, &unpacking)?;
+                    got.paths.extend(more.paths);
+                    got.names.extend(more.names);
+                    got.reports.extend(more.reports);
                 }
-                Ok::<_, String>((out, out_names))
-            })
-            .await
-            .unwrap_or_else(|e| Err(e.to_string()));
+                Ok::<_, String>(got)
+            });
+            let r = w.unpacking(&progress, true, job).await.unwrap_or_else(|e| Err(e.to_string()));
+            w.status.set(String::new());
             match r {
-                Ok((more, more_names)) => {
+                Ok(crate::archives::Opened { paths: more, names: more_names, reports }) => {
                     let (mut all, mut all_names) = (paths, names);
                     all.extend(more);
                     all_names.extend(more_names);
+                    // The read that follows says where they were unpacked.
+                    crate::state::note_unpacked(reports);
                     open_local(w, all, into, name, all_names);
+                    let _ = crate::state::take_noted();
                 }
                 Err(e) => w.say(format!("Could not open: {e}")),
             }

@@ -4,8 +4,9 @@
 //! without a tab is fainter; Remove asks nothing and ⌘Z puts the Log Space
 //! back at its place with its tabs; a row dragged up moves its Log Space up;
 //! a Remote Copy goes once the Undo is gone, unless another Log Space uses
-//! it, and is still read when Undo comes first. Its own test binary: no
-//! file comes from the command line.
+//! it, and is still read when Undo comes first; the folder an Archive was
+//! unpacked to stays after Remove Log Space (an Unpacked File is the user's).
+//! Its own test binary: no file comes from the command line.
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size, point};
@@ -157,5 +158,50 @@ fn remove_with_undo_file_view_tabs_and_the_sidebar() {
     assert!(cfg.join("device-copies").exists(), "the copies folder stays");
     assert!(dir.join("api.log").exists(), "the files of payments are not touched");
 
+    // A Log Space opened from an Archive: its Unpacked Files are the user's,
+    // so once its Undo is gone the folder unpacked beside the Archive stays.
+    let tar = root.join("bundle.tar");
+    write_tar(&tar, &[("var/log/app.log", b"2026-12-08 12:00:01.000 INFO bundle one\n2026-12-08 12:00:02.000 INFO bundle two\n")]);
+    app.press("id:open-files").unwrap();
+    settle(&mut app, 200);
+    app.clear("id:pk-input").unwrap();
+    app.type_text("id:pk-input", &tar.display().to_string()).unwrap();
+    settle(&mut app, 300);
+    app.submit("id:pk-input").unwrap();
+    until(&mut app, "bundle", |a| has(a, "2 lines") && has(a, "bundle"));
+    let unpacked = root.join("bundle/var/log/app.log");
+    assert!(unpacked.is_file() && tar.exists(), "unpacked beside the Archive");
+    let id = (1..=12).filter(|n| *n != 1).find(|n| shows(&app, &format!("id:space-{n}"))).expect("the Log Space of the Archive");
+    remove(&mut app, id);
+    assert!(has(&app, "Removed the Log Space bundle — the files stay where they are") && shows(&app, "id:undo"), "{:?}", texts(&app));
+    settle(&mut app, 6500);
+    assert!(!shows(&app, "id:undo"), "the Undo is gone: {:?}", texts(&app));
+    assert!(unpacked.is_file() && root.join("bundle").is_dir(), "the unpacked folder stays after Remove Log Space");
+    assert!(tar.exists(), "and the Archive");
+
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A tar file of `files`, written by hand (ustar headers).
+fn write_tar(path: &std::path::Path, files: &[(&str, &[u8])]) {
+    let mut out = Vec::new();
+    for (name, content) in files {
+        let mut h = [0u8; 512];
+        h[..name.len()].copy_from_slice(name.as_bytes());
+        h[100..108].copy_from_slice(b"0000644\0");
+        h[108..116].copy_from_slice(b"0000000\0");
+        h[116..124].copy_from_slice(b"0000000\0");
+        h[124..136].copy_from_slice(format!("{:011o}\0", content.len()).as_bytes());
+        h[136..148].copy_from_slice(b"00000000000\0");
+        h[148..156].copy_from_slice(b"        ");
+        h[156] = b'0';
+        h[257..265].copy_from_slice(b"ustar\x0000");
+        let sum: u32 = h.iter().map(|&b| b as u32).sum();
+        h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+        out.extend_from_slice(&h);
+        out.extend_from_slice(content);
+        out.resize(out.len().next_multiple_of(512), 0);
+    }
+    out.extend_from_slice(&[0u8; 1024]);
+    std::fs::write(path, out).unwrap();
 }

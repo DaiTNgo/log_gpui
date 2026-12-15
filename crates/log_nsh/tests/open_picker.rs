@@ -1,5 +1,5 @@
 //! The Open picker's choices (headless, `nsh-testing`): Follow files of this
-//! Mac (Archives dimmed), files picked inside a zip, Options (⌘.), on a
+//! Mac (Archives dimmed), files picked inside a zip (unpacked beside it), Options (⌘.), on a
 //! Device "from the last hour" and Copy whole with the Rotated Files, Recent
 //! saying how each opened, and Quick Connect's sign-in sentence. Its own test
 //! binary: the config folder and the fake are per process.
@@ -159,8 +159,10 @@ fn the_pickers_choices() {
     press(&mut app, "pk-entry-inner/x.log");
     assert!(has(&app, "x.log") && has(&app, "1 ticked"), "{:?}", texts(&app));
     press(&mut app, "pk-open");
-    until(&mut app, "zip entry opened", |a| has(a, "zip x line") && has_start(a, "Opened x.log in"));
+    // The entry is unpacked beside the zip (ADR-0028), and the Done line says where.
+    until(&mut app, "zip entry opened", |a| has(a, "zip x line") && has_start(a, "Unpacked to "));
     assert!(!has(&app, "zip y line"), "only the ticked entry: {:?}", texts(&app));
+    assert!(dir.join("bundle/inner/x.log").is_file() && !dir.join("bundle/inner/y.log").exists(), "only the ticked entry is on disk");
 
     // ---- On a Device: from the last hour, then Copy whole with the Rotated Files.
     pick(&mut app, "prod-2");

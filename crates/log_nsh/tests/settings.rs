@@ -222,35 +222,25 @@ fn a_bad_template_says_why_and_closing_with_changes_asks() {
 }
 
 #[test]
-fn the_archive_cache_limit_shows_with_the_space_the_cache_takes_now() {
+fn an_old_archive_cache_setting_in_the_file_is_ignored_and_not_listed() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    // A settings file from before ADR-0028: the Archive Cache Limit, and a setting that stays.
+    let file = dir().join("config/settings.tsv");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "archiveCache\t5\nindexCacheLimit\t2048\n").unwrap();
     let mut app = app();
-    // Written after the start (its sweep is over): 2 KB in the archive cache.
-    let held = dir().join("config/archive-cache/00000000000000ab/00000000000000cd.log");
-    std::fs::create_dir_all(held.parent().unwrap()).unwrap();
-    std::fs::write(&held, vec![b'x'; 2048]).unwrap();
 
     app.press("id:settings").unwrap();
     settle(&mut app, 300);
     app.press("id:set-page-mem").unwrap();
     settle(&mut app, 500);
     let all = texts(&app);
-    println!("MEMORY {all:?}");
-    assert!(all.iter().any(|x| x == "Archive Cache Limit"), "{all:?}");
-    assert!(all.iter().any(|x| x == "The archive cache takes 2.0 KB now."), "{all:?}");
-    assert!(app.screen().input_text("id:set-archiveCache-input").unwrap() == Some("20"), "the default, in GB");
-    assert!(all.iter().any(|x| x == "GB"), "{all:?}");
-
-    // Another limit is kept like any setting.
-    retype(&mut app, "id:set-archiveCache-input", "5");
-    app.submit("id:set-archiveCache-input").unwrap();
-    settle(&mut app, 300);
-    let kept = std::fs::read_to_string(dir().join("config/settings.tsv")).unwrap();
-    assert!(kept.contains("archiveCache\t5"), "{kept}");
-    app.press("id:reset-archiveCache").unwrap();
-    settle(&mut app, 300);
-    assert_eq!(app.screen().input_text("id:set-archiveCache-input").unwrap(), Some("20"));
-    let _ = std::fs::remove_file(&held);
+    assert!(all.iter().any(|x| x == "Warm Tab Budget") && all.iter().any(|x| x == "Index Cache Limit"), "Memory still shows: {all:?}");
+    assert_eq!(app.screen().input_text("id:set-indexCacheLimit-input").unwrap(), Some("2,048"), "the other key is read");
+    assert!(!all.iter().any(|x| x == "Archive Cache Limit" || x.contains("archive cache")), "no Archive Cache Limit, no size line: {all:?}");
+    let _ = std::fs::remove_file(&file);
+    assert!(matches!(app.screen().input_text("id:set-archiveCache-input"), Err(_) | Ok(None)), "no field for it");
+    assert!(app.press("id:reset-archiveCache").is_err(), "nothing to reset");
 }
 
 #[test]

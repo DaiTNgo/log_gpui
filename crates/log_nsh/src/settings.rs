@@ -330,9 +330,6 @@ fn row(w: Ws, d: &'static Def, place: &'static str) -> View {
     if !d.live {
         info = info.child(ui("Kept now; this build does not use it yet.").text_size(px(font::CAP)).text_color(rgb(pal::WARN_TEXT.get())).mt(px(sp::XXS)).pl(px(UNDER_NAME)));
     }
-    if key == crate::archives::LIMIT_KEY {
-        info = info.child(cache_use(w));
-    }
     if key == prefs::MCP_DEVICES {
         info = info.child(devices_for_agents(w));
     }
@@ -435,26 +432,6 @@ fn row(w: Ws, d: &'static Def, place: &'static str) -> View {
                 )
                 .child(control),
         )
-}
-
-/// Under the Archive Cache Limit: the disk space the archive cache takes
-/// now, measured (off the UI thread) each time the row is shown.
-fn cache_use(w: Ws) -> View {
-    let used: Signal<Option<u64>> = signal(None);
-    w.root.run(|| {
-        spawn(async move {
-            if let Ok(n) = blocking(crate::archives::cache_size).await {
-                used.set(Some(n));
-            }
-        })
-    });
-    view().mt(px(sp::XXS)).pl(px(UNDER_NAME)).child(dynamic(move || {
-        let t = match used.get() {
-            Some(n) => format!("The archive cache takes {} now.", log_core::units::format_bytes(n)),
-            None => "Measuring the archive cache…".to_string(),
-        };
-        ui(t).text_size(px(font::SM)).text_color(rgb(pal::HINT.get())).test_id("set-archiveCache-used")
-    }))
 }
 
 /// Under Allow devices: how many Devices are marked for agents, and where

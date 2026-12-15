@@ -14,7 +14,7 @@ use std::time::SystemTime;
 
 /// What a temporary file's name ends with, so a folder's owner can tell one
 /// left behind by a crash (`<name>.<random>.part`) from its own files.
-const TEMP_SUFFIX: &str = ".part";
+pub(crate) const TEMP_SUFFIX: &str = ".part";
 
 /// Whether `name` is a temporary file [`write_atomic`] left behind.
 pub fn is_temp_name(name: &str) -> bool {

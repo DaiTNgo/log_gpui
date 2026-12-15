@@ -166,32 +166,7 @@ impl Ws {
                 run: Box::new(move || self.open_space_as(vec![path.clone()], None, None, vec![name.clone()])),
             });
         }
-        // A file from an Archive: it can be saved out; Finder shows the Archive.
-        let from_archive = file.as_ref().and_then(|(p, _)| crate::archives::origin(p).map(|o| (p.clone(), o)));
-        if let Some((unpacked, o)) = from_archive.clone() {
-            out.push(Item {
-                sub: None,
-                label: "Extract this file…",
-                sep: false,
-                run: Box::new(move || {
-                    let (unpacked, entry) = (unpacked.clone(), o.entry.clone());
-                    let short = entry.rsplit('/').next().unwrap_or(&entry).to_string();
-                    self.root.run(|| spawn(async move {
-                        let dialog = nsh_core::file_dialog::SaveDialog::new().file_name(short).title("Extract this file");
-                        if let Ok(Some(to)) = nsh_core::element::pick_save_path(dialog).await {
-                            match crate::archives::extract(&unpacked, &to) {
-                                Ok(()) => self.say(format!("Extracted {entry} to {}", to.display())),
-                                Err(e) => self.say(format!("Could not extract {entry}: {e}")),
-                            }
-                        }
-                    }));
-                }),
-            });
-        }
-        let file = match (file, from_archive) {
-            (Some((_, name)), Some((_, o))) => Some((o.archive, name)),
-            (f, _) => f,
-        };
+        // An Unpacked File is a plain local file: Finder shows it, not its Archive.
         if let Some((path, name)) = file {
             out.push(Item {
                 sub: None,

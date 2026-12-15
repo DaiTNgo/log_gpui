@@ -40,7 +40,7 @@ impl SetPage {
             SetPage::Appearance => "The colors of the whole app. Themes in Zed's format; add your own to the themes folder.",
             SetPage::LogView => "How lines look in the view, the Focus Pane and the Inspector.",
             SetPage::Live => "How much of each remote file the app keeps and reads. One value for the whole app.",
-            SetPage::Memory => "What the app keeps in memory for tabs you are not looking at, and on disk for Archives and large files.",
+            SetPage::Memory => "What the app keeps in memory for tabs you are not looking at, and on disk for large files.",
             SetPage::Agents => "Let an AI agent (Claude Code or another MCP client) see and read what this app has open, on this computer only. Off unless you turn it on.",
             SetPage::Keymap => return format!("Which shortcut runs which command. Same commands as the Command Palette ({}).", crate::palette_ui::key_label("mod+k")),
             SetPage::Formats => "Templates that turn a line into columns. Shared by every Project.",
@@ -98,7 +98,7 @@ pub const PERF_MONITOR_OPTS: &[(&str, &str)] = &[("off", "Off"), ("fps", "Frame 
 pub const DENSITY_OPTS: &[(&str, &str)] = &[("compact", "Compact"), ("comfortable", "Comfortable")];
 
 /// Every setting, page by page.
-pub const DEFS: [Def; 23] = [
+pub const DEFS: [Def; 22] = [
     def(SetPage::Appearance, "theme", "Theme", "all windows", "The colors of every window, light or dark. Moving through the list shows each one; Esc goes back.", Kind::Theme, true),
     def(SetPage::Appearance, "perfMonitor", "Performance Monitor", "all windows", "Measure how fast the app draws, to find what is slow. Frame rate: a small pill with the frames a second. Panel: the readings and the frame-cost trace. While on, the app's log gets one nsh::fps line a second. Off measures nothing. Starting with NSH_FPS set shows it whatever this says.", Kind::Choice { def: "off", opts: PERF_MONITOR_OPTS }, true),
     def(SetPage::LogView, "searchHighlight", "Search Highlight", "Focus Pane", "Paint what the Search above finds in the Focus Pane. Off, the pane only lists the lines.", Kind::Switch(true), true),
@@ -115,8 +115,7 @@ pub const DEFS: [Def; 23] = [
     Def { group: "Live Globs", ..def(SetPage::Live, "globFiles", "Files per Live Glob", "", "The most files one Live Glob reads at once. Past it, the newest-changed files win and the status bar says how many wait.", Kind::Number { def: 50, unit: "files" }, true) },
     def(SetPage::Live, "globScan", "Look for new files every", "", "How often a Live Glob checks its folder for files that start to match.", Kind::Number { def: 5, unit: "s" }, true),
     def(SetPage::Memory, "warmBudget", "Warm Tab Budget", "all tabs", "Memory tabs you left may keep so they come back at once. 0 turns it off: a tab stops holding lines as soon as you leave it.", Kind::Number { def: 512, unit: "MB" }, false),
-    Def { group: "Disk", ..def(SetPage::Memory, "archiveCache", "Archive Cache Limit", "all Archives", "The most disk space the files unpacked from Archives may take. Past it, the ones opened longest ago that no open Log Space reads go; they are unpacked again when their Log Space is opened. 0: no limit.", Kind::Number { def: 20, unit: "GB" }, true) },
-    def(SetPage::Memory, "indexCache", "Index Cache", "all files", "Keep on disk what reading a large file built, so it opens again at once, even after a restart. Only what was written since is read. Off: every kept index is deleted.", Kind::Switch(true), true),
+    Def { group: "Disk", ..def(SetPage::Memory, "indexCache", "Index Cache", "all files", "Keep on disk what reading a large file built, so it opens again at once, even after a restart. Only what was written since is read. Off: every kept index is deleted.", Kind::Switch(true), true) },
     def(SetPage::Memory, "indexCacheLimit", "Index Cache Limit", "", "The most disk space the Index Cache may take. Past it, the indexes opened longest ago go, never those of the open tabs.", Kind::Number { def: 1024, unit: "MB" }, true),
     def(SetPage::Agents, MCP_SERVER, "MCP Server", "this computer only", "Let an agent connect to this app over MCP: see the Log Spaces and tabs, read and search their lines, list the commands and read the app's own log. It listens on 127.0.0.1 only and every request needs this app's token.", Kind::Switch(false), true),
     def(SetPage::Agents, MCP_CONTROL, "Allow control", "MCP Server", "Also let the agent run commands of the Command Palette, as if you picked them. What reaches a Device also needs Allow devices.", Kind::Switch(false), true),
@@ -191,13 +190,17 @@ pub fn prefs_file() -> PathBuf {
 
 impl Prefs {
     pub fn load() -> Self {
+        std::fs::read_to_string(prefs_file()).map(|text| Self::from_text(&text)).unwrap_or_default()
+    }
+
+    /// The settings file's text: a key that is no setting (one a past version
+    /// wrote, such as `archiveCache`) is ignored.
+    pub fn from_text(text: &str) -> Self {
         let mut changed = BTreeMap::new();
-        if let Ok(text) = std::fs::read_to_string(prefs_file()) {
-            for line in text.lines() {
-                if let Some((k, v)) = line.split_once('\t') {
-                    if def_of(k).is_some() {
-                        changed.insert(k.to_string(), v.to_string());
-                    }
+        for line in text.lines() {
+            if let Some((k, v)) = line.split_once('\t') {
+                if def_of(k).is_some() {
+                    changed.insert(k.to_string(), v.to_string());
                 }
             }
         }
@@ -327,11 +330,15 @@ mod tests {
     }
 
     #[test]
-    fn the_archive_cache_has_a_limit_with_a_default() {
-        let d = def_of(crate::archives::LIMIT_KEY).expect("the setting");
-        assert_eq!((d.page, d.kind), (SetPage::Memory, Kind::Number { def: 20, unit: "GB" }));
-        assert_eq!(Prefs::default().number(crate::archives::LIMIT_KEY), 20);
-        assert!(search("archive").iter().any(|x| x.key == d.key));
+    fn an_old_archive_cache_key_in_the_file_is_ignored() {
+        // The Archive Cache Limit is gone (ADR-0028): its key is no setting, and
+        // a settings file that still has it loads, with the other keys kept.
+        assert!(def_of("archiveCache").is_none());
+        assert!(search("archive cache").is_empty());
+        let p = Prefs::from_text("archiveCache\t5\nsyntaxColor\tfalse\n");
+        assert!(!p.is_changed("archiveCache"));
+        assert!(p.is_changed("syntaxColor") && !p.switch("syntaxColor"));
+        assert_eq!(p.changed(), vec![("syntaxColor".to_string(), "false".to_string())]);
     }
 
     #[test]
