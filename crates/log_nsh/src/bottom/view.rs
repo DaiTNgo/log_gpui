@@ -200,6 +200,7 @@ fn group_box(w: Ws, k: FpTab, tabs: Vec<View>, acts: Option<Rc<dyn Fn() -> View>
         .border_r(px(1.0))
         .border_color(move || rgb(if dragging_group(w) == Some(k) { pal::ACCENT.get() } else { pal::LINE.get() }))
         .bg(rgb(pal::DOCK.get()))
+        .opacity(move || if dragging_group(w) == Some(k) { 0.35_f32 } else { 1.0_f32 })
         .test_id(&format!("bv-group-{id}"))
         .child(when(move || dragging_group(w) == Some(k), move || {
             view().test_id(&format!("bv-dragging-{}", id_of(k))).absolute().left(px(0.0)).top(px(0.0)).w(px(1.0)).h(px(1.0))

@@ -468,21 +468,33 @@ fn the_bottom_view() {
     // Long-press on the layout/place button (id:bm-place) also enters drag mode without opening its menu.
     app.drag_and_hold("id:bm-place", Point { x: Points(0.0), y: Points(0.0) }, hold_drag()).unwrap();
     settle(&mut app, 100);
-    assert!(shows(&app, "id:bv-dragging-bm"), "long-press on place button enters drag mode: {:?}", texts(&app));
+    assert!(shows(&app, "id:bv-dragging-bm") && shows(&app, "id:bv-drag-proxy"), "long-press on place button enters drag mode with proxy: {:?}", texts(&app));
     app.drop_held().unwrap();
     settle(&mut app, 150);
     assert!(menu(&app).is_empty(), "place menu does not open after drag");
 
-    // Live reorder on tab row: dragging Bookmarks left past Focus's center reorders live before drop_held().
+    // Live reorder on tab row: dragging Bookmarks left past Focus's center reorders live before drop_held(),
+    // and the floating proxy (id:bv-drag-proxy) moves with the pointer.
     let (bx, by) = middle(&app, "id:fp-bookmarks");
     let (fx, fy) = middle(&app, "id:bv-group-fp");
     app.drag_and_hold("id:fp-bookmarks", Point { x: Points(fx - 20.0 - bx), y: Points(fy - by) }, hold_drag()).unwrap();
     settle(&mut app, 150);
-    assert!(middle(&app, "id:bv-group-bm").0 < middle(&app, "id:bv-group-fp").0, "live reorder on tab row before drop_held");
+    assert!(shows(&app, "id:bv-drag-proxy") && middle(&app, "id:bv-drag-proxy").0 < bx, "proxy moves with pointer");
+    assert!(middle(&app, "id:bv-group-bm").0 < middle(&app, "id:bv-group-fp").0, "first swap: Bookmarks before Focus");
     app.drop_held().unwrap();
     settle(&mut app, 200);
     assert!(middle(&app, "id:bv-group-bm").0 < middle(&app, "id:bv-group-fp").0);
     assert!(kept(&cfg).contains("order\tbookmarks focus"), "{}", kept(&cfg));
+
+    // Multi-step continuous drag: drag Bookmarks back right across BOTH Focus and Inspector in one drag!
+    let (bx, by) = middle(&app, "id:fp-bookmarks");
+    let (ix, iy) = middle(&app, "id:bv-group-insp");
+    app.drag_and_hold("id:fp-bookmarks", Point { x: Points(ix + 20.0 - bx), y: Points(iy - by) }, hold_drag()).unwrap();
+    settle(&mut app, 150);
+    assert!(middle(&app, "id:bv-group-fp").0 < middle(&app, "id:bv-group-insp").0 && middle(&app, "id:bv-group-insp").0 < middle(&app, "id:bv-group-bm").0, "multi-step swap: Focus, Inspector, Bookmarks");
+    app.drop_held().unwrap();
+    settle(&mut app, 200);
+    assert!(kept(&cfg).contains("order\tfocus inspector"), "{}", kept(&cfg));
 
     // Live detach to Right: dragging Inspector to the right edge/body detaches it live before drop_held().
     let (ix, _iy) = middle(&app, "id:bv-tab-insp");

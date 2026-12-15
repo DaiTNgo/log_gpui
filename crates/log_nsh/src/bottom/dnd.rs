@@ -36,7 +36,17 @@ const MERGE_INSET: f32 = 40.0;
 pub(super) enum DragState {
     Idle,
     Pending { group: FpTab, x0: f32, y0: f32, token: u64 },
-    Dragging { group: FpTab, x: f32, y: f32, snap_layout: Layout, snap_tab: FpTab },
+    Dragging {
+        group: FpTab,
+        x: f32,
+        y: f32,
+        grab_dx: f32,
+        grab_dy: f32,
+        proxy_w: f32,
+        proxy_h: f32,
+        snap_layout: Layout,
+        snap_tab: FpTab,
+    },
 }
 
 /// What a held splitter moves, and its size when it was taken (a side
@@ -90,11 +100,29 @@ pub(super) fn measure_view(w: Ws) {
     let b = w.bottom;
     let meas_gen = b.meas_gen.get_untracked().wrapping_add(1);
     b.meas_gen.set(meas_gen);
-    b.part_at.set([None; 4]);
-    b.group_at.set([None; 4]);
-    b.strip_at.set([None; 4]);
-    b.center_at.set(None);
+    measure_view_gen(w, meas_gen);
+}
+
+/// Locks `live_relayout` for one render frame (`16ms`) and then measures the
+/// newly mounted elements so multi-step drags can swap/detach/merge repeatedly.
+fn schedule_measure(w: Ws) {
+    let b = w.bottom;
+    let meas_gen = b.meas_gen.get_untracked().wrapping_add(1);
+    b.meas_gen.set(meas_gen);
+    set_timeout(std::time::Duration::from_millis(16), move || {
+        if b.meas_gen.get_untracked() == meas_gen {
+            measure_view_gen(w, meas_gen);
+        }
+    });
+}
+
+fn measure_view_gen(w: Ws, meas_gen: u32) {
+    let b = w.bottom;
     if !w.focus_open.get_untracked() {
+        b.part_at.set([None; 4]);
+        b.group_at.set([None; 4]);
+        b.strip_at.set([None; 4]);
+        b.center_at.set(None);
         b.shown_at.set(None);
         b.meas_ready.set(meas_gen);
         return;
@@ -106,6 +134,18 @@ pub(super) fn measure_view(w: Ws) {
         (left, right, center, tab_groups)
     });
     let strip_groups: Vec<FpTab> = left.iter().copied().chain(right.iter().copied()).collect();
+    if !center {
+        b.center_at.set(None);
+    }
+    for k in KINDS {
+        if !strip_groups.contains(&k) {
+            b.part_at.update(|a| a[idx(k)] = None);
+            b.strip_at.update(|a| a[idx(k)] = None);
+        }
+        if !tab_groups.contains(&k) {
+            b.group_at.update(|a| a[idx(k)] = None);
+        }
+    }
     let total = 1 + left.len() + right.len() + usize::from(center) + tab_groups.len() + strip_groups.len();
     let remaining = std::rc::Rc::new(std::cell::Cell::new(total));
     measure_gen(w, b.view_ref, meas_gen, remaining.clone(), move |r| b.shown_at.set(r));
@@ -147,7 +187,7 @@ pub fn share_widths(w: Ws) {
         let (left, right, center) = untracked(|| sides(w));
         let all: Vec<FpTab> = left.into_iter().chain(right).collect();
         w.bottom.layout.update(|l| *l = l.shared(total, &all, center));
-        measure_view(w);
+        schedule_measure(w);
     });
 }
 
@@ -253,7 +293,7 @@ fn live_relayout(w: Ws, k: FpTab, x: f32, y: f32) {
                     let o_mid_x = r.x + r.w * 0.5;
                     if (k_pos < o_pos && x > o_mid_x) || (k_pos > o_pos && x < o_mid_x) {
                         b.layout.update(|l| *l = l.swap_order(k, o));
-                        measure_view(w);
+                        schedule_measure(w);
                         return;
                     }
                 }
@@ -354,6 +394,27 @@ fn inside(r: Rect, x: f32, y: f32) -> bool {
     x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
 }
 
+fn enter_dragging(w: Ws, group: FpTab, x0: f32, y0: f32, x: f32, y: f32) {
+    let b = w.bottom;
+    let rect = b.group_at.get_untracked()[idx(group)].or_else(|| b.strip_at.get_untracked()[idx(group)]);
+    let (proxy_w, proxy_h, grab_dx, grab_dy) = match rect {
+        Some(r) => (r.w, r.h, (x0 - r.x).clamp(0.0, r.w), (y0 - r.y).clamp(0.0, r.h)),
+        None => (120.0, size::BOTTOM_TAB_H, 40.0, size::BOTTOM_TAB_H * 0.5),
+    };
+    b.drag.set(DragState::Dragging {
+        group,
+        x,
+        y,
+        grab_dx,
+        grab_dy,
+        proxy_w,
+        proxy_h,
+        snap_layout: b.layout.get_untracked(),
+        snap_tab: b.tab.get_untracked(),
+    });
+    b.dragged.set(true);
+}
+
 fn start_pending(w: Ws, k: FpTab, x: f32, y: f32) {
     let b = w.bottom;
     b.dragged.set(false);
@@ -363,20 +424,12 @@ fn start_pending(w: Ws, k: FpTab, x: f32, y: f32) {
     let token = b.drag_token.get_untracked().wrapping_add(1);
     b.drag_token.set(token);
     b.drag.set(DragState::Pending { group: k, x0: x, y0: y, token });
-    measure_view(w);
     set_timeout(std::time::Duration::from_millis(LONG_PRESS_MS), move || {
         if b.drag_token.get_untracked() != token || b.renaming.get_untracked().is_some() {
             return;
         }
         if let DragState::Pending { group, x0, y0, .. } = b.drag.get_untracked() {
-            b.drag.set(DragState::Dragging {
-                group,
-                x: x0,
-                y: y0,
-                snap_layout: b.layout.get_untracked(),
-                snap_tab: b.tab.get_untracked(),
-            });
-            b.dragged.set(true);
+            enter_dragging(w, group, x0, y0, x0, y0);
         }
     });
 }
@@ -413,18 +466,11 @@ pub(super) fn bottom_touch(w: Ws, e: &TouchEvent) {
             DragState::Idle => {}
             DragState::Pending { group, x0, y0, .. } => {
                 if (x - x0).hypot(y - y0) >= DRAG_SLOP {
-                    b.drag.set(DragState::Dragging {
-                        group,
-                        x,
-                        y,
-                        snap_layout: b.layout.get_untracked(),
-                        snap_tab: b.tab.get_untracked(),
-                    });
-                    b.dragged.set(true);
+                    enter_dragging(w, group, x0, y0, x, y);
                 }
             }
-            DragState::Dragging { group, snap_layout, snap_tab, .. } => {
-                b.drag.set(DragState::Dragging { group, x, y, snap_layout, snap_tab });
+            DragState::Dragging { group, grab_dx, grab_dy, proxy_w, proxy_h, snap_layout, snap_tab, .. } => {
+                b.drag.set(DragState::Dragging { group, x, y, grab_dx, grab_dy, proxy_w, proxy_h, snap_layout, snap_tab });
                 if b.meas_ready.get_untracked() == b.meas_gen.get_untracked() {
                     live_relayout(w, group, x, y);
                 }
@@ -447,8 +493,8 @@ fn overlay_touch(w: Ws, e: &TouchEvent) {
     let b = w.bottom;
     match e.phase {
         TouchPhase::Move => {
-            if let DragState::Dragging { group, snap_layout, snap_tab, .. } = b.drag.get_untracked() {
-                b.drag.set(DragState::Dragging { group, x, y, snap_layout, snap_tab });
+            if let DragState::Dragging { group, grab_dx, grab_dy, proxy_w, proxy_h, snap_layout, snap_tab, .. } = b.drag.get_untracked() {
+                b.drag.set(DragState::Dragging { group, x, y, grab_dx, grab_dy, proxy_w, proxy_h, snap_layout, snap_tab });
                 if b.meas_ready.get_untracked() == b.meas_gen.get_untracked() {
                     live_relayout(w, group, x, y);
                 }
@@ -588,8 +634,45 @@ pub fn grab_cursor(w: Ws) -> impl IntoElement {
         }
         let v = view().absolute().left(px(0.0)).right(px(0.0)).top(px(0.0)).bottom(px(0.0)).cursor(cursor).test_id("grab-cursor");
         if dragging {
+            let proxy = view()
+                .absolute()
+                .left(move || px(match w.bottom.drag.get() {
+                    DragState::Dragging { x, grab_dx, .. } => x - grab_dx,
+                    _ => 0.0,
+                }))
+                .top(move || px(match w.bottom.drag.get() {
+                    DragState::Dragging { y, grab_dy, .. } => y - grab_dy,
+                    _ => 0.0,
+                }))
+                .w(move || px(match w.bottom.drag.get() {
+                    DragState::Dragging { proxy_w, .. } => proxy_w,
+                    _ => 0.0,
+                }))
+                .h(move || px(match w.bottom.drag.get() {
+                    DragState::Dragging { proxy_h, .. } => proxy_h,
+                    _ => size::BOTTOM_TAB_H,
+                }))
+                .flex_row()
+                .items_center()
+                .px(px(sp::XL))
+                .bg(rgb(pal::BG.get()))
+                .border(px(1.5))
+                .border_color(rgb(pal::ACCENT.get()))
+                .rounded(px(radius::SM))
+                .opacity(0.95)
+                .test_id("bv-drag-proxy")
+                .child(
+                    ui(move || match w.bottom.drag.get() {
+                        DragState::Dragging { group, .. } => SharedString::from(name_of(group)),
+                        _ => SharedString::default(),
+                    })
+                    .truncate()
+                    .text_color(rgb(pal::FG.get()))
+                    .font_weight(font::weight::semibold()),
+                );
             v.on_touch(move |e: &TouchEvent| overlay_touch(w, e))
                 .on_mouse_up(move |_: &MouseEvent| end_drag(w))
+                .child(proxy)
         } else {
             v
         }
