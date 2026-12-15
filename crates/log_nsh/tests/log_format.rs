@@ -151,7 +151,7 @@ fn a_log_space_reads_with_one_log_format_and_its_columns_follow_it() {
     // "Log Format" on the Log Space of several files: a submenu of formats.
     app.right_click("id:space-1").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), v(&["Add files…", "Log Format > Auto-detect", "Log Format > Spring Boot", "Log Format > logcat", "Log Format > syslog", "Log Format > nginx access", "Log Format > JSON lines", "Log Format > api", "Log Format > worker", "Rename…", "Remove Log Space"]));
+    assert_eq!(menu(&app), v(&["Add files…", "Log Format > Auto-detect", "Log Format > Spring Boot", "Log Format > logcat", "Log Format > syslog", "Log Format > nginx access", "Log Format > JSON lines", "Log Format > Browser Console", "Log Format > api", "Log Format > worker", "Rename…", "Remove Log Space"]));
     app.close_menu().unwrap();
 
     // "Log Format" on worker.log's row picks its own format: the Log Space is unchanged.

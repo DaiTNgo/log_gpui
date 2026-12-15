@@ -6,6 +6,7 @@
 //! nsh in here.
 
 use crate::picker::config_dir;
+use log_core::browser_console;
 use log_core::index::indexing::IndexOptions;
 use log_core::log_format::{FormatChoice, FormatChoices, LogFormat, LogFormatStore, compile_template, resolve};
 use log_core::space_view::ParsedFile;
@@ -13,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// The built-in formats: (id, name, template, globs).
-pub const BUILT_IN: [(&str, &str, &str, &str); 5] = [
+pub const BUILT_IN: [(&str, &str, &str, &str); 6] = [
     (
         "builtin-spring-boot",
         "Spring Boot",
@@ -29,6 +30,8 @@ pub const BUILT_IN: [(&str, &str, &str, &str); 5] = [
         "access*.log",
     ),
     ("builtin-json-lines", "JSON lines", r#"{"time":"%{TIMESTAMP:timestamp}","level":"%{LEVEL:level}","msg":"%{DATA:message}"%{GREEDY}"#, "*.jsonl"),
+    // The lines of a Browser Console (`log_core::browser_console`): no file name to match, a live source reads with it by id.
+    (browser_console::FORMAT_ID, browser_console::FORMAT_NAME, browser_console::FORMAT_TEMPLATE, ""),
 ];
 
 pub fn is_built_in(id: &str) -> bool {
@@ -221,6 +224,7 @@ mod tests {
             "Dec  7 10:05:12 web-1 sshd[812]: Accepted publickey",
             r#"10.20.8.4 - - [07/Dec/2026:10:05:12 +0000] "GET /health HTTP/1.1" 200 3 "-" "curl/8""#,
             r#"{"time":"2026-12-07T10:05:12Z","level":"INFO","msg":"ready","pid":1}"#,
+            "2026-12-07T10:05:12.481Z\tWARN\thttp://localhost:3000/app.js:42\tcart {id: 7, items: Array(2)}",
         ];
         for (b, s) in BUILT_IN.iter().zip(samples) {
             let c = compile_template(b.2).unwrap_or_else(|e| panic!("{}: {}", b.1, e.message));
