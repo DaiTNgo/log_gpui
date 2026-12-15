@@ -95,8 +95,9 @@ pub(crate) const COL_MODULE: f32 = 160.0;
 pub(crate) const COL_SOURCE: f32 = 130.0;
 pub(crate) const COL_DETECTED: f32 = 110.0;
 
-/// How wide each column is, in both views: as wide as the longest value it
-/// holds, so no value is cut ("…"), and never narrower than its header.
+/// How wide each column is, in both views: the width set by hand, else (Auto)
+/// as wide as the longest value it holds, never narrower than its header; not
+/// narrower than `FLOOR`. A value wider than its column is cut ("…").
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) struct ColWidths {
     pub time: f32,
@@ -116,6 +117,17 @@ impl Default for ColWidths {
 impl ColWidths {
     pub fn det(&self, key: &str) -> f32 {
         self.det.iter().find(|(k, _)| k == key).map_or(COL_DETECTED, |(_, w)| *w)
+    }
+
+    /// How wide the column of key `key` ([`ViewCol::key`]) is.
+    pub fn of_key(&self, key: &str) -> f32 {
+        match key {
+            "time" => self.time,
+            "source" => self.source,
+            "level" => self.level,
+            "module" => self.module,
+            k => self.det(k),
+        }
     }
 
     /// How wide column `c` is.
@@ -140,28 +152,178 @@ fn header_width(name: &str, detected: bool) -> f32 {
 /// sans characters of about 0.55 em at its size (`column_header`).
 const DETECTED_TAG_W: f32 = 8.0 * 0.55 * font::XS;
 
-/// The widths of the shown space's columns, from the longest value of each
-/// (counted when the lines were indexed: nothing is read).
-pub(crate) fn col_widths(w: Ws) -> ColWidths {
-    let det: Vec<ViewCol> = w.view_cols().into_iter().filter(|c| matches!(c, ViewCol::Field(_) | ViewCol::Detected(_))).collect();
-    let Some(max) = w.file.with(|f| f.as_ref().map(|f| f.space.max_chars())) else {
-        return ColWidths::default();
-    };
-    // A cell's padding (8 on each side), and a character to spare.
-    let fit = |chars: usize, name: &str, detected: bool| (2.0 * sp::MD + (chars as f32 + 1.0) * CHAR_W).max(header_width(name, detected)).ceil();
-    ColWidths {
-        time: fit(max.timestamp, "TIMESTAMP", false),
-        source: fit(max.source, "SOURCE", false),
-        level: fit(max.level, "LEVEL", false),
-        module: fit(max.module, "MODULE", false),
-        det: det
-            .iter()
-            .map(|c| {
-                let k = c.key();
-                (k.to_string(), fit(max.fields.get(&log_core::model::FieldKey::new(k)).copied().unwrap_or(0), &c.name(), matches!(c, ViewCol::Detected(_))))
-            })
-            .collect(),
+/// The least a column is wide, Manual or Auto: room to press its Column
+/// Resize Handle and to open its header's menu. There is no most.
+pub(crate) const FLOOR: f32 = 40.0;
+
+/// The text size the Main View's rows are drawn at now, which a Manual width
+/// follows (`ManualWidth::font`). This build has no Text Size setting: it is
+/// the mono size, and the one place to read when there is one.
+fn font_now(_w: Ws) -> f32 {
+    font::MONO
+}
+
+/// What the widths of the columns remember while the window is open (none of
+/// it is kept: a Log Space opened again counts its lines again).
+#[derive(Default)]
+pub(crate) struct WidthMemo {
+    /// The text size and row height (Density) that `seen` is for: another one
+    /// forgets it, so the Auto columns fit again.
+    look: (u32, u32),
+    /// The widest each Auto column has been in a Log Space (a view's
+    /// `SharedSpace::key`), by column key: an Auto column grows with its
+    /// longest value but does not shrink (Clear, a file taken out) until it is
+    /// fit again.
+    seen: std::collections::BTreeMap<u64, std::collections::BTreeMap<String, f32>>,
+    /// What the last run of the width effect saw but the lines.
+    basis: Option<Basis>,
+    /// A frame is asked for, to show the widths that the lines gave.
+    scheduled: bool,
+}
+
+/// What the widths of the columns depend on, but the lines: when it changes,
+/// the user did it (or another Log Space shows), and the widths show at once.
+#[derive(Clone, PartialEq)]
+struct Basis {
+    key: u64,
+    look: (u32, u32),
+    cols: Vec<ViewCol>,
+    manual: std::collections::BTreeMap<String, ManualWidth>,
+}
+
+/// How wide a column is shown. `fit` is what Auto-fit gives it now, `seen`
+/// the widest Auto has been (taken up to `fit`, never below the floor); a
+/// Manual width, scaled to text size `font`, wins over Auto; the floor holds
+/// for both.
+pub(crate) fn shown_width(manual: Option<ManualWidth>, font: f32, fit: f32, seen: &mut f32) -> f32 {
+    *seen = (*seen).max(fit.max(FLOOR));
+    match manual {
+        // (A width read from a file that is no width: Auto.)
+        Some(m) if m.px > 0.0 && m.font > 0.0 => (m.px * font / m.font).max(FLOOR),
+        _ => *seen,
     }
+}
+
+/// The widths of the shown space's columns, from the longest value of each
+/// (counted when the lines were indexed: nothing is read), the widths set by
+/// hand taking the place of those.
+pub(crate) fn col_widths(w: Ws) -> ColWidths {
+    measure(w).0
+}
+
+/// [`col_widths`] and what it depended on.
+fn measure(w: Ws) -> (ColWidths, Basis) {
+    let cols = w.view_cols();
+    let manual = w.cols.with(|c| c.widths.clone());
+    let font = font_now(w);
+    let look = (font.to_bits(), w.set.prefs.with(|p| p.row_h()).to_bits());
+    let found = w.file.with(|f| f.as_ref().map(|f| (f.key(), f.space.max_chars())));
+    let basis = Basis { key: found.as_ref().map_or(0, |(k, _)| *k), look, cols: cols.clone(), manual: manual.clone() };
+    let Some((key, max)) = found else { return (ColWidths::default(), basis) };
+    let det: Vec<&ViewCol> = cols.iter().filter(|c| matches!(c, ViewCol::Field(_) | ViewCol::Detected(_))).collect();
+    // A cell's padding (8 on each side), and a character to spare.
+    let fit = |chars: usize, name: &str, detected: bool| (2.0 * sp::MD + (chars as f32 + 1.0) * CHAR_W).max(header_width(name, detected)).max(FLOOR).ceil();
+    let widths = w.width_memo.with(|memo| {
+        if memo.look != look {
+            memo.look = look;
+            memo.seen.clear();
+        }
+        let seen = memo.seen.entry(key).or_default();
+        let mut one = |k: &str, fit: f32| shown_width(manual.get(k).copied(), font, fit, seen.entry(k.to_string()).or_insert(0.0));
+        ColWidths {
+            time: one("time", fit(max.timestamp, "TIMESTAMP", false)),
+            source: one("source", fit(max.source, "SOURCE", false)),
+            level: one("level", fit(max.level, "LEVEL", false)),
+            module: one("module", fit(max.module, "MODULE", false)),
+            det: det
+                .iter()
+                .map(|c| {
+                    let k = c.key();
+                    let chars = max.fields.get(&log_core::model::FieldKey::new(k)).copied().unwrap_or(0);
+                    (k.to_string(), one(k, fit(chars, &c.name(), matches!(c, ViewCol::Detected(_)))))
+                })
+                .collect(),
+        }
+    });
+    (widths, basis)
+}
+
+/// The width effect's work (`lib.rs`): the widths of the columns now into
+/// `w.widths`. What the user did (a width set, a column switched, another Log
+/// Space) shows at once; what the lines gave (a Live batch, an index that
+/// goes on) is gathered into one change for the next frame, so a burst of
+/// batches draws the rows once.
+pub(crate) fn refresh_widths(w: Ws) {
+    let (widths, basis) = measure(w);
+    let by_user = w.width_memo.with(|m| {
+        let same = m.basis.as_ref() == Some(&basis);
+        if !same {
+            m.basis = Some(basis);
+        }
+        !same
+    });
+    if w.widths.with_untracked(|v| *v == widths) {
+        return;
+    }
+    if by_user {
+        w.widths.set(widths);
+        return;
+    }
+    if w.width_memo.with(|m| std::mem::replace(&mut m.scheduled, true)) {
+        return;
+    }
+    // Under the window's owner, not this effect's: its next run would end the wait.
+    w.root.run(|| {
+        request_animation_frame(move |_| {
+            w.width_memo.with(|m| m.scheduled = false);
+            show_widths(w);
+        });
+    });
+}
+
+/// The widths of the columns now into `w.widths`, if they are not there.
+fn show_widths(w: Ws) {
+    let widths = untracked(|| col_widths(w));
+    if w.widths.with_untracked(|v| *v != widths) {
+        w.widths.set(widths);
+    }
+}
+
+/// How wide column `key` is shown now (what a drag of its handle starts from).
+pub(crate) fn column_width(w: Ws, key: &str) -> f32 {
+    w.widths.with_untracked(|wd| wd.of_key(key))
+}
+
+/// Column `key` is `px` wide from now on, by hand (not below the floor), at
+/// the text size now; shown at once, in both views.
+pub(crate) fn set_width(w: Ws, key: &str, px: f32) {
+    let px = if px.is_finite() { px.max(FLOOR) } else { FLOOR };
+    let font = font_now(w);
+    w.cols.update(|c| c.set_width(key, px, font));
+    show_widths(w);
+}
+
+/// Column `key` (None: every column) back to Auto-fit: as wide as its longest
+/// value, however wide it has been; shown at once.
+pub(crate) fn auto_fit(w: Ws, key: Option<&str>) {
+    // Counted again from the longest value now (`measure` sets it back to the fit).
+    if let Some(space) = w.file.with_untracked(|f| f.as_ref().map(|f| f.key())) {
+        w.width_memo.with(|m| {
+            if let Some(seen) = m.seen.get_mut(&space) {
+                match key {
+                    Some(k) => {
+                        seen.remove(k);
+                    }
+                    None => seen.clear(),
+                }
+            }
+        });
+    }
+    w.cols.update(|c| match key {
+        Some(k) => c.auto_fit(k),
+        None => c.auto_fit_all(),
+    });
+    show_widths(w);
 }
 
 /// What a row's gutter shows besides its number (the lines selected in the
@@ -364,9 +526,10 @@ pub(crate) fn gutter(w: Ws, g: Gutter, at: usize, n: usize, number: usize, marke
 }
 
 /// A column's cell: the painted text itself is the cell (one view, not a view
-/// around a text), `w` wide, cut at its edge. The row's `items_center` centres it.
+/// around a text), `w` wide, a value too long for it cut at its edge with "…".
+/// The row's `items_center` centres it.
 pub(crate) fn cell(body: Text, w: f32) -> Text {
-    body.w(px(w)).flex_none().px(px(sp::MD)).overflow_hidden()
+    body.w(px(w)).flex_none().px(px(sp::MD)).overflow_hidden().truncate()
 }
 
 /// The MESSAGE cell: the painted text itself, taking what the columns leave.
@@ -588,8 +751,10 @@ const LEVEL_HUES: [f32; 3] = [345.0, 3.0, 35.0];
 
 /// The Column Header of the Main View (`id` "columns") or of the Bottom
 /// View ("fp-columns"): the same columns, in the same order. A right click
-/// on a column's header: "Hide column" (not on TIMESTAMP or MESSAGE) and
-/// "Columns…". "+N hidden" at its end while columns are switched off.
+/// on a column's header: "Hide column" (not on TIMESTAMP or MESSAGE),
+/// "Auto-fit all columns" and "Columns…". Every column but MESSAGE has a
+/// Column Resize Handle at its right edge (`col_resize`, test id
+/// `<id>-resize-<key>`). "+N hidden" at its end while columns are switched off.
 pub(crate) fn column_header(w: Ws, layout: &[ViewCol], hidden: usize, id: &'static str) -> View {
     let head = |name: String, tag: &'static str, w: Option<f32>| {
         let v = view()
@@ -601,7 +766,7 @@ pub(crate) fn column_header(w: Ws, layout: &[ViewCol], hidden: usize, id: &'stat
             .overflow_hidden()
             .border_r(px(1.0))
             .border_color(rgb(pal::CELL_LINE.get()))
-            .child(cap(name))
+            .child(cap(name).flex_shrink(1.0).min_w(px(0.0)).truncate())
             .child(text(tag).font_family(SANS).text_size(px(font::XS)).text_color(rgb(pal::FAINT.get())));
         match w {
             Some(w) => v.w(px(w)).flex_none(),
@@ -617,6 +782,7 @@ pub(crate) fn column_header(w: Ws, layout: &[ViewCol], hidden: usize, id: &'stat
                 let k = key.clone();
                 items.push(MenuItem::new("Hide column").on_select(move || w.hide_column(&k)));
             }
+            items.push(MenuItem::new("Auto-fit all columns").on_select(move || crate::col_resize::auto_fit_all(w)));
             items.push(MenuItem::new("Columns…").on_select(move || crate::palette_ui::show_panel(w, Panel::Columns)));
             let _ = popup_menu_at(items, e.page_position);
         })
@@ -637,6 +803,8 @@ pub(crate) fn column_header(w: Ws, layout: &[ViewCol], hidden: usize, id: &'stat
         if *c == ViewCol::Time {
             v = v.border_color(rgb(pal::LINE.get()));
         }
+        // The Column Resize Handle at the cell's right edge (MESSAGE has none).
+        let v = v.relative().child(crate::col_resize::handle(w, id, c.key()));
         h = h.child(menu(v, c.key().to_string(), *c != ViewCol::Time));
     }
     // MESSAGE, and at its end "+N hidden", which opens Columns.
@@ -749,6 +917,8 @@ pub(crate) struct FrameIds {
     pub hbar_label: &'static str,
     /// The box that holds the rows and the rules, if it has an id.
     pub rows: Option<&'static str>,
+    /// Whose sideways scroll and Column Resize guide line this is.
+    pub pane: crate::col_resize::Pane,
 }
 
 /// What a list of rows sits in, in both views: a view that scrolls sideways
@@ -778,12 +948,14 @@ pub(crate) fn frame(w: Ws, ids: FrameIds, hscroll: ElementRef, hscroll_w: Signal
                 .flex_1()
                 .min_h(px(0.0))
                 .on_layout(move |b: &Bounds<Points>| hscroll_w.set(b.size.width.0))
+                .on_scroll(move |e: &ScrollEvent| crate::col_resize::scrolled(ids.pane, e.offset.x.0))
                 .test_id(ids.hscroll)
                 .child(
                     view()
                         .w(move || Length::from(px(content_width(w))))
                         .min_w(relative(1.0))
                         .h_full()
+                        .relative()
                         .child({
                             // The layout as a memo: a Live batch (it reads `file`) leaves the header as it is.
                             let head = computed(move || (w.view_cols(), w.cols_hidden()));
@@ -793,7 +965,9 @@ pub(crate) fn frame(w: Ws, ids: FrameIds, hscroll: ElementRef, hscroll_w: Signal
                             })
                         })
                         // The columns' rules, once for all rows, over them (after them).
-                        .child(rows.child(list).child(col_rules(w, rows_h))),
+                        .child(rows.child(list).child(col_rules(w, rows_h)))
+                        // The guide line of a Column Resize Handle held, over the header and the rows.
+                        .child(crate::col_resize::guide(ids.pane)),
                 ),
         )
         .child(bar(hscroll, nsh_core::geometry::Axis::Horizontal, ids.hbar, ids.hbar_label))
@@ -1166,5 +1340,59 @@ pub(crate) mod tests {
         assert_eq!(screen(&cache, &next, 950..960), 0);
         assert_eq!(screen(&cache, &next, 960..1010), 1);
         assert_eq!(screen(&cache, &next, 950..1010), 0);
+    }
+
+    #[test]
+    fn a_width_set_by_hand_wins_over_auto_and_nothing_is_narrower_than_the_floor() {
+        let hand = |px| Some(ManualWidth { px, font: 12.0 });
+        let mut seen = 0.0;
+        // Auto fits the value; by hand it is as set, however long the value is.
+        assert_eq!(shown_width(None, 12.0, 200.0, &mut seen), 200.0);
+        assert_eq!(shown_width(hand(90.0), 12.0, 200.0, &mut seen), 90.0);
+        assert_eq!(shown_width(hand(500.0), 12.0, 200.0, &mut seen), 500.0);
+        // The floor holds for both.
+        assert_eq!(shown_width(hand(10.0), 12.0, 200.0, &mut seen), FLOOR);
+        assert_eq!(shown_width(None, 12.0, 5.0, &mut 0.0), FLOOR);
+        // A width that is no width is Auto.
+        assert_eq!(shown_width(hand(0.0), 12.0, 200.0, &mut 0.0), 200.0);
+        assert_eq!(shown_width(Some(ManualWidth { px: 90.0, font: 0.0 }), 12.0, 200.0, &mut 0.0), 200.0);
+    }
+
+    #[test]
+    fn a_width_set_by_hand_follows_the_text_size() {
+        let m = Some(ManualWidth { px: 140.0, font: 12.0 });
+        assert_eq!(shown_width(m, 12.0, 0.0, &mut 0.0), 140.0);
+        assert_eq!(shown_width(m, 15.0, 0.0, &mut 0.0), 175.0);
+        assert_eq!(shown_width(m, 6.0, 0.0, &mut 0.0), 70.0);
+        // ... but not below the floor.
+        assert_eq!(shown_width(m, 2.0, 0.0, &mut 0.0), FLOOR);
+    }
+
+    #[test]
+    fn an_auto_column_grows_with_its_longest_value_and_does_not_shrink() {
+        let mut seen = 0.0;
+        assert_eq!(shown_width(None, 12.0, 120.0, &mut seen), 120.0);
+        assert_eq!(shown_width(None, 12.0, 260.0, &mut seen), 260.0);
+        // Clear, or a file taken out: the longest value is shorter now.
+        assert_eq!(shown_width(None, 12.0, 80.0, &mut seen), 260.0);
+        assert_eq!(shown_width(None, 12.0, 0.0, &mut seen), 260.0);
+        // Longer again than ever.
+        assert_eq!(shown_width(None, 12.0, 300.0, &mut seen), 300.0);
+        // Fit again (what `auto_fit` does: forget `seen`): as wide as the value now.
+        seen = 0.0;
+        assert_eq!(shown_width(None, 12.0, 80.0, &mut seen), 80.0);
+        // A column by hand keeps the width while `seen` follows the values.
+        let mut seen = 0.0;
+        let m = Some(ManualWidth { px: 100.0, font: 12.0 });
+        assert_eq!(shown_width(m, 12.0, 300.0, &mut seen), 100.0);
+        assert_eq!(seen, 300.0);
+    }
+
+    #[test]
+    fn a_column_is_found_by_its_key() {
+        let w = ColWidths { time: 1.0, source: 2.0, level: 3.0, module: 4.0, det: vec![("pid".into(), 5.0)] };
+        let by_key: Vec<f32> = ["time", "source", "level", "module", "pid", "other"].iter().map(|k| w.of_key(k)).collect();
+        assert_eq!(by_key, vec![1.0, 2.0, 3.0, 4.0, 5.0, COL_DETECTED]);
+        assert_eq!(w.of(&ViewCol::Field("pid".into())), w.of_key("pid"));
     }
 }

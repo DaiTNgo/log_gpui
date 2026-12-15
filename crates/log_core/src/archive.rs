@@ -206,7 +206,7 @@ pub(crate) fn gz_entry_name(path: &Path) -> String {
 }
 
 /// Entries that are never offered: macOS resource forks and Finder files.
-fn skipped_name(name: &str) -> bool {
+pub(crate) fn skipped_name(name: &str) -> bool {
     name.starts_with("__MACOSX/")
         || name.rsplit('/').next().is_some_and(|base| base == ".DS_Store")
 }

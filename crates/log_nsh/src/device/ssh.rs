@@ -314,6 +314,7 @@ impl Remote for SshRemote {
                 resume: None,
             }
             .spawn(),
+            Follow::Tab(_) | Follow::UrlPattern(_) => return Err(format!("{} is not a browser: a tab's console is read from a Device Browser", d.name)),
             Follow::Command(command) => RemoteCommandSource {
                 hub,
                 servers,

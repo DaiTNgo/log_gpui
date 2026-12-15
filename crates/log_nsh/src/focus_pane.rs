@@ -1067,6 +1067,8 @@ pub(crate) fn focus_tab(w: Ws) -> View {
     let find_bar = find_bar(w);
     let hscroll = element_ref();
     let hscroll_w = signal(0.0_f32);
+    // The sideways scroll is kept inside the content when a column gets narrower.
+    crate::col_resize::track_scroll(crate::col_resize::Pane::Bottom, hscroll, hscroll_w);
     let look = crate::grid::look_key(w);
     // Density, Syntax Color and Value Colors draw the rows anew, as the Main View's.
     let list = dynamic(move || {
@@ -1084,7 +1086,7 @@ pub(crate) fn focus_tab(w: Ws) -> View {
         .child(
             crate::grid::frame(
                 w,
-                FrameIds { hscroll: "fp-hscroll", columns: "fp-columns", hbar: "fp-hbar", hbar_label: "Scroll the pane sideways", rows: None },
+                FrameIds { hscroll: "fp-hscroll", columns: "fp-columns", hbar: "fp-hbar", hbar_label: "Scroll the pane sideways", rows: None, pane: crate::col_resize::Pane::Bottom },
                 hscroll,
                 hscroll_w,
                 move || w.fp.shown.with(|v| v.len()) as f32 * w.set.prefs.with(|p| p.row_h()),

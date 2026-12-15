@@ -4,6 +4,8 @@
 
 pub mod archive;
 pub mod archive_cache;
+pub mod browser_console;
+pub mod cdp;
 pub mod chunked;
 pub mod color_math;
 pub mod column;
@@ -48,6 +50,7 @@ pub mod time_of_day;
 pub mod timeline;
 pub mod unicode_text;
 pub mod units;
+pub mod unpack;
 pub mod value_color;
 pub mod view_data;
 pub mod warm;

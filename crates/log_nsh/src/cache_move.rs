@@ -227,7 +227,7 @@ mod tests {
         });
         let mut f = SpacesFile::from_json(&json.to_string()).unwrap();
         follow_in(&mut f, &config, &cache);
-        let deleted = crate::space_cleanup::clear(&f.spaces[0], &[], &cache.join("device-copies"), &cache.join("archive-cache"));
+        let deleted = crate::space_cleanup::clear(&f.spaces[0], &[], &cache.join("device-copies"));
         assert_eq!(deleted, 1);
         assert!(!new.exists() && cache.join("device-copies").exists(), "the copy in the cache folder goes, the folder stays");
         assert!(stuck.exists() && config.join("spaces.json").exists(), "nothing in the config folder is deleted");

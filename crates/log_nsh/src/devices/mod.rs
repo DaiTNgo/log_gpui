@@ -8,6 +8,7 @@
 //! in a signal (reply channels, the Shell's input, its output so far, the
 //! Terminal) is in a thread-local [`Side`] per Device.
 
+pub mod browser;
 pub mod cmds;
 pub mod dock;
 pub mod files;
@@ -145,6 +146,8 @@ pub struct Rt {
     pub shell_ended: bool,
     /// The Shell's folder when last asked: Files moves when it changes.
     pub shell_cwd: Option<String>,
+    /// A Device Browser: the tabs its hub lists, what is ticked and typed.
+    pub browser: browser::BrowserRt,
 }
 
 impl Rt {
@@ -287,7 +290,7 @@ pub fn open(w: Ws, name: &str) {
     match w.dev.rt_of(name).conn {
         Conn::Off | Conn::Lost if d.supported() => connect(w, name),
         // Connected for a Terminal Command (no Shell then): its Files and Shell now.
-        Conn::On if !side(name, |s| s.shell.is_some()) => {
+        Conn::On if d.kind.has_shell() && !side(name, |s| s.shell.is_some()) => {
             let path = w.dev.rt_of(name).path;
             list(w, name, &path);
             start_shell(w, name);
@@ -316,6 +319,11 @@ fn connect_with(w: Ws, name: &str, shell: bool) {
     let was_lost = w.dev.rt_of(name).conn == Conn::Lost;
     crate::activity::record("live-connect", format!("a device (shell: {shell}, after a lost connection: {was_lost})"));
     let generation = begin_connecting(w, name, shell, was_lost);
+    // A browser has no sign-in, Shell or Files: its hub is the connection.
+    if d.kind == Kind::Browser {
+        browser::connect(w, &d, generation, was_lost);
+        return;
+    }
     let (tx, mut rx) = mpsc::unbounded_channel();
     device::remote().connect(&d, tx);
     let name = name.to_string();
@@ -540,6 +548,8 @@ pub fn disconnect(w: Ws, name: &str) {
             rt.menu = None;
             rt.shell_ended = false;
             rt.shell_menu = false;
+            rt.browser.state = None;
+            rt.browser.ticks.clear();
         });
     }
     release(w, name);
@@ -581,6 +591,11 @@ pub fn release(w: Ws, name: &str) {
     }
     crate::activity::record("live-disconnect", "a device".to_string());
     let Some(d) = w.dev.get(name) else { return };
+    // A browser's connection is its hub: it ends with the Device's.
+    if d.kind == Kind::Browser {
+        browser::drop_hub(name);
+        return;
+    }
     let _ = blocking(move || device::remote().disconnect(&d));
 }
 
@@ -1046,7 +1061,7 @@ pub fn reload_copies(w: Ws, id: u64, files: Vec<usize>) {
         by_device.entry(name).or_default().push((path, local));
     }
     for (name, files) in by_device {
-        if !w.dev.get(&name).is_some_and(|d| d.supported()) {
+        if !w.dev.get(&name).is_some_and(|d| d.supported() && d.kind.has_files()) {
             let why = if w.dev.get(&name).is_some() { format!("{name} cannot read files") } else { format!("there is no Device {name} any more") };
             for (path, local) in files {
                 one(&local, &base(&path), Err(why.clone()));
@@ -1539,6 +1554,8 @@ pub fn remove(w: Ws, name: &str) {
     let mut store = Store::load();
     match store.remove(name) {
         Ok(()) => {
+            // A browser's hub goes with its Device (a source reading a tab keeps its own clone).
+            browser::drop_hub(name);
             w.close_page(&Page::Device(name.to_string()));
             w.dev.rt.update(|m| {
                 m.remove(name);

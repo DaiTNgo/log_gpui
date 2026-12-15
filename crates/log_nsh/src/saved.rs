@@ -31,7 +31,10 @@ use std::sync::Arc;
 pub enum SourceSpec {
     /// A file on this computer.
     Local(PathBuf),
-    /// An entry of an Archive on this computer, unpacked into the archive cache.
+    /// An entry of an Archive on this computer, as saved by an older version
+    /// (the entry was read from the archive cache). Read only: opening the
+    /// Log Space unpacks it beside the Archive and the file becomes a
+    /// [`SourceSpec::Local`] (an Unpacked File); nothing writes this any more.
     ArchiveEntry { archive: PathBuf, inner: String },
     /// A Remote File read whole once into the app's data folder (`data_path`).
     RemoteCopy { device: String, path: String, data_path: PathBuf },
@@ -52,15 +55,27 @@ pub enum SourceSpec {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         files: Option<Vec<String>>,
     },
+    /// One tab of a Browser Device, whose Browser Console is the log
+    /// (openspec browser-console). `url`: the tab's URL when it was
+    /// followed, which names the source; `last_url`: its latest URL, which
+    /// finds the tab again (empty in a file written before it was kept: then
+    /// `url`, see [`SourceSpec::latest_url`]).
+    BrowserTab {
+        device: String,
+        url: String,
+        #[serde(default)]
+        last_url: String,
+    },
+    /// A URL Pattern on the tabs of a Browser Device: every tab whose URL
+    /// matches is read as a Browser Console source, those opened later too.
+    UrlPattern { device: String, pattern: String },
 }
 
 impl SourceSpec {
-    /// What a file of a Static Log Space read from `path` is: an Archive
-    /// Entry, a Remote Copy (under the Device copies folder), or a local file.
+    /// What a file of a Static Log Space read from `path` is: a Remote Copy
+    /// (under the Device copies folder), or a local file (an Unpacked File
+    /// is one).
     pub fn of_path(path: &Path) -> Self {
-        if let Some(o) = crate::archives::origin(path) {
-            return SourceSpec::ArchiveEntry { archive: o.archive, inner: o.entry };
-        }
         let copies = crate::devices::copies_root();
         if let Ok(rest) = path.strip_prefix(&copies) {
             let mut parts = rest.components();
@@ -76,23 +91,58 @@ impl SourceSpec {
     }
 
     /// The file on this computer it is read from (None: a Live source, or an
-    /// Archive Entry not unpacked in this run).
+    /// old Archive Entry, which has none until it is unpacked on opening).
     pub fn local_path(&self) -> Option<PathBuf> {
         match self {
             SourceSpec::Local(p) => Some(p.clone()),
-            SourceSpec::ArchiveEntry { archive, inner } => crate::archives::unpacked(archive, inner),
             SourceSpec::RemoteCopy { data_path, .. } => Some(data_path.clone()),
-            SourceSpec::RemoteFile { .. } | SourceSpec::RemoteCommand { .. } | SourceSpec::LiveGlob { .. } => None,
+            SourceSpec::ArchiveEntry { .. } | SourceSpec::RemoteFile { .. } | SourceSpec::RemoteCommand { .. } | SourceSpec::LiveGlob { .. } | SourceSpec::BrowserTab { .. } | SourceSpec::UrlPattern { .. } => None,
         }
     }
 
-    /// The file on this computer to read it from, made ready: an Archive
-    /// Entry gone from the archive cache is unpacked again from its Archive.
-    /// When it cannot be (the Archive is gone too), a path that is not there,
-    /// so the file reads as missing. None: a Live source. Blocking.
+    /// Whether it is a Browser Console source (a tab or a URL Pattern).
+    pub fn is_browser(&self) -> bool {
+        matches!(self, SourceSpec::BrowserTab { .. } | SourceSpec::UrlPattern { .. })
+    }
+
+    /// Whether it has no file to read again, so a Live Log Space of it reads
+    /// while any of its tabs is open (rule 44, ADR-0026): a Remote Command
+    /// or a Browser Console source.
+    pub fn reads_while_open(&self) -> bool {
+        matches!(self, SourceSpec::RemoteCommand { .. }) || self.is_browser()
+    }
+
+    /// The Device it is read on (None: a file on this computer, or an Archive Entry).
+    pub fn device(&self) -> Option<&str> {
+        match self {
+            SourceSpec::Local(_) | SourceSpec::ArchiveEntry { .. } => None,
+            SourceSpec::RemoteCopy { device, .. }
+            | SourceSpec::RemoteFile { device, .. }
+            | SourceSpec::RemoteCommand { device, .. }
+            | SourceSpec::LiveGlob { device, .. }
+            | SourceSpec::BrowserTab { device, .. }
+            | SourceSpec::UrlPattern { device, .. } => Some(device),
+        }
+    }
+
+    /// The URL a [`SourceSpec::BrowserTab`] finds its tab again by: the
+    /// latest one it saw, else the one it was followed at.
+    #[allow(dead_code)] // for the wiring of BrowserConsoleSource (browser-console 5.x)
+    pub fn latest_url(&self) -> Option<&str> {
+        match self {
+            SourceSpec::BrowserTab { url, last_url, .. } => Some(if last_url.is_empty() { url } else { last_url }),
+            _ => None,
+        }
+    }
+
+    /// The file on this computer to read it from, made ready: an old Archive
+    /// Entry is unpacked beside its Archive (an Unpacked File; the Log Space
+    /// then keeps it as a local file, see [`SpaceEntry::read_from`]). When it
+    /// cannot be (the Archive is gone, or no longer holds it), a path that is
+    /// not there, so the file reads as missing. None: a Live source. Blocking.
     pub fn open_path(&self) -> Option<PathBuf> {
         match self {
-            SourceSpec::ArchiveEntry { archive, inner } => Some(crate::archives::reopen(archive, inner).unwrap_or_else(|| PathBuf::from(self.label()))),
+            SourceSpec::ArchiveEntry { archive, inner } => Some(crate::archives::unpack_entry(archive, inner).unwrap_or_else(|| PathBuf::from(self.label()))),
             other => other.local_path(),
         }
     }
@@ -120,6 +170,8 @@ impl SourceSpec {
             SourceSpec::RemoteCopy { device, path, .. } | SourceSpec::RemoteFile { device, path, .. } => format!("{device}:{path}"),
             SourceSpec::RemoteCommand { device, command } => format!("{device}$ {command}"),
             SourceSpec::LiveGlob { device, dir, pattern, .. } => format!("{device}:{dir}{pattern}"),
+            SourceSpec::BrowserTab { device, url, .. } => format!("{device} › {}", crate::device::browser_url::host_path(url)),
+            SourceSpec::UrlPattern { device, pattern } => format!("{device} › {}", crate::device::browser_url::pattern_text(pattern)),
         }
     }
 }
@@ -357,7 +409,9 @@ impl SpaceEntry {
 
     /// Takes the name, files and their names from `sp`, the Log Space as just read.
     /// A file keeps its [`SourceSpec`] (found by its name) when it was read
-    /// from it, or is missing: an Archive Entry whose Archive is gone stays one.
+    /// from it, or is missing: an old Archive Entry whose Archive is gone stays
+    /// one. An Archive Entry that was unpacked is read from its Unpacked File
+    /// now, so it becomes a local file and the Log Space is saved so.
     pub fn read_from(&mut self, sp: &Arc<Space>) {
         self.name = sp.name.clone();
         if self.kind == SpaceKind::Static {
@@ -757,9 +811,49 @@ mod tests {
             SourceSpec::LiveGlob { device: "prod-2".into(), dir: "/var/log/api/".into(), pattern: "*.log".into(), stopped: true, files: None },
             SourceSpec::LiveGlob { device: "prod-2".into(), dir: "/var/log/api/".into(), pattern: "*.log".into(), stopped: true, files: Some(vec!["/var/log/api/app.log".into()]) },
             SourceSpec::LiveGlob { device: "prod-2".into(), dir: "/var/log/api/".into(), pattern: "*.log".into(), stopped: true, files: Some(Vec::new()) },
+            SourceSpec::BrowserTab { device: "chrome-dev".into(), url: "http://localhost:3000/cart".into(), last_url: "http://localhost:3000/checkout#pay".into() },
+            SourceSpec::UrlPattern { device: "chrome-dev".into(), pattern: "localhost:3000/*".into() },
         ] {
             round_trip(&s);
         }
+    }
+
+    #[test]
+    fn a_file_read_from_a_path_is_always_a_local_file() {
+        // An Unpacked File is a plain local file: no Archive Entry is made for it any more.
+        for p in ["/x/bundle/var/log/app.log", "/x/logs.tar.gz", "/x/Extracted/bundle/app.log"] {
+            assert_eq!(SourceSpec::of_path(Path::new(p)), SourceSpec::Local(p.into()));
+        }
+        // A file in the Device copies folder is still a Remote Copy.
+        let copy = crate::devices::copies_dir("web1").join("app/app.log");
+        assert!(matches!(SourceSpec::of_path(&copy), SourceSpec::RemoteCopy { .. }), "{copy:?}");
+    }
+
+    #[test]
+    fn an_old_archive_entry_still_reads_and_has_no_file_until_it_is_unpacked() {
+        let old: SourceSpec = serde_json::from_str(r#"{"ArchiveEntry":{"archive":"/x/logs.tar.gz","inner":"logs/a.log"}}"#).unwrap();
+        assert_eq!(old, SourceSpec::ArchiveEntry { archive: "/x/logs.tar.gz".into(), inner: "logs/a.log".into() });
+        assert_eq!(old.local_path(), None);
+        assert_eq!(old.label(), "/x/logs.tar.gz › logs/a.log");
+        // A saved Log Space of older data reads, entry and all.
+        let f = SpacesFile::from_json(r#"{"version":1,"spaces":[{"id":1,"name":"old","kind":"Static","sources":[{"ArchiveEntry":{"archive":"/x/logs.tar.gz","inner":"logs/a.log"}}]}],"tabs":[]}"#).unwrap();
+        assert_eq!(f.spaces[0].sources, vec![old]);
+    }
+
+    #[test]
+    fn an_old_archive_entry_whose_archive_is_gone_opens_as_a_path_that_is_not_there() {
+        let gone = std::env::temp_dir().join(format!("log_nsh_saved_gone_{}", std::process::id())).join("logs.tar.gz");
+        let old = SourceSpec::ArchiveEntry { archive: gone, inner: "logs/a.log".into() };
+        // The old display path, so the file reads as Missing (with Locate…).
+        let at = old.open_path().expect("a path");
+        assert_eq!(at, PathBuf::from(old.label()));
+        assert!(!at.exists());
+        // Locate… then makes it a local file.
+        let mut e = SpaceEntry::new(1, "old".into(), SpaceKind::Static, ViewState::default());
+        e.sources = vec![old];
+        e.names = vec!["a.log".into()];
+        assert!(e.locate(0, Path::new("/tmp/a.log")));
+        assert_eq!(e.sources, vec![SourceSpec::Local("/tmp/a.log".into())]);
     }
 
     #[test]
@@ -769,6 +863,32 @@ mod tests {
         let had = SourceSpec::LiveGlob { device: "prod-2".into(), dir: "/var/log/api/".into(), pattern: "*.log".into(), stopped: true, files: Some(vec!["/var/log/api/app.log".into()]) };
         assert!(had.same_as(&old) && old.same_as(&had) && had.is_glob("prod-2", "/var/log/api/", "*.log"));
         assert!(!had.is_glob("prod-2", "/var/log/api/", "app-*.log"));
+    }
+
+    #[test]
+    fn a_browser_tab_saved_without_its_latest_url_finds_its_tab_by_the_first() {
+        let old: SourceSpec = serde_json::from_str(r#"{"BrowserTab":{"device":"chrome-dev","url":"http://localhost:3000/cart"}}"#).unwrap();
+        assert_eq!(old, SourceSpec::BrowserTab { device: "chrome-dev".into(), url: "http://localhost:3000/cart".into(), last_url: String::new() });
+        assert_eq!(old.latest_url(), Some("http://localhost:3000/cart"));
+        let moved = SourceSpec::BrowserTab { device: "chrome-dev".into(), url: "http://localhost:3000/cart".into(), last_url: "http://localhost:3000/checkout".into() };
+        assert_eq!(moved.latest_url(), Some("http://localhost:3000/checkout"));
+        assert_eq!(SourceSpec::UrlPattern { device: "d".into(), pattern: "*".into() }.latest_url(), None);
+    }
+
+    #[test]
+    fn a_browser_source_is_named_by_its_device_and_host_path() {
+        let tab = SourceSpec::BrowserTab { device: "chrome-dev".into(), url: "https://localhost:3000/cart?x=1#top".into(), last_url: "https://localhost:3000/checkout".into() };
+        // Named by the URL it was followed at, not the latest one.
+        assert_eq!(tab.label(), "chrome-dev › localhost:3000/cart");
+        let pat = SourceSpec::UrlPattern { device: "chrome-dev".into(), pattern: "http://localhost:3000/*".into() };
+        assert_eq!(pat.label(), "chrome-dev › localhost:3000/*");
+        for s in [&tab, &pat] {
+            assert!(s.is_browser() && s.reads_while_open() && s.local_path().is_none() && s.device() == Some("chrome-dev"));
+        }
+        let cmd = SourceSpec::RemoteCommand { device: "prod-2".into(), command: "tail -f x".into() };
+        assert!(!cmd.is_browser() && cmd.reads_while_open());
+        let file = SourceSpec::RemoteFile { device: "prod-2".into(), path: "/x".into(), starting_time: None };
+        assert!(!file.reads_while_open());
     }
 
     #[test]

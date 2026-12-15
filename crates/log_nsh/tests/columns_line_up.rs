@@ -8,13 +8,14 @@
 //! (`col-rule-time`) is on the right edge of TIMESTAMP's header, before and
 //! after scrolling sideways (the Gutter's edge is the Gutter's own border).
 //!
-//! Not covered, and why: a value longer than its column. Columns are as wide
-//! as their longest value (`grid::col_widths`), so no value is cut yet; the
-//! "cut at the right edge" is shown by the cells clipping and keeping their
-//! header's width. (A Column Resize Handle, a later change, makes it
-//! reachable.) Its own test binary (the open path and the config folder are
-//! one per process).
+//! A value longer than its column (openspec `column-resize`, spec "Sàn,
+//! không trần, cắt bằng …"): MODULE is dragged narrower by its Column Resize
+//! Handle, and the long dotted name is cut at the edge of its cell with "…"
+//! (one line, an ellipsis at the tail) while the cells after it still start
+//! where the header says. Its own test binary (the open path and the config
+//! folder are one per process).
 
+use nsh_core::EllipsizeMode;
 use nsh_core::element::Root;
 use nsh_core::geometry::{Bounds, Points, Size, point};
 use nsh_core::platform::{Environment, Idiom, Os};
@@ -153,6 +154,18 @@ fn check_columns(app: &Headless, side: &Side, lines: &[usize]) {
     }
 }
 
+/// Whether the text of cell `id` is cut at its edge with "…": one line with an
+/// ellipsis at its tail, and more text than the room it was laid out in. (The
+/// headless screen keeps the whole string: the ellipsis is the text's setting.)
+fn is_cut(app: &Headless, id: &str) -> bool {
+    let nodes = app.screen().layout_nodes();
+    let node = nodes.iter().find(|n| n.test_id.as_deref() == Some(id)).unwrap_or_else(|| panic!("{id} is not shown"));
+    let t = node.text.as_ref().unwrap_or_else(|| panic!("{id} is a text"));
+    // Plex Mono: 7.3 pt a character at 12 pt (`font::MONO_CHAR_W`); these values are ASCII.
+    let wanted = t.text.text.chars().count() as f32 * 7.3;
+    t.text.max_lines == 1 && matches!(t.text.ellipsize, EllipsizeMode::Tail) && wanted > t.content.size.width.0 + 1.0
+}
+
 /// The rule of TIMESTAMP ends where its header ends and starts at the top of the rows.
 fn check_rules(app: &Headless, side: &Side) {
     let time = bounds(app, &(side.head)("time"));
@@ -257,6 +270,24 @@ fn columns_start_at_the_same_place_on_every_row_whatever_the_text() {
     assert!(left(&bounds(&app, "fp-columns-head-time")) < before - 100.0, "the Focus Tab scrolled sideways");
     check_columns(&app, &PANE, &lines);
     check_rules(&app, &PANE);
+
+    // ---- A value longer than its column: MODULE dragged 200 px narrower, in the Parsed View.
+    app.wheel("id:hscroll", point(Points(-400.0), Points(0.0))).unwrap();
+    settle(&mut app, 200);
+    let long = "cell-module-5";
+    assert!(!is_cut(&app, long), "the long name fits its column before: Auto-fit");
+    let wide = bounds(&app, "columns-head-module").size.width.0;
+    app.drag("id:columns-resize-module", point(Points(-200.0), Points(0.0)), Default::default()).unwrap();
+    settle(&mut app, 300);
+    near(bounds(&app, "columns-head-module").size.width.0, wide - 200.0, 3.0, "MODULE is 200 px narrower");
+    // Cut with "…", and the cells go on where their headers are: in both views.
+    assert!(is_cut(&app, long), "the long name is cut at the edge of its column");
+    assert!(!is_cut(&app, "cell-module-1"), "a short value is not cut");
+    check_columns(&app, &MAIN, &[1, 2, 3, 4, 5, 6]);
+    check_columns(&app, &PANE, &lines);
+    if lines.contains(&5) {
+        assert!(is_cut(&app, "fp-module-5"), "the Focus Tab cuts it as well");
+    }
     drop(app);
     let _ = std::fs::remove_dir_all(&root);
 }

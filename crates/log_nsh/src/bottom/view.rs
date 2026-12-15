@@ -1,13 +1,13 @@
 //! What the Bottom View draws: the tab row, a part on a side with its bar,
 //! and a part's own window.
 
-use super::dnd::{grip, splitter};
+use super::dnd::{bottom_touch, splitter};
 use super::layout::*;
 use super::*;
 use crate::bookmarks::{LIST_NAME_MAX, cancel_rename, close_list, commit_rename, list_name, new_list, open_list, start_rename};
 use crate::kit::*;
 use nsh_core::element::desktop::{popup_menu_at, window as app_window};
-use nsh_core::{TouchEvent, TouchPhase};
+use nsh_core::TouchEvent;
 use std::rc::Rc;
 
 /// The name on list `n`'s tab: its name, or the field while it is renamed.
@@ -93,9 +93,15 @@ fn body(w: Ws, k: FpTab) -> View {
 
 fn btn(w: Ws, path: &'static str, label: impl Into<SharedString>, id: String, press: impl Fn(Ws, Point<Points>) + 'static) -> View {
     box_btn(size::BTN_SM, size::BTN_SM, radius::MD)
+        .flex_shrink_0()
         .label(label.into())
         .test_id(&id)
-        .on_press(move |e: &PressEvent| press(w, e.page_position))
+        .on_press(move |e: &PressEvent| {
+            if swallow_drag(w) {
+                return;
+            }
+            press(w, e.page_position);
+        })
         .child(icon(path, size::ICON_SM).text_color(rgb(pal::MUTED.get())))
 }
 
@@ -112,7 +118,8 @@ const MORE_ICON: &str = "M3.5 8h.01 M8 8h.01 M12.5 8h.01";
 /// Pretty and [place].
 fn actions(w: Ws, k: FpTab) -> View {
     let id = id_of(k);
-    let mut v = view().flex_row().items_center().gap(px(sp::XXS)).pl(px(sp::SM)).pr(px(sp::XS)).flex_shrink(1.0).min_w(px(0.0)).test_id(&format!("bv-actions-{id}"));
+    let mut v = view().flex_row().items_center().gap(px(sp::XXS)).pl(px(sp::SM)).pr(px(sp::XS)).test_id(&format!("bv-actions-{id}"));
+    v = if matches!(k, FpTab::Terminal | FpTab::Inspector) { v.flex_shrink(1.0).min_w(px(0.0)) } else { v.flex_shrink_0() };
     match k {
         FpTab::Focus => {
             v = v
@@ -127,6 +134,7 @@ fn actions(w: Ws, k: FpTab) -> View {
             v = v.child(btn(w, ic::PLUS, "New Bookmarks", "new-bookmarks".into(), |w, _| new_list(w))).child(
                 view()
                     .flex_row()
+                    .flex_shrink_0()
                     .gap(px(sp::XXS))
                     .opacity(move || if some() { 1.0 } else { alpha::DISABLED })
                     .test_id("bm-actions")
@@ -177,33 +185,57 @@ fn strip() -> View {
     view().h(px(ROW_H)).flex_none().flex_row().items_end().gap(px(sp::MD)).px(px(sp::MD)).bg(rgb(pal::DOCK.get())).border_b(px(1.0)).border_color(rgb(pal::LINE.get()))
 }
 
-/// The box of group `id` in a strip, square-cornered: its tabs side by
+/// The box of group `k` in a strip, square-cornered: its tabs side by
 /// side, split by rules as tall as the box, then, while it is the open
 /// group (`open`), its buttons after one more rule. Nothing in it appears on hover, so the row
 /// never shifts under the pointer. The open group's box may narrow (the
 /// Inspector's "file · line" is cut short); the others keep their width.
-fn group_box(id: &str, tabs: Vec<View>, acts: Option<Rc<dyn Fn() -> View>>, open: bool) -> View {
+/// When `draggable` is true, its tab strip starts a group drag on touch.
+fn group_box(w: Ws, k: FpTab, tabs: Vec<View>, acts: Option<Rc<dyn Fn() -> View>>, open: bool) -> View {
+    let id = id_of(k);
     let mut b = view()
         .flex_row()
         .items_stretch()
+        .relative()
         .h(px(TAB_H))
         .border_t(px(1.0))
         .border_l(px(1.0))
         .border_r(px(1.0))
-        .border_color(rgb(pal::LINE.get()))
+        .border_color(move || rgb(if dragging_group(w) == Some(k) { pal::ACCENT.get() } else { pal::LINE.get() }))
         .bg(rgb(pal::DOCK.get()))
-        .test_id(&format!("bv-group-{id}"));
+        .opacity(move || if dragging_group(w) == Some(k) { 0.35_f32 } else { 1.0_f32 })
+        .test_id(&format!("bv-group-{id}"))
+        .child(when(move || dragging_group(w) == Some(k), move || {
+            view().test_id(&format!("bv-dragging-{}", id_of(k))).absolute().left(px(0.0)).top(px(0.0)).w(px(1.0)).h(px(1.0))
+        }));
     b = if open { b.flex_shrink(1.0).min_w(px(0.0)) } else { b.flex_shrink_0() };
+    let mut tab_row_inner = view().flex_row().items_stretch().h_full();
     for (i, t) in tabs.into_iter().enumerate() {
         if i > 0 {
-            b = b.child(rule());
+            tab_row_inner = tab_row_inner.child(rule());
         }
-        b = b.child(t);
+        tab_row_inner = tab_row_inner.child(t);
     }
+    let tab_strip = if open {
+        view().flex_shrink(1.0).min_w(px(0.0)).h_full().child(scroll().horizontal().scrollbar(false).flex_1().min_w(px(0.0)).h_full().child(tab_row_inner))
+    } else {
+        tab_row_inner
+    };
+    b = b.child(tab_strip);
     match acts {
         Some(a) if open => b.child(rule()).child(a()),
         _ => b,
     }
+}
+
+/// Consumes the `dragged` flag set when entering a group drag so the
+/// releasing `on_press` does not switch tabs.
+fn swallow_drag(w: Ws) -> bool {
+    if w.bottom.dragged.get_untracked() {
+        w.bottom.dragged.set(false);
+        return true;
+    }
+    false
 }
 
 /// The rule between two tabs of a box, and before its buttons: as tall as
@@ -320,7 +352,7 @@ fn tab_row(w: Ws) -> View {
         let live = present(w, FpTab::Terminal);
         untracked(|| {
             let mut v = view().flex_1().min_w(px(0.0)).h_full().flex_row().items_end().gap(px(sp::MD));
-            for k in KINDS {
+            for k in l.order {
                 if k == FpTab::Terminal && !live {
                     continue;
                 }
@@ -337,7 +369,12 @@ fn tab_row(w: Ws) -> View {
                             group.push(
                                 focus_tab(w, i, t.number, tabs.len(), is_open, lit)
                                     .label("Focus Tab — the lines passing Filter and Search, looked through with its own Find")
-                                    .on_press(move || crate::focus_pane::open_tab(w, i))
+                                    .on_press(move || {
+                                        if swallow_drag(w) {
+                                            return;
+                                        }
+                                        crate::focus_pane::open_tab(w, i);
+                                    })
                                     .on_context_menu(move |e: &ContextMenuEvent| crate::focus_pane::tab_menu(w, i, e.page_position)),
                             );
                         }
@@ -351,7 +388,12 @@ fn tab_row(w: Ws) -> View {
                             group.push(
                                 tab_of(list_label(w, n, is_open, lit), id, is_open, lit, close)
                                     .label("Bookmarks — lines kept by hand, with a note")
-                                    .on_press(move |e: &PressEvent| press_list(w, n, e, || open_list(w, n)))
+                                    .on_press(move |e: &PressEvent| {
+                                        if swallow_drag(w) {
+                                            return;
+                                        }
+                                        press_list(w, n, e, || open_list(w, n));
+                                    })
                                     .on_context_menu(move |e: &ContextMenuEvent| list_menu(w, n, e.page_position)),
                             );
                         }
@@ -362,7 +404,12 @@ fn tab_row(w: Ws) -> View {
                             group.push(
                                 tab(ui(name_of(k)), format!("bv-tab-{}", id_of(k)), in_group, lit, None)
                                     .label(tip)
-                                    .on_press(move || open_on(w, k))
+                                    .on_press(move || {
+                                        if swallow_drag(w) {
+                                            return;
+                                        }
+                                        open_on(w, k);
+                                    })
                                     .on_context_menu(move |e: &ContextMenuEvent| place_menu(w, k, e.page_position)),
                             );
                         }
@@ -371,9 +418,9 @@ fn tab_row(w: Ws) -> View {
                 if group.is_empty() {
                     continue;
                 }
-                v = v.child(group_box(id_of(k), group, Some(Rc::new(move || actions(w, k))), in_group));
+                v = v.child(group_box(w, k, group, Some(Rc::new(move || actions(w, k))), in_group).element_ref(&w.bottom.group_refs[idx(k)]));
             }
-            for k in KINDS {
+            for k in l.order {
                 if l.place(k) == Place::Window && (k != FpTab::Terminal || live) {
                     v = v.child(
                         row_btn()
@@ -423,6 +470,9 @@ fn group_tabs(w: Ws, k: FpTab, side: bool) -> View {
         match k {
             FpTab::Terminal | FpTab::Inspector => {
                 tabs.push(tab(ui(name_of(k)), format!("{}-name", id_of(k)), true, lit, None).on_press(move || {
+                    if swallow_drag(w) {
+                        return;
+                    }
                     focus_part(w, k);
                     if k == FpTab::Terminal {
                         crate::terminal::focus(w);
@@ -435,6 +485,9 @@ fn group_tabs(w: Ws, k: FpTab, side: bool) -> View {
                 for (i, t) in all.iter().enumerate() {
                     let open = i == active;
                     tabs.push(focus_tab(w, i, t.number, all.len(), open, lit).on_press(move || {
+                        if swallow_drag(w) {
+                            return;
+                        }
                         focus_part(w, k);
                         crate::focus_pane::switch_tab(w, i)
                     }));
@@ -449,6 +502,9 @@ fn group_tabs(w: Ws, k: FpTab, side: bool) -> View {
                     let id = if n == 1 { "fp-bookmarks".to_string() } else { format!("fp-bookmarks-{n}") };
                     let close: Close = Some(many.then(|| (format!("bm-list-{n}-close"), Box::new(move || close_list(w, n)) as Box<dyn Fn()>)));
                     tabs.push(tab_of(list_label(w, n, open, lit), id, open, lit, close).on_press(move |e: &PressEvent| {
+                        if swallow_drag(w) {
+                            return;
+                        }
                         focus_part(w, k);
                         press_list(w, n, e, || w.bottom.list.set(n))
                     }).on_context_menu(move |e: &ContextMenuEvent| list_menu(w, n, e.page_position)));
@@ -456,15 +512,18 @@ fn group_tabs(w: Ws, k: FpTab, side: bool) -> View {
             }
         }
         let acts = acts.clone();
-        untracked(move || group_box(id_of(k), tabs, acts, true))
+        untracked(move || {
+            let gb = group_box(w, k, tabs, acts, true);
+            if side { gb.element_ref(&w.bottom.strip_refs[idx(k)]) } else { gb }
+        })
     }))
 }
 
 /// The strip of the part on a side, as tall as the tab row beside it:
-/// ⋮⋮, then its box (its tabs and buttons, the place icon last; Back to
-/// tab is in its menu).
+/// its box (its tabs and buttons, the place icon last; Back to tab is in
+/// its menu).
 fn split_bar(w: Ws, k: FpTab) -> View {
-    strip().pl(px(sp::XS)).child(grip(w, k).self_center().mb(px(-sp::XS))).child(group_tabs(w, k, true))
+    strip().pl(px(sp::XS)).child(group_tabs(w, k, true))
 }
 
 /// The head of a part's own window: its box, then the place icon and ×
@@ -540,6 +599,7 @@ pub fn bottom_view(w: Ws) -> impl IntoElement {
             .flex_col()
             .test_id("focus")
             .element_ref(&w.bottom.view_ref)
+            .on_touch(move |e: &TouchEvent| bottom_touch(w, e))
             .child(splitter(w, true, "Drag to resize the Bottom View", "bv-splitter", move || Grab::Bottom(w.bottom.layout.with_untracked(|l| l.bottom_h)), |g| matches!(g, Grab::Bottom(_))).top(move || px(if split.get() { 0.0 } else { -3.0 })))
             .child(view().flex_1().min_h(px(0.0)).flex_row().child(dynamic(move || {
                 let (left, right, center) = sides(w);
@@ -553,11 +613,6 @@ pub fn bottom_view(w: Ws) -> impl IntoElement {
                         .overflow_hidden()
                         .flex_col()
                         .element_ref(&w.bottom.center_ref)
-                        .on_touch(move |e: &TouchEvent| {
-                            if e.phase == TouchPhase::Start {
-                                focus_part(w, w.bottom.tab.get_untracked());
-                            }
-                        })
                         .child(tab_row(w)).child(view().flex_1().min_h(px(0.0)).child(dynamic(move || {
                         let k = w.bottom.tab.get();
                         let ok = present(w, k) && place(w, k) == Place::Tab;
@@ -590,13 +645,7 @@ fn side_part(w: Ws, k: FpTab, left: bool, fills: bool) -> View {
     let mut v = view()
         .relative()
         .element_ref(&w.bottom.part_refs[idx(k)])
-        .test_id(&format!("split-{id}"))
-        // A press anywhere in it makes it the part the user works in.
-        .on_touch(move |e: &TouchEvent| {
-            if e.phase == TouchPhase::Start {
-                focus_part(w, k);
-            }
-        });
+        .test_id(&format!("split-{id}"));
     v = if fills { v.flex_1().min_w(px(min_width(k))) } else { v.flex_shrink(1.0).min_w(px(min_width(k))).w(move || px(w.bottom.layout.with(|l| l.width(k)))) };
     // An island of its own; what it shows is cut at its edges, its splitter (in the gap) is not.
     v = v.child(island(true).flex_1().min_h(px(0.0)).min_w(px(0.0)).child(split_bar(w, k).test_id(&format!("{side}-{id}"))).child(body(w, k)));

@@ -42,7 +42,7 @@ fn menu(app: &Headless) -> Vec<String> {
 
 /// The Log Format submenu a Live row has, as the menu lists it (the formats the app has when none was added).
 fn log_format() -> Vec<&'static str> {
-    vec!["Log Format > Auto-detect", "Log Format > Spring Boot", "Log Format > logcat", "Log Format > syslog", "Log Format > nginx access", "Log Format > JSON lines"]
+    vec!["Log Format > Auto-detect", "Log Format > Spring Boot", "Log Format > logcat", "Log Format > syslog", "Log Format > nginx access", "Log Format > JSON lines", "Log Format > Browser Console"]
 }
 
 /// `before`, the Log Format submenu, `after`.

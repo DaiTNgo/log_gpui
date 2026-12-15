@@ -13,7 +13,7 @@ use crate::state::{Cols, GroupId, LeftPanel, Page, Panel, TabView, ViewId, Ws};
 use log_core::filter::FilterPass;
 use serde_json::{Value, json};
 
-pub const GET_STATE_DESC: &str = "What the log_nsh window has open: every Log Space (id, name, static or live, its files with paths, whether a tab has read it, `made_by` when an agent made it), the user's tabs in order and the one shown (or the page shown, such as Settings), the Agent Groups with their Agent Tabs (yours marked `mine` when you send `group`), each tab with `watch` (on Watch: it reads new lines while not shown; at most 3 tabs), the docks and panels, the status bar's note, the Devices (name, connection type, connected or not, `agents` whether agents may use it) and the three permission switches. `view`: the View of `target` (one of your Agent Tab ids, or \"user\" for the tab the user is looking at, the default): rows, rows passing its Filter, Search with Regex and Matches, Filter (each column's Show and Hide values) and Time Range, columns shown and hidden, the selected row, Focus Tabs with Focus Find and Find Filter, Follow and Pause (live); none while the user looks at a page. `include` adds: \"bookmarks\" (Bookmarks lists with their rows and who made each), \"highlight_rules\", \"settings\" (every setting and its value), \"log_formats\". Changes nothing.";
+pub const GET_STATE_DESC: &str = "What the log_nsh window has open: every Log Space (id, name, static or live, its files with paths, whether a tab has read it, `made_by` when an agent made it), the user's tabs in order and the one shown (or the page shown, such as Settings), the Agent Groups with their Agent Tabs (yours marked `mine` when you send `group`), each tab with `watch` (on Watch: it reads new lines while not shown; at most 3 tabs), the docks and panels, the status bar's note, the Devices (name, connection type, connected or not, `agents` whether agents may use it, and the open `tabs` of a connected Browser) and the three permission switches. `view`: the View of `target` (one of your Agent Tab ids, or \"user\" for the tab the user is looking at, the default): rows, rows passing its Filter, Search with Regex and Matches, Filter (each column's Show and Hide values) and Time Range, columns shown and hidden, the selected row, Focus Tabs with Focus Find and Find Filter, Follow and Pause (live); none while the user looks at a page. `include` adds: \"bookmarks\" (Bookmarks lists with their rows and who made each), \"highlight_rules\", \"settings\" (every setting and its value), \"log_formats\". Changes nothing.";
 
 /// What `include` may name.
 pub const INCLUDES: &[&str] = &["bookmarks", "highlight_rules", "settings", "log_formats"];
@@ -295,7 +295,7 @@ fn devices(w: Ws) -> Value {
                 let transfers: Vec<Value> = r
                     .map(|r| r.transfers.iter().filter(|t| !t.finished || t.error.is_some()).map(|t| json!({ "what": t.what, "up": t.up, "done": t.done, "total": t.total, "finished": t.finished, "error": t.error })).collect())
                     .unwrap_or_default();
-                json!({
+                let mut out = json!({
                     "name": d.name,
                     "connection_type": d.kind.label(),
                     "host": d.host,
@@ -305,7 +305,16 @@ fn devices(w: Ws) -> Value {
                     "error": r.map(|r| r.error.clone()).filter(|e| !e.is_empty()),
                     "agents": d.agents,
                     "transfers": transfers,
-                })
+                });
+                // A connected Device Browser: its open tabs, to follow by URL (`devices.follow_browser`).
+                if d.kind == crate::device::Kind::Browser {
+                    let tabs: Vec<Value> = r
+                        .and_then(|r| r.browser.state.as_ref())
+                        .map(|s| s.tabs.iter().map(|t| json!({ "title": t.title, "url": t.url, "worker": t.kind.is_worker() })).collect())
+                        .unwrap_or_default();
+                    out["tabs"] = Value::Array(tabs);
+                }
+                out
             })
             .collect(),
     )

@@ -12,12 +12,13 @@ use crate::kit::ic;
 use crate::picker::{self, Entry, Recent};
 use crate::saved::{SourceSpec, SpaceEntry, SpaceKind, TabRef, ViewState, schedule_save};
 use crate::search::{Bad, Matches};
-use crate::space::{Space, numbered, space_name as name_of};
+use crate::space::{Space, numbered};
 use log_core::filter::FilterState;
 use nsh_core::element::ElementRef;
 use nsh_core::element::reactive::create_root;
 use nsh_core::prelude::*;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -92,14 +93,77 @@ pub enum ToastAction {
     /// "Make a new one": opens `paths` as a new Static Log Space, even though
     /// one of the same files is there.
     NewSpace { paths: Vec<PathBuf>, name: Option<String>, names: Vec<String> },
+    /// "Show in Finder" (Explorer, Folder) after "Unpacked to …": shows the
+    /// folder an Archive was unpacked into.
+    Reveal { folder: PathBuf },
 }
 
 impl ToastAction {
     pub fn label(&self) -> &'static str {
         match self {
             ToastAction::NewSpace { .. } => "Make a new one",
+            ToastAction::Reveal { .. } => crate::os_words::show_in_label_here(),
         }
     }
+}
+
+/// What a new Log Space of `paths` is called: the Archive's name without its
+/// compression suffix when it is exactly one Archive (`bundle.zip` is
+/// "bundle", ADR-0028), else as [`crate::space::space_name`].
+fn name_of(paths: &[PathBuf]) -> String {
+    match paths {
+        [one] if crate::archives::kind(one).is_some() => crate::archives::space_name(one),
+        _ => crate::space::space_name(paths),
+    }
+}
+
+/// The note after Archives were unpacked: its text and the folder its button
+/// shows. None when nothing was written now and nothing was skipped (the
+/// Unpacked Files were all there already: the open says nothing of it).
+/// A folder that could not be written to, and the entries skipped (a path
+/// too long), are named in it.
+pub(crate) fn unpack_note(reports: &[crate::archives::Report]) -> Option<(String, PathBuf)> {
+    let shown: Vec<&crate::archives::Report> = reports.iter().filter(|r| r.wrote || !r.skipped.is_empty()).collect();
+    let first = shown.first()?;
+    let mut text = match shown.as_slice() {
+        [one] => format!("Unpacked to {}", picker::tilde(&one.folder)),
+        many => format!("Unpacked {} archives", many.len()),
+    };
+    for r in &shown {
+        if let Some(why) = &r.fallback {
+            let name = r.archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            text.push_str(&format!(" · the folder of {name} cannot be written to ({why})"));
+        }
+    }
+    let skipped: Vec<&str> = shown.iter().flat_map(|r| r.skipped.iter().map(String::as_str)).collect();
+    if !skipped.is_empty() {
+        text.push_str(&format!(" · skipped {}: {}", crate::kit::plural(skipped.len(), "file"), skipped.join("; ")));
+    }
+    Some((text, first.folder.clone()))
+}
+
+/// The status line while an Archive unpacks: "Unpacking bundle.zip… 42%".
+fn unpacking_line(name: &str, percent: u8) -> String {
+    format!("Unpacking {name}… {percent}%")
+}
+
+/// How often the status line follows the unpacking's progress.
+const UNPACK_TICK: std::time::Duration = std::time::Duration::from_millis(150);
+
+thread_local! {
+    /// Archives unpacked before the read that opens their files starts (the
+    /// Open picker's ticked entries): the read says where they went.
+    static NOTED: RefCell<Vec<crate::archives::Report>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Remembers `reports` of an unpacking for the read that follows at once.
+pub(crate) fn note_unpacked(reports: Vec<crate::archives::Report>) {
+    NOTED.with(|n| n.borrow_mut().extend(reports));
+}
+
+/// What [`note_unpacked`] kept, given back (and forgotten).
+pub(crate) fn take_noted() -> Vec<crate::archives::Report> {
+    NOTED.with(|n| std::mem::take(&mut *n.borrow_mut()))
 }
 
 /// What reading files for a Log Space came to: its lines, or a Static Log
@@ -110,7 +174,8 @@ enum Opened {
 }
 
 /// One file of a Static Log Space, as compared for "the same files": its
-/// canonical path, or an Archive Entry's Archive (canonical) and name in it.
+/// canonical path, or (old data only: a Log Space saved before Unpacked
+/// Files) an Archive Entry's Archive (canonical) and name in it.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum FileKey {
     File(PathBuf),
@@ -324,7 +389,24 @@ pub struct Cols {
     pub source_own: bool,
     /// The columns of the Log Format switched off, by field name.
     pub off: Vec<String>,
+    /// The widths the user set by hand (Column Resize Handle), by
+    /// [`ViewCol::key`]; a column not listed is Auto-fit. One width for both
+    /// views, kept with the Log Space, and kept while the column is switched off.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub widths: BTreeMap<String, ManualWidth>,
 }
+
+/// A width the user set by hand: `px` wide at text size `font` (the Main
+/// View's mono size then), so it follows the text size (`px * font_now /
+/// font`) and still holds about as many characters.
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+pub struct ManualWidth {
+    pub px: f32,
+    pub font: f32,
+}
+
+// Widths are finite (`Cols::set_width` takes no other), so `==` is reflexive.
+impl Eq for ManualWidth {}
 
 /// `Cols` as kept, also as kept before the columns followed the Log Format
 /// (`level` and `module` switches), which become the same columns off.
@@ -340,6 +422,8 @@ struct SavedCols {
     level: Option<bool>,
     #[serde(default)]
     module: Option<bool>,
+    #[serde(default)]
+    widths: BTreeMap<String, ManualWidth>,
 }
 
 fn yes() -> bool {
@@ -354,7 +438,7 @@ impl From<SavedCols> for Cols {
                 off.push(key.to_string());
             }
         }
-        Cols { source: s.source, source_own: s.source_own, off }
+        Cols { source: s.source, source_own: s.source_own, off, widths: s.widths }
     }
 }
 
@@ -411,7 +495,7 @@ impl Cols {
     /// A new Log Space's columns: every column of its format on, SOURCE as
     /// Settings' Source Column says.
     pub fn starting(source: bool) -> Self {
-        Cols { source, source_own: false, off: Vec::new() }
+        Cols { source, source_own: false, off: Vec::new(), widths: BTreeMap::new() }
     }
 
     /// Whether the column `key` of the format is switched on.
@@ -429,6 +513,29 @@ impl Cols {
         } else {
             self.off.push(key.to_string());
         }
+    }
+
+    /// The width the user set for column `key` by hand (None: Auto-fit).
+    pub fn manual(&self, key: &str) -> Option<ManualWidth> {
+        self.widths.get(key).copied()
+    }
+
+    /// Sets column `key` to `px` wide at text size `font`. A width or size
+    /// that is not a positive number sets nothing.
+    pub fn set_width(&mut self, key: &str, px: f32, font: f32) {
+        if px.is_finite() && px > 0.0 && font.is_finite() && font > 0.0 {
+            self.widths.insert(key.to_string(), ManualWidth { px, font });
+        }
+    }
+
+    /// Column `key` back to Auto-fit.
+    pub fn auto_fit(&mut self, key: &str) {
+        self.widths.remove(key);
+    }
+
+    /// Every column back to Auto-fit.
+    pub fn auto_fit_all(&mut self) {
+        self.widths.clear();
     }
 
     /// The columns Columns lists, in order, for a Log Format of `fields`:
@@ -821,6 +928,9 @@ pub struct Ws {
     /// How wide each column is, for the Column Headers and the rows of both
     /// views: the longest value it holds (`grid::col_widths`).
     pub(crate) widths: Signal<crate::grid::ColWidths>,
+    /// What the width of the columns remembers while the window is open (not
+    /// kept): the widest each Auto column has been, per Log Space.
+    pub(crate) width_memo: Stored<crate::grid::WidthMemo>,
     /// Detected columns switched on in Columns (off by default), by key.
     pub det_cols: Signal<Vec<String>>,
     pub query: Signal<String>,
@@ -893,6 +1003,7 @@ impl Ws {
         let file: Signal<Option<SharedSpace>> = signal(None);
         let live = crate::live::Live::new();
         let page: Signal<Option<Page>> = signal(None);
+        let dev = crate::devices::Devs::new();
         Ws {
             root: Owner::current(),
             spaces: signal(Vec::new()),
@@ -920,6 +1031,7 @@ impl Ws {
             cols: signal(Cols::starting(true)),
             det_cols: signal(Vec::new()),
             widths: signal(crate::grid::ColWidths::default()),
+            width_memo: stored(crate::grid::WidthMemo::default()),
             query: signal(String::new()),
             time_from: signal(String::new()),
             time_to: signal(String::new()),
@@ -940,9 +1052,9 @@ impl Ws {
             set: crate::settings::SettingsState::new(),
             theme: crate::theme_ui::ThemeState::new(),
             fmt: crate::log_format_ui::FormatState::new(),
-            dev: crate::devices::Devs::new(),
+            dev,
             fp: crate::focus_pane::Fp::new(),
-            term: crate::terminal::Term::new(file, live.info),
+            term: crate::terminal::Term::new(file, live.info, dev.list),
             cmds: crate::commands::Cmds::new(),
             ask: crate::space_ask::SpaceAsk::new(),
             live,
@@ -981,6 +1093,22 @@ impl Ws {
         self.toast_for(text, None);
     }
 
+    /// Waits for `job`, a blocking task that unpacks Archives with
+    /// `progress`, while the status line says "Unpacking <name>… N%" (`show`:
+    /// off for an agent's read, which shows nothing).
+    pub(crate) async fn unpacking<T>(self, progress: &crate::archives::Progress, show: bool, mut job: tokio::task::JoinHandle<T>) -> Result<T, tokio::task::JoinError> {
+        loop {
+            tokio::select! {
+                r = &mut job => return r,
+                _ = timer(UNPACK_TICK) => {
+                    if let Some((name, percent)) = progress.snapshot().filter(|_| show) {
+                        self.status.set(unpacking_line(&name, percent));
+                    }
+                }
+            }
+        }
+    }
+
     /// Says `text` with a button that does `action`.
     pub fn say_with(self, text: String, action: ToastAction) {
         self.toast_for(text, Some(ToastButton::Act(action)));
@@ -997,6 +1125,15 @@ impl Ws {
         self.toast.set(None);
         match action {
             ToastAction::NewSpace { paths, name, names } => self.open_space_as(paths, None, name, names),
+            ToastAction::Reveal { folder } => {
+                let shown = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| folder.display().to_string());
+                self.root.run(|| spawn(async move {
+                    match nsh_core::element::reveal_path(folder).await {
+                        Ok(()) => self.say(crate::os_words::revealed_here(&shown)),
+                        Err(e) => self.say(format!("Could not show {shown}: {e}")),
+                    }
+                }));
+            }
         }
     }
 
@@ -1147,6 +1284,9 @@ impl Ws {
             // Only in the view it was hidden in (another tab shows: nothing).
             Undo::Cols { at, cols, det } => {
                 if self.view_key() == at {
+                    // Only what was switched: a width set since stays (⌘Z does not undo it).
+                    let mut cols = cols;
+                    cols.widths = self.cols.with_untracked(|c| c.widths.clone());
                     self.cols.set(cols);
                     self.det_cols.set(det);
                 }
@@ -1586,8 +1726,8 @@ impl Ws {
                     self.say(format!("Could not open {}: none of its files is here", e.name));
                     return;
                 }
-                // A file not there opens as missing; an Archive Entry gone
-                // from the archive cache is unpacked again first.
+                // A file not there opens as missing; an old Archive Entry is
+                // turned into an Unpacked File first (`saved.rs`).
                 let recent = e.sources.iter().filter_map(|s| s.local_path()).collect();
                 let format = e.format.clone();
                 self.load_with(Some(id), e.name.clone(), recent, part, None, format, move || e.open_files());
@@ -1733,23 +1873,29 @@ impl Ws {
         let count = all.len();
         status.set(format!("Opening {}…", crate::kit::plural(count, "file")));
         crate::activity::record("open-file", format!("{count} file(s) into {}", if id.is_some() { "a Log Space" } else { "a new Log Space" }));
+        // An agent's read shows nothing; the user's says where Archives were unpacked.
+        let shows_progress = quiet.is_none();
+        let noted = take_noted();
         root.run(|| spawn(async move {
             let label = space_label.clone();
             let label_for_log = space_label.clone();
-            // An Archive opens as the files inside it.
+            // An Archive unpacks beside itself and opens as the files it gave.
+            let progress = crate::archives::Progress::new();
+            let unpacking = progress.clone();
             let open = move || {
                 let (opened, names) = files();
-                let (opened, names) = crate::archives::expand(&opened, &names).map_err(std::io::Error::other)?;
+                let crate::archives::Opened { paths: opened, names, reports } = crate::archives::expand(&opened, &names, &unpacking).map_err(std::io::Error::other)?;
                 if !existing.is_empty() {
                     let mine = file_keys(opened.iter().map(|p| SourceSpec::of_path(p)));
                     if let Some((id, name, _)) = existing.into_iter().find(|(_, _, sources)| file_keys(sources.iter().cloned()) == mine) {
-                        return Ok(Opened::Existing(id, name));
+                        return Ok((Opened::Existing(id, name), reports));
                     }
                 }
-                Space::open_named(label, &opened, &names, format, RULER_BUCKETS, CONTENTS_LABELS).map(Opened::Read)
+                Space::open_named(label, &opened, &names, format, RULER_BUCKETS, CONTENTS_LABELS).map(|sp| (Opened::Read(sp), reports))
             };
-            match blocking(open).await {
-                Ok(Ok(Opened::Existing(found, name))) => {
+            // The status line follows the unpacking while the read runs off the UI thread.
+            match self.unpacking(&progress, shows_progress, blocking(open)).await {
+                Ok(Ok((Opened::Existing(found, name), _))) => {
                     status.set(String::new());
                     if let Some(then) = quiet {
                         return then(self, Ok(found));
@@ -1759,7 +1905,8 @@ impl Ws {
                         self.say_with(format!("Opened the existing Log Space {name}"), again);
                     }
                 }
-                Ok(Ok(Opened::Read(sp))) => {
+                Ok(Ok((Opened::Read(sp), mut reports))) => {
+                    reports.extend(noted);
                     let Some((id, sp)) = self.read_into(id, guard, sp) else {
                         if let Some(then) = quiet {
                             then(self, Err(format!("{label_for_log} was removed or changed while it was read")));
@@ -1774,7 +1921,13 @@ impl Ws {
                             schedule_save(self);
                             then(self, Ok(id));
                         }
-                        None => self.show_read(id, sp, part, space_label, all, say_opened),
+                        None => {
+                            self.show_read(id, sp, part, space_label, all, say_opened);
+                            // After "Opened …": where the Archives were unpacked, with a button to show it.
+                            if let Some((text, folder)) = unpack_note(&reports) {
+                                self.say_with(text, ToastAction::Reveal { folder });
+                            }
+                        }
                     }
                 }
                 Ok(Err(e)) => {
@@ -2240,6 +2393,39 @@ impl Ws {
 mod tests {
     use super::*;
 
+    fn report(archive: &str, folder: &str, wrote: bool) -> crate::archives::Report {
+        crate::archives::Report { archive: archive.into(), folder: folder.into(), wrote, ..Default::default() }
+    }
+
+    #[test]
+    fn unpacking_says_where_only_when_it_wrote() {
+        // Reused files: nothing to say.
+        assert_eq!(unpack_note(&[report("/d/bundle.zip", "/d/bundle", false)]), None);
+        assert_eq!(unpack_note(&[]), None);
+        let (text, folder) = unpack_note(&[report("/d/bundle.zip", "/d/bundle", true)]).unwrap();
+        assert_eq!(text, "Unpacked to /d/bundle");
+        assert_eq!(folder, PathBuf::from("/d/bundle"));
+        // Two Archives, one of them reused.
+        let (text, folder) = unpack_note(&[report("/d/a.zip", "/d/a", false), report("/d/b.zip", "/d/b", true)]).unwrap();
+        assert_eq!((text.as_str(), folder), ("Unpacked to /d/b", PathBuf::from("/d/b")));
+    }
+
+    #[test]
+    fn unpacking_names_the_fallback_and_the_skipped() {
+        let mut r = report("/Volumes/Logs/bundle.zip", "/cfg/Extracted/bundle", true);
+        r.fallback = Some("Permission denied".into());
+        r.skipped = vec!["a/very/long.log: path too long".into()];
+        let (text, _) = unpack_note(&[r]).unwrap();
+        assert!(text.starts_with("Unpacked to /cfg/Extracted/bundle"), "{text}");
+        assert!(text.contains("bundle.zip cannot be written to (Permission denied)"), "{text}");
+        assert!(text.contains("skipped 1 file: a/very/long.log: path too long"), "{text}");
+    }
+
+    #[test]
+    fn the_status_line_follows_the_unpacking() {
+        assert_eq!(unpacking_line("bundle.zip", 42), "Unpacking bundle.zip… 42%");
+    }
+
     fn v(s: &[&str]) -> Vec<String> {
         s.iter().map(|x| x.to_string()).collect()
     }
@@ -2290,9 +2476,51 @@ mod tests {
     #[test]
     fn columns_kept_before_they_followed_the_format_still_read() {
         let old: Cols = serde_json::from_str(r#"{"source":false,"level":false,"module":true,"source_own":true}"#).unwrap();
-        assert_eq!(old, Cols { source: false, source_own: true, off: v(&["level"]) });
-        let new = Cols { source: true, source_own: false, off: v(&["pid"]) };
+        assert_eq!(old, Cols { source: false, source_own: true, off: v(&["level"]), ..Cols::starting(false) });
+        let new = Cols { source: true, source_own: false, off: v(&["pid"]), ..Cols::starting(true) };
         assert_eq!(serde_json::from_str::<Cols>(&serde_json::to_string(&new).unwrap()).unwrap(), new);
         assert_eq!(serde_json::from_str::<Cols>("{}").unwrap(), Cols::starting(true));
+    }
+
+    #[test]
+    fn manual_widths_are_kept_and_old_files_read_as_all_auto() {
+        let mut c = Cols::starting(true);
+        assert_eq!(c.manual("module"), None);
+        c.set_width("module", 140.0, 12.0);
+        c.set_width("pid", 55.5, 12.0);
+        assert_eq!(c.manual("module"), Some(ManualWidth { px: 140.0, font: 12.0 }));
+        // Kept with the Log Space: written, then read back.
+        let back: Cols = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back, c);
+        assert_eq!(back.manual("pid"), Some(ManualWidth { px: 55.5, font: 12.0 }));
+        // A file from before widths has none: every column Auto-fit.
+        let old: Cols = serde_json::from_str(r#"{"source":true,"source_own":false,"off":["level"]}"#).unwrap();
+        assert!(old.widths.is_empty() && old.manual("module").is_none());
+        // Cols with no widths do not write the field.
+        assert!(!serde_json::to_string(&Cols::starting(true)).unwrap().contains("widths"));
+    }
+
+    #[test]
+    fn widths_stay_while_a_column_is_off_and_auto_fit_takes_them_away() {
+        let mut c = Cols::starting(true);
+        c.set_width("module", 140.0, 12.0);
+        c.set_width("level", 70.0, 12.0);
+        c.flip("module");
+        assert!(!c.on("module") && c.manual("module").is_some());
+        c.flip("module");
+        assert_eq!(c.manual("module"), Some(ManualWidth { px: 140.0, font: 12.0 }));
+        // A new width for the same column replaces the old one.
+        c.set_width("module", 90.0, 12.0);
+        assert_eq!(c.widths.len(), 2);
+        assert_eq!(c.manual("module").map(|m| m.px), Some(90.0));
+        c.auto_fit("module");
+        assert!(c.manual("module").is_none() && c.manual("level").is_some());
+        c.auto_fit_all();
+        assert!(c.widths.is_empty());
+        // Not a width: nothing set.
+        c.set_width("time", f32::NAN, 12.0);
+        c.set_width("time", 0.0, 12.0);
+        c.set_width("time", 100.0, 0.0);
+        assert!(c.widths.is_empty());
     }
 }

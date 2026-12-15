@@ -40,6 +40,8 @@ enum Mode {
     Settings,
     Off,
     Shell,
+    /// A Device with no Shell (Serial, Telnet, Browser): what to read takes the whole tab.
+    Reads,
 }
 
 pub fn center(w: Ws, name: String) -> View {
@@ -54,6 +56,11 @@ pub fn center(w: Ws, name: String) -> View {
         if !d.supported() {
             return Mode::Unsupported;
         }
+        // Only SSH and ADB have a Shell: Serial, Telnet and Browser show what to read in its place,
+        // and print their connecting steps and errors there.
+        if !d.kind.has_shell() {
+            return Mode::Reads;
+        }
         // Connecting prints its steps and questions in the Shell, as `ssh` does in a terminal;
         // after a failure the Shell stays, with why and "Press Enter to try again".
         match conn {
@@ -66,6 +73,10 @@ pub fn center(w: Ws, name: String) -> View {
         let n = name.clone();
         on_key(key, move |_| {
             if super::shown(w).as_deref() != Some(n.as_str()) {
+                return;
+            }
+            // Only a Device with Files has the dock.
+            if !devs.get(&n).is_some_and(|d| d.kind.has_files()) {
                 return;
             }
             devs.update(&n, |rt| match f {
@@ -91,6 +102,7 @@ pub fn center(w: Ws, name: String) -> View {
         Mode::Unsupported => unsupported(w, n.clone()),
         Mode::Off => off(w, n.clone()),
         Mode::Shell => shell(w, n.clone()),
+        Mode::Reads => reads(w, n.clone()),
     }))
 }
 
@@ -116,11 +128,11 @@ pub(crate) fn button(label: impl Into<SharedString>, id: &str, primary: bool, go
         .child(ui(label.into()).text_color(rgb(if primary { pal::BG.get() } else { pal::FG2.get() })).font_weight(font::weight::medium()))
 }
 
-fn card() -> View {
+pub(super) fn card() -> View {
     view().w(px(CARD_W)).max_w(percentage(0.9)).p(px(CARD_PAD)).gap(px(sp::LG)).rounded(px(radius::XL)).border_1().border_color(rgb(pal::LINE.get())).bg(rgb(pal::BG.get()))
 }
 
-fn centered(c: View) -> View {
+pub(super) fn centered(c: View) -> View {
     view().flex_1().items_center().justify_center().bg(rgb(pal::DOCK.get())).child(c)
 }
 
@@ -225,12 +237,32 @@ pub(crate) fn sign_in(w: Ws, name: String) -> View {
     view().gap(px(sp::LG)).child(steps).child(ask)
 }
 
+/// What to read from a Device with no Shell and no Device Files: the port
+/// (Serial), the Log Command (Telnet) or the tabs (Browser, `browser::tab`). The
+/// part takes the whole tab: no Shell, no dock, no Transfers. Each type fills
+/// it when it is built; until then it says what is there.
+fn reads(w: Ws, name: String) -> View {
+    let kind = w.dev.get(&name).map(|d| d.kind).unwrap_or(Kind::Serial);
+    if kind == Kind::Browser {
+        return super::browser::tab(w, name);
+    }
+    let n = name.clone();
+    centered(
+        card()
+            .test_id("dev-reads")
+            .child(ui(format!("{name} · {}", kind.label())).font_weight(font::weight::semibold()).text_color(rgb(pal::FG.get())))
+            .child(text("What to read is chosen here: the tab has no Shell and no Files.").font_family(SANS).text_size(px(font::MD)).text_color(rgb(pal::FG2.get())))
+            .child(view().flex_row().child(button("Settings", "dev-open-settings", false, move || w.dev.update(&n, |rt| rt.view = DView::Settings)))),
+    )
+}
+
 fn unsupported(w: Ws, name: String) -> View {
     let kind = w.dev.get(&name).map(|d| d.kind).unwrap_or(Kind::Ssh);
     let what = match kind {
         Kind::Adb => "Reading logcat and files over ADB",
         Kind::Serial => "Reading a serial port",
         Kind::Telnet => "Signing in over Telnet and running its Log command",
+        Kind::Browser => "Reading the Console of a browser's tabs",
         Kind::Ssh => "",
     };
     let n = name.clone();
@@ -422,7 +454,7 @@ pub fn status_bar(w: Ws, name: String) -> View {
             v = v.child(ui("Changes apply on the next connect").text_size(px(font::MONO)).text_color(rgb(pal::FAINT.get())).mr(px(sp::SM)));
         }
         // Uploads do not take over the dock: this chip says they run, and opens Transfers.
-        let transfers_shown = dock_on && panel == DPanel::Transfers && !settings && d.supported();
+        let transfers_shown = dock_on && panel == DPanel::Transfers && !settings && d.supported() && d.kind.has_files();
         if running > 0 && !transfers_shown {
             let n2 = n.clone();
             v = v.child(
@@ -446,7 +478,13 @@ pub fn status_bar(w: Ws, name: String) -> View {
         let n3 = n.clone();
         v = v.child(bar_btn(
             ic::GEAR,
-            if settings { "Back to the Shell and Files" } else { "Settings of this Device" },
+            if !settings {
+                "Settings of this Device"
+            } else if d.kind.has_shell() {
+                "Back to the Shell and Files"
+            } else {
+                "Back to what is read"
+            },
             "dev-gear",
             move || settings,
             move || devs.update(&n3, |rt| rt.view = if rt.view == DView::Settings { DView::Shell } else { DView::Settings }),
@@ -454,7 +492,7 @@ pub fn status_bar(w: Ws, name: String) -> View {
         // In the corner where the dock's own hide button sits while it shows.
         // The slot is always kept, empty when there is nothing to show, so the
         // gear never moves under the pointer (ticket 23, row 2).
-        if !dock_on && !settings && d.supported() {
+        if !dock_on && !settings && d.supported() && d.kind.has_files() {
             let n4 = n.clone();
             v = v.child(bar_btn(ic::RIGHT_DOCK, format!("Show the right dock: Files, Transfers  {}", crate::palette_ui::key_label("mod+alt+b")), "dev-show-dock", || false, move || devs.update(&n4, |rt| rt.dock = true)));
         } else {

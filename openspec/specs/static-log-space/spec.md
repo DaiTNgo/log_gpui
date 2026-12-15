@@ -1,7 +1,7 @@
 # static-log-space Specification
 
 ## Purpose
-Static Log Space là bản cố định của file local, Archive Entry và Remote Copy: hiện file như đang có trên đĩa, không có Live/Pause, Follow hay Generation.
+Static Log Space là bản cố định của file local (kể cả Unpacked File) và Remote Copy: hiện file như đang có trên đĩa, không có Live/Pause, Follow hay Generation.
 ## Requirements
 ### Requirement: Static Log Space không theo dõi
 Một Static Log Space SHALL hiện nội dung file như đang có trên đĩa. Nó SHALL NOT có Live/Pause, Follow, Break, Generation, Load more, Live Window hay Clear. Status bar của nó SHALL chỉ hiện số dòng và trạng thái file.

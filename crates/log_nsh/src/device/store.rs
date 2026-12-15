@@ -86,6 +86,7 @@ impl Store {
                 d.baud = e.baud;
             }
             d.log_command = e.log_command.clone();
+            d.browser_path = e.browser_path.clone();
             d.agents = e.agents;
             d.variables = e.variables.clone();
             out.push(d);
@@ -151,6 +152,7 @@ impl Store {
                 serial_port: d.serial_port.clone(),
                 baud: d.baud,
                 log_command: d.log_command.clone(),
+                browser_path: d.browser_path.clone(),
                 agents: d.agents,
                 variables: d.variables.clone(),
             });

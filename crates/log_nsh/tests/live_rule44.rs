@@ -198,7 +198,7 @@ fn only_the_open_tab_reads() {
         fake.grow(CMD, &line(200 + i, if i % 10 == 0 { "ERROR" } else { "INFO" }));
     }
     // Its tab says it reads, with the ERRORs it took in.
-    until(&mut app, "counted while left", |a| shows(a, "label:/reads while its tab is open \\(Remote Command\\) · 5 new ERRORs/"));
+    until(&mut app, "counted while left", |a| shows(a, "label:/reads while its tab is open \\(Remote Command or Browser Console\\) · 5 new ERRORs/"));
     choose(&mut app, cmd);
     until(&mut app, "all 50 lines", |a| has(a, "50 lines"));
     assert!(!shows(&app, "id:live-watch"), "no Watch button on a Remote Command");

@@ -3,11 +3,13 @@
 //! Tabs, Bookmarks, Inspector here; no Terminal on a static file) and the
 //! button set of the open group; New Bookmarks and the × rules; the place
 //! icon and a right click (Left, Right, a window of its own and its chip,
-//! Back to tab; no Float); several parts on the sides at once, put in order by their ⋮⋮; a ⋮⋮ dropped outside
-//! the lit places; the Inspector tab following the selection; the palette's
-//! Move and Reset commands; the layout kept after a restart with the same
-//! config folder, the Bottom View hidden again. Its own test binary: the config folder and the
-//! open path are per process.
+//! Back to tab; no Float); several parts on the sides at once, reordered live
+//! by dragging their group boxes; quick click vs long-press, live tab-row
+//! reorder, detach/merge, tab anchor invariant, and Esc undo; the Inspector
+//! tab following the selection; the palette's Move and Reset commands; the
+//! layout kept after a restart with the same config folder, the Bottom View
+//! hidden again. Its own test binary: the config folder and the open path
+//! are per process.
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Point, Points, Size};
@@ -89,6 +91,12 @@ fn bottom_h(app: &Headless) -> f32 {
 /// The menu item that has its check mark.
 fn checked(app: &Headless) -> Vec<String> {
     app.menu().unwrap_or_default().into_iter().filter(|e| e.checked == Some(true)).map(|e| e.label).collect()
+}
+
+fn hold_drag() -> DragOptions {
+    let mut opts = DragOptions::default();
+    opts.hold = Some(Duration::from_millis(250));
+    opts
 }
 
 #[test]
@@ -291,22 +299,26 @@ fn the_bottom_view() {
     let (f, b, i) = (middle(&app, "id:split-fp").0, middle(&app, "id:split-bm").0, middle(&app, "id:split-insp").0);
     assert!(f < b && b < i, "Focus Tab, Bookmarks, Inspector from left to right: {f} {b} {i}");
     assert!(kept(&cfg).contains("place.focus\tleft") && kept(&cfg).contains("place.bookmarks\tleft") && kept(&cfg).contains("place.inspector\tright"), "{}", kept(&cfg));
-    // Bookmarks' ⋮⋮ dropped on the left half of the Focus Tab: a bar on its left edge, then Bookmarks first.
-    let (gx, gy) = middle(&app, "id:bm-grip");
+    // Bookmarks' box dragged left past the center of Focus Tab: live relayout puts Bookmarks first before drop_held().
+    let (gx, gy) = middle(&app, "id:split-bm >> id:fp-bookmarks");
     let (fx, fy) = middle(&app, "id:split-fp");
-    app.drag_and_hold("id:bm-grip", Point { x: Points(fx - 40.0 - gx), y: Points(fy - gy) }, DragOptions::default()).unwrap();
+    app.drag_and_hold("id:split-bm >> id:fp-bookmarks", Point { x: Points(fx - 40.0 - gx), y: Points(fy - gy) }, hold_drag()).unwrap();
     settle(&mut app, 150);
-    assert!(shows(&app, "id:panel-drop-beside") && has(&app, "Put the Bookmarks left of Focus Tab"), "{:?}", texts(&app));
+    let (f, b, i) = (middle(&app, "id:split-fp").0, middle(&app, "id:split-bm").0, middle(&app, "id:split-insp").0);
+    assert!(b < f && f < i, "live reorder: Bookmarks, Focus Tab, Inspector from left to right: {b} {f} {i}");
     app.drop_held().unwrap();
     settle(&mut app, 250);
     let (f, b, i) = (middle(&app, "id:split-fp").0, middle(&app, "id:split-bm").0, middle(&app, "id:split-insp").0);
     assert!(b < f && f < i, "Bookmarks, Focus Tab, Inspector from left to right: {b} {f} {i}");
     assert!(kept(&cfg).contains("order\tbookmarks focus"), "{}", kept(&cfg));
-    // The Inspector's ⋮⋮ dropped on the right half of the Bookmarks: it leaves the Right for the Left, between them.
-    let (gx, gy) = middle(&app, "id:insp-grip");
+    // Inspector's box dragged onto the right half of Bookmarks: live relayout moves it from Right to Left, between them.
+    let (gx, gy) = middle(&app, "id:split-insp >> id:insp-name");
     let (bx, by) = middle(&app, "id:split-bm");
-    app.drag_and_hold("id:insp-grip", Point { x: Points(bx + 40.0 - gx), y: Points(by - gy) }, DragOptions::default()).unwrap();
+    app.drag_and_hold("id:split-insp >> id:insp-name", Point { x: Points(bx + 40.0 - gx), y: Points(by - gy) }, hold_drag()).unwrap();
     settle(&mut app, 150);
+    assert!(shows(&app, "id:left-insp") && !shows(&app, "id:right-insp"), "live move left: {:?}", texts(&app));
+    let (f, b, i) = (middle(&app, "id:split-fp").0, middle(&app, "id:split-bm").0, middle(&app, "id:split-insp").0);
+    assert!(b < i && i < f, "live reorder: Bookmarks, Inspector, Focus Tab: {b} {i} {f}");
     app.drop_held().unwrap();
     settle(&mut app, 250);
     assert!(shows(&app, "id:left-insp") && !shows(&app, "id:right-insp"), "{:?}", texts(&app));
@@ -334,34 +346,9 @@ fn the_bottom_view() {
     settle(&mut app, 200);
     assert!(!shows(&app, "id:split-bm") && shows(&app, "id:fp-bookmarks") && shows(&app, "id:bookmarks"));
 
-    // The palette's Right; its ⋮⋮ dragged: the three places light up.
+    // The palette's Right, Tab, Left, then Tab.
     palette(&mut app, "move inspector to the right", "bottom_view.inspector_split");
     assert!(shows(&app, "id:right-insp"), "{:?}", texts(&app));
-    app.drag_and_hold("id:insp-grip", Point { x: Points(-300.0), y: Points(-400.0) }, DragOptions::default()).unwrap();
-    settle(&mut app, 100);
-    assert!(shows(&app, "id:panel-drop-left") && shows(&app, "id:panel-drop-tab") && shows(&app, "id:panel-drop-right"), "drop places: {:?}", texts(&app));
-    assert!(!texts(&app).iter().any(|t| t.contains("float")), "{:?}", texts(&app));
-    // Dropped over the Main View, outside the lit places: it stays on the Right.
-    assert!(has(&app, "Drop on a lit place to move the Inspector"), "{:?}", texts(&app));
-    app.drop_held().unwrap();
-    settle(&mut app, 250);
-    assert!(!shows(&app, "id:panel-drop"));
-    assert!(shows(&app, "id:right-insp") && !shows(&app, "id:bv-tab-insp"), "stays: {:?}", texts(&app));
-    // Dropped on the Left place: it goes there.
-    app.drag_and_hold("id:insp-grip", Point { x: Points(-1.0), y: Points(-1.0) }, DragOptions::default()).unwrap();
-    settle(&mut app, 100);
-    let (gx, gy) = middle(&app, "id:insp-grip");
-    let (lx, ly) = middle(&app, "id:panel-drop-left");
-    app.drop_held().unwrap();
-    settle(&mut app, 100);
-    assert!(shows(&app, "id:right-insp"), "a small move is no drop: {:?}", texts(&app));
-    app.drag_and_hold("id:insp-grip", Point { x: Points(lx - gx), y: Points(ly - gy) }, DragOptions::default()).unwrap();
-    settle(&mut app, 100);
-    assert!(has(&app, "Moving the Inspector"), "over a lit place: {:?}", texts(&app));
-    app.drop_held().unwrap();
-    settle(&mut app, 250);
-    assert!(shows(&app, "id:left-insp"), "dropped left: {:?}", texts(&app));
-    // The palette's Left, then a Tab.
     palette(&mut app, "move inspector to a tab", "bottom_view.inspector_tab");
     assert!(shows(&app, "id:bv-tab-insp") && !shows(&app, "id:split-insp"));
     palette(&mut app, "move inspector to the left", "bottom_view.inspector_left");
@@ -463,6 +450,109 @@ fn the_bottom_view() {
     palette(&mut app, "reset panel layout", "bottom_view.reset");
     assert!(!shows(&app, "id:split-bm") && shows(&app, "id:fp-bookmarks"), "{:?}", texts(&app));
     assert!(kept(&cfg).contains("place.bookmarks\ttab") && kept(&cfg).contains("bottom_h\t300"), "{}", kept(&cfg));
+
+    // Quick click vs long-press: quick press switches tab without reordering;
+    // long-press (> 200ms) enters drag mode (id:bv-dragging-bm) and drop_held() cleans it up.
+    assert!(middle(&app, "id:bv-group-fp").0 < middle(&app, "id:bv-group-bm").0);
+    app.press("id:fp-bookmarks").unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:bookmarks"), "{:?}", texts(&app));
+    assert!(middle(&app, "id:bv-group-fp").0 < middle(&app, "id:bv-group-bm").0, "no reorder on quick click");
+    app.drag_and_hold("id:fp-bookmarks", Point { x: Points(0.0), y: Points(0.0) }, hold_drag()).unwrap();
+    settle(&mut app, 100);
+    assert!(shows(&app, "id:bv-dragging-bm"), "long-press enters drag mode: {:?}", texts(&app));
+    app.drop_held().unwrap();
+    settle(&mut app, 150);
+    assert!(!shows(&app, "id:bv-dragging-bm"), "drop_held cleans up drag state");
+
+    // Long-press on the layout/place button (id:bm-place) also enters drag mode without opening its menu.
+    app.drag_and_hold("id:bm-place", Point { x: Points(0.0), y: Points(0.0) }, hold_drag()).unwrap();
+    settle(&mut app, 100);
+    assert!(shows(&app, "id:bv-dragging-bm") && shows(&app, "id:bv-drag-proxy"), "long-press on place button enters drag mode with proxy: {:?}", texts(&app));
+    app.drop_held().unwrap();
+    settle(&mut app, 150);
+    assert!(menu(&app).is_empty(), "place menu does not open after drag");
+
+    // Live reorder on tab row: dragging Bookmarks left past Focus's center reorders live before drop_held(),
+    // and the floating proxy (id:bv-drag-proxy) moves with the pointer.
+    let (bx, by) = middle(&app, "id:fp-bookmarks");
+    let (fx, fy) = middle(&app, "id:bv-group-fp");
+    app.drag_and_hold("id:fp-bookmarks", Point { x: Points(fx - 20.0 - bx), y: Points(fy - by) }, hold_drag()).unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:bv-drag-proxy") && middle(&app, "id:bv-drag-proxy").0 < bx, "proxy moves with pointer");
+    assert!(middle(&app, "id:bv-group-bm").0 < middle(&app, "id:bv-group-fp").0, "first swap: Bookmarks before Focus");
+    app.drop_held().unwrap();
+    settle(&mut app, 200);
+    assert!(middle(&app, "id:bv-group-bm").0 < middle(&app, "id:bv-group-fp").0);
+    assert!(kept(&cfg).contains("order\tbookmarks focus"), "{}", kept(&cfg));
+
+    // Multi-step continuous drag: drag Bookmarks back right across BOTH Focus and Inspector in one drag!
+    let (bx, by) = middle(&app, "id:fp-bookmarks");
+    let (ix, iy) = middle(&app, "id:bv-group-insp");
+    app.drag_and_hold("id:fp-bookmarks", Point { x: Points(ix + 20.0 - bx), y: Points(iy - by) }, hold_drag()).unwrap();
+    settle(&mut app, 150);
+    assert!(middle(&app, "id:bv-group-fp").0 < middle(&app, "id:bv-group-insp").0 && middle(&app, "id:bv-group-insp").0 < middle(&app, "id:bv-group-bm").0, "multi-step swap: Focus, Inspector, Bookmarks");
+    app.drop_held().unwrap();
+    settle(&mut app, 200);
+    assert!(kept(&cfg).contains("order\tfocus inspector"), "{}", kept(&cfg));
+
+    // Live detach to Right: dragging Inspector to the right edge/body detaches it live before drop_held().
+    let (ix, _iy) = middle(&app, "id:bv-tab-insp");
+    let fb = app.screen().layout("id:focus").unwrap().unwrap().bounds;
+    let right_x = fb.origin.x.0 + fb.size.width.0 - 40.0;
+    app.drag_and_hold("id:bv-tab-insp", Point { x: Points(right_x - ix), y: Points(80.0) }, hold_drag()).unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:right-insp") && !shows(&app, "id:bv-tab-insp"), "live detach to Right before drop_held: {:?}", texts(&app));
+    app.drop_held().unwrap();
+    settle(&mut app, 200);
+    assert!(shows(&app, "id:right-insp") && kept(&cfg).contains("place.inspector\tright"), "{}", kept(&cfg));
+
+    // Live merge back to tab row: dragging Inspector's title bar into bv-tabs merges it live before drop_held().
+    let (sx, sy) = middle(&app, "id:split-insp >> id:insp-name");
+    let (tx, ty) = middle(&app, "id:bv-tabs");
+    app.drag_and_hold("id:split-insp >> id:insp-name", Point { x: Points(tx - sx), y: Points(ty - sy) }, hold_drag()).unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:bv-tab-insp") && !shows(&app, "id:right-insp"), "live merge back to tab row before drop_held: {:?}", texts(&app));
+    app.drop_held().unwrap();
+    settle(&mut app, 200);
+    assert!(shows(&app, "id:bv-tab-insp") && !shows(&app, "id:right-insp"));
+
+    // Tab anchor invariant: only Focus in Tab, Inspector in Right; dragging Focus past Inspector's midpoint
+    // flips Inspector to Left while Focus remains in Tab.
+    palette(&mut app, "reset panel layout", "bottom_view.reset");
+    palette(&mut app, "move inspector to the right", "bottom_view.inspector_split");
+    app.right_click("id:fp-bookmarks").unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Open in new window").unwrap();
+    settle(&mut app, 200);
+    assert!(shows(&app, "id:bv-tabs >> id:focus-tab-1") && shows(&app, "id:right-insp"));
+    let (fx, fy) = middle(&app, "id:focus-tab-1");
+    let (ix, iy) = middle(&app, "id:split-insp");
+    app.drag_and_hold("id:focus-tab-1", Point { x: Points(ix + 30.0 - fx), y: Points(iy - fy) }, hold_drag()).unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:left-insp") && !shows(&app, "id:right-insp"), "Inspector flipped to Left: {:?}", texts(&app));
+    assert!(shows(&app, "id:bv-tabs >> id:focus-tab-1"), "Focus remains in Tab: {:?}", texts(&app));
+    app.drop_held().unwrap();
+    settle(&mut app, 200);
+
+    // Esc undo: dragging Inspector to detach it to Right, then pressing Escape before drop_held()
+    // restores Inspector back to Tab.
+    app.press("id:focus-tab-1").unwrap();
+    settle(&mut app, 100);
+    palette(&mut app, "reset panel layout", "bottom_view.reset");
+    assert!(shows(&app, "id:bv-tab-insp") && !shows(&app, "id:right-insp"));
+    let (ix, _iy) = middle(&app, "id:bv-tab-insp");
+    let fb = app.screen().layout("id:focus").unwrap().unwrap().bounds;
+    let right_x = fb.origin.x.0 + fb.size.width.0 - 40.0;
+    app.drag_and_hold("id:bv-tab-insp", Point { x: Points(right_x - ix), y: Points(80.0) }, hold_drag()).unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:right-insp") && !shows(&app, "id:bv-tab-insp"), "live detach before Esc: {:?}", texts(&app));
+    app.press_key("escape").unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:bv-tab-insp") && !shows(&app, "id:right-insp"), "Esc restored Inspector to Tab: {:?}", texts(&app));
+    app.drop_held().unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:bv-tab-insp") && !shows(&app, "id:right-insp"));
 
     let _ = std::fs::remove_dir_all(&root);
 }

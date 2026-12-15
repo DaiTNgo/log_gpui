@@ -187,7 +187,6 @@ pub const SETTINGS: &[Setting] = &[
     Setting { key: "globFiles", label: "Files per Live Glob", page: "Live & remote" },
     Setting { key: "globScan", label: "Look for new files every", page: "Live & remote" },
     Setting { key: "warmBudget", label: "Warm Tab Budget", page: "Memory" },
-    Setting { key: "archiveCache", label: "Archive Cache Limit", page: "Memory" },
     Setting { key: "indexCache", label: "Index Cache", page: "Memory" },
     Setting { key: "indexCacheLimit", label: "Index Cache Limit", page: "Memory" },
     Setting { key: "mcpServer", label: "MCP Server", page: "Agents" },
@@ -309,6 +308,8 @@ pub fn builtin() -> Vec<Command> {
         vc::agent("columns.hide", "Columns", "Hide", vc::COLUMN_ARGS, vc::hide_column),
         vc::agent("columns.show", "Columns", "Show", vc::COLUMN_ARGS, vc::show_column),
         vc::both("columns.show_all", "Columns", "Show All", &[], vc::show_all_columns),
+        // Every column back to Auto-fit (column-resize): on the View shown.
+        Command { log_only: true, ..Command::window("columns.auto_fit_all", "Columns", "Auto-fit All", crate::col_resize::auto_fit_all) },
         Command { key: "ctrl+g".into(), asks: true, args: GO_TO_TIME_ARGS, ..nav("navigate.go_to_time", "Go to Time…", None, go_to_time) },
         nav("navigate.next_error", "Next Error", Some(K::GoNextError), |cx| jump_error(cx, true)),
         nav("navigate.prev_error", "Previous Error", Some(K::GoPrevError), |cx| jump_error(cx, false)),
@@ -592,7 +593,7 @@ impl Here {
         let Some(v) = w.view(view).filter(|_| !view.is_user()) else { return Here::default() };
         let Some((id, part)) = v.file.with(|f| f.as_ref().map(|f| (f.id, f.part))) else { return Here { in_log: true, ..Here::default() } };
         let live = part.is_none() && crate::live::is_live(w, id);
-        let term = crate::live::device_of(w, id).is_some_and(|d| d != crate::os_words::LOCAL_DEVICE);
+        let term = crate::live::device_of(w, id).is_some_and(|d| w.dev.list.with(|l| crate::terminal::shell_device(&d, l)).is_some());
         Here { shown, in_log: true, live, term }
     }
 

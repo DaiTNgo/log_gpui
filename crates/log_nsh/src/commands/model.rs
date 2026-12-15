@@ -43,8 +43,9 @@
 //! running.
 //!
 //! `types` names the Connection Types a command runs on (`ssh`, `adb`,
-//! `serial`, `telnet`; none: every type that can run commands): it is not
-//! offered on a Device of another type, and does not run there. `ask` makes
+//! `serial`, `telnet`, `browser`; none: `ssh` and `adb`, the only types that
+//! run commands): it is not offered on a Device of another type, and does not
+//! run there. Serial, Telnet and Browser never run a command. `ask` makes
 //! it ask before it runs, wherever it is run from; an agent (MCP) cannot
 //! answer that question, so it never runs one that asks.
 
@@ -135,7 +136,7 @@ pub struct TermCmd {
     pub run: Vec<String>,
     /// Its shortcut as nsh writes keys, or "".
     pub key: String,
-    /// The Connection Types it runs on; empty: every type that can run commands.
+    /// The Connection Types it runs on; empty: `[Ssh, Adb]`, the types that run commands.
     pub types: Vec<Kind>,
     /// It asks "Run /name on <device>?" before it runs.
     pub ask: bool,
@@ -143,13 +144,17 @@ pub struct TermCmd {
 }
 
 impl TermCmd {
-    /// Whether it runs on a Device of type `k`.
+    /// Whether it runs on a Device of type `k`: only SSH and ADB run commands,
+    /// so Serial, Telnet and Browser never do, whatever `types` says. No type
+    /// written is `[Ssh, Adb]`.
     pub fn runs_on_kind(&self, k: Kind) -> bool {
-        self.types.is_empty() || self.types.contains(&k)
+        k.runs_commands() && (self.types.is_empty() || self.types.contains(&k))
     }
-    /// "SSH", "SSH or ADB": the types it runs on, as the Devices dock names them.
+    /// "SSH", "SSH or ADB": the types it runs on, as the Devices dock names them
+    /// (none written: the ones that run commands).
     pub fn types_text(&self) -> String {
-        self.types.iter().map(|k| k.label()).collect::<Vec<_>>().join(" or ")
+        let kinds = if self.types.is_empty() { Kind::command_kinds() } else { self.types.clone() };
+        kinds.iter().map(|k| k.label()).collect::<Vec<_>>().join(" or ")
     }
     /// Its types (a hand-written `types = ["adb"]`) name only types that
     /// cannot run commands: it runs nowhere. None named is every type that can.
@@ -495,11 +500,15 @@ run = "df -h"
         assert!(cmds[0].ask);
         assert_eq!(cmds[0].types_text(), "SSH or ADB");
         assert!(cmds[0].runs_on_kind(Kind::Adb) && !cmds[0].runs_on_kind(Kind::Serial));
-        assert!(cmds[2].types.is_empty() && !cmds[2].ask && cmds[2].runs_on_kind(Kind::Telnet));
-        // SSH can run commands: neither runs nowhere.
+        // No type written is SSH and ADB: Serial, Telnet and Browser never run it.
+        assert!(cmds[2].types.is_empty() && !cmds[2].ask);
+        assert!(cmds[2].runs_on_kind(Kind::Ssh) && cmds[2].runs_on_kind(Kind::Adb));
+        assert!(!cmds[2].runs_on_kind(Kind::Serial) && !cmds[2].runs_on_kind(Kind::Telnet) && !cmds[2].runs_on_kind(Kind::Browser));
+        assert_eq!(cmds[2].types_text(), "SSH or ADB");
+        // SSH and ADB can run commands: neither runs nowhere.
         assert!(!cmds[0].runs_nowhere() && !cmds[2].runs_nowhere() && cmds[0].nowhere_error().is_none());
         let e = parse("[[command]]\nname = \"a\"\nrun = \"x\"\ntypes = [\"usb\"]", Source::Built).unwrap_err();
-        assert!(e.contains("usb") && e.contains("ssh, adb, serial, telnet"), "{e}");
+        assert!(e.contains("usb") && e.contains("ssh, adb, serial, telnet, browser"), "{e}");
         assert!(parse("[[command]]\nname = \"a\"\nrun = \"x\"\nask = \"yes\"", Source::Built).is_err());
         // A command that runs one that asks asks too.
         let l = Loaded { cmds, ..Loaded::default() };
@@ -512,11 +521,27 @@ run = "df -h"
 
     #[test]
     fn types_that_cannot_run_commands_run_nowhere() {
-        let text = "[[command]]\nname = \"adbonly\"\nrun = \"echo adb\"\ntypes = [\"adb\", \"serial\"]\n";
+        let text = "[[command]]\nname = \"portonly\"\nrun = \"echo port\"\ntypes = [\"serial\", \"telnet\", \"browser\"]\n";
         let (cmds, _) = parse(text, Source::User(PathBuf::from("x"))).unwrap();
         assert!(cmds[0].runs_nowhere());
-        assert_eq!(nowhere_text(&cmds[0].types).as_deref(), Some("Its Connection Types (ADB, Serial) cannot run commands: it runs nowhere"));
-        assert_eq!(cmds[0].nowhere_error().as_deref(), Some("/adbonly runs nowhere: its Connection Types (ADB, Serial) cannot run commands"));
+        assert_eq!(nowhere_text(&cmds[0].types).as_deref(), Some("Its Connection Types (Serial, Telnet, Browser) cannot run commands: it runs nowhere"));
+        assert_eq!(cmds[0].nowhere_error().as_deref(), Some("/portonly runs nowhere: its Connection Types (Serial, Telnet, Browser) cannot run commands"));
+        // ADB can: a command for ADB and Serial runs somewhere.
+        assert_eq!(nowhere_text(&[Kind::Adb, Kind::Serial]), None);
+    }
+
+    /// The "Run on" list offers only Devices of a type that runs commands.
+    #[test]
+    fn run_on_lists_only_ssh_and_adb_devices() {
+        let cmd = |types: Vec<Kind>| TermCmd { name: "tail".into(), args: String::new(), about: String::new(), run: vec!["tail -f x".into()], key: String::new(), types, ask: false, from: Source::Built };
+        let devices: Vec<Device> = [("prod-2", Kind::Ssh), ("tv-box", Kind::Adb), ("board-01", Kind::Serial), ("router-old", Kind::Telnet), ("chrome-dev", Kind::Browser)].iter().map(|(n, k)| Device::new(n, *k)).collect();
+        let run_on = |c: &TermCmd| -> Vec<&str> { devices.iter().filter(|d| c.runs_on_kind(d.kind)).map(|d| d.name.as_str()).collect() };
+        // No Connection Type written: SSH and ADB, never the others.
+        assert_eq!(run_on(&cmd(Vec::new())), vec!["prod-2", "tv-box"]);
+        // Written ones narrow it; the types that never run commands add nothing.
+        assert_eq!(run_on(&cmd(vec![Kind::Ssh])), vec!["prod-2"]);
+        assert_eq!(run_on(&cmd(vec![Kind::Adb, Kind::Telnet])), vec!["tv-box"]);
+        assert!(run_on(&cmd(vec![Kind::Serial, Kind::Telnet, Kind::Browser])).is_empty());
     }
 
     #[test]

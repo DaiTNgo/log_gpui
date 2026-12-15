@@ -31,7 +31,7 @@ The column in a Log Space's Parsed View that names each row's Source File, right
 _Avoid_: File column, origin column.
 
 **Log Name Column**:
-The column in a Log Space's Parsed View, right after the Source Column, that names each row's log: its Source File's name without a rotation suffix and then a compression suffix, by the rule that tells a Rotated File (`message.0` and `message.1` are both `message`, `db.log.1.gz` is `db.log`). What stands before the file name (a folder, `<server>:`, `<archive> › `) is kept, so the same name on two Devices is two logs. It is filterable and pinnable, hidden until turned on by its switch in the Columns section, which the Log Space keeps and which shows it in the Canvas and the Bottom View alike; a Filter on it holds while it is hidden. A File View has none.
+The column in a Log Space's Parsed View, right after the Source Column, that names each row's log: its Source File's name without a rotation suffix and then a compression suffix, by the rule that tells a Rotated File (`message.0` and `message.1` are both `message`, `db.log.1.gz` is `db.log`). What stands before the file name (a folder, `<server>:`) is kept, so the same name on two Devices is two logs. It is filterable and pinnable, hidden until turned on by its switch in the Columns section, which the Log Space keeps and which shows it in the Canvas and the Bottom View alike; a Filter on it holds while it is hidden. A File View has none.
 _Avoid_: Stream, Stream Column (that is a Remote Command's stdout/stderr), file family, base name.
 
 **Settings**:
@@ -60,24 +60,36 @@ A tab of an Agent Group: a view of a Log Space that is the agent's own, with its
 _Avoid_: Agent view, shadow tab, background tab.
 
 **Static Log Space**:
-A Log Space that is a fixed import of local files, Archive Entries or Remote Copies. It shows its local files as they are on disk and reads one again when it changes; it has no Live/Pause, Follow or Generation. It is made by choosing "Static" on the New Log Space switch, or by dropping files on the window with no dialog open: it is then created at once and named after the first file.
+A Log Space that is a fixed import of local files (Unpacked Files among them) or Remote Copies. It shows its local files as they are on disk and reads one again when it changes; it has no Live/Pause, Follow or Generation. It is made by choosing "Static" on the New Log Space switch, or by dropping files on the window with no dialog open: it is then created at once and named after the first file.
 _Avoid_: Imported Log Space, imported space, snapshot space, read-only space.
 
 **Archive**:
-A `.zip`, `.tar`, `.tar.gz`/`.tgz` or single `.gz` file dropped or picked like a log file. It is never added itself: it stands for the Archive Entries inside it. Recognized by its first bytes, not its extension.
+A `.zip`, `.tar` or `.tar.gz`/`.tgz` file, or a lone file packed by gzip, zstd, xz or bzip2, on this computer, dropped or picked like a log file. It is never added itself: opening it unpacks it beside itself (into a folder named after it, or, for a lone packed file, as that file without its suffix) and opens its Unpacked Files in a Static Log Space named after it. Only the entries picked are unpacked; an Archive inside it is unpacked as a file, not opened. Recognized by its first bytes, not its extension. A packed file downloaded from a Device is not an Archive. Recent remembers the Archive, not its Unpacked Files.
 _Avoid_: Compressed file, bundle.
 
-**Archive Entry**:
-A text file inside an Archive, added to a Static Log Space and shown as `<archive name> › <path in archive>` (a lone `.gz` shows its name without `.gz`). It is unpacked once, in the background, to the app's archive cache and read from there like a local file; it is never read live.
-_Avoid_: Extracted file, unpacked file.
+**Unpacked File**:
+A local file the app wrote beside an Archive when opening it, keeping its name and folders from inside the Archive; when the Archive's folder cannot be written, it goes to the app's own folder instead and the app says where. It is the user's: shown, read and removed like any local file, never overwritten (a name taken gets ` (2)`) and never deleted by the app. The app remembers which Archive it came from only to use it again when that Archive (unchanged) is opened again, and to count it once when it is opened together with its Archive.
+_Avoid_: Archive Entry, extracted file, archive cache.
 
 **Live Log Space**:
-A Log Space that follows files as they are written, on one timeline, all from one place: either Local Live Files on this computer, or Remote Files and Remote Commands on one Device. It never mixes Devices, nor this computer with a Device; files from elsewhere go into another Live Log Space. Its files are read-only and keep receiving new lines while one of its tabs is the open tab; leaving the tab stops them but keeps the connection to the Device, unless the tab has Watch on or the Log Space has a Remote Command (those keep reading while a tab of it is open). It is made by choosing "Live" on the New Log Space switch.
+A Log Space that follows files as they are written, on one timeline, all from one place: either Local Live Files and Local Commands on this computer, or Remote Files and Remote Commands on one Device. It never mixes Devices, nor this computer with a Device; files from elsewhere go into another Live Log Space. Its files are read-only and keep receiving new lines while one of its tabs is the open tab; leaving the tab stops them but keeps the connection to the Device, unless the tab has Watch on or the Log Space has a Remote Command, a Local Command or a Browser Console tab (those keep reading while a tab of it is open). It is made by choosing "Live" on the New Log Space switch.
 _Avoid_: Remote Log Space, remote space, tail space, SSH space, server space, remote tab.
 
 **Local Live File**:
 A local file in a Live Log Space. It has Generations like a Remote File, but no Live Window or Clear: it is read whole from disk.
 _Avoid_: Tailed file, local remote.
+
+**Local Command**:
+A command run on this computer, through the user's own shell and in a chosen folder, whose output is read in a Live Log Space as a Remote Command's is. Opening the app never starts it: its tab shows it stopped until the user runs it. Closing its last tab or quitting the app stops it with every process it started.
+_Avoid_: Local process, task, run configuration, Terminal (that is a group of the Bottom View).
+
+**Remote Command**:
+A command run on an SSH Device whose output, stdout and stderr, is read in a Live Log Space like a file that is being written, shown as `<device>$ <command>`. It runs with no terminal and nothing typed into it; each execution is a Run.
+_Avoid_: Remote script, Terminal Command (that is an action run from the Terminal), Log Command (that is Telnet's).
+
+**Run**:
+One execution of a Remote Command or a Local Command, from its start to its exit. A new Run starts a new Generation, except one resumed by time after the connection came back.
+_Avoid_: Execution, process, session.
 
 **Remote File**:
 A file on a Device, in a Live Log Space, named by its server and its path on that server. A Remote File is either added by its path or brought in by a Live Glob. Edit… changes its path, Device or Starting Time in place: it keeps its place in the Log Space and its File View. Only the Starting Time changing reads the same file again and keeps its Markers; another path or Device makes it another file, so its lines and Markers go.
@@ -100,7 +112,7 @@ A Live Glob the user has stopped watching: the files it already brought keep rea
 _Avoid_: Paused glob, frozen glob, disabled glob.
 
 **Gone**:
-The state of a Remote File that came from a Live Glob and no longer exists on its Device. Its lines stay until the Log Space's last tab is closed; it is not brought back when the Log Space is opened again.
+The state of a Remote File that came from a Live Glob and no longer exists on its Device, or of a Browser Console tab that was closed. Its lines stay until the Log Space's last tab is closed; it is not brought back when the Log Space is opened again.
 _Avoid_: Deleted, missing, stale.
 
 **Recent Paths**:
@@ -112,15 +124,15 @@ What the user lately opened or followed through the file picker, local or remote
 _Avoid_: History, Recent Paths (those are per Device, offered while browsing one).
 
 **Connect**:
-What a double click on a Device in the Devices list does, as `ssh` does for a server: the app signs in and opens the Device's tab with Device Files beside a Device Shell, as a terminal app does. Connecting reads no log by itself; the user then picks what to read. A Device that asks a Sign-in Prompt asks it while connecting.
+What a double click on a Device in the Devices list does, as `ssh` does for a server: the app signs in and opens the Device's tab, for SSH and ADB with Device Files beside a Device Shell, as a terminal app does; for Serial the port and for Telnet its Log Command, each to Follow; for Browser the list of the browser's tabs, to tick and Follow or to match with a URL Pattern. Connecting reads no log by itself; the user then picks what to read. A Device that asks a Sign-in Prompt asks it while connecting.
 _Avoid_: Follow Device (its old one-click action, gone), open, attach.
 
 **Device Files**:
-What a connected Device holds, shown in its tab: the folders and files at a path for SSH and ADB (with Logcat listed first for ADB), the port for Serial, and commands for Telnet. The user ticks files or types a path, a glob or a command, chooses a Log Space (a new Live Log Space named after the Device, or one already open), and Follows them there, or opens a Remote Copy. Over SSH and ADB it also moves files both ways (see Transfer), makes folders, renames and deletes.
+What a connected SSH or ADB Device holds, shown in its tab: the folders and files at a path (with Logcat listed first for ADB). Only those two Connection Types have Device Files. The user ticks files or types a path, a glob or a command, chooses a Log Space (a new Live Log Space named after the Device, or one already open), and Follows them there, or opens a Remote Copy. Over SSH and ADB it also moves files both ways (see Transfer), makes folders, renames and deletes.
 _Avoid_: Remote browser, SFTP panel, file manager.
 
 **Device Shell**:
-A plain shell on a connected Device in its tab: `ssh` for SSH, `adb shell` for ADB, the port's console for Serial, the signed-in prompt for Telnet. What it prints is not a log and goes into no Log Space. Over SSH, Device Files can follow the Device Shell's folder.
+A plain shell on a connected SSH or ADB Device in its tab: `ssh` for SSH, `adb shell` for ADB. Only those two Connection Types have one. What it prints is not a log and goes into no Log Space. Over SSH, Device Files can follow the Device Shell's folder.
 _Avoid_: Terminal (that belongs to a Live Log Space and makes log lines on purpose), console, session.
 
 **Transfer**:
@@ -128,24 +140,32 @@ Copying a file between this computer and a Device: an upload into the folder sho
 _Avoid_: Sync, SFTP job.
 
 **Live Window**:
-The newest lines a Remote File holds, up to a set number of lines. A Local Live File has none. Lines older than the window are no longer shown; only Open in full reads them.
+The newest lines a Remote File, Remote Command, Local Command or Browser Console tab holds, up to a set number of lines. A Local Live File has none. Lines older than the window are no longer shown; only a Remote File's can be read again, by Open in full.
 _Avoid_: Buffer, cache, history limit.
 
 **Remote Cache**:
-Where the lines a Remote File or Remote Command received are kept on the user's disk while a tab shows it, read through a Line Index like a local file. It lets the text stay out of memory and lets a Dormant Tab show its lines again at once. It goes when no open tab shows the file and when the app quits; it is never a saved copy (that is a Remote Copy).
+Where the lines a Remote File, Remote Command or Local Command received are kept on the user's disk while a tab shows it, read through a Line Index like a local file. It lets the text stay out of memory and lets a Dormant Tab show its lines again at once. It goes when no open tab shows the file and when the app quits; it is never a saved copy (that is a Remote Copy).
 _Avoid_: Mirror, download, local copy.
 
 **Device**:
-The saved details for reaching one machine, by one Connection Type. Over SSH: address, port, user, how to sign in (key, password, or ssh-agent (SSH_AUTH_SOCK, 1Password, Secretive, a chosen socket; on Windows System/1Password mean the OpenSSH agent pipe and Pageant is also offered), optionally followed by questions the server asks such as a one-time code), and optionally a Jump Server. Over ADB, Serial or Telnet it keeps what that type needs (see Connection Type). A Device may carry tags and Device Variables. Devices are shared by every Project and listed flat, by name, with nothing nested under them; a filter by name, address, Connection Type or tag finds one. In that list a click opens the Device's tab on its Settings, a double click Connects, and a right click opens its menu: Duplicate (a new Device with the same settings, named "<name> copy", opened on its Settings; a saved password or passphrase is not copied), Copy address, and Delete Device… (asked on the row, as Device Settings' Remove asks, with the same result). Nothing in that menu connects or disconnects.
+The saved details for reaching one machine, or a program on it such as a browser, by one Connection Type; what its tab offers depends on that type. Over SSH: address, port, user, how to sign in (key, password, or ssh-agent (SSH_AUTH_SOCK, 1Password, Secretive, a chosen socket; on Windows System/1Password mean the OpenSSH agent pipe and Pageant is also offered), optionally followed by questions the server asks such as a one-time code), and optionally a Jump Server. Over ADB, Serial, Telnet or Browser it keeps what that type needs (see Connection Type). A Device may carry tags and Device Variables. Devices are shared by every Project and listed flat, by name, with nothing nested under them; a filter by name, address, Connection Type or tag finds one. In that list a click opens the Device's tab on its Settings, a double click Connects, and a right click opens its menu: Duplicate (a new Device with the same settings, named "<name> copy", opened on its Settings; a saved password or passphrase is not copied), Copy address, and Delete Device… (asked on the row, as Device Settings' Remove asks, with the same result). Nothing in that menu connects or disconnects.
 _Avoid_: Server (its old name), host, machine, connection, remote, SSH profile, session, Device Group (removed: Devices are not foldered).
 
 **Connection Type**:
-How the app reaches a Device; each Device has exactly one. SSH reads files and runs Remote Commands on a machine. ADB reaches an Android phone, tablet, TV box or emulator over USB or over Wi-Fi (Wireless debugging), reads its Logcat and its files. Serial reads a Serial Stream from a port. Telnet signs in with a user and password sent unencrypted and runs a Log Command.
+How the app reaches a Device; each Device has exactly one. SSH reads files and runs Remote Commands on a machine. ADB reaches an Android phone, tablet, TV box or emulator over USB or over Wi-Fi (Wireless debugging), reads its Logcat and its files. Serial reads a Serial Stream from a port. Telnet signs in with a user and password sent unencrypted and runs a Log Command. Browser reaches a Chromium browser (Chrome, Edge, Brave) at the `host:port` of its debugging port and reads the Browser Console of its tabs; the browser is started by the user with that port open, or by the app with a profile of its own, kept between runs; quitting the app leaves that browser open.
 _Avoid_: Protocol, transport, session type.
 
 **Logcat**:
 The log an Android Device keeps through ADB, read live from the buffers the user ticks (main, system, crash, events, radio), optionally only for one app. Each line keeps its own time, level, tag and process.
 _Avoid_: Android log, adb log.
+
+**Browser Console**:
+What the tabs of a Browser Device write to their console, read live: `console` calls, uncaught errors and rejected promises, and the browser's own messages (network failures, CSP, deprecations). Network requests are not part of it. Each browser tab is one source, with its frames and dedicated workers, named `<device> › <host/path>` from its URL when it was followed; going to another page keeps the source and draws a Break. When the app opens again or the browser comes back, each source finds its tab again by URL and waits, keeping its lines, until one is open. Each line keeps its own time, level and `file:line`, and an error's stack is its Continuation Lines.
+_Avoid_: Console (alone), DevTools log, JS log.
+
+**URL Pattern**:
+A pattern on the URLs of a Browser Device's tabs, such as `localhost:3000/*`, kept by a Live Log Space: every tab whose URL matches is read as a Browser Console source, including tabs opened after it was added.
+_Avoid_: Live Glob (that matches files), tab filter, URL filter.
 
 **Serial Stream**:
 Whatever a Serial Device prints on its port (port, baud rate, data bits, parity, stop bits, flow control), cut into lines. A line with no time of its own gets the time it arrived. Only one app can read a port at a time.
@@ -178,7 +198,7 @@ A switch that stops a Log Space from taking in new lines from its files. While p
 _Avoid_: Freeze, stop, tail off.
 
 **Watch**:
-A switch on a Live Log Space's tab, from its menu or the status bar, that keeps the tab reading while another tab is shown, instead of stopping as a tab left does. A tab with Watch is never Warm or Dormant, shows the Watch sign, and counts the new lines of LEVEL ERROR and above (whatever its Filter) since it was last seen, in red beside the sign. At most 3 tabs have Watch at once; it is kept with the tab across restarts and goes when the tab closes. A Live Log Space with a Remote Command reads this way on its own, shows the same sign, has no switch and is not counted in the 3.
+A switch on a Live Log Space's tab, from its menu or the status bar, that keeps the tab reading while another tab is shown, instead of stopping as a tab left does. A tab with Watch is never Warm or Dormant, shows the Watch sign, and counts the new lines of LEVEL ERROR and above (whatever its Filter) since it was last seen, in red beside the sign. At most 3 tabs have Watch at once; it is kept with the tab across restarts and goes when the tab closes. A Live Log Space with a Remote Command, a Local Command or a Browser Console tab reads this way on its own, shows the same sign, has no switch and is not counted in the 3.
 _Avoid_: Background, keep alive, pin, follow in background.
 
 **New Lines Sign**:
@@ -186,7 +206,7 @@ The mark on a Live tab left without Watch, saying one of its files grew since it
 _Avoid_: Unread badge, notification dot, activity indicator.
 
 **Break**:
-A labelled divider drawn between two rows where a file's lines stop being continuous, such as when the file was rotated or truncated, or the connection to its Device was lost and regained. It is not a row: it has no line number, is never a Match, never passes or fails Filter, and is never copied.
+A labelled divider drawn between two rows where a file's lines stop being continuous, such as when the file was rotated or truncated, or the connection to its Device was lost and regained, or a browser tab reloaded or went to another page. It is not a row: it has no line number, is never a Match, never passes or fails Filter, and is never copied.
 _Avoid_: Gap row, separator line, marker.
 
 **Generation**:
@@ -198,7 +218,7 @@ Where reading a Remote File begins, instead of its last lines: a time on the clo
 _Avoid_: Since, offset, time filter (a Time Range is a Filter; the Starting Time decides which lines are read at all).
 
 **Terminal**:
-The one Terminal of a Live Log Space that follows a Device, a group of the Bottom View that only such a Log Space has and that holds exactly one Terminal (none is added), opened with ⌃`, for causing log lines while reading them, in the manner of an agent CLI rather than a raw shell. A Static Log Space and a Live Log Space of Local Live Files have none: no tab, ⌃` opens nothing, and the Command Palette offers none of its commands. A line starting with `/` runs a Terminal Command; a line starting with `!` runs a shell command on the Log Space's Device, whose name the prompt shows ("prod-2 ›", faint with "(offline)" while the connection is lost). After each, its result line names the lines the command caused in the Log Space ("12 new lines in api-prod"); a press on that count shows the first of them still held as the current line. A right click on the console offers Copy (while text is selected), Copy all and Clear. The lines typed are recalled with ↑ ↓ during this run of the app only and never written to a file. Like every part of the Bottom View it is a tab by default and can be put on the Left or Right of it or opened in a window of its own; on a Log Space without a Device its split half is not drawn and its own window says there is nothing to run commands on, and it comes back to its place on a Log Space that has one.
+The one Terminal of a Live Log Space that follows an SSH or ADB Device, a group of the Bottom View that only such a Log Space has and that holds exactly one Terminal (none is added), opened with ⌃`, for causing log lines while reading them, in the manner of an agent CLI rather than a raw shell. A Static Log Space, a Live Log Space on this computer, and one that follows a Device without a Device Shell (Serial, Telnet, Browser) have none: no tab, ⌃` opens nothing, and the Command Palette offers none of its commands. A line starting with `/` runs a Terminal Command; a line starting with `!` runs a shell command on the Log Space's Device, whose name the prompt shows ("prod-2 ›", faint with "(offline)" while the connection is lost). After each, its result line names the lines the command caused in the Log Space ("12 new lines in api-prod"); a press on that count shows the first of them still held as the current line. A right click on the console offers Copy (while text is selected), Copy all and Clear. The lines typed are recalled with ↑ ↓ during this run of the app only and never written to a file. Like every part of the Bottom View it is a tab by default and can be put on the Left or Right of it or opened in a window of its own; on a Log Space without a Device its split half is not drawn and its own window says there is nothing to run commands on, and it comes back to its place on a Log Space that has one.
 _Avoid_: Shell, console, SSH session, Remote Command (that is a source of log lines).
 
 **Terminal Command**:
@@ -249,7 +269,7 @@ The most memory every Warm Tab may keep, one value for the whole app (512 MB by 
 _Avoid_: Tab cache size, memory limit.
 
 **Parsed View**:
-The one view of a log, the Unified Canvas: its lines split into the columns of the Log Format the Log Space reads with (Auto-detect's TIMESTAMP, LEVEL, MODULE, MESSAGE when there is none), with Search, Markers and Highlight Rules. It always shows every line, and the columns switched on in the Columns section, the same ones in the same order as the Bottom View below it: the format's columns in its order, Source right after TIMESTAMP, Detected Fields switched on, MESSAGE last (TIMESTAMP and MESSAGE always; Source only for a Log Space of two or more files, Stream only for a Log Space with a Remote Command; a column the format does not have never; ADR-0022), scrolling sideways when they do not fit; Filter narrows only the Bottom View below it (ADR-0021). There is no other view of the lines (ADR-0018).
+The one view of a log, the Unified Canvas: its lines split into the columns of the Log Format the Log Space reads with (Auto-detect's TIMESTAMP, LEVEL, MODULE, MESSAGE when there is none), with Search, Markers and Highlight Rules. It always shows every line, and the columns switched on in the Columns section, the same ones in the same order as the Bottom View below it: the format's columns in its order, Source right after TIMESTAMP, Detected Fields switched on, MESSAGE last (TIMESTAMP and MESSAGE always; Source only for a Log Space of two or more files, Stream only for a Log Space with a Remote Command or a Local Command; a column the format does not have never; ADR-0022), scrolling sideways when they do not fit; Filter narrows only the Bottom View below it (ADR-0021). There is no other view of the lines (ADR-0018).
 _Avoid_: Raw View, table view, grid view.
 
 ### Marking
@@ -335,15 +355,15 @@ The continuous scrollable rendering surface holding every column, scrolled sidew
 _Avoid_: Split pane, dual grid.
 
 **Dynamic Column Width**:
-A computed column width derived from the maximum character length of ingested field values and scaled by monospace character advance width, protected from collapse by a minimal `min_width` safety floor with no arbitrary maximum. A column follows it until the user sets its width with the Column Resize Handle.
+A computed column width derived from the maximum character length of ingested field values and scaled by monospace character advance width, protected from collapse by a minimal `min_width` safety floor with no arbitrary maximum. A column follows it until the user sets its width with the Column Resize Handle. An Auto column only grows: it widens when a longer value comes (Live, indexing) and does not narrow again, not even after Clear, until the next Auto-fit. A width set by hand scales with the font size (Text Size, Density) so it holds about the same number of characters. A cell narrower than its text ends in "…"; MESSAGE is never cut. There is no mode that fits all columns to the window width.
 _Avoid_: Fixed width, hardcoded width.
 
 **Column Resize Handle**:
-The interactive boundary at the right edge of a Column Header: dragging it sets the column's width, double-clicking it returns the column to Auto-fit. Every column has one except MESSAGE, which is always as wide as its longest value. A width set by hand holds even when longer values come, until Auto-fit is chosen again. It is one width per column for the Main View and the Bottom View together, kept with the Log Space across restarts and while the column is hidden. ⌘Z does not undo it; Auto-fit is the way back.
+The interactive boundary at the right edge of a Column Header: dragging it shows a guide line over the view (the header and rows stand still) and sets the column's width once, on release; Esc during the drag cancels it. Double-clicking it returns the column to Auto-fit; "Columns: Auto-fit All" (and "Auto-fit all columns" in the Column Header's menu) does it for every column (ADR-0027). Every column has one except MESSAGE, which is always as wide as its longest value. A width set by hand holds even when longer values come, until Auto-fit is chosen again. It is one width per column for the Main View and the Bottom View together, kept with the Log Space across restarts and while the column is hidden. ⌘Z does not undo it; Auto-fit is the way back.
 _Avoid_: Divider, column split.
 
 **Auto-fit**:
-The automatic calculation of a column's width to match its longest ingested content based on monospace character advance width, floored by `min_width`.
+The automatic calculation of a column's width to match its longest ingested content based on monospace character advance width, floored by `min_width`. It reads the longest value counted when the Log Space was indexed; it reads no lines again.
 _Avoid_: Best fit, auto size.
 
 **Search**:
@@ -486,7 +506,7 @@ L9. **Readable Without Elevation**: A Remote File is read with the Device's own 
 L10. **Live Is A Window, Not An Archive**: A Live Log Space may stay connected for as long as the user likes, but holds only the Live Window of each Remote File; the oldest lines leave as new ones arrive. What it received stays in its Remote Cache only while an open tab shows the file: closing that tab or quitting the app lets it go, and nothing is kept for the next time the app opens. To read a Remote File in full, the user uses Open in full to make a Remote Copy, or downloads the file to keep it in a folder of their own.
 L11. **Paths May Not Exist Yet**: A Remote File or Live Glob may be added before any file exists; it waits and starts reading when a file appears. A Device that cannot be reached or a folder that does not exist is refused when adding.
 L12. **Leaving The Window**: A line that leaves the Live Window loses its Marker, stops counting toward Filter Values, and a Break at the top of the view says older lines have left. A Filter Value with no lines left disappears unless it is ticked. A Focus Tab whose current line left moves to the oldest line still held.
-L13. **Window Per Remote File**: The Live Window size is one app-wide setting applied to each Remote File separately, so a busy file never pushes a quiet file's lines out. A Local Live File has no Live Window: it is read whole from disk, and Clear never drops its lines.
+L13. **Window Per Remote File**: The Live Window size is one app-wide setting applied to each Remote File (and each Remote Command, Local Command and Browser Console tab) separately, so a busy file never pushes a quiet file's lines out. A Local Live File has no Live Window: it is read whole from disk, and Clear never drops its lines.
 L14. **Download To Keep**: A Remote File, or every Remote File of a Live Log Space at once, can be downloaded to a chosen folder and then opened as a new Static Log Space. By default only the current file is downloaded; the user may tick Rotated Files to take along, and they are kept as they are, compressed ones included.
 L15. **Devices In Use Stay**: A Device cannot be deleted while a Live Log Space or another Device's Jump Server uses it; the app lists what uses it instead.
 L16. **Config Is Imported, Not Followed**: Devices can be imported from `~/.ssh/config` and refreshed on request; the app never reads it while connecting, and an imported Device is an ordinary Device the user can edit. When the file names hosts that are not saved yet, the Devices list offers to import them; dismissing the offer imports nothing, and Import stays in the Devices menu.
@@ -530,8 +550,8 @@ L29. **Closing The Device Tab Disconnects**: The Devices list says only what eac
 21. **No Quick Filter Menu**: There is no quick menu for filtering by a cell value; filtering is done from the Filter section only. A cell's context menu may offer "Highlight rows where…", which creates an ordinary Highlight Rule managed with all the others, and "Log Format…", which opens the Log Format editor on the cell's file with one of its lines as the sample.
 22. **Interleave By Timestamp**: A Log Space's rows are ordered by timestamp across files. Equal timestamps keep the order of files in the Log Space, then line order. Continuation lines stay with their parent row. Lines before a file's first timestamp take that first timestamp. A file with no timestamps goes after all other rows and is flagged.
 23. **Columns Are United By Name**: A Log Space's columns are the union of columns detected in its files, matched by name. Field Columns from JSON, Log Formats and Detected Fields are united by field name too.
-24. **Space Kinds Never Mix**: A Static Log Space only gains local files and Archive Entries by import, and Remote Copies by Open in full; a Live Log Space only gains local files, Remote Files, Live Globs and Remote Commands, never Archive Entries or Remote Copies.
-25. **Files Are Read-Only**: The app never changes a local file, an Archive Entry (or its Archive) or a Remote File. Removing it from a Log Space leaves it untouched on disk or on its server. An Archive Entry is static: it does not follow the Archive if it changes. A Remote Copy is static too: it does not follow the Remote File when it changes, until the user chooses Reload. Removing a Remote Copy from a Log Space deletes its content from the app's data folder.
+24. **Space Kinds Never Mix**: A Static Log Space only gains local files by import (opening an Archive adds its Unpacked Files to a Static one only), and Remote Copies by Open in full; a Live Log Space only gains local files, Local Commands, Remote Files, Live Globs, Remote Commands and Browser Console tabs, never Remote Copies.
+25. **Files Are Read-Only**: The app never changes a local file, an Archive or a Remote File. Removing it from a Log Space leaves it untouched on disk or on its server. Opening an Archive writes what is inside it beside it, never over a file already there, and the app never deletes what it wrote: those files are the user's. A Remote Copy is static too: it does not follow the Remote File when it changes, until the user chooses Reload. Removing a Remote Copy from a Log Space deletes its content from the app's data folder.
 26. **No Editor**: The app never edits a log and holds no text the user typed as one. (Retired: Scratch Log Space, scratch files, editing in the Raw View; ADR-0018.)
 27. **Logs Come From Files Or Devices**: Lines enter the app only by opening files (Static Log Space) or by connecting to a Device (Live Log Space). (Retired: Save As of a scratch file.)
 28. **Log Space Names Are Unique Per Project**: A Log Space needs a non-blank name not used by another Log Space in the same Project.
@@ -550,7 +570,7 @@ L29. **Closing The Device Tab Disconnects**: The Devices list says only what eac
 41. **A Jump Never Narrows**: Go to Time, next/previous Match and next/previous error only move the current line. They never change Search, Filter, the Time Range or which lines the view and the Bottom View show, and what is typed in the Go to bar is not remembered.
 42. **Reading Never Blocks**: Opening a file, Search, a Filter or Highlight Rule Custom Value, a new Detected Field and another Log Format all run in the background with progress; results show as they come, and the view can always be read and scrolled.
 43. **Text Stays On Disk**: The app never holds the text of every line in memory: only the lines shown and a small set around them. A Remote File's lines are on disk in its Remote Cache (L10).
-44. **Only The Open Tab Reads**: When the app opens only the chosen tab is read; every other tab is a Dormant Tab. Only the open tab reads: a tab the user leaves stops reading at once, but for two kinds that keep reading while open: a Live tab with Watch on, and a Live Log Space with a Remote Command (stopping a command loses its lines) (ADR-0026). Its Line Indexes stay in memory as a Warm Tab while they fit in the Warm Tab Budget, the tab left longest ago going Dormant first; a Dormant Tab reads its files again when chosen (a Remote File from its Remote Cache, then only what is new on the Device). Closing the last tab that shows files of a Device ends the connection to it.
+44. **Only The Open Tab Reads**: When the app opens only the chosen tab is read; every other tab is a Dormant Tab. Only the open tab reads: a tab the user leaves stops reading at once, but for two kinds that keep reading while open: a Live tab with Watch on, and a Live Log Space with a Remote Command, a Local Command or a Browser Console tab (stopping one loses its lines: there is no file to catch up from) (ADR-0026). Its Line Indexes stay in memory as a Warm Tab while they fit in the Warm Tab Budget, the tab left longest ago going Dormant first; a Dormant Tab reads its files again when chosen (a Remote File from its Remote Cache, then only what is new on the Device). Closing the last tab that shows files of a Device ends the connection to it.
 45. **Syntax Color Sits Lowest**: Text is painted, from the top, by a Marker, a Highlight Rule, a Search Match, a Text Highlight, Syntax Color or a Value Color (they color different cells), then the default color. A higher paint covers a lower one only over the characters (or cell) it covers. Turning off Search Highlight or Syntax Color changes nothing about the other, nor about which lines Match. Only the lines on screen are tokenized, and at most their first 4096 bytes.
 46. **Lines And Text Are Selected Apart**: The Gutter makes a Line Selection; a drag in cells selects text. Selecting either opens nothing. Line Selections are for copying lines and Bookmarks; selected text, inside one cell, is for copying, Markers and Text Highlights.
 47. **A Marker Stays In One Line**: A Marker never spans lines. Marking a stretch of several lines is done by making them a Bookmark.

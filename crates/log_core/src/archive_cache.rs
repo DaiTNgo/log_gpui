@@ -21,73 +21,12 @@
 //! reads a file again when that changes).
 
 use crate::archive::{ArchiveError, ArchiveKind, io_err, visit_all_entries_counting, visit_entries_counting};
+pub use crate::unpack::{Room, Unpacking, copy_bounded, is_no_space};
 use std::collections::{HashMap, HashSet};
-use std::io::{self, Read, Write};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::SystemTime;
-
-/// The free space unpacking leaves on the disk of the archive cache.
-const FREE_FLOOR: u64 = 512 << 20;
-
-/// The disk an unpacking must keep within.
-pub struct Room<'a> {
-    /// What each entry unpacks to, for the entries whose size the caller
-    /// knows (from the Archive's list): they are checked together, before
-    /// anything is written. An entry not here is checked when it is reached.
-    pub declared: &'a HashMap<String, u64>,
-    /// The free bytes of the disk a folder is on (None: not known, and
-    /// nothing is refused on a guess).
-    pub free: &'a dyn Fn(&Path) -> Option<u64>,
-    /// The free space to leave on the disk.
-    pub floor: u64,
-    /// How many bytes of an entry are written between two looks at the
-    /// free space.
-    pub check_every: u64,
-}
-
-static NOTHING_DECLARED: std::sync::LazyLock<HashMap<String, u64>> = std::sync::LazyLock::new(HashMap::new);
-
-impl Room<'static> {
-    /// The disk as it is, with no size known before.
-    fn of_disk() -> Self {
-        Room { declared: &NOTHING_DECLARED, free: &crate::remote::estimate::free_bytes, floor: FREE_FLOOR, check_every: 8 << 20 }
-    }
-}
-
-impl<'a> Room<'a> {
-    /// The disk as it is, for entries of these sizes.
-    pub fn for_sizes(declared: &'a HashMap<String, u64>) -> Self {
-        Room { declared, ..Room::of_disk() }
-    }
-
-    /// The free bytes of the disk `path` is (or will be) on: asked of the
-    /// nearest folder above it that is there.
-    fn free_at(&self, path: &Path) -> Option<u64> {
-        let there = path.ancestors().find(|p| p.is_dir())?;
-        (self.free)(there)
-    }
-
-    /// Whether `needed` more bytes fit in `free` with the floor left.
-    fn fits(&self, needed: u64, free: u64) -> bool {
-        needed <= free.saturating_sub(self.floor)
-    }
-
-    /// The refusal: what is needed (`at_least`: only a lower bound is
-    /// known) and what is free.
-    fn refusal(&self, needed: u64, at_least: bool, free: u64) -> ArchiveError {
-        let more = if at_least { "more than " } else { "" };
-        let floor = if self.floor > 0 { format!(" ({} is left free)", crate::units::format_bytes(self.floor)) } else { String::new() };
-        let text = format!("not enough disk space: {more}{} needed, {} free{floor}", crate::units::format_bytes(needed), crate::units::format_bytes(free));
-        ArchiveError::Io(io::Error::new(io::ErrorKind::StorageFull, text))
-    }
-}
-
-/// Whether `e` says the disk has no room for what was to be unpacked.
-pub fn is_no_space(e: &ArchiveError) -> bool {
-    matches!(e, ArchiveError::Io(e) if e.kind() == io::ErrorKind::StorageFull)
-}
 
 /// The archive cache in the app's data folder `base`.
 pub fn root_in(base: &Path) -> PathBuf {
@@ -110,52 +49,6 @@ pub fn dir_of(root: &Path, archive: &Path) -> io::Result<PathBuf> {
 /// The file entry `entry` is unpacked to in `dir`.
 pub fn entry_path(dir: &Path, entry: &str) -> PathBuf {
     dir.join(format!("{:016x}.log", crate::hash::fnv1a_parts(&[entry.as_bytes()])))
-}
-
-/// Copy at most `declared` bytes, and never more than `limit`, from
-/// `reader` to `out`; more than either is `TooLarge`.
-/// Stops with `Cancelled` once `cancel` is set, and with the refusal of
-/// `room` once the free space of the disk of `dir` is under its floor.
-fn copy_bounded(reader: &mut dyn Read, out: &mut dyn Write, declared: u64, limit: u64, cancel: &AtomicBool, room: &Room, dir: &Path) -> Result<(), ArchiveError> {
-    let cap = declared.min(limit);
-    let mut reader = reader.take(cap.saturating_add(1));
-    let mut buf = vec![0u8; 64 << 10];
-    let mut copied = 0u64;
-    let free_at_start = room.free_at(dir);
-    let mut next_look = room.check_every;
-    loop {
-        if cancel.load(Ordering::Acquire) {
-            return Err(ArchiveError::Cancelled);
-        }
-        let n = match reader.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(io_err(e)),
-        };
-        out.write_all(&buf[..n]).map_err(io_err)?;
-        copied += n as u64;
-        if copied >= next_look {
-            next_look = copied.saturating_add(room.check_every);
-            // What is written may still be in a buffer: counted too.
-            out.flush().map_err(io_err)?;
-            if room.free_at(dir).is_some_and(|free| free < room.floor) {
-                return Err(room.refusal(copied, true, free_at_start.unwrap_or(0)));
-            }
-        }
-    }
-    if copied > cap {
-        return Err(ArchiveError::TooLarge);
-    }
-    Ok(())
-}
-
-/// How an unpacking in the background is told to stop, and shows how far
-/// it is: the bytes read of the Archive.
-#[derive(Debug, Clone, Default)]
-pub struct Unpacking {
-    pub read: Arc<AtomicU64>,
-    pub cancel: Arc<AtomicBool>,
 }
 
 /// Unpack `entries` of the Archive at `archive` into its folder under

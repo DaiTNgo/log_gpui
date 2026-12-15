@@ -72,6 +72,10 @@ pub enum BreakKind {
     /// Above the output of an earlier Run of a Remote Command, kept in its
     /// Remote Cache.
     PreviousRun,
+    /// A tab read by a Browser Console was reloaded. The lines go on with the
+    /// same Generation. (A move to another page is `SourceEvent::Navigated`,
+    /// which has the URL.)
+    Reloaded,
 }
 
 impl BreakKind {
@@ -99,6 +103,7 @@ impl BreakKind {
             BreakKind::OlderNotRead => "older lines were not read",
             BreakKind::CommandChanged => "command changed",
             BreakKind::PreviousRun => "previous run",
+            BreakKind::Reloaded => "reloaded",
         }
     }
 
@@ -303,6 +308,10 @@ pub enum SourceEvent {
     /// (`None` when it could not be counted).
     TotalLines(Option<usize>),
     Break { kind: BreakKind },
+    /// A tab read by a Browser Console moved to another page: a Break
+    /// "navigated to <url>", with the same Generation (the line numbers go
+    /// on). `url` is the new URL, as the tab says it.
+    Navigated { url: String },
     Status(SourceStatus),
     /// The Remote Command was edited: its lines stay and a new Run of the new
     /// command starts (a new Generation). `from` and `to` are the names

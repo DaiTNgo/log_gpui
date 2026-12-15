@@ -20,7 +20,6 @@
 
 use crate::saved::{SourceSpec, SpaceKind, TabRef};
 use crate::state::*;
-use crate::device::Follow;
 use nsh_core::prelude::*;
 use std::collections::HashMap;
 
@@ -37,8 +36,9 @@ pub enum Reason {
     Shown,
     /// One of its tabs is on Watch.
     Watch,
-    /// It follows a Remote Command: a command has no file to read again,
-    /// so it reads while any of its tabs is open (decision 7).
+    /// It follows a Remote Command or a Browser Console tab: they have no
+    /// file to read again, so it reads while any of its tabs is open
+    /// (decision 7; browser-console decision 6).
     Command,
     /// One of its Agent Tabs is being called: an MCP call has it as its
     /// target and runs now (decision 6). Between calls an Agent Tab reads
@@ -103,15 +103,16 @@ fn is_live_kind(w: Ws, id: u64) -> bool {
     w.spaces.with_untracked(|v| v.iter().any(|e| e.id == id && e.kind == SpaceKind::Live))
 }
 
-/// Whether the Live Log Space `id` follows a Remote Command (as read now,
-/// else as kept).
+/// Whether the Live Log Space `id` follows a source with no file to read
+/// again, a Remote Command or a Browser Console tab or URL Pattern (as read
+/// now, else as kept): it reads while any of its tabs is open (ADR-0026).
 pub fn has_command(w: Ws, id: u64) -> bool {
-    if let Some(yes) = w.live.info.with_untracked(|m| m.get(&id).map(|i| i.files.iter().any(|f| matches!(f.what, Follow::Command(_))))) {
+    if let Some(yes) = w.live.info.with_untracked(|m| m.get(&id).map(|i| i.files.iter().any(|f| f.what.is_stream()))) {
         if yes {
             return true;
         }
     }
-    w.spaces.with_untracked(|v| v.iter().any(|e| e.id == id && e.sources.iter().any(|s| matches!(s, SourceSpec::RemoteCommand { .. }))))
+    w.spaces.with_untracked(|v| v.iter().any(|e| e.id == id && e.sources.iter().any(SourceSpec::reads_while_open)))
 }
 
 /// Whether tab `t` may be put on Watch: a tab of a Live Log Space that
@@ -165,7 +166,7 @@ pub fn set_watch(w: Ws, i: usize, on: bool) -> Result<(), String> {
     }
     if on {
         if !can_watch(w, &t) {
-            return Err(if is_live_kind(w, t.space) { "a Live Log Space with a Remote Command reads while its tab is open: it has no Watch".into() } else { "only a tab of a Live Log Space has Watch".into() });
+            return Err(if is_live_kind(w, t.space) { "a Live Log Space with a Remote Command or a Browser Console tab reads while its tab is open: it has no Watch".into() } else { "only a tab of a Live Log Space has Watch".into() });
         }
         if watching(w).len() >= WATCH_MAX {
             return Err(WATCH_FULL.into());

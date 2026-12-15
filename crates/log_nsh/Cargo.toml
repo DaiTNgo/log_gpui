@@ -48,6 +48,9 @@ serde_json = "1"
 toml = "1"
 # Writing commands.toml back with its comments kept (the Commands dock and tab).
 toml_edit = "0.25"
+# URL Patterns of a Browser Device (`device::browser_url`): a glob on `host/path`
+# where `*` crosses `/`, so not log_core's `glob` (the version log_core uses).
+globset = "0.4"
 # Live Log Spaces: the channels of log_core's live sources.
 async-channel = "=2.5.0"
 # The clock of the Terminal ("ran on prod-2 · 10:07:10") and of Live's Breaks.

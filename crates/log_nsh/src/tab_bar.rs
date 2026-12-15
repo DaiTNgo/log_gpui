@@ -257,7 +257,7 @@ fn tab_says(name: &str, sign: Option<Sign>) -> String {
     match sign {
         Some(Sign::Watch(why, n)) => {
             let how = match why {
-                crate::live::Reason::Command => "reads while its tab is open (Remote Command)",
+                crate::live::Reason::Command => "reads while its tab is open (Remote Command or Browser Console)",
                 _ => "on Watch",
             };
             match n {
@@ -293,7 +293,7 @@ fn sign_slot(sign: Memo<Option<Sign>>, part: Option<usize>, mark: u32, key: &str
         match sign.get() {
             Some(Sign::Watch(why, n)) => {
                 let says = match why {
-                    crate::live::Reason::Command => "Reads while its tab is open (Remote Command)",
+                    crate::live::Reason::Command => "Reads while its tab is open (Remote Command or Browser Console: they have no file to read again)",
                     _ => "On Watch — reads while another tab is shown",
                 };
                 let tip_text = if n == 0 { says.to_string() } else { format!("{says} · {}", new_errors_text(n)) };
