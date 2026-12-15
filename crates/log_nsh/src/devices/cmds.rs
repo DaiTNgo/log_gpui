@@ -8,7 +8,9 @@
 //! `mcp::gate::device_change_allowed`), or reach a Device it may not use.
 //! Connect, Disconnect and Transfer need Allow devices (`needs`) and name
 //! their Device in `device` (`device_arg`), which the MCP layer gives to
-//! `mcp::gate`; run by an agent, they check it again themselves.
+//! `mcp::gate`; run by an agent, they check it again themselves. Add and
+//! Edit with `variables` (the Device Variables) need Allow devices when an
+//! agent sets them: their values fill a Terminal Command's steps.
 //!
 //! Add Device… and Quick Connect… ask the user without `args` (the new
 //! Device's form, the Open picker's field); Device Settings' Save and the
@@ -38,10 +40,11 @@ const ADB_SERIAL: Arg = Arg::optional("adb_serial", ArgKind::Text, "ADB: the dev
 const SERIAL_PORT: Arg = Arg::optional("serial_port", ArgKind::Text, "Serial: the port (/dev/tty.usbserial-1).");
 const BAUD: Arg = Arg::optional("baud", ArgKind::Int, "Serial: the speed (115200 by default).");
 const LOG_COMMAND: Arg = Arg::optional("log_command", ArgKind::Text, "Telnet: the command whose output is the log.");
+const VARIABLES: Arg = Arg::optional("variables", ArgKind::Text, "Its Device Variables, one `name = value` a line, as its Settings' Variables field holds them (all of them: they replace those it has; \"\" for none). A name is letters, digits, - and _, and not args, device, user or only digits. Needs Allow devices.");
 const DEVICE: Arg = Arg::required("device", ArgKind::Text, "The Device's name, as the Devices dock lists it.");
 
-const ADD_ARGS: &[Arg] = &[Arg::required("name", ArgKind::Text, "The new Device's name."), KIND, HOST, USER, PORT, SIGN_IN, KEY_PATH, ASKS, JUMP, TAGS, DEFAULT_LOGS, ADB_SERIAL, SERIAL_PORT, BAUD, LOG_COMMAND];
-const EDIT_ARGS: &[Arg] = &[DEVICE, Arg::optional("new_name", ArgKind::Text, "Its new name."), KIND, HOST, USER, PORT, SIGN_IN, KEY_PATH, ASKS, JUMP, TAGS, DEFAULT_LOGS, ADB_SERIAL, SERIAL_PORT, BAUD, LOG_COMMAND];
+const ADD_ARGS: &[Arg] = &[Arg::required("name", ArgKind::Text, "The new Device's name."), KIND, HOST, USER, PORT, SIGN_IN, KEY_PATH, ASKS, JUMP, TAGS, DEFAULT_LOGS, ADB_SERIAL, SERIAL_PORT, BAUD, LOG_COMMAND, VARIABLES];
+const EDIT_ARGS: &[Arg] = &[DEVICE, Arg::optional("new_name", ArgKind::Text, "Its new name."), KIND, HOST, USER, PORT, SIGN_IN, KEY_PATH, ASKS, JUMP, TAGS, DEFAULT_LOGS, ADB_SERIAL, SERIAL_PORT, BAUD, LOG_COMMAND, VARIABLES];
 const DEVICE_ARGS: &[Arg] = &[DEVICE];
 const TRANSFER_ARGS: &[Arg] = &[
     DEVICE,
@@ -145,7 +148,26 @@ fn apply_fields(cx: &Ctx, d: &mut Device) -> Result<(), String> {
     if let Some(t) = text_of(cx, "log_command") {
         d.log_command = t;
     }
+    if let Some(t) = cx.text("variables") {
+        // A value fills a Terminal Command's step on the Device: Allow devices, as for running one.
+        if cx.actor.is_some() {
+            crate::mcp::gate(cx.w, Level::Devices, None)?;
+        }
+        d.variables = vars_arg(t)?;
+    }
     Ok(())
+}
+
+/// The Device Variables `variables` gives, read as Device Settings' field
+/// reads them (`parse_vars`); `Err` names each line it would not keep, and
+/// why (a bad name, a reserved one, a name written twice).
+fn vars_arg(text: &str) -> Result<Vec<(String, String)>, String> {
+    let (vars, bad) = crate::device::parse_vars(text);
+    if bad.is_empty() {
+        return Ok(vars);
+    }
+    let why: Vec<String> = bad.iter().map(|b| format!("line {} `{}` ({})", b.line, b.text, b.why)).collect();
+    Err(format!("`variables` not kept: {}", why.join("; ")))
 }
 
 /// Writes `d`, saved as `old_name` (a new one: its own name): Device
@@ -324,4 +346,29 @@ fn transfer(cx: &Ctx) -> Result<Value, String> {
     }
     super::download(w, &d.name, files.clone());
     Ok(json!({ "device": d.name, "downloading": files, "to": crate::picker::tilde(&crate::picker::downloads_dir()) }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::vars_arg;
+
+    #[test]
+    fn variables_are_read_as_the_settings_field_reads_them() {
+        let v = vars_arg("log_dir = /srv/api/logs\n\n# a note\nservice=api\nq = a=b").unwrap();
+        assert_eq!(v, [("log_dir".to_string(), "/srv/api/logs".to_string()), ("service".to_string(), "api".to_string()), ("q".to_string(), "a=b".to_string())]);
+        // Empty: none (they replace those it has).
+        assert!(vars_arg("").unwrap().is_empty());
+        // A line it would not keep: refused, with its line and why.
+        let err = vars_arg("log_dir = /x\nlog dir = /y").unwrap_err();
+        assert!(err.contains("line 2 `log dir = /y`") && err.contains("letters, digits"), "{err}");
+        let err = vars_arg("no value").unwrap_err();
+        assert!(err.contains("name = value"), "{err}");
+        let err = vars_arg("a = 1\na = 2").unwrap_err();
+        assert!(err.contains("written again"), "{err}");
+        // Reserved names, as the field refuses them.
+        for name in ["args", "device", "user", "1", "22"] {
+            let err = vars_arg(&format!("{name} = x")).unwrap_err();
+            assert!(err.contains(&format!("`{name} = x`")), "{name}: {err}");
+        }
+    }
 }

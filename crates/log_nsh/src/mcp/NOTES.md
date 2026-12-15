@@ -359,7 +359,10 @@ For the MCP tools wave (7.4, 7.5, 6.4). Every Command now runs on a `Ctx`;
   Device via `devices::quick_save`, never connects), `devices.add` (`name`,
   `kind`, `host`, `user`, `port`, `sign_in`, `key_path`, `asks`, `jump`,
   `tags`, `default_logs`, `adb_serial`, `serial_port`, `baud`,
-  `log_command`), `theme.select` (`name`), `diagnostics.save` (`path`; no
+  `log_command`, `variables`: the Device Variables as the Settings field
+  holds them, all of them, read by `parse_vars`, a line it would not keep
+  refused; Allow devices when an agent sets them, commands-review 16),
+  `theme.select` (`name`), `diagnostics.save` (`path`; no
   Finder for an agent), `log_format.edit_this` (`format`, Window: opens the
   editor page), `commands.add_set` (`name`, `devices`), `commands.import`
   (`paths`), `live.follow_other` (`paths`, on the View's Live Log Space),
@@ -454,7 +457,9 @@ Ten tools (`tools.rs`): `get_state` (`state.rs`), `list_tabs`,
   The call answers once the tab's View has its lines (`rows`).
 - **list_commands / run_command** (7.4, 7.5): `needs` is
   `max(c.needs, Control)` (Devices for Terminal and Device work);
-  `runnable` = gate, then `palette_ui::available` for the target's View.
+  `runnable` = gate, then `palette_ui::available` for the target's View;
+  a Terminal Command that asks before running (or runs one that does) is
+  never runnable, said first (`term::asks_user`, commands-review 15).
   `run_command`: gate Control → `user_only` (a `settings.*` Command's `key`
   on the Agents page, a `devices.*` one setting `agents`) → resolve →
   gate `needs` (with the Device) → available → `cmd_args::check` →
