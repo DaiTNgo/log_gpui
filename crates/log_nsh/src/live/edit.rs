@@ -133,7 +133,7 @@ pub fn globs(w: Ws, id: u64) -> Vec<GlobSpec> {
                 e.sources
                     .iter()
                     .filter_map(|s| match s {
-                        SourceSpec::LiveGlob { device, dir, pattern, stopped } => Some(GlobSpec { device: device.clone(), dir: dir.clone(), pattern: pattern.clone(), stopped: *stopped }),
+                        SourceSpec::LiveGlob { device, dir, pattern, stopped, .. } => Some(GlobSpec { device: device.clone(), dir: dir.clone(), pattern: pattern.clone(), stopped: *stopped }),
                         _ => None,
                     })
                     .collect()
@@ -156,6 +156,11 @@ pub fn kept_file(w: Ws, id: u64, device: &str, path: &str) -> Option<Option<Stri
             })
         })
     })
+}
+
+/// Whether the source `s` is the Live Glob `g` (whatever files it brought).
+fn is_spec(s: &SourceSpec, g: &GlobSpec) -> bool {
+    matches!(s, SourceSpec::LiveGlob { stopped, .. } if *stopped == g.stopped) && s.is_glob(&g.device, &g.dir, &g.pattern)
 }
 
 /// Whether `path` is in the folder `dir` and its name matches `pattern`.
@@ -194,6 +199,50 @@ fn glob_files(w: Ws, id: u64, g: &GlobSpec) -> Vec<String> {
     })
 }
 
+/// Keeps with the Live Glob `pat` on `device` of the Log Space `id` the
+/// files it brought, as followed now: on its Device, in its folder, matching
+/// it, and not added by their path. A Stopped Live Glob opened again follows
+/// only those ([`reopen_picks`]). Nothing while the Log Space does not read.
+pub(crate) fn keep_glob_files(w: Ws, id: u64, device: &str, pat: &str) {
+    let dir = device::dir_of(pat);
+    let pattern = pat.strip_prefix(dir.as_str()).unwrap_or(pat);
+    let followed = super::read_space(id, |ls| ls.files.iter().filter(|f| f.device == device).filter_map(|f| if let Follow::File(p) = &f.what { Some(p.clone()) } else { None }).collect::<Vec<String>>());
+    let Some(followed) = followed else { return };
+    let brought: Vec<String> = followed.into_iter().filter(|p| matches(&dir, pattern, p) && kept_file(w, id, device, p).is_none()).collect();
+    let stale = w.spaces.with_untracked(|v| {
+        v.iter()
+            .find(|e| e.id == id)
+            .is_some_and(|e| e.sources.iter().any(|s| s.is_glob(device, &dir, pattern) && !matches!(s, SourceSpec::LiveGlob { files: Some(f), .. } if *f == brought)))
+    });
+    if !stale {
+        return;
+    }
+    w.spaces.update(|v| {
+        if let Some(e) = v.iter_mut().find(|e| e.id == id) {
+            for s in e.sources.iter_mut() {
+                if s.is_glob(device, &dir, pattern)
+                    && let SourceSpec::LiveGlob { files, .. } = s
+                {
+                    *files = Some(brought.clone());
+                }
+            }
+        }
+    });
+}
+
+/// What a Live Glob `pat` opened again follows of `entries` (its folder
+/// now), within Files per Live Glob `cap`: the names, the newest first, and
+/// how many more match and wait. A Stopped Live Glob that kept the files it
+/// brought (`had`) follows only those still there and adds no new match
+/// (rule L23); the others are not brought back, as a Gone file is not. One
+/// not stopped, or saved before its files were kept, follows every match.
+pub(crate) fn reopen_picks(pat: &str, entries: &[FileEntry], cap: usize, stopped: bool, had: Option<&[String]>) -> (Vec<String>, usize) {
+    let Some(had) = had.filter(|_| stopped) else { return device::glob_newest(pat, entries, cap) };
+    let dir = device::dir_of(pat);
+    let still: Vec<FileEntry> = entries.iter().filter(|e| had.iter().any(|p| p.strip_prefix(dir.as_str()) == Some(e.name.as_str()))).cloned().collect();
+    device::glob_newest(pat, &still, cap)
+}
+
 /// What Edit… of a Live Glob does to the files of its Live Log Space.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GlobPlan {
@@ -221,7 +270,7 @@ impl GlobPlan {
 /// glob's watch counts it (every file of the space), unless it is `stopped`.
 pub fn plan_glob_edit(same_device: bool, pat: &str, own: &[String], others: &[String], entries: &[FileEntry], cap: usize, stopped: bool) -> GlobPlan {
     let dir = device::dir_of(pat);
-    let pattern = &pat[dir.len()..];
+    let pattern = pat.strip_prefix(dir.as_str()).unwrap_or(pat);
     let (keep, remove): (Vec<String>, Vec<String>) = own.iter().cloned().partition(|p| same_device && matches(&dir, pattern, p));
     if stopped {
         return GlobPlan { add: Vec::new(), remove, keep };
@@ -605,11 +654,12 @@ pub fn apply_glob(w: Ws, id: u64, old: &GlobSpec, new: &GlobSpec, plan: GlobPlan
     for &i in out.iter().rev() {
         w.file_removed(id, i);
     }
-    let spec = |g: &GlobSpec| SourceSpec::LiveGlob { device: g.device.clone(), dir: g.dir.clone(), pattern: g.pattern.clone(), stopped: g.stopped };
-    let (was, now) = (spec(old), spec(new));
+    // The glob keeps the files it brought: those kept and those that joined.
+    let brought: Vec<String> = plan.keep.iter().chain(joined.iter()).cloned().collect();
+    let now = SourceSpec::LiveGlob { device: new.device.clone(), dir: new.dir.clone(), pattern: new.pattern.clone(), stopped: new.stopped, files: Some(brought.clone()) };
     w.spaces.update(|v| {
         if let Some(e) = v.iter_mut().find(|e| e.id == id) {
-            match e.sources.iter().position(|s| *s == was) {
+            match e.sources.iter().position(|s| is_spec(s, old)) {
                 Some(k) => e.sources[k] = now.clone(),
                 None => e.sources.push(now.clone()),
             }
@@ -620,7 +670,7 @@ pub fn apply_glob(w: Ws, id: u64, old: &GlobSpec, new: &GlobSpec, plan: GlobPlan
     if !new.stopped {
         super::picker::watch_glob(w, id, new.device.clone(), new.pat());
     }
-    let paths: Vec<std::path::PathBuf> = plan.keep.iter().chain(joined.iter()).map(Into::into).collect();
+    let paths: Vec<std::path::PathBuf> = brought.into_iter().map(Into::into).collect();
     crate::picker_ui::keep_recent(w, Recent { name: new.device.clone(), paths, device: Some(new.device.clone()), verb: Verb::Follow, glob: Some(new.pat()), at: crate::picker::now() });
     super::tick_space(w, id, true);
     // A file taken out was shown alone, or the files after it moved up: the whole space shows.
@@ -648,13 +698,12 @@ pub fn apply_glob(w: Ws, id: u64, old: &GlobSpec, new: &GlobSpec, plan: GlobPlan
 /// join), then watches again. Kept with the Log Space: it stays so when the
 /// Project opens again.
 pub fn set_glob_stopped(w: Ws, id: u64, g: &GlobSpec, stopped: bool) {
-    let was = SourceSpec::LiveGlob { device: g.device.clone(), dir: g.dir.clone(), pattern: g.pattern.clone(), stopped: g.stopped };
-    let now = SourceSpec::LiveGlob { device: g.device.clone(), dir: g.dir.clone(), pattern: g.pattern.clone(), stopped };
     let mut found = false;
     w.spaces.update(|v| {
         if let Some(e) = v.iter_mut().find(|e| e.id == id) {
-            if let Some(s) = e.sources.iter_mut().find(|s| **s == was) {
-                *s = now.clone();
+            // The files it brought stay kept with it.
+            if let Some(SourceSpec::LiveGlob { stopped: s, .. }) = e.sources.iter_mut().find(|s| is_spec(s, g)) {
+                *s = stopped;
                 found = true;
             }
         }
@@ -902,6 +951,23 @@ mod tests {
         // Files per Live Glob is 2: one kept, room for the newest one more.
         let plan = plan_glob_edit(true, "/var/log/app/app-*.log", &own, &[], &entries, 2, false);
         assert_eq!(plan.add, at(&["app-2.log"]));
+    }
+
+    #[test]
+    fn a_stopped_glob_opened_again_follows_only_the_files_it_had_still_there() {
+        const PAT: &str = "/var/log/app/*.log";
+        let entries = vec![entry("app-1.log", 1), entry("app-2.log", 2), entry("app-3.log", 3), entry("notes.txt", 4)];
+        // app-3.log came while it was stopped: not followed; gone.log is not there any more.
+        let had = at(&["app-1.log", "app-2.log", "gone.log"]);
+        assert_eq!(reopen_picks(PAT, &entries, 50, true, Some(had.as_slice())), (vec!["app-2.log".to_string(), "app-1.log".to_string()], 0));
+        // Not stopped (or resumed): every match, the newest first.
+        assert_eq!(reopen_picks(PAT, &entries, 50, false, Some(had.as_slice())).0, vec!["app-3.log", "app-2.log", "app-1.log"]);
+        // Saved before its files were kept: every match, as before.
+        assert_eq!(reopen_picks(PAT, &entries, 50, true, None).0, vec!["app-3.log", "app-2.log", "app-1.log"]);
+        // Nothing of it left: nothing, not every match.
+        assert_eq!(reopen_picks(PAT, &entries, 50, true, Some(&[] as &[String])), (Vec::<String>::new(), 0));
+        // Files per Live Glob still counts.
+        assert_eq!(reopen_picks(PAT, &entries, 1, true, Some(had.as_slice())), (vec!["app-2.log".to_string()], 1));
     }
 
     #[test]

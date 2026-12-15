@@ -151,7 +151,7 @@ fn plan_of(w: Ws, id: u64, epoch: u64) -> Plan {
     for s in sources {
         match s {
             SourceSpec::RemoteFile { device, path, .. } => files.push((device, path)),
-            SourceSpec::LiveGlob { device, dir, pattern, stopped } => globs.push(GlobAt { device, dir, pattern, stopped }),
+            SourceSpec::LiveGlob { device, dir, pattern, stopped, .. } => globs.push(GlobAt { device, dir, pattern, stopped }),
             _ => {}
         }
     }

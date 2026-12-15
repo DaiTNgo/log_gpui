@@ -252,8 +252,9 @@ pub fn follow_since(w: Ws, device: &str, what: Vec<Follow>, into: Option<u64>, n
 
 /// [`follow`], each file read from its Starting Time (None: its last
 /// lines). `keep`: the Log Space keeps them in its sources, to follow them
-/// again when it opens again; files a Live Glob brought are not kept (the
-/// glob finds what matches then, so a Gone file does not come back). The
+/// again when it opens again; files a Live Glob brought are not kept so
+/// (the glob keeps them, [`edit::keep_glob_files`]: it finds what matches
+/// then, so a Gone file does not come back). The
 /// space's id, if it follows something now. Files of [`LOCAL_DEVICE`] (no
 /// Device of that name) are followed on this computer.
 pub(crate) fn follow_with(w: Ws, device: &str, what: Vec<(Follow, Option<String>)>, into: Option<u64>, name: Option<String>, keep: bool) -> Option<u64> {
@@ -454,7 +455,7 @@ pub fn keep_sources(w: Ws, id: u64, name: &str, sources: Vec<SourceSpec>) {
             }
         };
         for s in sources {
-            if !v[at].sources.contains(&s) {
+            if !v[at].sources.iter().any(|k| k.same_as(&s)) {
                 v[at].sources.push(s);
             }
         }
@@ -465,8 +466,9 @@ pub fn keep_sources(w: Ws, id: u64, name: &str, sources: Vec<SourceSpec>) {
 /// the app started), from its sources alone: each Remote File is followed
 /// again on its Device (connecting it) from its Starting Time, each Remote
 /// Command runs again, and each Live Glob reads the files that match now
-/// (watching for new ones unless it is stopped). A Device that cannot be
-/// reached shows as any lost connection does, with Retry.
+/// (watching for new ones unless it is stopped; a stopped one reads only
+/// the files it had that are still there). A Device that cannot be reached
+/// shows as any lost connection does, with Retry.
 pub fn reopen(w: Ws, id: u64) {
     let Some((name, sources)) = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| (e.name.clone(), e.sources.clone()))) else { return };
     let mut by_device: Vec<(String, Vec<(Follow, Option<String>)>)> = Vec::new();
@@ -475,8 +477,8 @@ pub fn reopen(w: Ws, id: u64) {
         let (device, what) = match s {
             SourceSpec::RemoteFile { device, path, starting_time } => (device, (Follow::File(path), starting_time)),
             SourceSpec::RemoteCommand { device, command } => (device, (Follow::Command(command), None)),
-            SourceSpec::LiveGlob { device, dir, pattern, stopped } => {
-                globs.push((device, dir, pattern, stopped));
+            SourceSpec::LiveGlob { device, dir, pattern, stopped, files } => {
+                globs.push((device, dir, pattern, stopped, files));
                 continue;
             }
             _ => continue,
@@ -493,8 +495,8 @@ pub fn reopen(w: Ws, id: u64) {
     for (device, what) in by_device {
         follow_with(w, &device, what, Some(id), None, false);
     }
-    for (device, dir, pattern, stopped) in globs {
-        picker::reopen_glob(w, id, device, dir, pattern, stopped);
+    for (device, dir, pattern, stopped, files) in globs {
+        picker::reopen_glob(w, id, device, dir, pattern, stopped, files);
     }
 }
 
@@ -1090,6 +1092,16 @@ pub fn remove_file(w: Ws, id: u64, i: usize) -> bool {
         w.spaces.update(|v| {
             if let Some(e) = v.iter_mut().find(|e| e.id == id) {
                 e.sources.retain(|s| !is_source_of(s, &device, &what));
+                // Nor by a Live Glob that brought it.
+                if let Follow::File(p) = &what {
+                    for s in e.sources.iter_mut() {
+                        if let SourceSpec::LiveGlob { device: d, files: Some(files), .. } = s
+                            && *d == device
+                        {
+                            files.retain(|f| f != p);
+                        }
+                    }
+                }
             }
         });
     }
