@@ -42,7 +42,7 @@
 
 ## 7. Hiệu năng
 
-- [ ] 7.1 Đo thời gian frame lúc thả tay nắm và lúc Auto-fit với file khoảng 1 triệu dòng, so với baseline big-file; ghi số đo vào `design.md`
+- [x] 7.1 Đo thời gian frame lúc thả tay nắm và lúc Auto-fit với file khoảng 1 triệu dòng, so với baseline big-file; ghi số đo vào `design.md` (phía engine, macOS; WARP chưa đo, xem design.md)
 - [ ] 7.2 Nếu vượt ngân sách frame trên WARP: chuyển độ rộng cell sang bind style chỉ cho lúc áp dụng (Risk trong design), đo lại
 
 ## 8. Tài liệu

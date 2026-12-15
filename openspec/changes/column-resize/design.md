@@ -73,3 +73,18 @@ Không cần migration: `Cols.widths` mặc định rỗng (mọi cột Auto nh�
 ## Open Questions
 
 - Nhãn độ rộng cạnh vạch dẫn hiện px hay số ký tự? Mặc định px; đổi được mà không ảnh hưởng spec.
+
+## Số đo (task 7.1, 2026-12-15)
+
+`crates/log_nsh/tests/column_resize_cost.rs` (ignored, chạy tay, `--release --features testing`): engine headless, thời gian từng commit của engine (`nsh::perf`) và số mount item, mỗi hành động lặp 6 lần, Main View và Bottom View cùng liệt kê toàn bộ file. macOS, chưa phải WARP.
+
+| Hành động (mỗi lần) | 3.000 dòng | 1.000.000 dòng (64 MB) |
+|---|---|---|
+| Chọn hàng khác (mốc) | 1,63 ms, 91 item | 1,17 ms, 91 item |
+| Thả tay nắm ở Main View | 6,91 ms, 758 item | 5,57 ms, 758 item |
+| Thả tay nắm ở Bottom View | 6,37 ms, 758 item | 5,38 ms, 758 item |
+| Auto-fit (double-click) | 5,05 ms, 461 item | 5,01 ms, 470 item |
+
+- Chi phí không đổi theo số dòng (3.000 → 1.000.000): đúng yêu cầu "tốn công theo số hàng đang hiện".
+- Commit lớn nhất 11,1 ms (Bottom View, 1 lần); còn lại dưới 8,3 ms. Một lần thả tay nắm dựng lại cả cửa sổ danh sách (khoảng 115 hàng Main View, khoảng 28 hàng Bottom View), không hàng nào của phần còn lại của file.
+- Chưa đo: main thread áp dụng và vẽ batch trên WARP của Cloud PC. Cần chạy app ở đó với `NSH_FPS=1` và kéo một tay nắm. Task 7.2 (bind style cho lúc áp dụng) chỉ làm nếu số đo đó vượt ngân sách.
