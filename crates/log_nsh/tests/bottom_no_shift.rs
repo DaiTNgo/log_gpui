@@ -5,8 +5,7 @@
 //! list renamed (the field over its name), a second Focus Tab (the first keeps
 //! its number and its × slot), the Find count ticking (the arrows before it),
 //! and the Inspector's "file · line" growing (Pretty holds still). Its own
-//! test binary (the open path is one per process). Needs the `[patch]` of
-//! `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! test binary (the open path is one per process).
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};

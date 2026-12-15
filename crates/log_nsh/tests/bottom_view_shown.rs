@@ -5,8 +5,7 @@
 //! per Log Space while switching tabs; hidden again when a Log Space is
 //! opened again, its Filter put back not counting; ⌘I opens it on the
 //! Inspector. Its own test binary: the config folder and the open path are
-//! per process. Needs the `[patch]` of `.cargo/config.toml`: run
-//! `bench/make-qjs-patch.sh` first.
+//! per process.
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};

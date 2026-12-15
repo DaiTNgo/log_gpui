@@ -4,8 +4,7 @@
 //! "Add to Bookmark ▸" once there is one, no Log Format…); text can be
 //! selected in any cell and painted there (M), the Inspector painting the
 //! same characters; ⌘C copies the selected text, else the selected lines.
-//! Its own test binary (the open path is one per process). Needs the
-//! `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! Its own test binary (the open path is one per process).
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size, point};

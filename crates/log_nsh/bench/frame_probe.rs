@@ -1,7 +1,6 @@
 //! Frame times of the Main View while it scrolls a large Log Space
 //! (ticket 09 of `.scratch/nsh-smooth-scroll`). Headless (`nsh-testing`): no
-//! window opens. Run it optimized, from `crates/log_nsh`, after
-//! `./bench/make-qjs-patch.sh`:
+//! window opens. Run it optimized, from `crates/log_nsh`:
 //!
 //! ```sh
 //! cargo bench --bench frame_probe

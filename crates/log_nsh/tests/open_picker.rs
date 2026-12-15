@@ -2,8 +2,7 @@
 //! Mac (Archives dimmed), files picked inside a zip, Options (⌘.), on a
 //! Device "from the last hour" and Copy whole with the Rotated Files, Recent
 //! saying how each opened, and Quick Connect's sign-in sentence. Its own test
-//! binary: the config folder and the fake are per process. Needs the
-//! `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! binary: the config folder and the fake are per process.
 
 use log_core::remote::server::{AuthMethod, Server, ServerStore};
 use log_nsh::device::{self, FakeRemote, Store};

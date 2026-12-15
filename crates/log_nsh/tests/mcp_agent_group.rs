@@ -10,8 +10,7 @@
 //! may use (output and exit code) and refused on one they may not, and the
 //! group's name in the app's log of each call. The config folder, the ports
 //! and the Devices (a `FakeRemote`) are the test's own. The tests share the
-//! config folder, so they run one at a time. Needs the `[patch]` of
-//! `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! config folder, so they run one at a time.
 
 use log_core::remote::server::{AuthMethod, Server, ServerStore};
 use log_nsh::device::{self, FakeRemote, Store};

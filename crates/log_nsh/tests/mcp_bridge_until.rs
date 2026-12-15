@@ -3,8 +3,7 @@
 //! answers once a signal says it is done. Checks: the answer comes when the
 //! signal changes, at once when already done, a failure answers too, past the
 //! caller's timeout it is "still running" and the work goes on while the
-//! effect goes, a panic in `done`. Needs the `[patch]` of
-//! `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! effect goes, a panic in `done`.
 
 use log_nsh::mcp::bridge::{self, Bridge, BridgeError, UiHandle};
 use nsh_core::element::Root;

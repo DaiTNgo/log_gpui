@@ -1,8 +1,6 @@
 //! Smoke test (headless, `nsh-testing`, no GPU): open a fixture file from the
 //! path the command line would give, see the shell and its rows, switch to the
-//! Parsed view. These need the `[patch]` of `.cargo/config.toml` (nsh-engine
-//! pulls QuickJS, whose `rsa` requirement conflicts with russh's): run
-//! `bench/make-qjs-patch.sh` first.
+//! Parsed view.
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};

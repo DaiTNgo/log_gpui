@@ -1,8 +1,7 @@
 //! The menu of a Device's row in the Devices dock (right click): Duplicate,
 //! Copy address, Delete Device…. Headless (`nsh-testing`), over a
 //! `FakeRemote`: no network. Its own test binary: the config folder, the
-//! fake and the open path are per process. Needs the `[patch]` of
-//! `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! fake and the open path are per process.
 
 use log_core::remote::server::{AuthMethod, Server, ServerStore};
 use log_nsh::device::{self, Device, FakeRemote, Kind, Store};

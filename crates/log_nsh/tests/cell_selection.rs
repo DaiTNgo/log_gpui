@@ -4,8 +4,7 @@
 //! selection comes (ticket row-draw-cost/03): what they hand on is what the
 //! cell shows. (The Selection Menu reads the same selection as M and H;
 //! nsh-testing does not show a selectable view's menu.) Its own test
-//! binary (the open path is one per process). Needs the `[patch]` of
-//! `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! binary (the open path is one per process).
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size, point};

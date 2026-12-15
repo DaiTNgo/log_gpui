@@ -3,8 +3,7 @@
 //! and line, every row while a Filter is on, past the end, a Log Space no tab
 //! reads, a Search Expression, a bad regex, paging with `from_row`, and the
 //! user's Search left as it was. Its own test binary (the open path is one
-//! per process). Needs the `[patch]` of `.cargo/config.toml`: run
-//! `bench/make-qjs-patch.sh` first.
+//! per process).
 
 use log_nsh::mcp::rows::{ReadRows, SearchRows, testing};
 use nsh_core::element::Root;

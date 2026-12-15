@@ -4,8 +4,7 @@
 //! Command on the window is refused there; and every Command of the
 //! registry that asks takes `args` (task 4.8: it names those that do not;
 //! `tests/agent_commands.rs` checks more of the registry). Its own test
-//! binary (the open path is one per process). Needs the `[patch]` of
-//! `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! binary (the open path is one per process).
 
 use log_nsh::view_testing::{self as vt, Seen};
 use nsh_core::element::Root;

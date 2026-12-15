@@ -4,8 +4,7 @@
 //! blocking pool, not the UI thread (`log_nsh::probe::take_exports`); "Bookmark
 //! all lines" of 300 lines makes a card whose lines out of sight are not
 //! built. Its own test binary (one test: `LOG_NSH_CONFIG_DIR` is the
-//! process's). Needs the `[patch]` of `.cargo/config.toml`: run
-//! `bench/make-qjs-patch.sh` first.
+//! process's).
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};

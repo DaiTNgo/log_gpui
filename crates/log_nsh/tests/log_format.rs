@@ -7,8 +7,7 @@
 //! leaves the Log Space as it is; one file left reads with
 //! its own; changing the Log Space's format reads every file again with it,
 //! keeping the switches by column name. Its own test binary (one test:
-//! `LOG_NSH_CONFIG_DIR` is the process's). Needs the `[patch]` of
-//! `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! `LOG_NSH_CONFIG_DIR` is the process's).
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};

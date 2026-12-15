@@ -2,8 +2,7 @@
 //! button open it, Esc and the backdrop close it, typing keeps the commands
 //! with every word, Enter runs the first, Recently used remembers it, a
 //! setting's name opens Settings, and in Settings the log's commands hide.
-//! Its own test binary (one open path per process). Needs the `[patch]` of
-//! `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! Its own test binary (one open path per process).
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};

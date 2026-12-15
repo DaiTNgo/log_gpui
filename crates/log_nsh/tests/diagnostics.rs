@@ -3,8 +3,7 @@
 //! holds the app's facts and none of what a user must not send: a line of the
 //! log opened, the Search text, a password or token in the log, or the host
 //! of a Device. Its own test binary (the config folder, the app's log and the
-//! open path are per process). Needs the `[patch]` of `.cargo/config.toml`:
-//! run `bench/make-qjs-patch.sh` first.
+//! open path are per process).
 
 use log_core::remote::server::{AuthMethod, Server, ServerStore};
 use nsh_core::element::Root;

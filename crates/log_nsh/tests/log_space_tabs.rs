@@ -2,8 +2,7 @@
 //! its own view. A Filter and a Search on "payment.log" do not follow to
 //! "auth.log", and are there again back on "payment.log"; closing every tab
 //! keeps both Log Spaces in the sidebar. Its own test binary: no file comes
-//! from the command line. Needs the `[patch]` of `.cargo/config.toml`: run
-//! `bench/make-qjs-patch.sh` first.
+//! from the command line.
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};

@@ -7,9 +7,8 @@ publish = false
 # The log viewer's UI on Native Shell (nsh), in Rust. It is NOT a member of the
 # root workspace: it has this `[workspace]` of its own, and the root
 # `Cargo.toml` lists the crate under `exclude`. Why: see README.md here
-# (the nsh CLI generates a workspace under `.nsh/rust/`, nsh-testing pulls
-# nsh-engine -> quickjs-jit-stdlib, whose `rsa` requirement needs the patch of
-# `bench/make-qjs-patch.sh`, and the root build must not need either).
+# (the nsh CLI generates a workspace under `.nsh/rust/`, and the root build must
+# not need it).
 [workspace]
 
 [lib]
@@ -80,7 +79,7 @@ nsh-platform-windows = { version = "=0.9.0", default-features = false, features 
 # This crate with `testing` on, so `tests/` see `device::FakeRemote`.
 log_nsh = { path = ".", features = ["testing"] }
 nsh-testing = "=0.9.0"
-nsh-engine = "=0.9.0"
+nsh-engine = { version = "=0.9.0", default-features = false }
 
 # A build without optimization cannot hold a frame: reading, parsing and
 # laying out a screen of rows is many times slower. So the dependencies

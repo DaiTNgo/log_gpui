@@ -7,8 +7,7 @@
 //! the lit places; the Inspector tab following the selection; the palette's
 //! Move and Reset commands; the layout kept after a restart with the same
 //! config folder, the Bottom View hidden again. Its own test binary: the config folder and the
-//! open path are per process. Needs the `[patch]` of `.cargo/config.toml`:
-//! run `bench/make-qjs-patch.sh` first.
+//! open path are per process.
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Point, Points, Size};

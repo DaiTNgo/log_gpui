@@ -4,8 +4,7 @@
 //! both Column Headers opens Columns; a right click on a Column Header hides
 //! its column, with an Undo; a Detected Field switched on shows in both
 //! views; each Log Space keeps its columns, across a restart too. Its own
-//! test binary (one test: `LOG_NSH_CONFIG_DIR` is the process's). Needs the
-//! `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! test binary (one test: `LOG_NSH_CONFIG_DIR` is the process's).
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};

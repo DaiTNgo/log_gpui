@@ -7,8 +7,7 @@
 //! of a pinned command and of the console, the split half that goes with a
 //! Log Space without a Device, and a command's shortcut. Its own
 //! test binary: the config folder, the fake and the open path are per
-//! process. Needs the `[patch]` of `.cargo/config.toml`: run
-//! `bench/make-qjs-patch.sh` first.
+//! process.
 
 use log_core::remote::server::{AuthMethod, Server, ServerStore};
 use log_nsh::device::{self, FakeRemote, Store};

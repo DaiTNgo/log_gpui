@@ -5,8 +5,7 @@
 //! background (only that tab changes: the user's tab, the tab shown and
 //! the tabs stay) and on the user's tab (as the UI does there, Undo
 //! included). Its own test binary (the open path is one per process).
-//! Needs the `[patch]` of `.cargo/config.toml`: run
-//! `bench/make-qjs-patch.sh` first.
+//!
 
 use log_nsh::view_testing::{self as vt, Seen};
 use nsh_core::element::Root;

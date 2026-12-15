@@ -4,8 +4,7 @@
 //! `spaces.json` stays in the config folder with the new path, a file of
 //! the Device copies folder in the cache folder is a Remote Copy, and
 //! removing the Log Space clears its copy in the cache folder. Its own test
-//! binary (one test: the two variables are the process's). Needs the
-//! `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! binary (one test: the two variables are the process's).
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};

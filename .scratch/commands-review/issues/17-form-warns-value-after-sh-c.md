@@ -1,0 +1,17 @@
+# 17: The form warns when a value goes where a shell reads it as a command
+
+**What to build:** The Terminal Command form warns its author when a value (`{1}`, `{name}`) is placed where a shell runs it: after `sh -c`, `bash -c`, `zsh -c`, `eval`, `sudo`, `xargs`, `env`, `exec`, `nohup`, `watch`, `ssh <host>`.
+
+**Blocked by:** None
+
+**Status:** ready-for-agent
+
+Ticket 08 left this open: `safe_word` checks one word, but `sh -c {1}` runs that word as a command
+(e.g. `reboot`).
+
+Decided 2026-12-15 (user): only a warning in the form; agents may still run such a command (no MCP refusal).
+
+- [ ] One line under the step in `commands/tab.rs`, e.g. "{1} goes after `sh -c`: a value typed there runs as a command"
+- [ ] Unit test of the check in `engine.rs`
+
+## Comments

@@ -2,8 +2,7 @@
 //! dropping files a Static Log Space already has (in any order) opens that
 //! one again, even with no tab, and the toast's "Make a new one" makes a
 //! new one anyway. Files that are not exactly the same make a new one. Its
-//! own test binary: no file comes from the command line. Needs the `[patch]`
-//! of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! own test binary: no file comes from the command line.
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};

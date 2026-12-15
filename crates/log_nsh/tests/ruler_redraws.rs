@@ -2,8 +2,7 @@
 //! `FakeRemote`): a Live batch that changes no stretch's mark makes none of
 //! its Error / Warn marks or Match ticks again, and a Search makes only the
 //! Match ticks again (`log_nsh::probe`). Its own test binary: the config
-//! folder and the fake are per process. Needs the `[patch]` of
-//! `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! folder and the fake are per process.
 
 use log_core::remote::server::{AuthMethod, Server, ServerStore};
 use log_nsh::device::{self, FakeRemote, Store};

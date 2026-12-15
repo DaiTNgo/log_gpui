@@ -3,8 +3,7 @@
 //! between (files added) keeps both, in the Bookmark and in `spaces.json`
 //! (written with the tab still open); Remove Log Space then Undo brings the
 //! Bookmark back with its Note. Its own test binary: the config folder and
-//! the open path are per process. Needs the `[patch]` of
-//! `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! the open path are per process.
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};

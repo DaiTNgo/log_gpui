@@ -10,8 +10,7 @@
 //! Tab was kept; one left goes Dormant at once, letting go of a Device no
 //! tab of the user's uses, and keeps its Filter and selected row across
 //! it. Its own test binary: the config folder, the ports and the fake are
-//! per process. Needs the `[patch]` of `.cargo/config.toml`: run
-//! `bench/make-qjs-patch.sh` first.
+//! per process.
 
 use log_core::live::SourceCommand;
 use log_core::remote::server::{AuthMethod, Server, ServerStore};

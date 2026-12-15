@@ -2,8 +2,7 @@
 //! `FakeRemote`): only its new rows, in the Main View and in the Focus Pane,
 //! while Search paints; the rows kept are not read again
 //! (`log_nsh::probe`). Its own test binary: the config folder and the fake
-//! are per process. Needs the `[patch]` of `.cargo/config.toml`: run
-//! `bench/make-qjs-patch.sh` first.
+//! are per process.
 
 use log_core::remote::server::{AuthMethod, Server, ServerStore};
 use log_nsh::device::{self, FakeRemote, Store};

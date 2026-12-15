@@ -3,8 +3,7 @@
 //! pinned command's chip and the `/` list keep their nodes while lines
 //! arrive; with the Terminal on the Right, the Focus Pane's Find field
 //! keeps its node too (the whole Bottom View is not made again). Its own
-//! test binary: the config folder and the fake are per process. Needs the
-//! `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! test binary: the config folder and the fake are per process.
 
 use log_core::remote::server::{AuthMethod, Server, ServerStore};
 use log_nsh::device::{self, FakeRemote, Store};

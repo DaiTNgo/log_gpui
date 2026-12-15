@@ -5,8 +5,7 @@
 //! tab and in Settings, `app_logs`. The config folder and the ports are the
 //! test's own (`LOG_NSH_CONFIG_DIR`, free ports), never the user's. The
 //! tests share the config folder and the open path, so they run one at a
-//! time. Needs the `[patch]` of `.cargo/config.toml`: run
-//! `bench/make-qjs-patch.sh` first.
+//! time.
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};

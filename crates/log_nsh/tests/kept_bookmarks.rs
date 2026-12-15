@@ -3,8 +3,7 @@
 //! Static Log Space of their files, each in its list, and the file becomes
 //! `bookmarks.tsv.migrated`; a Bookmark made then is there again when the
 //! Log Space's tab is closed and opened again. Its own test binary: the
-//! config folder and the open path are per process. Needs the `[patch]` of
-//! `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! config folder and the open path are per process.
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};

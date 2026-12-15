@@ -1,6 +1,3 @@
-[patch.crates-io]
-quickjs-jit-stdlib = { path = ".patch/quickjs-jit-stdlib" }
-
 # No `target-dir` here: this file is in git and runs on every machine (CI, Windows),
 # so it holds no per-user path. By default the build goes to `crates/log_nsh/target`.
 #

@@ -15,8 +15,7 @@
 //! of TIMESTAMP on each row would be style, not a view), so "no row has its
 //! own rule" is shown by the exact view count of each row and by the rules
 //! existing once. Its own test binary (the open path and the config folder
-//! are one per process). Needs the `[patch]` of `.cargo/config.toml`: run
-//! `bench/make-qjs-patch.sh` first.
+//! are one per process).
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};

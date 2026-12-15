@@ -1,8 +1,7 @@
 //! Settings and the Log Format editor (headless, `nsh-testing`). The file
 //! opened is named `app.log` with Spring Boot lines, so the built-in Spring
 //! Boot format reads it. The tests share this binary's config folder and
-//! open path, so they run one at a time. Needs the `[patch]` of
-//! `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! open path, so they run one at a time.
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};

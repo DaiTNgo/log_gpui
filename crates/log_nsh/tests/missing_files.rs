@@ -2,8 +2,7 @@
 //! since the space was read opens as "Missing" with the other file's lines
 //! shown; Locate… reads it from where it is now, keeping its place and name;
 //! an Archive Entry gone from the archive cache is unpacked again from its
-//! Archive. Its own test binary: no file comes from the command line. Needs
-//! the `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! Archive. Its own test binary: no file comes from the command line.
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};

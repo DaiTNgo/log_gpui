@@ -2,8 +2,7 @@
 //! text each, no count, the most frequent first, the same list and order
 //! whatever another column's condition; a column with more than 1000 values
 //! is listed dimmed and cannot be added. Its own test
-//! binary (the open path is one per process). Needs the `[patch]` of
-//! `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! binary (the open path is one per process).
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};

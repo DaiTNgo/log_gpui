@@ -6,8 +6,7 @@
 //! size, or its time). Watch beats New Lines, and shows its new ERRORs; a
 //! Live Log Space with a Remote Command shows the Watch sign. The tab's
 //! width never changes for a sign. Its own test binary: the config folder
-//! and the fake are per process. Needs the `[patch]` of
-//! `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! and the fake are per process.
 
 use log_core::remote::server::{AuthMethod, Server, ServerStore};
 use log_nsh::device::{self, FakeRemote, Store};

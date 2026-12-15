@@ -3,8 +3,7 @@
 //! Main View row and a Focus Pane row with Search Matches send the platform
 //! no id: not the row's, its gutter's or its cells', and not a Match's. The
 //! Matches are still painted. Its own test binary: the switch is for the
-//! whole process. Needs the `[patch]` of `.cargo/config.toml`: run
-//! `bench/make-qjs-patch.sh` first.
+//! whole process.
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};

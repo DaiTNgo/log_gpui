@@ -3,8 +3,7 @@
 //! over a `FakeRemote`: no network): the file gets a name no file has yet,
 //! which the Transfers row and the Done line say; one that fails halfway
 //! leaves nothing. Its own test binary: the
-//! config folder, the downloads folder and the fake are per process. Needs
-//! the `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! config folder, the downloads folder and the fake are per process.
 
 use log_core::remote::server::{AuthMethod, Server, ServerStore};
 use log_nsh::device::{self, FakeRemote, Store};

@@ -41,7 +41,6 @@ Parent: `.scratch/nsh-smooth-scroll/PRD.md`
   **Cloud PC (open, for the user)**, in Git Bash from `crates/log_nsh`:
 
   ```sh
-  ./bench/make-qjs-patch.sh
   cargo bench --bench frame_probe
   ```
 

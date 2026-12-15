@@ -16,8 +16,7 @@
 //! with why, and refused when run; a pin whose values are all optional is
 //! typed in the prompt. Its own
 //! test binary: the config folder, the fake and the working folder are per
-//! process. Needs the `[patch]` of `.cargo/config.toml`: run
-//! `bench/make-qjs-patch.sh` first.
+//! process.
 
 use log_core::remote::server::{AuthMethod, Server, ServerStore};
 use log_nsh::device::{self, FakeRemote, Store};

@@ -1,6 +1,5 @@
 //! Go to time (headless, `nsh-testing`): a file of its own with timestamps, so
-//! it sits in its own test binary (the open path is one per process). Needs the
-//! `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! it sits in its own test binary (the open path is one per process).
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};

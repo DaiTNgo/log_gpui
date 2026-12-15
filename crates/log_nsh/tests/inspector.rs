@@ -4,8 +4,7 @@
 //! a line with no JSON as it is, copies the stored text (all of it, or the
 //! stretch selected), paints a Marker where its bytes are, and is kept
 //! across a restart. Its own test binary (the open path is one per
-//! process). Needs the `[patch]` of `.cargo/config.toml`: run
-//! `bench/make-qjs-patch.sh` first.
+//! process).
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size, point};

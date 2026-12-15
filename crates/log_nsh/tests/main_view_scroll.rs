@@ -4,8 +4,7 @@
 //! sideways together, as wide as the widest MESSAGE; the vertical bar over
 //! the overview ruler and the horizontal one over the rows' bottom show
 //! while the view scrolls, to drag. Its
-//! own test binary (one test: `LOG_NSH_CONFIG_DIR` is the process's). Needs
-//! the `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! own test binary (one test: `LOG_NSH_CONFIG_DIR` is the process's).
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size, point};

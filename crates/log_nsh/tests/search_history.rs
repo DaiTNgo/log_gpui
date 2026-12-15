@@ -6,7 +6,7 @@
 //! move between the Matches while it is closed; using an entry sets the
 //! Regex switch and leaves the Find Filter; × and "Clear history"; shared by
 //! two Log Spaces. Its own test binary: no file comes from the command line.
-//! Needs the `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//!
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};

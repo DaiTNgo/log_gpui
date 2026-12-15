@@ -13,8 +13,7 @@
 //! "cut at the right edge" is shown by the cells clipping and keeping their
 //! header's width. (A Column Resize Handle, a later change, makes it
 //! reachable.) Its own test binary (the open path and the config folder are
-//! one per process). Needs the `[patch]` of `.cargo/config.toml`: run
-//! `bench/make-qjs-patch.sh` first.
+//! one per process).
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Bounds, Points, Size, point};

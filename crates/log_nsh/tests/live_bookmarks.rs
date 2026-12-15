@@ -3,8 +3,7 @@
 //! "no longer held" (Copy as Markdown passes over it), a Bookmark whose
 //! lines all left stays with its note, and one of a file removed from the
 //! Log Space goes. Its own test binary: the config folder and the fake are
-//! per process. Needs the `[patch]` of `.cargo/config.toml`: run
-//! `bench/make-qjs-patch.sh` first.
+//! per process.
 
 use log_core::remote::server::{AuthMethod, Server, ServerStore};
 use log_nsh::device::{self, FakeRemote, Store};

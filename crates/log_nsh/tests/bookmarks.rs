@@ -4,8 +4,7 @@
 //! Bookmarks tab of the Focus Pane shows the cards: a click on a line goes
 //! there, "⋯" shows the lines in between, "↓ More below" adds the next line,
 //! "+ Add lines" makes B add to the card, and ⌘Z takes every change back.
-//! Its own test binary (the open path is one per process). Needs the
-//! `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! Its own test binary (the open path is one per process).
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};

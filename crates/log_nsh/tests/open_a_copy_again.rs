@@ -4,8 +4,7 @@
 //! and says so, in whatever order they are picked; when only some are open,
 //! the others are read and all open as a new Log Space; once the Log Space
 //! is removed and its Undo gone, the file is read again. Its own test
-//! binary: the config folder and the fake are per process. Needs the
-//! `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! binary: the config folder and the fake are per process.
 
 use log_core::remote::server::{AuthMethod, Server, ServerStore};
 use log_nsh::device::{self, FakeRemote, Store};

@@ -2,8 +2,7 @@
 //! bar's "N lines · Δt …" for a Line Selection (a run, lines apart, one line,
 //! Esc), and the Inspector's Time band (its rows, a row pressed goes to its
 //! line, the first line has the same rows with "—", the band is not selectable text). Its own
-//! test binary (the open path is one per process). Needs the `[patch]` of
-//! `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! test binary (the open path is one per process).
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};

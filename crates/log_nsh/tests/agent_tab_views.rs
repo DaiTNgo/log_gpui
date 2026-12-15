@@ -3,8 +3,7 @@
 //! with its own Search and Filter, and what each found; a Search on each at
 //! once, both done; the Agent Tab shown and left again; the user's tab
 //! closed while the Agent Tab keeps the Log Space read. Its own test binary
-//! (the open path is one per process). Needs the `[patch]` of
-//! `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! (the open path is one per process).
 
 use log_nsh::view_testing::{self as vt, Seen};
 use nsh_core::element::Root;

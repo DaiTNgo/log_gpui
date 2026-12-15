@@ -4,8 +4,7 @@
 //! them on the UI thread: (a) a `set_interval` polling `try_recv` (Live's
 //! pump), (b) a task awaiting `recv()`, woken from the tokio thread; then
 //! checks `mcp::bridge` (which is (b)): result, UI thread, signals, panics,
-//! timeout, stop. Needs the `[patch]` of `.cargo/config.toml`: run
-//! `bench/make-qjs-patch.sh` first.
+//! timeout, stop.
 
 use log_nsh::mcp::bridge::{self, Bridge, BridgeError, UiHandle};
 use nsh_core::element::Root;

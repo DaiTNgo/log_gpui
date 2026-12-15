@@ -6,8 +6,7 @@
 //! (never Dormant), and its tab counts the new ERRORs since it last showed;
 //! 3 at most; it goes with its tab; `spaces.json` keeps it, and after a
 //! restart a tab on Watch reads at once while the others stay Dormant. Its
-//! own test binary: the config folder and the fake are per process. Needs
-//! the `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! own test binary: the config folder and the fake are per process.
 
 use log_core::live::SourceCommand;
 use log_core::remote::server::{AuthMethod, Server, ServerStore};

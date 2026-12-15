@@ -3,7 +3,7 @@
 //! whose tab is closed while files are being added to it stays closed (in
 //! the sidebar, without a tab) and keeps the files added. Its own test
 //! binary: it sets the config folder before the engine starts.
-//! Needs the `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//!
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size, point};

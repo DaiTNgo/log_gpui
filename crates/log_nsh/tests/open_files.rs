@@ -3,7 +3,7 @@
 //! glob opens every match, Recent opens a set again, and files can go into an
 //! open space. Closing a tab keeps its Log Space in the sidebar; a click there
 //! opens it again with the same files. Its own test binary: no file comes from the command line.
-//! Needs the `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//!
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size, point};

@@ -5,8 +5,7 @@
 //! while another tab shows, gone with a closed tab or a restart; the Filter
 //! stays. A `spaces.json` that does not read is kept as
 //! `spaces.json.bad` and the app starts with no Log Space. Its own test
-//! binary (one test: `LOG_NSH_CONFIG_DIR` is the process's). Needs the
-//! `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! binary (one test: `LOG_NSH_CONFIG_DIR` is the process's).
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};

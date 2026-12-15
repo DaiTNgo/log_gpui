@@ -1,8 +1,7 @@
 //! Search in the view bar (headless, `nsh-testing`): `&&` / `||`, the Regex
 //! switch, a wrong expression keeping the last Matches, ↑↓ / Enter moving
 //! between the Matches, the ruler marking them, and the view painting them.
-//! Its own test binary (the open path is one per process). Needs the
-//! `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! Its own test binary (the open path is one per process).
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};

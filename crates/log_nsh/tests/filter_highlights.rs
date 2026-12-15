@@ -2,8 +2,7 @@
 //! Highlight Rules edited in place, recolored, reordered (the rule on top
 //! wins), undone, and shared by every Log Space of the Project across a restart:
 //! a file of its own, so it sits in its own test binary (the open path is one
-//! per process). Needs the `[patch]` of `.cargo/config.toml`: run
-//! `bench/make-qjs-patch.sh` first.
+//! per process).
 
 use log_core::palette::{HighlightColor, Hue, Shade, Tone};
 use nsh_core::color::rgb;

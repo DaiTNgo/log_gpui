@@ -6,8 +6,7 @@
 //! it and needs Allow devices; an agent never changes the Agents page's
 //! switches nor a Device's "Agents may use this Device" box. Its own test
 //! binary (the open path, the config and downloads folders and the fake
-//! are per process). Needs the `[patch]` of `.cargo/config.toml`: run
-//! `bench/make-qjs-patch.sh` first.
+//! are per process).
 
 use log_nsh::device::{self, FakeRemote};
 use log_nsh::view_testing::{self as vt, Seen, SpaceSeen};

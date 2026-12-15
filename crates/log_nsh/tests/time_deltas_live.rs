@@ -1,8 +1,7 @@
 //! The Inspector's Time band on a Live Log Space (headless, `nsh-testing`,
 //! over a `FakeRemote`): no "Since first line"; no fourth row before any
 //! Break; "Since last Break" once a lost connection is back. Its own test
-//! binary: the config folder and the fake are per process. Needs the
-//! `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! binary: the config folder and the fake are per process.
 
 use log_core::remote::server::{AuthMethod, Server, ServerStore};
 use log_nsh::device::{self, FakeRemote, Store};

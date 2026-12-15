@@ -6,8 +6,7 @@
 //! Tab). A Local Live File catches up from the byte reached. A Live Log
 //! Space with a Remote Command reads on while its tab is open, and its tab
 //! has no Watch. Its own test binary: the config folder and the fake are
-//! per process. Needs the `[patch]` of `.cargo/config.toml`: run
-//! `bench/make-qjs-patch.sh` first.
+//! per process.
 
 use log_nsh::device::{self, FakeRemote, Store};
 use log_core::remote::server::{AuthMethod, Server, ServerStore};

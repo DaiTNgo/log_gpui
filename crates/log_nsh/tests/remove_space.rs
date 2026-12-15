@@ -5,8 +5,7 @@
 //! back at its place with its tabs; a row dragged up moves its Log Space up;
 //! a Remote Copy goes once the Undo is gone, unless another Log Space uses
 //! it, and is still read when Undo comes first. Its own test binary: no
-//! file comes from the command line. Needs the `[patch]` of
-//! `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! file comes from the command line.
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size, point};

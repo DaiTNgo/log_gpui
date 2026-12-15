@@ -2,8 +2,7 @@
 //! `nsh-testing`, over a `FakeRemote`): two Log Spaces, one Static and one
 //! Live; while lines come in, the ⋯ of the hovered Static row and the green
 //! dot of the Live row keep their views (reactive-overlay-close 03). Its own
-//! test binary: the config folder and the fake are per process. Needs the
-//! `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! test binary: the config folder and the fake are per process.
 
 use log_core::remote::server::{AuthMethod, Server, ServerStore};
 use log_nsh::device::{self, FakeRemote, Store};

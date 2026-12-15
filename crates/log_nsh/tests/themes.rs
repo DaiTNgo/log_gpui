@@ -1,8 +1,7 @@
 //! Themes (headless, `nsh-testing`): Settings › Appearance, the theme list
 //! with its preview and Esc, the choice kept across a restart, and a theme
 //! file of the user's. The tests share this binary's config folder, so they
-//! run one at a time. Needs the `[patch]` of `.cargo/config.toml`: run
-//! `bench/make-qjs-patch.sh` first.
+//! run one at a time.
 
 use log_core::zed_theme::{Catalog, LOG_NSH_LIGHT};
 use nsh_core::element::Root;

@@ -6,8 +6,7 @@
 //! more; Reconnect while lost, Open Device), the Terminal there on a Device
 //! only; a Focus Tab following new lines while its last row shows, on its
 //! own, and standing still once scrolled up. Its own test binary: the config folder and the fake are per
-//! process. Needs the `[patch]` of `.cargo/config.toml`: run
-//! `bench/make-qjs-patch.sh` first.
+//! process.
 
 use log_core::live::SourceCommand;
 use log_core::remote::server::{AuthMethod, Server, ServerStore};

@@ -7,8 +7,7 @@
 //! gets the tab's note; "Bookmark all lines"; Search shared by every Focus
 //! Tab, each with its own Find and Find Filter; the tabs' numbers, Duplicate
 //! and Close; ⌘W closes the Log Space's tab, not a Focus Tab.
-//! Its own test binary (the open path is one per process). Needs the
-//! `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! Its own test binary (the open path is one per process).
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};

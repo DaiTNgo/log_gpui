@@ -4,8 +4,7 @@
 //! Bookmark stop at the first line of each Bookmark, the Break commands are
 //! not listed on a Static Log Space, and the Time Gap mark: over its
 //! threshold, not across a stack trace, never copied, gone at once when the
-//! setting changes. Its own test binary (one open path per process). Needs
-//! the `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! setting changes. Its own test binary (one open path per process).
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Point, Points, Size};

@@ -5,9 +5,7 @@
 # after its first green run (task 4.1 / 1.12 of the openspec change migrate-to-native-shell).
 # Windows has NOT been run at all: it is a follow-up job, kept apart so it can be changed alone.
 #
-# crates/log_nsh has a Cargo workspace of its own, so the root `cargo` jobs of ci.yml never see
-# it. Read crates/log_nsh/README.md for why bench/make-qjs-patch.sh runs before the first cargo
-# or nsh command.
+# crates/log_nsh has a Cargo workspace of its own, so the root `cargo` jobs of ci.yml never see it.
 name: nsh
 
 on:
@@ -54,9 +52,6 @@ jobs:
         run: |
           nsh --version
           nsh --version | grep -qF "${NSH_VERSION#v}" || { echo "nsh is not ${NSH_VERSION#v}"; exit 1; }
-      # FIRST: no cargo or nsh command may run before this (the patch path must exist).
-      - name: Patch quickjs-jit-stdlib (russh + RSA)
-        run: ./bench/make-qjs-patch.sh
       - run: nsh check
       - run: nsh test
 
@@ -85,8 +80,5 @@ jobs:
         run: |
           nsh --version
           nsh --version | grep -qF "${NSH_VERSION#v}" || { echo "nsh is not ${NSH_VERSION#v}"; exit 1; }
-      # Git Bash on the runner has sh, awk and sed, which the script uses.
-      - name: Patch quickjs-jit-stdlib (russh + RSA)
-        run: ./bench/make-qjs-patch.sh
       - run: nsh check
       - run: nsh test

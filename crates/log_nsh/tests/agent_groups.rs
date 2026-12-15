@@ -5,8 +5,7 @@
 //! view" and its Undo, the limits of 4 groups and 8 Agent Tabs, a Log Space
 //! with Agent Tabs only opened from the sidebar, Close group, and no group
 //! left once the app starts again. Its own test binary (the open path is one
-//! per process). Needs the `[patch]` of `.cargo/config.toml`: run
-//! `bench/make-qjs-patch.sh` first.
+//! per process).
 
 use log_nsh::view_testing::{self as vt, Seen};
 use nsh_core::element::Root;

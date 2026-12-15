@@ -6,8 +6,7 @@
 //! first list left, ⌘Z opens it again; the card's Δt; a click on a card's
 //! line goes there; the lines stay as stored whatever columns show; ⋯ has
 //! Copy as Markdown and Export lines… only. Its own test binary: the config
-//! folder and the open path are per process. Needs the `[patch]` of
-//! `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
+//! folder and the open path are per process.
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};
