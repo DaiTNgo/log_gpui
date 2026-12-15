@@ -50,9 +50,9 @@ Covered by `tests/commands.rs`, `tests/terminal.rs`, `tests/palette.rs` and unit
 | 12 | The Variables field drops a bad line without saying so | **resolved** |
 | 13 | A step that never ends locks the Terminal (no Stop) | **resolved** |
 | 14 | Same command, different behaviour in Terminal and Commands tab | **resolved** |
-| 15 | list_commands says a command that asks is runnable | ready-for-agent |
-| 16 | An agent may set a Device's Variables (Allow devices) | ready-for-agent |
-| 17 | The form warns on a value after sh -c / sudo | ready-for-agent |
+| 15 | list_commands says a command that asks is runnable | **resolved** |
+| 16 | An agent may set a Device's Variables (Allow devices) | **resolved** |
+| 17 | The form warns on a value after sh -c / sudo | **resolved** |
 
 Already ticketed elsewhere: `.scratch/ui-tokens-layout-shift/issues/24` rows 3–7 (Edit/Result
 button width, value rows, Terminal "(offline)" prompt, pins wrapping, Save as command form) are
@@ -101,3 +101,8 @@ and `mcp/state.rs` (as on main before). Not checked in the real app.
 - Kept as built: built-in names cannot be hidden; a Device Variable wins over a typed value; `ask` asks every time (Run again too) and agents never run such a command; MCP past `timeout_s` stops the command.
 - Stop and ⌃C stop every Terminal run in flight (kept).
 - New tickets: 15 (list_commands marks `ask` not runnable), 16 (agents set Device Variables with Allow devices), 17 (form warns on a value after `sh -c` / `sudo` …; agents still run it).
+
+### Tickets 15-17 (2026-12-15, merged 8c1cab50)
+
+Built by one agent with devices-review 04, 12-14 in `claude/round-1215`. Per the user, not built or tested
+before the merge and push: run `--lib`, `agent_commands`, `commands`, `mcp_server` to check.
