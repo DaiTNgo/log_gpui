@@ -4,7 +4,7 @@
 Export… của Bookmarks Tab: một bộ Markdown (ghi chú, vị trí, giờ, Δt, dòng log đủ text) và ảnh PNG của danh sách như tab vẽ, để gửi cho người khác phân tích từng bước.
 ## Requirements
 ### Requirement: Export ra bộ Markdown và ảnh
-"Export…" của Bookmarks Tab SHALL hỏi một tên gốc rồi ghi hai loại file cùng tên gốc: `<tên>.md` và `<tên>-1.png`, thêm `-2.png`, `-3.png` khi danh sách cần nhiều ảnh. Hộp thoại SHALL NOT chọn nội dung theo đuôi file: đuôi `.md` hoặc `.png` người dùng gõ SHALL bị bỏ và phần còn lại làm tên gốc. Tên gốc mặc định SHALL là `<tên Log Space>-bookmarks`, không có đuôi. Menu SHALL ghi "Export…". Menu "⋯" SHALL NOT mở khi không có Bookmark; nếu Export vẫn được gọi khi không có Bookmark, nó SHALL NOT ghi file và status bar SHALL nói không có gì để xuất.
+"Export…" của Bookmarks Tab SHALL hỏi một tên gốc rồi ghi hai loại file cùng tên gốc: `<tên>.md` và `<tên>-1.png`, thêm `-2.png`, `-3.png` khi danh sách cần nhiều ảnh. Hộp thoại SHALL NOT chọn nội dung theo đuôi file: đuôi `.md` hoặc `.png` người dùng gõ SHALL bị bỏ và phần còn lại làm tên gốc. Tên gốc mặc định SHALL là `<tên Log Space>-bookmarks`, không có đuôi. Nút SHALL có tooltip "Export…". Nút Export SHALL không làm gì khi không có Bookmark; nếu Export vẫn được gọi khi không có Bookmark, nó SHALL NOT ghi file và status bar SHALL nói không có gì để xuất.
 
 #### Scenario: Ghi hai loại file
 - **WHEN** Log Space "payments" có ba Bookmark và người dùng chọn Export… rồi lưu với tên `payments-bookmarks`
@@ -19,7 +19,7 @@ Export… của Bookmarks Tab: một bộ Markdown (ghi chú, vị trí, giờ, 
 - **THEN** không file nào được ghi và status bar nói "No bookmarks to export"
 
 ### Requirement: Markdown có ghi chú, vị trí và log đủ text
-File Markdown của Export và "Copy as Markdown" SHALL dùng chung một bản. Mỗi Bookmark SHALL là một bước ("Step <số>") theo thứ tự của Bookmarks Tab, có tiêu đề gồm số thứ tự, file, khoảng dòng, giờ của dòng đầu còn giữ và Δt khi thẻ có Δt, và tên agent khi Bookmark do agent tạo. Ghi chú SHALL nằm ở khối trích dẫn riêng bắt đầu bằng "Why these lines matter:", giữ nguyên các lần xuống dòng, và SHALL NOT nằm trong dòng tiêu đề; Bookmark không có ghi chú SHALL không có khối đó. Các dòng còn được giữ SHALL nằm trong một code block, mỗi dòng có số dòng của file đứng trước, với text đủ, không cắt. Nhãn trong Markdown SHALL là tiếng Anh như phần còn lại của giao diện. Dòng không còn được giữ SHALL NOT vào code block. File từ Export SHALL có ảnh của danh sách ở đầu bằng liên kết tương đối tới các file `-N.png`; "Copy as Markdown" SHALL NOT có liên kết ảnh.
+File Markdown của Export: mỗi Bookmark SHALL là một bước ("Step <số>") theo thứ tự của Bookmarks Tab, có tiêu đề gồm số thứ tự, file, khoảng dòng, giờ của dòng đầu còn giữ và Δt khi thẻ có Δt, và tên agent khi Bookmark do agent tạo. Ghi chú SHALL nằm ở khối trích dẫn riêng bắt đầu bằng "Why these lines matter:", giữ nguyên các lần xuống dòng, và SHALL NOT nằm trong dòng tiêu đề; Bookmark không có ghi chú SHALL không có khối đó. Các dòng còn được giữ SHALL nằm trong một code block, mỗi dòng có số dòng của file đứng trước, với text đủ, không cắt. Nhãn trong Markdown SHALL là tiếng Anh như phần còn lại của giao diện. Dòng không còn được giữ SHALL NOT vào code block. File SHALL có ảnh của danh sách ở đầu bằng liên kết tương đối tới các file `-N.png` khi ảnh được tạo.
 
 #### Scenario: Ghi chú ở khối riêng
 - **WHEN** Bookmark 2 có ghi chú "gateway trả 502 ngay lần gọi đầu" trên `worker.log` dòng 88 tới 90
@@ -36,10 +36,6 @@ File Markdown của Export và "Copy as Markdown" SHALL dùng chung một bản.
 #### Scenario: Bookmark chỉ còn dòng không giữ
 - **WHEN** mọi dòng của một Bookmark đã rời Live Window
 - **THEN** Markdown vẫn có tiêu đề và ghi chú của Bookmark đó, và không có code block
-
-#### Scenario: Copy as Markdown không có liên kết ảnh
-- **WHEN** người dùng chọn "Copy as Markdown"
-- **THEN** clipboard có cùng các bước như file Markdown của Export, không có liên kết tới file ảnh
 
 ### Requirement: Ảnh danh sách như Bookmarks Tab
 Mỗi file ảnh SHALL là PNG vẽ lại danh sách Bookmark theo thứ tự của Bookmarks Tab, y như thẻ trên UI: số thứ tự, ghi chú, file và khoảng dòng, giờ và Δt, và các dòng với số dòng, màu level, Marker, Text Highlight cùng mọi màu khác mà thẻ vẽ. Màu của một dòng SHALL lấy từ cùng nguồn với thẻ (`paint_of`). Hàng "⋯" giữa hai dòng không liền nhau của cùng một file SHALL được vẽ như thẻ vẽ khi đóng, và dòng không còn được giữ SHALL được vẽ bằng số dòng và chữ "no longer held" mờ. Dòng dài SHALL được cắt bằng "…" ở bề rộng ảnh như thẻ cắt dòng. Ảnh SHALL NOT vẽ nút ×, "+ Add lines", "↑ More above", "↓ More below", viền Target Bookmark hay trạng thái rê chuột. Ảnh SHALL được vẽ ở gấp đôi độ phân giải điểm.

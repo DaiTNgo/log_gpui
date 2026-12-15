@@ -75,9 +75,9 @@ Mỗi dòng trong thẻ Bookmark SHALL hiện text lưu trữ của dòng, đủ
 - **THEN** các dòng trong thẻ Bookmark vẫn có phần level như trong file
 
 ### Requirement: Hành động trên cả danh sách
-Khung của nhóm Bookmarks trong hàng tab SHALL có nút + tạo danh sách mới; khi danh sách đang mở có Bookmark, khung SHALL có thêm nút Copy chép các dòng đã đánh dấu và nút ⋯ với đúng hai mục "Copy as Markdown" và "Export lines…". Danh sách Bookmarks SHALL NOT có "Open in new tab". Menu chuột phải của tab danh sách SHALL có "Rename…", "Close list" và các mục chỗ đặt.
+Khung của nhóm Bookmarks trong hàng tab SHALL có nút + tạo danh sách mới và đúng một nút Export (tooltip "Export…") cho danh sách đang mở; nút Export SHALL luôn có mặt, mờ và không làm gì khi danh sách chưa có Bookmark, để khung không đổi chỗ khi danh sách đầy lên hay rỗng đi. Bấm Export SHALL mở ngay hộp thoại lưu của Export; khung SHALL NOT có nút Copy hay nút ⋯ với menu. Danh sách Bookmarks SHALL NOT có "Open in new tab". Menu chuột phải của tab danh sách SHALL có "Rename…", "Close list" và các mục chỗ đặt.
 
-#### Scenario: Menu ⋯
-- **WHEN** người dùng bấm ⋯ trong khung nhóm Bookmarks
-- **THEN** menu có "Copy as Markdown" và "Export lines…", không có "Open in new tab"
+#### Scenario: Chỉ một nút Export
+- **WHEN** danh sách đang mở có Bookmark
+- **THEN** khung nhóm Bookmarks có nút + và nút Export, không có nút Copy và không có nút ⋯; bấm Export mở hộp thoại lưu
 

@@ -28,7 +28,7 @@ Sau khi tạo, Line Selection SHALL được bỏ, Bookmarks Tab SHALL có chấ
 - **THEN** một Bookmark chỉ chứa dòng 40 và các Continuation Line của nó được tạo
 
 ### Requirement: Bookmarks Tab
-Bottom View SHALL có Bookmarks Tab cạnh các Focus Tab, Terminal và Inspector. Mỗi lúc Bottom View SHALL hiện một tab, cộng thêm nhiều nhất một phần ở Left hoặc Right. Bookmarks Tab SHALL liệt kê các Bookmark của Log Space thành thẻ, mỗi thẻ có số thứ tự, ô ghi chú gõ được, Source File và khoảng dòng, giờ của dòng đầu, nút bỏ Bookmark, và các dòng của nó đúng như lưu trữ. Bấm một dòng trong thẻ SHALL cuộn view tới dòng đó và Inspector hiện dòng đó; thẻ SHALL NOT có nút nhảy riêng. Kéo thẻ SHALL đổi thứ tự. "Copy as Markdown" và "Export…" SHALL chỉ hiện khi Bookmarks Tab đang mở. Bookmarks Tab SHALL NOT hiện số đếm dòng.
+Bottom View SHALL có Bookmarks Tab cạnh các Focus Tab, Terminal và Inspector. Mỗi lúc Bottom View SHALL hiện một tab, cộng thêm nhiều nhất một phần ở Left hoặc Right. Bookmarks Tab SHALL liệt kê các Bookmark của Log Space thành thẻ, mỗi thẻ có số thứ tự, ô ghi chú gõ được, Source File và khoảng dòng, giờ của dòng đầu, nút bỏ Bookmark, và các dòng của nó đúng như lưu trữ. Bấm một dòng trong thẻ SHALL cuộn view tới dòng đó và Inspector hiện dòng đó; thẻ SHALL NOT có nút nhảy riêng. Kéo thẻ SHALL đổi thứ tự. Nút Export SHALL chỉ hiện khi Bookmarks Tab đang mở. Bookmarks Tab SHALL NOT hiện số đếm dòng.
 
 #### Scenario: Một tab mỗi lúc
 - **WHEN** Focus Tab đang mở và người dùng bấm Bookmarks Tab
@@ -97,7 +97,7 @@ Tạo, thêm dòng, bỏ dòng, bỏ Bookmark SHALL NOT hỏi xác nhận. Statu
 - **THEN** Bookmark 1 trở lại với đủ dòng và ghi chú
 
 ### Requirement: Bookmark giữ dòng, không giữ bản sao
-Bookmark SHALL giữ dòng theo file, Generation và số dòng, như Marker. Bookmark SHALL thuộc về Log Space (hoặc File View) nó được tạo trên, và SHALL được lưu cùng Log Space đó khi đóng tab và khi khởi động lại. Bookmark của Live Log Space SHALL NOT được giữ qua lần khởi động, vì dòng của nó rời khỏi Live Window. Remove Log Space SHALL bỏ các Bookmark của nó, và Undo SHALL đưa chúng lại. Dòng rời khỏi Live Window SHALL ở lại trong Bookmark như một dòng không còn được giữ: thẻ SHALL vẽ số dòng của nó và chữ "no longer held" thay cho text, hàng đó SHALL NOT bấm được để tới dòng, và Copy, Copy as Markdown và phần Markdown của Export SHALL bỏ qua nó; ảnh của Export SHALL vẽ nó như thẻ vẽ (xem bookmark-export-report). Bookmark mà mọi dòng đều không còn được giữ SHALL ở lại với ghi chú của nó cho tới khi người dùng bỏ. Dòng của một file bị bỏ khỏi Log Space SHALL rời khỏi Bookmark; Bookmark không còn dòng nào vì lý do đó SHALL biến mất.
+Bookmark SHALL giữ dòng theo file, Generation và số dòng, như Marker. Bookmark SHALL thuộc về Log Space (hoặc File View) nó được tạo trên, và SHALL được lưu cùng Log Space đó khi đóng tab và khi khởi động lại. Bookmark của Live Log Space SHALL NOT được giữ qua lần khởi động, vì dòng của nó rời khỏi Live Window. Remove Log Space SHALL bỏ các Bookmark của nó, và Undo SHALL đưa chúng lại. Dòng rời khỏi Live Window SHALL ở lại trong Bookmark như một dòng không còn được giữ: thẻ SHALL vẽ số dòng của nó và chữ "no longer held" thay cho text, hàng đó SHALL NOT bấm được để tới dòng, và phần Markdown của Export SHALL bỏ qua nó; ảnh của Export SHALL vẽ nó như thẻ vẽ (xem bookmark-export-report). Bookmark mà mọi dòng đều không còn được giữ SHALL ở lại với ghi chú của nó cho tới khi người dùng bỏ. Dòng của một file bị bỏ khỏi Log Space SHALL rời khỏi Bookmark; Bookmark không còn dòng nào vì lý do đó SHALL biến mất.
 
 #### Scenario: Khởi động lại
 - **WHEN** Static Log Space có ba Bookmark, người dùng thoát rồi mở lại ứng dụng
@@ -118,10 +118,6 @@ Bookmark SHALL giữ dòng theo file, Generation và số dòng, như Marker. Bo
 #### Scenario: Dòng rời Live Window
 - **WHEN** một Bookmark của Live Log Space giữ dòng 240 và 260, và dòng 240 rời Live Window
 - **THEN** thẻ vẫn có hai hàng, hàng của dòng 240 ghi "no longer held", hàng của dòng 260 vẫn có text
-
-#### Scenario: Chép bỏ qua dòng không còn
-- **WHEN** người dùng chọn "Copy as Markdown" trên danh sách có Bookmark đó
-- **THEN** clipboard có ghi chú và text của dòng 260, không có dòng nào cho dòng 240
 
 #### Scenario: Export có dòng không còn trong ảnh, không trong Markdown
 - **WHEN** người dùng Export danh sách có Bookmark đó
