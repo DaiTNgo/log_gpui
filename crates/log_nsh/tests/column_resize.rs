@@ -395,6 +395,12 @@ fn a_column_is_resized_by_its_handle_and_auto_fit_puts_it_back() {
     until(&mut app, "typed file", |a| has(a, "app.log") && has(a, "the newest lines"));
     app.press("id:pk-follow").unwrap();
     until(&mut app, "following", |a| has(a, "6 lines") && shows(a, "row-5") && shows(a, "columns-head-module"));
+    // Auto-detect does not take a MODULE out of these lines: the Log Format "cr" does.
+    let tab = (0..64).rev().find(|n| shows(&app, &format!("tab-{n}"))).unwrap();
+    app.right_click(&format!("id:space-{tab}")).unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Log Format > cr").unwrap();
+    until(&mut app, "the Log Format cr on the Live Log Space", |a| has(a, "msg 5"));
     settle(&mut app, 300);
     let live0 = width(&app, "columns-head-module");
     near(width(&app, "cell-module-1"), live0, 1.0, "Live: the cells are as wide as the header");

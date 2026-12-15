@@ -119,7 +119,12 @@ fn a_column_resized_draws_the_rows_on_screen_once_and_reads_nothing() {
     assert!(pane.len() >= 5 && pane.len() < LINES / 2, "the Bottom View mounts some of the rows: {pane:?}");
     let module0 = width(&app, "columns-head-module");
     assert!(module0 > 150.0, "MODULE is wide: {module0}");
-    log_nsh::probe::take();
+    let init = log_nsh::probe::take();
+    // The list mounts more rows than `row-N` shows (a few beyond the screen): the rows built
+    // when the file was opened are the window it mounts, and a resize may build those again.
+    let window_main = set(&init.main_rows);
+    let window_pane = set(&init.focus_rows);
+    assert!(window_main.len() < LINES / 2 && window_pane.len() < LINES / 2, "the views mount some of the rows: {window_main:?} / {window_pane:?}");
 
     // ---- A drag builds no row: only the guide line moves.
     hold(&mut app, "columns-resize-module", -60.0);
@@ -134,8 +139,8 @@ fn a_column_resized_draws_the_rows_on_screen_once_and_reads_nothing() {
     assert!((width(&app, "columns-head-module") - (module0 - 60.0)).abs() < 2.0, "MODULE set: {}", width(&app, "columns-head-module"));
     let c = log_nsh::probe::take();
     built_once(&c, "let go in the Main View");
-    let main_now: BTreeSet<usize> = main.union(&main_mounted(&app)).copied().collect();
-    let pane_now: BTreeSet<usize> = pane.union(&pane_mounted(&app)).copied().collect();
+    let main_now: BTreeSet<usize> = main.union(&main_mounted(&app)).chain(&window_main).copied().collect();
+    let pane_now: BTreeSet<usize> = pane.union(&pane_mounted(&app)).chain(&window_pane).copied().collect();
     assert!(c.main_rows.len() >= 10 && set(&c.main_rows).is_subset(&main_now), "Main View rows built: {:?} (mounted {main_now:?})", c.main_rows);
     assert!(c.focus_rows.len() >= 5 && set(&c.focus_rows).is_subset(&pane_now), "Bottom View rows built: {:?} (mounted {pane_now:?})", c.focus_rows);
 
@@ -157,8 +162,8 @@ fn a_column_resized_draws_the_rows_on_screen_once_and_reads_nothing() {
     release(&mut app);
     let c = log_nsh::probe::take();
     built_once(&c, "let go in the Bottom View");
-    let main_now: BTreeSet<usize> = main.union(&main_mounted(&app)).copied().collect();
-    let pane_now: BTreeSet<usize> = pane.union(&pane_mounted(&app)).copied().collect();
+    let main_now: BTreeSet<usize> = main.union(&main_mounted(&app)).chain(&window_main).copied().collect();
+    let pane_now: BTreeSet<usize> = pane.union(&pane_mounted(&app)).chain(&window_pane).copied().collect();
     assert!(c.main_rows.len() >= 10 && set(&c.main_rows).is_subset(&main_now), "Main View rows built: {:?} (mounted {main_now:?})", c.main_rows);
     assert!(c.focus_rows.len() >= 5 && set(&c.focus_rows).is_subset(&pane_now), "Bottom View rows built: {:?} (mounted {pane_now:?})", c.focus_rows);
 
@@ -170,8 +175,8 @@ fn a_column_resized_draws_the_rows_on_screen_once_and_reads_nothing() {
     assert!((width(&app, "columns-head-module") - module0).abs() < 1.0, "MODULE is Auto-fit: {}", width(&app, "columns-head-module"));
     let c = log_nsh::probe::take();
     assert_eq!(c.parsed, 0, "Auto-fit read lines");
-    let main_now: BTreeSet<usize> = main.union(&main_mounted(&app)).copied().collect();
-    let pane_now: BTreeSet<usize> = pane.union(&pane_mounted(&app)).copied().collect();
+    let main_now: BTreeSet<usize> = main.union(&main_mounted(&app)).chain(&window_main).copied().collect();
+    let pane_now: BTreeSet<usize> = pane.union(&pane_mounted(&app)).chain(&window_pane).copied().collect();
     assert!(c.main_rows.len() >= 10 && set(&c.main_rows).is_subset(&main_now), "Main View rows built by Auto-fit: {:?} (mounted {main_now:?})", c.main_rows);
     assert!(set(&c.focus_rows).is_subset(&pane_now), "Bottom View rows built by Auto-fit: {:?} (mounted {pane_now:?})", c.focus_rows);
     drop(app);

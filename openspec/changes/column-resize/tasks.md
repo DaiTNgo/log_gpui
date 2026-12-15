@@ -2,19 +2,19 @@
 
 - [x] 1.1 Thêm `ManualWidth { px, font }` và `widths: BTreeMap<String, ManualWidth>` vào `state::Cols`, `#[serde(default)]` trong `SavedCols` để file cũ vẫn đọc được
 - [x] 1.2 Thêm các thao tác trên `Cols`: đặt độ rộng một cột, Auto-fit một cột, Auto-fit mọi cột; độ rộng giữ nguyên khi cột bị tắt
-- [ ] 1.3 Test đơn vị: lưu rồi đọc lại `Cols` có `widths`; file không có `widths` cho ra mọi cột Auto (đã viết, chưa chạy)
+- [x] 1.3 Test đơn vị: lưu rồi đọc lại `Cols` có `widths`; file không có `widths` cho ra mọi cột Auto
 
 ## 2. Tính độ rộng hiển thị
 
 - [x] 2.1 Hằng `FLOOR = 40.0` trong `grid.rs`; `col_widths` lấy Manual (nhân tỉ lệ cỡ chữ) nếu có, ngược lại Auto, rồi kẹp ở `FLOOR`
 - [x] 2.2 Giữ `auto_seen` theo Log Space đang mở để cột Auto chỉ lớn dần (Clear, bớt file không làm hẹp); Auto-fit và đổi cỡ chữ đặt lại nó
 - [x] 2.3 Effect trong `lib.rs`: thay đổi do dữ liệu (batch Live, index dần) được gộp, áp dụng tối đa một lần mỗi frame; thay đổi do người dùng áp dụng ngay
-- [ ] 2.4 Test đơn vị cho phép tính: Manual thắng Auto, sàn, tỉ lệ cỡ chữ, Auto không co lại sau khi `max_chars` nhỏ đi (đã viết, chưa chạy)
+- [x] 2.4 Test đơn vị cho phép tính: Manual thắng Auto, sàn, tỉ lệ cỡ chữ, Auto không co lại sau khi `max_chars` nhỏ đi
 
 ## 3. "…" khi cột hẹp
 
 - [x] 3.1 `cell()` và tên cột trong `column_header` dùng `.truncate()`; `message_cell` giữ nguyên
-- [ ] 3.2 Bỏ đoạn "Not covered" trong `tests/columns_line_up.rs` và thêm trường hợp giá trị dài hơn cột: cell kết thúc bằng "…", cột sau vẫn bắt đầu đúng chỗ (đã viết, chưa chạy)
+- [x] 3.2 Bỏ đoạn "Not covered" trong `tests/columns_line_up.rs` và thêm trường hợp giá trị dài hơn cột: cell kết thúc bằng "…", cột sau vẫn bắt đầu đúng chỗ
 
 ## 4. Column Resize Handle và vạch dẫn
 
@@ -32,13 +32,13 @@
 
 ## 6. Test headless
 
-- [ ] 6.1 `tests/column_resize.rs` (nsh-testing): kéo tay nắm MODULE rồi thả → header và cell MODULE hẹp đi ở cả Main View và Bottom View; trong lúc kéo bounds của hàng không đổi (đã viết, chưa chạy)
-- [ ] 6.2 Cùng file: Esc khi đang kéo giữ độ rộng cũ; kéo quá sàn dừng ở sàn; MESSAGE không có tay nắm (đã viết, chưa chạy)
-- [ ] 6.3 Cùng file: double-click về Auto-fit; "Columns: Auto-fit All" đưa mọi cột về Auto (đã viết, chưa chạy)
-- [ ] 6.4 Cùng file: độ rộng giữ khi tắt rồi bật cột, khác nhau giữa hai Log Space, ⌘Z không hoàn tác (đã viết, chưa chạy)
-- [ ] 6.5 Mở rộng `tests/log_space_persistence.rs`: độ rộng đặt tay còn sau khi mở lại app (đã viết, chưa chạy)
-- [ ] 6.6 Live: cột Auto rộng ra khi có giá trị dài hơn, không hẹp lại sau Clear; cột đặt tay giữ nguyên (thêm vào test Live có sẵn hoặc `column_resize.rs` qua `FakeRemote`) (đã viết, chưa chạy)
-- [ ] 6.7 Theo mẫu `tests/row_redraws.rs`: thả tay nắm chỉ vẽ lại các hàng đang mount và không đọc lại dòng nào (đã viết, chưa chạy)
+- [x] 6.1 `tests/column_resize.rs` (nsh-testing): kéo tay nắm MODULE rồi thả → header và cell MODULE hẹp đi ở cả Main View và Bottom View; trong lúc kéo bounds của hàng không đổi
+- [x] 6.2 Cùng file: Esc khi đang kéo giữ độ rộng cũ; kéo quá sàn dừng ở sàn; MESSAGE không có tay nắm
+- [x] 6.3 Cùng file: double-click về Auto-fit; "Columns: Auto-fit All" đưa mọi cột về Auto
+- [x] 6.4 Cùng file: độ rộng giữ khi tắt rồi bật cột, khác nhau giữa hai Log Space, ⌘Z không hoàn tác
+- [x] 6.5 Mở rộng `tests/log_space_persistence.rs`: độ rộng đặt tay còn sau khi mở lại app
+- [x] 6.6 Live: cột Auto rộng ra khi có giá trị dài hơn, không hẹp lại sau Clear; cột đặt tay giữ nguyên (thêm vào test Live có sẵn hoặc `column_resize.rs` qua `FakeRemote`)
+- [x] 6.7 Theo mẫu `tests/row_redraws.rs`: thả tay nắm chỉ vẽ lại các hàng đang mount và không đọc lại dòng nào
 
 ## 7. Hiệu năng
 

@@ -9,6 +9,7 @@
 use crate::grid::{self, COL_GUTTER, FLOOR};
 use crate::kit::*;
 use crate::state::*;
+use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use nsh_core::{TouchEvent, TouchPhase};
 use std::cell::Cell;
@@ -296,6 +297,11 @@ pub(crate) fn guide(pane: Pane) -> impl IntoElement {
 pub(crate) fn cursor_overlay() -> impl IntoElement {
     let s = state();
     when(move || s.resize.with(|r| r.is_some()), move || {
+        // Esc lets go of the handle even when a field has the focus (the Search's, say).
+        let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
+        on_key_with("escape", always, move |_| {
+            cancel();
+        });
         view().absolute().left(px(0.0)).right(px(0.0)).top(px(0.0)).bottom(px(0.0)).cursor(Cursor::ColResize).test_id("col-resize-cursor")
     })
 }
