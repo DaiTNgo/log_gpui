@@ -29,7 +29,7 @@ const BETWEEN_DOCKS_W: f32 = 360.0;
 /// Group drag activation and live relayout thresholds.
 const DRAG_SLOP: f32 = 8.0;
 const LONG_PRESS_MS: u64 = 200;
-const MERGE_INSET: f32 = 16.0;
+const MERGE_INSET: f32 = 24.0;
 
 /// State machine for dragging a group box (`fp`, `bm`, `term`, `insp`).
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -226,42 +226,28 @@ fn live_relayout(w: Ws, k: FpTab, x: f32, y: f32) {
 
     if k_place == Place::Tab {
         if tab_groups.len() >= 2 && y > rail_bottom {
-            // Detach to empty Left (only when pulled down into the body so tab-row sorting never detaches by mistake).
-            if on_left.is_empty() && x < bv.x + bv.w * 0.25 {
-                b.layout.update(|l| *l = l.detach_to_side(k, Place::Left, None));
+            // In the body (`y > rail_bottom`), dragging any Tab group splits Left or Right
+            // based on which half of `center_at` (or `bv`) the pointer is in — no dead zone.
+            let mid_split = center_at.map_or(bv.x + bv.w * 0.5, |c| c.x + c.w * 0.5);
+            if x < mid_split {
+                let target = on_left
+                    .iter()
+                    .find_map(|&o| part_at[idx(o)].filter(|r| x < r.x + r.w * 0.5).map(|_| (o, false)))
+                    .or_else(|| on_left.last().map(|&last| (last, true)));
+                b.layout.update(|l| *l = l.detach_to_side(k, Place::Left, target));
                 focus_part(w, k);
                 bump_meas_gen_and_share(w);
                 return;
-            }
-            // Detach to empty Right.
-            if on_right.is_empty() && x > bv.x + bv.w * 0.75 {
-                b.layout.update(|l| *l = l.detach_to_side(k, Place::Right, None));
+            } else {
+                let target = on_right
+                    .iter()
+                    .rev()
+                    .find_map(|&o| part_at[idx(o)].filter(|r| x >= r.x + r.w * 0.5).map(|_| (o, true)))
+                    .or_else(|| on_right.first().map(|&first| (first, false)));
+                b.layout.update(|l| *l = l.detach_to_side(k, Place::Right, target));
                 focus_part(w, k);
                 bump_meas_gen_and_share(w);
                 return;
-            }
-            // Detach next to an existing side column when crossing its mid_x.
-            for &o in &on_left {
-                if let Some(r) = part_at[idx(o)] {
-                    let o_mid_x = r.x + r.w * 0.5;
-                    if x < o_mid_x {
-                        b.layout.update(|l| *l = l.detach_to_side(k, Place::Left, Some((o, false))));
-                        focus_part(w, k);
-                        bump_meas_gen_and_share(w);
-                        return;
-                    }
-                }
-            }
-            for &o in on_right.iter().rev() {
-                if let Some(r) = part_at[idx(o)] {
-                    let o_mid_x = r.x + r.w * 0.5;
-                    if x >= o_mid_x {
-                        b.layout.update(|l| *l = l.detach_to_side(k, Place::Right, Some((o, true))));
-                        focus_part(w, k);
-                        bump_meas_gen_and_share(w);
-                        return;
-                    }
-                }
             }
         } else if tab_groups.len() == 1 {
             // Tab Anchor Invariant: keep the sole Tab group in Place::Tab and flip the crossed side column.
