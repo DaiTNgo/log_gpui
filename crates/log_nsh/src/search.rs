@@ -379,33 +379,59 @@ pub fn hit_bg(color: u32, current: bool) -> u32 {
     pal::tint(color, if current { CURRENT_MATCH_OPACITY } else { MATCH_OPACITY })
 }
 
+/// What a Focus Tab paints over Search's Matches: its Find's finds, each in
+/// yellow (stronger on the find ↑↓ stands on). The Main View has none (`Finds::default()`).
+#[derive(Clone, Copy, Default)]
+pub struct Finds<'a> {
+    pub find: Option<&'a Compiled>,
+    /// The cell holds the find ↑↓ stands on.
+    pub here: bool,
+    /// The Focus Tab's names for the painted stretches in a build for tests:
+    /// `<id>-hit-k` for Search's and `<id>-find-k` for Find's (the Main View's
+    /// is `<id>-k`).
+    pub named: bool,
+}
+
 /// A cell's text in `color` with its Matches painted behind, and Markers
 /// and Text Highlights (`marks`: bytes of `s`, colors) behind the text;
 /// `id` names the painted stretches (`<id>-0`, `<id>-1`, ...) for tests:
 /// made only in a build for tests, and only when there is a Match.
-pub fn painted_marked(s: &str, color: u32, hl: Option<&Compiled>, current: bool, id: impl FnOnce() -> String, marks: &[(Range<usize>, u32)]) -> Text {
-    painted_spans(s, &[], marks, color, hl, current, id)
+pub fn painted_marked(s: &str, color: u32, hl: Option<&Compiled>, current: bool, id: impl FnOnce() -> String, marks: &[(Range<usize>, u32)], finds: Finds) -> Text {
+    painted_spans(s, &[], marks, color, hl, current, id, finds)
 }
 
 /// A message cell: its Syntax Color (`syn`, the row's kept spans, none
 /// when Settings switched it off), its Matches, and Markers and Text
 /// Highlights (`marks`: bytes of `s`, colors) behind the text; a Match
 /// paints over a Marker.
-pub fn painted_message(s: &str, size: f32, syn: &[Span], hl: Option<&Compiled>, current: bool, id: impl FnOnce() -> String, marks: &[(Range<usize>, u32)]) -> Text {
-    painted_spans(s, syn, marks, pal::SYN_TEXT.get(), hl, current, id).text_size(px(size))
+#[allow(clippy::too_many_arguments)]
+pub fn painted_message(s: &str, size: f32, syn: &[Span], hl: Option<&Compiled>, current: bool, id: impl FnOnce() -> String, marks: &[(Range<usize>, u32)], finds: Finds) -> Text {
+    painted_spans(s, syn, marks, pal::SYN_TEXT.get(), hl, current, id, finds).text_size(px(size))
 }
 
-fn painted_spans(s: &str, syn: &[Span], marks: &[Span], color: u32, hl: Option<&Compiled>, current: bool, id: impl FnOnce() -> String) -> Text {
+/// The one painter of a cell's text, in both views: Syntax Color, Search's
+/// Matches, Find's finds (over Search's), Markers and Text Highlights behind.
+/// Each Match is in its Phrase's color, stronger on the current line (`current`);
+/// each find is yellow, stronger on the one stood on (`finds.here`).
+#[allow(clippy::too_many_arguments)]
+fn painted_spans(s: &str, syn: &[Span], marks: &[Span], color: u32, hl: Option<&Compiled>, current: bool, id: impl FnOnce() -> String, finds: Finds) -> Text {
     let hits = hl.map(|c| hit_spans(&c.ranges(s), |i| c.color(i))).unwrap_or_default();
-    let id = (!hits.is_empty() && crate::probe::row_ids()).then(id);
-    let mut k = 0usize;
-    render_layers(s, mono("").text_color(rgb(color)), 0..s.len(), &[syn, &hits, marks], |on| {
-        let (fg, hit, mark) = (on[0], on[1], on[2]);
-        let id = hit.and(id.as_ref()).map(|id| {
-            k += 1;
-            format!("{id}-{}", k - 1)
-        });
-        Paint { fg, bg: hit.map(|h| hit_bg(h, current)).or(mark), hit: hit.is_some(), id }
+    let found = finds.find.map(|c| hit_spans(&c.ranges(s), |_| 0)).unwrap_or_default();
+    let id = (!(hits.is_empty() && found.is_empty()) && crate::probe::row_ids()).then(id);
+    let (mut kh, mut kf) = (0usize, 0usize);
+    render_layers(s, mono("").text_color(rgb(color)), 0..s.len(), &[syn, &hits, &found, marks], |on| {
+        let (fg, hit, find, mark) = (on[0], on[1], on[2], on[3]);
+        let (bg, name) = if find.is_some() {
+            kf += 1;
+            (Some(if finds.here { pal::FIND_CURRENT.get() } else { pal::FIND.get() }), Some(("find", kf - 1)))
+        } else if let Some(c) = hit {
+            kh += 1;
+            (Some(hit_bg(c, current)), Some(("hit", kh - 1)))
+        } else {
+            (mark, None)
+        };
+        let id = name.and_then(|(what, k)| id.as_ref().map(|id| if finds.named { format!("{id}-{what}-{k}") } else { format!("{id}-{k}") }));
+        Paint { fg, bg, hit: name.is_some(), id }
     })
 }
 

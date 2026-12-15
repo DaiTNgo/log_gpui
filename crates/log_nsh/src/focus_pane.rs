@@ -32,13 +32,11 @@
 
 use crate::cmd_args::{Arg, ArgKind};
 use crate::cmd_ctx::{Ctx, NO_LOG};
-use crate::file::{Cell, ParsedRow};
-use crate::grid::{CellText, FrameIds, Gutter, GutterState, ListMemos, RowId, RowMemos, at_or, cell, cell_paint, gutter, message_cell, text_cell, with_ground};
-use crate::marks::CellAt;
+use crate::file::ParsedRow;
+use crate::grid::{FrameIds, Gutter, GutterState, ListMemos, Look, PaneRow, RowId, RowMemos, parsed_row, with_ground};
 use crate::kit::*;
-use crate::layers::{Paint, Span, hit_spans, render_layers};
 use crate::marks::{Bookmark, FpTab};
-use crate::search::{Compiled, hit_bg};
+use crate::search::Compiled;
 use crate::state::*;
 use log_core::filter::FilterPass;
 use log_core::rows::Rows;
@@ -47,7 +45,6 @@ use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use nsh_core::element::input;
 use nsh_core::prelude::*;
 use serde_json::{Value, json};
-use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -1114,114 +1111,12 @@ fn with_line<T>(cache: &Mutex<LinesRead>, sp: &SharedSpace, shown: &[usize], i: 
 
 // ----- drawing -------------------------------------------------------------------
 
-/// `s` with Syntax Color (`syn`: the row's kept spans, or none), what
-/// Search finds (`search`, its own colors), Find's hits (`find`, yellow,
-/// over Search's) and Markers behind. The painted stretches are
-/// `<id>-hit-k` and `<id>-find-k`, for tests: named only in a build for
-/// tests, and only when there is a hit.
-#[allow(clippy::too_many_arguments)]
-fn painted(s: &str, color: u32, syn: &[Span], search: Option<&Compiled>, find: Option<&Compiled>, find_here: bool, marks: &[(Range<usize>, u32)], id: impl FnOnce() -> String) -> Text {
-    let hits = search.map(|c| hit_spans(&c.ranges(s), |i| c.color(i))).unwrap_or_default();
-    let finds = find.map(|c| hit_spans(&c.ranges(s), |_| 0)).unwrap_or_default();
-    let id = (!(hits.is_empty() && finds.is_empty()) && crate::probe::row_ids()).then(id);
-    let (mut kh, mut kf) = (0usize, 0usize);
-    render_layers(s, mono("").text_color(rgb(color)), 0..s.len(), &[syn, &hits, &finds, marks], |on| {
-        let (fg, hit, found, mark) = (on[0], on[1], on[2], on[3]);
-        let (bg, name) = if found.is_some() {
-            kf += 1;
-            (Some(if find_here { pal::FIND_CURRENT.get() } else { pal::FIND.get() }), Some(("find", kf - 1)))
-        } else if let Some(c) = hit {
-            kh += 1;
-            (Some(hit_bg(c, false)), Some(("hit", kh - 1)))
-        } else {
-            (mark, None)
-        };
-        let id = name.and_then(|(what, k)| id.as_ref().map(|id| format!("{id}-{what}-{k}")));
-        Paint { fg, bg, hit: name.is_some(), id }
-    })
-}
-
-/// What a cell of the pane is called in a selection (`grid::text_cell`):
-/// made only for a field, the fixed cells' names are not copied.
-fn fp_name(part: &str) -> std::borrow::Cow<'static, str> {
-    match part {
-        "time" => "fp-time".into(),
-        "source" => "fp-source".into(),
-        "level" => "fp-level".into(),
-        "module" => "fp-module".into(),
-        key => format!("fp-{key}").into(),
-    }
-}
-
-/// A line of the tab: the Main View's columns, in its order (Detected Fields
-/// switched on included); a stack trace line has "_" in all
-/// but MESSAGE. Each cell is one view, its text (`grid::cell`): no view
-/// around it, and no rule of its own (the Gutter's and TIMESTAMP's are drawn
-/// once for the tab, `grid::col_rules`). Each cell's text can be selected as
-/// in the Parsed View (`grid::text_cell`), but not a "_".
-#[allow(clippy::too_many_arguments)]
-fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, current: bool, kept: bool, cont: bool, raw: &str, layout: &[ViewCol], search: Option<&Compiled>, find: Option<&Compiled>, find_here: bool, row_h: f32, syntax: bool) -> View {
-    // The gutter shows the line's number in its file.
-    let ln = w.file.with_untracked(|f| f.as_ref().and_then(|f| f.space.place(n)).map_or(n + 1, |(_, l)| l + 1));
-    // Markers and Text Highlights, in bytes of the stored line.
-    let paint = if w.has_paint() { w.paint_of(n, raw) } else { Vec::new() };
-    let marks = |place: CellAt, s: &str| cell_paint(&paint, place.resolve(raw, s), s.len());
-    let under = |width: f32, text: CellText, place: CellAt, color: u32, part: &str| {
-        if cont {
-            return cell(mono("_").text_color(rgb(pal::GHOST.get())), width);
-        }
-        let s = text.text();
-        let body = painted(s, color, &[], search, find, find_here, &marks(place, s), || format!("fp-{}-{part}", n + 1)).row_id(|| format!("fp-{part}-{}", n + 1));
-        cell(text_cell(body, w, n, fp_name(part), text, place), width)
-    };
-    let wd = w.widths.get();
-    let mut v = view()
-        .h(px(row_h))
-        .flex_row()
-        .items_center()
-        .bg(rgb(if current { pal::SELECTED.get() } else { pal::BG.get() }))
-        .hover(move |s| s.bg(rgb(pal::hovered(if current { pal::SELECTED.get() } else { pal::BG.get() }))))
-        .child(gutter(w, pane_gutter(w, row_h), at, n, ln, if cont { None } else { r.marker }, GutterState { current, kept }));
-    let vc = w.set.prefs.with_untracked(|p| p.switch("valueColors"));
-    // The Main View's columns, in its order (ADR-0022).
-    for c in layout {
-        v = v.child(match c {
-            ViewCol::Time => under(wd.time, CellText::of(r, &r.time), at_or(r.time.at(), false), pal::MUTED.get(), "time"),
-            ViewCol::Source => under(wd.source, CellText::Name(r.source.clone()), CellAt::Outside, if vc { crate::grid::value_color(&r.source) } else { pal::SOURCE.get() }, "source"),
-            ViewCol::Level => under(wd.level, CellText::of(r, &r.level), at_or(r.level.at(), false), r.level_color, "level"),
-            ViewCol::Module => under(wd.module, CellText::of(r, &r.tag), at_or(r.tag.at(), false), if vc { crate::grid::value_color(r.tag()) } else { pal::SYN_MODULE.get() }, "module"),
-            ViewCol::Field(key) | ViewCol::Detected(key) => {
-                let (val, at) = r.field(key);
-                let color = if vc { crate::grid::value_color(val) } else { pal::FG2.get() };
-                let text = r.fields.iter().find(|(k, _)| k == key).map_or_else(|| CellText::Of(r.raw.clone(), Cell::default()), |(_, c)| CellText::of(r, c));
-                under(wd.det(key), text, at_or(at, false), color, key)
-            }
-        });
-    }
-    {
-        // A stack trace line shows its whole text.
-        let (text, place) = if cont { (CellText::line(r), CellAt::At(0)) } else { (CellText::of(r, &r.message), at_or(r.message.at(), true)) };
-        let msg = text.text();
-        // Syntax Color: worked out the first time the row is drawn, kept with it.
-        let syn = match (syntax, cont) {
-            (false, _) => Vec::new(),
-            (true, true) => r.line_syntax(),
-            (true, false) => r.message_syntax(),
-        };
-        let body = painted(msg, pal::SYN_TEXT.get(), &syn, search, find, find_here, &marks(place, msg), || format!("fp-{}", n + 1)).text_size(px(font::MONO));
-        v = v.child(message_cell(text_cell(body.row_id(|| format!("fp-msg-{}", n + 1)), w, n, "fp-msg".into(), text, place)));
-    }
-    v
-}
-
 /// The open Focus Tab: the Find bar, the column headers and its lines.
 pub(crate) fn focus_tab(w: Ws) -> View {
-    let row_h = w.set.prefs.with_untracked(|p| p.row_h());
-    let syntax = w.set.prefs.with_untracked(|p| p.switch("syntaxColor"));
     let find_bar = find_bar(w);
     let hscroll = element_ref();
     let hscroll_w = signal(0.0_f32);
-    let list = line_list(w, row_h, syntax, hscroll_w);
+    let list = line_list(w, Look::now(w), hscroll_w);
     view()
         .flex_1()
         .min_h(px(0.0))
@@ -1230,14 +1125,16 @@ pub(crate) fn focus_tab(w: Ws) -> View {
         .child(find_bar)
         // The Main View's frame: the header and the rows scroll sideways together,
         // as wide as its (the same columns, as wide); the bar shows while scrolling.
-        .child(crate::grid::frame(
-            w,
-            FrameIds { hscroll: "fp-hscroll", columns: "fp-columns", hbar: "fp-hbar", hbar_label: "Scroll the pane sideways", rows: None },
-            hscroll,
-            hscroll_w,
-            move || w.fp.shown.with(|v| v.len()) as f32 * w.set.prefs.with(|p| p.row_h()),
-            list,
-        ))
+        .child(
+            crate::grid::frame(
+                w,
+                FrameIds { hscroll: "fp-hscroll", columns: "fp-columns", hbar: "fp-hbar", hbar_label: "Scroll the pane sideways", rows: None },
+                hscroll,
+                hscroll_w,
+                move || w.fp.shown.with(|v| v.len()) as f32 * w.set.prefs.with(|p| p.row_h()),
+                list,
+            )
+        )
         .child(when(move || empty_text(w).is_some(), move || empty_notice(w)))
 }
 
@@ -1357,10 +1254,12 @@ fn find_field(w: Ws) -> View {
         .child(history::list(w, Which::Find, find_box, FIND_FIELD_MAX_W))
 }
 
-/// The lines of the tab: a virtual list, a row per line shown.
-fn line_list(w: Ws, row_h: f32, syntax: bool, hscroll_w: Signal<f32>) -> impl IntoElement {
+/// The lines of the tab: a virtual list, a row per line shown (the Main
+/// View's row, `grid::parsed_row`, with what a Focus Tab adds).
+fn line_list(w: Ws, look: Look, hscroll_w: Signal<f32>) -> impl IntoElement {
     let Ws { fp, file, .. } = w;
     let cache = Arc::new(Mutex::new(LinesRead::default()));
+    let row_h = look.row_h;
     // What the Find paints, as a memo of what it was compiled from: a Live
     // batch that compiles it again draws only the rows it changes.
     let find = computed(move || crate::search::SameSearch(fp.hits.with(|h| h.compiled.clone())));
@@ -1386,13 +1285,14 @@ fn line_list(w: Ws, row_h: f32, syntax: bool, hscroll_w: Signal<f32>) -> impl In
             let cont = cont.get();
             let hl = memos.hl.get().0;
             let find = find.get().0;
-            let (current, find_here) = (memos.current.get(), find_here.get());
-            let kept = memos.kept.get();
+            let find_here = find_here.get();
+            let g = GutterState { current: memos.current.get(), kept: memos.kept.get() };
             let paint = memos.paint.get();
             let layout = memos.layout.get();
+            let pane = PaneRow { at: i, gutter: pane_gutter(w, row_h), cont, find: find.as_deref(), find_here };
             // The rows near it in the list, read with it (not tracked: the row
             // is drawn again when its own line changes, `line`).
-            let v = fp.shown.with_untracked(|shown| with_line(&cache, &sp, shown, i, n, |r, raw| row(w, i, n, r, current, kept, cont, raw, &layout, hl.as_deref(), find.as_deref(), find_here, row_h, syntax)))
+            let v = fp.shown.with_untracked(|shown| with_line(&cache, &sp, shown, i, n, |r, _| parsed_row(w, n, r, g, &layout, hl.as_deref(), look, Some(pane))))
                 .on_press(move || {
                     fp.from_pane.set(true);
                     fp.keys_here.set(true);
@@ -1405,7 +1305,7 @@ fn line_list(w: Ws, row_h: f32, syntax: bool, hscroll_w: Signal<f32>) -> impl In
                     w.lines_menu(n, e.page_position)
                 })
                 .row_id(|| format!("fp-row-{}", n + 1));
-            with_ground(v, paint, current)
+            with_ground(v, paint, g.current)
         }))
     })
     .estimated_item_size(px(row_h))
