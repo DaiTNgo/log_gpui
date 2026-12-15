@@ -490,6 +490,11 @@ impl LiveFile {
                     false
                 }
             },
+            SourceEvent::Navigated { url } => {
+                let text = format!("{} · navigated to {url} {}", self.shown_label(), now());
+                self.breaks.insert(self.held(), text);
+                false
+            }
             SourceEvent::Status(s) => {
                 match &s {
                     SourceStatus::Reconnecting => {

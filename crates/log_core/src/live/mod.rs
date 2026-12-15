@@ -2,6 +2,7 @@
 //! still being written to the app, in the same way for local and remote files.
 
 pub mod backward;
+pub mod browser_console;
 pub mod buffer;
 pub mod command;
 pub mod health;
@@ -14,6 +15,7 @@ pub mod splitter;
 mod supervisor;
 
 pub(crate) use buffer::BreakMark;
+pub use browser_console::{BrowserConsoleSource, BrowserFollow, LatestUrl, TabClaims};
 pub use command::RemoteCommandSource;
 pub use local::LocalFileSource;
 pub use remote::RemoteFileSource;
