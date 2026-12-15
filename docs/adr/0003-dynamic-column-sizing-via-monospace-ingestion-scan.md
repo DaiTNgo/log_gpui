@@ -1,5 +1,7 @@
 # 0003. Dynamic Column Sizing via Monospace Ingestion Scan and Interactive Resize
 
+_Extended by ADR-0027: dragging a Column Resize Handle shows a guide line and sets the width once, on release; Auto columns only grow; manual widths scale with the font size._
+
 ## Context
 
 Log data contains variable-length metadata across rows (e.g. varying timestamp formats, long module or package names, and future extensible fields). Hardcoding column widths leads to truncated data or wasted space, while measuring text elements on every frame across hundreds of thousands of rows causes severe UI freezing.
