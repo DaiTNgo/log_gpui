@@ -31,7 +31,7 @@ Mỗi Agent Tab SHALL giữ riêng Search Expression, công tắc Regex, Filter,
 - **THEN** Right Sidebar vẫn mở ở mục Filter, và hiện Filter của Agent Tab đó
 
 ### Requirement: Agent Tab chạy khi không hiện
-Agent SHALL thao tác được trên Agent Tab không nằm trên màn hình: đặt Search, Filter, chọn hàng, đi tới Match, lỗi hay Bookmark kế tiếp. Agent Tab SHALL giữ hàng đang chọn giữa các lời gọi. Một lượt Search trên Agent Tab SHALL NOT huỷ lượt Search đang chạy của người dùng hay của Agent Tab khác. Log Space có Agent Tab SHALL được giữ trong bộ nhớ như Log Space có tab của người dùng.
+Agent SHALL thao tác được trên Agent Tab không nằm trên màn hình: đặt Search, Filter, chọn hàng, đi tới Match, lỗi hay Bookmark kế tiếp. Agent Tab SHALL giữ hàng đang chọn giữa các lời gọi. Một lượt Search trên Agent Tab SHALL NOT huỷ lượt Search đang chạy của người dùng hay của Agent Tab khác. Agent Tab không được xem SHALL theo rule 44 như tab của người dùng: giữa các lời gọi nó là Warm Tab hoặc Dormant Tab, và chỉ đọc file trong lúc một lời gọi có đích là nó đang chạy (xem `live-tab-watch`, requirement "Agent Tab theo rule 44").
 
 #### Scenario: Đi tới lỗi kế tiếp trong nền
 - **WHEN** người dùng đang xem tab "worker", Agent Tab trên "api-prod" đang ở hàng 100, hàng ERROR kế tiếp là 250, và agent chạy `navigate.next_error` trên Agent Tab đó hai lần
@@ -43,7 +43,7 @@ Agent SHALL thao tác được trên Agent Tab không nằm trên màn hình: đ
 
 #### Scenario: Người dùng đóng tab của mình
 - **WHEN** người dùng đóng tab "api-prod" trong khi nhóm "Claude Code" còn một Agent Tab trên "api-prod"
-- **THEN** agent vẫn đọc và tìm được trên Agent Tab đó mà app không đọc lại file
+- **THEN** agent vẫn đọc và tìm được trên Agent Tab đó; app không đọc lại file khi Log Space còn là Warm Tab
 
 ### Requirement: Người dùng xem và sửa Agent Tab
 Bấm một Agent Tab SHALL hiện nó như một tab log thường và cập nhật trực tiếp khi agent thao tác. Người dùng SHALL sửa được Search, Filter, cột và hàng đang chọn của Agent Tab; hệ thống SHALL NOT khoá Agent Tab, và thay đổi sau cùng SHALL là trạng thái của tab.

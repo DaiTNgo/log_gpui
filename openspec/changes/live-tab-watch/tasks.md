@@ -42,13 +42,13 @@
 - [x] 5.3 `mcp/target.rs` và `bridge::on_ui_until`: lời gọi có đích là Agent Tab Warm/Dormant đọc bù rồi mới chạy; đánh dấu tab "đang được gọi" trong lúc lời gọi chạy
 - [x] 5.4 `open_tab` nhận `watch`; Command bật/tắt Watch có đích là tab; lỗi khi đủ 3 kèm danh sách tab đang Watch; `get_state` và `list_tabs` ghi Watch của từng tab
 - [x] 5.5 Mô tả tool: khi chờ một sự kiện xuất hiện, bật `watch`; không thì tab chỉ đọc bù khi được gọi; Log Space có Remote Command luôn đọc, không cần `watch`
-- [ ] 5.6 Spec `agent-group` (sau khi `agent-group-mcp` archive): sửa requirement "Agent Tab chạy khi không hiện", bỏ câu Log Space có Agent Tab được giữ trong bộ nhớ như tab đang mở; ADR-0025: bỏ ghi chú ngoại lệ tạm
+- [x] 5.6 Spec `agent-group` (sửa thẳng trong change `agent-group-mcp`, chưa archive): sửa requirement "Agent Tab chạy khi không hiện", bỏ câu Log Space có Agent Tab được giữ trong bộ nhớ như tab đang mở; ADR-0025: bỏ ghi chú ngoại lệ tạm
 - [x] 5.7 Test: giữa hai lời gọi không đọc; lời gọi kế tiếp đọc bù; view được giữ qua Dormant; `watch` bật thì đọc liên tục; đủ 3 thì mở không Watch
 
 ## Ghi chú triển khai (2026-12-15)
 
 - Đã merge vào main (87653594, 2026-12-15). 21/21 bộ test liên quan pass trên main.
-- Còn mở: 1.2 (đo `stat`), 4.2 (GUI smoke), 5.6 (sau khi `agent-group-mcp` archive).
+- Còn mở: 1.2 (đo `stat`), 4.2 (GUI smoke).
 - Khác spec: thông báo bằng tiếng Anh như phần còn lại của app ("Already 3 tabs on Watch — turn Watch off on one of them first"). log_nsh chưa có Remote Cache (`.scratch/devices-review/issues/15`): tab Live thành Dormant theo lại từ Starting Time / dòng cuối, dòng ngoài Live Window ghi trong lúc Dormant không được đọc lại; tab Live Warm giữ dòng trong bộ nhớ, tính vào budget.
 - Agent Tab Warm vẫn giữ kết nối tới Device (source chỉ bị tạm dừng) cho tới khi thành Dormant.
 - Sửa thêm: tick Default Logs của picker không còn thắng đường dẫn gõ tiếp (commit f5e08fa2).

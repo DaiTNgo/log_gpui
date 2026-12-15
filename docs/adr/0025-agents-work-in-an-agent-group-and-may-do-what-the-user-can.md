@@ -41,7 +41,6 @@ The user wants an agent to be able to do everything in the app, and to look into
 ## Consequences
 
 - The work that computes Search, Filter and a Focus Tab's lines moves off the window's signals onto a view, so it runs for a tab that is not shown. The Search cancel counter and the writer of `spaces.json`, one each for the whole app today, are kept per view.
-- An Agent Tab counts as a tab, so its Log Space stays loaded; each view with a Filter costs memory by the line, which is why groups and tabs are capped.
-- As built, a Log Space with an Agent Tab is kept read, and a Live one keeps listening, until the Agent Tab closes. That goes against rule 44 (Only The Open Tab Reads) and the decision of 2026-12-13 that nothing reads unseen unless the user turned it on. Decided 2026-12-15: an Agent Tab that is not shown reads only while a call runs on it, and an agent that must keep listening turns on Watch (`watch` of `open_tab`), within the same limit of three as the user. This is done in the change `live-tab-watch`; until then Agent Tabs are an exception to rule 44.
+- An Agent Tab not shown follows rule 44 like the user's tabs: between calls it is a Warm or Dormant Tab, and it reads only while a call runs on it; an agent that must keep listening turns on Watch (`watch` of `open_tab`), within the same limit of three as the user (ADR-0026). Each view with a Filter costs memory by the line, which is why groups and tabs are capped.
 - With Allow control an agent can Clear a Live Log Space or change Settings while the user looks elsewhere. The status bar's note and Undo are what the user has; Clear cannot be fully undone.
 - The user's tab still forgets its selected line and scroll on a tab switch; only Agent Tabs keep the selected line.
