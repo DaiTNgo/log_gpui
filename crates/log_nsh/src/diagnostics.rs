@@ -572,7 +572,7 @@ pub fn settings_block(w: Ws) -> View {
                             set_include_full_paths(on);
                             full.set(on);
                         })
-                        .child(dynamic(move || switch(full.get()).w(px(28.0)).h(px(16.0))))
+                        .child(dynamic(move || switch(full.get())))
                         .child(ui("Include full paths (file names only otherwise)").text_size(px(font::SM)).text_color(rgb(pal::FG2.get()))),
                 ),
         )

@@ -507,6 +507,11 @@ pub(crate) fn switch(on: bool) -> View {
         )
 }
 
+/// A color as `#rrggbb` (an `0xRRGGBB` color; any bits above them are dropped).
+pub(crate) fn css_hex(color: u32) -> String {
+    format!("#{:06x}", color & 0x00ff_ffff)
+}
+
 pub(crate) fn fmt_count(n: usize) -> String {
     if n >= 10_000 {
         format!("{}k", n / 1000)

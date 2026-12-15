@@ -126,7 +126,7 @@ fn state_of(w: Ws, a: GetState, include: &[String]) -> Result<Value, String> {
                 json!({
                     "name": g.name,
                     "mine": mine == Some(g.id),
-                    "color": format!("#{:06x}", group_color(g.color) & 0xff_ffff),
+                    "color": crate::kit::css_hex(group_color(g.color)),
                     "follow": g.follow,
                     "busy": g.busy > 0,
                     "open": g.open,
@@ -356,7 +356,7 @@ fn highlight_rules(w: Ws) -> Value {
                     crate::filter_hl::RuleKind::Column(_) => "column",
                     crate::filter_hl::RuleKind::Expr(_) => "expression",
                 };
-                json!({ "id": r.id, "rule": r.text, "kind": kind, "color": format!("#{:06x}", r.color & 0xff_ffff), "on": r.on })
+                json!({ "id": r.id, "rule": r.text, "kind": kind, "color": crate::kit::css_hex(r.color), "on": r.on })
             })
             .collect(),
     )
