@@ -40,6 +40,16 @@ fn menu(app: &Headless) -> Vec<String> {
     app.menu().unwrap_or_default().into_iter().map(|e| e.label).filter(|l| !l.is_empty() && !l.starts_with('-')).collect()
 }
 
+/// The Log Format submenu a Live row has, as the menu lists it (the formats the app has when none was added).
+fn log_format() -> Vec<&'static str> {
+    vec!["Log Format > Auto-detect", "Log Format > Spring Boot", "Log Format > logcat", "Log Format > syslog", "Log Format > nginx access", "Log Format > JSON lines"]
+}
+
+/// `before`, the Log Format submenu, `after`.
+fn with_log_format(before: &[&str], after: &[&str]) -> Vec<String> {
+    before.iter().copied().chain(log_format()).chain(after.iter().copied()).map(str::to_string).collect()
+}
+
 fn settle(app: &mut Headless, ms: u64) {
     app.wait(Duration::from_millis(ms)).unwrap();
 }
@@ -243,13 +253,13 @@ fn live_log_spaces() {
     // ---- The menu of a Live Log Space not shown: its sources, no Pause, Clear or Load more (they are in the top bar).
     app.right_click("id:space-1").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Follow other files…", "Open Device", "Download remote files…", "Rename…", "Remove Log Space"], "connected: no Reconnect");
+    assert_eq!(menu(&app), with_log_format(&["Follow other files…", "Open Device", "Download remote files…"], &["Rename…", "Remove Log Space"]), "connected: no Reconnect");
     app.close_menu().unwrap();
     assert!(shows(&app, "id:live-pause") && shows(&app, "id:live-clear"), "Pause and Clear stay in the top bar");
     // A file of it: no sources, no Pause, Clear or Load more.
     app.right_click("id:space-1-file-0").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Edit…", "Download", "Open in new Log Space", "Copy path", "Rename…", "Remove from Log Space"]);
+    assert_eq!(menu(&app), with_log_format(&["Edit…", "Download", "Open in new Log Space", "Copy path"], &["Rename…", "Remove from Log Space"]));
     app.close_menu().unwrap();
     // A Live Log Space not shown reads nothing (rule 44): put on Watch from its tab's menu, it reads on.
     app.right_click("id:tab-1").unwrap();
@@ -275,7 +285,7 @@ fn live_log_spaces() {
         let _ = app.close_menu();
     }
     assert!(lost, "Reconnect while a file is lost: {:?}", menu(&app));
-    assert_eq!(menu(&app), vec!["Follow other files…", "Reconnect", "Open Device", "Download remote files…", "Rename…", "Remove Log Space"]);
+    assert_eq!(menu(&app), with_log_format(&["Follow other files…", "Reconnect", "Open Device", "Download remote files…"], &["Rename…", "Remove Log Space"]));
     app.choose_menu_item("Reconnect").unwrap();
     settle(&mut app, 200);
     assert_eq!(asked(&fake), before + 1, "tried again at once");
@@ -291,7 +301,7 @@ fn live_log_spaces() {
     // The one-file space shown: its sources, then its file's items.
     app.right_click(&newest_row(&app)).unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Follow other files…", "Open Device", "Edit…", "Download", "Copy path", "Rename…", "Remove Log Space"]);
+    assert_eq!(menu(&app), with_log_format(&["Follow other files…", "Open Device", "Edit…", "Download", "Copy path"], &["Rename…", "Remove Log Space"]));
     app.close_menu().unwrap();
     let load_more = right_edge(&app, "id:live-load-more");
     app.press("id:live-load-more").unwrap();

@@ -1079,6 +1079,38 @@ pub fn set_format(w: Ws, id: u64, choice: log_core::log_format::FormatChoice) ->
     true
 }
 
+/// The id of the Log Format the Live Log Space `id` reads with now (the
+/// outer None: it is not live; the inner: Auto-detect).
+pub fn reading_format_id(id: u64) -> Option<Option<String>> {
+    read_space(id, |ls| ls.reading_format_id())
+}
+
+/// The Log Format of the files whose name (or command's) is `key` was
+/// chosen: those followed in any Live Log Space take it as their own, and a
+/// space that reads by it (one file) reads again. A file's own is kept by
+/// that name, as the files of Live Log Spaces are looked up by it.
+pub fn file_format_changed(w: Ws, key: &str) {
+    let ids: Vec<u64> = SPACES.with(|s| s.borrow().keys().copied().collect());
+    let lib = crate::formats::library();
+    let own = crate::formats::format_for(&lib, std::path::Path::new(key));
+    for id in ids {
+        let hit = with_space(id, |ls| {
+            let mut hit = false;
+            for f in ls.files.iter_mut().filter(|f| f.format_key() == key) {
+                f.set_own(own.clone());
+                hit = true;
+            }
+            if hit {
+                ls.apply_format();
+            }
+            hit
+        });
+        if hit == Some(true) {
+            tick_space(w, id, true);
+        }
+    }
+}
+
 /// Remove from Log Space on a file of a Live Log Space of several: it stops
 /// being followed, and the space is built again without it. `false` when
 /// the space is not live.

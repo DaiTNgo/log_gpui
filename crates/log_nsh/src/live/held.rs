@@ -206,6 +206,20 @@ impl LiveFile {
         self
     }
 
+    /// What its own Log Format is looked up by: the file's name (or a
+    /// command's), the way `with_own` was given it.
+    pub fn format_key(&self) -> String {
+        match &self.what {
+            Follow::File(p) => p.rsplit(['/', '\\']).next().unwrap_or(p).to_string(),
+            Follow::Command(c) => super::command_name(c),
+        }
+    }
+
+    /// Its own Log Format is now `own`; the Log Space's `apply_format` reads it again with it when that applies.
+    pub fn set_own(&mut self, own: Option<log_core::log_format::LogFormat>) {
+        self.own = own;
+    }
+
     /// Reads its lines with `format` from now on (those held are read
     /// again). Returns whether that changed anything.
     fn read_with(&mut self, format: Option<&log_core::log_format::LogFormat>) -> bool {
@@ -642,6 +656,11 @@ impl LiveSpace {
             self.rebuild = true;
         }
         self.reading = reading;
+    }
+
+    /// The id of the Log Format its files are read with now (None: Auto-detect).
+    pub fn reading_format_id(&self) -> Option<String> {
+        self.reading.format.as_ref().map(|f| f.id.clone())
     }
 
     /// Renames the space (`file` None) or one of its files; the next build shows it.

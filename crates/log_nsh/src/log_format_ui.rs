@@ -278,7 +278,8 @@ fn format_items(now: Option<String>, pick: impl Fn(log_core::log_format::FormatC
 
 /// The Log Format submenu of a Log Space of several files: the format it reads every file with.
 pub fn space_format_items(w: Ws, id: u64) -> Vec<nsh_core::element::desktop::MenuItem> {
-    let now = merged_space(w, id).and_then(|s| s.space.reading.format.as_ref().map(|f| f.id.clone()));
+    // A Live Log Space says what it reads with itself, tab or not.
+    let now = crate::live::reading_format_id(id).unwrap_or_else(|| merged_space(w, id).and_then(|s| s.space.reading.format.as_ref().map(|f| f.id.clone())));
     format_items(now, move |c| set_space_format(w, id, c))
 }
 
@@ -308,6 +309,8 @@ pub fn set_file_format(w: Ws, path: &std::path::Path, choice: log_core::log_form
     for id in alone {
         w.load_planned(id, false, std::rc::Rc::new(|e: &crate::saved::SpaceEntry| Some(e.clone())));
     }
+    // The Live files of that name (a Live file's own is kept by its name).
+    crate::live::file_format_changed(w, &path.to_string_lossy());
 }
 
 /// The Log Space `id` reads every file with `choice` from now on (ADR-0022):

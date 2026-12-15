@@ -386,6 +386,19 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
         out.push(Item { sub: None, label: "Open in new Log Space", sep, run: Box::new(move || super::follow(w, &d, vec![what.clone()], None, Some(name.clone()))) });
         sep = false;
     }
+    // Log Format ▸, as on a Static Log Space's rows: the Log Space's of several files, else the file's own.
+    let formats = match (t, info.files.len() > 1) {
+        (Target::Space(id), true) => Some(crate::log_format_ui::space_format_items(w, id)),
+        _ => one.as_ref().map(|f| {
+            let key = match &f.what {
+                Follow::File(p) => p.rsplit(['/', '\\']).next().unwrap_or(p).to_string(),
+                Follow::Command(c) => super::command_name(c),
+            };
+            crate::log_format_ui::file_format_items(w, std::path::Path::new(&key))
+        }),
+    };
+    // Log Format comes after Copy path; with no Copy path (a space of several files) it opens the group.
+    let formats_sep = sep && one.is_none();
     if let Some(f) = one {
         let (label, is_cmd) = (f.label.clone(), matches!(f.what, Follow::Command(_)));
         out.push(Item {
@@ -401,6 +414,9 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
                 w.say(format!("Copied {text_}"));
             }),
         });
+    }
+    if let Some(sub) = formats {
+        out.push(Item { sub: Some(sub), label: "Log Format", sep: formats_sep, run: Box::new(|| {}) });
     }
     let rename_t = match t {
         Target::File(id, i) if info.files.len() > 1 => Target::File(id, i),
