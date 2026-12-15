@@ -13,7 +13,8 @@ type ShellSlot = Arc<Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>>>;
 
 /// A Device in memory, for tests and demos: folders and files are whatever
 /// [`FakeRemote::put`] adds; a host with `ask` in it asks a verification
-/// code, one with `pw` a password (files cannot be read before it is given), one with `down` cannot be reached; the Shell echoes what is typed
+/// code, one with `pw` a password (files cannot be read before it is given), one with `down` cannot be reached,
+/// one with `newkey` shows a host key never seen (until trusted); the Shell echoes what is typed
 /// and [`FakeRemote::drop_shells`] loses the connection.
 #[derive(Default)]
 pub struct FakeRemote {
@@ -39,6 +40,8 @@ pub struct FakeRemote {
     pub starts: Mutex<Vec<(String, Option<String>)>>,
     /// The Devices signed in to (a host with `pw` in it asks a password the first time).
     signed: Arc<Mutex<std::collections::HashSet<String>>>,
+    /// The Devices whose host key was trusted (a host with `newkey` in it asks until then).
+    trusted: Arc<Mutex<std::collections::HashSet<String>>>,
     /// The connection drops halfway through every file read.
     cut: std::sync::atomic::AtomicBool,
     /// Called when half of a file has been read.
@@ -214,6 +217,120 @@ impl FakeRemote {
     pub fn following(&self) -> usize {
         self.follows.lock().unwrap().iter().filter(|f| !f.events.is_closed() && !f.told.lock().unwrap().contains(&SourceCommand::Close)).count()
     }
+
+    /// [`Remote::follow`] from the Starting Time `start` (None: the last `window` lines).
+    fn follow_since(&self, d: &Device, what: &Follow, window: usize, start: Option<&str>) -> Result<SourceHandle, String> {
+        if self.down.load(Ordering::SeqCst) {
+            return Err("Network is unreachable".into());
+        }
+        let (events, event_rx) = async_channel::unbounded();
+        let (commands, command_rx) = async_channel::unbounded::<SourceCommand>();
+        let all: Vec<String> = match what {
+            Follow::File(p) => self.files.lock().unwrap().get(p).map(|b| String::from_utf8_lossy(b).lines().map(str::to_string).collect()).unwrap_or_default(),
+            Follow::Command(_) => Vec::new(),
+        };
+        // A Device not signed in yet cannot be read: it says so, and reads on Reconnect.
+        let (device, locked) = (d.name.clone(), d.host.contains("pw") && !self.signed.lock().unwrap().contains(&d.name));
+        let signed = self.signed.clone();
+        if locked {
+            let _ = events.try_send(SourceEvent::Status(SourceStatus::NeedsSecret));
+        } else {
+            let _ = events.try_send(SourceEvent::Status(SourceStatus::Live));
+        }
+        // From the Starting Time (no Load more reads above it), else the last `window` lines.
+        let floor = match (what, start) {
+            (Follow::File(_), Some(t)) => first_since(&all, t).unwrap_or(0),
+            _ => 0,
+        };
+        // The oldest line sent so far.
+        let mut first = all.len().saturating_sub(window).max(floor);
+        let tail: Vec<String> = all[first..].to_vec();
+        let bytes: Vec<u32> = tail.iter().map(|l| l.len() as u32 + 1).collect();
+        let end: u64 = bytes.iter().map(|b| *b as u64).sum();
+        if !locked {
+            let _ = events.try_send(SourceEvent::Tail { lines: tail.clone(), generation: 0, bytes: bytes.clone(), end_offset: end });
+        }
+        if first > floor && !locked {
+            let _ = events.try_send(SourceEvent::Break { kind: BreakKind::LeftWindow });
+        }
+        let told: Arc<Mutex<Vec<SourceCommand>>> = Arc::default();
+        let held: Held = Arc::default();
+        let (t2, tx, h2) = (told.clone(), events.clone(), held.clone());
+        std::thread::spawn(move || {
+            let mut cleared = false;
+            let mut locked = locked;
+            while let Ok(c) = command_rx.recv_blocking() {
+                t2.lock().unwrap().push(c.clone());
+                match c {
+                    SourceCommand::Close => return,
+                    // Paused, it reads nothing; resumed, it reads what was written meanwhile.
+                    SourceCommand::Pause => {
+                        h2.lock().unwrap().get_or_insert_with(Vec::new);
+                    }
+                    SourceCommand::Resume => {
+                        // Sent under the lock: a line written now comes after them.
+                        let mut held = h2.lock().unwrap();
+                        for ev in held.take().unwrap_or_default() {
+                            let _ = tx.try_send(ev);
+                        }
+                    }
+                    SourceCommand::Reconnect if locked => {
+                        if signed.lock().unwrap().contains(&device) {
+                            locked = false;
+                            let _ = tx.try_send(SourceEvent::Status(SourceStatus::Live));
+                            let _ = tx.try_send(SourceEvent::Tail { lines: tail.clone(), generation: 0, bytes: bytes.clone(), end_offset: end });
+                        } else {
+                            let _ = tx.try_send(SourceEvent::Status(SourceStatus::NeedsSecret));
+                        }
+                    }
+                    SourceCommand::Clear => cleared = true,
+                    // A bigger window: older lines, newest of them first sent last.
+                    SourceCommand::SetWindow(n) if !cleared && first > floor => {
+                        let held = all.len() - first;
+                        let want = n.saturating_sub(held).min(first - floor);
+                        if want > 0 {
+                            let older: Vec<String> = all[first - want..first].to_vec();
+                            first -= want;
+                            let bytes = older.iter().map(|l| l.len() as u32 + 1).collect();
+                            let _ = tx.try_send(SourceEvent::Backfill { lines: older, generation: 0, bytes });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        });
+        self.follows.lock().unwrap().push(FakeFollow { what: what.clone(), events, told, held });
+        Ok(SourceHandle { events: event_rx, commands })
+    }
+}
+
+/// Where the Starting Time `start` begins among `lines` (each starting with
+/// `YYYY-MM-DD HH:MM:SS`), as the real source reads it: the first line at or
+/// after it. A span (`1h`, `30m`, `2d`) counts back from the newest line; a
+/// time of day (`09:30`) is on the newest line's day (the day before when
+/// later than it); `2026-12-08 09:30` is that time. None: not a time.
+fn first_since(lines: &[String], start: &str) -> Option<usize> {
+    use chrono::{NaiveDateTime, NaiveTime, TimeDelta};
+    let time = |l: &str| l.get(..19).and_then(|t| NaiveDateTime::parse_from_str(t, "%Y-%m-%d %H:%M:%S").ok());
+    let newest = lines.iter().rev().find_map(|l| time(l.as_str()))?;
+    let t = start.trim();
+    let span = t.strip_suffix(|c: char| "dhms".contains(c)).and_then(|n| n.parse::<i64>().ok()).and_then(|n| match t.chars().last()? {
+        'd' => Some(TimeDelta::days(n)),
+        'h' => Some(TimeDelta::hours(n)),
+        'm' => Some(TimeDelta::minutes(n)),
+        _ => Some(TimeDelta::seconds(n)),
+    });
+    let from = match span {
+        Some(back) => newest - back,
+        None => match NaiveDateTime::parse_from_str(t, "%Y-%m-%d %H:%M") {
+            Ok(at) => at,
+            Err(_) => {
+                let at = newest.date().and_time(NaiveTime::parse_from_str(t, "%H:%M").ok()?);
+                if at > newest { at - TimeDelta::days(1) } else { at }
+            }
+        },
+    };
+    Some(lines.iter().position(|l| time(l.as_str()).is_some_and(|x| x >= from)).unwrap_or(lines.len()))
 }
 
 impl Remote for FakeRemote {
@@ -221,11 +338,23 @@ impl Remote for FakeRemote {
         let d = d.clone();
         let down = self.down.load(Ordering::SeqCst);
         let signed = self.signed.clone();
+        let trusted = self.trusted.clone();
         std::thread::spawn(move || {
             let _ = events.send(ConnEvent::Step(format!("Reached {}:{}", d.host, d.port)));
             if down || d.host.contains("down") {
                 let _ = events.send(ConnEvent::Failed("Network is unreachable".into()));
                 return;
+            }
+            // A host key never seen: trusted, it is remembered; else, as log_core says it.
+            if d.host.contains("newkey") && !trusted.lock().unwrap().contains(&d.name) {
+                let (reply, answer) = oneshot::channel();
+                let _ = events.send(ConnEvent::HostKey { fingerprint: format!("SHA256:fake-{}", d.host), reply });
+                if answer.blocking_recv().unwrap_or(false) {
+                    trusted.lock().unwrap().insert(d.name.clone());
+                } else {
+                    let _ = events.send(ConnEvent::Failed("Host key not trusted".into()));
+                    return;
+                }
             }
             if d.host.contains("pw") {
                 let (reply, answer) = oneshot::channel();
@@ -400,92 +529,17 @@ impl Remote for FakeRemote {
     /// Like the real sources: the last `window` lines of the file at once,
     /// older ones as the window grows (Load more), new ones as [`FakeRemote::grow`] writes them.
     fn follow(&self, d: &Device, what: &Follow, window: usize) -> Result<SourceHandle, String> {
-        if self.down.load(Ordering::SeqCst) {
-            return Err("Network is unreachable".into());
-        }
-        let (events, event_rx) = async_channel::unbounded();
-        let (commands, command_rx) = async_channel::unbounded::<SourceCommand>();
-        let all: Vec<String> = match what {
-            Follow::File(p) => self.files.lock().unwrap().get(p).map(|b| String::from_utf8_lossy(b).lines().map(str::to_string).collect()).unwrap_or_default(),
-            Follow::Command(_) => Vec::new(),
-        };
-        // A Device not signed in yet cannot be read: it says so, and reads on Reconnect.
-        let (device, locked) = (d.name.clone(), d.host.contains("pw") && !self.signed.lock().unwrap().contains(&d.name));
-        let signed = self.signed.clone();
-        if locked {
-            let _ = events.try_send(SourceEvent::Status(SourceStatus::NeedsSecret));
-        } else {
-            let _ = events.try_send(SourceEvent::Status(SourceStatus::Live));
-        }
-        // The oldest line sent so far.
-        let mut first = all.len().saturating_sub(window);
-        let tail: Vec<String> = all[first..].to_vec();
-        let bytes: Vec<u32> = tail.iter().map(|l| l.len() as u32 + 1).collect();
-        let end: u64 = bytes.iter().map(|b| *b as u64).sum();
-        if !locked {
-            let _ = events.try_send(SourceEvent::Tail { lines: tail.clone(), generation: 0, bytes: bytes.clone(), end_offset: end });
-        }
-        if first > 0 && !locked {
-            let _ = events.try_send(SourceEvent::Break { kind: BreakKind::LeftWindow });
-        }
-        let told: Arc<Mutex<Vec<SourceCommand>>> = Arc::default();
-        let held: Held = Arc::default();
-        let (t2, tx, h2) = (told.clone(), events.clone(), held.clone());
-        std::thread::spawn(move || {
-            let mut cleared = false;
-            let mut locked = locked;
-            while let Ok(c) = command_rx.recv_blocking() {
-                t2.lock().unwrap().push(c.clone());
-                match c {
-                    SourceCommand::Close => return,
-                    // Paused, it reads nothing; resumed, it reads what was written meanwhile.
-                    SourceCommand::Pause => {
-                        h2.lock().unwrap().get_or_insert_with(Vec::new);
-                    }
-                    SourceCommand::Resume => {
-                        // Sent under the lock: a line written now comes after them.
-                        let mut held = h2.lock().unwrap();
-                        for ev in held.take().unwrap_or_default() {
-                            let _ = tx.try_send(ev);
-                        }
-                    }
-                    SourceCommand::Reconnect if locked => {
-                        if signed.lock().unwrap().contains(&device) {
-                            locked = false;
-                            let _ = tx.try_send(SourceEvent::Status(SourceStatus::Live));
-                            let _ = tx.try_send(SourceEvent::Tail { lines: tail.clone(), generation: 0, bytes: bytes.clone(), end_offset: end });
-                        } else {
-                            let _ = tx.try_send(SourceEvent::Status(SourceStatus::NeedsSecret));
-                        }
-                    }
-                    SourceCommand::Clear => cleared = true,
-                    // A bigger window: older lines, newest of them first sent last.
-                    SourceCommand::SetWindow(n) if !cleared && first > 0 => {
-                        let held = all.len() - first;
-                        let want = n.saturating_sub(held).min(first);
-                        if want > 0 {
-                            let older: Vec<String> = all[first - want..first].to_vec();
-                            first -= want;
-                            let bytes = older.iter().map(|l| l.len() as u32 + 1).collect();
-                            let _ = tx.try_send(SourceEvent::Backfill { lines: older, generation: 0, bytes });
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        });
-        self.follows.lock().unwrap().push(FakeFollow { what: what.clone(), events, told, held });
-        Ok(SourceHandle { events: event_rx, commands })
+        self.follow_since(d, what, window, None)
     }
 
-    /// Notes the Starting Time asked, then follows as [`Remote::follow`] does
-    /// (the fake reads the last lines whatever the time).
+    /// Notes the Starting Time asked, then follows as [`Remote::follow`] does,
+    /// from the first line since that time ([`first_since`]).
     fn follow_from(&self, d: &Device, what: &Follow, window: usize, start: Option<&str>) -> Result<SourceHandle, String> {
         let on = match what {
             Follow::File(p) | Follow::Command(p) => p.clone(),
         };
         self.starts.lock().unwrap().push((on, start.map(str::to_string)));
-        self.follow(d, what, window)
+        self.follow_since(d, what, window, start)
     }
 
     /// Each file's length and the time of its last write, from memory; a
