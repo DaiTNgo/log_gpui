@@ -335,15 +335,15 @@ The continuous scrollable rendering surface holding every column, scrolled sidew
 _Avoid_: Split pane, dual grid.
 
 **Dynamic Column Width**:
-A computed column width derived from the maximum character length of ingested field values and scaled by monospace character advance width, protected from collapse by a minimal `min_width` safety floor with no arbitrary maximum. A column follows it until the user sets its width with the Column Resize Handle.
+A computed column width derived from the maximum character length of ingested field values and scaled by monospace character advance width, protected from collapse by a minimal `min_width` safety floor with no arbitrary maximum. A column follows it until the user sets its width with the Column Resize Handle. An Auto column only grows: it widens when a longer value comes (Live, indexing) and does not narrow again, not even after Clear, until the next Auto-fit. A width set by hand scales with the font size (Text Size, Density) so it holds about the same number of characters. A cell narrower than its text ends in "…"; MESSAGE is never cut. There is no mode that fits all columns to the window width.
 _Avoid_: Fixed width, hardcoded width.
 
 **Column Resize Handle**:
-The interactive boundary at the right edge of a Column Header: dragging it sets the column's width, double-clicking it returns the column to Auto-fit. Every column has one except MESSAGE, which is always as wide as its longest value. A width set by hand holds even when longer values come, until Auto-fit is chosen again. It is one width per column for the Main View and the Bottom View together, kept with the Log Space across restarts and while the column is hidden. ⌘Z does not undo it; Auto-fit is the way back.
+The interactive boundary at the right edge of a Column Header: dragging it shows a guide line over the view (the header and rows stand still) and sets the column's width once, on release; Esc during the drag cancels it. Double-clicking it returns the column to Auto-fit; "Columns: Auto-fit All" (and "Auto-fit all columns" in the Column Header's menu) does it for every column (ADR-0027). Every column has one except MESSAGE, which is always as wide as its longest value. A width set by hand holds even when longer values come, until Auto-fit is chosen again. It is one width per column for the Main View and the Bottom View together, kept with the Log Space across restarts and while the column is hidden. ⌘Z does not undo it; Auto-fit is the way back.
 _Avoid_: Divider, column split.
 
 **Auto-fit**:
-The automatic calculation of a column's width to match its longest ingested content based on monospace character advance width, floored by `min_width`.
+The automatic calculation of a column's width to match its longest ingested content based on monospace character advance width, floored by `min_width`. It reads the longest value counted when the Log Space was indexed; it reads no lines again.
 _Avoid_: Best fit, auto size.
 
 **Search**:
