@@ -1,0 +1,17 @@
+# 15: log_nsh has no Remote Cache
+
+**Status:** needs-triage
+
+**Blocked by:** None
+
+## What happens
+
+CONTEXT.md **Remote Cache** and rule 43 ("Text Stays On Disk"): the lines a Remote File or Remote Command received are kept on disk while a tab shows it, read through a Line Index like a local file, so text stays out of memory and a Dormant tab shows its lines again at once (then only what is new on the Device).
+
+`log_core/src/remote/cache.rs` has `RemoteCache` (openspec `remote-local-cache`, built for log_gpui), but nothing in log_core or log_nsh opens one. In log_nsh a Live Log Space holds its received lines in memory.
+
+Found while building `live-tab-watch` group 0 (2026-12-15): with Warm Tab Budget now applied, a Live tab that goes Dormant lets its lines go and, when chosen again, follows again from its Starting Time / last lines. Lines written while it was Dormant and older than the Live Window are not read back, unlike rule 44's "a Remote File from its Remote Cache, then only what is new on the Device". A Warm Live tab keeps its lines in memory, counted in the budget.
+
+## What to build
+
+Wire log_core's `RemoteCache` into log_nsh's Live sources (Remote File and Remote Command): lines go to the cache, the view reads them through a Line Index, a Dormant tab reopens from the cache and catches up from the byte reached. Check `openspec/changes/remote-local-cache` (design, the open 9.4 measurement) for what was decided.
