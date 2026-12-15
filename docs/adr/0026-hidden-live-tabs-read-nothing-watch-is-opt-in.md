@@ -19,7 +19,7 @@ A Remote Command (`kubectl logs -f`, `journalctl -f`, `adb logcat`) has no file 
 
 **Watch, opt-in, at most 3.** A switch per Live tab, from its menu or the status bar, keeps it reading while left, never Warm or Dormant, and counts new ERRORs (every LEVEL from ERROR up, ignoring the Filter) until the tab is seen. It is kept with the tab across restarts, read at startup, and off when the tab closes. A fourth is refused with a note.
 
-**A Live Log Space with a Remote Command always reads while a tab of it is open.** It is the second exception to rule 44, made because the alternative loses lines. It shows the Watch sign, with a tooltip saying why, is not counted in the 3, has no switch, and has no limit of its own: the user opened each such tab, and closing it stops it.
+**A Live Log Space with a Remote Command always reads while a tab of it is open.** It is the second exception to rule 44, made because the alternative loses lines. It shows the Watch sign, with a tooltip saying why, is not counted in the 3, has no switch, and has no limit of its own: the user opened each such tab, and closing it stops it. A Local Command and a Browser Console tab read this way too, for the same reason: neither has a file to catch up from (ADR-0027).
 
 **Agent Tabs follow rule 44.** An Agent Tab not shown reads only while an MCP call runs on it, catching up first; between calls it is Warm or Dormant like a user's tab. An agent that must keep listening turns on Watch (`open_tab` takes `watch`), within the same 3.
 
