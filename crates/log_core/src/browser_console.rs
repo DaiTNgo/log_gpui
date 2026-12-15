@@ -188,6 +188,12 @@ fn log_entry_added(p: &Value) -> Option<ConsoleLine> {
         _ => ConsoleLevel::Info,
     };
     let (text, source) = (text_of(entry, "text"), text_of(entry, "source"));
+    // A `console.*` call of a worker comes twice: from the worker's own
+    // session as `Runtime.consoleAPICalled` and here with the source `worker`
+    // (seen with Chrome 159, task 2.1). It is read from the first.
+    if source == "worker" {
+        return None;
+    }
     let message = if source.is_empty() { text.to_string() } else { format!("[{source}] {text}") };
     let stack = entry.get("stackTrace");
     let (module, from_stack) = match text_of(entry, "url") {
@@ -1001,6 +1007,14 @@ mod tests {
         assert_eq!(line.text, format!("{PREFIX}\tDEBUG\t-\t[other] hi"));
         let info = json!({"entry": {"source": "", "level": "info", "text": "plain", "timestamp": T}});
         assert_eq!(convert("Log.entryAdded", &info).message, "plain");
+    }
+
+    #[test]
+    fn a_worker_console_call_is_not_read_twice() {
+        // Chrome reports it as `Runtime.consoleAPICalled` of the worker and as
+        // this entry of the tab.
+        let entry = json!({"entry": {"source": "worker", "level": "info", "text": "from worker", "url": "blob:null/1bb5", "timestamp": T}});
+        assert_eq!(line_from_event("Log.entryAdded", &entry), None);
     }
 
     #[test]

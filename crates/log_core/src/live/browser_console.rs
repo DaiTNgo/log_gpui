@@ -102,6 +102,11 @@ use tokio::time::Instant;
 /// other one before it is drawn with the URL it has.
 pub const NAV_WINDOW: Duration = Duration::from_millis(300);
 
+/// Chrome clears the contexts of the main frame twice for one reload or move,
+/// a few milliseconds apart (seen with Chrome 159: 4 ms and 5 ms): a clear
+/// this soon after the last is that one.
+const SAME_CLEAR: Duration = Duration::from_millis(50);
+
 /// What a source reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BrowserFollow {
@@ -269,6 +274,8 @@ struct Reader {
     /// The URL before the last change, and when it changed.
     prev_url: String,
     changed_at: Option<Instant>,
+    /// When the last clear of the main frame was taken as a reload or a move.
+    last_clear: Option<Instant>,
     attached: bool,
     /// The tab is a service worker or a shared worker: a browser stops one
     /// that is idle and makes another at the same URL when it is needed, so
@@ -469,6 +476,7 @@ impl Live {
                 url,
                 prev_url: String::new(),
                 changed_at: None,
+                last_clear: None,
                 attached: false,
                 worker: false,
                 lost: false,
@@ -598,9 +606,10 @@ impl Live {
     /// The contexts of the main frame were cleared: a reload or a move.
     fn begin_nav(&mut self, tab: &str) {
         let Some(r) = self.readers.get_mut(tab) else { return };
-        if r.nav.is_some() {
+        if r.nav.is_some() || r.last_clear.is_some_and(|at| at.elapsed() < SAME_CLEAR) {
             return;
         }
+        r.last_clear = Some(Instant::now());
         // The new URL may have come just before this: the old one is the
         // one it replaced.
         let old = match r.changed_at {
@@ -919,11 +928,41 @@ mod tests {
         assert_eq!(next(&handle).await, SourceEvent::Navigated { url: CHECKOUT.into() });
 
         // The URL first, then the clear.
+        tokio::time::sleep(SAME_CLEAR + Duration::from_millis(20)).await;
         server.event(None, "Target.targetInfoChanged", json!({ "targetInfo": page("A", CART) })).await;
         server.event(Some("S1"), EVENT_CONTEXTS_CLEARED, json!({})).await;
         assert_eq!(next(&handle).await, SourceEvent::Navigated { url: CART.into() });
         assert_eq!(BreakKind::Reloaded.label(), "reloaded");
         // One Break each.
+        quiet().await;
+        assert!(handle.events.try_recv().map_or(true, |e| matches!(e, SourceEvent::Status(_))));
+    }
+
+    /// What Chrome 159 sent for a move and for a reload (task 2.1, the spike):
+    /// the contexts are cleared twice a few milliseconds apart, and on a move
+    /// the first clear comes before the new URL.
+    #[tokio::test]
+    async fn the_two_clears_chrome_sends_for_one_move_or_reload_are_one_break() {
+        let (_fake, mut server, hub) = connected(&[page("A", CART)]).await;
+        let handle = source(&hub, tab(Some("A"), CART)).spawn();
+        server.serve_attach("A", "S1").await;
+
+        // A move: clear, the new URL, clear, then the first line of the page.
+        server.event(Some("S1"), EVENT_CONTEXTS_CLEARED, json!({})).await;
+        server.event(None, "Target.targetInfoChanged", json!({ "targetInfo": page("A", CHECKOUT) })).await;
+        server.event(Some("S1"), EVENT_CONTEXTS_CLEARED, json!({})).await;
+        server.event(Some("S1"), EVENT_CONSOLE_API, log(T0, "page two")).await;
+        assert_eq!(next(&handle).await, SourceEvent::Navigated { url: CHECKOUT.into() });
+        assert_eq!(append(&handle).await, [text(T0, "page two")]);
+
+        // A reload: the same URL, clear, clear, line.
+        tokio::time::sleep(SAME_CLEAR + Duration::from_millis(20)).await;
+        server.event(Some("S1"), EVENT_CONTEXTS_CLEARED, json!({})).await;
+        server.event(None, "Target.targetInfoChanged", json!({ "targetInfo": page("A", CHECKOUT) })).await;
+        server.event(Some("S1"), EVENT_CONTEXTS_CLEARED, json!({})).await;
+        server.event(Some("S1"), EVENT_CONSOLE_API, log(T0 + 1000.0, "page two again")).await;
+        assert_eq!(next(&handle).await, SourceEvent::Break { kind: BreakKind::Reloaded });
+        assert_eq!(append(&handle).await, [text(T0 + 1000.0, "page two again")]);
         quiet().await;
         assert!(handle.events.try_recv().map_or(true, |e| matches!(e, SourceEvent::Status(_))));
     }
@@ -1117,8 +1156,12 @@ mod tests {
         server.serve_attach("B", "S2").await;
         server.event(Some("S1"), EVENT_CONSOLE_API, log(T0, "cart")).await;
         server.event(Some("S2"), EVENT_CONSOLE_API, log(T0 + 1.0, "checkout")).await;
-        assert_eq!(append(&handle).await, [text(T0, "cart")]);
-        assert_eq!(append(&handle).await, [text(T0 + 1.0, "checkout")]);
+        // The two tabs are two streams: the lines may come in either order
+        // (the timeline puts them in order of their time).
+        let mut both = append(&handle).await;
+        both.extend(append(&handle).await);
+        both.sort();
+        assert_eq!(both, [text(T0, "cart"), text(T0 + 1.0, "checkout")]);
 
         // A tab that closes is not the end of the source.
         server.event(None, "Target.targetDestroyed", json!({ "targetId": "A" })).await;
