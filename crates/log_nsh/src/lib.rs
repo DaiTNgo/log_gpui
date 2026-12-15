@@ -250,54 +250,18 @@ pub fn App() -> impl IntoElement {
                             .relative()
                             // Over the top of the rows (and the ruler's band): out of the flow.
                             .child(bookmarks::target_strip(w, "target-strip"))
-                            .child(
-                                // The header and the rows scroll sideways together (MESSAGE
-                                // as wide as the widest one); the bars show while scrolling,
-                                // over the rows' bottom and over the ruler (no column is pinned).
-                                view()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .relative()
-                                    .child(
-                                        scroll()
-                                            .horizontal()
-                                            .scrollbar(false)
-                                            .element_ref(&w.hscroll)
-                                            .flex_1()
-                                            .min_h(px(0.0))
-                                            .on_layout(move |b: &Bounds<Points>| w.hscroll_w.set(b.size.width.0))
-                                            .test_id("hscroll")
-                                            .child(
-                                                view()
-                                                    .w(move || Length::from(px(grid::content_width(w))))
-                                                    .min_w(relative(1.0))
-                                                    .h_full()
-                                                    .child({
-                                                        // The layout as a memo: a Live batch (it reads `file`) leaves the header as it is.
-                                                        let head = computed(move || (w.view_cols(), w.cols_hidden()));
-                                                        dynamic(move || {
-                                                            let (cols, hidden) = head.get();
-                                                            grid::column_header(w, &cols, hidden, "columns")
-                                                        })
-                                                    })
-                                                    .child(
-                                                        view()
-                                                            .flex_1()
-                                                            .min_h(px(0.0))
-                                                            .relative()
-                                                            .test_id("gridbox")
-                                                            .child(dynamic(move || {
-                                                                // Density, Syntax Color and Value Colors draw the rows anew.
-                                                                look.get();
-                                                                grid::grid(w)
-                                                            }))
-                                                            // The columns' rules, once for all rows, over them.
-                                                            .child(grid::col_rules(w, move || w.line_count() as f32 * w.set.prefs.with(|p| p.row_h()))),
-                                                    ),
-                                            ),
-                                    )
-                                    .child(grid::bar(w.hscroll, nsh_core::geometry::Axis::Horizontal, "hbar", "Scroll sideways")),
-                            )
+                            .child(grid::frame(
+                                w,
+                                grid::FrameIds { hscroll: "hscroll", columns: "columns", hbar: "hbar", hbar_label: "Scroll sideways", rows: Some("gridbox") },
+                                w.hscroll,
+                                w.hscroll_w,
+                                move || w.line_count() as f32 * w.set.prefs.with(|p| p.row_h()),
+                                dynamic(move || {
+                                    // Density, Syntax Color and Value Colors draw the rows anew.
+                                    look.get();
+                                    grid::grid(w)
+                                }),
+                            ))
                             // The overview ruler starts under the Column Header (whose band goes on
                             // above it), beside the rows; the vertical bar lies over it.
                             .child(

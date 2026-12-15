@@ -584,16 +584,154 @@ pub(crate) fn column_header(w: Ws, layout: &[ViewCol], hidden: usize, id: &'stat
     h.child(menu(message, "message".into(), false))
 }
 
+/// What every row of a list reads that a Live batch sets again (a new
+/// build, the Search compiled again) but does not change: memos made once
+/// for the list, so the batch draws only the rows it changes.
+#[derive(Clone, Copy)]
+pub(crate) struct ListMemos {
+    /// The columns shown, in order.
+    pub layout: Memo<Vec<ViewCol>>,
+    /// The Search whose Matches the rows paint.
+    pub hl: Memo<crate::search::SameSearch>,
+    /// The build of the shown space: none yet, nothing to draw.
+    build: Memo<Option<Build>>,
+}
+
+impl ListMemos {
+    /// `search_on`: whether Search's Matches are painted in this list (the
+    /// Bottom View: the Setting Search Highlight); read by the memo, so a
+    /// change draws again.
+    pub(crate) fn new(w: Ws, search_on: fn(Ws) -> bool) -> Self {
+        let Ws { build, search, .. } = w;
+        ListMemos {
+            layout: computed(move || w.view_cols()),
+            hl: computed(move || crate::search::SameSearch(if search_on(w) { search.found.with(|f| f.compiled.clone()) } else { None })),
+            build,
+        }
+    }
+}
+
+/// What a row reads, as memos: whether it is the current line and in a
+/// Bookmark, so another line chosen (a click, ↑↓ held down) draws again the
+/// two rows it changes, not every row on screen; and the color a Highlight
+/// Rule gives it. The list's (`ListMemos`) are at hand. Made once per list
+/// item; `line` is the row's line (None: it shows none).
+#[derive(Clone, Copy)]
+pub(crate) struct RowMemos {
+    /// The line is the current line (the one the Inspector shows).
+    pub current: Memo<bool>,
+    /// The line is in a Bookmark.
+    pub kept: Memo<bool>,
+    /// The color a Highlight Rule that matches the line paints its background in.
+    pub paint: Memo<Option<u32>>,
+    pub layout: Memo<Vec<ViewCol>>,
+    pub hl: Memo<crate::search::SameSearch>,
+    build: Memo<Option<Build>>,
+}
+
+impl RowMemos {
+    /// `line`: the row's line (tracked through what it reads).
+    pub(crate) fn new(w: Ws, line: impl Fn() -> Option<usize> + Copy + 'static, list: ListMemos) -> Self {
+        let Ws { build, selected, marks, fh, .. } = w;
+        RowMemos {
+            current: computed(move || line().is_some_and(|n| selected.get() == Some(n))),
+            kept: computed(move || line().is_some_and(|n| marks.kept.with(|_| w.in_bookmark(n)))),
+            paint: computed(move || line().and_then(|n| fh.paints.with(|p| p.as_ref().and_then(|p| build.with(|b| b.and_then(|b| p.color(b.key, n))))))),
+            layout: list.layout,
+            hl: list.hl,
+            build: list.build,
+        }
+    }
+
+    /// The space is built (tracked through `build`: a Live batch that only
+    /// adds rows does not draw the row again). Before, a row draws nothing.
+    pub(crate) fn built(&self) -> bool {
+        self.build.get().is_some()
+    }
+}
+
+/// `row` on the ground a Highlight Rule gives its line (`paint`), hovering
+/// lightening it; the current line keeps its own ground.
+pub(crate) fn with_ground(row: View, paint: Option<u32>, current: bool) -> View {
+    match paint {
+        Some(c) if !current => {
+            let c = crate::filter_hl::row_ground(c);
+            row.bg(rgb(c)).hover(move |s| s.bg(rgb(pal::hovered(c))))
+        }
+        _ => row,
+    }
+}
+
+/// The parts of a frame that tell the Main View's from a Focus Tab's: the
+/// test ids and the bar's label.
+#[derive(Clone, Copy)]
+pub(crate) struct FrameIds {
+    /// The view that scrolls sideways ("hscroll" / "fp-hscroll").
+    pub hscroll: &'static str,
+    /// The Column Header ("columns" / "fp-columns").
+    pub columns: &'static str,
+    /// The horizontal bar ("hbar" / "fp-hbar") and what it is for.
+    pub hbar: &'static str,
+    pub hbar_label: &'static str,
+    /// The box that holds the rows and the rules, if it has an id.
+    pub rows: Option<&'static str>,
+}
+
+/// What a list of rows sits in, in both views: a view that scrolls sideways
+/// (`hscroll`, `hscroll_w` its width) with the Column Header and, under it,
+/// the rows (`list`) with the columns' rules over them (`rows_h` tall), as
+/// wide as the columns (`content_width`), and the horizontal bar over its
+/// bottom. The overview ruler and the vertical bar are beside it, not in it.
+pub(crate) fn frame(w: Ws, ids: FrameIds, hscroll: ElementRef, hscroll_w: Signal<f32>, rows_h: impl Fn() -> f32 + 'static, list: impl IntoElement) -> View {
+    // The header and the rows scroll sideways together (MESSAGE as wide as
+    // the widest one); the bar shows while scrolling, over the rows' bottom
+    // (no column is pinned).
+    let rows = view().flex_1().min_h(px(0.0)).relative();
+    let rows = match ids.rows {
+        Some(id) => rows.test_id(id),
+        None => rows,
+    };
+    view()
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .relative()
+        .child(
+            scroll()
+                .horizontal()
+                .scrollbar(false)
+                .element_ref(&hscroll)
+                .flex_1()
+                .min_h(px(0.0))
+                .on_layout(move |b: &Bounds<Points>| hscroll_w.set(b.size.width.0))
+                .test_id(ids.hscroll)
+                .child(
+                    view()
+                        .w(move || Length::from(px(content_width(w))))
+                        .min_w(relative(1.0))
+                        .h_full()
+                        .child({
+                            // The layout as a memo: a Live batch (it reads `file`) leaves the header as it is.
+                            let head = computed(move || (w.view_cols(), w.cols_hidden()));
+                            dynamic(move || {
+                                let (cols, hidden) = head.get();
+                                column_header(w, &cols, hidden, ids.columns)
+                            })
+                        })
+                        // The columns' rules, once for all rows, over them (after them).
+                        .child(rows.child(list).child(col_rules(w, rows_h))),
+                ),
+        )
+        .child(bar(hscroll, nsh_core::geometry::Axis::Horizontal, ids.hbar, ids.hbar_label))
+}
+
 /// The Parsed View: every row of the space shown, read a block at a time.
 pub fn grid(w: Ws) -> impl IntoElement {
-    let Ws { file, build, selected, list, search, fh, marks, .. } = w;
+    let Ws { file, selected, list, .. } = w;
     let line_count = move || w.line_count();
     let cache = Arc::new(Mutex::new(Cache::default()));
-    // What every row reads that a Live batch sets again (a new build, the
-    // Search compiled again) but does not change: memos, so the batch draws
-    // only its new rows.
-    let layout = computed(move || w.view_cols());
-    let hl = computed(move || crate::search::SameSearch(search.found.with(|f| f.compiled.clone())));
+    // The memos every row reads (`ListMemos`, `RowMemos`), and the Time Gap's setting.
+    let list_memos = ListMemos::new(w, |_| true);
     let gap_s = computed(move || w.set.prefs.with(|p| p.number("timeGap")));
     let look = w.set.prefs.with_untracked(|p| Look { row_h: p.row_h(), syntax: p.switch("syntaxColor"), value_colors: p.switch("valueColors") });
     let row_h = look.row_h;
@@ -610,29 +748,21 @@ pub fn grid(w: Ws) -> impl IntoElement {
             })
             .on_context_menu(move |e: &ContextMenuEvent| w.lines_menu(at.index(), e.page_position))
             .child({
-            // Whether the row is the current line, and in a Bookmark: memos, so
-            // another line chosen (a click, ↑↓ held down) draws again the two
-            // rows it changes, not every row on screen.
-            let current = computed(move || selected.get() == Some(at.index()));
-            let kept = computed(move || marks.kept.with(|_| w.in_bookmark(at.index())));
-            // A Highlight Rule that matches the row paints its background.
-            let paint = computed(move || fh.paints.with(|p| p.as_ref().and_then(|p| build.with(|b| b.and_then(|b| p.color(b.key, at.index()))))));
+            let memos = RowMemos::new(w, move || Some(at.index()), list_memos);
             // A Break above the row explains the quiet before it: no Time Gap then.
             let brk = computed(move || crate::live::ui::row_break_text(w, at.index()));
             dynamic(move || crate::probe::row(|| {
             let n = at.index();
             #[cfg(any(test, feature = "testing"))]
             crate::probe::main_row(n);
-            // The build, tracked through `build`: a Live batch that only adds
-            // rows does not draw this one again.
-            if build.get().is_none() {
+            if !memos.built() {
                 return view().h(px(row_h));
             }
             let Some(sp) = file.get_untracked() else { return view().h(px(row_h)) };
-            let g = GutterState { current: current.get(), kept: kept.get() };
-            let layout = layout.get();
-            let hl = hl.get().0;
-            let paint = paint.get();
+            let g = GutterState { current: memos.current.get(), kept: memos.kept.get() };
+            let layout = memos.layout.get();
+            let hl = memos.hl.get().0;
+            let paint = memos.paint.get();
             let brk = crate::live::ui::break_of(n, brk.get());
             let gap_s = gap_s.get();
             let (row, gap) = with_row(&cache, &sp, n, |r| match r {
@@ -642,13 +772,7 @@ pub fn grid(w: Ws) -> impl IntoElement {
                 }
                 None => (view().h(px(row_h)), None),
             });
-            let row = match paint {
-                Some(c) if !g.current => {
-                    let c = crate::filter_hl::row_ground(c);
-                    row.bg(rgb(c)).hover(move |s| s.bg(rgb(pal::hovered(c)))).row_id(|| format!("row-{n}"))
-                }
-                _ => row.row_id(|| format!("row-{n}")),
-            };
+            let row = with_ground(row, paint, g.current).row_id(|| format!("row-{n}"));
             // The Time Gap: over the row's top edge, not a row of its own.
             let row = match gap {
                 Some(label) => row.relative().child(crate::view_nav::gap_mark(label, n)),

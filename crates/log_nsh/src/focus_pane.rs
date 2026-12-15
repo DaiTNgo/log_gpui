@@ -33,7 +33,7 @@
 use crate::cmd_args::{Arg, ArgKind};
 use crate::cmd_ctx::{Ctx, NO_LOG};
 use crate::file::{Cell, ParsedRow};
-use crate::grid::{CellText, Gutter, GutterState, RowId, at_or, cell, cell_paint, gutter, message_cell, text_cell};
+use crate::grid::{CellText, FrameIds, Gutter, GutterState, ListMemos, RowId, RowMemos, at_or, cell, cell_paint, gutter, message_cell, text_cell, with_ground};
 use crate::marks::CellAt;
 use crate::kit::*;
 use crate::layers::{Paint, Span, hit_spans, render_layers};
@@ -1160,10 +1160,7 @@ fn fp_name(part: &str) -> std::borrow::Cow<'static, str> {
 /// once for the tab, `grid::col_rules`). Each cell's text can be selected as
 /// in the Parsed View (`grid::text_cell`), but not a "_".
 #[allow(clippy::too_many_arguments)]
-fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, current: bool, cont: bool, raw: &str, layout: &[ViewCol], search: Option<&Compiled>, find: Option<&Compiled>, find_here: bool, row_h: f32, syntax: bool) -> View {
-    // Untracked: the row is drawn again when it changes (`line_list`'s
-    // memo), not whenever anything of the Bookmarks does (a note typed).
-    let kept = untracked(|| w.in_bookmark(n));
+fn row(w: Ws, at: usize, n: usize, r: &ParsedRow, current: bool, kept: bool, cont: bool, raw: &str, layout: &[ViewCol], search: Option<&Compiled>, find: Option<&Compiled>, find_here: bool, row_h: f32, syntax: bool) -> View {
     // The gutter shows the line's number in its file.
     let ln = w.file.with_untracked(|f| f.as_ref().and_then(|f| f.space.place(n)).map_or(n + 1, |(_, l)| l + 1));
     // Markers and Text Highlights, in bytes of the stored line.
@@ -1231,41 +1228,16 @@ pub(crate) fn focus_tab(w: Ws) -> View {
         .relative()
         .child(crate::bookmarks::target_strip(w, "fp-target-strip"))
         .child(find_bar)
-        // The header and the rows scroll sideways together, as wide as the
-        // Main View's (the same columns, as wide); the bar shows while scrolling.
-        .child(
-            view()
-                .flex_1()
-                .min_h(px(0.0))
-                .relative()
-                .child(
-                    scroll()
-                        .horizontal()
-                        .scrollbar(false)
-                        .element_ref(&hscroll)
-                        .size_full()
-                        .on_layout(move |b: &Bounds<Points>| hscroll_w.set(b.size.width.0))
-                        .test_id("fp-hscroll")
-                        .child(
-                            view()
-                                .w(move || Length::from(px(crate::grid::content_width(w))))
-                                .min_w(relative(1.0))
-                                .h_full()
-                                .child({
-                                    // The layout as a memo: a Live batch (it reads `file`) leaves the header as it is.
-                                    let head = computed(move || (w.view_cols(), w.cols_hidden()));
-                                    dynamic(move || {
-                                        let (cols, hidden) = head.get();
-                                        crate::grid::column_header(w, &cols, hidden, "fp-columns")
-                                    })
-                                })
-                                // The Gutter's and TIMESTAMP's rules: drawn once over
-                                // the rows (after them), sideways with them.
-                                .child(view().flex_1().min_h(px(0.0)).relative().child(list).child(crate::grid::col_rules(w, move || w.fp.shown.with(|v| v.len()) as f32 * w.set.prefs.with(|p| p.row_h())))),
-                        ),
-                )
-                .child(crate::grid::bar(hscroll, nsh_core::geometry::Axis::Horizontal, "fp-hbar", "Scroll the pane sideways")),
-        )
+        // The Main View's frame: the header and the rows scroll sideways together,
+        // as wide as its (the same columns, as wide); the bar shows while scrolling.
+        .child(crate::grid::frame(
+            w,
+            FrameIds { hscroll: "fp-hscroll", columns: "fp-columns", hbar: "fp-hbar", hbar_label: "Scroll the pane sideways", rows: None },
+            hscroll,
+            hscroll_w,
+            move || w.fp.shown.with(|v| v.len()) as f32 * w.set.prefs.with(|p| p.row_h()),
+            list,
+        ))
         .child(when(move || empty_text(w).is_some(), move || empty_notice(w)))
 }
 
@@ -1387,47 +1359,40 @@ fn find_field(w: Ws) -> View {
 
 /// The lines of the tab: a virtual list, a row per line shown.
 fn line_list(w: Ws, row_h: f32, syntax: bool, hscroll_w: Signal<f32>) -> impl IntoElement {
-    let Ws { fp, file, search, fh, .. } = w;
+    let Ws { fp, file, .. } = w;
     let cache = Arc::new(Mutex::new(LinesRead::default()));
-    // What every row reads that a Live batch sets again (a new build, the
-    // lines listed again, Search and Find compiled again) but does not
-    // change: memos, so the batch draws only the rows it changes.
-    let build = w.build;
-    let layout = computed(move || w.view_cols());
-    let hl = computed(move || crate::search::SameSearch(if search_highlight(w) { search.found.with(|f| f.compiled.clone()) } else { None }));
+    // What the Find paints, as a memo of what it was compiled from: a Live
+    // batch that compiles it again draws only the rows it changes.
     let find = computed(move || crate::search::SameSearch(fp.hits.with(|h| h.compiled.clone())));
+    let list_memos = ListMemos::new(w, search_highlight);
     nsh_core::element::list(move || fp.shown.with(|v| v.len()), move |at| {
         let cache = cache.clone();
-        // The row's line, and whether it is the current line or the Find
-        // hit stood on: memos, so another line chosen (or the next hit)
-        // draws again the two rows it changes, not every row of the pane.
+        // The row's line, and whether it is the find ↑↓ stands on or a
+        // continuation: memos (the Main View's others are `grid::RowMemos`).
         let line = computed(move || fp.shown.with(|v| v.get(at.index()).copied()));
-        let current = computed(move || line.get().is_some_and(|n| w.selected.get() == Some(n)));
+        let memos = RowMemos::new(w, move || line.get(), list_memos);
         let find_here = computed(move || line.get().is_some_and(|n| fp.find_at.get() == Some(n)));
         let cont = computed(move || line.get().is_some_and(|n| fp.listed.with(|l| l.cont.binary_search(&n).is_ok())));
-        let paint = computed(move || line.get().and_then(|n| fh.paints.with(|p| p.as_ref().and_then(|p| build.with(|b| b.and_then(|b| p.color(b.key, n)))))));
-        let in_bookmark = computed(move || line.get().is_some_and(|n| w.in_bookmark(n)));
         view().h(px(row_h)).child(dynamic(move || {
             let i = at.index();
             let Some(n) = line.get() else { return view().h(px(row_h)) };
-            // Whether the line is in a Bookmark: `row` reads it untracked.
-            let _ = in_bookmark.get();
             #[cfg(any(test, feature = "testing"))]
             crate::probe::focus_row(n);
             // The build, tracked through `build` (see the Main View's rows).
-            if build.get().is_none() {
+            if !memos.built() {
                 return view().h(px(row_h));
             }
             let Some(sp) = file.get_untracked() else { return view().h(px(row_h)) };
             let cont = cont.get();
-            let hl = hl.get().0;
+            let hl = memos.hl.get().0;
             let find = find.get().0;
-            let (current, find_here) = (current.get(), find_here.get());
-            let paint = paint.get();
-            let layout = layout.get();
+            let (current, find_here) = (memos.current.get(), find_here.get());
+            let kept = memos.kept.get();
+            let paint = memos.paint.get();
+            let layout = memos.layout.get();
             // The rows near it in the list, read with it (not tracked: the row
             // is drawn again when its own line changes, `line`).
-            let v = fp.shown.with_untracked(|shown| with_line(&cache, &sp, shown, i, n, |r, raw| row(w, i, n, r, current, cont, raw, &layout, hl.as_deref(), find.as_deref(), find_here, row_h, syntax)))
+            let v = fp.shown.with_untracked(|shown| with_line(&cache, &sp, shown, i, n, |r, raw| row(w, i, n, r, current, kept, cont, raw, &layout, hl.as_deref(), find.as_deref(), find_here, row_h, syntax)))
                 .on_press(move || {
                     fp.from_pane.set(true);
                     fp.keys_here.set(true);
@@ -1440,13 +1405,7 @@ fn line_list(w: Ws, row_h: f32, syntax: bool, hscroll_w: Signal<f32>) -> impl In
                     w.lines_menu(n, e.page_position)
                 })
                 .row_id(|| format!("fp-row-{}", n + 1));
-            match paint {
-                Some(c) if !current => {
-                    let c = crate::filter_hl::row_ground(c);
-                    v.bg(rgb(c)).hover(move |s| s.bg(rgb(pal::hovered(c))))
-                }
-                _ => v,
-            }
+            with_ground(v, paint, current)
         }))
     })
     .estimated_item_size(px(row_h))
