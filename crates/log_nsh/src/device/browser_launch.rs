@@ -109,12 +109,12 @@ pub fn launch_args(port: u16, profile: &Path) -> Vec<OsString> {
 }
 
 /// Windows `CREATE_NEW_PROCESS_GROUP`.
-pub const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+pub const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200; // token-ok: Win32 process creation flag
 /// Windows `DETACHED_PROCESS`: no console of the app's.
-pub const DETACHED_PROCESS: u32 = 0x0000_0008;
+pub const DETACHED_PROCESS: u32 = 0x0000_0008; // token-ok: Win32 process creation flag
 /// Windows `CREATE_BREAKAWAY_FROM_JOB`: out of the app's Job Object. It fails
 /// when the Job does not allow breakaway, so [`spawn_detached`] tries without.
-pub const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+pub const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000; // token-ok: Win32 process creation flag
 
 /// The creation flags the browser is started with on Windows: a process
 /// group and no console of its own, and out of the app's Job Object when

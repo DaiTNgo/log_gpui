@@ -814,13 +814,13 @@ mod tests {
                 {"name": "greet", "type": "function", "value": ""}
             ]}});
         let date = json!({"type": "object", "subtype": "date", "className": "Date", "description": "Tue Dec 15 2026 10:05:12 GMT+0000 (Coordinated Universal Time)"});
-        let null = json!({"type": "object", "subtype": "null", "value": null});
+        let null_arg = json!({"type": "object", "subtype": "null", "value": null});
         let function = json!({"type": "function", "className": "Function", "description": "function save(order) {\n  post(order);\n}"});
         let arrow = json!({"type": "function", "description": "() => 1"});
         let symbol = json!({"type": "symbol", "description": "Symbol(id)"});
         let big = json!({"type": "bigint", "unserializableValue": "10n", "description": "10n"});
         let nan = json!({"type": "number", "unserializableValue": "NaN", "description": "NaN"});
-        let line = console("log", json!([user, date, null, json!({"type": "undefined"}), function, arrow, symbol, big, nan]), vec![]);
+        let line = console("log", json!([user, date, null_arg, json!({"type": "undefined"}), function, arrow, symbol, big, nan]), vec![]);
         assert_eq!(
             line.message,
             "User {name: 'Ada', parent: null, child: {…}, greet: ƒ (), …} Tue Dec 15 2026 10:05:12 GMT+0000 (Coordinated Universal Time) null undefined ƒ save() ƒ () Symbol(id) 10n NaN"

@@ -291,7 +291,7 @@ fn address(v: View, w: Ws, n: &str, d: &Device) -> View {
 /// again). An open debugging port is full control of the browser.
 fn open_port_warning(w: Ws, n: &str) -> View {
     let n = n.to_string();
-    dynamic(move || {
+    view().child(dynamic(move || {
         let host = draft(w, &n).map(|d| d.host).unwrap_or_default();
         if browser::is_loopback_host(&host) {
             return view();
@@ -303,16 +303,16 @@ fn open_port_warning(w: Ws, n: &str) -> View {
                 .text_size(px(font::MONO))
                 .text_color(rgb(pal::WARN_TEXT.get())),
         )
-    })
+    }))
 }
 
 /// What a button of Settings did, on one line: nothing yet, under way, done, or why not.
 fn note_line(note: Signal<Note>, id: &str) -> View {
     let id = id.to_string();
-    dynamic(move || {
+    view().child(dynamic(move || {
         let n = note.get();
         view().min_h(px(NOTE_H)).pt(px(sp::SM)).test_id(&id).child(text(n.text().to_string()).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(n.color())))
-    })
+    }))
 }
 
 /// Browser: the program "Open a browser" starts, the button, a note on the
