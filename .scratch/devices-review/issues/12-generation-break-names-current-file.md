@@ -1,6 +1,6 @@
 # 12: A Generation Break names the current file, not the one above
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 **Blocked by:** None
 
@@ -16,3 +16,5 @@ Found while writing tests for ticket 10, by reading only. `src/live/ui.rs` ~142:
 ## Comments
 
 2026-12-15, decided by the user: fix it: a Generation Break names the file of its own Generation.
+
+2026-12-15, resolved: `LiveFile` keeps where each earlier Generation read from a Rotated File ends, with its file's name (`held.rs` `generations`, `top_file`). The top Break (`Top::Generation { top, next }`, `ui.rs`) says "this is line 1 of {top}" with the file of the oldest line held, and the Break between two Generations says "{Rotated File} ends here; the lines below are {file of the Generation below}" (app.log.1, not app.log, under app.log.2). Tested in `held.rs` (`load_more_goes_on_into_rotated_files_and_breaks_name_their_own_file`) and `tests/live_rotated_files.rs` (with the FakeRemote hook of ticket 13). Not run (code only).

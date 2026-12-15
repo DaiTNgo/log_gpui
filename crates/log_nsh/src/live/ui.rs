@@ -146,12 +146,14 @@ fn top_strip(w: Ws, info: &Info, f: &FileInfo) -> Option<View> {
             "live-top",
             vec![act("Back to Live Window", "live-back-window", false, move || super::back_to_window(w)), load_more_button(w, info)],
         ),
-        Top::Generation(e) => strip(
-            format!("{label} · this is line 1 of {} — {} ({}) is on {}", f.name, e.name, log_core::units::format_bytes(e.size), shown_device_here(&f.device)),
+        // The file of the oldest line held, which may be a Rotated File read
+        // above the one followed; Load more reads on into the one before it.
+        Top::Generation { top, next } => strip(
+            format!("{label} · this is line 1 of {top} — {} ({}) is on {}", next.name, log_core::units::format_bytes(next.size), shown_device_here(&f.device)),
             ic::UP,
             false,
             "live-top",
-            vec![],
+            vec![load_more_button(w, info)],
         ),
         Top::Limit => strip(format!("{label} · holds {} lines, the Full Read Limit", grouped(info.limits.full)), ic::UP, false, "live-top", vec![open_full("live-open-full")]),
         Top::Cleared { at, freed } => strip(format!("{label} cleared {at} — {} lines freed; the file on {} is unchanged", grouped(*freed), shown_device_here(&f.device)), BIN, false, "live-top", vec![]),

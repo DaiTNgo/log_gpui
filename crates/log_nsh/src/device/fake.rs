@@ -1,8 +1,9 @@
 //! A Device in memory, for tests (feature `testing`).
 
 use super::*;
+use log_core::live::source::{EarlierFile, EarlierStart};
 use log_core::live::{BreakKind, SourceCommand, SourceEvent, SourceHandle, SourceStatus};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -52,6 +53,9 @@ pub struct FakeRemote {
     clock: std::sync::atomic::AtomicU64,
     /// Every [`Remote::stat_many`] asked: its Device and the paths, oldest first.
     pub stats: Mutex<Vec<(String, Vec<String>)>>,
+    /// A file followed from now on reads on into its Rotated Files on Load
+    /// more ([`FakeRemote::read_rotated`]).
+    rotated: AtomicBool,
 }
 
 /// One file or command a [`FakeRemote`] follows: what it sends and what the app told it.
@@ -134,6 +138,32 @@ impl FakeRemote {
     /// Calls `f` each time half of a file has been read (None: no more).
     pub fn at_half_read(&self, f: Option<Arc<dyn Fn() + Send + Sync>>) {
         *self.halfway.lock().unwrap() = f;
+    }
+
+    /// From now on (or no more) a file followed reads on into its Rotated
+    /// Files as earlier Generations, as log_core's Remote File source does:
+    /// once the file is held from its first line, the next Rotated File is
+    /// offered (`SourceEvent::EarlierAvailable`), and Load more reads its
+    /// lines above (`SourceEvent::Earlier`), newest Rotated File first, in
+    /// part when the window is full. Its Rotated Files are the files [`FakeRemote::put`]
+    /// in its folder as of when it is followed, by name (`app.log.1`, …).
+    pub fn read_rotated(&self, on: bool) {
+        self.rotated.store(on, Ordering::SeqCst);
+    }
+
+    /// The Rotated Files of `path` now, newest first, with their lines (empty ones left out).
+    fn rotated_of(&self, path: &str) -> VecDeque<(String, Vec<String>)> {
+        let dir = dir_of(path);
+        let base = &path[dir.len()..];
+        let files = self.files.lock().unwrap();
+        let here = files.iter().filter(|(p, _)| dir_of(p) == dir).map(|(p, b)| (p[dir.len()..].to_string(), b.len() as u64, None));
+        log_core::remote::rotated::order_rotated(base, here)
+            .into_iter()
+            .filter_map(|r| {
+                let lines: Vec<String> = String::from_utf8_lossy(files.get(&format!("{dir}{}", r.name))?).lines().map(str::to_string).collect();
+                (!lines.is_empty()).then_some((r.name, lines))
+            })
+            .collect()
     }
 
     pub fn set_upload_ms(&self, ms: u64) {
@@ -253,12 +283,27 @@ impl FakeRemote {
         if first > floor && !locked {
             let _ = events.try_send(SourceEvent::Break { kind: BreakKind::LeftWindow });
         }
+        // Its Rotated Files, newest first, when they are read (not from a Starting Time).
+        let rotated = match what {
+            Follow::File(p) if start.is_none() && self.rotated.load(Ordering::SeqCst) => Some(self.rotated_of(p)),
+            _ => None,
+        };
+        // Held from its first line: the newest Rotated File is offered.
+        if let Some(left) = rotated.as_ref().filter(|_| first == 0 && !locked) {
+            let _ = events.try_send(SourceEvent::EarlierAvailable(offer(left)));
+        }
         let told: Arc<Mutex<Vec<SourceCommand>>> = Arc::default();
         let held: Held = Arc::default();
         let (t2, tx, h2) = (told.clone(), events.clone(), held.clone());
         std::thread::spawn(move || {
             let mut cleared = false;
             let mut locked = locked;
+            // The Rotated Files not read yet, and the one read in part (its
+            // name, lines, and how many of them are still above those sent).
+            let mut rotated = rotated;
+            let mut reading: Option<(String, Vec<String>, usize)> = None;
+            // Lines of Rotated Files sent.
+            let mut earlier = 0usize;
             while let Ok(c) = command_rx.recv_blocking() {
                 t2.lock().unwrap().push(c.clone());
                 match c {
@@ -294,6 +339,41 @@ impl FakeRemote {
                             let bytes = older.iter().map(|l| l.len() as u32 + 1).collect();
                             let _ = tx.try_send(SourceEvent::Backfill { lines: older, generation: 0, bytes });
                         }
+                        // Held from its first line now: the newest Rotated File is offered.
+                        if let Some(left) = rotated.as_ref().filter(|_| first == 0) {
+                            let _ = tx.try_send(SourceEvent::EarlierAvailable(offer(left)));
+                        }
+                    }
+                    // Held from its first line: on into the Rotated Files,
+                    // each an earlier Generation above those held.
+                    SourceCommand::SetWindow(n) if !cleared && first == 0 && rotated.is_some() => {
+                        let left = rotated.as_mut().expect("checked");
+                        let mut room = n.saturating_sub(all.len() + earlier);
+                        while room > 0 {
+                            if reading.is_none() {
+                                let Some((name, lines)) = left.pop_front() else { break };
+                                let above = lines.len();
+                                reading = Some((name, lines, above));
+                            }
+                            let Some((name, lines, above)) = reading.as_mut() else { break };
+                            let take = room.min(*above);
+                            // Its first batch begins its Generation.
+                            let start = (*above == lines.len()).then(|| EarlierStart::new(name.clone(), None));
+                            let last_line_no = start.as_ref().map(|_| lines.len());
+                            let batch: Vec<String> = lines[*above - take..*above].to_vec();
+                            *above -= take;
+                            room -= take;
+                            earlier += take;
+                            let reached_start = *above == 0;
+                            let bytes = batch.iter().map(|l| l.len() as u32 + 1).collect();
+                            let _ = tx.try_send(SourceEvent::Earlier { start, lines: batch, bytes, last_line_no, reached_start });
+                            if reached_start {
+                                reading = None;
+                            }
+                        }
+                        // The next Rotated File, or none while one is read in part.
+                        let next = if reading.is_some() { None } else { offer(left) };
+                        let _ = tx.try_send(SourceEvent::EarlierAvailable(next));
                     }
                     _ => {}
                 }
@@ -302,6 +382,11 @@ impl FakeRemote {
         self.follows.lock().unwrap().push(FakeFollow { what: what.clone(), events, told, held });
         Ok(SourceHandle { events: event_rx, commands })
     }
+}
+
+/// The Rotated File Load more reads next among those `left` (newest first), as offered.
+fn offer(left: &VecDeque<(String, Vec<String>)>) -> Option<EarlierFile> {
+    left.front().map(|(name, lines)| EarlierFile::new(name.clone(), lines.iter().map(|l| l.len() as u64 + 1).sum(), false))
 }
 
 /// Where the Starting Time `start` begins among `lines` (each starting with
