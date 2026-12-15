@@ -38,7 +38,10 @@ use crate::marks::CellAt;
 use crate::kit::*;
 use crate::layers::{Paint, Span, hit_spans, render_layers};
 use crate::marks::{Bookmark, FpTab};
-use crate::search::{Compiled, hit_bg};
+use crate::search::{Compiled, ScanStep, Scanner, hit_bg, position_text, wrap_step};
+// Find's steps are Search's (`search::next_scan_step`).
+#[cfg(test)]
+use crate::search::{ScanStep as FindStep, next_scan_step as next_find_step};
 use crate::state::*;
 use log_core::filter::FilterPass;
 use log_core::rows::Rows;
@@ -50,13 +53,9 @@ use serde_json::{Value, json};
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 /// The most lines of a stack trace that follow their parent line.
 const MAX_TRACE: usize = 500;
-/// How long Find waits after the last key before it scans: typing a word
-/// scans once, not once per letter.
-const FIND_PAUSE: Duration = Duration::from_millis(100);
 
 /// A Focus Tab: its number and its Find (Search is the Log Space's,
 /// `Ws::query`). The open tab's Find is the signals of [`Fp`]; what is kept
@@ -355,42 +354,15 @@ pub(crate) fn find_in(rows: &[usize], cancel: &AtomicBool, hit: impl Fn(usize) -
     log_core::par::filter_parts(0..rows.len(), cancel, |part, out| out.extend(part.map(|i| rows[i]).filter(|&r| hit(r))))
 }
 
-/// What Find does when its text or the listed lines change.
-#[derive(Debug, PartialEq)]
-enum FindStep<C> {
-    /// Nothing: the hits and any scan under way stay.
-    Keep,
-    /// No Find: no hits.
-    Clear,
-    /// Scan the listed lines for `C`.
-    Scan(C),
-}
-
-/// The step for what is typed (`Err`: not a valid Find). Wrong text keeps
-/// the last valid Find, its hits and its pending scan, while the lines stay
-/// (`same_lines`); new lines (another Log Space, a Filter) are scanned for
-/// the last valid Find (`last_valid`, `None` before any).
-fn next_find_step<C: Clone>(typed: Result<Option<C>, ()>, same_lines: bool, last_valid: Option<&Option<C>>) -> FindStep<C> {
-    match typed {
-        Ok(None) => FindStep::Clear,
-        Ok(Some(c)) => FindStep::Scan(c),
-        Err(()) if same_lines => FindStep::Keep,
-        Err(()) => match last_valid {
-            None => FindStep::Keep,
-            Some(None) => FindStep::Clear,
-            Some(Some(c)) => FindStep::Scan(c.clone()),
-        },
-    }
-}
-
-/// Find's hits among the listed lines. Typing waits for a pause
-/// ([`FIND_PAUSE`]) before it scans, and a new Find stops the scan of the
-/// one before: keys typed fast never queue full scans behind each other.
-/// Text that is not a valid Find starts nothing and stops nothing.
+/// Find's hits among the listed lines: Search's scan ([`Scanner`]) over the
+/// lines the tab lists. Typing waits for a pause before it scans, and a new
+/// Find stops the scan of the one before: keys typed fast never queue full
+/// scans behind each other. Text that is not a valid Find starts nothing and
+/// stops nothing.
 fn find_hits(w: Ws) {
     let Ws { file, fp, root, .. } = w;
     // The lines Find last ran on, and the last valid Find.
-    let seen: std::rc::Rc<std::cell::RefCell<(Option<Listed>, Option<Option<Arc<Compiled>>>)>> = Default::default();
+    let scanner: Scanner<Listed> = Scanner::new(fp.find_run);
     effect(move || {
         let l = fp.listed.get();
         let text = fp.find.get();
@@ -398,46 +370,30 @@ fn find_hits(w: Ws) {
         let sp = file.get_untracked();
         let typed = Compiled::compile(&text, rx).map(|c| c.map(Arc::new)).map_err(|_| ());
         fp.find_bad.set(typed.is_err());
-        let step = {
-            let mut seen = seen.borrow_mut();
-            let same_lines = seen.0.as_ref() == Some(&l);
-            seen.0 = Some(l.clone());
-            if let Ok(c) = &typed {
-                seen.1 = Some(c.clone());
-            }
-            next_find_step(typed, same_lines, seen.1.as_ref())
+        let c = match scanner.next(typed, &l) {
+            ScanStep::Keep => return,
+            ScanStep::Clear => None,
+            ScanStep::Scan(c) => Some(c),
         };
-        let c = match step {
-            FindStep::Keep => return,
-            FindStep::Clear => None,
-            FindStep::Scan(c) => Some(c),
-        };
+        // Until its hits land the count says Find is still looking (`find_pending`).
         let seq = fp.find_seq.get_untracked() + 1;
         fp.find_seq.set(seq);
-        let Some(c) = c else {
-            fp.find_run.stop();
+        let (Some(c), Some(sp)) = (c, sp) else {
+            scanner.stop();
             fp.hits.set(Hits { seq, ..Hits::default() });
             return;
         };
-        let cancel = fp.find_run.start();
-        let Some(sp) = sp else { return };
+        let (space, c2, rows) = (sp.space.clone(), c.clone(), l.rows.clone());
         root.run(|| {
-            set_timeout(FIND_PAUSE, move || {
-                // Typed again since: that Find scans instead.
-                if fp.find_seq.get_untracked() != seq {
-                    return;
-                }
-                spawn(async move {
-                    let (space, c2, rows, stop) = (sp.space.clone(), c.clone(), l.rows.clone(), cancel.clone());
-                    let Ok(Some(hits)) = blocking(move || find_in(&rows, &stop, |r| space.line_text(r).is_some_and(|t| c2.is_match(&t)))).await else {
-                        return;
-                    };
-                    // Stopped or superseded since (a newer Find, other lines): never written.
-                    if crate::filter_hl::run_commits(&cancel, fp.find_seq.get_untracked(), seq) {
+            scanner.scan(
+                move |stop| find_in(&rows, stop, |r| space.line_text(r).is_some_and(|t| c2.is_match(&t))),
+                move |hits| {
+                    // Superseded since (other lines): never written.
+                    if fp.find_seq.get_untracked() == seq {
                         fp.hits.set(Hits { seq, compiled: Some(c), rows: Arc::new(hits) });
                     }
-                });
-            });
+                },
+            );
         });
     });
 }
@@ -954,25 +910,32 @@ pub fn export_lines(cx: &Ctx) -> Result<Value, String> {
 
 /// What the Find bar says, always a number: with no Find the lines listed
 /// ("1 204 lines", "1 line"); with a Find and the Find Filter off, the find
-/// ↑↓ is on among all of them ("3 of 41", or "41 finds" before ↑↓); with the
-/// Find Filter on, the lines it kept among those listed ("41 of 1 204 lines").
+/// ↑↓ is on among all of them ("3 of 41", or "41 finds" before ↑↓, as
+/// Search's count says it: `search::position_text`); with the Find Filter
+/// on, the lines it kept among those listed ("41 of 1 204 lines").
 pub fn count_text(finding: bool, find_filter: bool, at: Option<usize>, hits: usize, shown: usize, listed: usize) -> String {
     let lines = |n: usize| if n == 1 { "1 line".to_string() } else { format!("{} lines", spaced(n)) };
     match (finding, find_filter) {
         (false, _) => lines(shown),
         (true, true) => format!("{} of {}", spaced(shown), lines(listed)),
-        (true, false) => match at {
-            Some(i) => format!("{} of {}", spaced(i + 1), spaced(hits)),
-            None if hits == 1 => "1 find".to_string(),
-            None => format!("{} finds", spaced(hits)),
-        },
+        (true, false) => position_text(at, hits, "find", "finds"),
     }
 }
 
-/// [`count_text`] of the open tab now (tracked).
+/// Find's scan is under way: the Find was typed (or the lines changed) and
+/// its hits are not in yet (tracked).
+fn find_pending(fp: Fp) -> bool {
+    fp.find_seq.get() != fp.hits.with(|h| h.seq)
+}
+
+/// [`count_text`] of the open tab now (tracked). While Find's scan has found
+/// nothing yet it says so, as Search's count does.
 fn count_now(w: Ws) -> String {
     let fp = w.fp;
     let (finding, hits) = fp.hits.with(|h| (h.compiled.is_some(), h.rows.clone()));
+    if find_pending(fp) && hits.is_empty() {
+        return crate::search::SEARCHING.to_string();
+    }
     let at = fp.find_at.get().or(w.selected.get()).and_then(|r| hits.binary_search(&r).ok());
     count_text(finding, fp.find_filter.get(), at, hits.len(), fp.shown.with(|v| v.len()), fp.listed.with(|l| l.rows.len()))
 }
@@ -998,22 +961,8 @@ fn empty_text(w: Ws) -> Option<String> {
 pub fn find_step(w: Ws, forward: bool) {
     let fp = w.fp;
     let hits = fp.hits.get_untracked().rows;
-    if hits.is_empty() {
-        return;
-    }
     let from = fp.find_at.get_untracked().or(w.selected.get_untracked());
-    let i = match from {
-        Some(s) if forward => {
-            let p = hits.partition_point(|&r| r <= s);
-            if p >= hits.len() { 0 } else { p }
-        }
-        Some(s) => {
-            let p = hits.partition_point(|&r| r < s);
-            if p == 0 { hits.len() - 1 } else { p - 1 }
-        }
-        None if forward => 0,
-        None => hits.len() - 1,
-    };
+    let Some(i) = wrap_step(hits.len(), |r| hits.partition_point(|&h| h < r), from, forward) else { return };
     let row = hits[i];
     fp.find_at.set(Some(row));
     go(w, row);
@@ -1345,15 +1294,7 @@ fn find_field(w: Ws) -> View {
                     find_step(w, true);
                     history::note(w, Which::Find);
                 })
-                // ↑↓ in the field go from one hit to the next (keys of the field, not of
-                // the window: the window's ↑↓ belong to Search's field); while the
-                // history is open, its list takes them.
-                .on_key_press(move |k: &str| match k {
-                    _ if history::is_open(w, Which::Find) => {}
-                    "ArrowDown" => find_step(w, true),
-                    "ArrowUp" => find_step(w, false),
-                    _ => {}
-                })
+                // ↑↓ and ⇧Enter in the field are bound as Search's are (`search::install`).
                 .on_focus(move || {
                     w.hist.find_focused.set(true);
                     fp.find_focused.set(true);
