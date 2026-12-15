@@ -3035,6 +3035,7 @@ dependencies = [
  "chrono",
  "env_logger",
  "getrandom 0.4.4",
+ "globset",
  "log",
  "log_core",
  "log_nsh",

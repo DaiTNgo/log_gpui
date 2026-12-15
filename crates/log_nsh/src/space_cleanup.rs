@@ -129,7 +129,7 @@ pub fn clear(gone: &SpaceEntry, keep: &[SpaceEntry], copies: &Path, cache: &Path
                     }
                 }
             }
-            SourceSpec::Local(_) | SourceSpec::RemoteFile { .. } | SourceSpec::RemoteCommand { .. } | SourceSpec::LiveGlob { .. } => {}
+            SourceSpec::Local(_) | SourceSpec::RemoteFile { .. } | SourceSpec::RemoteCommand { .. } | SourceSpec::LiveGlob { .. } | SourceSpec::BrowserTab { .. } | SourceSpec::UrlPattern { .. } => {}
         }
     }
     deleted
@@ -251,6 +251,20 @@ mod tests {
         }
         assert!(store.lines_of(&alone.to_string_lossy()).is_none() && store.lines_of(&shared.to_string_lossy()).is_some());
         assert!(alone.exists() && shared.exists(), "the files themselves stay");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_browser_source_has_no_file_to_clear() {
+        let root = tmp("browser");
+        let copies = root.join("device-copies");
+        std::fs::create_dir_all(&copies).unwrap();
+        let gone = entry(1, vec![
+            SourceSpec::BrowserTab { device: "chrome-dev".into(), url: "http://localhost:3000/cart".into(), last_url: String::new() },
+            SourceSpec::UrlPattern { device: "chrome-dev".into(), pattern: "localhost:3000/*".into() },
+        ]);
+        assert_eq!(clear(&gone, &[], &copies, &root.join("archive-cache")), 0);
+        assert!(data_of(&gone.sources[0]).is_none() && data_of(&gone.sources[1]).is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
 

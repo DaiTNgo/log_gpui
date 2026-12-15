@@ -230,7 +230,11 @@ pub(crate) fn live_device(w: Ws, id: u64) -> Option<String> {
     w.spaces.with_untracked(|v| {
         v.iter().find(|e| e.id == id).and_then(|e| {
             e.sources.iter().find_map(|s| match s {
-                SourceSpec::RemoteFile { device, .. } | SourceSpec::RemoteCommand { device, .. } | SourceSpec::LiveGlob { device, .. } => Some(device.clone()),
+                SourceSpec::RemoteFile { device, .. }
+                | SourceSpec::RemoteCommand { device, .. }
+                | SourceSpec::LiveGlob { device, .. }
+                | SourceSpec::BrowserTab { device, .. }
+                | SourceSpec::UrlPattern { device, .. } => Some(device.clone()),
                 _ => None,
             })
         })

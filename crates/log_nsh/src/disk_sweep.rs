@@ -33,7 +33,8 @@ pub fn kept(spaces: &[SpaceEntry], cache: &Path) -> HashSet<PathBuf> {
                     keep.insert(log_core::archive_cache::entry_path(&dir, inner));
                 }
             }
-            SourceSpec::RemoteFile { .. } | SourceSpec::RemoteCommand { .. } | SourceSpec::LiveGlob { .. } => {}
+            // Live sources keep nothing in the copies or archive folders.
+            SourceSpec::RemoteFile { .. } | SourceSpec::RemoteCommand { .. } | SourceSpec::LiveGlob { .. } | SourceSpec::BrowserTab { .. } | SourceSpec::UrlPattern { .. } => {}
         }
     }
     keep
@@ -118,6 +119,17 @@ mod tests {
 
     fn copy_of(data: &Path) -> SourceSpec {
         SourceSpec::RemoteCopy { device: "web1".into(), path: "/app/app.log".into(), data_path: data.to_path_buf() }
+    }
+
+    #[test]
+    fn a_browser_source_keeps_no_file() {
+        let (root, _copies, cache) = config("browser");
+        let spaces = vec![entry(1, vec![
+            SourceSpec::BrowserTab { device: "chrome-dev".into(), url: "http://localhost:3000/cart".into(), last_url: String::new() },
+            SourceSpec::UrlPattern { device: "chrome-dev".into(), pattern: "localhost:3000/*".into() },
+        ])];
+        assert!(kept(&spaces, &cache).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
