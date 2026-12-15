@@ -106,7 +106,9 @@ impl Ws {
             out.push(Item { sub: None, label: "Add files…", sep: false, run: Box::new(move || self.open_picker_into(id)) });
         }
         let Some(sp) = self.space_of(id) else {
-            // Not read now (no tab): only what needs no file.
+            // Not read now (no tab): only what needs no file. A Live Glob can
+            // be stopped or resumed (Edit glob… needs its files read).
+            out.extend(crate::live::ui::glob_items(self, id, crate::live::edit::globs(self, id)).into_iter().filter(|it| !it.label.starts_with("Edit")));
             if self.name_of(id).is_some() {
                 let sep = !out.is_empty();
                 out.push(Item { sub: None, label: "Rename…", sep, run: Box::new(move || crate::space_ask::rename(self, Target::Space(id))) });

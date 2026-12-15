@@ -397,34 +397,73 @@ fn names_of(what: &[Follow]) -> Vec<String> {
         .collect()
 }
 
+thread_local! {
+    /// Each Live Glob's watch, by Live Log Space and `device:pattern`: a
+    /// watch started before the count changed ends (the glob was stopped,
+    /// edited, or watched anew).
+    static WATCHES: std::cell::RefCell<std::collections::HashMap<(u64, String), u64>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// The watch of the glob `pat` on `device` in the Live Log Space `id` now.
+fn watch_turn(id: u64, device: &str, pat: &str) -> u64 {
+    WATCHES.with(|m| m.borrow().get(&(id, format!("{device}:{pat}"))).copied().unwrap_or(0))
+}
+
+/// Ends the watch of the glob `pat` on `device` in the Live Log Space `id`
+/// (Stop watching, or Edit… gave it other values); the turn of the next one.
+pub(crate) fn end_watch(id: u64, device: &str, pat: &str) -> u64 {
+    WATCHES.with(|m| {
+        let mut m = m.borrow_mut();
+        let n = m.entry((id, format!("{device}:{pat}"))).or_insert(0);
+        *n += 1;
+        *n
+    })
+}
+
 /// Every "Look for new files every" seconds, while the Live Log Space `id`
 /// is open: files of the glob `pat` that are not followed yet join it, up to
 /// Files per Live Glob; the status bar says how many more wait. While no tab
 /// reads it (rule 44) it looks for nothing; read again, it looks at once
-/// ([`rescan`]).
+/// ([`rescan`]). A watch of the same glob started before ends.
 pub fn watch_glob(w: Ws, id: u64, device: String, pat: String) {
     let secs = w.set.prefs.with_untracked(|p| p.number("globScan")).max(1);
-    // Stopped since (its tab closed): this watch ends, even if it reads again.
+    let turn = end_watch(id, &device, &pat);
+    look_after(w, id, device, pat, turn, std::time::Duration::from_secs(secs));
+}
+
+/// Resume watching: looks for new files of the glob at once (those that
+/// appeared while it was stopped join), then as [`watch_glob`] does.
+pub fn watch_glob_now(w: Ws, id: u64, device: String, pat: String) {
+    let turn = end_watch(id, &device, &pat);
+    look_after(w, id, device, pat, turn, std::time::Duration::ZERO);
+}
+
+/// One look at the folder of the glob `pat` after `delay`, then the next,
+/// while this watch (`turn`) is the glob's and the Live Log Space reads
+/// (a stop since, its tab closed, ends it even if it reads again).
+fn look_after(w: Ws, id: u64, device: String, pat: String, turn: u64, delay: std::time::Duration) {
+    let secs = w.set.prefs.with_untracked(|p| p.number("globScan")).max(1);
     let stops = super::stops(id);
+    let still = move |device: &str, pat: &str| super::stops(id) == stops && watch_turn(id, device, pat) == turn;
     w.root.run(|| {
-        set_timeout(std::time::Duration::from_secs(secs), move || {
-            if !super::is_live(w, id) || super::stops(id) != stops {
+        set_timeout(delay, move || {
+            if !super::is_live(w, id) || !still(device.as_str(), pat.as_str()) {
                 return;
             }
             if super::is_hidden(id) {
-                watch_glob(w, id, device, pat);
+                look_after(w, id, device, pat, turn, std::time::Duration::from_secs(secs));
                 return;
             }
-            scan_glob(w, id, device, pat, Some(stops));
+            scan_glob(w, id, device, pat, Some((stops, turn)));
         })
     });
 }
 
 /// Looks once for files of the glob `pat` on `device` that are not followed
 /// yet by the Live Log Space `id`: they join it (without showing it when
-/// another tab shows). `again`: the watch's count of stops, to look again
-/// later ([`watch_glob`]) unless it stopped since.
-fn scan_glob(w: Ws, id: u64, device: String, pat: String, again: Option<u64>) {
+/// another tab shows). `again`: the watch's count of stops and its turn, to
+/// look again later ([`look_after`]) unless it stopped or was edited since.
+fn scan_glob(w: Ws, id: u64, device: String, pat: String, again: Option<(u64, u64)>) {
     let Some(d) = w.dev.get(&device) else { return };
     let dir = device::dir_of(&pat);
     let stops = super::stops(id);
@@ -439,7 +478,8 @@ fn scan_glob(w: Ws, id: u64, device: String, pat: String, again: Option<u64>) {
                 let room = cap.saturating_sub(followed.len());
                 let more = new.len().saturating_sub(room) + waiting;
                 let new: Vec<Follow> = new.into_iter().take(room).collect();
-                if super::is_live(w, id) && super::stops(id) == stops {
+                let current = again.is_none_or(|(_, t)| watch_turn(id, &device, &pat) == t);
+                if super::is_live(w, id) && super::stops(id) == stops && current {
                     if !new.is_empty() {
                         let n = new.len();
                         let what: Vec<(Follow, Option<String>)> = new.into_iter().map(|f| (f, None)).collect();
@@ -454,8 +494,12 @@ fn scan_glob(w: Ws, id: u64, device: String, pat: String, again: Option<u64>) {
                     }
                 }
             }
-            if again.is_some_and(|s| super::stops(id) == s) {
-                watch_glob(w, id, device, pat);
+            if let Some((s, t)) = again
+                && super::stops(id) == s
+                && watch_turn(id, &device, &pat) == t
+            {
+                let secs = w.set.prefs.with_untracked(|p| p.number("globScan")).max(1);
+                look_after(w, id, device, pat, t, std::time::Duration::from_secs(secs));
             }
         })
     });
@@ -668,7 +712,7 @@ fn on_device(q: &str, name: &str) -> String {
 }
 
 /// Devices whose files can be followed (SSH, for now).
-fn followable(w: Ws) -> Vec<Device> {
+pub(crate) fn followable(w: Ws) -> Vec<Device> {
     w.dev.list.get().into_iter().filter(|d| d.kind == device::Kind::Ssh).collect()
 }
 

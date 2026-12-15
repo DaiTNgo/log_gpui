@@ -130,6 +130,9 @@ pub struct LiveFile {
     /// it was followed. Only grows: a tab counts from where it was last
     /// shown (`live::new_errors`).
     pub errors: u64,
+    /// Edit… made it another file (another path or Device) since the last
+    /// build: the rows of that build at its place are the other file's lines.
+    swapped: bool,
 }
 
 fn joined(lines: &[String]) -> Vec<u8> {
@@ -169,6 +172,7 @@ impl LiveFile {
             asked: false,
             asks: 0,
             errors: 0,
+            swapped: false,
         }
     }
 
@@ -859,6 +863,48 @@ impl LiveSpace {
         Some(f.name)
     }
 
+    /// Edit… changed only the Starting Time of file `i`: it is the same
+    /// file, read again from scratch on `handle` (the lines it held go; a
+    /// Bookmark keeps them as no longer held). `false`: no such file.
+    pub fn reread(&mut self, i: usize, handle: SourceHandle) -> bool {
+        let window = self.limits.window;
+        let Some(f) = self.files.get_mut(i) else { return false };
+        f.restart(handle, window);
+        f.status = SourceStatus::Connecting;
+        f.asked = false;
+        f.asks = 0;
+        self.rebuild = true;
+        true
+    }
+
+    /// Edit… changed the path or Device of file `i`: `f` takes its place
+    /// (its place in the space, so its File View stays) and the old file
+    /// stops being followed. Its lines are another file's: they go, from
+    /// Bookmarks too ([`Self::same_file`]). The old file's name.
+    pub fn swap(&mut self, i: usize, mut f: LiveFile) -> Option<String> {
+        let old = self.files.get_mut(i)?;
+        old.send(SourceCommand::Close);
+        // Places among every line held only grow: a line of the new file is never taken for one of the old.
+        f.first = old.next_seq();
+        f.swapped = true;
+        let old = std::mem::replace(old, f);
+        self.rebuild = true;
+        self.apply_format();
+        Some(old.name)
+    }
+
+    /// Edit… of a Live Glob, in one change: `files` join, and those at the
+    /// places `out` (places now) are taken out, as Remove from Log Space
+    /// does (never the last file). The names of those taken out.
+    pub fn regroup(&mut self, files: Vec<LiveFile>, mut out: Vec<usize>) -> Vec<String> {
+        self.join(files, false);
+        out.sort_unstable();
+        out.dedup();
+        let mut gone: Vec<String> = out.into_iter().rev().filter_map(|i| self.remove(i)).collect();
+        gone.reverse();
+        gone
+    }
+
     pub fn close(&self) {
         for f in &self.files {
             f.send(SourceCommand::Close);
@@ -915,6 +961,9 @@ impl LiveSpace {
         self.had = p.had;
         self.built_first = p.first;
         self.removed.clear();
+        for f in &mut self.files {
+            f.swapped = false;
+        }
         self.rebuild = false;
         self.version += 1;
         Some(p.space)
@@ -967,7 +1016,8 @@ impl LiveSpace {
 
     /// Row `row` of the last build (or of file `part` alone, by its place
     /// then): its file now, its place among every line that file held, and
-    /// the number it shows with (1-based). None when its file was removed since.
+    /// the number it shows with (1-based). None when its file was removed
+    /// since, or Edit… made it another file.
     pub fn line_at(&self, row: usize, part: Option<usize>) -> Option<(usize, i64, usize)> {
         let space = self.built.as_ref()?;
         let (i, line) = match part {
@@ -975,7 +1025,14 @@ impl LiveSpace {
             None => space.place(row)?,
         };
         let seq = self.built_first.get(i)? + line as i64;
-        Some((self.file_now(i)?, seq, line + 1))
+        Some((self.same_file(i)?, seq, line + 1))
+    }
+
+    /// File `i` of the last build: its place now, while it is still the same
+    /// file; None when it was removed since, or Edit… gave its place another
+    /// file (another path or Device).
+    pub fn same_file(&self, i: usize) -> Option<usize> {
+        self.file_now(i).filter(|&n| !self.files.get(n).is_some_and(|f| f.swapped))
     }
 
     /// File `i` of the last build: its place now; None when it was removed since.
@@ -1110,6 +1167,75 @@ mod tests {
         assert_eq!((s.file_now(0), s.file_now(1), s.file_now(2)), (Some(0), None, Some(1)));
         s.build(8, 2);
         assert_eq!(s.file_now(1), Some(1), "counted from the new build");
+    }
+
+    #[test]
+    fn a_file_edited_to_another_path_keeps_its_place_but_not_its_lines() {
+        let mut s = LiveSpace::new("prod-2".into(), Limits::default());
+        let (a, tx_a, _ra) = fake(100);
+        let (b, tx_b, rx_b) = fake(100);
+        s.add(a);
+        s.add(b);
+        tx_a.try_send(SourceEvent::Tail { lines: lines(0, 2), generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+        tx_b.try_send(SourceEvent::Tail { lines: lines(10, 13), generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+        s.pump();
+        s.build(8, 2);
+        let before = s.files[1].next_seq();
+        let (mut c, tx_c, _rc) = fake(100);
+        c.name = "worker.log".into();
+        c.what = Follow::File("/var/log/worker.log".into());
+        assert_eq!(s.swap(1, c), Some("app.log".to_string()));
+        assert!(rx_b.try_recv().is_ok_and(|x| x == SourceCommand::Close), "the old file stops being followed");
+        assert_eq!(s.files.len(), 2);
+        assert_eq!(s.files[1].name, "worker.log", "in the old file's place");
+        // The last build's rows of the old file are no line of the new one; the other file's are.
+        let rows: Vec<_> = (0..5).map(|r| s.line_at(r, None).map(|l| l.0)).collect();
+        assert_eq!(rows.iter().filter(|x| **x == Some(1)).count(), 0, "{rows:?}");
+        assert_eq!(rows.iter().filter(|x| **x == Some(0)).count(), 2, "{rows:?}");
+        assert_eq!(s.same_file(1), None);
+        tx_c.try_send(SourceEvent::Tail { lines: lines(20, 21), generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+        s.pump();
+        let sp = s.build(8, 2).unwrap();
+        assert_eq!(sp.len(), 3, "the old file's lines went");
+        assert_eq!(s.same_file(1), Some(1), "after the build its rows are its own");
+        assert_eq!(s.files[1].next_seq(), before + 1, "places go on from the old file's");
+    }
+
+    #[test]
+    fn a_new_starting_time_reads_the_same_file_again() {
+        let (f, tx, rx) = fake(100);
+        let mut s = LiveSpace::new("prod-2".into(), Limits::default());
+        s.add(f);
+        tx.try_send(SourceEvent::Tail { lines: lines(0, 3), generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+        s.pump();
+        s.build(8, 2);
+        let line = s.line_at(0, None).unwrap();
+        let (tx2, events) = async_channel::unbounded();
+        let (commands, _rx2) = async_channel::unbounded();
+        assert!(s.reread(0, SourceHandle { events, commands }));
+        assert!(rx.try_recv().is_ok_and(|x| x == SourceCommand::Close), "the old source closes");
+        assert_eq!(s.line_at(0, None).map(|l| l.0), Some(0), "still the same file");
+        tx2.try_send(SourceEvent::Tail { lines: lines(0, 5), generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+        s.pump();
+        let sp = s.build(8, 2).unwrap();
+        assert_eq!(sp.len(), 5, "read again from scratch");
+        assert_eq!(s.row_held(line.0, line.1, None), None, "a line held before is no longer held: a Bookmark keeps it so");
+    }
+
+    #[test]
+    fn a_glob_edit_adds_before_it_takes_out() {
+        let mut s = LiveSpace::new("prod-3".into(), Limits::default());
+        let (a, _ta, _ra) = fake(100);
+        s.add(a);
+        let (b, _tb, _rb) = fake(100);
+        let mut b = b;
+        b.name = "b.log".into();
+        // The only file goes, a new one comes: the space is never left empty.
+        assert_eq!(s.regroup(vec![b], vec![0]), vec!["app.log".to_string()]);
+        assert_eq!(s.files.iter().map(|f| f.name.clone()).collect::<Vec<_>>(), vec!["b.log".to_string()]);
+        // Nothing comes: the last file stays.
+        assert!(s.regroup(Vec::new(), vec![0]).is_empty());
+        assert_eq!(s.files.len(), 1);
     }
 
     #[test]
