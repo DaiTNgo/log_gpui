@@ -72,7 +72,7 @@ A text file inside an Archive, added to a Static Log Space and shown as `<archiv
 _Avoid_: Extracted file, unpacked file.
 
 **Live Log Space**:
-A Log Space that follows files as they are written, on one timeline, all from one place: either Local Live Files on this computer, or Remote Files and Remote Commands on one Device. It never mixes Devices, nor this computer with a Device; files from elsewhere go into another Live Log Space. Its files are read-only and keep receiving new lines while one of its tabs is open, shown or not: a Remote Command loses no line while another tab is shown, at the cost of reading and laying out lines nobody sees. Closing its last tab stops them and lets go of a connection to a Device that nothing else uses. It is made by choosing "Live" on the New Log Space switch.
+A Log Space that follows files as they are written, on one timeline, all from one place: either Local Live Files on this computer, or Remote Files and Remote Commands on one Device. It never mixes Devices, nor this computer with a Device; files from elsewhere go into another Live Log Space. Its files are read-only and keep receiving new lines while one of its tabs is the open tab; leaving the tab stops them but keeps the connection to the Device, unless the tab has Watch on or the Log Space has a Remote Command (those keep reading while a tab of it is open). It is made by choosing "Live" on the New Log Space switch.
 _Avoid_: Remote Log Space, remote space, tail space, SSH space, server space, remote tab.
 
 **Local Live File**:
@@ -176,6 +176,14 @@ _Avoid_: Tail, auto-scroll, stick to bottom.
 **Pause**:
 A switch that stops a Log Space from taking in new lines from its files. While paused, the view, Filter and Bottom View do not change.
 _Avoid_: Freeze, stop, tail off.
+
+**Watch**:
+A switch on a Live Log Space's tab, from its menu or the status bar, that keeps the tab reading while another tab is shown, instead of stopping as a tab left does. A tab with Watch is never Warm or Dormant, shows the Watch sign, and counts the new lines of LEVEL ERROR and above (whatever its Filter) since it was last seen, in red beside the sign. At most 3 tabs have Watch at once; it is kept with the tab across restarts and goes when the tab closes. A Live Log Space with a Remote Command reads this way on its own, shows the same sign, has no switch and is not counted in the 3.
+_Avoid_: Background, keep alive, pin, follow in background.
+
+**New Lines Sign**:
+The mark on a Live tab left without Watch, saying one of its files grew since it was left. It is learned from the files' sizes alone, every few seconds, never by reading a line, and goes when the tab is seen. A tab shows one sign at most: Compare, then Watch, then New Lines, then the Live dot.
+_Avoid_: Unread badge, notification dot, activity indicator.
 
 **Break**:
 A labelled divider drawn between two rows where a file's lines stop being continuous, such as when the file was rotated or truncated, or the connection to its Device was lost and regained. It is not a row: it has no line number, is never a Match, never passes or fails Filter, and is never copied.
@@ -542,7 +550,7 @@ L29. **Closing The Device Tab Disconnects**: The Devices list says only what eac
 41. **A Jump Never Narrows**: Go to Time, next/previous Match and next/previous error only move the current line. They never change Search, Filter, the Time Range or which lines the view and the Bottom View show, and what is typed in the Go to bar is not remembered.
 42. **Reading Never Blocks**: Opening a file, Search, a Filter or Highlight Rule Custom Value, a new Detected Field and another Log Format all run in the background with progress; results show as they come, and the view can always be read and scrolled.
 43. **Text Stays On Disk**: The app never holds the text of every line in memory: only the lines shown and a small set around them. A Remote File's lines are on disk in its Remote Cache (L10).
-44. **Only The Open Tab Reads**: When the app opens only the chosen tab is read; every other tab is a Dormant Tab. Only the open tab reads: a tab the user leaves stops reading at once. Its Line Indexes stay in memory as a Warm Tab while they fit in the Warm Tab Budget, the tab left longest ago going Dormant first; a Dormant Tab reads its files again when chosen (a Remote File from its Remote Cache, then only what is new on the Device). Closing the last tab that shows files of a Device ends the connection to it.
+44. **Only The Open Tab Reads**: When the app opens only the chosen tab is read; every other tab is a Dormant Tab. Only the open tab reads: a tab the user leaves stops reading at once, but for two kinds that keep reading while open: a Live tab with Watch on, and a Live Log Space with a Remote Command (stopping a command loses its lines) (ADR-0026). Its Line Indexes stay in memory as a Warm Tab while they fit in the Warm Tab Budget, the tab left longest ago going Dormant first; a Dormant Tab reads its files again when chosen (a Remote File from its Remote Cache, then only what is new on the Device). Closing the last tab that shows files of a Device ends the connection to it.
 45. **Syntax Color Sits Lowest**: Text is painted, from the top, by a Marker, a Highlight Rule, a Search Match, a Text Highlight, Syntax Color or a Value Color (they color different cells), then the default color. A higher paint covers a lower one only over the characters (or cell) it covers. Turning off Search Highlight or Syntax Color changes nothing about the other, nor about which lines Match. Only the lines on screen are tokenized, and at most their first 4096 bytes.
 46. **Lines And Text Are Selected Apart**: The Gutter makes a Line Selection; a drag in cells selects text. Selecting either opens nothing. Line Selections are for copying lines and Bookmarks; selected text, inside one cell, is for copying, Markers and Text Highlights.
 47. **A Marker Stays In One Line**: A Marker never spans lines. Marking a stretch of several lines is done by making them a Bookmark.

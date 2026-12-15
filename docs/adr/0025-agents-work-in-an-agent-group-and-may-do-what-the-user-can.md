@@ -30,7 +30,7 @@ The user wants an agent to be able to do everything in the app, and to look into
 
 ## Considered Options
 
-- **A copy of the Log Space for the agent**: rejected, a Live Log Space listens in one place only (L22), so the copy fails where agents are most wanted.
+- **A copy of the Log Space for the agent**: rejected, a copy reads every file a second time and opens a second connection to each Device, and what the agent marks would not show in the user's Log Space.
 - **A view the user cannot see**: rejected, the user wants to watch the agent work.
 - **The group as the limit of what the agent may change**: rejected by the user; the three switches are the limit, the group is for working side by side.
 - **A default target** (the user's tab, or the agent's last tab): rejected, a wrong default changes the user's screen in the middle of the agent's own work.
@@ -42,5 +42,6 @@ The user wants an agent to be able to do everything in the app, and to look into
 
 - The work that computes Search, Filter and a Focus Tab's lines moves off the window's signals onto a view, so it runs for a tab that is not shown. The Search cancel counter and the writer of `spaces.json`, one each for the whole app today, are kept per view.
 - An Agent Tab counts as a tab, so its Log Space stays loaded; each view with a Filter costs memory by the line, which is why groups and tabs are capped.
+- As built, a Log Space with an Agent Tab is kept read, and a Live one keeps listening, until the Agent Tab closes. That goes against rule 44 (Only The Open Tab Reads) and the decision of 2026-12-13 that nothing reads unseen unless the user turned it on. Decided 2026-12-15: an Agent Tab that is not shown reads only while a call runs on it, and an agent that must keep listening turns on Watch (`watch` of `open_tab`), within the same limit of three as the user. This is done in the change `live-tab-watch`; until then Agent Tabs are an exception to rule 44.
 - With Allow control an agent can Clear a Live Log Space or change Settings while the user looks elsewhere. The status bar's note and Undo are what the user has; Clear cannot be fully undone.
 - The user's tab still forgets its selected line and scroll on a tab switch; only Agent Tabs keep the selected line.
