@@ -47,7 +47,7 @@ mod tic {
 pub fn right_dock(w: Ws, name: String) -> impl IntoElement {
     let devs = w.dev;
     let n = name.clone();
-    let shows = computed(move || devs.rt_with(&n, |rt| rt.dock && rt.view == DView::Shell) && devs.get(&n).is_some_and(|d| d.supported()));
+    let shows = computed(move || devs.rt_with(&n, |rt| rt.dock && rt.view == DView::Shell) && devs.get(&n).is_some_and(|d| d.supported() && d.kind.has_files()));
     when(move || shows.get(), move || {
         let n = name.clone();
         let panel = computed(move || devs.rt_with(&n, |rt| (rt.panel, matches!(rt.conn, Conn::On | Conn::Lost))));

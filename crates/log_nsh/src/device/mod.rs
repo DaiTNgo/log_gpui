@@ -35,16 +35,19 @@ pub enum Kind {
     Adb,
     Serial,
     Telnet,
+    /// A Chromium browser reached over its remote debugging port (CDP).
+    Browser,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 4] = [Kind::Ssh, Kind::Adb, Kind::Serial, Kind::Telnet];
+    pub const ALL: [Kind; 5] = [Kind::Ssh, Kind::Adb, Kind::Serial, Kind::Telnet, Kind::Browser];
     pub fn label(self) -> &'static str {
         match self {
             Kind::Ssh => "SSH",
             Kind::Adb => "ADB",
             Kind::Serial => "Serial",
             Kind::Telnet => "Telnet",
+            Kind::Browser => "Browser",
         }
     }
     pub fn word(self) -> &'static str {
@@ -53,6 +56,7 @@ impl Kind {
             Kind::Adb => "adb",
             Kind::Serial => "serial",
             Kind::Telnet => "telnet",
+            Kind::Browser => "browser",
         }
     }
     pub fn help(self) -> &'static str {
@@ -61,13 +65,26 @@ impl Kind {
             Kind::Adb => "Reads logcat, and files on the device through adb.",
             Kind::Serial => "Reads whatever the device prints on the port.",
             Kind::Telnet => "Runs a command after signing in; its output is the log.",
+            Kind::Browser => "Reads the Console of the tabs of Chrome or Edge.",
         }
     }
-    /// Whether a Device of this type runs Terminal Commands (and connects at
-    /// all): only SSH for now. The one place that says so: [`Device::supported`],
-    /// the Commands tab's "Connection Types" row and the run errors ask here.
+    /// Whether a Device of this type has a Device Shell (`ssh`, `adb shell`):
+    /// only SSH and ADB. Serial, Telnet and Browser have none, so their tab is
+    /// the part that chooses what to read, and a Live Log Space that follows
+    /// them has no Terminal. The one place that says so.
+    pub fn has_shell(self) -> bool {
+        matches!(self, Kind::Ssh | Kind::Adb)
+    }
+    /// Whether a Device of this type has Device Files (and Transfers): only
+    /// SSH and ADB.
+    pub fn has_files(self) -> bool {
+        matches!(self, Kind::Ssh | Kind::Adb)
+    }
+    /// Whether a Device of this type runs Terminal Commands: only SSH and
+    /// ADB. The Commands tab's "Connection Types" row, "Run on" and the run
+    /// errors ask here.
     pub fn runs_commands(self) -> bool {
-        self == Kind::Ssh
+        matches!(self, Kind::Ssh | Kind::Adb)
     }
     /// Whether this Connection Type is built: only SSH for now. The one
     /// place that says so (devices-review 04): Add Device shows the others
@@ -150,6 +167,7 @@ impl Device {
             port: match kind {
                 Kind::Telnet => 23,
                 Kind::Adb => 5555,
+                Kind::Browser => 9222,
                 _ => 22,
             },
             server_id: None,
@@ -185,7 +203,15 @@ impl Device {
             Kind::Adb => format!("adb · Wi-Fi · {}:{}", self.host, self.port),
             Kind::Serial => format!("{} · {} 8N1", self.serial_port, self.baud),
             Kind::Telnet => format!("telnet {}:{}", self.host, self.port),
+            Kind::Browser => self.browser_addr(),
         }
+    }
+
+    /// Browser: `host:port` of the remote debugging port (the host is
+    /// 127.0.0.1 when none is written).
+    fn browser_addr(&self) -> String {
+        let host = if self.host.is_empty() { "127.0.0.1" } else { self.host.as_str() };
+        format!("{host}:{}", self.port)
     }
 
     /// The tooltip of its row in the dock.
@@ -208,6 +234,7 @@ impl Device {
             Kind::Adb if self.host.is_empty() => self.adb_serial.clone(),
             Kind::Serial => format!("{} {}", self.serial_port, self.baud),
             Kind::Adb | Kind::Telnet => format!("{}:{}", self.host, self.port),
+            Kind::Browser => self.browser_addr(),
         }
     }
 
@@ -221,6 +248,7 @@ impl Device {
             Kind::Adb => format!("{}:{}", self.host, self.port),
             Kind::Serial => self.serial_port.rsplit('/').next().unwrap_or(&self.serial_port).to_string(),
             Kind::Telnet => format!("{}{}", self.host, port(23)),
+            Kind::Browser => self.browser_addr(),
         }
     }
 
@@ -255,10 +283,12 @@ impl Device {
         name == "device" || name == "user" || self.var(name).is_some()
     }
 
-    /// Only Devices of a type that runs commands (SSH for now) connect: ADB,
-    /// Serial and Telnet are saved and set up, not read ([`Kind::runs_commands`]).
+    /// Only Devices of a type that is built (SSH for now) connect: ADB,
+    /// Serial, Telnet and Browser are saved and set up, not read
+    /// ([`Kind::built`]). What a connected one has (a Shell, Files, commands)
+    /// is [`Kind::has_shell`], [`Kind::has_files`] and [`Kind::runs_commands`].
     pub fn supported(&self) -> bool {
-        self.kind.runs_commands()
+        self.kind.built()
     }
 }
 
@@ -453,11 +483,37 @@ mod tests {
     }
 
     #[test]
-    fn only_ssh_runs_commands() {
-        assert_eq!(Kind::command_kinds(), vec![Kind::Ssh]);
+    fn only_ssh_and_adb_have_a_shell_files_and_run_commands() {
+        assert_eq!(Kind::ALL.len(), 5);
+        assert_eq!(Kind::command_kinds(), vec![Kind::Ssh, Kind::Adb]);
         for k in Kind::ALL {
-            assert_eq!(Device::new("x", k).supported(), k.runs_commands());
+            let ssh_or_adb = matches!(k, Kind::Ssh | Kind::Adb);
+            assert_eq!((k.has_shell(), k.has_files(), k.runs_commands()), (ssh_or_adb, ssh_or_adb, ssh_or_adb), "{k:?}");
+            // Connecting at all is only what is built.
+            assert_eq!(Device::new("x", k).supported(), k.built());
         }
+        assert_eq!((Kind::Browser.label(), Kind::Browser.word()), ("Browser", "browser"));
+        assert!(!Kind::Browser.help().is_empty());
+    }
+
+    #[test]
+    fn a_browser_device_is_reached_at_host_and_port() {
+        let mut d = Device::new("chrome-dev", Kind::Browser);
+        assert_eq!(d.port, 9222);
+        assert_eq!(d.short(), "127.0.0.1:9222");
+        d.host = "10.0.0.5".into();
+        assert_eq!(d.copy_address(), "10.0.0.5:9222");
+        assert!(d.matches("browser chrome"));
+    }
+
+    #[test]
+    fn an_old_devices_json_with_four_kinds_still_reads() {
+        for k in ["Ssh", "Adb", "Serial", "Telnet"] {
+            let e: Extra = serde_json::from_str(&format!(r#"{{"name":"x","kind":"{k}"}}"#)).unwrap();
+            assert_eq!(format!("{:?}", e.kind), k);
+        }
+        let e: Extra = serde_json::from_str(r#"{"name":"edge","kind":"Browser","host":"127.0.0.1","port":9222}"#).unwrap();
+        assert_eq!(e.kind, Kind::Browser);
     }
 
     #[test]

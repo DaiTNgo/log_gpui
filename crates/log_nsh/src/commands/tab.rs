@@ -303,8 +303,8 @@ fn edit_body(w: Ws, page: String) -> View {
 }
 
 /// "Connection Types" (the types ticked) and "Ask before running", saved as
-/// they are ticked. Only types that can run commands are offered, and the row
-/// shows only when two or more can (today only SSH can: it is not shown).
+/// they are ticked. Only types that can run commands are offered (SSH and
+/// ADB), and the row shows only when two or more can.
 /// Types from a hand-written file that name only types that cannot run
 /// commands are said in the row's place, with Clear; the file keeps them
 /// until then. ("Runs on" is the Devices of a Command Set, in the Commands

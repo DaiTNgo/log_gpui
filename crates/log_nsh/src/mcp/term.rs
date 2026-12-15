@@ -74,7 +74,7 @@ pub fn device_for(w: Ws, view: ViewId, args: &Value) -> Option<String> {
         return Some(d.to_string());
     }
     let id = w.view(view)?.file.with_untracked(|f| f.as_ref().map(|f| f.id))?;
-    untracked(|| crate::live::device_of(w, id)).filter(|d| d != crate::os_words::LOCAL_DEVICE)
+    untracked(|| crate::live::device_of(w, id)).and_then(|d| w.dev.list.with_untracked(|l| crate::terminal::shell_device(&d, l)))
 }
 
 /// Why an agent never runs `/name`: it asks before running (itself, or a
