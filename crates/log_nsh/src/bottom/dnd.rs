@@ -29,7 +29,7 @@ const BETWEEN_DOCKS_W: f32 = 360.0;
 /// Group drag activation and live relayout thresholds.
 const DRAG_SLOP: f32 = 8.0;
 const LONG_PRESS_MS: u64 = 200;
-const MERGE_INSET: f32 = 40.0;
+const MERGE_INSET: f32 = 16.0;
 
 /// State machine for dragging a group box (`fp`, `bm`, `term`, `insp`).
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -211,7 +211,7 @@ fn live_relayout(w: Ws, k: FpTab, x: f32, y: f32) {
     let center_at = b.center_at.get_untracked();
     let part_at = b.part_at.get_untracked();
     let group_at = b.group_at.get_untracked();
-    let in_rail = y <= rail_bottom && center_at.is_some_and(|c| x >= c.x - 16.0 && x <= c.x + c.w + 16.0);
+    let in_rail = y <= rail_bottom && center_at.is_some_and(|c| x >= c.x - 24.0 && x <= c.x + c.w + 24.0);
 
     let l = b.layout.get_untracked();
     let k_place = l.place(k);
@@ -220,18 +220,16 @@ fn live_relayout(w: Ws, k: FpTab, x: f32, y: f32) {
     let tab_groups: Vec<FpTab> = l.order.into_iter().filter(|&g| present(w, g) && l.place(g) == Place::Tab).collect();
 
     if k_place == Place::Tab {
-        if tab_groups.len() >= 2 {
-            // Detach to empty Left.
-            if on_left.is_empty() && ((y > rail_bottom && x < bv.x + bv.w * 0.25) || (in_rail && tab_groups.first() == Some(&k) && x < bv.x + 72.0)) {
+        if tab_groups.len() >= 2 && y > rail_bottom {
+            // Detach to empty Left (only when pulled down into the body so tab-row sorting never detaches by mistake).
+            if on_left.is_empty() && x < bv.x + bv.w * 0.25 {
                 b.layout.update(|l| *l = l.detach_to_side(k, Place::Left, None));
                 focus_part(w, k);
                 bump_meas_gen_and_share(w);
                 return;
             }
             // Detach to empty Right.
-            let right_strip = (bv.w * 0.20).clamp(140.0, 260.0);
-            let last_tab_right = tab_groups.last().and_then(|&last| group_at[idx(last)]).map_or(f32::INFINITY, |r| r.x + r.w);
-            if on_right.is_empty() && ((y > rail_bottom && x > bv.x + bv.w * 0.75) || (in_rail && x > bv.x + bv.w - right_strip && x > last_tab_right + 32.0)) {
+            if on_right.is_empty() && x > bv.x + bv.w * 0.75 {
                 b.layout.update(|l| *l = l.detach_to_side(k, Place::Right, None));
                 focus_part(w, k);
                 bump_meas_gen_and_share(w);
@@ -293,6 +291,19 @@ fn live_relayout(w: Ws, k: FpTab, x: f32, y: f32) {
                     let o_mid_x = r.x + r.w * 0.5;
                     if (k_pos < o_pos && x > o_mid_x) || (k_pos > o_pos && x < o_mid_x) {
                         b.layout.update(|l| *l = l.swap_order(k, o));
+                        if let Some(rk) = group_at[idx(k)] {
+                            // Update `group_at` analytically so rapid multi-tab sorting stays instant without waiting for async measure.
+                            let left_x = rk.x.min(r.x);
+                            let (new_k_x, new_o_x) = if k_pos < o_pos {
+                                (left_x + r.w + sp::MD, left_x)
+                            } else {
+                                (left_x, left_x + rk.w + sp::MD)
+                            };
+                            b.group_at.update(|a| {
+                                a[idx(k)] = Some(Rect { x: new_k_x, ..rk });
+                                a[idx(o)] = Some(Rect { x: new_o_x, ..r });
+                            });
+                        }
                         schedule_measure(w);
                         return;
                     }
@@ -332,7 +343,7 @@ fn live_relayout(w: Ws, k: FpTab, x: f32, y: f32) {
             }
         }
 
-        // Fallback when no Tab/Window center column exists: merge into Tab over the middle of another side column's rail.
+        // Fallback when no Tab/Window center column exists: merge into Tab over another side column's rail.
         if center_at.is_none() && y <= rail_bottom {
             for o in on_left.iter().chain(on_right.iter()).copied().filter(|&o| o != k) {
                 if let Some(r) = part_at[idx(o)] {
