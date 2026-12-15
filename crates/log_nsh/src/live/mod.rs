@@ -473,12 +473,18 @@ pub fn reopen(w: Ws, id: u64) {
     let Some((name, sources)) = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| (e.name.clone(), e.sources.clone()))) else { return };
     let mut by_device: Vec<(String, Vec<(Follow, Option<String>)>)> = Vec::new();
     let mut globs = Vec::new();
+    let mut browsers: Vec<SourceSpec> = Vec::new();
     for s in sources {
         let (device, what) = match s {
             SourceSpec::RemoteFile { device, path, starting_time } => (device, (Follow::File(path), starting_time)),
             SourceSpec::RemoteCommand { device, command } => (device, (Follow::Command(command), None)),
             SourceSpec::LiveGlob { device, dir, pattern, stopped, files } => {
                 globs.push((device, dir, pattern, stopped, files));
+                continue;
+            }
+            // Browser Console sources: a tab or a URL Pattern of a Browser Device.
+            b @ (SourceSpec::BrowserTab { .. } | SourceSpec::UrlPattern { .. }) => {
+                browsers.push(b);
                 continue;
             }
             _ => continue,
@@ -488,7 +494,7 @@ pub fn reopen(w: Ws, id: u64) {
             None => by_device.push((device, vec![what])),
         }
     }
-    if by_device.is_empty() && globs.is_empty() {
+    if by_device.is_empty() && globs.is_empty() && browsers.is_empty() {
         w.say(format!("Could not open {name}: it follows nothing"));
         return;
     }
@@ -498,6 +504,27 @@ pub fn reopen(w: Ws, id: u64) {
     for (device, dir, pattern, stopped, files) in globs {
         picker::reopen_glob(w, id, device, dir, pattern, stopped, files);
     }
+    if !browsers.is_empty()
+        && let Err(e) = start_browser_sources(w, id, &browsers)
+    {
+        log::warn!("Browser Console sources not started in Live Log Space {id}: {e}");
+        w.say(e);
+    }
+}
+
+/// Starts the Browser Console sources `sources` (`SourceSpec::BrowserTab` and
+/// `SourceSpec::UrlPattern`) in the Live Log Space `id`: a source per tab,
+/// found again by its latest URL, or by its pattern, on the Device's browser.
+///
+/// TODO(browser-console, wiring of tasks 3-5): `log_core`'s `BrowserHub` and
+/// `BrowserConsoleSource` are not built into the app yet, so nothing is
+/// started: it says so (an Err, not a panic) and the Log Space keeps its
+/// sources and its lines. When they are, this connects the Device's hub, picks
+/// each tab (`device::browser_url::pick_tab`, `UrlMatcher`) and follows it as
+/// `follow_with` does a Remote Command.
+fn start_browser_sources(_w: Ws, _id: u64, sources: &[SourceSpec]) -> Result<(), String> {
+    let labels: Vec<String> = sources.iter().map(SourceSpec::label).collect();
+    Err(format!("Reading a browser's console is not available yet: {} stays as it was", labels.join(", ")))
 }
 
 /// The Live Log Space `id` stops reading (its last tab closed, or it was
@@ -574,7 +601,11 @@ fn sources_devices(w: Ws, id: u64) -> Vec<String> {
                 e.sources
                     .iter()
                     .filter_map(|s| match s {
-                        SourceSpec::RemoteFile { device, .. } | SourceSpec::RemoteCommand { device, .. } | SourceSpec::LiveGlob { device, .. } => Some(device.clone()),
+                        SourceSpec::RemoteFile { device, .. }
+                        | SourceSpec::RemoteCommand { device, .. }
+                        | SourceSpec::LiveGlob { device, .. }
+                        | SourceSpec::BrowserTab { device, .. }
+                        | SourceSpec::UrlPattern { device, .. } => Some(device.clone()),
                         _ => None,
                     })
                     .collect()

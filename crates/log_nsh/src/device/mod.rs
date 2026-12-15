@@ -11,6 +11,8 @@
 //! The model is here; [`store`] keeps it, [`remote`] is what goes over the
 //! network, [`ssh`] and `fake` are its two sides.
 
+pub mod browser_launch;
+pub mod browser_url;
 mod remote;
 mod ssh;
 mod store;
