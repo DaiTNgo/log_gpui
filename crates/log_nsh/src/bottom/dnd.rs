@@ -40,13 +40,18 @@ pub(super) enum DragState {
         group: FpTab,
         x: f32,
         y: f32,
-        grab_dx: f32,
-        grab_dy: f32,
-        proxy_w: f32,
-        proxy_h: f32,
         snap_layout: Layout,
         snap_tab: FpTab,
     },
+}
+
+fn drag_label(k: FpTab) -> &'static str {
+    match k {
+        FpTab::Focus => "Focus",
+        FpTab::Bookmarks => "Bookmarks",
+        FpTab::Terminal => "Terminal",
+        FpTab::Inspector => "Inspector",
+    }
 }
 
 /// What a held splitter moves, and its size when it was taken (a side
@@ -405,21 +410,12 @@ fn inside(r: Rect, x: f32, y: f32) -> bool {
     x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
 }
 
-fn enter_dragging(w: Ws, group: FpTab, x0: f32, y0: f32, x: f32, y: f32) {
+fn enter_dragging(w: Ws, group: FpTab, x: f32, y: f32) {
     let b = w.bottom;
-    let rect = b.group_at.get_untracked()[idx(group)].or_else(|| b.strip_at.get_untracked()[idx(group)]);
-    let (proxy_w, proxy_h, grab_dx, grab_dy) = match rect {
-        Some(r) => (r.w, r.h, (x0 - r.x).clamp(0.0, r.w), (y0 - r.y).clamp(0.0, r.h)),
-        None => (120.0, size::BOTTOM_TAB_H, 40.0, size::BOTTOM_TAB_H * 0.5),
-    };
     b.drag.set(DragState::Dragging {
         group,
         x,
         y,
-        grab_dx,
-        grab_dy,
-        proxy_w,
-        proxy_h,
         snap_layout: b.layout.get_untracked(),
         snap_tab: b.tab.get_untracked(),
     });
@@ -440,7 +436,7 @@ fn start_pending(w: Ws, k: FpTab, x: f32, y: f32) {
             return;
         }
         if let DragState::Pending { group, x0, y0, .. } = b.drag.get_untracked() {
-            enter_dragging(w, group, x0, y0, x0, y0);
+            enter_dragging(w, group, x0, y0);
         }
     });
 }
@@ -477,11 +473,11 @@ pub(super) fn bottom_touch(w: Ws, e: &TouchEvent) {
             DragState::Idle => {}
             DragState::Pending { group, x0, y0, .. } => {
                 if (x - x0).hypot(y - y0) >= DRAG_SLOP {
-                    enter_dragging(w, group, x0, y0, x, y);
+                    enter_dragging(w, group, x, y);
                 }
             }
-            DragState::Dragging { group, grab_dx, grab_dy, proxy_w, proxy_h, snap_layout, snap_tab, .. } => {
-                b.drag.set(DragState::Dragging { group, x, y, grab_dx, grab_dy, proxy_w, proxy_h, snap_layout, snap_tab });
+            DragState::Dragging { group, snap_layout, snap_tab, .. } => {
+                b.drag.set(DragState::Dragging { group, x, y, snap_layout, snap_tab });
                 if b.meas_ready.get_untracked() == b.meas_gen.get_untracked() {
                     live_relayout(w, group, x, y);
                 }
@@ -504,8 +500,8 @@ fn overlay_touch(w: Ws, e: &TouchEvent) {
     let b = w.bottom;
     match e.phase {
         TouchPhase::Move => {
-            if let DragState::Dragging { group, grab_dx, grab_dy, proxy_w, proxy_h, snap_layout, snap_tab, .. } = b.drag.get_untracked() {
-                b.drag.set(DragState::Dragging { group, x, y, grab_dx, grab_dy, proxy_w, proxy_h, snap_layout, snap_tab });
+            if let DragState::Dragging { group, snap_layout, snap_tab, .. } = b.drag.get_untracked() {
+                b.drag.set(DragState::Dragging { group, x, y, snap_layout, snap_tab });
                 if b.meas_ready.get_untracked() == b.meas_gen.get_untracked() {
                     live_relayout(w, group, x, y);
                 }
@@ -648,38 +644,37 @@ pub fn grab_cursor(w: Ws) -> impl IntoElement {
             let proxy = view()
                 .absolute()
                 .left(move || px(match w.bottom.drag.get() {
-                    DragState::Dragging { x, grab_dx, .. } => x - grab_dx,
+                    DragState::Dragging { x, .. } => x - 120.0,
                     _ => 0.0,
                 }))
                 .top(move || px(match w.bottom.drag.get() {
-                    DragState::Dragging { y, grab_dy, .. } => y - grab_dy,
+                    DragState::Dragging { y, .. } => y - 16.0,
                     _ => 0.0,
                 }))
-                .w(move || px(match w.bottom.drag.get() {
-                    DragState::Dragging { proxy_w, .. } => proxy_w,
-                    _ => 0.0,
-                }))
-                .h(move || px(match w.bottom.drag.get() {
-                    DragState::Dragging { proxy_h, .. } => proxy_h,
-                    _ => size::BOTTOM_TAB_H,
-                }))
-                .flex_row()
+                .w(px(240.0))
+                .h(px(32.0))
                 .items_center()
-                .px(px(sp::XL))
-                .bg(rgb(pal::BG.get()))
-                .border(px(1.5))
-                .border_color(rgb(pal::ACCENT.get()))
-                .rounded(px(radius::SM))
-                .opacity(0.95)
-                .test_id("bv-drag-proxy")
+                .justify_center()
                 .child(
-                    ui(move || match w.bottom.drag.get() {
-                        DragState::Dragging { group, .. } => SharedString::from(name_of(group)),
-                        _ => SharedString::default(),
-                    })
-                    .truncate()
-                    .text_color(rgb(pal::FG.get()))
-                    .font_weight(font::weight::semibold()),
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .px(px(sp::MD))
+                        .py(px(sp::XS))
+                        .bg(rgb(pal::BG.get()))
+                        .border(px(1.5))
+                        .border_color(rgb(pal::ACCENT.get()))
+                        .rounded(px(radius::SM))
+                        .opacity(0.95)
+                        .test_id("bv-drag-proxy")
+                        .child(
+                            ui(move || match w.bottom.drag.get() {
+                                DragState::Dragging { group, .. } => SharedString::from(drag_label(group)),
+                                _ => SharedString::default(),
+                            })
+                            .text_color(rgb(pal::FG.get()))
+                            .font_weight(font::weight::semibold()),
+                        ),
                 );
             v.on_touch(move |e: &TouchEvent| overlay_touch(w, e))
                 .on_mouse_up(move |_: &MouseEvent| end_drag(w))
