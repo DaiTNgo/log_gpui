@@ -168,7 +168,7 @@ pub fn App() -> impl IntoElement {
     settings::apply_at_start(w);
     perf_monitor::apply_at_start(&w.set.prefs.get_untracked());
     theme_ui::apply_at_start(w);
-    let look = computed(move || w.set.prefs.with(|p| (p.row_h().to_bits(), p.switch("syntaxColor"), p.switch("valueColors"))));
+    let look = grid::look_key(w);
 
     // Search, the Filter and the Highlight Rules of the window's View; an
     // Agent Tab's View starts its own (`state::View::new`).

@@ -565,6 +565,13 @@ impl Look {
     }
 }
 
+/// Density, Syntax Color and Value Colors as a memo: a list built under a
+/// `dynamic` that reads it is built again when one of them changes, in both
+/// views (the Main View's rows and a Focus Tab's).
+pub(crate) fn look_key(w: Ws) -> Memo<(u32, bool, bool)> {
+    computed(move || w.set.prefs.with(|p| (p.row_h().to_bits(), p.switch("syntaxColor"), p.switch("valueColors"))))
+}
+
 /// Value Colors: the steady color of a value (`log_core::value_color`; the same text, the same color, every run).
 pub(crate) fn value_color(v: &str) -> u32 {
     let v = v.trim();
@@ -790,6 +797,21 @@ pub(crate) fn frame(w: Ws, ids: FrameIds, hscroll: ElementRef, hscroll_w: Signal
                 ),
         )
         .child(bar(hscroll, nsh_core::geometry::Axis::Horizontal, ids.hbar, ids.hbar_label))
+}
+
+/// The vertical bar of a list that has no overview ruler beside it (a Focus
+/// Tab's): a strip as wide as the ruler would be, at the right edge of the
+/// view it is placed in and under its Column Header, so the thumb is the
+/// Main View's. `target` is the list; `id` is the bar's.
+pub(crate) fn vbar_over(target: ElementRef, id: &str, label: &'static str) -> View {
+    view()
+        .absolute()
+        .top(px(size::COL_HEADER_H))
+        .bottom(px(0.0))
+        .right(px(0.0))
+        .w(px(size::RULER_W))
+        .pointer_events(PointerEvents::BoxNone)
+        .child(bar(target, nsh_core::geometry::Axis::Vertical, id, label))
 }
 
 /// The Parsed View: every row of the space shown, read a block at a time.

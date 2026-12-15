@@ -1117,7 +1117,12 @@ pub(crate) fn focus_tab(w: Ws) -> View {
     let find_bar = find_bar(w);
     let hscroll = element_ref();
     let hscroll_w = signal(0.0_f32);
-    let list = line_list(w, Look::now(w), hscroll_w);
+    let look = crate::grid::look_key(w);
+    // Density, Syntax Color and Value Colors draw the rows anew, as the Main View's.
+    let list = dynamic(move || {
+        look.get();
+        line_list(w, Look::now(w), hscroll_w)
+    });
     view()
         .flex_1()
         .min_h(px(0.0))
@@ -1135,6 +1140,8 @@ pub(crate) fn focus_tab(w: Ws) -> View {
                 move || w.fp.shown.with(|v| v.len()) as f32 * w.set.prefs.with(|p| p.row_h()),
                 list,
             )
+            // The vertical bar of the Main View's look (no ruler beside the rows here).
+            .child(crate::grid::vbar_over(w.fp.list, "fp-vbar", "Scroll lines")),
         )
         .child(when(move || empty_text(w).is_some(), move || empty_notice(w)))
 }
@@ -1310,6 +1317,8 @@ fn line_list(w: Ws, look: Look, hscroll_w: Signal<f32>) -> impl IntoElement {
         }))
     })
     .estimated_item_size(px(row_h))
+    // The bar beside the rows (`grid::vbar_over`) shows instead of the platform's indicator.
+    .scrollbar(false)
     // New lines (Live): while its last row shows, the tab stays at its end
     // (the newest line in sight); scrolled up, what shows stays where it is.
     // Its own, whatever the Main View's Follow; the current line stays.
