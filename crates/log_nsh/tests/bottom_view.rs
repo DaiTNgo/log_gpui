@@ -550,6 +550,27 @@ fn the_bottom_view() {
     app.drop_held().unwrap();
     settle(&mut app, 200);
 
+    // Also when no Tab column exists (Bookmarks in Left, Inspector in Right, Focus in Window):
+    // dragging Focus (or Bookmarks) onto Inspector's tab (insp-name, near Left edge) merges both into Tab.
+    palette(&mut app, "reset panel layout", "bottom_view.reset");
+    palette(&mut app, "move inspector to the left", "bottom_view.inspector_left");
+    app.right_click("id:fp-bookmarks").unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Right").unwrap();
+    settle(&mut app, 150);
+    app.right_click("id:focus-tab-1").unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Right").unwrap();
+    settle(&mut app, 200);
+    assert!(shows(&app, "id:left-insp") && shows(&app, "id:right-fp") && !shows(&app, "id:bv-tabs"));
+    let (fx, fy) = middle(&app, "id:split-fp >> id:focus-tab-1");
+    let (ix, iy) = middle(&app, "id:split-insp >> id:insp-name");
+    app.drag_and_hold("id:split-fp >> id:focus-tab-1", Point { x: Points(ix - fx), y: Points(iy - fy) }, hold_drag()).unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:bv-tab-insp") && shows(&app, "id:bv-tabs >> id:focus-tab-1") && !shows(&app, "id:left-insp"), "merged Focus and Inspector into Tab: {:?}", texts(&app));
+    app.drop_held().unwrap();
+    settle(&mut app, 200);
+
     // Esc undo: dragging Inspector to detach it to Right, then pressing Escape before drop_held()
     // restores Inspector back to Tab.
     app.press("id:focus-tab-1").unwrap();

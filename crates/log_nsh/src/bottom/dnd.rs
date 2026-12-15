@@ -354,7 +354,7 @@ fn live_relayout(w: Ws, k: FpTab, x: f32, y: f32) {
         if center_at.is_none() && y <= rail_bottom {
             for o in on_left.iter().chain(on_right.iter()).copied().filter(|&o| o != k) {
                 if let Some(r) = part_at[idx(o)] {
-                    if x >= r.x + r.w * 0.25 && x <= r.x + r.w * 0.75 {
+                    if x >= r.x + 12.0 && x <= r.x + r.w * 0.75 {
                         let after = x >= r.x + r.w * 0.5;
                         b.layout.update(|l| *l = l.merge_to_tab(o, None).merge_to_tab(k, Some((o, after))));
                         b.tab.set(k);
