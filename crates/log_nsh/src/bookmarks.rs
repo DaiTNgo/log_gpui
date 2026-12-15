@@ -9,7 +9,6 @@
 
 use crate::bottom::FpTab;
 use crate::config_file::{esc, unesc};
-use crate::file::clock;
 use crate::kit::*;
 use crate::marks::Bookmark;
 use crate::state::*;
@@ -238,12 +237,7 @@ fn gone_line(w: Ws, c: Card, file: usize, seq: i64, num: usize, can_x: bool) -> 
 /// "10:00:12 · 2.4 s": the time of the card's first line held, then the Δt
 /// of its lines when two of them or more have a timestamp.
 fn card_time(w: Ws, b: &Bookmark) -> String {
-    let time = w.file.with_untracked(|f| f.as_ref().and_then(|f| b.rows.first().and_then(|&r| f.space.parsed(r, 1).first().map(|r| clock(r.time()))))).unwrap_or_default();
-    match w.bookmark_span(b) {
-        Some(span) if time.is_empty() => span.text(),
-        Some(span) => format!("{time} · {}", span.text()),
-        None => time,
-    }
+    w.file.with_untracked(|f| f.as_ref().map(|f| crate::marks::card_time_in(f, b))).unwrap_or_default()
 }
 
 /// The least width of a card whose head is one row.
@@ -485,8 +479,9 @@ pub fn bookmarks_tab(w: Ws) -> View {
     .estimated_item_size(px(size::BTN_XS))
     .content_padding_bottom(px(sp::LG))
     .empty(
-        view().pt(px(sp::XL2)).pl(px(EMPTY_INSET)).child(
+        view().pt(px(sp::XL2)).pl(px(EMPTY_INSET)).pr(px(sp::MD)).child(
             ui("Hover a line and press + in its gutter. For several lines, select them in the gutter and press B.")
+                .whitespace_normal()
                 .text_size(px(font::MD))
                 .text_color(rgb(pal::FAINT.get()))
                 .test_id("bm-empty"),

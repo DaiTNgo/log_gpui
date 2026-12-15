@@ -558,6 +558,8 @@ fn island(split: bool) -> View {
     if split { v.border_1().border_color(rgb(pal::LINE.get())).rounded(px(radius::XL)) } else { v }
 }
 
+const ISLAND_MIN_W: f32 = 140.0;
+
 /// The Bottom View: its top edge resizes it; the part on its left or right
 /// takes the full height, and beside it the tab row over the open tab.
 pub fn bottom_view(w: Ws) -> impl IntoElement {
@@ -589,7 +591,7 @@ pub fn bottom_view(w: Ws) -> impl IntoElement {
                     // The tab row and the open tab: one column beside the part on a side, which is full height.
                     let open = island(n > 0)
                         .flex_1()
-                        .min_w(move || px(if n > 0 { min_width(w.bottom.tab.get()) } else { 0.0 }))
+                        .min_w(move || px(if n > 0 { ISLAND_MIN_W } else { 0.0 }))
                         .overflow_hidden()
                         .flex_col()
                         .element_ref(&w.bottom.center_ref)
@@ -599,7 +601,7 @@ pub fn bottom_view(w: Ws) -> impl IntoElement {
                         untracked(|| if ok { body(w, k) } else { view() })
                     })));
                     let fills = |i: usize| !center && i + 1 == n;
-                    let mut row = view().flex_1().min_w(px(0.0)).flex_row().gap(px(GAP));
+                    let mut row = view().flex_1().min_w(px(0.0)).overflow_hidden().flex_row().gap(px(GAP));
                     for (i, &k) in left.iter().enumerate() {
                         row = row.child(side_part(w, k, true, fills(i)));
                     }
@@ -626,7 +628,7 @@ fn side_part(w: Ws, k: FpTab, left: bool, fills: bool) -> View {
         .relative()
         .element_ref(&w.bottom.part_refs[idx(k)])
         .test_id(&format!("split-{id}"));
-    v = if fills { v.flex_1().min_w(px(min_width(k))) } else { v.flex_shrink(1.0).min_w(px(min_width(k))).w(move || px(w.bottom.layout.with(|l| l.width(k)))) };
+    v = if fills { v.flex_1().min_w(px(ISLAND_MIN_W)) } else { v.flex_shrink(1.0).min_w(px(ISLAND_MIN_W)).w(move || px(w.bottom.layout.with(|l| l.width(k)))) };
     // An island of its own; what it shows is cut at its edges, its splitter (in the gap) is not.
     v = v.child(island(true).flex_1().min_h(px(0.0)).min_w(px(0.0)).child(split_bar(w, k).test_id(&format!("{side}-{id}"))).child(body(w, k)));
     if fills {
