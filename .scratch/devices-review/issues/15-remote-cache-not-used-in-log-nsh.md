@@ -1,6 +1,6 @@
 # 15: log_nsh has no Remote Cache
 
-**Status:** ready-for-agent (OpenSpec change first)
+**Status:** in-progress (OpenSpec live-remote-cache written; build next)
 
 **Blocked by:** None
 
@@ -19,3 +19,12 @@ Wire log_core's `RemoteCache` into log_nsh's Live sources (Remote File and Remot
 ## Comments
 
 2026-12-15, decided by the user: write an OpenSpec change first (proposal, design, tasks), then build.
+
+2026-12-15: OpenSpec change `openspec/changes/live-remote-cache/` written (proposal, design, tasks, spec delta on `live-log-space`; `openspec validate --strict` passes). Main decisions:
+
+- `RemoteCache` is restored from git (`eb9f9929^`) with `ChainSource`/`OffsetSource`; `CachedFile` is not restored.
+- `LiveFile`'s text becomes `Text::Memory | Text::Cache`.
+- The cache lives in `remote-cache/run-<pid>/<space id>/`.
+- Dormant keeps a sleeping `LiveSpace` (sources closed, Line Index dropped, lines after the last Checkpoint cut), then reopens through `ResumeFrom` from that Checkpoint.
+
+Open questions for the user are at the end of design.md (Load more, the Warm Tab wording, the default Live Window, Local Live File, Gone files, the same file in two spaces). Build next.
