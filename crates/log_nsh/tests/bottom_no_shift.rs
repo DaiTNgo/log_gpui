@@ -71,11 +71,11 @@ fn the_bottom_view_holds_still() {
     settle(&mut app, 1500);
     assert!(has(&app, "12 lines"), "{:?}", texts(&app));
 
-    // ---- 12 row 2: the Bookmarks list going from empty to not: Copy and ⋯
-    // are there all along, so the Inspector's box after them holds still.
+    // ---- 12 row 2: the Bookmarks list going from empty to not: Export
+    // is there all along, so the Inspector's box after them holds still.
     app.press_key("mod+shift+b").unwrap();
     settle(&mut app, 200);
-    assert!(shows(&app, "bm-empty") && shows(&app, "bm-copy") && shows(&app, "bm-more"), "{:?}", texts(&app));
+    assert!(shows(&app, "bm-empty") && shows(&app, "bm-export"), "{:?}", texts(&app));
     let insp = bx(&app, "bv-group-insp");
     app.press("id:gutter-2").unwrap();
     app.press_key("b").unwrap();

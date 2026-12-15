@@ -944,13 +944,6 @@ impl Ws {
 
     // ----- the Bookmarks tab's actions ----------------------------------------
 
-    /// The Bookmarks as Markdown: a heading per Bookmark with its note, its
-    /// lines in a code block (lines no longer held are left out).
-    pub fn bookmarks_markdown(self) -> String {
-        let Some(sp) = self.file.get() else { return String::new() };
-        bookmarks_markdown_in(&sp, &self.bookmarks(), &self.space_name(), &[])
-    }
-
     /// A Bookmark's file and the file's line numbers (1-based) of its first
     /// and last line (lines no longer held count by the number they had).
     /// Reads `file` untracked: a card tracks `build` instead, so a Live batch
@@ -965,18 +958,6 @@ impl Ws {
     /// Reads `file` untracked, like [`Ws::range_of`].
     pub fn bookmark_span(self, b: &Bookmark) -> Option<crate::time_delta::Span> {
         self.file.with_untracked(|f| f.as_ref().and_then(|f| crate::time_delta::card_span(&f.space, &b.rows)))
-    }
-
-    pub fn copy_bookmarked(self) {
-        let rows: Vec<usize> = self.bookmarks().iter().flat_map(|b| b.rows.iter().copied()).collect();
-        let _ = set_clipboard_text(self.lines_text(&rows));
-        self.say("Copied the bookmarked lines".into());
-    }
-
-    pub fn copy_markdown(self) {
-        let n = self.bookmarks().len();
-        let _ = set_clipboard_text(self.bookmarks_markdown());
-        self.say(format!("Copied {} with notes as Markdown", crate::kit::plural(n, "bookmark")));
     }
 
     /// Export…: the Bookmarks saved as `<name>.md`, the Markdown with every
@@ -1037,13 +1018,6 @@ impl Ws {
         });
     }
 
-    pub fn bookmarks_menu(self, at: Point<Points>) {
-        let items = vec![
-            MenuItem::new("Copy as Markdown").on_select(move || self.copy_markdown()),
-            MenuItem::new("Export…").on_select(move || self.export_bookmarks()),
-        ];
-        let _ = popup_menu_at(items, at);
-    }
 }
 
 // ----- exports, off the UI thread ----------------------------------------------
@@ -1118,7 +1092,7 @@ fn fence_for(body: &str) -> String {
     "`".repeat((longest + 1).max(3))
 }
 
-/// The Bookmarks `list` as Markdown ([`Ws::bookmarks_markdown`]; blocking):
+/// The Bookmarks `list` as Markdown (what Export… writes; blocking):
 /// one step per Bookmark, in the order of the Bookmarks tab. Its heading has
 /// the number, the file and line range, the time and the Δt; the note is its
 /// own quote, "Why these lines matter", not part of the heading; the lines
@@ -1244,7 +1218,7 @@ mod tests {
     }
 
     #[test]
-    fn the_pictures_are_linked_for_an_export_and_not_for_the_clipboard() {
+    fn the_pictures_are_linked_when_there_are_some_and_not_otherwise() {
         let sp = shared(API);
         let list = [bookmark(&[1], "n")];
         let with = bookmarks_markdown_in(&sp, &list, "s", &["s-1.png".to_string(), "s-2.png".to_string()]);

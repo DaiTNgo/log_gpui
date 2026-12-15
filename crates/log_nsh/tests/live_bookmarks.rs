@@ -1,6 +1,6 @@
 //! Bookmarks of a Live Log Space (headless, `nsh-testing`) over a
 //! `FakeRemote`: a line that leaves the Live Window stays in its Bookmark as
-//! "no longer held" (Copy as Markdown passes over it), a Bookmark whose
+//! "no longer held" (the Export's Markdown passes over it), a Bookmark whose
 //! lines all left stays with its note, and one of a file removed from the
 //! Log Space goes. Its own test binary: the config folder and the fake are
 //! per process.
@@ -126,18 +126,13 @@ fn live_bookmarks_keep_lines_no_longer_held() {
     assert!(shows(&app, "id:bm-card-1 >> text:/api line 4$/"), "api line 4 still has its text: {:?}", texts(&app));
     assert!(shows(&app, "id:bm-card-2 >> text:/api line 3$/"), "{:?}", texts(&app));
 
-    // Copy as Markdown: the note and api line 4; nothing for api line 2.
-    app.press("id:bm-more").unwrap();
-    settle(&mut app, 100);
-    app.choose_menu_item("Copy as Markdown").unwrap();
-    settle(&mut app, 100);
-    let md = app.screen().clipboard().unwrap_or_default().to_string();
+    // Export…: the Markdown has the note and api line 4; nothing for api line 2.
+    let md_path = root.join("held.md");
+    app.on_pick_save_path(Some(md_path.clone())).unwrap();
+    app.press("id:bm-export").unwrap();
+    until(&mut app, "the Markdown saved", |_| std::fs::read_to_string(&md_path).is_ok_and(|m| m.contains("api line 4")));
+    let md = std::fs::read_to_string(&md_path).unwrap();
     assert!(md.contains("Why these lines matter:** z") && md.contains("api line 4\n") && !md.contains("api line 2\n"), "{md}");
-    // Copy: the lines held only.
-    app.press("id:bm-copy").unwrap();
-    settle(&mut app, 100);
-    let copied = app.screen().clipboard().unwrap_or_default().to_string();
-    assert!(copied.contains("api line 4") && !copied.contains("api line 2"), "{copied}");
 
     // Three more lines: api line 4 leaves too; the card stays, with its note and two rows no longer held.
     fake.grow(APP, &lines(24, 27));
