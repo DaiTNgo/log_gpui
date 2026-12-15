@@ -380,7 +380,8 @@ pub fn hit_bg(color: u32, current: bool) -> u32 {
 }
 
 /// What a Focus Tab paints over Search's Matches: its Find's finds, each in
-/// yellow (stronger on the find ↑↓ stands on). The Main View has none (`Finds::default()`).
+/// its Phrase's color as Search's Matches are (stronger on the find ↑↓ stands
+/// on). The Main View has none (`Finds::default()`).
 #[derive(Clone, Copy, Default)]
 pub struct Finds<'a> {
     pub find: Option<&'a Compiled>,
@@ -412,18 +413,18 @@ pub fn painted_message(s: &str, size: f32, syn: &[Span], hl: Option<&Compiled>, 
 /// The one painter of a cell's text, in both views: Syntax Color, Search's
 /// Matches, Find's finds (over Search's), Markers and Text Highlights behind.
 /// Each Match is in its Phrase's color, stronger on the current line (`current`);
-/// each find is yellow, stronger on the one stood on (`finds.here`).
+/// each find likewise, stronger on the one stood on (`finds.here`).
 #[allow(clippy::too_many_arguments)]
 fn painted_spans(s: &str, syn: &[Span], marks: &[Span], color: u32, hl: Option<&Compiled>, current: bool, id: impl FnOnce() -> String, finds: Finds) -> Text {
     let hits = hl.map(|c| hit_spans(&c.ranges(s), |i| c.color(i))).unwrap_or_default();
-    let found = finds.find.map(|c| hit_spans(&c.ranges(s), |_| 0)).unwrap_or_default();
+    let found = finds.find.map(|c| hit_spans(&c.ranges(s), |i| c.color(i))).unwrap_or_default();
     let id = (!(hits.is_empty() && found.is_empty()) && crate::probe::row_ids()).then(id);
     let (mut kh, mut kf) = (0usize, 0usize);
     render_layers(s, mono("").text_color(rgb(color)), 0..s.len(), &[syn, &hits, &found, marks], |on| {
         let (fg, hit, find, mark) = (on[0], on[1], on[2], on[3]);
-        let (bg, name) = if find.is_some() {
+        let (bg, name) = if let Some(c) = find {
             kf += 1;
-            (Some(if finds.here { pal::FIND_CURRENT.get() } else { pal::FIND.get() }), Some(("find", kf - 1)))
+            (Some(hit_bg(c, finds.here)), Some(("find", kf - 1)))
         } else if let Some(c) = hit {
             kh += 1;
             (Some(hit_bg(c, current)), Some(("hit", kh - 1)))

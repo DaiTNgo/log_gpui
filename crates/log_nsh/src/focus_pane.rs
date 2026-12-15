@@ -11,8 +11,9 @@
 //! the Matches. Each tab keeps its own Find and Find Filter.
 //!
 //! The Find field at the top of the tab looks among the tab's lines like
-//! Search does (&& || " ", `.*` for a regex). Its hits are painted yellow in
-//! the pane only, ↑↓ go from one to the next, and the funnel (Find Filter)
+//! Search does (&& || " ", `.*` for a regex). Its finds are painted in the
+//! pane only, each Phrase in its color as in Search (the find ↑↓ stands on
+//! stronger), ↑↓ go from one to the next, and the funnel (Find Filter)
 //! keeps only the lines with a hit (the tab's name then has a funnel). The
 //! bar always says a number: the lines listed, the find ↑↓ is on, or the
 //! lines the Find Filter kept. Whether Search's Matches are painted here is
