@@ -109,7 +109,6 @@ fn edit_remote_files_and_live_globs() {
     const DB: &str = "/var/log/api/db.log";
     fake.put(APP, &lines(0, 3));
     fake.put(WORKER, &line(3, "WARN"));
-    fake.put(DB, &line(30, "INFO"));
     device::set_remote(fake.clone() as Arc<dyn device::Remote>);
 
     log_nsh::set_open_path(None);
@@ -120,17 +119,19 @@ fn edit_remote_files_and_live_globs() {
     let mut app = Headless::start(config).unwrap();
     settle(&mut app, 600);
 
-    // app.log and worker.log of prod-2, each added by its path: rows app 0, 1, 2, then worker 3.
+    // app.log and worker.log of prod-2, each added by its path: rows app 1, 2, 3, then worker 4.
     open_on(&mut app, "prod-2");
     until(&mut app, "default logs ticked", |a| has(a, "app.log, worker.log"));
     app.press("id:pk-follow").unwrap();
     until(&mut app, "following", |a| has(a, "4 lines") && has(a, "Live · prod-2"));
+    // db.log comes later: in the folder from the start, the Default Logs would tick it too.
+    fake.put(DB, &line(30, "INFO"));
     // Bookmark 1 on app's first line, Bookmark 2 on worker's line.
     app.press_key("mod+shift+b").unwrap();
     settle(&mut app, 200);
-    app.press("id:gutter-0").unwrap();
+    app.press("id:gutter-1").unwrap();
     app.press_key("b").unwrap();
-    app.press("id:gutter-3").unwrap();
+    app.press("id:gutter-4").unwrap();
     app.press_key("b").unwrap();
     settle(&mut app, 200);
     assert!(shows(&app, "id:bm-card-1") && shows(&app, "id:bm-card-2"), "{:?}", texts(&app));

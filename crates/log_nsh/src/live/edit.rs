@@ -145,7 +145,7 @@ pub fn globs(w: Ws, id: u64) -> Vec<GlobSpec> {
 /// The Starting Time of `path` on `device` in the Log Space `id`, when it was
 /// added by its path (a file a Live Glob brought is not kept one by one).
 pub fn kept_file(w: Ws, id: u64, device: &str, path: &str) -> Option<Option<String>> {
-    if device == super::THIS_MAC {
+    if device == crate::os_words::LOCAL_DEVICE {
         return None;
     }
     w.spaces.with_untracked(|v| {
@@ -536,6 +536,12 @@ pub fn apply_file(w: Ws, id: u64, from_device: &str, from_path: &str, device: &s
     });
     crate::picker_ui::keep_recent(w, Recent { name: device.to_string(), paths: vec![path.into()], device: Some(device.to_string()), verb: Verb::Follow, glob: None, at: crate::picker::now() });
     super::tick_space(w, id, true);
+    // The title names the file shown: its new name, as Rename… does.
+    if w.file.with_untracked(|f| f.as_ref().is_some_and(|f| f.id == id)) {
+        if let Some(name) = w.name_of(id) {
+            w.shown_name.set(name);
+        }
+    }
     if device != from_device {
         // The connection to a Device nothing reads any more ends.
         crate::devices::release(w, from_device);
