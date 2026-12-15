@@ -13,6 +13,12 @@
 //! stay and the field says why. A new Search is looked for 100 ms after the
 //! last keystroke, on worker threads, and a scan made stale by newer text
 //! stops between blocks of rows (ADR-0014).
+//!
+//! Focus Find (`focus_pane`) does the same work over the lines a Focus Tab
+//! lists, and shares it from here: the [`Scanner`] (pause, scan off the UI
+//! thread, a newer one stops the older, [`next_scan_step`]'s rules for wrong
+//! text), [`wrap_step`] for ↑↓, [`position_text`] for the count, and the
+//! keys of both fields ([`install`]).
 
 use crate::kit::*;
 use crate::layers::{Paint, Span, hit_spans, layer, render_layers};
@@ -24,9 +30,11 @@ use log_core::search_expr::{self, Matcher};
 use nsh_core::element::ElementRef;
 use nsh_core::prelude::*;
 use regex::{Regex, RegexBuilder};
+use std::cell::RefCell;
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// Stretches of the view the ruler marks Matches in.
@@ -201,6 +209,131 @@ pub fn scan(space: &Space, c: &Compiled, cancel: &dyn Fn() -> bool) -> Option<Ro
     Some(out)
 }
 
+/// What a field does when its text or the lines it looks among change.
+#[derive(Debug, PartialEq)]
+pub(crate) enum ScanStep<C> {
+    /// Nothing: the Matches and any scan under way stay.
+    Keep,
+    /// No Search: no Matches.
+    Clear,
+    /// Scan the lines for `C`.
+    Scan(C),
+}
+
+/// The step for what is typed (`Err`: not a valid Search). Wrong text keeps
+/// the last valid Search, its Matches and its pending scan, while the lines
+/// stay (`same_lines`); new lines (another Log Space, a Filter) are scanned
+/// for the last valid Search (`last_valid`, `None` before any).
+pub(crate) fn next_scan_step<C: Clone>(typed: Result<Option<C>, ()>, same_lines: bool, last_valid: Option<&Option<C>>) -> ScanStep<C> {
+    match typed {
+        Ok(None) => ScanStep::Clear,
+        Ok(Some(c)) => ScanStep::Scan(c),
+        Err(()) if same_lines => ScanStep::Keep,
+        Err(()) => match last_valid {
+            None => ScanStep::Keep,
+            Some(None) => ScanStep::Clear,
+            Some(Some(c)) => ScanStep::Scan(c.clone()),
+        },
+    }
+}
+
+/// The scan of a field's Matches, Search's (over every row of the Log
+/// Space) and Focus Find's (over the lines the tab lists) alike: which step
+/// a change takes ([`Scanner::next`]), and a scan that waits for typing to
+/// pause, runs off the UI thread, and is stopped by a newer one
+/// ([`Scanner::scan`]). `L` is what the scan looks among: it tells new
+/// lines from the same ones.
+pub(crate) struct Scanner<L> {
+    run: crate::filter_hl::Latest,
+    /// The lines last scanned among, and the last valid Search.
+    seen: Rc<RefCell<(Option<L>, Option<Option<Arc<Compiled>>>)>>,
+}
+
+impl<L: PartialEq + Clone> Scanner<L> {
+    pub fn new(run: crate::filter_hl::Latest) -> Self {
+        Scanner { run, seen: Rc::default() }
+    }
+
+    /// Notes what is typed over `lines` and says what to do ([`next_scan_step`]).
+    pub fn next(&self, typed: Result<Option<Arc<Compiled>>, ()>, lines: &L) -> ScanStep<Arc<Compiled>> {
+        let mut seen = self.seen.borrow_mut();
+        let same_lines = seen.0.as_ref() == Some(lines);
+        seen.0 = Some(lines.clone());
+        if let Ok(c) = &typed {
+            seen.1 = Some(c.clone());
+        }
+        next_scan_step(typed, same_lines, seen.1.as_ref())
+    }
+
+    /// Stops the scan under way, if any.
+    pub fn stop(&self) {
+        self.run.stop();
+    }
+
+    /// Stops the scan under way and starts `work` after the pause ([`PAUSE`]):
+    /// on a worker thread, it gives up with `None` once the flag it is given
+    /// is set. Its result goes to `commit` (on the UI thread) unless a newer
+    /// scan, or [`Scanner::stop`], came since. Call it under the owner the
+    /// scan belongs to.
+    pub fn scan<R: Send + 'static>(&self, work: impl FnOnce(&AtomicBool) -> Option<R> + Send + 'static, commit: impl FnOnce(R) + 'static) {
+        let cancel = self.run.start();
+        set_timeout(PAUSE, move || {
+            // Typed again since: that scan runs instead.
+            if cancel.load(Ordering::Relaxed) {
+                return;
+            }
+            spawn(async move {
+                let stop = cancel.clone();
+                let Ok(Some(out)) = blocking(move || work(&stop)).await else {
+                    return;
+                };
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                commit(out);
+            });
+        });
+    }
+}
+
+/// The index to go to from `from` (a row; `None`: none selected) among
+/// `len` sorted rows, wrapping around; `None` with no row. `partition_point(r)`
+/// is how many of the rows are before row `r`. The next one is the first
+/// after `from`, the previous the last before it, whether or not `from`
+/// is one of them.
+pub fn wrap_step(len: usize, partition_point: impl Fn(usize) -> usize, from: Option<usize>, forward: bool) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    Some(match from {
+        Some(s) if forward => {
+            let p = partition_point(s + 1);
+            if p >= len { 0 } else { p }
+        }
+        Some(s) => {
+            let p = partition_point(s);
+            if p == 0 { len - 1 } else { p - 1 }
+        }
+        None if forward => 0,
+        None => len - 1,
+    })
+}
+
+/// What a count says while its scan has found nothing yet.
+pub const SEARCHING: &str = "Searching…";
+
+/// Where the selection is among `len` hits: "2 of 5" (`at`: its index among
+/// them), or how many there are: "5 matches", "1 match", "No matches"
+/// (`one` and `many` name them).
+pub fn position_text(at: Option<usize>, len: usize, one: &str, many: &str) -> String {
+    match at {
+        _ if len == 0 => format!("No {many}"),
+        Some(i) => format!("{} of {}", spaced(i + 1), spaced(len)),
+        None if len == 1 => format!("1 {one}"),
+        None => format!("{} {many}", spaced(len)),
+    }
+}
+
 /// Which of `buckets` even stretches of `len` rows hold a row of `rows`.
 pub fn marks(rows: &RowSet, len: usize, buckets: usize) -> Vec<bool> {
     (0..buckets)
@@ -221,12 +354,19 @@ pub fn install(w: Ws) {
     // Search History is open, its list takes them (`history`).
     use crate::history::{self, Which};
     let keys = KeyOptions { when: nsh_core::keymap::When::Always, pass_through: true, ..KeyOptions::default() };
+    let find_focused = w.fp.find_focused;
+    // Focus Find's field takes the same keys the same way (its ↑↓ buttons
+    // and Enter are the bar's own).
     for (stroke, forward) in [("down", true), ("up", false), ("shift+enter", false)] {
         // ⇧Enter is kept from the field, which would submit it too.
         let keys = KeyOptions { pass_through: stroke != "shift+enter", ..keys };
         on_key_with(stroke, keys, move |_| {
-            if focused.get() && !history::is_open(w, Which::Search) {
-                let _ = step(&crate::cmd_ctx::Ctx::shown(w), forward);
+            if focused.get() {
+                if !history::is_open(w, Which::Search) {
+                    let _ = step(&crate::cmd_ctx::Ctx::shown(w), forward);
+                }
+            } else if find_focused.get() && !history::is_open(w, Which::Find) {
+                crate::focus_pane::find_step(w, forward);
             }
             // ⇧Enter writes the field's Search History entry (Focus Find's too).
             if stroke == "shift+enter" {
@@ -247,80 +387,74 @@ pub fn install(w: Ws) {
 /// same View stops the scan of the one before; another View's never does.
 pub fn start(v: TabView, w: Ws) {
     let TabView { query, regex, file, owner, found, search_error: error, pending, runs, .. } = v;
+    // The lines it looks among are the Log Space's (its key).
+    let scanner: Scanner<u64> = Scanner::new(runs.search);
     effect(move || {
         // An Agent Tab shows: its own Search runs, and is mirrored in.
         if v.mirrored(w) {
-            runs.search.stop();
+            scanner.stop();
             return;
         }
         let text = query.get();
         let rx = regex.get();
         let compiled = Compiled::compile(&text, rx);
         // Only a Search that scans follows each Live batch (it scans the new rows). With no
-        // Search it follows the build, which stays while a batch only adds rows; a wrong one
-        // leaves the last valid Search as it is and needs no space.
+        // Search it follows the build, which stays while a batch only adds rows. A wrong one
+        // follows the Log Space: it is scanned for the last valid Search when another shows.
         let sp = match &compiled {
-            Ok(Some(_)) => file.get(),
             Ok(None) => {
                 w.build.get();
                 file.get_untracked()
             }
-            Err(_) => None,
+            _ => file.get(),
         };
-        // Wrong text leaves the last valid Search, and its scan, as they are.
-        let cancel = if compiled.is_err() { None } else { Some(runs.search.start()) };
-        untracked(|| match compiled {
-            // The Matches of the last valid Search stay.
-            Err(bad) => error.set(Some(bad)),
-            Ok(None) => {
-                error.set(None);
-                pending.set(false);
-                found.set(Matches { space: sp.as_ref().map_or(0, |s| s.key()), ..Matches::default() });
-            }
-            Ok(Some(c)) => {
-                error.set(None);
-                let c = Arc::new(c);
-                let Some(sp) = sp else {
-                    found.set(Matches { compiled: Some(c), ..Matches::default() });
+        let key = sp.as_ref().map_or(0, |s| s.key());
+        let bad = compiled.as_ref().err().cloned();
+        // Wrong text leaves the last valid Search, and its scan, as they are (while the Log Space stays).
+        let step = scanner.next(compiled.map(|c| c.map(Arc::new)).map_err(|_| ()), &key);
+        untracked(|| {
+            error.set(bad);
+            let c = match step {
+                // The Matches of the last valid Search stay.
+                ScanStep::Keep => return,
+                ScanStep::Clear => {
+                    scanner.stop();
+                    pending.set(false);
+                    found.set(Matches { space: key, ..Matches::default() });
                     return;
-                };
-                // The typed Search paints at once; its rows follow the scan.
-                let mut m = found.get();
-                if m.space != sp.key() {
-                    m = Matches { space: sp.key(), ..Matches::default() };
                 }
-                m.compiled = Some(c.clone());
-                found.set(m);
-                pending.set(true);
-                let Some(cancel) = cancel else { return };
-                owner.run(|| {
-                    set_timeout(PAUSE, move || {
-                        if cancel.load(Ordering::Relaxed) {
-                            return;
-                        }
-                        spawn(async move {
-                            let space = sp.space.clone();
-                            let c2 = c.clone();
-                            let stop = cancel.clone();
-                            let Ok(Some((rows, marks))) = blocking(move || {
-                                let rows = scan(&space, &c2, &|| stop.load(Ordering::Relaxed))?;
-                                let marks = marks(&rows, space.len(), MATCH_BUCKETS);
-                                Some((rows, marks))
-                            })
-                            .await
-                            else {
-                                return;
-                            };
-                            if cancel.load(Ordering::Relaxed) {
-                                return;
-                            }
-                            crate::activity::record("search-run", format!("{} matches in {} rows", rows.len(), sp.space.len()));
-                            found.set(Matches { space: sp.key(), compiled: Some(c), rows: Arc::new(rows), marks: Arc::new(marks) });
-                            pending.set(false);
-                        });
-                    });
-                });
+                ScanStep::Scan(c) => c,
+            };
+            let Some(sp) = sp else {
+                scanner.stop();
+                pending.set(false);
+                found.set(Matches { compiled: Some(c), ..Matches::default() });
+                return;
+            };
+            // The typed Search paints at once; its rows follow the scan.
+            let mut m = found.get();
+            if m.space != sp.key() {
+                m = Matches { space: sp.key(), ..Matches::default() };
             }
+            m.compiled = Some(c.clone());
+            found.set(m);
+            pending.set(true);
+            owner.run(|| {
+                let space = sp.space.clone();
+                let c2 = c.clone();
+                scanner.scan(
+                    move |stop| {
+                        let rows = scan(&space, &c2, &|| stop.load(Ordering::Relaxed))?;
+                        let marks = marks(&rows, space.len(), MATCH_BUCKETS);
+                        Some((rows, marks))
+                    },
+                    move |(rows, marks)| {
+                        crate::activity::record("search-run", format!("{} matches in {} rows", rows.len(), sp.space.len()));
+                        found.set(Matches { space: sp.key(), compiled: Some(c), rows: Arc::new(rows), marks: Arc::new(marks) });
+                        pending.set(false);
+                    },
+                );
+            });
         });
     });
 }
@@ -331,22 +465,7 @@ pub fn start(v: TabView, w: Ws) {
 pub fn step(cx: &crate::cmd_ctx::Ctx, forward: bool) -> Result<serde_json::Value, String> {
     let v = cx.tab_view()?;
     let m = v.found.get_untracked();
-    let len = m.rows.len();
-    if len == 0 {
-        return Ok(serde_json::Value::Null);
-    }
-    let i = match v.selected.get_untracked() {
-        Some(s) if forward => {
-            let p = m.rows.partition_point(s + 1);
-            if p >= len { 0 } else { p }
-        }
-        Some(s) => {
-            let p = m.rows.partition_point(s);
-            if p == 0 { len - 1 } else { p - 1 }
-        }
-        None if forward => 0,
-        None => len - 1,
-    };
+    let Some(i) = wrap_step(m.rows.len(), |r| m.rows.partition_point(r), v.selected.get_untracked(), forward) else { return Ok(serde_json::Value::Null) };
     let Some(row) = m.rows.get(i) else { return Ok(serde_json::Value::Null) };
     cx.show_line(row);
     Ok(serde_json::json!({ "row": row }))
@@ -362,15 +481,10 @@ pub fn position(w: Ws) -> Option<String> {
     search.found.with(|m| {
         m.compiled.as_ref()?;
         if search.pending.get() && m.rows.is_empty() {
-            return Some("Searching…".to_string());
+            return Some(SEARCHING.to_string());
         }
-        let len = m.rows.len();
-        Some(match selected.get().and_then(|s| m.rows.binary_search(&s).ok()) {
-            _ if len == 0 => "No matches".to_string(),
-            Some(i) => format!("{} of {}", spaced(i + 1), spaced(len)),
-            None if len == 1 => "1 match".to_string(),
-            None => format!("{} matches", spaced(len)),
-        })
+        let at = selected.get().and_then(|s| m.rows.binary_search(&s).ok());
+        Some(position_text(at, m.rows.len(), "match", "matches"))
     })
 }
 
@@ -499,6 +613,30 @@ mod tests {
         // "line 1", "line 10".."line 19".
         assert_eq!(rows.len(), 11);
         assert!(scan(&sp.space, &c, &|| true).is_none());
+    }
+
+    #[test]
+    fn steps_wrap_around_the_matches() {
+        let rows = [2usize, 5, 9];
+        let before = |r: usize| rows.partition_point(|&x| x < r);
+        let go = |from, forward| wrap_step(rows.len(), before, from, forward);
+        assert_eq!(go(Some(5), true), Some(2));
+        assert_eq!(go(Some(9), true), Some(0), "past the last: the first");
+        assert_eq!(go(Some(6), true), Some(2), "from a row that is none of them");
+        assert_eq!(go(Some(5), false), Some(0));
+        assert_eq!(go(Some(2), false), Some(2), "before the first: the last");
+        assert_eq!(go(Some(6), false), Some(1));
+        assert_eq!(go(None, true), Some(0));
+        assert_eq!(go(None, false), Some(2));
+        assert_eq!(wrap_step(0, before, Some(1), true), None);
+    }
+
+    #[test]
+    fn the_count_says_where_the_selection_is() {
+        assert_eq!(position_text(Some(1), 5, "match", "matches"), "2 of 5");
+        assert_eq!(position_text(None, 5, "match", "matches"), "5 matches");
+        assert_eq!(position_text(None, 1, "find", "finds"), "1 find");
+        assert_eq!(position_text(None, 0, "match", "matches"), "No matches");
     }
 
     #[test]
