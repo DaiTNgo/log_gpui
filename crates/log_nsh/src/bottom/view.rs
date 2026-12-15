@@ -110,16 +110,15 @@ const DOCK_ICON: &str = "M2.5 4.5h8v8h-8z M5.5 4.5V2.5h8v8h-3";
 /// The place icon: a maximize sign (it opens the places menu, it resizes nothing).
 const PLACE_ICON: &str = "M2.5 6V2.5H6 M10 2.5h3.5V6 M13.5 10v3.5H10 M6 13.5H2.5V10";
 const PLACE_TIP: &str = "Move: left, right, new window";
-const MORE_ICON: &str = "M3.5 8h.01 M8 8h.01 M12.5 8h.01";
+/// A tray with an arrow going up out of it: Export…
+const EXPORT_ICON: &str = "M8 10V2.5 M5.2 5.2 8 2.5l2.8 2.7 M3 9.5v4h10v-4";
 
 /// The buttons of group `k`, inside its box after its last tab:
-/// Focus [+][copy][place], Bookmarks [+][copy][⋯][place], the Terminal
-/// its note and [place], the Inspector "file · line" (the path on hover),
-/// Pretty and [place].
+/// Focus [+][copy][place], Bookmarks [+][export][place], the Terminal
+/// [place], the Inspector Pretty and [place].
 fn actions(w: Ws, k: FpTab) -> View {
     let id = id_of(k);
-    let mut v = view().flex_row().items_center().gap(px(sp::XXS)).pl(px(sp::SM)).pr(px(sp::XS)).test_id(&format!("bv-actions-{id}"));
-    v = if matches!(k, FpTab::Terminal | FpTab::Inspector) { v.flex_shrink(1.0).min_w(px(0.0)) } else { v.flex_shrink_0() };
+    let mut v = view().flex_row().items_center().gap(px(sp::XXS)).pl(px(sp::SM)).pr(px(sp::XS)).flex_shrink_0().test_id(&format!("bv-actions-{id}"));
     match k {
         FpTab::Focus => {
             v = v
@@ -128,21 +127,19 @@ fn actions(w: Ws, k: FpTab) -> View {
                 .child(btn(w, ic::COPY, format!("Copy the lines of this Focus Tab  {}", crate::palette_ui::key_label("shift+mod+c")), "fp-copy".into(), |w, _| crate::focus_pane::copy_lines(w)));
         }
         FpTab::Bookmarks => {
-            // Copy and ⋯ are always there (dimmed and inert while the list is
+            // Export is always there (dimmed and inert while the list is
             // empty), so the list filling or emptying never moves the row.
             let some = move || !w.bookmarks().is_empty();
             v = v.child(btn(w, ic::PLUS, "New Bookmarks", "new-bookmarks".into(), |w, _| new_list(w))).child(
                 view()
                     .flex_row()
                     .flex_shrink_0()
-                    .gap(px(sp::XXS))
                     .opacity(move || if some() { 1.0 } else { alpha::DISABLED })
                     .test_id("bm-actions")
-                    .child(btn(w, ic::COPY, format!("Copy the bookmarked lines  {}", crate::palette_ui::key_label("shift+mod+c")), "bm-copy".into(), move |w, _| if some() { w.copy_bookmarked() }))
-                    .child(btn(w, MORE_ICON, "More actions on these lines", "bm-more".into(), move |w, at| if some() { w.bookmarks_menu(at) })),
+                    .child(btn(w, EXPORT_ICON, "Export…", "bm-export".into(), move |w, _| if some() { w.export_bookmarks() })),
             );
         }
-        FpTab::Terminal => v = v.child(terminal_note(w, true).mr(px(sp::XS))),
+        FpTab::Terminal => {}
         FpTab::Inspector => {
             // Pretty: how the JSON of a line shows, before the place button.
             v = v.child(crate::inspector::pretty_switch(w));
@@ -511,7 +508,7 @@ fn split_bar(w: Ws, k: FpTab) -> View {
 fn head(w: Ws, k: FpTab) -> View {
     let mut h = strip().gap(px(sp::SM)).child(group_tabs(w, k, false));
     if k == FpTab::Terminal {
-        h = h.child(terminal_note(w, false).self_center().mb(px(-sp::SM)));
+        h = h.child(terminal_note(w).self_center().mb(px(-sp::SM)));
     }
     let buttons = view().flex_row().items_center().gap(px(sp::XXS)).self_center().mb(px(-sp::SM));
     let buttons = if matches!(k, FpTab::Inspector | FpTab::Terminal) {
@@ -526,10 +523,9 @@ fn head(w: Ws, k: FpTab) -> View {
     h.child(buttons)
 }
 
-/// Where the lines the Terminal causes show: "Lines show in api-prod" in
-/// its box (`short`), "Lines it causes in api-prod show in the view above"
-/// in its own window.
-fn terminal_note(w: Ws, short: bool) -> View {
+/// Where the lines the Terminal causes show: "Lines it causes in api-prod
+/// show in the view above" in its own window.
+fn terminal_note(w: Ws) -> View {
     view()
         .flex_row()
         .min_w(px(0.0))
@@ -538,9 +534,9 @@ fn terminal_note(w: Ws, short: bool) -> View {
         .ml(px(sp::SM))
         .label("Lines a command causes show in this Log Space, in the view above")
         .test_id("term-note")
-        .child(ui(if short { "Lines show in" } else { "Lines it causes in" }).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())))
+        .child(ui("Lines it causes in").text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())))
         .child(ui(move || SharedString::from(w.space_name())).truncate().text_size(px(font::SM)).font_weight(font::weight::semibold()).text_color(rgb(pal::FG2.get())))
-        .child(when(move || !short, || ui("show in the view above").truncate().text_size(px(font::SM)).text_color(rgb(pal::FAINT.get()))))
+        .child(ui("show in the view above").truncate().text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())))
 }
 
 /// The first size of a part's own window: one of a kind, room for a

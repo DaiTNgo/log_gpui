@@ -349,12 +349,12 @@ fn live_relayout(w: Ws, k: FpTab, x: f32, y: f32) {
             }
         }
 
-        // When no Tab/Window center column exists and `k` is dragged onto another side column's header (`y <= bv.y + size::BOTTOM_ROW_H`),
+        // When no Tab/Window center column exists and `k` is dragged onto another side column's header (`y <= bv.y + size::BOTTOM_ROW_H + 10.0`),
         // merge BOTH `o` and `k` into Place::Tab so the two split regions combine into one (never swap in the tab bar).
-        if center_at.is_none() && y <= bv.y + size::BOTTOM_ROW_H {
+        if center_at.is_none() && y <= bv.y + size::BOTTOM_ROW_H + 10.0 {
             for o in on_left.iter().chain(on_right.iter()).copied().filter(|&o| o != k) {
                 if let Some(r) = part_at[idx(o)] {
-                    if x >= r.x + 8.0 && x <= r.x + r.w - 8.0 {
+                    if x >= r.x + 8.0 && x <= r.x + r.w - 32.0 {
                         let after = x >= r.x + r.w * 0.5;
                         b.layout.update(|l| *l = l.merge_to_tab(o, None).merge_to_tab(k, Some((o, after))));
                         b.tab.set(k);
@@ -368,7 +368,7 @@ fn live_relayout(w: Ws, k: FpTab, x: f32, y: f32) {
         }
 
         // Swap with another side column when crossing its mid_x in the body.
-        if y > bv.y + size::BOTTOM_ROW_H {
+        if y > bv.y + size::BOTTOM_ROW_H + 10.0 {
             let all_sides: Vec<FpTab> = on_left.into_iter().chain(on_right).collect();
             if let Some(k_pos) = all_sides.iter().position(|&g| g == k) {
                 for &o in all_sides[k_pos + 1..].iter().rev() {
