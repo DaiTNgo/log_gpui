@@ -594,7 +594,8 @@ mod tests {
         assert_eq!(warn("bash -lc 'systemctl restart {service}'").as_deref(), Some("{service} goes after `bash -c`: a value typed there runs as a command"));
         for (step, runner) in [
             ("zsh -c \"{args}\"", "zsh -c"),
-            ("/bin/sh -c {1}", "sh -c"),
+            // A shell by its path is written with `!` (a step starting `/` is a nested command).
+            ("!/bin/sh -c {1}", "sh -c"),
             ("bash -o pipefail -c '{1} | head'", "bash -c"),
             ("eval {1}", "eval"),
             ("eval echo {service}", "eval"),
