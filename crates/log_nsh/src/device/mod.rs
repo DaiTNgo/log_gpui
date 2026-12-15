@@ -69,6 +69,13 @@ impl Kind {
     pub fn runs_commands(self) -> bool {
         self == Kind::Ssh
     }
+    /// Whether this Connection Type is built: only SSH for now. The one
+    /// place that says so (devices-review 04): Add Device shows the others
+    /// greyed, "not built yet", and `devices.add` refuses them; a Device
+    /// already saved with one keeps it.
+    pub fn built(self) -> bool {
+        self == Kind::Ssh
+    }
     /// The types that run commands, in the order of [`Kind::ALL`].
     pub fn command_kinds() -> Vec<Kind> {
         Kind::ALL.into_iter().filter(|k| k.runs_commands()).collect()
@@ -381,6 +388,13 @@ pub struct Extra {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_ssh_is_built() {
+        let built: Vec<Kind> = Kind::ALL.into_iter().filter(|k| k.built()).collect();
+        assert_eq!(built, vec![Kind::Ssh]);
+        assert!(!Kind::Adb.built() && !Kind::Serial.built() && !Kind::Telnet.built());
+    }
 
     #[test]
     fn filter_finds_by_every_word() {

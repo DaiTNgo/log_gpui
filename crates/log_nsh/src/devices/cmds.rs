@@ -193,6 +193,11 @@ fn quick_connect(cx: &Ctx) -> Result<Value, String> {
     Ok(json!({ "device": name, "path": path }))
 }
 
+/// Why a Device cannot be made `kind` (devices-review 04).
+fn not_built(kind: Kind) -> String {
+    format!("{} Devices are not built yet", kind.label())
+}
+
 /// Add Device…: a Device called `name` with the fields given, saved (not
 /// connected). Without (a Shortcut, the Command Palette), a new Device's
 /// form opens; its Save ends in [`save_device`] as this does.
@@ -210,6 +215,9 @@ fn add(cx: &Ctx) -> Result<Value, String> {
     let kind = cx.text("kind").and_then(|k| Kind::ALL.into_iter().find(|x| x.word() == k)).unwrap_or(Kind::Ssh);
     let mut d = Device::new(&name, kind);
     apply_fields(cx, &mut d)?;
+    if !d.kind.built() {
+        return Err(not_built(d.kind));
+    }
     save_device(cx.w, &name, &d, cx.actor.is_some())?;
     Ok(cx.note(format!("Added the Device {name}")))
 }
@@ -220,6 +228,10 @@ fn edit(cx: &Ctx) -> Result<Value, String> {
     let old = device_of(cx)?;
     let mut d = old.clone();
     apply_fields(cx, &mut d)?;
+    // Its own type stays, built or not; another is only one that is built.
+    if d.kind != old.kind && !d.kind.built() {
+        return Err(not_built(d.kind));
+    }
     if let Some(n) = text_of(cx, "new_name") {
         if n.is_empty() {
             return Err("`new_name` is empty".into());
