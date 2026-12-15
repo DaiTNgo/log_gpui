@@ -132,6 +132,8 @@ pub struct Rt {
     pub ticks: Vec<String>,
     /// The file whose ⋯ menu is open.
     pub menu: Option<String>,
+    /// The file or folder (its full path) whose new name is being typed.
+    pub rename: Option<String>,
     /// Files are dragged over the list.
     pub dropping: bool,
     /// Files follows the Shell's folder.
@@ -652,6 +654,7 @@ pub fn list(w: Ws, name: &str, path: &str) {
     w.dev.update(name, |rt| {
         if rt.dir != dir {
             rt.ticks.clear();
+            rt.rename = None;
         }
         rt.path = path.clone();
         rt.dir = dir.clone();
@@ -965,6 +968,44 @@ pub fn mkdir(w: Ws, name: &str, folder: &str) {
             match r {
                 Ok(()) => list(w, &n, &w.dev.rt_of(&n).path),
                 Err(e) => w.say(format!("Could not make {path}: {e}")),
+            }
+        })
+    });
+}
+
+/// Renames the file or folder `from` (a full path) to `to`, a name in the
+/// same folder; then the list shows it. A name already there is an error
+/// the note says: nothing is overwritten.
+pub fn rename(w: Ws, name: &str, from: &str, to: &str) {
+    let Some(d) = w.dev.get(name) else { return };
+    let from = from.trim_end_matches('/').to_string();
+    let old = base(&from);
+    let new = to.trim().to_string();
+    if new.is_empty() || new == old {
+        return;
+    }
+    if new.contains('/') || new == "." || new == ".." {
+        w.say(format!("Could not rename {old}: “{new}” is not a name"));
+        return;
+    }
+    let target = format!("{}{new}", device::dir_of(&from));
+    let n = name.to_string();
+    w.root.run(|| {
+        spawn(async move {
+            let (f2, t2) = (from.clone(), target.clone());
+            let r = blocking(move || device::remote().rename(&d, &f2, &t2)).await.unwrap_or_else(|e| Err(e.to_string()));
+            match r {
+                Ok(()) => {
+                    // A ticked file stays ticked under its new name.
+                    w.dev.update(&n, |rt| {
+                        for t in rt.ticks.iter_mut().filter(|t| **t == from) {
+                            *t = target.clone();
+                        }
+                    });
+                    w.say(format!("Renamed {old} to {new} on {n}"));
+                    list(w, &n, &w.dev.rt_of(&n).path);
+                }
+                Err(e) => w.say(format!("Could not rename {old}: {e}")),
             }
         })
     });
