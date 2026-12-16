@@ -750,7 +750,7 @@ impl Live {
     }
 
     fn send_lines(&self, lines: Vec<String>) {
-        self.events.push(SourceEvent::Append { lines, bytes: Vec::new(), streams: None });
+        self.events.push(SourceEvent::Append { lines, bytes: Vec::new(), streams: None, arrival_ms: None });
     }
 }
 

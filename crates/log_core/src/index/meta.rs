@@ -16,6 +16,9 @@ pub mod flags {
     pub(super) const NOT_UTF8: u8 = 2;
     /// `ts_us` is the line's own timestamp, not one it took.
     pub const OWN_TS: u8 = 4;
+    /// `ts_us` is the Arrival Time of the line (a Local Live File without
+    /// times, `index::arrival`): the time is not in the line's text.
+    pub const ARRIVAL: u8 = 8;
 }
 
 /// One line's metadata.
@@ -65,6 +68,8 @@ pub(crate) struct RawMeta {
     pub(crate) ts_us: Option<i64>,
     pub(crate) level: LogLevel,
     pub(crate) not_utf8: bool,
+    /// `ts_us` is the Arrival Time of the line, not a time read from it.
+    pub(crate) arrival: bool,
 }
 
 /// The seconds of a timestamp in µs, as the parser reads a time.
@@ -85,6 +90,7 @@ impl RawMeta {
             ts_us: crate::filter_index::has_timestamp(entry).then(|| micros(entry.timestamp)),
             level: entry.level,
             not_utf8: false,
+            arrival: false,
         }
     }
 }
@@ -162,6 +168,9 @@ impl MetaTable {
     pub(crate) fn push(&mut self, raw: RawMeta) {
         let n = self.meta.len();
         let mut flags = if raw.not_utf8 { flags::NOT_UTF8 } else { 0 };
+        if raw.arrival {
+            flags |= flags::ARRIVAL;
+        }
         let parent_dist = if raw.has_time {
             flags |= flags::HAS_TIME;
             self.last_timed = Some(n);

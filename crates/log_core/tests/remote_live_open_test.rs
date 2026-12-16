@@ -86,7 +86,7 @@ fn a_symlinked_file_is_followed_without_false_truncations_and_its_switch_is_a_ro
     f.write_all(b"line 301\n").unwrap();
     // (Older lines on the Device are told at the start, not a truncation.)
     let e = next(&h, |e| matches!(e, SourceEvent::Append { .. }) || matches!(e, SourceEvent::Break { kind } if *kind != BreakKind::LeftWindow));
-    assert_eq!(e, SourceEvent::Append { lines: vec!["line 301".into()], bytes: vec![9], streams: None });
+    assert_eq!(e, SourceEvent::Append { lines: vec!["line 301".into()], bytes: vec![9], streams: None, arrival_ms: None });
     // The link points at the next day's file: a rotation, read from its first line.
     std::fs::write(d.join("app.2026-12-14.1.log"), numbered(1_000..=1_002)).unwrap();
     std::fs::remove_file(d.join("current.log")).unwrap();

@@ -119,7 +119,6 @@ impl LocalFileSource {
         let mut open: Option<Open> = None;
         let mut waiting = false;
         let mut paused = false;
-        let mut first = true;
 
         // The file as the app loaded it.
         match File::open(&self.path).and_then(|f| f.metadata().map(|m| (f, m))) {
@@ -136,6 +135,10 @@ impl LocalFileSource {
                 let _ = events.try_send(SourceEvent::Status(SourceStatus::WaitingForFile));
             }
         }
+
+        // The lines already in the file when it is followed come with the time Follow started
+        // (Arrival Time, `index::arrival`); a file that is not there yet has none such.
+        let mut first_at = open.is_some().then(crate::index::arrival::local_clock_ms);
 
         loop {
             loop {
@@ -157,7 +160,7 @@ impl LocalFileSource {
                 return;
             }
             if !paused {
-                self.poll_once(&events, &mut open, &mut splitter, &mut waiting, &mut first);
+                self.poll_once(&events, &mut open, &mut splitter, &mut waiting, &mut first_at);
             }
             std::thread::sleep(self.poll);
         }
@@ -169,16 +172,19 @@ impl LocalFileSource {
         open: &mut Option<Open>,
         splitter: &mut LineSplitter,
         waiting: &mut bool,
-        _first: &mut bool,
+        first_at: &mut Option<i64>,
     ) {
         let send = |event| {
             let _ = events.try_send(event);
         };
         let meta = std::fs::metadata(&self.path).ok();
+        // When the lines this poll reads arrived (the file's size is known now): the whole batch
+        // has one time, and what was in the file when Follow started has the time Follow started.
+        let at = first_at.take().unwrap_or_else(crate::index::arrival::local_clock_ms);
         match (open.as_mut(), meta) {
             (Some(current), None) => {
                 // Deleted: take what the open handle still has, then wait.
-                drain(current, splitter, events);
+                drain(current, splitter, events, at);
                 splitter.clear();
                 *open = None;
                 *waiting = true;
@@ -197,7 +203,7 @@ impl LocalFileSource {
                     *waiting = false;
                     send(SourceEvent::Status(SourceStatus::Live));
                     if let Some(current) = open.as_mut() {
-                        drain(current, splitter, events);
+                        drain(current, splitter, events, at);
                     }
                 }
             }
@@ -209,13 +215,13 @@ impl LocalFileSource {
                 if is_rotated(current.ino, id_of_path(&self.path, &meta)) {
                     // Rotated or replaced: read the rest of the old file first.
                     let kind = if is_unlinked(&current.file) { BreakKind::Replaced } else { BreakKind::Rotated };
-                    drain(current, splitter, events);
+                    drain(current, splitter, events, at);
                     splitter.clear();
                     send(SourceEvent::Break { kind });
                     if let Ok(file) = File::open(&self.path) {
                         *open = Some(Open { ino: id_of_open(&file, &meta), file, offset: 0 });
                         if let Some(current) = open.as_mut() {
-                            drain(current, splitter, events);
+                            drain(current, splitter, events, at);
                         }
                     } else {
                         *open = None;
@@ -226,9 +232,9 @@ impl LocalFileSource {
                     splitter.clear();
                     current.offset = 0;
                     send(SourceEvent::Break { kind: BreakKind::Truncated });
-                    drain(current, splitter, events);
+                    drain(current, splitter, events, at);
                 } else if meta.len() > current.offset {
-                    drain(current, splitter, events);
+                    drain(current, splitter, events, at);
                 }
             }
         }
@@ -267,8 +273,9 @@ const CHUNK_BYTES: usize = 4 << 20;
 
 /// Read everything after `current.offset`, a chunk at a time, and send the
 /// completed lines of each chunk: a burst or a rewritten large file never
-/// makes one huge batch. Waits while the app is behind.
-fn drain(current: &mut Open, splitter: &mut LineSplitter, events: &Sender<SourceEvent>) {
+/// makes one huge batch. Waits while the app is behind. Each batch says it
+/// arrived at `arrival_ms` (`index::arrival::local_clock_ms`).
+fn drain(current: &mut Open, splitter: &mut LineSplitter, events: &Sender<SourceEvent>, arrival_ms: i64) {
     if !head_checked(current, splitter, events) {
         return;
     }
@@ -292,7 +299,7 @@ fn drain(current: &mut Open, splitter: &mut LineSplitter, events: &Sender<Source
         current.offset += buf.len() as u64;
         let lines = splitter.push(&buf);
         if !lines.is_empty() {
-            let _ = events.try_send(SourceEvent::Append { lines, bytes: Vec::new(), streams: None });
+            let _ = events.try_send(SourceEvent::Append { lines, bytes: Vec::new(), streams: None, arrival_ms: Some(arrival_ms) });
         }
         while events.len() >= 4 && !events.is_closed() {
             std::thread::sleep(Duration::from_millis(10));

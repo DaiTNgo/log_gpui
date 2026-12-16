@@ -337,6 +337,11 @@ pub struct LogEntry {
     /// Line number of the Parent Line when this is a Continuation Line.
     #[serde(default)]
     pub(crate) parent: Option<usize>,
+    /// The line's time is its Arrival Time (the time the app read it, for a
+    /// Live file with no times of its own): the time as the TIMESTAMP cell
+    /// shows it, which is not in `raw_line`. `timestamp` holds it too.
+    #[serde(skip)]
+    pub(crate) arrival: Option<Text>,
     /// Raw unparsed line content: the one copy of the line's text. The time,
     /// level text, tag and payload are read from it by `spans`.
     pub raw_line: Text,
@@ -392,6 +397,7 @@ impl LogEntry {
             spans: Spans::default(),
             extra: Spans::default(),
             parent: None,
+            arrival: None,
             raw_line: raw_line.into(),
             own: Some(std::sync::Arc::new(OwnTexts {
                 time_str: time_str.into(),
@@ -417,8 +423,12 @@ impl LogEntry {
         self.span_text(name).unwrap_or("")
     }
 
-    /// The time as written in the line (empty when it has none).
+    /// The time as written in the line (empty when it has none); an Arrival
+    /// Time as the cell shows it (`index::arrival::arrival_text`).
     pub fn time_str(&self) -> &str {
+        if let Some(arrival) = &self.arrival {
+            return arrival;
+        }
         match &self.own {
             Some(own) => &own.time_str,
             None => self.text_of("timestamp"),
@@ -448,6 +458,19 @@ impl LogEntry {
             Some(own) => &own.payload,
             None => self.text_of("message"),
         }
+    }
+
+    /// This line's time is `us` (µs, on the clock of the lines' own times):
+    /// the time the app read it. Its text is not changed.
+    pub fn set_arrival(&mut self, us: i64) {
+        self.timestamp = crate::index::meta::seconds(us);
+        self.has_time = true;
+        self.arrival = Some(crate::index::arrival::arrival_text(us).into());
+    }
+
+    /// Whether the time of this line is an Arrival Time, not one written in it.
+    pub fn is_arrival(&self) -> bool {
+        self.arrival.is_some()
     }
 
     /// Whether this line continues the line above it (a stack trace line).
@@ -507,6 +530,7 @@ impl LogEntry {
             spans: event.spans.into_spans(),
             extra: Spans::default(),
             parent: event.parent,
+            arrival: None,
             raw_line: event.raw_line.into(),
             own,
             markers: Vec::new(),

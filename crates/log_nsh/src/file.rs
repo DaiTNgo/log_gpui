@@ -26,6 +26,9 @@ pub struct Span {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParsedRow {
     pub time: Cell,
+    /// `time` is the Arrival Time of the line (when the app read it), not a
+    /// time written in it: the TIMESTAMP cell shows it in muted italics.
+    pub arrival: bool,
     pub level: Cell,
     pub level_color: u32,
     /// The gutter tick id of an Error / Warn row ([`ERROR_MARK`] / [`WARN_MARK`]), none for the others.
@@ -137,6 +140,7 @@ impl ParsedRow {
         let line: &str = &e.raw_line;
         ParsedRow {
             time: Cell::of(line, e.time_str()),
+            arrival: e.is_arrival(),
             level: Cell::of(line, e.level_text()),
             level_color: level_color(e.level),
             marker: level_marker(e.level),

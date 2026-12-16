@@ -203,6 +203,8 @@ struct SpaceRow {
     tooltip: String,
     /// The agent that made it (a mark on its row), if one did.
     made_by: Option<String>,
+    /// A space of one file whose lines have no time of their own (the "Arrival time" flag on its row).
+    arrival: bool,
     files: Vec<FileRow>,
 }
 
@@ -219,6 +221,8 @@ struct FileRow {
     utf16: bool,
     /// Most of its lines do not match the Log Space's Log Format.
     mismatch: bool,
+    /// Its lines have no time of their own: each shows the time the app read it (the "Arrival time" flag).
+    arrival: bool,
 }
 
 /// What the tree shows now (tracked).
@@ -268,8 +272,10 @@ fn tree_of(w: Ws) -> Tree {
                         missing,
                         utf16,
                         mismatch,
+                        arrival: live.as_ref().and_then(|l| l.arrival.get(i).copied()).unwrap_or(false),
                     })
                     .collect();
+                let arrival = matches!(files.as_slice(), [one] if one.arrival);
                 SpaceRow {
                     id,
                     name: e.name.clone(),
@@ -279,6 +285,7 @@ fn tree_of(w: Ws) -> Tree {
                     state: live.map(|l| l.state).unwrap_or_default(),
                     tooltip,
                     made_by: e.made_by.clone(),
+                    arrival,
                     files,
                 }
             })
@@ -304,6 +311,7 @@ fn spaces_tree(w: Ws, tree: Tree) -> View {
         let files = e.files;
         let many = files.len() > 1;
         let open = e.open;
+        let arrival_here = e.arrival;
         let on = shown == Some((id, None));
         // The chevron is its own target: only it collapses or expands.
         let chevron = if many {
@@ -366,6 +374,10 @@ fn spaces_tree(w: Ws, tree: Tree) -> View {
         if let Some(agent) = &e.made_by {
             outer = outer.child(agent_mark(id, agent));
         }
+        // A one-file space whose lines have no time of their own: its flag.
+        if arrival_here {
+            outer = outer.child(arrival_flag(id, None));
+        }
         v = v.child(hovered(
             w,
             outer
@@ -403,11 +415,30 @@ fn spaces_tree(w: Ws, tree: Tree) -> View {
                 } else {
                     file_row
                 };
+                let file_row = if f.arrival { file_row.child(arrival_flag(id, Some(i))) } else { file_row };
                 v = v.child(hovered(w, file_row.child(more(w, (id, Some(i)), Target::File(id, i), None)), (id, Some(i))));
             }
         }
     }
     v
+}
+
+/// What the "Arrival time" flag says of its accuracy.
+pub(crate) const ARRIVAL_TIP: &str = "These lines have no time of their own: each shows the time the app read it. That is accurate to about 250 ms, because the file is checked that often, and a whole batch read together gets one time.";
+
+/// The "Arrival time" flag of a file (`i`) or a one-file space whose lines have no time of their own.
+fn arrival_flag(id: u64, i: Option<usize>) -> View {
+    let test_id = match i {
+        Some(i) => format!("arrival-{id}-{i}"),
+        None => format!("arrival-{id}"),
+    };
+    view()
+        .flex_none()
+        .pr(px(sp::XS))
+        .label("Arrival time")
+        .tooltip(tip(ARRIVAL_TIP.to_string()))
+        .test_id(&test_id)
+        .child(ui("Arrival time").text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())).italic())
 }
 
 /// The mark of a Log Space an agent made, its name in the tooltip.

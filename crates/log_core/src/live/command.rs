@@ -256,7 +256,7 @@ impl State {
 fn send_lines(events: &Outbox, batch: Vec<(Stream, String)>) {
     let streams: StreamMask = batch.iter().map(|(s, _)| *s).collect();
     let lines: Vec<String> = batch.into_iter().map(|(_, l)| l).collect();
-    events.push(SourceEvent::Append { lines, bytes: Vec::new(), streams: Some(streams) });
+    events.push(SourceEvent::Append { lines, bytes: Vec::new(), streams: Some(streams), arrival_ms: None });
 }
 
 /// A Remote Command kept connected by the supervisor.

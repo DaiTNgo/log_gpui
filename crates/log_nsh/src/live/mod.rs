@@ -136,6 +136,9 @@ pub struct FileInfo {
     /// The Clock Offset its rows have now, in milliseconds: its Device's, or
     /// 0 while "Giờ như trong file" is on (`held::LiveSpace::offset_for_row`).
     pub offset_ms: i64,
+    /// Its lines have no time of their own: each shows the time the app read
+    /// it (Arrival Time), in muted italics.
+    pub arrival: bool,
 }
 
 /// What a Live Log Space shows, for the top bar, the Breaks and the status bar.
@@ -310,6 +313,9 @@ pub struct SidebarInfo {
     pub tooltip: String,
     /// Each file's Device.
     pub devices: Vec<String>,
+    /// Each file: its lines have no time of their own, so each shows the
+    /// time the app read it (the "Arrival time" flag).
+    pub arrival: Vec<bool>,
 }
 
 pub fn sidebar(w: Ws, id: u64) -> Option<SidebarInfo> {
@@ -331,7 +337,8 @@ pub fn sidebar(w: Ws, id: u64) -> Option<SidebarInfo> {
     // A Stopped Live Glob adds no new files: the tooltip says so (its files read on).
     let stopped: Vec<String> = edit::globs(w, id).into_iter().filter(|g| g.stopped).map(|g| g.pat()).collect();
     let tooltip = if stopped.is_empty() { tooltip } else { format!("{tooltip} · stopped watching {}", stopped.join(", ")) };
-    Some(SidebarInfo { state, tooltip, devices })
+    let arrival = info.files.iter().map(|f| f.arrival).collect();
+    Some(SidebarInfo { state, tooltip, devices, arrival })
 }
 
 /// The Live Log Spaces, by id and name (for "Follow … in").
@@ -1119,6 +1126,7 @@ fn info_of(ls: &LiveSpace, space: Option<&crate::space::Space>) -> Info {
                 why: f.lost.as_ref().and_then(|l| l.why.clone()),
                 held: f.held(),
                 errors: f.errors,
+                arrival: f.arrival_time(),
             })
             .collect(),
         offsets: sources::devices_in(ls).into_iter().map(|d| (d.clone(), ls.clock_offset(&d))).collect(),
