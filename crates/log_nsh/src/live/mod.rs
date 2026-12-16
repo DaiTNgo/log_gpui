@@ -242,7 +242,7 @@ pub fn device_states_of(info: &Info) -> Vec<(String, log_core::live::SourceStatu
             S::Disconnected => 3,
             S::Reconnecting => 2,
             S::Connecting => 1,
-            S::Live | S::WaitingForFile | S::Exited(_) | S::Gone => 0,
+            S::Live | S::WaitingForFile | S::Exited(_) | S::Gone | S::Utf16 => 0,
         }
     }
     let mut out: Vec<(String, S)> = Vec::new();

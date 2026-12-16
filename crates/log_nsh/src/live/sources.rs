@@ -99,7 +99,7 @@ fn tone_of(s: &SourceStatus) -> u8 {
         SourceStatus::Connecting | SourceStatus::Reconnecting => 1,
         SourceStatus::Disconnected => 2,
         SourceStatus::NeedsSecret | SourceStatus::AuthFailed | SourceStatus::SignInRequired(_) | SourceStatus::Error(_) => 3,
-        SourceStatus::WaitingForFile | SourceStatus::Exited(_) | SourceStatus::Gone => 4,
+        SourceStatus::WaitingForFile | SourceStatus::Exited(_) | SourceStatus::Gone | SourceStatus::Utf16 => 4,
     }
 }
 

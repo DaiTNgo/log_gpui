@@ -298,10 +298,12 @@ impl LiveFile {
     }
 
     /// What its status says: "Waiting for a tab" for a Browser Console with
-    /// no tab to read, else [`SourceStatus::label`].
+    /// no tab to read, "This file is UTF-16" with how to write it as UTF-8
+    /// for a UTF-16 file, else [`SourceStatus::label`].
     pub fn status_label(&self) -> String {
         match (&self.status, self.what.is_browser()) {
             (SourceStatus::WaitingForFile, true) => "Waiting for a tab".to_string(),
+            (SourceStatus::Utf16, _) => log_core::index::encoding::utf16_message(),
             (s, _) => s.label(),
         }
     }

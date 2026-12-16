@@ -180,6 +180,12 @@ impl IndexedFile {
         self.indexed.data.read().file.len()
     }
 
+    /// The file starts with a UTF-16 byte order mark: it is not read (no
+    /// lines), and the UI says "This file is UTF-16" (`index::encoding`).
+    pub fn is_utf16(&self) -> bool {
+        self.indexed.is_utf16()
+    }
+
     /// The metadata of line `n` (0-based).
     pub fn meta(&self, n: usize) -> Option<LineMeta> {
         self.indexed.data.read().file.meta.get(n).copied()
@@ -322,15 +328,42 @@ impl IndexedFile {
     /// its last line again when it was cut off without a line break. A line
     /// still being written (no line break yet) waits for its line break.
     pub fn extend(&self) -> std::io::Result<Extended> {
+        if self.indexed.is_utf16() {
+            return Ok(Extended::Same);
+        }
         let len = self.source.len()?;
         // Read from the file and parsed with no lock held; the index is
         // locked to write only to add the lines (lean-view-memory, decision
         // 9). What it holds is looked at under a short read lock.
-        let (end, count, last_span) = {
+        let (mut end, count, last_span) = {
             let data = self.indexed.data.read();
             let count = data.file.len();
             (data.file.lines.end(), count, count.checked_sub(1).and_then(|n| data.file.lines.span(n)))
         };
+        // Nothing read yet (the file was empty): what came first may be a
+        // byte order mark, as Indexing looks for one.
+        if end == 0 && len > 0 {
+            let head = self.source.read_range(0, len.min(3) as usize)?;
+            if super::encoding::is_utf16(&head) {
+                self.indexed.set_utf16();
+                return Ok(Extended::Same);
+            }
+            if super::encoding::is_partial_utf8_bom(&head) {
+                return Ok(Extended::Same);
+            }
+            let bom = super::encoding::utf8_bom_len(&head) as u64;
+            if bom > 0 {
+                let mut data = self.indexed.data.write();
+                if data.file.lines.end() != 0 || !data.file.is_empty() {
+                    // Indexed meanwhile by someone else: what was read is not news.
+                    return Ok(Extended::Same);
+                }
+                data.file.lines.skip_start(bom);
+                drop(data);
+                *self.fingerprint.lock().unwrap() = fingerprint_of(&*self.source, bom);
+                end = bom;
+            }
+        }
         if len < end {
             return Ok(Extended::Shrunk);
         }
