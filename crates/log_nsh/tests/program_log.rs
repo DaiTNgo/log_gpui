@@ -79,17 +79,6 @@ fn waiting_words() {
 }
 
 #[test]
-fn the_filter_finds_the_row_by_its_name() {
-    assert!(matches_filter("This Mac", ""));
-    assert!(matches_filter("This Mac", "  "));
-    assert!(matches_filter("This Mac", "mac"));
-    assert!(matches_filter("This Mac", "THIS mac"));
-    assert!(!matches_filter("This Mac", "prod"));
-    assert!(!matches_filter("This PC", "mac"));
-    assert!(matches_filter("This PC", "pc"));
-}
-
-#[test]
 fn followed_path_needs_a_full_path() {
     assert_eq!(followed_path(""), None);
     assert_eq!(followed_path("   "), None);

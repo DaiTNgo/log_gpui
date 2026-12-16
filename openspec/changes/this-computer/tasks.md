@@ -18,10 +18,10 @@
 
 ## 4. Giao diện (log_nsh)
 
-- [x] 4.1 Dock Devices: dòng This Computer ở đầu (tên theo `os_words`), không chấm trạng thái, ẩn khi ô lọc không khớp; bấm hoặc double click mở bộ chọn ở phần máy này với Follow bật; tooltip; dock trống vẫn có dòng này trên "No Devices yet"
-- [x] 4.2 Menu chuột phải của This Computer chỉ có "Follow output of a program…"
+- [x] 4.1 ~~Dock Devices: dòng This Computer~~ — bỏ 2026-12-16: dock Devices không có dòng cho máy này (Open Files đã đủ)
+- [x] 4.2 ~~Menu chuột phải của This Computer~~ — bỏ cùng 4.1
 - [ ] 4.3 Hộp "Follow output of a program…": ô đường dẫn (mặc định `<Project>/logs/program.log` hoặc `~/logs/program.log`), lệnh mẫu theo hệ điều hành có nút Copy, câu gợi ý về output bị giữ, nút Follow gọi thẳng Follow local kể cả khi file chưa có; thử lệnh mẫu Windows trên PowerShell 5.1 và 7 (in ra console, ghi UTF-8) rồi chốt chữ _(đã làm xong phần còn lại; lệnh Windows trong `program_log::sample_command` CHƯA thử trên Windows)_
-- [x] 4.4 Mục "Follow output of a program…" trong phần máy này của bộ chọn
+- [x] 4.4 Mục "Follow output of a program…" trong phần máy này của bộ chọn (là nơi duy nhất mở hộp)
 - [x] 4.5 "Browse this Mac…" theo công tắc Open/Follow: Follow thì Follow local các file đã chọn vào đích đang chọn hoặc Live Log Space mới
 - [x] 4.6 Tab ghi "Waiting for <đường dẫn>" khi file chưa có
 - [x] 4.7 Ô TIMESTAMP hiện Arrival Time bằng chữ nghiêng (muted); cờ "Arrival time" trên sidebar có tooltip nói độ chính xác
@@ -31,3 +31,13 @@
 
 - [x] 5.1 Chạy test của các module đã đổi (`live`, `index`, `parser`, `devices`, `picker`) bằng `cargo test --test <name>`, không `cargo build`
 - [ ] 5.2 GUI smoke: double click This Mac → Follow `flutter.log` chưa có → chạy lệnh mẫu trong Terminal → dòng hiện với Arrival Time, xen với một file có giờ
+
+## 6. Follow a browser (log_nsh)
+
+- [x] 6.1 `browser_launch::launch_args` nhận URL tuỳ chọn làm tham số cuối; test đối số
+- [x] 6.2 Tìm Device Browser đã lưu đầu tiên theo tên có host `127.0.0.1`/trống và cổng 9222; không có thì tạo và lưu "Browser on <tên máy này theo os_words>"; test: chưa có, đã có của người dùng, cổng khác thì không dùng
+- [x] 6.3 Trình duyệt đã chạy ở cổng: mở URL bằng HTTP `PUT /json/new` (không phải CDP, xem design 9) khi `/json/list` chưa có tab khớp URL Pattern; không phải Chromium thì báo và không thêm URL Pattern
+- [x] 6.4 URL Pattern mặc định từ URL (host và cổng + `/*`, bỏ scheme); test `localhost:3000`, `http://127.0.0.1:8080/app`, `https://dev.local/x`
+- [x] 6.5 Hộp "Follow a browser…" trong phần máy này của bộ chọn Open: ô URL, ô URL Pattern sửa được, ô đích (Live Log Space mới tên theo host:cổng, hoặc các Live Log Space hợp lệ theo `spaces_of`), Follow tắt khi URL trống; báo lỗi khi không tìm thấy Chrome/Edge
+- [x] 6.6 `CONTEXT.md`: nhắc "Follow a browser…" ở mục This Computer hoặc Browser Console
+- [ ] 6.7 Chạy test liên quan bằng `cargo test --test <name>` (không `cargo build`); GUI smoke: "Follow a browser…" với `localhost:3000` lần đầu (tạo Device, mở Chrome) và lần hai (dùng lại, không thêm tab)

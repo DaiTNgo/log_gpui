@@ -217,6 +217,8 @@ pub struct Devs {
     pub deleting: Signal<Option<String>>,
     /// The "Follow output of a program…" card of This Computer's row (`this_computer`).
     pub prog: crate::this_computer::Prog,
+    /// The "Follow a browser…" card (`follow_browser`).
+    pub fb: crate::follow_browser::Fb,
 }
 
 impl Devs {
@@ -230,6 +232,7 @@ impl Devs {
             next_transfer: signal(1),
             deleting: signal(None),
             prog: crate::this_computer::Prog::new(),
+            fb: crate::follow_browser::Fb::new(),
         }
     }
 

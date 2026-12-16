@@ -129,7 +129,17 @@ fn remove_with_undo_file_view_tabs_and_the_sidebar() {
     until(&mut app, "payments back", |a| shows(a, "id:space-1") && shows(a, "id:tab-1") && shows(a, "id:tab-1-1"));
     assert!(top(&app, "id:space-1") < top(&app, "id:space-2"), "at its place");
 
-    // A row dragged up moves its Log Space up ("payments" shows two files: 78 points).
+    // A row dragged up shows its drop line + native drag preview (nsh 0.10.0); Esc cancels it; dropping moves it up.
+    app.drag_and_hold("id:space-2", point(Points(0.0), Points(-60.0)), Default::default()).unwrap();
+    settle(&mut app, 100);
+    assert!(shows(&app, "id:space-drop-1") && shows(&app, "id:space-drag-preview"), "drop line and preview while dragging: {:?}", texts(&app));
+    app.press_key("escape").unwrap();
+    settle(&mut app, 100);
+    assert!(!shows(&app, "id:space-drop-1") && !shows(&app, "id:space-drag-preview"), "Esc cancels space drag");
+    app.drop_held().unwrap();
+    settle(&mut app, 100);
+    assert!(top(&app, "id:space-1") < top(&app, "id:space-2"), "order unchanged after Esc");
+
     app.drag("id:space-2", point(Points(0.0), Points(-60.0)), Default::default()).unwrap();
     settle(&mut app, 300);
     assert!(top(&app, "id:space-2") < top(&app, "id:space-1"), "checkout above payments now: {:?}", texts(&app));

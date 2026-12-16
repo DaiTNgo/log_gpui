@@ -6,7 +6,6 @@ Hiện trạng trong code:
 
 - Bộ chọn Open (⌘O, `picker_ui.rs`) quyết định máy này hay Device theo chữ gõ (`state.rs` `pk_go`, `picker::is_local`). Phần máy này có dòng `~/` (danh sách file trong app) và "Browse this Mac…" (hộp Open của hệ điều hành qua `nsh_core::file_dialog::OpenDialog`, `state.rs` `browse_mac`). "Browse this Mac…" luôn gọi `open_new_space`, tức luôn Static. Follow local đi qua công tắc `pk.opt.follow_local` → `live::follow_local` → `LocalFileSource`.
 - `pk_targets` chỉ nhận file đã có. `LocalFileSource::run` (`log_core/src/live/local.rs`) đã chờ file chưa có (`Status(WaitingForFile)`, thăm dò khoảng 250 ms) và đọc từ offset 0 khi file xuất hiện; cắt ngắn gửi `Break{Truncated}`.
-- Dock Devices (`devices/dock.rs`) chỉ có Device đã lưu; không có dòng dựng sẵn.
 - Dòng đến dưới dạng `Vec<String>` (`SourceEvent::Append`), không mang giờ. `LineParser::parse` biến dòng không có giờ thành Continuation Line; `LineMetas::push` cho nó `cur_ts`, hoặc `NO_TIME` khi file chưa có giờ nào; `space.rs` xếp `NO_TIME` sau mọi dòng. Chỉ Browser Console có giờ lúc đến (`browser_console.rs` `event_ms`), và nó ghi giờ vào text của dòng.
 - Text được giải mã UTF-8 (`from_utf8_lossy` trong `live/splitter.rs`, `index/indexing.rs`); không nhận BOM.
 - Không còn code chạy lệnh local để đọc log (`live/mod.rs` trả lỗi "This Mac runs no commands as a log"). Terminal không chạy trên máy này.
@@ -14,7 +13,7 @@ Hiện trạng trong code:
 ## Goals / Non-Goals
 
 **Goals:**
-- Người dùng thấy máy này trong dock Devices và Follow file của nó bằng cách quen thuộc (hộp Open).
+- Người dùng Follow file của máy này bằng cách quen thuộc (Open Files).
 - Đọc output của `flutter run`, `cargo run`, `npm run dev` qua file, xen đúng thời gian với log khác.
 - Không hiện rác khi file là UTF-16.
 
@@ -26,8 +25,8 @@ Hiện trạng trong code:
 
 ## Decisions
 
-1. **This Computer là một dòng dựng sẵn của dock, không phải một Device đã lưu.** Nó không có Connection Type, không vào `device::store`, không có Connect. Thay cho: thêm `Kind::Local` vào Device — kéo theo Settings, Connect, Duplicate, Delete, MCP "Allow devices" phải loại trừ nó ở mọi chỗ, mà nó chẳng có gì để cấu hình. Khi `device-machine-link` làm sau, các Browser Device chạy trên máy này sẽ được vẽ thụt dưới dòng này.
-2. **Bấm This Computer mở bộ chọn Open có sẵn, ở phần máy này, công tắc Follow.** Dùng lại bộ chọn thay vì một hộp mới: bộ chọn đã có chọn đích Log Space, glob, Recent Opens. "Browse this Mac…" đổi theo công tắc: Follow thì gọi đường Follow local với các đường dẫn đã chọn, Open thì `open_new_space` như cũ.
+1. **Máy này không có dòng trong dock Devices (2026-12-16).** Bản đầu có một dòng dựng sẵn "This Computer" ở đầu dock; người dùng thấy không cần, vì Open Files đã đủ để xem log trên máy này, và dock Devices dành cho các Device đã lưu. Dòng đó, menu chuột phải và cách bấm của nó đã bị bỏ. Khi `device-machine-link` làm sau, cách vẽ Browser Device chạy trên máy này sẽ được quyết định lại ở đó.
+2. **Follow local đi qua bộ chọn Open có sẵn, ở phần máy này, công tắc Follow.** Dùng lại bộ chọn thay vì một hộp mới: bộ chọn đã có chọn đích Log Space, glob, Recent Opens. "Browse this Mac…" đổi theo công tắc: Follow thì gọi đường Follow local với các đường dẫn đã chọn, Open thì `open_new_space` như cũ.
 3. **"Follow output of a program…" chỉ hiện lệnh mẫu; app không chạy gì.** Hộp gọi thẳng đường Follow local với đường dẫn đã nhập, bỏ qua `pk_targets`, nên file chưa có vẫn Follow được và `LocalFileSource` chờ nó. Lệnh mẫu:
    - macOS/Linux: `<your command> 2>&1 | tee -a <file>`. Mặc định `-a` để giữ dòng của các lần chạy trước (compare-runs cần chúng); bỏ `-a` thì mỗi lần chạy là một Generation sau Break "truncated".
    - Windows: lệnh PowerShell ghi UTF-8 và vẫn in ra console. Bản cụ thể cho PowerShell 7 và 5.1 phải được thử trên Windows trước khi chốt (task 4.3), vì `>` và `Tee-Object` của 5.1 ghi UTF-16.
@@ -37,6 +36,11 @@ Hiện trạng trong code:
 6. **Arrival Time sống trong một bảng nhỏ của nguồn, ngoài Line Index.** Mỗi Generation giữ các đoạn `(dòng đầu, số dòng, ms)`. Khi tab thành Dormant và Line Index được dựng lại từ đĩa, `LineMetas` lấy giờ từ bảng này. Bảng mất khi tab cuối của Log Space đóng; mở lại thì các dòng có sẵn lấy giờ bắt đầu Follow mới. Thay cho: ghi giờ vào Line Index được lưu (`persist-line-index`) — nặng hơn mà không cần, vì Local Live File không có Remote Cache.
 7. **ô TIMESTAMP hiện Arrival Time bằng chữ nghiêng (muted); sidebar có cờ "Arrival time".** Người dùng phân biệt được giờ app gán với giờ chương trình ghi.
 8. **UTF-16: nhận BOM, báo, không giải mã.** Line Index tính theo byte UTF-8; giải mã UTF-16 cần một bản sao đã chuyển mã, ngoài phạm vi. File bắt đầu bằng `FF FE`/`FE FF` hiện "This file is UTF-16" kèm cách ghi lại bằng UTF-8. BOM UTF-8 (`EF BB BF`) ở offset 0 bị bỏ qua ở `indexing.rs` và `splitter.rs`.
+9. **"Follow a browser…" gộp các bước có sẵn, không thêm loại Device.** Mục nằm trong phần máy này của bộ chọn Open, cạnh "Follow output of a program…". Nó dùng một Device Browser đã lưu bình thường (đầu tiên theo tên có host `127.0.0.1`/trống và cổng 9222), tạo "Browser on This Mac" khi chưa có, rồi gọi đúng các đường đã có: "Open a browser" (cùng profile riêng, nay nhận thêm URL làm tham số cuối của trình duyệt), Connect, và thêm URL Pattern. Thay cho: một Browser ẩn gắn cứng vào máy này — sẽ cần Settings, quyền agent và profile riêng của nó, trùng với Device Browser.
+   - Trình duyệt đã chạy ở cổng đó: app mở URL bằng HTTP của cổng debug (`PUT /json/new?<url>`), trừ khi `/json/list` đã có tab khớp URL Pattern (làm lại không đẻ thêm tab). Không dùng CDP `Target.createTarget` vì danh sách phương thức CDP được phép của app chỉ đọc (test `allowed_methods_cannot_run_or_change_a_page`). Đây không phải chạy JavaScript; quyền agent không đổi.
+   - URL Pattern mặc định là host và cổng với mọi đường dẫn (`localhost:3000/*`), vì app web khi dev đổi đường dẫn liên tục; người dùng sửa được trong hộp.
+   - Ô đích chỉ liệt kê Live Log Space mà nguồn Browser Console của Device đó được thêm vào theo luật đang có hiệu lực. Hôm nay (`browser-console` "Không trộn Device") là Live Log Space đang theo cùng Device Browser; khi `multi-device-live-space` trả lời câu hỏi mở về trộn Browser Console thì danh sách tự rộng ra, ví dụ cùng Log Space với `flutter.log`.
+   - Không có mục này trong MCP: agent vẫn dùng các công cụ Device Browser có sẵn, cần "Allow devices".
 
 ## Risks / Trade-offs
 
@@ -45,6 +49,8 @@ Hiện trạng trong code:
 - [File có vài dòng có giờ lẫn trong output không có giờ (ví dụ log framework và `print`)] → nếu lô đầu có giờ, cả Generation theo luật cũ và dòng `print` thành Continuation Line. Chấp nhận cho bản này; ghi trong Open Questions.
 - [Lệnh mẫu Windows chưa được thử] → task 4.3 thử trên Windows 11 Cloud PC (PowerShell 5.1 và 7) trước khi chốt chữ.
 - [Bỏ BOM UTF-8 làm lệch offset byte của dòng đầu] → offset của dòng đầu bắt đầu sau BOM; test riêng.
+- [Cổng 9222 đã bị chương trình khác chiếm] → hộp báo như "Open a browser" (không phải Chromium); người dùng đổi cổng trong Settings của "Browser on This Mac".
+- [Người dùng đã có Device Browser riêng ở `127.0.0.1:9222`] → dùng lại nó, không tạo thêm; nguồn mang tên Device của họ.
 
 ## Migration Plan
 

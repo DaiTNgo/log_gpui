@@ -9,68 +9,68 @@ edition = "2024"
 # this crate for them (scripts/check_core_deps.sh).
 
 [dependencies]
-chrono = { version = "*", features = ["serde"] }
-regex = "*"
-anyhow = "*"
+chrono = { version = "0.4.46", features = ["serde"] }
+regex = "1.13.2"
+anyhow = "1.0.105"
 # Warnings for failures worth a bug report (`fail`); the app sets the logger.
-log = "0.4"
-serde = { version = "*", features = ["derive"] }
-serde_json = "*"
+log = "0.4.35"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 unicode-normalization = "0.1.26"
 # How many monospace cells a character takes (CJK and emoji two, combining
 # marks none): `text_metrics::char_cells`.
-unicode-width = "0.2"
+unicode-width = "0.2.3"
 # The text of a log line: inline up to 23 bytes, else a shared `Arc<str>`;
 # cheap to clone. Same representation as gpui's `SharedString`, which is a
 # newtype over it.
-smol_str = { version = "0.3", features = ["serde"] }
+smol_str = { version = "0.3.7", features = ["serde"] }
 
-russh = "=0.66.1"
+russh = "=0.66.2"
 russh-sftp = "=4.0.0"
 tokio = { version = "=1.54.2", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros", "fs"] }
 async-channel = "=2.5.0"
 # Reading a browser's console over the Chrome DevTools Protocol (`cdp`): one
 # WebSocket to the remote debugging port. Plain `ws://` only, so no TLS.
-tokio-tungstenite = { version = "=0.28.0", default-features = false, features = ["connect"] }
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["connect"] }
 # `next` and `send` on that WebSocket (already in the tree through it).
-futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 keyring = "=4.2.0"
 # Wiping a password or passphrase so the compiler cannot drop the write
 # (already in the tree through russh).
-zeroize = "1.9"
-zip = { version = "9.4.1", default-features = false, features = ["deflate"] }
-tar = "0.4.46"
+zeroize = "1.9.2"
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+tar = "0.4.47"
 flate2 = "1.1.11"
 ruzstd = "=0.9.1"
 lzma-rs = "=0.3.0"
 bzip2 = "=0.6.1"
 # Glob patterns (`glob`): compiled, so no pattern backtracks.
-globset = "0.4"
+globset = "0.4.22"
 # Finding line breaks while indexing a file.
-memchr = "2.8.3"
+memchr = "2.8.4"
 # Sets of rows (Matches, rows passing a Filter): `row_set::RowSet`.
-roaring = "0.12"
+roaring = "0.12.0"
 # Checksums of the sections of an Index Cache (`index::cache`).
-crc32fast = "1.5"
+crc32fast = "1.5.6"
 # The lock of a file's index: a view reads it while its rows are read
 # (`read_recursive`), which std's RwLock may deadlock on while Indexing
 # waits to write.
-parking_lot = "0.13"
+parking_lot = "0.13.0"
 # Parallel row work (Filter, Search, counts, Scans, parsing a text file) on
 # one global thread pool instead of new threads on every call (`par`).
-rayon = "1.12"
+rayon = "1.12.0"
 
 # State files are saved through a uniquely named temp file in the same
 # folder, flushed and renamed over the real one (`fs_util::write_atomic`).
-tempfile = "3"
+tempfile = "3.27.0"
 
 [dev-dependencies]
-tempfile = "3"
+tempfile = "3.27.0"
 
 [target.'cfg(unix)'.dependencies]
 # `getrlimit`: how many files the process may hold open; `statvfs`: free
 # disk space before a Remote Copy.
-libc = "0.2"
+libc = "0.2.191"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }

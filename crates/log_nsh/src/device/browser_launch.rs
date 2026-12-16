@@ -95,17 +95,22 @@ pub fn profile_dir(data: &Path, device_id: &str) -> PathBuf {
 
 /// What the browser is started with. `--remote-debugging-address` is the
 /// loopback address: the port is open to this computer only (Chrome does so
-/// by default; this says it).
-pub fn launch_args(port: u16, profile: &Path) -> Vec<OsString> {
+/// by default; this says it). `url`: the page it opens on (the last argument).
+pub fn launch_args(port: u16, profile: &Path, url: Option<&str>) -> Vec<OsString> {
     let mut user_data = OsString::from("--user-data-dir=");
     user_data.push(profile);
-    vec![
+    let mut args = vec![
         OsString::from(format!("--remote-debugging-port={port}")),
         OsString::from("--remote-debugging-address=127.0.0.1"),
         user_data,
         OsString::from("--no-first-run"),
         OsString::from("--no-default-browser-check"),
-    ]
+    ];
+    // The page it opens on: last, as the browser takes it.
+    if let Some(url) = url.map(str::trim).filter(|u| !u.is_empty()) {
+        args.push(OsString::from(url));
+    }
+    args
 }
 
 /// Windows `CREATE_NEW_PROCESS_GROUP`.
@@ -201,6 +206,135 @@ pub fn wait_for_port(port: u16, total: Duration, poll: Duration) -> bool {
     }
 }
 
+/// One HTTP request to the browser's debugging port on `127.0.0.1`: the
+/// status and the body of the answer. Only what the browser's own HTTP
+/// interface offers (`/json/version`, `/json/list`, `/json/new`): no CDP
+/// command, nothing is run in a page.
+fn http(method: &str, port: u16, path: &str, timeout: Duration) -> Result<(u16, String), String> {
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let mut s = TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("Nothing answers on 127.0.0.1:{port}: {e}"))?;
+    let _ = s.set_read_timeout(Some(timeout));
+    let _ = s.set_write_timeout(Some(timeout));
+    let request = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    s.write_all(request.as_bytes()).map_err(|e| e.to_string())?;
+    // The answer is read by its Content-Length, not to the end of the
+    // connection: a browser may keep the connection open after it answered.
+    let mut raw: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        if let Some(done) = complete_answer(&raw) {
+            return done.ok_or_else(|| format!("Not a browser debugging port: 127.0.0.1:{port}"));
+        }
+        match s.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => raw.extend_from_slice(&chunk[..n]),
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                return Err(format!("The browser at 127.0.0.1:{port} did not finish its answer in {} s", timeout.as_secs()));
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    // The connection closed: what came is the answer.
+    answer_of(&raw).ok_or_else(|| format!("Not a browser debugging port: 127.0.0.1:{port}"))
+}
+
+/// The status and body of `raw`, an HTTP answer received whole (or to the end
+/// of the connection).
+fn answer_of(raw: &[u8]) -> Option<(u16, String)> {
+    let text = String::from_utf8_lossy(raw);
+    let (head, body) = text.split_once("\r\n\r\n")?;
+    let status = head.split_whitespace().nth(1)?.parse().ok()?;
+    Some((status, body.to_string()))
+}
+
+/// Whether `raw` holds a whole answer already: Some(the answer, or None when
+/// it is not HTTP), by the Content-Length of its head. None: more is to come
+/// (or its length is not told, and the end of the connection is the end).
+fn complete_answer(raw: &[u8]) -> Option<Option<(u16, String)>> {
+    let at = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let head = String::from_utf8_lossy(&raw[..at]);
+    if !head.starts_with("HTTP/1.") {
+        return Some(None);
+    }
+    let length: usize = head.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("content-length")).and_then(|(_, v)| v.trim().parse().ok()))?;
+    if raw.len() < at + 4 + length {
+        return None;
+    }
+    Some(answer_of(&raw[..at + 4 + length]))
+}
+
+/// How long one request to the debugging port may take.
+const HTTP_WAIT: Duration = Duration::from_secs(3);
+
+/// The browser at `port`, as `/json/version` names it (`Chrome/131.0.6778.86`).
+/// Err: nothing answers, or what answers is not a Chromium browser.
+pub fn browser_version(port: u16) -> Result<String, String> {
+    let (status, body) = http("GET", port, "/json/version", HTTP_WAIT)?;
+    version_of(status, &body).ok_or_else(|| format!("What answers on 127.0.0.1:{port} is not a Chromium browser (Chrome, Edge or Brave): use another port in the Device's Settings"))
+}
+
+/// The browser's name in the answer of `/json/version`.
+fn version_of(status: u16, body: &str) -> Option<String> {
+    if status != 200 {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    v.get("Browser")?.as_str().map(str::to_string).filter(|b| !b.is_empty())
+}
+
+/// The URLs of the open tabs (pages), as `/json/list` has them.
+pub fn tab_urls(port: u16) -> Result<Vec<String>, String> {
+    let (status, body) = http("GET", port, "/json/list", HTTP_WAIT)?;
+    urls_of(status, &body).ok_or_else(|| format!("127.0.0.1:{port} did not list its tabs"))
+}
+
+fn urls_of(status: u16, body: &str) -> Option<Vec<String>> {
+    if status != 200 {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    Some(v.as_array()?.iter().filter(|t| t.get("type").and_then(|k| k.as_str()) == Some("page")).filter_map(|t| t.get("url")?.as_str().map(str::to_string)).collect())
+}
+
+/// The path that asks the browser for a new tab at `url`: the URL goes
+/// after the `?` as it is, a space and the characters an HTTP line cannot
+/// hold written as `%XX`.
+pub fn new_tab_path(url: &str) -> String {
+    let mut out = String::from("/json/new?");
+    for b in url.trim().bytes() {
+        if b.is_ascii_graphic() {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// Opens `url` in a new tab of the browser at `port` (`PUT /json/new`).
+pub fn open_tab(port: u16, url: &str) -> Result<(), String> {
+    let (status, body) = http("PUT", port, &new_tab_path(url), HTTP_WAIT)?;
+    if status == 200 { Ok(()) } else { Err(format!("The browser did not open {url}: {}", body.lines().next().unwrap_or("no answer"))) }
+}
+
+/// What "Follow a browser…" does to the browser before the Live Log Space
+/// reads it: makes sure a Chromium browser answers at `port`, then that a tab
+/// at `url` is open. A browser that answers is used as it is: when no tab
+/// matches `is_open` (the URL Pattern) `url` opens in a new tab, else nothing
+/// opens (doing it again does not add tabs). When none answers, Chrome or
+/// Edge starts with the Device's profile and `url` (as [`open_browser`]).
+/// Err: what to tell the user. Blocking.
+pub fn open_for_follow(over: Option<&str>, port: u16, data: &Path, device_id: &str, url: &str, is_open: &dyn Fn(&str) -> bool, wait: Duration) -> Result<Opened, String> {
+    if !port_answers(port, Duration::from_millis(500)) {
+        return open_browser(over, port, data, device_id, Some(url), wait);
+    }
+    browser_version(port)?;
+    if !tab_urls(port)?.iter().any(|u| is_open(u)) {
+        open_tab(port, url)?;
+    }
+    Ok(Opened::AlreadyRunning)
+}
+
 /// What [`open_browser`] did.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Opened {
@@ -215,15 +349,16 @@ pub enum Opened {
 /// wins) with remote debugging on `127.0.0.1:port` and the profile of the
 /// Device `device_id` under `data`, apart from the app, and waits up to
 /// `wait` for the port to answer. A browser that answers there already is
-/// used as it is. Err: what to tell the user. Blocking.
-pub fn open_browser(over: Option<&str>, port: u16, data: &Path, device_id: &str, wait: Duration) -> Result<Opened, String> {
+/// used as it is. `url`: the page a browser started here opens on. Err: what
+/// to tell the user. Blocking.
+pub fn open_browser(over: Option<&str>, port: u16, data: &Path, device_id: &str, url: Option<&str>, wait: Duration) -> Result<Opened, String> {
     if port_answers(port, Duration::from_millis(500)) {
         return Ok(Opened::AlreadyRunning);
     }
     let program = find_browser(over, Platform::current(), &BrowserEnv::read(), &|p| p.is_file())?;
     let profile = profile_dir(data, device_id);
     std::fs::create_dir_all(&profile).map_err(|e| format!("Could not make the browser profile folder {}: {e}", profile.display()))?;
-    let pid = spawn_detached(&program, &launch_args(port, &profile)).map_err(|e| format!("Could not start {}: {e}", program.display()))?;
+    let pid = spawn_detached(&program, &launch_args(port, &profile, url)).map_err(|e| format!("Could not start {}: {e}", program.display()))?;
     log::info!("started browser {} (pid {pid}) on port {port}, profile {}", program.display(), profile.display());
     if wait_for_port(port, wait, Duration::from_millis(250)) {
         Ok(Opened::Started { program, pid })
@@ -330,7 +465,7 @@ mod tests {
 
     #[test]
     fn the_arguments_open_a_loopback_port_and_a_profile_of_the_apps_own() {
-        let args = launch_args(9222, Path::new("/data/browser-profiles/chrome-dev"));
+        let args = launch_args(9222, Path::new("/data/browser-profiles/chrome-dev"), None);
         let args: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(
             args,
@@ -343,9 +478,130 @@ mod tests {
             ]
         );
         // A path with a space stays one argument.
-        let args = launch_args(9333, Path::new("/Users/me/Library/Application Support/log_nsh/browser-profiles/x"));
+        let args = launch_args(9333, Path::new("/Users/me/Library/Application Support/log_nsh/browser-profiles/x"), None);
         assert_eq!(args[2], OsString::from("--user-data-dir=/Users/me/Library/Application Support/log_nsh/browser-profiles/x"));
         assert_eq!(args[0], OsString::from("--remote-debugging-port=9333"));
+    }
+
+    #[test]
+    fn the_page_to_open_is_the_last_argument() {
+        let profile = Path::new("/data/browser-profiles/chrome-dev");
+        let args: Vec<String> = launch_args(9222, profile, Some(" http://localhost:3000 ")).iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args.len(), 6);
+        assert_eq!(args[5], "http://localhost:3000");
+        // Nothing typed: the arguments are as before.
+        assert_eq!(launch_args(9222, profile, Some("  ")).len(), 5);
+        assert_eq!(launch_args(9222, profile, None).len(), 5);
+    }
+
+    #[test]
+    fn the_answers_of_the_browser_are_read() {
+        assert_eq!(version_of(200, r#"{"Browser":"Chrome/131.0.6778.86","Protocol-Version":"1.3"}"#).as_deref(), Some("Chrome/131.0.6778.86"));
+        assert_eq!(version_of(200, "{}"), None);
+        assert_eq!(version_of(404, r#"{"Browser":"x"}"#), None);
+        assert_eq!(version_of(200, "<html>"), None);
+        let list = r#"[{"type":"page","url":"http://localhost:3000/cart","id":"1"},{"type":"service_worker","url":"http://localhost:3000/sw.js","id":"2"},{"type":"page","url":"about:blank","id":"3"}]"#;
+        assert_eq!(urls_of(200, list), Some(vec!["http://localhost:3000/cart".to_string(), "about:blank".to_string()]));
+        assert_eq!(urls_of(500, list), None);
+    }
+
+    #[test]
+    fn a_new_tab_is_asked_for_with_the_url_after_the_question_mark() {
+        assert_eq!(new_tab_path("http://localhost:3000/a?b=1"), "/json/new?http://localhost:3000/a?b=1");
+        assert_eq!(new_tab_path(" http://localhost:3000/a b "), "/json/new?http://localhost:3000/a%20b");
+        assert_eq!(new_tab_path("http://x/é"), "/json/new?http://x/%C3%A9");
+    }
+
+    /// A server on a free loopback port that answers the requests it gets with `replies`, in order.
+    fn serve_many(replies: Vec<String>) -> (u16, std::sync::mpsc::Receiver<String>) {
+        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for reply in replies {
+                let Ok((mut s, _)) = listener.accept() else { return };
+                let mut buf = [0u8; 1024];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let _ = tx.send(String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or("").to_string());
+                let _ = s.write_all(reply.as_bytes());
+            }
+        });
+        (port, rx)
+    }
+
+    fn ok(body: &str) -> String {
+        format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+    }
+
+    /// A server that answers one request and keeps the connection open, as the browser's does.
+    fn serve_and_hold(reply: String) -> u16 {
+        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut s, _)) = listener.accept() {
+                let mut buf = [0u8; 1024];
+                let _ = s.read(&mut buf);
+                let _ = s.write_all(reply.as_bytes());
+                std::thread::sleep(Duration::from_secs(10));
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn an_answer_is_read_by_its_length_when_the_browser_keeps_the_connection_open() {
+        let port = serve_and_hold(ok(r#"{"Browser":"Chrome/131.0.0.0"}"#));
+        let started = Instant::now();
+        assert_eq!(browser_version(port).as_deref(), Ok("Chrome/131.0.0.0"));
+        assert!(started.elapsed() < Duration::from_secs(2), "it did not wait for the connection to close");
+        // A tab opened: the answer of /json/new.
+        let port = serve_and_hold(ok(r#"{"type":"page"}"#));
+        assert_eq!(open_tab(port, "http://localhost:5713"), Ok(()));
+    }
+
+    #[test]
+    fn an_answer_that_never_comes_whole_is_told_not_as_an_os_error() {
+        let port = serve_and_hold("HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n{".to_string());
+        let err = http("GET", port, "/json/version", Duration::from_millis(300)).unwrap_err();
+        assert!(err.contains("did not finish its answer"), "{err}");
+    }
+
+    #[test]
+    fn complete_answers_are_told_from_those_to_come() {
+        assert_eq!(complete_answer(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}"), Some(Some((200, "{}".to_string()))));
+        assert_eq!(complete_answer(b"HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\n{}"), None);
+        assert_eq!(complete_answer(b"HTTP/1.1 200 OK\r\nContent-Len"), None);
+        assert_eq!(complete_answer(b"SSH-2.0-OpenSSH\r\n\r\n"), Some(None));
+        // No length told: the end of the connection ends it.
+        assert_eq!(complete_answer(b"HTTP/1.1 200 OK\r\n\r\nbody"), None);
+        assert_eq!(answer_of(b"HTTP/1.1 200 OK\r\n\r\nbody"), Some((200, "body".to_string())));
+    }
+
+    #[test]
+    fn a_browser_that_answers_is_used_and_opens_the_page_only_when_no_tab_matches() {
+        let version = ok(r#"{"Browser":"Chrome/131.0.0.0"}"#);
+        let tabs = ok(r#"[{"type":"page","url":"http://localhost:3000/cart"}]"#);
+        let data = Path::new("/nonexistent");
+        // port_answers, version, list: a tab matches, so nothing is opened.
+        let (port, seen) = serve_many(vec![ok("{}"), version.clone(), tabs.clone()]);
+        let r = open_for_follow(None, port, data, "d", "localhost:3000", &|u| u.contains("localhost:3000"), Duration::from_millis(100));
+        assert_eq!(r, Ok(Opened::AlreadyRunning));
+        let lines: Vec<String> = seen.try_iter().collect();
+        assert!(lines.iter().all(|l| !l.contains("/json/new")), "{lines:?}");
+        // No tab matches: the page opens in a new tab.
+        let (port, seen) = serve_many(vec![ok("{}"), version, tabs, ok("{}")]);
+        let r = open_for_follow(None, port, data, "d", "http://localhost:4000", &|u| u.contains("4000"), Duration::from_millis(100));
+        assert_eq!(r, Ok(Opened::AlreadyRunning));
+        let lines: Vec<String> = seen.try_iter().collect();
+        assert!(lines.last().is_some_and(|l| l.starts_with("PUT /json/new?http://localhost:4000 ")), "{lines:?}");
+    }
+
+    #[test]
+    fn what_answers_that_is_not_chromium_is_told_and_opens_nothing() {
+        let (port, seen) = serve_many(vec![ok("{}"), ok("<html>not a browser</html>")]);
+        let r = open_for_follow(None, port, Path::new("/nonexistent"), "d", "localhost:3000", &|_| false, Duration::from_millis(100));
+        assert!(r.unwrap_err().contains("not a Chromium browser"));
+        assert!(seen.try_iter().all(|l| !l.contains("/json/new")));
     }
 
     #[test]

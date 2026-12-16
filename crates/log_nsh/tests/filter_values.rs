@@ -49,6 +49,10 @@ fn y(app: &Headless, id: &str) -> f32 {
     app.screen().layout(&format!("id:{id}")).unwrap().unwrap_or_else(|| panic!("{id} not shown")).bounds.origin.y.0
 }
 
+fn h(app: &Headless, id: &str) -> f32 {
+    app.screen().layout(&format!("id:{id}")).unwrap().unwrap_or_else(|| panic!("{id} not shown")).bounds.size.height.0
+}
+
 /// The values of MODULE, top to bottom.
 fn module_order(app: &Headless) -> Vec<&'static str> {
     let mut v: Vec<(&'static str, f32)> = ["api", "db", "auth"].into_iter().filter(|m| shows(app, &format!("fval-module-{m}"))).map(|m| (m, y(app, &format!("fval-module-{m}")))).collect();
@@ -56,7 +60,7 @@ fn module_order(app: &Headless) -> Vec<&'static str> {
     v.into_iter().map(|(m, _)| m).collect()
 }
 
-/// 1 200 lines: MODULE api (700), db (400), auth (100, every ERROR); each line its own `req`.
+/// 1 200 lines: MODULE api (700), db (400), auth (100, every ERROR); 20 `svc` values; each line its own `req`.
 fn log() -> String {
     let mut s = String::new();
     for i in 0..1200 {
@@ -65,8 +69,9 @@ fn log() -> String {
             1..=4 => ("db", "INFO"),
             _ => ("api", "INFO"),
         };
+        let svc = i % 20;
         let (m, sec) = (i / 60, i % 60);
-        writeln!(s, r#"{{"time":"2026-12-08T10:{m:02}:{sec:02}.000Z","level":"{level}","logger":"{module}","msg":"call {i}","req":"r{i:05}"}}"#).unwrap();
+        writeln!(s, r#"{{"time":"2026-12-08T10:{m:02}:{sec:02}.000Z","level":"{level}","logger":"{module}","svc":"s{svc:02}","msg":"call {i}","req":"r{i:05}"}}"#).unwrap();
     }
     s
 }
@@ -100,6 +105,21 @@ fn values_have_no_count_keep_their_order_and_a_big_column_cannot_be_added() {
         assert!(!has(&app, n), "no count {n:?}: {:?}", texts(&app));
     }
 
+    // MODULE island: shrinks to fit its 3 values; "+ Add" and Custom Values sit at the top,
+    // while detected values keep their frequency order without jumping.
+    assert!(shows(&app, "fisland-module") && h(&app, "flist-module") < 100.0);
+    app.type_text("id:ffind-module", "a").unwrap();
+    wait_until(&mut app, "+ Add at top", |a| shows(a, "fadd-module"));
+    assert!(y(&app, "fadd-module") < y(&app, "fval-module-api"), "+ Add sits above detected values");
+    app.press("id:fadd-module").unwrap();
+    wait_until(&mut app, "custom value at top", |a| shows(a, "fcustom-module-a"));
+    assert!(y(&app, "fcustom-module-a") < y(&app, "fval-module-api"), "custom value sits above detected values");
+    assert_eq!(module_order(&app), vec!["api", "db", "auth"]);
+    // Cycle custom value Show -> Hide -> Off (removed).
+    app.press("id:fcustom-module-a").unwrap();
+    app.press("id:fcustom-module-a").unwrap();
+    wait_until(&mut app, "custom value removed", |a| !shows(a, "fcustom-module-a"));
+
     // LEVEL = ERROR (only auth lines): MODULE still lists the same values in the same order.
     app.press("id:fcol-level").unwrap();
     wait_until(&mut app, "LEVEL values", |a| shows(a, "fval-level-error"));
@@ -119,6 +139,17 @@ fn values_have_no_count_keep_their_order_and_a_big_column_cannot_be_added() {
     app.press("id:fpick-req").unwrap();
     wait_until(&mut app, "says why", |a| has(a, "Too many values to filter (at most 1000). Search for it instead."));
     assert!(!shows(&app, "fcol-req"), "not added: {:?}", texts(&app));
+
+    // Picking `svc` (20 values): opens a bounded-height island rendering all 20 values,
+    // with the search input pinned above the scrollable value list.
+    app.press("id:fpick-svc").unwrap();
+    wait_until(&mut app, "svc island open with all 20 values", |a| shows(a, "fval-svc-s00") && shows(a, "fval-svc-s19"));
+    for svc in 0..20 {
+        assert!(shows(&app, &format!("fval-svc-s{svc:02}")), "missing s{svc:02}");
+    }
+    let list_h = h(&app, "flist-svc");
+    assert!((180.0..=188.0).contains(&list_h), "svc value list should cap at max_h (~187pt), got {list_h}");
+    assert!(y(&app, "ffind-svc") < y(&app, "flist-svc"), "search input stays pinned above value list");
     drop(app);
     let _ = std::fs::remove_dir_all(&root);
 }

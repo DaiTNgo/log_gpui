@@ -7,8 +7,7 @@
 //! dot, its name, its short address. A click opens its tab on Device
 //! Settings; a double click opens it connecting. Closing the tab disconnects.
 //! A right click opens its menu: Duplicate, Copy address, Delete Device…
-//! (which asks on the row itself). Above them all is the built-in This
-//! Computer row ([`this_row`]): not a Device, no dot, no tab.
+//! (which asks on the row itself).
 
 use super::{Conn, open, open_settings};
 use crate::device::{Device, Kind};
@@ -82,11 +81,6 @@ pub fn panel(w: Ws) -> View {
         let all = dev.list.get();
         let q = q.get();
         let mut v = view().py(px(sp::XS)).test_id("dev-list");
-        // This Computer first, before every saved Device, unless the filter does not find it.
-        let this = crate::program_log::matches_filter(crate::os_words::this_computer_here(), &q);
-        if this {
-            v = v.child(this_row(w));
-        }
         if all.is_empty() {
             let btn = |label: &'static str, id: &'static str, go: Box<dyn Fn()>| {
                 row_btn()
@@ -107,10 +101,6 @@ pub fn panel(w: Ws) -> View {
         }
         let found: Vec<Device> = all.into_iter().filter(|d| d.matches(&q)).collect();
         if found.is_empty() {
-            // Only This Computer matches: its row is the whole list.
-            if this {
-                return v;
-            }
             return v.child(text(format!("No Device matches “{}”", q.trim())).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::MUTED.get())).p(px(sp::XL)).test_id("dev-none"));
         }
         for d in found {
@@ -211,32 +201,6 @@ pub fn add_menu(w: Ws, anchor: ElementRef) -> View {
             .on_cancel(move || open_menu.set(false))
             .child(card)
     }))
-}
-
-/// The This Computer row: a built-in row, not a saved Device. Its computer icon
-/// and name, no status dot and no address. A click or a double click opens the
-/// Open picker at its section with Follow on (no tab); a right click opens its
-/// menu, "Follow output of a program…" only ([`crate::this_computer`]).
-fn this_row(w: Ws) -> View {
-    let name = crate::os_words::this_computer_here();
-    view()
-        .h(px(size::ROW_H))
-        .flex_row()
-        .items_center()
-        .gap(px(sp::SM))
-        .pl(px(sp::LG))
-        .pr(px(sp::LG))
-        .bg(rgb(pal::DOCK.get()))
-        .border_l(px(sp::XXS))
-        .border_color(rgb(pal::DOCK.get()))
-        .hover_bg()
-        .cursor_pointer()
-        .label(format!("{name} · files on this computer\nClick or double-click: Follow its files · Right click: Follow output of a program…"))
-        .test_id("dev-this-computer")
-        .on_press(move || crate::this_computer::click(w))
-        .on_context_menu(move |e: &ContextMenuEvent| crate::this_computer::row_menu(w, e.page_position))
-        .child(view().flex_none().w(px(size::ICON_LG)).h(px(size::ICON_LG)).child(icon(ic::COMPUTER, size::ICON).text_color(rgb(pal::MUTED.get()))))
-        .child(ui(name).flex_1().min_w(px(0.0)).truncate().text_color(rgb(pal::FG.get())))
 }
 
 /// One Device: its kind's icon with the connection's dot, its name (one

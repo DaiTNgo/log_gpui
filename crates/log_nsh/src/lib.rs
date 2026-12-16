@@ -103,6 +103,7 @@ mod live;
 mod marks;
 mod os_words;
 mod this_computer;
+pub mod follow_browser;
 mod more_cmds;
 mod log_format_ui;
 mod page;
@@ -340,6 +341,7 @@ pub fn App() -> impl IntoElement {
             .child(bottom::windows(w))
             .child(picker_ui::picker_overlay(w))
             .child(this_computer::overlay(w))
+            .child(follow_browser::overlay(w))
             .child(space_ask::overlay(w))
             .child(live::edit::overlay(w))
             .child(live::ui::sign_in_overlay(w))

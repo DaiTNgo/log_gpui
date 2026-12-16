@@ -267,6 +267,8 @@ pub struct FollowRequest {
     pub picks: Vec<Pick>,
     /// The Live Log Space of this Device it goes into (None: a new one named after the Device).
     pub into: Option<u64>,
+    /// What a new Live Log Space is called (None: the Device's name).
+    pub name: Option<String>,
 }
 
 /// One source of a [`FollowRequest`].
@@ -645,7 +647,7 @@ fn press_follow(w: Ws, name: &str, typed: Signal<String>) {
     // it did not work (then this tab is still here).
     let held = typed.get();
     typed.set(String::new());
-    match follow(w, FollowRequest { device: name.to_string(), picks, into }) {
+    match follow(w, FollowRequest { device: name.to_string(), picks, into, name: None }) {
         Ok(said) => {
             w.dev.update(name, |rt| {
                 rt.browser.ticks.clear();
@@ -698,7 +700,7 @@ pub fn open_a_browser(w: Ws, device: &str, over: String, port: u16, note: Signal
     let over = if over.trim().is_empty() { None } else { Some(over) };
     w.root.run(|| {
         spawn(async move {
-            let r = blocking(move || browser_launch::open_browser(over.as_deref(), port, &crate::picker::config_dir(), &device, browser_launch::WAIT)).await.unwrap_or_else(|e| Err(e.to_string()));
+            let r = blocking(move || browser_launch::open_browser(over.as_deref(), port, &crate::picker::config_dir(), &device, None, browser_launch::WAIT)).await.unwrap_or_else(|e| Err(e.to_string()));
             note.set(match r {
                 Ok(opened) => Note::Done(opened_text(&opened, port)),
                 Err(e) => Note::Failed(e),

@@ -1,29 +1,15 @@
 ## ADDED Requirements
 
-### Requirement: Dòng This Computer trong dock Devices
-Dock Devices SHALL có một dòng This Computer, tên theo hệ điều hành ("This Mac" trên macOS, "This PC" trên Windows, "This Computer" trên Linux), luôn ở đầu danh sách, trước mọi Device đã lưu, với icon máy tính và không có chấm trạng thái. Dòng này SHALL có mặt cả khi ô lọc khớp tên của nó hoặc khi ô lọc trống, và SHALL bị ẩn khi ô lọc không khớp tên của nó. This Computer SHALL NOT có Device Settings, tab Device, Device Files trong app, Device Shell, Device Variables hay Terminal. App SHALL NOT chạy lệnh nào trên máy này để đọc log.
+### Requirement: Máy này không có dòng trong dock Devices
+Dock Devices SHALL NOT có dòng cho máy này. Log trên máy này SHALL được mở bằng Open Files (bộ chọn Open, ⌘O), ở phần "This Mac" (hoặc "This PC", "This Computer" theo hệ điều hành) của nó, nơi có công tắc Open/Follow. App SHALL NOT chạy lệnh nào trên máy này để đọc log.
 
-#### Scenario: Mở dock Devices
-- **WHEN** người dùng trên macOS có 3 Device đã lưu và mở dock Devices
-- **THEN** dòng đầu là "This Mac", rồi tới 3 Device theo tên
+#### Scenario: Dock Devices
+- **WHEN** người dùng mở dock Devices
+- **THEN** dock chỉ có các Device đã lưu, không có dòng nào cho máy này
 
-#### Scenario: Lọc
-- **WHEN** người dùng gõ "prod" vào ô lọc
-- **THEN** dòng "This Mac" bị ẩn, chỉ còn các Device khớp "prod"
-
-### Requirement: Bấm This Computer mở bộ chọn để Follow
-Bấm một lần hoặc double click lên This Computer SHALL mở bộ chọn Open ở phần máy này với công tắc Open/Follow ở Follow, và SHALL NOT mở tab nào. Tooltip của dòng SHALL ghi thao tác này.
-
-#### Scenario: Double click
-- **WHEN** người dùng double click "This Mac" trong dock Devices
-- **THEN** bộ chọn Open mở ở phần "This Mac", công tắc ở Follow, và không có tab Device nào mở
-
-### Requirement: Menu chuột phải của This Computer
-Chuột phải lên This Computer SHALL mở menu gồm đúng một mục "Follow output of a program…". Menu SHALL NOT có Duplicate, Copy address hay Delete Device….
-
-#### Scenario: Mở menu
-- **WHEN** người dùng chuột phải "This Mac"
-- **THEN** menu chỉ có "Follow output of a program…"
+#### Scenario: Follow file trên máy này
+- **WHEN** người dùng mở Open Files và đặt công tắc ở Follow
+- **THEN** phần "This Mac" của bộ chọn Follow các file đã chọn như Local Live File
 
 ### Requirement: Hộp Open của hệ điều hành theo công tắc Follow
 Mục "Browse this Mac…" (hoặc "Browse this PC…") trong bộ chọn SHALL mở hộp Open của hệ điều hành. Khi công tắc Open/Follow ở Follow, các file được chọn SHALL được Follow như Local Live File vào Live Log Space đang chọn làm đích, hoặc vào một Live Log Space mới khi không có đích; khi ở Open, chúng SHALL được mở thành Static Log Space như trước.
@@ -37,7 +23,7 @@ Mục "Browse this Mac…" (hoặc "Browse this PC…") trong bộ chọn SHALL 
 - **THEN** `old.log` mở thành một Static Log Space
 
 ### Requirement: Follow output of a program
-Mục "Follow output of a program…" SHALL có ở phần máy này của bộ chọn và trong menu chuột phải của This Computer. Nó SHALL mở một hộp có: ô đường dẫn file log (mặc định `<thư mục Project>/logs/program.log`, hoặc `~/logs/program.log` khi không có Project), một lệnh mẫu theo hệ điều hành ghi output của chương trình vào file đó với nút Copy, và nút Follow. Lệnh mẫu SHALL gồm cả stdout và stderr, SHALL vẫn in output ra terminal của người dùng, và trên Windows SHALL ghi file bằng UTF-8. Follow SHALL theo dõi file đó như Local Live File kể cả khi file chưa có; khi file chưa có, tab SHALL ghi "Waiting for <đường dẫn>" và dòng SHALL hiện khi file xuất hiện. App SHALL NOT chạy lệnh mẫu.
+Mục "Follow output of a program…" SHALL có ở phần máy này của bộ chọn Open. Nó SHALL mở một hộp có: ô đường dẫn file log (mặc định `<thư mục Project>/logs/program.log`, hoặc `~/logs/program.log` khi không có Project), một lệnh mẫu theo hệ điều hành ghi output của chương trình vào file đó với nút Copy, và nút Follow. Lệnh mẫu SHALL gồm cả stdout và stderr, SHALL vẫn in output ra terminal của người dùng, và trên Windows SHALL ghi file bằng UTF-8. Follow SHALL theo dõi file đó như Local Live File kể cả khi file chưa có; khi file chưa có, tab SHALL ghi "Waiting for <đường dẫn>" và dòng SHALL hiện khi file xuất hiện. App SHALL NOT chạy lệnh mẫu.
 
 #### Scenario: Lệnh mẫu trên macOS
 - **WHEN** người dùng mở "Follow output of a program…" trên macOS với đường dẫn `~/app/logs/flutter.log`
@@ -61,3 +47,28 @@ Khi một file local bắt đầu bằng BOM UTF-16 (`FF FE` hoặc `FE FF`), h�
 #### Scenario: BOM UTF-8
 - **WHEN** `app.log` bắt đầu bằng BOM UTF-8 rồi tới `10:00:01 INFO start`
 - **THEN** dòng đầu là `10:00:01 INFO start`, không có ký tự lạ ở đầu
+
+### Requirement: Follow a browser
+Mục "Follow a browser…" SHALL có ở phần máy này của bộ chọn Open. Nó SHALL mở một hộp có: ô URL (ví dụ `localhost:3000`), ô URL Pattern được điền sẵn từ URL theo host và cổng với mọi đường dẫn (`localhost:3000/*`) và sửa được, ô đích Live Log Space, và nút Follow. Nút Follow SHALL bị tắt khi ô URL trống. Bấm Follow SHALL, theo thứ tự:
+
+1. Dùng Device Browser đã lưu đầu tiên (theo tên) có host `127.0.0.1` (hoặc trống) và cổng 9222. Khi không có, app SHALL tạo và lưu một Device Browser tên "Browser on This Mac" ("Browser on This PC", "Browser on This Computer"), host `127.0.0.1`, cổng 9222. Device này là một Device Browser bình thường: có Settings, Connect, quyền agent như mọi Device.
+2. Khi không có trình duyệt nào ở cổng đó, mở trình duyệt như nút "Open a browser" của Device đó (cùng profile riêng), với URL đã gõ. Khi một trình duyệt Chromium đã trả lời ở cổng đó, dùng lại nó và mở URL trong một tab mới, trừ khi đã có tab khớp URL Pattern.
+3. Thêm URL Pattern vào Live Log Space đích: một Live Log Space mới đặt tên theo host và cổng của URL, hoặc một Live Log Space được chọn trong ô đích. Ô đích SHALL chỉ liệt kê các Live Log Space mà nguồn Browser Console của Device đó được thêm vào theo luật đang có hiệu lực.
+
+Khi một chương trình không phải Chromium trả lời ở cổng đó, hộp SHALL báo như "Open a browser" và SHALL NOT thêm URL Pattern. Khi không tìm thấy Chrome hay Edge, hộp SHALL báo cách đặt đường dẫn trình duyệt trong Settings của Device. App SHALL NOT chạy JavaScript trong tab nào.
+
+#### Scenario: Lần đầu
+- **WHEN** không có Device Browser nào, không có trình duyệt nào ở cổng 9222, người dùng mở "Follow a browser…" trên macOS, gõ `localhost:3000` và bấm Follow
+- **THEN** Device "Browser on This Mac" (`127.0.0.1:9222`) được tạo, Chrome mở với profile riêng của app ở `http://localhost:3000`, và một Live Log Space mới "localhost:3000" theo URL Pattern `localhost:3000/*`
+
+#### Scenario: Trình duyệt đã mở
+- **WHEN** Chrome do app mở đang chạy ở cổng 9222 với tab `http://localhost:3000/cart`, và người dùng làm "Follow a browser…" với `localhost:3000`
+- **THEN** app không mở tab mới, và tab `localhost:3000/cart` thành một nguồn của Live Log Space đích
+
+#### Scenario: Reload và tab mới
+- **WHEN** Live Log Space đang theo URL Pattern `localhost:3000/*`, và người dùng reload trang rồi mở thêm tab `http://localhost:3000/checkout`
+- **THEN** các dòng console sau reload và của tab mới đều vào Log Space đó mà người dùng không phải làm gì thêm
+
+#### Scenario: Sửa URL Pattern
+- **WHEN** người dùng gõ URL `localhost:3000/admin` rồi sửa URL Pattern thành `localhost:3000/admin/*`
+- **THEN** chỉ các tab có URL khớp `localhost:3000/admin/*` được đọc

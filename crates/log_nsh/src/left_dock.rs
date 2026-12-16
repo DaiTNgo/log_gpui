@@ -16,7 +16,11 @@ use crate::kit::*;
 use crate::start::tip;
 use crate::state::*;
 use nsh_core::prelude::*;
-use nsh_core::{TouchEvent, TouchPhase};
+use nsh_core::{DragEvent, DragValue};
+
+/// Payload carried when dragging a Log Space row in the sidebar (`nsh 0.10.0`).
+#[derive(Clone, Copy)]
+struct SpaceDrag(u64);
 
 /// The sidebar's own state: the spaces whose files are hidden.
 #[derive(Clone, Copy)]
@@ -24,24 +28,18 @@ pub struct Sidebar {
     pub collapsed: Signal<Vec<u64>>,
     /// The row under the pointer (a space, or a file of it): it shows ⋯.
     pub hover: Signal<Option<(u64, Option<usize>)>>,
-    /// A space's row being dragged: its id, and how far the pointer went down (up: below 0).
-    drag: Signal<Option<(u64, f32)>>,
-    drag_from: Signal<f32>,
-    /// The last drag moved a row: the press it ends with opens nothing.
-    dragged: Signal<bool>,
+    /// Drop destination currently hovered during a space drag: `(target_id, below)`.
+    drop_over: Signal<Option<(u64, bool)>>,
 }
 
 impl Sidebar {
     pub fn new() -> Self {
-        Sidebar { collapsed: signal(Vec::new()), hover: signal(None), drag: signal(None), drag_from: signal(0.0), dragged: signal(false) }
+        Sidebar { collapsed: signal(Vec::new()), hover: signal(None), drop_over: signal(None) }
     }
 }
 
 /// Every row of the sidebar is this tall.
 const ROW: f32 = size::ROW_H;
-/// How far a pressed row must move before it counts as a drag (a pointer
-/// distance, not a length drawn).
-const DRAG_SLOP: f32 = 6.0;
 /// The widest a row's name gets before the faint text after it takes the
 /// rest. One of a kind.
 const NAME_MAX_W: f32 = 150.0;
@@ -51,73 +49,12 @@ const FILE_INDENT: f32 = sp::SM + size::ICON_LG + sp::SM;
 /// The line height of the note shown while there is no Log Space (it wraps). One of a kind.
 const NOTE_LINE_H: f32 = 18.0;
 
-/// How tall each space's rows are, its files' included, in sidebar order.
-fn heights(w: Ws) -> Vec<(u64, f32)> {
-    let collapsed = w.sb.collapsed.get_untracked();
-    w.spaces.with_untracked(|v| {
-        v.iter()
-            .map(|e| {
-                let files = e.loaded.as_ref().map_or(e.sources.len(), |sp| sp.files.len());
-                let shown = if files > 1 && !collapsed.contains(&e.id) { files } else { 0 };
-                (e.id, ROW * (1 + shown) as f32)
-            })
-            .collect()
-    })
-}
-
-/// Where the space at `from` goes when its row is dropped `dy` lower (up:
-/// below 0): the place of the space whose rows its middle is over.
-pub(crate) fn drop_index(heights: &[f32], from: usize, dy: f32) -> usize {
-    let top: f32 = heights[..from].iter().sum();
-    let mid = top + ROW / 2.0 + dy;
-    let mut at = 0.0;
-    for (i, h) in heights.iter().enumerate() {
-        if mid < at + h {
-            return i;
-        }
-        at += h;
-    }
-    heights.len().saturating_sub(1)
-}
-
-/// Where a dragged space would go now (None: no drag, or it stays).
-fn drop_target(w: Ws) -> Option<(u64, usize)> {
-    let (id, dy) = w.sb.drag.get()?;
-    let hs = heights(w);
-    let from = hs.iter().position(|(x, _)| *x == id)?;
-    let to = drop_index(&hs.iter().map(|h| h.1).collect::<Vec<_>>(), from, dy);
-    (to != from).then_some((id, to))
-}
-
-/// A press, move or lift on a space's row: dragging it moves the Log Space.
-fn row_touch(w: Ws, id: u64, e: &TouchEvent) {
-    let Some(p) = e.points.iter().find(|p| p.changed).or(e.points.first()) else { return };
-    let y = p.page.y.0;
-    let sb = w.sb;
-    match e.phase {
-        TouchPhase::Start => {
-            sb.dragged.set(false);
-            sb.drag_from.set(y);
-            sb.drag.set(Some((id, 0.0)));
-        }
-        TouchPhase::Move => {
-            if sb.drag.get_untracked().is_some_and(|d| d.0 == id) {
-                sb.drag.set(Some((id, y - sb.drag_from.get_untracked())));
-            }
-        }
-        TouchPhase::End => {
-            let moved = (y - sb.drag_from.get_untracked()).abs() >= DRAG_SLOP;
-            if moved && sb.drag.get_untracked().is_some_and(|d| d.0 == id) {
-                sb.drag.set(Some((id, y - sb.drag_from.get_untracked())));
-                if let Some((id, to)) = untracked(|| drop_target(w)) {
-                    move_space(w, id, to);
-                }
-            }
-            sb.dragged.set(moved);
-            sb.drag.set(None);
-        }
-        TouchPhase::Cancel => sb.drag.set(None),
-    }
+/// Whether dragging `from_id` onto `target_id` places it below `target_id`
+/// (`true` when `from_id` comes from above `target_id` in sidebar order).
+pub(crate) fn space_drop_below(order: &[u64], from_id: u64, target_id: u64) -> Option<bool> {
+    let from = order.iter().position(|&x| x == from_id)?;
+    let to = order.iter().position(|&x| x == target_id)?;
+    (from != to).then_some(from < to)
 }
 
 /// Puts the Log Space `id` at place `to` of the sidebar (kept in `spaces.json`).
@@ -128,6 +65,22 @@ pub(crate) fn move_space(w: Ws, id: u64, to: usize) {
             v.insert(to.min(v.len()), e);
         }
     });
+}
+
+fn space_preview(glyph: &'static str, name: String) -> View {
+    view()
+        .h(px(ROW))
+        .flex_row()
+        .items_center()
+        .gap(px(sp::SM))
+        .px(px(sp::MD))
+        .rounded(px(radius::MD))
+        .border_1()
+        .border_color(rgb(pal::ACCENT.get()))
+        .bg(rgb(pal::BG.get()))
+        .test_id("space-drag-preview")
+        .child(icon(glyph, size::ICON).text_color(rgb(pal::ACCENT.get())))
+        .child(ui(name).max_w(px(NAME_MAX_W)).truncate().text_color(rgb(pal::FG.get())))
 }
 
 /// The end of a row: the green dot of a connected Live Log Space (`dot`, its
@@ -306,13 +259,15 @@ fn spaces_tree(w: Ws, tree: Tree) -> View {
         Tree::Rows(rows, shown) => (rows, shown),
     };
     let mut v = v;
-    for (place, e) in rows.into_iter().enumerate() {
+    for e in rows {
         let id = e.id;
         let files = e.files;
         let many = files.len() > 1;
         let open = e.open;
         let arrival_here = e.arrival;
         let on = shown == Some((id, None));
+        let glyph = if many { ic::STATIC } else { ic::FILE };
+        let preview_name = e.name.clone();
         // The chevron is its own target: only it collapses or expands.
         let chevron = if many {
             box_btn(size::ICON_LG, size::ICON_LG, radius::SM)
@@ -335,7 +290,7 @@ fn spaces_tree(w: Ws, tree: Tree) -> View {
         };
         let one_missing = !many && files.first().is_some_and(|f| f.missing);
         let one_utf16 = !many && files.first().is_some_and(|f| f.utf16);
-        let mut row = row_of(if many { ic::STATIC } else { ic::FILE }, e.name, e.state, on, one_missing.then_some(id_missing(id, None)), one_utf16.then_some(id_utf16(id, None)));
+        let mut row = row_of(glyph, e.name, e.state, on, one_missing.then_some(id_missing(id, None)), one_utf16.then_some(id_utf16(id, None)));
         // No tab open: its name is fainter.
         if !e.open_tab {
             row = row.opacity(alpha::DISABLED);
@@ -348,28 +303,16 @@ fn spaces_tree(w: Ws, tree: Tree) -> View {
             .cursor_pointer()
             .test_id(&format!("space-{id}"))
             .tooltip(tip(e.tooltip))
+            .drag_value(DragValue::new(SpaceDrag(id)))
+            .drag_preview(space_preview(glyph, preview_name))
             .on_press(move || {
-                // The press a drag ends with opens nothing.
-                if sb.dragged.get_untracked() {
-                    sb.dragged.set(false);
-                    return;
-                }
                 // The user's tab of it shows (opened if it has Agent Tabs only); no group leads the window now.
                 w.follow_off();
                 w.open_entry(id, None)
             })
-            .on_touch(move |e: &TouchEvent| row_touch(w, id, e))
             .on_context_menu(move |_: &ContextMenuEvent| w.popup_actions(Target::Space(id)));
-        // While a row is dragged, the place it would go shows: a line above (or below) that space.
-        let line_at = move |below: bool| {
-            view().absolute().left(px(sp::XS)).right(px(sp::XS)).h(px(sp::XXS)).bg(rgb(pal::ACCENT.get())).top(px(if below { ROW - sp::XXS } else { 0.0 })).test_id(&format!("space-drop-{id}"))
-        };
-        // Some(true): the dragged space comes from above, so it goes below this one.
-        let target = move || drop_target(w).filter(|t| t.1 == place).map(|t| heights(w).iter().position(|h| h.0 == t.0).is_some_and(|from| from < place));
-        let dragging = move || sb.drag.get().is_some_and(|d| d.0 == id && d.1.abs() >= DRAG_SLOP);
         let mut outer = view().h(px(ROW)).relative().flex_row().items_center().pl(px(sp::SM - sp::XS));
-        outer = if on { row_ground(outer, true) } else { row_ground(outer, false).bg(move || if dragging() { rgb(pal::HOVER.get()) } else { no_ground() }) };
-        outer = outer.child(chevron).child(row);
+        outer = row_ground(outer, on).child(chevron).child(row);
         // Made by an agent: its mark, always there (hover moves nothing).
         if let Some(agent) = &e.made_by {
             outer = outer.child(agent_mark(id, agent));
@@ -378,13 +321,34 @@ fn spaces_tree(w: Ws, tree: Tree) -> View {
         if arrival_here {
             outer = outer.child(arrival_flag(id, None));
         }
-        v = v.child(hovered(
-            w,
-            outer
-                .child(more(w, (id, None), Target::Space(id), dot_id))
-                .child(when(move || target().is_some(), move || line_at(target().unwrap_or(false)))),
-            (id, None),
-        ));
+        let mut block = view()
+            .relative()
+            .can_drop(move |val: &DragValue| val.downcast_ref::<SpaceDrag>().is_some_and(|s| s.0 != id))
+            .on_drag_over(move |ev: &DragEvent| {
+                let Some(&SpaceDrag(from_id)) = ev.value.downcast_ref::<SpaceDrag>() else { return };
+                let below = w.spaces.with_untracked(|sp| {
+                    let order: Vec<u64> = sp.iter().map(|x| x.id).collect();
+                    space_drop_below(&order, from_id, id)
+                });
+                if let Some(below) = below
+                    && sb.drop_over.get_untracked() != Some((id, below))
+                {
+                    sb.drop_over.set(Some((id, below)));
+                }
+            })
+            .on_drag_leave(move |_: &DragEvent| {
+                if sb.drop_over.get_untracked().is_some_and(|(t, _)| t == id) {
+                    sb.drop_over.set(None);
+                }
+            })
+            .on_drop(move |ev: &DragEvent| {
+                sb.drop_over.set(None);
+                let Some(&SpaceDrag(from_id)) = ev.value.downcast_ref::<SpaceDrag>() else { return };
+                if let Some(to) = w.spaces.with_untracked(|sp| sp.iter().position(|x| x.id == id)) {
+                    move_space(w, from_id, to);
+                }
+            })
+            .child(hovered(w, outer.child(more(w, (id, None), Target::Space(id), dot_id)), (id, None)));
         if many && open {
             for (i, f) in files.into_iter().enumerate() {
                 let on = shown == Some((id, Some(i)));
@@ -416,9 +380,25 @@ fn spaces_tree(w: Ws, tree: Tree) -> View {
                     file_row
                 };
                 let file_row = if f.arrival { file_row.child(arrival_flag(id, Some(i))) } else { file_row };
-                v = v.child(hovered(w, file_row.child(more(w, (id, Some(i)), Target::File(id, i), None)), (id, Some(i))));
+                block = block.child(hovered(w, file_row.child(more(w, (id, Some(i)), Target::File(id, i), None)), (id, Some(i))));
             }
         }
+        // While a space is dragged over this space's block, show the insertion line above or below it.
+        block = block.child(when(
+            move || sb.drop_over.get().is_some_and(|(t, _)| t == id),
+            move || {
+                let below = sb.drop_over.get().is_some_and(|(_, b)| b);
+                let line = view()
+                    .absolute()
+                    .left(px(sp::XS))
+                    .right(px(sp::XS))
+                    .h(px(sp::XXS))
+                    .bg(rgb(pal::ACCENT.get()))
+                    .test_id(&format!("space-drop-{id}"));
+                if below { line.bottom(px(0.0)) } else { line.top(px(0.0)) }
+            },
+        ));
+        v = v.child(block);
     }
     v
 }
@@ -594,14 +574,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_row_dropped_goes_where_its_middle_lands() {
-        // "payments" with two files shown (78), then two one-file spaces.
-        let hs = [78.0, 26.0, 26.0];
-        assert_eq!(drop_index(&hs, 1, -60.0), 0, "up over payments");
-        assert_eq!(drop_index(&hs, 1, -5.0), 1, "a little: stays");
-        assert_eq!(drop_index(&hs, 0, 90.0), 1, "down onto the next");
-        assert_eq!(drop_index(&hs, 0, 110.0), 2, "down past the last");
-        assert_eq!(drop_index(&hs, 2, 500.0), 2);
-        assert_eq!(drop_index(&hs, 2, -500.0), 0);
+    fn space_drop_below_places_after_when_dragging_down_and_before_when_dragging_up() {
+        let order = [10, 20, 30];
+        assert_eq!(space_drop_below(&order, 20, 10), Some(false), "up over payments: line above");
+        assert_eq!(space_drop_below(&order, 20, 20), None, "same space: no drop");
+        assert_eq!(space_drop_below(&order, 10, 20), Some(true), "down onto next: line below");
+        assert_eq!(space_drop_below(&order, 10, 30), Some(true), "down onto last: line below");
     }
 }

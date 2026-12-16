@@ -7,7 +7,11 @@ use crate::filter_hl::{Rule, RuleKind, rule_colors, time_ok};
 use log_core::filter::ValueState;
 use nsh_core::element::input;
 use nsh_core::keymap::When;
-use nsh_core::{TouchEvent, TouchPhase};
+use nsh_core::{DragEvent, DragValue};
+
+/// Payload carried when dragging a Highlight Rule row (`nsh 0.10.0`).
+#[derive(Clone, Copy)]
+struct RuleDrag(u64);
 
 /// Where the names in the dock's lists start: a Filter column's (after its
 /// chevron and gap), the Time label, the Columns' names (inside their
@@ -25,8 +29,9 @@ const ON_DOT: f32 = 5.0;
 const TIME_ROW_H: f32 = 28.0;
 /// Room for "Time" (12 pt) before the From field.
 const TIME_LABEL_W: f32 = 42.0;
-/// A Filter column's name, before its summary: room for MODULE in 12 pt mono.
-const COL_NAME_W: f32 = 80.0;
+/// Tallest value list inside one Filter column island (~8.5 rows, so the
+/// ninth peeks when more wait below; shorter lists shrink to fit).
+const COLUMN_VALUES_MAX_H: f32 = size::BTN_SM * 8.5;
 /// A Filter Value's checkbox, beside its 12 pt mono value.
 const CHECK_BOX: f32 = 13.0;
 /// The empty Highlights panel's hint inset (its own).
@@ -352,11 +357,12 @@ fn filter(w: Ws, merged: Memo<bool>) -> View {
                         .child(icon(ic::CLOSE, size::ICON_XS).text_color(rgb(pal::MUTED.get())))
                 })),
         )
-        // A row per column, kept by its key: a Live batch changes neither `shown`
-        // nor `merged`, so the rows stay, with their "Find or add value" field.
+        // An island per column, kept by its key: a Live batch changes neither
+        // `shown` nor `merged`, so the islands stay, with their "Find or add value" field.
         .child(view().child(each(keys, |k: &String| k.clone(), move |k, _| untracked(|| column_row(w, k.get_untracked())))))
         .child(
             view()
+                .mt(px(sp::XS))
                 .h(px(size::ROW_H))
                 .flex_row()
                 .items_center()
@@ -371,7 +377,7 @@ fn filter(w: Ws, merged: Memo<bool>) -> View {
         .child(when(move || fh.adding.get(), move || {
             dynamic(move || {
                 let shown = fh.shown.get();
-                let mut menu = view().mx(px(sp::LG)).py(px(sp::XS)).rounded(px(radius::MD)).border_1().border_color(rgb(pal::LINE.get())).bg(rgb(pal::BG.get())).test_id("filter-pick");
+                let mut menu = view().mx(px(sp::LG)).mb(px(sp::MD)).py(px(sp::XS)).rounded(px(radius::MD)).border_1().border_color(rgb(pal::LINE.get())).bg(rgb(pal::BG.get())).test_id("filter-pick");
                 let cols: Vec<_> = fh.columns.get().into_iter().filter(|c| !shown.contains(&c.key)).collect();
                 if cols.is_empty() {
                     return view();
@@ -409,18 +415,23 @@ fn filter(w: Ws, merged: Memo<bool>) -> View {
         }))
 }
 
-/// One column of the Filter: its name and × to remove it; expanded, "Find or add value" and its values, most
-/// frequent first (no counts), each off, shown or hidden.
+/// One column of the Filter as a bounded-height island: its header (name and ×
+/// to remove it); expanded, a pinned "Find or add value" field over a
+/// scrollable value list (`COLUMN_VALUES_MAX_H`) with "+ Add" and Custom Values
+/// at the top, followed by every detected value most frequent first (no counts).
 fn column_row(w: Ws, key: String) -> View {
     let fh = w.fh;
     let k1 = key.clone();
     let k2 = key.clone();
+    let k_name = key.clone();
+    let island_id = format!("fisland-{key}");
+    // Only the column's display name: `fh.columns` updates row counts on every
+    // Live batch, which must not remake the island header.
+    let name = computed(move || fh.columns.with(|c| c.iter().find(|c| c.key == k_name).map_or_else(|| k_name.to_uppercase(), |i| i.name.clone())));
     let is_open = move || fh.open.with(|o| o.contains(&k1));
     let header = dynamic(move || {
         let key = k2.clone();
         let open = fh.open.with(|o| o.contains(&key));
-        let info = fh.columns.with(|c| c.iter().find(|c| c.key == key).cloned());
-        let name = info.as_ref().map_or_else(|| key.to_uppercase(), |i| i.name.clone());
         let k = key.clone();
         let k_rm = key.clone();
         let toggle = view()
@@ -430,7 +441,7 @@ fn column_row(w: Ws, key: String) -> View {
             .flex_row()
             .items_center()
             .gap(px(sp::SM))
-            .pl(px(NAME_X - size::ICON_XS - sp::SM))
+            .pl(px(sp::MD))
             .cursor_pointer()
             .test_id(&format!("fcol-{key}"))
             .on_press(move || {
@@ -443,13 +454,13 @@ fn column_row(w: Ws, key: String) -> View {
                 fh.open.set(o);
             })
             .child(icon(if open { ic::CHEV_DOWN } else { ic::CHEV_RIGHT }, size::ICON_XS).text_color(rgb(pal::MUTED.get())))
-            .child(mono(name).w(px(COL_NAME_W)).truncate().text_color(rgb(pal::FG.get())));
-        let row = view()
+            .child(mono(name.get()).flex_1().min_w(px(0.0)).truncate().text_color(rgb(pal::FG.get())));
+        let mut row = view()
             .h(px(size::ROW_H))
             .flex_row()
             .items_center()
-            .gap(px(sp::SM))
-            .pr(px(sp::XL - sp::XS))
+            .gap(px(sp::XS))
+            .pr(px(sp::XS))
             .hover_bg()
             // Its column is not in the Log Format any more: kept, matching nothing.
             .opacity({
@@ -457,6 +468,9 @@ fn column_row(w: Ws, key: String) -> View {
                 move || if w.column_gone(&key) { alpha::DIM } else { 1.0_f32 }
             })
             .child(toggle);
+        if open {
+            row = row.border_b(px(1.0)).border_color(rgb(pal::CELL_LINE.get()));
+        }
         row.child(
             box_btn(size::BTN_XS, size::BTN_XS, radius::MD)
                 .flex_none()
@@ -472,7 +486,17 @@ fn column_row(w: Ws, key: String) -> View {
         )
     });
     let k3 = key.clone();
-    view().child(header).child(when(is_open, move || untracked(|| expanded(w, k3.clone()))))
+    view()
+        .mx(px(sp::LG))
+        .mt(px(sp::SM))
+        .rounded(px(radius::MD))
+        .border_1()
+        .border_color(rgb(pal::LINE.get()))
+        .bg(rgb(pal::BG.get()))
+        .overflow_hidden()
+        .test_id(&island_id)
+        .child(header)
+        .child(when(is_open, move || untracked(|| expanded(w, k3.clone()))))
 }
 
 fn expanded(w: Ws, key: String) -> View {
@@ -481,6 +505,18 @@ fn expanded(w: Ws, key: String) -> View {
     let k_find = key.clone();
     let k_add = key.clone();
     let k_list = key.clone();
+    let k_vals = key.clone();
+    // Only (display, folded), in frequency order: `fh.columns` updates its counts
+    // on every Live batch, which must not remake every value row while the values
+    // and their order stay the same.
+    let values = computed(move || {
+        fh.columns.with(|c| {
+            c.iter()
+                .find(|c| c.key == k_vals)
+                .map(|i| i.values.iter().map(|(d, f, _)| (d.clone(), f.clone())).collect::<Vec<_>>())
+                .unwrap_or_default()
+        })
+    });
     let add = move || {
         let t = q.get_untracked();
         if !t.trim().is_empty() {
@@ -494,79 +530,84 @@ fn expanded(w: Ws, key: String) -> View {
     let add2 = add.clone();
     let focused = signal(false);
     view()
-        .pl(px(NAME_X))
-        .pr(px(sp::XL))
-        .pt(px(sp::XS))
-        .pb(px(sp::SM))
-        .gap(px(sp::XS))
         .child(
-            input()
-                .h(px(size::BTN_SM))
+            view()
                 .px(px(sp::SM))
-                .rounded(px(radius::MD))
-                .border_1()
-                .border_color(move || rgb(if focused.get() { pal::ACCENT_RING.get() } else { pal::LINE.get() }))
-                .on_focus(move || focused.set(true))
-                .on_blur(move || focused.set(false))
-                .bg(rgb(pal::BG.get()))
-                .font_family(MONO)
-                .text_size(px(font::SM))
-                .placeholder("Find or add value…")
-                .label("Find or add a value")
-                .value(q)
-                .on_change(move |s: &str| {
-                    q.set(s.to_string());
-                    fh.set_find(&k_find, s.to_string());
-                })
-                .on_submit(move |_: &str| add())
-                .test_id(&format!("ffind-{key}")),
+                .pt(px(sp::SM))
+                .pb(px(sp::XS))
+                .child(
+                    input()
+                        .h(px(size::BTN_SM))
+                        .px(px(sp::SM))
+                        .rounded(px(radius::MD))
+                        .border_1()
+                        .border_color(move || rgb(if focused.get() { pal::ACCENT_RING.get() } else { pal::LINE.get() }))
+                        .on_focus(move || focused.set(true))
+                        .on_blur(move || focused.set(false))
+                        .bg(rgb(pal::BG.get()))
+                        .font_family(MONO)
+                        .text_size(px(font::SM))
+                        .placeholder("Find or add value…")
+                        .label("Find or add a value")
+                        .value(q)
+                        .on_change(move |s: &str| {
+                            q.set(s.to_string());
+                            fh.set_find(&k_find, s.to_string());
+                        })
+                        .on_submit(move |_: &str| add())
+                        .test_id(&format!("ffind-{key}")),
+                ),
         )
-        .child(dynamic(move || {
-            let key = k_list.clone();
-            let ql = q.get().trim().to_lowercase();
-            let info = fh.columns.with(|c| c.iter().find(|c| c.key == key).cloned());
-            let (col, custom) = fh.filter.with(|f| f.column(&key).map_or((None, vec![]), |c| (Some(c.clone()), c.customs())));
-            let mut list = view();
-            let values = info.as_ref().map_or(vec![], |i| i.values.clone());
-            for (display, folded, _) in values.iter().filter(|v| ql.is_empty() || v.0.to_lowercase().contains(&ql)).cloned() {
-                let state = col.as_ref().map_or(ValueState::Off, |c| c.value_state(&folded));
-                let k = key.clone();
-                let d = display.clone();
-                list = list.child(
-                    row_btn()
-                        .h(px(size::BTN_SM))
-                        .gap(px(sp::SM))
-                        .px(px(sp::XS))
-                        .rounded(px(radius::MD))
-                        .test_id(&format!("fval-{key}-{folded}"))
-                        .on_press(move || fh.edit(|f| f.cycle_value(&k, &d)))
-                        .child(value_checkbox(state))
-                        .child(mono(display).flex_1().truncate().text_color(rgb(value_color(state)))),
-                );
-            }
-            for (t, state) in custom {
-                let k = key.clone();
-                let t2 = t.clone();
-                list = list.child(
-                    row_btn()
-                        .h(px(size::BTN_SM))
-                        .gap(px(sp::SM))
-                        .px(px(sp::XS))
-                        .rounded(px(radius::MD))
-                        .test_id(&format!("fcustom-{key}-{t}"))
-                        .on_press(move || fh.edit(|f| f.cycle_custom(&k, &t2)))
-                        .child(value_checkbox(state))
-                        .child(mono(format!("“{t}”")).truncate().text_color(rgb(value_color(state)))),
-                );
-            }
-            let exact = values.iter().any(|v| v.0.to_lowercase() == ql);
-            if !ql.is_empty() && !exact {
-                let add = add2.clone();
-                let typed = q.get_untracked().trim().to_string();
-                list = list.child(link(format!("+ Add “{typed}”"), format!("fadd-{key}"), move || add()));
-            }
-            list
-        }))
+        .child(
+            scroll()
+                .max_h(px(COLUMN_VALUES_MAX_H))
+                .test_id(&format!("flist-{key}"))
+                .child(dynamic(move || {
+                    let key = k_list.clone();
+                    let ql = q.get().trim().to_lowercase();
+                    let values = values.get();
+                    let (col, custom) = fh.filter.with(|f| f.column(&key).map_or((None, vec![]), |c| (Some(c.clone()), c.customs())));
+                    let mut list = view().px(px(sp::SM)).pb(px(sp::XS));
+                    let exact = values.iter().any(|v| v.0.to_lowercase() == ql) || custom.iter().any(|(t, _)| t.to_lowercase() == ql);
+                    if !ql.is_empty() && !exact {
+                        let add = add2.clone();
+                        let typed = q.get_untracked().trim().to_string();
+                        list = list.child(link(format!("+ Add “{typed}”"), format!("fadd-{key}"), move || add()));
+                    }
+                    for (t, state) in custom.into_iter().filter(|(t, _)| ql.is_empty() || t.to_lowercase().contains(&ql)) {
+                        let k = key.clone();
+                        let t2 = t.clone();
+                        list = list.child(
+                            row_btn()
+                                .h(px(size::BTN_SM))
+                                .gap(px(sp::SM))
+                                .px(px(sp::XS))
+                                .rounded(px(radius::MD))
+                                .test_id(&format!("fcustom-{key}-{t}"))
+                                .on_press(move || fh.edit(|f| f.cycle_custom(&k, &t2)))
+                                .child(value_checkbox(state))
+                                .child(mono(format!("“{t}”")).flex_1().truncate().text_color(rgb(value_color(state)))),
+                        );
+                    }
+                    for (display, folded) in values.into_iter().filter(|v| ql.is_empty() || v.0.to_lowercase().contains(&ql)) {
+                        let state = col.as_ref().map_or(ValueState::Off, |c| c.value_state(&folded));
+                        let k = key.clone();
+                        let d = display.clone();
+                        list = list.child(
+                            row_btn()
+                                .h(px(size::BTN_SM))
+                                .gap(px(sp::SM))
+                                .px(px(sp::XS))
+                                .rounded(px(radius::MD))
+                                .test_id(&format!("fval-{key}-{folded}"))
+                                .on_press(move || fh.edit(|f| f.cycle_value(&k, &d)))
+                                .child(value_checkbox(state))
+                                .child(mono(display).flex_1().truncate().text_color(rgb(value_color(state)))),
+                        );
+                    }
+                    list
+                })),
+        )
 }
 
 /// The Highlights panel: New rule, then the rules with their switch and remove button.
@@ -716,45 +757,24 @@ fn new_rule(w: Ws) -> View {
         .child(why_line(fh.new_err, "hl-error"))
 }
 
-/// How tall a rule's row is: a drag moves it by as many places as rows it went.
+/// How tall a rule's row is, and the max width of its drag preview.
 const RULE_ROW: f32 = size::ROW_H;
+const RULE_PREVIEW_MAX_W: f32 = 220.0;
 
-/// A press, move or lift on a rule's grip or condition: dragging it up or
-/// down puts it at another place of the list (the rule on top wins).
-fn rule_touch(w: Ws, id: u64, e: &TouchEvent) {
-    let fh = w.fh;
-    let Some(p) = e.points.iter().find(|p| p.changed).or(e.points.first()) else { return };
-    let y = p.page.y.0;
-    match e.phase {
-        TouchPhase::Start => {
-            fh.dragged.set(false);
-            fh.drag.set(Some((id, y)));
-        }
-        TouchPhase::Move => {
-            if let Some((d, from)) = fh.drag.get_untracked() {
-                if d == id && (y - from).abs() >= 6.0 {
-                    fh.dragged.set(true);
-                }
-            }
-        }
-        TouchPhase::End => {
-            if let Some((d, from)) = fh.drag.get_untracked() {
-                let dy = y - from;
-                if d == id && dy.abs() >= 6.0 {
-                    fh.dragged.set(true);
-                    let rules = fh.rules.get_untracked();
-                    if let Some(at) = rules.iter().position(|r| r.id == id) {
-                        let to = (at as f32 + (dy / RULE_ROW).round()).clamp(0.0, (rules.len() - 1) as f32) as usize;
-                        if to != at {
-                            fh.move_rule(w, id, to);
-                        }
-                    }
-                }
-            }
-            fh.drag.set(None);
-        }
-        TouchPhase::Cancel => fh.drag.set(None),
-    }
+fn rule_preview(color: u32, condition: String) -> View {
+    view()
+        .h(px(RULE_ROW))
+        .flex_row()
+        .items_center()
+        .gap(px(sp::SM))
+        .px(px(sp::MD))
+        .rounded(px(radius::MD))
+        .border_1()
+        .border_color(rgb(pal::ACCENT.get()))
+        .bg(rgb(pal::BG.get()))
+        .test_id("hl-drag-preview")
+        .child(view().w(px(size::ICON_SM)).h(px(size::ICON_SM)).rounded(px(radius::SM)).flex_none().bg(rgb(color)))
+        .child(mono(condition).max_w(px(RULE_PREVIEW_MAX_W)).truncate().text_color(rgb(pal::FG.get())))
 }
 
 /// A Highlight Rule in the list: its grip (while the pointer is on the row),
@@ -786,8 +806,9 @@ fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
         .cursor_pointer()
         .label("Drag to reorder: the rule on top wins")
         .test_id(&format!("hl-grip-{id}"))
-        .on_touch(move |e: &TouchEvent| rule_touch(w, id, e))
-        .child(icon(ic::GRIP, size::ICON_XS).text_color(move || rgba(if fh.hover.get() == Some(id) || fh.drag.get().is_some_and(|d| d.0 == id) { (pal::FAINT.get() << 8) | 0xFF } else { 0 })));
+        .drag_value(DragValue::new(RuleDrag(id)))
+        .drag_preview(rule_preview(r.color, r.text.clone()))
+        .child(icon(ic::GRIP, size::ICON_XS).text_color(move || rgba(if fh.hover.get() == Some(id) { (pal::FAINT.get() << 8) | 0xFF } else { 0 })));
     let swatch = view()
         .w(px(size::ICON_SM))
         .h(px(size::ICON_SM))
@@ -847,15 +868,17 @@ fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
             .justify_center()
             .label("Double-click to edit")
             .test_id(&format!("hl-text-{id}"))
+            .drag_value(DragValue::new(RuleDrag(id)))
+            .drag_preview(rule_preview(r.color, r.text.clone()))
             .on_press(move |e: &PressEvent| {
-                if e.clicks >= 2 && !fh.dragged.get_untracked() {
+                if e.clicks >= 2 {
                     fh.start_edit(id);
                 }
             })
-            .on_touch(move |e: &TouchEvent| rule_touch(w, id, e))
             .child(mono(r.text.clone()).truncate().text_color(rgb(pal::FG.get())))
     };
     let row = view()
+        .relative()
         .h(px(RULE_ROW))
         .flex_row()
         .items_center()
@@ -872,6 +895,32 @@ fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
             None => SharedString::from("Highlight Rule — tints the rows"),
         })
         .test_id(&format!("hl-row-{id}"))
+        .can_drop(move |val: &DragValue| val.downcast_ref::<RuleDrag>().is_some_and(|d| d.0 != id))
+        .on_drag_over(move |ev: &DragEvent| {
+            let Some(&RuleDrag(from_id)) = ev.value.downcast_ref::<RuleDrag>() else { return };
+            let below = fh.rules.with_untracked(|v| {
+                let from = v.iter().position(|x| x.id == from_id)?;
+                let to = v.iter().position(|x| x.id == id)?;
+                (from != to).then_some(from < to)
+            });
+            if let Some(below) = below
+                && fh.drop_over.get_untracked() != Some((id, below))
+            {
+                fh.drop_over.set(Some((id, below)));
+            }
+        })
+        .on_drag_leave(move |_: &DragEvent| {
+            if fh.drop_over.get_untracked().is_some_and(|(t, _)| t == id) {
+                fh.drop_over.set(None);
+            }
+        })
+        .on_drop(move |ev: &DragEvent| {
+            fh.drop_over.set(None);
+            let Some(&RuleDrag(from_id)) = ev.value.downcast_ref::<RuleDrag>() else { return };
+            if let Some(to) = fh.rules.with_untracked(|v| v.iter().position(|x| x.id == id)) {
+                fh.move_rule(w, from_id, to);
+            }
+        })
         .on_context_menu(move |_: &ContextMenuEvent| crate::hl_ui::rule_menu(w, id))
         .on_mouse_enter(move |_: &MouseEvent| fh.hover.set(Some(id)))
         .on_mouse_leave(move |_: &MouseEvent| {
@@ -889,7 +938,21 @@ fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
                 .test_id(&format!("hl-remove-{id}"))
                 .on_press(move || fh.remove_rule(w, id))
                 .child(icon(ic::CLOSE, size::ICON_XS).text_color(rgb(pal::MUTED.get()))),
-        );
+        )
+        .child(when(
+            move || fh.drop_over.get().is_some_and(|(t, _)| t == id),
+            move || {
+                let below = fh.drop_over.get().is_some_and(|(_, b)| b);
+                let line = view()
+                    .absolute()
+                    .left(px(sp::XS))
+                    .right(px(sp::XS))
+                    .h(px(sp::XXS))
+                    .bg(rgb(pal::ACCENT.get()))
+                    .test_id(&format!("hl-drop-{id}"));
+                if below { line.bottom(px(0.0)) } else { line.top(px(0.0)) }
+            },
+        ));
     if !editing {
         return row;
     }

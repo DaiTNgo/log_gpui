@@ -1,11 +1,10 @@
-//! This Computer in the Devices dock and "Follow output of a program…"
-//! (change `this-computer`, headless `nsh-testing`): the built-in row above
-//! the saved Devices, hidden by a filter that does not find it, a click or a
-//! double click opening the picker with Follow on (no tab), its menu with
-//! one item, the card (path, sample command, Copy, hint), and Follow of a file
-//! that is not there yet ("Waiting for <path>", then its lines). Its own test
-//! binary: the config folder and the fake are per process. The empty dock is
-//! `this_computer_empty_dock.rs`.
+//! Following local files from the Open picker and "Follow output of a
+//! program…" (change `this-computer`, headless `nsh-testing`): the
+//! this-computer section with its Open/Follow switch, Follow of a picked
+//! file, the card (path, sample command, Copy, hint), and Follow of a file
+//! that is not there yet ("Waiting for <path>", then its lines). The Devices
+//! dock has no row for this computer. Its own test binary: the config folder
+//! and the fake are per process.
 
 use log_core::remote::server::{AuthMethod, Server, ServerStore};
 use log_nsh::device::{self, FakeRemote};
@@ -31,11 +30,6 @@ fn shows(app: &Headless, sel: &str) -> bool {
     app.screen().count(sel).unwrap_or(0) > 0
 }
 
-/// The top of `id` on screen.
-fn top(app: &Headless, id: &str) -> f32 {
-    app.screen().layout(&format!("id:{id}")).unwrap().unwrap_or_else(|| panic!("{id} is not shown")).bounds.origin.y.0
-}
-
 fn settle(app: &mut Headless, ms: u64) {
     app.wait(Duration::from_millis(ms)).unwrap();
 }
@@ -56,21 +50,8 @@ fn press(app: &mut Headless, id: &str) {
     settle(app, 150);
 }
 
-fn menu(app: &Headless) -> Vec<String> {
-    app.menu().unwrap_or_default().into_iter().map(|e| e.label.to_string()).filter(|l| !l.is_empty()).collect()
-}
-
-/// What the row says on this machine (the test runs on the platform it was built for).
-fn this_computer() -> &'static str {
-    match Platform::current() {
-        Platform::MacOs => "This Mac",
-        Platform::Windows => "This PC",
-        Platform::Linux => "This Computer",
-    }
-}
-
 #[test]
-fn this_computer_in_the_devices_dock() {
+fn follow_local_files_from_the_picker() {
     let root = std::env::temp_dir().join(format!("log_nsh_this_computer_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let dir = root.join("here");
@@ -97,36 +78,15 @@ fn this_computer_in_the_devices_dock() {
     config.environment.window = config.viewport;
     let mut app = Headless::start(config).unwrap();
     settle(&mut app, 600);
+    // The Devices dock has no row for this computer: the picker is how its files are followed.
     press(&mut app, "dock-devices");
+    assert!(!shows(&app, "id:dev-this-computer"), "{:?}", texts(&app));
 
-    // ---- The row is first, before every saved Device, with no dot.
-    let name = this_computer();
-    assert!(shows(&app, "id:dev-this-computer") && has(&app, name), "{:?}", texts(&app));
-    assert!(top(&app, "dev-this-computer") < top(&app, "dev-nas") && top(&app, "dev-nas") < top(&app, "dev-prod-2"), "This Computer, then the Devices by name");
-    assert!(!shows(&app, &format!("id:dev-dot-{name}")), "no status dot");
-
-    // ---- A filter that does not find it hides it; one that does keeps it (and hides the Devices).
-    app.type_text("id:dev-filter", "prod").unwrap();
-    settle(&mut app, 150);
-    assert!(!shows(&app, "id:dev-this-computer") && shows(&app, "id:dev-prod-2"), "{:?}", texts(&app));
-    app.clear("id:dev-filter").unwrap();
-    app.type_text("id:dev-filter", "this").unwrap();
-    settle(&mut app, 150);
-    assert!(shows(&app, "id:dev-this-computer") && !shows(&app, "id:dev-prod-2") && !has(&app, "No Device matches “this”"), "{:?}", texts(&app));
-    app.clear("id:dev-filter").unwrap();
-    app.type_text("id:dev-filter", "zzz").unwrap();
-    settle(&mut app, 150);
-    assert!(!shows(&app, "id:dev-this-computer") && has(&app, "No Device matches “zzz”"), "{:?}", texts(&app));
-    app.clear("id:dev-filter").unwrap();
-    settle(&mut app, 150);
-    assert!(shows(&app, "id:dev-this-computer"));
-
-    // ---- A click opens the picker at this computer's section; no tab opens.
-    press(&mut app, "dev-this-computer");
+    // ---- The picker's this-computer section: Follow as they grow, a folder's file.
+    app.press_key("mod+o").unwrap();
+    settle(&mut app, 200);
     assert!(shows(&app, "id:picker") && shows(&app, "id:pk-follow-program") && shows(&app, "id:pk-browse"), "{:?}", texts(&app));
-    assert!(!shows(&app, "id:dev-settings") && !shows(&app, "id:statusbar-device"), "no Device tab: {:?}", texts(&app));
-    // Its section is first (above Devices), and Follow is on: a folder's file says "a new Live Log Space".
-    assert!(top(&app, "pk-follow-program") < top(&app, "pk-dev-prod-2"), "this computer's section comes first");
+    press(&mut app, "pk-start-follow");
     app.type_text("id:pk-input", &format!("{}/", dir.display())).unwrap();
     settle(&mut app, 250);
     press(&mut app, "pk-file-a.log");
@@ -135,31 +95,11 @@ fn this_computer_in_the_devices_dock() {
     until(&mut app, "followed", |a| has(a, "mac one"));
     assert!(!shows(&app, "id:picker"));
 
-    // ---- A double click opens it too, and the second click does not close it.
-    press(&mut app, "dock-devices");
-    if !shows(&app, "id:dev-this-computer") {
-        press(&mut app, "dock-devices");
-    }
-    app.press("id:dev-this-computer").unwrap();
-    let _ = app.press("id:dev-this-computer");
+    // ---- The entry in the picker closes it and opens the card.
+    app.press_key("mod+o").unwrap();
     settle(&mut app, 200);
-    assert!(shows(&app, "id:picker") && !shows(&app, "id:dev-settings"), "{:?}", texts(&app));
-    // The first Esc goes to the field (it still holds the folder typed above); the next one closes.
-    for _ in 0..2 {
-        if !shows(&app, "id:picker") {
-            break;
-        }
-        app.press_key("escape").unwrap();
-        settle(&mut app, 150);
-    }
-    assert!(!shows(&app, "id:picker"), "{:?}", texts(&app));
-
-    // ---- Its menu has one item: no Duplicate, Copy address or Delete Device….
-    app.right_click("id:dev-this-computer").unwrap();
-    settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Follow output of a program…"]);
-    app.choose_menu_item("Follow output of a program…").unwrap();
-    settle(&mut app, 150);
+    press(&mut app, "pk-follow-program");
+    assert!(shows(&app, "id:prog-dialog") && !shows(&app, "id:picker"), "{:?}", texts(&app));
 
     // ---- The card: the path, the sample command with Copy, and the hint about pipes.
     assert!(shows(&app, "id:prog-dialog") && shows(&app, "id:prog-path") && shows(&app, "id:prog-copy"), "{:?}", texts(&app));
@@ -185,7 +125,7 @@ fn this_computer_in_the_devices_dock() {
     assert!(!shows(&app, "id:prog-dialog"));
     assert!(!file.exists() && !root.join("prog").exists(), "the app writes and runs nothing");
 
-    // ---- The picker has the entry too; it closes the picker and opens the card.
+    // ---- Again from the picker, for a path that is not a full path.
     app.press_key("mod+o").unwrap();
     settle(&mut app, 200);
     press(&mut app, "pk-follow-program");

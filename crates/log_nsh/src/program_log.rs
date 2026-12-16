@@ -103,13 +103,6 @@ pub fn waiting_text(path: &str) -> String {
     format!("Waiting for {path}")
 }
 
-/// Whether the Devices dock's filter finds the This Computer row (`name`: "This Mac"):
-/// every word typed is in its name, ignoring letter case; nothing typed finds it.
-pub fn matches_filter(name: &str, q: &str) -> bool {
-    let hay = name.to_lowercase();
-    q.to_lowercase().split_whitespace().all(|w| hay.contains(w))
-}
-
 /// The file to follow from what was typed: `~` is the home folder. None when
 /// it is empty or not a full path (the app's own folder is not where the user's
 /// terminal is, so a short path would follow another file than the one meant).

@@ -153,9 +153,6 @@ pub struct PkOpts {
     /// What was typed before each step into a folder, a Device or Quick
     /// Connect, newest last: Back goes to it (the start list when empty).
     pub back: Signal<Vec<String>>,
-    /// The picker opened from the This Computer row of the Devices dock: the
-    /// start list shows this computer's section first.
-    pub here: Signal<bool>,
 }
 
 impl PkOpts {
@@ -176,7 +173,6 @@ impl PkOpts {
             more_devs: signal(false),
             live_name: signal(None),
             back: signal(Vec::new()),
-            here: signal(false),
         }
     }
 
@@ -196,7 +192,6 @@ impl PkOpts {
         self.more_devs.set(false);
         self.live_name.set(None);
         self.back.set(Vec::new());
-        self.here.set(false);
     }
 }
 
@@ -1152,7 +1147,6 @@ fn start_list(w: Ws) -> View {
     let mut v = view().py(px(sp::XS));
     // This computer's section: the Open / Follow switch (which "Browse this Mac…" obeys
     // too), the home folder, "Follow output of a program…" and the system's open dialog.
-    // From the This Computer row of the Devices dock it comes first; else last.
     let this_part = move || -> View {
         let follow = o.follow_local.get();
         let switch = seg(vec![
@@ -1164,12 +1158,9 @@ fn start_list(w: Ws) -> View {
             .child(view().px(px(sp::XL2)).py(px(sp::XS)).child(switch))
             .child(row(ic::FOLDER, pal::HINT.get(), "~/".into(), "your home folder: tick files in it, or type a path above".into(), String::new()).test_id("pk-home").on_press(move || nav(w, "~/")))
             .child(row(crate::devices::dock::kic::TELNET, pal::HINT.get(), "Follow output of a program…".into(), "write its output to a file, then follow the file".into(), String::new()).test_id("pk-follow-program").on_press(move || crate::this_computer::open_dialog(w)))
+            .child(row(crate::devices::dock::kic::BROWSER, pal::HINT.get(), "Follow a browser…".into(), "the console of a web app in Chrome or Edge".into(), String::new()).test_id("pk-follow-browser").on_press(move || crate::follow_browser::open_dialog(w)))
             .child(row(ic::COMPUTER, pal::HINT.get(), crate::os_words::browse_label_here(), "the system's open dialog".into(), String::new()).test_id("pk-browse").on_press(move || w.browse_mac()))
     };
-    let here_first = o.here.get();
-    if here_first {
-        v = v.child(this_part());
-    }
     let rec = recent.get();
     if !rec.is_empty() {
         v = v.child(head("Recent — one click opens it again".into()));
@@ -1223,7 +1214,7 @@ fn start_list(w: Ws) -> View {
         o.quick.set(true);
         pk_field.focus();
     }));
-    if here_first { v } else { v.child(this_part()) }
+    v.child(this_part())
 }
 
 // ----- Back: where the picker was before ------------------------------------------
@@ -1430,10 +1421,7 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
             .pt(px(DIALOG_TOP))
             .test_id("picker-overlay")
             .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(rgba(pal::BACKDROP_STRONG.get())).test_id("picker-backdrop").on_press(move || {
-                // The second click of a double click on the This Computer row lands here.
-                if !crate::this_computer::just_opened() {
-                    close_picker();
-                }
+                close_picker();
             }))
             .child(picker_dialog(w))
     })

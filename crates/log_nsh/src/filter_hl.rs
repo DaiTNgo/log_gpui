@@ -277,10 +277,8 @@ pub struct FilterHl {
     pub edit_err: Signal<String>,
     /// The rule whose swatches show under it, to pick another color.
     pub recolor: Signal<Option<u64>>,
-    /// The rule whose row is being dragged, where the drag started (y in
-    /// the window), and whether it went far enough to be a drag.
-    pub drag: Signal<Option<(u64, f32)>>,
-    pub dragged: Signal<bool>,
+    /// Drop destination currently hovered during a rule drag: `(target_id, below)`.
+    pub drop_over: Signal<Option<(u64, bool)>>,
     /// The rule row under the pointer: it shows its grip.
     pub hover: Signal<Option<u64>>,
     /// "Manage templates of ‹format›…": the format whose Highlight Templates
@@ -322,8 +320,7 @@ impl FilterHl {
             edit_text: signal(String::new()),
             edit_err: signal(String::new()),
             recolor: signal(None),
-            drag: signal(None),
-            dragged: signal(false),
+            drop_over: signal(None),
             hover: signal(None),
             manage: signal(None),
             save_open: signal(false),

@@ -1,10 +1,5 @@
-//! This Computer in the Devices dock (change `this-computer`): a built-in
-//! row, not a saved Device (no Settings, no tab, no Connect). A click or a
-//! double click opens the Open picker at its section with Follow on; its
-//! right click menu has one item, "Follow output of a program…", which is
-//! also in the picker's this-computer section.
-//!
-//! "Follow output of a program…" is a small card: the path of a log file,
+//! "Follow output of a program…" (change `this-computer`), an entry of the
+//! this-computer section of the Open picker. It is a small card: the path of a log file,
 //! the command to run in the user's own terminal so the program's output
 //! goes to that file, a hint about buffered output, and Follow, which follows
 //! the file at once even when it is not there yet (the source waits for it).
@@ -14,13 +9,10 @@ use crate::kit::*;
 use crate::picker::Platform;
 use crate::program_log;
 use crate::state::*;
-use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use nsh_core::element::input;
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
-use std::cell::Cell;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
 
 /// Width of the card.
 const CARD_W: f32 = 520.0; // token-ok: one-of-a-kind card width
@@ -28,22 +20,6 @@ const CARD_W: f32 = 520.0; // token-ok: one-of-a-kind card width
 const CARD_PAD: f32 = 18.0; // token-ok: the card's own padding
 /// Gap between the window top and the card (one-of-a-kind).
 const BACKDROP_TOP: f32 = 120.0; // token-ok: card sits in the upper third
-
-/// How long after the picker opened from the dock a press on its backdrop is
-/// the second click of a double click, not a press outside: the system's
-/// double-click time.
-const DOUBLE_CLICK: Duration = Duration::from_millis(500);
-
-thread_local! {
-    /// When the picker was opened from the This Computer row.
-    static PICKER_FROM_DOCK: Cell<Option<Instant>> = const { Cell::new(None) };
-}
-
-/// Whether the picker opened from the This Computer row a moment ago: the
-/// second press of a double click lands on its backdrop, and must not close it.
-pub fn just_opened() -> bool {
-    PICKER_FROM_DOCK.with(|c| c.get()).is_some_and(|at| at.elapsed() < DOUBLE_CLICK)
-}
 
 /// The "Follow output of a program…" card: open, the path typed, and the
 /// Live Log Space the file joins (None: a new one).
@@ -64,24 +40,6 @@ impl Default for Prog {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// A click or a double click on the row: the Open picker at this computer's
-/// section, with Follow on. No tab opens.
-pub fn click(w: Ws) {
-    if w.pk.open.get_untracked() {
-        return;
-    }
-    w.open_picker();
-    w.pk.opt.follow_local.set(true);
-    w.pk.opt.here.set(true);
-    PICKER_FROM_DOCK.with(|c| c.set(Some(Instant::now())));
-}
-
-/// The row's right click menu: "Follow output of a program…" and nothing else.
-pub fn row_menu(w: Ws, at: Point<Points>) {
-    let items = vec![MenuItem::new("Follow output of a program…").on_select(move || open_dialog(w))];
-    let _ = popup_menu_at(items, at);
 }
 
 /// The Project's folder for the shown Log Space (or the folder the app

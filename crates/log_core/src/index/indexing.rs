@@ -142,6 +142,7 @@ struct Progress {
 }
 
 /// Index all of `source` on the calling thread, the same way.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn index_all(source: &dyn ByteSource, options: &IndexOptions) -> (IndexedData, Outcome) {
     let (data, outcome, _) = index_all_utf16(source, options);
     (data, outcome)

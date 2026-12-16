@@ -33,36 +33,36 @@ testing = []
 [dependencies]
 log_core = { path = "../log_core" }
 # Keep every nsh-* crate at the version of the `nsh` CLI you run (`nsh --version`).
-nsh-core = "=0.9.0"
-nsh-base = "=0.9.0"
-env_logger = "0.11"
+nsh-core = "=0.10.0"
+nsh-base = "=0.10.0"
+env_logger = "0.11.13"
 # Warnings (a config file not written), shown by env_logger.
-log = "0.4"
+log = "0.4.35"
 # Search's Regex switch (ADR-0019): linear time, with a size limit.
-regex = "1"
+regex = "1.13.2"
 tokio = { version = "=1.54.2", features = ["rt-multi-thread", "sync", "macros", "io-util", "time"] }
 # Devices: `devices.json`, and files over SFTP (the versions log_core uses).
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 # The Terminal's `.logviewer/commands.toml` (the version already in the lock file).
-toml = "1"
+toml = "1.2.3"
 # Writing commands.toml back with its comments kept (the Commands dock and tab).
-toml_edit = "0.25"
+toml_edit = "0.25.21"
 # URL Patterns of a Browser Device (`device::browser_url`): a glob on `host/path`
 # where `*` crosses `/`, so not log_core's `glob` (the version log_core uses).
-globset = "0.4"
+globset = "0.4.22"
 # Live Log Spaces: the channels of log_core's live sources.
 async-channel = "=2.5.0"
 # The clock of the Terminal ("ran on prod-2 · 10:07:10") and of Live's Breaks.
-chrono = "0.4"
+chrono = "0.4.46"
 # ANSI escapes in what a command prints (the version nsh-base's Terminal uses).
-vte = { version = "0.15", default-features = false }
+vte = { version = "0.15.0", default-features = false }
 # MCP Server (openspec add-mcp-server): the protocol over Streamable HTTP,
 # served by axum on 127.0.0.1. See src/mcp/NOTES.md.
-rmcp = { version = "=3.13.0", default-features = false, features = ["server", "macros", "transport-streamable-http-server"] }
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+rmcp = { version = "=3.15.0", default-features = false, features = ["server", "macros", "transport-streamable-http-server"] }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 # The MCP token (32 random bytes); the version already in the lock file.
-getrandom = "0.4"
+getrandom = "0.4.4"
 
 # The same features on every OS, so what works on the dev Mac works on the Cloud PC.
 # Not enabled: `net` (nsh's own HTTP: remote images by URL and the JS `fetch`) and
@@ -70,19 +70,19 @@ getrandom = "0.4"
 # goes through log_core (SSH/SFTP) and axum (MCP), and it plays no sound.
 # nsh-platform-macos has no `net` or `sound` feature at all.
 [target.'cfg(target_os = "linux")'.dependencies]
-nsh-platform-linux = { version = "=0.9.0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "updater", "svg"] }
+nsh-platform-linux = { version = "=0.10.0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "updater", "svg"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-nsh-platform-macos = { version = "=0.9.0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "updater", "svg"] }
+nsh-platform-macos = { version = "=0.10.0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "updater", "svg"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-nsh-platform-windows = { version = "=0.9.0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "updater", "svg"] }
+nsh-platform-windows = { version = "=0.10.0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "updater", "svg"] }
 
 [dev-dependencies]
 # This crate with `testing` on, so `tests/` see `device::FakeRemote`.
 log_nsh = { path = ".", features = ["testing"] }
-nsh-testing = "=0.9.0"
-nsh-engine = { version = "=0.9.0", default-features = false }
+nsh-testing = "=0.10.0"
+nsh-engine = { version = "=0.10.0", default-features = false }
 
 # A build without optimization cannot hold a frame: reading, parsing and
 # laying out a screen of rows is many times slower. So the dependencies
@@ -110,3 +110,9 @@ codegen-units = 1
 
 [profile.test]
 debug = "line-tables-only"
+
+# russh-sftp 4.0.0 needs wasm-bindgen-futures ^0.4.80 (wasm32 only), which pins wasm-bindgen
+# =0.2.130, while nsh-gpu 0.10.0 pins =0.2.129. Only its wasm requirement changes here.
+# See vendor/russh-sftp/README-log_nsh.md.
+[patch.crates-io]
+russh-sftp = { path = "vendor/russh-sftp" }

@@ -53,10 +53,10 @@ struct Opened {
 /// Space `req.into` (one of the Device's), or in a new one named after it.
 /// The text of what was done, or why nothing was.
 pub fn follow(w: Ws, req: FollowRequest) -> Result<String, String> {
-    let FollowRequest { device, picks, into } = req;
+    let FollowRequest { device, picks, into, name } = req;
     let d = browser_device(w, &device)?;
     let starts = picks.into_iter().map(|p| Start { spec: p.spec, target_id: p.target_id }).collect();
-    open(w, &d, starts, into, true).map(|o| o.said)
+    open(w, &d, starts, into, name, true).map(|o| o.said)
 }
 
 /// A Live Log Space opened again: each source it kept (`SourceSpec::BrowserTab`,
@@ -74,7 +74,7 @@ pub(super) fn start_sources(w: Ws, id: u64, sources: &[SourceSpec]) -> Result<()
     }
     let mut errors = Vec::new();
     for (device, starts) in by_device {
-        if let Err(e) = browser_device(w, &device).and_then(|d| open(w, &d, starts, Some(id), false)) {
+        if let Err(e) = browser_device(w, &device).and_then(|d| open(w, &d, starts, Some(id), None, false)) {
             errors.push(e);
         }
     }
@@ -105,9 +105,9 @@ fn parts(st: &Start) -> Option<(BrowserFollow, Follow, String, Option<String>)> 
 
 /// Starts the sources `starts` of the Device `d` in the Live Log Space
 /// `into` (one of its, or a closed one that opens again), or in a new one
-/// named after the Device. `keep`: the Log Space saves them, to follow them
+/// called `name`, else named after the Device. `keep`: the Log Space saves them, to follow them
 /// again when it opens again (not when it is being opened from them).
-fn open(w: Ws, d: &Device, starts: Vec<Start>, into: Option<u64>, keep: bool) -> Result<Opened, String> {
+fn open(w: Ws, d: &Device, starts: Vec<Start>, into: Option<u64>, name: Option<String>, keep: bool) -> Result<Opened, String> {
     let device = d.name.as_str();
     if starts.is_empty() {
         return Err("Nothing to follow".to_string());
@@ -122,7 +122,7 @@ fn open(w: Ws, d: &Device, starts: Vec<Start>, into: Option<u64>, keep: bool) ->
     });
     let space_name = match into {
         Some(id) => w.name_of(id).unwrap_or_default(),
-        None => crate::space::numbered(&shown_device_here(device), &w.names_taken()),
+        None => crate::space::numbered(name.as_deref().filter(|n| !n.trim().is_empty()).unwrap_or(&shown_device_here(device)), &w.names_taken()),
     };
     // The lines are read with the Browser Console Log Format (the library's, as the user may have edited it).
     let lib = crate::formats::library();

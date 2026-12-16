@@ -12,7 +12,7 @@ On 2026-12-15 the Device model (`docs/research/devices-sources-commands-concept-
 
 **The app runs no command on this computer.** There is no Local Command, no Device Shell and no Terminal for it, and an agent has nothing to run there (ADR-0025's "no shell text of the agent's own" is no longer needed for this computer). ADR-0027 no longer applies. A Terminal Command never runs on this computer (rule 52), as before.
 
-**This Computer is a built-in row of the Devices dock, a place that only reads files.** It is not a saved Device: it has no Connection Type, no Settings, no tab and no Connect, and it cannot be removed, duplicated or renamed. It is named by the operating system ("This Mac", "This PC"). Choosing it opens the Open picker on this computer with Follow on.
+**This Computer is a place that only reads files.** It is not a Device: it has no Connection Type, no Settings, no tab and no Connect, and it has no row in the Devices dock (2026-12-16: Open Files already covers it). It is named by the operating system ("This Mac", "This PC"). Its files are opened or followed from the this-computer section of the Open picker.
 
 **Program output is followed through a file.** The user runs the program in their own terminal and writes its output to a file (`flutter run 2>&1 | tee -a app.log`); the app follows that file as a Local Live File, also before the file exists. "Follow output of a program…" shows the sample command for the operating system to copy, and the app never runs it.
 
