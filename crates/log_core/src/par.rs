@@ -7,6 +7,16 @@ use rayon::prelude::*;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// Configures rayon's global pool once so scans leave CPU headroom for UI work.
+pub fn init_pool() {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(|| {
+        let threads = std::thread::available_parallelism()
+            .map_or(1, |n| n.get().saturating_sub(1).max(1));
+        let _ = rayon::ThreadPoolBuilder::new().num_threads(threads).build_global();
+    });
+}
+
 /// Below this many rows a scan is not worth the threads.
 const MIN_PARALLEL: usize = 20_000;
 

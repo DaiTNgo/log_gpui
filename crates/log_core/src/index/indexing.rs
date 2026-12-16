@@ -24,7 +24,7 @@ use crate::model::LogEntry;
 use crate::parser::text::{LineConfig, parse_line_with};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock, mpsc};
 use std::time::{Duration, Instant};
 
@@ -54,6 +54,8 @@ pub struct IndexOptions {
     /// The Arrival Times of the lines of a Live file whose lines have none
     /// of their own (`None`: the lines read as written).
     pub arrival: Option<Arc<super::arrival::ArrivalTable>>,
+    /// Bytes indexed so far, incremented as ordered blocks land.
+    pub progress: Option<Arc<AtomicU64>>,
 }
 
 /// What Indexing has built so far.
@@ -309,6 +311,9 @@ fn run(
             // UTF-16 is not decoded: no lines, and the file says so.
             if super::encoding::is_utf16(head) {
                 indexed.set_utf16();
+                if let Some(p) = &options.progress {
+                    p.fetch_add(total, Ordering::Relaxed);
+                }
                 return Outcome::Done;
             }
             // The first line starts after a UTF-8 byte order mark.
@@ -325,7 +330,12 @@ fn run(
 
     let overflowed = Arc::new(RwLock::new(Overflowed::default()));
     let failed: Mutex<Option<String>> = Mutex::new(None);
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).saturating_sub(1).max(1);
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |n| {
+            let cores = n.get();
+            if cores >= 4 { cores - 2 } else { cores.saturating_sub(1) }
+        })
+        .max(1);
     let mut outcome = Outcome::Done;
     std::thread::scope(|s| {
         let (block_tx, block_rx) = mpsc::sync_channel::<Block>(READ_AHEAD);
@@ -401,6 +411,7 @@ fn run(
         let mut waiting = BTreeMap::new();
         let mut next = 0;
         let mut published = None::<Instant>;
+        let mut reported = 0u64;
         for out in out_rx.iter() {
             if cancel.load(Ordering::Acquire) {
                 outcome = Outcome::Cancelled;
@@ -415,10 +426,22 @@ fn run(
                 let lines = data.file.len();
                 let bytes = data.file.lines.end();
                 drop(data);
+                if let Some(p) = &options.progress {
+                    let delta = bytes.saturating_sub(reported);
+                    if delta > 0 {
+                        p.fetch_add(delta, Ordering::Relaxed);
+                        reported = bytes;
+                    }
+                }
                 if published.is_none_or(|at| at.elapsed() >= PUBLISH_EVERY) {
                     published = Some(Instant::now());
                     let _ = tx.try_send(Progress { lines, bytes, total, outcome: None });
                 }
+            }
+        }
+        if matches!(outcome, Outcome::Done) && failed.lock().unwrap().is_none() && reported < total {
+            if let Some(p) = &options.progress {
+                p.fetch_add(total.saturating_sub(reported), Ordering::Relaxed);
             }
         }
         // Dropping the receiver stops the workers, and then the reader.

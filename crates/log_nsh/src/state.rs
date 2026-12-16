@@ -166,8 +166,8 @@ fn unpacking_line(name: &str, percent: u8) -> String {
     format!("Unpacking {name}… {percent}%")
 }
 
-/// How often the status line follows the unpacking's progress.
-const UNPACK_TICK: std::time::Duration = std::time::Duration::from_millis(150);
+/// How often the status line and loading bar follow background unpacking / indexing.
+const UNPACK_TICK: std::time::Duration = std::time::Duration::from_millis(120);
 
 thread_local! {
     /// Archives unpacked before the read that opens their files starts (the
@@ -698,6 +698,7 @@ pub struct TabView {
     pub found: Signal<Matches>,
     pub search_error: Signal<Option<Bad>>,
     pub pending: Signal<bool>,
+    pub search_progress: Signal<Option<u8>>,
     /// The rows that pass the Filter, the Highlight Rules' paint of each
     /// row, and the Filter columns with their values.
     pub passing: Signal<Option<Passing>>,
@@ -775,6 +776,7 @@ impl TabView {
                     found: signal(Matches::default()),
                     search_error: signal(None),
                     pending: signal(false),
+                    search_progress: signal(None),
                     passing: signal(None),
                     paints: signal(None),
                     columns: signal(Vec::new()),
@@ -930,6 +932,8 @@ pub struct Ws {
     pub stats: Signal<Option<Stats>>,
     pub shown_name: Signal<String>,
     pub status: Signal<String>,
+    /// Unified determinate loading progress (`Some(0..=100)`) while unpacking / indexing.
+    pub load_pct: Signal<Option<u8>>,
     /// The Open picker (⌘O), and its Recent list.
     pub pk: crate::picker_ui::Picker,
     pub recent: Signal<Vec<Recent>>,
@@ -1039,6 +1043,7 @@ impl Ws {
             stats: signal(None),
             shown_name: signal(String::new()),
             status: signal(String::from("No Log Space")),
+            load_pct: signal(None),
             pk: crate::picker_ui::Picker::new(),
             recent: signal(picker::load_recent()),
             open_menu: signal(false),
@@ -1117,16 +1122,28 @@ impl Ws {
         self.toast_for(text, None);
     }
 
-    /// Waits for `job`, a blocking task that unpacks Archives with
-    /// `progress`, while the status line says "Unpacking <name>… N%" (`show`:
+    /// Waits for `job`, a blocking task that unpacks/indexes with `progress`,
+    /// updating `load_pct` continuously and `status` while unpacking (`show`:
     /// off for an agent's read, which shows nothing).
-    pub(crate) async fn unpacking<T>(self, progress: &crate::archives::Progress, show: bool, mut job: tokio::task::JoinHandle<T>) -> Result<T, tokio::task::JoinError> {
+    pub(crate) async fn unpacking<T>(
+        self,
+        progress: &crate::archives::Progress,
+        show: bool,
+        space_label: &str,
+        mut job: tokio::task::JoinHandle<T>,
+    ) -> Result<T, tokio::task::JoinError> {
         loop {
             tokio::select! {
                 r = &mut job => return r,
                 _ = timer(UNPACK_TICK) => {
-                    if let Some((name, percent)) = progress.snapshot().filter(|_| show) {
+                    if !show {
+                        continue;
+                    }
+                    self.load_pct.set(Some(progress.bar_percent()));
+                    if let Some((name, percent)) = progress.snapshot() {
                         self.status.set(unpacking_line(&name, percent));
+                    } else if progress.had_archive() {
+                        self.status.set(format!("Reading {space_label}…"));
                     }
                 }
             }
@@ -1354,50 +1371,55 @@ impl Ws {
     /// kept when that tab showed (`show_view`): it is only put back.
     pub fn activate(self, sp: Option<SharedSpace>) {
         let Ws { file, stats, shown_name, selected, list, .. } = self;
-        let from_agent = !self.shown.get_untracked().is_user();
-        if from_agent {
-            self.leave_view();
-        }
-        let leaving = if from_agent { None } else { self.view_key() };
-        let arriving = sp.as_ref().map(|s| (s.id, s.part));
-        if from_agent || leaving != arriving {
-            if let Some((id, part)) = leaving {
-                let kept = ViewState::capture(self);
-                self.spaces.update(|v| {
-                    if let Some(e) = v.iter_mut().find(|e| e.id == id) {
-                        e.keep_view(part, kept);
-                    }
-                });
+        let scroll_to_top = batch(|| {
+            let from_agent = !self.shown.get_untracked().is_user();
+            if from_agent {
+                self.leave_view();
             }
-            let next = match arriving {
-                Some((id, part)) => self.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| e.view_of(part))),
-                None => None,
-            };
-            next.unwrap_or_else(|| ViewState::fresh(self)).apply(self);
-        }
-        // A Log Space and each of its File Views have tabs of their own; a
-        // new File View's tab goes after the tabs of its Log Space, a new
-        // Log Space's after the user's tabs (the Agent Groups' come last).
-        if let Some((id, part)) = arriving {
-            let mut tabs = self.tabs.get_untracked();
-            if !tabs.iter().any(|t| t.is_user() && t.space == id && t.part == part) {
-                let at = match tabs.iter().rposition(|t| t.is_user() && t.space == id) {
-                    Some(i) => i + 1,
-                    None => tabs.iter().position(|t| !t.is_user()).unwrap_or(tabs.len()),
+            let leaving = if from_agent { None } else { self.view_key() };
+            let arriving = sp.as_ref().map(|s| (s.id, s.part));
+            if from_agent || leaving != arriving {
+                if let Some((id, part)) = leaving {
+                    let kept = ViewState::capture(self);
+                    self.spaces.update(|v| {
+                        if let Some(e) = v.iter_mut().find(|e| e.id == id) {
+                            e.keep_view(part, kept);
+                        }
+                    });
+                }
+                let next = match arriving {
+                    Some((id, part)) => self.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| e.view_of(part))),
+                    None => None,
                 };
-                tabs.insert(at, TabRef::user(id, part));
-                self.tabs.set(tabs);
+                next.unwrap_or_else(|| ViewState::fresh(self)).apply(self);
             }
+            // A Log Space and each of its File Views have tabs of their own; a
+            // new File View's tab goes after the tabs of its Log Space, a new
+            // Log Space's after the user's tabs (the Agent Groups' come last).
+            if let Some((id, part)) = arriving {
+                let mut tabs = self.tabs.get_untracked();
+                if !tabs.iter().any(|t| t.is_user() && t.space == id && t.part == part) {
+                    let at = match tabs.iter().rposition(|t| t.is_user() && t.space == id) {
+                        Some(i) => i + 1,
+                        None => tabs.iter().position(|t| !t.is_user()).unwrap_or(tabs.len()),
+                    };
+                    tabs.insert(at, TabRef::user(id, part));
+                    self.tabs.set(tabs);
+                }
+            }
+            stats.set(sp.as_ref().map(|s| s.space.stats.clone()));
+            shown_name.set(sp.as_ref().map(|s| s.space.name.clone()).unwrap_or_default());
+            file.set(sp);
+            self.page.set(None);
+            selected.set(None);
+            self.marks.lines.set(Vec::new());
+            self.marks.text_sel.set(None);
+            true
+        });
+        if scroll_to_top {
+            list.scroll_to_index(0, percentage(0.0), px(0.0), false);
+            schedule_save(self);
         }
-        stats.set(sp.as_ref().map(|s| s.space.stats.clone()));
-        shown_name.set(sp.as_ref().map(|s| s.space.name.clone()).unwrap_or_default());
-        file.set(sp);
-        self.page.set(None);
-        selected.set(None);
-        self.marks.lines.set(Vec::new());
-        self.marks.text_sel.set(None);
-        list.scroll_to_index(0, percentage(0.0), px(0.0), false);
-        schedule_save(self);
     }
 
     /// The Log Spaces read now, merged, in sidebar order.
@@ -1507,6 +1529,7 @@ impl Ws {
             found: self.search.found,
             search_error: self.search.error,
             pending: self.search.pending,
+            search_progress: self.search.progress,
             passing: self.fh.passing,
             paints: self.fh.paints,
             columns: self.fh.columns,
@@ -1648,6 +1671,7 @@ impl Ws {
                 copy(v.found, u.found);
                 copy(v.search_error, u.search_error);
                 copy(v.pending, u.pending);
+                copy(v.search_progress, u.search_progress);
                 copy(v.passing, u.passing);
                 copy(v.paints, u.paints);
                 copy(v.columns, u.columns);
@@ -1685,6 +1709,7 @@ impl Ws {
                 one_way(v.found, u.found);
                 one_way(v.search_error, u.search_error);
                 one_way(v.pending, u.pending);
+                one_way(v.search_progress, u.search_progress);
                 one_way(v.passing, u.passing);
                 one_way(v.paints, u.paints);
                 one_way(v.columns, u.columns);
@@ -1734,6 +1759,7 @@ impl Ws {
         self.search.found.set(Matches::default());
         self.search.error.set(None);
         self.search.pending.set(false);
+        self.search.progress.set(None);
         self.fh.passing.set(None);
     }
 
@@ -1927,7 +1953,7 @@ impl Ws {
     /// it says how it went to `quiet` only.
     #[allow(clippy::too_many_arguments)]
     fn read(self, id: Option<u64>, space_label: String, recent_paths: Vec<PathBuf>, part: Option<usize>, again: Option<ToastAction>, guard: Option<Guard>, format: Option<log_core::log_format::FormatChoice>, file_formats: std::collections::BTreeMap<usize, log_core::log_format::FormatChoice>, quiet: Option<Then>, files: impl FnOnce() -> (Vec<PathBuf>, Vec<String>) + Send + 'static) {
-        let Ws { root, status, .. } = self;
+        let Ws { root, status, load_pct, .. } = self;
         // The Static Log Spaces to look for the same files in, in sidebar order.
         let existing: Vec<(u64, String, Vec<SourceSpec>)> = match (&again, id) {
             (Some(_), None) => self.spaces.with_untracked(|v| v.iter().filter(|e| e.kind == SpaceKind::Static && !e.sources.is_empty()).map(|e| (e.id, e.name.clone(), e.sources.clone())).collect()),
@@ -1941,12 +1967,19 @@ impl Ws {
         crate::activity::record("open-file", format!("{count} file(s) into {}", if id.is_some() { "a Log Space" } else { "a new Log Space" }));
         // An agent's read shows nothing; the user's says where Archives were unpacked.
         let shows_progress = quiet.is_none();
+        if shows_progress {
+            load_pct.set(Some(0));
+        }
         let noted = take_noted();
+        let had_noted = !noted.is_empty();
         root.run(|| spawn(async move {
             let label = space_label.clone();
             let label_for_log = space_label.clone();
             // An Archive unpacks beside itself and opens as the files it gave.
             let progress = crate::archives::Progress::new();
+            if had_noted {
+                progress.mark_had_archive();
+            }
             let unpacking = progress.clone();
             let open = move || {
                 let (opened, names) = files();
@@ -1960,12 +1993,16 @@ impl Ws {
                         return Ok((Opened::Existing(id, name), reports));
                     }
                 }
-                Space::open_in_with(&crate::formats::library(), label, &opened, &names, format, &file_formats, RULER_BUCKETS, CONTENTS_LABELS).map(|sp| (Opened::Read(sp), reports))
+                let idx_progress = shows_progress.then(|| unpacking.begin_indexing(&opened));
+                Space::open_in_with_progress(&crate::formats::library(), label, &opened, &names, format, &file_formats, RULER_BUCKETS, CONTENTS_LABELS, idx_progress).map(|sp| (Opened::Read(sp), reports))
             };
-            // The status line follows the unpacking while the read runs off the UI thread.
-            match self.unpacking(&progress, shows_progress, blocking(open)).await {
+            // The status line and loading bar follow unpacking & indexing while the read runs off the UI thread.
+            match self.unpacking(&progress, shows_progress, &space_label, blocking(open)).await {
                 Ok(Ok((Opened::Existing(found, name), _))) => {
                     status.set(String::new());
+                    if shows_progress {
+                        load_pct.set(None);
+                    }
                     if let Some(then) = quiet {
                         return then(self, Ok(found));
                     }
@@ -1977,6 +2014,9 @@ impl Ws {
                 Ok(Ok((Opened::Read(sp), mut reports))) => {
                     reports.extend(noted);
                     let Some((id, sp)) = self.read_into(id, guard, sp) else {
+                        if shows_progress {
+                            load_pct.set(None);
+                        }
                         if let Some(then) = quiet {
                             then(self, Err(format!("{label_for_log} was removed or changed while it was read")));
                         }
@@ -2002,6 +2042,9 @@ impl Ws {
                 Ok(Err(e)) => {
                     log::warn!("open Log Space failed: {} files ({label_for_log}): {}", count, log_core::fail::describe(&e));
                     status.set(String::new());
+                    if shows_progress {
+                        load_pct.set(None);
+                    }
                     match quiet {
                         Some(then) => then(self, Err(format!("Could not open: {e}"))),
                         None => self.say(format!("Could not open: {e}")),
@@ -2010,6 +2053,9 @@ impl Ws {
                 Err(e) => {
                     log::warn!("open Log Space failed: the background task ended, {} files ({label_for_log}): {e}", count);
                     status.set(String::new());
+                    if shows_progress {
+                        load_pct.set(None);
+                    }
                     match quiet {
                         Some(then) => then(self, Err(format!("Could not open: {e}"))),
                         None => self.say(format!("Could not open: {e}")),
@@ -2024,6 +2070,7 @@ impl Ws {
     /// again, or kept without a tab).
     fn read_into(self, id: Option<u64>, guard: Option<Guard>, sp: Space) -> Option<(u64, Space)> {
         let status = self.status;
+        let load_pct = self.load_pct;
         let Some(id) = id else {
             let id = self.next_id.get_untracked();
             self.next_id.set(id + 1);
@@ -2032,12 +2079,14 @@ impl Ws {
         let Some(now) = self.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).cloned()) else {
             // Removed while it was read: it stays removed.
             status.set(String::new());
+            load_pct.set(None);
             return None;
         };
         let Some(g) = guard else { return Some((id, sp)) };
         if (&now.name, &now.sources, &now.names, &now.format) != (&g.base.name, &g.base.sources, &g.base.names, &g.base.format) {
             // It changed meanwhile: read it again from what it is now.
             status.set(String::new());
+            load_pct.set(None);
             self.load_planned(id, g.opened, g.plan);
             return None;
         }
@@ -2053,6 +2102,7 @@ impl Ws {
             });
             schedule_save(self);
             status.set(String::new());
+            load_pct.set(None);
             return None;
         }
         Some((id, sp))
@@ -2074,6 +2124,7 @@ impl Ws {
             None => self.activate(Some(SharedSpace { id, space, part: None })),
         }
         self.status.set(String::new());
+        self.load_pct.set(None);
         if say_opened {
             self.say(format!("Opened {what} in {space_label}"));
         }

@@ -232,7 +232,12 @@ fn from_cache(c: &IndexCache, name: &str, key: &str, source: &Arc<dyn ByteSource
     loop {
         match file.extend() {
             Ok(Extended::Appended { more: true, .. }) => continue,
-            Ok(Extended::Appended { .. } | Extended::Same) => return Some(file),
+            Ok(Extended::Appended { .. } | Extended::Same) => {
+                if let Some(p) = &options.progress {
+                    p.fetch_add(len, Ordering::Relaxed);
+                }
+                return Some(file);
+            }
             // Changed while it was being opened: read from the start.
             Ok(Extended::Shrunk | Extended::Rewritten) | Err(_) => return None,
         }

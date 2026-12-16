@@ -171,7 +171,19 @@ pub fn parsed_as(path: &Path, format: Option<&LogFormat>) -> std::io::Result<Par
 /// `parsed_as`, through the Index Cache (`index_cache`); `along` are the
 /// other files of the Log Space it is read for, whose caches stay.
 pub fn parsed_along(path: &Path, format: Option<&LogFormat>, along: &[PathBuf]) -> std::io::Result<ParsedFile> {
-    let file = crate::index_cache::indexed(path, options_of(format), along)?;
+    parsed_along_with_progress(path, format, along, None)
+}
+
+/// [`parsed_along`], reporting indexed byte count into `progress` when provided.
+pub fn parsed_along_with_progress(
+    path: &Path,
+    format: Option<&LogFormat>,
+    along: &[PathBuf],
+    progress: Option<Arc<std::sync::atomic::AtomicU64>>,
+) -> std::io::Result<ParsedFile> {
+    let mut opts = options_of(format);
+    opts.progress = progress;
+    let file = crate::index_cache::indexed(path, opts, along)?;
     Ok(ParsedFile::from_indexed(file))
 }
 

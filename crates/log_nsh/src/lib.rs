@@ -167,6 +167,7 @@ fn native(registry: &mut Registry) {
 /// Each part of the layout is a module, a function of the state ([`Ws`]).
 #[component]
 pub fn App() -> impl IntoElement {
+    log_core::par::init_pool();
     // IBM Plex, built in: before any text is measured.
     fonts::register();
     let w = Ws::new();

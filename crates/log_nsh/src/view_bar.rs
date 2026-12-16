@@ -20,6 +20,7 @@ const HISTORY_W: f32 = 420.0;
 /// the last button sit the same distance from the border.
 fn field() -> View {
     view()
+        .relative()
         .h(px(size::FIELD_H))
         .flex_row()
         .items_center()
@@ -214,6 +215,9 @@ pub(crate) struct QueryField {
     pub next_id: &'static str,
     pub regex_label: &'static str,
     pub regex_id: &'static str,
+    /// Optional determinate loading progress (`Some(0..=100)`) drawn as a bottom bar.
+    pub loading: Signal<Option<u8>>,
+    pub loading_id: &'static str,
 }
 
 /// A button of a field that steps to the previous or the next one.
@@ -255,7 +259,7 @@ fn regex_btn(regex: Signal<bool>, label: &'static str, id: &'static str) -> View
 /// `history` (the clock) and Regex. The caller sizes the field, names it
 /// (`element_ref`, `test_id`) and adds its History list.
 pub(crate) fn query_field(q: QueryField, input: impl IntoElement, count: Option<Text>, history: View) -> View {
-    let QueryField { text: query, regex, error, compiled, tip, step, prev_label, next_label, prev_id, next_id, regex_label, regex_id } = q;
+    let QueryField { text: query, regex, error, compiled, tip, step, prev_label, next_label, prev_id, next_id, regex_label, regex_id, loading, loading_id } = q;
     let bad = move || error.with(|e| e.is_some());
     // The text again, under the input: each Phrase on its color, the wrong part underlined.
     let backdrop = dynamic(move || {
@@ -334,6 +338,29 @@ pub(crate) fn query_field(q: QueryField, input: impl IntoElement, count: Option<
             .child(history)
             .child(regex_btn(regex, regex_label, regex_id)),
     )
+    .child(dynamic(move || {
+        let Some(pct) = loading.get() else {
+            return view().absolute().pointer_events(PointerEvents::None);
+        };
+        let fill = f32::from(pct.clamp(8, 100)) / 100.0;
+        view()
+            .absolute()
+            .left(px(radius::SM))
+            .right(px(radius::SM))
+            .bottom(px(0.0))
+            .h(px(sp::XXS))
+            .rounded(px(radius::XS))
+            .bg(rgb(pal::LINE_SOFT.get()))
+            .pointer_events(PointerEvents::None)
+            .test_id(loading_id)
+            .child(
+                view()
+                    .h_full()
+                    .w(percentage(fill))
+                    .rounded(px(radius::XS))
+                    .bg(rgb(pal::ACCENT.get())),
+            )
+    }))
 }
 
 /// Search, left of Go to time: a Search Expression (or one regex with `.*`), each
@@ -412,6 +439,8 @@ pub fn search_field(w: Ws) -> View {
         next_id: "search-next",
         regex_label: "Regex",
         regex_id: "regex",
+        loading: search.progress,
+        loading_id: "search-loading",
     };
     query_field(q, field_input, Some(count), history::button(w, Which::Search))
         .flex_1()

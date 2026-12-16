@@ -142,8 +142,8 @@ pub struct PkOpts {
     /// Quick Connect… was picked: the list shows how to type a server and
     /// how to sign in to it, before anything is typed.
     pub quick: Signal<bool>,
-    /// Archives opened in the list, with their files (or why not).
-    pub zips: Signal<Vec<(PathBuf, Result<Vec<(String, u64)>, String>)>>,
+    /// Archives opened in the list, with their files (None while reading off UI thread).
+    pub zips: Signal<Vec<(PathBuf, Option<Result<Vec<(String, u64)>, String>>)>>,
     /// Files inside Archives ticked one by one: the Archive and the entry.
     pub entries: Signal<Vec<(PathBuf, String)>>,
     /// Every Device shows in the start list, not the first few.
@@ -885,6 +885,8 @@ pub fn go_local(w: Ws) {
     let name = name.or_else(|| only.map(|a| numbered(&crate::archives::space_name(&a), &w.names_taken())));
     // Files inside Archives: only those are unpacked (beside their Archive,
     // into its folder), then they open with the rest.
+    let label = name.clone().unwrap_or_else(|| "archive".to_string());
+    w.load_pct.set(Some(0));
     w.root.run(|| {
         spawn(async move {
             let progress = crate::archives::Progress::new();
@@ -911,7 +913,7 @@ pub fn go_local(w: Ws) {
                 }
                 Ok::<_, String>(got)
             });
-            let r = w.unpacking(&progress, true, job).await.unwrap_or_else(|e| Err(e.to_string()));
+            let r = w.unpacking(&progress, true, &label, job).await.unwrap_or_else(|e| Err(e.to_string()));
             w.status.set(String::new());
             match r {
                 Ok(crate::archives::Opened { paths: more, names: more_names, reports }) => {
@@ -923,7 +925,10 @@ pub fn go_local(w: Ws) {
                     open_local(w, all, into, name, all_names);
                     let _ = crate::state::take_noted();
                 }
-                Err(e) => w.say(format!("Could not open: {e}")),
+                Err(e) => {
+                    w.load_pct.set(None);
+                    w.say(format!("Could not open: {e}"));
+                }
             }
         })
     });
@@ -1044,21 +1049,36 @@ fn local_list(w: Ws) -> View {
                             .test_id(&format!("pk-zip-{}", e.name))
                             .on_press(move || {
                                 let mut z = o.zips.get_untracked();
-                                match z.iter().position(|(p, _)| *p == zp) {
-                                    Some(i) => {
-                                        let _ = z.remove(i);
-                                    }
-                                    None => z.push((zp.clone(), crate::archives::entries(&zp))),
+                                if let Some(i) = z.iter().position(|(p, _)| *p == zp) {
+                                    let _ = z.remove(i);
+                                    o.zips.set(z);
+                                    return;
                                 }
+                                z.push((zp.clone(), None));
                                 o.zips.set(z);
+                                let match_path = zp.clone();
+                                w.root.run(|| {
+                                    spawn(async move {
+                                        let p = match_path.clone();
+                                        let res = blocking(move || crate::archives::entries(&p))
+                                            .await
+                                            .unwrap_or_else(|e| Err(e.to_string()));
+                                        o.zips.update(|z| {
+                                            if let Some(slot) = z.iter_mut().find(|(p, r)| *p == match_path && r.is_none()) {
+                                                slot.1 = Some(res);
+                                            }
+                                        });
+                                    });
+                                });
                             })
                             .child(icon(if is_open { ic::CHEV_DOWN } else { ic::CHEV_RIGHT }, size::ICON_SM).text_color(rgb(pal::HINT.get()))),
                     ),
                 );
                 match opened {
                     None => {}
-                    Some(Err(err)) => v = v.child(view().pl(px(ENTRY_NOTE_INDENT)).py(px(sp::XS)).child(ui(format!("Can't read {}: {err}", e.name)).text_size(px(font::SM)).text_color(rgb(pal::ERROR.get())))),
-                    Some(Ok(inside)) => {
+                    Some(None) => v = v.child(view().pl(px(ENTRY_NOTE_INDENT)).py(px(sp::XS)).child(ui(format!("Reading {}…", e.name)).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())))),
+                    Some(Some(Err(err))) => v = v.child(view().pl(px(ENTRY_NOTE_INDENT)).py(px(sp::XS)).child(ui(format!("Can't read {}: {err}", e.name)).text_size(px(font::SM)).text_color(rgb(pal::ERROR.get())))),
+                    Some(Some(Ok(inside))) => {
                         for (entry, size) in inside {
                             let on = picked.iter().any(|(a, x)| *a == e.path && *x == entry);
                             let (a, x) = (e.path.clone(), entry.clone());

@@ -34,13 +34,15 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 
 /// Stretches of the view the ruler marks Matches in.
 pub const MATCH_BUCKETS: usize = 144;
 /// How long typing must pause before the Matches are looked for.
 const PAUSE: Duration = Duration::from_millis(100);
+/// How often a running scan publishes progress to its UI signal.
+const PROGRESS_TICK: Duration = Duration::from_millis(120);
 /// Rows scanned between two looks at whether the scan is still wanted.
 const SCAN_BLOCK: usize = 65_536;
 
@@ -174,6 +176,8 @@ pub struct Search {
     pub error: Signal<Option<Bad>>,
     /// A scan for the typed Search is running or waiting for the pause.
     pub pending: Signal<bool>,
+    /// Current scan percentage (`Some(0..=100)`) for user-initiated scans.
+    pub progress: Signal<Option<u8>>,
     /// The field has the keyboard focus: ↑↓ and ⇧Enter move between the Matches.
     pub focused: Signal<bool>,
     /// The field, for ⌘F.
@@ -185,7 +189,15 @@ pub struct Search {
 
 impl Search {
     pub fn new() -> Self {
-        Search { found: signal(Matches::default()), error: signal(None), pending: signal(false), focused: signal(false), field: element_ref(), run: crate::filter_hl::Latest::new() }
+        Search {
+            found: signal(Matches::default()),
+            error: signal(None),
+            pending: signal(false),
+            progress: signal(None),
+            focused: signal(false),
+            field: element_ref(),
+            run: crate::filter_hl::Latest::new(),
+        }
     }
 }
 
@@ -197,12 +209,14 @@ pub fn scan(space: &Space, c: &Compiled, cancel: &dyn Fn() -> bool) -> Option<Ro
     let n = space.len();
     let mut out = RowSet::new();
     let mut from = 0;
+    let never = AtomicBool::new(false);
     while from < n {
         if cancel() {
             return None;
         }
         let to = (from + SCAN_BLOCK).min(n);
-        out.extend(log_core::par::filter_range(from..to, |i| space.line_text(i).is_some_and(|t| c.is_match(&t))));
+        let part = space.scan_rows(from..to, &never, &|_, _| {}, &|line| c.is_match(line))?;
+        out.union_with(&part);
         from = to;
     }
     out.optimize();
@@ -275,16 +289,44 @@ impl<L: PartialEq + Clone> Scanner<L> {
     /// is set. Its result goes to `commit` (on the UI thread) unless a newer
     /// scan, or [`Scanner::stop`], came since. Call it under the owner the
     /// scan belongs to.
+    #[allow(dead_code)]
     pub fn scan<R: Send + 'static>(&self, work: impl FnOnce(&AtomicBool) -> Option<R> + Send + 'static, commit: impl FnOnce(R) + 'static) {
+        self.scan_with(PAUSE, None, move |stop, _| work(stop), commit);
+    }
+
+    /// Runs `work` after `delay`, polling `progress` on the UI thread while it runs.
+    pub fn scan_with<R: Send + 'static>(
+        &self,
+        delay: Duration,
+        progress: Option<Signal<Option<u8>>>,
+        work: impl FnOnce(&AtomicBool, Arc<AtomicU8>) -> Option<R> + Send + 'static,
+        commit: impl FnOnce(R) + 'static,
+    ) {
         let cancel = self.run.start();
-        set_timeout(PAUSE, move || {
+        let start = move || {
             // Typed again since: that scan runs instead.
             if cancel.load(Ordering::Relaxed) {
                 return;
             }
             spawn(async move {
                 let stop = cancel.clone();
-                let Ok(Some(out)) = blocking(move || work(&stop)).await else {
+                let pct = Arc::new(AtomicU8::new(0));
+                let pct_w = pct.clone();
+                let mut job = blocking(move || work(&stop, pct_w));
+                let res = loop {
+                    tokio::select! {
+                        r = &mut job => break r,
+                        _ = timer(PROGRESS_TICK) => {
+                            if cancel.load(Ordering::Relaxed) {
+                                return;
+                            }
+                            if let Some(sig) = progress {
+                                sig.set(Some(pct.load(Ordering::Relaxed)));
+                            }
+                        }
+                    }
+                };
+                let Ok(Some(out)) = res else {
                     return;
                 };
                 if cancel.load(Ordering::Relaxed) {
@@ -292,7 +334,12 @@ impl<L: PartialEq + Clone> Scanner<L> {
                 }
                 commit(out);
             });
-        });
+        };
+        if delay.is_zero() {
+            start();
+        } else {
+            set_timeout(delay, start);
+        }
     }
 }
 
@@ -386,7 +433,8 @@ pub fn install(w: Ws) {
 /// Agent Tab's (`TabView::new`), under the View's owner. A newer Search of the
 /// same View stops the scan of the one before; another View's never does.
 pub fn start(v: TabView, w: Ws) {
-    let TabView { query, regex, file, owner, found, search_error: error, pending, runs, .. } = v;
+    let TabView { query, regex, file, owner, found, search_error: error, pending, search_progress, runs, .. } = v;
+    let last_done: Rc<RefCell<Option<(u64, u64, usize, (String, bool), Arc<RowSet>)>>> = Default::default();
     // The lines it looks among are the Log Space's (its key).
     let scanner: Scanner<u64> = Scanner::new(runs.search);
     effect(move || {
@@ -419,7 +467,9 @@ pub fn start(v: TabView, w: Ws) {
                 ScanStep::Keep => return,
                 ScanStep::Clear => {
                     scanner.stop();
+                    *last_done.borrow_mut() = None;
                     pending.set(false);
+                    search_progress.set(None);
                     found.set(Matches { space: key, ..Matches::default() });
                     return;
                 }
@@ -427,10 +477,22 @@ pub fn start(v: TabView, w: Ws) {
             };
             let Some(sp) = sp else {
                 scanner.stop();
+                *last_done.borrow_mut() = None;
                 pending.set(false);
+                search_progress.set(None);
                 found.set(Matches { compiled: Some(c), ..Matches::default() });
                 return;
             };
+            let lineage = sp.space.lineage();
+            let new_len = sp.space.len();
+            let append_from = last_done.borrow().as_ref().and_then(|(k, lin, old_len, src, prev_rows)| {
+                (*k == sp.key()
+                    && *lin == lineage
+                    && *src == c.source
+                    && new_len > *old_len
+                    && !pending.get_untracked())
+                .then(|| (*old_len, prev_rows.clone()))
+            });
             // The typed Search paints at once; its rows follow the scan.
             let mut m = found.get();
             if m.space != sp.key() {
@@ -439,19 +501,47 @@ pub fn start(v: TabView, w: Ws) {
             m.compiled = Some(c.clone());
             found.set(m);
             pending.set(true);
+            if append_from.is_none() {
+                search_progress.set(Some(0));
+            } else {
+                search_progress.set(None);
+            }
+            let last_done_commit = last_done.clone();
             owner.run(|| {
                 let space = sp.space.clone();
                 let c2 = c.clone();
-                scanner.scan(
-                    move |stop| {
-                        let rows = scan(&space, &c2, &|| stop.load(Ordering::Relaxed))?;
-                        let marks = marks(&rows, space.len(), MATCH_BUCKETS);
-                        Some((rows, marks))
+                let is_append = append_from.is_some();
+                scanner.scan_with(
+                    if is_append { Duration::ZERO } else { PAUSE },
+                    if is_append { None } else { Some(search_progress) },
+                    move |stop, pct| {
+                        if let Some((old_len, prev_rows)) = append_from {
+                            let more = space.scan_rows(old_len..new_len, stop, &|_, _| {}, &|line| c2.is_match(line))?;
+                            let mut merged = (*prev_rows).clone();
+                            merged.union_with(&more);
+                            merged.optimize();
+                            let marks = marks(&merged, new_len, MATCH_BUCKETS);
+                            Some((merged, marks))
+                        } else {
+                            let rows = space.scan_rows(
+                                0..new_len,
+                                stop,
+                                &|done, total| {
+                                    pct.store(((done * 100) / total.max(1)).min(99) as u8, Ordering::Relaxed);
+                                },
+                                &|line| c2.is_match(line),
+                            )?;
+                            let marks = marks(&rows, new_len, MATCH_BUCKETS);
+                            Some((rows, marks))
+                        }
                     },
                     move |(rows, marks)| {
                         crate::activity::record("search-run", format!("{} matches in {} rows", rows.len(), sp.space.len()));
-                        found.set(Matches { space: sp.key(), compiled: Some(c), rows: Arc::new(rows), marks: Arc::new(marks) });
+                        let rows = Arc::new(rows);
+                        *last_done_commit.borrow_mut() = Some((sp.key(), lineage, new_len, c.source.clone(), rows.clone()));
+                        found.set(Matches { space: sp.key(), compiled: Some(c), rows, marks: Arc::new(marks) });
                         pending.set(false);
+                        search_progress.set(None);
                     },
                 );
             });
@@ -471,6 +561,25 @@ pub fn step(cx: &crate::cmd_ctx::Ctx, forward: bool) -> Result<serde_json::Value
     Ok(serde_json::json!({ "row": row }))
 }
 
+/// Pure formatter behind [`position`], separating pending `"Searching…"`
+/// feedback from stale counts even when prior matches are still present.
+fn position_label(pending: bool, progress: Option<u8>, rows: &RowSet, selected: Option<usize>) -> String {
+    if pending {
+        if let Some(pct) = progress {
+            return if pct > 0 && pct < 100 {
+                format!("{SEARCHING} {pct}%")
+            } else {
+                SEARCHING.to_string()
+            };
+        }
+        if rows.is_empty() {
+            return SEARCHING.to_string();
+        }
+    }
+    let at = selected.and_then(|s| rows.binary_search(&s).ok());
+    position_text(at, rows.len(), "match", "matches")
+}
+
 /// Where the selection is among the Matches: "2 of 5", "5 matches" while the
 /// selected row is none of them, "No matches"; `None` with no Search.
 pub fn position(w: Ws) -> Option<String> {
@@ -480,11 +589,7 @@ pub fn position(w: Ws) -> Option<String> {
     }
     search.found.with(|m| {
         m.compiled.as_ref()?;
-        if search.pending.get() && m.rows.is_empty() {
-            return Some(SEARCHING.to_string());
-        }
-        let at = selected.get().and_then(|s| m.rows.binary_search(&s).ok());
-        Some(position_text(at, m.rows.len(), "match", "matches"))
+        Some(position_label(search.pending.get(), search.progress.get(), &m.rows, selected.get()))
     })
 }
 
@@ -655,6 +760,21 @@ mod tests {
         let bad = Compiled::compile("a ||", false).err().unwrap();
         let segs = field_segments("a ||", false, Some(&bad), Some(&c));
         assert!(segs.iter().any(|s| s.2) && segs.iter().all(|s| s.1.is_none()));
+    }
+
+    #[test]
+    fn searching_label_overrides_stale_matches_with_progress() {
+        let mut prior = RowSet::new();
+        prior.extend([2usize, 5, 9]);
+        // User scan starting at 0% overrides prior match count.
+        assert_eq!(position_label(true, Some(0), &prior, None), SEARCHING);
+        // Live intermediate percentage updates cleanly.
+        assert_eq!(position_label(true, Some(42), &prior, None), "Searching… 42%");
+        // Background silent Live append keeps prior match count visible.
+        assert_eq!(position_label(false, None, &prior, None), "3 matches");
+        assert_eq!(position_label(true, None, &prior, Some(5)), "2 of 3");
+        // Empty prior rows still show Searching….
+        assert_eq!(position_label(true, None, &RowSet::new(), None), SEARCHING);
     }
 
     #[test]

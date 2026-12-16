@@ -120,11 +120,30 @@ pub fn copy_bounded(reader: &mut dyn Read, out: &mut dyn Write, declared: u64, l
 }
 
 /// How an unpacking in the background is told to stop, and shows how far
-/// it is: the bytes read of the Archive.
+/// it is: bytes read of the Archive and uncompressed bytes written out.
 #[derive(Debug, Clone, Default)]
 pub struct Unpacking {
     pub read: Arc<AtomicU64>,
+    pub written: Arc<AtomicU64>,
+    pub total_out: Arc<AtomicU64>,
     pub cancel: Arc<AtomicBool>,
+}
+
+struct CountedWrite<'a, W> {
+    inner: W,
+    written: &'a AtomicU64,
+}
+
+impl<W: Write> Write for CountedWrite<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.inner.write(buf)?;
+        self.written.fetch_add(n as u64, Ordering::Relaxed);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
 }
 
 /// The names a file system takes: what `safe_rel_path` cleans for.
@@ -435,7 +454,7 @@ impl Writer<'_> {
             Err(e) => return self.entry_error(e),
         };
         let copied = {
-            let mut out = BufWriter::new(&mut part.file);
+            let mut out = CountedWrite { inner: BufWriter::new(&mut part.file), written: &self.unpacking.written };
             copy_bounded(reader, &mut out, declared, self.limit, &self.unpacking.cancel, self.room, &parent).and_then(|()| out.flush().map_err(io_err))
         };
         if let Err(e) = copied {
@@ -519,6 +538,8 @@ pub fn unpack_into(
         return Err(room.refusal(known, false, free));
     }
     clear_stale_parts(dest);
+    unpacking.written.store(0, Ordering::Relaxed);
+    unpacking.total_out.store(known, Ordering::Relaxed);
     let read = Some(unpacking.read.clone());
     let visited: Result<Vec<(String, Result<Placed, ArchiveError>)>, ArchiveError> = match &names {
         Some(names) => visit_entries_counting(archive, kind, names, limit, read, |name, reader, declared| writer.write_entry(name, reader, declared)).map(|mut map| {

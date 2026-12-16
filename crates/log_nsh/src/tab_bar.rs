@@ -62,7 +62,40 @@ pub fn tab_bar(w: Ws) -> View {
             })
         })
     });
-    view().h(px(size::TAB_BAR_H)).flex_none().flex_row().items_stretch().bg(rgb(pal::CHROME.get())).border_b(px(1.0)).border_color(rgb(pal::LINE.get())).test_id("tabbar").child(dynamic(move || tabs_row(w, names)))
+    view()
+        .relative()
+        .h(px(size::TAB_BAR_H))
+        .flex_none()
+        .flex_row()
+        .items_stretch()
+        .bg(rgb(pal::CHROME.get()))
+        .border_b(px(1.0))
+        .border_color(rgb(pal::LINE.get()))
+        .test_id("tabbar")
+        .child(dynamic(move || tabs_row(w, names)))
+        .child(dynamic(move || {
+            let Some(pct) = w.load_pct.get() else {
+                return view().absolute().pointer_events(PointerEvents::None);
+            };
+            let fill = f32::from(pct.clamp(6, 100)) / 100.0;
+            view()
+                .absolute()
+                .left(px(0.0))
+                .right(px(0.0))
+                .bottom(px(0.0))
+                .h(px(sp::XXS))
+                .bg(rgb(pal::LINE_SOFT.get()))
+                .pointer_events(PointerEvents::None)
+                .test_id("loading-bar")
+                .child(
+                    view()
+                        .h_full()
+                        .w(percentage(fill))
+                        .rounded(px(radius::XS))
+                        .bg(rgb(pal::ACCENT.get()))
+                        .test_id("loading-bar-fill"),
+                )
+        }))
 }
 
 /// The tabs, the chips, the pages' tabs and the status note, then (an
@@ -125,10 +158,37 @@ fn tabs_row(w: Ws, names: Memo<Vec<String>>) -> View {
         );
     }
     let msg = status.get();
-    if !msg.is_empty() && msg != "No Log Space" {
-        row = row.child(view().flex_row().items_center().px(px(sp::XL)).child(ui(msg).text_color(rgb(pal::FAINT.get()))));
-    }
+    let loading = w.load_pct.get();
     let mut bar = view().flex_1().min_w(px(0.0)).flex_row().items_stretch().child(row);
+    if (!msg.is_empty() && msg != "No Log Space") || loading.is_some() {
+        let mut status_slot = view().flex_none().flex_row().items_center().gap(px(sp::SM)).px(px(sp::XL));
+        if loading.is_some() {
+            status_slot = status_slot.child(
+                view()
+                    .w(px(sp::SM))
+                    .h(px(sp::SM))
+                    .flex_none()
+                    .rounded(px(radius::FULL))
+                    .bg(rgb(pal::ACCENT.get())),
+            );
+        }
+        if !msg.is_empty() && msg != "No Log Space" {
+            status_slot = status_slot.child(
+                ui(msg.clone())
+                    .text_size(px(font::SM))
+                    .text_color(rgb(if loading.is_some() { pal::MUTED.get() } else { pal::FAINT.get() }))
+                    .test_id("tabbar-status"),
+            );
+        }
+        if let Some(pct) = loading.filter(|&p| p > 0 && !msg.ends_with('%')) {
+            status_slot = status_slot.child(
+                mono(format!("{pct}%"))
+                    .text_size(px(font::XS))
+                    .text_color(rgb(pal::ACCENT.get())),
+            );
+        }
+        bar = bar.child(status_slot);
+    }
     // An Agent Tab shows: its view can go to the user's tab.
     if let Some(view_id) = shown.and_then(|i| all.get(i)).filter(|(_, t)| !t.is_user()).map(|(_, t)| t.view) {
         bar = bar.child(spacer()).child(

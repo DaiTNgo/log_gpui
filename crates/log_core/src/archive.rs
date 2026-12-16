@@ -14,8 +14,6 @@ use std::path::Path;
 
 /// The most one import may unpack, and the most one entry may ever grow to.
 const MAX_UNCOMPRESSED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-/// How many leading bytes of an entry are kept to tell text from binary.
-const HEAD_BYTES: usize = 8 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArchiveKind {
@@ -49,8 +47,6 @@ pub struct EntryInfo {
     pub name: String,
     /// Size after unpacking, as the Archive declares it.
     pub size: u64,
-    /// Up to `HEAD_BYTES` of the content.
-    head: Vec<u8>,
 }
 
 #[derive(Debug)]
@@ -255,12 +251,8 @@ fn read_bounded(reader: impl Read, declared: u64, limit: u64) -> Result<Vec<u8>,
     Ok(buf)
 }
 
-fn head_of(reader: impl Read) -> Result<Vec<u8>, ArchiveError> {
-    read_up_to(&mut { reader }, HEAD_BYTES).map_err(io_err)
-}
-
 /// The regular files of an Archive: no folders, links, `__MACOSX/` or
-/// `.DS_Store`, each with its declared size and its first bytes.
+/// `.DS_Store`, each with its declared size.
 pub fn list(path: &Path, kind: ArchiveKind) -> Result<Vec<EntryInfo>, ArchiveError> {
     match kind {
         ArchiveKind::Zip => list_zip(path),
@@ -268,11 +260,10 @@ pub fn list(path: &Path, kind: ArchiveKind) -> Result<Vec<EntryInfo>, ArchiveErr
         ArchiveKind::TarGz => list_tar(GzDecoder::new(open_reader(path)?)),
         ArchiveKind::Gz | ArchiveKind::Zstd | ArchiveKind::Xz | ArchiveKind::Bzip2 => {
             let mut decoder = single_decoder(path, kind, None)?;
-            let head = head_of(&mut decoder)?;
-            // Drain the rest to find the real size and any damage.
-            let rest = io::copy(&mut (&mut decoder).take(MAX_UNCOMPRESSED_BYTES), &mut io::sink())
+            // Drain to find the real size and any damage.
+            let size = io::copy(&mut (&mut decoder).take(MAX_UNCOMPRESSED_BYTES), &mut io::sink())
                 .map_err(io_err)?;
-            Ok(vec![EntryInfo { name: gz_entry_name(path), size: head.len() as u64 + rest, head }])
+            Ok(vec![EntryInfo { name: gz_entry_name(path), size }])
         }
     }
 }
@@ -286,20 +277,16 @@ fn list_zip(path: &Path) -> Result<Vec<EntryInfo>, ArchiveError> {
     let mut archive = zip::ZipArchive::new(open_reader(path)?).map_err(zip_err)?;
     let mut out = Vec::new();
     for i in 0..archive.len() {
-        {
-            let raw = archive.by_index_raw(i).map_err(zip_err)?;
-            if raw.encrypted() {
-                return Err(ArchiveError::Encrypted);
-            }
-            let is_link = raw.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000);
-            let name = raw.name().map_err(zip_err)?;
-            if !raw.is_file() || is_link || skipped_name(&name) {
-                continue;
-            }
+        let raw = archive.by_index_raw(i).map_err(zip_err)?;
+        if raw.encrypted() {
+            return Err(ArchiveError::Encrypted);
         }
-        let file = archive.by_index(i).map_err(zip_err)?;
-        let (name, size) = (file.name().map_err(zip_err)?.to_string(), file.size());
-        out.push(EntryInfo { name, size, head: head_of(file)? });
+        let is_link = raw.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000);
+        let name = raw.name().map_err(zip_err)?.to_string();
+        if !raw.is_file() || is_link || skipped_name(&name) {
+            continue;
+        }
+        out.push(EntryInfo { name, size: raw.size() });
     }
     Ok(out)
 }
@@ -308,7 +295,7 @@ fn list_tar(reader: impl Read) -> Result<Vec<EntryInfo>, ArchiveError> {
     let mut archive = tar::Archive::new(reader);
     let mut out = Vec::new();
     for entry in archive.entries().map_err(io_err)? {
-        let mut entry = entry.map_err(io_err)?;
+        let entry = entry.map_err(io_err)?;
         if !entry.header().entry_type().is_file() {
             continue;
         }
@@ -317,7 +304,7 @@ fn list_tar(reader: impl Read) -> Result<Vec<EntryInfo>, ArchiveError> {
             continue;
         }
         let size = entry.size();
-        out.push(EntryInfo { name, size, head: head_of(&mut entry)? });
+        out.push(EntryInfo { name, size });
     }
     Ok(out)
 }

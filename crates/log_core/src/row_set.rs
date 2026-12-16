@@ -117,7 +117,7 @@ impl RowSet {
     }
 
     /// Every row of `self` or `other`.
-    pub(crate) fn union_with(&mut self, other: &RowSet) {
+    pub fn union_with(&mut self, other: &RowSet) {
         self.bits |= &other.bits;
         self.len = self.bits.len() as usize;
     }

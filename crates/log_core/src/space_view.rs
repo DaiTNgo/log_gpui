@@ -83,6 +83,37 @@ impl ParsedFile {
         self.indexed.as_ref()?.line(n)
     }
 
+    /// Scans `range` directly from the underlying source without touching the
+    /// Row Cache or full entry parser. Returns `None` if `cancel` is set.
+    pub fn scan_raw(
+        &self,
+        range: std::ops::Range<usize>,
+        cancel: &std::sync::atomic::AtomicBool,
+        on_lines: &(dyn Fn(usize) + Sync),
+        pred: &(dyn Fn(&str) -> bool + Sync),
+    ) -> Option<Vec<usize>> {
+        match &self.indexed {
+            Some(file) => file.scan_raw(range, cancel, on_lines, pred),
+            None => Some(Vec::new()),
+        }
+    }
+
+    /// Scans sorted line numbers `lines` directly from the underlying source
+    /// without touching the Row Cache or full entry parser. Returns `None` if
+    /// `cancel` is set.
+    pub fn scan_selected_raw(
+        &self,
+        lines: &[usize],
+        cancel: &std::sync::atomic::AtomicBool,
+        on_lines: &(dyn Fn(usize) + Sync),
+        pred: &(dyn Fn(&str) -> bool + Sync),
+    ) -> Option<Vec<usize>> {
+        match &self.indexed {
+            Some(file) => file.scan_selected_raw(lines, cancel, on_lines, pred),
+            None => Some(Vec::new()),
+        }
+    }
+
     /// Every entry, read now and copied: for tests and small files only.
     pub fn entries(&self) -> Vec<LogEntry> {
         (0..self.len()).filter_map(|n| self.entry(n)).map(|e| (*e).clone()).collect()

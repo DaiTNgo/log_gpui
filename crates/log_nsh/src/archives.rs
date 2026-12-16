@@ -15,7 +15,7 @@ use log_core::unpack::{self, Dest, Room, Unpacking};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The most one entry may unpack to.
@@ -50,12 +50,18 @@ pub struct Opened {
     pub reports: Vec<Report>,
 }
 
-/// How far the unpacking in the background is, shared with the UI thread.
+/// How far the opening (unpacking + indexing) in the background is, shared
+/// with the UI thread.
 #[derive(Clone, Default)]
 pub struct Progress {
     unpacking: Unpacking,
-    /// The Archive being unpacked: its file name and its size.
+    /// The Archive being unpacked: its file name and its size on disk.
     current: Arc<Mutex<Option<(String, u64)>>>,
+    /// Whether at least one Archive was unpacked during this open operation.
+    had_archive: Arc<AtomicBool>,
+    /// Phase 2 (Indexing): bytes indexed so far and total uncompressed bytes.
+    index_done: Arc<AtomicU64>,
+    index_total: Arc<AtomicU64>,
 }
 
 impl Progress {
@@ -63,13 +69,66 @@ impl Progress {
         Progress::default()
     }
 
-    /// The Archive being unpacked (its file name) and how much of it is read
-    /// (percent); None when nothing is.
+    /// The Archive being unpacked (its file name) and how much of it is done
+    /// (percent); None when nothing is unpacking.
     pub fn snapshot(&self) -> Option<(String, u8)> {
         let (name, size) = self.current.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+        let total_out = self.unpacking.total_out.load(Ordering::Relaxed);
+        let written = self.unpacking.written.load(Ordering::Relaxed);
         let read = self.unpacking.read.load(Ordering::Relaxed);
-        let percent = if size == 0 { 0 } else { (read.saturating_mul(100) / size).min(100) };
+        let percent = if total_out > 0 {
+            (written.saturating_mul(100) / total_out).min(100)
+        } else if size > 0 {
+            (read.saturating_mul(100) / size).min(100)
+        } else {
+            0
+        };
         Some((name, percent as u8))
+    }
+
+    /// Marks that an Archive was unpacked before indexing started (for example
+    /// ticked entries unpacked in the Open picker right before `open_local`).
+    pub fn mark_had_archive(&self) {
+        self.had_archive.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether any Archive was unpacked in this operation.
+    pub fn had_archive(&self) -> bool {
+        self.had_archive.load(Ordering::Relaxed)
+    }
+
+    /// Begins Phase 2 (file indexing) for `paths`, returning the byte counter
+    /// to update as blocks finish indexing.
+    pub fn begin_indexing(&self, paths: &[PathBuf]) -> Arc<AtomicU64> {
+        let total: u64 = paths
+            .iter()
+            .filter_map(|p| std::fs::metadata(p).ok().map(|m| m.len()))
+            .sum();
+        self.index_done.store(0, Ordering::Relaxed);
+        self.index_total.store(total.max(1), Ordering::Relaxed);
+        self.index_done.clone()
+    }
+
+    /// Unified progress percentage (`0..=100`) across unpacking (0..=55 when
+    /// opening an Archive) and indexing (55..=100, or 0..=100 for plain files).
+    pub fn bar_percent(&self) -> u8 {
+        if let Some((_, pct)) = self.snapshot() {
+            return ((u32::from(pct) * 55) / 100) as u8;
+        }
+        let total = self.index_total.load(Ordering::Relaxed);
+        if total > 0 {
+            let done = self.index_done.load(Ordering::Relaxed);
+            let idx_pct = (done.saturating_mul(100) / total).min(100) as u32;
+            if self.had_archive() {
+                (55 + (idx_pct * 45) / 100).min(100) as u8
+            } else {
+                idx_pct as u8
+            }
+        } else if self.had_archive() {
+            55
+        } else {
+            0
+        }
     }
 
     /// Stops the unpacking: what was being written is not kept.
@@ -80,6 +139,9 @@ impl Progress {
     /// `archive` is being unpacked until the guard drops.
     fn begin(&self, archive: &Path) -> Active<'_> {
         self.unpacking.read.store(0, Ordering::Relaxed);
+        self.unpacking.written.store(0, Ordering::Relaxed);
+        self.unpacking.total_out.store(0, Ordering::Relaxed);
+        self.had_archive.store(true, Ordering::Relaxed);
         let name = archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let size = std::fs::metadata(archive).map(|m| m.len()).unwrap_or(0);
         *self.current.lock().unwrap_or_else(|e| e.into_inner()) = Some((name, size));
@@ -909,6 +971,35 @@ mod tests {
         let opened = expand_in(&dir.join("config"), &dir.join("cache"), &[archive], &[], &progress).unwrap();
         assert_eq!(opened.paths.len(), 1);
         assert_eq!(progress.snapshot(), None);
+        assert!(progress.had_archive());
+        let done = progress.begin_indexing(&opened.paths);
+        assert_eq!(progress.bar_percent(), 55);
+        done.store(std::fs::metadata(&opened.paths[0]).unwrap().len(), Ordering::Relaxed);
+        assert_eq!(progress.bar_percent(), 100);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bar_percent_tracks_unpack_by_written_bytes_then_indexing() {
+        let progress = Progress::new();
+        let dir = temp("bar_percent");
+        let archive = dir.join("bundle.zip");
+        zip(&archive, &[("a.log", "hello\n"), ("b.log", "world!\n")]);
+        {
+            let _active = progress.begin(&archive);
+            progress.unpacking.total_out.store(100, Ordering::Relaxed);
+            progress.unpacking.written.store(50, Ordering::Relaxed);
+            assert_eq!(progress.snapshot().unwrap().1, 50);
+            assert_eq!(progress.bar_percent(), 27);
+        }
+        assert_eq!(progress.snapshot(), None);
+        let file_path = dir.join("a.log");
+        std::fs::write(&file_path, "1234567890").unwrap();
+        let done = progress.begin_indexing(std::slice::from_ref(&file_path));
+        done.store(5, Ordering::Relaxed);
+        assert_eq!(progress.bar_percent(), 77);
+        done.store(10, Ordering::Relaxed);
+        assert_eq!(progress.bar_percent(), 100);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

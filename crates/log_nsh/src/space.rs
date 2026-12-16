@@ -345,6 +345,22 @@ impl Space {
     /// whatever `file_formats` holds.
     #[allow(clippy::too_many_arguments)]
     pub fn open_in_with(lib: &[LogFormat], name: String, paths: &[PathBuf], names: &[String], kept: Option<FormatChoice>, file_formats: &BTreeMap<usize, FormatChoice>, buckets: usize, labels: usize) -> io::Result<Self> {
+        Self::open_in_with_progress(lib, name, paths, names, kept, file_formats, buckets, labels, None)
+    }
+
+    /// As [`Space::open_in_with`], incrementing `progress` by indexed bytes as each file completes blocks.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_in_with_progress(
+        lib: &[LogFormat],
+        name: String,
+        paths: &[PathBuf],
+        names: &[String],
+        kept: Option<FormatChoice>,
+        file_formats: &BTreeMap<usize, FormatChoice>,
+        buckets: usize,
+        labels: usize,
+        progress: Option<Arc<std::sync::atomic::AtomicU64>>,
+    ) -> io::Result<Self> {
         let own: Vec<Option<LogFormat>> = paths.iter().map(|p| crate::formats::format_for(lib, p)).collect();
         // What each file reads with shown alone: its Source File's Log Format, else its own.
         let alone_formats: Vec<Option<LogFormat>> = own.iter().enumerate().map(|(i, o)| log_core::log_format::alone_format(lib, file_formats.get(&i), o.as_ref()).cloned()).collect();
@@ -357,7 +373,7 @@ impl Space {
         let mut parsed = Vec::new();
         for path in paths {
             let t = std::time::Instant::now();
-            match crate::formats::parsed_along(path, reading.format.as_ref(), paths) {
+            match crate::formats::parsed_along_with_progress(path, reading.format.as_ref(), paths, progress.clone()) {
                 Ok(p) => {
                     log::info!("read {}: {} lines in {:.2?}", path.display(), p.len(), t.elapsed());
                     parsed.push((path.clone(), p, false));
@@ -778,6 +794,181 @@ impl Space {
     pub fn line_text(&self, n: usize) -> Option<log_core::text::Text> {
         let (f, line) = self.at(n)?;
         self.files[f].parsed.line(line)
+    }
+
+    /// Scans `range` of rows directly via `ByteSource` + `LineIndex`, without
+    /// touching `RowCache` or `LineParser`. Reports `(done, total)` work units
+    /// to `on_progress` and returns `None` if `cancel` is set.
+    pub fn scan_rows(
+        &self,
+        range: std::ops::Range<usize>,
+        cancel: &std::sync::atomic::AtomicBool,
+        on_progress: &(dyn Fn(usize, usize) + Sync),
+        match_line: &(dyn Fn(&str) -> bool + Sync),
+    ) -> Option<log_core::row_set::RowSet> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let end = range.end.min(self.len());
+        if range.start >= end {
+            return Some(log_core::row_set::RowSet::new());
+        }
+        let span = end - range.start;
+        // Single unmerged file: rows map 1:1 with file lines.
+        if self.files.len() == 1
+            && self.at(range.start) == Some((0, range.start))
+            && self.at(end - 1) == Some((0, end - 1))
+        {
+            let done = AtomicUsize::new(0);
+            let lines = self.files[0].parsed.scan_raw(
+                range.start..end,
+                cancel,
+                &|n| {
+                    let d = done.fetch_add(n, Ordering::Relaxed) + n;
+                    on_progress(d, span);
+                },
+                match_line,
+            )?;
+            let mut out: log_core::row_set::RowSet = lines.into_iter().collect();
+            out.optimize();
+            return Some(out);
+        }
+        // Small sub-range on a merged space (e.g. incremental Live tail batch):
+        // scan only the referenced rows instead of whole files.
+        if span < 4_096 {
+            let rows: Vec<usize> = (range.start..end).collect();
+            let hits = self.scan_listed(&rows, cancel, on_progress, match_line)?;
+            let mut out: log_core::row_set::RowSet = hits.into_iter().collect();
+            out.optimize();
+            return Some(out);
+        }
+        // Merged multi-file space: scan each file sequentially in raw blocks into
+        // a compact per-file bitset, then resolve `range` rows in parallel.
+        let file_total: usize = self.files.iter().map(|f| f.parsed.len()).sum();
+        let total_work = (file_total + span).max(1);
+        let done = AtomicUsize::new(0);
+        let mut file_bits: Vec<Vec<u64>> = Vec::with_capacity(self.files.len());
+        for file in &self.files {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            let len = file.parsed.len();
+            let mut bits = vec![0u64; len.div_ceil(64)];
+            if file.parsed.indexed.is_some() {
+                let hits = file.parsed.scan_raw(
+                    0..len,
+                    cancel,
+                    &|n| {
+                        let d = done.fetch_add(n, Ordering::Relaxed) + n;
+                        on_progress(d, total_work);
+                    },
+                    match_line,
+                )?;
+                for line in hits {
+                    if let Some(word) = bits.get_mut(line / 64) {
+                        *word |= 1u64 << (line % 64);
+                    }
+                }
+            } else {
+                for l in 0..len {
+                    if cancel.load(Ordering::Relaxed) {
+                        return None;
+                    }
+                    if file.parsed.line(l).is_some_and(|t| match_line(&t)) {
+                        bits[l / 64] |= 1u64 << (l % 64);
+                    }
+                }
+                let d = done.fetch_add(len, Ordering::Relaxed) + len;
+                on_progress(d, total_work);
+            }
+            file_bits.push(bits);
+        }
+        let matched = log_core::par::filter_parts(range.start..end, cancel, |part, out| {
+            let count = part.len();
+            for row in part {
+                if let Some((f, line)) = self.at(row) {
+                    if file_bits[f].get(line / 64).is_some_and(|w| (w >> (line % 64)) & 1 != 0) {
+                        out.push(row);
+                    }
+                }
+            }
+            let d = done.fetch_add(count, Ordering::Relaxed) + count;
+            on_progress(d, total_work);
+        })?;
+        let mut out: log_core::row_set::RowSet = matched.into_iter().collect();
+        out.optimize();
+        Some(out)
+    }
+
+    /// Scans specific ascending `rows` (e.g. Focus Find) directly via
+    /// `ByteSource` + `LineIndex` without touching `RowCache` or `LineParser`.
+    pub fn scan_listed(
+        &self,
+        rows: &[usize],
+        cancel: &std::sync::atomic::AtomicBool,
+        on_progress: &(dyn Fn(usize, usize) + Sync),
+        match_line: &(dyn Fn(&str) -> bool + Sync),
+    ) -> Option<Vec<usize>> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        if rows.is_empty() {
+            return Some(Vec::new());
+        }
+        let mut per_file: Vec<Vec<(usize, usize)>> = vec![Vec::new(); self.files.len()];
+        for &row in rows {
+            if let Some((f, line)) = self.at(row) {
+                per_file[f].push((line, row));
+            }
+        }
+        let total = rows.len().max(1);
+        let done = AtomicUsize::new(0);
+        let mut matched: Vec<usize> = Vec::new();
+        for (f, mut pairs) in per_file.into_iter().enumerate() {
+            if pairs.is_empty() {
+                continue;
+            }
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            pairs.sort_unstable_by_key(|&(line, row)| (line, row));
+            let file = &self.files[f];
+            if file.parsed.indexed.is_some() {
+                let mut lines: Vec<usize> = Vec::with_capacity(pairs.len());
+                for &(line, _) in &pairs {
+                    if lines.last() != Some(&line) {
+                        lines.push(line);
+                    }
+                }
+                let hit_lines = file.parsed.scan_selected_raw(
+                    &lines,
+                    cancel,
+                    &|n| {
+                        let d = done.fetch_add(n, Ordering::Relaxed) + n;
+                        on_progress(d, total);
+                    },
+                    match_line,
+                )?;
+                let mut hi = 0usize;
+                for &(line, row) in &pairs {
+                    while hi < hit_lines.len() && hit_lines[hi] < line {
+                        hi += 1;
+                    }
+                    if hi < hit_lines.len() && hit_lines[hi] == line {
+                        matched.push(row);
+                    }
+                }
+            } else {
+                for &(line, row) in &pairs {
+                    if cancel.load(Ordering::Relaxed) {
+                        return None;
+                    }
+                    if file.parsed.line(line).is_some_and(|t| match_line(&t)) {
+                        matched.push(row);
+                    }
+                }
+                let d = done.fetch_add(pairs.len(), Ordering::Relaxed) + pairs.len();
+                on_progress(d, total);
+            }
+        }
+        matched.sort_unstable();
+        Some(matched)
     }
 
     /// Row `n`'s text as stored, and the name of its file.

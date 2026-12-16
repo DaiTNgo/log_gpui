@@ -340,6 +340,124 @@ impl IndexedFile {
         self.entry(n).map(|e| e.raw_line.clone())
     }
 
+    /// Scans `range` directly from `source` using `LineIndex`, without touching
+    /// `RowCache` or `LineParser`. Returns matching line numbers in order, or
+    /// `None` if `cancel` is set.
+    pub fn scan_raw(
+        &self,
+        range: std::ops::Range<usize>,
+        cancel: &std::sync::atomic::AtomicBool,
+        on_lines: &(dyn Fn(usize) + Sync),
+        pred: &(dyn Fn(&str) -> bool + Sync),
+    ) -> Option<Vec<usize>> {
+        let end = range.end.min(self.len());
+        if range.start >= end {
+            return Some(Vec::new());
+        }
+        crate::par::filter_parts(range.start..end, cancel, |part, out| {
+            let got = {
+                let data = self.indexed.data.read();
+                let part_end = part.end.min(data.file.len());
+                (part.start < part_end)
+                    .then(|| data.file.lines.spans(part.start, part_end))
+                    .flatten()
+            };
+            let Some((offset, lens)) = got else { return };
+            let Ok(want) = usize::try_from(lens.iter().sum::<u64>()) else { return };
+            let Ok(bytes) = self.source.read_range(offset, want) else { return };
+            let mut at = 0usize;
+            for (i, &len) in lens.iter().enumerate() {
+                let len = len as usize;
+                let Some(slice) = bytes.get(at..at + len) else { break };
+                at += len;
+                let raw = super::line_index::line_text(slice);
+                let hit = match std::str::from_utf8(raw) {
+                    Ok(s) => pred(s),
+                    Err(_) => pred(&String::from_utf8_lossy(raw)),
+                };
+                if hit {
+                    out.push(part.start + i);
+                }
+            }
+            on_lines(lens.len());
+        })
+    }
+
+    /// Scans sorted line numbers `lines` directly from `source` using `LineIndex`,
+    /// without touching `RowCache` or `LineParser`. Returns matching line numbers in
+    /// order, or `None` if `cancel` is set.
+    pub fn scan_selected_raw(
+        &self,
+        lines: &[usize],
+        cancel: &std::sync::atomic::AtomicBool,
+        on_lines: &(dyn Fn(usize) + Sync),
+        pred: &(dyn Fn(&str) -> bool + Sync),
+    ) -> Option<Vec<usize>> {
+        if lines.is_empty() {
+            return Some(Vec::new());
+        }
+        crate::par::filter_parts(0..lines.len(), cancel, |part, out| {
+            let sub = &lines[part];
+            let mut start_idx = 0;
+            while start_idx < sub.len() {
+                if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    return;
+                }
+                let mut end_idx = start_idx + 1;
+                while end_idx < sub.len()
+                    && sub[end_idx].saturating_sub(sub[end_idx - 1]) <= 64
+                    && sub[end_idx].saturating_sub(sub[start_idx]) < 4096
+                {
+                    end_idx += 1;
+                }
+                let first = sub[start_idx];
+                let last = sub[end_idx - 1];
+                let got = {
+                    let data = self.indexed.data.read();
+                    let file_len = data.file.len();
+                    if first >= file_len {
+                        None
+                    } else {
+                        let clamped = last.min(file_len - 1);
+                        data.file.lines.spans(first, clamped + 1)
+                    }
+                };
+                if let Some((offset, lens)) = got {
+                    if let Ok(want) = usize::try_from(lens.iter().sum::<u64>()) {
+                        if let Ok(bytes) = self.source.read_range(offset, want) {
+                            let mut cur_line = first;
+                            let mut at = 0usize;
+                            let mut target_i = start_idx;
+                            for &len in &lens {
+                                let len = len as usize;
+                                while target_i < end_idx && sub[target_i] == cur_line {
+                                    if let Some(slice) = bytes.get(at..at + len) {
+                                        let raw = super::line_index::line_text(slice);
+                                        let hit = match std::str::from_utf8(raw) {
+                                            Ok(s) => pred(s),
+                                            Err(_) => pred(&String::from_utf8_lossy(raw)),
+                                        };
+                                        if hit {
+                                            out.push(cur_line);
+                                        }
+                                    }
+                                    target_i += 1;
+                                }
+                                at += len;
+                                cur_line += 1;
+                                if target_i >= end_idx {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                start_idx = end_idx;
+            }
+            on_lines(sub.len());
+        })
+    }
+
     /// Index what was written to the file since: its whole new lines, and
     /// its last line again when it was cut off without a line break. A line
     /// still being written (no line break yet) waits for its line break.
@@ -560,5 +678,56 @@ mod tests {
         // Past the end: none.
         let tail = ranged.entries_in(595..605);
         assert!(tail[..5].iter().all(Option::is_some) && tail[5..].iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn scan_raw_and_selected_match_without_warming_row_cache() {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        for n in 0..(READ_AROUND * 2 + 123) {
+            if n % 11 == 0 {
+                writeln!(file, "2024-01-01 00:00:00 ERROR target-token line {n}").unwrap();
+            } else {
+                writeln!(file, "2024-01-01 00:00:00 INFO other line {n}").unwrap();
+            }
+        }
+        file.flush().unwrap();
+        let indexed = open(file.path());
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let seen = std::sync::atomic::AtomicUsize::new(0);
+        let hits = indexed
+            .scan_raw(
+                0..indexed.len(),
+                &cancel,
+                &|n| {
+                    seen.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+                },
+                &|s| s.contains("target-token"),
+            )
+            .unwrap();
+        let expected: Vec<usize> = (0..indexed.len()).filter(|n| n % 11 == 0).collect();
+        assert_eq!(hits, expected);
+        assert_eq!(seen.load(std::sync::atomic::Ordering::Relaxed), indexed.len());
+        assert!(indexed.cached_entry(0).is_none(), "scan_raw must not pollute RowCache");
+
+        let selected: Vec<usize> = (0..indexed.len()).step_by(3).collect();
+        let sel_seen = std::sync::atomic::AtomicUsize::new(0);
+        let sel_hits = indexed
+            .scan_selected_raw(
+                &selected,
+                &cancel,
+                &|n| {
+                    sel_seen.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+                },
+                &|s| s.contains("target-token"),
+            )
+            .unwrap();
+        let expected_sel: Vec<usize> = selected.iter().copied().filter(|n| n % 11 == 0).collect();
+        assert_eq!(sel_hits, expected_sel);
+        assert_eq!(sel_seen.load(std::sync::atomic::Ordering::Relaxed), selected.len());
+        assert!(indexed.cached_entry(0).is_none(), "scan_selected_raw must not pollute RowCache");
+
+        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(indexed.scan_raw(0..indexed.len(), &cancel, &|_| {}, &|_| true).is_none());
+        assert!(indexed.scan_selected_raw(&selected, &cancel, &|_| {}, &|_| true).is_none());
     }
 }

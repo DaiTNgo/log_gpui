@@ -49,7 +49,9 @@ use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use nsh_core::element::input;
 use nsh_core::prelude::*;
 use serde_json::{Value, json};
+#[cfg(test)]
 use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 /// The most lines of a stack trace that follow their parent line.
@@ -159,6 +161,8 @@ pub struct Fp {
     /// replaces a newer one.
     pub(crate) seq: Signal<u64>,
     find_seq: Signal<u64>,
+    /// Find's scan progress (`Some(0..=100)`) while a Focus Find scan runs.
+    pub find_progress: Signal<Option<u8>>,
     /// Find's scan under way: a newer Find stops it.
     find_run: crate::filter_hl::Latest,
     pub list: ElementRef,
@@ -187,6 +191,7 @@ impl Fp {
             from_pane: signal(false),
             seq: signal(0),
             find_seq: signal(0),
+            find_progress: signal(None),
             find_run: crate::filter_hl::Latest::new(),
             list: element_ref(),
             find_field: element_ref(),
@@ -348,6 +353,7 @@ fn publish_listed(listed: Signal<Listed>, last: &std::cell::RefCell<Option<Liste
 /// The rows of `rows` (the listed ones) that `hit` holds for, in order;
 /// `None` once `cancel` is set (a newer Find). Scanned in parts across the
 /// cores, `cancel` looked at before each part.
+#[cfg(test)]
 pub(crate) fn find_in(rows: &[usize], cancel: &AtomicBool, hit: impl Fn(usize) -> bool + Sync) -> Option<Vec<usize>> {
     log_core::par::filter_parts(0..rows.len(), cancel, |part, out| out.extend(part.map(|i| rows[i]).filter(|&r| hit(r))))
 }
@@ -379,17 +385,31 @@ fn find_hits(w: Ws) {
         fp.find_seq.set(seq);
         let (Some(c), Some(sp)) = (c, sp) else {
             scanner.stop();
+            fp.find_progress.set(None);
             fp.hits.set(Hits { seq, ..Hits::default() });
             return;
         };
+        fp.find_progress.set(Some(0));
         let (space, c2, rows) = (sp.space.clone(), c.clone(), l.rows.clone());
         root.run(|| {
-            scanner.scan(
-                move |stop| find_in(&rows, stop, |r| space.line_text(r).is_some_and(|t| c2.is_match(&t))),
+            scanner.scan_with(
+                std::time::Duration::from_millis(100),
+                Some(fp.find_progress),
+                move |stop, pct| {
+                    space.scan_listed(
+                        &rows,
+                        stop,
+                        &|done, total| {
+                            pct.store(((done * 100) / total.max(1)).min(99) as u8, Ordering::Relaxed);
+                        },
+                        &|line| c2.is_match(line),
+                    )
+                },
                 move |hits| {
                     // Superseded since (other lines): never written.
                     if fp.find_seq.get_untracked() == seq {
                         fp.hits.set(Hits { seq, compiled: Some(c), rows: Arc::new(hits) });
+                        fp.find_progress.set(None);
                     }
                 },
             );
@@ -927,16 +947,44 @@ fn find_pending(fp: Fp) -> bool {
     fp.find_seq.get() != fp.hits.with(|h| h.seq)
 }
 
-/// [`count_text`] of the open tab now (tracked). While Find's scan has found
-/// nothing yet it says so, as Search's count does.
+/// Pure formatter behind [`count_now`]: shows `"Searching…"` / `"Searching… N%"`
+/// whenever a Find scan is pending, even if `hits` still holds prior results.
+#[allow(clippy::too_many_arguments)]
+fn count_now_text(
+    pending: bool,
+    progress: Option<u8>,
+    finding: bool,
+    find_filter: bool,
+    at: Option<usize>,
+    hits: usize,
+    shown: usize,
+    listed: usize,
+) -> String {
+    if pending {
+        return match progress {
+            Some(pct) if pct > 0 && pct < 100 => format!("{} {pct}%", crate::search::SEARCHING),
+            _ => crate::search::SEARCHING.to_string(),
+        };
+    }
+    count_text(finding, find_filter, at, hits, shown, listed)
+}
+
+/// [`count_text`] of the open tab now (tracked). While Find's scan runs it
+/// says so even when previous finds are still present.
 fn count_now(w: Ws) -> String {
     let fp = w.fp;
     let (finding, hits) = fp.hits.with(|h| (h.compiled.is_some(), h.rows.clone()));
-    if find_pending(fp) && hits.is_empty() {
-        return crate::search::SEARCHING.to_string();
-    }
     let at = fp.find_at.get().or(w.selected.get()).and_then(|r| hits.binary_search(&r).ok());
-    count_text(finding, fp.find_filter.get(), at, hits.len(), fp.shown.with(|v| v.len()), fp.listed.with(|l| l.rows.len()))
+    count_now_text(
+        find_pending(fp),
+        fp.find_progress.get(),
+        finding,
+        fp.find_filter.get(),
+        at,
+        hits.len(),
+        fp.shown.with(|v| v.len()),
+        fp.listed.with(|l| l.rows.len()),
+    )
 }
 
 /// The tab lists no line: Search and Filter set nothing.
@@ -1186,6 +1234,8 @@ fn find_field(w: Ws) -> View {
         next_id: "fp-find-next",
         regex_label: "Regex: the whole find is one regex",
         regex_id: "fp-find-regex",
+        loading: fp.find_progress,
+        loading_id: "fp-find-loading",
     };
     crate::view_bar::query_field(q, field_input, None, history::button(w, Which::Find))
         .flex_1()
@@ -1428,7 +1478,7 @@ mod tests {
 
 #[cfg(test)]
 mod find_tests {
-    use super::{FindStep, find_in, next_find_step as find_step};
+    use super::{FindStep, count_now_text, find_in, next_find_step as find_step};
     use crate::filter_hl::run_commits;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -1472,5 +1522,12 @@ mod find_tests {
         let stop = AtomicBool::new(true);
         assert!(find_in(&rows, &stop, |_| true).is_none());
         assert!(find_in(&rows[..10], &stop, |_| true).is_none());
+    }
+
+    #[test]
+    fn find_searching_label_overrides_prior_hits() {
+        assert_eq!(count_now_text(true, Some(0), true, false, None, 12, 50, 50), "Searching…");
+        assert_eq!(count_now_text(true, Some(63), true, false, None, 12, 50, 50), "Searching… 63%");
+        assert_eq!(count_now_text(false, None, true, false, None, 12, 50, 50), "12 finds");
     }
 }
