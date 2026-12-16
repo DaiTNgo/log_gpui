@@ -1,5 +1,7 @@
 # 0027. A Local Command Never Starts By Itself
 
+> **Status: no longer applies (2026-12-15).** Superseded by [ADR-0032](0032-the-app-runs-no-command-on-this-computer-program-output-is-followed-through-a-file.md) for this computer: the app runs no command there, so there is no Local Command. The text below is kept as the record of the earlier decision.
+
 ## Context
 
 A Local Command runs a command on this computer (`npm run dev`, `cargo run`, `docker compose up`) and reads its stdout and stderr in a Live Log Space, as a Remote Command does on an SSH Device. In everything else it follows the same rules as a Remote Command: Runs, a Generation for each Run, Restart, Restart on exit, the Stream column, no terminal, nothing typed into it, and it keeps reading while a tab of it is open. There is one exception. When the app opens again, a Remote Command whose tab was open runs again by itself. A Local Command does not.
