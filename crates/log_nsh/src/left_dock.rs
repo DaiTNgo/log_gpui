@@ -257,7 +257,7 @@ fn tree_of(w: Ws) -> Tree {
                     ([one], None) => format!("{} · Static", one.1),
                     (fs, None) => format!("Static Log Space · {} files · {}", fs.len(), common_dir(fs.iter().map(|f| std::path::Path::new(&f.1)))),
                 };
-                let files = files
+                let files: Vec<FileRow> = files
                     .into_iter()
                     .enumerate()
                     .map(|(i, (name, path, missing, mismatch, utf16))| FileRow {

@@ -144,9 +144,15 @@ fn this_computer_in_the_devices_dock() {
     let _ = app.press("id:dev-this-computer");
     settle(&mut app, 200);
     assert!(shows(&app, "id:picker") && !shows(&app, "id:dev-settings"), "{:?}", texts(&app));
-    app.press_key("escape").unwrap();
-    settle(&mut app, 150);
-    assert!(!shows(&app, "id:picker"));
+    // The first Esc goes to the field (it still holds the folder typed above); the next one closes.
+    for _ in 0..2 {
+        if !shows(&app, "id:picker") {
+            break;
+        }
+        app.press_key("escape").unwrap();
+        settle(&mut app, 150);
+    }
+    assert!(!shows(&app, "id:picker"), "{:?}", texts(&app));
 
     // ---- Its menu has one item: no Duplicate, Copy address or Delete Device….
     app.right_click("id:dev-this-computer").unwrap();
