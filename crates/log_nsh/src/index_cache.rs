@@ -160,6 +160,32 @@ fn source_of(path: &Path) -> Arc<dyn ByteSource> {
     Arc::new(DiskSource::on_demand(path, HandleBudget::shared()))
 }
 
+/// The file at `path` as its Index Cache holds it, read on from there (at
+/// once), or None when the cache is off or has none of the file as it is.
+/// For a file that is indexed step by step instead ([`fresh`], [`keep`]).
+pub fn cached(path: &Path, options: &IndexOptions) -> Option<IndexedFile> {
+    let c = store()?;
+    from_cache(&c, &name_of(path), &cache::content_key(options), &source_of(path), options)
+}
+
+/// The file at `path` with nothing indexed yet: `IndexedFile::extend` reads
+/// it a batch at a time, each batch there to read as it is added.
+pub fn fresh(path: &Path, options: IndexOptions) -> IndexedFile {
+    IndexedFile::new(source_of(path), Arc::new(Indexed::default()), options)
+}
+
+/// A file indexed step by step from [`fresh`], that took since `started`,
+/// handed to the Index Cache when it is worth keeping (as `indexed` does).
+pub fn keep(path: &Path, options: &IndexOptions, file: &IndexedFile, started: Instant, along: &[PathBuf]) {
+    let Some(c) = store() else { return };
+    let len = file.source.len().unwrap_or(0);
+    if started.elapsed() >= WORTH_TIME || len >= WORTH_BYTES {
+        let mut keep = open_files();
+        keep.extend(along.iter().map(|p| name_of(p)));
+        write(&c, name_of(path), cache::content_key(options), file.source.clone(), file.indexed.clone(), keep, true);
+    }
+}
+
 fn index(source: Arc<dyn ByteSource>, options: IndexOptions) -> std::io::Result<IndexedFile> {
     IndexedFile::index_now(source, options).map_err(std::io::Error::other)
 }

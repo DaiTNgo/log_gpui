@@ -538,9 +538,12 @@ fn write_static(w: Ws, id: u64, edit: Edit) {
     });
     crate::saved::schedule_save(w);
     if loaded {
-        w.load_planned(
+        // A file of it Shown Alone stays so: it is read again with its format.
+        let part = w.file.with_untracked(|f| f.as_ref().filter(|f| f.id == id).and_then(|f| f.part));
+        w.load_planned_at(
             id,
             false,
+            part,
             Rc::new(move |e: &crate::saved::SpaceEntry| {
                 let mut e = e.clone();
                 edit.put_space(&mut e);

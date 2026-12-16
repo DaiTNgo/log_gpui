@@ -174,3 +174,29 @@ fn a_log_space_of_one_file_reads_it_with_its_source_files_format_then_its_own() 
     let s = open(&lib, &worker, None, &chosen);
     assert_eq!(id_of(s.reading.format.as_ref()), Some("fmt-worker"));
 }
+
+#[test]
+fn a_file_of_another_format_comes_in_as_it_is_read() {
+    let lib = lib();
+    let paths = files("steps");
+    // worker.log is more than one batch of Indexing (4 MiB), all lines of "worker".
+    let line = "2026-12-08 10:00:03.000 [pool-1] WARN retry 1 of 3 and the rest of a long enough message to fill the file\n";
+    let lines = 5 * (1 << 20) / line.len() + 1;
+    std::fs::write(&paths[1], line.repeat(lines)).unwrap();
+    let s = open(&lib, &paths, Some(choice("fmt-api")), &BTreeMap::new());
+    assert!(s.alone_needs_read(1));
+    let mut seen: Vec<usize> = Vec::new();
+    let whole = s.alone_stepwise(1, &mut |part| seen.push(part.len())).unwrap();
+    // Some of the rows were there before the last were: it grew, never shrank.
+    assert!(!seen.is_empty(), "no step before the whole");
+    assert!(seen.iter().all(|&n| n < whole.len()), "{seen:?} of {}", whole.len());
+    assert!(seen.windows(2).all(|w| w[0] <= w[1]), "{seen:?}");
+    assert_eq!(whole.len(), lines);
+    assert_eq!(whole.reading.fields, fields(&by_id(&lib, "fmt-worker")));
+    // Made once: the same again, with no step and nothing to read.
+    assert!(!s.alone_needs_read(1));
+    let mut again = 0;
+    let twice = s.alone_stepwise(1, &mut |_| again += 1).unwrap();
+    assert!(Arc::ptr_eq(&whole, &twice) && again == 0);
+    assert!(Arc::ptr_eq(&whole, &s.alone(1).unwrap()));
+}

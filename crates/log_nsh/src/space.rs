@@ -110,6 +110,9 @@ const WIDEST_READS: usize = 256;
 /// counted, to find the first and the last clock.
 const CLOCK_TRIES: usize = 64;
 
+/// How often a file read step by step ([`Space::alone_stepwise`]) shows what is read, at most.
+const STEP_EVERY: std::time::Duration = std::time::Duration::from_millis(150);
+
 /// The next [`Space::lineage`].
 static LINEAGE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
@@ -541,6 +544,78 @@ impl Space {
         let f = self.files.get(i)?;
         let cell = self.alone.get(i)?;
         Some(cell.get_or_init(|| Arc::new(self.read_alone(i, f))).clone())
+    }
+
+    /// [`Space::alone`], with the rows as they are read (blocking: run it off
+    /// the UI thread): a file that is read again with its own Log Format is
+    /// indexed a batch at a time, and `step` gets the file's space after each
+    /// batch (at most every [`STEP_EVERY`], and the first), growing at its
+    /// end. The space returned is the whole one, kept as `alone` keeps it. A
+    /// file made already, one read as this space reads it, a Live or a
+    /// missing one come at once, with no step.
+    pub fn alone_stepwise(&self, i: usize, step: &mut dyn FnMut(Arc<Space>)) -> Option<Arc<Space>> {
+        use log_core::index::file::Extended;
+        let f = self.files.get(i)?;
+        let cell = self.alone.get(i)?;
+        if let Some(made) = cell.get() {
+            return Some(made.clone());
+        }
+        if !self.alone_is_read_again(i) || f.missing || f.held {
+            return self.alone(i);
+        }
+        let format = self.alone_formats[i].clone();
+        let options = crate::formats::options_of(format.as_ref());
+        let along: Vec<PathBuf> = self.files.iter().map(|x| x.path.clone()).collect();
+        let started = std::time::Instant::now();
+        // What the Index Cache holds of it is there at once; else it is read on.
+        let (indexed, from_cache) = match crate::index_cache::cached(&f.path, &options) {
+            Some(x) => (x, true),
+            None => (crate::index_cache::fresh(&f.path, options.clone()), false),
+        };
+        let mut file = f.again();
+        file.mismatch = false;
+        file.parsed = ParsedFile::from_indexed(indexed);
+        let Some(reading_file) = file.parsed.indexed.clone() else { return self.alone(i) };
+        let reading = Reading::of(format.clone(), self.reading.kept.clone());
+        let build = |file: &SpaceFile| Self::of_with(f.name.clone(), vec![file.again()], reading.clone(), Some(vec![format.clone()]), self.buckets, self.labels);
+        let mut shown: Option<Arc<Space>> = None;
+        let (mut had, mut last) = (0usize, std::time::Instant::now() - STEP_EVERY);
+        let mut more = !from_cache;
+        loop {
+            if more {
+                match reading_file.extend() {
+                    Ok(Extended::Appended { more: m, .. }) => more = m,
+                    Ok(Extended::Same) => more = false,
+                    // Changed while it was read: the blocking read, from the start.
+                    Ok(Extended::Shrunk | Extended::Rewritten) | Err(_) => return self.alone(i),
+                }
+            }
+            let len = file.parsed.len();
+            let due = !more || last.elapsed() >= STEP_EVERY;
+            if due && (len != had || shown.is_none()) {
+                let next = match shown.as_ref().and_then(|s| s.appended(&[had])) {
+                    Some(grown) => Arc::new(grown),
+                    None => Arc::new(build(&file)),
+                };
+                had = len;
+                last = std::time::Instant::now();
+                if more {
+                    step(next.clone());
+                }
+                shown = Some(next);
+            }
+            if !more {
+                break;
+            }
+        }
+        if !from_cache {
+            log::info!("read {} again with its own Log Format: {} lines in {:.2?}", f.path.display(), had, started.elapsed());
+            crate::index_cache::keep(&f.path, &options, &reading_file, started, &along);
+        }
+        let whole = shown?;
+        // Made once: a read of it that raced this one gives its own.
+        let _ = cell.set(whole);
+        cell.get().cloned()
     }
 
     /// The Log Format file `i` reads with when shown alone (None: Auto-detect,
@@ -1360,10 +1435,10 @@ mod tests {
         assert!(rows.iter().any(|r| &*r.source == "worker.log" && r.message().contains("worker two")), "{rows:?}");
         let api_row = rows.iter().find(|r| &*r.source == "api.log").unwrap();
         assert_eq!((api_row.tag(), Some(api_row.field("pid").0)), ("checkout", Some("42")));
-        // Its own format, kept: "worker" reads both; a File View reads as its Log Space.
+        // Its own format, kept: "worker" reads both; a file Shown Alone reads with its own format (ADR-0029), not the Log Space's.
         let other = Space::open_in(&lib, "pay".into(), &[api.clone(), worker.clone()], &[], Some(FormatChoice::Format("worker".into())), 4, 2).unwrap();
         assert_eq!(names(&other), Some("worker".into()));
-        assert_eq!(names(&other.alone(0).unwrap()), Some("worker".into()));
+        assert_eq!(names(&other.alone(0).unwrap()), Some("api".into()));
         // One file left: its own format reads it, the Log Space's is kept.
         let left = Space::open_in(&lib, "pay".into(), std::slice::from_ref(&worker), &[], Some(FormatChoice::Format("api".into())), 4, 2).unwrap();
         assert_eq!(names(&left), Some("worker".into()));

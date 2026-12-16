@@ -40,9 +40,10 @@ impl Ws {
     /// Shows file `i` of the space `id` alone (ADR-0029). Read with the Log
     /// Format the Log Space reads with, it is the space's own copy of it, at
     /// once. Read with another (its Source File's Log Format, else its own),
-    /// it is read again off the UI thread, the status line saying so, and
-    /// the view stays as it is (readable, scrolling) until the rows are
-    /// there: then it switches, and the Log Space keeps them for next time.
+    /// it is read again off the UI thread, the status line saying so (rule
+    /// 42): the view stays as it is (readable, scrolling) until the first
+    /// rows are there, then it switches to the file and the rows come in as
+    /// they are read, scroll kept; the Log Space keeps them for next time.
     pub fn show_file(self, id: u64, i: usize) {
         let Some(sp) = self.space_of(id) else { return };
         if sp.space.files.len() < 2 {
@@ -57,19 +58,44 @@ impl Ws {
         if let Some(line) = &reading {
             self.status.set(line.clone());
         }
-        self.root.run(|| spawn(async move {
-            let made = blocking(move || space.alone(i)).await;
-            // The line is ours to take away only while it is still the one up.
-            if reading.is_some_and(|line| self.status.get_untracked() == line) {
-                self.status.set(String::new());
-            }
-            if let Ok(Some(alone)) = made {
-                // Only if the space is still open as it was.
-                if self.space_of(id).is_some_and(|now| std::sync::Arc::ptr_eq(&now.space, &sp.space)) {
-                    self.activate(Some(SharedSpace { id, space: alone, part: Some(i) }));
+        // The file's space as it is read, step by step, ending with the whole
+        // one; the channel closes when the reading ends.
+        let (tx, rx) = async_channel::unbounded::<std::sync::Arc<crate::space::Space>>();
+        self.root.run(|| {
+            spawn(async move {
+                let _ = blocking(move || {
+                    let made = space.alone_stepwise(i, &mut |s| {
+                        let _ = tx.send_blocking(s);
+                    });
+                    if let Some(whole) = made {
+                        let _ = tx.send_blocking(whole);
+                    }
+                })
+                .await;
+            });
+            spawn(async move {
+                let mut up = false;
+                while let Ok(alone) = rx.recv().await {
+                    // Only if the space is still open as it was.
+                    if !self.space_of(id).is_some_and(|now| std::sync::Arc::ptr_eq(&now.space, &sp.space)) {
+                        continue;
+                    }
+                    let shown = SharedSpace { id, space: alone, part: Some(i) };
+                    if !up {
+                        self.activate(Some(shown));
+                        up = true;
+                    } else if self.file.get_untracked().is_some_and(|f| f.id == id && f.part == Some(i)) {
+                        // The file is up: its rows grow, the view stays where it is.
+                        self.stats.set(Some(shown.space.stats.clone()));
+                        self.file.set(Some(shown));
+                    }
                 }
-            }
-        }));
+                // The line is ours to take away only while it is still the one up.
+                if reading.is_some_and(|line| self.status.get_untracked() == line) {
+                    self.status.set(String::new());
+                }
+            });
+        });
     }
 
     /// Opens files and folders (every file in a folder, not its folders), as

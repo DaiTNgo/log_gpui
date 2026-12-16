@@ -1851,6 +1851,13 @@ impl Ws {
     /// dropped; if its last tab was closed meanwhile, it keeps the change and
     /// stays closed. `opened`: the Done line says what was opened in it.
     pub fn load_planned(self, id: u64, opened: bool, plan: Plan) {
+        self.load_planned_at(id, opened, None, plan);
+    }
+
+    /// [`Ws::load_planned`] that shows file `part` alone when it is read (a
+    /// file Shown Alone stays so while its format changes, ADR-0029); None
+    /// shows the Log Space.
+    pub fn load_planned_at(self, id: u64, opened: bool, part: Option<usize>, plan: Plan) {
         let Some(base) = self.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).cloned()) else { return };
         let Some(next) = plan(&base) else { return };
         if next.sources.is_empty() {
@@ -1861,7 +1868,7 @@ impl Ws {
         let guard = Guard { base, plan, tabbed, opened };
         let format = next.format.clone();
         let file_formats = next.file_formats.clone();
-        self.read(Some(id), next.name.clone(), recent, None, None, Some(guard), format, file_formats, None, move || next.open_files());
+        self.read(Some(id), next.name.clone(), recent, part, None, Some(guard), format, file_formats, None, move || next.open_files());
     }
 
     /// Reads `paths` as a new Static Log Space called `name` (None: named
