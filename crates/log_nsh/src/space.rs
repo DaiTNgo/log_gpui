@@ -200,6 +200,12 @@ impl SpaceFile {
         Self { source: Arc::from(name.as_str()), name, path, parsed, missing: false, mismatch: false, held: true, offset_us: 0 }
     }
 
+    /// It starts with a UTF-16 byte order mark: it has no lines, and the
+    /// sidebar says "This file is UTF-16" (`log_core::index::encoding`).
+    pub fn utf16(&self) -> bool {
+        self.parsed.indexed.as_ref().is_some_and(|f| f.is_utf16())
+    }
+
     /// The same file with Clock Offset `ms` (milliseconds; 0: none).
     pub fn with_clock_offset_ms(mut self, ms: i64) -> Self {
         self.offset_us = ms.saturating_mul(1000);

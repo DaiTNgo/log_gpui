@@ -235,6 +235,33 @@ impl LocalFileSource {
     }
 }
 
+/// Looks at the first bytes of the file once (`index::encoding`), whatever
+/// byte it is read from: UTF-16 is told to the app (`SourceStatus::Utf16`)
+/// and the file is not read; a UTF-8 byte order mark at the start of a file
+/// read from its start is left out of the first line. False while the file
+/// has too few bytes to tell: nothing is read yet.
+fn head_checked(current: &mut Open, splitter: &mut LineSplitter, events: &Sender<SourceEvent>) -> bool {
+    use crate::index::encoding;
+    if !splitter.head_seen() {
+        let mut head = Vec::with_capacity(3);
+        let read = current.file.seek(SeekFrom::Start(0)).and_then(|_| (&mut current.file).take(3).read_to_end(&mut head));
+        if read.is_err() || encoding::is_undecided(&head) {
+            return false;
+        }
+        splitter.set_head(encoding::is_utf16(&head), current.offset == 0);
+    }
+    match splitter.encoding_news() {
+        Some(true) => {
+            let _ = events.try_send(SourceEvent::Status(SourceStatus::Utf16));
+        }
+        Some(false) => {
+            let _ = events.try_send(SourceEvent::Status(SourceStatus::Live));
+        }
+        None => {}
+    }
+    true
+}
+
 /// Most bytes one `Append` is read from.
 const CHUNK_BYTES: usize = 4 << 20;
 
@@ -242,6 +269,16 @@ const CHUNK_BYTES: usize = 4 << 20;
 /// completed lines of each chunk: a burst or a rewritten large file never
 /// makes one huge batch. Waits while the app is behind.
 fn drain(current: &mut Open, splitter: &mut LineSplitter, events: &Sender<SourceEvent>) {
+    if !head_checked(current, splitter, events) {
+        return;
+    }
+    if splitter.utf16() {
+        // A UTF-16 file is not read: what it grows by is passed over.
+        if let Ok(meta) = current.file.metadata() {
+            current.offset = meta.len();
+        }
+        return;
+    }
     if current.file.seek(SeekFrom::Start(current.offset)).is_err() {
         return;
     }

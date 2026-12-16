@@ -141,6 +141,9 @@ pub enum SourceStatus {
     Exited(Option<u32>),
     /// A file of a Live Glob that no longer exists on its Server.
     Gone,
+    /// A local file starts with a UTF-16 byte order mark: it is not read
+    /// (`index::encoding`); the UI says how to write it as UTF-8.
+    Utf16,
     /// A password or passphrase is needed: waits for the user to Connect.
     NeedsSecret,
     /// The Server refused the password or passphrase; waits for the user to
@@ -176,6 +179,7 @@ impl SourceStatus {
             SourceStatus::Exited(Some(code)) => format!("Exited (code {code})"),
             SourceStatus::Exited(None) => "Exited".into(),
             SourceStatus::Gone => "Gone".into(),
+            SourceStatus::Utf16 => crate::index::encoding::UTF16_NOTICE.into(),
             SourceStatus::NeedsSecret => "Waiting to connect".into(),
             SourceStatus::AuthFailed => "Authentication failed".into(),
             SourceStatus::SignInRequired(server) => format!("Sign-in required: {server}"),

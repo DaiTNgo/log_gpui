@@ -92,6 +92,9 @@ pub struct Indexed {
     total: std::sync::atomic::AtomicU64,
     /// Whether the file locked on the fast reader.
     pub(crate) locked: AtomicBool,
+    /// The file starts with a UTF-16 byte order mark: it is not indexed
+    /// (`index::encoding`), and has no lines.
+    utf16: AtomicBool,
 }
 
 impl Indexed {
@@ -103,6 +106,15 @@ impl Indexed {
             total: std::sync::atomic::AtomicU64::new(total),
             ..Self::default()
         }
+    }
+
+    /// Whether the file starts with a UTF-16 byte order mark: it has no lines.
+    pub fn is_utf16(&self) -> bool {
+        self.utf16.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn set_utf16(&self) {
+        self.utf16.store(true, Ordering::Release);
     }
 
     /// Take what an Index Cache kept of the file (`persist-line-index`):
@@ -256,11 +268,24 @@ fn run(
     };
     indexed.total.store(total, Ordering::Release);
     let mut head = vec![0; FIRST_READ.min(total as usize)];
-    let locked = match source.read_at(0, &mut head) {
-        Ok(n) => decide_lock(&head[..n], options),
+    let (locked, bom) = match source.read_at(0, &mut head) {
+        Ok(n) => {
+            let head = &head[..n];
+            // UTF-16 is not decoded: no lines, and the file says so.
+            if super::encoding::is_utf16(head) {
+                indexed.set_utf16();
+                return Outcome::Done;
+            }
+            // The first line starts after a UTF-8 byte order mark.
+            let bom = super::encoding::utf8_bom_len(head);
+            (decide_lock(&head[bom..], options), bom)
+        }
         Err(e) => return Outcome::Failed(e.to_string()),
     };
     drop(head);
+    if bom > 0 {
+        indexed.data.write().file.lines.skip_start(bom as u64);
+    }
     indexed.locked.store(locked, Ordering::Release);
 
     let overflowed = Arc::new(RwLock::new(Overflowed::default()));
@@ -277,7 +302,7 @@ fn run(
         let failed = &failed;
         s.spawn(move || {
             let mut carry: Vec<u8> = Vec::new();
-            let mut offset = 0u64;
+            let mut offset = bom as u64;
             let mut seq = 0;
             loop {
                 if cancel.load(Ordering::Acquire) {

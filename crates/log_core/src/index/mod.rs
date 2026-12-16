@@ -3,6 +3,7 @@
 //! and reads a line's text again from its `ByteSource` when it is shown.
 
 pub mod cache;
+pub mod encoding;
 pub mod fast;
 pub mod file;
 pub mod handles;
@@ -78,6 +79,18 @@ pub fn index_source(source: &dyn ByteSource, format: Option<&CompiledFormat>) ->
     let mut index = FileIndex::default();
     let mut carry: Vec<u8> = Vec::new();
     let mut offset = 0u64;
+    // As Indexing reads it: a UTF-16 file has no lines, and the first line
+    // starts after a UTF-8 byte order mark.
+    let head = source.read_range(0, 3)?;
+    if encoding::is_utf16(&head) {
+        source.release();
+        return Ok(index);
+    }
+    let bom = encoding::utf8_bom_len(&head) as u64;
+    if bom > 0 {
+        index.lines.skip_start(bom);
+        offset = bom;
+    }
     loop {
         let mut buf = std::mem::take(&mut carry);
         let have = buf.len();

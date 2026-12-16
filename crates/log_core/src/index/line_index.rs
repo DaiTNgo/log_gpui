@@ -58,6 +58,13 @@ impl LineIndex {
         self.end
     }
 
+    /// The first line starts `bytes` into the file, not at 0 (a byte order
+    /// mark comes before it). Only before the first line is added.
+    pub(crate) fn skip_start(&mut self, bytes: u64) {
+        debug_assert!(self.lines == 0, "skip_start after the first line");
+        self.end = bytes;
+    }
+
     /// Add the next line, `len` bytes with its line break.
     pub(crate) fn push(&mut self, len: u64) {
         if self.lines % BLOCK_LINES == 0 {

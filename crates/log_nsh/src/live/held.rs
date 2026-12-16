@@ -299,11 +299,13 @@ impl LiveFile {
 
     /// What its status says: "Waiting for a tab" for a Browser Console with
     /// no tab to read, "Waiting for ~/app/logs/flutter.log" for a file of this
-    /// computer that is not there yet, else [`SourceStatus::label`].
+    /// computer that is not there yet, "This file is UTF-16" with how to write
+    /// it as UTF-8 for a UTF-16 file, else [`SourceStatus::label`].
     pub fn status_label(&self) -> String {
         match (&self.status, &self.what) {
             (SourceStatus::WaitingForFile, what) if what.is_browser() => "Waiting for a tab".to_string(),
             (SourceStatus::WaitingForFile, Follow::File(path)) if self.device == crate::os_words::LOCAL_DEVICE => crate::program_log::waiting_text(&crate::picker::tilde(std::path::Path::new(path))),
+            (SourceStatus::Utf16, _) => log_core::index::encoding::utf16_message(),
             (s, _) => s.label(),
         }
     }

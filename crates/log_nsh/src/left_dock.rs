@@ -215,6 +215,8 @@ struct FileRow {
     tooltip: String,
     /// Not found when read.
     missing: bool,
+    /// It starts with a UTF-16 byte order mark: no lines (`This file is UTF-16`).
+    utf16: bool,
     /// Most of its lines do not match the Log Space's Log Format.
     mismatch: bool,
 }
@@ -239,29 +241,32 @@ fn tree_of(w: Ws) -> Tree {
                 // Its files as read, or (no tab reads it) as kept: name, where it is,
                 // whether it was not found when read, and whether most of its lines
                 // do not match the Log Space's Log Format.
-                let files: Vec<(String, String, bool, bool)> = match &e.loaded {
-                    Some(sp) => sp.files.iter().map(|f| (f.name.clone(), crate::os_words::shown_source_here(&f.path.display().to_string()), f.missing, f.mismatch)).collect(),
-                    None => e.sources.iter().enumerate().map(|(i, s)| (e.names.get(i).cloned().unwrap_or_default(), crate::os_words::shown_source_here(&s.label()), false, false)).collect(),
+                let files: Vec<(String, String, bool, bool, bool)> = match &e.loaded {
+                    Some(sp) => sp.files.iter().map(|f| (f.name.clone(), crate::os_words::shown_source_here(&f.path.display().to_string()), f.missing, f.mismatch, f.utf16())).collect(),
+                    None => e.sources.iter().enumerate().map(|(i, s)| (e.names.get(i).cloned().unwrap_or_default(), crate::os_words::shown_source_here(&s.label()), false, false, false)).collect(),
                 };
                 let live = crate::live::sidebar(w, id);
                 let tooltip = match (files.as_slice(), &live) {
                     (_, Some(l)) => l.tooltip.clone(),
                     (fs, None) if e.kind == crate::saved::SpaceKind::Live => format!("Live Log Space · {}", plural(fs.len(), "file")),
+                    ([one], None) if one.4 => format!("{} · {}", one.1, log_core::index::encoding::utf16_message()),
                     ([one], None) => format!("{} · Static", one.1),
                     (fs, None) => format!("Static Log Space · {} files · {}", fs.len(), common_dir(fs.iter().map(|f| std::path::Path::new(&f.1)))),
                 };
                 let files = files
                     .into_iter()
                     .enumerate()
-                    .map(|(i, (name, path, missing, mismatch))| FileRow {
+                    .map(|(i, (name, path, missing, mismatch, utf16))| FileRow {
                         name,
                         // A Live file is on its Device.
                         device: live.as_ref().and_then(|l| l.devices.get(i).cloned()).map(|d| crate::os_words::shown_device_here(&d)).unwrap_or_else(|| crate::os_words::this_computer_here().to_string()),
                         tooltip: match &live {
                             Some(_) => path,
+                            None if utf16 => format!("{path} · {}", log_core::index::encoding::utf16_message()),
                             None => format!("{path} · {}", crate::os_words::this_computer_here()),
                         },
                         missing,
+                        utf16,
                         mismatch,
                     })
                     .collect();
@@ -321,7 +326,8 @@ fn spaces_tree(w: Ws, tree: Tree) -> View {
             view().w(px(size::ICON_LG)).flex_none()
         };
         let one_missing = !many && files.first().is_some_and(|f| f.missing);
-        let mut row = row_of(if many { ic::STATIC } else { ic::FILE }, e.name, e.state, on, one_missing.then_some(id_missing(id, None)));
+        let one_utf16 = !many && files.first().is_some_and(|f| f.utf16);
+        let mut row = row_of(if many { ic::STATIC } else { ic::FILE }, e.name, e.state, on, one_missing.then_some(id_missing(id, None)), one_utf16.then_some(id_utf16(id, None)));
         // No tab open: its name is fainter.
         if !e.open_tab {
             row = row.opacity(alpha::DISABLED);
@@ -371,7 +377,7 @@ fn spaces_tree(w: Ws, tree: Tree) -> View {
             for (i, f) in files.into_iter().enumerate() {
                 let on = shown == Some((id, Some(i)));
                 let file_row = row_ground(view().h(px(size::ROW_H)).flex_row().items_center().pl(px(FILE_INDENT - sp::XS)), on).child(
-                    row_of(ic::FILE, f.name, f.device, on, f.missing.then(|| id_missing(id, Some(i))))
+                    row_of(ic::FILE, f.name, f.device, on, f.missing.then(|| id_missing(id, Some(i))), f.utf16.then(|| id_utf16(id, Some(i))))
                         .flex_1()
                         .min_w(px(0.0))
                         .cursor_pointer()
@@ -434,14 +440,25 @@ fn id_missing(id: u64, file: Option<usize>) -> String {
     }
 }
 
+/// The test id of the "This file is UTF-16" label of a space's row (`file` None) or a file's.
+fn id_utf16(id: u64, file: Option<usize>) -> String {
+    match file {
+        Some(i) => format!("utf16-{id}-{i}"),
+        None => format!("utf16-{id}"),
+    }
+}
+
 /// A row's icon, name and the faint text after it; blue while it shows, in
 /// one weight whether it shows or not (ticket 25).
 /// `missing` (its test id): the file was not found, "Missing" stands in
-/// place of the faint text.
-fn row_of(glyph: &'static str, name: String, sub: String, on: bool, missing: Option<String>) -> View {
-    let sub = match missing {
-        Some(tid) => ui("Missing").flex_1().truncate().text_size(px(font::CAP)).text_color(rgb(pal::ERROR.get())).test_id(&tid),
-        None => ui(sub).flex_1().truncate().text_size(px(font::CAP)).text_color(rgb(pal::GHOST.get())),
+/// place of the faint text. `utf16` (its test id): the file starts with a
+/// UTF-16 byte order mark and has no lines, "This file is UTF-16" stands
+/// there (the row's tooltip says how to write it as UTF-8).
+fn row_of(glyph: &'static str, name: String, sub: String, on: bool, missing: Option<String>, utf16: Option<String>) -> View {
+    let sub = match (missing, utf16) {
+        (Some(tid), _) => ui("Missing").flex_1().truncate().text_size(px(font::CAP)).text_color(rgb(pal::ERROR.get())).test_id(&tid),
+        (None, Some(tid)) => ui(log_core::index::encoding::UTF16_NOTICE).flex_1().truncate().text_size(px(font::CAP)).text_color(rgb(pal::WARN_TEXT.get())).test_id(&tid),
+        (None, None) => ui(sub).flex_1().truncate().text_size(px(font::CAP)).text_color(rgb(pal::GHOST.get())),
     };
     view()
         .h(px(size::ROW_H))
