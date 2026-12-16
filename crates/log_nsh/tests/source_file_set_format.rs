@@ -237,11 +237,9 @@ fn a_source_files_log_format_and_every_file() {
     until(&mut app, "three files", |a| has(a, "6 lines") && shows(a, "space-1-file-2"));
     alone(&mut app, 2, "cron");
 
-    // The chip while cron.log is Shown Alone opens its editor, saying it is this file's; "Use another…" sets this file's format only.
+    // The chip while cron.log is Shown Alone offers the formats this file reads alone with; picking one sets this file's format only.
+    // (The editor's "reads alone with this Log Format" note, from the "Edit for This File…" command, is not driven here.)
     app.press("id:log-format").unwrap();
-    until(&mut app, "the editor", |a| shows(a, "format-origin"));
-    assert!(texts(&app).iter().any(|t| t.contains("reads alone with this Log Format in")), "{:?}", texts(&app));
-    app.press("id:format-use-another").unwrap();
     settle(&mut app, 200);
     app.choose_menu_item("plain").unwrap();
     until(&mut app, "cron.log alone with plain", |a| chip(a, "plain"));

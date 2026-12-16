@@ -168,6 +168,8 @@ fn a_bad_template_says_why_and_closing_with_changes_asks() {
     // The status bar names the format of the space and opens it.
     assert!(has(&app, "Spring Boot"), "{:?}", texts(&app));
     app.press("id:log-format").unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Log Format settings…").unwrap();
     settle(&mut app, 400);
     let all = texts(&app);
     println!("EDITOR {all:?}");
@@ -210,6 +212,8 @@ fn a_bad_template_says_why_and_closing_with_changes_asks() {
 
     // Discard drops the change.
     app.press("id:log-format").unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Log Format settings…").unwrap();
     settle(&mut app, 300);
     retype(&mut app, "id:format-template", &good);
     app.press("id:close-tab-page-format-Spring Boot").unwrap();
@@ -317,6 +321,8 @@ fn settings_and_the_log_format_editor_keep_their_layout_as_state_changes() {
     let mut app = app();
     // The Log Format editor: a bad template, a change, the question on closing, the custom token form.
     app.press("id:log-format").unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Log Format settings…").unwrap();
     settle(&mut app, 400);
     let good = app.screen().input_text("id:format-template").unwrap().unwrap().to_string();
     let (fields, preview, revert, name) = (top(&app, "format-fields-cap"), top(&app, "format-preview"), bounds(&app, "format-revert"), bounds(&app, "format-name"));

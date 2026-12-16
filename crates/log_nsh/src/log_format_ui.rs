@@ -286,7 +286,7 @@ pub fn open_space_log_format(w: Ws, id: u64) {
 
 /// The status bar's Log Format button: a menu of Auto-detect and the formats the
 /// shown Log Space (or file) reads with, the current one checked, and the way to
-/// the Log Formats page of Settings at its end.
+/// the editor of that format (the Log Formats page of Settings for Auto-detect) at its end.
 pub fn choose_shown_format(w: Ws) {
     let Some((id, part)) = w.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part))) else { return };
     let mut items = if merged_space(w, id).is_some() {
@@ -301,7 +301,7 @@ pub fn choose_shown_format(w: Ws) {
         }
     };
     items.push(nsh_core::element::desktop::MenuItem::separator());
-    items.push(nsh_core::element::desktop::MenuItem::new("Log Format settings…").on_select(move || crate::settings::open(w, SetPage::Formats)));
+    items.push(nsh_core::element::desktop::MenuItem::new("Log Format settings…").on_select(move || open_space_format(w)));
     let _ = nsh_core::element::desktop::popup_menu(items);
 }
 

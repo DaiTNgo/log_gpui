@@ -48,7 +48,6 @@ fn shows(app: &Headless, sel: &str) -> bool {
 fn right_dock_closes_on_settings_and_returns_on_the_log_space() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let mut app = app();
-    app.press("id:dock-right").unwrap();
     settle(&mut app, 300);
     assert!(shows(&app, "id:right-dock"), "dock shows on the Log Space");
     app.press("id:settings").unwrap();
@@ -72,5 +71,5 @@ fn the_format_chip_opens_a_menu_with_the_settings_entry_last() {
     assert!(!shows(&app, "id:tab-page-settings"), "the chip alone does not open Settings");
     app.choose_menu_item("Log Format settings…").unwrap();
     settle(&mut app, 300);
-    assert_eq!(app.screen().count("id:tab-page-settings").unwrap(), 1);
+    assert!(shows(&app, "id:tab-page-format-Spring Boot"), "the editor of the format the Log Space reads with opens");
 }
