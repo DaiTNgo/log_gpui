@@ -205,7 +205,7 @@ impl FakeRemote {
         self.touch(path);
         let lines: Vec<String> = text.lines().map(str::to_string).collect();
         let bytes = lines.iter().map(|l| l.len() as u32 + 1).collect();
-        self.send(path, SourceEvent::Append { lines, bytes, streams: None });
+        self.send(path, SourceEvent::Append { lines, bytes, streams: None, arrival_ms: None });
     }
 
     /// The connection of the sources that follow `path` drops: they reconnect.

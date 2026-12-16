@@ -15,7 +15,7 @@
 
 use super::fast;
 use super::line_index::{line_text, split_lines};
-use super::meta::{RawMeta, micros};
+use super::meta::{RawMeta, micros, seconds};
 use super::{FileIndex, ByteSource};
 use crate::column::FieldMaxChars;
 use crate::filter_index::{ChunkColumns, FilterIndex, LineFacts, Overflowed};
@@ -51,6 +51,9 @@ pub struct IndexOptions {
     pub no_lock: bool,
     /// Read blocks of this many bytes instead (tests cross block edges).
     pub block_bytes: Option<usize>,
+    /// The Arrival Times of the lines of a Live file whose lines have none
+    /// of their own (`None`: the lines read as written).
+    pub arrival: Option<Arc<super::arrival::ArrivalTable>>,
 }
 
 /// What Indexing has built so far.
@@ -148,6 +151,7 @@ fn read_line(
                 ts_us: facts.timestamp.map(micros),
                 level: facts.level,
                 not_utf8: false,
+                arrival: false,
             };
             each(raw, &facts);
             return true;
@@ -194,6 +198,14 @@ fn decide_lock(head: &[u8], options: &IndexOptions) -> bool {
 struct Block {
     seq: usize,
     data: Vec<u8>,
+    /// The number of its first line (0-based); only counted when the lines
+    /// may have Arrival Times.
+    first_line: usize,
+}
+
+/// How many lines `data` holds (the last one may have no line break).
+fn count_lines(data: &[u8]) -> usize {
+    memchr::memchr_iter(b'\n', data).count() + usize::from(!data.is_empty() && !data.ends_with(b"\n"))
 }
 
 struct BlockOut {
@@ -205,14 +217,28 @@ struct BlockOut {
 
 fn index_block(block: Block, options: &IndexOptions, locked: bool, overflowed: Overflowed) -> BlockOut {
     let mut out = BlockOut { seq: block.seq, lens: Vec::new(), metas: Vec::new(), columns: ChunkColumns::new(overflowed) };
-    for bytes in split_lines(&block.data) {
+    let mut arrival = options.arrival.as_ref().and_then(|table| table.cursor(block.first_line));
+    for (i, bytes) in split_lines(&block.data).enumerate() {
         out.lens.push(bytes.len() as u64);
         let text = String::from_utf8_lossy(line_text(bytes));
         let not_utf8 = matches!(text, Cow::Owned(_));
+        let at = arrival.as_mut().and_then(|cursor| cursor.at(block.first_line + i));
         let (metas, columns) = (&mut out.metas, &mut out.columns);
-        read_line(&text, options, locked, &mut |raw, facts| {
-            metas.push(RawMeta { not_utf8, ..raw });
-            columns.push(facts);
+        read_line(&text, options, locked, &mut |raw, facts| match at {
+            // A line with an Arrival Time: that is its time, whatever its text says.
+            Some(us) => {
+                let shown = super::arrival::arrival_text(us);
+                let mut timed = facts.clone();
+                timed.has_time = true;
+                timed.timestamp = Some(seconds(us));
+                timed.time_str = &shown;
+                metas.push(RawMeta { not_utf8, has_time: true, ts_us: Some(us), arrival: true, ..raw });
+                columns.push(&timed);
+            }
+            None => {
+                metas.push(RawMeta { not_utf8, ..raw });
+                columns.push(facts);
+            }
         });
     }
     out
@@ -223,9 +249,10 @@ fn index_block(block: Block, options: &IndexOptions, locked: bool, overflowed: O
 pub(crate) struct MoreLines(BlockOut);
 
 /// Read the lines of `bytes` as Indexing would, for an index whose columns
-/// overflowed as `overflowed` says.
-pub(crate) fn read_more(bytes: Vec<u8>, options: &IndexOptions, locked: bool, overflowed: Overflowed) -> MoreLines {
-    MoreLines(index_block(Block { seq: 0, data: bytes }, options, locked, overflowed))
+/// overflowed as `overflowed` says; `first_line` is the number of the first
+/// of them (0-based, for their Arrival Times).
+pub(crate) fn read_more(bytes: Vec<u8>, options: &IndexOptions, locked: bool, overflowed: Overflowed, first_line: usize) -> MoreLines {
+    MoreLines(index_block(Block { seq: 0, data: bytes, first_line }, options, locked, overflowed))
 }
 
 /// Add lines read by `read_more` after those `data` holds.
@@ -279,6 +306,7 @@ fn run(
             let mut carry: Vec<u8> = Vec::new();
             let mut offset = 0u64;
             let mut seq = 0;
+            let mut line = 0usize;
             loop {
                 if cancel.load(Ordering::Acquire) {
                     return;
@@ -308,9 +336,11 @@ fn run(
                     }
                 }
                 if !buf.is_empty() {
-                    if block_tx.send(Block { seq, data: buf }).is_err() {
+                    let lines = if options.arrival.is_some() { count_lines(&buf) } else { 0 };
+                    if block_tx.send(Block { seq, data: buf, first_line: line }).is_err() {
                         return;
                     }
+                    line += lines;
                     seq += 1;
                 }
                 if eof {

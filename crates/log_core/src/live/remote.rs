@@ -766,7 +766,7 @@ impl RemoteFileSource {
             let (lines, bytes) = mem.splitter.push_with_lens(&buf[..n]);
             mem.loaded += lines.len();
             if !lines.is_empty() {
-                events.send(SourceEvent::Append { lines, bytes, streams: None }).await;
+                events.send(SourceEvent::Append { lines, bytes, streams: None, arrival_ms: None }).await;
             }
             if events.is_closed() {
                 break;

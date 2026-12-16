@@ -6,7 +6,7 @@
 //! of `READ_AROUND`, so the lines next to one asked for come with it.
 
 use super::indexing::{IndexOptions, Indexed, Outcome, index_all};
-use super::meta::LineMeta;
+use super::meta::{LineMeta, flags::ARRIVAL};
 use super::view_rows::{row_weight, rows};
 use super::{Block, ByteSource, read_entries};
 use crate::model::LogEntry;
@@ -242,6 +242,15 @@ impl IndexedFile {
     /// placed, kept or not. `None` when the block changed and `retry` asks
     /// for it to be read again.
     fn place_block(&self, block: &Block, entries: Vec<LogEntry>, retry: bool) -> Option<Vec<Arc<LogEntry>>> {
+        // A line with an Arrival Time has its time in the Line Index, not in its text.
+        let arrivals: Vec<Option<i64>> = if self.options.arrival.is_some() {
+            let data = self.indexed.data.read();
+            (0..entries.len())
+                .map(|i| data.file.meta.get(block.first + i).filter(|m| m.flags & ARRIVAL != 0).map(|m| m.ts_us))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let generations = self.generations.lock().unwrap();
         let marks = self.marks.lock().unwrap();
         let streams = self.streams.lock().unwrap();
@@ -252,6 +261,9 @@ impl IndexedFile {
             .enumerate()
             .map(|(i, mut entry)| {
                 self.place(&placing, block.first + i, &mut entry);
+                if let Some(Some(us)) = arrivals.get(i) {
+                    entry.set_arrival(*us);
+                }
                 Arc::new(entry)
             })
             .collect();
@@ -382,7 +394,9 @@ impl IndexedFile {
             (removed, data.filter.overflowed())
         };
         let locked = self.indexed.locked.load(std::sync::atomic::Ordering::Acquire);
-        let lines = super::indexing::read_more(bytes, &self.options, locked, overflowed);
+        // The line read again (if any) and the new ones are numbered from where the index stops now.
+        let first_line = cut_last.map_or(count, |(last, _)| last);
+        let lines = super::indexing::read_more(bytes, &self.options, locked, overflowed, first_line);
         let mut data = self.indexed.data.write();
         if data.file.lines.end() != end || data.file.len() != count {
             // Indexed meanwhile by someone else: what was read is not news.

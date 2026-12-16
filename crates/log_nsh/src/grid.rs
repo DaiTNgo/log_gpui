@@ -675,10 +675,14 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
     for c in layout {
         row = row.child(match c {
             // A Device with a Clock Offset: the time moved by it, the offset beside it (not a stretch of the stored line).
-            ViewCol::Time => match crate::live::ui::shifted_time(w, r) {
-                Some(shifted) => one(wd.time, "time".into(), CellText::Name(shifted.into()), CellAt::Outside, pal::MUTED.get(), None),
-                None => one(wd.time, "time".into(), CellText::of(r, &r.time), at_or(r.time.at(), false), pal::MUTED.get(), None),
-            },
+            ViewCol::Time => {
+                let time = match crate::live::ui::shifted_time(w, r) {
+                    Some(shifted) => one(wd.time, "time".into(), CellText::Name(shifted.into()), CellAt::Outside, pal::MUTED.get(), None),
+                    None => one(wd.time, "time".into(), CellText::of(r, &r.time), at_or(r.time.at(), false), pal::MUTED.get(), None),
+                };
+                // An Arrival Time (when the app read the line, not a time written in it) is in italics.
+                if r.arrival { time.italic() } else { time }
+            }
             ViewCol::Source => {
                 let c = if look.value_colors { value_color(&r.source) } else { pal::SOURCE.get() };
                 one(wd.source, "source".into(), CellText::Name(r.source.clone()), CellAt::Outside, c, None)

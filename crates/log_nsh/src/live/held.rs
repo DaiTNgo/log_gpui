@@ -104,6 +104,10 @@ pub struct LiveFile {
     pub status: SourceStatus,
     source: Arc<BytesSource>,
     options: IndexOptions,
+    /// The Arrival Times of its lines, when it is a Local Live File whose
+    /// lines have no time of their own (read by `options`, so a Line Index
+    /// built again keeps them).
+    arrival: Arc<log_core::index::arrival::ArrivalTable>,
     /// Its own Log Format (by its name's glob; None: Auto-detect), and the
     /// id of the one its lines are read with now (its own, or its Log
     /// Space's when that has several files).
@@ -173,6 +177,8 @@ fn joined(lines: &[String]) -> Vec<u8> {
 
 impl LiveFile {
     pub fn new(name: String, device: String, what: Follow, handle: SourceHandle, options: IndexOptions, window: usize) -> Self {
+        let arrival = Arc::new(log_core::index::arrival::ArrivalTable::new());
+        let options = IndexOptions { arrival: Some(arrival.clone()), ..options };
         let source = Arc::new(BytesSource::new(Vec::new()));
         let parsed = Self::index(&source, &options);
         LiveFile {
@@ -183,6 +189,7 @@ impl LiveFile {
             status: SourceStatus::Connecting,
             source,
             options,
+            arrival,
             own: None,
             reads: None,
             parsed,
@@ -258,7 +265,7 @@ impl LiveFile {
             return false;
         }
         self.reads = id;
-        self.options = crate::formats::options_of(format);
+        self.options = IndexOptions { arrival: Some(self.arrival.clone()), ..crate::formats::options_of(format) };
         self.parsed = Self::index(&self.source, &self.options);
         true
     }
@@ -308,6 +315,12 @@ impl LiveFile {
 
     pub fn held(&self) -> usize {
         self.parsed.len()
+    }
+
+    /// Its lines have no time of their own, so each shows the time the app
+    /// read it (Arrival Time).
+    pub fn arrival_time(&self) -> bool {
+        self.arrival.is_arrival()
     }
 
     /// The bytes of the lines held, in memory (a Live file keeps its text:
@@ -399,6 +412,8 @@ impl LiveFile {
 
     /// Replaces what is held by `bytes`, read again; the Breaks move by `by` lines.
     fn set(&mut self, bytes: Vec<u8>, by: isize) {
+        // The Arrival Times follow their lines before the Line Index is built again.
+        self.arrival.reframe(by, bytes.iter().filter(|&&b| b == b'\n').count());
         let end = self.next_seq();
         self.source = Arc::new(BytesSource::new(bytes));
         self.parsed = Self::index(&self.source, &self.options);
@@ -450,6 +465,7 @@ impl LiveFile {
         self.send(SourceCommand::Close);
         self.handle = handle;
         self.set(Vec::new(), 0);
+        self.arrival.new_generation();
         self.breaks.clear();
         self.generations.clear();
         self.window = window;
@@ -466,10 +482,18 @@ impl LiveFile {
     /// end changed (the space is built again). Nothing it says goes to the
     /// toast (reactive-overlay-close 04): a Problem shows in the view.
     fn apply(&mut self, ev: SourceEvent, _limits: &Limits) -> bool {
+        // A new Generation decides again whether its lines take Arrival Time.
+        if let SourceEvent::Break { kind } = &ev {
+            if kind.starts_generation() {
+                self.arrival.new_generation();
+            }
+        }
         match ev {
             SourceEvent::Tail { lines, .. } => self.push(&lines),
-            SourceEvent::Append { lines, .. } => {
+            SourceEvent::Append { lines, arrival_ms, .. } => {
                 let from = self.held();
+                // Before the lines are indexed, which read their times from it.
+                self.arrival.batch(from, &lines, arrival_ms, self.options.format.as_deref());
                 let structural = self.push(&lines);
                 self.errors += self.errors_from(from);
                 structural
@@ -1430,8 +1454,8 @@ mod tests {
         s.pump();
         assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["api one", "payment two"]);
         // 10:42:08.000 on prod-2 is 10:42:09.200: after an api line at 10:42:08.500.
-        tx2.try_send(SourceEvent::Append { lines: vec!["2026-12-08 10:42:08.000 INFO payment four".into()], bytes: vec![], streams: None }).unwrap();
-        tx1.try_send(SourceEvent::Append { lines: vec!["2026-12-08 10:42:08.500 INFO api three".into()], bytes: vec![], streams: None }).unwrap();
+        tx2.try_send(SourceEvent::Append { lines: vec!["2026-12-08 10:42:08.000 INFO payment four".into()], bytes: vec![], streams: None, arrival_ms: None }).unwrap();
+        tx1.try_send(SourceEvent::Append { lines: vec!["2026-12-08 10:42:08.500 INFO api three".into()], bytes: vec![], streams: None, arrival_ms: None }).unwrap();
         s.pump();
         assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["api one", "payment two", "api three", "payment four"]);
     }
@@ -1445,7 +1469,7 @@ mod tests {
         assert!(s.pump());
         let a = s.build(8, 2).unwrap();
         assert_eq!(a.len(), 3);
-        tx.try_send(SourceEvent::Append { lines: lines(3, 5), bytes: vec![], streams: None }).unwrap();
+        tx.try_send(SourceEvent::Append { lines: lines(3, 5), bytes: vec![], streams: None, arrival_ms: None }).unwrap();
         s.pump();
         let b = s.build(8, 2).unwrap();
         assert_eq!(msgs(&b), vec!["api line 0", "api line 1", "api line 2", "api line 3", "api line 4"]);
@@ -1463,7 +1487,7 @@ mod tests {
         let mark: Vec<i64> = s.files.iter().map(|f| f.next_seq()).collect();
         // Older lines read back above do not count; the two that came after the mark do.
         tx.try_send(SourceEvent::Backfill { lines: lines(3, 5), generation: 0, bytes: vec![] }).unwrap();
-        tx.try_send(SourceEvent::Append { lines: lines(8, 10), bytes: vec![], streams: None }).unwrap();
+        tx.try_send(SourceEvent::Append { lines: lines(8, 10), bytes: vec![], streams: None, arrival_ms: None }).unwrap();
         s.pump();
         let b = s.build(8, 2).unwrap();
         assert_eq!(b.len(), 7);
@@ -1471,7 +1495,7 @@ mod tests {
         // After Clear, only what comes next is new.
         let mark: Vec<i64> = s.files.iter().map(|f| f.next_seq()).collect();
         s.clear();
-        tx.try_send(SourceEvent::Append { lines: lines(10, 11), bytes: vec![], streams: None }).unwrap();
+        tx.try_send(SourceEvent::Append { lines: lines(10, 11), bytes: vec![], streams: None, arrival_ms: None }).unwrap();
         s.pump();
         s.build(8, 2);
         assert_eq!(s.new_rows(&mark, None), vec![0]);
@@ -1488,7 +1512,7 @@ mod tests {
         let (a, b) = (s.line_at(0, None).unwrap(), s.line_at(2, None).unwrap());
         assert_eq!((a.0, a.2, b.2), (0, 1, 3));
         // Two more lines push the first two out of the Live Window.
-        tx.try_send(SourceEvent::Append { lines: lines(3, 5), bytes: vec![], streams: None }).unwrap();
+        tx.try_send(SourceEvent::Append { lines: lines(3, 5), bytes: vec![], streams: None, arrival_ms: None }).unwrap();
         s.pump();
         // Before the build, rows are still the last build's.
         assert_eq!(s.line_at(2, None), Some(b));
@@ -1596,7 +1620,7 @@ mod tests {
         s.pump();
         s.build(8, 2);
         s.pause();
-        tx.try_send(SourceEvent::Append { lines: lines(2, 6), bytes: vec![], streams: None }).unwrap();
+        tx.try_send(SourceEvent::Append { lines: lines(2, 6), bytes: vec![], streams: None, arrival_ms: None }).unwrap();
         s.pump();
         assert_eq!(s.waiting(), 4);
         assert!(s.build(8, 2).is_none(), "the view does not change while Paused");
@@ -1608,7 +1632,7 @@ mod tests {
         assert_eq!(s.build(8, 2).unwrap().len(), 0);
         assert_eq!(rx.try_recv().unwrap(), SourceCommand::Clear);
         assert!(matches!(s.files[0].top(&s.limits), Top::Cleared { freed: 6, .. }));
-        tx.try_send(SourceEvent::Append { lines: lines(6, 7), bytes: vec![], streams: None }).unwrap();
+        tx.try_send(SourceEvent::Append { lines: lines(6, 7), bytes: vec![], streams: None, arrival_ms: None }).unwrap();
         s.pump();
         assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["api line 6"]);
     }
@@ -1667,7 +1691,7 @@ mod tests {
         assert_eq!(msgs(&s.build(8, 2).unwrap())[0], "api line 3");
         assert_eq!(s.files[0].top(&s.limits), Top::Extended);
         // New lines no longer push the older ones out; Back to Live Window does.
-        tx.try_send(SourceEvent::Append { lines: lines(8, 9), bytes: vec![], streams: None }).unwrap();
+        tx.try_send(SourceEvent::Append { lines: lines(8, 9), bytes: vec![], streams: None, arrival_ms: None }).unwrap();
         s.pump();
         assert_eq!(s.build(8, 2).unwrap().len(), 6);
         let (tx2, events) = async_channel::unbounded();
@@ -1689,7 +1713,7 @@ mod tests {
         // Live starts at the end: no line, older ones on the Device.
         tx.try_send(SourceEvent::Tail { lines: vec![], generation: 0, bytes: vec![], end_offset: 4096 }).unwrap();
         tx.try_send(SourceEvent::Break { kind: BreakKind::LeftWindow }).unwrap();
-        tx.try_send(SourceEvent::Append { lines: lines(100, 102), bytes: vec![], streams: None }).unwrap();
+        tx.try_send(SourceEvent::Append { lines: lines(100, 102), bytes: vec![], streams: None, arrival_ms: None }).unwrap();
         s.pump();
         s.build(8, 2);
         assert_eq!(s.files[0].top(&s.limits), Top::Left);
@@ -1700,7 +1724,7 @@ mod tests {
         s.pump();
         assert_eq!(msgs(&s.build(8, 2).unwrap())[0], "api line 97");
         // Lines that come next push the oldest out only past the Live Window.
-        tx.try_send(SourceEvent::Append { lines: lines(102, 112), bytes: vec![], streams: None }).unwrap();
+        tx.try_send(SourceEvent::Append { lines: lines(102, 112), bytes: vec![], streams: None, arrival_ms: None }).unwrap();
         s.pump();
         assert_eq!(s.build(8, 2).unwrap().len(), 10);
     }
@@ -1731,7 +1755,7 @@ mod tests {
         s.pump();
         s.build(8, 2);
         // A worker pumps two lines and takes what to build from them...
-        tx.try_send(SourceEvent::Append { lines: lines(2, 4), bytes: vec![], streams: None }).unwrap();
+        tx.try_send(SourceEvent::Append { lines: lines(2, 4), bytes: vec![], streams: None, arrival_ms: None }).unwrap();
         assert!(s.pump());
         let plan = s.plan().unwrap();
         // ...and Pause comes (on the UI thread) while it builds, out of the lock.
@@ -1741,7 +1765,7 @@ mod tests {
         assert_eq!(p.space.len(), 4, "the worker built the lines it pumped");
         assert!(s.commit(p).is_none(), "Pause does not take in the lines pumped before it");
         // While Paused nothing builds them, more lines or not.
-        tx.try_send(SourceEvent::Append { lines: lines(4, 5), bytes: vec![], streams: None }).unwrap();
+        tx.try_send(SourceEvent::Append { lines: lines(4, 5), bytes: vec![], streams: None, arrival_ms: None }).unwrap();
         s.pump();
         assert!(s.plan().is_none());
         assert_eq!(s.waiting(), 1);
@@ -1811,7 +1835,7 @@ mod tests {
         tx.try_send(SourceEvent::Tail { lines: lines(0, 10), generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
         s.pump();
         s.build(8, 2);
-        tx.try_send(SourceEvent::Append { lines: lines(10, 25), bytes: vec![], streams: None }).unwrap();
+        tx.try_send(SourceEvent::Append { lines: lines(10, 25), bytes: vec![], streams: None, arrival_ms: None }).unwrap();
         assert!(s.pump());
         // The pump left the Live Window's lines; the build shows them.
         assert_eq!(s.files[0].held(), 10);
@@ -1844,7 +1868,7 @@ mod tests {
         assert_eq!(backoff(2), Duration::from_secs(2));
         assert_eq!(backoff(9), Duration::from_secs(30));
         tx.try_send(SourceEvent::Status(SourceStatus::Live)).unwrap();
-        tx.try_send(SourceEvent::Append { lines: lines(2, 3), bytes: vec![], streams: None }).unwrap();
+        tx.try_send(SourceEvent::Append { lines: lines(2, 3), bytes: vec![], streams: None, arrival_ms: None }).unwrap();
         s.pump();
         let sp = s.build(8, 2).unwrap();
         let rows = s.break_rows(&sp);
@@ -1899,7 +1923,7 @@ mod tests {
         tx2.try_send(SourceEvent::Break { kind: BreakKind::Disconnected }).unwrap();
         tx2.try_send(SourceEvent::Status(SourceStatus::Reconnecting)).unwrap();
         tx2.try_send(SourceEvent::Status(SourceStatus::Reconnecting)).unwrap();
-        tx1.try_send(SourceEvent::Append { lines: lines(2, 4), bytes: vec![], streams: None }).unwrap();
+        tx1.try_send(SourceEvent::Append { lines: lines(2, 4), bytes: vec![], streams: None, arrival_ms: None }).unwrap();
         assert!(s.pump());
         assert!(s.files[0].lost.is_none() && s.files[0].status == SourceStatus::Live, "prod-1 is not lost");
         assert_eq!(s.files[0].held(), 4, "prod-1 read on while prod-2 was down");
@@ -1912,8 +1936,8 @@ mod tests {
         assert!(s.files[0].breaks.is_empty(), "no Break for prod-1: {:?}", s.files[0].breaks);
         // prod-2 is back: a Break above its next line, and only its own.
         tx2.try_send(SourceEvent::Status(SourceStatus::Live)).unwrap();
-        tx2.try_send(SourceEvent::Append { lines: pay_lines(2, 3), bytes: vec![], streams: None }).unwrap();
-        tx1.try_send(SourceEvent::Append { lines: lines(4, 5), bytes: vec![], streams: None }).unwrap();
+        tx2.try_send(SourceEvent::Append { lines: pay_lines(2, 3), bytes: vec![], streams: None, arrival_ms: None }).unwrap();
+        tx1.try_send(SourceEvent::Append { lines: lines(4, 5), bytes: vec![], streams: None, arrival_ms: None }).unwrap();
         s.pump();
         let sp = s.build(8, 2).unwrap();
         let rows = s.break_rows(&sp);

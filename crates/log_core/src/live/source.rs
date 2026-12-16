@@ -293,8 +293,12 @@ pub enum SourceEvent {
     Backfill { lines: Vec<String>, generation: u32, bytes: Vec<u32> },
     /// New lines, each ended by a newline in the file. A Remote Command also
     /// says which output each line came from (`streams` is as long as
-    /// `lines`; a file has none) and has no `bytes`.
-    Append { lines: Vec<String>, bytes: Vec<u32>, streams: Option<StreamMask> },
+    /// `lines`; a file has none) and has no `bytes`. `arrival_ms` is when the
+    /// batch was read, for the whole batch, on the clock the lines' own times
+    /// are on (local wall time as milliseconds, read as UTC, as
+    /// `read_timestamp` reads a time; see `index::arrival::local_clock_ms`);
+    /// only a Local Live File says it (`None`: the source gives no Arrival Time).
+    Append { lines: Vec<String>, bytes: Vec<u32>, streams: Option<StreamMask>, arrival_ms: Option<i64> },
     /// The inode of the file the lines now come from.
     Inode(Option<u64>),
     /// Where the file being read stands on the Server, to tell next time
@@ -574,7 +578,7 @@ mod outbox_tests {
     use super::*;
 
     fn line(i: usize) -> SourceEvent {
-        SourceEvent::Append { lines: vec![format!("line {i}")], bytes: Vec::new(), streams: None }
+        SourceEvent::Append { lines: vec![format!("line {i}")], bytes: Vec::new(), streams: None, arrival_ms: None }
     }
 
     #[test]

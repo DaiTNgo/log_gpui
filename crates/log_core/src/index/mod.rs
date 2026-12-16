@@ -2,6 +2,7 @@
 //! the app keeps where each line is and a few bytes of metadata per line,
 //! and reads a line's text again from its `ByteSource` when it is shown.
 
+pub mod arrival;
 pub mod cache;
 pub mod fast;
 pub mod file;
