@@ -2364,14 +2364,19 @@ impl Ws {
         crate::picker_ui::go_local(self);
     }
 
+    /// "Browse this Mac…": the system's open dialog. The files picked follow the
+    /// picker's Open / Follow switch as it was when pressed: Follow follows them
+    /// (into the Live Log Space picked, or a new one), Open opens them as they are.
     pub fn browse_mac(self) {
         let Ws { root, .. } = self;
+        let follow = self.pk.opt.follow_local.get_untracked();
+        let into = crate::picker_ui::follow_dest(self).filter(|_| follow);
         let close_picker = move || self.close_picker();
         close_picker();
         root.run(|| spawn(async move {
-            let dialog = nsh_core::file_dialog::OpenDialog::files().multiple(true).title("Open log files").button_label("Open");
+            let dialog = nsh_core::file_dialog::OpenDialog::files().multiple(true).title(if follow { "Follow log files" } else { "Open log files" }).button_label(if follow { "Follow" } else { "Open" });
             if let Ok(Some(paths)) = nsh_core::element::pick_paths(dialog).await {
-                self.open_new_space(paths, None, Vec::new());
+                crate::picker_ui::browsed(self, paths, follow, into);
             }
         }));
     }

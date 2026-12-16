@@ -215,6 +215,8 @@ pub struct Devs {
     pub next_transfer: Signal<u64>,
     /// The Device whose row in the dock asks "Delete …?" (its menu's Delete Device…).
     pub deleting: Signal<Option<String>>,
+    /// The "Follow output of a program…" card of This Computer's row (`this_computer`).
+    pub prog: crate::this_computer::Prog,
 }
 
 impl Devs {
@@ -227,6 +229,7 @@ impl Devs {
             drafts: signal(BTreeMap::new()),
             next_transfer: signal(1),
             deleting: signal(None),
+            prog: crate::this_computer::Prog::new(),
         }
     }
 

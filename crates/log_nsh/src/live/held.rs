@@ -298,10 +298,12 @@ impl LiveFile {
     }
 
     /// What its status says: "Waiting for a tab" for a Browser Console with
-    /// no tab to read, else [`SourceStatus::label`].
+    /// no tab to read, "Waiting for ~/app/logs/flutter.log" for a file of this
+    /// computer that is not there yet, else [`SourceStatus::label`].
     pub fn status_label(&self) -> String {
-        match (&self.status, self.what.is_browser()) {
-            (SourceStatus::WaitingForFile, true) => "Waiting for a tab".to_string(),
+        match (&self.status, &self.what) {
+            (SourceStatus::WaitingForFile, what) if what.is_browser() => "Waiting for a tab".to_string(),
+            (SourceStatus::WaitingForFile, Follow::File(path)) if self.device == crate::os_words::LOCAL_DEVICE => crate::program_log::waiting_text(&crate::picker::tilde(std::path::Path::new(path))),
             (s, _) => s.label(),
         }
     }
