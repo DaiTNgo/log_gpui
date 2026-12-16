@@ -5,7 +5,7 @@
 //! (`view_rows::rows`). Lines are read in blocks
 //! of `READ_AROUND`, so the lines next to one asked for come with it.
 
-use super::indexing::{IndexOptions, Indexed, Outcome, index_all};
+use super::indexing::{IndexOptions, Indexed, Outcome, index_all_utf16};
 use super::meta::{LineMeta, flags::ARRIVAL};
 use super::view_rows::{row_weight, rows};
 use super::{Block, ByteSource, read_entries};
@@ -168,11 +168,15 @@ impl IndexedFile {
 
     /// Index all of `source` now, on this thread.
     pub fn index_now(source: Arc<dyn ByteSource>, options: IndexOptions) -> Result<Self, String> {
-        let (data, outcome) = index_all(&*source, &options);
+        let (data, outcome, utf16) = index_all_utf16(&*source, &options);
         if let Outcome::Failed(error) = outcome {
             return Err(error);
         }
-        Ok(Self::new(source, Arc::new(Indexed::from_data(data)), options))
+        let indexed = Indexed::from_data(data);
+        if utf16 {
+            indexed.set_utf16();
+        }
+        Ok(Self::new(source, Arc::new(indexed), options))
     }
 
     /// Lines indexed.

@@ -141,11 +141,19 @@ struct Progress {
 
 /// Index all of `source` on the calling thread, the same way.
 pub(crate) fn index_all(source: &dyn ByteSource, options: &IndexOptions) -> (IndexedData, Outcome) {
+    let (data, outcome, _) = index_all_utf16(source, options);
+    (data, outcome)
+}
+
+/// [`index_all`], and whether the file starts with a UTF-16 byte order mark
+/// (then it has no lines).
+pub(crate) fn index_all_utf16(source: &dyn ByteSource, options: &IndexOptions) -> (IndexedData, Outcome, bool) {
     let indexed = Indexed::default();
     let (tx, _rx) = async_channel::unbounded();
     let outcome = run(source, options, &indexed, &AtomicBool::new(false), &tx);
     source.release();
-    (indexed.data.into_inner(), outcome)
+    let utf16 = indexed.is_utf16();
+    (indexed.data.into_inner(), outcome, utf16)
 }
 
 /// A line's metadata and facts, read the fast way when the file locked on
