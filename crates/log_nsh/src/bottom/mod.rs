@@ -22,9 +22,9 @@
 //! the place icon. A part away in its own window leaves a chip in the tab
 //! row that brings it back. The place icon (a maximize sign, which resizes
 //! nothing) and a right click on a tab offer Left, Right, Open in new window,
-//! and Back to tab when the part is not a tab; ✓ on the one it is in. A ⋮⋮
-//! can be dragged onto the Bottom View's three places, which light up;
-//! dropped anywhere else the part stays where it was.
+//! and Back to tab when the part is not a tab; ✓ on the one it is in. Holding
+//! dragging the place icon previews it and applies its new place on drop; Esc
+//! leaves the layout unchanged.
 //!
 //! The Bottom View starts hidden on every opening of a Log Space; whether it
 //! shows lives with the Log Space for the session (`saved::ViewState`), not
@@ -54,7 +54,7 @@ pub use view::{bottom_view, windows};
 
 use crate::palette_ui::Command;
 use crate::state::*;
-use dnd::{DragState, Grab, Rect};
+use dnd::{Grab, Rect};
 use layout::{idx, layout_file, load};
 use nsh_core::element::desktop::MenuItem;
 use nsh_core::prelude::*;
@@ -77,16 +77,7 @@ pub struct Bottom {
     /// The list whose tab name is being edited in place, and the text typed.
     pub renaming: Signal<Option<u32>>,
     pub rename_text: Signal<String>,
-    /// Group drag state: `Idle`, `Pending` (waiting for 200ms or 8pt slop), or `Dragging` with initial snapshot.
-    drag: Signal<DragState>,
-    /// Monotonic token to invalidate stale long-press timers.
-    pub(super) drag_token: Signal<u64>,
-    /// Set when entering `Dragging` so the releasing `on_press` does not switch tabs.
-    pub(super) dragged: Signal<bool>,
-    /// The `tab_strip` frames (tab row and side bars, by `idx`), measured with the Bottom View.
-    pub(super) strip_at: Signal<[Option<Rect>; 4]>,
-    pub(super) strip_refs: [ElementRef; 4],
-    /// The Bottom View in the window, measured when a drag starts (None while hidden).
+    /// The Bottom View in the window, measured when layout settles (None while hidden).
     shown_at: Signal<Option<Rect>>,
     view_ref: ElementRef,
     /// The parts on a side and the tab row's column, measured with the Bottom View (by `idx`).
@@ -128,11 +119,6 @@ impl Bottom {
             names: signal(Vec::new()),
             renaming: signal(None),
             rename_text: signal(String::new()),
-            drag: signal(DragState::Idle),
-            drag_token: signal(0),
-            dragged: signal(false),
-            strip_at: signal([None; 4]),
-            strip_refs: [element_ref(), element_ref(), element_ref(), element_ref()],
             shown_at: signal(None),
             view_ref: element_ref(),
             part_at: signal([None; 4]),
@@ -196,19 +182,6 @@ pub fn focus_part(w: Ws, k: FpTab) {
     if w.bottom.focused.get_untracked() != k {
         w.bottom.focused.set(k);
     }
-}
-
-/// The group currently being dragged, if any.
-pub(super) fn dragging_group(w: Ws) -> Option<FpTab> {
-    match w.bottom.drag.get() {
-        DragState::Dragging { group, .. } => Some(group),
-        _ => None,
-    }
-}
-
-/// Whether a group drag is currently active (`Dragging`).
-pub(super) fn is_dragging(w: Ws) -> bool {
-    dragging_group(w).is_some()
 }
 
 /// The open group, made right: a group in its tabs and there. The first one in `order` that is, else Focus.
@@ -326,8 +299,8 @@ pub fn install(w: Ws) {
     effect(move || {
         let mut l = w.bottom.layout.get();
         l.open = w.bottom.tab.get();
-        // Kept once a splitter or group drag is let go, not at every move of it.
-        if w.bottom.grab.with(|g| g.is_some()) || is_dragging(w) {
+        // Kept once a splitter is let go, not at every move of it.
+        if w.bottom.grab.with(|g| g.is_some()) {
             return;
         }
         crate::config_file::write_to(&layout_file(), &l.to_text());
@@ -341,9 +314,7 @@ pub fn install(w: Ws) {
         let _ = w.fp.tabs.get();
         let _ = w.bottom.lists.get();
         set_timeout(std::time::Duration::from_millis(16), move || {
-            if matches!(w.bottom.drag.get_untracked(), DragState::Idle) {
-                dnd::measure_view(w);
-            }
+            dnd::measure_view(w);
         });
     });
     auto_show(w);

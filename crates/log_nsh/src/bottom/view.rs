@@ -1,7 +1,7 @@
 //! What the Bottom View draws: the tab row, a part on a side with its bar,
 //! and a part's own window.
 
-use super::dnd::{bottom_touch, splitter};
+use super::dnd::{bottom_touch, drop_group, splitter};
 use super::layout::*;
 use super::*;
 use crate::bookmarks::{LIST_NAME_MAX, cancel_rename, close_list, commit_rename, list_name, new_list, open_list, start_rename};
@@ -96,13 +96,40 @@ fn btn(w: Ws, path: &'static str, label: impl Into<SharedString>, id: String, pr
         .flex_shrink_0()
         .label(label.into())
         .test_id(&id)
-        .on_press(move |e: &PressEvent| {
-            if swallow_drag(w) {
-                return;
-            }
-            press(w, e.page_position);
-        })
+        .on_press(move |e: &PressEvent| press(w, e.page_position))
         .child(icon(path, size::ICON_SM).text_color(rgb(pal::MUTED.get())))
+}
+
+/// The place icon of group `k` in the Bottom View: a quick click opens the
+/// places menu; dragging it carries its group through Native Shell's in-app
+/// drag and drop.
+fn place_btn(w: Ws, k: FpTab) -> View {
+    let id = format!("{}-place", id_of(k));
+    box_btn(size::BTN_SM, size::BTN_SM, radius::MD)
+        .flex_shrink_0()
+        .label(PLACE_DRAG_TIP)
+        .test_id(&id)
+        .drag_value(DragValue::new(k))
+        .drag_preview(drag_preview(k))
+        .on_press(move |e: &PressEvent| place_menu(w, k, e.page_position))
+        .child(icon(PLACE_ICON, size::ICON_SM).text_color(rgb(pal::MUTED.get())))
+}
+
+/// The native drag preview follows the pointer without a window-wide touch
+/// overlay.  A quick click never shows it: NSH cancels the press only when a
+/// drag has crossed its activation threshold.
+fn drag_preview(k: FpTab) -> View {
+    view()
+        .flex_row()
+        .items_center()
+        .px(px(sp::MD))
+        .py(px(sp::XS))
+        .bg(rgb(pal::BG.get()))
+        .border_1()
+        .border_color(rgb(pal::ACCENT.get()))
+        .rounded(px(radius::SM))
+        .opacity(0.95)
+        .child(ui(name_of(k)).text_color(rgb(pal::FG.get())).font_weight(font::weight::semibold()))
 }
 
 const SPLIT_ICON: &str = "M2 3h12v10H2z M8 3v10";
@@ -110,6 +137,7 @@ const DOCK_ICON: &str = "M2.5 4.5h8v8h-8z M5.5 4.5V2.5h8v8h-3";
 /// The place icon: a maximize sign (it opens the places menu, it resizes nothing).
 const PLACE_ICON: &str = "M2.5 6V2.5H6 M10 2.5h3.5V6 M13.5 10v3.5H10 M6 13.5H2.5V10";
 const PLACE_TIP: &str = "Move: left, right, new window";
+const PLACE_DRAG_TIP: &str = "Move: click for places, hold to drag";
 /// A tray with an arrow going up out of it: Export…
 const EXPORT_ICON: &str = "M8 10V2.5 M5.2 5.2 8 2.5l2.8 2.7 M3 9.5v4h10v-4";
 
@@ -145,7 +173,7 @@ fn actions(w: Ws, k: FpTab) -> View {
             v = v.child(crate::inspector::pretty_switch(w));
         }
     }
-    v.child(btn(w, PLACE_ICON, PLACE_TIP, format!("{id}-place"), move |w, at| place_menu(w, k, at)))
+    v.child(place_btn(w, k))
 }
 
 /// The tab row's height, and its tabs' (the row less its top inset).
@@ -167,7 +195,6 @@ fn strip() -> View {
 /// group (`open`), its buttons after one more rule. Nothing in it appears on hover, so the row
 /// never shifts under the pointer. The open group's box may narrow (the
 /// Inspector's "file · line" is cut short); the others keep their width.
-/// When `draggable` is true, its tab strip starts a group drag on touch.
 fn group_box(w: Ws, k: FpTab, tabs: Vec<View>, acts: Option<Rc<dyn Fn() -> View>>, open: bool, show_acts: impl Fn() -> bool + 'static) -> View {
     let id = id_of(k);
     let mut b = view()
@@ -178,13 +205,9 @@ fn group_box(w: Ws, k: FpTab, tabs: Vec<View>, acts: Option<Rc<dyn Fn() -> View>
         .border_t(px(1.0))
         .border_l(px(1.0))
         .border_r(px(1.0))
-        .border_color(move || rgb(if dragging_group(w) == Some(k) { pal::ACCENT.get() } else { pal::LINE.get() }))
+        .border_color(rgb(pal::LINE.get()))
         .bg(rgb(pal::DOCK.get()))
-        .opacity(move || if dragging_group(w) == Some(k) { 0.35_f32 } else { 1.0_f32 })
-        .test_id(&format!("bv-group-{id}"))
-        .child(when(move || dragging_group(w) == Some(k), move || {
-            view().test_id(&format!("bv-dragging-{}", id_of(k))).absolute().left(px(0.0)).top(px(0.0)).w(px(1.0)).h(px(1.0))
-        }));
+        .test_id(&format!("bv-group-{id}"));
     b = if open { b.flex_shrink(1.0).min_w(px(0.0)) } else { b.flex_shrink_0() };
     let mut tab_row_inner = view().flex_row().items_stretch().h_full();
     for (i, t) in tabs.into_iter().enumerate() {
@@ -203,16 +226,6 @@ fn group_box(w: Ws, k: FpTab, tabs: Vec<View>, acts: Option<Rc<dyn Fn() -> View>
         Some(a) if open => b.child(when(show_acts, move || view().flex_row().items_stretch().flex_shrink_0().child(rule()).child(a()))),
         _ => b,
     }
-}
-
-/// Consumes the `dragged` flag set when entering a group drag so the
-/// releasing `on_press` does not switch tabs.
-fn swallow_drag(w: Ws) -> bool {
-    if w.bottom.dragged.get_untracked() {
-        w.bottom.dragged.set(false);
-        return true;
-    }
-    false
 }
 
 /// The rule between two tabs of a box, and before its buttons: as tall as
@@ -346,12 +359,7 @@ fn tab_row(w: Ws) -> View {
                             group.push(
                                 focus_tab(w, i, t.number, tabs.len(), is_open, lit)
                                     .label("Focus Tab — the lines passing Filter and Search, looked through with its own Find")
-                                    .on_press(move || {
-                                        if swallow_drag(w) {
-                                            return;
-                                        }
-                                        crate::focus_pane::open_tab(w, i);
-                                    })
+                                    .on_press(move || crate::focus_pane::open_tab(w, i))
                                     .on_context_menu(move |e: &ContextMenuEvent| crate::focus_pane::tab_menu(w, i, e.page_position)),
                             );
                         }
@@ -365,12 +373,7 @@ fn tab_row(w: Ws) -> View {
                             group.push(
                                 tab_of(list_label(w, n, is_open, lit), id, is_open, lit, close)
                                     .label("Bookmarks — lines kept by hand, with a note")
-                                    .on_press(move |e: &PressEvent| {
-                                        if swallow_drag(w) {
-                                            return;
-                                        }
-                                        press_list(w, n, e, || open_list(w, n));
-                                    })
+                                    .on_press(move |e: &PressEvent| press_list(w, n, e, || open_list(w, n)))
                                     .on_context_menu(move |e: &ContextMenuEvent| list_menu(w, n, e.page_position)),
                             );
                         }
@@ -381,12 +384,7 @@ fn tab_row(w: Ws) -> View {
                             group.push(
                                 tab(ui(name_of(k)), format!("bv-tab-{}", id_of(k)), in_group, lit, None)
                                     .label(tip)
-                                    .on_press(move || {
-                                        if swallow_drag(w) {
-                                            return;
-                                        }
-                                        open_on(w, k);
-                                    })
+                                    .on_press(move || open_on(w, k))
                                     .on_context_menu(move |e: &ContextMenuEvent| place_menu(w, k, e.page_position)),
                             );
                         }
@@ -447,9 +445,6 @@ fn group_tabs(w: Ws, k: FpTab, side: bool) -> View {
         match k {
             FpTab::Terminal | FpTab::Inspector => {
                 tabs.push(tab(ui(name_of(k)), format!("{}-name", id_of(k)), true, lit, None).on_press(move || {
-                    if swallow_drag(w) {
-                        return;
-                    }
                     focus_part(w, k);
                     if k == FpTab::Terminal {
                         crate::terminal::focus(w);
@@ -462,9 +457,6 @@ fn group_tabs(w: Ws, k: FpTab, side: bool) -> View {
                 for (i, t) in all.iter().enumerate() {
                     let open = i == active;
                     tabs.push(focus_tab(w, i, t.number, all.len(), open, lit).on_press(move || {
-                        if swallow_drag(w) {
-                            return;
-                        }
                         focus_part(w, k);
                         crate::focus_pane::switch_tab(w, i)
                     }));
@@ -479,9 +471,6 @@ fn group_tabs(w: Ws, k: FpTab, side: bool) -> View {
                     let id = if n == 1 { "fp-bookmarks".to_string() } else { format!("fp-bookmarks-{n}") };
                     let close: Close = Some(many.then(|| (format!("bm-list-{n}-close"), Box::new(move || close_list(w, n)) as Box<dyn Fn()>)));
                     tabs.push(tab_of(list_label(w, n, open, lit), id, open, lit, close).on_press(move |e: &PressEvent| {
-                        if swallow_drag(w) {
-                            return;
-                        }
                         focus_part(w, k);
                         press_list(w, n, e, || w.bottom.list.set(n))
                     }).on_context_menu(move |e: &ContextMenuEvent| list_menu(w, n, e.page_position)));
@@ -489,10 +478,7 @@ fn group_tabs(w: Ws, k: FpTab, side: bool) -> View {
             }
         }
         let acts = acts.clone();
-        untracked(move || {
-            let gb = group_box(w, k, tabs, acts, true, lit);
-            if side { gb.element_ref(&w.bottom.strip_refs[idx(k)]) } else { gb }
-        })
+        untracked(move || group_box(w, k, tabs, acts, true, lit))
     }))
 }
 
@@ -577,6 +563,12 @@ pub fn bottom_view(w: Ws) -> impl IntoElement {
             .flex_col()
             .test_id("focus")
             .element_ref(&w.bottom.view_ref)
+            .can_drop(|value: &DragValue| value.downcast_ref::<FpTab>().is_some())
+            .on_drop(move |event: &DragEvent| {
+                if let Some(&group) = event.value.downcast_ref::<FpTab>() {
+                    drop_group(w, group, event.position.x.0, event.position.y.0);
+                }
+            })
             .on_touch(move |e: &TouchEvent| bottom_touch(w, e))
             .child(splitter(w, true, "Drag to resize the Bottom View", "bv-splitter", move || Grab::Bottom(w.bottom.layout.with_untracked(|l| l.bottom_h)), |g| matches!(g, Grab::Bottom(_))).top(move || px(if split.get() { 0.0 } else { -3.0 })))
             .child(view().flex_1().min_h(px(0.0)).flex_row().child(dynamic(move || {

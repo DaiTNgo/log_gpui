@@ -1,5 +1,5 @@
-//! Dragging a part's ⋮⋮ onto a place of the Bottom View, and the splitters
-//! (the Bottom View's top edge, a side part's edge, the docks' inner edges).
+//! Bottom View drop placement and the splitters (the Bottom View's top edge,
+//! a side part's edge, the docks' inner edges).
 
 use super::layout::*;
 use super::*;
@@ -26,33 +26,7 @@ const SPLITTER_LINE: f32 = 2.0;
 const ABOVE_KEEP_H: f32 = 220.0;
 const BETWEEN_DOCKS_W: f32 = 360.0;
 
-/// Group drag activation and live relayout thresholds.
-const DRAG_SLOP: f32 = 8.0;
-const LONG_PRESS_MS: u64 = 200;
 const MERGE_INSET: f32 = 24.0;
-
-/// State machine for dragging a group box (`fp`, `bm`, `term`, `insp`).
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) enum DragState {
-    Idle,
-    Pending { group: FpTab, x0: f32, y0: f32, token: u64 },
-    Dragging {
-        group: FpTab,
-        x: f32,
-        y: f32,
-        snap_layout: Layout,
-        snap_tab: FpTab,
-    },
-}
-
-fn drag_label(k: FpTab) -> &'static str {
-    match k {
-        FpTab::Focus => "Focus",
-        FpTab::Bookmarks => "Bookmarks",
-        FpTab::Terminal => "Terminal",
-        FpTab::Inspector => "Inspector",
-    }
-}
 
 /// What a held splitter moves, and its size when it was taken (a side
 /// part's: which, and whether it is on the left, where the splitter is its right edge).
@@ -99,8 +73,8 @@ fn measure_gen(w: Ws, r: ElementRef, meas_gen: u32, remaining: std::rc::Rc<std::
     });
 }
 
-/// Measures where the Bottom View, its side parts, tab column, tab-rail
-/// group boxes, and draggable `tab_strip`s are in the window, guarded by `meas_gen`.
+/// Measures where the Bottom View, its side parts, tab column, and tab-rail
+/// group boxes are in the window, guarded by `meas_gen`.
 pub(super) fn measure_view(w: Ws) {
     let b = w.bottom;
     let meas_gen = b.meas_gen.get_untracked().wrapping_add(1);
@@ -126,7 +100,6 @@ fn measure_view_gen(w: Ws, meas_gen: u32) {
     if !w.focus_open.get_untracked() {
         b.part_at.set([None; 4]);
         b.group_at.set([None; 4]);
-        b.strip_at.set([None; 4]);
         b.center_at.set(None);
         b.shown_at.set(None);
         b.meas_ready.set(meas_gen);
@@ -138,20 +111,19 @@ fn measure_view_gen(w: Ws, meas_gen: u32) {
         let tab_groups: Vec<FpTab> = l.order.into_iter().filter(|&k| present(w, k) && l.place(k) == Place::Tab).collect();
         (left, right, center, tab_groups)
     });
-    let strip_groups: Vec<FpTab> = left.iter().copied().chain(right.iter().copied()).collect();
+    let side_groups: Vec<FpTab> = left.iter().copied().chain(right.iter().copied()).collect();
     if !center {
         b.center_at.set(None);
     }
     for k in KINDS {
-        if !strip_groups.contains(&k) {
+        if !side_groups.contains(&k) {
             b.part_at.update(|a| a[idx(k)] = None);
-            b.strip_at.update(|a| a[idx(k)] = None);
         }
         if !tab_groups.contains(&k) {
             b.group_at.update(|a| a[idx(k)] = None);
         }
     }
-    let total = 1 + left.len() + right.len() + usize::from(center) + tab_groups.len() + strip_groups.len();
+    let total = 1 + left.len() + right.len() + usize::from(center) + tab_groups.len();
     let remaining = std::rc::Rc::new(std::cell::Cell::new(total));
     measure_gen(w, b.view_ref, meas_gen, remaining.clone(), move |r| b.shown_at.set(r));
     for k in left.into_iter().chain(right) {
@@ -162,9 +134,6 @@ fn measure_view_gen(w: Ws, meas_gen: u32) {
     }
     for k in tab_groups {
         measure_gen(w, b.group_refs[idx(k)], meas_gen, remaining.clone(), move |r| b.group_at.update(|a| a[idx(k)] = r));
-    }
-    for k in strip_groups {
-        measure_gen(w, b.strip_refs[idx(k)], meas_gen, remaining.clone(), move |r| b.strip_at.update(|a| a[idx(k)] = r));
     }
 }
 
@@ -202,10 +171,10 @@ fn bump_meas_gen_and_share(w: Ws) {
     share_widths(w);
 }
 
-/// Direction A+ live relayout solver: reorders tab-rail groups, detaches to
+/// Resolves one dropped group: reorders tab-rail groups, detaches to
 /// Left/Right, swaps side columns, flips side columns around a sole Tab anchor,
-/// and merges side columns back into Tab while dragging.
-fn live_relayout(w: Ws, k: FpTab, x: f32, y: f32) {
+/// and merges side columns back into Tab.
+fn apply_drop_layout(w: Ws, k: FpTab, x: f32, y: f32) {
     let b = w.bottom;
     let Some(bv) = b.shown_at.get_untracked() else { return };
     if y < bv.y - 24.0 || y > bv.y + bv.h + 24.0 {
@@ -398,58 +367,20 @@ fn live_relayout(w: Ws, k: FpTab, x: f32, y: f32) {
     }
 }
 
-/// Cancels an active or pending group drag, restoring the initial snapshot if
-/// `Dragging` was active.
-pub(super) fn cancel_drag(w: Ws) {
-    let b = w.bottom;
-    let prev = b.drag.get_untracked();
-    b.drag_token.set(b.drag_token.get_untracked().wrapping_add(1));
-    if let DragState::Dragging { snap_layout, snap_tab, .. } = prev {
-        b.layout.set(snap_layout);
-        b.tab.set(snap_tab);
-    }
-    b.drag.set(DragState::Idle);
-    b.dragged.set(false);
+/// Commits the layout chosen by Native Shell's in-app drag and drop.  The
+/// event position is relative to the Bottom View; the existing placement
+/// solver deliberately works in window coordinates, where its measurements
+/// live.
+pub(super) fn drop_group(w: Ws, k: FpTab, x: f32, y: f32) {
+    let Some(view) = w.bottom.shown_at.get_untracked() else { return };
+    apply_drop_layout(w, k, view.x + x, view.y + y);
 }
 
 fn inside(r: Rect, x: f32, y: f32) -> bool {
     x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
 }
 
-fn enter_dragging(w: Ws, group: FpTab, x: f32, y: f32) {
-    let b = w.bottom;
-    b.drag.set(DragState::Dragging {
-        group,
-        x,
-        y,
-        snap_layout: b.layout.get_untracked(),
-        snap_tab: b.tab.get_untracked(),
-    });
-    b.dragged.set(true);
-}
-
-fn start_pending(w: Ws, k: FpTab, x: f32, y: f32) {
-    let b = w.bottom;
-    b.dragged.set(false);
-    if b.renaming.get_untracked().is_some() {
-        return;
-    }
-    let token = b.drag_token.get_untracked().wrapping_add(1);
-    b.drag_token.set(token);
-    b.drag.set(DragState::Pending { group: k, x0: x, y0: y, token });
-    set_timeout(std::time::Duration::from_millis(LONG_PRESS_MS), move || {
-        if b.drag_token.get_untracked() != token || b.renaming.get_untracked().is_some() {
-            return;
-        }
-        if let DragState::Pending { group, x0, y0, .. } = b.drag.get_untracked() {
-            enter_dragging(w, group, x0, y0);
-        }
-    });
-}
-
-/// Touch handler attached to the stable `bottom_view` container (`id:focus`)
-/// so `Move`, `End`, and `Cancel` continue arriving even when `live_relayout`
-/// rebuilds `tab_row` or `side_part`.
+/// Touch handler on the Bottom View that records the part pressed in.
 pub(super) fn bottom_touch(w: Ws, e: &TouchEvent) {
     let Some(p) = e.points.first() else { return };
     let (x, y) = (p.page.x.0, p.page.y.0);
@@ -469,53 +400,8 @@ pub(super) fn bottom_touch(w: Ws, e: &TouchEvent) {
                     }
                 }
             }
-            let group_at = b.group_at.get_untracked();
-            let strip_at = b.strip_at.get_untracked();
-            if let Some(k) = KINDS.into_iter().find(|&k| group_at[idx(k)].or(strip_at[idx(k)]).is_some_and(|r| inside(r, x, y))) {
-                start_pending(w, k, x, y);
-            }
         }
-        TouchPhase::Move => match b.drag.get_untracked() {
-            DragState::Idle => {}
-            DragState::Pending { group, x0, y0, .. } => {
-                if (x - x0).hypot(y - y0) >= DRAG_SLOP {
-                    enter_dragging(w, group, x, y);
-                }
-            }
-            DragState::Dragging { group, snap_layout, snap_tab, .. } => {
-                b.drag.set(DragState::Dragging { group, x, y, snap_layout, snap_tab });
-                if b.meas_ready.get_untracked() == b.meas_gen.get_untracked() {
-                    live_relayout(w, group, x, y);
-                }
-            }
-        },
-        TouchPhase::End => end_drag(w),
-        TouchPhase::Cancel => cancel_drag(w),
-    }
-}
-
-fn end_drag(w: Ws) {
-    let b = w.bottom;
-    b.drag_token.set(b.drag_token.get_untracked().wrapping_add(1));
-    b.drag.set(DragState::Idle);
-}
-
-fn overlay_touch(w: Ws, e: &TouchEvent) {
-    let Some(p) = e.points.first() else { return };
-    let (x, y) = (p.page.x.0, p.page.y.0);
-    let b = w.bottom;
-    match e.phase {
-        TouchPhase::Move => {
-            if let DragState::Dragging { group, snap_layout, snap_tab, .. } = b.drag.get_untracked() {
-                b.drag.set(DragState::Dragging { group, x, y, snap_layout, snap_tab });
-                if b.meas_ready.get_untracked() == b.meas_gen.get_untracked() {
-                    live_relayout(w, group, x, y);
-                }
-            }
-        }
-        TouchPhase::End => end_drag(w),
-        TouchPhase::Cancel => cancel_drag(w),
-        TouchPhase::Start => {}
+        TouchPhase::Move | TouchPhase::End | TouchPhase::Cancel => {}
     }
 }
 
@@ -631,63 +517,12 @@ pub(super) fn splitter(w: Ws, rows: bool, label: &'static str, id: &str, start: 
         .child(line)
 }
 
-/// While a splitter or group is held, its pointer over the whole window
-/// (and `Escape` to cancel a group drag).
+/// While a splitter is held, keep its resize cursor over the whole window.
 pub fn grab_cursor(w: Ws) -> impl IntoElement {
-    when(move || w.bottom.grab.with(|g| g.is_some()) || is_dragging(w), move || {
-        let dragging = untracked(|| is_dragging(w));
-        let cursor = if dragging {
-            Cursor::Grabbing
-        } else {
-            let rows = w.bottom.grab.with_untracked(|g| matches!(g, Some((Grab::Bottom(_), ..))));
-            if rows { Cursor::RowResize } else { Cursor::ColResize }
-        };
-        if dragging {
-            on_key_with("escape", KeyOptions { when: nsh_core::keymap::When::Always, ..KeyOptions::default() }, move |_| cancel_drag(w));
-        }
-        let v = view().absolute().left(px(0.0)).right(px(0.0)).top(px(0.0)).bottom(px(0.0)).cursor(cursor).test_id("grab-cursor");
-        if dragging {
-            let proxy = view()
-                .absolute()
-                .left(move || px(match w.bottom.drag.get() {
-                    DragState::Dragging { x, .. } => x - 120.0,
-                    _ => 0.0,
-                }))
-                .top(move || px(match w.bottom.drag.get() {
-                    DragState::Dragging { y, .. } => y - 16.0,
-                    _ => 0.0,
-                }))
-                .w(px(240.0))
-                .h(px(32.0))
-                .items_center()
-                .justify_center()
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .px(px(sp::MD))
-                        .py(px(sp::XS))
-                        .bg(rgb(pal::BG.get()))
-                        .border(px(1.5))
-                        .border_color(rgb(pal::ACCENT.get()))
-                        .rounded(px(radius::SM))
-                        .opacity(0.95)
-                        .test_id("bv-drag-proxy")
-                        .child(
-                            ui(move || match w.bottom.drag.get() {
-                                DragState::Dragging { group, .. } => SharedString::from(drag_label(group)),
-                                _ => SharedString::default(),
-                            })
-                            .text_color(rgb(pal::FG.get()))
-                            .font_weight(font::weight::semibold()),
-                        ),
-                );
-            v.on_touch(move |e: &TouchEvent| overlay_touch(w, e))
-                .on_mouse_up(move |_: &MouseEvent| end_drag(w))
-                .child(proxy)
-        } else {
-            v
-        }
+    when(move || w.bottom.grab.with(|g| g.is_some()), move || {
+        let rows = w.bottom.grab.with_untracked(|g| matches!(g, Some((Grab::Bottom(_), ..))));
+        let cursor = if rows { Cursor::RowResize } else { Cursor::ColResize };
+        view().absolute().left(px(0.0)).right(px(0.0)).top(px(0.0)).bottom(px(0.0)).cursor(cursor).test_id("grab-cursor")
     })
 }
 

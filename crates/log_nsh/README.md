@@ -1,6 +1,6 @@
 # log_nsh
 
-The log viewer's UI in Rust on Native Shell (nsh 0.9.0), next to `log_gpui` (ADR 0018, task 4.1 of
+The log viewer's UI in Rust on Native Shell (nsh 0.10.0), next to `log_gpui` (ADR 0018, task 4.1 of
 `openspec/changes/migrate-to-native-shell`). So far: the workspace of the redesign canvas ("01b"): title bar, left
 dock, tab bar, view bar (Search, Go to time), Open files (⌘O: the app's own picker with Recent,
 folder browsing with ticks, globs and "Browse this Mac…"), one tab per Static Log Space whose files are
@@ -19,7 +19,7 @@ cargo test --test smoke            # only the smoke test
 nsh package --target macos         # (not run for this crate yet)
 ```
 
-`nsh` is the CLI (`nsh --version`: 0.9.0). Keep the `nsh-*` crates in `Cargo.toml` at its version.
+`nsh` is the CLI (`nsh --version`: 0.10.0). Keep the `nsh-*` crates in `Cargo.toml` at its version.
 
 **Build dir.** Cargo builds into `crates/log_nsh/target` unless told otherwise; the tracked
 `.cargo/config.toml` sets no `target-dir` (it must work on CI and other machines). To share one
