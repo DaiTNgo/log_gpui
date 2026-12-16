@@ -6,11 +6,11 @@
 use crate::file::{GoTo, ParsedRow, Stats, clock, clock_ms};
 use log_core::filter_index::{ViewIndex, ViewIndexRead};
 use log_core::log_format::{FormatChoice, LogFormat};
-use log_core::space_view::{ParsedFile, build_space_view};
+use log_core::space_view::{ParsedFile, build_space_view_with_offsets};
 use log_core::text_metrics::text_cells;
 use log_core::view_data::{BoundRows, ViewData};
 use log_core::workspace::log_space::LogFile;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -29,6 +29,14 @@ pub struct SpaceFile {
     /// Most of its lines do not match the Log Format of its Log Space (of
     /// several files): its row in the sidebar carries a warning.
     pub mismatch: bool,
+    /// Its lines are held in memory (a Live file: `SpaceFile::read`), not
+    /// read from `path`: read again with another Log Format from those
+    /// bytes, never from `path`.
+    held: bool,
+    /// Its Clock Offset in µs (a Live Log Space's Device Clock Offset, 0 in
+    /// any other): added to the time of its lines when the rows are ordered
+    /// and when Time Range, Go to Time and Time Delta read it.
+    offset_us: i64,
 }
 
 /// The Log Format a Log Space reads its lines with (ADR-0022), and the
@@ -73,6 +81,11 @@ pub struct Space {
     /// Each file shown alone (a click on it in the sidebar), made the first
     /// time it is asked for, from the file as already read.
     alone: Vec<OnceLock<Arc<Space>>>,
+    /// The Log Format each file reads with when shown alone (ADR-0029),
+    /// worked out when the space is made: its Source File's Log Format, else
+    /// its File's Own (None: Auto-detect). Differs from `reading.format` in
+    /// a Log Space of several files: `alone` then reads the file again.
+    alone_formats: Vec<Option<LogFormat>>,
     /// Each row's level as the ruler counts it (0 other, 1 warn, 2 error), so
     /// rows added at the end are counted without reading the others again.
     /// Shared with the build it was appended to (`appended`).
@@ -181,12 +194,18 @@ impl SpaceFile {
     /// A file already read (the lines a Live file holds), called `name`;
     /// `path` is what it is known by (`prod-2:/var/log/api/app.log`).
     pub fn read(name: String, path: PathBuf, parsed: ParsedFile) -> Self {
-        Self { source: Arc::from(name.as_str()), name, path, parsed, missing: false, mismatch: false }
+        Self { source: Arc::from(name.as_str()), name, path, parsed, missing: false, mismatch: false, held: true, offset_us: 0 }
+    }
+
+    /// The same file with Clock Offset `ms` (milliseconds; 0: none).
+    pub fn with_clock_offset_ms(mut self, ms: i64) -> Self {
+        self.offset_us = ms.saturating_mul(1000);
+        self
     }
 
     /// The same file, for another Log Space made from it.
     fn again(&self) -> Self {
-        Self { name: self.name.clone(), source: self.source.clone(), path: self.path.clone(), parsed: self.parsed.clone(), missing: self.missing, mismatch: self.mismatch }
+        Self { name: self.name.clone(), source: self.source.clone(), path: self.path.clone(), parsed: self.parsed.clone(), missing: self.missing, mismatch: self.mismatch, held: self.held, offset_us: self.offset_us }
     }
 
     pub fn line_count(&self) -> usize {
@@ -306,8 +325,24 @@ impl Space {
 
     /// As [`Space::open_named`], with the Log Formats of `lib`.
     pub fn open_in(lib: &[LogFormat], name: String, paths: &[PathBuf], names: &[String], kept: Option<FormatChoice>, buckets: usize, labels: usize) -> io::Result<Self> {
+        Self::open_in_with(lib, name, paths, names, kept, &BTreeMap::new(), buckets, labels)
+    }
+
+    /// As [`Space::open_in`], with the Source File's Log Format of the files
+    /// kept (`file_formats`, by the file's place in `paths`, ADR-0029): a
+    /// file shown alone reads with it, else with its File's Own Log Format
+    /// (`alone`); a Log Space of one file reads that file so. With two files
+    /// or more the whole Log Space reads with its own Log Format (`kept`)
+    /// whatever `file_formats` holds.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_in_with(lib: &[LogFormat], name: String, paths: &[PathBuf], names: &[String], kept: Option<FormatChoice>, file_formats: &BTreeMap<usize, FormatChoice>, buckets: usize, labels: usize) -> io::Result<Self> {
         let own: Vec<Option<LogFormat>> = paths.iter().map(|p| crate::formats::format_for(lib, p)).collect();
-        let own_refs: Vec<Option<&LogFormat>> = own.iter().map(Option::as_ref).collect();
+        // What each file reads with shown alone: its Source File's Log Format, else its own.
+        let alone_formats: Vec<Option<LogFormat>> = own.iter().enumerate().map(|(i, o)| log_core::log_format::alone_format(lib, file_formats.get(&i), o.as_ref()).cloned()).collect();
+        // A Log Space of one file reads it as it is shown alone. Of several it reads with its
+        // own (`kept`), the first file's as it reads alone when it has none yet: the columns
+        // a file had when it was the only one stay.
+        let own_refs: Vec<Option<&LogFormat>> = alone_formats.iter().map(Option::as_ref).collect();
         let (applied, kept) = log_core::log_format::space_format(lib, kept.as_ref(), &own_refs);
         let reading = Reading::of(applied.cloned(), kept);
         let mut parsed = Vec::new();
@@ -331,14 +366,23 @@ impl Space {
         let mut given: Vec<String> = names.iter().take(paths.len()).cloned().collect();
         let rest = file_names(&paths[given.len()..], &given);
         given.extend(rest);
-        let files = parsed.into_iter().zip(given).map(|((path, parsed, missing), name)| SpaceFile { source: Arc::from(name.as_str()), name, path, parsed, missing, mismatch: false }).collect();
-        Ok(Self::of(name, files, reading, buckets, labels))
+        let files = parsed.into_iter().zip(given).map(|((path, parsed, missing), name)| SpaceFile { source: Arc::from(name.as_str()), name, path, parsed, missing, mismatch: false, held: false, offset_us: 0 }).collect();
+        Ok(Self::of_with(name, files, reading, Some(alone_formats), buckets, labels))
     }
 
     /// A Log Space of files already read: merged by timestamp, then counted.
     /// In a Log Space of several files, a file most of whose lines its Log
     /// Format does not match is marked (`mismatch`).
-    fn of(name: String, mut files: Vec<SpaceFile>, reading: Reading, buckets: usize, labels: usize) -> Self {
+    fn of(name: String, files: Vec<SpaceFile>, reading: Reading, buckets: usize, labels: usize) -> Self {
+        Self::of_with(name, files, reading, None, buckets, labels)
+    }
+
+    /// [`Space::of`] with the Log Format each file reads with when shown
+    /// alone, in the order of `files` (`alone_formats`; None: every file
+    /// reads as the space does, so a file shown alone is not read again).
+    fn of_with(name: String, mut files: Vec<SpaceFile>, reading: Reading, alone_formats: Option<Vec<Option<LogFormat>>>, buckets: usize, labels: usize) -> Self {
+        let mut alone_formats = alone_formats.unwrap_or_else(|| files.iter().map(|_| reading.format.clone()).collect());
+        alone_formats.resize(files.len(), reading.format.clone());
         if files.len() > 1 {
             if let Some(f) = &reading.format {
                 for file in files.iter_mut().filter(|x| !x.missing) {
@@ -350,18 +394,21 @@ impl Space {
         // A file opened twice (same path) is there once, the first time.
         let mut logs: Vec<LogFile> = Vec::new();
         let mut ordered = Vec::new();
-        for sf in files {
+        let mut alone_ordered = Vec::new();
+        for (sf, alone_format) in files.into_iter().zip(alone_formats) {
             let log = LogFile::from_path(&sf.path.to_string_lossy());
             if !logs.iter().any(|l| l.file_id == log.file_id) {
                 logs.push(log);
                 ordered.push(sf);
+                alone_ordered.push(alone_format);
             }
         }
-        let built = build_space_view(&logs.iter().zip(&ordered).map(|(l, sf)| (l, &sf.parsed)).collect::<Vec<_>>());
+        let offsets_us: Vec<i64> = ordered.iter().map(|sf| sf.offset_us).collect();
+        let built = build_space_view_with_offsets(&logs.iter().zip(&ordered).map(|(l, sf)| (l, &sf.parsed)).collect::<Vec<_>>(), &offsets_us);
         let parsed = logs.into_iter().zip(&ordered).map(|(l, sf)| (l.file_id, sf.parsed.clone())).collect();
         let alone = ordered.iter().map(|_| OnceLock::new()).collect();
         let lineage = LINEAGE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut out = Self { name, files: ordered, view: built.view, parsed, index: built.index, stats: Stats::default(), buckets, labels, alone, levels: Levels::default(), lineage, widest: 0, reading };
+        let mut out = Self { name, files: ordered, view: built.view, parsed, index: built.index, stats: Stats::default(), buckets, labels, alone, alone_formats: alone_ordered, levels: Levels::default(), lineage, widest: 0, reading };
         let mut levels = Levels::default();
         out.stats = out.count(0, Stats::default(), &mut levels);
         out.levels = levels;
@@ -374,6 +421,12 @@ impl Space {
         Self::of(name, files, reading, buckets, labels)
     }
 
+    /// [`Space::of_read`] with the Log Format each file reads with when shown
+    /// alone (`alone_formats`, in the order of `files`): a Live Log Space's.
+    pub fn of_read_with(name: String, files: Vec<SpaceFile>, reading: Reading, alone_formats: Vec<Option<LogFormat>>, buckets: usize, labels: usize) -> Self {
+        Self::of_with(name, files, reading, Some(alone_formats), buckets, labels)
+    }
+
     /// The space with the lines its files took since it was made: file `i`
     /// had `had[i]` lines then. The new rows only are placed and counted:
     /// they go after the rows there are, merged among themselves by time.
@@ -381,7 +434,7 @@ impl Space {
     /// columns changed: then only a build from scratch places it.
     pub fn appended(&self, had: &[usize]) -> Option<Self> {
         use log_core::filter_index::ViewIndex;
-        use log_core::index::meta::flags::HAS_TIME;
+        use log_core::index::meta::{NO_TIME, flags::HAS_TIME};
         let many = self.files.len() > 1;
         // (time, file, line) of each new line.
         let mut new: Vec<(f64, usize, usize)> = Vec::new();
@@ -397,7 +450,9 @@ impl Space {
                 if many && meta.flags & HAS_TIME == 0 && meta.parent_dist == 0 {
                     return None;
                 }
-                new.push((meta.ts_us as f64 / 1e6, i, line));
+                // The time it sorts by: its own plus its file's Clock Offset.
+                let at = if meta.ts_us == NO_TIME { meta.ts_us } else { meta.ts_us.saturating_add(f.offset_us) };
+                new.push((at as f64 / 1e6, i, line));
             }
         }
         let before = self.len();
@@ -425,14 +480,16 @@ impl Space {
         };
         let files = self.files.iter().map(SpaceFile::again).collect::<Vec<_>>();
         // A file shown alone that was made: its new lines added too (the
-        // same when it has none), so it is not made and counted again.
+        // same when it has none), so it is not made and counted again. One
+        // read again with its own Log Format (`alone_formats`) is not: it
+        // was read from the file as it was, so it is read again when asked.
         let alone = self
             .alone
             .iter()
             .enumerate()
             .map(|(i, cell)| {
                 let next = OnceLock::new();
-                if let Some(one) = cell.get() {
+                if let Some(one) = cell.get().filter(|_| !self.alone_is_read_again(i)) {
                     let grown = if had.get(i) == Some(&self.files[i].line_count()) { Some(one.clone()) } else { one.appended(&had[i..=i]).map(Arc::new) };
                     if let Some(s) = grown {
                         let _ = next.set(s);
@@ -451,6 +508,7 @@ impl Space {
             buckets: self.buckets,
             labels: self.labels,
             alone,
+            alone_formats: self.alone_formats.clone(),
             levels: Levels::default(),
             lineage: self.lineage,
             widest: 0,
@@ -472,16 +530,83 @@ impl Space {
     /// File `i` shown alone: its rows only, counted on their own, read from
     /// the file as it was read for this space (blocking the first time: the
     /// rows are counted). A one-file space is its own view of the file.
+    ///
+    /// The file is shown with the Log Format it reads with alone
+    /// ([`Space::alone_reading`], ADR-0029). When that is the Log Space's it
+    /// is the file as this space read it; when another, the file is read
+    /// again with it (blocking: Indexing, through the Index Cache that
+    /// keeps a file's Line Index by Log Format). Either way it is made once
+    /// and kept until this space is let go.
     pub fn alone(&self, i: usize) -> Option<Arc<Space>> {
         let f = self.files.get(i)?;
         let cell = self.alone.get(i)?;
-        Some(
-            cell.get_or_init(|| {
-                // Its lines as this space read them: with this space's Log Format.
-                Arc::new(Self::of(f.name.clone(), vec![f.again()], self.reading.clone(), self.buckets, self.labels))
-            })
-            .clone(),
-        )
+        Some(cell.get_or_init(|| Arc::new(self.read_alone(i, f))).clone())
+    }
+
+    /// The Log Format file `i` reads with when shown alone (None: Auto-detect,
+    /// or no such file): its Source File's Log Format, else its File's Own.
+    pub fn alone_reading(&self, i: usize) -> Option<&LogFormat> {
+        self.alone_formats.get(i).and_then(Option::as_ref)
+    }
+
+    /// Whether showing file `i` alone reads it again: its Log Format differs
+    /// from the one this space reads with.
+    fn alone_is_read_again(&self, i: usize) -> bool {
+        let same = |a: &Option<LogFormat>, b: &Option<LogFormat>| a.as_ref().map(|f| &f.id) == b.as_ref().map(|f| &f.id);
+        self.alone_formats.get(i).is_some_and(|f| !same(f, &self.reading.format))
+    }
+
+    /// Whether `alone(i)` has work to do: the file is read again with its
+    /// own Log Format and that was not done yet. False once it is made (a
+    /// file shown again at once) and for a file read as this space reads it.
+    pub fn alone_needs_read(&self, i: usize) -> bool {
+        self.alone.get(i).is_some_and(|c| c.get().is_none()) && self.alone_is_read_again(i)
+    }
+
+    /// Whether Log Format ids `formats` are what each file reads with alone
+    /// here, in order: a Live build is added to only while they hold.
+    pub fn alone_formats_are(&self, formats: &[Option<LogFormat>]) -> bool {
+        self.alone_formats.len() == formats.len() && self.alone_formats.iter().zip(formats).all(|(a, b)| a.as_ref().map(|f| &f.id) == b.as_ref().map(|f| &f.id))
+    }
+
+    /// File `i` as a space of its own, read with `alone_formats[i]`.
+    fn read_alone(&self, i: usize, f: &SpaceFile) -> Space {
+        if !self.alone_is_read_again(i) {
+            // Its lines as this space read them: with this space's Log Format.
+            return Self::of(f.name.clone(), vec![f.again()], self.reading.clone(), self.buckets, self.labels);
+        }
+        let format = self.alone_formats[i].clone();
+        let reading = Reading::of(format.clone(), self.reading.kept.clone());
+        let mut file = f.again();
+        file.mismatch = false;
+        if !f.missing {
+            let t = std::time::Instant::now();
+            let again = if f.held {
+                // A Live file's lines are in memory: indexed again from those bytes.
+                match f.parsed.indexed.as_ref() {
+                    Some(held) => log_core::index::file::IndexedFile::index_now(held.source.clone(), crate::formats::options_of(format.as_ref())).map(|x| {
+                        let mut p = ParsedFile::from_indexed(x);
+                        p.raw_breaks = f.parsed.raw_breaks.clone();
+                        p
+                    }).map_err(io::Error::other),
+                    None => Ok(f.parsed.clone()),
+                }
+            } else {
+                let along: Vec<PathBuf> = self.files.iter().map(|x| x.path.clone()).collect();
+                crate::formats::parsed_along(&f.path, format.as_ref(), &along)
+            };
+            file.parsed = match again {
+                Ok(p) => {
+                    log::info!("read {} again with its own Log Format: {} lines in {:.2?}", f.path.display(), p.len(), t.elapsed());
+                    p
+                }
+                Err(e) => {
+                    log::warn!("read file failed: {} ({}): {}", log_core::fail::file_name(&f.path), f.path.display(), log_core::fail::describe(&e));
+                    ParsedFile::failed(format!("{}: {e}", f.path.display()))
+                }
+            };
+        }
+        Self::of_with(f.name.clone(), vec![file], reading, Some(vec![format]), self.buckets, self.labels)
     }
 
     pub fn len(&self) -> usize {
@@ -559,11 +684,12 @@ impl Space {
 
     /// Row `n`'s own time (µs, `None` when it has none of its own) and
     /// whether it is a Continuation Line, from the Line Index: nothing is read.
+    /// The time is the adjusted one: the time in the file plus its file's Clock Offset.
     pub fn row_time(&self, n: usize) -> Option<(Option<i64>, bool)> {
         use log_core::index::meta::flags::OWN_TS;
         let (f, line) = self.at(n)?;
         let m = self.files.get(f)?.parsed.indexed.as_ref()?.meta(line)?;
-        let own = (m.has_time() && m.flags & OWN_TS != 0).then_some(m.ts_us);
+        let own = (m.has_time() && m.flags & OWN_TS != 0).then_some(m.ts_us.saturating_add(self.files[f].offset_us));
         Some((own, m.parent_dist > 0))
     }
 
@@ -606,9 +732,11 @@ impl Space {
         const DAY_US: i64 = 86_400_000_000;
         let len = self.len();
         // Row `n`'s timestamp, own or taken (None: no Line Index).
+        // Adjusted by its file's Clock Offset (a row with no time stays so).
         let ts = |n: usize| -> Option<i64> {
             let (f, line) = self.at(n)?;
-            Some(self.files.get(f)?.parsed.indexed.as_ref()?.meta(line)?.ts_us)
+            let t = self.files.get(f)?.parsed.indexed.as_ref()?.meta(line)?.ts_us;
+            Some(if t == NO_TIME { t } else { t.saturating_add(self.files[f].offset_us) })
         };
         let own = |n: usize| -> Option<bool> {
             let (f, line) = self.at(n)?;
@@ -649,10 +777,12 @@ impl Space {
                 at = wanted;
                 continue;
             }
-            // Check the row found: its clock is its timestamp's.
+            // Check the row found: its clock is its timestamp's (as in the
+            // file: the time the row shows is not adjusted by the Clock Offset).
             let row = self.parsed(n, 1).pop()?;
             let clock = clock_ms(row.time())?;
-            if clock as i64 != t.div_euclid(1000).rem_euclid(DAY_US / 1000) {
+            let in_file = t.saturating_sub(self.offset_us(self.at(n)?.0));
+            if clock as i64 != in_file.div_euclid(1000).rem_euclid(DAY_US / 1000) {
                 return None;
             }
             return Some(Some((n, row.time().to_string())));
@@ -665,7 +795,13 @@ impl Space {
         let mut from = 0;
         while from < self.len() {
             let rows = self.parsed(from, CHUNK);
-            if let Some(i) = rows.iter().position(|r| clock_ms(r.time()).is_some_and(|t| t >= target)) {
+            // The clock the row shows, moved by its file's Clock Offset.
+            let clock_at = |i: usize, r: &ParsedRow| {
+                let off_ms = self.offset_us(self.at(from + i)?.0).div_euclid(1000);
+                let c = clock_ms(r.time())?;
+                Some(if off_ms == 0 { c } else { (c as i64 + off_ms).rem_euclid(86_400_000) as u64 })
+            };
+            if let Some(i) = rows.iter().enumerate().position(|(i, r)| clock_at(i, r).is_some_and(|t| t >= target)) {
                 return Some((from + i, rows[i].time().to_string()));
             }
             from += rows.len().max(1);
@@ -674,11 +810,19 @@ impl Space {
     }
 
     /// Row `n`'s own timestamp (µs) from the Line Index, when the line has
-    /// one (a Continuation Line has none of its own).
+    /// one (a Continuation Line has none of its own). The adjusted time: the
+    /// time in the file plus its file's Clock Offset, which Time Delta and
+    /// the gaps between rows go by.
     pub fn own_time(&self, n: usize) -> Option<i64> {
         let (f, line) = self.at(n)?;
         let m = self.files[f].parsed.indexed.as_ref()?.meta(line)?;
-        (m.flags & log_core::index::meta::flags::OWN_TS != 0).then_some(m.ts_us)
+        (m.flags & log_core::index::meta::flags::OWN_TS != 0).then_some(m.ts_us.saturating_add(self.files[f].offset_us))
+    }
+
+    /// File `file`'s Clock Offset in µs (0 for a file that has none, or no
+    /// such file): the time of its rows is the time in the file plus this.
+    pub fn offset_us(&self, file: usize) -> i64 {
+        self.files.get(file).map_or(0, |f| f.offset_us)
     }
 
     /// The row whose timestamp row `n` goes by: itself when it has one, its

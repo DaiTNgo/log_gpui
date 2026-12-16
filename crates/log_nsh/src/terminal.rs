@@ -9,16 +9,22 @@
 //! - `/bookmark [note]` keeps the lines the last command caused as a Bookmark;
 //! - `/clear` empties the console, `/help` lists every command and key.
 //!
-//! A line starting with `!` runs a shell command on the Device the Live Log
-//! Space shown follows (through `device::Remote::exec`); what it prints streams
+//! A line starting with `!` runs a shell command on a Device the Live Log
+//! Space shown follows (through `device::Remote::exec`; which one: below, and
+//! [`device_name`]); what it prints streams
 //! into the console. After each command the console says how many new lines
 //! it caused in the Log Space shown ("ran on prod-2 · 10:07:10 · 12 new
 //! lines in api-prod"); those lines are in the view and the Focus Pane like
 //! any other. ↑ / ↓ in an empty list go through the lines typed before.
 //!
 //! The Terminal is there only on a Live Log Space that follows a Device
-//! with a Shell (SSH or ADB; [`has_terminal`]): `!` runs on that Device and nowhere else, and the
-//! prompt says its name ("prod-2 ›"). How many lines a command caused is
+//! with a Shell (SSH or ADB; [`has_terminal`]): `!` runs on that Device and
+//! nowhere else (never on this computer, whose files do not count), and the
+//! prompt says its name ("prod-2 ›"). A space of several Devices runs on the
+//! Device of the selected row; with no row selected, or one of a file of this
+//! computer, the Terminal asks "Run on which Device?" and keeps the answer
+//! until a row of another Device is selected (the prompt shows "›" until
+//! then). A space of files of this computer only has no Terminal. How many lines a command caused is
 //! counted by the Live Log Space (`live::mark`, `live::lines_since`); a
 //! press on "12 new lines in api-prod" shows the first of them still held.
 //! Right-click a pinned command for Run, Edit… and Unpin; right-click the
@@ -68,20 +74,50 @@ const RELOAD: Duration = Duration::from_secs(2);
 /// What the Terminal says where it cannot run anything.
 pub const NO_DEVICE: &str = "This Log Space has no Device to run commands on";
 
-/// The name of the Device the Log Space shown follows: a Live Log Space
-/// reading Remote Files or a Remote Command on it (not this Mac). Read from
-/// a memo: a Live batch sets `file` and the Live info, but the name stays
-/// the same, so what reads it is not made again.
+/// The name of the Device `!` runs on, in the Log Space shown: a Live Log
+/// Space follows files on several Devices (and on this Mac), so it is
+///
+/// - with one Device that has a Shell: that one, without asking (files of
+///   this Mac do not count);
+/// - with several: the Device of the selected row; with no row selected, or
+///   one of a file of this Mac, the one chosen when the Terminal asked
+///   ([`which_row`]), until a row of another Device is selected;
+/// - none (`None`) when a space has no Device with a Shell, or while it has
+///   several and none is chosen yet (the Terminal asks when a command runs).
+///
+/// The Devices come from a memo: a Live batch sets `file` and the Live info,
+/// but the Devices stay the same, so what reads them is not made again. The
+/// selected row is read only when there are several.
 pub fn device_name(w: Ws) -> Option<String> {
-    w.term.device.get()
+    match pick(w) {
+        crate::live_sources::TermPick::Run(d) => Some(d),
+        _ => None,
+    }
 }
 
-/// What `device_name` holds, worked out from the shown space, the Live info
-/// and the saved Devices.
-fn device_of(file: Signal<Option<SharedSpace>>, info: Signal<HashMap<u64, crate::live::Info>>, devices: Signal<Vec<Device>>) -> Option<String> {
-    let id = file.with(|f| f.as_ref().map(|f| f.id))?;
-    let name = info.with(|m| m.get(&id).and_then(|i| i.files.first().map(|f| f.device.clone())))?;
-    devices.with(|l| shell_device(&name, l))
+/// What the Terminal does about the Device now (see [`device_name`]).
+fn pick(w: Ws) -> crate::live_sources::TermPick {
+    let shell = w.term.shell.get();
+    let selected = if shell.len() > 1 { selected_device(w) } else { None };
+    crate::live_sources::terminal_pick(&shell, selected.as_deref(), w.term.chosen.get().as_deref())
+}
+
+/// The Device of the file the selected row is from (None: no row is
+/// selected, or the Log Space shown is not a Live one). A file of this Mac
+/// gives its own name, which no Terminal Device is.
+fn selected_device(w: Ws) -> Option<String> {
+    let row = w.selected.get()?;
+    let sp = w.file.get_untracked()?;
+    crate::live::device_of_row(sp.id, row, sp.part)
+}
+
+/// The Devices the Terminal can run on in the Log Space shown, once each, in
+/// order: those its files are on that have a Shell, from the shown space,
+/// the Live info and the saved Devices. A space of files of this Mac only has none.
+fn shell_devices(file: Signal<Option<SharedSpace>>, info: Signal<HashMap<u64, crate::live::Info>>, devices: Signal<Vec<Device>>) -> Vec<String> {
+    let Some(id) = file.with(|f| f.as_ref().map(|f| f.id)) else { return Vec::new() };
+    let names: Vec<String> = info.with(|m| m.get(&id).map(|i| i.files.iter().map(|f| f.device.clone()).collect()).unwrap_or_default());
+    devices.with(|l| crate::live_sources::distinct(&names).into_iter().filter_map(|n| shell_device(&n, l)).collect())
 }
 
 /// `name` when the Terminal can run on it: a Device of a Connection Type
@@ -98,9 +134,10 @@ pub fn shell_device(name: &str, devices: &[Device]) -> Option<String> {
 }
 
 /// The Terminal is there (its tab, ⌃`, its commands in the Command Palette)
-/// only on a Live Log Space that follows a Device with a Shell (SSH or ADB).
+/// only on a Live Log Space that follows a Device with a Shell (SSH or ADB):
+/// one that follows files of this Mac only has none ([`NO_DEVICE`] says so).
 pub fn has_terminal(w: Ws) -> bool {
-    device_name(w).is_some()
+    w.term.shell.with(|v| !v.is_empty())
 }
 
 /// The Command Palette's commands that need the Terminal: its own
@@ -227,8 +264,13 @@ pub struct Term {
     pub selected: Signal<String>,
     pub field: ElementRef,
     pub scroller: ElementRef,
-    /// The Device the Log Space shown follows (see [`device_name`]).
-    device: Memo<Option<String>>,
+    /// The Devices of the Log Space shown that have a Shell (see [`device_name`]).
+    shell: Memo<Vec<String>>,
+    /// The Device the user chose when the Terminal asked, kept until a row of
+    /// another Device is selected or another Log Space shows.
+    chosen: Signal<Option<String>>,
+    /// A line waiting for "Run on which Device?" to be answered.
+    pub which: Signal<Option<String>>,
     /// A line waiting for "Run /restart on prod-2?" to be answered.
     pub confirm: Signal<Option<String>>,
     /// The question's Run: it takes the keyboard focus while it is asked.
@@ -247,7 +289,9 @@ impl Term {
     /// Made once with the window's state, from its shown space and its Live info.
     pub fn new(file: Signal<Option<SharedSpace>>, info: Signal<HashMap<u64, crate::live::Info>>, devices: Signal<Vec<Device>>) -> Self {
         Term {
-            device: computed(move || device_of(file, info, devices)),
+            shell: computed(move || shell_devices(file, info, devices)),
+            chosen: signal(None),
+            which: signal(None),
             open: signal(false),
             q: signal(String::new()),
             sel: signal(0),
@@ -398,6 +442,27 @@ pub fn install(w: Ws) {
         });
     }
     tick(w);
+    // The Device chosen when the Terminal asked: kept for the Log Space it
+    // was chosen in, until a row of another Device is selected.
+    let was = std::cell::Cell::new(None::<u64>);
+    effect(move || {
+        let id = w.file.with(|f| f.as_ref().map(|f| f.id));
+        let shell = w.term.shell.get();
+        let selected = if shell.len() > 1 { selected_device(w) } else { None };
+        untracked(|| {
+            let t = w.term;
+            if was.replace(id) != id || shell.len() < 2 {
+                t.chosen.set(None);
+                t.which.set(None);
+                return;
+            }
+            let kept = t.chosen.get();
+            let after = crate::live_sources::remembered_after(&shell, selected.as_deref(), kept.as_deref());
+            if after != kept {
+                t.chosen.set(after);
+            }
+        });
+    });
 }
 
 /// Shows the Terminal. No first line: the prompt says where `!` runs.
@@ -524,6 +589,14 @@ fn steps_of(w: Ws, line: &str, depth: usize) -> Result<Vec<Step>, String> {
 /// Runs a line typed in the Terminal (or a command's shortcut, or a pin): a
 /// command that asks before running (or runs one that does) asks first.
 pub fn run_line(w: Ws, line: String) {
+    // Several Devices and none chosen: it asks which first ([`which_row`]),
+    // unless it only changes the Terminal (`/clear`, `/help`: no Device).
+    if let crate::live_sources::TermPick::Ask(_) = untracked(|| pick(w)) {
+        let own = line.strip_prefix('/').and_then(|r| r.split_whitespace().next()).is_some_and(|n| builtins().iter().any(|b| b.name == n));
+        if !own {
+            return ask_which(w, line);
+        }
+    }
     if let Some(name) = line.strip_prefix('/').and_then(|r| r.split_whitespace().next()) {
         // One that cannot run here (another Connection Type…) says why at once instead.
         if w.term.loaded.with_untracked(|l| l.asks(name)) && untracked(|| steps_of(w, &line, 0)).is_ok() {
@@ -531,6 +604,42 @@ pub fn run_line(w: Ws, line: String) {
         }
     }
     run_now(w, line);
+}
+
+/// "Run on which Device?" in place of the prompt: the Log Space follows
+/// several Devices and no row of one is selected, so a line (a `!` command or
+/// a Terminal Command) waits for the answer.
+fn ask_which(w: Ws, line: String) {
+    show(w);
+    let t = w.term;
+    t.ask_back.set(t.focused.get_untracked());
+    t.focused.set(false);
+    t.which.set(Some(line));
+}
+
+/// A Device was chosen on "Run on which Device?": the line runs on it (it
+/// still asks before running when its command does), and the choice stays
+/// until a row of another Device is selected.
+fn chose_device(w: Ws, device: String) {
+    let t = w.term;
+    let Some(line) = t.which.get_untracked() else { return };
+    t.chosen.set(Some(device));
+    t.which.set(None);
+    if t.ask_back.get_untracked() {
+        focus(w);
+    }
+    run_line(w, line);
+}
+
+/// Esc (or Cancel) on "Run on which Device?": nothing runs.
+fn cancelled_which(w: Ws) {
+    let t = w.term;
+    let Some(line) = t.which.get_untracked() else { return };
+    t.which.set(None);
+    if t.ask_back.get_untracked() {
+        focus(w);
+    }
+    say(w, Kind::Note, format!("Did not run {}", command_label(&line)));
 }
 
 /// "Run /restart on prod-2?" in place of the prompt. Its Run takes the
@@ -701,8 +810,8 @@ pub fn show_caused(w: Ws, c: &Caused) {
     w.show_line(first);
 }
 
-/// The Device `!` runs on: the one the Live Log Space shown follows (a Live
-/// Log Space reads from one Device only); none elsewhere.
+/// The Device `!` runs on ([`device_name`]); none where the Terminal has
+/// none, or while it still has to ask which.
 pub fn server(w: Ws) -> Option<Device> {
     device_name(w).and_then(|n| w.dev.get(&n))
 }
@@ -1283,6 +1392,50 @@ fn confirm_row(w: Ws, line: String) -> View {
         .child(button("Cancel", "term-confirm-cancel", false, cancelled).focusable(false))
 }
 
+/// "Run /restart on  [prod-1] [prod-2]  Cancel" in place of the prompt, on
+/// one row of its height: a Live Log Space of several Devices, no row of one
+/// selected, so which one the line runs on is asked (never this computer).
+/// The choice is kept for this Terminal until a row of another Device is
+/// selected.
+fn which_row(w: Ws, line: String) -> View {
+    let devices = w.term.shell.get_untracked();
+    let button = |label: String, id: String, primary: bool, press: Rc<dyn Fn()>| {
+        view()
+            .flex_none()
+            .h(px(size::BTN))
+            .px(px(sp::LG))
+            .rounded(px(radius::MD))
+            .border_1()
+            .border_color(rgb(if primary { pal::ACCENT.get() } else { pal::LINE.get() }))
+            .bg(rgb(if primary { pal::ACCENT.get() } else { pal::BG.get() }))
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .test_id(&id)
+            .on_press(move || press())
+            .child(ui(label).text_size(px(font::MONO)).font_weight(font::weight::medium()).text_color(rgb(if primary { pal::BG.get() } else { pal::FG2.get() })))
+    };
+    let mut row = view()
+        .h(px(PROMPT_H))
+        .flex_row()
+        .items_center()
+        .gap(px(sp::MD))
+        .pl(px(sp::XL2))
+        .pr(px(sp::LG))
+        .bg(rgb(pal::ACCENT_WASH.get()))
+        .label("Run on which Device?")
+        .test_id("term-which")
+        .child(ui("Run").flex_none().font_weight(font::weight::medium()))
+        .child(mono(line).min_w(px(0.0)).truncate().font_weight(font::weight::semibold()).text_color(rgb(pal::ACCENT_TEXT.get())))
+        .child(ui("on which Device?").flex_none().font_weight(font::weight::medium()))
+        .child(spacer());
+    for d in devices {
+        let n = d.clone();
+        row = row.child(button(prompt_name(&d), format!("term-which-{d}"), true, Rc::new(move || chose_device(w, n.clone()))));
+    }
+    row.child(button("Cancel".to_string(), "term-which-cancel".to_string(), false, Rc::new(move || cancelled_which(w))))
+}
+
 /// About the height of a line of the console (12.5 pt monospace), before it is measured.
 const LINE_H: f32 = 18.0;
 
@@ -1320,6 +1473,7 @@ pub fn body(w: Ws) -> View {
         .test_id("term-console")
         .child(lines);
     let asking = computed(move || t.confirm.get());
+    let choosing = computed(move || t.which.get());
     let field = view()
         .flex_none()
         .relative()
@@ -1328,11 +1482,12 @@ pub fn body(w: Ws) -> View {
         .bg(rgb(pal::BG.get()))
         .child(dynamic(move || pins_row(w)))
         // The prompt, or in its place "Run /restart on prod-2?" (the same height: nothing moves).
-        .child(dynamic(move || match asking.get() {
-            Some(line) => confirm_row(w, line),
-            None => untracked(|| prompt_row(w)),
+        .child(dynamic(move || match (choosing.get(), asking.get()) {
+            (Some(line), _) => which_row(w, line),
+            (None, Some(line)) => confirm_row(w, line),
+            (None, None) => untracked(|| prompt_row(w)),
         }))
-        .child(dynamic(move || match listed(w).filter(|_| t.confirm.with(Option::is_none)) {
+        .child(dynamic(move || match listed(w).filter(|_| t.confirm.with(Option::is_none) && t.which.with(Option::is_none)) {
             Some(v) => slash_list(w, v),
             None => view(),
         }));

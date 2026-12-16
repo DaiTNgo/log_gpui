@@ -132,7 +132,7 @@ fn log_status_bar(w: Ws) -> View {
             .text_color(rgb(pal::MUTED.get()))
             .test_id("info"),
         ))
-        // The Log Format of the shown space, like a language picker: opens its editor.
+        // The Log Format of the shown space, like a language picker: opens a menu of formats, with Log Format settings… at its end.
         .child(
             pressable()
                 .ml(px(sp::XL))
@@ -141,7 +141,7 @@ fn log_status_bar(w: Ws) -> View {
                 .rounded(px(radius::MD))
                 .label("The Log Format this Log Space reads with")
                 .test_id("log-format")
-                .on_press(move || crate::log_format_ui::open_space_format(w))
+                .on_press(move || crate::log_format_ui::choose_shown_format(w))
                 .child(ui(move || SharedString::from(crate::log_format_ui::space_format(w).unwrap_or_else(|| "Auto-detect".to_string()))).text_size(px(font::MONO)).text_color(rgb(pal::FG2.get()))),
         )
         // Follow on a Live Log Space, after the Log Format, in a slot of its

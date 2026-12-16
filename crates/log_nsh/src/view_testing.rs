@@ -360,6 +360,16 @@ pub async fn rules() -> Vec<(u64, String, bool)> {
     on_ui(|w| w.fh.rules.with_untracked(|v| v.iter().map(|r| (r.id, r.text.clone(), r.on)).collect())).await
 }
 
+/// The Highlight Rules in force in View `view` (None: the user's), as
+/// [`rules`] lists the ones of the tab shown: an Agent Tab has its own list.
+pub async fn rules_of(view: Option<u32>) -> Vec<(u64, String, bool)> {
+    on_ui(move |w| {
+        let Some(h) = w.highlights_of(view.map_or(ViewId::USER, ViewId)) else { return Vec::new() };
+        crate::hl_template_store::with(|s| h.effective_now(s)).into_iter().map(|r| (r.id, r.text, r.on)).collect()
+    })
+    .await
+}
+
 /// View `view`'s Focus Tabs (number, Focus Find, Find Filter) and the place
 /// of the open one. The user's open tab's Find is the pane's (not here).
 pub async fn focus_tabs(view: Option<u32>) -> (Vec<(u32, String, bool)>, usize) {

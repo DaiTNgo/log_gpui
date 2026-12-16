@@ -60,6 +60,8 @@ pub struct FakeRemote {
 
 /// One file or command a [`FakeRemote`] follows: what it sends and what the app told it.
 struct FakeFollow {
+    /// The Device it was followed on.
+    device: String,
     what: Follow,
     events: async_channel::Sender<SourceEvent>,
     told: Arc<Mutex<Vec<SourceCommand>>>,
@@ -210,6 +212,35 @@ impl FakeRemote {
     pub fn lose(&self, path: &str) {
         self.send(path, SourceEvent::Break { kind: BreakKind::Disconnected });
         self.send(path, SourceEvent::Status(SourceStatus::Reconnecting));
+    }
+
+    /// Sends `event` to every source followed on the Device `device`, whatever it follows.
+    fn send_device(&self, device: &str, event: SourceEvent) {
+        for f in self.follows.lock().unwrap().iter().filter(|f| f.device == device) {
+            match f.held.lock().unwrap().as_mut() {
+                Some(waiting) => waiting.push(event.clone()),
+                None => {
+                    let _ = f.events.try_send(event.clone());
+                }
+            }
+        }
+    }
+
+    /// The connection to the Device `device` drops: every source on it (and no
+    /// source on another Device) reconnects.
+    pub fn lose_device(&self, device: &str) {
+        self.send_device(device, SourceEvent::Break { kind: BreakKind::Disconnected });
+        self.send_device(device, SourceEvent::Status(SourceStatus::Reconnecting));
+    }
+
+    /// Another try to reconnect to the Device `device` failed.
+    pub fn retry_device_fails(&self, device: &str) {
+        self.send_device(device, SourceEvent::Status(SourceStatus::Reconnecting));
+    }
+
+    /// The connection to the Device `device` is back: its sources read on where they stopped.
+    pub fn restore_device(&self, device: &str) {
+        self.send_device(device, SourceEvent::Status(SourceStatus::Live));
     }
 
     /// Another try to reconnect failed.
@@ -377,7 +408,7 @@ impl FakeRemote {
                 }
             }
         });
-        self.follows.lock().unwrap().push(FakeFollow { what: what.clone(), events, told, held });
+        self.follows.lock().unwrap().push(FakeFollow { device: d.name.clone(), what: what.clone(), events, told, held });
         Ok(SourceHandle { events: event_rx, commands })
     }
 }

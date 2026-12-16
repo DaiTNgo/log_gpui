@@ -6,6 +6,8 @@
 //! password, token, key file or Server id is ever in it.
 
 use crate::agent_group::group_color;
+use crate::hl_template::{AUTO_DETECT_KEY, FormatKey};
+use crate::hl_template_store as templates;
 use crate::mcp::target::{Who, enter, resolve, tab_id};
 use crate::prefs::{self, Kind as PrefKind, MCP_CONTROL, MCP_DEVICES, MCP_SERVER};
 use crate::saved::SpaceKind;
@@ -13,7 +15,7 @@ use crate::state::{Cols, GroupId, LeftPanel, Page, Panel, TabView, ViewId, Ws};
 use log_core::filter::FilterPass;
 use serde_json::{Value, json};
 
-pub const GET_STATE_DESC: &str = "What the log_nsh window has open: every Log Space (id, name, static or live, its files with paths, whether a tab has read it, `made_by` when an agent made it), the user's tabs in order and the one shown (or the page shown, such as Settings), the Agent Groups with their Agent Tabs (yours marked `mine` when you send `group`), each tab with `watch` (on Watch: it reads new lines while not shown; at most 3 tabs), the docks and panels, the status bar's note, the Devices (name, connection type, connected or not, `agents` whether agents may use it, and the open `tabs` of a connected Browser) and the three permission switches. `view`: the View of `target` (one of your Agent Tab ids, or \"user\" for the tab the user is looking at, the default): rows, rows passing its Filter, Search with Regex and Matches, Filter (each column's Show and Hide values) and Time Range, columns shown and hidden, the selected row, Focus Tabs with Focus Find and Find Filter, Follow and Pause (live); none while the user looks at a page. `include` adds: \"bookmarks\" (Bookmarks lists with their rows and who made each), \"highlight_rules\", \"settings\" (every setting and its value), \"log_formats\". Changes nothing.";
+pub const GET_STATE_DESC: &str = "What the log_nsh window has open: every Log Space (id, name, static or live, its files with paths, whether a tab has read it, `made_by` when an agent made it), the user's tabs in order and the one shown (or the page shown, such as Settings), the Agent Groups with their Agent Tabs (yours marked `mine` when you send `group`), each tab with `watch` (on Watch: it reads new lines while not shown; at most 3 tabs), the docks and panels, the status bar's note, the Devices (name, connection type, connected or not, `agents` whether agents may use it, and the open `tabs` of a connected Browser) and the three permission switches. `view`: the View of `target` (one of your Agent Tab ids, or \"user\" for the tab the user is looking at, the default): rows, rows passing its Filter, Search with Regex and Matches, Filter (each column's Show and Hide values) and Time Range, columns shown and hidden, the selected row, Focus Tabs with Focus Find and Find Filter, Follow and Pause (live); none while the user looks at a page. `include` adds: \"bookmarks\" (Bookmarks lists with their rows and who made each), \"highlight_rules\" (the Highlight Rules of `target` in force, with the Highlight Template it follows and whether it was edited away from it), \"settings\" (every setting and its value), \"log_formats\" (each Log Format and Auto-detect with the names and ★ of its Highlight Templates, read only). Changes nothing.";
 
 /// What `include` may name.
 pub const INCLUDES: &[&str] = &["bookmarks", "highlight_rules", "settings", "log_formats"];
@@ -190,7 +192,7 @@ fn state_of(w: Ws, a: GetState, include: &[String]) -> Result<Value, String> {
     for i in include {
         match i.as_str() {
             "bookmarks" => out["bookmarks"] = bookmarks(w),
-            "highlight_rules" => out["highlight_rules"] = highlight_rules(w),
+            "highlight_rules" => out["highlight_rules"] = highlight_rules(w, on.view, on.user),
             "settings" => out["settings"] = settings(w),
             "log_formats" => out["log_formats"] = log_formats(),
             _ => {}
@@ -355,10 +357,19 @@ fn bookmarks(w: Ws) -> Value {
     )
 }
 
-fn highlight_rules(w: Ws) -> Value {
-    Value::Array(
-        w.fh.rules
-            .get_untracked()
+/// The Highlight Rules of the View of `target` (an Agent Tab's own, or the
+/// user's Log Space's): the list in force, the Highlight Template it follows
+/// or was copied from (read only: no tool changes a Template), and whether
+/// it left the Template (`edited`, the title's ●).
+fn highlight_rules(w: Ws, view: ViewId, user: bool) -> Value {
+    let target = if user { "user".to_string() } else { tab_id(view) };
+    let Some(h) = w.highlights_of(view) else {
+        return json!({ "target": target, "template": null, "following": false, "edited": false, "template_changed": false, "rules": [] });
+    };
+    templates::with(|s| {
+        let head = h.header(s);
+        let rules: Vec<Value> = h
+            .effective_now(s)
             .iter()
             .map(|r| {
                 let kind = match &r.kind {
@@ -367,8 +378,17 @@ fn highlight_rules(w: Ws) -> Value {
                 };
                 json!({ "id": r.id, "rule": r.text, "kind": kind, "color": crate::kit::css_hex(r.color), "on": r.on })
             })
-            .collect(),
-    )
+            .collect();
+        json!({
+            "target": target,
+            // The Template followed (`following`) or the one an own list was copied from.
+            "template": h.linked_template().map(|id| json!({ "id": id, "name": head.name, "gone": head.gone })),
+            "following": h.is_following(),
+            "edited": head.edited,
+            "template_changed": h.changed_notice(s).is_some(),
+            "rules": rules,
+        })
+    })
 }
 
 /// Every setting with its value now (the Agents page's too: read only).
@@ -397,6 +417,27 @@ fn settings(w: Ws) -> Value {
     })
 }
 
+/// Every Log Format with the names of its Highlight Templates and which is
+/// the ★, then Auto-detect (which keeps Templates too). Read only.
 fn log_formats() -> Value {
-    Value::Array(crate::formats::library().iter().map(|f| json!({ "id": f.id, "name": f.name, "template": f.template, "globs": f.globs })).collect())
+    templates::with(|s| {
+        let of = |key: &FormatKey| {
+            let default = s.default_id(key);
+            let list: Vec<Value> = s
+                .templates(key)
+                .iter()
+                .map(|t| {
+                    let rules: Vec<Value> = t.rules.iter().map(|r| json!({ "id": r.id, "rule": r.text, "color": r.color.name() })).collect();
+                    json!({ "id": t.id, "name": t.name, "default": default == Some(t.id), "rev": t.rev, "rules": rules })
+                })
+                .collect();
+            json!({ "default": default, "templates": list })
+        };
+        let mut out: Vec<Value> = crate::formats::library()
+            .iter()
+            .map(|f| json!({ "id": f.id, "name": f.name, "template": f.template, "globs": f.globs, "highlight_templates": of(&FormatKey::Format(f.id.clone())) }))
+            .collect();
+        out.push(json!({ "id": AUTO_DETECT_KEY, "name": "Auto-detect", "auto_detect": true, "highlight_templates": of(&FormatKey::AutoDetect) }));
+        Value::Array(out)
+    })
 }

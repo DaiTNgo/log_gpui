@@ -207,6 +207,30 @@ impl RemoteHub {
         });
     }
 
+    /// Like `drop_session`, but only when `lost` is still the Server's shared
+    /// session. Files on the same Server see a lost connection one after the
+    /// other: the first drops it and connects a new one, which the others
+    /// must not drop in their turn (they only reconnect to it).
+    pub async fn drop_session_if_current(&self, server_id: &str, lost: &Arc<RemoteSession>) {
+        let session = {
+            let mut sessions = self.sessions.lock().await;
+            if sessions.get(server_id).is_some_and(|s| Arc::ptr_eq(s, lost)) {
+                sessions.remove(server_id)
+            } else {
+                None
+            }
+        };
+        if let Some(session) = session {
+            let _ = session.handle.disconnect(russh::Disconnect::ByApplication, "", "en").await;
+            self.health.update(server_id, |h| {
+                h.clear_session();
+                if h.state == ServerState::Connected {
+                    h.state = ServerState::Disconnected;
+                }
+            });
+        }
+    }
+
     /// The shared session to a Server, connecting if needed.
     pub(crate) async fn session(&self, store: &ServerStore, server_id: &str) -> Result<Arc<RemoteSession>, ConnectError> {
         self.session_with(store, server_id, true).await

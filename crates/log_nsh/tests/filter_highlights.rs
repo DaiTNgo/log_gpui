@@ -396,7 +396,7 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     wait_until(&mut app, "back", |a| shows(a, "hl-row-3"));
     assert!(y(&app, "id:hl-row-3") > y(&app, "id:hl-row-1"));
 
-    // ---- Another Log Space of the Project: the same rules paint it.
+    // ---- Another Log Space: it starts with no rules (no Template to follow); the first keeps its own.
     let json = std::env::temp_dir().join(format!("log_nsh_filter_hl_{}.json.log", std::process::id()));
     std::fs::write(&json, JSON).unwrap();
     app.press("id:open-files").unwrap();
@@ -406,36 +406,43 @@ fn filters_by_time_and_level_and_paints_rows_with_highlight_rules() {
     app.submit("id:pk-input").unwrap();
     wait_for_text(&mut app, "2 lines");
     app.press("id:panel-highlights").unwrap();
+    wait_for_text(&mut app, "0 on");
+    assert!(!has(&app, "LEVEL = ERROR") && !has(&app, "failed"), "{:?}", texts(&app));
+    assert_eq!(background(&app, 1), Some(WHITE));
+    // Its own rules: ERROR in the first color, then a rule on region, a field of these lines only.
+    app.press("id:hl-new").unwrap();
+    app.press("id:hl-color-0").unwrap();
+    type_in(&mut app, "id:hl-new-input", "LEVEL = ERROR");
+    app.press("id:hl-add").unwrap();
     wait_for_text(&mut app, "LEVEL = ERROR");
-    assert!(has(&app, "failed"), "{:?}", texts(&app));
     wait_for_bg(&mut app, 1, orange);
-    assert_eq!(background(&app, 0), Some(WHITE));
-    // A rule on region, a field of these lines only.
     app.press("id:hl-new").unwrap();
     app.press("id:hl-color-2").unwrap();
     type_in(&mut app, "id:hl-new-input", "region = eu");
     app.press("id:hl-add").unwrap();
     wait_for_bg(&mut app, 0, green);
-    assert!(shows(&app, "hl-row-4") && app.screen().count("label:This Log Space has no column region").unwrap() == 0, "{:?}", texts(&app));
-    // ---- In the first Log Space, which has no region: dimmed, with why, and painting nothing.
+    assert!(app.screen().count("label:This Log Space has no column region").unwrap() == 0, "{:?}", texts(&app));
+    // ---- The first Log Space keeps its rules and has none of the second's.
     app.press("id:tab-1").unwrap();
     wait_for_text(&mut app, "5 lines");
-    wait_until(&mut app, "dimmed", |a| a.screen().count("label:This Log Space has no column region").unwrap_or(0) == 1);
+    wait_for_text(&mut app, "failed");
+    assert!(!has(&app, "region = eu"), "{:?}", texts(&app));
     wait_for_bg(&mut app, 3, orange);
     assert_eq!(background(&app, 0), Some(WHITE));
     settle(&mut app, 900);
     drop(app);
 
-    // ---- Reopened: the rules are back, in their order, in every Log Space.
+    // ---- Reopened: each Log Space has its own rules back, in their order.
     log_nsh::set_open_path(None);
     let mut app = start();
     wait_for_text(&mut app, "5 lines");
     app.press("id:panel-highlights").unwrap();
-    wait_for_text(&mut app, "region = eu");
-    assert!(y(&app, "id:hl-row-1") < y(&app, "id:hl-row-3") && y(&app, "id:hl-row-3") < y(&app, "id:hl-row-4"));
+    wait_for_text(&mut app, "failed");
+    assert!(!has(&app, "region = eu"), "{:?}", texts(&app));
     wait_for_bg(&mut app, 3, orange);
     app.press("id:tab-2").unwrap();
     wait_for_text(&mut app, "2 lines");
+    wait_for_text(&mut app, "region = eu");
     wait_for_bg(&mut app, 1, orange);
     wait_for_bg(&mut app, 0, green);
     drop(app);

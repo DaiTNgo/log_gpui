@@ -447,10 +447,8 @@ fn check(w: Ws) -> Check {
                 return Check::File { note: format!("Reads it again from {}", since.label(&at)), other: false };
             }
             let space = w.name_of(id).unwrap_or_default();
-            if device != old_device && super::read_space(id, |ls| ls.files.len()).unwrap_or(0) > 1 {
-                return Check::Bad(format!("{space} follows files on {old_device} only: follow {device}'s files in a new Live Log Space"));
-            }
-            if device == old_device && super::followed_files(w, id).contains(&path) {
+            // A Log Space follows files on several Devices: the file can move to another Device whatever else it follows.
+            if super::followed_files_on(w, id, &device).contains(&path) {
                 return Check::Bad(format!("{path} is already in {space}"));
             }
             let dir = device::dir_of(&path);
@@ -480,20 +478,15 @@ fn check(w: Ws) -> Check {
                 return Check::Bad(format!("{} is already a Live Glob of {space}", new.pat()));
             }
             let own = glob_files(w, id, &old);
-            let others: Vec<String> = super::followed_files(w, id).into_iter().filter(|p| !own.contains(p)).collect();
+            // The Log Space's other files on the glob's (new) Device: they count among its Files per Live Glob.
+            let others: Vec<String> = super::followed_files_on(w, id, &device).into_iter().filter(|p| !own.contains(p)).collect();
             let same_device = device == old.device;
-            let commands = w.live.info.with(|m| m.get(&id).is_some_and(|i| i.files.iter().any(|f| f.what.is_stream())));
-            if !same_device && (!others.is_empty() || commands) {
-                return Check::Bad(format!("{space} follows files on {} only: follow {device}'s files in a new Live Log Space", old.device));
-            }
             let entries = match listed(w, &device, &dir) {
                 Ok(v) => v,
                 Err(c) => return c,
             };
             let cap = w.set.prefs.with_untracked(|p| p.number("globFiles")).max(1) as usize;
-            // On another Device the space keeps none of its files (checked above).
-            let others_there: &[String] = if same_device { &others } else { &[] };
-            let plan = plan_glob_edit(same_device, &new.pat(), &own, others_there, &entries, cap, old.stopped);
+            let plan = plan_glob_edit(same_device, &new.pat(), &own, &others, &entries, cap, old.stopped);
             let total = w.live.info.with(|m| m.get(&id).map_or(0, |i| i.files.len()));
             if total + plan.add.len() <= plan.remove.len() {
                 return Check::Bad(format!("Nothing of {} on {device} now: {space} would have no file left", new.pat()));
@@ -546,16 +539,13 @@ pub fn apply_file(w: Ws, id: u64, from_device: &str, from_path: &str, device: &s
     let new = Follow::File(path.to_string());
     let found = super::read_space(id, |ls| {
         let i = ls.files.iter().position(|f| f.device == from_device && f.what == old)?;
-        let mixed = ls.files.iter().enumerate().any(|(j, f)| j != i && f.device != device);
         let taken = ls.files.iter().enumerate().any(|(j, f)| j != i && f.device == device && f.what == new);
-        let names: Vec<String> = ls.files.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, f)| f.name.clone()).collect();
-        Some((i, mixed, taken, names))
+        // The names in use (not the file's own) with the Device each is on, as shown.
+        let names: Vec<(String, String)> = ls.files.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, f)| (f.name.clone(), crate::os_words::shown_device_here(&f.device))).collect();
+        Some((i, taken, names))
     })
     .flatten();
-    let Some((i, mixed, taken, names)) = found else { return Err(format!("{from_path} is no longer in {space}")) };
-    if mixed {
-        return Err(format!("{space} follows files on {from_device} only: follow {device}'s files in a new Live Log Space"));
-    }
+    let Some((i, taken, names)) = found else { return Err(format!("{from_path} is no longer in {space}")) };
     if taken {
         return Err(format!("{path} is already in {space}"));
     }
@@ -568,7 +558,7 @@ pub fn apply_file(w: Ws, id: u64, from_device: &str, from_path: &str, device: &s
     } else {
         let base = base_of(path);
         let lib = crate::formats::library();
-        let name = crate::space::numbered(&base, &names);
+        let name = crate::live_sources::suggest_name(&base, &crate::os_words::shown_device_here(device), &names);
         let own = crate::formats::format_for(&lib, std::path::Path::new(&base));
         let f = LiveFile::new(name, device.to_string(), new.clone(), handle, super::options_for(&lib, &base), window).with_own(own);
         super::with_space(id, |ls| ls.swap(i, f)).flatten()
@@ -613,15 +603,12 @@ pub fn apply_glob(w: Ws, id: u64, old: &GlobSpec, new: &GlobSpec, plan: GlobPlan
     let space = w.name_of(id).unwrap_or_default();
     let found = super::read_space(id, |ls| {
         let out: Vec<usize> = plan.remove.iter().filter_map(|p| ls.files.iter().position(|f| f.device == old.device && f.what == Follow::File(p.clone()))).collect();
-        let mixed = ls.files.iter().enumerate().any(|(j, f)| !out.contains(&j) && f.device != new.device);
         let left = ls.files.len() - out.len();
-        let names: Vec<String> = ls.files.iter().map(|f| f.name.clone()).collect();
-        (out, mixed, left, names)
+        // The names in use with the Device each is on, as shown.
+        let names: Vec<(String, String)> = ls.files.iter().map(|f| (f.name.clone(), crate::os_words::shown_device_here(&f.device))).collect();
+        (out, left, names)
     });
-    let Some((mut out, mixed, left, mut names)) = found else { return Err(format!("{space} does not read now")) };
-    if mixed {
-        return Err(format!("{space} follows files on {} only: follow {}'s files in a new Live Log Space", old.device, new.device));
-    }
+    let Some((mut out, left, mut names)) = found else { return Err(format!("{space} does not read now")) };
     // The files that come: opened before anything changes.
     let window = super::limits(w).window;
     let lib = crate::formats::library();
@@ -632,8 +619,8 @@ pub fn apply_glob(w: Ws, id: u64, old: &GlobSpec, new: &GlobSpec, plan: GlobPlan
         let base = base_of(p);
         match device::remote().follow_from(&d, &Follow::File(p.clone()), window, None) {
             Ok(handle) => {
-                let name = crate::space::numbered(&base, &names);
-                names.push(name.clone());
+                let name = crate::live_sources::suggest_name(&base, &crate::os_words::shown_device_here(&new.device), &names);
+                names.push((name.clone(), crate::os_words::shown_device_here(&new.device)));
                 let own = crate::formats::format_for(&lib, std::path::Path::new(&base));
                 files.push(LiveFile::new(name, new.device.clone(), Follow::File(p.clone()), handle, super::options_for(&lib, &base), window).with_own(own));
                 joined.push(p.clone());

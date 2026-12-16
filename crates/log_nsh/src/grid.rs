@@ -231,7 +231,8 @@ fn measure(w: Ws) -> (ColWidths, Basis) {
         let seen = memo.seen.entry(key).or_default();
         let mut one = |k: &str, fit: f32| shown_width(manual.get(k).copied(), font, fit, seen.entry(k.to_string()).or_insert(0.0));
         ColWidths {
-            time: one("time", fit(max.timestamp, "TIMESTAMP", false)),
+            // With a Clock Offset in force, room for it beside the time (` +1.20s`).
+            time: one("time", fit(max.timestamp + crate::live::ui::time_extra_chars(w), "TIMESTAMP", false)),
             source: one("source", fit(max.source, "SOURCE", false)),
             level: one("level", fit(max.level, "LEVEL", false)),
             module: one("module", fit(max.module, "MODULE", false)),
@@ -673,7 +674,11 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
         .child(lead);
     for c in layout {
         row = row.child(match c {
-            ViewCol::Time => one(wd.time, "time".into(), CellText::of(r, &r.time), at_or(r.time.at(), false), pal::MUTED.get(), None),
+            // A Device with a Clock Offset: the time moved by it, the offset beside it (not a stretch of the stored line).
+            ViewCol::Time => match crate::live::ui::shifted_time(w, r) {
+                Some(shifted) => one(wd.time, "time".into(), CellText::Name(shifted.into()), CellAt::Outside, pal::MUTED.get(), None),
+                None => one(wd.time, "time".into(), CellText::of(r, &r.time), at_or(r.time.at(), false), pal::MUTED.get(), None),
+            },
             ViewCol::Source => {
                 let c = if look.value_colors { value_color(&r.source) } else { pal::SOURCE.get() };
                 one(wd.source, "source".into(), CellText::Name(r.source.clone()), CellAt::Outside, c, None)

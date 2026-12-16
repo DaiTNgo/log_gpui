@@ -68,13 +68,19 @@ pub fn safe_word(word: &str) -> bool {
 }
 
 /// The Device a Terminal Command over MCP runs on: `args.device`, else the
-/// one the Live Log Space of View `view` follows. `None`: neither.
+/// one Device the Live Log Space of View `view` follows files on that has a
+/// shell (this computer's files are none). `None`: neither, or several (then
+/// the agent says which with `device`).
 pub fn device_for(w: Ws, view: ViewId, args: &Value) -> Option<String> {
     if let Some(d) = args.get("device").and_then(Value::as_str).map(str::trim).filter(|d| !d.is_empty()) {
         return Some(d.to_string());
     }
     let id = w.view(view)?.file.with_untracked(|f| f.as_ref().map(|f| f.id))?;
-    untracked(|| crate::live::device_of(w, id)).and_then(|d| w.dev.list.with_untracked(|l| crate::terminal::shell_device(&d, l)))
+    let shells: Vec<String> = untracked(|| crate::live::devices_of(w, id)).into_iter().filter_map(|d| w.dev.list.with_untracked(|l| crate::terminal::shell_device(&d, l))).collect();
+    match shells.as_slice() {
+        [one] => Some(one.clone()),
+        _ => None,
+    }
 }
 
 /// Why an agent never runs `/name`: it asks before running (itself, or a

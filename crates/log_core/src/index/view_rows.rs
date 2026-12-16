@@ -151,11 +151,20 @@ pub(crate) struct Merger {
     /// Line; its next line was not indexed yet.
     open_run: Option<usize>,
     tail_done: bool,
+    /// Each file's Clock Offset in µs, added to the timestamps it sorts by
+    /// (a file past the end of the list has none).
+    offsets_us: Vec<i64>,
 }
 
 impl Merger {
     pub(crate) fn new(files: usize) -> Self {
         Self { lanes: vec![LaneState::default(); files], ..Self::default() }
+    }
+
+    /// A merge of as many files as `offsets_us` has, each sorting by its
+    /// timestamps plus its Clock Offset.
+    pub(crate) fn with_offsets(offsets_us: &[i64]) -> Self {
+        Self { offsets_us: offsets_us.to_vec(), ..Self::new(offsets_us.len()) }
     }
 
     /// Merge the Continuation Lines of `file` from its next line; whether
@@ -178,7 +187,8 @@ impl Merger {
         }
         match lane.meta.get(state.next) {
             Some(m) if m.ts_us != NO_TIME => {
-                self.heap.push(Reverse((m.ts_us, file, state.next)));
+                let at = m.ts_us.saturating_add(self.offsets_us.get(file).copied().unwrap_or(0));
+                self.heap.push(Reverse((at, file, state.next)));
                 state.queued = true;
                 true
             }

@@ -220,7 +220,20 @@ the shown tab's value only (`ViewState::capture`/`apply` on a tab switch).
 - The user leaving for another tab (tab bar, sidebar) calls `w.follow_off()`.
 - "Apply to my view": `w.apply_to_my_view(view)`, `Undo::Applied`; writes the
   user's view where it lives (the window's signals while its tab shows, else
-  the `ViewState` its Log Space keeps).
+  the `ViewState` its Log Space keeps). `ViewLooks` also carries the whole
+  `SpaceHighlights` (Template followed or own list, rules off), written to
+  `SpaceEntry::highlights` in the same Undo step.
+- Highlight state (openspec `per-space-highlight-templates` §7): an Agent Tab
+  has its own `SpaceHighlights` in `TabView::highlights` (None for the user's
+  View, whose is `SpaceEntry::highlights`), copied from the user's Log Space
+  by `agent_group::start_agent_highlights` when `open_agent_tab` makes the
+  View. `w.highlights_of(view)` / `w.set_highlights_of(view, h)` read and
+  write either; `agent_group::sync_window_rules(w)` makes `w.fh.rules` the
+  list in force of the View shown (also called by `show_view`).
+  `TabView::rules_in_force(w)` is what a View paints with (the user's: the
+  window's `w.fh.rules`; an Agent Tab's: its state's effective list, tracking
+  `w.groups.templates` and the Theme). A change to the Template library:
+  call `w.agent_templates_changed(deleted)` so Agent Tabs follow it.
 - Group colours: `agent_group::group_colors()` (see its comment).
 
 ## Commands on a `Ctx` (tasks 4.1, 4.3, 4.4, 4.6–4.8)
@@ -307,7 +320,13 @@ as from the UI). `palette: false` unless noted "(palette)". Rows are
   stored line, case as written), `color`: SWATCH_NAMES → `{row, from, to,
   color}` (bytes); `marker.remove` `row`!, `text` (none: the whole row) →
   `{row, removed}`.
-- Highlight Rules (the Project's, `log_only: false`): `highlight.add_rule`
+- Highlight Rules (of the target tab, `log_only: false`: an Agent Tab's own list,
+  or with `target` `user` the user's Log Space's; never a Highlight Template, no
+  tool takes one as target; the user's tab says it on the status bar with one
+  Undo, `Undo::ViewHighlights`; an Agent Tab says nothing; a rule edit of a tab
+  that follows a Template makes its list its own, ●; the switch `on` never
+  does; ids from `hl_template_store::next_rule_id`; logic in
+  `agent_group::{add_rule, edit_rule, remove_rule}`): `highlight.add_rule`
   `rule`:Text! (as New rule: `LEVEL = ERROR` or an expression), `color`:
   Orange|Amber|Green|Blue|Purple|Pink (`filter_hl::RULE_COLOR_NAMES`) →
   `{id, rule, color, on}`; `highlight.edit_rule` `id`!, `rule`, `color`, `on`;
@@ -348,7 +367,8 @@ For the MCP tools wave (7.4, 7.5, 6.4). Every Command now runs on a `Ctx`;
   scalar, `reset`), `settings.set_shortcut` (`command`: a palette id or a
   Keymap id, `shortcut`: `cmd-shift-f`), `log_space.remove_file` (`file`,
   `space`), `log_space.set_format` (`format`: name, id or "Auto-detect";
-  `file`; `space`), `devices.edit` (`device`, `new_name`, fields),
+  `file`; `every`: also every file's Source File's Log Format, no card;
+  `space`), `devices.edit` (`device`, `new_name`, fields),
   `devices.delete` (`device`), `devices.connect`, `devices.disconnect`
   (`device`), `devices.transfer` (`device`, `direction` download|upload,
   `files`, `to`).
@@ -469,7 +489,12 @@ Ten tools (`tools.rs`): `get_state` (`state.rs`), `list_tabs`,
   the Command `note`d), `view { selected_row, rows, passing }`. A change
   of an Agent Tab calls `agent_touched` (Follow agent).
 - **get_state** (7.6): `target` (default `user`), `group` (marks `mine`),
-  `include` ⊂ {bookmarks, highlight_rules, settings, log_formats}. `view`
+  `include` ⊂ {bookmarks, highlight_rules, settings, log_formats}. `highlight_rules`
+  is one object for `target`: `{target, template: {id, name, gone}|null,
+  following, edited (the ●), template_changed, rules: [{id, rule, kind, color,
+  on}]}` (it was an array of the Project's rules). `log_formats`: each format
+  and an Auto-detect entry (`auto_detect: true`) carry `highlight_templates:
+  {default, templates: [{id, name, default (★), rev, rules}]}`, read only. `view`
   (also under the old key `space`): rows, `passing`, search, filter
   columns (show / show_containing / hide / hide_containing), time range,
   columns shown / hidden, selected row, Focus Tabs, follow/paused. Groups

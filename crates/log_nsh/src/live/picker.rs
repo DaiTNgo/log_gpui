@@ -348,7 +348,8 @@ pub fn reopen_glob(w: Ws, id: u64, device: String, dir: String, pattern: String,
                 Ok(Ok(v)) => {
                     let cap = w.set.prefs.with_untracked(|p| p.number("globFiles")).max(1) as usize;
                     let (picks, waiting) = super::edit::reopen_picks(&pat, &v, cap, stopped, had.as_deref());
-                    let followed = super::followed_files(w, id);
+                    // Files per Live Glob counts the files of this Device: another Device's files are not this glob's.
+                    let followed = super::followed_files_on(w, id, &device);
                     let new: Vec<(Follow, Option<String>)> = picks.into_iter().map(|n| format!("{dir}{n}")).filter(|p| !followed.contains(p)).map(|p| (Follow::File(p), None)).collect();
                     let room = cap.saturating_sub(followed.len());
                     let more = new.len().saturating_sub(room) + waiting;
@@ -484,7 +485,8 @@ fn scan_glob(w: Ws, id: u64, device: String, pat: String, again: Option<(u64, u6
             if let Ok(Ok(v)) = blocking(move || device::remote().list(&d2, &dir2)).await {
                 let cap = w.set.prefs.with_untracked(|p| p.number("globFiles")).max(1) as usize;
                 let (picks, waiting) = device::glob_newest(&pat, &v, cap);
-                let followed = super::followed_files(w, id);
+                // Files per Live Glob counts the files of this Device: another Device's files are not this glob's.
+                let followed = super::followed_files_on(w, id, &device);
                 let new: Vec<Follow> = picks.into_iter().map(|n| format!("{dir}{n}")).filter(|p| !followed.contains(p)).map(Follow::File).collect();
                 let room = cap.saturating_sub(followed.len());
                 let more = new.len().saturating_sub(room) + waiting;
@@ -740,19 +742,16 @@ fn into_text(w: Ws, device: &str) -> String {
     }
 }
 
-/// Where Follow can put files of `device`: a new Live Log Space, or one that
-/// follows that Device (those of another show dimmed).
-fn into_opts(w: Ws, device: &str, seg_ids: bool) -> Vec<crate::picker_ui::Opt> {
+/// Where Follow can put files of a Device: a new Live Log Space, or any Live
+/// Log Space (it follows files on several Devices, this computer's included:
+/// `multi-device-live-space`); each says the Devices it follows now.
+fn into_opts(w: Ws, _device: &str, seg_ids: bool) -> Vec<crate::picker_ui::Opt> {
     let pk = w.live.pk;
     let into = pk.into.get();
     let mut v = vec![opt("a new Live Log Space", "", into.is_none(), if seg_ids { "pk-live-into-seg-new" } else { "pk-live-into-new" }, move || pk.into.set(None))];
     for (id, name) in super::spaces(w) {
-        let on = super::device_of(w, id).unwrap_or_default();
-        if on == device {
-            v.push(opt(format!("{name} (Live)"), "", into == Some(id), if seg_ids { format!("pk-live-into-seg-{id}") } else { format!("pk-live-into-{id}") }, move || pk.into.set(Some(id))));
-        } else {
-            v.push(opt_off(format!("{name} (Live on {})", crate::os_words::shown_device_here(&on)), "Follows files on another Device", format!("pk-live-into-{id}")));
-        }
+        let on = crate::live_sources::devices_text(&super::devices_of(w, id).iter().map(|d| crate::os_words::shown_device_here(d)).collect::<Vec<_>>());
+        v.push(opt(format!("{name} (Live)"), on, into == Some(id), if seg_ids { format!("pk-live-into-seg-{id}") } else { format!("pk-live-into-{id}") }, move || pk.into.set(Some(id))));
     }
     v
 }

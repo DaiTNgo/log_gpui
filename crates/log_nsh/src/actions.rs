@@ -37,7 +37,12 @@ impl Ws {
         self.loaded_space(id)
     }
 
-    /// Shows file `i` of the space `id` alone, read from the space's own copy of it.
+    /// Shows file `i` of the space `id` alone (ADR-0029). Read with the Log
+    /// Format the Log Space reads with, it is the space's own copy of it, at
+    /// once. Read with another (its Source File's Log Format, else its own),
+    /// it is read again off the UI thread, the status line saying so, and
+    /// the view stays as it is (readable, scrolling) until the rows are
+    /// there: then it switches, and the Log Space keeps them for next time.
     pub fn show_file(self, id: u64, i: usize) {
         let Some(sp) = self.space_of(id) else { return };
         if sp.space.files.len() < 2 {
@@ -45,8 +50,20 @@ impl Ws {
             return;
         }
         let space = sp.space.clone();
+        let reading = space.alone_needs_read(i).then(|| {
+            let format = space.alone_reading(i).map_or_else(|| "Auto-detect".to_string(), |f| f.name.clone());
+            format!("Reading {} as {format}…", space.files[i].name)
+        });
+        if let Some(line) = &reading {
+            self.status.set(line.clone());
+        }
         self.root.run(|| spawn(async move {
-            if let Ok(Some(alone)) = blocking(move || space.alone(i)).await {
+            let made = blocking(move || space.alone(i)).await;
+            // The line is ours to take away only while it is still the one up.
+            if reading.is_some_and(|line| self.status.get_untracked() == line) {
+                self.status.set(String::new());
+            }
+            if let Ok(Some(alone)) = made {
                 // Only if the space is still open as it was.
                 if self.space_of(id).is_some_and(|now| std::sync::Arc::ptr_eq(&now.space, &sp.space)) {
                     self.activate(Some(SharedSpace { id, space: alone, part: Some(i) }));
@@ -158,12 +175,13 @@ impl Ws {
         if !copies.is_empty() {
             out.push(Item { sub: None, label: "Reload", sep: false, run: Box::new(move || crate::devices::reload_copies(self, id, copies.clone())) });
         }
-        if let (Target::File(..), Some((path, name))) = (t, file.clone()) {
+        if let (Target::File(_, i), Some((path, name))) = (t, file.clone()) {
             out.push(Item {
                 sub: None,
                 label: "Open in new Log Space",
                 sep: false,
-                run: Box::new(move || self.open_space_as(vec![path.clone()], None, None, vec![name.clone()])),
+                // The file keeps the Log Format it reads alone with here (ADR-0029).
+                run: Box::new(move || crate::log_format_ui::open_file_in_new_space(self, id, i, path.clone(), name.clone())),
             });
         }
         // An Unpacked File is a plain local file: Finder shows it, not its Archive.
@@ -199,9 +217,11 @@ impl Ws {
                 }),
             });
         }
-        // Log Format ▸: a file's own, or a Log Space's of several files (ADR-0022), picked from the list.
+        // Log Format ▸: a file's own (a Log Space of one file), a Log Space's of several files (ADR-0022) or what a file of one reads alone with (ADR-0029), picked from the list.
         let formats = match t {
             Target::Space(id) if many => Some(crate::log_format_ui::space_format_items(self, id)),
+            // A file of a Log Space of several files: the format it reads alone with here (ADR-0029).
+            Target::File(id, i) if many => sp.space.files.get(i).map(|_| crate::log_format_ui::source_format_items(self, id, i)),
             Target::File(_, i) => sp.space.files.get(i).map(|f| crate::log_format_ui::file_format_items(self, &f.path)),
             Target::Space(_) => sp.space.files.first().map(|f| crate::log_format_ui::file_format_items(self, &f.path)),
         };
@@ -254,7 +274,8 @@ impl Ws {
         let name = e.names.get(i).cloned().unwrap_or_default();
         let recent = e.sources.iter().filter_map(|s| s.local_path()).collect();
         let format = e.format.clone();
-        self.load_with(Some(id), e.name.clone(), recent, None, None, format, move || e.open_files());
+        let file_formats = e.file_formats.clone();
+        self.load_with_formats(Some(id), e.name.clone(), recent, None, None, format, file_formats, move || e.open_files());
         self.say(format!("Located {name} at {}", path.display()));
     }
 
@@ -346,8 +367,7 @@ impl Ws {
             std::rc::Rc::new(move |e: &crate::saved::SpaceEntry| {
                 let mut e = e.clone();
                 let j = e.names.iter().position(|n| *n == gone_name).or_else(|| e.sources.iter().position(|s| s.local_path().as_ref() == Some(&path)))?;
-                e.names.remove(j);
-                e.sources.remove(j);
+                e.drop_file(j);
                 (!e.sources.is_empty()).then_some(e)
             }),
         );

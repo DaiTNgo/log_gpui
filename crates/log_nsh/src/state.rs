@@ -45,12 +45,31 @@ pub enum Undo {
     /// The Filter and its Time Range as they were before "Clear all" or the
     /// Time Range's ×, in the view it was cleared in.
     Filter { at: Option<(u64, Option<usize>)>, filter: log_core::filter::FilterState, from: String, to: String },
-    /// The Highlight Rules as they were before one was edited, recolored,
-    /// moved or removed (the Project's: in every Log Space).
-    Rules(Vec<crate::filter_hl::Rule>),
+    /// A Highlight Template written or made from a Log Space's list ("Save to
+    /// template", "Save as new template"): the Highlight state of the View as
+    /// it was (`before`, as `ViewHighlights`) and what the Template was
+    /// (`template`), so one ⌘Z puts back both.
+    TemplateHighlights { view: ViewId, space: u64, before: Box<crate::hl_template::SpaceHighlights>, template: crate::hl_ui::TemplateUndo },
+    /// A Highlight Template deleted in Settings ▸ Log Formats, and the Log
+    /// Spaces that followed it (they kept its rules as their own lists).
+    TemplateDeleted { deleted: Box<crate::hl_template_store::DeletedTemplate>, followers: Vec<u64> },
     /// "Apply to my view": what the user's view of a Log Space (or File
     /// View) held before an Agent Tab's was copied in (`agent_group`).
     Applied { at: (u64, Option<usize>), before: Box<crate::agent_group::ViewLooks> },
+    /// The Highlight state (`SpaceHighlights`) of View `view` as it was before
+    /// a `highlight.*` call of an agent changed it. The user's View: the one
+    /// of its Log Space `space` (it may show another tab by now).
+    ViewHighlights { view: ViewId, space: u64, before: Box<crate::hl_template::SpaceHighlights> },
+    /// A Log Format chosen for a Log Space or one of its files (ADR-0029): the
+    /// Log Space's Log Format (`space`; None: none was kept) and its Source
+    /// File's Log Formats as they were, together, so one ⌘Z puts back both
+    /// whether or not "Use ‹format› for every file" wrote them. A Static Log
+    /// Space keeps them by the file's place (`files`), a Live one by its name (`live`).
+    Format { id: u64, space: Option<log_core::log_format::FormatChoice>, files: BTreeMap<usize, log_core::log_format::FormatChoice>, live: BTreeMap<String, log_core::log_format::FormatChoice> },
+    /// A Clock Offset (or "Giờ như trong file") of the Live Log Space `id`
+    /// changed in Sources: the offsets of every Device and the switch as they
+    /// were before the press (or the run of presses that followed one another).
+    Clock { id: u64, offsets: BTreeMap<String, i64>, raw: bool },
 }
 
 /// What Remove Log Space took away, for its Undo.
@@ -686,6 +705,10 @@ pub struct TabView {
     pub columns: Signal<Vec<ColInfo>>,
     /// The lines its Focus Tabs list (Filter ∩ Search).
     pub listed: Signal<Listed>,
+    /// An Agent Tab's own Highlight state (spec `highlight-rule`, "Highlight
+    /// Rule của Agent Tab"), copied from the user's Log Space when it opened.
+    /// None for the user's View: its is `SpaceEntry::highlights`.
+    pub highlights: Option<Signal<crate::hl_template::SpaceHighlights>>,
     /// Its runs under way: a newer one stops the one before, of this View
     /// only (the user's Search is never stopped by an Agent Tab's).
     pub runs: ViewRuns,
@@ -756,6 +779,7 @@ impl TabView {
                     paints: signal(None),
                     columns: signal(Vec::new()),
                     listed: signal(Listed::default()),
+                    highlights: Some(signal(crate::hl_template::SpaceHighlights::default())),
                     runs: ViewRuns::new(),
                 }
             })
@@ -1145,6 +1169,18 @@ impl Ws {
         self.toast_for(text, Some(ToastButton::Undo));
     }
 
+    /// [`Ws::did`] for a change that follows another of the same kind (the
+    /// press of a − or + after one before it): when the newest step is one
+    /// `same` accepts, the change joins it (⌘Z takes back all of them at
+    /// once) and only the note is said again; else it is a step of its own.
+    pub fn did_joined(self, text: String, undo: Undo, same: impl Fn(&Undo) -> bool) {
+        if self.undo_stack.with_untracked(|v| v.last().is_some_and(|u| same(u))) {
+            self.toast_for(text, Some(ToastButton::Undo));
+        } else {
+            self.did(text, undo);
+        }
+    }
+
     /// Shows `text` (with `button`) for six seconds, unless another note comes first.
     fn toast_for(self, text: String, button: Option<ToastButton>) {
         // An agent's call: its name first (`cmd_ctx::acting`).
@@ -1298,13 +1334,14 @@ impl Ws {
                     self.time_to.set(to);
                 }
             }
-            Undo::Rules(rules) => {
-                self.fh.cancel_edit();
-                self.fh.recolor.set(None);
-                self.fh.put_rules(rules);
-            }
+            Undo::TemplateHighlights { view, space, before, template } => crate::hl_ui::put_template_back(self, view, space, *before, template),
+            Undo::TemplateDeleted { deleted, followers } => crate::hl_ui::put_deleted_template_back(self, *deleted, followers),
             // In the user's view it was applied to, shown or kept.
             Undo::Applied { at, before } => crate::agent_group::put_user_looks(self, at, *before),
+            // A change to the Highlight state of the user's tab or an Agent Tab (`highlight.*` over MCP).
+            Undo::ViewHighlights { view, space, before } => crate::agent_group::put_highlights_back(self, view, space, *before),
+            Undo::Format { id, space, files, live } => crate::log_format_ui::put_formats_back(self, id, space, files, live),
+            Undo::Clock { id, offsets, raw } => crate::live::sources::put_clock_back(self, id, offsets, raw),
         }
         toast.set(None);
     }
@@ -1392,10 +1429,15 @@ impl Ws {
     pub fn put_loaded(self, id: u64, kind: SpaceKind, space: Arc<Space>) {
         let mut v = self.spaces.get_untracked();
         match v.iter_mut().find(|e| e.id == id) {
-            Some(e) => e.read_from(&space),
+            Some(e) => {
+                e.read_from(&space);
+                // Highlights: a Log Space read for the first time starts on the ★ of its format; one read again whose format changed follows the ★ of the new one.
+                crate::hl_ui::reading_changed(e, &space);
+            }
             None => {
                 let mut e = SpaceEntry::new(id, space.name.clone(), kind, ViewState::for_new(self));
                 e.read_from(&space);
+                crate::hl_ui::start_highlights(&mut e, &space);
                 v.push(e);
             }
         }
@@ -1469,6 +1511,7 @@ impl Ws {
             paints: self.fh.paints,
             columns: self.fh.columns,
             listed: self.fp.listed,
+            highlights: None,
             runs: ViewRuns { search: self.search.run, pass: self.fh.pass_run, paint: self.fh.paint_run, pass_seq: self.fh.pass_seq, list_seq: self.fp.seq },
         }
     }
@@ -1521,6 +1564,8 @@ impl Ws {
             v.insert(at, tab);
         });
         let v = TabView::new(self, id, &ViewState::fresh(self));
+        // Its Highlight Rules start as the user's Log Space has them.
+        crate::agent_group::start_agent_highlights(self, v, space);
         self.views.update(|vs| vs.push(v));
         Some(id)
     }
@@ -1563,6 +1608,8 @@ impl Ws {
         // Set first: the window's effects wait from now on (`TabView::mirrored`).
         self.shown.set(id);
         self.put_on_window(v);
+        // The Highlights panel lists the Agent Tab's own rules from now on.
+        crate::agent_group::sync_window_rules(self);
         self.start_mirror(v);
         self.page.set(None);
         self.marks.lines.set(Vec::new());
@@ -1730,7 +1777,8 @@ impl Ws {
                 // turned into an Unpacked File first (`saved.rs`).
                 let recent = e.sources.iter().filter_map(|s| s.local_path()).collect();
                 let format = e.format.clone();
-                self.load_with(Some(id), e.name.clone(), recent, part, None, format, move || e.open_files());
+                let file_formats = e.file_formats.clone();
+                self.load_with_formats(Some(id), e.name.clone(), recent, part, None, format, file_formats, move || e.open_files());
             }
         }
     }
@@ -1812,7 +1860,8 @@ impl Ws {
         let recent = next.sources.iter().filter_map(|s| s.local_path()).collect();
         let guard = Guard { base, plan, tabbed, opened };
         let format = next.format.clone();
-        self.read(Some(id), next.name.clone(), recent, None, None, Some(guard), format, None, move || next.open_files());
+        let file_formats = next.file_formats.clone();
+        self.read(Some(id), next.name.clone(), recent, None, None, Some(guard), format, file_formats, None, move || next.open_files());
     }
 
     /// Reads `paths` as a new Static Log Space called `name` (None: named
@@ -1827,7 +1876,7 @@ impl Ws {
                 let label = name.unwrap_or_else(|| numbered(&name_of(&paths), &self.names_taken()));
                 let (all, all_names) = with_new(Vec::new(), Vec::new(), paths, Vec::new());
                 let recent = all.clone();
-                self.read(None, label, recent, None, None, None, None, Some(then), move || (all, all_names));
+                self.read(None, label, recent, None, None, None, None, Default::default(), Some(then), move || (all, all_names));
             }
             Some(id) => {
                 let Some(e) = self.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).cloned()) else {
@@ -1838,7 +1887,8 @@ impl Ws {
                 }
                 let recent = e.sources.iter().filter_map(|s| s.local_path()).collect();
                 let format = e.format.clone();
-                self.read(Some(id), e.name.clone(), recent, None, None, None, format, Some(then), move || e.open_files());
+                let file_formats = e.file_formats.clone();
+                self.read(Some(id), e.name.clone(), recent, None, None, None, format, file_formats, Some(then), move || e.open_files());
             }
         }
     }
@@ -1854,13 +1904,22 @@ impl Ws {
     /// `format` is the Log Space's own Log Format, as kept (ADR-0022).
     #[allow(clippy::too_many_arguments)]
     pub fn load_with(self, id: Option<u64>, space_label: String, recent_paths: Vec<PathBuf>, part: Option<usize>, again: Option<ToastAction>, format: Option<log_core::log_format::FormatChoice>, files: impl FnOnce() -> (Vec<PathBuf>, Vec<String>) + Send + 'static) {
-        self.read(id, space_label, recent_paths, part, again, None, format, None, files);
+        self.load_with_formats(id, space_label, recent_paths, part, again, format, Default::default(), files);
+    }
+
+    /// [`Ws::load_with`] for a Log Space already kept: `file_formats` are its
+    /// Source Files' Log Formats (`SpaceEntry::file_formats`, by the file's
+    /// place in `files`), which a file Shown Alone, or the only file of the
+    /// Log Space, reads with (ADR-0029).
+    #[allow(clippy::too_many_arguments)]
+    pub fn load_with_formats(self, id: Option<u64>, space_label: String, recent_paths: Vec<PathBuf>, part: Option<usize>, again: Option<ToastAction>, format: Option<log_core::log_format::FormatChoice>, file_formats: std::collections::BTreeMap<usize, log_core::log_format::FormatChoice>, files: impl FnOnce() -> (Vec<PathBuf>, Vec<String>) + Send + 'static) {
+        self.read(id, space_label, recent_paths, part, again, None, format, file_formats, None, files);
     }
 
     /// `quiet`: an agent's read ([`Ws::read_quietly`]): nothing shows, and
     /// it says how it went to `quiet` only.
     #[allow(clippy::too_many_arguments)]
-    fn read(self, id: Option<u64>, space_label: String, recent_paths: Vec<PathBuf>, part: Option<usize>, again: Option<ToastAction>, guard: Option<Guard>, format: Option<log_core::log_format::FormatChoice>, quiet: Option<Then>, files: impl FnOnce() -> (Vec<PathBuf>, Vec<String>) + Send + 'static) {
+    fn read(self, id: Option<u64>, space_label: String, recent_paths: Vec<PathBuf>, part: Option<usize>, again: Option<ToastAction>, guard: Option<Guard>, format: Option<log_core::log_format::FormatChoice>, file_formats: std::collections::BTreeMap<usize, log_core::log_format::FormatChoice>, quiet: Option<Then>, files: impl FnOnce() -> (Vec<PathBuf>, Vec<String>) + Send + 'static) {
         let Ws { root, status, .. } = self;
         // The Static Log Spaces to look for the same files in, in sidebar order.
         let existing: Vec<(u64, String, Vec<SourceSpec>)> = match (&again, id) {
@@ -1884,14 +1943,17 @@ impl Ws {
             let unpacking = progress.clone();
             let open = move || {
                 let (opened, names) = files();
+                let asked = opened.len();
                 let crate::archives::Opened { paths: opened, names, reports } = crate::archives::expand(&opened, &names, &unpacking).map_err(std::io::Error::other)?;
+                // The places the Source File's Log Formats are kept by hold only while no Archive gave more files.
+                let file_formats = if opened.len() == asked { file_formats } else { Default::default() };
                 if !existing.is_empty() {
                     let mine = file_keys(opened.iter().map(|p| SourceSpec::of_path(p)));
                     if let Some((id, name, _)) = existing.into_iter().find(|(_, _, sources)| file_keys(sources.iter().cloned()) == mine) {
                         return Ok((Opened::Existing(id, name), reports));
                     }
                 }
-                Space::open_named(label, &opened, &names, format, RULER_BUCKETS, CONTENTS_LABELS).map(|sp| (Opened::Read(sp), reports))
+                Space::open_in_with(&crate::formats::library(), label, &opened, &names, format, &file_formats, RULER_BUCKETS, CONTENTS_LABELS).map(|sp| (Opened::Read(sp), reports))
             };
             // The status line follows the unpacking while the read runs off the UI thread.
             match self.unpacking(&progress, shows_progress, blocking(open)).await {

@@ -17,7 +17,9 @@ use crate::prefs::SetPage;
 use crate::state::*;
 use crate::space::Space;
 use std::sync::Arc;
-use log_core::log_format::{CompiledFormat, FIXED_FIELDS, LogFormat, TOKENS, compile_template, glob_matches, preview_format};
+use log_core::log_format::{CompiledFormat, FIXED_FIELDS, FormatChoice, LogFormat, TOKENS, alone_format, compile_template, glob_matches, preview_format};
+use std::collections::BTreeMap;
+use std::rc::Rc;
 use nsh_core::element::input;
 use nsh_core::prelude::*;
 use std::io::BufRead;
@@ -102,6 +104,9 @@ pub struct FormatState {
 pub enum Origin {
     /// The status bar chip of a Log Space of several files: the Log Space's format.
     Space(u64),
+    /// The status bar chip while file `.1` of the Log Space `.0` is Shown
+    /// Alone: the format that file reads alone with in that Log Space (ADR-0029).
+    File(u64, usize),
 }
 
 impl FormatState {
@@ -202,13 +207,20 @@ fn merged_space(w: Ws, id: u64) -> Option<SharedSpace> {
 /// it shown alone too). None: Auto-detect.
 pub fn space_format(w: Ws) -> Option<String> {
     w.fmt.lib.get();
+    // A file Shown Alone (`part` Some): its `Space` is the one built for that
+    // file, so its `reading.format` is what that file reads with alone. Else
+    // the Log Space's, or the file's own in one of a single file.
     w.file.with(|f| f.as_ref().and_then(|sp| sp.space.reading.format.as_ref().map(|f| f.name.clone())))
 }
 
 /// The status bar's Log Format button: the format the shown Log Space reads with.
 pub fn open_space_format(w: Ws) {
-    let Some(id) = w.file.with_untracked(|f| f.as_ref().map(|f| f.id)) else { return };
+    let Some((id, part)) = w.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part))) else { return };
     if merged_space(w, id).is_some() {
+        // A file Shown Alone: the format it reads alone with (ADR-0029), not the Log Space's.
+        if let Some(i) = part {
+            return open_source_log_format(w, id, i);
+        }
         return open_space_log_format(w, id);
     }
     match untracked(|| space_format(w)) {
@@ -234,9 +246,32 @@ pub fn edit_this(cx: &Ctx) -> Result<Value, String> {
     };
     let lib = formats::library();
     let f = lib.iter().find(|f| f.name == typed || f.id == typed).or_else(|| lib.iter().find(|f| f.name.eq_ignore_ascii_case(typed))).ok_or_else(|| format!("there is no Log Format \"{typed}\""))?;
-    let origin = w.file.with_untracked(|f| f.as_ref().map(|f| f.id)).filter(|&id| merged_space(w, id).is_some_and(|s| s.space.reading.format.as_ref().is_some_and(|x| x.id == f.id))).map(Origin::Space);
-    open_from(w, &f.name, origin);
+    open_from(w, &f.name, edit_origin(w, &f.id));
     Ok(json!({ "format": f.name }))
+}
+
+/// Where the editor of the format `format_id` is opened from, when what shows
+/// reads with it in a Log Space of several files: the Log Space itself, or
+/// (while a file is Shown Alone) that file.
+fn edit_origin(w: Ws, format_id: &str) -> Option<Origin> {
+    let (id, part, reads) = w.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part, f.space.reading.format.as_ref().is_some_and(|x| x.id == format_id))))?;
+    if !reads || merged_space(w, id).is_none() {
+        return None;
+    }
+    Some(match part {
+        Some(i) => Origin::File(id, i),
+        None => Origin::Space(id),
+    })
+}
+
+/// The chip while file `i` of the Log Space `id` is Shown Alone: the editor of
+/// the format it reads alone with, saying so; while that is Auto-detect, the
+/// formats to pick one from.
+pub fn open_source_log_format(w: Ws, id: u64, i: usize) {
+    match untracked(|| space_format(w)) {
+        Some(name) => open_from(w, &name, Some(Origin::File(id, i))),
+        None => choose_source_format(w, id, i),
+    }
 }
 
 /// "Log Format…" of a Log Space of several files: the editor of its own Log
@@ -247,6 +282,27 @@ pub fn open_space_log_format(w: Ws, id: u64) {
         Some(f) => open_from(w, &f.name.clone(), Some(Origin::Space(id))),
         None => choose_space_format(w, id),
     }
+}
+
+/// The status bar's Log Format button: a menu of Auto-detect and the formats the
+/// shown Log Space (or file) reads with, the current one checked, and the way to
+/// the Log Formats page of Settings at its end.
+pub fn choose_shown_format(w: Ws) {
+    let Some((id, part)) = w.file.with_untracked(|f| f.as_ref().map(|f| (f.id, f.part))) else { return };
+    let mut items = if merged_space(w, id).is_some() {
+        match part {
+            Some(i) => source_format_items(w, id, i),
+            None => space_format_items(w, id),
+        }
+    } else {
+        match w.file.with_untracked(|f| f.as_ref().and_then(|f| f.space.files.first().map(|x| x.path.clone()))) {
+            Some(path) => file_format_items(w, &path),
+            None => Vec::new(),
+        }
+    };
+    items.push(nsh_core::element::desktop::MenuItem::separator());
+    items.push(nsh_core::element::desktop::MenuItem::new("Log Format settings…").on_select(move || crate::settings::open(w, SetPage::Formats)));
+    let _ = nsh_core::element::desktop::popup_menu(items);
 }
 
 /// Opens the editor of the format `name`, saying at its top where it was opened from.
@@ -264,7 +320,6 @@ pub fn choose_space_format(w: Ws, id: u64) {
 
 /// Auto-detect and every Log Format, `now` (a format's id; None: Auto-detect) checked; `pick` sets one.
 fn format_items(now: Option<String>, pick: impl Fn(log_core::log_format::FormatChoice) + Clone + 'static) -> Vec<nsh_core::element::desktop::MenuItem> {
-    use log_core::log_format::FormatChoice;
     use nsh_core::element::desktop::MenuItem;
     let p = pick.clone();
     let mut items = vec![MenuItem::new("Auto-detect").checked(now.is_none()).on_select(move || p(FormatChoice::AutoDetect))];
@@ -280,7 +335,24 @@ fn format_items(now: Option<String>, pick: impl Fn(log_core::log_format::FormatC
 pub fn space_format_items(w: Ws, id: u64) -> Vec<nsh_core::element::desktop::MenuItem> {
     // A Live Log Space says what it reads with itself, tab or not.
     let now = crate::live::reading_format_id(id).unwrap_or_else(|| merged_space(w, id).and_then(|s| s.space.reading.format.as_ref().map(|f| f.id.clone())));
-    format_items(now, move |c| set_space_format(w, id, c))
+    format_items(now, move |c| set_space_format(w, id, c, Every::Ask))
+}
+
+/// The formats file `i` of a Log Space of several files can read alone with,
+/// the one it reads with now checked ([`Space::alone_reading`]).
+pub fn choose_source_format(w: Ws, id: u64, i: usize) {
+    let _ = nsh_core::element::desktop::popup_menu(source_format_items(w, id, i));
+}
+
+/// The Log Format submenu of a file row of a Log Space of several files (ADR-0029):
+/// the format that file reads with when Shown Alone, ticked. A pick is the
+/// Source File's Log Format ([`set_source_format`]): the whole Log Space and
+/// the file's own Log Format do not change.
+pub fn source_format_items(w: Ws, id: u64, i: usize) -> Vec<nsh_core::element::desktop::MenuItem> {
+    let lib = formats::library();
+    let files = file_refs(w, id);
+    let now = alone_reads(w, id, &lib, &files).into_iter().nth(i).flatten().map(|f| f.id);
+    format_items(now, move |c| set_source_format(w, id, i, c))
 }
 
 /// The Log Format submenu of a file (a Log Space of one file, or a file
@@ -313,35 +385,301 @@ pub fn set_file_format(w: Ws, path: &std::path::Path, choice: log_core::log_form
     crate::live::file_format_changed(w, &path.to_string_lossy());
 }
 
-/// The Log Space `id` reads every file with `choice` from now on (ADR-0022):
-/// they are read again, with the status line's progress.
-pub fn set_space_format(w: Ws, id: u64, choice: log_core::log_format::FormatChoice) {
-    let lib = formats::library();
-    let what = choice.format(&lib).map_or("Auto-detect".to_string(), |f| f.name.clone());
-    let name = w.name_of(id).unwrap_or_default();
-    let files = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map_or(0, |e| e.sources.len()));
-    w.say(format!("{name} reads its {files} files with {what}"));
-    if crate::live::set_format(w, id, choice.clone()) {
-        return;
+/// Whether choosing a Log Format for a Log Space of several files asks "Use
+/// ‹format› for every file?" when some files read alone with another one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Every {
+    /// Asks (the card of `space_ask`) when some file reads alone with another format: what the menus do.
+    Ask,
+    /// Writes the format for every file too, with no card.
+    Yes,
+    /// Writes nothing for the files, and does not ask.
+    No,
+}
+
+/// What the Source File's Log Formats and the Log Space's Log Format were
+/// before a change: what its Undo puts back.
+struct Before {
+    space: Option<FormatChoice>,
+    files: BTreeMap<usize, FormatChoice>,
+    live: BTreeMap<String, FormatChoice>,
+}
+
+impl Before {
+    fn undo(self, id: u64) -> Undo {
+        Undo::Format { id, space: self.space, files: self.files, live: self.live }
     }
-    if w.loaded_space_untracked(id).is_none() {
-        w.spaces.update(|v| {
-            if let Some(e) = v.iter_mut().find(|e| e.id == id) {
-                e.format = Some(choice);
+}
+
+/// How the Log Space `id` is kept now: its Log Format, and its Source File's
+/// Log Formats (by place in a Static one, by name in a Live one).
+fn snapshot(w: Ws, id: u64) -> Before {
+    let (space, files) = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| (e.format.clone(), e.file_formats.clone())).unwrap_or_default());
+    match crate::live::source_formats(id) {
+        // A Live Log Space says what it reads with itself: with none kept, the one applied.
+        Some(live) => {
+            let space = space.or_else(|| crate::live::reading_format_id(id).map(|f| f.map_or(FormatChoice::AutoDetect, FormatChoice::Format)));
+            Before { space, files: BTreeMap::new(), live }
+        }
+        None => Before { space, files, live: BTreeMap::new() },
+    }
+}
+
+/// A file of the Log Space `id`: its name, its key in a Live Log Space (its
+/// name there, `format_key`; empty in a Static one) and its path (a Static
+/// file on this computer).
+struct FileRef {
+    name: String,
+    key: String,
+    path: Option<std::path::PathBuf>,
+}
+
+/// The key a Live file's Source File's Log Format is kept by (`LiveFile::format_key`).
+fn live_key(f: &crate::live::FileInfo) -> String {
+    use crate::device::Follow;
+    match &f.what {
+        Follow::File(p) => crate::live::held::key_of_path(p),
+        Follow::Command(c) => crate::live::command_name(c),
+        Follow::Tab(_) | Follow::UrlPattern(_) => crate::live::held::BROWSER_KEY.to_string(),
+    }
+}
+
+/// The files of the Log Space `id`, in order: as it follows or reads them, else as it keeps them.
+fn file_refs(w: Ws, id: u64) -> Vec<FileRef> {
+    if let Some(files) = w.live.info.with_untracked(|m| m.get(&id).map(|i| i.files.iter().map(|f| FileRef { name: f.name.clone(), key: live_key(f), path: None }).collect::<Vec<_>>())) {
+        return files;
+    }
+    if let Some(s) = w.loaded_space_untracked(id) {
+        return s.space.files.iter().map(|f| FileRef { name: f.name.clone(), key: String::new(), path: Some(f.path.clone()) }).collect();
+    }
+    w.spaces.with_untracked(|v| {
+        v.iter()
+            .find(|e| e.id == id)
+            .map(|e| e.sources.iter().enumerate().map(|(i, s)| FileRef { name: e.names.get(i).cloned().unwrap_or_default(), key: String::new(), path: s.local_path() }).collect())
+            .unwrap_or_default()
+    })
+}
+
+/// The Log Format each of `files` reads with when Shown Alone, in their
+/// order (None: Auto-detect): its Source File's Log Format, else its own
+/// (`alone_format`, the same rule the Log Space is read by, [`Space::alone_reading`]).
+fn alone_reads(w: Ws, id: u64, lib: &[LogFormat], files: &[FileRef]) -> Vec<Option<LogFormat>> {
+    let live = crate::live::source_formats(id);
+    let places = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| e.file_formats.clone()).unwrap_or_default());
+    files
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let source = match &live {
+                Some(m) => m.get(&f.key),
+                None => places.get(&i),
+            };
+            let at = f.path.clone().unwrap_or_else(|| std::path::PathBuf::from(&f.key));
+            let own = formats::format_for(lib, &at);
+            alone_format(lib, source, own.as_ref()).cloned()
+        })
+        .collect()
+}
+
+fn what_of(lib: &[LogFormat], choice: &FormatChoice) -> String {
+    choice.format(lib).map_or("Auto-detect".to_string(), |f| f.name.clone())
+}
+
+/// What a write to a Static Log Space's entry changes: its Log Format
+/// (`space`; the outer None: leave it) and its Source File's Log Formats.
+#[derive(Clone)]
+struct Edit {
+    space: Option<Option<FormatChoice>>,
+    files: Option<Files>,
+}
+
+#[derive(Clone)]
+enum Files {
+    /// File `.0` reads alone with `.1`.
+    Set(usize, FormatChoice),
+    /// Every file reads alone with it (Auto-detect included).
+    All(FormatChoice),
+    /// Exactly these (an Undo).
+    Put(BTreeMap<usize, FormatChoice>),
+}
+
+impl Edit {
+    fn put_space(&self, e: &mut crate::saved::SpaceEntry) {
+        if let Some(s) = &self.space {
+            e.format = s.clone();
+        }
+    }
+
+    fn put_files(&self, e: &mut crate::saved::SpaceEntry) {
+        match &self.files {
+            None => {}
+            Some(Files::Set(i, c)) => {
+                e.file_formats.insert(*i, c.clone());
             }
-        });
-        crate::saved::schedule_save(w);
+            Some(Files::All(c)) => e.file_formats = (0..e.sources.len()).map(|i| (i, c.clone())).collect(),
+            Some(Files::Put(m)) => e.file_formats = m.clone(),
+        }
+    }
+}
+
+/// Writes `edit` to the Static Log Space `id` and reads it again when it is
+/// read now (one read for both: the Log Space's Log Format and its files').
+/// The Source File's Log Formats go in the entry at once, so a read that
+/// ends later keeps them; the Log Format goes by the read, as it always did.
+fn write_static(w: Ws, id: u64, edit: Edit) {
+    let loaded = w.loaded_space_untracked(id).is_some();
+    w.spaces.update(|v| {
+        if let Some(e) = v.iter_mut().find(|e| e.id == id) {
+            edit.put_files(e);
+            if !loaded {
+                edit.put_space(e);
+            }
+        }
+    });
+    crate::saved::schedule_save(w);
+    if loaded {
+        w.load_planned(
+            id,
+            false,
+            Rc::new(move |e: &crate::saved::SpaceEntry| {
+                let mut e = e.clone();
+                edit.put_space(&mut e);
+                edit.put_files(&mut e);
+                Some(e)
+            }),
+        );
+    }
+}
+
+/// The Log Space `id` reads every file with `choice` from now on (ADR-0022):
+/// they are read again, with the status line's progress. Each Source File's
+/// Log Format is left as it is, unless `every` writes `choice` for all of them
+/// (ADR-0029): `Ask` opens the card "Use ‹format› for every file?" when some
+/// file reads alone with another format, and `every_file` does it on the
+/// button. One Undo takes back both ([`apply_every`] keeps it).
+pub fn set_space_format(w: Ws, id: u64, choice: FormatChoice, every: Every) {
+    let lib = formats::library();
+    let what = what_of(&lib, &choice);
+    let name = w.name_of(id).unwrap_or_default();
+    let files = file_refs(w, id);
+    // The files that read alone with a format other than `choice`: (file, format).
+    let target = choice.format(&lib).map(|f| f.id.clone());
+    let differ: Vec<(String, String)> = alone_reads(w, id, &lib, &files)
+        .into_iter()
+        .zip(&files)
+        .filter(|(f, _)| f.as_ref().map(|f| &f.id) != target.as_ref())
+        .map(|(f, file)| (file.name.clone(), f.map_or("Auto-detect".to_string(), |f| f.name)))
+        .collect();
+    let before = snapshot(w, id);
+    let all = every == Every::Yes;
+    if crate::live::source_formats(id).is_some() {
+        crate::live::set_format(w, id, choice.clone());
+        if all {
+            let keys: BTreeMap<String, FormatChoice> = files.iter().map(|f| (f.key.clone(), choice.clone())).collect();
+            crate::live::set_source_formats(w, id, keys);
+        }
+    } else {
+        write_static(w, id, Edit { space: Some(Some(choice.clone())), files: all.then(|| Files::All(choice.clone())) });
+    }
+    let n = files.len();
+    w.did(if all { format!("{name} and each of its {n} files read with {what}") } else { format!("{name} reads its {n} files with {what}") }, before.undo(id));
+    if every == Every::Ask && n > 1 && !differ.is_empty() {
+        crate::space_ask::every_file(w, id, choice, differ);
+    }
+}
+
+/// "Use ‹format› for every file" (the card): every file of the Log Space `id`
+/// reads alone with `choice` from now on, Auto-detect included; the Log
+/// Space's Log Format was set already ([`set_space_format`]). The Undo that
+/// call left holds the files as they were, so it is the one taken again (a
+/// toast with its Undo): one ⌘Z puts back the Log Space and its files. Files
+/// added later get nothing, and no File's Own Log Format changes.
+pub fn apply_every(w: Ws, id: u64, choice: FormatChoice) {
+    let lib = formats::library();
+    let what = what_of(&lib, &choice);
+    let name = w.name_of(id).unwrap_or_default();
+    // The entry of the Log Format just chosen, if it is still the newest.
+    let mut kept = None;
+    w.undo_stack.update(|v| {
+        if matches!(v.last(), Some(Undo::Format { id: i, .. }) if *i == id) {
+            kept = v.pop();
+        }
+    });
+    let undo = kept.unwrap_or_else(|| snapshot(w, id).undo(id));
+    if crate::live::source_formats(id).is_some() {
+        let keys: BTreeMap<String, FormatChoice> = file_refs(w, id).into_iter().map(|f| (f.key, choice.clone())).collect();
+        crate::live::set_source_formats(w, id, keys);
+    } else {
+        write_static(w, id, Edit { space: None, files: Some(Files::All(choice)) });
+    }
+    w.did(format!("{name}: every file reads alone with {what} too"), undo);
+}
+
+/// File `i` of the Log Space `id` (of several files) reads alone with `choice`
+/// from now on, in this Log Space only (ADR-0029): what the whole Log Space
+/// shows and the file's own Log Format do not change; the file is read again
+/// when it is Shown Alone. A Live Log Space keeps it by the file's name.
+/// ⌘Z takes it back.
+pub fn set_source_format(w: Ws, id: u64, i: usize, choice: FormatChoice) {
+    let lib = formats::library();
+    let files = file_refs(w, id);
+    let Some(file) = files.get(i) else { return };
+    let said = format!("{} reads alone with {}", file.name, what_of(&lib, &choice));
+    let before = snapshot(w, id);
+    if crate::live::source_formats(id).is_some() {
+        if !crate::live::set_source_format(w, id, &file.key.clone(), choice) {
+            return;
+        }
+    } else {
+        if before.files.get(&i) == Some(&choice) {
+            w.say(said);
+            return;
+        }
+        write_static(w, id, Edit { space: None, files: Some(Files::Set(i, choice)) });
+    }
+    w.did(said, before.undo(id));
+}
+
+/// Undo of a Log Format change: the Log Space's Log Format and its Source
+/// File's Log Formats are put back together (a Live Log Space's by name), and
+/// the files are read again as needed.
+pub fn put_formats_back(w: Ws, id: u64, space: Option<FormatChoice>, files: BTreeMap<usize, FormatChoice>, live: BTreeMap<String, FormatChoice>) {
+    if crate::live::source_formats(id).is_some() {
+        crate::live::set_source_formats(w, id, live);
+        if let Some(c) = space {
+            let applied = match &c {
+                FormatChoice::Format(f) => Some(f.clone()),
+                FormatChoice::AutoDetect => None,
+            };
+            if crate::live::reading_format_id(id) != Some(applied) {
+                crate::live::set_format(w, id, c);
+            }
+        }
         return;
     }
-    w.load_planned(
-        id,
-        false,
-        std::rc::Rc::new(move |e: &crate::saved::SpaceEntry| {
-            let mut e = e.clone();
-            e.format = Some(choice.clone());
-            Some(e)
-        }),
-    );
+    write_static(w, id, Edit { space: Some(space), files: Some(Files::Put(files)) });
+}
+
+/// "Open in new Log Space" on file `i` of the Log Space `id` (at `path`, called
+/// `name`): the new Log Space reads that file with the format it reads alone
+/// with here, when it has a Source File's Log Format (ADR-0029), else as before.
+pub fn open_file_in_new_space(w: Ws, id: u64, i: usize, path: std::path::PathBuf, name: String) {
+    let kept = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).and_then(|e| e.file_formats.get(&i).cloned()));
+    let Some(choice) = kept else {
+        return w.open_space_as(vec![path], None, None, vec![name]);
+    };
+    // The entry is made with the format at its place 0, then opened like a Log Space from before.
+    let label = crate::space::numbered(&crate::space::space_name(std::slice::from_ref(&path)), &w.names_taken());
+    let new = w.next_id.get_untracked();
+    w.next_id.set(new + 1);
+    let mut e = crate::saved::SpaceEntry::new(new, label, crate::saved::SpaceKind::Static, crate::saved::ViewState::for_new(w));
+    e.sources = vec![crate::saved::SourceSpec::of_path(&path)];
+    e.names = vec![name];
+    e.file_formats.insert(0, choice);
+    crate::hl_ui::mark_fresh(new);
+    w.spaces.update(|v| v.push(e));
+    crate::saved::schedule_save(w);
+    w.open_entry(new, None);
 }
 
 /// Files of the open spaces that a save of `d` reads again: those that use it now, or would by its globs.
@@ -779,6 +1117,12 @@ fn origin_note(w: Ws, page: String) -> View {
             Some(Origin::Space(id)) if merged_space(w, id).is_some() => {
                 let name = w.name_of(id).unwrap_or_default();
                 (format!("{name} reads all its files with this Log Format."), link("Use another…".into(), "format-use-another", Box::new(move || choose_space_format(w, id))))
+            }
+            // While a file is Shown Alone: it is this file that reads with the format (ADR-0029).
+            Some(Origin::File(id, i)) if merged_space(w, id).is_some() => {
+                let space = w.name_of(id).unwrap_or_default();
+                let file = file_refs(w, id).into_iter().nth(i).map(|f| f.name).unwrap_or_default();
+                (format!("{file} reads alone with this Log Format in {space}."), link("Use another…".into(), "format-use-another", Box::new(move || choose_source_format(w, id, i))))
             }
             _ => return view(),
         };

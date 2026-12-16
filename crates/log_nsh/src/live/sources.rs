@@ -1,0 +1,426 @@
+//! Sources of a Live Log Space (`multi-device-live-space`): the list opened
+//! from the log tab's top bar of every file it follows, grouped by the Device
+//! it is on (this computer's files under their own group): each with a tick
+//! (unticked, its rows leave the Main View and the Bottom View; it is read
+//! all the same, and its rows come back when it is ticked), and for each
+//! Device its connection state and its Clock Offset, moved by − and + in steps
+//! of 100 ms. "Giờ như trong file" shows and orders the rows by the time in
+//! the file, the offsets kept. "Add source…" opens the file picker with this
+//! Log Space chosen. ⌘Z takes back the latest change of an offset; presses
+//! that follow one another are one step.
+//!
+//! A source unticked is a value of the SOURCE column the Filter hides
+//! (`FilterState::set_value`, Hide): the Filter is how the rows of a Log
+//! Space are left out of both views, so one switch does both, and "Clear all"
+//! shows every source again. The tick reads the Filter, so it never disagrees
+//! with it.
+
+use super::{FileInfo, Info, device_states_of, follow_other_in, read_space, tick_space, with_space};
+use crate::kit::*;
+use crate::os_words::shown_device_here;
+use crate::state::*;
+use log_core::filter::ValueState;
+use log_core::live::SourceStatus;
+use nsh_core::element::ElementRef;
+use nsh_core::keymap::When;
+use nsh_core::overlay::{Align, Placement};
+use nsh_core::prelude::*;
+use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+/// How long after a change of an offset the next press of − or + is the same Undo step.
+const GROUP: Duration = Duration::from_millis(1500);
+/// The panel's width, and how tall its list is before it scrolls.
+const PANEL_W: f32 = 520.0; // token-ok: the Sources panel's width
+const LIST_MAX_H: f32 = 340.0; // token-ok: the Sources list's tallest
+/// The Sources button's width: one width whatever it says ("Sources", "Sources 2 of 3"), so nothing moves.
+pub const BUTTON_W: f32 = 128.0; // token-ok: the Sources button's width
+
+thread_local! {
+    /// The Log Space and the time of the last change of an offset, to group the presses.
+    static LAST: Cell<Option<(u64, Instant)>> = const { Cell::new(None) };
+}
+
+/// The Sources panel's signals (a field of [`super::Live`]).
+#[derive(Clone, Copy)]
+pub struct SourcesState {
+    pub open: Signal<bool>,
+    pub anchor: ElementRef,
+}
+
+impl SourcesState {
+    pub fn new() -> Self {
+        SourcesState { open: signal(false), anchor: element_ref() }
+    }
+}
+
+impl Default for SourcesState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// ----- what the files say --------------------------------------------------------
+
+/// The Devices a [`super::held::LiveSpace`] follows files on, once each, in
+/// the order its files first name them.
+pub fn devices_in(ls: &super::held::LiveSpace) -> Vec<String> {
+    crate::live_sources::distinct(&ls.files.iter().map(|f| f.device.clone()).collect::<Vec<_>>())
+}
+
+/// A Device's group in the panel.
+#[derive(Clone, PartialEq, Debug)]
+struct Group {
+    /// The Device's key, and as it is shown ("This Mac" for this computer).
+    device: String,
+    shown: String,
+    /// Its connection: the words, and a color (0 ok, 1 on its way, 2 lost, 3 failed, 4 nothing to say).
+    state: String,
+    tone: u8,
+    /// Its Clock Offset, in milliseconds.
+    offset: i64,
+    /// Its files: name and `device:path` / `device$ command`.
+    files: Vec<(String, String)>,
+}
+
+/// What the panel draws, made from what the Log Space shows: the same
+/// value while only lines come, so the panel is not made again.
+#[derive(Clone, PartialEq, Debug)]
+struct Panel {
+    id: u64,
+    raw: bool,
+    groups: Vec<Group>,
+}
+
+fn tone_of(s: &SourceStatus) -> u8 {
+    match s {
+        SourceStatus::Live => 0,
+        SourceStatus::Connecting | SourceStatus::Reconnecting => 1,
+        SourceStatus::Disconnected => 2,
+        SourceStatus::NeedsSecret | SourceStatus::AuthFailed | SourceStatus::SignInRequired(_) | SourceStatus::Error(_) => 3,
+        SourceStatus::WaitingForFile | SourceStatus::Exited(_) | SourceStatus::Gone => 4,
+    }
+}
+
+fn panel_of(id: u64, info: &Info) -> Panel {
+    let states = device_states_of(info);
+    let mut groups: Vec<Group> = Vec::new();
+    for f in &info.files {
+        if !groups.iter().any(|g| g.device == f.device) {
+            let st = states.iter().find(|(d, _)| *d == f.device).map(|(_, s)| s.clone()).unwrap_or(SourceStatus::Connecting);
+            let offset = info.offsets.iter().find(|(d, _)| *d == f.device).map_or(0, |(_, o)| *o);
+            groups.push(Group { device: f.device.clone(), shown: shown_device_here(&f.device), state: st.label(), tone: tone_of(&st), offset, files: Vec::new() });
+        }
+        if let Some(g) = groups.iter_mut().find(|g| g.device == f.device) {
+            g.files.push((f.name.clone(), f.label.clone()));
+        }
+    }
+    Panel { id, raw: info.raw_time, groups }
+}
+
+/// The Log Space shown, as the panel draws it (None: no Live Log Space shows).
+fn shown_panel(w: Ws) -> Option<Panel> {
+    super::shown(w).map(|(id, _, info)| panel_of(id, &info))
+}
+
+// ----- ticks ---------------------------------------------------------------------
+
+/// Whether the source `name` is unticked in the view shown: its rows are hidden.
+pub fn is_hidden(w: Ws, name: &str) -> bool {
+    w.shown_view().filter.with(|f| f.value_state("source", name) == ValueState::Hide)
+}
+
+/// Ticks (`shown`) or unticks the source `name` in the view shown.
+pub fn set_shown(w: Ws, name: &str, shown: bool) {
+    let v = w.shown_view();
+    let mut f = v.filter.get_untracked();
+    f.set_value("source", name, if shown { ValueState::Off } else { ValueState::Hide });
+    v.filter.set(f);
+}
+
+/// The Sources button's count: "2 of 3" while a source is unticked, else None.
+fn count_text(w: Ws, files: &[FileInfo]) -> Option<String> {
+    let total = files.len();
+    let hidden = files.iter().filter(|f| is_hidden(w, &f.name)).count();
+    crate::live_sources::sources_count_text(total - hidden, total)
+}
+
+// ----- the Clock Offset ----------------------------------------------------------
+
+/// What Undo puts back: the offsets and the switch as they were.
+fn clock_of(id: u64) -> Option<(BTreeMap<String, i64>, bool)> {
+    read_space(id, |ls| (ls.clock_offsets.clone(), ls.raw_time))
+}
+
+/// The Log Space keeps its offsets and the switch, to have them when it opens again.
+fn keep_clock(w: Ws, id: u64) {
+    let Some((offsets, raw)) = clock_of(id) else { return };
+    w.spaces.update(|v| {
+        if let Some(e) = v.iter_mut().find(|e| e.id == id) {
+            e.clock_offsets = offsets;
+            e.raw_time = raw;
+        }
+    });
+}
+
+/// − or + on the Device `device` of the Live Log Space `id`: its Clock Offset
+/// moves one step (100 ms), the rows are ordered again. The presses that follow
+/// one another are one Undo step. `false` when it did not change (the limit, or no such space).
+pub fn nudge(w: Ws, id: u64, device: &str, up: bool) -> bool {
+    let Some(before) = clock_of(id) else { return false };
+    let now = before.0.get(device).copied().unwrap_or(0);
+    let to = crate::live_sources::step_offset(now, up);
+    set_offset(w, id, device, to, before)
+}
+
+/// The Clock Offset of `device` becomes `ms` (kept within ±1 hour, in steps of 100 ms).
+pub fn set_offset(w: Ws, id: u64, device: &str, ms: i64, before: (BTreeMap<String, i64>, bool)) -> bool {
+    if !with_space(id, |ls| ls.set_clock_offset(device, ms)).unwrap_or(false) {
+        return false;
+    }
+    keep_clock(w, id);
+    // The rows are ordered again now, as a Log Format change does (rule 42).
+    tick_space(w, id, true);
+    let now = clock_of(id).map_or(0, |(o, _)| o.get(device).copied().unwrap_or(0));
+    let text = format!("Clock Offset of {} in {}: {}", shown_device_here(device), w.name_of(id).unwrap_or_default(), crate::live_sources::offset_text(now));
+    let again = LAST.with(|l| l.get()).is_some_and(|(i, at)| i == id && at.elapsed() < GROUP);
+    LAST.with(|l| l.set(Some((id, Instant::now()))));
+    let undo = Undo::Clock { id, offsets: before.0, raw: before.1 };
+    if again {
+        // The press joins the step before: ⌘Z takes back all of them.
+        w.did_joined(text, undo, |u| matches!(u, Undo::Clock { id: i, .. } if *i == id));
+    } else {
+        w.did(text, undo);
+    }
+    true
+}
+
+/// "Giờ như trong file" on or off.
+pub fn set_raw_time(w: Ws, id: u64, raw: bool) -> bool {
+    let Some(before) = clock_of(id) else { return false };
+    if !with_space(id, |ls| ls.set_raw_time(raw)).unwrap_or(false) {
+        return false;
+    }
+    keep_clock(w, id);
+    tick_space(w, id, true);
+    LAST.with(|l| l.set(None));
+    w.did(
+        if raw { format!("{} shows the time in the files, as written", w.name_of(id).unwrap_or_default()) } else { format!("{} shows the time with each Device's Clock Offset", w.name_of(id).unwrap_or_default()) },
+        Undo::Clock { id, offsets: before.0, raw: before.1 },
+    );
+    true
+}
+
+/// ⌘Z on a change of an offset (or of the switch): they are as they were.
+pub fn put_clock_back(w: Ws, id: u64, offsets: BTreeMap<String, i64>, raw: bool) {
+    let changed = with_space(id, |ls| {
+        let mut devices: Vec<String> = ls.clock_offsets.keys().cloned().collect();
+        devices.extend(offsets.keys().cloned());
+        devices.sort();
+        devices.dedup();
+        let mut changed = false;
+        for d in devices {
+            changed |= ls.set_clock_offset(&d, offsets.get(&d).copied().unwrap_or(0));
+        }
+        changed |= ls.set_raw_time(raw);
+        changed
+    });
+    if changed == Some(true) {
+        keep_clock(w, id);
+        tick_space(w, id, true);
+    }
+    LAST.with(|l| l.set(None));
+}
+
+// ----- the button and the panel --------------------------------------------------
+
+/// "Sources" (with "2 of 3" while a source is unticked) in the log tab's top
+/// bar, and the panel it opens under it. Only while the tab is a Live Log
+/// Space: the room is kept on every tab (it is empty on a Static one).
+pub fn button(w: Ws) -> View {
+    let st = w.live.sources;
+    let live = computed(move || super::shown(w).is_some());
+    let count = computed(move || super::shown(w).and_then(|(_, _, info)| count_text(w, &info.files)));
+    view().flex_none().relative().w(px(BUTTON_W)).h(px(size::BTN)).child(dynamic(move || {
+        if !live.get() {
+            return view();
+        }
+        let count = count.get();
+        let hidden = count.is_some();
+        let label = match &count {
+            Some(c) => format!("Sources — {c} shown: the rest is read but not shown"),
+            None => "Sources — the files this Log Space follows, their Devices, Clock Offsets and ticks".to_string(),
+        };
+        view()
+            .w(px(BUTTON_W))
+            .h(px(size::BTN))
+            .px(px(sp::MD))
+            .flex_row()
+            .items_center()
+            .gap(px(sp::SM))
+            .rounded(px(radius::MD))
+            .cursor_pointer()
+            .bg(move || soft_ground(st.open.get()))
+            .hover(|s| s.bg(rgb(pal::HOVER.get())))
+            .label(label)
+            .test_id("live-sources")
+            .element_ref(&st.anchor)
+            .on_press(move || st.open.set(!st.open.get_untracked()))
+            .child(icon(ic::FILE, size::ICON).text_color(rgb(if hidden { pal::ACCENT.get() } else { pal::MUTED.get() })))
+            .child(ui("Sources").text_size(px(font::MONO)).text_color(rgb(pal::FG2.get())))
+            .child(match count {
+                Some(c) => ui(c).text_size(px(font::CAP)).text_color(rgb(pal::ACCENT.get())).test_id("live-sources-count"),
+                None => ui("").text_size(px(font::CAP)),
+            })
+    }))
+    .child(panel_holder(w))
+}
+
+/// The panel, an overlay on the button: out of the flow, so it takes no room.
+fn panel_holder(w: Ws) -> View {
+    let st = w.live.sources;
+    view().absolute().child(when(move || st.open.get() && super::shown(w).is_some(), move || {
+        let keys = KeyOptions { when: When::Always, ..KeyOptions::default() };
+        on_key_with("escape", keys, move |_| st.open.set(false));
+        let data = computed(move || shown_panel(w));
+        overlay()
+            .anchor(&st.anchor)
+            .placement(Placement::Bottom)
+            .align(Align::End)
+            .offset(Points(4.0))
+            .on_press_outside(move |_: &Point<Points>| st.open.set(false))
+            .on_cancel(move || st.open.set(false))
+            .child(
+                view()
+                    .w(px(PANEL_W))
+                    .py(px(sp::XS))
+                    .rounded(px(radius::LG))
+                    .border_1()
+                    .border_color(rgb(pal::LINE.get()))
+                    .bg(rgb(pal::BG.get()))
+                    .test_id("live-sources-panel")
+                    .child(dynamic(move || match data.get() {
+                        Some(p) => body(w, p),
+                        None => view(),
+                    })),
+            )
+    }))
+}
+
+/// The panel: Sources and their groups, "Giờ như trong file", "Add source…".
+fn body(w: Ws, p: Panel) -> View {
+    let id = p.id;
+    let mut list = view();
+    for g in p.groups.clone() {
+        list = list.child(group(w, id, g, p.raw));
+    }
+    let raw = p.raw;
+    view()
+        .child(view().px(px(sp::LG)).pt(px(sp::SM)).pb(px(sp::XS)).child(ui("Sources").text_size(px(font::MD)).font_weight(font::weight::semibold()).text_color(rgb(pal::FG.get()))))
+        .child(scroll().max_h(px(LIST_MAX_H)).child(list))
+        .child(view().h(px(1.0)).my(px(sp::XS)).bg(rgb(pal::LINE_SOFT.get())))
+        // "Giờ như trong file": the rows as written, the offsets kept.
+        .child(
+            row_btn()
+                .h(px(size::ROW_H))
+                .px(px(sp::LG))
+                .gap(px(sp::MD))
+                .hover(|s| s.bg(rgb(pal::ROW_HOVER.get())))
+                .label("Giờ như trong file — show and order the rows by the time in the files; the Clock Offsets are kept")
+                .test_id("live-sources-raw")
+                .on_press(move || {
+                    set_raw_time(w, id, !raw);
+                })
+                .child(switch(raw))
+                .child(ui("Giờ như trong file").text_size(px(font::MONO)).text_color(rgb(pal::FG.get()))),
+        )
+        .child(
+            row_btn()
+                .h(px(size::ROW_H))
+                .px(px(sp::LG))
+                .gap(px(sp::MD))
+                .hover(|s| s.bg(rgb(pal::ROW_HOVER.get())))
+                .test_id("live-sources-add")
+                .on_press(move || {
+                    w.live.sources.open.set(false);
+                    follow_other_in(w, id);
+                })
+                .child(icon(ic::PLUS, size::ICON).text_color(rgb(pal::ACCENT.get())))
+                .child(ui("Add source…").text_size(px(font::MONO)).text_color(rgb(pal::ACCENT.get()))),
+        )
+}
+
+/// A Device's header (its name, its connection, − offset +) and its sources.
+fn group(w: Ws, id: u64, g: Group, raw: bool) -> View {
+    let key = g.device.clone();
+    let tone = match g.tone {
+        0 => pal::OK_DOT.get(),
+        1 | 2 => pal::WARN_DOT.get(),
+        3 => pal::ERROR.get(),
+        _ => pal::GHOST.get(),
+    };
+    let (down_key, up_key) = (key.clone(), key.clone());
+    let step = |label: &'static str, id_: String, tip: &'static str, up: bool, k: String, off: bool| {
+        box_btn(size::BTN_SM, size::BTN_SM, radius::MD)
+            .opacity(if off { alpha::DISABLED } else { 1.0 })
+            .hover(|s| s.bg(rgb(pal::HOVER.get())))
+            .label(tip)
+            .test_id(&id_)
+            .on_press(move || {
+                nudge(w, id, &k, up);
+            })
+            .child(ui(label).text_size(px(font::MD)).text_color(rgb(pal::FG2.get())))
+    };
+    let at_min = g.offset <= -crate::live_sources::MAX_MS;
+    let at_max = g.offset >= crate::live_sources::MAX_MS;
+    let value = crate::live_sources::offset_text(g.offset);
+    let mut v = view().pb(px(sp::XS)).test_id(&format!("live-sources-device-{}", g.device)).child(
+        view()
+            .h(px(size::ROW_H))
+            .px(px(sp::LG))
+            .flex_row()
+            .items_center()
+            .gap(px(sp::MD))
+            .bg(rgb(pal::DOCK.get()))
+            .child(dot(tone, size::DOT))
+            .child(ui(g.shown.clone()).font_weight(font::weight::semibold()).text_size(px(font::MONO)).text_color(rgb(pal::FG.get())))
+            .child(ui(g.state.clone()).flex_1().min_w(px(0.0)).truncate().text_size(px(font::CAP)).text_color(rgb(pal::MUTED.get())).test_id(&format!("live-sources-state-{}", g.device)))
+            // The offset of the Device: its rows are shown with it (not while "Giờ như trong file" is on).
+            .child(ui("Clock").text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())))
+            .child(step("−", format!("live-sources-minus-{}", g.device), "Clock Offset − 100 ms: this Device's times show 100 ms earlier", false, down_key, at_min))
+            .child(
+                view()
+                    .w(px(56.0)) // token-ok: room for "+3600.00s"
+                    .flex_none()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .opacity(if raw && g.offset != 0 { alpha::DIM } else { 1.0 })
+                    .test_id(&format!("live-sources-offset-{}", g.device))
+                    .child(mono(value).text_color(rgb(if g.offset != 0 { pal::ACCENT_TEXT.get() } else { pal::MUTED.get() }))),
+            )
+            .child(step("+", format!("live-sources-plus-{}", g.device), "Clock Offset + 100 ms: this Device's times show 100 ms later", true, up_key, at_max)),
+    );
+    for (name, label) in g.files {
+        let (n_box, n_press) = (name.clone(), name.clone());
+        v = v.child(
+            row_btn()
+                .h(px(size::ROW_H))
+                .px(px(sp::LG))
+                .gap(px(sp::MD))
+                .hover(|s| s.bg(rgb(pal::ROW_HOVER.get())))
+                .label(format!("{name} — {label}"))
+                .test_id(&format!("live-source-{name}"))
+                .on_press(move || {
+                    let ticked = !is_hidden(w, &n_press);
+                    set_shown(w, &n_press, !ticked);
+                })
+                .child(dynamic(move || checkbox(!is_hidden(w, &n_box), size::ICON, pal::ACCENT.get(), ic::CHECK)))
+                .child(mono(name.clone()).flex_none().text_size(px(font::MONO)).text_color(rgb(pal::FG.get())))
+                .child(mono(label).flex_1().min_w(px(0.0)).truncate().text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get()))),
+        );
+    }
+    v
+}
+

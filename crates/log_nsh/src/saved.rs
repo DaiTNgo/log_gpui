@@ -3,8 +3,10 @@
 //! A [`SpaceEntry`] is a Log Space in the sidebar: its name, its kind, how
 //! each of its files is read again ([`SourceSpec`]), and what its view was
 //! ([`ViewState`]: Search Expression, Filter, Focus Tabs, columns). The
-//! Highlight Rules are the Project's, shared by every Log Space
-//! ([`SpacesFile::rules`]). Its lines are read (`loaded`) only while a tab shows it. A
+//! Highlight Rules are the Log Space's own ([`SpaceEntry::highlights`]: the
+//! Highlight Template it follows, or a list of its own); `spaces.json`
+//! version 1 kept one list for the Project ([`SpacesFile::rules`], read
+//! only, moved by [`SpacesFile::migrate_highlights`]). Its lines are read (`loaded`) only while a tab shows it. A
 //! [`TabRef`] is a tab: a Log Space, or one of its files shown alone (a File
 //! View). `Ws::spaces` holds the entries in sidebar order, `Ws::tabs` the
 //! tabs in tab order.
@@ -15,6 +17,8 @@
 
 use crate::filter_hl::Rule;
 use crate::focus_pane::FTab;
+use crate::hl_template::{FormatKey, HlRule, Source, SpaceHighlights, same_list};
+use crate::hl_template_store::HighlightTemplateStore;
 use crate::kept_bookmarks::Saved;
 use crate::space::Space;
 use crate::state::{Cols, GroupId, ViewId, Ws};
@@ -112,6 +116,20 @@ impl SourceSpec {
         matches!(self, SourceSpec::RemoteCommand { .. }) || self.is_browser()
     }
 
+    /// The names ([`crate::live::held::LiveFile::format_key`]) of the files of
+    /// a Live Log Space it follows, which Source File's Log Formats are kept
+    /// by. A Live Glob not kept yet ([`SourceSpec::LiveGlob`] `files`) has none known.
+    pub fn format_keys(&self) -> Vec<String> {
+        match self {
+            SourceSpec::RemoteFile { path, .. } => vec![crate::live::held::key_of_path(path)],
+            SourceSpec::RemoteCommand { command, .. } => vec![crate::live::command_name(command)],
+            SourceSpec::BrowserTab { .. } | SourceSpec::UrlPattern { .. } => vec![crate::live::held::BROWSER_KEY.to_string()],
+            SourceSpec::LiveGlob { files, .. } => files.iter().flatten().map(|p| crate::live::held::key_of_path(p)).collect(),
+            SourceSpec::Local(p) | SourceSpec::RemoteCopy { data_path: p, .. } => vec![crate::live::held::key_of_path(&p.to_string_lossy())],
+            SourceSpec::ArchiveEntry { inner, .. } => vec![crate::live::held::key_of_path(inner)],
+        }
+    }
+
     /// The Device it is read on (None: a file on this computer, or an Archive Entry).
     pub fn device(&self) -> Option<&str> {
         match self {
@@ -186,7 +204,7 @@ pub enum SpaceKind {
 
 /// What a Log Space's view was when its tab was left, put back when it is
 /// shown again: Search Expression, Filter, Focus Tabs, view mode and
-/// columns (not the Highlight Rules: they are the Project's). Not the place in the view or the line selected.
+/// columns (not the Highlight Rules: they are the Log Space's, [`SpaceEntry::highlights`]). Not the place in the view or the line selected.
 /// Search, its Regex and the Focus Tabs live for the session only (spec
 /// `focus-group`): `spaces.json` does not keep them, and a closed tab
 /// forgets them ([`ViewState::forget_session`]).
@@ -199,12 +217,19 @@ pub struct ViewState {
     #[serde(skip)]
     pub regex: bool,
     /// The Filter's conditions, its Time Range, and the columns with a row in the Filter panel.
+    /// The Filter and the Time Range live for the app's run only (spec
+    /// `log-filter`): read from an older file but dropped when it is loaded
+    /// ([`ViewState::drop_filter`]), never written. The columns are kept.
+    #[serde(skip_serializing)]
     pub filter: FilterState,
+    #[serde(skip_serializing)]
     pub time_from: String,
+    #[serde(skip_serializing)]
     pub time_to: String,
     pub filter_columns: Vec<String>,
-    /// The Highlight Rules a view had before they were the Project's: read
-    /// from an older file to move them into [`SpacesFile::rules`], never written.
+    /// The Highlight Rules a view had before they were the Project's (file
+    /// version 0): read from an older file to move them into [`SpacesFile::rules`]
+    /// and from there into each Log Space, never written.
     #[serde(skip_serializing)]
     pub rules: Vec<Rule>,
     /// The Focus Tabs (each with its Find) and the open one.
@@ -285,6 +310,14 @@ impl ViewState {
         self.bottom_auto_done = false;
     }
 
+    /// Lets go of the Filter and the Time Range (what an older file held):
+    /// they are not kept across a start of the app. The Filter's columns stay.
+    pub fn drop_filter(&mut self) {
+        self.filter = FilterState::default();
+        self.time_from.clear();
+        self.time_to.clear();
+    }
+
     /// A new Log Space's columns.
     fn starting_cols(w: Ws) -> Cols {
         Cols::starting(w.set.prefs.with_untracked(|p| p.switch("sourceCol")))
@@ -359,6 +392,14 @@ pub struct SpaceEntry {
     pub view: ViewState,
     #[serde(default)]
     pub part_views: BTreeMap<usize, ViewState>,
+    /// Its Highlight Rules: the Highlight Template it follows, or a list of
+    /// its own, with the switches of its rules (openspec
+    /// `per-space-highlight-templates`). Kept across restarts. Every File
+    /// View and Source File Shown Alone uses this one. A file saved before
+    /// has none: the default is an empty list of its own (version 1 files
+    /// are given the Project's list by [`SpacesFile::migrate_highlights`]).
+    #[serde(default)]
+    pub highlights: SpaceHighlights,
     /// Its Bookmarks, by the files and lines they mark.
     #[serde(default)]
     pub bookmarks: Vec<Saved>,
@@ -366,9 +407,38 @@ pub struct SpaceEntry {
     /// more (ADR-0022). None: not set yet (the first file's is taken).
     #[serde(default)]
     pub format: Option<log_core::log_format::FormatChoice>,
+    /// Each Source File's own Log Format in this Log Space (ADR-0029), by the
+    /// file's place in `sources` like `part_views`: what the file reads with
+    /// when Shown Alone (a Static Log Space; a Live one keeps
+    /// `live_file_formats`). Never used while the whole Log Space shows.
+    /// A file with no entry reads with its File's Own Log Format.
+    #[serde(default)]
+    pub file_formats: BTreeMap<usize, log_core::log_format::FormatChoice>,
+    /// The same for a Live Log Space, by the file's `format_key()` (its name):
+    /// its sources are not its files one for one (a Live Glob brings many).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub live_file_formats: BTreeMap<String, log_core::log_format::FormatChoice>,
+    /// Whether the Source File's Log Formats above are in force: false in a
+    /// file saved before they existed, which tells a Log Space from then
+    /// (its files are given the Log Space's Log Format, see
+    /// [`SpaceEntry::upgrade_file_formats`]) from a new one whose maps are
+    /// empty on purpose. [`SpaceEntry::new`] writes true.
+    #[serde(default)]
+    pub file_formats_kept: bool,
     /// The agent that made it (the sidebar marks its row); None: the user.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub made_by: Option<String>,
+    /// A Live Log Space's Clock Offset of each place, in milliseconds, by the
+    /// Device's name (`os_words::LOCAL_DEVICE` for the files on this
+    /// computer). Set by the user; a place with no entry has 0. Saved with
+    /// the Log Space, not with a Device: the same Device can need another
+    /// offset in another space. A file saved before they existed has none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub clock_offsets: BTreeMap<String, i64>,
+    /// "Giờ như trong file" is on: rows show and sort by the time in the
+    /// file, and `clock_offsets` stays as set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub raw_time: bool,
     /// Its lines, while a tab shows it.
     #[serde(skip)]
     pub loaded: Option<Arc<Space>>,
@@ -390,9 +460,15 @@ impl PartialEq for SpaceEntry {
             && self.file_order == o.file_order
             && self.view == o.view
             && self.part_views == o.part_views
+            && self.highlights == o.highlights
             && self.bookmarks == o.bookmarks
             && self.format == o.format
+            && self.file_formats == o.file_formats
+            && self.live_file_formats == o.live_file_formats
+            && self.file_formats_kept == o.file_formats_kept
             && self.made_by == o.made_by
+            && self.clock_offsets == o.clock_offsets
+            && self.raw_time == o.raw_time
     }
 }
 
@@ -404,7 +480,58 @@ impl std::fmt::Debug for SpaceEntry {
 
 impl SpaceEntry {
     pub fn new(id: u64, name: String, kind: SpaceKind, view: ViewState) -> Self {
-        SpaceEntry { id, name, kind, sources: Vec::new(), names: Vec::new(), file_order: Vec::new(), view, part_views: BTreeMap::new(), bookmarks: Vec::new(), format: None, made_by: None, loaded: None }
+        SpaceEntry { id, name, kind, sources: Vec::new(), names: Vec::new(), file_order: Vec::new(), view, part_views: BTreeMap::new(), highlights: SpaceHighlights::default(), bookmarks: Vec::new(), format: None, file_formats: BTreeMap::new(), live_file_formats: BTreeMap::new(), file_formats_kept: true, made_by: None, clock_offsets: BTreeMap::new(), raw_time: false, loaded: None }
+    }
+
+    /// File `j` leaves the Log Space: its name, source, File View and Source
+    /// File's Log Format go, and those of the files after it move up one
+    /// place (the places in `sources` they are kept by).
+    pub fn drop_file(&mut self, j: usize) {
+        if j < self.names.len() {
+            self.names.remove(j);
+        }
+        if j < self.sources.len() {
+            self.sources.remove(j);
+        }
+        shift_down(&mut self.part_views, j);
+        shift_down(&mut self.file_formats, j);
+    }
+
+    /// Source File's Log Formats of a Log Space saved before they existed:
+    /// from two files on, every file is given the Log Space's Log Format
+    /// (`format`), so a file Shown Alone reads as it did (ADR-0029). A Static
+    /// Log Space gets every place of `sources`; a Live one every file it
+    /// follows, by name ([`SourceSpec::format_keys`]; a Live Glob not kept
+    /// yet brings none). With one file, or none, nothing is given. Done once:
+    /// `file_formats_kept` is set, and a Log Space made now has it from the start.
+    ///
+    /// `format` None means the Log Space was never read since it had two
+    /// files, and it reads with the first file's own Log Format (see
+    /// `log_core::log_format::space_format`), which only a read finds
+    /// (a File's Own Log Format is chosen by path, a glob by name). So the
+    /// upgrade waits for it: [`Self::read_from`] runs it again once `format`
+    /// is set, and nothing is given before, so nothing is lost. Until then
+    /// Shown Alone reads as the Log Space does, which is what it did.
+    ///
+    /// Returns whether the entry changed.
+    pub fn upgrade_file_formats(&mut self) -> bool {
+        if self.file_formats_kept {
+            return false;
+        }
+        let keys: Vec<String> = match self.kind {
+            SpaceKind::Static => Vec::new(),
+            SpaceKind::Live => self.sources.iter().flat_map(SourceSpec::format_keys).collect(),
+        };
+        let files = if self.kind == SpaceKind::Live { keys.len() } else { self.sources.len() };
+        if files >= 2 {
+            let Some(choice) = self.format.clone() else { return false };
+            match self.kind {
+                SpaceKind::Static => self.file_formats = (0..self.sources.len()).map(|i| (i, choice.clone())).collect(),
+                SpaceKind::Live => self.live_file_formats = keys.into_iter().map(|k| (k, choice.clone())).collect(),
+            }
+        }
+        self.file_formats_kept = true;
+        true
     }
 
     /// Takes the name, files and their names from `sp`, the Log Space as just read.
@@ -435,6 +562,8 @@ impl SpaceEntry {
             self.file_order.clear();
         }
         self.format = sp.reading.kept.clone();
+        // A Log Space from an older version that had no Log Format yet has one now.
+        self.upgrade_file_formats();
         self.loaded = Some(sp.clone());
     }
 
@@ -465,8 +594,19 @@ impl SpaceEntry {
         }
     }
 
+    /// Lets go of the Filter and Time Range of the Log Space's view and of
+    /// every File View: what a file read from disk is given (spec `log-filter`).
+    pub fn drop_filters(&mut self) {
+        self.view.drop_filter();
+        for v in self.part_views.values_mut() {
+            v.drop_filter();
+        }
+    }
+
     /// The tab of the Log Space (`part` None) or of a File View of it closed:
-    /// its Search and Focus Tabs are let go (spec `focus-group`).
+    /// its Search and Focus Tabs are let go (spec `focus-group`). Its Filter
+    /// and Time Range stay while the app runs: the entry stays in the window's
+    /// Log Spaces.
     pub fn forget_session(&mut self, part: Option<usize>) {
         match part {
             None => self.view.forget_session(),
@@ -486,6 +626,13 @@ impl SpaceEntry {
             }
         }
     }
+}
+
+/// File `j` of a Log Space is gone: its entry in `m` (kept by the file's
+/// place) goes, and the places after it move up one.
+fn shift_down<V>(m: &mut BTreeMap<usize, V>, j: usize) {
+    m.remove(&j);
+    *m = std::mem::take(m).into_iter().map(|(k, v)| (if k > j { k - 1 } else { k }, v)).collect();
 }
 
 /// A tab: a Log Space (`part` None) or one of its files shown alone. The
@@ -528,8 +675,8 @@ impl TabRef {
 }
 
 /// What `spaces.json` holds: every Log Space (without its lines), the tabs
-/// in tab order, the tab shown (its place in `tabs`), and the Project's
-/// Highlight Rules, in their order (the one on top wins).
+/// in tab order, and the tab shown (its place in `tabs`). Each Log Space
+/// keeps its own Highlight Rules ([`SpaceEntry::highlights`]).
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct SpacesFile {
     pub version: u32,
@@ -537,12 +684,20 @@ pub struct SpacesFile {
     pub tabs: Vec<TabRef>,
     #[serde(default)]
     pub active: Option<usize>,
-    #[serde(default)]
+    /// What a version 1 file held: the Project's Highlight Rules, one list
+    /// for every Log Space. Read to be moved ([`SpacesFile::migrate_highlights`],
+    /// which leaves this empty), never written.
+    #[serde(default, skip_serializing)]
     pub rules: Vec<Rule>,
 }
 
-/// The version `spaces.json` is written with.
-pub const SPACES_VERSION: u32 = 1;
+/// The version `spaces.json` is written with (2: Highlight Rules per Log
+/// Space; 1 had one list for the Project).
+pub const SPACES_VERSION: u32 = 2;
+
+/// The name of the Highlight Template that takes the Project's list when no
+/// Log Space is left to take it.
+const MIGRATED_TEMPLATE_NAME: &str = "Project";
 
 /// How long changes are gathered before `spaces.json` is written.
 const SAVE_AFTER: std::time::Duration = std::time::Duration::from_millis(500);
@@ -554,6 +709,20 @@ pub fn spaces_file() -> PathBuf {
 impl SpacesFile {
     pub fn empty() -> Self {
         SpacesFile { version: SPACES_VERSION, spaces: Vec::new(), tabs: Vec::new(), active: None, rules: Vec::new() }
+    }
+
+    /// The biggest Highlight Rule id any Log Space holds in a list of its own
+    /// (0: none): new rule ids must be above it
+    /// ([`HighlightTemplateStore::reserve_rule_ids_above`]).
+    pub fn max_rule_id(&self) -> u64 {
+        self.spaces
+            .iter()
+            .filter_map(|e| match &e.highlights.source {
+                Source::Own { rules, .. } => rules.iter().map(|r| r.id).max(),
+                Source::Following { .. } => None,
+            })
+            .max()
+            .unwrap_or(0)
     }
 
     /// The Log Spaces and the user's tabs as they are now, the view shown
@@ -576,14 +745,23 @@ impl SpacesFile {
         let tabs: Vec<TabRef> = w.tabs.with_untracked(|v| v.iter().filter(|t| t.is_user()).copied().collect());
         let key = if user { w.view_key() } else { w.user_key() };
         let active = key.and_then(|(id, part)| tabs.iter().position(|t| t.space == id && t.part == part));
-        SpacesFile { version: SPACES_VERSION, spaces, tabs, active, rules: w.fh.rules.get_untracked() }
+        SpacesFile { version: SPACES_VERSION, spaces, tabs, active, rules: Vec::new() }
     }
 
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).unwrap_or_default()
     }
 
+    /// Reads `s` with the Highlight Template library of the process
+    /// ([`crate::hl_template_store::update`]): a version 1 file's Highlight
+    /// Rules move to its Log Spaces ([`SpacesFile::migrate_highlights`]),
+    /// and new rule ids are kept above every id read.
     pub fn from_json(s: &str) -> Result<Self, serde_json::Error> {
+        crate::hl_template_store::update(|store| Self::from_json_in(s, store))
+    }
+
+    /// [`SpacesFile::from_json`] with the library `store` (tests give one of their own).
+    pub fn from_json_in(s: &str, store: &mut HighlightTemplateStore) -> Result<Self, serde_json::Error> {
         let mut f: SpacesFile = serde_json::from_str(s)?;
         // A tab of a Log Space that is not there, an Agent Tab (never
         // written), or a shown tab past the end, is dropped.
@@ -596,8 +774,65 @@ impl SpacesFile {
         if f.active.is_some_and(|a| a >= f.tabs.len()) {
             f.active = None;
         }
+        // Filter and Time Range are for the app's run only: an older file's are dropped.
+        for e in &mut f.spaces {
+            e.drop_filters();
+        }
         f.take_view_rules();
+        // A Log Space saved before Source File's Log Formats: its files are given the Log Space's (once).
+        let mut upgraded = false;
+        for e in &mut f.spaces {
+            upgraded |= e.upgrade_file_formats();
+        }
+        // A file from before Highlight Rules were the Log Space's: written again as version 2.
+        upgraded |= f.migrate_highlights(store);
+        // New rule ids (a rule added in a Log Space) never meet one a Log Space holds.
+        store.reserve_rule_ids_above(f.max_rule_id());
+        if upgraded {
+            UPGRADED.with(|u| u.set(true));
+        }
         Ok(f)
+    }
+
+    /// A file of version 1 (or older) kept one list of Highlight Rules for
+    /// the Project, now in `rules` (after [`SpacesFile::take_view_rules`]):
+    /// every Log Space is given its own copy of it (`Own`, no Template, in
+    /// order, the rules with `on = false` in `off`, colors as hue indexes,
+    /// ids kept). With no Log Space to take it, the list becomes the
+    /// Highlight Template "Project" under Auto-detect, the ★ of Auto-detect
+    /// when it has none (a Template has no on/off: `off` is not kept). Then
+    /// `rules` is empty and `version` is [`SPACES_VERSION`], so it runs once:
+    /// the file is written as version 2, which has no `rules`. Whether the file changed.
+    pub fn migrate_highlights(&mut self, store: &mut HighlightTemplateStore) -> bool {
+        let rules = std::mem::take(&mut self.rules);
+        if self.version >= SPACES_VERSION {
+            return !rules.is_empty();
+        }
+        self.version = SPACES_VERSION;
+        if rules.is_empty() {
+            return true;
+        }
+        if self.spaces.is_empty() {
+            let key = FormatKey::AutoDetect;
+            let list: Vec<HlRule> = rules.iter().map(HlRule::from_rule).collect();
+            // A migration cut short (the file not written) that runs again does not make the Template twice.
+            let made = store.templates(&key).iter().any(|t| t.name == MIGRATED_TEMPLATE_NAME && same_list(&t.rules, &list));
+            if !made {
+                let name = if store.name_is_free(&key, MIGRATED_TEMPLATE_NAME, None) { MIGRATED_TEMPLATE_NAME.to_string() } else { store.suggest_name(&key, MIGRATED_TEMPLATE_NAME) };
+                if let Ok(id) = store.create(&key, &name, list) {
+                    // The first Template of Auto-detect is the ★ already; one that is not first is ★ only when there is none.
+                    if store.default_id(&key).is_none() {
+                        store.set_default(id);
+                    }
+                }
+            }
+        } else {
+            let own = SpaceHighlights::from_legacy(&rules);
+            for e in &mut self.spaces {
+                e.highlights = own.clone();
+            }
+        }
+        true
     }
 
     /// A file from before the Highlight Rules were the Project's kept them
@@ -639,6 +874,9 @@ struct Saver {
 }
 
 thread_local! {
+    /// Set when reading `spaces.json` upgraded a Log Space (its text is not
+    /// what the file holds, so it is written again, [`install`]).
+    static UPGRADED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static SAVER: std::cell::RefCell<Saver> = const { std::cell::RefCell::new(Saver { run: 0, waiting: false, written: String::new() }) };
 }
 
@@ -714,7 +952,7 @@ fn read_file() -> Result<Option<SpacesFile>, String> {
 fn restore(w: Ws, f: SpacesFile, show: bool) {
     let next = f.spaces.iter().map(|e| e.id + 1).max().unwrap_or(1);
     w.next_id.set(next.max(w.next_id.get_untracked()));
-    w.fh.put_rules(f.rules);
+    // (The Highlight Rules are each Log Space's, in its entry: `w.fh.rules` is worked out when a tab shows.)
     w.spaces.set(f.spaces);
     w.tabs.set(f.tabs);
     if let (true, Some(i)) = (show, f.active) {
@@ -741,7 +979,9 @@ pub fn install(w: Ws, show_active: bool) {
         s.run
     });
     crate::cache_move::move_old_folders();
+    UPGRADED.with(|u| u.set(false));
     let read = read_file();
+    let upgraded = UPGRADED.with(|u| u.replace(false));
     // What no saved Log Space reads goes from the app's folders, on a thread
     // of its own; with no list that read, nothing goes.
     // The sweep then brings the Index Cache within its limit; with nothing
@@ -754,7 +994,8 @@ pub fn install(w: Ws, show_active: bool) {
         Ok(Some(f)) => {
             let text = f.to_json();
             restore(w, f, show_active);
-            text
+            // Upgraded when read: what the file holds is not this text, so the first save writes it.
+            if upgraded { String::new() } else { text }
         }
         Ok(None) => SpacesFile::empty().to_json(),
         Err(e) => {
@@ -900,9 +1141,9 @@ mod tests {
         let json = serde_json::to_string(&v).unwrap();
         assert!(!json.contains("timeout") && !json.contains("user=42") && !json.contains("focus_"), "{json}");
         let back: ViewState = serde_json::from_str(&json).unwrap();
-        assert_eq!((back.query.as_str(), back.regex, back.time_from.as_str()), ("", false, "-15m"));
+        assert_eq!((back.query.as_str(), back.regex, back.time_from.as_str()), ("", false, ""));
         assert!(back.focus_tabs.len() <= 1 && back.focus_tabs.iter().all(|t| t.find.is_empty() && !t.find_filter), "{:?}", back.focus_tabs);
-        // An older file's Search and Focus Tabs are passed over.
+        // An older file's Search and Focus Tabs are passed over (its Time Range is read, then dropped on load).
         let old: ViewState = serde_json::from_str(r#"{"query":"timeout","regex":true,"focus_tabs":[{"number":2,"query":"x","regex":false,"find":"y","find_regex":false,"find_filter":true,"pen":true}],"focus_active":0,"time_from":"-1h"}"#).unwrap();
         assert_eq!((old.query.as_str(), old.time_from.as_str()), ("", "-1h"));
         assert!(old.focus_tabs.iter().all(|t| t.find.is_empty()));
@@ -920,12 +1161,75 @@ mod tests {
         assert_eq!(e.view_of(Some(0)).query, "");
     }
 
+    fn filtered_view() -> ViewState {
+        use log_core::filter::TimeRange;
+        ViewState {
+            filter: FilterState { time_range: TimeRange { from: "-1h".into(), to: String::new() }, ..FilterState::default() },
+            time_from: "-15m".into(),
+            time_to: "10:00".into(),
+            filter_columns: vec!["level".into()],
+            ..ViewState::default()
+        }
+    }
+
+    #[test]
+    fn filter_and_time_range_are_not_written_but_their_columns_are() {
+        let v = filtered_view();
+        assert!(v.filter.is_applied());
+        let json = serde_json::to_value(&v).unwrap();
+        for key in ["filter", "time_from", "time_to"] {
+            assert!(json.get(key).is_none(), "{key} written: {json}");
+        }
+        assert_eq!(json["filter_columns"][0], "level");
+        // A view and a File View of a Log Space, written and read again (the app started anew).
+        let mut e = SpaceEntry::new(1, "a".into(), SpaceKind::Static, filtered_view());
+        e.sources = vec![SourceSpec::Local("/x/a.log".into())];
+        e.names = vec!["a.log".into()];
+        e.part_views.insert(0, filtered_view());
+        let back = SpacesFile::from_json(&SpacesFile { spaces: vec![e], ..SpacesFile::empty() }.to_json()).unwrap();
+        let back = &back.spaces[0];
+        for v in [&back.view, &back.part_views[&0]] {
+            assert!(!v.filter.is_applied() && v.filter == FilterState::default(), "{:?}", v.filter);
+            assert_eq!((v.time_from.as_str(), v.time_to.as_str()), ("", ""));
+            assert_eq!(v.filter_columns, ["level"]);
+        }
+    }
+
+    #[test]
+    fn an_older_files_filter_and_time_range_are_dropped_when_it_is_loaded() {
+        let old = r#"{"version":1,"spaces":[{"id":1,"name":"a","kind":"Static","sources":[],
+            "view":{"time_from":"-1h","time_to":"10:00","filter":{"time_range":{"from":"-1h","to":""}},"filter_columns":["level"]},
+            "part_views":{"0":{"time_from":"-5m","filter":{"time_range":{"from":"-5m","to":""}}}}}],"tabs":[]}"#;
+        // Read as they were written ...
+        let raw: SpacesFile = serde_json::from_str(old).unwrap();
+        assert_eq!((raw.spaces[0].view.time_from.as_str(), raw.spaces[0].view.filter.active_count()), ("-1h", 1));
+        // ... and gone once loaded, the Filter's columns kept.
+        let f = SpacesFile::from_json(old).unwrap();
+        let e = &f.spaces[0];
+        for v in [&e.view, &e.part_views[&0]] {
+            assert_eq!((v.time_from.as_str(), v.time_to.as_str(), v.filter.active_count()), ("", "", 0));
+        }
+        assert_eq!(e.view.filter_columns, ["level"]);
+    }
+
+    #[test]
+    fn a_closed_tab_in_the_run_keeps_its_filter_and_time_range() {
+        let mut e = SpaceEntry::new(1, "a".into(), SpaceKind::Static, filtered_view());
+        e.keep_view(Some(0), filtered_view());
+        e.forget_session(None);
+        e.forget_session(Some(0));
+        for v in [e.view_of(None), e.view_of(Some(0))] {
+            assert!(v.filter.is_applied());
+            assert_eq!((v.time_from.as_str(), v.time_to.as_str()), ("-15m", "10:00"));
+        }
+    }
+
     #[test]
     fn a_space_entry_round_trips_without_its_lines() {
-        let mut e = SpaceEntry::new(7, "payments".into(), SpaceKind::Static, ViewState { time_to: "10:00".into(), ..ViewState::default() });
+        let mut e = SpaceEntry::new(7, "payments".into(), SpaceKind::Static, ViewState { filter_columns: vec!["level".into()], ..ViewState::default() });
         e.sources = vec![SourceSpec::Local("/x/api.log".into()), SourceSpec::Local("/x/db.log".into())];
         e.names = vec!["api.log".into(), "db.log".into()];
-        e.part_views.insert(1, ViewState { time_from: "-15m".into(), ..ViewState::default() });
+        e.part_views.insert(1, ViewState { filter_columns: vec!["module".into()], ..ViewState::default() });
         e.bookmarks = vec![Saved { list: 1, note: "n".into(), paths: vec!["/x/api.log".into()], lines: vec![(0, 3)], by: None }];
         round_trip(&e);
         round_trip(&TabRef { pinned: true, ..TabRef::user(7, Some(1)) });
@@ -982,8 +1286,10 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&f.to_json()).unwrap();
         let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
         keys.sort();
-        assert_eq!(keys, ["active", "rules", "spaces", "tabs", "version"]);
-        assert_eq!(v["version"], 1);
+        // No `rules`: the Highlight Rules are each Log Space's (`highlights`).
+        assert_eq!(keys, ["active", "spaces", "tabs", "version"]);
+        assert_eq!(v["version"], 2);
+        assert!(v["spaces"][0].get("highlights").is_some());
         assert_eq!(v["active"], 0);
         assert_eq!(v["tabs"][0]["space"], 3);
         let space = v["spaces"][0].as_object().unwrap();
@@ -992,26 +1298,153 @@ mod tests {
         assert_eq!(SpacesFile::from_json(&f.to_json()).unwrap(), f);
     }
 
-    #[test]
-    fn highlight_rules_are_the_projects_and_older_files_move_theirs_there() {
+    /// A version 1 file: `n` Log Spaces and the Project's `rules` (what that version wrote).
+    fn v1_file(n: u64, rules: &[Rule]) -> String {
+        let spaces: Vec<serde_json::Value> = (1..=n).map(|id| serde_json::json!({"id": id, "name": format!("s{id}"), "kind": "Static", "sources": []})).collect();
+        serde_json::json!({"version": 1, "spaces": spaces, "tabs": [], "rules": rules}).to_string()
+    }
+
+    fn project_rules() -> Vec<Rule> {
         use crate::filter_hl::{RuleKind, rule_colors};
         let colors = rule_colors();
-        let rule = |id: u64, text: &str, color: u32| Rule { id, kind: RuleKind::Expr(text.into()), text: text.into(), color, on: true };
-        // Kept once, for the Project, in their order; no view writes any.
-        let f = SpacesFile { rules: vec![rule(2, "timeout", colors[1]), rule(1, "payment", colors[0])], ..SpacesFile::empty() };
-        let back = SpacesFile::from_json(&f.to_json()).unwrap();
-        assert_eq!(back.rules, f.rules);
-        let v: serde_json::Value = serde_json::to_value(&ViewState::default()).unwrap();
-        assert!(serde_json::to_value(&ViewState { rules: vec![rule(9, "x", colors[0])], ..ViewState::default() }).unwrap().get("rules").is_none());
-        assert!(v.get("rules").is_none(), "{v}");
-        // An older file: each view's rules move to the Project, one of each condition, numbered anew.
+        let rule = |id: u64, text: &str, color: u32, on: bool| Rule { id, kind: RuleKind::Expr(text.into()), text: text.into(), color, on };
+        vec![rule(2, "timeout", colors[1], true), rule(1, "payment", colors[0], false), rule(3, "odd", 0x123456, true)]
+    }
+
+    fn texts_colors_ids(h: &SpaceHighlights, store: &HighlightTemplateStore) -> (Vec<String>, Vec<crate::hl_template::TemplateColor>, Vec<u64>) {
+        let r = h.rules(store);
+        (r.iter().map(|r| r.text.clone()).collect(), r.iter().map(|r| r.color).collect(), r.iter().map(|r| r.id).collect())
+    }
+
+    #[test]
+    fn highlights_are_kept_with_their_log_space_and_the_file_has_no_project_rules() {
+        use crate::hl_template::TemplateColor;
+        let mut store = HighlightTemplateStore::default();
+        let mut e = SpaceEntry::new(1, "a".into(), SpaceKind::Static, ViewState::default());
+        e.highlights = SpaceHighlights::from_legacy(&project_rules());
+        round_trip(&e);
+        let mut follower = SpaceEntry::new(2, "b".into(), SpaceKind::Static, ViewState::default());
+        follower.highlights = SpaceHighlights::following(7);
+        follower.highlights.set_on(4, false);
+        round_trip(&follower);
+        let f = SpacesFile { spaces: vec![e, follower], ..SpacesFile::empty() };
+        let json = f.to_json();
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["version"], 2);
+        assert!(v.get("rules").is_none(), "{json}");
+        let back = SpacesFile::from_json_in(&json, &mut store).unwrap();
+        assert_eq!(back, f);
+        assert_eq!(texts_colors_ids(&back.spaces[0].highlights, &store).1, [TemplateColor::Swatch(1), TemplateColor::Swatch(0), TemplateColor::Hex(0x123456)]);
+        assert_eq!(back.spaces[0].highlights.off.iter().copied().collect::<Vec<_>>(), [1]);
+        assert_eq!(back.spaces[1].highlights.following_id(), Some(7));
+        assert!(back.spaces[1].highlights.off.contains(&4));
+        // A file with none (an entry written before) has an empty list of its own.
+        let old: SpaceEntry = serde_json::from_str(r#"{"id":1,"name":"a","kind":"Static","sources":[]}"#).unwrap();
+        assert_eq!(old.highlights, SpaceHighlights::default());
+        // Rule ids read from the Log Spaces are not given out again.
+        assert!(store.next_rule_id() > 3);
+    }
+
+    #[test]
+    fn a_version_1_file_gives_each_log_space_its_own_copy_of_the_projects_rules() {
+        use crate::hl_template::TemplateColor;
+        let mut store = HighlightTemplateStore::default();
+        let f = SpacesFile::from_json_in(&v1_file(2, &project_rules()), &mut store).unwrap();
+        assert_eq!(f.version, SPACES_VERSION);
+        assert!(f.rules.is_empty());
+        for e in &f.spaces {
+            let h = &e.highlights;
+            assert!(!h.is_following() && h.from().is_none(), "no Template");
+            // In their order, colors as hue indexes (a color of no swatch stays an RGB), ids kept.
+            let (texts, colors, ids) = texts_colors_ids(h, &store);
+            assert_eq!(texts, ["timeout", "payment", "odd"]);
+            assert_eq!(colors, [TemplateColor::Swatch(1), TemplateColor::Swatch(0), TemplateColor::Hex(0x123456)]);
+            assert_eq!(ids, [2, 1, 3]);
+            // on = false is off.
+            assert_eq!(h.off.iter().copied().collect::<Vec<_>>(), [1]);
+            let eff = h.effective(&store, log_core::palette::Tone::Light);
+            assert_eq!(eff.iter().map(|r| r.on).collect::<Vec<_>>(), [true, false, true]);
+        }
+        assert!(store.formats.is_empty(), "no Template when a Log Space takes the list");
+        // Each has its own copy: changing one leaves the other.
+        let mut f = f;
+        f.spaces[0].highlights.edit_hl(&store, |v| v.truncate(1));
+        assert_eq!(f.spaces[0].highlights.rules(&store).len(), 1);
+        assert_eq!(f.spaces[1].highlights.rules(&store).len(), 3);
+        // New rule ids stay above the ones read.
+        assert!(store.next_rule_id() > 3);
+    }
+
+    #[test]
+    fn a_version_1_file_with_no_log_space_makes_its_rules_a_template_under_auto_detect() {
+        use crate::hl_template::TemplateColor;
+        let mut store = HighlightTemplateStore::default();
+        let f = SpacesFile::from_json_in(&v1_file(0, &project_rules()), &mut store).unwrap();
+        assert!(f.spaces.is_empty() && f.rules.is_empty());
+        let key = FormatKey::AutoDetect;
+        let ts = store.templates(&key);
+        assert_eq!(ts.len(), 1);
+        assert_eq!(ts[0].name, "Project");
+        assert_eq!(ts[0].rules.iter().map(|r| (r.id, r.text.as_str(), r.color)).collect::<Vec<_>>(), [(2, "timeout", TemplateColor::Swatch(1)), (1, "payment", TemplateColor::Swatch(0)), (3, "odd", TemplateColor::Hex(0x123456))]);
+        assert_eq!(store.default_id(&key), Some(ts[0].id), "first of Auto-detect: its star");
+        // Another format has none.
+        assert!(store.templates(&FormatKey::Format("builtin-logcat".into())).is_empty());
+        assert!(store.next_rule_id() > 3);
+        // Auto-detect already has a star: the Template is not it.
+        let mut store = HighlightTemplateStore::default();
+        let mine = store.create(&key, "Mine", Vec::new()).unwrap();
+        SpacesFile::from_json_in(&v1_file(0, &project_rules()), &mut store).unwrap();
+        assert_eq!(store.templates(&key).iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Mine", "Project"]);
+        assert_eq!(store.default_id(&key), Some(mine));
+        // A name taken by another list gets a number.
+        SpacesFile::from_json_in(&v1_file(0, &project_rules()[..1]), &mut store).unwrap();
+        assert_eq!(store.templates(&key).iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Mine", "Project", "Project 2"]);
+    }
+
+    #[test]
+    fn the_migration_runs_once_the_version_2_file_has_no_rules_and_loads_the_same() {
+        // With Log Spaces.
+        let mut store = HighlightTemplateStore::default();
+        let f = SpacesFile::from_json_in(&v1_file(2, &project_rules()), &mut store).unwrap();
+        let json = f.to_json();
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["version"], 2);
+        assert!(v.get("rules").is_none(), "{json}");
+        let again = SpacesFile::from_json_in(&json, &mut store).unwrap();
+        assert_eq!(again, f);
+        // Without: the Template is not made again.
+        let mut store = HighlightTemplateStore::default();
+        let f = SpacesFile::from_json_in(&v1_file(0, &project_rules()), &mut store).unwrap();
+        let before = store.templates(&FormatKey::AutoDetect).to_vec();
+        let again = SpacesFile::from_json_in(&f.to_json(), &mut store).unwrap();
+        assert_eq!(store.templates(&FormatKey::AutoDetect), before.as_slice());
+        assert_eq!(again, f);
+        // A version 1 file read twice (the first time was not written) does not make a second Template either.
+        SpacesFile::from_json_in(&v1_file(0, &project_rules()), &mut store).unwrap();
+        assert_eq!(store.templates(&FormatKey::AutoDetect).len(), 1);
+        // Rules in a version 2 file (written by hand) are not moved.
+        let mut store = HighlightTemplateStore::default();
+        let hand = v1_file(1, &project_rules()).replace("\"version\":1", "\"version\":2");
+        let f = SpacesFile::from_json_in(&hand, &mut store).unwrap();
+        assert!(f.rules.is_empty() && f.spaces[0].highlights == SpaceHighlights::default() && store.formats.is_empty());
+    }
+
+    #[test]
+    fn view_rules_from_a_version_before_the_projects_go_to_every_log_space() {
+        // An older file: each view's rules were the Project's first, one of each condition, numbered anew; now each Log Space has them.
         let old = r#"{"version":1,"tabs":[],"spaces":[
             {"id":1,"name":"a","kind":"Static","sources":[],"view":{"rules":[{"id":1,"kind":{"Expr":"timeout"},"text":"timeout","color":16763274,"on":true}]},
              "part_views":{"0":{"rules":[{"id":1,"kind":{"Expr":"timeout"},"text":"timeout","color":16763274,"on":true}]}}},
             {"id":2,"name":"b","kind":"Static","sources":[],"view":{"rules":[{"id":1,"kind":{"Expr":"payment"},"text":"payment","color":12441032,"on":false}]}}]}"#;
-        let f = SpacesFile::from_json(old).unwrap();
-        assert_eq!(f.rules.iter().map(|r| (r.id, r.text.as_str(), r.on)).collect::<Vec<_>>(), [(1, "timeout", true), (2, "payment", false)]);
+        let mut store = HighlightTemplateStore::default();
+        let f = SpacesFile::from_json_in(old, &mut store).unwrap();
         assert!(f.spaces.iter().all(|e| e.view.rules.is_empty() && e.part_views.values().all(|v| v.rules.is_empty())));
+        for e in &f.spaces {
+            let (texts, _, ids) = texts_colors_ids(&e.highlights, &store);
+            assert_eq!(texts, ["timeout", "payment"]);
+            assert_eq!(ids, [1, 2]);
+            assert_eq!(e.highlights.off.iter().copied().collect::<Vec<_>>(), [2]);
+        }
     }
 
     #[test]
@@ -1041,12 +1474,181 @@ mod tests {
         let f = SpacesFile::from_json(old).unwrap();
         assert_eq!(f.spaces.len(), 2);
         assert_eq!(f.spaces[0].view.mode, ViewMode::Parsed);
-        assert_eq!(f.spaces[0].view.time_from, "-1h");
+        // Its Time Range is not kept any more: dropped when the file is read.
+        assert_eq!(f.spaces[0].view.time_from, "");
         assert_eq!(f.spaces[1].view.mode, ViewMode::Parsed);
         assert_eq!(f.spaces[1].part_views[&0].mode, ViewMode::Parsed);
         assert_eq!(f.active, Some(1));
         // Written back as Parsed.
         let v: serde_json::Value = serde_json::from_str(&f.to_json()).unwrap();
         assert_eq!(v["spaces"][1]["view"]["mode"], "Parsed");
+    }
+
+    fn choice(id: &str) -> log_core::log_format::FormatChoice {
+        log_core::log_format::FormatChoice::Format(id.into())
+    }
+
+    fn static_entry(files: &[&str]) -> SpaceEntry {
+        let mut e = SpaceEntry::new(5, "Checkout".into(), SpaceKind::Static, ViewState::default());
+        e.sources = files.iter().map(|f| SourceSpec::Local(format!("/x/{f}").into())).collect();
+        e.names = files.iter().map(|f| f.to_string()).collect();
+        e
+    }
+
+    /// A Live Log Space on two Devices and this computer, with Clock Offsets
+    /// (multi-device-live-space 2.2).
+    fn skewed_live_entry() -> SpaceEntry {
+        let mut e = SpaceEntry::new(7, "checkout-prod".into(), SpaceKind::Live, ViewState::default());
+        e.sources = vec![
+            SourceSpec::RemoteFile { device: "prod-1".into(), path: "/var/log/api/app.log".into(), starting_time: None },
+            SourceSpec::RemoteFile { device: "prod-2".into(), path: "/srv/payment/app.log".into(), starting_time: Some("1h".into()) },
+            SourceSpec::RemoteFile { device: crate::os_words::LOCAL_DEVICE.into(), path: "/Users/me/app/flutter.log".into(), starting_time: None },
+        ];
+        e.names = vec!["api".into(), "payment".into(), "flutter.log".into()];
+        e.clock_offsets.insert("prod-2".into(), 1200);
+        e.clock_offsets.insert(crate::os_words::LOCAL_DEVICE.into(), -300);
+        e.raw_time = true;
+        e
+    }
+
+    #[test]
+    fn clock_offsets_and_each_sources_device_are_saved_and_loaded() {
+        let e = skewed_live_entry();
+        round_trip(&e);
+        let f = SpacesFile { spaces: vec![e.clone()], ..SpacesFile::empty() };
+        let back = SpacesFile::from_json(&f.to_json()).unwrap();
+        let b = &back.spaces[0];
+        assert_eq!(b.clock_offsets, e.clock_offsets);
+        assert!(b.raw_time, "the switch is kept, and so are the offsets");
+        // Each source keeps its own Device: two Devices and this computer in one space.
+        let devices: Vec<&str> = b
+            .sources
+            .iter()
+            .map(|s| match s {
+                SourceSpec::RemoteFile { device, .. } => device.as_str(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(devices, ["prod-1", "prod-2", crate::os_words::LOCAL_DEVICE]);
+        // By the Device's name, in milliseconds.
+        let v: serde_json::Value = serde_json::from_str(&f.to_json()).unwrap();
+        assert_eq!(v["spaces"][0]["clock_offsets"]["prod-2"], 1200);
+        assert_eq!(v["spaces"][0]["raw_time"], true);
+    }
+
+    #[test]
+    fn a_space_with_no_offsets_writes_none_and_a_file_saved_before_them_loads_with_offset_zero() {
+        let plain = SpaceEntry::new(8, "api".into(), SpaceKind::Live, ViewState::default());
+        let v = serde_json::to_value(&plain).unwrap();
+        assert!(v.get("clock_offsets").is_none() && v.get("raw_time").is_none(), "spaces.json is as it was: {v}");
+        // Written when one Device served the whole space: the Device is in each source, no offsets.
+        let old = r#"{"version":1,"spaces":[{"id":2,"name":"checkout-prod","kind":"Live","sources":[{"RemoteFile":{"device":"prod-2","path":"/var/log/api/app.log","starting_time":null}},{"RemoteFile":{"device":"prod-2","path":"/srv/payment/app.log","starting_time":null}}]}],"tabs":[{"space":2,"part":null}],"active":0}"#;
+        let f = SpacesFile::from_json(old).unwrap();
+        let e = &f.spaces[0];
+        assert!(e.clock_offsets.is_empty());
+        assert!(!e.raw_time);
+        assert_eq!(e.sources.len(), 2);
+        // And a source on a second Device, in a file an older build never wrote, reads too.
+        let two = old.replace(r#""device":"prod-2","path":"/srv/payment"#, r#""device":"prod-1","path":"/srv/payment"#);
+        let g = SpacesFile::from_json(&two).unwrap();
+        assert!(matches!(&g.spaces[0].sources[1], SourceSpec::RemoteFile { device, .. } if device == "prod-1"));
+        assert!(g.spaces[0].clock_offsets.is_empty());
+    }
+
+    #[test]
+    fn source_files_log_formats_are_saved_and_loaded() {
+        let mut e = static_entry(&["api.log", "worker.log", "db.log"]);
+        e.file_formats.insert(1, choice("fmt-syslog"));
+        e.file_formats.insert(2, log_core::log_format::FormatChoice::AutoDetect);
+        round_trip(&e);
+        let f = SpacesFile { spaces: vec![e.clone()], ..SpacesFile::empty() };
+        let back = SpacesFile::from_json(&f.to_json()).unwrap();
+        assert_eq!(back.spaces[0].file_formats, e.file_formats);
+        // Written by place in `sources`, like the File Views.
+        let v: serde_json::Value = serde_json::from_str(&f.to_json()).unwrap();
+        assert_eq!(v["spaces"][0]["file_formats"]["1"]["Format"], "fmt-syslog");
+        assert_eq!(v["spaces"][0]["file_formats"]["2"], "AutoDetect");
+        // A Live Log Space keeps them by the file's name.
+        let mut live = SpaceEntry::new(6, "Devices".into(), SpaceKind::Live, ViewState::default());
+        live.live_file_formats.insert("kernel.log".into(), choice("fmt-syslog"));
+        round_trip(&live);
+    }
+
+    #[test]
+    fn removing_a_middle_file_moves_the_later_formats_up() {
+        let mut e = static_entry(&["a.log", "b.log", "c.log", "d.log"]);
+        e.file_formats = [(0, choice("fa")), (1, choice("fb")), (2, choice("fc")), (3, choice("fd"))].into();
+        e.part_views.insert(2, ViewState { time_from: "-5m".into(), ..ViewState::default() });
+        e.part_views.insert(1, ViewState { time_from: "-9m".into(), ..ViewState::default() });
+        e.drop_file(1);
+        assert_eq!(e.names, ["a.log", "c.log", "d.log"]);
+        assert_eq!(e.sources.len(), 3);
+        // b.log's entry is gone; c.log and d.log keep theirs at their new places.
+        assert_eq!(e.file_formats, [(0, choice("fa")), (1, choice("fc")), (2, choice("fd"))].into());
+        assert_eq!(e.part_views.keys().copied().collect::<Vec<_>>(), [1]);
+        assert_eq!(e.part_views[&1].time_from, "-5m");
+        // The last file: nothing after it to move.
+        e.drop_file(2);
+        assert_eq!(e.file_formats, [(0, choice("fa")), (1, choice("fc"))].into());
+    }
+
+    #[test]
+    fn a_multi_file_space_from_before_is_given_its_log_spaces_format_for_every_file() {
+        let old = r#"{"version":1,"spaces":[
+            {"id":1,"name":"Checkout","kind":"Static","sources":[{"Local":"/x/api.log"},{"Local":"/x/worker.log"},{"Local":"/x/db.log"}],"format":{"Format":"fmt-api"}},
+            {"id":2,"name":"One","kind":"Static","sources":[{"Local":"/x/solo.log"}],"format":{"Format":"fmt-api"}}
+        ],"tabs":[]}"#;
+        let f = SpacesFile::from_json(old).unwrap();
+        let (many, one) = (&f.spaces[0], &f.spaces[1]);
+        assert_eq!(many.file_formats, [(0, choice("fmt-api")), (1, choice("fmt-api")), (2, choice("fmt-api"))].into());
+        assert!(many.file_formats_kept);
+        // One file reads with its own Log Format, as before: nothing is given.
+        assert!(one.file_formats.is_empty() && one.file_formats_kept);
+        // Written again: it reads back as it is, and is not upgraded twice.
+        let again = SpacesFile::from_json(&f.to_json()).unwrap();
+        assert_eq!(again, f);
+        let mut e = again.spaces[0].clone();
+        e.file_formats.remove(&1);
+        e.format = Some(choice("fmt-other"));
+        assert!(!e.upgrade_file_formats());
+        assert!(!e.file_formats.contains_key(&1));
+    }
+
+    #[test]
+    fn a_new_space_with_an_empty_map_is_not_upgraded() {
+        let e = static_entry(&["api.log", "worker.log"]);
+        let mut e = SpaceEntry { format: Some(choice("fmt-api")), ..e };
+        assert!(e.file_formats.is_empty());
+        assert!(!e.upgrade_file_formats());
+        let f = SpacesFile { spaces: vec![e], ..SpacesFile::empty() };
+        let back = SpacesFile::from_json(&f.to_json()).unwrap();
+        assert!(back.spaces[0].file_formats.is_empty(), "no file got the Log Space's format");
+        assert!(back.spaces[0].file_formats_kept);
+    }
+
+    #[test]
+    fn a_space_that_never_read_with_two_files_waits_for_its_log_format() {
+        // No `format` yet: the Log Space reads with the first file's own, which only a read finds.
+        let old = r#"{"version":1,"spaces":[{"id":1,"name":"Checkout","kind":"Static","sources":[{"Local":"/x/api.log"},{"Local":"/x/worker.log"}]}],"tabs":[]}"#;
+        let mut e = SpacesFile::from_json(old).unwrap().spaces.remove(0);
+        assert!(e.file_formats.is_empty() && !e.file_formats_kept);
+        // The read keeps the Log Format it used (`read_from`), and the upgrade runs again.
+        e.format = Some(choice("fmt-api"));
+        assert!(e.upgrade_file_formats());
+        assert_eq!(e.file_formats, [(0, choice("fmt-api")), (1, choice("fmt-api"))].into());
+    }
+
+    #[test]
+    fn a_live_space_from_before_is_given_its_formats_by_file_name() {
+        let old = r#"{"version":1,"spaces":[{"id":3,"name":"Devices","kind":"Live","format":"AutoDetect","sources":[
+            {"RemoteFile":{"device":"d1","path":"/var/log/kernel.log","starting_time":null}},
+            {"RemoteCommand":{"device":"d1","command":"journalctl -f nginx"}},
+            {"LiveGlob":{"device":"d1","dir":"/var/log/","pattern":"*.log","stopped":false,"files":["/var/log/a.log","/var/log/b.log"]}}
+        ]}],"tabs":[]}"#;
+        let e = SpacesFile::from_json(old).unwrap().spaces.remove(0);
+        let keys: Vec<&str> = e.live_file_formats.keys().map(String::as_str).collect();
+        assert_eq!(keys, ["a.log", "b.log", "kernel.log", "nginx"]);
+        assert!(e.live_file_formats.values().all(|c| *c == log_core::log_format::FormatChoice::AutoDetect));
+        assert!(e.file_formats.is_empty(), "a Live Log Space does not use the places");
     }
 }

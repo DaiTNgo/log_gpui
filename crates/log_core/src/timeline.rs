@@ -3,7 +3,9 @@
 //!
 //! Each file is parsed on its own and cached; the merged view is only a list
 //! of `(file, line)` references ordered by the key
-//! `(effective timestamp, file order, line)`. Changing the file order or the
+//! `(effective timestamp, file order, line)`; the effective timestamp is the
+//! one in the file plus the file's Clock Offset (`merge_with_offsets`).
+//! Changing the file order, a Clock Offset or the
 //! set of files merges again without parsing anything.
 
 use crate::model::LogEntry;
@@ -67,8 +69,21 @@ fn effective_timestamps(entries: &[LogEntry]) -> Option<Vec<f64>> {
 
 /// Merge the entries of `files` (given in the Log Space's file order) by
 /// timestamp. Timestamps are compared as written in each file: no timezone
-/// conversion.
+/// conversion, no Clock Offset ([`merge_with_offsets`] with every offset 0).
 pub fn merge(files: &[&[LogEntry]]) -> MergedTimeline {
+    merge_with_offsets(files, &[])
+}
+
+/// The smallest timestamp a merge sorts by. An adjusted time that would be
+/// zero or negative (a Clock Offset bigger than the time itself) sorts here:
+/// the heap orders by the bit pattern of positive numbers.
+const EARLIEST: f64 = f64::MIN_POSITIVE;
+
+/// [`merge`] with a Clock Offset per file: `offsets_s[i]` seconds are added
+/// to every timestamp of file `i` before the rows are ordered. A file with no
+/// entry in `offsets_s` has offset 0. `effective_ts` of the result holds the
+/// adjusted times; the entries' own `timestamp` is never changed.
+pub fn merge_with_offsets(files: &[&[LogEntry]], offsets_s: &[f64]) -> MergedTimeline {
     struct Lane {
         ts: Vec<f64>,
         /// Whether each line continues the line above it.
@@ -80,12 +95,20 @@ pub fn merge(files: &[&[LogEntry]]) -> MergedTimeline {
     let mut lanes: Vec<Lane> = Vec::with_capacity(files.len());
     let mut tail: Vec<usize> = Vec::new();
     for (i, entries) in files.iter().enumerate() {
+        let offset = offsets_s.get(i).copied().filter(|o| o.is_finite()).unwrap_or(0.0);
         match effective_timestamps(entries) {
-            Some(ts) => lanes.push(Lane {
-                ts,
-                cont: entries.iter().map(|e| e.parent.is_some()).collect(),
-                next: 0,
-            }),
+            Some(mut ts) => {
+                if offset != 0.0 {
+                    for t in &mut ts {
+                        *t = (*t + offset).max(EARLIEST);
+                    }
+                }
+                lanes.push(Lane {
+                    ts,
+                    cont: entries.iter().map(|e| e.parent.is_some()).collect(),
+                    next: 0,
+                })
+            }
             None => {
                 // Keeps the lane index aligned with the file index.
                 lanes.push(Lane { ts: Vec::new(), cont: Vec::new(), next: 0 });

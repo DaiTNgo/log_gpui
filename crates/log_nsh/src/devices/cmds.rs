@@ -378,8 +378,8 @@ fn follow_browser(cx: &Ctx) -> Result<Value, String> {
     let picks = follow_picks(&d.name, &tabs, &ticks, &pattern)?;
     let into = match cx.arg("space").and_then(Value::as_u64) {
         None => None,
-        Some(id) if crate::live::device_of(w, id).as_deref() == Some(d.name.as_str()) => Some(id),
-        Some(id) => return Err(format!("Log Space {id} is not a Live Log Space of {}", d.name)),
+        Some(id) if crate::live::spaces(w).iter().any(|(i, _)| *i == id) => Some(id),
+        Some(id) => return Err(format!("Log Space {id} is not a Live Log Space")),
     };
     let said = follow(w, FollowRequest { device: d.name.clone(), picks, into })?;
     Ok(cx.note(said))

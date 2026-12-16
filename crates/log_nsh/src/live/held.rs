@@ -19,6 +19,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// The `format_key` of every Browser Console source.
+pub const BROWSER_KEY: &str = "browser-console";
+
+/// The `format_key` of a followed file at `path` on a Device: its name.
+pub fn key_of_path(path: &str) -> String {
+    path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()
+}
+
 /// The local clock, as Breaks write it (`10:07:07`).
 pub fn now() -> String {
     chrono::Local::now().format("%H:%M:%S").to_string()
@@ -230,10 +238,10 @@ impl LiveFile {
     /// command's), the way `with_own` was given it.
     pub fn format_key(&self) -> String {
         match &self.what {
-            Follow::File(p) => p.rsplit(['/', '\\']).next().unwrap_or(p).to_string(),
+            Follow::File(p) => key_of_path(p),
             Follow::Command(c) => super::command_name(c),
             // One key for every browser source: a Log Format chosen for one is for all.
-            Follow::Tab(_) | Follow::UrlPattern(_) => "browser-console".to_string(),
+            Follow::Tab(_) | Follow::UrlPattern(_) => BROWSER_KEY.to_string(),
         }
     }
 
@@ -275,6 +283,12 @@ impl LiveFile {
     /// [`Self::label`] as shown: files of this computer say its word ("This PC:…").
     fn shown_label(&self) -> String {
         crate::os_words::shown_source_here(&self.label())
+    }
+
+    /// Where it is, as Clock Offsets are kept: its Device's name, or
+    /// `os_words::LOCAL_DEVICE` for a file on this computer (its `device` already).
+    pub fn place(&self) -> &str {
+        &self.device
     }
 
     /// It has no file to read older lines from: a Remote Command or a Browser
@@ -625,6 +639,12 @@ pub struct LiveSpace {
     /// Its own Log Format, kept (None: not set yet), and what it reads with
     /// now (ADR-0022): the file's own with one file, its own with several.
     pub format: Option<log_core::log_format::FormatChoice>,
+    /// Each file's own Log Format in this Log Space, by `format_key()` (ADR-0029,
+    /// Source File's Log Format): what the file reads with when Shown Alone.
+    /// Kept with the Log Space (`SpaceEntry::live_file_formats`) and across
+    /// reconnects. `apply_format` never reads it: the whole Log Space is read
+    /// with `format` whatever it holds.
+    pub source_formats: BTreeMap<String, log_core::log_format::FormatChoice>,
     reading: crate::space::Reading,
     /// Counts the changes made to it from outside a pump (and each build
     /// taken in): a build prepared before one of them is not taken in.
@@ -633,7 +653,21 @@ pub struct LiveSpace {
     /// nothing, and read on from where they stopped when it reads again
     /// ([`Self::set_hidden`]). Not the user's Pause (`paused`).
     pub hidden: bool,
+    /// The Clock Offset of each place, in milliseconds, by [`LiveFile::place`]
+    /// (a Device's name, or `os_words::LOCAL_DEVICE` for the files on this computer).
+    /// A place with no entry has 0. Set by the user in Sources, never by the
+    /// app; kept with the Log Space (`SpaceEntry::clock_offsets`). Change it
+    /// with [`Self::set_clock_offset`], which orders the rows again.
+    pub clock_offsets: BTreeMap<String, i64>,
+    /// "Giờ như trong file": the rows show and are ordered by the time in the
+    /// file, whatever `clock_offsets` holds (which is kept, not cleared).
+    pub raw_time: bool,
 }
+
+/// The largest Clock Offset of a place, in milliseconds (±1 hour).
+pub const CLOCK_OFFSET_MAX_MS: i64 = 3_600_000;
+/// A Clock Offset is a multiple of this, in milliseconds.
+pub const CLOCK_OFFSET_STEP_MS: i64 = 100;
 
 /// A build of a Live Log Space made off the UI thread ([`LiveSpace::prepare`]),
 /// to take in on it ([`LiveSpace::commit`]).
@@ -653,6 +687,8 @@ pub struct Plan {
     name: String,
     files: Vec<SpaceFile>,
     reading: crate::space::Reading,
+    /// What each file reads with when Shown Alone (Source File's Log Format, else its own).
+    alone: Vec<Option<log_core::log_format::LogFormat>>,
     had: Vec<usize>,
     first: Vec<i64>,
     version: u64,
@@ -665,7 +701,7 @@ impl Plan {
         let appended = self.base.as_ref().and_then(|(b, had)| b.appended(had));
         let space = match appended {
             Some(s) => s,
-            None => Space::of_read(self.name, self.files, self.reading, buckets, labels),
+            None => Space::of_read_with(self.name, self.files, self.reading, self.alone, buckets, labels),
         };
         Prepared { space: Arc::new(space), had: self.had, first: self.first, version: self.version }
     }
@@ -676,14 +712,18 @@ pub const LINES_PER_PUMP: usize = 20_000;
 
 impl LiveSpace {
     pub fn new(name: String, limits: Limits) -> Self {
-        LiveSpace { name, files: Vec::new(), paused: None, limits, built: None, had: Vec::new(), built_first: Vec::new(), removed: Vec::new(), rebuild: true, format: None, reading: Default::default(), version: 0, hidden: false }
+        LiveSpace { name, files: Vec::new(), paused: None, limits, built: None, had: Vec::new(), built_first: Vec::new(), removed: Vec::new(), rebuild: true, format: None, source_formats: BTreeMap::new(), reading: Default::default(), version: 0, hidden: false, clock_offsets: BTreeMap::new(), raw_time: false }
     }
 
     /// Works out the Log Format its files are read with, from how many it
     /// has (ADR-0022), and reads again those whose format changed.
     pub fn apply_format(&mut self) {
         let lib = crate::formats::library();
-        let own: Vec<Option<&log_core::log_format::LogFormat>> = self.files.iter().map(|f| f.own.as_ref()).collect();
+        // Each file as it is Shown Alone (its Source File's Log Format, else its own): a Log Space
+        // of one file reads it so, and one of several that has no Log Format yet takes the first
+        // file's, so the columns it had stay. Once it has one, only that reads (a Source File's
+        // Log Format is never used while the whole Log Space shows).
+        let own: Vec<Option<&log_core::log_format::LogFormat>> = self.files.iter().map(|f| log_core::log_format::alone_format(&lib, self.source_formats.get(&f.format_key()), f.own.as_ref())).collect();
         let (applied, kept) = log_core::log_format::space_format(&lib, self.format.as_ref(), &own);
         let applied = applied.cloned();
         let mut changed = false;
@@ -696,6 +736,48 @@ impl LiveSpace {
             self.rebuild = true;
         }
         self.reading = reading;
+    }
+
+    /// The Source File's Log Format of the file `key` (its `format_key()`)
+    /// is now `choice`. Returns whether that changed anything; the next
+    /// build is made again then (what Shown Alone reads comes from it).
+    #[allow(dead_code)] // for source-file-log-format 3.x/4.x/5.x
+    pub fn set_source_format(&mut self, key: &str, choice: log_core::log_format::FormatChoice) -> bool {
+        if self.source_formats.get(key) == Some(&choice) {
+            return false;
+        }
+        self.source_formats.insert(key.to_string(), choice);
+        self.rebuild = true;
+        // A Log Space of one file reads it with this.
+        self.apply_format();
+        true
+    }
+
+    /// Every file's Source File's Log Format at once (an Undo puts back the
+    /// map it replaced). Returns whether that changed anything.
+    #[allow(dead_code)] // for source-file-log-format 3.x/4.x/5.x
+    pub fn replace_source_formats(&mut self, formats: BTreeMap<String, log_core::log_format::FormatChoice>) -> bool {
+        if self.source_formats == formats {
+            return false;
+        }
+        self.source_formats = formats;
+        self.rebuild = true;
+        self.apply_format();
+        true
+    }
+
+    /// What each file reads with when Shown Alone (ADR-0029): its Source File's
+    /// Log Format, else its own (None: Auto-detect). Never what the whole Log
+    /// Space reads with, which is `reading`.
+    pub fn alone_formats(&self) -> Vec<Option<log_core::log_format::LogFormat>> {
+        let lib = crate::formats::library();
+        self.files.iter().map(|f| log_core::log_format::alone_format(&lib, self.source_formats.get(&f.format_key()), f.own.as_ref()).cloned()).collect()
+    }
+
+    /// The Source File's Log Format of the file at place `i` (None: it has none).
+    #[allow(dead_code)] // for source-file-log-format 3.x/4.x/5.x
+    pub fn source_format_of(&self, i: usize) -> Option<&log_core::log_format::FormatChoice> {
+        self.files.get(i).and_then(|f| self.source_formats.get(&f.format_key()))
     }
 
     /// The id of the Log Format its files are read with now (None: Auto-detect).
@@ -714,6 +796,65 @@ impl LiveSpace {
         }
         self.rebuild = true;
         true
+    }
+
+    /// The Clock Offset of `device` (a Device's name, or `os_words::LOCAL_DEVICE` for
+    /// this computer's files) in milliseconds: 0 when none was set. What the
+    /// user set, whether or not `raw_time` is on.
+    pub fn clock_offset(&self, device: &str) -> i64 {
+        self.clock_offsets.get(device).copied().unwrap_or(0)
+    }
+
+    /// Sets the Clock Offset of `device` to `ms` milliseconds, rounded to
+    /// 100 ms and kept within ±1 hour; 0 takes the entry away. Rows are
+    /// ordered by the adjusted time, so the next build is made from scratch
+    /// (like a file added or removed) and one under way is not taken in
+    /// ([`Self::version`]). Returns whether the offset changed.
+    pub fn set_clock_offset(&mut self, device: &str, ms: i64) -> bool {
+        let step = CLOCK_OFFSET_STEP_MS;
+        let ms = ((ms as f64 / step as f64).round() as i64 * step).clamp(-CLOCK_OFFSET_MAX_MS, CLOCK_OFFSET_MAX_MS);
+        if self.clock_offset(device) == ms {
+            return false;
+        }
+        if ms == 0 {
+            self.clock_offsets.remove(device);
+        } else {
+            self.clock_offsets.insert(device.to_string(), ms);
+        }
+        self.version += 1;
+        self.rebuild = true;
+        true
+    }
+
+    /// Turns "Giờ như trong file" on or off: while on, rows show and are
+    /// ordered by the time in the file and the offsets stay as set. Returns
+    /// whether it changed.
+    pub fn set_raw_time(&mut self, raw: bool) -> bool {
+        if self.raw_time == raw {
+            return false;
+        }
+        self.raw_time = raw;
+        self.version += 1;
+        self.rebuild = true;
+        true
+    }
+
+    /// Takes the offsets and the switch as kept with the Log Space (opening
+    /// it again); no build is asked for, it has none yet.
+    pub fn load_clock(&mut self, offsets: BTreeMap<String, i64>, raw: bool) {
+        self.clock_offsets = offsets.into_iter().filter(|(_, ms)| *ms != 0).collect();
+        self.raw_time = raw;
+    }
+
+    /// The Clock Offset in force for the rows of file `file` (its place in
+    /// `files`), in milliseconds: its place's offset, or 0 while `raw_time`
+    /// is on. The TIMESTAMP cell of such a row shows the time in the file
+    /// plus this, and `+1.20s` beside it when it is not 0. 0 for no such file.
+    pub fn offset_for_row(&self, file: usize) -> i64 {
+        match self.files.get(file) {
+            Some(f) if !self.raw_time => self.clock_offset(f.place()),
+            _ => 0,
+        }
     }
 
     pub fn add(&mut self, f: LiveFile) {
@@ -962,6 +1103,11 @@ impl LiveSpace {
         }
         let f = self.files.remove(i);
         f.send(SourceCommand::Close);
+        // Its Source File's Log Format goes, unless a file of the same name stays.
+        let key = f.format_key();
+        if !self.files.iter().any(|x| x.format_key() == key) {
+            self.source_formats.remove(&key);
+        }
         self.removed.push(i);
         self.rebuild = true;
         self.apply_format();
@@ -1041,12 +1187,14 @@ impl LiveSpace {
         if !self.rebuild && self.built.is_some() && (now == self.had || self.paused.is_some()) {
             return None;
         }
+        let alone = self.alone_formats();
+        // The last build is added to only while each file reads the same alone.
         let base = match (&self.built, self.rebuild) {
-            (Some(b), false) => Some((b.clone(), self.had.clone())),
+            (Some(b), false) if b.alone_formats_are(&alone) => Some((b.clone(), self.had.clone())),
             _ => None,
         };
-        let files = self.files.iter().map(|f| SpaceFile::read(f.name.clone(), PathBuf::from(f.label()), f.parsed.clone())).collect();
-        Some(Plan { base, name: self.name.clone(), files, reading: self.reading.clone(), had: now, first: self.files.iter().map(|f| f.first).collect(), version: self.version })
+        let files = self.files.iter().enumerate().map(|(i, f)| SpaceFile::read(f.name.clone(), PathBuf::from(f.label()), f.parsed.clone()).with_clock_offset_ms(self.offset_for_row(i))).collect();
+        Some(Plan { base, name: self.name.clone(), files, reading: self.reading.clone(), alone, had: now, first: self.files.iter().map(|f| f.first).collect(), version: self.version })
     }
 
     /// A file waits on a lost connection or on a sign-in: the UI keeps
@@ -1191,6 +1339,101 @@ mod tests {
 
     fn msgs(sp: &Space) -> Vec<String> {
         sp.parsed(0, sp.len()).iter().map(|r| r.message().to_string()).collect()
+    }
+
+    /// Two Devices: `api` on prod-1 and `payment` on prod-2, whose clock is
+    /// 1.2 s slow (multi-device-live-space: "Sửa thứ tự gửi/nhận").
+    fn skewed() -> LiveSpace {
+        let (mut api, tx1, _rx1) = fake(100);
+        api.device = "prod-1".into();
+        api.name = "api".into();
+        let (mut pay, tx2, _rx2) = fake(100);
+        pay.name = "payment".into();
+        pay.what = Follow::File("/srv/payment/app.log".into());
+        let mut s = LiveSpace::new("checkout-prod".into(), Limits::default());
+        s.add(api);
+        s.add(pay);
+        tx1.try_send(SourceEvent::Tail { lines: vec!["2026-12-08 10:42:07.112 INFO api POST /api/checkout".into()], generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+        tx2.try_send(SourceEvent::Tail { lines: vec!["2026-12-08 10:42:05.980 INFO payment authorize start".into()], generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+        s.pump();
+        // The senders are dropped here: the files keep what they held.
+        s
+    }
+
+    #[test]
+    fn a_clock_offset_orders_the_rows_again_and_raw_time_puts_them_back() {
+        let mut s = skewed();
+        let before = s.build(8, 2).unwrap();
+        assert_eq!(msgs(&before), vec!["payment authorize start", "api POST /api/checkout"]);
+        assert_eq!((s.clock_offset("prod-2"), s.offset_for_row(1)), (0, 0));
+
+        // +1.2 s on prod-2: its line is after the api's. Built again, not appended.
+        let version = s.version;
+        assert!(s.set_clock_offset("prod-2", 1200));
+        assert_eq!(s.version, version + 1, "a build under way is not taken in");
+        let after = s.build(8, 2).unwrap();
+        assert_eq!(msgs(&after), vec!["api POST /api/checkout", "payment authorize start"]);
+        assert_eq!(s.clock_offset("prod-2"), 1200);
+        assert_eq!((s.offset_for_row(0), s.offset_for_row(1)), (0, 1200));
+        // The row's time is the adjusted one: 10:42:05.980 + 1.2 s = 10:42:07.180.
+        assert_eq!(after.own_time(1).unwrap() - after.own_time(0).unwrap(), 68_000);
+
+        // "Giờ như trong file": the order of the files' own times, the offset kept.
+        assert!(s.set_raw_time(true));
+        assert!(!s.set_raw_time(true));
+        assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["payment authorize start", "api POST /api/checkout"]);
+        assert_eq!((s.clock_offset("prod-2"), s.offset_for_row(1)), (1200, 0));
+        assert!(s.set_raw_time(false));
+        assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["api POST /api/checkout", "payment authorize start"]);
+
+        // Back to 0: the entry goes, and so does the offset.
+        assert!(s.set_clock_offset("prod-2", 0));
+        assert!(s.clock_offsets.is_empty());
+        assert!(!s.set_clock_offset("prod-2", 0));
+        assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["payment authorize start", "api POST /api/checkout"]);
+    }
+
+    #[test]
+    fn a_clock_offset_is_rounded_to_100_ms_and_kept_within_an_hour() {
+        let mut s = skewed();
+        s.set_clock_offset("prod-1", 1234);
+        assert_eq!(s.clock_offset("prod-1"), 1200);
+        s.set_clock_offset("prod-1", -1260);
+        assert_eq!(s.clock_offset("prod-1"), -1300);
+        s.set_clock_offset("prod-1", 99_999_999);
+        assert_eq!(s.clock_offset("prod-1"), CLOCK_OFFSET_MAX_MS);
+        s.set_clock_offset("prod-1", i64::MIN / 4);
+        assert_eq!(s.clock_offset("prod-1"), -CLOCK_OFFSET_MAX_MS);
+        // 40 ms rounds to 0: no entry.
+        s.set_clock_offset("prod-1", 40);
+        assert!(s.clock_offsets.is_empty());
+        // Kept with the Log Space and given back when it opens again; a 0 is no entry.
+        s.load_clock([("prod-2".to_string(), 1200), ("prod-1".to_string(), 0)].into(), true);
+        assert_eq!(s.clock_offsets.len(), 1);
+        assert!(s.raw_time);
+    }
+
+    #[test]
+    fn lines_that_come_later_are_placed_by_the_adjusted_time() {
+        let (mut api, tx1, _rx1) = fake(100);
+        api.device = "prod-1".into();
+        api.name = "api".into();
+        let (mut pay, tx2, _rx2) = fake(100);
+        pay.name = "payment".into();
+        pay.what = Follow::File("/srv/payment/app.log".into());
+        let mut s = LiveSpace::new("checkout-prod".into(), Limits::default());
+        s.add(api);
+        s.add(pay);
+        s.set_clock_offset("prod-2", 1200);
+        tx1.try_send(SourceEvent::Tail { lines: vec!["2026-12-08 10:42:07.112 INFO api one".into()], generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+        tx2.try_send(SourceEvent::Tail { lines: vec!["2026-12-08 10:42:05.980 INFO payment two".into()], generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+        s.pump();
+        assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["api one", "payment two"]);
+        // 10:42:08.000 on prod-2 is 10:42:09.200: after an api line at 10:42:08.500.
+        tx2.try_send(SourceEvent::Append { lines: vec!["2026-12-08 10:42:08.000 INFO payment four".into()], bytes: vec![], streams: None }).unwrap();
+        tx1.try_send(SourceEvent::Append { lines: vec!["2026-12-08 10:42:08.500 INFO api three".into()], bytes: vec![], streams: None }).unwrap();
+        s.pump();
+        assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["api one", "payment two", "api three", "payment four"]);
     }
 
     #[test]
@@ -1535,6 +1778,32 @@ mod tests {
     }
 
     #[test]
+    fn a_source_files_log_format_is_kept_by_the_files_name_and_the_whole_space_ignores_it() {
+        use log_core::log_format::FormatChoice;
+        let (f, _tx, _rx) = fake(100);
+        let (mut g, _tx2, _rx2) = fake(100);
+        g.what = Follow::File("/var/log/worker.log".into());
+        let mut s = LiveSpace::new("prod-2".into(), Limits::default());
+        s.add(f);
+        s.add(g);
+        assert_eq!(s.files[1].format_key(), "worker.log");
+        s.format = Some(FormatChoice::AutoDetect);
+        s.apply_format();
+        let reading = s.reading_format_id();
+        // Set by name; the Log Space still reads with its own Log Format.
+        assert!(s.set_source_format("worker.log", FormatChoice::Format("fmt-worker".into())));
+        assert!(!s.set_source_format("worker.log", FormatChoice::Format("fmt-worker".into())), "the same again changes nothing");
+        s.apply_format();
+        assert_eq!(s.reading_format_id(), reading);
+        assert_eq!(s.format, Some(FormatChoice::AutoDetect));
+        assert_eq!(s.source_format_of(1), Some(&FormatChoice::Format("fmt-worker".into())));
+        assert_eq!(s.source_format_of(0), None);
+        // The file leaves: its entry goes with it.
+        assert!(s.remove(1).is_some());
+        assert!(s.source_formats.is_empty());
+    }
+
+    #[test]
     fn a_trim_past_the_live_window_happens_in_the_pump() {
         let (f, tx, _rx) = fake(10);
         let mut s = LiveSpace::new("prod-2".into(), Limits { window: 10, step: 5, full: 100 });
@@ -1601,5 +1870,58 @@ mod tests {
         s.pump();
         assert_eq!(s.files[0].lost.as_ref().and_then(|l| l.why.as_deref()), Some("auth failed"));
         assert_eq!(s.files[0].breaks.len(), 1, "{:?}", s.files[0].breaks);
+    }
+
+    /// A file of a Device (`name` on `device`), its source's sender, and the commands it was told.
+    fn on(device: &str, name: &str, path: &str) -> (LiveFile, async_channel::Sender<SourceEvent>, async_channel::Receiver<SourceCommand>) {
+        let (tx, events) = async_channel::unbounded();
+        let (commands, rx) = async_channel::unbounded();
+        let f = LiveFile::new(name.into(), device.into(), Follow::File(path.into()), SourceHandle { events, commands }, IndexOptions::default(), 100);
+        (f, tx, rx)
+    }
+
+    #[test]
+    fn a_device_that_drops_leaves_the_files_of_another_device_reading() {
+        use crate::live::{device_states_of, info_of, lost_devices};
+        let (api, tx1, _r1) = on("prod-1", "api", "/var/log/api/app.log");
+        let (pay, tx2, _r2) = on("prod-2", "payment", "/srv/payment/app.log");
+        let pay_lines = |from: usize, to: usize| -> Vec<String> { (from..to).map(|i| format!("2026-12-08 10:00:{:02}.500 INFO payment line {i}", i % 60)).collect() };
+        let mut s = LiveSpace::new("checkout-prod".into(), Limits::default());
+        s.add(api);
+        s.add(pay);
+        tx1.try_send(SourceEvent::Tail { lines: lines(0, 2), generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+        tx1.try_send(SourceEvent::Status(SourceStatus::Live)).unwrap();
+        tx2.try_send(SourceEvent::Tail { lines: pay_lines(0, 2), generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+        tx2.try_send(SourceEvent::Status(SourceStatus::Live)).unwrap();
+        s.pump();
+        assert!(s.files.iter().all(|f| f.status == SourceStatus::Live && f.lost.is_none()));
+        // prod-2 drops (two tries fail); prod-1 keeps sending.
+        tx2.try_send(SourceEvent::Break { kind: BreakKind::Disconnected }).unwrap();
+        tx2.try_send(SourceEvent::Status(SourceStatus::Reconnecting)).unwrap();
+        tx2.try_send(SourceEvent::Status(SourceStatus::Reconnecting)).unwrap();
+        tx1.try_send(SourceEvent::Append { lines: lines(2, 4), bytes: vec![], streams: None }).unwrap();
+        assert!(s.pump());
+        assert!(s.files[0].lost.is_none() && s.files[0].status == SourceStatus::Live, "prod-1 is not lost");
+        assert_eq!(s.files[0].held(), 4, "prod-1 read on while prod-2 was down");
+        assert_eq!(s.files[1].lost.as_ref().map(|l| l.tries), Some(2));
+        assert_eq!(s.files[1].status, SourceStatus::Reconnecting);
+        // Each Device has its own state; only prod-2 is reconnecting.
+        let info = info_of(&s, None);
+        assert_eq!(device_states_of(&info), vec![("prod-1".to_string(), SourceStatus::Live), ("prod-2".to_string(), SourceStatus::Reconnecting)]);
+        assert_eq!(lost_devices(&info).iter().map(|(d, _, _)| d.as_str()).collect::<Vec<_>>(), vec!["prod-2"]);
+        assert!(s.files[0].breaks.is_empty(), "no Break for prod-1: {:?}", s.files[0].breaks);
+        // prod-2 is back: a Break above its next line, and only its own.
+        tx2.try_send(SourceEvent::Status(SourceStatus::Live)).unwrap();
+        tx2.try_send(SourceEvent::Append { lines: pay_lines(2, 3), bytes: vec![], streams: None }).unwrap();
+        tx1.try_send(SourceEvent::Append { lines: lines(4, 5), bytes: vec![], streams: None }).unwrap();
+        s.pump();
+        let sp = s.build(8, 2).unwrap();
+        let rows = s.break_rows(&sp);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(rows.values().all(|t| t.starts_with("prod-2 · connection lost")), "{rows:?}");
+        assert!(s.files[0].breaks.is_empty());
+        let info = info_of(&s, None);
+        assert!(device_states_of(&info).iter().all(|(_, st)| *st == SourceStatus::Live));
+        assert!(lost_devices(&info).is_empty());
     }
 }

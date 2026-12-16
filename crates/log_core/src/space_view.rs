@@ -204,13 +204,23 @@ impl BuiltView {
 /// Markers and detect the Filter columns on the merged rows. No line is
 /// copied: the rows point into the files' `ParsedFile`s.
 pub fn build_space_view(files: &[(&LogFile, &ParsedFile)]) -> BuiltView {
+    build_space_view_with_offsets(files, &[])
+}
+
+/// [`build_space_view`] with a Clock Offset per file (`offsets_us[i]` µs for
+/// file `i`, in the same order; a file past the end of the list has none):
+/// the rows are ordered by the time in the file plus its offset, and the
+/// view's times (`ViewIndex::ts`, Time Range) are those adjusted times. The
+/// lines' own timestamps are not changed.
+pub fn build_space_view_with_offsets(files: &[(&LogFile, &ParsedFile)], offsets_us: &[i64]) -> BuiltView {
     let (logs, parsed_of): (Vec<&LogFile>, Vec<&ParsedFile>) = files.iter().copied().unzip();
-    let (rows, no_timestamp) = merge_by_meta(&parsed_of);
+    let offsets_us: Vec<i64> = (0..logs.len()).map(|i| offsets_us.get(i).copied().unwrap_or(0)).collect();
+    let (rows, no_timestamp) = merge_by_meta(&parsed_of, &offsets_us);
     let mut view = ViewData { rows, files: logs.iter().map(|f| ViewFile::new(&f.file_id, Some(&f.display_name))).collect() };
     view.set_markers(logs.iter().copied());
 
     let field_order = union_field_names(&parsed_of);
-    let index = merge_filter_indexes(&logs, &parsed_of, &view.rows, &field_order, &no_timestamp);
+    let index = merge_filter_indexes(&logs, &parsed_of, &view.rows, &field_order, &no_timestamp, &offsets_us);
     let max_chars = merged_max_chars(&logs, &parsed_of);
     BuiltView {
         view,
@@ -226,7 +236,7 @@ pub fn build_space_view(files: &[(&LogFile, &ParsedFile)]) -> BuiltView {
 pub fn space_index(files: &[(&LogFile, &ParsedFile)], rows: &ViewRows, untimed: &[usize]) -> ViewIndex {
     let (logs, parsed_of): (Vec<&LogFile>, Vec<&ParsedFile>) = files.iter().copied().unzip();
     let field_order = union_field_names(&parsed_of);
-    merge_filter_indexes(&logs, &parsed_of, rows, &field_order, untimed)
+    merge_filter_indexes(&logs, &parsed_of, rows, &field_order, untimed, &[])
 }
 
 /// The fields of the files by name, the first file's order first (as
@@ -258,8 +268,10 @@ fn merge_filter_indexes(
     rows: &ViewRows,
     field_order: &[String],
     untimed: &[usize],
+    offsets_us: &[i64],
 ) -> ViewIndex {
     use crate::filter_index::MergeFile;
+    let offset_s = |file: usize| offsets_us.get(file).map_or(0.0, |&us| us as f64 / 1e6);
     let guards: Vec<_> = parsed.iter().map(|p| p.indexed.as_ref().map(|f| f.indexed.data.read())).collect();
     let empty = FilterIndex::default();
     let merge: Vec<MergeFile> = files
@@ -268,6 +280,7 @@ fn merge_filter_indexes(
         .map(|(i, f)| MergeFile {
             index: guards[i].as_ref().map_or(&empty, |data| &data.filter),
             source: Some(f.display_name.as_str()),
+            offset_s: offset_s(i),
         })
         .collect();
     let own_ts = |file: usize, pos: usize| match &guards[file] {
@@ -276,7 +289,7 @@ fn merge_filter_indexes(
             .meta
             .get(pos)
             .filter(|m| m.flags & crate::index::meta::flags::OWN_TS != 0)
-            .map(|m| seconds(m.ts_us)),
+            .map(|m| seconds(m.ts_us) + offset_s(file)),
         None => None,
     };
     let continues = |file: usize, pos: usize| match &guards[file] {
@@ -288,7 +301,8 @@ fn merge_filter_indexes(
     drop(guards);
     let indexed = parsed.iter().map(|p| p.indexed.as_ref().map(|f| f.indexed.clone())).collect();
     let untimed = (0..parsed.len()).map(|f| untimed.contains(&f)).collect();
-    ViewIndex::Space(Arc::new(SpaceIndex::new(meta, indexed, maps, untimed)))
+    let offsets_s = (0..parsed.len()).map(offset_s).collect();
+    ViewIndex::Space(Arc::new(SpaceIndex::new(meta, indexed, maps, untimed, offsets_s)))
 }
 
 /// The longest texts of a Log Space's rows: each file's, and its name in
@@ -313,7 +327,7 @@ use crate::index::meta::seconds;
 /// Merge the files by the `LineMeta` of their Line Index, with `Merger`:
 /// the merged rows and the files with no timestamp at all. A file not
 /// read has no lines. One file's rows are its lines, with no list.
-fn merge_by_meta(files: &[&ParsedFile]) -> (ViewRows, Vec<usize>) {
+fn merge_by_meta(files: &[&ParsedFile], offsets_us: &[i64]) -> (ViewRows, Vec<usize>) {
     use crate::index::view_rows::{Lane, Merger};
     let guards: Vec<_> = files.iter().map(|p| p.indexed.as_ref().map(|f| f.indexed.data.read())).collect();
     if let [one] = guards.as_slice() {
@@ -330,7 +344,7 @@ fn merge_by_meta(files: &[&ParsedFile]) -> (ViewRows, Vec<usize>) {
             None => Lane { meta: &[], done: true },
         })
         .collect();
-    let mut merger = Merger::new(lanes.len());
+    let mut merger = Merger::with_offsets(offsets_us);
     let mut rows = Vec::new();
     merger.advance(&lanes, &mut rows);
     let untimed: Vec<usize> = (0..files.len()).filter(|&f| merger.is_untimed(f)).collect();

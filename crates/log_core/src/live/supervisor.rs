@@ -73,7 +73,9 @@ pub(super) async fn supervise(
                         }
                         events.send(SourceEvent::Status(SourceStatus::Reconnecting)).await;
                         failing_since = Some(Instant::now());
-                        hub.drop_session(live.server_id()).await;
+                        // Only this Server's session: another Server's files read on, and a
+                        // session a sibling file on this Server already replaced stays.
+                        hub.drop_session_if_current(live.server_id(), &session).await;
                     }
                     Served::Stopped(status) => {
                         if !wait_for_user(live, events, status).await {

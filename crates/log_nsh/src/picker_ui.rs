@@ -6,7 +6,6 @@
 
 use crate::device::SignIn;
 use crate::kit::*;
-use crate::os_words::LOCAL_DEVICE;
 use crate::picker::{self, Recent, Verb};
 use crate::saved::SpaceKind;
 use crate::space::{file_names, numbered, space_name};
@@ -203,11 +202,12 @@ impl Default for PkOpts {
 }
 
 /// Whether the Log Space `id` can take files of this Mac opened the way the
-/// picker says: a Static one for Open, a Live one of this Mac for Follow.
+/// picker says: a Static one for Open, any Live one for Follow (a Live Log
+/// Space follows files on several Devices, this Mac's among them).
 fn into_ok(w: Ws, id: u64, follow: bool) -> bool {
     let kind = w.spaces.with(|v| v.iter().find(|e| e.id == id).map(|e| e.kind));
     if follow {
-        kind == Some(SpaceKind::Live) && crate::live::is_live(w, id) && crate::live::device_of(w, id).as_deref() == Some(LOCAL_DEVICE)
+        kind == Some(SpaceKind::Live) && crate::live::is_live(w, id)
     } else {
         kind == Some(SpaceKind::Static)
     }
@@ -256,7 +256,7 @@ fn into_now(w: Ws) -> IntoNow {
                 } else {
                     match (follow, live) {
                         (true, false) => "Static — can't follow".to_string(),
-                        (true, true) => format!("Live on {}", crate::os_words::shown_device_here(&crate::live::device_of(w, id).unwrap_or_default())),
+                        (true, true) => "Live — closed, open it first".to_string(),
                         (false, _) => "Live — opens no files as they are".to_string(),
                     }
                 };
@@ -339,7 +339,11 @@ impl PkNames {
     pub fn fields(self, w: Ws, paths: &[PathBuf]) -> (Option<NameField>, Vec<NameField>) {
         let target = local_into(w).and_then(|id| w.spaces.with(|v| v.iter().find(|e| e.id == id).cloned()));
         let in_target: Vec<String> = target.as_ref().map(|t| t.names.clone()).unwrap_or_default();
-        let suggested = file_names(paths, &in_target);
+        let suggested = match local_into(w).filter(|_| w.pk.opt.follow_local.get()) {
+            // Into a Live Log Space: a name another Device's file has is suggested as `name@This Mac`.
+            Some(id) => live_file_names(w, id, paths),
+            None => file_names(paths, &in_target),
+        };
         let edits = self.files.get();
         let edit_of = |p: &PathBuf| edits.iter().find(|(q, _)| q == p).map(|(_, v)| v.clone());
         let values: Vec<String> = paths.iter().zip(&suggested).map(|(p, s)| edit_of(p).unwrap_or_else(|| s.clone())).collect();
@@ -389,6 +393,23 @@ impl PkNames {
         }
         Some((space.map(|s| s.value.trim().to_string()), files.into_iter().map(|f| f.value.trim().to_string()).collect()))
     }
+}
+
+/// The names to suggest for `paths` of this Mac followed into the Live Log
+/// Space `id`: the file's name; with the Device's name after an `@` when
+/// a file of another Device has it; numbered when one of this Mac has it.
+fn live_file_names(w: Ws, id: u64, paths: &[PathBuf]) -> Vec<String> {
+    let mut taken: Vec<(String, String)> = w.live.info.with_untracked(|m| m.get(&id).map(|i| i.files.iter().map(|f| (f.name.clone(), crate::os_words::shown_device_here(&f.device))).collect()).unwrap_or_default());
+    let here = crate::os_words::shown_device_here(crate::os_words::LOCAL_DEVICE);
+    paths
+        .iter()
+        .map(|p| {
+            let base = p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let n = crate::live_sources::suggest_name(&base, &here, &taken);
+            taken.push((n.clone(), here.clone()));
+            n
+        })
+        .collect()
 }
 
 /// The Name fields under the list: the new Log Space's, then one per file.

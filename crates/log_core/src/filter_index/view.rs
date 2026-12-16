@@ -58,14 +58,22 @@ pub struct SpaceIndex {
     /// Per column, per file, what the file's column held when the column
     /// was last added up ([`fingerprint`]): empty until the first append.
     seen: Vec<Vec<u64>>,
+    /// Each file's Clock Offset in seconds (empty: none), added to the time
+    /// its rows have ([`ViewIndex::ts`]): the rows are ordered by it.
+    offsets_s: Vec<f64>,
 }
 
 impl SpaceIndex {
-    pub fn new(meta: FilterIndex, files: Vec<Option<Arc<Indexed>>>, maps: Vec<ColumnMap>, untimed: Vec<bool>) -> Self {
+    /// `offsets_s` is each file's Clock Offset in seconds (empty: none).
+    pub fn new(meta: FilterIndex, files: Vec<Option<Arc<Indexed>>>, maps: Vec<ColumnMap>, untimed: Vec<bool>, offsets_s: Vec<f64>) -> Self {
         debug_assert_eq!(meta.columns.len(), maps.len());
-        Self { meta, files, maps, untimed, seen: Vec::new() }
+        Self { meta, files, maps, untimed, seen: Vec::new(), offsets_s }
     }
 
+    /// File `file`'s Clock Offset in seconds.
+    pub fn offset_s(&self, file: usize) -> f64 {
+        self.offsets_s.get(file).copied().unwrap_or(0.0)
+    }
     /// Whether these are the files it reads (the same index of each).
     pub fn reads(&self, files: &[Option<Arc<Indexed>>]) -> bool {
         self.files.len() == files.len()
@@ -259,13 +267,13 @@ impl SpaceIndex {
                 }
             }
         }
-        let files: Vec<&FilterIndex> = own.iter().flatten().copied().collect();
+        let files: Vec<(&FilterIndex, f64)> = own.iter().enumerate().filter_map(|(f, o)| (*o).map(|o| (o, self.offset_s(f)))).collect();
         add_up_totals(&mut meta, &files);
         let meta_of = |f: usize, line: usize| guards.get(f)?.as_ref()?.file.meta.get(line);
         if meta.first_ts.is_none() {
             meta.first_ts = (from..rows.len()).find_map(|row| {
                 let (f, line) = rows.get(row)?;
-                meta_of(f, line).filter(|m| m.flags & crate::index::meta::flags::OWN_TS != 0).map(|m| seconds(m.ts_us))
+                meta_of(f, line).filter(|m| m.flags & crate::index::meta::flags::OWN_TS != 0).map(|m| seconds(m.ts_us) + self.offset_s(f))
             });
         }
         meta.parent_row = (0..rows.len())
@@ -274,7 +282,7 @@ impl SpaceIndex {
             .unwrap_or(0);
         meta.rows = rows.len();
         drop(guards);
-        Some(SpaceIndex { meta, files: self.files.clone(), maps, untimed, seen })
+        Some(SpaceIndex { meta, files: self.files.clone(), maps, untimed, seen, offsets_s: self.offsets_s.clone() })
     }
 
     /// Whether the space's column `at` is the same column (not a copy) in `other`.
@@ -405,7 +413,7 @@ impl<'a> ViewIndexRead<'a> {
                     return f64::NAN;
                 }
                 match files.get(file).and_then(|f| f.as_ref()).and_then(|data| data.file.meta.get(line)) {
-                    Some(m) if m.ts_us != NO_TIME => seconds(m.ts_us),
+                    Some(m) if m.ts_us != NO_TIME => seconds(m.ts_us) + space.offset_s(file),
                     _ => f64::NAN,
                 }
             }

@@ -434,9 +434,10 @@ fn connecting(w: Ws, name: String) -> View {
     )
 }
 
-/// The Live Log Spaces that follow this Device (to read into), by id and name.
-fn spaces_of(w: Ws, device: &str) -> Vec<(u64, String)> {
-    crate::live::spaces(w).into_iter().filter(|(id, _)| crate::live::device_of(w, *id).as_deref() == Some(device)).collect()
+/// The Live Log Spaces to read this Device's files into, by id and name: any
+/// of them (a Live Log Space follows files on several Devices).
+fn spaces_of(w: Ws, _device: &str) -> Vec<(u64, String)> {
+    crate::live::spaces(w)
 }
 
 fn connected(w: Ws, name: String) -> View {

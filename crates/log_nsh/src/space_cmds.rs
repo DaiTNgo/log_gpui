@@ -26,7 +26,7 @@ pub const OPEN_ARGS: &[Arg] = &[
     Arg::optional("kind", ArgKind::OneOf(&["static", "live"]), "static (default): the files as they are; live: followed as they grow (files only)."),
     Arg::optional("name", ArgKind::Text, "The new Log Space's name (left out: named after the files)."),
     Arg::optional("names", ArgKind::Texts, "Each file's name in the Log Space, in the order of `paths`."),
-    Arg::optional("into", ArgKind::Int, "The id of a Log Space to add them to (Static for static, Live on this computer for live) instead of a new one."),
+    Arg::optional("into", ArgKind::Int, "The id of a Log Space to add them to (a Static one for static, a Live one for live) instead of a new one."),
 ];
 
 /// The `space` argument of the Log Space Commands.
@@ -48,7 +48,8 @@ const REMOVE_ARGS: &[Arg] = &[Arg::required("file", ArgKind::Int, "The file to t
 
 const FORMAT_ARGS: &[Arg] = &[
     Arg::required("format", ArgKind::Text, "A Log Format's name or id (get_state with include log_formats lists them), or \"Auto-detect\"."),
-    Arg::optional("file", ArgKind::Int, "Set this file's own Log Format (its place, from 0) instead of the Log Space's."),
+    Arg::optional("file", ArgKind::Int, "Set this file's Log Format (its place, from 0) instead of the Log Space's: in a Log Space of several files the Source File's Log Format it reads with when shown alone, in one of a single file the file's own."),
+    Arg::optional("every", ArgKind::Bool, "Also use this Log Format as the Source File's Log Format of every file, like \"Use ‹format› for every file\"; false keeps their formats. Never shows a card."),
     SPACE,
 ];
 
@@ -126,7 +127,7 @@ pub fn open_files(cx: &Ctx) -> Result<Value, String> {
             let kind = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| e.kind)).ok_or_else(|| format!("there is no Log Space {id}"))?;
             match (kind, live) {
                 (SpaceKind::Static, false) => {}
-                (SpaceKind::Live, true) if crate::live::device_of(w, id).is_none_or(|d| d == crate::os_words::LOCAL_DEVICE) => {}
+                (SpaceKind::Live, true) => {}
                 (SpaceKind::Live, false) => return Err(format!("Log Space {id} is Live: it follows files, open them with kind live")),
                 _ => return Err(format!("Log Space {id} cannot follow files of this computer")),
             }
@@ -217,10 +218,14 @@ fn remove_file(cx: &Ctx) -> Result<Value, String> {
     Ok(json!({ "space": e.id, "removed": name }))
 }
 
-/// Set Log Format: the Log Space reads with `format` (a Log Space of one
-/// file: that file's own; `file`: that file's own), as its Log Format menu
-/// sets it; what reads with it is read again.
+/// Set Log Format: the Log Space reads with `format`, as its Log Format menu
+/// sets it, and what reads with it is read again; with `every` true every
+/// file also takes it as its Source File's Log Format ("Use ‹format› for every
+/// file"), false keeps theirs, and no card asks (ADR-0029). `file` in a Log
+/// Space of several files: that file's Source File's Log Format (read when it
+/// shows alone); a Log Space of one file: that file's own (ADR-0022).
 fn set_format(cx: &Ctx) -> Result<Value, String> {
+    use crate::log_format_ui::Every;
     let e = space_of(cx)?;
     let typed = cx.text("format").map(str::trim).ok_or("missing `format`")?;
     let lib = crate::formats::library();
@@ -230,6 +235,7 @@ fn set_format(cx: &Ctx) -> Result<Value, String> {
         let f = lib.iter().find(|f| f.name == typed || f.id == typed).or_else(|| lib.iter().find(|f| f.name.eq_ignore_ascii_case(typed))).ok_or_else(|| format!("there is no Log Format \"{typed}\""))?;
         (FormatChoice::Format(f.id.clone()), f.name.clone())
     };
+    let every = cx.flag("every").unwrap_or(false);
     let file = match int_arg(cx, "file") {
         Some(i) => Some(file_of(&e, i)?),
         // One file: its own Log Format (ADR-0022).
@@ -237,13 +243,15 @@ fn set_format(cx: &Ctx) -> Result<Value, String> {
         None => None,
     };
     match file {
+        // Several files: the Source File's Log Format of that file (ADR-0029).
+        Some(i) if e.sources.len() > 1 => crate::log_format_ui::set_source_format(cx.w, e.id, i, choice),
         Some(i) => {
             let path = e.sources.get(i).and_then(|s| s.local_path()).ok_or_else(|| format!("file {i} of {} is not on this computer", e.name))?;
             crate::log_format_ui::set_file_format(cx.w, &path, choice);
         }
-        None => crate::log_format_ui::set_space_format(cx.w, e.id, choice),
+        None => crate::log_format_ui::set_space_format(cx.w, e.id, choice, if every { Every::Yes } else { Every::No }),
     }
-    Ok(json!({ "space": e.id, "format": what, "file": file }))
+    Ok(json!({ "space": e.id, "format": what, "file": file, "every": file.is_none() && every }))
 }
 
 /// Read Files Again: a Static Log Space's files are read again as they are

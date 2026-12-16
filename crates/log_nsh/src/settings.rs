@@ -34,6 +34,8 @@ pub struct SettingsState {
     pub key_note: Signal<String>,
     pub recorder: ElementRef,
     pub keys_field: ElementRef,
+    /// Log Formats page: what its Highlight Templates sections keep (`format_templates_ui`).
+    pub tpl: crate::format_templates_ui::TemplatesState,
 }
 
 /// The page's column: a reading width for rows of name, help and control.
@@ -84,6 +86,7 @@ impl SettingsState {
             key_note: signal(String::new()),
             recorder: element_ref(),
             keys_field: element_ref(),
+            tpl: crate::format_templates_ui::TemplatesState::new(),
         }
     }
 }
@@ -239,6 +242,8 @@ fn nav(w: Ws) -> View {
                 .on_press(move || {
                     s.page.set(p);
                     s.q.set(String::new());
+                    // Going to a page by hand drops the format a Log Space asked to see first.
+                    s.tpl.focus.set(None);
                 })
                 .child(dynamic(move || {
                     let on = s.q.with(|q| q.trim().is_empty()) && s.page.get() == p;
@@ -737,6 +742,16 @@ fn keymap_page(w: Ws) -> View {
 // ----- Log Formats ----------------------------------------------------------
 
 fn formats_page(w: Ws) -> View {
+    // "Manage templates of ‹format›…" in a Log Space's Highlights (`hl_ui::manage_templates`)
+    // leaves the format to show in `fh.manage`: its entry goes first, and the key is taken.
+    effect(move || {
+        if let Some(key) = w.fh.manage.get() {
+            untracked(|| {
+                w.set.tpl.focus.set(Some(key));
+                w.fh.manage.set(None);
+            });
+        }
+    });
     // Who uses each format, as a memo: `w.spaces` is written by every Live
     // batch, but this only changes when a Log Space starts or stops using one.
     let users_of = computed(move || {
@@ -760,9 +775,38 @@ fn formats_page(w: Ws) -> View {
             ),
         )
         .child(dynamic(move || {
+            use crate::format_templates_ui as tpl;
+            use crate::hl_template::FormatKey;
             w.fmt.lib.get();
+            // A Template deleted from its last Log Format entry leaves or keeps an orphan entry.
+            w.set.tpl.tick.get();
+            let _ = w.groups.templates.get();
+            // Esc leaves a Highlight Template's rename.
+            tpl::escape_cancels(w);
             let by_format = users_of.get();
-            let mut list = view().test_id("formats-list");
+            // Every entry with its key; the one a Log Space asked to see goes first.
+            let mut entries: Vec<(FormatKey, View)> = Vec::new();
+            // Auto-detect: not editable, it only holds Highlight Templates.
+            let (auto_name, auto_tag, auto_help) = tpl::auto_detect_text();
+            let auto_head = view()
+                .flex_row()
+                .items_center()
+                .gap(px(sp::XL))
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(sp::MD))
+                                .child(ui(auto_name).text_size(px(font::LG)).font_weight(weight::medium()))
+                                .child(view().px(px(sp::SM)).py(px(1.0)).rounded(px(radius::MD)).bg(rgb(pal::CHROME.get())).child(ui(auto_tag).text_size(px(font::CAP)).text_color(rgb(pal::MUTED.get())))),
+                        )
+                        .child(ui(auto_help).whitespace_normal().mt(px(sp::TINY)).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get()))),
+                );
+            entries.push((FormatKey::AutoDetect, tpl::entry(w, FormatKey::AutoDetect, auto_name.to_string(), auto_head)));
             for f in formats::library() {
                 let users = by_format.iter().find(|(_, id)| *id == f.id).map(|(u, _)| u.clone()).unwrap_or_default();
                 let files: usize = users.iter().map(|u| u.1).sum();
@@ -778,43 +822,55 @@ fn formats_page(w: Ws) -> View {
                 };
                 let globs = if f.globs.is_empty() { "no file names".to_string() } else { f.globs.join(", ") };
                 let name = f.name.clone();
-                list = list.child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(sp::XL))
-                        .py(px(sp::XL))
-                        .border_t(px(1.0))
-                        .border_color(rgb(pal::LINE_SOFT.get()))
-                        .child(
-                            view()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .child(
-                                    view()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(sp::MD))
-                                        .child(ui(f.name.clone()).text_size(px(font::LG)).font_weight(weight::medium()))
-                                        .child(view().px(px(sp::SM)).py(px(1.0)).rounded(px(radius::MD)).bg(rgb(tag_bg)).child(ui(tag).text_size(px(font::CAP)).text_color(rgb(tag_c)))),
-                                )
-                                .child(mono(f.template.clone()).truncate().mt(px(sp::TINY)).text_size(px(font::SM)).text_color(rgb(pal::HINT.get())))
-                                .child(ui(format!("Applies to {globs} · {used}")).mt(px(sp::XXS)).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get()))),
-                        )
-                        .child(
-                            view()
-                                .h(px(size::ROW_H))
-                                .px(px(sp::LG))
-                                .rounded(px(radius::MD))
-                                .justify_center()
-                                .border_1()
-                                .border_color(rgb(pal::ACCENT_BORDER.get()))
-                                .cursor_pointer()
-                                .test_id(&format!("format-edit-{}", f.id))
-                                .on_press(move || crate::log_format_ui::open(w, &name))
-                                .child(ui("Edit…").text_color(rgb(pal::ACCENT.get()))),
-                        ),
+                let head = view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(sp::XL))
+                    .child(
+                        view()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(sp::MD))
+                                    .child(ui(f.name.clone()).text_size(px(font::LG)).font_weight(weight::medium()))
+                                    .child(view().px(px(sp::SM)).py(px(1.0)).rounded(px(radius::MD)).bg(rgb(tag_bg)).child(ui(tag).text_size(px(font::CAP)).text_color(rgb(tag_c)))),
+                            )
+                            .child(mono(f.template.clone()).truncate().mt(px(sp::TINY)).text_size(px(font::SM)).text_color(rgb(pal::HINT.get())))
+                            .child(ui(format!("Applies to {globs} · {used}")).mt(px(sp::XXS)).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get()))),
+                    )
+                    .child(
+                        view()
+                            .h(px(size::ROW_H))
+                            .px(px(sp::LG))
+                            .rounded(px(radius::MD))
+                            .justify_center()
+                            .border_1()
+                            .border_color(rgb(pal::ACCENT_BORDER.get()))
+                            .cursor_pointer()
+                            .test_id(&format!("format-edit-{}", f.id))
+                            .on_press(move || crate::log_format_ui::open(w, &name))
+                            .child(ui("Edit…").text_color(rgb(pal::ACCENT.get()))),
+                    );
+                let key = FormatKey::Format(f.id.clone());
+                entries.push((key.clone(), tpl::entry(w, key, f.name.clone(), head)));
+            }
+            // Highlight Templates under a Log Format that is no longer in the library stay findable (and deletable).
+            for key in tpl::orphan_keys() {
+                let head = view().child(ui("Log Format not found").text_size(px(font::LG)).font_weight(weight::medium())).child(
+                    ui(format!("“{}” is not in the library now. Its Highlight Templates are kept in case it comes back.", key.as_str())).whitespace_normal().mt(px(sp::TINY)).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())),
                 );
+                entries.push((key.clone(), tpl::entry(w, key.clone(), key.as_str().to_string(), head)));
+            }
+            if let Some(at) = w.set.tpl.focus.get().and_then(|k| entries.iter().position(|(e, _)| *e == k)) {
+                let first = entries.remove(at);
+                entries.insert(0, first);
+            }
+            let mut list = view().test_id("formats-list");
+            for (_, e) in entries {
+                list = list.child(e);
             }
             list
         }))

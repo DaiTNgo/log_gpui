@@ -6,7 +6,9 @@
 //! in [`FilterHl::passing`] for the Focus Pane. A Highlight Rule paints the
 //! background of every row it matches.
 
-use crate::state::{TabView, Ws};
+use crate::hl_template::{FormatKey, SpaceHighlights};
+use crate::hl_template_store::{self as templates, HighlightTemplateStore};
+use crate::state::{TabView, Undo, Ws};
 use log_core::column_key::ColumnKey;
 use log_core::filter::{FilterPass, FilterState, parse_time_bound};
 use log_core::filter_index::{ColumnIndex, ViewIndexRead};
@@ -281,7 +283,17 @@ pub struct FilterHl {
     pub dragged: Signal<bool>,
     /// The rule row under the pointer: it shows its grip.
     pub hover: Signal<Option<u64>>,
-    next_id: Signal<u64>,
+    /// "Manage templates of ‹format›…": the format whose Highlight Templates
+    /// Settings ▸ Log Formats is asked to show (Settings reads it, then sets it None).
+    pub manage: Signal<Option<FormatKey>>,
+    /// The name box of "Save as new template…": it shows, what is typed, and why it was not taken.
+    pub save_open: Signal<bool>,
+    pub save_name: Signal<String>,
+    pub save_err: Signal<String>,
+    /// "See differences" shows its panel.
+    pub diff_open: Signal<bool>,
+    /// What the last paste skipped ("1 line skipped"), empty when nothing.
+    pub paste_note: Signal<String>,
     /// The work of the passing rows counted last (`next_work`), so an older
     /// result never replaces a newer one. The window's View's (`Ws::user_view`).
     pub(crate) pass_seq: Signal<u64>,
@@ -313,19 +325,16 @@ impl FilterHl {
             drag: signal(None),
             dragged: signal(false),
             hover: signal(None),
-            next_id: signal(1),
+            manage: signal(None),
+            save_open: signal(false),
+            save_name: signal(String::new()),
+            save_err: signal(String::new()),
+            diff_open: signal(false),
+            paste_note: signal(String::new()),
             pass_seq: signal(0),
             pass_run: Latest::new(),
             paint_run: Latest::new(),
         }
-    }
-
-    /// Puts `rules` in the Highlights panel (the Project's, when `spaces.json`
-    /// is read, or as Undo had them); a rule added next gets an id none of them has.
-    pub fn put_rules(self, rules: Vec<Rule>) {
-        let next = rules.iter().map(|r| r.id + 1).max().unwrap_or(1).max(self.next_id.get_untracked());
-        self.next_id.set(next);
-        self.rules.set(rules);
     }
 
     /// Keeps New rule's color among the Theme's swatches, and works the
@@ -347,13 +356,25 @@ impl FilterHl {
                 fh.new_color.set(now[at]);
             }
         });
+        // The window's list of rules is the one in force for the tab shown
+        // (its Log Space's, or an Agent Tab's own): worked out again when the
+        // tab, the Log Spaces, the Highlight Templates or the Theme change.
+        effect(move || {
+            let _ = w.theme.generation.get();
+            let _ = w.groups.templates.get();
+            let _ = w.shown.get();
+            let _ = w.view_key_tracked();
+            w.spaces.with(|_| ());
+            untracked(|| crate::agent_group::sync_window_rules(w));
+        });
+        listen_to_templates(w);
         start_view(w.user_view(), w);
     }
 
     /// Adds the rule typed in New rule; says why when it cannot.
-    pub fn add_rule(self) {
+    pub fn add_rule(self, w: Ws) {
         let cols = self.columns.get_untracked();
-        match self.push_rule(&self.new_text.get_untracked(), None, &cols) {
+        match self.push_rule(w, &self.new_text.get_untracked(), None, &cols) {
             Ok(_) => {
                 self.new_text.set(String::new());
                 self.new_err.set(String::new());
@@ -364,43 +385,63 @@ impl FilterHl {
     }
 
     /// Adds the rule `typed` (as New rule reads it, against the Filter
-    /// columns `cols` of the View it is made in) at the end of the list, in
-    /// `color` (None: New rule's color, and the next rule gets the next
-    /// one). Its id, or why it cannot be read.
-    pub fn push_rule(self, typed: &str, color: Option<u32>, cols: &[ColInfo]) -> Result<u64, String> {
-        let id = self.next_id.get_untracked();
-        let r = parse_rule(id, typed, color.unwrap_or_else(|| self.new_color.get_untracked()), cols)?;
-        self.next_id.set(id + 1);
-        let mut v = self.rules.get_untracked();
-        v.push(r);
-        self.rules.set(v);
+    /// columns `cols` of the View it is made in) at the end of the list of
+    /// the tab shown, in `color` (None: New rule's color, and the next rule
+    /// gets the next one), with an Undo. Its id (unique app-wide), or why it
+    /// cannot be read.
+    pub fn push_rule(self, w: Ws, typed: &str, color: Option<u32>, cols: &[ColInfo]) -> Result<u64, String> {
+        if w.highlights_of(w.shown.get_untracked()).is_none() {
+            return Err("No Log Space shows, so there is no list to add the rule to".to_string());
+        }
+        let chosen = color.unwrap_or_else(|| self.new_color.get_untracked());
+        // Outside the library's lock (`change_hl` holds it): the counter is the library's.
+        // Read first, so a condition that does not read uses up no id.
+        parse_rule(1, typed, chosen, cols)?;
+        let id = templates::next_rule_id();
+        let r = parse_rule(id, typed, chosen, cols)?;
+        self.change_rules(w, "Added the Highlight Rule", |v| v.push(r));
         if color.is_none() {
             // The next rule gets the next color.
             let colors = rule_colors();
-            let at = colors.iter().position(|c| *c == self.new_color.get_untracked()).unwrap_or(0);
+            let at = colors.iter().position(|c| *c == chosen).unwrap_or(0);
             self.new_color.set(colors[(at + 1) % colors.len()]);
         }
         Ok(id)
     }
 
-    pub fn flip_rule(self, id: u64) {
-        let mut v = self.rules.get_untracked();
-        if let Some(r) = v.iter_mut().find(|r| r.id == id) {
-            r.on = !r.on;
-        }
-        self.rules.set(v);
+    /// Switches rule `id` on or off in the tab shown. The switch is the Log
+    /// Space's: the list never leaves its Template for it, and it has no Undo.
+    pub fn flip_rule(self, w: Ws, id: u64) {
+        let view = w.shown.get_untracked();
+        let Some(mut h) = w.highlights_of(view) else { return };
+        h.flip(id);
+        let _ = w.set_highlights_of(view, h);
     }
 
-    /// Changes the rules with `f`, with an Undo that puts them back as they were.
-    fn change_rules(self, w: Ws, toast: &str, f: impl FnOnce(&mut Vec<Rule>)) {
-        let before = self.rules.get_untracked();
-        let mut v = before.clone();
-        f(&mut v);
-        if v == before {
-            return;
+    /// Changes the rules of the tab shown with `f` (as the panel sees them),
+    /// through [`SpaceHighlights::edit`]: a list that follows a Template is
+    /// copied first and leaves it (●). One Undo step of that tab.
+    pub fn change_rules(self, w: Ws, toast: &str, f: impl FnOnce(&mut Vec<Rule>)) {
+        self.change_hl(w, toast, |s, h| h.edit(s, crate::kit::pal::tone(), f));
+    }
+
+    /// Changes the Highlight state of the tab shown with `f` (which says
+    /// whether it changed anything), with an Undo step that puts it back as
+    /// it was. Whether it changed.
+    pub fn change_hl(self, w: Ws, toast: &str, f: impl FnOnce(&HighlightTemplateStore, &mut SpaceHighlights) -> bool) -> bool {
+        let view = w.shown.get_untracked();
+        let Some(before) = w.highlights_of(view) else { return false };
+        let mut h = before.clone();
+        if !templates::with(|s| f(s, &mut h)) || h == before {
+            return false;
         }
-        self.rules.set(v);
-        w.did(toast.to_string(), crate::state::Undo::Rules(before));
+        let space = w.user_space().unwrap_or(0);
+        if w.set_highlights_of(view, h).is_err() {
+            return false;
+        }
+        self.paste_note.set(String::new());
+        w.did(toast.to_string(), Undo::ViewHighlights { view, space, before: Box::new(before) });
+        true
     }
 
     /// Removes a rule (the ×), with an Undo.
@@ -618,7 +659,6 @@ fn undo_point(w: Ws, v: TabView) -> crate::state::Undo {
 /// same View before it.
 pub fn start_view(v: TabView, w: Ws) {
     let TabView { file, filter, time_from, time_to, filter_columns, columns, passing, paints, runs, .. } = v;
-    let rules = w.fh.rules;
     // The columns of the space shown; its first rows in the panel.
     effect(move || {
         // An Agent Tab shows: its own are worked out, and mirrored in.
@@ -697,7 +737,8 @@ pub fn start_view(v: TabView, w: Ws) {
             paints.set(None);
             return;
         };
-        let rules: Vec<Rule> = rules.get().into_iter().filter(|r| r.on).collect();
+        // The user's View paints with the window's list (the Log Space's rules in force); an Agent Tab with its own (`TabView::rules_in_force`).
+        let rules: Vec<Rule> = v.rules_in_force(w).into_iter().filter(|r| r.on).collect();
         let seq = next_work();
         let (id, space) = (sp.key(), sp.space);
         if rules.is_empty() {
@@ -711,6 +752,30 @@ pub fn start_view(v: TabView, w: Ws) {
             // A run stopped since (rules changed, another Log Space) never writes.
             if paints.with_untracked(|p| paint_commits(&cancel, p.as_ref(), seq)) {
                 paints.set(Some(Paints { space: id, seq, rows: Arc::new(rows), colors }));
+            }
+        });
+    });
+}
+
+thread_local! {
+    /// The window the Highlight Template library tells about its changes (the UI thread's).
+    static TEMPLATE_WINDOW: std::cell::Cell<Option<Ws>> = const { std::cell::Cell::new(None) };
+}
+
+/// Every change to the Highlight Template library (`hl_template_store`) makes
+/// the window work the list of rules of the tab shown out again, and the Agent
+/// Tabs that follow a Template theirs ([`Ws::agent_templates_changed`]); the
+/// Log Spaces not shown do it when they are shown (their list is worked out
+/// from the library then). A Template just deleted is passed by whoever
+/// deleted it ([`crate::hl_ui::delete_template`]), which also turns the Log
+/// Spaces that followed it into own lists.
+fn listen_to_templates(w: Ws) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    TEMPLATE_WINDOW.with(|c| c.set(Some(w)));
+    ONCE.call_once(|| {
+        templates::subscribe(|_change| {
+            if let Some(w) = TEMPLATE_WINDOW.with(|c| c.get()) {
+                w.agent_templates_changed(None);
             }
         });
     });

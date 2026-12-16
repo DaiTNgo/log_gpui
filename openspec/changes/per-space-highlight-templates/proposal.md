@@ -30,8 +30,9 @@ Highlight Rule đang thuộc Project: mọi Log Space dùng chung một danh sá
 
 ## Impact
 
-- `log_core`: `workspace/project.rs` (bỏ `highlight_rules` khỏi Project sau khi chuyển), `workspace/log_space.rs` (Highlight của Log Space; `filter`, `file_filters` không serialize), `workspace/session.rs` (chuyển dữ liệu), `highlight.rs`, nơi lưu Template chung cả app cạnh `LogFormatStore` (`log_format.rs`).
-- `log_nsh`: `filter_hl.rs`, `right_dock.rs` (mục Highlights, picker Template, banner), `view_cmds.rs`, `saved.rs`, trang Log Formats của Settings, clipboard.
+- `log_nsh/src/saved.rs`: `SpacesFile.rules` thành Highlight của từng `SpaceEntry`; `ViewState` thôi ghi Filter và Time Range; `spaces.json` lên bản 2 với bước chuyển dữ liệu.
+- `log_nsh`: module mới cho Template và logic thuần (`hl_template.rs`), kho `highlight_templates.json` cạnh `log_formats.json` (`formats.rs`), `filter_hl.rs` (`w.fh.rules` thành danh sách hiệu lực của tab đang hiện), `right_dock.rs` (mục Highlights, picker, dòng báo, Xem khác biệt), `view_cmds.rs`, trang Log Formats của Settings, clipboard.
+- `log_core::workspace` (mô hình của log_gpui) không đổi.
 - MCP: `get_state` `highlight_rules` theo Log Space và Agent Tab, thêm Template chỉ đọc; `highlight.add_rule`/`edit_rule`/`remove_rule` sửa danh sách của tab đích, không bao giờ sửa Template (`mcp/state.rs`, `mcp/NOTES.md`).
 - Change đang mở `agent-group-mcp`: requirement "Apply to my view" và "Agent Tab là view riêng" cần thêm Highlight Rule; change này ghi yêu cầu đó trong `highlight-rule`.
 - Tài liệu: ADR-0030; `CONTEXT.md` (Highlight Template, Highlight Rule, Log Space, Filter, Agent Tab) đã cập nhật.

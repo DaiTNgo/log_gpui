@@ -263,20 +263,21 @@ fn view_commands_run_on_the_view_they_are_given() {
     let out = ok(&mut app, agent, "marker.remove", json!({ "row": 3 }));
     assert_eq!(out["removed"], 1, "{out}");
     assert!(off_ui(&mut app, vt::markers(key, 3)).is_empty());
-    // Highlight Rules: the Project's, added, edited, switched off, removed.
+    // Highlight Rules: the Agent Tab's own list, added, edited, switched off, removed.
+    // The user's list is not touched, and a change inside an Agent Tab has no Undo.
+    let user_rules = off_ui(&mut app, vt::rules_of(None));
     let out = ok(&mut app, agent, "highlight.add_rule", json!({ "rule": "LEVEL = ERROR", "color": "Blue" }));
     let id = out["id"].as_u64().expect("an id");
     assert_eq!((out["rule"].as_str(), out["color"].as_str(), out["on"].as_bool()), (Some("LEVEL = ERROR"), Some("Blue"), Some(true)), "{out}");
     assert!(err(&mut app, agent, "highlight.add_rule", json!({ "rule": "   " })).contains("Type a column value"));
     let out = ok(&mut app, agent, "highlight.edit_rule", json!({ "id": id, "rule": "timeout", "on": false }));
     assert_eq!((out["rule"].as_str(), out["on"].as_bool(), out["color"].as_str()), (Some("timeout"), Some(false), Some("Blue")), "{out}");
-    assert_eq!(off_ui(&mut app, vt::rules()), vec![(id, "timeout".to_string(), false)]);
+    assert_eq!(off_ui(&mut app, vt::rules_of(agent)).last(), Some(&(id, "timeout".to_string(), false)));
+    assert_eq!(off_ui(&mut app, vt::rules_of(None)), user_rules, "the user's own list is not the Agent Tab's");
     assert!(err(&mut app, agent, "highlight.edit_rule", json!({ "id": id })).contains("give `rule`"));
     assert!(err(&mut app, agent, "highlight.edit_rule", json!({ "id": 999, "on": true })).contains("no Highlight Rule 999"));
     ok(&mut app, agent, "highlight.remove_rule", json!({ "id": id }));
-    assert!(off_ui(&mut app, vt::rules()).is_empty());
-    off_ui(&mut app, vt::undo());
-    assert_eq!(off_ui(&mut app, vt::rules()).len(), 1, "⌘Z brings it back");
+    assert!(!off_ui(&mut app, vt::rules_of(agent)).iter().any(|r| r.0 == id));
 
     // ----- 5.7 Focus Tabs -----------------------------------------------------
     let out = ok(&mut app, agent, "focus_tab.open", json!({ "find": "timeout", "find_filter": true }));

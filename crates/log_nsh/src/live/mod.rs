@@ -22,6 +22,7 @@ pub mod edit;
 pub mod held;
 pub mod new_lines;
 pub mod picker;
+pub mod sources;
 pub mod ui;
 pub mod watch;
 
@@ -99,6 +100,18 @@ fn read_space<T>(id: u64, f: impl FnOnce(&LiveSpace) -> T) -> Option<T> {
     Some(f(&ls))
 }
 
+/// The Device of the file row `row` of the Live Log Space `id` is from (of
+/// file `part` alone, when the tab shows one file): None when it is no Live
+/// Log Space, the row is not in its last build, or its file was removed.
+/// A file of this Mac gives [`crate::os_words::LOCAL_DEVICE`].
+pub(crate) fn device_of_row(id: u64, row: usize, part: Option<usize>) -> Option<String> {
+    read_space(id, |ls| {
+        let (i, _, _) = ls.line_at(row, part)?;
+        ls.files.get(i).map(|f| f.device.clone())
+    })
+    .flatten()
+}
+
 /// What one file of a Live Log Space shows.
 #[derive(Clone, PartialEq, Debug)]
 pub struct FileInfo {
@@ -109,6 +122,8 @@ pub struct FileInfo {
     pub what: Follow,
     pub live: bool,
     pub status: String,
+    /// What its source says about the connection (`status` is its text).
+    pub state: log_core::live::SourceStatus,
     pub top: Top,
     /// Lost since, the next try, and the seconds until it.
     pub lost: Option<(String, u32, u64)>,
@@ -118,6 +133,9 @@ pub struct FileInfo {
     /// New lines with a LEVEL of ERROR or above since it was followed
     /// (`held::LiveFile::errors`).
     pub errors: u64,
+    /// The Clock Offset its rows have now, in milliseconds: its Device's, or
+    /// 0 while "Giờ như trong file" is on (`held::LiveSpace::offset_for_row`).
+    pub offset_ms: i64,
 }
 
 /// What a Live Log Space shows, for the top bar, the Breaks and the status bar.
@@ -126,6 +144,11 @@ pub struct Info {
     pub paused: Option<String>,
     pub waiting: usize,
     pub files: Vec<FileInfo>,
+    /// The Clock Offset of each Device (this computer's files under
+    /// [`LOCAL_DEVICE`]) the Log Space follows files on, as set (also while
+    /// `raw_time` is on), and "Giờ như trong file" (Sources).
+    pub offsets: Vec<(String, i64)>,
+    pub raw_time: bool,
     /// Breaks drawn above rows of the merged view, by row.
     pub breaks: Arc<BTreeMap<usize, String>>,
     /// Breaks below the last row.
@@ -156,6 +179,8 @@ pub struct Live {
     /// The Live Log Spaces whose tabs show the New Lines Sign: their files
     /// changed since they were left (`new_lines`).
     pub(crate) new_lines: Signal<HashSet<u64>>,
+    /// The Sources panel of the log tab's top bar (`sources`).
+    pub sources: sources::SourcesState,
 }
 
 impl Default for Live {
@@ -166,7 +191,7 @@ impl Default for Live {
 
 impl Live {
     pub fn new() -> Self {
-        Live { info: signal(HashMap::new()), at_end: signal(true), unseen: signal(0), pk: picker::PkState::new(), edit: edit::EditState::new(), running: signal(false), signin: signal(None), seen: signal(HashMap::new()), new_lines: signal(HashSet::new()) }
+        Live { info: signal(HashMap::new()), at_end: signal(true), unseen: signal(0), pk: picker::PkState::new(), edit: edit::EditState::new(), running: signal(false), signin: signal(None), seen: signal(HashMap::new()), new_lines: signal(HashSet::new()), sources: sources::SourcesState::new() }
     }
 }
 
@@ -185,9 +210,84 @@ pub fn shown(w: Ws) -> Option<(u64, Option<usize>, Info)> {
     w.live.info.with(|m| m.get(&id).cloned()).map(|i| (id, part, i))
 }
 
-/// The one Device a Live Log Space follows files on.
-pub fn device_of(w: Ws, id: u64) -> Option<String> {
-    w.live.info.with(|m| m.get(&id).and_then(|i| i.files.first().map(|f| f.device.clone())))
+/// The Devices a Live Log Space follows files on (a Log Space follows several,
+/// `multi-device-live-space`), each once, in the order its files first name
+/// them; its files on this computer are [`LOCAL_DEVICE`].
+pub fn devices_of(w: Ws, id: u64) -> Vec<String> {
+    w.live.info.with(|m| m.get(&id).map(|i| crate::live_sources::distinct(&i.files.iter().map(|f| f.device.clone()).collect::<Vec<_>>())).unwrap_or_default())
+}
+
+/// Whether the Live Log Space `id` follows something on the Device `device`.
+pub fn follows_on(w: Ws, id: u64, device: &str) -> bool {
+    w.live.info.with(|m| m.get(&id).is_some_and(|i| i.files.iter().any(|f| f.device == device)))
+}
+
+/// Each Device a Live Log Space follows files on, in the order its files
+/// first name them, with how its connection stands: the worst of its files'
+/// states (a sign-in or an error it waits on, Disconnected, Reconnecting,
+/// Connecting), else Live. A file that waits for its file, ran out or is Gone
+/// says nothing of the connection. One Device dropping does not touch another's
+/// state: each Device has its own connection (the hub shares one per Device).
+pub fn device_states(w: Ws, id: u64) -> Vec<(String, log_core::live::SourceStatus)> {
+    w.live.info.with(|m| m.get(&id).map(device_states_of).unwrap_or_default())
+}
+
+/// [`device_states`] of what a Live Log Space shows.
+pub fn device_states_of(info: &Info) -> Vec<(String, log_core::live::SourceStatus)> {
+    use log_core::live::SourceStatus as S;
+    // How much a state needs attention: the worst one stands for its Device.
+    fn rank(s: &S) -> u8 {
+        match s {
+            S::NeedsSecret | S::AuthFailed | S::SignInRequired(_) | S::Error(_) => 4,
+            S::Disconnected => 3,
+            S::Reconnecting => 2,
+            S::Connecting => 1,
+            S::Live | S::WaitingForFile | S::Exited(_) | S::Gone => 0,
+        }
+    }
+    let mut out: Vec<(String, S)> = Vec::new();
+    for f in &info.files {
+        // A file lost shows as Reconnecting whatever its last status says.
+        let state = if f.lost.is_some() { S::Reconnecting } else { f.state.clone() };
+        match out.iter_mut().find(|(d, _)| *d == f.device) {
+            Some((_, s)) => {
+                let better = rank(&state) > rank(s) || (rank(&state) == 0 && rank(s) == 0 && state == S::Live);
+                if better {
+                    *s = state;
+                }
+            }
+            None => out.push((f.device.clone(), state)),
+        }
+    }
+    out
+}
+
+/// The Devices of `info` whose connection is lost, in order, with the
+/// least of its tries and the seconds to the next one (for "Reconnecting
+/// prod-2 · try 3 in 4 s"). Only a lost Device's files: the others read on.
+pub fn lost_devices(info: &Info) -> Vec<(String, u32, u64)> {
+    let mut out: Vec<(String, u32, u64)> = Vec::new();
+    for f in &info.files {
+        let Some((_, tries, secs)) = f.lost.clone() else { continue };
+        match out.iter_mut().find(|(d, _, _)| *d == f.device) {
+            Some((_, t, s)) => {
+                *t = (*t).min(tries);
+                *s = (*s).min(secs);
+            }
+            None => out.push((f.device.clone(), tries, secs)),
+        }
+    }
+    out
+}
+
+/// The paths a Live Log Space follows on the Device `device` (not its
+/// commands): the same path on another Device is another file.
+pub fn followed_files_on(w: Ws, id: u64, device: &str) -> Vec<String> {
+    w.live.info.with_untracked(|m| {
+        m.get(&id)
+            .map(|i| i.files.iter().filter(|f| f.device == device).filter_map(|f| if let Follow::File(p) = &f.what { Some(p.clone()) } else { None }).collect())
+            .unwrap_or_default()
+    })
 }
 
 /// The paths a Live Log Space follows (not its commands).
@@ -222,8 +322,8 @@ pub fn sidebar(w: Ws, id: u64) -> Option<SidebarInfo> {
     let tooltip = match info.files.as_slice() {
         [one] => one.label.clone(),
         fs => {
-            let mut on: Vec<String> = devices.iter().map(|d| shown_device_here(d)).collect();
-            on.dedup();
+            // A Log Space follows several Devices: each named once, wherever its files are in the list.
+            let on = crate::live_sources::distinct(&devices.iter().map(|d| shown_device_here(d)).collect::<Vec<_>>());
             format!("Live Log Space · {} files on {}", fs.len(), on.join(", "))
         }
     };
@@ -336,11 +436,8 @@ fn follow_open(
     }
     let lim = limits(w);
     let into = into.filter(|id| is_live(w, *id) || closed_live(w, *id));
-    // A Live Log Space reads from one Device: files of another go in a space of their own.
-    if let Some(on) = into.and_then(|id| device_of(w, id)).filter(|on| *on != device) {
-        w.say(format!("{} follows files on {} only: follow {}'s files in a new Live Log Space", into.and_then(|id| w.name_of(id)).unwrap_or_default(), shown_device_here(&on), shown_device_here(device)));
-        return None;
-    }
+    // A Live Log Space follows files on any Device, this computer's included
+    // (multi-device-live-space): nothing says another Device's files cannot join it.
     let id = into.unwrap_or_else(|| {
         let id = w.next_id.get_untracked();
         w.next_id.set(id + 1);
@@ -358,15 +455,22 @@ fn follow_open(
     SPACES.with(|s| {
         let mut s = s.borrow_mut();
         // Its own Log Format as kept, when it opens again (ADR-0022).
-        let kept = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).and_then(|e| e.format.clone()));
+        let (kept, kept_files) = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| (e.format.clone(), e.live_file_formats.clone())).unwrap_or_default());
+        // Its Clock Offsets and "Giờ như trong file", as kept.
+        let (kept_offsets, kept_raw) = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| (e.clock_offsets.clone(), e.raw_time)).unwrap_or_default());
         let shared = s.entry(id).or_insert_with(|| {
             let mut ls = LiveSpace::new(space_name.clone(), lim);
             ls.format = kept;
+            ls.source_formats = kept_files;
+            ls.load_clock(kept_offsets, kept_raw);
             Arc::new(Mutex::new(ls))
         });
         let mut guard = lock(shared);
         let ls = &mut *guard;
-        let mut taken: Vec<String> = ls.files.iter().map(|x| x.name.clone()).collect();
+        // The names in use, each with the Device (as shown) its file is on: a
+        // name taken by another Device's file gets this one's `file@Device`.
+        let on = shown_device_here(device);
+        let mut taken: Vec<(String, String)> = ls.files.iter().map(|x| (x.name.clone(), shown_device_here(&x.device))).collect();
         let mut joining = Vec::new();
         for (f, start) in what {
             let given = names.next().filter(|n| !n.trim().is_empty());
@@ -382,13 +486,13 @@ fn follow_open(
             }
             match open(&f, start.as_deref()) {
                 Ok(handle) => {
-                    let name = given.unwrap_or_else(|| crate::space::numbered(&base, &taken));
+                    let name = given.unwrap_or_else(|| crate::live_sources::suggest_name(&base, &on, &taken));
                     let options = options_for(&lib, &base);
                     let own = crate::formats::format_for(&lib, std::path::Path::new(&base));
                     if keep {
                         followed.push(source_of(device, &f, start));
                     }
-                    taken.push(name.clone());
+                    taken.push((name.clone(), on.clone()));
                     joining.push(LiveFile::new(name.clone(), device.to_string(), f, handle, options, lim.window).with_own(own));
                     added.push(name);
                 }
@@ -460,6 +564,8 @@ pub fn keep_sources(w: Ws, id: u64, name: &str, sources: Vec<SourceSpec>) {
         let at = match v.iter().position(|e| e.id == id) {
             Some(i) => i,
             None => {
+                // Read later: its Highlights start on the ★ of the format it reads with then.
+                crate::hl_ui::mark_fresh(id);
                 v.push(SpaceEntry::new(id, name.to_string(), SpaceKind::Live, fresh));
                 v.len() - 1
             }
@@ -998,13 +1104,16 @@ fn info_of(ls: &LiveSpace, space: Option<&crate::space::Space>) -> Info {
         files: ls
             .files
             .iter()
-            .map(|f| FileInfo {
+            .enumerate()
+            .map(|(i, f)| FileInfo {
+                offset_ms: ls.offset_for_row(i),
                 name: f.name.clone(),
                 device: f.device.clone(),
                 label: shown_source_here(&f.label()),
                 what: f.what.clone(),
                 live: f.status == log_core::live::SourceStatus::Live,
                 status: f.status_label(),
+                state: f.status.clone(),
                 top: f.top(&ls.limits),
                 lost: f.lost.as_ref().map(|l| (l.at.clone(), l.tries, l.next.saturating_duration_since(now).as_secs_f32().ceil() as u64)),
                 why: f.lost.as_ref().and_then(|l| l.why.clone()),
@@ -1012,6 +1121,8 @@ fn info_of(ls: &LiveSpace, space: Option<&crate::space::Space>) -> Info {
                 errors: f.errors,
             })
             .collect(),
+        offsets: sources::devices_in(ls).into_iter().map(|d| (d.clone(), ls.clock_offset(&d))).collect(),
+        raw_time: ls.raw_time,
         breaks: Arc::new(breaks),
         trailing: ls.trailing_breaks(),
         can_load_more: ls.can_load_more(),
@@ -1123,6 +1234,130 @@ pub fn set_format(w: Ws, id: u64, choice: log_core::log_format::FormatChoice) ->
     true
 }
 
+/// The Source File's Log Format of the file `key` (its `format_key()`, the
+/// file's name) in the Live Log Space `id`: None when it has none, or the
+/// space is not live.
+#[allow(dead_code)] // for source-file-log-format 3.x/4.x/5.x (Shown Alone, the row menu, Undo)
+pub fn source_format(id: u64, key: &str) -> Option<log_core::log_format::FormatChoice> {
+    read_space(id, |ls| ls.source_formats.get(key).cloned()).flatten()
+}
+
+/// Every Source File's Log Format of the Live Log Space `id`, by file name
+/// (None: it is not live).
+#[allow(dead_code)] // for source-file-log-format 3.x/4.x/5.x (Shown Alone, the row menu, Undo)
+pub fn source_formats(id: u64) -> Option<BTreeMap<String, log_core::log_format::FormatChoice>> {
+    read_space(id, |ls| ls.source_formats.clone())
+}
+
+/// The file `key` of the Live Log Space `id` reads with `choice` when Shown
+/// Alone from now on; kept with the Log Space (`spaces.json`) and across
+/// reconnects. The space is built again; what the whole Log Space shows
+/// does not change (`apply_format` does not use it). `false` when it is not live.
+#[allow(dead_code)] // for source-file-log-format 3.x/4.x/5.x (Shown Alone, the row menu, Undo)
+pub fn set_source_format(w: Ws, id: u64, key: &str, choice: log_core::log_format::FormatChoice) -> bool {
+    adopt_upgraded_formats(w, id);
+    let Some(map) = with_space(id, |ls| {
+        ls.set_source_format(key, choice);
+        ls.source_formats.clone()
+    }) else {
+        return false;
+    };
+    keep_source_formats(w, id, map);
+    tick_space(w, id, true);
+    true
+}
+
+/// Puts every Source File's Log Format of the Live Log Space `id` back to
+/// `formats` (an Undo of a Log Format chosen with "every file", which wrote
+/// them all). `false` when it is not live.
+#[allow(dead_code)] // for source-file-log-format 3.x/4.x/5.x (Shown Alone, the row menu, Undo)
+pub fn set_source_formats(w: Ws, id: u64, formats: BTreeMap<String, log_core::log_format::FormatChoice>) -> bool {
+    adopt_upgraded_formats(w, id);
+    let Some(map) = with_space(id, |ls| {
+        ls.replace_source_formats(formats);
+        ls.source_formats.clone()
+    }) else {
+        return false;
+    };
+    keep_source_formats(w, id, map);
+    tick_space(w, id, true);
+    true
+}
+
+/// A Live Log Space from an older version is given its Source File's Log
+/// Formats when it is first read (`SpaceEntry::upgrade_file_formats`), which
+/// can be after the space was made from its entry: the space takes them then.
+fn adopt_upgraded_formats(w: Ws, id: u64) {
+    let kept = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| e.live_file_formats.clone())).unwrap_or_default();
+    if !kept.is_empty() {
+        with_space(id, |ls| {
+            if ls.source_formats.is_empty() {
+                ls.replace_source_formats(kept);
+            }
+        });
+    }
+}
+
+/// The Source File's Log Formats of the Live Log Space `id` go in its
+/// entry, which is saved (`SpaceEntry::live_file_formats`).
+fn keep_source_formats(w: Ws, id: u64, map: BTreeMap<String, log_core::log_format::FormatChoice>) {
+    w.spaces.update(|v| {
+        if let Some(e) = v.iter_mut().find(|e| e.id == id) {
+            e.live_file_formats = map;
+        }
+    });
+}
+
+/// The Clock Offsets (milliseconds by Device; `os_words::LOCAL_DEVICE` for
+/// this computer's files) and the "Giờ như trong file" switch of the Live
+/// Log Space `id` (None: it is not live).
+#[allow(dead_code)] // for multi-device-live-space 4.2 (Sources)
+pub fn clock_state(id: u64) -> Option<(BTreeMap<String, i64>, bool)> {
+    read_space(id, |ls| (ls.clock_offsets.clone(), ls.raw_time))
+}
+
+/// The Clock Offset of `device` in the Live Log Space `id` is now `ms`
+/// (rounded to 100 ms, within ±1 hour; 0 takes it away): kept with the Log
+/// Space (`spaces.json`) and the rows ordered again. Returns the offset
+/// kept (None: the space is not live).
+#[allow(dead_code)] // for multi-device-live-space 4.2 (Sources)
+pub fn set_clock_offset(w: Ws, id: u64, device: &str, ms: i64) -> Option<i64> {
+    let (now, all) = with_space(id, |ls| {
+        ls.set_clock_offset(device, ms);
+        (ls.clock_offset(device), ls.clock_offsets.clone())
+    })?;
+    keep_clock(w, id, Some(all), None);
+    tick_space(w, id, true);
+    Some(now)
+}
+
+/// "Giờ như trong file" of the Live Log Space `id` is now `raw`: its rows
+/// show and sort by the time in the file, the offsets kept. `false` when it is not live.
+#[allow(dead_code)] // for multi-device-live-space 4.2 (Sources)
+pub fn set_raw_time(w: Ws, id: u64, raw: bool) -> bool {
+    if with_space(id, |ls| ls.set_raw_time(raw)).is_none() {
+        return false;
+    }
+    keep_clock(w, id, None, Some(raw));
+    tick_space(w, id, true);
+    true
+}
+
+/// The Clock Offsets and the switch of the Live Log Space `id` go in its
+/// entry, which is saved (`SpaceEntry::clock_offsets`, `raw_time`).
+fn keep_clock(w: Ws, id: u64, offsets: Option<BTreeMap<String, i64>>, raw: Option<bool>) {
+    w.spaces.update(|v| {
+        if let Some(e) = v.iter_mut().find(|e| e.id == id) {
+            if let Some(offsets) = offsets {
+                e.clock_offsets = offsets;
+            }
+            if let Some(raw) = raw {
+                e.raw_time = raw;
+            }
+        }
+    });
+}
+
 /// The id of the Log Format the Live Log Space `id` reads with now (the
 /// outer None: it is not live; the inner: Auto-detect).
 pub fn reading_format_id(id: u64) -> Option<Option<String>> {
@@ -1161,7 +1396,9 @@ pub fn file_format_changed(w: Ws, key: &str) {
 pub fn remove_file(w: Ws, id: u64, i: usize) -> bool {
     let name = w.name_of(id).unwrap_or_default();
     let what = w.live.info.with_untracked(|m| m.get(&id).and_then(|info| info.files.get(i).map(|f| (f.device.clone(), f.what.clone()))));
-    let Some(gone) = with_space(id, |ls| ls.remove(i)).flatten() else { return false };
+    let removed_on = what.as_ref().map(|(d, _)| d.clone());
+    let Some((gone, formats)) = with_space(id, |ls| ls.remove(i).map(|g| (g, ls.source_formats.clone()))).flatten() else { return false };
+    keep_source_formats(w, id, formats);
     w.file_removed(id, i);
     // It is not followed again when the Log Space opens again.
     if let Some((device, what)) = what {
@@ -1187,8 +1424,12 @@ pub fn remove_file(w: Ws, id: u64, i: usize) -> bool {
         let sp = w.loaded_space_untracked(id);
         w.activate(sp);
     }
-    let device = shown_device_here(&device_of(w, id).unwrap_or_default());
+    // The file's own Device (a space may follow several).
+    let removed_on = removed_on.unwrap_or_default();
+    let device = shown_device_here(&removed_on);
     w.say(format!("Removed {gone} from {name} — it is no longer followed; the file on {device} is unchanged"));
+    // The last file of a Device left: its connection ends unless something else uses it.
+    crate::devices::release(w, &removed_on);
     true
 }
 
@@ -1198,7 +1439,8 @@ pub fn clear(w: Ws) {
     if on_shown(w, |ls| freed = ls.clear()) {
         w.selected.set(None);
         w.marks.lines.set(Vec::new());
-        let device = shown_device_here(&shown(w).and_then(|(_, _, i)| i.files.first().map(|f| f.device.clone())).unwrap_or_default());
+        // Every Device the space follows files on (it may follow several).
+        let device = shown(w).map(|(_, _, i)| device_states_of(&i).into_iter().map(|(d, _)| shown_device_here(&d)).collect::<Vec<_>>().join(", ")).unwrap_or_default();
         w.say(format!("Cleared {name} — {} lines freed; the file{} on {device} unchanged", held::grouped(freed), if shown(w).is_some_and(|(_, _, i)| i.files.len() > 1) { "s are" } else { " is" }));
     }
 }
@@ -1388,11 +1630,10 @@ fn watch_cmd(cx: &Ctx) -> Result<Value, String> {
 }
 
 /// What Follow other files… takes instead of the Open picker.
-const FOLLOW_OTHER_ARGS: &[crate::cmd_args::Arg] = &[crate::cmd_args::Arg::required(
-    "paths",
-    crate::cmd_args::ArgKind::Paths,
-    "Files to follow too, on the Device the Live Log Space follows (on this computer for one of this computer's files).",
-)];
+const FOLLOW_OTHER_ARGS: &[crate::cmd_args::Arg] = &[
+    crate::cmd_args::Arg::required("paths", crate::cmd_args::ArgKind::Paths, "Files to follow too, on the Device the Live Log Space follows (on this computer for one of this computer's files)."),
+    crate::cmd_args::Arg::optional("device", crate::cmd_args::ArgKind::Text, "The Device the files are on: needed when the Live Log Space follows files on several Devices; a saved Device's name, or this computer's."),
+];
 
 /// Follow other files…: `paths` join the Live Log Space of the View of
 /// `cx` (shown or not), followed on its Device as the Open picker's Follow
@@ -1408,7 +1649,15 @@ fn follow_other_cmd(cx: &Ctx) -> Result<Value, String> {
             return Ok(Value::Null);
         }
     };
-    let device = device_of(cx.w, id).ok_or("this Live Log Space follows no file")?;
+    // A Log Space follows files on several Devices: the one the files are on is named.
+    let device = match cx.text("device").map(str::trim).filter(|d| !d.is_empty()) {
+        Some(d) => d.to_string(),
+        None => match devices_of(cx.w, id).as_slice() {
+            [one] => one.clone(),
+            [] => return Err("this Live Log Space follows no file".into()),
+            _ => return Err("this Live Log Space follows files on several Devices: say which one the files are on with device".into()),
+        },
+    };
     let local = device == LOCAL_DEVICE;
     if cx.actor.is_some() && !local {
         crate::mcp::gate(cx.w, crate::mcp::Level::Devices, Some(device.as_str()))?;
@@ -1505,8 +1754,16 @@ fn load_more_cmd(cx: &Ctx) -> Result<Value, String> {
 /// Follow other files…: the Open picker on the Device of the Live Log Space
 /// `id`, to type paths or globs; they join that space.
 pub fn follow_other_in(w: Ws, id: u64) {
-    let Some(device) = device_of(w, id) else { return };
+    let devices = devices_of(w, id);
+    if devices.is_empty() {
+        return;
+    }
     w.open_picker();
-    w.pk.q.set(format!("{device}:"));
+    // One Device: the picker is on it. Several (or this computer's files
+    // with a Device): the picker starts empty, for any Device to be typed.
+    w.pk.q.set(match devices.as_slice() {
+        [one] => format!("{one}:"),
+        _ => String::new(),
+    });
     w.live.pk.into.set(Some(id));
 }

@@ -593,7 +593,7 @@ impl Here {
         let Some(v) = w.view(view).filter(|_| !view.is_user()) else { return Here::default() };
         let Some((id, part)) = v.file.with(|f| f.as_ref().map(|f| (f.id, f.part))) else { return Here { in_log: true, ..Here::default() } };
         let live = part.is_none() && crate::live::is_live(w, id);
-        let term = crate::live::device_of(w, id).is_some_and(|d| w.dev.list.with(|l| crate::terminal::shell_device(&d, l)).is_some());
+        let term = crate::live::devices_of(w, id).iter().any(|d| w.dev.list.with(|l| crate::terminal::shell_device(d, l)).is_some());
         Here { shown, in_log: true, live, term }
     }
 

@@ -341,12 +341,13 @@ fn live_log_spaces() {
     app.press_key("enter").unwrap();
     until(&mut app, "paused from the palette", |a| has(a, "Paused · 0 waiting"));
 
-    // ---- A Live Log Space reads from one Device: in the picker, those of another Device are dimmed.
+    // ---- A Live Log Space follows several Devices: in the picker, one of another Device can be chosen too (not dimmed).
     open_on(&mut app, "prod-3:/var/log/big/big.log");
     until(&mut app, "prod-3 file", |a| has(a, "big.log") && has(a, "prod-3") && has(a, "the newest lines"));
     app.press("id:pk-live-into").unwrap();
     settle(&mut app, 150);
-    assert!(has(&app, "prod-2 2 (Live on prod-2)"), "dimmed: {:?}", texts(&app));
+    assert!(has(&app, "prod-2 2 (Live)"), "listed: {:?}", texts(&app));
+    assert!(!has(&app, "prod-2 2 (Live on prod-2)"), "not dimmed: {:?}", texts(&app));
     app.press("id:pk-live-into").unwrap();
     app.press("id:pk-follow").unwrap();
     until(&mut app, "its own space", |a| has(a, "Live · prod-3"));

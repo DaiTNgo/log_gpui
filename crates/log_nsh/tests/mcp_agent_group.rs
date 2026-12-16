@@ -355,7 +355,10 @@ fn an_agent_works_in_its_group() {
     let state = c.call(&mut app, "get_state", json!({ "include": ["settings", "highlight_rules", "log_formats", "bookmarks"] })).unwrap();
     let settings = state["settings"].as_array().unwrap();
     assert!(settings.iter().any(|s| s["key"] == "mcpControl" && s["value"] == true && s["user_only"] == true), "{state}");
-    assert!(state["highlight_rules"].is_array() && state["log_formats"].is_array() && state["bookmarks"].is_array(), "{state}");
+    // `highlight_rules` is one object for the target tab: its effective rules, the Template followed and the ● flag.
+    assert!(state["highlight_rules"]["rules"].is_array() && state["highlight_rules"]["edited"].is_boolean(), "{state}");
+    assert!(state["log_formats"].is_array() && state["bookmarks"].is_array(), "{state}");
+    assert!(state["log_formats"].as_array().unwrap().iter().all(|f| f["highlight_templates"]["templates"].is_array()), "{state}");
     assert!(!state.to_string().contains(&Client::new(port).token), "never the token");
     let e = c.call(&mut app, "get_state", json!({ "include": ["passwords"] })).unwrap_err();
     assert!(e.contains("passwords"), "{e}");

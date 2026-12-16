@@ -347,6 +347,19 @@ pub fn space_format<'a>(library: &'a [LogFormat], kept: Option<&FormatChoice>, o
     }
 }
 
+/// The Log Format a Source File Shown Alone reads its lines with: the one
+/// chosen for the Source File (`source`) when it has a choice, Auto-detect
+/// included, else its own (`own`: chosen by glob or none), never the Log
+/// Space's. A choice naming a format no longer in `library` falls back to
+/// the file's own.
+pub fn alone_format<'a>(library: &'a [LogFormat], source: Option<&FormatChoice>, own: Option<&'a LogFormat>) -> Option<&'a LogFormat> {
+    match source {
+        Some(FormatChoice::AutoDetect) => None,
+        Some(choice) => choice.format(library).or(own),
+        None => own,
+    }
+}
+
 // ─── The library ─────────────────────────────────────────────────────────────
 
 /// The Log Formats of the app, saved beside the Servers.
@@ -453,4 +466,47 @@ pub fn preview_format<S: AsRef<str>>(
         .collect();
     let first_unmatched = all.into_iter().find(|(_, l)| format.read(l.as_ref()).is_none()).map(|(e, _)| e);
     FormatPreview { lines, field_names: format.fields.clone(), first_unmatched }
+}
+
+#[cfg(test)]
+mod alone_format_tests {
+    use super::*;
+
+    fn lib() -> Vec<LogFormat> {
+        let f = |id: &str| LogFormat { id: id.into(), name: id.into(), template: "%{TIMESTAMP:timestamp} %{GREEDY:message}".into(), globs: vec![format!("{id}*.log")] };
+        vec![f("api"), f("worker")]
+    }
+
+    fn name(f: Option<&LogFormat>) -> Option<&str> {
+        f.map(|f| f.name.as_str())
+    }
+
+    #[test]
+    fn source_file_format_wins_over_its_own() {
+        let lib = lib();
+        let source = FormatChoice::Format("worker".into());
+        assert_eq!(name(alone_format(&lib, Some(&source), Some(&lib[0]))), Some("worker"));
+        assert_eq!(name(alone_format(&lib, Some(&source), None)), Some("worker"));
+    }
+
+    #[test]
+    fn source_file_auto_detect_is_none_even_with_own() {
+        let lib = lib();
+        assert_eq!(alone_format(&lib, Some(&FormatChoice::AutoDetect), Some(&lib[0])), None);
+    }
+
+    #[test]
+    fn no_source_choice_uses_own() {
+        let lib = lib();
+        assert_eq!(name(alone_format(&lib, None, Some(&lib[1]))), Some("worker"));
+        assert_eq!(alone_format(&lib, None, None), None);
+    }
+
+    #[test]
+    fn deleted_source_format_falls_back_to_own() {
+        let lib = lib();
+        let gone = FormatChoice::Format("gone".into());
+        assert_eq!(name(alone_format(&lib, Some(&gone), Some(&lib[0]))), Some("api"));
+        assert_eq!(alone_format(&lib, Some(&gone), None), None);
+    }
 }

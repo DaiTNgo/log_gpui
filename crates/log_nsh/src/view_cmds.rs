@@ -589,10 +589,11 @@ fn rule_columns(cx: &Ctx) -> Vec<ColInfo> {
     cx.tab_view().map(|v| v.columns.get_untracked()).unwrap_or_else(|_| cx.w.fh.columns.get_untracked())
 }
 
-/// Argument `id` as a Highlight Rule there is.
+/// Argument `id` as a Highlight Rule there is, in the list of the View of `cx`
+/// (an Agent Tab's own, or the user's Log Space's: `agent_group::rule_of`).
 fn rule_id(cx: &Ctx) -> Result<u64, String> {
     let id = int(cx, "id").and_then(|n| u64::try_from(n).ok()).ok_or("missing `id`")?;
-    if !cx.w.fh.rules.with_untracked(|v| v.iter().any(|r| r.id == id)) {
+    if !crate::agent_group::has_rule(cx, id) {
         return Err(format!("there is no Highlight Rule {id}"));
     }
     Ok(id)
@@ -601,28 +602,27 @@ fn rule_id(cx: &Ctx) -> Result<u64, String> {
 /// Highlight Rule `id` as an agent reads it.
 fn rule_json(cx: &Ctx, id: u64) -> Value {
     let colors = rule_colors();
-    cx.w.fh.rules.with_untracked(|v| {
-        v.iter().find(|r| r.id == id).map_or(Value::Null, |r| {
-            json!({
-                "id": r.id,
-                "rule": r.text,
-                "color": colors.iter().position(|c| *c == r.color).map(|i| RULE_COLOR_NAMES[i]),
-                "on": r.on,
-            })
+    crate::agent_group::rule_of(cx, id).map_or(Value::Null, |r| {
+        json!({
+            "id": r.id,
+            "rule": r.text,
+            "color": colors.iter().position(|c| *c == r.color).map(|i| RULE_COLOR_NAMES[i]),
+            "on": r.on,
         })
     })
 }
 
-/// Highlight: Add Rule: New rule with its condition typed (the Project's list).
+/// Highlight: Add Rule: New rule with its condition typed, at the end of the
+/// list of the tab it acts on (an Agent Tab's own or the user's Log Space's;
+/// never a Highlight Template).
 pub fn add_rule(cx: &Ctx) -> Result<Value, String> {
     let color = rule_color(cx)?;
-    let id = cx.w.fh.push_rule(cx.text("rule").unwrap_or_default(), color, &rule_columns(cx))?;
+    let id = crate::agent_group::add_rule(cx, cx.text("rule").unwrap_or_default(), color, &rule_columns(cx))?;
     Ok(rule_json(cx, id))
 }
 
 /// Highlight: Edit Rule: its condition edited in place, its swatch, its switch.
 pub fn edit_rule(cx: &Ctx) -> Result<Value, String> {
-    let (w, fh) = (cx.w, cx.w.fh);
     let id = rule_id(cx)?;
     let color = rule_color(cx)?;
     let on = cx.flag("on");
@@ -630,24 +630,14 @@ pub fn edit_rule(cx: &Ctx) -> Result<Value, String> {
     if typed.is_none() && color.is_none() && on.is_none() {
         return Err("give `rule`, `color` or `on`".into());
     }
-    if let Some(t) = typed {
-        fh.edit_rule(w, id, t, &rule_columns(cx))?;
-    }
-    if let Some(c) = color {
-        fh.set_rule_color(w, id, c);
-    }
-    if let Some(on) = on {
-        if fh.rules.with_untracked(|v| v.iter().any(|r| r.id == id && r.on != on)) {
-            fh.flip_rule(id);
-        }
-    }
+    crate::agent_group::edit_rule(cx, id, typed, color, on, &rule_columns(cx))?;
     Ok(rule_json(cx, id))
 }
 
-/// Highlight: Remove Rule: its ×, with an Undo.
+/// Highlight: Remove Rule: its ×, with an Undo on the user's tab.
 pub fn remove_rule(cx: &Ctx) -> Result<Value, String> {
     let id = rule_id(cx)?;
-    cx.w.fh.remove_rule(cx.w, id);
+    crate::agent_group::remove_rule(cx, id)?;
     Ok(json!({ "removed": id }))
 }
 

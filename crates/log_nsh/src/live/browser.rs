@@ -26,7 +26,7 @@
 //! what a Log Space held goes with it, as for a Remote Command.
 
 use super::held::{LiveFile, LiveSpace};
-use super::{SPACES, closed_live, device_of, is_live, keep_sources, limits, lock, read_space, sign_ins, start, tick_space};
+use super::{SPACES, closed_live, is_live, keep_sources, limits, lock, read_space, sign_ins, start, tick_space};
 use crate::device::browser_url::{host_path, pattern_text};
 use crate::device::{Device, Follow, Kind};
 use crate::devices::browser::{self as hubs, FollowRequest};
@@ -114,10 +114,7 @@ fn open(w: Ws, d: &Device, starts: Vec<Start>, into: Option<u64>, keep: bool) ->
     }
     let lim = limits(w);
     let into = into.filter(|id| is_live(w, *id) || closed_live(w, *id));
-    // A Live Log Space reads from one Device: the tabs of another go in a space of their own.
-    if let Some(on) = into.and_then(|id| device_of(w, id)).filter(|on| on != device) {
-        return Err(format!("{} follows files on {} only: follow {}'s tabs in a new Live Log Space", into.and_then(|id| w.name_of(id)).unwrap_or_default(), shown_device_here(&on), shown_device_here(device)));
-    }
+    // A Live Log Space follows any Device's files and tabs (multi-device-live-space): nothing keeps these tabs out of it.
     let id = into.unwrap_or_else(|| {
         let id = w.next_id.get_untracked();
         w.next_id.set(id + 1);
@@ -137,15 +134,21 @@ fn open(w: Ws, d: &Device, starts: Vec<Start>, into: Option<u64>, keep: bool) ->
     SPACES.with(|s| {
         let mut s = s.borrow_mut();
         // Its own Log Format as kept, when it opens again (ADR-0022).
-        let kept = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).and_then(|e| e.format.clone()));
+        let (kept, kept_files) = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| (e.format.clone(), e.live_file_formats.clone())).unwrap_or_default());
+        // Its Clock Offsets and "Giờ như trong file", as kept.
+        let (kept_offsets, kept_raw) = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| (e.clock_offsets.clone(), e.raw_time)).unwrap_or_default());
         let shared = s.entry(id).or_insert_with(|| {
             let mut ls = LiveSpace::new(space_name.clone(), lim);
             ls.format = kept;
+            ls.source_formats = kept_files;
+            ls.load_clock(kept_offsets, kept_raw);
             Arc::new(Mutex::new(ls))
         });
         let mut guard = lock(shared);
         let ls = &mut *guard;
-        let mut taken: Vec<String> = ls.files.iter().map(|x| x.name.clone()).collect();
+        // The names in use with the Device (as shown) each is on: a name another Device's file has gets `name@Device`.
+        let on = shown_device_here(device);
+        let mut taken: Vec<(String, String)> = ls.files.iter().map(|x| (x.name.clone(), shown_device_here(&x.device))).collect();
         let mut joining: Vec<LiveFile> = Vec::new();
         for st in starts {
             let Some((follow, what, base, saved)) = parts(&st) else { continue };
@@ -155,8 +158,8 @@ fn open(w: Ws, d: &Device, starts: Vec<Start>, into: Option<u64>, keep: bool) ->
             }
             match hubs::console_source(d, follow, lim.window) {
                 Ok((handle, latest)) => {
-                    let name = crate::space::numbered(&base, &taken);
-                    taken.push(name.clone());
+                    let name = crate::live_sources::suggest_name(&base, &on, &taken);
+                    taken.push((name.clone(), on.clone()));
                     let mut file = LiveFile::new(name.clone(), device.to_string(), what, handle, options.clone(), lim.window).with_own(own.clone());
                     if let Some(saved) = saved {
                         file = file.with_browser(latest, saved);

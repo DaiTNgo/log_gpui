@@ -16,7 +16,7 @@ Hệ thống SHALL vẽ các tab của một agent thành một Agent Group trê
 - **THEN** chip của nhóm hiện dấu đang làm cho tới khi lời gọi trả về, và vị trí các tab khác không đổi
 
 ### Requirement: Agent Tab là view riêng
-Mỗi Agent Tab SHALL giữ riêng Search Expression, công tắc Regex, Filter, Time Range, cột đang hiện, hàng đang chọn, các Focus Tab và Focus Find của chúng. Thay đổi các thứ đó trên một Agent Tab SHALL NOT đổi tab của người dùng hay Agent Tab khác trên cùng Log Space, và ngược lại. Agent Tab SHALL hiện cùng các dòng của Log Space như tab của người dùng, kể cả dòng mới của Live Log Space, và SHALL NOT làm app đọc lại file. Dock, bố cục Bottom View và chỗ đặt Inspector SHALL là của cửa sổ, không theo Agent Tab.
+Mỗi Agent Tab SHALL giữ riêng Search Expression, công tắc Regex, Filter, Time Range, cột đang hiện, hàng đang chọn, các Focus Tab và Focus Find của chúng, và Highlight Rule của riêng nó (`SpaceHighlights`, chép từ Log Space của người dùng lúc Agent Tab mở: cùng nguồn Template hay danh sách riêng, cùng các rule đang tắt). Thay đổi các thứ đó trên một Agent Tab SHALL NOT đổi tab của người dùng hay Agent Tab khác trên cùng Log Space, và ngược lại. Agent SHALL NOT sửa Highlight Template: chỉ Highlight Rule của tab đích. Agent Tab SHALL hiện cùng các dòng của Log Space như tab của người dùng, kể cả dòng mới của Live Log Space, và SHALL NOT làm app đọc lại file. Dock, bố cục Bottom View và chỗ đặt Inspector SHALL là của cửa sổ, không theo Agent Tab.
 
 #### Scenario: Hai Filter trên một Log Space
 - **WHEN** người dùng đang lọc "api-prod" chỉ còn `level` = `ERROR`, và agent đặt Filter `level` = `WARN` trên Agent Tab của "api-prod"
@@ -25,6 +25,10 @@ Mỗi Agent Tab SHALL giữ riêng Search Expression, công tắc Regex, Filter,
 #### Scenario: Dòng Live mới
 - **WHEN** Live Log Space "gw-01" nhận 50 dòng mới trong khi cả người dùng và agent có tab trên nó
 - **THEN** cả hai tab đều có 50 dòng đó, và Device chỉ có một kết nối nghe log
+
+#### Scenario: Highlight riêng của Agent Tab
+- **WHEN** Log Space "api-prod" của người dùng theo Template "Default", Agent Tab của nó mở, rồi agent thêm một Highlight Rule `timeout` trên Agent Tab
+- **THEN** Agent Tab có thêm rule đó (tách khỏi Template, theo Own), còn tab của người dùng và Template "Default" không đổi
 
 #### Scenario: Bố cục không đổi khi ghé xem
 - **WHEN** người dùng đang để Right Sidebar mở ở mục Filter và bấm vào một Agent Tab
@@ -72,15 +76,19 @@ Mỗi Agent Group SHALL có công tắc "Follow agent" trên chip, mặc định
 - **THEN** Follow agent tắt và tab "worker" vẫn hiện khi agent thao tác tiếp
 
 ### Requirement: Apply to my view
-Agent Tab SHALL có nút "Apply to my view". Bấm nút SHALL chép Filter, Time Range, Search Expression, công tắc Regex và cột đang hiện của Agent Tab sang tab của người dùng trên cùng Log Space (mở tab đó nếu chưa có) và hiện tab đó. Status bar SHALL báo việc đã làm kèm Undo; Undo SHALL trả tab của người dùng về như trước.
+Agent Tab SHALL có nút "Apply to my view". Bấm nút SHALL chép Filter, Time Range, Search Expression, công tắc Regex, cột đang hiện và toàn bộ Highlight của Agent Tab (nguồn Template hay danh sách riêng, cùng các rule đang tắt) sang tab của người dùng trên cùng Log Space (mở tab đó nếu chưa có) và hiện tab đó. Việc chép SHALL là một bước Undo duy nhất cho cả Filter, Search, cột và Highlight; Status bar SHALL báo việc đã làm kèm Undo; Undo SHALL trả tab của người dùng về như trước.
 
 #### Scenario: Lấy kết quả về
 - **WHEN** Agent Tab trên "api-prod" có Filter `level` = `ERROR` và Search "billing", và người dùng bấm "Apply to my view"
 - **THEN** tab "api-prod" của người dùng được hiện với Filter `level` = `ERROR` và Search "billing", và Agent Tab không đổi
 
+#### Scenario: Lấy cả Highlight
+- **WHEN** Agent Tab trên "api-prod" có Highlight Rule riêng `timeout` và rule `INFO` tắt, và người dùng bấm "Apply to my view"
+- **THEN** tab "api-prod" của người dùng có đúng danh sách rule và công tắc đó, cùng Filter và Search, trong một bước Undo
+
 #### Scenario: Undo
 - **WHEN** người dùng bấm Undo trên status bar ngay sau "Apply to my view"
-- **THEN** tab "api-prod" của người dùng có lại Filter, Search và cột như trước khi bấm
+- **THEN** tab "api-prod" của người dùng có lại Filter, Search, cột và Highlight như trước khi bấm
 
 ### Requirement: Giới hạn số nhóm và tab
 Hệ thống SHALL cho tối đa 4 Agent Group cùng lúc và tối đa 8 Agent Tab trong một nhóm. Mở quá giới hạn SHALL bị từ chối với lỗi nói giới hạn nào đã chạm và cần đóng gì, và SHALL NOT mở gì.

@@ -18,6 +18,9 @@ use crate::unicode_text;
 pub struct MergeFile<'a> {
     pub index: &'a FilterIndex,
     pub source: Option<&'a str>,
+    /// The file's Clock Offset in seconds, added to its earliest and latest
+    /// time when they are added up (0 for none).
+    pub offset_s: f64,
 }
 
 /// How a row of a Log Space finds its value id in one of the space's
@@ -71,7 +74,7 @@ impl FilterIndex {
             maps.push(map);
         }
 
-        let own: Vec<&FilterIndex> = files.iter().map(|f| f.index).collect();
+        let own: Vec<(&FilterIndex, f64)> = files.iter().map(|f| (f.index, f.offset_s)).collect();
         add_up_totals(&mut index, &own);
         index.first_ts = rows.iter().find_map(|r| {
             let (file, pos) = unpack(r);
@@ -87,27 +90,30 @@ impl FilterIndex {
 
 /// The counts of lines and of `key=value` keys of `files` added up into
 /// `index`, and the first of the earliest and of the latest time, in file
-/// order as the merged rows have them.
-pub(super) fn add_up_totals(index: &mut FilterIndex, files: &[&FilterIndex]) {
+/// order as the merged rows have them. Each file comes with its Clock
+/// Offset (seconds), added to its earliest and latest time.
+pub(super) fn add_up_totals(index: &mut FilterIndex, files: &[(&FilterIndex, f64)]) {
     index.parent_lines = 0;
     index.timed_lines = 0;
     index.kv_counts.clear();
     index.min_entry = None;
     index.max_entry = None;
-    for file in files {
+    for &(file, offset) in files {
         index.parent_lines += file.parent_lines;
         index.timed_lines += file.timed_lines;
         for (key, n) in &file.kv_counts {
             *index.kv_counts.entry(*key).or_default() += n;
         }
         if let Some((ts, text)) = &file.min_entry {
-            if index.min_entry.as_ref().is_none_or(|(t, _)| ts < t) {
-                index.min_entry = Some((*ts, text.clone()));
+            let ts = ts + offset;
+            if index.min_entry.as_ref().is_none_or(|(t, _)| ts < *t) {
+                index.min_entry = Some((ts, text.clone()));
             }
         }
         if let Some((ts, text)) = &file.max_entry {
-            if index.max_entry.as_ref().is_none_or(|(t, _)| ts > t) {
-                index.max_entry = Some((*ts, text.clone()));
+            let ts = ts + offset;
+            if index.max_entry.as_ref().is_none_or(|(t, _)| ts > *t) {
+                index.max_entry = Some((ts, text.clone()));
             }
         }
     }

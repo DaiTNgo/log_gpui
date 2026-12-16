@@ -46,7 +46,9 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
     let merged = computed(move || w.merged());
     let fmt = computed(move || w.fmt_fields());
     // No Log Space open: nothing to filter, so no dock (⌘⌥B's choice is kept for later).
-    when(move || side.get() && !w.tabs.with(|v| v.is_empty()), move || {
+    // Settings, a Log Format and a Command page have no right dock: it is not shown there, and shows again on a Log Space.
+    let on_page = computed(move || w.page.with(|p| matches!(p, Some(Page::Settings | Page::LogFormat(_) | Page::Command(_)))));
+    when(move || side.get() && !w.tabs.with(|v| v.is_empty()) && !on_page.get(), move || {
         let body = dynamic(move || match panel.get() {
             Panel::Highlights => untracked(|| highlights(w)),
             Panel::Columns => {
@@ -133,7 +135,9 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
                     .relative()
                     .child(icon(p.icon(), size::ICON).text_color(move || rgb(if on() { pal::ACCENT.get() } else { pal::MUTED.get() })))
                     // A dot while the Filter has conditions on.
-                    .child(when(move || p == Panel::Filter && fh.active(w) > 0, move || view().absolute().top(px(sp::TINY)).right(px(sp::XS)).child(dynamic(move || dot(if fh.paused() { pal::GHOST.get() } else { pal::ACCENT.get() }, ON_DOT))))),
+                    .child(when(move || p == Panel::Filter && fh.active(w) > 0, move || view().absolute().top(px(sp::TINY)).right(px(sp::XS)).child(dynamic(move || dot(if fh.paused() { pal::GHOST.get() } else { pal::ACCENT.get() }, ON_DOT)))))
+                    // A dot while a Highlight Template this Log Space left has changed and the Highlights panel does not show (no mark on the sidebar).
+                    .child(when(move || p == Panel::Highlights && panel.get() != Panel::Highlights && crate::hl_ui::has_notice(w), move || view().absolute().top(px(sp::TINY)).right(px(sp::XS)).test_id("hl-changed-dot").child(dot(pal::ACCENT.get(), ON_DOT)))),
             );
         }
         let footer = footer.child(spacer()).child(
@@ -586,8 +590,12 @@ fn highlights(w: Ws) -> View {
         })
         .child(icon(ic::PLUS, size::ICON_XS).text_color(rgb(pal::ACCENT.get())))
         .child(ui("New rule").text_size(px(font::SM)).text_color(rgb(pal::ACCENT.get())));
+    // The picker of the Highlight Template this Log Space follows sits in the title, before New rule.
+    let actions = view().flex_row().items_center().gap(px(sp::XS)).child(crate::hl_ui::picker_button(w)).child(new_btn);
     view()
-        .child(head(Panel::Highlights.label(), sum, Some(new_btn)))
+        .on_context_menu(move |_: &ContextMenuEvent| crate::hl_ui::section_menu(w))
+        .child(head(Panel::Highlights.label(), sum, Some(actions)))
+        .child(untracked(|| crate::hl_ui::extras(w)))
         .child(when(move || fh.new_open.get(), move || untracked(|| new_rule(w))))
         .child(dynamic(move || {
             let rules = fh.rules.get();
@@ -660,7 +668,7 @@ fn highlights(w: Ws) -> View {
 
 fn new_rule(w: Ws) -> View {
     let fh = w.fh;
-    let add = move || fh.add_rule();
+    let add = move || fh.add_rule(w);
     let mut swatches = view().flex_row().items_center().gap(px(sp::SM));
     for (i, c) in rule_colors().iter().copied().enumerate() {
         swatches = swatches.child(
@@ -864,6 +872,7 @@ fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
             None => SharedString::from("Highlight Rule — tints the rows"),
         })
         .test_id(&format!("hl-row-{id}"))
+        .on_context_menu(move |_: &ContextMenuEvent| crate::hl_ui::rule_menu(w, id))
         .on_mouse_enter(move |_: &MouseEvent| fh.hover.set(Some(id)))
         .on_mouse_leave(move |_: &MouseEvent| {
             if fh.hover.get_untracked() == Some(id) {
@@ -873,7 +882,7 @@ fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
         .child(grip)
         .child(swatch)
         .child(condition)
-        .child(view().cursor_pointer().test_id(&format!("hl-rule-{id}")).on_press(move || fh.flip_rule(id)).child(switch(r.on)))
+        .child(view().cursor_pointer().test_id(&format!("hl-rule-{id}")).on_press(move || fh.flip_rule(w, id)).child(switch(r.on)))
         .child(
             box_btn(size::BTN_XS, size::BTN_XS, radius::MD)
                 .label("Remove the rule")

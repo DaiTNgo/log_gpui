@@ -43,7 +43,7 @@ impl SetPage {
             SetPage::Memory => "What the app keeps in memory for tabs you are not looking at, and on disk for large files.",
             SetPage::Agents => "Let an AI agent (Claude Code or another MCP client) see and read what this app has open, on this computer only. Off unless you turn it on.",
             SetPage::Keymap => return format!("Which shortcut runs which command. Same commands as the Command Palette ({}).", crate::palette_ui::key_label("mod+k")),
-            SetPage::Formats => "Templates that turn a line into columns. Shared by every Project.",
+            SetPage::Formats => "Templates that turn a line into columns, and the Highlight Templates kept under each format. Shared by every Project.",
             SetPage::Terminal => "The / commands of the Terminal and their shortcuts.",
         };
         text.to_string()
