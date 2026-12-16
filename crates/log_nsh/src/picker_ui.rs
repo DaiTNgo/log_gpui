@@ -153,6 +153,9 @@ pub struct PkOpts {
     /// What was typed before each step into a folder, a Device or Quick
     /// Connect, newest last: Back goes to it (the start list when empty).
     pub back: Signal<Vec<String>>,
+    /// The picker opened from the This Computer row of the Devices dock: the
+    /// start list shows this computer's section first.
+    pub here: Signal<bool>,
 }
 
 impl PkOpts {
@@ -173,6 +176,7 @@ impl PkOpts {
             more_devs: signal(false),
             live_name: signal(None),
             back: signal(Vec::new()),
+            here: signal(false),
         }
     }
 
@@ -192,6 +196,7 @@ impl PkOpts {
         self.more_devs.set(false);
         self.live_name.set(None);
         self.back.set(Vec::new());
+        self.here.set(false);
     }
 }
 
@@ -217,6 +222,47 @@ fn into_ok(w: Ws, id: u64, follow: bool) -> bool {
 pub fn local_into(w: Ws) -> Option<u64> {
     let follow = w.pk.opt.follow_local.get();
     w.pk.into.get().filter(|id| into_ok(w, *id, follow))
+}
+
+/// Where files followed on this Mac go: the open Live Log Space picked, if it
+/// can take them (whatever the Open / Follow switch says now).
+pub(crate) fn follow_dest(w: Ws) -> Option<u64> {
+    w.pk.into.get_untracked().filter(|id| into_ok(w, *id, true))
+}
+
+/// Follows `paths` of this Mac, files that are not there yet included (the
+/// source waits for them), in the Live Log Space `into` or a new one named
+/// after them, and keeps them in Recent. Nothing is checked against the disk:
+/// `pk_targets` takes only files that exist, this takes what it is given.
+pub(crate) fn follow_paths(w: Ws, paths: Vec<PathBuf>, into: Option<u64>) {
+    if paths.is_empty() {
+        return;
+    }
+    let name = into.is_none().then(|| numbered(&space_name(&paths), &w.names_taken()));
+    let label = name.clone().unwrap_or_else(|| space_name(&paths));
+    crate::live::follow_local(w, paths.clone(), into, name, Vec::new());
+    keep_recent(w, Recent { name: label, paths, verb: Verb::Follow, at: picker::now(), ..Default::default() });
+}
+
+/// What "Browse this Mac…" does with the files picked in the system's open
+/// dialog, by the Open / Follow switch (`follow`, read when it was pressed):
+/// Follow follows them (Archives cannot grow, so they are left out) into the
+/// Live Log Space picked (`into`) or a new one; Open opens them as they are in
+/// a new Static Log Space.
+pub(crate) fn browsed(w: Ws, paths: Vec<PathBuf>, follow: bool, into: Option<u64>) {
+    if paths.is_empty() {
+        return;
+    }
+    if !follow {
+        w.open_new_space(paths, None, Vec::new());
+        return;
+    }
+    let files: Vec<PathBuf> = paths.into_iter().filter(|p| !is_archive_name(&p.to_string_lossy())).collect();
+    if files.is_empty() {
+        w.say("An archive opens in a Static Log Space only: switch to Open".to_string());
+        return;
+    }
+    follow_paths(w, files, into);
 }
 
 /// One open Log Space as the Into choice shows it: the part of `w.spaces`
@@ -1084,6 +1130,26 @@ fn start_list(w: Ws) -> View {
     let pk_field = w.pk.field;
     let o = w.pk.opt;
     let mut v = view().py(px(sp::XS));
+    // This computer's section: the Open / Follow switch (which "Browse this Mac…" obeys
+    // too), the home folder, "Follow output of a program…" and the system's open dialog.
+    // From the This Computer row of the Devices dock it comes first; else last.
+    let this_part = move || -> View {
+        let follow = o.follow_local.get();
+        let switch = seg(vec![
+            ("Open as they are".into(), !follow, "pk-start-open".into(), Rc::new(move || o.follow_local.set(false)) as Rc<dyn Fn()>),
+            ("Follow as they grow".into(), follow, "pk-start-follow".into(), Rc::new(move || o.follow_local.set(true))),
+        ]);
+        view()
+            .child(head(crate::os_words::this_computer_here().into()))
+            .child(view().px(px(sp::XL2)).py(px(sp::XS)).child(switch))
+            .child(row(ic::FOLDER, pal::HINT.get(), "~/".into(), "your home folder: tick files in it, or type a path above".into(), String::new()).test_id("pk-home").on_press(move || nav(w, "~/")))
+            .child(row(crate::devices::dock::kic::TELNET, pal::HINT.get(), "Follow output of a program…".into(), "write its output to a file, then follow the file".into(), String::new()).test_id("pk-follow-program").on_press(move || crate::this_computer::open_dialog(w)))
+            .child(row(ic::COMPUTER, pal::HINT.get(), crate::os_words::browse_label_here(), "the system's open dialog".into(), String::new()).test_id("pk-browse").on_press(move || w.browse_mac()))
+    };
+    let here_first = o.here.get();
+    if here_first {
+        v = v.child(this_part());
+    }
     let rec = recent.get();
     if !rec.is_empty() {
         v = v.child(head("Recent — one click opens it again".into()));
@@ -1137,9 +1203,7 @@ fn start_list(w: Ws) -> View {
         o.quick.set(true);
         pk_field.focus();
     }));
-    v = v.child(head(crate::os_words::this_computer_here().into()));
-    v = v.child(row(ic::FOLDER, pal::HINT.get(), "~/".into(), "your home folder: tick files in it, or type a path above".into(), String::new()).test_id("pk-home").on_press(move || nav(w, "~/")));
-    v.child(row(ic::COMPUTER, pal::HINT.get(), crate::os_words::browse_label_here(), "the system's open dialog".into(), String::new()).test_id("pk-browse").on_press(move || w.browse_mac()))
+    if here_first { v } else { v.child(this_part()) }
 }
 
 // ----- Back: where the picker was before ------------------------------------------
@@ -1345,7 +1409,12 @@ pub fn picker_overlay(w: Ws) -> impl IntoElement {
             .items_center()
             .pt(px(DIALOG_TOP))
             .test_id("picker-overlay")
-            .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(rgba(pal::BACKDROP_STRONG.get())).test_id("picker-backdrop").on_press(close_picker))
+            .child(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).bg(rgba(pal::BACKDROP_STRONG.get())).test_id("picker-backdrop").on_press(move || {
+                // The second click of a double click on the This Computer row lands here.
+                if !crate::this_computer::just_opened() {
+                    close_picker();
+                }
+            }))
             .child(picker_dialog(w))
     })
 }

@@ -66,6 +66,8 @@ pub mod picker;
 pub mod prefs;
 #[doc(hidden)]
 pub mod probe;
+/// "Follow output of a program…": the default path, the sample command per platform, the waiting words.
+pub mod program_log;
 pub mod space;
 /// Agent Tabs' Views reached from tests (`tests/agent_tab_views.rs`).
 #[cfg(feature = "testing")]
@@ -100,6 +102,7 @@ mod left_dock;
 mod live;
 mod marks;
 mod os_words;
+mod this_computer;
 mod more_cmds;
 mod log_format_ui;
 mod page;
@@ -335,6 +338,7 @@ pub fn App() -> impl IntoElement {
             .child(col_resize::cursor_overlay())
             .child(bottom::windows(w))
             .child(picker_ui::picker_overlay(w))
+            .child(this_computer::overlay(w))
             .child(space_ask::overlay(w))
             .child(live::edit::overlay(w))
             .child(live::ui::sign_in_overlay(w))
