@@ -336,7 +336,7 @@ fn body(w: Ws, name: &str, d: Device, mode: Mode) -> View {
 
     // Where it came from, and Remove: a Device not saved yet has neither.
     if mode == Mode::Create {
-        return agents(v, w, &n, &d);
+        return agents(v, w, &n, &d, mode);
     }
     if let Some(alias) = &d.imported {
         let nr = n.clone();
@@ -349,7 +349,7 @@ fn body(w: Ws, name: &str, d: Device, mode: Mode) -> View {
                 .child(super::tab::button("Refresh from config", "set-refresh-config", false, move || refresh(w, &nr))),
         );
     }
-    remove(agents(v, w, &n, &d), w, &n)
+    remove(agents(v, w, &n, &d, mode), w, &n)
 }
 
 /// Head: name and Save / Revert. Its own `dynamic`, so a keystroke runs only
@@ -1043,15 +1043,25 @@ fn tags(v: View, w: Ws, n: &str, d: &Device) -> View {
 
 /// Agents: the "Agents may use this Device" box (off by default; an agent
 /// over MCP cannot change it). It only counts while Settings › Agents ›
-/// Allow devices is on, which the line under it says. It is not a link: the
-/// Add Device dialog covers the window, and leaving it would drop the draft.
-fn agents(v: View, w: Ws, n: &str, d: &Device) -> View {
+/// Allow devices is on, which the line under it says. On a Device's own
+/// Settings "Settings › Agents" opens that page (the draft is kept); in the
+/// Add Device dialog it is plain text: the dialog covers the window, and
+/// leaving it would drop the draft.
+fn agents(v: View, w: Ws, n: &str, d: &Device, mode: Mode) -> View {
     let n2 = n.to_string();
     let allowed = w.set.prefs.with(|p| p.switch(crate::prefs::MCP_DEVICES));
-    let line = if allowed {
-        "Allow devices is on in Settings › Agents."
+    let lead = if allowed { "Allow devices is on in" } else { "Agents will see it once Allow devices is on in" };
+    let note = |t: String| text(t).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get()));
+    let line = if mode == Mode::Edit {
+        view()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .child(note(format!("{lead} ")))
+            .child(text_btn("Settings › Agents", "set-agents-link", move || crate::settings::open(w, crate::prefs::SetPage::Agents)))
+            .child(note(".".to_string()))
     } else {
-        "Agents will see it once Allow devices is on in Settings › Agents."
+        view().child(note(format!("{lead} Settings › Agents.")))
     };
     v.child(section("Agents"))
         .child(
@@ -1068,7 +1078,7 @@ fn agents(v: View, w: Ws, n: &str, d: &Device) -> View {
                 .child(checkbox(d.agents, size::ICON, pal::ACCENT.get(), ic::CHECK))
                 .child(ui("Agents may use this Device").text_color(rgb(pal::FG.get()))),
         )
-        .child(text(line).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get())).pt(px(sp::SM)).test_id("set-agents-line"))
+        .child(line.pt(px(sp::SM)).test_id("set-agents-line"))
 }
 
 /// Remove (asks first).
