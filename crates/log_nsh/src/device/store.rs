@@ -30,6 +30,14 @@ pub struct Store {
     pub extras: Vec<Extra>,
 }
 
+/// `base`, or `base 2`, `base 3`… the first that is not `taken`.
+pub fn free_name_by(base: &str, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(base) {
+        return base.to_string();
+    }
+    (2..).map(|i| format!("{base} {i}")).find(|n| !taken(n.as_str())).unwrap()
+}
+
 fn servers_file() -> PathBuf {
     config_dir().join("servers.json")
 }
@@ -119,10 +127,14 @@ impl Store {
 
     /// `base`, or `base 2`, `base 3`… when a Device has that name.
     pub fn free_name(&self, base: &str) -> String {
-        if !self.taken(base) {
-            return base.to_string();
-        }
-        (2..).map(|i| format!("{base} {i}")).find(|n| !self.taken(n)).unwrap()
+        free_name_by(base, |n| self.taken(n))
+    }
+
+    /// The name an Add takes for `d` when its Name is empty: what [`Device::default_name`] says,
+    /// made free (`10.0.0.5 2`…); empty when `d` has nothing to name it by yet.
+    pub fn default_name(&self, d: &Device) -> String {
+        let base = d.default_name();
+        if base.is_empty() { base } else { self.free_name(&base) }
     }
 
     /// Whether `d` (found by `old_name`) can be saved, by its Connection Type: a name not taken;
@@ -130,9 +142,6 @@ impl Store {
     /// type that has one. The form asks this before it saves, to outline the field; `put_from`
     /// asks it again, so no other way in saves what the form would not.
     pub fn validate(&self, old_name: &str, d: &Device) -> Result<(), Invalid> {
-        if d.name.trim().is_empty() {
-            return Err(Invalid::at("set-name", "A Device needs a name"));
-        }
         if d.name != old_name && self.taken(&d.name) {
             return Err(Invalid::at("set-name", format!("A Device is already called {}", d.name)));
         }
@@ -149,6 +158,9 @@ impl Store {
         }
         if matches!(d.kind, Kind::Ssh | Kind::Telnet | Kind::Adb | Kind::Browser) && d.port == 0 {
             return Err(Invalid::at("set-port", PORT_MESSAGE));
+        }
+        if d.name.trim().is_empty() {
+            return Err(Invalid::at("set-name", "A Device needs a name"));
         }
         Ok(())
     }

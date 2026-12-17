@@ -27,7 +27,7 @@ pub use remote::{
     CANCELLED, ConnEvent, ExecOut, FileEntry, FileStat, Follow, Pipe, Remote, Router, Shell, ShellIn, download_until, glob_newest, glob_picks, is_glob, remote, set_remote,
 };
 pub use ssh::SshRemote;
-pub use store::{Invalid, PORT_MESSAGE, Store};
+pub use store::{Invalid, PORT_MESSAGE, Store, free_name_by};
 #[cfg(any(test, feature = "testing"))]
 pub use fake::FakeRemote;
 
@@ -205,6 +205,19 @@ impl Device {
             browser_path: String::new(),
             agents: false,
             logcat_buffers: Vec::new(),
+        }
+    }
+
+    /// The name Add gives this Device when its Name is empty, before it is made free: SSH and
+    /// Telnet the host, a Browser `browser-<port>`, ADB the serial (or, over Wi-Fi, the address),
+    /// Serial its port. Empty when there is nothing to name it by yet.
+    pub fn default_name(&self) -> String {
+        match self.kind {
+            Kind::Ssh | Kind::Telnet => self.host.trim().to_string(),
+            Kind::Browser if self.port == 0 => String::new(),
+            Kind::Browser => format!("browser-{}", self.port),
+            Kind::Adb => [self.adb_serial.trim(), self.host.trim()].into_iter().find(|s| !s.is_empty()).unwrap_or_default().to_string(),
+            Kind::Serial => self.serial_port.trim().to_string(),
         }
     }
 

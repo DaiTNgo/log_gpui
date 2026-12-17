@@ -9,7 +9,7 @@ Dialog SHALL NOT ghi gì vào danh sách Device, `servers.json` hay `devices.jso
 
 Chân SHALL có thêm nút phụ "Add and Connect" (giữa Cancel và Add; Add vẫn là nút chính). Add and Connect SHALL lưu đúng như Add (cùng kiểm tra, cùng dòng lỗi, cùng việc làm nổi dòng và xoá bộ lọc), rồi kết nối như khi bấm đúp dòng của Device: mở tab của Device và kết nối (SSH: Shell; ADB: Logcat; Browser: các tab của nó). Lưu không được thì dialog ở lại và không kết nối gì; lưu được mà kết nối hỏng thì Device vẫn được lưu và lỗi hiện trong tab của nó. Phím tắt của nó là ⌘ hoặc Ctrl + Shift + Enter.
 
-Esc và Cancel SHALL đóng dialog và bỏ mọi thứ đã nhập. Bấm vào lớp phủ SHALL đóng dialog chỉ khi form còn nguyên như lúc mở; đã sửa gì thì bấm lớp phủ không làm gì. Enter trong ô một dòng và ⌘ hoặc Ctrl + Enter SHALL là Add; trong ô Variables Enter xuống dòng. Con trỏ ban đầu SHALL ở ô Name. Mở Add Device khi dialog đang mở SHALL giữ dialog như đang có, không đặt lại form. Mở dialog SHALL đóng Open picker và Command Palette nếu đang mở.
+Esc và Cancel SHALL đóng dialog và bỏ mọi thứ đã nhập. Bấm vào lớp phủ SHALL đóng dialog chỉ khi form còn nguyên như lúc mở; đã sửa gì thì bấm lớp phủ không làm gì. Enter trong ô một dòng và ⌘ hoặc Ctrl + Enter SHALL là Add; trong ô Variables Enter xuống dòng. Con trỏ ban đầu SHALL ở ô Name, nằm trên một hàng riêng ngay dưới "Connect with" và trên các trường địa chỉ; Name để trống khi bấm Add SHALL lấy tên mặc định của Device (SSH và Telnet: Host; Browser: `browser-<port>`; ADB: serial hoặc địa chỉ), thêm số nếu đã có; Name đã gõ SHALL NOT bị thay. Settings của Device đã lưu vẫn từ chối Name bị xoá trống. Mở Add Device khi dialog đang mở SHALL giữ dialog như đang có, không đặt lại form. Mở dialog SHALL đóng Open picker và Command Palette nếu đang mở.
 
 Lệnh `devices.add` kèm `name` (agent hoặc script) SHALL vẫn lưu ngay không qua dialog. Dòng mô tả dưới Add Device ở trang mở đầu và ở menu ▾ SHALL ghi "SSH, ADB or Browser".
 
@@ -50,6 +50,10 @@ Lỗi lưu của Device Settings trong tab Device SHALL hiện cùng một dòng
 #### Scenario: Chọn ADB
 - **WHEN** người dùng chọn ADB trong dialog và adb thấy "Pixel 7" (serial R58N)
 - **THEN** các mục Address, Sign in, Route của SSH ẩn đi; danh sách máy adb và "Pair with code…" hiện; bấm "Pixel 7" điền serial R58N và Name "Pixel 7" khi Name đang trống
+
+#### Scenario: Name để trống
+- **WHEN** người dùng để Name trống, điền Host "bench-host", User "pi" rồi bấm Add (hoặc Add and Connect)
+- **THEN** Device được lưu với tên "bench-host" (ô Name hiện sẵn tên này mờ trong lúc đang trống), nếu tên đó đã có thì "bench-host 2"; Browser lấy `browser-<port>`, ADB lấy serial (hoặc địa chỉ Wi-Fi); Add and Connect mở tab của đúng tên đã lưu; form chưa có gì để đặt tên (Host trống) thì vẫn báo lỗi của trường thiếu ("Enter an address"), không phải "A Device needs a name"
 
 #### Scenario: Name đã gõ
 - **WHEN** người dùng đã gõ Name "bench-phone" rồi bấm một dòng máy adb đang thấy

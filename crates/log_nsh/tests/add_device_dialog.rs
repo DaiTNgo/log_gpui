@@ -113,10 +113,16 @@ fn add_device_dialog() {
     assert!(cy >= 71.0 && cy + ch <= 900.0, "the card is inside the window: {:?}", (cx, cy, cw, ch));
     assert!(ax >= cx && ax + aw <= cx + cw && ay >= cy && ay + ah <= cy + ch + 0.5, "Add is inside the card: {:?} in {:?}", (ax, ay, aw, ah), (cx, cy, cw, ch));
 
-    // ---- Add with nothing typed: the dialog stays, the reason is on its foot.
+    // ---- Name is its own row above the address, and says what an empty one becomes.
+    let (_, ny2, nw, _) = bounds(&app, "set-name");
+    let (_, hy, hw, _) = bounds(&app, "set-host");
+    assert!(ny2 < hy && nw > hw - 1.0, "Name is a full-width row above Host: name {:?} host {:?}", (ny2, nw), (hy, hw));
+    assert!(has_part(&app, "A name for this Device"), "{:?}", texts(&app));
+
+    // ---- Add with nothing typed: the dialog stays, the reason is on its foot (an empty Name is not it).
     app.press("id:add-dialog-add").unwrap();
     until(&mut app, "the reason", |a| shows(a, "id:add-dialog-error"));
-    assert!(has_part(&app, "A Device needs a name"), "{:?}", texts(&app));
+    assert!(has_part(&app, "Enter an address") && !has_part(&app, "A Device needs a name"), "{:?}", texts(&app));
     assert!(none_saved());
 
     // ---- A name and a user, no address: "Enter an address"; an edit clears the line.
@@ -164,6 +170,43 @@ fn add_device_dialog() {
     until(&mut app, "the name is taken", |a| has_part(a, "A Device is already called lab-1"));
     app.press_key("escape").unwrap();
     until(&mut app, "closed", |a| !shows(a, "id:add-dialog-add"));
+
+    // ---- A Name typed is kept; an empty one takes the host (the next free one when taken), a Browser
+    // browser-<port>, an ADB Device its serial.
+    open_dialog(&mut app);
+    app.type_text("id:set-name", "typed-name").unwrap();
+    app.type_text("id:set-host", "bench-host").unwrap();
+    app.type_text("id:set-user", "pi").unwrap();
+    app.press("id:add-dialog-add").unwrap();
+    until(&mut app, "added under the typed name", |a| !shows(a, "id:add-dialog-add") && shows(a, "id:dev-typed-name"));
+    assert_eq!(saved("typed-name").map(|d| d.host), Some("bench-host".to_string()));
+    open_dialog(&mut app);
+    app.type_text("id:set-host", "bench-host").unwrap();
+    app.type_text("id:set-user", "pi").unwrap();
+    app.press("id:add-dialog-add").unwrap();
+    until(&mut app, "added under the host", |a| !shows(a, "id:add-dialog-add") && shows(a, "id:dev-bench-host"));
+    assert!(has_part(&app, "Added bench-host"), "{:?}", texts(&app));
+    assert_eq!(saved("bench-host").map(|d| d.host), Some("bench-host".to_string()));
+    open_dialog(&mut app);
+    app.type_text("id:set-host", "bench-host").unwrap();
+    app.type_text("id:set-user", "pi").unwrap();
+    app.press("id:add-dialog-add").unwrap();
+    until(&mut app, "the host is taken: the next free name", |a| !shows(a, "id:add-dialog-add") && shows(a, "id:dev-bench-host 2"));
+    assert!(saved("bench-host 2").is_some());
+    open_dialog(&mut app);
+    app.press("id:set-kind-browser").unwrap();
+    until(&mut app, "the Browser form", |a| shows(a, "id:set-browser-test"));
+    assert!(has_part(&app, "browser-9222"), "the placeholder says the default: {:?}", texts(&app));
+    app.press("id:add-dialog-add").unwrap();
+    until(&mut app, "the Browser added", |a| !shows(a, "id:add-dialog-add") && shows(a, "id:dev-browser-9222"));
+    assert_eq!(saved("browser-9222").map(|d| (d.kind, d.port)), Some((Kind::Browser, 9222)));
+    open_dialog(&mut app);
+    app.press("id:set-kind-adb").unwrap();
+    until(&mut app, "the ADB form", |a| shows(a, "id:set-adb-serial"));
+    app.type_text("id:set-adb-serial", "bench-usb").unwrap();
+    app.press("id:add-dialog-add").unwrap();
+    until(&mut app, "the ADB Device added under its serial", |a| !shows(a, "id:add-dialog-add") && shows(a, "id:dev-bench-usb"));
+    assert_eq!(saved("bench-usb").map(|d| d.adb_serial), Some("bench-usb".to_string()));
 
     // ---- Agents: with Allow devices off, the line says when agents will see the Device.
     open_dialog(&mut app);
@@ -308,7 +351,7 @@ fn add_device_dialog() {
     open_dialog(&mut app);
     assert!(shows(&app, "id:add-dialog-add-connect"), "the foot has Add and Connect beside Add");
     app.press("id:add-dialog-add-connect").unwrap();
-    until(&mut app, "the reason", |a| has_part(a, "A Device needs a name"));
+    until(&mut app, "the reason", |a| has_part(a, "Enter an address"));
     assert!(shows(&app, "id:add-dialog-add") && !shows(&app, "id:dev-shell") && !shows(&app, "id:dev-settings"), "a failed save opens no tab: {:?}", texts(&app));
     assert!(saved("lab-ac").is_none());
 
@@ -395,6 +438,14 @@ fn add_device_dialog() {
     app.press("id:add-dialog-cancel").unwrap();
     until(&mut app, "closed", |a| !shows(a, "id:add-dialog-add"));
 
+    // ---- Add and Connect with no Name opens the tab of the name Add gave.
+    open_dialog(&mut app);
+    app.type_text("id:set-host", "connect-host").unwrap();
+    app.type_text("id:set-user", "pi").unwrap();
+    app.press("id:add-dialog-add-connect").unwrap();
+    until(&mut app, "the tab of the default name", |a| !shows(a, "id:add-dialog-add") && shows(a, "id:tab-page-device-connect-host") && shows(a, "id:dev-shell"));
+    assert!(saved("connect-host").is_some());
+
     // ---- Settings of a saved Device shows the same line beside Save.
     app.press("id:dev-lab-1").unwrap();
     until(&mut app, "Settings", |a| shows(a, "id:dev-settings") && shows(a, "id:set-host"));
@@ -402,4 +453,10 @@ fn add_device_dialog() {
     app.press("id:set-save").unwrap();
     until(&mut app, "the line beside Save", |a| shows(a, "id:set-error") && has_part(a, "Enter an address"));
     assert_eq!(saved("lab-1").map(|d| d.host), Some("10.0.0.5".to_string()), "the Device is as it was");
+    // Settings has no default: an emptied Name is still refused there.
+    app.type_text("id:set-host", "10.0.0.5").unwrap();
+    app.clear("id:set-name").unwrap();
+    app.press("id:set-save").unwrap();
+    until(&mut app, "an emptied Name is refused", |a| has_part(a, "A Device needs a name"));
+    assert!(saved("lab-1").is_some(), "the Device is as it was");
 }

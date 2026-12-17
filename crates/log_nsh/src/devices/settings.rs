@@ -7,7 +7,7 @@
 //! browser" and Test (`browser`).
 
 use super::browser::{self, Note};
-use crate::device::{Device, Kind, RESERVED_VARS, SignIn, Store, not_kept_text, parse_vars, vars_text};
+use crate::device::{Device, Kind, RESERVED_VARS, SignIn, Store, free_name_by, not_kept_text, parse_vars, vars_text};
 use crate::kit::*;
 use crate::state::*;
 use nsh_core::element::{input, overlay};
@@ -189,10 +189,21 @@ fn field(w: Ws, name: &str, label: &str, id: &str, mono_font: bool, get: fn(&Dev
             super::add_dialog::add(w)
         });
         if id == "set-name" {
-            input = input.placeholder("A name for this Device").auto_focus(true);
+            input = input.placeholder(move || name_hint(w)).auto_focus(true);
         }
     }
     view().flex_1().gap(px(sp::XS)).child(ui(label.to_string()).text_size(px(font::SM)).text_color(rgb(pal::MUTED.get()))).child(input)
+}
+
+/// The Add Device dialog's Name placeholder: the name Add will give the draft while Name is empty
+/// (its host, `browser-9222`, an ADB serial), made free against the Devices there are; what asks
+/// for a name while there is nothing to take one from yet.
+fn name_hint(w: Ws) -> String {
+    let base = draft(w, ADDING).map(|d| d.default_name()).unwrap_or_default();
+    if base.is_empty() {
+        return "A name for this Device".to_string();
+    }
+    w.dev.list.with(|l| free_name_by(&base, |n| l.iter().any(|o| o.name == n)))
 }
 
 /// A segmented choice (`Sign in`, `Route`).
@@ -266,6 +277,7 @@ fn body(w: Ws, name: &str, d: Device, mode: Mode) -> View {
     // On a Device's tab the head (Save / Revert) scrolls with the form; the dialog's is its own.
     let v = if mode == Mode::Edit { head(v, w, &n, &d) } else { v };
     let v = connect_with(v, w, &n, &d);
+    let v = name_row(v, w, &n);
     let mut v = address(v, w, &n, &d);
     if d.kind == Kind::Ssh {
         v = route(sign_in(v, w, &n, &d), w, &n, &d);
@@ -364,14 +376,18 @@ fn connect_with(v: View, w: Ws, n: &str, d: &Device) -> View {
     v.child(section("Connect with", "How the app reaches this device. The rest of the page follows the choice.")).child(segments_of(kinds)).child(text(d.kind.help()).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get())).pt(px(sp::XS)))
 }
 
-/// Address (or the ADB device, or the serial port), with the Name.
+/// Name: the Device's label, on its own row under Connect with. Empty, Add names it after its address.
+fn name_row(v: View, w: Ws, n: &str) -> View {
+    v.child(view().flex_row().pt(px(sp::LG)).child(field(w, n, "Name", "set-name", false, |d| d.name.clone(), |d, s| d.name = s.to_string())))
+}
+
+/// Address (or the ADB device, or the serial port).
 fn address(v: View, w: Ws, n: &str, d: &Device) -> View {
-    let name_f = field(w, n, "Name *", "set-name", false, |d| d.name.clone(), |d, s| d.name = s.to_string());
     match d.kind {
         Kind::Ssh | Kind::Telnet => {
             let v = v
                 .child(section("Address", if d.kind == Kind::Ssh { "Where the app reaches this machine." } else { "For devices with no SSH." }))
-                .child(view().flex_row().gap(px(sp::LG)).child(name_f).child(field(w, n, if d.kind == Kind::Ssh { "Host *" } else { "Host" }, "set-host", true, |d| d.host.clone(), |d, s| d.host = s.to_string())));
+                .child(view().flex_row().child(field(w, n, if d.kind == Kind::Ssh { "Host *" } else { "Host" }, "set-host", true, |d| d.host.clone(), |d, s| d.host = s.to_string())));
             let v = match d.kind {
                 Kind::Ssh => match super::ssh_fill::host_suggestions(w, n) {
                     Some(suggestions) => v.child(suggestions),
@@ -390,7 +406,7 @@ fn address(v: View, w: Ws, n: &str, d: &Device) -> View {
         }
         Kind::Adb => v
             .child(section("Device", "Over a USB cable (its serial), or over Wi-Fi with Wireless debugging (its address). One of the two is required."))
-            .child(view().flex_row().gap(px(sp::LG)).child(name_f).child(field(w, n, "Serial (USB)", "set-adb-serial", true, |d| d.adb_serial.clone(), |d, s| d.adb_serial = s.to_string())))
+            .child(view().flex_row().child(field(w, n, "Serial (USB)", "set-adb-serial", true, |d| d.adb_serial.clone(), |d, s| d.adb_serial = s.to_string())))
             .child(
                 view()
                     .flex_row()
@@ -401,7 +417,7 @@ fn address(v: View, w: Ws, n: &str, d: &Device) -> View {
             ),
         Kind::Serial => v
             .child(section("Port", "A USB-serial adapter or a board’s own USB port. Only one app can open a port at a time."))
-            .child(view().flex_row().gap(px(sp::LG)).child(name_f).child(field(w, n, "Port", "set-serial-port", true, |d| d.serial_port.clone(), |d, s| d.serial_port = s.to_string())))
+            .child(view().flex_row().child(field(w, n, "Port", "set-serial-port", true, |d| d.serial_port.clone(), |d, s| d.serial_port = s.to_string())))
             .child(view().flex_row().gap(px(sp::LG)).pt(px(sp::MD)).child(field(w, n, "Baud rate", "set-baud", true, |d| d.baud.to_string(), |d, s| d.baud = s.trim().parse().unwrap_or(0))).child(view().flex_1())),
         // Its program, "Open a browser" and Test follow in `browser_section`.
         Kind::Browser => v
@@ -410,7 +426,6 @@ fn address(v: View, w: Ws, n: &str, d: &Device) -> View {
                 view()
                     .flex_row()
                     .gap(px(sp::LG))
-                    .child(name_f)
                     .child(field(w, n, "Host", "set-host", true, |d| d.host.clone(), |d, s| d.host = s.to_string()))
                     .child(field(w, n, "Port *", "set-port", true, |d| d.port.to_string(), |d, s| d.port = port_of(s))),
             )
