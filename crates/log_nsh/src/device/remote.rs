@@ -180,6 +180,14 @@ pub trait Remote: Send + Sync {
         None
     }
 
+    /// What tells a Logcat of `d` already followed to read `spec` from now
+    /// on, in place (the lines read stay, a Break before the new ones): the
+    /// app's uid looked up on the device. Blocks: call it from `blocking`.
+    fn logcat_replace(&self, d: &Device, spec: &LogcatSpec, window: usize) -> Result<log_core::live::SourceCommand, String> {
+        let _ = (spec, window);
+        Err(format!("{} is not an Android device", d.name))
+    }
+
     /// Sets the permission bits (`0o7777`) of the file or folder `path`.
     fn chmod(&self, d: &Device, path: &str, mode: u32) -> Result<(), String> {
         let _ = (path, mode);
@@ -463,6 +471,9 @@ impl Remote for Router {
     }
     fn adb_info(&self, d: &Device) -> Option<AdbInfo> {
         self.of(d).adb_info(d)
+    }
+    fn logcat_replace(&self, d: &Device, spec: &LogcatSpec, window: usize) -> Result<log_core::live::SourceCommand, String> {
+        self.of(d).logcat_replace(d, spec, window)
     }
 }
 

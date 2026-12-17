@@ -21,6 +21,7 @@ pub mod browser;
 pub mod call;
 pub mod edit;
 pub mod held;
+pub mod logcat_edit;
 pub mod new_lines;
 pub mod picker;
 pub mod sources;
@@ -173,6 +174,8 @@ pub struct Live {
     pub pk: picker::PkState,
     /// "Android devices" in the Open picker.
     pub android: android::AndroidState,
+    /// Edit… on a Logcat.
+    pub logcat_edit: logcat_edit::LogcatEdit,
     /// Edit… on a Remote File or a Live Glob.
     pub edit: edit::EditState,
     running: Signal<bool>,
@@ -197,7 +200,7 @@ impl Default for Live {
 
 impl Live {
     pub fn new() -> Self {
-        Live { info: signal(HashMap::new()), at_end: signal(true), unseen: signal(0), pk: picker::PkState::new(), android: android::AndroidState::new(), edit: edit::EditState::new(), running: signal(false), signin: signal(None), seen: signal(HashMap::new()), new_lines: signal(HashSet::new()), sources: sources::SourcesState::new() }
+        Live { info: signal(HashMap::new()), at_end: signal(true), unseen: signal(0), pk: picker::PkState::new(), android: android::AndroidState::new(), logcat_edit: logcat_edit::LogcatEdit::new(), edit: edit::EditState::new(), running: signal(false), signin: signal(None), seen: signal(HashMap::new()), new_lines: signal(HashSet::new()), sources: sources::SourcesState::new() }
     }
 }
 
@@ -649,6 +652,7 @@ pub fn reopen(w: Ws, id: u64) {
 /// from its sources ([`reopen`]).
 pub fn stop(w: Ws, id: u64) {
     crate::activity::record("live-stop", "a Live Log Space stopped reading".to_string());
+    end_shells(w, id);
     let mut left = let_go_lines(w, id);
     // A Dormant one held nothing: its Devices are those it follows on.
     left.extend(sources_devices(w, id));
@@ -671,6 +675,7 @@ pub fn stop(w: Ws, id: u64) {
 /// again from its sources ([`reopen`]).
 pub fn let_go(w: Ws, id: u64) {
     crate::activity::record("live-dormant", "a Live Log Space went Dormant".to_string());
+    end_shells(w, id);
     let mut left = let_go_lines(w, id);
     left.extend(sources_devices(w, id));
     watch::forget(w, id);
@@ -679,6 +684,13 @@ pub fn let_go(w: Ws, id: u64) {
     for d in left {
         crate::devices::release(w, &d);
     }
+}
+
+/// The Terminal's own shells of the Log Space `id` end, and the folders the
+/// prompt shows for them are forgotten (`term_shell`).
+fn end_shells(w: Ws, id: u64) {
+    crate::term_shell::close_space(id);
+    w.term.cwd.update(|m| m.retain(|(space, _), _| *space != id));
 }
 
 /// What [`stop`] and [`let_go`] share: the sources close, the lines go.

@@ -13,46 +13,47 @@
 
 ## 3. Phiên shell riêng
 
-- [ ] 3.1 Module mới (`terminal/session.rs` hoặc `term_shell.rs`): `ShellSession { state, pid, cwd, home, … }` với `Starting → Ready ⇄ Running → Dead`; `Term` giữ `HashMap<device, ShellSession>`
-- [ ] 3.2 Nhận ra loại shell qua `$SHELL` (exec ngắn), chọn lệnh mở theo bảng ở Decision 2; fish/csh/khác thì đánh dấu không hỗ trợ cho Device đó trong lần chạy app
-- [ ] 3.3 Khởi động: ghi khối khởi tạo (nonce mỗi lần chạy app, `cd` khi khởi động lại), bỏ mọi output trước dòng `R` (log debug), timeout 10 giây
-- [ ] 3.4 Hàm thuần quote single-quote cho lệnh, và bộ đọc dòng đánh dấu `E`/`X`/`R` trên hai luồng (bỏ `\n` trước `E` và dòng rỗng nó sinh ra; output ngoài cửa sổ lệnh bị bỏ), kèm unit test cho output có và không có `\n` cuối, stderr về sau stdout
-- [ ] 3.5 Chạy một lệnh: ghi `__lns_<n> '<cmd>'`, chuyển output vào `TermSink` như `engine::shell` đang làm, kết thúc khi có cả `E` và `X`, cập nhật `cwd`/`home`
-- [ ] 3.6 Shell chết (channel đóng, Device ngắt kết nối): chuyển `Dead`; dòng `!` kế tiếp mở lại ở thư mục cũ và ghi note "Shell restarted on …" (kèm câu thư mục không còn khi cần)
-- [ ] 3.7 Các đường rơi về chạy riêng (`Remote::exec`) kèm note: shell không hỗ trợ, không khởi động xong, Device từ chối session
-- [ ] 3.8 Đóng channel khi Log Space bị đóng và khi app thoát
+- [x] 3.1 Module mới (`terminal/session.rs` hoặc `term_shell.rs`): `ShellSession { state, pid, cwd, home, … }` với `Starting → Ready ⇄ Running → Dead`; `Term` giữ `HashMap<device, ShellSession>`
+- [x] 3.2 Nhận ra loại shell qua `$SHELL` (exec ngắn), chọn lệnh mở theo bảng ở Decision 2; fish/csh/khác thì đánh dấu không hỗ trợ cho Device đó trong lần chạy app
+- [x] 3.3 Khởi động: ghi khối khởi tạo (nonce mỗi lần chạy app, `cd` khi khởi động lại), bỏ mọi output trước dòng `R` (log debug), timeout 10 giây
+- [x] 3.4 Hàm thuần quote single-quote cho lệnh, và bộ đọc dòng đánh dấu `E`/`X`/`R` trên hai luồng (bỏ `\n` trước `E` và dòng rỗng nó sinh ra; output ngoài cửa sổ lệnh bị bỏ), kèm unit test cho output có và không có `\n` cuối, stderr về sau stdout
+- [x] 3.5 Chạy một lệnh: ghi `__lns_<n> '<cmd>'`, chuyển output vào `TermSink` như `engine::shell` đang làm, kết thúc khi có cả `E` và `X`, cập nhật `cwd`/`home`
+- [x] 3.6 Shell chết (channel đóng, Device ngắt kết nối): chuyển `Dead`; dòng `!` kế tiếp mở lại ở thư mục cũ và ghi note "Shell restarted on …" (kèm câu thư mục không còn khi cần)
+- [x] 3.7 Các đường rơi về chạy riêng (`Remote::exec`) kèm note: shell không hỗ trợ, không khởi động xong, Device từ chối session
+- [x] 3.8 Đóng channel khi Log Space bị đóng và khi app thoát
 
 ## 4. Nối vào Terminal
 
-- [ ] 4.1 `Step::Typed(String)` trong `commands/engine.rs`, chỉ do nhánh `!` của `steps_on` tạo; `run_steps` đưa nó sang shell riêng qua `Sink` (hàm mặc định trả "không có shell", chỉ `TermSink` cài). Bước của Terminal Command giữ `Step::Shell` và `Remote::exec`
-- [ ] 4.2 `run_now` dùng shell của Device sẽ chạy (`server(w)`, kể cả Device chọn qua "Run on which Device?")
-- [ ] 4.3 Stop: `pkill -INT -P <pid>` qua exec riêng (rơi về `ps --ppid` khi không có `pkill`), chờ 2 giây, rồi `kill -KILL <pid>` và đóng channel; prompt trở lại ngay; giữ ý nghĩa `run_gen`
-- [ ] 4.4 Xác nhận `command_label`, log của app và Search History không chứa lệnh hay khối khởi tạo; `/clear` không đụng shell
+- [x] 4.1 `Step::Typed(String)` trong `commands/engine.rs`, chỉ do nhánh `!` của `steps_on` tạo; `run_steps` đưa nó sang shell riêng qua `Sink` (hàm mặc định trả "không có shell", chỉ `TermSink` cài). Bước của Terminal Command giữ `Step::Shell` và `Remote::exec`
+- [x] 4.2 `run_now` dùng shell của Device sẽ chạy (`server(w)`, kể cả Device chọn qua "Run on which Device?")
+- [x] 4.3 Stop: `pkill -INT -P <pid>` qua exec riêng (rơi về `ps --ppid` khi không có `pkill`), chờ 2 giây, rồi `kill -KILL <pid>` và đóng channel; prompt trở lại ngay; giữ ý nghĩa `run_gen`
+- [x] 4.4 Xác nhận `command_label`, log của app và Search History không chứa lệnh hay khối khởi tạo; `/clear` không đụng shell
 
 ## 5. Prompt
 
-- [ ] 5.1 Hàm thuần `prompt_dir(dir, home)` (`~`, cắt ở giữa quá khoảng 32 ký tự), kèm unit test
-- [ ] 5.2 `prompt_text` ghi `<device> <dir> ›` khi có thư mục và online (kể cả sau khi shell chết); tooltip của `term-prompt` ghi đầy đủ
+- [x] 5.1 Hàm thuần `prompt_dir(dir, home)` (`~`, cắt ở giữa quá khoảng 32 ký tự), kèm unit test
+- [x] 5.2 `prompt_text` ghi `<device> <dir> ›` khi có thư mục và online (kể cả sau khi shell chết); tooltip của `term-prompt` ghi đầy đủ
 
 ## 6. Tab ở dòng `!`
 
-- [ ] 6.1 Hàm thuần tách dòng: từ cuối, vị trí lệnh hay đối số, kèm unit test
-- [ ] 6.2 `__lnsc_<n>` trong khối khởi tạo (đường dẫn POSIX glob; tên lệnh theo loại shell), chạy theo giao thức đánh dấu, không đổi state
-- [ ] 6.3 Đường hỏi riêng qua `Remote::exec` khi shell đang chạy lệnh hoặc chưa mở, trong thư mục đã nhớ; cache tên lệnh theo Device
-- [ ] 6.4 Hàm thuần áp kết quả (một kết quả, phần chung dài nhất, escape `\`), kèm unit test
-- [ ] 6.5 `complete`: dòng `!` đi đường mới với `comp_gen`, timeout 2 giây, không làm gì khi offline; dòng `/` giữ nguyên
-- [ ] 6.6 Danh sách gợi ý dùng lại giao diện `slash_list`; Enter khi danh sách mở không chạy dòng; có `test_id`
+- [x] 6.1 Hàm thuần tách dòng: từ cuối, vị trí lệnh hay đối số, kèm unit test
+- [x] 6.2 `__lnsc_<n>` trong khối khởi tạo (đường dẫn POSIX glob; tên lệnh theo loại shell), chạy theo giao thức đánh dấu, không đổi state
+- [x] 6.3 Đường hỏi riêng qua `Remote::exec` khi shell đang chạy lệnh hoặc chưa mở, trong thư mục đã nhớ; cache tên lệnh theo Device
+- [x] 6.4 Hàm thuần áp kết quả (một kết quả, phần chung dài nhất, escape `\`), kèm unit test
+- [x] 6.5 `complete`: dòng `!` đi đường mới với `comp_gen`, timeout 2 giây, không làm gì khi offline; dòng `/` giữ nguyên
+- [x] 6.6 Danh sách gợi ý dùng lại giao diện `slash_list`; Enter khi danh sách mở không chạy dòng; có `test_id`
 
 ## 7. Test
 
-- [ ] 7.1 `tests/terminal.rs`: cd, export, alias gõ tay, alias từ rc, `cat` nhận EOF, hai Device hai shell, exit status, Terminal Command không thấy state, output rc không vào console
-- [ ] 7.2 `tests/terminal.rs`: shell chết (mất kết nối, `!exit`) rồi mở lại ở thư mục cũ kèm note; thư mục cũ đã bị xoá; shell fish rơi về chạy riêng; rc treo rơi về chạy riêng
-- [ ] 7.3 `tests/terminal_ask_stop.rs`: Stop giữ shell khi tiến trình con dừng; Stop giết shell khi vòng lặp không dừng sau 2 giây
-- [ ] 7.4 `tests/terminal.rs`: prompt ghi thư mục; Tab một kết quả, nhiều kết quả + danh sách, Enter nhận gợi ý, alias của shell riêng, offline, kết quả về muộn bị bỏ, dòng `/` không đổi
-- [ ] 7.5 Chạy `cargo test --test terminal` và `cargo test --test terminal_ask_stop` (chỉ những test này)
+- [x] 7.1 `tests/terminal_shell.rs` (binary riêng): cd, export, alias gõ tay, alias từ rc, `cat` nhận EOF, hai Device hai shell, exit status, Terminal Command không thấy state, output rc không vào console
+- [x] 7.2 `tests/terminal_shell.rs`: shell chết (mất kết nối, `!exit`) rồi mở lại ở thư mục cũ kèm note; thư mục cũ đã bị xoá; shell fish rơi về chạy riêng; rc treo rơi về chạy riêng
+- [x] 7.3 `tests/terminal_shell.rs`: Stop giữ shell khi tiến trình con dừng; Stop giết shell khi vòng lặp không dừng sau 2 giây
+- [x] 7.4 `tests/terminal_shell.rs`: prompt ghi thư mục; Tab một kết quả, nhiều kết quả + danh sách, Enter nhận gợi ý, alias của shell riêng, offline, kết quả về muộn bị bỏ, dòng `/` không đổi
+  - Chưa có test giao diện cho: alias từ file rc (fake không có rc; bản chạy shell thật trong `term_shell::tests::real_shells_speak_the_protocol` chạy không rc), hai Device hai shell, và rc treo (chờ 10 giây). Đường rơi về chạy riêng chỉ được test với shell fish.
+- [x] 7.5 Chạy `cargo test --test terminal` và `cargo test --test terminal_ask_stop` (chỉ những test này)
 - [ ] 7.6 Thử tay trên Device SSH thật: bash, zsh có oh-my-zsh, dash
 
 ## 8. Tài liệu
 
-- [ ] 8.1 Cập nhật mục **Terminal** trong `CONTEXT.md`: mỗi Device một shell riêng của Terminal (nạp rc, stdin đóng, không PTY, sống tới khi đóng Log Space, khởi động lại giữ thư mục), Stop, Tab ở dòng `!`, Terminal Command không vào shell riêng; sửa câu _Avoid_ của **Device Shell** cho rõ khác biệt
-- [ ] 8.2 Cập nhật doc comment đầu `terminal.rs` và `/help` (job nền và chương trình toàn màn hình: dùng Device Shell)
+- [x] 8.1 Cập nhật mục **Terminal** trong `CONTEXT.md`: mỗi Device một shell riêng của Terminal (nạp rc, stdin đóng, không PTY, sống tới khi đóng Log Space, khởi động lại giữ thư mục), Stop, Tab ở dòng `!`, Terminal Command không vào shell riêng; sửa câu _Avoid_ của **Device Shell** cho rõ khác biệt
+- [x] 8.2 Cập nhật doc comment đầu `terminal.rs` và `/help` (job nền và chương trình toàn màn hình: dùng Device Shell)

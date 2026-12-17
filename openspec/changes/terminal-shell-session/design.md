@@ -137,7 +137,7 @@ Stop ─▶ exec riêng: pkill -INT -P <pid>   (không có pkill: kill -INT các
 
 ### 6. Prompt
 
-`prompt_text` ghi `<device> <dir> ›` khi đã có thư mục (từ dòng `E`) và Device online. `<dir>` dùng `~` thay `$HOME`, cắt ở giữa khi quá khoảng 32 ký tự (như `prompt_name`), và đầy đủ trong tooltip. Chưa chạy `!` nào trên Device đó thì vẫn là `prod-2 ›`. Offline thì `prod-2 (offline) ›`, không ghi thư mục. Thư mục còn được nhớ sau khi shell chết, để khôi phục và để prompt vẫn đúng.
+`prompt_text` ghi `<device> <dir> ›` khi đã có thư mục (từ dòng `E`) và Device online. `<dir>` dùng `~` thay `$HOME`, cắt ở giữa khi quá khoảng 32 ký tự (như `prompt_name`), và đầy đủ trong tooltip. Chưa chạy `!` nào trên Device đó thì vẫn là `prod-2 ›`. Offline thì tên mờ, nhưng chữ của prompt (cả thư mục) giữ nguyên, để ô nhập không xê dịch (quy tắc đã có của Terminal). Thư mục còn được nhớ sau khi shell chết, để khôi phục và để prompt vẫn đúng.
 
 ### 7. Tab ở dòng `!`
 

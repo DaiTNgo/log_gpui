@@ -73,6 +73,27 @@ pub struct FakeRemote {
     pub rc_hangs: Arc<AtomicBool>,
     /// Folders gone from every Device: `cd` there fails.
     pub gone: Arc<Mutex<std::collections::HashSet<String>>>,
+    /// The Android side ([`FakeRemote::adb_found`] and the rest).
+    adb: FakeAdb,
+}
+
+/// What a [`FakeRemote`] says as adb. An ADB Device connects by its serial:
+/// one with `unauth` in it waits for "Allow" and one with `offline` waits
+/// for its device to come back (both until [`FakeRemote::allow`]), one with
+/// `gone` is not plugged in; any other connects at once.
+#[derive(Default)]
+struct FakeAdb {
+    /// What adb sees now (None: no adb); every `discover` hears each change.
+    found: Mutex<Option<Result<Vec<log_core::adb::Found>, String>>>,
+    finders: Mutex<Vec<mpsc::UnboundedSender<Result<Vec<log_core::adb::Found>, String>>>>,
+    /// The apps every ADB Device lists.
+    apps: Mutex<Vec<String>>,
+    /// The serials allowed (or back) since they waited.
+    allowed: Arc<Mutex<std::collections::HashSet<String>>>,
+    /// What each ADB Device was read to be when it connected, by Device.
+    info: Mutex<HashMap<String, AdbInfo>>,
+    /// The Logcats a followed Logcat was told to read instead, oldest first.
+    replaced: Mutex<Vec<LogcatSpec>>,
 }
 
 /// One Terminal shell a [`FakeRemote`] runs: its pid, and what a Stop
@@ -505,8 +526,98 @@ fn first_since(lines: &[String], start: &str) -> Option<usize> {
     Some(lines.iter().position(|l| time(l.as_str()).is_some_and(|x| x >= from)).unwrap_or(lines.len()))
 }
 
+impl FakeRemote {
+    /// adb sees `list` now (`Err`: adb was not found).
+    pub fn adb_found(&self, list: Result<Vec<log_core::adb::Found>, String>) {
+        *self.adb.found.lock().unwrap() = Some(list.clone());
+        self.adb.finders.lock().unwrap().retain(|tx| tx.send(list.clone()).is_ok());
+    }
+
+    /// A device as adb lists it: `model` as adb writes it (`Pixel_7`).
+    pub fn adb_device(serial: &str, model: &str, state: log_core::adb::DeviceState) -> log_core::adb::Found {
+        log_core::adb::Found { serial: serial.into(), state, model: Some(model.into()), product: None, transport_id: None, reach: log_core::adb::Reach::of_serial(serial) }
+    }
+
+    /// The apps every ADB Device lists.
+    pub fn adb_apps(&self, apps: &[&str]) {
+        *self.adb.apps.lock().unwrap() = apps.iter().map(|a| a.to_string()).collect();
+    }
+
+    /// The Logcats followed so far, oldest first, then those a followed one was told to read instead (Edit…).
+    pub fn logcats(&self) -> Vec<LogcatSpec> {
+        let mut v: Vec<LogcatSpec> = self.follows.lock().unwrap().iter().filter_map(|f| if let Follow::Logcat(s) = &f.what { Some(s.clone()) } else { None }).collect();
+        v.extend(self.adb.replaced.lock().unwrap().iter().cloned());
+        v
+    }
+
+    /// The device of `serial` is allowed (USB debugging) or back from offline.
+    pub fn allow(&self, serial: &str) {
+        self.adb.allowed.lock().unwrap().insert(serial.to_string());
+    }
+
+    /// The ADB Device `d` connects: as its serial says (see [`FakeAdb`]).
+    fn connect_adb(&self, d: Device, events: mpsc::UnboundedSender<ConnEvent>) {
+        let allowed = self.adb.allowed.clone();
+        self.adb.info.lock().unwrap().insert(d.name.clone(), AdbInfo { android: "16".into(), clock_ahead_ms: Some(0), reach: "USB".into(), v2: true });
+        std::thread::spawn(move || {
+            let serial = d.adb_serial.clone();
+            let _ = events.send(ConnEvent::Step(format!("Found adb · {serial}")));
+            if serial.contains("gone") {
+                let _ = events.send(ConnEvent::Failed(format!("{serial} is not plugged in (adb does not see it)")));
+                return;
+            }
+            let waits = if serial.contains("unauth") {
+                Some("Allow USB debugging on the phone: unlock it and tap Allow")
+            } else if serial.contains("offline") {
+                Some("The device is offline: waiting for it to come back")
+            } else {
+                None
+            };
+            if let Some(words) = waits {
+                let _ = events.send(ConnEvent::Step(words.into()));
+                while !allowed.lock().unwrap().contains(&serial) {
+                    if events.is_closed() {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+            }
+            let _ = events.send(ConnEvent::Step("Android 16".into()));
+            let _ = events.send(ConnEvent::Ready(Some(4)));
+        });
+    }
+}
+
 impl Remote for FakeRemote {
+    fn discover(&self) -> Option<mpsc::UnboundedReceiver<Result<Vec<log_core::adb::Found>, String>>> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        if let Some(now) = self.adb.found.lock().unwrap().clone() {
+            let _ = tx.send(now);
+        }
+        self.adb.finders.lock().unwrap().push(tx);
+        Some(rx)
+    }
+
+    fn packages(&self, d: &Device) -> Result<Vec<String>, String> {
+        if d.kind != Kind::Adb {
+            return Err(format!("{} has no apps to list", d.name));
+        }
+        Ok(self.adb.apps.lock().unwrap().clone())
+    }
+
+    fn adb_info(&self, d: &Device) -> Option<AdbInfo> {
+        self.adb.info.lock().unwrap().get(&d.name).cloned()
+    }
+
+    fn logcat_replace(&self, d: &Device, spec: &LogcatSpec, window: usize) -> Result<SourceCommand, String> {
+        self.adb.replaced.lock().unwrap().push(spec.clone());
+        Ok(super::adb::replace_with(d, spec, None, window))
+    }
+
     fn connect(&self, d: &Device, events: mpsc::UnboundedSender<ConnEvent>) {
+        if d.kind == Kind::Adb {
+            return self.connect_adb(d.clone(), events);
+        }
         let d = d.clone();
         let down = self.down.load(Ordering::SeqCst);
         let signed = self.signed.clone();

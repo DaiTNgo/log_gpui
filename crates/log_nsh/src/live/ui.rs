@@ -604,8 +604,17 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
             });
             sep = false;
         }
-        // A command's output, or a browser's console lines, held now.
+        // A command's output, or a browser's console lines, held now; a Logcat changes its buffers and app in place.
         Some(Follow::Command(_) | Follow::Tab(_) | Follow::UrlPattern(_) | Follow::Logcat(_)) => {
+            if matches!(one.as_ref().map(|f| &f.what), Some(Follow::Logcat(_))) {
+                out.push(Item {
+                    sub: None,
+                    label: "Edit…",
+                    sep,
+                    run: Box::new(move || super::logcat_edit::edit(w, id, file_ix)),
+                });
+                sep = false;
+            }
             out.push(Item {
                 sub: None,
                 label: "Save output as .log…",

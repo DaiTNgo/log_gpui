@@ -114,7 +114,7 @@ Một kết quả: hệ thống SHALL thay từ cuối bằng kết quả, kèm 
 ## MODIFIED Requirements
 
 ### Requirement: Prompt ghi tên Device
-Prompt của Terminal SHALL ghi tên Device mà lệnh sẽ chạy trên đó, ngay trước dấu nhắc. Khi đã biết thư mục hiện tại của shell riêng trên Device đó, prompt SHALL ghi thư mục giữa tên Device và dấu nhắc, viết thư mục nhà là `~` và cắt ở giữa khi quá dài; thư mục đầy đủ SHALL hiện trong tooltip của prompt. Thư mục SHALL vẫn được ghi sau khi shell riêng chết, cho tới khi shell mới báo thư mục khác. Khi chưa biết thư mục, prompt SHALL chỉ ghi tên Device. Khi Device đang mất kết nối, tên SHALL được ghi mờ kèm "(offline)" và prompt SHALL NOT ghi thư mục.
+Prompt của Terminal SHALL ghi tên Device mà lệnh sẽ chạy trên đó, ngay trước dấu nhắc. Khi đã biết thư mục hiện tại của shell riêng trên Device đó, prompt SHALL ghi thư mục giữa tên Device và dấu nhắc, viết thư mục nhà là `~` và cắt ở giữa khi quá dài; thư mục đầy đủ SHALL hiện trong tooltip của prompt. Thư mục SHALL vẫn được ghi sau khi shell riêng chết, cho tới khi shell mới báo thư mục khác. Khi chưa biết thư mục, prompt SHALL chỉ ghi tên Device. Khi Device đang mất kết nối, tên SHALL được ghi mờ kèm "(offline)", và chữ của prompt (cả thư mục) SHALL giữ nguyên để ô nhập không xê dịch.
 
 #### Scenario: Tên Device
 - **WHEN** Terminal của Live Log Space theo dõi "prod-2" đang mở và chưa lệnh `!` nào chạy
@@ -135,3 +135,7 @@ Prompt của Terminal SHALL ghi tên Device mà lệnh sẽ chạy trên đó, n
 #### Scenario: Mất kết nối
 - **WHEN** kết nối tới "prod-2" bị mất
 - **THEN** prompt ghi "prod-2 (offline) ›" với tên mờ
+
+#### Scenario: Mất kết nối khi đã biết thư mục
+- **WHEN** prompt đang ghi "prod-2 /var/log ›" và kết nối tới "prod-2" bị mất
+- **THEN** prompt vẫn ghi "/var/log", tên mờ, và ô nhập không xê dịch

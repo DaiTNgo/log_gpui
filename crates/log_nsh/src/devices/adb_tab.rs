@@ -99,10 +99,12 @@ pub fn tab(w: Ws, name: String) -> View {
     let devs = w.dev;
     let n = name.clone();
     let stage = computed(move || devs.rt_with(&n, |rt| rt.conn));
+    // Only the stage makes the tab again: what each part reads as it is made
+    // is not tracked here (a keystroke in the App field writes `rt`).
     view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG.get())).test_id("dev-reads").child(dynamic(move || match stage.get() {
-        Conn::Off => off(w, name.clone()),
-        Conn::Connecting => connecting(w, name.clone()),
-        Conn::On | Conn::Lost => connected(w, name.clone()),
+        Conn::Off => untracked(|| off(w, name.clone())),
+        Conn::Connecting => untracked(|| connecting(w, name.clone())),
+        Conn::On | Conn::Lost => untracked(|| connected(w, name.clone())),
     }))
 }
 

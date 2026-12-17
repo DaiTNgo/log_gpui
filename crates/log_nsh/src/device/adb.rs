@@ -81,23 +81,6 @@ impl AdbRemote {
         }
     }
 
-    /// The session of `d`, reaching the device when it is not connected
-    /// (a source followed again on open, before its tab connected it).
-    fn session_or_reach(&self, d: &Device) -> Result<Arc<AdbSession>, String> {
-        if let Ok(s) = self.session(d) {
-            return Ok(s);
-        }
-        let place = self.place(d);
-        let s = self
-            .rt
-            .block_on(async { tokio::time::timeout(Duration::from_secs(15), adb::live::reach(&self.server, &place, &mut |_| {})).await })
-            .map_err(|_| format!("{} did not answer in time", d.name))?
-            .map_err(|e| e.message())?;
-        let s = Arc::new(s);
-        self.sessions.lock().unwrap().insert(d.name.clone(), s.clone());
-        Ok(s)
-    }
-
     /// What was read of `d` when it connected.
     pub fn info(&self, d: &Device) -> Option<AdbInfo> {
         self.info.lock().unwrap().get(&d.name).cloned()
@@ -251,21 +234,17 @@ impl Remote for AdbRemote {
             name: String::new(),
             window,
             previous: Vec::new(),
+            package: None,
         };
         Ok(match what {
             Follow::Command(command) => adb::AdbCommandSource { command: command.clone(), name: format!("{}$ {command}", d.name), ..base }.spawn(),
+            // The app's uid is looked up by the source itself, on the device,
+            // before its first Run: nothing here waits for the device.
             Follow::Logcat(spec) => {
-                let uid = if spec.package.trim().is_empty() {
-                    None
-                } else {
-                    let s = self.session_or_reach(d)?;
-                    let package = spec.package.trim().to_string();
-                    let uid = self.rt.block_on(adb::packages::uid(&s.server, &s.serial, &package, s.v2)).map_err(|e| e.to_string())?;
-                    Some(uid.ok_or_else(|| format!("{package} is not installed on {}", d.name))?)
-                };
-                let preset = PresetFields::Logcat { buffers: spec.buffers_arg(), uid, lines: window.min(u32::MAX as usize) as u32 };
+                let preset = PresetFields::Logcat { buffers: spec.buffers_arg(), uid: None, lines: window.min(u32::MAX as usize) as u32 };
                 let command = preset.first_command().unwrap_or_default();
-                adb::AdbCommandSource { command, preset: Some(preset), restart_on_exit: true, name: spec.name(&d.name), ..base }.spawn()
+                let package = Some(spec.package.trim().to_string()).filter(|p| !p.is_empty());
+                adb::AdbCommandSource { command, preset: Some(preset), restart_on_exit: true, name: spec.name(&d.name), package, ..base }.spawn()
             }
             Follow::File(_) => return Err(format!("{}: {FILES_LATER}", d.name)),
             Follow::Tab(_) | Follow::UrlPattern(_) => return Err(format!("{} is not a browser: a tab's console is read from a Device Browser", d.name)),
@@ -342,9 +321,33 @@ impl Remote for AdbRemote {
         self.info(d)
     }
 
+    fn logcat_replace(&self, d: &Device, spec: &LogcatSpec, window: usize) -> Result<log_core::live::SourceCommand, String> {
+        let s = self.session(d)?;
+        let package = spec.package.trim().to_string();
+        let uid = if package.is_empty() {
+            None
+        } else {
+            let uid = self.rt.block_on(adb::packages::uid(&s.server, &s.serial, &package, s.v2)).map_err(|e| e.to_string())?;
+            Some(uid.ok_or_else(|| format!("{package} is not installed on {}", d.name))?)
+        };
+        Ok(replace_with(d, spec, uid, window))
+    }
+
     fn packages(&self, d: &Device) -> Result<Vec<String>, String> {
         let s = self.session(d)?;
         self.rt.block_on(adb::packages::installed(&s.server, &s.serial, s.v2)).map_err(|e| e.to_string())
+    }
+}
+
+/// The Replace that tells a followed Logcat of `d` to read `spec` (its app's
+/// `uid`) from now on.
+pub fn replace_with(d: &Device, spec: &LogcatSpec, uid: Option<u32>, window: usize) -> log_core::live::SourceCommand {
+    let preset = PresetFields::Logcat { buffers: spec.buffers_arg(), uid, lines: window.min(u32::MAX as usize) as u32 };
+    let command = preset.first_command().unwrap_or_default();
+    log_core::live::SourceCommand::Replace {
+        server_id: d.name.clone(),
+        target: log_core::workspace::RemoteTarget::Command { command, preset: Some(preset), restart_on_exit: true },
+        name: spec.name(&d.name),
     }
 }
 

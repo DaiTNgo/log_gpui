@@ -82,6 +82,27 @@ struct Group {
     offset: i64,
     /// Its files: name and `device:path` / `device$ command`.
     files: Vec<(String, String)>,
+    /// What to know about its clock (an Android device's): under its row.
+    notes: Vec<String>,
+}
+
+/// What Sources says about an Android device's clock: how far it is from
+/// this computer's when over 1 s (the Clock Offset is not set for it), and
+/// that its Logcat times have no year (Android 6 and older).
+pub fn adb_notes(info: Option<&crate::device::AdbInfo>) -> Vec<String> {
+    let Some(i) = info else { return Vec::new() };
+    let mut out = Vec::new();
+    if let Some(ms) = i.clock_ahead_ms.filter(|ms| ms.abs() > 1000) {
+        let secs = ms.unsigned_abs() / 1000;
+        let (m, s) = (secs / 60, secs % 60);
+        let span = if m > 0 { format!("{m} min {s} s") } else { format!("{s} s") };
+        out.push(format!("This device's clock is {span} {} this computer's; the Clock Offset can make up for it", if ms > 0 { "ahead of" } else { "behind" }));
+    }
+    let major: u32 = i.android.split('.').next().and_then(|v| v.trim().parse().ok()).unwrap_or(99);
+    if major < 7 {
+        out.push("Logcat times have no year on this device: this year is taken".to_string());
+    }
+    out
 }
 
 /// What the panel draws, made from what the Log Space shows: the same
@@ -103,14 +124,14 @@ fn tone_of(s: &SourceStatus) -> u8 {
     }
 }
 
-fn panel_of(id: u64, info: &Info) -> Panel {
+fn panel_of(id: u64, info: &Info, notes_of: impl Fn(&str) -> Vec<String>) -> Panel {
     let states = device_states_of(info);
     let mut groups: Vec<Group> = Vec::new();
     for f in &info.files {
         if !groups.iter().any(|g| g.device == f.device) {
             let st = states.iter().find(|(d, _)| *d == f.device).map(|(_, s)| s.clone()).unwrap_or(SourceStatus::Connecting);
             let offset = info.offsets.iter().find(|(d, _)| *d == f.device).map_or(0, |(_, o)| *o);
-            groups.push(Group { device: f.device.clone(), shown: shown_device_here(&f.device), state: st.label(), tone: tone_of(&st), offset, files: Vec::new() });
+            groups.push(Group { device: f.device.clone(), shown: shown_device_here(&f.device), state: st.label(), tone: tone_of(&st), offset, files: Vec::new(), notes: notes_of(&f.device) });
         }
         if let Some(g) = groups.iter_mut().find(|g| g.device == f.device) {
             g.files.push((f.name.clone(), f.label.clone()));
@@ -121,7 +142,11 @@ fn panel_of(id: u64, info: &Info) -> Panel {
 
 /// The Log Space shown, as the panel draws it (None: no Live Log Space shows).
 fn shown_panel(w: Ws) -> Option<Panel> {
-    super::shown(w).map(|(id, _, info)| panel_of(id, &info))
+    let notes = move |device: &str| match w.dev.get(device) {
+        Some(d) if d.kind == crate::device::Kind::Adb => adb_notes(crate::device::remote().adb_info(&d).as_ref()),
+        _ => Vec::new(),
+    };
+    super::shown(w).map(|(id, _, info)| panel_of(id, &info, notes))
 }
 
 // ----- ticks ---------------------------------------------------------------------
@@ -402,6 +427,9 @@ fn group(w: Ws, id: u64, g: Group, raw: bool) -> View {
             )
             .child(step("+", format!("live-sources-plus-{}", g.device), "Clock Offset + 100 ms: this Device's times show 100 ms later", true, up_key, at_max)),
     );
+    for (k, note) in g.notes.iter().enumerate() {
+        v = v.child(view().px(px(sp::LG)).py(px(sp::XXS)).test_id(&format!("live-sources-note-{}-{k}", g.device)).child(text(note.clone()).font_family(SANS).text_size(px(font::CAP)).text_color(rgb(pal::HINT.get()))));
+    }
     for (name, label) in g.files {
         let (n_box, n_press) = (name.clone(), name.clone());
         v = v.child(
@@ -424,3 +452,18 @@ fn group(w: Ws, id: u64, g: Group, raw: bool) -> View {
     v
 }
 
+
+#[cfg(test)]
+mod adb_note_tests {
+    use super::adb_notes;
+    use crate::device::AdbInfo;
+
+    #[test]
+    fn a_clock_over_a_second_away_and_an_old_android_are_said() {
+        let i = |android: &str, ms: Option<i64>| AdbInfo { android: android.into(), clock_ahead_ms: ms, reach: "USB".into(), v2: true };
+        assert!(adb_notes(None).is_empty());
+        assert!(adb_notes(Some(&i("16", Some(900)))).is_empty());
+        assert_eq!(adb_notes(Some(&i("16", Some(-192_400)))), vec!["This device's clock is 3 min 12 s behind this computer's; the Clock Offset can make up for it".to_string()]);
+        assert_eq!(adb_notes(Some(&i("6.0.1", None))), vec!["Logcat times have no year on this device: this year is taken".to_string()]);
+    }
+}

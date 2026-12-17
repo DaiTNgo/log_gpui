@@ -184,3 +184,11 @@ Run 2026-12-17 against `adb` 1.0.41 (platform-tools 37.0.0) and an Android 16 (A
 
 - Should "Android devices" also list devices adb sees in the Devices dock itself (unsaved, greyed), or is the picker enough?
 - Is a Logcat of several apps worth it? `--uid` takes a list.
+
+
+## Notes from implementation (2026-12-17)
+
+- **The Android commands live in "My commands", made once.** Instead of a named Command Set, `/app-restart`, `/app-stop` and `/logcat-clear` (types: ADB) are written into the user's own commands when the first ADB Device is saved; a mark file (`android-commands-made` in the config folder) keeps them from coming back after they are edited, renamed or deleted. A step that still holds `{package}` on a Device with no app says so instead of running.
+- **The app's uid is looked up by the source, on the device.** A Logcat of one app starts its source at once; before its first Run the source reaches the device and reads the uid (`cmd package list packages -U`), trying again for up to 5 minutes while the device cannot be reached, so a Logcat reopened before its phone is plugged in waits instead of failing. Edit… of a Logcat looks the uid up first (off the UI thread), then sends the running source a Replace: the lines read stay, a Break before the new ones.
+- **A shell without protocol v2 gives no exit status.** On such a device a Terminal Command step that ends with no status is taken as done, and the Terminal says once per Device that it gives no exit status.
+- **Android 6 and older (no `-v year`):** Sources says "Logcat times have no year on this device" from the Android version read at connect; not checked on such a device yet (1.2).

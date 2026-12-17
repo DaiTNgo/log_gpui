@@ -224,6 +224,8 @@ pub fn targets(w: Ws) -> Option<(String, Vec<Follow>, bool)> {
     match &t {
         Typed::Command(_, c) if !c.is_empty() => return Some((d.name, vec![Follow::Command(c.clone())], false)),
         Typed::Command(..) => return Some((d.name, Vec::new(), false)),
+        // An ADB Device has no files yet: its Logcat, with its own buffers and app.
+        _ if d.kind == device::Kind::Adb => return Some((d.name.clone(), vec![Follow::Logcat(d.logcat())], false)),
         _ => {}
     }
     let ticks = w.live.pk.ticks.get();
@@ -634,6 +636,27 @@ pub fn body(w: Ws) -> View {
         }
         return v;
     };
+    // An ADB Device: its Logcat (Device Files come later), or a command.
+    if let Some(d) = w.dev.get(&name).filter(|d| d.kind == device::Kind::Adb && !matches!(t, Typed::Command(..))) {
+        let spec = d.logcat();
+        return view()
+            .py(px(sp::XS))
+            .child(crate::picker_ui::head(format!("{name} · ADB")))
+            .child(
+                view()
+                    .h(px(size::FIELD_H))
+                    .flex_row()
+                    .items_center()
+                    .gap(px(sp::MD))
+                    .px(px(sp::XL2))
+                    .bg(rgb(pal::SELECTED.get()))
+                    .test_id("pk-logcat")
+                    .child(checkbox(true, size::ICON, pal::ACCENT.get(), ic::CHECK))
+                    .child(mono(spec.name(&name)).flex_1().min_w(px(0.0)).truncate().text_size(px(font::MD)).text_color(rgb(pal::FG.get())))
+                    .child(mono(spec.buffers_arg()).flex_none().text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get()))),
+            )
+            .child(note(format!("Follow reads its Logcat; the app and buffers are its defaults (its Settings), or chosen in its tab. {name}$ <command> follows a command."), pal::MUTED.get()));
+    }
     if let Some(v) = connecting(w, &name) {
         return v;
     }

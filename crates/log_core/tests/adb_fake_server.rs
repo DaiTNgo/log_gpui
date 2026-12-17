@@ -264,6 +264,7 @@ fn source(server: AdbServer, command: &str) -> SourceHandle {
         name: format!("emu$ {command}"),
         window: 1000,
         previous: Vec::new(),
+        package: None,
     }
     .spawn()
 }

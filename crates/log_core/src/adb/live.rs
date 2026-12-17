@@ -279,6 +279,36 @@ pub struct AdbCommandSource {
     pub name: String,
     pub window: usize,
     pub previous: Vec<(Stream, String)>,
+    /// A Logcat of one app: its package, whose uid is looked up on the
+    /// device before the first Run (the uid of `preset` is then set).
+    pub package: Option<String>,
+}
+
+/// How long a Logcat of one app tries to reach its device to look up the
+/// app's uid before it says it could not.
+const UID_WITHIN: Duration = Duration::from_secs(300);
+
+/// The uid of `package` on the device of `place`, reaching it first
+/// (tried again while it cannot be reached, up to [`UID_WITHIN`]).
+async fn uid_of(server: &AdbServer, place: &AdbPlace, package: &str, events: &crate::live::source::Outbox) -> Result<u32, String> {
+    let started = std::time::Instant::now();
+    loop {
+        match reach(server, place, &mut |_| {}).await {
+            Ok(s) => {
+                return match super::packages::uid(&s.server, &s.serial, package, s.v2).await {
+                    Ok(Some(uid)) => Ok(uid),
+                    Ok(None) => Err(format!("{package} is not installed on {}", place.name)),
+                    Err(e) => Err(e.to_string()),
+                };
+            }
+            Err(ConnectError::Stopped(why)) => return Err(why),
+            Err(e) if started.elapsed() > UID_WITHIN => return Err(e.message()),
+            Err(_) => {
+                events.push(crate::live::SourceEvent::Status(crate::live::SourceStatus::Reconnecting));
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        }
+    }
 }
 
 impl LineSource for AdbCommandSource {
@@ -286,11 +316,23 @@ impl LineSource for AdbCommandSource {
         let (events, commands, handle) = remote_channels();
         let rt = self.rt.clone();
         rt.spawn(async move {
+            let (mut command, mut preset) = (self.command, self.preset);
+            if let (Some(package), Some(PresetFields::Logcat { uid, .. })) = (self.package.as_deref().filter(|p| !p.trim().is_empty()), preset.as_mut()) {
+                events.push(crate::live::SourceEvent::Status(crate::live::SourceStatus::Connecting));
+                match uid_of(&self.server, &self.place, package.trim(), &events).await {
+                    Ok(u) => *uid = Some(u),
+                    Err(e) => {
+                        events.send(crate::live::SourceEvent::Status(crate::live::SourceStatus::Error(e))).await;
+                        return;
+                    }
+                }
+                command = preset.as_ref().and_then(PresetFields::first_command).unwrap_or(command);
+            }
             let conn = AdbConnector { server: self.server, place: self.place };
             let spec = CommandSpec {
                 server_id: self.device_id,
-                command: self.command,
-                preset: self.preset,
+                command,
+                preset,
                 restart_on_exit: self.restart_on_exit,
                 name: self.name,
                 window: self.window,
