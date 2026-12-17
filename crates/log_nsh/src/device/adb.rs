@@ -222,7 +222,7 @@ impl Remote for AdbRemote {
     fn delete(&self, _d: &Device, _path: &str, _is_dir: bool) -> Result<(), String> {
         Err(FILES_LATER.into())
     }
-    fn upload(&self, _d: &Device, _local: &Path, _remote: &str, _progress: &(dyn Fn(u64, u64) + Sync), _stop: &AtomicBool) -> Result<(), String> {
+    fn upload(&self, _d: &Device, _local: &Path, _remote: &str, _progress: &(dyn Fn(u64, u64) + Sync), _stop: &AtomicBool) -> Result<super::Wrote, String> {
         Err(FILES_LATER.into())
     }
     fn read_file(&self, _d: &Device, _remote: &str, _out: &mut dyn std::io::Write, _progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {

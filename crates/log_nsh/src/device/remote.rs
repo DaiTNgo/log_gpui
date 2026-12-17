@@ -84,10 +84,17 @@ pub trait Remote: Send + Sync {
         let _ = (from, to);
         Err(format!("{} cannot rename files", d.name))
     }
-    /// Writes the file `local` of this computer to `remote` on the Device.
-    /// `stop` turned on (Cancel): it ends soon with "Cancelled", and what
-    /// was written of `remote` so far is deleted.
-    fn upload(&self, d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<(), String>;
+    /// Writes the file `local` of this computer to `remote` on the Device,
+    /// whole or not at all (openspec device-files-transfer, "Upload không
+    /// làm hỏng file đang có"): the bytes go to a hidden `.part` file next
+    /// to `remote`, which takes the name once every byte is there, so a file
+    /// already at `remote` stays as it was until then. It keeps the local
+    /// file's time; a new file gets the local file's mode, a file replaced
+    /// keeps its own. `stop` turned on (Cancel): it ends soon with
+    /// "Cancelled" and only the `.part` file goes. [`Wrote::InPlace`]: no
+    /// `.part` file could be made (or the file is another owner's), so the
+    /// file was written where it is.
+    fn upload(&self, d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<Wrote, String>;
     /// Reads the file `remote` of the Device into `out`, from its first
     /// byte to its last. An error (the file is not there, the connection
     /// dropped halfway) may leave a part of it written.
@@ -196,6 +203,12 @@ pub trait Remote: Send + Sync {
         Err(format!("{} cannot change permissions", d.name))
     }
 
+    /// Sets when the file or folder `path` last changed (seconds since the epoch).
+    fn set_mtime(&self, d: &Device, path: &str, secs: u64) -> Result<(), String> {
+        let _ = (path, secs);
+        Err(format!("{} cannot set file times", d.name))
+    }
+
     /// The signed-in user's home folder on the Device (ending in `/`).
     fn home_dir(&self, d: &Device) -> Result<String, String> {
         Err(format!("{} does not say where home is", d.name))
@@ -262,12 +275,90 @@ pub fn download_until(r: &dyn Remote, d: &Device, remote: &str, local: &Path, pr
     if let Some(dir) = local.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    let r = log_core::fs_util::write_whole_with(local, |out| r.read_file(d, remote, &mut StopWriter { out, stop }, progress).map_err(std::io::Error::other)).map_err(|e: std::io::Error| e.to_string());
-    if stop.load(std::sync::atomic::Ordering::SeqCst) && r.is_err() { Err(CANCELLED.into()) } else { r }
+    let res = log_core::fs_util::write_whole_with(local, |out| r.read_file(d, remote, &mut StopWriter { out, stop }, progress).map_err(std::io::Error::other)).map_err(|e: std::io::Error| e.to_string());
+    if stop.load(std::sync::atomic::Ordering::SeqCst) && res.is_err() {
+        return Err(CANCELLED.into());
+    }
+    res?;
+    // The copy keeps the time the file has on the Device.
+    if let Ok(v) = r.stat_many(d, &[remote.to_string()]) {
+        if let Some(Some((_, Some(secs)))) = v.into_iter().next() {
+            set_local_mtime(local, secs);
+        }
+    }
+    Ok(())
 }
 
 /// What a transfer stopped by Cancel ends with.
 pub const CANCELLED: &str = "Cancelled";
+
+/// How [`Remote::upload`] wrote a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wrote {
+    /// Through a `.part` file renamed when whole.
+    Whole,
+    /// Where it is: no `.part` file could be made next to it, or it is
+    /// another owner's (a rename would make it the uploader's).
+    InPlace,
+}
+
+/// `.<name>.<tag>.<ext>` in the folder of `path` (a path on the Device):
+/// the hidden file an upload writes first (`part`), or where the file it
+/// replaces waits meanwhile (`old`).
+pub fn beside(path: &str, tag: &str, ext: &str) -> String {
+    let dir = dir_of(path);
+    format!("{dir}.{}.{tag}.{ext}", &path[dir.len().min(path.len())..])
+}
+
+/// Six random hex digits: the tag of an upload's `.part` file, so two
+/// uploads of one file never share it.
+pub fn write_tag() -> String {
+    let mut b = [0u8; 3];
+    if getrandom::fill(&mut b).is_err() {
+        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
+        b = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
+    }
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// The mode an upload sets: that of the file it replaces, else the local
+/// file's (None on Windows: the Device's default then).
+pub fn mode_to_set(replaced: Option<u32>, local: Option<u32>) -> Option<u32> {
+    replaced.or(local).map(|m| m & 0o7777)
+}
+
+/// When the file `path` of this computer last changed (seconds since the
+/// epoch), and its mode (macOS, Linux; None on Windows).
+pub fn local_meta(path: &Path) -> (Option<u64>, Option<u32>) {
+    let Ok(m) = std::fs::metadata(path) else { return (None, None) };
+    let mtime = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs());
+    #[cfg(unix)]
+    let mode = {
+        use std::os::unix::fs::PermissionsExt;
+        Some(m.permissions().mode() & 0o7777)
+    };
+    #[cfg(not(unix))]
+    let mode = None;
+    (mtime, mode)
+}
+
+/// Sets when the file or folder `path` of this computer last changed; a
+/// failure is only noted in the log (the copy is there all the same).
+pub fn set_local_mtime(path: &Path, secs: u64) {
+    let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+    // Windows opens a folder only with backup semantics, and needs the right to write attributes.
+    #[cfg(windows)]
+    let f = {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().access_mode(0x0100).custom_flags(0x0200_0000).open(path)
+    };
+    #[cfg(not(windows))]
+    let f = std::fs::File::open(path);
+    let r = f.and_then(|f| f.set_times(std::fs::FileTimes::new().set_modified(t).set_accessed(t)));
+    if let Err(e) = r {
+        log::debug!("could not set the time of {}: {e}", path.display());
+    }
+}
 
 /// A file's size in bytes and when it last changed (seconds since the
 /// epoch, when known): [`Remote::stat_many`].
@@ -387,7 +478,7 @@ impl Remote for NotBuilt {
     fn delete(&self, d: &Device, _path: &str, _is_dir: bool) -> Result<(), String> {
         Err(not_built(d))
     }
-    fn upload(&self, d: &Device, _local: &Path, _remote: &str, _progress: &(dyn Fn(u64, u64) + Sync), _stop: &AtomicBool) -> Result<(), String> {
+    fn upload(&self, d: &Device, _local: &Path, _remote: &str, _progress: &(dyn Fn(u64, u64) + Sync), _stop: &AtomicBool) -> Result<Wrote, String> {
         Err(not_built(d))
     }
     fn read_file(&self, d: &Device, _remote: &str, _out: &mut dyn std::io::Write, _progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
@@ -420,7 +511,7 @@ impl Remote for Router {
     fn rename(&self, d: &Device, from: &str, to: &str) -> Result<(), String> {
         self.of(d).rename(d, from, to)
     }
-    fn upload(&self, d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<(), String> {
+    fn upload(&self, d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<Wrote, String> {
         self.of(d).upload(d, local, remote, progress, stop)
     }
     fn read_file(&self, d: &Device, remote: &str, out: &mut dyn std::io::Write, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
@@ -455,6 +546,9 @@ impl Remote for Router {
     }
     fn create_file(&self, d: &Device, path: &str) -> Result<(), String> {
         self.of(d).create_file(d, path)
+    }
+    fn set_mtime(&self, d: &Device, path: &str, secs: u64) -> Result<(), String> {
+        self.of(d).set_mtime(d, path, secs)
     }
     fn exists(&self, d: &Device, path: &str) -> Result<bool, String> {
         self.of(d).exists(d, path)
@@ -502,6 +596,20 @@ pub fn is_glob(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_upload_writes_a_hidden_part_file_beside_its_target() {
+        assert_eq!(beside("/srv/app/config.yaml", "a1b2c3", "part"), "/srv/app/.config.yaml.a1b2c3.part");
+        assert_eq!(beside("/srv/app/config.yaml", "a1b2c3", "old"), "/srv/app/.config.yaml.a1b2c3.old");
+        assert_eq!(write_tag().len(), 6);
+    }
+
+    #[test]
+    fn an_upload_keeps_the_mode_of_what_it_replaces() {
+        assert_eq!(mode_to_set(Some(0o100600), Some(0o644)), Some(0o600));
+        assert_eq!(mode_to_set(None, Some(0o755)), Some(0o755));
+        assert_eq!(mode_to_set(None, None), None);
+    }
 
     #[test]
     fn a_glob_reads_its_newest_files_first() {

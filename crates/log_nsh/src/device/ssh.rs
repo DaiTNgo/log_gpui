@@ -307,6 +307,17 @@ impl Remote for SshRemote {
         })
     }
 
+    fn set_mtime(&self, d: &Device, path: &str, secs: u64) -> Result<(), String> {
+        self.with_sftp(d, |sftp| {
+            let path = path.trim_end_matches('/').to_string();
+            async move {
+                let t = Some(secs.min(u32::MAX as u64) as u32);
+                let attrs = russh_sftp::protocol::FileAttributes { atime: t, mtime: t, ..russh_sftp::protocol::FileAttributes::empty() };
+                sftp.set_metadata(path, attrs).await.map_err(|e| e.to_string())
+            }
+        })
+    }
+
     fn create_file(&self, d: &Device, path: &str) -> Result<(), String> {
         use russh_sftp::protocol::OpenFlags;
         self.with_sftp(d, |sftp| {
@@ -336,34 +347,117 @@ impl Remote for SshRemote {
         })
     }
 
-    fn upload(&self, d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<(), String> {
+    fn upload(&self, d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<Wrote, String> {
+        use russh_sftp::protocol::{FileAttributes, OpenFlags};
         use std::io::Read;
         use tokio::io::AsyncWriteExt;
         let s = self.session(d)?;
         let mut file = std::fs::File::open(local).map_err(|e| e.to_string())?;
         let total = file.metadata().map(|m| m.len()).unwrap_or(0);
+        let (mtime, local_mode) = super::local_meta(local);
+        let shown = remote.rsplit('/').next().unwrap_or(remote).to_string();
         self.hub.handle().block_on(async {
             let sftp = s.open_sftp().await?;
-            let mut out = sftp.create(remote.to_string()).await.map_err(|e| e.to_string())?;
-            let mut buf = vec![0u8; 256 * 1024];
-            let mut done = 0u64;
-            loop {
-                if stop.load(Ordering::SeqCst) {
-                    let _ = out.shutdown().await;
-                    drop(out);
-                    // A half-written file is not left behind.
-                    let _ = sftp.remove_file(remote.to_string()).await;
-                    return Err(super::CANCELLED.to_string());
+            // A link is written through: the file it leads to is replaced, the link stays.
+            let mut target = remote.to_string();
+            if sftp.symlink_metadata(target.clone()).await.is_ok_and(|m| m.file_type().is_symlink()) {
+                let to = sftp.canonicalize(target.clone()).await.ok().filter(|t| !t.is_empty());
+                match to {
+                    Some(t) if sftp.metadata(t.clone()).await.is_ok() => target = t,
+                    _ => return Err(format!("{shown} is a link that leads nowhere")),
                 }
-                let n = file.read(&mut buf).map_err(|e| e.to_string())?;
-                if n == 0 {
-                    break;
-                }
-                out.write_all(&buf[..n]).await.map_err(|e| e.to_string())?;
-                done += n as u64;
-                progress(done, total);
             }
-            out.shutdown().await.map_err(|e| e.to_string())
+            let old = sftp.metadata(target.clone()).await.ok();
+            let temp = super::beside(&target, &super::write_tag(), "part");
+            let made = sftp.open_with_flags(temp.clone(), OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE).await;
+            let (mut out, in_place) = match made {
+                Ok(f) => {
+                    // Another owner's file keeps its owner: written where it is, not replaced.
+                    let mine = sftp.metadata(temp.clone()).await.ok().and_then(|m| m.uid);
+                    let other = matches!((old.as_ref().and_then(|o| o.uid), mine), (Some(a), Some(b)) if a != b);
+                    if other {
+                        drop(f);
+                        let _ = sftp.remove_file(temp.clone()).await;
+                        (sftp.open_with_flags(target.clone(), OpenFlags::WRITE | OpenFlags::TRUNCATE).await.map_err(|e| e.to_string())?, true)
+                    } else {
+                        (f, false)
+                    }
+                }
+                // No file can be made in the folder, but the file there may be written.
+                Err(_) if old.is_some() => (sftp.open_with_flags(target.clone(), OpenFlags::WRITE | OpenFlags::TRUNCATE).await.map_err(|e| e.to_string())?, true),
+                Err(e) => return Err(e.to_string()),
+            };
+            let written = if in_place { target.clone() } else { temp.clone() };
+            let copied: Result<(), String> = async {
+                let mut buf = vec![0u8; 256 * 1024];
+                let mut done = 0u64;
+                loop {
+                    if stop.load(Ordering::SeqCst) {
+                        return Err(super::CANCELLED.to_string());
+                    }
+                    let n = file.read(&mut buf).map_err(|e| e.to_string())?;
+                    if n == 0 {
+                        break;
+                    }
+                    out.write_all(&buf[..n]).await.map_err(|e| e.to_string())?;
+                    done += n as u64;
+                    progress(done, total);
+                }
+                out.shutdown().await.map_err(|e| e.to_string())
+            }
+            .await;
+            if let Err(e) = copied {
+                let _ = out.shutdown().await;
+                drop(out);
+                // Only the .part file goes; a file written in place is left as far as it got.
+                if !in_place {
+                    let _ = sftp.remove_file(temp.clone()).await;
+                }
+                return Err(e);
+            }
+            drop(out);
+            // Its time, and its mode (that of the file it replaces, else the local file's).
+            let mode = if in_place { None } else { super::mode_to_set(old.as_ref().and_then(|o| o.permissions), local_mode) };
+            let t = mtime.map(|m| m.min(u32::MAX as u64) as u32);
+            if mode.is_some() || t.is_some() {
+                let attrs = FileAttributes { permissions: mode, atime: t, mtime: t, ..FileAttributes::empty() };
+                if let Err(e) = sftp.set_metadata(written.clone(), attrs).await {
+                    log::debug!("could not set the time or mode of {written}: {e}");
+                }
+            }
+            if in_place {
+                return Ok(Wrote::InPlace);
+            }
+            let (sf, tp) = (&sftp, &temp);
+            let fail = |e: String| async move {
+                let _ = sf.remove_file(tp.clone()).await;
+                Err::<Wrote, String>(e)
+            };
+            if old.is_none() {
+                if let Err(e) = sftp.rename(temp.clone(), target.clone()).await {
+                    return fail(e.to_string()).await;
+                }
+                return Ok(Wrote::Whole);
+            }
+            // Replaced at once where the server can (OpenSSH can).
+            match sftp.posix_rename(temp.clone(), target.clone()).await {
+                Ok(true) => return Ok(Wrote::Whole),
+                Ok(false) => {}
+                Err(e) => return fail(e.to_string()).await,
+            }
+            // Else: the old file aside, the new one in its place, the old one gone.
+            let aside = super::beside(&target, &super::write_tag(), "old");
+            if let Err(e) = sftp.rename(target.clone(), aside.clone()).await {
+                return fail(e.to_string()).await;
+            }
+            if let Err(e) = sftp.rename(temp.clone(), target.clone()).await {
+                let _ = sftp.rename(aside.clone(), target.clone()).await;
+                return fail(e.to_string()).await;
+            }
+            if let Err(e) = sftp.remove_file(aside.clone()).await {
+                log::warn!("could not remove {aside} after replacing {target}: {e}");
+            }
+            Ok(Wrote::Whole)
         })
     }
 

@@ -156,9 +156,89 @@ pub fn free_local(to: &Path, name: &str) -> PathBuf {
     to.join(keep_both_name(name, |c| to.join(c).exists()))
 }
 
+/// The last part of a path of this computer, whether it is written with
+/// `\` (Windows) or `/`: the name a file gets on the Device.
+pub fn local_name(path: &str) -> String {
+    let p = path.trim_end_matches(['/', '\\']);
+    p.rsplit(['/', '\\']).next().unwrap_or(p).to_string()
+}
+
+/// The path of this computer a `file:` URL of a drop names, its `%xx`
+/// decoded. `windows`: `file:///C:/x` is `C:/x`, and `file://host/share/x`
+/// (a network folder) is `\\host\share\x`.
+pub fn path_of_file_url(url: &str, windows: bool) -> String {
+    let s = url.strip_prefix("file://").unwrap_or(url);
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    let p = String::from_utf8_lossy(&out).into_owned();
+    if !windows {
+        return p.strip_prefix("localhost/").map(|r| format!("/{r}")).unwrap_or(p);
+    }
+    let p = p.strip_prefix("localhost/").map(|r| format!("/{r}")).unwrap_or(p);
+    let d = p.as_bytes();
+    if d.len() >= 3 && d[0] == b'/' && d[1].is_ascii_alphabetic() && d[2] == b':' {
+        // `/C:/x`: the drive's path.
+        return p[1..].to_string();
+    }
+    if !p.starts_with('/') && !p.is_empty() && !(d.len() >= 2 && d[1] == b':') {
+        // `host/share/x`: a network folder.
+        return format!("\\\\{}", p.replace('/', "\\"));
+    }
+    p
+}
+
+/// A Device's name as a folder name on any system: what Windows does not
+/// take in a name (`\ / : * ? " < > |` and control characters) becomes
+/// `-`, and dots and spaces at the end go.
+pub fn folder_name(name: &str) -> String {
+    let s: String = name.chars().map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { '-' } else { c }).collect();
+    let s = s.trim_end_matches(['.', ' ']).trim_start();
+    if s.is_empty() { "device".to_string() } else { s.to_string() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_local_name_is_its_last_part_with_either_slash() {
+        assert_eq!(local_name("C:\\Users\\me\\logs\\app.log"), "app.log");
+        assert_eq!(local_name("/Users/me/app.log"), "app.log");
+        assert_eq!(local_name("D:\\build\\conf\\"), "conf");
+        assert_eq!(local_name("/Users/me/conf/"), "conf");
+        assert_eq!(local_name("app.log"), "app.log");
+    }
+
+    #[test]
+    fn a_file_url_is_a_path_on_each_system() {
+        assert_eq!(path_of_file_url("file:///Users/me/a%20b.log", false), "/Users/me/a b.log");
+        assert_eq!(path_of_file_url("file://localhost/Users/me/a.log", false), "/Users/me/a.log");
+        assert_eq!(path_of_file_url("file:///C:/Users/me/app.log", true), "C:/Users/me/app.log");
+        assert_eq!(path_of_file_url("file:///D:/build/conf", true), "D:/build/conf");
+        assert_eq!(path_of_file_url("file://server/share/logs/app.log", true), "\\\\server\\share\\logs\\app.log");
+        assert_eq!(path_of_file_url("file://localhost/C:/x.log", true), "C:/x.log");
+    }
+
+    #[test]
+    fn a_device_name_is_a_folder_name_everywhere() {
+        assert_eq!(folder_name("prod-2"), "prod-2");
+        assert_eq!(folder_name("10.0.0.5:2222"), "10.0.0.5-2222");
+        assert_eq!(folder_name("a/b\\c*?"), "a-b-c--");
+        assert_eq!(folder_name("box. "), "box");
+        assert_eq!(folder_name("..."), "device");
+    }
 
     fn e(name: &str, is_dir: bool, size: u64, modified: u64) -> FileEntry {
         FileEntry { name: name.into(), is_dir, size, modified: Some(modified), ..FileEntry::default() }

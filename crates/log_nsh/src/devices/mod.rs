@@ -1057,8 +1057,8 @@ pub fn download_ended(path: &Path) {
     SAVING.lock().unwrap().retain(|p| p != path);
 }
 
-/// Downloads to ~/Downloads, never over a file that is there: each file is
-/// saved under a name no file has yet, which the note says.
+/// Downloads to `<Download folder>/<Device>/`, never over a file that is
+/// there: each file is saved under a name no file has yet, which the note says.
 pub fn download(w: Ws, name: &str, files: Vec<String>) {
     xfer::download(w, name, files, None);
 }

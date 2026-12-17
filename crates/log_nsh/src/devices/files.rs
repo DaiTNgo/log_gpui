@@ -133,24 +133,9 @@ fn footer(w: Ws, name: String) -> View {
         .child(bar_btn(ic::RIGHT_DOCK, format!("Hide the right dock  {}", crate::palette_ui::key_label("mod+alt+b")), "dev-hide-dock", || true, move || devs.update(&n, |rt| rt.dock = false)))
 }
 
-/// A `file:` URL of a drop, as a path.
+/// A `file:` URL of a drop, as a path of this computer.
 fn path_of_uri(uri: &str) -> PathBuf {
-    let s = uri.strip_prefix("file://").unwrap_or(uri);
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                out.push(v);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    PathBuf::from(String::from_utf8_lossy(&out).to_string())
+    PathBuf::from(super::files_view::path_of_file_url(uri, cfg!(windows)))
 }
 
 fn tool(path: &'static str, tip: String, id: &'static str, enabled: bool, on: bool, go: impl Fn() + 'static) -> View {
@@ -1742,7 +1727,7 @@ fn transfers_panel(w: Ws, name: String) -> View {
             let state = match (&t.error, t.finished) {
                 _ if t.cancelled => format!("Cancelled{files}"),
                 (Some(e), _) => format!("Failed: {e}"),
-                (None, true) => format!("{}{files}", if t.up { "Uploaded" } else { "Saved" }),
+                (None, true) => format!("{}{files}{}", if t.up { "Uploaded" } else { "Saved" }, if t.note.is_empty() { String::new() } else { format!(" · {}", t.note) }),
                 (None, false) if t.waiting || (t.done == 0 && t.files.is_none()) => "Waiting".to_string(),
                 (None, false) => match (t.speed(super::now_ms()), t.files.is_some() && t.total > 0) {
                     (Some(b), true) => format!("{pct}%{files} · {}/{} · {}/s", format_bytes(t.done), format_bytes(t.total), format_bytes(b)),

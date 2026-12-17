@@ -217,7 +217,7 @@ fn devices_dock_and_device_tab() {
     settle(&mut app, 150);
     assert!(has(&app, "Follow in a Log Space") && has(&app, "Open a copy") && has(&app, "Download") && has(&app, "Delete…"), "{:?}", texts(&app));
     app.press("id:dev-m-download").unwrap();
-    until(&mut app, "downloaded", |_| root.join("downloads/app.log.1").exists());
+    until(&mut app, "downloaded", |_| root.join("downloads/prod-2/app.log.1").exists());
 
     // ---- Dropping a file uploads it; Transfers does not take over the dock, the status bar says it.
     let local = root.join("build.tar.gz");

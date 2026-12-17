@@ -4,7 +4,7 @@
 //! ([`Clash`]), and the walk of a recursive Delete.
 
 use super::*;
-use super::files_view::{free_local, keep_both_name};
+use super::files_view::{free_local, keep_both_name, local_name};
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::atomic::AtomicBool;
@@ -61,6 +61,9 @@ struct Failed {
     files: Vec<(bool, PathBuf, String, u64)>,
     root: PathBuf,
 }
+
+/// What an upload row adds when a file was written in place.
+pub const IN_PLACE: &str = "written in place";
 
 /// A folder's row shows its bytes at most this often.
 const SHOW_EVERY_MS: u64 = 100;
@@ -170,7 +173,8 @@ fn start(w: Ws, name: &str, j: Job) {
                     let _ = ptx.send((a, b));
                 };
                 let remote = device::remote();
-                if up { remote.upload(&d, &l2, &r2, &progress, &stop) } else { device::download_until(&*remote, &d, &r2, &l2, &progress, &stop) }
+                // Ok(true): written in place (no `.part` file could be made beside it).
+                if up { remote.upload(&d, &l2, &r2, &progress, &stop).map(|w| w == device::Wrote::InPlace) } else { device::download_until(&*remote, &d, &r2, &l2, &progress, &stop).map(|()| false) }
             })
             .await
             .unwrap_or_else(|e| Err(e.to_string()));
@@ -181,6 +185,14 @@ fn start(w: Ws, name: &str, j: Job) {
                 }
             }
             QUEUES.with(|q| q.borrow_mut().entry(name.clone()).or_default().running -= 1);
+            if r == Ok(true) {
+                w.dev.update(&name, |rt| {
+                    if let Some(t) = rt.transfers.iter_mut().find(|t| t.id == tid) {
+                        t.note = IN_PLACE.to_string();
+                    }
+                });
+            }
+            let r = r.map(|_| ());
             if r.as_ref().is_err_and(|e| e != device::CANCELLED) {
                 FAILED.with(|f| f.borrow_mut().entry(tid).or_default().files.push((up, local, remote_path, size)));
             }
@@ -358,7 +370,7 @@ pub fn retry(w: Ws, name: &str, tid: u64) {
 /// One file, as its own Transfer row.
 pub fn file(w: Ws, name: &str, up: bool, local: PathBuf, remote_path: String, then: impl FnOnce(Result<PathBuf, String>) + 'static) {
     let what = if up {
-        format!("{} → {name}:{}", base(&local.display().to_string()), device::dir_of(&remote_path))
+        format!("{} → {name}:{}", local_name(&local.display().to_string()), device::dir_of(&remote_path))
     } else {
         // The file as saved: a download may get another name than it has on the Device.
         format!("{name}:{remote_path} → {}", local.display())
@@ -521,7 +533,7 @@ pub fn upload(w: Ws, name: &str, paths: Vec<PathBuf>, dir: String) {
                 // What the folder holds now: a name taken, and its size and time.
                 let here: Vec<FileEntry> = r.list(&d, &d2).unwrap_or_default();
                 for p in paths {
-                    let b = base(&p.display().to_string());
+                    let b = local_name(&p.display().to_string());
                     if p.is_dir() {
                         let top = format!("{d2}{b}/");
                         let (dirs, files) = local_tree(&p);
@@ -546,7 +558,13 @@ pub fn upload(w: Ws, name: &str, paths: Vec<PathBuf>, dir: String) {
                                 go.push((local, remote, size));
                             }
                         }
-                        folders.push((p.clone(), top, go, errs.into_iter().next()));
+                        // The folders' times, set once their files are in (innermost first).
+                        let mut times: Vec<(String, u64)> = dirs.iter().filter_map(|sub| device::local_meta(&p.join(sub.trim_end_matches('/'))).0.map(|t| (format!("{top}{sub}"), t))).collect();
+                        times.sort_by_key(|(path, _)| std::cmp::Reverse(path.matches('/').count()));
+                        if let Some(t) = device::local_meta(&p).0 {
+                            times.push((top.clone(), t));
+                        }
+                        folders.push((p.clone(), top, go, errs.into_iter().next(), times));
                     } else {
                         let remote = format!("{d2}{b}");
                         if let Some(e) = here.iter().find(|e| e.name == b && !e.is_dir) {
@@ -565,13 +583,33 @@ pub fn upload(w: Ws, name: &str, paths: Vec<PathBuf>, dir: String) {
                 let dir = dir.clone();
                 file(w, &n, true, local, remote, move |r| ended_one(w, &n2, true, &dir, r));
             }
-            for (local, top, files, err) in folders {
+            for (local, top, files, err, times) in folders {
                 if let Some(e) = err {
                     w.say(format!("Could not make {top}: {e}"));
                 }
-                let what = format!("{}/ → {n}:{}", base(&local.display().to_string()), dir);
+                let what = format!("{}/ → {n}:{}", local_name(&local.display().to_string()), dir);
                 let (n2, dir2) = (n.clone(), dir.clone());
-                folder(w, &n, true, what, local, files, Box::new(move |r| ended_one(w, &n2, true, &dir2, r.map(|_| PathBuf::new()))));
+                folder(w, &n, true, what, local, files, Box::new(move |r| {
+                    if r.as_ref().is_err_and(|e| e == device::CANCELLED) {
+                        return ended_one(w, &n2, true, &dir2, r);
+                    }
+                    let (n3, dir3) = (n2.clone(), dir2.clone());
+                    let Some(d) = w.dev.get(&n2) else { return };
+                    w.root.run(|| {
+                        spawn(async move {
+                            let _ = blocking(move || {
+                                let remote = device::remote();
+                                for (path, t) in times {
+                                    if let Err(e) = remote.set_mtime(&d, &path, t) {
+                                        log::debug!("could not set the time of {path}: {e}");
+                                    }
+                                }
+                            })
+                            .await;
+                            ended_one(w, &n3, true, &dir3, r.map(|_| PathBuf::new()));
+                        })
+                    });
+                }));
             }
             if !clashes.is_empty() {
                 w.dev.update(&n, |rt| rt.clashes.extend(clashes));
@@ -587,13 +625,14 @@ pub fn upload(w: Ws, name: &str, paths: Vec<PathBuf>, dir: String) {
 // ----- downloads ----------------------------------------------------------------
 
 /// Downloads the files and folders `items` (full paths, a folder ending in
-/// `/`) of the Device. `to` None: into the Download folder, each under a
-/// name nothing there has. `to` Some (Download to…): into that folder, a
+/// `/`) of the Device. `to` None: into `<Download folder>/<Device>/`, each
+/// under a name nothing there has. `to` Some (Download to…): into that folder, a
 /// name already there asked about, a folder there merged.
 pub fn download(w: Ws, name: &str, items: Vec<String>, to: Option<PathBuf>) {
     let Some(d) = w.dev.get(name) else { return };
     let ask = to.is_some();
-    let to = to.unwrap_or_else(super::downloads_dir);
+    // A quick download goes to a folder of the Device's own in the Download folder.
+    let to = to.unwrap_or_else(|| super::downloads_dir().join(super::files_view::folder_name(name)));
     let (files, dirs): (Vec<String>, Vec<String>) = items.into_iter().partition(|p| !p.ends_with('/'));
     // Files: one row each, as before.
     let targets = if ask { files.iter().map(|f| to.join(base(f))).collect() } else { super::targets_numbered(&to, &files) };
@@ -639,12 +678,16 @@ pub fn download(w: Ws, name: &str, items: Vec<String>, to: Option<PathBuf>) {
                         let tree = r.walk(&d, &top);
                         let mut go = Vec::new();
                         let mut clashes = Vec::new();
+                        let mut times: Vec<(PathBuf, u64)> = Vec::new();
                         let made = std::fs::create_dir_all(&root);
                         if let Ok(tree) = &tree {
                             for (rel, e) in tree {
                                 let local = root.join(rel.trim_end_matches('/'));
                                 if e.is_dir {
                                     let _ = std::fs::create_dir_all(&local);
+                                    if let Some(t) = e.modified {
+                                        times.push((local.clone(), t));
+                                    }
                                 } else if ask && local.exists() {
                                     clashes.push(ClashItem { up: false, local, remote: format!("{top}{rel}"), remote_meta: Some((e.size, e.modified)) });
                                 } else {
@@ -653,13 +696,15 @@ pub fn download(w: Ws, name: &str, items: Vec<String>, to: Option<PathBuf>) {
                             }
                         }
                         let err = tree.err().or(made.err().map(|e| e.to_string()));
-                        (top, root, go, clashes, err)
+                        // Innermost first: a file written into a folder changes its time.
+                        times.sort_by_key(|(p, _)| std::cmp::Reverse(p.components().count()));
+                        (top, root, go, clashes, err, times)
                     })
                     .collect::<Vec<_>>()
             })
             .await
             .unwrap_or_default();
-            for (top, root, go, clashes, err) in plan {
+            for (top, root, go, clashes, err, times) in plan {
                 if let Some(e) = err {
                     w.say(format!("Could not download {}: {e}", base(&top)));
                     continue;
@@ -667,7 +712,12 @@ pub fn download(w: Ws, name: &str, items: Vec<String>, to: Option<PathBuf>) {
                 let what = format!("{n}:{top} → {}", crate::picker::tilde(&root));
                 let (n2, top2) = (n.clone(), top.clone());
                 folder(w, &n, false, what, root, go, Box::new(move |r| match r {
-                    Ok(saved) => w.say(format!("Saved {n2}:{top2} as {}", crate::picker::tilde(&saved))),
+                    Ok(saved) => {
+                        for (p, t) in &times {
+                            device::set_local_mtime(p, *t);
+                        }
+                        w.say(format!("Saved {n2}:{top2} as {}", crate::picker::tilde(&saved)))
+                    }
                     Err(e) if e == device::CANCELLED => {}
                     Err(e) => w.say(format!("Could not download {}: {e}", base(&top2))),
                 }));

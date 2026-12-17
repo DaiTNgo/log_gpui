@@ -62,6 +62,11 @@ pub struct FakeRemote {
     links: Mutex<HashMap<String, String>>,
     /// Files and folders [`Remote::delete`], [`Remote::chmod`] and [`Remote::upload`] refuse ("Permission denied").
     refused: Mutex<std::collections::HashSet<String>>,
+    /// Files [`Remote::upload`] writes in place ([`Wrote::InPlace`]), as when
+    /// no `.part` file can be made next to them.
+    in_place: Mutex<std::collections::HashSet<String>>,
+    /// Upload fails ("Connection lost") once this many bytes are written.
+    upload_cut: Mutex<Option<u64>>,
     /// The Terminal's own shells ([`Remote::pipe`]) running now.
     pipes: Arc<Mutex<Vec<FakePipe>>>,
     /// How many Terminal shells were started, ever.
@@ -168,6 +173,26 @@ impl FakeRemote {
     /// [`Remote::delete`], [`Remote::chmod`] and [`Remote::upload`] of `path` fail from now on.
     pub fn refuse(&self, path: &str) {
         self.refused.lock().unwrap().insert(path.trim_end_matches('/').to_string());
+    }
+
+    /// Uploads of `path` are written in place from now on ([`Wrote::InPlace`]).
+    pub fn write_in_place(&self, path: &str) {
+        self.in_place.lock().unwrap().insert(path.to_string());
+    }
+
+    /// Every upload loses its connection halfway (`true`), or not.
+    pub fn cut_uploads(&self, cut: bool) {
+        *self.upload_cut.lock().unwrap() = cut.then_some(0);
+    }
+
+    /// Sets the permission bits of `path`, as a `chmod` on the Device would.
+    pub fn set_perm(&self, path: &str, mode: u32) {
+        self.perms.lock().unwrap().insert(path.trim_end_matches('/').to_string(), mode & 0o7777);
+    }
+
+    /// When the file `path` last changed (seconds since the epoch).
+    pub fn mtime_of(&self, path: &str) -> Option<u64> {
+        self.mtimes.lock().unwrap().get(path).copied()
     }
 
     /// Deletes a file (its folders stay).
@@ -781,6 +806,11 @@ impl Remote for FakeRemote {
         Ok(format!("/home/{}/", d.user))
     }
 
+    fn set_mtime(&self, _d: &Device, path: &str, secs: u64) -> Result<(), String> {
+        self.mtimes.lock().unwrap().insert(path.to_string(), secs);
+        Ok(())
+    }
+
     fn create_file(&self, _d: &Device, path: &str) -> Result<(), String> {
         if self.has(path) {
             return Err(format!("{} already exists", path.rsplit('/').next().unwrap_or(path)));
@@ -825,7 +855,10 @@ impl Remote for FakeRemote {
         Ok(())
     }
 
-    fn upload(&self, _d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<(), String> {
+    /// As [`Remote::upload`] on SSH: a file there is replaced only once the
+    /// new one is whole (a Cancel or a cut leaves it as it was), the local
+    /// file's time is kept, and a new file gets the local file's mode.
+    fn upload(&self, _d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<Wrote, String> {
         if self.down.load(Ordering::SeqCst) {
             return Err("Connection lost".into());
         }
@@ -836,6 +869,9 @@ impl Remote for FakeRemote {
         let bytes = std::fs::read(local).map_err(|e| e.to_string())?;
         let n = bytes.len() as u64;
         progress(n / 2, n);
+        if self.upload_cut.lock().unwrap().is_some_and(|at| at <= n) {
+            return Err("Connection lost".into());
+        }
         // Slept in steps: a Cancel ends it soon, and nothing is written.
         let until = std::time::Instant::now() + std::time::Duration::from_millis(self.upload_ms.load(Ordering::SeqCst));
         while std::time::Instant::now() < until {
@@ -844,10 +880,20 @@ impl Remote for FakeRemote {
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+        let new = !self.files.lock().unwrap().contains_key(remote);
         self.files.lock().unwrap().insert(remote.to_string(), bytes);
-        self.touch(remote);
+        let (mtime, mode) = super::local_meta(local);
+        match mtime {
+            Some(t) => {
+                self.mtimes.lock().unwrap().insert(remote.to_string(), t);
+            }
+            None => self.touch(remote),
+        }
+        if let (true, Some(m)) = (new, mode) {
+            self.perms.lock().unwrap().insert(remote.to_string(), m & 0o7777);
+        }
         progress(n, n);
-        Ok(())
+        Ok(if self.in_place.lock().unwrap().contains(remote) { Wrote::InPlace } else { Wrote::Whole })
     }
 
     /// Half of the file, then (unless [`FakeRemote::cut_reads`] drops the
