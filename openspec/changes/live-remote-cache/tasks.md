@@ -115,9 +115,9 @@ Build: không chạy `cargo build`/`check`/`run` (AGENTS.md). Mỗi nhóm chỉ 
   - Warm Tab (Remote File giữ Line Index trên Remote Cache, source Paused);
   - quy tắc 43 (nói rõ Local Live File còn giữ dòng trong memory nếu Open Question 4 thành ticket riêng);
   - Remote Cache (thư mục theo lần chạy và theo Log Space nếu cần nói).
-- [ ] 6.3 Ghi chú cuối `openspec/changes/live-tab-watch/tasks.md`: dòng "log_nsh chưa có Remote Cache" trỏ tới change này.
+- [x] 6.3 Ghi chú cuối `openspec/changes/live-tab-watch/tasks.md`: dòng "log_nsh chưa có Remote Cache" trỏ tới change này.
   - Ticket `.scratch/devices-review/issues/15`: Status và Comment.
-- [ ] 6.4 Chạy lại các test Live liên quan một lượt: `live`, `live_rule44`, `live_watch`, `live_edit`, `live_bookmarks`, `live_rotated_files`, `live_save_output`, `live_starting_time`, `spaces_sidebar_live_batch`, `remove_space`, `cache_folder`, `remote_cache_test`.
+- [x] 6.4 Chạy lại các test Live liên quan một lượt: `live`, `live_rule44`, `live_watch`, `live_edit`, `live_bookmarks`, `live_rotated_files`, `live_save_output`, `live_starting_time`, `spaces_sidebar_live_batch`, `remove_space`, `cache_folder`, `remote_cache_test`.
   - GUI smoke với sshd thử (rời tab, ghi thêm, quay lại) chỉ khi người dùng yêu cầu.
 
 ## Ghi chú khi làm (2026-12-18)

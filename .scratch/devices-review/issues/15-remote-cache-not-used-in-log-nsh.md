@@ -1,6 +1,6 @@
 # 15: log_nsh has no Remote Cache
 
-**Status:** in-progress (OpenSpec live-remote-cache written; build next)
+**Status:** in-progress (built on branch claude/reverent-napier-d68ef4; measurements and CONTEXT.md left)
 
 **Blocked by:** None
 
@@ -28,3 +28,5 @@ Wire log_core's `RemoteCache` into log_nsh's Live sources (Remote File and Remot
 - Dormant keeps a sleeping `LiveSpace` (sources closed, Line Index dropped, lines after the last Checkpoint cut), then reopens through `ResumeFrom` from that Checkpoint.
 
 Open questions for the user are at the end of design.md (Load more, the Warm Tab wording, the default Live Window, Local Live File, Gone files, the same file in two spaces). Build next.
+
+2026-12-18: built (`openspec/changes/live-remote-cache`, tasks 1–5 and 6.3). Remote File and Remote Command lines go through `RemoteCache`; a Dormant Remote tab sleeps on its cache and reads on from its checkpoint (headless test `tests/live_dormant_cache.rs`). A Log Space with a Local Live File, Browser Console or Logcat still goes Dormant the old way. Left: the 6.1 measurements, and CONTEXT.md once Open Questions 2 and 4 are answered.

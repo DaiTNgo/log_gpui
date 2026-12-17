@@ -49,6 +49,6 @@
 
 - Đã merge vào main (87653594, 2026-12-15). 21/21 bộ test liên quan pass trên main.
 - Còn mở: 1.2 (đo `stat`), 4.2 (GUI smoke).
-- Khác spec: thông báo bằng tiếng Anh như phần còn lại của app ("Already 3 tabs on Watch — turn Watch off on one of them first"). log_nsh chưa có Remote Cache (`.scratch/devices-review/issues/15`): tab Live thành Dormant theo lại từ Starting Time / dòng cuối, dòng ngoài Live Window ghi trong lúc Dormant không được đọc lại; tab Live Warm giữ dòng trong bộ nhớ, tính vào budget.
+- Khác spec: thông báo bằng tiếng Anh như phần còn lại của app ("Already 3 tabs on Watch — turn Watch off on one of them first"). log_nsh chưa có Remote Cache (`.scratch/devices-review/issues/15`; đã làm trong `openspec/changes/live-remote-cache`, 2026-12-18): tab Live thành Dormant theo lại từ Starting Time / dòng cuối, dòng ngoài Live Window ghi trong lúc Dormant không được đọc lại; tab Live Warm giữ dòng trong bộ nhớ, tính vào budget.
 - Agent Tab Warm vẫn giữ kết nối tới Device (source chỉ bị tạm dừng) cho tới khi thành Dormant.
 - Sửa thêm: tick Default Logs của picker không còn thắng đường dẫn gõ tiếp (commit f5e08fa2).

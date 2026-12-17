@@ -127,7 +127,7 @@
   - Làm task 12.1 của `line-offset-index`, và đánh dấu task 9.4 của change đó đã được thay bằng change này.
   - Đã làm (phần Remote): bỏ cờ `remote_cache_enabled`/`remote_cache_index`, code giai đoạn 1 (mirror vào `LiveBuffer` khi rời tab, `LiveBuffer::restore`, `RemoteCache::write_snapshot`/`read_lines`, `live.checkpoints`), đường lùi về RAM khi mở tab và các nhánh RAM của Load more, Clear, Back to Live Window, đổi Live Window. Remote File và Remote Command chỉ còn đi qua cache; khi cache bị một cửa sổ app khác giữ hoặc đĩa lỗi, tab báo lý do và không đọc. Hai test so với đường RAM (`cached_remote_app_test`) so với kết quả cố định trong `tests/golden/cached_remote_app/`, ghi từ đường cache và kiểm lại trên code trước khi bỏ đường RAM.
   - Phần còn lại (đường giữ dòng của file local, `ParsedFile::entries/lines`, `FileEntries::Held`, `LiveBuffer`) đã bỏ cùng task 12.1 của `line-offset-index`; task 9.4 của change đó đánh dấu đã được thay bằng change này.
-- [ ] 9.4 Đo bằng `perf_probe` và `mem_probe` với một Remote File 1.000.000 dòng (sshd thử): RSS, thời gian mở lại tab, thời gian index lại khi chèn hoặc cắt. Ghi vào design.md.
+- [ ] 9.4 (Được thay bằng task 6.1 của `openspec/changes/live-remote-cache`.) Đo bằng `perf_probe` và `mem_probe` với một Remote File 1.000.000 dòng (sshd thử): RSS, thời gian mở lại tab, thời gian index lại khi chèn hoặc cắt. Ghi vào design.md.
 - [x] 9.5 Cập nhật CONTEXT.md:
   - thêm thuật ngữ Remote Cache;
   - sửa Live Window;
