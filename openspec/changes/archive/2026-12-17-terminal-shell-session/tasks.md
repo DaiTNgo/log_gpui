@@ -51,7 +51,7 @@
 - [x] 7.4 `tests/terminal_shell.rs`: prompt ghi thư mục; Tab một kết quả, nhiều kết quả + danh sách, Enter nhận gợi ý, alias của shell riêng, offline, kết quả về muộn bị bỏ, dòng `/` không đổi
   - Chưa có test giao diện cho: alias từ file rc (fake không có rc; bản chạy shell thật trong `term_shell::tests::real_shells_speak_the_protocol` chạy không rc), hai Device hai shell, và rc treo (chờ 10 giây). Đường rơi về chạy riêng chỉ được test với shell fish.
 - [x] 7.5 Chạy `cargo test --test terminal` và `cargo test --test terminal_ask_stop` (chỉ những test này)
-- [ ] 7.6 Thử tay trên Device SSH thật: bash, zsh có oh-my-zsh, dash
+- [x] 7.6 Thử tay trên Device SSH thật: bash, zsh có oh-my-zsh, dash (người dùng thử trên phungthi, 2026-12-18)
 
 ## 8. Tài liệu
 
