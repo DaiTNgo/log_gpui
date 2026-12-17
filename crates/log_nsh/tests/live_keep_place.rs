@@ -200,5 +200,29 @@ fn the_line_in_view_stays_while_rows_move_under_it() {
     settle(&mut app, 300);
     assert!(in_sight(&app, "text:api app 33") && shows(&app, "id:live-following"), "still at the newest row: {:?}", texts(&app));
 
+    // ---- The File View of app.log (it holds app 14..33): scrolled up, its top line stays across a trim.
+    app.press("id:space-1-file-0").unwrap();
+    until(&mut app, "app's File View", |a| rows_are(a, 20) && !has(a, "api wrk 4"));
+    app.wheel("id:grid", point(Points(0.0), Points(-5000.0))).unwrap();
+    settle(&mut app, 200);
+    for _ in 0..30 {
+        if top_row(&app).1 == "api app 18" {
+            break;
+        }
+        app.wheel("id:grid", point(Points(0.0), Points(row_h))).unwrap();
+        settle(&mut app, 100);
+    }
+    let (view_top, view_msg) = top_row(&app);
+    assert_eq!(view_msg, "api app 18", "app 18 at the top of the File View");
+    assert!(view_top > 0 && shows(&app, "id:live-follow"), "scrolled up in the File View: row {view_top}");
+    let (y_view, y_next) = (y_of(&app, &view_msg), y_of(&app, "api app 20"));
+    // Four more lines: app 14..17 leave the Live Window, above the line at the top.
+    fake.grow(APP, &app_lines(34, 38));
+    assert_eq!(new_rows(&app), None, "nothing new yet: {:?}", texts(&app));
+    until(&mut app, "File View built again", |a| new_rows(a).as_deref() == Some("Follow ↓ 4 new"));
+    settle(&mut app, 300);
+    assert_eq!((y_of(&app, &view_msg), y_of(&app, "api app 20")), (y_view, y_next), "the File View did not jump when older lines left");
+    assert_eq!(top_row(&app).1, view_msg, "the same line at the top of the File View");
+
     let _ = std::fs::remove_dir_all(&root);
 }
