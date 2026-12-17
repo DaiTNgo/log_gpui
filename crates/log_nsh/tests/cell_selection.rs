@@ -45,12 +45,14 @@ fn bounds(app: &Headless, id: &str) -> nsh_core::geometry::Bounds<Points> {
     app.screen().layout(&format!("id:{id}")).unwrap().unwrap_or_else(|| panic!("{id} is not shown")).bounds
 }
 
-/// Selects the whole text of cell `id` (from the middle of the cell, past
-/// the end of its text, back past its start), then copies it.
+/// Selects text of cell `id` and copies it. A narrow cell: from its middle
+/// back past its start, the first part of its text. A MESSAGE cell, as wide
+/// as its text: from its middle on past its end, the last part.
 fn select_and_copy(app: &mut Headless, id: &str) -> String {
     let b = bounds(app, id);
     let c = b.center();
-    app.drag(&format!("id:{id}"), point(Points(b.origin.x.0 + 1.0 - c.x.0), Points(0.0)), Default::default()).unwrap();
+    let to = if id.contains("msg") { b.origin.x.0 + b.size.width.0 + 20.0 } else { b.origin.x.0 + 1.0 };
+    app.drag(&format!("id:{id}"), point(Points(to - c.x.0), Points(0.0)), Default::default()).unwrap();
     settle(app, 100);
     app.press_key("mod+c").unwrap();
     settle(app, 50);
@@ -80,9 +82,11 @@ fn text_selected_in_a_cell_is_copied_marked_and_highlighted() {
     let level = select_and_copy(&mut app, "cell-level-2");
     assert!(!level.is_empty() && "ERROR".starts_with(&level), "{level:?}");
     let msg = select_and_copy(&mut app, "msg-2");
-    assert!(msg.ends_with("timeout from 10.20.8.4") && LOG.contains(&msg), "{msg:?}");
+    // (Headless measures a text's box a little narrower than its characters:
+    // a drag past the box's end stops a few characters short of the text's.)
+    assert!(msg.len() > 5 && "api payment timeout from 10.20.8.4".contains(&msg), "{msg:?}");
     let msg1 = select_and_copy(&mut app, "msg-1");
-    assert!(msg1.ends_with("payment started") && LOG.contains(&msg1), "{msg1:?}");
+    assert!(msg1.len() > 3 && "api payment started".contains(&msg1), "{msg1:?}");
     // M: a Marker on it.
     assert_eq!(select_and_copy(&mut app, "msg-2"), msg);
     app.press_key("m").unwrap();

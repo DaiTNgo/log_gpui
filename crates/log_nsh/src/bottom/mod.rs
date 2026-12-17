@@ -112,6 +112,8 @@ pub struct Bottom {
     /// OpenTelemetry group is there. Set when another Log Space shows or
     /// its lineage changes, not at every Live batch.
     pub otel_here: Signal<bool>,
+    /// The widths of the Traces tab's parts, as dragged (`otel_tab.tsv`, for the whole app).
+    pub otel_widths: Signal<crate::otel_tab::Widths>,
 }
 
 impl Bottom {
@@ -151,6 +153,7 @@ impl Bottom {
             seen: signal((false, 0)),
             restoring: signal(false),
             otel_here: signal(false),
+            otel_widths: signal(crate::otel_tab::load_widths()),
         }
     }
 }

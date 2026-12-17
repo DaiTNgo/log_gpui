@@ -533,9 +533,12 @@ pub(crate) fn cell(body: Text, w: f32) -> Text {
     body.w(px(w)).flex_none().px(px(sp::MD)).overflow_hidden().truncate()
 }
 
-/// The MESSAGE cell: the painted text itself, taking what the columns leave.
+/// The MESSAGE cell: the painted text itself, as wide as its text (never
+/// stretched over the row). The renderer draws a text into a picture as wide
+/// as its view: stretched to the widest MESSAGE of the file (100,000 points
+/// for one long line), every row cost tens of MB however short its own text.
 pub(crate) fn message_cell(body: Text) -> Text {
-    body.flex_1().px(px(sp::MD)).overflow_hidden()
+    body.flex_none().px(px(sp::MD))
 }
 
 /// Markers and Text Highlights of a cell: `paint` (bytes of the stored
@@ -714,9 +717,25 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
             (true, true) => r.line_syntax(),
             (true, false) => r.message_syntax(),
         };
-        let body = painted_message(msg, font::MONO, &syn, hl, selected, || if in_pane { format!("fp-{}", n + 1) } else { format!("hit-{n}") }, &marks(at, msg), finds);
+        let hit_id = || if in_pane { format!("fp-{}", n + 1) } else { format!("hit-{n}") };
         let id = || if in_pane { format!("fp-msg-{}", n + 1) } else { format!("msg-{}", n + 1) };
-        row = row.child(text_cell(message_cell(body).row_id(id), w, n, named("msg".into()), text, at));
+        if msg.len() <= crate::search::PIECES_AFTER {
+            let body = painted_message(msg, font::MONO, &syn, hl, selected, hit_id, &marks(at, msg), finds);
+            row = row.child(text_cell(message_cell(body).row_id(id), w, n, named("msg".into()), text, at));
+        } else {
+            // A long MESSAGE, whole, in pieces side by side: only the pieces in sight are drawn
+            // (`search::painted_pieces`). Each is selectable on its own, at its place in the line.
+            let base = at.resolve(r.raw.as_str(), msg);
+            let mut cell_v = view().flex_none().h_full().flex_row().items_center().px(px(sp::MD)).row_id(id);
+            for (range, body) in crate::search::painted_pieces(msg, font::MONO, &syn, hl, selected, hit_id, &marks(at, msg), finds) {
+                let (shown, place) = match base {
+                    Some(b) => (CellText::Of(r.raw.clone(), Cell::Line { at: (b + range.start) as u32, len: range.len() as u32 }), CellAt::At(b + range.start)),
+                    None => (CellText::Name(msg[range].into()), CellAt::Outside),
+                };
+                cell_v = cell_v.child(text_cell(body.flex_none(), w, n, named("msg".into()), shown, place));
+            }
+            row = row.child(cell_v);
+        }
     }
     row
 }
