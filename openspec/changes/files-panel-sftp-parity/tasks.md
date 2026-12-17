@@ -65,19 +65,19 @@
 
 ## 7c. Hành vi quen thuộc (sau UX review)
 
-- [ ] 7c.1 Menu chuột phải mở tại con trỏ (⋯ vẫn mở dưới nút); mục mặc định đứng đầu và in đậm
-- [ ] 7c.2 Chuột phải chỗ trống: menu của thư mục đang xem (New folder, New file, Upload here…, Refresh, Copy path, Open in Shell); click chỗ trống bỏ chọn
-- [ ] 7c.3 Rename, New folder, New file sửa ngay trên dòng; Enter lưu, Esc huỷ, click ra ngoài lưu Rename và huỷ New; lỗi trùng tên dưới ô; bỏ ô tên phía trên danh sách
-- [ ] 7c.4 Delete?, trùng tên, Permissions thành dialog nổi giữa panel Files (Enter = nút chính, Esc = Cancel), Shell vẫn dùng được; hộp trùng tên ghi size và giờ sửa của hai bản
-- [ ] 7c.5 Back/Forward theo Device (Alt+←/→, ⌘[ ⌘]); lên thư mục cha, Back, Forward thì chọn và cuộn tới thư mục vừa rời
-- [ ] 7c.6 Ô đường dẫn: breadcrumb khi không focus, ⌘L hoặc click để sửa; chỉ list khi Enter; gợi ý thư mục con và Tab hoàn tất; glob vẫn làm mờ ngay
-- [ ] 7c.7 Phím: type-ahead, F5/⌘R, Home/End, PageUp/PageDown, Alt+↑; Ctrl/⌘+Space thay Space; Backspace lên thư mục cha chỉ trên Windows và Linux
-- [ ] 7c.8 Sort: Size và Modified bấm lần đầu là giảm dần
-- [ ] 7c.9 Double-click và Enter trên file là Open a copy (không Follow); mục in đậm đầu menu file là Open a copy; sửa test của 7b.2
-- [ ] 7c.10 "Follow logs in it (*.log)" thay "Pick every log in it" trong menu thư mục
-- [ ] 7c.11 Download nhanh trùng tên đặt `app (1).log`; Retry cho dòng Failed (chỉ file lỗi); "Show in Finder/Explorer" cho download đã xong
-- [ ] 7c.12 Permissions đệ quy: thư mục nhận đúng mode, file bỏ execute trừ file vốn chạy được; ghi chú trong hộp
-- [ ] 7c.13 Tests: menu chỗ trống, sửa trên dòng (Enter, Esc, trùng tên), Back và chọn thư mục vừa rời, Enter mới list, type-ahead, Backspace trên Mac, sort giảm dần, double-click file mở Open a copy, tên `app (1).log`, Retry chỉ file lỗi, chmod đệ quy kiểu X
+- [x] 7c.1 Menu chuột phải mở tại con trỏ (⋯ vẫn mở dưới nút); mục mặc định đứng đầu và in đậm
+- [x] 7c.2 Chuột phải chỗ trống: menu của thư mục đang xem (New folder, New file, Upload here…, Refresh, Copy path, Open in Shell); click chỗ trống bỏ chọn
+- [x] 7c.3 Rename, New folder, New file sửa ngay trên dòng; Enter lưu, Esc huỷ, click ra ngoài lưu Rename và huỷ New; lỗi trùng tên dưới ô; bỏ ô tên phía trên danh sách
+- [x] 7c.4 Delete?, trùng tên, Permissions thành dialog nổi giữa panel Files (Enter = nút chính, Esc = Cancel), Shell vẫn dùng được; hộp trùng tên ghi size và giờ sửa của hai bản
+- [x] 7c.5 Back/Forward theo Device (Alt+←/→, ⌘[ ⌘]); lên thư mục cha, Back, Forward thì chọn và cuộn tới thư mục vừa rời
+- [x] 7c.6 Ô đường dẫn: breadcrumb khi không focus, ⌘L hoặc click để sửa; chỉ list khi Enter; gợi ý thư mục con và Tab hoàn tất; glob vẫn làm mờ ngay
+- [x] 7c.7 Phím: type-ahead, F5/⌘R, Home/End, PageUp/PageDown, Alt+↑; Ctrl/⌘+Space thay Space; Backspace lên thư mục cha chỉ trên Windows và Linux
+- [x] 7c.8 Sort: Size và Modified bấm lần đầu là giảm dần
+- [x] 7c.9 Double-click và Enter trên file là Open a copy (không Follow); mục in đậm đầu menu file là Open a copy; sửa test của 7b.2
+- [x] 7c.10 "Follow logs in it (*.log)" thay "Pick every log in it" trong menu thư mục
+- [x] 7c.11 Download nhanh trùng tên đặt `app (1).log`; Retry cho dòng Failed (chỉ file lỗi); "Show in Finder/Explorer" cho download đã xong
+- [x] 7c.12 Permissions đệ quy: thư mục nhận đúng mode, file bỏ execute trừ file vốn chạy được; ghi chú trong hộp
+- [x] 7c.13 Tests: menu chỗ trống, sửa trên dòng (Enter, Esc, trùng tên), Back và chọn thư mục vừa rời, Enter mới list, type-ahead, Backspace trên Mac, sort giảm dần, double-click file mở Open a copy, tên `app (1).log`, Retry chỉ file lỗi, chmod đệ quy kiểu X
 
 ## 8. Drag out to Finder/Explorer (depends on nsh)
 
