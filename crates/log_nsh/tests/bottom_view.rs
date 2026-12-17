@@ -2,13 +2,12 @@
 //! show and hide it, keeping its tabs and split; its four groups (Focus
 //! Tabs, Bookmarks, Inspector here; no Terminal on a static file) and the
 //! button set of the open group; New Bookmarks and the × rules; the place
-//! icon and a right click (Left, Right, a window of its own and its chip,
-//! Back to tab; no Float); several parts on the sides at once, reordered by
-//! dropping their place icons; quick click vs drag, the preview while
-//! dragging (boxes sliding along the tab row, the "Move here" overlay, the
-//! dead zone), tab-row reorder, detach/merge, tab anchor invariant, and
-//! Escape cancellation; the Inspector
-//! tab following the selection; the palette's Move and Reset commands; the
+//! icon and a right click (Split Left, Split Right, Move to, a window of its
+//! own and its chip; no Float); several columns at once (ADR-0034); quick
+//! click vs drag, the preview while dragging (boxes sliding along the tab
+//! row, the "Split right" and "Join tabs" overlays, the dead zone), reorder,
+//! join, split and Escape cancellation; an older layout file read as
+//! columns; the Inspector tab following the selection; the palette's Move and Reset commands; the
 //! layout kept after a restart with the same config folder, the Bottom View
 //! hidden again. Its own test binary: the config folder and the open path
 //! are per process.
@@ -95,6 +94,11 @@ fn checked(app: &Headless) -> Vec<String> {
     app.menu().unwrap_or_default().into_iter().filter(|e| e.checked == Some(true)).map(|e| e.label).collect()
 }
 
+/// The menu items that cannot be chosen.
+fn disabled(app: &Headless) -> Vec<String> {
+    app.menu().unwrap_or_default().into_iter().filter(|e| e.disabled).map(|e| e.label).collect()
+}
+
 fn hold_drag() -> DragOptions {
     let mut opts = DragOptions::default();
     opts.hold = Some(Duration::from_millis(250));
@@ -128,23 +132,21 @@ fn the_bottom_view() {
     // Nor are the Terminal's commands in the Command Palette (the Inspector's are).
     app.press_key("mod+k").unwrap();
     settle(&mut app, 200);
-    app.type_text("id:pal-input", "move inspector").unwrap();
+    app.type_text("id:pal-input", "inspector").unwrap();
     settle(&mut app, 150);
-    // Four for the Inspector: to a Tab, the Left, the Right (the old Split Right's id), a New Window; no Floating.
+    // Four for the Inspector, with the ids of those they replace: Split Left, Split Right (the old Split Right's id),
+    // the First Column (the old Tab's), a New Window; no Floating.
     for id in ["inspector_tab", "inspector_left", "inspector_split", "inspector_window"] {
         assert!(shows(&app, &format!("id:pal-bottom_view-{id}")), "{id}: {:?}", texts(&app));
     }
-    assert!(has(&app, "Bottom View: Move Inspector to the Left") && has(&app, "Bottom View: Move Inspector to the Right") && has(&app, "4 commands"), "{:?}", texts(&app));
-    assert!(!shows(&app, "id:pal-bottom_view-inspector_float") && !texts(&app).iter().any(|t| t.contains("Floating") || t.contains("Split Right")), "{:?}", texts(&app));
+    assert!(has(&app, "Bottom View: Split Inspector Left") && has(&app, "Bottom View: Split Inspector Right") && has(&app, "Bottom View: Move Inspector to the First Column"), "{:?}", texts(&app));
+    assert!(!shows(&app, "id:pal-bottom_view-inspector_float") && !texts(&app).iter().any(|t| t.contains("Floating") || t.contains("to the Left")), "{:?}", texts(&app));
     app.clear("id:pal-input").unwrap();
-    app.type_text("id:pal-input", "move").unwrap();
+    app.type_text("id:pal-input", "terminal").unwrap();
     settle(&mut app, 150);
     for id in ["terminal_tab", "terminal_left", "terminal_split", "terminal_window", "terminal_float"] {
         assert!(!shows(&app, &format!("id:pal-bottom_view-{id}")), "{id}: {:?}", texts(&app));
     }
-    app.clear("id:pal-input").unwrap();
-    app.type_text("id:pal-input", "terminal").unwrap();
-    settle(&mut app, 150);
     assert!(!shows(&app, "id:pal-terminal-toggle"), "{:?}", texts(&app));
     app.press_key("escape").unwrap();
     settle(&mut app, 150);
@@ -165,7 +167,7 @@ fn the_bottom_view() {
     assert!(!shows(&app, "id:new-bookmarks") && !shows(&app, "id:bm-place"), "another group's buttons only while it is open");
     assert_eq!(middle(&app, "id:fp-bookmarks"), row, "the row does not shift on hover");
     // No hide button in the tab row: the status bar's button hides it.
-    assert!(!shows(&app, "id:bv-tabs >> id:bottom-view") && !shows(&app, "id:bv-hide"));
+    assert!(!shows(&app, "id:bv-tabs-0 >> id:bottom-view") && !shows(&app, "id:bv-hide"));
     app.hover("id:focus-tab-1").unwrap();
     settle(&mut app, 100);
     assert!(!shows(&app, "id:focus-tab-1-close"));
@@ -232,143 +234,80 @@ fn the_bottom_view() {
     assert!(!shows(&app, "id:insp-where") && shows(&app, "id:bv-group-insp >> id:inspector-pretty") && !has(&app, &log.display().to_string()), "path: {:?}", texts(&app));
     assert!(texts(&app).iter().any(|t| t.contains("slow request")), "{:?}", texts(&app));
 
-    // The place icon: Left, Right, Open in new window; no Back to tab (it is a tab), nothing checked, no Float.
+    // The place icon: Split Left, Split Right, Open in new window; no Move to (one column), nothing checked, no Float.
     app.press("id:insp-place").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Left", "Right", "Open in new window"]);
-    assert!(checked(&app).is_empty(), "{:?}", checked(&app));
+    assert_eq!(menu(&app), vec!["Split Left", "Split Right", "Open in new window"]);
+    assert!(checked(&app).is_empty() && !disabled(&app).iter().any(|l| l.starts_with("Split")), "{:?}", checked(&app));
     // Closed with nothing picked: nothing moved.
     let before = kept(&cfg);
     app.close_menu().unwrap();
     settle(&mut app, 150);
-    assert!(shows(&app, "id:bv-tab-insp") && shows(&app, "id:inspector") && !shows(&app, "id:split-insp"), "{:?}", texts(&app));
+    assert!(shows(&app, "id:bv-tab-insp") && shows(&app, "id:inspector") && !shows(&app, "id:bv-col-1"), "{:?}", texts(&app));
     assert_eq!(kept(&cfg), before);
-    // Right: the Inspector leaves the row for the right, with its bar; the Focus Tab opens.
+    // Split Right: the Inspector in a column of its own on the right; the first column shows the Focus Tab.
     app.press("id:insp-place").unwrap();
     settle(&mut app, 100);
-    app.choose_menu_item("Right").unwrap();
+    app.choose_menu_item("Split Right").unwrap();
     settle(&mut app, 200);
-    assert!(shows(&app, "id:split-insp") && shows(&app, "id:right-insp") && shows(&app, "id:inspector") && !shows(&app, "id:bv-tab-insp"), "{:?}", texts(&app));
-    assert!(shows(&app, "id:fp-find"), "{:?}", texts(&app));
-    assert!(kept(&cfg).contains("place.inspector\tright"), "{}", kept(&cfg));
-    assert!(middle(&app, "id:split-insp").0 > middle(&app, "id:fp-find").0, "the Inspector on the right of the Focus Tab");
-    // Its splitter dragged far: it stops where the tab row keeps its room (the Focus Tab's),
+    assert!(shows(&app, "id:bv-col-1 >> id:inspector") && shows(&app, "id:bv-col-0 >> id:fp-find") && !shows(&app, "id:bv-col-0 >> id:bv-tab-insp"), "{:?}", texts(&app));
+    assert!(kept(&cfg).contains("col.inspector\t1") && kept(&cfg).contains("col.bookmarks\t0"), "{}", kept(&cfg));
+    assert!(middle(&app, "id:bv-col-1").0 > middle(&app, "id:bv-col-0").0, "the Inspector's column on the right");
+    // The first column's splitter dragged far: it stops where the last column keeps its room (the Inspector's),
     // and dragged back it follows the pointer at once.
-    app.drag("id:split-splitter-insp", Point { x: Points(-3000.0), y: Points(0.0) }, DragOptions::default()).unwrap();
+    app.drag("id:col-splitter-0", Point { x: Points(3000.0), y: Points(0.0) }, DragOptions::default()).unwrap();
     settle(&mut app, 200);
-    let (wide, all) = (width(&app, "id:split-insp"), width(&app, "id:focus"));
-    assert!(wide > 400.0 && wide <= all - 359.0 && shows(&app, "id:fp-find"), "{wide} of {all}");
-    app.drag("id:split-splitter-insp", Point { x: Points(100.0), y: Points(0.0) }, DragOptions::default()).unwrap();
+    let (wide, rest) = (width(&app, "id:bv-col-0"), width(&app, "id:bv-col-1"));
+    assert!(wide > 400.0 && rest >= 219.0, "{wide} beside {rest}");
+    app.drag("id:col-splitter-0", Point { x: Points(-100.0), y: Points(0.0) }, DragOptions::default()).unwrap();
     settle(&mut app, 200);
-    let back = width(&app, "id:split-insp");
+    let back = width(&app, "id:bv-col-0");
     assert!((wide - back - 100.0).abs() < 2.0, "follows the pointer back: {wide} → {back}");
-    // Its bar's place icon: ✓ on Right, and Back to tab.
-    app.press("id:split-insp >> id:insp-place").unwrap();
+    // Alone in its column: Split dimmed, Move to the other column.
+    app.press("id:bv-col-1 >> id:insp-place").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Left", "Right", "Open in new window", "Back to tab"]);
-    assert_eq!(checked(&app), vec!["Right"]);
+    assert_eq!(menu(&app), vec!["Split Left", "Split Right", "Move to > Focus Tab · Bookmarks", "Open in new window"]);
+    assert_eq!(disabled(&app), vec!["Split Left", "Split Right"]);
     app.close_menu().unwrap();
-    // Bookmarks to the Left (a right click on its tab): the Inspector stays on the Right.
+    settle(&mut app, 100);
+    // Bookmarks Split Left (a right click on its tab): [Bookmarks] [Focus Tab] [Inspector].
     app.right_click("id:fp-bookmarks").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Rename…", "Left", "Right", "Open in new window", "Close list"]);
-    app.choose_menu_item("Left").unwrap();
+    assert_eq!(menu(&app), vec!["Rename…", "Split Left", "Split Right", "Move to > Inspector", "Open in new window", "Close list"]);
+    app.choose_menu_item("Split Left").unwrap();
     settle(&mut app, 200);
-    assert!(shows(&app, "id:split-bm") && shows(&app, "id:left-bm") && shows(&app, "id:right-insp") && !shows(&app, "id:bv-tab-insp"), "{:?}", texts(&app));
-    assert!(shows(&app, "id:bookmarks") && shows(&app, "id:fp-find"), "Bookmarks left, the Focus Tab beside: {:?}", texts(&app));
-    assert!(middle(&app, "id:split-bm").0 < middle(&app, "id:fp-find").0, "Bookmarks on the left of the Focus Tab");
-    // One part is lit, the one last pressed in: the Inspector, then Bookmarks; the Focus Tab not.
-    app.press("id:insp-name").unwrap();
+    assert!(shows(&app, "id:bv-col-0 >> id:bookmarks") && shows(&app, "id:bv-col-1 >> id:fp-find") && shows(&app, "id:bv-col-2 >> id:inspector"), "{:?}", texts(&app));
+    let (b, f, i) = (middle(&app, "id:bv-col-0").0, middle(&app, "id:bv-col-1").0, middle(&app, "id:bv-col-2").0);
+    assert!(b < f && f < i, "Bookmarks, Focus Tab, Inspector from left to right: {b} {f} {i}");
+    // Every column is full height: the tab rows are level.
+    assert!((middle(&app, "id:bv-tabs-0").1 - middle(&app, "id:bv-tabs-2").1).abs() < 2.0);
+    // One column is lit, the one last pressed in.
+    app.press("id:bv-tab-insp").unwrap();
     settle(&mut app, 100);
-    assert!(shows(&app, "id:insp-name-lit") && !shows(&app, "id:fp-bookmarks-lit") && !shows(&app, "id:focus-tab-1-lit"), "{:?}", texts(&app));
-    app.press("id:split-bm >> id:fp-bookmarks").unwrap();
+    assert!(shows(&app, "id:bv-tab-insp-lit") && !shows(&app, "id:fp-bookmarks-lit") && !shows(&app, "id:focus-tab-1-lit"), "{:?}", texts(&app));
+    app.press("id:fp-bookmarks").unwrap();
     settle(&mut app, 100);
-    assert!(shows(&app, "id:fp-bookmarks-lit") && !shows(&app, "id:insp-name-lit") && !shows(&app, "id:focus-tab-1-lit"), "{:?}", texts(&app));
-    // A press on the tab row's tab lights the Focus Tab.
+    assert!(shows(&app, "id:fp-bookmarks-lit") && !shows(&app, "id:bv-tab-insp-lit") && !shows(&app, "id:focus-tab-1-lit"), "{:?}", texts(&app));
     app.press("id:focus-tab-1").unwrap();
     settle(&mut app, 100);
     assert!(shows(&app, "id:focus-tab-1-lit") && !shows(&app, "id:fp-bookmarks-lit"), "{:?}", texts(&app));
-    // Each side part is full height: its bar is level with the tab row.
-    assert!((middle(&app, "id:left-bm").1 - middle(&app, "id:bv-tabs").1).abs() < 6.0, "Bookmarks' bar beside the tab row");
-    // The Focus Tab to the Left too: three parts side by side, no tab row left, the last one fills the rest.
-    app.right_click("id:focus-tab-1").unwrap();
+    // Move to: the Inspector joins Bookmarks' column; its own goes.
+    app.press("id:bv-tab-insp").unwrap();
     settle(&mut app, 100);
-    app.choose_menu_item("Left").unwrap();
+    app.press("id:insp-place").unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Move to > Bookmarks").unwrap();
     settle(&mut app, 200);
-    assert!(shows(&app, "id:left-fp") && shows(&app, "id:left-bm") && shows(&app, "id:right-insp") && !shows(&app, "id:bv-tabs"), "{:?}", texts(&app));
-    let (f, b, i) = (middle(&app, "id:split-fp").0, middle(&app, "id:split-bm").0, middle(&app, "id:split-insp").0);
-    assert!(f < b && b < i, "Focus Tab, Bookmarks, Inspector from left to right: {f} {b} {i}");
-    assert!(kept(&cfg).contains("place.focus\tleft") && kept(&cfg).contains("place.bookmarks\tleft") && kept(&cfg).contains("place.inspector\tright"), "{}", kept(&cfg));
-    // Bookmarks' place icon dropped left of Focus Tab puts Bookmarks first.
-    app.press("id:split-bm >> id:fp-bookmarks").unwrap();
-    settle(&mut app, 100);
-    let (gx, gy) = middle(&app, "id:split-bm >> id:bm-place");
-    let (fx, fy) = middle(&app, "id:split-fp");
-    app.drag_and_hold("id:split-bm >> id:bm-place", Point { x: Points(fx - 40.0 - gx), y: Points(fy - gy) }, hold_drag()).unwrap();
-    settle(&mut app, 150);
-    app.drop_held().unwrap();
-    settle(&mut app, 250);
-    let (f, b, i) = (middle(&app, "id:split-fp").0, middle(&app, "id:split-bm").0, middle(&app, "id:split-insp").0);
-    assert!(b < f && f < i, "Bookmarks, Focus Tab, Inspector from left to right: {b} {f} {i}");
-    assert!(kept(&cfg).contains("order\tbookmarks focus"), "{}", kept(&cfg));
-    // Inspector's place icon dropped onto the right half of Bookmarks moves it from Right to Left, between them.
-    app.press("id:split-insp >> id:insp-name").unwrap();
-    settle(&mut app, 100);
-    let (gx, gy) = middle(&app, "id:split-insp >> id:insp-place");
-    let (bx, by) = middle(&app, "id:split-bm");
-    app.drag_and_hold("id:split-insp >> id:insp-place", Point { x: Points(bx + 40.0 - gx), y: Points(by - gy) }, hold_drag()).unwrap();
-    settle(&mut app, 150);
-    app.drop_held().unwrap();
-    settle(&mut app, 250);
-    assert!(shows(&app, "id:left-insp") && !shows(&app, "id:right-insp"), "{:?}", texts(&app));
-    let (f, b, i) = (middle(&app, "id:split-fp").0, middle(&app, "id:split-bm").0, middle(&app, "id:split-insp").0);
-    assert!(b < i && i < f, "Bookmarks, Inspector, Focus Tab from left to right: {b} {i} {f}");
-    palette(&mut app, "move inspector to the right", "bottom_view.inspector_split");
-    assert!(shows(&app, "id:right-insp"), "{:?}", texts(&app));
-    // Only the active island shows its action buttons.
-    assert!(shows(&app, "id:split-insp >> id:insp-place") && !shows(&app, "id:split-fp >> id:fp-place"));
-    app.press("id:split-fp >> id:focus-tab-1").unwrap();
-    settle(&mut app, 100);
-    assert!(shows(&app, "id:split-fp >> id:fp-place") && !shows(&app, "id:split-insp >> id:insp-place"));
-    app.press("id:split-fp >> id:fp-place").unwrap();
-    settle(&mut app, 100);
-    app.choose_menu_item("Back to tab").unwrap();
-    settle(&mut app, 200);
-    assert!(shows(&app, "id:bv-tabs") && !shows(&app, "id:split-fp") && shows(&app, "id:fp-find"), "{:?}", texts(&app));
-    // ⌘J hides it all and brings it back with the same split.
-    app.press_key("mod+j").unwrap();
-    settle(&mut app, 150);
-    assert!(!shows(&app, "id:focus") && !shows(&app, "id:split-bm"));
-    app.press_key("mod+j").unwrap();
-    settle(&mut app, 150);
-    assert!(shows(&app, "id:left-bm"), "kept the split: {:?}", texts(&app));
-    // Back to tab from its bar's place icon (focus Bookmarks first so its action buttons show).
-    app.press("id:split-bm >> id:fp-bookmarks").unwrap();
-    settle(&mut app, 100);
-    app.press("id:split-bm >> id:bm-place").unwrap();
-    settle(&mut app, 100);
-    assert_eq!(checked(&app), vec!["Left"]);
-    app.choose_menu_item("Back to tab").unwrap();
-    settle(&mut app, 200);
-    assert!(!shows(&app, "id:split-bm") && shows(&app, "id:fp-bookmarks") && shows(&app, "id:bookmarks"));
+    assert!(shows(&app, "id:bv-col-0 >> id:bv-tab-insp") && shows(&app, "id:bv-col-0 >> id:inspector") && !shows(&app, "id:bv-col-2"), "{:?}", texts(&app));
+    assert!(kept(&cfg).contains("col.inspector\t0"), "{}", kept(&cfg));
 
-    // The palette's Right, Tab, Left, then Tab.
-    palette(&mut app, "move inspector to the right", "bottom_view.inspector_split");
-    assert!(shows(&app, "id:right-insp"), "{:?}", texts(&app));
-    palette(&mut app, "move inspector to a tab", "bottom_view.inspector_tab");
-    assert!(shows(&app, "id:bv-tab-insp") && !shows(&app, "id:split-insp"));
-    palette(&mut app, "move inspector to the left", "bottom_view.inspector_left");
-    assert!(shows(&app, "id:left-insp"), "{:?}", texts(&app));
-    palette(&mut app, "move inspector to a tab", "bottom_view.inspector_tab");
-
-    // Open in new window (a right click on its tab): a window of its own, a chip in the row.
+    // Open in new window (a right click on its tab): a window of its own, a chip in the first column's row.
     app.right_click("id:bv-tab-insp").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Left", "Right", "Open in new window"]);
     app.choose_menu_item("Open in new window").unwrap();
     settle(&mut app, 250);
     assert!(app.window_ids().unwrap().iter().any(|id| id == "bottom-inspector"), "{:?}", app.window_ids());
-    assert!(shows(&app, "id:bv-chip-insp") && !shows(&app, "id:bv-tab-insp"));
+    assert!(shows(&app, "id:bv-col-0 >> id:bv-chip-insp") && !shows(&app, "id:bv-tab-insp"));
     // Hidden (the status bar's button: the new window has the keys), the Bottom View leaves the window open.
     app.press("id:bottom-view").unwrap();
     settle(&mut app, 150);
@@ -376,15 +315,23 @@ fn the_bottom_view() {
     assert!(!shows(&app, "id:focus"), "{:?}", texts(&app));
     app.press("id:bottom-view").unwrap();
     settle(&mut app, 150);
+    // ⌘J-like toggling kept the columns.
+    assert!(shows(&app, "id:bv-col-1 >> id:fp-find"), "kept the columns: {:?}", texts(&app));
     app.press("id:bv-chip-insp").unwrap();
     settle(&mut app, 250);
-    assert!(shows(&app, "id:bv-tab-insp") && shows(&app, "id:inspector"));
+    assert!(shows(&app, "id:bv-col-0 >> id:bv-tab-insp") && shows(&app, "id:inspector"));
     assert!(!app.window_ids().unwrap().iter().any(|id| id == "bottom-inspector"));
     // Closing its window brings it back too.
     palette(&mut app, "move inspector to a new window", "bottom_view.inspector_window");
     app.press_window_close("bottom-inspector").unwrap();
     settle(&mut app, 250);
     assert!(shows(&app, "id:bv-tab-insp"), "{:?}", texts(&app));
+
+    // The palette's Split Right, then back to the first column.
+    palette(&mut app, "split inspector right", "bottom_view.inspector_split");
+    assert!(shows(&app, "id:bv-col-1 >> id:inspector") && shows(&app, "id:bv-col-2 >> id:fp-find"), "{:?}", texts(&app));
+    palette(&mut app, "move inspector to the first column", "bottom_view.inspector_tab");
+    assert!(shows(&app, "id:bv-col-0 >> id:bv-tab-insp") && !shows(&app, "id:bv-col-2"), "{:?}", texts(&app));
 
     // The splitter makes it taller.
     app.drag("id:bv-splitter", Point { x: Points(0.0), y: Points(-100.0) }, DragOptions::default()).unwrap();
@@ -410,9 +357,9 @@ fn the_bottom_view() {
     let (lw, rw) = (kept_w("left_w\t"), kept_w("right_w\t"));
     assert!(lw > 300.0 && rw > 370.0, "wider: {lw} {rw}");
 
-    // Kept for a restart: a second Bookmarks list, the Bookmarks on the
-    // Right, the Inspector tab open; not the second Focus Tab, nor that the
-    // Bottom View showed.
+    // Kept for a restart: a second Bookmarks list, the Bookmarks in a column
+    // on the right, the Inspector open in the first; not the second Focus
+    // Tab, nor that the Bottom View showed. (Now `[Bookmarks, Inspector] [Focus Tab]`.)
     app.press("id:focus-tab-1").unwrap();
     settle(&mut app, 150);
     app.press("id:new-focus-tab").unwrap();
@@ -425,7 +372,7 @@ fn the_bottom_view() {
     settle(&mut app, 150);
     app.press("id:bm-place").unwrap();
     settle(&mut app, 100);
-    app.choose_menu_item("Right").unwrap();
+    app.choose_menu_item("Split Right").unwrap();
     settle(&mut app, 200);
     app.press("id:bv-tab-insp").unwrap();
     settle(&mut app, 200);
@@ -435,27 +382,27 @@ fn the_bottom_view() {
     assert!(!kept(&cfg).contains("shown"), "{}", kept(&cfg));
     app.press_key("mod+j").unwrap();
     settle(&mut app, 200);
-    assert!(shows(&app, "id:focus") && shows(&app, "id:right-bm") && shows(&app, "id:inspector"), "restart: {:?}", texts(&app));
+    assert!(shows(&app, "id:bv-col-1 >> id:bookmarks") && shows(&app, "id:bv-col-0 >> id:inspector"), "restart: {:?}", texts(&app));
     assert!(kept(&cfg).contains(&format!("bottom_h\t{h}")), "{}", kept(&cfg));
     assert!(shows(&app, "id:fp-bookmarks-2"), "lists kept: {:?}", texts(&app));
     assert!(shows(&app, "id:focus-tab-1") && !shows(&app, "id:focus-tab-2"), "one Focus Tab again: {:?}", texts(&app));
     let kept_tabs = std::fs::read_to_string(cfg.join("bottom_tabs.tsv")).unwrap_or_default();
     assert!(!kept_tabs.contains("tab\t") && kept_tabs.contains("lists\t"), "{kept_tabs}");
-    // A split takes its whole group: both Bookmarks lists are tabs of the
-    // split part, none is left in the tab row; one pressed there opens there.
-    assert!(shows(&app, "id:split-bm >> id:fp-bookmarks") && shows(&app, "id:split-bm >> id:fp-bookmarks-2"), "{:?}", texts(&app));
-    assert!(!shows(&app, "id:bv-tabs >> id:fp-bookmarks") && !shows(&app, "id:bv-tabs >> id:fp-bookmarks-2"));
+    // A group moves whole: both Bookmarks lists are tabs of its column, none
+    // is left in the first; one pressed there opens there.
+    assert!(shows(&app, "id:bv-col-1 >> id:fp-bookmarks") && shows(&app, "id:bv-col-1 >> id:fp-bookmarks-2"), "{:?}", texts(&app));
+    assert!(!shows(&app, "id:bv-col-0 >> id:fp-bookmarks") && !shows(&app, "id:bv-col-0 >> id:fp-bookmarks-2"));
     app.press("id:fp-bookmarks-2").unwrap();
     settle(&mut app, 150);
     app.hover("id:fp-bookmarks").unwrap();
     app.hover("id:fp-bookmarks-2").unwrap();
     settle(&mut app, 100);
-    assert!(shows(&app, "id:split-bm") && shows(&app, "id:split-bm >> id:bm-list-2-close") && shows(&app, "id:inspector"), "{:?}", texts(&app));
+    assert!(shows(&app, "id:bv-col-1 >> id:bm-list-2-close") && shows(&app, "id:inspector"), "{:?}", texts(&app));
 
-    // Reset Panel Layout: every part a tab again, first sizes.
+    // Reset Panel Layout: every group in one column again, first sizes.
     palette(&mut app, "reset panel layout", "bottom_view.reset");
-    assert!(!shows(&app, "id:split-bm") && shows(&app, "id:fp-bookmarks"), "{:?}", texts(&app));
-    assert!(kept(&cfg).contains("place.bookmarks\ttab") && kept(&cfg).contains("bottom_h\t300"), "{}", kept(&cfg));
+    assert!(!shows(&app, "id:bv-col-1") && shows(&app, "id:fp-bookmarks"), "{:?}", texts(&app));
+    assert!(kept(&cfg).contains("col.bookmarks\t0") && kept(&cfg).contains("bottom_h\t300"), "{}", kept(&cfg));
 
     // Holding or dragging a tab or the `+` button NEVER enters drag mode;
     // ONLY holding/dragging the place icon (`{id}-place`) enters drag mode.
@@ -490,7 +437,7 @@ fn the_bottom_view() {
     assert!(middle(&app, "id:bv-group-bm").0 < middle(&app, "id:bv-group-fp").0);
     assert!(kept(&cfg).contains("order\tbookmarks focus"), "{}", kept(&cfg));
 
-    // Dropping Inspector's place icon in the right body detaches it to Right.
+    // Inspector's place icon in the body of the one column.
     app.press("id:bv-tab-insp").unwrap();
     settle(&mut app, 100);
     let (ix, _iy) = middle(&app, "id:insp-place");
@@ -503,126 +450,84 @@ fn the_bottom_view() {
     assert!(!shows(&app, "id:bv-drop-zone"), "no overlay in the dead zone: {:?}", texts(&app));
     app.drop_held().unwrap();
     settle(&mut app, 200);
-    assert!(shows(&app, "id:bv-tab-insp") && !shows(&app, "id:right-insp"), "a drop in the dead zone changes nothing: {:?}", texts(&app));
+    assert!(shows(&app, "id:bv-tab-insp") && !shows(&app, "id:bv-col-1"), "a drop in the dead zone changes nothing: {:?}", texts(&app));
     // Held in the right band (the path crossed the tab row and the body on
-    // the way, and the drag went on): the overlay with "Move here" shows where
-    // it would go, the Inspector still a tab; the drop moves it there.
+    // the way, and the drag went on): "Split right" over the right half, the
+    // Inspector still in its column; the drop makes it a column of its own.
     let (ix, _iy) = middle(&app, "id:insp-place");
     app.drag_and_hold("id:insp-place", Point { x: Points(right_x - ix), y: Points(80.0) }, hold_drag()).unwrap();
     settle(&mut app, 150);
-    assert!(shows(&app, "id:bv-drop-zone") && has(&app, "Move here"), "overlay in the right band: {:?}", texts(&app));
+    assert!(shows(&app, "id:bv-drop-zone") && has(&app, "Split right") && !shows(&app, "id:bv-drop-line"), "overlay in the right band: {:?}", texts(&app));
     assert!(middle(&app, "id:bv-drop-zone").0 > fb.origin.x.0 + fb.size.width.0 / 2.0, "over the right half");
-    assert!(shows(&app, "id:bv-tab-insp") && !shows(&app, "id:right-insp"), "nothing moved before the drop");
+    assert!(!shows(&app, "id:bv-col-1"), "nothing moved before the drop");
     app.drop_held().unwrap();
     settle(&mut app, 200);
     assert!(!shows(&app, "id:bv-drop-zone"), "the overlay goes with the drop");
-    assert!(shows(&app, "id:right-insp") && kept(&cfg).contains("place.inspector\tright"), "{}", kept(&cfg));
-    // A normal quick click on insp-place afterwards still opens the places menu.
-    app.press("id:split-insp >> id:insp-place").unwrap();
+    assert!(shows(&app, "id:bv-col-1 >> id:inspector") && kept(&cfg).contains("col.inspector\t1"), "{}", kept(&cfg));
+    // A quick click on its place icon afterwards still opens the places menu.
+    app.press("id:bv-col-1 >> id:insp-place").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Left", "Right", "Open in new window", "Back to tab"]);
+    assert_eq!(menu(&app), vec!["Split Left", "Split Right", "Move to > Bookmarks · Focus Tab", "Open in new window"]);
     app.close_menu().unwrap();
     settle(&mut app, 100);
 
-    // Dropping Inspector's place icon in the tab row merges it back.
-    let (sx, sy) = middle(&app, "id:split-insp >> id:insp-place");
-    let (tx, ty) = middle(&app, "id:bv-tabs");
-    app.drag_and_hold("id:split-insp >> id:insp-place", Point { x: Points(tx - sx), y: Points(ty - sy) }, hold_drag()).unwrap();
+    // Bookmarks' place icon on the Inspector column's tab row, after its box:
+    // "Join tabs" over that column with an insertion line; the drop puts
+    // Bookmarks there, the first column keeps the Focus Tab.
+    app.press("id:fp-bookmarks").unwrap();
+    settle(&mut app, 100);
+    let (bx, by) = middle(&app, "id:bm-place");
+    let ib = app.screen().layout("id:bv-group-insp").unwrap().unwrap().bounds;
+    let (tx, ty) = (ib.origin.x.0 + ib.size.width.0 + 30.0, ib.origin.y.0 + ib.size.height.0 / 2.0);
+    app.drag_and_hold("id:bm-place", Point { x: Points(tx - bx), y: Points(ty - by) }, hold_drag()).unwrap();
     settle(&mut app, 150);
+    assert!(shows(&app, "id:bv-drop-zone") && has(&app, "Join tabs") && shows(&app, "id:bv-drop-line"), "join preview: {:?}", texts(&app));
+    assert!(!shows(&app, "id:bv-col-1 >> id:fp-bookmarks"), "nothing moved before the drop");
     app.drop_held().unwrap();
     settle(&mut app, 200);
-    assert!(shows(&app, "id:bv-tab-insp") && !shows(&app, "id:right-insp"));
+    assert!(shows(&app, "id:bv-col-1 >> id:fp-bookmarks") && shows(&app, "id:bv-col-0 >> id:focus-tab-1") && !shows(&app, "id:bv-col-0 >> id:fp-bookmarks"), "{:?}", texts(&app));
+    assert!(middle(&app, "id:bv-group-insp").0 < middle(&app, "id:bv-group-bm").0, "after the Inspector");
+    assert!(kept(&cfg).contains("col.bookmarks\t1"), "{}", kept(&cfg));
 
-    // Tab anchor invariant: only Focus in Tab, Inspector in Right; dragging Focus's place icon past Inspector's midpoint
-    // flips Inspector to Left while Focus remains in Tab.
-    palette(&mut app, "reset panel layout", "bottom_view.reset");
-    palette(&mut app, "move inspector to the right", "bottom_view.inspector_split");
-    app.right_click("id:fp-bookmarks").unwrap();
-    settle(&mut app, 100);
-    app.choose_menu_item("Open in new window").unwrap();
-    settle(&mut app, 200);
+    // The Focus Tab, alone in its column, held in the left band of the next
+    // column: that would leave the columns as they are, so nothing shows and
+    // the drop changes nothing.
     app.press("id:focus-tab-1").unwrap();
     settle(&mut app, 100);
-    assert!(shows(&app, "id:bv-tabs >> id:focus-tab-1") && shows(&app, "id:fp-place") && shows(&app, "id:right-insp"));
     let (fx, fy) = middle(&app, "id:fp-place");
-    let (ix, iy) = middle(&app, "id:split-insp");
-    app.drag_and_hold("id:fp-place", Point { x: Points(ix + 30.0 - fx), y: Points(iy - fy) }, hold_drag()).unwrap();
+    let c1 = app.screen().layout("id:bv-col-1").unwrap().unwrap().bounds;
+    app.drag_and_hold("id:fp-place", Point { x: Points(c1.origin.x.0 + 20.0 - fx), y: Points(c1.origin.y.0 + 120.0 - fy) }, hold_drag()).unwrap();
     settle(&mut app, 150);
+    assert!(!shows(&app, "id:bv-drop-zone"), "{:?}", texts(&app));
     app.drop_held().unwrap();
     settle(&mut app, 200);
-    assert!(shows(&app, "id:left-insp") && !shows(&app, "id:right-insp"), "Inspector flipped to Left: {:?}", texts(&app));
-    assert!(shows(&app, "id:bv-tabs >> id:focus-tab-1"), "Focus remains in Tab: {:?}", texts(&app));
-
-    // Merge two split islands: Focus in Tab, Inspector in Right; dragging Focus's place icon onto Inspector's tab bar
-    // merges both into a single unified Tab region.
-    app.press("id:focus-tab-1").unwrap();
-    settle(&mut app, 100);
-    palette(&mut app, "reset panel layout", "bottom_view.reset");
-    palette(&mut app, "move inspector to the right", "bottom_view.inspector_split");
-    app.press("id:focus-tab-1").unwrap();
-    settle(&mut app, 100);
-    assert!(shows(&app, "id:right-insp") && shows(&app, "id:fp-place"));
-    let (fx, fy) = middle(&app, "id:fp-place");
-    let (ix, iy) = middle(&app, "id:split-insp >> id:insp-name");
-    app.drag_and_hold("id:fp-place", Point { x: Points(ix - fx), y: Points(iy - fy) }, hold_drag()).unwrap();
-    settle(&mut app, 150);
-    app.drop_held().unwrap();
-    settle(&mut app, 200);
-    assert!(shows(&app, "id:bv-tab-insp") && !shows(&app, "id:right-insp"), "merged two islands via tab bar: {:?}", texts(&app));
-
-    // Also when no Tab column exists (Inspector in Left, Bookmarks in Right, Focus in Right):
-    // dragging Focus's place icon onto Inspector's tab (insp-name) merges both into Tab.
-    palette(&mut app, "reset panel layout", "bottom_view.reset");
-    palette(&mut app, "move inspector to the left", "bottom_view.inspector_left");
-    app.right_click("id:fp-bookmarks").unwrap();
-    settle(&mut app, 100);
-    app.choose_menu_item("Right").unwrap();
-    settle(&mut app, 150);
-    app.right_click("id:focus-tab-1").unwrap();
-    settle(&mut app, 100);
-    app.choose_menu_item("Right").unwrap();
-    settle(&mut app, 200);
-    assert!(shows(&app, "id:left-insp") && shows(&app, "id:right-fp") && !shows(&app, "id:bv-tabs"));
-    let (fx, fy) = middle(&app, "id:split-fp >> id:fp-place");
-    let (ix, iy) = middle(&app, "id:split-insp >> id:insp-name");
-    app.drag_and_hold("id:split-fp >> id:fp-place", Point { x: Points(ix - fx), y: Points(iy - fy) }, hold_drag()).unwrap();
-    settle(&mut app, 150);
-    app.drop_held().unwrap();
-    settle(&mut app, 200);
-    assert!(shows(&app, "id:bv-tab-insp") && shows(&app, "id:bv-tabs >> id:focus-tab-1") && !shows(&app, "id:left-insp"), "merged Focus and Inspector into Tab: {:?}", texts(&app));
-
-    // Also drag Bookmarks (still on Right) via its place icon onto Focus (now in Tab) to merge Bookmarks in with Focus.
-    assert!(shows(&app, "id:right-bm") && shows(&app, "id:bv-tabs >> id:focus-tab-1"));
-    app.press("id:split-bm >> id:fp-bookmarks").unwrap();
-    settle(&mut app, 100);
-    let (bx, by) = middle(&app, "id:split-bm >> id:bm-place");
-    let (fx, fy) = middle(&app, "id:focus-tab-1");
-    app.drag_and_hold("id:split-bm >> id:bm-place", Point { x: Points(fx - bx), y: Points(fy - by) }, hold_drag()).unwrap();
-    settle(&mut app, 150);
-    app.drop_held().unwrap();
-    settle(&mut app, 200);
-    assert!(shows(&app, "id:bv-tabs >> id:fp-bookmarks") && !shows(&app, "id:right-bm"), "merged Bookmarks with Focus: {:?}", texts(&app));
+    assert!(shows(&app, "id:bv-col-0 >> id:focus-tab-1") && shows(&app, "id:bv-col-1 >> id:bv-tab-insp"), "{:?}", texts(&app));
 
     // Escape cancels a native drag before its drop handler changes the layout.
-    app.press("id:focus-tab-1").unwrap();
-    settle(&mut app, 100);
-    palette(&mut app, "reset panel layout", "bottom_view.reset");
     app.press("id:bv-tab-insp").unwrap();
     settle(&mut app, 100);
-    assert!(shows(&app, "id:bv-tab-insp") && shows(&app, "id:insp-place") && !shows(&app, "id:right-insp"));
     let (ix, _iy) = middle(&app, "id:insp-place");
-    let fb = app.screen().layout("id:focus").unwrap().unwrap().bounds;
-    let right_x = fb.origin.x.0 + fb.size.width.0 - 40.0;
     app.drag_and_hold("id:insp-place", Point { x: Points(right_x - ix), y: Points(80.0) }, hold_drag()).unwrap();
     settle(&mut app, 150);
-    assert!(shows(&app, "id:bv-drop-zone"), "overlay before Escape: {:?}", texts(&app));
+    assert!(shows(&app, "id:bv-drop-zone") && has(&app, "Split right"), "overlay before Escape: {:?}", texts(&app));
     app.press_key("escape").unwrap();
     settle(&mut app, 150);
     assert!(!shows(&app, "id:bv-drop-zone"), "Escape takes the overlay away");
-    assert!(shows(&app, "id:bv-tab-insp") && !shows(&app, "id:right-insp"), "Escape leaves the un-dropped Inspector in its Tab: {:?}", texts(&app));
+    assert!(shows(&app, "id:bv-col-1 >> id:bv-tab-insp") && !shows(&app, "id:bv-col-2"), "Escape leaves the Inspector where it was: {:?}", texts(&app));
     app.drop_held().unwrap();
     settle(&mut app, 150);
-    assert!(shows(&app, "id:bv-tab-insp") && !shows(&app, "id:right-insp"));
+    assert!(shows(&app, "id:bv-col-1 >> id:bv-tab-insp") && !shows(&app, "id:bv-col-2"));
+
+    // A file of the older version (Tab, Left, Right) is read as columns:
+    // Left parts first, then the Tab parts together, then Right parts.
+    drop(app);
+    std::fs::write(cfg.join("bottom_view.tsv"), "place.focus\ttab\nplace.bookmarks\tleft\nplace.terminal\ttab\nplace.inspector\tright\nopen\tfocus\nbottom_h\t300\norder\tfocus bookmarks terminal inspector\n").unwrap();
+    let mut app = start(&log);
+    app.press_key("mod+j").unwrap();
+    settle(&mut app, 200);
+    assert!(shows(&app, "id:bv-col-0 >> id:bookmarks") && shows(&app, "id:bv-col-1 >> id:fp-find") && shows(&app, "id:bv-col-2 >> id:inspector"), "older file: {:?}", texts(&app));
+    assert!(kept(&cfg).contains("col.bookmarks\t0") && !kept(&cfg).contains("place."), "{}", kept(&cfg));
+    drop(app);
 
     let _ = std::fs::remove_dir_all(&root);
 }

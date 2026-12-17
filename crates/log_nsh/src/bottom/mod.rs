@@ -1,64 +1,58 @@
-//! The Bottom View (design 01b, 9/12): the pane under the Main View (the log)
-//! that was the Focus Pane. One row of tabs in four groups, always there and
-//! split by thin rules: Focus Tabs | Bookmarks | Terminal | Inspector. A tab
-//! shows its name only. The group of the open tab sits on white; after its
-//! last tab one set of buttons acts on the open tab and fills the rest of the
-//! row: + (Focus Tabs and Bookmarks only: New Focus Tab, New Bookmarks),
-//! the place icon, Copy, and ⋯ for Bookmarks (a Focus Tab's other actions are
-//! in its right-click menu). × sits after the open Bookmarks list's name when
-//! there are two or more, and on a hovered Focus Tab while there are two or
-//! more (with a funnel while its Find Filter narrows it); the Terminal and
-//! the Inspector have none. The Terminal group is there only on a Live Log Space
-//! that follows a Device (`terminal::has_terminal`): elsewhere its split
-//! half is not drawn and its own window says why, its place kept for when
-//! such a Log Space shows again.
+//! The Bottom View (design 01b, ADR-0034): the pane under the Main View (the
+//! log) that was the Focus Pane. Its groups are Focus Tabs | Bookmarks |
+//! Terminal | Inspector. A tab shows its name only. The Terminal group is
+//! there only on a Live Log Space that follows a Device
+//! (`terminal::has_terminal`): elsewhere it is not drawn and its own window
+//! says why, its place kept for when such a Log Space shows again.
 //!
-//! Any part (the open Focus Tab, the open Bookmarks list, the Terminal, the
-//! Inspector) sits in one of three places (spec `bottom-view-layout`): its
-//! tab in the row, the Left or Right of the Bottom View (any number of
-//! parts there, side by side in the row's order, each as tall as the Bottom
-//! View and as wide as its own width), or a window of its own. There is no floating place. A part
-//! on a side leaves the tab row and gets a small bar with ⋮⋮, its tabs and
-//! the place icon. A part away in its own window leaves a chip in the tab
-//! row that brings it back. The place icon (a maximize sign, which resizes
-//! nothing) and a right click on a tab offer Left, Right, Open in new window,
-//! and Back to tab when the part is not a tab; ✓ on the one it is in.
-//! Dragging the place icon changes nothing until the drop, but shows where a
-//! drop would put the group: along the tab row its boxes slide to the new
-//! order, elsewhere an accent overlay with "Move here" covers where it would
-//! go (none in the middle of the tab row column, a dead zone). The drop does
-//! what was shown; Esc leaves the layout unchanged.
+//! The Bottom View is a row of one to four equal columns (spec
+//! `bottom-view-layout`). Each column is a tab row of its own holding one or
+//! more groups, and shows its open group under it; with two columns or more
+//! each is an island. By default one column holds every group. A group sits
+//! in one column, or in a window of its own that leaves a chip in the first
+//! column's tab row to bring it back. Nothing floats. A group moves whole.
+//! The open group of each column has one set of buttons after its last tab:
+//! + (Focus Tabs and Bookmarks), the place icon, Copy, and ⋯ for Bookmarks.
+//! The place icon (a maximize sign, which resizes nothing) and a right click
+//! on a tab offer Split Left, Split Right, Move to ▸ another column, and Open
+//! in new window. Dragging the place icon changes nothing until the drop, but
+//! shows where a drop would put the group: on its own column's tab row the
+//! boxes slide to the new order; on another column's tab row an overlay says
+//! "Join tabs" with an insertion line; in the edge band of a column's body it
+//! says "Split left" or "Split right" over the half it would take; the middle
+//! of a body is a dead zone. The drop does what was shown; Esc leaves the
+//! layout unchanged.
 //!
 //! The Bottom View starts hidden on every opening of a Log Space; whether it
 //! shows lives with the Log Space for the session (`saved::ViewState`), not
 //! in a file. It shows by itself once per opening, on the first Search or
 //! the first Filter condition added by hand; never again once it did or once
 //! ⌘J or the log status bar's button showed or hid it. Hidden, it keeps its
-//! tabs and split. ⌘⇧F, ⇧⌘B, ⌃` and ⌘I open it on their group. The open tab,
-//! the places and the sizes are kept in `bottom_view.tsv` in the config
-//! folder; "Reset Panel Layout" puts the first ones back. The Bookmarks lists
-//! (and the names given to them: a double click on a list's tab, or
-//! "Rename…", edits its name in place) are kept in `bottom_tabs.tsv` next to it; the Focus Tabs are not kept over
-//! a restart (`focus_pane`): the `tab` lines an older version wrote there are
-//! passed over.
+//! columns. ⌘⇧F, ⇧⌘B, ⌃` and ⌘I open it on their group. The columns, open
+//! groups and sizes are kept in `bottom_view.tsv` in the config folder;
+//! "Reset Panel Layout" puts the first ones back. The Bookmarks lists (and
+//! the names given to them: a double click on a list's tab, or "Rename…",
+//! edits its name in place) are kept in `bottom_tabs.tsv` next to it; the
+//! Focus Tabs are not kept over a restart (`focus_pane`).
 //!
-//! Split in three: `layout` (the parts, their places and sizes, and
-//! `bottom_view.tsv`), `dnd` (dropping a group, its preview, and the splitters) and `view`
-//! (what is drawn). The Bookmarks lists themselves (open, new, close,
-//! rename, `bottom_tabs.tsv`) are the Bookmarks feature's (`bookmarks`).
+//! Split in three: `layout` (the columns, their groups and sizes, and
+//! `bottom_view.tsv`), `dnd` (dropping a group, its preview, and the
+//! splitters) and `view` (what is drawn). The Bookmarks lists themselves
+//! (open, new, close, rename, `bottom_tabs.tsv`) are the Bookmarks
+//! feature's (`bookmarks`).
 
 mod dnd;
 mod layout;
 mod view;
 
 pub use dnd::{dock_splitter, dock_w, grab_cursor, share_widths};
-pub use layout::{FpTab, Layout, Place};
+pub use layout::{FpTab, Layout, Slot};
 pub use view::{bottom_view, windows};
 
 use crate::palette_ui::Command;
 use crate::state::*;
 use dnd::{DropPlan, Grab, Rect};
-use layout::{idx, layout_file, load};
+use layout::{KINDS, idx, layout_file, load, name_of};
 use nsh_core::element::desktop::MenuItem;
 use nsh_core::prelude::*;
 
@@ -67,11 +61,12 @@ use nsh_core::prelude::*;
 #[derive(Clone, Copy)]
 pub struct Bottom {
     pub layout: Signal<Layout>,
-    /// The tab shown in the tab group.
-    pub tab: Signal<FpTab>,
-    /// The places and order of the layout, without its sizes: what is built
-    /// from them is not built again while a splitter is dragged.
-    arrangement: Memo<([Place; 4], [FpTab; 4])>,
+    /// The columns and order of the layout, without its sizes and open
+    /// groups: what is built from them is not built again while a splitter
+    /// is dragged or another tab opens.
+    arrangement: Memo<([Slot; 4], [FpTab; 4])>,
+    /// Each column's open group.
+    opens: Memo<[FpTab; 4]>,
     /// The Bookmarks lists (their numbers, the first is 1) and the open one.
     pub lists: Signal<Vec<u32>>,
     pub list: Signal<u32>,
@@ -83,10 +78,12 @@ pub struct Bottom {
     /// The Bottom View in the window, measured when layout settles (None while hidden).
     shown_at: Signal<Option<Rect>>,
     view_ref: ElementRef,
-    /// The parts on a side and the tab row's column, measured with the Bottom View (by `idx`).
-    part_at: Signal<[Option<Rect>; 4]>,
-    part_refs: [ElementRef; 4],
-    /// The `group_box` frames in the tab row (by `idx`), measured with the Bottom View.
+    /// Each column, and its tab row, measured with the Bottom View (by column).
+    col_at: Signal<[Option<Rect>; 4]>,
+    col_refs: [ElementRef; 4],
+    bar_at: Signal<[Option<Rect>; 4]>,
+    bar_refs: [ElementRef; 4],
+    /// The `group_box` frames in the tab rows (by `idx`), measured with the Bottom View.
     pub(super) group_at: Signal<[Option<Rect>; 4]>,
     pub(super) group_refs: [ElementRef; 4],
     /// What a drop where the drag is now would do (shown, not done), the
@@ -97,9 +94,7 @@ pub struct Bottom {
     /// Measurement generation counter and settled generation to guard against stale rects.
     pub(super) meas_gen: Signal<u32>,
     pub(super) meas_ready: Signal<u32>,
-    center_at: Signal<Option<Rect>>,
-    center_ref: ElementRef,
-    /// The part last pressed in or opened: the one the user works in (see `active`).
+    /// The group last pressed in or opened: its column is the one the user works in (see `active`).
     focused: Signal<FpTab>,
     grab: Signal<Option<(Grab, f32, f32)>>,
     /// How small and how big the held splitter may make what it moves.
@@ -117,11 +112,13 @@ pub struct Bottom {
 impl Bottom {
     pub fn new() -> Self {
         let layout = signal(load());
-        let arrangement = computed(move || layout.with(|l| (l.places, l.order)));
+        let arrangement = computed(move || layout.with(|l| (l.slot, l.order)));
+        let opens = computed(move || layout.with(|l| l.open));
+        let refs = || [element_ref(), element_ref(), element_ref(), element_ref()];
         Bottom {
             layout,
-            tab: signal(FpTab::Focus),
             arrangement,
+            opens,
             lists: signal(vec![1]),
             list: signal(1),
             names: signal(Vec::new()),
@@ -129,17 +126,17 @@ impl Bottom {
             rename_text: signal(String::new()),
             shown_at: signal(None),
             view_ref: element_ref(),
-            part_at: signal([None; 4]),
-            part_refs: [element_ref(), element_ref(), element_ref(), element_ref()],
+            col_at: signal([None; 4]),
+            col_refs: refs(),
+            bar_at: signal([None; 4]),
+            bar_refs: refs(),
             group_at: signal([None; 4]),
-            group_refs: [element_ref(), element_ref(), element_ref(), element_ref()],
+            group_refs: refs(),
             plan: signal(None),
             rail_dx: signal([0.0; 4]),
             dragged: signal(None),
             meas_gen: signal(0),
             meas_ready: signal(0),
-            center_at: signal(None),
-            center_ref: element_ref(),
             focused: signal(FpTab::Focus),
             grab: signal(None),
             room: signal((0.0, f32::MAX)),
@@ -154,56 +151,97 @@ impl Bottom {
 
 /// The Terminal group is there only on a Live Log Space that follows a Device; the others always.
 /// It reads the Device's name memo, not the shown space: a Live batch does
-/// not run again what reads it (`sides`, `active`, the open tab's body).
+/// not run again what reads it (`cols`, `active`, the open tab's body).
 pub fn present(w: Ws, k: FpTab) -> bool {
     k != FpTab::Terminal || crate::terminal::has_terminal(w)
 }
 
-pub fn place(w: Ws, k: FpTab) -> Place {
+/// Which groups are there, by `idx`.
+fn presence(w: Ws) -> [bool; 4] {
+    KINDS.map(|k| present(w, k))
+}
+
+/// Where group `k` sits (tracked: the arrangement only).
+pub fn slot(w: Ws, k: FpTab) -> Slot {
     w.bottom.arrangement.with(|a| a.0[idx(k)])
 }
 
-/// Whether part `k` is in sight now, wherever it sits.
+/// The open group of column `c` (tracked).
+pub fn open_in(w: Ws, c: usize) -> FpTab {
+    w.bottom.opens.with(|o| o[c.min(3)])
+}
+
+/// Group `k` is the open one of its column.
+pub fn is_open(w: Ws, k: FpTab) -> bool {
+    slot(w, k).col().is_some_and(|c| open_in(w, c) == k)
+}
+
+/// The open group of the column the user works in (the MCP state reads it).
+pub fn open_group(w: Ws) -> Option<FpTab> {
+    active(w)
+}
+
+/// Whether group `k` is in sight now, wherever it sits.
 pub fn in_sight(w: Ws, k: FpTab) -> bool {
     present(w, k)
-        && match place(w, k) {
-            Place::Tab => w.focus_open.get() && w.bottom.tab.get() == k,
-            Place::Left | Place::Right => w.focus_open.get(),
-            Place::Window => true,
+        && match slot(w, k) {
+            Slot::Col(_) => w.focus_open.get() && is_open(w, k),
+            Slot::Window => true,
         }
 }
 
-/// The part the user works in, the one whose header is lit (tracked): the
-/// part last pressed in or opened when it is on a side; else the open group
-/// of the tab row; else the first part on a side. None while nothing shows.
-pub fn active(w: Ws) -> Option<FpTab> {
-    let f = w.bottom.focused.get();
-    if present(w, f) && place(w, f).is_side() {
-        return Some(f);
-    }
-    let t = w.bottom.tab.get();
-    if present(w, t) && place(w, t) == Place::Tab {
-        return Some(t);
-    }
-    w.bottom.layout.with(|l| l.order.into_iter().find(|&k| present(w, k) && l.place(k).is_side()))
+/// The columns drawn, left to right: each one's index in the layout and
+/// its groups there (a column of absent groups only is not drawn).
+fn cols(w: Ws) -> Vec<(usize, Vec<FpTab>)> {
+    let _ = w.bottom.arrangement.get();
+    let l = w.bottom.layout.get_untracked();
+    (0..l.n_cols())
+        .map(|c| (c, l.column(c).into_iter().filter(|&k| present(w, k)).collect::<Vec<_>>()))
+        .filter(|(_, g)| !g.is_empty())
+        .collect()
 }
 
-/// Part `k` is the one the user works in now.
+/// The open group of the column the user works in, the one whose open tab
+/// is lit (tracked): the column of the group last pressed in or opened,
+/// else the first column drawn. None while nothing shows.
+pub fn active(w: Ws) -> Option<FpTab> {
+    let f = w.bottom.focused.get();
+    let drawn = cols(w);
+    let c = slot(w, f).col().filter(|&c| present(w, f) && drawn.iter().any(|d| d.0 == c)).or_else(|| drawn.first().map(|d| d.0))?;
+    let o = open_in(w, c);
+    present(w, o).then_some(o)
+}
+
+/// Group `k`'s column is the one the user works in now.
 pub fn focus_part(w: Ws, k: FpTab) {
     if w.bottom.focused.get_untracked() != k {
         w.bottom.focused.set(k);
     }
 }
 
-/// The open group, made right: a group in its tabs and there. The first one in `order` that is, else Focus.
+/// Each column's open group made right: one of its own that is there.
 fn fix_open(w: Ws) {
-    let t = w.bottom.tab.get();
-    if present(w, t) && place(w, t) == Place::Tab {
-        return;
+    let _ = w.bottom.arrangement.get();
+    let l = w.bottom.layout.get_untracked();
+    let opens = w.bottom.opens.get();
+    let mut fixed = opens;
+    for c in 0..l.n_cols() {
+        let col = l.column(c);
+        if !(col.contains(&opens[c]) && present(w, opens[c])) {
+            if let Some(&k) = col.iter().find(|&&k| present(w, k)) {
+                fixed[c] = k;
+            }
+        }
     }
-    let to = w.bottom.layout.with_untracked(|l| l.order).into_iter().find(|&k| present(w, k) && place(w, k) == Place::Tab).unwrap_or(FpTab::Focus);
-    if to != t {
-        untracked(|| w.bottom.tab.set(to));
+    if fixed != opens {
+        untracked(|| w.bottom.layout.update(|l| l.open = fixed));
+    }
+}
+
+/// Group `k` becomes the open one of its column (a press on its tab).
+fn show(w: Ws, k: FpTab) {
+    if !is_open(w, k) && slot(w, k).col().is_some() {
+        w.bottom.layout.update(|l| *l = l.opened(k));
     }
 }
 
@@ -216,10 +254,8 @@ pub fn open_on(w: Ws, k: FpTab) {
         return;
     }
     w.focus_open.set(true);
-    if place(w, k) == Place::Tab {
-        w.bottom.tab.set(k);
-    }
-    if place(w, k) != Place::Window {
+    if slot(w, k).col().is_some() {
+        show(w, k);
         focus_part(w, k);
     }
     if k == FpTab::Terminal {
@@ -229,8 +265,8 @@ pub fn open_on(w: Ws, k: FpTab) {
 }
 
 /// ⌘J and the status bar's button: hides or shows the Bottom View, at any
-/// time; hidden, it keeps its tabs and split. It does not show by itself
-/// after that in this opening of the Log Space.
+/// time; hidden, it keeps its columns. It does not show by itself after
+/// that in this opening of the Log Space.
 pub fn toggle(w: Ws) {
     w.bottom.auto_done.set(true);
     w.focus_open.set(!w.focus_open.get_untracked());
@@ -274,42 +310,59 @@ fn auto_show(w: Ws) {
     });
 }
 
-/// Moves part `k` to `to` and shows it there.
-pub fn move_to(w: Ws, k: FpTab, to: Place) {
-    let was_side = place(w, k).is_side();
-    w.bottom.layout.update(|l| *l = l.moved(k, to));
-    match to {
-        Place::Tab => open_on(w, k),
-        Place::Left | Place::Right => {
-            w.focus_open.set(true);
-            focus_part(w, k);
-            if !was_side {
-                share_widths(w);
-            }
+/// Where a "Move" sends a group.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum MoveTo {
+    /// A new column just left of its own (right when true).
+    Split(bool),
+    /// Column `c`, at its end.
+    Join(usize),
+    /// The end of the first column.
+    First,
+    Window,
+}
+
+/// Moves group `k` and shows it there; a new column gives every column an equal share.
+pub fn move_to(w: Ws, k: FpTab, to: MoveTo) {
+    let before = w.bottom.layout.get_untracked();
+    let from = before.col(k);
+    let after = match to {
+        MoveTo::Split(right) => match from {
+            Some(c) => before.split(k, c, right),
+            None => before.back(k).normalized(),
+        },
+        MoveTo::Join(c) => before.join(k, c, None),
+        MoveTo::First => before.back(k),
+        MoveTo::Window => before.to_window(k),
+    };
+    if after == before {
+        return;
+    }
+    w.bottom.layout.set(after.opened(k));
+    if to != MoveTo::Window {
+        w.focus_open.set(true);
+        focus_part(w, k);
+        if after.n_cols() != before.n_cols() {
+            share_widths(w);
         }
-        Place::Window => {}
     }
     if k == FpTab::Terminal {
         crate::terminal::show(w);
     }
 }
 
-/// Every part back in its tab, at the first sizes; the Bottom View keeps showing or not.
+/// Every group back in one column, at the first sizes; the Bottom View keeps showing or not.
 pub fn reset(w: Ws) {
     w.bottom.layout.set(Layout::default());
     w.say("Panel layout reset".to_string());
 }
 
-
-/// Loads the open group; keeps the layout whenever it changes; keeps the
-/// open group right; shows the Bottom View on the first Search or Filter;
-/// adds the commands. Whether it shows is the Log Space's (hidden at first).
+/// Keeps the layout whenever it changes; keeps each column's open group
+/// right; shows the Bottom View on the first Search or Filter; adds the
+/// commands. Whether it shows is the Log Space's (hidden at first).
 pub fn install(w: Ws) {
-    let l = w.bottom.layout.get_untracked();
-    w.bottom.tab.set(l.open);
     effect(move || {
-        let mut l = w.bottom.layout.get();
-        l.open = w.bottom.tab.get();
+        let l = w.bottom.layout.get();
         // Kept once a splitter is let go, not at every move of it.
         if w.bottom.grab.with(|g| g.is_some()) {
             return;
@@ -321,7 +374,10 @@ pub fn install(w: Ws) {
     effect(move || {
         let _ = w.focus_open.get();
         let _ = w.bottom.layout.get();
-        let _ = w.bottom.tab.get();
+        // The columns drawn change too when a group comes or goes (the
+        // Terminal on another Log Space): measured again, a press is
+        // never weighed against a column that is not there any more.
+        let _ = cols(w);
         let _ = w.fp.tabs.get();
         let _ = w.bottom.lists.get();
         set_timeout(std::time::Duration::from_millis(16), move || {
@@ -340,20 +396,21 @@ pub fn install(w: Ws) {
     w.palette.add(Command { log_only: true, ..Command::window("bottom_view.new_bookmarks", "Bottom View", "New Bookmarks", crate::bookmarks::new_list) });
 }
 
-/// (id, title, part, place) of each "Move … to …" command. Right keeps the
-/// `_split` id of the "Split Right" it replaces.
-const COMMANDS: [(&str, &str, FpTab, Place); 8] = [
-    ("bottom_view.inspector_tab", "Move Inspector to a Tab", FpTab::Inspector, Place::Tab),
-    ("bottom_view.inspector_left", "Move Inspector to the Left", FpTab::Inspector, Place::Left),
-    ("bottom_view.inspector_split", "Move Inspector to the Right", FpTab::Inspector, Place::Right),
-    ("bottom_view.inspector_window", "Move Inspector to a New Window", FpTab::Inspector, Place::Window),
-    ("bottom_view.terminal_tab", "Move Terminal to a Tab", FpTab::Terminal, Place::Tab),
-    ("bottom_view.terminal_left", "Move Terminal to the Left", FpTab::Terminal, Place::Left),
-    ("bottom_view.terminal_split", "Move Terminal to the Right", FpTab::Terminal, Place::Right),
-    ("bottom_view.terminal_window", "Move Terminal to a New Window", FpTab::Terminal, Place::Window),
+/// (id, title, group, where) of each Move command. The ids are those of the
+/// commands they replace (Tab, Left, Right as `_split`, Window), so a
+/// Shortcut bound to one still runs.
+const COMMANDS: [(&str, &str, FpTab, MoveTo); 8] = [
+    ("bottom_view.inspector_tab", "Move Inspector to the First Column", FpTab::Inspector, MoveTo::First),
+    ("bottom_view.inspector_left", "Split Inspector Left", FpTab::Inspector, MoveTo::Split(false)),
+    ("bottom_view.inspector_split", "Split Inspector Right", FpTab::Inspector, MoveTo::Split(true)),
+    ("bottom_view.inspector_window", "Move Inspector to a New Window", FpTab::Inspector, MoveTo::Window),
+    ("bottom_view.terminal_tab", "Move Terminal to the First Column", FpTab::Terminal, MoveTo::First),
+    ("bottom_view.terminal_left", "Split Terminal Left", FpTab::Terminal, MoveTo::Split(false)),
+    ("bottom_view.terminal_split", "Split Terminal Right", FpTab::Terminal, MoveTo::Split(true)),
+    ("bottom_view.terminal_window", "Move Terminal to a New Window", FpTab::Terminal, MoveTo::Window),
 ];
 
-fn move_command(w: Ws, k: FpTab, to: Place) {
+fn move_command(w: Ws, k: FpTab, to: MoveTo) {
     if !present(w, k) {
         w.say(crate::terminal::NO_DEVICE.to_string());
         return;
@@ -361,55 +418,66 @@ fn move_command(w: Ws, k: FpTab, to: Place) {
     move_to(w, k, to);
 }
 
-/// The places menu of part `k` (its place icon, a right click on its tab):
-/// Left, Right, Open in new window, and Back to tab when it is not a tab;
-/// ✓ on the place it is in. `first` runs before a pick (a right click on a
-/// tab that is not open makes it the one the pick moves).
+/// The places menu of group `k` (its place icon, a right click on its tab):
+/// Split Left and Split Right (dimmed while it is alone in its column),
+/// Move to ▸ each other column (named by its groups), Open in new window.
+/// `first` runs before a pick (a right click on a tab that is not open
+/// makes it the one the pick moves).
 pub fn place_items(w: Ws, k: FpTab, first: impl Fn() + Clone + 'static) -> Vec<MenuItem> {
-    let now = place(w, k);
-    let mut items: Vec<(Place, &str)> = vec![(Place::Left, "Left"), (Place::Right, "Right"), (Place::Window, "Open in new window")];
-    if now != Place::Tab {
-        items.push((Place::Tab, "Back to tab"));
-    }
-    items
-        .into_iter()
-        .map(|(p, label)| {
-            let first = first.clone();
-            MenuItem::new(label).checked(p == now).on_select(move || {
-                first();
-                move_to(w, k, p);
-            })
+    let drawn = untracked(|| cols(w));
+    let own = untracked(|| slot(w, k).col());
+    let alone = own.is_some_and(|c| drawn.iter().find(|d| d.0 == c).is_some_and(|d| d.1.len() <= 1));
+    let item = |label: String, to: MoveTo, off: bool| {
+        let first = first.clone();
+        MenuItem::new(label).disabled(off).on_select(move || {
+            first();
+            move_to(w, k, to);
         })
-        .collect()
+    };
+    let mut items = vec![item("Split Left".into(), MoveTo::Split(false), alone), item("Split Right".into(), MoveTo::Split(true), alone)];
+    let others: Vec<MenuItem> = drawn
+        .iter()
+        .filter(|d| Some(d.0) != own)
+        .map(|(c, groups)| item(groups.iter().map(|&g| name_of(g)).collect::<Vec<_>>().join(" · "), MoveTo::Join(*c), false))
+        .collect();
+    if !others.is_empty() {
+        items.push(MenuItem::submenu("Move to", others));
+    }
+    items.push(item("Open in new window".into(), MoveTo::Window, false));
+    items
 }
 
-/// Hide Inspector, Close Terminal: the part goes out of sight; it comes back
-/// as a tab (⌘I, ⌃`). Another group's tab shows, or the Bottom View hides
-/// when none is left.
+/// Hide Inspector, Close Terminal: the group goes out of sight, into a
+/// column (⌘I, ⌃` bring it back). Another group of its column opens; alone,
+/// it joins the first other column without opening there; when no other
+/// column is drawn, the Bottom View hides.
 pub fn hide(w: Ws, k: FpTab) {
-    if place(w, k) != Place::Tab {
-        w.bottom.layout.update(|l| *l = l.moved(k, Place::Tab));
+    let l = w.bottom.layout.get_untracked();
+    if l.col(k).is_none() {
+        w.bottom.layout.set(l.back(k));
     }
-    if w.bottom.tab.get_untracked() == k {
-        let order = w.bottom.layout.with_untracked(|l| l.order);
-        match order.into_iter().find(|&o| o != k && present(w, o) && place(w, o) == Place::Tab) {
-            Some(o) => w.bottom.tab.set(o),
-            None => w.focus_open.set(false),
+    let l = w.bottom.layout.get_untracked();
+    let Some(c) = l.col(k) else { return };
+    if l.open[c] != k {
+        return;
+    }
+    let drawn = untracked(|| cols(w));
+    if let Some(&o) = l.column(c).iter().find(|&&o| o != k && present(w, o)) {
+        w.bottom.layout.update(|l| *l = l.opened(o));
+    } else if let Some(&(other, _)) = drawn.iter().find(|d| d.0 != c) {
+        let open = l.open[other];
+        w.bottom.layout.update(|l| *l = l.join(k, other, None));
+        // Its column went; the one it joined keeps its open group.
+        let keep = w.bottom.layout.get_untracked();
+        if let Some(j) = keep.col(open) {
+            w.bottom.layout.update(|l| l.open[j] = open);
         }
+    } else {
+        w.focus_open.set(false);
     }
 }
 
-/// ⌘I and ⌃`: the part shows, or hides when it is in sight.
+/// ⌘I and ⌃`: the group shows, or hides when it is in sight.
 fn toggle_part(w: Ws, k: FpTab) {
     if in_sight(w, k) { hide(w, k) } else { open_on(w, k) }
-}
-
-/// The parts on the Left and on the Right (left to right), and whether the
-/// tab row has anything (a tab, or a window's chip).
-fn sides(w: Ws) -> (Vec<FpTab>, Vec<FpTab>, bool) {
-    let _ = w.bottom.arrangement.get();
-    let l = w.bottom.layout.get_untracked();
-    let there = |side: Place| l.on(side).into_iter().filter(|&k| present(w, k)).collect::<Vec<_>>();
-    let center = l.order.into_iter().any(|k| present(w, k) && matches!(l.place(k), Place::Tab | Place::Window));
-    (there(Place::Left), there(Place::Right), center)
 }

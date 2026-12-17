@@ -1,13 +1,14 @@
 //! Bottom View drop placement and the splitters (the Bottom View's top edge,
-//! a side part's edge, the docks' inner edges).
+//! a column's right edge, the docks' inner edges).
 //!
 //! A group's place icon is dragged with Native Shell's drag and drop. Native
 //! Shell ends a drag when its source is taken out of the tree, and the Bottom
-//! View builds its parts again whenever the layout changes, so nothing in the
-//! layout changes while dragging: `decide` (one pure solver) weighs where the
-//! pointer is, `drag_over` shows its plan (the tab row's boxes slid, or the
-//! "Move here" overlay) and `drop_group` weighs the drop point again and
-//! applies that plan.
+//! View builds its columns again whenever the layout changes, so nothing in
+//! the layout changes while dragging: `decide` (one pure solver) weighs
+//! where the pointer is, `drag_over` shows its plan (the tab row's boxes
+//! slid, or the overlay saying "Join tabs", "Split left" or "Split right")
+//! and `drop_group` weighs the drop point again and applies that plan
+//! (ADR-0034).
 
 use super::layout::*;
 use super::*;
@@ -33,20 +34,20 @@ const SPLITTER_LINE: f32 = 2.0;
 /// over it), the log view between the docks.
 const ABOVE_KEEP_H: f32 = 220.0;
 const BETWEEN_DOCKS_W: f32 = 360.0;
+/// The gap between two columns (`view::GAP`).
+const COL_GAP: f32 = sp::SM;
 
-const MERGE_INSET: f32 = 24.0;
-
-/// What a held splitter moves, and its size when it was taken (a side
-/// part's: which, and whether it is on the left, where the splitter is its right edge).
+/// What a held splitter moves, and its size when it was taken.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Grab {
     Bottom(f32),
-    Split(FpTab, f32, bool),
+    /// Column `c` (its right edge) and its width.
+    Split(usize, f32),
     /// The left dock (true) or the right one, and its width.
     Dock(bool, f32),
 }
 
-// ----- dragging groups ---------------------------------------------------------------
+// ----- measuring ----------------------------------------------------------------------
 
 fn surface() -> (f32, f32) {
     let s = nsh_core::element::window();
@@ -81,7 +82,7 @@ fn measure_gen(w: Ws, r: ElementRef, meas_gen: u32, remaining: std::rc::Rc<std::
     });
 }
 
-/// Measures where the Bottom View, its side parts, tab column, and tab-rail
+/// Measures where the Bottom View, its columns, their tab rows and the
 /// group boxes are in the window, guarded by `meas_gen`.
 pub(super) fn measure_view(w: Ws) {
     let b = w.bottom;
@@ -106,41 +107,35 @@ fn schedule_measure(w: Ws) {
 fn measure_view_gen(w: Ws, meas_gen: u32) {
     let b = w.bottom;
     if !w.focus_open.get_untracked() {
-        b.part_at.set([None; 4]);
+        b.col_at.set([None; 4]);
+        b.bar_at.set([None; 4]);
         b.group_at.set([None; 4]);
-        b.center_at.set(None);
         b.shown_at.set(None);
         b.meas_ready.set(meas_gen);
         return;
     }
-    let (left, right, center, tab_groups) = untracked(|| {
-        let (left, right, center) = sides(w);
-        let l = b.layout.get_untracked();
-        let tab_groups: Vec<FpTab> = l.order.into_iter().filter(|&k| present(w, k) && l.place(k) == Place::Tab).collect();
-        (left, right, center, tab_groups)
-    });
-    let side_groups: Vec<FpTab> = left.iter().copied().chain(right.iter().copied()).collect();
-    if !center {
-        b.center_at.set(None);
+    let drawn = untracked(|| cols(w));
+    let shown_cols: Vec<usize> = drawn.iter().map(|d| d.0).collect();
+    let shown_groups: Vec<FpTab> = drawn.iter().flat_map(|d| d.1.iter().copied()).collect();
+    for c in 0..MAX_COLS {
+        if !shown_cols.contains(&c) {
+            b.col_at.update(|a| a[c] = None);
+            b.bar_at.update(|a| a[c] = None);
+        }
     }
     for k in KINDS {
-        if !side_groups.contains(&k) {
-            b.part_at.update(|a| a[idx(k)] = None);
-        }
-        if !tab_groups.contains(&k) {
+        if !shown_groups.contains(&k) {
             b.group_at.update(|a| a[idx(k)] = None);
         }
     }
-    let total = 1 + left.len() + right.len() + usize::from(center) + tab_groups.len();
+    let total = 1 + 2 * shown_cols.len() + shown_groups.len();
     let remaining = std::rc::Rc::new(std::cell::Cell::new(total));
     measure_gen(w, b.view_ref, meas_gen, remaining.clone(), move |r| b.shown_at.set(r));
-    for k in left.into_iter().chain(right) {
-        measure_gen(w, b.part_refs[idx(k)], meas_gen, remaining.clone(), move |r| b.part_at.update(|a| a[idx(k)] = r));
+    for c in shown_cols {
+        measure_gen(w, b.col_refs[c], meas_gen, remaining.clone(), move |r| b.col_at.update(|a| a[c] = r));
+        measure_gen(w, b.bar_refs[c], meas_gen, remaining.clone(), move |r| b.bar_at.update(|a| a[c] = r));
     }
-    if center {
-        measure_gen(w, b.center_ref, meas_gen, remaining.clone(), move |r| b.center_at.set(r));
-    }
-    for k in tab_groups {
+    for k in shown_groups {
         measure_gen(w, b.group_refs[idx(k)], meas_gen, remaining.clone(), move |r| b.group_at.update(|a| a[idx(k)] = r));
     }
 }
@@ -159,16 +154,14 @@ fn view_rect(w: Ws) -> Rect {
     }
 }
 
-/// Every part on a side and the tab row's column get an equal share of the
-/// Bottom View's width (a part arriving on a side; a double click on a
-/// splitter). Measured, else where it would open.
+/// Every column gets an equal share of the Bottom View's width (a new
+/// column; a double click on a splitter). Measured, else where it would open.
 pub fn share_widths(w: Ws) {
     let guess = untracked(|| view_rect(w)).w;
     measure_into(w, w.bottom.view_ref, move |r| {
         let total = r.map_or(guess, |r| r.w);
-        let (left, right, center) = untracked(|| sides(w));
-        let all: Vec<FpTab> = left.into_iter().chain(right).collect();
-        w.bottom.layout.update(|l| *l = l.shared(total, &all, center));
+        let present = untracked(|| presence(w));
+        w.bottom.layout.update(|l| *l = l.shared(total, present));
         schedule_measure(w);
     });
 }
@@ -181,54 +174,82 @@ fn bump_meas_gen_and_share(w: Ws) {
 
 // ----- dropping a group ---------------------------------------------------------------
 
-/// How far into the tab row's column, from its left or right edge, a group
-/// of the tab row is dropped to go to that side: the rest of the column's
-/// body is a dead zone (a drop there changes nothing, nothing is shown).
+/// How far into a column's body, from its left or right edge, a group is
+/// dropped to make a new column on that side: the rest of the body is a
+/// dead zone (a drop there changes nothing, nothing is shown).
 pub fn edge_band(column_w: f32) -> f32 {
     EDGE_MIN.max(column_w * EDGE_SHARE)
 }
 const EDGE_MIN: f32 = 80.0;
 const EDGE_SHARE: f32 = 0.25;
-/// The gap between two boxes of the tab row (`strip`'s).
+/// The gap between two boxes of a tab row (`strip`'s).
 const RAIL_GAP: f32 = sp::MD;
+/// How far under a tab row the pointer still counts as on it.
+const BAR_SLACK: f32 = 8.0;
+/// The insertion line on a tab row: its width.
+const LINE_W: f32 = 2.0;
 
 /// What a drop is weighed against: the Bottom View's measured frames (in
 /// window points) and its layout, taken when the drag moves or drops.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct DropGeom {
     pub shown: Rect,
-    pub center: Option<Rect>,
-    pub parts: [Option<Rect>; 4],
+    /// Each column, and its tab row (by column).
+    pub cols: [Option<Rect>; 4],
+    pub bars: [Option<Rect>; 4],
+    /// Each group box (by `idx`).
     pub groups: [Option<Rect>; 4],
     pub layout: Layout,
     pub present: [bool; 4],
 }
 
-/// What a drop at a point does: the layout it leaves, the group it opens
-/// and the part it focuses, whether the widths are shared again, the frame
-/// the overlay covers while the drag is there (None on the tab row, where
-/// the boxes slide instead), and for a tab row reorder the slot the dragged
-/// group takes among the tab row's groups.
+/// What a drop does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DropKind {
+    /// Along its own column's tab row.
+    Reorder,
+    /// Into another column's tab row.
+    Join,
+    /// A new column left or right of the one under the pointer.
+    SplitLeft,
+    SplitRight,
+}
+
+impl DropKind {
+    /// What the overlay says.
+    pub fn label(self) -> &'static str {
+        match self {
+            DropKind::Reorder => "",
+            DropKind::Join => "Join tabs",
+            DropKind::SplitLeft => "Split left",
+            DropKind::SplitRight => "Split right",
+        }
+    }
+}
+
+/// What a drop at a point does: the layout it leaves, what kind of move it
+/// is, whether the widths are shared again, the frame the overlay covers
+/// and the insertion line on a tab row while the drag is there (None for a
+/// reorder, where the boxes slide instead), and for a reorder the slot the
+/// dragged group takes in its tab row.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct DropPlan {
     pub layout: Layout,
-    pub open: Option<FpTab>,
-    pub focus: Option<FpTab>,
+    pub kind: DropKind,
     pub share: bool,
     pub zone: Option<Rect>,
+    pub line: Option<Rect>,
     pub slot: Option<usize>,
-}
-
-/// A plan that shares the widths again and shows `zone`.
-fn made(layout: Layout, open: Option<FpTab>, focus: Option<FpTab>, zone: Rect) -> Option<DropPlan> {
-    Some(DropPlan { layout, open, focus, share: true, zone: Some(zone), slot: None })
 }
 
 /// What dropping group `k` at (`x`, `y`) in the window does, or None when
 /// it changes nothing: the same solver for the preview while dragging and
 /// for the drop, so what is shown is what is done.
 pub fn decide(k: FpTab, x: f32, y: f32, g: &DropGeom) -> Option<DropPlan> {
-    weigh(k, x, y, g).filter(|p| p.layout != g.layout)
+    // Compared as shown: a group that is not there (the Terminal on a
+    // static file) moving alone is no change to the eye.
+    let shown = |l: &Layout| (0..l.n_cols()).map(|c| l.column(c).into_iter().filter(|&o| g.present[idx(o)]).collect::<Vec<_>>()).filter(|v| !v.is_empty()).collect::<Vec<_>>();
+    weigh(k, x, y, g).filter(|p| shown(&p.layout) != shown(&g.layout))
 }
 
 fn weigh(k: FpTab, x: f32, y: f32, g: &DropGeom) -> Option<DropPlan> {
@@ -237,151 +258,48 @@ fn weigh(k: FpTab, x: f32, y: f32, g: &DropGeom) -> Option<DropPlan> {
         return None;
     }
     let l = g.layout;
-    let here = |o: FpTab| g.present[idx(o)];
-    let part = |o: FpTab| g.parts[idx(o)];
-    let rail_bottom = bv.y + size::BOTTOM_ROW_H + 16.0;
-    let in_rail = y <= rail_bottom && g.center.is_some_and(|c| x >= c.x - 24.0 && x <= c.x + c.w + 24.0);
-    let on_left: Vec<FpTab> = l.on(Place::Left).into_iter().filter(|&o| here(o)).collect();
-    let on_right: Vec<FpTab> = l.on(Place::Right).into_iter().filter(|&o| here(o)).collect();
-    let tab_groups: Vec<FpTab> = l.order.into_iter().filter(|&o| here(o) && l.place(o) == Place::Tab).collect();
-    let k_place = l.place(k);
-
-    if k_place == Place::Tab {
-        // Onto a side column's tab bar: that column merges into the tab row beside `k`.
-        if y <= rail_bottom {
-            for &o in on_left.iter().chain(on_right.iter()) {
-                if let Some(r) = part(o) {
-                    if x >= r.x + 16.0 && x <= r.x + r.w - 16.0 {
-                        let after = x < r.x + r.w * 0.5;
-                        return made(l.merge_to_tab(o, Some((k, after))), Some(k), Some(k), r);
-                    }
-                }
-            }
-        }
-        if tab_groups.len() >= 2 && y > rail_bottom {
-            // In the body, only the bands along the tab row column's edges split it off;
-            // its middle is a dead zone.
-            let c = g.center.unwrap_or(bv);
-            let band = edge_band(c.w);
-            if x < c.x + band {
-                let target = on_left
-                    .iter()
-                    .find_map(|&o| part(o).filter(|r| x < r.x + r.w * 0.5).map(|_| (o, false)))
-                    .or_else(|| on_left.last().map(|&last| (last, true)));
-                return made(l.detach_to_side(k, Place::Left, target), None, Some(k), Rect { w: c.w * 0.5, ..c });
-            }
-            if x > c.x + c.w - band {
-                let target = on_right
-                    .iter()
-                    .rev()
-                    .find_map(|&o| part(o).filter(|r| x >= r.x + r.w * 0.5).map(|_| (o, true)))
-                    .or_else(|| on_right.first().map(|&first| (first, false)));
-                return made(l.detach_to_side(k, Place::Right, target), None, Some(k), Rect { x: c.x + c.w * 0.5, w: c.w * 0.5, ..c });
-            }
-            return None;
-        } else if tab_groups.len() == 1 {
-            // Tab Anchor Invariant: the sole Tab group stays a tab; the side column crossed flips over.
-            for &o in on_left.iter().rev() {
-                if let Some(r) = part(o) {
-                    if x < r.x + r.w * 0.5 {
-                        return made(l.flip_side_for_anchor(o), None, None, r);
-                    }
-                }
-            }
-            for &o in &on_right {
-                if let Some(r) = part(o) {
-                    if x > r.x + r.w * 0.5 {
-                        return made(l.flip_side_for_anchor(o), None, None, r);
-                    }
-                }
-            }
-        }
-        // Along the tab row: `k` goes after every other box whose middle the pointer passed.
-        if in_rail && tab_groups.contains(&k) {
-            let others: Vec<FpTab> = tab_groups.iter().copied().filter(|&o| o != k).collect();
-            let mut slot: usize = 0;
-            for &o in &others {
-                let r = g.groups[idx(o)]?;
-                if x > r.x + r.w * 0.5 {
-                    slot += 1;
-                }
-            }
-            // Right after the box before its slot (else before the first), so a
-            // group that is not a tab between them keeps its place in `order`.
+    // The column under the pointer (the gap between two counts for neither).
+    let c = (0..MAX_COLS).find(|&c| g.cols[c].is_some_and(|r| x >= r.x && x <= r.x + r.w))?;
+    let col = g.cols[c]?;
+    let bar = g.bars[c].unwrap_or(Rect { h: size::BOTTOM_ROW_H, ..col });
+    if y <= bar.y + bar.h + BAR_SLACK {
+        // On its tab row: after every other box whose middle the pointer passed.
+        let others: Vec<(FpTab, Rect)> = l.column(c).into_iter().filter(|&o| o != k && g.present[idx(o)]).filter_map(|o| g.groups[idx(o)].map(|r| (o, r))).collect();
+        let slot = others.iter().filter(|(_, r)| x > r.x + r.w * 0.5).count();
+        if l.col(k) == Some(c) {
             let layout = match slot.checked_sub(1).and_then(|i| others.get(i)) {
-                Some(&o) => l.move_in_order(k, o, true),
-                None => l.move_in_order(k, *others.first()?, false),
+                Some(&(o, _)) => l.move_in_order(k, o, true),
+                None => l.move_in_order(k, others.first()?.0, false),
             };
-            return Some(DropPlan { layout, open: None, focus: None, share: false, zone: None, slot: Some(slot) });
+            return Some(DropPlan { layout, kind: DropKind::Reorder, share: false, zone: None, line: None, slot: Some(slot) });
         }
-        return None;
+        let before = others.get(slot).map(|&(o, _)| o);
+        let line_x = match (others.get(slot), slot.checked_sub(1).and_then(|i| others.get(i))) {
+            (Some(&(_, r)), _) => r.x - RAIL_GAP * 0.5,
+            (None, Some(&(_, r))) => r.x + r.w + RAIL_GAP * 0.5,
+            (None, None) => bar.x + RAIL_GAP,
+        };
+        let line = Rect { x: line_x - LINE_W * 0.5, y: bar.y + 4.0, w: LINE_W, h: (bar.h - 8.0).max(8.0) };
+        return Some(DropPlan { layout: l.join(k, c, before), kind: DropKind::Join, share: true, zone: Some(col), line: Some(line), slot: None });
     }
-
-    if k_place.is_side() {
-        // Into the tab row, or deep in the tab row column's body: back to a tab.
-        if in_rail {
-            let target = tab_groups
-                .iter()
-                .find_map(|&o| g.groups[idx(o)].filter(|r| x < r.x + r.w * 0.5).map(|_| (o, false)))
-                .or_else(|| tab_groups.last().map(|&last| (last, true)));
-            return made(l.merge_to_tab(k, target), Some(k), Some(k), g.center.unwrap_or(bv));
-        }
-        if y > rail_bottom {
-            if let Some(c) = g.center {
-                if x >= c.x + MERGE_INSET && x <= c.x + c.w - MERGE_INSET {
-                    let target = if k_place == Place::Left { tab_groups.first().map(|&first| (first, false)) } else { tab_groups.last().map(|&last| (last, true)) };
-                    return made(l.merge_to_tab(k, target), Some(k), Some(k), c);
-                }
-            }
-        }
-        // No tab row column: onto another side column's bar, both become tabs (never a swap in the bar).
-        if g.center.is_none() && y <= bv.y + size::BOTTOM_ROW_H + 10.0 {
-            for o in on_left.iter().chain(on_right.iter()).copied().filter(|&o| o != k) {
-                if let Some(r) = part(o) {
-                    if x >= r.x + 8.0 && x <= r.x + r.w - 32.0 {
-                        let after = x >= r.x + r.w * 0.5;
-                        return made(l.merge_to_tab(o, None).merge_to_tab(k, Some((o, after))), Some(k), Some(k), r);
-                    }
-                }
-            }
-            return None;
-        }
-        // In the body, past the middle of another side column: beside it.
-        if y > bv.y + size::BOTTOM_ROW_H + 10.0 {
-            let all_sides: Vec<FpTab> = on_left.into_iter().chain(on_right).collect();
-            if let Some(k_pos) = all_sides.iter().position(|&o| o == k) {
-                for &o in all_sides[k_pos + 1..].iter().rev() {
-                    if let Some(r) = part(o) {
-                        if x > r.x + r.w * 0.5 {
-                            return made(l.beside(k, o, true), None, Some(k), r);
-                        }
-                    }
-                }
-                for &o in &all_sides[..k_pos] {
-                    if let Some(r) = part(o) {
-                        if x < r.x + r.w * 0.5 {
-                            return made(l.beside(k, o, false), None, Some(k), r);
-                        }
-                    }
-                }
-            }
-        }
+    // In its body: only the bands along its edges make a new column.
+    let band = edge_band(col.w);
+    if x < col.x + band {
+        return Some(DropPlan { layout: l.split(k, c, false), kind: DropKind::SplitLeft, share: true, zone: Some(Rect { w: col.w * 0.5, ..col }), line: None, slot: None });
+    }
+    if x > col.x + col.w - band {
+        return Some(DropPlan { layout: l.split(k, c, true), kind: DropKind::SplitRight, share: true, zone: Some(Rect { x: col.x + col.w * 0.5, w: col.w * 0.5, ..col }), line: None, slot: None });
     }
     None
 }
 
-/// How far each box of the tab row slides to show `k` at `slot` among the
-/// tab row's groups: the boxes laid out again in the new order from where
+/// How far each box of `k`'s tab row slides to show `k` at `slot` among
+/// the row's groups: the boxes laid out again in the new order from where
 /// the first one starts, each as wide as it is now.
 pub fn rail_offsets(g: &DropGeom, k: FpTab, slot: usize) -> [f32; 4] {
-    let l = g.layout;
-    let row: Vec<(FpTab, Rect)> = l
-        .order
-        .into_iter()
-        .filter(|&o| g.present[idx(o)] && l.place(o) == Place::Tab)
-        .filter_map(|o| g.groups[idx(o)].map(|r| (o, r)))
-        .collect();
     let mut dx = [0.0; 4];
+    let Some(c) = g.layout.col(k) else { return dx };
+    let row: Vec<(FpTab, Rect)> = g.layout.column(c).into_iter().filter(|&o| g.present[idx(o)]).filter_map(|o| g.groups[idx(o)].map(|r| (o, r))).collect();
     let Some(&(_, kr)) = row.iter().find(|(o, _)| *o == k) else { return dx };
     let Some(mut x) = row.iter().map(|(_, r)| r.x).reduce(f32::min) else { return dx };
     let mut next: Vec<(FpTab, Rect)> = row.iter().copied().filter(|(o, _)| *o != k).collect();
@@ -399,24 +317,18 @@ fn geom(w: Ws) -> Option<DropGeom> {
     let shown = b.shown_at.get_untracked()?;
     Some(DropGeom {
         shown,
-        center: b.center_at.get_untracked(),
-        parts: b.part_at.get_untracked(),
+        cols: b.col_at.get_untracked(),
+        bars: b.bar_at.get_untracked(),
         groups: b.group_at.get_untracked(),
         layout: b.layout.get_untracked(),
-        present: untracked(|| KINDS.map(|k| present(w, k))),
+        present: untracked(|| presence(w)),
     })
 }
 
-/// Does what `p` says.
-fn apply(w: Ws, p: DropPlan) {
-    let b = w.bottom;
-    b.layout.set(p.layout);
-    if let Some(t) = p.open {
-        b.tab.set(t);
-    }
-    if let Some(f) = p.focus {
-        focus_part(w, f);
-    }
+/// Does what `p` says with group `k`: it ends up the open one of its column, which the user works in.
+fn apply(w: Ws, k: FpTab, p: DropPlan) {
+    w.bottom.layout.set(p.layout.opened(k));
+    focus_part(w, k);
     if p.share { bump_meas_gen_and_share(w) } else { schedule_measure(w) }
 }
 
@@ -470,7 +382,7 @@ pub(super) fn drop_group(w: Ws, k: FpTab, x: f32, y: f32) {
     let plan = geom(w).and_then(|g| decide(k, g.shown.x + x, g.shown.y + y, &g));
     clear_preview(w);
     if let Some(p) = plan {
-        apply(w, p);
+        apply(w, k, p);
     }
 }
 
@@ -478,28 +390,18 @@ fn inside(r: Rect, x: f32, y: f32) -> bool {
     x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
 }
 
-/// Touch handler on the Bottom View that records the part pressed in.
+/// Touch handler on the Bottom View: the column pressed in is the one the user works in.
 pub(super) fn bottom_touch(w: Ws, e: &TouchEvent) {
     let Some(p) = e.points.first() else { return };
     let (x, y) = (p.page.x.0, p.page.y.0);
-    let b = w.bottom;
-    match e.phase {
-        TouchPhase::Start => {
-            if let Some(c) = b.center_at.get_untracked() {
-                if inside(c, x, y) {
-                    focus_part(w, b.tab.get_untracked());
-                }
-            }
-            let part_at = b.part_at.get_untracked();
-            for k in KINDS {
-                if let Some(r) = part_at[idx(k)] {
-                    if inside(r, x, y) {
-                        focus_part(w, k);
-                    }
-                }
-            }
+    if e.phase != TouchPhase::Start {
+        return;
+    }
+    let col_at = w.bottom.col_at.get_untracked();
+    for c in 0..MAX_COLS {
+        if col_at[c].is_some_and(|r| inside(r, x, y)) {
+            focus_part(w, untracked(|| open_in(w, c)));
         }
-        TouchPhase::Move | TouchPhase::End | TouchPhase::Cancel => {}
     }
 }
 
@@ -513,8 +415,8 @@ fn grab_touch(w: Ws, start: Grab, e: &TouchEvent) {
         TouchPhase::Start => {
             g.set(Some((start, x, y)));
             w.bottom.room.set(untracked(|| room(w, start)));
-            if let Grab::Split(k, ..) = start {
-                fit_split(w, k);
+            if let Grab::Split(c, _) = start {
+                fit_split(w, c);
             }
         }
         TouchPhase::Move => {
@@ -523,7 +425,7 @@ fn grab_touch(w: Ws, start: Grab, e: &TouchEvent) {
             let (lo, hi) = w.bottom.room.get_untracked();
             w.bottom.layout.update(|l| match what {
                 Grab::Bottom(h) => l.bottom_h = (h - dy).clamp(lo, hi),
-                Grab::Split(k, sw, left) => l.widths[idx(k)] = (if left { sw + dx } else { sw - dx }).clamp(lo, hi),
+                Grab::Split(c, sw) => l.widths[c] = (sw + dx).clamp(lo, hi),
                 Grab::Dock(true, dw) => l.left_w = (dw + dx).clamp(lo, hi),
                 Grab::Dock(false, dw) => l.right_w = (dw - dx).clamp(lo, hi),
             });
@@ -534,60 +436,58 @@ fn grab_touch(w: Ws, start: Grab, e: &TouchEvent) {
 
 /// How small and how big what `g` moves may be, from the window: the log
 /// view keeps some room above the Bottom View and between the docks. A
-/// part on a side gets its room once measured (`fit_split`).
+/// column gets its room once measured (`fit_split`).
 fn room(w: Ws, g: Grab) -> (f32, f32) {
     let (ww, wh) = surface();
     let l = w.bottom.layout.get_untracked();
     let (lo, hi) = match g {
         Grab::Bottom(_) => (MIN_BOTTOM_H, (wh - STATUS_H - ABOVE_KEEP_H).min(MAX_BOTTOM_H)),
-        Grab::Split(k, ..) => (min_width(k), MAX_SPLIT_W),
+        Grab::Split(c, _) => (l.min_col_width(c, presence(w)), MAX_SPLIT_W),
         Grab::Dock(true, _) => (MIN_LEFT_DOCK_W, (ww - BETWEEN_DOCKS_W - if w.side.get_untracked() { l.right_w } else { 0.0 }).min(MAX_LEFT_DOCK_W)),
         Grab::Dock(false, _) => (MIN_RIGHT_DOCK_W, (ww - BETWEEN_DOCKS_W - if w.left.get_untracked().is_some() { l.left_w } else { 0.0 }).min(MAX_RIGHT_DOCK_W)),
     };
     (lo, hi.max(lo))
 }
 
-/// The widest a part on a side may be: the Bottom View less the other parts
-/// (as wide as they show) and what must stay beside them.
+/// The widest a column may be: the Bottom View less the other columns (as
+/// wide as they show) and what the last column must keep.
 pub fn split_max(view_w: f32, others: f32, keep: f32, min: f32) -> f32 {
     (view_w - others - keep).max(min)
 }
 
-/// Part `k` on a side is taken by its splitter: every part on a side is
+/// Column `c` is taken by its splitter: every column but the last is
 /// measured and kept as wide as it shows (none is squeezed by the row, so
-/// the edge stays under the pointer), and `k` gets the room the others and
-/// the tab row's column leave.
-fn fit_split(w: Ws, k: FpTab) {
+/// the edge stays under the pointer), and `c` gets the room the others and
+/// the last column leave.
+fn fit_split(w: Ws, c: usize) {
     let b = w.bottom;
-    let (left, right, center) = untracked(|| sides(w));
-    let parts: Vec<FpTab> = left.into_iter().chain(right).collect();
-    // With no tab row, the last part fills the rest: it keeps its least width.
-    let fill = if center { None } else { parts.last().copied() };
-    // What stays beside them: the tab row's column, as wide as its open tab needs, or that last part.
-    let keep = min_width(fill.unwrap_or_else(|| w.bottom.tab.get_untracked()));
+    let drawn: Vec<usize> = untracked(|| cols(w)).into_iter().map(|d| d.0).collect();
+    let Some(&last) = drawn.last() else { return };
+    let present = untracked(|| presence(w));
+    let l0 = b.layout.get_untracked();
+    let keep = l0.min_col_width(last, present);
+    let lo = l0.min_col_width(c, present);
     w.root.run(|| {
         spawn(async move {
             let Some(v) = b.view_ref.measure().await else { return };
             let mut got = Vec::new();
-            for &o in &parts {
-                let Some(m) = b.part_refs[idx(o)].measure().await else { return };
+            for &o in drawn.iter().filter(|&&o| o != last) {
+                let Some(m) = b.col_refs[o].measure().await else { return };
                 got.push((o, m.frame.size.width.0));
             }
-            let Some((Grab::Split(_, _, left), x0, y0)) = b.grab.get_untracked() else { return };
-            let others: f32 = got.iter().filter(|&&(o, _)| o != k && Some(o) != fill).map(|x| x.1).sum();
-            let lo = min_width(k);
-            let hi = split_max(v.frame.size.width.0, others, keep, lo);
-            let now = got.iter().find(|x| x.0 == k).map_or(lo, |x| x.1).clamp(lo, hi);
+            let Some((Grab::Split(_, _), x0, y0)) = b.grab.get_untracked() else { return };
+            let gaps = COL_GAP * (drawn.len() as f32 + 1.0);
+            let others: f32 = got.iter().filter(|&&(o, _)| o != c).map(|x| x.1).sum();
+            let hi = split_max(v.frame.size.width.0 - gaps, others, keep, lo);
+            let now = got.iter().find(|x| x.0 == c).map_or(lo, |x| x.1).clamp(lo, hi);
             b.layout.update(|l| {
                 for &(o, ow) in &got {
-                    if Some(o) != fill {
-                        l.widths[idx(o)] = ow.max(min_width(o));
-                    }
+                    l.widths[o] = ow.max(l.min_col_width(o, present));
                 }
-                l.widths[idx(k)] = now;
+                l.widths[c] = now;
             });
             b.room.set((lo, hi));
-            b.grab.set(Some((Grab::Split(k, now, left), x0, y0)));
+            b.grab.set(Some((Grab::Split(c, now), x0, y0)));
         })
     });
 }
@@ -639,13 +539,14 @@ pub fn dock_w(w: Ws, left: bool) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use FpTab::*;
 
     #[test]
-    fn a_part_on_a_side_grows_only_into_the_room_left() {
-        // 1200 wide, another part 400 wide, the tab row keeps the Focus Tab's 360: up to 440.
-        assert_eq!(split_max(1200.0, 400.0, min_width(FpTab::Focus), 260.0), 440.0);
+    fn a_column_grows_only_into_the_room_left() {
+        // 1200 wide, another column 400 wide, the last keeps 360: up to 440.
+        assert_eq!(split_max(1200.0, 400.0, 360.0, 260.0), 440.0);
         // No room left: it stays at its least width.
-        assert_eq!(split_max(700.0, 600.0, min_width(FpTab::Focus), 260.0), 260.0);
+        assert_eq!(split_max(700.0, 600.0, 360.0, 260.0), 260.0);
     }
 
     const fn r(x: f32, y: f32, w: f32, h: f32) -> Rect {
@@ -653,30 +554,34 @@ mod tests {
     }
 
     const VIEW: Rect = r(0.0, 500.0, 1000.0, 300.0);
-    const FP_BOX: Rect = r(10.0, 505.0, 200.0, 30.0);
-    const BM_BOX: Rect = r(218.0, 505.0, 150.0, 30.0);
-    const INSP_BOX: Rect = r(376.0, 505.0, 120.0, 30.0);
 
-    /// Every group a tab (no Terminal on a static file), the tab row column the whole Bottom View.
-    fn all_tabs() -> DropGeom {
+    fn cols_of(l: &Layout) -> Vec<Vec<FpTab>> {
+        (0..l.n_cols()).map(|c| l.column(c)).collect()
+    }
+
+    /// One column of every group (no Terminal on a static file), as wide as the Bottom View.
+    fn one_col() -> DropGeom {
         DropGeom {
             shown: VIEW,
-            center: Some(VIEW),
-            parts: [None; 4],
-            groups: [Some(FP_BOX), Some(BM_BOX), None, Some(INSP_BOX)],
+            cols: [Some(VIEW), None, None, None],
+            bars: [Some(r(0.0, 500.0, 1000.0, 36.0)), None, None, None],
+            groups: [Some(r(10.0, 505.0, 200.0, 30.0)), Some(r(218.0, 505.0, 150.0, 30.0)), None, Some(r(376.0, 505.0, 120.0, 30.0))],
             layout: Layout::default(),
             present: [true, true, false, true],
         }
     }
 
-    /// The Inspector on the Right beside the tab row column.
-    fn insp_right() -> DropGeom {
-        let mut g = all_tabs();
-        g.layout = g.layout.moved(FpTab::Inspector, Place::Right);
-        g.center = Some(r(0.0, 500.0, 600.0, 300.0));
-        g.parts[idx(FpTab::Inspector)] = Some(r(608.0, 500.0, 392.0, 300.0));
-        g.groups[idx(FpTab::Inspector)] = None;
-        g
+    /// `[Focus] [Bookmarks, Inspector]`: two columns of 496 with a gap of 8.
+    fn two_cols() -> DropGeom {
+        let layout = Layout::default().split(Bookmarks, 0, true).join(Inspector, 1, None);
+        DropGeom {
+            shown: VIEW,
+            cols: [Some(r(0.0, 500.0, 496.0, 300.0)), Some(r(504.0, 500.0, 496.0, 300.0)), None, None],
+            bars: [Some(r(0.0, 500.0, 496.0, 36.0)), Some(r(504.0, 500.0, 496.0, 36.0)), None, None],
+            groups: [Some(r(10.0, 505.0, 200.0, 30.0)), Some(r(514.0, 505.0, 150.0, 30.0)), None, Some(r(672.0, 505.0, 120.0, 30.0))],
+            layout,
+            present: [true, true, false, true],
+        }
     }
 
     #[test]
@@ -686,49 +591,76 @@ mod tests {
     }
 
     #[test]
-    fn along_the_tab_row_a_group_goes_before_the_box_it_passed() {
-        let g = all_tabs();
-        let p = decide(FpTab::Bookmarks, 50.0, 520.0, &g).expect("a reorder");
-        assert_eq!(p.layout.order, [FpTab::Bookmarks, FpTab::Focus, FpTab::Terminal, FpTab::Inspector]);
-        assert_eq!((p.zone, p.slot, p.share), (None, Some(0), false));
+    fn along_its_own_tab_row_a_group_goes_before_the_box_it_passed() {
+        let g = one_col();
+        let p = decide(Bookmarks, 50.0, 520.0, &g).expect("a reorder");
+        assert_eq!(cols_of(&p.layout), vec![vec![Bookmarks, Focus, Terminal, Inspector]]);
+        assert_eq!((p.kind, p.zone, p.slot, p.share), (DropKind::Reorder, None, Some(0), false));
         // The boxes slide to the new order: Bookmarks where Focus starts, Focus after it, the Inspector stays.
-        assert_eq!(rail_offsets(&g, FpTab::Bookmarks, 0), [158.0, -208.0, 0.0, 0.0]);
+        assert_eq!(rail_offsets(&g, Bookmarks, 0), [158.0, -208.0, 0.0, 0.0]);
+        // On its own place nothing changes.
+        assert_eq!(decide(Bookmarks, 290.0, 520.0, &g), None);
     }
 
     #[test]
-    fn a_drop_on_its_own_place_in_the_tab_row_changes_nothing() {
-        assert_eq!(decide(FpTab::Bookmarks, 290.0, 520.0, &all_tabs()), None);
-    }
-
-    #[test]
-    fn only_the_edge_bands_of_the_body_split_a_tab_off() {
-        let g = all_tabs();
-        let right = decide(FpTab::Inspector, 980.0, 700.0, &g).expect("to the Right");
-        assert_eq!(right.layout.place(FpTab::Inspector), Place::Right);
-        assert_eq!(right.zone, Some(r(500.0, 500.0, 500.0, 300.0)));
-        let left = decide(FpTab::Inspector, 20.0, 700.0, &g).expect("to the Left");
-        assert_eq!(left.layout.place(FpTab::Inspector), Place::Left);
-        assert_eq!(left.zone, Some(r(0.0, 500.0, 500.0, 300.0)));
+    fn the_edge_bands_of_a_body_make_a_new_column() {
+        let g = one_col();
+        let right = decide(Inspector, 980.0, 700.0, &g).expect("split right");
+        assert_eq!(cols_of(&right.layout), vec![vec![Focus, Bookmarks, Terminal], vec![Inspector]]);
+        assert_eq!((right.kind, right.zone), (DropKind::SplitRight, Some(r(500.0, 500.0, 500.0, 300.0))));
+        let left = decide(Inspector, 20.0, 700.0, &g).expect("split left");
+        assert_eq!(cols_of(&left.layout), vec![vec![Inspector], vec![Focus, Bookmarks, Terminal]]);
+        assert_eq!(left.kind, DropKind::SplitLeft);
         // The middle of the body is a dead zone, and outside the Bottom View nothing happens.
-        assert_eq!(decide(FpTab::Inspector, 500.0, 700.0, &g), None);
-        assert_eq!(decide(FpTab::Inspector, 980.0, 100.0, &g), None);
+        assert_eq!(decide(Inspector, 500.0, 700.0, &g), None);
+        assert_eq!(decide(Inspector, 980.0, 100.0, &g), None);
     }
 
     #[test]
-    fn a_side_part_dropped_in_the_tab_row_merges_back() {
-        let g = insp_right();
-        let p = decide(FpTab::Inspector, 300.0, 520.0, &g).expect("a merge");
-        assert_eq!(p.layout.place(FpTab::Inspector), Place::Tab);
-        assert_eq!((p.open, p.zone), (Some(FpTab::Inspector), g.center));
+    fn dropped_on_another_columns_tab_row_it_joins_that_column() {
+        let g = two_cols();
+        // Bookmarks onto the first column's tab row, right of Focus.
+        let p = decide(Bookmarks, 300.0, 515.0, &g).expect("a join");
+        assert_eq!(cols_of(&p.layout), vec![vec![Focus, Terminal, Bookmarks], vec![Inspector]]);
+        assert_eq!((p.kind, p.zone), (DropKind::Join, g.cols[0]));
+        let line = p.line.expect("an insertion line");
+        assert!((line.x - (210.0 + RAIL_GAP * 0.5 - LINE_W * 0.5)).abs() < 0.01, "{line:?}");
+        // Before Focus: left of its middle.
+        let p = decide(Inspector, 40.0, 515.0, &g).expect("a join");
+        assert_eq!(cols_of(&p.layout), vec![vec![Inspector, Focus, Terminal], vec![Bookmarks]]);
     }
 
     #[test]
-    fn the_sole_tab_flips_the_side_part_it_crosses() {
-        let mut g = insp_right();
-        g.layout = g.layout.moved(FpTab::Bookmarks, Place::Window);
-        g.groups[idx(FpTab::Bookmarks)] = None;
-        let p = decide(FpTab::Focus, 900.0, 700.0, &g).expect("a flip");
-        assert_eq!((p.layout.place(FpTab::Focus), p.layout.place(FpTab::Inspector)), (Place::Tab, Place::Left));
-        assert_eq!(p.zone, g.parts[idx(FpTab::Inspector)]);
+    fn a_group_alone_dropped_beside_its_own_column_changes_nothing() {
+        let mut g = two_cols();
+        g.layout = Layout::default().split(Inspector, 0, true);
+        g.groups = [Some(r(10.0, 505.0, 200.0, 30.0)), Some(r(218.0, 505.0, 150.0, 30.0)), None, Some(r(514.0, 505.0, 120.0, 30.0))];
+        // Inspector alone on the right: the left band of its own column, or the right band of the first.
+        assert_eq!(decide(Inspector, 520.0, 700.0, &g), None);
+        assert_eq!(decide(Inspector, 480.0, 700.0, &g), None);
+        // The left band of the first column moves it to the far left.
+        let p = decide(Inspector, 20.0, 700.0, &g).expect("split left");
+        assert_eq!(cols_of(&p.layout), vec![vec![Inspector], vec![Focus, Bookmarks, Terminal]]);
+    }
+
+    #[test]
+    fn a_change_of_an_absent_group_only_is_no_change() {
+        // [Focus, (Terminal)] [Bookmarks, Inspector]: Focus into the left band of the second column
+        // leaves the Terminal alone in a column that is not drawn: no change to the eye.
+        let g = two_cols();
+        assert_eq!(decide(Focus, 520.0, 700.0, &g), None);
+    }
+
+    #[test]
+    fn a_split_beside_a_middle_column() {
+        let mut g = two_cols();
+        g.layout = Layout::default().split(Bookmarks, 0, true).split(Inspector, 1, true).split(Focus, 0, false);
+        // [Focus] [Bookmarks] [Inspector] (+ Terminal, absent, in the second).
+        assert_eq!(cols_of(&g.layout), vec![vec![Focus], vec![Terminal], vec![Bookmarks], vec![Inspector]]);
+        g.cols = [Some(r(0.0, 500.0, 330.0, 300.0)), None, Some(r(338.0, 500.0, 330.0, 300.0)), Some(r(676.0, 500.0, 324.0, 300.0))];
+        g.bars = g.cols.map(|c| c.map(|c| Rect { h: 36.0, ..c }));
+        // Focus into the right band of Bookmarks' column: between Bookmarks and Inspector.
+        let p = decide(Focus, 660.0, 700.0, &g).expect("split right");
+        assert_eq!(cols_of(&p.layout), vec![vec![Terminal], vec![Bookmarks], vec![Focus], vec![Inspector]]);
     }
 }

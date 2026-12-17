@@ -1,5 +1,5 @@
-//! The Bottom View's layout: its parts, the place of each, their order and
-//! sizes, and how `bottom_view.tsv` keeps them.
+//! The Bottom View's layout: its columns, the groups in each, their order,
+//! open groups and widths, and how `bottom_view.tsv` keeps them (ADR-0034).
 
 use std::path::PathBuf;
 
@@ -53,52 +53,35 @@ pub(super) fn name_of(k: FpTab) -> &'static str {
     }
 }
 
-/// Where a part sits.
+/// Where a group sits: a column of the Bottom View (0 is the leftmost), or
+/// a window of its own (ADR-0034).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Place {
-    /// Its tab in the row (it shows while the tab is open).
-    Tab,
-    /// The left of the Bottom View.
-    Left,
-    /// The right of the Bottom View.
-    Right,
-    /// In a window of its own.
+pub enum Slot {
+    Col(u8),
     Window,
 }
 
-impl Place {
-    pub(super) fn key(self) -> &'static str {
+impl Slot {
+    /// Its column, None in a window of its own.
+    pub fn col(self) -> Option<usize> {
         match self {
-            Place::Tab => "tab",
-            Place::Left => "left",
-            Place::Right => "right",
-            Place::Window => "window",
+            Slot::Col(c) => Some(usize::from(c)),
+            Slot::Window => None,
         }
-    }
-
-    /// What `key` wrote; an older file's `split` is Right and its `float` a tab.
-    fn parse(s: &str) -> Option<Place> {
-        match s {
-            "split" => Some(Place::Right),
-            "float" => Some(Place::Tab),
-            _ => [Place::Tab, Place::Left, Place::Right, Place::Window].into_iter().find(|p| p.key() == s),
-        }
-    }
-
-    /// Left or Right: a half of the Bottom View.
-    pub fn is_side(self) -> bool {
-        matches!(self, Place::Left | Place::Right)
     }
 }
 
+/// At most one column a group.
+pub const MAX_COLS: usize = 4;
+
 pub const MIN_BOTTOM_H: f32 = 120.0;
 pub const MAX_BOTTOM_H: f32 = 800.0;
-pub const MIN_SPLIT_W: f32 = 240.0;
-pub const MAX_SPLIT_W: f32 = 1200.0;
-/// The first width of a part on a side.
+pub const MIN_SPLIT_W: f32 = 140.0;
+pub const MAX_SPLIT_W: f32 = 1600.0;
+/// The first width of a new column.
 pub const SPLIT_W: f32 = 380.0;
 
-/// The narrowest part `k` gets beside others: room for what it shows
+/// The narrowest group `k` gets beside others: room for what it shows
 /// (a Focus Tab's Find bar, a Bookmark card's head) without cutting it.
 pub fn min_width(k: FpTab) -> f32 {
     match k {
@@ -115,18 +98,23 @@ pub const MAX_LEFT_DOCK_W: f32 = 520.0;
 pub const MIN_RIGHT_DOCK_W: f32 = 240.0;
 pub const MAX_RIGHT_DOCK_W: f32 = 640.0;
 
-/// What `bottom_view.tsv` keeps for the whole app: the places, the open
-/// group, and the sizes. Whether the Bottom View shows is not kept: it
-/// lives with each Log Space for the session.
+/// A column while the layout is worked on: its groups in order, its open group and its width.
+type Col = (Vec<FpTab>, FpTab, f32);
+
+/// What `bottom_view.tsv` keeps for the whole app: the column of each
+/// group, their order, each column's open group and width, and the sizes.
+/// Whether the Bottom View shows is not kept: it lives with each Log Space
+/// for the session.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Layout {
-    pub places: [Place; 4],
-    pub open: FpTab,
-    pub bottom_h: f32,
-    /// The width of each part when on a side, Left or Right alike (by `idx`).
-    pub widths: [f32; 4],
-    /// The order of the parts on a side, left to right (a ⋮⋮ dropped beside another part changes it).
+    pub slot: [Slot; 4],
+    /// The groups left to right: by column, then in each column's tab row.
     pub order: [FpTab; 4],
+    /// Each column's open group (by column).
+    pub open: [FpTab; MAX_COLS],
+    /// Each column's width (by column); the last column fills the rest.
+    pub widths: [f32; MAX_COLS],
+    pub bottom_h: f32,
     /// The widths of the left and right docks.
     pub left_w: f32,
     pub right_w: f32,
@@ -134,51 +122,122 @@ pub struct Layout {
 
 impl Default for Layout {
     fn default() -> Self {
-        Layout { places: [Place::Tab; 4], open: FpTab::Focus, bottom_h: 300.0, widths: [SPLIT_W; 4], order: KINDS, left_w: LEFT_DOCK_W, right_w: RIGHT_DOCK_W }
+        Layout { slot: [Slot::Col(0); 4], order: KINDS, open: [FpTab::Focus; MAX_COLS], widths: [SPLIT_W; MAX_COLS], bottom_h: 300.0, left_w: LEFT_DOCK_W, right_w: RIGHT_DOCK_W }
     }
 }
 
 impl Layout {
-    pub fn place(&self, k: FpTab) -> Place {
-        self.places[idx(k)]
+    pub fn slot(&self, k: FpTab) -> Slot {
+        self.slot[idx(k)]
     }
 
-    /// `k` moved to `place`; the others stay where they are.
-    pub fn moved(mut self, k: FpTab, place: Place) -> Self {
-        self.places[idx(k)] = place;
-        self
+    /// The column of group `k`, None in a window of its own.
+    pub fn col(&self, k: FpTab) -> Option<usize> {
+        self.slot(k).col()
     }
 
-    /// The parts on `side` (Left or Right), left to right.
-    pub fn on(&self, side: Place) -> Vec<FpTab> {
-        self.order.into_iter().filter(|&k| self.place(k) == side).collect()
+    /// How many columns there are.
+    pub fn n_cols(&self) -> usize {
+        self.slot.iter().filter_map(|s| s.col()).max().map_or(0, |c| c + 1)
     }
 
-    /// `k` moved next to `o` (on `o`'s side): just left of it, or right of it when `after`.
-    pub fn beside(mut self, k: FpTab, o: FpTab, after: bool) -> Self {
-        if k == o {
-            return self;
-        }
-        self.places[idx(k)] = self.place(o);
-        self.move_in_order(k, o, after)
+    /// The groups of column `c`, in its tab row's order.
+    pub fn column(&self, c: usize) -> Vec<FpTab> {
+        self.order.into_iter().filter(|&k| self.col(k) == Some(c)).collect()
     }
 
-    /// Swaps `a` and `b` in `self.order` (no-op if `a == b`).
-    pub fn swap_order(mut self, a: FpTab, b: FpTab) -> Self {
-        if a == b {
-            return self;
-        }
-        if let (Some(ia), Some(ib)) = (
-            self.order.iter().position(|&x| x == a),
-            self.order.iter().position(|&x| x == b),
-        ) {
-            self.order.swap(ia, ib);
+    /// The width of column `c`.
+    pub fn width(&self, c: usize) -> f32 {
+        self.widths[c.min(MAX_COLS - 1)]
+    }
+
+    /// Group `k` is the open one of its column.
+    pub fn opened(mut self, k: FpTab) -> Self {
+        if let Some(c) = self.col(k) {
+            self.open[c] = k;
         }
         self
     }
 
-    /// Moves `k` in `self.order` to just before `o` (or after `o` when `after` is true),
-    /// without changing `places`.
+    fn cols(&self) -> Vec<Col> {
+        (0..self.n_cols()).map(|c| (self.column(c), self.open[c], self.widths[c])).collect()
+    }
+
+    /// The layout of `cols`, the empty ones gone; groups in none of them
+    /// stay in a window of their own. Each column's open group is one of its own.
+    fn with_cols(mut self, mut cols: Vec<Col>) -> Self {
+        cols.retain(|c| !c.0.is_empty());
+        cols.truncate(MAX_COLS);
+        let mut order = Vec::with_capacity(4);
+        let placed: Vec<FpTab> = cols.iter().flat_map(|c| c.0.iter().copied()).collect();
+        for k in KINDS {
+            if !placed.contains(&k) {
+                self.slot[idx(k)] = Slot::Window;
+            }
+        }
+        for (i, (groups, open, width)) in cols.iter().enumerate() {
+            for &k in groups {
+                self.slot[idx(k)] = Slot::Col(i as u8);
+                order.push(k);
+            }
+            self.open[i] = if groups.contains(open) { *open } else { groups[0] };
+            self.widths[i] = *width;
+        }
+        // Those in a window keep their turn among themselves, after the columns.
+        order.extend(self.order.into_iter().filter(|k| !placed.contains(k)));
+        self.order.copy_from_slice(&order);
+        self
+    }
+
+    /// The columns made right: none empty, numbered from 0, each open group one of its own.
+    pub fn normalized(self) -> Self {
+        let cols = self.cols();
+        self.with_cols(cols)
+    }
+
+    /// The columns with group `k` taken out of its own (its place left empty, not yet gone).
+    fn cols_without(&self, k: FpTab) -> Vec<Col> {
+        let mut cols = self.cols();
+        for c in &mut cols {
+            c.0.retain(|&o| o != k);
+        }
+        cols
+    }
+
+    /// Group `k` joins column `c`, just before `before` (a group of that
+    /// column), or at its end.
+    pub fn join(self, k: FpTab, c: usize, before: Option<FpTab>) -> Self {
+        let mut cols = self.cols_without(k);
+        if c >= cols.len() {
+            cols.push((Vec::new(), k, SPLIT_W));
+        }
+        let c = c.min(cols.len() - 1);
+        let at = before.and_then(|o| cols[c].0.iter().position(|&x| x == o)).unwrap_or(cols[c].0.len());
+        cols[c].0.insert(at, k);
+        self.with_cols(cols)
+    }
+
+    /// Group `k` alone in a new column just left of column `c` (right of it when `right`).
+    pub fn split(self, k: FpTab, c: usize, right: bool) -> Self {
+        let mut cols = self.cols_without(k);
+        let at = (c + usize::from(right)).min(cols.len());
+        cols.insert(at, (vec![k], k, SPLIT_W));
+        self.with_cols(cols)
+    }
+
+    /// Group `k` in a window of its own.
+    pub fn to_window(self, k: FpTab) -> Self {
+        let cols = self.cols_without(k);
+        self.with_cols(cols)
+    }
+
+    /// Group `k` back at the end of the first column.
+    pub fn back(self, k: FpTab) -> Self {
+        self.join(k, 0, None)
+    }
+
+    /// Moves `k` in `self.order` to just before `o` (or after `o` when `after`
+    /// is true), in the same column: a reorder of a tab row.
     pub fn move_in_order(mut self, k: FpTab, o: FpTab, after: bool) -> Self {
         if k == o {
             return self;
@@ -190,113 +249,80 @@ impl Layout {
         self
     }
 
-    /// Detaches `k` to `side` (`Place::Left` or `Place::Right`), and if `target` is
-    /// `Some((o, after))`, moves `k` beside `o` in `self.order`.
-    pub fn detach_to_side(mut self, k: FpTab, side: Place, target: Option<(FpTab, bool)>) -> Self {
-        if !side.is_side() {
-            return self;
-        }
-        self.places[idx(k)] = side;
-        if let Some((o, after)) = target {
-            self = self.move_in_order(k, o, after);
-        }
-        self
-    }
-
-    /// Merges `k` to `Place::Tab`, and if `target` is `Some((o, after))`, moves `k`
-    /// before/after `o` in `self.order`.
-    pub fn merge_to_tab(mut self, k: FpTab, target: Option<(FpTab, bool)>) -> Self {
-        self.places[idx(k)] = Place::Tab;
-        if let Some((o, after)) = target {
-            self = self.move_in_order(k, o, after);
-        }
-        self
-    }
-
-    /// Flips side column `o` to the opposite side of the `Tab` anchor column:
-    /// `Right -> Left` (after existing `Left` parts, or before `Tab` parts) and
-    /// `Left -> Right` (before existing `Right` parts, or after `Tab` parts).
-    pub fn flip_side_for_anchor(mut self, o: FpTab) -> Self {
-        let mut v: Vec<FpTab> = self.order.into_iter().filter(|&x| x != o).collect();
-        let at = match self.place(o) {
-            Place::Right => {
-                self.places[idx(o)] = Place::Left;
-                v.iter()
-                    .rposition(|&x| self.place(x) == Place::Left)
-                    .map(|i| i + 1)
-                    .or_else(|| v.iter().position(|&x| self.place(x) == Place::Tab))
-                    .unwrap_or(0)
-            }
-            Place::Left => {
-                self.places[idx(o)] = Place::Right;
-                v.iter()
-                    .position(|&x| self.place(x) == Place::Right)
-                    .or_else(|| v.iter().rposition(|&x| self.place(x) == Place::Tab).map(|i| i + 1))
-                    .unwrap_or(v.len())
-            }
-            Place::Tab | Place::Window => return self,
-        };
-        v.insert(at, o);
-        self.order.copy_from_slice(&v);
-        self
-    }
-
-    /// The parts on a side and the tab row's column (`center`) each get an
-    /// equal share of `total`, the width of the Bottom View; a part not
-    /// below its least width.
-    pub fn shared(mut self, total: f32, sides: &[FpTab], center: bool) -> Self {
-        let n = sides.len() + usize::from(center);
+    /// Every column gets an equal share of `total`, the width of the Bottom
+    /// View; a column not below the least width of the groups in it.
+    pub fn shared(mut self, total: f32, present: [bool; 4]) -> Self {
+        let n = self.n_cols();
         if n == 0 || total <= 0.0 {
             return self;
         }
         let each = total / n as f32;
-        for &k in sides {
-            self.widths[idx(k)] = each.max(min_width(k)).clamp(MIN_SPLIT_W.min(min_width(k)), MAX_SPLIT_W);
+        for c in 0..n {
+            self.widths[c] = each.max(self.min_col_width(c, present)).clamp(MIN_SPLIT_W, MAX_SPLIT_W);
         }
         self
     }
 
-    /// The width of part `k` when it is on a side.
-    pub fn width(&self, k: FpTab) -> f32 {
-        self.widths[idx(k)]
+    /// The least width of column `c`: the widest least width of the groups shown in it.
+    pub fn min_col_width(&self, c: usize, present: [bool; 4]) -> f32 {
+        self.column(c).into_iter().filter(|&k| present[idx(k)]).map(min_width).fold(MIN_SPLIT_W, f32::max)
     }
 
     /// One `key<TAB>value` line each.
     pub fn to_text(&self) -> String {
         let mut s = String::new();
         for k in KINDS {
-            s += &format!("place.{}\t{}\n", key_of(k), self.place(k).key());
-        }
-        s += &format!("open\t{}\nbottom_h\t{}\n", key_of(self.open), self.bottom_h);
-        for k in KINDS {
-            s += &format!("split_w.{}\t{}\n", key_of(k), self.width(k));
+            let v = self.col(k).map_or_else(|| "window".to_string(), |c| c.to_string());
+            s += &format!("col.{}\t{}\n", key_of(k), v);
         }
         let order: Vec<&str> = self.order.into_iter().map(key_of).collect();
         s += &format!("order\t{}\n", order.join(" "));
-        s += &format!("left_w\t{}\nright_w\t{}\n", self.left_w, self.right_w);
+        for c in 0..self.n_cols() {
+            s += &format!("open.{c}\t{}\nwidth.{c}\t{}\n", key_of(self.open[c]), self.widths[c]);
+        }
+        s += &format!("bottom_h\t{}\nleft_w\t{}\nright_w\t{}\n", self.bottom_h, self.left_w, self.right_w);
         s
     }
 
-    /// What `to_text` wrote; a line it cannot read keeps its default. An
-    /// older file's `shown` and `float.*` lines are passed over, and its one
-    /// `split_w` is the width of every part.
+    /// What `to_text` wrote; a line it cannot read keeps its default. A file
+    /// of an older version (`place.*`: Tab, Left, Right, Window) is read as
+    /// columns: each Left part a column, then one column of the Tab parts,
+    /// then each Right part a column.
     pub fn from_text(text: &str) -> Self {
         let mut l = Layout::default();
         let kind = |s: &str| KINDS.into_iter().find(|&k| key_of(k) == s);
         let width = |v: &str| v.parse::<f32>().ok().map(|w| w.clamp(MIN_SPLIT_W, MAX_SPLIT_W));
+        let col_no = |s: &str| s.parse::<usize>().ok().filter(|&c| c < MAX_COLS);
+        let mut old_place: [Option<&str>; 4] = [None; 4];
+        let mut old_w: [Option<f32>; 4] = [None; 4];
+        let mut old_open: Option<FpTab> = None;
+        let mut new_format = false;
         for line in text.lines() {
             let Some((key, v)) = line.split_once('\t') else { continue };
-            if let Some(k) = key.strip_prefix("place.").and_then(kind) {
-                if let Some(p) = Place::parse(v) {
-                    l.places[idx(k)] = p;
+            if let Some(k) = key.strip_prefix("col.").and_then(kind) {
+                new_format = true;
+                if v == "window" {
+                    l.slot[idx(k)] = Slot::Window;
+                } else if let Some(c) = col_no(v) {
+                    l.slot[idx(k)] = Slot::Col(c as u8);
                 }
+            } else if let Some(c) = key.strip_prefix("open.").and_then(col_no) {
+                l.open[c] = kind(v).unwrap_or(l.open[c]);
+            } else if let Some(c) = key.strip_prefix("width.").and_then(col_no) {
+                l.widths[c] = width(v).unwrap_or(l.widths[c]);
+            } else if let Some(k) = key.strip_prefix("place.").and_then(kind) {
+                old_place[idx(k)] = Some(match v {
+                    "split" => "right",
+                    "float" => "tab",
+                    "tab" | "left" | "right" | "window" => v,
+                    _ => "tab",
+                });
             } else if let Some(k) = key.strip_prefix("split_w.").and_then(kind) {
-                if let Some(sw) = width(v) {
-                    l.widths[idx(k)] = sw;
-                }
+                old_w[idx(k)] = width(v);
             } else {
                 match key {
-                    "open" => l.open = kind(v).unwrap_or(l.open),
+                    "open" => old_open = kind(v),
+                    "split_w" => old_w = [width(v); 4],
                     "bottom_h" => l.bottom_h = v.parse::<f32>().map_or(l.bottom_h, |h| h.clamp(MIN_BOTTOM_H, MAX_BOTTOM_H)),
                     "left_w" => l.left_w = v.parse::<f32>().map_or(l.left_w, |x| x.clamp(MIN_LEFT_DOCK_W, MAX_LEFT_DOCK_W)),
                     "right_w" => l.right_w = v.parse::<f32>().map_or(l.right_w, |x| x.clamp(MIN_RIGHT_DOCK_W, MAX_RIGHT_DOCK_W)),
@@ -306,16 +332,29 @@ impl Layout {
                             l.order.copy_from_slice(&v);
                         }
                     }
-                    "split_w" => {
-                        if let Some(sw) = width(v) {
-                            l.widths = [sw; 4];
-                        }
-                    }
                     _ => {}
                 }
             }
         }
-        l
+        if new_format || old_place.iter().all(Option::is_none) {
+            return l.normalized();
+        }
+        // An older file: Left parts, then the Tab parts together, then Right parts.
+        let place = |k: FpTab| old_place[idx(k)].unwrap_or("tab");
+        let w = |k: FpTab| old_w[idx(k)].unwrap_or(SPLIT_W);
+        let mut cols: Vec<Col> = Vec::new();
+        for k in l.order.into_iter().filter(|&k| place(k) == "left") {
+            cols.push((vec![k], k, w(k)));
+        }
+        let tabs: Vec<FpTab> = l.order.into_iter().filter(|&k| place(k) == "tab").collect();
+        if !tabs.is_empty() {
+            let open = old_open.filter(|o| tabs.contains(o)).unwrap_or(tabs[0]);
+            cols.push((tabs, open, SPLIT_W));
+        }
+        for k in l.order.into_iter().filter(|&k| place(k) == "right") {
+            cols.push((vec![k], k, w(k)));
+        }
+        l.with_cols(cols)
     }
 }
 
@@ -330,175 +369,117 @@ pub(super) fn load() -> Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use FpTab::*;
 
-    #[test]
-    fn every_part_can_be_on_a_side() {
-        let l = Layout::default().moved(FpTab::Inspector, Place::Left).moved(FpTab::Bookmarks, Place::Left);
-        // Side by side in the tab row's order, the others stay.
-        assert_eq!(l.on(Place::Left), vec![FpTab::Bookmarks, FpTab::Inspector]);
-        let l = l.moved(FpTab::Terminal, Place::Right).moved(FpTab::Focus, Place::Right);
-        assert_eq!((l.on(Place::Left).len(), l.on(Place::Right)), (2, vec![FpTab::Focus, FpTab::Terminal]));
-        // A window is not a side; back to tab takes one off.
-        let l = l.moved(FpTab::Bookmarks, Place::Window).moved(FpTab::Focus, Place::Tab);
-        assert_eq!((l.on(Place::Left), l.on(Place::Right)), (vec![FpTab::Inspector], vec![FpTab::Terminal]));
+    const ALL: [bool; 4] = [true; 4];
+
+    fn cols(l: &Layout) -> Vec<Vec<FpTab>> {
+        (0..l.n_cols()).map(|c| l.column(c)).collect()
     }
 
     #[test]
-    fn parts_share_the_width_but_not_below_their_least() {
-        let l = Layout::default().shared(1200.0, &[FpTab::Bookmarks, FpTab::Inspector], true);
-        assert_eq!((l.width(FpTab::Bookmarks), l.width(FpTab::Inspector)), (400.0, 400.0));
-        let l = Layout::default().shared(800.0, &[FpTab::Focus, FpTab::Inspector, FpTab::Bookmarks], true);
-        assert_eq!((l.width(FpTab::Focus), l.width(FpTab::Inspector), l.width(FpTab::Bookmarks)), (360.0, 220.0, 260.0));
-        assert_eq!(Layout::default().shared(0.0, &[FpTab::Focus], false), Layout::default());
+    fn by_default_one_column_holds_every_group() {
+        let l = Layout::default();
+        assert_eq!(cols(&l), vec![vec![Focus, Bookmarks, Terminal, Inspector]]);
+        assert_eq!(l.open[0], Focus);
     }
 
     #[test]
-    fn a_part_dropped_beside_another_takes_its_side_and_that_spot() {
-        let l = Layout::default().moved(FpTab::Focus, Place::Left).moved(FpTab::Bookmarks, Place::Left).moved(FpTab::Inspector, Place::Right);
-        assert_eq!(l.on(Place::Left), vec![FpTab::Focus, FpTab::Bookmarks]);
-        // Left of the Focus Tab: first on the Left.
-        let l = l.beside(FpTab::Bookmarks, FpTab::Focus, false);
-        assert_eq!(l.on(Place::Left), vec![FpTab::Bookmarks, FpTab::Focus]);
-        // The Inspector right of the Bookmarks: from the Right to the Left, between them.
-        let l = l.beside(FpTab::Inspector, FpTab::Bookmarks, true);
-        assert_eq!((l.on(Place::Left), l.on(Place::Right)), (vec![FpTab::Bookmarks, FpTab::Inspector, FpTab::Focus], vec![]));
-        // Beside itself: nothing changes. The order is kept in the file.
-        assert_eq!(l.beside(FpTab::Focus, FpTab::Focus, true), l);
-        assert_eq!(Layout::from_text(&l.to_text()), l);
-        assert!(l.to_text().contains("order\tbookmarks inspector focus terminal"), "{}", l.to_text());
-        // An order that is not all four parts once keeps the default.
-        assert_eq!(Layout::from_text("order\tfocus focus inspector terminal\n").order, KINDS);
+    fn a_split_makes_a_column_beside_and_an_empty_one_goes() {
+        let l = Layout::default().split(Inspector, 0, true);
+        assert_eq!(cols(&l), vec![vec![Focus, Bookmarks, Terminal], vec![Inspector]]);
+        assert_eq!(l.open[1], Inspector);
+        let l = l.split(Bookmarks, 0, false);
+        assert_eq!(cols(&l), vec![vec![Bookmarks], vec![Focus, Terminal], vec![Inspector]]);
+        // Inspector joins the first column: its own goes away.
+        let l = l.join(Inspector, 0, None);
+        assert_eq!(cols(&l), vec![vec![Bookmarks, Inspector], vec![Focus, Terminal]]);
+    }
+
+    #[test]
+    fn a_split_of_a_group_alone_beside_its_own_column_changes_nothing() {
+        let l = Layout::default().split(Inspector, 0, true);
+        assert_eq!(l.split(Inspector, 1, false), l);
+        assert_eq!(l.split(Inspector, 1, true), l);
+    }
+
+    #[test]
+    fn join_puts_the_group_before_the_one_named_or_at_the_end() {
+        let l = Layout::default().split(Inspector, 0, true).split(Bookmarks, 1, true);
+        assert_eq!(cols(&l), vec![vec![Focus, Terminal], vec![Inspector], vec![Bookmarks]]);
+        let l = l.join(Bookmarks, 1, Some(Inspector));
+        assert_eq!(cols(&l), vec![vec![Focus, Terminal], vec![Bookmarks, Inspector]]);
+        let l = l.join(Focus, 1, None);
+        assert_eq!(cols(&l), vec![vec![Terminal], vec![Bookmarks, Inspector, Focus]]);
+    }
+
+    #[test]
+    fn a_column_keeps_its_open_group_or_takes_its_first() {
+        let l = Layout::default().opened(Inspector);
+        assert_eq!(l.open[0], Inspector);
+        let l = l.split(Inspector, 0, true);
+        assert_eq!((l.open[0], l.open[1]), (Focus, Inspector));
+        let l = Layout::default().opened(Bookmarks).split(Focus, 0, false);
+        assert_eq!((l.open[0], l.open[1]), (Focus, Bookmarks));
+    }
+
+    #[test]
+    fn a_window_and_back() {
+        let l = Layout::default().split(Inspector, 0, true).to_window(Inspector);
+        assert_eq!(l.slot(Inspector), Slot::Window);
+        assert_eq!(cols(&l), vec![vec![Focus, Bookmarks, Terminal]]);
+        let l = l.back(Inspector);
+        assert_eq!(cols(&l), vec![vec![Focus, Bookmarks, Terminal, Inspector]]);
+    }
+
+    #[test]
+    fn columns_share_the_width_but_not_below_their_least() {
+        let l = Layout::default().split(Focus, 0, false).split(Inspector, 1, true).shared(900.0, ALL);
+        assert_eq!(cols(&l).len(), 3);
+        assert_eq!((l.widths[0], l.widths[1], l.widths[2]), (360.0, 300.0, 300.0));
     }
 
     #[test]
     fn the_layout_reads_back_what_it_wrote() {
-        let mut l = Layout::default().moved(FpTab::Terminal, Place::Window).moved(FpTab::Bookmarks, Place::Left);
-        l.open = FpTab::Inspector;
-        l.bottom_h = 222.0;
-        l.widths[idx(FpTab::Bookmarks)] = 333.0;
-        (l.left_w, l.right_w) = (300.0, 400.0);
-        l = l.moved(FpTab::Inspector, Place::Left);
-        assert_eq!(Layout::from_text(&l.to_text()), l);
-        assert!(l.to_text().contains("place.bookmarks\tleft") && !l.to_text().contains("shown") && !l.to_text().contains("float"), "{}", l.to_text());
-        let l = Layout::default().moved(FpTab::Inspector, Place::Right);
-        assert_eq!(Layout::from_text(&l.to_text()), l);
+        let mut l = Layout::default().split(Inspector, 0, true).opened(Bookmarks).to_window(Terminal);
+        l.widths[0] = 512.0;
+        l.bottom_h = 333.0;
+        let t = l.to_text();
+        assert!(t.contains("col.inspector\t1") && t.contains("col.terminal\twindow") && t.contains("open.0\tbookmarks") && !t.contains("place."), "{t}");
+        assert_eq!(Layout::from_text(&t), l);
     }
 
     #[test]
-    fn an_older_file_reads_split_as_right_and_float_as_a_tab() {
+    fn an_older_file_reads_left_then_tabs_then_right() {
+        let old = "place.focus\ttab\nplace.bookmarks\tleft\nplace.terminal\tright\nplace.inspector\ttab\nopen\tinspector\nsplit_w.bookmarks\t300\norder\tfocus bookmarks terminal inspector\nbottom_h\t250\n";
+        let l = Layout::from_text(old);
+        assert_eq!(cols(&l), vec![vec![Bookmarks], vec![Focus, Inspector], vec![Terminal]]);
+        assert_eq!((l.open[1], l.widths[0], l.bottom_h), (Inspector, 300.0, 250.0));
+    }
+
+    #[test]
+    fn an_even_older_file_reads_split_as_right_and_float_as_a_tab() {
         let l = Layout::from_text("place.focus\ttab\nplace.bookmarks\twindow\nplace.terminal\tsplit\nplace.inspector\tfloat\nopen\tfocus\nshown\ttrue\nbottom_h\t250\nsplit_w\t400\nfloat.inspector\t1 2 300 200\n");
-        assert_eq!(l.places, [Place::Tab, Place::Window, Place::Right, Place::Tab]);
-        assert_eq!((l.bottom_h, l.widths), (250.0, [400.0; 4]));
-        // Written again: the new keys only.
+        assert_eq!(cols(&l), vec![vec![Focus, Inspector], vec![Terminal]]);
+        assert_eq!((l.slot(Bookmarks), l.widths[1]), (Slot::Window, 400.0));
         let t = l.to_text();
-        assert!(t.contains("place.terminal\tright") && t.contains("place.inspector\ttab") && !t.contains("split\n") && !t.contains("float") && !t.contains("shown"), "{t}");
+        assert!(!t.contains("place.") && !t.contains("shown") && !t.contains("float"), "{t}");
     }
 
     #[test]
     fn a_bad_line_keeps_its_default() {
+        let l = Layout::from_text("col.inspector\tsideways\nbottom_h\t5\nwidth.0\tx\nopen.0\tnope\norder\tfocus focus inspector terminal\n");
         let d = Layout::default();
-        let l = Layout::from_text("place.inspector\tsideways\nbottom_h\t5\nsplit_w\tx\nopen\tnope\n");
-        assert_eq!(l.place(FpTab::Inspector), Place::Tab);
+        assert_eq!((l.slot, l.order, l.open[0], l.widths[0]), (d.slot, d.order, d.open[0], d.widths[0]));
         assert_eq!(l.bottom_h, MIN_BOTTOM_H);
-        assert_eq!(l.widths, d.widths);
-        assert_eq!(l.open, FpTab::Focus);
-        let two = Layout::from_text("place.focus\tleft\nplace.terminal\tsplit\nsplit_w.focus\t500\n");
-        assert_eq!((two.place(FpTab::Focus), two.place(FpTab::Terminal)), (Place::Left, Place::Right));
-        assert_eq!((two.width(FpTab::Focus), two.width(FpTab::Terminal)), (500.0, SPLIT_W));
+        // A gap in the columns written closes up.
+        let l = Layout::from_text("col.focus\t2\ncol.bookmarks\t2\ncol.terminal\t2\ncol.inspector\t0\n");
+        assert_eq!(cols(&l), vec![vec![Inspector], vec![Focus, Bookmarks, Terminal]]);
     }
 
     #[test]
-    fn swap_order_and_move_in_order_reorder_without_changing_places() {
-        let base = Layout::default().moved(FpTab::Inspector, Place::Right);
-        let swapped = base.swap_order(FpTab::Focus, FpTab::Terminal);
-        assert_eq!(swapped.order, [FpTab::Terminal, FpTab::Bookmarks, FpTab::Focus, FpTab::Inspector]);
-        assert_eq!(swapped.places, base.places);
-        assert_eq!(swapped.swap_order(FpTab::Focus, FpTab::Focus), swapped);
-
-        // Move Bookmarks after Terminal (without changing places).
-        let moved_after = base.move_in_order(FpTab::Bookmarks, FpTab::Terminal, true);
-        assert_eq!(moved_after.order, [FpTab::Focus, FpTab::Terminal, FpTab::Bookmarks, FpTab::Inspector]);
-        assert_eq!(moved_after.places, base.places);
-
-        // Move Inspector before Focus (Inspector keeps Place::Right).
-        let moved_before = moved_after.move_in_order(FpTab::Inspector, FpTab::Focus, false);
-        assert_eq!(moved_before.order, [FpTab::Inspector, FpTab::Focus, FpTab::Terminal, FpTab::Bookmarks]);
-        assert_eq!(moved_before.place(FpTab::Inspector), Place::Right);
-        assert_eq!(moved_before.move_in_order(FpTab::Focus, FpTab::Focus, true), moved_before);
-    }
-
-    #[test]
-    fn detach_to_side_and_merge_to_tab_update_places_and_order() {
-        let l = Layout::default()
-            .detach_to_side(FpTab::Bookmarks, Place::Left, None)
-            .detach_to_side(FpTab::Inspector, Place::Right, Some((FpTab::Terminal, true)));
-        assert_eq!(l.place(FpTab::Bookmarks), Place::Left);
-        assert_eq!(l.place(FpTab::Inspector), Place::Right);
-        assert_eq!(l.order, [FpTab::Focus, FpTab::Bookmarks, FpTab::Terminal, FpTab::Inspector]);
-
-        // Detach Terminal to Left before Bookmarks.
-        let l = l.detach_to_side(FpTab::Terminal, Place::Left, Some((FpTab::Bookmarks, false)));
-        assert_eq!(l.on(Place::Left), vec![FpTab::Terminal, FpTab::Bookmarks]);
-
-        // Merge Terminal back to Tab after Focus.
-        let l = l.merge_to_tab(FpTab::Terminal, Some((FpTab::Focus, true)));
-        assert_eq!(l.place(FpTab::Terminal), Place::Tab);
-        assert_eq!(l.order, [FpTab::Focus, FpTab::Terminal, FpTab::Bookmarks, FpTab::Inspector]);
-        assert_eq!(l.on(Place::Left), vec![FpTab::Bookmarks]);
-
-        // Merge Inspector back to Tab without changing order.
-        let l = l.merge_to_tab(FpTab::Inspector, None);
-        assert_eq!(l.place(FpTab::Inspector), Place::Tab);
-        assert_eq!(l.order, [FpTab::Focus, FpTab::Terminal, FpTab::Bookmarks, FpTab::Inspector]);
-    }
-
-    #[test]
-    fn flip_side_for_anchor_keeps_flipped_part_adjacent_to_tab() {
-        // Sole Tab group: Focus. Existing Left: Bookmarks. Right: Terminal, Inspector.
-        let l = Layout::default()
-            .moved(FpTab::Bookmarks, Place::Left)
-            .moved(FpTab::Terminal, Place::Right)
-            .moved(FpTab::Inspector, Place::Right);
-
-        // Flip Terminal (Right -> Left): goes after Bookmarks (last Left), immediately left of Tab.
-        let l1 = l.flip_side_for_anchor(FpTab::Terminal);
-        assert_eq!(l1.place(FpTab::Terminal), Place::Left);
-        assert_eq!(l1.on(Place::Left), vec![FpTab::Bookmarks, FpTab::Terminal]);
-        assert_eq!(l1.on(Place::Right), vec![FpTab::Inspector]);
-
-        // Flip Bookmarks (Left -> Right): goes before Inspector (first Right), immediately right of Tab.
-        let l2 = l1.flip_side_for_anchor(FpTab::Bookmarks);
-        assert_eq!(l2.place(FpTab::Bookmarks), Place::Right);
-        assert_eq!(l2.on(Place::Left), vec![FpTab::Terminal]);
-        assert_eq!(l2.on(Place::Right), vec![FpTab::Bookmarks, FpTab::Inspector]);
-
-        // Flipping when no other parts exist on the target side: places adjacent to Tab.
-        let solo_right = Layout::default().moved(FpTab::Inspector, Place::Right);
-        let flipped_left = solo_right.flip_side_for_anchor(FpTab::Inspector);
-        assert_eq!(flipped_left.place(FpTab::Inspector), Place::Left);
-        assert_eq!(flipped_left.order, [FpTab::Inspector, FpTab::Focus, FpTab::Bookmarks, FpTab::Terminal]);
-
-        let flipped_back = flipped_left.flip_side_for_anchor(FpTab::Inspector);
-        assert_eq!(flipped_back.place(FpTab::Inspector), Place::Right);
-        assert_eq!(flipped_back.order, [FpTab::Focus, FpTab::Bookmarks, FpTab::Terminal, FpTab::Inspector]);
-
-        // Non-side parts are no-ops.
-        let with_win = flipped_back.moved(FpTab::Terminal, Place::Window);
-        assert_eq!(with_win.flip_side_for_anchor(FpTab::Focus), with_win);
-        assert_eq!(with_win.flip_side_for_anchor(FpTab::Terminal), with_win);
-    }
-
-    #[test]
-    fn order_and_places_round_trip_through_tsv_text() {
-        let l = Layout::default()
-            .swap_order(FpTab::Focus, FpTab::Inspector)
-            .detach_to_side(FpTab::Bookmarks, Place::Left, Some((FpTab::Inspector, false)))
-            .detach_to_side(FpTab::Terminal, Place::Right, Some((FpTab::Focus, true)))
-            .merge_to_tab(FpTab::Bookmarks, Some((FpTab::Terminal, true)));
-        let text = l.to_text();
-        let parsed = Layout::from_text(&text);
-        assert_eq!(parsed.order, l.order);
-        assert_eq!(parsed.places, l.places);
-        assert_eq!(parsed, l);
+    fn move_in_order_reorders_a_tab_row() {
+        let l = Layout::default().move_in_order(Inspector, Focus, false);
+        assert_eq!(cols(&l), vec![vec![Inspector, Focus, Bookmarks, Terminal]]);
     }
 }

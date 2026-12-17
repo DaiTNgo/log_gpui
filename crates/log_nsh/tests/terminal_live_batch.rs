@@ -131,11 +131,11 @@ fn a_live_batch_keeps_the_terminal() {
     app.clear("id:term-input").unwrap();
     settle(&mut app, 150);
 
-    // 02: the Terminal on the Right; the Focus tab open with its Find field.
+    // 02: the Terminal in a column on the right; the Focus tab open with its Find field.
     app.press("id:term-place").unwrap();
     settle(&mut app, 100);
-    app.choose_menu_item("Right").unwrap();
-    until(&mut app, "on the right", |a| shows(a, "id:split-term") && shows(a, "id:fp-find"));
+    app.choose_menu_item("Split Right").unwrap();
+    until(&mut app, "on the right", |a| shows(a, "id:bv-col-1 >> id:terminal") && shows(a, "id:fp-find"));
     let (find, body) = (node(&app, "fp-find"), node(&app, "terminal"));
     batch(&mut app);
     assert_eq!(node(&app, "fp-find"), find, "the Find field was made again");

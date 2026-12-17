@@ -108,12 +108,12 @@ fn selection_delta_and_the_time_band() {
     assert_eq!(app.screen().in_selectable_view("id:time-band"), Ok(false));
     assert_eq!(app.screen().in_selectable_view("id:inspector-text"), Ok(true));
 
-    // On the Right, the Inspector keeps its band (every place shows the same body).
+    // In a column on the right, the Inspector keeps its band (every place shows the same body).
     app.press("id:insp-place").unwrap();
     settle(&mut app, 100);
-    app.choose_menu_item("Right").unwrap();
+    app.choose_menu_item("Split Right").unwrap();
     settle(&mut app, 200);
-    assert!(shows(&app, "split-insp") && says(&app, "time-module", "+2.4 s"), "{:?}", texts(&app));
+    assert!(shows(&app, "bv-col-1 >> id:inspector") && says(&app, "time-module", "+2.4 s"), "{:?}", texts(&app));
     let band_h = |a: &Headless| a.screen().layout("id:time-band").unwrap().expect("the band").bounds.size.height.0;
     let full = band_h(&app);
 

@@ -158,7 +158,7 @@ fn state_of(w: Ws, a: GetState, include: &[String]) -> Result<Value, String> {
         Panel::Highlights => "highlights",
         Panel::Columns => "columns",
     };
-    let bottom_tab = format!("{:?}", w.bottom.tab.get_untracked()).to_ascii_lowercase();
+    let bottom_tab = crate::bottom::open_group(w).map_or_else(String::new, |k| format!("{k:?}").to_ascii_lowercase());
     let mut out = json!({
         "spaces": spaces,
         "tabs": tabs,

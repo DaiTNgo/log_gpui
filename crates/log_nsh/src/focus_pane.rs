@@ -632,7 +632,7 @@ fn show_find(w: Ws, t: &FTab) {
 /// Keeps the open tab, then opens tab `i` and shows the Bottom View on it.
 pub fn open_tab(w: Ws, i: usize) {
     switch_tab(w, i);
-    w.bottom.tab.set(FpTab::Focus);
+    crate::bottom::open_on(w, FpTab::Focus);
     w.focus_open.set(true);
 }
 
@@ -680,15 +680,11 @@ pub(crate) fn add_tab(w: Ws, make: impl FnOnce(u32) -> FTab) {
     let number = fp.tabs.with_untracked(|v| next_number(&v.iter().map(|t| t.number).collect::<Vec<_>>()));
     fp.tabs.update(|v| v.push(make(number)));
     let i = fp.tabs.with_untracked(|v| v.len() - 1);
-    let place = crate::bottom::place(w, FpTab::Focus);
-    if place == crate::bottom::Place::Tab {
+    if crate::bottom::slot(w, FpTab::Focus).col().is_some() {
         open_tab(w, i);
     } else {
+        // In a window of its own, it shows there.
         switch_tab(w, i);
-        // On a side, the Bottom View shows it.
-        if place.is_side() {
-            w.focus_open.set(true);
-        }
     }
 }
 
@@ -786,7 +782,7 @@ pub fn renumber_lone(tabs: &mut [FTab]) {
 pub(crate) fn tab_menu(w: Ws, i: usize, at: Point<Points>) {
     let one = w.fp.tabs.with_untracked(|v| v.len() <= 1);
     let open = move || {
-        if w.fp.active.get_untracked() != i || !w.focus_open.get_untracked() || w.bottom.tab.get_untracked() != FpTab::Focus {
+        if w.fp.active.get_untracked() != i || !w.focus_open.get_untracked() || !untracked(|| crate::bottom::is_open(w, FpTab::Focus)) {
             open_tab(w, i);
         }
     };
@@ -806,7 +802,7 @@ pub(crate) fn tab_menu(w: Ws, i: usize, at: Point<Points>) {
         }),
         MenuItem::separator(),
     ];
-    // Left, Right, Open in new window: this tab becomes the Focus part there.
+    // Split, Move to, Open in new window: the Focus group goes there, this tab open.
     let mut items = items;
     items.extend(crate::bottom::place_items(w, FpTab::Focus, move || {
         if w.fp.active.get_untracked() != i {

@@ -395,28 +395,29 @@ fn terminal_commands_shell_and_shortcuts() {
     fake.grow(API, &log_line(50, "back"));
     until(&mut app, "online", |a| !has(a, "prod-2 is offline") && has(a, "prod-2 ›"));
 
-    // The Terminal on the Right: gone on a Log Space without a Device, back on prod-2's.
+    // The Terminal in a column on the right: gone on a Log Space without a Device, back on prod-2's.
     app.press("id:term-place").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Left", "Right", "Open in new window"]);
-    app.choose_menu_item("Right").unwrap();
-    until(&mut app, "on the right", |a| shows(a, "id:split-term"));
+    assert_eq!(menu(&app), vec!["Split Left", "Split Right", "Open in new window"]);
+    app.choose_menu_item("Split Right").unwrap();
+    until(&mut app, "on the right", |a| shows(a, "id:bv-col-1 >> id:terminal"));
     app.press("id:tab-1").unwrap();
     until(&mut app, "the static file", |a| has(a, "2 lines"));
     // Its Bottom View is its own: hidden there until ⌘J; shown, no Terminal half.
     assert!(!shows(&app, "id:focus"), "{:?}", texts(&app));
     app.press_key("mod+j").unwrap();
     settle(&mut app, 150);
-    assert!(shows(&app, "id:focus") && !shows(&app, "id:split-term") && !shows(&app, "id:terminal"), "{:?}", texts(&app));
-    assert!(std::fs::read_to_string(cfg.join("bottom_view.tsv")).unwrap().contains("place.terminal\tright"), "its place is kept");
+    assert!(shows(&app, "id:focus") && !shows(&app, "id:bv-col-1") && !shows(&app, "id:terminal"), "{:?}", texts(&app));
+    assert!(std::fs::read_to_string(cfg.join("bottom_view.tsv")).unwrap().contains("col.terminal\t1"), "its place is kept");
     app.press("id:tab-2").unwrap();
-    until(&mut app, "split again", |a| shows(a, "id:split-term"));
-    app.press("id:split-term >> id:term-place").unwrap();
+    until(&mut app, "split again", |a| shows(a, "id:bv-col-1 >> id:terminal"));
     settle(&mut app, 100);
-    assert_eq!(menu(&app), vec!["Left", "Right", "Open in new window", "Back to tab"]);
-    app.choose_menu_item("Back to tab").unwrap();
+    app.press("id:bv-col-1 >> id:term-place").unwrap();
+    settle(&mut app, 100);
+    assert_eq!(menu(&app), vec!["Split Left", "Split Right", "Move to > Focus Tab · Bookmarks · Inspector", "Open in new window"]);
+    app.choose_menu_item("Move to > Focus Tab · Bookmarks · Inspector").unwrap();
     settle(&mut app, 150);
-    assert!(!shows(&app, "id:split-term"));
+    assert!(!shows(&app, "id:bv-col-1"));
 
     // ⌘J hides the Bottom View; ⌃` opens it again on the Terminal with what it said.
     app.press_key("mod+j").unwrap();

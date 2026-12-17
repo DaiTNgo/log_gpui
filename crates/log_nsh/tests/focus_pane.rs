@@ -128,13 +128,13 @@ fn lists_search_and_filter_finds_and_bookmarks() {
     settle(&mut app, 100);
     assert_eq!(app.screen().input_text("id:fp-find").unwrap(), Some("q"), "the keyboard is in the Find field");
     assert_eq!(app.screen().input_text("id:search").unwrap(), Some("payment"));
-    // ⌘F there again keeps the keyboard there (and selects the text, which
-    // headless does not apply to an input's typing).
+    // ⌘F there again keeps the keyboard there and selects the text: typing
+    // replaces it.
     app.press_key("mod+f").unwrap();
     settle(&mut app, 150);
     app.press_key("z").unwrap();
     settle(&mut app, 100);
-    assert_eq!(app.screen().input_text("id:fp-find").unwrap(), Some("qz"));
+    assert_eq!(app.screen().input_text("id:fp-find").unwrap(), Some("z"));
     type_in(&mut app, "id:fp-find", "");
     // A line of the Main View clicked: ⌘F goes to Search.
     app.press("id:row-0").unwrap();
@@ -143,7 +143,8 @@ fn lists_search_and_filter_finds_and_bookmarks() {
     settle(&mut app, 150);
     app.press_key("q").unwrap();
     settle(&mut app, 100);
-    assert_eq!(app.screen().input_text("id:search").unwrap(), Some("paymentq"), "the keyboard is in Search");
+    // ⌘F selects Search's text, so "q" replaces "payment".
+    assert_eq!(app.screen().input_text("id:search").unwrap(), Some("q"), "the keyboard is in Search");
     assert_eq!(app.screen().input_text("id:fp-find").unwrap(), Some(""));
     type_in(&mut app, "id:search", "payment");
     wait_until(&mut app, "Search ∩ Filter again", |a| listed(a) == vec![2, 3, 4, 8]);
@@ -223,7 +224,7 @@ fn lists_search_and_filter_finds_and_bookmarks() {
     app.right_click("id:focus-tab-1").unwrap();
     settle(&mut app, 100);
     let menu: Vec<String> = app.menu().unwrap_or_default().into_iter().map(|e| e.label.to_string()).collect();
-    assert!(["Bookmark all lines", "Export lines…", "Left", "Right", "Open in new window", "Duplicate tab", "Close tab"].iter().all(|l| menu.iter().any(|m| m == l)), "menu: {menu:?}");
+    assert!(["Bookmark all lines", "Export lines…", "Split Left", "Split Right", "Open in new window", "Duplicate tab", "Close tab"].iter().all(|l| menu.iter().any(|m| m == l)), "menu: {menu:?}");
     assert!(!menu.iter().any(|m| m.contains("Float") || m == "Back to tab" || m == "Open in new tab"), "menu: {menu:?}");
     app.choose_menu_item("Bookmark all lines").unwrap();
     wait_until(&mut app, "bookmarked", |a| has(a, "Bookmarked all lines"));
