@@ -9,7 +9,6 @@
 //!   lock               held with an OS file lock by the app using it
 //!   gen-<id>/seg-<k>.log
 //!   gen-<id>/seg-<k>.lens     length of each line on the Server (u32 LE)
-//!   gen-<id>/seg-<k>.stream   a command's output of each line (one byte)
 //! ```
 //!
 //! A Generation is a list of segments read top to bottom. New lines go to
@@ -18,7 +17,7 @@
 //! Live Window cut drops whole segments from the top. No file is rewritten.
 
 use serde::{Deserialize, Serialize};
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 pub const META_FILE: &str = "meta.json";
@@ -68,7 +67,7 @@ pub struct SegmentMeta {
     #[serde(default)]
     pub skip_lines: usize,
     #[serde(default)]
-    skip_bytes: u64,
+    pub skip_bytes: u64,
 }
 
 /// Where the Server's file stood when the lines of a Generation were last
@@ -98,7 +97,7 @@ pub struct GenerationMeta {
     pub checkpoint: Checkpoint,
     /// The Rotated File it was read from, for an earlier Generation.
     #[serde(default)]
-    rotated_name: Option<String>,
+    pub rotated_name: Option<String>,
     /// The same Generation as the one before, numbered on after lines that
     /// were never kept (a Remote Command's output dropped while Paused).
     #[serde(default)]
@@ -123,11 +122,16 @@ pub struct CacheMeta {
 }
 
 /// The cache of one Remote File or Remote Command, open for writing.
-#[cfg(test)]
 #[derive(Debug)]
-struct RemoteCache {
+pub struct RemoteCache {
     dir: PathBuf,
     meta: CacheMeta,
+    /// Lines a segment takes before the next one starts.
+    segment_lines: usize,
+    /// Segment files and Generation folders dropped that could not be
+    /// removed yet (Windows refuses while a reader holds them open): tried
+    /// again at the next cut, Clear or `retry_removals`.
+    doomed: Vec<PathBuf>,
     /// The `lock` file, locked for as long as this cache is open. The OS
     /// lets the lock go when the process ends, crashed or not.
     _lock: std::fs::File,
@@ -155,19 +159,16 @@ fn try_lock_briefly(file: &std::fs::File) -> io::Result<bool> {
 
 /// Take the OS file lock on the `lock` file of the cache in `dir`, made
 /// when there is none. `locked()` when another handle holds it.
-#[cfg(test)]
 fn take_lock(dir: &Path) -> io::Result<std::fs::File> {
     let file = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(dir.join(LOCK_FILE))?;
     if try_lock_briefly(&file)? { Ok(file) } else { Err(locked()) }
 }
 
-#[cfg(test)]
 impl RemoteCache {
     /// Open the cache in `dir`, making it when there is none. A missing or
     /// broken `meta.json` is a cache with no lines. Fails when another app
     /// process holds it.
-    #[cfg(test)]
-    fn open(dir: &Path, server_id: &str, target: CacheTarget) -> io::Result<Self> {
+    pub fn open(dir: &Path, server_id: &str, target: CacheTarget, segment_lines: usize) -> io::Result<Self> {
         std::fs::create_dir_all(dir)?;
         #[cfg(unix)]
         {
@@ -187,7 +188,7 @@ impl RemoteCache {
                 ended: None,
             },
         };
-        let mut cache = Self { dir: dir.to_path_buf(), meta, _lock: lock };
+        let mut cache = Self { dir: dir.to_path_buf(), meta, segment_lines: segment_lines.max(1), doomed: Vec::new(), _lock: lock };
         cache.recover()?;
         cache.save()?;
         Ok(cache)
@@ -195,7 +196,6 @@ impl RemoteCache {
 
     /// Make `meta.json` agree with the segment files: a segment written to
     /// after the last save is counted again, a missing one dropped.
-    #[cfg(test)]
     fn recover(&mut self) -> io::Result<()> {
         let dir = self.dir.clone();
         for generation in &mut self.meta.generations {
@@ -218,21 +218,363 @@ impl RemoteCache {
         Ok(())
     }
 
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub fn meta(&self) -> &CacheMeta {
+        &self.meta
+    }
+
+    /// Lines held, in every Generation.
+    pub fn lines(&self) -> usize {
+        self.meta.generations.iter().map(GenerationMeta::lines).sum()
+    }
+
+    /// Every segment file, top to bottom, with the Generation (its index in
+    /// `meta().generations`) it belongs to.
+    pub fn segment_paths(&self) -> Vec<(usize, PathBuf)> {
+        self.meta
+            .generations
+            .iter()
+            .enumerate()
+            .flat_map(|(g, generation)| {
+                let gen_dir = self.dir.join(gen_name(generation.id));
+                generation.segments.iter().map(move |s| (g, gen_dir.join(seg_name(s.id))))
+            })
+            .collect()
+    }
+
+    /// The lines held as one source, top to bottom, for a Line Index: the
+    /// segments end to end, each read through `budget`, and where each
+    /// Generation starts in it (its first line's position and number).
+    pub fn chain(
+        &self,
+        budget: std::sync::Arc<crate::index::HandleBudget>,
+    ) -> io::Result<(crate::index::ChainSource, Vec<(usize, u64)>)> {
+        use crate::index::{ChainSource, DiskSource, ByteSource};
+        use std::sync::Arc;
+        let mut starts = Vec::new();
+        let mut at = 0;
+        let mut chain: Option<ChainSource> = None;
+        for generation in &self.meta.generations {
+            starts.push((at, generation.first_line_no));
+            at += generation.lines();
+            let gen_dir = self.dir.join(gen_name(generation.id));
+            for seg in &generation.segments {
+                let disk = DiskSource::on_demand(gen_dir.join(seg_name(seg.id)), budget.clone());
+                let source: Arc<dyn ByteSource> = match seg.skip_bytes {
+                    0 => Arc::new(disk),
+                    skip => Arc::new(crate::index::source::OffsetSource::new(Arc::new(disk), skip)),
+                };
+                match &chain {
+                    Some(c) => {
+                        c.push(source)?;
+                    }
+                    None => chain = Some(ChainSource::new(source)),
+                }
+            }
+        }
+        let chain = chain.unwrap_or_else(|| ChainSource::new(Arc::new(crate::index::BytesSource::new(Vec::new()))));
+        Ok((chain, starts))
+    }
+
     /// Write `meta.json`, whole and renamed, so a crash leaves the old one.
-    #[cfg(test)]
-    fn save(&self) -> io::Result<()> {
+    pub fn save(&self) -> io::Result<()> {
         let json = serde_json::to_vec_pretty(&self.meta).map_err(io::Error::other)?;
         crate::fs_util::write_atomic(&self.dir.join(META_FILE), &json)
     }
+
+    /// A new Generation below the others, its first line numbered
+    /// `first_line_no` on the Server: the file was rotated, cut or written
+    /// over, or a command ran again.
+    pub fn begin_generation(&mut self, first_line_no: u64) -> io::Result<()> {
+        let id = self.free_gen_id();
+        std::fs::create_dir_all(self.dir.join(gen_name(id)))?;
+        self.meta.generations.push(GenerationMeta {
+            id,
+            first_line_no,
+            segments: Vec::new(),
+            checkpoint: Checkpoint::default(),
+            rotated_name: None,
+            part: false,
+        });
+        self.save()
+    }
+
+    /// An earlier Generation above all the others, read from the Rotated
+    /// File `name`, its first line numbered `first_line_no`.
+    pub fn add_earlier_generation(&mut self, name: &str, first_line_no: u64, lines: &[&str]) -> io::Result<()> {
+        self.add_earlier_generation_with(name, first_line_no, lines, &[])
+    }
+
+    /// `add_earlier_generation`, with the length of each line on the Server.
+    pub fn add_earlier_generation_with(&mut self, name: &str, first_line_no: u64, lines: &[&str], lens: &[u32]) -> io::Result<()> {
+        let id = self.free_gen_id();
+        std::fs::create_dir_all(self.dir.join(gen_name(id)))?;
+        self.meta.generations.insert(
+            0,
+            GenerationMeta {
+                id,
+                first_line_no,
+                segments: Vec::new(),
+                checkpoint: Checkpoint::default(),
+                rotated_name: Some(name.to_string()),
+                part: false,
+            },
+        );
+        // Its lines' numbers are given: not moved by the prepend.
+        self.prepend_with(0, lines, lens)?;
+        self.meta.generations[0].first_line_no = first_line_no;
+        self.save()
+    }
+
+    /// Add `lines` after the last line of the newest Generation.
+    pub fn append(&mut self, lines: &[&str]) -> io::Result<()> {
+        self.append_with(lines, &[])
+    }
+
+    /// `append`, with the length of each line on the Server (kept to find
+    /// where lines are in the file there; empty: not known).
+    pub fn append_with(&mut self, lines: &[&str], lens: &[u32]) -> io::Result<()> {
+        if lines.is_empty() {
+            return Ok(());
+        }
+        if self.meta.generations.is_empty() {
+            self.begin_generation(1)?;
+        }
+        let mut rest = lines;
+        while !rest.is_empty() {
+            let generation = self.meta.generations.last_mut().expect("a Generation");
+            let full = generation.segments.last().is_none_or(|s| s.lines + s.skip_lines >= self.segment_lines);
+            if full {
+                let id = free_seg_id(&self.dir.join(gen_name(generation.id)), generation.segments.iter().map(|s| s.id + 1).max().unwrap_or(0));
+                generation.segments.push(SegmentMeta { id, lines: 0, bytes: 0, skip_lines: 0, skip_bytes: 0 });
+            }
+            let generation = self.meta.generations.last_mut().expect("a Generation");
+            let seg = generation.segments.last_mut().expect("a segment");
+            let used = seg.lines + seg.skip_lines;
+            let take = (self.segment_lines - used.min(self.segment_lines)).max(1).min(rest.len());
+            let gen_dir = self.dir.join(gen_name(generation.id));
+            seg.bytes += write_lines(&gen_dir.join(seg_name(seg.id)), &rest[..take], true)?;
+            let done = lines.len() - rest.len();
+            write_lens(&gen_dir.join(lens_name(seg.id)), lens.get(done..done + take).unwrap_or(&[]), take, true)?;
+            seg.lines += take;
+            rest = &rest[take..];
+        }
+        Ok(())
+    }
+
+    /// Add `lines` above the first line of Generation `generation` (its
+    /// index): older lines read from the Server. Its first line number
+    /// moves up by as many.
+    pub fn prepend(&mut self, generation: usize, lines: &[&str]) -> io::Result<()> {
+        self.prepend_with(generation, lines, &[])
+    }
+
+    /// `prepend`, with the length of each line on the Server.
+    pub fn prepend_with(&mut self, generation: usize, lines: &[&str], lens: &[u32]) -> io::Result<()> {
+        if lines.is_empty() {
+            return Ok(());
+        }
+        let Some(g) = self.meta.generations.get_mut(generation) else {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "no such Generation"));
+        };
+        let gen_dir = self.dir.join(gen_name(g.id));
+        let id = free_seg_id(&gen_dir, g.segments.iter().map(|s| s.id + 1).max().unwrap_or(0));
+        let bytes = write_lines(&gen_dir.join(seg_name(id)), lines, false)?;
+        write_lens(&gen_dir.join(lens_name(id)), lens, lines.len(), false)?;
+        g.segments.insert(0, SegmentMeta { id, lines: lines.len(), bytes, skip_lines: 0, skip_bytes: 0 });
+        g.first_line_no = g.first_line_no.saturating_sub(lines.len() as u64).max(1);
+        self.save()
+    }
+
+    /// The length on the Server of each line held of Generation
+    /// `generation` (its index), top to bottom (0 where not known).
+    pub fn lens_of(&self, generation: usize) -> Vec<u32> {
+        let Some(g) = self.meta.generations.get(generation) else { return Vec::new() };
+        let gen_dir = self.dir.join(gen_name(g.id));
+        let mut out = Vec::with_capacity(g.lines());
+        for seg in &g.segments {
+            let raw = std::fs::read(gen_dir.join(lens_name(seg.id))).unwrap_or_default();
+            let mut lens: Vec<u32> = raw.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+            lens.resize(seg.lines + seg.skip_lines, 0);
+            out.extend_from_slice(&lens[seg.skip_lines..]);
+        }
+        out
+    }
+
+    /// Drop the oldest `count` lines held: the Live Window. A segment whose
+    /// lines all left goes; one with some left is read from after them. An
+    /// emptied earlier Generation goes too.
+    pub fn drop_top(&mut self, mut count: usize) -> io::Result<()> {
+        let mut gone = Vec::new();
+        while count > 0 {
+            let Some(g) = self.meta.generations.first_mut() else { break };
+            let Some(seg) = g.segments.first_mut() else {
+                if self.meta.generations.len() == 1 {
+                    break;
+                }
+                let g = self.meta.generations.remove(0);
+                gone.push(self.dir.join(gen_name(g.id)));
+                continue;
+            };
+            let gen_dir = self.dir.join(gen_name(g.id));
+            if seg.lines <= count {
+                count -= seg.lines;
+                g.first_line_no += seg.lines as u64;
+                let id = seg.id;
+                g.segments.remove(0);
+                gone.push(gen_dir.join(seg_name(id)));
+                gone.push(gen_dir.join(lens_name(id)));
+                continue;
+            }
+            // Some of its lines stay: find where the first of them starts.
+            let text = std::fs::read(gen_dir.join(seg_name(seg.id)))?;
+            let mut at = seg.skip_bytes as usize;
+            for _ in 0..count {
+                at = memchr::memchr(b'\n', &text[at..]).map_or(text.len(), |i| at + i + 1);
+            }
+            seg.skip_bytes = at as u64;
+            seg.skip_lines += count;
+            seg.lines -= count;
+            g.first_line_no += count as u64;
+            count = 0;
+        }
+        // An earlier Generation left empty goes.
+        while self.meta.generations.len() > 1 && self.meta.generations[0].lines() == 0 {
+            let g = self.meta.generations.remove(0);
+            gone.push(self.dir.join(gen_name(g.id)));
+        }
+        self.save()?;
+        self.remove_files(gone);
+        Ok(())
+    }
+
+    /// Drop the newest `count` lines: lines received after the last
+    /// Checkpoint, which the source sends again when it reads on from it.
+    pub fn drop_bottom(&mut self, mut count: usize) -> io::Result<()> {
+        let mut gone = Vec::new();
+        while count > 0 {
+            let Some(g) = self.meta.generations.last_mut() else { break };
+            let gen_dir = self.dir.join(gen_name(g.id));
+            let Some(seg) = g.segments.last_mut() else { break };
+            if seg.lines <= count {
+                count -= seg.lines;
+                let id = seg.id;
+                g.segments.pop();
+                gone.push(gen_dir.join(seg_name(id)));
+                gone.push(gen_dir.join(lens_name(id)));
+                continue;
+            }
+            let path = gen_dir.join(seg_name(seg.id));
+            let text = std::fs::read(&path)?;
+            // The start of the first of the last `count` lines.
+            let mut end = text.len();
+            for _ in 0..count {
+                end = memchr::memrchr(b'\n', &text[..end.saturating_sub(1)]).map_or(0, |i| i + 1);
+            }
+            std::fs::OpenOptions::new().write(true).open(&path)?.set_len(end as u64)?;
+            let lens = gen_dir.join(lens_name(seg.id));
+            let kept = (seg.skip_lines + seg.lines - count) as u64 * 4;
+            if let Ok(file) = std::fs::OpenOptions::new().write(true).open(&lens) {
+                file.set_len(kept)?;
+            }
+            seg.lines -= count;
+            seg.bytes = end as u64;
+            count = 0;
+        }
+        self.save()?;
+        self.remove_files(gone);
+        Ok(())
+    }
+
+    /// Keep at most `keep` lines: the oldest go (`drop_top`). Returns the
+    /// lines dropped.
+    pub fn trim_to(&mut self, keep: usize) -> io::Result<usize> {
+        let dropped = self.lines().saturating_sub(keep);
+        if dropped > 0 {
+            self.drop_top(dropped)?;
+        }
+        Ok(dropped)
+    }
+
+    /// Drop every line: Clear. The newest Generation stays, empty, its next
+    /// line numbered after the last one dropped.
+    pub fn clear(&mut self) -> io::Result<()> {
+        let next = self.meta.generations.last().map(|g| (g.first_line_no + g.lines() as u64, g.checkpoint.clone()));
+        let gone: Vec<PathBuf> = std::mem::take(&mut self.meta.generations).iter().map(|g| self.dir.join(gen_name(g.id))).collect();
+        self.remove_files(gone);
+        if let Some((first_line_no, checkpoint)) = next {
+            self.begin_generation(first_line_no)?;
+            if let Some(g) = self.meta.generations.last_mut() {
+                g.checkpoint = checkpoint;
+            }
+        }
+        self.save()
+    }
+
+    /// A Generation id after every one held, whose folder is not on disk
+    /// (one dropped may wait to be removed).
+    fn free_gen_id(&self) -> u32 {
+        let mut id = self.meta.generations.iter().map(|g| g.id + 1).max().unwrap_or(0);
+        while self.dir.join(gen_name(id)).exists() {
+            id += 1;
+        }
+        id
+    }
+
+    /// Remove `paths` (files or Generation folders) and those left from
+    /// before; what cannot go yet is tried again later.
+    fn remove_files(&mut self, paths: Vec<PathBuf>) {
+        self.doomed.extend(paths);
+        self.doomed.retain(|p| {
+            let done = if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) };
+            matches!(done, Err(e) if e.kind() != io::ErrorKind::NotFound)
+        });
+    }
+
+    /// Try again to remove the files dropped that a reader held open: call
+    /// after the old Line Index let go of them (`ByteSource::release`).
+    pub fn retry_removals(&mut self) {
+        self.remove_files(Vec::new());
+    }
+
+    /// Files dropped that are still on disk.
+    pub fn pending_removals(&self) -> usize {
+        self.doomed.len()
+    }
+
+    /// Where the newest Generation's file stood on the Server when last read.
+    pub fn checkpoint(&self) -> Option<&Checkpoint> {
+        self.meta.generations.last().map(|g| &g.checkpoint)
+    }
+
+    /// Where the newest Generation's file stood on the Server.
+    pub fn set_checkpoint(&mut self, checkpoint: Checkpoint) -> io::Result<()> {
+        if let Some(g) = self.meta.generations.last_mut() {
+            g.checkpoint = checkpoint;
+        }
+        self.save()
+    }
+
 }
 
-#[cfg(test)]
 impl Drop for RemoteCache {
     fn drop(&mut self) {
         // The lock goes with `_lock`, after the save. The file stays: one
         // removed while another window opens it could be locked twice.
         let _ = self.save();
     }
+}
+
+/// Whether a cache with lines to show is kept in `dir`.
+pub fn has_lines(dir: &Path) -> bool {
+    read_meta(dir).is_ok_and(|m| m.generations.iter().any(|g| g.lines() > 0))
+}
+
+fn lens_name(id: u32) -> String {
+    format!("seg-{id}.lens")
 }
 
 pub fn stream_of(code: u8) -> Option<crate::model::Stream> {
@@ -243,14 +585,42 @@ pub fn stream_of(code: u8) -> Option<crate::model::Stream> {
     }
 }
 
-#[cfg(test)]
+/// A segment id from `id` on whose files are not in `gen_dir` (one dropped
+/// may wait to be removed).
+fn free_seg_id(gen_dir: &Path, mut id: u32) -> u32 {
+    while gen_dir.join(seg_name(id)).exists() || gen_dir.join(lens_name(id)).exists() {
+        id += 1;
+    }
+    id
+}
+
 fn gen_name(id: u32) -> String {
     format!("gen-{id}")
 }
 
-#[cfg(test)]
 fn seg_name(id: u32) -> String {
     format!("seg-{id}.log")
+}
+
+/// Write `lines`, each with its line break, to `path`: added at its end, or
+/// as a new file. The bytes written.
+fn write_lines(path: &Path, lines: &[&str], append: bool) -> io::Result<u64> {
+    let mut out = String::with_capacity(lines.iter().map(|l| l.len() + 1).sum());
+    for line in lines {
+        out.push_str(line);
+        out.push('\n');
+    }
+    let mut file = std::fs::OpenOptions::new().create(true).append(append).write(true).truncate(!append).open(path)?;
+    file.write_all(out.as_bytes())?;
+    Ok(out.len() as u64)
+}
+
+/// Write the lengths of `count` lines to `path` (zeros past `lens`):
+/// added at its end, or as a new file.
+fn write_lens(path: &Path, lens: &[u32], count: usize, append: bool) -> io::Result<()> {
+    let bytes: Vec<u8> = (0..count).flat_map(|i| lens.get(i).copied().unwrap_or(0).to_le_bytes()).collect();
+    let mut file = std::fs::OpenOptions::new().create(true).append(append).write(true).truncate(!append).open(path)?;
+    file.write_all(&bytes)
 }
 
 pub fn read_meta(dir: &Path) -> io::Result<CacheMeta> {
@@ -332,6 +702,7 @@ pub fn sweep(root: &Path, keep: &std::collections::HashSet<PathBuf>) -> usize {
     removed
 }
 
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -344,14 +715,14 @@ mod tests {
     fn a_second_open_is_refused_while_the_first_lives() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("srv-1").join("a");
-        let first = RemoteCache::open(&dir, "srv-1", target()).unwrap();
-        let err = RemoteCache::open(&dir, "srv-1", target()).unwrap_err();
+        let first = RemoteCache::open(&dir, "srv-1", target(), 10).unwrap();
+        let err = RemoteCache::open(&dir, "srv-1", target(), 10).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
         assert!(err.to_string().contains("used by another app window"));
         assert_eq!(sweep(root.path(), &Default::default()), 0, "a held cache stays");
         assert!(dir.is_dir());
         drop(first);
-        let _again = RemoteCache::open(&dir, "srv-1", target()).expect("the lock goes with the cache");
+        let _again = RemoteCache::open(&dir, "srv-1", target(), 10).expect("the lock goes with the cache");
     }
 
     #[test]
@@ -367,7 +738,7 @@ mod tests {
             drop(file);
         }
         assert!(dir.join(LOCK_FILE).exists());
-        let cache = RemoteCache::open(&dir, "srv-1", target()).unwrap();
+        let cache = RemoteCache::open(&dir, "srv-1", target(), 10).unwrap();
         drop(cache);
         assert_eq!(sweep(root.path(), &Default::default()), 1, "an unheld cache goes");
         assert!(!dir.exists());

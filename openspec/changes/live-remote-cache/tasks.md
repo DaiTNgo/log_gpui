@@ -2,15 +2,15 @@ Build: không chạy `cargo build`/`check`/`run` (AGENTS.md). Mỗi nhóm chỉ 
 
 ## 1. log_core: khôi phục Remote Cache (decision 1)
 
-- [ ] 1.1 `crates/log_core/src/remote/cache.rs`: lấy lại `RemoteCache` từ `git show eb9f9929^:crates/log_core/src/remote/cache.rs`, bỏ `#[cfg(test)]`.
+- [x] 1.1 `crates/log_core/src/remote/cache.rs`: lấy lại `RemoteCache` từ `git show eb9f9929^:crates/log_core/src/remote/cache.rs`, bỏ `#[cfg(test)]`.
   - Gồm: `open(dir, server_id, target, segment_lines)`, `meta`, `lines`, `segment_paths`, `chain`, `save`, `begin_generation`, `add_earlier_generation_with`, `append_with`, `prepend_with`, `lens_of`, `drop_top`, `drop_bottom`, `trim_to`, `clear`, `set_checkpoint`, `has_lines`.
   - Không lấy lại những gì log_nsh không gọi (`append_streams`, `streams`, `set_ended`, `begin_part`, `stream_code`). Lint `unreachable_pub` phải sạch.
   - Giữ `try_lock_briefly`, `remove`, `list`, `sweep` hiện có.
-- [ ] 1.2 `crates/log_core/src/index/source.rs`: lấy lại `ChainSource::new`, `push`, `freeze`, `generations` và `OffsetSource::new` từ `eb9f9929^`, chỉ phần `RemoteCache::chain` cần.
-- [ ] 1.3 Test `crates/log_core/tests/remote_cache_test.rs`, chuyển từ `dc1a5fb8^:crates/log_gpui/tests/remote_cache_test.rs` (đổi `log_gpui::` thành `log_core::`, bỏ test của phần không lấy lại).
+- [x] 1.2 `crates/log_core/src/index/source.rs`: lấy lại `ChainSource::new`, `push`, `freeze`, `generations` và `OffsetSource::new` từ `eb9f9929^`, chỉ phần `RemoteCache::chain` cần.
+- [x] 1.3 Test `crates/log_core/tests/remote_cache_test.rs`, chuyển từ `dc1a5fb8^:crates/log_gpui/tests/remote_cache_test.rs` (đổi `log_gpui::` thành `log_core::`, bỏ test của phần không lấy lại).
   - Thêm test: `drop_top` trong khi một `DiskSource` còn mở segment đó. Segment không xoá được thì được xoá ở lần sau, và dòng đọc ra vẫn đúng (rủi ro Windows).
   - Chạy: `cargo test -p log_core --test remote_cache_test`, và unit test `remote::cache`.
-- [ ] 1.4 `crates/log_core/src/live/remote.rs`: `ResumeFrom::from_checkpoint(&cache::Checkpoint, held_start: Option<u64>) -> Option<ResumeFrom>`, trả `None` khi thiếu hash (decision 6).
+- [x] 1.4 `crates/log_core/src/live/remote.rs`: `ResumeFrom::from_checkpoint(&cache::Checkpoint, held_start: Option<u64>) -> Option<ResumeFrom>`, trả `None` khi thiếu hash (decision 6).
   - Khi resume khớp:
     - `held_start` có: đọc ngược bắt đầu từ `held_start`, `loaded` là số dòng đang giữ, để Load more (`SetWindow`) đọc tiếp phía trên;
     - `held_start` không có: giữ `loaded = usize::MAX / 2` như bây giờ.

@@ -78,6 +78,37 @@ pub struct ResumeFrom {
     server_end: u64,
     head_hash: u64,
     tail_hash: u64,
+    /// Where the oldest line the app keeps of the current Generation starts
+    /// on the Server, and how many lines it keeps of it: Load more reads on
+    /// above it. `None`: it keeps lines of an older Generation, or the file
+    /// is held up to its start, so nothing is read above.
+    held: Option<(u64, usize)>,
+}
+
+impl ResumeFrom {
+    /// From the last Checkpoint a Remote Cache keeps. `held_start` is where
+    /// the oldest line it keeps of that Generation starts on the Server
+    /// (`server_end` less the length of every line it keeps of it). `None`
+    /// when the Checkpoint lacks a hash: the file cannot be told the same.
+    pub fn from_checkpoint(checkpoint: &crate::remote::cache::Checkpoint, held_start: Option<u64>) -> Option<Self> {
+        Some(Self {
+            generation: checkpoint.generation,
+            inode: checkpoint.inode,
+            server_end: checkpoint.server_end,
+            head_hash: checkpoint.head_hash?,
+            tail_hash: checkpoint.tail_hash?,
+            held: held_start.map(|at| (at.min(checkpoint.server_end), 0)),
+        })
+    }
+
+    /// The app keeps `lines` lines of the current Generation, from
+    /// `held_start` on.
+    pub fn with_held_lines(mut self, lines: usize) -> Self {
+        if let Some((_, n)) = &mut self.held {
+            *n = lines;
+        }
+        self
+    }
 }
 
 /// The inodes a Live Glob has read, each with the path it was read at.
@@ -1003,8 +1034,19 @@ impl Serving<'_> {
                 self.mem.generation = from.generation;
                 self.mem.ino = stat.ino;
                 self.mem.opened = true;
-                // What the app keeps is what it had: no backfill.
-                self.mem.loaded = usize::MAX / 2;
+                match from.held {
+                    // Without a Starting Time, Load more reads on above the
+                    // oldest line kept. With one, the lines kept reach it or
+                    // fill the window: none is read past it.
+                    Some((start, lines)) if self.src.start_time.is_none() => {
+                        self.mem.loaded = lines;
+                        self.mem.current_exhausted = start == 0;
+                        self.mem.backward = (start > 0 && !self.mem.no_refill).then(|| BackwardLines::new(start, BLOCK));
+                        self.backfill_ready = self.mem.backward.is_some();
+                    }
+                    // What the app keeps is what it had: no backfill.
+                    _ => self.mem.loaded = usize::MAX / 2,
+                }
                 self.mem.checkpointed = Some((from.server_end, Instant::now()));
                 self.src.remember_inode(stat.ino);
                 self.events.send(SourceEvent::Inode(stat.ino)).await;
@@ -1293,4 +1335,43 @@ async fn read_backward(
         }
     }
     Ok(backward.take_batch_with_lens(max_lines))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::remote::cache::Checkpoint;
+
+    fn checkpoint() -> Checkpoint {
+        Checkpoint { generation: 2, inode: Some(7), server_end: 5_000, head_hash: Some(1), tail_hash: Some(2) }
+    }
+
+    #[test]
+    fn a_checkpoint_with_both_hashes_resumes() {
+        let from = ResumeFrom::from_checkpoint(&checkpoint(), Some(1_000)).unwrap().with_held_lines(40);
+        assert_eq!(from.generation, 2);
+        assert_eq!(from.inode, Some(7));
+        assert_eq!(from.server_end, 5_000);
+        assert_eq!((from.head_hash, from.tail_hash), (1, 2));
+        assert_eq!(from.held, Some((1_000, 40)));
+    }
+
+    #[test]
+    fn a_checkpoint_lacking_a_hash_does_not_resume() {
+        let mut c = checkpoint();
+        c.head_hash = None;
+        assert_eq!(ResumeFrom::from_checkpoint(&c, Some(0)), None);
+        let mut c = checkpoint();
+        c.tail_hash = None;
+        assert_eq!(ResumeFrom::from_checkpoint(&c, None), None);
+    }
+
+    #[test]
+    fn lines_of_an_older_generation_read_nothing_above() {
+        let from = ResumeFrom::from_checkpoint(&checkpoint(), None).unwrap().with_held_lines(40);
+        assert_eq!(from.held, None);
+        // A start past the end is held at the end.
+        let from = ResumeFrom::from_checkpoint(&checkpoint(), Some(9_000)).unwrap();
+        assert_eq!(from.held, Some((5_000, 0)));
+    }
 }
