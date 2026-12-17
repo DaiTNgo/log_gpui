@@ -43,7 +43,7 @@ Một symlink SHALL hiện như thứ nó trỏ tới (thư mục mở được,
 - **THEN** `current.log` có icon link, Follow được, và tooltip ghi "→ app-2026-12-17.log"
 
 ### Requirement: Chọn và mở
-Dòng của Device Files SHALL NOT có checkbox. Click vào một dòng, file hay thư mục, SHALL chỉ chọn riêng dòng đó, không mở và không đọc gì. Cmd-click (Ctrl-click trên Windows) SHALL thêm hoặc bỏ một dòng khỏi selection. Shift-click SHALL chọn mọi dòng từ dòng neo tới dòng này. Double-click vào thư mục SHALL mở thư mục; double-click vào file SHALL Open a copy riêng file đó (Remote Copy vào Static Log Space) để xem. Follow SHALL đi qua nút Follow ở thanh dưới hoặc menu, không qua double-click. Chuột phải hoặc ⋯ trên một dòng nằm trong selection SHALL mở menu cho cả selection; trên một dòng nằm ngoài, SHALL chọn riêng dòng đó rồi mở menu. Menu từ chuột phải SHALL hiện tại con trỏ; menu từ ⋯ SHALL hiện dưới nút. Mục mặc định (lệnh của double-click) SHALL đứng đầu menu và in đậm. Click vào chỗ trống của danh sách SHALL bỏ selection; chuột phải vào chỗ trống SHALL mở menu của thư mục đang xem với New folder, New file, Upload here…, Refresh, Copy path và, với SSH, Open in Shell. Menu của thư mục SHALL có "Follow logs in it" (Follow glob `<thư mục>/*.log`, file mới khớp cũng được đọc). Thư mục chưa có file `.log` nào SHALL được chờ: Device Files SHALL hiện dòng "Waiting for *.log in <thư mục>…" có nút Cancel, xem lại thư mục theo "Look for new files every", và mở Live Log Space khi file `.log` đầu tiên xuất hiện; mất kết nối SHALL dừng việc chờ. Dòng đã chọn SHALL có nền màu nhấn, khác với viền của con trỏ dòng. Chuyển sang thư mục khác SHALL bỏ selection. Follow và Open a copy SHALL chỉ áp dụng cho các file đã chọn. Download, Delete, Permissions… và kéo ra ngoài SHALL áp dụng cho mọi thứ đã chọn, kể cả thư mục. Thanh dưới SHALL ghi số dòng đã chọn kèm nút Clear, và nút Follow SHALL ghi số file, ví dụ "Follow 3 files".
+Dòng của Device Files SHALL NOT có checkbox. Click vào một dòng, file hay thư mục, SHALL chỉ chọn riêng dòng đó, không mở và không đọc gì. Cmd-click (Ctrl-click trên Windows) SHALL thêm hoặc bỏ một dòng khỏi selection. Shift-click SHALL chọn mọi dòng từ dòng neo tới dòng này. Double-click vào thư mục SHALL mở thư mục; double-click vào file của Device SSH SHALL là Edit (xem spec `device-files-edit`); với file nén, hoặc Device không phải SSH, SHALL Open a copy riêng file đó (Remote Copy vào Static Log Space) để xem. Follow SHALL đi qua nút Follow ở thanh dưới hoặc menu, không qua double-click. Chuột phải hoặc ⋯ trên một dòng nằm trong selection SHALL mở menu cho cả selection; trên một dòng nằm ngoài, SHALL chọn riêng dòng đó rồi mở menu. Menu từ chuột phải SHALL hiện tại con trỏ; menu từ ⋯ SHALL hiện dưới nút. Mục mặc định (lệnh của double-click) SHALL đứng đầu menu và in đậm. Click vào chỗ trống của danh sách SHALL bỏ selection; chuột phải vào chỗ trống SHALL mở menu của thư mục đang xem với New folder, New file, Upload here…, Refresh, Copy path và, với SSH, Open in Shell. Menu của thư mục SHALL có "Follow logs in it" (Follow glob `<thư mục>/*.log`, file mới khớp cũng được đọc). Thư mục chưa có file `.log` nào SHALL được chờ: Device Files SHALL hiện dòng "Waiting for *.log in <thư mục>…" có nút Cancel, xem lại thư mục theo "Look for new files every", và mở Live Log Space khi file `.log` đầu tiên xuất hiện; mất kết nối SHALL dừng việc chờ. Dòng đã chọn SHALL có nền màu nhấn, khác với viền của con trỏ dòng. Chuyển sang thư mục khác SHALL bỏ selection. Follow và Open a copy SHALL chỉ áp dụng cho các file đã chọn. Download, Delete, Permissions… và kéo ra ngoài SHALL áp dụng cho mọi thứ đã chọn, kể cả thư mục. Thanh dưới SHALL ghi số dòng đã chọn kèm nút Clear, và nút Follow SHALL ghi số file, ví dụ "Follow 3 files".
 
 #### Scenario: Click chỉ chọn
 - **WHEN** người dùng click thư mục `old/`
@@ -54,8 +54,12 @@ Dòng của Device Files SHALL NOT có checkbox. Click vào một dòng, file ha
 - **THEN** danh sách chuyển vào `old/`
 
 #### Scenario: Double-click một file
-- **WHEN** người dùng double-click `config.yaml`
-- **THEN** một Remote Copy của `config.yaml` mở trong Static Log Space, và không có gì được Follow
+- **WHEN** người dùng double-click `config.yaml` trên một Device SSH
+- **THEN** `config.yaml` được Edit trong editor của máy, và không có gì được Follow
+
+#### Scenario: Double-click một file nén
+- **WHEN** người dùng double-click `app.log.gz`
+- **THEN** một Remote Copy của `app.log.gz` mở trong Static Log Space, và không có gì được Follow
 
 #### Scenario: Chọn một khoảng
 - **WHEN** người dùng click `app.log` rồi Shift-click `app.log.3`
@@ -67,7 +71,7 @@ Dòng của Device Files SHALL NOT có checkbox. Click vào một dòng, file ha
 
 #### Scenario: Menu tại con trỏ
 - **WHEN** người dùng chuột phải vào giữa tên `app.log`
-- **THEN** menu hiện ở vị trí chuột, với "Open a copy" in đậm ở đầu
+- **THEN** menu hiện ở vị trí chuột, với "Edit…" in đậm ở đầu (với Device không phải SSH là "Open a copy")
 
 #### Scenario: Chuột phải chỗ trống
 - **WHEN** người dùng chuột phải vào khoảng trống dưới dòng cuối
@@ -84,7 +88,7 @@ Dòng của Device Files SHALL NOT có checkbox. Click vào một dòng, file ha
 - **THEN** chỉ `access.log` còn được chọn, và menu của nó hiện ra
 
 ### Requirement: Bàn phím trong danh sách
-Khi danh sách Device Files có focus, danh sách SHALL có con trỏ dòng và nhận các phím: ↑/↓ di con trỏ và chọn riêng dòng đó; Shift+↑/↓ mở rộng selection từ dòng neo; Ctrl+Space (⌘Space trên Mac, và ⌥Space vì Spotlight thường giữ ⌘Space) thêm hoặc bỏ dòng dưới con trỏ, và Space trơn SHALL NOT làm gì; Home/End tới dòng đầu, dòng cuối; PageUp/PageDown đi số dòng mà danh sách đang hiện, trừ một; gõ chữ SHALL nhảy tới dòng đầu tiên có tên bắt đầu bằng các chữ gõ trong vòng 1 giây, không phân biệt hoa thường; Enter (cả ⌘↓) mở thư mục nếu selection là đúng một thư mục, còn lại thì Open a copy các file đã chọn, như double-click; Alt+↑ và ⌘↑ lên một thư mục, và trên Windows và Linux Backspace cũng vậy (trên Mac Backspace SHALL NOT làm gì); Alt+←/→ (⌘[ / ⌘] trên Mac) đi Back/Forward; F5 (⌘R trên Mac) làm mới; Delete và ⌘⌫ mở hộp Delete…; F2 đổi tên dòng dưới con trỏ; ⌘A chọn mọi dòng đang hiện; Esc bỏ selection; ⌘C copy đường dẫn các dòng đã chọn, mỗi đường dẫn một dòng. Các phím này SHALL NOT có tác dụng khi focus đang ở Device Shell, ô đường dẫn hay ô Filter.
+Khi danh sách Device Files có focus, danh sách SHALL có con trỏ dòng và nhận các phím: ↑/↓ di con trỏ và chọn riêng dòng đó; Shift+↑/↓ mở rộng selection từ dòng neo; Ctrl+Space (⌘Space trên Mac, và ⌥Space vì Spotlight thường giữ ⌘Space) thêm hoặc bỏ dòng dưới con trỏ, và Space trơn SHALL NOT làm gì; Home/End tới dòng đầu, dòng cuối; PageUp/PageDown đi số dòng mà danh sách đang hiện, trừ một; gõ chữ SHALL nhảy tới dòng đầu tiên có tên bắt đầu bằng các chữ gõ trong vòng 1 giây, không phân biệt hoa thường; Enter (cả ⌘↓) mở thư mục nếu selection là đúng một thư mục, một file thì làm như double-click (Edit với SSH), nhiều file thì Open a copy từng file; Alt+↑ và ⌘↑ lên một thư mục, và trên Windows và Linux Backspace cũng vậy (trên Mac Backspace SHALL NOT làm gì); Alt+←/→ (⌘[ / ⌘] trên Mac) đi Back/Forward; F5 (⌘R trên Mac) làm mới; Delete và ⌘⌫ mở hộp Delete…; F2 đổi tên dòng dưới con trỏ; ⌘A chọn mọi dòng đang hiện; Esc bỏ selection; ⌘C copy đường dẫn các dòng đã chọn, mỗi đường dẫn một dòng. Các phím này SHALL NOT có tác dụng khi focus đang ở Device Shell, ô đường dẫn hay ô Filter.
 
 #### Scenario: Xoá bằng bàn phím
 - **WHEN** danh sách có focus, con trỏ ở `tmp.log`, và người dùng nhấn Delete

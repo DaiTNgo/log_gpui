@@ -28,4 +28,4 @@
 
 ## 5. Wrap up
 
-- [ ] 5.1 Archive sau `files-panel-sftp-parity`; khi archive, cập nhật lệnh mặc định của file trong spec `device-files-browse`
+- [x] 5.1 Archive sau `files-panel-sftp-parity`; khi archive, cập nhật lệnh mặc định của file trong spec `device-files-browse`
