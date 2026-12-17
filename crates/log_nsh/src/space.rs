@@ -646,6 +646,26 @@ impl Space {
         self.alone_formats.get(i).and_then(Option::as_ref)
     }
 
+    /// File `i`'s lines as read with its own Log Format ([`Space::alone_reading`],
+    /// its Source File's): this space's own read when that is the format it
+    /// reads with, else the file read alone (blocking the first time: run it
+    /// off the UI thread). For a pass over every line of the file by its
+    /// columns (the Telemetry Model, `otel`).
+    pub fn own_parsed(&self, i: usize) -> Option<ParsedFile> {
+        let f = self.files.get(i)?;
+        if !self.alone_is_read_again(i) {
+            return Some(f.parsed.clone());
+        }
+        let alone = self.alone(i)?;
+        alone.files.first().map(|f| f.parsed.clone())
+    }
+
+    /// File `i`'s lines as this space read them: for reading their text
+    /// with no parsing (the first line, an OTLP line).
+    pub fn file_parsed(&self, i: usize) -> Option<&ParsedFile> {
+        self.files.get(i).map(|f| &f.parsed)
+    }
+
     /// Whether showing file `i` alone reads it again: its Log Format differs
     /// from the one this space reads with.
     fn alone_is_read_again(&self, i: usize) -> bool {

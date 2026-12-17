@@ -83,6 +83,18 @@ Lúc dựng, mỗi Span chỉ giữ phần cố định: ids, name (đã intern)
 
 Telemetry Model của một Log Space chỉ được dựng khi cần (quyết định trong spec `otel-viewer`). Để biết nhóm có mặt hay không, app chỉ cần biết "có ít nhất một Span", nên kiểm tra rẻ: Log Format có `telemetry`, hoặc dòng đầu là OTLP. Việc dựng đầy đủ chỉ bắt đầu khi tab mở lần đầu. Luồng dựng chạy ở nền theo cùng cách các scan khác của Log Space đang chạy (lock-free scan trong `cb2ecceb`), đẩy `Record` vào Assembler theo lô và báo tiến độ theo số dòng. Live Log Space nối vào đường dòng mới tới sẵn có, nên mỗi dòng mới đi qua mapping rồi `push`.
 
+*Ghi chú khi làm (nhóm 5, `crates/log_nsh/src/otel.rs`), chỗ khác với mô tả trên:*
+
+- Luồng dựng là một `std::thread` riêng cho mỗi model, không phải `Scanner`/`blocking` của `search.rs`: module không dùng nsh nên test được không cần cửa sổ, và tab (task 7) chỉ cần đọc `Model::progress()`/`version()` theo nhịp của nó. Bỏ `Model` (hoặc `otel::forget(lineage)`) thì luồng dừng ở lô kế tiếp.
+- Dòng được đọc **không qua Row Cache** (như các scan của `cb2ecceb`): thêm `IndexedFile::parse_uncached` (parse theo Log Format) và `IndexedFile::raw_lines` (chỉ text, kèm cờ Continuation Line) vào log_core, cùng hàm bọc trên `ParsedFile`. Khi chọn span, `records_at`/`full_span` đọc lại dòng bằng `entries_in` (qua Row Cache, như Inspector).
+- Log Format dùng cho mapping của một file là Log Format của file khi hiện riêng (`Space::alone_reading`, của Source File), nếu không có thì của Log Space. Nếu nó khác format Log Space đang đọc, file được đọc lại riêng (`Space::own_parsed`, chặn, chạy ở luồng model). Với Live Log Space nhiều file khác format, việc này lặp lại ở mỗi bản dựng mới (chi phí chưa đo).
+- Cột mà mapping thấy: `timestamp`, `level`, `module`, `message` (ô cố định) rồi các field của dòng (`LogEntry::fields`). Field có tên trùng ô cố định khác (`time`, `requestId`) không có trong danh sách.
+- OTLP thắng Columns: file có dòng đầu là OTLP luôn đi qua bộ đọc OTLP, kể cả khi Log Format của nó có mapping Columns.
+- Live: dòng cuối của file OTLP, và dòng cha cuối cùng (với các Continuation Line sau nó) của file Columns, chờ tới bản dựng sau, vì dòng cuối còn có thể đang được ghi hoặc còn thêm Continuation Line. Hệ quả: span ở dòng cuối của file Live chỉ hiện khi có dòng mới. Nên `lines_read` của Live thường nhỏ hơn `lines_total` một nhóm; tab xét `Phase`, không so hai số này.
+- `has_telemetry` không kiểm tra "có ít nhất một Span": chỉ xét Log Format và dòng đầu (cache theo lineage của Log Space và file). Nhóm có thể có mặt mà tab trống; tab hiện trạng thái trống kèm chẩn đoán.
+- Model được giữ theo lineage của Log Space (`otel::model_for`): bản dựng `appended` cùng lineage đi qua `Model::follow`, chỉ đọc dòng mới; Log Space đọc lại từ đầu (lineage khác) thì dựng model mới.
+- Bộ nhớ đệm span đọc đầy đủ chỉ giữ một trace, trace được hỏi gần nhất.
+
 ### 7. Bottom View năm phần
 
 Thêm `FpTab::Otel`. `KINDS` và các mảng `[_; 4]` trong `Bottom` (`part_at`, `part_refs`, `group_at`, `group_refs`, `arrangement`) thành `[_; 5]`. Nên làm tiện thì tách hằng `N_PARTS`. Nhóm có mặt hay không theo cùng cách với `terminal::has_terminal`, đổi thành `otel::has_telemetry(space)`. `layout::load` đọc dòng `order` và `place` cũ có bốn mục rồi thêm `Otel` vào cuối, ở `Place::Tab`. Change này chỉ thêm vào luồng kéo thả có sẵn, không đổi luồng đó, nên làm trước hay sau `bottom-view-drop-preview` đều được. Bên làm sau sẽ phải sửa xung đột ở các mảng `[_; 4]`.
