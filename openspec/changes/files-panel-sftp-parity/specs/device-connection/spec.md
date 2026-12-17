@@ -16,16 +16,16 @@ Với SSH và ADB, Device Files SHALL có Upload, Download, New folder, New file
 - **THEN** 4 Transfer chạy, 2 Transfer ghi "Waiting"
 
 ### Requirement: Device Files
-Device Files SHALL chỉ có với SSH và ADB. View Files SHALL có ô đường dẫn (ví dụ `/var/log/api/`; Device đã ghi trên tab và status bar), nút lên một thư mục, nút Home và nút làm mới trên thanh công cụ, và danh sách tên, kích thước, giờ sửa, sắp xếp được theo từng cột, cùng các cột Permissions và Owner bật được. Gõ một thư mục SHALL chuyển tới đó; gõ một file SHALL tick nó; gõ một glob SHALL tick mọi file khớp và ghi rằng file khớp xuất hiện sau cũng được đọc. Thư mục SHALL tick được bằng checkbox của nó, còn click vào dòng thư mục vẫn mở thư mục. File nén SHALL ghi "archive" và chỉ mở được bằng "Open a copy". Thanh dưới SHALL ghi những gì sẽ được đọc (chỉ các file đã tick; thư mục đã tick được ghi riêng là chỉ để download hoặc delete), cho chọn Log Space (Live Log Space mới đặt tên theo Device, hoặc một Live Log Space đang mở), và có Follow cùng "Open a copy" (Remote Copy vào Static Log Space). Với ADB, Device Files SHALL bắt đầu ở `/sdcard/` và luôn có dòng `logcat` ở đầu danh sách.
+Device Files SHALL chỉ có với SSH và ADB. View Files SHALL có ô đường dẫn (ví dụ `/var/log/api/`; Device đã ghi trên tab và status bar), nút lên một thư mục, nút Home và nút làm mới trên thanh công cụ, và danh sách tên, kích thước, giờ sửa, sắp xếp được theo từng cột, cùng các cột Permissions và Owner bật được. Gõ một thư mục rồi Enter SHALL chuyển tới đó; gõ một file SHALL chọn nó; gõ một glob SHALL chọn mọi file khớp và ghi rằng file khớp xuất hiện sau cũng được đọc. Click SHALL chọn một dòng, double-click SHALL mở thư mục hoặc Open a copy file (xem device-files-browse). File nén SHALL ghi "archive" và chỉ mở được bằng "Open a copy". Thanh dưới SHALL ghi những gì sẽ được đọc (chỉ các file đã chọn; thư mục đã chọn chỉ để download, delete hoặc permissions), cho chọn Log Space (Live Log Space mới đặt tên theo Device, hoặc một Live Log Space đang mở), và có Follow cùng "Open a copy" (Remote Copy vào Static Log Space). Với ADB, Device Files SHALL bắt đầu ở `/sdcard/` và luôn có dòng `logcat` ở đầu danh sách.
 
 #### Scenario: Theo dõi hai file
-- **WHEN** người dùng ở `/var/log/api/` của "prod-2", tick `app.log` và `worker.log`, chọn "New Live Log Space “prod-2”" rồi bấm Follow
+- **WHEN** người dùng ở `/var/log/api/` của "prod-2", chọn `app.log` rồi Cmd-click `worker.log`, chọn "New Live Log Space “prod-2”" rồi bấm Follow
 - **THEN** Live Log Space "prod-2" được tạo, theo dõi hai file đó, và Files báo đã theo dõi gì cùng nút Open Log Space
 
 #### Scenario: Gõ glob
 - **WHEN** người dùng gõ `/var/log/api/*.log`
-- **THEN** `app.log`, `worker.log`, `access.log` được tick, `app.log.1` và `app.log.2.gz` mờ đi, và thanh dưới ghi "3 files now, and new ones that match"
+- **THEN** `app.log`, `worker.log`, `access.log` được chọn, `app.log.1` và `app.log.2.gz` mờ đi, và thanh dưới ghi "3 files now, and new ones that match"
 
-#### Scenario: Thư mục tick cùng file
-- **WHEN** người dùng tick thư mục `old/` và `app.log` rồi bấm Follow
+#### Scenario: Thư mục chọn cùng file
+- **WHEN** người dùng chọn thư mục `old/` và `app.log` rồi bấm Follow
 - **THEN** chỉ `app.log` được theo dõi

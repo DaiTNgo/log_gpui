@@ -27,7 +27,7 @@ Constraints: cells show only text of the stored line (ADR-0007); the app never a
 
 **Non-Goals:**
 - Device Files, Transfers, APK install, Device Shell (`adb-files`).
-- A process name or package column: logcat writes only the ids (ADR-0007). Reading one app by uid covers the need.
+- A process name or package column: logcat writes only the ids (ADR-0007). The process name is shown in the `pid` cell's tooltip, the Inspector and Sources instead (decision 15).
 - Shipping an `adb` program: a fixed version fights Android Studio's server (decision 3).
 - An adb server on another machine through an SSH Device (`adb-over-ssh`, later; decision 1 leaves the place for it).
 - Vendor-specific advice (Xiaomi, Huawei, Oppo): collected during the spike, written as words for the error that shows it, mostly in `adb-files` (install).
@@ -83,14 +83,14 @@ As `adb-device` decision 6: one `host:track-devices-l` stream while any ADB Devi
 ### 7. Logcat: what is run, and how its lines become columns
 
 ```
-logcat -v threadtime -v year -v zone -b <buffers> -T <count or time> [--uid=<uid>]
+logcat -v threadtime -v year -v zone -v uid -b <buffers> -T <count or time>
 ```
 
 As `adb-device` decision 7 (year and zone; the built-in "logcat" format with `pid`, `tid`, MODULE; `--------- beginning of …` kept as written; Auto-detect learns the year form; buffers main, system, crash by default, events and radio offered; `--uid` with a `--pid` fallback re-run on each new process; Android 6 and older: no year, no app, no Resume By Time), with the clock paragraph revised for ADR-0031:
 
 - **Device's clock.** Times are as the device wrote them. A Live Log Space may hold a Logcat next to a server's log or another phone's Logcat, so the Logcat's Device has a Clock Offset like any Device, 0 by default, set only by the user. On connect the app compares the device's clock with this computer's (`date +%s.%N` against the round trip); when they differ by more than 1 s, Sources shows it next to that Device's offset ("pixel-7's clock is 3 min 12 s behind this computer"), as information. The app never sets the offset from it.
 
-**`-v uid` is not used**: it puts a uid column before the pid and the built-in format would no longer read the lines. The app reads one app by `--uid` instead.
+**`-v uid` is used, and taken off before a line is kept** (revised 2026-12-17, decision 15): the uid logcat writes before the pid is read by the source to sort lines, then cut out, so the stored line and the built-in format are those of `-v threadtime`. `--uid` is no longer passed.
 
 ### 8. Logcat is a Remote Command written by a preset; one source for SSH and ADB
 
@@ -180,10 +180,34 @@ Run 2026-12-17 against `adb` 1.0.41 (platform-tools 37.0.0) and an Android 16 (A
 - Rollback: remove the change; ADB greys again; a Log Space with a Logcat opens without it.
 - Archive before `adb-files`: both add requirements to `adb-device` and modify `device-connection`'s "Device ADB".
 
+### 15. The app finds an app's processes by itself (2026-12-17)
+
+The user names the app; the app works out which processes are its, so a multi-process app, a process that starts later, an isolated service and the system's lines about the app (start, death, ANR) all come with no choice made. Reading by `--uid` alone missed the last three: an isolated process has its own uid, and the system logs under uid 1000.
+
+```
+logcat (whole device, -v uid) ──▶ AppSet filter in the source ──▶ kept lines (uid cut off)
+                                      ▲
+   at start: package uids (`cmd package list packages -U --user all`)
+             + `ps -A -o PID,UID,NAME`: name == pkg or starts with `pkg:`
+   while reading: system_server "Start proc <pid>:<name>/<uid>"  → add
+                  "Process <name> (pid N) has died"              → remove
+```
+
+- **The filter lives in the source** (`log_core::adb::live`), not in the view: a line not kept is dropped before it is stored, so the Live Window holds only the app's lines, as with `--uid` before.
+- **Kept**: uid in the AppSet's uids; or pid in the AppSet's pids; or uid 1000 and the message names a package of the AppSet or one of its pids.
+- **No line of a new process is lost**: logd orders lines, and system_server logs `Start proc` before the new process can log, so the AppSet has the uid before the first line of that process is filtered. The `Start proc` line itself is kept (uid 1000, names the package).
+- **Rejected: `--uid=<list>` and a Replace whenever a new uid shows up.** A restart per new process, and still no system lines, and the isolated uid is known only after that process ran.
+- **Rejected: polling `ps` on Android 7+.** A process that logs and dies between two polls would be lost; the stream already says when processes start.
+- **Cost**: the whole device's logcat crosses the cable (500 to 2,000 lines a second on a busy phone) and is parsed only up to the uid and pid before being dropped. To be measured in 1.1.
+- **Android 6 and older** have no `-v uid`: the source asks `ps` every 2 s and keeps lines by pid; Sources says the first lines of a new process may be missed.
+- **Process names**: the AppSet keeps pid → name; Sources lists the running ones under the Logcat, the `pid` cell's tooltip and the Inspector read it (ADR-0007: never in a cell).
+- **Not the app's**: processes of other packages it uses (WebView renderer, Play services); nothing ties them to the app reliably.
+- **To check in the spike**: which Android version first has `-v uid` and how it writes the uid (number or `u0_a234`); whether `crash_dump`'s `DEBUG` lines of a native crash carry the app's uid or name its pid; the exact `Start proc` / `has died` / `ANR in` wording on Android 8, 10, 14.
+
 ## Open Questions
 
 - Should "Android devices" also list devices adb sees in the Devices dock itself (unsaved, greyed), or is the picker enough?
-- Is a Logcat of several apps worth it? `--uid` takes a list.
+- ~~Is a Logcat of several apps worth it?~~ Yes: the App field takes several packages (decision 15).
 
 
 ## Notes from implementation (2026-12-17)

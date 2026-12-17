@@ -54,6 +54,31 @@
 - [x] 7.3 Permissions… box: R/W/X × Owner/Group/Others grid kept in step with the octal field; "Apply to everything inside" for folders; applies to every ticked row, or to the menu's row when nothing is ticked
 - [x] 7.4 Tests: delete a folder that has files, delete with one file refused, chmod 600→640, chmod recursive
 
+## 7b. Click chọn, double-click mở (thay cho checkbox)
+
+- [x] 7b.1 Bỏ checkbox của dòng; click chỉ chọn riêng dòng, Cmd/Ctrl-click thêm hoặc bỏ, Shift-click chọn khoảng
+- [x] 7b.2 Double-click: thư mục thì mở, file thì Follow riêng file đó
+- [x] 7b.3 Chuột phải mở menu của dòng; dòng ngoài selection thì được chọn riêng trước
+- [x] 7b.4 Phím: ↑↓ chọn theo con trỏ, Enter/⌘↓ chạy lệnh mặc định, ⌘↑ lên thư mục
+- [x] 7b.5 Thanh dưới: "N selected" + Clear, nút "Follow N files"
+- [x] 7b.6 Sửa các test đang tick bằng click, thêm test cho click, double-click, chuột phải
+
+## 7c. Hành vi quen thuộc (sau UX review)
+
+- [ ] 7c.1 Menu chuột phải mở tại con trỏ (⋯ vẫn mở dưới nút); mục mặc định đứng đầu và in đậm
+- [ ] 7c.2 Chuột phải chỗ trống: menu của thư mục đang xem (New folder, New file, Upload here…, Refresh, Copy path, Open in Shell); click chỗ trống bỏ chọn
+- [ ] 7c.3 Rename, New folder, New file sửa ngay trên dòng; Enter lưu, Esc huỷ, click ra ngoài lưu Rename và huỷ New; lỗi trùng tên dưới ô; bỏ ô tên phía trên danh sách
+- [ ] 7c.4 Delete?, trùng tên, Permissions thành dialog nổi giữa panel Files (Enter = nút chính, Esc = Cancel), Shell vẫn dùng được; hộp trùng tên ghi size và giờ sửa của hai bản
+- [ ] 7c.5 Back/Forward theo Device (Alt+←/→, ⌘[ ⌘]); lên thư mục cha, Back, Forward thì chọn và cuộn tới thư mục vừa rời
+- [ ] 7c.6 Ô đường dẫn: breadcrumb khi không focus, ⌘L hoặc click để sửa; chỉ list khi Enter; gợi ý thư mục con và Tab hoàn tất; glob vẫn làm mờ ngay
+- [ ] 7c.7 Phím: type-ahead, F5/⌘R, Home/End, PageUp/PageDown, Alt+↑; Ctrl/⌘+Space thay Space; Backspace lên thư mục cha chỉ trên Windows và Linux
+- [ ] 7c.8 Sort: Size và Modified bấm lần đầu là giảm dần
+- [ ] 7c.9 Double-click và Enter trên file là Open a copy (không Follow); mục in đậm đầu menu file là Open a copy; sửa test của 7b.2
+- [ ] 7c.10 "Follow logs in it (*.log)" thay "Pick every log in it" trong menu thư mục
+- [ ] 7c.11 Download nhanh trùng tên đặt `app (1).log`; Retry cho dòng Failed (chỉ file lỗi); "Show in Finder/Explorer" cho download đã xong
+- [ ] 7c.12 Permissions đệ quy: thư mục nhận đúng mode, file bỏ execute trừ file vốn chạy được; ghi chú trong hộp
+- [ ] 7c.13 Tests: menu chỗ trống, sửa trên dòng (Enter, Esc, trùng tên), Back và chọn thư mục vừa rời, Enter mới list, type-ahead, Backspace trên Mac, sort giảm dần, double-click file mở Open a copy, tên `app (1).log`, Retry chỉ file lỗi, chmod đệ quy kiểu X
+
 ## 8. Drag out to Finder/Explorer (depends on nsh)
 
 - [ ] 8.1 Spike: confirm nsh-core can be a file-drag source to other apps (NSFilePromiseProvider on macOS, IDataObject on Windows); write down the result in design.md

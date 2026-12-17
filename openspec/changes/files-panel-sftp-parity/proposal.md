@@ -26,7 +26,23 @@ Device Files (dock phải của tab Device SSH) hiện chỉ đủ để chọn 
 - **Permissions…** trong menu ⋯: hộp thoại rwx cho owner, group, others, có ô octal và tuỳ chọn "Apply to everything inside" cho thư mục.
 - **New file** trên thanh công cụ: tạo file trống, không ghi đè file đã có.
 
-**Không làm:** mở file bằng editor hoặc app mặc định rồi tự upload khi lưu (sẽ là một change riêng). ADB chưa có Remote nên các thao tác mới chỉ dành cho SSH.
+**C. Hành vi quen thuộc (sau UX review, xem `ux-review.md`)**
+
+Người dùng đến từ Explorer, Finder, WinSCP và MobaXterm. Những chỗ Files đang khác thói quen của họ được đổi lại. Khi Windows và Mac khác nhau thì theo Windows, vì app chạy chủ yếu trên Windows 11.
+
+- **Menu chuột phải hiện tại con trỏ.** Menu từ ⋯ vẫn hiện dưới nút. Chuột phải vào chỗ trống mở menu của thư mục đang xem. Mục mặc định (lệnh của double-click) đứng đầu và in đậm.
+- **Sửa tên ngay trên dòng.** Rename, New folder và New file sửa trên dòng của danh sách, không còn ô phía trên. Enter lưu, Esc huỷ.
+- **Dialog nổi** cho Delete?, trùng tên và Permissions, thay cho hộp trong panel đẩy danh sách xuống. Hộp trùng tên ghi size và giờ sửa của cả hai bản.
+- **Back và Forward** (Alt+←/→, ⌘[ ⌘]). Lên thư mục cha thì chọn sẵn thư mục vừa rời. Click chỗ trống bỏ chọn.
+- **Ô đường dẫn**: chuyển thư mục khi Enter, gợi ý thư mục con khi gõ, Tab hoàn tất tên. Khi không focus thì hiện breadcrumb bấm được từng đoạn.
+- **Phím quen thuộc**: gõ chữ để nhảy tới tên, F5/⌘R làm mới, Home/End, PageUp/PageDown, Alt+↑ lên thư mục cha. Ctrl/⌘+Space thêm hoặc bỏ dòng; Space trơn không làm gì. Trên Mac, Backspace (phím delete) không lên thư mục cha.
+- **Sort**: Size và Modified bấm lần đầu là giảm dần (lớn nhất, mới nhất trước).
+- **Double-click một file là xem, không Follow**: Open a copy (Enter cũng vậy). Follow chỉ qua nút ở thanh dưới và menu. Edit bằng editor của máy là change `files-edit-in-editor`.
+- **"Follow logs in it (*.log)"** trong menu thư mục, thay cho "Pick every log in it".
+- **Transfers**: Retry cho dòng Failed; "Show in Finder/Explorer" cho download đã xong. Download nhanh trùng tên thì đặt `app (1).log` như trình duyệt.
+- **Permissions đệ quy** chỉ cho execute vào thư mục và file vốn đã chạy được (kiểu `chmod X`), không làm mọi file thành chạy được.
+
+**Không làm:** mở file bằng editor hoặc app mặc định rồi tự upload khi lưu (change `files-edit-in-editor`). ADB chưa có Remote nên các thao tác mới chỉ dành cho SSH.
 
 ## Capabilities
 

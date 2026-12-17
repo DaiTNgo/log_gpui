@@ -54,40 +54,42 @@ pub struct FileEntry {
 
 Cách sắp xếp không nằm trong `list_dir`. `list_dir` trả danh sách theo tên, giao diện tự sắp xếp. Dùng lại `sort_entries` và `filter_entries` đang có trong `browse.rs`: bỏ `#[cfg(test)]` và để giao diện gọi.
 
-### 3. Tick là selection, và áp dụng được cho cả thư mục
+### 3. Click chọn, double-click mở, không còn checkbox
 
-`rt.ticks` giữ cả đường dẫn thư mục (kết thúc bằng `/`). Lý do chọn cách này thay cho một selection riêng tách khỏi tick:
+Làm theo MobaXterm, Explorer và Finder, và theo báo cáo `reports/Tương tác chọn file kiểu MobaXterm.md`. Panel cũ gộp hai thứ làm một: tick vừa là selection vừa là hàng chờ Follow, và click vào file thì tick thay vì mở. Giờ tách ra:
 
-- Một tập duy nhất thì Download, Delete, Permissions và kéo ra ngoài đều dùng chung, không phải giải thích tick khác chọn ra sao.
-- Follow và Open a copy chỉ nhận file. Thanh chọn ghi kiểu "2 files to read · 1 folder (download, delete)".
+- **Selection** (`rt.ticks`, tên giữ nguyên trong code): những dòng mà lệnh sẽ nhắm tới, cả thư mục (đường dẫn kết thúc bằng `/`). Chọn một dòng không đọc gì qua mạng.
+- **Lệnh mặc định**: thư mục thì mở; file thì Open a copy (xem, đọc một lần). Double-click, Enter và mục in đậm của menu là lối vào của lệnh đó. Follow là lệnh riêng: nút "Follow N files" ở thanh dưới và mục Follow trong menu. Khi change `files-edit-in-editor` xong, lệnh mặc định của file thành Edit (Decision 13).
 
-Thao tác chuột:
-
-| Thao tác | Thư mục | File |
+| Thao tác | File | Thư mục |
 |---|---|---|
-| Click vào dòng | mở thư mục (như cũ) | tick hoặc bỏ tick (như cũ) |
-| Click vào checkbox | tick hoặc bỏ tick | tick hoặc bỏ tick |
-| Cmd/Ctrl-click | tick hoặc bỏ tick, không mở | tick hoặc bỏ tick |
-| Shift-click | tick cả khoảng từ dòng neo tới dòng này | như thư mục |
+| Click | chỉ chọn dòng này | chỉ chọn dòng này |
+| Cmd-click (Ctrl-click trên Windows) | thêm hoặc bỏ dòng khỏi selection | như file |
+| Shift-click | chọn khoảng từ dòng neo tới dòng này | như file |
+| Double-click | Open a copy file này | mở thư mục |
+| Chuột phải, hoặc ⋯ | menu cho cả selection nếu dòng nằm trong đó; nếu không thì chọn riêng dòng này rồi mở menu | như file |
 
-- Cách khác: làm theo MobaXterm, click là chọn, double-click mới mở. Bỏ, vì sẽ đổi hành vi đã quen và phá các test đang có.
+- Selection hiện bằng nền màu nhấn, con trỏ dòng là viền trái: hai thứ khác nhau.
+- Thanh dưới ghi "N selected" kèm Clear, và nút ghi số file, ví dụ "Follow 3 files". Như vậy selection vẫn thấy được dù không còn checkbox (lo ngại chính của Microsoft về danh sách chọn nhiều không có checkbox).
+- Double-click chỉ tác động lên đúng dòng được click, không lên cả selection (FileZilla cho thấy Shift+double-click lên cả selection dễ bấm nhầm).
+- Chuyển sang thư mục khác bỏ selection, như mọi file manager. Muốn đọc file ở nhiều thư mục thì dùng glob.
+- Danh sách vẫn phẳng, chưa có tree.
+- Cách khác: giữ checkbox như một tuỳ chọn, như "Item check boxes" của File Explorer. Bỏ, vì không app SFTP hay khung file explorer của IDE nào làm vậy, và người dùng dùng chuột, không dùng màn hình cảm ứng.
 
 ### 4. Bàn phím có con trỏ dòng riêng
 
-Danh sách nhận focus và có con trỏ dòng (`rt.cursor`), khác với tick.
-
 | Phím | Tác dụng |
 |---|---|
-| ↑ / ↓ | di con trỏ |
-| Shift+↑ / Shift+↓ | tick thêm theo hướng di |
-| Space | tick hoặc bỏ tick dòng dưới con trỏ |
-| Enter | mở thư mục; với file thì tick hoặc bỏ tick |
-| Backspace | lên một thư mục |
+| ↑ / ↓ | di con trỏ, và chọn riêng dòng đó (chọn không tốn gì, nên selection đi theo con trỏ) |
+| Shift+↑ / Shift+↓ | mở rộng selection từ dòng neo |
+| Space | thêm hoặc bỏ dòng dưới con trỏ |
+| Enter hoặc ⌘↓ | lệnh mặc định: chỉ chọn đúng một thư mục thì mở nó; còn lại thì Follow các file đã chọn |
+| Backspace hoặc ⌘↑ | lên một thư mục |
 | Delete hoặc ⌘⌫ | Delete… (hỏi trước) |
-| F2 | Rename… |
-| ⌘A | tick mọi dòng đang hiện (theo Filter) |
-| Esc | bỏ hết tick, hoặc đóng hộp đang mở |
-| ⌘C | copy đường dẫn các dòng đã tick |
+| F2 | Rename… (Return không đổi tên như Finder: trên cả hai hệ điều hành Return là mở) |
+| ⌘A | chọn mọi dòng đang hiện (theo Filter) |
+| Esc | bỏ selection |
+| ⌘C | copy đường dẫn các dòng đã chọn |
 
 Phím chỉ có tác dụng khi danh sách đang có focus (`When` của keymap), không ăn phím của Shell hay ô đường dẫn. Đây là chỗ cần cẩn thận vì Terminal có một input ẩn.
 
@@ -152,6 +154,23 @@ Trong `prefs.rs`:
 
 Setting "Download folder" nằm trong Settings, phần Devices.
 
+### 13. Hành vi quen thuộc (sau UX review)
+
+Nguyên tắc: khi Files khác Explorer, Finder, WinSCP hay MobaXterm mà không có lý do của riêng app đọc log, theo thói quen của họ. Windows thắng khi hai nền tảng khác nhau. `ux-review.md` ghi từng câu hỏi và câu trả lời.
+
+- **Menu tại con trỏ.** Chuột phải mở menu ở vị trí chuột; ⋯ mở dưới nút. Chuột phải chỗ trống mở menu của thư mục đang xem (New folder, New file, Upload here…, Refresh, Copy path, Open in Shell). Thay cho Implementation note của Decision 3.
+- **Sửa trên dòng.** Rename đổi ô tên của dòng thành ô sửa, chọn sẵn tên không gồm đuôi. New folder và New file chèn một dòng mới ("New folder", "untitled.txt") ở chế độ sửa. Enter lưu, Esc hoặc click ra ngoài huỷ (New) hoặc lưu (Rename, như Explorer). Lỗi "already exists" hiện dưới ô sửa, ô vẫn mở.
+- **Dialog nổi.** Delete?, trùng tên và Permissions là dialog nổi giữa panel Files, chặn chuột và phím của Files nhưng không chặn Shell. Bỏ hộp trong panel ở Decision 7 và 9; tiến độ "Deleting… 12/40" vẫn là một dòng trong panel vì không cần trả lời.
+- **Lịch sử.** Mỗi Device giữ một danh sách thư mục đã đi (Back/Forward), không lưu qua lần mở app. Lên thư mục cha, Back hay Forward thì chọn và cuộn tới thư mục vừa rời.
+- **Ô đường dẫn.** Liệt kê qua mạng chỉ khi Enter (bỏ liệt kê khi gõ). Khi gõ, gợi ý thư mục con lấy từ danh sách đã có của thư mục cha, chỉ list thêm khi gõ qua `/` và chờ 300 ms. Glob trong thư mục đang xem làm mờ ngay vì không cần list. Không focus thì là breadcrumb; click vào chữ hoặc ⌘L để sửa.
+- **Phím.** Thêm type-ahead (gõ trong 1 s nối thành tiền tố, không phân biệt hoa thường), F5/⌘R, Home/End, PageUp/PageDown, Alt+↑, Alt+←/→, ⌘[ ⌘]. Space trơn bỏ, thay bằng Ctrl/⌘+Space. Backspace lên thư mục cha chỉ trên Windows và Linux. Enter vẫn là mở trên cả Mac (không đổi tên như Finder), vì mở là việc chính của app.
+- **Sort.** Hướng mặc định theo cột: Name tăng dần, Size và Modified giảm dần.
+- **Double-click file = xem, không Follow.** Người dùng double-click để xem nội dung và có thể sửa; Follow đã có nút ở thanh dưới. Trong change này double-click và Enter là Open a copy. Change `files-edit-in-editor` sẽ đổi thành Edit bằng editor có sẵn của máy (file thường), giữ Open a copy cho file nén và file lớn. App không mang editor hay trình render riêng, để không nặng.
+- **Follow logs in it.** Follow glob `<thư mục>/*.log` (file mới khớp cũng được đọc), dùng đường Follow glob đã có.
+- **Tên khi Download nhanh trùng.** `app (1).log`, cùng luật với Keep both. Thay cho "giữ luật đặt tên hiện có" ở Decision 7: thêm tên Device ở đầu không ai đoán được.
+- **Retry và Show in folder.** Retry xếp lại đúng các file lỗi của dòng (thư mục thì chỉ file lỗi). Show in Finder/Explorer dùng API mở thư mục của hệ điều hành và chọn file.
+- **Permissions đệ quy.** Thư mục nhận đúng mode; file nhận mode bỏ các bit execute, trừ file vốn có execute (như `chmod -R u=..,g=..,o=..X`). Hộp ghi "Execute applies to folders and to files that already run".
+
 ## Risks / Trade-offs
 
 - [Phím tắt của danh sách tranh phím với Shell hoặc ô đường dẫn] → Chỉ gắn phím khi danh sách có focus, và có test riêng cho trường hợp đang gõ trong Shell.
@@ -168,6 +187,8 @@ What the code does where it differs from the decisions above:
 
 - **Decision 1:** the shared session lives in `SshRemote` (`device/ssh.rs`, keyed by Server id, reset when the `RemoteSession` changes), not in log_core's `RemoteSession`. log_core stays unchanged apart from `DirEntry`.
 - **Decision 2:** owner and group names come from `/etc/passwd` and `/etc/group`, read once per session over SFTP. russh-sftp drops the SFTP v3 longname, so the names cannot be taken from there. Sorting and filtering are in `devices/files_view.rs` on `FileEntry`, instead of reusing log_core's `sort_entries` on `DirEntry`.
+- **Decision 3:** the right-click menu opens under the row's ⋯, not at the pointer (changed by Decision 13). Middle-click to paste a path into the Shell (as MobaXterm does) is not done.
+- **Decision 4:** ⌘O is not bound in Files: it is the app's Open.
 - **Decision 4:** the keys are app bindings (`When::NotEditing`). They act only while the list was the last thing pressed (`list_focus` in `Side`). Rows are not focus stops, so Return and Space reach the bindings.
 - **Decision 6:** `Remote::upload` takes a `stop` flag. Downloads stop through `download_until`, which wraps the writer. `Remote::walk` has a default built on `list`.
 - **Decision 7:** a folder that clashes is merged without asking, as the spec says. Only the files inside that clash are asked about, and each one answered becomes its own Transfer row.
