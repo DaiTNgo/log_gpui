@@ -38,7 +38,7 @@ Sau `line-offset-index` và `remote-local-cache`, file local, Archive Entry, Rem
 Ngoài phạm vi:
 - Bỏ đường đọc Archive Entry vào memory (`ensure_live_file_loaded`, `ParsedFile::from_source`): việc dọn dẹp riêng.
 - `drop_top` và `drop_bottom` của Remote Cache đọc cả segment: chờ số đo của task 9.4 trong `remote-local-cache`.
-- `OtelInput` của `otel-view` nằm trong memory: ngoại lệ có chủ ý (quy tắc 47).
+- Telemetry Model của `otel-viewer-tab` nằm trong memory: ngoại lệ có chủ ý (quy tắc 47).
 - Warm Tab cho Remote File và Remote Command.
 - Phản ứng với memory pressure của hệ điều hành (xem Open Questions trong design.md).
 
