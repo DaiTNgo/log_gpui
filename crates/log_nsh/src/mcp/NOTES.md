@@ -489,7 +489,9 @@ Ten tools (`tools.rs`): `get_state` (`state.rs`), `list_tabs`,
   the Command `note`d), `view { selected_row, rows, passing }`. A change
   of an Agent Tab calls `agent_touched` (Follow agent).
 - **get_state** (7.6): `target` (default `user`), `group` (marks `mine`),
-  `include` ⊂ {bookmarks, highlight_rules, settings, log_formats}. `highlight_rules`
+  `include` ⊂ {bookmarks, highlight_rules, settings, log_formats}. Each Log Space
+  in `spaces` has `row_order` (`RowOrder::name()`: received / time / file /
+  auto, openspec `row-order`). `highlight_rules`
   is one object for `target`: `{target, template: {id, name, gone}|null,
   following, edited (the ●), template_changed, rules: [{id, rule, kind, color,
   on}]}` (it was an array of the Project's rules). `log_formats`: each format

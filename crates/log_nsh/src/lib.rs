@@ -53,6 +53,8 @@
 pub const APP_NAME: &str = "log_nsh";
 
 pub mod activity;
+/// Copy as one file: a Live Log Space's held lines in one file, and its `.sources` companion.
+pub mod copy_one_file;
 pub mod device;
 pub mod file;
 pub mod formats;

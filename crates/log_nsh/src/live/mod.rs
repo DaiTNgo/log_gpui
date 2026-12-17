@@ -1766,6 +1766,7 @@ pub fn install(w: Ws) {
     watch::install(w);
     new_lines::install(w);
     edit::install(w);
+    crate::copy_one_file::install(w);
 }
 
 /// What the Terminal takes before a command runs on the Live Log Space

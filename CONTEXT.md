@@ -103,9 +103,17 @@ _Avoid_: SSH file, server log.
 A file on a Device that holds an earlier Generation of a Remote File: it sits in the same folder and is recognised by its name (`<name>.<N>`, `<name>-<YYYYMMDD>`, `<name>-<YYYY-MM-DD>`, with or without a `.gz`, `.bz2`, `.xz` or `.zst` suffix). A Rotated File is not a Remote File of its own: it shows as the Generations above the current file.
 _Avoid_: Backup file, old log, archive log.
 
+**Rotation Chain**:
+The files of a Static Log Space whose names mark them as rotations of one file: `<name>.<N>`, with or without a compression suffix, or `<name>-<YYYYMMDD>` and `<name>-<YYYY-MM-DD>` (the same name rules as a Rotated File). By default the highest number is the oldest, as in logrotate; the direction of the numbering is set per Log Space. In Auto order a Rotation Chain is read file after file, oldest first, and then merged by time with the other files. In the file list it is dragged as one block. It is a notion of the Static Log Space: on a Device the same files are Rotated Files, shown as Generations.
+_Avoid_: Log set, rotation group, Generation (that is a stretch of lines of one live file).
+
 **Remote Copy**:
 The content of a Remote File and the Rotated Files chosen, read whole once into the app's data folder and added to a Static Log Space as `<server>:<path>`. A Remote Copy is static and read-only: it does not follow the file on the Device until the user chooses Reload.
 _Avoid_: Download, snapshot, cached file.
+
+**Copy as one file**:
+An action of a Live Log Space that writes every line its Live Window holds, in the order shown (Filter and Quick Hide do not count), Continuation Lines included, to one file `<Log Space name>-<YYYYMMDD-HHMMSS>.log` in the `copies` folder of the app's data folder, and opens it as a new Static Log Space. The text of each line is unchanged and nothing is added to it, so any editor reads the file. A hidden companion `<same>.log.sources` records the Source File of each line; when the app opens a `.log` that has a companion with one entry per line, the Source Column names the original Source Files and the Row Order is File, so the rows keep the order they were copied in. Without its companion the file opens as one plain file. It is written off the UI thread, with progress in the status bar.
+_Avoid_: Export, Save as, Save output (that writes what one Remote Command printed), Snapshot.
 
 **Live Glob**:
 A glob on one Device, kept by a Live Log Space, whose matching files are the space's Remote Files, including files that appear after it was added. The glob may only be in the file name. Edit… changes its pattern, folder or Device in place: files that still match go on untouched, files that stop matching are removed (not Gone), new matches are added, and the dialog previews `+N files · −M files · K kept` first.
@@ -116,8 +124,16 @@ The list of where a Live Log Space gets its lines, opened from the top bar of it
 _Avoid_: Inputs, feeds, streams (a Stream is the output channel of a Remote Command).
 
 **Clock Offset**:
-A number of milliseconds the user sets for one Device in one Live Log Space (not for the Device itself), 0 by default, in steps of 100 ms from −1 hour to +1 hour, kept with the Log Space across restarts. The time of every line from that Device is its time in the file plus the offset for ordering on the timeline, Time Range, Go to Time and Time Delta; the time parsed in the Line Index is never changed. The TIMESTAMP cell of an adjusted line shows the adjusted time with the offset (`10:42:07.180 +1.20s`), and the switch "Times as in the file" in Sources shows and orders the lines by the original times, keeping the offsets. The app never sets or changes an offset by itself (L8). ⌘Z undoes the last change.
+A number of milliseconds the user sets for one Device in one Live Log Space (not for the Device itself), 0 by default, in steps of 100 ms from −1 hour to +1 hour, kept with the Log Space across restarts. The time of every line from that Device is its time in the file plus the offset for ordering on the timeline, Time Range, Go to Time and Time Delta; the time parsed in the Line Index is never changed. The TIMESTAMP cell of an adjusted line shows the adjusted time with the offset (`10:42:07.180 +1.20s`), and the switch "Times as in the file" in Sources shows and orders the lines by the original times, keeping the offsets. The app never sets or changes an offset by itself (L8). It shows, and it orders the rows, only when the Row Order is Time. ⌘Z undoes the last change.
 _Avoid_: Time shift, skew correction, timezone (an offset beyond an hour is a timezone, out of scope), auto-sync.
+
+**Row Order**:
+A setting of each Log Space that decides how its rows are ordered: **Received** (a Live Log Space only: the lines in the order the app got them, the way `tail -f` and logcat show them; a tick's lines are sorted by their own time and then added at the end, so a build only adds rows at the end or drops them from the front), **Time** (merged by timestamp), **File** (one file after another, each in its own line order, in the order of the files of the Log Space) and **Auto** (a Static Log Space only: each Rotation Chain in File order, merged by Time with the other files). A Live Log Space starts in Received and a Static Log Space in Auto (ADR-0036). It is kept with the Log Space across restarts. The app records the order lines arrived in even in Time, so the user can switch back and forth; switching keeps the line being read and the selected line. Clock Offset shows and applies only in Time (the values set are kept). Received is the order of arrival of lines to the app, not an **Arrival Time**: Arrival Time is a time given to one line that has none of its own, and the Row Order of a Log Space does not give any line a time.
+_Avoid_: Sort order, Sort by, ordering mode, Receive order.
+
+**Late Line**:
+A line, not a Continuation Line, whose own time is earlier than the newest time among the rows above it, so it shows out of time order: a Device that lags, or a clock that went back. Its TIMESTAMP cell is muted with ↩ and a tooltip says how late it is. It is shown in every Row Order that is not Time. Where rows are not in time order, Time Gap skips Late Lines, the Inspector's Time band shows negative values, Go to time goes to the first row from the top whose time is at or after the target, and the first and last time of the Log Space are its real minimum and maximum. A Late Line only says the time went backwards; it does not tell a line written late from a wrong clock.
+_Avoid_: Out-of-order line, Delayed line, Straggler.
 
 **Stopped Live Glob**:
 A Live Glob the user has stopped watching: the files it already brought keep reading live, but it adds no new matching files until the user resumes it. Stopping is not Pause: lines keep arriving.

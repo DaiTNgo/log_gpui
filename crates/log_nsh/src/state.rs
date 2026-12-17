@@ -1459,6 +1459,10 @@ impl Ws {
             None => {
                 let mut e = SpaceEntry::new(id, space.name.clone(), kind, ViewState::for_new(self));
                 e.read_from(&space);
+                // A copy made by Copy as one file keeps the order it was copied in (row-order).
+                if kind == SpaceKind::Static && space.files.iter().any(|f| f.has_row_sources()) {
+                    e.row_order = Some(log_core::row_order::RowOrder::File);
+                }
                 crate::hl_ui::start_highlights(&mut e, &space);
                 v.push(e);
             }
